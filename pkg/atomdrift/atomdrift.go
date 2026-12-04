@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -29,11 +30,13 @@ const (
 	// OriginHeader identifies confuSSHion to Beamline.
 	OriginHeader = "confusshion"
 
-	maxAttempts   = 4
-	maxNDJSONLine = 2 << 20
-	maxRetryWait  = 30 * time.Second
-	maxSeenHashes = 8192
-	maxFilename   = 255
+	maxAttempts                = 4
+	maxNDJSONLine              = 2 << 20
+	maxRetryWait               = 30 * time.Second
+	maxSeenHashes              = 8192
+	maxFilename                = 255
+	maxSourceURL               = 2048
+	maxDirectUploadWithURLSize = 16 << 20
 )
 
 // Finding describes one trait or intel match returned by Beamline.
@@ -70,6 +73,7 @@ type Verdict struct {
 	RawJSON  string    `json:"-"`
 	Filename string    `json:"-"`
 	Path     string    `json:"-"`
+	URL      string    `json:"-"`
 	Findings []Finding `json:"findings,omitempty"`
 	FiresAt  int       `json:"fires_at,omitempty"`
 	Size     int       `json:"-"`
@@ -183,26 +187,42 @@ func (c *Client) Analyze(ctx context.Context, data []byte) (*Verdict, error) {
 // AnalyzeFile is like Analyze, attaching filename via the Beamline X-Filename
 // header when uploading an unanalyzed sample.
 func (c *Client) AnalyzeFile(ctx context.Context, filename string, data []byte) (*Verdict, error) {
+	return c.AnalyzeSample(ctx, filename, "", data)
+}
+
+// AnalyzeSample is like AnalyzeFile, also attaching an observed provenance
+// sourceURL via Beamline's `?url=` query parameter so Hopper records where the
+// hash came from (e.g. an HTTP/FTP/SCP/SFTP URL from wget, curl, fetch, or scp).
+func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, data []byte) (*Verdict, error) {
 	sum := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(sum[:])
 	cleanName := sanitizeFilename(filename)
+	cleanURL := sanitizeSourceURL(sourceURL)
 
-	verdict, err := c.lookupWithRetry(ctx, hexHash)
-	if err != nil {
-		return nil, err
+	// When we have an observed provenance URL and the payload fits comfortably
+	// in Beamline's buffered upload tier, POST directly with ?url= so Scan
+	// either analyzes+stores bytes+URL or answers immediately from cache (zero
+	// analysis slots) and backfills fetch.url into Hopper.
+	if cleanURL == "" || len(data) > maxDirectUploadWithURLSize {
+		verdict, err := c.lookupWithRetry(ctx, hexHash)
+		if err != nil {
+			return nil, err
+		}
+		if verdict.Status != "unanalyzed" {
+			verdict.Filename = cleanName
+			verdict.URL = cleanURL
+			return verdict, nil
+		}
 	}
-	if verdict.Status != "unanalyzed" {
-		verdict.Filename = cleanName
-		return verdict, nil
-	}
-	klog.Infof("atomdrift uploading unanalyzed sample sha256=%s filename=%q size=%d -> %s/v1/analyze",
-		hexHash, cleanName, len(data), c.BaseURL)
-	uploaded, err := c.uploadWithRetry(ctx, cleanName, data)
+	klog.Infof("atomdrift uploading sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
+		hexHash, cleanName, cleanURL, len(data), c.BaseURL)
+	uploaded, err := c.uploadWithRetry(ctx, cleanName, cleanURL, data)
 	if err != nil {
 		return nil, err
 	}
 	uploaded.Uploaded = true
 	uploaded.Filename = cleanName
+	uploaded.URL = cleanURL
 	return uploaded, nil
 }
 
@@ -227,10 +247,10 @@ func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict,
 	return nil, lastErr
 }
 
-func (c *Client) uploadWithRetry(ctx context.Context, filename string, data []byte) (*Verdict, error) {
+func (c *Client) uploadWithRetry(ctx context.Context, filename, sourceURL string, data []byte) (*Verdict, error) {
 	var lastErr error
 	for attempt := range maxAttempts {
-		res, err := c.uploadOnce(ctx, filename, data)
+		res, err := c.uploadOnce(ctx, filename, sourceURL, data)
 		if err == nil && !res.retryable {
 			return res.verdict, nil
 		}
@@ -271,8 +291,11 @@ func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult,
 	return handleStatusAndJSON(resp)
 }
 
-func (c *Client) uploadOnce(ctx context.Context, filename string, data []byte) (attemptResult, error) {
+func (c *Client) uploadOnce(ctx context.Context, filename, sourceURL string, data []byte) (attemptResult, error) {
 	reqURL := c.BaseURL + "/v1/analyze"
+	if sourceURL != "" {
+		reqURL += "?url=" + url.QueryEscape(sourceURL)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(data))
 	if err != nil {
 		return attemptResult{}, err
@@ -444,11 +467,42 @@ func sanitizeFilename(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// sanitizeSourceURL validates and normalizes an observed provenance URL
+// (http, https, ftp, scp, or sftp) for Beamline's `?url=` upload parameter,
+// stripping any embedded credentials and control characters.
+func sanitizeSourceURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxSourceURL {
+		return ""
+	}
+	for i := range len(raw) {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return ""
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "ftp", "scp", "sftp":
+	default:
+		return ""
+	}
+	u.User = nil
+	out := u.String()
+	if len(out) > maxSourceURL {
+		return ""
+	}
+	return out
+}
+
 type uploadJob struct {
-	path     string
-	filename string
-	sha256   []byte
-	data     []byte
+	path      string
+	filename  string
+	sourceURL string
+	sha256    []byte
+	data      []byte
 }
 
 // Uploader manages a bounded background queue and worker pool for uploading
@@ -500,35 +554,43 @@ func (u *Uploader) Enqueue(digest, data []byte) bool {
 // EnqueueFile schedules a named sample for upload if its digest has not
 // already been queued and the queue has room.
 func (u *Uploader) EnqueueFile(filename string, digest, data []byte) bool {
+	return u.EnqueueSample(filename, "", digest, data)
+}
+
+// EnqueueSample schedules a named sample with an optional observed provenance
+// URL for upload if the (digest, sourceURL) pair has not already been queued.
+func (u *Uploader) EnqueueSample(filename, sourceURL string, digest, data []byte) bool {
 	if u == nil || u.client == nil || len(data) == 0 {
 		return false
 	}
-	hexKey := hex.EncodeToString(digest)
+	cleanURL := sanitizeSourceURL(sourceURL)
+	dedupeKey := hex.EncodeToString(digest) + "|" + cleanURL
 	u.mu.Lock()
-	if u.seen[hexKey] {
+	if u.seen[dedupeKey] {
 		u.mu.Unlock()
 		return false
 	}
 	if len(u.seen) >= maxSeenHashes {
 		clear(u.seen)
 	}
-	u.seen[hexKey] = true
+	u.seen[dedupeKey] = true
 	u.mu.Unlock()
 
 	job := uploadJob{
-		path:     filename,
-		filename: sanitizeFilename(filename),
-		sha256:   append([]byte(nil), digest...),
-		data:     append([]byte(nil), data...),
+		path:      filename,
+		filename:  sanitizeFilename(filename),
+		sourceURL: cleanURL,
+		sha256:    append([]byte(nil), digest...),
+		data:      append([]byte(nil), data...),
 	}
 	select {
 	case u.queue <- job:
 		return true
 	default:
 		u.mu.Lock()
-		delete(u.seen, hexKey)
+		delete(u.seen, dedupeKey)
 		u.mu.Unlock()
-		klog.Warningf("atomdrift upload queue full; dropping %s", hexKey)
+		klog.Warningf("atomdrift upload queue full; dropping %s", dedupeKey)
 		return false
 	}
 }
@@ -546,9 +608,10 @@ func (u *Uploader) worker(ctx context.Context) {
 			return
 		}
 		hexHash := hex.EncodeToString(job.sha256)
-		verdict, err := u.client.AnalyzeFile(ctx, job.filename, job.data)
+		verdict, err := u.client.AnalyzeSample(ctx, job.filename, job.sourceURL, job.data)
 		if err != nil {
-			klog.Errorf("atomdrift upload sha256=%s outcome=error reason=%q https://sha256.is/%s", hexHash, err.Error(), hexHash)
+			klog.Errorf("atomdrift upload sha256=%s url=%q outcome=error reason=%q https://sha256.is/%s",
+				hexHash, job.sourceURL, err.Error(), hexHash)
 			if u.OnError != nil {
 				u.OnError(job.sha256, job.path, len(job.data), err)
 			}
@@ -569,6 +632,9 @@ func (u *Uploader) worker(ctx context.Context) {
 
 func logVerdict(action, hexHash string, v *Verdict) {
 	var extra strings.Builder
+	if v.URL != "" {
+		fmt.Fprintf(&extra, " url=%q", v.URL)
+	}
 	if v.Label != "" {
 		fmt.Fprintf(&extra, " label=%s", v.Label)
 	}

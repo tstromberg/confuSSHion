@@ -568,7 +568,9 @@ func (e *Env) cmdFTP(ctx context.Context, p *shell.Proc) int {
 	if outPath == "" {
 		outPath = filenameFromURL(targetURL)
 	}
-	if err := p.Sh.FS.WriteFile(p.Abs(outPath), resp.Body, 0o644, false); err != nil {
+	destAbs := p.Abs(outPath)
+	p.Sh.FS.SetSourceURL(destAbs, targetURL)
+	if err := p.Sh.FS.WriteFile(destAbs, resp.Body, 0o644, false); err != nil {
 		p.Errorf("ftp: %s: %v", outPath, err)
 		return 1
 	}

@@ -185,9 +185,9 @@ func run() error {
 		OnCommand: func(sess *store.Session, cmd string) {
 			notifyCommand(notifier, sysHost, sess, cmd)
 		},
-		OnSample: func(samplePath string, digest []byte, data []byte) {
+		OnSample: func(samplePath, sourceURL string, digest, data []byte) {
 			if uploader != nil {
-				uploader.EnqueueFile(samplePath, digest, data)
+				uploader.EnqueueSample(samplePath, sourceURL, digest, data)
 			}
 		},
 		NodeConfig: personality.NodeConfig{
@@ -676,6 +676,9 @@ func notifyVerdict(n *notify.Notifier, host string, digest []byte, verdict *atom
 	var body strings.Builder
 	if verdict.Path != "" {
 		fmt.Fprintf(&body, "%s (%d B)\n", verdict.Path, verdict.Size)
+	}
+	if verdict.URL != "" {
+		fmt.Fprintf(&body, "from: %s\n", verdict.URL)
 	}
 	reason := verdict.ReasonText()
 	if reason != "" {

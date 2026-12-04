@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 	"text/template"
 	"time"
@@ -99,7 +101,7 @@ type Config struct {
 	Solaris         *solaris11.Env
 	Auth            auth.Authenticator
 	OnCommand       func(sess *store.Session, cmd string)
-	OnSample        func(path string, sha256 []byte, data []byte)
+	OnSample        func(path, sourceURL string, sha256, data []byte)
 	OnSessionEnd    func(sess *store.Session)
 	NodeConfig      personality.NodeConfig
 	AuthRejectFirst int
@@ -136,7 +138,7 @@ type Holodeck struct {
 	store           *store.Store
 	env             env.Persona
 	onCommand       func(sess *store.Session, cmd string)
-	onSample        func(path string, sha256 []byte, data []byte)
+	onSample        func(path, sourceURL string, sha256, data []byte)
 	onSessionEnd    func(sess *store.Session)
 	authRecords     map[string]*authRecord
 	sessionCounts   map[string]int
@@ -228,8 +230,9 @@ func (h *Holodeck) overlayFor(ctx context.Context, remoteIP string) *vfs.Overlay
 	h.mu.Unlock()
 
 	bg := context.WithoutCancel(ctx)
-	ov := vfs.NewOverlay(func(p string, data []byte) {
-		h.handleSampleWrite(bg, remoteIP, p, data)
+	var ov *vfs.Overlay
+	ov = vfs.NewOverlay(func(p string, data []byte) {
+		h.handleSampleWrite(bg, remoteIP, ov, p, data)
 	})
 	ov.SetOnRead(func(p string, data []byte) {
 		h.handleSampleRead(bg, remoteIP, p, data)
@@ -274,7 +277,7 @@ func (h *Holodeck) restoreOverlay(ctx context.Context, ov *vfs.Overlay, envName,
 	ov.Restore(restored)
 }
 
-func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, data []byte) {
+func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte) {
 	if len(data) <= minSampleBytes {
 		return
 	}
@@ -282,6 +285,10 @@ func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, da
 	digest := sum[:]
 	hexHash := hex.EncodeToString(digest)
 	act := h.getActiveCmd(remoteIP)
+	sourceURL := ov.SourceURL(p)
+	if sourceURL == "" {
+		sourceURL = deriveSourceURL(act.cmd, remoteIP, p)
+	}
 	if h.store != nil {
 		var err error
 		digest, _, err = h.store.PutBlob(ctx, data, time.Now().UTC())
@@ -301,11 +308,53 @@ func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, da
 			}
 		}
 	}
-	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q%s https://sha256.is/%s",
-		act.sid, remoteIP, p, len(data), hexHash, act.cmd, h.formatCachedVerdict(ctx, digest), hexHash)
-	if h.onSample != nil {
-		h.onSample(p, digest, data)
+	urlPart := ""
+	if sourceURL != "" {
+		urlPart = fmt.Sprintf(" url=%q", sourceURL)
 	}
+	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q%s%s https://sha256.is/%s",
+		act.sid, remoteIP, p, len(data), hexHash, act.cmd, urlPart, h.formatCachedVerdict(ctx, digest), hexHash)
+	if h.onSample != nil {
+		h.onSample(p, sourceURL, digest, data)
+	}
+}
+
+var cmdURLRe = regexp.MustCompile(`(?i)\b(?:https?|ftp|scp|sftp)://[^\s'"<>|;&)]+`)
+
+// deriveSourceURL infers the observed provenance URL for a captured write when
+// the transfer tool did not register one explicitly on the VFS overlay (e.g.
+// inbound SCP/SFTP uploads or `curl <url> > file` shell redirects).
+func deriveSourceURL(cmd, remoteIP, vfsPath string) string {
+	trimmed := strings.TrimSpace(cmd)
+	switch {
+	case trimmed == "sftp":
+		return formatPeerURL("sftp", remoteIP, vfsPath)
+	case strings.HasPrefix(trimmed, "scp "):
+		return formatPeerURL("scp", remoteIP, vfsPath)
+	default:
+	}
+	if raw := cmdURLRe.FindString(trimmed); raw != "" {
+		u, err := url.Parse(raw)
+		if err == nil && u.Hostname() != "" {
+			u.User = nil
+			return u.String()
+		}
+	}
+	return ""
+}
+
+func formatPeerURL(scheme, remoteIP, vfsPath string) string {
+	host := strings.TrimSpace(remoteIP)
+	if host == "" {
+		return ""
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	if !strings.HasPrefix(vfsPath, "/") {
+		vfsPath = "/" + vfsPath
+	}
+	return scheme + "://" + host + vfsPath
 }
 
 func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, data []byte) {

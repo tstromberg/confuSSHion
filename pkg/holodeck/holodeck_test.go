@@ -49,12 +49,16 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var captured []string
+	type capturedSample struct {
+		path string
+		url  string
+	}
+	var captured []capturedSample
 	h1 := New(Config{
 		Store:   st,
 		Solaris: solEnv,
-		OnSample: func(p string, _ []byte, _ []byte) {
-			captured = append(captured, p)
+		OnSample: func(p, srcURL string, _ []byte, _ []byte) {
+			captured = append(captured, capturedSample{path: p, url: srcURL})
 		},
 	})
 
@@ -69,8 +73,22 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 	if err := fs1.WriteFile("/tmp/drop.sh", payload, 0o755, false); err != nil {
 		t.Fatal(err)
 	}
-	if len(captured) != 1 || captured[0] != "/tmp/drop.sh" {
-		t.Errorf("captured = %v, want [/tmp/drop.sh] (<=32B skipped)", captured)
+	if len(captured) != 1 || captured[0].path != "/tmp/drop.sh" || captured[0].url != "https://example.com/drop.sh" {
+		t.Errorf("captured = %+v, want [{/tmp/drop.sh https://example.com/drop.sh}] (<=32B skipped)", captured)
+	}
+	// Verify inbound SCP and SFTP derive peer provenance URLs.
+	h1.setActiveCmd("203.0.113.9", "sess-scp", "scp -t /tmp/pushed.elf")
+	if err := fs1.WriteFile("/tmp/pushed.elf", payload, 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+	h1.setActiveCmd("203.0.113.9", "sess-sftp", "sftp")
+	if err := fs1.WriteFile("/tmp/sftp.elf", payload, 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 3 ||
+		captured[1].url != "scp://203.0.113.9/tmp/pushed.elf" ||
+		captured[2].url != "sftp://203.0.113.9/tmp/sftp.elf" {
+		t.Errorf("captured with scp/sftp = %+v", captured)
 	}
 
 	// Reading the dropped sample records a read association with the active command.

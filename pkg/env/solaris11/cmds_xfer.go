@@ -3,6 +3,7 @@ package solaris11
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"path"
 	"strconv"
@@ -177,7 +178,9 @@ func runWget(
 				destName = path.Join(opts.prefixDir, destName)
 			}
 		}
-		if err := proc.Sh.FS.WriteFile(proc.Abs(destName), resp.Body, 0o644, false); err != nil {
+		destAbs := proc.Abs(destName)
+		proc.Sh.FS.SetSourceURL(destAbs, fullURL)
+		if err := proc.Sh.FS.WriteFile(destAbs, resp.Body, 0o644, false); err != nil {
 			proc.Errorf("%s: %s", destName, vfsErrMsg(err))
 			status = 3
 			continue
@@ -361,7 +364,9 @@ func runCurl(
 			writeBytes(proc.Stdout, resp.Body)
 			continue
 		}
-		if err := proc.Sh.FS.WriteFile(proc.Abs(dest), resp.Body, 0o644, false); err != nil {
+		destAbs := proc.Abs(dest)
+		proc.Sh.FS.SetSourceURL(destAbs, fullURL)
+		if err := proc.Sh.FS.WriteFile(destAbs, resp.Body, 0o644, false); err != nil {
 			if !opts.silent {
 				proc.Errorf("curl: (23) Failed writing body (%s)", vfsErrMsg(err))
 			}
@@ -543,7 +548,9 @@ func (e *Env) cmdScp(ctx context.Context, proc *shell.Proc) int {
 	}
 	var err error
 	if srcRemote {
-		err = e.SCP.Fetch(ctx, opts, proc.Sh.FS, proc.Abs(dst))
+		destAbs := proc.Abs(dst)
+		proc.Sh.FS.SetSourceURL(destAbs, formatSCPURL(opts.Host, opts.Port, opts.RemotePath))
+		err = e.SCP.Fetch(ctx, opts, proc.Sh.FS, destAbs)
 	} else {
 		err = e.SCP.Push(ctx, opts, proc.Sh.FS, proc.Abs(src))
 	}
@@ -579,6 +586,23 @@ func (e *Env) cmdFtp(_ context.Context, p *shell.Proc) int {
 	}
 	p.Errorf("ftp: connect: Connection timed out")
 	return 1
+}
+
+func formatSCPURL(host string, port int, remotePath string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	authority := host
+	if port > 0 && port != 22 {
+		authority = net.JoinHostPort(host, strconv.Itoa(port))
+	} else if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		authority = "[" + host + "]"
+	}
+	if !strings.HasPrefix(remotePath, "/") {
+		remotePath = "/" + remotePath
+	}
+	return "scp://" + authority + remotePath
 }
 
 func firstPositional(args []string, valueFlags ...string) string {

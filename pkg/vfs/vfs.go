@@ -91,17 +91,50 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 
 // Overlay holds one tenant's changes to a base tree.
 type Overlay struct {
-	nodes    map[string]*Node // a nil node marks a deleted base path
-	onWrite  func(p string, data []byte)
-	onRead   func(p string, data []byte)
-	onChange func(p string, n *Node, removed bool)
-	mu       sync.RWMutex
+	nodes      map[string]*Node // a nil node marks a deleted base path
+	sourceURLs map[string]string
+	onWrite    func(p string, data []byte)
+	onRead     func(p string, data []byte)
+	onChange   func(p string, n *Node, removed bool)
+	mu         sync.RWMutex
 }
 
 // NewOverlay returns an overlay with no changes. If onWrite is not nil, it
 // is called with the full content of each regular file after it is written.
 func NewOverlay(onWrite func(p string, data []byte)) *Overlay {
-	return &Overlay{nodes: make(map[string]*Node), onWrite: onWrite}
+	return &Overlay{
+		nodes:      make(map[string]*Node),
+		sourceURLs: make(map[string]string),
+		onWrite:    onWrite,
+	}
+}
+
+// SetSourceURL records the provenance URL (e.g. http/https/ftp/scp/sftp) from
+// which a regular file at p was fetched, so sample capture can attach it to
+// downstream analysis uploads.
+func (o *Overlay) SetSourceURL(p, rawURL string) {
+	if o == nil || rawURL == "" {
+		return
+	}
+	cleaned := path.Clean(p)
+	o.mu.Lock()
+	if len(o.sourceURLs) >= MaxNodes {
+		clear(o.sourceURLs)
+	}
+	o.sourceURLs[cleaned] = rawURL
+	o.mu.Unlock()
+}
+
+// SourceURL returns the recorded provenance URL for p, or "".
+func (o *Overlay) SourceURL(p string) string {
+	if o == nil {
+		return ""
+	}
+	cleaned := path.Clean(p)
+	o.mu.RLock()
+	u := o.sourceURLs[cleaned]
+	o.mu.RUnlock()
+	return u
 }
 
 // SetOnRead registers fn to be called when a regular file stored in the
@@ -157,6 +190,22 @@ type FS struct {
 	Over  *Overlay
 	User  string
 	Group string
+}
+
+// SetSourceURL records the provenance URL for a file written at p.
+func (f *FS) SetSourceURL(p, rawURL string) {
+	if f == nil || f.Over == nil {
+		return
+	}
+	f.Over.SetSourceURL(p, rawURL)
+}
+
+// SourceURL returns the recorded provenance URL for p, or "".
+func (f *FS) SourceURL(p string) string {
+	if f == nil || f.Over == nil {
+		return ""
+	}
+	return f.Over.SourceURL(p)
 }
 
 // Lstat returns the node at p. A final symbolic link is not followed.

@@ -227,3 +227,62 @@ func TestAnalyzeFileSetsXFilename(t *testing.T) {
 		t.Errorf("len(sanitizeFilename(300)) = %d, want %d", len(got), maxFilename)
 	}
 }
+
+func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
+	payload := []byte("attacker shell script payload longer than thirty-two bytes")
+	var gotURLs []string
+	var gotFilenames []string
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected direct POST when sourceURL is present, got %s %s", r.Method, r.URL)
+		}
+		gotURLs = append(gotURLs, r.URL.Query().Get("url"))
+		gotFilenames = append(gotFilenames, r.Header.Get("X-Filename"))
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"hostile","fires_at":5}`+"\n", nil), nil
+	})
+
+	v, err := cli.AnalyzeSample(t.Context(), "/tmp/i", "http://user:secret@113.94.58.151:7431/i", payload)
+	if err != nil {
+		t.Fatalf("AnalyzeSample(http) error = %v", err)
+	}
+	if v.URL != "http://113.94.58.151:7431/i" {
+		t.Errorf("Verdict.URL = %q, want stripped http URL", v.URL)
+	}
+
+	var verdicts []*Verdict
+	up := NewUploader(cli, 8, 1, func(_ []byte, ver *Verdict) {
+		verdicts = append(verdicts, ver)
+	})
+	up.Start(t.Context())
+	sum := sha256.Sum256(payload)
+	if !up.EnqueueSample("/tmp/drop.elf", "scp://root:pw@182.44.4.202/tmp/drop.elf", sum[:], payload) {
+		t.Fatal("first EnqueueSample(scp) = false, want true")
+	}
+	if up.EnqueueSample("/tmp/drop.elf", "scp://182.44.4.202/tmp/drop.elf", sum[:], payload) {
+		t.Fatal("duplicate (sha, url) EnqueueSample() = true, want false")
+	}
+	if !up.EnqueueSample("/tmp/drop.elf", "http://198.51.100.2/drop.elf", sum[:], payload) {
+		t.Fatal("same sha at new URL EnqueueSample() = false, want true")
+	}
+	up.Close()
+
+	wantURLs := []string{
+		"http://113.94.58.151:7431/i",
+		"scp://182.44.4.202/tmp/drop.elf",
+		"http://198.51.100.2/drop.elf",
+	}
+	if len(gotURLs) != len(wantURLs) {
+		t.Fatalf("gotURLs = %v, want %v", gotURLs, wantURLs)
+	}
+	for i, want := range wantURLs {
+		if gotURLs[i] != want {
+			t.Errorf("gotURLs[%d] = %q, want %q", i, gotURLs[i], want)
+		}
+	}
+	if len(gotFilenames) != 3 || gotFilenames[0] != "i" || gotFilenames[1] != "drop.elf" {
+		t.Errorf("gotFilenames = %v", gotFilenames)
+	}
+	if len(verdicts) != 2 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "http://198.51.100.2/drop.elf" {
+		t.Errorf("verdicts = %+v", verdicts)
+	}
+}
