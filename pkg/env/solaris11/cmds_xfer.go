@@ -19,6 +19,37 @@ const (
 	curlUserAgent = "curl/7.36.0"
 )
 
+// TransferConfig configures the shared wget and curl implementations for any
+// VFS-backed OS persona.
+type TransferConfig struct {
+	Fetcher    *fetch.Client
+	OnOutbound func(tool string, args []string)
+	WgetUA     string
+	CurlUA     string
+}
+
+// NewWgetCommand returns a shared wget command handler using cfg.
+func NewWgetCommand(cfg TransferConfig) shell.Command {
+	ua := cfg.WgetUA
+	if ua == "" {
+		ua = wgetUserAgent
+	}
+	return func(ctx context.Context, proc *shell.Proc) int {
+		return runWget(ctx, proc, cfg.Fetcher, cfg.OnOutbound, ua)
+	}
+}
+
+// NewCurlCommand returns a shared curl command handler using cfg.
+func NewCurlCommand(cfg TransferConfig) shell.Command {
+	ua := cfg.CurlUA
+	if ua == "" {
+		ua = curlUserAgent
+	}
+	return func(ctx context.Context, proc *shell.Proc) int {
+		return runCurl(ctx, proc, cfg.Fetcher, cfg.OnOutbound, ua)
+	}
+}
+
 type wgetOpts struct {
 	outFile   string
 	prefixDir string
@@ -28,14 +59,16 @@ type wgetOpts struct {
 	isPost    bool
 }
 
-func parseWgetArgs(args []string) wgetOpts {
-	opts := wgetOpts{userAgent: wgetUserAgent}
+func parseWgetArgs(args []string, defaultUA string) wgetOpts {
+	opts := wgetOpts{userAgent: defaultUA}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case arg == "-O" && i+1 < len(args):
+		case (arg == "-O" || arg == "--output-document") && i+1 < len(args):
 			i++
 			opts.outFile = args[i]
+		case strings.HasPrefix(arg, "--output-document="):
+			opts.outFile = strings.TrimPrefix(arg, "--output-document=")
 		case strings.HasPrefix(arg, "-O") && len(arg) > 2:
 			opts.outFile = arg[2:]
 		case arg == "-qO" && i+1 < len(args):
@@ -70,14 +103,24 @@ func parseWgetArgs(args []string) wgetOpts {
 }
 
 func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
-	opts := parseWgetArgs(proc.Args[1:])
+	return runWget(ctx, proc, e.Fetcher, e.OnOutbound, wgetUserAgent)
+}
+
+func runWget(
+	ctx context.Context,
+	proc *shell.Proc,
+	fetcher *fetch.Client,
+	onOutbound func(tool string, args []string),
+	defaultUA string,
+) int {
+	opts := parseWgetArgs(proc.Args[1:], defaultUA)
 	if len(opts.urls) == 0 {
 		proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
 		return 1
 	}
 	if opts.isPost {
-		if e.OnOutbound != nil {
-			e.OnOutbound("wget-post", proc.Args[1:])
+		if onOutbound != nil {
+			onOutbound("wget-post", proc.Args[1:])
 		}
 		return 0
 	}
@@ -95,7 +138,7 @@ func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
 			proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
 			proc.Errorf("Resolving %s...", parsed.Hostname())
 		}
-		if e.Fetcher == nil {
+		if fetcher == nil {
 			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection timed out.", parsed.Hostname())
 			}
@@ -103,7 +146,7 @@ func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
 			continue
 		}
 		start := time.Now()
-		resp, err := e.Fetcher.Get(ctx, fullURL, opts.userAgent)
+		resp, err := fetcher.Get(ctx, fullURL, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
@@ -160,18 +203,20 @@ type curlOpts struct {
 	isPost     bool
 }
 
-func parseCurlArgs(args []string) curlOpts {
-	opts := curlOpts{userAgent: curlUserAgent}
+func parseCurlArgs(args []string, defaultUA string) curlOpts {
+	opts := curlOpts{userAgent: defaultUA}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
-		case arg == "-o" && i+1 < len(args):
+		case (arg == "-o" || arg == "--output") && i+1 < len(args):
 			i++
 			opts.outFile = args[i]
-		case arg == "-A" && i+1 < len(args):
+		case strings.HasPrefix(arg, "--output="):
+			opts.outFile = strings.TrimPrefix(arg, "--output=")
+		case (arg == "-A" || arg == "--user-agent") && i+1 < len(args):
 			i++
 			opts.userAgent = args[i]
-		case arg == "-X" && i+1 < len(args):
+		case (arg == "-X" || arg == "--request") && i+1 < len(args):
 			i++
 			method := strings.ToUpper(args[i])
 			if method != "GET" && method != "HEAD" {
@@ -184,13 +229,22 @@ func parseCurlArgs(args []string) curlOpts {
 		case strings.HasPrefix(arg, "--data=") || strings.HasPrefix(arg, "--data-raw=") ||
 			strings.HasPrefix(arg, "--data-binary=") || strings.HasPrefix(arg, "-d"):
 			opts.isPost = true
-		case (arg == "-H" || arg == "-m" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
+		case (arg == "-H" || arg == "-m" || arg == "--header" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
 			i++
 		case len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--"):
+		shortLoop:
 			for j := 1; j < len(arg); j++ {
 				switch arg[j] {
 				case 'O':
 					opts.remoteName = true
+				case 'o':
+					if j+1 < len(arg) {
+						opts.outFile = arg[j+1:]
+					} else if i+1 < len(args) {
+						i++
+						opts.outFile = args[i]
+					}
+					break shortLoop
 				case 's':
 					opts.silent = true
 				case 'f':
@@ -203,8 +257,18 @@ func parseCurlArgs(args []string) curlOpts {
 				}
 			}
 		case strings.HasPrefix(arg, "--"):
-			if arg == "--silent" {
+			switch arg {
+			case "--silent":
 				opts.silent = true
+			case "--remote-name":
+				opts.remoteName = true
+			case "--fail":
+				opts.failErr = true
+			case "--head":
+				opts.headOnly = true
+			case "--include":
+				opts.showHeader = true
+			default:
 			}
 		default:
 			opts.urls = append(opts.urls, arg)
@@ -214,14 +278,24 @@ func parseCurlArgs(args []string) curlOpts {
 }
 
 func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
-	opts := parseCurlArgs(proc.Args[1:])
+	return runCurl(ctx, proc, e.Fetcher, e.OnOutbound, curlUserAgent)
+}
+
+func runCurl(
+	ctx context.Context,
+	proc *shell.Proc,
+	fetcher *fetch.Client,
+	onOutbound func(tool string, args []string),
+	defaultUA string,
+) int {
+	opts := parseCurlArgs(proc.Args[1:], defaultUA)
 	if len(opts.urls) == 0 {
 		proc.Errorf("curl: try 'curl --help' for more information")
 		return 2
 	}
 	if opts.isPost {
-		if e.OnOutbound != nil {
-			e.OnOutbound("curl-post", proc.Args[1:])
+		if onOutbound != nil {
+			onOutbound("curl-post", proc.Args[1:])
 		}
 		return 0
 	}
@@ -237,7 +311,7 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 			status = 6
 			continue
 		}
-		if e.Fetcher == nil {
+		if fetcher == nil {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection timed out", parsed.Hostname())
 			}
@@ -245,7 +319,7 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 			continue
 		}
 		start := time.Now()
-		resp, err := e.Fetcher.Get(ctx, fullURL, opts.userAgent)
+		resp, err := fetcher.Get(ctx, fullURL, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())

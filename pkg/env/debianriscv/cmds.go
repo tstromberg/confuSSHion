@@ -68,9 +68,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdPower, "/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
 		"/usr/sbin/halt", "/sbin/halt", "/usr/sbin/poweroff", "/sbin/poweroff")
 
-	// Transfer and outbound commands.
-	reg(e.cmdWget, "/usr/bin/wget")
-	reg(e.cmdCurl, "/usr/bin/curl")
+	// Transfer and outbound commands (shared wget/curl with Solaris).
+	xferCfg := solaris11.TransferConfig{
+		Fetcher:    e.Fetcher,
+		OnOutbound: e.OnOutbound,
+		WgetUA:     "Wget/1.25.0",
+		CurlUA:     "curl/8.14.1",
+	}
+	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
+	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")
 	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc")

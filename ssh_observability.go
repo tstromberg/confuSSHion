@@ -23,6 +23,10 @@ const (
 	// maxChannelPreviewBytes caps raw input preview logged when a session
 	// channel receives data without executing a shell or exec request.
 	maxChannelPreviewBytes = 160
+
+	// loginGraceTime matches OpenSSH's default LoginGraceTime (2m), preventing
+	// stalled pre-auth scanners from holding connections open indefinitely.
+	loginGraceTime = 2 * time.Minute
 )
 
 type (
@@ -35,6 +39,7 @@ var connStatsKey = connStatsContextKey{}
 // connStats tracks connection-wide SSH lifecycle and byte counters.
 type connStats struct {
 	startedAt          time.Time
+	conn               net.Conn
 	sid                string
 	user               string
 	clientVersion      string
@@ -45,6 +50,16 @@ type connStats struct {
 	mu                 sync.Mutex
 	closed             atomic.Bool
 	algorithmsRecorded atomic.Bool
+	graceCleared       atomic.Bool
+}
+
+func (s *connStats) clearLoginGrace() {
+	if s == nil || s.conn == nil {
+		return
+	}
+	if s.graceCleared.CompareAndSwap(false, true) {
+		_ = s.conn.SetDeadline(time.Time{}) //nolint:errcheck // best-effort clear pre-auth deadline
+	}
 }
 
 func (s *connStats) setMeta(sid, user, clientVersion string) {
@@ -113,7 +128,7 @@ func (c *loggingConn) Close() error {
 		sid, user, clientVer := c.stats.snapshot(c.ctx)
 		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
 		klog.Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
-			sid, c.RemoteAddr(), c.LocalAddr(), user, clientVer, dur,
+			shortSID(sid), c.RemoteAddr(), c.LocalAddr(), user, clientVer, dur,
 			c.stats.bytesIn.Load(), c.stats.bytesOut.Load(),
 			c.stats.channels.Load(), c.stats.sessions.Load())
 	}
@@ -161,6 +176,9 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 			clientVer := string(conn.ClientVersion())
 			if stats := connStatsFromCtx(ctx); stats != nil {
 				stats.setMeta(sid, conn.User(), clientVer)
+				if err == nil {
+					stats.clearLoginGrace()
+				}
 				if meta, ok := conn.(gossh.AlgorithmsConnMetadata); ok && stats.algorithmsRecorded.CompareAndSwap(false, true) {
 					if data, jsonErr := json.Marshal(meta.Algorithms()); jsonErr == nil {
 						klog.Infof("conn[%s] negotiated user=%q from=%q local=%q client=%q algorithms=%s", sid, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, data)

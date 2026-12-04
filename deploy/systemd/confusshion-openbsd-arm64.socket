@@ -1,0 +1,17 @@
+[Unit]
+Description=confuSSHion OpenBSD 8.0 arm64 SSH Honeypot Socket
+Documentation=https://github.com/tstromberg/confuSSHion
+After=network-online.target
+Wants=network-online.target
+
+[Socket]
+ListenStream=__LISTEN_STREAM__
+Service=confusshion-openbsd-arm64.service
+FreeBind=yes
+KeepAlive=yes
+NoDelay=yes
+Backlog=128
+ReusePort=false
+
+[Install]
+WantedBy=sockets.target

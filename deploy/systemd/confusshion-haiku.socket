@@ -1,0 +1,17 @@
+[Unit]
+Description=confuSSHion Haiku OS R1/beta5 x86_64 SSH Honeypot Socket
+Documentation=https://github.com/tstromberg/confuSSHion
+After=network-online.target
+Wants=network-online.target
+
+[Socket]
+ListenStream=__LISTEN_STREAM__
+Service=confusshion-haiku.service
+FreeBind=yes
+KeepAlive=yes
+NoDelay=yes
+Backlog=128
+ReusePort=false
+
+[Install]
+WantedBy=sockets.target

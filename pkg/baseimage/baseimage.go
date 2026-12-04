@@ -52,6 +52,10 @@ func ForDist(dist string) *Spec {
 		return Solaris11
 	case "debian-riscv", "debian-riscv64", "debianriscv":
 		return DebianRISCV
+	case "haiku", "haiku-x86_64", "haikuos":
+		return Haiku
+	case "openbsd-arm64", "openbsd":
+		return OpenBSDArm64
 	default:
 		return nil
 	}

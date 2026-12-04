@@ -103,12 +103,18 @@ HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
 HOSTNAME_SOLARIS ?= sparky-t4
 HOSTNAME_DEBIAN_RISCV ?= rv64-01
+HOSTNAME_HAIKU ?= shredder
+HOSTNAME_OPENBSD_ARM64 ?= puffy-arm64
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
+HAIKU_DB ?= out/haiku.db
+OPENBSD_ARM64_DB ?= out/openbsd-arm64.db
 HOST_KEY ?=
 LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
 LOCAL_DEBIAN_RISCV_BASE = $(if $(wildcard base-debian-riscv/base.mounts),--base=base-debian-riscv/base.mounts,)
+LOCAL_HAIKU_BASE = $(if $(wildcard base-haiku/base.mounts),--base=base-haiku/base.mounts,)
+LOCAL_OPENBSD_ARM64_BASE = $(if $(wildcard base-openbsd-arm64/base.mounts),--base=base-openbsd-arm64/base.mounts,)
 
 .PHONY: run-solaris
 run-solaris:
@@ -144,6 +150,40 @@ run-debian-riscv:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-haiku
+run-haiku:
+	@mkdir -p "$(dir $(HAIKU_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=haiku \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_HAIKU)" \
+		--db="$(HAIKU_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_HAIKU_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-openbsd-arm64
+run-openbsd-arm64:
+	@mkdir -p "$(dir $(OPENBSD_ARM64_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=openbsd-arm64 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_OPENBSD_ARM64)" \
+		--db="$(OPENBSD_ARM64_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_OPENBSD_ARM64_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
@@ -169,3 +209,29 @@ deploy-debian-riscv:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-debian-riscv.sh
+
+.PHONY: deploy-haiku
+deploy-haiku:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_HAIKU="$(HOSTNAME_HAIKU)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-haiku.sh
+
+.PHONY: deploy-openbsd-arm64
+deploy-openbsd-arm64:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_OPENBSD_ARM64="$(HOSTNAME_OPENBSD_ARM64)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-openbsd-arm64.sh

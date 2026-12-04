@@ -1,0 +1,92 @@
+[Unit]
+Description=confuSSHion Haiku OS R1/beta5 x86_64 SSH Honeypot
+Documentation=https://github.com/tstromberg/confuSSHion
+Requires=confusshion-haiku.socket confusshion-haiku-prepare.service
+After=network-online.target confusshion-haiku.socket confusshion-haiku-prepare.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+
+DynamicUser=yes
+User=confusshion-haiku
+PrivateUsers=yes
+RemoveIPC=yes
+
+StateDirectory=confusshion-haiku
+StateDirectoryMode=0700
+ConfigurationDirectory=confusshion-haiku
+ConfigurationDirectoryMode=0750
+WorkingDirectory=%S/confusshion-haiku
+
+Environment=HOME=%S/confusshion-haiku
+Environment=CONFUSSHION_EXTRA_ARGS=
+EnvironmentFile=-/etc/confusshion-haiku/env
+
+ExecStart=/usr/local/bin/confusshion \
+    --dist=haiku \
+    --base=/usr/share/confusshion/haiku/base.mounts \
+    --db=%S/confusshion-haiku/honeypot.db \
+    --host-key=%S/confusshion-haiku/ssh_host_rsa_key \
+    --hostname=__HOSTNAME__ \
+    --http-host=__HTTP_HOST__ \
+    --http-port=__HTTP_PORT__ \
+    --ntfy-topic=__NTFY_TOPIC__ \
+    $CONFUSSHION_EXTRA_ARGS
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+MemoryHigh=1G
+MemoryMax=2G
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=256
+LimitNOFILE=8192
+LimitCORE=0
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+DevicePolicy=closed
+DeviceAllow=
+InaccessiblePaths=-/boot -/lost+found -/media -/mnt -/root -/srv
+ReadOnlyPaths=/usr/share/confusshion/haiku
+UMask=0077
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @reboot @swap @obsolete @debug @cpu-emulation @raw-io @module @clock
+SystemCallErrorNumber=EPERM
+
+RestrictAddressFamilies=AF_INET AF_INET6
+SocketBindDeny=any
+__SOCKET_BIND_ALLOW__
+IPAddressDeny=link-local multicast
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=confusshion-haiku
+
+[Install]
+WantedBy=multi-user.target

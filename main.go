@@ -27,6 +27,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
@@ -52,8 +54,8 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, gentoo, hpux, hurd, irix, "+
-		"nextstep, netbsd, openbsd, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
+	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, gentoo, haiku, hpux, hurd, irix, "+
+		"nextstep, netbsd, openbsd, openbsd-arm64, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -263,6 +265,32 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 		debEnv.OnOutbound = onOutbound
 		log.Printf("Loaded %s base tree from %s (%d base entries)", debEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
 		return debEnv, tree.Close, nil
+	case "haiku", "haiku-x86_64", "haikuos":
+		haikuEnv, initErr := haiku.New(tree.Nodes, haiku.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init haiku persona: %w", initErr), tree.Close())
+		}
+		haikuEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		haikuEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		haikuEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", haikuEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return haikuEnv, tree.Close, nil
+	case "openbsd-arm64", "openbsd":
+		obsdEnv, initErr := openbsdarm64.New(tree.Nodes, openbsdarm64.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init openbsd-arm64 persona: %w", initErr), tree.Close())
+		}
+		obsdEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		obsdEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		obsdEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", obsdEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return obsdEnv, tree.Close, nil
 	default:
 		solEnv, initErr := solaris11.New(tree.Nodes, solaris11.Config{
 			Hostname:        *hostnameFlag,
