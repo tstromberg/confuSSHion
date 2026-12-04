@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ const (
 	maxNDJSONLine = 2 << 20
 	maxRetryWait  = 30 * time.Second
 	maxSeenHashes = 8192
+	maxFilename   = 255
 )
 
 // Finding describes one trait or intel match returned by Beamline.
@@ -66,9 +68,60 @@ type Verdict struct {
 	Reason   string    `json:"reason,omitempty"`
 	Label    string    `json:"label,omitempty"`
 	RawJSON  string    `json:"-"`
+	Filename string    `json:"-"`
+	Path     string    `json:"-"`
 	Findings []Finding `json:"findings,omitempty"`
 	FiresAt  int       `json:"fires_at,omitempty"`
+	Size     int       `json:"-"`
 	Uploaded bool      `json:"-"`
+}
+
+// ParseVerdict decodes a stored Beamline verdict JSON string, returning nil if
+// rawJSON is empty or cannot be parsed.
+func ParseVerdict(rawJSON string) *Verdict {
+	rawJSON = strings.TrimSpace(rawJSON)
+	if rawJSON == "" {
+		return nil
+	}
+	var v Verdict
+	if err := json.Unmarshal([]byte(rawJSON), &v); err != nil {
+		return nil
+	}
+	v.RawJSON = rawJSON
+	return &v
+}
+
+// Outcome returns the primary verdict outcome (e.g. "hostile", "suspicious",
+// "dual-use", "benign", "unavailable", "unanalyzed").
+func (v *Verdict) Outcome() string {
+	if v == nil {
+		return ""
+	}
+	if v.Severity != "" && v.Severity != "unknown" {
+		return v.Severity
+	}
+	if v.Label != "" {
+		return v.Label
+	}
+	if v.Status != "" {
+		return v.Status
+	}
+	return "unknown"
+}
+
+// ReasonText returns the analysis reason, falling back to cause (for
+// unavailable responses) or formatted trait findings when available.
+func (v *Verdict) ReasonText() string {
+	if v == nil {
+		return ""
+	}
+	if v.Reason != "" {
+		return v.Reason
+	}
+	if v.Cause != "" {
+		return v.Cause
+	}
+	return v.FormatFindings()
 }
 
 // IsNotable reports whether the verdict indicates anything suspicious, hostile,
@@ -124,22 +177,32 @@ func NewClient(baseURL, token string) *Client {
 // Retry-After, or unavailable with cause saturated/mixed) are retried with
 // backoff.
 func (c *Client) Analyze(ctx context.Context, data []byte) (*Verdict, error) {
+	return c.AnalyzeFile(ctx, "", data)
+}
+
+// AnalyzeFile is like Analyze, attaching filename via the Beamline X-Filename
+// header when uploading an unanalyzed sample.
+func (c *Client) AnalyzeFile(ctx context.Context, filename string, data []byte) (*Verdict, error) {
 	sum := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(sum[:])
+	cleanName := sanitizeFilename(filename)
 
 	verdict, err := c.lookupWithRetry(ctx, hexHash)
 	if err != nil {
 		return nil, err
 	}
 	if verdict.Status != "unanalyzed" {
+		verdict.Filename = cleanName
 		return verdict, nil
 	}
-	klog.Infof("atomdrift uploading unanalyzed sample sha256=%s size=%d -> %s/v1/analyze", hexHash, len(data), c.BaseURL)
-	uploaded, err := c.uploadWithRetry(ctx, data)
+	klog.Infof("atomdrift uploading unanalyzed sample sha256=%s filename=%q size=%d -> %s/v1/analyze",
+		hexHash, cleanName, len(data), c.BaseURL)
+	uploaded, err := c.uploadWithRetry(ctx, cleanName, data)
 	if err != nil {
 		return nil, err
 	}
 	uploaded.Uploaded = true
+	uploaded.Filename = cleanName
 	return uploaded, nil
 }
 
@@ -164,10 +227,10 @@ func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict,
 	return nil, lastErr
 }
 
-func (c *Client) uploadWithRetry(ctx context.Context, data []byte) (*Verdict, error) {
+func (c *Client) uploadWithRetry(ctx context.Context, filename string, data []byte) (*Verdict, error) {
 	var lastErr error
 	for attempt := range maxAttempts {
-		res, err := c.uploadOnce(ctx, data)
+		res, err := c.uploadOnce(ctx, filename, data)
 		if err == nil && !res.retryable {
 			return res.verdict, nil
 		}
@@ -208,7 +271,7 @@ func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult,
 	return handleStatusAndJSON(resp)
 }
 
-func (c *Client) uploadOnce(ctx context.Context, data []byte) (attemptResult, error) {
+func (c *Client) uploadOnce(ctx context.Context, filename string, data []byte) (attemptResult, error) {
 	reqURL := c.BaseURL + "/v1/analyze"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(data))
 	if err != nil {
@@ -216,6 +279,9 @@ func (c *Client) uploadOnce(ctx context.Context, data []byte) (attemptResult, er
 	}
 	req.ContentLength = int64(len(data))
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if filename != "" {
+		req.Header.Set("X-Filename", filename)
+	}
 	c.setHeaders(req)
 
 	resp, err := c.httpClient().Do(req)
@@ -352,9 +418,37 @@ func (c *Client) sleepBackoff(ctx context.Context, attempt int, retryAfter time.
 	}
 }
 
+// sanitizeFilename converts a VFS path into a clean basename accepted by
+// Beamline's X-Filename header (<= 255 bytes, no ASCII control characters).
+func sanitizeFilename(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	base := path.Base(strings.ReplaceAll(raw, "\\", "/"))
+	if base == "." || base == "/" || base == ".." {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(min(len(base), maxFilename))
+	for i := range len(base) {
+		ch := base[i]
+		if ch < 0x20 || ch == 0x7f {
+			continue
+		}
+		b.WriteByte(ch)
+		if b.Len() >= maxFilename {
+			break
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 type uploadJob struct {
-	sha256 []byte
-	data   []byte
+	path     string
+	filename string
+	sha256   []byte
+	data     []byte
 }
 
 // Uploader manages a bounded background queue and worker pool for uploading
@@ -362,6 +456,7 @@ type uploadJob struct {
 type Uploader struct {
 	client    *Client
 	onVerdict func(digest []byte, verdict *Verdict)
+	OnError   func(digest []byte, path string, size int, err error)
 	queue     chan uploadJob
 	seen      map[string]bool
 	wg        sync.WaitGroup
@@ -399,6 +494,12 @@ func (u *Uploader) Start(ctx context.Context) {
 // Enqueue schedules a sample for upload if its digest has not already been
 // queued and the queue has room.
 func (u *Uploader) Enqueue(digest, data []byte) bool {
+	return u.EnqueueFile("", digest, data)
+}
+
+// EnqueueFile schedules a named sample for upload if its digest has not
+// already been queued and the queue has room.
+func (u *Uploader) EnqueueFile(filename string, digest, data []byte) bool {
 	if u == nil || u.client == nil || len(data) == 0 {
 		return false
 	}
@@ -415,8 +516,10 @@ func (u *Uploader) Enqueue(digest, data []byte) bool {
 	u.mu.Unlock()
 
 	job := uploadJob{
-		sha256: append([]byte(nil), digest...),
-		data:   append([]byte(nil), data...),
+		path:     filename,
+		filename: sanitizeFilename(filename),
+		sha256:   append([]byte(nil), digest...),
+		data:     append([]byte(nil), data...),
 	}
 	select {
 	case u.queue <- job:
@@ -443,11 +546,16 @@ func (u *Uploader) worker(ctx context.Context) {
 			return
 		}
 		hexHash := hex.EncodeToString(job.sha256)
-		verdict, err := u.client.Analyze(ctx, job.data)
+		verdict, err := u.client.AnalyzeFile(ctx, job.filename, job.data)
 		if err != nil {
-			klog.Errorf("atomdrift upload %s failed: %v", hexHash, err)
+			klog.Errorf("atomdrift upload sha256=%s outcome=error reason=%q https://sha256.is/%s", hexHash, err.Error(), hexHash)
+			if u.OnError != nil {
+				u.OnError(job.sha256, job.path, len(job.data), err)
+			}
 			continue
 		}
+		verdict.Path = job.path
+		verdict.Size = len(job.data)
 		action := "lookup_hit"
 		if verdict.Uploaded {
 			action = "uploaded"
@@ -464,17 +572,17 @@ func logVerdict(action, hexHash string, v *Verdict) {
 	if v.Label != "" {
 		fmt.Fprintf(&extra, " label=%s", v.Label)
 	}
-	if v.Reason != "" {
-		fmt.Fprintf(&extra, " reason=%q", v.Reason)
+	if reason := v.ReasonText(); reason != "" {
+		fmt.Fprintf(&extra, " reason=%q", reason)
 	}
-	if findings := v.FormatFindings(); findings != "" {
+	if findings := v.FormatFindings(); findings != "" && findings != v.ReasonText() {
 		fmt.Fprintf(&extra, " findings=[%s]", findings)
 	}
 	if v.IsNotable() {
-		klog.Warningf("atomdrift ALERT %s sha256=%s status=%s severity=%s fires_at=%d%s https://sha256.is/%s",
-			action, hexHash, v.Status, v.Severity, v.FiresAt, extra.String(), hexHash)
+		klog.Warningf("atomdrift ALERT %s sha256=%s outcome=%s status=%s fires_at=%d%s https://sha256.is/%s",
+			action, hexHash, v.Outcome(), v.Status, v.FiresAt, extra.String(), hexHash)
 		return
 	}
-	klog.Infof("atomdrift %s sha256=%s status=%s severity=%s fires_at=%d%s https://sha256.is/%s",
-		action, hexHash, v.Status, v.Severity, v.FiresAt, extra.String(), hexHash)
+	klog.Infof("atomdrift %s sha256=%s outcome=%s status=%s fires_at=%d%s https://sha256.is/%s",
+		action, hexHash, v.Outcome(), v.Status, v.FiresAt, extra.String(), hexHash)
 }

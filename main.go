@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
+	"github.com/tstromberg/confuSSHion/pkg/notify"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/ui"
@@ -64,6 +67,8 @@ var (
 	llmKeyFileFlag      = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
 	atomdriftURLFlag    = flag.String("atomdrift-url", atomdrift.DefaultURL, "Atomdrift Beamline API base URL (empty disables uploads)")
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
+	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic name (e.g. confusshion) or full URL for real-time alerts (empty disables)")
+	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
 )
@@ -154,21 +159,29 @@ func run() error {
 		}()
 	}
 
-	var uploader *atomdrift.Uploader
-	if *atomdriftURLFlag != "" {
-		token, err := readToken(*atomdriftTokenFlag, "ATOMDRIFT_TOKEN")
-		if err != nil {
-			return err
-		}
-		client := atomdrift.NewClient(*atomdriftURLFlag, token)
-		uploader = atomdrift.NewUploader(client, 256, 2, func(digest []byte, verdict *atomdrift.Verdict) {
-			if err := st.SetBlobVerdict(ctx, digest, verdict.RawJSON); err != nil {
-				klog.Errorf("save atomdrift verdict: %v", err)
-			}
-		})
-		uploader.Start(ctx)
+	notifier, err := buildNotifier(ctx)
+	if err != nil {
+		return err
+	}
+	if notifier != nil {
+		defer notifier.Close()
+	}
+
+	sysHost := systemHostname()
+	displayHost := *hostnameFlag
+	if solEnv != nil && solEnv.Config.Hostname != "" {
+		displayHost = solEnv.Config.Hostname
+	} else if displayHost == "" {
+		displayHost = *distroFlag
+	}
+	notifyHost := formatNotifyHost(sysHost, displayHost)
+
+	uploader, err := buildUploader(ctx, st, notifier, notifyHost)
+	if err != nil {
+		return err
+	}
+	if uploader != nil {
 		defer uploader.Close()
-		log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
 	}
 
 	h := holodeck.New(holodeck.Config{
@@ -177,9 +190,12 @@ func run() error {
 		Solaris:       solEnv,
 		Auth:          authenticator,
 		RequirePubKey: *publicKeyAuthFlag,
-		OnSample: func(_ string, digest []byte, data []byte) {
+		OnCommand: func(sess *store.Session, cmd string) {
+			notifyCommand(notifier, sysHost, sess, cmd)
+		},
+		OnSample: func(samplePath string, digest []byte, data []byte) {
 			if uploader != nil {
-				uploader.Enqueue(digest, data)
+				uploader.EnqueueFile(samplePath, digest, data)
 			}
 		},
 		NodeConfig: personality.NodeConfig{
@@ -190,6 +206,46 @@ func run() error {
 		},
 	})
 
+	srv, err := buildSSHServer(h, solEnv)
+	if err != nil {
+		return err
+	}
+
+	if ln, err := systemdListener(); err != nil {
+		return fmt.Errorf("systemd socket activation: %w", err)
+	} else if ln != nil {
+		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), *distroFlag)
+		return srv.Serve(ln)
+	}
+
+	log.Printf("Listening on %s as %s honeypot...", srv.Addr, *distroFlag)
+	return srv.ListenAndServe()
+}
+
+func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifier, notifyHost string) (*atomdrift.Uploader, error) {
+	if *atomdriftURLFlag == "" {
+		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
+	}
+	token, err := readToken(*atomdriftTokenFlag, "ATOMDRIFT_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	client := atomdrift.NewClient(*atomdriftURLFlag, token)
+	uploader := atomdrift.NewUploader(client, 256, 2, func(digest []byte, verdict *atomdrift.Verdict) {
+		if err := st.SetBlobVerdict(ctx, digest, verdict.RawJSON); err != nil {
+			klog.Errorf("save atomdrift verdict: %v", err)
+		}
+		notifyVerdict(notifier, notifyHost, digest, verdict)
+	})
+	uploader.OnError = func(digest []byte, samplePath string, size int, upErr error) {
+		notifySampleError(notifier, notifyHost, samplePath, digest, size, upErr)
+	}
+	uploader.Start(ctx)
+	log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
+	return uploader, nil
+}
+
+func buildSSHServer(h *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, error) {
 	srv := &ssh.Server{
 		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
 		IdleTimeout: 10 * time.Minute,
@@ -228,11 +284,11 @@ func run() error {
 	}
 	hostKeyPath, err := resolveHostKeyPath(*hostKeyFlag, *cacheDirFlag, *dbPathFlag)
 	if err != nil {
-		return fmt.Errorf("resolve host key path: %w", err)
+		return nil, fmt.Errorf("resolve host key path: %w", err)
 	}
 	signer, err := loadOrCreateHostKey(hostKeyPath)
 	if err != nil {
-		return fmt.Errorf("host key %q: %w", hostKeyPath, err)
+		return nil, fmt.Errorf("host key %q: %w", hostKeyPath, err)
 	}
 	srv.HostSigners = []ssh.Signer{signer}
 	log.Printf("Using SSH host key %s (%s)", hostKeyPath, gossh.FingerprintSHA256(signer.PublicKey()))
@@ -244,16 +300,7 @@ func run() error {
 		srv.PasswordHandler = h.PasswordHandler
 		srv.KeyboardInteractiveHandler = h.KeyboardInteractiveHandler
 	}
-
-	if ln, err := systemdListener(); err != nil {
-		return fmt.Errorf("systemd socket activation: %w", err)
-	} else if ln != nil {
-		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), *distroFlag)
-		return srv.Serve(ln)
-	}
-
-	log.Printf("Listening on %s as %s honeypot...", srv.Addr, *distroFlag)
-	return srv.ListenAndServe()
+	return srv, nil
 }
 
 // systemdListener returns the pre-bound TCP listener passed by systemd socket
@@ -445,4 +492,131 @@ func readToken(filePath, envVar string) (string, error) {
 		return strings.TrimSpace(string(raw)), nil
 	}
 	return strings.TrimSpace(os.Getenv(envVar)), nil
+}
+
+func buildNotifier(ctx context.Context) (*notify.Notifier, error) {
+	topic := strings.TrimSpace(*ntfyTopicFlag)
+	if topic == "" {
+		return nil, nil //nolint:nilnil // empty --ntfy-topic disables notifications
+	}
+	token, err := readToken(*ntfyTokenFlag, "NTFY_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	n, err := notify.New(topic, token, 256)
+	if err != nil {
+		return nil, fmt.Errorf("configure ntfy: %w", err)
+	}
+	n.Start(ctx)
+	log.Printf("ntfy notifications enabled -> %s", n.URL())
+	return n, nil
+}
+
+func systemHostname() string {
+	host, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(host)
+}
+
+func formatNotifyHost(sysHost, innerHost string) string {
+	sysHost = strings.TrimSpace(sysHost)
+	innerHost = strings.TrimSpace(innerHost)
+	switch {
+	case sysHost != "" && innerHost != "" && sysHost != innerHost:
+		return sysHost + "/" + innerHost
+	case innerHost != "":
+		return innerHost
+	default:
+		return sysHost
+	}
+}
+
+func notifyCommand(n *notify.Notifier, sysHost string, sess *store.Session, cmd string) {
+	if n == nil || sess == nil {
+		return
+	}
+	n.Send(notify.Message{
+		Title: fmt.Sprintf("[%s] %s@%s", formatNotifyHost(sysHost, sess.Hostname), sess.User, sess.RemoteIP),
+		Body:  cmd,
+		Tags:  "terminal",
+	})
+}
+
+func notifySampleError(n *notify.Notifier, host, samplePath string, digest []byte, size int, upErr error) {
+	if n == nil {
+		return
+	}
+	hexHash := hex.EncodeToString(digest)
+	shaURL := "https://sha256.is/" + hexHash
+	name := path.Base(samplePath)
+	if name == "." || name == "/" || name == "" {
+		name = hexHash[:min(12, len(hexHash))]
+	}
+	var body strings.Builder
+	if samplePath != "" {
+		fmt.Fprintf(&body, "%s (%d B)\n", samplePath, size)
+	}
+	if upErr != nil {
+		fmt.Fprintf(&body, "error: %v\n", upErr)
+	}
+	body.WriteString(shaURL)
+	n.Send(notify.Message{
+		Title: fmt.Sprintf("[%s] error: %s", host, name),
+		Body:  body.String(),
+		Click: shaURL,
+		Tags:  "package",
+	})
+}
+
+func notifyVerdict(n *notify.Notifier, host string, digest []byte, verdict *atomdrift.Verdict) {
+	if n == nil || verdict == nil {
+		return
+	}
+	hexHash := hex.EncodeToString(digest)
+	shaURL := "https://sha256.is/" + hexHash
+	name := verdict.Filename
+	if name == "" && verdict.Path != "" {
+		name = path.Base(verdict.Path)
+	}
+	if name == "" || name == "." || name == "/" {
+		name = hexHash[:min(12, len(hexHash))]
+	}
+	outcome := verdict.Outcome()
+	prio := "low"
+	tags := "package"
+	switch {
+	case verdict.Severity == "hostile" || verdict.Label == "bad":
+		prio = "high"
+		tags = "rotating_light"
+	case verdict.IsNotable():
+		prio = "default"
+		tags = "rotating_light"
+	case verdict.Status == "unavailable":
+		prio = "default"
+	default:
+	}
+
+	var body strings.Builder
+	if verdict.Path != "" {
+		fmt.Fprintf(&body, "%s (%d B)\n", verdict.Path, verdict.Size)
+	}
+	reason := verdict.ReasonText()
+	if reason != "" {
+		fmt.Fprintf(&body, "%s: %s", outcome, reason)
+	} else {
+		body.WriteString(outcome)
+	}
+	if findings := verdict.FormatFindings(); findings != "" && findings != reason {
+		fmt.Fprintf(&body, "\n%s", findings)
+	}
+	fmt.Fprintf(&body, "\n%s", shaURL)
+	n.Send(notify.Message{
+		Title:    fmt.Sprintf("[%s] %s: %s", host, outcome, name),
+		Body:     body.String(),
+		Click:    shaURL,
+		Priority: prio,
+		Tags:     tags,
+	})
 }

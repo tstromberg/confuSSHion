@@ -12,8 +12,9 @@ PORT="${PORT:-22}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-8080}"
-HOSTNAME_SOLARIS="${HOSTNAME_SOLARIS:-t4-gw01}"
+HOSTNAME_SOLARIS="${HOSTNAME_SOLARIS:-sparky-t4}"
 ISO_URL="${ISO_URL:-}"
+NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 
 SERVICE_NAME="confusshion-solaris"
 PREPARE_NAME="confusshion-solaris-prepare"
@@ -42,6 +43,12 @@ validate_port "${HTTP_PORT}" "HTTP_PORT" 1
 if [[ -n "${ISO_URL}" ]]; then
     if [[ ! "${ISO_URL}" =~ ^https?://[^[:space:]\'\"\`\$\;\\]+$ ]]; then
         die "ISO_URL must be an http(s) URL without whitespace or shell metacharacters"
+    fi
+fi
+
+if [[ -n "${NTFY_TOPIC}" ]]; then
+    if [[ ! "${NTFY_TOPIC}" =~ ^[A-Za-z0-9_-]{1,128}$ && ! "${NTFY_TOPIC}" =~ ^https?://[^[:space:]\'\"\`\$\;\\\|]+$ ]]; then
+        die "NTFY_TOPIC must be an alphanumeric/dash/underscore topic name or http(s) URL"
     fi
 fi
 
@@ -78,6 +85,7 @@ render_units() {
         -e "s|__HOSTNAME__|${HOSTNAME_SOLARIS}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
+        -e "s|__NTFY_TOPIC__|${NTFY_TOPIC}|g" \
         -e "s|__SOCKET_BIND_ALLOW__|${SOCKET_BIND_ALLOW}|g" \
         "${REPO_ROOT}/deploy/systemd/${SERVICE_NAME}.service" \
         > "${out_dir}/${SERVICE_NAME}.service"
@@ -165,6 +173,7 @@ if [[ ! -f "/etc/${SERVICE_NAME}/env" ]]; then
 # Examples:
 #   ATOMDRIFT_TOKEN=...
 #   LLM_API_KEY=...
+#   NTFY_TOKEN=...
 #   CONFUSSHION_EXTRA_ARGS=--llm-url=https://router.atomdrift.net/v1 --llm-model=Qwen/Qwen3.8-27B
 #   CONFUSSHION_PREPARE_ARGS=--iso-url=http://major.butt.care/mirrors/Unix/Sun/Solaris/sol-11_2-ai-sparc.iso
 ENVEOF

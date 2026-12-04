@@ -25,7 +25,7 @@ const (
 	// /usr/lib/ssh/sshd binary.
 	DefaultSSHBanner = "SSH-2.0-Sun_SSH_2.2"
 
-	defaultHostname = "t4-gw01"
+	defaultHostname = "sparky-t4"
 	defaultDomain   = "corp.local"
 	defaultIPv4     = "10.42.8.14"
 	defaultNetmask  = "255.255.255.0"

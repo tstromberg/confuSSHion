@@ -180,3 +180,50 @@ func TestUploaderDeduplicates(t *testing.T) {
 		t.Errorf("gotVerdicts = %d, want 1", gotVerdicts)
 	}
 }
+
+func TestAnalyzeFileSetsXFilename(t *testing.T) {
+	payload := []byte("attacker shell script payload longer than thirty-two bytes")
+	var gotFilename string
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return makeResp(http.StatusOK, `{"status":"unanalyzed"}`, nil), nil
+		}
+		gotFilename = r.Header.Get("X-Filename")
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"suspicious","fires_at":4}`+"\n", nil), nil
+	})
+
+	v, err := cli.AnalyzeFile(t.Context(), "/tmp/drop/\x00min-yus.sh\r\n", payload)
+	if err != nil {
+		t.Fatalf("AnalyzeFile() error = %v", err)
+	}
+	if gotFilename != "min-yus.sh" {
+		t.Errorf("X-Filename = %q, want %q", gotFilename, "min-yus.sh")
+	}
+	if v.Filename != "min-yus.sh" {
+		t.Errorf("Verdict.Filename = %q, want %q", v.Filename, "min-yus.sh")
+	}
+
+	// Verify Uploader.EnqueueFile forwards the original filename.
+	gotFilename = ""
+	var gotVerdict *Verdict
+	up := NewUploader(cli, 8, 1, func(_ []byte, ver *Verdict) {
+		gotVerdict = ver
+	})
+	up.Start(t.Context())
+	sum := sha256.Sum256(payload)
+	if !up.EnqueueFile("/var/tmp/bot.elf", sum[:], payload) {
+		t.Fatal("EnqueueFile() = false, want true")
+	}
+	up.Close()
+	if gotFilename != "bot.elf" {
+		t.Errorf("uploader X-Filename = %q, want %q", gotFilename, "bot.elf")
+	}
+	if gotVerdict == nil || gotVerdict.Filename != "bot.elf" {
+		t.Errorf("verdict = %+v, want Filename=bot.elf", gotVerdict)
+	}
+
+	// Oversized filename is clamped to 255 bytes.
+	if got := sanitizeFilename("/tmp/" + strings.Repeat("a", 300)); len(got) != maxFilename {
+		t.Errorf("len(sanitizeFilename(300)) = %d, want %d", len(got), maxFilename)
+	}
+}

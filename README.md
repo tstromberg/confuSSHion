@@ -25,8 +25,8 @@ make deploy-solaris HOST=my-honeypot
 # Deploy to a test host on an alternate port (avoids colliding with live sshd):
 make deploy-solaris HOST=nazgul PORT=2222
 
-# Optional overrides:
-make deploy-solaris HOST=my-honeypot PORT=22 LISTEN=203.0.113.10 HTTP_PORT=8080 HOSTNAME_SOLARIS=t4-gw01
+# Optional overrides (NTFY_TOPIC defaults to 'confusshion' -> https://ntfy.sh/confusshion):
+make deploy-solaris HOST=my-honeypot PORT=22 LISTEN=203.0.113.10 HTTP_PORT=8080 HOSTNAME_SOLARIS=sparky-t4 NTFY_TOPIC=confusshion
 ```
 
 How deployment works:
@@ -50,7 +50,7 @@ How deployment works:
 | `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
 | `--host-key` | Path to persistent RSA SSH host key PEM (generated once if absent) | `<cache-dir>/ssh_host_rsa_key` |
 | `--dist` | Target distribution (`solaris11`, `ubuntu`, `openbsd`, etc.) | `solaris11` |
-| `--hostname` | Custom hostname | `t4-gw01` |
+| `--hostname` | Custom hostname | `sparky-t4` |
 | `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
 | `--cache-dir` | Directory caching downloaded OS ISOs and converted images | `$XDG_CACHE_HOME/confusshion` |
 | `--iso` | Path to a pre-downloaded base OS ISO (skips downloading) | `""` |
@@ -61,6 +61,8 @@ How deployment works:
 | `--http-port` | Web UI port (`0` to disable) | `8080` |
 | `--atomdrift-url` | Atomdrift Beamline API base URL (empty disables uploads) | `https://api.atomdrift.org` |
 | `--atomdrift-token-file` | File holding Atomdrift bearer token (falls back to `ATOMDRIFT_TOKEN`) | `""` |
+| `--ntfy-topic` | ntfy.sh topic name (e.g. `confusshion`) or full URL for real-time command & sample notifications (empty disables; deploy defaults to `confusshion`) | `""` |
+| `--ntfy-token-file` | File holding optional ntfy bearer token (falls back to `NTFY_TOKEN`) | `""` |
 | `--llm-url` | OpenAI-compatible LLM API base URL (empty disables) | `https://router.atomdrift.net/v1` |
 | `--llm-model` | LLM model name | `Qwen/Qwen3.8-27B` |
 | `--llm-key-file` | File holding LLM bearer token (defaults to `~/.tok/llm`, then `LLM_API_KEY` / `GEMINI_API_KEY`) | `~/.tok/llm` |

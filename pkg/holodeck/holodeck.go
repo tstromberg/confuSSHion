@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"net"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
@@ -92,6 +94,7 @@ type Config struct {
 	Store         *store.Store
 	Solaris       *solaris11.Env
 	Auth          auth.Authenticator
+	OnCommand     func(sess *store.Session, cmd string)
 	OnSample      func(path string, sha256 []byte, data []byte)
 	OnSessionEnd  func(sess *store.Session)
 	NodeConfig    personality.NodeConfig
@@ -120,6 +123,7 @@ type Holodeck struct {
 	llm           *llm.Client
 	store         *store.Store
 	solaris       *solaris11.Env
+	onCommand     func(sess *store.Session, cmd string)
 	onSample      func(path string, sha256 []byte, data []byte)
 	onSessionEnd  func(sess *store.Session)
 	authRecords   map[string]*authRecord
@@ -142,6 +146,7 @@ func New(cfg Config) *Holodeck {
 		llm:           cfg.LLM,
 		store:         cfg.Store,
 		solaris:       cfg.Solaris,
+		onCommand:     cfg.OnCommand,
 		onSample:      cfg.OnSample,
 		onSessionEnd:  cfg.OnSessionEnd,
 		requirePubKey: cfg.RequirePubKey,
@@ -248,8 +253,6 @@ func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, da
 	digest := sum[:]
 	hexHash := hex.EncodeToString(digest)
 	act := h.getActiveCmd(remoteIP)
-	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q https://sha256.is/%s",
-		act.sid, remoteIP, p, len(data), hexHash, act.cmd, hexHash)
 	if h.store != nil {
 		var err error
 		digest, _, err = h.store.PutBlob(ctx, data, time.Now().UTC())
@@ -269,6 +272,8 @@ func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, da
 			}
 		}
 	}
+	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q%s https://sha256.is/%s",
+		act.sid, remoteIP, p, len(data), hexHash, act.cmd, h.formatCachedVerdict(ctx, digest), hexHash)
 	if h.onSample != nil {
 		h.onSample(p, digest, data)
 	}
@@ -282,8 +287,8 @@ func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, dat
 	digest := sum[:]
 	hexHash := hex.EncodeToString(digest)
 	act := h.getActiveCmd(remoteIP)
-	klog.Infof("session[%s] sample read from=%s path=%q size=%d sha256=%s cmd=%q https://sha256.is/%s",
-		act.sid, remoteIP, p, len(data), hexHash, act.cmd, hexHash)
+	klog.Infof("session[%s] sample read from=%s path=%q size=%d sha256=%s cmd=%q%s https://sha256.is/%s",
+		act.sid, remoteIP, p, len(data), hexHash, act.cmd, h.formatCachedVerdict(ctx, digest), hexHash)
 	if h.store == nil {
 		return
 	}
@@ -302,6 +307,24 @@ func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, dat
 	if err := h.store.RecordSampleRef(ctx, ref); err != nil {
 		klog.Errorf("record read sample ref %s: %v", p, err)
 	}
+}
+
+func (h *Holodeck) formatCachedVerdict(ctx context.Context, digest []byte) string {
+	if h.store == nil {
+		return ""
+	}
+	blob, err := h.store.GetBlob(ctx, digest)
+	if err != nil || blob == nil || blob.Verdict == "" {
+		return ""
+	}
+	v := atomdrift.ParseVerdict(blob.Verdict)
+	if v == nil {
+		return ""
+	}
+	if reason := v.ReasonText(); reason != "" {
+		return fmt.Sprintf(" outcome=%s reason=%q", v.Outcome(), reason)
+	}
+	return fmt.Sprintf(" outcome=%s", v.Outcome())
 }
 
 func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p string, n *vfs.Node, removed bool) {

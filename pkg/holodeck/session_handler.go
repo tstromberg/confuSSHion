@@ -180,6 +180,7 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 	// Legacy `scp -t` / `scp -f` over SSH exec shares the exact same per-IP VFS.
 	if scpArgs, isSCP := xfer.IsServerSCP(session.Command()); isSCP {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, sess.LoginCommand)
+		h.notifyCommand(sess, sess.LoginCommand)
 		status := xfer.ServeSCP(fsys, home, scpArgs, session)
 		klog.Infof("session[%s] scp user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, status, sess.LoginCommand)
 		h.recordEvent(ctx, sess, "scp", sess.LoginCommand, "", status)
@@ -196,6 +197,7 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 	sh.OnCommandStart = func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
 		klog.Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
+		h.notifyCommand(sess, cmd)
 	}
 	sh.OnCommand = func(cmd, output string, exitCode int) {
 		klog.Infof("session[%s] cmd user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, exitCode, cmd)
@@ -352,6 +354,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 		}
 	} else {
 		cmd := sess.LoginCommand
+		h.notifyCommand(sess, cmd)
 		baseCmd := filepath.Base(session.Command()[0])
 		if cached := h.getGlobalCache(cmd); cached != nil {
 			resp = cached
@@ -397,6 +400,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 		if len(cmd) > 1024 {
 			cmd = cmd[:1023]
 		}
+		h.notifyCommand(sess, cmd)
 		state.CurrentCommand = cmd
 		cmdBin, _, _ := strings.Cut(cmd, " ")
 		baseCmd := path.Base(cmdBin)
@@ -438,6 +442,12 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 		}
 	}
 	return nil
+}
+
+func (h *Holodeck) notifyCommand(sess *store.Session, cmd string) {
+	if h.onCommand != nil && strings.TrimSpace(cmd) != "" {
+		h.onCommand(sess, cmd)
+	}
 }
 
 func (h *Holodeck) getGlobalCache(cmd string) *Response {

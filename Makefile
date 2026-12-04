@@ -97,10 +97,11 @@ fix:
 
 DEPLOY_PORT = $(or $(PORT),22)
 RUN_PORT = $(or $(PORT),2222)
+DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
-HOSTNAME_SOLARIS ?= t4-gw01
+HOSTNAME_SOLARIS ?= sparky-t4
 ISO_URL ?=
 DB ?= out/solaris.db
 HOST_KEY ?=
@@ -120,6 +121,7 @@ run-solaris:
 		--http-port="$(HTTP_PORT)" \
 		$(LOCAL_BASE) \
 		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
 .PHONY: deploy-solaris
@@ -131,4 +133,5 @@ deploy-solaris:
 	HTTP_PORT="$(HTTP_PORT)" \
 	HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" \
 	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	./hacks/deploy-solaris.sh

@@ -34,6 +34,7 @@ ExecStart=/usr/local/bin/confusshion \
     --hostname=__HOSTNAME__ \
     --http-host=__HTTP_HOST__ \
     --http-port=__HTTP_PORT__ \
+    --ntfy-topic=__NTFY_TOPIC__ \
     $CONFUSSHION_EXTRA_ARGS
 
 Restart=on-failure
