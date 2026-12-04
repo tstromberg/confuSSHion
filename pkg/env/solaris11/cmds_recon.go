@@ -723,6 +723,26 @@ func (e *Env) cmdIpadm(ctx context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdNetstat(ctx context.Context, p *shell.Proc) int {
+	// Reject non-Solaris Linux flags (e.g. `netstat -tnp`) natively with real
+	// Solaris wording instead of wasting an LLM call.
+	const solarisNetstatFlags = "rniaDfgIilMmnPpRrSsTuVv"
+	for _, arg := range p.Args[1:] {
+		if arg == "--" {
+			break
+		}
+		if len(arg) > 1 && arg[0] == '-' {
+			if arg[1] == '-' {
+				p.Errorf("netstat: illegal option -- -")
+				return 2
+			}
+			for j := 1; j < len(arg); j++ {
+				if strings.IndexByte(solarisNetstatFlags, arg[j]) < 0 {
+					p.Errorf("netstat: illegal option -- %c\nusage: netstat [-anvR] [-f address_family] [-P protocol]", arg[j])
+					return 2
+				}
+			}
+		}
+	}
 	if status, delegated := delegateUnknownFlags(ctx, p, "rnia", ""); delegated {
 		return status
 	}

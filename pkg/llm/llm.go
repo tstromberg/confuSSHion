@@ -25,7 +25,7 @@ const (
 
 	// DefaultHedgeAfter is how long Generate waits on URL before sending a
 	// simultaneous hedged request to FallbackURL.
-	DefaultHedgeAfter = 15 * time.Second
+	DefaultHedgeAfter = 20 * time.Second
 
 	// DefaultModel is the default model served by DefaultURL.
 	DefaultModel = "Qwen/Qwen3.8-27B"

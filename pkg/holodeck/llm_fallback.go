@@ -3,6 +3,7 @@ package holodeck
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"k8s.io/klog/v2"
@@ -23,11 +25,15 @@ const (
 	// maxIPDailyLLMCalls caps LLM fallback calls per remote IP per UTC day.
 	maxIPDailyLLMCalls = 100
 
-	// maxTotalPromptBytes caps combined system + user prompt characters to keep
-	// LLM calls ultra-short, sweet, and fast.
-	maxTotalPromptBytes = 1280
+	// maxTotalPromptBytes caps combined system + user prompt characters (system
+	// + metadata + up to 1 KiB head strings + 1 KiB tail strings).
+	maxTotalPromptBytes = 2600
 
-	// maxExtractLines caps the number of tail strings extracted from a binary.
+	// maxStringsHalfBytes caps each half (first 1 KiB + last 1 KiB) of
+	// space-delimited binary strings sent to the LLM.
+	maxStringsHalfBytes = 1024
+
+	// maxExtractLines caps text script preview lines.
 	maxExtractLines = 100
 
 	// maxHistoryEvents caps recent session commands sent as LLM context.
@@ -91,8 +97,12 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 
 	callNum := int(llmCalls.Add(1))
 	systemPrompt := h.buildFallbackSystemPrompt(p)
+	var behaviors string
+	if !isBaseBinary && len(data) > 0 {
+		behaviors = h.atomdriftBehaviors(ctx, data)
+	}
 	userBudget := max(maxTotalPromptBytes-len(systemPrompt), 256)
-	userPrompt := buildFallbackUserPrompt(sess, p, data, userBudget)
+	userPrompt := buildFallbackUserPrompt(sess, p, data, behaviors, userBudget)
 	promptBytes := len(systemPrompt) + len(userPrompt)
 	klog.Infof("session[%s] llm request path=%q args=%q prompt_bytes=%d call=%d/%d\n--- system ---\n%s\n--- user ---\n%s",
 		sessionID(sess), p.Path, p.Args, promptBytes, callNum, maxSessionLLMCalls, systemPrompt, userPrompt)
@@ -139,7 +149,7 @@ func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
 	)
 }
 
-func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, maxBytes int) string {
+func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, behaviors string, maxBytes int) string {
 	const closeTag = "</in>"
 	var b strings.Builder
 	b.WriteString("<in>\n")
@@ -157,12 +167,16 @@ func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, ma
 		fmt.Fprintf(&b, "hist:%s\n", hist)
 	}
 
+	if behaviors != "" {
+		fmt.Fprintf(&b, "behaviors:%s\n", behaviors)
+	}
+
 	if stdinPreview := readPipedStdin(p); stdinPreview != "" {
 		fmt.Fprintf(&b, "stdin:%s\n", strings.TrimSpace(stdinPreview))
 	}
 
-	const extractHdr = "str:\n"
-	remaining := maxBytes - b.Len() - len(extractHdr) - len(closeTag) - 1
+	const extractHdr = "str:"
+	remaining := maxBytes - b.Len() - len(extractHdr) - len(closeTag) - 2
 	if remaining > 64 {
 		if extract := extractForLLM(data, remaining); extract != "" {
 			b.WriteString(extractHdr)
@@ -178,6 +192,39 @@ func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, ma
 		out = out[:maxBytes-len(closeTag)] + closeTag
 	}
 	return out
+}
+
+// atomdriftBehaviors looks up a previously stored Atomdrift verdict for an
+// attacker-uploaded file and returns up to the top 3 trait behaviors.
+func (h *Holodeck) atomdriftBehaviors(ctx context.Context, data []byte) string {
+	if h.store == nil || len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	blob, err := h.store.GetBlob(ctx, sum[:])
+	if err != nil || blob == nil || blob.Verdict == "" {
+		return ""
+	}
+	var v atomdrift.Verdict
+	if err := json.Unmarshal([]byte(blob.Verdict), &v); err != nil {
+		return ""
+	}
+	var traits []string
+	for _, f := range v.Findings[:min(len(v.Findings), 3)] {
+		if f.Desc != "" {
+			traits = append(traits, fmt.Sprintf("%s (%s)", f.ID, f.Desc))
+		} else if f.ID != "" {
+			traits = append(traits, f.ID)
+		}
+	}
+	if len(traits) == 0 && v.Reason != "" {
+		traits = append(traits, v.Reason)
+	}
+	joined := strings.Join(traits, "; ")
+	if len(joined) > 240 {
+		return joined[:240]
+	}
+	return joined
 }
 
 func formatRecentHistory(sess *store.Session) string {
@@ -353,7 +400,8 @@ func extractForLLM(data []byte, maxBytes int) string {
 			return summary
 		}
 	}
-	return formatTailStrings(scanPrintableStrings(data), maxExtractLines, maxBytes)
+	half := min(maxStringsHalfBytes, maxBytes/2)
+	return formatHeadTailStrings(scanPrintableStrings(data), half, half)
 }
 
 func extractELFForLLM(data []byte, maxBytes int) string {
@@ -364,12 +412,12 @@ func extractELFForLLM(data []byte, maxBytes int) string {
 	defer ef.Close() //nolint:errcheck // read-only in-memory reader
 
 	var head strings.Builder
-	fmt.Fprintf(&head, "elf: %s %s %s\n", ef.Class, ef.Data, ef.Machine)
+	fmt.Fprintf(&head, "elf:%s/%s", ef.Class, ef.Machine)
 	if libs, err := ef.ImportedLibraries(); err == nil && len(libs) > 0 {
-		if len(libs) > 8 {
-			libs = libs[:8]
+		if len(libs) > 6 {
+			libs = libs[:6]
 		}
-		fmt.Fprintf(&head, "libs: %s\n", strings.Join(libs, ", "))
+		fmt.Fprintf(&head, " libs:%s", strings.Join(libs, ","))
 	}
 
 	var strs []string
@@ -390,11 +438,12 @@ func extractELFForLLM(data []byte, maxBytes int) string {
 		strs = scanPrintableStrings(data)
 	}
 
-	budget := max(maxBytes-head.Len()-16, 128)
-	tail := formatTailStrings(strs, maxExtractLines, budget)
-	if tail != "" {
-		head.WriteString("strings_tail:\n")
-		head.WriteString(tail)
+	rem := max(maxBytes-head.Len()-2, 128)
+	half := min(maxStringsHalfBytes, rem/2)
+	joined := formatHeadTailStrings(strs, half, half)
+	if joined != "" {
+		head.WriteByte(' ')
+		head.WriteString(joined)
 	}
 	return head.String()
 }
@@ -479,8 +528,6 @@ func scanPrintableStrings(data []byte) []string {
 	return out
 }
 
-// formatTailStrings keeps the last maxLines deduplicated strings fitting within
-// maxBytes, preserving their original order.
 func clampTextExtract(s string, maxLines, maxBytes int) string {
 	if len(s) > maxBytes {
 		s = s[:maxBytes]
@@ -497,30 +544,77 @@ func clampTextExtract(s string, maxLines, maxBytes int) string {
 	return out.String()
 }
 
-func formatTailStrings(strs []string, maxLines, maxBytes int) string {
-	if len(strs) == 0 || maxLines <= 0 || maxBytes <= 0 {
+// formatHeadTailStrings joins deduplicated strings onto a single
+// space-delimited line, capturing up to headBytes from the start and tailBytes
+// from the end.
+func formatHeadTailStrings(strs []string, headBytes, tailBytes int) string {
+	if len(strs) == 0 || (headBytes <= 0 && tailBytes <= 0) {
 		return ""
 	}
-	seen := make(map[string]bool)
-	var picked []string
-	totalBytes := 0
-	for i := len(strs) - 1; i >= 0 && len(picked) < maxLines; i-- {
-		s := strings.TrimSpace(strs[i])
+	seen := make(map[string]bool, len(strs))
+	var uniq []string
+	for _, raw := range strs {
+		s := strings.Join(strings.Fields(raw), " ")
 		if len(s) < 4 || seen[s] {
 			continue
 		}
 		if len(s) > 64 {
 			s = s[:64]
 		}
-		if totalBytes+len(s)+1 > maxBytes {
+		seen[s] = true
+		uniq = append(uniq, s)
+	}
+	if len(uniq) == 0 {
+		return ""
+	}
+
+	var headParts []string
+	headLen := 0
+	headIdx := 0
+	for headIdx < len(uniq) {
+		s := uniq[headIdx]
+		add := len(s)
+		if len(headParts) > 0 {
+			add++
+		}
+		if headLen+add > headBytes {
 			break
 		}
-		seen[s] = true
-		picked = append(picked, s)
-		totalBytes += len(s) + 1
+		headParts = append(headParts, s)
+		headLen += add
+		headIdx++
 	}
-	slices.Reverse(picked)
-	return strings.Join(picked, "\n")
+	if headIdx >= len(uniq) {
+		return strings.Join(headParts, " ")
+	}
+
+	var tailParts []string
+	tailLen := 0
+	tailIdx := len(uniq) - 1
+	for tailIdx >= headIdx {
+		s := uniq[tailIdx]
+		add := len(s)
+		if len(tailParts) > 0 {
+			add++
+		}
+		if tailLen+add > tailBytes {
+			break
+		}
+		tailParts = append(tailParts, s)
+		tailLen += add
+		tailIdx--
+	}
+	slices.Reverse(tailParts)
+	if len(headParts) == 0 {
+		return strings.Join(tailParts, " ")
+	}
+	if len(tailParts) == 0 {
+		return strings.Join(headParts, " ")
+	}
+	if tailIdx < headIdx {
+		return strings.Join(headParts, " ") + " " + strings.Join(tailParts, " ")
+	}
+	return strings.Join(headParts, " ") + " ... " + strings.Join(tailParts, " ")
 }
 
 type ipBudget struct {

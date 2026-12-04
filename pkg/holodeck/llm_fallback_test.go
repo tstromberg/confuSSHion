@@ -91,7 +91,20 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 
 	h := New(Config{Store: st, Solaris: solEnv, LLM: llmClient})
 	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
-	if err := fsys.WriteFile("/tmp/probe.py", []byte("#!/usr/bin/python\nprint('hello')\n"), 0o755, false); err != nil {
+	probeBody := []byte("#!/usr/bin/python\nprint('hello')\n# extra padding so blob exceeds 32 bytes\n")
+	if err := fsys.WriteFile("/tmp/probe.py", probeBody, 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+	digest, _, err := st.PutBlob(ctx, probeBody, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdictJSON := `{"status":"analyzed","severity":"hostile","fires_at":5,"findings":[` +
+		`{"id":"objectives/c2/telegram","crit":5,"desc":"posts to telegram bot"},` +
+		`{"id":"objectives/execution/dropper","crit":4,"desc":"downloads payload"},` +
+		`{"id":"objectives/persistence/cron","crit":4,"desc":"installs crontab"},` +
+		`{"id":"objectives/fourth/ignored","crit":3,"desc":"fourth trait should be omitted"}]}`
+	if err := st.SetBlobVerdict(ctx, digest, verdictJSON); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,6 +162,14 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 	if !strings.Contains(lastPrompt, "stdin-payload") {
 		t.Errorf("LLM prompt missing piped stdin")
 	}
+	for _, wantTrait := range []string{"objectives/c2/telegram", "objectives/execution/dropper", "objectives/persistence/cron"} {
+		if !strings.Contains(lastPrompt, wantTrait) {
+			t.Errorf("LLM prompt missing Atomdrift behavior %q: %s", wantTrait, lastPrompt)
+		}
+	}
+	if strings.Contains(lastPrompt, "objectives/fourth/ignored") {
+		t.Errorf("LLM prompt should include only top 3 Atomdrift behaviors")
+	}
 	if outData, err := fsys.ReadFile("/tmp/out.txt"); err != nil || string(outData) != "found=1\n" {
 		t.Errorf("/tmp/out.txt = %q, %v; want found=1", outData, err)
 	}
@@ -178,20 +199,15 @@ func TestExtractELFRealSolarisNetstat(t *testing.T) {
 	if !isSPARCELF(data) {
 		t.Fatalf("/usr/bin/netstat should be detected as SPARC ELF")
 	}
-	extract := extractForLLM(data, 1200)
-	if !strings.Contains(extract, "elf:") || !strings.Contains(extract, "strings_tail:") {
-		t.Errorf("extractForLLM(/usr/bin/netstat) = %q", extract)
+	extract := extractForLLM(data, 2200)
+	if !strings.Contains(extract, "elf:") || strings.Contains(extract, "\n") {
+		t.Errorf("extractForLLM(/usr/bin/netstat) should be single space-delimited line starting with elf:, got %q", extract)
 	}
-	if len(extract) > 1300 {
+	if len(extract) > 2300 {
 		t.Errorf("extract too large: %d bytes", len(extract))
 	}
-	if _, tail, ok := strings.Cut(extract, "strings_tail:\n"); ok {
-		if n := len(strings.Split(strings.TrimRight(tail, "\n"), "\n")); n > maxExtractLines {
-			t.Errorf("strings_tail has %d lines, want <= %d", n, maxExtractLines)
-		}
-	}
 
-	// Verify combined system + user prompt for real /usr/bin/netstat stays <= 2048 chars.
+	// Verify combined system + user prompt for real /usr/bin/netstat stays within cap.
 	h := New(Config{Solaris: solEnv})
 	sh := shell.New(fsys, 100, "/tmp", nil)
 	proc := &shell.Proc{Sh: sh, Path: "/usr/bin/netstat", Args: []string{"netstat", "-s"}}
@@ -203,7 +219,7 @@ func TestExtractELFRealSolarisNetstat(t *testing.T) {
 		},
 	}
 	sys := h.buildFallbackSystemPrompt(proc)
-	usr := buildFallbackUserPrompt(sess, proc, data, maxTotalPromptBytes-len(sys))
+	usr := buildFallbackUserPrompt(sess, proc, data, "", maxTotalPromptBytes-len(sys))
 	t.Logf("netstat -s prompt sizes: system=%d user=%d total=%d", len(sys), len(usr), len(sys)+len(usr))
 	if total := len(sys) + len(usr); total > maxTotalPromptBytes {
 		t.Errorf("combined prompt size = %d, want <= %d", total, maxTotalPromptBytes)

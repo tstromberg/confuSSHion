@@ -377,7 +377,7 @@ func buildLLMClient() (*llm.Client, error) {
 		log.Printf("LLM fallback enabled -> %s (model=%s)", baseURL, *llmModelFlag)
 	}
 	return &llm.Client{
-		HTTP:        &http.Client{Timeout: 35 * time.Second},
+		HTTP:        &http.Client{Timeout: 130 * time.Second},
 		URL:         baseURL,
 		FallbackURL: fallbackURL,
 		HedgeAfter:  llm.DefaultHedgeAfter,

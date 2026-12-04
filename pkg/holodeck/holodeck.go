@@ -36,7 +36,7 @@ const (
 	minSampleBytes = 32
 
 	// llmTimeout bounds each LLM fallback request.
-	llmTimeout = 30 * time.Second
+	llmTimeout = 2 * time.Minute
 
 	// maxSessionLLMCalls caps LLM fallback calls per session.
 	maxSessionLLMCalls = 30

@@ -19,44 +19,71 @@ const (
 	curlUserAgent = "curl/7.36.0"
 )
 
-func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
-	var outFile string
-	var prefixDir string
-	quiet := false
-	userAgent := wgetUserAgent
-	var urls []string
+type wgetOpts struct {
+	outFile   string
+	prefixDir string
+	userAgent string
+	urls      []string
+	quiet     bool
+	isPost    bool
+}
 
-	for i := 1; i < len(proc.Args); i++ {
-		arg := proc.Args[i]
+func parseWgetArgs(args []string) wgetOpts {
+	opts := wgetOpts{userAgent: wgetUserAgent}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
-		case arg == "-O" && i+1 < len(proc.Args):
+		case arg == "-O" && i+1 < len(args):
 			i++
-			outFile = proc.Args[i]
+			opts.outFile = args[i]
 		case strings.HasPrefix(arg, "-O") && len(arg) > 2:
-			outFile = arg[2:]
-		case arg == "-P" && i+1 < len(proc.Args):
+			opts.outFile = arg[2:]
+		case arg == "-qO" && i+1 < len(args):
+			opts.quiet = true
 			i++
-			prefixDir = proc.Args[i]
-		case arg == "-U" && i+1 < len(proc.Args):
+			opts.outFile = args[i]
+		case strings.HasPrefix(arg, "-qO") && len(arg) > 3:
+			opts.quiet = true
+			opts.outFile = arg[3:]
+		case arg == "-P" && i+1 < len(args):
 			i++
-			userAgent = proc.Args[i]
+			opts.prefixDir = args[i]
+		case arg == "-U" && i+1 < len(args):
+			i++
+			opts.userAgent = args[i]
 		case arg == "-q" || arg == "--quiet":
-			quiet = true
-		case (arg == "-T" || arg == "-t" || arg == "-o") && i+1 < len(proc.Args):
+			opts.quiet = true
+		case strings.HasPrefix(arg, "--post-data") || strings.HasPrefix(arg, "--post-file") || arg == "--method=POST":
+			opts.isPost = true
+			if (arg == "--post-data" || arg == "--post-file") && i+1 < len(args) {
+				i++
+			}
+		case (arg == "-T" || arg == "-t" || arg == "-o" || arg == "--header" || arg == "--timeout") && i+1 < len(args):
 			i++
 		case strings.HasPrefix(arg, "-"):
-			// Accept common flags like --no-check-certificate, -c, -nc, -S.
+			// Accept common flags like --no-check-certificate, -c, -nc, -S, --header=..., --timeout=...
 		default:
-			urls = append(urls, arg)
+			opts.urls = append(opts.urls, arg)
 		}
 	}
-	if len(urls) == 0 {
+	return opts
+}
+
+func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
+	opts := parseWgetArgs(proc.Args[1:])
+	if len(opts.urls) == 0 {
 		proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
 		return 1
 	}
+	if opts.isPost {
+		if e.OnOutbound != nil {
+			e.OnOutbound("wget-post", proc.Args[1:])
+		}
+		return 0
+	}
 
 	status := 0
-	for _, rawURL := range urls {
+	for _, rawURL := range opts.urls {
 		fullURL := normalizeURL(rawURL)
 		parsed, err := url.Parse(fullURL)
 		if err != nil || parsed.Host == "" {
@@ -64,45 +91,47 @@ func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
 			status = 4
 			continue
 		}
-		if !quiet {
+		if !opts.quiet {
 			proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
 			proc.Errorf("Resolving %s...", parsed.Hostname())
 		}
 		if e.Fetcher == nil {
-			if !quiet {
+			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection timed out.", parsed.Hostname())
 			}
 			status = 4
 			continue
 		}
-		resp, err := e.Fetcher.Get(ctx, fullURL, userAgent)
+		start := time.Now()
+		resp, err := e.Fetcher.Get(ctx, fullURL, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
-			if !quiet {
+			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
 			}
 			status = 4
 			continue
 		}
-		if !quiet {
+		paceTransfer(ctx, len(resp.Body), time.Since(start))
+		if !opts.quiet {
 			proc.Errorf("Connecting to %s|%s|... connected.", parsed.Hostname(), resp.Addr)
 			proc.Errorf("HTTP request sent, awaiting response... %s", resp.Status)
 		}
 		if resp.Code >= 400 {
-			if !quiet {
+			if !opts.quiet {
 				proc.Errorf("%s ERROR %s.", time.Now().UTC().Format("2006-01-02 15:04:05"), resp.Status)
 			}
 			status = 8
 			continue
 		}
-		if outFile == "-" {
+		if opts.outFile == "-" {
 			writeBytes(proc.Stdout, resp.Body)
 			continue
 		}
-		destName := outFile
+		destName := opts.outFile
 		if destName == "" {
 			destName = urlBaseName(parsed)
-			if prefixDir != "" {
-				destName = path.Join(prefixDir, destName)
+			if opts.prefixDir != "" {
+				destName = path.Join(opts.prefixDir, destName)
 			}
 		}
 		if err := proc.Sh.FS.WriteFile(proc.Abs(destName), resp.Body, 0o644, false); err != nil {
@@ -110,7 +139,7 @@ func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
 			status = 3
 			continue
 		}
-		if !quiet {
+		if !opts.quiet {
 			proc.Errorf("Length: %d [%s]", len(resp.Body), resp.Type)
 			proc.Errorf("Saving to: '%s'\n", destName)
 			proc.Errorf("'%s' saved [%d/%d]", destName, len(resp.Body), len(resp.Body))
@@ -128,6 +157,7 @@ type curlOpts struct {
 	failErr    bool
 	headOnly   bool
 	showHeader bool
+	isPost     bool
 }
 
 func parseCurlArgs(args []string) curlOpts {
@@ -141,7 +171,20 @@ func parseCurlArgs(args []string) curlOpts {
 		case arg == "-A" && i+1 < len(args):
 			i++
 			opts.userAgent = args[i]
-		case (arg == "-X" || arg == "-H" || arg == "-d" || arg == "-m" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
+		case arg == "-X" && i+1 < len(args):
+			i++
+			method := strings.ToUpper(args[i])
+			if method != "GET" && method != "HEAD" {
+				opts.isPost = true
+			}
+		case (arg == "-d" || arg == "-F" || arg == "-T" || arg == "--data" || arg == "--data-raw" ||
+			arg == "--data-binary" || arg == "--data-urlencode" || arg == "--form" || arg == "--upload-file") && i+1 < len(args):
+			i++
+			opts.isPost = true
+		case strings.HasPrefix(arg, "--data=") || strings.HasPrefix(arg, "--data-raw=") ||
+			strings.HasPrefix(arg, "--data-binary=") || strings.HasPrefix(arg, "-d"):
+			opts.isPost = true
+		case (arg == "-H" || arg == "-m" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
 			i++
 		case len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--"):
 			for j := 1; j < len(arg); j++ {
@@ -176,6 +219,12 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 		proc.Errorf("curl: try 'curl --help' for more information")
 		return 2
 	}
+	if opts.isPost {
+		if e.OnOutbound != nil {
+			e.OnOutbound("curl-post", proc.Args[1:])
+		}
+		return 0
+	}
 
 	status := 0
 	for _, rawURL := range opts.urls {
@@ -197,7 +246,6 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 		}
 		start := time.Now()
 		resp, err := e.Fetcher.Get(ctx, fullURL, opts.userAgent)
-		elapsed := max(time.Since(start), time.Millisecond)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())
@@ -205,6 +253,8 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 			status = 7
 			continue
 		}
+		paceTransfer(ctx, len(resp.Body), time.Since(start))
+		elapsed := max(time.Since(start), time.Millisecond)
 		if opts.failErr && resp.Code >= 400 {
 			if !opts.silent {
 				proc.Errorf("curl: (22) The requested URL returned error: %s", resp.Status)
@@ -241,6 +291,20 @@ func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
 		}
 	}
 	return status
+}
+
+// paceTransfer adds a realistic, jittered WAN latency + bandwidth delay
+// (~180-450ms floor + ~2-5 MB/s transfer pacing, capped at 3s) so downloads
+// look like a real Solaris SPARC server rather than an instant local fetch.
+func paceTransfer(ctx context.Context, bytes int, actual time.Duration) {
+	base := triangularRand(180*time.Millisecond, 450*time.Millisecond)
+	// Simulate ~2-5 MB/s enterprise WAN throughput (~200-500ms per MiB).
+	perMiB := triangularRand(200*time.Millisecond, 500*time.Millisecond)
+	transfer := time.Duration(int64(bytes) * int64(perMiB) / (1 << 20))
+	target := min(base+transfer, 3*time.Second)
+	if deficit := target - actual; deficit > 0 {
+		sleepCtx(ctx, deficit)
+	}
 }
 
 func printCurlProgress(proc *shell.Proc, size int, elapsed time.Duration) {

@@ -45,6 +45,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdWhich, "/usr/bin/which")
 	reg(cmdBasename, "/usr/bin/basename", "/usr/gnu/bin/basename")
 	reg(cmdDirname, "/usr/bin/dirname", "/usr/gnu/bin/dirname")
+	reg(e.cmdNproc, "/usr/bin/nproc")
+	reg(e.cmdStat, "/usr/bin/stat")
+	reg(cmdReadlink, "/usr/bin/readlink")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(cmdSeq, "/usr/bin/seq")
+	reg(cmdXargs, "/usr/bin/xargs")
+	reg(cmdRenice, "/usr/bin/renice")
+	reg(cmdStrip, "/usr/bin/strip")
 
 	// File and archive commands.
 	reg(e.cmdLs, "/usr/bin/ls", "/usr/gnu/bin/ls")

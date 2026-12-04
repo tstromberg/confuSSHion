@@ -21,6 +21,14 @@ func builtin(name string, dialect Dialect) Command {
 	switch name {
 	case ":", "hash", "trap", "wait", "true":
 		return func(context.Context, *Proc) int { return 0 }
+	case "disown":
+		if dialect == DialectBash {
+			return func(_ context.Context, p *Proc) int {
+				p.Sh.procs.jobs = nil
+				return 0
+			}
+		}
+		return nil
 	case "false":
 		return func(context.Context, *Proc) int { return 1 }
 	case ".":

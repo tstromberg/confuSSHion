@@ -3,6 +3,7 @@ package solaris11
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"io"
 	"path"
 	"regexp"
@@ -74,6 +75,15 @@ func cmdHead(_ context.Context, p *shell.Proc) int {
 	}
 	status := 0
 	for idx, name := range files {
+		if nBytes >= 0 && (name == "/dev/urandom" || name == "/dev/random" || name == "/dev/zero") {
+			size := min(nBytes, 1<<20)
+			buf := make([]byte, size)
+			if name != "/dev/zero" {
+				_, _ = rand.Read(buf)
+			}
+			writeBytes(p.Stdout, buf)
+			continue
+		}
 		data, err := readInput(p, name)
 		if err != nil {
 			p.Errorf("head: cannot open '%s' for reading: %s", name, vfsErrMsg(err))

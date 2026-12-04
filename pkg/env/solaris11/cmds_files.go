@@ -1690,6 +1690,10 @@ func cmdTar(_ context.Context, p *shell.Proc) int {
 			chdir = p.Args[i]
 			continue
 		}
+		if strings.HasPrefix(arg, "--") {
+			p.Errorf("tar: %s: unknown function modifier", arg)
+			return 1
+		}
 		if (i == 1 && !strings.HasPrefix(arg, "-")) || (strings.HasPrefix(arg, "-") && len(arg) > 1) {
 			flags := strings.TrimPrefix(arg, "-")
 			for j := range len(flags) {
