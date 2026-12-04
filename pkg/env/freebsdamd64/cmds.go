@@ -26,7 +26,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	for name, fn := range solaris11.PortableCommands() {
-		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
+		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
 	reg(shell.Sh, "/bin/sh")
 	reg(shell.Bash, "/usr/local/bin/bash")
@@ -35,6 +35,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdFreeBSDVersion, "/bin/freebsd-version")
 	reg(e.cmdHostname, "/bin/hostname")
 	reg(e.cmdSysctl, "/sbin/sysctl")
+	reg(cmdPciconf, "/usr/sbin/pciconf")
+	reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
+		Name:      "NVIDIA L4",
+		PCIID:     "00000000:01:00.0",
+		MemoryMiB: 24576,
+		PowerCapW: 72,
+	}), "/usr/local/bin/nvidia-smi", "/usr/bin/nvidia-smi")
 	reg(cmdDmesg, "/sbin/dmesg")
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
@@ -196,67 +203,195 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
-	kv := map[string]string{
+func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
+	order := []string{
+		"kern.ostype", "kern.osrelease", "kern.osrevision", "kern.version",
+		"kern.hostname", "kern.boottime", "kern.vm_guest", "kern.maxfiles",
+		"kern.ipc.somaxconn",
+		"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu",
+		"hw.physmem", "hw.realmem", "hw.usermem", "hw.pagesize", "hw.hv_vendor",
+		"vm.loadavg", "security.jail.jailed", "vfs.zfs.arc.max",
+		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
+	}
+	defaults := map[string]string{
 		"kern.ostype":              "FreeBSD",
 		"kern.osrelease":           osRelease,
 		"kern.osrevision":          "199506",
 		"kern.version":             kernelIdent,
 		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
+		"kern.boottime":            "{ sec = " + strconv.FormatInt(e.BootTime.Unix(), 10) + ", usec = 0 } " + e.BootTime.UTC().Format(time.ANSIC),
+		"kern.vm_guest":            "none",
+		"kern.maxfiles":            "1048576",
+		"kern.ipc.somaxconn":       "128",
 		"hw.machine":               "amd64",
 		"hw.machine_arch":          "amd64",
 		"hw.model":                 hwModel,
 		"hw.ncpu":                  strconv.Itoa(e.Cores),
 		"hw.physmem":               "34284126208",
+		"hw.realmem":               "34359738368",
 		"hw.usermem":               "32914210816",
 		"hw.pagesize":              "4096",
+		"hw.hv_vendor":             "",
+		"vm.loadavg":               "{ 0.12 0.15 0.11 }",
 		"security.jail.jailed":     "0",
 		"vfs.zfs.arc.max":          "25769803776",
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
 	}
-	noName := false
-	var keys []string
-	for _, arg := range p.Args[1:] {
-		if arg == "-n" {
-			noName = true
-			continue
+	lookup := func(key string) (string, bool) {
+		if val, ok := proc.Sh.FS.Meta("sysctl:" + key); ok {
+			return val, true
 		}
-		if arg == "-a" {
-			keys = nil
-			continue
-		}
-		if !strings.HasPrefix(arg, "-") {
-			keys = append(keys, arg)
-		}
+		val, ok := defaults[key]
+		return val, ok
 	}
-	if len(keys) == 0 {
-		order := []string{
-			"kern.ostype", "kern.osrelease", "kern.osrevision", "kern.version", "kern.hostname",
-			"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu", "hw.physmem", "hw.usermem",
-			"hw.pagesize", "security.jail.jailed", "vfs.zfs.arc.max",
-			"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
+	noName := false
+	ignoreUnknown := false
+	quiet := false
+	var specs []string
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'n':
+					noName = true
+				case 'i', 'e':
+					ignoreUnknown = true
+				case 'q':
+					quiet = true
+				case 'a':
+					specs = nil
+				default:
+				}
+			}
+			continue
 		}
+		specs = append(specs, arg)
+	}
+	if len(specs) == 0 {
 		for _, k := range order {
-			p.Printf("%s: %s\n", k, kv[k])
+			val, _ := lookup(k)
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s: %s\n", k, val)
+			}
 		}
 		return 0
 	}
 	status := 0
-	for _, k := range keys {
-		val, ok := kv[k]
-		if !ok {
-			p.Errorf("sysctl: unknown oid '%s'", k)
-			status = 1
+	for _, spec := range specs {
+		if k, newVal, isWrite := strings.Cut(spec, "="); isWrite {
+			oldVal, ok := lookup(k)
+			if !ok {
+				if !ignoreUnknown {
+					proc.Errorf("sysctl: unknown oid '%s'", k)
+					status = 1
+				}
+				continue
+			}
+			if proc.Sh.FS.User != "root" {
+				proc.Errorf("sysctl: oid '%s' is read only: Operation not permitted", k)
+				status = 1
+				continue
+			}
+			proc.Sh.FS.SetMeta("sysctl:"+k, newVal)
+			if !quiet {
+				proc.Printf("%s: %s -> %s\n", k, oldVal, newVal)
+			}
 			continue
 		}
-		if noName {
-			p.Printf("%s\n", val)
-		} else {
-			p.Printf("%s: %s\n", k, val)
+		if val, ok := lookup(spec); ok {
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s: %s\n", spec, val)
+			}
+			continue
+		}
+		prefix := spec + "."
+		matched := false
+		for _, k := range order {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			matched = true
+			val, _ := lookup(k)
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s: %s\n", k, val)
+			}
+		}
+		if !matched && !ignoreUnknown {
+			proc.Errorf("sysctl: unknown oid '%s'", spec)
+			status = 1
 		}
 	}
 	return status
+}
+
+func cmdPciconf(_ context.Context, proc *shell.Proc) int {
+	verbose := false
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "v") {
+			verbose = true
+		}
+	}
+	type pciEntry struct {
+		header   string
+		vendor   string
+		device   string
+		class    string
+		subclass string
+	}
+	entries := []pciEntry{
+		{
+			header:   "hostb0@pci0:0:0:0:\tclass=0x060000 rev=0x07 hdr=0x00 vendor=0x8086 device=0x2020 subvendor=0x15d9 subdevice=0x0960",
+			vendor:   "Intel Corporation",
+			device:   "Sky Lake-E DMI3 Registers",
+			class:    "bridge",
+			subclass: "HOST-PCI",
+		},
+		{
+			header:   "nvidia0@pci0:1:0:0:\tclass=0x030200 rev=0xa1 hdr=0x00 vendor=0x10de device=0x27b8 subvendor=0x10de subdevice=0x16da",
+			vendor:   "NVIDIA Corporation",
+			device:   "AD104GL [L4]",
+			class:    "display",
+			subclass: "3D",
+		},
+		{
+			header:   "igb0@pci0:2:0:0:\tclass=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1521 subvendor=0x15d9 subdevice=0x1521",
+			vendor:   "Intel Corporation",
+			device:   "I350 Gigabit Network Connection",
+			class:    "network",
+			subclass: "ethernet",
+		},
+		{
+			header:   "nvme0@pci0:3:0:0:\tclass=0x010802 rev=0x00 hdr=0x00 vendor=0x8086 device=0x0a54 subvendor=0x8086 subdevice=0x4702",
+			vendor:   "Intel Corporation",
+			device:   "NVMe Datacenter SSD [3DNAND, Beta Rock Controller]",
+			class:    "mass storage",
+			subclass: "NVM",
+		},
+		{
+			header:   "nvme1@pci0:4:0:0:\tclass=0x010802 rev=0x00 hdr=0x00 vendor=0x8086 device=0x0a54 subvendor=0x8086 subdevice=0x4702",
+			vendor:   "Intel Corporation",
+			device:   "NVMe Datacenter SSD [3DNAND, Beta Rock Controller]",
+			class:    "mass storage",
+			subclass: "NVM",
+		},
+	}
+	for _, entry := range entries {
+		proc.Printf("%s\n", entry.header)
+		if verbose {
+			proc.Printf("    vendor     = '%s'\n", entry.vendor)
+			proc.Printf("    device     = '%s'\n", entry.device)
+			proc.Printf("    class      = %s\n", entry.class)
+			proc.Printf("    subclass   = %s\n", entry.subclass)
+		}
+	}
+	return 0
 }
 
 func cmdDmesg(_ context.Context, p *shell.Proc) int {
@@ -270,6 +405,7 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 		"real memory  = 34359738368 (32768 MB)",
 		"avail memory = 33284126208 (31742 MB)",
 		"FreeBSD/SMP: Multiprocessor System Detected: 8 CPUs",
+		"nvidia0: <NVIDIA L4> on vgapci0",
 		"igb0: <Intel(R) I350 (Copper)> mem 0xd2100000-0xd21fffff at device 0.0 on pci2",
 		"igb0: Ethernet address: " + defaultMAC,
 		"nvme0: <Generic NVMe Device> mem 0xd2200000-0xd2203fff at device 0.0 on pci3",

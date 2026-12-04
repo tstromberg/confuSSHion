@@ -1245,10 +1245,15 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 		user = args[1]
 		args = args[2:]
 	}
-	cronPath := "/var/spool/cron/crontabs/" + user
+	cronDir := "/var/spool/cron/crontabs"
+	cronPath := cronDir + "/" + user
 	if len(args) == 0 {
-		p.Errorf("crontab: usage: crontab [file | -e | -l | -r]")
-		return 1
+		// Piped `echo ... | crontab` installs from stdin when non-interactive.
+		if p.Sh.TTY != nil {
+			p.Errorf("crontab: usage: crontab [file | -e | -l | -r]")
+			return 1
+		}
+		args = []string{"-"}
 	}
 	switch args[0] {
 	case "-l":
@@ -1272,6 +1277,10 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 		data, err := readInput(p, args[0])
 		if err != nil {
 			p.Errorf("crontab: can't open %s: %s", args[0], vfsErrMsg(err))
+			return 1
+		}
+		if err := mkdirAll(p.Sh.FS, cronDir, 0o755); err != nil {
+			p.Errorf("crontab: %s: %s", cronDir, vfsErrMsg(err))
 			return 1
 		}
 		if err := p.Sh.FS.WriteFile(cronPath, data, 0o600, false); err != nil {

@@ -26,7 +26,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	for name, fn := range solaris11.PortableCommands() {
-		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
+		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
 	reg(shell.Sh, "/bin/ksh", "/bin/sh")
 	reg(shell.Bash, "/usr/local/bin/bash")
@@ -35,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdArch, "/usr/bin/arch", "/usr/bin/machine")
 	reg(e.cmdHostname, "/bin/hostname")
 	reg(e.cmdSysctl, "/sbin/sysctl")
+	reg(cmdPcidump, "/usr/sbin/pcidump")
 	reg(e.cmdDmesg, "/sbin/dmesg")
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
@@ -154,64 +155,139 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
-	kv := map[string]string{
+func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
+	order := []string{
+		"kern.ostype", "kern.osrelease", "kern.version", "kern.hostname",
+		"kern.boottime", "kern.securelevel",
+		"hw.machine", "hw.model", "hw.vendor", "hw.product",
+		"hw.ncpu", "hw.ncpuonline", "hw.cpuspeed",
+		"hw.physmem", "hw.usermem", "hw.pagesize",
+		"vm.loadavg",
+		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
+	}
+	defaults := map[string]string{
 		"kern.ostype":              "OpenBSD",
 		"kern.osrelease":           osRelease,
 		"kern.version":             "OpenBSD " + osRelease + " (GENERIC.MP) #0: Thu Oct  8 12:14:22 MDT 2026",
 		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
+		"kern.boottime":            e.BootTime.UTC().Format(time.ANSIC),
 		"kern.securelevel":         "1",
 		"hw.machine":               "arm64",
 		"hw.model":                 hwModel,
+		"hw.vendor":                "Raspberry Pi Foundation",
+		"hw.product":               "Raspberry Pi 4 Model B",
 		"hw.ncpu":                  strconv.Itoa(e.Cores),
 		"hw.ncpuonline":            strconv.Itoa(e.Cores),
+		"hw.cpuspeed":              "1500",
 		"hw.physmem":               "4159500288",
 		"hw.usermem":               "4110213120",
 		"hw.pagesize":              "4096",
+		"vm.loadavg":               "0.05 0.07 0.04",
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
 	}
-	noName := false
-	var keys []string
-	for _, arg := range p.Args[1:] {
-		if arg == "-n" {
-			noName = true
-			continue
+	lookup := func(key string) (string, bool) {
+		if val, ok := proc.Sh.FS.Meta("sysctl:" + key); ok {
+			return val, true
 		}
-		if arg == "-a" {
-			keys = nil
-			continue
-		}
-		if !strings.HasPrefix(arg, "-") {
-			keys = append(keys, arg)
-		}
+		val, ok := defaults[key]
+		return val, ok
 	}
-	if len(keys) == 0 {
-		order := []string{
-			"kern.ostype", "kern.osrelease", "kern.version", "kern.hostname", "kern.securelevel",
-			"hw.machine", "hw.model", "hw.ncpu", "hw.ncpuonline", "hw.physmem", "hw.usermem",
-			"hw.pagesize", "net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
+	noName := false
+	var specs []string
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'n':
+					noName = true
+				case 'a':
+					specs = nil
+				default:
+				}
+			}
+			continue
 		}
+		specs = append(specs, arg)
+	}
+	if len(specs) == 0 {
 		for _, k := range order {
-			p.Printf("%s=%s\n", k, kv[k])
+			val, _ := lookup(k)
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s=%s\n", k, val)
+			}
 		}
 		return 0
 	}
 	status := 0
-	for _, k := range keys {
-		val, ok := kv[k]
-		if !ok {
-			p.Errorf("sysctl: %s: value is not available", k)
-			status = 1
+	for _, spec := range specs {
+		if k, newVal, isWrite := strings.Cut(spec, "="); isWrite {
+			oldVal, ok := lookup(k)
+			if !ok {
+				proc.Errorf("sysctl: %s: value is not available", k)
+				status = 1
+				continue
+			}
+			if proc.Sh.FS.User != "root" {
+				proc.Errorf("sysctl: %s: Operation not permitted", k)
+				status = 1
+				continue
+			}
+			proc.Sh.FS.SetMeta("sysctl:"+k, newVal)
+			proc.Printf("%s: %s -> %s\n", k, oldVal, newVal)
 			continue
 		}
-		if noName {
-			p.Printf("%s\n", val)
-		} else {
-			p.Printf("%s=%s\n", k, val)
+		if val, ok := lookup(spec); ok {
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s=%s\n", spec, val)
+			}
+			continue
+		}
+		prefix := spec + "."
+		matched := false
+		for _, k := range order {
+			if !strings.HasPrefix(k, prefix) {
+				continue
+			}
+			matched = true
+			val, _ := lookup(k)
+			if noName {
+				proc.Printf("%s\n", val)
+			} else {
+				proc.Printf("%s=%s\n", k, val)
+			}
+		}
+		if !matched {
+			proc.Errorf("sysctl: %s: value is not available", spec)
+			status = 1
 		}
 	}
 	return status
+}
+
+func cmdPcidump(_ context.Context, proc *shell.Proc) int {
+	verbose := false
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "v") {
+			verbose = true
+		}
+	}
+	proc.Printf("Domain /dev/pci0:\n")
+	proc.Printf(" 0:0:0: Broadcom BCM2711\n")
+	if verbose {
+		proc.Printf("\t0x0000: Vendor ID: 14e4, Product ID: 2711\n")
+		proc.Printf("\t0x0008: Class: 06 bridge, Subclass: 04 PCI\n")
+	}
+	proc.Printf(" 1:0:0: VIA VL805 xHCI\n")
+	if verbose {
+		proc.Printf("\t0x0000: Vendor ID: 1106, Product ID: 3483\n")
+		proc.Printf("\t0x0008: Class: 0c serial bus, Subclass: 03 USB\n")
+	}
+	return 0
 }
 
 func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {

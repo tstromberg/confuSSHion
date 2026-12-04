@@ -93,6 +93,7 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 type Overlay struct {
 	nodes      map[string]*Node // a nil node marks a deleted base path
 	sourceURLs map[string]string
+	meta       map[string]string
 	onWrite    func(p string, data []byte)
 	onRead     func(p string, data []byte)
 	onChange   func(p string, n *Node, removed bool)
@@ -105,8 +106,34 @@ func NewOverlay(onWrite func(p string, data []byte)) *Overlay {
 	return &Overlay{
 		nodes:      make(map[string]*Node),
 		sourceURLs: make(map[string]string),
+		meta:       make(map[string]string),
 		onWrite:    onWrite,
 	}
+}
+
+// SetMeta records an arbitrary bounded per-IP key/value pair (e.g. writable
+// BSD sysctl overrides) isolated to this overlay without creating VFS files.
+func (o *Overlay) SetMeta(key, val string) {
+	if o == nil || key == "" {
+		return
+	}
+	o.mu.Lock()
+	if len(o.meta) >= MaxNodes {
+		clear(o.meta)
+	}
+	o.meta[key] = val
+	o.mu.Unlock()
+}
+
+// Meta returns the per-IP metadata value for key, if set.
+func (o *Overlay) Meta(key string) (string, bool) {
+	if o == nil || key == "" {
+		return "", false
+	}
+	o.mu.RLock()
+	val, ok := o.meta[key]
+	o.mu.RUnlock()
+	return val, ok
 }
 
 // SetSourceURL records the provenance URL (e.g. http/https/ftp/scp/sftp) from
@@ -206,6 +233,22 @@ func (f *FS) SourceURL(p string) string {
 		return ""
 	}
 	return f.Over.SourceURL(p)
+}
+
+// SetMeta records a per-overlay key/value pair (e.g. writable sysctl overrides).
+func (f *FS) SetMeta(key, val string) {
+	if f == nil || f.Over == nil {
+		return
+	}
+	f.Over.SetMeta(key, val)
+}
+
+// Meta returns a per-overlay key/value pair, if present.
+func (f *FS) Meta(key string) (string, bool) {
+	if f == nil || f.Over == nil {
+		return "", false
+	}
+	return f.Over.Meta(key)
 }
 
 // Lstat returns the node at p. A final symbolic link is not followed.

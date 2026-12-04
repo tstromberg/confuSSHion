@@ -21,14 +21,19 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
 		"/home", "/home/debian", "/home/ops", "/home/ops/.ssh",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/device-tree",
-		"/proc/sys", "/proc/sys/kernel",
+		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",
+		"/proc/sys/net", "/proc/sys/net/core", "/proc/sys/net/ipv4",
+		"/proc/sys/net/ipv6", "/proc/sys/net/ipv6/conf", "/proc/sys/net/ipv6/conf/all",
 		"/root", "/root/.ssh", "/run", "/run/sshd", "/sbin", "/srv", "/srv/build",
 		"/sys", "/sys/block", "/sys/block/mmcblk0", "/sys/block/nvme0n1",
+		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/sys/class", "/sys/class/net", "/sys/class/net/end0",
 		"/sys/firmware", "/sys/firmware/devicetree", "/sys/firmware/devicetree/base",
 		"/tmp", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/sbin",
-		"/var", "/var/cache", "/var/lib", "/var/lib/dpkg", "/var/log", "/var/mail", "/var/tmp",
+		"/var", "/var/cache", "/var/lib", "/var/lib/dpkg", "/var/log", "/var/mail",
+		"/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/tmp",
 	} {
 		// Preserve usrmerge symlinks (/bin -> usr/bin, /sbin -> usr/sbin, /lib -> usr/lib)
 		// when present in the real Debian 13 rootfs.
@@ -134,7 +139,12 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 			"Active:          1421880 kB\n"+
 			"Inactive:        1289412 kB\n"+
 			"SwapTotal:       2097148 kB\n"+
-			"SwapFree:        2097148 kB\n",
+			"SwapFree:        2097148 kB\n"+
+			"HugePages_Total:       0\n"+
+			"HugePages_Free:        0\n"+
+			"HugePages_Rsvd:        0\n"+
+			"HugePages_Surp:        0\n"+
+			"Hugepagesize:       2048 kB\n",
 		e.Hardware.MemoryKB,
 	)
 	setFile(nodes, "/proc/meminfo", meminfo, 0o444, "root", "root", mtime)
@@ -175,6 +185,22 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/ostype", "Linux\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/version", kernelVersion+"\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/pid_max", "4194304\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/randomize_va_space", "2\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/kptr_restrict", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/dmesg_restrict", "1\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/unprivileged_bpf_disabled", "2\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/unprivileged_userns_clone", "1\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/nr_hugepages", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/swappiness", "60\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/overcommit_memory", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/max_map_count", "65530\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/ipv4/ip_forward", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/ipv6/conf/all/forwarding", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/core/somaxconn", "4096\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/fs/file-max", "9223372036854775807\n", 0o644, "root", "root", mtime)
 
 	var mounts strings.Builder
 	mounts.WriteString("proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n")
@@ -212,6 +238,12 @@ func (e *Env) populateSys(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/sys/class/net/end0/operstate", "up\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/sys/class/net/end0/speed", "1000\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/sys/firmware/devicetree/base/model", e.Hardware.Model+"\x00", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/vendor", "0x1556\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/device", "0x1111\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/class", "0x060400\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/vendor", "0x144d\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/device", "0xa808\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/class", "0x010802\n", 0o444, "root", "root", mtime)
 }
 
 func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -290,6 +322,12 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		"SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n\n"+
 			"17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly\n"+
 			"25 6\t* * *\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }\n",
+		0o644, "root", "root", mtime,
+	)
+	setFile(nodes, "/etc/sysctl.conf",
+		"# /etc/sysctl.conf - Configuration file for setting system variables\n"+
+			"kernel.dmesg_restrict = 1\n"+
+			"net.core.somaxconn = 4096\n",
 		0o644, "root", "root", mtime,
 	)
 
@@ -419,15 +457,16 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 
 	usrBinTools := []string{
 		"bash", "sh", "dash", "true", "false", "echo", "test", "[",
-		"sleep", "nohup", "pwd", "env", "which", "basename", "dirname",
+		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux",
+		"pwd", "env", "which", "basename", "dirname",
 		"readlink", "seq", "xargs", "renice", "strip", "cat", "more", "less",
 		"rm", "mkdir", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",
-		"find", "file", "strings", "dd", "tar", "gzip", "gunzip",
+		"find", "file", "strings", "dd", "tar", "gzip", "gunzip", "unzip",
 		"sha256sum", "sha512sum", "sha1sum", "md5sum", "base64", "openssl",
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq",
 		"cut", "tr", "sed", "awk", "date", "whoami", "crontab",
 		"man", "apropos", "whatis",
-		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk",
+		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "chattr", "lsattr",
 		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
@@ -449,7 +488,8 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		}
 	}
 	usrSbinTools := []string{
-		"sshd", "ip", "ifconfig", "shutdown", "reboot", "halt", "poweroff", "cron", "init",
+		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode",
+		"shutdown", "reboot", "halt", "poweroff", "cron", "init",
 	}
 	for _, name := range usrSbinTools {
 		p := "/usr/sbin/" + name

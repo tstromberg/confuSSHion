@@ -169,16 +169,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	installStubs("/usr/bin", []string{
 		"awk", "basename", "crontab", "cut", "dirname", "env", "false", "fetch", "file", "find",
 		"grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "killall", "last", "less", "man",
-		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nohup", "openssl", "passwd", "pgrep", "pkill",
-		"readlink", "renice", "scp", "sed", "seq", "sha1sum", "sha256sum", "sha512sum",
+		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "openssl", "passwd", "pgrep", "pkill",
+		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
 		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",
-		"top", "touch", "tr", "true", "uname", "uniq", "uptime", "vmstat", "w", "wc", "which",
+		"timeout", "top", "touch", "tr", "true", "uname", "uniq", "unzip", "uptime", "vmstat", "w", "wc", "which",
 		"who", "whoami", "xargs",
 	})
 	installStubs("/usr/sbin", []string{
-		"chown", "cron", "jls", "pkg", "service", "sshd",
+		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd",
 	})
-	installStubs("/usr/local/bin", []string{"bash", "curl", "wget", "sudo"})
+	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {

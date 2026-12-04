@@ -674,71 +674,140 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdSystemctl(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdSystemctl(_ context.Context, proc *shell.Proc) int {
+	nowFlag := false
 	var pos []string
-	for _, arg := range p.Args[1:] {
+	for _, arg := range proc.Args[1:] {
+		if arg == "--now" {
+			nowFlag = true
+			continue
+		}
 		if !strings.HasPrefix(arg, "-") {
 			pos = append(pos, arg)
 		}
 	}
 	if len(pos) == 0 || pos[0] == "list-units" {
-		p.Printf("  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION\n")
+		proc.Printf("  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION\n")
 		for _, u := range e.Units {
-			p.Printf("  %-27s %-6s %-6s %-7s %s\n", u.Name, u.Load, u.Active, u.Sub, u.Description)
+			proc.Printf("  %-27s %-6s %-6s %-7s %s\n", u.Name, u.Load, u.Active, u.Sub, u.Description)
 		}
-		p.Printf("\n%d loaded units listed.\n", len(e.Units))
+		proc.Printf("\n%d loaded units listed.\n", len(e.Units))
 		return 0
 	}
 	switch pos[0] {
 	case "status":
-		target := ""
-		if len(pos) > 1 {
-			target = pos[1]
-			if !strings.Contains(target, ".") {
-				target += ".service"
-			}
-		}
-		if target == "" {
-			p.Printf("● %s\n    State: running\n     Units: %d loaded\n", e.Config.Hostname, len(e.Units))
-			return 0
-		}
-		for _, u := range e.Units {
-			if u.Name != target {
-				continue
-			}
-			p.Printf("● %s - %s\n", u.Name, u.Description)
-			p.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
-			p.Printf("     Active: active (%s) since %s UTC\n", u.Sub, u.Since.Format("Mon 2006-01-02 15:04:05"))
-			if u.MainPID > 0 {
-				p.Printf("   Main PID: %d\n", u.MainPID)
-			}
-			return 0
-		}
-		p.Errorf("Unit %s could not be found.", target)
-		return 4
+		return e.systemctlStatus(proc, pos[1:])
 	case "is-active":
-		if len(pos) < 2 {
-			return 3
+		return e.systemctlIsActive(proc, pos[1:])
+	case "daemon-reload":
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("Failed to daemon-reload: Interactive authentication required.")
+			return 1
 		}
-		target := pos[1]
-		if !strings.Contains(target, ".") {
-			target += ".service"
-		}
-		for _, u := range e.Units {
-			if u.Name == target {
-				p.Printf("%s\n", u.Active)
-				return 0
-			}
-		}
-		p.Printf("inactive\n")
-		return 3
+		return 0
+	case "enable", "disable", "start", "stop", "restart", "reload":
+		return systemctlMutate(proc, pos[0], pos[1:], nowFlag)
 	default:
-		if p.Sh.FS.User != "root" {
-			p.Errorf("Failed to %s: Interactive authentication required.", pos[0])
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("Failed to %s: Interactive authentication required.", pos[0])
 			return 1
 		}
 		return 0
 	}
+}
+
+func normalizeSystemdUnit(name string) string {
+	if !strings.Contains(name, ".") {
+		return name + ".service"
+	}
+	return name
+}
+
+func (e *Env) systemctlStatus(proc *shell.Proc, targets []string) int {
+	if len(targets) == 0 {
+		proc.Printf("● %s\n    State: running\n     Units: %d loaded\n", e.Config.Hostname, len(e.Units))
+		return 0
+	}
+	target := normalizeSystemdUnit(targets[0])
+	for _, u := range e.Units {
+		if u.Name != target {
+			continue
+		}
+		proc.Printf("● %s - %s\n", u.Name, u.Description)
+		proc.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
+		proc.Printf("     Active: active (%s) since %s UTC\n", u.Sub, u.Since.Format("Mon 2006-01-02 15:04:05"))
+		if u.MainPID > 0 {
+			proc.Printf("   Main PID: %d\n", u.MainPID)
+		}
+		return 0
+	}
+	_, etcErr := proc.Sh.FS.Stat("/etc/systemd/system/" + target)
+	_, libErr := proc.Sh.FS.Stat("/usr/lib/systemd/system/" + target)
+	if etcErr == nil || libErr == nil {
+		state, _ := proc.Sh.FS.Meta("systemctl:active:" + target)
+		enabled := "disabled"
+		if en, ok := proc.Sh.FS.Meta("systemctl:enabled:" + target); ok && en == "1" {
+			enabled = "enabled"
+		}
+		proc.Printf("● %s\n", target)
+		proc.Printf("     Loaded: loaded (/etc/systemd/system/%s; %s; preset: enabled)\n", target, enabled)
+		if state == "active" {
+			proc.Printf("     Active: active (running)\n")
+			return 0
+		}
+		proc.Printf("     Active: inactive (dead)\n")
+		return 3
+	}
+	proc.Errorf("Unit %s could not be found.", target)
+	return 4
+}
+
+func (e *Env) systemctlIsActive(proc *shell.Proc, targets []string) int {
+	if len(targets) == 0 {
+		return 3
+	}
+	target := normalizeSystemdUnit(targets[0])
+	for _, u := range e.Units {
+		if u.Name == target {
+			proc.Printf("%s\n", u.Active)
+			return 0
+		}
+	}
+	if state, ok := proc.Sh.FS.Meta("systemctl:active:" + target); ok && state == "active" {
+		proc.Printf("active\n")
+		return 0
+	}
+	proc.Printf("inactive\n")
+	return 3
+}
+
+func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag bool) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("Failed to %s: Interactive authentication required.", action)
+		return 1
+	}
+	for _, name := range targets {
+		unit := normalizeSystemdUnit(name)
+		switch action {
+		case "enable":
+			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "1")
+			proc.Printf("Created symlink /etc/systemd/system/multi-user.target.wants/%s → /etc/systemd/system/%s.\n", unit, unit)
+			if nowFlag {
+				proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+			}
+		case "disable":
+			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "0")
+			if nowFlag {
+				proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+			}
+		case "start", "restart", "reload":
+			proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+		case "stop":
+			proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+		default:
+		}
+	}
+	return 0
 }
 
 func (*Env) cmdJournalctl(_ context.Context, p *shell.Proc) int {

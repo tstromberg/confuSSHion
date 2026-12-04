@@ -54,7 +54,11 @@ func ensureManBinary(nodes map[string]*vfs.Node) {
 	stub[17] = 2                      // ET_EXEC
 	stub[19] = 18                     // EM_SPARC32PLUS
 	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
-	for _, p := range []string{"/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis"} {
+	for _, p := range []string{
+		"/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis",
+		"/usr/bin/scanpci", "/usr/bin/setsid", "/usr/bin/nice",
+		"/usr/bin/timeout", "/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip",
+	} {
 		if nodes[p] == nil {
 			nodes[p] = &vfs.Node{
 				Mode:   0o555,

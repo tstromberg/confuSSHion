@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"io/fs"
@@ -22,6 +23,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 	t.Helper()
 	solNodes := map[string]*vfs.Node{
 		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/tmp":         {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
 		"/usr":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
 		"/usr/bin":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
 		"/usr/sbin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
@@ -34,7 +36,9 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 		"/usr/bin/echo", "/usr/bin/head", "/usr/bin/grep", "/usr/bin/ls",
 		"/usr/bin/tr", "/usr/bin/awk", "/usr/bin/wc", "/usr/bin/rm",
 		"/usr/bin/mkdir", "/usr/bin/chmod", "/usr/bin/pkill", "/usr/bin/pgrep",
-		"/usr/bin/sudo", "/usr/bin/pfexec",
+		"/usr/bin/sudo", "/usr/bin/pfexec", "/usr/bin/crontab",
+		"/usr/bin/setsid", "/usr/bin/nice", "/usr/bin/timeout",
+		"/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip", "/usr/bin/scanpci",
 	} {
 		solNodes[bin] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "bin", Size: 64, Source: bytes.NewReader(make([]byte, 64))}
 	}
@@ -301,6 +305,221 @@ func TestUnameVariationsAcrossAllDistros(t *testing.T) {
 				if rc != 0 || strings.TrimSpace(out) != "SunOS Solaris" {
 					t.Errorf("solaris /usr/gnu/bin/uname => code=%d out=%q, want 'SunOS Solaris'", rc, out)
 				}
+			}
+		})
+	}
+}
+
+type testShell struct {
+	sh     *shell.Shell
+	fsys   *vfs.FS
+	stdout *bytes.Buffer
+	stderr *bytes.Buffer
+}
+
+func newTestShell(t *testing.T, p env.Persona, user string) testShell {
+	t.Helper()
+	usr, ok := p.LookupPersonaUser(user)
+	home := usr.Home
+	if !ok {
+		home = "/tmp"
+	}
+	fsys := &vfs.FS{
+		Base:  p.Info().Base,
+		Over:  vfs.NewOverlay(nil),
+		User:  usr.Name,
+		Group: usr.Group,
+	}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, home, p.InitialEnv(usr.Name))
+	sh.Cmds = p.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, proc *shell.Proc) int {
+		t.Errorf("[%s] unexpected LLM fallback for path=%q args=%q", p.Info().Name, proc.Path, proc.Args)
+		return 99
+	}
+	return testShell{sh: sh, fsys: fsys, stdout: &outBuf, stderr: &errBuf}
+}
+
+func TestDebianSysctlAndMinerPrep(t *testing.T) {
+	personas := testPersonas(t)
+	ts := newTestShell(t, personas["debian-riscv"], "root")
+
+	if rc := ts.sh.RunCommand(t.Context(), `sysctl -w vm.nr_hugepages=1280`); rc != 0 {
+		t.Fatalf("sysctl -w exit=%d out=%q", rc, ts.stdout.String())
+	}
+	if !strings.Contains(ts.stdout.String(), "vm.nr_hugepages = 1280") {
+		t.Errorf("sysctl -w output = %q", ts.stdout.String())
+	}
+	ts.stdout.Reset()
+	if rc := ts.sh.RunCommand(t.Context(), `sysctl -n vm.nr_hugepages`); rc != 0 || strings.TrimSpace(ts.stdout.String()) != "1280" {
+		t.Errorf("sysctl -n vm.nr_hugepages => rc=%d out=%q", rc, ts.stdout.String())
+	}
+	raw, err := ts.fsys.ReadFile("/proc/sys/vm/nr_hugepages")
+	if err != nil || strings.TrimSpace(string(raw)) != "1280" {
+		t.Errorf("/proc/sys/vm/nr_hugepages => %q err=%v", string(raw), err)
+	}
+
+	ts.stdout.Reset()
+	if rc := ts.sh.RunCommand(t.Context(), `sysctl -a`); rc != 0 || !strings.Contains(ts.stdout.String(), "vm.nr_hugepages = 1280") {
+		t.Errorf("sysctl -a => rc=%d out=%q", rc, ts.stdout.String())
+	}
+
+	// Non-root cannot write sysctl keys (Debian non-root PATH omits /sbin).
+	tsUser := newTestShell(t, personas["debian-riscv"], "debian")
+	if rc := tsUser.sh.RunCommand(t.Context(), `/sbin/sysctl -w vm.nr_hugepages=1280`); rc == 0 {
+		t.Errorf("non-root sysctl -w unexpectedly succeeded")
+	}
+	if !strings.Contains(tsUser.stderr.String(), "permission denied") {
+		t.Errorf("non-root sysctl stderr = %q", tsUser.stderr.String())
+	}
+
+	// Hardware & module probes.
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{`lspci -nn`, "NVMe"},
+		{`lsmod`, "nvme"},
+		{`modprobe msr`, ""},
+		{`dmidecode`, "dmidecode"},
+		{`grep HugePages_Total /proc/meminfo`, "HugePages_Total"},
+	} {
+		ts.stdout.Reset()
+		if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+			t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+		}
+	}
+
+	// Dropped systemd unit lifecycle.
+	if err := ts.fsys.WriteFile("/etc/systemd/system/worker.service", []byte("[Unit]\nDescription=worker\n"), 0o644, false); err != nil {
+		t.Fatalf("write unit: %v", err)
+	}
+	ts.stdout.Reset()
+	if rc := ts.sh.RunCommand(t.Context(),
+		`systemctl daemon-reload && systemctl enable --now worker.service && systemctl is-active worker`,
+	); rc != 0 || !strings.Contains(ts.stdout.String(), "active\n") {
+		t.Errorf("systemctl custom unit => rc=%d out=%q", rc, ts.stdout.String())
+	}
+}
+
+func TestBSDAndSolarisSysctlAndPCI(t *testing.T) {
+	personas := testPersonas(t)
+
+	t.Run("freebsd-amd64", func(t *testing.T) {
+		ts := newTestShell(t, personas["freebsd-amd64"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`sysctl -n kern.vm_guest`, "none"},
+			{`sysctl hw`, "hw.model:"},
+			{`sysctl net.inet.ip.forwarding=1 && sysctl -n net.inet.ip.forwarding`, "0 -> 1\n1\n"},
+			{`pciconf -lv`, "NVIDIA"},
+			{`nvidia-smi`, "NVIDIA L4"},
+			{`nvidia-smi -L`, "GPU 0: NVIDIA L4"},
+			{`nvidia-smi --query-gpu=name,memory.total,utilization.gpu --format=csv,noheader`, "NVIDIA L4, 24576 MiB"},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+	})
+
+	t.Run("openbsd-arm64", func(t *testing.T) {
+		ts := newTestShell(t, personas["openbsd-arm64"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`sysctl hw`, "hw.product=Raspberry Pi 4 Model B"},
+			{`sysctl net.inet.ip.forwarding=1 && sysctl -n net.inet.ip.forwarding`, "0 -> 1\n1\n"},
+			{`pcidump -v`, "Broadcom BCM2711"},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+	})
+
+	t.Run("solaris11", func(t *testing.T) {
+		out, rc := runNoLLM(t, personas["solaris11"], "root", `scanpci`)
+		if rc != 0 || !strings.Contains(out, "Oracle Corporation") {
+			t.Errorf("scanpci => rc=%d out=%q", rc, out)
+		}
+	})
+}
+
+func TestCrossDistroLaunchersCrontabAndUnzip(t *testing.T) {
+	personas := testPersonas(t)
+
+	// Build a zip containing a normal file and a path-traversal attempt.
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	w1, err := zw.Create("miner/config.json")
+	if err != nil {
+		t.Fatalf("zip create: %v", err)
+	}
+	if _, wErr := w1.Write([]byte(`{"pool":"stratum+tcp://example.invalid:3333"}`)); wErr != nil {
+		t.Fatalf("zip write: %v", wErr)
+	}
+	w2, err := zw.Create("../../etc/evil")
+	if err != nil {
+		t.Fatalf("zip create traversal: %v", err)
+	}
+	if _, wErr := w2.Write([]byte("nope")); wErr != nil {
+		t.Fatalf("zip write traversal: %v", wErr)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+
+	for name, persona := range personas {
+		t.Run(name, func(t *testing.T) {
+			user := "root"
+			if name == "haiku" {
+				user = "user"
+			}
+			ts := newTestShell(t, persona, user)
+
+			for _, cmd := range []string{
+				`setsid echo setsid-ok`,
+				`nice -n 10 echo nice-ok`,
+				`timeout 5 echo timeout-ok`,
+				`screen -dmS m echo screen-ok`,
+				`tmux new-session -d -s m echo tmux-ok`,
+			} {
+				ts.stdout.Reset()
+				if rc := ts.sh.RunCommand(t.Context(), cmd); rc != 0 {
+					t.Errorf("%s: %q => rc=%d out=%q", name, cmd, rc, ts.stdout.String())
+				}
+			}
+
+			// Piped crontab installation and read-back.
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(),
+				`echo "* * * * * /tmp/miner" | crontab - && crontab -l`,
+			); rc != 0 || !strings.Contains(ts.stdout.String(), "/tmp/miner") {
+				t.Errorf("%s: crontab pipe => rc=%d out=%q", name, rc, ts.stdout.String())
+			}
+
+			// Zip extraction with path-traversal containment.
+			if err := ts.fsys.WriteFile("/tmp/payload.zip", zipBuf.Bytes(), 0o644, false); err != nil {
+				t.Fatalf("%s: write zip: %v", name, err)
+			}
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), `unzip -q -o /tmp/payload.zip -d /tmp/unpacked`); rc != 0 {
+				t.Fatalf("%s: unzip => rc=%d out=%q", name, rc, ts.stdout.String())
+			}
+			cfg, err := ts.fsys.ReadFile("/tmp/unpacked/miner/config.json")
+			if err != nil || !strings.Contains(string(cfg), "stratum+tcp") {
+				t.Errorf("%s: extracted config.json => %q err=%v", name, string(cfg), err)
+			}
+			if _, err := ts.fsys.Stat("/etc/evil"); err == nil {
+				t.Errorf("%s: unzip path traversal escaped to /etc/evil!", name)
 			}
 		})
 	}
