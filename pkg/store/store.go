@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
 	client_version TEXT NOT NULL DEFAULT '',
 	accepted       INTEGER NOT NULL DEFAULT 1
 );
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_ip_accepted ON auth_attempts(remote_ip, accepted, id);
 
 CREATE TABLE IF NOT EXISTS session_connections (
 	sid TEXT PRIMARY KEY REFERENCES sessions(sid) ON DELETE CASCADE,
@@ -490,6 +491,25 @@ func (s *Store) RecordAuth(ctx context.Context, attempt *AuthAttempt) error {
 		return fmt.Errorf("record auth: %w", err)
 	}
 	return nil
+}
+
+// FirstAcceptedUser returns the first username accepted from remoteIP, or ""
+// if no login from remoteIP has been accepted yet.
+func (s *Store) FirstAcceptedUser(ctx context.Context, remoteIP string) (string, error) {
+	var user string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT user FROM auth_attempts
+		WHERE remote_ip = ? AND accepted = 1 AND user != ''
+		ORDER BY id ASC
+		LIMIT 1`, remoteIP,
+	).Scan(&user)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("first accepted user: %w", err)
+	}
+	return user, nil
 }
 
 // ListAuthAttempts returns authentication attempts recorded for sid.

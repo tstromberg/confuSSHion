@@ -54,6 +54,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdService, "/usr/sbin/service")
 	reg(cmdPkg, "/usr/sbin/pkg")
 	reg(cmdPfctl, "/sbin/pfctl")
+	reg(cmdIpfw, "/sbin/ipfw")
 	reg(e.cmdPs, "/bin/ps")
 	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
 	reg(cmdTop, "/usr/bin/top")
@@ -551,22 +552,120 @@ func cmdPkg(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func cmdPfctl(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("pfctl: /dev/pf: Permission denied")
+func cmdPfctl(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("pfctl: /dev/pf: Permission denied")
 		return 1
 	}
-	for _, arg := range p.Args[1:] {
-		if strings.Contains(arg, "r") {
-			p.Printf("block drop in all\npass out all flags S/SA keep state\n")
-			p.Printf("pass in on igb0 proto tcp from any to any port = ssh flags S/SA keep state\n")
+	enabled := true
+	if st, ok := proc.Sh.FS.Meta("fw:pf:enabled"); ok {
+		enabled = st == "1"
+	}
+	defaultRules := "block drop in all\npass out all flags S/SA keep state\n" +
+		"pass in on igb0 proto tcp from any to any port = ssh flags S/SA keep state\n"
+	rules, ok := proc.Sh.FS.Meta("fw:pf:rules")
+	if !ok {
+		rules = defaultRules
+	}
+
+	args := proc.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-d":
+			proc.Sh.FS.SetMeta("fw:pf:enabled", "0")
+			proc.Printf("pf disabled\n")
 			return 0
+		case arg == "-e":
+			proc.Sh.FS.SetMeta("fw:pf:enabled", "1")
+			proc.Printf("pf enabled\n")
+			return 0
+		case arg == "-F" && i+1 < len(args):
+			i++
+			what := args[i]
+			if what == "all" || what == "rules" {
+				proc.Sh.FS.SetMeta("fw:pf:rules", "")
+			}
+			proc.Printf("rules cleared\n")
+			return 0
+		case arg == "-f" && i+1 < len(args):
+			i++
+			data, err := proc.Sh.FS.ReadFile(proc.Abs(args[i]))
+			if err != nil {
+				proc.Errorf("pfctl: %s: No such file or directory", args[i])
+				return 1
+			}
+			proc.Sh.FS.SetMeta("fw:pf:rules", string(data))
+			return 0
+		case arg == "-sr" || (strings.HasPrefix(arg, "-s") && strings.Contains(arg, "r")):
+			proc.Printf("%s", rules)
+			return 0
+		case arg == "-sa":
+			proc.Printf("FILTER RULES:\n%s\n", rules)
+			proc.Printf("INFO:\nStatus: %s\n", pfStatusLine(enabled))
+			return 0
+		default:
 		}
 	}
-	p.Printf("Status: Enabled for 42 days 14:28:12           Debug: Urgent\n")
-	p.Printf("State Table                          Total             Rate\n")
-	p.Printf("  current entries                        6\n")
+	proc.Printf("Status: %s           Debug: Urgent\n", pfStatusLine(enabled))
+	proc.Printf("State Table                          Total             Rate\n")
+	proc.Printf("  current entries                        6\n")
 	return 0
+}
+
+func pfStatusLine(enabled bool) string {
+	if enabled {
+		return "Enabled for 42 days 14:28:12"
+	}
+	return "Disabled"
+}
+
+func cmdIpfw(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("ipfw: socket: Operation not permitted")
+		return 1
+	}
+	var pos []string
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) == 0 {
+		proc.Printf("usage: ipfw [options] command\n")
+		return 0
+	}
+	rules, ok := proc.Sh.FS.Meta("fw:ipfw:rules")
+	if !ok {
+		rules = "65535 allow ip from any to any"
+	}
+	switch pos[0] {
+	case "list", "show":
+		for line := range strings.Lines(rules) {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				proc.Printf("%s\n", trimmed)
+			}
+		}
+		return 0
+	case "flush":
+		proc.Sh.FS.SetMeta("fw:ipfw:rules", "65535 allow ip from any to any")
+		proc.Printf("Flushed all rules.\n")
+		return 0
+	case "add":
+		line := strings.Join(pos[1:], " ")
+		if line != "" {
+			if rules != "" {
+				rules = line + "\n" + rules
+			} else {
+				rules = line
+			}
+			proc.Sh.FS.SetMeta("fw:ipfw:rules", rules)
+			proc.Printf("%s\n", line)
+		}
+		return 0
+	default:
+		return 0
+	}
 }
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {

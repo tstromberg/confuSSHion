@@ -39,6 +39,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 		"/usr/bin/sudo", "/usr/bin/pfexec", "/usr/bin/crontab",
 		"/usr/bin/setsid", "/usr/bin/nice", "/usr/bin/timeout",
 		"/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip", "/usr/bin/scanpci",
+		"/usr/sbin/ipfstat", "/usr/sbin/ipf",
 	} {
 		solNodes[bin] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "bin", Size: 64, Source: bytes.NewReader(make([]byte, 64))}
 	}
@@ -523,4 +524,92 @@ func TestCrossDistroLaunchersCrontabAndUnzip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFirewallCommandsAcrossDistros(t *testing.T) {
+	personas := testPersonas(t)
+
+	t.Run("debian-riscv", func(t *testing.T) {
+		ts := newTestShell(t, personas["debian-riscv"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`iptables -L -n`, "Chain INPUT (policy ACCEPT)"},
+			{`iptables -A INPUT -p tcp --dport 3333 -j ACCEPT && iptables -S`, "--dport 3333"},
+			{`iptables-save`, "*filter"},
+			{`iptables -F && iptables -S`, "-P INPUT ACCEPT"},
+			{`ip6tables -V`, "ip6tables v1.8.11"},
+			{`nft list ruleset`, "table inet filter"},
+			{`nft flush ruleset && nft list ruleset`, ""},
+			{`ufw status`, "Status: active"},
+			{`ufw allow 8080/tcp && ufw status`, "8080/tcp"},
+			{`ufw disable && ufw status`, "Status: inactive"},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+		tsUser := newTestShell(t, personas["debian-riscv"], "debian")
+		if rc := tsUser.sh.RunCommand(t.Context(), `/sbin/iptables -L -n`); rc == 0 {
+			t.Error("non-root iptables should fail")
+		}
+		if rc := tsUser.sh.RunCommand(t.Context(), `/sbin/ufw status`); rc == 0 {
+			t.Error("non-root ufw should fail")
+		}
+	})
+
+	t.Run("freebsd-amd64", func(t *testing.T) {
+		ts := newTestShell(t, personas["freebsd-amd64"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`pfctl -sr`, "port = ssh"},
+			{`pfctl -d && pfctl -si`, "Status: Disabled"},
+			{`pfctl -e && pfctl -si`, "Status: Enabled"},
+			{`ipfw list`, "65535 allow ip from any to any"},
+			{`ipfw add 100 allow tcp from any to any 3333 && ipfw list`, "100 allow tcp"},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+	})
+
+	t.Run("openbsd-arm64", func(t *testing.T) {
+		ts := newTestShell(t, personas["openbsd-arm64"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`pfctl -sr`, "port = 22"},
+			{`pfctl -d && pfctl -si`, "Status: Disabled"},
+			{`pfctl -F rules && pfctl -sr`, ""},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+	})
+
+	t.Run("solaris11", func(t *testing.T) {
+		ts := newTestShell(t, personas["solaris11"], "root")
+		for _, tc := range []struct {
+			cmd  string
+			want string
+		}{
+			{`ipf -V`, "IP Filter: v4.1.9"},
+			{`ipfstat -io`, "port = 22"},
+			{`ipf -Fa && ipfstat -io`, ""},
+		} {
+			ts.stdout.Reset()
+			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
+				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
+			}
+		}
+	})
 }

@@ -29,7 +29,7 @@ func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 	sid := ctx.SessionID()
 	remoteIP := hostIP(ctx.RemoteAddr().String())
 	clientVer := ctx.ClientVersion()
-	accepted, reason := h.shouldAcceptSecret(remoteIP, password)
+	accepted, reason := h.shouldAcceptSecret(ctx, remoteIP, ctx.User(), password)
 	h.sleepAuthDelay(ctx, accepted)
 
 	klog.Infof("Password auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
@@ -78,7 +78,7 @@ func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.
 	if len(answers) > 0 {
 		secret = answers[0]
 	}
-	accepted, reason := h.shouldAcceptSecret(remoteIP, secret)
+	accepted, reason := h.shouldAcceptSecret(ctx, remoteIP, ctx.User(), secret)
 	h.sleepAuthDelay(ctx, accepted)
 
 	klog.Infof("Keyboard-interactive auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
@@ -122,6 +122,7 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 
 	accepted := h.acceptAnyPubKey
 	authUser := ""
+	reason := ""
 	if h.auth != nil {
 		if user := h.auth.ValidKey(txt); user != nil {
 			accepted = true
@@ -129,10 +130,18 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 		} else {
 			accepted = false
 		}
+	} else if accepted {
+		if locked := h.lookupLockedUser(ctx, remoteIP); locked != "" && locked != ctx.User() {
+			accepted = false
+			reason = fmt.Sprintf("ip locked to user %q", locked)
+		} else if ok, winner := h.claimLockedUser(remoteIP, ctx.User()); !ok {
+			accepted = false
+			reason = fmt.Sprintf("ip locked to user %q", winner)
+		}
 	}
 
-	klog.Infof("Public key auth [%s] user=%q from=%q local=%q client=%q key_type=%q fp=%q public_key=%q accepted=%t auth_user=%q",
-		sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, key.Type(), fp, txt, accepted, authUser)
+	klog.Infof("Public key auth [%s] user=%q from=%q local=%q client=%q key_type=%q fp=%q public_key=%q accepted=%t auth_user=%q reason=%q",
+		sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, key.Type(), fp, txt, accepted, authUser, reason)
 
 	if h.store != nil {
 		att := &store.AuthAttempt{
@@ -161,39 +170,96 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	return true
 }
 
-func (h *Holodeck) shouldAcceptSecret(remoteIP, secret string) (accepted bool, reason string) {
-	if h.authRejectFirst <= 0 {
+func (h *Holodeck) lookupLockedUser(ctx context.Context, remoteIP string) string {
+	h.mu.Lock()
+	locked, known := h.ipLockedUsers[remoteIP]
+	h.mu.Unlock()
+	if known {
+		return locked
+	}
+	if h.store != nil {
+		u, err := h.store.FirstAcceptedUser(ctx, remoteIP)
+		if err != nil {
+			klog.Errorf("lookup first accepted user for %s: %v", remoteIP, err)
+			return ""
+		}
+		locked = u
+	}
+	h.mu.Lock()
+	if existing, ok := h.ipLockedUsers[remoteIP]; ok && existing != "" {
+		h.mu.Unlock()
+		return existing
+	}
+	if len(h.ipLockedUsers) >= maxAuthRecords {
+		clear(h.ipLockedUsers)
+	}
+	h.ipLockedUsers[remoteIP] = locked
+	h.mu.Unlock()
+	return locked
+}
+
+func (h *Holodeck) claimLockedUser(remoteIP, user string) (allowed bool, locked string) {
+	if user == "" {
 		return true, ""
 	}
-	if secret == "" {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if existing := h.ipLockedUsers[remoteIP]; existing != "" {
+		return existing == user, existing
+	}
+	if len(h.ipLockedUsers) >= maxAuthRecords {
+		clear(h.ipLockedUsers)
+	}
+	h.ipLockedUsers[remoteIP] = user
+	return true, user
+}
+
+func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secret string) (accepted bool, reason string) {
+	if secret == "" && h.authRejectFirst > 0 {
 		return false, "empty password"
 	}
 
-	now := time.Now().UTC()
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	// Once an IP has logged in successfully as a username, reject all other
+	// usernames from that IP for realism.
+	if locked := h.lookupLockedUser(ctx, remoteIP); locked != "" {
+		if locked != user {
+			return false, fmt.Sprintf("ip locked to user %q", locked)
+		}
+		return true, ""
+	}
 
-	if len(h.ipAuthAttempts) >= maxAuthRecords {
-		cutoff := now.Add(-ipAuthTTL)
-		for k, st := range h.ipAuthAttempts {
-			if st.lastSeen.Before(cutoff) {
-				delete(h.ipAuthAttempts, k)
+	if h.authRejectFirst > 0 {
+		now := time.Now().UTC()
+		h.mu.Lock()
+		if len(h.ipAuthAttempts) >= maxAuthRecords {
+			cutoff := now.Add(-ipAuthTTL)
+			for k, st := range h.ipAuthAttempts {
+				if st.lastSeen.Before(cutoff) {
+					delete(h.ipAuthAttempts, k)
+				}
+			}
+			if len(h.ipAuthAttempts) >= maxAuthRecords {
+				clear(h.ipAuthAttempts)
 			}
 		}
-		if len(h.ipAuthAttempts) >= maxAuthRecords {
-			clear(h.ipAuthAttempts)
+
+		st := h.ipAuthAttempts[remoteIP]
+		if st == nil || now.Sub(st.lastSeen) > ipAuthTTL {
+			st = &ipAuthState{}
+			h.ipAuthAttempts[remoteIP] = st
+		}
+		st.lastSeen = now
+		st.attempts++
+		attempts := st.attempts
+		h.mu.Unlock()
+
+		if attempts <= h.authRejectFirst {
+			return false, fmt.Sprintf("rejecting initial attempt %d/%d", attempts, h.authRejectFirst)
 		}
 	}
 
-	st := h.ipAuthAttempts[remoteIP]
-	if st == nil || now.Sub(st.lastSeen) > ipAuthTTL {
-		st = &ipAuthState{}
-		h.ipAuthAttempts[remoteIP] = st
-	}
-	st.lastSeen = now
-	st.attempts++
-	if st.attempts <= h.authRejectFirst {
-		return false, fmt.Sprintf("rejecting initial attempt %d/%d", st.attempts, h.authRejectFirst)
+	if ok, winner := h.claimLockedUser(remoteIP, user); !ok {
+		return false, fmt.Sprintf("ip locked to user %q", winner)
 	}
 	return true, ""
 }

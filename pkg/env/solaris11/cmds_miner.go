@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -507,5 +508,89 @@ func cmdScanpci(_ context.Context, p *shell.Proc) int {
 	p.Printf(" Intel Corporation I350 Gigabit Network Connection\n")
 	p.Printf("\npci bus 0x0002 cardnum 0x00 function 0x00: vendor 0x1000 device 0x0072\n")
 	p.Printf(" LSI Logic / Symbios Logic SAS2008 PCI-Express Fusion-MPT SAS-2\n")
+	return 0
+}
+
+const defaultSolarisIPFRules = "pass in quick on lo0 all\n" +
+	"pass out quick on lo0 all\n" +
+	"pass in quick proto tcp from any to any port = 22 flags S keep state\n" +
+	"pass out quick proto tcp all flags S keep state\n" +
+	"pass out quick proto udp all keep state\n" +
+	"block in log all\n"
+
+func cmdIpfstat(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("open(IPSTATE_NAME): Permission denied")
+		return 1
+	}
+	showIn, showOut := false, false
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "i") {
+				showIn = true
+			}
+			if strings.Contains(arg, "o") {
+				showOut = true
+			}
+		}
+	}
+	if showIn || showOut {
+		rules, ok := proc.Sh.FS.Meta("fw:ipf:rules")
+		if !ok {
+			if raw, err := proc.Sh.FS.ReadFile("/etc/ipf/ipf.conf"); err == nil {
+				rules = string(raw)
+			} else {
+				rules = defaultSolarisIPFRules
+			}
+		}
+		for line := range strings.Lines(rules) {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			isIn := strings.Contains(trimmed, " in ")
+			isOut := strings.Contains(trimmed, " out ")
+			if (showIn && isIn) || (showOut && isOut) || (!isIn && !isOut) {
+				proc.Printf("%s\n", trimmed)
+			}
+		}
+		return 0
+	}
+	proc.Printf("input packets:\t\tblocked 4182 passed 389124 nomatch 0 counted 0 short 0\n")
+	proc.Printf("output packets:\t\tblocked 0 passed 294810 nomatch 0 counted 0 short 0\n")
+	proc.Printf("input packets logged:\tblocked 4182 passed 0\n")
+	proc.Printf("output packets logged:\tblocked 0 passed 0\n")
+	proc.Printf("packets logged:\t\tinput 4182 output 0\n")
+	return 0
+}
+
+func cmdIpf(_ context.Context, proc *shell.Proc) int {
+	if slices.Contains(proc.Args[1:], "-V") {
+		proc.Printf("ipf: IP Filter: v4.1.9 (592)\nKernel: IP Filter: v4.1.9\nRunning: yes\n")
+		return 0
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("open device: Permission denied")
+		return 1
+	}
+	args := proc.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case strings.HasPrefix(arg, "-F"):
+			proc.Sh.FS.SetMeta("fw:ipf:rules", "")
+			return 0
+		case arg == "-f" && i+1 < len(args):
+			i++
+			data, err := proc.Sh.FS.ReadFile(proc.Abs(args[i]))
+			if err != nil {
+				proc.Errorf("ipf: %s: No such file or directory", args[i])
+				return 1
+			}
+			proc.Sh.FS.SetMeta("fw:ipf:rules", string(data))
+			return 0
+		default:
+		}
+	}
 	return 0
 }

@@ -119,6 +119,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
 	reg(cmdDladm, "/usr/sbin/dladm")
 	reg(e.cmdIpadm, "/usr/sbin/ipadm")
+	reg(cmdIpfstat, "/usr/sbin/ipfstat")
+	reg(cmdIpf, "/usr/sbin/ipf")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
 	reg(e.cmdLast, "/usr/bin/last")
 	reg(cmdDmesg, "/usr/sbin/dmesg")

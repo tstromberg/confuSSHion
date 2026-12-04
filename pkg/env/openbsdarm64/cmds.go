@@ -357,21 +357,70 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPfctl(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("pfctl: /dev/pf: Permission denied")
+func cmdPfctl(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("pfctl: /dev/pf: Permission denied")
 		return 1
 	}
-	for _, arg := range p.Args[1:] {
-		if strings.Contains(arg, "r") {
-			p.Printf("block return all\npass out quick inet all flags S/SA\npass in on egress inet proto tcp from any to any port = 22 flags S/SA\n")
+	enabled := true
+	if st, ok := proc.Sh.FS.Meta("fw:pf:enabled"); ok {
+		enabled = st == "1"
+	}
+	defaultRules := "block return all\npass out quick inet all flags S/SA\n" +
+		"pass in on egress inet proto tcp from any to any port = 22 flags S/SA\n"
+	rules, ok := proc.Sh.FS.Meta("fw:pf:rules")
+	if !ok {
+		rules = defaultRules
+	}
+	args := proc.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-d":
+			proc.Sh.FS.SetMeta("fw:pf:enabled", "0")
+			proc.Printf("pf disabled\n")
 			return 0
+		case arg == "-e":
+			proc.Sh.FS.SetMeta("fw:pf:enabled", "1")
+			proc.Printf("pf enabled\n")
+			return 0
+		case arg == "-F" && i+1 < len(args):
+			i++
+			if args[i] == "all" || args[i] == "rules" {
+				proc.Sh.FS.SetMeta("fw:pf:rules", "")
+			}
+			proc.Printf("rules cleared\n")
+			return 0
+		case arg == "-f" && i+1 < len(args):
+			i++
+			data, err := proc.Sh.FS.ReadFile(proc.Abs(args[i]))
+			if err != nil {
+				proc.Errorf("pfctl: %s: No such file or directory", args[i])
+				return 1
+			}
+			proc.Sh.FS.SetMeta("fw:pf:rules", string(data))
+			return 0
+		case arg == "-sr" || (strings.HasPrefix(arg, "-s") && strings.Contains(arg, "r")):
+			proc.Printf("%s", rules)
+			return 0
+		case arg == "-sa":
+			proc.Printf("FILTER RULES:\n%s\n", rules)
+			proc.Printf("INFO:\nStatus: %s\n", obsdPFStatus(enabled))
+			return 0
+		default:
 		}
 	}
-	p.Printf("Status: Enabled for 31 days 08:14:12              Debug: err\n")
-	p.Printf("State Table                          Total             Rate\n")
-	p.Printf("  current entries                        4\n")
+	proc.Printf("Status: %s              Debug: err\n", obsdPFStatus(enabled))
+	proc.Printf("State Table                          Total             Rate\n")
+	proc.Printf("  current entries                        4\n")
 	return 0
+}
+
+func obsdPFStatus(enabled bool) string {
+	if enabled {
+		return "Enabled for 31 days 08:14:12"
+	}
+	return "Disabled"
 }
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {

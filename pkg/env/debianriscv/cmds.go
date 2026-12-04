@@ -62,6 +62,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	reg(e.cmdIptables, "/usr/sbin/iptables", "/sbin/iptables", "/usr/sbin/ip6tables", "/sbin/ip6tables",
+		"/usr/sbin/iptables-nft", "/usr/sbin/ip6tables-nft")
+	reg(e.cmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save",
+		"/usr/sbin/ip6tables-save", "/sbin/ip6tables-save")
+	reg(e.cmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore",
+		"/usr/sbin/ip6tables-restore", "/sbin/ip6tables-restore")
+	reg(e.cmdNft, "/usr/sbin/nft", "/sbin/nft")
+	reg(e.cmdUfw, "/usr/sbin/ufw", "/sbin/ufw")
 
 	// Debian / systemd administration commands.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")

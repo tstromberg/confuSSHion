@@ -154,19 +154,58 @@ func TestUnknownELFArchitectureRejection(t *testing.T) {
 }
 
 func TestShouldAcceptSecretAndClaimAuthSession(t *testing.T) {
-	h := New(Config{AuthRejectFirst: 2})
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "auth.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cErr := st.Close(); cErr != nil {
+			t.Error(cErr)
+		}
+	}()
 
-	if ok, reason := h.shouldAcceptSecret("198.51.100.1", ""); ok || reason != "empty password" {
+	h := New(Config{Store: st, AuthRejectFirst: 2})
+
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "root", ""); ok || reason != "empty password" {
 		t.Errorf("empty password = (%t, %q), want (false, empty password)", ok, reason)
 	}
-	if ok, _ := h.shouldAcceptSecret("198.51.100.1", "pass1"); ok {
+	if ok, _ := h.shouldAcceptSecret(ctx, "198.51.100.1", "pakchoi", "pass1"); ok {
 		t.Error("attempt 1 should be rejected")
 	}
-	if ok, _ := h.shouldAcceptSecret("198.51.100.1", "pass2"); ok {
+	if ok, _ := h.shouldAcceptSecret(ctx, "198.51.100.1", "admin", "pass2"); ok {
 		t.Error("attempt 2 should be rejected")
 	}
-	if ok, reason := h.shouldAcceptSecret("198.51.100.1", "pass3"); !ok || reason != "" {
+	// First accepted login locks 198.51.100.1 to "ops".
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
 		t.Errorf("attempt 3 = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	// Record in store as PasswordHandler does, to verify restart persistence.
+	if err := st.RecordAuth(ctx, &store.AuthAttempt{
+		SID: "s1", RemoteIP: "198.51.100.1", User: "ops", Method: "password", Accepted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Same IP with same user still succeeds.
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "otherpass"); !ok || reason != "" {
+		t.Errorf("repeat same user = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	// Same IP with a different username must be rejected.
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
+		t.Errorf("different user from locked IP = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
+	}
+	// Fresh Holodeck instance on the same SQLite DB must preserve the lock across restarts.
+	h2 := New(Config{Store: st, AuthRejectFirst: 0})
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
+		t.Errorf("after restart different user = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
+	}
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
+		t.Errorf("after restart locked user = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	// A different IP is unaffected and can lock to its own username.
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.2", "admin", "pw"); !ok || reason != "" {
+		t.Errorf("different IP = (%t, %q), want (true, \"\")", ok, reason)
 	}
 
 	h.setAuthRecord("abcdef0123456789", &authRecord{method: "password", clientVersion: "SSH-2.0-Go"})

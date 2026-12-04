@@ -125,7 +125,11 @@ func (l *pipeListener) Close() error {
 func (l *pipeListener) Addr() net.Addr { return l.addr }
 
 func (l *pipeListener) dialSSH(cfg *gossh.ClientConfig) (*gossh.Client, error) {
-	clientAddr := &net.TCPAddr{IP: net.IPv4(198, 51, 100, 42), Port: 54321}
+	return l.dialSSHFrom(net.IPv4(198, 51, 100, 42), cfg)
+}
+
+func (l *pipeListener) dialSSHFrom(ip net.IP, cfg *gossh.ClientConfig) (*gossh.Client, error) {
+	clientAddr := &net.TCPAddr{IP: ip, Port: 54321}
 	clientSide, serverSide := newBufferedPipe(clientAddr, l.addr)
 	select {
 	case l.ch <- serverSide:
@@ -314,6 +318,28 @@ func TestSSHServerObservabilityAuthAndMultiplex(t *testing.T) {
 
 	verifyForwardsAndRequestsRefused(t, fx, client)
 	verifyMultiplexedSessions(t, fx, client)
+
+	// 3. Same IP attempting a different username after locking to "root" must be rejected.
+	if other, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "admin",
+		Auth:            []gossh.AuthMethod{gossh.Password("admin123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		closeQuietly(other)
+		t.Fatal("expected different username from locked IP to be rejected")
+	}
+	// Same IP reconnecting as the locked username ("root") succeeds.
+	sameUser, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("toor")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("reconnect as locked user failed: %v", err)
+	}
+	closeQuietly(sameUser)
 }
 
 func verifyForwardsAndRequestsRefused(t *testing.T, fx *testSSHFixture, client *gossh.Client) {

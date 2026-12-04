@@ -1,0 +1,359 @@
+package debianriscv
+
+import (
+	"context"
+	"io"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+func iptablesFamily(argv0 string) string {
+	if strings.Contains(path.Base(argv0), "6") {
+		return "ip6tables"
+	}
+	return "iptables"
+}
+
+func iptablesPolicy(proc *shell.Proc, family, chain string) string {
+	if pol, ok := proc.Sh.FS.Meta("fw:pol:" + family + ":" + chain); ok && pol != "" {
+		return pol
+	}
+	return "ACCEPT"
+}
+
+func iptablesRules(proc *shell.Proc, family string) []string {
+	raw, ok := proc.Sh.FS.Meta("fw:rules:" + family)
+	if !ok {
+		if flushed, fOK := proc.Sh.FS.Meta("fw:flushed:" + family); fOK && flushed == "1" {
+			return nil
+		}
+		return []string{"-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT"}
+	}
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, "\n")
+}
+
+func (*Env) cmdIptables(_ context.Context, proc *shell.Proc) int {
+	fam := iptablesFamily(proc.Args[0])
+	for _, arg := range proc.Args[1:] {
+		if arg == "-V" || arg == "--version" {
+			proc.Printf("%s v1.8.11 (nf_tables)\n", fam)
+			return 0
+		}
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("%s v1.8.11 (nf_tables): Could not fetch rule set generation id: Permission denied (you must be root)", fam)
+		return 4
+	}
+	return runIptablesOp(proc, fam)
+}
+
+func runIptablesOp(proc *shell.Proc, fam string) int {
+	listTable := false
+	listRules := false
+	verbose := false
+	table := "filter"
+
+	args := proc.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-t", "--table":
+			if i+1 < len(args) {
+				i++
+				table = args[i]
+			}
+		case "-L", "--list":
+			listTable = true
+		case "-S", "--list-rules":
+			listRules = true
+		case "-v", "--verbose":
+			verbose = true
+		case "-F", "--flush":
+			proc.Sh.FS.SetMeta("fw:flushed:"+fam, "1")
+			proc.Sh.FS.SetMeta("fw:rules:"+fam, "")
+			return 0
+		case "-X", "--delete-chain", "-Z", "--zero", "-N", "--new-chain", "-D", "--delete":
+			return 0
+		case "-P", "--policy":
+			if i+2 < len(args) {
+				proc.Sh.FS.SetMeta("fw:pol:"+fam+":"+strings.ToUpper(args[i+1]), strings.ToUpper(args[i+2]))
+			}
+			return 0
+		case "-A", "--append", "-I", "--insert":
+			rule := strings.Join(args[i:], " ")
+			existing := iptablesRules(proc, fam)
+			existing = append(existing, rule)
+			proc.Sh.FS.SetMeta("fw:rules:"+fam, strings.Join(existing, "\n"))
+			return 0
+		default:
+			if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") {
+				if strings.Contains(arg, "L") {
+					listTable = true
+				}
+				if strings.Contains(arg, "S") {
+					listRules = true
+				}
+				if strings.Contains(arg, "v") {
+					verbose = true
+				}
+				if strings.Contains(arg, "F") {
+					proc.Sh.FS.SetMeta("fw:flushed:"+fam, "1")
+					proc.Sh.FS.SetMeta("fw:rules:"+fam, "")
+					return 0
+				}
+			}
+		}
+	}
+
+	if listRules {
+		printIptablesRulesSpec(proc, fam)
+		return 0
+	}
+	if listTable || len(args) == 0 {
+		printIptablesTable(proc, fam, table, verbose)
+		return 0
+	}
+	return 0
+}
+
+func printIptablesRulesSpec(proc *shell.Proc, fam string) {
+	for _, chain := range []string{"INPUT", "FORWARD", "OUTPUT"} {
+		proc.Printf("-P %s %s\n", chain, iptablesPolicy(proc, fam, chain))
+	}
+	for _, rule := range iptablesRules(proc, fam) {
+		proc.Printf("%s\n", rule)
+	}
+}
+
+func printIptablesTable(proc *shell.Proc, fam, table string, verbose bool) {
+	chains := []string{"INPUT", "FORWARD", "OUTPUT"}
+	if table == "nat" {
+		chains = []string{"PREROUTING", "INPUT", "OUTPUT", "POSTROUTING"}
+	}
+	rules := iptablesRules(proc, fam)
+	for idx, chain := range chains {
+		if idx > 0 {
+			proc.Printf("\n")
+		}
+		pol := iptablesPolicy(proc, fam, chain)
+		if verbose {
+			proc.Printf("Chain %s (policy %s 142 packets, 18420 bytes)\n", chain, pol)
+			proc.Printf(" pkts bytes target     prot opt in     out     source               destination\n")
+		} else {
+			proc.Printf("Chain %s (policy %s)\n", chain, pol)
+			proc.Printf("target     prot opt source               destination\n")
+		}
+		if table != "filter" {
+			continue
+		}
+		for _, rule := range rules {
+			if !strings.Contains(rule, " "+chain+" ") && !strings.HasPrefix(rule, "-A "+chain) && !strings.HasPrefix(rule, "-I "+chain) {
+				continue
+			}
+			target := "ACCEPT"
+			if strings.Contains(rule, "DROP") {
+				target = "DROP"
+			} else if strings.Contains(rule, "REJECT") {
+				target = "REJECT"
+			}
+			proto := "all"
+			if strings.Contains(rule, "tcp") {
+				proto = "tcp"
+			} else if strings.Contains(rule, "udp") {
+				proto = "udp"
+			}
+			if verbose {
+				proc.Printf("   48  3840 %-10s %-4s --  *      *       0.0.0.0/0            0.0.0.0/0            /* %s */\n",
+					target, proto, rule)
+			} else {
+				proc.Printf("%-10s %-4s --  0.0.0.0/0            0.0.0.0/0            /* %s */\n", target, proto, rule)
+			}
+		}
+	}
+}
+
+func (*Env) cmdIptablesSave(_ context.Context, proc *shell.Proc) int {
+	fam := iptablesFamily(proc.Args[0])
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("%s-save: Permission denied (you must be root)", fam)
+		return 1
+	}
+	proc.Printf("# Generated by %s-save v1.8.11 (nf_tables) on %s\n", fam, time.Now().UTC().Format(time.ANSIC))
+	proc.Printf("*filter\n")
+	for _, chain := range []string{"INPUT", "FORWARD", "OUTPUT"} {
+		proc.Printf(":%s %s [0:0]\n", chain, iptablesPolicy(proc, fam, chain))
+	}
+	for _, rule := range iptablesRules(proc, fam) {
+		proc.Printf("%s\n", rule)
+	}
+	proc.Printf("COMMIT\n")
+	proc.Printf("# Completed on %s\n", time.Now().UTC().Format(time.ANSIC))
+	return 0
+}
+
+func (*Env) cmdIptablesRestore(_ context.Context, proc *shell.Proc) int {
+	fam := iptablesFamily(proc.Args[0])
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("%s-restore: Permission denied (you must be root)", fam)
+		return 4
+	}
+	if proc.Stdin != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(proc.Stdin, 1<<20)) //nolint:errcheck // drain stdin
+	}
+	return 0
+}
+
+func (*Env) cmdNft(_ context.Context, proc *shell.Proc) int {
+	for _, arg := range proc.Args[1:] {
+		if arg == "-v" || arg == "--version" {
+			proc.Printf("nftables v1.1.3 (Commodore Bullmoose #4)\n")
+			return 0
+		}
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("Error: Could not process rule: Operation not permitted")
+		return 1
+	}
+	var pos []string
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) == 0 {
+		return 0
+	}
+	switch pos[0] {
+	case "flush":
+		proc.Sh.FS.SetMeta("fw:nft:flushed", "1")
+		proc.Sh.FS.SetMeta("fw:nft:extra", "")
+		return 0
+	case "list":
+		if flushed, ok := proc.Sh.FS.Meta("fw:nft:flushed"); ok && flushed == "1" {
+			return 0
+		}
+		if len(pos) > 1 && pos[1] == "tables" {
+			proc.Printf("table inet filter\n")
+			return 0
+		}
+		proc.Printf("table inet filter {\n")
+		proc.Printf("\tchain input {\n")
+		proc.Printf("\t\ttype filter hook input priority filter; policy accept;\n")
+		proc.Printf("\t\tct state established,related accept\n")
+		proc.Printf("\t\tiifname \"lo\" accept\n")
+		proc.Printf("\t\ttcp dport 22 accept\n")
+		if extra, ok := proc.Sh.FS.Meta("fw:nft:extra"); ok && extra != "" {
+			for line := range strings.Lines(extra) {
+				if trimmed := strings.TrimSpace(line); trimmed != "" {
+					proc.Printf("\t\t%s\n", trimmed)
+				}
+			}
+		}
+		proc.Printf("\t}\n")
+		proc.Printf("\tchain forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t}\n")
+		proc.Printf("\tchain output {\n\t\ttype filter hook output priority filter; policy accept;\n\t}\n")
+		proc.Printf("}\n")
+		return 0
+	case "add", "insert", "create":
+		proc.Sh.FS.SetMeta("fw:nft:flushed", "0")
+		prev, _ := proc.Sh.FS.Meta("fw:nft:extra")
+		line := strings.Join(pos, " ")
+		if prev != "" {
+			line = prev + "\n" + line
+		}
+		proc.Sh.FS.SetMeta("fw:nft:extra", line)
+		return 0
+	default:
+		return 0
+	}
+}
+
+func (*Env) cmdUfw(_ context.Context, proc *shell.Proc) int {
+	var pos []string
+	for _, arg := range proc.Args[1:] {
+		if arg == "--version" {
+			proc.Printf("ufw 0.36.2\n")
+			return 0
+		}
+		if !strings.HasPrefix(arg, "-") {
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) > 0 && pos[0] == "version" {
+		proc.Printf("ufw 0.36.2\n")
+		return 0
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("ERROR: You need to be root to run this script")
+		return 1
+	}
+	if len(pos) == 0 {
+		proc.Printf("Usage: ufw COMMAND\n")
+		return 0
+	}
+	state, ok := proc.Sh.FS.Meta("fw:ufw:state")
+	if !ok {
+		state = "active"
+	}
+	rulesRaw, rOK := proc.Sh.FS.Meta("fw:ufw:rules")
+	if !rOK {
+		rulesRaw = "22/tcp|ALLOW|Anywhere\n22/tcp (v6)|ALLOW|Anywhere (v6)"
+	}
+
+	switch pos[0] {
+	case "status":
+		if state != "active" {
+			proc.Printf("Status: inactive\n")
+			return 0
+		}
+		proc.Printf("Status: active\n\n")
+		proc.Printf("To                         Action      From\n")
+		proc.Printf("--                         ------      ----\n")
+		for line := range strings.Lines(rulesRaw) {
+			parts := strings.Split(strings.TrimSpace(line), "|")
+			if len(parts) == 3 {
+				proc.Printf("%-26s %-11s %s\n", parts[0], parts[1], parts[2])
+			}
+		}
+		return 0
+	case "disable":
+		proc.Sh.FS.SetMeta("fw:ufw:state", "inactive")
+		proc.Printf("Firewall stopped and disabled on system startup\n")
+		return 0
+	case "enable":
+		proc.Sh.FS.SetMeta("fw:ufw:state", "active")
+		proc.Printf("Firewall is active and enabled on system startup\n")
+		return 0
+	case "reset":
+		proc.Sh.FS.SetMeta("fw:ufw:state", "inactive")
+		proc.Sh.FS.SetMeta("fw:ufw:rules", "")
+		proc.Printf("Resetting all rules to installed defaults.\n")
+		return 0
+	case "allow", "deny", "reject", "limit":
+		action := strings.ToUpper(pos[0])
+		target := "any"
+		if len(pos) > 1 {
+			target = strings.Join(pos[1:], " ")
+		}
+		entry := target + "|" + action + "|Anywhere"
+		if rulesRaw != "" {
+			rulesRaw += "\n" + entry
+		} else {
+			rulesRaw = entry
+		}
+		proc.Sh.FS.SetMeta("fw:ufw:rules", rulesRaw)
+		proc.Printf("Rule added\n")
+		return 0
+	case "delete":
+		proc.Printf("Rule deleted\n")
+		return 0
+	default:
+		return 0
+	}
+}

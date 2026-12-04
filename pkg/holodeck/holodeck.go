@@ -143,6 +143,7 @@ type Holodeck struct {
 	authRecords     map[string]*authRecord
 	sessionCounts   map[string]int
 	ipAuthAttempts  map[string]*ipAuthState
+	ipLockedUsers   map[string]string
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
 	ipBudgets       map[string]ipBudget
@@ -179,6 +180,7 @@ func New(cfg Config) *Holodeck {
 		authRecords:     make(map[string]*authRecord),
 		sessionCounts:   make(map[string]int),
 		ipAuthAttempts:  make(map[string]*ipAuthState),
+		ipLockedUsers:   make(map[string]string),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
 		globalCache:     make(map[string]*Response),

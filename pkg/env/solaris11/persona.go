@@ -37,6 +37,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) error {
 		return err
 	}
 	e.populateProc(nodes)
+	ensureParentDirs(nodes, "/etc/ipf/ipf.conf", 0o755, "root", "sys", e.BootTime)
+	setFile(nodes, "/etc/ipf/ipf.conf", "# Solaris IP Filter rules\n"+defaultSolarisIPFRules, 0o644, "root", "sys", e.BootTime)
 	ensureManBinary(nodes)
 	return nil
 }
@@ -58,6 +60,7 @@ func ensureManBinary(nodes map[string]*vfs.Node) {
 		"/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis",
 		"/usr/bin/scanpci", "/usr/bin/setsid", "/usr/bin/nice",
 		"/usr/bin/timeout", "/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip",
+		"/usr/sbin/ipfstat", "/usr/sbin/ipf",
 	} {
 		if nodes[p] == nil {
 			nodes[p] = &vfs.Node{

@@ -489,6 +489,8 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	}
 	usrSbinTools := []string{
 		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode",
+		"iptables", "ip6tables", "iptables-save", "ip6tables-save",
+		"iptables-restore", "ip6tables-restore", "nft", "ufw",
 		"shutdown", "reboot", "halt", "poweroff", "cron", "init",
 	}
 	for _, name := range usrSbinTools {

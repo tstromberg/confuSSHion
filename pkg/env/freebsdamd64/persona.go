@@ -163,7 +163,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "ls", "mkdir", "mv", "pgrep", "pkill", "ps", "pwd", "rm", "rmdir", "sleep", "test", "[",
 	})
 	installStubs("/sbin", []string{
-		"dmesg", "gpart", "halt", "ifconfig", "mount", "pfctl", "poweroff", "reboot",
+		"dmesg", "gpart", "halt", "ifconfig", "ipfw", "mount", "pfctl", "poweroff", "reboot",
 		"route", "shutdown", "sysctl", "zfs", "zpool",
 	})
 	installStubs("/usr/bin", []string{
