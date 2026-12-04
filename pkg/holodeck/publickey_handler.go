@@ -1,6 +1,10 @@
 package holodeck
 
 import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -10,19 +14,23 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// PasswordHandler accepts every password login and records the username,
-// password, remote IP, and client version.
+// PasswordHandler evaluates password logins, records every attempt (accepted
+// or rejected), and simulates realistic PAM timing when AuthDelay is enabled.
 func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 	sid := ctx.SessionID()
 	remoteIP := hostIP(ctx.RemoteAddr().String())
 	clientVer := ctx.ClientVersion()
-	klog.Infof("Password auth [%s] user=%q from=%s client=%q", sid, ctx.User(), remoteIP, clientVer)
+	accepted, reason := h.shouldAcceptSecret(remoteIP, password)
+	h.sleepAuthDelay(ctx, accepted)
 
-	h.setAuthRecord(sid, &authRecord{
-		method:        "password",
-		password:      password,
-		clientVersion: clientVer,
-	})
+	if accepted {
+		klog.Infof("Password auth [%s] user=%q from=%s client=%q accepted=true pass_len=%d",
+			sid, ctx.User(), remoteIP, clientVer, len(password))
+	} else {
+		klog.Infof("Password auth [%s] user=%q from=%s client=%q accepted=false pass_len=%d reason=%q",
+			sid, ctx.User(), remoteIP, clientVer, len(password), reason)
+	}
+
 	if h.store != nil {
 		att := &store.AuthAttempt{
 			TS:            time.Now().UTC(),
@@ -32,36 +40,51 @@ func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 			Method:        "password",
 			Secret:        password,
 			ClientVersion: clientVer,
-			Accepted:      true,
+			Accepted:      accepted,
 		}
 		if err := h.store.RecordAuth(ctx, att); err != nil {
 			klog.Errorf("record password auth: %v", err)
 		}
 	}
+	if !accepted {
+		return false
+	}
+	h.setAuthRecord(sid, &authRecord{
+		method:        "password",
+		password:      password,
+		clientVersion: clientVer,
+	})
 	return true
 }
 
-// KeyboardInteractiveHandler prompts for a password, accepts any answer, and
-// records the attempt.
+// KeyboardInteractiveHandler prompts for a password, evaluates the answer
+// using the same policy as PasswordHandler, and records the attempt.
 func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.KeyboardInteractiveChallenge) bool {
+	sid := ctx.SessionID()
+	remoteIP := hostIP(ctx.RemoteAddr().String())
+	clientVer := ctx.ClientVersion()
+
 	answers, err := challenger(ctx.User(), "", []string{"Password: "}, []bool{false})
 	if err != nil {
+		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=false err=%v",
+			sid, ctx.User(), remoteIP, clientVer, err)
 		return false
 	}
 	secret := ""
 	if len(answers) > 0 {
 		secret = answers[0]
 	}
-	sid := ctx.SessionID()
-	remoteIP := hostIP(ctx.RemoteAddr().String())
-	clientVer := ctx.ClientVersion()
-	klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q", sid, ctx.User(), remoteIP, clientVer)
+	accepted, reason := h.shouldAcceptSecret(remoteIP, secret)
+	h.sleepAuthDelay(ctx, accepted)
 
-	h.setAuthRecord(sid, &authRecord{
-		method:        "keyboard-interactive",
-		password:      secret,
-		clientVersion: clientVer,
-	})
+	if accepted {
+		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=true pass_len=%d",
+			sid, ctx.User(), remoteIP, clientVer, len(secret))
+	} else {
+		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=false pass_len=%d reason=%q",
+			sid, ctx.User(), remoteIP, clientVer, len(secret), reason)
+	}
+
 	if h.store != nil {
 		att := &store.AuthAttempt{
 			TS:            time.Now().UTC(),
@@ -71,34 +94,47 @@ func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.
 			Method:        "keyboard-interactive",
 			Secret:        secret,
 			ClientVersion: clientVer,
-			Accepted:      true,
+			Accepted:      accepted,
 		}
 		if err := h.store.RecordAuth(ctx, att); err != nil {
 			klog.Errorf("record keyboard-interactive auth: %v", err)
 		}
 	}
+	if !accepted {
+		return false
+	}
+	h.setAuthRecord(sid, &authRecord{
+		method:        "keyboard-interactive",
+		password:      secret,
+		clientVersion: clientVer,
+	})
 	return true
 }
 
-// PublicKeyHandler records public key authentication attempts. When
-// requirePubKey is enabled, it enforces h.auth; otherwise it accepts any key
-// (honeypot mode).
+// PublicKeyHandler records public key authentication attempts. Valid keys from
+// h.auth are accepted; unknown keys are rejected so clients fall back to
+// keyboard-interactive/password auth (unless AcceptAnyPubKey is set).
 func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	sid := ctx.SessionID()
 	remoteIP := hostIP(ctx.RemoteAddr().String())
 	clientVer := ctx.ClientVersion()
 	txt := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(key)))
-	klog.Infof("Public key auth [%s] user=%q from=%s client=%q", sid, ctx.User(), remoteIP, clientVer)
+	fp := gossh.FingerprintSHA256(key)
 
-	accepted := true
+	accepted := h.acceptAnyPubKey
 	authUser := ""
 	if h.auth != nil {
 		if user := h.auth.ValidKey(txt); user != nil {
+			accepted = true
 			authUser = user.Username
-		} else if h.requirePubKey {
+		} else {
 			accepted = false
 		}
 	}
+
+	klog.Infof("Public key auth [%s] user=%q from=%s client=%q key_type=%s fp=%s accepted=%t",
+		sid, ctx.User(), remoteIP, clientVer, key.Type(), fp, accepted)
+
 	if h.store != nil {
 		att := &store.AuthAttempt{
 			TS:            time.Now().UTC(),
@@ -126,6 +162,72 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	return true
 }
 
+func (h *Holodeck) shouldAcceptSecret(remoteIP, secret string) (accepted bool, reason string) {
+	if h.authRejectFirst <= 0 {
+		return true, ""
+	}
+	if secret == "" {
+		return false, "empty password"
+	}
+
+	now := time.Now().UTC()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if len(h.ipAuthAttempts) >= maxAuthRecords {
+		cutoff := now.Add(-ipAuthTTL)
+		for k, st := range h.ipAuthAttempts {
+			if st.lastSeen.Before(cutoff) {
+				delete(h.ipAuthAttempts, k)
+			}
+		}
+		if len(h.ipAuthAttempts) >= maxAuthRecords {
+			clear(h.ipAuthAttempts)
+		}
+	}
+
+	st := h.ipAuthAttempts[remoteIP]
+	if st == nil || now.Sub(st.lastSeen) > ipAuthTTL {
+		st = &ipAuthState{}
+		h.ipAuthAttempts[remoteIP] = st
+	}
+	st.lastSeen = now
+	st.attempts++
+	if st.attempts <= h.authRejectFirst {
+		return false, fmt.Sprintf("rejecting initial attempt %d/%d", st.attempts, h.authRejectFirst)
+	}
+	return true, ""
+}
+
+func (h *Holodeck) sleepAuthDelay(ctx context.Context, accepted bool) {
+	if !h.authDelay {
+		return
+	}
+	minD, maxD := 350*time.Millisecond, 750*time.Millisecond
+	if accepted {
+		minD, maxD = 120*time.Millisecond, 320*time.Millisecond
+	}
+	d := authRandDuration(minD, maxD)
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+func authRandDuration(minD, maxD time.Duration) time.Duration {
+	span := int64(maxD - minD)
+	if span <= 0 {
+		return minD
+	}
+	v, err := rand.Int(rand.Reader, big.NewInt(span+1))
+	if err != nil {
+		return minD + time.Duration(span/2)
+	}
+	return minD + time.Duration(v.Int64())
+}
+
 func (h *Holodeck) setAuthRecord(sid string, rec *authRecord) {
 	now := time.Now().UTC()
 	rec.recordedAt = now
@@ -145,10 +247,32 @@ func (h *Holodeck) setAuthRecord(sid string, rec *authRecord) {
 	h.mu.Unlock()
 }
 
-func (h *Holodeck) popAuthRecord(sid string) *authRecord {
+// claimAuthSession returns a unique session ID for a channel on the SSH
+// connection identified by fullSID, plus a snapshot of the connection's
+// authRecord without deleting it (so multiplexed channels retain auth metadata
+// and never collide on SQLite's primary key).
+func (h *Holodeck) claimAuthSession(fullSID string) (string, *authRecord) {
+	short := fullSID
+	if len(short) > 12 {
+		short = short[:12]
+	}
+
 	h.mu.Lock()
-	rec := h.authRecords[sid]
-	delete(h.authRecords, sid)
-	h.mu.Unlock()
-	return rec
+	defer h.mu.Unlock()
+
+	var recCopy *authRecord
+	if rec := h.authRecords[fullSID]; rec != nil {
+		cp := *rec
+		recCopy = &cp
+	}
+
+	if len(h.sessionCounts) >= maxAuthRecords {
+		clear(h.sessionCounts)
+	}
+	h.sessionCounts[fullSID]++
+	seq := h.sessionCounts[fullSID]
+	if seq == 1 {
+		return short, recCopy
+	}
+	return fmt.Sprintf("%s-%d", short, seq), recCopy
 }

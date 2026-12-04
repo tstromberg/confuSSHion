@@ -56,6 +56,7 @@ var (
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
 	publicKeyAuthFlag   = flag.Bool("public-key-auth", false, "Require valid public key auth")
+	authRejectFirstFlag = flag.Int("auth-reject-first", 1, "Initial password/keyboard-interactive auth attempts to reject per IP (0 disables)")
 	dbPathFlag          = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
 	baseMountsFlag      = flag.String("base", "", "Path to mount table for base filesystem (auto-fetched/converted if absent)")
 	cacheDirFlag        = flag.String("cache-dir", "", "Directory to cache downloaded OS ISOs and converted base images")
@@ -142,10 +143,12 @@ func run() error {
 	if *githubOrgFlag != "" {
 		authenticator = auth.NewGitHubAuthenticator(*githubOrgFlag, *refreshIntervalFlag)
 		authenticator.UpdateLoop()
-	} else {
+	} else if *publicKeyAuthFlag {
 		authenticator = auth.NewPermissiveAuthenticator()
 	}
-	defer authenticator.Close()
+	if authenticator != nil {
+		defer authenticator.Close()
+	}
 
 	if *httpPortFlag > 0 {
 		uiServer, err := ui.NewServer(st, *httpHostFlag, *httpPortFlag)
@@ -185,11 +188,13 @@ func run() error {
 	}
 
 	h := holodeck.New(holodeck.Config{
-		LLM:           llmClient,
-		Store:         st,
-		Solaris:       solEnv,
-		Auth:          authenticator,
-		RequirePubKey: *publicKeyAuthFlag,
+		LLM:             llmClient,
+		Store:           st,
+		Solaris:         solEnv,
+		Auth:            authenticator,
+		RequirePubKey:   *publicKeyAuthFlag,
+		AuthRejectFirst: *authRejectFirstFlag,
+		AuthDelay:       true,
 		OnCommand: func(sess *store.Session, cmd string) {
 			notifyCommand(notifier, sysHost, sess, cmd)
 		},
@@ -245,7 +250,7 @@ func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifi
 	return uploader, nil
 }
 
-func buildSSHServer(h *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, error) {
+func buildSSHServer(deck *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, error) {
 	srv := &ssh.Server{
 		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
 		IdleTimeout: 10 * time.Minute,
@@ -257,11 +262,32 @@ func buildSSHServer(h *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, e
 						s.Context().SessionID(), s.RemoteAddr(), r)
 				}
 			}()
-			if err := h.Handler(s); err != nil {
+			if err := deck.Handler(s); err != nil {
 				klog.Errorf("handler error: %v", err)
 			}
 		},
-		PublicKeyHandler: h.PublicKeyHandler,
+		PublicKeyHandler: deck.PublicKeyHandler,
+		ConnCallback: func(ctx ssh.Context, conn net.Conn) net.Conn {
+			stats := &connStats{startedAt: time.Now()}
+			ctx.SetValue(connStatsKey, stats)
+			return &loggingConn{Conn: conn, ctx: ctx, stats: stats}
+		},
+		ConnectionFailedCallback: func(conn net.Conn, err error) {
+			klog.Infof("conn failed from=%s err=%v", conn.RemoteAddr(), err)
+		},
+		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
+			return solarisSSHConfig(ctx, solEnv != nil)
+		},
+		ChannelHandlers: map[string]ssh.ChannelHandler{
+			"session":      observingSessionChannelHandler,
+			"direct-tcpip": directTCPIPChannelHandler,
+			"default":      rejectUnknownChannelHandler,
+		},
+		RequestHandlers: map[string]ssh.RequestHandler{
+			"tcpip-forward":        refuseTCPIPForwardHandler,
+			"cancel-tcpip-forward": refuseTCPIPForwardHandler,
+			"default":              logUnknownGlobalRequestHandler,
+		},
 		SubsystemHandlers: map[string]ssh.SubsystemHandler{
 			"sftp": func(s ssh.Session) {
 				defer func() {
@@ -270,15 +296,19 @@ func buildSSHServer(h *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, e
 							s.Context().SessionID(), s.RemoteAddr(), r)
 					}
 				}()
-				h.SFTPHandler(s)
+				deck.SFTPHandler(s)
 			},
 		},
 		LocalPortForwardingCallback: func(ctx ssh.Context, dstHost string, dstPort uint32) bool {
-			klog.Infof("Refused local port forward [%s] from %s to %s:%d", ctx.SessionID(), ctx.RemoteAddr(), dstHost, dstPort)
+			klog.Infof("Refused local port forward [%s] user=%q from=%s to=%s:%d",
+				shortSID(ctxString(ctx, ssh.ContextKeySessionID)), ctxString(ctx, ssh.ContextKeyUser),
+				ctx.RemoteAddr(), dstHost, dstPort)
 			return false
 		},
 		ReversePortForwardingCallback: func(ctx ssh.Context, bindHost string, bindPort uint32) bool {
-			klog.Infof("Refused reverse port forward [%s] from %s on %s:%d", ctx.SessionID(), ctx.RemoteAddr(), bindHost, bindPort)
+			klog.Infof("Refused reverse port forward [%s] user=%q from=%s on %s:%d",
+				shortSID(ctxString(ctx, ssh.ContextKeySessionID)), ctxString(ctx, ssh.ContextKeyUser),
+				ctx.RemoteAddr(), bindHost, bindPort)
 			return false
 		},
 	}
@@ -297,8 +327,8 @@ func buildSSHServer(h *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, e
 		srv.Version = strings.TrimPrefix(solEnv.SSHBanner, "SSH-2.0-")
 	}
 	if !*publicKeyAuthFlag {
-		srv.PasswordHandler = h.PasswordHandler
-		srv.KeyboardInteractiveHandler = h.KeyboardInteractiveHandler
+		srv.PasswordHandler = deck.PasswordHandler
+		srv.KeyboardInteractiveHandler = deck.KeyboardInteractiveHandler
 	}
 	return srv, nil
 }

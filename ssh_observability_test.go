@@ -1,0 +1,426 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"io"
+	"io/fs"
+	"net"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/personality"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+type memStream struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	buf    bytes.Buffer
+	closed bool
+}
+
+func newMemStream() *memStream {
+	s := &memStream{}
+	s.cond = sync.NewCond(&s.mu)
+	return s
+}
+
+func (s *memStream) Read(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.buf.Len() == 0 && !s.closed {
+		s.cond.Wait()
+	}
+	if s.buf.Len() == 0 {
+		return 0, io.EOF
+	}
+	return s.buf.Read(p)
+}
+
+func (s *memStream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, net.ErrClosed
+	}
+	n, err := s.buf.Write(p)
+	s.cond.Broadcast()
+	return n, err
+}
+
+func (s *memStream) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+
+type pipeConn struct {
+	r      *memStream
+	w      *memStream
+	local  net.Addr
+	remote net.Addr
+}
+
+func newBufferedPipe(aAddr, bAddr net.Addr) (clientConn, serverConn net.Conn) {
+	aToB := newMemStream()
+	bToA := newMemStream()
+	return &pipeConn{r: bToA, w: aToB, local: aAddr, remote: bAddr},
+		&pipeConn{r: aToB, w: bToA, local: bAddr, remote: aAddr}
+}
+
+func (c *pipeConn) Read(p []byte) (int, error)       { return c.r.Read(p) }
+func (c *pipeConn) Write(p []byte) (int, error)      { return c.w.Write(p) }
+func (c *pipeConn) Close() error                     { c.w.Close(); c.r.Close(); return nil }
+func (c *pipeConn) LocalAddr() net.Addr              { return c.local }
+func (c *pipeConn) RemoteAddr() net.Addr             { return c.remote }
+func (c *pipeConn) SetDeadline(time.Time) error      { return nil }
+func (c *pipeConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *pipeConn) SetWriteDeadline(time.Time) error { return nil }
+
+type pipeListener struct {
+	ch     chan net.Conn
+	closed chan struct{}
+	addr   net.Addr
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{
+		ch:     make(chan net.Conn),
+		closed: make(chan struct{}),
+		addr:   &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 2222},
+	}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	select {
+	case <-l.closed:
+	default:
+		close(l.closed)
+	}
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return l.addr }
+
+func (l *pipeListener) dialSSH(cfg *gossh.ClientConfig) (*gossh.Client, error) {
+	clientAddr := &net.TCPAddr{IP: net.IPv4(198, 51, 100, 42), Port: 54321}
+	clientSide, serverSide := newBufferedPipe(clientAddr, l.addr)
+	select {
+	case l.ch <- serverSide:
+	case <-l.closed:
+		closeQuietly(clientSide)
+		closeQuietly(serverSide)
+		return nil, net.ErrClosed
+	}
+	c, chans, reqs, err := gossh.NewClientConn(clientSide, l.addr.String(), cfg)
+	if err != nil {
+		closeQuietly(clientSide)
+		return nil, err
+	}
+	return gossh.NewClient(c, chans, reqs), nil
+}
+
+func closeQuietly(c io.Closer) {
+	if err := c.Close(); err != nil {
+		// Expected during teardown when peer already closed the channel/connection.
+		return
+	}
+}
+
+func TestSolarisSSHConfigAlgorithms(t *testing.T) {
+	cfg := solarisSSHConfig(nil, true)
+
+	for _, forbidden := range []string{
+		gossh.KeyExchangeMLKEM768X25519,
+		gossh.KeyExchangeCurve25519,
+		gossh.KeyExchangeECDHP256,
+	} {
+		if slices.Contains(cfg.KeyExchanges, forbidden) {
+			t.Errorf("Solaris KEX list should not advertise %q: %v", forbidden, cfg.KeyExchanges)
+		}
+	}
+	for _, want := range []string{
+		gossh.KeyExchangeDHGEXSHA256,
+		gossh.KeyExchangeDH14SHA256,
+		gossh.InsecureKeyExchangeDH14SHA1,
+		gossh.InsecureKeyExchangeDH1SHA1,
+	} {
+		if !slices.Contains(cfg.KeyExchanges, want) {
+			t.Errorf("Solaris KEX list missing %q: %v", want, cfg.KeyExchanges)
+		}
+	}
+	for _, forbidden := range []string{
+		gossh.CipherAES128GCM,
+		gossh.CipherAES256GCM,
+		gossh.CipherChaCha20Poly1305,
+	} {
+		if slices.Contains(cfg.Ciphers, forbidden) {
+			t.Errorf("Solaris Cipher list should not advertise %q: %v", forbidden, cfg.Ciphers)
+		}
+	}
+	for _, forbidden := range []string{
+		gossh.HMACSHA256ETM,
+		gossh.HMACSHA512ETM,
+	} {
+		if slices.Contains(cfg.MACs, forbidden) {
+			t.Errorf("Solaris MAC list should not advertise %q: %v", forbidden, cfg.MACs)
+		}
+	}
+}
+
+type testSSHFixture struct {
+	st              *store.Store
+	ln              *pipeListener
+	localFwdRefused atomic.Int32
+	revFwdRefused   atomic.Int32
+}
+
+func startTestSSHServer(t *testing.T) *testSSHFixture {
+	t.Helper()
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cerr := st.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
+
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/tmp":           {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+		"/usr":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/bin/ksh93": {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/sh":    {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
+		"/usr/bin/id":    {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/cat":   {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+	}, solaris11.Config{Hostname: "sparky-t4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deck := holodeck.New(holodeck.Config{
+		Store:           st,
+		Solaris:         solEnv,
+		AuthRejectFirst: 1,
+		AuthDelay:       false,
+		NodeConfig:      personality.NodeConfig{OS: "solaris11"},
+	})
+
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, solEnv)
+	if err != nil {
+		t.Fatalf("buildSSHServer() error = %v", err)
+	}
+
+	fx := &testSSHFixture{st: st, ln: newPipeListener()}
+	origLocalCb := srv.LocalPortForwardingCallback
+	srv.LocalPortForwardingCallback = func(sctx ssh.Context, dstHost string, dstPort uint32) bool {
+		fx.localFwdRefused.Add(1)
+		return origLocalCb(sctx, dstHost, dstPort)
+	}
+	origRevCb := srv.ReversePortForwardingCallback
+	srv.ReversePortForwardingCallback = func(sctx ssh.Context, bindHost string, bindPort uint32) bool {
+		fx.revFwdRefused.Add(1)
+		return origRevCb(sctx, bindHost, bindPort)
+	}
+
+	go func() {
+		if serr := srv.Serve(fx.ln); serr != nil {
+			// Server closed at test cleanup.
+			return
+		}
+	}()
+	t.Cleanup(func() { closeQuietly(srv) })
+	return fx
+}
+
+func TestSSHServerObservabilityAuthAndMultiplex(t *testing.T) {
+	fx := startTestSSHServer(t)
+
+	// 1. Unknown public key must be rejected in honeypot mode.
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientSigner, err := gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "pakchoi",
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(clientSigner)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		t.Fatal("expected unknown public key to be rejected in honeypot mode")
+	}
+
+	// 2. First password attempt (canary probe) must be rejected; second attempt succeeds.
+	if _, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "pakchoi",
+		Auth:            []gossh.AuthMethod{gossh.Password("canary123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		t.Fatal("expected initial password attempt to be rejected")
+	}
+
+	// Stock default Go SSH client config verifies Solaris KEX/cipher/MAC compatibility.
+	client, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("toor")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("second password attempt failed: %v", err)
+	}
+	defer closeQuietly(client)
+
+	if got := string(client.ServerVersion()); got != solaris11.DefaultSSHBanner {
+		t.Errorf("ServerVersion = %q, want %q", got, solaris11.DefaultSSHBanner)
+	}
+
+	verifyForwardsAndRequestsRefused(t, fx, client)
+	verifyMultiplexedSessions(t, fx, client)
+}
+
+func verifyForwardsAndRequestsRefused(t *testing.T, fx *testSSHFixture, client *gossh.Client) {
+	t.Helper()
+	if conn, err := client.Dial("tcp", "1.1.1.1:80"); err == nil {
+		closeQuietly(conn)
+		t.Fatal("expected local port forward (direct-tcpip) to be refused")
+	}
+	if fx.localFwdRefused.Load() != 1 {
+		t.Errorf("localFwdRefused = %d, want 1", fx.localFwdRefused.Load())
+	}
+
+	if rln, err := client.Listen("tcp", "0.0.0.0:8080"); err == nil {
+		closeQuietly(rln)
+		t.Fatal("expected reverse port forward (tcpip-forward) to be refused")
+	}
+	if fx.revFwdRefused.Load() != 1 {
+		t.Errorf("revFwdRefused = %d, want 1", fx.revFwdRefused.Load())
+	}
+
+	if ch, _, err := client.OpenChannel("x11", nil); err == nil {
+		closeQuietly(ch)
+		t.Fatal("expected unknown channel type x11 to be rejected")
+	}
+	if ok, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil || ok {
+		t.Errorf("unknown global request ok=%t err=%v, want false, nil", ok, err)
+	}
+}
+
+func verifyMultiplexedSessions(t *testing.T, fx *testSSHFixture, client *gossh.Client) {
+	t.Helper()
+
+	// Quoted exec command must preserve quotes via RawCommand().
+	s1, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out1, err := s1.CombinedOutput(`sh -c "echo 'hello world'"`)
+	closeQuietly(s1)
+	if err != nil {
+		t.Fatalf("exec 1 failed: %v (out=%q)", err, out1)
+	}
+	if strings.TrimSpace(string(out1)) != "hello world" {
+		t.Errorf("exec 1 output = %q, want %q", string(out1), "hello world")
+	}
+
+	// Second multiplexed session on the same connection.
+	s2, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, err := s2.CombinedOutput("id")
+	closeQuietly(s2)
+	if err != nil {
+		t.Fatalf("exec 2 failed: %v (out=%q)", err, out2)
+	}
+	if !strings.Contains(string(out2), "uid=0(root)") {
+		t.Errorf("exec 2 output = %q, want uid=0(root)", string(out2))
+	}
+
+	// Interactive shell verifies rx/tx byte counting on client input.
+	s3, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3.Stdin = strings.NewReader("echo interactive-ok\nexit\n")
+	var out3 bytes.Buffer
+	s3.Stdout = &out3
+	if err := s3.Shell(); err != nil {
+		t.Fatalf("shell start failed: %v", err)
+	}
+	if err := s3.Wait(); err != nil {
+		t.Fatalf("shell wait failed: %v", err)
+	}
+	closeQuietly(s3)
+	if !strings.Contains(out3.String(), "interactive-ok") {
+		t.Errorf("shell output = %q, want interactive-ok", out3.String())
+	}
+
+	closeQuietly(client)
+
+	ctx := t.Context()
+	var sessions []*store.Session
+	for range 20 {
+		sessions, err = fx.st.ListSessions(ctx, 10)
+		if err == nil && len(sessions) == 3 && !sessions[0].EndTime.IsZero() && !sessions[1].EndTime.IsZero() && !sessions[2].EndTime.IsZero() {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 3 {
+		t.Fatalf("stored sessions = %d, want 3: %+v", len(sessions), sessions)
+	}
+	seenSIDs := make(map[string]bool)
+	for _, sess := range sessions {
+		if seenSIDs[sess.SID] {
+			t.Errorf("multiplexed sessions collided on SID %q", sess.SID)
+		}
+		seenSIDs[sess.SID] = true
+		if sess.AuthMethod != "password" {
+			t.Errorf("session %s AuthMethod = %q, want password", sess.SID, sess.AuthMethod)
+		}
+		if sess.ClientVersion == "" {
+			t.Errorf("session %s ClientVersion is empty", sess.SID)
+		}
+	}
+}

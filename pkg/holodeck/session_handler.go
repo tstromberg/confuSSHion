@@ -9,8 +9,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -65,20 +67,122 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 
 func (b *cappedBuffer) String() string { return b.buf.String() }
 
+// countingSession wraps an ssh.Session to track total bytes sent by the client
+// (rx) and sent by the server (tx, including stderr) plus bounded previews for
+// diagnostic logging.
+type countingSession struct {
+	ssh.Session
+
+	rxPreview   cappedBuffer
+	txPreview   cappedBuffer
+	rxBytes     atomic.Int64
+	txBytes     atomic.Int64
+	stderrBytes atomic.Int64
+	mu          sync.Mutex
+}
+
+func newCountingSession(session ssh.Session) *countingSession {
+	return &countingSession{
+		Session:   session,
+		rxPreview: cappedBuffer{max: maxLogPreview},
+		txPreview: cappedBuffer{max: maxLogPreview},
+	}
+}
+
+func (c *countingSession) Read(data []byte) (int, error) {
+	n, err := c.Session.Read(data)
+	if n > 0 {
+		c.rxBytes.Add(int64(n))
+		c.mu.Lock()
+		_, _ = c.rxPreview.Write(data[:n]) //nolint:errcheck // cappedBuffer never errors
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *countingSession) Write(data []byte) (int, error) {
+	n, err := c.Session.Write(data)
+	if n > 0 {
+		c.txBytes.Add(int64(n))
+		c.mu.Lock()
+		_, _ = c.txPreview.Write(data[:n]) //nolint:errcheck // cappedBuffer never errors
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *countingSession) Stderr() io.ReadWriter {
+	return &countingStderr{
+		rw:          c.Session.Stderr(),
+		parent:      c,
+		rxBytes:     &c.rxBytes,
+		txBytes:     &c.txBytes,
+		stderrBytes: &c.stderrBytes,
+	}
+}
+
+func (c *countingSession) rxText() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rxPreview.String()
+}
+
+func (c *countingSession) txText() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.txPreview.String()
+}
+
+type countingStderr struct {
+	rw          io.ReadWriter
+	parent      *countingSession
+	rxBytes     *atomic.Int64
+	txBytes     *atomic.Int64
+	stderrBytes *atomic.Int64
+}
+
+func (c *countingStderr) Read(data []byte) (int, error) {
+	n, err := c.rw.Read(data)
+	if n > 0 {
+		c.rxBytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *countingStderr) Write(data []byte) (int, error) {
+	n, err := c.rw.Write(data)
+	if n > 0 {
+		c.txBytes.Add(int64(n))
+		c.stderrBytes.Add(int64(n))
+		c.parent.mu.Lock()
+		_, _ = c.parent.txPreview.Write(data[:n]) //nolint:errcheck // cappedBuffer never errors
+		c.parent.mu.Unlock()
+	}
+	return n, err
+}
+
+func previewText(src string, maxBytes int) string {
+	if len(src) <= maxBytes {
+		return src
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(src[cut]) {
+		cut--
+	}
+	return src[:cut] + "..."
+}
+
 // Handler handles incoming SSH sessions (both interactive PTY shells and
 // single-command exec requests).
 func (h *Holodeck) Handler(session ssh.Session) error {
 	ctx := session.Context()
 	fullSID := session.Context().SessionID()
-	sid := fullSID
-	if len(sid) > 12 {
-		sid = sid[:12]
-	}
-	authRec := h.popAuthRecord(fullSID)
+	sid, authRec := h.claimAuthSession(fullSID)
 	remoteAddr := session.RemoteAddr().String()
 	remoteIP := hostIP(remoteAddr)
 	localAddr := session.LocalAddr().String()
-	loginCmd := strings.Join(session.Command(), " ")
+	loginCmd := session.RawCommand()
+	cs := newCountingSession(session)
 
 	sess := &store.Session{
 		SID:          sid,
@@ -101,8 +205,9 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		sess.ClientVersion = authRec.clientVersion
 	}
 
-	klog.Infof("session[%s] opened user=%q from=%s method=%s client=%q cmd=%q",
-		sid, sess.User, remoteAddr, sess.AuthMethod, sess.ClientVersion, loginCmd)
+	ptyReq, _, hasPty := session.Pty()
+	klog.Infof("session[%s] opened user=%q from=%s method=%s client=%q pty=%t term=%q env=%d cmd=%q",
+		sid, sess.User, remoteAddr, sess.AuthMethod, sess.ClientVersion, hasPty, ptyReq.Term, len(session.Environ()), loginCmd)
 
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
@@ -112,8 +217,18 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 
 	defer func() {
 		sess.EndTime = time.Now().UTC()
-		klog.Infof("session[%s] closed user=%q from=%s duration=%s events=%d llm_calls=%d",
-			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond), len(sess.Events), sess.LLMCalls)
+		rx := cs.rxBytes.Load()
+		tx := cs.txBytes.Load()
+		var extra strings.Builder
+		if rx > 0 && !hasCommandEvent(sess.Events) {
+			fmt.Fprintf(&extra, " rx_preview=%q", previewText(cs.rxText(), maxLogPreview))
+		}
+		if tx > 0 && len(sess.Events) <= 1 {
+			fmt.Fprintf(&extra, " tx_preview=%q", previewText(cs.txText(), maxLogPreview))
+		}
+		klog.Infof("session[%s] closed user=%q from=%s duration=%s events=%d llm_calls=%d rx=%dB tx=%dB%s",
+			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond),
+			len(sess.Events), sess.LLMCalls, rx, tx, extra.String())
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("save session end %s: %v", sid, err)
@@ -125,9 +240,18 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	}()
 
 	if h.solaris != nil {
-		return h.handleSolaris(ctx, session, sess)
+		return h.handleSolaris(ctx, cs, sess)
 	}
-	return h.handleLegacyLLM(ctx, session, sess)
+	return h.handleLegacyLLM(ctx, cs, sess)
+}
+
+func hasCommandEvent(events []store.Event) bool {
+	for i := range events {
+		if events[i].Kind == "cmd" || events[i].Kind == "scp" || events[i].Kind == "sftp" {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Holodeck) hostname() string {
@@ -200,7 +324,8 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 		h.notifyCommand(sess, cmd)
 	}
 	sh.OnCommand = func(cmd, output string, exitCode int) {
-		klog.Infof("session[%s] cmd user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, exitCode, cmd)
+		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q out_preview=%q",
+			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogPreview))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 	}
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
@@ -215,8 +340,11 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 		sh.Stdout = io.MultiWriter(session, outBuf)
 		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf)
 		status = sh.RunCommand(ctx, sess.LoginCommand)
-		klog.Infof("session[%s] exec user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, status, sess.LoginCommand)
-		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outBuf.String()+errBuf.String(), status)
+		combined := outBuf.String() + errBuf.String()
+		klog.Infof("session[%s] exec user=%q from=%s exit=%d stdout=%dB stderr=%dB cmd=%q out_preview=%q",
+			sess.SID, sess.User, sess.RemoteIP, status, len(outBuf.String()), len(errBuf.String()),
+			sess.LoginCommand, previewText(combined, maxLogPreview))
+		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
 		solaris11.LoginDelay(ctx, true)
 		_, _ = io.WriteString(session, h.solaris.MOTD) //nolint:errcheck // best-effort motd
@@ -238,13 +366,10 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	}
 	ctx := session.Context()
 	fullSID := ctx.SessionID()
-	sid := fullSID
-	if len(sid) > 12 {
-		sid = sid[:12]
-	}
-	authRec := h.popAuthRecord(fullSID)
+	sid, authRec := h.claimAuthSession(fullSID)
 	remoteAddr := session.RemoteAddr().String()
 	remoteIP := hostIP(remoteAddr)
+	cs := newCountingSession(session)
 	sess := &store.Session{
 		SID:          sid,
 		Env:          h.nc.OS,
@@ -265,7 +390,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		sess.PublicKey = authRec.publicKey
 		sess.ClientVersion = authRec.clientVersion
 	}
-	klog.Infof("session[%s] sftp opened user=%q from=%s method=%s", sid, sess.User, remoteAddr, sess.AuthMethod)
+	klog.Infof("session[%s] sftp opened user=%q from=%s method=%s client=%q", sid, sess.User, remoteAddr, sess.AuthMethod, sess.ClientVersion)
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
 			klog.Errorf("save sftp session start %s: %v", sid, err)
@@ -273,8 +398,9 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	}
 	defer func() {
 		sess.EndTime = time.Now().UTC()
-		klog.Infof("session[%s] sftp closed user=%q from=%s duration=%s",
-			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond))
+		klog.Infof("session[%s] sftp closed user=%q from=%s duration=%s rx=%dB tx=%dB",
+			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond),
+			cs.rxBytes.Load(), cs.txBytes.Load())
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("save sftp session end %s: %v", sid, err)
@@ -295,7 +421,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		User:  usr.Name,
 		Group: usr.Group,
 	}
-	if err := xfer.ServeSFTP(fsys, home, session); err != nil {
+	if err := xfer.ServeSFTP(fsys, home, cs); err != nil {
 		klog.Errorf("session[%s] sftp error from=%s: %v", sid, remoteIP, err)
 		h.recordEvent(ctx, sess, "sftp", "sftp", err.Error(), 1)
 		return
@@ -347,7 +473,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 	var err error
 	shellPrompt := h.p.ShellPrompt()
 
-	if len(session.Command()) == 0 {
+	if sess.LoginCommand == "" {
 		resp, err = h.hallucinate(ctx, execTmpl("welcome", state))
 		if err == nil && resp != nil && shellPrompt == "" {
 			shellPrompt = resp.ShellPrompt
@@ -355,7 +481,8 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 	} else {
 		cmd := sess.LoginCommand
 		h.notifyCommand(sess, cmd)
-		baseCmd := filepath.Base(session.Command()[0])
+		cmdBin, _, _ := strings.Cut(strings.TrimSpace(cmd), " ")
+		baseCmd := filepath.Base(cmdBin)
 		if cached := h.getGlobalCache(cmd); cached != nil {
 			resp = cached
 		} else {
@@ -380,7 +507,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 	if _, err := terminal.Write(resp.Output); err != nil {
 		return fmt.Errorf("write initial response: %w", err)
 	}
-	if len(session.Command()) > 0 {
+	if sess.LoginCommand != "" {
 		return nil
 	}
 

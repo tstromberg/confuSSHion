@@ -1,0 +1,450 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gliderlabs/ssh"
+	gossh "golang.org/x/crypto/ssh"
+	"k8s.io/klog/v2"
+)
+
+const (
+	// maxChannelPreviewBytes caps raw input preview logged when a session
+	// channel receives data without executing a shell or exec request.
+	maxChannelPreviewBytes = 160
+)
+
+type connStatsContextKey struct{}
+
+var connStatsKey = connStatsContextKey{}
+
+// connStats tracks connection-wide SSH lifecycle and byte counters.
+type connStats struct {
+	startedAt     time.Time
+	sid           string
+	user          string
+	clientVersion string
+	bytesIn       atomic.Int64
+	bytesOut      atomic.Int64
+	channels      atomic.Int32
+	sessions      atomic.Int32
+	mu            sync.Mutex
+	closed        atomic.Bool
+}
+
+func (s *connStats) setMeta(sid, user, clientVersion string) {
+	s.mu.Lock()
+	if sid != "" {
+		s.sid = sid
+	}
+	if user != "" {
+		s.user = user
+	}
+	if clientVersion != "" {
+		s.clientVersion = clientVersion
+	}
+	s.mu.Unlock()
+}
+
+func (s *connStats) snapshot(ctx ssh.Context) (sid, user, clientVersion string) {
+	s.mu.Lock()
+	sid = s.sid
+	user = s.user
+	clientVersion = s.clientVersion
+	s.mu.Unlock()
+
+	if ctx != nil {
+		if sid == "" {
+			sid = ctxString(ctx, ssh.ContextKeySessionID)
+		}
+		if user == "" {
+			user = ctxString(ctx, ssh.ContextKeyUser)
+		}
+		if clientVersion == "" {
+			clientVersion = ctxString(ctx, ssh.ContextKeyClientVersion)
+		}
+	}
+	return sid, user, clientVersion
+}
+
+// loggingConn wraps a net.Conn to count encrypted transport bytes and log a
+// single disconnect summary when the connection closes.
+type loggingConn struct {
+	net.Conn
+
+	ctx   ssh.Context
+	stats *connStats
+}
+
+func (c *loggingConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.stats.bytesIn.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *loggingConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.stats.bytesOut.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *loggingConn) Close() error {
+	err := c.Conn.Close()
+	if c.stats.closed.CompareAndSwap(false, true) {
+		sid, user, clientVer := c.stats.snapshot(c.ctx)
+		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
+		klog.Infof("conn[%s] disconnected from=%s user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
+			shortSID(sid), c.RemoteAddr(), user, clientVer, dur,
+			c.stats.bytesIn.Load(), c.stats.bytesOut.Load(),
+			c.stats.channels.Load(), c.stats.sessions.Load())
+	}
+	return err
+}
+
+func connStatsFromCtx(ctx ssh.Context) *connStats {
+	if ctx == nil {
+		return nil
+	}
+	if stats, ok := ctx.Value(connStatsKey).(*connStats); ok {
+		return stats
+	}
+	return nil
+}
+
+func ctxString(ctx ssh.Context, key any) string {
+	if ctx == nil {
+		return ""
+	}
+	if val, ok := ctx.Value(key).(string); ok {
+		return val
+	}
+	return ""
+}
+
+func shortSID(sid string) string {
+	if sid == "" {
+		return "preauth"
+	}
+	if len(sid) > 12 {
+		return sid[:12]
+	}
+	return sid
+}
+
+// solarisSSHConfig returns a gossh.ServerConfig tuned to resemble Solaris 11.2
+// Sun_SSH_2.2 (DH-only KEX, CTR/CBC ciphers, non-ETM HMACs) while remaining
+// compatible with modern OpenSSH, Go SSH clients, and legacy scanners.
+func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
+	cfg := &gossh.ServerConfig{
+		MaxAuthTries: 6,
+		AuthLogCallback: func(conn gossh.ConnMetadata, method string, err error) {
+			sid := hex.EncodeToString(conn.SessionID())
+			clientVer := string(conn.ClientVersion())
+			if stats := connStatsFromCtx(ctx); stats != nil {
+				stats.setMeta(sid, conn.User(), clientVer)
+			}
+			// Password, keyboard-interactive, and publickey are logged in detail
+			// by Holodeck handlers; log other methods (e.g. "none", "gssapi-with-mic").
+			switch method {
+			case "password", "keyboard-interactive", "publickey":
+			default:
+				klog.Infof("auth[%s] probe method=%q user=%q from=%s client=%q err=%v",
+					shortSID(sid), method, conn.User(), conn.RemoteAddr(), clientVer, err)
+			}
+		},
+	}
+	if isSolaris {
+		cfg.KeyExchanges = []string{
+			gossh.KeyExchangeDHGEXSHA256,
+			gossh.KeyExchangeDH14SHA256,
+			gossh.InsecureKeyExchangeDHGEXSHA1,
+			gossh.InsecureKeyExchangeDH14SHA1,
+			gossh.InsecureKeyExchangeDH1SHA1,
+		}
+		cfg.Ciphers = []string{
+			gossh.CipherAES128CTR,
+			gossh.CipherAES192CTR,
+			gossh.CipherAES256CTR,
+			gossh.InsecureCipherAES128CBC,
+			gossh.InsecureCipherTripleDESCBC,
+		}
+		cfg.MACs = []string{
+			gossh.HMACSHA256,
+			gossh.HMACSHA512,
+			gossh.HMACSHA1,
+			gossh.InsecureHMACSHA196,
+		}
+	}
+	return cfg
+}
+
+// observingSessionChannelHandler logs every incoming "session" channel, its
+// SSH channel requests (pty-req, env, shell, exec, subsystem, etc.), and its
+// plaintext channel byte counts before delegating to gliderlabs/ssh.
+func observingSessionChannelHandler(srv *ssh.Server, conn *gossh.ServerConn, newChan gossh.NewChannel, ctx ssh.Context) {
+	if stats := connStatsFromCtx(ctx); stats != nil {
+		stats.channels.Add(1)
+		stats.sessions.Add(1)
+	}
+	sid := shortSID(ctxString(ctx, ssh.ContextKeySessionID))
+	user := ctxString(ctx, ssh.ContextKeyUser)
+	from := conn.RemoteAddr().String()
+	klog.Infof("channel[%s] open type=%q user=%q from=%s", sid, newChan.ChannelType(), user, from)
+
+	wrapped := &observingNewChannel{
+		NewChannel: newChan,
+		sid:        sid,
+		user:       user,
+		from:       from,
+	}
+	ssh.DefaultSessionHandler(srv, conn, wrapped, ctx)
+}
+
+type observingNewChannel struct {
+	gossh.NewChannel
+
+	sid  string
+	user string
+	from string
+}
+
+func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) {
+	ch, reqs, err := nc.NewChannel.Accept()
+	if err != nil {
+		klog.Infof("channel[%s] accept failed type=%q user=%q from=%s err=%v",
+			nc.sid, nc.ChannelType(), nc.user, nc.from, err)
+		return nil, nil, err
+	}
+
+	startedAt := time.Now()
+	counted := &countingChannel{Channel: ch}
+	outReqs := make(chan *gossh.Request)
+
+	go func() {
+		defer close(outReqs)
+		var reqNames []string
+		hasExecOrShell := false
+		for req := range reqs {
+			reqNames = append(reqNames, req.Type)
+			if req.Type == "shell" || req.Type == "exec" || req.Type == "subsystem" {
+				hasExecOrShell = true
+			}
+			logChannelRequest(nc.sid, nc.user, nc.from, req)
+			outReqs <- req
+		}
+		dur := time.Since(startedAt).Round(time.Millisecond)
+		rx := counted.rxBytes.Load()
+		tx := counted.txBytes.Load()
+		if !hasExecOrShell && rx > 0 {
+			klog.Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q rx_preview=%q",
+				nc.sid, nc.ChannelType(), nc.user, nc.from, dur, rx, tx, strings.Join(reqNames, ","), counted.rxPreviewText())
+			return
+		}
+		klog.Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q",
+			nc.sid, nc.ChannelType(), nc.user, nc.from, dur, rx, tx, strings.Join(reqNames, ","))
+	}()
+
+	return counted, outReqs, nil
+}
+
+type countingChannel struct {
+	gossh.Channel
+
+	rxPreview bytes.Buffer
+	rxBytes   atomic.Int64
+	txBytes   atomic.Int64
+	mu        sync.Mutex
+}
+
+func (c *countingChannel) Read(data []byte) (int, error) {
+	n, err := c.Channel.Read(data)
+	if n > 0 {
+		c.rxBytes.Add(int64(n))
+		c.recordRX(data[:n])
+	}
+	return n, err
+}
+
+func (c *countingChannel) Write(data []byte) (int, error) {
+	n, err := c.Channel.Write(data)
+	if n > 0 {
+		c.txBytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *countingChannel) Stderr() io.ReadWriter {
+	return &countingReadWriter{
+		rw:      c.Channel.Stderr(),
+		rxBytes: &c.rxBytes,
+		txBytes: &c.txBytes,
+	}
+}
+
+func (c *countingChannel) recordRX(data []byte) {
+	c.mu.Lock()
+	rem := maxChannelPreviewBytes - c.rxPreview.Len()
+	if rem > 0 {
+		if len(data) > rem {
+			c.rxPreview.Write(data[:rem])
+		} else {
+			c.rxPreview.Write(data)
+		}
+	}
+	c.mu.Unlock()
+}
+
+func (c *countingChannel) rxPreviewText() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rxPreview.String()
+}
+
+type countingReadWriter struct {
+	rw      io.ReadWriter
+	rxBytes *atomic.Int64
+	txBytes *atomic.Int64
+}
+
+func (c *countingReadWriter) Read(data []byte) (int, error) {
+	n, err := c.rw.Read(data)
+	if n > 0 {
+		c.rxBytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *countingReadWriter) Write(data []byte) (int, error) {
+	n, err := c.rw.Write(data)
+	if n > 0 {
+		c.txBytes.Add(int64(n))
+	}
+	return n, err
+}
+
+func logChannelRequest(sid, user, from string, req *gossh.Request) {
+	switch req.Type {
+	case "exec":
+		var payload struct{ Value string }
+		if err := gossh.Unmarshal(req.Payload, &payload); err == nil {
+			klog.Infof("channel[%s] req=%q user=%q from=%s cmd=%q", sid, req.Type, user, from, payload.Value)
+			return
+		}
+	case "subsystem":
+		var payload struct{ Value string }
+		if err := gossh.Unmarshal(req.Payload, &payload); err == nil {
+			klog.Infof("channel[%s] req=%q user=%q from=%s name=%q", sid, req.Type, user, from, payload.Value)
+			return
+		}
+	case "env":
+		var kv struct{ Key, Value string }
+		if err := gossh.Unmarshal(req.Payload, &kv); err == nil {
+			klog.Infof("channel[%s] req=%q user=%q from=%s %s=%q", sid, req.Type, user, from, kv.Key, kv.Value)
+			return
+		}
+	case "pty-req":
+		if ptyInfo, ok := parsePtyReqSummary(req.Payload); ok {
+			klog.Infof("channel[%s] req=%q user=%q from=%s term=%q size=%dx%d",
+				sid, req.Type, user, from, ptyInfo.term, ptyInfo.width, ptyInfo.height)
+			return
+		}
+	case "shell":
+		klog.Infof("channel[%s] req=%q user=%q from=%s", sid, req.Type, user, from)
+		return
+	default:
+	}
+	klog.Infof("channel[%s] req=%q user=%q from=%s want_reply=%t payload=%dB",
+		sid, req.Type, user, from, req.WantReply, len(req.Payload))
+}
+
+type ptyReqSummary struct {
+	term   string
+	width  uint32
+	height uint32
+}
+
+func parsePtyReqSummary(payload []byte) (ptyReqSummary, bool) {
+	if len(payload) < 4 {
+		return ptyReqSummary{}, false
+	}
+	termLen := binary.BigEndian.Uint32(payload[:4])
+	if uint64(len(payload)) < 4+uint64(termLen)+8 {
+		return ptyReqSummary{}, false
+	}
+	rest := payload[4+termLen:]
+	return ptyReqSummary{
+		term:   string(payload[4 : 4+termLen]),
+		width:  binary.BigEndian.Uint32(rest[:4]),
+		height: binary.BigEndian.Uint32(rest[4:8]),
+	}, true
+}
+
+// directTCPIPChannelHandler counts the channel attempt and delegates to
+// gliderlabs/ssh's DirectTCPIPHandler (which invokes LocalPortForwardingCallback
+// and rejects the channel when it returns false).
+func directTCPIPChannelHandler(srv *ssh.Server, conn *gossh.ServerConn, newChan gossh.NewChannel, ctx ssh.Context) {
+	if stats := connStatsFromCtx(ctx); stats != nil {
+		stats.channels.Add(1)
+	}
+	ssh.DirectTCPIPHandler(srv, conn, newChan, ctx)
+}
+
+// rejectUnknownChannelHandler logs and rejects non-session, non-direct-tcpip
+// SSH channel open attempts.
+func rejectUnknownChannelHandler(_ *ssh.Server, conn *gossh.ServerConn, newChan gossh.NewChannel, ctx ssh.Context) {
+	if stats := connStatsFromCtx(ctx); stats != nil {
+		stats.channels.Add(1)
+	}
+	sid := shortSID(ctxString(ctx, ssh.ContextKeySessionID))
+	user := ctxString(ctx, ssh.ContextKeyUser)
+	klog.Infof("channel[%s] rejected type=%q user=%q from=%s extra=%dB",
+		sid, newChan.ChannelType(), user, conn.RemoteAddr(), len(newChan.ExtraData()))
+	if err := newChan.Reject(gossh.UnknownChannelType, "unsupported channel type"); err != nil {
+		klog.Errorf("reject channel %q from %s: %v", newChan.ChannelType(), conn.RemoteAddr(), err)
+	}
+}
+
+// refuseTCPIPForwardHandler logs and refuses reverse port forwarding global
+// requests ("tcpip-forward" and "cancel-tcpip-forward") without binding any
+// host socket.
+func refuseTCPIPForwardHandler(ctx ssh.Context, srv *ssh.Server, req *gossh.Request) (ok bool, resp []byte) {
+	var payload struct {
+		BindAddr string
+		BindPort uint32
+	}
+	if err := gossh.Unmarshal(req.Payload, &payload); err != nil {
+		klog.Infof("global_req[%s] type=%q user=%q from=%s malformed payload=%dB",
+			shortSID(ctxString(ctx, ssh.ContextKeySessionID)), req.Type,
+			ctxString(ctx, ssh.ContextKeyUser), ctx.RemoteAddr(), len(req.Payload))
+		return false, nil
+	}
+	if req.Type == "tcpip-forward" && srv.ReversePortForwardingCallback != nil {
+		_ = srv.ReversePortForwardingCallback(ctx, payload.BindAddr, payload.BindPort)
+	} else {
+		klog.Infof("global_req[%s] type=%q user=%q from=%s addr=%s:%d",
+			shortSID(ctxString(ctx, ssh.ContextKeySessionID)), req.Type,
+			ctxString(ctx, ssh.ContextKeyUser), ctx.RemoteAddr(), payload.BindAddr, payload.BindPort)
+	}
+	return false, []byte("port forwarding is disabled")
+}
+
+// logUnknownGlobalRequestHandler logs and declines unhandled global SSH
+// requests (e.g. keepalives, hostkeys-prove, no-more-sessions).
+func logUnknownGlobalRequestHandler(ctx ssh.Context, _ *ssh.Server, req *gossh.Request) (ok bool, resp []byte) {
+	klog.Infof("global_req[%s] type=%q want_reply=%t payload=%dB user=%q from=%s",
+		shortSID(ctxString(ctx, ssh.ContextKeySessionID)), req.Type, req.WantReply,
+		len(req.Payload), ctxString(ctx, ssh.ContextKeyUser), ctx.RemoteAddr())
+	return false, nil
+}

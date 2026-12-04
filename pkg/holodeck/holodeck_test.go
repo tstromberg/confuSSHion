@@ -134,3 +134,34 @@ func TestUnknownELFArchitectureRejection(t *testing.T) {
 		t.Errorf("non-SPARC ELF triggered %d LLM calls, want 0", calls.Load())
 	}
 }
+
+func TestShouldAcceptSecretAndClaimAuthSession(t *testing.T) {
+	h := New(Config{AuthRejectFirst: 2})
+
+	if ok, reason := h.shouldAcceptSecret("198.51.100.1", ""); ok || reason != "empty password" {
+		t.Errorf("empty password = (%t, %q), want (false, empty password)", ok, reason)
+	}
+	if ok, _ := h.shouldAcceptSecret("198.51.100.1", "pass1"); ok {
+		t.Error("attempt 1 should be rejected")
+	}
+	if ok, _ := h.shouldAcceptSecret("198.51.100.1", "pass2"); ok {
+		t.Error("attempt 2 should be rejected")
+	}
+	if ok, reason := h.shouldAcceptSecret("198.51.100.1", "pass3"); !ok || reason != "" {
+		t.Errorf("attempt 3 = (%t, %q), want (true, \"\")", ok, reason)
+	}
+
+	h.setAuthRecord("abcdef0123456789", &authRecord{method: "password", clientVersion: "SSH-2.0-Go"})
+	sid1, rec1 := h.claimAuthSession("abcdef0123456789")
+	sid2, rec2 := h.claimAuthSession("abcdef0123456789")
+	if sid1 != "abcdef012345" || sid2 != "abcdef012345-2" {
+		t.Errorf("claimed SIDs = (%q, %q), want (abcdef012345, abcdef012345-2)", sid1, sid2)
+	}
+	if rec1 == nil || rec2 == nil || rec1.method != "password" || rec2.method != "password" {
+		t.Errorf("claimed auth records = (%+v, %+v), want password on both", rec1, rec2)
+	}
+
+	if got := previewText("hello world", 5); got != "hello..." {
+		t.Errorf("previewText = %q, want hello...", got)
+	}
+}

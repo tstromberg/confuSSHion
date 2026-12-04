@@ -53,7 +53,9 @@ const (
 	maxActiveCmds     = 4096
 	maxIPBudgets      = 4096
 	authRecordTTL     = 5 * time.Minute
+	ipAuthTTL         = 1 * time.Hour
 	maxExecCapture    = 64 << 10
+	maxLogPreview     = 160
 )
 
 var (
@@ -90,15 +92,18 @@ type Response struct {
 
 // Config configures a Holodeck server.
 type Config struct {
-	LLM           *llm.Client
-	Store         *store.Store
-	Solaris       *solaris11.Env
-	Auth          auth.Authenticator
-	OnCommand     func(sess *store.Session, cmd string)
-	OnSample      func(path string, sha256 []byte, data []byte)
-	OnSessionEnd  func(sess *store.Session)
-	NodeConfig    personality.NodeConfig
-	RequirePubKey bool
+	LLM             *llm.Client
+	Store           *store.Store
+	Solaris         *solaris11.Env
+	Auth            auth.Authenticator
+	OnCommand       func(sess *store.Session, cmd string)
+	OnSample        func(path string, sha256 []byte, data []byte)
+	OnSessionEnd    func(sess *store.Session)
+	NodeConfig      personality.NodeConfig
+	AuthRejectFirst int
+	RequirePubKey   bool
+	AcceptAnyPubKey bool
+	AuthDelay       bool
 }
 
 type authRecord struct {
@@ -110,6 +115,11 @@ type authRecord struct {
 	clientVersion string
 }
 
+type ipAuthState struct {
+	lastSeen time.Time
+	attempts int
+}
+
 type activeCmd struct {
 	sid string
 	cmd string
@@ -118,42 +128,52 @@ type activeCmd struct {
 // Holodeck manages SSH session interactions, per-IP VFS overlays, auth
 // recording, and LLM fallback.
 type Holodeck struct {
-	p             personality.Personality
-	auth          auth.Authenticator
-	llm           *llm.Client
-	store         *store.Store
-	solaris       *solaris11.Env
-	onCommand     func(sess *store.Session, cmd string)
-	onSample      func(path string, sha256 []byte, data []byte)
-	onSessionEnd  func(sess *store.Session)
-	authRecords   map[string]*authRecord
-	overlays      map[string]*vfs.Overlay
-	activeCmds    map[string]activeCmd
-	ipBudgets     map[string]ipBudget
-	globalCache   map[string]*Response
-	nc            personality.NodeConfig
-	mu            sync.Mutex
-	requirePubKey bool
+	p               personality.Personality
+	auth            auth.Authenticator
+	llm             *llm.Client
+	store           *store.Store
+	solaris         *solaris11.Env
+	onCommand       func(sess *store.Session, cmd string)
+	onSample        func(path string, sha256 []byte, data []byte)
+	onSessionEnd    func(sess *store.Session)
+	authRecords     map[string]*authRecord
+	sessionCounts   map[string]int
+	ipAuthAttempts  map[string]*ipAuthState
+	overlays        map[string]*vfs.Overlay
+	activeCmds      map[string]activeCmd
+	ipBudgets       map[string]ipBudget
+	globalCache     map[string]*Response
+	nc              personality.NodeConfig
+	mu              sync.Mutex
+	authRejectFirst int
+	requirePubKey   bool
+	acceptAnyPubKey bool
+	authDelay       bool
 }
 
 // New returns a new Holodeck instance.
 func New(cfg Config) *Holodeck {
 	p := personality.New(cfg.NodeConfig)
 	return &Holodeck{
-		nc:            cfg.NodeConfig,
-		p:             p,
-		auth:          cfg.Auth,
-		llm:           cfg.LLM,
-		store:         cfg.Store,
-		solaris:       cfg.Solaris,
-		onCommand:     cfg.OnCommand,
-		onSample:      cfg.OnSample,
-		onSessionEnd:  cfg.OnSessionEnd,
-		requirePubKey: cfg.RequirePubKey,
-		authRecords:   make(map[string]*authRecord),
-		overlays:      make(map[string]*vfs.Overlay),
-		activeCmds:    make(map[string]activeCmd),
-		globalCache:   make(map[string]*Response),
+		nc:              cfg.NodeConfig,
+		p:               p,
+		auth:            cfg.Auth,
+		llm:             cfg.LLM,
+		store:           cfg.Store,
+		solaris:         cfg.Solaris,
+		onCommand:       cfg.OnCommand,
+		onSample:        cfg.OnSample,
+		onSessionEnd:    cfg.OnSessionEnd,
+		authRejectFirst: cfg.AuthRejectFirst,
+		requirePubKey:   cfg.RequirePubKey,
+		acceptAnyPubKey: cfg.AcceptAnyPubKey,
+		authDelay:       cfg.AuthDelay,
+		authRecords:     make(map[string]*authRecord),
+		sessionCounts:   make(map[string]int),
+		ipAuthAttempts:  make(map[string]*ipAuthState),
+		overlays:        make(map[string]*vfs.Overlay),
+		activeCmds:      make(map[string]activeCmd),
+		globalCache:     make(map[string]*Response),
 	}
 }
 
