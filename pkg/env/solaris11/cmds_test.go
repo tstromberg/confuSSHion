@@ -161,6 +161,8 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		{"ss absent", `ss -tnp`, "", "command not found", 127, "DELEGATED"},
 		{"free absent", `free -m`, "", "command not found", 127, "DELEGATED"},
 		{"systemctl absent", `systemctl daemon-reload`, "", "command not found", 127, "DELEGATED"},
+		{"dd overflow safe", `dd if=/dev/zero bs=999999999999 count=999999999999 status=none of=/dev/null`, "", "", 0, ""},
+		{"cp self copy refused", `mkdir -p /tmp/cpself && cp -r /tmp/cpself /tmp/cpself/sub; rc=$?; rm -rf /tmp/cpself; exit $rc`, "", "cannot copy directory into itself", 2, ""},
 	}
 
 	for _, tc := range checks {

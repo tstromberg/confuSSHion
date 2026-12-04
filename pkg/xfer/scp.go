@@ -34,6 +34,8 @@ const (
 	ackFatal = byte(2)
 
 	maxHeaderLine = 4096
+	maxSCPDepth   = 64
+	maxSCPEntries = 2048
 )
 
 // scpHeader is one parsed SCP protocol control record.
@@ -219,6 +221,7 @@ func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writ
 	stack := []string{target}
 	var pendingMTime time.Time
 	var totalWritten int64
+	entries := 0
 
 	for {
 		line, err := readHeaderLine(br)
@@ -253,14 +256,18 @@ func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writ
 				return err
 			}
 		case 'D':
+			if len(stack) >= maxSCPDepth || entries >= maxSCPEntries {
+				return vfs.ErrNoSpace
+			}
 			dst, err := recvSCPDir(fsys, stack[len(stack)-1], hdr, pendingMTime, w)
 			if err != nil {
 				return err
 			}
 			pendingMTime = time.Time{}
 			stack = append(stack, dst)
+			entries++
 		case 'C':
-			if totalWritten+hdr.size > maxBytes {
+			if entries >= maxSCPEntries || hdr.size > maxBytes-totalWritten {
 				return vfs.ErrNoSpace
 			}
 			if err := recvSCPFile(fsys, stack[len(stack)-1], hdr, pendingMTime, br, w); err != nil {
@@ -268,6 +275,7 @@ func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writ
 			}
 			pendingMTime = time.Time{}
 			totalWritten += hdr.size
+			entries++
 		default:
 			return fmt.Errorf("unexpected scp record %q", hdr.kind)
 		}
@@ -292,9 +300,14 @@ func recvSCPFile(fsys *vfs.FS, cur string, hdr scpHeader, mtime time.Time, br *b
 	if err := writeAck(w); err != nil {
 		return err
 	}
-	data := make([]byte, hdr.size)
-	if _, err := io.ReadFull(br, data); err != nil {
+	// Read incrementally instead of pre-allocating hdr.size bytes so a client
+	// claiming a 32 MiB file and sending nothing cannot force OOM.
+	data, err := io.ReadAll(io.LimitReader(br, hdr.size))
+	if err != nil {
 		return err
+	}
+	if int64(len(data)) != hdr.size {
+		return io.ErrUnexpectedEOF
 	}
 	statusByte, err := br.ReadByte()
 	if err != nil {
@@ -323,13 +336,19 @@ func sendSCP(fsys *vfs.FS, targets []string, recursive, preserve bool, r io.Read
 	if err := readAck(br); err != nil {
 		return err
 	}
-	var totalSent int64
+	state := &scpSendState{maxBytes: maxBytes}
 	for _, target := range targets {
-		if err := sendOneSCP(fsys, target, recursive, preserve, br, w, &totalSent, maxBytes); err != nil {
+		if err := sendOneSCP(fsys, target, recursive, preserve, br, w, state, 0); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type scpSendState struct {
+	totalSent int64
+	maxBytes  int64
+	entries   int
 }
 
 func sendOneSCP(
@@ -338,9 +357,13 @@ func sendOneSCP(
 	recursive, preserve bool,
 	br *bufio.Reader,
 	w io.Writer,
-	totalSent *int64,
-	maxBytes int64,
+	state *scpSendState,
+	depth int,
 ) error {
+	if depth > maxSCPDepth || state.entries >= maxSCPEntries {
+		return fetch.ErrTooLarge
+	}
+	state.entries++
 	node, err := fsys.Stat(abs)
 	if err != nil {
 		return err
@@ -370,7 +393,7 @@ func sendOneSCP(
 			return err
 		}
 		for _, name := range names {
-			if err := sendOneSCP(fsys, path.Join(abs, name), true, preserve, br, w, totalSent, maxBytes); err != nil {
+			if err := sendOneSCP(fsys, path.Join(abs, name), true, preserve, br, w, state, depth+1); err != nil {
 				return err
 			}
 		}
@@ -386,7 +409,7 @@ func sendOneSCP(
 	if err != nil {
 		return err
 	}
-	if *totalSent+int64(len(data)) > maxBytes {
+	if int64(len(data)) > state.maxBytes-state.totalSent {
 		return fetch.ErrTooLarge
 	}
 	if preserve && !node.MTime.IsZero() {
@@ -410,7 +433,7 @@ func sendOneSCP(
 	if err := writeAck(w); err != nil {
 		return err
 	}
-	*totalSent += int64(len(data))
+	state.totalSent += int64(len(data))
 	return readAck(br)
 }
 

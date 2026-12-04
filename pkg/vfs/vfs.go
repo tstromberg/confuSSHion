@@ -24,8 +24,12 @@ const (
 	MaxNodes = 1000
 )
 
-// maxLinks bounds symbolic link resolution.
-const maxLinks = 20
+// maxLinks bounds symbolic link resolution; maxPathBytes bounds symlink target
+// length (matching POSIX PATH_MAX) so symlinks cannot bypass overlay quotas.
+const (
+	maxLinks     = 20
+	maxPathBytes = 4096
+)
 
 // Errors returned by filesystem operations.
 var (
@@ -268,6 +272,9 @@ func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error 
 // write stores a file for WriteFile, returning the change event if a regular
 // file was updated.
 func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEvent, error) {
+	if int64(len(data)) > MaxBytes {
+		return changeEvent{}, ErrNoSpace
+	}
 	f.Over.mu.Lock()
 	defer f.Over.mu.Unlock()
 	rp, n, err := f.walk(p, true)
@@ -287,6 +294,9 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		return changeEvent{}, nil
 	default:
 		if app {
+			if n.Size > MaxBytes || int64(len(data)) > MaxBytes-n.Size {
+				return changeEvent{}, ErrNoSpace
+			}
 			old, err := content(n)
 			if err != nil {
 				return changeEvent{}, err
@@ -311,6 +321,9 @@ func (f *FS) Mkdir(p string, mode fs.FileMode) error {
 
 // Symlink creates p as a symbolic link to target.
 func (f *FS) Symlink(target, p string) error {
+	if len(target) > maxPathBytes {
+		return ErrInvalid
+	}
 	return f.create(p, &Node{Mode: fs.ModeSymlink | fs.ModePerm, Target: target, Size: int64(len(target))})
 }
 
@@ -608,7 +621,7 @@ func (f *FS) put(p string, n *Node) error {
 		if v == nil {
 			continue
 		}
-		size += int64(len(v.Data))
+		size += int64(len(v.Data)) + int64(len(v.Target))
 		if f.Base.nodes[k] == nil {
 			count++
 		}

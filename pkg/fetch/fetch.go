@@ -28,15 +28,20 @@ var ErrForbidden = errors.New("address not allowed")
 // blocked are the ranges not otherwise excluded by netip.Addr's methods.
 var blocked = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT / Tailscale
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("64:ff9b::/96"), // NAT64 can reach IPv4 internals
-	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 can reach IPv4 internals
+	netip.MustParsePrefix("64:ff9b:1::/48"), // local-use NAT64 (RFC 8215)
+	netip.MustParsePrefix("100::/64"),       // discard-only (RFC 6666)
+	netip.MustParsePrefix("2001::/23"),      // IETF protocol assignments / Teredo
+	netip.MustParsePrefix("2001:db8::/32"),  // documentation
+	netip.MustParsePrefix("2002::/16"),      // 6to4 (can embed private IPv4)
+	netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
 }
 
 // Public reports whether a is a public unicast address.
@@ -83,9 +88,11 @@ func New(limit int64, timeout time.Duration) *Client {
 		},
 	}
 	t := &http.Transport{
-		Proxy:               nil, // never route through the host's proxy settings
-		DialContext:         d.DialContext,
-		TLSHandshakeTimeout: 10 * time.Second,
+		Proxy:                  nil, // never route through the host's proxy settings
+		DialContext:            d.DialContext,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: 64 << 10,
 		// Intruders host payloads on self-signed and expired certificates.
 		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // see above
 		DisableKeepAlives: true,
@@ -95,9 +102,12 @@ func New(limit int64, timeout time.Duration) *Client {
 		http: &http.Client{
 			Transport: t,
 			Timeout:   timeout,
-			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
 					return errors.New("too many redirects")
+				}
+				if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+					return fmt.Errorf("redirect scheme %q: %w", req.URL.Scheme, ErrForbidden)
 				}
 				return nil
 			},
@@ -120,6 +130,9 @@ func (c *Client) Get(ctx context.Context, url, userAgent string) (*Response, err
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
+	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return nil, fmt.Errorf("scheme %q: %w", req.URL.Scheme, ErrForbidden)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.http.Do(req)

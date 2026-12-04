@@ -124,13 +124,29 @@ func (a *GitHubAuthenticator) Update() error {
 		time.Sleep(250 * time.Millisecond)
 	}
 
-	// Update sync.Maps
+	// Update sync.Maps and evict keys/users that are no longer in the org.
 	for k, v := range keyMap {
 		a.keyToUser.Store(k, v)
 	}
+	a.keyToUser.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok {
+			if _, keep := keyMap[ks]; !keep {
+				a.keyToUser.Delete(k)
+			}
+		}
+		return true
+	})
 	for k := range userMap {
 		a.users.Store(k, userMap[k])
 	}
+	a.users.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok {
+			if _, keep := userMap[ks]; !keep {
+				a.users.Delete(k)
+			}
+		}
+		return true
+	})
 
 	klog.Infof("Updated auth data: %d users, %d keys", len(userMap), len(keyMap))
 
@@ -246,7 +262,7 @@ func (a *GitHubAuthenticator) fetchUserKeysPublic(username string) ([]string, er
 		return nil, fmt.Errorf("failed to fetch keys, status code: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}

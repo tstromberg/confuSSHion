@@ -43,6 +43,15 @@ const (
 
 	// maxLLMOutputBytes caps output returned by an LLM fallback call.
 	maxLLMOutputBytes = 16 << 10
+
+	// Bounded in-memory map capacities to prevent unbounded RAM growth under
+	// high-volume scanning.
+	maxCachedOverlays = 1024
+	maxAuthRecords    = 4096
+	maxActiveCmds     = 4096
+	maxIPBudgets      = 4096
+	authRecordTTL     = 5 * time.Minute
+	maxExecCapture    = 64 << 10
 )
 
 var (
@@ -90,6 +99,7 @@ type Config struct {
 }
 
 type authRecord struct {
+	recordedAt    time.Time
 	authUser      string
 	method        string
 	password      string
@@ -144,6 +154,9 @@ func New(cfg Config) *Holodeck {
 
 func (h *Holodeck) setActiveCmd(remoteIP, sid, cmd string) {
 	h.mu.Lock()
+	if len(h.activeCmds) >= maxActiveCmds {
+		clear(h.activeCmds)
+	}
 	h.activeCmds[remoteIP] = activeCmd{sid: sid, cmd: cmd}
 	h.mu.Unlock()
 }
@@ -199,6 +212,13 @@ func (h *Holodeck) overlayFor(ctx context.Context, remoteIP string) *vfs.Overlay
 	defer h.mu.Unlock()
 	if existing := h.overlays[key]; existing != nil {
 		return existing
+	}
+	if len(h.overlays) >= maxCachedOverlays {
+		// Evict one entry; SQLite persists all overlay mutations so eviction is lossless.
+		for k := range h.overlays {
+			delete(h.overlays, k)
+			break
+		}
 	}
 	h.overlays[key] = ov
 	return ov

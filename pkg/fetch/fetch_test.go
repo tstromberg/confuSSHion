@@ -31,6 +31,11 @@ func TestPublic(t *testing.T) {
 		{"::ffff:127.0.0.1", false},
 		{"::ffff:10.0.0.1", false},
 		{"64:ff9b::a00:1", false},
+		{"64:ff9b:1::1", false},
+		{"2002:7f00:0001::1", false},
+		{"2001::1", false},
+		{"100::1", false},
+		{"fec0::1", false},
 	}
 	for _, tt := range tests {
 		if got := Public(netip.MustParseAddr(tt.addr)); got != tt.want {

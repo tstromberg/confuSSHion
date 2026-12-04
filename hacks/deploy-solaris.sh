@@ -39,6 +39,12 @@ validate_port() {
 validate_port "${PORT}" "PORT" 0
 validate_port "${HTTP_PORT}" "HTTP_PORT" 1
 
+if [[ -n "${ISO_URL}" ]]; then
+    if [[ ! "${ISO_URL}" =~ ^https?://[^[:space:]\'\"\`\$\;\\]+$ ]]; then
+        die "ISO_URL must be an http(s) URL without whitespace or shell metacharacters"
+    fi
+fi
+
 if [[ -n "${LISTEN}" ]]; then
     if [[ "${LISTEN}" == *:* && "${LISTEN}" != \[*\] ]]; then
         LISTEN_STREAM="[${LISTEN}]:${PORT}"
@@ -196,11 +202,8 @@ EOF
 chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
 
 if [[ "${is_remote}" -eq 1 ]]; then
-    REMOTE_STAGE="/tmp/confusshion-deploy-${USER}"
+    REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
     printf '==> Staging binary and systemd units to %s:%s...\n' "${HOST}" "${REMOTE_STAGE}"
-    ssh "${HOST}" bash -s -- "${REMOTE_STAGE}" <<'EOS'
-mkdir -p "$1"
-EOS
     rsync -avz --progress \
         "${BIN_LOCAL}" \
         "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \

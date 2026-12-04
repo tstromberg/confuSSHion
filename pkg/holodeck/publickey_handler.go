@@ -127,7 +127,20 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 }
 
 func (h *Holodeck) setAuthRecord(sid string, rec *authRecord) {
+	now := time.Now().UTC()
+	rec.recordedAt = now
 	h.mu.Lock()
+	if len(h.authRecords) >= maxAuthRecords {
+		cutoff := now.Add(-authRecordTTL)
+		for k, v := range h.authRecords {
+			if v.recordedAt.Before(cutoff) {
+				delete(h.authRecords, k)
+			}
+		}
+		if len(h.authRecords) >= maxAuthRecords {
+			clear(h.authRecords)
+		}
+	}
 	h.authRecords[sid] = rec
 	h.mu.Unlock()
 }

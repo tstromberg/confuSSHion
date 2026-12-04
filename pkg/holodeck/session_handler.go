@@ -47,6 +47,24 @@ type promptEntry struct {
 	Out  string
 }
 
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if rem := b.max - b.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *cappedBuffer) String() string { return b.buf.String() }
+
 // Handler handles incoming SSH sessions (both interactive PTY shells and
 // single-command exec requests).
 func (h *Holodeck) Handler(session ssh.Session) error {
@@ -190,9 +208,10 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 	var status int
 	if sess.LoginCommand != "" {
 		solaris11.LoginDelay(ctx, false)
-		var outBuf, errBuf bytes.Buffer
-		sh.Stdout = io.MultiWriter(session, &outBuf)
-		sh.Stderr = io.MultiWriter(session.Stderr(), &errBuf)
+		outBuf := &cappedBuffer{max: maxExecCapture}
+		errBuf := &cappedBuffer{max: maxExecCapture}
+		sh.Stdout = io.MultiWriter(session, outBuf)
+		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf)
 		status = sh.RunCommand(ctx, sess.LoginCommand)
 		klog.Infof("session[%s] exec user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, status, sess.LoginCommand)
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outBuf.String()+errBuf.String(), status)

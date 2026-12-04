@@ -790,11 +790,29 @@ func cmdCp(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
+const (
+	maxCopyDepth = 64
+	maxCopyNodes = 2048
+)
+
 func copyPath(fsys *vfs.FS, src, dst string, recursive bool) error {
+	copied := 0
+	return copyPathBounded(fsys, src, dst, recursive, 0, &copied)
+}
+
+func copyPathBounded(fsys *vfs.FS, src, dst string, recursive bool, depth int, copied *int) error {
+	if depth > maxCopyDepth || *copied >= maxCopyNodes {
+		return vfs.ErrNoSpace
+	}
+	cleanSrc, cleanDst := path.Clean(src), path.Clean(dst)
+	if cleanDst == cleanSrc || strings.HasPrefix(cleanDst, cleanSrc+"/") {
+		return errors.New("cannot copy directory into itself")
+	}
 	node, err := fsys.Stat(src)
 	if err != nil {
 		return err
 	}
+	*copied++
 	if node.Mode.IsDir() {
 		if !recursive {
 			return vfs.ErrIsDir
@@ -807,7 +825,7 @@ func copyPath(fsys *vfs.FS, src, dst string, recursive bool) error {
 			return err
 		}
 		for _, name := range names {
-			if err := copyPath(fsys, path.Join(src, name), path.Join(dst, name), true); err != nil {
+			if err := copyPathBounded(fsys, path.Join(src, name), path.Join(dst, name), true, depth+1, copied); err != nil {
 				return err
 			}
 		}
@@ -1613,8 +1631,7 @@ func cmdDD(_ context.Context, p *shell.Proc) int {
 	case "":
 		data, err = io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
 	case "/dev/zero":
-		n := bs * max(count, 1)
-		n = min(n, vfs.MaxBytes)
+		n := clampMul(bs, max(count, 1), vfs.MaxBytes)
 		data = make([]byte, n)
 	case "/dev/null":
 		data = nil
@@ -1626,10 +1643,11 @@ func cmdDD(_ context.Context, p *shell.Proc) int {
 		return 1
 	}
 
-	start := min(skip*bs, len(data))
+	start := clampMul(skip, bs, len(data))
 	data = data[start:]
-	if count >= 0 && count*bs < len(data) {
-		data = data[:count*bs]
+	if count >= 0 {
+		limit := clampMul(count, bs, len(data))
+		data = data[:limit]
 	}
 	if outFile == "" {
 		writeBytes(p.Stdout, data)
@@ -1646,6 +1664,17 @@ func cmdDD(_ context.Context, p *shell.Proc) int {
 		p.Errorf("%d+%d records in\n%d+%d records out", full, part, full, part)
 	}
 	return 0
+}
+
+// clampMul computes a*b clamped to [0, maxVal] without signed integer overflow.
+func clampMul(a, b, maxVal int) int {
+	if a <= 0 || b <= 0 || maxVal <= 0 {
+		return 0
+	}
+	if a > maxVal/b {
+		return maxVal
+	}
+	return a * b
 }
 
 func parseDDSize(s string) int {
@@ -1668,7 +1697,7 @@ func parseDDSize(s string) int {
 	if err != nil || n <= 0 {
 		return 0
 	}
-	return n * mult
+	return clampMul(n, mult, vfs.MaxBytes)
 }
 
 func cmdTar(_ context.Context, p *shell.Proc) int {
@@ -1824,46 +1853,54 @@ func tarAddPath(fsys *vfs.FS, tw *tar.Writer, abs, name string, p *shell.Proc, v
 	}
 }
 
-func tarRead(p *shell.Proc, archive, baseDir string, extract, useGzip, verbose bool) int {
+func tarRead(proc *shell.Proc, archive, baseDir string, extract, useGzip, verbose bool) int {
 	var raw []byte
 	var err error
 	if archive == "" || archive == "-" {
-		raw, err = io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		raw, err = io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
 	} else {
-		raw, err = p.Sh.FS.ReadFile(p.Abs(archive))
+		raw, err = proc.Sh.FS.ReadFile(proc.Abs(archive))
 	}
 	if err != nil {
-		p.Errorf("tar: %s: %s", archive, vfsErrMsg(err))
+		proc.Errorf("tar: %s: %s", archive, vfsErrMsg(err))
 		return 1
 	}
 	var reader io.Reader = bytes.NewReader(raw)
 	if useGzip || bytes.HasPrefix(raw, []byte("\x1f\x8b")) {
 		gz, gzErr := gzip.NewReader(reader)
 		if gzErr != nil {
-			p.Errorf("tar: %v", gzErr)
+			proc.Errorf("tar: %v", gzErr)
 			return 1
 		}
 		defer gz.Close() //nolint:errcheck // read-only gzip stream
 		reader = io.LimitReader(gz, vfs.MaxBytes)
 	}
+	const maxTarEntries = 2048
 	tr := tar.NewReader(reader)
+	entries := 0
+	var totalBytes int64
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			p.Errorf("tar: directory checksum error")
+			proc.Errorf("tar: directory checksum error")
+			return 1
+		}
+		entries++
+		if entries > maxTarEntries {
+			proc.Errorf("tar: archive exceeds entry limit")
 			return 1
 		}
 		clean := path.Clean("/" + hdr.Name)
 		rel := strings.TrimPrefix(clean, "/")
 		if !extract {
-			p.Printf("%s\n", hdr.Name)
+			proc.Printf("%s\n", hdr.Name)
 			continue
 		}
 		if verbose {
-			p.Errorf("x %s", hdr.Name)
+			proc.Errorf("x %s", hdr.Name)
 		}
 		if rel == "" {
 			continue
@@ -1871,23 +1908,33 @@ func tarRead(p *shell.Proc, archive, baseDir string, extract, useGzip, verbose b
 		dst := path.Join(baseDir, rel)
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			_ = mkdirAll(p.Sh.FS, dst, fs.FileMode(hdr.Mode&0o777)) //nolint:errcheck // best-effort dir create
+			_ = mkdirAll(proc.Sh.FS, dst, fs.FileMode(hdr.Mode&0o777)) //nolint:errcheck // best-effort dir create
 		case tar.TypeSymlink:
-			_ = mkdirAll(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
-			_ = p.Sh.FS.Symlink(hdr.Linkname, dst)      //nolint:errcheck // best-effort symlink
+			_ = mkdirAll(proc.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
+			_ = proc.Sh.FS.Symlink(hdr.Linkname, dst)      //nolint:errcheck // best-effort symlink
 		case tar.TypeReg:
-			_ = mkdirAll(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
-			data, err := io.ReadAll(io.LimitReader(tr, vfs.MaxBytes))
-			if err != nil {
-				p.Errorf("tar: %v", err)
+			rem := int64(vfs.MaxBytes) - totalBytes
+			if rem <= 0 {
+				proc.Errorf("tar: %s: No space left on device", hdr.Name)
 				return 1
 			}
+			_ = mkdirAll(proc.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
+			data, err := io.ReadAll(io.LimitReader(tr, rem+1))
+			if err != nil {
+				proc.Errorf("tar: %v", err)
+				return 1
+			}
+			if int64(len(data)) > rem {
+				proc.Errorf("tar: %s: No space left on device", hdr.Name)
+				return 1
+			}
+			totalBytes += int64(len(data))
 			mode := fs.FileMode(hdr.Mode & 0o777)
 			if mode == 0 {
 				mode = 0o644
 			}
-			if err := p.Sh.FS.WriteFile(dst, data, mode, false); err != nil {
-				p.Errorf("tar: %s: %s", hdr.Name, vfsErrMsg(err))
+			if err := proc.Sh.FS.WriteFile(dst, data, mode, false); err != nil {
+				proc.Errorf("tar: %s: %s", hdr.Name, vfsErrMsg(err))
 				return 1
 			}
 		default:

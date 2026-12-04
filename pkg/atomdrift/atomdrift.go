@@ -31,6 +31,7 @@ const (
 	maxAttempts   = 4
 	maxNDJSONLine = 2 << 20
 	maxRetryWait  = 30 * time.Second
+	maxSeenHashes = 8192
 )
 
 // Finding describes one trait or intel match returned by Beamline.
@@ -406,6 +407,9 @@ func (u *Uploader) Enqueue(digest, data []byte) bool {
 	if u.seen[hexKey] {
 		u.mu.Unlock()
 		return false
+	}
+	if len(u.seen) >= maxSeenHashes {
+		clear(u.seen)
 	}
 	u.seen[hexKey] = true
 	u.mu.Unlock()

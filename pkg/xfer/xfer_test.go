@@ -187,3 +187,18 @@ func TestParseRemoteAndHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestSecuritySFTPWriteOverflowAndSCPTruncatedClaim(t *testing.T) {
+	fsys := testFS(t, nil)
+	// Signed int64 overflow in WriteAt must return ErrNoSpace, never panic.
+	w := &vfsWriterAt{fsys: fsys, path: "/tmp/x", mode: 0o644}
+	if _, err := w.WriteAt([]byte("abcd"), (1<<63)-2); !errors.Is(err, vfs.ErrNoSpace) {
+		t.Errorf("WriteAt(MaxInt64-1) error = %v, want ErrNoSpace", err)
+	}
+	// SCP client claiming 32 MiB and sending 0 bytes must fail cleanly without OOM.
+	in := bytes.NewBufferString("C0644 33554432 huge.bin\n")
+	var out bytes.Buffer
+	if err := recvSCP(fsys, "/tmp", true, in, &out, vfs.MaxBytes); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("recvSCP(truncated 32MiB) error = %v, want ErrUnexpectedEOF", err)
+	}
+}

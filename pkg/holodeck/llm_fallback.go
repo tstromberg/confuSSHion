@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -151,47 +152,53 @@ func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
 
 func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, behaviors string, maxBytes int) string {
 	const closeTag = "</in>"
-	var b strings.Builder
-	b.WriteString("<in>\n")
-	fmt.Fprintf(&b, "path:%s args:%q\n", p.Path, p.Args)
+	var body strings.Builder
+	fmt.Fprintf(&body, "path:%s args:%q\n", p.Path, p.Args)
 
 	if entries, err := p.Sh.FS.ReadDir(p.Sh.Dir); err == nil && len(entries) > 0 {
 		cwdList := strings.Join(entries[:min(len(entries), 10)], ",")
 		if len(cwdList) > 100 {
 			cwdList = cwdList[:100]
 		}
-		fmt.Fprintf(&b, "cwd:%s\n", cwdList)
+		fmt.Fprintf(&body, "cwd:%s\n", cwdList)
 	}
 
 	if hist := formatRecentHistory(sess); hist != "" {
-		fmt.Fprintf(&b, "hist:%s\n", hist)
+		fmt.Fprintf(&body, "hist:%s\n", hist)
 	}
 
 	if behaviors != "" {
-		fmt.Fprintf(&b, "behaviors:%s\n", behaviors)
+		fmt.Fprintf(&body, "behaviors:%s\n", behaviors)
 	}
 
 	if stdinPreview := readPipedStdin(p); stdinPreview != "" {
-		fmt.Fprintf(&b, "stdin:%s\n", strings.TrimSpace(stdinPreview))
+		fmt.Fprintf(&body, "stdin:%s\n", strings.TrimSpace(stdinPreview))
 	}
 
+	const openTag = "<in>\n"
 	const extractHdr = "str:"
-	remaining := maxBytes - b.Len() - len(extractHdr) - len(closeTag) - 2
+	remaining := maxBytes - len(openTag) - body.Len() - len(extractHdr) - len(closeTag) - 2
 	if remaining > 64 {
 		if extract := extractForLLM(data, remaining); extract != "" {
-			b.WriteString(extractHdr)
-			b.WriteString(extract)
+			body.WriteString(extractHdr)
+			body.WriteString(extract)
 			if !strings.HasSuffix(extract, "\n") {
-				b.WriteByte('\n')
+				body.WriteByte('\n')
 			}
 		}
 	}
-	b.WriteString(closeTag)
-	out := b.String()
-	if len(out) > maxBytes && maxBytes > len(closeTag) {
-		out = out[:maxBytes-len(closeTag)] + closeTag
+	// Neutralize delimiter tags inside untrusted attacker data so prompt
+	// injection cannot close <in>.
+	safeBody := sanitizePromptDelimiters(body.String())
+	budget := maxBytes - len(openTag) - len(closeTag)
+	if budget > 0 && len(safeBody) > budget {
+		safeBody = safeBody[:budget]
 	}
-	return out
+	return openTag + safeBody + closeTag
+}
+
+func sanitizePromptDelimiters(s string) string {
+	return strings.NewReplacer("</in>", "</in_escaped>", "<in>", "<in_escaped>").Replace(s)
 }
 
 // atomdriftBehaviors looks up a previously stored Atomdrift verdict for an
@@ -338,6 +345,15 @@ func applyLLMExecReply(p *shell.Proc, reply llmExecReply, allowFiles bool) int {
 			}
 			target := p.Abs(relPath)
 			if !isSafeSimulatedWritePath(target, p.Sh.Dir) {
+				continue
+			}
+			// Never follow symlinks (target or parent directory) into protected
+			// system paths like /etc/shadow.
+			if existing, lerr := p.Sh.FS.Lstat(target); lerr == nil && existing.Mode&fs.ModeSymlink != 0 {
+				continue
+			}
+			realParent, rerr := p.Sh.FS.Real(path.Dir(target))
+			if rerr != nil || !isSafeSimulatedWritePath(path.Join(realParent, path.Base(target)), p.Sh.Dir) {
 				continue
 			}
 			data := []byte(content)
@@ -631,6 +647,16 @@ func (h *Holodeck) allowIPBudget(remoteIP string) bool {
 	defer h.mu.Unlock()
 	if h.ipBudgets == nil {
 		h.ipBudgets = make(map[string]ipBudget)
+	}
+	if len(h.ipBudgets) >= maxIPBudgets {
+		for k, v := range h.ipBudgets {
+			if v.day != today {
+				delete(h.ipBudgets, k)
+			}
+		}
+		if len(h.ipBudgets) >= maxIPBudgets {
+			clear(h.ipBudgets)
+		}
 	}
 	cur := h.ipBudgets[remoteIP]
 	if cur.day != today {

@@ -104,5 +104,15 @@ func TestUIRoutes(t *testing.T) {
 				t.Errorf("GET %s body missing %q\nbody=%s", path, want, rec.Body.String())
 			}
 		}
+		if rec.Header().Get("Content-Security-Policy") == "" || rec.Header().Get("X-Frame-Options") != "DENY" ||
+			rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s missing security headers: %v", path, rec.Header())
+		}
+	}
+
+	postRec := httptest.NewRecorder()
+	handler.ServeHTTP(postRec, httptest.NewRequest(http.MethodPost, "/", http.NoBody))
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST / = %d, want 405", postRec.Code)
 	}
 }

@@ -191,15 +191,31 @@ func run() error {
 	})
 
 	srv := &ssh.Server{
-		Addr: net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
+		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
+		IdleTimeout: 10 * time.Minute,
+		MaxTimeout:  2 * time.Hour,
 		Handler: func(s ssh.Session) {
+			defer func() {
+				if r := recover(); r != nil {
+					klog.Errorf("panic recovered in SSH session handler [%s] from %s: %v",
+						s.Context().SessionID(), s.RemoteAddr(), r)
+				}
+			}()
 			if err := h.Handler(s); err != nil {
 				klog.Errorf("handler error: %v", err)
 			}
 		},
 		PublicKeyHandler: h.PublicKeyHandler,
 		SubsystemHandlers: map[string]ssh.SubsystemHandler{
-			"sftp": h.SFTPHandler,
+			"sftp": func(s ssh.Session) {
+				defer func() {
+					if r := recover(); r != nil {
+						klog.Errorf("panic recovered in SFTP handler [%s] from %s: %v",
+							s.Context().SessionID(), s.RemoteAddr(), r)
+					}
+				}()
+				h.SFTPHandler(s)
+			},
 		},
 		LocalPortForwardingCallback: func(ctx ssh.Context, dstHost string, dstPort uint32) bool {
 			klog.Infof("Refused local port forward [%s] from %s to %s:%d", ctx.SessionID(), ctx.RemoteAddr(), dstHost, dstPort)

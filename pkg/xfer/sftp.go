@@ -159,13 +159,13 @@ type vfsWriterAt struct {
 }
 
 func (w *vfsWriterAt) WriteAt(p []byte, off int64) (int, error) {
-	if off < 0 {
-		return 0, os.ErrInvalid
-	}
-	end := off + int64(len(p))
-	if end > vfs.MaxBytes {
+	if off < 0 || off > vfs.MaxBytes || int64(len(p)) > vfs.MaxBytes-off {
+		if off < 0 {
+			return 0, os.ErrInvalid
+		}
 		return 0, vfs.ErrNoSpace
 	}
+	end := off + int64(len(p))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if int(end) > len(w.buf) {

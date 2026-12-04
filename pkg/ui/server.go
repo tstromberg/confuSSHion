@@ -53,13 +53,24 @@ func NewServer(st *store.Store, host string, port int) (*Server, error) {
 	}, nil
 }
 
-// Handler returns the HTTP handler for the UI routes.
+// Handler returns the HTTP handler for the UI routes wrapped with strict
+// security headers and GET/HEAD method enforcement.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/session/", s.handleSessionDetail)
 	mux.HandleFunc("/samples", s.handleSamples)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // Start begins serving the web UI.
@@ -73,6 +84,10 @@ func (s *Server) Start() error {
 		Addr:              addr,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	return server.ListenAndServe()
 }

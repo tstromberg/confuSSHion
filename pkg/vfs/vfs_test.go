@@ -261,3 +261,20 @@ func TestOverlayHooksAndRestore(t *testing.T) {
 		t.Errorf("restored whiteout /etc/motd = %v, want ErrNotExist", err)
 	}
 }
+
+func TestSymlinkAndAppendLimits(t *testing.T) {
+	root := &FS{Base: testBase(t), Over: NewOverlay(nil), User: "root", Group: "root"}
+
+	if err := root.Symlink(strings.Repeat("a", maxPathBytes+1), "/tmp/huge-link"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("oversized Symlink error = %v, want ErrInvalid", err)
+	}
+	if err := root.WriteFile("/tmp/big", make([]byte, MaxBytes), 0o644, false); err != nil {
+		t.Fatalf("WriteFile(MaxBytes) error = %v", err)
+	}
+	if err := root.WriteFile("/tmp/big", []byte("x"), 0o644, true); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("append past MaxBytes error = %v, want ErrNoSpace", err)
+	}
+	if err := root.Symlink("/etc/motd", "/tmp/link-at-full"); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("Symlink at MaxBytes error = %v, want ErrNoSpace", err)
+	}
+}
