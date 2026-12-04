@@ -1,4 +1,4 @@
-// Package ui serves the session history interface.
+// Package ui serves the SQLite-backed session and sample inspection web UI.
 package ui
 
 import (
@@ -6,133 +6,158 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/history"
+	"github.com/tstromberg/confuSSHion/pkg/store"
 	"k8s.io/klog/v2"
 )
 
-// Server provides a web interface for viewing SSH session histories.
+// Server provides a localhost-bound web interface for viewing SSH sessions and
+// captured file samples.
 type Server struct {
-	store     *history.Store
+	store     *store.Store
 	templates *template.Template
+	host      string
 	port      int
 }
 
-// NewServer creates a new UI server.
-func NewServer(store *history.Store, port int) (*Server, error) {
-	// Initialize templates
+// NewServer creates a new UI server bound to host (default 127.0.0.1) and port.
+func NewServer(st *store.Store, host string, port int) (*Server, error) {
+	if host == "" {
+		host = "127.0.0.1"
+	}
 	tmpl := template.New("").Funcs(template.FuncMap{
 		"add": func(a, b int) int { return a + b },
+		"dur": func(start, end time.Time) string {
+			if end.IsZero() {
+				return "active"
+			}
+			return end.Sub(start).Round(time.Second).String()
+		},
 	})
-
-	// Parse each template
 	for name, content := range map[string]string{
 		"index.html":   indexTemplate,
 		"session.html": sessionTemplate,
+		"samples.html": samplesTemplate,
 	} {
 		if _, err := tmpl.New(name).Parse(content); err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)
 		}
 	}
-
 	return &Server{
-		store:     store,
+		store:     st,
+		host:      host,
 		port:      port,
 		templates: tmpl,
 	}, nil
 }
 
+// Handler returns the HTTP handler for the UI routes.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/session/", s.handleSessionDetail)
+	mux.HandleFunc("/samples", s.handleSamples)
+	return mux
+}
+
 // Start begins serving the web UI.
 func (s *Server) Start() error {
 	if s.store == nil {
-		return errors.New("history store is nil")
+		return errors.New("store is nil")
 	}
-
-	http.HandleFunc("/", s.handleIndex)
-	http.HandleFunc("/session/", s.handleSessionDetail)
-
-	addr := fmt.Sprintf(":%d", s.port)
-	klog.Infof("Starting web UI on http://localhost%s", addr)
-	server := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	addr := fmt.Sprintf("%s:%d", s.host, s.port)
+	klog.Infof("Starting web UI on http://%s", addr)
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	return server.ListenAndServe()
 }
 
-// handleIndex shows a list of all sessions.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
-
-	sessionIDs, err := s.store.ListSessions()
+	sessions, err := s.store.ListSessions(r.Context(), 200)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Error listing sessions: %v", err), http.StatusInternalServerError)
 		return
 	}
-
-	sessions := []*history.SessionContext{}
-	for _, sid := range sessionIDs {
-		session, err := s.store.GetSession(sid)
-		if err != nil {
-			klog.Errorf("Failed to get session %s: %v", sid, err)
-			continue
-		}
-		sessions = append(sessions, session)
-	}
-
-	// Sort sessions by descending time order (newest first)
-	slices.SortFunc(sessions, func(a, b *history.SessionContext) int {
-		return b.StartTime.Compare(a.StartTime)
-	})
-
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	err = s.templates.ExecuteTemplate(w, "index.html", struct {
-		Title    string
 		Time     time.Time
-		Sessions []*history.SessionContext
+		Title    string
+		Sessions []*store.Session
 	}{
 		Title:    "confuSSHion Sessions",
-		Time:     time.Now(),
+		Time:     time.Now().UTC(),
 		Sessions: sessions,
 	})
 	if err != nil {
 		klog.Errorf("Template error: %v", err)
-		http.Error(w, "Template error", http.StatusInternalServerError)
-		return
 	}
 }
 
-// handleSessionDetail shows details of a specific session.
 func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	sid := strings.TrimPrefix(r.URL.Path, "/session/")
 	if sid == "" {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-
-	session, err := s.store.GetSession(sid)
+	sess, err := s.store.GetSession(r.Context(), sid)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Session not found: %v", err), http.StatusNotFound)
 		return
 	}
-
+	refs, err := s.store.ListSampleRefsBySession(r.Context(), sid)
+	if err != nil {
+		klog.Errorf("List sample refs for session %s: %v", sid, err)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	err = s.templates.ExecuteTemplate(w, "session.html", struct {
-		Time    time.Time
-		Session *history.SessionContext
-		Title   string
+		Time       time.Time
+		Session    *store.Session
+		Title      string
+		SampleRefs []store.SampleRef
 	}{
-		Title:   fmt.Sprintf("Session %s", sid),
-		Time:    time.Now(),
-		Session: session,
+		Title:      fmt.Sprintf("Session %s", sid),
+		Time:       time.Now().UTC(),
+		Session:    sess,
+		SampleRefs: refs,
 	})
 	if err != nil {
 		klog.Errorf("Template error: %v", err)
-		http.Error(w, "Template error", http.StatusInternalServerError)
+	}
+}
+
+func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
+	blobs, err := s.store.ListBlobs(r.Context(), 200)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Error listing samples: %v", err), http.StatusInternalServerError)
 		return
+	}
+	samples := make([]store.Blob, 0, len(blobs))
+	for _, b := range blobs {
+		if b.Size > 32 || len(b.Refs) > 0 || b.Verdict != "" {
+			samples = append(samples, b)
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	err = s.templates.ExecuteTemplate(w, "samples.html", struct {
+		Time    time.Time
+		Title   string
+		Samples []store.Blob
+	}{
+		Title:   "confuSSHion Samples",
+		Time:    time.Now().UTC(),
+		Samples: samples,
+	})
+	if err != nil {
+		klog.Errorf("Template error: %v", err)
 	}
 }
 
@@ -144,17 +169,19 @@ const indexTemplate = `<!DOCTYPE html>
 </head>
 <body>
     <h1>SSH Sessions</h1>
+    <p><a href="/samples">Captured Samples</a></p>
 
     {{if .Sessions}}
         <ul>
         {{range .Sessions}}
             <li>
                 <a href="/session/{{.SID}}">{{.SID}}</a> -
-                User: {{.UserInfo.RemoteUser}} -
-                IP: {{.UserInfo.RemoteAddr}} -
-                Started: {{.StartTime.Format "2006-01-02 15:04:05"}} -
-                Duration: {{.EndTime.Sub .StartTime}} -
-                Commands: {{len .Log}}
+                User: {{.User}} ({{.AuthMethod}}) -
+                IP: {{.RemoteIP}} -
+                OS: {{.OS}} -
+                Started: {{.StartTime.Format "2006-01-02 15:04:05"}} UTC -
+                Duration: {{dur .StartTime .EndTime}} -
+                LLM calls: {{.LLMCalls}}
             </li>
         {{end}}
         </ul>
@@ -162,12 +189,11 @@ const indexTemplate = `<!DOCTYPE html>
         <p>No sessions recorded yet.</p>
     {{end}}
 
-    <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}}</small></p>
+    <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}} UTC</small></p>
 </body>
 </html>
 `
 
-// sessionTemplate is the HTML template for the session detail page.
 const sessionTemplate = `<!DOCTYPE html>
 <html>
 <head>
@@ -176,30 +202,89 @@ const sessionTemplate = `<!DOCTYPE html>
 </head>
 <body>
     <h1>SSH Session: {{.Session.SID}}</h1>
-
-    <p><a href="/">Back to sessions list</a></p>
+    <p><a href="/">Back to sessions</a> | <a href="/samples">Captured Samples</a></p>
 
     <h2>Session Info</h2>
     <pre>
-User: {{.Session.UserInfo.RemoteUser}}
-{{if .Session.UserInfo.AuthUser}}Auth User: {{.Session.UserInfo.AuthUser}}{{end}}
-Remote Address: {{.Session.UserInfo.RemoteAddr}}
-Started: {{.Session.StartTime.Format "2006-01-02 15:04:05"}}
-Ended: {{.Session.EndTime.Format "2006-01-02 15:04:05"}}
-Duration: {{.Session.EndTime.Sub .Session.StartTime}}
-OS: {{.Session.NodeConfig.OS}}
-{{if .Session.NodeConfig.Hostname}}Hostname: {{.Session.NodeConfig.Hostname}}{{end}}
+User: {{.Session.User}}
+Auth Method: {{.Session.AuthMethod}}
+{{if .Session.AuthUser}}Auth User: {{.Session.AuthUser}}
+{{end}}{{if .Session.ClientVersion}}Client: {{.Session.ClientVersion}}
+{{end}}Remote Address: {{.Session.RemoteAddr}}
+Started: {{.Session.StartTime.Format "2006-01-02 15:04:05"}} UTC
+Duration: {{dur .Session.StartTime .Session.EndTime}}
+OS: {{.Session.OS}} ({{.Session.Arch}})
+Hostname: {{.Session.Hostname}}
+LLM Calls: {{.Session.LLMCalls}}
     </pre>
 
-    <h2>Session Log</h2>
+    <h2>Events</h2>
     <pre>
-{{range $i, $entry := .Session.Log}}======== Command {{add $i 1}} - {{$entry.Timestamp.Format "2006-01-02 15:04:05"}} ========
-{{if eq $entry.Input "LOGIN"}}--- Login Banner ---{{else}}$ {{$entry.Input}}{{end}}
-{{$entry.Output}}
-
+{{range $i, $ev := .Session.Events}}======== {{add $i 1}} [{{$ev.Kind}}] {{$ev.TS.Format "2006-01-02 15:04:05"}} UTC (exit={{$ev.ExitCode}}) ========
+{{if $ev.Input}}$ {{$ev.Input}}
+{{end}}{{$ev.Output}}
 {{end}}
     </pre>
 
-    <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}}</small></p>
+    {{if .SampleRefs}}
+    <h2>Samples Referenced</h2>
+    <table border="1" cellpadding="6" cellspacing="0">
+    <tr><th>Time (UTC)</th><th>Op</th><th>Path</th><th>SHA-256</th><th>Command</th></tr>
+    {{range .SampleRefs}}
+        <tr>
+            <td>{{.TS.Format "2006-01-02 15:04:05"}}</td>
+            <td><code>{{.Op}}</code></td>
+            <td><code>{{.Path}}</code></td>
+            <td><a href="https://sha256.is/{{.HexSHA256}}" target="_blank" rel="noopener noreferrer"><code>{{.HexSHA256}}</code></a></td>
+            <td><code>{{.Command}}</code></td>
+        </tr>
+    {{end}}
+    </table>
+    {{end}}
+
+    <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}} UTC</small></p>
+</body>
+</html>`
+
+const samplesTemplate = `<!DOCTYPE html>
+<html>
+<head>
+    <title>{{.Title}}</title>
+    <meta charset="utf-8">
+</head>
+<body>
+    <h1>Captured Samples</h1>
+    <p><a href="/">Back to sessions</a></p>
+
+    {{if .Samples}}
+        <table border="1" cellpadding="6" cellspacing="0">
+        <tr><th>SHA-256</th><th>Size</th><th>First Seen (UTC)</th><th>Verdict</th><th>Referenced By</th></tr>
+        {{range .Samples}}
+            <tr>
+                <td><a href="https://sha256.is/{{.HexSHA256}}" target="_blank" rel="noopener noreferrer"><code>{{.HexSHA256}}</code></a></td>
+                <td>{{.Size}}</td>
+                <td>{{.SeenAt.Format "2006-01-02 15:04:05"}}</td>
+                <td><code>{{.Verdict}}</code></td>
+                <td>
+                {{if .Refs}}
+                    <ul>
+                    {{range .Refs}}
+                        <li>
+                            <code>{{.Op}}</code> <code>{{.Path}}</code>
+                            {{if .SID}}(<a href="/session/{{.SID}}">{{.SID}}</a>){{end}}
+                            {{if .Command}} &mdash; <code>{{.Command}}</code>{{end}}
+                        </li>
+                    {{end}}
+                    </ul>
+                {{end}}
+                </td>
+            </tr>
+        {{end}}
+        </table>
+    {{else}}
+        <p>No samples captured yet.</p>
+    {{end}}
+
+    <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}} UTC</small></p>
 </body>
 </html>`

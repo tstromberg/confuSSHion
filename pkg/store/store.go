@@ -1,0 +1,757 @@
+// Package store persists confuSSHion sessions, events, authentication
+// attempts, per-IP VFS overlays, deduplicated file blobs, and cached LLM
+// responses in SQLite.
+//
+// All timestamps are stored as UTC Unix seconds. When opened with an empty
+// path, the store runs in memory.
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite" // register pure-Go sqlite driver
+)
+
+// Node kind constants stored in the nodes table.
+const (
+	KindFile     = 1
+	KindDir      = 2
+	KindSymlink  = 3
+	KindWhiteout = 4
+)
+
+// DefaultOverlayTTL is how long an idle per-IP overlay is retained before
+// expiration.
+const DefaultOverlayTTL = 30 * 24 * time.Hour
+
+const schema = `
+CREATE TABLE IF NOT EXISTS blobs (
+	sha256   BLOB PRIMARY KEY,
+	size     INTEGER NOT NULL,
+	data     BLOB NOT NULL,
+	seen_at  INTEGER NOT NULL,
+	verdict  TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS overlays (
+	env       TEXT NOT NULL,
+	ip        TEXT NOT NULL,
+	last_used INTEGER NOT NULL,
+	PRIMARY KEY (env, ip)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS nodes (
+	env    TEXT NOT NULL,
+	ip     TEXT NOT NULL,
+	path   TEXT NOT NULL,
+	kind   INTEGER NOT NULL,
+	mode   INTEGER NOT NULL,
+	uid    INTEGER NOT NULL,
+	gid    INTEGER NOT NULL,
+	mtime  INTEGER NOT NULL,
+	target TEXT,
+	sha256 BLOB REFERENCES blobs,
+	PRIMARY KEY (env, ip, path)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS sessions (
+	sid            TEXT PRIMARY KEY,
+	env            TEXT NOT NULL,
+	hostname       TEXT NOT NULL,
+	os             TEXT NOT NULL,
+	arch           TEXT NOT NULL,
+	user           TEXT NOT NULL,
+	auth_user      TEXT NOT NULL DEFAULT '',
+	auth_method    TEXT NOT NULL DEFAULT '',
+	password       TEXT NOT NULL DEFAULT '',
+	public_key     TEXT NOT NULL DEFAULT '',
+	client_version TEXT NOT NULL DEFAULT '',
+	remote_addr    TEXT NOT NULL,
+	remote_ip      TEXT NOT NULL,
+	local_addr     TEXT NOT NULL,
+	login_command  TEXT NOT NULL DEFAULT '',
+	start_time     INTEGER NOT NULL,
+	end_time       INTEGER NOT NULL DEFAULT 0,
+	llm_calls      INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS events (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	sid       TEXT NOT NULL REFERENCES sessions(sid) ON DELETE CASCADE,
+	ts        INTEGER NOT NULL,
+	kind      TEXT NOT NULL,
+	input     TEXT NOT NULL DEFAULT '',
+	output    TEXT NOT NULL DEFAULT '',
+	exit_code INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_events_sid ON events(sid, id);
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts             INTEGER NOT NULL,
+	sid            TEXT NOT NULL,
+	remote_ip      TEXT NOT NULL,
+	user           TEXT NOT NULL,
+	method         TEXT NOT NULL,
+	secret         TEXT NOT NULL DEFAULT '',
+	client_version TEXT NOT NULL DEFAULT '',
+	accepted       INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS llm_cache (
+	cache_key  TEXT PRIMARY KEY,
+	response   TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS sample_refs (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	sha256  BLOB NOT NULL REFERENCES blobs(sha256) ON DELETE CASCADE,
+	sid     TEXT NOT NULL,
+	ts      INTEGER NOT NULL,
+	op      TEXT NOT NULL,
+	path    TEXT NOT NULL,
+	command TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sample_refs_sha256 ON sample_refs(sha256, id);
+CREATE INDEX IF NOT EXISTS idx_sample_refs_sid ON sample_refs(sid, id);
+`
+
+// Store wraps a SQLite database holding honeypot state.
+type Store struct {
+	db *sql.DB
+}
+
+// Session describes one SSH session.
+type Session struct {
+	StartTime     time.Time
+	EndTime       time.Time
+	SID           string
+	Env           string
+	Hostname      string
+	OS            string
+	Arch          string
+	User          string
+	AuthUser      string
+	AuthMethod    string
+	Password      string
+	PublicKey     string
+	ClientVersion string
+	RemoteAddr    string
+	RemoteIP      string
+	LocalAddr     string
+	LoginCommand  string
+	Events        []Event
+	LLMCalls      int
+}
+
+// Event describes one recorded event inside a session.
+type Event struct {
+	TS       time.Time
+	SID      string
+	Kind     string
+	Input    string
+	Output   string
+	ID       int64
+	ExitCode int
+}
+
+// AuthAttempt describes a login attempt (password, keyboard-interactive, or
+// public key).
+type AuthAttempt struct {
+	TS            time.Time
+	SID           string
+	RemoteIP      string
+	User          string
+	Method        string
+	Secret        string
+	ClientVersion string
+	ID            int64
+	Accepted      bool
+}
+
+// Blob describes a deduplicated captured file stored by SHA-256.
+type Blob struct {
+	SeenAt  time.Time
+	Verdict string
+	SHA256  []byte
+	Data    []byte
+	Refs    []SampleRef
+	Size    int64
+}
+
+// HexSHA256 returns the lowercase hex digest of the blob.
+func (b Blob) HexSHA256() string {
+	return hex.EncodeToString(b.SHA256)
+}
+
+// SampleRef associates a captured blob with a session, file operation
+// ("write", "read", "scp", "sftp"), path, and the command that referenced it.
+type SampleRef struct {
+	TS      time.Time
+	SID     string
+	Op      string
+	Path    string
+	Command string
+	SHA256  []byte
+	ID      int64
+}
+
+// HexSHA256 returns the lowercase hex digest of the referenced blob.
+func (r SampleRef) HexSHA256() string {
+	return hex.EncodeToString(r.SHA256)
+}
+
+// Node describes one persisted overlay entry for an (env, ip) pair.
+type Node struct {
+	MTime  time.Time
+	Path   string
+	Target string
+	SHA256 []byte
+	Data   []byte
+	Kind   int
+	Mode   uint32
+	UID    int
+	GID    int
+}
+
+// Open opens or creates the SQLite database at dbPath. An empty dbPath opens
+// an in-memory database.
+func Open(ctx context.Context, dbPath string) (*Store, error) {
+	dsn := dbPath
+	inMem := dsn == ""
+	if inMem {
+		dsn = ":memory:"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %q: %w", dsn, err)
+	}
+	// SQLite handles concurrent writers cleanly with a single pooled connection
+	// (and :memory: requires a single connection to share state).
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if !inMem {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;")
+	}
+	for _, pragma := range pragmas {
+		if _, err := db.ExecContext(ctx, pragma); err != nil {
+			return nil, errors.Join(fmt.Errorf("exec %s: %w", pragma, err), db.Close())
+		}
+	}
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		return nil, errors.Join(fmt.Errorf("init schema: %w", err), db.Close())
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+// SaveSession inserts or updates a session record.
+func (s *Store) SaveSession(ctx context.Context, sess *Session) error {
+	var endSec int64
+	if !sess.EndTime.IsZero() {
+		endSec = sess.EndTime.UTC().Unix()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO sessions (
+			sid, env, hostname, os, arch, user, auth_user, auth_method, password,
+			public_key, client_version, remote_addr, remote_ip, local_addr,
+			login_command, start_time, end_time, llm_calls
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(sid) DO UPDATE SET
+			auth_user = excluded.auth_user,
+			auth_method = excluded.auth_method,
+			password = excluded.password,
+			public_key = excluded.public_key,
+			client_version = excluded.client_version,
+			end_time = excluded.end_time,
+			llm_calls = excluded.llm_calls`,
+		sess.SID, sess.Env, sess.Hostname, sess.OS, sess.Arch, sess.User,
+		sess.AuthUser, sess.AuthMethod, sess.Password, sess.PublicKey,
+		sess.ClientVersion, sess.RemoteAddr, sess.RemoteIP, sess.LocalAddr,
+		sess.LoginCommand, sess.StartTime.UTC().Unix(), endSec, sess.LLMCalls,
+	)
+	if err != nil {
+		return fmt.Errorf("save session %s: %w", sess.SID, err)
+	}
+	return nil
+}
+
+// GetSession returns the session and its events.
+func (s *Store) GetSession(ctx context.Context, sid string) (*Session, error) {
+	var sess Session
+	var startSec, endSec int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
+		       public_key, client_version, remote_addr, remote_ip, local_addr,
+		       login_command, start_time, end_time, llm_calls
+		FROM sessions WHERE sid = ?`, sid).Scan(
+		&sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch, &sess.User,
+		&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
+		&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
+		&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get session %s: %w", sid, err)
+	}
+	sess.StartTime = time.Unix(startSec, 0).UTC()
+	if endSec > 0 {
+		sess.EndTime = time.Unix(endSec, 0).UTC()
+	}
+	events, err := s.ListEvents(ctx, sid)
+	if err != nil {
+		return nil, err
+	}
+	sess.Events = events
+	return &sess, nil
+}
+
+// ListSessions returns up to limit sessions ordered newest first.
+func (s *Store) ListSessions(ctx context.Context, limit int) ([]*Session, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
+		       public_key, client_version, remote_addr, remote_ip, local_addr,
+		       login_command, start_time, end_time, llm_calls
+		FROM sessions ORDER BY start_time DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []*Session
+	for rows.Next() {
+		var sess Session
+		var startSec, endSec int64
+		err = rows.Scan(
+			&sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch, &sess.User,
+			&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
+			&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
+			&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		sess.StartTime = time.Unix(startSec, 0).UTC()
+		if endSec > 0 {
+			sess.EndTime = time.Unix(endSec, 0).UTC()
+		}
+		out = append(out, &sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sessions: %w", err)
+	}
+	return out, nil
+}
+
+// AppendEvent appends an event to a session.
+func (s *Store) AppendEvent(ctx context.Context, ev *Event) error {
+	ts := ev.TS
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO events (sid, ts, kind, input, output, exit_code)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		ev.SID, ts.UTC().Unix(), ev.Kind, ev.Input, ev.Output, ev.ExitCode,
+	)
+	if err != nil {
+		return fmt.Errorf("append event: %w", err)
+	}
+	if id, idErr := res.LastInsertId(); idErr == nil {
+		ev.ID = id
+	}
+	return nil
+}
+
+// ListEvents returns all events for sid in chronological order.
+func (s *Store) ListEvents(ctx context.Context, sid string) ([]Event, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sid, ts, kind, input, output, exit_code
+		FROM events WHERE sid = ? ORDER BY id ASC`, sid)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []Event
+	for rows.Next() {
+		var ev Event
+		var tsSec int64
+		if err := rows.Scan(&ev.ID, &ev.SID, &tsSec, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		ev.TS = time.Unix(tsSec, 0).UTC()
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate events: %w", err)
+	}
+	return out, nil
+}
+
+// RecordAuth records an authentication attempt.
+func (s *Store) RecordAuth(ctx context.Context, attempt *AuthAttempt) error {
+	ts := attempt.TS
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	accepted := 0
+	if attempt.Accepted {
+		accepted = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO auth_attempts (ts, sid, remote_ip, user, method, secret, client_version, accepted)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		ts.UTC().Unix(), attempt.SID, attempt.RemoteIP, attempt.User,
+		attempt.Method, attempt.Secret, attempt.ClientVersion, accepted,
+	)
+	if err != nil {
+		return fmt.Errorf("record auth: %w", err)
+	}
+	return nil
+}
+
+// ListAuthAttempts returns authentication attempts recorded for sid.
+func (s *Store) ListAuthAttempts(ctx context.Context, sid string) ([]AuthAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+		FROM auth_attempts WHERE sid = ? ORDER BY id ASC`, sid)
+	if err != nil {
+		return nil, fmt.Errorf("list auth attempts: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []AuthAttempt
+	for rows.Next() {
+		var att AuthAttempt
+		var tsSec int64
+		var acc int
+		if err := rows.Scan(&att.ID, &tsSec, &att.SID, &att.RemoteIP, &att.User, &att.Method, &att.Secret, &att.ClientVersion, &acc); err != nil {
+			return nil, fmt.Errorf("scan auth attempt: %w", err)
+		}
+		att.TS = time.Unix(tsSec, 0).UTC()
+		att.Accepted = acc != 0
+		out = append(out, att)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate auth attempts: %w", err)
+	}
+	return out, nil
+}
+
+// PutBlob deduplicates data by SHA-256 and stores it in the blobs table,
+// returning its digest and whether this is the first time the blob was seen.
+func (s *Store) PutBlob(ctx context.Context, data []byte, seenAt time.Time) (digest []byte, inserted bool, err error) {
+	if seenAt.IsZero() {
+		seenAt = time.Now().UTC()
+	}
+	if data == nil {
+		data = []byte{}
+	}
+	sum := sha256.Sum256(data)
+	digest = sum[:]
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO blobs (sha256, size, data, seen_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(sha256) DO NOTHING`,
+		digest, len(data), data, seenAt.UTC().Unix(),
+	)
+	if err != nil {
+		return nil, false, fmt.Errorf("put blob: %w", err)
+	}
+	n, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
+	return digest, n > 0, nil
+}
+
+// GetBlob retrieves a blob by raw SHA-256 bytes.
+func (s *Store) GetBlob(ctx context.Context, digest []byte) (*Blob, error) {
+	var blob Blob
+	var seenSec int64
+	var verdict sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+		SELECT sha256, size, data, seen_at, verdict
+		FROM blobs WHERE sha256 = ?`, digest).Scan(
+		&blob.SHA256, &blob.Size, &blob.Data, &seenSec, &verdict,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get blob: %w", err)
+	}
+	blob.SeenAt = time.Unix(seenSec, 0).UTC()
+	blob.Verdict = verdict.String
+	return &blob, nil
+}
+
+// SetBlobVerdict stores a JSON verdict string on a blob.
+func (s *Store) SetBlobVerdict(ctx context.Context, digest []byte, verdict string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE blobs SET verdict = ? WHERE sha256 = ?`, verdict, digest)
+	if err != nil {
+		return fmt.Errorf("set blob verdict: %w", err)
+	}
+	return nil
+}
+
+// ListBlobs returns captured blobs ordered newest first (without loading blob
+// data payloads).
+func (s *Store) ListBlobs(ctx context.Context, limit int) ([]Blob, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sha256, size, seen_at, verdict
+		FROM blobs ORDER BY seen_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list blobs: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []Blob
+	for rows.Next() {
+		var blob Blob
+		var seenSec int64
+		var verdict sql.NullString
+		if err := rows.Scan(&blob.SHA256, &blob.Size, &seenSec, &verdict); err != nil {
+			return nil, fmt.Errorf("scan blob: %w", err)
+		}
+		blob.SeenAt = time.Unix(seenSec, 0).UTC()
+		blob.Verdict = verdict.String
+		out = append(out, blob)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate blobs: %w", err)
+	}
+	_ = rows.Close() //nolint:errcheck // release single sqlite conn before nested queries
+	for i := range out {
+		refs, refErr := s.ListSampleRefsByHash(ctx, out[i].SHA256)
+		if refErr != nil {
+			return nil, refErr
+		}
+		out[i].Refs = refs
+	}
+	return out, nil
+}
+
+// RecordSampleRef records an association between a blob digest and a command
+// or transfer that created or read it.
+func (s *Store) RecordSampleRef(ctx context.Context, ref *SampleRef) error {
+	ts := ref.TS
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO sample_refs (sha256, sid, ts, op, path, command)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		ref.SHA256, ref.SID, ts.UTC().Unix(), ref.Op, ref.Path, ref.Command,
+	)
+	if err != nil {
+		return fmt.Errorf("record sample ref: %w", err)
+	}
+	return nil
+}
+
+// ListSampleRefsByHash returns all recorded command/transfer references for a
+// blob digest in chronological order.
+func (s *Store) ListSampleRefsByHash(ctx context.Context, digest []byte) ([]SampleRef, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sha256, sid, ts, op, path, command
+		FROM sample_refs WHERE sha256 = ? ORDER BY id ASC`, digest)
+	if err != nil {
+		return nil, fmt.Errorf("list sample refs by hash: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	return scanSampleRefs(rows)
+}
+
+// ListSampleRefsBySession returns all recorded sample references for a session.
+func (s *Store) ListSampleRefsBySession(ctx context.Context, sid string) ([]SampleRef, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sha256, sid, ts, op, path, command
+		FROM sample_refs WHERE sid = ? ORDER BY id ASC`, sid)
+	if err != nil {
+		return nil, fmt.Errorf("list sample refs by session: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	return scanSampleRefs(rows)
+}
+
+func scanSampleRefs(rows *sql.Rows) ([]SampleRef, error) {
+	var out []SampleRef
+	for rows.Next() {
+		var ref SampleRef
+		var tsSec int64
+		err := rows.Scan(&ref.ID, &ref.SHA256, &ref.SID, &tsSec, &ref.Op, &ref.Path, &ref.Command)
+		if err != nil {
+			return nil, fmt.Errorf("scan sample ref: %w", err)
+		}
+		ref.TS = time.Unix(tsSec, 0).UTC()
+		out = append(out, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sample refs: %w", err)
+	}
+	return out, nil
+}
+
+// SaveNode persists one overlay entry for (env, ip), deduplicating regular
+// file contents into blobs and updating the overlay's last-used timestamp.
+func (s *Store) SaveNode(ctx context.Context, env, ip string, node *Node) error {
+	now := time.Now().UTC()
+	var digest []byte
+	if node.Kind == KindFile {
+		var err error
+		digest, _, err = s.PutBlob(ctx, node.Data, now)
+		if err != nil {
+			return err
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO overlays (env, ip, last_used) VALUES (?, ?, ?)
+		ON CONFLICT(env, ip) DO UPDATE SET last_used = excluded.last_used`,
+		env, ip, now.Unix(),
+	)
+	if err != nil {
+		return fmt.Errorf("touch overlay: %w", err)
+	}
+
+	mtime := node.MTime
+	if mtime.IsZero() {
+		mtime = now
+	}
+	var target sql.NullString
+	if node.Target != "" {
+		target = sql.NullString{String: node.Target, Valid: true}
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO nodes (env, ip, path, kind, mode, uid, gid, mtime, target, sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(env, ip, path) DO UPDATE SET
+			kind = excluded.kind,
+			mode = excluded.mode,
+			uid = excluded.uid,
+			gid = excluded.gid,
+			mtime = excluded.mtime,
+			target = excluded.target,
+			sha256 = excluded.sha256`,
+		env, ip, node.Path, node.Kind, node.Mode, node.UID, node.GID,
+		mtime.UTC().Unix(), target, digest,
+	)
+	if err != nil {
+		return fmt.Errorf("save node %s: %w", node.Path, err)
+	}
+	return nil
+}
+
+// DeleteNode removes an overlay entry for (env, ip, path).
+func (s *Store) DeleteNode(ctx context.Context, env, ip, p string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE env = ? AND ip = ? AND path = ?`, env, ip, p)
+	if err != nil {
+		return fmt.Errorf("delete node %s: %w", p, err)
+	}
+	return nil
+}
+
+// LoadNodes loads all persisted overlay entries for (env, ip) and updates the
+// overlay's last-used timestamp.
+func (s *Store) LoadNodes(ctx context.Context, env, ip string) ([]Node, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT n.path, n.kind, n.mode, n.uid, n.gid, n.mtime, n.target, n.sha256, b.data
+		FROM nodes n
+		LEFT JOIN blobs b ON n.sha256 = b.sha256
+		WHERE n.env = ? AND n.ip = ?
+		ORDER BY n.path ASC`, env, ip)
+	if err != nil {
+		return nil, fmt.Errorf("load nodes: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []Node
+	for rows.Next() {
+		var node Node
+		var mtimeSec int64
+		var target sql.NullString
+		err = rows.Scan(
+			&node.Path, &node.Kind, &node.Mode, &node.UID, &node.GID,
+			&mtimeSec, &target, &node.SHA256, &node.Data,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan node: %w", err)
+		}
+		node.MTime = time.Unix(mtimeSec, 0).UTC()
+		node.Target = target.String
+		out = append(out, node)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate nodes: %w", err)
+	}
+	if len(out) > 0 {
+		_, err = s.db.ExecContext(ctx, `UPDATE overlays SET last_used = ? WHERE env = ? AND ip = ?`,
+			time.Now().UTC().Unix(), env, ip)
+		if err != nil {
+			return nil, fmt.Errorf("touch overlay: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// ExpireOverlays deletes overlays (and their nodes) not used since cutoff.
+// Blobs remain retained for analysis/history.
+func (s *Store) ExpireOverlays(ctx context.Context, cutoff time.Time) (int64, error) {
+	cutSec := cutoff.UTC().Unix()
+	_, err := s.db.ExecContext(ctx, `
+		DELETE FROM nodes WHERE (env, ip) IN (
+			SELECT env, ip FROM overlays WHERE last_used < ?
+		)`, cutSec)
+	if err != nil {
+		return 0, fmt.Errorf("expire overlay nodes: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM overlays WHERE last_used < ?`, cutSec)
+	if err != nil {
+		return 0, fmt.Errorf("expire overlays: %w", err)
+	}
+	n, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
+	return n, nil
+}
+
+// GetCache retrieves a cached LLM response for key.
+func (s *Store) GetCache(ctx context.Context, key string) (resp string, found bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT response FROM llm_cache WHERE cache_key = ?`, key).Scan(&resp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("get cache: %w", err)
+	}
+	return resp, true, nil
+}
+
+// PutCache stores a cached LLM response for key.
+func (s *Store) PutCache(ctx context.Context, key, response string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO llm_cache (cache_key, response, created_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(cache_key) DO UPDATE SET
+			response = excluded.response,
+			created_at = excluded.created_at`,
+		key, response, time.Now().UTC().Unix(),
+	)
+	if err != nil {
+		return fmt.Errorf("put cache: %w", err)
+	}
+	return nil
+}

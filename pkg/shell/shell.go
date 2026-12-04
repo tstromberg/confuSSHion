@@ -1,0 +1,1148 @@
+// Package shell interprets bash and ksh93 over a virtual filesystem.
+//
+// Programs are looked up on PATH in the filesystem. Those with a native
+// implementation run it, shell scripts are interpreted, and anything else is
+// handed to the Shell's Unknown command. Nothing here touches the host.
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"golang.org/x/term"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+const (
+	// maxSteps bounds the simple commands one call to Run may execute, so that
+	// an endless loop ends.
+	maxSteps = 10000
+
+	// maxDepth bounds nested function, eval, source, and substitution recursion.
+	maxDepth = 64
+
+	// maxHistory bounds the interactive history slice length.
+	maxHistory = 500
+
+	// maxCaptureBytes bounds per-command captured output passed to OnCommand.
+	maxCaptureBytes = 64 << 10
+
+	// maxVarBytes caps a single shell variable's value size against exponential
+	// expansion bombs (e.g. x=$x$x in a loop).
+	maxVarBytes = 1 << 20
+)
+
+// Dialect selects shell-specific behavior such as echo flags, error wording,
+// and builtins.
+type Dialect int
+
+const (
+	// DialectBash matches Solaris 11.2's /usr/bin/bash (root's login shell).
+	DialectBash Dialect = iota
+	// DialectKsh matches Solaris 11.2's /usr/bin/sh (ksh93).
+	DialectKsh
+)
+
+// A Command is a program. It returns the exit status.
+type Command func(ctx context.Context, p *Proc) int
+
+// Proc is one running program.
+type Proc struct {
+	Sh     *Shell
+	Env    map[string]string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	Path   string   // the program file, with symbolic links resolved
+	Args   []string // Args[0] is the name the program was invoked by
+	PID    int
+}
+
+// Abs returns name relative to the working directory.
+func (p *Proc) Abs(name string) string {
+	return p.Sh.abs(name)
+}
+
+// Printf writes to standard output.
+func (p *Proc) Printf(format string, args ...any) {
+	printf(p.Stdout, format, args...)
+}
+
+// Errorf writes a line to standard error.
+func (p *Proc) Errorf(format string, args ...any) {
+	printf(p.Stderr, format+"\n", args...)
+}
+
+// Terminal reports whether standard output is the user's terminal.
+func (p *Proc) Terminal() bool {
+	return p.Sh.TTY != nil && p.Stdout == p.Sh.Stdout
+}
+
+// Delegate runs the program with the shell's Unknown command.
+func (p *Proc) Delegate(ctx context.Context) int {
+	return p.Sh.Unknown(ctx, p)
+}
+
+// printf writes to w. A write that fails, to a terminal or a pipe, is not
+// something a shell reports.
+func printf(w io.Writer, format string, args ...any) {
+	fmt.Fprintf(w, format, args...) //nolint:errcheck // see above
+}
+
+// TTY is the user's interactive terminal. *golang.org/x/term.Terminal
+// satisfies this interface directly.
+type TTY interface {
+	ReadLine() (string, error)
+	ReadPassword(prompt string) (string, error)
+	SetPrompt(prompt string)
+}
+
+// Job is a program started in the background.
+type Job struct {
+	Start time.Time
+	Cmd   string
+	PID   int
+}
+
+// procs is shared by a shell and every shell it starts.
+type procs struct {
+	jobs []Job
+	next int
+}
+
+type savedVar struct {
+	val      string
+	existed  bool
+	exported bool
+}
+
+// Shell is one shell process and the state it gives the programs it runs.
+type Shell struct {
+	FS             *vfs.FS
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	TTY            TTY                // nil unless the shell is interactive
+	Cmds           map[string]Command // native programs by resolved path
+	Unknown        Command            // runs programs with no native implementation
+	OnUnsupported  func(kind, detail string)
+	OnCommandStart func(cmd string)
+	OnCommand      func(cmd, output string, exitCode int)
+	Vars           map[string]string
+	Export         map[string]bool
+	funcs          map[string]*syntax.Stmt
+	procs          *procs
+	localScopes    []map[string]savedVar
+	Dir            string
+	Params         []string // $0 and the positional parameters
+	History        []string
+	Dialect        Dialect
+	Status         int
+	PID            int
+	LastBG         int
+	Umask          int
+
+	steps  int
+	depth  int
+	brk    int // enclosing loops still to break out of
+	cont   int // enclosing loops still to continue
+	Exited bool
+	ret    bool
+}
+
+// New returns a bash shell with process ID pid, running in dir with env, which
+// is exported.
+func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
+	vars := maps.Clone(env)
+	if vars == nil {
+		vars = make(map[string]string)
+	}
+	s := &Shell{
+		FS:      fsys,
+		Dir:     dir,
+		Vars:    vars,
+		Export:  make(map[string]bool),
+		funcs:   make(map[string]*syntax.Stmt),
+		procs:   &procs{next: pid + 1},
+		Params:  []string{"bash"},
+		Dialect: DialectBash,
+		PID:     pid,
+		Umask:   0o022,
+	}
+	for k := range env {
+		s.Export[k] = true
+	}
+	if s.Vars["IFS"] == "" {
+		s.Vars["IFS"] = " \t\n"
+	}
+	if s.Vars["PWD"] == "" {
+		s.Vars["PWD"] = dir
+	}
+	return s
+}
+
+// Jobs returns the programs started in the background that have not been
+// killed.
+func (s *Shell) Jobs() []Job {
+	return slices.Clone(s.procs.jobs)
+}
+
+// Kill ends the background job pid, reporting whether there was one.
+func (s *Shell) Kill(pid int) bool {
+	n := len(s.procs.jobs)
+	s.procs.jobs = slices.DeleteFunc(s.procs.jobs, func(j Job) bool { return j.PID == pid })
+	return len(s.procs.jobs) < n
+}
+
+// unsupported records a parsed construct that the evaluator does not handle,
+// so real-world attacker usage gaps can be ranked.
+func (s *Shell) unsupported(kind, detail string) {
+	if s.OnUnsupported != nil {
+		s.OnUnsupported(kind, detail)
+		return
+	}
+	slog.Info("unsupported shell construct", "kind", kind, "detail", detail)
+}
+
+// abs returns name relative to the working directory.
+func (s *Shell) abs(name string) string {
+	if path.IsAbs(name) {
+		return path.Clean(name)
+	}
+	return path.Join(s.Dir, name)
+}
+
+// fork returns a new process ID.
+func (s *Shell) fork() int {
+	s.procs.next++
+	return s.procs.next - 1
+}
+
+// sub returns a child shell. A subshell keeps everything; a new shell
+// process keeps only exported variables.
+func (s *Shell) sub(process bool) *Shell {
+	c := *s
+	c.Vars = maps.Clone(s.Vars)
+	c.Export = maps.Clone(s.Export)
+	c.funcs = maps.Clone(s.funcs)
+	c.Params = slices.Clone(s.Params)
+	c.localScopes = nil
+	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
+	if process {
+		maps.DeleteFunc(c.Vars, func(k, _ string) bool { return !s.Export[k] && k != "IFS" })
+		clear(c.funcs)
+		c.TTY = nil
+		c.PID = s.fork()
+	}
+	return &c
+}
+
+// env returns the exported variables.
+func (s *Shell) env() map[string]string {
+	env := make(map[string]string)
+	for k := range s.Export {
+		if v, ok := s.Vars[k]; ok {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+// prefix starts an error message.
+func (s *Shell) prefix() string {
+	if s.Dialect == DialectKsh && s.TTY != nil {
+		return ""
+	}
+	return s.Params[0] + ": "
+}
+
+// errorf reports a shell error.
+func (s *Shell) errorf(w io.Writer, format string, args ...any) {
+	printf(w, s.prefix()+format+"\n", args...)
+}
+
+// Incomplete reports whether src ends partway through a command, so that a
+// caller reading lines should read another before calling Run.
+func Incomplete(src string) bool {
+	f, err := parse(src)
+	if err != nil {
+		return syntax.IsIncomplete(err)
+	}
+	open := false // a here-document still waiting for its delimiter
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) {
+			open = open || !r.ClosePos.IsValid()
+		}
+		return !open
+	})
+	return open
+}
+
+// Run parses and runs src.
+func (s *Shell) Run(ctx context.Context, src string) {
+	s.steps = 0
+	s.eval(ctx, src, fds{in: s.Stdin, out: s.Stdout, err: s.Stderr})
+}
+
+// RunCommand runs a non-interactive command string (such as `ssh host 'cmd'`)
+// and returns its exit status.
+func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
+	s.TTY = nil
+	if s.OnCommandStart != nil {
+		s.OnCommandStart(cmd)
+	}
+	s.Run(ctx, cmd)
+	return s.Status
+}
+
+// RunInteractive drives an interactive session with VT100 line editing,
+// multi-line continuation, and command history, returning the final exit status.
+// If s.TTY is nil, a *term.Terminal is created over rw and wired to Stdout/Stderr.
+func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt func(*Shell) string) int {
+	if s.TTY == nil {
+		tt := term.NewTerminal(rw, "")
+		s.TTY = tt
+		s.Stdout = tt
+		s.Stderr = tt
+		if s.Stdin == nil {
+			s.Stdin = strings.NewReader("")
+		}
+	}
+	s.loadHistory()
+
+	ps2 := s.Vars["PS2"]
+	if ps2 == "" {
+		ps2 = "> "
+	}
+	var pending strings.Builder
+	for !s.Exited && ctx.Err() == nil {
+		if pending.Len() == 0 {
+			ps1 := "$ "
+			if prompt != nil {
+				ps1 = prompt(s)
+			} else if v := s.Vars["PS1"]; v != "" {
+				ps1 = v
+			}
+			s.TTY.SetPrompt(ps1)
+		} else {
+			s.TTY.SetPrompt(ps2)
+		}
+
+		line, err := s.TTY.ReadLine()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				if pending.Len() > 0 {
+					s.Run(ctx, pending.String())
+				} else if s.Dialect == DialectBash {
+					printf(s.Stdout, "logout\n")
+				}
+			}
+			break
+		}
+
+		if pending.Len() > 0 {
+			pending.WriteByte('\n')
+		}
+		pending.WriteString(line)
+		full := pending.String()
+		if Incomplete(full) {
+			continue
+		}
+		pending.Reset()
+
+		trimmed := strings.TrimSpace(full)
+		if trimmed == "" {
+			continue
+		}
+		s.recordHistory(trimmed)
+		if s.OnCommandStart != nil {
+			s.OnCommandStart(trimmed)
+		}
+		origOut, origErr := s.Stdout, s.Stderr
+		var capBuf limitedBuffer
+		if s.OnCommand != nil {
+			capBuf.max = maxCaptureBytes
+			s.Stdout = io.MultiWriter(origOut, &capBuf)
+			s.Stderr = io.MultiWriter(origErr, &capBuf)
+		}
+		s.Run(ctx, full)
+		s.Stdout, s.Stderr = origOut, origErr
+		if s.OnCommand != nil {
+			s.OnCommand(trimmed, capBuf.String(), s.Status)
+		}
+	}
+	return s.Status
+}
+
+func (s *Shell) loadHistory() {
+	if len(s.History) > 0 || s.FS == nil {
+		return
+	}
+	home := s.Vars["HOME"]
+	if home == "" {
+		return
+	}
+	data, err := s.FS.ReadFile(path.Join(home, ".bash_history"))
+	if err != nil {
+		return
+	}
+	for line := range strings.Lines(string(data)) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			s.recordHistory(trimmed)
+		}
+	}
+}
+
+func (s *Shell) recordHistory(cmd string) {
+	s.History = append(s.History, cmd)
+	if len(s.History) > maxHistory {
+		s.History = s.History[len(s.History)-maxHistory:]
+	}
+}
+
+// eval parses and runs src in this shell.
+func (s *Shell) eval(ctx context.Context, src string, f fds) {
+	file, err := parse(src)
+	if err != nil {
+		s.syntaxError(f, src, err)
+		return
+	}
+	s.stmts(ctx, file.Stmts, f)
+}
+
+// parse parses src as a bash script (which also covers ksh93 / POSIX syntax).
+func parse(src string) (*syntax.File, error) {
+	return syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+}
+
+// syntaxError reports err in bash or ksh93 wording.
+func (s *Shell) syntaxError(f fds, src string, err error) {
+	var pos syntax.Pos
+	if e, ok := errors.AsType[syntax.ParseError](err); ok {
+		pos = e.Pos
+	}
+	if e, ok := errors.AsType[syntax.LangError](err); ok {
+		pos = e.Pos
+	}
+	tok := "end of file"
+	if !syntax.IsIncomplete(err) {
+		tok = token(src, int(pos.Offset()))
+	}
+	s.Status = 2
+	if s.Dialect == DialectBash {
+		if syntax.IsIncomplete(err) {
+			printf(f.err, "%s: syntax error: unexpected end of file\n", s.Params[0])
+			return
+		}
+		printf(f.err, "%s: syntax error near unexpected token `%s'\n", s.Params[0], tok)
+		return
+	}
+	if s.TTY != nil {
+		printf(f.err, "syntax error: `%s' unexpected\n", tok)
+		return
+	}
+	printf(f.err, "%s: syntax error at line %d: `%s' unexpected\n", s.Params[0], max(pos.Line(), 1), tok)
+}
+
+// token returns the shell token starting at offset off in src.
+func token(src string, off int) string {
+	if off >= len(src) {
+		return "newline"
+	}
+	rest := src[off:]
+	if strings.ContainsRune("()|&;<>", rune(rest[0])) {
+		return rest[:1]
+	}
+	if i := strings.IndexAny(rest, " \t\n()|&;<>"); i > 0 {
+		return rest[:i]
+	}
+	if rest[0] == '\n' {
+		return "newline"
+	}
+	return rest
+}
+
+// fds are a command's standard input, output, and error.
+type fds struct {
+	in       io.Reader
+	out, err io.Writer
+}
+
+// halted reports whether execution of the current list must stop.
+func (s *Shell) halted(ctx context.Context) bool {
+	return s.Exited || s.ret || s.brk > 0 || s.cont > 0 || s.steps > maxSteps || ctx.Err() != nil
+}
+
+func (s *Shell) stmts(ctx context.Context, list []*syntax.Stmt, f fds) {
+	for _, st := range list {
+		if s.halted(ctx) {
+			return
+		}
+		s.stmt(ctx, st, f)
+	}
+}
+
+func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
+	if s.halted(ctx) {
+		return
+	}
+	s.steps++
+	if st.Background {
+		pid := s.fork()
+		if s.Dialect == DialectBash {
+			printf(f.out, "[%d] %d\n", len(s.procs.jobs)+1, pid)
+		} else {
+			printf(f.out, "%d\n", pid)
+		}
+		s.LastBG = pid
+		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: source(st.Cmd), Start: time.Now().UTC()})
+		f.in = strings.NewReader("")
+	}
+
+	f, files, err := s.redirect(ctx, st.Redirs, f)
+	if err != nil {
+		s.errorf(f.err, "%v", err)
+		s.Status = 1
+		return
+	}
+	status := s.cmd(ctx, st.Cmd, f)
+	for _, w := range files {
+		if err := w.close(); err != nil {
+			s.errorf(f.err, "%v", s.redirCreateError(w.name, err))
+			status = 1
+		}
+	}
+	if st.Background {
+		status = 0
+	}
+	if st.Negated {
+		if status == 0 {
+			status = 1
+		} else {
+			status = 0
+		}
+	}
+	s.Status = status
+}
+
+// source renders a syntax node for display or logging.
+func source(node syntax.Node) string {
+	if node == nil {
+		return ""
+	}
+	var b strings.Builder
+	if err := syntax.NewPrinter(syntax.Minify(true)).Print(&b, node); err != nil {
+		return "?"
+	}
+	return b.String()
+}
+
+func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
+	switch c := cmd.(type) {
+	case nil:
+		return s.Status
+	case *syntax.CallExpr:
+		return s.call(ctx, c, f)
+	case *syntax.DeclClause:
+		return s.declClause(ctx, c, f)
+	case *syntax.BinaryCmd:
+		return s.binary(ctx, c, f)
+	case *syntax.Block:
+		s.stmts(ctx, c.Stmts, f)
+		return s.Status
+	case *syntax.Subshell:
+		sub := s.sub(false)
+		sub.steps = s.steps
+		sub.stmts(ctx, c.Stmts, f)
+		s.steps = sub.steps
+		return sub.Status
+	case *syntax.IfClause:
+		return s.ifClause(ctx, c, f)
+	case *syntax.WhileClause:
+		return s.whileClause(ctx, c, f)
+	case *syntax.ForClause:
+		return s.forClause(ctx, c, f)
+	case *syntax.CaseClause:
+		return s.caseClause(ctx, c, f)
+	case *syntax.FuncDecl:
+		if c.Name == nil || c.Body == nil {
+			s.unsupported("anon_func", source(c))
+			return 2
+		}
+		s.funcs[c.Name.Value] = c.Body
+		return 0
+	case *syntax.ArithmCmd:
+		val, err := s.arith(ctx, c.X)
+		if err != nil {
+			s.errorf(f.err, "%v", err)
+			return 1
+		}
+		if val == 0 {
+			return 1
+		}
+		return 0
+	case *syntax.TestClause:
+		return s.testClause(ctx, c, f)
+	case *syntax.TimeClause:
+		if c.Stmt != nil {
+			s.stmt(ctx, c.Stmt, f)
+		}
+		printf(f.err, "\nreal\t0m0.004s\nuser\t0m0.001s\nsys\t0m0.002s\n")
+		return s.Status
+	default:
+		s.unsupported("cmd", fmt.Sprintf("%T: %s", cmd, source(cmd)))
+		s.errorf(f.err, "syntax error")
+		return 2
+	}
+}
+
+func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int {
+	if c.Variant == nil {
+		return 2
+	}
+	variant := c.Variant.Value
+	markExport := variant == "export"
+	unExport := false
+	isLocal := variant == "local"
+	printMode := false
+	hasArgs := false
+
+	for _, assign := range c.Args {
+		if assign.Naked && assign.Name == nil && assign.Value != nil {
+			flag, err := s.literal(ctx, assign.Value)
+			if err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+			switch {
+			case flag == "-p":
+				printMode = true
+			case flag == "+x":
+				unExport = true
+				markExport = false
+			case strings.HasPrefix(flag, "-") && strings.Contains(flag, "x"):
+				markExport = true
+			case strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+"):
+				// Flags such as -r, -i, -g are accepted.
+			default:
+				name, val, hasEq := strings.Cut(flag, "=")
+				if !syntax.ValidName(name) {
+					s.errorf(f.err, "%s: `%s': not a valid identifier", variant, flag)
+					return 1
+				}
+				hasArgs = true
+				s.applyDecl(name, val, hasEq, false, isLocal, markExport, unExport)
+			}
+			continue
+		}
+		if assign.Name == nil {
+			continue
+		}
+		hasArgs = true
+		name := assign.Name.Value
+		if assign.Array != nil {
+			s.unsupported("array_assign", source(assign))
+			continue
+		}
+		var val string
+		if !assign.Naked {
+			var err error
+			if val, err = s.literal(ctx, assign.Value); err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+		}
+		s.applyDecl(name, val, !assign.Naked, assign.Append, isLocal, markExport, unExport)
+	}
+
+	if (!hasArgs || printMode) && (variant == "export" || variant == "declare" || variant == "typeset") {
+		for _, k := range slices.Sorted(maps.Keys(s.Export)) {
+			printf(f.out, "declare -x %s=%q\n", k, s.Vars[k])
+		}
+	}
+	return 0
+}
+
+func (s *Shell) applyDecl(name, val string, hasVal, appendVal, isLocal, markExport, unExport bool) {
+	if isLocal && len(s.localScopes) > 0 {
+		scope := s.localScopes[len(s.localScopes)-1]
+		if _, saved := scope[name]; !saved {
+			oldVal, existed := s.Vars[name]
+			scope[name] = savedVar{val: oldVal, existed: existed, exported: s.Export[name]}
+		}
+	}
+	if hasVal {
+		if appendVal {
+			s.setVar(name, s.Vars[name]+val)
+		} else {
+			s.setVar(name, val)
+		}
+	}
+	if markExport {
+		s.Export[name] = true
+	}
+	if unExport {
+		delete(s.Export, name)
+	}
+}
+
+func (s *Shell) binary(ctx context.Context, c *syntax.BinaryCmd, f fds) int {
+	switch c.Op {
+	case syntax.AndStmt, syntax.OrStmt:
+		s.stmt(ctx, c.X, f)
+		if (s.Status == 0) == (c.Op == syntax.AndStmt) && !s.halted(ctx) {
+			s.stmt(ctx, c.Y, f)
+		}
+		return s.Status
+	case syntax.Pipe, syntax.PipeAll:
+		// Stages run one after another, each reading what the last wrote.
+		buf := &limitedBuffer{max: vfs.MaxBytes}
+		left := f
+		left.out = buf
+		if c.Op == syntax.PipeAll {
+			left.err = buf
+		}
+		s.stmt(ctx, c.X, left)
+		right := f
+		right.in = &buf.Buffer
+		s.stmt(ctx, c.Y, right)
+		return s.Status
+	default:
+		s.unsupported("binary_cmd", c.Op.String())
+		return 2
+	}
+}
+
+func (s *Shell) ifClause(ctx context.Context, c *syntax.IfClause, f fds) int {
+	for ; c != nil; c = c.Else {
+		if len(c.Cond) > 0 { // "else" has no condition
+			s.stmts(ctx, c.Cond, f)
+			if s.Status != 0 || s.halted(ctx) {
+				continue
+			}
+		}
+		s.stmts(ctx, c.Then, f)
+		return s.Status
+	}
+	return 0
+}
+
+func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) int {
+	status := 0
+	for !s.halted(ctx) {
+		s.stmts(ctx, c.Cond, f)
+		if (s.Status == 0) == c.Until || s.halted(ctx) {
+			break
+		}
+		s.stmts(ctx, c.Do, f)
+		status = s.Status
+		if s.loopDone() {
+			break
+		}
+	}
+	return status
+}
+
+func (s *Shell) forClause(ctx context.Context, c *syntax.ForClause, f fds) int {
+	switch loop := c.Loop.(type) {
+	case *syntax.WordIter:
+		if loop.Name == nil {
+			s.unsupported("for_iter", source(c))
+			return 2
+		}
+		items := s.Params[1:]
+		if loop.InPos.IsValid() {
+			var err error
+			if items, err = s.fields(ctx, loop.Items); err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+		}
+		status := 0
+		for _, v := range items {
+			s.Vars[loop.Name.Value] = v
+			s.stmts(ctx, c.Do, f)
+			status = s.Status
+			if s.loopDone() || s.halted(ctx) {
+				break
+			}
+		}
+		return status
+	case *syntax.CStyleLoop:
+		return s.cStyleFor(ctx, loop, c.Do, f)
+	default:
+		s.unsupported("for_loop", fmt.Sprintf("%T", c.Loop))
+		s.errorf(f.err, "syntax error")
+		return 2
+	}
+}
+
+func (s *Shell) cStyleFor(ctx context.Context, loop *syntax.CStyleLoop, body []*syntax.Stmt, f fds) int {
+	if loop.Init != nil {
+		if _, err := s.arith(ctx, loop.Init); err != nil {
+			s.errorf(f.err, "%v", err)
+			return 1
+		}
+	}
+	status := 0
+	for !s.halted(ctx) {
+		s.steps++
+		if loop.Cond != nil {
+			cond, err := s.arith(ctx, loop.Cond)
+			if err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+			if cond == 0 {
+				break
+			}
+		}
+		s.stmts(ctx, body, f)
+		status = s.Status
+		if s.loopDone() || s.halted(ctx) {
+			break
+		}
+		if loop.Post != nil {
+			if _, err := s.arith(ctx, loop.Post); err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+		}
+	}
+	return status
+}
+
+// loopDone accounts for break and continue at the end of a loop body, and
+// reports whether the loop must end.
+func (s *Shell) loopDone() bool {
+	switch {
+	case s.brk > 0:
+		s.brk--
+		return true
+	case s.cont > 1:
+		s.cont--
+		return true
+	case s.cont == 1:
+		s.cont = 0
+	default: // nothing pending
+	}
+	return false
+}
+
+func (s *Shell) caseClause(ctx context.Context, c *syntax.CaseClause, f fds) int {
+	word, err := s.literal(ctx, c.Word)
+	if err != nil {
+		s.errorf(f.err, "%v", err)
+		return 1
+	}
+	for _, item := range c.Items {
+		for _, w := range item.Patterns {
+			pat, err := s.pattern(ctx, w)
+			if err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
+			if match(pat, word) {
+				s.stmts(ctx, item.Stmts, f)
+				return s.Status
+			}
+		}
+	}
+	return 0
+}
+
+func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
+	s.steps++
+	args, err := s.fields(ctx, c.Args)
+	if err != nil {
+		s.errorf(f.err, "%v", err)
+		return 1
+	}
+	vars := make(map[string]string, len(c.Assigns))
+	for _, assign := range c.Assigns {
+		if assign.Name == nil || assign.Array != nil {
+			s.unsupported("array_assign", source(assign))
+			continue
+		}
+		v, err := s.literal(ctx, assign.Value)
+		if err != nil {
+			s.errorf(f.err, "%v", err)
+			return 1
+		}
+		if assign.Append {
+			vars[assign.Name.Value] = s.Vars[assign.Name.Value] + v
+		} else {
+			vars[assign.Name.Value] = v
+		}
+	}
+	if len(args) == 0 {
+		for k, v := range vars {
+			s.setVar(k, v)
+		}
+		return s.Status
+	}
+
+	if body := s.funcs[args[0]]; body != nil {
+		if s.depth >= maxDepth {
+			s.errorf(f.err, "%s: maximum function nesting level exceeded", args[0])
+			return 1
+		}
+		savedParams := s.Params
+		s.Params = append([]string{s.Params[0]}, args[1:]...)
+		s.localScopes = append(s.localScopes, make(map[string]savedVar))
+		s.depth++
+		s.stmt(ctx, body, f)
+		s.depth--
+		scope := s.localScopes[len(s.localScopes)-1]
+		s.localScopes = s.localScopes[:len(s.localScopes)-1]
+		for k, old := range scope {
+			if old.existed {
+				s.Vars[k] = old.val
+			} else {
+				delete(s.Vars, k)
+			}
+			if old.exported {
+				s.Export[k] = true
+			} else {
+				delete(s.Export, k)
+			}
+		}
+		s.Params, s.ret = savedParams, false
+		return s.Status
+	}
+	if b := builtin(args[0], s.Dialect); b != nil {
+		for k, v := range vars {
+			s.setVar(k, v)
+		}
+		return b(ctx, &Proc{Sh: s, Args: args, Env: s.env(), Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.PID})
+	}
+	env := s.env()
+	maps.Copy(env, vars)
+	return s.exec(ctx, args, env, f)
+}
+
+// exec runs the program named by args[0].
+func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, f fds) int {
+	name := args[0]
+	progPath, err := s.lookPath(name)
+	if err != nil {
+		if strings.Contains(name, "/") {
+			if errors.Is(err, vfs.ErrIsDir) {
+				s.errorf(f.err, "%s: Is a directory", name)
+				return 126
+			}
+			if s.Dialect == DialectBash {
+				s.errorf(f.err, "%s: No such file or directory", name)
+			} else {
+				s.errorf(f.err, "%s: not found", name)
+			}
+			return 127
+		}
+		if s.Dialect == DialectBash {
+			s.errorf(f.err, "%s: command not found", name)
+		} else {
+			s.errorf(f.err, "%s: not found", name)
+		}
+		return 127
+	}
+	node, err := s.FS.Stat(progPath)
+	if err != nil {
+		s.errorf(f.err, "%s: No such file or directory", name)
+		return 127
+	}
+	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
+	if cmd := s.Cmds[progPath]; cmd != nil && node.Data == nil && node.Size > 0 { // not overwritten
+		return cmd(ctx, proc)
+	}
+	data, err := s.FS.ReadFile(progPath)
+	if err != nil || node.Mode&0o111 == 0 {
+		if s.Dialect == DialectBash {
+			s.errorf(f.err, "%s: Permission denied", name)
+		} else {
+			s.errorf(f.err, "%s: cannot execute", name)
+		}
+		return 126
+	}
+
+	interp, ok := shebang(data)
+	switch {
+	case !ok && isText(data):
+		interp = "/usr/bin/sh"
+	case !ok:
+		return s.delegateUnknown(ctx, proc)
+	default: // the script names its interpreter
+	}
+	interpPath, err := s.FS.Real(interp)
+	if err != nil {
+		if s.Dialect == DialectBash {
+			s.errorf(f.err, "%s: %s: bad interpreter: No such file or directory", name, interp)
+			return 126
+		}
+		s.errorf(f.err, "%s: not found", name)
+		return 127
+	}
+	if cmd := s.Cmds[interpPath]; cmd != nil {
+		proc.Path = interpPath
+		proc.Args = append([]string{interp, progPath}, args[1:]...)
+		return cmd(ctx, proc)
+	}
+	return s.delegateUnknown(ctx, proc)
+}
+
+func (s *Shell) delegateUnknown(ctx context.Context, proc *Proc) int {
+	if s.Unknown == nil {
+		return 126
+	}
+	return s.Unknown(ctx, proc)
+}
+
+// shebang returns the interpreter a "#!" line names.
+func shebang(data []byte) (string, bool) {
+	line, ok := strings.CutPrefix(string(data[:min(len(data), 128)]), "#!")
+	if !ok {
+		return "", false
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
+}
+
+// isText reports whether data looks like a text file.
+func isText(data []byte) bool {
+	return !slices.Contains(data[:min(len(data), 512)], 0)
+}
+
+// lookPath resolves name to a program file, searching PATH if name has no
+// slash.
+func (s *Shell) lookPath(name string) (string, error) {
+	if strings.Contains(name, "/") {
+		return s.file(s.abs(name))
+	}
+	for dir := range strings.SplitSeq(s.Vars["PATH"], ":") {
+		if dir == "" {
+			dir = "."
+		}
+		if p, err := s.file(s.abs(path.Join(dir, name))); err == nil {
+			return p, nil
+		}
+	}
+	return "", vfs.ErrNotExist
+}
+
+// file resolves p and reports an error unless it is a regular file.
+func (s *Shell) file(p string) (string, error) {
+	rp, err := s.FS.Real(p)
+	if err != nil {
+		return "", err
+	}
+	node, err := s.FS.Stat(rp)
+	if err != nil {
+		return "", err
+	}
+	if node.Mode.IsDir() {
+		return "", vfs.ErrIsDir
+	}
+	if !node.Mode.IsRegular() {
+		return "", vfs.ErrNotExist
+	}
+	return rp, nil
+}
+
+// Bash is /usr/bin/bash as a program.
+func Bash(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectBash)
+}
+
+// Sh is /usr/bin/sh (ksh93 on Solaris 11.2) as a program.
+func Sh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectKsh)
+}
+
+func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
+	if p.Sh.depth >= maxDepth {
+		p.Errorf("%s: maximum recursion depth exceeded", path.Base(p.Args[0]))
+		return 1
+	}
+	c := p.Sh.sub(true)
+	c.Dialect = dialect
+	c.depth = p.Sh.depth + 1
+	c.Stdin, c.Stdout, c.Stderr = p.Stdin, p.Stdout, p.Stderr
+	c.Vars = maps.Clone(p.Env)
+	if c.Vars == nil {
+		c.Vars = make(map[string]string)
+	}
+	c.Export = make(map[string]bool)
+	for k := range p.Env {
+		c.Export[k] = true
+	}
+	if c.Vars["IFS"] == "" {
+		c.Vars["IFS"] = " \t\n"
+	}
+	c.PID = p.PID
+	c.Params = []string{path.Base(p.Args[0])}
+
+	args := p.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-c" {
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
+		args = args[1:]
+	}
+	var src string
+	switch {
+	case len(args) > 0 && args[0] == "-c":
+		if len(args) < 2 {
+			p.Errorf("%s: -c: option requires an argument", c.Params[0])
+			return 2
+		}
+		src = args[1]
+		if len(args) > 2 {
+			c.Params = slices.Clone(args[2:])
+		}
+	case len(args) > 0:
+		data, err := c.FS.ReadFile(p.Abs(args[0]))
+		if err != nil {
+			if dialect == DialectBash {
+				p.Errorf("%s: %s: No such file or directory", c.Params[0], args[0])
+				return 127
+			}
+			p.Errorf("%s: %s: cannot open", c.Params[0], args[0])
+			return 1
+		}
+		src = string(data)
+		c.Params = slices.Clone(args)
+	case p.Terminal():
+		return 0 // an interactive child shell is indistinguishable from this one
+	default:
+		data, err := io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		if err != nil {
+			return 1
+		}
+		src = string(data)
+	}
+	c.steps = p.Sh.steps
+	c.eval(ctx, src, fds{in: c.Stdin, out: c.Stdout, err: c.Stderr})
+	p.Sh.steps = c.steps
+	return c.Status
+}
+
+func (s *Shell) setVar(name, val string) {
+	if len(val) > maxVarBytes {
+		val = val[:maxVarBytes]
+	}
+	s.Vars[name] = val
+}

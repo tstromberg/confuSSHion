@@ -1,116 +1,388 @@
-// Package holodeck simulates SSH sessions using a language model.
+// Package holodeck orchestrates SSH honeypot sessions.
+//
+// When configured with a Solaris 11.2 environment (base filesystem + native
+// shell + native commands), commands run deterministically against a per-IP
+// persistent VFS overlay with the LLM as a guarded fallback. Other OS
+// personalities continue on the LLM-only path.
 package holodeck
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
+	"io/fs"
+	"net"
 	"regexp"
+	"sync"
 	"text/template"
+	"time"
 
-	"github.com/google/generative-ai-go/genai"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
-	"github.com/tstromberg/confuSSHion/pkg/history"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"k8s.io/klog/v2"
 )
 
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
+const (
+	// minSampleBytes is the threshold above which written files are captured as
+	// samples (files <= 32 bytes are skipped per plan).
+	minSampleBytes = 32
+
+	// llmTimeout bounds each LLM fallback request.
+	llmTimeout = 8 * time.Second
+
+	// maxSessionLLMCalls caps LLM fallback calls per session.
+	maxSessionLLMCalls = 30
+
+	// maxLLMOutputBytes caps output returned by an LLM fallback call.
+	maxLLMOutputBytes = 16 << 10
+
+	// maxBinaryExtractBytes caps printable strings extracted from uploaded ELFs
+	// or truncated script source sent to the LLM.
+	maxBinaryExtractBytes = 4096
+)
+
 var (
 	shellPromptRe = regexp.MustCompile(`(\$|>|%|#) *$|.*@.*:.*~/`)
 	templates     = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 
-	// locallyCacheable defines commands whose output can be cached.
+	// locallyCacheable defines commands whose output can be cached per session
+	// on the legacy LLM-only path.
 	locallyCacheable = map[string]bool{
-		"awk":      true,
-		"cat":      true,
-		"clear":    true,
-		"cmp":      true,
-		"comm":     true,
-		"df":       true,
-		"diff":     true,
-		"du":       true,
-		"echo":     true,
-		"find":     true,
-		"grep":     true,
-		"head":     true,
-		"hostname": true,
-		"htop":     true,
-		"id":       true,
-		"ip":       true,
-		"last":     true,
-		"less":     true,
-		"ls":       true,
-		"man":      true,
-		"netstat":  true,
-		"ps":       true,
-		"pwd":      true,
-		"sed":      true,
-		"sort":     true,
-		"ss":       true,
-		"tail":     true,
-		"top":      true,
-		"uniq":     true,
-		"uptime":   true,
-		"vmstat":   true,
-		"w":        true,
-		"wc":       true,
-		"whoami":   true,
+		"awk": true, "cat": true, "clear": true, "cmp": true, "comm": true,
+		"df": true, "diff": true, "du": true, "echo": true, "find": true,
+		"grep": true, "head": true, "hostname": true, "htop": true, "id": true,
+		"ip": true, "last": true, "less": true, "ls": true, "man": true,
+		"netstat": true, "ps": true, "pwd": true, "sed": true, "sort": true,
+		"ss": true, "tail": true, "top": true, "uniq": true, "uptime": true,
+		"vmstat": true, "w": true, "wc": true, "whoami": true,
 	}
 
 	globallyCacheable = map[string]bool{
-		"apropos":    true,
-		"df":         true,
-		"iostat":     true,
-		"dig":        true,
-		"dmesg":      true,
-		"traceroute": true,
-		"domainname": true,
-		"ifconfig":   true,
-		"ip":         true,
-		"lsblk":      true,
-		"lscpu":      true,
-		"lsmod":      true,
-		"lspci":      true,
-		"man":        true,
-		"nc":         true,
-		"nslookup":   true,
-		"route":      true,
-		"SHOW":       true,
-		"uname":      true,
-		"whatis":     true,
-		"whereis":    true,
+		"apropos": true, "df": true, "iostat": true, "dig": true, "dmesg": true,
+		"traceroute": true, "domainname": true, "ifconfig": true, "ip": true,
+		"lsblk": true, "lscpu": true, "lsmod": true, "lspci": true, "man": true,
+		"nc": true, "nslookup": true, "route": true, "SHOW": true, "uname": true,
+		"whatis": true, "whereis": true,
 	}
 )
 
-// Response represents the result of a command simulation.
+// Response represents the result of a legacy LLM-only command simulation.
 type Response struct {
 	ShellPrompt string
 	Output      []byte
 	Logout      bool
 }
 
-// Holodeck manages SSH session interactions and LLM responses.
+// Config configures a Holodeck server.
+type Config struct {
+	LLM           *llm.Client
+	Store         *store.Store
+	Solaris       *solaris11.Env
+	Auth          auth.Authenticator
+	OnSample      func(path string, sha256 []byte, data []byte)
+	OnSessionEnd  func(sess *store.Session)
+	NodeConfig    personality.NodeConfig
+	RequirePubKey bool
+}
+
+type authRecord struct {
+	authUser      string
+	method        string
+	password      string
+	publicKey     string
+	clientVersion string
+}
+
+type activeCmd struct {
+	sid string
+	cmd string
+}
+
+// Holodeck manages SSH session interactions, per-IP VFS overlays, auth
+// recording, and LLM fallback.
 type Holodeck struct {
-	ctx          context.Context //nolint:containedctx // The model uses the holodeck's lifetime context.
-	p            personality.Personality
-	auth         auth.Authenticator
-	model        *genai.GenerativeModel
-	historyStore *history.Store
-	authUser     map[string]*auth.UserInfo
-	nc           personality.NodeConfig
+	p             personality.Personality
+	auth          auth.Authenticator
+	llm           *llm.Client
+	store         *store.Store
+	solaris       *solaris11.Env
+	onSample      func(path string, sha256 []byte, data []byte)
+	onSessionEnd  func(sess *store.Session)
+	authRecords   map[string]*authRecord
+	overlays      map[string]*vfs.Overlay
+	activeCmds    map[string]activeCmd
+	globalCache   map[string]*Response
+	nc            personality.NodeConfig
+	mu            sync.Mutex
+	requirePubKey bool
 }
 
 // New returns a new Holodeck instance.
-func New(ctx context.Context, model *genai.GenerativeModel, nc personality.NodeConfig, histStore *history.Store, a auth.Authenticator) Holodeck {
-	p := personality.New(nc)
-	return Holodeck{
-		ctx:          ctx,
-		nc:           nc,
-		model:        model,
-		historyStore: histStore,
-		auth:         a,
-		p:            p,
-		authUser:     make(map[string]*auth.UserInfo),
+func New(cfg Config) *Holodeck {
+	p := personality.New(cfg.NodeConfig)
+	return &Holodeck{
+		nc:            cfg.NodeConfig,
+		p:             p,
+		auth:          cfg.Auth,
+		llm:           cfg.LLM,
+		store:         cfg.Store,
+		solaris:       cfg.Solaris,
+		onSample:      cfg.OnSample,
+		onSessionEnd:  cfg.OnSessionEnd,
+		requirePubKey: cfg.RequirePubKey,
+		authRecords:   make(map[string]*authRecord),
+		overlays:      make(map[string]*vfs.Overlay),
+		activeCmds:    make(map[string]activeCmd),
+		globalCache:   make(map[string]*Response),
+	}
+}
+
+func (h *Holodeck) setActiveCmd(remoteIP, sid, cmd string) {
+	h.mu.Lock()
+	h.activeCmds[remoteIP] = activeCmd{sid: sid, cmd: cmd}
+	h.mu.Unlock()
+}
+
+func (h *Holodeck) getActiveCmd(remoteIP string) activeCmd {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.activeCmds[remoteIP]
+}
+
+// hostIP extracts the IP address from a host:port string, handling both IPv4
+// and IPv6 addresses cleanly.
+func hostIP(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	return host
+}
+
+// overlayFor returns the per-IP VFS overlay for remoteIP, loading any
+// previously persisted nodes from the SQLite store and wiring change
+// persistence and sample capture hooks.
+func (h *Holodeck) overlayFor(ctx context.Context, remoteIP string) *vfs.Overlay {
+	envName := h.nc.OS
+	if envName == "" {
+		envName = "solaris11"
+	}
+	key := envName + "|" + remoteIP
+	h.mu.Lock()
+	if ov := h.overlays[key]; ov != nil {
+		h.mu.Unlock()
+		return ov
+	}
+	h.mu.Unlock()
+
+	bg := context.WithoutCancel(ctx)
+	ov := vfs.NewOverlay(func(p string, data []byte) {
+		h.handleSampleWrite(bg, remoteIP, p, data)
+	})
+	ov.SetOnRead(func(p string, data []byte) {
+		h.handleSampleRead(bg, remoteIP, p, data)
+	})
+
+	if h.store != nil {
+		h.restoreOverlay(ctx, ov, envName, remoteIP)
+	}
+	ov.SetOnChange(func(p string, n *vfs.Node, removed bool) {
+		h.handleNodeChange(bg, envName, remoteIP, p, n, removed)
+	})
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if existing := h.overlays[key]; existing != nil {
+		return existing
+	}
+	h.overlays[key] = ov
+	return ov
+}
+
+func (h *Holodeck) restoreOverlay(ctx context.Context, ov *vfs.Overlay, envName, remoteIP string) {
+	nodes, err := h.store.LoadNodes(ctx, envName, remoteIP)
+	if err != nil {
+		klog.Errorf("load overlay (%s, %s): %v", envName, remoteIP, err)
+		return
+	}
+	if len(nodes) == 0 {
+		return
+	}
+	restored := make(map[string]*vfs.Node, len(nodes))
+	for i := range nodes {
+		restored[nodes[i].Path] = h.fromStoreNode(&nodes[i])
+	}
+	ov.Restore(restored)
+}
+
+func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP, p string, data []byte) {
+	if len(data) <= minSampleBytes {
+		return
+	}
+	sum := sha256.Sum256(data)
+	digest := sum[:]
+	hexHash := hex.EncodeToString(digest)
+	act := h.getActiveCmd(remoteIP)
+	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q https://sha256.is/%s",
+		act.sid, remoteIP, p, len(data), hexHash, act.cmd, hexHash)
+	if h.store != nil {
+		var err error
+		digest, _, err = h.store.PutBlob(ctx, data, time.Now().UTC())
+		if err != nil {
+			klog.Errorf("store blob for %s: %v", p, err)
+		} else {
+			ref := &store.SampleRef{
+				SHA256:  digest,
+				SID:     act.sid,
+				TS:      time.Now().UTC(),
+				Op:      "write",
+				Path:    p,
+				Command: act.cmd,
+			}
+			if refErr := h.store.RecordSampleRef(ctx, ref); refErr != nil {
+				klog.Errorf("record write sample ref %s: %v", p, refErr)
+			}
+		}
+	}
+	if h.onSample != nil {
+		h.onSample(p, digest, data)
+	}
+}
+
+func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, data []byte) {
+	if len(data) <= minSampleBytes {
+		return
+	}
+	sum := sha256.Sum256(data)
+	digest := sum[:]
+	hexHash := hex.EncodeToString(digest)
+	act := h.getActiveCmd(remoteIP)
+	klog.Infof("session[%s] sample read from=%s path=%q size=%d sha256=%s cmd=%q https://sha256.is/%s",
+		act.sid, remoteIP, p, len(data), hexHash, act.cmd, hexHash)
+	if h.store == nil {
+		return
+	}
+	if _, _, err := h.store.PutBlob(ctx, data, time.Now().UTC()); err != nil {
+		klog.Errorf("ensure blob on read %s: %v", p, err)
+		return
+	}
+	ref := &store.SampleRef{
+		SHA256:  digest,
+		SID:     act.sid,
+		TS:      time.Now().UTC(),
+		Op:      "read",
+		Path:    p,
+		Command: act.cmd,
+	}
+	if err := h.store.RecordSampleRef(ctx, ref); err != nil {
+		klog.Errorf("record read sample ref %s: %v", p, err)
+	}
+}
+
+func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p string, n *vfs.Node, removed bool) {
+	act := h.getActiveCmd(remoteIP)
+	switch {
+	case removed:
+		klog.Infof("session[%s] file remove from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+		if h.store != nil {
+			if err := h.store.DeleteNode(ctx, envName, remoteIP, p); err != nil {
+				klog.Errorf("delete overlay node %s: %v", p, err)
+			}
+		}
+		return
+	case n == nil:
+		klog.Infof("session[%s] file whiteout from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+	case n.Mode.IsDir():
+		klog.Infof("session[%s] dir modify from=%s path=%q mode=%o cmd=%q", act.sid, remoteIP, p, n.Mode.Perm(), act.cmd)
+	case n.Mode&fs.ModeSymlink != 0:
+		klog.Infof("session[%s] symlink from=%s path=%q target=%q cmd=%q", act.sid, remoteIP, p, n.Target, act.cmd)
+	default:
+		klog.Infof("session[%s] file modify from=%s path=%q size=%d mode=%o cmd=%q", act.sid, remoteIP, p, n.Size, n.Mode.Perm(), act.cmd)
+	}
+	if h.store == nil {
+		return
+	}
+	sn := h.toStoreNode(p, n)
+	if err := h.store.SaveNode(ctx, envName, remoteIP, sn); err != nil {
+		klog.Errorf("save overlay node %s: %v", p, err)
+	}
+}
+
+func (h *Holodeck) toStoreNode(p string, n *vfs.Node) *store.Node {
+	if n == nil {
+		return &store.Node{Path: p, Kind: store.KindWhiteout, MTime: time.Now().UTC()}
+	}
+	kind := store.KindFile
+	switch {
+	case n.Mode.IsDir():
+		kind = store.KindDir
+	case n.Mode&fs.ModeSymlink != 0:
+		kind = store.KindSymlink
+	default:
+	}
+	uid, gid := 0, 0
+	if h.solaris != nil && n.Owner != "" {
+		if usr, ok := h.solaris.LookupUser(n.Owner); ok {
+			uid, gid = usr.UID, usr.GID
+		}
+	}
+	return &store.Node{
+		Path:   p,
+		Kind:   kind,
+		Mode:   uint32(n.Mode.Perm() | (n.Mode & (fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky))),
+		UID:    uid,
+		GID:    gid,
+		MTime:  n.MTime,
+		Target: n.Target,
+		Data:   n.Data,
+	}
+}
+
+func (h *Holodeck) fromStoreNode(sn *store.Node) *vfs.Node {
+	if sn.Kind == store.KindWhiteout {
+		return nil
+	}
+	mode := fs.FileMode(sn.Mode)
+	switch sn.Kind {
+	case store.KindDir:
+		mode |= fs.ModeDir
+	case store.KindSymlink:
+		mode |= fs.ModeSymlink
+	default:
+	}
+	owner, group := "root", "root"
+	if h.solaris != nil {
+		for _, usr := range h.solaris.Users {
+			if usr.UID == sn.UID {
+				owner = usr.Name
+				group = usr.Group
+				break
+			}
+		}
+	}
+	size := int64(len(sn.Data))
+	switch sn.Kind {
+	case store.KindDir:
+		size = 512
+	case store.KindSymlink:
+		size = int64(len(sn.Target))
+	default:
+	}
+	return &vfs.Node{
+		Mode:   mode,
+		Owner:  owner,
+		Group:  group,
+		MTime:  sn.MTime,
+		Target: sn.Target,
+		Data:   sn.Data,
+		Size:   size,
 	}
 }

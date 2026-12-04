@@ -1,0 +1,1241 @@
+package solaris11
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
+	hw := e.Hardware
+	if len(p.Args) == 1 {
+		p.Printf("SunOS\n")
+		return 0
+	}
+	var wantS, wantN, wantR, wantV, wantM, wantP, wantI, wantX bool
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		for i := 1; i < len(arg); i++ {
+			switch arg[i] {
+			case 'a':
+				wantS, wantN, wantR, wantV, wantM, wantP, wantI = true, true, true, true, true, true, true
+			case 's':
+				wantS = true
+			case 'n':
+				wantN = true
+			case 'r':
+				wantR = true
+			case 'v':
+				wantV = true
+			case 'm':
+				wantM = true
+			case 'p':
+				wantP = true
+			case 'i':
+				wantI = true
+			case 'X':
+				wantX = true
+			default:
+				p.Errorf("uname: illegal option -- %c", arg[i])
+				return 1
+			}
+		}
+	}
+	if wantX {
+		p.Printf("System = SunOS\nNode = %s\nRelease = 5.11\nKernelID = 11.2\nMachine = %s\n"+
+			"BusType = <unknown>\nSerial = <unknown>\nUsers = <unknown>\nOEM# = 0\nOrigin# = 1\nNumCPU = %d\n",
+			e.Config.Hostname, hw.Arch, hw.Strands)
+		return 0
+	}
+	var parts []string
+	if wantS {
+		parts = append(parts, "SunOS")
+	}
+	if wantN {
+		parts = append(parts, e.Config.Hostname)
+	}
+	if wantR {
+		parts = append(parts, "5.11")
+	}
+	if wantV {
+		parts = append(parts, "11.2")
+	}
+	if wantM {
+		parts = append(parts, hw.Arch)
+	}
+	if wantP {
+		parts = append(parts, "sparc")
+	}
+	if wantI {
+		parts = append(parts, hw.Platform)
+	}
+	p.Printf("%s\n", strings.Join(parts, " "))
+	return 0
+}
+
+func (e *Env) cmdArch(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) > 1 && p.Args[1] == "-k" {
+		p.Printf("%s\n", e.Hardware.Arch)
+		return 0
+	}
+	p.Printf("sun4\n")
+	return 0
+}
+
+func (e *Env) cmdHostid(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", e.Hardware.HostID)
+	return 0
+}
+
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	showAll := false
+	onlyUID := false
+	onlyGID := false
+	onlyGroups := false
+	asName := false
+	target := p.Sh.FS.User
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'a':
+					showAll = true
+				case 'u':
+					onlyUID = true
+				case 'g':
+					onlyGID = true
+				case 'G':
+					onlyGroups = true
+				case 'n':
+					asName = true
+				default:
+				}
+			}
+			continue
+		}
+		target = arg
+	}
+	usr, ok := e.LookupUser(target)
+	if !ok && target != p.Sh.FS.User {
+		p.Errorf("id: invalid user name: %q", target)
+		return 1
+	}
+	switch {
+	case onlyUID:
+		if asName {
+			p.Printf("%s\n", usr.Name)
+		} else {
+			p.Printf("%d\n", usr.UID)
+		}
+	case onlyGID:
+		if asName {
+			p.Printf("%s\n", usr.Group)
+		} else {
+			p.Printf("%d\n", usr.GID)
+		}
+	case onlyGroups:
+		switch {
+		case usr.UID == 0 && asName:
+			p.Printf("root other bin sys adm uucp mail tty lp nuucp daemon\n")
+		case usr.UID == 0:
+			p.Printf("0 1 2 3 4 5 6 7 8 9 12\n")
+		case asName:
+			p.Printf("%s\n", usr.Group)
+		default:
+			p.Printf("%d\n", usr.GID)
+		}
+	case showAll:
+		if usr.UID == 0 {
+			p.Printf("uid=0(root) gid=0(root) groups=0(root),1(other),2(bin),3(sys),4(adm),5(uucp),6(mail),7(tty),8(lp),9(nuucp),12(daemon)\n")
+		} else {
+			p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
+		}
+	default:
+		p.Printf("uid=%d(%s) gid=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group)
+	}
+	return 0
+}
+
+func cmdWhoami(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", p.Sh.FS.User)
+	return 0
+}
+
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-r":
+			p.Printf("   .       run-level 3  %s     3      0  S\n", e.BootTime.Format("Jan _2 15:04"))
+			return 0
+		case "-b":
+			p.Printf("   .       system boot  %s\n", e.BootTime.Format("Jan _2 15:04"))
+			return 0
+		case "-q":
+			p.Printf("%s\n# users=1\n", p.Sh.FS.User)
+			return 0
+		case "-H":
+			p.Printf("NAME       LINE         TIME\n")
+		default:
+		}
+	}
+	p.Printf("%-10s pts/0        %s\t(10.42.8.5)\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("Jan _2 15:04"))
+	return 0
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", e.uptimeLine(time.Now().UTC()))
+	return 0
+}
+
+func (e *Env) uptimeLine(now time.Time) string {
+	up := max(now.Sub(e.BootTime), time.Minute)
+	days := int(up / (24 * time.Hour))
+	hours := int((up % (24 * time.Hour)) / time.Hour)
+	mins := int((up % time.Hour) / time.Minute)
+	clock := now.Format("3:04pm")
+	if days > 0 {
+		return fmt.Sprintf("  %s  up %d day(s), %2d:%02d,  1 user,  load average: 0.08, 0.11, 0.14",
+			clock, days, hours, mins)
+	}
+	return fmt.Sprintf("  %s  up %2d:%02d,  1 user,  load average: 0.08, 0.11, 0.14",
+		clock, hours, mins)
+}
+
+func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	p.Printf("%s\n", e.uptimeLine(now))
+	p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
+	p.Printf("%-8s pts/0        %7s           0      0  w\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("3:04pm"))
+	return 0
+}
+
+func (e *Env) cmdPs(_ context.Context, proc *shell.Proc) int {
+	allProcs := false
+	full := false
+	bsdAux := false
+	showZone := false
+	for _, arg := range proc.Args[1:] {
+		if arg == "aux" || arg == "-aux" {
+			allProcs = true
+			bsdAux = true
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		for i := 1; i < len(arg); i++ {
+			switch arg[i] {
+			case 'e', 'A', 'a', 'x':
+				allProcs = true
+			case 'f', 'l':
+				full = true
+			case 'u':
+				bsdAux = true
+			case 'Z':
+				showZone = true
+			default:
+			}
+		}
+	}
+
+	now := time.Now().UTC()
+	var list []Process
+	if allProcs {
+		list = append(list, e.Processes...)
+	}
+	list = append(list,
+		Process{
+			PID: proc.Sh.PID, PPID: 519, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
+			Start: now.Add(-4 * time.Minute), VSZKB: 6144, RSSKB: 3840, Cmd: "bash", Args: "-bash",
+		},
+		Process{
+			PID: proc.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "O", Zone: "global",
+			Start: now, VSZKB: 3584, RSSKB: 2176, Cmd: "ps", Args: strings.Join(proc.Args, " "),
+		},
+	)
+	for _, job := range proc.Sh.Jobs() {
+		list = append(list, Process{
+			PID: job.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
+			Start: job.Start, VSZKB: 4096, RSSKB: 2048, Cmd: job.Cmd, Args: job.Cmd,
+		})
+	}
+
+	switch {
+	case bsdAux:
+		proc.Printf("USER       PID %%CPU %%MEM   SZ  RSS TT       S    START  TIME COMMAND\n")
+		for i := range list {
+			pr := &list[i]
+			proc.Printf("%-8s %5d  0.0  0.0 %4d %4d %-8s %s %8s %2d:%02d %s\n",
+				pr.User, pr.PID, pr.VSZKB, pr.RSSKB, pr.TTY, pr.State,
+				formatPsStart(pr.Start, now), int(pr.CPUTime/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Args)
+		}
+	case full:
+		if showZone {
+			proc.Printf("    ZONE      UID   PID  PPID   C    STIME TTY         TIME CMD\n")
+		} else {
+			proc.Printf("     UID   PID  PPID   C    STIME TTY         TIME CMD\n")
+		}
+		for i := range list {
+			pr := &list[i]
+			if showZone {
+				proc.Printf("%8s ", pr.Zone)
+			}
+			proc.Printf("%8s %5d %5d   0 %8s %-10s %2d:%02d %s\n",
+				pr.User, pr.PID, pr.PPID, formatPsStart(pr.Start, now), pr.TTY,
+				int(pr.CPUTime/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Args)
+		}
+	default:
+		if showZone {
+			proc.Printf("    ZONE   PID TTY         TIME CMD\n")
+		} else {
+			proc.Printf("   PID TTY         TIME CMD\n")
+		}
+		for i := range list {
+			pr := &list[i]
+			if showZone {
+				proc.Printf("%8s ", pr.Zone)
+			}
+			proc.Printf("%6d %-10s %2d:%02d %s\n",
+				pr.PID, pr.TTY, int(pr.CPUTime/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Cmd)
+		}
+	}
+	return 0
+}
+
+func formatPsStart(t, now time.Time) string {
+	if now.Sub(t) < 24*time.Hour {
+		return t.Format("15:04:05")
+	}
+	return t.Format("Jan_02")
+}
+
+// cmdPrstat implements Solaris prstat(1M), rendering a snapshot immediately
+// consistent with the host's process table, zones, and active session.
+func (e *Env) cmdPrstat(_ context.Context, proc *shell.Proc) int {
+	showUsers := false
+	showZones := false
+	limit := 15
+	sortBy := "cpu"
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-n" && i+1 < len(proc.Args):
+			i++
+			numStr, _, _ := strings.Cut(proc.Args[i], ",")
+			if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+				limit = n
+			}
+		case arg == "-s" && i+1 < len(proc.Args):
+			i++
+			sortBy = proc.Args[i]
+		case strings.HasPrefix(arg, "-"):
+			if strings.Contains(arg, "a") {
+				showUsers = true
+			}
+			if strings.Contains(arg, "Z") {
+				showZones = true
+			}
+		default:
+		}
+	}
+
+	var list []Process
+	for i := range e.Processes {
+		if e.Processes[i].VSZKB > 0 {
+			list = append(list, e.Processes[i])
+		}
+	}
+	list = append(list,
+		Process{PID: proc.Sh.PID, User: proc.Sh.FS.User, State: "sleep", Zone: "global", VSZKB: 6144, RSSKB: 3840, Cmd: "bash"},
+		Process{PID: proc.PID, User: proc.Sh.FS.User, State: "cpu0", Zone: "global", VSZKB: 4608, RSSKB: 2944, Cmd: "prstat"},
+	)
+
+	slices.SortFunc(list, func(a, b Process) int {
+		switch sortBy {
+		case "rss":
+			return b.RSSKB - a.RSSKB
+		case "size":
+			return b.VSZKB - a.VSZKB
+		case "time":
+			return int(b.CPUTime - a.CPUTime)
+		default:
+			if a.Cmd == "prstat" {
+				return -1
+			}
+			if b.Cmd == "prstat" {
+				return 1
+			}
+			return b.RSSKB - a.RSSKB
+		}
+	})
+
+	proc.Printf("   PID USERNAME  SIZE   RSS STATE   PRI NICE      TIME  CPU PROCESS/NLWP\n")
+	for i := range min(limit, len(list)) {
+		pr := &list[i]
+		state := "sleep"
+		cpuPct := "0.0%"
+		if pr.Cmd == "prstat" {
+			state = "cpu0"
+			cpuPct = "0.1%"
+		}
+		nlwp := prstatNLWP(pr.Cmd)
+		hrs := int(pr.CPUTime / time.Hour)
+		mins := int((pr.CPUTime % time.Hour) / time.Minute)
+		secs := int((pr.CPUTime % time.Minute) / time.Second)
+		proc.Printf("%6d %-8s %5s %5s %-7s  59    0 %3d:%02d:%02d %s %s/%d\n",
+			pr.PID, pr.User, formatKB(pr.VSZKB), formatKB(pr.RSSKB), state,
+			hrs, mins, secs, cpuPct, pr.Cmd, nlwp)
+	}
+	if showUsers {
+		proc.Printf(" NPROC USERNAME  SWAP   RSS MEMORY      TIME  CPU\n")
+		proc.Printf("    %2d root      152M  128M   0.4%%   0:03:18 0.1%%\n", len(list)-2)
+		proc.Printf("     1 dladm    6184K 3840K   0.0%%   0:00:03 0.0%%\n")
+		proc.Printf("     1 netadm   5920K 3488K   0.0%%   0:00:02 0.0%%\n")
+	}
+	if showZones {
+		proc.Printf("ZONEID    NPROC  SWAP   RSS MEMORY      TIME  CPU ZONE\n")
+		proc.Printf("     0       %2d  164M  136M   0.4%%   0:03:23 0.1%% global\n", len(list))
+		proc.Printf("     1        8   48M   34M   0.1%%   0:00:18 0.0%% app01\n")
+	}
+	proc.Printf("Total: %d processes, 148 lwps, load averages: 0.08, 0.11, 0.14\n", len(e.Processes)+2)
+	return 0
+}
+
+func prstatNLWP(cmd string) int {
+	switch cmd {
+	case "nscd":
+		return 30
+	case "fmd":
+		return 26
+	case "svc.configd":
+		return 14
+	case "svc.startd":
+		return 12
+	case "syseventd":
+		return 17
+	case "zoneadmd":
+		return 5
+	case "picld":
+		return 4
+	default:
+		return 1
+	}
+}
+
+func formatKB(kb int) string {
+	if kb >= 10240 {
+		return fmt.Sprintf("%dM", kb/1024)
+	}
+	return fmt.Sprintf("%dK", kb)
+}
+
+func (e *Env) cmdVmstat(_ context.Context, p *shell.Proc) int {
+	freeKB := (e.Hardware.MemoryMB * 1024) * 82 / 100
+	p.Printf(" kthr      memory            page            disk          faults      cpu\n")
+	p.Printf(" r b w   swap  free  re  mf pi po fr de sr s0 -- -- --   in   sy   cs us sy id\n")
+	p.Printf(" 0 0 0 28419200 %d  2  14  0  0  0  0  0  1  0  0  0  312  842  419  0  1 99\n", freeKB)
+	return 0
+}
+
+func cmdSwap(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-l") {
+		p.Printf("swapfile             dev    swaplo   blocks     free\n")
+		p.Printf("/dev/zvol/dsk/rpool/swap 279,2        16 16777200 16777200\n")
+		return 0
+	}
+	p.Printf("total: 342816k bytes allocated + 128448k reserved = 471264k used, 28419200k available\n")
+	return 0
+}
+
+func cmdDate(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	var format string
+	for _, arg := range p.Args[1:] {
+		if rest, ok := strings.CutPrefix(arg, "+"); ok {
+			format = rest
+		}
+	}
+	if format == "" {
+		p.Printf("%s\n", now.Format("Mon Jan _2 15:04:05 UTC 2006"))
+		return 0
+	}
+	p.Printf("%s\n", formatStrftime(format, now))
+	return 0
+}
+
+func formatStrftime(spec string, t time.Time) string {
+	repl := strings.NewReplacer(
+		"%%", "%",
+		"%Y", t.Format("2006"),
+		"%y", t.Format("06"),
+		"%m", t.Format("01"),
+		"%d", t.Format("02"),
+		"%e", t.Format("_2"),
+		"%H", t.Format("15"),
+		"%I", t.Format("03"),
+		"%M", t.Format("04"),
+		"%S", t.Format("05"),
+		"%Z", "UTC",
+		"%z", "+0000",
+		"%a", t.Format("Mon"),
+		"%A", t.Format("Monday"),
+		"%b", t.Format("Jan"),
+		"%h", t.Format("Jan"),
+		"%B", t.Format("January"),
+		"%F", t.Format("2006-01-02"),
+		"%T", t.Format("15:04:05"),
+		"%R", t.Format("15:04"),
+		"%p", t.Format("PM"),
+		"%s", strconv.FormatInt(t.Unix(), 10),
+		"%c", t.Format("Mon Jan _2 15:04:05 2006"),
+		"%n", "\n",
+		"%t", "\t",
+	)
+	return repl.Replace(spec)
+}
+
+func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) > 1 && p.Args[1] == "-f" {
+		p.Printf("%s\n", e.FQDN())
+		return 0
+	}
+	p.Printf("%s\n", e.Config.Hostname)
+	return 0
+}
+
+func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
+	human := false
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "h") {
+			human = true
+		}
+	}
+	type dfRow struct {
+		fs    string
+		mount string
+		size  uint64
+		used  uint64
+		avail uint64
+	}
+	var rows []dfRow
+	for _, ds := range e.Datasets {
+		if ds.Type != "filesystem" || ds.Mountpoint == "" || ds.Mountpoint == "legacy" || ds.Mountpoint == "-" {
+			continue
+		}
+		rows = append(rows, dfRow{
+			fs:    ds.Name,
+			size:  ds.UsedBytes + ds.AvailBytes,
+			used:  ds.UsedBytes,
+			avail: ds.AvailBytes,
+			mount: ds.Mountpoint,
+		})
+	}
+	rows = append(rows,
+		dfRow{fs: "swap", size: 24 * gib, used: 18 * mib, avail: 24*gib - 18*mib, mount: "/system/volatile"},
+		dfRow{fs: "swap", size: 24 * gib, used: 64 * 1024, avail: 24 * gib, mount: "/tmp"},
+	)
+
+	if human {
+		p.Printf("Filesystem             Size   Used  Available Capacity  Mounted on\n")
+		for _, r := range rows {
+			var capPct uint64
+			if r.size > 0 {
+				capPct = (r.used * 100) / r.size
+			}
+			p.Printf("%-22s %4s %6s %10s %7d%%  %s\n",
+				r.fs, formatHumanBytes(r.size), formatHumanBytes(r.used), formatHumanBytes(r.avail), capPct, r.mount)
+		}
+		return 0
+	}
+	p.Printf("Filesystem            1024-blocks      Used Available Capacity  Mounted on\n")
+	for _, r := range rows {
+		var capPct uint64
+		if r.size > 0 {
+			capPct = (r.used * 100) / r.size
+		}
+		p.Printf("%-22s %10d %9d %9d %7d%%  %s\n",
+			r.fs, r.size/1024, r.used/1024, r.avail/1024, capPct, r.mount)
+	}
+	return 0
+}
+
+func cmdMount(_ context.Context, p *shell.Proc) int {
+	data, err := p.Sh.FS.ReadFile("/etc/mnttab")
+	if err != nil {
+		p.Errorf("mount: cannot open /etc/mnttab: %s", vfsErrMsg(err))
+		return 1
+	}
+	portable := false
+	verbose := false
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-p":
+			portable = true
+		case "-v":
+			verbose = true
+		default:
+		}
+	}
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) < 5 {
+			continue
+		}
+		dev, mnt, fstype, opts, tsStr := fields[0], fields[1], fields[2], fields[3], fields[4]
+		sec, _ := strconv.ParseInt(tsStr, 10, 64) //nolint:errcheck // fallback to zero time
+		when := time.Unix(sec, 0).UTC().Format("Mon Jan _2 15:04:05 2006")
+		switch {
+		case portable:
+			p.Printf("%s - %s %s - no %s\n", dev, mnt, fstype, opts)
+		case verbose:
+			p.Printf("%s on %s type %s %s on %s\n", dev, mnt, fstype, opts, when)
+		default:
+			p.Printf("%s on %s %s on %s\n", mnt, dev, opts, when)
+		}
+	}
+	return 0
+}
+
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	filter := ""
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			filter = arg
+			break
+		}
+	}
+	matched := false
+	for idx, iface := range e.Interfaces {
+		if filter != "" && filter != iface.Name {
+			continue
+		}
+		matched = true
+		p.Printf("%s: flags=%s mtu %d index %d\n", iface.Name, iface.Flags, iface.MTU, idx+1)
+		p.Printf("\tinet %s netmask %s", iface.IPv4, hexNetmask(iface.Netmask))
+		if iface.Name != "lo0" {
+			p.Printf(" broadcast %s", broadcastAddr(iface.IPv4))
+		}
+		p.Printf("\n")
+		if iface.MAC != "" {
+			p.Printf("\tether %s\n", iface.MAC)
+		}
+	}
+	if filter != "" && !matched {
+		p.Errorf("ifconfig: status: SIOCGLIFFLAGS: %s: no such interface", filter)
+		return 1
+	}
+	return 0
+}
+
+func hexNetmask(mask string) string {
+	addr, err := netip.ParseAddr(mask)
+	if err != nil || !addr.Is4() {
+		return "ffffff00"
+	}
+	b := addr.As4()
+	return fmt.Sprintf("%02x%02x%02x%02x", b[0], b[1], b[2], b[3])
+}
+
+func broadcastAddr(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Is4() {
+		return "10.42.8.255"
+	}
+	b := addr.As4()
+	return fmt.Sprintf("%d.%d.%d.255", b[0], b[1], b[2])
+}
+
+func cmdDladm(_ context.Context, p *shell.Proc) int {
+	sub := "show-link"
+	if len(p.Args) > 1 {
+		sub = p.Args[1]
+	}
+	switch sub {
+	case "show-phys":
+		p.Printf("LINK              MEDIA                STATE      SPEED  DUPLEX    DEVICE\n")
+		p.Printf("net0              Ethernet             up         1000   full      igb0\n")
+		p.Printf("net1              Ethernet             unknown    0      unknown   igb1\n")
+	default:
+		p.Printf("LINK                CLASS     MTU    STATE    OVER\n")
+		p.Printf("net0                phys      1500   up       --\n")
+		p.Printf("net1                phys      1500   unknown  --\n")
+	}
+	return 0
+}
+
+func (e *Env) cmdIpadm(_ context.Context, p *shell.Proc) int {
+	sub := "show-addr"
+	if len(p.Args) > 1 {
+		sub = p.Args[1]
+	}
+	switch sub {
+	case "show-if":
+		p.Printf("IFNAME     CLASS    STATE    ACTIVE OVER\n")
+		p.Printf("lo0        loopback ok       yes    --\n")
+		p.Printf("net0       ip       ok       yes    --\n")
+	default:
+		p.Printf("ADDROBJ           TYPE     STATE        INCIDENT ADDR\n")
+		p.Printf("lo0/v4            static   ok           --       127.0.0.1/8\n")
+		p.Printf("net0/v4           static   ok           --       %s/24\n", e.Config.IPv4)
+		p.Printf("lo0/v6            static   ok           --       ::1/128\n")
+		p.Printf("net0/v6           addrconf ok           --       %s\n", e.Config.IPv6)
+	}
+	return 0
+}
+
+func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	routes := false
+	ifaces := false
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "r") {
+				routes = true
+			}
+			if strings.Contains(arg, "i") {
+				ifaces = true
+			}
+		}
+	}
+	switch {
+	case routes:
+		p.Printf("\nRouting Table: IPv4\n")
+		p.Printf("  Destination           Gateway           Flags  Ref     Use     Interface \n")
+		p.Printf("-------------------- -------------------- ----- ----- ---------- --------- \n")
+		p.Printf("default              %-20s UG        4     482910 net0      \n", e.Config.Gateway)
+		p.Printf("10.42.8.0            %-20s U         3     194022 net0      \n", e.Config.IPv4)
+		p.Printf("127.0.0.1            127.0.0.1            UH        2      18412 lo0       \n")
+	case ifaces:
+		p.Printf("Name  Mtu  Net/Dest      Address        Ipkts  Ierrs Opkts  Oerrs Collis Queue \n")
+		p.Printf("lo0   8232 loopback      localhost      18412  0     18412  0     0      0     \n")
+		p.Printf("net0  1500 %-13s %-14s 948210 0     712405 0     0      0     \n", "10.42.8.0", e.Config.IPv4)
+	default:
+		p.Printf("\nTCP: IPv4\n")
+		p.Printf("   Local Address        Remote Address     Swind  Send-Q  Rwind  Recv-Q    State\n")
+		p.Printf("-------------------- -------------------- ------- ------ ------- ------ -----------\n")
+		p.Printf("      *.22                 *.*                  0      0  128000      0 LISTEN\n")
+		p.Printf("      *.111                *.*                  0      0  128000      0 LISTEN\n")
+		p.Printf("127.0.0.1.25               *.*                  0      0  128000      0 LISTEN\n")
+		p.Printf("%-20s 10.42.8.5.52418       64240      0  128872      0 ESTABLISHED\n", e.Config.IPv4+".22")
+	}
+	return 0
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	t1 := e.BootTime.Add(29*24*time.Hour + 14*time.Hour)
+	t2 := e.BootTime.Add(12*24*time.Hour + 3*time.Hour)
+	p.Printf("%-8s pts/0        10.42.8.5        %s   still logged in\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("Mon Jan _2 15:04"))
+	p.Printf("root     pts/0        10.42.8.5        %s - %s  (00:18)\n", t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
+	p.Printf("jwalsh   pts/0        10.42.8.5        %s - %s  (00:42)\n", t2.Format("Mon Jan _2 15:04"), t2.Add(42*time.Minute).Format("15:04"))
+	p.Printf("reboot   system boot                   %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
+	p.Printf("\nwtmp begins %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
+	return 0
+}
+
+func cmdDmesg(_ context.Context, p *shell.Proc) int {
+	data, err := p.Sh.FS.ReadFile("/var/adm/messages")
+	if err != nil {
+		p.Errorf("dmesg: cannot open /var/adm/messages: %s", vfsErrMsg(err))
+		return 1
+	}
+	writeBytes(p.Stdout, data)
+	return 0
+}
+
+func (e *Env) cmdPsrinfo(_ context.Context, p *shell.Proc) int {
+	phys := false
+	verbose := false
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "p") {
+				phys = true
+			}
+			if strings.Contains(arg, "v") {
+				verbose = true
+			}
+		}
+	}
+	hw := e.Hardware
+	bootStr := e.BootTime.Format("01/02/2006 15:04:05")
+	switch {
+	case phys && verbose:
+		p.Printf("The physical processor has %d cores and %d virtual processors (0-%d)\n", hw.Cores, hw.Strands, hw.Strands-1)
+		p.Printf("  The core has %d virtual processors\n", hw.Strands/hw.Cores)
+		p.Printf("    %s (chipid 0, clock %d MHz)\n", hw.CPUModel, hw.ClockMHz)
+	case phys:
+		p.Printf("%d\n", hw.Sockets)
+	case verbose:
+		for id := range hw.Strands {
+			p.Printf("Status of virtual processor %d as of: %s\n", id, time.Now().UTC().Format("01/02/2006 15:04:05"))
+			p.Printf("  on-line since %s.\n", bootStr)
+			p.Printf("  The sparcv9 processor operates at %d MHz,\n", hw.ClockMHz)
+			p.Printf("        and has a sparcv9 floating point processor.\n")
+		}
+	default:
+		for id := range hw.Strands {
+			p.Printf("%d\ton-line   since %s\n", id, bootStr)
+		}
+	}
+	return 0
+}
+
+func (e *Env) cmdPrtconf(_ context.Context, p *shell.Proc) int {
+	hw := e.Hardware
+	if slices.Contains(p.Args[1:], "-V") {
+		p.Printf("OBP 4.35.3 2014/04/18 14:10\n")
+		return 0
+	}
+	p.Printf("System Configuration:  Oracle Corporation  %s\n", hw.Arch)
+	p.Printf("Memory size: %d Megabytes\n", hw.MemoryMB)
+	p.Printf("System Peripherals (Software Nodes):\n\n")
+	p.Printf("%s\n", hw.Platform)
+	p.Printf("    packages (driver not attached)\n")
+	p.Printf("    chosen (driver not attached)\n")
+	p.Printf("    openprom (driver not attached)\n")
+	p.Printf("    virtual-devices, instance #0\n")
+	p.Printf("        console, instance #0\n")
+	p.Printf("    pci, instance #0\n")
+	p.Printf("        pci, instance #0\n")
+	p.Printf("            network, instance #0 (igb0)\n")
+	p.Printf("            network, instance #1 (igb1)\n")
+	p.Printf("            scsi, instance #0 (mpt_sas0)\n")
+	p.Printf("                disk, instance #0 (sd0)\n")
+	p.Printf("    pseudo, instance #0\n")
+	return 0
+}
+
+func (e *Env) cmdPrtdiag(_ context.Context, p *shell.Proc) int {
+	hw := e.Hardware
+	p.Printf("System Configuration:  %s\n", hw.Model)
+	p.Printf("System clock frequency: 1424 MHz\n")
+	p.Printf("Memory size: %d Megabytes\n\n", hw.MemoryMB)
+	p.Printf("==================================== CPUs ====================================\n")
+	p.Printf("              CPU                 CPU                         \n")
+	p.Printf("Location      ID   Freq           Implementation       Mask   \n")
+	p.Printf("------------  ---  -------------  -------------------  -------\n")
+	p.Printf("/SYS/MB/CMP0  0    %d MHz       %s             2.1    \n\n", hw.ClockMHz, hw.CPUModel)
+	p.Printf("============================ Memory Configuration ============================\n")
+	p.Printf("Segment Table:\n")
+	p.Printf("--------------------------------------------------------------\n")
+	p.Printf("Base           Segment        Interleave     Bank     Contains\n")
+	p.Printf("Address        Size           Factor         Size     Modules\n")
+	p.Printf("--------------------------------------------------------------\n")
+	p.Printf("0x0            32 GB          2              16 GB    /SYS/MB/CMP0/BOB00/CH0/D0\n")
+	return 0
+}
+
+func cmdIsainfo(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) == 1 {
+		p.Printf("sparcv9 sparc\n")
+		return 0
+	}
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-b":
+			p.Printf("64\n")
+			return 0
+		case "-k", "-n":
+			p.Printf("sparcv9\n")
+			return 0
+		case "-v":
+			p.Printf("64-bit sparcv9 applications\n")
+			p.Printf("\tcrc32c cbcond pause mont mpmul sha512 sha256 sha1 md5 camellia kasumi\n")
+			p.Printf("\tdes aes ima hpc vis3 fmaf asi_blk_init vis2 vis popc\n")
+			p.Printf("32-bit sparc applications\n")
+			p.Printf("\tcrc32c cbcond pause mont mpmul sha512 sha256 sha1 md5 camellia kasumi\n")
+			p.Printf("\tdes aes ima hpc vis3 fmaf asi_blk_init vis2 vis popc v8plus div32 mul32\n")
+			return 0
+		default:
+		}
+	}
+	p.Printf("sparcv9 sparc\n")
+	return 0
+}
+
+func cmdZonename(_ context.Context, p *shell.Proc) int {
+	p.Printf("global\n")
+	return 0
+}
+
+func (e *Env) cmdZoneadm(_ context.Context, p *shell.Proc) int {
+	verbose := false
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "v") {
+			verbose = true
+		}
+	}
+	if !verbose {
+		for _, z := range e.Zones {
+			p.Printf("%s\n", z.Name)
+		}
+		return 0
+	}
+	p.Printf("  ID NAME             STATUS      PATH                         BRAND      IP    \n")
+	for _, z := range e.Zones {
+		p.Printf("%4d %-16s %-11s %-28s %-10s %s\n", z.ID, z.Name, z.Status, z.Path, z.Brand, z.IPType)
+	}
+	return 0
+}
+
+func (e *Env) cmdZfs(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("missing command\nusage: zfs command args ...")
+		return 2
+	}
+	switch p.Args[1] {
+	case "list":
+		scripted := false
+		var cols []string
+		for i := 2; i < len(p.Args); i++ {
+			switch p.Args[i] {
+			case "-H":
+				scripted = true
+			case "-o":
+				if i+1 < len(p.Args) {
+					i++
+					cols = strings.Split(p.Args[i], ",")
+				}
+			default:
+			}
+		}
+		if len(cols) == 0 {
+			cols = []string{"name", "used", "avail", "refer", "mountpoint"}
+		}
+		if !scripted {
+			p.Printf("NAME                        USED  AVAIL  REFER  MOUNTPOINT\n")
+		}
+		for _, ds := range e.Datasets {
+			if scripted {
+				var vals []string
+				for _, col := range cols {
+					vals = append(vals, zfsColVal(ds, col))
+				}
+				p.Printf("%s\n", strings.Join(vals, "\t"))
+				continue
+			}
+			p.Printf("%-26s %5s  %5s  %5s  %s\n",
+				ds.Name, formatHumanBytes(ds.UsedBytes), formatHumanBytes(ds.AvailBytes),
+				formatHumanBytes(ds.ReferBytes), ds.Mountpoint)
+		}
+		return 0
+	case "get":
+		p.Printf("NAME                PROPERTY    VALUE       SOURCE\n")
+		p.Printf("rpool/ROOT/solaris  mountpoint  /           local\n")
+		p.Printf("rpool/ROOT/solaris  compression off         default\n")
+		return 0
+	default:
+		p.Errorf("zfs: unrecognized command '%s'", p.Args[1])
+		return 2
+	}
+}
+
+func zfsColVal(ds Dataset, col string) string {
+	switch col {
+	case "name":
+		return ds.Name
+	case "used":
+		return formatHumanBytes(ds.UsedBytes)
+	case "avail", "available":
+		return formatHumanBytes(ds.AvailBytes)
+	case "refer", "referenced":
+		return formatHumanBytes(ds.ReferBytes)
+	case "mountpoint":
+		return ds.Mountpoint
+	case "type":
+		return ds.Type
+	default:
+		return "-"
+	}
+}
+
+func (e *Env) cmdZpool(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("missing command\nusage: zpool command args ...")
+		return 2
+	}
+	switch p.Args[1] {
+	case "list":
+		scripted := false
+		var cols []string
+		for i := 2; i < len(p.Args); i++ {
+			switch p.Args[i] {
+			case "-H":
+				scripted = true
+			case "-o":
+				if i+1 < len(p.Args) {
+					i++
+					cols = strings.Split(p.Args[i], ",")
+				}
+			default:
+			}
+		}
+		if !scripted {
+			p.Printf("NAME    SIZE  ALLOC   FREE  CAP  DEDUP  HEALTH  ALTROOT\n")
+		}
+		for i := range e.ZPools {
+			pool := &e.ZPools[i]
+			if scripted {
+				if len(cols) == 0 {
+					cols = []string{"name", "size", "alloc", "free", "cap", "dedup", "health", "altroot"}
+				}
+				var vals []string
+				for _, col := range cols {
+					vals = append(vals, zpoolColVal(pool, col))
+				}
+				p.Printf("%s\n", strings.Join(vals, "\t"))
+				continue
+			}
+			p.Printf("%-6s %5s  %5s  %5s  %2d%%  %4.2fx  %-6s  -\n",
+				pool.Name, formatHumanBytes(pool.SizeBytes), formatHumanBytes(pool.UsedBytes),
+				formatHumanBytes(pool.FreeBytes), pool.CapPct, pool.Dedup, pool.State)
+		}
+		return 0
+	case "status":
+		for i := range e.ZPools {
+			pool := &e.ZPools[i]
+			p.Printf("  pool: %s\n", pool.Name)
+			p.Printf(" state: %s\n", pool.State)
+			p.Printf("  scan: %s\n", pool.Scan)
+			p.Printf("config:\n\n")
+			p.Printf("\tNAME                         STATE     READ WRITE CKSUM\n")
+			p.Printf("\t%-28s %-9s    0     0     0\n", pool.Name, pool.State)
+			p.Printf("\t  %-26s %-9s    0     0     0\n\n", pool.Device, pool.State)
+			p.Printf("errors: No known data errors\n")
+		}
+		return 0
+	default:
+		p.Errorf("zpool: unrecognized command '%s'", p.Args[1])
+		return 2
+	}
+}
+
+func zpoolColVal(pool *ZPool, col string) string {
+	switch col {
+	case "name":
+		return pool.Name
+	case "size":
+		return formatHumanBytes(pool.SizeBytes)
+	case "alloc":
+		return formatHumanBytes(pool.UsedBytes)
+	case "free":
+		return formatHumanBytes(pool.FreeBytes)
+	case "cap", "capacity":
+		return fmt.Sprintf("%d%%", pool.CapPct)
+	case "dedup":
+		return fmt.Sprintf("%.2fx", pool.Dedup)
+	case "health":
+		return pool.State
+	default:
+		return "-"
+	}
+}
+
+func (e *Env) cmdBeadm(_ context.Context, p *shell.Proc) int {
+	p.Printf("BE      Active Mountpoint Space  Policy Created\n")
+	p.Printf("--      ------ ---------- -----  ------ -------\n")
+	p.Printf("solaris NR     /          11.80G static %s\n", e.BootTime.Add(-120*24*time.Hour).Format("2006-01-02 15:04"))
+	return 0
+}
+
+func (e *Env) cmdSvcs(_ context.Context, p *shell.Proc) int {
+	explain := false
+	noHeader := false
+	var filter string
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "x") {
+				explain = true
+			}
+			if strings.Contains(arg, "H") {
+				noHeader = true
+			}
+			continue
+		}
+		filter = arg
+	}
+	if explain {
+		// All services are healthy online.
+		return 0
+	}
+	if !noHeader {
+		p.Printf("STATE          STIME    FMRI\n")
+	}
+	for _, svc := range e.Services {
+		if filter != "" && !strings.Contains(svc.FMRI, filter) {
+			continue
+		}
+		p.Printf("%-14s %s %s\n", svc.State, svc.Since.Format("Jan_02"), svc.FMRI)
+	}
+	return 0
+}
+
+func (e *Env) cmdPkg(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("pkg: no subcommand specified")
+		return 2
+	}
+	switch p.Args[1] {
+	case "publisher":
+		p.Printf("PUBLISHER                   TYPE     STATUS P LOCATION\n")
+		p.Printf("solaris                     origin   online F http://pkg.oracle.com/solaris/release/\n")
+	case "info":
+		p.Printf("          Name: entire\n")
+		p.Printf("       Summary: entire incorporation including Support Repository Update (Oracle Solaris 11.2)\n")
+		p.Printf("         State: Installed\n")
+		p.Printf("     Publisher: solaris\n")
+		p.Printf("       Version: 0.5.11 (Oracle Solaris 11.2)\n")
+		p.Printf(" Build Release: 5.11\n")
+		p.Printf("        Branch: 0.175.2.0.0.42.0\n")
+		p.Printf("Packaging Date: June 23, 2014 01:28:15 AM\n")
+		p.Printf("          Size: 5.46 kB\n")
+		p.Printf("          FMRI: pkg://solaris/entire@0.5.11,5.11-0.175.2.0.0.42.0:20140623T012815Z\n")
+	case "list":
+		p.Printf("NAME (PUBLISHER)                                  VERSION                    IFO\n")
+		p.Printf("entire                                            0.5.11-0.175.2.0.0.42.0    i--\n")
+		p.Printf("group/system/solaris-large-server                 0.5.11-0.175.2.0.0.42.0    i--\n")
+		p.Printf("network/ssh                                       0.5.11-0.175.2.0.0.42.0    i--\n")
+		p.Printf("shell/bash                                        4.1.11-0.175.2.0.0.42.0    i--\n")
+		p.Printf("system/kernel                                     0.5.11-0.175.2.0.0.42.0    i--\n")
+	case "history":
+		p.Printf("START                    OPERATION                CLIENT             OUTCOME\n")
+		p.Printf("%sZ install                  transfer-ips-pkg   Succeeded\n",
+			e.BootTime.Add(-120*24*time.Hour).Format("2006-01-02T15:04:05"))
+	default:
+		p.Errorf("pkg: unknown subcommand '%s'", p.Args[1])
+		return 2
+	}
+	return 0
+}
+
+func cmdCrontab(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	args := p.Args[1:]
+	if len(args) >= 2 && args[0] == "-u" {
+		user = args[1]
+		args = args[2:]
+	}
+	cronPath := "/var/spool/cron/crontabs/" + user
+	if len(args) == 0 {
+		p.Errorf("crontab: usage: crontab [file | -e | -l | -r]")
+		return 1
+	}
+	switch args[0] {
+	case "-l":
+		data, err := p.Sh.FS.ReadFile(cronPath)
+		if err != nil {
+			p.Errorf("crontab: can't open your crontab file.")
+			return 1
+		}
+		writeBytes(p.Stdout, data)
+		return 0
+	case "-r":
+		if err := p.Sh.FS.Remove(cronPath); err != nil {
+			p.Errorf("crontab: can't open your crontab file.")
+			return 1
+		}
+		return 0
+	case "-e":
+		p.Errorf("crontab: cannot invoke editor on non-interactive terminal")
+		return 1
+	default:
+		data, err := readInput(p, args[0])
+		if err != nil {
+			p.Errorf("crontab: can't open %s: %s", args[0], vfsErrMsg(err))
+			return 1
+		}
+		if err := p.Sh.FS.WriteFile(cronPath, data, 0o600, false); err != nil {
+			p.Errorf("crontab: %s: %s", cronPath, vfsErrMsg(err))
+			return 1
+		}
+		return 0
+	}
+}
+
+func (e *Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
+	target := p.Sh.FS.User
+	if len(p.Args) > 1 && !strings.HasPrefix(p.Args[1], "-") {
+		target = p.Args[1]
+	}
+	if p.Sh.TTY != nil {
+		pw, err := p.Sh.TTY.ReadPassword("New Password: ")
+		if err != nil {
+			return 1
+		}
+		_, _ = p.Sh.TTY.ReadPassword("Re-enter new Password: ") //nolint:errcheck // honeypot prompt
+		if e.OnOutbound != nil {
+			e.OnOutbound("passwd", []string{target, pw})
+		}
+	}
+	p.Printf("passwd: password successfully changed for %s\n", target)
+	return 0
+}
+
+func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
+	loginShell := false
+	target := "root"
+	var cmdStr string
+	args := p.Args[1:]
+	for len(args) > 0 {
+		switch {
+		case args[0] == "-":
+			loginShell = true
+			args = args[1:]
+		case args[0] == "-c" && len(args) >= 2:
+			cmdStr = args[1]
+			args = args[2:]
+		default:
+			target = args[0]
+			args = args[1:]
+		}
+	}
+	usr, ok := e.LookupUser(target)
+	if !ok {
+		p.Errorf("su: Unknown id: %s", target)
+		return 1
+	}
+	if p.Sh.FS.User != "root" && p.Sh.TTY != nil {
+		pw, err := p.Sh.TTY.ReadPassword("Password: ")
+		if err != nil {
+			return 1
+		}
+		if e.OnOutbound != nil {
+			e.OnOutbound("su", []string{target, pw})
+		}
+	}
+	childFS := &vfs.FS{Base: p.Sh.FS.Base, Over: p.Sh.FS.Over, User: usr.Name, Group: usr.Group}
+	childEnv := maps.Clone(p.Env)
+	childDir := p.Sh.Dir
+	if loginShell {
+		childEnv = e.InitialEnv(usr.Name)
+		childDir = usr.Home
+	} else {
+		childEnv["USER"] = usr.Name
+		childEnv["LOGNAME"] = usr.Name
+		childEnv["HOME"] = usr.Home
+	}
+	if cmdStr == "" {
+		p.Sh.FS = childFS
+		p.Sh.Dir = childDir
+		maps.Copy(p.Sh.Vars, childEnv)
+		return 0
+	}
+	sub := shell.New(childFS, p.PID, childDir, childEnv)
+	sub.Cmds = p.Sh.Cmds
+	sub.Unknown = p.Sh.Unknown
+	sub.OnUnsupported = p.Sh.OnUnsupported
+	sub.Stdin = p.Stdin
+	sub.Stdout = p.Stdout
+	sub.Stderr = p.Stderr
+	return sub.RunCommand(ctx, cmdStr)
+}

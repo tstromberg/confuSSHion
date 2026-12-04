@@ -1,0 +1,21 @@
+#mtree
+/set uid=0 gid=0 time=1403646350.0
+./tree type=dir mode=0755
+./tree/etc type=dir mode=0755 gid=3
+./tree/etc/passwd type=file mode=0644 gid=3 contents=passwd
+./tree/etc/shadow type=file mode=0400 gid=3 contents=passwd
+./tree/etc/su type=file mode=04555 gid=2 contents=passwd
+./tree/etc/link type=link mode=0777 link=../usr/bin/a:b@0,0
+./tree/etc/abs type=link mode=0777 link=/usr/lib
+./tree/nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn type=file mode=0600 uid=65534 gid=65534 contents=passwd
+./tree/deep type=dir mode=0700
+./tree/deep/level0 type=dir mode=0700
+./tree/deep/level0/level1 type=dir mode=0700
+./tree/deep/level0/level1/level2 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4/level5 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4/level5/level6 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4/level5/level6/level7 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4/level5/level6/level7/level8 type=dir mode=0700
+./tree/deep/level0/level1/level2/level3/level4/level5/level6/level7/level8/bottom type=file mode=0644 contents=passwd

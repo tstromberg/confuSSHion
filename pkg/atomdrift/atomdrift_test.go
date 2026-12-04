@@ -1,0 +1,182 @@
+package atomdrift
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func makeResp(code int, body string, headers map[string]string) *http.Response {
+	h := make(http.Header)
+	for k, v := range headers {
+		h.Set(k, v)
+	}
+	return &http.Response{
+		StatusCode: code,
+		Status:     http.StatusText(code),
+		Header:     h,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func newMockClient(fn roundTripFunc) *Client {
+	return &Client{
+		HTTP:        &http.Client{Transport: fn},
+		BaseURL:     "https://api.atomdrift.org",
+		Token:       "tok-secret",
+		BaseBackoff: time.Millisecond,
+	}
+}
+
+func TestAnalyzeKnown(t *testing.T) {
+	var calls int
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Header.Get("Atomdrift-Origin") != OriginHeader {
+			t.Errorf("Origin = %q, want %q", r.Header.Get("Atomdrift-Origin"), OriginHeader)
+		}
+		if r.Header.Get("Authorization") != "Bearer tok-secret" {
+			t.Errorf("Authorization header missing")
+		}
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"benign","fires_at":-1}`, nil), nil
+	})
+
+	v, err := cli.Analyze(t.Context(), []byte("known sample bytes longer than thirty-two bytes"))
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if calls != 1 || v.Status != "analyzed" || v.Severity != "benign" {
+		t.Errorf("calls=%d verdict=%+v", calls, v)
+	}
+}
+
+func TestAnalyzeUnanalyzedNDJSON(t *testing.T) {
+	payload := []byte("brand new attacker script payload longer than thirty-two bytes")
+	var gotBody []byte
+	var gotLen int64
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return makeResp(http.StatusOK, `{"status":"unanalyzed","severity":"unknown"}`, nil), nil
+		}
+		gotLen = r.ContentLength
+		var readErr error
+		gotBody, readErr = io.ReadAll(r.Body)
+		if readErr != nil {
+			return nil, readErr
+		}
+		ndjson := "{\"state\":\"analyzing\",\"phase\":\"unpack\"}\n" +
+			"{\"status\":\"analyzed\",\"severity\":\"hostile\",\"fires_at\":5,\"reason\":\"dropper\"}\n"
+		return makeResp(http.StatusOK, ndjson, nil), nil
+	})
+
+	v, err := cli.Analyze(t.Context(), payload)
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if !bytes.Equal(gotBody, payload) || gotLen != int64(len(payload)) {
+		t.Errorf("upload body/len mismatch: len=%d want=%d", gotLen, len(payload))
+	}
+	if v.Severity != "hostile" || v.FiresAt != 5 {
+		t.Errorf("verdict = %+v", v)
+	}
+}
+
+func TestAnalyzeCutShortAndRetries(t *testing.T) {
+	var postCount int
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return makeResp(http.StatusOK, `{"status":"unanalyzed"}`, nil), nil
+		}
+		postCount++
+		switch postCount {
+		case 1:
+			// Cut short without a status line.
+			return makeResp(http.StatusOK, "{\"state\":\"analyzing\"}\n", nil), nil
+		case 2:
+			// Saturated worker -> retryable.
+			return makeResp(http.StatusOK, `{"status":"unavailable","cause":"saturated"}`, nil), nil
+		default:
+			return makeResp(http.StatusOK, `{"status":"analyzed","severity":"suspicious","fires_at":100}`, nil), nil
+		}
+	})
+
+	v, err := cli.Analyze(t.Context(), []byte("retry test payload longer than thirty-two bytes"))
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if postCount != 3 || v.Status != "analyzed" {
+		t.Errorf("postCount=%d verdict=%+v", postCount, v)
+	}
+}
+
+func TestAnalyzeUnreachableDoesNotRetry(t *testing.T) {
+	var calls int
+	cli := newMockClient(func(_ *http.Request) (*http.Response, error) {
+		calls++
+		return makeResp(http.StatusOK, `{"status":"unavailable","cause":"unreachable"}`, nil), nil
+	})
+
+	v, err := cli.Analyze(t.Context(), []byte("unreachable test payload over 32 bytes"))
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if calls != 1 || v.Status != "unavailable" || v.Cause != "unreachable" {
+		t.Errorf("calls=%d verdict=%+v, want 1 call with unreachable", calls, v)
+	}
+}
+
+func TestAnalyze429RetryAfter(t *testing.T) {
+	var calls int
+	cli := newMockClient(func(_ *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			return makeResp(http.StatusTooManyRequests, `{"error":{"code":"quota_exceeded"}}`, map[string]string{"Retry-After": "0"}), nil
+		}
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"benign"}`, nil), nil
+	})
+
+	v, err := cli.Analyze(t.Context(), []byte("quota retry payload longer than thirty-two bytes"))
+	if err != nil {
+		t.Fatalf("Analyze() error = %v", err)
+	}
+	if calls != 2 || v.Status != "analyzed" {
+		t.Errorf("calls=%d verdict=%+v", calls, v)
+	}
+}
+
+func TestUploaderDeduplicates(t *testing.T) {
+	var mu sync.Mutex
+	var gotVerdicts int
+	cli := newMockClient(func(_ *http.Request) (*http.Response, error) {
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"benign"}`, nil), nil
+	})
+	up := NewUploader(cli, 16, 2, func(_ []byte, _ *Verdict) {
+		mu.Lock()
+		gotVerdicts++
+		mu.Unlock()
+	})
+	up.Start(t.Context())
+
+	data := []byte("duplicate upload sample longer than thirty-two bytes")
+	sum := sha256.Sum256(data)
+	if !up.Enqueue(sum[:], data) {
+		t.Fatal("first Enqueue() = false, want true")
+	}
+	if up.Enqueue(sum[:], data) {
+		t.Fatal("second Enqueue() = true, want false (deduplicated)")
+	}
+	up.Close()
+
+	if gotVerdicts != 1 {
+		t.Errorf("gotVerdicts = %d, want 1", gotVerdicts)
+	}
+}

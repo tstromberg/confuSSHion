@@ -1,0 +1,1323 @@
+package solaris11
+
+import (
+	"cmp"
+	"context"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func readInput(p *shell.Proc, name string) ([]byte, error) {
+	if name == "-" {
+		return io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+	}
+	return p.Sh.FS.ReadFile(p.Abs(name))
+}
+
+func splitLinesPreserve(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+func cmdHead(_ context.Context, p *shell.Proc) int {
+	nLines := 10
+	nBytes := -1
+	quiet := false
+	verbose := false
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-n" && i+1 < len(p.Args):
+			i++
+			if n, err := strconv.Atoi(p.Args[i]); err == nil && n >= 0 {
+				nLines = n
+				nBytes = -1
+			}
+		case arg == "-c" && i+1 < len(p.Args):
+			i++
+			if n, err := strconv.Atoi(p.Args[i]); err == nil && n >= 0 {
+				nBytes = n
+			}
+		case arg == "-q":
+			quiet = true
+		case arg == "-v":
+			verbose = true
+		case len(arg) > 1 && arg[0] == '-' && arg[1] >= '0' && arg[1] <= '9':
+			if n, err := strconv.Atoi(arg[1:]); err == nil && n >= 0 {
+				nLines = n
+			}
+		case strings.HasPrefix(arg, "-n"):
+			if n, err := strconv.Atoi(arg[2:]); err == nil && n >= 0 {
+				nLines = n
+			}
+		default:
+			files = append(files, arg)
+		}
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	for idx, name := range files {
+		data, err := readInput(p, name)
+		if err != nil {
+			p.Errorf("head: cannot open '%s' for reading: %s", name, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		if (len(files) > 1 && !quiet) || verbose {
+			if idx > 0 {
+				p.Printf("\n")
+			}
+			p.Printf("==> %s <==\n", name)
+		}
+		if nBytes >= 0 {
+			writeBytes(p.Stdout, data[:min(nBytes, len(data))])
+			continue
+		}
+		lines := splitLinesPreserve(data)
+		for _, line := range lines[:min(nLines, len(lines))] {
+			p.Printf("%s", line)
+		}
+	}
+	return status
+}
+
+func cmdTail(_ context.Context, proc *shell.Proc) int {
+	nLines := 10
+	fromStart := false
+	nBytes := -1
+	quiet := false
+	verbose := false
+	var files []string
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-n" && i+1 < len(proc.Args):
+			i++
+			val := proc.Args[i]
+			if rest, ok := strings.CutPrefix(val, "+"); ok {
+				fromStart = true
+				val = rest
+			}
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				nLines = n
+				nBytes = -1
+			}
+		case arg == "-c" && i+1 < len(proc.Args):
+			i++
+			if n, err := strconv.Atoi(proc.Args[i]); err == nil && n >= 0 {
+				nBytes = n
+			}
+		case arg == "-f", arg == "-F":
+			// Print the tail and return without blocking.
+		case arg == "-q":
+			quiet = true
+		case arg == "-v":
+			verbose = true
+		case len(arg) > 1 && arg[0] == '-' && arg[1] >= '0' && arg[1] <= '9':
+			if n, err := strconv.Atoi(arg[1:]); err == nil && n >= 0 {
+				nLines = n
+			}
+		case strings.HasPrefix(arg, "-n"):
+			val := arg[2:]
+			if rest, ok := strings.CutPrefix(val, "+"); ok {
+				fromStart = true
+				val = rest
+			}
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				nLines = n
+			}
+		default:
+			files = append(files, arg)
+		}
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	for idx, name := range files {
+		data, err := readInput(proc, name)
+		if err != nil {
+			proc.Errorf("tail: cannot open '%s' for reading: %s", name, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		if (len(files) > 1 && !quiet) || verbose {
+			if idx > 0 {
+				proc.Printf("\n")
+			}
+			proc.Printf("==> %s <==\n", name)
+		}
+		if nBytes >= 0 {
+			start := max(len(data)-nBytes, 0)
+			writeBytes(proc.Stdout, data[start:])
+			continue
+		}
+		lines := splitLinesPreserve(data)
+		var start int
+		if fromStart {
+			start = min(max(nLines-1, 0), len(lines))
+		} else {
+			start = max(len(lines)-nLines, 0)
+		}
+		for _, line := range lines[start:] {
+			proc.Printf("%s", line)
+		}
+	}
+	return status
+}
+
+type grepOpts struct {
+	ignoreCase bool
+	invert     bool
+	lineNum    bool
+	countOnly  bool
+	filesMatch bool
+	filesNo    bool
+	noFilename bool
+	withFile   bool
+	quiet      bool
+	onlyMatch  bool
+	wordMatch  bool
+	lineMatch  bool
+	fixed      bool
+	recursive  bool
+	maxCount   int
+}
+
+func cmdGrep(ctx context.Context, p *shell.Proc) int  { return runGrep(ctx, p, false) }
+func cmdEgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, false) }
+func cmdFgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, true) }
+
+func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool) int {
+	opts, patterns, files := parseGrepArgs(proc.Args[1:], fixedDefault)
+	if len(patterns) == 0 {
+		proc.Errorf("Usage: grep [-c|-l|-q] [-bhinsvw] pattern [file ...]")
+		return 2
+	}
+	re, err := compileGrepRegex(patterns, opts)
+	if err != nil {
+		proc.Errorf("grep: %v", err)
+		return 2
+	}
+
+	if len(files) == 0 {
+		files = []string{"-"}
+	} else if opts.recursive {
+		files = expandGrepFiles(proc, files)
+	}
+	showName := (len(files) > 1 || opts.withFile) && !opts.noFilename
+	matchedAny := false
+	hadErr := false
+
+	for _, name := range files {
+		data, err := readInput(proc, name)
+		if err != nil {
+			if !opts.quiet {
+				proc.Errorf("grep: can't open %s", name)
+			}
+			hadErr = true
+			continue
+		}
+		if grepFile(proc, name, data, re, opts, showName) {
+			matchedAny = true
+			if opts.quiet {
+				return 0
+			}
+		}
+	}
+	if hadErr && !matchedAny {
+		return 2
+	}
+	if matchedAny {
+		return 0
+	}
+	return 1
+}
+
+func parseGrepArgs(args []string, fixedDefault bool) (opts grepOpts, patterns, files []string) {
+	opts = grepOpts{fixed: fixedDefault, maxCount: -1}
+	endOpts := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			i = parseGrepFlagCluster(arg[1:], args, i, &opts, &patterns)
+			continue
+		}
+		if len(patterns) == 0 {
+			patterns = append(patterns, arg)
+		} else {
+			files = append(files, arg)
+		}
+	}
+	return opts, patterns, files
+}
+
+func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, patterns *[]string) int {
+	for j := range len(flags) {
+		switch flags[j] {
+		case 'i':
+			opts.ignoreCase = true
+		case 'v':
+			opts.invert = true
+		case 'n':
+			opts.lineNum = true
+		case 'c':
+			opts.countOnly = true
+		case 'l':
+			opts.filesMatch = true
+		case 'L':
+			opts.filesNo = true
+		case 'h':
+			opts.noFilename = true
+		case 'H':
+			opts.withFile = true
+		case 'q':
+			opts.quiet = true
+		case 'o':
+			opts.onlyMatch = true
+		case 'w':
+			opts.wordMatch = true
+		case 'x':
+			opts.lineMatch = true
+		case 'F':
+			opts.fixed = true
+		case 'E', 'G':
+			opts.fixed = false
+		case 'r', 'R':
+			opts.recursive = true
+		case 'e':
+			if j+1 < len(flags) {
+				*patterns = append(*patterns, flags[j+1:])
+				return idx
+			}
+			if idx+1 < len(args) {
+				idx++
+				*patterns = append(*patterns, args[idx])
+			}
+		case 'm':
+			if idx+1 < len(args) {
+				idx++
+				if n, err := strconv.Atoi(args[idx]); err == nil {
+					opts.maxCount = n
+				}
+			}
+		default:
+		}
+	}
+	return idx
+}
+
+func compileGrepRegex(patterns []string, opts grepOpts) (*regexp.Regexp, error) {
+	parts := make([]string, 0, len(patterns))
+	for _, pat := range patterns {
+		if opts.fixed {
+			pat = regexp.QuoteMeta(pat)
+		}
+		if opts.wordMatch {
+			pat = `\b(?:` + pat + `)\b`
+		}
+		if opts.lineMatch {
+			pat = `^(?:` + pat + `)$`
+		}
+		parts = append(parts, "(?:"+pat+")")
+	}
+	expr := strings.Join(parts, "|")
+	if opts.ignoreCase {
+		expr = "(?i)" + expr
+	}
+	return regexp.Compile(expr)
+}
+
+func expandGrepFiles(p *shell.Proc, roots []string) []string {
+	var out []string
+	var walk func(disp, abs string)
+	walk = func(disp, abs string) {
+		node, err := p.Sh.FS.Lstat(abs)
+		if err != nil {
+			out = append(out, disp)
+			return
+		}
+		if !node.Mode.IsDir() {
+			out = append(out, disp)
+			return
+		}
+		names, err := p.Sh.FS.ReadDir(abs)
+		if err != nil {
+			return
+		}
+		for _, n := range names {
+			childDisp := disp + "/" + n
+			if disp == "/" {
+				childDisp = "/" + n
+			}
+			walk(childDisp, path.Join(abs, n))
+		}
+	}
+	for _, r := range roots {
+		walk(r, p.Abs(r))
+	}
+	return out
+}
+
+func grepFile(p *shell.Proc, name string, data []byte, re *regexp.Regexp, opts grepOpts, showName bool) bool {
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(data) == 0 {
+		lines = nil
+	}
+	count := 0
+	for idx, line := range lines {
+		ok := re.MatchString(line)
+		if opts.invert {
+			ok = !ok
+		}
+		if !ok {
+			continue
+		}
+		count++
+		if opts.quiet {
+			return true
+		}
+		if opts.filesMatch {
+			p.Printf("%s\n", name)
+			return true
+		}
+		if !opts.countOnly && !opts.filesNo {
+			if opts.onlyMatch && !opts.invert {
+				for _, m := range re.FindAllString(line, -1) {
+					printGrepLine(p, name, idx+1, m, showName, opts.lineNum)
+				}
+			} else {
+				printGrepLine(p, name, idx+1, line, showName, opts.lineNum)
+			}
+		}
+		if opts.maxCount > 0 && count >= opts.maxCount {
+			break
+		}
+	}
+	if opts.countOnly {
+		if showName {
+			p.Printf("%s:%d\n", name, count)
+		} else {
+			p.Printf("%d\n", count)
+		}
+	}
+	if opts.filesNo && count == 0 {
+		p.Printf("%s\n", name)
+	}
+	return count > 0
+}
+
+func printGrepLine(p *shell.Proc, name string, lineNum int, text string, showName, showNum bool) {
+	if showName {
+		p.Printf("%s:", name)
+	}
+	if showNum {
+		p.Printf("%d:", lineNum)
+	}
+	p.Printf("%s\n", text)
+}
+
+func cmdWc(_ context.Context, p *shell.Proc) int {
+	wantL, wantW, wantC := false, false, false
+	var files []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'l':
+					wantL = true
+				case 'w':
+					wantW = true
+				case 'c', 'm':
+					wantC = true
+				default:
+				}
+			}
+			continue
+		}
+		files = append(files, arg)
+	}
+	if !wantL && !wantW && !wantC {
+		wantL, wantW, wantC = true, true, true
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	var totL, totW, totC int
+	status := 0
+	for _, name := range files {
+		data, err := readInput(p, name)
+		if err != nil {
+			p.Errorf("wc: cannot open %s: %s", name, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		l := strings.Count(string(data), "\n")
+		w := len(strings.Fields(string(data)))
+		c := len(data)
+		totL += l
+		totW += w
+		totC += c
+		printWcRow(p, l, w, c, wantL, wantW, wantC, name)
+	}
+	if len(files) > 1 {
+		printWcRow(p, totL, totW, totC, wantL, wantW, wantC, "total")
+	}
+	return status
+}
+
+func printWcRow(p *shell.Proc, l, w, c int, wantL, wantW, wantC bool, name string) {
+	var parts []string
+	if wantL {
+		parts = append(parts, strconv.Itoa(l))
+	}
+	if wantW {
+		parts = append(parts, strconv.Itoa(w))
+	}
+	if wantC {
+		parts = append(parts, strconv.Itoa(c))
+	}
+	if name == "-" {
+		p.Printf("%s\n", strings.Join(parts, " "))
+		return
+	}
+	p.Printf("%s %s\n", strings.Join(parts, " "), name)
+}
+
+func cmdSort(_ context.Context, proc *shell.Proc) int {
+	reverse := false
+	numeric := false
+	unique := false
+	foldCase := false
+	keyCol := 0
+	sep := ""
+	outFile := ""
+	var files []string
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-t" && i+1 < len(proc.Args):
+			i++
+			sep = proc.Args[i]
+		case arg == "-k" && i+1 < len(proc.Args):
+			i++
+			kStr, _, _ := strings.Cut(proc.Args[i], ",")
+			if n, err := strconv.Atoi(strings.TrimRight(kStr, "nrfb")); err == nil && n > 0 {
+				keyCol = n
+			}
+		case arg == "-o" && i+1 < len(proc.Args):
+			i++
+			outFile = proc.Args[i]
+		case len(arg) > 1 && arg[0] == '-':
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'r':
+					reverse = true
+				case 'n':
+					numeric = true
+				case 'u':
+					unique = true
+				case 'f':
+					foldCase = true
+				default:
+				}
+			}
+		default:
+			files = append(files, arg)
+		}
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	var lines []string
+	for _, name := range files {
+		data, err := readInput(proc, name)
+		if err != nil {
+			proc.Errorf("sort: can't open %s: %s", name, vfsErrMsg(err))
+			return 2
+		}
+		if len(data) == 0 {
+			continue
+		}
+		for line := range strings.Lines(string(data)) {
+			lines = append(lines, strings.TrimSuffix(line, "\n"))
+		}
+	}
+	keyOf := func(s string) string {
+		if keyCol <= 0 {
+			return s
+		}
+		var fields []string
+		if sep == "" {
+			fields = strings.Fields(s)
+		} else {
+			fields = strings.Split(s, sep)
+		}
+		if keyCol <= len(fields) {
+			return fields[keyCol-1]
+		}
+		return ""
+	}
+	slices.SortFunc(lines, func(a, b string) int {
+		ka, kb := keyOf(a), keyOf(b)
+		var res int
+		switch {
+		case numeric:
+			fa, _ := strconv.ParseFloat(strings.TrimSpace(ka), 64) //nolint:errcheck // non-numeric sorts as 0
+			fb, _ := strconv.ParseFloat(strings.TrimSpace(kb), 64) //nolint:errcheck // non-numeric sorts as 0
+			res = cmp.Compare(fa, fb)
+		case foldCase:
+			res = strings.Compare(strings.ToLower(ka), strings.ToLower(kb))
+		default:
+			res = strings.Compare(ka, kb)
+		}
+		if res == 0 {
+			res = strings.Compare(a, b)
+		}
+		if reverse {
+			return -res
+		}
+		return res
+	})
+	if unique {
+		lines = slices.Compact(lines)
+	}
+	var out strings.Builder
+	for _, line := range lines {
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	if outFile != "" {
+		if err := proc.Sh.FS.WriteFile(proc.Abs(outFile), []byte(out.String()), 0o644, false); err != nil {
+			proc.Errorf("sort: %s: %s", outFile, vfsErrMsg(err))
+			return 2
+		}
+		return 0
+	}
+	proc.Printf("%s", out.String())
+	return 0
+}
+
+func cmdUniq(_ context.Context, p *shell.Proc) int {
+	count := false
+	dupOnly := false
+	uniqOnly := false
+	ignoreCase := false
+	var files []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'c':
+					count = true
+				case 'd':
+					dupOnly = true
+				case 'u':
+					uniqOnly = true
+				case 'i':
+					ignoreCase = true
+				default:
+				}
+			}
+			continue
+		}
+		files = append(files, arg)
+	}
+	inName := "-"
+	if len(files) > 0 {
+		inName = files[0]
+	}
+	data, err := readInput(p, inName)
+	if err != nil {
+		p.Errorf("uniq: cannot open %s: %s", inName, vfsErrMsg(err))
+		return 1
+	}
+	if len(data) == 0 {
+		return 0
+	}
+	var lines []string
+	for line := range strings.Lines(string(data)) {
+		lines = append(lines, strings.TrimSuffix(line, "\n"))
+	}
+	same := func(a, b string) bool {
+		if ignoreCase {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
+	for i := 0; i < len(lines); {
+		j := i + 1
+		for j < len(lines) && same(lines[i], lines[j]) {
+			j++
+		}
+		run := j - i
+		emit := true
+		if dupOnly && run < 2 {
+			emit = false
+		}
+		if uniqOnly && run > 1 {
+			emit = false
+		}
+		if emit {
+			if count {
+				p.Printf("%7d %s\n", run, lines[i])
+			} else {
+				p.Printf("%s\n", lines[i])
+			}
+		}
+		i = j
+	}
+	return 0
+}
+
+func cmdCut(_ context.Context, proc *shell.Proc) int {
+	delim := "\t"
+	var fieldSpec, charSpec string
+	onlyDelim := false
+	var files []string
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-d" && i+1 < len(proc.Args):
+			i++
+			delim = proc.Args[i]
+		case strings.HasPrefix(arg, "-d") && len(arg) > 2:
+			delim = arg[2:]
+		case arg == "-f" && i+1 < len(proc.Args):
+			i++
+			fieldSpec = proc.Args[i]
+		case strings.HasPrefix(arg, "-f") && len(arg) > 2:
+			fieldSpec = arg[2:]
+		case (arg == "-c" || arg == "-b") && i+1 < len(proc.Args):
+			i++
+			charSpec = proc.Args[i]
+		case (strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "-b")) && len(arg) > 2:
+			charSpec = arg[2:]
+		case arg == "-s":
+			onlyDelim = true
+		default:
+			files = append(files, arg)
+		}
+	}
+	if fieldSpec == "" && charSpec == "" {
+		proc.Errorf("cut: you must specify a list of bytes, characters, or fields")
+		return 1
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	spec := fieldSpec
+	byChar := false
+	if charSpec != "" {
+		spec = charSpec
+		byChar = true
+	}
+	ranges := parseCutRanges(spec)
+	status := 0
+	for _, name := range files {
+		data, err := readInput(proc, name)
+		if err != nil {
+			proc.Errorf("cut: cannot open %s: %s", name, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		for line := range strings.Lines(string(data)) {
+			body := strings.TrimSuffix(line, "\n")
+			if byChar {
+				var out strings.Builder
+				runes := []rune(body)
+				for idx, r := range runes {
+					if inCutRanges(idx+1, ranges) {
+						out.WriteRune(r)
+					}
+				}
+				proc.Printf("%s\n", out.String())
+				continue
+			}
+			if !strings.Contains(body, delim) {
+				if !onlyDelim {
+					proc.Printf("%s\n", body)
+				}
+				continue
+			}
+			fields := strings.Split(body, delim)
+			var selected []string
+			for idx, f := range fields {
+				if inCutRanges(idx+1, ranges) {
+					selected = append(selected, f)
+				}
+			}
+			proc.Printf("%s\n", strings.Join(selected, delim))
+		}
+	}
+	return status
+}
+
+type cutRange struct{ lo, hi int }
+
+func parseCutRanges(spec string) []cutRange {
+	var out []cutRange
+	for part := range strings.SplitSeq(spec, ",") {
+		loStr, hiStr, hasDash := strings.Cut(part, "-")
+		if !hasDash {
+			if n, err := strconv.Atoi(loStr); err == nil && n > 0 {
+				out = append(out, cutRange{lo: n, hi: n})
+			}
+			continue
+		}
+		lo := 1
+		if loStr != "" {
+			if n, err := strconv.Atoi(loStr); err == nil && n > 0 {
+				lo = n
+			}
+		}
+		hi := 1 << 30
+		if hiStr != "" {
+			if n, err := strconv.Atoi(hiStr); err == nil && n > 0 {
+				hi = n
+			}
+		}
+		out = append(out, cutRange{lo: lo, hi: hi})
+	}
+	return out
+}
+
+func inCutRanges(pos int, ranges []cutRange) bool {
+	for _, r := range ranges {
+		if pos >= r.lo && pos <= r.hi {
+			return true
+		}
+	}
+	return false
+}
+
+func cmdTr(_ context.Context, proc *shell.Proc) int {
+	del := false
+	squeeze := false
+	complement := false
+	var sets []string
+	for _, arg := range proc.Args[1:] {
+		if len(sets) == 0 && len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'd':
+					del = true
+				case 's':
+					squeeze = true
+				case 'c', 'C':
+					complement = true
+				default:
+				}
+			}
+			continue
+		}
+		sets = append(sets, arg)
+	}
+	if len(sets) == 0 {
+		proc.Errorf("tr: missing operand")
+		return 1
+	}
+	data, err := io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
+	if err != nil {
+		return 1
+	}
+	set1 := expandTrSet(sets[0])
+	var set2 []rune
+	if len(sets) >= 2 {
+		set2 = expandTrSet(sets[1])
+	}
+	inSet1 := func(r rune) bool {
+		has := slices.Contains(set1, r)
+		if complement {
+			return !has
+		}
+		return has
+	}
+	var out strings.Builder
+	var lastRune rune
+	hasLast := false
+	for _, r := range string(data) {
+		if del {
+			if inSet1(r) {
+				continue
+			}
+			if squeeze && len(set2) > 0 && hasLast && r == lastRune && slices.Contains(set2, r) {
+				continue
+			}
+			out.WriteRune(r)
+			lastRune, hasLast = r, true
+			continue
+		}
+		next := r
+		if !complement {
+			if idx := slices.Index(set1, r); idx >= 0 && len(set2) > 0 {
+				next = set2[min(idx, len(set2)-1)]
+			}
+		} else if inSet1(r) && len(set2) > 0 {
+			next = set2[len(set2)-1]
+		}
+		if squeeze && hasLast && next == lastRune {
+			sqSet := set2
+			if len(sqSet) == 0 {
+				sqSet = set1
+			}
+			if slices.Contains(sqSet, next) {
+				continue
+			}
+		}
+		out.WriteRune(next)
+		lastRune, hasLast = next, true
+	}
+	proc.Printf("%s", out.String())
+	return 0
+}
+
+func expandTrSet(spec string) []rune {
+	var out []rune
+	for i := 0; i < len(spec); {
+		if strings.HasPrefix(spec[i:], "[:") {
+			if end := strings.Index(spec[i:], ":]"); end > 2 {
+				class := spec[i+2 : i+end]
+				out = append(out, trCharClass(class)...)
+				i += end + 2
+				continue
+			}
+		}
+		ch := rune(spec[i])
+		if ch == '\\' && i+1 < len(spec) {
+			i++
+			switch spec[i] {
+			case 'n':
+				ch = '\n'
+			case 't':
+				ch = '\t'
+			case 'r':
+				ch = '\r'
+			default:
+				ch = rune(spec[i])
+			}
+		}
+		if i+2 < len(spec) && spec[i+1] == '-' {
+			end := rune(spec[i+2])
+			for r := ch; r <= end; r++ {
+				out = append(out, r)
+			}
+			i += 3
+			continue
+		}
+		out = append(out, ch)
+		i++
+	}
+	return out
+}
+
+func trCharClass(name string) []rune {
+	var out []rune
+	for r := range rune(128) {
+		switch name {
+		case "lower":
+			if unicode.IsLower(r) {
+				out = append(out, r)
+			}
+		case "upper":
+			if unicode.IsUpper(r) {
+				out = append(out, r)
+			}
+		case "digit":
+			if unicode.IsDigit(r) {
+				out = append(out, r)
+			}
+		case "alpha":
+			if unicode.IsLetter(r) {
+				out = append(out, r)
+			}
+		case "alnum":
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				out = append(out, r)
+			}
+		case "space":
+			if unicode.IsSpace(r) {
+				out = append(out, r)
+			}
+		default:
+		}
+	}
+	return out
+}
+
+type sedOp struct {
+	re         *regexp.Regexp
+	addrRe     *regexp.Regexp
+	repl       string
+	lineLo     int
+	lineHi     int
+	kind       byte // 's', 'd', 'p'
+	global     bool
+	printAfter bool
+}
+
+// cmdSed handles common sed scripts (s///, d, p, line/regex addresses, -n, -e, -i)
+// natively and delegates unfamiliar scripts to the LLM fallback.
+func cmdSed(ctx context.Context, p *shell.Proc) int {
+	suppress := false
+	inPlace := false
+	var exprs []string
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-n":
+			suppress = true
+		case arg == "-i" || strings.HasPrefix(arg, "-i"):
+			inPlace = true
+		case arg == "-e" && i+1 < len(p.Args):
+			i++
+			exprs = append(exprs, p.Args[i])
+		case arg == "-E" || arg == "-r":
+		case strings.HasPrefix(arg, "-") && len(arg) > 1:
+			return p.Delegate(ctx)
+		case len(exprs) == 0:
+			exprs = append(exprs, arg)
+		default:
+			files = append(files, arg)
+		}
+	}
+	if len(exprs) == 0 {
+		p.Errorf("sed: no script specified")
+		return 2
+	}
+	ops, ok := parseSedScripts(exprs)
+	if !ok {
+		return p.Delegate(ctx)
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	for _, name := range files {
+		data, err := readInput(p, name)
+		if err != nil {
+			p.Errorf("sed: can't read %s: %s", name, vfsErrMsg(err))
+			status = 2
+			continue
+		}
+		out := runSedOps(string(data), ops, suppress)
+		if inPlace && name != "-" {
+			if err := p.Sh.FS.WriteFile(p.Abs(name), []byte(out), 0o644, false); err != nil {
+				p.Errorf("sed: %s: %s", name, vfsErrMsg(err))
+				status = 2
+			}
+			continue
+		}
+		p.Printf("%s", out)
+	}
+	return status
+}
+
+func parseSedScripts(exprs []string) ([]sedOp, bool) {
+	var ops []sedOp
+	for _, expr := range exprs {
+		for raw := range strings.SplitSeq(expr, ";") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			op, ok := parseOneSedOp(raw)
+			if !ok {
+				return nil, false
+			}
+			ops = append(ops, op)
+		}
+	}
+	return ops, len(ops) > 0
+}
+
+func parseOneSedOp(raw string) (sedOp, bool) {
+	var op sedOp
+	rest := raw
+	// Optional /regex/ address.
+	if strings.HasPrefix(rest, "/") {
+		end := strings.IndexByte(rest[1:], '/')
+		if end < 0 {
+			return op, false
+		}
+		re, err := regexp.Compile(rest[1 : end+1])
+		if err != nil {
+			return op, false
+		}
+		op.addrRe = re
+		rest = strings.TrimSpace(rest[end+2:])
+	} else if rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+		idx := 0
+		for idx < len(rest) && (rest[idx] >= '0' && rest[idx] <= '9' || rest[idx] == ',') {
+			idx++
+		}
+		addr := rest[:idx]
+		rest = strings.TrimSpace(rest[idx:])
+		loStr, hiStr, hasComma := strings.Cut(addr, ",")
+		lo, err := strconv.Atoi(loStr)
+		if err != nil {
+			return op, false
+		}
+		op.lineLo = lo
+		op.lineHi = lo
+		if hasComma {
+			hi, err := strconv.Atoi(hiStr)
+			if err != nil {
+				return op, false
+			}
+			op.lineHi = hi
+		}
+	}
+	switch {
+	case rest == "d" || rest == "p":
+		op.kind = rest[0]
+		return op, true
+	case len(rest) >= 4 && rest[0] == 's':
+		delim := rest[1]
+		parts := strings.Split(rest[2:], string(delim))
+		if len(parts) < 3 {
+			return op, false
+		}
+		pat, repl, flags := parts[0], parts[1], parts[2]
+		if strings.Contains(flags, "i") || strings.Contains(flags, "I") {
+			pat = "(?i)" + pat
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return op, false
+		}
+		op.kind = 's'
+		op.re = re
+		op.repl = repl
+		op.global = strings.Contains(flags, "g")
+		op.printAfter = strings.Contains(flags, "p")
+		return op, true
+	default:
+		return op, false
+	}
+}
+
+func runSedOps(input string, ops []sedOp, suppress bool) string {
+	var out strings.Builder
+	lineNum := 0
+	for raw := range strings.Lines(input) {
+		lineNum++
+		line := strings.TrimSuffix(raw, "\n")
+		deleted := false
+		for i := range ops {
+			op := &ops[i]
+			if !sedMatchesAddr(op, lineNum, line) {
+				continue
+			}
+			switch op.kind {
+			case 'd':
+				deleted = true
+			case 'p':
+				out.WriteString(line)
+				out.WriteByte('\n')
+			case 's':
+				var next string
+				if op.global {
+					next = op.re.ReplaceAllLiteralString(line, op.repl)
+				} else if loc := op.re.FindStringIndex(line); loc != nil {
+					next = line[:loc[0]] + op.repl + line[loc[1]:]
+				} else {
+					next = line
+				}
+				changed := next != line
+				line = next
+				if changed && op.printAfter {
+					out.WriteString(line)
+					out.WriteByte('\n')
+				}
+			default:
+			}
+			if deleted {
+				break
+			}
+		}
+		if !deleted && !suppress {
+			out.WriteString(line)
+			out.WriteByte('\n')
+		}
+	}
+	return out.String()
+}
+
+func sedMatchesAddr(op *sedOp, lineNum int, line string) bool {
+	if op.addrRe != nil {
+		return op.addrRe.MatchString(line)
+	}
+	if op.lineLo > 0 {
+		return lineNum >= op.lineLo && lineNum <= op.lineHi
+	}
+	return true
+}
+
+// cmdAwk handles common awk field-extraction patterns natively (e.g.
+// awk -F: '{print $1, $6}' /etc/passwd, awk '/root/ {print $1}') and delegates
+// general awk programs to p.Delegate(ctx).
+func cmdAwk(ctx context.Context, p *shell.Proc) int {
+	fsSep := ""
+	var prog string
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-F" && i+1 < len(p.Args):
+			i++
+			fsSep = p.Args[i]
+		case strings.HasPrefix(arg, "-F") && len(arg) > 2:
+			fsSep = arg[2:]
+		case prog == "" && !strings.HasPrefix(arg, "-"):
+			prog = arg
+		case prog == "":
+			return p.Delegate(ctx)
+		default:
+			files = append(files, arg)
+		}
+	}
+	if prog == "" {
+		p.Errorf("awk: no program given")
+		return 2
+	}
+	condRe, printExprs, ok := parseSimpleAwk(prog)
+	if !ok {
+		return p.Delegate(ctx)
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	nr := 0
+	for _, name := range files {
+		data, err := readInput(p, name)
+		if err != nil {
+			p.Errorf("awk: can't open %s", name)
+			status = 2
+			continue
+		}
+		for raw := range strings.Lines(string(data)) {
+			nr++
+			line := strings.TrimSuffix(raw, "\n")
+			if condRe != nil && !condRe.MatchString(line) {
+				continue
+			}
+			var fields []string
+			if fsSep == "" {
+				fields = strings.Fields(line)
+			} else {
+				fields = strings.Split(line, fsSep)
+			}
+			var cols []string
+			for _, expr := range printExprs {
+				cols = append(cols, evalAwkExpr(expr, line, fields, nr))
+			}
+			p.Printf("%s\n", strings.Join(cols, " "))
+		}
+	}
+	return status
+}
+
+func parseSimpleAwk(prog string) (cond *regexp.Regexp, exprs []string, ok bool) {
+	rest := strings.TrimSpace(prog)
+	if strings.HasPrefix(rest, "/") {
+		end := strings.IndexByte(rest[1:], '/')
+		if end < 0 {
+			return nil, nil, false
+		}
+		re, err := regexp.Compile(rest[1 : end+1])
+		if err != nil {
+			return nil, nil, false
+		}
+		cond = re
+		rest = strings.TrimSpace(rest[end+2:])
+		if rest == "" {
+			return cond, []string{"$0"}, true
+		}
+	}
+	if !strings.HasPrefix(rest, "{") || !strings.HasSuffix(rest, "}") {
+		return nil, nil, false
+	}
+	body := strings.TrimSpace(rest[1 : len(rest)-1])
+	if body == "print" {
+		return cond, []string{"$0"}, true
+	}
+	after, found := strings.CutPrefix(body, "print ")
+	if !found {
+		return nil, nil, false
+	}
+	if strings.ContainsAny(after, ";|>") {
+		return nil, nil, false
+	}
+	for part := range strings.SplitSeq(after, ",") {
+		part = strings.TrimSpace(part)
+		if !isSimpleAwkToken(part) {
+			return nil, nil, false
+		}
+		exprs = append(exprs, part)
+	}
+	return cond, exprs, len(exprs) > 0
+}
+
+func isSimpleAwkToken(tok string) bool {
+	if tok == "NF" || tok == "NR" || tok == "$NF" {
+		return true
+	}
+	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") && len(tok) >= 2 {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(tok, "$"); ok {
+		_, err := strconv.Atoi(rest)
+		return err == nil
+	}
+	return false
+}
+
+func evalAwkExpr(tok, line string, fields []string, nr int) string {
+	switch tok {
+	case "$0":
+		return line
+	case "NR":
+		return strconv.Itoa(nr)
+	case "NF":
+		return strconv.Itoa(len(fields))
+	case "$NF":
+		if len(fields) == 0 {
+			return ""
+		}
+		return fields[len(fields)-1]
+	default:
+	}
+	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") {
+		return tok[1 : len(tok)-1]
+	}
+	if rest, ok := strings.CutPrefix(tok, "$"); ok {
+		if idx, err := strconv.Atoi(rest); err == nil && idx >= 1 && idx <= len(fields) {
+			return fields[idx-1]
+		}
+	}
+	return ""
+}

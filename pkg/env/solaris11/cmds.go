@@ -1,0 +1,277 @@
+package solaris11
+
+import (
+	"context"
+	"io"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// writeBytes writes raw bytes to stdout, matching shell utilities that ignore
+// broken-pipe errors.
+func writeBytes(w io.Writer, data []byte) {
+	_, _ = w.Write(data) //nolint:errcheck // stdout writes ignore pipe errors
+}
+
+// Commands returns the map of native Solaris 11.2 commands keyed by their
+// resolved filesystem paths, ready to assign to shell.Shell.Cmds.
+//
+// Commands absent from the Solaris 11.2 base image (such as finger and top)
+// are intentionally omitted so PATH lookup returns a native "not found".
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 128)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	// Shells and basic utilities.
+	reg(shell.Bash, "/usr/bin/bash", "/usr/bin/pfbash")
+	reg(shell.Sh, "/usr/bin/sparcv7/ksh93", "/usr/bin/sparcv9/ksh93", "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/pfsh")
+	reg(func(context.Context, *shell.Proc) int { return 0 }, "/usr/bin/true", "/usr/gnu/bin/true")
+	reg(func(context.Context, *shell.Proc) int { return 1 }, "/usr/bin/false", "/usr/gnu/bin/false")
+	reg(shell.Echo, "/usr/bin/echo", "/usr/gnu/bin/echo")
+	reg(shell.Test, "/usr/bin/test", "/usr/gnu/bin/test", "/usr/gnu/bin/[")
+	reg(cmdSleep, "/usr/bin/sleep", "/usr/gnu/bin/sleep")
+	reg(cmdNohup, "/usr/bin/nohup", "/usr/gnu/bin/nohup")
+	reg(cmdPwd, "/usr/bin/pwd", "/usr/gnu/bin/pwd")
+	reg(cmdEnv, "/usr/bin/env", "/usr/gnu/bin/env")
+	reg(cmdWhich, "/usr/bin/which")
+	reg(cmdBasename, "/usr/bin/basename", "/usr/gnu/bin/basename")
+	reg(cmdDirname, "/usr/bin/dirname", "/usr/gnu/bin/dirname")
+
+	// File and archive commands.
+	reg(e.cmdLs, "/usr/bin/ls", "/usr/gnu/bin/ls")
+	reg(cmdCat, "/usr/bin/cat", "/usr/gnu/bin/cat")
+	reg(cmdPager, "/usr/bin/more", "/usr/bin/less", "/usr/bin/pg")
+	reg(cmdRm, "/usr/bin/rm", "/usr/gnu/bin/rm")
+	reg(cmdMkdir, "/usr/bin/mkdir", "/usr/gnu/bin/mkdir")
+	reg(cmdRmdir, "/usr/bin/rmdir", "/usr/gnu/bin/rmdir")
+	reg(cmdCp, "/usr/bin/cp", "/usr/gnu/bin/cp")
+	reg(cmdMv, "/usr/bin/mv", "/usr/gnu/bin/mv")
+	reg(cmdTouch, "/usr/bin/touch", "/usr/gnu/bin/touch")
+	reg(cmdChmod, "/usr/bin/chmod", "/usr/gnu/bin/chmod")
+	reg(cmdChown, "/usr/bin/chown", "/usr/gnu/bin/chown")
+	reg(cmdLn, "/usr/bin/ln", "/usr/gnu/bin/ln")
+	reg(cmdFind, "/usr/bin/find")
+	reg(cmdFile, "/usr/bin/file")
+	reg(cmdStrings, "/usr/bin/strings")
+	reg(cmdDD, "/usr/bin/dd", "/usr/gnu/bin/dd")
+	reg(cmdTar, "/usr/sbin/tar")
+	reg(cmdGzip, "/usr/bin/gzip")
+	reg(cmdGunzip, "/usr/bin/gunzip")
+
+	// Text processing commands.
+	reg(cmdHead, "/usr/bin/head", "/usr/gnu/bin/head")
+	reg(cmdTail, "/usr/bin/tail", "/usr/gnu/bin/tail")
+	reg(cmdGrep, "/usr/bin/grep")
+	reg(cmdEgrep, "/usr/bin/egrep")
+	reg(cmdFgrep, "/usr/bin/fgrep")
+	reg(cmdWc, "/usr/bin/wc", "/usr/gnu/bin/wc")
+	reg(cmdSort, "/usr/bin/sort", "/usr/gnu/bin/sort")
+	reg(cmdUniq, "/usr/bin/uniq", "/usr/gnu/bin/uniq")
+	reg(cmdCut, "/usr/bin/cut", "/usr/gnu/bin/cut")
+	reg(cmdTr, "/usr/bin/tr", "/usr/gnu/bin/tr")
+	reg(cmdSed, "/usr/bin/sed")
+	reg(cmdAwk, "/usr/bin/awk", "/usr/bin/nawk")
+
+	// System and Solaris recon commands.
+	reg(e.cmdUname, "/usr/sbin/uname", "/usr/gnu/bin/uname")
+	reg(e.cmdArch, "/usr/bin/arch")
+	reg(e.cmdHostid, "/usr/bin/hostid", "/usr/gnu/bin/hostid")
+	reg(e.cmdID, "/usr/bin/id", "/usr/gnu/bin/id")
+	reg(cmdWhoami, "/usr/bin/whoami")
+	reg(e.cmdWho, "/usr/bin/who", "/usr/gnu/bin/who")
+	reg(e.cmdW, "/usr/bin/w")
+	reg(e.cmdPs, "/usr/bin/ps")
+	reg(e.cmdPrstat, "/usr/bin/prstat")
+	reg(e.cmdVmstat, "/usr/bin/vmstat")
+	reg(cmdSwap, "/usr/sbin/swap")
+	reg(e.cmdUptime, "/usr/bin/uptime", "/usr/gnu/bin/uptime")
+	reg(cmdDate, "/usr/bin/date", "/usr/gnu/bin/date")
+	reg(e.cmdHostname, "/usr/bin/hostname")
+	reg(e.cmdDf, "/usr/sbin/df", "/usr/gnu/bin/df")
+	reg(cmdMount, "/usr/sbin/mount")
+	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
+	reg(cmdDladm, "/usr/sbin/dladm")
+	reg(e.cmdIpadm, "/usr/sbin/ipadm")
+	reg(e.cmdNetstat, "/usr/bin/netstat")
+	reg(e.cmdLast, "/usr/bin/last")
+	reg(cmdDmesg, "/usr/sbin/dmesg")
+	reg(e.cmdPsrinfo, "/usr/sbin/psrinfo")
+	reg(e.cmdPrtconf, "/usr/sbin/prtconf")
+	reg(e.cmdPrtdiag, "/usr/sbin/prtdiag")
+	reg(cmdIsainfo, "/usr/bin/isainfo")
+	reg(cmdZonename, "/usr/sbin/zonename")
+	reg(e.cmdZoneadm, "/usr/sbin/zoneadm")
+	reg(e.cmdZfs, "/usr/sbin/zfs")
+	reg(e.cmdZpool, "/usr/sbin/zpool")
+	reg(e.cmdBeadm, "/usr/sbin/beadm")
+	reg(e.cmdSvcs, "/usr/bin/svcs")
+	reg(e.cmdPkg, "/usr/bin/pkg")
+	reg(cmdCrontab, "/usr/bin/crontab")
+	reg(e.cmdPasswd, "/usr/bin/passwd")
+	reg(e.cmdSu, "/usr/bin/su")
+
+	// Transfer and remote commands.
+	reg(e.cmdWget, "/usr/bin/wget")
+	reg(e.cmdCurl, "/usr/bin/curl")
+	reg(e.cmdFtp, "/usr/bin/ftp")
+	reg(e.cmdScp, "/usr/bin/scp")
+	reg(e.cmdSSH, "/usr/bin/ssh")
+	reg(e.cmdTelnet, "/usr/bin/telnet")
+
+	return cmds
+}
+
+// cmdSleep validates its duration argument and returns immediately without
+// blocking, per honeypot policy.
+func cmdSleep(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("sleep: missing operand")
+		return 1
+	}
+	arg := strings.TrimRight(p.Args[1], "smhd")
+	if _, err := strconv.ParseFloat(arg, 64); err != nil {
+		p.Errorf("sleep: invalid time interval '%s'", p.Args[1])
+		return 1
+	}
+	return 0
+}
+
+func cmdNohup(ctx context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("nohup: missing operand")
+		return 125
+	}
+	if p.Terminal() {
+		p.Errorf("nohup: ignoring input and appending output to 'nohup.out'")
+	}
+	var quoted []string
+	for _, a := range p.Args[1:] {
+		quoted = append(quoted, shellQuote(a))
+	}
+	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
+	sub.Cmds = p.Sh.Cmds
+	sub.Unknown = p.Sh.Unknown
+	sub.OnUnsupported = p.Sh.OnUnsupported
+	sub.Stdin = strings.NewReader("")
+	sub.Stdout = p.Stdout
+	sub.Stderr = p.Stderr
+	return sub.RunCommand(ctx, strings.Join(quoted, " "))
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func cmdPwd(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", p.Sh.Dir)
+	return 0
+}
+
+func cmdEnv(ctx context.Context, p *shell.Proc) int {
+	args := p.Args[1:]
+	env := maps.Clone(p.Env)
+	if len(args) > 0 && (args[0] == "-i" || args[0] == "-") {
+		env = make(map[string]string)
+		args = args[1:]
+	}
+	for len(args) > 0 {
+		if args[0] == "-u" && len(args) >= 2 {
+			delete(env, args[1])
+			args = args[2:]
+			continue
+		}
+		if k, v, ok := strings.Cut(args[0], "="); ok {
+			env[k] = v
+			args = args[1:]
+			continue
+		}
+		break
+	}
+	if len(args) == 0 {
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			p.Printf("%s=%s\n", k, env[k])
+		}
+		return 0
+	}
+	var quoted []string
+	for _, a := range args {
+		quoted = append(quoted, shellQuote(a))
+	}
+	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, env)
+	sub.Cmds = p.Sh.Cmds
+	sub.Unknown = p.Sh.Unknown
+	sub.OnUnsupported = p.Sh.OnUnsupported
+	sub.Stdin = p.Stdin
+	sub.Stdout = p.Stdout
+	sub.Stderr = p.Stderr
+	return sub.RunCommand(ctx, strings.Join(quoted, " "))
+}
+
+func cmdWhich(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		return 1
+	}
+	pathEnv := p.Env["PATH"]
+	if pathEnv == "" {
+		pathEnv = "/usr/bin:/usr/sbin"
+	}
+	dirs := strings.Split(pathEnv, ":")
+	status := 0
+	for _, name := range p.Args[1:] {
+		if strings.HasPrefix(name, "-") {
+			continue
+		}
+		found := ""
+		if strings.Contains(name, "/") {
+			if n, err := p.Sh.FS.Stat(p.Abs(name)); err == nil && n.Mode.IsRegular() {
+				found = name
+			}
+		} else {
+			for _, dir := range dirs {
+				cand := path.Join(dir, name)
+				if n, err := p.Sh.FS.Stat(cand); err == nil && n.Mode.IsRegular() {
+					found = cand
+					break
+				}
+			}
+		}
+		if found != "" {
+			p.Printf("%s\n", found)
+		} else {
+			p.Printf("no %s in %s\n", name, strings.Join(dirs, " "))
+			status = 1
+		}
+	}
+	return status
+}
+
+func cmdBasename(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("basename: missing operand")
+		return 1
+	}
+	base := path.Base(p.Args[1])
+	if len(p.Args) >= 3 && p.Args[2] != "" && base != p.Args[2] {
+		base = strings.TrimSuffix(base, p.Args[2])
+	}
+	p.Printf("%s\n", base)
+	return 0
+}
+
+func cmdDirname(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("dirname: missing operand")
+		return 1
+	}
+	p.Printf("%s\n", path.Dir(p.Args[1]))
+	return 0
+}

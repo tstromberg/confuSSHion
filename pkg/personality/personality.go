@@ -53,7 +53,7 @@ func New(nc NodeConfig) Personality {
 		return &OpenVMS{NodeConfig: nc}
 	case "rhel":
 		return &RHEL{NodeConfig: nc}
-	case "solaris":
+	case "solaris", "solaris11":
 		return &Solaris{NodeConfig: nc}
 	case "ubuntu":
 		return &Ubuntu{NodeConfig: nc}

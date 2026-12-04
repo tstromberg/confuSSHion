@@ -1,0 +1,136 @@
+package holodeck
+
+import (
+	"bytes"
+	"io/fs"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func TestHostIP(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"192.0.2.10:54321", "192.0.2.10"},
+		{"[2001:db8::1]:2222", "2001:db8::1"},
+		{"::1", "::1"},
+	}
+	for _, tt := range tests {
+		if got := hostIP(tt.in); got != tt.want {
+			t.Errorf("hostIP(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/tmp": {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var captured []string
+	h1 := New(Config{
+		Store:   st,
+		Solaris: solEnv,
+		OnSample: func(p string, _ []byte, _ []byte) {
+			captured = append(captured, p)
+		},
+	})
+
+	ov1 := h1.overlayFor(ctx, "203.0.113.9")
+	fs1 := &vfs.FS{Base: solEnv.Base, Over: ov1, User: "root", Group: "root"}
+	h1.setActiveCmd("203.0.113.9", "sess-drop", "echo short > /tmp/tiny")
+	if err := fs1.WriteFile("/tmp/tiny", []byte("short"), 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("#!/bin/sh\necho dropped payload larger than thirty-two bytes\n")
+	h1.setActiveCmd("203.0.113.9", "sess-drop", "curl -LO https://example.com/drop.sh")
+	if err := fs1.WriteFile("/tmp/drop.sh", payload, 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 1 || captured[0] != "/tmp/drop.sh" {
+		t.Errorf("captured = %v, want [/tmp/drop.sh] (<=32B skipped)", captured)
+	}
+
+	// Reading the dropped sample records a read association with the active command.
+	h1.setActiveCmd("203.0.113.9", "sess-drop", "file /tmp/drop.sh")
+	if _, err := fs1.ReadFile("/tmp/drop.sh"); err != nil {
+		t.Fatal(err)
+	}
+	refs, err := st.ListSampleRefsBySession(ctx, "sess-drop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 2 || refs[0].Op != "write" || refs[0].Command != "curl -LO https://example.com/drop.sh" ||
+		refs[1].Op != "read" || refs[1].Command != "file /tmp/drop.sh" {
+		t.Errorf("sample refs = %+v, want write+read refs with commands", refs)
+	}
+
+	// Simulate server restart: a fresh Holodeck on the same SQLite DB restores the overlay.
+	h2 := New(Config{Store: st, Solaris: solEnv})
+	ov2 := h2.overlayFor(ctx, "203.0.113.9")
+	fs2 := &vfs.FS{Base: solEnv.Base, Over: ov2, User: "root", Group: "root"}
+	got, err := fs2.ReadFile("/tmp/drop.sh")
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Errorf("restored /tmp/drop.sh = %q, %v", got, err)
+	}
+}
+
+func TestUnknownELFArchitectureRejection(t *testing.T) {
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/tmp": {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Config{Solaris: solEnv})
+	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+
+	// Construct a minimal little-endian x86_64 ELF header (EM_X86_64 = 62).
+	x86ELF := make([]byte, 32)
+	copy(x86ELF, "\x7fELF\x02\x01\x01")
+	x86ELF[16] = 2  // ET_EXEC
+	x86ELF[18] = 62 // EM_X86_64
+	if err := fsys.WriteFile("/tmp/linux_bot", x86ELF, 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr bytes.Buffer
+	sh := shell.New(fsys, 100, "/tmp", nil)
+	var calls atomic.Int32
+	proc := &shell.Proc{
+		Sh:     sh,
+		Path:   "/tmp/linux_bot",
+		Args:   []string{"./linux_bot"},
+		Stderr: &stderr,
+	}
+	status := h.handleUnknownProgram(t.Context(), proc, &calls)
+	if status != 126 || !bytes.Contains(stderr.Bytes(), []byte("cannot execute binary file")) {
+		t.Errorf("non-SPARC ELF status=%d stderr=%q, want 126 + cannot execute binary file", status, stderr.String())
+	}
+	if calls.Load() != 0 {
+		t.Errorf("non-SPARC ELF triggered %d LLM calls, want 0", calls.Load())
+	}
+}

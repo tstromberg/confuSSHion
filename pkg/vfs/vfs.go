@@ -1,0 +1,635 @@
+// Package vfs is an in-memory filesystem: a read-only base tree under a
+// writable overlay.
+//
+// Every path is absolute and slash-separated. Nothing here touches the host
+// filesystem.
+package vfs
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Limits on what one overlay may hold beyond the base tree.
+const (
+	MaxBytes = 64 << 20
+	MaxNodes = 1000
+)
+
+// maxLinks bounds symbolic link resolution.
+const maxLinks = 20
+
+// Errors returned by filesystem operations.
+var (
+	ErrNotExist = fs.ErrNotExist
+	ErrExist    = fs.ErrExist
+	ErrPerm     = fs.ErrPermission
+	ErrInvalid  = fs.ErrInvalid
+	ErrNotDir   = errors.New("not a directory")
+	ErrIsDir    = errors.New("is a directory")
+	ErrNotEmpty = errors.New("directory not empty")
+	ErrNoSpace  = errors.New("no space left on device")
+	ErrLoop     = errors.New("too many levels of symbolic links")
+)
+
+// Node is one file, directory, symbolic link, or device.
+type Node struct {
+	MTime  time.Time
+	Source io.ReaderAt // the Size bytes of a file not held in Data
+	Owner  string
+	Group  string
+	Target string // where a symbolic link points
+	Data   []byte // content, once written
+	Size   int64
+	Mode   fs.FileMode
+	Major  int // device numbers
+	Minor  int
+}
+
+// Base is a read-only tree shared by every overlay.
+type Base struct {
+	nodes map[string]*Node
+	kids  map[string][]string // directory to sorted child names
+}
+
+// NewBase returns a base tree of nodes keyed by absolute path.
+func NewBase(nodes map[string]*Node) (*Base, error) {
+	if n := nodes["/"]; n == nil || !n.Mode.IsDir() {
+		return nil, errors.New("base tree has no root directory")
+	}
+	kids := make(map[string][]string)
+	for p := range nodes {
+		if p == "/" {
+			continue
+		}
+		dir := path.Dir(p)
+		if p != path.Clean(p) || !path.IsAbs(p) {
+			return nil, fmt.Errorf("%q is not a clean absolute path", p)
+		}
+		if n := nodes[dir]; n == nil || !n.Mode.IsDir() {
+			return nil, fmt.Errorf("%q has no parent directory", p)
+		}
+		kids[dir] = append(kids[dir], path.Base(p))
+	}
+	for _, names := range kids {
+		slices.Sort(names)
+	}
+	return &Base{nodes: nodes, kids: kids}, nil
+}
+
+// Overlay holds one tenant's changes to a base tree.
+type Overlay struct {
+	nodes    map[string]*Node // a nil node marks a deleted base path
+	onWrite  func(p string, data []byte)
+	onRead   func(p string, data []byte)
+	onChange func(p string, n *Node, removed bool)
+	mu       sync.RWMutex
+}
+
+// NewOverlay returns an overlay with no changes. If onWrite is not nil, it
+// is called with the full content of each regular file after it is written.
+func NewOverlay(onWrite func(p string, data []byte)) *Overlay {
+	return &Overlay{nodes: make(map[string]*Node), onWrite: onWrite}
+}
+
+// SetOnRead registers fn to be called when a regular file stored in the
+// overlay (not an unmodified base image file) is read.
+func (o *Overlay) SetOnRead(fn func(p string, data []byte)) {
+	o.mu.Lock()
+	o.onRead = fn
+	o.mu.Unlock()
+}
+
+// SetOnChange registers fn to be called after any overlay entry is persisted,
+// whiteouted (n == nil, removed == false), or deleted from the overlay
+// (n == nil, removed == true).
+func (o *Overlay) SetOnChange(fn func(p string, n *Node, removed bool)) {
+	o.mu.Lock()
+	o.onChange = fn
+	o.mu.Unlock()
+}
+
+// Restore loads previously persisted overlay entries without triggering hooks.
+// A nil node value marks a whiteout of a base path.
+func (o *Overlay) Restore(entries map[string]*Node) {
+	o.mu.Lock()
+	maps.Copy(o.nodes, entries)
+	o.mu.Unlock()
+}
+
+type changeEvent struct {
+	node    *Node
+	path    string
+	removed bool
+}
+
+func (o *Overlay) notify(events []changeEvent) {
+	if len(events) == 0 {
+		return
+	}
+	o.mu.RLock()
+	fn := o.onChange
+	o.mu.RUnlock()
+	if fn == nil {
+		return
+	}
+	for _, ev := range events {
+		fn(ev.path, ev.node, ev.removed)
+	}
+}
+
+// FS is one user's view of a base tree through an overlay.
+// The user root bypasses permission checks.
+type FS struct {
+	Base  *Base
+	Over  *Overlay
+	User  string
+	Group string
+}
+
+// Lstat returns the node at p. A final symbolic link is not followed.
+func (f *FS) Lstat(p string) (Node, error) {
+	return f.stat(p, false)
+}
+
+// Stat returns the node at p, following symbolic links.
+func (f *FS) Stat(p string) (Node, error) {
+	return f.stat(p, true)
+}
+
+func (f *FS) stat(p string, follow bool) (Node, error) {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	_, n, err := f.walk(p, follow)
+	if err != nil {
+		return Node{}, err
+	}
+	return *n, nil
+}
+
+// Real returns p with every symbolic link resolved.
+func (f *FS) Real(p string) (string, error) {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	rp, _, err := f.walk(p, true)
+	return rp, err
+}
+
+// Access reports an error unless the user holds the permission want (4 read,
+// 2 write, 1 execute or search) on p.
+func (f *FS) Access(p string, want fs.FileMode) error {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	_, n, err := f.walk(p, true)
+	if err != nil {
+		return err
+	}
+	if !f.can(n, want) {
+		return ErrPerm
+	}
+	return nil
+}
+
+type readResult struct {
+	onRead      func(string, []byte)
+	path        string
+	data        []byte
+	fromOverlay bool
+}
+
+// ReadFile returns the content of the file at p. The caller must not modify it.
+func (f *FS) ReadFile(p string) ([]byte, error) {
+	res, err := f.readFile(p)
+	if err == nil && res.fromOverlay && res.onRead != nil && len(res.data) > 0 {
+		res.onRead(res.path, res.data)
+	}
+	return res.data, err
+}
+
+func (f *FS) readFile(p string) (readResult, error) {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	rp, n, err := f.walk(p, true)
+	switch {
+	case err != nil:
+		return readResult{}, err
+	case n.Mode.IsDir():
+		return readResult{}, ErrIsDir
+	case !f.can(n, 4):
+		return readResult{}, ErrPerm
+	}
+	data, err := content(n)
+	if err != nil {
+		return readResult{}, err
+	}
+	_, inOver := f.Over.nodes[rp]
+	return readResult{path: rp, data: data, fromOverlay: inOver, onRead: f.Over.onRead}, nil
+}
+
+// ReadDir returns the sorted names in the directory at p.
+func (f *FS) ReadDir(p string) ([]string, error) {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	rp, n, err := f.walk(p, true)
+	switch {
+	case err != nil:
+		return nil, err
+	case !n.Mode.IsDir():
+		return nil, ErrNotDir
+	case !f.can(n, 4):
+		return nil, ErrPerm
+	}
+	return f.list(rp), nil
+}
+
+// WriteFile stores data at p, creating the file with mode if it does not
+// exist. If app is set, data is added to the end of any existing content.
+// Writes to devices are discarded. The filesystem keeps data, so the caller
+// must not modify it afterwards.
+func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error {
+	ev, err := f.write(p, data, mode, app)
+	if err == nil && ev.node != nil {
+		f.Over.notify([]changeEvent{ev})
+		if len(ev.node.Data) > 0 && f.Over.onWrite != nil {
+			f.Over.onWrite(ev.path, ev.node.Data)
+		}
+	}
+	return err
+}
+
+// write stores a file for WriteFile, returning the change event if a regular
+// file was updated.
+func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEvent, error) {
+	f.Over.mu.Lock()
+	defer f.Over.mu.Unlock()
+	rp, n, err := f.walk(p, true)
+	switch {
+	case errors.Is(err, ErrNotExist) && rp != "":
+		if !f.can(f.node(path.Dir(rp)), 2) {
+			return changeEvent{}, ErrPerm
+		}
+		n = &Node{Mode: mode.Perm(), Owner: f.User, Group: f.Group}
+	case err != nil:
+		return changeEvent{}, err
+	case n.Mode.IsDir():
+		return changeEvent{}, ErrIsDir
+	case !f.can(n, 2):
+		return changeEvent{}, ErrPerm
+	case !n.Mode.IsRegular():
+		return changeEvent{}, nil
+	default:
+		if app {
+			old, err := content(n)
+			if err != nil {
+				return changeEvent{}, err
+			}
+			data = slices.Concat(old, data)
+		}
+		c := *n
+		n = &c
+	}
+	n.Data, n.Source, n.Size, n.MTime = data, nil, int64(len(data)), time.Now().UTC()
+	if err := f.put(rp, n); err != nil {
+		return changeEvent{}, err
+	}
+	cp := *n
+	return changeEvent{path: rp, node: &cp}, nil
+}
+
+// Mkdir creates the directory p.
+func (f *FS) Mkdir(p string, mode fs.FileMode) error {
+	return f.create(p, &Node{Mode: fs.ModeDir | mode.Perm(), Size: 512})
+}
+
+// Symlink creates p as a symbolic link to target.
+func (f *FS) Symlink(target, p string) error {
+	return f.create(p, &Node{Mode: fs.ModeSymlink | fs.ModePerm, Target: target, Size: int64(len(target))})
+}
+
+// create stores n, owned by the user, at the unused path p.
+func (f *FS) create(p string, n *Node) error {
+	var ev *changeEvent
+	err := func() error {
+		f.Over.mu.Lock()
+		defer f.Over.mu.Unlock()
+		rp, _, err := f.walk(p, false)
+		switch {
+		case err == nil:
+			return ErrExist
+		case rp == "" || !errors.Is(err, ErrNotExist):
+			return err
+		case !f.can(f.node(path.Dir(rp)), 2):
+			return ErrPerm
+		}
+		n.Owner, n.Group, n.MTime = f.User, f.Group, time.Now().UTC()
+		if err := f.put(rp, n); err != nil {
+			return err
+		}
+		cp := *n
+		ev = &changeEvent{path: rp, node: &cp}
+		return nil
+	}()
+	if err == nil && ev != nil {
+		f.Over.notify([]changeEvent{*ev})
+	}
+	return err
+}
+
+// Remove deletes the file, symbolic link, or empty directory at p.
+func (f *FS) Remove(p string) error {
+	var ev changeEvent
+	err := func() error {
+		f.Over.mu.Lock()
+		defer f.Over.mu.Unlock()
+		rp, n, err := f.walk(p, false)
+		switch {
+		case err != nil:
+			return err
+		case rp == "/":
+			return ErrInvalid
+		case n.Mode.IsDir() && len(f.list(rp)) > 0:
+			return ErrNotEmpty
+		case !f.mayUnlink(rp, n):
+			return ErrPerm
+		}
+		removed := f.Base.nodes[rp] == nil
+		f.drop(rp)
+		ev = changeEvent{path: rp, removed: removed}
+		return nil
+	}()
+	if err == nil {
+		f.Over.notify([]changeEvent{ev})
+	}
+	return err
+}
+
+// Rename moves the entry at from, and everything beneath it, to the path to.
+// An existing file at to is replaced.
+func (f *FS) Rename(from, to string) error {
+	var events []changeEvent
+	err := func() error {
+		f.Over.mu.Lock()
+		defer f.Over.mu.Unlock()
+		src, n, err := f.walk(from, false)
+		if err != nil {
+			return err
+		}
+		dst, old, err := f.walk(to, false)
+		if err != nil && (dst == "" || !errors.Is(err, ErrNotExist)) {
+			return err
+		}
+		switch {
+		case src == dst:
+			return nil
+		case src == "/" || strings.HasPrefix(dst, src+"/"):
+			return ErrInvalid
+		case old != nil && old.Mode.IsDir():
+			return ErrIsDir
+		case !f.mayUnlink(src, n) || !f.can(f.node(path.Dir(dst)), 2):
+			return ErrPerm
+		}
+
+		saved := maps.Clone(f.Over.nodes)
+		for _, p := range f.tree(src) {
+			m := f.node(p)
+			removed := f.Base.nodes[p] == nil
+			f.drop(p)
+			targetPath := dst + strings.TrimPrefix(p, src)
+			if err := f.put(targetPath, m); err != nil {
+				f.Over.nodes = saved
+				events = nil
+				return err
+			}
+			cp := *m
+			events = append(events,
+				changeEvent{path: p, removed: removed},
+				changeEvent{path: targetPath, node: &cp},
+			)
+		}
+		return nil
+	}()
+	if err == nil {
+		f.Over.notify(events)
+	}
+	return err
+}
+
+// Chmod sets the permission, setuid, setgid, and sticky bits of p.
+func (f *FS) Chmod(p string, mode fs.FileMode) error {
+	const bits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+	return f.edit(p, func(n *Node) { n.Mode = n.Mode&^bits | mode&bits })
+}
+
+// Chown sets the owner and group of p. An empty name leaves that half alone.
+// Only root may give files away.
+func (f *FS) Chown(p, owner, group string) error {
+	if f.User != "root" {
+		return ErrPerm
+	}
+	return f.edit(p, func(n *Node) {
+		if owner != "" {
+			n.Owner = owner
+		}
+		if group != "" {
+			n.Group = group
+		}
+	})
+}
+
+// Chtimes sets the modification time of p.
+func (f *FS) Chtimes(p string, t time.Time) error {
+	return f.edit(p, func(n *Node) { n.MTime = t })
+}
+
+// edit applies fn to a private copy of the node at p, which the user must own.
+func (f *FS) edit(p string, fn func(*Node)) error {
+	var ev *changeEvent
+	err := func() error {
+		f.Over.mu.Lock()
+		defer f.Over.mu.Unlock()
+		rp, n, err := f.walk(p, true)
+		if err != nil {
+			return err
+		}
+		if f.User != "root" && f.User != n.Owner {
+			return ErrPerm
+		}
+		c := *n
+		fn(&c)
+		if err := f.put(rp, &c); err != nil {
+			return err
+		}
+		cp := c
+		ev = &changeEvent{path: rp, node: &cp}
+		return nil
+	}()
+	if err == nil && ev != nil {
+		f.Over.notify([]changeEvent{*ev})
+	}
+	return err
+}
+
+// The methods below expect the caller to hold the overlay's lock.
+
+// node returns the node stored at the resolved path p, or nil.
+func (f *FS) node(p string) *Node {
+	if n, ok := f.Over.nodes[p]; ok {
+		return n
+	}
+	return f.Base.nodes[p]
+}
+
+// walk resolves p, following the symbolic links in every component but,
+// unless follow is set, the last. It returns the resolved path and its node.
+// When only the last component is missing the resolved path is still
+// returned, with ErrNotExist, so that the caller can create it.
+func (f *FS) walk(p string, follow bool) (resolved string, node *Node, err error) {
+	p = path.Clean("/" + p)
+restart:
+	for range maxLinks {
+		cur, n := "/", f.node("/")
+		names := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		for i, name := range names {
+			if name == "" {
+				continue
+			}
+			if !n.Mode.IsDir() {
+				return "", nil, ErrNotDir
+			}
+			if !f.can(n, 1) {
+				return "", nil, ErrPerm
+			}
+			next := path.Join(cur, name)
+			child := f.node(next)
+			last := i == len(names)-1
+			switch {
+			case child == nil && last:
+				return next, nil, ErrNotExist
+			case child == nil:
+				return "", nil, ErrNotExist
+			case child.Mode&fs.ModeSymlink != 0 && (follow || !last):
+				p = path.Join(child.Target, path.Join(names[i+1:]...))
+				if !path.IsAbs(child.Target) {
+					p = path.Join(cur, p)
+				}
+				continue restart
+			default:
+				cur, n = next, child
+			}
+		}
+		return cur, n, nil
+	}
+	return "", nil, ErrLoop
+}
+
+// can reports whether the user holds the permission want (4 read, 2 write,
+// 1 execute or search) on n.
+func (f *FS) can(n *Node, want fs.FileMode) bool {
+	switch {
+	case f.User == "root":
+		return true
+	case f.User == n.Owner:
+		want <<= 6
+	case f.Group == n.Group:
+		want <<= 3
+	default: // everyone else
+	}
+	return n.Mode&want != 0
+}
+
+// mayUnlink reports whether the user may remove or rename the entry n at p.
+// In a sticky directory that takes owning the entry or the directory.
+func (f *FS) mayUnlink(p string, n *Node) bool {
+	dir := f.node(path.Dir(p))
+	if !f.can(dir, 2) {
+		return false
+	}
+	return dir.Mode&fs.ModeSticky == 0 || f.User == "root" || f.User == n.Owner || f.User == dir.Owner
+}
+
+// content returns the bytes of the file n.
+func content(n *Node) ([]byte, error) {
+	if n.Source == nil || !n.Mode.IsRegular() {
+		return n.Data, nil
+	}
+	data := make([]byte, n.Size)
+	if _, err := n.Source.ReadAt(data, 0); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("read base file: %w", err)
+	}
+	return data, nil
+}
+
+// list returns the sorted names in the directory at the resolved path p.
+func (f *FS) list(p string) []string {
+	var names []string
+	for _, name := range f.Base.kids[p] {
+		if f.node(path.Join(p, name)) != nil {
+			names = append(names, name)
+		}
+	}
+	for k, n := range f.Over.nodes {
+		if n != nil && k != "/" && path.Dir(k) == p && f.Base.nodes[k] == nil {
+			names = append(names, path.Base(k))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// tree returns p and every path beneath it.
+func (f *FS) tree(p string) []string {
+	paths := []string{p}
+	if f.node(p).Mode.IsDir() {
+		for _, name := range f.list(p) {
+			paths = append(paths, f.tree(path.Join(p, name))...)
+		}
+	}
+	return paths
+}
+
+// put stores n at p in the overlay, or reports ErrNoSpace and changes
+// nothing if that would exceed the overlay's limits. Changes to base paths
+// do not count as new nodes, since the base bounds how many there can be.
+func (f *FS) put(p string, n *Node) error {
+	old, had := f.Over.nodes[p]
+	f.Over.nodes[p] = n
+
+	var size int64
+	var count int
+	for k, v := range f.Over.nodes {
+		if v == nil {
+			continue
+		}
+		size += int64(len(v.Data))
+		if f.Base.nodes[k] == nil {
+			count++
+		}
+	}
+	if size <= MaxBytes && count <= MaxNodes {
+		return nil
+	}
+
+	if had {
+		f.Over.nodes[p] = old
+	} else {
+		delete(f.Over.nodes, p)
+	}
+	return ErrNoSpace
+}
+
+// drop removes p from view: base paths are masked, overlay paths forgotten.
+func (f *FS) drop(p string) {
+	if f.Base.nodes[p] != nil {
+		f.Over.nodes[p] = nil
+		return
+	}
+	delete(f.Over.nodes, p)
+}

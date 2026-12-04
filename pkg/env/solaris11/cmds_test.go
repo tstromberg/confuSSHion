@@ -1,0 +1,148 @@
+package solaris11
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/mount"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func newRealSolarisShell(t *testing.T) (env *Env, sh *shell.Shell, out, errs *strings.Builder) {
+	t.Helper()
+	table := os.Getenv("CONFUSSHION_BASE")
+	if table == "" {
+		t.Skip("CONFUSSHION_BASE is not set")
+	}
+	tree, err := mount.Load(table)
+	if err != nil {
+		t.Fatalf("mount.Load() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := tree.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	boot := time.Date(2026, 10, 18, 5, 12, 0, 0, time.UTC)
+	env, err = New(tree.Nodes, Config{
+		Hostname: "t4-gw01",
+		Domain:   "corp.local",
+		IPv4:     "10.42.8.14",
+		BootTime: boot,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	fsys := &vfs.FS{Base: env.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	sh = shell.New(fsys, 1200, "/root", env.InitialEnv("root"))
+	out, errs = &strings.Builder{}, &strings.Builder{}
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), out, errs
+	sh.Cmds = env.Commands()
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		p.Printf("DELEGATED:%s\n", p.Path)
+		return 0
+	}
+	return env, sh, out, errs
+}
+
+func TestSolaris11NativeCommands(t *testing.T) {
+	env, sh, out, errs := newRealSolarisShell(t)
+
+	var outbound []string
+	env.OnOutbound = func(tool string, args []string) {
+		outbound = append(outbound, tool+":"+strings.Join(args, " "))
+	}
+
+	checks := []struct {
+		name     string
+		cmd      string
+		wantOut  string
+		wantErr  string
+		wantExit int
+		notInOut string
+	}{
+		{"uname -a", `uname -a`, "SunOS t4-gw01 5.11 11.2 sun4v sparc ORCL,SPARC-T4-1\n", "", 0, ""},
+		{"isainfo -v", `isainfo -v`, "64-bit sparcv9 applications", "", 0, ""},
+		{"id -a", `id -a`, "uid=0(root) gid=0(root) groups=0(root)", "", 0, ""},
+		{"whoami", `whoami`, "root\n", "", 0, ""},
+		{"hostname -f", `hostname -f`, "t4-gw01.corp.local\n", "", 0, ""},
+		{"zonename", `zonename`, "global\n", "", 0, ""},
+		{"zoneadm list -cv", `zoneadm list -cv`, "app01", "", 0, ""},
+		{"zpool status", `zpool status`, "c0t5000CCA0163B2D14d0s0", "", 0, ""},
+		{"zfs list", `zfs list`, "rpool/ROOT/solaris", "", 0, ""},
+		{"svcs ssh", `svcs ssh`, "svc:/network/ssh:default", "", 0, ""},
+		{"beadm list", `beadm list`, "solaris NR", "", 0, ""},
+		{"pkg publisher", `pkg publisher`, "http://pkg.oracle.com/solaris/release/", "", 0, ""},
+		{"psrinfo -p", `psrinfo -p`, "1\n", "", 0, ""},
+		{"prtconf", `prtconf`, "Memory size: 32768 Megabytes", "", 0, ""},
+		{"prtdiag", `prtdiag`, "SPARC T4-1", "", 0, ""},
+		{"ifconfig -a", `ifconfig -a`, "inet 10.42.8.14 netmask ffffff00", "", 0, ""},
+		{"dladm show-link", `dladm show-link`, "net0", "", 0, ""},
+		{"ipadm show-addr", `ipadm show-addr`, "10.42.8.14/24", "", 0, ""},
+		{"netstat -rn", `netstat -rn`, "10.42.8.1", "", 0, ""},
+		{"df -h", `df -h`, "rpool/ROOT/solaris", "", 0, ""},
+		{"mount", `mount`, "/ on rpool/ROOT/solaris", "", 0, ""},
+		{"ps -ef", `ps -ef`, "/usr/lib/ssh/sshd", "", 0, ""},
+		{"prstat", `prstat -Z 1 1`, "PROCESS/NLWP", "", 0, ""},
+		{"vmstat", `vmstat`, "kthr      memory", "", 0, ""},
+		{"swap -l", `swap -l`, "/dev/zvol/dsk/rpool/swap", "", 0, ""},
+		{"dmesg", `dmesg`, "SunOS Release 5.11 Version 11.2 64-bit", "", 0, ""},
+		{"crontab -l", `crontab -l`, "zpool scrub rpool", "", 0, ""},
+		{"uptime", `uptime`, "load average:", "", 0, ""},
+		{"last", `last`, "reboot   system boot", "", 0, ""},
+		{"ls -la /etc/passwd", `ls -la /etc/passwd`, "-rw-r--r--", "", 0, ""},
+		{"file /bin/ls", `file /bin/ls`, "ELF", "", 0, ""},
+		{"file ttf binary", `printf '\x00\x01\x00\x00fontdata' > /tmp/a.ttf && file /tmp/a.ttf && rm /tmp/a.ttf`, "TrueType font data", "", 0, ""},
+		{"file raw binary", `printf '\xff\xfe\x80\x81\x02\x03' > /tmp/b.bin && file /tmp/b.bin && rm /tmp/b.bin`, "data", "", 0, "ascii text"},
+		{"more release", `more /etc/release`, "Oracle Solaris 11.2 SPARC", "", 0, ""},
+		{"strings /etc/release", `strings /etc/release`, "Oracle Solaris 11.2 SPARC", "", 0, ""},
+		{"find /export/home", `find /export/home -name '*notes*'`, "/export/home/jwalsh/firewall-notes.txt\n", "", 0, ""},
+		{"grep passwd", `grep -n jwalsh /etc/passwd`, "jwalsh:x:1001:10:", "", 0, ""},
+		{"awk passwd", `awk -F: '/jwalsh/ {print $1, $6}' /etc/passwd`, "jwalsh /export/home/jwalsh\n", "", 0, ""},
+		{"sed replace", `echo "hello world" | sed 's/world/solaris/'`, "hello solaris\n", "", 0, ""},
+		{"sed delegate complex", `echo x | sed -n '1h;2H;g'`, "DELEGATED:/usr/bin/sed\n", "", 0, ""},
+		{"awk delegate complex", `echo x | awk 'BEGIN{a=1} {a+=1} END{print a}'`, "DELEGATED:/usr/bin/awk\n", "", 0, ""},
+		{"cut sort uniq wc", `cut -d: -f1 /etc/passwd | sort | uniq | wc -l`, "", "", 0, ""},
+		{"tr upper", `echo "solaris" | tr a-z A-Z`, "SOLARIS\n", "", 0, ""},
+		{"head tail", `printf '1\n2\n3\n4\n' | head -n 3 | tail -n 1`, "3\n", "", 0, ""},
+		{"mkdir cp mv chmod rm", `mkdir -p /tmp/d/sub && echo hi > /tmp/d/a && cp -r /tmp/d /tmp/d2 && chmod +x /tmp/d2/a && mv /tmp/d2/a /tmp/d2/b && cat /tmp/d2/b && rm -rf /tmp/d /tmp/d2`, "hi\n", "", 0, ""},
+		{"tar gzip roundtrip", `mkdir -p /tmp/t && echo payload > /tmp/t/f && tar -czf /tmp/t.tgz -C /tmp t && rm -rf /tmp/t && tar -xzf /tmp/t.tgz -C /tmp && cat /tmp/t/f && rm -rf /tmp/t /tmp/t.tgz`, "payload\n", "", 0, ""},
+		{"gzip gunzip", `echo hello > /tmp/gz && gzip /tmp/gz && gunzip /tmp/gz.gz && cat /tmp/gz && rm /tmp/gz`, "hello\n", "", 0, ""},
+		{"dd zero", `dd if=/dev/zero of=/tmp/z bs=16 count=2 status=none && wc -c /tmp/z && rm /tmp/z`, "32 /tmp/z\n", "", 0, ""},
+		{"su jwalsh", `su - jwalsh -c 'whoami; pwd'`, "jwalsh\n/export/home/jwalsh\n", "", 0, ""},
+		{"sleep instant", `sleep 99999`, "", "", 0, ""},
+		{"ssh blocked", `ssh evil@1.2.3.4`, "", "Connection timed out", 255, ""},
+		{"telnet blocked", `telnet 1.2.3.4 80`, "Trying 1.2.3.4...", "Connection timed out", 1, ""},
+		{"finger absent", `finger`, "", "command not found", 127, "DELEGATED"},
+		{"top absent", `top`, "", "command not found", 127, "DELEGATED"},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			out.Reset()
+			errs.Reset()
+			got := sh.RunCommand(t.Context(), tc.cmd)
+			if got != tc.wantExit {
+				t.Errorf("exit = %d, want %d (stdout=%q stderr=%q)", got, tc.wantExit, out.String(), errs.String())
+			}
+			if tc.wantOut != "" && !strings.Contains(out.String(), tc.wantOut) {
+				t.Errorf("stdout = %q, want substring %q", out.String(), tc.wantOut)
+			}
+			if tc.wantErr != "" && !strings.Contains(errs.String(), tc.wantErr) {
+				t.Errorf("stderr = %q, want substring %q", errs.String(), tc.wantErr)
+			}
+			if tc.notInOut != "" && strings.Contains(out.String(), tc.notInOut) {
+				t.Errorf("stdout unexpectedly contained %q: %q", tc.notInOut, out.String())
+			}
+		})
+	}
+
+	if len(outbound) < 2 {
+		t.Errorf("OnOutbound recorded %v, want ssh and telnet", outbound)
+	}
+}

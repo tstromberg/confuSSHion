@@ -26,3 +26,6 @@ go.work.sum
 
 # added by lint-install
 out/
+
+# locally imported OS base images
+/base/

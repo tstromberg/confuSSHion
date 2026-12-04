@@ -1,0 +1,905 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// builtin returns the command that runs inside the shell under the given
+// name, or nil. It is not a map because some builtins run commands, which
+// looks builtins up again.
+func builtin(name string, dialect Dialect) Command {
+	switch name {
+	case ":", "hash", "trap", "wait", "true":
+		return func(context.Context, *Proc) int { return 0 }
+	case "false":
+		return func(context.Context, *Proc) int { return 1 }
+	case ".":
+		return dot
+	case "source":
+		if dialect == DialectBash {
+			return dot
+		}
+		return nil
+	case "[", "test":
+		return Test
+	case "break", "continue":
+		return loopControl
+	case "builtin":
+		return builtinCmd
+	case "cd":
+		return cd
+	case "command":
+		return commandBuiltin
+	case "echo":
+		return Echo
+	case "eval":
+		return eval
+	case "exec":
+		return execBuiltin
+	case "exit":
+		return exit
+	case "export", "readonly":
+		return export
+	case "history":
+		if dialect == DialectBash {
+			return historyBuiltin
+		}
+		return nil
+	case "jobs":
+		return jobsBuiltin
+	case "kill":
+		return killBuiltin
+	case "printf":
+		return printfBuiltin
+	case "pwd":
+		return pwd
+	case "read":
+		return read
+	case "return":
+		return ret
+	case "set":
+		return set
+	case "shift":
+		return shift
+	case "shopt":
+		if dialect == DialectBash {
+			return func(context.Context, *Proc) int { return 0 }
+		}
+		return nil
+	case "times":
+		return times
+	case "type":
+		return typ
+	case "ulimit":
+		return ulimit
+	case "umask":
+		return umask
+	case "unset":
+		return unset
+	default:
+		return nil
+	}
+}
+
+func pwd(_ context.Context, p *Proc) int {
+	p.Printf("%s\n", p.Sh.Dir)
+	return 0
+}
+
+func times(_ context.Context, p *Proc) int {
+	p.Printf("0m0.04s 0m0.07s\n0m0.12s 0m0.21s\n")
+	return 0
+}
+
+// Warnf reports an error the way the active shell dialect does.
+func (p *Proc) Warnf(format string, args ...any) {
+	printf(p.Stderr, p.Sh.prefix()+format+"\n", args...)
+}
+
+// number parses the optional count argument of break, exit, and the like.
+func (p *Proc) number(def int) (int, bool) {
+	if len(p.Args) < 2 {
+		return def, true
+	}
+	n, err := strconv.Atoi(p.Args[1])
+	if err != nil {
+		if p.Sh.Dialect == DialectBash {
+			p.Warnf("%s: %s: numeric argument required", p.Args[0], p.Args[1])
+		} else {
+			p.Warnf("%s: bad number", p.Args[0])
+		}
+		return 0, false
+	}
+	return n, true
+}
+
+func cd(_ context.Context, p *Proc) int {
+	s := p.Sh
+	args := p.Args[1:]
+	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "--") {
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
+		args = args[1:]
+	}
+	var dir string
+	printDir := false
+	switch len(args) {
+	case 0:
+		dir = s.Vars["HOME"]
+		if dir == "" {
+			if s.Dialect == DialectBash {
+				p.Warnf("cd: HOME not set")
+			} else {
+				p.Warnf("cd: bad directory")
+			}
+			return 1
+		}
+	case 1:
+		dir = args[0]
+		if dir == "-" {
+			dir = s.Vars["OLDPWD"]
+			if dir == "" {
+				p.Warnf("cd: OLDPWD not set")
+				return 1
+			}
+			printDir = true
+		}
+	default:
+		if s.Dialect == DialectBash {
+			p.Warnf("cd: too many arguments")
+		} else {
+			p.Warnf("cd: bad argument count")
+		}
+		return 1
+	}
+
+	rp, err := s.FS.Real(p.Abs(dir))
+	var node vfs.Node
+	if err == nil {
+		node, err = s.FS.Stat(rp)
+	}
+	if err == nil && !node.Mode.IsDir() {
+		err = vfs.ErrNotDir
+	}
+	if err == nil {
+		err = s.FS.Access(rp, 1)
+	}
+	if err != nil {
+		if s.Dialect == DialectBash {
+			p.Warnf("cd: %s: %s", dir, fsErrText(err))
+		} else {
+			switch {
+			case errors.Is(err, vfs.ErrNotDir):
+				p.Warnf("cd: %s: not a directory", dir)
+			case errors.Is(err, vfs.ErrPerm):
+				p.Warnf("cd: %s: permission denied", dir)
+			default:
+				p.Warnf("cd: %s: [No such file or directory]", dir)
+			}
+		}
+		return 1
+	}
+
+	s.Vars["OLDPWD"] = s.Dir
+	s.Dir = rp
+	s.Vars["PWD"] = rp
+	if printDir {
+		p.Printf("%s\n", rp)
+	}
+	return 0
+}
+
+// Echo writes its arguments to stdout, matching bash under DialectBash and
+// ksh93 under DialectKsh.
+func Echo(_ context.Context, p *Proc) int {
+	args := p.Args[1:]
+	noNewline := false
+	escapes := p.Sh.Dialect == DialectKsh
+
+	if p.Sh.Dialect == DialectBash {
+		for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+			flag := args[0][1:]
+			valid := true
+			for i := range len(flag) {
+				if flag[i] != 'n' && flag[i] != 'e' && flag[i] != 'E' {
+					valid = false
+					break
+				}
+			}
+			if !valid {
+				break
+			}
+			for i := range len(flag) {
+				switch flag[i] {
+				case 'n':
+					noNewline = true
+				case 'e':
+					escapes = true
+				case 'E':
+					escapes = false
+				default:
+				}
+			}
+			args = args[1:]
+		}
+	} else if len(args) > 0 && args[0] == "-n" {
+		noNewline = true
+		args = args[1:]
+	}
+
+	var b strings.Builder
+	for i, arg := range args {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		if !escapes {
+			b.WriteString(arg)
+			continue
+		}
+		if stop := writeEchoEscapes(&b, arg); stop {
+			p.Printf("%s", b.String())
+			return 0
+		}
+	}
+	if noNewline {
+		p.Printf("%s", b.String())
+	} else {
+		p.Printf("%s\n", b.String())
+	}
+	return 0
+}
+
+func writeEchoEscapes(b *strings.Builder, arg string) (stop bool) {
+	for j := 0; j < len(arg); j++ {
+		if arg[j] != '\\' || j+1 == len(arg) {
+			b.WriteByte(arg[j])
+			continue
+		}
+		j++
+		switch c := arg[j]; c {
+		case 'a':
+			b.WriteByte('\a')
+		case 'b':
+			b.WriteByte('\b')
+		case 'e', 'E':
+			b.WriteByte(0x1b)
+		case 'f':
+			b.WriteByte('\f')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case 'v':
+			b.WriteByte('\v')
+		case 'c':
+			return true
+		case '\\':
+			b.WriteByte('\\')
+		case '0':
+			k := j + 1
+			for k < len(arg) && k < j+4 && arg[k] >= '0' && arg[k] <= '7' {
+				k++
+			}
+			n, _ := strconv.ParseUint("0"+arg[j+1:k], 8, 8) //nolint:errcheck // digits checked above
+			b.WriteByte(byte(n))
+			j = k - 1
+		case 'x':
+			k := j + 1
+			for k < len(arg) && k < j+3 && isHex(arg[k]) {
+				k++
+			}
+			if k > j+1 {
+				n, _ := strconv.ParseUint(arg[j+1:k], 16, 8) //nolint:errcheck // hex digits checked above
+				b.WriteByte(byte(n))
+				j = k - 1
+			} else {
+				b.WriteString(`\x`)
+			}
+		default:
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		}
+	}
+	return false
+}
+
+func dot(ctx context.Context, p *Proc) int {
+	s := p.Sh
+	if len(p.Args) < 2 {
+		p.Warnf("%s: filename argument required", p.Args[0])
+		return 2
+	}
+	if s.depth >= maxDepth {
+		p.Warnf("%s: maximum recursion depth exceeded", p.Args[0])
+		return 1
+	}
+	name := p.Args[1]
+	dirs := strings.Split(s.Vars["PATH"], ":")
+	if strings.Contains(name, "/") {
+		dirs = []string{""}
+	}
+	for _, dir := range dirs {
+		if data, err := s.FS.ReadFile(s.abs(path.Join(dir, name))); err == nil {
+			s.depth++
+			s.eval(ctx, string(data), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+			s.depth--
+			return s.Status
+		}
+	}
+	if s.Dialect == DialectBash {
+		p.Warnf("%s: %s: No such file or directory", p.Args[0], name)
+	} else {
+		p.Warnf("%s: not found", name)
+	}
+	return 1
+}
+
+func eval(ctx context.Context, p *Proc) int {
+	if p.Sh.depth >= maxDepth {
+		p.Warnf("eval: maximum recursion depth exceeded")
+		return 1
+	}
+	p.Sh.depth++
+	p.Sh.eval(ctx, strings.Join(p.Args[1:], " "), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+	p.Sh.depth--
+	return p.Sh.Status
+}
+
+func execBuiltin(ctx context.Context, p *Proc) int {
+	if len(p.Args) < 2 {
+		return 0
+	}
+	status := p.Sh.exec(ctx, p.Args[1:], p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+	p.Sh.Exited = true
+	return status
+}
+
+func exit(_ context.Context, p *Proc) int {
+	n, ok := p.number(p.Sh.Status)
+	p.Sh.Exited = true
+	if !ok {
+		if p.Sh.Dialect == DialectBash {
+			return 2
+		}
+		return 1
+	}
+	return n & 0xff
+}
+
+func ret(_ context.Context, p *Proc) int {
+	n, ok := p.number(p.Sh.Status)
+	if !ok {
+		return 2
+	}
+	p.Sh.ret = true
+	return n & 0xff
+}
+
+func loopControl(_ context.Context, p *Proc) int {
+	n, ok := p.number(1)
+	if !ok || n <= 0 {
+		return 1
+	}
+	if p.Args[0] == "break" {
+		p.Sh.brk = n
+	} else {
+		p.Sh.cont = n
+	}
+	return 0
+}
+
+// export handles export/readonly when invoked indirectly (e.g. via builtin).
+func export(_ context.Context, p *Proc) int {
+	s := p.Sh
+	if len(p.Args) == 1 {
+		for _, k := range slices.Sorted(maps.Keys(s.Export)) {
+			printf(p.Stdout, "declare -x %s=%q\n", k, s.Vars[k])
+		}
+		return 0
+	}
+	status := 0
+	for _, arg := range p.Args[1:] {
+		if arg == "-p" {
+			for _, k := range slices.Sorted(maps.Keys(s.Export)) {
+				printf(p.Stdout, "declare -x %s=%q\n", k, s.Vars[k])
+			}
+			continue
+		}
+		name, val, hasEq := strings.Cut(arg, "=")
+		if !syntax.ValidName(name) {
+			p.Warnf("%s: `%s': not a valid identifier", p.Args[0], arg)
+			status = 1
+			continue
+		}
+		if hasEq {
+			s.Vars[name] = val
+		}
+		if p.Args[0] == "export" {
+			s.Export[name] = true
+		}
+	}
+	return status
+}
+
+func unset(_ context.Context, p *Proc) int {
+	funcsOnly := false
+	varsOnly := false
+	args := p.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-f":
+			funcsOnly = true
+		case "-v":
+			varsOnly = true
+		case "--":
+			args = args[1:]
+			goto doneFlags
+		default:
+		}
+		args = args[1:]
+	}
+doneFlags:
+	for _, k := range args {
+		if !funcsOnly {
+			delete(p.Sh.Vars, k)
+			delete(p.Sh.Export, k)
+		}
+		if !varsOnly {
+			delete(p.Sh.funcs, k)
+		}
+	}
+	return 0
+}
+
+func set(_ context.Context, p *Proc) int {
+	s := p.Sh
+	args := p.Args[1:]
+	if len(args) == 0 {
+		for _, k := range slices.Sorted(maps.Keys(s.Vars)) {
+			printf(p.Stdout, "%s=%s\n", k, s.Vars[k])
+		}
+		return 0
+	}
+	sawDashDash := false
+	for len(args) > 0 && len(args[0]) > 1 && (args[0][0] == '-' || args[0][0] == '+') {
+		if args[0] == "--" {
+			sawDashDash = true
+			args = args[1:]
+			break
+		}
+		if args[0] == "-o" || args[0] == "+o" {
+			if len(args) >= 2 {
+				args = args[2:]
+				continue
+			}
+		}
+		args = args[1:]
+	}
+	if len(args) > 0 || sawDashDash {
+		s.Params = append([]string{s.Params[0]}, args...)
+	}
+	return 0
+}
+
+func shift(_ context.Context, p *Proc) int {
+	n, ok := p.number(1)
+	if !ok || n < 0 {
+		return 1
+	}
+	s := p.Sh
+	if n > len(s.Params)-1 {
+		if s.Dialect == DialectBash {
+			return 1
+		}
+		p.Warnf("cannot shift")
+		return 1
+	}
+	s.Params = append([]string{s.Params[0]}, s.Params[1+n:]...)
+	return 0
+}
+
+func read(_ context.Context, p *Proc) int {
+	args := p.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-p" && len(args) >= 2 {
+			args = args[2:]
+			continue
+		}
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
+		args = args[1:] // -r, -s, etc.
+	}
+
+	var line []byte
+	var ch [1]byte
+	var err error
+	for { // one byte at a time, so as not to consume input past the line
+		var n int
+		n, err = p.Stdin.Read(ch[:])
+		if n == 1 {
+			if ch[0] == '\n' {
+				break
+			}
+			line = append(line, ch[0])
+		}
+		if err != nil {
+			break
+		}
+	}
+
+	names := args
+	if len(names) == 0 {
+		names = []string{"REPLY"}
+	}
+	fields := strings.FieldsFunc(string(line), func(r rune) bool { return strings.ContainsRune(p.Sh.Vars["IFS"], r) })
+	for i, k := range names {
+		switch {
+		case i == len(names)-1 && i < len(fields):
+			p.Sh.Vars[k] = strings.Join(fields[i:], " ")
+		case i < len(fields):
+			p.Sh.Vars[k] = fields[i]
+		default:
+			p.Sh.Vars[k] = ""
+		}
+	}
+	if err != nil && len(line) == 0 {
+		return 1
+	}
+	return 0
+}
+
+func typ(_ context.Context, p *Proc) int {
+	status := 0
+	for _, name := range p.Args[1:] {
+		if strings.HasPrefix(name, "-") {
+			continue
+		}
+		switch file, err := p.Sh.lookPath(name); {
+		case p.Sh.funcs[name] != nil:
+			printf(p.Stdout, "%s is a function\n", name)
+		case builtin(name, p.Sh.Dialect) != nil:
+			printf(p.Stdout, "%s is a shell builtin\n", name)
+		case syntax.IsKeyword(name):
+			if p.Sh.Dialect == DialectBash {
+				printf(p.Stdout, "%s is a shell keyword\n", name)
+			} else {
+				printf(p.Stdout, "%s is a keyword\n", name)
+			}
+		case err == nil:
+			printf(p.Stdout, "%s is %s\n", name, file)
+		default:
+			if p.Sh.Dialect == DialectBash {
+				p.Warnf("type: %s: not found", name)
+			} else {
+				printf(p.Stdout, "%s not found\n", name)
+			}
+			status = 1
+		}
+	}
+	return status
+}
+
+func commandBuiltin(ctx context.Context, p *Proc) int {
+	args := p.Args[1:]
+	mode := ""
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-v":
+			mode = "v"
+		case "-V":
+			mode = "V"
+		case "--":
+			args = args[1:]
+			goto runCmd
+		default: // -p and unknown flags
+		}
+		args = args[1:]
+	}
+runCmd:
+	if len(args) == 0 {
+		return 0
+	}
+	if mode == "v" || mode == "V" {
+		status := 0
+		for _, name := range args {
+			file, err := p.Sh.lookPath(name)
+			isBuiltin := builtin(name, p.Sh.Dialect) != nil
+			isFunc := p.Sh.funcs[name] != nil
+			switch {
+			case isFunc:
+				if mode == "v" {
+					printf(p.Stdout, "%s\n", name)
+				} else {
+					printf(p.Stdout, "%s is a function\n", name)
+				}
+			case isBuiltin:
+				if mode == "v" {
+					printf(p.Stdout, "%s\n", name)
+				} else {
+					printf(p.Stdout, "%s is a shell builtin\n", name)
+				}
+			case syntax.IsKeyword(name):
+				if mode == "v" {
+					printf(p.Stdout, "%s\n", name)
+				} else {
+					printf(p.Stdout, "%s is a shell keyword\n", name)
+				}
+			case err == nil:
+				if mode == "v" {
+					printf(p.Stdout, "%s\n", file)
+				} else {
+					printf(p.Stdout, "%s is %s\n", name, file)
+				}
+			default:
+				if mode == "V" {
+					p.Warnf("command: %s: not found", name)
+				}
+				status = 1
+			}
+		}
+		return status
+	}
+	if b := builtin(args[0], p.Sh.Dialect); b != nil {
+		sub := *p
+		sub.Args = args
+		return b(ctx, &sub)
+	}
+	return p.Sh.exec(ctx, args, p.Env, fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
+}
+
+func builtinCmd(ctx context.Context, p *Proc) int {
+	if len(p.Args) < 2 {
+		return 0
+	}
+	b := builtin(p.Args[1], p.Sh.Dialect)
+	if b == nil {
+		p.Warnf("builtin: %s: not a shell builtin", p.Args[1])
+		return 1
+	}
+	sub := *p
+	sub.Args = p.Args[1:]
+	return b(ctx, &sub)
+}
+
+func historyBuiltin(_ context.Context, p *Proc) int {
+	args := p.Args[1:]
+	if len(args) > 0 && args[0] == "-c" {
+		p.Sh.History = nil
+		return 0
+	}
+	start := 0
+	if len(args) > 0 {
+		if n, err := strconv.Atoi(args[0]); err == nil && n >= 0 && n < len(p.Sh.History) {
+			start = len(p.Sh.History) - n
+		}
+	}
+	for i := start; i < len(p.Sh.History); i++ {
+		printf(p.Stdout, "%5d  %s\n", i+1, p.Sh.History[i])
+	}
+	return 0
+}
+
+func jobsBuiltin(_ context.Context, p *Proc) int {
+	for i, job := range p.Sh.Jobs() {
+		printf(p.Stdout, "[%d]+  Running                 %s &\n", i+1, job.Cmd)
+	}
+	return 0
+}
+
+func killBuiltin(_ context.Context, p *Proc) int {
+	args := p.Args[1:]
+	if len(args) == 0 {
+		p.Warnf("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]")
+		return 2
+	}
+	if args[0] == "-l" {
+		p.Printf(" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n" +
+			" 6) SIGABRT\t 9) SIGKILL\t15) SIGTERM\n")
+		return 0
+	}
+	if strings.HasPrefix(args[0], "-") {
+		if (args[0] == "-s" || args[0] == "-n") && len(args) >= 2 {
+			args = args[2:]
+		} else {
+			args = args[1:]
+		}
+	}
+	status := 0
+	for _, arg := range args {
+		pid, err := strconv.Atoi(strings.TrimPrefix(arg, "%"))
+		if err != nil {
+			p.Warnf("kill: %s: arguments must be process or job IDs", arg)
+			status = 1
+			continue
+		}
+		if !p.Sh.Kill(pid) {
+			p.Warnf("kill: (%d) - No such process", pid)
+			status = 1
+		}
+	}
+	return status
+}
+
+func printfBuiltin(_ context.Context, proc *Proc) int {
+	if len(proc.Args) < 2 {
+		return 0
+	}
+	format := proc.Args[1]
+	vals := proc.Args[2:]
+	valIdx := 0
+	nextVal := func() string {
+		if valIdx < len(vals) {
+			v := vals[valIdx]
+			valIdx++
+			return v
+		}
+		return ""
+	}
+	var out strings.Builder
+	for idx := 0; idx < len(format); idx++ {
+		switch format[idx] {
+		case '\\':
+			if idx+1 >= len(format) {
+				out.WriteByte('\\')
+				continue
+			}
+			idx++
+			switch format[idx] {
+			case 'n':
+				out.WriteByte('\n')
+			case 't':
+				out.WriteByte('\t')
+			case 'r':
+				out.WriteByte('\r')
+			case '\\':
+				out.WriteByte('\\')
+			case 'x':
+				end := idx + 1
+				for end < len(format) && end < idx+3 && isHex(format[end]) {
+					end++
+				}
+				if end > idx+1 {
+					if val, err := strconv.ParseUint(format[idx+1:end], 16, 8); err == nil {
+						out.WriteByte(byte(val))
+						idx = end - 1
+						continue
+					}
+				}
+				out.WriteString(`\x`)
+			case '0', '1', '2', '3', '4', '5', '6', '7':
+				end := idx + 1
+				for end < len(format) && end < idx+3 && format[end] >= '0' && format[end] <= '7' {
+					end++
+				}
+				if val, err := strconv.ParseUint(format[idx:end], 8, 8); err == nil {
+					out.WriteByte(byte(val))
+					idx = end - 1
+				}
+			default:
+				out.WriteByte('\\')
+				out.WriteByte(format[idx])
+			}
+		case '%':
+			if idx+1 >= len(format) {
+				out.WriteByte('%')
+				continue
+			}
+			if format[idx+1] == '%' {
+				out.WriteByte('%')
+				idx++
+				continue
+			}
+			start := idx
+			idx++
+			for idx < len(format) && strings.ContainsRune("-+ #0123456789.", rune(format[idx])) {
+				idx++
+			}
+			if idx >= len(format) {
+				out.WriteString(format[start:])
+				break
+			}
+			spec := sanitizePrintfSpec(format[start : idx+1])
+			switch format[idx] {
+			case 's':
+				fmt.Fprintf(&out, spec, nextVal())
+			case 'd', 'i', 'u', 'x', 'X', 'o':
+				n, _ := strconv.ParseInt(strings.TrimSpace(nextVal()), 0, 64) //nolint:errcheck // non-numeric formats as 0 in shell printf
+				fmt.Fprintf(&out, spec, n)
+			case 'c':
+				v := nextVal()
+				if v != "" {
+					out.WriteByte(v[0])
+				}
+			default:
+				out.WriteString(spec)
+			}
+		default:
+			out.WriteByte(format[idx])
+		}
+	}
+	proc.Printf("%s", out.String())
+	return 0
+}
+
+// sanitizePrintfSpec rejects excessive field widths or precisions so an
+// attacker cannot exhaust memory with e.g. printf '%999999999s' a.
+func sanitizePrintfSpec(spec string) string {
+	if len(spec) <= 2 {
+		return spec
+	}
+	inner := spec[1 : len(spec)-1]
+	for part := range strings.SplitSeq(inner, ".") {
+		digits := strings.TrimLeft(part, "-+ #0")
+		if len(digits) > 4 {
+			return "%" + spec[len(spec)-1:]
+		}
+	}
+	return spec
+}
+
+func ulimit(_ context.Context, p *Proc) int {
+	switch {
+	case len(p.Args) == 1 || p.Args[1] == "-f":
+		printf(p.Stdout, "%s\n", "unlimited")
+	case p.Args[1] == "-a":
+		if p.Sh.Dialect == DialectBash {
+			printf(p.Stdout, "%s", `core file size          (blocks, -c) unlimited
+data seg size           (kbytes, -d) unlimited
+file size               (blocks, -f) unlimited
+open files                      (-n) 256
+pipe size            (512 bytes, -p) 10
+stack size              (kbytes, -s) 8192
+cpu time               (seconds, -t) unlimited
+max user processes              (-u) 29995
+virtual memory          (kbytes, -v) unlimited
+`)
+		} else {
+			printf(p.Stdout, "%s", `time(seconds)        unlimited
+file(blocks)         unlimited
+data(kbytes)         unlimited
+stack(kbytes)        8192
+coredump(blocks)     unlimited
+nofiles(descriptors) 256
+vmemory(kbytes)      unlimited
+`)
+		}
+	case p.Args[1] == "-n":
+		printf(p.Stdout, "%s\n", "256")
+	default: // the other limits are not reported singly
+	}
+	return 0
+}
+
+func umask(_ context.Context, p *Proc) int {
+	if len(p.Args) == 1 {
+		if p.Sh.Dialect == DialectBash {
+			printf(p.Stdout, "%04o\n", p.Sh.Umask)
+		} else {
+			printf(p.Stdout, "%03o\n", p.Sh.Umask)
+		}
+		return 0
+	}
+	val, err := strconv.ParseUint(p.Args[1], 8, 12)
+	if err != nil {
+		p.Warnf("umask: %s: octal number out of range", p.Args[1])
+		return 1
+	}
+	p.Sh.Umask = int(val)
+	return 0
+}

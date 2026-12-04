@@ -176,7 +176,7 @@ func (a *GitHubAuthenticator) ValidKey(key string) *UserInfo {
 func (a *GitHubAuthenticator) fetchOrgMembers() ([]*UserInfo, error) {
 	var members []*UserInfo
 	opts := &github.ListMembersOptions{
-		ListOptions: github.ListOptions{PerPage: 100},
+		PerPage: 100,
 	}
 
 	for {

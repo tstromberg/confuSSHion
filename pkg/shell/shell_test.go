@@ -1,0 +1,345 @@
+package shell
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"io/fs"
+	"strings"
+	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+// newTestShell returns a non-interactive bash shell for root over a small tree,
+// with cat, sh (ksh93), and bash as native programs and an Unknown that names
+// what it ran.
+func newTestShell(t *testing.T) (sh *Shell, stdout, stderr *strings.Builder) {
+	t.Helper()
+	dir := func() *vfs.Node { return &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512} }
+	bin := func() *vfs.Node {
+		return &vfs.Node{Mode: 0o555, Owner: "bin", Group: "bin", Size: 100, Source: bytes.NewReader(make([]byte, 100))}
+	}
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":                      dir(),
+		"/bin":                   {Mode: fs.ModeSymlink | 0o777, Target: "usr/bin"},
+		"/usr":                   dir(),
+		"/usr/bin":               dir(),
+		"/usr/bin/cat":           bin(),
+		"/usr/bin/vi":            bin(),
+		"/usr/bin/bash":          bin(),
+		"/usr/bin/sparcv7":       dir(),
+		"/usr/bin/sparcv7/ksh93": bin(),
+		"/usr/bin/sh":            {Mode: fs.ModeSymlink | 0o777, Target: "sparcv7/ksh93"},
+		"/root":                  {Mode: fs.ModeDir | 0o700, Owner: "root", Group: "root", Size: 512},
+		"/root/.bash_history":    {Mode: 0o600, Owner: "root", Group: "root", Data: []byte("zpool status\nsvcs -xv\n"), Size: 22},
+		"/tmp":                   {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+		"/etc":                   dir(),
+		"/dev":                   dir(),
+		"/dev/null":              {Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "sys"},
+		"/etc/motd":              {Mode: 0o644, Owner: "root", Group: "sys", Data: []byte("Oracle Corporation\tSunOS 5.11\t11.2\tJune 2014\n"), Size: 45},
+		"/etc/.hidden":           {Mode: 0o644, Owner: "root", Group: "sys", Data: []byte("x"), Size: 1},
+		"/etc/inet":              dir(),
+		"/etc/inet/hosts":        {Mode: 0o444, Owner: "root", Group: "sys", Data: []byte("127.0.0.1 localhost\n"), Size: 20},
+		"/etc/hosts":             {Mode: fs.ModeSymlink | 0o777, Target: "./inet/hosts"},
+	})
+	if err != nil {
+		t.Fatalf("NewBase() error = %v", err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	s := New(fsys, 100, "/root", map[string]string{"PATH": "/usr/bin:/usr/sbin", "HOME": "/root"})
+	var out, errs strings.Builder
+	s.Stdin, s.Stdout, s.Stderr = strings.NewReader(""), &out, &errs
+	cat := func(_ context.Context, p *Proc) int {
+		if len(p.Args) == 1 {
+			io.Copy(p.Stdout, p.Stdin) //nolint:errcheck // test helper
+			return 0
+		}
+		for _, a := range p.Args[1:] {
+			data, err := p.Sh.FS.ReadFile(p.Abs(a))
+			if err != nil {
+				p.Errorf("cat: cannot open %s", a)
+				return 2
+			}
+			p.Stdout.Write(data) //nolint:errcheck // test helper
+		}
+		return 0
+	}
+	s.Cmds = map[string]Command{
+		"/usr/bin/cat":           cat,
+		"/usr/bin/bash":          Bash,
+		"/usr/bin/sparcv7/ksh93": Sh,
+	}
+	s.Unknown = func(_ context.Context, p *Proc) int {
+		printf(p.Stdout, "unknown %s %q\n", p.Path, p.Args)
+		return 0
+	}
+	return s, &out, &errs
+}
+
+func TestRunBash(t *testing.T) {
+	tests := []struct {
+		name, src, out, err string
+		status              int
+	}{
+		{"echo default", `echo hello   world; echo 'a\tb'`, "hello world\na\\tb\n", "", 0},
+		{"echo flags", `echo -n hi; echo -e '!\t\x41\c'; echo -E '\n'`, "hi!\tA\\n\n", "", 0},
+		{"quoting", `x='a  b'; echo $x "$x" '$x' \$x`, "a b a  b $x $x\n", "", 0},
+		{"ansi c quote", `echo $'a\tb\x21'`, "a\tb!\n", "", 0},
+		{"cmd subst", "echo $(echo hi) `echo there`", "hi there\n", "", 0},
+		{"arith exp", `x=3; echo $((1 + x * 4)) $((x += 2)) $((x++)) $x $((10 > 2 ? 7 : 9))`, "13 5 5 6 7\n", "", 0},
+		{"arith cmd", `x=0; (( x++ )); echo $?; (( x == 1 )) && echo ok`, "1\nok\n", "", 0},
+		{"c style for", `for ((i=0; i<4; i++)); do echo -n $i; done; echo`, "0123\n", "", 0},
+		{"negation", `! true; echo $?; ! false; echo $?`, "1\n0\n", "", 0},
+		{"status not found", `true; echo $?; nosuch; echo $?`, "0\n127\n", "bash: nosuch: command not found\n", 0},
+		{"and or", `true && echo y || echo n; nosuch 2>/dev/null || echo n`, "y\nn\n", "", 0},
+		{"if elif", `if [ a == b ]; then echo 1; elif test 1 -lt 2; then echo 2; else echo 3; fi`, "2\n", "", 0},
+		{"double bracket", `s="solaris-11.2"; [[ $s == sol* && -e /etc/motd && ! -z $s && $s =~ 11\.[0-9]+ ]] && echo ok`, "ok\n", "", 0},
+		{"double bracket var set", `unset FOO; [[ -v FOO ]] && echo bad; FOO=""; [[ -v FOO ]] && echo set`, "set\n", "", 0},
+		{"for break", `for i in 1 2 3; do for j in x y; do echo $i$j; break 2; done; done`, "1x\n", "", 0},
+		{"while continue", `n=0; while ((n < 4)); do ((n++)); ((n == 2)) && continue; echo $n; done`, "1\n3\n4\n", "", 0},
+		{"case", `case foo.tar in *.gz) echo gz;; *.tar|*.tgz) echo tar;; esac`, "tar\n", "", 0},
+		{"function local", `x=outer; f() { local x=inner; echo "$# $1 $x"; return 3; }; f a b; echo "$? $x"`, "2 a inner\n3 outer\n", "", 0},
+		{"param ops", `s="/usr/bin/bash"; echo ${#s} ${s#*/} ${s##*/} ${s%/*} "[${s%%/*}]" ${s/bin/sbin} ${s:1:3}`, "13 usr/bin/bash bash /usr/bin [] /usr/sbin/bash usr\n", "", 0},
+		{"param case", `v=hello; echo ${v^} ${v^^}`, "Hello HELLO\n", "", 0},
+		{"default assign", `echo ${U:-dflt} ${U-unset} ${A:=set}; echo $A`, "dflt unset set\nset\n", "", 0},
+		{"error unset", `echo ${Q:?}; echo after`, "after\n", "bash: Q: parameter null or not set\n", 0},
+		{"tilde", `cd /tmp; cd ~; pwd; echo ~/sub`, "/root\n/root/sub\n", "", 0},
+		{"cd dash", `cd /tmp; cd -; pwd`, "/root\n/root\n", "", 0},
+		{"export assign", `export FOO=bar; bash -c 'echo $FOO'`, "bar\n", "", 0},
+		{"typeset ps1", `typeset +x PS1='\u@\h:\w\$ '; echo "$PS1"`, `\u@\h:\w\$ ` + "\n", "", 0},
+		{"test -e", `[ -e /etc/motd -a -L /bin -a -O /root ] && echo ok`, "ok\n", "", 0},
+		{"glob", `cd /etc; echo *; echo .h*; echo /usr/*/c?t; echo none*`, "hosts inet motd\n.hidden\n/usr/bin/cat\nnone*\n", "", 0},
+		{"at", `set -- 'a b' c; for i in "$@"; do echo "<$i>"; done; echo $#`, "<a b>\n<c>\n2\n", "", 0},
+		{"pipe and pipeall", `echo piped | cat; cat /nope |& cat`, "piped\ncat: cannot open /nope\n", "", 0},
+		{"redirect and herestring", `cat <<< "hello $HOME"; echo one > /tmp/f; echo two >> /tmp/f; cat < /tmp/f`, "hello /root\none\ntwo\n", "", 0},
+		{"redirect both", `cat /nope &> /tmp/both; cat /tmp/both`, "cat: cannot open /nope\n", "", 0},
+		{"cannot create", `echo x > /nodir/f`, "", "bash: /nodir/f: No such file or directory\n", 1},
+		{"heredoc", "x=v\ncat <<EOF\n$x\nEOF\ncat <<'EOF'\n$x\nEOF\n", "v\n$x\n", "", 0},
+		{"read", "read -r x y <<< 'a b c'; echo $y", "b c\n", "", 0},
+		{"subshell", `x=1; (x=2; cd /tmp); echo $x; pwd`, "1\n/root\n", "", 0},
+		{"command -v", `command -v cd cat nosuch; echo $?`, "cd\n/usr/bin/cat\n1\n", "", 0},
+		{"type", `type cd cat nosuch`, "cd is a shell builtin\ncat is /usr/bin/cat\n", "bash: type: nosuch: not found\n", 1},
+		{"printf", `printf '%s=%02d\n' n 7`, "n=07\n", "", 0},
+		{"umask", `umask; umask 077; umask`, "0022\n0077\n", "", 0},
+		{"syntax error", `fi`, "", "bash: syntax error near unexpected token `fi'\n", 2},
+		{"unterminated", `if true; then`, "", "bash: syntax error: unexpected end of file\n", 2},
+		{"unknown program", `vi /etc/motd`, "unknown /usr/bin/vi [\"vi\" \"/etc/motd\"]\n", "", 0},
+		{"exit status", `echo a; exit 42; echo b`, "a\n", "", 42},
+		{"endless loop", `while true; do :; done; echo done`, "", "", 0},
+		{"endless arith loop", `while ((1)); do ((1)); done`, "", "", 0},
+		{"recursive func", `f() { f; }; f`, "", "bash: f: maximum function nesting level exceeded\n", 1},
+		{"recursive arith", `a=b; b=a; echo $((a))`, "", "bash: expression recursion level exceeded\n", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, out, errs := newTestShell(t)
+			gotStatus := s.RunCommand(t.Context(), tt.src)
+			if out.String() != tt.out {
+				t.Errorf("stdout = %q, want %q", out, tt.out)
+			}
+			if errs.String() != tt.err {
+				t.Errorf("stderr = %q, want %q", errs, tt.err)
+			}
+			if gotStatus != tt.status {
+				t.Errorf("status = %d, want %d", gotStatus, tt.status)
+			}
+		})
+	}
+}
+
+func TestKsh93Dialect(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	s.RunCommand(t.Context(), `sh -c 'echo "a\tb\c"; echo -n X; umask; nosuch; echo $?'`)
+	if want := "a\tbX022\n127\n"; out.String() != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	if want := "sh: nosuch: not found\n"; errs.String() != want {
+		t.Errorf("stderr = %q, want %q", errs, want)
+	}
+}
+
+func TestScripts(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	steps := []string{
+		`printf '#!/usr/bin/sh\necho script $1\n' > /tmp/a`,
+		`/tmp/a x`, // not executable
+		`printf 'echo plain\n' > /tmp/b`,
+		`printf '#!/usr/bin/nope\n' > /tmp/c`,
+	}
+	for _, src := range steps {
+		s.Run(t.Context(), src)
+	}
+	if want := "bash: /tmp/a: Permission denied\n"; errs.String() != want {
+		t.Errorf("stderr = %q, want %q", errs, want)
+	}
+	errs.Reset()
+
+	for _, p := range []string{"/tmp/a", "/tmp/b", "/tmp/c"} {
+		if err := s.FS.Chmod(p, 0o755); err != nil {
+			t.Fatalf("Chmod(%s) error = %v", p, err)
+		}
+	}
+	s.Run(t.Context(), `/tmp/a x; cd /tmp; ./b; ./c`)
+	if want := "script x\nplain\n"; out.String() != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	if want := "bash: ./c: /usr/bin/nope: bad interpreter: No such file or directory\n"; errs.String() != want {
+		t.Errorf("stderr = %q, want %q", errs, want)
+	}
+}
+
+func TestInteractiveSession(t *testing.T) {
+	s, out, _ := newTestShell(t)
+	tty := &scriptTTY{
+		lines: []string{
+			"if true",
+			"then",
+			"echo multi",
+			"fi",
+			"history",
+			"exit 7",
+		},
+	}
+	s.TTY = tty
+	status := s.RunInteractive(t.Context(), nil, func(sh *Shell) string {
+		return "root@t4:" + sh.Dir + "# "
+	})
+	if status != 7 {
+		t.Errorf("RunInteractive() status = %d, want 7", status)
+	}
+	if !strings.Contains(out.String(), "multi\n") {
+		t.Errorf("stdout missing multi-line output: %q", out.String())
+	}
+	// History should include entries loaded from /root/.bash_history plus session commands.
+	if !strings.Contains(out.String(), "zpool status") || !strings.Contains(out.String(), "history") {
+		t.Errorf("history output missing expected entries: %q", out.String())
+	}
+	if len(tty.prompts) < 4 || tty.prompts[0] != "root@t4:/root# " || tty.prompts[1] != "> " {
+		t.Errorf("prompts = %q", tty.prompts)
+	}
+}
+
+func TestInteractiveTerminal(t *testing.T) {
+	s, _, _ := newTestShell(t)
+	// Send "echo hexx\b\bllo\r" (backspace editing), then up-arrow + enter (history), then Ctrl-D (EOF).
+	in := bytes.NewBufferString("echo hexx\x7f\x7fllo\r\x1b[A\r\x04")
+	var out bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{in, &out}
+	status := s.RunInteractive(t.Context(), rw, func(*Shell) string { return "# " })
+	if status != 0 {
+		t.Errorf("RunInteractive(term) status = %d, want 0", status)
+	}
+	if strings.Count(out.String(), "hello") < 2 {
+		t.Errorf("terminal output did not echo edited + recalled command:\n%q", out.String())
+	}
+}
+
+func TestUnsupportedLogging(t *testing.T) {
+	s, _, _ := newTestShell(t)
+	var kinds []string
+	s.OnUnsupported = func(kind, _ string) {
+		kinds = append(kinds, kind)
+	}
+	s.RunCommand(t.Context(), `a=(one two); echo ${!a}`)
+	if len(kinds) < 2 {
+		t.Errorf("OnUnsupported recorded %v, want at least 2 entries", kinds)
+	}
+}
+
+func TestJobs(t *testing.T) {
+	s, out, _ := newTestShell(t)
+	s.Run(t.Context(), `true & true & jobs`)
+	jobs := s.Jobs()
+	if len(jobs) != 2 || jobs[0].Cmd != "true" {
+		t.Fatalf("Jobs() = %+v, want two jobs running true", jobs)
+	}
+	if !strings.Contains(out.String(), "[1] ") || !strings.Contains(out.String(), "Running") {
+		t.Errorf("jobs output = %q", out.String())
+	}
+	pid := jobs[0].PID
+	if !s.Kill(pid) || s.Kill(pid) {
+		t.Errorf("Kill() should succeed once")
+	}
+	if got := s.Vars["?"]; got != "" {
+		t.Errorf("$? leaked into Vars: %q", got)
+	}
+}
+
+type scriptTTY struct {
+	lines   []string
+	prompts []string
+	idx     int
+}
+
+func (t *scriptTTY) SetPrompt(p string) {
+	t.prompts = append(t.prompts, p)
+}
+
+func (t *scriptTTY) ReadLine() (string, error) {
+	if t.idx >= len(t.lines) {
+		return "", io.EOF
+	}
+	line := t.lines[t.idx]
+	t.idx++
+	return line, nil
+}
+
+func (t *scriptTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+
+func TestRunInteractiveCallbacks(t *testing.T) {
+	s, out, _ := newTestShell(t)
+	s.TTY = &scriptTTY{lines: []string{"echo hello world", "false"}}
+	var started []string
+	type recorded struct {
+		cmd, output string
+		exitCode    int
+	}
+	var done []recorded
+	s.OnCommandStart = func(cmd string) {
+		started = append(started, cmd)
+	}
+	s.OnCommand = func(cmd, output string, exitCode int) {
+		done = append(done, recorded{cmd: cmd, output: output, exitCode: exitCode})
+	}
+	status := s.RunInteractive(t.Context(), nil, func(*Shell) string { return "$ " })
+	if status != 1 {
+		t.Fatalf("RunInteractive status = %d, want 1", status)
+	}
+	if len(started) != 2 || started[0] != "echo hello world" || started[1] != "false" {
+		t.Errorf("OnCommandStart = %v", started)
+	}
+	if len(done) != 2 || done[0].output != "hello world\n" || done[0].exitCode != 0 || done[1].exitCode != 1 {
+		t.Errorf("OnCommand = %+v", done)
+	}
+	if out.String() != "hello world\nlogout\n" {
+		t.Errorf("stdout = %q, want %q", out.String(), "hello world\nlogout\n")
+	}
+}
+
+func TestMatch(t *testing.T) {
+	tests := []struct {
+		pat, s string
+		want   bool
+	}{
+		{"*.c", "a.c", true},
+		{"*", "a/b", true},
+		{"?", "ab", false},
+		{"[a-c]x", "bx", true},
+		{"[!a-c]x", "bx", false},
+		{"[^a-c]x", "bx", false},
+		{"[]]", "]", true},
+		{`\*`, "*", true},
+		{`\*`, "a", false},
+		{"[", "[", true},
+		{"a.b", "axb", false},
+	}
+	for _, tt := range tests {
+		if got := match(tt.pat, tt.s); got != tt.want {
+			t.Errorf("match(%q, %q) = %v, want %v", tt.pat, tt.s, got, tt.want)
+		}
+	}
+}

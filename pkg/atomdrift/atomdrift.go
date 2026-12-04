@@ -1,0 +1,396 @@
+// Package atomdrift uploads captured honeypot files to the Atomdrift Beamline
+// API for analysis and verdict retrieval.
+package atomdrift
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"k8s.io/klog/v2"
+)
+
+const (
+	// DefaultURL is the production Atomdrift Beamline API base URL.
+	DefaultURL = "https://api.atomdrift.org"
+
+	// OriginHeader identifies confuSSHion to Beamline.
+	OriginHeader = "confusshion"
+
+	maxAttempts   = 4
+	maxNDJSONLine = 2 << 20
+	maxRetryWait  = 30 * time.Second
+)
+
+// Verdict holds the parsed top-level fields and raw JSON of a Beamline answer.
+type Verdict struct {
+	Status   string `json:"status"`
+	SHA256   string `json:"sha256,omitempty"`
+	Severity string `json:"severity,omitempty"`
+	Cause    string `json:"cause,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Label    string `json:"label,omitempty"`
+	RawJSON  string `json:"-"`
+	FiresAt  int    `json:"fires_at,omitempty"`
+}
+
+// Client talks to a Beamline API server.
+type Client struct {
+	HTTP        *http.Client
+	BaseURL     string
+	Token       string
+	BaseBackoff time.Duration
+}
+
+// NewClient creates a Beamline client targeting baseURL (defaults to
+// DefaultURL) with an optional bearer token.
+func NewClient(baseURL, token string) *Client {
+	if baseURL == "" {
+		baseURL = DefaultURL
+	}
+	return &Client{
+		HTTP:        &http.Client{Timeout: 5 * time.Minute},
+		BaseURL:     strings.TrimRight(baseURL, "/"),
+		Token:       token,
+		BaseBackoff: 2 * time.Second,
+	}
+}
+
+// Analyze looks up data by SHA-256 and, if unanalyzed, uploads it to
+// /v1/analyze. Transient conditions (cut-short NDJSON stream, 429 with
+// Retry-After, or unavailable with cause saturated/mixed) are retried with
+// backoff.
+func (c *Client) Analyze(ctx context.Context, data []byte) (*Verdict, error) {
+	sum := sha256.Sum256(data)
+	hexHash := hex.EncodeToString(sum[:])
+
+	verdict, err := c.lookupWithRetry(ctx, hexHash)
+	if err != nil {
+		return nil, err
+	}
+	if verdict.Status != "unanalyzed" {
+		return verdict, nil
+	}
+	return c.uploadWithRetry(ctx, data)
+}
+
+func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict, error) {
+	var lastErr error
+	for attempt := range maxAttempts {
+		res, err := c.lookupOnce(ctx, hexHash)
+		if err == nil && !res.retryable {
+			return res.verdict, nil
+		}
+		lastErr = err
+		if !res.retryable || attempt == maxAttempts-1 {
+			if res.verdict != nil {
+				return res.verdict, nil
+			}
+			return nil, lastErr
+		}
+		if err := c.sleepBackoff(ctx, attempt, res.retryAfter); err != nil {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+func (c *Client) uploadWithRetry(ctx context.Context, data []byte) (*Verdict, error) {
+	var lastErr error
+	for attempt := range maxAttempts {
+		res, err := c.uploadOnce(ctx, data)
+		if err == nil && !res.retryable {
+			return res.verdict, nil
+		}
+		lastErr = err
+		if !res.retryable || attempt == maxAttempts-1 {
+			if res.verdict != nil {
+				return res.verdict, nil
+			}
+			return nil, lastErr
+		}
+		if err := c.sleepBackoff(ctx, attempt, res.retryAfter); err != nil {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+type attemptResult struct {
+	verdict    *Verdict
+	retryAfter time.Duration
+	retryable  bool
+}
+
+func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult, error) {
+	reqURL := c.BaseURL + "/v1/lookup?sha256=" + hexHash
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
+	if err != nil {
+		return attemptResult{}, err
+	}
+	c.setHeaders(req)
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return attemptResult{retryable: true}, fmt.Errorf("beamline lookup: %w", err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only response body
+
+	return handleStatusAndJSON(resp)
+}
+
+func (c *Client) uploadOnce(ctx context.Context, data []byte) (attemptResult, error) {
+	reqURL := c.BaseURL + "/v1/analyze"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(data))
+	if err != nil {
+		return attemptResult{}, err
+	}
+	req.ContentLength = int64(len(data))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	c.setHeaders(req)
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return attemptResult{retryable: true}, fmt.Errorf("beamline analyze: %w", err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only response body
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return attemptResult{
+			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			retryable:  true,
+		}, errors.New("beamline quota exceeded (429)")
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // diagnostic body
+		return attemptResult{retryable: resp.StatusCode >= 500},
+			fmt.Errorf("beamline analyze %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+
+	verdict, err := readNDJSONVerdict(resp.Body)
+	if err != nil {
+		return attemptResult{retryable: true}, err
+	}
+	if verdict == nil {
+		// Stream ended before any line carried "status": cut short, retry.
+		return attemptResult{retryable: true}, errors.New("beamline stream ended without status")
+	}
+	if verdict.Status == "unavailable" {
+		return attemptResult{
+			verdict:   verdict,
+			retryable: shouldRetryUnavailable(verdict.Cause),
+		}, fmt.Errorf("beamline unavailable: %s", verdict.Cause)
+	}
+	return attemptResult{verdict: verdict}, nil
+}
+
+func handleStatusAndJSON(resp *http.Response) (attemptResult, error) {
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return attemptResult{
+			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			retryable:  true,
+		}, errors.New("beamline quota exceeded (429)")
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxNDJSONLine))
+	if err != nil {
+		return attemptResult{retryable: true}, fmt.Errorf("read beamline lookup: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return attemptResult{retryable: resp.StatusCode >= 500},
+			fmt.Errorf("beamline lookup %s: %s", resp.Status, strings.TrimSpace(string(raw)))
+	}
+	var verdict Verdict
+	if err := json.Unmarshal(raw, &verdict); err != nil {
+		return attemptResult{}, fmt.Errorf("decode beamline lookup: %w", err)
+	}
+	verdict.RawJSON = strings.TrimSpace(string(raw))
+	if verdict.Status == "unavailable" {
+		return attemptResult{
+			verdict:   &verdict,
+			retryable: shouldRetryUnavailable(verdict.Cause),
+		}, fmt.Errorf("beamline unavailable: %s", verdict.Cause)
+	}
+	return attemptResult{verdict: &verdict}, nil
+}
+
+func readNDJSONVerdict(r io.Reader) (*Verdict, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxNDJSONLine)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var v Verdict
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			continue
+		}
+		if v.Status != "" {
+			v.RawJSON = line
+			return &v, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read beamline stream: %w", err)
+	}
+	return nil, nil //nolint:nilnil // nil verdict signals truncated stream without status
+}
+
+func shouldRetryUnavailable(cause string) bool {
+	return cause == "saturated" || cause == "mixed"
+}
+
+func parseRetryAfter(hdr string) time.Duration {
+	if hdr == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(strings.TrimSpace(hdr)); err == nil && secs > 0 {
+		return min(time.Duration(secs)*time.Second, maxRetryWait)
+	}
+	return 0
+}
+
+func (c *Client) setHeaders(req *http.Request) {
+	req.Header.Set("Atomdrift-Origin", OriginHeader)
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (c *Client) sleepBackoff(ctx context.Context, attempt int, retryAfter time.Duration) error {
+	wait := retryAfter
+	if wait <= 0 {
+		base := c.BaseBackoff
+		if base <= 0 {
+			base = 2 * time.Second
+		}
+		wait = min(base<<uint(attempt), maxRetryWait)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+type uploadJob struct {
+	sha256 []byte
+	data   []byte
+}
+
+// Uploader manages a bounded background queue and worker pool for uploading
+// captured samples to Atomdrift without blocking SSH sessions.
+type Uploader struct {
+	client    *Client
+	onVerdict func(digest []byte, verdict *Verdict)
+	queue     chan uploadJob
+	seen      map[string]bool
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	workers   int
+}
+
+// NewUploader returns an async uploader with queueSize capacity and workerCount
+// concurrent workers.
+func NewUploader(client *Client, queueSize, workerCount int, onVerdict func(digest []byte, verdict *Verdict)) *Uploader {
+	if queueSize <= 0 {
+		queueSize = 256
+	}
+	if workerCount <= 0 {
+		workerCount = 2
+	}
+	return &Uploader{
+		client:    client,
+		onVerdict: onVerdict,
+		queue:     make(chan uploadJob, queueSize),
+		seen:      make(map[string]bool),
+		workers:   workerCount,
+	}
+}
+
+// Start launches the background worker goroutines until ctx is cancelled or
+// Close is called.
+func (u *Uploader) Start(ctx context.Context) {
+	for range u.workers {
+		u.wg.Add(1)
+		go u.worker(ctx)
+	}
+}
+
+// Enqueue schedules a sample for upload if its digest has not already been
+// queued and the queue has room.
+func (u *Uploader) Enqueue(digest, data []byte) bool {
+	if u == nil || u.client == nil || len(data) == 0 {
+		return false
+	}
+	hexKey := hex.EncodeToString(digest)
+	u.mu.Lock()
+	if u.seen[hexKey] {
+		u.mu.Unlock()
+		return false
+	}
+	u.seen[hexKey] = true
+	u.mu.Unlock()
+
+	job := uploadJob{
+		sha256: append([]byte(nil), digest...),
+		data:   append([]byte(nil), data...),
+	}
+	select {
+	case u.queue <- job:
+		return true
+	default:
+		u.mu.Lock()
+		delete(u.seen, hexKey)
+		u.mu.Unlock()
+		klog.Warningf("atomdrift upload queue full; dropping %s", hexKey)
+		return false
+	}
+}
+
+// Close stops accepting new uploads and waits for workers to drain.
+func (u *Uploader) Close() {
+	close(u.queue)
+	u.wg.Wait()
+}
+
+func (u *Uploader) worker(ctx context.Context) {
+	defer u.wg.Done()
+	for job := range u.queue {
+		if ctx.Err() != nil {
+			return
+		}
+		hexHash := hex.EncodeToString(job.sha256)
+		verdict, err := u.client.Analyze(ctx, job.data)
+		if err != nil {
+			klog.Errorf("atomdrift upload %s failed: %v", hexHash, err)
+			continue
+		}
+		klog.Infof("atomdrift verdict sha256=%s status=%s severity=%s fires_at=%d https://sha256.is/%s",
+			hexHash, verdict.Status, verdict.Severity, verdict.FiresAt, hexHash)
+		if u.onVerdict != nil {
+			u.onVerdict(job.sha256, verdict)
+		}
+	}
+}

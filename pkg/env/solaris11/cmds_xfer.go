@@ -1,0 +1,452 @@
+package solaris11
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/xfer"
+)
+
+const (
+	wgetUserAgent = "Wget/1.15 (solaris2.11)"
+	curlUserAgent = "curl/7.36.0"
+)
+
+func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
+	var outFile string
+	var prefixDir string
+	quiet := false
+	userAgent := wgetUserAgent
+	var urls []string
+
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-O" && i+1 < len(proc.Args):
+			i++
+			outFile = proc.Args[i]
+		case strings.HasPrefix(arg, "-O") && len(arg) > 2:
+			outFile = arg[2:]
+		case arg == "-P" && i+1 < len(proc.Args):
+			i++
+			prefixDir = proc.Args[i]
+		case arg == "-U" && i+1 < len(proc.Args):
+			i++
+			userAgent = proc.Args[i]
+		case arg == "-q" || arg == "--quiet":
+			quiet = true
+		case (arg == "-T" || arg == "-t" || arg == "-o") && i+1 < len(proc.Args):
+			i++
+		case strings.HasPrefix(arg, "-"):
+			// Accept common flags like --no-check-certificate, -c, -nc, -S.
+		default:
+			urls = append(urls, arg)
+		}
+	}
+	if len(urls) == 0 {
+		proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
+		return 1
+	}
+
+	status := 0
+	for _, rawURL := range urls {
+		fullURL := normalizeURL(rawURL)
+		parsed, err := url.Parse(fullURL)
+		if err != nil || parsed.Host == "" {
+			proc.Errorf("wget: unable to resolve host address '%s'", rawURL)
+			status = 4
+			continue
+		}
+		if !quiet {
+			proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
+			proc.Errorf("Resolving %s...", parsed.Hostname())
+		}
+		if e.Fetcher == nil {
+			if !quiet {
+				proc.Errorf("Connecting to %s... failed: Connection timed out.", parsed.Hostname())
+			}
+			status = 4
+			continue
+		}
+		resp, err := e.Fetcher.Get(ctx, fullURL, userAgent)
+		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+			if !quiet {
+				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
+			}
+			status = 4
+			continue
+		}
+		if !quiet {
+			proc.Errorf("Connecting to %s|%s|... connected.", parsed.Hostname(), resp.Addr)
+			proc.Errorf("HTTP request sent, awaiting response... %s", resp.Status)
+		}
+		if resp.Code >= 400 {
+			if !quiet {
+				proc.Errorf("%s ERROR %s.", time.Now().UTC().Format("2006-01-02 15:04:05"), resp.Status)
+			}
+			status = 8
+			continue
+		}
+		if outFile == "-" {
+			writeBytes(proc.Stdout, resp.Body)
+			continue
+		}
+		destName := outFile
+		if destName == "" {
+			destName = urlBaseName(parsed)
+			if prefixDir != "" {
+				destName = path.Join(prefixDir, destName)
+			}
+		}
+		if err := proc.Sh.FS.WriteFile(proc.Abs(destName), resp.Body, 0o644, false); err != nil {
+			proc.Errorf("%s: %s", destName, vfsErrMsg(err))
+			status = 3
+			continue
+		}
+		if !quiet {
+			proc.Errorf("Length: %d [%s]", len(resp.Body), resp.Type)
+			proc.Errorf("Saving to: '%s'\n", destName)
+			proc.Errorf("'%s' saved [%d/%d]", destName, len(resp.Body), len(resp.Body))
+		}
+	}
+	return status
+}
+
+type curlOpts struct {
+	outFile    string
+	userAgent  string
+	urls       []string
+	remoteName bool
+	silent     bool
+	failErr    bool
+	headOnly   bool
+	showHeader bool
+}
+
+func parseCurlArgs(args []string) curlOpts {
+	opts := curlOpts{userAgent: curlUserAgent}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-o" && i+1 < len(args):
+			i++
+			opts.outFile = args[i]
+		case arg == "-A" && i+1 < len(args):
+			i++
+			opts.userAgent = args[i]
+		case (arg == "-X" || arg == "-H" || arg == "-d" || arg == "-m" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
+			i++
+		case len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--"):
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'O':
+					opts.remoteName = true
+				case 's':
+					opts.silent = true
+				case 'f':
+					opts.failErr = true
+				case 'I':
+					opts.headOnly = true
+				case 'i':
+					opts.showHeader = true
+				default:
+				}
+			}
+		case strings.HasPrefix(arg, "--"):
+			if arg == "--silent" {
+				opts.silent = true
+			}
+		default:
+			opts.urls = append(opts.urls, arg)
+		}
+	}
+	return opts
+}
+
+func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
+	opts := parseCurlArgs(proc.Args[1:])
+	if len(opts.urls) == 0 {
+		proc.Errorf("curl: try 'curl --help' for more information")
+		return 2
+	}
+
+	status := 0
+	for _, rawURL := range opts.urls {
+		fullURL := normalizeURL(rawURL)
+		parsed, err := url.Parse(fullURL)
+		if err != nil || parsed.Host == "" {
+			if !opts.silent {
+				proc.Errorf("curl: (6) Could not resolve host: %s", rawURL)
+			}
+			status = 6
+			continue
+		}
+		if e.Fetcher == nil {
+			if !opts.silent {
+				proc.Errorf("curl: (7) Failed to connect to %s: Connection timed out", parsed.Hostname())
+			}
+			status = 7
+			continue
+		}
+		start := time.Now()
+		resp, err := e.Fetcher.Get(ctx, fullURL, opts.userAgent)
+		elapsed := max(time.Since(start), time.Millisecond)
+		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+			if !opts.silent {
+				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())
+			}
+			status = 7
+			continue
+		}
+		if opts.failErr && resp.Code >= 400 {
+			if !opts.silent {
+				proc.Errorf("curl: (22) The requested URL returned error: %s", resp.Status)
+			}
+			status = 22
+			continue
+		}
+		if opts.headOnly {
+			proc.Printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
+				resp.Status, resp.Type, len(resp.Body))
+			continue
+		}
+		dest := opts.outFile
+		if dest == "" && opts.remoteName {
+			dest = urlBaseName(parsed)
+		}
+		if dest == "" || dest == "-" {
+			if opts.showHeader {
+				proc.Printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
+					resp.Status, resp.Type, len(resp.Body))
+			}
+			writeBytes(proc.Stdout, resp.Body)
+			continue
+		}
+		if err := proc.Sh.FS.WriteFile(proc.Abs(dest), resp.Body, 0o644, false); err != nil {
+			if !opts.silent {
+				proc.Errorf("curl: (23) Failed writing body (%s)", vfsErrMsg(err))
+			}
+			status = 23
+			continue
+		}
+		if !opts.silent {
+			printCurlProgress(proc, len(resp.Body), elapsed)
+		}
+	}
+	return status
+}
+
+func printCurlProgress(proc *shell.Proc, size int, elapsed time.Duration) {
+	secs := elapsed.Seconds()
+	rate := int(float64(size) / secs)
+	if rate <= 0 {
+		rate = size
+	}
+	spent := fmtDurationHMS(elapsed)
+	proc.Errorf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current")
+	proc.Errorf("                                 Dload  Upload   Total   Spent    Left  Speed")
+	proc.Errorf("100 %5s  100 %5s    0     0  %6s      0 %s %s --:--:-- %6s",
+		formatCurlSize(size), formatCurlSize(size), formatCurlSize(rate), spent, spent, formatCurlSize(rate))
+}
+
+func formatCurlSize(n int) string {
+	switch {
+	case n >= 1024*1024:
+		return strconv.Itoa(n/(1024*1024)) + "M"
+	case n >= 100000:
+		return strconv.Itoa(n/1024) + "k"
+	default:
+		return strconv.Itoa(n)
+	}
+}
+
+func fmtDurationHMS(d time.Duration) string {
+	total := int(d.Seconds())
+	if total <= 0 {
+		return "--:--:--"
+	}
+	h := total / 3600
+	m := (total % 3600) / 60
+	s := total % 60
+	return strconv.Itoa(h/10) + strconv.Itoa(h%10) + ":" +
+		strconv.Itoa(m/10) + strconv.Itoa(m%10) + ":" +
+		strconv.Itoa(s/10) + strconv.Itoa(s%10)
+}
+
+func normalizeURL(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return "http://" + raw
+	}
+	return raw
+}
+
+func urlBaseName(u *url.URL) string {
+	base := path.Base(u.Path)
+	if base == "" || base == "/" || base == "." {
+		return "index.html"
+	}
+	return base
+}
+
+func (e *Env) recordOutbound(tool string, args []string) {
+	if e.OnOutbound != nil {
+		e.OnOutbound(tool, args)
+	}
+}
+
+func (e *Env) cmdSSH(_ context.Context, p *shell.Proc) int {
+	e.recordOutbound("ssh", p.Args[1:])
+	host := firstPositional(p.Args[1:], "-p", "-l", "-i", "-o", "-F", "-b", "-c", "-D", "-L", "-R")
+	if host == "" {
+		p.Errorf("usage: ssh [-1246AaCfgKkMNnqsTtVvXxYy] [-l login_name] [-p port] [user@]hostname [command]")
+		return 255
+	}
+	if _, h, ok := strings.Cut(host, "@"); ok {
+		host = h
+	}
+	p.Errorf("ssh: connect to host %s port 22: Connection timed out", host)
+	return 255
+}
+
+func (e *Env) cmdScp(ctx context.Context, proc *shell.Proc) int {
+	e.recordOutbound("scp", proc.Args[1:])
+	port := 22
+	var keyFile string
+	var recursive, preserve bool
+	var pos []string
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-P" && i+1 < len(proc.Args):
+			i++
+			if n, err := strconv.Atoi(proc.Args[i]); err == nil && n > 0 {
+				port = n
+			}
+		case arg == "-i" && i+1 < len(proc.Args):
+			i++
+			keyFile = proc.Args[i]
+		case (arg == "-o" || arg == "-c" || arg == "-F" || arg == "-l" || arg == "-S") && i+1 < len(proc.Args):
+			i++
+		case len(arg) > 1 && arg[0] == '-':
+			if strings.Contains(arg, "r") {
+				recursive = true
+			}
+			if strings.Contains(arg, "p") {
+				preserve = true
+			}
+		default:
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) < 2 {
+		proc.Errorf("usage: scp [-1246BCpqrv] [-P port] [[user@]host1:]file1 ... [[user@]host2:]file2")
+		return 1
+	}
+
+	src, dst := pos[0], pos[len(pos)-1]
+	srcRem, srcRemote := xfer.ParseRemote(src)
+	dstRem, dstRemote := xfer.ParseRemote(dst)
+	if !srcRemote && !dstRemote {
+		// Both paths are local: delegate to cp semantics.
+		if err := copyPath(proc.Sh.FS, proc.Abs(src), proc.Abs(dst), recursive); err != nil {
+			proc.Errorf("scp: %s: %s", src, vfsErrMsg(err))
+			return 1
+		}
+		return 0
+	}
+	if srcRemote && dstRemote {
+		proc.Errorf("scp: remote-to-remote copy not supported")
+		return 1
+	}
+
+	opts := xfer.OutboundOpts{
+		Port:      port,
+		Recursive: recursive,
+		Preserve:  preserve,
+	}
+	if srcRemote {
+		opts.User, opts.Host, opts.RemotePath = srcRem.User, srcRem.Host, srcRem.Path
+	} else {
+		opts.User, opts.Host, opts.RemotePath = dstRem.User, dstRem.Host, dstRem.Path
+	}
+	if opts.User == "" {
+		opts.User = proc.Sh.FS.User
+	}
+	if keyFile != "" {
+		if data, err := proc.Sh.FS.ReadFile(proc.Abs(keyFile)); err == nil {
+			opts.KeyPEM = data
+		}
+	}
+	if len(opts.KeyPEM) == 0 && proc.Sh.TTY != nil {
+		if pw, err := proc.Sh.TTY.ReadPassword(opts.User + "@" + opts.Host + "'s password: "); err == nil {
+			opts.Password = pw
+			e.recordOutbound("scp-auth", []string{opts.User + "@" + opts.Host, pw})
+		}
+	}
+
+	if e.SCP == nil {
+		proc.Errorf("ssh: connect to host %s port %d: Connection timed out\nlost connection", opts.Host, port)
+		return 1
+	}
+	var err error
+	if srcRemote {
+		err = e.SCP.Fetch(ctx, opts, proc.Sh.FS, proc.Abs(dst))
+	} else {
+		err = e.SCP.Push(ctx, opts, proc.Sh.FS, proc.Abs(src))
+	}
+	if err != nil {
+		if errors.Is(err, fetch.ErrForbidden) {
+			proc.Errorf("ssh: connect to host %s port %d: Connection refused\nlost connection", opts.Host, port)
+			return 1
+		}
+		proc.Errorf("scp: %v", err)
+		return 1
+	}
+	return 0
+}
+
+func (e *Env) cmdTelnet(_ context.Context, p *shell.Proc) int {
+	e.recordOutbound("telnet", p.Args[1:])
+	host := firstPositional(p.Args[1:], "-l")
+	if host == "" {
+		p.Errorf("usage: telnet [-8EFKLacdfrx] [-l user] [host [port]]")
+		return 1
+	}
+	p.Printf("Trying %s...\n", host)
+	p.Errorf("telnet: Unable to connect to remote host: Connection timed out")
+	return 1
+}
+
+func (e *Env) cmdFtp(_ context.Context, p *shell.Proc) int {
+	e.recordOutbound("ftp", p.Args[1:])
+	host := firstPositional(p.Args[1:])
+	if host == "" {
+		p.Errorf("ftp> ")
+		return 0
+	}
+	p.Errorf("ftp: connect: Connection timed out")
+	return 1
+}
+
+func firstPositional(args []string, valueFlags ...string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			return arg
+		}
+		for _, vf := range valueFlags {
+			if arg == vf && i+1 < len(args) {
+				i++
+				break
+			}
+		}
+	}
+	return ""
+}

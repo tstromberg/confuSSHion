@@ -1,0 +1,168 @@
+package store
+
+import (
+	"bytes"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestStoreLifecycle(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "honeypot.db")
+	st, err := Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	// Sessions & events.
+	start := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	sess := &Session{
+		SID:           "sess-001",
+		Env:           "solaris11",
+		Hostname:      "t4-gw01",
+		OS:            "Solaris 11.2",
+		Arch:          "sun4v",
+		User:          "root",
+		AuthMethod:    "password",
+		Password:      "hunter2",
+		ClientVersion: "SSH-2.0-OpenSSH_9.6",
+		RemoteAddr:    "203.0.113.5:54321",
+		RemoteIP:      "203.0.113.5",
+		LocalAddr:     "10.0.0.1:2222",
+		StartTime:     start,
+	}
+	if err := st.SaveSession(ctx, sess); err != nil {
+		t.Fatalf("SaveSession() error = %v", err)
+	}
+	if err := st.AppendEvent(ctx, &Event{SID: "sess-001", TS: start.Add(time.Second), Kind: "cmd", Input: "uname -a", Output: "SunOS\n"}); err != nil {
+		t.Fatalf("AppendEvent() error = %v", err)
+	}
+	if err := st.RecordAuth(ctx, &AuthAttempt{
+		SID: "sess-001", RemoteIP: "203.0.113.5", User: "root", Method: "password", Secret: "hunter2", Accepted: true,
+	}); err != nil {
+		t.Fatalf("RecordAuth() error = %v", err)
+	}
+
+	got, err := st.GetSession(ctx, "sess-001")
+	if err != nil {
+		t.Fatalf("GetSession() error = %v", err)
+	}
+	if got.Password != "hunter2" || len(got.Events) != 1 || got.Events[0].Input != "uname -a" {
+		t.Errorf("GetSession() = %+v", got)
+	}
+	attempts, err := st.ListAuthAttempts(ctx, "sess-001")
+	if err != nil || len(attempts) != 1 || attempts[0].Secret != "hunter2" {
+		t.Errorf("ListAuthAttempts() = %+v, %v", attempts, err)
+	}
+
+	// Overlay nodes, blob deduplication, verdicts, and expiration.
+	payload := []byte("#!/bin/sh\necho dropped payload larger than thirty-two bytes\n")
+	if err := st.SaveNode(ctx, "solaris11", "203.0.113.5", &Node{
+		Path:  "/tmp/drop.sh",
+		Kind:  KindFile,
+		Mode:  0o755,
+		MTime: start,
+		Data:  payload,
+	}); err != nil {
+		t.Fatalf("SaveNode(file) error = %v", err)
+	}
+	if err := st.SaveNode(ctx, "solaris11", "203.0.113.5", &Node{
+		Path: "/etc/motd",
+		Kind: KindWhiteout,
+	}); err != nil {
+		t.Fatalf("SaveNode(whiteout) error = %v", err)
+	}
+
+	nodes, err := st.LoadNodes(ctx, "solaris11", "203.0.113.5")
+	if err != nil || len(nodes) != 2 {
+		t.Fatalf("LoadNodes() = %+v, %v", nodes, err)
+	}
+	if nodes[1].Path != "/tmp/drop.sh" || !bytes.Equal(nodes[1].Data, payload) {
+		t.Errorf("loaded file node = %+v", nodes[1])
+	}
+	if err := st.SetBlobVerdict(ctx, nodes[1].SHA256, `{"status":"malicious"}`); err != nil {
+		t.Fatalf("SetBlobVerdict() error = %v", err)
+	}
+	if err := st.RecordSampleRef(ctx, &SampleRef{
+		SHA256:  nodes[1].SHA256,
+		SID:     "sess-001",
+		TS:      start,
+		Op:      "write",
+		Path:    "/tmp/drop.sh",
+		Command: "curl -LO https://example.com/drop.sh",
+	}); err != nil {
+		t.Fatalf("RecordSampleRef(write) error = %v", err)
+	}
+	if err := st.RecordSampleRef(ctx, &SampleRef{
+		SHA256:  nodes[1].SHA256,
+		SID:     "sess-001",
+		TS:      start.Add(time.Second),
+		Op:      "read",
+		Path:    "/tmp/drop.sh",
+		Command: "cat /tmp/drop.sh",
+	}); err != nil {
+		t.Fatalf("RecordSampleRef(read) error = %v", err)
+	}
+	blobs, err := st.ListBlobs(ctx, 10)
+	if err != nil || len(blobs) != 1 || blobs[0].Verdict != `{"status":"malicious"}` || len(blobs[0].Refs) != 2 {
+		t.Errorf("ListBlobs() = %+v, %v", blobs, err)
+	}
+	sessRefs, err := st.ListSampleRefsBySession(ctx, "sess-001")
+	if err != nil || len(sessRefs) != 2 || sessRefs[0].Op != "write" || sessRefs[1].Op != "read" {
+		t.Errorf("ListSampleRefsBySession() = %+v, %v", sessRefs, err)
+	}
+
+	// Expire overlays with a future cutoff removes nodes/overlays but retains blobs.
+	expired, err := st.ExpireOverlays(ctx, time.Now().UTC().Add(time.Hour))
+	if err != nil || expired != 1 {
+		t.Errorf("ExpireOverlays() = %d, %v", expired, err)
+	}
+	nodesAfter, err := st.LoadNodes(ctx, "solaris11", "203.0.113.5")
+	if err != nil || len(nodesAfter) != 0 {
+		t.Errorf("LoadNodes() after expire = %d, %v", len(nodesAfter), err)
+	}
+	if _, err := st.GetBlob(ctx, nodes[1].SHA256); err != nil {
+		t.Errorf("blob should remain after overlay expiry: %v", err)
+	}
+
+	// LLM cache.
+	if err := st.PutCache(ctx, "solaris11:man ls", "LS(1)\n"); err != nil {
+		t.Fatalf("PutCache() error = %v", err)
+	}
+	if val, ok, err := st.GetCache(ctx, "solaris11:man ls"); err != nil || !ok || val != "LS(1)\n" {
+		t.Errorf("GetCache() = %q, %v, %v", val, ok, err)
+	}
+}
+
+func TestOpenInMemory(t *testing.T) {
+	st, err := Open(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Open(in-memory) error = %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, inserted, err := st.PutBlob(t.Context(), []byte("abc"), time.Now().UTC()); err != nil || !inserted {
+		t.Errorf("first PutBlob() = %v, %v", inserted, err)
+	}
+	if _, inserted, err := st.PutBlob(t.Context(), []byte("abc"), time.Now().UTC()); err != nil || inserted {
+		t.Errorf("second PutBlob() should deduplicate: %v, %v", inserted, err)
+	}
+	// Regression test: empty files (Data == nil, e.g. `touch test`) must satisfy blobs FK.
+	if err := st.SaveNode(t.Context(), "solaris11", "192.0.2.1", &Node{
+		Path: "/tmp/empty",
+		Kind: KindFile,
+		Mode: 0o644,
+		Data: nil,
+	}); err != nil {
+		t.Fatalf("SaveNode(nil Data) error = %v", err)
+	}
+}
