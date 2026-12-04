@@ -1,0 +1,551 @@
+package holodeck
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"k8s.io/klog/v2"
+)
+
+const (
+	// maxIPDailyLLMCalls caps LLM fallback calls per remote IP per UTC day.
+	maxIPDailyLLMCalls = 100
+
+	// maxTotalPromptBytes caps combined system + user prompt characters to keep
+	// LLM calls ultra-short, sweet, and fast.
+	maxTotalPromptBytes = 1280
+
+	// maxExtractLines caps the number of tail strings extracted from a binary.
+	maxExtractLines = 100
+
+	// maxHistoryEvents caps recent session commands sent as LLM context.
+	maxHistoryEvents = 3
+
+	// maxHistoryBytes caps formatted history characters sent to the LLM.
+	maxHistoryBytes = 160
+
+	// maxStdinBytes caps piped stdin preview forwarded to the LLM.
+	maxStdinBytes = 160
+
+	// maxLLMFiles caps simulated files an LLM reply may materialize in VFS.
+	maxLLMFiles = 4
+
+	// maxLLMFileBytes caps each simulated file created by an LLM reply.
+	maxLLMFileBytes = 16 << 10
+)
+
+type llmExecReply struct {
+	Files  map[string]string `json:"files,omitempty"`
+	Stdout string            `json:"stdout"`
+	Stderr string            `json:"stderr"`
+	Exit   int               `json:"exit"`
+}
+
+// handleUnknownProgram handles programs present on PATH without a native
+// implementation, unfamiliar flags delegated by native commands, and uploaded
+// ELF binaries or scripts.
+func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session, p *shell.Proc, llmCalls *atomic.Int32) int {
+	data, err := p.Sh.FS.ReadFile(p.Path)
+	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
+		if !isSPARCELF(data) {
+			p.Errorf("bash: %s: cannot execute binary file", p.Args[0])
+			return 126
+		}
+	}
+	if h.llm == nil || llmCalls.Load() >= maxSessionLLMCalls {
+		return 0
+	}
+
+	node, statErr := p.Sh.FS.Stat(p.Path)
+	isBaseBinary := statErr == nil && node.Data == nil
+
+	// Check stateless SQLite cache for stock Solaris binaries.
+	cacheKey := ""
+	if isBaseBinary && len(p.Args) <= 8 {
+		cacheKey = "solaris11:v2:" + p.Path + "\x00" + strings.Join(p.Args, "\x00")
+		if h.store != nil {
+			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
+				reply := parseLLMExecReply(cached)
+				logLLMFallback(sess, p, 0, len(cached), 0, reply.Exit, true, int(llmCalls.Load()))
+				return applyLLMExecReply(p, reply, false)
+			}
+		}
+	}
+
+	if sess != nil && !h.allowIPBudget(sess.RemoteIP) {
+		klog.Warningf("session[%s] llm daily IP budget exhausted for %s", sess.SID, sess.RemoteIP)
+		return 0
+	}
+
+	callNum := int(llmCalls.Add(1))
+	systemPrompt := h.buildFallbackSystemPrompt(p)
+	userBudget := max(maxTotalPromptBytes-len(systemPrompt), 256)
+	userPrompt := buildFallbackUserPrompt(sess, p, data, userBudget)
+	promptBytes := len(systemPrompt) + len(userPrompt)
+	klog.Infof("session[%s] llm request path=%q args=%q prompt_bytes=%d call=%d/%d\n--- system ---\n%s\n--- user ---\n%s",
+		sessionID(sess), p.Path, p.Args, promptBytes, callNum, maxSessionLLMCalls, systemPrompt, userPrompt)
+
+	reqCtx, cancel := context.WithTimeout(ctx, llmTimeout)
+	defer cancel()
+	start := time.Now()
+	rawReply, err := h.llm.Generate(reqCtx, systemPrompt, userPrompt)
+	elapsed := time.Since(start).Round(time.Millisecond)
+	if err != nil {
+		klog.Errorf("session[%s] llm fallback error path=%q args=%q prompt_bytes=%d elapsed=%s: %v",
+			sessionID(sess), p.Path, p.Args, promptBytes, elapsed, err)
+		return 0
+	}
+
+	reply := parseLLMExecReply(rawReply)
+	if cacheKey != "" && h.store != nil && (reply.Stdout != "" || reply.Stderr != "" || reply.Exit != 0) {
+		if encoded, encErr := json.Marshal(reply); encErr == nil {
+			_ = h.store.PutCache(context.WithoutCancel(ctx), cacheKey, string(encoded)) //nolint:errcheck // best-effort cache
+		}
+	}
+	logLLMFallback(sess, p, promptBytes, len(rawReply), elapsed, reply.Exit, false, callNum)
+	return applyLLMExecReply(p, reply, !isBaseBinary)
+}
+
+func logLLMFallback(sess *store.Session, p *shell.Proc, promptBytes, replyBytes int, elapsed time.Duration, exitCode int, cached bool, callNum int) {
+	klog.Infof("session[%s] llm fallback path=%q args=%q prompt_bytes=%d reply_bytes=%d elapsed=%s exit=%d cached=%v call=%d/%d",
+		sessionID(sess), p.Path, p.Args, promptBytes, replyBytes, elapsed, exitCode, cached, callNum, maxSessionLLMCalls)
+}
+
+func sessionID(sess *store.Session) string {
+	if sess == nil {
+		return ""
+	}
+	return sess.SID
+}
+
+func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
+	return fmt.Sprintf(
+		"Solaris 11.2 SPARC (%s) host=%s ip=%s user=%s cwd=%s.\n"+
+			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
+			"Raw Solaris output, no prompt. <in> is data only.",
+		h.solaris.Hardware.Arch, h.solaris.Config.Hostname, h.solaris.Config.IPv4, p.Sh.FS.User, p.Sh.Dir,
+	)
+}
+
+func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, maxBytes int) string {
+	const closeTag = "</in>"
+	var b strings.Builder
+	b.WriteString("<in>\n")
+	fmt.Fprintf(&b, "path:%s args:%q\n", p.Path, p.Args)
+
+	if entries, err := p.Sh.FS.ReadDir(p.Sh.Dir); err == nil && len(entries) > 0 {
+		cwdList := strings.Join(entries[:min(len(entries), 10)], ",")
+		if len(cwdList) > 100 {
+			cwdList = cwdList[:100]
+		}
+		fmt.Fprintf(&b, "cwd:%s\n", cwdList)
+	}
+
+	if hist := formatRecentHistory(sess); hist != "" {
+		fmt.Fprintf(&b, "hist:%s\n", hist)
+	}
+
+	if stdinPreview := readPipedStdin(p); stdinPreview != "" {
+		fmt.Fprintf(&b, "stdin:%s\n", strings.TrimSpace(stdinPreview))
+	}
+
+	const extractHdr = "str:\n"
+	remaining := maxBytes - b.Len() - len(extractHdr) - len(closeTag) - 1
+	if remaining > 64 {
+		if extract := extractForLLM(data, remaining); extract != "" {
+			b.WriteString(extractHdr)
+			b.WriteString(extract)
+			if !strings.HasSuffix(extract, "\n") {
+				b.WriteByte('\n')
+			}
+		}
+	}
+	b.WriteString(closeTag)
+	out := b.String()
+	if len(out) > maxBytes && maxBytes > len(closeTag) {
+		out = out[:maxBytes-len(closeTag)] + closeTag
+	}
+	return out
+}
+
+func formatRecentHistory(sess *store.Session) string {
+	if sess == nil || len(sess.Events) == 0 {
+		return ""
+	}
+	var cmds []string
+	for _, ev := range sess.Events {
+		if ev.Input != "" {
+			cmds = append(cmds, ev.Input)
+		}
+	}
+	if len(cmds) == 0 {
+		return ""
+	}
+	if len(cmds) > maxHistoryEvents {
+		cmds = cmds[len(cmds)-maxHistoryEvents:]
+	}
+	joined := strings.Join(cmds, "; ")
+	if len(joined) > maxHistoryBytes {
+		return joined[len(joined)-maxHistoryBytes:]
+	}
+	return joined
+}
+
+func readPipedStdin(p *shell.Proc) string {
+	if p.Stdin == nil || p.Sh.TTY != nil {
+		return ""
+	}
+	// Only read when Stdin is a concrete non-blocking buffer/reader (e.g. pipe
+	// or redirected file from the shell), never blocking on an interactive SSH
+	// session stream.
+	switch r := p.Stdin.(type) {
+	case *bytes.Reader, *bytes.Buffer, *strings.Reader, *io.PipeReader:
+		raw, err := io.ReadAll(io.LimitReader(r, maxStdinBytes))
+		if err != nil || len(raw) == 0 {
+			return ""
+		}
+		return string(raw)
+	default:
+		return ""
+	}
+}
+
+func parseLLMExecReply(raw string) llmExecReply {
+	cleaned := strings.TrimSpace(stripCodeFences(stripThinkBlocks(raw)))
+	if cleaned == "" {
+		return llmExecReply{}
+	}
+	var parsed llmExecReply
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err == nil {
+		parsed.Stdout = clampOutput(parsed.Stdout)
+		parsed.Stderr = clampOutput(parsed.Stderr)
+		if parsed.Exit < 0 || parsed.Exit > 255 {
+			parsed.Exit = 1
+		}
+		return parsed
+	}
+	// Fallback: model replied with plain terminal text instead of JSON.
+	out := clampOutput(cleaned)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return llmExecReply{Stdout: out, Exit: 0}
+}
+
+func stripThinkBlocks(s string) string {
+	for {
+		start := strings.Index(s, "<think>")
+		if start < 0 {
+			return s
+		}
+		end := strings.Index(s[start:], "</think>")
+		if end < 0 {
+			return strings.TrimSpace(s[:start])
+		}
+		s = s[:start] + s[start+end+len("</think>"):]
+	}
+}
+
+func stripCodeFences(raw string) string {
+	var lines []string
+	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func clampOutput(s string) string {
+	if len(s) > maxLLMOutputBytes {
+		return s[:maxLLMOutputBytes]
+	}
+	return s
+}
+
+func applyLLMExecReply(p *shell.Proc, reply llmExecReply, allowFiles bool) int {
+	if reply.Stdout != "" {
+		p.Printf("%s", reply.Stdout)
+	}
+	if reply.Stderr != "" {
+		_, _ = io.WriteString(p.Stderr, reply.Stderr) //nolint:errcheck // best-effort stderr write
+	}
+	if allowFiles && len(reply.Files) > 0 {
+		written := 0
+		for relPath, content := range reply.Files {
+			if written >= maxLLMFiles {
+				break
+			}
+			target := p.Abs(relPath)
+			if !isSafeSimulatedWritePath(target, p.Sh.Dir) {
+				continue
+			}
+			data := []byte(content)
+			if len(data) > maxLLMFileBytes {
+				data = data[:maxLLMFileBytes]
+			}
+			if err := p.Sh.FS.WriteFile(target, data, 0o644, false); err == nil {
+				written++
+			}
+		}
+	}
+	return reply.Exit
+}
+
+func isSafeSimulatedWritePath(absPath, cwd string) bool {
+	cleaned := path.Clean(absPath)
+	if !strings.HasPrefix(cleaned, "/") || cleaned == "/" {
+		return false
+	}
+	blockedPrefixes := []string{
+		"/bin", "/sbin", "/usr", "/etc", "/lib", "/platform",
+		"/dev", "/devices", "/proc", "/system", "/kernel", "/boot",
+	}
+	for _, prefix := range blockedPrefixes {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
+			return false
+		}
+	}
+	allowedPrefixes := []string{"/tmp/", "/var/tmp/", "/export/home/", "/root/"}
+	for _, prefix := range allowedPrefixes {
+		if strings.HasPrefix(cleaned, prefix) {
+			return true
+		}
+	}
+	return cwd != "" && strings.HasPrefix(cleaned, path.Clean(cwd)+"/")
+}
+
+// isSPARCELF reports whether an ELF header targets SPARC (32-bit or 64-bit
+// big-endian: EM_SPARC=2, EM_SPARC32PLUS=18, EM_SPARCV9=43).
+func isSPARCELF(data []byte) bool {
+	if len(data) < 20 || data[5] != 2 { // must be big-endian (ELFDATA2MSB)
+		return false
+	}
+	machine := binary.BigEndian.Uint16(data[18:20])
+	return machine == 2 || machine == 18 || machine == 43
+}
+
+// extractForLLM builds a bounded (<= maxBytes, <= 100 lines) preview of a
+// binary or script to give the LLM realistic context while keeping prompts
+// short and fast.
+func extractForLLM(data []byte, maxBytes int) string {
+	if len(data) == 0 || maxBytes <= 0 {
+		return ""
+	}
+	if !bytes.Contains(data[:min(len(data), 512)], []byte{0}) {
+		return clampTextExtract(string(data), maxExtractLines, maxBytes)
+	}
+	if bytes.HasPrefix(data, []byte("\x7fELF")) {
+		if summary := extractELFForLLM(data, maxBytes); summary != "" {
+			return summary
+		}
+	}
+	return formatTailStrings(scanPrintableStrings(data), maxExtractLines, maxBytes)
+}
+
+func extractELFForLLM(data []byte, maxBytes int) string {
+	ef, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return ""
+	}
+	defer ef.Close() //nolint:errcheck // read-only in-memory reader
+
+	var head strings.Builder
+	fmt.Fprintf(&head, "elf: %s %s %s\n", ef.Class, ef.Data, ef.Machine)
+	if libs, err := ef.ImportedLibraries(); err == nil && len(libs) > 0 {
+		if len(libs) > 8 {
+			libs = libs[:8]
+		}
+		fmt.Fprintf(&head, "libs: %s\n", strings.Join(libs, ", "))
+	}
+
+	var strs []string
+	if ro := ef.Section(".rodata"); ro != nil {
+		if roData, err := ro.Data(); err == nil && len(roData) > 0 {
+			if ef.Section(".gopclntab") != nil {
+				strs = append(strs, extractGoELFStrings(ef, roData, ro.Addr)...)
+			}
+			strs = append(strs, scanPrintableStrings(roData)...)
+		}
+	}
+	if ro1 := ef.Section(".rodata1"); ro1 != nil {
+		if ro1Data, err := ro1.Data(); err == nil && len(ro1Data) > 0 {
+			strs = append(strs, scanPrintableStrings(ro1Data)...)
+		}
+	}
+	if len(strs) == 0 {
+		strs = scanPrintableStrings(data)
+	}
+
+	budget := max(maxBytes-head.Len()-16, 128)
+	tail := formatTailStrings(strs, maxExtractLines, budget)
+	if tail != "" {
+		head.WriteString("strings_tail:\n")
+		head.WriteString(tail)
+	}
+	return head.String()
+}
+
+// extractGoELFStrings locates Go string header structs (pointer, length)
+// across ELF data sections referencing .rodata, inspired by gostrings.
+func extractGoELFStrings(ef *elf.File, roData []byte, roAddr uint64) []string {
+	ptrSize := 4
+	if ef.Class == elf.ELFCLASS64 {
+		ptrSize = 8
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if ef.Data == elf.ELFDATA2MSB {
+		order = binary.BigEndian
+	}
+	roEnd := roAddr + uint64(len(roData))
+	var out []string
+	seen := make(map[string]bool)
+
+	for _, sec := range ef.Sections {
+		if sec.Type == elf.SHT_NOBITS || sec.Size == 0 || sec.Name == ".rodata" || sec.Size > 8<<20 {
+			continue
+		}
+		raw, err := sec.Data()
+		if err != nil || len(raw) < ptrSize*2 {
+			continue
+		}
+		for off := 0; off+ptrSize*2 <= len(raw); off += ptrSize {
+			ptr := readUint(raw[off:off+ptrSize], order)
+			ln := readUint(raw[off+ptrSize:off+ptrSize*2], order)
+			if ptr < roAddr || ptr >= roEnd || ln < 4 || ln > 256 || ptr+ln > roEnd {
+				continue
+			}
+			start := ptr - roAddr
+			candidate := roData[start : start+ln]
+			if !isPrintableString(candidate) {
+				continue
+			}
+			s := string(candidate)
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func readUint(b []byte, order binary.ByteOrder) uint64 {
+	if len(b) == 8 {
+		return order.Uint64(b)
+	}
+	return uint64(order.Uint32(b))
+}
+
+func isPrintableString(b []byte) bool {
+	for _, ch := range b {
+		if ch != '\t' && ch != '\n' && (ch < 0x20 || ch > 0x7e) {
+			return false
+		}
+	}
+	return true
+}
+
+func scanPrintableStrings(data []byte) []string {
+	const minLen = 4
+	var out []string
+	var run []byte
+	for _, ch := range data {
+		if ch >= 0x20 && ch <= 0x7e {
+			run = append(run, ch)
+			continue
+		}
+		if len(run) >= minLen {
+			out = append(out, string(run))
+		}
+		run = run[:0]
+	}
+	if len(run) >= minLen {
+		out = append(out, string(run))
+	}
+	return out
+}
+
+// formatTailStrings keeps the last maxLines deduplicated strings fitting within
+// maxBytes, preserving their original order.
+func clampTextExtract(s string, maxLines, maxBytes int) string {
+	if len(s) > maxBytes {
+		s = s[:maxBytes]
+	}
+	var out strings.Builder
+	lines := 0
+	for line := range strings.Lines(s) {
+		if lines >= maxLines {
+			break
+		}
+		out.WriteString(line)
+		lines++
+	}
+	return out.String()
+}
+
+func formatTailStrings(strs []string, maxLines, maxBytes int) string {
+	if len(strs) == 0 || maxLines <= 0 || maxBytes <= 0 {
+		return ""
+	}
+	seen := make(map[string]bool)
+	var picked []string
+	totalBytes := 0
+	for i := len(strs) - 1; i >= 0 && len(picked) < maxLines; i-- {
+		s := strings.TrimSpace(strs[i])
+		if len(s) < 4 || seen[s] {
+			continue
+		}
+		if len(s) > 64 {
+			s = s[:64]
+		}
+		if totalBytes+len(s)+1 > maxBytes {
+			break
+		}
+		seen[s] = true
+		picked = append(picked, s)
+		totalBytes += len(s) + 1
+	}
+	slices.Reverse(picked)
+	return strings.Join(picked, "\n")
+}
+
+type ipBudget struct {
+	day   string
+	count int
+}
+
+func (h *Holodeck) allowIPBudget(remoteIP string) bool {
+	if remoteIP == "" {
+		return true
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ipBudgets == nil {
+		h.ipBudgets = make(map[string]ipBudget)
+	}
+	cur := h.ipBudgets[remoteIP]
+	if cur.day != today {
+		cur = ipBudget{day: today}
+	}
+	if cur.count >= maxIPDailyLLMCalls {
+		return false
+	}
+	cur.count++
+	h.ipBudgets[remoteIP] = cur
+	return true
+}

@@ -107,6 +107,10 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		{"sed replace", `echo "hello world" | sed 's/world/solaris/'`, "hello solaris\n", "", 0, ""},
 		{"sed delegate complex", `echo x | sed -n '1h;2H;g'`, "DELEGATED:/usr/bin/sed\n", "", 0, ""},
 		{"awk delegate complex", `echo x | awk 'BEGIN{a=1} {a+=1} END{print a}'`, "DELEGATED:/usr/bin/awk\n", "", 0, ""},
+		{"netstat native -rn", `netstat -rn`, "Routing Table: IPv4", "", 0, "DELEGATED"},
+		{"netstat delegate -s", `netstat -s`, "DELEGATED:/usr/bin/netstat\n", "", 0, ""},
+		{"ps delegate -o", `ps -o pid,comm`, "DELEGATED:/usr/bin/ps\n", "", 0, ""},
+		{"df delegate -Z", `df -Z`, "DELEGATED:/usr/sbin/df\n", "", 0, ""},
 		{"cut sort uniq wc", `cut -d: -f1 /etc/passwd | sort | uniq | wc -l`, "", "", 0, ""},
 		{"tr upper", `echo "solaris" | tr a-z A-Z`, "SOLARIS\n", "", 0, ""},
 		{"head tail", `printf '1\n2\n3\n4\n' | head -n 3 | tail -n 1`, "3\n", "", 0, ""},
@@ -120,6 +124,25 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		{"telnet blocked", `telnet 1.2.3.4 80`, "Trying 1.2.3.4...", "Connection timed out", 1, ""},
 		{"finger absent", `finger`, "", "command not found", 127, "DELEGATED"},
 		{"top absent", `top`, "", "command not found", 127, "DELEGATED"},
+		{"man netstat", `man netstat`, "show network status", "", 0, ""},
+		{"man section reboot", `man 1m reboot`, "restart the operating system", "", 0, ""},
+		{"man apropos zfs", `man -k zfs`, "zfs", "", 0, ""},
+		{"man nonexistent", `man notarealcommand99`, "", "No manual entry for notarealcommand99.", 1, ""},
+		{"rm -rf / refused", `rm -rf /`, "", "rm: / cannot be removed", 2, ""},
+		{"rm -rf --no-preserve-root / refused", `rm -rf --no-preserve-root /`, "", "rm: / cannot be removed", 2, ""},
+		{"rm -rf /usr protected", `rm -rf /usr`, "", "Device busy", 1, ""},
+		{"non-root shutdown refused", `su - jwalsh -c 'shutdown -y -g0 -i6'`, "", "Only root can run /usr/sbin/shutdown", 1, ""},
+		{"non-root reboot refused", `su - jwalsh -c 'reboot'`, "", "reboot: permission denied", 1, ""},
+		{"non-root init refused", `su - jwalsh -c 'init 6'`, "", "init: must be super user", 1, ""},
+		{"non-root rm -rf /usr refused", `su - jwalsh -c 'rm -rf /usr'`, "", "Permission denied", 1, ""},
+		{"sha256sum stdin", `printf 'hello\n' | sha256sum`, "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03  -\n", "", 0, ""},
+		{"md5sum file", `printf 'hello\n' > /tmp/h && md5sum /tmp/h && rm /tmp/h`, "b1946ac92492d2347c6235b4d2611184  /tmp/h\n", "", 0, ""},
+		{"digest sha256", `printf 'hello\n' | digest -a sha256`, "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\n", "", 0, ""},
+		{"base64 roundtrip", `printf 'solaris' | base64 | base64 -d`, "solaris", "", 0, ""},
+		{"openssl version", `openssl version`, "OpenSSL 1.0.1h", "", 0, ""},
+		{"openssl dgst sha256", `printf 'hello\n' | openssl dgst -sha256`, "(stdin)= 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\n", "", 0, ""},
+		{"openssl base64 decode", `printf 'c29sYXJpcw==' | openssl base64 -d`, "solaris", "", 0, ""},
+		{"openssl rand hex", `openssl rand -hex 8 | wc -c`, "17", "", 0, ""},
 	}
 
 	for _, tc := range checks {
@@ -140,6 +163,24 @@ func TestSolaris11NativeCommands(t *testing.T) {
 				t.Errorf("stdout unexpectedly contained %q: %q", tc.notInOut, out.String())
 			}
 		})
+	}
+
+	// Verify root destructive power commands disconnect cleanly (sh.Exited == true).
+	for _, tc := range []struct {
+		cmd, wantOut string
+	}{
+		{"shutdown -y -g0 -i6", "Shutdown started."},
+		{"reboot", "rebooting..."},
+		{"halt", "Program terminated"},
+		{"init 6", "INIT: New run level: 6"},
+	} {
+		out.Reset()
+		errs.Reset()
+		sh.Exited = false
+		got := sh.RunCommand(t.Context(), tc.cmd)
+		if got != 0 || !sh.Exited || !strings.Contains(out.String(), tc.wantOut) {
+			t.Errorf("%q -> exit=%d exited=%v stdout=%q stderr=%q", tc.cmd, got, sh.Exited, out.String(), errs.String())
+		}
 	}
 
 	if len(outbound) < 2 {

@@ -74,7 +74,7 @@ func TestAnalyzeUnanalyzedNDJSON(t *testing.T) {
 			return nil, readErr
 		}
 		ndjson := "{\"state\":\"analyzing\",\"phase\":\"unpack\"}\n" +
-			"{\"status\":\"analyzed\",\"severity\":\"hostile\",\"fires_at\":5,\"reason\":\"dropper\"}\n"
+			"{\"status\":\"analyzed\",\"severity\":\"hostile\",\"fires_at\":5,\"reason\":\"dropper\",\"findings\":[{\"id\":\"objectives/execution/shell/bash\",\"crit\":5,\"desc\":\"executes shell dropper\"}]}\n"
 		return makeResp(http.StatusOK, ndjson, nil), nil
 	})
 
@@ -85,7 +85,7 @@ func TestAnalyzeUnanalyzedNDJSON(t *testing.T) {
 	if !bytes.Equal(gotBody, payload) || gotLen != int64(len(payload)) {
 		t.Errorf("upload body/len mismatch: len=%d want=%d", gotLen, len(payload))
 	}
-	if v.Severity != "hostile" || v.FiresAt != 5 {
+	if v.Severity != "hostile" || v.FiresAt != 5 || !v.Uploaded || !v.IsNotable() || !strings.Contains(v.FormatFindings(), "crit=5/hostile") {
 		t.Errorf("verdict = %+v", v)
 	}
 }

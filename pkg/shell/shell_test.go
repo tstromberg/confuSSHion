@@ -320,6 +320,16 @@ func TestRunInteractiveCallbacks(t *testing.T) {
 	}
 }
 
+func TestInteractiveStdinTerminatesOnEOF(t *testing.T) {
+	s, _, _ := newTestShell(t)
+	s.TTY = &scriptTTY{lines: []string{"cat > /tmp/pasted", "line one", "line two"}}
+	s.RunInteractive(t.Context(), nil, func(*Shell) string { return "$ " })
+	got, err := s.FS.ReadFile("/tmp/pasted")
+	if err != nil || string(got) != "line one\nline two\n" {
+		t.Errorf("/tmp/pasted = %q, %v; want line one\\nline two\\n", got, err)
+	}
+}
+
 func TestExecDelayOnlyForExternalCommands(t *testing.T) {
 	s, _, _ := newTestShell(t)
 	var delayed []string

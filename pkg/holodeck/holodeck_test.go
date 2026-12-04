@@ -126,7 +126,7 @@ func TestUnknownELFArchitectureRejection(t *testing.T) {
 		Args:   []string{"./linux_bot"},
 		Stderr: &stderr,
 	}
-	status := h.handleUnknownProgram(t.Context(), proc, &calls)
+	status := h.handleUnknownProgram(t.Context(), nil, proc, &calls)
 	if status != 126 || !bytes.Contains(stderr.Bytes(), []byte("cannot execute binary file")) {
 		t.Errorf("non-SPARC ELF status=%d stderr=%q, want 126 + cannot execute binary file", status, stderr.String())
 	}

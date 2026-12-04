@@ -66,6 +66,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdTar, "/usr/sbin/tar")
 	reg(cmdGzip, "/usr/bin/gzip")
 	reg(cmdGunzip, "/usr/bin/gunzip")
+	reg(cmdChecksum, "/usr/bin/sha256sum", "/usr/bin/sha512sum", "/usr/bin/sha1sum", "/usr/bin/md5sum")
+	reg(cmdDigest, "/usr/bin/digest")
+	reg(cmdBase64, "/usr/bin/base64")
+	reg(cmdOpenSSL, "/lib/openssl/default/openssl", "/lib/openssl/default/sparcv7/openssl", "/usr/bin/openssl")
 
 	// Text processing commands.
 	reg(cmdHead, "/usr/bin/head", "/usr/gnu/bin/head")
@@ -118,6 +122,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdCrontab, "/usr/bin/crontab")
 	reg(e.cmdPasswd, "/usr/bin/passwd")
 	reg(e.cmdSu, "/usr/bin/su")
+	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
+
+	// System shutdown and runlevel commands.
+	reg(e.cmdShutdown, "/usr/sbin/shutdown")
+	reg(cmdPower, "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
+	reg(cmdInit, "/usr/sbin/init", "/sbin/init")
+	reg(cmdUadmin, "/usr/sbin/uadmin", "/sbin/uadmin")
 
 	// Transfer and remote commands.
 	reg(e.cmdWget, "/usr/bin/wget")
@@ -274,4 +285,39 @@ func cmdDirname(_ context.Context, p *shell.Proc) int {
 	}
 	p.Printf("%s\n", path.Dir(p.Args[1]))
 	return 0
+}
+
+// delegateUnknownFlags checks whether p.Args contains any short or long flag
+// outside allowedShort / argFlags. When an unfamiliar flag is present and
+// p.Sh.Unknown is configured, it delegates execution to p.Sh.Unknown (the LLM
+// fallback) and returns (status, true).
+func delegateUnknownFlags(ctx context.Context, p *shell.Proc, allowedShort, argFlags string) (int, bool) {
+	if p.Sh == nil || p.Sh.Unknown == nil {
+		return 0, false
+	}
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if arg == "--" {
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			continue
+		}
+		if arg[1] == '-' {
+			return p.Sh.Unknown(ctx, p), true
+		}
+		for j := 1; j < len(arg); j++ {
+			ch := arg[j]
+			if strings.IndexByte(argFlags, ch) >= 0 {
+				if j == len(arg)-1 {
+					i++ // consume separate flag argument
+				}
+				break
+			}
+			if strings.IndexByte(allowedShort, ch) < 0 {
+				return p.Sh.Unknown(ctx, p), true
+			}
+		}
+	}
+	return 0, false
 }

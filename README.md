@@ -7,7 +7,8 @@ An SSH honeypot built around real OS disk images, a per-IP SQLite-persisted virt
 On first run, `confuSSHion` automatically downloads, SHA-256 verifies, caches, and converts the Solaris 11.2 SPARC installer ISO in pure Go (no external tools required):
 
 ```bash
-go run . --port=2222 --db=./honeypot.db
+make run-solaris              # listens on port 2222 by default
+PORT=2223 make run-solaris    # custom SSH port
 ```
 
 - Cached ISO and converted base images default to `~/.cache/confusshion` (override with `--cache-dir`, `--iso`, `--iso-url`, or `--base`).
@@ -37,8 +38,8 @@ How deployment works:
 3. Configure optional tokens in `/etc/confusshion-solaris/env` (`0600 root:root`):
    ```ini
    ATOMDRIFT_TOKEN=...
-   GEMINI_API_KEY=...
-   CONFUSSHION_EXTRA_ARGS=--llm-url=https://llm.atomdrift.org/v1 --llm-model=...
+   LLM_API_KEY=...
+   CONFUSSHION_EXTRA_ARGS=--llm-url=https://router.atomdrift.net/v1 --llm-model=Qwen/Qwen3.8-27B
    ```
 
 ## Command-line Options
@@ -47,7 +48,7 @@ How deployment works:
 |------|-------------|---------|
 | `--listen` | Address to bind for SSH connections | `""` (all interfaces) |
 | `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
-| `--host-key` | Path to persistent RSA SSH host key PEM (generated if absent) | ephemeral |
+| `--host-key` | Path to persistent RSA SSH host key PEM (generated once if absent) | `<cache-dir>/ssh_host_rsa_key` |
 | `--dist` | Target distribution (`solaris11`, `ubuntu`, `openbsd`, etc.) | `solaris11` |
 | `--hostname` | Custom hostname | `t4-gw01` |
 | `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
@@ -60,8 +61,8 @@ How deployment works:
 | `--http-port` | Web UI port (`0` to disable) | `8080` |
 | `--atomdrift-url` | Atomdrift Beamline API base URL (empty disables uploads) | `https://api.atomdrift.org` |
 | `--atomdrift-token-file` | File holding Atomdrift bearer token (falls back to `ATOMDRIFT_TOKEN`) | `""` |
-| `--llm-url` | OpenAI-compatible LLM API base URL | `""` |
-| `--llm-model` | LLM model name | `gemini-2.0-flash` |
-| `--llm-key-file` | File holding LLM bearer token (falls back to `GEMINI_API_KEY`) | `""` |
+| `--llm-url` | OpenAI-compatible LLM API base URL (empty disables) | `https://router.atomdrift.net/v1` |
+| `--llm-model` | LLM model name | `Qwen/Qwen3.8-27B` |
+| `--llm-key-file` | File holding LLM bearer token (defaults to `~/.tok/llm`, then `LLM_API_KEY` / `GEMINI_API_KEY`) | `~/.tok/llm` |
 | `--github-org` | GitHub org for SSH public-key authentication | `""` |
 | `--public-key-auth` | Require valid public key authentication | `false` |

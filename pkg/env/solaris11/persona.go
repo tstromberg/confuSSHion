@@ -1,6 +1,7 @@
 package solaris11
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -36,7 +37,35 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) error {
 		return err
 	}
 	e.populateProc(nodes)
+	ensureManBinary(nodes)
 	return nil
+}
+
+// ensureManBinary installs /usr/bin/man, apropos, and whatis stubs backed by a
+// valid SPARC ELF header whenever /usr/share/man is present in the base image
+// (Solaris 11.2 AI installer media includes /usr/share/man but omits the man
+// binary itself).
+func ensureManBinary(nodes map[string]*vfs.Node) {
+	if nodes["/usr/share/man"] == nil || nodes["/usr/bin"] == nil {
+		return
+	}
+	stub := make([]byte, 64)
+	copy(stub, "\x7fELF\x01\x02\x01") // 32-bit big-endian ELF
+	stub[17] = 2                      // ET_EXEC
+	stub[19] = 18                     // EM_SPARC32PLUS
+	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
+	for _, p := range []string{"/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis"} {
+		if nodes[p] == nil {
+			nodes[p] = &vfs.Node{
+				Mode:   0o555,
+				Owner:  "root",
+				Group:  "bin",
+				MTime:  mtime,
+				Size:   52864,
+				Source: bytes.NewReader(stub),
+			}
+		}
+	}
 }
 
 // removeInstallerLeftovers strips installer files that an installed Solaris 11

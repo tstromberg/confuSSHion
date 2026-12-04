@@ -220,7 +220,10 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdPs(_ context.Context, proc *shell.Proc) int {
+func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
+	if status, delegated := delegateUnknownFlags(ctx, proc, "eAaxfluZ", ""); delegated {
+		return status
+	}
 	allProcs := false
 	full := false
 	bsdAux := false
@@ -322,7 +325,10 @@ func formatPsStart(t, now time.Time) string {
 
 // cmdPrstat implements Solaris prstat(1M), rendering a snapshot immediately
 // consistent with the host's process table, zones, and active session.
-func (e *Env) cmdPrstat(_ context.Context, proc *shell.Proc) int {
+func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
+	if status, delegated := delegateUnknownFlags(ctx, proc, "aZct", "ns"); delegated {
+		return status
+	}
 	showUsers := false
 	showZones := false
 	limit := 15
@@ -514,7 +520,10 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
+	if status, delegated := delegateUnknownFlags(ctx, p, "hk", ""); delegated {
+		return status
+	}
 	human := false
 	for _, arg := range p.Args[1:] {
 		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "h") {
@@ -607,7 +616,10 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdIfconfig(ctx context.Context, p *shell.Proc) int {
+	if status, delegated := delegateUnknownFlags(ctx, p, "a", ""); delegated {
+		return status
+	}
 	filter := ""
 	for _, arg := range p.Args[1:] {
 		if !strings.HasPrefix(arg, "-") {
@@ -656,7 +668,7 @@ func broadcastAddr(ip string) string {
 	return fmt.Sprintf("%d.%d.%d.255", b[0], b[1], b[2])
 }
 
-func cmdDladm(_ context.Context, p *shell.Proc) int {
+func cmdDladm(ctx context.Context, p *shell.Proc) int {
 	sub := "show-link"
 	if len(p.Args) > 1 {
 		sub = p.Args[1]
@@ -666,7 +678,14 @@ func cmdDladm(_ context.Context, p *shell.Proc) int {
 		p.Printf("LINK              MEDIA                STATE      SPEED  DUPLEX    DEVICE\n")
 		p.Printf("net0              Ethernet             up         1000   full      igb0\n")
 		p.Printf("net1              Ethernet             unknown    0      unknown   igb1\n")
+	case "show-link":
+		p.Printf("LINK                CLASS     MTU    STATE    OVER\n")
+		p.Printf("net0                phys      1500   up       --\n")
+		p.Printf("net1                phys      1500   unknown  --\n")
 	default:
+		if p.Sh.Unknown != nil {
+			return p.Sh.Unknown(ctx, p)
+		}
 		p.Printf("LINK                CLASS     MTU    STATE    OVER\n")
 		p.Printf("net0                phys      1500   up       --\n")
 		p.Printf("net1                phys      1500   unknown  --\n")
@@ -674,7 +693,7 @@ func cmdDladm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdIpadm(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdIpadm(ctx context.Context, p *shell.Proc) int {
 	sub := "show-addr"
 	if len(p.Args) > 1 {
 		sub = p.Args[1]
@@ -684,7 +703,16 @@ func (e *Env) cmdIpadm(_ context.Context, p *shell.Proc) int {
 		p.Printf("IFNAME     CLASS    STATE    ACTIVE OVER\n")
 		p.Printf("lo0        loopback ok       yes    --\n")
 		p.Printf("net0       ip       ok       yes    --\n")
+	case "show-addr":
+		p.Printf("ADDROBJ           TYPE     STATE        INCIDENT ADDR\n")
+		p.Printf("lo0/v4            static   ok           --       127.0.0.1/8\n")
+		p.Printf("net0/v4           static   ok           --       %s/24\n", e.Config.IPv4)
+		p.Printf("lo0/v6            static   ok           --       ::1/128\n")
+		p.Printf("net0/v6           addrconf ok           --       %s\n", e.Config.IPv6)
 	default:
+		if p.Sh.Unknown != nil {
+			return p.Sh.Unknown(ctx, p)
+		}
 		p.Printf("ADDROBJ           TYPE     STATE        INCIDENT ADDR\n")
 		p.Printf("lo0/v4            static   ok           --       127.0.0.1/8\n")
 		p.Printf("net0/v4           static   ok           --       %s/24\n", e.Config.IPv4)
@@ -694,7 +722,10 @@ func (e *Env) cmdIpadm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdNetstat(ctx context.Context, p *shell.Proc) int {
+	if status, delegated := delegateUnknownFlags(ctx, p, "rnia", ""); delegated {
+		return status
+	}
 	routes := false
 	ifaces := false
 	for _, arg := range p.Args[1:] {

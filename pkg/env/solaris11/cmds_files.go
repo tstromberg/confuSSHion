@@ -504,14 +504,48 @@ func cmdCat(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdRm(_ context.Context, p *shell.Proc) int {
+const maxRmNodes = 256
+
+var (
+	errDeviceBusy = errors.New("device busy")
+
+	rmBusyMountpoints = map[string]bool{
+		"/dev":      true,
+		"/devices":  true,
+		"/platform": true,
+		"/proc":     true,
+		"/system":   true,
+	}
+	rmProtectedRoots = map[string]bool{
+		"/bin":  true,
+		"/etc":  true,
+		"/lib":  true,
+		"/opt":  true,
+		"/sbin": true,
+		"/usr":  true,
+		"/var":  true,
+	}
+)
+
+func cmdRm(_ context.Context, proc *shell.Proc) int {
 	recursive := false
 	force := false
 	var files []string
 	endOpts := false
-	for _, arg := range p.Args[1:] {
+	for _, arg := range proc.Args[1:] {
 		if !endOpts && arg == "--" {
 			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			// Accept GNU-style --force/--recursive/--no-preserve-root; Solaris still refuses /.
+			switch arg {
+			case "--recursive":
+				recursive = true
+			case "--force":
+				force = true
+			default:
+			}
 			continue
 		}
 		if !endOpts && len(arg) > 1 && arg[0] == '-' {
@@ -532,23 +566,69 @@ func cmdRm(_ context.Context, p *shell.Proc) int {
 		if force {
 			return 0
 		}
-		p.Errorf("usage: rm [-fiRr] file ...")
+		proc.Errorf("usage: rm [-fiRr] file ...")
 		return 2
 	}
 	status := 0
+	removed := 0
+	cwd := path.Clean(proc.Sh.Dir)
 	for _, name := range files {
-		if err := removePath(p.Sh.FS, p.Abs(name), recursive); err != nil {
+		trimmed := strings.TrimRight(name, "/")
+		base := path.Base(trimmed)
+		if name == "/" || trimmed == "" {
+			proc.Errorf("rm: / cannot be removed")
+			status = 2
+			continue
+		}
+		if base == "." || base == ".." {
+			proc.Errorf("rm: cannot remove '.' or '..'")
+			status = 2
+			continue
+		}
+		abs := proc.Abs(name)
+		if abs == "/" {
+			proc.Errorf("rm: / cannot be removed")
+			status = 2
+			continue
+		}
+		if recursive && (cwd == abs || strings.HasPrefix(cwd, abs+"/")) {
+			proc.Errorf("rm: Cannot remove any directory in the path of the current working directory %s", name)
+			status = 2
+			continue
+		}
+		if rmBusyMountpoints[abs] {
+			proc.Errorf("rm: cannot remove %s: Device busy", name)
+			status = 1
+			continue
+		}
+		if recursive && rmProtectedRoots[abs] {
+			if proc.Sh.FS.User != "root" {
+				proc.Errorf("rm: cannot remove %s: Permission denied", name)
+			} else {
+				proc.Errorf("rm: cannot remove %s: Device busy", name)
+			}
+			status = 1
+			continue
+		}
+		if err := removePath(proc.Sh.FS, abs, recursive, &removed); err != nil {
 			if force && errors.Is(err, vfs.ErrNotExist) {
 				continue
 			}
-			p.Errorf("rm: cannot remove %s: %s", name, vfsErrMsg(err))
+			if errors.Is(err, errDeviceBusy) {
+				proc.Errorf("rm: cannot remove %s: Device busy", name)
+			} else {
+				proc.Errorf("rm: cannot remove %s: %s", name, vfsErrMsg(err))
+			}
 			status = 1
 		}
 	}
 	return status
 }
 
-func removePath(fsys *vfs.FS, abs string, recursive bool) error {
+func removePath(fsys *vfs.FS, abs string, recursive bool, removed *int) error {
+	if *removed >= maxRmNodes || rmBusyMountpoints[abs] {
+		return errDeviceBusy
+	}
 	node, err := fsys.Lstat(abs)
 	if err != nil {
 		return err
@@ -562,12 +642,16 @@ func removePath(fsys *vfs.FS, abs string, recursive bool) error {
 			return err
 		}
 		for _, name := range names {
-			if err := removePath(fsys, path.Join(abs, name), true); err != nil {
+			if err := removePath(fsys, path.Join(abs, name), true, removed); err != nil {
 				return err
 			}
 		}
 	}
-	return fsys.Remove(abs)
+	if err := fsys.Remove(abs); err != nil {
+		return err
+	}
+	*removed++
+	return nil
 }
 
 func cmdMkdir(_ context.Context, p *shell.Proc) int {

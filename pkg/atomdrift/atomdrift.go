@@ -33,16 +33,67 @@ const (
 	maxRetryWait  = 30 * time.Second
 )
 
+// Finding describes one trait or intel match returned by Beamline.
+type Finding struct {
+	ID    string `json:"id"`
+	File  string `json:"file,omitempty"`
+	Desc  string `json:"desc,omitempty"`
+	Crit  int    `json:"crit"`
+	Feeds int    `json:"feeds,omitempty"`
+}
+
+// CritLabel returns the human-readable Beamline criticality level for Crit.
+func (f Finding) CritLabel() string {
+	switch f.Crit {
+	case 5:
+		return "hostile"
+	case 4:
+		return "suspicious"
+	case 3:
+		return "notable"
+	default:
+		return strconv.Itoa(f.Crit)
+	}
+}
+
 // Verdict holds the parsed top-level fields and raw JSON of a Beamline answer.
 type Verdict struct {
-	Status   string `json:"status"`
-	SHA256   string `json:"sha256,omitempty"`
-	Severity string `json:"severity,omitempty"`
-	Cause    string `json:"cause,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Label    string `json:"label,omitempty"`
-	RawJSON  string `json:"-"`
-	FiresAt  int    `json:"fires_at,omitempty"`
+	Status   string    `json:"status"`
+	SHA256   string    `json:"sha256,omitempty"`
+	Severity string    `json:"severity,omitempty"`
+	Cause    string    `json:"cause,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Label    string    `json:"label,omitempty"`
+	RawJSON  string    `json:"-"`
+	Findings []Finding `json:"findings,omitempty"`
+	FiresAt  int       `json:"fires_at,omitempty"`
+	Uploaded bool      `json:"-"`
+}
+
+// IsNotable reports whether the verdict indicates anything suspicious, hostile,
+// dual-use, labeled bad, or carries trait findings.
+func (v *Verdict) IsNotable() bool {
+	if v == nil {
+		return false
+	}
+	return v.Severity == "hostile" || v.Severity == "suspicious" || v.Severity == "dual-use" ||
+		v.Label == "bad" || len(v.Findings) > 0
+}
+
+// FormatFindings returns a concise summary of detected traits and criticalities.
+func (v *Verdict) FormatFindings() string {
+	if v == nil || len(v.Findings) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(v.Findings))
+	for _, f := range v.Findings {
+		entry := fmt.Sprintf("%s(crit=%d/%s)", f.ID, f.Crit, f.CritLabel())
+		if f.Desc != "" {
+			entry += ":" + f.Desc
+		}
+		parts = append(parts, entry)
+	}
+	return strings.Join(parts, "; ")
 }
 
 // Client talks to a Beamline API server.
@@ -82,7 +133,13 @@ func (c *Client) Analyze(ctx context.Context, data []byte) (*Verdict, error) {
 	if verdict.Status != "unanalyzed" {
 		return verdict, nil
 	}
-	return c.uploadWithRetry(ctx, data)
+	klog.Infof("atomdrift uploading unanalyzed sample sha256=%s size=%d -> %s/v1/analyze", hexHash, len(data), c.BaseURL)
+	uploaded, err := c.uploadWithRetry(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	uploaded.Uploaded = true
+	return uploaded, nil
 }
 
 func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict, error) {
@@ -387,10 +444,33 @@ func (u *Uploader) worker(ctx context.Context) {
 			klog.Errorf("atomdrift upload %s failed: %v", hexHash, err)
 			continue
 		}
-		klog.Infof("atomdrift verdict sha256=%s status=%s severity=%s fires_at=%d https://sha256.is/%s",
-			hexHash, verdict.Status, verdict.Severity, verdict.FiresAt, hexHash)
+		action := "lookup_hit"
+		if verdict.Uploaded {
+			action = "uploaded"
+		}
+		logVerdict(action, hexHash, verdict)
 		if u.onVerdict != nil {
 			u.onVerdict(job.sha256, verdict)
 		}
 	}
+}
+
+func logVerdict(action, hexHash string, v *Verdict) {
+	var extra strings.Builder
+	if v.Label != "" {
+		fmt.Fprintf(&extra, " label=%s", v.Label)
+	}
+	if v.Reason != "" {
+		fmt.Fprintf(&extra, " reason=%q", v.Reason)
+	}
+	if findings := v.FormatFindings(); findings != "" {
+		fmt.Fprintf(&extra, " findings=[%s]", findings)
+	}
+	if v.IsNotable() {
+		klog.Warningf("atomdrift ALERT %s sha256=%s status=%s severity=%s fires_at=%d%s https://sha256.is/%s",
+			action, hexHash, v.Status, v.Severity, v.FiresAt, extra.String(), hexHash)
+		return
+	}
+	klog.Infof("atomdrift %s sha256=%s status=%s severity=%s fires_at=%d%s https://sha256.is/%s",
+		action, hexHash, v.Status, v.Severity, v.FiresAt, extra.String(), hexHash)
 }

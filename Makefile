@@ -95,17 +95,37 @@ fix:
 
 # END: lint-install .
 
-PORT ?= 22
+DEPLOY_PORT = $(or $(PORT),22)
+RUN_PORT = $(or $(PORT),2222)
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
 HOSTNAME_SOLARIS ?= t4-gw01
 ISO_URL ?=
+DB ?= out/solaris.db
+HOST_KEY ?=
+LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
+
+.PHONY: run-solaris
+run-solaris:
+	@mkdir -p "$(dir $(DB))"
+	go run . \
+		--dist=solaris11 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_SOLARIS)" \
+		--db="$(DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(ARGS)
 
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
-	PORT="$(PORT)" \
+	PORT="$(DEPLOY_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \

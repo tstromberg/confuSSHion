@@ -34,6 +34,18 @@ func TestLoadOrCreateHostKey(t *testing.T) {
 	}
 }
 
+func TestResolveHostKeyPath(t *testing.T) {
+	if got, err := resolveHostKeyPath("/var/lib/x/key", "", ""); err != nil || got != "/var/lib/x/key" {
+		t.Errorf("explicit path = %q, %v", got, err)
+	}
+	if got, err := resolveHostKeyPath("", "/tmp/cache", ""); err != nil || got != "/tmp/cache/ssh_host_rsa_key" {
+		t.Errorf("cache-dir path = %q, %v", got, err)
+	}
+	if got, err := resolveHostKeyPath("", "", ""); err != nil || filepath.Base(got) != "ssh_host_rsa_key" {
+		t.Errorf("default path = %q, %v", got, err)
+	}
+}
+
 func TestSystemdListenerInactive(t *testing.T) {
 	t.Setenv("LISTEN_PID", "")
 	t.Setenv("LISTEN_FDS", "")

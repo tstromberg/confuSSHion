@@ -1,0 +1,226 @@
+package holodeck
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/llm"
+	"github.com/tstromberg/confuSSHion/pkg/mount"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func mockLLMResponse(t *testing.T, content string) *http.Response {
+	t.Helper()
+	type msg struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	}
+	type choice struct {
+		Message msg `json:"message"`
+	}
+	body, err := json.Marshal(struct {
+		Choices []choice `json:"choices"`
+	}{
+		Choices: []choice{{Message: msg{Role: "assistant", Content: content}}},
+	})
+	if err != nil {
+		t.Fatalf("marshal mock llm response: %v", err)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Status:     "200 OK",
+		Header:     make(http.Header),
+		Body:       io.NopCloser(bytes.NewReader(body)),
+	}
+}
+
+func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":             {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin/netstat": {Mode: 0o555, Owner: "root", Group: "bin", Size: 40, Source: bytes.NewReader([]byte("\x00usage: netstat -s -P tcp\x00"))},
+		"/tmp":             {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-gw01", IPv4: "10.42.8.14"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	var lastPrompt string
+	llmClient := &llm.Client{
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+		HTTP: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				raw, _ := io.ReadAll(r.Body) //nolint:errcheck // test helper
+				lastPrompt = string(raw)
+				if strings.Contains(lastPrompt, "/tmp/probe.py") {
+					return mockLLMResponse(t, "<think>simulating python script</think>\n```json\n{\"stdout\":\"probe ok\\n\",\"stderr\":\"warn: non-root\\n\",\"exit\":2,\"files\":{\"/tmp/out.txt\":\"found=1\\n\",\"/etc/shadow\":\"blocked\"}}\n```"), nil
+				}
+				return mockLLMResponse(t, `{"stdout":"RAWIP\n\trawipInDatagrams = 42\n","stderr":"","exit":0}`), nil
+			}),
+		},
+	}
+
+	h := New(Config{Store: st, Solaris: solEnv, LLM: llmClient})
+	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	if err := fsys.WriteFile("/tmp/probe.py", []byte("#!/usr/bin/python\nprint('hello')\n"), 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+
+	sess := &store.Session{
+		SID:      "sess-llm",
+		RemoteIP: "203.0.113.55",
+		Events: []store.Event{
+			{TS: time.Now().UTC(), Kind: "cmd", Input: "uname -a", Output: "SunOS t4-gw01 5.11 11.2 sun4v\n", ExitCode: 0},
+		},
+	}
+
+	// 1. Stock base binary (netstat -s) -> hits LLM once, caches in SQLite.
+	var stdout, stderr bytes.Buffer
+	sh := shell.New(fsys, 100, "/tmp", nil)
+	var sessCalls atomic.Int32
+	proc := &shell.Proc{Sh: sh, Path: "/usr/bin/netstat", Args: []string{"netstat", "-s"}, Stdout: &stdout, Stderr: &stderr}
+	if status := h.handleUnknownProgram(ctx, sess, proc, &sessCalls); status != 0 {
+		t.Fatalf("netstat -s status = %d, want 0", status)
+	}
+	if !strings.Contains(stdout.String(), "rawipInDatagrams = 42") {
+		t.Errorf("netstat -s stdout = %q", stdout.String())
+	}
+	for _, want := range []string{"t4-gw01", "10.42.8.14", "uname -a", "usage: netstat -s -P tcp", "probe.py"} {
+		if !strings.Contains(lastPrompt, want) {
+			t.Errorf("LLM request missing expected context %q", want)
+		}
+	}
+
+	// Second call to netstat -s hits SQLite cache without another HTTP request.
+	stdout.Reset()
+	if status := h.handleUnknownProgram(ctx, sess, proc, &sessCalls); status != 0 {
+		t.Fatalf("cached netstat -s status = %d", status)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("LLM HTTP calls = %d, want 1 (second should hit cache)", calls.Load())
+	}
+
+	// 2. Uploaded script -> returns stderr, exit 2, writes safe /tmp/out.txt, blocks /etc/shadow.
+	stdout.Reset()
+	stderr.Reset()
+	proc2 := &shell.Proc{
+		Sh:     sh,
+		Path:   "/tmp/probe.py",
+		Args:   []string{"./probe.py", "--scan"},
+		Stdin:  strings.NewReader("stdin-payload"),
+		Stdout: &stdout,
+		Stderr: &stderr,
+	}
+	if status := h.handleUnknownProgram(ctx, sess, proc2, &sessCalls); status != 2 {
+		t.Fatalf("probe.py status = %d, want 2", status)
+	}
+	if stdout.String() != "probe ok\n" || stderr.String() != "warn: non-root\n" {
+		t.Errorf("probe.py stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if !strings.Contains(lastPrompt, "stdin-payload") {
+		t.Errorf("LLM prompt missing piped stdin")
+	}
+	if outData, err := fsys.ReadFile("/tmp/out.txt"); err != nil || string(outData) != "found=1\n" {
+		t.Errorf("/tmp/out.txt = %q, %v; want found=1", outData, err)
+	}
+	if shadowData, err := fsys.ReadFile("/etc/shadow"); err == nil && string(shadowData) == "blocked" {
+		t.Errorf("/etc/shadow should NOT be overwritten by simulated LLM files")
+	}
+}
+
+func TestExtractELFRealSolarisNetstat(t *testing.T) {
+	basePath := "../../base/base.mounts"
+	tree, err := mount.Load(basePath)
+	if err != nil {
+		t.Skipf("real Solaris base images unavailable: %v", err)
+	}
+	defer func() {
+		_ = tree.Close() //nolint:errcheck // test cleanup
+	}()
+	solEnv, err := solaris11.New(tree.Nodes, solaris11.Config{Hostname: "t4-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	data, err := fsys.ReadFile("/usr/bin/netstat")
+	if err != nil {
+		t.Fatalf("ReadFile(/usr/bin/netstat): %v", err)
+	}
+	if !isSPARCELF(data) {
+		t.Fatalf("/usr/bin/netstat should be detected as SPARC ELF")
+	}
+	extract := extractForLLM(data, 1200)
+	if !strings.Contains(extract, "elf:") || !strings.Contains(extract, "strings_tail:") {
+		t.Errorf("extractForLLM(/usr/bin/netstat) = %q", extract)
+	}
+	if len(extract) > 1300 {
+		t.Errorf("extract too large: %d bytes", len(extract))
+	}
+	if _, tail, ok := strings.Cut(extract, "strings_tail:\n"); ok {
+		if n := len(strings.Split(strings.TrimRight(tail, "\n"), "\n")); n > maxExtractLines {
+			t.Errorf("strings_tail has %d lines, want <= %d", n, maxExtractLines)
+		}
+	}
+
+	// Verify combined system + user prompt for real /usr/bin/netstat stays <= 2048 chars.
+	h := New(Config{Solaris: solEnv})
+	sh := shell.New(fsys, 100, "/tmp", nil)
+	proc := &shell.Proc{Sh: sh, Path: "/usr/bin/netstat", Args: []string{"netstat", "-s"}}
+	sess := &store.Session{
+		SID: "s1",
+		Events: []store.Event{
+			{Input: "uname -a", Output: "SunOS t4-test 5.11 11.2 sun4v"},
+			{Input: "id", Output: "uid=0(root) gid=0(root)"},
+		},
+	}
+	sys := h.buildFallbackSystemPrompt(proc)
+	usr := buildFallbackUserPrompt(sess, proc, data, maxTotalPromptBytes-len(sys))
+	t.Logf("netstat -s prompt sizes: system=%d user=%d total=%d", len(sys), len(usr), len(sys)+len(usr))
+	if total := len(sys) + len(usr); total > maxTotalPromptBytes {
+		t.Errorf("combined prompt size = %d, want <= %d", total, maxTotalPromptBytes)
+	}
+}
+
+func TestAllowIPBudget(t *testing.T) {
+	h := New(Config{})
+	for i := range maxIPDailyLLMCalls {
+		if !h.allowIPBudget("198.51.100.7") {
+			t.Fatalf("allowIPBudget denied on call %d/%d", i+1, maxIPDailyLLMCalls)
+		}
+	}
+	if h.allowIPBudget("198.51.100.7") {
+		t.Errorf("allowIPBudget allowed call beyond daily IP cap %d", maxIPDailyLLMCalls)
+	}
+	if !h.allowIPBudget("198.51.100.8") {
+		t.Errorf("different IP should have its own daily budget")
+	}
+}

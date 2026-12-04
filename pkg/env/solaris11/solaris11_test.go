@@ -227,12 +227,19 @@ func TestExecDelayRangesAndCancel(t *testing.T) {
 		if d := execDelayDuration("/usr/bin/prstat"); d < 45*time.Millisecond || d > 165*time.Millisecond {
 			t.Errorf("prstat delay = %v, want [45ms, 165ms]", d)
 		}
+		if d := loginDelayDuration(true); d < 180*time.Millisecond || d > 480*time.Millisecond {
+			t.Errorf("interactive login delay = %v, want [180ms, 480ms]", d)
+		}
+		if d := loginDelayDuration(false); d < 60*time.Millisecond || d > 180*time.Millisecond {
+			t.Errorf("exec login delay = %v, want [60ms, 180ms]", d)
+		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	start := time.Now()
 	ExecDelay(ctx, "/usr/bin/prstat")
+	LoginDelay(ctx, true)
 	if time.Since(start) > 25*time.Millisecond {
-		t.Errorf("cancelled ExecDelay did not return promptly")
+		t.Errorf("cancelled delay did not return promptly")
 	}
 }

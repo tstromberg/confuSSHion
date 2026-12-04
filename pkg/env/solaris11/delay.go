@@ -26,11 +26,28 @@ var networkCommands = map[string]bool{
 	"curl": true, "ftp": true, "scp": true, "ssh": true, "telnet": true, "wget": true,
 }
 
+// LoginDelay sleeps for a brief, randomized duration matching realistic
+// Solaris 11.2 PAM authentication, wtmpx logging, and login shell startup.
+// Returns immediately if ctx is cancelled.
+func LoginDelay(ctx context.Context, interactive bool) {
+	sleepCtx(ctx, loginDelayDuration(interactive))
+}
+
+func loginDelayDuration(interactive bool) time.Duration {
+	if interactive {
+		return triangularRand(180*time.Millisecond, 480*time.Millisecond)
+	}
+	return triangularRand(60*time.Millisecond, 180*time.Millisecond)
+}
+
 // ExecDelay sleeps for a brief, randomized duration matching realistic SPARC
 // T4-1 Solaris 11.2 process startup and execution time for resolvedPath.
 // Returns immediately if ctx is cancelled.
 func ExecDelay(ctx context.Context, resolvedPath string) {
-	d := execDelayDuration(resolvedPath)
+	sleepCtx(ctx, execDelayDuration(resolvedPath))
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
 	if d <= 0 {
 		return
 	}

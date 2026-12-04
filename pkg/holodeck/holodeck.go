@@ -36,17 +36,13 @@ const (
 	minSampleBytes = 32
 
 	// llmTimeout bounds each LLM fallback request.
-	llmTimeout = 8 * time.Second
+	llmTimeout = 30 * time.Second
 
 	// maxSessionLLMCalls caps LLM fallback calls per session.
 	maxSessionLLMCalls = 30
 
 	// maxLLMOutputBytes caps output returned by an LLM fallback call.
 	maxLLMOutputBytes = 16 << 10
-
-	// maxBinaryExtractBytes caps printable strings extracted from uploaded ELFs
-	// or truncated script source sent to the LLM.
-	maxBinaryExtractBytes = 4096
 )
 
 var (
@@ -119,6 +115,7 @@ type Holodeck struct {
 	authRecords   map[string]*authRecord
 	overlays      map[string]*vfs.Overlay
 	activeCmds    map[string]activeCmd
+	ipBudgets     map[string]ipBudget
 	globalCache   map[string]*Response
 	nc            personality.NodeConfig
 	mu            sync.Mutex

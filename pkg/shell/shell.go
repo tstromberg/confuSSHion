@@ -314,10 +314,11 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		s.TTY = tt
 		s.Stdout = tt
 		s.Stderr = tt
-		if s.Stdin == nil {
-			s.Stdin = strings.NewReader("")
-		}
 	}
+	// Interactive commands reading stdin (e.g. `cat > file`, `wc`, `sha256sum`)
+	// must read through s.TTY so Ctrl-C / Ctrl-D return io.EOF instead of
+	// blocking forever on raw SSH channel bytes.
+	s.Stdin = &ttyStdinReader{tty: s.TTY}
 	s.loadHistory()
 
 	ps2 := s.Vars["PS2"]
@@ -409,6 +410,28 @@ func (s *Shell) recordHistory(cmd string) {
 	if len(s.History) > maxHistory {
 		s.History = s.History[len(s.History)-maxHistory:]
 	}
+}
+
+// ttyStdinReader adapts an interactive TTY to io.Reader so foreground commands
+// reading stdin terminate cleanly on Ctrl-C / Ctrl-D instead of hanging.
+type ttyStdinReader struct {
+	tty TTY
+	buf []byte
+}
+
+func (r *ttyStdinReader) Read(p []byte) (int, error) {
+	if len(r.buf) == 0 {
+		r.tty.SetPrompt("")
+		line, err := r.tty.ReadLine()
+		if err != nil {
+			return 0, io.EOF
+		}
+		r.buf = append(r.buf[:0], line...)
+		r.buf = append(r.buf, '\n')
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
 }
 
 // eval parses and runs src in this shell.

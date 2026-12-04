@@ -40,7 +40,7 @@ import (
 var (
 	listenFlag  = flag.String("listen", "", "Address to bind for SSH connections (empty binds all interfaces)")
 	portFlag    = flag.Int("port", 2222, "Port to listen on for SSH connections")
-	hostKeyFlag = flag.String("host-key", "", "Path to persistent SSH host key PEM file (generated on first run if absent)")
+	hostKeyFlag = flag.String("host-key", "", "Path to persistent SSH host key PEM (defaults to <cache-dir>/ssh_host_rsa_key)")
 	promptFlag  = flag.String(
 		"prompt",
 		"this machine acts as a firewall and proxy protecting very sensitive data",
@@ -59,9 +59,9 @@ var (
 	isoPathFlag         = flag.String("iso", "", "Path to a pre-downloaded base OS ISO (skips downloading)")
 	isoURLFlag          = flag.String("iso-url", "", "Override URL for downloading the base OS ISO")
 	prepareOnlyFlag     = flag.Bool("prepare-only", false, "Fetch, cache, and convert the base OS ISO, then exit")
-	llmURLFlag          = flag.String("llm-url", "", "Base URL of an OpenAI-compatible API (/chat/completions is appended)")
-	llmModelFlag        = flag.String("llm-model", "gemini-2.0-flash", "LLM model name")
-	llmKeyFileFlag      = flag.String("llm-key-file", "", "File holding the LLM bearer token (falls back to GEMINI_API_KEY)")
+	llmURLFlag          = flag.String("llm-url", llm.DefaultURL, "OpenAI-compatible LLM base URL (/chat/completions appended; empty disables)")
+	llmModelFlag        = flag.String("llm-model", llm.DefaultModel, "LLM model name")
+	llmKeyFileFlag      = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
 	atomdriftURLFlag    = flag.String("atomdrift-url", atomdrift.DefaultURL, "Atomdrift Beamline API base URL (empty disables uploads)")
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
@@ -210,13 +210,16 @@ func run() error {
 			return false
 		},
 	}
-	if *hostKeyFlag != "" {
-		signer, err := loadOrCreateHostKey(*hostKeyFlag)
-		if err != nil {
-			return fmt.Errorf("host key %q: %w", *hostKeyFlag, err)
-		}
-		srv.HostSigners = []ssh.Signer{signer}
+	hostKeyPath, err := resolveHostKeyPath(*hostKeyFlag, *cacheDirFlag, *dbPathFlag)
+	if err != nil {
+		return fmt.Errorf("resolve host key path: %w", err)
 	}
+	signer, err := loadOrCreateHostKey(hostKeyPath)
+	if err != nil {
+		return fmt.Errorf("host key %q: %w", hostKeyPath, err)
+	}
+	srv.HostSigners = []ssh.Signer{signer}
+	log.Printf("Using SSH host key %s (%s)", hostKeyPath, gossh.FingerprintSHA256(signer.PublicKey()))
 	if solEnv != nil {
 		// gliderlabs/ssh prepends "SSH-2.0-" automatically.
 		srv.Version = strings.TrimPrefix(solEnv.SSHBanner, "SSH-2.0-")
@@ -264,6 +267,24 @@ func systemdListener() (net.Listener, error) {
 	}
 	defer f.Close() //nolint:errcheck // FileListener dups the underlying fd
 	return net.FileListener(f)
+}
+
+// resolveHostKeyPath picks the persistent SSH host key path so server restarts
+// never trigger "REMOTE HOST IDENTIFICATION HAS CHANGED" warnings.
+func resolveHostKeyPath(explicit, cacheDir, dbPath string) (string, error) {
+	if explicit != "" {
+		return expandHome(explicit), nil
+	}
+	if cacheDir != "" {
+		return filepath.Join(expandHome(cacheDir), "ssh_host_rsa_key"), nil
+	}
+	if dir, err := baseimage.DefaultCacheDir(); err == nil {
+		return filepath.Join(dir, "ssh_host_rsa_key"), nil
+	}
+	if dbPath != "" {
+		return filepath.Join(filepath.Dir(dbPath), "ssh_host_rsa_key"), nil
+	}
+	return "", errors.New("cannot determine default SSH host key path; pass --host-key")
 }
 
 // loadOrCreateHostKey loads an existing PEM SSH host key or generates and
@@ -322,24 +343,78 @@ func resolveBaseMounts(ctx context.Context) (string, error) {
 }
 
 func buildLLMClient() (*llm.Client, error) {
-	key, err := readToken(*llmKeyFileFlag, "GEMINI_API_KEY")
-	if err != nil {
-		return nil, err
-	}
-	baseURL := *llmURLFlag
-	if baseURL == "" && key != "" {
-		baseURL = llm.GeminiURL
-	}
+	baseURL := strings.TrimSpace(*llmURLFlag)
 	if baseURL == "" {
-		log.Print("LLM fallback disabled (no --llm-url or GEMINI_API_KEY configured)")
+		log.Print("LLM fallback disabled (--llm-url is empty)")
 		return nil, nil //nolint:nilnil // nil client intentionally disables LLM fallback
 	}
+
+	var key string
+	var err error
+	if *llmKeyFileFlag != "" {
+		key, err = readToken(expandHome(*llmKeyFileFlag), "")
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		key = readOptionalLLMKey()
+	}
+
+	if key == "" && baseURL == llm.DefaultURL {
+		log.Print("LLM fallback disabled (no key found in ~/.tok/llm, LLM_API_KEY, or GEMINI_API_KEY)")
+		return nil, nil //nolint:nilnil // nil client intentionally disables LLM fallback
+	}
+	fallbackURL := ""
+	if baseURL == llm.DefaultURL {
+		fallbackURL = llm.DefaultFallbackURL
+	} else if primary, secondary, ok := strings.Cut(baseURL, ","); ok {
+		baseURL = strings.TrimSpace(primary)
+		fallbackURL = strings.TrimSpace(secondary)
+	}
+	if fallbackURL != "" {
+		log.Printf("LLM fallback enabled -> %s (hedge after %s -> %s, model=%s)", baseURL, llm.DefaultHedgeAfter, fallbackURL, *llmModelFlag)
+	} else {
+		log.Printf("LLM fallback enabled -> %s (model=%s)", baseURL, *llmModelFlag)
+	}
 	return &llm.Client{
-		HTTP:  &http.Client{Timeout: 15 * time.Second},
-		URL:   baseURL,
-		Model: *llmModelFlag,
-		Key:   key,
+		HTTP:        &http.Client{Timeout: 35 * time.Second},
+		URL:         baseURL,
+		FallbackURL: fallbackURL,
+		HedgeAfter:  llm.DefaultHedgeAfter,
+		Model:       *llmModelFlag,
+		Key:         key,
 	}, nil
+}
+
+func readOptionalLLMKey() string {
+	for _, env := range []string{"LLM_API_KEY", "GEMINI_API_KEY"} {
+		if val := strings.TrimSpace(os.Getenv(env)); val != "" {
+			return val
+		}
+	}
+	defaultPath := expandHome("~/.tok/llm")
+	if defaultPath == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Clean(defaultPath))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return p
+		}
+		if p == "~" {
+			return home
+		}
+		return filepath.Join(home, p[2:])
+	}
+	return p
 }
 
 // readToken reads a secret from filePath (if non-empty) or falls back to
