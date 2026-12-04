@@ -1,0 +1,33 @@
+{{define "content"}}
+<section class="box">
+  <div class="box-title">
+    <span>CULTURE SHOCK DIFF :: SAME BOT FAMILY, DIFFERENT VICTIM OSES</span>
+    <span class="muted">watching an x86 Linux script discover Solaris / Haiku / BSD</span>
+  </div>
+  {{if and .Left .Right}}
+  <div class="grid-2">
+    <div class="terminal-frame">
+      <div class="dossier">
+        <strong><a href="/s/{{.Left.ID}}">{{.Left.Hostname}}</a> [{{.Left.OS}} / {{.Left.Arch}}]</strong><br>
+        <span class="muted">Species: <a href="/bot/{{.Left.PersonalityHash}}">{{.Left.PersonalityName}}</a> · IP: <a href="/ip/{{.Left.RemoteIP}}">{{.Left.RemoteIP}}</a> · {{.Left.CommandCount}} cmds / {{.Left.ErrorCount}} errs</span>
+      </div>
+      <pre class="terminal-body">{{range .Left.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Left.User $.Left.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>
+{{end}}{{end}}{{end}}</pre>
+    </div>
+
+    <div class="terminal-frame">
+      <div class="dossier">
+        <strong><a href="/s/{{.Right.ID}}">{{.Right.Hostname}}</a> [{{.Right.OS}} / {{.Right.Arch}}]</strong><br>
+        <span class="muted">Species: <a href="/bot/{{.Right.PersonalityHash}}">{{.Right.PersonalityName}}</a> · IP: <a href="/ip/{{.Right.RemoteIP}}">{{.Right.RemoteIP}}</a> · {{.Right.CommandCount}} cmds / {{.Right.ErrorCount}} errs</span>
+      </div>
+      <pre class="terminal-body">{{range .Right.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Right.User $.Right.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>
+{{end}}{{end}}{{end}}</pre>
+    </div>
+  </div>
+  {{else}}
+  <p class="muted">No cross-OS bot pairs recorded yet. Once a bot (or its alter-ego) visits two different honeypot OSes, their side-by-side confusion will appear here automatically.</p>
+  {{end}}
+</section>
+{{end}}

@@ -1,0 +1,437 @@
+// Package store persists aggregated honeypot telemetry, bot personalities,
+// cross-OS alter-ego links, badges, FTS5 search indexes, and pre-aggregated
+// leaderboards in SQLite for cmd/master (bots.atomdrift.org).
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	_ "modernc.org/sqlite" // register pure-Go sqlite driver
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS personalities (
+	hash              TEXT PRIMARY KEY,
+	canonical_text    TEXT NOT NULL DEFAULT '',
+	name              TEXT NOT NULL,
+	latin_name        TEXT NOT NULL DEFAULT '',
+	archetype         TEXT NOT NULL DEFAULT '',
+	roast             TEXT NOT NULL DEFAULT '',
+	dignity_score     TEXT NOT NULL DEFAULT '',
+	signature_move    TEXT NOT NULL DEFAULT '',
+	llm_status        TEXT NOT NULL DEFAULT 'pending',
+	llm_os_count      INTEGER NOT NULL DEFAULT 0,
+	first_seen        INTEGER NOT NULL,
+	last_seen         INTEGER NOT NULL,
+	sightings         INTEGER NOT NULL DEFAULT 0,
+	total_commands    INTEGER NOT NULL DEFAULT 0,
+	total_errors      INTEGER NOT NULL DEFAULT 0,
+	total_duration_ms INTEGER NOT NULL DEFAULT 0,
+	best_session_id   TEXT NOT NULL DEFAULT '',
+	best_score        INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS personality_links (
+	hash_a     TEXT NOT NULL,
+	hash_b     TEXT NOT NULL,
+	reason     TEXT NOT NULL,
+	evidence   TEXT NOT NULL DEFAULT '',
+	first_seen INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL,
+	count      INTEGER NOT NULL DEFAULT 1,
+	PRIMARY KEY (hash_a, hash_b, reason)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_plinks_b ON personality_links(hash_b);
+
+CREATE TABLE IF NOT EXISTS sessions (
+	id               TEXT PRIMARY KEY,
+	sensor           TEXT NOT NULL,
+	sid              TEXT NOT NULL,
+	connection_id    TEXT NOT NULL DEFAULT '',
+	env              TEXT NOT NULL,
+	hostname         TEXT NOT NULL,
+	os               TEXT NOT NULL,
+	arch             TEXT NOT NULL,
+	user             TEXT NOT NULL,
+	auth_user        TEXT NOT NULL DEFAULT '',
+	auth_method      TEXT NOT NULL DEFAULT '',
+	password         TEXT NOT NULL DEFAULT '',
+	public_key       TEXT NOT NULL DEFAULT '',
+	client_version   TEXT NOT NULL DEFAULT '',
+	remote_addr      TEXT NOT NULL,
+	remote_ip        TEXT NOT NULL,
+	local_addr       TEXT NOT NULL,
+	login_command    TEXT NOT NULL DEFAULT '',
+	start_time       INTEGER NOT NULL,
+	end_time         INTEGER NOT NULL DEFAULT 0,
+	duration_ms      INTEGER NOT NULL DEFAULT 0,
+	llm_calls        INTEGER NOT NULL DEFAULT 0,
+	rx_bytes         INTEGER NOT NULL DEFAULT 0,
+	tx_bytes         INTEGER NOT NULL DEFAULT 0,
+	command_count    INTEGER NOT NULL DEFAULT 0,
+	error_count      INTEGER NOT NULL DEFAULT 0,
+	comedy_score     INTEGER NOT NULL DEFAULT 0,
+	personality_hash TEXT NOT NULL DEFAULT '',
+	exact_hash       TEXT NOT NULL DEFAULT '',
+	opening_hash     TEXT NOT NULL DEFAULT '',
+	is_new_species   INTEGER NOT NULL DEFAULT 0,
+	ingested_at      INTEGER NOT NULL,
+	UNIQUE(sensor, sid)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_ip ON sessions(remote_ip, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions(hostname, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_pass ON sessions(password, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(personality_hash, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_score ON sessions(comedy_score DESC, start_time DESC);
+
+CREATE TABLE IF NOT EXISTS events (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	ts         INTEGER NOT NULL,
+	kind       TEXT NOT NULL,
+	input      TEXT NOT NULL DEFAULT '',
+	output     TEXT NOT NULL DEFAULT '',
+	exit_code  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
+	session_id UNINDEXED,
+	input,
+	output
+);
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	sensor         TEXT NOT NULL,
+	local_id       INTEGER NOT NULL DEFAULT 0,
+	ts             INTEGER NOT NULL,
+	session_id     TEXT NOT NULL DEFAULT '',
+	sid            TEXT NOT NULL DEFAULT '',
+	hostname       TEXT NOT NULL DEFAULT '',
+	os             TEXT NOT NULL DEFAULT '',
+	remote_ip      TEXT NOT NULL,
+	user           TEXT NOT NULL,
+	method         TEXT NOT NULL,
+	secret         TEXT NOT NULL DEFAULT '',
+	client_version TEXT NOT NULL DEFAULT '',
+	accepted       INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sensor_local ON auth_attempts(sensor, local_id) WHERE local_id > 0;
+CREATE INDEX IF NOT EXISTS idx_auth_ip ON auth_attempts(remote_ip, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_session ON auth_attempts(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_auth_ts ON auth_attempts(ts DESC);
+
+CREATE TABLE IF NOT EXISTS ssh_requests (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	ts         INTEGER NOT NULL,
+	type       TEXT NOT NULL,
+	value      TEXT NOT NULL DEFAULT '',
+	payload    TEXT NOT NULL DEFAULT '',
+	want_reply INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_req_session ON ssh_requests(session_id, id);
+
+CREATE TABLE IF NOT EXISTS samples (
+	sha256     TEXT PRIMARY KEY,
+	size       INTEGER NOT NULL DEFAULT 0,
+	first_seen INTEGER NOT NULL,
+	verdict    TEXT NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS sample_refs (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	sha256     TEXT NOT NULL REFERENCES samples(sha256) ON DELETE CASCADE,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	ts         INTEGER NOT NULL,
+	op         TEXT NOT NULL,
+	path       TEXT NOT NULL,
+	command    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sref_sha ON sample_refs(sha256, id);
+CREATE INDEX IF NOT EXISTS idx_sref_sess ON sample_refs(session_id, id);
+
+CREATE TABLE IF NOT EXISTS session_badges (
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	badge      TEXT NOT NULL,
+	PRIMARY KEY (session_id, badge)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_badges_name ON session_badges(badge, session_id);
+
+CREATE TABLE IF NOT EXISTS session_c2 (
+	session_id       TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	host             TEXT NOT NULL,
+	personality_hash TEXT NOT NULL,
+	PRIMARY KEY (session_id, host)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_c2_host ON session_c2(host, personality_hash);
+
+CREATE TABLE IF NOT EXISTS cred_stats (
+	user           TEXT NOT NULL,
+	password       TEXT NOT NULL,
+	accepted_count INTEGER NOT NULL DEFAULT 0,
+	rejected_count INTEGER NOT NULL DEFAULT 0,
+	last_seen      INTEGER NOT NULL,
+	PRIMARY KEY (user, password)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cred_total ON cred_stats((accepted_count + rejected_count) DESC);
+
+CREATE TABLE IF NOT EXISTS missing_cmd_stats (
+	os      TEXT NOT NULL,
+	command TEXT NOT NULL,
+	count   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (os, command)
+) WITHOUT ROWID;
+`
+
+// Store wraps the cmd/master SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Session represents one ingested honeypot session with enrichment metadata.
+type Session struct {
+	StartTime          time.Time
+	EndTime            time.Time
+	ID                 string
+	Sensor             string
+	SID                string
+	ConnectionID       string
+	Env                string
+	Hostname           string
+	OS                 string
+	Arch               string
+	User               string
+	AuthUser           string
+	AuthMethod         string
+	Password           string
+	PublicKey          string
+	ClientVersion      string
+	RemoteAddr         string
+	RemoteIP           string
+	LocalAddr          string
+	LoginCommand       string
+	PersonalityHash    string
+	PersonalityName    string
+	PersonalityLatin   string
+	PersonalityRoast   string
+	PersonalityDignity string
+	ExactHash          string
+	OpeningHash        string
+	Badges             []string
+	Events             []ingest.Event
+	AuthAttempts       []ingest.AuthAttempt
+	SSHRequests        []ingest.SSHRequest
+	Samples            []ingest.Sample
+	DurationMS         int64
+	RXBytes            int64
+	TXBytes            int64
+	LLMCalls           int
+	CommandCount       int
+	ErrorCount         int
+	ComedyScore        int
+	PersonalityCount   int
+	IsNewSpecies       bool
+}
+
+// SessionFilter narrows session listings for pivot pages and search.
+type SessionFilter struct {
+	IP              string
+	User            string
+	Password        string
+	Cred            string
+	Hostname        string
+	OS              string
+	Client          string
+	Badge           string
+	PersonalityHash string
+	Query           string
+	Sort            string
+	Limit           int
+	Offset          int
+	InterestingOnly bool
+	UniqueSpecies   bool
+}
+
+// Personality is a Field Guide entry for one canonical bot behavior strain.
+type Personality struct {
+	FirstSeen       time.Time
+	LastSeen        time.Time
+	Hash            string
+	CanonicalText   string
+	Name            string
+	LatinName       string
+	Archetype       string
+	Roast           string
+	DignityScore    string
+	SignatureMove   string
+	LLMStatus       string
+	BestSessionID   string
+	Targets         []string
+	TopCreds        []StatRow
+	AlterEgos       []PersonalityLink
+	TotalDurationMS int64
+	Sightings       int
+	UniqueIPs       int
+	TotalCommands   int
+	TotalErrors     int
+	BestScore       int
+	LLMOSCount      int
+}
+
+// PersonalityLink connects two OS-specific behaviors of the same adaptive bot.
+type PersonalityLink struct {
+	FirstSeen  time.Time
+	LastSeen   time.Time
+	OtherHash  string
+	OtherName  string
+	OtherArche string
+	Reason     string
+	Evidence   string
+	OtherOSes  []string
+	Count      int
+}
+
+// SuspectSummary is the per-IP rap sheet shown on /ip/<ip>.
+type SuspectSummary struct {
+	FirstSeen      time.Time
+	LastSeen       time.Time
+	IP             string
+	PassportOSes   []string
+	MoodSwings     []StatRow
+	TopPasswords   []StatRow
+	TopUsers       []StatRow
+	Badges         []string
+	Clients        []string
+	TotalSessions  int
+	TotalAuthTries int
+	RejectedAuth   int
+	TotalCommands  int
+	TotalErrors    int
+}
+
+// StatsSummary holds all aggregated leaderboards and comedy counters for /stats.
+type StatsSummary struct {
+	TopCreds           []StatRow
+	TopUsers           []StatRow
+	TopPasswords       []StatRow
+	ArtisanalPasswords []StatRow
+	TopMissingCmds     []StatRow
+	VictimLeaderboard  []StatRow
+	TopClients         []StatRow
+	TopIPs             []StatRow
+	TopBadges          []StatRow
+	TotalWastedSec     int64
+	TotalSessions      int64
+	TotalAuthAttempts  int64
+	TotalCommands      int64
+	TotalErrors        int64
+	TotalSamples       int64
+	TotalSpecies       int64
+	UniqueIPs          int64
+}
+
+// StatRow is a generic leaderboard row for credentials, victims, IPs, and tags.
+type StatRow struct {
+	Label    string
+	Sublabel string
+	Extra    string
+	Link     string
+	Count    int64
+	Percent  float64
+}
+
+// Award represents one Hall of Shame trophy on /awards.
+type Award struct {
+	Title       string
+	Subtitle    string
+	Winner      string
+	Metric      string
+	SessionID   string
+	Personality string
+	Link        string
+}
+
+// SampleView summarizes a captured file hash and its referencing sessions.
+type SampleView struct {
+	FirstSeen time.Time
+	SHA256    string
+	Verdict   string
+	Outcome   string
+	Reason    string
+	Refs      []StatRow
+	Size      int64
+	RefCount  int
+}
+
+// Open opens or initializes the master SQLite database. Empty dbPath uses memory.
+func Open(ctx context.Context, dbPath string) (*Store, error) {
+	dsn := dbPath
+	inMem := dsn == ""
+	if inMem {
+		dsn = ":memory:"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open master sqlite %q: %w", dsn, err)
+	}
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if !inMem {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;")
+	}
+	for _, pragma := range pragmas {
+		if _, err := db.ExecContext(ctx, pragma); err != nil {
+			return nil, errors.Join(fmt.Errorf("exec %s: %w", pragma, err), db.Close())
+		}
+	}
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		return nil, errors.Join(fmt.Errorf("init master schema: %w", err), db.Close())
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database handle.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+// MakeSessionID derives a deterministic URL-safe primary key for (sensor, sid).
+func MakeSessionID(sensor, sid string) string {
+	cleanSID := sanitizeToken(sid)
+	if cleanSID == "" {
+		sum := sha256.Sum256([]byte(sensor + ":" + sid))
+		return hex.EncodeToString(sum[:])[:12]
+	}
+	if strings.TrimSpace(sensor) == "" {
+		return cleanSID
+	}
+	sum := sha256.Sum256([]byte(sensor))
+	return cleanSID + "-" + hex.EncodeToString(sum[:])[:4]
+}
+
+func sanitizeToken(raw string) string {
+	var sb strings.Builder
+	for i := range len(raw) {
+		ch := raw[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			sb.WriteByte(ch)
+		}
+	}
+	return sb.String()
+}

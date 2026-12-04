@@ -1,0 +1,29 @@
+{{define "content"}}
+<section class="box">
+  <div class="box-title">
+    <span>VICTIM DOSSIER :: {{.Hostname}} ({{len .Sessions}} recent sessions)</span>
+    <a class="btn" href="/sessions?host={{qesc .Hostname}}">[filter in browser]</a>
+  </div>
+  {{if .Sessions}}
+  <table class="term-table">
+    <thead><tr><th>Time (UTC)</th><th>Bot Species</th><th>Suspect IP</th><th>Creds</th><th>Dur</th><th>Cmd/Err</th><th>Badges</th><th>Dump</th></tr></thead>
+    <tbody>
+      {{range .Sessions}}
+      <tr>
+        <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+        <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
+        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
+        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{cleanLine .Password}}</a></td>
+        <td>{{durMS .DurationMS}}</td>
+        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
+        <td>{{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}">{{.}}</a>{{end}}</td>
+        <td><a href="/s/{{.ID}}">[dump #{{.ID}}]</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No sessions recorded against {{.Hostname}} yet.</p>
+  {{end}}
+</section>
+{{end}}

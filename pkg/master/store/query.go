@@ -1,0 +1,603 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+)
+
+// GetSession returns one session with all events, auth attempts, requests,
+// samples, badges, and personality metadata.
+func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+	var sess Session
+	var startSec, endSec int64
+	var isNew int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT s.id, s.sensor, s.sid, s.connection_id, s.env, s.hostname, s.os, s.arch,
+		       s.user, s.auth_user, s.auth_method, s.password, s.public_key, s.client_version,
+		       s.remote_addr, s.remote_ip, s.local_addr, s.login_command,
+		       s.start_time, s.end_time, s.duration_ms, s.llm_calls, s.rx_bytes, s.tx_bytes,
+		       s.command_count, s.error_count, s.comedy_score,
+		       s.personality_hash, s.exact_hash, s.opening_hash, s.is_new_species,
+		       COALESCE(p.name, ''), COALESCE(p.latin_name, ''), COALESCE(p.roast, ''),
+		       COALESCE(p.dignity_score, ''), COALESCE(p.sightings, 0)
+		FROM sessions s
+		LEFT JOIN personalities p ON p.hash = s.personality_hash
+		WHERE s.id = ?`, id).Scan(
+		&sess.ID, &sess.Sensor, &sess.SID, &sess.ConnectionID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
+		&sess.User, &sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey, &sess.ClientVersion,
+		&sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr, &sess.LoginCommand,
+		&startSec, &endSec, &sess.DurationMS, &sess.LLMCalls, &sess.RXBytes, &sess.TXBytes,
+		&sess.CommandCount, &sess.ErrorCount, &sess.ComedyScore,
+		&sess.PersonalityHash, &sess.ExactHash, &sess.OpeningHash, &isNew,
+		&sess.PersonalityName, &sess.PersonalityLatin, &sess.PersonalityRoast,
+		&sess.PersonalityDignity, &sess.PersonalityCount,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get session %s: %w", id, err)
+	}
+	sess.StartTime = time.Unix(startSec, 0).UTC()
+	if endSec > 0 {
+		sess.EndTime = time.Unix(endSec, 0).UTC()
+	}
+	sess.IsNewSpecies = isNew != 0
+
+	if err := s.loadSessionDetails(ctx, &sess); err != nil {
+		return nil, err
+	}
+	return &sess, nil
+}
+
+func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
+	var err error
+	if sess.Events, err = s.listSessionEvents(ctx, sess.ID); err != nil {
+		return err
+	}
+	if sess.Badges, err = s.listSessionBadges(ctx, sess.ID); err != nil {
+		return err
+	}
+	if sess.AuthAttempts, err = s.listSessionAuth(ctx, sess.ID); err != nil {
+		return err
+	}
+	if sess.SSHRequests, err = s.listSessionRequests(ctx, sess.ID); err != nil {
+		return err
+	}
+	if sess.Samples, err = s.listSessionSamples(ctx, sess.ID); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) listSessionEvents(ctx context.Context, sessionID string) ([]ingest.Event, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ts, kind, input, output, exit_code
+		FROM events WHERE session_id = ? ORDER BY id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list events %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.Event
+	for rows.Next() {
+		var ev ingest.Event
+		var ts int64
+		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		ev.TS = time.Unix(ts, 0).UTC()
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listSessionBadges(ctx context.Context, sessionID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT badge FROM session_badges WHERE session_id = ? ORDER BY badge ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list badges %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []string
+	for rows.Next() {
+		var b string
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listSessionAuth(ctx context.Context, sessionID string) ([]ingest.AuthAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+		FROM auth_attempts WHERE session_id = ? ORDER BY id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session auth %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.AuthAttempt
+	for rows.Next() {
+		var att ingest.AuthAttempt
+		var ts int64
+		var acc int
+		if err := rows.Scan(&att.LocalID, &ts, &att.SID, &att.RemoteIP, &att.User, &att.Method, &att.Secret, &att.ClientVersion, &acc); err != nil {
+			return nil, err
+		}
+		att.TS = time.Unix(ts, 0).UTC()
+		att.Accepted = acc != 0
+		out = append(out, att)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listSessionRequests(ctx context.Context, sessionID string) ([]ingest.SSHRequest, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ts, type, value, payload, want_reply
+		FROM ssh_requests WHERE session_id = ? ORDER BY id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list ssh requests %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.SSHRequest
+	for rows.Next() {
+		var req ingest.SSHRequest
+		var ts int64
+		var want int
+		if err := rows.Scan(&ts, &req.Type, &req.Value, &req.Payload, &want); err != nil {
+			return nil, err
+		}
+		req.TS = time.Unix(ts, 0).UTC()
+		req.WantReply = want != 0
+		out = append(out, req)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listSessionSamples(ctx context.Context, sessionID string) ([]ingest.Sample, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.verdict
+		FROM sample_refs r
+		JOIN samples sm ON sm.sha256 = r.sha256
+		WHERE r.session_id = ?
+		ORDER BY r.id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session samples %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.Sample
+	for rows.Next() {
+		var sm ingest.Sample
+		var ts int64
+		if err := rows.Scan(&ts, &sm.SHA256, &sm.Size, &sm.Op, &sm.Path, &sm.Command, &sm.Verdict); err != nil {
+			return nil, err
+		}
+		sm.TS = time.Unix(ts, 0).UTC()
+		out = append(out, sm)
+	}
+	return out, rows.Err()
+}
+
+// ListSessions returns sessions matching filter along with their badges and
+// personality names (events are not loaded for list rows).
+func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset := max(f.Offset, 0)
+
+	var where []string
+	var args []any
+
+	if f.IP != "" {
+		where = append(where, "s.remote_ip = ?")
+		args = append(args, f.IP)
+	}
+	if f.User != "" {
+		where = append(where, "s.user = ?")
+		args = append(args, f.User)
+	}
+	if f.Password != "" {
+		where = append(where, "s.password = ?")
+		args = append(args, f.Password)
+	}
+	if f.Cred != "" {
+		u, p, ok := strings.Cut(f.Cred, ":")
+		if ok {
+			where = append(where, "s.user = ? AND s.password = ?")
+			args = append(args, u, p)
+		}
+	}
+	if f.Hostname != "" {
+		where = append(where, "s.hostname = ?")
+		args = append(args, f.Hostname)
+	}
+	if f.OS != "" {
+		where = append(where, "(s.env = ? OR s.os = ?)")
+		args = append(args, f.OS, f.OS)
+	}
+	if f.Client != "" {
+		where = append(where, "s.client_version = ?")
+		args = append(args, f.Client)
+	}
+	if f.PersonalityHash != "" {
+		where = append(where, "s.personality_hash = ?")
+		args = append(args, f.PersonalityHash)
+	}
+	if f.Badge != "" {
+		where = append(where, "EXISTS (SELECT 1 FROM session_badges b WHERE b.session_id = s.id AND b.badge = ?)")
+		args = append(args, f.Badge)
+	}
+	if f.InterestingOnly {
+		where = append(where, "(s.command_count > 0 OR EXISTS (SELECT 1 FROM sample_refs r WHERE r.session_id = s.id))")
+	}
+	if f.UniqueSpecies {
+		where = append(where, "s.id = p.best_session_id")
+	}
+	if q := sanitizeFTSQuery(f.Query); q != "" {
+		where = append(where, "s.id IN (SELECT session_id FROM events_fts WHERE events_fts MATCH ?)")
+		args = append(args, q)
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT s.id, s.sensor, s.sid, s.env, s.hostname, s.os, s.arch,
+		       s.user, s.auth_method, s.password, s.client_version,
+		       s.remote_ip, s.login_command, s.start_time, s.end_time,
+		       s.duration_ms, s.llm_calls, s.command_count, s.error_count,
+		       s.comedy_score, s.personality_hash, s.is_new_species,
+		       COALESCE(p.name, ''), COALESCE(p.roast, ''), COALESCE(p.sightings, 0)
+		FROM sessions s
+		LEFT JOIN personalities p ON p.hash = s.personality_hash`)
+	if len(where) > 0 {
+		sb.WriteString(" WHERE ")
+		sb.WriteString(strings.Join(where, " AND "))
+	}
+	switch f.Sort {
+	case "funny", "score":
+		sb.WriteString(" ORDER BY s.comedy_score DESC, s.start_time DESC")
+	case "duration":
+		sb.WriteString(" ORDER BY s.duration_ms DESC, s.start_time DESC")
+	case "errors":
+		sb.WriteString(" ORDER BY s.error_count DESC, s.start_time DESC")
+	default:
+		sb.WriteString(" ORDER BY s.start_time DESC")
+	}
+	sb.WriteString(" LIMIT ? OFFSET ?")
+	args = append(args, limit, offset)
+
+	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	var out []*Session
+	for rows.Next() {
+		var sess Session
+		var startSec, endSec int64
+		var isNew int
+		err = rows.Scan(
+			&sess.ID, &sess.Sensor, &sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
+			&sess.User, &sess.AuthMethod, &sess.Password, &sess.ClientVersion,
+			&sess.RemoteIP, &sess.LoginCommand, &startSec, &endSec,
+			&sess.DurationMS, &sess.LLMCalls, &sess.CommandCount, &sess.ErrorCount,
+			&sess.ComedyScore, &sess.PersonalityHash, &isNew,
+			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount,
+		)
+		if err != nil {
+			_ = rows.Close() //nolint:errcheck // best-effort close
+			return nil, fmt.Errorf("scan session row: %w", err)
+		}
+		sess.StartTime = time.Unix(startSec, 0).UTC()
+		if endSec > 0 {
+			sess.EndTime = time.Unix(endSec, 0).UTC()
+		}
+		sess.IsNewSpecies = isNew != 0
+		out = append(out, &sess)
+	}
+	_ = rows.Close() //nolint:errcheck // release single conn before loading badges
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, sess := range out {
+		if b, bErr := s.listSessionBadges(ctx, sess.ID); bErr == nil {
+			sess.Badges = b
+		}
+	}
+	return out, nil
+}
+
+// GetPersonality loads a single bot Field Guide dossier including victim OSes,
+// top credentials, unique IP count, and cross-OS alter-egos.
+func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, error) {
+	var p Personality
+	var firstSec, lastSec int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
+		       signature_move, llm_status, llm_os_count, first_seen, last_seen,
+		       sightings, total_commands, total_errors, total_duration_ms,
+		       best_session_id, best_score
+		FROM personalities WHERE hash = ?`, hash).Scan(
+		&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
+		&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &firstSec, &lastSec,
+		&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
+		&p.BestSessionID, &p.BestScore,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get personality %s: %w", hash, err)
+	}
+	p.FirstSeen = time.Unix(firstSec, 0).UTC()
+	p.LastSeen = time.Unix(lastSec, 0).UTC()
+
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, hash).Scan(&p.UniqueIPs) //nolint:errcheck // non-fatal stat
+	p.Targets, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, hash)       //nolint:errcheck // non-fatal stat
+	p.TopCreds, _ = s.queryStatRows(ctx, `
+		SELECT user || ':' || password, '', '', COUNT(*)
+		FROM sessions WHERE personality_hash = ? AND (user != '' OR password != '')
+		GROUP BY user, password ORDER BY COUNT(*) DESC LIMIT 8`, hash) //nolint:errcheck // non-fatal stat
+	p.AlterEgos, _ = s.listAlterEgos(ctx, hash) //nolint:errcheck // non-fatal stat
+	return &p, nil
+}
+
+// ListPersonalities returns Field Guide entries ordered by sightings, newest,
+// or score.
+func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int) ([]*Personality, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	order := "sightings DESC, last_seen DESC"
+	switch sortBy {
+	case "newest":
+		order = "first_seen DESC"
+	case "funny", "score":
+		order = "best_score DESC, sightings DESC"
+	case "duration":
+		order = "total_duration_ms DESC"
+	default:
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
+		       signature_move, llm_status, llm_os_count, first_seen, last_seen,
+		       sightings, total_commands, total_errors, total_duration_ms,
+		       best_session_id, best_score
+		FROM personalities
+		ORDER BY `+order+` LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list personalities: %w", err)
+	}
+	var out []*Personality
+	for rows.Next() {
+		var p Personality
+		var firstSec, lastSec int64
+		if err := rows.Scan(
+			&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
+			&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &firstSec, &lastSec,
+			&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
+			&p.BestSessionID, &p.BestScore,
+		); err != nil {
+			_ = rows.Close() //nolint:errcheck // best-effort close
+			return nil, err
+		}
+		p.FirstSeen = time.Unix(firstSec, 0).UTC()
+		p.LastSeen = time.Unix(lastSec, 0).UTC()
+		out = append(out, &p)
+	}
+	_ = rows.Close() //nolint:errcheck // release conn before enrichment
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, p := range out {
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, p.Hash).Scan(&p.UniqueIPs) //nolint:errcheck // non-fatal
+		p.Targets, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, p.Hash)       //nolint:errcheck // non-fatal
+		p.AlterEgos, _ = s.listAlterEgos(ctx, p.Hash)                                                                                          //nolint:errcheck // non-fatal
+	}
+	return out, nil
+}
+
+// ListPendingRoasts returns up to limit personalities awaiting an LLM roast.
+func (s *Store) ListPendingRoasts(ctx context.Context, limit int) ([]*Personality, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT hash FROM personalities
+		WHERE llm_status = 'pending'
+		ORDER BY first_seen ASC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending roasts: %w", err)
+	}
+	var hashes []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			_ = rows.Close() //nolint:errcheck // best-effort close
+			return nil, err
+		}
+		hashes = append(hashes, h)
+	}
+	_ = rows.Close() //nolint:errcheck // release conn before GetPersonality
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]*Personality, 0, len(hashes))
+	for _, h := range hashes {
+		if p, pErr := s.GetPersonality(ctx, h); pErr == nil {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// SaveRoast updates a personality with LLM-generated roast metadata.
+func (s *Store) SaveRoast(ctx context.Context, hash, name, latin, archetype, roastText, dignity, sigMove string, osCount int) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE personalities SET
+			name = ?, latin_name = ?, archetype = ?, roast = ?,
+			dignity_score = ?, signature_move = ?, llm_status = 'done',
+			llm_os_count = ?
+		WHERE hash = ?`,
+		name, latin, archetype, roastText, dignity, sigMove, osCount, hash,
+	)
+	if err != nil {
+		return fmt.Errorf("save roast %s: %w", hash, err)
+	}
+	return nil
+}
+
+// MarkRoastFailed records a failed LLM attempt so the worker won't hot-loop.
+func (s *Store) MarkRoastFailed(ctx context.Context, hash string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE personalities SET llm_status = 'failed' WHERE hash = ?`, hash)
+	return err
+}
+
+func (s *Store) listAlterEgos(ctx context.Context, hash string) ([]PersonalityLink, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END AS other_hash,
+		       COALESCE(p.name, ''), COALESCE(p.archetype, ''),
+		       l.reason, l.evidence, l.first_seen, l.last_seen, l.count
+		FROM personality_links l
+		LEFT JOIN personalities p ON p.hash = CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END
+		WHERE l.hash_a = ? OR l.hash_b = ?
+		ORDER BY l.count DESC, l.last_seen DESC
+		LIMIT 12`, hash, hash, hash, hash)
+	if err != nil {
+		return nil, err
+	}
+	var out []PersonalityLink
+	for rows.Next() {
+		var lnk PersonalityLink
+		var firstSec, lastSec int64
+		if err := rows.Scan(&lnk.OtherHash, &lnk.OtherName, &lnk.OtherArche, &lnk.Reason, &lnk.Evidence, &firstSec, &lastSec, &lnk.Count); err != nil {
+			_ = rows.Close() //nolint:errcheck // best-effort close
+			return nil, err
+		}
+		lnk.FirstSeen = time.Unix(firstSec, 0).UTC()
+		lnk.LastSeen = time.Unix(lastSec, 0).UTC()
+		out = append(out, lnk)
+	}
+	_ = rows.Close() //nolint:errcheck // release conn before nested query
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].OtherOSes, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, out[i].OtherHash) //nolint:errcheck // non-fatal
+	}
+	return out, nil
+}
+
+func (s *Store) listDistinctStrings(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []string
+	for rows.Next() {
+		var val string
+		if err := rows.Scan(&val); err != nil {
+			return nil, err
+		}
+		if val != "" {
+			out = append(out, val)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) queryStatRows(ctx context.Context, query string, args ...any) ([]StatRow, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []StatRow
+	for rows.Next() {
+		var row StatRow
+		if err := rows.Scan(&row.Label, &row.Sublabel, &row.Extra, &row.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+// sanitizeFTSQuery wraps user search text as safe FTS5 phrase/token matching so
+// punctuation like quotes or operators never triggers SQLite FTS syntax errors.
+func sanitizeFTSQuery(raw string) string {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(fields))
+	for _, tok := range fields {
+		clean := strings.ReplaceAll(tok, `"`, "")
+		if clean == "" {
+			continue
+		}
+		parts = append(parts, `"`+clean+`"`)
+	}
+	return strings.Join(parts, " AND ")
+}
+
+// FindDiffPair finds two sessions of the same personality (or linked alter-egos)
+// running on two different OSes for side-by-side culture-shock comparison.
+func (s *Store) FindDiffPair(ctx context.Context, personalityHash string) (left, right *Session, err error) {
+	var leftID, rightID string
+	if personalityHash != "" {
+		// Try same personality on two different OSes first.
+		err = s.db.QueryRowContext(ctx, `
+			SELECT s1.id, s2.id
+			FROM sessions s1
+			JOIN sessions s2 ON s1.personality_hash = s2.personality_hash AND s1.env != s2.env
+			WHERE s1.personality_hash = ?
+			ORDER BY (s1.comedy_score + s2.comedy_score) DESC
+			LIMIT 1`, personalityHash).Scan(&leftID, &rightID)
+		if err != nil {
+			// Fall back to linked alter-egos on different OSes.
+			err = s.db.QueryRowContext(ctx, `
+				SELECT s1.id, s2.id
+				FROM personality_links l
+				JOIN sessions s1 ON s1.personality_hash = ?
+				JOIN sessions s2 ON s2.personality_hash = CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END
+				WHERE (l.hash_a = ? OR l.hash_b = ?) AND s1.env != s2.env
+				ORDER BY (s1.comedy_score + s2.comedy_score) DESC
+				LIMIT 1`, personalityHash, personalityHash, personalityHash, personalityHash).Scan(&leftID, &rightID)
+		}
+	} else {
+		err = s.db.QueryRowContext(ctx, `
+			SELECT s1.id, s2.id
+			FROM sessions s1
+			JOIN sessions s2 ON s1.personality_hash = s2.personality_hash AND s1.env != s2.env
+			WHERE s1.command_count > 0 AND s2.command_count > 0
+			ORDER BY (s1.comedy_score + s2.comedy_score) DESC
+			LIMIT 1`).Scan(&leftID, &rightID)
+		if err != nil {
+			err = s.db.QueryRowContext(ctx, `
+				SELECT s1.id, s2.id
+				FROM personality_links l
+				JOIN sessions s1 ON s1.personality_hash = l.hash_a
+				JOIN sessions s2 ON s2.personality_hash = l.hash_b
+				WHERE s1.env != s2.env
+				ORDER BY (s1.comedy_score + s2.comedy_score) DESC
+				LIMIT 1`).Scan(&leftID, &rightID)
+		}
+	}
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	left, err = s.GetSession(ctx, leftID)
+	if err != nil {
+		return nil, nil, err
+	}
+	right, err = s.GetSession(ctx, rightID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return left, right, nil
+}

@@ -87,3 +87,4 @@ How deployment works:
 | `--llm-key-file` | File holding LLM bearer token (defaults to `~/.tok/llm`, then `LLM_API_KEY` / `GEMINI_API_KEY`) | `~/.tok/llm` |
 | `--github-org` | GitHub org for SSH public-key authentication | `""` |
 | `--public-key-auth` | Require valid public key authentication | `false` |
+| `--auth` | SSH auth behavior (`auto`, `first`, `second`, `third`, `canary`, `pubkey`); `auto` picks randomly at startup | `auto` |

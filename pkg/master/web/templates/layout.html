@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="vt100">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} :: {{.SiteTitle}}</title>
+  {{if .OGTitle}}<meta property="og:title" content="{{.OGTitle}}">{{end}}
+  {{if .OGDesc}}<meta property="og:description" content="{{.OGDesc}}">{{end}}
+  {{if .OGImage}}<meta property="og:image" content="{{.OGImage}}">{{end}}
+  {{if .OGURL}}<meta property="og:url" content="{{.OGURL}}">{{end}}
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <a class="brand" href="/">&gt;_ {{.SiteTitle}}</a>
+    <nav class="nav">
+      <a href="/" {{if eq .Nav "home"}}class="active"{{end}}>[BLOTTER]</a>
+      <a href="/bots" {{if eq .Nav "bots"}}class="active"{{end}}>[FIELD GUIDE]</a>
+      <a href="/sessions" {{if eq .Nav "sessions"}}class="active"{{end}}>[BROWSE]</a>
+      <a href="/stats" {{if eq .Nav "stats"}}class="active"{{end}}>[STATS]</a>
+      <a href="/awards" {{if eq .Nav "awards"}}class="active"{{end}}>[AWARDS]</a>
+      <a href="/diff" {{if eq .Nav "diff"}}class="active"{{end}}>[DIFF]</a>
+      <a href="/samples" {{if eq .Nav "samples"}}class="active"{{end}}>[LOOT]</a>
+      <a href="/live" {{if eq .Nav "live"}}class="active"{{end}}>[LIVE]</a>
+    </nav>
+    <div class="topbar-right">
+      <form class="search-form" action="/sessions" method="get">
+        <input type="text" name="q" value="{{.SearchQuery}}" placeholder="grep commands...">
+      </form>
+      <div class="theme-bar" aria-label="Theme">
+        <button type="button" class="theme-btn" data-set-theme="vt100">VT100</button>
+        <button type="button" class="theme-btn" data-set-theme="amber">AMBER</button>
+        <button type="button" class="theme-btn" data-set-theme="solaris">CDE</button>
+        <button type="button" class="theme-btn" data-set-theme="haiku">HAIKU</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    {{template "content" .}}
+  </main>
+
+  <footer class="footer">
+    <span>powered by confuSSHion :: every bot shown here volunteered for science</span>
+    <span>try: <code>curl https://{{.SiteTitle}}/stats.txt</code></span>
+  </footer>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

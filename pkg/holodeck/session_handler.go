@@ -221,6 +221,8 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		sess.EndTime = time.Now().UTC()
 		rx := cs.rxBytes.Load()
 		tx := cs.txBytes.Load()
+		sess.RXBytes = rx
+		sess.TXBytes = tx
 		var extra strings.Builder
 		if rx > 0 && !hasCommandEvent(sess.Events) {
 			fmt.Fprintf(&extra, " rx_preview=%q", previewText(cs.rxText(), maxLogPreview))
@@ -404,13 +406,18 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	}
 	defer func() {
 		sess.EndTime = time.Now().UTC()
+		sess.RXBytes = cs.rxBytes.Load()
+		sess.TXBytes = cs.txBytes.Load()
 		klog.Infof("session[%s] sftp closed user=%q from=%s duration=%s rx=%dB tx=%dB",
 			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond),
-			cs.rxBytes.Load(), cs.txBytes.Load())
+			sess.RXBytes, sess.TXBytes)
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("save sftp session end %s: %v", sid, err)
 			}
+		}
+		if h.onSessionEnd != nil {
+			h.onSessionEnd(sess)
 		}
 	}()
 

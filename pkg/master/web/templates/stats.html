@@ -1,0 +1,149 @@
+{{define "content"}}
+<div class="ticker">
+  <span><strong>{{wastedFmt .Stats.TotalWastedSec}}</strong> bot time wasted</span>
+  <span><strong>{{.Stats.TotalSessions}}</strong> sessions</span>
+  <span><strong>{{.Stats.TotalAuthAttempts}}</strong> auth attempts</span>
+  <span><strong>{{.Stats.TotalCommands}}</strong> commands</span>
+  <span><strong>{{.Stats.TotalErrors}}</strong> errors</span>
+  <span><strong>{{.Stats.TotalSpecies}}</strong> species</span>
+  <span><strong>{{.Stats.UniqueIPs}}</strong> unique IPs</span>
+  <span><a href="/stats.txt">[stats.txt]</a></span>
+</div>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>MOST OPTIMISTIC CREDENTIALS (user:password)</span></div>
+    <table class="term-table">
+      <thead><tr><th>Combo</th><th>Chart</th><th>Tries</th></tr></thead>
+      <tbody>
+        {{range .Stats.TopCreds}}
+        <tr>
+          <td><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
+          <td class="bar-text">{{bar .Percent 16}}</td>
+          <td>{{.Count}} <span class="muted">({{pctFmt .Percent}})</span></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>COMMANDS THEY WISHED EXISTED (exit 127)</span></div>
+    <table class="term-table">
+      <thead><tr><th>Command</th><th>On Victim</th><th>Hits</th></tr></thead>
+      <tbody>
+        {{range .Stats.TopMissingCmds}}
+        <tr>
+          <td><a href="/sessions?q={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
+          <td class="muted">{{.Sublabel}}</td>
+          <td><span class="bar-text">{{bar .Percent 10}}</span> {{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>KEYS UNDER THE DOORMAT :: TOP USERS &amp; PASSWORDS</span></div>
+    <div class="grid-2">
+      <table class="term-table">
+        <thead><tr><th>User</th><th>Tries</th></tr></thead>
+        <tbody>
+          {{range .Stats.TopUsers}}
+          <tr><td><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td>{{.Count}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+      <table class="term-table">
+        <thead><tr><th>Password</th><th>Tries</th></tr></thead>
+        <tbody>
+          {{range .Stats.TopPasswords}}
+          <tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td>{{.Count}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>ARTISANAL 1-OF-1 PASSWORDS (SEEN EXACTLY ONCE)</span></div>
+    <table class="term-table">
+      <thead><tr><th>Bespoke Password Guess</th><th>User</th></tr></thead>
+      <tbody>
+        {{range .Stats.ArtisanalPasswords}}
+        <tr>
+          <td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
+          <td class="muted">{{cleanLine .Sublabel}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>VICTIM EFFECTIVENESS LEADERBOARD</span></div>
+    <table class="term-table">
+      <thead><tr><th>Hostname</th><th>OS Persona</th><th>Sessions</th><th>Wasted</th></tr></thead>
+      <tbody>
+        {{range .Stats.VictimLeaderboard}}
+        <tr>
+          <td><a href="/host/{{pesc .Label}}">{{.Label}}</a></td>
+          <td class="muted">{{.Sublabel}}</td>
+          <td>{{.Count}}</td>
+          <td class="ok">{{.Extra}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>SSH CLIENT BANNER ZOO</span></div>
+    <table class="term-table">
+      <thead><tr><th>Client Banner</th><th>Chart</th><th>Sessions</th></tr></thead>
+      <tbody>
+        {{range .Stats.TopClients}}
+        <tr>
+          <td><a href="/sessions?client={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
+          <td class="bar-text">{{bar .Percent 10}}</td>
+          <td>{{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>WON'T TAKE NO FOR AN ANSWER :: MOST PERSISTENT IPS</span></div>
+    <table class="term-table">
+      <thead><tr><th>Suspect IP</th><th>Auth Attempts</th></tr></thead>
+      <tbody>
+        {{range .Stats.TopIPs}}
+        <tr><td><a href="/ip/{{.Label}}">{{.Label}}</a></td><td>{{.Count}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>SHAME BADGE DISTRIBUTION</span></div>
+    <table class="term-table">
+      <thead><tr><th>Badge</th><th>Awarded</th></tr></thead>
+      <tbody>
+        {{range .Stats.TopBadges}}
+        <tr>
+          <td><a class="badge" href="/sessions?badge={{qesc .Label}}" title="{{badgeDesc .Label}}">{{.Label}}</a></td>
+          <td>{{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+</div>
+{{end}}

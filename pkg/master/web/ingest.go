@@ -1,0 +1,191 @@
+package web
+
+import (
+	"compress/gzip"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"k8s.io/klog/v2"
+)
+
+func (s *Server) authenticateIngest(r *http.Request) (sensorOverride string, ok bool) {
+	if len(s.tokens) == 0 {
+		return "", s.allowUnauthIngest
+	}
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(authz, "Bearer ") {
+		return "", false
+	}
+	provided := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+	if provided == "" {
+		return "", false
+	}
+	for tok, sensorName := range s.tokens {
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(tok)) == 1 {
+			return sensorName, true
+		}
+	}
+	return "", false
+}
+
+func decodeIngestJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, ingest.MaxPayloadBytes)
+	var reader io.Reader = r.Body
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip") {
+		gzr, err := gzip.NewReader(r.Body)
+		if err != nil {
+			return fmt.Errorf("open gzip body: %w", err)
+		}
+		defer gzr.Close() //nolint:errcheck // read-only body
+		reader = io.LimitReader(gzr, ingest.MaxPayloadBytes+1)
+	}
+	dec := json.NewDecoder(reader)
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("decode json: %w", err)
+	}
+	return nil
+}
+
+func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tokenSensor, ok := s.authenticateIngest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var bundle ingest.SessionBundle
+	if err := decodeIngestJSON(w, r, &bundle); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if bundle.Sensor == "" {
+		bundle.Sensor = tokenSensor
+	}
+	if bundle.Sensor == "" {
+		bundle.Sensor = "default"
+	}
+	if strings.TrimSpace(bundle.SID) == "" {
+		http.Error(w, "missing sid", http.StatusBadRequest)
+		return
+	}
+
+	id, hash, isNew, err := s.store.IngestSession(r.Context(), &bundle)
+	if err != nil {
+		klog.Errorf("ingest session %s/%s: %v", bundle.Sensor, bundle.SID, err)
+		http.Error(w, "ingest failed", http.StatusInternalServerError)
+		return
+	}
+
+	if s.roaster != nil {
+		s.roaster.Trigger()
+	}
+
+	if sess, err := s.store.GetSession(r.Context(), id); err == nil {
+		tag := "CLOSED"
+		if isNew {
+			tag = "NEW-BOT"
+		}
+		dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
+		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)  %q (%s, %d cmds, %d errs)  /s/%s",
+			time.Now().UTC().Format("15:04:05"), tag, sess.RemoteIP,
+			sanitizeOneLine(sess.User, 24), sanitizeOneLine(sess.Password, 24),
+			sess.Hostname, sess.OS, sanitizeOneLine(sess.PersonalityName, 40),
+			dur, sess.CommandCount, sess.ErrorCount, sess.ID)
+		s.hub.broadcast(line)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck // best-effort HTTP response
+		"id":               id,
+		"personality_hash": hash,
+		"new_species":      isNew,
+	})
+}
+
+func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tokenSensor, ok := s.authenticateIngest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var batch ingest.AuthBatch
+	if err := decodeIngestJSON(w, r, &batch); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if batch.Sensor == "" {
+		batch.Sensor = tokenSensor
+	}
+	if batch.Sensor == "" {
+		batch.Sensor = "default"
+	}
+
+	inserted, err := s.store.IngestAuthBatch(r.Context(), &batch)
+	if err != nil {
+		klog.Errorf("ingest auth batch %s: %v", batch.Sensor, err)
+		http.Error(w, "ingest auth failed", http.StatusInternalServerError)
+		return
+	}
+
+	// Broadcast up to 5 recent attempts to the /live scanner so it stays readable.
+	startIdx := max(len(batch.Attempts)-5, 0)
+	for _, att := range batch.Attempts[startIdx:] {
+		status := "REJECT"
+		if att.Accepted {
+			status = "LOGIN "
+		}
+		secret := sanitizeOneLine(att.Secret, 28)
+		if att.Method == "publickey" && len(secret) > 20 {
+			secret = secret[:20] + "..."
+		}
+		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)",
+			att.TS.UTC().Format("15:04:05"), status, att.RemoteIP,
+			sanitizeOneLine(att.User, 24), secret, batch.Hostname, batch.OS)
+		s.hub.broadcast(line)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]int{"inserted": inserted}) //nolint:errcheck // best-effort HTTP response
+}
+
+func (s *Server) handleIngestVerdict(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if _, ok := s.authenticateIngest(r); !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var upd ingest.VerdictUpdate
+	if err := decodeIngestJSON(w, r, &upd); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if upd.SHA256 == "" || upd.Verdict == "" {
+		http.Error(w, errors.New("missing sha256 or verdict").Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.store.UpdateVerdict(r.Context(), upd.SHA256, upd.Verdict); err != nil {
+		klog.Errorf("ingest verdict %s: %v", upd.SHA256, err)
+		http.Error(w, "update verdict failed", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}

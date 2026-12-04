@@ -1,0 +1,88 @@
+{{define "content"}}
+{{if .Stats}}
+<div class="ticker">
+  <span><strong>{{wastedFmt .Stats.TotalWastedSec}}</strong> bot CPU time wasted</span>
+  <span><strong>{{.Stats.TotalErrors}}</strong> errors politely served</span>
+  <span><strong>{{.Stats.TotalSpecies}}</strong> bot species catalogued</span>
+  <span><strong>{{.Stats.TotalAuthAttempts}}</strong> optimistic logins</span>
+  <span><strong>{{.Stats.TotalSamples}}</strong> malware payloads confiscated</span>
+  <span><strong>{{.Stats.UniqueIPs}}</strong> suspects</span>
+</div>
+{{end}}
+
+{{if .Featured}}
+<section class="box featured">
+  <div class="box-title">
+    <span>FEATURED DISAPPOINTMENT :: <a href="/bot/{{.Featured.PersonalityHash}}">{{.Featured.PersonalityName}}</a></span>
+    <span>score {{.Featured.ComedyScore}} · <a href="/s/{{.Featured.ID}}">open terminal dump &rarr;</a></span>
+  </div>
+  <p class="roast">"{{.Featured.PersonalityRoast}}"</p>
+  <div class="muted">
+    <a href="/ip/{{.Featured.RemoteIP}}">{{.Featured.RemoteIP}}</a>
+    logged in as
+    <a href="/sessions?user={{qesc .Featured.User}}">{{.Featured.User}}</a>:<a href="/sessions?password={{qesc .Featured.Password}}">{{if .Featured.Password}}{{.Featured.Password}}{{else}}&lt;empty&gt;{{end}}</a>
+    onto <a href="/host/{{pesc .Featured.Hostname}}">{{.Featured.Hostname}}</a> ({{.Featured.OS}} / {{.Featured.Arch}})
+    for {{durMS .Featured.DurationMS}} ({{.Featured.CommandCount}} cmds, {{.Featured.ErrorCount}} errs).
+    {{range .Featured.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}
+  </div>
+</section>
+{{end}}
+
+<div class="tabs">
+  <a href="/?view=interesting" {{if eq .View "interesting"}}class="active"{{end}}>[Interesting]</a>
+  <a href="/?view=unique" {{if eq .View "unique"}}class="active"{{end}}>[Unique Species]</a>
+  <a href="/?view=funny" {{if eq .View "funny"}}class="active"{{end}}>[Funniest]</a>
+  <a href="/?view=longest" {{if eq .View "longest"}}class="active"{{end}}>[Longest]</a>
+  <a href="/?view=all" {{if eq .View "all"}}class="active"{{end}}>[All incl. Drive-Bys]</a>
+</div>
+
+<section class="box">
+  <div class="box-title">
+    <span>RECENT INCIDENTS</span>
+    <span class="muted">click any IP, user, password, host, or species to pivot</span>
+  </div>
+  {{if .Sessions}}
+  <table class="term-table">
+    <thead>
+      <tr>
+        <th>Time (UTC)</th>
+        <th>Bot Species</th>
+        <th>Suspect</th>
+        <th>Creds</th>
+        <th>Victim</th>
+        <th>Dur</th>
+        <th>Cmds/Err</th>
+        <th>Badges</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Sessions}}
+      <tr>
+        <td class="muted"><a href="/s/{{.ID}}">{{.StartTime.Format "01-02 15:04:05"}}</a></td>
+        <td>
+          {{if .IsNewSpecies}}<span class="badge badge-new">NEW</span>{{end}}
+          <a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a>
+          <div class="muted"><a href="/s/{{.ID}}">dump #{{.ID}}</a></div>
+        </td>
+        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
+        <td>
+          <a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</a>
+        </td>
+        <td>
+          <a href="/host/{{pesc .Hostname}}">{{.Hostname}}</a>
+          <div class="muted">{{.OS}}</div>
+        </td>
+        <td>{{durMS .DurationMS}}</td>
+        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
+        <td>
+          {{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No incidents recorded yet. Point a honeypot at <code>--master-url</code> and wait for the bots to embarrass themselves.</p>
+  {{end}}
+</section>
+{{end}}

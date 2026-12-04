@@ -78,7 +78,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 	login_command  TEXT NOT NULL DEFAULT '',
 	start_time     INTEGER NOT NULL,
 	end_time       INTEGER NOT NULL DEFAULT 0,
-	llm_calls      INTEGER NOT NULL DEFAULT 0
+	llm_calls      INTEGER NOT NULL DEFAULT 0,
+	rx_bytes       INTEGER NOT NULL DEFAULT 0,
+	tx_bytes       INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS events (
@@ -137,6 +139,16 @@ CREATE TABLE IF NOT EXISTS sample_refs (
 );
 CREATE INDEX IF NOT EXISTS idx_sample_refs_sha256 ON sample_refs(sha256, id);
 CREATE INDEX IF NOT EXISTS idx_sample_refs_sid ON sample_refs(sid, id);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS session_sync (
+	sid       TEXT PRIMARY KEY REFERENCES sessions(sid) ON DELETE CASCADE,
+	synced_at INTEGER NOT NULL
+) WITHOUT ROWID;
 `
 
 // Store wraps a SQLite database holding honeypot state.
@@ -164,6 +176,8 @@ type Session struct {
 	LocalAddr     string
 	LoginCommand  string
 	Events        []Event
+	RXBytes       int64
+	TXBytes       int64
 	LLMCalls      int
 }
 
@@ -317,7 +331,49 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, errors.Join(fmt.Errorf("init schema: %w", err), db.Close())
 	}
+	if err := ensureSessionColumns(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	return &Store{db: db}, nil
+}
+
+func ensureSessionColumns(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	if err != nil {
+		return fmt.Errorf("inspect sessions columns: %w", err)
+	}
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			_ = rows.Close() //nolint:errcheck // best-effort close on scan error
+			return fmt.Errorf("scan sessions column: %w", err)
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close() //nolint:errcheck // best-effort close on iterate error
+		return fmt.Errorf("iterate sessions columns: %w", err)
+	}
+	_ = rows.Close() //nolint:errcheck // release single sqlite conn before ALTER
+
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"rx_bytes", `ALTER TABLE sessions ADD COLUMN rx_bytes INTEGER NOT NULL DEFAULT 0`},
+		{"tx_bytes", `ALTER TABLE sessions ADD COLUMN tx_bytes INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if !cols[col.name] {
+			if _, err := db.ExecContext(ctx, col.ddl); err != nil {
+				return fmt.Errorf("migrate sessions.%s: %w", col.name, err)
+			}
+		}
+	}
+	return nil
 }
 
 // Close closes the database.
@@ -335,8 +391,8 @@ func (s *Store) SaveSession(ctx context.Context, sess *Session) error {
 		INSERT INTO sessions (
 			sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 			public_key, client_version, remote_addr, remote_ip, local_addr,
-			login_command, start_time, end_time, llm_calls
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(sid) DO UPDATE SET
 			auth_user = excluded.auth_user,
 			auth_method = excluded.auth_method,
@@ -344,11 +400,14 @@ func (s *Store) SaveSession(ctx context.Context, sess *Session) error {
 			public_key = excluded.public_key,
 			client_version = excluded.client_version,
 			end_time = excluded.end_time,
-			llm_calls = excluded.llm_calls`,
+			llm_calls = excluded.llm_calls,
+			rx_bytes = excluded.rx_bytes,
+			tx_bytes = excluded.tx_bytes`,
 		sess.SID, sess.Env, sess.Hostname, sess.OS, sess.Arch, sess.User,
 		sess.AuthUser, sess.AuthMethod, sess.Password, sess.PublicKey,
 		sess.ClientVersion, sess.RemoteAddr, sess.RemoteIP, sess.LocalAddr,
 		sess.LoginCommand, sess.StartTime.UTC().Unix(), endSec, sess.LLMCalls,
+		sess.RXBytes, sess.TXBytes,
 	)
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", sess.SID, err)
@@ -363,12 +422,13 @@ func (s *Store) GetSession(ctx context.Context, sid string) (*Session, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 		       public_key, client_version, remote_addr, remote_ip, local_addr,
-		       login_command, start_time, end_time, llm_calls
+		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
 		FROM sessions WHERE sid = ?`, sid).Scan(
 		&sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch, &sess.User,
 		&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
 		&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
 		&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
+		&sess.RXBytes, &sess.TXBytes,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get session %s: %w", sid, err)
@@ -393,7 +453,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]*Session, error)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 		       public_key, client_version, remote_addr, remote_ip, local_addr,
-		       login_command, start_time, end_time, llm_calls
+		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
 		FROM sessions ORDER BY start_time DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -409,6 +469,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]*Session, error)
 			&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
 			&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
 			&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
+			&sess.RXBytes, &sess.TXBytes,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
@@ -493,23 +554,30 @@ func (s *Store) RecordAuth(ctx context.Context, attempt *AuthAttempt) error {
 	return nil
 }
 
-// FirstAcceptedUser returns the first username accepted from remoteIP, or ""
-// if no login from remoteIP has been accepted yet.
-func (s *Store) FirstAcceptedUser(ctx context.Context, remoteIP string) (string, error) {
-	var user string
+// AcceptedCred identifies the first accepted credential for a remote IP.
+type AcceptedCred struct {
+	User   string
+	Method string
+	Secret string
+}
+
+// FirstAcceptedCred returns the first username, auth method, and secret
+// accepted from remoteIP, or a zero AcceptedCred if none has been accepted yet.
+func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (AcceptedCred, error) {
+	var cred AcceptedCred
 	err := s.db.QueryRowContext(ctx, `
-		SELECT user FROM auth_attempts
+		SELECT user, method, secret FROM auth_attempts
 		WHERE remote_ip = ? AND accepted = 1 AND user != ''
 		ORDER BY id ASC
 		LIMIT 1`, remoteIP,
-	).Scan(&user)
+	).Scan(&cred.User, &cred.Method, &cred.Secret)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return AcceptedCred{}, nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("first accepted user: %w", err)
+		return AcceptedCred{}, fmt.Errorf("first accepted cred: %w", err)
 	}
-	return user, nil
+	return cred, nil
 }
 
 // ListAuthAttempts returns authentication attempts recorded for sid.
@@ -849,4 +917,119 @@ func (s *Store) PutCache(ctx context.Context, key, response string) error {
 		return fmt.Errorf("put cache: %w", err)
 	}
 	return nil
+}
+
+// GetSyncState retrieves a persisted sync cursor value by key.
+func (s *Store) GetSyncState(ctx context.Context, key string) (string, error) {
+	var val string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get sync state %s: %w", key, err)
+	}
+	return val, nil
+}
+
+// SetSyncState upserts a persisted sync cursor value.
+func (s *Store) SetSyncState(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO sync_state (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	if err != nil {
+		return fmt.Errorf("set sync state %s: %w", key, err)
+	}
+	return nil
+}
+
+// ListUnsyncedSessions returns up to limit completed session IDs that have not
+// yet been uploaded to the master server.
+func (s *Store) ListUnsyncedSessions(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.sid
+		FROM sessions s
+		LEFT JOIN session_sync ss ON s.sid = ss.sid
+		WHERE s.end_time > 0 AND ss.sid IS NULL
+		ORDER BY s.start_time ASC
+		LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list unsynced sessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []string
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, fmt.Errorf("scan unsynced session: %w", err)
+		}
+		out = append(out, sid)
+	}
+	return out, rows.Err()
+}
+
+// MarkSessionSynced records that sid has been successfully uploaded.
+func (s *Store) MarkSessionSynced(ctx context.Context, sid string, at time.Time) error {
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO session_sync (sid, synced_at) VALUES (?, ?)
+		ON CONFLICT(sid) DO UPDATE SET synced_at = excluded.synced_at`,
+		sid, at.UTC().Unix(),
+	)
+	if err != nil {
+		return fmt.Errorf("mark session synced %s: %w", sid, err)
+	}
+	return nil
+}
+
+// ListAuthAttemptsAfter returns up to limit auth attempts with id > afterID in
+// ascending ID order for batched syncing.
+func (s *Store) ListAuthAttemptsAfter(ctx context.Context, afterID int64, limit int) ([]AuthAttempt, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+		FROM auth_attempts
+		WHERE id > ?
+		ORDER BY id ASC
+		LIMIT ?`, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list auth attempts after %d: %w", afterID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []AuthAttempt
+	for rows.Next() {
+		var att AuthAttempt
+		var tsSec int64
+		var acc int
+		if err := rows.Scan(&att.ID, &tsSec, &att.SID, &att.RemoteIP, &att.User, &att.Method, &att.Secret, &att.ClientVersion, &acc); err != nil {
+			return nil, fmt.Errorf("scan auth attempt: %w", err)
+		}
+		att.TS = time.Unix(tsSec, 0).UTC()
+		att.Accepted = acc != 0
+		out = append(out, att)
+	}
+	return out, rows.Err()
+}
+
+// GetBlobMeta returns size and verdict for a blob digest without reading its
+// raw payload bytes.
+func (s *Store) GetBlobMeta(ctx context.Context, digest []byte) (size int64, verdict string, found bool, err error) {
+	var rawVerdict sql.NullString
+	err = s.db.QueryRowContext(ctx, `SELECT size, verdict FROM blobs WHERE sha256 = ?`, digest).Scan(&size, &rawVerdict)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, nil
+	}
+	if err != nil {
+		return 0, "", false, fmt.Errorf("get blob meta: %w", err)
+	}
+	return size, rawVerdict.String, true, nil
 }

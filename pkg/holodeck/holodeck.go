@@ -93,6 +93,26 @@ type Response struct {
 	Logout      bool
 }
 
+// AuthBehavior controls how SSH authentication handles first-time remote IPs.
+type AuthBehavior string
+
+const (
+	// AuthAuto picks one of the concrete auth behaviors at random at startup.
+	AuthAuto AuthBehavior = "auto"
+	// AuthFirst accepts the first non-empty password attempt per IP.
+	AuthFirst AuthBehavior = "first"
+	// AuthSecond rejects the first password attempt per IP and accepts on attempt #2.
+	AuthSecond AuthBehavior = "second"
+	// AuthThird rejects the first two password attempts per IP and accepts on attempt #3.
+	AuthThird AuthBehavior = "third"
+	// AuthCanary accepts attempt #1 for realistic usernames and rejects unknown
+	// usernames on attempt #1 (accepting on retry).
+	AuthCanary AuthBehavior = "canary"
+	// AuthPubKey accepts the first offered SSH public key per IP (and falls back
+	// to accepting the first non-empty password for password-only clients).
+	AuthPubKey AuthBehavior = "pubkey"
+)
+
 // Config configures a Holodeck server.
 type Config struct {
 	LLM             *llm.Client
@@ -104,6 +124,7 @@ type Config struct {
 	OnSample        func(path, sourceURL string, sha256, data []byte)
 	OnSessionEnd    func(sess *store.Session)
 	NodeConfig      personality.NodeConfig
+	AuthBehavior    AuthBehavior
 	AuthRejectFirst int
 	RequirePubKey   bool
 	AcceptAnyPubKey bool
@@ -122,6 +143,12 @@ type authRecord struct {
 type ipAuthState struct {
 	lastSeen time.Time
 	attempts int
+}
+
+type lockedCred struct {
+	user   string
+	kind   string // "password" or "publickey"
+	secret string
 }
 
 type activeCmd struct {
@@ -143,12 +170,13 @@ type Holodeck struct {
 	authRecords     map[string]*authRecord
 	sessionCounts   map[string]int
 	ipAuthAttempts  map[string]*ipAuthState
-	ipLockedUsers   map[string]string
+	ipLockedCreds   map[string]lockedCred
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
 	ipBudgets       map[string]ipBudget
 	globalCache     map[string]*Response
 	nc              personality.NodeConfig
+	authBehavior    AuthBehavior
 	mu              sync.Mutex
 	authRejectFirst int
 	requirePubKey   bool
@@ -157,12 +185,43 @@ type Holodeck struct {
 }
 
 // New returns a new Holodeck instance.
-func New(cfg Config) *Holodeck {
+func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserves New(Config{...}) ergonomics
 	p := personality.New(cfg.NodeConfig)
 	persona := cfg.Env
 	if persona == nil && cfg.Solaris != nil {
 		persona = cfg.Solaris
 	}
+
+	behavior := cfg.AuthBehavior
+	switch behavior {
+	case "":
+		switch {
+		case cfg.AuthRejectFirst >= 2:
+			behavior = AuthThird
+		case cfg.AuthRejectFirst == 1:
+			behavior = AuthSecond
+		case cfg.AcceptAnyPubKey:
+			behavior = AuthPubKey
+		default:
+			behavior = AuthFirst
+		}
+	case AuthAuto:
+		if resolved, err := ResolveAuthBehavior(string(AuthAuto)); err == nil {
+			behavior = resolved
+		} else {
+			behavior = AuthFirst
+		}
+	default:
+	}
+
+	rejectFirst := cfg.AuthRejectFirst
+	if behavior == AuthSecond && rejectFirst <= 0 {
+		rejectFirst = 1
+	} else if behavior == AuthThird && rejectFirst <= 0 {
+		rejectFirst = 2
+	}
+	acceptPubKey := cfg.AcceptAnyPubKey || (behavior == AuthPubKey && cfg.Auth == nil)
+
 	return &Holodeck{
 		nc:              cfg.NodeConfig,
 		p:               p,
@@ -173,18 +232,24 @@ func New(cfg Config) *Holodeck {
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
 		onSessionEnd:    cfg.OnSessionEnd,
-		authRejectFirst: cfg.AuthRejectFirst,
+		authBehavior:    behavior,
+		authRejectFirst: rejectFirst,
 		requirePubKey:   cfg.RequirePubKey,
-		acceptAnyPubKey: cfg.AcceptAnyPubKey,
+		acceptAnyPubKey: acceptPubKey,
 		authDelay:       cfg.AuthDelay,
 		authRecords:     make(map[string]*authRecord),
 		sessionCounts:   make(map[string]int),
 		ipAuthAttempts:  make(map[string]*ipAuthState),
-		ipLockedUsers:   make(map[string]string),
+		ipLockedCreds:   make(map[string]lockedCred),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
 		globalCache:     make(map[string]*Response),
 	}
+}
+
+// AuthBehavior returns the effective SSH auth behavior active on this Holodeck.
+func (h *Holodeck) AuthBehavior() AuthBehavior {
+	return h.authBehavior
 }
 
 func (h *Holodeck) setActiveCmd(remoteIP, sid, cmd string) {

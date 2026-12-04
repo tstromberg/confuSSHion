@@ -1,0 +1,238 @@
+// Package ingest defines the wire protocol and durable HTTP shipper used by
+// confuSSHion honeypots to upload sessions, authentication attempts, and
+// sample verdicts to the cmd/master collector (bots.atomdrift.org).
+package ingest
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const (
+	// MaxEventOutputBytes caps a single event's captured output before upload.
+	MaxEventOutputBytes = 64 << 10
+
+	// MaxSessionOutputBytes caps combined output across all events in one bundle.
+	MaxSessionOutputBytes = 512 << 10
+
+	// MaxPayloadBytes caps uncompressed JSON bodies accepted by the master server.
+	MaxPayloadBytes = 4 << 20
+
+	maxAttempts  = 4
+	maxRetryWait = 30 * time.Second
+)
+
+// SessionBundle carries a completed honeypot session together with its events,
+// connection auth attempts, SSH channel requests, and captured sample metadata.
+type SessionBundle struct {
+	StartTime     time.Time     `json:"start_time"`
+	EndTime       time.Time     `json:"end_time"`
+	Sensor        string        `json:"sensor"`
+	SID           string        `json:"sid"`
+	ConnectionID  string        `json:"connection_id,omitempty"`
+	Env           string        `json:"env"`
+	Hostname      string        `json:"hostname"`
+	OS            string        `json:"os"`
+	Arch          string        `json:"arch"`
+	User          string        `json:"user"`
+	AuthUser      string        `json:"auth_user,omitempty"`
+	AuthMethod    string        `json:"auth_method,omitempty"`
+	Password      string        `json:"password,omitempty"`
+	PublicKey     string        `json:"public_key,omitempty"`
+	ClientVersion string        `json:"client_version,omitempty"`
+	RemoteAddr    string        `json:"remote_addr"`
+	RemoteIP      string        `json:"remote_ip"`
+	LocalAddr     string        `json:"local_addr"`
+	LoginCommand  string        `json:"login_command,omitempty"`
+	Events        []Event       `json:"events,omitempty"`
+	AuthAttempts  []AuthAttempt `json:"auth_attempts,omitempty"`
+	SSHRequests   []SSHRequest  `json:"ssh_requests,omitempty"`
+	Samples       []Sample      `json:"samples,omitempty"`
+	RXBytes       int64         `json:"rx_bytes,omitempty"`
+	TXBytes       int64         `json:"tx_bytes,omitempty"`
+	LLMCalls      int           `json:"llm_calls,omitempty"`
+}
+
+// Event describes one recorded terminal interaction inside a session.
+type Event struct {
+	TS       time.Time `json:"ts"`
+	Kind     string    `json:"kind"`
+	Input    string    `json:"input,omitempty"`
+	Output   string    `json:"output,omitempty"`
+	ExitCode int       `json:"exit_code,omitempty"`
+}
+
+// AuthAttempt describes a single authentication probe (accepted or rejected).
+type AuthAttempt struct {
+	TS            time.Time `json:"ts"`
+	SID           string    `json:"sid,omitempty"`
+	RemoteIP      string    `json:"remote_ip"`
+	User          string    `json:"user"`
+	Method        string    `json:"method"`
+	Secret        string    `json:"secret,omitempty"`
+	ClientVersion string    `json:"client_version,omitempty"`
+	LocalID       int64     `json:"local_id,omitempty"`
+	Accepted      bool      `json:"accepted"`
+}
+
+// SSHRequest describes a client-sent SSH channel request or negotiated params.
+type SSHRequest struct {
+	TS        time.Time `json:"ts"`
+	Type      string    `json:"type"`
+	Value     string    `json:"value,omitempty"`
+	Payload   string    `json:"payload,omitempty"`
+	WantReply bool      `json:"want_reply,omitempty"`
+}
+
+// Sample describes metadata and optional Beamline verdict for a captured file.
+// Raw malware payloads are intentionally never uploaded to the master showcase.
+type Sample struct {
+	TS      time.Time `json:"ts"`
+	SHA256  string    `json:"sha256"`
+	Op      string    `json:"op"`
+	Path    string    `json:"path"`
+	Command string    `json:"command,omitempty"`
+	Verdict string    `json:"verdict,omitempty"`
+	Size    int64     `json:"size,omitempty"`
+}
+
+// AuthBatch uploads a batch of raw authentication attempts from a sensor.
+type AuthBatch struct {
+	Sensor   string        `json:"sensor"`
+	Hostname string        `json:"hostname"`
+	OS       string        `json:"os"`
+	Arch     string        `json:"arch"`
+	Attempts []AuthAttempt `json:"attempts"`
+}
+
+// VerdictUpdate retroactively updates a sample's Beamline verdict on the master.
+type VerdictUpdate struct {
+	Sensor  string `json:"sensor"`
+	SHA256  string `json:"sha256"`
+	Verdict string `json:"verdict"`
+}
+
+// Client sends gzipped JSON payloads to a cmd/master ingest endpoint.
+type Client struct {
+	HTTP        *http.Client
+	BaseURL     string
+	Token       string
+	BaseBackoff time.Duration
+}
+
+// NewClient creates a master ingest client targeting baseURL with bearer auth.
+func NewClient(baseURL, token string) *Client {
+	return &Client{
+		HTTP:        &http.Client{Timeout: 30 * time.Second},
+		BaseURL:     strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		Token:       strings.TrimSpace(token),
+		BaseBackoff: time.Second,
+	}
+}
+
+// SendSession uploads a single completed SessionBundle.
+func (c *Client) SendSession(ctx context.Context, bundle *SessionBundle) error {
+	return c.postJSON(ctx, "/api/v1/ingest/session", bundle)
+}
+
+// SendAuthBatch uploads a batch of authentication attempts.
+func (c *Client) SendAuthBatch(ctx context.Context, batch *AuthBatch) error {
+	return c.postJSON(ctx, "/api/v1/ingest/auth", batch)
+}
+
+// SendVerdict uploads a retroactive Beamline verdict for a sample hash.
+func (c *Client) SendVerdict(ctx context.Context, upd *VerdictUpdate) error {
+	return c.postJSON(ctx, "/api/v1/ingest/verdict", upd)
+}
+
+func (c *Client) postJSON(ctx context.Context, endpoint string, payload any) error {
+	if c == nil || c.BaseURL == "" {
+		return errors.New("master ingest URL is empty")
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", endpoint, err)
+	}
+
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	if _, err := gzw.Write(raw); err != nil {
+		return fmt.Errorf("gzip %s: %w", endpoint, err)
+	}
+	if err := gzw.Close(); err != nil {
+		return fmt.Errorf("close gzip %s: %w", endpoint, err)
+	}
+	body := gzBuf.Bytes()
+
+	var lastErr error
+	for attempt := range maxAttempts {
+		retryable, err := c.postOnce(ctx, endpoint, body)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable || attempt == maxAttempts-1 {
+			return lastErr
+		}
+		if err := c.sleepBackoff(ctx, attempt); err != nil {
+			return err
+		}
+	}
+	return lastErr
+}
+
+func (c *Client) postOnce(ctx context.Context, endpoint string, gzBody []byte) (bool, error) {
+	reqURL := c.BaseURL + endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(gzBody))
+	if err != nil {
+		return false, fmt.Errorf("build request %s: %w", endpoint, err)
+	}
+	req.ContentLength = int64(len(gzBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return true, fmt.Errorf("post %s: %w", endpoint, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only response body
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)) //nolint:errcheck // drain for keepalive reuse
+		return false, nil
+	}
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // diagnostic error snippet
+	retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+	return retryable, fmt.Errorf("post %s: %s: %s", endpoint, resp.Status, strings.TrimSpace(string(msg)))
+}
+
+func (c *Client) sleepBackoff(ctx context.Context, attempt int) error {
+	base := c.BaseBackoff
+	if base <= 0 {
+		base = time.Second
+	}
+	wait := min(base<<uint(attempt), maxRetryWait)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

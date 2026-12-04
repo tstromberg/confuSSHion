@@ -29,6 +29,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/notify"
@@ -57,7 +58,8 @@ var (
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
 	publicKeyAuthFlag   = flag.Bool("public-key-auth", false, "Require valid public key auth")
-	authRejectFirstFlag = flag.Int("auth-reject-first", 1, "Initial password/keyboard-interactive auth attempts to reject per IP (0 disables)")
+	authFlag            = flag.String("auth", "auto", "SSH auth behavior (auto, first, second, third, canary, pubkey)")
+	authRejectFirstFlag = flag.Int("auth-reject-first", 0, "Override initial password/keyboard-interactive attempts to reject per IP (0 uses --auth)")
 	dbPathFlag          = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
 	baseMountsFlag      = flag.String("base", "", "Path to mount table for base filesystem (auto-fetched/converted if absent)")
 	cacheDirFlag        = flag.String("cache-dir", "", "Directory to cache downloaded OS ISOs and converted base images")
@@ -71,6 +73,9 @@ var (
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
 	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic name (e.g. confusshion) or full URL for real-time alerts (empty disables)")
 	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
+	masterURLFlag       = flag.String("master-url", "", "Master showcase server base URL (e.g. https://bots.atomdrift.org; empty disables)")
+	masterTokenFlag     = flag.String("master-token-file", "", "File holding master ingest bearer token (falls back to MASTER_TOKEN)")
+	sensorNameFlag      = flag.String("sensor-name", "", "Sensor identifier reported to master (defaults to host/persona)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
 )
@@ -166,7 +171,15 @@ func run() error {
 	}
 	notifyHost := formatNotifyHost(sysHost, displayHost)
 
-	uploader, err := buildUploader(ctx, st, notifier, notifyHost)
+	shipper, err := buildShipper(ctx, st, persona, notifyHost, displayHost)
+	if err != nil {
+		return err
+	}
+	if shipper != nil {
+		defer shipper.Close()
+	}
+
+	uploader, err := buildUploader(ctx, st, notifier, shipper, notifyHost)
 	if err != nil {
 		return err
 	}
@@ -174,11 +187,18 @@ func run() error {
 		defer uploader.Close()
 	}
 
+	resolvedAuth, err := resolveAuthFlag()
+	if err != nil {
+		return err
+	}
+	log.Printf("SSH auth behavior: %s (configured: %s)", resolvedAuth, *authFlag)
+
 	h := holodeck.New(holodeck.Config{
 		LLM:             llmClient,
 		Store:           st,
 		Env:             persona,
 		Auth:            authenticator,
+		AuthBehavior:    resolvedAuth,
 		RequirePubKey:   *publicKeyAuthFlag,
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
@@ -188,6 +208,11 @@ func run() error {
 		OnSample: func(samplePath, sourceURL string, digest, data []byte) {
 			if uploader != nil {
 				uploader.EnqueueSample(samplePath, sourceURL, digest, data)
+			}
+		},
+		OnSessionEnd: func(_ *store.Session) {
+			if shipper != nil {
+				shipper.Trigger()
 			}
 		},
 		NodeConfig: personality.NodeConfig{
@@ -214,7 +239,49 @@ func run() error {
 	return srv.ListenAndServe()
 }
 
-func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifier, notifyHost string) (*atomdrift.Uploader, error) {
+func resolveAuthFlag() (holodeck.AuthBehavior, error) {
+	authSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "auth" {
+			authSet = true
+		}
+	})
+	if !authSet && *authRejectFirstFlag > 0 {
+		if *authRejectFirstFlag >= 2 {
+			return holodeck.AuthThird, nil
+		}
+		return holodeck.AuthSecond, nil
+	}
+	return holodeck.ResolveAuthBehavior(*authFlag)
+}
+
+func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, defaultSensor, displayHost string) (*ingest.Shipper, error) {
+	baseURL := strings.TrimSpace(*masterURLFlag)
+	if baseURL == "" {
+		return nil, nil //nolint:nilnil // empty --master-url disables master syncing
+	}
+	token, err := readToken(*masterTokenFlag, "MASTER_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	sensor := strings.TrimSpace(*sensorNameFlag)
+	if sensor == "" {
+		sensor = defaultSensor
+	}
+	osName := *distroFlag
+	arch := *archFlag
+	if persona != nil {
+		osName = persona.Info().OSDisplayName
+		arch = persona.Info().Arch
+	}
+	client := ingest.NewClient(baseURL, token)
+	shipper := ingest.NewShipper(st, client, sensor, displayHost, osName, arch)
+	shipper.Start(ctx)
+	log.Printf("Master uploads enabled -> %s (sensor=%s)", baseURL, sensor)
+	return shipper, nil
+}
+
+func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifier, shipper *ingest.Shipper, notifyHost string) (*atomdrift.Uploader, error) {
 	if *atomdriftURLFlag == "" {
 		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
 	}
@@ -226,6 +293,9 @@ func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifi
 	uploader := atomdrift.NewUploader(client, 256, 2, func(digest []byte, verdict *atomdrift.Verdict) {
 		if err := st.SetBlobVerdict(ctx, digest, verdict.RawJSON); err != nil {
 			klog.Errorf("save atomdrift verdict: %v", err)
+		}
+		if shipper != nil {
+			shipper.SendVerdictAsync(digest, verdict.RawJSON)
 		}
 		notifyVerdict(notifier, notifyHost, digest, verdict)
 	})

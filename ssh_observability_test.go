@@ -319,7 +319,8 @@ func TestSSHServerObservabilityAuthAndMultiplex(t *testing.T) {
 	verifyForwardsAndRequestsRefused(t, fx, client)
 	verifyMultiplexedSessions(t, fx, client)
 
-	// 3. Same IP attempting a different username after locking to "root" must be rejected.
+	// 3. Same IP attempting a different username or different password after
+	// locking to ("root", "toor") must be rejected.
 	if other, err := fx.ln.dialSSH(&gossh.ClientConfig{
 		User:            "admin",
 		Auth:            []gossh.AuthMethod{gossh.Password("admin123")},
@@ -329,7 +330,16 @@ func TestSSHServerObservabilityAuthAndMultiplex(t *testing.T) {
 		closeQuietly(other)
 		t.Fatal("expected different username from locked IP to be rejected")
 	}
-	// Same IP reconnecting as the locked username ("root") succeeds.
+	if wrongPass, err := fx.ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("wrong-password")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		closeQuietly(wrongPass)
+		t.Fatal("expected different password for locked user to be rejected")
+	}
+	// Same IP reconnecting with the locked ("root", "toor") succeeds.
 	sameUser, err := fx.ln.dialSSH(&gossh.ClientConfig{
 		User:            "root",
 		Auth:            []gossh.AuthMethod{gossh.Password("toor")},
@@ -340,6 +350,99 @@ func TestSSHServerObservabilityAuthAndMultiplex(t *testing.T) {
 		t.Fatalf("reconnect as locked user failed: %v", err)
 	}
 	closeQuietly(sameUser)
+}
+
+func TestSSHServerAuthPubKeyBehavior(t *testing.T) {
+	tmpDir := t.TempDir()
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/bin/ksh93": {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/sh":    {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
+	}, solaris11.Config{Hostname: "sparky-t4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deck := holodeck.New(holodeck.Config{
+		Solaris:      solEnv,
+		AuthBehavior: holodeck.AuthPubKey,
+		NodeConfig:   personality.NodeConfig{OS: "solaris11"},
+	})
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, solEnv)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	_, priv1, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer1, err := gossh.NewSignerFromKey(priv1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, priv2, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer2, err := gossh.NewSignerFromKey(priv2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First public key is accepted and locks the IP to ("root", signer1).
+	c1, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer1)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("first pubkey login failed: %v", err)
+	}
+	closeQuietly(c1)
+
+	// Different public key from the same IP is rejected.
+	if c2, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer2)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		closeQuietly(c2)
+		t.Fatal("expected second public key from locked IP to be rejected")
+	}
+
+	// Same key with a different username is rejected.
+	if c3, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "admin",
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer1)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	}); err == nil {
+		closeQuietly(c3)
+		t.Fatal("expected different username with locked key to be rejected")
+	}
+
+	// Same IP + same username + same key succeeds on reconnect.
+	c4, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.PublicKeys(signer1)},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("reconnect with locked pubkey failed: %v", err)
+	}
+	closeQuietly(c4)
 }
 
 func verifyForwardsAndRequestsRefused(t *testing.T, fx *testSSHFixture, client *gossh.Client) {

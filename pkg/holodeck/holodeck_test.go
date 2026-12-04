@@ -183,27 +183,34 @@ func TestShouldAcceptSecretAndClaimAuthSession(t *testing.T) {
 	}
 	// Record in store as PasswordHandler does, to verify restart persistence.
 	if err := st.RecordAuth(ctx, &store.AuthAttempt{
-		SID: "s1", RemoteIP: "198.51.100.1", User: "ops", Method: "password", Accepted: true,
+		SID: "s1", RemoteIP: "198.51.100.1", User: "ops", Method: "password", Secret: "pass3", Accepted: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Same IP with same user still succeeds.
-	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "otherpass"); !ok || reason != "" {
-		t.Errorf("repeat same user = (%t, %q), want (true, \"\")", ok, reason)
+	// Same IP with same user AND same password still succeeds.
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
+		t.Errorf("repeat same cred = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	// Same IP with same user but WRONG password must be rejected.
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "otherpass"); ok || reason != `invalid credentials for locked user "ops"` {
+		t.Errorf("wrong password for locked user = (%t, %q), want rejected", ok, reason)
 	}
 	// Same IP with a different username must be rejected.
 	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
 		t.Errorf("different user from locked IP = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
 	}
-	// Fresh Holodeck instance on the same SQLite DB must preserve the lock across restarts.
-	h2 := New(Config{Store: st, AuthRejectFirst: 0})
+	// Fresh Holodeck instance on the same SQLite DB must preserve the (user, secret) lock across restarts.
+	h2 := New(Config{Store: st, AuthBehavior: AuthFirst})
 	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
 		t.Errorf("after restart different user = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
 	}
-	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
-		t.Errorf("after restart locked user = (%t, %q), want (true, \"\")", ok, reason)
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "wrong"); ok || reason != `invalid credentials for locked user "ops"` {
+		t.Errorf("after restart wrong password = (%t, %q), want rejected", ok, reason)
 	}
-	// A different IP is unaffected and can lock to its own username.
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
+		t.Errorf("after restart locked cred = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	// A different IP is unaffected and can lock to its own credential on attempt 1.
 	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.2", "admin", "pw"); !ok || reason != "" {
 		t.Errorf("different IP = (%t, %q), want (true, \"\")", ok, reason)
 	}
@@ -220,5 +227,96 @@ func TestShouldAcceptSecretAndClaimAuthSession(t *testing.T) {
 
 	if got := previewText("hello world", 5); got != "hello..." {
 		t.Errorf("previewText = %q, want hello...", got)
+	}
+}
+
+func TestAuthBehaviors(t *testing.T) {
+	ctx := t.Context()
+
+	// ResolveAuthBehavior validates auto, concrete modes, and rejects invalid input.
+	resolved, err := ResolveAuthBehavior("auto")
+	if err != nil {
+		t.Fatalf("ResolveAuthBehavior(auto): %v", err)
+	}
+	switch resolved {
+	case AuthFirst, AuthSecond, AuthThird, AuthCanary, AuthPubKey:
+	default:
+		t.Fatalf("unexpected auto behavior %q", resolved)
+	}
+	if _, err := ResolveAuthBehavior("invalid-mode"); err == nil {
+		t.Error("expected error for invalid auth behavior")
+	}
+
+	// AuthSecond rejects attempt 1 and accepts attempt 2.
+	hSecond := New(Config{AuthBehavior: AuthSecond})
+	if ok, _ := hSecond.shouldAcceptSecret(ctx, "203.0.113.11", "root", "p1"); ok {
+		t.Error("AuthSecond should reject attempt 1")
+	}
+	if ok, reason := hSecond.shouldAcceptSecret(ctx, "203.0.113.11", "root", "p2"); !ok || reason != "" {
+		t.Errorf("AuthSecond attempt 2 = (%t, %q), want accepted", ok, reason)
+	}
+
+	// AuthThird rejects attempts 1 and 2 and accepts attempt 3.
+	hThird := New(Config{AuthBehavior: AuthThird})
+	if ok, _ := hThird.shouldAcceptSecret(ctx, "203.0.113.12", "root", "p1"); ok {
+		t.Error("AuthThird should reject attempt 1")
+	}
+	if ok, _ := hThird.shouldAcceptSecret(ctx, "203.0.113.12", "root", "p2"); ok {
+		t.Error("AuthThird should reject attempt 2")
+	}
+	if ok, reason := hThird.shouldAcceptSecret(ctx, "203.0.113.12", "root", "p3"); !ok || reason != "" {
+		t.Errorf("AuthThird attempt 3 = (%t, %q), want accepted", ok, reason)
+	}
+
+	// AuthFirst accepts attempt 1 immediately and locks (user, password).
+	hFirst := New(Config{AuthBehavior: AuthFirst})
+	if ok, _ := hFirst.shouldAcceptSecret(ctx, "203.0.113.10", "pakchoi", ""); ok {
+		t.Error("AuthFirst should reject empty password")
+	}
+	if ok, reason := hFirst.shouldAcceptSecret(ctx, "203.0.113.10", "pakchoi", "secret1"); !ok || reason != "" {
+		t.Errorf("AuthFirst attempt 1 = (%t, %q), want (true, \"\")", ok, reason)
+	}
+	if ok, _ := hFirst.shouldAcceptSecret(ctx, "203.0.113.10", "pakchoi", "secret2"); ok {
+		t.Error("AuthFirst should reject different password for locked user")
+	}
+
+	// AuthCanary accepts attempt 1 for realistic usernames and persona /etc/passwd users,
+	// but rejects unknown/canary usernames on attempt 1 (accepting on retry).
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hCanary := New(Config{Env: solEnv, AuthBehavior: AuthCanary})
+	if ok, reason := hCanary.shouldAcceptSecret(ctx, "203.0.113.20", "root", "toor"); !ok || reason != "" {
+		t.Errorf("AuthCanary root attempt 1 = (%t, %q), want accepted", ok, reason)
+	}
+	if ok, reason := hCanary.shouldAcceptSecret(ctx, "203.0.113.21", "jwalsh", "pw"); !ok || reason != "" {
+		t.Errorf("AuthCanary persona user jwalsh attempt 1 = (%t, %q), want accepted", ok, reason)
+	}
+	if ok, _ := hCanary.shouldAcceptSecret(ctx, "203.0.113.22", "pakchoi", "canary123"); ok {
+		t.Error("AuthCanary should reject unknown username pakchoi on attempt 1")
+	}
+	if ok, reason := hCanary.shouldAcceptSecret(ctx, "203.0.113.22", "pakchoi", "realpass"); !ok || reason != "" {
+		t.Errorf("AuthCanary unknown username attempt 2 = (%t, %q), want accepted", ok, reason)
+	}
+
+	// AuthPubKey locks IP to first accepted (user, pubkey) and rejects other keys/passwords.
+	hPub := New(Config{AuthBehavior: AuthPubKey})
+	if !hPub.acceptAnyPubKey {
+		t.Fatal("AuthPubKey should enable acceptAnyPubKey")
+	}
+	if ok, reason := hPub.checkOrClaimCred(ctx, "203.0.113.30", "root", "publickey", "ssh-ed25519 KEY1"); !ok || reason != "" {
+		t.Errorf("AuthPubKey first key = (%t, %q), want accepted", ok, reason)
+	}
+	if ok, _ := hPub.checkOrClaimCred(ctx, "203.0.113.30", "root", "publickey", "ssh-ed25519 KEY2"); ok {
+		t.Error("AuthPubKey should reject second key from locked IP")
+	}
+	if ok, _ := hPub.shouldAcceptSecret(ctx, "203.0.113.30", "root", "toor"); ok {
+		t.Error("AuthPubKey should reject password login for IP locked to publickey")
+	}
+	if ok, reason := hPub.checkOrClaimCred(ctx, "203.0.113.30", "root", "publickey", "ssh-ed25519 KEY1"); !ok || reason != "" {
+		t.Errorf("AuthPubKey repeat same key = (%t, %q), want accepted", ok, reason)
 	}
 }

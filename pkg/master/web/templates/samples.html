@@ -1,0 +1,33 @@
+{{define "content"}}
+<section class="box">
+  <div class="box-title">
+    <span>CONFISCATED LOOT ({{len .Samples}} unique hashes)</span>
+    <span class="muted">raw malware is never served here — hashes link to Atomdrift sha256.is</span>
+  </div>
+  {{if .Samples}}
+  <table class="term-table">
+    <thead><tr><th>SHA-256</th><th>Size</th><th>First Seen (UTC)</th><th>Beamline Verdict</th><th>Dropped In</th></tr></thead>
+    <tbody>
+      {{range .Samples}}
+      <tr>
+        <td><a href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer"><code>{{shortHash .SHA256}}...</code></a></td>
+        <td>{{bytesFmt .Size}}</td>
+        <td class="muted">{{.FirstSeen.Format "2006-01-02 15:04:05"}}</td>
+        <td>
+          <span class="badge {{if eq .Outcome "hostile"}}badge-hostile{{end}}">{{if .Outcome}}{{.Outcome}}{{else}}pending{{end}}</span>
+          {{if .Reason}}<div class="muted">{{cleanLine .Reason}}</div>{{end}}
+        </td>
+        <td>
+          {{range .Refs}}
+          <div><code>{{cleanLine .Label}}</code> (<a href="/s/{{.Sublabel}}">#{{.Sublabel}}</a>)</div>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No payloads confiscated yet.</p>
+  {{end}}
+</section>
+{{end}}

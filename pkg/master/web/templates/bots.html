@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="tabs">
+  <a href="/bots?sort=sightings" {{if eq .Sort "sightings"}}class="active"{{end}}>[Most Sightings]</a>
+  <a href="/bots?sort=newest" {{if eq .Sort "newest"}}class="active"{{end}}>[Newest Species]</a>
+  <a href="/bots?sort=funny" {{if eq .Sort "funny"}}class="active"{{end}}>[Funniest]</a>
+  <a href="/bots?sort=duration" {{if eq .Sort "duration"}}class="active"{{end}}>[Most Time Wasted]</a>
+</div>
+
+<section class="box">
+  <div class="box-title">
+    <span>FIELD GUIDE TO INTERNET PESTILENCE ({{len .Bots}} species)</span>
+    <span class="muted">grouped by canonical sort -u command fingerprint</span>
+  </div>
+  {{if .Bots}}
+  <table class="term-table">
+    <thead>
+      <tr>
+        <th>Bot Species</th>
+        <th>Archetype &amp; Roast</th>
+        <th>Sightings</th>
+        <th>IPs</th>
+        <th>Victims</th>
+        <th>Alter Egos</th>
+        <th>Best Dump</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Bots}}
+      <tr>
+        <td>
+          <a href="/bot/{{.Hash}}"><strong>{{.Name}}</strong></a>
+          <div class="latin">{{.LatinName}}</div>
+          <div class="muted">#{{.Hash}}</div>
+        </td>
+        <td>
+          <div class="badge">{{.Archetype}}</div>
+          {{if .DignityScore}}<span class="muted">{{.DignityScore}}</span>{{end}}
+          <div class="roast">"{{.Roast}}"</div>
+        </td>
+        <td><strong>{{.Sightings}}</strong></td>
+        <td>{{.UniqueIPs}}</td>
+        <td class="muted">{{join .Targets ", "}}</td>
+        <td>
+          {{if .AlterEgos}}
+            <a href="/diff?bot={{.Hash}}">{{len .AlterEgos}} OS variant(s)</a>
+          {{else}}
+            <span class="muted">-</span>
+          {{end}}
+        </td>
+        <td>
+          {{if .BestSessionID}}<a href="/s/{{.BestSessionID}}">[view #{{.BestSessionID}}]</a>{{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No bot species catalogued yet.</p>
+  {{end}}
+</section>
+{{end}}

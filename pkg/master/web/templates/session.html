@@ -1,0 +1,153 @@
+{{define "content"}}
+<div class="terminal-frame">
+  <div class="dossier">
+    <div class="dossier-head">
+      <div>
+        <strong class="ok">ATOMDRIFT BOT BLOTTER :: INCIDENT #{{.Session.ID}}</strong>
+        {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
+      </div>
+      <div>
+        <a class="btn" href="/s/{{.Session.ID}}.txt">[raw .txt]</a>
+        <a class="btn" href="/s/{{.Session.ID}}.cast">[.cast]</a>
+        <a class="btn" href="/s/{{.Session.ID}}/card.svg">[card.svg]</a>
+        <button type="button" class="btn" id="toggle-ts">[hide timestamps]</button>
+        <button type="button" class="btn" id="replay-btn">[▶ replay]</button>
+        <select id="replay-speed" class="btn" aria-label="Replay speed">
+          <option value="1">1x</option>
+          <option value="5" selected>5x</option>
+          <option value="20">20x</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="dossier-grid">
+      <div class="dossier-key">SPECIES</div>
+      <div>
+        <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
+        <span class="muted">(#{{.Session.PersonalityHash}} · {{.Session.PersonalityCount}} sightings)</span>
+      </div>
+
+      {{if or .Session.PersonalityLatin .Session.PersonalityDignity}}
+      <div class="dossier-key">TAXONOMY</div>
+      <div>
+        <span class="latin">{{.Session.PersonalityLatin}}</span>
+        {{if .Session.PersonalityDignity}} · <span class="warn">Dignity: {{.Session.PersonalityDignity}}</span>{{end}}
+      </div>
+      {{end}}
+
+      <div class="dossier-key">SUSPECT</div>
+      <div>
+        <a href="/ip/{{.Session.RemoteIP}}">{{.Session.RemoteIP}}</a>
+        <span class="muted">({{.Session.RemoteAddr}})</span>
+      </div>
+
+      <div class="dossier-key">CREDENTIAL</div>
+      <div>
+        <a href="/sessions?user={{qesc .Session.User}}">{{.Session.User}}</a>
+        :
+        {{if .Session.Password}}
+          <a href="/sessions?password={{qesc .Session.Password}}">{{cleanLine .Session.Password}}</a>
+          (<a href="/sessions?cred={{qesc (printf "%s:%s" .Session.User .Session.Password)}}">combo</a>)
+        {{else}}
+          <span class="muted">&lt;none&gt;</span>
+        {{end}}
+        <span class="muted">via {{if .Session.AuthMethod}}{{.Session.AuthMethod}}{{else}}ssh{{end}}{{if gt .RejectedAuth 0}} ({{.RejectedAuth}} prior rejection{{if gt .RejectedAuth 1}}s{{end}}){{end}}</span>
+      </div>
+
+      <div class="dossier-key">VICTIM</div>
+      <div>
+        <a href="/host/{{pesc .Session.Hostname}}">{{.Session.Hostname}}</a>
+        [<a href="/sessions?os={{qesc .Session.Env}}">{{.Session.OS}} / {{.Session.Arch}}</a>]
+        <span class="muted">via sensor {{.Session.Sensor}}</span>
+      </div>
+
+      {{if .Session.ClientVersion}}
+      <div class="dossier-key">CLIENT</div>
+      <div><a href="/sessions?client={{qesc .Session.ClientVersion}}">{{cleanLine .Session.ClientVersion}}</a></div>
+      {{end}}
+
+      <div class="dossier-key">SESSION</div>
+      <div>
+        {{.Session.StartTime.Format "2006-01-02 15:04:05"}} UTC ·
+        duration <strong>{{durMS .Session.DurationMS}}</strong> ·
+        {{.Session.CommandCount}} cmd(s) ·
+        <span class="{{if gt .Session.ErrorCount 0}}err{{end}}">{{.Session.ErrorCount}} error(s)</span> ·
+        {{bytesFmt .Session.RXBytes}} rx / {{bytesFmt .Session.TXBytes}} tx ·
+        {{.Session.LLMCalls}} LLM hallucination(s) ·
+        comedy score <strong>{{.Session.ComedyScore}}</strong>
+      </div>
+
+      {{if .Session.Samples}}
+      <div class="dossier-key">LOOT</div>
+      <div>
+        {{range .Session.Samples}}
+          <div>
+            <code>{{.Op}}</code> <code>{{.Path}}</code> ({{bytesFmt .Size}}) &rarr;
+            <a href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer"><code>{{shortHash .SHA256}}...</code></a>
+            <span class="badge {{if eq (verdictOutcome .Verdict) "hostile"}}badge-hostile{{end}}">{{verdictOutcome .Verdict}}</span>
+            {{if verdictReason .Verdict}}<span class="muted">{{verdictReason .Verdict}}</span>{{end}}
+          </div>
+        {{end}}
+      </div>
+      {{end}}
+
+      {{if .Session.Badges}}
+      <div class="dossier-key">BADGES</div>
+      <div>
+        {{range .Session.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}
+      </div>
+      {{end}}
+
+      {{if .Session.PersonalityRoast}}
+      <div class="dossier-key">ROAST</div>
+      <div class="roast">"{{.Session.PersonalityRoast}}"</div>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="terminal-body" id="terminal-dump">{{if .Session.Events}}{{range .Session.Events}}<div class="term-line"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>{{end}}{{end}}</span></div>{{end}}{{else}}<span class="muted">&lt;no terminal output — bot logged in, stared into the abyss, and immediately disconnected&gt;</span>{{end}}</div>
+</div>
+
+<script type="application/json" id="replay-data">{{.ReplayJSON}}</script>
+
+<details class="forensics">
+  <summary>Forensic Nerds Drawer ({{len .Session.AuthAttempts}} auth attempt(s), {{len .Session.SSHRequests}} SSH request(s))</summary>
+  {{if .Session.PublicKey}}
+    <p><strong>Public Key:</strong> <code>{{cleanLine .Session.PublicKey}}</code></p>
+  {{end}}
+  {{if .Session.AuthAttempts}}
+    <h4>Authentication Trail</h4>
+    <table class="term-table">
+      <thead><tr><th>Time (UTC)</th><th>User</th><th>Method</th><th>Secret</th><th>Accepted</th></tr></thead>
+      <tbody>
+        {{range .Session.AuthAttempts}}
+        <tr>
+          <td class="muted">{{.TS.Format "15:04:05"}}</td>
+          <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a></td>
+          <td>{{.Method}}</td>
+          <td><a href="/sessions?password={{qesc .Secret}}"><code>{{cleanLine .Secret}}</code></a></td>
+          <td class="{{if .Accepted}}ok{{else}}err{{end}}">{{if .Accepted}}YES{{else}}NO{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  {{end}}
+  {{if .Session.SSHRequests}}
+    <h4>Client SSH Channel Requests</h4>
+    <table class="term-table">
+      <thead><tr><th>Time (UTC)</th><th>Type</th><th>Value</th><th>Reply?</th></tr></thead>
+      <tbody>
+        {{range .Session.SSHRequests}}
+        <tr>
+          <td class="muted">{{.TS.Format "15:04:05"}}</td>
+          <td><code>{{.Type}}</code></td>
+          <td><code>{{cleanLine .Value}}</code></td>
+          <td>{{.WantReply}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  {{end}}
+</details>
+{{end}}

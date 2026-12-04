@@ -1,0 +1,346 @@
+// Package web serves the bots.atomdrift.org public terminal-dump showcase and
+// authenticated honeypot ingest API for cmd/master.
+package web
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+	"github.com/tstromberg/confuSSHion/pkg/master/badges"
+	"github.com/tstromberg/confuSSHion/pkg/master/roast"
+	"github.com/tstromberg/confuSSHion/pkg/master/store"
+	"k8s.io/klog/v2"
+)
+
+//go:embed static/* templates/*
+var assetsFS embed.FS
+
+var (
+	ansiOSCRe = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	ansiCSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	ansiEscRe = regexp.MustCompile(`\x1b[@-Z\\-_]`)
+
+	snarkyHeaders = []string{
+		"SunOS 5.11 sun4v (definitely real)",
+		"Haiku R1/beta5 (please try apt-get again)",
+		"OpenBSD 8.0 arm64 (no, systemctl is not installed)",
+		"Debian RISC-V (your x86_64 binary looks adorable)",
+		"FreeBSD 15.1 (chmod +x 404.html energy)",
+	}
+)
+
+// Config configures the master HTTP server.
+type Config struct {
+	Store             *store.Store
+	Roaster           *roast.Worker
+	Tokens            map[string]string // bearer token -> default sensor name
+	ListenAddr        string
+	PublicURL         string
+	SiteTitle         string
+	AllowUnauthIngest bool
+}
+
+// Server serves both the public bots.atomdrift.org UI and the ingest API.
+type Server struct {
+	store             *store.Store
+	roaster           *roast.Worker
+	hub               *liveHub
+	pages             map[string]*template.Template
+	staticHandler     http.Handler
+	tokens            map[string]string
+	listenAddr        string
+	publicURL         string
+	siteTitle         string
+	headerSeq         atomic.Uint64
+	allowUnauthIngest bool
+}
+
+// New initializes templates, static assets, and handlers for Server.
+func New(cfg Config) (*Server, error) {
+	if cfg.Store == nil {
+		return nil, errors.New("master store is nil")
+	}
+	if cfg.ListenAddr == "" {
+		cfg.ListenAddr = "127.0.0.1:8080"
+	}
+	if cfg.SiteTitle == "" {
+		cfg.SiteTitle = "bots.atomdrift.org"
+	}
+	if cfg.PublicURL == "" {
+		cfg.PublicURL = "https://bots.atomdrift.org"
+	}
+
+	funcs := templateFuncs()
+	pageNames := []string{
+		"index.html",
+		"session.html",
+		"sessions.html",
+		"bots.html",
+		"bot.html",
+		"suspect.html",
+		"host.html",
+		"stats.html",
+		"awards.html",
+		"diff.html",
+		"samples.html",
+		"live.html",
+		"notfound.html",
+	}
+	pages := make(map[string]*template.Template, len(pageNames))
+	for _, name := range pageNames {
+		tmpl, err := template.New("layout.html").Funcs(funcs).ParseFS(assetsFS, "templates/layout.html", "templates/"+name)
+		if err != nil {
+			return nil, fmt.Errorf("parse template %s: %w", name, err)
+		}
+		pages[name] = tmpl
+	}
+
+	staticSub, err := fs.Sub(assetsFS, "static")
+	if err != nil {
+		return nil, fmt.Errorf("static fs: %w", err)
+	}
+
+	tokensCopy := make(map[string]string, len(cfg.Tokens))
+	for k, v := range cfg.Tokens {
+		if strings.TrimSpace(k) != "" {
+			tokensCopy[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+
+	return &Server{
+		store:             cfg.Store,
+		roaster:           cfg.Roaster,
+		hub:               newLiveHub(),
+		pages:             pages,
+		staticHandler:     http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
+		tokens:            tokensCopy,
+		listenAddr:        cfg.ListenAddr,
+		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),
+		siteTitle:         cfg.SiteTitle,
+		allowUnauthIngest: cfg.AllowUnauthIngest,
+	}, nil
+}
+
+// Handler builds the root http.Handler with strict security headers and routing.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	// Ingest API
+	mux.HandleFunc("/api/v1/ingest/session", s.handleIngestSession)
+	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
+	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
+	// Public assets & utilities
+	mux.Handle("/static/", s.staticHandler)
+	mux.HandleFunc("/robots.txt", s.handleRobots)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n")) //nolint:errcheck // best-effort health check
+	})
+	// Showcase UI routes
+	mux.HandleFunc("/", s.handleRoot)
+	mux.HandleFunc("/s/", s.handleSessionRoute)
+	mux.HandleFunc("/sessions", s.handleSessions)
+	mux.HandleFunc("/bots", s.handleBots)
+	mux.HandleFunc("/bot/", s.handleBotDetail)
+	mux.HandleFunc("/ip/", s.handleSuspect)
+	mux.HandleFunc("/host/", s.handleHost)
+	mux.HandleFunc("/stats", s.handleStats)
+	mux.HandleFunc("/stats.txt", s.handleStatsText)
+	mux.HandleFunc("/awards", s.handleAwards)
+	mux.HandleFunc("/diff", s.handleDiff)
+	mux.HandleFunc("/samples", s.handleSamples)
+	mux.HandleFunc("/live", s.handleLive)
+	mux.HandleFunc("/events", s.handleSSE)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		idx := s.headerSeq.Add(1) % uint64(len(snarkyHeaders))
+		w.Header().Set("X-Victim-Arch", snarkyHeaders[idx])
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+		}
+		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// Start runs the HTTP server on ListenAddr.
+func (s *Server) Start() error {
+	klog.Infof("Starting master showcase server (%s) on http://%s", s.siteTitle, s.listenAddr)
+	srv := &http.Server{
+		Addr:              s.listenAddr,
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0, // allow long-lived SSE /events streams
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	return srv.ListenAndServe()
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
+	tmpl, ok := s.pages[name]
+	if !ok {
+		http.Error(w, "template not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := tmpl.ExecuteTemplate(w, "layout.html", data); err != nil {
+		klog.Errorf("render %s: %v", name, err)
+	}
+}
+
+func templateFuncs() template.FuncMap {
+	return template.FuncMap{
+		"durMS": func(ms int64) string {
+			if ms <= 0 {
+				return "<1s"
+			}
+			d := time.Duration(ms) * time.Millisecond
+			if d < 10*time.Second {
+				return d.Round(100 * time.Millisecond).String()
+			}
+			return d.Round(time.Second).String()
+		},
+		"wastedFmt": func(sec int64) string {
+			if sec < 60 {
+				return fmt.Sprintf("%ds", sec)
+			}
+			if sec < 3600 {
+				return fmt.Sprintf("%dm %ds", sec/60, sec%60)
+			}
+			return fmt.Sprintf("%dh %dm", sec/3600, (sec%3600)/60)
+		},
+		"bytesFmt": func(n int64) string {
+			switch {
+			case n >= 1<<20:
+				return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+			case n >= 1<<10:
+				return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
+			default:
+				return fmt.Sprintf("%d B", n)
+			}
+		},
+		"bar": func(pct float64, width int) string {
+			return asciiBar(pct, width)
+		},
+		"pctFmt": func(pct float64) string {
+			return fmt.Sprintf("%.1f%%", pct)
+		},
+		"cleanTerm": sanitizeTerminal,
+		"cleanLine": func(s string) string { return sanitizeOneLine(s, 140) },
+		"shortHash": func(s string) string {
+			if len(s) > 12 {
+				return s[:12]
+			}
+			return s
+		},
+		"promptFor": func(user, host string) string {
+			sigil := "$"
+			if user == "root" {
+				sigil = "#"
+			}
+			if user == "" {
+				user = "user"
+			}
+			if host == "" {
+				host = "honeypot"
+			}
+			return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
+		},
+		"badgeDesc": badges.BadgeDescription,
+		"verdictOutcome": func(raw string) string {
+			if v := atomdrift.ParseVerdict(raw); v != nil {
+				return v.Outcome()
+			}
+			return "pending"
+		},
+		"verdictReason": func(raw string) string {
+			if v := atomdrift.ParseVerdict(raw); v != nil {
+				return v.ReasonText()
+			}
+			return ""
+		},
+		"join": strings.Join,
+		"qesc": url.QueryEscape,
+		"pesc": url.PathEscape,
+		"add":  func(a, b int) int { return a + b },
+		"sub":  func(a, b int) int { return a - b },
+		"hasPassport": func(visited []string, needle string) bool {
+			low := strings.ToLower(needle)
+			for _, osName := range visited {
+				if strings.Contains(strings.ToLower(osName), low) {
+					return true
+				}
+			}
+			return false
+		},
+	}
+}
+
+func asciiBar(pct float64, width int) string {
+	if width <= 0 {
+		width = 18
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	filled := int((pct/100.0)*float64(width) + 0.5)
+	if filled > width {
+		filled = width
+	}
+	if filled == 0 && pct > 0 {
+		filled = 1
+	}
+	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
+}
+
+// sanitizeTerminal strips ANSI/OSC escape sequences and unsafe control bytes
+// while preserving newlines and tabs so raw terminal dumps render safely.
+func sanitizeTerminal(src string) string {
+	s := ansiOSCRe.ReplaceAllString(src, "")
+	s = ansiCSIRe.ReplaceAllString(s, "")
+	s = ansiEscRe.ReplaceAllString(s, "")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for _, rn := range s {
+		if rn == '\n' || rn == '\t' || !unicode.IsControl(rn) {
+			sb.WriteRune(rn)
+		}
+	}
+	return sb.String()
+}
+
+func sanitizeOneLine(src string, maxLen int) string {
+	s := sanitizeTerminal(src)
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	s = strings.TrimSpace(s)
+	if maxLen > 0 && len(s) > maxLen {
+		return s[:maxLen] + "..."
+	}
+	return s
+}

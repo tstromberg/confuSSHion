@@ -1,0 +1,384 @@
+package ingest
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"k8s.io/klog/v2"
+)
+
+const (
+	defaultSyncInterval = 20 * time.Second
+	authBatchLimit      = 200
+	sessionBatchLimit   = 32
+	verdictQueueSize    = 128
+	authCursorKey       = "master_last_auth_id"
+)
+
+// Shipper durably syncs completed sessions, raw auth attempts, and Beamline
+// verdicts from a honeypot's SQLite store to a cmd/master server.
+type Shipper struct {
+	store    *store.Store
+	client   *Client
+	wake     chan struct{}
+	verdicts chan VerdictUpdate
+	stop     chan struct{}
+	sensor   string
+	hostname string
+	osName   string
+	arch     string
+	interval time.Duration
+	wg       sync.WaitGroup
+	stopOnce sync.Once
+}
+
+// NewShipper creates a background shipper backed by st.
+func NewShipper(st *store.Store, client *Client, sensor, hostname, osName, arch string) *Shipper {
+	return &Shipper{
+		store:    st,
+		client:   client,
+		wake:     make(chan struct{}, 1),
+		verdicts: make(chan VerdictUpdate, verdictQueueSize),
+		stop:     make(chan struct{}),
+		sensor:   sensor,
+		hostname: hostname,
+		osName:   osName,
+		arch:     arch,
+		interval: defaultSyncInterval,
+	}
+}
+
+// SetInterval overrides the periodic sync interval (primarily for tests).
+func (s *Shipper) SetInterval(d time.Duration) {
+	if d > 0 {
+		s.interval = d
+	}
+}
+
+// Start launches the background sync loop until ctx is canceled or Close is called.
+func (s *Shipper) Start(ctx context.Context) {
+	if s == nil || s.store == nil || s.client == nil {
+		return
+	}
+	s.wg.Add(1)
+	go s.loop(ctx)
+}
+
+// Trigger wakes the background loop to upload newly closed sessions right away.
+func (s *Shipper) Trigger() {
+	if s == nil {
+		return
+	}
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// SendVerdictAsync enqueues a retroactive Beamline verdict update.
+func (s *Shipper) SendVerdictAsync(digest []byte, rawVerdict string) {
+	if s == nil || len(digest) == 0 || rawVerdict == "" {
+		return
+	}
+	upd := VerdictUpdate{
+		Sensor:  s.sensor,
+		SHA256:  hex.EncodeToString(digest),
+		Verdict: rawVerdict,
+	}
+	select {
+	case s.verdicts <- upd:
+	default:
+		klog.Warningf("master verdict queue full; dropping %s", upd.SHA256)
+	}
+}
+
+// Close stops the sync loop after one final best-effort flush.
+func (s *Shipper) Close() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		close(s.stop)
+	})
+	s.wg.Wait()
+}
+
+// SyncOnce flushes pending verdicts, unsynced sessions, and auth batches once.
+func (s *Shipper) SyncOnce(ctx context.Context) {
+	if s == nil || s.store == nil || s.client == nil {
+		return
+	}
+	s.drainVerdicts(ctx)
+	s.syncSessions(ctx)
+	s.syncAuth(ctx)
+}
+
+func (s *Shipper) loop(ctx context.Context) {
+	defer s.wg.Done()
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+
+	// Catch up anything buffered while the honeypot was previously offline.
+	s.SyncOnce(ctx)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stop:
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			s.SyncOnce(flushCtx)
+			cancel()
+			return
+		case <-s.wake:
+			s.SyncOnce(ctx)
+		case <-ticker.C:
+			s.SyncOnce(ctx)
+		case upd := <-s.verdicts:
+			if err := s.client.SendVerdict(ctx, &upd); err != nil {
+				klog.Warningf("master verdict upload %s failed: %v", upd.SHA256, err)
+			}
+		}
+	}
+}
+
+func (s *Shipper) drainVerdicts(ctx context.Context) {
+	for {
+		select {
+		case upd := <-s.verdicts:
+			if err := s.client.SendVerdict(ctx, &upd); err != nil {
+				klog.Warningf("master verdict upload %s failed: %v", upd.SHA256, err)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (s *Shipper) syncSessions(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		sids, err := s.store.ListUnsyncedSessions(ctx, sessionBatchLimit)
+		if err != nil {
+			klog.Errorf("master shipper list unsynced sessions: %v", err)
+			return
+		}
+		if len(sids) == 0 {
+			return
+		}
+		for _, sid := range sids {
+			if ctx.Err() != nil {
+				return
+			}
+			bundle, err := s.buildSessionBundle(ctx, sid)
+			if err != nil {
+				klog.Errorf("master shipper build bundle %s: %v", sid, err)
+				continue
+			}
+			if err := s.client.SendSession(ctx, bundle); err != nil {
+				klog.Warningf("master upload session %s failed: %v", sid, err)
+				return
+			}
+			if err := s.store.MarkSessionSynced(ctx, sid, time.Now().UTC()); err != nil {
+				klog.Errorf("master shipper mark synced %s: %v", sid, err)
+			}
+		}
+		if len(sids) < sessionBatchLimit {
+			return
+		}
+	}
+}
+
+func (s *Shipper) syncAuth(ctx context.Context) {
+	rawCursor, err := s.store.GetSyncState(ctx, authCursorKey)
+	if err != nil {
+		klog.Errorf("master shipper get auth cursor: %v", err)
+		return
+	}
+	var cursor int64
+	if rawCursor != "" {
+		cursor, err = strconv.ParseInt(rawCursor, 10, 64)
+		if err != nil {
+			cursor = 0
+		}
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		attempts, err := s.store.ListAuthAttemptsAfter(ctx, cursor, authBatchLimit)
+		if err != nil {
+			klog.Errorf("master shipper list auth after %d: %v", cursor, err)
+			return
+		}
+		if len(attempts) == 0 {
+			return
+		}
+		batch := &AuthBatch{
+			Sensor:   s.sensor,
+			Hostname: s.hostname,
+			OS:       s.osName,
+			Arch:     s.arch,
+			Attempts: make([]AuthAttempt, 0, len(attempts)),
+		}
+		var maxID int64
+		for i := range attempts {
+			att := attempts[i]
+			if att.ID > maxID {
+				maxID = att.ID
+			}
+			batch.Attempts = append(batch.Attempts, AuthAttempt{
+				LocalID:       att.ID,
+				TS:            att.TS,
+				SID:           att.SID,
+				RemoteIP:      att.RemoteIP,
+				User:          att.User,
+				Method:        att.Method,
+				Secret:        att.Secret,
+				ClientVersion: att.ClientVersion,
+				Accepted:      att.Accepted,
+			})
+		}
+		if err := s.client.SendAuthBatch(ctx, batch); err != nil {
+			klog.Warningf("master upload auth batch (%d attempts) failed: %v", len(batch.Attempts), err)
+			return
+		}
+		cursor = maxID
+		if err := s.store.SetSyncState(ctx, authCursorKey, strconv.FormatInt(cursor, 10)); err != nil {
+			klog.Errorf("master shipper save auth cursor %d: %v", cursor, err)
+			return
+		}
+		if len(attempts) < authBatchLimit {
+			return
+		}
+	}
+}
+
+func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionBundle, error) {
+	sess, err := s.store.GetSession(ctx, sid)
+	if err != nil {
+		return nil, fmt.Errorf("load session %s: %w", sid, err)
+	}
+	connID, err := s.store.SessionConnection(ctx, sid)
+	if err != nil {
+		klog.Warningf("load session connection %s: %v", sid, err)
+	}
+
+	bundle := &SessionBundle{
+		Sensor:        s.sensor,
+		SID:           sess.SID,
+		ConnectionID:  connID,
+		Env:           sess.Env,
+		Hostname:      sess.Hostname,
+		OS:            sess.OS,
+		Arch:          sess.Arch,
+		User:          sess.User,
+		AuthUser:      sess.AuthUser,
+		AuthMethod:    sess.AuthMethod,
+		Password:      sess.Password,
+		PublicKey:     sess.PublicKey,
+		ClientVersion: sess.ClientVersion,
+		RemoteAddr:    sess.RemoteAddr,
+		RemoteIP:      sess.RemoteIP,
+		LocalAddr:     sess.LocalAddr,
+		LoginCommand:  sess.LoginCommand,
+		StartTime:     sess.StartTime,
+		EndTime:       sess.EndTime,
+		LLMCalls:      sess.LLMCalls,
+		RXBytes:       sess.RXBytes,
+		TXBytes:       sess.TXBytes,
+		Events:        make([]Event, 0, len(sess.Events)),
+	}
+
+	remainingBudget := MaxSessionOutputBytes
+	for i := range sess.Events {
+		ev := sess.Events[i]
+		out := truncateUTF8(ev.Output, min(MaxEventOutputBytes, remainingBudget))
+		remainingBudget -= len(out)
+		if remainingBudget < 0 {
+			remainingBudget = 0
+		}
+		bundle.Events = append(bundle.Events, Event{
+			TS:       ev.TS,
+			Kind:     ev.Kind,
+			Input:    truncateUTF8(ev.Input, MaxEventOutputBytes),
+			Output:   out,
+			ExitCode: ev.ExitCode,
+		})
+	}
+
+	if connID != "" {
+		if attempts, attErr := s.store.ListAuthAttempts(ctx, connID); attErr == nil {
+			for i := range attempts {
+				att := attempts[i]
+				bundle.AuthAttempts = append(bundle.AuthAttempts, AuthAttempt{
+					LocalID:       att.ID,
+					TS:            att.TS,
+					SID:           att.SID,
+					RemoteIP:      att.RemoteIP,
+					User:          att.User,
+					Method:        att.Method,
+					Secret:        att.Secret,
+					ClientVersion: att.ClientVersion,
+					Accepted:      att.Accepted,
+				})
+			}
+		}
+		if reqs, reqErr := s.store.ListSSHRequests(ctx, connID); reqErr == nil {
+			for i := range reqs {
+				req := reqs[i]
+				bundle.SSHRequests = append(bundle.SSHRequests, SSHRequest{
+					TS:        req.TS,
+					Type:      req.Type,
+					Value:     req.Value,
+					Payload:   req.Payload,
+					WantReply: req.WantReply,
+				})
+			}
+		}
+	}
+
+	if refs, refErr := s.store.ListSampleRefsBySession(ctx, sid); refErr == nil {
+		for i := range refs {
+			ref := refs[i]
+			size, verdict, _, metaErr := s.store.GetBlobMeta(ctx, ref.SHA256)
+			if metaErr != nil {
+				klog.Warningf("load blob meta %x: %v", ref.SHA256, metaErr)
+			}
+			bundle.Samples = append(bundle.Samples, Sample{
+				TS:      ref.TS,
+				SHA256:  ref.HexSHA256(),
+				Size:    size,
+				Op:      ref.Op,
+				Path:    ref.Path,
+				Command: ref.Command,
+				Verdict: verdict,
+			})
+		}
+	}
+
+	return bundle, nil
+}
+
+func truncateUTF8(src string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(src) <= maxBytes {
+		return src
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(src[cut]) {
+		cut--
+	}
+	return src[:cut] + "\n...[truncated]..."
+}

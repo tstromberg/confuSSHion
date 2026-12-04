@@ -1,0 +1,98 @@
+{{define "content"}}
+<section class="box featured">
+  <div class="box-title">
+    <span>SPECIES DOSSIER :: {{.Bot.Name}} (#{{.Bot.Hash}})</span>
+    <span>
+      {{if .Bot.BestSessionID}}<a class="btn" href="/s/{{.Bot.BestSessionID}}">[greatest hit]</a>{{end}}
+      <a class="btn" href="/diff?bot={{.Bot.Hash}}">[compare OSes]</a>
+    </span>
+  </div>
+  <div class="dossier-grid">
+    <div class="dossier-key">TAXONOMY</div>
+    <div><span class="latin">{{.Bot.LatinName}}</span> · <span class="badge">{{.Bot.Archetype}}</span> · <span class="warn">{{.Bot.DignityScore}}</span></div>
+
+    <div class="dossier-key">ROAST</div>
+    <div class="roast">"{{.Bot.Roast}}"</div>
+
+    {{if .Bot.SignatureMove}}
+    <div class="dossier-key">SIGNATURE</div>
+    <div>{{.Bot.SignatureMove}}</div>
+    {{end}}
+
+    <div class="dossier-key">STATS</div>
+    <div>
+      <strong>{{.Bot.Sightings}}</strong> sightings across <strong>{{.Bot.UniqueIPs}}</strong> unique IP(s) ·
+      {{.Bot.TotalCommands}} total cmds · {{.Bot.TotalErrors}} errors ·
+      {{durMS .Bot.TotalDurationMS}} wasted ·
+      first seen {{.Bot.FirstSeen.Format "2006-01-02"}} UTC
+    </div>
+
+    <div class="dossier-key">VICTIMS</div>
+    <div>
+      <div class="passport">
+        <span class="stamp {{if hasPassport .Bot.Targets "solaris"}}visited{{end}}">[{{if hasPassport .Bot.Targets "solaris"}}✓{{else}} {{end}} SOLARIS SPARC]</span>
+        <span class="stamp {{if hasPassport .Bot.Targets "haiku"}}visited{{end}}">[{{if hasPassport .Bot.Targets "haiku"}}✓{{else}} {{end}} HAIKU]</span>
+        <span class="stamp {{if hasPassport .Bot.Targets "debian"}}visited{{end}}">[{{if hasPassport .Bot.Targets "debian"}}✓{{else}} {{end}} DEBIAN RISC-V]</span>
+        <span class="stamp {{if hasPassport .Bot.Targets "openbsd"}}visited{{end}}">[{{if hasPassport .Bot.Targets "openbsd"}}✓{{else}} {{end}} OPENBSD ARM64]</span>
+        <span class="stamp {{if hasPassport .Bot.Targets "freebsd"}}visited{{end}}">[{{if hasPassport .Bot.Targets "freebsd"}}✓{{else}} {{end}} FREEBSD AMD64]</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>CANONICAL COMMAND SIGNATURE (sort -u)</span></div>
+    <pre class="terminal-body">{{cleanTerm .Bot.CanonicalText}}</pre>
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>ALTER EGOS (OTHER OS VARIANTS)</span></div>
+    {{if .Bot.AlterEgos}}
+      <table class="term-table">
+        <thead><tr><th>Alter Ego</th><th>On OS(es)</th><th>Link Reason</th></tr></thead>
+        <tbody>
+          {{range .Bot.AlterEgos}}
+          <tr>
+            <td><a href="/bot/{{.OtherHash}}">{{.OtherName}}</a> <span class="muted">(#{{.OtherHash}})</span></td>
+            <td class="muted">{{join .OtherOSes ", "}}</td>
+            <td><code>{{.Reason}}</code> <div class="muted">{{cleanLine .Evidence}}</div></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    {{else}}
+      <p class="muted">No cross-OS alter egos detected for this species yet.</p>
+    {{end}}
+
+    {{if .Bot.TopCreds}}
+      <h4 class="ok">Favorite Credentials</h4>
+      <ul>
+        {{range .Bot.TopCreds}}
+        <li><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> ({{.Count}}x)</li>
+        {{end}}
+      </ul>
+    {{end}}
+  </section>
+</div>
+
+<section class="box">
+  <div class="box-title"><span>RECENT SIGHTINGS ({{len .Sessions}})</span></div>
+  <table class="term-table">
+    <thead><tr><th>Time (UTC)</th><th>Suspect IP</th><th>Creds</th><th>Victim</th><th>Dur</th><th>Cmd/Err</th><th>Dump</th></tr></thead>
+    <tbody>
+      {{range .Sessions}}
+      <tr>
+        <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
+        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{cleanLine .Password}}</a></td>
+        <td><a href="/host/{{pesc .Hostname}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
+        <td>{{durMS .DurationMS}}</td>
+        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
+        <td><a href="/s/{{.ID}}">[dump #{{.ID}}]</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}

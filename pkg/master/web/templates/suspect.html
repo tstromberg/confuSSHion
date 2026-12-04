@@ -1,0 +1,103 @@
+{{define "content"}}
+<section class="box">
+  <div class="box-title">
+    <span>SUSPECT RAP SHEET :: {{.Suspect.IP}}</span>
+    <a class="btn" href="/sessions?ip={{qesc .Suspect.IP}}">[all sessions]</a>
+  </div>
+
+  <div class="dossier-grid">
+    <div class="dossier-key">SUMMARY</div>
+    <div>
+      <strong>{{.Suspect.TotalSessions}}</strong> sessions ·
+      <strong>{{.Suspect.TotalAuthTries}}</strong> auth tries (<span class="err">{{.Suspect.RejectedAuth}} rejected</span>) ·
+      {{.Suspect.TotalCommands}} commands · {{.Suspect.TotalErrors}} errors
+      {{if not .Suspect.FirstSeen.IsZero}}· seen {{.Suspect.FirstSeen.Format "2006-01-02"}} to {{.Suspect.LastSeen.Format "2006-01-02"}} UTC{{end}}
+    </div>
+
+    <div class="dossier-key">PASSPORT</div>
+    <div>
+      <div class="passport">
+        <span class="stamp {{if hasPassport .Suspect.PassportOSes "solaris"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "solaris"}}✓{{else}} {{end}} SOLARIS SPARC]</span>
+        <span class="stamp {{if hasPassport .Suspect.PassportOSes "haiku"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "haiku"}}✓{{else}} {{end}} HAIKU]</span>
+        <span class="stamp {{if hasPassport .Suspect.PassportOSes "debian"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "debian"}}✓{{else}} {{end}} DEBIAN RISC-V]</span>
+        <span class="stamp {{if hasPassport .Suspect.PassportOSes "openbsd"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "openbsd"}}✓{{else}} {{end}} OPENBSD ARM64]</span>
+        <span class="stamp {{if hasPassport .Suspect.PassportOSes "freebsd"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "freebsd"}}✓{{else}} {{end}} FREEBSD AMD64]</span>
+      </div>
+    </div>
+
+    {{if .Suspect.Badges}}
+    <div class="dossier-key">BADGES</div>
+    <div>{{range .Suspect.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}</div>
+    {{end}}
+
+    {{if .Suspect.Clients}}
+    <div class="dossier-key">SSH CLIENTS</div>
+    <div>{{range .Suspect.Clients}}<a class="badge" href="/sessions?client={{qesc .}}">{{cleanLine .}}</a>{{end}}</div>
+    {{end}}
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>MOOD SWINGS BY TARGET OS</span></div>
+    {{if .Suspect.MoodSwings}}
+    <table class="term-table">
+      <thead><tr><th>Target Victim</th><th>Playbook / Species</th><th>Visits</th></tr></thead>
+      <tbody>
+        {{range .Suspect.MoodSwings}}
+        <tr>
+          <td>{{.Label}}</td>
+          <td><a href="/bot/{{.Extra}}">{{.Sublabel}}</a></td>
+          <td>{{.Count}}x</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="muted">Only failed auth probes recorded so far (never reached a shell).</p>
+    {{end}}
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>FAVORITE CREDENTIALS TRIED</span></div>
+    <div class="grid-2">
+      <div>
+        <strong class="ok">Users</strong>
+        <ul>
+          {{range .Suspect.TopUsers}}<li><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> ({{.Count}})</li>{{end}}
+        </ul>
+      </div>
+      <div>
+        <strong class="ok">Passwords</strong>
+        <ul>
+          {{range .Suspect.TopPasswords}}<li><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> ({{.Count}})</li>{{end}}
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="box">
+  <div class="box-title"><span>SESSIONS FROM {{.Suspect.IP}}</span></div>
+  {{if .Sessions}}
+  <table class="term-table">
+    <thead><tr><th>Time (UTC)</th><th>Bot Species</th><th>Creds</th><th>Victim</th><th>Dur</th><th>Cmd/Err</th><th>Dump</th></tr></thead>
+    <tbody>
+      {{range .Sessions}}
+      <tr>
+        <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+        <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
+        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{cleanLine .Password}}</a></td>
+        <td><a href="/host/{{pesc .Hostname}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
+        <td>{{durMS .DurationMS}}</td>
+        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
+        <td><a href="/s/{{.ID}}">[dump #{{.ID}}]</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No interactive sessions recorded for this IP.</p>
+  {{end}}
+</section>
+{{end}}
