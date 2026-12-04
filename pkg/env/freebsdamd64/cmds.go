@@ -1,0 +1,701 @@
+package freebsdamd64
+
+import (
+	"context"
+	"io/fs"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+// Commands returns the map of native FreeBSD 15.1-RELEASE amd64 commands keyed
+// by resolved filesystem path.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 128)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	for name, fn := range solaris11.PortableCommands() {
+		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
+	}
+	reg(shell.Sh, "/bin/sh")
+	reg(shell.Bash, "/usr/local/bin/bash")
+
+	reg(e.cmdUname, "/usr/bin/uname")
+	reg(cmdFreeBSDVersion, "/bin/freebsd-version")
+	reg(e.cmdHostname, "/bin/hostname")
+	reg(e.cmdSysctl, "/sbin/sysctl")
+	reg(cmdDmesg, "/sbin/dmesg")
+	reg(e.cmdIfconfig, "/sbin/ifconfig")
+	reg(e.cmdRoute, "/sbin/route")
+	reg(e.cmdNetstat, "/usr/bin/netstat")
+	reg(e.cmdSockstat, "/usr/bin/sockstat")
+	reg(cmdZfs, "/sbin/zfs")
+	reg(cmdZpool, "/sbin/zpool")
+	reg(cmdJls, "/usr/sbin/jls")
+	reg(cmdGpart, "/sbin/gpart")
+	reg(cmdService, "/usr/sbin/service")
+	reg(cmdPkg, "/usr/sbin/pkg")
+	reg(cmdPfctl, "/sbin/pfctl")
+	reg(e.cmdPs, "/bin/ps")
+	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
+	reg(cmdTop, "/usr/bin/top")
+	reg(cmdVmstat, "/usr/bin/vmstat")
+	reg(cmdDf, "/bin/df")
+	reg(cmdMount, "/sbin/mount")
+	reg(e.cmdUptime, "/usr/bin/uptime")
+	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdW, "/usr/bin/w")
+	reg(e.cmdLast, "/usr/bin/last")
+	reg(e.cmdID, "/usr/bin/id")
+	reg(cmdLs, "/bin/ls")
+	reg(cmdStat, "/usr/bin/stat")
+	reg(cmdSudo, "/usr/local/bin/sudo")
+	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(cmdSu, "/usr/bin/su")
+	reg(cmdPower, "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
+
+	// Native FreeBSD fetch(1) + shared curl/wget with Solaris.
+	xferCfg := solaris11.TransferConfig{
+		Fetcher:    e.Fetcher,
+		OnOutbound: e.OnOutbound,
+		WgetUA:     "Wget/1.25.0",
+		CurlUA:     "curl/8.14.1",
+	}
+	reg(e.cmdFetch, "/usr/bin/fetch")
+	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
+	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+
+	return cmds
+}
+
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
+	var showS, showN, showR, showV, showM, showP, showK, showU bool
+	anyFlag := false
+	for _, arg := range proc.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			anyFlag = true
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'a':
+					showS, showN, showR, showV, showM = true, true, true, true, true
+				case 's':
+					showS = true
+				case 'n':
+					showN = true
+				case 'r':
+					showR = true
+				case 'v':
+					showV = true
+				case 'm':
+					showM = true
+				case 'p':
+					showP = true
+				case 'K':
+					showK = true
+				case 'U':
+					showU = true
+				default:
+					proc.Errorf("uname: illegal option -- %c", arg[i])
+					return 1
+				}
+			}
+		}
+	}
+	if !anyFlag {
+		showS = true
+	}
+	var out []string
+	if showS {
+		out = append(out, "FreeBSD")
+	}
+	if showN {
+		out = append(out, e.Config.Hostname)
+	}
+	if showR {
+		out = append(out, osRelease)
+	}
+	if showV {
+		out = append(out, kernelIdent)
+	}
+	if showM {
+		out = append(out, "amd64")
+	}
+	if showP {
+		out = append(out, "amd64")
+	}
+	if showK {
+		out = append(out, "1501000")
+	}
+	if showU {
+		out = append(out, "1501000")
+	}
+	proc.Printf("%s\n", strings.Join(out, " "))
+	return 0
+}
+
+func cmdFreeBSDVersion(_ context.Context, p *shell.Proc) int {
+	showK, showR, showU := false, false, false
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "k") {
+				showK = true
+			}
+			if strings.Contains(arg, "r") {
+				showR = true
+			}
+			if strings.Contains(arg, "u") {
+				showU = true
+			}
+		}
+	}
+	if !showK && !showR && !showU {
+		showU = true
+	}
+	if showK {
+		p.Printf("%s\n", osPatchRelease)
+	}
+	if showR {
+		p.Printf("%s\n", osPatchRelease)
+	}
+	if showU {
+		p.Printf("%s\n", osPatchRelease)
+	}
+	return 0
+}
+
+func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-s") {
+		p.Printf("%s\n", e.Config.Hostname)
+		return 0
+	}
+	p.Printf("%s.%s\n", e.Config.Hostname, e.Config.Domain)
+	return 0
+}
+
+func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
+	kv := map[string]string{
+		"kern.ostype":              "FreeBSD",
+		"kern.osrelease":           osRelease,
+		"kern.osrevision":          "199506",
+		"kern.version":             kernelIdent,
+		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
+		"hw.machine":               "amd64",
+		"hw.machine_arch":          "amd64",
+		"hw.model":                 hwModel,
+		"hw.ncpu":                  strconv.Itoa(e.Cores),
+		"hw.physmem":               "34284126208",
+		"hw.usermem":               "32914210816",
+		"hw.pagesize":              "4096",
+		"security.jail.jailed":     "0",
+		"vfs.zfs.arc.max":          "25769803776",
+		"net.inet.ip.forwarding":   "0",
+		"net.inet6.ip6.forwarding": "0",
+	}
+	noName := false
+	var keys []string
+	for _, arg := range p.Args[1:] {
+		if arg == "-n" {
+			noName = true
+			continue
+		}
+		if arg == "-a" {
+			keys = nil
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") {
+			keys = append(keys, arg)
+		}
+	}
+	if len(keys) == 0 {
+		order := []string{
+			"kern.ostype", "kern.osrelease", "kern.osrevision", "kern.version", "kern.hostname",
+			"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu", "hw.physmem", "hw.usermem",
+			"hw.pagesize", "security.jail.jailed", "vfs.zfs.arc.max",
+			"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
+		}
+		for _, k := range order {
+			p.Printf("%s: %s\n", k, kv[k])
+		}
+		return 0
+	}
+	status := 0
+	for _, k := range keys {
+		val, ok := kv[k]
+		if !ok {
+			p.Errorf("sysctl: unknown oid '%s'", k)
+			status = 1
+			continue
+		}
+		if noName {
+			p.Printf("%s\n", val)
+		} else {
+			p.Printf("%s: %s\n", k, val)
+		}
+	}
+	return status
+}
+
+func cmdDmesg(_ context.Context, p *shell.Proc) int {
+	lines := []string{
+		"---<<BOOT>>---",
+		"Copyright (c) 1992-2026 The FreeBSD Project.",
+		kernelIdent,
+		"FreeBSD clang version 19.1.7 (https://github.com/llvm/llvm-project.git llvmorg-19.1.7-0-gcd708029e0b2)",
+		"CPU: " + hwModel + " (2200.04-MHz K8-class CPU)",
+		"  Origin=\"GenuineIntel\"  Id=0x50657  Family=0x6  Model=0x55  Stepping=7",
+		"real memory  = 34359738368 (32768 MB)",
+		"avail memory = 33284126208 (31742 MB)",
+		"FreeBSD/SMP: Multiprocessor System Detected: 8 CPUs",
+		"igb0: <Intel(R) I350 (Copper)> mem 0xd2100000-0xd21fffff at device 0.0 on pci2",
+		"igb0: Ethernet address: " + defaultMAC,
+		"nvme0: <Generic NVMe Device> mem 0xd2200000-0xd2203fff at device 0.0 on pci3",
+		"nvd0: <INTEL SSDPE2KX010T8> NVMe namespace",
+		"nvd0: 953869MB (1953525168 512 byte sectors)",
+		"nvd1: <INTEL SSDPE2KX010T8> NVMe namespace",
+		"nvd1: 953869MB (1953525168 512 byte sectors)",
+		"ZFS filesystem version: 5",
+		"Trying to mount root from zfs:zroot/ROOT/default []...",
+		"igb0: link state changed to UP",
+	}
+	for _, line := range lines {
+		p.Printf("%s\n", line)
+	}
+	return 0
+}
+
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	p.Printf("igb0: flags=1008843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST,LOWER_UP> metric 0 mtu 1500\n")
+	p.Printf("\tether %s\n", defaultMAC)
+	p.Printf("\tinet %s netmask %s broadcast 10.72.8.255\n", e.Config.IPv4, defaultNetmask)
+	p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
+	p.Printf("\tmedia: Ethernet autoselect (1000baseT <full-duplex>)\n\tstatus: active\n")
+	p.Printf("lo0: flags=1008049<UP,LOOPBACK,RUNNING,MULTICAST,LOWER_UP> metric 0 mtu 16384\n")
+	p.Printf("\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\n")
+	p.Printf("pflog0: flags=141<UP,RUNNING,PROMISC> metric 0 mtu 33152\n")
+	return 0
+}
+
+func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	p.Printf("Routing tables\n\nInternet:\n")
+	p.Printf("Destination        Gateway            Flags     Netif Expire\n")
+	p.Printf("default            %-18s UGS        igb0\n", e.Config.Gateway)
+	p.Printf("10.72.8.0/24       link#1             U          igb0\n")
+	p.Printf("%-18s link#2             UHS         lo0\n", e.Config.IPv4)
+	p.Printf("127.0.0.1          link#2             UH          lo0\n")
+	return 0
+}
+
+func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "r") {
+			return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
+		}
+	}
+	p.Printf("Active Internet connections (including servers)\n")
+	p.Printf("Proto Recv-Q Send-Q Local Address          Foreign Address        (state)\n")
+	p.Printf("tcp4       0      0 *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp4       0      0 %-22s 10.72.8.2.52418        ESTABLISHED\n", e.Config.IPv4+".22")
+	p.Printf("tcp6       0      0 *.22                   *.*                    LISTEN\n")
+	return 0
+}
+
+func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("USER     COMMAND    PID   FD  PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
+	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
+	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
+	p.Printf("root     sshd       1428  4   tcp4   %-21s 10.72.8.2:52418\n", e.Config.IPv4+":22")
+	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
+	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
+	return 0
+}
+
+func cmdZfs(_ context.Context, p *shell.Proc) int {
+	p.Printf("NAME                 USED  AVAIL  REFER  MOUNTPOINT\n")
+	p.Printf("zroot               14.2G   882G    96K  /zroot\n")
+	p.Printf("zroot/ROOT          4.18G   882G    96K  none\n")
+	p.Printf("zroot/ROOT/default  4.18G   882G  4.18G  /\n")
+	p.Printf("zroot/home          1.24G   882G  1.24G  /home\n")
+	p.Printf("zroot/tmp            184K   882G   184K  /tmp\n")
+	p.Printf("zroot/usr           8.42G   882G    96K  /usr\n")
+	p.Printf("zroot/var            312M   882G    96K  /var\n")
+	p.Printf("zroot/var/log       48.2M   882G  48.2M  /var/log\n")
+	return 0
+}
+
+func cmdZpool(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) > 1 && p.Args[1] == "list" {
+		p.Printf("NAME    SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n")
+		p.Printf("zroot   920G  14.2G   906G        -         -     1%%     1%%  1.00x    ONLINE  -\n")
+		return 0
+	}
+	p.Printf("  pool: zroot\n state: ONLINE\n  scan: scrub repaired 0B in 00:01:42 with 0 errors\nconfig:\n\n")
+	p.Printf("\tNAME        STATE     READ WRITE CKSUM\n")
+	p.Printf("\tzroot       ONLINE       0     0     0\n")
+	p.Printf("\t  mirror-0  ONLINE       0     0     0\n")
+	p.Printf("\t    nvd0p3  ONLINE       0     0     0\n")
+	p.Printf("\t    nvd1p3  ONLINE       0     0     0\n\n")
+	p.Printf("errors: No known data errors\n")
+	return 0
+}
+
+func cmdJls(_ context.Context, p *shell.Proc) int {
+	p.Printf("   JID  IP Address      Hostname                      Path\n")
+	return 0
+}
+
+func cmdGpart(_ context.Context, p *shell.Proc) int {
+	p.Printf("=>        40  1953525088  nvd0  GPT  (932G)\n")
+	p.Printf("          40      532480     1  efi  (260M)\n")
+	p.Printf("      532520    16777216     2  freebsd-swap  (8.0G)\n")
+	p.Printf("    17309736  1936215392     3  freebsd-zfs  (923G)\n")
+	return 0
+}
+
+func cmdService(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-e") {
+		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n")
+		return 0
+	}
+	if len(p.Args) >= 3 && p.Args[2] == "status" {
+		p.Printf("%s is running as pid 812.\n", p.Args[1])
+		return 0
+	}
+	p.Printf("Usage: service [-e | -l | -r] [service command]\n")
+	return 0
+}
+
+func cmdPkg(_ context.Context, p *shell.Proc) int {
+	sub := ""
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			sub = arg
+			break
+		}
+	}
+	switch sub {
+	case "info", "version":
+		p.Printf("bash-5.2.37                    GNU Project's Bourne Again SHell\n")
+		p.Printf("ca_root_nss-3.108              Root certificate bundle from the Mozilla Project\n")
+		p.Printf("curl-8.14.1                    Command line tool and library for transferring data\n")
+		p.Printf("pkg-2.1.2                      Package manager\n")
+		p.Printf("sudo-1.9.16p2                  Allow others to run commands as root\n")
+		p.Printf("wget-1.25.0                    Retrieve files from the Net via HTTP(S) and FTP\n")
+		return 0
+	default:
+		if p.Sh.FS.User != "root" {
+			p.Errorf("pkg: Insufficient privileges")
+			return 1
+		}
+		p.Errorf("Updating FreeBSD repository catalogue...\npkg: Repository FreeBSD cannot be opened.")
+		return 1
+	}
+}
+
+func cmdPfctl(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("pfctl: /dev/pf: Permission denied")
+		return 1
+	}
+	for _, arg := range p.Args[1:] {
+		if strings.Contains(arg, "r") {
+			p.Printf("block drop in all\npass out all flags S/SA keep state\n")
+			p.Printf("pass in on igb0 proto tcp from any to any port = ssh flags S/SA keep state\n")
+			return 0
+		}
+	}
+	p.Printf("Status: Enabled for 42 days 14:28:12           Debug: Urgent\n")
+	p.Printf("State Table                          Total             Rate\n")
+	p.Printf("  current entries                        6\n")
+	return 0
+}
+
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
+	p.Printf("USER     PID %%CPU %%MEM   VSZ  RSS TT  STAT STARTED       TIME COMMAND\n")
+	boot := e.BootTime.Format("Jan02")
+	p.Printf("root       1  0.0  0.0 12840 1240  -  ILs  %-6s     0:01.14 /sbin/init\n", boot)
+	p.Printf("root     512  0.0  0.0 14210 3180  -  Ss   %-6s     0:04.22 /usr/sbin/syslogd -s\n", boot)
+	p.Printf("ntpd     614  0.0  0.0 21840 5420  -  Ss   %-6s     0:12.40 /usr/sbin/ntpd -p /var/db/ntp/ntpd.pid\n", boot)
+	p.Printf("root     812  0.0  0.0 24180 8120  -  Is   %-6s     0:06.18 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
+	p.Printf("root     864  0.0  0.0 13840 2410  -  Is   %-6s     0:02.04 /usr/sbin/cron -s\n", boot)
+	p.Printf("%-8s %3d  0.0  0.0 14120 3420  0  Ss   %s     0:00.03 -sh (sh)\n", p.Sh.FS.User, p.Sh.PID, time.Now().UTC().Format("15:04"))
+	return 0
+}
+
+func cmdTop(_ context.Context, p *shell.Proc) int {
+	p.Printf("last pid:  1482;  load averages:  0.06,  0.09,  0.05  up 42+14:28:12 %s\n", time.Now().UTC().Format("15:04:05"))
+	p.Printf("34 processes:  1 running, 33 sleeping\n")
+	p.Printf("CPU:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
+	p.Printf("Mem: 842M Active, 2140M Inact, 4120M Wired, 24G Free\n")
+	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n")
+	return 0
+}
+
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf(" procs    memory    page                       disks     faults       cpu\n")
+	p.Printf(" r  b  w  avm  fre  flt  re  pi  po    fr   sr nv0 nv1   in    sy    cs us sy id\n")
+	p.Printf(" 1  0  0 842M  24G   18   0   0   0    12    0   1   1   64   182   112  0  1 99\n")
+	return 0
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	p.Printf("Filesystem          Size    Used   Avail Capacity  Mounted on\n")
+	p.Printf("zroot/ROOT/default  886G    4.2G    882G     0%%    /\n")
+	p.Printf("devfs               1.0K      0B    1.0K     0%%    /dev\n")
+	p.Printf("zroot/tmp           882G    184K    882G     0%%    /tmp\n")
+	p.Printf("zroot/home          883G    1.2G    882G     0%%    /home\n")
+	p.Printf("zroot/var/log       882G     48M    882G     0%%    /var/log\n")
+	return 0
+}
+
+func cmdMount(_ context.Context, p *shell.Proc) int {
+	p.Printf("zroot/ROOT/default on / (zfs, local, noatime, nfsv4acls)\n")
+	p.Printf("devfs on /dev (devfs)\n")
+	p.Printf("zroot/tmp on /tmp (zfs, local, noatime, nosuid, nfsv4acls)\n")
+	p.Printf("zroot/home on /home (zfs, local, noatime, nfsv4acls)\n")
+	p.Printf("zroot/var/log on /var/log (zfs, local, noatime, noexec, nosuid, nfsv4acls)\n")
+	return 0
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	dur := max(time.Since(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	p.Printf(" %s  up %d days, %2d:%02d, 1 user, load averages: 0.06, 0.09, 0.05\n",
+		time.Now().UTC().Format("3:04PM"), days, hours, mins)
+	return 0
+}
+
+func cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0    %s (10.72.8.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"))
+	return 0
+}
+
+func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
+	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	p.Printf("USER    TTY FROM             LOGIN@  IDLE WHAT\n")
+	p.Printf("%-7s pts 10.72.8.2        %s     - w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04PM"))
+	return 0
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0    10.72.8.2        %s   still logged in\n", p.Sh.FS.User, time.Now().UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("boot time                         %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
+	return 0
+}
+
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	u, _ := e.LookupPersonaUser(p.Sh.FS.User)
+	extra := ""
+	if u.Name == "ops" {
+		extra = ",0(wheel)"
+	}
+	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s\n", u.UID, u.Name, u.GID, u.Group, u.GID, u.Group, extra)
+	return 0
+}
+
+func cmdLs(_ context.Context, p *shell.Proc) int {
+	showAll, longFmt := false, false
+	var targets []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			if strings.ContainsAny(arg[1:], "aA") {
+				showAll = true
+			}
+			if strings.Contains(arg[1:], "l") {
+				longFmt = true
+			}
+			continue
+		}
+		targets = append(targets, arg)
+	}
+	if len(targets) == 0 {
+		targets = []string{"."}
+	}
+	status := 0
+	for _, tgt := range targets {
+		abs := p.Abs(tgt)
+		node, err := p.Sh.FS.Lstat(abs)
+		if err != nil {
+			p.Errorf("ls: %s: No such file or directory", tgt)
+			status = 1
+			continue
+		}
+		if !node.Mode.IsDir() {
+			printFreeBSDLs(p, tgt, node, longFmt)
+			continue
+		}
+		names, err := p.Sh.FS.ReadDir(abs)
+		if err != nil {
+			p.Errorf("ls: %s: %v", tgt, err)
+			status = 1
+			continue
+		}
+		for _, name := range names {
+			if !showAll && strings.HasPrefix(name, ".") {
+				continue
+			}
+			if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
+				printFreeBSDLs(p, name, child, longFmt)
+			}
+		}
+	}
+	return status
+}
+
+func printFreeBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt bool) {
+	if !longFmt {
+		p.Printf("%s\n", name)
+		return
+	}
+	owner, group := node.Owner, node.Group
+	if owner == "" {
+		owner = "root"
+	}
+	if group == "" {
+		group = "wheel"
+	}
+	disp := name
+	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
+		disp += " -> " + node.Target
+	}
+	p.Printf("%s 1 %-8s %-8s %8d %s %s\n",
+		node.Mode.String(), owner, group, node.Size, node.MTime.Format("Jan _2 15:04"), disp)
+}
+
+func cmdStat(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		node, err := p.Sh.FS.Lstat(p.Abs(arg))
+		if err != nil {
+			p.Errorf("stat: %s: stat: No such file or directory", arg)
+			return 1
+		}
+		p.Printf("0 0 %s 1 %s %s 0 %d %q %s\n",
+			node.Mode.String(), node.Owner, node.Group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
+	}
+	return 0
+}
+
+func cmdSudo(ctx context.Context, p *shell.Proc) int {
+	return solaris11.RunSudo(ctx, p, "sudo")
+}
+
+func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	procs := []solaris11.ProcessInfo{
+		{PID: 1, Cmd: "init", Args: "/sbin/init"},
+		{PID: 512, Cmd: "syslogd", Args: "/usr/sbin/syslogd -s"},
+		{PID: 614, Cmd: "ntpd", Args: "/usr/sbin/ntpd -p /var/db/ntp/ntpd.pid"},
+		{PID: 812, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
+		{PID: 864, Cmd: "cron", Args: "/usr/sbin/cron -s"},
+		{PID: p.Sh.PID, Cmd: "sh", Args: "-sh (sh)"},
+	}
+	return solaris11.RunPgrepPkill(p, procs)
+}
+
+func cmdPasswd(_ context.Context, p *shell.Proc) int {
+	p.Errorf("passwd: pam_chauthtok(): authentication error")
+	return 1
+}
+
+func cmdSu(_ context.Context, p *shell.Proc) int {
+	p.Errorf("su: Sorry")
+	return 1
+}
+
+func cmdPower(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("%s: Operation not permitted", path.Base(p.Args[0]))
+		return 1
+	}
+	p.Sh.Exited = true
+	p.Printf("Shutdown NOW!\n")
+	return 0
+}
+
+// cmdFetch implements FreeBSD's native `fetch(1)` HTTP/HTTPS downloader.
+func (e *Env) cmdFetch(ctx context.Context, p *shell.Proc) int {
+	outPath, targetURL := "", ""
+	quiet := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if arg == "-o" && i+1 < len(p.Args) {
+			i++
+			outPath = p.Args[i]
+			continue
+		}
+		if arg == "-q" {
+			quiet = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if targetURL == "" {
+			targetURL = arg
+		}
+	}
+	if targetURL == "" {
+		p.Errorf("usage: fetch [-q] [-o file] URL")
+		return 1
+	}
+	if e.Fetcher == nil {
+		p.Errorf("fetch: %s: No address record", targetURL)
+		return 1
+	}
+	resp, err := e.Fetcher.Get(ctx, targetURL, "fetch libfetch/2.0")
+	if err != nil {
+		p.Errorf("fetch: %s: %v", targetURL, err)
+		return 1
+	}
+	if outPath == "-" {
+		_, _ = p.Stdout.Write(resp.Body) //nolint:errcheck // best-effort stdout
+		return 0
+	}
+	if outPath == "" {
+		outPath = filenameFromURL(targetURL)
+	}
+	if err := p.Sh.FS.WriteFile(p.Abs(outPath), resp.Body, 0o644, false); err != nil {
+		p.Errorf("fetch: %s: %v", outPath, err)
+		return 1
+	}
+	if !quiet {
+		p.Errorf("%s                                           %d  B  3120 kBps    00s", outPath, len(resp.Body))
+	}
+	return 0
+}
+
+func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
+	tool := path.Base(p.Args[0])
+	if e.OnOutbound != nil {
+		e.OnOutbound(tool, p.Args[1:])
+	}
+	p.Errorf("%s: Connection timed out", tool)
+	return 1
+}
+
+func filenameFromURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "index.html"
+	}
+	base := path.Base(u.Path)
+	if base == "" || base == "/" || base == "." {
+		return "index.html"
+	}
+	return base
+}

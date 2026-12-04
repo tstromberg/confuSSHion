@@ -232,29 +232,8 @@ func parseCurlArgs(args []string, defaultUA string) curlOpts {
 		case (arg == "-H" || arg == "-m" || arg == "--header" || arg == "--max-time" || arg == "--connect-timeout") && i+1 < len(args):
 			i++
 		case len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--"):
-		shortLoop:
-			for j := 1; j < len(arg); j++ {
-				switch arg[j] {
-				case 'O':
-					opts.remoteName = true
-				case 'o':
-					if j+1 < len(arg) {
-						opts.outFile = arg[j+1:]
-					} else if i+1 < len(args) {
-						i++
-						opts.outFile = args[i]
-					}
-					break shortLoop
-				case 's':
-					opts.silent = true
-				case 'f':
-					opts.failErr = true
-				case 'I':
-					opts.headOnly = true
-				case 'i':
-					opts.showHeader = true
-				default:
-				}
+			if consumeNext := parseCurlShortFlags(arg[1:], args, i, &opts); consumeNext {
+				i++
 			}
 		case strings.HasPrefix(arg, "--"):
 			switch arg {
@@ -275,6 +254,35 @@ func parseCurlArgs(args []string, defaultUA string) curlOpts {
 		}
 	}
 	return opts
+}
+
+func parseCurlShortFlags(flags string, args []string, idx int, opts *curlOpts) bool {
+	for j := range len(flags) {
+		switch flags[j] {
+		case 'O':
+			opts.remoteName = true
+		case 'o':
+			if j+1 < len(flags) {
+				opts.outFile = flags[j+1:]
+				return false
+			}
+			if idx+1 < len(args) {
+				opts.outFile = args[idx+1]
+				return true
+			}
+			return false
+		case 's':
+			opts.silent = true
+		case 'f':
+			opts.failErr = true
+		case 'I':
+			opts.headOnly = true
+		case 'i':
+			opts.showHeader = true
+		default:
+		}
+	}
+	return false
 }
 
 func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {

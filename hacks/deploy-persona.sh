@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generic hardened socket-activated systemd deployment script for confuSSHion
-# personas (solaris11, debian-riscv, haiku, openbsd-arm64).
+# personas (solaris11, debian-riscv, haiku, openbsd-arm64, freebsd-amd64).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,6 +30,11 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-haiku}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-shredder}"
         ;;
+    freebsd-amd64)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-freebsd-amd64}"
+        BASE_SUBDIR="${BASE_SUBDIR:-freebsd-amd64}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-beastie-01}"
+        ;;
     openbsd-arm64)
         SERVICE_NAME="${SERVICE_NAME:-confusshion-openbsd-arm64}"
         BASE_SUBDIR="${BASE_SUBDIR:-openbsd-arm64}"
@@ -46,7 +51,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-sparky-t4}"
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, haiku, openbsd-arm64 (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, haiku, openbsd-arm64, freebsd-amd64 (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"

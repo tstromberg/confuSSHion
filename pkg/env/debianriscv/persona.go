@@ -23,7 +23,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/device-tree",
 		"/proc/sys", "/proc/sys/kernel",
 		"/root", "/root/.ssh", "/run", "/run/sshd", "/sbin", "/srv", "/srv/build",
-		"/sys", "/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
+		"/sys", "/sys/block", "/sys/block/mmcblk0", "/sys/block/nvme0n1",
+		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/sys/class", "/sys/class/net", "/sys/class/net/end0",
 		"/sys/firmware", "/sys/firmware/devicetree", "/sys/firmware/devicetree/base",
 		"/tmp", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/sbin",
@@ -168,6 +169,7 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/device-tree/compatible", "starfive,visionfive-2-v1.3b\x00starfive,jh7110\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/cmdline", "/sbin/init\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/comm", "systemd\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/1/cgroup", "0::/init.scope\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/self/cmdline", "bash\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t446\nUid:\t0\t0\t0\t0\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444, "root", "root", mtime)
@@ -426,9 +428,9 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"cut", "tr", "sed", "awk", "date", "whoami", "crontab",
 		"man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk",
-		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill",
-		"who", "w", "last", "id", "stat", "ls", "df", "mount",
-		"ss", "netstat", "systemctl", "journalctl",
+		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
+		"who", "w", "last", "id", "stat", "ls", "df", "mount", "chattr", "lsattr",
+		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache",
 		"passwd", "su", "sudo",
 		"wget", "curl", "scp", "ssh", "telnet", "nc",

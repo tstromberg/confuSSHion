@@ -56,6 +56,8 @@ func ForDist(dist string) *Spec {
 		return Haiku
 	case "openbsd-arm64", "openbsd":
 		return OpenBSDArm64
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
+		return FreeBSDAmd64
 	default:
 		return nil
 	}

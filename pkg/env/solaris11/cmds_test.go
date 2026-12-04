@@ -207,3 +207,26 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		t.Errorf("OnOutbound recorded %v, want ssh and telnet", outbound)
 	}
 }
+
+func TestParseCurlArgsCombinedFlags(t *testing.T) {
+	o1 := parseCurlArgs([]string{"-LO", "http://113.94.58.151:7431/i"}, "curl/8.14.1")
+	if !o1.remoteName || o1.outFile != "" || len(o1.urls) != 1 || o1.urls[0] != "http://113.94.58.151:7431/i" {
+		t.Errorf("parseCurlArgs(-LO) = %+v", o1)
+	}
+	o2 := parseCurlArgs([]string{"-sLo", "/tmp/drop", "http://example.com/a"}, "curl/8.14.1")
+	if !o2.silent || o2.outFile != "/tmp/drop" || len(o2.urls) != 1 {
+		t.Errorf("parseCurlArgs(-sLo) = %+v", o2)
+	}
+	o3 := parseCurlArgs([]string{"-sLo/tmp/drop2", "http://example.com/b"}, "curl/8.14.1")
+	if !o3.silent || o3.outFile != "/tmp/drop2" || len(o3.urls) != 1 {
+		t.Errorf("parseCurlArgs(-sLo/tmp/drop2) = %+v", o3)
+	}
+	o4 := parseCurlArgs([]string{"--remote-name", "--silent", "http://example.com/c"}, "curl/8.14.1")
+	if !o4.remoteName || !o4.silent || len(o4.urls) != 1 {
+		t.Errorf("parseCurlArgs(--remote-name) = %+v", o4)
+	}
+	o5 := parseCurlArgs([]string{"--output=/tmp/x", "http://example.com/d"}, "curl/8.14.1")
+	if o5.outFile != "/tmp/x" || len(o5.urls) != 1 {
+		t.Errorf("parseCurlArgs(--output=...) = %+v", o5)
+	}
+}

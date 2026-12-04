@@ -3,11 +3,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -27,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -54,8 +51,8 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, gentoo, haiku, hpux, hurd, irix, "+
-		"nextstep, netbsd, openbsd, openbsd-arm64, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
+	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, freebsd-amd64, gentoo, haiku, "+
+		"hpux, hurd, irix, nextstep, netbsd, openbsd, openbsd-arm64, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -278,6 +275,19 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 		haikuEnv.OnOutbound = onOutbound
 		log.Printf("Loaded %s base tree from %s (%d base entries)", haikuEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
 		return haikuEnv, tree.Close, nil
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
+		fbsdEnv, initErr := freebsdamd64.New(tree.Nodes, freebsdamd64.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init freebsd-amd64 persona: %w", initErr), tree.Close())
+		}
+		fbsdEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		fbsdEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		fbsdEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", fbsdEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return fbsdEnv, tree.Close, nil
 	case "openbsd-arm64", "openbsd":
 		obsdEnv, initErr := openbsdarm64.New(tree.Nodes, openbsdarm64.Config{
 			Hostname:        *hostnameFlag,
@@ -325,7 +335,8 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 		},
 		PublicKeyHandler: deck.PublicKeyHandler,
 		ConnCallback: func(ctx ssh.Context, conn net.Conn) net.Conn {
-			stats := &connStats{startedAt: time.Now()}
+			_ = conn.SetDeadline(time.Now().Add(loginGraceTime)) //nolint:errcheck // enforce pre-auth LoginGraceTime
+			stats := &connStats{startedAt: time.Now(), conn: conn}
 			klog.Infof("conn accepted from=%q local=%q", conn.RemoteAddr(), conn.LocalAddr())
 			ctx.SetValue(connStatsKey, stats)
 			ctx.SetValue(requestRecorderKey{}, deck.RecordSSHRequest)
@@ -375,12 +386,16 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 	if err != nil {
 		return nil, fmt.Errorf("resolve host key path: %w", err)
 	}
-	signer, err := loadOrCreateHostKey(hostKeyPath)
+	legacySunSSH := persona != nil && persona.Info().UseLegacySunSSH
+	hostKeys, err := loadOrCreateHostKeys(hostKeyPath, legacySunSSH)
 	if err != nil {
-		return nil, fmt.Errorf("host key %q: %w", hostKeyPath, err)
+		return nil, err
 	}
-	srv.HostSigners = []ssh.Signer{signer}
-	log.Printf("Using SSH host key %s (%s)", hostKeyPath, gossh.FingerprintSHA256(signer.PublicKey()))
+	srv.HostSigners = make([]ssh.Signer, 0, len(hostKeys))
+	for _, hk := range hostKeys {
+		srv.HostSigners = append(srv.HostSigners, hk.Signer)
+		log.Printf("Using SSH host key %s (%s %s)", hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
+	}
 	if persona != nil {
 		// gliderlabs/ssh prepends "SSH-2.0-" automatically.
 		srv.Version = strings.TrimPrefix(persona.Info().SSHBanner, "SSH-2.0-")
@@ -437,35 +452,6 @@ func resolveHostKeyPath(explicit, cacheDir, dbPath string) (string, error) {
 		return filepath.Join(filepath.Dir(dbPath), "ssh_host_rsa_key"), nil
 	}
 	return "", errors.New("cannot determine default SSH host key path; pass --host-key")
-}
-
-// loadOrCreateHostKey loads an existing PEM SSH host key or generates and
-// persists a 2048-bit RSA key (matching Solaris 11.2 Sun_SSH_2.2 defaults) so
-// the host key fingerprint stays stable across restarts.
-func loadOrCreateHostKey(keyPath string) (gossh.Signer, error) {
-	cleaned := filepath.Clean(keyPath)
-	raw, err := os.ReadFile(cleaned)
-	if err == nil {
-		return gossh.ParsePrivateKey(raw)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, fmt.Errorf("generate rsa host key: %w", err)
-	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(key),
-	})
-	if err := os.MkdirAll(filepath.Dir(cleaned), 0o700); err != nil {
-		return nil, fmt.Errorf("create host key dir: %w", err)
-	}
-	if err := os.WriteFile(cleaned, pemBytes, 0o600); err != nil {
-		return nil, fmt.Errorf("write host key: %w", err)
-	}
-	return gossh.NewSignerFromKey(key)
 }
 
 func resolveBaseMounts(ctx context.Context) (string, error) {

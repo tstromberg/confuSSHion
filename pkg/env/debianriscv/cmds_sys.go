@@ -10,12 +10,12 @@ import (
 	"io"
 	"io/fs"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -327,56 +327,117 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	isKill := path.Base(p.Args[0]) == "pkill"
-	full := false
-	listName := false
-	var pattern string
+	raw := e.allProcesses(p)
+	procs := make([]solaris11.ProcessInfo, len(raw))
+	for i := range raw {
+		procs[i] = solaris11.ProcessInfo{
+			PID:  raw[i].PID,
+			Cmd:  raw[i].Cmd,
+			Args: raw[i].Args,
+		}
+	}
+	return solaris11.RunPgrepPkill(p, procs)
+}
+
+func cmdSystemdDetectVirt(_ context.Context, p *shell.Proc) int {
+	quiet := false
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "f") {
-				full = true
+		switch arg {
+		case "-q", "--quiet":
+			quiet = true
+		case "--list":
+			p.Printf("qemu\nkvm\namazon\nzvm\nvmware\nmicrosoft\noracle\npowervm\nxen\nbochs\numl\nparallels\nbhyve\nqnx\nacrn\n" +
+				"apple\nsre\ngoogle\nfirecracker\n" +
+				"systemd-nspawn\nlxc-libvirt\nlxc\nopenvz\ndocker\npodman\nrkt\nwsl\nproot\npouch\n")
+			return 0
+		default:
+		}
+	}
+	if !quiet {
+		p.Printf("none\n")
+	}
+	return 1
+}
+
+func cmdChattr(_ context.Context, p *shell.Proc) int {
+	force := false
+	settingRestricted := false
+	var targets []string
+	endOpts := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && (arg[0] == '-' || arg[0] == '+' || arg[0] == '=') {
+			if (arg == "-v" || arg == "-p") && i+1 < len(p.Args) {
+				i++
+				continue
 			}
-			if strings.Contains(arg, "l") || strings.Contains(arg, "a") {
-				listName = true
+			if arg == "-f" {
+				force = true
+				continue
+			}
+			if (arg[0] == '+' || arg[0] == '=') && strings.ContainsAny(arg[1:], "ia") {
+				settingRestricted = true
 			}
 			continue
 		}
-		if pattern == "" {
-			pattern = arg
-		}
+		targets = append(targets, arg)
 	}
-	if pattern == "" {
-		return 2
-	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		p.Errorf("%s: invalid pattern: %v", path.Base(p.Args[0]), err)
-		return 2
-	}
-	matched := false
-	procs := e.allProcesses(p)
-	for i := range procs {
-		pr := &procs[i]
-		target := pr.Cmd
-		if full {
-			target = pr.Args
-		}
-		if !re.MatchString(target) {
-			continue
-		}
-		matched = true
-		if !isKill {
-			if listName {
-				p.Printf("%d %s\n", pr.PID, target)
-			} else {
-				p.Printf("%d\n", pr.PID)
-			}
-		}
-	}
-	if !matched {
+	if len(targets) == 0 {
+		p.Errorf("Usage: chattr [-pRVf] [-+=aAcCdDeijPsStTuF] [-v version] files...")
 		return 1
 	}
-	return 0
+	status := 0
+	for _, target := range targets {
+		if _, err := p.Sh.FS.Stat(p.Abs(target)); err != nil {
+			if !force {
+				p.Errorf("chattr: No such file or directory while trying to stat %s", target)
+				status = 1
+			}
+			continue
+		}
+		if settingRestricted && p.Sh.FS.User != "root" {
+			if !force {
+				p.Errorf("chattr: Operation not permitted while setting flags on %s", target)
+				status = 1
+			}
+		}
+	}
+	return status
+}
+
+func cmdLsattr(_ context.Context, p *shell.Proc) int {
+	var targets []string
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		targets = append(targets, arg)
+	}
+	if len(targets) == 0 {
+		names, err := p.Sh.FS.ReadDir(p.Sh.Dir)
+		if err != nil {
+			return 1
+		}
+		for _, n := range names {
+			if !strings.HasPrefix(n, ".") {
+				targets = append(targets, n)
+			}
+		}
+	}
+	status := 0
+	for _, target := range targets {
+		if _, err := p.Sh.FS.Stat(p.Abs(target)); err != nil {
+			p.Errorf("lsattr: No such file or directory while trying to stat %s", target)
+			status = 1
+			continue
+		}
+		p.Printf("--------------e------- %s\n", target)
+	}
+	return status
 }
 
 func (*Env) cmdWho(_ context.Context, p *shell.Proc) int {
@@ -760,27 +821,7 @@ func (*Env) cmdSu(_ context.Context, p *shell.Proc) int {
 }
 
 func (*Env) cmdSudo(ctx context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User == "root" && len(p.Args) > 1 {
-		if slices.Contains(p.Args[1:], "-l") {
-			p.Printf("User root may run the following commands on this host:\n    (ALL : ALL) ALL\n")
-			return 0
-		}
-		var args []string
-		for _, arg := range p.Args[1:] {
-			if !strings.HasPrefix(arg, "-") || len(args) > 0 {
-				args = append(args, arg)
-			}
-		}
-		if len(args) > 0 {
-			sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
-			sub.Cmds = p.Sh.Cmds
-			sub.Unknown = p.Sh.Unknown
-			sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
-			return sub.RunCommand(ctx, strings.Join(args, " "))
-		}
-	}
-	p.Errorf("sudo: a password is required")
-	return 1
+	return solaris11.RunSudo(ctx, p, "sudo")
 }
 
 func (*Env) cmdPower(_ context.Context, p *shell.Proc) int {

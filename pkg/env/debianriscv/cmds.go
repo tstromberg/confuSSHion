@@ -43,7 +43,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall",
+		"/bin/pgrep", "/bin/pkill", "/bin/killall")
 	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdLast, "/usr/bin/last")
@@ -60,6 +61,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Debian / systemd administration commands.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
 	reg(e.cmdJournalctl, "/usr/bin/journalctl", "/bin/journalctl")
+	reg(cmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
+	reg(cmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(cmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(e.cmdDpkg, "/usr/bin/dpkg")
 	reg(e.cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
 	reg(e.cmdPasswd, "/usr/bin/passwd")

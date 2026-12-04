@@ -916,10 +916,15 @@ func cmdTouch(_ context.Context, p *shell.Proc) int {
 
 func cmdChmod(_ context.Context, p *shell.Proc) int {
 	recursive := false
+	endOpts := false
 	var args []string
 	for _, arg := range p.Args[1:] {
-		if len(args) == 0 && (arg == "-R" || arg == "-f") {
-			if arg == "-R" {
+		if !endOpts && len(args) == 0 && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(args) == 0 && isChmodFlag(arg) {
+			if arg == "--recursive" || (strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg, 'R')) {
 				recursive = true
 			}
 			continue
@@ -939,6 +944,25 @@ func cmdChmod(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	return status
+}
+
+func isChmodFlag(arg string) bool {
+	switch arg {
+	case "--recursive", "--silent", "--quiet", "--verbose", "--changes":
+		return true
+	default:
+	}
+	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
+		return false
+	}
+	for i := 1; i < len(arg); i++ {
+		switch arg[i] {
+		case 'R', 'f', 'v', 'c':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func chmodPath(fsys *vfs.FS, abs, spec string, recursive bool) error {

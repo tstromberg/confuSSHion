@@ -11,6 +11,7 @@ make run-solaris                 # Oracle Solaris 11.2 SPARC (sparky-t4) on port
 make run-debian-riscv            # Debian GNU/Linux 13 trixie riscv64 (rv64-01) on port 2222
 make run-haiku                   # Haiku OS R1/beta5 x86_64 (shredder) on port 2222
 make run-openbsd-arm64           # OpenBSD 8.0 arm64 (puffy-arm64) on port 2222
+make run-freebsd-amd64           # FreeBSD 15.1-RELEASE amd64 (beastie-01) on port 2222
 PORT=2223 make run-haiku         # custom SSH port
 ```
 
@@ -30,18 +31,21 @@ make deploy-solaris HOST=my-honeypot
 make deploy-debian-riscv HOST=my-honeypot
 make deploy-haiku HOST=my-honeypot
 make deploy-openbsd-arm64 HOST=my-honeypot
+make deploy-freebsd-amd64 HOST=my-honeypot
 
 # Deploy to a test host on an alternate port (avoids colliding with live sshd):
 make deploy-solaris HOST=nazgul PORT=2222
 make deploy-debian-riscv HOST=nazgul PORT=2222
 make deploy-haiku HOST=nazgul PORT=2222
 make deploy-openbsd-arm64 HOST=nazgul PORT=2222
+make deploy-freebsd-amd64 HOST=nazgul PORT=2222
 
 # Optional overrides (NTFY_TOPIC defaults to 'confusshion' -> https://ntfy.sh/confusshion):
 make deploy-solaris HOST=my-honeypot PORT=22 LISTEN=203.0.113.10 HTTP_PORT=8080 HOSTNAME_SOLARIS=sparky-t4 NTFY_TOPIC=confusshion
 make deploy-debian-riscv HOST=my-honeypot PORT=22 HOSTNAME_DEBIAN_RISCV=rv64-01 NTFY_TOPIC=confusshion
 make deploy-haiku HOST=my-honeypot PORT=22 HOSTNAME_HAIKU=shredder NTFY_TOPIC=confusshion
 make deploy-openbsd-arm64 HOST=my-honeypot PORT=22 HOSTNAME_OPENBSD_ARM64=puffy-arm64 NTFY_TOPIC=confusshion
+make deploy-freebsd-amd64 HOST=my-honeypot PORT=22 HOSTNAME_FREEBSD_AMD64=beastie-01 NTFY_TOPIC=confusshion
 ```
 
 How deployment works:
@@ -64,7 +68,7 @@ How deployment works:
 | `--listen` | Address to bind for SSH connections | `""` (all interfaces) |
 | `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
 | `--host-key` | Path to persistent RSA SSH host key PEM (generated once if absent) | `<cache-dir>/ssh_host_rsa_key` |
-| `--dist` | Target distribution (`solaris11`, `debian-riscv`, `haiku`, `openbsd-arm64`, `ubuntu`, etc.) | `solaris11` |
+| `--dist` | Target distribution (`solaris11`, `debian-riscv`, `haiku`, `openbsd-arm64`, `freebsd-amd64`, `ubuntu`, etc.) | `solaris11` |
 | `--hostname` | Custom hostname | `sparky-t4` |
 | `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
 | `--cache-dir` | Directory caching downloaded OS ISOs and converted images | `$XDG_CACHE_HOME/confusshion` |

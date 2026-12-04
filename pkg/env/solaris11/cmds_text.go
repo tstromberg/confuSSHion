@@ -34,38 +34,47 @@ func splitLinesPreserve(data []byte) []string {
 	return lines
 }
 
-func cmdHead(_ context.Context, p *shell.Proc) int {
-	nLines := 10
-	nBytes := -1
-	quiet := false
-	verbose := false
-	var files []string
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+type headOpts struct {
+	nLines  int
+	nBytes  int
+	quiet   bool
+	verbose bool
+}
+
+func parseHeadArgs(args []string) (opts headOpts, files []string) {
+	opts = headOpts{nLines: 10, nBytes: -1}
+	endOpts := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts {
+			files = append(files, arg)
+			continue
+		}
 		switch {
-		case arg == "-n" && i+1 < len(p.Args):
+		case arg == "-n" && i+1 < len(args):
 			i++
-			if n, err := strconv.Atoi(p.Args[i]); err == nil && n >= 0 {
-				nLines = n
-				nBytes = -1
-			}
-		case arg == "-c" && i+1 < len(p.Args):
+			setHeadLines(&opts, args[i])
+		case arg == "-c" && i+1 < len(args):
 			i++
-			if n, err := strconv.Atoi(p.Args[i]); err == nil && n >= 0 {
-				nBytes = n
-			}
-		case arg == "-q":
-			quiet = true
-		case arg == "-v":
-			verbose = true
+			setHeadBytes(&opts, args[i])
+		case strings.HasPrefix(arg, "--lines="):
+			setHeadLines(&opts, strings.TrimPrefix(arg, "--lines="))
+		case strings.HasPrefix(arg, "--bytes="):
+			setHeadBytes(&opts, strings.TrimPrefix(arg, "--bytes="))
+		case arg == "-q" || arg == "--quiet" || arg == "--silent":
+			opts.quiet = true
+		case arg == "-v" || arg == "--verbose":
+			opts.verbose = true
 		case len(arg) > 1 && arg[0] == '-' && arg[1] >= '0' && arg[1] <= '9':
-			if n, err := strconv.Atoi(arg[1:]); err == nil && n >= 0 {
-				nLines = n
-			}
+			setHeadLines(&opts, arg[1:])
 		case strings.HasPrefix(arg, "-n"):
-			if n, err := strconv.Atoi(arg[2:]); err == nil && n >= 0 {
-				nLines = n
-			}
+			setHeadLines(&opts, arg[2:])
+		case strings.HasPrefix(arg, "-c"):
+			setHeadBytes(&opts, arg[2:])
 		default:
 			files = append(files, arg)
 		}
@@ -73,10 +82,28 @@ func cmdHead(_ context.Context, p *shell.Proc) int {
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
+	return opts, files
+}
+
+func setHeadLines(opts *headOpts, s string) {
+	if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+		opts.nLines = n
+		opts.nBytes = -1
+	}
+}
+
+func setHeadBytes(opts *headOpts, s string) {
+	if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+		opts.nBytes = n
+	}
+}
+
+func cmdHead(_ context.Context, p *shell.Proc) int {
+	opts, files := parseHeadArgs(p.Args[1:])
 	status := 0
 	for idx, name := range files {
-		if nBytes >= 0 && (name == "/dev/urandom" || name == "/dev/random" || name == "/dev/zero") {
-			size := min(nBytes, 1<<20)
+		if opts.nBytes >= 0 && (name == "/dev/urandom" || name == "/dev/random" || name == "/dev/zero") {
+			size := min(opts.nBytes, 1<<20)
 			buf := make([]byte, size)
 			if name != "/dev/zero" {
 				_, _ = rand.Read(buf)
@@ -90,18 +117,18 @@ func cmdHead(_ context.Context, p *shell.Proc) int {
 			status = 1
 			continue
 		}
-		if (len(files) > 1 && !quiet) || verbose {
+		if (len(files) > 1 && !opts.quiet) || opts.verbose {
 			if idx > 0 {
 				p.Printf("\n")
 			}
 			p.Printf("==> %s <==\n", name)
 		}
-		if nBytes >= 0 {
-			writeBytes(p.Stdout, data[:min(nBytes, len(data))])
+		if opts.nBytes >= 0 {
+			writeBytes(p.Stdout, data[:min(opts.nBytes, len(data))])
 			continue
 		}
 		lines := splitLinesPreserve(data)
-		for _, line := range lines[:min(nLines, len(lines))] {
+		for _, line := range lines[:min(opts.nLines, len(lines))] {
 			p.Printf("%s", line)
 		}
 	}
@@ -270,6 +297,10 @@ func parseGrepArgs(args []string, fixedDefault bool) (opts grepOpts, patterns, f
 			endOpts = true
 			continue
 		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			i = parseGrepLongFlag(arg, args, i, &opts, &patterns)
+			continue
+		}
 		if !endOpts && len(arg) > 1 && arg[0] == '-' {
 			i = parseGrepFlagCluster(arg[1:], args, i, &opts, &patterns)
 			continue
@@ -326,6 +357,12 @@ func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, 
 				*patterns = append(*patterns, args[idx])
 			}
 		case 'm':
+			if j+1 < len(flags) {
+				if n, err := strconv.Atoi(flags[j+1:]); err == nil {
+					opts.maxCount = n
+				}
+				return idx
+			}
 			if idx+1 < len(args) {
 				idx++
 				if n, err := strconv.Atoi(args[idx]); err == nil {
@@ -334,6 +371,57 @@ func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, 
 			}
 		default:
 		}
+	}
+	return idx
+}
+
+func parseGrepLongFlag(arg string, args []string, idx int, opts *grepOpts, patterns *[]string) int {
+	switch {
+	case arg == "--ignore-case":
+		opts.ignoreCase = true
+	case arg == "--invert-match":
+		opts.invert = true
+	case arg == "--line-number":
+		opts.lineNum = true
+	case arg == "--count":
+		opts.countOnly = true
+	case arg == "--files-with-matches":
+		opts.filesMatch = true
+	case arg == "--files-without-match":
+		opts.filesNo = true
+	case arg == "--no-filename":
+		opts.noFilename = true
+	case arg == "--with-filename":
+		opts.withFile = true
+	case arg == "--quiet" || arg == "--silent":
+		opts.quiet = true
+	case arg == "--only-matching":
+		opts.onlyMatch = true
+	case arg == "--word-regexp":
+		opts.wordMatch = true
+	case arg == "--line-regexp":
+		opts.lineMatch = true
+	case arg == "--fixed-strings":
+		opts.fixed = true
+	case arg == "--extended-regexp" || arg == "--basic-regexp":
+		opts.fixed = false
+	case arg == "--recursive":
+		opts.recursive = true
+	case strings.HasPrefix(arg, "--regexp="):
+		*patterns = append(*patterns, strings.TrimPrefix(arg, "--regexp="))
+	case arg == "--regexp" && idx+1 < len(args):
+		idx++
+		*patterns = append(*patterns, args[idx])
+	case strings.HasPrefix(arg, "--max-count="):
+		if n, err := strconv.Atoi(strings.TrimPrefix(arg, "--max-count=")); err == nil {
+			opts.maxCount = n
+		}
+	case arg == "--max-count" && idx+1 < len(args):
+		idx++
+		if n, err := strconv.Atoi(args[idx]); err == nil {
+			opts.maxCount = n
+		}
+	default:
 	}
 	return idx
 }
@@ -1271,7 +1359,7 @@ func parseSimpleAwk(prog string) (cond *regexp.Regexp, exprs []string, ok bool) 
 	if !strings.HasPrefix(rest, "{") || !strings.HasSuffix(rest, "}") {
 		return nil, nil, false
 	}
-	body := strings.TrimSpace(rest[1 : len(rest)-1])
+	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest[1:len(rest)-1]), ";"))
 	if body == "print" {
 		return cond, []string{"$0"}, true
 	}

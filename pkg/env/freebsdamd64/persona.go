@@ -1,0 +1,260 @@
+package freebsdamd64
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"io/fs"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+	now := e.BootTime.Add(5 * time.Minute)
+	ensureDir(nodes, "/", 0o755, "root", "wheel", now)
+	for _, dir := range []string{
+		"/bin", "/boot", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh",
+		"/mnt", "/proc", "/root", "/root/.ssh", "/sbin", "/tmp",
+		"/usr", "/usr/bin", "/usr/home", "/usr/local", "/usr/local/bin", "/usr/local/etc",
+		"/usr/local/sbin", "/usr/sbin", "/usr/share",
+		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
+	} {
+		if existing := nodes[dir]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
+			continue
+		}
+		mode := fs.FileMode(0o755)
+		owner, group := "root", "wheel"
+		switch dir {
+		case "/tmp", "/var/tmp":
+			mode = fs.ModeSticky | 0o777
+		case "/root", "/root/.ssh":
+			mode = 0o700
+		case "/home/ops":
+			owner, group = "ops", "ops"
+		case "/home/ops/.ssh":
+			mode = 0o700
+			owner, group = "ops", "ops"
+		default:
+		}
+		ensureDir(nodes, dir, mode, owner, group, now)
+	}
+
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty", "/dev/console"} {
+		nodes[dev] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
+			Owner: "root",
+			Group: "wheel",
+			MTime: now,
+		}
+	}
+
+	if nodes["/etc/os-release"] == nil {
+		setFile(nodes, "/etc/os-release",
+			"NAME=FreeBSD\n"+
+				"VERSION=\"15.1-RELEASE-p2\"\n"+
+				"VERSION_ID=\"15.1\"\n"+
+				"ID=freebsd\n"+
+				"ANSI_COLOR=\"0;31\"\n"+
+				"PRETTY_NAME=\"FreeBSD 15.1-RELEASE-p2\"\n"+
+				"HOME_URL=\"https://FreeBSD.org/\"\n",
+			0o644, "root", "wheel", now)
+	}
+
+	setFile(nodes, "/etc/rc.conf", fmt.Sprintf(
+		"hostname=\"%s.%s\"\n"+
+			"ifconfig_igb0=\"inet %s netmask 255.255.255.0\"\n"+
+			"defaultrouter=\"%s\"\n"+
+			"sshd_enable=\"YES\"\n"+
+			"ntpd_enable=\"YES\"\n"+
+			"zfs_enable=\"YES\"\n"+
+			"pf_enable=\"YES\"\n"+
+			"dumpdev=\"AUTO\"\n",
+		e.Config.Hostname, e.Config.Domain, e.Config.IPv4, e.Config.Gateway,
+	), 0o644, "root", "wheel", now)
+
+	setFile(nodes, "/etc/hosts", fmt.Sprintf(
+		"::1\t\t\tlocalhost localhost.%s\n"+
+			"127.0.0.1\t\tlocalhost localhost.%s\n"+
+			"%s\t\t%s.%s %s\n",
+		e.Config.Domain, e.Config.Domain, e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname,
+	), 0o644, "root", "wheel", now)
+
+	setFile(nodes, "/etc/resolv.conf",
+		fmt.Sprintf("search %s\nnameserver %s\n", e.Config.Domain, e.Config.Gateway),
+		0o644, "root", "wheel", now)
+	setFile(nodes, "/etc/fstab",
+		"# Device\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n"+
+			"/dev/nvd0p2\t\tnone\t\tswap\tsw\t\t0\t0\n"+
+			"/dev/nvd1p2\t\tnone\t\tswap\tsw\t\t0\t0\n",
+		0o644, "root", "wheel", now)
+	setFile(nodes, "/etc/pf.conf",
+		"ext_if=\"igb0\"\n"+
+			"set skip on lo0\n"+
+			"block in all\n"+
+			"pass out all keep state\n"+
+			"pass in on $ext_if proto tcp to port 22 keep state\n",
+		0o600, "root", "wheel", now)
+	setFile(nodes, "/etc/ssh/sshd_config",
+		"Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/libexec/sftp-server\n",
+		0o644, "root", "wheel", now)
+	setFile(nodes, "/var/run/motd", e.MOTD, 0o644, "root", "wheel", now)
+	setFile(nodes, "/etc/sysctl.conf", "security.bsd.see_other_uids=0\n", 0o644, "root", "wheel", now)
+
+	passwd := "root:*:0:0:Charlie &:/root:/bin/sh\n" +
+		"toor:*:0:0:Bourne-again Superuser:/root:\n" +
+		"daemon:*:1:1:Owner of many system processes:/root:/usr/sbin/nologin\n" +
+		"sshd:*:22:22:Secure Shell Daemon:/var/empty:/usr/sbin/nologin\n" +
+		"ntpd:*:123:123:NTP Daemon:/var/db/ntp:/usr/sbin/nologin\n" +
+		"www:*:80:80:World Wide Web Owner:/nonexistent:/usr/sbin/nologin\n" +
+		"ops:*:1001:1001:Operations:/home/ops:/bin/sh\n" +
+		"nobody:*:65534:65534:Unprivileged user:/nonexistent:/usr/sbin/nologin\n"
+	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "wheel", now)
+	setFile(nodes, "/etc/master.passwd",
+		"root:$6$Q4a9xR7vN2mK8pL1$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0::0:0::0:0:Charlie &:/root:/bin/sh\n"+
+			"ops:$6$V7b2mN9kP4qR6tY8$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0::0:0::0:0:Operations:/home/ops:/bin/sh\n",
+		0o600, "root", "wheel", now)
+	setFile(nodes, "/etc/group",
+		"wheel:*:0:root,ops\ndaemon:*:1:\noperator:*:5:root\nsshd:*:22:\nwww:*:80:\nntpd:*:123:\nops:*:1001:\nnobody:*:65534:\n",
+		0o644, "root", "wheel", now)
+
+	setFile(nodes, "/root/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "root", "wheel", now)
+	setFile(nodes, "/home/ops/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "ops", "ops", now)
+	setFile(nodes, "/home/ops/.sh_history",
+		"freebsd-version -kru\nzpool status\nsockstat -4l\nservice -e\npkg info\n",
+		0o600, "ops", "ops", now)
+
+	ts := time.Now().UTC().Add(-75 * time.Minute).Format("Jan _2 15:04:05")
+	setFile(nodes, "/var/log/auth.log",
+		fmt.Sprintf("%s %s sshd[812]: Server listening on 0.0.0.0 port 22.\n"+
+			"%s %s sshd[1428]: Accepted publickey for ops from 10.72.8.2 port 52418 ssh2\n",
+			ts, e.Config.Hostname, ts, e.Config.Hostname),
+		0o640, "root", "wheel", now)
+	setFile(nodes, "/var/log/messages",
+		fmt.Sprintf("%s %s kernel: FreeBSD %s (GENERIC)\n%s %s ntpd[614]: leapsecond file loaded\n",
+			ts, e.Config.Hostname, osRelease, ts, e.Config.Hostname),
+		0o644, "root", "wheel", now)
+
+	amd64Stub := make([]byte, 64)
+	copy(amd64Stub, "\x7fELF\x02\x01\x01\x09") // FreeBSD OSABI (9)
+	amd64Stub[16] = 3                          // ET_DYN
+	amd64Stub[18] = 62                         // EM_X86_64
+
+	installStubs := func(dir string, names []string) {
+		for _, name := range names {
+			p := dir + "/" + name
+			if nodes[p] == nil {
+				nodes[p] = &vfs.Node{
+					Mode:   0o755,
+					Owner:  "root",
+					Group:  "wheel",
+					MTime:  now,
+					Source: bytes.NewReader(amd64Stub),
+					Size:   int64(len(amd64Stub)),
+				}
+			}
+		}
+	}
+	installStubs("/bin", []string{
+		"sh", "freebsd-version", "cat", "chmod", "cp", "date", "dd", "df", "echo", "hostname",
+		"ln", "ls", "mkdir", "mv", "pgrep", "pkill", "ps", "pwd", "rm", "rmdir", "sleep", "test", "[",
+	})
+	installStubs("/sbin", []string{
+		"dmesg", "gpart", "halt", "ifconfig", "mount", "pfctl", "poweroff", "reboot",
+		"route", "shutdown", "sysctl", "zfs", "zpool",
+	})
+	installStubs("/usr/bin", []string{
+		"awk", "basename", "crontab", "cut", "dirname", "env", "false", "fetch", "file", "find",
+		"grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "killall", "last", "less", "man",
+		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nohup", "openssl", "passwd", "pgrep", "pkill",
+		"readlink", "renice", "scp", "sed", "seq", "sha1sum", "sha256sum", "sha512sum",
+		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",
+		"top", "touch", "tr", "true", "uname", "uniq", "uptime", "vmstat", "w", "wc", "which",
+		"who", "whoami", "xargs",
+	})
+	installStubs("/usr/sbin", []string{
+		"chown", "cron", "jls", "pkg", "service", "sshd",
+	})
+	installStubs("/usr/local/bin", []string{"bash", "curl", "wget", "sudo"})
+}
+
+func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {
+	if n := nodes[dir]; n != nil && n.Mode.IsDir() {
+		return
+	}
+	nodes[dir] = &vfs.Node{
+		Mode:  fs.ModeDir | mode,
+		Owner: owner,
+		Group: group,
+		MTime: mtime,
+		Size:  512,
+	}
+}
+
+func setFile(nodes map[string]*vfs.Node, filePath, content string, mode fs.FileMode, owner, group string, mtime time.Time) {
+	data := []byte(content)
+	nodes[filePath] = &vfs.Node{
+		Mode:  mode,
+		Owner: owner,
+		Group: group,
+		MTime: mtime,
+		Data:  data,
+		Size:  int64(len(data)),
+	}
+}
+
+func readNodeText(n *vfs.Node) string {
+	if n == nil {
+		return ""
+	}
+	if len(n.Data) > 0 {
+		return string(n.Data)
+	}
+	if n.Source != nil && n.Size > 0 {
+		if raw, err := io.ReadAll(io.NewSectionReader(n.Source, 0, n.Size)); err == nil {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+func parseUsers(nodes map[string]*vfs.Node) []env.User {
+	groupNames := make(map[int]string)
+	for line := range strings.Lines(readNodeText(nodes["/etc/group"])) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) >= 3 {
+			if gid, err := strconv.Atoi(f[2]); err == nil {
+				groupNames[gid] = f[0]
+			}
+		}
+	}
+	var users []env.User
+	for line := range strings.Lines(readNodeText(nodes["/etc/passwd"])) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 7 {
+			continue
+		}
+		uid, err1 := strconv.Atoi(f[2])
+		gid, err2 := strconv.Atoi(f[3])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		grp := groupNames[gid]
+		if grp == "" {
+			grp = strconv.Itoa(gid)
+		}
+		users = append(users, env.User{
+			Name:  f[0],
+			UID:   uid,
+			GID:   gid,
+			Group: grp,
+			GECOS: f[4],
+			Home:  f[5],
+			Shell: f[6],
+		})
+	}
+	return users
+}

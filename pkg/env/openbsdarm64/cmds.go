@@ -45,6 +45,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgAdd, "/usr/sbin/pkg_add")
 	reg(cmdDoas, "/usr/bin/doas")
 	reg(e.cmdPs, "/bin/ps")
+	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
@@ -321,23 +322,20 @@ func cmdPkgAdd(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDoas(ctx context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User == "root" && len(p.Args) > 1 {
-		var args []string
-		for _, arg := range p.Args[1:] {
-			if !strings.HasPrefix(arg, "-") || len(args) > 0 {
-				args = append(args, arg)
-			}
-		}
-		if len(args) > 0 {
-			sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
-			sub.Cmds = p.Sh.Cmds
-			sub.Unknown = p.Sh.Unknown
-			sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
-			return sub.RunCommand(ctx, strings.Join(args, " "))
-		}
+	return solaris11.RunSudo(ctx, p, "doas")
+}
+
+func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	procs := []solaris11.ProcessInfo{
+		{PID: 1, Cmd: "init", Args: "/sbin/init"},
+		{PID: 214, Cmd: "syslogd", Args: "syslogd: [priv]"},
+		{PID: 268, Cmd: "pflogd", Args: "pflogd: [running]"},
+		{PID: 388, Cmd: "ntpd", Args: "ntpd: ntp engine"},
+		{PID: 412, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
+		{PID: 456, Cmd: "cron", Args: "/usr/sbin/cron"},
+		{PID: p.Sh.PID, Cmd: "ksh", Args: "-ksh (ksh)"},
 	}
-	p.Errorf("doas: Authentication failed")
-	return 1
+	return solaris11.RunPgrepPkill(p, procs)
 }
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {

@@ -105,16 +105,19 @@ HOSTNAME_SOLARIS ?= sparky-t4
 HOSTNAME_DEBIAN_RISCV ?= rv64-01
 HOSTNAME_HAIKU ?= shredder
 HOSTNAME_OPENBSD_ARM64 ?= puffy-arm64
+HOSTNAME_FREEBSD_AMD64 ?= beastie-01
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
 HAIKU_DB ?= out/haiku.db
 OPENBSD_ARM64_DB ?= out/openbsd-arm64.db
+FREEBSD_AMD64_DB ?= out/freebsd-amd64.db
 HOST_KEY ?=
 LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
 LOCAL_DEBIAN_RISCV_BASE = $(if $(wildcard base-debian-riscv/base.mounts),--base=base-debian-riscv/base.mounts,)
 LOCAL_HAIKU_BASE = $(if $(wildcard base-haiku/base.mounts),--base=base-haiku/base.mounts,)
 LOCAL_OPENBSD_ARM64_BASE = $(if $(wildcard base-openbsd-arm64/base.mounts),--base=base-openbsd-arm64/base.mounts,)
+LOCAL_FREEBSD_AMD64_BASE = $(if $(wildcard base-freebsd-amd64/base.mounts),--base=base-freebsd-amd64/base.mounts,)
 
 .PHONY: run-solaris
 run-solaris:
@@ -184,6 +187,23 @@ run-openbsd-arm64:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-freebsd-amd64
+run-freebsd-amd64:
+	@mkdir -p "$(dir $(FREEBSD_AMD64_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=freebsd-amd64 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_FREEBSD_AMD64)" \
+		--db="$(FREEBSD_AMD64_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_FREEBSD_AMD64_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
@@ -235,3 +255,16 @@ deploy-openbsd-arm64:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-openbsd-arm64.sh
+
+.PHONY: deploy-freebsd-amd64
+deploy-freebsd-amd64:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_FREEBSD_AMD64="$(HOSTNAME_FREEBSD_AMD64)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-freebsd-amd64.sh

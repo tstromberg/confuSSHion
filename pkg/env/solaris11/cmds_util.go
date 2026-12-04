@@ -221,83 +221,284 @@ func cmdReadlink(_ context.Context, proc *shell.Proc) int {
 	return status
 }
 
-// cmdPgrepPkill implements Solaris 11.2 /usr/bin/pgrep and /usr/bin/pkill.
-func (e *Env) cmdPgrepPkill(_ context.Context, proc *shell.Proc) int {
-	isKill := path.Base(proc.Path) == "pkill"
-	fullMatch := false
-	exact := false
-	listName := false
-	var pattern string
-	for i := 1; i < len(proc.Args); i++ {
-		arg := proc.Args[i]
-		switch {
-		case arg == "-f":
-			fullMatch = true
-		case arg == "-x":
-			exact = true
-		case arg == "-l":
-			listName = true
-		case (arg == "-u" || arg == "-U" || arg == "-G" || arg == "-P" ||
-			arg == "-g" || arg == "-s" || arg == "-t" || arg == "-z") && i+1 < len(proc.Args):
-			i++
-		case strings.HasPrefix(arg, "-"):
-			// Accept signal flags like -9, -TERM, -HUP, -n, -o, -v.
+// ProcessInfo describes a persona process entry for pgrep/pkill/killall.
+type ProcessInfo struct {
+	Cmd  string
+	Args string
+	PID  int
+}
+
+type pgrepOpts struct {
+	fullMatch  bool
+	exact      bool
+	listName   bool
+	ignoreCase bool
+}
+
+func parsePgrepArgs(args []string, exactDefault bool) (opts pgrepOpts, patterns []string) {
+	opts = pgrepOpts{exact: exactDefault}
+	endOpts := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			i = parsePgrepLongOpt(arg, args, i, &opts)
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			if isPgrepValOpt(arg) && i+1 < len(args) {
+				i++
+				continue
+			}
+			if !isSignalFlag(arg[1:]) {
+				parsePgrepShortCluster(arg[1:], &opts)
+			}
+			continue
+		}
+		patterns = append(patterns, arg)
+	}
+	return opts, patterns
+}
+
+func parsePgrepLongOpt(arg string, args []string, idx int, opts *pgrepOpts) int {
+	switch arg {
+	case "--full":
+		opts.fullMatch = true
+	case "--exact":
+		opts.exact = true
+	case "--list-name", "--list-full":
+		opts.listName = true
+	case "--ignore-case":
+		opts.ignoreCase = true
+	case "--signal", "--uid", "--euid", "--parent":
+		if idx+1 < len(args) {
+			return idx + 1
+		}
+	default:
+	}
+	return idx
+}
+
+func parsePgrepShortCluster(flags string, opts *pgrepOpts) {
+	for j := range len(flags) {
+		switch flags[j] {
+		case 'f':
+			opts.fullMatch = true
+		case 'x':
+			opts.exact = true
+		case 'l', 'a':
+			opts.listName = true
+		case 'i', 'I':
+			opts.ignoreCase = true
 		default:
-			pattern = arg
 		}
 	}
-	if pattern == "" {
-		proc.Errorf("Usage: %s [-flnovx] [-u euidlist] pattern", path.Base(proc.Path))
+}
+
+// RunPgrepPkill implements loose POSIX/BSD/GNU pgrep, pkill, and killall
+// semantics against shell background jobs and persona processes without
+// requiring an LLM fallback.
+func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
+	cmdName := path.Base(proc.Args[0])
+	if proc.Path != "" {
+		cmdName = path.Base(proc.Path)
+	}
+	isKill := cmdName == "pkill" || cmdName == "killall"
+	isKillall := cmdName == "killall"
+	opts, patterns := parsePgrepArgs(proc.Args[1:], isKillall)
+	if len(patterns) == 0 {
+		proc.Errorf("Usage: %s [-flnovx] pattern", cmdName)
 		return 2
 	}
-	re, err := regexp.Compile(pattern)
+
+	res, err := compilePgrepPatterns(patterns, isKillall, opts.ignoreCase)
 	if err != nil {
-		proc.Errorf("%s: invalid pattern: %v", path.Base(proc.Path), err)
+		proc.Errorf("%s: invalid pattern: %v", cmdName, err)
 		return 2
 	}
 
 	matched := false
-	matchText := func(cmd, args string) bool {
-		target := cmd
-		if fullMatch && args != "" {
-			target = args
-		}
-		if exact {
-			return target == pattern
-		}
-		return re.MatchString(target)
-	}
-
 	for _, job := range proc.Sh.Jobs() {
-		if matchText(path.Base(job.Cmd), job.Cmd) {
+		if matchPgrepTarget(path.Base(job.Cmd), job.Cmd, patterns, res, opts) {
 			matched = true
-			switch {
-			case isKill:
-				proc.Sh.Kill(job.PID)
-			case listName:
-				proc.Printf("%d %s\n", job.PID, job.Cmd)
-			default:
-				proc.Printf("%d\n", job.PID)
-			}
+			emitPgrepMatch(proc, job.PID, job.Cmd, isKill, opts.listName, true)
 		}
 	}
-	for i := range e.Processes {
-		pr := &e.Processes[i]
-		if matchText(pr.Cmd, pr.Args) {
+	for i := range procs {
+		pr := &procs[i]
+		if matchPgrepTarget(pr.Cmd, pr.Args, patterns, res, opts) {
 			matched = true
-			if !isKill {
-				if listName {
-					proc.Printf("%d %s\n", pr.PID, pr.Cmd)
-				} else {
-					proc.Printf("%d\n", pr.PID)
-				}
-			}
+			emitPgrepMatch(proc, pr.PID, pr.Cmd, isKill, opts.listName, false)
 		}
 	}
 	if matched {
 		return 0
 	}
 	return 1
+}
+
+func compilePgrepPatterns(patterns []string, literal, ignoreCase bool) ([]*regexp.Regexp, error) {
+	res := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pat := range patterns {
+		expr := pat
+		if literal {
+			expr = regexp.QuoteMeta(pat)
+		}
+		if ignoreCase {
+			expr = "(?i)" + expr
+		}
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			return nil, err
+		}
+		res = append(res, re)
+	}
+	return res, nil
+}
+
+func matchPgrepTarget(cmd, args string, patterns []string, res []*regexp.Regexp, opts pgrepOpts) bool {
+	target := cmd
+	if opts.fullMatch && args != "" {
+		target = args
+	}
+	for idx, pat := range patterns {
+		if opts.exact {
+			if target == pat || (opts.ignoreCase && strings.EqualFold(target, pat)) {
+				return true
+			}
+			continue
+		}
+		if res[idx].MatchString(target) {
+			return true
+		}
+	}
+	return false
+}
+
+func emitPgrepMatch(proc *shell.Proc, pid int, name string, isKill, listName, isJob bool) {
+	if isKill {
+		if isJob {
+			proc.Sh.Kill(pid)
+		}
+		return
+	}
+	if listName {
+		proc.Printf("%d %s\n", pid, name)
+		return
+	}
+	proc.Printf("%d\n", pid)
+}
+
+func isPgrepValOpt(arg string) bool {
+	switch arg {
+	case "-u", "-U", "-G", "-P", "-g", "-s", "-t", "-z", "-F", "-d":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSignalFlag(s string) bool {
+	if s == "" {
+		return false
+	}
+	if _, err := strconv.Atoi(s); err == nil {
+		return true
+	}
+	switch strings.ToUpper(strings.TrimPrefix(strings.ToUpper(s), "SIG")) {
+	case "HUP", "INT", "QUIT", "KILL", "USR1", "USR2", "TERM", "CONT", "STOP", "ALRM":
+		return true
+	default:
+		return false
+	}
+}
+
+// RunSudo implements sudo/doas/pfexec command dispatch for root sessions and
+// realistic auth denial for non-root sessions, preserving argument quoting.
+func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
+	if progName == "" {
+		progName = path.Base(p.Args[0])
+	}
+	isRoot := p.Sh.FS.User == "root"
+	var cmdArgs []string
+	listPrivs := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if len(cmdArgs) > 0 {
+			cmdArgs = append(cmdArgs, arg)
+			continue
+		}
+		if arg == "--" {
+			cmdArgs = append(cmdArgs, p.Args[i+1:]...)
+			break
+		}
+		if arg == "-l" || arg == "--list" {
+			listPrivs = true
+			continue
+		}
+		if isSudoValOpt(arg) && i+1 < len(p.Args) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		cmdArgs = append(cmdArgs, arg)
+	}
+	if !isRoot {
+		if progName == "doas" {
+			p.Errorf("doas: Authentication failed")
+		} else {
+			p.Errorf("%s: a password is required", progName)
+		}
+		return 1
+	}
+	if listPrivs {
+		p.Printf("User root may run the following commands on this host:\n    (ALL : ALL) ALL\n")
+		return 0
+	}
+	if len(cmdArgs) == 0 {
+		return 0
+	}
+	quoted := make([]string, 0, len(cmdArgs))
+	for _, a := range cmdArgs {
+		quoted = append(quoted, shellQuote(a))
+	}
+	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
+	sub.Cmds = p.Sh.Cmds
+	sub.Unknown = p.Sh.Unknown
+	sub.OnUnsupported = p.Sh.OnUnsupported
+	sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
+	return sub.RunCommand(ctx, strings.Join(quoted, " "))
+}
+
+func isSudoValOpt(arg string) bool {
+	switch arg {
+	case "-u", "-g", "-p", "-C", "-h", "-r", "-t", "-U", "-D", "-T", "-R":
+		return true
+	default:
+		return false
+	}
+}
+
+// cmdPgrepPkill implements Solaris 11.2 /usr/bin/pgrep and /usr/bin/pkill.
+func (e *Env) cmdPgrepPkill(_ context.Context, proc *shell.Proc) int {
+	procs := make([]ProcessInfo, len(e.Processes))
+	for i := range e.Processes {
+		procs[i] = ProcessInfo{
+			PID:  e.Processes[i].PID,
+			Cmd:  e.Processes[i].Cmd,
+			Args: e.Processes[i].Args,
+		}
+	}
+	return RunPgrepPkill(proc, procs)
+}
+
+func cmdSudo(ctx context.Context, p *shell.Proc) int {
+	return RunSudo(ctx, p, path.Base(p.Args[0]))
 }
 
 // cmdSeq implements Solaris 11.2 /usr/bin/seq (GNU coreutils).

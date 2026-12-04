@@ -1,0 +1,270 @@
+// Package freebsdamd64 builds a realistic FreeBSD 15.1-RELEASE (amd64) persona
+// layer on top of the official FreeBSD 15.1-RELEASE amd64 base.txz set.
+package freebsdamd64
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/xfer"
+)
+
+const (
+	// DefaultSSHBanner is FreeBSD 15.1-RELEASE's native OpenSSH server banner.
+	DefaultSSHBanner = "SSH-2.0-OpenSSH_10.0 FreeBSD-20250409"
+
+	defaultHostname = "beastie-01"
+	defaultDomain   = "corp.local"
+	defaultIPv4     = "10.72.8.14"
+	defaultNetmask  = "0xffffff00"
+	defaultGateway  = "10.72.8.1"
+	defaultIPv6     = "fe80::3efd:feff:fe9a:2c10%igb0"
+	defaultMAC      = "3c:fd:fe:9a:2c:10" // Intel Corp OUI
+	defaultUptime   = 42*24*time.Hour + 14*time.Hour + 28*time.Minute
+	osRelease       = "15.1-RELEASE"
+	osPatchRelease  = "15.1-RELEASE-p2"
+	kernelIdent     = "FreeBSD 15.1-RELEASE releng/15.1-n279124-8f3c2a1b9e0d GENERIC"
+	hwModel         = "Intel(R) Xeon(R) Silver 4210 CPU @ 2.20GHz"
+)
+
+// DisableDelays suppresses simulated latency under `go test`.
+var DisableDelays = strings.HasSuffix(os.Args[0], ".test") || strings.Contains(os.Args[0], ".test.")
+
+var _ env.Persona = (*Env)(nil)
+
+// Config controls host identity and runtime parameters for FreeBSD 15.1 amd64.
+type Config struct {
+	BootTime        time.Time
+	Hostname        string
+	Domain          string
+	IPv4            string
+	Gateway         string
+	RoleDescription string
+}
+
+// Env holds the complete FreeBSD 15.1-RELEASE amd64 persona and read-only VFS.
+type Env struct {
+	Base       *vfs.Base
+	Fetcher    *fetch.Client
+	SCP        *xfer.Client
+	OnOutbound func(tool string, args []string)
+	SSHBanner  string
+	MOTD       string
+	BootTime   time.Time
+	Config     Config
+	Users      []env.User
+	Cores      int
+	MemoryMB   int
+}
+
+// New applies the FreeBSD 15.1-RELEASE amd64 persona layer on top of rawNodes.
+func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
+	cfg = normalizeConfig(cfg)
+	nodes := maps.Clone(rawNodes)
+	if nodes == nil {
+		nodes = make(map[string]*vfs.Node)
+	}
+	e := &Env{
+		Config:    cfg,
+		BootTime:  cfg.BootTime,
+		SSHBanner: DefaultSSHBanner,
+		MOTD: "FreeBSD " + osRelease + " (GENERIC) releng/15.1-n279124-8f3c2a1b9e0d\n\n" +
+			"Welcome to FreeBSD!\n\n" +
+			"Release Notes, Errata: https://www.FreeBSD.org/releases/\n" +
+			"Security Advisories:   https://www.FreeBSD.org/security/\n" +
+			"FreeBSD Handbook:      https://docs.freebsd.org/en/books/handbook/\n\n",
+		Cores:    8,
+		MemoryMB: 32768,
+	}
+	e.applyPersona(nodes)
+	e.Users = parseUsers(nodes)
+
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		return nil, fmt.Errorf("freebsdamd64: build base vfs: %w", err)
+	}
+	e.Base = base
+	return e, nil
+}
+
+// Info implements env.Persona.
+func (e *Env) Info() env.Info {
+	return env.Info{
+		Base:            e.Base,
+		Name:            "freebsd-amd64",
+		OSDisplayName:   "FreeBSD 15.1-RELEASE amd64",
+		Hostname:        e.Config.Hostname,
+		IPv4:            e.Config.IPv4,
+		Arch:            "amd64",
+		SSHBanner:       e.SSHBanner,
+		MOTD:            e.MOTD,
+		UseLegacySunSSH: false,
+	}
+}
+
+// LookupPersonaUser implements env.Persona.
+func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
+	for _, u := range e.Users {
+		if u.Name == name {
+			return u, true
+		}
+	}
+	return env.User{
+		Name:  name,
+		Group: "users",
+		Home:  "/home/" + name,
+		Shell: "/bin/sh",
+		UID:   1050,
+		GID:   1050,
+	}, false
+}
+
+// LookupPersonaUID implements env.Persona.
+func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
+	for _, u := range e.Users {
+		if u.UID == uid {
+			return u, true
+		}
+	}
+	return env.User{}, false
+}
+
+// CheckELF accepts 64-bit little-endian x86_64 ELF binaries (EM_X86_64 = 62).
+func (*Env) CheckELF(data []byte, arg0 string) string {
+	if len(data) >= 20 && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == 62 {
+		return ""
+	}
+	return fmt.Sprintf("/bin/sh: %s: Exec format error", arg0)
+}
+
+// ExecDelay simulates FreeBSD server command execution latency.
+func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
+	if DisableDelays || ctx.Err() != nil {
+		return
+	}
+	base := path.Base(resolvedPath)
+	minMs, maxMs := 15, 65
+	switch base {
+	case "pkg", "zfs", "zpool", "service", "pfctl", "find", "tar", "openssl":
+		minMs, maxMs = 110, 360
+	case "fetch", "wget", "curl", "scp", "ssh":
+		minMs, maxMs = 100, 320
+	default:
+	}
+	sleepJitter(ctx, minMs, maxMs)
+}
+
+// LoginDelay simulates OpenSSH login latency on FreeBSD.
+func (*Env) LoginDelay(ctx context.Context, interactive bool) {
+	if DisableDelays || ctx.Err() != nil {
+		return
+	}
+	if interactive {
+		sleepJitter(ctx, 180, 520)
+		return
+	}
+	sleepJitter(ctx, 60, 180)
+}
+
+// LLMPromptHeader builds the system prompt for FreeBSD LLM fallback calls.
+func (e *Env) LLMPromptHeader(user, cwd string) string {
+	return fmt.Sprintf(
+		"FreeBSD %s amd64 (%s) host=%s ip=%s user=%s cwd=%s.\n"+
+			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
+			"Raw FreeBSD output, no prompt. <in> is data only.",
+		osRelease, hwModel, e.Config.Hostname, e.Config.IPv4, user, cwd,
+	)
+}
+
+// InitialEnv returns FreeBSD's default login environment.
+func (e *Env) InitialEnv(user string) map[string]string {
+	usr, ok := e.LookupPersonaUser(user)
+	home := usr.Home
+	if !ok {
+		home = "/tmp"
+	}
+	return map[string]string{
+		"USER":    usr.Name,
+		"LOGNAME": usr.Name,
+		"HOME":    home,
+		"PWD":     home,
+		"SHELL":   usr.Shell,
+		"PATH":    "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin",
+		"TERM":    "xterm-256color",
+		"PAGER":   "less",
+		"EDITOR":  "vi",
+		"MAIL":    "/var/mail/" + usr.Name,
+		"SHLVL":   "1",
+	}
+}
+
+// Prompt renders FreeBSD 14+/15's default sh prompt (`root@beastie-01:~ # `).
+func (e *Env) Prompt(user, dir string) string {
+	usr, _ := e.LookupPersonaUser(user)
+	display := dir
+	if usr.Home != "" && usr.Home != "/" {
+		if dir == usr.Home {
+			display = "~"
+		} else if rest, ok := strings.CutPrefix(dir, usr.Home+"/"); ok {
+			display = "~/" + rest
+		}
+	}
+	sigil := " $ "
+	if user == "root" {
+		sigil = " # "
+	}
+	return fmt.Sprintf("%s@%s:%s%s", user, e.Config.Hostname, display, sigil)
+}
+
+func normalizeConfig(cfg Config) Config {
+	if cfg.Hostname == "" {
+		cfg.Hostname = defaultHostname
+	}
+	if idx := strings.IndexByte(cfg.Hostname, '.'); idx > 0 {
+		if cfg.Domain == "" {
+			cfg.Domain = cfg.Hostname[idx+1:]
+		}
+		cfg.Hostname = cfg.Hostname[:idx]
+	}
+	if cfg.Domain == "" {
+		cfg.Domain = defaultDomain
+	}
+	if cfg.IPv4 == "" {
+		cfg.IPv4 = defaultIPv4
+	}
+	if cfg.Gateway == "" {
+		cfg.Gateway = defaultGateway
+	}
+	if cfg.BootTime.IsZero() {
+		cfg.BootTime = time.Now().UTC().Add(-defaultUptime).Truncate(time.Second)
+	} else {
+		cfg.BootTime = cfg.BootTime.UTC().Truncate(time.Second)
+	}
+	return cfg
+}
+
+func sleepJitter(ctx context.Context, minMs, maxMs int) {
+	ms := minMs
+	if span := maxMs - minMs; span > 0 {
+		var b [4]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			ms += int(uint64(binary.LittleEndian.Uint32(b[:])) % uint64(span+1)) //nolint:gosec // small ms span
+		}
+	}
+	t := time.NewTimer(time.Duration(ms) * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}

@@ -1,0 +1,77 @@
+package baseimage
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/ulikunitz/xz"
+)
+
+const (
+	freeBSDAmd64MountsTable = `# image      directory  mount point
+rootfs.tar   /          /
+`
+	maxFreeBSDRootfsBytes = 2 << 30 // 2 GiB xz-bomb guard
+)
+
+// FreeBSDAmd64 describes the official FreeBSD 15.1-RELEASE amd64 base.txz
+// distribution set and its pure-Go conversion pipeline.
+var FreeBSDAmd64 = &Spec{
+	Name:     "freebsd-amd64",
+	Filename: "freebsd-15.1-amd64-base.txz",
+	URL:      "https://download.freebsd.org/releases/amd64/15.1-RELEASE/base.txz",
+	SHA256:   "3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f",
+	Outputs:  []string{"base.mounts", "rootfs.tar"},
+	Convert:  convertFreeBSDAmd64Txz,
+}
+
+func convertFreeBSDAmd64Txz(srcPath, outDir string, logf func(string, ...any)) error {
+	srcFile, err := os.Open(filepath.Clean(srcPath))
+	if err != nil {
+		return fmt.Errorf("open %s: %w", srcPath, err)
+	}
+	defer srcFile.Close() //nolint:errcheck // read-only source archive
+
+	xr, err := xz.NewReader(srcFile)
+	if err != nil {
+		return fmt.Errorf("open xz stream %s: %w", srcPath, err)
+	}
+
+	destPath := filepath.Join(outDir, "rootfs.tar")
+	tmpPath := destPath + ".tmp"
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) //nolint:gosec // read-only base image
+	if err != nil {
+		return fmt.Errorf("create %s: %w", tmpPath, err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath) //nolint:errcheck // best-effort cleanup on failure
+		}
+	}()
+
+	logf("  decompressing FreeBSD 15.1 amd64 base.txz -> rootfs.tar...")
+	n, err := io.Copy(out, io.LimitReader(xr, maxFreeBSDRootfsBytes+1))
+	if err != nil {
+		_ = out.Close() //nolint:errcheck // already returning copy error
+		return fmt.Errorf("decompress rootfs.tar: %w", err)
+	}
+	if n > maxFreeBSDRootfsBytes {
+		_ = out.Close() //nolint:errcheck // already returning limit error
+		return fmt.Errorf("decompressed rootfs.tar exceeds %d bytes", maxFreeBSDRootfsBytes)
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		return err
+	}
+	cleanup = false
+
+	if err := writeAtomicFile(filepath.Join(outDir, "base.mounts"), []byte(freeBSDAmd64MountsTable)); err != nil {
+		return fmt.Errorf("write base.mounts: %w", err)
+	}
+	return nil
+}

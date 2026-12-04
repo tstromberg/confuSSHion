@@ -82,19 +82,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Text processing commands.
 	reg(cmdHead, "/usr/bin/head", "/usr/gnu/bin/head")
 	reg(cmdTail, "/usr/bin/tail", "/usr/gnu/bin/tail")
-	reg(cmdGrep, "/usr/bin/grep")
-	reg(cmdEgrep, "/usr/bin/egrep")
-	reg(cmdFgrep, "/usr/bin/fgrep")
+	reg(cmdGrep, "/usr/bin/grep", "/usr/gnu/bin/grep", "/usr/xpg4/bin/grep")
+	reg(cmdEgrep, "/usr/bin/egrep", "/usr/gnu/bin/egrep", "/usr/xpg4/bin/egrep")
+	reg(cmdFgrep, "/usr/bin/fgrep", "/usr/gnu/bin/fgrep", "/usr/xpg4/bin/fgrep")
 	reg(cmdWc, "/usr/bin/wc", "/usr/gnu/bin/wc")
 	reg(cmdSort, "/usr/bin/sort", "/usr/gnu/bin/sort")
 	reg(cmdUniq, "/usr/bin/uniq", "/usr/gnu/bin/uniq")
 	reg(cmdCut, "/usr/bin/cut", "/usr/gnu/bin/cut")
 	reg(cmdTr, "/usr/bin/tr", "/usr/gnu/bin/tr")
-	reg(cmdSed, "/usr/bin/sed")
-	reg(cmdAwk, "/usr/bin/awk", "/usr/bin/nawk")
+	reg(cmdSed, "/usr/bin/sed", "/usr/gnu/bin/sed", "/usr/xpg4/bin/sed")
+	reg(cmdAwk, "/usr/bin/awk", "/usr/bin/nawk", "/usr/gnu/bin/awk", "/usr/xpg4/bin/awk")
 
 	// System and Solaris recon commands.
-	reg(e.cmdUname, "/usr/sbin/uname", "/usr/gnu/bin/uname")
+	reg(e.cmdUname, "/usr/sbin/uname", "/usr/bin/uname", "/usr/gnu/bin/uname")
 	reg(e.cmdArch, "/usr/bin/arch")
 	reg(e.cmdHostid, "/usr/bin/hostid", "/usr/gnu/bin/hostid")
 	reg(e.cmdID, "/usr/bin/id", "/usr/gnu/bin/id")
@@ -130,6 +130,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdCrontab, "/usr/bin/crontab")
 	reg(e.cmdPasswd, "/usr/bin/passwd")
 	reg(e.cmdSu, "/usr/bin/su")
+	reg(cmdSudo, "/usr/bin/sudo", "/usr/bin/pfexec")
 	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
 
 	// System shutdown and runlevel commands.
