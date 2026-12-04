@@ -1,0 +1,102 @@
+[Unit]
+Description=confuSSHion Solaris 11.2 SPARC SSH Honeypot
+Documentation=https://github.com/tstromberg/confuSSHion
+Requires=confusshion-solaris.socket
+After=network-online.target confusshion-solaris.socket
+Wants=network-online.target
+
+[Service]
+Type=exec
+
+# Transient unprivileged identity isolated in its own Linux user namespace.
+# Port 22 is pre-bound by systemd socket activation (fd 3), so this process
+# needs zero Linux capabilities.
+DynamicUser=yes
+User=confusshion-solaris
+PrivateUsers=yes
+RemoveIPC=yes
+
+StateDirectory=confusshion-solaris
+StateDirectoryMode=0700
+ConfigurationDirectory=confusshion-solaris
+ConfigurationDirectoryMode=0750
+WorkingDirectory=%S/confusshion-solaris
+
+Environment=HOME=%S/confusshion-solaris
+Environment=CONFUSSHION_EXTRA_ARGS=
+EnvironmentFile=-/etc/confusshion-solaris/env
+
+ExecStart=/usr/local/bin/confusshion \
+    --dist=solaris11 \
+    --base=/usr/share/confusshion/solaris11/base.mounts \
+    --db=%S/confusshion-solaris/honeypot.db \
+    --host-key=%S/confusshion-solaris/ssh_host_rsa_key \
+    --hostname=__HOSTNAME__ \
+    --http-host=__HTTP_HOST__ \
+    --http-port=__HTTP_PORT__ \
+    $CONFUSSHION_EXTRA_ARGS
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+
+# Resource caps to prevent memory, CPU, FD, or fork exhaustion.
+MemoryHigh=1G
+MemoryMax=2G
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=256
+LimitNOFILE=8192
+LimitCORE=0
+
+# Filesystem isolation: read-only root + base images, private /tmp and /dev,
+# invisible /proc for other PIDs, and inaccessible host directories.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+DevicePolicy=closed
+DeviceAllow=
+InaccessiblePaths=-/boot -/lost+found -/media -/mnt -/root -/srv
+ReadOnlyPaths=/usr/share/confusshion/solaris11
+UMask=0077
+
+# Process, capability, and syscall sandboxing.
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @reboot @swap @obsolete @debug @cpu-emulation @raw-io @module @clock
+SystemCallErrorNumber=EPERM
+
+# Network & BPF socket restrictions: only IPv4/IPv6 sockets; no local socket
+# binds except the localhost web UI port; kernel-level block on link-local
+# (including cloud metadata 169.254.169.254) and multicast ranges.
+RestrictAddressFamilies=AF_INET AF_INET6
+SocketBindDeny=any
+__SOCKET_BIND_ALLOW__
+IPAddressDeny=link-local multicast
+
+# Logging.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=confusshion-solaris
+
+[Install]
+WantedBy=multi-user.target

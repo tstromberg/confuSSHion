@@ -134,6 +134,7 @@ type Shell struct {
 	TTY            TTY                // nil unless the shell is interactive
 	Cmds           map[string]Command // native programs by resolved path
 	Unknown        Command            // runs programs with no native implementation
+	ExecDelay      func(ctx context.Context, resolvedPath string)
 	OnUnsupported  func(kind, detail string)
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
@@ -962,6 +963,9 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	}
 	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
 	if cmd := s.Cmds[progPath]; cmd != nil && node.Data == nil && node.Size > 0 { // not overwritten
+		if s.ExecDelay != nil {
+			s.ExecDelay(ctx, progPath)
+		}
 		return cmd(ctx, proc)
 	}
 	data, err := s.FS.ReadFile(progPath)

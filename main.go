@@ -3,13 +3,19 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,12 +32,15 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ui"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
+	gossh "golang.org/x/crypto/ssh"
 	"k8s.io/klog/v2"
 )
 
 var (
-	portFlag   = flag.Int("port", 2222, "Port to listen on for SSH connections")
-	promptFlag = flag.String(
+	listenFlag  = flag.String("listen", "", "Address to bind for SSH connections (empty binds all interfaces)")
+	portFlag    = flag.Int("port", 2222, "Port to listen on for SSH connections")
+	hostKeyFlag = flag.String("host-key", "", "Path to persistent SSH host key PEM file (generated on first run if absent)")
+	promptFlag  = flag.String(
 		"prompt",
 		"this machine acts as a firewall and proxy protecting very sensitive data",
 		"Extra role description for the persona",
@@ -169,7 +178,7 @@ func run() error {
 	})
 
 	srv := &ssh.Server{
-		Addr: fmt.Sprintf(":%d", *portFlag),
+		Addr: net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
 		Handler: func(s ssh.Session) {
 			if err := h.Handler(s); err != nil {
 				klog.Errorf("handler error: %v", err)
@@ -188,6 +197,13 @@ func run() error {
 			return false
 		},
 	}
+	if *hostKeyFlag != "" {
+		signer, err := loadOrCreateHostKey(*hostKeyFlag)
+		if err != nil {
+			return fmt.Errorf("host key %q: %w", *hostKeyFlag, err)
+		}
+		srv.HostSigners = []ssh.Signer{signer}
+	}
 	if solEnv != nil {
 		// gliderlabs/ssh prepends "SSH-2.0-" automatically.
 		srv.Version = strings.TrimPrefix(solEnv.SSHBanner, "SSH-2.0-")
@@ -197,8 +213,73 @@ func run() error {
 		srv.KeyboardInteractiveHandler = h.KeyboardInteractiveHandler
 	}
 
+	if ln, err := systemdListener(); err != nil {
+		return fmt.Errorf("systemd socket activation: %w", err)
+	} else if ln != nil {
+		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), *distroFlag)
+		return srv.Serve(ln)
+	}
+
 	log.Printf("Listening on %s as %s honeypot...", srv.Addr, *distroFlag)
 	return srv.ListenAndServe()
+}
+
+// systemdListener returns the pre-bound TCP listener passed by systemd socket
+// activation (LISTEN_PID + LISTEN_FDS, fd 3) so the process can serve port 22
+// with zero Linux capabilities.
+func systemdListener() (net.Listener, error) {
+	pidStr := os.Getenv("LISTEN_PID")
+	fdsStr := os.Getenv("LISTEN_FDS")
+	if pidStr == "" || fdsStr == "" {
+		return nil, nil //nolint:nilnil // no socket activation configured
+	}
+	pid, err := strconv.Atoi(pidStr)
+	if err != nil || pid != os.Getpid() {
+		return nil, nil //nolint:nilnil // LISTEN_PID targets a different process
+	}
+	nfds, err := strconv.Atoi(fdsStr)
+	if err != nil || nfds < 1 {
+		return nil, nil //nolint:nilnil // no activated sockets passed
+	}
+	_ = os.Unsetenv("LISTEN_PID")     //nolint:errcheck // best-effort cleanup
+	_ = os.Unsetenv("LISTEN_FDS")     //nolint:errcheck // best-effort cleanup
+	_ = os.Unsetenv("LISTEN_FDNAMES") //nolint:errcheck // best-effort cleanup
+
+	f := os.NewFile(3, "systemd-ssh")
+	if f == nil {
+		return nil, errors.New("systemd socket fd 3 unavailable")
+	}
+	defer f.Close() //nolint:errcheck // FileListener dups the underlying fd
+	return net.FileListener(f)
+}
+
+// loadOrCreateHostKey loads an existing PEM SSH host key or generates and
+// persists a 2048-bit RSA key (matching Solaris 11.2 Sun_SSH_2.2 defaults) so
+// the host key fingerprint stays stable across restarts.
+func loadOrCreateHostKey(keyPath string) (gossh.Signer, error) {
+	cleaned := filepath.Clean(keyPath)
+	raw, err := os.ReadFile(cleaned)
+	if err == nil {
+		return gossh.ParsePrivateKey(raw)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, fmt.Errorf("generate rsa host key: %w", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(key),
+	})
+	if err := os.MkdirAll(filepath.Dir(cleaned), 0o700); err != nil {
+		return nil, fmt.Errorf("create host key dir: %w", err)
+	}
+	if err := os.WriteFile(cleaned, pemBytes, 0o600); err != nil {
+		return nil, fmt.Errorf("write host key: %w", err)
+	}
+	return gossh.NewSignerFromKey(key)
 }
 
 func buildLLMClient() (*llm.Client, error) {

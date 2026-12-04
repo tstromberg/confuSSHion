@@ -320,6 +320,18 @@ func TestRunInteractiveCallbacks(t *testing.T) {
 	}
 }
 
+func TestExecDelayOnlyForExternalCommands(t *testing.T) {
+	s, _, _ := newTestShell(t)
+	var delayed []string
+	s.ExecDelay = func(_ context.Context, p string) {
+		delayed = append(delayed, p)
+	}
+	s.Run(t.Context(), "echo builtin; cat /etc/motd")
+	if len(delayed) != 1 || delayed[0] != "/usr/bin/cat" {
+		t.Errorf("delayed = %v, want [/usr/bin/cat]", delayed)
+	}
+}
+
 func TestMatch(t *testing.T) {
 	tests := []struct {
 		pat, s string

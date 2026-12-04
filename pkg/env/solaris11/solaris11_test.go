@@ -215,3 +215,24 @@ func TestSolaris11BaseImage(t *testing.T) {
 		t.Errorf("startup stdout = %q", out.String())
 	}
 }
+
+func TestExecDelayRangesAndCancel(t *testing.T) {
+	if d := execDelayDuration("/usr/bin/curl"); d != 0 {
+		t.Errorf("curl delay = %v, want 0", d)
+	}
+	for range 20 {
+		if d := execDelayDuration("/usr/bin/ls"); d < 12*time.Millisecond || d > 55*time.Millisecond {
+			t.Errorf("ls delay = %v, want [12ms, 55ms]", d)
+		}
+		if d := execDelayDuration("/usr/bin/prstat"); d < 45*time.Millisecond || d > 165*time.Millisecond {
+			t.Errorf("prstat delay = %v, want [45ms, 165ms]", d)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	start := time.Now()
+	ExecDelay(ctx, "/usr/bin/prstat")
+	if time.Since(start) > 25*time.Millisecond {
+		t.Errorf("cancelled ExecDelay did not return promptly")
+	}
+}

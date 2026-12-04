@@ -94,3 +94,23 @@ fix:
 	exit $$exit_code
 
 # END: lint-install .
+
+PORT ?= 22
+LISTEN ?=
+HTTP_HOST ?= 127.0.0.1
+HTTP_PORT ?= 8080
+HOSTNAME_SOLARIS ?= t4-gw01
+BASE_DIR ?= base
+SKIP_BASE ?= 0
+
+.PHONY: deploy-solaris
+deploy-solaris:
+	HOST="$(HOST)" \
+	PORT="$(PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" \
+	BASE_DIR="$(BASE_DIR)" \
+	SKIP_BASE="$(SKIP_BASE)" \
+	./hacks/deploy-solaris.sh

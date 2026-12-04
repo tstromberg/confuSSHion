@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -174,6 +175,7 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
 	sh.Cmds = h.solaris.Commands()
+	sh.ExecDelay = solaris11.ExecDelay
 	sh.OnCommandStart = func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
 	}
