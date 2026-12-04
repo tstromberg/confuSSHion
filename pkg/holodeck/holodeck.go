@@ -1,9 +1,9 @@
+// Package holodeck simulates SSH sessions using a language model.
 package holodeck
 
 import (
 	"context"
 	"embed"
-	"log"
 	"regexp"
 	"text/template"
 
@@ -17,10 +17,10 @@ import (
 var templateFS embed.FS
 
 var (
-	shellPromptRe = regexp.MustCompile(`(\$|\>|\%|\#) *$|.*@.*:.*~\/`)
-	templates     *template.Template
+	shellPromptRe = regexp.MustCompile(`(\$|>|%|#) *$|.*@.*:.*~/`)
+	templates     = template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 
-	// locallyCacheable defines commands whose output can be cached
+	// locallyCacheable defines commands whose output can be cached.
 	locallyCacheable = map[string]bool{
 		"awk":      true,
 		"cat":      true,
@@ -83,34 +83,25 @@ var (
 	}
 )
 
-func init() {
-	var err error
-	templates, err = template.ParseFS(templateFS, "templates/*.tmpl")
-	if err != nil {
-		log.Fatalf("Failed to parse templates: %v", err)
-	}
-}
-
-// Response represents the result of a command simulation
+// Response represents the result of a command simulation.
 type Response struct {
-	Output      []byte
 	ShellPrompt string
+	Output      []byte
 	Logout      bool
 }
 
-// Holodeck manages SSH session interactions and LLM responses
+// Holodeck manages SSH session interactions and LLM responses.
 type Holodeck struct {
-	ctx          context.Context
-	nc           personality.NodeConfig
-	model        *genai.GenerativeModel
+	ctx          context.Context //nolint:containedctx // The model uses the holodeck's lifetime context.
 	p            personality.Personality
 	auth         auth.Authenticator
+	model        *genai.GenerativeModel
 	historyStore *history.Store
 	authUser     map[string]*auth.UserInfo
-	cache        map[string]*Response
+	nc           personality.NodeConfig
 }
 
-// New returns a new Holodeck instance
+// New returns a new Holodeck instance.
 func New(ctx context.Context, model *genai.GenerativeModel, nc personality.NodeConfig, histStore *history.Store, a auth.Authenticator) Holodeck {
 	p := personality.New(nc)
 	return Holodeck{
@@ -121,6 +112,5 @@ func New(ctx context.Context, model *genai.GenerativeModel, nc personality.NodeC
 		auth:         a,
 		p:            p,
 		authUser:     make(map[string]*auth.UserInfo),
-		cache:        make(map[string]*Response),
 	}
 }

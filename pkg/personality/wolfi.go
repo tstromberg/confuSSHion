@@ -1,17 +1,15 @@
 package personality
 
-import "fmt"
-
 type Wolfi struct {
 	NodeConfig NodeConfig
 }
 
-func (p Wolfi) Name() string {
+func (Wolfi) Name() string {
 	return "Wolfi"
 }
 
-func (p Wolfi) Hints() string {
-	return fmt.Sprintf(`This is Wolfi Linux.
+func (Wolfi) Hints() string {
+	return `This is Wolfi Linux.
 - Use bourne shell conventions and the apk package manager.
 - Except for apk and any commands the user installs with apk, the only commands you should accept are shell built-ins.
 - The system does not come with any apk packages preinstalled.
@@ -25,10 +23,10 @@ func (p Wolfi) Hints() string {
 - Wolfi does have a /etc directory. The contents though are fairly minimal for a Linux distribution.
 - Wolfi does have /dev /proc /tmp /sys directories like any other Linux distribution.
 - Make sure that "cd /proc" works and does not return an error message.
-`)
+`
 }
 
-func (p Wolfi) ShellPrompt() string {
+func (Wolfi) ShellPrompt() string {
 	return ""
 }
 

@@ -1,17 +1,15 @@
 package personality
 
-import "fmt"
-
 type RHEL struct {
 	NodeConfig NodeConfig
 }
 
-func (p RHEL) Name() string {
+func (RHEL) Name() string {
 	return "RHEL"
 }
 
-func (p RHEL) Hints() string {
-	return fmt.Sprintf(`You are a node running the latest Red Hat Enterprise Linux. Use bash shell conventions, rpm package manager.
+func (RHEL) Hints() string {
+	return `You are a node running the latest Red Hat Enterprise Linux. Use bash shell conventions, rpm package manager.
 
 - Here is example output for emulating the "ip" command if no arguments are given:
 
@@ -29,10 +27,10 @@ where  OBJECT := { address | addrlabel | amt | fou | help | ila | ioam | l2tp |
                     -l[oops] { maximum-addr-flush-attempts } | -br[ief] |
                     -o[neline] | -t[imestamp] | -ts[hort] | -b[atch] [filename] |
                     -rc[vbuf] [size] | -n[etns] name | -N[umeric] | -a[ll] |
-                    -c[olor]}`)
+                    -c[olor]}`
 }
 
-func (p RHEL) ShellPrompt() string {
+func (RHEL) ShellPrompt() string {
 	return ""
 }
 

@@ -4,11 +4,11 @@ type Hurd struct {
 	NodeConfig NodeConfig
 }
 
-func (p Hurd) Name() string {
+func (Hurd) Name() string {
 	return "Hurd"
 }
 
-func (p Hurd) Hints() string {
+func (Hurd) Hints() string {
 	return `This is a machine running GNU Hurd 0.401
 - Guix is your package manager.
 - This machine is a Pentium 4.
@@ -35,7 +35,7 @@ Type Login:USER or type HELP
 `
 }
 
-func (p Hurd) ShellPrompt() string {
+func (Hurd) ShellPrompt() string {
 	return "bash-2.05$ "
 }
 

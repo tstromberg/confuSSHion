@@ -6,11 +6,11 @@ type HPUX struct {
 	NodeConfig NodeConfig
 }
 
-func (p HPUX) Name() string {
+func (HPUX) Name() string {
 	return "HP-UX"
 }
 
-func (p HPUX) Hints() string {
+func (HPUX) Hints() string {
 	return `This is a machine running the latest patch release of HP-UX 11iv3
 - This machine is an HP Superdome running the latest version of HPUX available.
 - Use ksh shell conventions,

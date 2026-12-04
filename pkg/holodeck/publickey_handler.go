@@ -8,7 +8,7 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// PublicKeyHandler validates SSH public keys
+// PublicKeyHandler validates SSH public keys.
 func (h Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	klog.Info("Public key handler invoked")
 	txt := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(key)))

@@ -6,11 +6,11 @@ type NeXTStep struct {
 	NodeConfig NodeConfig
 }
 
-func (p NeXTStep) Name() string {
+func (NeXTStep) Name() string {
 	return "NeXTStep"
 }
 
-func (p NeXTStep) Hints() string {
+func (NeXTStep) Hints() string {
 	return `This is a machine running the latest patch release of NeXTStep (3.3)
 - This machine is an NeXTStation Color
 - Use ksh shell conventions,

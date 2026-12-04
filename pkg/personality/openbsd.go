@@ -6,11 +6,11 @@ type OpenBSD struct {
 	NodeConfig NodeConfig
 }
 
-func (p OpenBSD) Name() string {
+func (OpenBSD) Name() string {
 	return "OpenBSD"
 }
 
-func (p OpenBSD) Hints() string {
+func (OpenBSD) Hints() string {
 	return "Use ksh shell conventions, pkg package manager"
 }
 

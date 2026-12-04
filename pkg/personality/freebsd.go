@@ -6,11 +6,11 @@ type FreeBSD struct {
 	NodeConfig NodeConfig
 }
 
-func (p FreeBSD) Name() string {
+func (FreeBSD) Name() string {
 	return "FreeBSD"
 }
 
-func (p FreeBSD) Hints() string {
+func (FreeBSD) Hints() string {
 	return "Use ksh shell conventions, pkg package manager"
 }
 

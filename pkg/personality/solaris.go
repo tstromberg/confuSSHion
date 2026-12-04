@@ -6,11 +6,11 @@ type Solaris struct {
 	NodeConfig NodeConfig
 }
 
-func (p Solaris) Name() string {
+func (Solaris) Name() string {
 	return "Solaris"
 }
 
-func (p Solaris) Hints() string {
+func (Solaris) Hints() string {
 	return `This is a machine running the latest patch release of Solaris 10
 - This machine is an Sun Fire 15K (Starkitty) running the latest version of Solaris 10 available.
 - Use ksh shell conventions,

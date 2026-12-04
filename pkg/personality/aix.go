@@ -6,11 +6,11 @@ type AIX struct {
 	NodeConfig NodeConfig
 }
 
-func (p AIX) Name() string {
+func (AIX) Name() string {
 	return "AIX"
 }
 
-func (p AIX) Hints() string {
+func (AIX) Hints() string {
 	return `This is a machine running the latest patch release of IBM AIX 5.2
 - This machine is an IBM POWER4 machine running AIX 5.2
 - Use ksh shell conventions,

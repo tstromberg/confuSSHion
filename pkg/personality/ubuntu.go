@@ -1,17 +1,15 @@
 package personality
 
-import "fmt"
-
 type Ubuntu struct {
 	NodeConfig NodeConfig
 }
 
-func (p Ubuntu) Name() string {
+func (Ubuntu) Name() string {
 	return "Ubuntu"
 }
 
-func (p Ubuntu) Hints() string {
-	return fmt.Sprintf(`Use bash shell conventions, apt package manager.
+func (Ubuntu) Hints() string {
+	return `Use bash shell conventions, apt package manager.
 
 - Here is example output for emulating the "ip" command if no arguments are given:
 
@@ -29,10 +27,10 @@ where  OBJECT := { address | addrlabel | amt | fou | help | ila | ioam | l2tp |
                     -l[oops] { maximum-addr-flush-attempts } | -br[ief] |
                     -o[neline] | -t[imestamp] | -ts[hort] | -b[atch] [filename] |
                     -rc[vbuf] [size] | -n[etns] name | -N[umeric] | -a[ll] |
-                    -c[olor]}`)
+                    -c[olor]}`
 }
 
-func (p Ubuntu) ShellPrompt() string {
+func (Ubuntu) ShellPrompt() string {
 	return ""
 }
 

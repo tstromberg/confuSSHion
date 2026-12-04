@@ -6,11 +6,11 @@ type NetBSD struct {
 	NodeConfig NodeConfig
 }
 
-func (p NetBSD) Name() string {
+func (NetBSD) Name() string {
 	return "NetBSD"
 }
 
-func (p NetBSD) Hints() string {
+func (NetBSD) Hints() string {
 	return "Use ksh shell conventions, pkg package manager"
 }
 

@@ -1,10 +1,12 @@
+// Package ui serves the session history interface.
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +17,8 @@ import (
 // Server provides a web interface for viewing SSH session histories.
 type Server struct {
 	store     *history.Store
-	port      int
 	templates *template.Template
+	port      int
 }
 
 // NewServer creates a new UI server.
@@ -46,7 +48,7 @@ func NewServer(store *history.Store, port int) (*Server, error) {
 // Start begins serving the web UI.
 func (s *Server) Start() error {
 	if s.store == nil {
-		return fmt.Errorf("history store is nil")
+		return errors.New("history store is nil")
 	}
 
 	http.HandleFunc("/", s.handleIndex)
@@ -54,7 +56,8 @@ func (s *Server) Start() error {
 
 	addr := fmt.Sprintf(":%d", s.port)
 	klog.Infof("Starting web UI on http://localhost%s", addr)
-	return http.ListenAndServe(addr, nil)
+	server := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	return server.ListenAndServe()
 }
 
 // handleIndex shows a list of all sessions.
@@ -81,12 +84,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Sort sessions by descending time order (newest first)
-	sort.Slice(sessions, func(i, j int) bool {
-		return sessions[i].StartTime.After(sessions[j].StartTime)
+	slices.SortFunc(sessions, func(a, b *history.SessionContext) int {
+		return b.StartTime.Compare(a.StartTime)
 	})
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.templates.ExecuteTemplate(w, "index.html", struct {
+	err = s.templates.ExecuteTemplate(w, "index.html", struct {
 		Title    string
 		Time     time.Time
 		Sessions []*history.SessionContext
@@ -94,9 +97,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		Title:    "confuSSHion Sessions",
 		Time:     time.Now(),
 		Sessions: sessions,
-	}); err != nil {
+	})
+	if err != nil {
 		klog.Errorf("Template error: %v", err)
 		http.Error(w, "Template error", http.StatusInternalServerError)
+		return
 	}
 }
 
@@ -115,17 +120,19 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.templates.ExecuteTemplate(w, "session.html", struct {
-		Title   string
+	err = s.templates.ExecuteTemplate(w, "session.html", struct {
 		Time    time.Time
 		Session *history.SessionContext
+		Title   string
 	}{
 		Title:   fmt.Sprintf("Session %s", sid),
 		Time:    time.Now(),
 		Session: session,
-	}); err != nil {
+	})
+	if err != nil {
 		klog.Errorf("Template error: %v", err)
 		http.Error(w, "Template error", http.StatusInternalServerError)
+		return
 	}
 }
 

@@ -9,7 +9,7 @@ type OpenVMS struct {
 	NodeConfig NodeConfig
 }
 
-func (p OpenVMS) Name() string {
+func (OpenVMS) Name() string {
 	return "OpenVMS"
 }
 
@@ -55,7 +55,7 @@ View of Cluster from system ID 1094  node: %s
 `, node, node, node)
 }
 
-func (p OpenVMS) ShellPrompt() string {
+func (OpenVMS) ShellPrompt() string {
 	return "$ "
 }
 

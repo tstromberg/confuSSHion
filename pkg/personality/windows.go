@@ -4,11 +4,11 @@ type Windows struct {
 	NodeConfig NodeConfig
 }
 
-func (p Windows) Name() string {
+func (Windows) Name() string {
 	return "Microsoft Windows NT"
 }
 
-func (p Windows) Hints() string {
+func (Windows) Hints() string {
 	return `This is a machine running the latest patch release of Windows NT 4.0
 - This machine is an Pentium Pro running Windows NT 4.0 by Microsoft
 - You are not running UNIX, you are running Windows
@@ -20,7 +20,7 @@ func (p Windows) Hints() string {
 `
 }
 
-func (p Windows) ShellPrompt() string {
+func (Windows) ShellPrompt() string {
 	return ""
 }
 

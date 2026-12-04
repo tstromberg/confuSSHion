@@ -1,3 +1,4 @@
+// Package history stores SSH session histories.
 package history
 
 import (
@@ -8,12 +9,12 @@ import (
 	"github.com/dgraph-io/badger/v3"
 )
 
-// Store handles the persistence of session histories
+// Store handles the persistence of session histories.
 type Store struct {
 	db *badger.DB
 }
 
-// NewStore creates a new history store with the specified database path
+// NewStore creates a new history store with the specified database path.
 func NewStore(dbPath string) (*Store, error) {
 	opts := badger.DefaultOptions(dbPath)
 	// Reduce logging noise from BadgerDB
@@ -27,12 +28,12 @@ func NewStore(dbPath string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Close closes the underlying database
+// Close closes the underlying database.
 func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// SaveSession persists a session to the database
+// SaveSession persists a session to the database.
 func (s *Store) SaveSession(sess *SessionContext) error {
 	data, err := json.Marshal(sess)
 	if err != nil {
@@ -49,7 +50,7 @@ func (s *Store) SaveSession(sess *SessionContext) error {
 	})
 }
 
-// GetSession retrieves a session from the database
+// GetSession retrieves a session from the database.
 func (s *Store) GetSession(sid string) (*SessionContext, error) {
 	var session SessionContext
 	err := s.db.View(func(txn *badger.Txn) error {
@@ -69,7 +70,7 @@ func (s *Store) GetSession(sid string) (*SessionContext, error) {
 	return &session, nil
 }
 
-// ListSessions returns all session IDs in the database
+// ListSessions returns all session IDs in the database.
 func (s *Store) ListSessions() ([]string, error) {
 	var sessions []string
 
@@ -91,15 +92,15 @@ func (s *Store) ListSessions() ([]string, error) {
 	return sessions, nil
 }
 
-// Entry represents a single command/response pair in the session
+// Entry represents a single command/response pair in the session.
 type Entry struct {
 	T    time.Time `json:"timestamp"`
-	Kind string    `json:"kind`
+	Kind string    `json:"kind"`
 	In   string    `json:"in"`
 	Out  string    `json:"out"`
 }
 
-// SessionContext represents a complete SSH session history
+// SessionContext represents a complete SSH session history.
 type SessionContext struct {
 	SID                     string    `json:"sid"`
 	StartTime               time.Time `json:"start_time"`
@@ -114,7 +115,7 @@ type SessionContext struct {
 	Hostname                string    `json:"hostname"`
 	NodeIP                  string    `json:"node_ip"`
 	RoleDescription         string    `json:"role_description"`
-	PromptHints             string    `json:'prompt_hints"`
+	PromptHints             string    `json:"prompt_hints"`
 	LoginCommand            string    `json:"login_command"`
 	CurrentCommand          string    `json:"current_command"`
 	CurrentWorkingDirectory string    `json:"current_working_directory"`

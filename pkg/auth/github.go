@@ -21,14 +21,14 @@ var nonASCIIRe = regexp.MustCompile("[[:^ascii:]]")
 
 // GitHubAuthenticator validates SSH keys against GitHub organization membership.
 type GitHubAuthenticator struct {
-	orgName        string
+	ctx            context.Context //nolint:containedctx // The update loop shares the authenticator's lifetime.
 	client         *github.Client
 	httpClient     *http.Client
-	keyToUser      sync.Map // maps SSH key to username
-	users          sync.Map // maps username to UserInfo
-	updateInterval time.Duration
-	ctx            context.Context
 	cancel         context.CancelFunc
+	keyToUser      sync.Map
+	users          sync.Map
+	orgName        string
+	updateInterval time.Duration
 	mu             sync.Mutex
 	updating       bool
 }
@@ -64,7 +64,9 @@ func NewGitHubAuthenticator(orgName string, updateInterval time.Duration) *GitHu
 	}
 
 	// Initial data fetch
-	auth.Update()
+	if err := auth.Update(); err != nil {
+		klog.Errorf("initial GitHub authentication update failed: %v", err)
+	}
 
 	return auth
 }
@@ -94,7 +96,7 @@ func (a *GitHubAuthenticator) Update() error {
 
 	members, err := a.fetchOrgMembers()
 	if err != nil {
-		klog.Errorf("org members fetch failed: %w", err)
+		klog.Errorf("org members fetch failed: %v", err)
 		return fmt.Errorf("failed to fetch organization members: %w", err)
 	}
 
@@ -126,8 +128,8 @@ func (a *GitHubAuthenticator) Update() error {
 	for k, v := range keyMap {
 		a.keyToUser.Store(k, v)
 	}
-	for k, v := range userMap {
-		a.users.Store(k, v)
+	for k := range userMap {
+		a.users.Store(k, userMap[k])
 	}
 
 	klog.Infof("Updated auth data: %d users, %d keys", len(userMap), len(keyMap))
@@ -163,7 +165,9 @@ func (a *GitHubAuthenticator) ValidKey(key string) *UserInfo {
 	}
 
 	if userInfo, ok := a.keyToUser.Load(key); ok {
-		return userInfo.(*UserInfo)
+		if user, valid := userInfo.(*UserInfo); valid {
+			return user
+		}
 	}
 	return nil
 }
@@ -223,7 +227,7 @@ func (a *GitHubAuthenticator) fetchUserKeysPublic(username string) ([]string, er
 	url := fmt.Sprintf("https://github.com/%s.keys", username)
 
 	klog.Infof("fetching %s ...", url)
-	req, err := http.NewRequestWithContext(a.ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(a.ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +236,11 @@ func (a *GitHubAuthenticator) fetchUserKeysPublic(username string) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			klog.Errorf("close GitHub response body: %v", err)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("failed to fetch keys, status code: %d", resp.StatusCode)

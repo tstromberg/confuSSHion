@@ -6,11 +6,11 @@ type UNICOS struct {
 	NodeConfig NodeConfig
 }
 
-func (p UNICOS) Name() string {
+func (UNICOS) Name() string {
 	return "UNICOS"
 }
 
-func (p UNICOS) Hints() string {
+func (UNICOS) Hints() string {
 	return `This is a machine running the latest patch release of UNICOS/mk
 - This machine is an Cray T3E running the UNICOS/mk 10.0.0
 - Use ksh shell conventions.

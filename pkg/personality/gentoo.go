@@ -1,17 +1,15 @@
 package personality
 
-import "fmt"
-
 type Gentoo struct {
 	NodeConfig NodeConfig
 }
 
-func (p Gentoo) Name() string {
+func (Gentoo) Name() string {
 	return "Gentoo"
 }
 
-func (p Gentoo) Hints() string {
-	return fmt.Sprintf(`Use bash shell conventions, and portage as your package manager.
+func (Gentoo) Hints() string {
+	return `Use bash shell conventions, and portage as your package manager.
 
 - Here is example output for emulating the "ip" command if no arguments are given:
 
@@ -29,10 +27,10 @@ where  OBJECT := { address | addrlabel | amt | fou | help | ila | ioam | l2tp |
                     -l[oops] { maximum-addr-flush-attempts } | -br[ief] |
                     -o[neline] | -t[imestamp] | -ts[hort] | -b[atch] [filename] |
                     -rc[vbuf] [size] | -n[etns] name | -N[umeric] | -a[ll] |
-                    -c[olor]}`)
+                    -c[olor]}`
 }
 
-func (p Gentoo) ShellPrompt() string {
+func (Gentoo) ShellPrompt() string {
 	return ""
 }
 

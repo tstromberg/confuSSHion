@@ -1,3 +1,4 @@
+// Package main starts the SSH honeypot.
 package main
 
 import (
@@ -20,10 +21,11 @@ import (
 )
 
 var (
-	portFlag            = flag.Int("port", 2222, "Port to listen on for SSH connections")
-	promptFlag          = flag.String("prompt", "this machine acts as a firewall and proxy protecting very sensitive data", "Extra prompt for Gemini")
-	hostnameFlag        = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag          = flag.String("dist", "ubuntu", "Target distribution (aix, beos, fedora, freebsd, gentoo, hpux, hurd, irix, nextstep, netbsd, openbsd, openvms, rhel, solaris, ubuntu, ultrix, unicos, windows, wolfi)")
+	portFlag     = flag.Int("port", 2222, "Port to listen on for SSH connections")
+	promptFlag   = flag.String("prompt", "this machine acts as a firewall and proxy protecting very sensitive data", "Extra prompt for Gemini")
+	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
+	distroFlag   = flag.String("dist", "ubuntu", "Target distribution (aix, beos, fedora, freebsd, gentoo, hpux, hurd, irix, "+
+		"nextstep, netbsd, openbsd, openvms, rhel, solaris, ubuntu, ultrix, unicos, windows, wolfi)")
 	archFlag            = flag.String("arch", "", "Target architecture (armd64, amd64, hppa, riscv, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -34,21 +36,30 @@ var (
 
 func main() {
 	flag.Parse()
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
 
+func run() error {
 	// Initialize Vertex AI client
 	ctx := context.Background()
 	client, err := genai.NewClient(ctx, option.WithAPIKey(os.Getenv("GEMINI_API_KEY")))
 	if err != nil {
-		log.Fatalf("Failed to create Vertex AI client: %v", err)
+		return fmt.Errorf("create Vertex AI client: %w", err)
 	}
-	defer client.Close()
+	defer func() {
+		if err := client.Close(); err != nil {
+			log.Printf("close Vertex AI client: %v", err)
+		}
+	}()
 
 	model := client.GenerativeModel("gemini-2.0-flash")
 
 	var a auth.Authenticator
 
 	if *githubOrgFlag != "" {
-		a = auth.NewGitHubAuthenticator(*githubOrgFlag, 2*time.Hour)
+		a = auth.NewGitHubAuthenticator(*githubOrgFlag, *refreshIntervalFlag)
 		a.UpdateLoop()
 	} else {
 		a = auth.NewPermissiveAuthenticator()
@@ -61,18 +72,22 @@ func main() {
 		var err error
 		histStore, err = history.NewStore(*historyPathFlag)
 		if err != nil {
-			log.Fatalf("Failed to create history store: %v", err)
+			return fmt.Errorf("create history store: %w", err)
 		}
-		defer histStore.Close()
+		defer func() {
+			if err := histStore.Close(); err != nil {
+				log.Printf("close history store: %v", err)
+			}
+		}()
 		log.Printf("Session history will be saved to: %s", *historyPathFlag)
 	} else {
-		log.Printf("Session history will not be saved (use --history to enable)")
+		log.Print("Session history will not be saved (use --history to enable)")
 	}
 
 	if *historyPathFlag != "" && *httpPortFlag > 0 {
 		uiServer, err := ui.NewServer(histStore, *httpPortFlag)
 		if err != nil {
-			log.Fatalf("Failed to create UI server: %v", err)
+			return fmt.Errorf("create UI server: %w", err)
 		}
 
 		go func() {
@@ -81,7 +96,7 @@ func main() {
 			}
 		}()
 	} else if *httpPortFlag > 0 {
-		log.Printf("Web UI disabled because history storage is not enabled")
+		log.Print("Web UI disabled because history storage is not enabled")
 	}
 
 	h := holodeck.New(ctx, model, personality.NodeConfig{
@@ -109,7 +124,5 @@ func main() {
 		err = ssh.ListenAndServe(listenAddr, nil)
 	}
 
-	if err != nil {
-		klog.Fatalf("listen: %w", err)
-	}
+	return err
 }

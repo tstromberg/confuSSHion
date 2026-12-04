@@ -6,11 +6,11 @@ type IRIX struct {
 	NodeConfig NodeConfig
 }
 
-func (p IRIX) Name() string {
+func (IRIX) Name() string {
 	return "IRIX"
 }
 
-func (p IRIX) Hints() string {
+func (IRIX) Hints() string {
 	return `This is a machine running the latest patch release of IRIX (6.5.30)
 - This machine is an SGI Origin 350 running the latest version of IRIX available.
 - Use ksh shell conventions,

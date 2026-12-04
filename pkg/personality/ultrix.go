@@ -6,11 +6,11 @@ type Ultrix struct {
 	NodeConfig NodeConfig
 }
 
-func (p Ultrix) Name() string {
+func (Ultrix) Name() string {
 	return "Ultrix"
 }
 
-func (p Ultrix) Hints() string {
+func (Ultrix) Hints() string {
 	return `This is a machine running the latest patch release of Ultrix (4.5)
 - This machine is an DECstation 5000 running the latest version of Ultrix available.
 - Use ksh shell conventions,

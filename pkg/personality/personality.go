@@ -1,8 +1,9 @@
+// Package personality defines the operating systems simulated by the honeypot.
 package personality
 
 import "k8s.io/klog/v2"
 
-// NodeConfig represents the server configuration
+// NodeConfig represents the server configuration.
 type NodeConfig struct {
 	OS              string
 	OSVersion       string
@@ -12,7 +13,7 @@ type NodeConfig struct {
 	RoleDescription string
 }
 
-// Personality is a common interface for OS personalities
+// Personality is a common interface for OS personalities.
 type Personality interface {
 	// ShellPrompt returns the OS-specific shell prompt or empty to defer to AI
 	Name() string
@@ -22,7 +23,7 @@ type Personality interface {
 	Hostname() string
 }
 
-// New returns a new personality for a given environment
+// New returns a new personality for a given environment.
 func New(nc NodeConfig) Personality {
 	klog.Infof("Creating personality for: %+v", nc)
 	switch nc.OS {
