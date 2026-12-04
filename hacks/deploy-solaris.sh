@@ -15,6 +15,7 @@ HTTP_PORT="${HTTP_PORT:-8080}"
 HOSTNAME_SOLARIS="${HOSTNAME_SOLARIS:-sparky-t4}"
 ISO_URL="${ISO_URL:-}"
 NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
+SUDO="${SUDO:-}"
 
 SERVICE_NAME="confusshion-solaris"
 PREPARE_NAME="confusshion-solaris-prepare"
@@ -50,6 +51,10 @@ if [[ -n "${NTFY_TOPIC}" ]]; then
     if [[ ! "${NTFY_TOPIC}" =~ ^[A-Za-z0-9_-]{1,128}$ && ! "${NTFY_TOPIC}" =~ ^https?://[^[:space:]\'\"\`\$\;\\\|]+$ ]]; then
         die "NTFY_TOPIC must be an alphanumeric/dash/underscore topic name or http(s) URL"
     fi
+fi
+
+if [[ -n "${SUDO}" && "${SUDO}" != "sudo" && "${SUDO}" != "doas" ]]; then
+    die "SUDO must be 'sudo', 'doas', or empty (auto-detect), got '${SUDO}'"
 fi
 
 if [[ -n "${LISTEN}" ]]; then
@@ -123,21 +128,43 @@ BIN_LOCAL="${TMPDIR_DEPLOY}/confusshion"
 printf '==> Building static Linux/%s binary...\n' "${GOARCH_TARGET}"
 (
     cd "${REPO_ROOT}"
-    CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH_TARGET}" \
+    # Fedora and other distros default GOTOOLCHAIN=local; force auto so Go can
+    # fetch the toolchain version required by go.mod.
+    GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH_TARGET}" \
         go build -trimpath -ldflags='-s -w' -o "${BIN_LOCAL}" .
 )
 
 render_units "${TMPDIR_DEPLOY}"
 
-# Privileged install script executed via sudo on the target host.
+# Privileged install script executed on the target host (auto-elevates via sudo/doas if non-root).
 cat > "${TMPDIR_DEPLOY}/install.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 STAGE="$1"
 PORT="$2"
 LISTEN="$3"
 ISO_URL="$4"
+ELEVATE="${5:-}"
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    if [[ -n "${ELEVATE}" ]]; then
+        if [[ "${ELEVATE}" != "sudo" && "${ELEVATE}" != "doas" ]]; then
+            printf 'error: unsupported privilege helper %q (expected sudo or doas)\n' "${ELEVATE}" >&2
+            exit 1
+        fi
+        exec "${ELEVATE}" bash "$0" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        exec sudo bash "$0" "$@"
+    elif command -v doas >/dev/null 2>&1; then
+        exec doas bash "$0" "$@"
+    else
+        printf 'error: root privileges required on %s (install sudo or doas, or pass SUDO=sudo|doas)\n' "$(hostname)" >&2
+        exit 1
+    fi
+fi
 SERVICE_NAME="confusshion-solaris"
 PREPARE_NAME="confusshion-solaris-prepare"
 REMOTE_BIN="/usr/local/bin/confusshion"
@@ -190,6 +217,16 @@ install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.socket" "${UNIT_DIR}/$
 install -o root -g root -m 0644 "${STAGE}/${PREPARE_NAME}.service" "${UNIT_DIR}/${PREPARE_NAME}.service"
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.service" "${UNIT_DIR}/${SERVICE_NAME}.service"
 
+if command -v restorecon >/dev/null 2>&1; then
+    restorecon -F \
+        "${REMOTE_BIN}" \
+        "/etc/${SERVICE_NAME}" \
+        "/etc/${SERVICE_NAME}/env" \
+        "${UNIT_DIR}/${SERVICE_NAME}.socket" \
+        "${UNIT_DIR}/${PREPARE_NAME}.service" \
+        "${UNIT_DIR}/${SERVICE_NAME}.service" 2>/dev/null || true
+fi
+
 systemctl daemon-reload
 systemd-analyze verify \
     "${UNIT_DIR}/${SERVICE_NAME}.socket" \
@@ -213,19 +250,25 @@ chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
 if [[ "${is_remote}" -eq 1 ]]; then
     REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
     printf '==> Staging binary and systemd units to %s:%s...\n' "${HOST}" "${REMOTE_STAGE}"
-    rsync -avz --progress \
-        "${BIN_LOCAL}" \
-        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \
-        "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" \
-        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service" \
-        "${TMPDIR_DEPLOY}/install.sh" \
-        "${HOST}:${REMOTE_STAGE}/"
+    STAGE_FILES=(
+        "${BIN_LOCAL}"
+        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket"
+        "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service"
+        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service"
+        "${TMPDIR_DEPLOY}/install.sh"
+    )
+    if command -v rsync >/dev/null 2>&1 && ssh "${HOST}" 'command -v rsync >/dev/null 2>&1'; then
+        rsync -avz --progress "${STAGE_FILES[@]}" "${HOST}:${REMOTE_STAGE}/"
+    else
+        scp -p "${STAGE_FILES[@]}" "${HOST}:${REMOTE_STAGE}/"
+    fi
 
     printf '==> Installing and starting %s on %s (port %s)...\n' "${SERVICE_NAME}" "${HOST}" "${PORT}"
-    printf -v REMOTE_CMD 'sudo bash %q %q %q %q %q && rm -rf %q' \
-        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${REMOTE_STAGE}"
+    # shellcheck disable=SC2016
+    printf -v REMOTE_CMD 'bash %q %q %q %q %q %q; rc=$?; rm -rf -- %q; exit $rc' \
+        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${REMOTE_STAGE}"
     ssh -t "${HOST}" "${REMOTE_CMD}"
 else
     printf '==> Installing and starting %s locally (port %s)...\n' "${SERVICE_NAME}" "${PORT}"
-    sudo bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}"
+    bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}"
 fi

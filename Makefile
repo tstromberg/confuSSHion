@@ -110,7 +110,7 @@ LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
 .PHONY: run-solaris
 run-solaris:
 	@mkdir -p "$(dir $(DB))"
-	go run . \
+	GOTOOLCHAIN=auto go run . \
 		--dist=solaris11 \
 		--listen="$(LISTEN)" \
 		--port="$(RUN_PORT)" \
@@ -134,4 +134,5 @@ deploy-solaris:
 	HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" \
 	ISO_URL="$(ISO_URL)" \
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
 	./hacks/deploy-solaris.sh
