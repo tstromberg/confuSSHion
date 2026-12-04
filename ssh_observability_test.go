@@ -351,6 +351,9 @@ func verifyMultiplexedSessions(t *testing.T, fx *testSSHFixture, client *gossh.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s1.Setenv("FORENSIC_TEST", "client-value"); err != nil {
+		t.Fatal(err)
+	}
 	out1, err := s1.CombinedOutput(`sh -c "echo 'hello world'"`)
 	closeQuietly(s1)
 	if err != nil {
@@ -411,7 +414,16 @@ func verifyMultiplexedSessions(t *testing.T, fx *testSSHFixture, client *gossh.C
 		t.Fatalf("stored sessions = %d, want 3: %+v", len(sessions), sessions)
 	}
 	seenSIDs := make(map[string]bool)
+	connectionID := ""
 	for _, sess := range sessions {
+		id, err := fx.st.SessionConnection(ctx, sess.SID)
+		if err != nil || id == "" {
+			t.Fatalf("session connection: %q, %v", id, err)
+		}
+		if connectionID != "" && id != connectionID {
+			t.Fatalf("multiplexed connection mismatch: %q != %q", id, connectionID)
+		}
+		connectionID = id
 		if seenSIDs[sess.SID] {
 			t.Errorf("multiplexed sessions collided on SID %q", sess.SID)
 		}
@@ -422,5 +434,29 @@ func verifyMultiplexedSessions(t *testing.T, fx *testSSHFixture, client *gossh.C
 		if sess.ClientVersion == "" {
 			t.Errorf("session %s ClientVersion is empty", sess.SID)
 		}
+	}
+	requests, err := fx.st.ListSSHRequests(ctx, connectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundEnv := false
+	foundAlgorithms := false
+	for _, req := range requests {
+		if req.Type == "env" && req.Value == "FORENSIC_TEST=client-value" {
+			foundEnv = true
+		}
+		if req.Type == "negotiated-algorithms" && strings.Contains(req.Value, "KeyExchange") {
+			foundAlgorithms = true
+		}
+	}
+	if !foundEnv {
+		t.Errorf("missing client environment request: %+v", requests)
+	}
+	if !foundAlgorithms {
+		t.Errorf("missing negotiated algorithms: %+v", requests)
+	}
+	attempts, err := fx.st.ListAuthAttempts(ctx, connectionID)
+	if err != nil || len(attempts) != 1 || attempts[0].Secret != "toor" {
+		t.Errorf("connection attempts = %+v, %v", attempts, err)
 	}
 }

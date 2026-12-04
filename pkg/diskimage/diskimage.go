@@ -1,5 +1,6 @@
 // Package diskimage reads the filesystems in disk images: ISO 9660 with Rock
-// Ridge extensions, and big-endian UFS as Solaris on SPARC makes it.
+// Ridge extensions, big-endian UFS as Solaris on SPARC makes it, and POSIX/GNU
+// TAR archives (such as Debian rootfs layers).
 //
 // Only directories and file metadata are read while walking. File contents
 // stay in the image until they are asked for.
@@ -110,8 +111,10 @@ func open(r io.ReaderAt) (volume, *entry, error) {
 		return openISO(r)
 	case has(ufsMagicOffset, ufsMagic):
 		return openUFS(r)
+	case has(tarMagicOffset, tarMagic):
+		return openTAR(r)
 	default:
-		return nil, nil, errors.New("neither an ISO 9660 nor a big-endian UFS image")
+		return nil, nil, errors.New("neither an ISO 9660, big-endian UFS, nor TAR image")
 	}
 }
 

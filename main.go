@@ -25,6 +25,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
@@ -50,7 +52,7 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, fedora, freebsd, gentoo, hpux, hurd, irix, "+
+	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, gentoo, hpux, hurd, irix, "+
 		"nextstep, netbsd, openbsd, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
@@ -113,30 +115,16 @@ func run() error {
 		log.Printf("Expired %d idle overlays", expired)
 	}
 
-	var solEnv *solaris11.Env
-	if baseMountsPath != "" {
-		tree, err := mount.Load(baseMountsPath)
-		if err != nil {
-			return fmt.Errorf("load base mounts %q: %w", baseMountsPath, err)
-		}
+	persona, closeBase, err := loadPersona(*distroFlag, baseMountsPath)
+	if err != nil {
+		return err
+	}
+	if closeBase != nil {
 		defer func() {
-			if err := tree.Close(); err != nil {
-				log.Printf("close base images: %v", err)
+			if closeErr := closeBase(); closeErr != nil {
+				log.Printf("close base images: %v", closeErr)
 			}
 		}()
-		solEnv, err = solaris11.New(tree.Nodes, solaris11.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if err != nil {
-			return fmt.Errorf("init solaris11 persona: %w", err)
-		}
-		solEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		solEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		solEnv.OnOutbound = func(tool string, args []string) {
-			klog.Infof("blocked outbound %s %q", tool, args)
-		}
-		log.Printf("Loaded Solaris 11.2 base tree from %s (%d base entries)", baseMountsPath, len(tree.Nodes))
 	}
 
 	var authenticator auth.Authenticator
@@ -172,8 +160,8 @@ func run() error {
 
 	sysHost := systemHostname()
 	displayHost := *hostnameFlag
-	if solEnv != nil && solEnv.Config.Hostname != "" {
-		displayHost = solEnv.Config.Hostname
+	if persona != nil && persona.Info().Hostname != "" {
+		displayHost = persona.Info().Hostname
 	} else if displayHost == "" {
 		displayHost = *distroFlag
 	}
@@ -190,7 +178,7 @@ func run() error {
 	h := holodeck.New(holodeck.Config{
 		LLM:             llmClient,
 		Store:           st,
-		Solaris:         solEnv,
+		Env:             persona,
 		Auth:            authenticator,
 		RequirePubKey:   *publicKeyAuthFlag,
 		AuthRejectFirst: *authRejectFirstFlag,
@@ -211,7 +199,7 @@ func run() error {
 		},
 	})
 
-	srv, err := buildSSHServer(h, solEnv)
+	srv, err := buildSSHServer(h, persona)
 	if err != nil {
 		return err
 	}
@@ -250,7 +238,48 @@ func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifi
 	return uploader, nil
 }
 
-func buildSSHServer(deck *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server, error) {
+func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error) {
+	if baseMountsPath == "" {
+		return nil, nil, nil
+	}
+	tree, err := mount.Load(baseMountsPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load base mounts %q: %w", baseMountsPath, err)
+	}
+	onOutbound := func(tool string, args []string) {
+		klog.Infof("blocked outbound %s %q", tool, args)
+	}
+	switch dist {
+	case "debian-riscv", "debian-riscv64", "debianriscv":
+		debEnv, initErr := debianriscv.New(tree.Nodes, debianriscv.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init debian-riscv persona: %w", initErr), tree.Close())
+		}
+		debEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		debEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		debEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", debEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return debEnv, tree.Close, nil
+	default:
+		solEnv, initErr := solaris11.New(tree.Nodes, solaris11.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init solaris11 persona: %w", initErr), tree.Close())
+		}
+		solEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		solEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		solEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", solEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return solEnv, tree.Close, nil
+	}
+}
+
+func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, error) {
 	srv := &ssh.Server{
 		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
 		IdleTimeout: 10 * time.Minute,
@@ -269,14 +298,16 @@ func buildSSHServer(deck *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server
 		PublicKeyHandler: deck.PublicKeyHandler,
 		ConnCallback: func(ctx ssh.Context, conn net.Conn) net.Conn {
 			stats := &connStats{startedAt: time.Now()}
+			klog.Infof("conn accepted from=%q local=%q", conn.RemoteAddr(), conn.LocalAddr())
 			ctx.SetValue(connStatsKey, stats)
+			ctx.SetValue(requestRecorderKey{}, deck.RecordSSHRequest)
 			return &loggingConn{Conn: conn, ctx: ctx, stats: stats}
 		},
 		ConnectionFailedCallback: func(conn net.Conn, err error) {
-			klog.Infof("conn failed from=%s err=%v", conn.RemoteAddr(), err)
+			klog.Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)
 		},
 		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
-			return solarisSSHConfig(ctx, solEnv != nil)
+			return solarisSSHConfig(ctx, persona != nil && persona.Info().UseLegacySunSSH)
 		},
 		ChannelHandlers: map[string]ssh.ChannelHandler{
 			"session":      observingSessionChannelHandler,
@@ -322,9 +353,9 @@ func buildSSHServer(deck *holodeck.Holodeck, solEnv *solaris11.Env) (*ssh.Server
 	}
 	srv.HostSigners = []ssh.Signer{signer}
 	log.Printf("Using SSH host key %s (%s)", hostKeyPath, gossh.FingerprintSHA256(signer.PublicKey()))
-	if solEnv != nil {
+	if persona != nil {
 		// gliderlabs/ssh prepends "SSH-2.0-" automatically.
-		srv.Version = strings.TrimPrefix(solEnv.SSHBanner, "SSH-2.0-")
+		srv.Version = strings.TrimPrefix(persona.Info().SSHBanner, "SSH-2.0-")
 	}
 	if !*publicKeyAuthFlag {
 		srv.PasswordHandler = deck.PasswordHandler
@@ -480,8 +511,8 @@ func buildLLMClient() (*llm.Client, error) {
 }
 
 func readOptionalLLMKey() string {
-	for _, env := range []string{"LLM_API_KEY", "GEMINI_API_KEY"} {
-		if val := strings.TrimSpace(os.Getenv(env)); val != "" {
+	for _, envName := range []string{"LLM_API_KEY", "GEMINI_API_KEY"} {
+		if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
 			return val
 		}
 	}

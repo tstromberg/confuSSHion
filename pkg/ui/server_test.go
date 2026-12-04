@@ -42,6 +42,18 @@ func TestUIRoutes(t *testing.T) {
 	if err := st.AppendEvent(ctx, &store.Event{SID: "abc123", TS: now, Kind: "cmd", Input: "uname -a", Output: "SunOS\n"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.LinkSessionConnection(ctx, "abc123", "full-connection-id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAuth(ctx, &store.AuthAttempt{SID: "full-connection-id", User: "root", Method: "password", Secret: "<secret>", Accepted: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAuth(ctx, &store.AuthAttempt{SID: "failed-connection", User: "guest", Method: "publickey", Secret: "ssh-ed25519 test", Accepted: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSSHRequest(ctx, "full-connection-id", "env", "LANG=en_US.UTF-8", []byte{1, 2}, true); err != nil {
+		t.Fatal(err)
+	}
 	digest, _, err := st.PutBlob(ctx, []byte("dropped sample payload longer than 32 bytes"), now)
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +88,10 @@ func TestUIRoutes(t *testing.T) {
 	checks := map[string][]string{
 		"/": {"abc123"},
 		"/session/abc123": {
+			"full-connection-id",
+			"&lt;secret&gt;",
+			"LANG=en_US.UTF-8",
+			"0102",
 			"uname -a",
 			"SunOS",
 			"Samples Referenced",
@@ -83,6 +99,7 @@ func TestUIRoutes(t *testing.T) {
 			"curl -LO https://example.com/drop.bin",
 			"file /tmp/drop.bin",
 		},
+		"/auth": {"failed-connection", "ssh-ed25519 test", "&lt;secret&gt;"},
 		"/samples": {
 			"Captured Samples",
 			"https://sha256.is/",

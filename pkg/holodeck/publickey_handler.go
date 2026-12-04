@@ -14,6 +14,15 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// RecordSSHRequest persists the client-supplied channel request for analysis.
+func (h *Holodeck) RecordSSHRequest(ctx context.Context, sid, typ, value string, payload []byte, wantReply bool) {
+	if h.store != nil {
+		if err := h.store.RecordSSHRequest(context.WithoutCancel(ctx), sid, typ, value, payload, wantReply); err != nil {
+			klog.Errorf("record SSH request: %v", err)
+		}
+	}
+}
+
 // PasswordHandler evaluates password logins, records every attempt (accepted
 // or rejected), and simulates realistic PAM timing when AuthDelay is enabled.
 func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
@@ -23,13 +32,8 @@ func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 	accepted, reason := h.shouldAcceptSecret(remoteIP, password)
 	h.sleepAuthDelay(ctx, accepted)
 
-	if accepted {
-		klog.Infof("Password auth [%s] user=%q from=%s client=%q accepted=true pass_len=%d",
-			sid, ctx.User(), remoteIP, clientVer, len(password))
-	} else {
-		klog.Infof("Password auth [%s] user=%q from=%s client=%q accepted=false pass_len=%d reason=%q",
-			sid, ctx.User(), remoteIP, clientVer, len(password), reason)
-	}
+	klog.Infof("Password auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
+		sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, accepted, password, reason)
 
 	if h.store != nil {
 		att := &store.AuthAttempt{
@@ -66,8 +70,8 @@ func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.
 
 	answers, err := challenger(ctx.User(), "", []string{"Password: "}, []bool{false})
 	if err != nil {
-		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=false err=%v",
-			sid, ctx.User(), remoteIP, clientVer, err)
+		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%q local=%q client=%q accepted=false err=%q",
+			sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, err)
 		return false
 	}
 	secret := ""
@@ -77,13 +81,8 @@ func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.
 	accepted, reason := h.shouldAcceptSecret(remoteIP, secret)
 	h.sleepAuthDelay(ctx, accepted)
 
-	if accepted {
-		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=true pass_len=%d",
-			sid, ctx.User(), remoteIP, clientVer, len(secret))
-	} else {
-		klog.Infof("Keyboard-interactive auth [%s] user=%q from=%s client=%q accepted=false pass_len=%d reason=%q",
-			sid, ctx.User(), remoteIP, clientVer, len(secret), reason)
-	}
+	klog.Infof("Keyboard-interactive auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
+		sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, accepted, secret, reason)
 
 	if h.store != nil {
 		att := &store.AuthAttempt{
@@ -132,8 +131,8 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 		}
 	}
 
-	klog.Infof("Public key auth [%s] user=%q from=%s client=%q key_type=%s fp=%s accepted=%t",
-		sid, ctx.User(), remoteIP, clientVer, key.Type(), fp, accepted)
+	klog.Infof("Public key auth [%s] user=%q from=%q local=%q client=%q key_type=%q fp=%q public_key=%q accepted=%t auth_user=%q",
+		sid, ctx.User(), ctx.RemoteAddr(), ctx.LocalAddr(), clientVer, key.Type(), fp, txt, accepted, authUser)
 
 	if h.store != nil {
 		att := &store.AuthAttempt{

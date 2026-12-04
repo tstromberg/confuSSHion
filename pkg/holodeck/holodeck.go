@@ -21,6 +21,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
@@ -94,6 +95,7 @@ type Response struct {
 type Config struct {
 	LLM             *llm.Client
 	Store           *store.Store
+	Env             env.Persona
 	Solaris         *solaris11.Env
 	Auth            auth.Authenticator
 	OnCommand       func(sess *store.Session, cmd string)
@@ -132,7 +134,7 @@ type Holodeck struct {
 	auth            auth.Authenticator
 	llm             *llm.Client
 	store           *store.Store
-	solaris         *solaris11.Env
+	env             env.Persona
 	onCommand       func(sess *store.Session, cmd string)
 	onSample        func(path string, sha256 []byte, data []byte)
 	onSessionEnd    func(sess *store.Session)
@@ -154,13 +156,17 @@ type Holodeck struct {
 // New returns a new Holodeck instance.
 func New(cfg Config) *Holodeck {
 	p := personality.New(cfg.NodeConfig)
+	persona := cfg.Env
+	if persona == nil && cfg.Solaris != nil {
+		persona = cfg.Solaris
+	}
 	return &Holodeck{
 		nc:              cfg.NodeConfig,
 		p:               p,
 		auth:            cfg.Auth,
 		llm:             cfg.LLM,
 		store:           cfg.Store,
-		solaris:         cfg.Solaris,
+		env:             persona,
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
 		onSessionEnd:    cfg.OnSessionEnd,
@@ -207,6 +213,9 @@ func hostIP(addr string) string {
 // persistence and sample capture hooks.
 func (h *Holodeck) overlayFor(ctx context.Context, remoteIP string) *vfs.Overlay {
 	envName := h.nc.OS
+	if envName == "" && h.env != nil {
+		envName = h.env.Info().Name
+	}
 	if envName == "" {
 		envName = "solaris11"
 	}
@@ -389,8 +398,8 @@ func (h *Holodeck) toStoreNode(p string, n *vfs.Node) *store.Node {
 	default:
 	}
 	uid, gid := 0, 0
-	if h.solaris != nil && n.Owner != "" {
-		if usr, ok := h.solaris.LookupUser(n.Owner); ok {
+	if h.env != nil && n.Owner != "" {
+		if usr, ok := h.env.LookupPersonaUser(n.Owner); ok {
 			uid, gid = usr.UID, usr.GID
 		}
 	}
@@ -419,13 +428,10 @@ func (h *Holodeck) fromStoreNode(sn *store.Node) *vfs.Node {
 	default:
 	}
 	owner, group := "root", "root"
-	if h.solaris != nil {
-		for _, usr := range h.solaris.Users {
-			if usr.UID == sn.UID {
-				owner = usr.Name
-				group = usr.Group
-				break
-			}
+	if h.env != nil {
+		if usr, ok := h.env.LookupPersonaUID(sn.UID); ok {
+			owner = usr.Name
+			group = usr.Group
 		}
 	}
 	size := int64(len(sn.Data))

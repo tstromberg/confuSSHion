@@ -104,6 +104,21 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
 	accepted       INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS session_connections (
+	sid TEXT PRIMARY KEY REFERENCES sessions(sid) ON DELETE CASCADE,
+	connection_id TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS ssh_requests (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts INTEGER NOT NULL,
+	connection_id TEXT NOT NULL,
+	type TEXT NOT NULL,
+	value TEXT NOT NULL,
+	payload BLOB NOT NULL,
+	want_reply INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ssh_requests_connection ON ssh_requests(connection_id, id);
+
 CREATE TABLE IF NOT EXISTS llm_cache (
 	cache_key  TEXT PRIMARY KEY,
 	response   TEXT NOT NULL,
@@ -174,6 +189,55 @@ type AuthAttempt struct {
 	ClientVersion string
 	ID            int64
 	Accepted      bool
+}
+
+type SSHRequest struct {
+	TS                   time.Time
+	Type, Value, Payload string
+	WantReply            bool
+}
+
+func (s *Store) LinkSessionConnection(ctx context.Context, sid, connectionID string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO session_connections (sid, connection_id) VALUES (?, ?)`, sid, connectionID)
+	return err
+}
+
+func (s *Store) RecordSSHRequest(ctx context.Context, connectionID, typ, value string, payload []byte, wantReply bool) error {
+	if payload == nil {
+		payload = []byte{}
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ssh_requests (ts, connection_id, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`, time.Now().UTC().Unix(), connectionID, typ, value, payload, wantReply)
+	return err
+}
+
+func (s *Store) SessionConnection(ctx context.Context, sid string) (string, error) {
+	var connectionID string
+	err := s.db.QueryRowContext(ctx, `SELECT connection_id FROM session_connections WHERE sid = ?`, sid).Scan(&connectionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return connectionID, err
+}
+
+func (s *Store) ListSSHRequests(ctx context.Context, connectionID string) ([]SSHRequest, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ts, type, value, payload, want_reply FROM ssh_requests WHERE connection_id = ? ORDER BY id`, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SSHRequest
+	for rows.Next() {
+		var req SSHRequest
+		var ts int64
+		var payload []byte
+		if err := rows.Scan(&ts, &req.Type, &req.Value, &payload, &req.WantReply); err != nil {
+			return nil, err
+		}
+		req.TS = time.Unix(ts, 0).UTC()
+		req.Payload = hex.EncodeToString(payload)
+		out = append(out, req)
+	}
+	return out, rows.Err()
 }
 
 // Blob describes a deduplicated captured file stored by SHA-256.
@@ -430,9 +494,20 @@ func (s *Store) RecordAuth(ctx context.Context, attempt *AuthAttempt) error {
 
 // ListAuthAttempts returns authentication attempts recorded for sid.
 func (s *Store) ListAuthAttempts(ctx context.Context, sid string) ([]AuthAttempt, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	query := `
 		SELECT id, ts, sid, remote_ip, user, method, secret, client_version, accepted
-		FROM auth_attempts WHERE sid = ? ORDER BY id ASC`, sid)
+		FROM auth_attempts`
+	var args []any
+	if sid != "" {
+		query += ` WHERE sid = ?`
+		args = append(args, sid)
+	}
+	if sid == "" {
+		query += ` ORDER BY id DESC`
+	} else {
+		query += ` ORDER BY id ASC`
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list auth attempts: %w", err)
 	}

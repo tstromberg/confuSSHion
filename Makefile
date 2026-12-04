@@ -102,10 +102,13 @@ LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
 HOSTNAME_SOLARIS ?= sparky-t4
+HOSTNAME_DEBIAN_RISCV ?= rv64-01
 ISO_URL ?=
 DB ?= out/solaris.db
+DEBIAN_RISCV_DB ?= out/debian-riscv.db
 HOST_KEY ?=
 LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
+LOCAL_DEBIAN_RISCV_BASE = $(if $(wildcard base-debian-riscv/base.mounts),--base=base-debian-riscv/base.mounts,)
 
 .PHONY: run-solaris
 run-solaris:
@@ -124,6 +127,23 @@ run-solaris:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-debian-riscv
+run-debian-riscv:
+	@mkdir -p "$(dir $(DEBIAN_RISCV_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=debian-riscv \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_DEBIAN_RISCV)" \
+		--db="$(DEBIAN_RISCV_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_DEBIAN_RISCV_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
@@ -136,3 +156,16 @@ deploy-solaris:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-solaris.sh
+
+.PHONY: deploy-debian-riscv
+deploy-debian-riscv:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_DEBIAN_RISCV="$(HOSTNAME_DEBIAN_RISCV)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-debian-riscv.sh

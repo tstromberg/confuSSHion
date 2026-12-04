@@ -40,6 +40,7 @@ func NewServer(st *store.Store, host string, port int) (*Server, error) {
 		"index.html":   indexTemplate,
 		"session.html": sessionTemplate,
 		"samples.html": samplesTemplate,
+		"auth.html":    authTemplate,
 	} {
 		if _, err := tmpl.New(name).Parse(content); err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)
@@ -60,11 +61,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/session/", s.handleSessionDetail)
 	mux.HandleFunc("/samples", s.handleSamples)
+	mux.HandleFunc("/auth", s.handleAuth)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -132,19 +135,56 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		klog.Errorf("List sample refs for session %s: %v", sid, err)
 	}
+	connectionID, err := s.store.SessionConnection(r.Context(), sid)
+	if err != nil {
+		http.Error(w, "Error loading connection", http.StatusInternalServerError)
+		return
+	}
+	var attempts []store.AuthAttempt
+	var requests []store.SSHRequest
+	if connectionID != "" {
+		attempts, err = s.store.ListAuthAttempts(r.Context(), connectionID)
+		if err != nil {
+			http.Error(w, "Error loading authentication attempts", http.StatusInternalServerError)
+			return
+		}
+		requests, err = s.store.ListSSHRequests(r.Context(), connectionID)
+		if err != nil {
+			http.Error(w, "Error loading SSH requests", http.StatusInternalServerError)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	err = s.templates.ExecuteTemplate(w, "session.html", struct {
-		Time       time.Time
-		Session    *store.Session
-		Title      string
-		SampleRefs []store.SampleRef
+		Time         time.Time
+		Session      *store.Session
+		Title        string
+		SampleRefs   []store.SampleRef
+		ConnectionID string
+		Attempts     []store.AuthAttempt
+		Requests     []store.SSHRequest
 	}{
-		Title:      fmt.Sprintf("Session %s", sid),
-		Time:       time.Now().UTC(),
-		Session:    sess,
-		SampleRefs: refs,
+		Title:        fmt.Sprintf("Session %s", sid),
+		Time:         time.Now().UTC(),
+		Session:      sess,
+		SampleRefs:   refs,
+		ConnectionID: connectionID,
+		Attempts:     attempts,
+		Requests:     requests,
 	})
 	if err != nil {
+		klog.Errorf("Template error: %v", err)
+	}
+}
+
+func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	attempts, err := s.store.ListAuthAttempts(r.Context(), "")
+	if err != nil {
+		http.Error(w, "Error listing authentication attempts", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.templates.ExecuteTemplate(w, "auth.html", attempts); err != nil {
 		klog.Errorf("Template error: %v", err)
 	}
 }
@@ -184,7 +224,7 @@ const indexTemplate = `<!DOCTYPE html>
 </head>
 <body>
     <h1>SSH Sessions</h1>
-    <p><a href="/samples">Captured Samples</a></p>
+    <p><a href="/samples">Captured Samples</a> | <a href="/auth">Authentication Attempts</a></p>
 
     {{if .Sessions}}
         <ul>
@@ -226,12 +266,26 @@ Auth Method: {{.Session.AuthMethod}}
 {{if .Session.AuthUser}}Auth User: {{.Session.AuthUser}}
 {{end}}{{if .Session.ClientVersion}}Client: {{.Session.ClientVersion}}
 {{end}}Remote Address: {{.Session.RemoteAddr}}
+Local Address: {{.Session.LocalAddr}}
+Connection ID: {{.ConnectionID}}
+Login Command: {{.Session.LoginCommand}}
+{{if .Session.Password}}Password: {{.Session.Password}}
+{{end}}{{if .Session.PublicKey}}Public Key: {{.Session.PublicKey}}
+{{end}}
 Started: {{.Session.StartTime.Format "2006-01-02 15:04:05"}} UTC
 Duration: {{dur .Session.StartTime .Session.EndTime}}
 OS: {{.Session.OS}} ({{.Session.Arch}})
 Hostname: {{.Session.Hostname}}
 LLM Calls: {{.Session.LLMCalls}}
     </pre>
+
+    <h2>Authentication Attempts</h2>
+    {{template "attempts" .Attempts}}
+    <h2>Client SSH Channel Requests</h2>
+    <p>Requests are shared across channels on this connection; payloads are hexadecimal.</p>
+    <table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Type</th><th>Value</th><th>Reply requested</th><th>Raw payload (hex)</th></tr>
+    {{range .Requests}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td>{{.Type}}</td><td><pre>{{.Value}}</pre></td><td>{{.WantReply}}</td><td><code>{{.Payload}}</code></td></tr>{{end}}
+    </table>
 
     <h2>Events</h2>
     <pre>
@@ -260,6 +314,10 @@ LLM Calls: {{.Session.LLMCalls}}
     <p><small>Generated at {{.Time.Format "2006-01-02 15:04:05"}} UTC</small></p>
 </body>
 </html>`
+
+const authTemplate = `{{define "attempts"}}<table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Connection ID</th><th>IP</th><th>User</th><th>Method</th><th>Secret or public key</th><th>Client</th><th>Accepted</th></tr>
+{{range .}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td><code>{{.SID}}</code></td><td>{{.RemoteIP}}</td><td>{{.User}}</td><td>{{.Method}}</td><td><pre>{{.Secret}}</pre></td><td>{{.ClientVersion}}</td><td>{{.Accepted}}</td></tr>{{end}}</table>{{end}}
+<!DOCTYPE html><html><head><title>Authentication Attempts</title><meta charset="utf-8"></head><body><h1>Authentication Attempts</h1><p><a href="/">Back to sessions</a></p>{{template "attempts" .}}</body></html>`
 
 const samplesTemplate = `<!DOCTYPE html>
 <html>

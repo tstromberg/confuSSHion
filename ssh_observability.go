@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -22,22 +25,26 @@ const (
 	maxChannelPreviewBytes = 160
 )
 
-type connStatsContextKey struct{}
+type (
+	connStatsContextKey struct{}
+	requestRecorderKey  struct{}
+)
 
 var connStatsKey = connStatsContextKey{}
 
 // connStats tracks connection-wide SSH lifecycle and byte counters.
 type connStats struct {
-	startedAt     time.Time
-	sid           string
-	user          string
-	clientVersion string
-	bytesIn       atomic.Int64
-	bytesOut      atomic.Int64
-	channels      atomic.Int32
-	sessions      atomic.Int32
-	mu            sync.Mutex
-	closed        atomic.Bool
+	startedAt          time.Time
+	sid                string
+	user               string
+	clientVersion      string
+	bytesIn            atomic.Int64
+	bytesOut           atomic.Int64
+	channels           atomic.Int32
+	sessions           atomic.Int32
+	mu                 sync.Mutex
+	closed             atomic.Bool
+	algorithmsRecorded atomic.Bool
 }
 
 func (s *connStats) setMeta(sid, user, clientVersion string) {
@@ -105,8 +112,8 @@ func (c *loggingConn) Close() error {
 	if c.stats.closed.CompareAndSwap(false, true) {
 		sid, user, clientVer := c.stats.snapshot(c.ctx)
 		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
-		klog.Infof("conn[%s] disconnected from=%s user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
-			shortSID(sid), c.RemoteAddr(), user, clientVer, dur,
+		klog.Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
+			sid, c.RemoteAddr(), c.LocalAddr(), user, clientVer, dur,
 			c.stats.bytesIn.Load(), c.stats.bytesOut.Load(),
 			c.stats.channels.Load(), c.stats.sessions.Load())
 	}
@@ -154,14 +161,22 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 			clientVer := string(conn.ClientVersion())
 			if stats := connStatsFromCtx(ctx); stats != nil {
 				stats.setMeta(sid, conn.User(), clientVer)
+				if meta, ok := conn.(gossh.AlgorithmsConnMetadata); ok && stats.algorithmsRecorded.CompareAndSwap(false, true) {
+					if data, jsonErr := json.Marshal(meta.Algorithms()); jsonErr == nil {
+						klog.Infof("conn[%s] negotiated user=%q from=%q local=%q client=%q algorithms=%s", sid, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, data)
+						if record, ok := ctx.Value(requestRecorderKey{}).(func(context.Context, string, string, string, []byte, bool)); ok {
+							record(ctx, sid, "negotiated-algorithms", string(data), nil, false)
+						}
+					}
+				}
 			}
 			// Password, keyboard-interactive, and publickey are logged in detail
 			// by Holodeck handlers; log other methods (e.g. "none", "gssapi-with-mic").
 			switch method {
 			case "password", "keyboard-interactive", "publickey":
 			default:
-				klog.Infof("auth[%s] probe method=%q user=%q from=%s client=%q err=%v",
-					shortSID(sid), method, conn.User(), conn.RemoteAddr(), clientVer, err)
+				klog.Infof("auth[%s] probe method=%q user=%q from=%q local=%q client=%q err=%q",
+					sid, method, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, err)
 			}
 		},
 	}
@@ -204,10 +219,12 @@ func observingSessionChannelHandler(srv *ssh.Server, conn *gossh.ServerConn, new
 	klog.Infof("channel[%s] open type=%q user=%q from=%s", sid, newChan.ChannelType(), user, from)
 
 	wrapped := &observingNewChannel{
-		NewChannel: newChan,
-		sid:        sid,
-		user:       user,
-		from:       from,
+		NewChannel:   newChan,
+		sid:          sid,
+		user:         user,
+		from:         from,
+		ctx:          ctx,
+		connectionID: ctxString(ctx, ssh.ContextKeySessionID),
 	}
 	ssh.DefaultSessionHandler(srv, conn, wrapped, ctx)
 }
@@ -215,9 +232,11 @@ func observingSessionChannelHandler(srv *ssh.Server, conn *gossh.ServerConn, new
 type observingNewChannel struct {
 	gossh.NewChannel
 
-	sid  string
-	user string
-	from string
+	sid          string
+	user         string
+	from         string
+	ctx          ssh.Context
+	connectionID string
 }
 
 func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) {
@@ -242,6 +261,11 @@ func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, e
 				hasExecOrShell = true
 			}
 			logChannelRequest(nc.sid, nc.user, nc.from, req)
+			if nc.ctx != nil {
+				if record, ok := nc.ctx.Value(requestRecorderKey{}).(func(context.Context, string, string, string, []byte, bool)); ok {
+					record(nc.ctx, nc.connectionID, req.Type, requestValue(req), req.Payload, req.WantReply)
+				}
+			}
 			outReqs <- req
 		}
 		dur := time.Since(startedAt).Round(time.Millisecond)
@@ -257,6 +281,31 @@ func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, e
 	}()
 
 	return counted, outReqs, nil
+}
+
+func requestValue(req *gossh.Request) string {
+	switch req.Type {
+	case "env":
+		var v struct{ Key, Value string }
+		if gossh.Unmarshal(req.Payload, &v) == nil {
+			return fmt.Sprintf("%s=%s", v.Key, v.Value)
+		}
+	case "exec", "subsystem":
+		var v struct{ Value string }
+		if gossh.Unmarshal(req.Payload, &v) == nil {
+			return v.Value
+		}
+	case "pty-req":
+		if p, ok := parsePtyReqSummary(req.Payload); ok {
+			return fmt.Sprintf("term=%s width=%d height=%d", p.term, p.width, p.height)
+		}
+	case "window-change":
+		var v struct{ Width, Height, PixelWidth, PixelHeight uint32 }
+		if gossh.Unmarshal(req.Payload, &v) == nil {
+			return fmt.Sprintf("width=%d height=%d pixel_width=%d pixel_height=%d", v.Width, v.Height, v.PixelWidth, v.PixelHeight)
+		}
+	}
+	return ""
 }
 
 type countingChannel struct {
@@ -351,7 +400,7 @@ func logChannelRequest(sid, user, from string, req *gossh.Request) {
 	case "env":
 		var kv struct{ Key, Value string }
 		if err := gossh.Unmarshal(req.Payload, &kv); err == nil {
-			klog.Infof("channel[%s] req=%q user=%q from=%s %s=%q", sid, req.Type, user, from, kv.Key, kv.Value)
+			klog.Infof("channel[%s] req=%q user=%q from=%q name=%q value=%q", sid, req.Type, user, from, kv.Key, kv.Value)
 			return
 		}
 	case "pty-req":

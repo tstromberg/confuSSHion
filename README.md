@@ -2,31 +2,38 @@
 
 An SSH honeypot built around real OS disk images, a per-IP SQLite-persisted virtual filesystem, a native bash/ksh93 shell, Solaris 11.2 SPARC commands, SCP/SFTP capture, Atomdrift Beamline sample analysis, and an optional guarded LLM fallback.
 
-## Quick Start (Solaris 11.2 SPARC)
+## Quick Start (Solaris 11.2 SPARC & Debian 13 RISC-V)
 
-On first run, `confuSSHion` automatically downloads, SHA-256 verifies, caches, and converts the Solaris 11.2 SPARC installer ISO in pure Go (no external tools required):
+On first run, `confuSSHion` automatically downloads, SHA-256 verifies, caches, and converts the base OS image in pure Go (no external tools required):
 
 ```bash
-make run-solaris              # listens on port 2222 by default
-PORT=2223 make run-solaris    # custom SSH port
+make run-solaris                 # Oracle Solaris 11.2 SPARC on port 2222
+make run-debian-riscv            # Debian GNU/Linux 13 (trixie) riscv64 on port 2222
+PORT=2223 make run-debian-riscv  # custom SSH port
 ```
 
 - Cached ISO and converted base images default to `~/.cache/confusshion` (override with `--cache-dir`, `--iso`, `--iso-url`, or `--base`).
 - Local web UI runs on `http://127.0.0.1:8080/` (sessions, full command output, captured samples linked to `https://sha256.is/` with command associations).
+- The dashboard displays authentication attempts (including rejected passwords and public keys), client versions, negotiated SSH algorithms, and SSH channel requests such as client-sent environment variables, terminal settings and commands. Raw request payloads are retained in hexadecimal. These records may contain plaintext credentials and other secrets; the dashboard has no built-in authentication, so keep it on a trusted interface or protect it with an authenticated proxy. A persistent `--db` stores this data on disk.
+- SSH only reveals information the client sends to the server; local SSH configuration, unforwarded environment variables, and private keys are not available. Previously recorded sessions do not have the new request trail or connection links.
+- The systemd journal also records connection endpoints, login attempts (including plaintext passwords and public keys), negotiated algorithms and session requests. Inspect it with `journalctl -u confusshion-solaris.service`; restrict access to the journal and any log exports because they contain credentials.
 
 ## Hardened systemd Deployment
 
 Deploy to a Linux host as a socket-activated, zero-capability systemd service listening on port `22`:
 
 ```bash
-# Deploy to a dedicated honeypot host on port 22:
+# Deploy Solaris 11.2 SPARC or Debian 13 RISC-V to a dedicated honeypot host on port 22:
 make deploy-solaris HOST=my-honeypot
+make deploy-debian-riscv HOST=my-honeypot
 
 # Deploy to a test host on an alternate port (avoids colliding with live sshd):
 make deploy-solaris HOST=nazgul PORT=2222
+make deploy-debian-riscv HOST=nazgul PORT=2222
 
 # Optional overrides (NTFY_TOPIC defaults to 'confusshion' -> https://ntfy.sh/confusshion):
 make deploy-solaris HOST=my-honeypot PORT=22 LISTEN=203.0.113.10 HTTP_PORT=8080 HOSTNAME_SOLARIS=sparky-t4 NTFY_TOPIC=confusshion
+make deploy-debian-riscv HOST=my-honeypot PORT=22 HOSTNAME_DEBIAN_RISCV=rv64-01 NTFY_TOPIC=confusshion
 ```
 
 How deployment works:
@@ -49,7 +56,7 @@ How deployment works:
 | `--listen` | Address to bind for SSH connections | `""` (all interfaces) |
 | `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
 | `--host-key` | Path to persistent RSA SSH host key PEM (generated once if absent) | `<cache-dir>/ssh_host_rsa_key` |
-| `--dist` | Target distribution (`solaris11`, `ubuntu`, `openbsd`, etc.) | `solaris11` |
+| `--dist` | Target distribution (`solaris11`, `debian-riscv`, `ubuntu`, `openbsd`, etc.) | `solaris11` |
 | `--hostname` | Custom hostname | `sparky-t4` |
 | `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
 | `--cache-dir` | Directory caching downloaded OS ISOs and converted images | `$XDG_CACHE_HOME/confusshion` |

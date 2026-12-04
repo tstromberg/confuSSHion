@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gliderlabs/ssh"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -206,12 +205,15 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	}
 
 	ptyReq, _, hasPty := session.Pty()
-	klog.Infof("session[%s] opened user=%q from=%s method=%s client=%q pty=%t term=%q env=%d cmd=%q",
-		sid, sess.User, remoteAddr, sess.AuthMethod, sess.ClientVersion, hasPty, ptyReq.Term, len(session.Environ()), loginCmd)
+	klog.Infof("session[%s] opened connection=%q user=%q from=%q local=%q method=%q client=%q pty=%t term=%q env=%d cmd=%q",
+		sid, fullSID, sess.User, remoteAddr, localAddr, sess.AuthMethod, sess.ClientVersion, hasPty, ptyReq.Term, len(session.Environ()), loginCmd)
 
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
 			klog.Errorf("save session start %s: %v", sid, err)
+		}
+		if err := h.store.LinkSessionConnection(ctx, sid, fullSID); err != nil {
+			klog.Errorf("link session %s: %v", sid, err)
 		}
 	}
 
@@ -239,8 +241,8 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		}
 	}()
 
-	if h.solaris != nil {
-		return h.handleSolaris(ctx, cs, sess)
+	if h.env != nil {
+		return h.handlePersona(ctx, cs, sess)
 	}
 	return h.handleLegacyLLM(ctx, cs, sess)
 }
@@ -255,8 +257,8 @@ func hasCommandEvent(events []store.Event) bool {
 }
 
 func (h *Holodeck) hostname() string {
-	if h.solaris != nil {
-		return h.solaris.Config.Hostname
+	if h.env != nil {
+		return h.env.Info().Hostname
 	}
 	if h.p != nil {
 		return h.p.Hostname()
@@ -265,8 +267,8 @@ func (h *Holodeck) hostname() string {
 }
 
 func (h *Holodeck) osName() string {
-	if h.solaris != nil {
-		return "Oracle Solaris 11.2 SPARC"
+	if h.env != nil {
+		return h.env.Info().OSDisplayName
 	}
 	if h.p != nil {
 		return h.p.Name()
@@ -275,8 +277,8 @@ func (h *Holodeck) osName() string {
 }
 
 func (h *Holodeck) arch() string {
-	if h.solaris != nil {
-		return h.solaris.Hardware.Arch
+	if h.env != nil {
+		return h.env.Info().Arch
 	}
 	if h.p != nil {
 		return h.p.Arch()
@@ -284,18 +286,18 @@ func (h *Holodeck) arch() string {
 	return h.nc.Arch
 }
 
-// handleSolaris runs a deterministic bash/ksh93 session over the per-IP
-// Solaris 11.2 VFS, delegating unimplemented binaries/scripts to the guarded
-// LLM fallback.
-func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess *store.Session) error {
+// handlePersona runs a deterministic shell session over the per-IP VFS for a
+// configured OS persona, delegating unimplemented binaries/scripts to the
+// guarded LLM fallback.
+func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess *store.Session) error {
 	overlay := h.overlayFor(ctx, sess.RemoteIP)
-	usr, ok := h.solaris.LookupUser(session.User())
+	usr, ok := h.env.LookupPersonaUser(session.User())
 	home := usr.Home
 	if !ok {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.solaris.Base,
+		Base:  h.env.BaseFS(),
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,
@@ -312,12 +314,12 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 	}
 
 	var llmCalls atomic.Int32
-	sh := shell.New(fsys, 1200, home, h.solaris.InitialEnv(usr.Name))
+	sh := shell.New(fsys, 1200, home, h.env.InitialEnv(usr.Name))
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
-	sh.Cmds = h.solaris.Commands()
-	sh.ExecDelay = solaris11.ExecDelay
+	sh.Cmds = h.env.Commands()
+	sh.ExecDelay = h.env.ExecDelay
 	sh.OnCommandStart = func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
 		klog.Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
@@ -334,7 +336,7 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 
 	var status int
 	if sess.LoginCommand != "" {
-		solaris11.LoginDelay(ctx, false)
+		h.env.LoginDelay(ctx, false)
 		outBuf := &cappedBuffer{max: maxExecCapture}
 		errBuf := &cappedBuffer{max: maxExecCapture}
 		sh.Stdout = io.MultiWriter(session, outBuf)
@@ -346,11 +348,12 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 			sess.LoginCommand, previewText(combined, maxLogPreview))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
-		solaris11.LoginDelay(ctx, true)
-		_, _ = io.WriteString(session, h.solaris.MOTD) //nolint:errcheck // best-effort motd
-		h.recordEvent(ctx, sess, "login", "", h.solaris.MOTD, 0)
+		h.env.LoginDelay(ctx, true)
+		motd := h.env.Info().MOTD
+		_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+		h.recordEvent(ctx, sess, "login", "", motd, 0)
 		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
-			return h.solaris.Prompt(cur.FS.User, cur.Dir)
+			return h.env.Prompt(cur.FS.User, cur.Dir)
 		})
 	}
 	sess.LLMCalls = int(llmCalls.Load())
@@ -360,7 +363,7 @@ func (h *Holodeck) handleSolaris(ctx context.Context, session ssh.Session, sess 
 // SFTPHandler serves the SFTP subsystem (used by `sftp` and OpenSSH 9+ `scp`)
 // against the same per-IP VFS overlay as shell sessions.
 func (h *Holodeck) SFTPHandler(session ssh.Session) {
-	if h.solaris == nil {
+	if h.env == nil {
 		_ = session.Exit(1) //nolint:errcheck // best-effort exit on unsupported persona
 		return
 	}
@@ -390,10 +393,13 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		sess.PublicKey = authRec.publicKey
 		sess.ClientVersion = authRec.clientVersion
 	}
-	klog.Infof("session[%s] sftp opened user=%q from=%s method=%s client=%q", sid, sess.User, remoteAddr, sess.AuthMethod, sess.ClientVersion)
+	klog.Infof("session[%s] sftp opened connection=%q user=%q from=%q local=%q method=%q client=%q", sid, fullSID, sess.User, remoteAddr, sess.LocalAddr, sess.AuthMethod, sess.ClientVersion)
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
 			klog.Errorf("save sftp session start %s: %v", sid, err)
+		}
+		if err := h.store.LinkSessionConnection(ctx, sid, fullSID); err != nil {
+			klog.Errorf("link session %s: %v", sid, err)
 		}
 	}
 	defer func() {
@@ -410,13 +416,13 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 
 	h.setActiveCmd(remoteIP, sid, "sftp")
 	overlay := h.overlayFor(ctx, remoteIP)
-	usr, ok := h.solaris.LookupUser(session.User())
+	usr, ok := h.env.LookupPersonaUser(session.User())
 	home := usr.Home
 	if !ok {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.solaris.Base,
+		Base:  h.env.BaseFS(),
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,

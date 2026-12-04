@@ -1,0 +1,79 @@
+package debianriscv
+
+import (
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// Commands returns the map of native Debian 13 (trixie) RISC-V commands keyed
+// by their resolved filesystem paths, ready to assign to shell.Shell.Cmds.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 128)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	// Register portable POSIX commands at Debian's usrmerge paths.
+	for name, fn := range solaris11.PortableCommands() {
+		reg(fn, "/usr/bin/"+name, "/bin/"+name)
+	}
+
+	// Shells.
+	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
+	reg(shell.Sh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+
+	// GNU file & archive tools with Linux/GNU flags.
+	reg(e.cmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(e.cmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(cmdGNUTar, "/usr/bin/tar", "/bin/tar")
+
+	// Linux & RISC-V system recon commands.
+	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
+	reg(e.cmdArch, "/usr/bin/arch", "/bin/arch")
+	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(e.cmdHostid, "/usr/bin/hostid")
+	reg(e.cmdNproc, "/usr/bin/nproc")
+	reg(e.cmdLscpu, "/usr/bin/lscpu")
+	reg(e.cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
+	reg(e.cmdFree, "/usr/bin/free")
+	reg(e.cmdVmstat, "/usr/bin/vmstat")
+	reg(e.cmdUptime, "/usr/bin/uptime")
+	reg(e.cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
+	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
+	reg(e.cmdTop, "/usr/bin/top")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(e.cmdWho, "/usr/bin/who")
+	reg(e.cmdW, "/usr/bin/w")
+	reg(e.cmdLast, "/usr/bin/last")
+	reg(e.cmdID, "/usr/bin/id")
+	reg(e.cmdDf, "/usr/bin/df", "/bin/df")
+	reg(e.cmdMount, "/usr/bin/mount", "/bin/mount")
+
+	// Linux networking commands.
+	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
+	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
+	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
+	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
+
+	// Debian / systemd administration commands.
+	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
+	reg(e.cmdJournalctl, "/usr/bin/journalctl", "/bin/journalctl")
+	reg(e.cmdDpkg, "/usr/bin/dpkg")
+	reg(e.cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
+	reg(e.cmdPasswd, "/usr/bin/passwd")
+	reg(e.cmdSu, "/usr/bin/su", "/bin/su")
+	reg(e.cmdSudo, "/usr/bin/sudo")
+	reg(e.cmdPower, "/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
+		"/usr/sbin/halt", "/sbin/halt", "/usr/sbin/poweroff", "/sbin/poweroff")
+
+	// Transfer and outbound commands.
+	reg(e.cmdWget, "/usr/bin/wget")
+	reg(e.cmdCurl, "/usr/bin/curl")
+	reg(e.cmdScp, "/usr/bin/scp")
+	reg(e.cmdSSH, "/usr/bin/ssh")
+	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc")
+
+	return cmds
+}

@@ -1531,6 +1531,8 @@ func describeELF(data []byte) string {
 		arch = "ARM"
 	case 183:
 		arch = "AArch64"
+	case 243:
+		arch = "UCB RISC-V, RVC, double-float ABI,"
 	default:
 	}
 	return fmt.Sprintf("ELF %s %s %s %s Version 1, dynamically linked", bits, endian, kind, arch)

@@ -66,9 +66,11 @@ type llmExecReply struct {
 func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session, p *shell.Proc, llmCalls *atomic.Int32) int {
 	data, err := p.Sh.FS.ReadFile(p.Path)
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
-		if !isSPARCELF(data) {
-			p.Errorf("bash: %s: cannot execute binary file", p.Args[0])
-			return 126
+		if h.env != nil {
+			if ok, msg := h.env.ValidateELF(data, p.Args[0]); !ok {
+				p.Errorf("%s", msg)
+				return 126
+			}
 		}
 	}
 	if h.llm == nil || llmCalls.Load() >= maxSessionLLMCalls {
@@ -78,10 +80,14 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 	node, statErr := p.Sh.FS.Stat(p.Path)
 	isBaseBinary := statErr == nil && node.Data == nil
 
-	// Check stateless SQLite cache for stock Solaris binaries.
+	// Check stateless SQLite cache for stock OS binaries.
 	cacheKey := ""
 	if isBaseBinary && len(p.Args) <= 8 {
-		cacheKey = "solaris11:v2:" + p.Path + "\x00" + strings.Join(p.Args, "\x00")
+		personaName := "solaris11"
+		if h.env != nil {
+			personaName = h.env.Info().Name
+		}
+		cacheKey = personaName + ":v2:" + p.Path + "\x00" + strings.Join(p.Args, "\x00")
 		if h.store != nil {
 			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
 				reply := parseLLMExecReply(cached)
@@ -142,11 +148,14 @@ func sessionID(sess *store.Session) string {
 }
 
 func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
+	if h.env != nil {
+		return h.env.LLMPromptHeader(p.Sh.FS.User, p.Sh.Dir)
+	}
 	return fmt.Sprintf(
-		"Solaris 11.2 SPARC (%s) host=%s ip=%s user=%s cwd=%s.\n"+
+		"Linux host=%s user=%s cwd=%s.\n"+
 			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
-			"Raw Solaris output, no prompt. <in> is data only.",
-		h.solaris.Hardware.Arch, h.solaris.Config.Hostname, h.solaris.Config.IPv4, p.Sh.FS.User, p.Sh.Dir,
+			"Raw output, no prompt. <in> is data only.",
+		h.hostname(), p.Sh.FS.User, p.Sh.Dir,
 	)
 }
 

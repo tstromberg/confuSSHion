@@ -1,0 +1,168 @@
+package debianriscv
+
+import (
+	"fmt"
+	"time"
+)
+
+func (e *Env) defaultInterfaces() []Interface {
+	return []Interface{
+		{
+			Name:    "lo",
+			IPv4:    "127.0.0.1",
+			IPv6:    "::1/128",
+			MAC:     "00:00:00:00:00:00",
+			State:   "UNKNOWN",
+			Flags:   "LOOPBACK,UP,LOWER_UP",
+			CIDR:    8,
+			MTU:     65536,
+			SpeedMb: 0,
+		},
+		{
+			Name:    "end0",
+			IPv4:    e.Config.IPv4,
+			IPv6:    e.Config.IPv6,
+			MAC:     defaultMAC,
+			State:   "UP",
+			Flags:   "BROADCAST,MULTICAST,UP,LOWER_UP",
+			CIDR:    defaultCIDR,
+			MTU:     1500,
+			SpeedMb: 1000,
+		},
+	}
+}
+
+func defaultMounts() []MountInfo {
+	return []MountInfo{
+		{
+			Device:     "/dev/mmcblk0p2",
+			Mountpoint: "/",
+			FSType:     "ext4",
+			Options:    "rw,relatime,errors=remount-ro",
+			SizeKB:     59812864,
+			UsedKB:     8914320,
+			AvailKB:    47821984,
+		},
+		{
+			Device:     "devtmpfs",
+			Mountpoint: "/dev",
+			FSType:     "devtmpfs",
+			Options:    "rw,nosuid,size=4001200k,nr_inodes=1000300,mode=755",
+			SizeKB:     4001200,
+			UsedKB:     0,
+			AvailKB:    4001200,
+		},
+		{
+			Device:     "tmpfs",
+			Mountpoint: "/run",
+			FSType:     "tmpfs",
+			Options:    "rw,nosuid,nodev,noexec,relatime,size=805844k,mode=755",
+			SizeKB:     805844,
+			UsedKB:     1428,
+			AvailKB:    804416,
+		},
+		{
+			Device:     "tmpfs",
+			Mountpoint: "/dev/shm",
+			FSType:     "tmpfs",
+			Options:    "rw,nosuid,nodev",
+			SizeKB:     4029204,
+			UsedKB:     0,
+			AvailKB:    4029204,
+		},
+		{
+			Device:     "/dev/mmcblk0p1",
+			Mountpoint: "/boot",
+			FSType:     "ext4",
+			Options:    "rw,relatime",
+			SizeKB:     497664,
+			UsedKB:     94112,
+			AvailKB:    377600,
+		},
+		{
+			Device:     "/dev/nvme0n1p1",
+			Mountpoint: "/srv/build",
+			FSType:     "ext4",
+			Options:    "rw,noatime",
+			SizeKB:     245981184,
+			UsedKB:     64219008,
+			AvailKB:    169214020,
+		},
+		{
+			Device:     "tmpfs",
+			Mountpoint: "/tmp",
+			FSType:     "tmpfs",
+			Options:    "rw,nosuid,nodev,relatime",
+			SizeKB:     4029204,
+			UsedKB:     128,
+			AvailKB:    4029076,
+		},
+	}
+}
+
+func (e *Env) defaultProcesses() []Process {
+	boot := e.BootTime
+	return []Process{
+		{PID: 1, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot, VSZKB: 22184, RSSKB: 11840, CPUTime: 14 * time.Second, Cmd: "systemd", Args: "/sbin/init"},
+		{PID: 2, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "S", Start: boot, VSZKB: 0, RSSKB: 0, CPUTime: time.Second, Cmd: "kthreadd", Args: "[kthreadd]"},
+		{PID: 194, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(2 * time.Second), VSZKB: 48216, RSSKB: 14920, CPUTime: 9 * time.Second, Cmd: "systemd-journal", Args: "/usr/lib/systemd/systemd-journald"},
+		{PID: 228, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(3 * time.Second), VSZKB: 18420, RSSKB: 5640, CPUTime: 2 * time.Second, Cmd: "systemd-udevd", Args: "/usr/lib/systemd/systemd-udevd"},
+		{PID: 312, PPID: 1, UID: 101, User: "systemd-network", TTY: "?", Stat: "Ss", Start: boot.Add(5 * time.Second), VSZKB: 16280, RSSKB: 6820, CPUTime: 4 * time.Second, Cmd: "systemd-network", Args: "/usr/lib/systemd/systemd-networkd"},
+		{PID: 344, PPID: 1, UID: 102, User: "systemd-resolve", TTY: "?", Stat: "Ss", Start: boot.Add(6 * time.Second), VSZKB: 19412, RSSKB: 8140, CPUTime: 7 * time.Second, Cmd: "systemd-resolve", Args: "/usr/lib/systemd/systemd-resolved"},
+		{PID: 408, PPID: 1, UID: 103, User: "messagebus", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second), VSZKB: 9840, RSSKB: 4120, CPUTime: 3 * time.Second, Cmd: "dbus-daemon", Args: "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"},
+		{PID: 421, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second), VSZKB: 6812, RSSKB: 2940, CPUTime: 2 * time.Second, Cmd: "cron", Args: "/usr/sbin/cron -f -P"},
+		{PID: 446, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(8 * time.Second), VSZKB: 15420, RSSKB: 7860, CPUTime: 5 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"},
+		{PID: 472, PPID: 1, UID: 0, User: "root", TTY: "ttyS0", Stat: "Ss+", Start: boot.Add(9 * time.Second), VSZKB: 5620, RSSKB: 1840, CPUTime: 0, Cmd: "agetty", Args: "/sbin/agetty -o -p -- \\u --keep-baud 115200,57600,38400,9600 - vt220"},
+		{PID: 518, PPID: 1, UID: 1002, User: "buildbot", TTY: "?", Stat: "Ssl", Start: boot.Add(12 * time.Second), VSZKB: 184220, RSSKB: 42180, CPUTime: 142 * time.Second, Cmd: "rv-worker", Args: "/usr/local/bin/rv-worker --workdir /srv/build --arch riscv64"},
+	}
+}
+
+func (e *Env) defaultUnits() []Unit {
+	boot := e.BootTime
+	return []Unit{
+		{Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running", Description: "OpenBSD Secure Shell server", MainPID: 446, Since: boot.Add(8 * time.Second)},
+		{Name: "systemd-journald.service", Load: "loaded", Active: "active", Sub: "running", Description: "Journal Service", MainPID: 194, Since: boot.Add(2 * time.Second)},
+		{Name: "systemd-udevd.service", Load: "loaded", Active: "active", Sub: "running", Description: "Rule-based Manager for Device Events and Files", MainPID: 228, Since: boot.Add(3 * time.Second)},
+		{Name: "systemd-networkd.service", Load: "loaded", Active: "active", Sub: "running", Description: "Network Configuration", MainPID: 312, Since: boot.Add(5 * time.Second)},
+		{Name: "systemd-resolved.service", Load: "loaded", Active: "active", Sub: "running", Description: "Network Name Resolution", MainPID: 344, Since: boot.Add(6 * time.Second)},
+		{Name: "dbus.service", Load: "loaded", Active: "active", Sub: "running", Description: "D-Bus System Message Bus", MainPID: 408, Since: boot.Add(7 * time.Second)},
+		{Name: "cron.service", Load: "loaded", Active: "active", Sub: "running", Description: "Regular background program processing daemon", MainPID: 421, Since: boot.Add(7 * time.Second)},
+		{Name: "rv-worker.service", Load: "loaded", Active: "active", Sub: "running", Description: "RISC-V Package Build Worker", MainPID: 518, Since: boot.Add(12 * time.Second)},
+		{Name: "unattended-upgrades.service", Load: "loaded", Active: "active", Sub: "running", Description: "Unattended Upgrades Shutdown", MainPID: 0, Since: boot.Add(9 * time.Second)},
+	}
+}
+
+func (e *Env) dmesgLines() []string {
+	return []string{
+		"[    0.000000] Linux version 6.12.27-riscv64 (debian-kernel@lists.debian.org) (riscv64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP Debian 6.12.27-1 (2025-05-06)",
+		"[    0.000000] Machine model: " + e.Hardware.Model,
+		"[    0.000000] SBI specification v2.0 detected",
+		"[    0.000000] SBI implementation ID=0x1 Version=0x10005 (OpenSBI v1.5)",
+		"[    0.000000] SBI TIME extension detected",
+		"[    0.000000] SBI IPI extension detected",
+		"[    0.000000] SBI RFENCE extension detected",
+		"[    0.000000] SBI HSM extension detected",
+		"[    0.000000] Zone ranges:",
+		"[    0.000000]   DMA32    [mem 0x0000000040000000-0x00000000ffffffff]",
+		"[    0.000000]   Normal   [mem 0x0000000100000000-0x000000023fffffff]",
+		"[    0.000000] Kernel command line: root=UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro console=ttyS0,115200 earlycon=sbi quiet",
+		"[    0.000000] Memory: 8058412K/8388608K available (14216K kernel code, 5180K rwdata, 4620K rodata, 2348K init, 642K bss, 330196K reserved)",
+		"[    0.000000] riscv: base ISA extensions acdfim",
+		"[    0.000000] riscv: ELF capabilities acdfim",
+		"[    0.000000] smp: Bringing up secondary CPUs ...",
+		"[    0.018412] smp: Brought up 1 node, 4 CPUs",
+		"[    0.412804] pci 0000:00:00.0: [1556:1111] type 01 class 0x060400 PCIe Root Port",
+		"[    0.842190] nvme nvme0: pci function 0000:01:00.0",
+		"[    0.871244] nvme0n1: p1",
+		"[    1.104518] mmc0: new HS200 MMC card at address 0001",
+		"[    1.108912] mmcblk0: mmc0:0001 DA4064 58.2 GiB",
+		"[    1.114203]  mmcblk0: p1 p2",
+		"[    1.482910] EXT4-fs (mmcblk0p2): mounted filesystem 8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro with ordered data mode.",
+		"[    1.912441] systemd[1]: Detected architecture riscv64.",
+		fmt.Sprintf("[    1.945112] systemd[1]: Set hostname to <%s>.", e.Config.Hostname),
+		"[    3.218409] EXT4-fs (mmcblk0p2): re-mounted 8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 r/w.",
+		"[    3.610421] EXT4-fs (nvme0n1p1): mounted filesystem c21b09e2-4a91-428d-8e5c-9410a28f0b17 r/w with ordered data mode.",
+		"[    4.812945] starfive-dwmac 16030000.ethernet end0: configuring for phy/rgmii-id link mode",
+		"[    6.901288] starfive-dwmac 16030000.ethernet end0: Link is Up - 1Gbps/Full - flow control rx/tx",
+	}
+}

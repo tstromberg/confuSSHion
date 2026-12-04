@@ -45,11 +45,13 @@ type Options struct {
 }
 
 // ForDist returns the base image specification for dist, or nil if dist does
-// not define an ISO-backed filesystem.
+// not define an ISO- or rootfs-backed filesystem.
 func ForDist(dist string) *Spec {
 	switch dist {
 	case "solaris11":
 		return Solaris11
+	case "debian-riscv", "debian-riscv64", "debianriscv":
+		return DebianRISCV
 	default:
 		return nil
 	}
