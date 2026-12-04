@@ -77,29 +77,36 @@ func (e *Env) Commands() map[string]shell.Command {
 func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	var showS, showN, showR, showV, showM, showP bool
 	anyFlag := false
+	endOpts := false
 	for _, arg := range proc.Args[1:] {
-		if len(arg) > 1 && arg[0] == '-' {
-			anyFlag = true
-			for i := 1; i < len(arg); i++ {
-				switch arg[i] {
-				case 'a':
-					showS, showN, showR, showV, showM = true, true, true, true, true
-				case 's':
-					showS = true
-				case 'n':
-					showN = true
-				case 'r':
-					showR = true
-				case 'v':
-					showV = true
-				case 'm':
-					showM = true
-				case 'p':
-					showP = true
-				default:
-					proc.Errorf("uname: unknown option -- %c", arg[i])
-					return 1
-				}
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
+			proc.Errorf("usage: uname [-amnprsv]")
+			return 1
+		}
+		anyFlag = true
+		for i := 1; i < len(arg); i++ {
+			switch arg[i] {
+			case 'a':
+				showS, showN, showR, showV, showM = true, true, true, true, true
+			case 's':
+				showS = true
+			case 'n':
+				showN = true
+			case 'r':
+				showR = true
+			case 'v':
+				showV = true
+			case 'm':
+				showM = true
+			case 'p':
+				showP = true
+			default:
+				proc.Errorf("uname: unknown option -- %c\nusage: uname [-amnprsv]", arg[i])
+				return 1
 			}
 		}
 	}

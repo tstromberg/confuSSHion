@@ -23,7 +23,16 @@ import (
 func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	var showS, showN, showR, showV, showM, showP, showI, showO bool
 	anyFlag := false
+	endOpts := false
 	for _, arg := range proc.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
+			proc.Errorf("uname: extra operand '%s'\nTry 'uname --help' for more information.", arg)
+			return 1
+		}
 		if strings.HasPrefix(arg, "--") {
 			anyFlag = true
 			switch arg {
@@ -45,38 +54,42 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 				showI = true
 			case "--operating-system":
 				showO = true
+			case "--help":
+				proc.Printf("Usage: uname [OPTION]...\nPrint certain system information.  With no OPTION, same as -s.\n")
+				return 0
+			case "--version":
+				proc.Printf("uname (GNU coreutils) 9.7\n")
+				return 0
 			default:
-				proc.Errorf("uname: unrecognized option '%s'", arg)
+				proc.Errorf("uname: unrecognized option '%s'\nTry 'uname --help' for more information.", arg)
 				return 1
 			}
 			continue
 		}
-		if len(arg) > 1 && arg[0] == '-' {
-			anyFlag = true
-			for i := 1; i < len(arg); i++ {
-				switch arg[i] {
-				case 'a':
-					showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
-				case 's':
-					showS = true
-				case 'n':
-					showN = true
-				case 'r':
-					showR = true
-				case 'v':
-					showV = true
-				case 'm':
-					showM = true
-				case 'p':
-					showP = true
-				case 'i':
-					showI = true
-				case 'o':
-					showO = true
-				default:
-					proc.Errorf("uname: invalid option -- '%c'", arg[i])
-					return 1
-				}
+		anyFlag = true
+		for i := 1; i < len(arg); i++ {
+			switch arg[i] {
+			case 'a':
+				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
+			case 's':
+				showS = true
+			case 'n':
+				showN = true
+			case 'r':
+				showR = true
+			case 'v':
+				showV = true
+			case 'm':
+				showM = true
+			case 'p':
+				showP = true
+			case 'i':
+				showI = true
+			case 'o':
+				showO = true
+			default:
+				proc.Errorf("uname: invalid option -- '%c'\nTry 'uname --help' for more information.", arg[i])
+				return 1
 			}
 		}
 	}

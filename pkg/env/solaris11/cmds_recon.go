@@ -14,21 +14,70 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	hw := e.Hardware
-	if len(p.Args) == 1 {
-		p.Printf("SunOS\n")
-		return 0
-	}
-	var wantS, wantN, wantR, wantV, wantM, wantP, wantI, wantX bool
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
+	isGNU := strings.HasPrefix(proc.Path, "/usr/gnu/")
+	var wantS, wantN, wantR, wantV, wantM, wantP, wantI, wantO, wantX bool
+	anyFlag := false
+	endOpts := false
+	for _, arg := range proc.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
 			continue
 		}
+		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
+			if isGNU {
+				proc.Errorf("uname: extra operand '%s'\nTry 'uname --help' for more information.", arg)
+			} else {
+				proc.Errorf("usage: uname [-snrvmapiX]")
+			}
+			return 1
+		}
+		if strings.HasPrefix(arg, "--") {
+			if !isGNU {
+				proc.Errorf("uname: illegal option -- -\nusage: uname [-snrvmapiX]")
+				return 1
+			}
+			anyFlag = true
+			switch arg {
+			case "--all":
+				wantS, wantN, wantR, wantV, wantM, wantP, wantI, wantO = true, true, true, true, true, true, true, true
+			case "--kernel-name":
+				wantS = true
+			case "--nodename":
+				wantN = true
+			case "--kernel-release":
+				wantR = true
+			case "--kernel-version":
+				wantV = true
+			case "--machine":
+				wantM = true
+			case "--processor":
+				wantP = true
+			case "--hardware-platform":
+				wantI = true
+			case "--operating-system":
+				wantO = true
+			case "--help":
+				proc.Printf("Usage: uname [OPTION]...\nPrint certain system information.  With no OPTION, same as -s.\n")
+				return 0
+			case "--version":
+				proc.Printf("uname (GNU coreutils) 8.21\n")
+				return 0
+			default:
+				proc.Errorf("uname: unrecognized option '%s'\nTry 'uname --help' for more information.", arg)
+				return 1
+			}
+			continue
+		}
+		anyFlag = true
 		for i := 1; i < len(arg); i++ {
 			switch arg[i] {
 			case 'a':
 				wantS, wantN, wantR, wantV, wantM, wantP, wantI = true, true, true, true, true, true, true
+				if isGNU {
+					wantO = true
+				}
 			case 's':
 				wantS = true
 			case 'n':
@@ -43,16 +92,33 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 				wantP = true
 			case 'i':
 				wantI = true
+			case 'o':
+				if !isGNU {
+					proc.Errorf("uname: illegal option -- o\nusage: uname [-snrvmapiX]")
+					return 1
+				}
+				wantO = true
 			case 'X':
+				if isGNU {
+					proc.Errorf("uname: invalid option -- 'X'\nTry 'uname --help' for more information.")
+					return 1
+				}
 				wantX = true
 			default:
-				p.Errorf("uname: illegal option -- %c", arg[i])
+				if isGNU {
+					proc.Errorf("uname: invalid option -- '%c'\nTry 'uname --help' for more information.", arg[i])
+				} else {
+					proc.Errorf("uname: illegal option -- %c\nusage: uname [-snrvmapiX]", arg[i])
+				}
 				return 1
 			}
 		}
 	}
+	if !anyFlag {
+		wantS = true
+	}
 	if wantX {
-		p.Printf("System = SunOS\nNode = %s\nRelease = 5.11\nKernelID = 11.2\nMachine = %s\n"+
+		proc.Printf("System = SunOS\nNode = %s\nRelease = 5.11\nKernelID = 11.2\nMachine = %s\n"+
 			"BusType = <unknown>\nSerial = <unknown>\nUsers = <unknown>\nOEM# = 0\nOrigin# = 1\nNumCPU = %d\n",
 			e.Config.Hostname, hw.Arch, hw.Strands)
 		return 0
@@ -79,7 +145,10 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 	if wantI {
 		parts = append(parts, hw.Platform)
 	}
-	p.Printf("%s\n", strings.Join(parts, " "))
+	if wantO {
+		parts = append(parts, "Solaris")
+	}
+	proc.Printf("%s\n", strings.Join(parts, " "))
 	return 0
 }
 

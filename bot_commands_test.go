@@ -21,14 +21,16 @@ import (
 func testPersonas(t *testing.T) map[string]env.Persona {
 	t.Helper()
 	solNodes := map[string]*vfs.Node{
-		"/":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
-		"/usr":      {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
-		"/usr/bin":  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
-		"/usr/sbin": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/sbin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/gnu":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/gnu/bin": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
 	}
 	// Populate minimal Solaris bin stubs matching the real ISO for unit tests.
 	for _, bin := range []string{
-		"/usr/bin/uname", "/usr/sbin/uname", "/usr/bin/hostname", "/usr/bin/cat",
+		"/usr/bin/uname", "/usr/sbin/uname", "/usr/gnu/bin/uname", "/usr/bin/hostname", "/usr/bin/cat",
 		"/usr/bin/echo", "/usr/bin/head", "/usr/bin/grep", "/usr/bin/ls",
 		"/usr/bin/tr", "/usr/bin/awk", "/usr/bin/wc", "/usr/bin/rm",
 		"/usr/bin/mkdir", "/usr/bin/chmod", "/usr/bin/pkill", "/usr/bin/pgrep",
@@ -214,6 +216,91 @@ func TestBotCommandsAcrossAllDistrosNoLLM(t *testing.T) {
 			}
 			if rc := sh.RunCommand(t.Context(), `cd ~; chattr -ia .ssh`); name == "debian-riscv" && rc != 0 {
 				t.Errorf("debian-riscv: chattr -ia .ssh exit = %d, want 0", rc)
+			}
+		})
+	}
+}
+
+func TestUnameVariationsAcrossAllDistros(t *testing.T) {
+	personas := testPersonas(t)
+
+	type expect struct {
+		wantSys  string
+		wantHost string
+		wantArch string
+		hasO     bool
+		hasI     bool
+		hasGNU   bool
+	}
+	expectations := map[string]expect{
+		"solaris11":     {wantSys: "SunOS", wantHost: "sparky-t4", wantArch: "sun4v", hasO: false, hasI: true, hasGNU: false},
+		"debian-riscv":  {wantSys: "Linux", wantHost: "rv64-01", wantArch: "riscv64", hasO: true, hasI: true, hasGNU: true},
+		"haiku":         {wantSys: "Haiku", wantHost: "shredder", wantArch: "x86_64", hasO: true, hasI: true, hasGNU: true},
+		"openbsd-arm64": {wantSys: "OpenBSD", wantHost: "puffy-arm64", wantArch: "arm64", hasO: false, hasI: false, hasGNU: false},
+		"freebsd-amd64": {wantSys: "FreeBSD", wantHost: "beastie-01", wantArch: "amd64", hasO: true, hasI: true, hasGNU: false},
+	}
+
+	for name, persona := range personas {
+		exp := expectations[name]
+		t.Run(name, func(t *testing.T) {
+			user := "root"
+			if name == "haiku" {
+				user = "user"
+			}
+
+			// Bare `uname` and `uname --` both output the kernel/OS name.
+			for _, cmd := range []string{"uname", "uname --"} {
+				out, code := runNoLLM(t, persona, user, cmd)
+				if code != 0 || strings.TrimSpace(out) != exp.wantSys {
+					t.Errorf("%s: %q => code=%d out=%q, want %q", name, cmd, code, out, exp.wantSys)
+				}
+			}
+
+			// Arbitrary flag orders and duplicates produce identical canonical s n r v m output.
+			wantShuffled, code := runNoLLM(t, persona, user, "uname -s -n -r -v -m")
+			if code != 0 || !strings.HasPrefix(wantShuffled, exp.wantSys+" "+exp.wantHost+" ") ||
+				!strings.HasSuffix(strings.TrimSpace(wantShuffled), " "+exp.wantArch) {
+				t.Fatalf("%s: uname -s -n -r -v -m => code=%d out=%q", name, code, wantShuffled)
+			}
+			for _, cmd := range []string{
+				"uname -s -v -n -r -m",
+				"uname -m -r -v -n -s",
+				"uname -svnrm",
+				"uname -mrnvs",
+				"uname -s -s -v -n -r -m -m",
+			} {
+				out, rc := runNoLLM(t, persona, user, cmd)
+				if rc != 0 || out != wantShuffled {
+					t.Errorf("%s: %q => code=%d out=%q, want %q", name, cmd, rc, out, wantShuffled)
+				}
+			}
+
+			// Linux-valid -o and -i match each OS's real uname(1) behavior.
+			if out, rc := runNoLLM(t, persona, user, "uname -o"); (rc == 0) != exp.hasO {
+				t.Errorf("%s: uname -o => code=%d out=%q, want success=%v", name, rc, out, exp.hasO)
+			}
+			if out, rc := runNoLLM(t, persona, user, "uname -i"); (rc == 0) != exp.hasI {
+				t.Errorf("%s: uname -i => code=%d out=%q, want success=%v", name, rc, out, exp.hasI)
+			}
+
+			// GNU long flags succeed on GNU coreutils OSes (Debian, Haiku) and fail natively elsewhere.
+			for _, cmd := range []string{"uname --all", "uname --kernel-name --machine --operating-system"} {
+				if out, rc := runNoLLM(t, persona, user, cmd); (rc == 0) != exp.hasGNU {
+					t.Errorf("%s: %q => code=%d out=%q, want success=%v", name, cmd, rc, out, exp.hasGNU)
+				}
+			}
+
+			// Extra positional operand fails natively with exit 1 on all OSes.
+			if out, rc := runNoLLM(t, persona, user, "uname extra-arg"); rc != 1 {
+				t.Errorf("%s: uname extra-arg => code=%d out=%q, want exit 1", name, rc, out)
+			}
+
+			// Solaris /usr/gnu/bin/uname supports GNU flags (-o, --all).
+			if name == "solaris11" {
+				out, rc := runNoLLM(t, persona, user, "/usr/gnu/bin/uname --kernel-name --operating-system")
+				if rc != 0 || strings.TrimSpace(out) != "SunOS Solaris" {
+					t.Errorf("solaris /usr/gnu/bin/uname => code=%d out=%q, want 'SunOS Solaris'", rc, out)
+				}
 			}
 		})
 	}
