@@ -1,8 +1,8 @@
 [Unit]
 Description=confuSSHion Solaris 11.2 SPARC SSH Honeypot
 Documentation=https://github.com/tstromberg/confuSSHion
-Requires=confusshion-solaris.socket
-After=network-online.target confusshion-solaris.socket
+Requires=confusshion-solaris.socket confusshion-solaris-prepare.service
+After=network-online.target confusshion-solaris.socket confusshion-solaris-prepare.service
 Wants=network-online.target
 
 [Service]

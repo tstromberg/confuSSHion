@@ -100,8 +100,7 @@ LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
 HOSTNAME_SOLARIS ?= t4-gw01
-BASE_DIR ?= base
-SKIP_BASE ?= 0
+ISO_URL ?=
 
 .PHONY: deploy-solaris
 deploy-solaris:
@@ -111,6 +110,5 @@ deploy-solaris:
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
 	HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" \
-	BASE_DIR="$(BASE_DIR)" \
-	SKIP_BASE="$(SKIP_BASE)" \
+	ISO_URL="$(ISO_URL)" \
 	./hacks/deploy-solaris.sh

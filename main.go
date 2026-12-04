@@ -22,6 +22,7 @@ import (
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
+	"github.com/tstromberg/confuSSHion/pkg/baseimage"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
@@ -53,7 +54,11 @@ var (
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
 	publicKeyAuthFlag   = flag.Bool("public-key-auth", false, "Require valid public key auth")
 	dbPathFlag          = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
-	baseMountsFlag      = flag.String("base", "", "Path to mount table for base filesystem (e.g. base/base.mounts)")
+	baseMountsFlag      = flag.String("base", "", "Path to mount table for base filesystem (auto-fetched/converted if absent)")
+	cacheDirFlag        = flag.String("cache-dir", "", "Directory to cache downloaded OS ISOs and converted base images")
+	isoPathFlag         = flag.String("iso", "", "Path to a pre-downloaded base OS ISO (skips downloading)")
+	isoURLFlag          = flag.String("iso-url", "", "Override URL for downloading the base OS ISO")
+	prepareOnlyFlag     = flag.Bool("prepare-only", false, "Fetch, cache, and convert the base OS ISO, then exit")
 	llmURLFlag          = flag.String("llm-url", "", "Base URL of an OpenAI-compatible API (/chat/completions is appended)")
 	llmModelFlag        = flag.String("llm-model", "gemini-2.0-flash", "LLM model name")
 	llmKeyFileFlag      = flag.String("llm-key-file", "", "File holding the LLM bearer token (falls back to GEMINI_API_KEY)")
@@ -72,6 +77,16 @@ func main() {
 
 func run() error {
 	ctx := context.Background()
+
+	baseMountsPath, err := resolveBaseMounts(ctx)
+	if err != nil {
+		return err
+	}
+	if *prepareOnlyFlag {
+		log.Printf("Base images ready at %s", baseMountsPath)
+		return nil
+	}
+
 	llmClient, err := buildLLMClient()
 	if err != nil {
 		return err
@@ -93,10 +108,10 @@ func run() error {
 	}
 
 	var solEnv *solaris11.Env
-	if *baseMountsFlag != "" {
-		tree, err := mount.Load(*baseMountsFlag)
+	if baseMountsPath != "" {
+		tree, err := mount.Load(baseMountsPath)
 		if err != nil {
-			return fmt.Errorf("load base mounts %q: %w", *baseMountsFlag, err)
+			return fmt.Errorf("load base mounts %q: %w", baseMountsPath, err)
 		}
 		defer func() {
 			if err := tree.Close(); err != nil {
@@ -115,9 +130,7 @@ func run() error {
 		solEnv.OnOutbound = func(tool string, args []string) {
 			klog.Infof("blocked outbound %s %q", tool, args)
 		}
-		log.Printf("Loaded Solaris 11.2 base tree from %s (%d base entries)", *baseMountsFlag, len(tree.Nodes))
-	} else if *distroFlag == "solaris11" {
-		return errors.New("--dist=solaris11 requires --base pointing to a base.mounts file")
+		log.Printf("Loaded Solaris 11.2 base tree from %s (%d base entries)", baseMountsPath, len(tree.Nodes))
 	}
 
 	var authenticator auth.Authenticator
@@ -280,6 +293,32 @@ func loadOrCreateHostKey(keyPath string) (gossh.Signer, error) {
 		return nil, fmt.Errorf("write host key: %w", err)
 	}
 	return gossh.NewSignerFromKey(key)
+}
+
+func resolveBaseMounts(ctx context.Context) (string, error) {
+	spec := baseimage.ForDist(*distroFlag)
+	if spec == nil {
+		if *prepareOnlyFlag {
+			return "", fmt.Errorf("--prepare-only is not supported for --dist=%q (no base ISO configured)", *distroFlag)
+		}
+		return *baseMountsFlag, nil
+	}
+	// Fast path: explicit existing base.mounts when not explicitly preparing.
+	if *baseMountsFlag != "" && !*prepareOnlyFlag {
+		if info, err := os.Stat(*baseMountsFlag); err == nil && !info.IsDir() {
+			return *baseMountsFlag, nil
+		}
+	}
+	var outDir string
+	if *baseMountsFlag != "" {
+		outDir = filepath.Dir(*baseMountsFlag)
+	}
+	return baseimage.Ensure(ctx, spec, baseimage.Options{
+		CacheDir: *cacheDirFlag,
+		OutDir:   outDir,
+		ISOPath:  *isoPathFlag,
+		ISOURL:   *isoURLFlag,
+	})
 }
 
 func buildLLMClient() (*llm.Client, error) {

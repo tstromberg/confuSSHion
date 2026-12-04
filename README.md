@@ -1,102 +1,67 @@
 # confuSSHion
 
-## Overview
+An SSH honeypot built around real OS disk images, a per-IP SQLite-persisted virtual filesystem, a native bash/ksh93 shell, Solaris 11.2 SPARC commands, SCP/SFTP capture, Atomdrift Beamline sample analysis, and an optional guarded LLM fallback.
 
-confuSSHion is an LLM-based SSH honeypot that simulates an interactive terminal session for a variety of operating systems.
+## Quick Start (Solaris 11.2 SPARC)
 
-## Available Simulations
+On first run, `confuSSHion` automatically downloads, SHA-256 verifies, caches, and converts the Solaris 11.2 SPARC installer ISO in pure Go (no external tools required):
 
-confuSSHion simulates many environments. However, the more esoteric the environment, the less likely it is to be accurate (patches welcome!):
+```bash
+go run . --port=2222 --db=./honeypot.db
+```
 
-- 🐦 AIX
-- 🔥 BeOS
-- 🦊 Fedora Linux
-- 😈 FreeBSD
-- 🧠 Gentoo Linux
-- 🐂 GNU/Hurd
-- 🦑 HP-UX
-- 🌈 IRIX
-- 🍎 NeXTSTEP
-- 🔷 NetBSD
-- 🐡 OpenBSD
-- 🖥️ OpenVMS
-- 🎩 RHEL (Red Hat Enterprise Linux)
-- ☀️ Solaris
-- 🐧 Ubuntu Linux
-- 🌐 Ultrix
-- 🧮 UNICOS
-- 🪟 Microsoft Windows
-- 🐙 Wolfi Linux
+- Cached ISO and converted base images default to `~/.cache/confusshion` (override with `--cache-dir`, `--iso`, `--iso-url`, or `--base`).
+- Local web UI runs on `http://127.0.0.1:8080/` (sessions, full command output, captured samples linked to `https://sha256.is/` with command associations).
 
-## Features
+## Hardened systemd Deployment
 
-- 🌐 Multiple Unix-like and Windows personalities
-- 🤖 AI-powered responses using Gemini
-- 🔒 Configurable SSH server with public key authentication
-- 🎭 Dynamic terminal simulation
-- 🔍 Session history storage with web UI for reviewing captured interactions
-- 🔐 Optional GitHub organization-based authentication
+Deploy to a Linux host as a socket-activated, zero-capability systemd service listening on port `22`:
 
-## Prerequisites
+```bash
+# Deploy to a dedicated honeypot host on port 22:
+make deploy-solaris HOST=my-honeypot
 
-- Go 1.20+
+# Deploy to a test host on an alternate port (avoids colliding with live sshd):
+make deploy-solaris HOST=nazgul PORT=2222
 
-## Setup and Usage
+# Optional overrides:
+make deploy-solaris HOST=my-honeypot PORT=22 LISTEN=203.0.113.10 HTTP_PORT=8080 HOSTNAME_SOLARIS=t4-gw01
+```
 
-1. Set your Gemini API key:
-   ```bash
-   export GEMINI_API_KEY=your_api_key_here
+How deployment works:
+1. Cross-compiles a static `CGO_ENABLED=0` Linux binary matching the target host's architecture (`amd64`/`arm64`).
+2. Installs three systemd units:
+   - `confusshion-solaris-prepare.service` — one-shot service that fetches/verifies/caches `sol-11_2-ai-sparc.iso` into `/var/cache/confusshion/` and converts it in pure Go into `/usr/share/confusshion/solaris11/` (skips immediately on subsequent boots).
+   - `confusshion-solaris.socket` — binds TCP `PORT` (default `22`) and passes fd 3 via socket activation.
+   - `confusshion-solaris.service` — runs under `DynamicUser=yes` + `PrivateUsers=yes` with zero Linux capabilities (`CapabilityBoundingSet=` empty), read-only base images (`ReadOnlyPaths=/usr/share/confusshion/solaris11`), strict syscall/BPF socket filters, and kernel-level blocking of link-local/metadata ranges (`IPAddressDeny=link-local multicast`).
+3. Configure optional tokens in `/etc/confusshion-solaris/env` (`0600 root:root`):
+   ```ini
+   ATOMDRIFT_TOKEN=...
+   GEMINI_API_KEY=...
+   CONFUSSHION_EXTRA_ARGS=--llm-url=https://llm.atomdrift.org/v1 --llm-model=...
    ```
 
-2. Run the honeypot:
-   ```bash
-   go run . [flags]
-   ```
-
-### Command-line Options
+## Command-line Options
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--port` | SSH server port | 2222 |
-| `--prompt` | Custom prompt for Gemini | "this machine acts as a firewall and proxy protecting very sensitive data" |
-| `--hostname` | Custom hostname | auto-generated based on distribution |
-| `--dist` | Target distribution | ubuntu |
-| `--arch` | Target architecture | - |
-| `--github-org` | GitHub organization for authentication | - |
-| `--github-refresh-interval` | GitHub SSH key refresh interval | 12h |
-| `--public-key-auth` | Enable public key authentication | false |
-| `--history` | Path to history database | - |
-| `--http-port` | Web UI port (0 to disable) | 8080 |
-
-Available distributions: aix, fedora, freebsd, gentoo, hpux, irix, nextstep, netbsd, openbsd, openvms, rhel, solaris, ubuntu, ultrix, unicos, windows, wolfi
-
-## Examples
-
-**Basic Ubuntu honeypot:**
-```bash
-go run main.go
-```
-
-**OpenBSD DNS server simulation:**
-```bash
-go run main.go --dist openbsd --prompt "This is a DNS server for acme-corp.com"
-```
-
-**GitHub authentication with session history:**
-```bash
-go run main.go --github-org myorganization --history /path/to/history.db
-```
-
-**Custom port with public key authentication:**
-```bash
-go run main.go --port 2223 --dist wolfi --public-key-auth
-```
-
-**Access the web UI for session history:**
-```
-http://localhost:8080/
-```
-
-## Contributing
-
-PR's welcome!
+| `--listen` | Address to bind for SSH connections | `""` (all interfaces) |
+| `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
+| `--host-key` | Path to persistent RSA SSH host key PEM (generated if absent) | ephemeral |
+| `--dist` | Target distribution (`solaris11`, `ubuntu`, `openbsd`, etc.) | `solaris11` |
+| `--hostname` | Custom hostname | `t4-gw01` |
+| `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
+| `--cache-dir` | Directory caching downloaded OS ISOs and converted images | `$XDG_CACHE_HOME/confusshion` |
+| `--iso` | Path to a pre-downloaded base OS ISO (skips downloading) | `""` |
+| `--iso-url` | Override URL for downloading the base OS ISO | personality default |
+| `--prepare-only` | Fetch, cache, and convert the base OS ISO, then exit | `false` |
+| `--db` | Path to SQLite database (empty runs in memory) | `""` |
+| `--http-host` | Web UI bind address | `127.0.0.1` |
+| `--http-port` | Web UI port (`0` to disable) | `8080` |
+| `--atomdrift-url` | Atomdrift Beamline API base URL (empty disables uploads) | `https://api.atomdrift.org` |
+| `--atomdrift-token-file` | File holding Atomdrift bearer token (falls back to `ATOMDRIFT_TOKEN`) | `""` |
+| `--llm-url` | OpenAI-compatible LLM API base URL | `""` |
+| `--llm-model` | LLM model name | `gemini-2.0-flash` |
+| `--llm-key-file` | File holding LLM bearer token (falls back to `GEMINI_API_KEY`) | `""` |
+| `--github-org` | GitHub org for SSH public-key authentication | `""` |
+| `--public-key-auth` | Require valid public key authentication | `false` |

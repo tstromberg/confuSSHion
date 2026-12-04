@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy confuSSHion (Solaris 11.2 SPARC persona) as a hardened, socket-activated
-# systemd service. Supports local deployment (HOST unset or localhost) and remote
-# deployment over SSH (HOST=nazgul).
+# systemd service. The target host fetches, verifies, caches, and converts the
+# Solaris 11.2 ISO in pure Go via confusshion-solaris-prepare.service.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,11 +13,10 @@ LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-8080}"
 HOSTNAME_SOLARIS="${HOSTNAME_SOLARIS:-t4-gw01}"
-BASE_DIR="${BASE_DIR:-${REPO_ROOT}/base}"
-SKIP_BASE="${SKIP_BASE:-0}"
+ISO_URL="${ISO_URL:-}"
 
 SERVICE_NAME="confusshion-solaris"
-REMOTE_BASE_DIR="/usr/share/confusshion/solaris11"
+PREPARE_NAME="confusshion-solaris-prepare"
 
 die() {
     printf 'error: %s\n' "$*" >&2
@@ -56,14 +55,6 @@ else
     SOCKET_BIND_ALLOW="# Web UI disabled (--http-port=0); no listening binds permitted."
 fi
 
-if [[ "${SKIP_BASE}" != "1" ]]; then
-    for req in base.mounts root.ufs usr.iso misc.iso; do
-        if [[ ! -f "${BASE_DIR}/${req}" ]]; then
-            die "missing Solaris base file ${BASE_DIR}/${req} (run hacks/import-solaris11.py first)"
-        fi
-    done
-fi
-
 TMPDIR_DEPLOY="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR_DEPLOY}"' EXIT
 
@@ -73,6 +64,9 @@ render_units() {
         -e "s|__LISTEN_STREAM__|${LISTEN_STREAM}|g" \
         "${REPO_ROOT}/deploy/systemd/${SERVICE_NAME}.socket" \
         > "${out_dir}/${SERVICE_NAME}.socket"
+
+    cp "${REPO_ROOT}/deploy/systemd/${PREPARE_NAME}.service" \
+        "${out_dir}/${PREPARE_NAME}.service"
 
     sed \
         -e "s|__HOSTNAME__|${HOSTNAME_SOLARIS}|g" \
@@ -129,10 +123,12 @@ set -euo pipefail
 STAGE="$1"
 PORT="$2"
 LISTEN="$3"
-SKIP_BASE="$4"
+ISO_URL="$4"
 SERVICE_NAME="confusshion-solaris"
+PREPARE_NAME="confusshion-solaris-prepare"
 REMOTE_BIN="/usr/local/bin/confusshion"
 REMOTE_BASE_DIR="/usr/share/confusshion/solaris11"
+REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
 
 # Abort before modifying units if another daemon (such as sshd) already owns PORT.
@@ -151,19 +147,11 @@ if command -v ss >/dev/null 2>&1; then
     fi
 fi
 
-install -d -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}"
+install -d -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}"
 install -d -m 0750 "/etc/${SERVICE_NAME}"
 
 install -o root -g root -m 0755 "${STAGE}/confusshion" "${REMOTE_BIN}.new"
 mv -f "${REMOTE_BIN}.new" "${REMOTE_BIN}"
-
-if [[ "${SKIP_BASE}" != "1" ]]; then
-    for f in base.mounts root.ufs usr.iso misc.iso; do
-        if [[ -f "${STAGE}/base/${f}" ]]; then
-            install -o root -g root -m 0644 "${STAGE}/base/${f}" "${REMOTE_BASE_DIR}/${f}"
-        fi
-    done
-fi
 
 if [[ ! -f "/etc/${SERVICE_NAME}/env" ]]; then
     cat > "/etc/${SERVICE_NAME}/env" <<'ENVEOF'
@@ -172,18 +160,32 @@ if [[ ! -f "/etc/${SERVICE_NAME}/env" ]]; then
 #   ATOMDRIFT_TOKEN=...
 #   GEMINI_API_KEY=...
 #   CONFUSSHION_EXTRA_ARGS=--llm-url=https://llm.atomdrift.org/v1 --llm-model=...
+#   CONFUSSHION_PREPARE_ARGS=--iso-url=http://major.butt.care/mirrors/Unix/Sun/Solaris/sol-11_2-ai-sparc.iso
 ENVEOF
     chown root:root "/etc/${SERVICE_NAME}/env"
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
 
+if [[ -n "${ISO_URL}" ]]; then
+    sed -i '/^CONFUSSHION_PREPARE_ARGS=/d' "/etc/${SERVICE_NAME}/env"
+    printf 'CONFUSSHION_PREPARE_ARGS=--iso-url=%s\n' "${ISO_URL}" >> "/etc/${SERVICE_NAME}/env"
+fi
+
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.socket" "${UNIT_DIR}/${SERVICE_NAME}.socket"
+install -o root -g root -m 0644 "${STAGE}/${PREPARE_NAME}.service" "${UNIT_DIR}/${PREPARE_NAME}.service"
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.service" "${UNIT_DIR}/${SERVICE_NAME}.service"
 
 systemctl daemon-reload
-systemd-analyze verify "${UNIT_DIR}/${SERVICE_NAME}.socket" "${UNIT_DIR}/${SERVICE_NAME}.service"
+systemd-analyze verify \
+    "${UNIT_DIR}/${SERVICE_NAME}.socket" \
+    "${UNIT_DIR}/${PREPARE_NAME}.service" \
+    "${UNIT_DIR}/${SERVICE_NAME}.service"
 
-systemctl enable "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
+systemctl enable "${PREPARE_NAME}.service" "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
+
+printf '==> Preparing Solaris 11.2 base images (fetches/caches ISO on first run)...\n'
+systemctl restart "${PREPARE_NAME}.service"
+
 systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
 systemctl restart "${SERVICE_NAME}.socket"
 systemctl start "${SERVICE_NAME}.service"
@@ -195,51 +197,23 @@ chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
 
 if [[ "${is_remote}" -eq 1 ]]; then
     REMOTE_STAGE="/tmp/confusshion-deploy-${USER}"
-    printf '==> Staging artifacts to %s:%s...\n' "${HOST}" "${REMOTE_STAGE}"
+    printf '==> Staging binary and systemd units to %s:%s...\n' "${HOST}" "${REMOTE_STAGE}"
     ssh "${HOST}" bash -s -- "${REMOTE_STAGE}" <<'EOS'
-mkdir -p "$1/base"
+mkdir -p "$1"
 EOS
     rsync -avz --progress \
         "${BIN_LOCAL}" \
         "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \
+        "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" \
         "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service" \
         "${TMPDIR_DEPLOY}/install.sh" \
         "${HOST}:${REMOTE_STAGE}/"
 
-    if [[ "${SKIP_BASE}" != "1" ]]; then
-        LOCAL_SIZES="$(cd "${BASE_DIR}" && wc -c base.mounts root.ufs usr.iso misc.iso | awk '$2 != "total" {print $2 ":" $1}')"
-        REMOTE_SIZES="$(ssh "${HOST}" bash -s -- "${REMOTE_BASE_DIR}" <<'EOS' || true
-if [ -d "$1" ]; then
-    cd "$1" && wc -c base.mounts root.ufs usr.iso misc.iso 2>/dev/null | awk '$2 != "total" {print $2 ":" $1}'
-fi
-EOS
-)"
-        if [[ "${LOCAL_SIZES}" == "${REMOTE_SIZES}" ]]; then
-            printf '==> Solaris base images already up to date on %s; skipping transfer.\n' "${HOST}"
-            SKIP_BASE="1"
-        else
-            printf '==> Syncing Solaris 11.2 base images to %s...\n' "${HOST}"
-            rsync -av --progress \
-                "${BASE_DIR}/base.mounts" \
-                "${BASE_DIR}/root.ufs" \
-                "${BASE_DIR}/usr.iso" \
-                "${BASE_DIR}/misc.iso" \
-                "${HOST}:${REMOTE_STAGE}/base/"
-        fi
-    fi
-
     printf '==> Installing and starting %s on %s (port %s)...\n' "${SERVICE_NAME}" "${HOST}" "${PORT}"
-    # Quote arguments safely for remote shell execution while keeping a TTY for sudo.
     printf -v REMOTE_CMD 'sudo bash %q %q %q %q %q && rm -rf %q' \
-        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${SKIP_BASE}" "${REMOTE_STAGE}"
+        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${REMOTE_STAGE}"
     ssh -t "${HOST}" "${REMOTE_CMD}"
 else
-    if [[ "${SKIP_BASE}" != "1" ]]; then
-        mkdir -p "${TMPDIR_DEPLOY}/base"
-        for f in base.mounts root.ufs usr.iso misc.iso; do
-            ln -s "${BASE_DIR}/${f}" "${TMPDIR_DEPLOY}/base/${f}"
-        done
-    fi
     printf '==> Installing and starting %s locally (port %s)...\n' "${SERVICE_NAME}" "${PORT}"
-    sudo bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${SKIP_BASE}"
+    sudo bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}"
 fi

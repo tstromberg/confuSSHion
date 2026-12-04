@@ -70,6 +70,34 @@ func Walk(r io.ReaderAt, dir string, fn func(name string, f *File) error) error 
 	return walk(v, d, ".", fn, make(map[int64]bool))
 }
 
+// Open looks up a single file or directory by absolute or relative path in an
+// ISO 9660 or UFS image without walking unrelated directories.
+func Open(r io.ReaderAt, filePath string) (*File, error) {
+	v, d, err := open(r)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(strings.TrimPrefix(path.Clean("/"+filePath), "/"), "/")
+	for idx, part := range parts {
+		if part == "" {
+			continue
+		}
+		kids, _, err := v.list(d)
+		if err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(kids, func(k *entry) bool { return k.name == part })
+		if i < 0 {
+			return nil, fmt.Errorf("%s: no such file in image", filePath)
+		}
+		d = kids[i]
+		if idx < len(parts)-1 && !d.Mode.IsDir() {
+			return nil, fmt.Errorf("%s: not a directory in image", filePath)
+		}
+	}
+	return &d.File, nil
+}
+
 // open recognizes the image's format and returns its root directory.
 func open(r io.ReaderAt) (volume, *entry, error) {
 	has := func(off int64, magic string) bool {
