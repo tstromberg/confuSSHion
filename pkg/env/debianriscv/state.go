@@ -103,38 +103,106 @@ func defaultMounts() []MountInfo {
 func (e *Env) defaultProcesses() []Process {
 	boot := e.BootTime
 	return []Process{
-		{PID: 1, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot, VSZKB: 22184, RSSKB: 11840, CPUTime: 14 * time.Second, Cmd: "systemd", Args: "/sbin/init"},
-		{PID: 2, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "S", Start: boot, VSZKB: 0, RSSKB: 0, CPUTime: time.Second, Cmd: "kthreadd", Args: "[kthreadd]"},
-		{PID: 194, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(2 * time.Second), VSZKB: 48216, RSSKB: 14920, CPUTime: 9 * time.Second, Cmd: "systemd-journal", Args: "/usr/lib/systemd/systemd-journald"},
-		{PID: 228, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(3 * time.Second), VSZKB: 18420, RSSKB: 5640, CPUTime: 2 * time.Second, Cmd: "systemd-udevd", Args: "/usr/lib/systemd/systemd-udevd"},
-		{PID: 312, PPID: 1, UID: 101, User: "systemd-network", TTY: "?", Stat: "Ss", Start: boot.Add(5 * time.Second), VSZKB: 16280, RSSKB: 6820, CPUTime: 4 * time.Second, Cmd: "systemd-network", Args: "/usr/lib/systemd/systemd-networkd"},
-		{PID: 344, PPID: 1, UID: 102, User: "systemd-resolve", TTY: "?", Stat: "Ss", Start: boot.Add(6 * time.Second), VSZKB: 19412, RSSKB: 8140, CPUTime: 7 * time.Second, Cmd: "systemd-resolve", Args: "/usr/lib/systemd/systemd-resolved"},
-		{PID: 408, PPID: 1, UID: 103, User: "messagebus", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second), VSZKB: 9840, RSSKB: 4120, CPUTime: 3 * time.Second, Cmd: "dbus-daemon", Args: "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"},
-		{PID: 421, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second), VSZKB: 6812, RSSKB: 2940, CPUTime: 2 * time.Second, Cmd: "cron", Args: "/usr/sbin/cron -f -P"},
-		{PID: 446, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(8 * time.Second), VSZKB: 15420, RSSKB: 7860, CPUTime: 5 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"},
-		{PID: 472, PPID: 1, UID: 0, User: "root", TTY: "ttyS0", Stat: "Ss+", Start: boot.Add(9 * time.Second), VSZKB: 5620, RSSKB: 1840, CPUTime: 0, Cmd: "agetty", Args: "/sbin/agetty -o -p -- \\u --keep-baud 115200,57600,38400,9600 - vt220"},
-		{PID: 518, PPID: 1, UID: 1002, User: "buildbot", TTY: "?", Stat: "Ssl", Start: boot.Add(12 * time.Second), VSZKB: 184220, RSSKB: 42180, CPUTime: 142 * time.Second, Cmd: "rv-worker", Args: "/usr/local/bin/rv-worker --workdir /srv/build --arch riscv64"},
+		{
+			PID: 1, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot,
+			VSZKB: 22184, RSSKB: 11840, CPUTime: 14 * time.Second, Cmd: "systemd", Args: "/sbin/init",
+		},
+		{
+			PID: 2, PPID: 0, UID: 0, User: "root", TTY: "?", Stat: "S", Start: boot,
+			VSZKB: 0, RSSKB: 0, CPUTime: time.Second, Cmd: "kthreadd", Args: "[kthreadd]",
+		},
+		{
+			PID: 194, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(2 * time.Second),
+			VSZKB: 48216, RSSKB: 14920, CPUTime: 9 * time.Second, Cmd: "systemd-journal",
+			Args: "/usr/lib/systemd/systemd-journald",
+		},
+		{
+			PID: 228, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(3 * time.Second),
+			VSZKB: 18420, RSSKB: 5640, CPUTime: 2 * time.Second, Cmd: "systemd-udevd",
+			Args: "/usr/lib/systemd/systemd-udevd",
+		},
+		{
+			PID: 312, PPID: 1, UID: 101, User: "systemd-network", TTY: "?", Stat: "Ss", Start: boot.Add(5 * time.Second),
+			VSZKB: 16280, RSSKB: 6820, CPUTime: 4 * time.Second, Cmd: "systemd-network",
+			Args: "/usr/lib/systemd/systemd-networkd",
+		},
+		{
+			PID: 344, PPID: 1, UID: 102, User: "systemd-resolve", TTY: "?", Stat: "Ss", Start: boot.Add(6 * time.Second),
+			VSZKB: 19412, RSSKB: 8140, CPUTime: 7 * time.Second, Cmd: "systemd-resolve",
+			Args: "/usr/lib/systemd/systemd-resolved",
+		},
+		{
+			PID: 408, PPID: 1, UID: 103, User: "messagebus", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second),
+			VSZKB: 9840, RSSKB: 4120, CPUTime: 3 * time.Second, Cmd: "dbus-daemon",
+			Args: "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only",
+		},
+		{
+			PID: 421, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(7 * time.Second),
+			VSZKB: 6812, RSSKB: 2940, CPUTime: 2 * time.Second, Cmd: "cron", Args: "/usr/sbin/cron -f -P",
+		},
+		{
+			PID: 446, PPID: 1, UID: 0, User: "root", TTY: "?", Stat: "Ss", Start: boot.Add(8 * time.Second),
+			VSZKB: 15420, RSSKB: 7860, CPUTime: 5 * time.Second, Cmd: "sshd",
+			Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+		},
+		{
+			PID: 472, PPID: 1, UID: 0, User: "root", TTY: "ttyS0", Stat: "Ss+", Start: boot.Add(9 * time.Second),
+			VSZKB: 5620, RSSKB: 1840, CPUTime: 0, Cmd: "agetty",
+			Args: "/sbin/agetty -o -p -- \\u --keep-baud 115200,57600,38400,9600 - vt220",
+		},
+		{
+			PID: 518, PPID: 1, UID: 1002, User: "buildbot", TTY: "?", Stat: "Ssl", Start: boot.Add(12 * time.Second),
+			VSZKB: 184220, RSSKB: 42180, CPUTime: 142 * time.Second, Cmd: "rv-worker",
+			Args: "/usr/local/bin/rv-worker --workdir /srv/build --arch riscv64",
+		},
 	}
 }
 
 func (e *Env) defaultUnits() []Unit {
 	boot := e.BootTime
 	return []Unit{
-		{Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running", Description: "OpenBSD Secure Shell server", MainPID: 446, Since: boot.Add(8 * time.Second)},
-		{Name: "systemd-journald.service", Load: "loaded", Active: "active", Sub: "running", Description: "Journal Service", MainPID: 194, Since: boot.Add(2 * time.Second)},
-		{Name: "systemd-udevd.service", Load: "loaded", Active: "active", Sub: "running", Description: "Rule-based Manager for Device Events and Files", MainPID: 228, Since: boot.Add(3 * time.Second)},
-		{Name: "systemd-networkd.service", Load: "loaded", Active: "active", Sub: "running", Description: "Network Configuration", MainPID: 312, Since: boot.Add(5 * time.Second)},
-		{Name: "systemd-resolved.service", Load: "loaded", Active: "active", Sub: "running", Description: "Network Name Resolution", MainPID: 344, Since: boot.Add(6 * time.Second)},
-		{Name: "dbus.service", Load: "loaded", Active: "active", Sub: "running", Description: "D-Bus System Message Bus", MainPID: 408, Since: boot.Add(7 * time.Second)},
-		{Name: "cron.service", Load: "loaded", Active: "active", Sub: "running", Description: "Regular background program processing daemon", MainPID: 421, Since: boot.Add(7 * time.Second)},
-		{Name: "rv-worker.service", Load: "loaded", Active: "active", Sub: "running", Description: "RISC-V Package Build Worker", MainPID: 518, Since: boot.Add(12 * time.Second)},
-		{Name: "unattended-upgrades.service", Load: "loaded", Active: "active", Sub: "running", Description: "Unattended Upgrades Shutdown", MainPID: 0, Since: boot.Add(9 * time.Second)},
+		{
+			Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "OpenBSD Secure Shell server", MainPID: 446, Since: boot.Add(8 * time.Second),
+		},
+		{
+			Name: "systemd-journald.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Journal Service", MainPID: 194, Since: boot.Add(2 * time.Second),
+		},
+		{
+			Name: "systemd-udevd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Rule-based Manager for Device Events and Files", MainPID: 228, Since: boot.Add(3 * time.Second),
+		},
+		{
+			Name: "systemd-networkd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Network Configuration", MainPID: 312, Since: boot.Add(5 * time.Second),
+		},
+		{
+			Name: "systemd-resolved.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Network Name Resolution", MainPID: 344, Since: boot.Add(6 * time.Second),
+		},
+		{
+			Name: "dbus.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "D-Bus System Message Bus", MainPID: 408, Since: boot.Add(7 * time.Second),
+		},
+		{
+			Name: "cron.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Regular background program processing daemon", MainPID: 421, Since: boot.Add(7 * time.Second),
+		},
+		{
+			Name: "rv-worker.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "RISC-V Package Build Worker", MainPID: 518, Since: boot.Add(12 * time.Second),
+		},
+		{
+			Name: "unattended-upgrades.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Unattended Upgrades Shutdown", MainPID: 0, Since: boot.Add(9 * time.Second),
+		},
 	}
 }
 
 func (e *Env) dmesgLines() []string {
 	return []string{
-		"[    0.000000] Linux version 6.12.27-riscv64 (debian-kernel@lists.debian.org) (riscv64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #1 SMP Debian 6.12.27-1 (2025-05-06)",
+		"[    0.000000] " + kernelBuildLine,
 		"[    0.000000] Machine model: " + e.Hardware.Model,
 		"[    0.000000] SBI specification v2.0 detected",
 		"[    0.000000] SBI implementation ID=0x1 Version=0x10005 (OpenSBI v1.5)",

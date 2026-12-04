@@ -20,10 +20,10 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	var showS, showN, showR, showV, showM, showP, showI, showO bool
 	anyFlag := false
-	for _, arg := range p.Args[1:] {
+	for _, arg := range proc.Args[1:] {
 		if strings.HasPrefix(arg, "--") {
 			anyFlag = true
 			switch arg {
@@ -46,7 +46,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 			case "--operating-system":
 				showO = true
 			default:
-				p.Errorf("uname: unrecognized option '%s'", arg)
+				proc.Errorf("uname: unrecognized option '%s'", arg)
 				return 1
 			}
 			continue
@@ -74,7 +74,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 				case 'o':
 					showO = true
 				default:
-					p.Errorf("uname: invalid option -- '%c'", arg[i])
+					proc.Errorf("uname: invalid option -- '%c'", arg[i])
 					return 1
 				}
 			}
@@ -108,7 +108,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 	if showO {
 		out = append(out, "GNU/Linux")
 	}
-	p.Printf("%s\n", strings.Join(out, " "))
+	proc.Printf("%s\n", strings.Join(out, " "))
 	return 0
 }
 
@@ -265,7 +265,8 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	if aux {
 		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
 			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for _, pr := range procs {
+		for i := range procs {
+			pr := &procs[i]
 			memPct := float64(pr.RSSKB) * 100.0 / float64(e.Hardware.MemoryKB)
 			p.Printf("%-10s %5d %4.1f %4.1f %7d %6d %-8s %-4s %-6s %2d:%02d %s\n",
 				pr.User, pr.PID, 0.0, memPct, pr.VSZKB, pr.RSSKB, pr.TTY, pr.Stat,
@@ -275,7 +276,8 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	if full {
 		p.Printf("%-10s %5s %5s %2s %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "C", "STIME", "TTY", "TIME", "CMD")
-		for _, pr := range procs {
+		for i := range procs {
+			pr := &procs[i]
 			p.Printf("%-10s %5d %5d %2d %-6s %-8s %02d:%02d:%02d %s\n",
 				pr.User, pr.PID, pr.PPID, 0, pr.Start.Format("Jan02"), pr.TTY,
 				int(pr.CPUTime/time.Hour), int((pr.CPUTime%time.Hour)/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Args)
@@ -292,8 +294,14 @@ func (e *Env) allProcesses(p *shell.Proc) []Process {
 	now := time.Now().UTC()
 	out := slices.Clone(e.Processes)
 	out = append(out,
-		Process{PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: "pts/0", Stat: "Ss", Start: now, VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash"},
-		Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "pts/0", Stat: "R+", Start: now, VSZKB: 7210, RSSKB: 3180, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " ")},
+		Process{
+			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: "pts/0", Stat: "Ss", Start: now,
+			VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash",
+		},
+		Process{
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "pts/0", Stat: "R+", Start: now,
+			VSZKB: 7210, RSSKB: 3180, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
+		},
 	)
 	return out
 }
@@ -309,7 +317,8 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("MiB Mem :   7869.5 total,   4806.0 free,   1035.6 used,   2027.9 buff/cache\n")
 	p.Printf("MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   6654.5 avail Mem\n\n")
 	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
-	for _, pr := range procs {
+	for i := range procs {
+		pr := &procs[i]
 		memPct := float64(pr.RSSKB) * 100.0 / float64(e.Hardware.MemoryKB)
 		p.Printf("%7d %-9s 20   0 %7d %6d %6d %s   0.0  %4.1f   0:%05.2f %s\n",
 			pr.PID, pr.User, pr.VSZKB, pr.RSSKB, pr.RSSKB/2, pr.Stat[:1], memPct, pr.CPUTime.Seconds(), pr.Cmd)
@@ -345,7 +354,9 @@ func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 		return 2
 	}
 	matched := false
-	for _, pr := range e.allProcesses(p) {
+	procs := e.allProcesses(p)
+	for i := range procs {
+		pr := &procs[i]
 		target := pr.Cmd
 		if full {
 			target = pr.Args
@@ -447,30 +458,30 @@ func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
 			}
 		}
 	}
-	if showType {
+	switch {
+	case showType:
 		p.Printf("%-16s %-8s %10s %10s %10s %5s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on")
-	} else if human {
+	case human:
 		p.Printf("%-16s %6s %6s %6s %5s %s\n", "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on")
-	} else {
+	default:
 		p.Printf("%-16s %10s %10s %10s %5s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
 	}
 	for _, m := range e.Mounts {
-		pct := 0
+		var pct uint64
 		if m.SizeKB > 0 {
-			pct = int((m.UsedKB * 100) / m.SizeKB)
+			pct = (m.UsedKB * 100) / m.SizeKB
 		}
-		if showType {
-			if human {
-				p.Printf("%-16s %-8s %10s %10s %10s %4d%% %s\n",
-					m.Device, m.FSType, humanKB(m.SizeKB), humanKB(m.UsedKB), humanKB(m.AvailKB), pct, m.Mountpoint)
-			} else {
-				p.Printf("%-16s %-8s %10d %10d %10d %4d%% %s\n",
-					m.Device, m.FSType, m.SizeKB, m.UsedKB, m.AvailKB, pct, m.Mountpoint)
-			}
-		} else if human {
+		switch {
+		case showType && human:
+			p.Printf("%-16s %-8s %10s %10s %10s %4d%% %s\n",
+				m.Device, m.FSType, humanKB(m.SizeKB), humanKB(m.UsedKB), humanKB(m.AvailKB), pct, m.Mountpoint)
+		case showType:
+			p.Printf("%-16s %-8s %10d %10d %10d %4d%% %s\n",
+				m.Device, m.FSType, m.SizeKB, m.UsedKB, m.AvailKB, pct, m.Mountpoint)
+		case human:
 			p.Printf("%-16s %6s %6s %6s %4d%% %s\n",
 				m.Device, humanKB(m.SizeKB), humanKB(m.UsedKB), humanKB(m.AvailKB), pct, m.Mountpoint)
-		} else {
+		default:
 			p.Printf("%-16s %10d %10d %10d %4d%% %s\n",
 				m.Device, m.SizeKB, m.UsedKB, m.AvailKB, pct, m.Mountpoint)
 		}
@@ -555,13 +566,14 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
-		if strings.Contains(arg, "r") && strings.HasPrefix(arg, "-") {
-			p.Printf("Kernel IP routing table\n")
-			p.Printf("Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n")
-			p.Printf("0.0.0.0         %-15s 0.0.0.0         UG        0 0          0 end0\n", e.Config.Gateway)
-			p.Printf("10.24.6.0       0.0.0.0         255.255.255.0   U         0 0          0 end0\n")
-			return 0
+		if !strings.HasPrefix(arg, "-") || !strings.Contains(arg, "r") {
+			continue
 		}
+		p.Printf("Kernel IP routing table\n")
+		p.Printf("Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n")
+		p.Printf("0.0.0.0         %-15s 0.0.0.0         UG        0 0          0 end0\n", e.Config.Gateway)
+		p.Printf("10.24.6.0       0.0.0.0         255.255.255.0   U         0 0          0 end0\n")
+		return 0
 	}
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
@@ -617,15 +629,16 @@ func (e *Env) cmdSystemctl(_ context.Context, p *shell.Proc) int {
 			return 0
 		}
 		for _, u := range e.Units {
-			if u.Name == target {
-				p.Printf("● %s - %s\n", u.Name, u.Description)
-				p.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
-				p.Printf("     Active: active (%s) since %s UTC\n", u.Sub, u.Since.Format("Mon 2006-01-02 15:04:05"))
-				if u.MainPID > 0 {
-					p.Printf("   Main PID: %d\n", u.MainPID)
-				}
-				return 0
+			if u.Name != target {
+				continue
 			}
+			p.Printf("● %s - %s\n", u.Name, u.Description)
+			p.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
+			p.Printf("     Active: active (%s) since %s UTC\n", u.Sub, u.Since.Format("Mon 2006-01-02 15:04:05"))
+			if u.MainPID > 0 {
+				p.Printf("   Main PID: %d\n", u.MainPID)
+			}
+			return 0
 		}
 		p.Errorf("Unit %s could not be found.", target)
 		return 4
@@ -654,7 +667,7 @@ func (e *Env) cmdSystemctl(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func (e *Env) cmdJournalctl(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdJournalctl(_ context.Context, p *shell.Proc) int {
 	if data, err := p.Sh.FS.ReadFile("/var/log/syslog"); err == nil {
 		p.Printf("%s", string(data))
 		return 0
@@ -664,11 +677,9 @@ func (e *Env) cmdJournalctl(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdDpkg(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if arg == "--print-architecture" {
-			p.Printf("%s\n", e.Hardware.Arch)
-			return 0
-		}
+	if slices.Contains(p.Args[1:], "--print-architecture") {
+		p.Printf("%s\n", e.Hardware.Arch)
+		return 0
 	}
 	raw, err := p.Sh.FS.ReadFile("/var/lib/dpkg/status")
 	if err != nil {
@@ -748,13 +759,11 @@ func (*Env) cmdSu(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
-func (*Env) cmdSudo(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdSudo(ctx context.Context, p *shell.Proc) int {
 	if p.Sh.FS.User == "root" && len(p.Args) > 1 {
-		for _, arg := range p.Args[1:] {
-			if arg == "-l" {
-				p.Printf("User root may run the following commands on this host:\n    (ALL : ALL) ALL\n")
-				return 0
-			}
+		if slices.Contains(p.Args[1:], "-l") {
+			p.Printf("User root may run the following commands on this host:\n    (ALL : ALL) ALL\n")
+			return 0
 		}
 		var args []string
 		for _, arg := range p.Args[1:] {
@@ -767,7 +776,7 @@ func (*Env) cmdSudo(_ context.Context, p *shell.Proc) int {
 			sub.Cmds = p.Sh.Cmds
 			sub.Unknown = p.Sh.Unknown
 			sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
-			return sub.RunCommand(context.Background(), strings.Join(args, " "))
+			return sub.RunCommand(ctx, strings.Join(args, " "))
 		}
 	}
 	p.Errorf("sudo: a password is required")
@@ -784,7 +793,7 @@ func (*Env) cmdPower(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdLs(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
 	showAll, longFmt, human := false, false, false
 	var targets []string
 	for _, arg := range p.Args[1:] {
@@ -877,7 +886,7 @@ func printLsEntry(p *shell.Proc, name string, node vfs.Node, longFmt, human bool
 		node.Mode.String(), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
 }
 
-func (e *Env) cmdStat(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 	format := ""
 	var files []string
 	for i := 1; i < len(p.Args); i++ {
@@ -887,8 +896,8 @@ func (e *Env) cmdStat(_ context.Context, p *shell.Proc) int {
 			format = p.Args[i]
 			continue
 		}
-		if strings.HasPrefix(arg, "--format=") {
-			format = strings.TrimPrefix(arg, "--format=")
+		if val, ok := strings.CutPrefix(arg, "--format="); ok {
+			format = val
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
@@ -947,6 +956,7 @@ func cmdGNUTar(_ context.Context, p *shell.Proc) int {
 		case strings.HasPrefix(arg, "--"):
 		case strings.HasPrefix(arg, "-") || i == 1:
 			flags := strings.TrimPrefix(arg, "-")
+		flagLoop:
 			for j := range len(flags) {
 				switch flags[j] {
 				case 'x':
@@ -958,7 +968,7 @@ func cmdGNUTar(_ context.Context, p *shell.Proc) int {
 				case 'f':
 					if j+1 < len(flags) {
 						archive = flags[j+1:]
-						j = len(flags)
+						break flagLoop
 					} else if i+1 < len(p.Args) {
 						i++
 						archive = p.Args[i]
@@ -1030,17 +1040,17 @@ func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract boo
 		dst := path.Join(baseDir, rel)
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			_ = mkdirParents(p.Sh.FS, dst, fs.FileMode(hdr.Mode&0o777))
+			_ = mkdirParents(p.Sh.FS, dst, fs.FileMode(hdr.Mode&0o777)) //nolint:errcheck // best-effort dir create
 		case tar.TypeSymlink:
-			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755)
-			_ = p.Sh.FS.Symlink(hdr.Linkname, dst)
+			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
+			_ = p.Sh.FS.Symlink(hdr.Linkname, dst)          //nolint:errcheck // best-effort symlink
 		case tar.TypeReg:
 			rem := int64(vfs.MaxBytes) - totalBytes
 			if rem <= 0 {
 				p.Errorf("tar: %s: No space left on device", hdr.Name)
 				return 2
 			}
-			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755)
+			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
 			data, readErr := io.ReadAll(io.LimitReader(tr, rem+1))
 			if readErr != nil || int64(len(data)) > rem {
 				p.Errorf("tar: %s: No space left on device", hdr.Name)

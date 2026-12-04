@@ -7,14 +7,14 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 var _ env.Persona = (*Env)(nil)
 
-// Info returns immutable identity metadata for the Solaris 11.2 persona.
+// Info returns immutable identity metadata and base filesystem for Solaris 11.2.
 func (e *Env) Info() env.Info {
 	return env.Info{
+		Base:            e.Base,
 		Name:            "solaris11",
 		OSDisplayName:   "Oracle Solaris 11.2 SPARC",
 		Hostname:        e.Config.Hostname,
@@ -25,9 +25,6 @@ func (e *Env) Info() env.Info {
 		UseLegacySunSSH: true,
 	}
 }
-
-// BaseFS returns the read-only Solaris 11.2 base filesystem.
-func (e *Env) BaseFS() *vfs.Base { return e.Base }
 
 // LookupPersonaUser implements env.Persona user lookup by name.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
@@ -61,15 +58,16 @@ func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 	return env.User{}, false
 }
 
-// ValidateELF reports whether data is a big-endian SPARC ELF binary.
-func (*Env) ValidateELF(data []byte, arg0 string) (bool, string) {
+// CheckELF returns empty if data is a big-endian SPARC ELF binary, or bash's
+// error message if the architecture does not match.
+func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 20 && data[5] == 2 { // must be big-endian (ELFDATA2MSB)
 		machine := binary.BigEndian.Uint16(data[18:20])
 		if machine == 2 || machine == 18 || machine == 43 {
-			return true, ""
+			return ""
 		}
 	}
-	return false, fmt.Sprintf("bash: %s: cannot execute binary file", arg0)
+	return fmt.Sprintf("bash: %s: cannot execute binary file", arg0)
 }
 
 // ExecDelay simulates Solaris SPARC command execution latency.

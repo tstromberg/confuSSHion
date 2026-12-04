@@ -22,9 +22,9 @@ var DebianRISCV = &Spec{
 	Filename: "debian-13-trixie-riscv64-rootfs.tar.gz",
 	URL: "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/" +
 		"9389909d9f27ca8d87357d1f34162643840dc8f1/trixie/oci/blobs/rootfs.tar.gz",
-	SHA256:   "7e2a264f16d9da2cf2c29cfb971a35bc9c10b3f0d4b549dcc67cdd18cd01a72c",
-	Outputs:  []string{"base.mounts", "rootfs.tar"},
-	Convert:  convertDebianRISCVTarGz,
+	SHA256:  "7e2a264f16d9da2cf2c29cfb971a35bc9c10b3f0d4b549dcc67cdd18cd01a72c",
+	Outputs: []string{"base.mounts", "rootfs.tar"},
+	Convert: convertDebianRISCVTarGz,
 }
 
 func convertDebianRISCVTarGz(srcPath, outDir string, logf func(string, ...any)) error {

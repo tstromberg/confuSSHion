@@ -20,8 +20,9 @@ type User struct {
 	GID   int
 }
 
-// Info holds immutable identity metadata for an OS persona.
+// Info holds immutable identity metadata and base filesystem for an OS persona.
 type Info struct {
+	Base            *vfs.Base
 	Name            string // canonical short name, e.g. "solaris11", "debian-riscv"
 	OSDisplayName   string // e.g. "Oracle Solaris 11.2 SPARC"
 	Hostname        string
@@ -35,13 +36,12 @@ type Info struct {
 // Persona is a deterministic VFS-backed OS environment served by Holodeck.
 type Persona interface {
 	Info() Info
-	BaseFS() *vfs.Base
 	Prompt(user, cwd string) string
 	InitialEnv(user string) map[string]string
 	Commands() map[string]shell.Command
 	LookupPersonaUser(name string) (User, bool)
 	LookupPersonaUID(uid int) (User, bool)
-	ValidateELF(data []byte, arg0 string) (ok bool, rejectMsg string)
+	CheckELF(data []byte, arg0 string) string
 	ExecDelay(ctx context.Context, resolvedPath string)
 	LoginDelay(ctx context.Context, interactive bool)
 	LLMPromptHeader(user, cwd string) string

@@ -24,17 +24,17 @@ const (
 	// DefaultSSHBanner is the stock Debian 13 (trixie) OpenSSH server banner.
 	DefaultSSHBanner = "SSH-2.0-OpenSSH_10.0p2 Debian-5"
 
-	defaultHostname  = "rv64-01"
-	defaultDomain    = "lab.local"
-	defaultIPv4      = "10.24.6.18"
-	defaultNetmask   = "255.255.255.0"
-	defaultCIDR      = 24
-	defaultGateway   = "10.24.6.1"
-	defaultIPv6      = "fe80::6ecf:39ff:fe00:4a1e/64"
-	defaultMAC       = "6c:cf:39:00:4a:1e" // StarFive Technology OUI
-	defaultUptime    = 19*24*time.Hour + 11*time.Hour + 42*time.Minute
-	kernelRelease    = "6.12.27-riscv64"
-	kernelVersion    = "#1 SMP Debian 6.12.27-1 (2025-05-06)"
+	defaultHostname = "rv64-01"
+	defaultDomain   = "lab.local"
+	defaultIPv4     = "10.24.6.18"
+	defaultNetmask  = "255.255.255.0"
+	defaultCIDR     = 24
+	defaultGateway  = "10.24.6.1"
+	defaultIPv6     = "fe80::6ecf:39ff:fe00:4a1e/64"
+	defaultMAC      = "6c:cf:39:00:4a:1e" // StarFive Technology OUI
+	defaultUptime   = 19*24*time.Hour + 11*time.Hour + 42*time.Minute
+	kernelRelease   = "6.12.27-riscv64"
+	kernelVersion   = "#1 SMP Debian 6.12.27-1 (2025-05-06)"
 	kernelBuildLine = "Linux version 6.12.27-riscv64 (debian-kernel@lists.debian.org) " +
 		"(riscv64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, " +
 		"GNU ld (GNU Binutils for Debian) 2.44) #1 SMP Debian 6.12.27-1 (2025-05-06)"
@@ -186,6 +186,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 // Info implements env.Persona.
 func (e *Env) Info() env.Info {
 	return env.Info{
+		Base:            e.Base,
 		Name:            "debian-riscv",
 		OSDisplayName:   "Debian GNU/Linux 13 (trixie) riscv64",
 		Hostname:        e.Config.Hostname,
@@ -196,9 +197,6 @@ func (e *Env) Info() env.Info {
 		UseLegacySunSSH: false,
 	}
 }
-
-// BaseFS implements env.Persona.
-func (e *Env) BaseFS() *vfs.Base { return e.Base }
 
 // FQDN returns the fully qualified domain name of the server.
 func (e *Env) FQDN() string {
@@ -235,13 +233,13 @@ func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 	return env.User{}, false
 }
 
-// ValidateELF reports whether data is a 64-bit little-endian RISC-V ELF binary
-// (ELFCLASS64, ELFDATA2LSB, EM_RISCV = 243).
-func (*Env) ValidateELF(data []byte, arg0 string) (bool, string) {
+// CheckELF returns empty if data is a 64-bit little-endian RISC-V ELF binary
+// (ELFCLASS64, ELFDATA2LSB, EM_RISCV = 243), or bash's Exec format error.
+func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 20 && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == 243 {
-		return true, ""
+		return ""
 	}
-	return false, fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+	return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
 }
 
 // ExecDelay simulates RISC-V board command execution latency.

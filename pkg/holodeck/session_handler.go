@@ -297,7 +297,7 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.env.BaseFS(),
+		Base:  h.env.Info().Base,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,
@@ -422,7 +422,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.env.BaseFS(),
+		Base:  h.env.Info().Base,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,

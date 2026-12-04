@@ -94,22 +94,22 @@ func TestAcceptsELF(t *testing.T) {
 	rv64 := make([]byte, 32)
 	copy(rv64, "\x7fELF\x02\x01\x01")
 	rv64[18] = 243 // EM_RISCV (little-endian)
-	if ok, _ := e.ValidateELF(rv64, "./bot"); !ok {
-		t.Error("ValidateELF(riscv64) = false, want true")
+	if msg := e.CheckELF(rv64, "./bot"); msg != "" {
+		t.Errorf("CheckELF(riscv64) = %q, want empty", msg)
 	}
 
 	x86 := make([]byte, 32)
 	copy(x86, "\x7fELF\x02\x01\x01")
 	x86[18] = 62 // EM_X86_64
-	if ok, msg := e.ValidateELF(x86, "./bot"); ok || !strings.Contains(msg, "Exec format error") {
-		t.Errorf("ValidateELF(x86_64) = (%v, %q), want false + Exec format error", ok, msg)
+	if msg := e.CheckELF(x86, "./bot"); !strings.Contains(msg, "Exec format error") {
+		t.Errorf("CheckELF(x86_64) = %q, want Exec format error", msg)
 	}
 
 	rv32 := make([]byte, 32)
 	copy(rv32, "\x7fELF\x01\x01\x01")
 	rv32[18] = 243 // 32-bit RISC-V
-	if ok, _ := e.ValidateELF(rv32, "./bot"); ok {
-		t.Error("ValidateELF(riscv32) = true, want false")
+	if msg := e.CheckELF(rv32, "./bot"); msg == "" {
+		t.Error("CheckELF(riscv32) = empty, want error")
 	}
 }
 

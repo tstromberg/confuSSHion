@@ -67,7 +67,7 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 	data, err := p.Sh.FS.ReadFile(p.Path)
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
 		if h.env != nil {
-			if ok, msg := h.env.ValidateELF(data, p.Args[0]); !ok {
+			if msg := h.env.CheckELF(data, p.Args[0]); msg != "" {
 				p.Errorf("%s", msg)
 				return 126
 			}

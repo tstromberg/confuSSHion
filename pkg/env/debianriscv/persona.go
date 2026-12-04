@@ -63,7 +63,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateCommandStubs(nodes, now)
 }
 
-func (e *Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
+func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 	charDevs := []struct {
 		path  string
 		mode  fs.FileMode
@@ -142,11 +142,28 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*3.82), 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/loadavg", "0.08 0.12 0.09 1/138 1421\n", 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/cmdline", "root=UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro console=ttyS0,115200 earlycon=sbi quiet\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/cmdline",
+		"root=UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro console=ttyS0,115200 earlycon=sbi quiet\n",
+		0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/filesystems", "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\n\text4\n\tvfat\n", 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n/swapfile                               file\t\t2097148\t\t0\t\t-2\n", 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/modules", "nvme 61440 2 - Live 0xffffffff01420000\nnvme_core 176128 3 nvme, Live 0xffffffff013e0000\nstmmac_platform 24576 1 - Live 0xffffffff01240000\ndwmac_starfive 16384 0 - Live 0xffffffff01230000\nstmmac 245760 2 stmmac_platform,dwmac_starfive, Live 0xffffffff011b0000\n", 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/stat", "cpu  48210 120 19410 49218400 8412 0 3412 0 0 0\ncpu0 12410 32 4910 12304100 2110 0 880 0 0 0\ncpu1 11920 28 4820 12305200 2090 0 840 0 0 0\ncpu2 12100 30 4890 12304500 2102 0 852 0 0 0\ncpu3 11780 30 4790 12304600 2110 0 840 0 0 0\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/swaps",
+		"Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"+
+			"/swapfile                               file\t\t2097148\t\t0\t\t-2\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/modules",
+		"nvme 61440 2 - Live 0xffffffff01420000\n"+
+			"nvme_core 176128 3 nvme, Live 0xffffffff013e0000\n"+
+			"stmmac_platform 24576 1 - Live 0xffffffff01240000\n"+
+			"dwmac_starfive 16384 0 - Live 0xffffffff01230000\n"+
+			"stmmac 245760 2 stmmac_platform,dwmac_starfive, Live 0xffffffff011b0000\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/stat",
+		"cpu  48210 120 19410 49218400 8412 0 3412 0 0 0\n"+
+			"cpu0 12410 32 4910 12304100 2110 0 880 0 0 0\n"+
+			"cpu1 11920 28 4820 12305200 2090 0 840 0 0 0\n"+
+			"cpu2 12100 30 4890 12304500 2102 0 852 0 0 0\n"+
+			"cpu3 11780 30 4790 12304600 2110 0 840 0 0 0\n",
+		0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/device-tree/model", e.Hardware.Model+"\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/device-tree/compatible", "starfive,visionfive-2-v1.3b\x00starfive,jh7110\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/cmdline", "/sbin/init\x00", 0o444, "root", "root", mtime)
@@ -277,7 +294,7 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 	e.ensureAccounts(nodes, mtime)
 }
 
-func (e *Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
+func (*Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
 	passwd := readNodeText(nodes["/etc/passwd"])
 	if passwd == "" {
 		passwd = "root:x:0:0:root:/root:/bin/bash\n" +
@@ -349,14 +366,15 @@ func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) 
 	bashrc := "# ~/.bashrc: executed by bash(1) for non-login shells.\n" +
 		"export PS1='\\u@\\h:\\w\\$ '\n" +
 		"alias ll='ls -alF'\nalias la='ls -A'\n"
+	profile := "if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n"
 	setFile(nodes, "/root/.bashrc", bashrc, 0o644, "root", "root", mtime)
-	setFile(nodes, "/root/.profile", "if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/root/.profile", profile, 0o644, "root", "root", mtime)
 	setFile(nodes, "/root/.bash_history",
 		"uname -a\nlscpu\ndf -h\nsystemctl status rv-worker\napt update\ndpkg --print-architecture\n",
 		0o600, "root", "root", mtime,
 	)
 	setFile(nodes, "/home/ops/.bashrc", bashrc, 0o644, "ops", "ops", mtime)
-	setFile(nodes, "/home/ops/.profile", "if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then . \"$HOME/.bashrc\"; fi\n", 0o644, "ops", "ops", mtime)
+	setFile(nodes, "/home/ops/.profile", profile, 0o644, "ops", "ops", mtime)
 	setFile(nodes, "/home/ops/.bash_history",
 		"uptime\nfree -h\nls -la /srv/build\njournalctl -u rv-worker -n 20\n",
 		0o600, "ops", "ops", mtime,
@@ -374,7 +392,8 @@ func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) 
 	setFile(nodes, "/var/log/auth.log",
 		fmt.Sprintf("%s %s sshd[446]: Server listening on 0.0.0.0 port 22.\n"+
 			"%s %s sshd[446]: Server listening on :: port 22.\n"+
-			"%s %s sshd[1108]: Accepted publickey for ops from 10.24.6.2 port 51942 ssh2: ED25519 SHA256:k8vQ2xM1nP4rS6tU9wX0yZ2aB4cD6eF8gH0jK2lM4nP\n",
+			"%s %s sshd[1108]: Accepted publickey for ops from 10.24.6.2 port 51942 ssh2: "+
+			"ED25519 SHA256:k8vQ2xM1nP4rS6tU9wX0yZ2aB4cD6eF8gH0jK2lM4nP\n",
 			ts, e.Config.Hostname, ts, e.Config.Hostname, ts, e.Config.Hostname),
 		0o640, "root", "adm", mtime,
 	)
@@ -387,7 +406,7 @@ func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) 
 	)
 }
 
-func (e *Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
+func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	// Real riscv64 ELF header stub for admin tools not bundled in the minimal
 	// Debian base tarball so `which`, `command -v`, and `file` behave like a
 	// full Debian 13 RISC-V server.
