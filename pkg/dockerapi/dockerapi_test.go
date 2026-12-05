@@ -109,14 +109,13 @@ func TestRecon(t *testing.T) {
 		len(info.Warnings) != 1 || !strings.Contains(info.Warnings[0], "without encryption") {
 		t.Errorf("info = %+v, %v", info, err)
 	}
-	for target, want := range map[string]string{
-		"/v1.12/version": "client version 1.12 is too old. Minimum supported API version is 1.24",
-		"/v1.99/version": "client version 1.99 is too new. Maximum supported API version is 1.47",
-		"/nope":          `{"message":"page not found"}`,
-	} {
-		if got := do(a, rec, http.MethodGet, target, ""); got.Code < 400 || !strings.Contains(got.Body.String(), want) {
-			t.Errorf("GET %s = %d %q, want %q", target, got.Code, got.Body.String(), want)
+	for _, target := range []string{"/v1.12/version", "/v1.99/version"} {
+		if got := do(a, rec, http.MethodGet, target, ""); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"Version":"27.3.1"`) {
+			t.Errorf("GET %s = %d %q, want 200 with version", target, got.Code, got.Body.String())
 		}
+	}
+	if got := do(a, rec, http.MethodGet, "/nope", ""); got.Code != http.StatusNotFound || !strings.Contains(got.Body.String(), `{"message":"page not found"}`) {
+		t.Errorf("GET /nope = %d %q, want 404", got.Code, got.Body.String())
 	}
 	var cs []containerSummary
 	if err := json.Unmarshal(do(a, rec, http.MethodGet, "/containers/json", "").Body.Bytes(), &cs); err != nil ||

@@ -17,7 +17,9 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/luci"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -127,6 +129,11 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 // /etc/banner (with no Last login line).
 func (*Env) LoginBanner(_ time.Time) string {
 	return "BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) built-in shell (ash)\n\n" + openwrtBanner
+}
+
+// WebSites implements webapp.Host: uhttpd serving LuCI on port 80.
+func (e *Env) WebSites() []webapp.Site {
+	return []webapp.Site{{App: luci.App{Hostname: e.Config.Hostname}, Port: 80}}
 }
 
 // Info implements env.Persona.

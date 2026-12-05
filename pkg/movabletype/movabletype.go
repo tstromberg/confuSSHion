@@ -1,5 +1,6 @@
 // Package movabletype simulates a Movable Type install served as CGI by
-// Apache and left unfinished, so its setup wizard is reachable. The wizard's
+// Apache and left unfinished, so its setup wizard is reachable. The XML-RPC
+// endpoint evaluates handler names as Perl (CVE-2021-20837). The wizard's
 // mail step pipes a test message to the submitted sendmail_path through a
 // shell ("WizardShell", CVE-2026-125615), running shell syntax in it as the
 // web server's user.
@@ -120,6 +121,8 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	switch {
 	case path.Base(p) == "mt-wizard.cgi" && strings.HasPrefix(p, "/cgi-bin/"):
 		return a.wizard(r, body, run)
+	case p == "/cgi-bin/mt/mt-xmlrpc.cgi":
+		return a.xmlrpc(r, body, run)
 	case p == "/cgi-bin/mt/mt.cgi" || p == "/cgi-bin/mt/mt-check.cgi":
 		// With no mt-config.cgi yet, every MT script sends visitors to the wizard.
 		h := a.cgiHeader()

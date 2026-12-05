@@ -400,7 +400,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/usr/lpp/bos/README", "IBM AIX Version 7.3 Technology Level 2 ("+oslevelFull+")\n")
 
 	for _, name := range []string{
-		"ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"bash", "ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "oslevel", "lparstat",
 		"vmstat", "svmon", "iostat", "getconf", "uptime", "w", "who", "id", "whoami", "logname",
 		"groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",

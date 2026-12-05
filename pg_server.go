@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
 	"net"
@@ -22,9 +23,10 @@ const (
 )
 
 // startPGDecoy serves the active persona's PostgreSQL server, if it runs
-// one, on port (or the systemd-passed listener ln). Connections while a
-// persona without PostgreSQL is active are closed, as a closed port would.
-func startPGDecoy(ctx context.Context, h *holodeck.Holodeck, host string, port int, ln net.Listener) {
+// one, on port (or the systemd-passed listener ln), upgrading to TLS with
+// tlsCfg on SSLRequest when non-nil. Connections while a persona without
+// PostgreSQL is active are closed, as a closed port would.
+func startPGDecoy(ctx context.Context, h *holodeck.Holodeck, host string, port int, ln net.Listener, tlsCfg *tls.Config) {
 	if ln == nil && port <= 0 {
 		return
 	}
@@ -60,27 +62,27 @@ func startPGDecoy(ctx context.Context, h *holodeck.Holodeck, host string, port i
 			}
 			go func() {
 				defer func() { <-slots }()
-				servePG(ctx, h, nc)
+				servePG(ctx, h, nc, tlsCfg)
 			}()
 		}
 	}()
 }
 
 // servePG serves one connection as the active persona's PostgreSQL server.
-func servePG(ctx context.Context, h *holodeck.Holodeck, nc net.Conn) {
+func servePG(ctx context.Context, h *holodeck.Holodeck, nc net.Conn, tlsCfg *tls.Config) {
 	host, ok := h.Persona().(pgsql.Host)
 	var inst *pgsql.Instance
 	if ok {
 		inst = host.PostgreSQL()
 	}
 	if inst == nil {
-		klog.V(1).Infof("pgsql connection from %s closed: persona runs no PostgreSQL", nc.RemoteAddr())
+		klog.Infof("pgsql connection from=%s closed: active persona runs no PostgreSQL", nc.RemoteAddr())
 		_ = nc.Close() //nolint:errcheck // nothing listens here on this persona
 		return
 	}
 	b := &pgBackend{ctx: ctx, h: h, user: inst.Account.Name, remote: nc.RemoteAddr().String(), local: nc.LocalAddr().String()}
 	klog.Infof("pgsql connection from=%s local=%s", b.remote, b.local)
-	inst.ServeConn(ctx, nc, b)
+	inst.ServeConnTLS(ctx, nc, tlsCfg, b)
 	b.flush(ctx)
 	klog.Infof("pgsql connection from=%s closed role=%q statements=%d", b.remote, b.role, b.statements)
 }
@@ -107,7 +109,7 @@ func (b *pgBackend) Login(user, password, app string, known bool) bool {
 	b.mu.Lock()
 	b.role, b.app = user, app
 	b.mu.Unlock()
-	return b.h.CheckPassword(b.ctx, "pgsql/password", b.remote, app, user, password, known)
+	return b.h.CheckPasswordFirst(b.ctx, "pgsql/password", b.remote, app, user, password, known)
 }
 
 func (b *pgBackend) request(stmt string) holodeck.ExecRequest {

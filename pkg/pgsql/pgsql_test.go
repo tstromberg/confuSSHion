@@ -3,10 +3,17 @@ package pgsql
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"errors"
 	"io"
 	"io/fs"
+	mathbig "math/big"
 	"net"
 	"strings"
 	"sync"
@@ -275,6 +282,71 @@ func TestSSLRequestDeclined(t *testing.T) {
 	}
 	if ms := c.login(); ms[len(ms)-1].body[0] != 'I' {
 		t.Errorf("not ready after login: %v", ms)
+	}
+}
+
+func TestSSLRequestUpgradesTLS(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: mathbig.NewInt(1),
+		Subject:      pkix.Name{CommonName: "db01"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+	}
+
+	rawCli, rawSrv := net.Pipe()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		testInstance().ServeConnTLS(ctx, addrConn{rawSrv, "198.51.100.9:40001"}, tlsCfg, newBackend())
+		close(done)
+	}()
+	t.Cleanup(func() {
+		rawCli.Close() //nolint:errcheck // test cleanup
+		cancel()
+		<-done
+	})
+
+	// Send SSLRequest and expect 'S' followed by a successful TLS handshake + login.
+	if _, err := rawCli.Write(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, 8), sslRequest)); err != nil {
+		t.Fatal(err)
+	}
+	var ack [1]byte
+	if _, err := io.ReadFull(rawCli, ack[:]); err != nil || ack[0] != 'S' {
+		t.Fatalf("SSLRequest answer = %q, %v; want S", ack[0], err)
+	}
+	tlsCli := tls.Client(rawCli, &tls.Config{InsecureSkipVerify: true})
+	if err := tlsCli.HandshakeContext(t.Context()); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	c := &pgClient{t: t, nc: tlsCli, r: bufio.NewReader(tlsCli)}
+	if ms := c.login(); ms[len(ms)-1].body[0] != 'I' {
+		t.Fatalf("not ready after TLS login: %v", ms)
+	}
+	if got := rows(c.query("SELECT current_user;")); len(got) != 1 || got[0][0] != "postgres" {
+		t.Errorf("current_user over TLS = %q", got)
+	}
+}
+
+func TestCommonPGRoleLogin(t *testing.T) {
+	c := dial(t, testInstance(), newBackend(), "198.51.100.8:40002")
+	c.startup("user", "admin")
+	c.until('R')
+	c.send('p', "postgres\x00")
+	ms := c.until('Z')
+	if ms[len(ms)-1].body[0] != 'I' {
+		t.Fatalf("admin login not ready: %v", ms)
 	}
 }
 

@@ -40,6 +40,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 		"use strict;\nuse lib $ENV{MT_HOME} ? \"$ENV{MT_HOME}/lib\" : 'lib';\n"
 	put(join(a.CGIDir, "mt.cgi"), 0o755, cgi+"use MT::Bootstrap App => 'MT::App::CMS';\n")
 	put(join(a.CGIDir, "mt-wizard.cgi"), 0o755, cgi+"use MT::Bootstrap App => 'MT::App::Wizard';\n")
+	put(join(a.CGIDir, "mt-xmlrpc.cgi"), 0o755, cgi+"use MT::Bootstrap App => 'MT::XMLRPCServer';\n")
 	put(join(a.CGIDir, "mt-check.cgi"), 0o755, cgi+"use MT::Bootstrap App => 'MT::App::Wizard', Mode => 'check';\n")
 	put(join(a.CGIDir, "mt-config.cgi-original"), 0o644, "## Movable Type Configuration File                   ##\n"+
 		"## Rename this file to mt-config.cgi and edit the settings below. ##\n\nCGIPath        /cgi-bin/mt/\nStaticWebPath  /mt-static/\n"+

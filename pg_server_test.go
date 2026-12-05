@@ -107,15 +107,16 @@ func TestPGDecoy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startPGDecoy(ctx, h, "", 0, ln)
+	startPGDecoy(ctx, h, "", 0, ln, nil)
 	addr := ln.Addr().String()
 
-	if _, errs := dialPG(t, addr, "123456"); len(errs) == 0 || errs[0] != `password authentication failed for user "postgres"` {
-		t.Fatalf("first login errors = %q, want a refusal", errs)
-	}
+	// PostgreSQL accepts the first login even when SSH uses AuthSecond, then pins the IP to that credential.
 	c, errs := dialPG(t, addr, "postgres")
 	if len(errs) > 0 {
-		t.Fatalf("second login errors = %q", errs)
+		t.Fatalf("first login errors = %q", errs)
+	}
+	if _, wrongErrs := dialPG(t, addr, "wrongpw"); len(wrongErrs) == 0 || wrongErrs[0] != `password authentication failed for user "postgres"` {
+		t.Fatalf("pinned wrong-password errors = %q, want a refusal", wrongErrs)
 	}
 	for _, q := range []string{"DROP TABLE IF EXISTS abroxu", "CREATE TABLE abroxu(cmd_output text)", "COPY abroxu FROM PROGRAM 'id'"} {
 		c.send('Q', q+"\x00")
@@ -150,7 +151,7 @@ func TestPGDecoy(t *testing.T) {
 			break
 		}
 	}
-	if len(attempts) != 2 || attempts[0].Method != "pgsql/password" || attempts[0].Accepted || !attempts[1].Accepted || attempts[1].Secret != "postgres" {
+	if len(attempts) != 2 || attempts[0].Method != "pgsql/password" || !attempts[0].Accepted || attempts[0].Secret != "postgres" || attempts[1].Accepted {
 		t.Errorf("auth attempts = %+v", attempts)
 	}
 	var transcript string

@@ -259,8 +259,9 @@ func run() error {
 
 	// Atomdrift fetches public artifacts, such as pulled images, itself.
 	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
-	startWebDecoy(ctx, h, onPackage, *webListenFlag, webPorts, sockets.web, filepath.Dir(baseKeyPath))
-	startPGDecoy(ctx, h, *webListenFlag, *pgPortFlag, sockets.pg)
+	certDir := filepath.Dir(baseKeyPath)
+	startWebDecoy(ctx, h, onPackage, *webListenFlag, webPorts, sockets.web, certDir)
+	startPGDecoy(ctx, h, *webListenFlag, *pgPortFlag, sockets.pg, personaTLSConfig(h, certDir))
 	startStyxDecoy(ctx, h, *webListenFlag, *styxPortFlag, sockets.styx)
 
 	if *rotateFlag > 0 {

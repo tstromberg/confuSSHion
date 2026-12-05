@@ -9,12 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/leftovers"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Respond answers r as Metabase, recording logins, setup attempts, probes of
-// the leaked setup token, and connection tests through run.
+// the leaked setup token, and connection tests through run. Old PHP pages
+// that scanners look for answer beside it.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if resp, ok := leftovers.Respond(r, body, a.User, run); ok {
+		return resp
+	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {

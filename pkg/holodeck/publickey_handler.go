@@ -124,12 +124,33 @@ func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 // as a real host's services have their own accounts. known reports whether
 // the service has an account named user; unknown users are always refused.
 func (h *Holodeck) CheckPassword(ctx context.Context, method, remoteAddr, clientVersion, user, password string, known bool) bool {
+	return h.checkServicePassword(ctx, method, remoteAddr, clientVersion, user, password, known, false)
+}
+
+// CheckPasswordFirst accepts the first password attempt (including empty
+// passwords) for known accounts on services like PostgreSQL where single-shot
+// scanners disconnect if the initial login is rejected, while still enforcing
+// per-IP credential pinning and recording every attempt.
+func (h *Holodeck) CheckPasswordFirst(ctx context.Context, method, remoteAddr, clientVersion, user, password string, known bool) bool {
+	return h.checkServicePassword(ctx, method, remoteAddr, clientVersion, user, password, known, true)
+}
+
+func (h *Holodeck) checkServicePassword(ctx context.Context, method, remoteAddr, clientVersion, user, password string, known, acceptFirst bool) bool {
 	remoteIP := hostIP(remoteAddr)
 	accepted, reason := false, "no such account"
 	if h.requirePubKey {
 		reason = "public key auth required"
 	} else if known {
-		accepted, reason = h.shouldAcceptSecret(ctx, remoteIP+"|"+method, user, password)
+		key := remoteIP + "|" + method
+		if acceptFirst {
+			if locked := h.lookupLockedCred(ctx, key); locked.user != "" {
+				accepted, reason = matchLockedCred(key, locked, user, "password", password)
+			} else {
+				accepted, reason = h.checkOrClaimCred(ctx, key, user, "password", password)
+			}
+		} else {
+			accepted, reason = h.shouldAcceptSecret(ctx, key, user, password)
+		}
 	}
 	h.sleepAuthDelay(ctx, accepted)
 	klog.Infof("%s auth user=%q from=%q client=%q accepted=%t password=%q reason=%q",

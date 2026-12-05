@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"k8s.io/klog/v2"
 )
 
 // Protocol limits and codes.
@@ -49,15 +52,22 @@ type conn struct {
 
 // ServeConn speaks the PostgreSQL protocol on nc as this server until the
 // client leaves, with b deciding logins and running what it asks. It closes
-// nc.
+// nc. SSLRequest is declined ('N') unless ServeConnTLS is used with a non-nil
+// TLS config.
 func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
+	i.ServeConnTLS(ctx, nc, nil, b)
+}
+
+// ServeConnTLS speaks the PostgreSQL protocol on nc, upgrading to TLS ('S') on
+// SSLRequest when tlsCfg is non-nil. It closes nc.
+func (i *Instance) ServeConnTLS(ctx context.Context, nc net.Conn, tlsCfg *tls.Config, b Backend) {
 	defer nc.Close() //nolint:errcheck // best-effort close
 	c := &conn{
 		r: bufio.NewReader(nc), w: bufio.NewWriter(nc),
 		statements: map[string]string{}, portals: map[string]string{}, described: map[string]*result{},
 	}
 	_ = nc.SetDeadline(time.Now().Add(authTimeout)) //nolint:errcheck // a failed deadline only delays the close
-	if !c.login(ctx, i, nc, b) {
+	if !c.login(ctx, i, nc, tlsCfg, b) {
 		return
 	}
 	// Like a real backend, replies to the extended query protocol wait in
@@ -79,15 +89,26 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 	}
 }
 
+func isKnownPGRole(user string) bool {
+	switch strings.ToLower(strings.TrimSpace(user)) {
+	case "postgres", "admin", "root", "pgadmin", "dbadmin", "pgsql", "postgresql":
+		return true
+	default:
+		return false
+	}
+}
+
 // login reads the startup packet, authenticates the client, and starts its
 // session, reporting whether it is logged in.
-func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, b Backend) bool {
-	params, ok := c.startup()
-	if !ok {
+func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, tlsCfg *tls.Config, b Backend) bool {
+	params, tlsUsed, err := c.startup(ctx, nc, tlsCfg)
+	if err != nil {
+		klog.Infof("pgsql handshake from=%s tls=%t failed: %v", nc.RemoteAddr(), tlsUsed, err)
 		return false
 	}
 	user, database, app := params["user"], params["database"], params["application_name"]
 	if user == "" {
+		klog.Infof("pgsql handshake from=%s tls=%t failed: missing user", nc.RemoteAddr(), tlsUsed)
 		c.fatal(&pgError{
 			Code: "28000", Message: "no PostgreSQL user name specified in startup packet",
 			File: "backend_startup.c", Line: 771, Routine: "ProcessStartupPacket",
@@ -95,18 +116,21 @@ func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, b Backend) b
 		return false
 	}
 	if database == "" {
-		database = user
+		database = "postgres"
 	}
 	c.auth(3) // cleartext password, as pg_hba.conf asks
-	if c.w.Flush() != nil {
+	if err := c.w.Flush(); err != nil {
+		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: flush auth prompt: %v", nc.RemoteAddr(), tlsUsed, user, database, err)
 		return false
 	}
 	typ, body, err := c.read()
 	if err != nil || typ != 'p' {
+		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: password read typ=%q err=%v",
+			nc.RemoteAddr(), tlsUsed, user, database, typ, err)
 		return false // scanners often hang up at the password prompt
 	}
 	password, _, _ := strings.Cut(string(body), "\x00")
-	if !b.Login(user, password, app, user == "postgres") {
+	if !b.Login(user, password, app, isKnownPGRole(user)) {
 		c.fatal(&pgError{
 			Code: "28P01", Message: `password authentication failed for user "` + user + `"`,
 			File: "auth.c", Line: 323, Routine: "auth_failed",
@@ -115,12 +139,14 @@ func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, b Backend) b
 	}
 	switch {
 	case database == "template0":
+		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: template0 refused", nc.RemoteAddr(), tlsUsed, user, database)
 		c.fatal(&pgError{
 			Code: "55000", Message: `database "template0" is not currently accepting connections`,
 			File: "postinit.c", Line: 334, Routine: "CheckMyDatabase",
 		})
 		return false
 	case !slices.Contains(i.databases(), database):
+		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: unknown database", nc.RemoteAddr(), tlsUsed, user, database)
 		c.fatal(&pgError{
 			Code: "3D000", Message: `database "` + database + `" does not exist`,
 			File: "postinit.c", Line: 1032, Routine: "InitPostgres",
@@ -154,36 +180,57 @@ func splitAddr(addr string) (host, port string) {
 	return h, p
 }
 
-// startup reads the startup packet, answering SSL and GSSAPI encryption
-// requests with N, and returns its parameters.
-func (c *conn) startup() (params map[string]string, ok bool) {
+// startup reads the startup packet, upgrading to TLS on SSLRequest when tlsCfg
+// is set (or answering 'N' otherwise), and returns its parameters.
+func (c *conn) startup(ctx context.Context, nc net.Conn, tlsCfg *tls.Config) (params map[string]string, tlsUsed bool, err error) {
 	for {
 		var hdr [8]byte
 		if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
-			return nil, false
+			return nil, tlsUsed, fmt.Errorf("read startup header: %w", err)
 		}
 		n := binary.BigEndian.Uint32(hdr[:4])
 		code := binary.BigEndian.Uint32(hdr[4:])
 		if n < 8 || n > maxStartup {
 			c.fatal(&pgError{Code: "08P01", Message: "invalid length of startup packet"})
-			return nil, false
+			return nil, tlsUsed, fmt.Errorf("invalid startup length %d", n)
 		}
 		body := make([]byte, n-8)
 		if _, err := io.ReadFull(c.r, body); err != nil {
-			return nil, false
+			return nil, tlsUsed, fmt.Errorf("read startup body: %w", err)
 		}
 		switch {
-		case code == sslRequest || code == gssEncRequest:
+		case code == sslRequest:
+			if tlsCfg != nil && !tlsUsed {
+				if err := c.w.WriteByte('S'); err != nil {
+					return nil, false, fmt.Errorf("write ssl S: %w", err)
+				}
+				if err := c.w.Flush(); err != nil {
+					return nil, false, fmt.Errorf("flush ssl S: %w", err)
+				}
+				tlsConn := tls.Server(nc, tlsCfg)
+				if err := tlsConn.HandshakeContext(ctx); err != nil {
+					return nil, false, fmt.Errorf("tls handshake: %w", err)
+				}
+				c.r = bufio.NewReader(tlsConn)
+				c.w = bufio.NewWriter(tlsConn)
+				tlsUsed = true
+				continue
+			}
 			if c.w.WriteByte('N') != nil || c.w.Flush() != nil {
-				return nil, false
+				return nil, tlsUsed, errors.New("write ssl N failed")
+			}
+			continue
+		case code == gssEncRequest:
+			if c.w.WriteByte('N') != nil || c.w.Flush() != nil {
+				return nil, tlsUsed, errors.New("write gss N failed")
 			}
 			continue
 		case code == cancelRequest:
-			return nil, false
+			return nil, tlsUsed, errors.New("cancel request")
 		case code>>16 != 3:
 			msg := fmt.Sprintf("unsupported frontend protocol %d.%d: server supports 3.0 to 3.0", code>>16, code&0xffff)
 			c.fatal(&pgError{Code: "0A000", Message: msg})
-			return nil, false
+			return nil, tlsUsed, errors.New(msg)
 		default:
 		}
 		params = map[string]string{}
@@ -206,7 +253,7 @@ func (c *conn) startup() (params map[string]string, ok bool) {
 			}
 			c.msg('v', parts...)
 		}
-		return params, true
+		return params, tlsUsed, nil
 	}
 }
 

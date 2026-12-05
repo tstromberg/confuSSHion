@@ -55,12 +55,12 @@ func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Resp
 	p := path.Clean("/" + r.URL.Path)
 	rq := &request{a: a, r: r, run: run, key: clientKey(r.RemoteAddr), version: a.Engine.APIVersion, body: body}
 	if v, rest, ok := splitVersion(p); ok {
+		// Accept older and newer client API prefixes so hardcoded botnets and
+		// newer Docker CLIs are not turned away at the version check.
 		if compareVersions(v, a.Engine.MinAPIVersion) < 0 {
-			return a.errorf(http.StatusBadRequest, "client version %s is too old. Minimum supported API version is %s, "+
-				"please upgrade your client to a newer version", v, a.Engine.MinAPIVersion)
-		}
-		if compareVersions(v, a.Engine.APIVersion) > 0 {
-			return a.errorf(http.StatusBadRequest, "client version %s is too new. Maximum supported API version is %s", v, a.Engine.APIVersion)
+			v = a.Engine.MinAPIVersion
+		} else if compareVersions(v, a.Engine.APIVersion) > 0 {
+			v = a.Engine.APIVersion
 		}
 		rq.version, p = v, rest
 	}

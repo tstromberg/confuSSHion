@@ -88,8 +88,8 @@ var (
 		},
 		"os2": {
 			label:     "ArcaOS OS/2 Window",
-			menuLeft:  "",
-			menuRight: "",
+			menuLeft:  "Ctrl+Esc = Window List",
+			menuRight: "Type HELP = help",
 			card: osCardPalette{
 				bg: "#000000", panel: "#0c1a2e", border: "#5a7fbf", accent: "#7fb3ff",
 				fg: "#e8e8e8", muted: "#b8c0cc", cmdBG: "#000000", cmd: "#ffffff", roast: "#ffd166",

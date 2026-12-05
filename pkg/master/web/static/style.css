@@ -313,7 +313,7 @@ main { display: block; }
 .term-cde .tb-c { order: 3; }
 .term-cde .term-menu { box-shadow: inset 1px 1px 0 #e3e5ee, inset -1px -1px 0 #5d6178; }
 
-/* --- family: twm (X11 twm / xterm: FreeBSD, NetBSD, Inferno) --- */
+/* --- family: twm (X11 twm / xterm: FreeBSD, NetBSD) --- */
 .term-twm { --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020; --ff: "Cousine", monospace; --fz: 0.96; --fbd: 2px solid var(--bc); }
 .term-twm .term-bar { gap: 5px; height: 18px; padding: 0 3px; background: var(--tb); color: var(--tf); border-bottom: 1px solid var(--bc); font: 700 11px/18px Helvetica, Arial, sans-serif; }
 .term-twm .tb-a, .term-twm .tb-c { display: flex; width: 11px; height: 11px; border: 1px solid var(--tf); }
@@ -388,7 +388,7 @@ main { display: block; }
 .term-wt .tb-c { display: flex; align-self: stretch; align-items: center; margin-left: auto; padding: 0 10px; font-size: 10px; white-space: pre; }
 .term-wt .tb-c::before { content: "\2500     \25A1     \2715"; }
 
-/* --- family: win32 (Windows NT 4 / OS/2 classic frames) --- */
+/* --- family: win32 (Windows NT 4 classic frame) --- */
 .term-win32 {
   --tb: #000080; --tf: #fff; --bg: #000; --pc: #c0c0c0; --cm: #fff; --out: #c0c0c0; --er: #ff5555;
   --ff: "Cousine", "Lucida Console", monospace; --fz: 0.96;
@@ -442,6 +442,103 @@ main { display: block; }
 .term-rio { --bg: #fff; --pc: #000; --cm: #000; --out: #333; --er: #990000; --ff: "Go Mono", monospace; --fz: 0.94; --fbd: 4px solid #55aaaa; }
 .term-rio .term-bar { display: none; }
 
+/* --- family: os2 (ArcaOS / OS/2 Presentation Manager "OS/2 Window") --- */
+.term-os2 {
+  --tb: linear-gradient(90deg, #0d3673 0%, #1c5aa6 55%, #4787cf 100%);
+  --tf: #fff;
+  --mb: #000080; --mf: #7ee8ff;
+  --bg: #000; --pc: #9ad0ff; --cm: #fff; --out: #d4d4d4; --er: #ff6060;
+  --ff: "IBM Plex Mono", ui-monospace, monospace; --fz: 0.96;
+  --fb: #c8c8c8; --fp: 4px; --fbd: 1px solid #1e1e1e;
+  --fs: inset 1px 1px 0 #f4f4f4, inset -1px -1px 0 #6c6c6c, inset 2px 2px 0 #d8d8d8, inset -2px -2px 0 #8a8a8a;
+  --sbg: #c4c4c4; --sth: #dcdcdc; --sbd: #505050;
+}
+.term-os2 .term-bar {
+  height: 19px; background: var(--tb); color: var(--tf);
+  border: 1px solid #303030; border-bottom: 1px solid #181818;
+  font: 700 11px/17px "Helvetica Neue", Helvetica, Arial, sans-serif;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+}
+.term-os2 .term-title { flex: 1; text-align: center; padding: 0 6px; }
+.term-os2 .tb-a, .term-os2 .tb-b, .term-os2 .tb-c, .term-os2 .tb-d {
+  display: flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; background: #d6d6d6; color: #111;
+  box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #686868;
+  text-shadow: none;
+}
+.term-os2 .tb-a { border-right: 1px solid #303030; }
+.term-os2 .tb-a::before {
+  content: ""; width: 10px; height: 8px; background: #000;
+  border: 1px solid #303030; border-top: 2px solid #1c5aa6;
+  box-shadow: inset 0 -1px 0 #808080;
+}
+.term-os2 .tb-b, .term-os2 .tb-c, .term-os2 .tb-d { border-left: 1px solid #303030; }
+.term-os2 .tb-b::before { content: ""; width: 5px; height: 5px; border: 1px solid #1a1a1a; background: #f2f2f2; }
+.term-os2 .tb-c::before { content: ""; width: 9px; height: 9px; border: 1px solid #1a1a1a; border-top-width: 2px; background: #f2f2f2; }
+.term-os2 .tb-d { background: linear-gradient(#e6d2d2, #cca8a8); color: #6e1414; font: 700 12px/1 Arial, sans-serif; }
+.term-os2 .tb-d::before { content: "\00D7"; }
+.term-os2 .term-menu {
+  height: 16px; padding: 0 6px;
+  border-left: 1px solid #303030; border-right: 1px solid #303030; border-bottom: 1px solid #1c4c88;
+  font: 400 10px/16px var(--ff);
+}
+.term-os2.term-full .term-menu { height: 20px; font-size: 11.5px; line-height: 20px; }
+.term-os2 .term-view { border: 1px solid #303030; border-top: 0; }
+.term-os2 .term-scroll {
+  display: block; width: 12px; padding: 1px;
+  background: repeating-conic-gradient(#c8c8c8 0% 25%, #b6b6b6 0% 50%) 0 0 / 2px 2px;
+  border-left: 1px solid var(--sbd);
+}
+.term-os2 .term-scroll span {
+  height: 44%; background: var(--sth); border: 0;
+  box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #686868;
+}
+
+/* --- family: inferno (Inferno Fourth Edition wm/wm + wm/sh Limbo Tk) --- */
+.term-inferno {
+  --tb: #2c3e8c; --tf: #fff;
+  --bg: #fffff4; --pc: #2c3e8c; --cm: #111; --out: #3f474a; --er: #a81c1c;
+  --ff: "Go Mono", ui-monospace, monospace; --fz: 0.94;
+  --fb: #cfdddd; --fp: 3px; --fbd: 1px solid #1c2c30;
+  --fs: inset 1px 1px 0 #f0f7f7, inset -1px -1px 0 #6e8282;
+  --sbg: #c2d4d4; --sth: #e4eeee; --sbd: #6e8282;
+}
+.term-inferno .term-bar {
+  gap: 2px; height: 19px; padding: 1px 2px 1px 6px; margin-bottom: 2px;
+  background: var(--tb); color: var(--tf);
+  border: 1px solid #1a2558;
+  font: 700 11px/17px Helvetica, Arial, sans-serif;
+}
+.term-inferno .term-title { flex: 1; }
+.term-inferno .tb-b, .term-inferno .tb-c, .term-inferno .tb-d {
+  display: flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; background: #d6e2e2; color: #111;
+  box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #607070;
+}
+.term-inferno .tb-b { align-items: flex-end; padding-bottom: 3px; }
+.term-inferno .tb-b::before { content: ""; width: 7px; height: 3px; background: #1e2d34; }
+.term-inferno .tb-c { position: relative; }
+.term-inferno .tb-c::before { content: ""; width: 8px; height: 8px; border: 1px solid #1e2d34; background: #eff6f6; }
+.term-inferno .tb-c::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 4px; height: 4px;
+  border: 1px solid #1e2d34; background: #2c3e8c;
+}
+.term-inferno .tb-d { color: #9e1b1b; font: 700 12px/1 Helvetica, Arial, sans-serif; }
+.term-inferno .tb-d::before { content: "\00D7"; }
+.term-inferno .term-view {
+  border: 1px solid #6e8282;
+  box-shadow: inset 1px 1px 0 #7a8e8e, inset -1px -1px 0 #fff;
+}
+.term-inferno .term-scroll {
+  display: block; order: -1; width: 11px; padding: 2px 1px;
+  background: var(--sbg); border-left: 0; border-right: 1px solid var(--sbd);
+  box-shadow: inset 1px 1px 0 #8fa3a3;
+}
+.term-inferno .term-scroll span {
+  height: 36%; background: var(--sth); border: 0;
+  box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #5f7373;
+}
+
 /* ---------- skins ---------- */
 
 /* CDE / Motif */
@@ -475,7 +572,6 @@ main { display: block; }
 /* twm / xterm */
 [data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #fff; }
 [data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
-[data-os-term="inferno"] { --bc: #2b2b7a; --tb: #3c3c9e; --tf: #fff; --bg: #fff; --ff: "Go Mono", monospace; --fz: 0.94; }
 
 /* glass terminals */
 [data-os-term="ultrix"] { --bg: #140c00; --pc: #d99000; --cm: #ffd98a; --out: #e09a00; --er: #ff8a5c; --ts: 0 0 5px rgba(255, 176, 0, 0.4); }
@@ -491,7 +587,7 @@ main { display: block; }
 /* Windows, OS/2 */
 [data-os-term="windows"] { --tb: #202020; }
 [data-os-term="winnt"] { --tb: #000080; }
-[data-os-term="os2"] { --tb: #1d4f91; --bg: #000; --pc: #c0c0c0; --out: #c0c0c0; }
+[data-os-term="os2"] { --tb: linear-gradient(90deg, #0d3673 0%, #1c5aa6 55%, #4787cf 100%); --bg: #000; }
 
 /* GNOME and friends */
 [data-os-term="ubuntu"] {
@@ -531,3 +627,4 @@ main { display: block; }
 [data-os-term="astra"] { --bg: #000; }
 [data-os-term="nextstep"] { --bg: #fff; }
 [data-os-term="plan9"] { --bg: #fff; }
+[data-os-term="inferno"] { --tb: #2c3e8c; --bg: #fffff4; }

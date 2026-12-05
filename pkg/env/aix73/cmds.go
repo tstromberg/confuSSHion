@@ -33,6 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	reg(shell.Sh, "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/sh", "/bin/ksh", "/bin/sh")
+	reg(shell.Bash, "/usr/bin/bash", "/bin/bash") // in the base system since AIX 7.3
 	reg(debianriscv.CmdLs, "/usr/bin/ls")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
