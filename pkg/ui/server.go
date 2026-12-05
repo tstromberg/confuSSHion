@@ -141,17 +141,31 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var attempts []store.AuthAttempt
-	var requests []store.SSHRequest
+	var sshRequests []store.SSHRequest
+	type httpHeaderRow struct {
+		TS    time.Time
+		Name  string
+		Value string
+	}
+	var httpHeaders []httpHeaderRow
 	if connectionID != "" {
 		attempts, err = s.store.ListAuthAttempts(r.Context(), connectionID)
 		if err != nil {
 			http.Error(w, "Error loading authentication attempts", http.StatusInternalServerError)
 			return
 		}
-		requests, err = s.store.ListSSHRequests(r.Context(), connectionID)
-		if err != nil {
-			http.Error(w, "Error loading SSH requests", http.StatusInternalServerError)
+		allReqs, reqErr := s.store.ListSSHRequests(r.Context(), connectionID)
+		if reqErr != nil {
+			http.Error(w, "Error loading client requests", http.StatusInternalServerError)
 			return
+		}
+		for _, req := range allReqs {
+			if req.Type == "http-header" {
+				name, val, _ := strings.Cut(req.Value, ": ")
+				httpHeaders = append(httpHeaders, httpHeaderRow{TS: req.TS, Name: name, Value: val})
+				continue
+			}
+			sshRequests = append(sshRequests, req)
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -163,6 +177,7 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		ConnectionID string
 		Attempts     []store.AuthAttempt
 		Requests     []store.SSHRequest
+		HTTPHeaders  []httpHeaderRow
 	}{
 		Title:        fmt.Sprintf("Session %s", sid),
 		Time:         time.Now().UTC(),
@@ -170,7 +185,8 @@ func (s *Server) handleSessionDetail(w http.ResponseWriter, r *http.Request) {
 		SampleRefs:   refs,
 		ConnectionID: connectionID,
 		Attempts:     attempts,
-		Requests:     requests,
+		Requests:     sshRequests,
+		HTTPHeaders:  httpHeaders,
 	})
 	if err != nil {
 		klog.Errorf("Template error: %v", err)
@@ -281,6 +297,13 @@ LLM Calls: {{.Session.LLMCalls}}
 
     <h2>Authentication Attempts</h2>
     {{template "attempts" .Attempts}}
+    {{if .HTTPHeaders}}
+    <h2>Client HTTP Headers</h2>
+    <table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Header</th><th>Value</th></tr>
+    {{range .HTTPHeaders}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td><code>{{.Name}}</code></td><td><pre>{{.Value}}</pre></td></tr>{{end}}
+    </table>
+    {{end}}
+    {{if or .Requests (not .HTTPHeaders)}}
     <h2>Client SSH Channel Requests</h2>
     <p>Requests are shared across channels on this connection; payloads are hexadecimal.</p>
     <table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Type</th><th>Value</th>` +
@@ -288,6 +311,7 @@ LLM Calls: {{.Session.LLMCalls}}
     {{range .Requests}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td>{{.Type}}</td><td><pre>{{.Value}}</pre></td>` +
 	`<td>{{.WantReply}}</td><td><code>{{.Payload}}</code></td></tr>{{end}}
     </table>
+    {{end}}
 
     <h2>Events</h2>
     <pre>

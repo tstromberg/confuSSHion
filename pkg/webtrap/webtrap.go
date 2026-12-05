@@ -8,14 +8,21 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"k8s.io/klog/v2"
 )
 
-const maxRequestBodyBytes = 64 << 10
+const (
+	maxRequestBodyBytes = 64 << 10
+	maxHeaderCount      = 64
+	maxHeaderValueBytes = 2048
+	maxLogHeadersBytes  = 1024
+)
 
 // Runner executes simulated commands and records HTTP sessions in Holodeck.
 // *holodeck.Holodeck implements Runner directly.
@@ -99,11 +106,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if status == 0 {
 			status = http.StatusOK
 		}
+		klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
+			r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, resp.Body) //nolint:errcheck // best-effort HTTP response
 		return
 	}
 
+	klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
+		r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), http.StatusNotFound, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 	if s.ServerHeader != "" {
 		w.Header().Set("Server", s.ServerHeader)
 	}
@@ -114,24 +125,73 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, notFound, html.EscapeString(r.URL.Path)) //nolint:errcheck // best-effort HTTP response
 }
 
-// formatHTTPExchange builds a concise request summary stored in session events.
-func formatHTTPExchange(r *http.Request, body []byte) string {
+// collectHTTPHeaders extracts all client-supplied HTTP request headers in
+// deterministic order (Host first, then sorted header names with all values
+// preserved, plus Transfer-Encoding when omitted from r.Header).
+func collectHTTPHeaders(r *http.Request) []holodeck.HTTPHeader {
+	out := make([]holodeck.HTTPHeader, 0, len(r.Header)+2)
+	appendHdr := func(name, val string) {
+		if len(out) >= maxHeaderCount {
+			return
+		}
+		if len(val) > maxHeaderValueBytes {
+			val = val[:maxHeaderValueBytes] + "...(truncated)"
+		}
+		out = append(out, holodeck.HTTPHeader{Name: name, Value: val})
+	}
+	if r.Host != "" {
+		appendHdr("Host", r.Host)
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Header)) {
+		for _, v := range r.Header[k] {
+			appendHdr(k, v)
+		}
+	}
+	if len(r.TransferEncoding) > 0 && r.Header.Get("Transfer-Encoding") == "" {
+		appendHdr("Transfer-Encoding", strings.Join(r.TransferEncoding, ", "))
+	}
+	return out
+}
+
+func formatHTTPHeadersSummary(hdrs []holodeck.HTTPHeader) string {
+	var b strings.Builder
+	for i, h := range hdrs {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		entry := h.Name + ": " + h.Value
+		if b.Len()+len(entry) > maxLogHeadersBytes {
+			b.WriteString("...(truncated)")
+			break
+		}
+		b.WriteString(entry)
+	}
+	return b.String()
+}
+
+func buildExecRequest(r *http.Request, body []byte, user, authMethod, loginCmd, cmd string) holodeck.ExecRequest {
+	hdrs := collectHTTPHeaders(r)
+	return holodeck.ExecRequest{
+		RemoteAddr:    r.RemoteAddr,
+		LocalAddr:     localAddrFromRequest(r),
+		User:          user,
+		AuthMethod:    authMethod,
+		ClientVersion: r.UserAgent(),
+		LoginCommand:  loginCmd,
+		HTTPExchange:  formatHTTPExchange(r, hdrs, body),
+		HTTPHeaders:   hdrs,
+		Cmd:           cmd,
+		RXBytes:       int64(len(body)),
+	}
+}
+
+// formatHTTPExchange builds a request summary including all client headers and
+// a bounded body preview, stored in session events.
+func formatHTTPExchange(r *http.Request, hdrs []holodeck.HTTPHeader, body []byte) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s %s\n", r.Method, r.URL.RequestURI(), r.Proto)
-	if r.Host != "" {
-		fmt.Fprintf(&b, "Host: %s\n", r.Host)
-	}
-	if ua := r.UserAgent(); ua != "" {
-		fmt.Fprintf(&b, "User-Agent: %s\n", ua)
-	}
-	if ct := r.Header.Get("Content-Type"); ct != "" {
-		fmt.Fprintf(&b, "Content-Type: %s\n", ct)
-	}
-	if na := r.Header.Get("Next-Action"); na != "" {
-		fmt.Fprintf(&b, "Next-Action: %s\n", na)
-	}
-	if cookie := r.Header.Get("Cookie"); cookie != "" {
-		fmt.Fprintf(&b, "Cookie: %s\n", cookie)
+	for _, h := range hdrs {
+		fmt.Fprintf(&b, "%s: %s\n", h.Name, h.Value)
 	}
 	if len(body) > 0 {
 		preview := string(body)

@@ -20,6 +20,8 @@ SUPPORTS_TELNET=1
 HOST="${HOST:-}"
 PORT="${PORT:-22}"
 TELNET_PORT="${TELNET_PORT:-}"
+WEB_PORT="${WEB_PORT:-}"
+WEB_TLS_PORT="${WEB_TLS_PORT:-}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-8080}"
@@ -125,6 +127,12 @@ case "${PERSONA}" in
         PERSONA_DESC="DEC ULTRIX V4.5 RISC"
         HAS_BASE_IMAGE=0
         ;;
+    netlink-gpon)
+        BASE_SUBDIR="${BASE_SUBDIR:-netlink-gpon}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-GPON}"
+        PERSONA_DESC="Netlink GPON Router"
+        HAS_BASE_IMAGE=0
+        ;;
     random)
         BASE_SUBDIR="${BASE_SUBDIR:-random}"
         PERSONA_HOSTNAME=""
@@ -132,7 +140,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -198,17 +206,59 @@ if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] 
     PERSONA_HOSTNAME=""
 fi
 
-if [ -z "${TELNET_PORT}" ]; then
-    if [ "${SUPPORTS_TELNET}" = "1" ] && [ "${PORT}" -eq 22 ]; then
-        TELNET_PORT=23
-    else
-        TELNET_PORT=0
+# Declarative honeypot service-port registry.
+# Adding a new honeypot service port (e.g. FTP 21, SMTP 25, MySQL 3306) only
+# requires registering one line below (plus the matching flag & systemdListeners
+# role in main.go): systemd socket activation, service ExecStart flags, FreeBSD
+# rc.d flags, ss/sockstat conflict checks, and FreeBSD mac_portacl rules all
+# flow automatically from ACTIVE_PORTS and SERVICE_PORT_FLAGS.
+ACTIVE_PORTS=""
+ACTIVE_PORT_SPECS=""
+SERVICE_PORT_FLAGS=""
+
+register_service_port() {
+    svc_name="$1"
+    cli_flag="$2"
+    env_label="$3"
+    raw_val="$4"
+    default_on_22="$5"
+    required="$6"
+
+    if [ -z "${raw_val}" ]; then
+        if [ "${PORT}" -eq 22 ]; then
+            raw_val="${default_on_22}"
+        else
+            raw_val=0
+        fi
     fi
+
+    if [ "${required}" = "1" ]; then
+        validate_port "${raw_val}" "${env_label}" 0
+    else
+        validate_port "${raw_val}" "${env_label}" 1
+    fi
+
+    if [ "${raw_val}" -gt 0 ]; then
+        case " ${ACTIVE_PORTS} " in
+            *" ${raw_val} "*)
+                die "${env_label} (${raw_val}) conflicts with another enabled service port (${ACTIVE_PORT_SPECS})"
+                ;;
+        esac
+        ACTIVE_PORTS="${ACTIVE_PORTS:+${ACTIVE_PORTS} }${raw_val}"
+        ACTIVE_PORT_SPECS="${ACTIVE_PORT_SPECS:+${ACTIVE_PORT_SPECS} }${svc_name}:${raw_val}"
+    fi
+    SERVICE_PORT_FLAGS="${SERVICE_PORT_FLAGS:+${SERVICE_PORT_FLAGS} }${cli_flag}=${raw_val}"
+}
+
+DEFAULT_TELNET_PORT=0
+if [ "${SUPPORTS_TELNET}" = "1" ]; then
+    DEFAULT_TELNET_PORT=23
 fi
-validate_port "${TELNET_PORT}" "TELNET_PORT" 1
-if [ "${TELNET_PORT}" -gt 0 ] && [ "${TELNET_PORT}" -eq "${PORT}" ]; then
-    die "TELNET_PORT (${TELNET_PORT}) cannot equal PORT (${PORT})"
-fi
+
+register_service_port ssh    --port         PORT         "${PORT}"         22                    1
+register_service_port telnet --telnet-port  TELNET_PORT  "${TELNET_PORT}"  "${DEFAULT_TELNET_PORT}" 0
+register_service_port http   --web-port     WEB_PORT     "${WEB_PORT}"     80                    0
+register_service_port https  --web-tls-port WEB_TLS_PORT "${WEB_TLS_PORT}" 443                   0
 
 # Fail fast before SSH or go build if either required token (bots or llm) is missing.
 read_token_file() {
@@ -236,30 +286,18 @@ if [ -z "${LLM_TOKEN_VAL}" ]; then
     die "missing LLM API token (set LLM_API_KEY/GEMINI_API_KEY or create ${LLM_TOKEN_FILE})"
 fi
 
-if [ -n "${LISTEN}" ]; then
-    case "${LISTEN}" in
-        \[*\]) LISTEN_STREAM="${LISTEN}:${PORT}" ;;
-        *:*)   LISTEN_STREAM="[${LISTEN}]:${PORT}" ;;
-        *)     LISTEN_STREAM="${LISTEN}:${PORT}" ;;
-    esac
-else
-    LISTEN_STREAM="${PORT}"
-fi
-
-if [ "${TELNET_PORT}" -gt 0 ]; then
+format_listen_stream() {
+    p="$1"
     if [ -n "${LISTEN}" ]; then
         case "${LISTEN}" in
-            \[*\]) TELNET_LISTEN_STREAM="${LISTEN}:${TELNET_PORT}" ;;
-            *:*)   TELNET_LISTEN_STREAM="[${LISTEN}]:${TELNET_PORT}" ;;
-            *)     TELNET_LISTEN_STREAM="${LISTEN}:${TELNET_PORT}" ;;
+            \[*\]) printf '%s:%s' "${LISTEN}" "${p}" ;;
+            *:*)   printf '[%s]:%s' "${LISTEN}" "${p}" ;;
+            *)     printf '%s:%s' "${LISTEN}" "${p}" ;;
         esac
     else
-        TELNET_LISTEN_STREAM="${TELNET_PORT}"
+        printf '%s' "${p}"
     fi
-    TELNET_LISTEN_LINE="ListenStream=${TELNET_LISTEN_STREAM}"
-else
-    TELNET_LISTEN_LINE="# Telnet disabled for this persona/configuration."
-fi
+}
 
 if [ "${HTTP_PORT}" -gt 0 ]; then
     SOCKET_BIND_ALLOW="SocketBindAllow=tcp:${HTTP_PORT}"
@@ -340,14 +378,39 @@ else
     (umask 077 && COPYFILE_DISABLE=1 tar -cf "${TMPDIR_DEPLOY}/canaries.tar" -C "${CANARY_DIR}" .)
 fi
 
+write_deploy_conf() {
+    cat > "${TMPDIR_DEPLOY}/deploy.conf" <<EOF
+PORT=$(sh_quote "${PORT}")
+ACTIVE_PORTS=$(sh_quote "${ACTIVE_PORTS}")
+ACTIVE_PORT_SPECS=$(sh_quote "${ACTIVE_PORT_SPECS}")
+SERVICE_PORT_FLAGS=$(sh_quote "${SERVICE_PORT_FLAGS}")
+LISTEN=$(sh_quote "${LISTEN}")
+ISO_URL=$(sh_quote "${ISO_URL}")
+ELEVATE=$(sh_quote "${SUDO}")
+SERVICE_NAME=$(sh_quote "${SERVICE_NAME}")
+BASE_SUBDIR=$(sh_quote "${BASE_SUBDIR}")
+PERSONA_NAME=$(sh_quote "${PERSONA}")
+HAS_BASE_IMAGE=$(sh_quote "${HAS_BASE_IMAGE}")
+ROTATE_VAL=$(sh_quote "${ROTATE}")
+EOF
+}
+
 render_linux_units() {
     out_dir="$1"
-    sed \
-        -e "s|__LISTEN_STREAM__|${LISTEN_STREAM}|g" \
-        -e "s|__TELNET_LISTEN_LINE__|${TELNET_LISTEN_LINE}|g" \
-        -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
-        "${REPO_ROOT}/deploy/systemd/confusshion.socket" \
-        > "${out_dir}/${SERVICE_NAME}.socket"
+    streams_file="${out_dir}/listen_streams.conf"
+    : > "${streams_file}"
+    for p in ${ACTIVE_PORTS}; do
+        printf 'ListenStream=%s\n' "$(format_listen_stream "${p}")" >> "${streams_file}"
+    done
+    awk -v sfile="${streams_file}" -v svc="${SERVICE_NAME}" '
+        /__LISTEN_STREAMS__/ {
+            while ((getline line < sfile) > 0) print line
+            close(sfile)
+            next
+        }
+        { gsub(/__SERVICE_NAME__/, svc); print }
+    ' "${REPO_ROOT}/deploy/systemd/confusshion.socket" > "${out_dir}/${SERVICE_NAME}.socket"
+    rm -f "${streams_file}"
 
     if [ "${HAS_BASE_IMAGE}" = "1" ]; then
         sed \
@@ -368,8 +431,7 @@ render_linux_units() {
         -e "s|__BASE_FLAG__|${BASE_FLAG}|g" \
         -e "s|__READ_ONLY_BASE_LINE__|${READ_ONLY_BASE_LINE}|g" \
         -e "s|__ROTATE__|${ROTATE}|g" \
-        -e "s|__PORT__|${PORT}|g" \
-        -e "s|__TELNET_PORT__|${TELNET_PORT}|g" \
+        -e "s|__PORT_FLAGS__|${SERVICE_PORT_FLAGS}|g" \
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
@@ -387,14 +449,8 @@ set -eu
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 STAGE="$1"
-PORT="$2"
-LISTEN="$3"
-ISO_URL="$4"
-ELEVATE="${5:-}"
-SERVICE_NAME="$6"
-BASE_SUBDIR="$7"
-PERSONA_NAME="$8"
-TELNET_PORT="${11:-0}"
+# shellcheck disable=SC1091
+. "${STAGE}/deploy.conf"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -420,7 +476,7 @@ REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
 
 if command -v ss >/dev/null 2>&1; then
-    for CHECK_PORT in "${PORT}" "${TELNET_PORT}"; do
+    for CHECK_PORT in ${ACTIVE_PORTS}; do
         if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
             continue
         fi
@@ -432,7 +488,7 @@ if command -v ss >/dev/null 2>&1; then
             OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
             if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
                 printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-                printf 'hint: pass PORT=2222 or TELNET_PORT=0 to avoid port %s.\n' "${CHECK_PORT}" >&2
+                printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0) to avoid port %s.\n' "${CHECK_PORT}" >&2
                 exit 1
             fi
         fi
@@ -580,8 +636,7 @@ load_rc_config "\$name"
 : "\${${rc_name}_rotate:=${ROTATE}}"
 : "\${${rc_name}_hostname:=${PERSONA_HOSTNAME}}"
 : "\${${rc_name}_listen:=${LISTEN}}"
-: "\${${rc_name}_port:=${PORT}}"
-: "\${${rc_name}_telnet_port:=${TELNET_PORT}}"
+: "\${${rc_name}_port_flags:=${SERVICE_PORT_FLAGS}}"
 : "\${${rc_name}_http_host:=${HTTP_HOST}}"
 : "\${${rc_name}_http_port:=${HTTP_PORT}}"
 : "\${${rc_name}_ntfy_topic:=${NTFY_TOPIC}}"
@@ -616,16 +671,18 @@ ${rc_name}_start()
         --rotate="\$${rc_name}_rotate" \
         --cache-dir="\$${rc_name}_cachedir" \
         --hostname="\$${rc_name}_hostname" \
-        --port="\$${rc_name}_port" \
-        --telnet-port="\$${rc_name}_telnet_port" \
         --db="\$${rc_name}_statedir/confusshion.db" \
         --host-key="\$${rc_name}_statedir/ssh_host_rsa_key" \
         --http-host="\$${rc_name}_http_host" \
         --http-port="\$${rc_name}_http_port" \
         --canary-dir="/usr/local/etc/${SERVICE_NAME}/canaries"
 
+    if [ -n "\$${rc_name}_port_flags" ]; then
+        # shellcheck disable=SC2086
+        set -- "\$@" \$${rc_name}_port_flags
+    fi
     if [ -n "\$${rc_name}_listen" ]; then
-        set -- "\$@" --listen="\$${rc_name}_listen"
+        set -- "\$@" --listen="\$${rc_name}_listen" --web-listen="\$${rc_name}_listen"
     fi
     if [ -n "\$${rc_name}_base_flag" ]; then
         set -- "\$@" "\$${rc_name}_base_flag"
@@ -688,16 +745,8 @@ set -eu
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 STAGE="$1"
-PORT="$2"
-LISTEN="$3"
-ISO_URL="$4"
-ELEVATE="${5:-}"
-SERVICE_NAME="$6"
-BASE_SUBDIR="$7"
-PERSONA_NAME="$8"
-HAS_BASE_IMAGE="$9"
-ROTATE_VAL="${10:-0}"
-TELNET_PORT="${11:-0}"
+# shellcheck disable=SC1091
+. "${STAGE}/deploy.conf"
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ -n "${ELEVATE}" ]; then
@@ -739,9 +788,9 @@ if [ -x "${RC_FILE}" ]; then
     service "${SERVICE_NAME}" stop 2>/dev/null || true
 fi
 
-# Verify nothing else (like real sshd/inetd) is bound to the requested ports.
+# Verify nothing else (like real sshd/inetd/nginx) is bound to the requested ports.
 if command -v sockstat >/dev/null 2>&1; then
-    for CHECK_PORT in "${PORT}" "${TELNET_PORT}"; do
+    for CHECK_PORT in ${ACTIVE_PORTS}; do
         if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
             continue
         fi
@@ -751,7 +800,7 @@ if command -v sockstat >/dev/null 2>&1; then
         fi
         if [ -n "${CONFLICTS}" ]; then
             printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-            printf 'hint: pass PORT=2222 or TELNET_PORT=0 to avoid port %s.\n' "${CHECK_PORT}" >&2
+            printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0) to avoid port %s.\n' "${CHECK_PORT}" >&2
             exit 1
         fi
     done
@@ -759,20 +808,23 @@ fi
 
 # If binding privileged ports (<1024) as non-root, configure FreeBSD mac_portacl(4).
 NEED_PORTACL=0
-if [ "${PORT}" -lt 1024 ] || { [ "${TELNET_PORT}" -gt 0 ] && [ "${TELNET_PORT}" -lt 1024 ]; }; then
-    NEED_PORTACL=1
-fi
+for PRIV_PORT in ${ACTIVE_PORTS}; do
+    if [ "${PRIV_PORT}" -gt 0 ] && [ "${PRIV_PORT}" -lt 1024 ]; then
+        NEED_PORTACL=1
+        break
+    fi
+done
 if [ "${NEED_PORTACL}" = "1" ]; then
     if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
         kldload mac_portacl 2>/dev/null || true
     fi
     if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
-        printf 'error: cannot bind privileged port as unprivileged user "%s" because mac_portacl is unavailable.\n' "${SVC_USER}" >&2
-        printf 'hint: either run with DEPLOY_PORT=2222 TELNET_PORT=0, or load mac_portacl on the FreeBSD host (kldload mac_portacl).\n' >&2
+        printf 'error: cannot bind privileged ports as unprivileged user "%s" because mac_portacl is unavailable.\n' "${SVC_USER}" >&2
+        printf 'hint: either run with PORT=2222 (disabling privileged ports), or load mac_portacl on the FreeBSD host (kldload mac_portacl).\n' >&2
         exit 1
     fi
     NEW_RULES="$(sysctl -n security.mac.portacl.rules 2>/dev/null || true)"
-    for PRIV_PORT in "${PORT}" "${TELNET_PORT}"; do
+    for PRIV_PORT in ${ACTIVE_PORTS}; do
         if [ -z "${PRIV_PORT}" ] || [ "${PRIV_PORT}" -eq 0 ] || [ "${PRIV_PORT}" -ge 1024 ]; then
             continue
         fi
@@ -880,8 +932,9 @@ install -o root -g wheel -m 0755 "${STAGE}/${SERVICE_NAME}.rc" "${RC_FILE}"
 sysrc "${RC_NAME}_enable=YES" >/dev/null
 sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
 sysrc "${RC_NAME}_rotate=${ROTATE_VAL}" >/dev/null
-sysrc "${RC_NAME}_port=${PORT}" >/dev/null
-sysrc "${RC_NAME}_telnet_port=${TELNET_PORT}" >/dev/null
+sysrc "${RC_NAME}_port_flags=${SERVICE_PORT_FLAGS}" >/dev/null
+sysrc -x "${RC_NAME}_port" >/dev/null 2>&1 || true
+sysrc -x "${RC_NAME}_telnet_port" >/dev/null 2>&1 || true
 if [ -n "${LISTEN}" ]; then
     sysrc "${RC_NAME}_listen=${LISTEN}" >/dev/null
 else
@@ -902,6 +955,7 @@ EOF
     chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
 }
 
+write_deploy_conf
 if [ "${TARGET_OS}" = "Linux" ]; then
     render_linux_units "${TMPDIR_DEPLOY}"
     write_linux_installer
@@ -914,7 +968,7 @@ if [ "${is_remote}" -eq 1 ]; then
     REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
     printf '==> Staging %s binary and service files to %s:%s...\n' "${TARGET_OS}" "${HOST}" "${REMOTE_STAGE}"
 
-    set -- "${BIN_LOCAL}" "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}/bots.token" "${TMPDIR_DEPLOY}/llm.token"
+    set -- "${BIN_LOCAL}" "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}/deploy.conf" "${TMPDIR_DEPLOY}/bots.token" "${TMPDIR_DEPLOY}/llm.token"
     if [ -s "${TMPDIR_DEPLOY}/canaries.tar" ]; then
         set -- "$@" "${TMPDIR_DEPLOY}/canaries.tar"
     fi
@@ -935,33 +989,33 @@ if [ "${is_remote}" -eq 1 ]; then
         scp -p "$@" "${HOST}:${REMOTE_STAGE}/"
     fi
 
-    printf '==> Installing and starting %s (%s) on %s (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${HOST}" "${PORT}"
-    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${ROTATE}") $(sh_quote "${TELNET_PORT}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
+    printf '==> Installing and starting %s (%s) on %s (%s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${HOST}" "${ACTIVE_PORT_SPECS}"
+    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
     ssh -t "${HOST}" "${REMOTE_CMD}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
-        printf '\n==> Deployed %s (rc.d/%s) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+        printf '\n==> Deployed %s (rc.d/%s) on %s (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
             printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi
         printf '==> Logs: ssh %s '\''tail -f /var/log/%s.log'\''\n' "${HOST}" "${SERVICE_NAME}"
     else
-        printf '\n==> Deployed %s (%s.service) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+        printf '\n==> Deployed %s (%s.service) on %s (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
             printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi
         printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
     fi
 else
-    printf '==> Installing and starting %s (%s) locally (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${PORT}"
-    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${ROTATE}" "${TELNET_PORT}"
+    printf '==> Installing and starting %s (%s) locally (%s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${ACTIVE_PORT_SPECS}"
+    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
-        printf '\n==> Deployed %s (rc.d/%s) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+        printf '\n==> Deployed %s (rc.d/%s) locally (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
             printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi
         printf '==> Logs: tail -f /var/log/%s.log\n' "${SERVICE_NAME}"
     else
-        printf '\n==> Deployed %s (%s.service) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+        printf '\n==> Deployed %s (%s.service) locally (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
             printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi

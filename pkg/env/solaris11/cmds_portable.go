@@ -9,6 +9,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -16,7 +17,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +70,7 @@ func cmdPrintenv(_ context.Context, p *shell.Proc) int {
 		for k := range p.Env {
 			keys = append(keys, k)
 		}
-		sort.Strings(keys)
+		slices.Sort(keys)
 		for _, k := range keys {
 			p.Printf("%s=%s\n", k, p.Env[k])
 		}
@@ -105,8 +105,7 @@ func cmdDu(_ context.Context, proc *shell.Proc) int {
 					bytesMode = true
 				case 'a':
 					allFiles = true
-				case 'k', 'c', 'x', 'L':
-				default:
+				default: // -k, -c, -x, -L and the rest are accepted and ignored
 				}
 			}
 			continue
@@ -196,14 +195,14 @@ func cmdDu(_ context.Context, proc *shell.Proc) int {
 	return status
 }
 
-func cmdMktemp(_ context.Context, p *shell.Proc) int {
+func cmdMktemp(_ context.Context, proc *shell.Proc) int {
 	makeDir := false
 	dryRun := false
 	baseDir := ""
 	useTmpDir := false
 	tmpl := ""
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
 		switch {
 		case arg == "-d" || arg == "--directory":
 			makeDir = true
@@ -212,9 +211,9 @@ func cmdMktemp(_ context.Context, p *shell.Proc) int {
 		case arg == "-q" || arg == "--quiet":
 		case arg == "-t":
 			useTmpDir = true
-		case arg == "-p" && i+1 < len(p.Args):
+		case arg == "-p" && i+1 < len(proc.Args):
 			i++
-			baseDir = p.Args[i]
+			baseDir = proc.Args[i]
 		case strings.HasPrefix(arg, "--tmpdir="):
 			baseDir = arg[len("--tmpdir="):]
 		case arg == "--tmpdir":
@@ -228,6 +227,7 @@ func cmdMktemp(_ context.Context, p *shell.Proc) int {
 					dryRun = true
 				case 't':
 					useTmpDir = true
+				default:
 				}
 			}
 		default:
@@ -235,7 +235,7 @@ func cmdMktemp(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if baseDir == "" {
-		if tmp := p.Env["TMPDIR"]; tmp != "" {
+		if tmp := proc.Env["TMPDIR"]; tmp != "" {
 			baseDir = tmp
 		} else {
 			baseDir = "/tmp"
@@ -249,71 +249,118 @@ func cmdMktemp(_ context.Context, p *shell.Proc) int {
 
 	// Deterministic pseudo-random suffix from PID + timestamp so repeated calls
 	// inside a session produce distinct names.
-	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	seed := uint64(time.Now().UnixNano()) ^ uint64(p.PID)*2654435761
-	fillTemplate := func(t string, salt uint64) string {
-		b := []byte(t)
-		x := seed ^ salt
-		// Replace trailing run of X's (at least 3) or append random suffix.
-		end := len(b)
-		start := end
-		for start > 0 && b[start-1] == 'X' {
-			start--
-		}
-		if end-start < 3 {
-			// Find last contiguous X run anywhere in basename.
-			baseStart := strings.LastIndexByte(t, '/') + 1
-			bestS, bestE := -1, -1
-			for i := baseStart; i < len(b); {
-				if b[i] == 'X' {
-					j := i
-					for j < len(b) && b[j] == 'X' {
-						j++
-					}
-					if j-i >= 3 {
-						bestS, bestE = i, j
-					}
-					i = j
-				} else {
-					i++
-				}
-			}
-			if bestS >= 0 {
-				start, end = bestS, bestE
-			}
-		}
-		for i := start; i < end; i++ {
-			x ^= x << 13
-			x ^= x >> 7
-			x ^= x << 17
-			b[i] = alphabet[x%uint64(len(alphabet))]
-		}
-		return string(b)
-	}
-
+	seed := uint64(time.Now().UnixNano() ^ int64(proc.PID)*2654435761) //nolint:gosec // bits reinterpreted on purpose: a name seed
 	for attempt := range uint64(32) {
-		cand := fillTemplate(tmpl, attempt*1013904223)
-		abs := p.Abs(cand)
-		if _, err := p.Sh.FS.Lstat(abs); err == nil {
+		cand := mktempFill(tmpl, seed^(attempt*1013904223))
+		abs := proc.Abs(cand)
+		if _, err := proc.Sh.FS.Lstat(abs); err == nil {
 			continue
 		}
 		if !dryRun {
 			var err error
 			if makeDir {
-				err = p.Sh.FS.Mkdir(abs, 0o700)
+				err = proc.Sh.FS.Mkdir(abs, 0o700)
 			} else {
-				err = p.Sh.FS.WriteFile(abs, nil, 0o600, false)
+				err = proc.Sh.FS.WriteFile(abs, nil, 0o600, false)
 			}
 			if err != nil {
-				p.Errorf("mktemp: failed to create %s: %s", cand, vfsErrMsg(err))
+				proc.Errorf("mktemp: failed to create %s: %s", cand, vfsErrMsg(err))
 				return 1
 			}
 		}
-		p.Printf("%s\n", cand)
+		proc.Printf("%s\n", cand)
 		return 0
 	}
-	p.Errorf("mktemp: too many templates")
+	proc.Errorf("mktemp: too many templates")
 	return 1
+}
+
+// mktempFill replaces the X's of a mktemp template with letters drawn from
+// the xorshift state x.
+func mktempFill(t string, x uint64) string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := []byte(t)
+	start, end := mktempXRun(t)
+	for i := start; i < end; i++ {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		b[i] = alphabet[x%uint64(len(alphabet))]
+	}
+	return string(b)
+}
+
+// mktempXRun locates the X's to replace in a mktemp template: its trailing
+// run of three or more, else the last such run in its basename, else the
+// (short or empty) trailing run.
+func mktempXRun(t string) (start, end int) {
+	end = len(t)
+	start = end
+	for start > 0 && t[start-1] == 'X' {
+		start--
+	}
+	if end-start >= 3 {
+		return start, end
+	}
+	bestS, bestE := -1, -1
+	for i := strings.LastIndexByte(t, '/') + 1; i < len(t); {
+		if t[i] != 'X' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(t) && t[j] == 'X' {
+			j++
+		}
+		if j-i >= 3 {
+			bestS, bestE = i, j
+		}
+		i = j
+	}
+	if bestS >= 0 {
+		return bestS, bestE
+	}
+	return start, end
+}
+
+// locateMatch reports whether path full matches any locate pattern: a glob
+// against the whole path or its basename, or else a substring.
+func locateMatch(full string, patterns []string, ignoreCase, baseOnly bool) bool {
+	hay := full
+	if baseOnly {
+		hay = path.Base(full)
+	}
+	if ignoreCase {
+		hay = strings.ToLower(hay)
+	}
+	for _, needle := range patterns {
+		if ignoreCase {
+			needle = strings.ToLower(needle)
+		}
+		if !strings.ContainsAny(needle, "*?[") {
+			if strings.Contains(hay, needle) {
+				return true
+			}
+			continue
+		}
+		if ok, err := path.Match(needle, hay); err == nil && ok {
+			return true
+		}
+		if ok, err := path.Match(needle, path.Base(hay)); err == nil && ok {
+			return true
+		}
+	}
+	return false
+}
+
+// atoiLenient is strconv.Atoi without its error: text that is not a number
+// is 0, and a number out of range is clamped.
+func atoiLenient(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0
+	}
+	return n
 }
 
 func cmdRealpath(_ context.Context, p *shell.Proc) int {
@@ -396,7 +443,7 @@ func cmdLocate(_ context.Context, p *shell.Proc) int {
 			baseOnly = true
 		case (arg == "-l" || arg == "-n" || arg == "--limit") && i+1 < len(p.Args):
 			i++
-			limit, _ = strconv.Atoi(p.Args[i])
+			limit = atoiLenient(p.Args[i])
 		case strings.HasPrefix(arg, "-"):
 		default:
 			patterns = append(patterns, arg)
@@ -407,30 +454,7 @@ func cmdLocate(_ context.Context, p *shell.Proc) int {
 	}
 
 	matchPath := func(full string) bool {
-		hay := full
-		if baseOnly {
-			hay = path.Base(full)
-		}
-		if ignoreCase {
-			hay = strings.ToLower(hay)
-		}
-		for _, pat := range patterns {
-			needle := pat
-			if ignoreCase {
-				needle = strings.ToLower(needle)
-			}
-			if strings.ContainsAny(needle, "*?[") {
-				if ok, _ := path.Match(needle, hay); ok {
-					return true
-				}
-				if ok, _ := path.Match(needle, path.Base(hay)); ok {
-					return true
-				}
-			} else if strings.Contains(hay, needle) {
-				return true
-			}
-		}
-		return false
+		return locateMatch(full, patterns, ignoreCase, baseOnly)
 	}
 
 	var matches []string
@@ -566,9 +590,9 @@ func cmdTac(_ context.Context, p *shell.Proc) int {
 		for raw := range strings.Lines(string(data)) {
 			lines = append(lines, raw)
 		}
-		for i := len(lines) - 1; i >= 0; i-- {
-			p.Printf("%s", lines[i])
-			if !strings.HasSuffix(lines[i], "\n") {
+		for _, line := range slices.Backward(lines) {
+			p.Printf("%s", line)
+			if !strings.HasSuffix(line, "\n") {
 				p.Printf("\n")
 			}
 		}
@@ -738,6 +762,7 @@ func cmdDiff(_ context.Context, proc *shell.Proc) int {
 					unified = true
 				case 'i':
 					ignoreCase = true
+				default:
 				}
 			}
 			continue
@@ -771,7 +796,7 @@ func cmdDiff(_ context.Context, proc *shell.Proc) int {
 	}
 	eq := bytes.Equal(a, b)
 	if !eq && ignoreCase {
-		eq = strings.EqualFold(string(a), string(b))
+		eq = bytes.EqualFold(a, b)
 	}
 	if eq {
 		return 0
@@ -847,115 +872,124 @@ func cmdExpr(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	if len(args) == 3 {
-		lhs, op, rhs := args[0], args[1], args[2]
-		if op == ":" {
-			re, err := regexp.Compile("^" + rhs)
-			if err != nil {
-				p.Errorf("expr: %v", err)
-				return 2
-			}
-			m := re.FindStringSubmatch(lhs)
-			if m == nil {
-				p.Printf("0\n")
-				return 1
-			}
-			if len(m) > 1 {
-				p.Printf("%s\n", m[1])
-				if m[1] == "" || m[1] == "0" {
-					return 1
-				}
-				return 0
-			}
-			p.Printf("%d\n", len(m[0]))
-			if len(m[0]) == 0 {
-				return 1
-			}
-			return 0
-		}
-		if a, err1 := strconv.ParseInt(lhs, 10, 64); err1 == nil {
-			if b, err2 := strconv.ParseInt(rhs, 10, 64); err2 == nil {
-				var res int64
-				switch op {
-				case "+":
-					res = a + b
-				case "-":
-					res = a - b
-				case "*":
-					res = a * b
-				case "/":
-					if b == 0 {
-						p.Errorf("expr: division by zero")
-						return 2
-					}
-					res = a / b
-				case "%":
-					if b == 0 {
-						p.Errorf("expr: division by zero")
-						return 2
-					}
-					res = a % b
-				case "=", "==":
-					if a == b {
-						res = 1
-					}
-				case "!=":
-					if a != b {
-						res = 1
-					}
-				case "<":
-					if a < b {
-						res = 1
-					}
-				case "<=":
-					if a <= b {
-						res = 1
-					}
-				case ">":
-					if a > b {
-						res = 1
-					}
-				case ">=":
-					if a >= b {
-						res = 1
-					}
-				default:
-					p.Errorf("expr: syntax error: unexpected argument '%s'", op)
-					return 2
-				}
-				p.Printf("%d\n", res)
-				if res == 0 {
-					return 1
-				}
-				return 0
-			}
-		}
-		var truth bool
-		switch op {
-		case "=", "==":
-			truth = lhs == rhs
-		case "!=":
-			truth = lhs != rhs
-		case "<":
-			truth = lhs < rhs
-		case "<=":
-			truth = lhs <= rhs
-		case ">":
-			truth = lhs > rhs
-		case ">=":
-			truth = lhs >= rhs
-		default:
-			p.Errorf("expr: non-integer argument")
-			return 2
-		}
-		if truth {
-			p.Printf("1\n")
-			return 0
-		}
-		p.Printf("0\n")
-		return 1
+		return exprBinary(p, args[0], args[1], args[2])
 	}
 	p.Errorf("expr: syntax error")
 	return 2
+}
+
+// exprBinary evaluates `expr LHS OP RHS`: a regex match, integer arithmetic
+// or comparison, or else a string comparison.
+func exprBinary(p *shell.Proc, lhs, op, rhs string) int {
+	if op == ":" {
+		return exprMatch(p, lhs, rhs)
+	}
+	a, errA := strconv.ParseInt(lhs, 10, 64)
+	b, errB := strconv.ParseInt(rhs, 10, 64)
+	if errA == nil && errB == nil {
+		res, msg := exprArith(op, a, b)
+		if msg != "" {
+			p.Errorf("%s", msg)
+			return 2
+		}
+		p.Printf("%d\n", res)
+		if res == 0 {
+			return 1
+		}
+		return 0
+	}
+	var truth bool
+	switch op {
+	case "=", "==":
+		truth = lhs == rhs
+	case "!=":
+		truth = lhs != rhs
+	case "<":
+		truth = lhs < rhs
+	case "<=":
+		truth = lhs <= rhs
+	case ">":
+		truth = lhs > rhs
+	case ">=":
+		truth = lhs >= rhs
+	default:
+		p.Errorf("expr: non-integer argument")
+		return 2
+	}
+	if truth {
+		p.Printf("1\n")
+		return 0
+	}
+	p.Printf("0\n")
+	return 1
+}
+
+// exprMatch evaluates `expr STRING : REGEX`, anchored at the start: the first
+// group if there is one, else the length of the match.
+func exprMatch(p *shell.Proc, lhs, rhs string) int {
+	re, err := regexp.Compile("^" + rhs)
+	if err != nil {
+		p.Errorf("expr: %v", err)
+		return 2
+	}
+	m := re.FindStringSubmatch(lhs)
+	if m == nil {
+		p.Printf("0\n")
+		return 1
+	}
+	if len(m) > 1 {
+		p.Printf("%s\n", m[1])
+		if m[1] == "" || m[1] == "0" {
+			return 1
+		}
+		return 0
+	}
+	p.Printf("%d\n", len(m[0]))
+	if m[0] == "" {
+		return 1
+	}
+	return 0
+}
+
+// exprArith applies an integer operator, returning an error message for
+// division by zero or an unknown operator.
+func exprArith(op string, a, b int64) (res int64, errMsg string) {
+	truth := func(v bool) int64 {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	switch op {
+	case "+":
+		return a + b, ""
+	case "-":
+		return a - b, ""
+	case "*":
+		return a * b, ""
+	case "/", "%":
+		if b == 0 {
+			return 0, "expr: division by zero"
+		}
+		if op == "/" {
+			return a / b, ""
+		}
+		return a % b, ""
+	case "=", "==":
+		return truth(a == b), ""
+	case "!=":
+		return truth(a != b), ""
+	case "<":
+		return truth(a < b), ""
+	case "<=":
+		return truth(a <= b), ""
+	case ">":
+		return truth(a > b), ""
+	case ">=":
+		return truth(a >= b), ""
+	default:
+		return 0, fmt.Sprintf("expr: syntax error: unexpected argument '%s'", op)
+	}
 }
 
 func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
@@ -988,6 +1022,7 @@ func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
 		case arg == "-l":
 			showFP = true
 		case arg == "-q" || arg == "-y" || arg == "-A":
+		default:
 		}
 	}
 	home := proc.Env["HOME"]
@@ -1015,7 +1050,7 @@ func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
 			kept = append(kept, line)
 		}
 		if found {
-			_ = proc.Sh.FS.WriteFile(proc.Abs(khPath), []byte(strings.Join(kept, "\n")+"\n"), 0o644, false) //nolint:errcheck
+			_ = proc.Sh.FS.WriteFile(proc.Abs(khPath), []byte(strings.Join(kept, "\n")+"\n"), 0o644, false) //nolint:errcheck // best effort
 			proc.Printf("# Host %s found: line 1\n%s updated.\n", removeHost, khPath)
 		} else {
 			proc.Errorf("Host %s not found in %s", removeHost, khPath)
@@ -1072,7 +1107,7 @@ func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
 		comment = user + "@" + host
 	}
 	absOut := proc.Abs(outFile)
-	_ = mkdirAll(proc.Sh.FS, path.Dir(absOut), 0o700) //nolint:errcheck
+	_ = mkdirAll(proc.Sh.FS, path.Dir(absOut), 0o700) //nolint:errcheck // WriteFile below reports a missing directory
 	seed := sha256.Sum256([]byte(absOut + comment + strconv.Itoa(proc.PID)))
 	pubRaw := make([]byte, 51)
 	copy(pubRaw, []byte{0, 0, 0, 11})
@@ -1087,7 +1122,7 @@ func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
 		proc.Errorf("Saving key %q failed: %s", outFile, vfsErrMsg(err))
 		return 1
 	}
-	_ = proc.Sh.FS.WriteFile(absOut+".pub", []byte(pubLine), 0o644, false) //nolint:errcheck
+	_ = proc.Sh.FS.WriteFile(absOut+".pub", []byte(pubLine), 0o644, false) //nolint:errcheck // best effort, like the key
 	fp := base64.RawStdEncoding.EncodeToString(seed[:])
 	proc.Printf("Generating public/private %s key pair.\n", keyType)
 	proc.Printf("Your identification has been saved in %s\n", outFile)
@@ -1303,7 +1338,8 @@ func NewLsofCommand(listeners []PortListener) shell.Command {
 				portFilter = parseLsofPort(arg[2:])
 			case arg == "-p" && i+1 < len(p.Args):
 				i++
-				pidFilter, _ = strconv.Atoi(p.Args[i])
+				pidFilter = atoiLenient(p.Args[i])
+			default:
 			}
 		}
 
@@ -1423,11 +1459,12 @@ func CmdLastlog(_ context.Context, p *shell.Proc) int {
 		if userFilter != "" && name != userFilter {
 			continue
 		}
-		if name == "root" || name == p.Sh.FS.User {
+		switch {
+		case name == "root" || name == p.Sh.FS.User:
 			p.Printf("%-16s %-8s %-16s %s\n", name, "pts/0", "10.32.4.2", recent)
-		} else if !strings.Contains(shPath, "nologin") && !strings.Contains(shPath, "false") && !strings.Contains(shPath, "sync") {
+		case !strings.Contains(shPath, "nologin") && !strings.Contains(shPath, "false") && !strings.Contains(shPath, "sync"):
 			p.Printf("%-16s %-8s %-16s %s\n", name, "pts/1", "10.32.4.2", recent)
-		} else {
+		default:
 			p.Printf("%-16s                                    **Never logged in**\n", name)
 		}
 	}

@@ -167,18 +167,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSvcs, "/usr/bin/svcs")
 	reg(e.cmdPkg, "/usr/bin/pkg")
 	reg(cmdCrontab, "/usr/bin/crontab")
-	reg(e.cmdPasswd, "/usr/bin/passwd")
-	uadm := shell.UserAdmConfig{
-		Style: shell.UserDBShadow, DefaultHome: "/export/home", DefaultShell: "/usr/bin/bash",
-		DefaultGroup: "staff", HashPrefix: "$5$", ShadowGroup: "sys", GroupPasswd: "", MinUID: 1001,
-	}
-	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd")
-	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
-	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
-	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
-	reg(e.cmdSu, "/usr/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/usr/bin/pfexec")
-	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
+	e.registerAccountCommands(reg)
 
 	// System shutdown and runlevel commands.
 	reg(e.cmdShutdown, "/usr/sbin/shutdown")
@@ -196,6 +185,23 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdTelnet, "/usr/bin/telnet")
 
 	return cmds
+}
+
+// registerAccountCommands registers the account and privilege commands:
+// passwd, the user and group administration tools, su, sudo, and man.
+func (e *Env) registerAccountCommands(reg func(shell.Command, ...string)) {
+	reg(e.cmdPasswd, "/usr/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/export/home", DefaultShell: "/usr/bin/bash",
+		DefaultGroup: "staff", HashPrefix: "$5$", ShadowGroup: "sys", GroupPasswd: "", MinUID: 1001,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
+	reg(e.cmdSu, "/usr/bin/su")
+	reg(cmdSudo, "/usr/bin/sudo", "/usr/bin/pfexec")
+	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
 }
 
 // cmdSleep validates its duration argument and returns immediately without

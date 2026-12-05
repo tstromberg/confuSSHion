@@ -280,3 +280,100 @@ func TestMovableTypeWizard(t *testing.T) {
 		t.Errorf("injection => %d %.300q", rec.Code, body)
 	}
 }
+
+func TestWebtrapLogsAllClientHeaders(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() }) //nolint:errcheck // in-memory store
+
+	gponEnv, err := netlinkgpon.New(nil, netlinkgpon.Config{})
+	if err != nil {
+		t.Fatalf("netlinkgpon.New: %v", err)
+	}
+	srv := NewNetlinkGPON(holodeck.New(holodeck.Config{Store: st, Env: gponEnv}))
+
+	payload := url.Values{"target_addr": {"127.0.0.1; id"}}.Encode()
+	req := httptest.NewRequest(http.MethodPost, "http://router.example/boaform/admin/formPing", strings.NewReader(payload))
+	req.RemoteAddr = "198.51.100.77:55555"
+	req.Header.Set("User-Agent", "ScannerBot/2.0")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Forwarded-For", "10.0.0.9")
+	req.Header.Set("Authorization", "Basic YWRtaW46YWRtaW4=")
+	req.Header.Add("X-Custom-Tag", "alpha")
+	req.Header.Add("X-Custom-Tag", "beta")
+
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST formPing => %d, want 200", rec.Code)
+	}
+
+	sessions, err := st.ListSessions(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(sessions) != 1 {
+		t.Fatalf("len(sessions) = %d, want 1", len(sessions))
+	}
+	sess, err := st.GetSession(ctx, sessions[0].SID)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+
+	// 1. The recorded http event must contain all client headers.
+	var httpEvent string
+	for _, ev := range sess.Events {
+		if ev.Kind == "http" {
+			httpEvent = ev.Output
+			break
+		}
+	}
+	for _, want := range []string{
+		"Host: router.example",
+		"User-Agent: ScannerBot/2.0",
+		"X-Forwarded-For: 10.0.0.9",
+		"Authorization: Basic YWRtaW46YWRtaW4=",
+		"X-Custom-Tag: alpha",
+		"X-Custom-Tag: beta",
+	} {
+		if !strings.Contains(httpEvent, want) {
+			t.Errorf("http event missing %q:\n%s", want, httpEvent)
+		}
+	}
+
+	// 2. Structured http-header rows must be linked to the session connection.
+	connID, err := st.SessionConnection(ctx, sess.SID)
+	if err != nil {
+		t.Fatalf("SessionConnection: %v", err)
+	}
+	if connID == "" {
+		t.Fatalf("expected non-empty connection ID for HTTP session %s", sess.SID)
+	}
+	reqs, err := st.ListSSHRequests(ctx, connID)
+	if err != nil {
+		t.Fatalf("ListSSHRequests: %v", err)
+	}
+	gotVals := make(map[string]bool, len(reqs))
+	for _, r := range reqs {
+		if r.Type != "http-header" {
+			t.Errorf("unexpected request type %q (value=%q)", r.Type, r.Value)
+		}
+		gotVals[r.Value] = true
+	}
+	for _, want := range []string{
+		"Host: router.example",
+		"User-Agent: ScannerBot/2.0",
+		"Content-Type: application/x-www-form-urlencoded",
+		"X-Forwarded-For: 10.0.0.9",
+		"Authorization: Basic YWRtaW46YWRtaW4=",
+		"X-Custom-Tag: alpha",
+		"X-Custom-Tag: beta",
+	} {
+		if !gotVals[want] {
+			t.Errorf("recorded headers missing %q; got %+v", want, reqs)
+		}
+	}
+}

@@ -139,6 +139,29 @@ type sessionEventView struct {
 	Reconnect bool
 }
 
+type httpHeaderView struct {
+	TS    time.Time
+	Name  string
+	Value string
+}
+
+func splitSessionRequests(reqs []ingest.SSHRequest) (headers []httpHeaderView, sshReqs []ingest.SSHRequest) {
+	for i := range reqs {
+		req := reqs[i]
+		if req.Type == "http-header" {
+			name, val, _ := strings.Cut(req.Value, ": ")
+			headers = append(headers, httpHeaderView{
+				TS:    req.TS,
+				Name:  name,
+				Value: val,
+			})
+			continue
+		}
+		sshReqs = append(sshReqs, req)
+	}
+	return headers, sshReqs
+}
+
 func buildSessionEventViews(events []ingest.Event) []sessionEventView {
 	out := make([]sessionEventView, 0, len(events))
 	var prevSID string
@@ -186,17 +209,23 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGImage = s.publicURL + "/s/" + url.PathEscape(sess.ID) + "/card.svg"
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
+	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
+
 	type sessionPage struct {
 		basePage
 
 		Session      *store.Session
 		Events       []sessionEventView
+		HTTPHeaders  []httpHeaderView
+		SSHRequests  []ingest.SSHRequest
 		RejectedAuth int
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:     bp,
 		Session:      sess,
 		Events:       buildSessionEventViews(sess.Events),
+		HTTPHeaders:  httpHeaders,
+		SSHRequests:  sshReqs,
 		RejectedAuth: rejectedAuth,
 	})
 }

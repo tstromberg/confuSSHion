@@ -500,3 +500,93 @@ func TestLocalTimeMarkup(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionHTTPHeadersDisplay(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	ts := time.Date(2026, 12, 5, 16, 0, 0, 0, time.UTC)
+	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-web",
+		SID:           "http-abcdef123456",
+		ConnectionID:  "http-abcdef123456",
+		Env:           "ubuntu-amd64",
+		Hostname:      "ml-node-01",
+		OS:            "Ubuntu 24.04.5 LTS",
+		Arch:          "x86_64",
+		User:          "www-data",
+		AuthMethod:    "http/nextjs-rsc",
+		ClientVersion: "CustomProbe/9.1",
+		RemoteAddr:    "198.51.100.55:42000",
+		RemoteIP:      "198.51.100.55",
+		LocalAddr:     "10.0.0.1:80",
+		LoginCommand:  "POST /",
+		StartTime:     ts,
+		EndTime:       ts.Add(time.Second),
+		Events: []ingest.Event{
+			{TS: ts, Kind: "http", Input: "POST /", Output: "POST / HTTP/1.1\nHost: ml-node-01\nNext-Action: act-42\nX-Forwarded-For: 10.9.8.7\n"},
+		},
+		SSHRequests: []ingest.SSHRequest{
+			{TS: ts, Type: "http-header", Value: "Host: ml-node-01"},
+			{TS: ts, Type: "http-header", Value: "Next-Action: act-42"},
+			{TS: ts, Type: "http-header", Value: "X-Forwarded-For: 10.9.8.7"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest session: %v", err)
+	}
+
+	srv, err := New(Config{Store: st, PublicURL: "https://bots.atomdrift.org"})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	// HTML dashboard renders Client HTTP Headers without duplicating them into SSH Channel Requests.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id, http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /s/%s => %d", id, rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"3 HTTP headers",
+		"<h4>Client HTTP Headers</h4>",
+		"<code>Next-Action</code>",
+		"<code>act-42</code>",
+		"<code>X-Forwarded-For</code>",
+		"<code>10.9.8.7</code>",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /s/%s missing %q", id, want)
+		}
+	}
+	if strings.Contains(body, "<h4>SSH Channel Requests</h4>") {
+		t.Errorf("GET /s/%s unexpectedly showed SSH Channel Requests for HTTP-only headers", id)
+	}
+
+	// JSON session export exposes structured http_headers.
+	jrec := httptest.NewRecorder()
+	h.ServeHTTP(jrec, httptest.NewRequest(http.MethodGet, "/s/"+id+".json", http.NoBody))
+	if jrec.Code != http.StatusOK {
+		t.Fatalf("GET /s/%s.json => %d", id, jrec.Code)
+	}
+	var rep store.SessionAuditReport
+	if err := json.Unmarshal(jrec.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal session json: %v", err)
+	}
+	if len(rep.HTTPHeaders) != 3 || rep.HTTPHeaders[1].Name != "Next-Action" || rep.HTTPHeaders[1].Value != "act-42" {
+		t.Errorf("http_headers = %+v", rep.HTTPHeaders)
+	}
+	if len(rep.SSHRequests) != 0 {
+		t.Errorf("ssh_requests = %+v, want empty", rep.SSHRequests)
+	}
+}

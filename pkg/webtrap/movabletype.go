@@ -8,7 +8,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"k8s.io/klog/v2"
 )
 
@@ -41,16 +40,7 @@ func handleMovableTypeWizard(ctx context.Context, r *http.Request, body []byte, 
 	klog.Infof("movabletype wizard from=%s path=%s mode=%q sendmail_path=%q", r.RemoteAddr, r.URL.Path, mode, sendmail)
 	var out string
 	if run != nil {
-		res := run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			AuthMethod:    "http/movabletype-wizard",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.RequestURI(),
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
+		res := run.Exec(ctx, buildExecRequest(r, body, "", "http/movabletype-wizard", r.Method+" "+r.URL.RequestURI(), cmd))
 		out = res.Stdout
 	}
 	return Response{Status: http.StatusOK, Headers: headers, Body: out + mtMailPage(r.URL.Path, sendmail)}, true

@@ -4,72 +4,50 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
-	"maps"
 	"net/http"
 	"path"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// MaxBody is the most request body bytes Handle looks at.
-const MaxBody = 64 << 10
-
-// Attempt describes a request worth recording as an intrusion session.
-type Attempt struct {
-	Kind    string // "login", "setup", or "validate"
-	User    string // username or email offered, if any
-	Command string // OS command the request would have run on a vulnerable server, if any
-}
-
-// Response is the simulated server's answer to one request.
-type Response struct {
-	Header  http.Header
-	Attempt *Attempt // nil for ordinary browsing
-	Body    []byte
-	Status  int
-}
-
-// Handle answers r, whose body has already been read into body.
-func (a *App) Handle(r *http.Request, body []byte) Response {
+// Respond answers r as Metabase, recording logins, setup attempts, probes of
+// the leaked setup token, and connection tests through run.
+func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
 	case p == "/api/health" && get:
 		return jsonResponse(http.StatusOK, `{"status":"ok"}`)
 	case p == "/api/session/properties" && get:
+		record(run, "metabase-probe", a.User, "")
 		return jsonResponse(http.StatusOK, string(a.properties()))
 	case p == "/api/session" && r.Method == http.MethodPost:
-		return a.login(body)
+		return login(body, run)
 	case p == "/api/setup/validate" && r.Method == http.MethodPost:
-		return a.validate(body)
+		return a.validate(body, run)
 	case p == "/api/setup" && r.Method == http.MethodPost:
-		return a.setup(body)
+		return setup(body, run)
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return textResponse(http.StatusUnauthorized, "Unauthenticated")
-	case strings.HasPrefix(p, "/app/"), !get:
+	case strings.HasPrefix(p, "/app/") && get:
+		return asset(p)
+	case !get:
 		return textResponse(http.StatusNotFound, "Not found.")
 	default: // frontend routes (/, /auth/login, /dashboard/1, ...) all serve the SPA
-		return Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8"), Body: a.index()}
+		return webapp.Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8"), Body: a.index()}
 	}
 }
 
-// ServeHTTP answers requests made from inside the persona, such as
-// `curl http://localhost/`. Nothing is recorded.
-func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var body []byte
-	if r.Body != nil {
-		body, _ = io.ReadAll(io.LimitReader(r.Body, MaxBody)) //nolint:errcheck // a short body is answered as sent
-	}
-	resp := a.Handle(r, body)
-	maps.Copy(w.Header(), resp.Header)
-	w.WriteHeader(resp.Status)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(resp.Body) //nolint:errcheck // best-effort response
+// record runs cmd through run, if the request came from outside.
+func record(run webapp.Runner, method, user, cmd string) {
+	if run != nil {
+		run(method, user, cmd)
 	}
 }
 
-func (*App) login(body []byte) Response {
+func login(body []byte, run webapp.Runner) webapp.Response {
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -77,28 +55,26 @@ func (*App) login(body []byte) Response {
 	if json.Unmarshal(body, &req) != nil {
 		return jsonResponse(http.StatusBadRequest, `{"message":"Malformed JSON in request body."}`)
 	}
-	resp := jsonResponse(http.StatusUnauthorized, `{"errors":{"password":"did not match stored password"}}`)
-	resp.Attempt = &Attempt{Kind: "login", User: req.Username}
-	return resp
+	record(run, "metabase-login", req.Username, "")
+	return jsonResponse(http.StatusUnauthorized, `{"errors":{"password":"did not match stored password"}}`)
 }
 
-func (*App) setup(body []byte) Response {
+func setup(body []byte, run webapp.Runner) webapp.Response {
 	var req struct {
 		User struct {
 			Email string `json:"email"`
 		} `json:"user"`
 	}
 	_ = json.Unmarshal(body, &req) //nolint:errcheck // the answer is the same either way
-	resp := textResponse(http.StatusForbidden,
+	record(run, "metabase-setup", req.User.Email, "")
+	return textResponse(http.StatusForbidden,
 		"The /api/setup route can only be used to create the first user, however a user currently exists.")
-	resp.Attempt = &Attempt{Kind: "setup", User: req.User.Email}
-	return resp
 }
 
 // validate emulates POST /api/setup/validate, which tests a database
 // connection. In v0.46.6 any caller holding the leaked setup token can make
 // it open an H2 connection string that runs code (CVE-2023-38646).
-func (a *App) validate(body []byte) Response {
+func (a *App) validate(body []byte, run webapp.Runner) webapp.Response {
 	var req struct {
 		Token   string `json:"token"`
 		Details struct {
@@ -112,8 +88,8 @@ func (a *App) validate(body []byte) Response {
 		return jsonResponse(http.StatusBadRequest, `{"message":"Malformed JSON in request body."}`)
 	}
 	db := req.Details.Details.DB
-	at := &Attempt{Kind: "validate"}
-	var resp Response
+	cmd := ""
+	var resp webapp.Response
 	switch {
 	case req.Token != a.SetupToken():
 		resp = jsonResponse(http.StatusBadRequest, `{"errors":{"token":"Token does not match the setup token."}}`)
@@ -123,16 +99,16 @@ func (a *App) validate(body []byte) Response {
 		resp = jsonResponse(http.StatusBadRequest, `{"message":"Hmm, we couldn't connect to the database. `+
 			`Make sure your Host and Port settings are correct","errors":{"host":"check your host settings","port":"check your port settings"}}`)
 	default:
-		at.Command = Command(db)
+		cmd = Command(db)
 		msg := "Vector arg to map conj must be a pair"
-		if at.Command == "" {
+		if cmd == "" {
 			msg = fmt.Sprintf("Database %q not found, either pre-create it or allow remote database creation "+
 				"(please consult the documentation) [90146-214]", strings.SplitN(db, ";", 2)[0])
 		}
 		raw, _ := json.Marshal(map[string]string{"message": msg}) //nolint:errcheck,errchkjson // a string map always marshals
 		resp = jsonResponse(http.StatusBadRequest, string(raw))
 	}
-	resp.Attempt = at
+	record(run, "metabase-validate", a.User, cmd)
 	return resp
 }
 
@@ -244,7 +220,7 @@ func headers(contentType string) http.Header {
 		"X-Content-Type-Options":            {"nosniff"},
 		"X-Frame-Options":                   {"DENY"},
 		"X-Permitted-Cross-Domain-Policies": {"none"},
-		"X-Xss-Protection":                  {"1; mode=block"},
+		"X-XSS-Protection":                  {"1; mode=block"},
 		"Content-Security-Policy": {"default-src 'none'; script-src 'self' 'unsafe-eval' https://maps.google.com " +
 			"https://accounts.google.com; child-src 'self' https://accounts.google.com; style-src 'self' 'unsafe-inline' " +
 			"https://accounts.google.com; font-src *; img-src * 'self' data:; connect-src 'self' https://accounts.google.com " +
@@ -252,10 +228,10 @@ func headers(contentType string) http.Header {
 	}
 }
 
-func jsonResponse(status int, body string) Response {
-	return Response{Status: status, Header: headers("application/json;charset=utf-8"), Body: []byte(body)}
+func jsonResponse(status int, body string) webapp.Response {
+	return webapp.Response{Status: status, Header: headers("application/json;charset=utf-8"), Body: []byte(body)}
 }
 
-func textResponse(status int, body string) Response {
-	return Response{Status: status, Header: headers("text/plain"), Body: []byte(body)}
+func textResponse(status int, body string) webapp.Response {
+	return webapp.Response{Status: status, Header: headers("text/plain"), Body: []byte(body)}
 }

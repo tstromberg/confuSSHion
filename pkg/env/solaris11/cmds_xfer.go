@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -26,9 +27,9 @@ const (
 // TransferConfig configures the shared wget and curl implementations for any
 // VFS-backed OS persona.
 type TransferConfig struct {
-	// Local answers requests to this machine on ports 80 and 443; nil means
-	// nothing listens there. Requests to other local ports are refused.
-	Local      http.Handler
+	// Sites answer requests to this machine; requests to ports no site
+	// listens on are refused.
+	Sites      []webapp.Site
 	Fetcher    *fetch.Client
 	OnOutbound func(tool string, args []string)
 	WgetUA     string
@@ -59,7 +60,7 @@ func NewCurlCommand(cfg TransferConfig) shell.Command {
 }
 
 // Get downloads rawURL, parsed as u, answering requests for this machine
-// itself through cfg.Local rather than the network.
+// itself through cfg.Sites rather than the network.
 func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua string) (*fetch.Response, error) {
 	if !cfg.IsLocal(u.Hostname()) {
 		if cfg.Fetcher == nil {
@@ -67,14 +68,15 @@ func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua
 		}
 		return cfg.Fetcher.Get(ctx, rawURL, ua)
 	}
-	port := u.Port()
-	if port == "" {
-		port = map[string]string{"https": "443"}[u.Scheme]
-		if port == "" {
-			port = "80"
-		}
+	port := 80
+	if u.Scheme == "https" {
+		port = 443
 	}
-	if cfg.Local == nil || (port != "80" && port != "443") {
+	if u.Port() != "" {
+		port, _ = strconv.Atoi(u.Port()) //nolint:errcheck // a bad port matches no site
+	}
+	i := slices.IndexFunc(cfg.Sites, func(s webapp.Site) bool { return s.Port == port })
+	if i < 0 {
 		return nil, fetch.ErrForbidden
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
@@ -83,7 +85,7 @@ func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua
 	}
 	req.Header.Set("User-Agent", ua)
 	rec := httptest.NewRecorder()
-	cfg.Local.ServeHTTP(rec, req)
+	webapp.Local(cfg.Sites[i].App).ServeHTTP(rec, req)
 	return &fetch.Response{
 		URL:    rawURL,
 		Status: strconv.Itoa(rec.Code) + " " + http.StatusText(rec.Code),

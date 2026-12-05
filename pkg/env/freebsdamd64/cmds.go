@@ -97,7 +97,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
-		Local:      e.mb,
+		Sites:      e.WebSites(),
 		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 		WgetUA:     "Wget/1.25.0",
 		CurlUA:     "curl/8.14.1",

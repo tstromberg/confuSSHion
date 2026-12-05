@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"k8s.io/klog/v2"
 )
 
@@ -31,16 +30,7 @@ func handleNextJSRSC(ctx context.Context, r *http.Request, body []byte, run Runn
 
 	var out string
 	if run != nil {
-		res := run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			AuthMethod:    "http/nextjs-rsc",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.RequestURI(),
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
+		res := run.Exec(ctx, buildExecRequest(r, body, "", "http/nextjs-rsc", r.Method+" "+r.URL.RequestURI(), cmd))
 		out = strings.TrimSpace(res.Stdout)
 	}
 

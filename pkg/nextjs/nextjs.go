@@ -1,0 +1,91 @@
+// Package nextjs simulates a self-hosted Next.js 15 application running
+// under `next start`, a release affected by React2Shell (CVE-2025-55182,
+// CVE-2025-66478), for honeypot personas that can run Node.js.
+package nextjs
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
+)
+
+// Emulated releases. React2Shell was fixed in Next.js 15.5.7.
+const (
+	Version      = "15.5.6"
+	ReactVersion = "19.1.0"
+	Port         = 3000
+)
+
+// Install describes how the application is deployed on one persona.
+type Install struct {
+	Started     time.Time
+	Account     webapp.Account // the account node runs as; Home is ignored
+	Hostname    string
+	Title       string // the site's name, such as "Northwind Customer Portal"
+	Name        string // package and service name, such as portal
+	Dir         string // application root holding package.json and .next
+	Node        string // node executable, created if missing
+	NodeLink    string // optional symlink to Node, such as /usr/bin/node
+	NodeVersion string // such as v22.11.0
+	Comm        string // process name: "next-server (v1" on Linux, which truncates the title; node elsewhere
+	Args        string // command line ps shows; defaults to the title next start sets
+	LogFile     string
+	PID         int
+	Init        webapp.Init
+}
+
+// App is one simulated Next.js application.
+type App struct {
+	Install
+}
+
+// New returns the application described by in.
+func New(in *Install) *App {
+	a := &App{Install: *in}
+	if a.Account.Group == "" {
+		a.Account.Group = a.Account.Name
+	}
+	if a.Args == "" {
+		a.Args = "next-server (v" + Version + ")"
+	}
+	return a
+}
+
+// buildID is the .next/BUILD_ID of this deployment, stable per host.
+func (a *App) buildID() string { return a.hash("build")[:21] }
+
+// hash returns a hex digest unique to this deployment and label, used for
+// chunk names and ETags.
+func (a *App) hash(label string) string {
+	h := sha256.Sum256([]byte(label + "|" + a.Hostname + "|" + a.Name))
+	return hex.EncodeToString(h[:])
+}
+
+// chunk returns the hashed file name of a client chunk.
+func (a *App) chunk(name string) string { return fmt.Sprintf("%s-%s.js", name, a.hash(name)[:16]) }
+
+// Daemon returns the next-server process listening on Port.
+func (a *App) Daemon() webapp.Daemon {
+	return webapp.Daemon{
+		Started: a.Started, User: a.Account.Name, Comm: a.Comm, Args: a.Args, Ports: []int{Port},
+		CPU: max(time.Since(a.Started), 0) / 900, PID: a.PID, PPID: 1, RSSKB: 187_412, VSZKB: 22_874_316,
+	}
+}
+
+// Sites returns the application's listener.
+func (a *App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: Port}} }
+
+// windows reports whether the persona is Windows.
+func (a *App) windows() bool { return a.Init == webapp.WindowsService }
+
+// join builds a path under the application root in the persona's style.
+func (a *App) join(elem ...string) string {
+	if a.windows() {
+		return strings.TrimRight(a.Dir, `\`) + `\` + strings.Join(elem, `\`)
+	}
+	return strings.TrimRight(a.Dir, "/") + "/" + strings.Join(elem, "/")
+}

@@ -10,8 +10,8 @@ StartLimitIntervalSec=0
 Type=exec
 
 # Transient unprivileged identity isolated in its own Linux user namespace.
-# Port 22 is pre-bound by systemd socket activation (fd 3), so this process
-# needs zero Linux capabilities.
+# Privileged service ports (22, 23, 80, 443, ...) are pre-bound by systemd
+# socket activation, so this process needs zero Linux capabilities.
 DynamicUser=yes
 User=__SERVICE_NAME__
 PrivateUsers=yes
@@ -33,8 +33,7 @@ ExecStart=/usr/local/bin/confusshion \
     --dist=__PERSONA__ __BASE_FLAG__ \
     --cache-dir=%C/__SERVICE_NAME__-runtime \
     --rotate=__ROTATE__ \
-    --port=__PORT__ \
-    --telnet-port=__TELNET_PORT__ \
+    __PORT_FLAGS__ \
     --db=%S/__SERVICE_NAME__/honeypot.db \
     --host-key=%S/__SERVICE_NAME__/ssh_host_rsa_key \
     --hostname=__HOSTNAME__ \

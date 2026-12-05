@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 )
 
 const (
@@ -105,17 +103,7 @@ func (k *kestraDecoy) handleFlowWrite(ctx context.Context, r *http.Request, trim
 		if parsed.HasTriggers {
 			cmd = parsed.Cmd
 		}
-		res := run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          "root",
-			AuthMethod:    "http/kestra-flow",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.Path,
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
+		res := run.Exec(ctx, buildExecRequest(r, body, "root", "http/kestra-flow", r.Method+" "+r.URL.Path, cmd))
 		if parsed.HasTriggers && cmd != "" {
 			k.saveExec(kestraExec{
 				ID:        newKestraExecID(),
@@ -153,17 +141,7 @@ func (k *kestraDecoy) handleExecutionStart(ctx context.Context, r *http.Request,
 
 	out := ""
 	if run != nil {
-		res := run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          "root",
-			AuthMethod:    "http/kestra-rce",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.Path,
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
+		res := run.Exec(ctx, buildExecRequest(r, body, "root", "http/kestra-rce", r.Method+" "+r.URL.Path, cmd))
 		out = res.Stdout + res.Stderr
 	}
 

@@ -18,6 +18,12 @@ import (
 	"k8s.io/klog/v2"
 )
 
+// HTTPHeader is a single client-supplied HTTP request header.
+type HTTPHeader struct {
+	Name  string
+	Value string
+}
+
 // ExecRequest describes a non-SSH command execution or probe (for example, an
 // HTTP RCE or webshell invocation) routed through the active OS persona and
 // per-IP VFS overlay.
@@ -30,6 +36,7 @@ type ExecRequest struct {
 	LoginCommand  string
 	HTTPExchange  string
 	Cmd           string
+	HTTPHeaders   []HTTPHeader
 	RXBytes       int64
 }
 
@@ -86,6 +93,21 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
 			klog.Errorf("session[%s] save start: %v", sid, err)
+		}
+		if len(req.HTTPHeaders) > 0 {
+			if err := h.store.LinkSessionConnection(ctx, sid, sid); err != nil {
+				klog.Errorf("session[%s] link connection: %v", sid, err)
+			}
+			for _, hdr := range req.HTTPHeaders {
+				klog.V(2).Infof("http[%s] header from=%s name=%q value=%q", sid, remoteIP, hdr.Name, previewText(hdr.Value, maxLogPreview))
+				if err := h.store.RecordSSHRequest(ctx, sid, "http-header", hdr.Name+": "+hdr.Value, nil, false); err != nil {
+					klog.Errorf("session[%s] record http header %q: %v", sid, hdr.Name, err)
+				}
+			}
+		}
+	} else {
+		for _, hdr := range req.HTTPHeaders {
+			klog.V(2).Infof("http[%s] header from=%s name=%q value=%q", sid, remoteIP, hdr.Name, previewText(hdr.Value, maxLogPreview))
 		}
 	}
 

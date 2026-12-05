@@ -1,12 +1,11 @@
 [Unit]
-Description=confuSSHion SSH Honeypot Socket
+Description=confuSSHion Honeypot Sockets
 Documentation=https://github.com/tstromberg/confuSSHion
 After=network-online.target
 Wants=network-online.target
 
 [Socket]
-ListenStream=__LISTEN_STREAM__
-__TELNET_LISTEN_LINE__
+__LISTEN_STREAMS__
 Service=__SERVICE_NAME__.service
 FreeBind=yes
 KeepAlive=yes

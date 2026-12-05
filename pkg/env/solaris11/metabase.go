@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // addMetabase installs Metabase under SMF on Oracle JDK 11, the last Java
@@ -44,12 +45,15 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// WebSites implements webapp.Host.
+func (e *Env) WebSites() []webapp.Site { return e.mb.Sites() }
+
 // transferConfig configures wget and curl, which reach Metabase on this host.
 func (e *Env) transferConfig() TransferConfig {
 	return TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
-		Local:      e.mb,
+		Sites:      e.WebSites(),
 		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 		WgetUA:     wgetUserAgent,
 		CurlUA:     curlUserAgent,

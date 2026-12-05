@@ -145,7 +145,7 @@
 {{end}}
 
 <details class="forensics">
-  <summary>Technical Details (session #{{.Session.ID}}{{if .Session.SSHRequests}} · {{len .Session.SSHRequests}} SSH request{{if ne (len .Session.SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt .Session.RXBytes}} rx / {{bytesFmt .Session.TXBytes}} tx)</summary>
+  <summary>Technical Details (session #{{.Session.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHRequests}} · {{len .SSHRequests}} SSH request{{if ne (len .SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt .Session.RXBytes}} rx / {{bytesFmt .Session.TXBytes}} tx)</summary>
   <p class="muted">
     Remote: <code>{{.Session.RemoteAddr}}</code> ·
     Node: <code>#{{shortHash .Session.Sensor}}</code> ·
@@ -174,13 +174,30 @@
     </table>
     </div>
   {{end}}
-  {{if .Session.SSHRequests}}
+  {{if .HTTPHeaders}}
+    <h4>Client HTTP Headers</h4>
+    <div class="table-scroll">
+    <table class="term-table">
+      <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Header</th><th>Value</th></tr></thead>
+      <tbody>
+        {{range .HTTPHeaders}}
+        <tr>
+          <td class="muted">{{localTime .TS "time"}}</td>
+          <td><code>{{cleanLine .Name}}</code></td>
+          <td><code>{{cleanLine .Value}}</code></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+  {{end}}
+  {{if .SSHRequests}}
     <h4>SSH Channel Requests</h4>
     <div class="table-scroll">
     <table class="term-table">
       <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Type</th><th>Value</th><th>Reply?</th></tr></thead>
       <tbody>
-        {{range .Session.SSHRequests}}
+        {{range .SSHRequests}}
         <tr>
           <td class="muted">{{localTime .TS "time"}}</td>
           <td><code>{{.Type}}</code></td>

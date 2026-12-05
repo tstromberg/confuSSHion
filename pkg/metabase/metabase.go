@@ -13,6 +13,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Version is the emulated Metabase release.
@@ -26,18 +28,18 @@ const (
 )
 
 // Init names the service manager that starts Metabase on a persona.
-type Init int
+type Init = webapp.Init
 
 // Service managers.
 const (
-	Systemd Init = iota
-	FreeBSDRC
-	OpenBSDRC
-	SMF
-	AIXInittab
-	HaikuLaunch
-	WindowsService
-	OpenVMSStartup // a detached process started from SYSTARTUP_VMS.COM
+	Systemd        = webapp.Systemd
+	FreeBSDRC      = webapp.FreeBSDRC
+	OpenBSDRC      = webapp.OpenBSDRC
+	SMF            = webapp.SMF
+	AIXInittab     = webapp.AIXInittab
+	HaikuLaunch    = webapp.HaikuLaunch
+	WindowsService = webapp.WindowsService
+	OpenVMSStartup = webapp.OpenVMSStartup
 )
 
 // Install describes how Metabase is deployed on one persona.
@@ -116,4 +118,25 @@ func uuidFrom(s string) string {
 	h[6] = h[6]&0x0f | 0x40
 	h[8] = h[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", h[0:4], h[4:6], h[6:8], h[8:10], h[10:16])
+}
+
+// Daemon returns the JVM process, listening on ports 80 and 443.
+func (a *App) Daemon() webapp.Daemon {
+	return webapp.Daemon{
+		Started: a.Started,
+		User:    a.User,
+		Comm:    "java",
+		Args:    a.Cmdline(),
+		Ports:   []int{HTTPPort, HTTPSPort},
+		CPU:     a.Uptime(time.Now()) / 330,
+		PID:     a.PID,
+		PPID:    1,
+		RSSKB:   1_284_512,
+		VSZKB:   7_841_232,
+	}
+}
+
+// Sites returns Metabase's listeners: plain HTTP on 80 and HTTPS on 443.
+func (a *App) Sites() []webapp.Site {
+	return []webapp.Site{{App: a, Port: HTTPPort}, {App: a, Port: HTTPSPort, TLS: true}}
 }

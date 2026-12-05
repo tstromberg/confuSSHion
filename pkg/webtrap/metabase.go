@@ -3,11 +3,10 @@ package webtrap
 import (
 	"context"
 	"net/http"
-	"path"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
 
@@ -39,28 +38,15 @@ func handleMetabase(ctx context.Context, r *http.Request, body []byte, run Runne
 	if app == nil {
 		return Response{}, false
 	}
-	resp := app.Handle(r, body)
-	if at := resp.Attempt; at != nil || path.Clean(r.URL.Path) == "/api/session/properties" {
-		kind, user, cmd := "probe", app.User, ""
-		if at != nil {
-			kind, cmd = at.Kind, at.Command
-			if at.User != "" && cmd == "" {
-				user = at.User
-			}
+	var runner webapp.Runner
+	if run != nil {
+		runner = func(method, user, cmd string) (string, string) {
+			klog.Infof("metabase %s from=%s path=%s user=%q cmd=%q", method, r.RemoteAddr, r.URL.Path, user, cmd)
+			res := run.Exec(ctx, buildExecRequest(r, body, user, "http/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
+			return res.Stdout, res.Stderr
 		}
-		klog.Infof("metabase %s from=%s path=%s user=%q cmd=%q", kind, r.RemoteAddr, r.URL.Path, user, cmd)
-		run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          user,
-			AuthMethod:    "http/metabase-" + kind,
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.RequestURI(),
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
 	}
+	resp := app.Respond(r, body, runner)
 	headers := make(map[string]string, len(resp.Header)+1)
 	for k := range resp.Header {
 		headers[k] = resp.Header.Get(k)

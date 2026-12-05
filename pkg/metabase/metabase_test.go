@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 func testApp() *App {
@@ -63,16 +65,23 @@ new java.lang.ProcessBuilder["(java.lang.String[])"](["bash","-c","id"]).start()
 	}
 }
 
-func get(t *testing.T, a *App, method, target, body string) Response {
+// call is one session a request recorded.
+type call struct{ method, user, cmd string }
+
+func get(t *testing.T, a *App, method, target, body string) (webapp.Response, []call) {
 	t.Helper()
-	r := httptest.NewRequest(method, target, strings.NewReader(body))
-	return a.Handle(r, []byte(body))
+	var calls []call
+	run := func(method, user, cmd string) (string, string) {
+		calls = append(calls, call{method, user, cmd})
+		return "", ""
+	}
+	return a.Respond(httptest.NewRequest(method, target, strings.NewReader(body)), []byte(body), run), calls
 }
 
-func TestHandle(t *testing.T) {
+func TestRespond(t *testing.T) {
 	a := testApp()
 
-	resp := get(t, a, http.MethodGet, "/api/session/properties", "")
+	resp, calls := get(t, a, http.MethodGet, "/api/session/properties", "")
 	var props map[string]any
 	if err := json.Unmarshal(resp.Body, &props); err != nil {
 		t.Fatalf("properties: %v", err)
@@ -86,29 +95,36 @@ func TestHandle(t *testing.T) {
 	if resp.Header.Get("Server") != "" || resp.Header.Get("X-Frame-Options") != "DENY" {
 		t.Errorf("headers = %v", resp.Header)
 	}
-	if resp.Attempt != nil {
-		t.Errorf("properties Attempt = %+v, want nil", resp.Attempt)
+	if want := []call{{"metabase-probe", "metabase", ""}}; !slices.Equal(calls, want) {
+		t.Errorf("properties recorded %v, want %v", calls, want)
 	}
 
-	index := get(t, a, http.MethodGet, "/auth/login", "")
+	index, _ := get(t, a, http.MethodGet, "/auth/login", "")
 	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), a.SetupToken()) ||
 		!strings.Contains(string(index.Body), "<title>Metabase</title>") {
 		t.Errorf("index status=%d body=%.200q", index.Status, index.Body)
 	}
-	if r := get(t, a, http.MethodGet, "/api/user/current", ""); r.Status != http.StatusUnauthorized {
+	if r, _ := get(t, a, http.MethodGet, "/api/user/current", ""); r.Status != http.StatusUnauthorized {
 		t.Errorf("/api/user/current = %d, want 401", r.Status)
 	}
-	if r := get(t, a, http.MethodGet, "/api/health", ""); string(r.Body) != `{"status":"ok"}` {
+	if r, _ := get(t, a, http.MethodGet, "/api/health", ""); string(r.Body) != `{"status":"ok"}` {
 		t.Errorf("/api/health = %q", r.Body)
 	}
+	if r, _ := get(t, a, http.MethodGet, "/app/dist/app-main.bundle.js?1bb88f5", ""); r.Status != http.StatusOK ||
+		r.Header.Get("Content-Type") != "application/javascript" {
+		t.Errorf("bundle = %d %v", r.Status, r.Header)
+	}
+	if r, _ := get(t, a, http.MethodGet, "/app/dist/nope.js", ""); r.Status != http.StatusNotFound {
+		t.Errorf("missing asset = %d, want 404", r.Status)
+	}
 
-	login := get(t, a, http.MethodPost, "/api/session", `{"username":"admin@example.com","password":"x"}`)
-	if login.Status != http.StatusUnauthorized || login.Attempt == nil || login.Attempt.User != "admin@example.com" {
-		t.Errorf("login = %d %+v", login.Status, login.Attempt)
+	login, calls := get(t, a, http.MethodPost, "/api/session", `{"username":"admin@example.com","password":"x"}`)
+	if want := []call{{"metabase-login", "admin@example.com", ""}}; login.Status != http.StatusUnauthorized || !slices.Equal(calls, want) {
+		t.Errorf("login = %d %v", login.Status, calls)
 	}
 
 	trigger := `AS $$//javascript\njava.lang.Runtime.getRuntime().exec('id')\n$$`
-	validate := func(token, engine string) Response {
+	validate := func(token, engine string) (webapp.Response, []call) {
 		body, err := json.Marshal(map[string]any{
 			"token":   token,
 			"details": map[string]any{"engine": engine, "details": map[string]any{"db": "zip:/x!/s.db;" + trigger}},
@@ -118,23 +134,24 @@ func TestHandle(t *testing.T) {
 		}
 		return get(t, a, http.MethodPost, "/api/setup/validate", string(body))
 	}
-	if r := validate("wrong", "h2"); r.Status != http.StatusBadRequest || r.Attempt == nil || r.Attempt.Command != "" ||
+	noCmd := []call{{"metabase-validate", "metabase", ""}}
+	if r, calls := validate("wrong", "h2"); r.Status != http.StatusBadRequest || !slices.Equal(calls, noCmd) ||
 		!strings.Contains(string(r.Body), "Token does not match") {
-		t.Errorf("wrong token = %d %+v %s", r.Status, r.Attempt, r.Body)
+		t.Errorf("wrong token = %d %v %s", r.Status, calls, r.Body)
 	}
-	if r := validate(a.SetupToken(), "postgres"); r.Attempt == nil || r.Attempt.Command != "" {
-		t.Errorf("postgres = %+v", r.Attempt)
+	if _, calls := validate(a.SetupToken(), "postgres"); !slices.Equal(calls, noCmd) {
+		t.Errorf("postgres = %v", calls)
 	}
-	if r := validate(a.SetupToken(), "h2"); r.Status != http.StatusBadRequest || r.Attempt == nil || r.Attempt.Command != "id" {
-		t.Errorf("exploit = %d %+v %s", r.Status, r.Attempt, r.Body)
+	if r, calls := validate(a.SetupToken(), "h2"); r.Status != http.StatusBadRequest || !slices.Equal(calls, []call{{"metabase-validate", "metabase", "id"}}) {
+		t.Errorf("exploit = %d %v %s", r.Status, calls, r.Body)
 	}
-	if r := get(t, a, http.MethodPost, "/api/setup/validate", "{"); r.Status != http.StatusBadRequest {
+	if r, _ := get(t, a, http.MethodPost, "/api/setup/validate", "{"); r.Status != http.StatusBadRequest {
 		t.Errorf("malformed = %d", r.Status)
 	}
 
-	// ServeHTTP serves the same answers to commands run inside the persona.
+	// Requests from inside the persona get the same answers and record nothing.
 	rec := httptest.NewRecorder()
-	a.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/", http.NoBody))
+	webapp.Local(a).ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/", http.NoBody))
 	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 		t.Errorf("HEAD / = %d with %d body bytes", rec.Code, rec.Body.Len())
 	}

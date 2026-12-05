@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // addMetabase installs Metabase under rc.d on the openjdk17 package. The
@@ -35,3 +36,6 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
+
+// WebSites implements webapp.Host.
+func (e *Env) WebSites() []webapp.Site { return e.mb.Sites() }

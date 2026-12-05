@@ -99,8 +99,16 @@ ROTATE ?= 80h
 DEPLOY_PORT = $(or $(PORT),22)
 RUN_PORT = $(or $(PORT),2222)
 TELNET_PORT ?=
-RUN_TELNET_FLAG = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",)
+WEB_PORT ?=
+WEB_TLS_PORT ?=
+RUN_PORT_FLAGS = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",) \
+	$(if $(WEB_PORT),--web-port="$(WEB_PORT)",) \
+	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
+DEPLOY_ENV = HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" \
+	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" \
+	LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)"
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 8080
@@ -160,7 +168,7 @@ run:
 		--rotate="$(ROTATE)" \
 		--listen="$(LISTEN)" \
 		--port="$(RUN_PORT)" \
-		$(RUN_TELNET_FLAG) \
+		$(RUN_PORT_FLAGS) \
 		--db="out/confusshion.db" \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
 		--http-host="$(HTTP_HOST)" \
@@ -352,174 +360,67 @@ run-ultrix:
 
 .PHONY: deploy
 deploy:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	ROTATE="$(ROTATE)" \
-	RANDOM_DEPLOY=0 \
-	./hacks/deploy.sh
+	$(DEPLOY_ENV) ROTATE="$(ROTATE)" RANDOM_DEPLOY=0 ./hacks/deploy.sh
 
 .PHONY: deploy-random
 deploy-random:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	ROTATE="$(ROTATE)" \
-	RANDOM_DEPLOY=1 \
-	./hacks/deploy.sh
+	$(DEPLOY_ENV) ROTATE="$(ROTATE)" RANDOM_DEPLOY=1 ./hacks/deploy.sh
 
 .PHONY: deploy-solaris
 deploy-solaris:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-solaris.sh
+	$(DEPLOY_ENV) HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" ./hacks/deploy-solaris.sh
 
 .PHONY: deploy-debian-riscv
 deploy-debian-riscv:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_DEBIAN_RISCV="$(HOSTNAME_DEBIAN_RISCV)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-debian-riscv.sh
+	$(DEPLOY_ENV) HOSTNAME_DEBIAN_RISCV="$(HOSTNAME_DEBIAN_RISCV)" ./hacks/deploy-debian-riscv.sh
 
 .PHONY: deploy-haiku
 deploy-haiku:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_HAIKU="$(HOSTNAME_HAIKU)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-haiku.sh
+	$(DEPLOY_ENV) HOSTNAME_HAIKU="$(HOSTNAME_HAIKU)" ./hacks/deploy-haiku.sh
 
 .PHONY: deploy-openbsd-arm64
 deploy-openbsd-arm64:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_OPENBSD_ARM64="$(HOSTNAME_OPENBSD_ARM64)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-openbsd-arm64.sh
+	$(DEPLOY_ENV) HOSTNAME_OPENBSD_ARM64="$(HOSTNAME_OPENBSD_ARM64)" ./hacks/deploy-openbsd-arm64.sh
 
 .PHONY: deploy-freebsd-amd64
 deploy-freebsd-amd64:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_FREEBSD_AMD64="$(HOSTNAME_FREEBSD_AMD64)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-freebsd-amd64.sh
+	$(DEPLOY_ENV) HOSTNAME_FREEBSD_AMD64="$(HOSTNAME_FREEBSD_AMD64)" ./hacks/deploy-freebsd-amd64.sh
 
 .PHONY: deploy-ubuntu-amd64
 deploy-ubuntu-amd64:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_UBUNTU_AMD64="$(HOSTNAME_UBUNTU_AMD64)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-ubuntu-amd64.sh
+	$(DEPLOY_ENV) HOSTNAME_UBUNTU_AMD64="$(HOSTNAME_UBUNTU_AMD64)" ./hacks/deploy-ubuntu-amd64.sh
 
 .PHONY: deploy-openwrt
 deploy-openwrt:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_OPENWRT="$(HOSTNAME_OPENWRT)" \
-	ISO_URL="$(ISO_URL)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-openwrt.sh
+	$(DEPLOY_ENV) HOSTNAME_OPENWRT="$(HOSTNAME_OPENWRT)" ./hacks/deploy-openwrt.sh
 
 .PHONY: deploy-windows11
 deploy-windows11:
-	HOST="$(HOST)" \
-	PORT="$(DEPLOY_PORT)" \
-	TELNET_PORT="$(TELNET_PORT)" \
-	LISTEN="$(LISTEN)" \
-	HTTP_HOST="$(HTTP_HOST)" \
-	HTTP_PORT="$(HTTP_PORT)" \
-	HOSTNAME_WINDOWS11="$(HOSTNAME_WINDOWS11)" \
-	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
-	SUDO="$(SUDO)" \
-	./hacks/deploy-windows11.sh
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS11="$(HOSTNAME_WINDOWS11)" ./hacks/deploy-windows11.sh
 
 .PHONY: deploy-fedora
 deploy-fedora:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-fedora.sh
+	$(DEPLOY_ENV) HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" ./hacks/deploy-fedora.sh
 
 .PHONY: deploy-netbsd-vax
 deploy-netbsd-vax:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-netbsd-vax.sh
+	$(DEPLOY_ENV) HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" ./hacks/deploy-netbsd-vax.sh
 
 .PHONY: deploy-aix
 deploy-aix:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_AIX="$(HOSTNAME_AIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-aix.sh
+	$(DEPLOY_ENV) HOSTNAME_AIX="$(HOSTNAME_AIX)" ./hacks/deploy-aix.sh
 
 .PHONY: deploy-plan9
 deploy-plan9:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-plan9.sh
+	$(DEPLOY_ENV) HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" ./hacks/deploy-plan9.sh
 
 .PHONY: deploy-openvms
 deploy-openvms:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-openvms.sh
+	$(DEPLOY_ENV) HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" ./hacks/deploy-openvms.sh
 
 .PHONY: deploy-ultrix
 deploy-ultrix:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_ULTRIX="$(HOSTNAME_ULTRIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-ultrix.sh
+	$(DEPLOY_ENV) HOSTNAME_ULTRIX="$(HOSTNAME_ULTRIX)" ./hacks/deploy-ultrix.sh
 
 .PHONY: build-master
 build-master:

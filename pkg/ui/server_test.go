@@ -132,4 +132,42 @@ func TestUIRoutes(t *testing.T) {
 	if postRec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST / = %d, want 405", postRec.Code)
 	}
+
+	// HTTP session displays Client HTTP Headers table.
+	if err := st.SaveSession(ctx, &store.Session{
+		SID:           "http-deadbeef",
+		Env:           "ubuntu-amd64",
+		Hostname:      "ml-node-01",
+		OS:            "Ubuntu 24.04.5 LTS",
+		Arch:          "x86_64",
+		User:          "www-data",
+		AuthMethod:    "http/nextjs-rsc",
+		ClientVersion: "ExploitBot/1.0",
+		RemoteAddr:    "198.51.100.88:44444",
+		RemoteIP:      "198.51.100.88",
+		LocalAddr:     "10.0.0.1:80",
+		StartTime:     now,
+		EndTime:       now.Add(time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkSessionConnection(ctx, "http-deadbeef", "http-deadbeef"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSSHRequest(ctx, "http-deadbeef", "http-header", "Next-Action: deadbeef", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSSHRequest(ctx, "http-deadbeef", "http-header", "X-Forwarded-For: 10.1.2.3", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	httpRec := httptest.NewRecorder()
+	handler.ServeHTTP(httpRec, httptest.NewRequest(http.MethodGet, "/session/http-deadbeef", http.NoBody))
+	if httpRec.Code != http.StatusOK {
+		t.Fatalf("GET /session/http-deadbeef = %d, want 200", httpRec.Code)
+	}
+	for _, want := range []string{"Client HTTP Headers", "Next-Action", "deadbeef", "X-Forwarded-For", "10.1.2.3"} {
+		if !strings.Contains(httpRec.Body.String(), want) {
+			t.Errorf("GET /session/http-deadbeef missing %q\nbody=%s", want, httpRec.Body.String())
+		}
+	}
 }

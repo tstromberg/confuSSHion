@@ -152,7 +152,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Transfers.
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.5.0",
-		Local: e.mb, LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
+		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")

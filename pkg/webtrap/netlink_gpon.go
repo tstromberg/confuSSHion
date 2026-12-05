@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 )
 
 const boaServerHeader = "Boa/0.94.14rc21"
@@ -45,17 +43,7 @@ func handleBoaFormPing(ctx context.Context, r *http.Request, body []byte, run Ru
 
 	var out string
 	if run != nil {
-		res := run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          "root",
-			AuthMethod:    "http/netlink-gpon-rce",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.Path,
-			HTTPExchange:  formatHTTPExchange(r, body),
-			Cmd:           cmd,
-			RXBytes:       int64(len(body)),
-		})
+		res := run.Exec(ctx, buildExecRequest(r, body, "root", "http/netlink-gpon-rce", r.Method+" "+r.URL.Path, cmd))
 		out = res.Stdout + res.Stderr
 	}
 
@@ -80,16 +68,7 @@ func handleBoaFormLogin(ctx context.Context, r *http.Request, body []byte, run R
 		user = "admin"
 	}
 	if run != nil {
-		run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          user,
-			AuthMethod:    "http/boa-login",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.Path,
-			HTTPExchange:  formatHTTPExchange(r, body),
-			RXBytes:       int64(len(body)),
-		})
+		run.Exec(ctx, buildExecRequest(r, body, user, "http/boa-login", r.Method+" "+r.URL.Path, ""))
 	}
 	return Response{
 		Status: http.StatusFound,
@@ -114,16 +93,7 @@ func handleBoaAdminPages(_ context.Context, r *http.Request, _ []byte, _ Runner)
 
 func handleBoaNotFound(ctx context.Context, r *http.Request, body []byte, run Runner) (Response, bool) {
 	if run != nil && (r.Method == http.MethodPost || strings.Contains(r.URL.Path, "boaform") || strings.Contains(r.URL.RawQuery, "=")) {
-		run.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr:    r.RemoteAddr,
-			LocalAddr:     localAddrFromRequest(r),
-			User:          "root",
-			AuthMethod:    "http/boa-probe",
-			ClientVersion: r.UserAgent(),
-			LoginCommand:  r.Method + " " + r.URL.RequestURI(),
-			HTTPExchange:  formatHTTPExchange(r, body),
-			RXBytes:       int64(len(body)),
-		})
+		run.Exec(ctx, buildExecRequest(r, body, "root", "http/boa-probe", r.Method+" "+r.URL.RequestURI(), ""))
 	}
 	return Response{
 		Status: http.StatusNotFound,

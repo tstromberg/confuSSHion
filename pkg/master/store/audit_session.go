@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
@@ -47,15 +48,25 @@ type SessionAuditLogin struct {
 	LLMCalls      int       `json:"llm_calls"`
 }
 
+// SessionAuditHTTPHeader describes a client-supplied HTTP header recorded
+// during a web decoy session.
+type SessionAuditHTTPHeader struct {
+	TS    time.Time `json:"ts"`
+	Name  string    `json:"name"`
+	Value string    `json:"value"`
+}
+
 // SessionAuditReport is returned by GET /s/{id}.json and GET /api/v1/audit/sessions/{id}.
 type SessionAuditReport struct {
-	GeneratedAt           time.Time               `json:"generated_at"`
-	Logins                []SessionAuditLogin     `json:"logins"`
-	Events                []ingest.Event          `json:"events"`
-	LLMFallbacks          []LLMFallbackEvent      `json:"llm_fallbacks"`
-	UnsupportedConstructs []AuditUnsupportedEvent `json:"unsupported_constructs"`
-	Samples               []ingest.Sample         `json:"samples"`
-	Session               SessionAuditMeta        `json:"session"`
+	GeneratedAt           time.Time                `json:"generated_at"`
+	Logins                []SessionAuditLogin      `json:"logins"`
+	Events                []ingest.Event           `json:"events"`
+	HTTPHeaders           []SessionAuditHTTPHeader `json:"http_headers,omitempty"`
+	SSHRequests           []ingest.SSHRequest      `json:"ssh_requests,omitempty"`
+	LLMFallbacks          []LLMFallbackEvent       `json:"llm_fallbacks"`
+	UnsupportedConstructs []AuditUnsupportedEvent  `json:"unsupported_constructs"`
+	Samples               []ingest.Sample          `json:"samples"`
+	Session               SessionAuditMeta         `json:"session"`
 }
 
 // AuditSession builds a structured JSON audit view of a single session,
@@ -102,6 +113,22 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 		return nil, err
 	}
 
+	var httpHeaders []SessionAuditHTTPHeader
+	var sshReqs []ingest.SSHRequest
+	for i := range sess.SSHRequests {
+		req := sess.SSHRequests[i]
+		if req.Type == "http-header" {
+			name, val, _ := strings.Cut(req.Value, ": ")
+			httpHeaders = append(httpHeaders, SessionAuditHTTPHeader{
+				TS:    req.TS,
+				Name:  name,
+				Value: val,
+			})
+			continue
+		}
+		sshReqs = append(sshReqs, req)
+	}
+
 	return &SessionAuditReport{
 		GeneratedAt: time.Now().UTC(),
 		Session: SessionAuditMeta{
@@ -130,6 +157,8 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 		},
 		Logins:                logins,
 		Events:                events,
+		HTTPHeaders:           httpHeaders,
+		SSHRequests:           sshReqs,
 		LLMFallbacks:          llmFBs,
 		UnsupportedConstructs: unsup,
 		Samples:               samples,
