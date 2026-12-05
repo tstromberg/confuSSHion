@@ -1,0 +1,44 @@
+{{define "content"}}
+<section class="box">
+  <div class="box-title">
+    <span>HONEYPOTS ({{len .Honeypots}} active persona instances)</span>
+    <span class="muted">tracked by physical host SHA-256 hash &rarr; honeypot hostname + OS personality</span>
+  </div>
+  {{if .Honeypots}}
+  <table class="term-table">
+    <thead>
+      <tr>
+        <th>Honeypot Hostname</th>
+        <th>OS Personality</th>
+        <th>Node Hash</th>
+        <th>Sessions</th>
+        <th>Auth Tries</th>
+        <th>IPs</th>
+        <th>Species</th>
+        <th>Cmd/Err</th>
+        <th>Wasted</th>
+        <th>Last Seen (UTC)</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Honeypots}}
+      <tr>
+        <td><a href="{{hostURL .Sensor .Hostname .Env}}"><strong>{{.Hostname}}</strong></a></td>
+        <td>{{.OS}} <span class="muted">({{.Arch}} · {{.Env}})</span></td>
+        <td class="muted"><code>#{{shortHash .Sensor}}</code></td>
+        <td><strong>{{.TotalSessions}}</strong></td>
+        <td>{{.TotalAuthAttempts}}</td>
+        <td>{{.UniqueIPs}}</td>
+        <td>{{.TotalSpecies}}</td>
+        <td>{{.TotalCommands}} / <span class="{{if gt .TotalErrors 0}}err{{else}}muted{{end}}">{{.TotalErrors}}</span></td>
+        <td class="ok">{{wastedFmt .TotalWastedSec}}</td>
+        <td class="muted">{{if not .LastSeen.IsZero}}{{.LastSeen.Format "2006-01-02 15:04"}}{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <p class="muted">No honeypots have reported sessions yet.</p>
+  {{end}}
+</section>
+{{end}}

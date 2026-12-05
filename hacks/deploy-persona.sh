@@ -65,8 +65,33 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-windows11}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WORKSTATION-01}"
         ;;
+    fedora)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-fedora}"
+        BASE_SUBDIR="${BASE_SUBDIR:-fedora}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-fedora-srv-01}"
+        ;;
+    netbsd-vax)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-netbsd-vax}"
+        BASE_SUBDIR="${BASE_SUBDIR:-netbsd-vax}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-vaxstation-01}"
+        ;;
+    aix)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-aix}"
+        BASE_SUBDIR="${BASE_SUBDIR:-aix}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-p9-lpar01}"
+        ;;
+    plan9)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-plan9}"
+        BASE_SUBDIR="${BASE_SUBDIR:-plan9}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-glenda}"
+        ;;
+    openvms)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-openvms}"
+        BASE_SUBDIR="${BASE_SUBDIR:-openvms}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-VMSNODE}"
+        ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, openwrt, windows11, haiku, openbsd-arm64, freebsd-amd64 (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -196,6 +221,8 @@ ISO_URL="$4"
 ELEVATE="${5:-}"
 SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
+PERSONA_NAME="$8"
+SWITCH_PERSONA="${9:-0}"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
 
 if [[ "$(id -u)" -ne 0 ]]; then
@@ -219,6 +246,18 @@ REMOTE_BIN="/usr/local/bin/confusshion"
 REMOTE_BASE_DIR="/usr/share/confusshion/${BASE_SUBDIR}"
 REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
+
+if [[ "${SWITCH_PERSONA}" == "1" ]]; then
+    for old_unit in "${UNIT_DIR}"/confusshion-*.socket; do
+        [[ -e "${old_unit}" ]] || continue
+        base="$(basename "${old_unit}" .socket)"
+        if [[ "${base}" == "${SERVICE_NAME}" ]]; then
+            continue
+        fi
+        printf '==> Stopping previous persona unit %s...\n' "${base}"
+        systemctl disable --now "${base}.socket" "${base}.service" 2>/dev/null || true
+    done
+fi
 
 if command -v ss >/dev/null 2>&1; then
     CONFLICTS="$(ss -H -tlnp "sport = :${PORT}" 2>/dev/null || true)"
@@ -246,10 +285,18 @@ if [[ ! -f "/etc/${SERVICE_NAME}/env" ]]; then
 # Optional environment overrides (0600 root:root).
 # Examples:
 #   ATOMDRIFT_TOKEN=...
+#   MASTER_TOKEN=...
 #   LLM_API_KEY=...
 #   NTFY_TOKEN=...
 #   CONFUSSHION_EXTRA_ARGS=--llm-url=https://router.atomdrift.net/v1 --llm-model=Qwen/Qwen3.8-27B
 ENVEOF
+    chown root:root "/etc/${SERVICE_NAME}/env"
+    chmod 0600 "/etc/${SERVICE_NAME}/env"
+fi
+
+if [[ -s "${STAGE}/bots.token" ]]; then
+    sed -i '/^MASTER_TOKEN=/d' "/etc/${SERVICE_NAME}/env"
+    printf 'MASTER_TOKEN=%s\n' "$(head -n 1 "${STAGE}/bots.token")" >> "/etc/${SERVICE_NAME}/env"
     chown root:root "/etc/${SERVICE_NAME}/env"
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
@@ -297,10 +344,23 @@ systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
 systemctl restart "${SERVICE_NAME}.socket"
 systemctl start "${SERVICE_NAME}.service"
 
+install -d -m 0755 /etc/confusshion
+printf '%s\n' "${PERSONA_NAME}" > /etc/confusshion/persona
+chmod 0644 /etc/confusshion/persona
+
 systemctl --no-pager status "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service" | head -n 40
 systemd-analyze security "${SERVICE_NAME}.service" | tail -n 15
 EOF
 chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
+
+BOTS_TOKEN_FILE="${BOTS_TOKEN_FILE:-${HOME:-}/.tok/bots}"
+if [[ -s "${BOTS_TOKEN_FILE}" ]]; then
+    BOTS_TOKEN_VAL="$(awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "${BOTS_TOKEN_FILE}")"
+    if [[ -n "${BOTS_TOKEN_VAL}" ]]; then
+        (umask 077 && printf '%s\n' "${BOTS_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/bots.token")
+    fi
+    unset BOTS_TOKEN_VAL
+fi
 
 if [[ "${is_remote}" -eq 1 ]]; then
     REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
@@ -308,10 +368,15 @@ if [[ "${is_remote}" -eq 1 ]]; then
     STAGE_FILES=(
         "${BIN_LOCAL}"
         "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket"
-        "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service"
         "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service"
         "${TMPDIR_DEPLOY}/install.sh"
     )
+    if [[ -f "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" ]]; then
+        STAGE_FILES+=("${TMPDIR_DEPLOY}/${PREPARE_NAME}.service")
+    fi
+    if [[ -f "${TMPDIR_DEPLOY}/bots.token" ]]; then
+        STAGE_FILES+=("${TMPDIR_DEPLOY}/bots.token")
+    fi
     if command -v rsync >/dev/null 2>&1 && ssh "${HOST}" 'command -v rsync >/dev/null 2>&1'; then
         rsync -avz --progress "${STAGE_FILES[@]}" "${HOST}:${REMOTE_STAGE}/"
     else
@@ -320,10 +385,14 @@ if [[ "${is_remote}" -eq 1 ]]; then
 
     printf '==> Installing and starting %s on %s (port %s)...\n' "${SERVICE_NAME}" "${HOST}" "${PORT}"
     # shellcheck disable=SC2016
-    printf -v REMOTE_CMD 'bash %q %q %q %q %q %q %q %q; rc=$?; rm -rf -- %q; exit $rc' \
-        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${REMOTE_STAGE}"
+    printf -v REMOTE_CMD 'bash %q %q %q %q %q %q %q %q %q %q; rc=$?; rm -rf -- %q; exit $rc' \
+        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${SWITCH_PERSONA:-0}" "${REMOTE_STAGE}"
     ssh -t "${HOST}" "${REMOTE_CMD}"
+    printf '\n==> Deployed %s (%s) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+    printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
 else
     printf '==> Installing and starting %s locally (port %s)...\n' "${SERVICE_NAME}" "${PORT}"
-    bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}"
+    bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${SWITCH_PERSONA:-0}"
+    printf '\n==> Deployed %s (%s) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+    printf '==> Logs: journalctl -fu %s.service\n' "${SERVICE_NAME}"
 fi

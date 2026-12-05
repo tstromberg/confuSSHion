@@ -1,8 +1,88 @@
 {{define "content"}}
+<section class="box featured">
+  <div class="box-title">
+    <span>HONEYPOT DOSSIER :: {{.Dossier.Hostname}} {{if .Dossier.OS}}[{{.Dossier.OS}} / {{.Dossier.Arch}}]{{end}}</span>
+    <span>
+      <a class="btn" href="/hosts">[all honeypots]</a>
+      <a class="btn" href="/sessions?host={{qesc .Dossier.Hostname}}&os={{qesc .Dossier.Env}}">[browse in filter]</a>
+    </span>
+  </div>
+  <div class="dossier-grid">
+    <div class="dossier-key">NODE HASH</div>
+    <div><code>#{{shortHash .Dossier.Sensor}}</code> <span class="muted">(persona: {{.Dossier.Env}})</span></div>
+
+    <div class="dossier-key">TELEMETRY</div>
+    <div>
+      <strong>{{.Dossier.TotalSessions}}</strong> sessions ·
+      <strong>{{.Dossier.TotalAuthAttempts}}</strong> auth attempts ·
+      <strong>{{.Dossier.UniqueIPs}}</strong> unique IPs ·
+      <strong>{{.Dossier.TotalSpecies}}</strong> bot species ·
+      {{.Dossier.TotalCommands}} cmds / <span class="err">{{.Dossier.TotalErrors}} errors</span> ·
+      <span class="ok">{{wastedFmt .Dossier.TotalWastedSec}} wasted</span>
+      {{if not .Dossier.LastSeen.IsZero}} · last hit {{.Dossier.LastSeen.Format "2006-01-02 15:04"}} UTC{{end}}
+    </div>
+
+    {{if .Dossier.TopBadges}}
+    <div class="dossier-key">BADGES</div>
+    <div>
+      {{range .Dossier.TopBadges}}<a class="badge" href="/sessions?host={{qesc $.Dossier.Hostname}}&os={{qesc $.Dossier.Env}}&badge={{qesc .Label}}" title="{{badgeDesc .Label}}">{{.Label}} ({{.Count}})</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+</section>
+
+<div class="grid-2">
+  <section class="box">
+    <div class="box-title"><span>TOP BOT SPECIES FOOLED</span></div>
+    {{if .Dossier.TopSpecies}}
+    <table class="term-table">
+      <thead><tr><th>Species</th><th>Chart</th><th>Hits</th></tr></thead>
+      <tbody>
+        {{range .Dossier.TopSpecies}}
+        <tr>
+          <td><a href="/bot/{{.Extra}}">{{.Label}}</a> <span class="muted">{{.Sublabel}}</span></td>
+          <td class="bar-text">{{bar .Percent 12}}</td>
+          <td>{{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="muted">No bot species yet.</p>
+    {{end}}
+  </section>
+
+  <section class="box">
+    <div class="box-title"><span>TOP CREDENTIALS &amp; MISSING COMMANDS</span></div>
+    {{if .Dossier.TopCreds}}
+    <table class="term-table">
+      <thead><tr><th>user:password</th><th>Tries</th></tr></thead>
+      <tbody>
+        {{range .Dossier.TopCreds}}
+        <tr>
+          <td><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
+          <td>{{.Count}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{end}}
+    {{if .Dossier.TopMissingCmds}}
+    <h4 class="ok">Commands Bots Expected Here</h4>
+    <div>
+      {{range .Dossier.TopMissingCmds}}<a class="badge" href="/sessions?q={{qesc .Label}}">{{cleanLine .Label}} ({{.Count}})</a>{{end}}
+    </div>
+    {{end}}
+  </section>
+</div>
+
 <section class="box">
   <div class="box-title">
-    <span>VICTIM DOSSIER :: {{.Hostname}} ({{len .Sessions}} recent sessions)</span>
-    <a class="btn" href="/sessions?host={{qesc .Hostname}}">[filter in browser]</a>
+    <span>SESSIONS CONNECTED TO {{.Dossier.Hostname}} ({{len .Sessions}} on page {{.PageNum}})</span>
+    <span>
+      {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">[&larr; prev]</a>{{end}}
+      {{if .NextURL}}<a class="btn" href="{{.NextURL}}">[next &rarr;]</a>{{end}}
+    </span>
   </div>
   {{if .Sessions}}
   <table class="term-table">
@@ -13,7 +93,7 @@
         <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
         <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{cleanLine .Password}}</a></td>
+        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</a></td>
         <td>{{durMS .DurationMS}}</td>
         <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
         <td>{{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}">{{.}}</a>{{end}}</td>
@@ -22,8 +102,15 @@
       {{end}}
     </tbody>
   </table>
+  {{if or .PrevURL .NextURL}}
+  <div class="pager">
+    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">[&larr; prev page]</a>{{else}}<span class="muted">[&larr; prev page]</span>{{end}}
+    <span class="muted">page {{.PageNum}}</span>
+    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">[next page &rarr;]</a>{{else}}<span class="muted">[next page &rarr;]</span>{{end}}
+  </div>
+  {{end}}
   {{else}}
-  <p class="muted">No sessions recorded against {{.Hostname}} yet.</p>
+  <p class="muted">No sessions recorded against {{.Dossier.Hostname}} yet.</p>
   {{end}}
 </section>
 {{end}}

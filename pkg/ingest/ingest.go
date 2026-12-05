@@ -17,6 +17,9 @@ import (
 )
 
 const (
+	// DefaultURL is the production bots.atomdrift.org master showcase URL.
+	DefaultURL = "https://bots.atomdrift.org"
+
 	// MaxEventOutputBytes caps a single event's captured output before upload.
 	MaxEventOutputBytes = 64 << 10
 

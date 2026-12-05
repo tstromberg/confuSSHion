@@ -1,0 +1,17 @@
+[Unit]
+Description=confuSSHion Plan 9 (9front amd64) Honeypot Socket
+Documentation=https://github.com/tstromberg/confuSSHion
+After=network-online.target
+Wants=network-online.target
+
+[Socket]
+ListenStream=__LISTEN_STREAM__
+Service=confusshion-plan9.service
+FreeBind=yes
+KeepAlive=yes
+NoDelay=yes
+Backlog=128
+ReusePort=false
+
+[Install]
+WantedBy=sockets.target

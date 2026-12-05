@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -22,11 +23,16 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/auth"
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
@@ -55,8 +61,8 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (solaris11, debian-riscv, ubuntu-amd64, openwrt, windows11, "+
-		"freebsd-amd64, openbsd-arm64, haiku, aix, beos, fedora, gentoo, hpux, hurd, irix, nextstep, netbsd, openvms, rhel, ultrix, unicos, wolfi)")
+	distroFlag   = flag.String("dist", "solaris11", "Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
+		"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -76,9 +82,9 @@ var (
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
 	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic name (e.g. confusshion) or full URL for real-time alerts (empty disables)")
 	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
-	masterURLFlag       = flag.String("master-url", "", "Master showcase server base URL (e.g. https://bots.atomdrift.org; empty disables)")
+	masterURLFlag       = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
 	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
-	sensorNameFlag      = flag.String("sensor-name", "", "Sensor identifier reported to master (defaults to host/persona)")
+	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
 )
@@ -174,7 +180,7 @@ func run() error {
 	}
 	notifyHost := formatNotifyHost(sysHost, displayHost)
 
-	shipper, err := buildShipper(ctx, st, persona, notifyHost, displayHost)
+	shipper, err := buildShipper(ctx, st, persona, hashHostID(sysHost), displayHost)
 	if err != nil {
 		return err
 	}
@@ -270,6 +276,10 @@ func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, def
 	if token == "" && *masterTokenFlag == "" {
 		token = readOptionalTokenFile("~/.tok/bots")
 	}
+	if token == "" && baseURL == ingest.DefaultURL {
+		log.Print("Master uploads disabled (no token found in ~/.tok/bots or MASTER_TOKEN)")
+		return nil, nil //nolint:nilnil // no token disables default master uploads cleanly
+	}
 	sensor := strings.TrimSpace(*sensorNameFlag)
 	if sensor == "" {
 		sensor = defaultSensor
@@ -319,25 +329,69 @@ func buildUploader(
 	return uploader, nil
 }
 
+func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.Persona, error) {
+	fetcher := fetch.New(vfs.MaxBytes, 30*time.Second)
+	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+	switch dist {
+	case "windows11", "windows", "win11":
+		e, err := windows11.New(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows11 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "fedora", "fedora-amd64", "fedora42":
+		e, err := fedora.New(nil, fedora.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init fedora persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "netbsd-vax", "netbsd", "vax":
+		e, err := netbsdvax.New(nil, netbsdvax.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init netbsd-vax persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "aix", "aix73":
+		e, err := aix73.New(nil, aix73.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init aix persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "plan9", "9front":
+		e, err := plan9.New(nil, plan9.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init plan9 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "openvms", "vms":
+		e, err := openvms.New(nil, openvms.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init openvms persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	default:
+		return nil, nil //nolint:nilnil // non-synthetic personas load from base mounts
+	}
+}
+
 func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error) {
 	onOutbound := func(tool string, args []string) {
 		klog.Infof("blocked outbound %s %q", tool, args)
 	}
-	switch dist {
-	case "windows11", "windows", "win11":
-		winEnv, initErr := windows11.New(nil, windows11.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, fmt.Errorf("init windows11 persona: %w", initErr)
-		}
-		winEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		winEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		winEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s synthetic persona", winEnv.Info().OSDisplayName)
-		return winEnv, nil, nil
-	default:
+	if p, err := loadSyntheticPersona(dist, onOutbound); p != nil || err != nil {
+		return p, nil, err
 	}
 	if baseMountsPath == "" {
 		return nil, nil, nil
@@ -731,6 +785,15 @@ func systemHostname() string {
 		return ""
 	}
 	return strings.TrimSpace(host)
+}
+
+func hashHostID(sysHost string) string {
+	host := strings.TrimSpace(sysHost)
+	if host == "" {
+		return "unknown"
+	}
+	sum := sha256.Sum256([]byte("confusshion-host:" + host))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 func formatNotifyHost(sysHost, innerHost string) string {

@@ -257,6 +257,7 @@ type Session struct {
 
 // SessionFilter narrows session listings for pivot pages and search.
 type SessionFilter struct {
+	Sensor          string
 	IP              string
 	User            string
 	Password        string
@@ -332,14 +333,22 @@ type SuspectSummary struct {
 	TotalErrors    int
 }
 
-// StatsSummary holds all aggregated leaderboards and comedy counters for /stats.
+// StatsSummary holds aggregated leaderboards and comedy counters for /stats
+// as well as per-honeypot dossiers on /hosts and /host/<sensor>/<hostname>/<env>.
 type StatsSummary struct {
+	LastSeen           time.Time
+	Sensor             string
+	Hostname           string
+	Env                string
+	OS                 string
+	Arch               string
 	TopCreds           []StatRow
 	TopUsers           []StatRow
 	TopPasswords       []StatRow
 	ArtisanalPasswords []StatRow
 	TopMissingCmds     []StatRow
 	VictimLeaderboard  []StatRow
+	TopSpecies         []StatRow
 	TopClients         []StatRow
 	TopIPs             []StatRow
 	TopBadges          []StatRow

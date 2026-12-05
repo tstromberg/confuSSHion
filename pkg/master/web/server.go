@@ -90,6 +90,7 @@ func New(cfg Config) (*Server, error) {
 		"bots.html",
 		"bot.html",
 		"suspect.html",
+		"hosts.html",
 		"host.html",
 		"stats.html",
 		"awards.html",
@@ -154,6 +155,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/bots", s.handleBots)
 	mux.HandleFunc("/bot/", s.handleBotDetail)
 	mux.HandleFunc("/ip/", s.handleSuspect)
+	mux.HandleFunc("/hosts", s.handleHosts)
 	mux.HandleFunc("/host/", s.handleHost)
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/stats.txt", s.handleStatsText)
@@ -305,8 +307,14 @@ func templateFuncs() template.FuncMap {
 		"join": strings.Join,
 		"qesc": url.QueryEscape,
 		"pesc": url.PathEscape,
-		"add":  func(a, b int) int { return a + b },
-		"sub":  func(a, b int) int { return a - b },
+		"hostURL": func(sensor, hostname, env string) string {
+			if sensor != "" && env != "" {
+				return "/host/" + url.PathEscape(sensor) + "/" + url.PathEscape(hostname) + "/" + url.PathEscape(env)
+			}
+			return "/host/" + url.PathEscape(hostname)
+		},
+		"add": func(a, b int) int { return a + b },
+		"sub": func(a, b int) int { return a - b },
 		"hasPassport": func(visited []string, needle string) bool {
 			low := strings.ToLower(needle)
 			for _, osName := range visited {

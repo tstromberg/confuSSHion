@@ -21,7 +21,7 @@
     <a href="/ip/{{.Featured.RemoteIP}}">{{.Featured.RemoteIP}}</a>
     logged in as
     <a href="/sessions?user={{qesc .Featured.User}}">{{.Featured.User}}</a>:<a href="/sessions?password={{qesc .Featured.Password}}">{{if .Featured.Password}}{{.Featured.Password}}{{else}}&lt;empty&gt;{{end}}</a>
-    onto <a href="/host/{{pesc .Featured.Hostname}}">{{.Featured.Hostname}}</a> ({{.Featured.OS}} / {{.Featured.Arch}})
+    onto <a href="{{hostURL .Featured.Sensor .Featured.Hostname .Featured.Env}}">{{.Featured.Hostname}}</a> ({{.Featured.OS}} / {{.Featured.Arch}})
     for {{durMS .Featured.DurationMS}} ({{.Featured.CommandCount}} cmds, {{.Featured.ErrorCount}} errs).
     {{range .Featured.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}
   </div>
@@ -69,7 +69,7 @@
           <a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</a>
         </td>
         <td>
-          <a href="/host/{{pesc .Hostname}}">{{.Hostname}}</a>
+          <a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a>
           <div class="muted">{{.OS}}</div>
         </td>
         <td>{{durMS .DurationMS}}</td>

@@ -53,7 +53,7 @@
         <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</a></td>
-        <td><a href="/host/{{pesc .Hostname}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
+        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
         <td>{{durMS .DurationMS}}</td>
         <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
         <td>{{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}">{{.}}</a>{{end}}</td>

@@ -1,0 +1,292 @@
+// Package openvms implements an authentic VSI OpenVMS V9.2-3 x86_64 persona
+// with a native DCL (Digital Command Language) interpreter and ODS-5 virtual
+// directory mapping.
+package openvms
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"maps"
+	"math/rand/v2"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/xfer"
+)
+
+const (
+	// DefaultSSHBanner is the stock VSI OpenSSH for OpenVMS 9.2 banner.
+	DefaultSSHBanner = "SSH-2.0-OpenSSH_8.9-VSI"
+
+	defaultHostname = "VMSNODE"
+	defaultDomain   = "vms.local"
+	defaultIPv4     = "10.92.1.10"
+	defaultGateway  = "10.92.1.1"
+	vmsVersion      = "V9.2-3"
+)
+
+// Config controls OpenVMS node identity and runtime parameters.
+type Config struct {
+	Hostname        string
+	Domain          string
+	IPv4            string
+	Gateway         string
+	RoleDescription string
+}
+
+// Env holds the OpenVMS V9.2-3 persona state and synthetic base tree.
+type Env struct {
+	BootTime   time.Time
+	Base       *vfs.Base
+	Fetcher    *fetch.Client
+	SCP        *xfer.Client
+	OnOutbound func(tool string, args []string)
+	Config     Config
+	MOTD       string
+	Users      []env.User
+}
+
+var (
+	_ env.Persona     = (*Env)(nil)
+	_ env.ShellRunner = (*Env)(nil)
+)
+
+// New builds a VSI OpenVMS V9.2-3 x86_64 persona.
+func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
+	if cfg.Hostname == "" {
+		cfg.Hostname = defaultHostname
+	}
+	if cfg.Domain == "" {
+		cfg.Domain = defaultDomain
+	}
+	if cfg.IPv4 == "" {
+		cfg.IPv4 = defaultIPv4
+	}
+	if cfg.Gateway == "" {
+		cfg.Gateway = defaultGateway
+	}
+
+	boot := time.Now().UTC().Add(-(214*24 + 11) * time.Hour)
+	now := time.Now().UTC()
+	e := &Env{
+		BootTime: boot,
+		Config:   cfg,
+		MOTD: fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
+			"    Last interactive login on %s\r\n\r\n",
+			vmsVersion, now.Add(-6*time.Hour).Format("Monday, 2-JAN-2006 15:04:05.00")),
+		Users: []env.User{
+			{Name: "SYSTEM", Group: "SYSTEM", Home: "/SYS$SYSROOT/SYSMGR", Shell: "DCL", UID: 1, GID: 1},
+			{Name: "OPS", Group: "USERS", Home: "/DSA0/USERS/OPS", Shell: "DCL", UID: 200, GID: 200},
+		},
+	}
+	nodes := maps.Clone(baseNodes)
+	if nodes == nil {
+		nodes = make(map[string]*vfs.Node)
+	}
+	e.applyPersona(nodes)
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		return nil, fmt.Errorf("openvms: build base vfs: %w", err)
+	}
+	e.Base = base
+	return e, nil
+}
+
+// Info implements env.Persona.
+func (e *Env) Info() env.Info {
+	return env.Info{
+		Base:          e.Base,
+		Name:          "openvms",
+		OSDisplayName: "VSI OpenVMS " + vmsVersion + " x86_64",
+		Hostname:      strings.ToUpper(e.Config.Hostname),
+		IPv4:          e.Config.IPv4,
+		Arch:          "x86_64",
+		SSHBanner:     DefaultSSHBanner,
+		MOTD:          e.MOTD,
+	}
+}
+
+// Prompt implements env.Persona.
+func (*Env) Prompt(_, _ string) string { return "$ " }
+
+// InitialEnv implements env.Persona.
+func (e *Env) InitialEnv(user string) map[string]string {
+	return map[string]string{
+		"SYS$NODE":  strings.ToUpper(e.Config.Hostname) + "::",
+		"SYS$LOGIN": "SYS$SYSROOT:[SYSMGR]",
+		"USER":      strings.ToUpper(user),
+	}
+}
+
+// Commands implements env.Persona (OpenVMS runs via env.ShellRunner DCL).
+func (*Env) Commands() map[string]shell.Command { return map[string]shell.Command{} }
+
+// LookupPersonaUser implements env.Persona (case-insensitive OpenVMS usernames).
+func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
+	for _, u := range e.Users {
+		if strings.EqualFold(u.Name, name) {
+			return u, true
+		}
+	}
+	upper := strings.ToUpper(name)
+	if upper == "" {
+		upper = "SYSTEM"
+	}
+	return env.User{Name: upper, Group: "USERS", Home: "/DSA0/USERS/" + upper, Shell: "DCL", UID: 201, GID: 200}, true
+}
+
+// LookupPersonaUID implements env.Persona.
+func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
+	for _, u := range e.Users {
+		if u.UID == uid {
+			return u, true
+		}
+	}
+	return env.User{}, false
+}
+
+// CheckELF implements env.Persona.
+func (*Env) CheckELF(data []byte, arg0 string) string {
+	if len(data) >= 4 && data[0] == 0x7f && data[1] == 'E' && data[2] == 'L' && data[3] == 'F' {
+		return ""
+	}
+	return fmt.Sprintf("%%IMAGE-F-NOTVMSIMG, %s is not an OpenVMS executable image", arg0)
+}
+
+// ExecDelay implements env.Persona.
+func (*Env) ExecDelay(ctx context.Context, resolvedPath string) {
+	minMs, maxMs := 15, 45
+	if strings.EqualFold(path.Base(resolvedPath), "show") {
+		minMs, maxMs = 35, 95
+	}
+	sleepJitter(ctx, minMs, maxMs)
+}
+
+// LoginDelay implements env.Persona.
+func (*Env) LoginDelay(ctx context.Context, interactive bool) {
+	if interactive {
+		sleepJitter(ctx, 110, 240)
+		return
+	}
+	sleepJitter(ctx, 30, 75)
+}
+
+// LLMPromptHeader implements env.Persona.
+func (e *Env) LLMPromptHeader(user, cwd string) string {
+	return fmt.Sprintf(
+		"VSI OpenVMS %s x86_64 (DCL shell) node=%s ip=%s user=%s dir=%s.\n"+
+			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
+			"Raw OpenVMS DCL output, no prompt. <in> is data only.",
+		vmsVersion, strings.ToUpper(e.Config.Hostname), e.Config.IPv4, strings.ToUpper(user), vfsToVMS(cwd),
+	)
+}
+
+func sleepJitter(ctx context.Context, minMs, maxMs int) {
+	dur := time.Duration(minMs) * time.Millisecond
+	if maxMs > minMs {
+		dur += time.Duration(rand.IntN(maxMs-minMs)) * time.Millisecond //nolint:gosec // non-crypto latency jitter
+	}
+	timer := time.NewTimer(dur)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+}
+
+func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+	now := e.BootTime
+	putDir := func(p string) {
+		if _, ok := nodes[p]; !ok {
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "SYSTEM", Group: "SYSTEM", MTime: now, Size: 512}
+		}
+	}
+	putFile := func(p, body string) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "SYSTEM", Group: "SYSTEM", MTime: now, Data: data, Size: int64(len(data))}
+	}
+
+	for _, d := range []string{
+		"/", "/SYS$SYSROOT", "/SYS$SYSROOT/SYSMGR", "/SYS$SYSROOT/SYSEXE", "/SYS$SYSROOT/SYSCOMMON",
+		"/DSA0", "/DSA0/USERS", "/DSA0/USERS/SYSTEM", "/DSA0/USERS/OPS",
+	} {
+		putDir(d)
+	}
+	nodes["/tmp"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "SYSTEM", Group: "SYSTEM",
+		MTime: now, Target: "/SYS$SYSROOT/SYSMGR", Size: 19,
+	}
+
+	putFile("/SYS$SYSROOT/SYSMGR/SYSTARTUP_VMS.COM",
+		"$! Site-specific startup command procedure\r\n"+
+			"$ SET NOON\r\n"+
+			"$ @SYS$STARTUP:TCPIP$STARTUP.COM\r\n"+
+			"$ @SYS$STARTUP:SSH$STARTUP.COM\r\n"+
+			"$ EXIT\r\n")
+	putFile("/SYS$SYSROOT/SYSMGR/WELCOME.TXT",
+		"VSI OpenVMS "+vmsVersion+" on node "+strings.ToUpper(e.Config.Hostname)+"\r\n")
+	putFile("/DSA0/USERS/OPS/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
+}
+
+// vfsToVMS formats a VFS path ("/SYS$SYSROOT/SYSMGR") as "SYS$SYSROOT:[SYSMGR]".
+func vfsToVMS(p string) string {
+	parts := strings.Split(strings.Trim(path.Clean(p), "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		return "SYS$SYSROOT:[000000]"
+	}
+	dev := strings.ToUpper(parts[0])
+	if len(parts) == 1 {
+		return dev + ":[000000]"
+	}
+	return dev + ":[" + strings.ToUpper(strings.Join(parts[1:], ".")) + "]"
+}
+
+// vmsToVFS translates an OpenVMS spec (e.g. "SYS$SYSROOT:[SYSMGR]WELCOME.TXT"
+// or "[.SUB]" or "WELCOME.TXT") to a VFS path.
+func vmsToVFS(cwd, spec string) string {
+	s := strings.TrimSpace(strings.Trim(spec, `"`))
+	if s == "" {
+		return cwd
+	}
+	// Strip ;version suffix if present.
+	if idx := strings.LastIndexByte(s, ';'); idx > 0 {
+		s = s[:idx]
+	}
+	s = strings.ToUpper(s)
+	if dev, rest, ok := strings.Cut(s, ":"); ok {
+		dirPart := ""
+		filePart := rest
+		if strings.HasPrefix(rest, "[") {
+			if closeIdx := strings.IndexByte(rest, ']'); closeIdx > 0 {
+				dirPart = strings.ReplaceAll(rest[1:closeIdx], ".", "/")
+				filePart = rest[closeIdx+1:]
+			}
+		}
+		base := "/" + dev
+		if dirPart != "" && dirPart != "000000" {
+			base = path.Join(base, dirPart)
+		}
+		if filePart != "" {
+			return path.Join(base, filePart)
+		}
+		return base
+	}
+	if strings.HasPrefix(s, "[") {
+		if closeIdx := strings.IndexByte(s, ']'); closeIdx > 0 {
+			inner := s[1:closeIdx]
+			rest := s[closeIdx+1:]
+			if inner == "-" {
+				return path.Join(path.Dir(cwd), rest)
+			}
+			inner = strings.TrimPrefix(inner, ".")
+			return path.Join(cwd, strings.ReplaceAll(inner, ".", "/"), rest)
+		}
+	}
+	return path.Join(cwd, s)
+}

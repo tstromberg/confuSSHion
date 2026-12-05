@@ -109,6 +109,11 @@ HOSTNAME_FREEBSD_AMD64 ?= beastie-01
 HOSTNAME_UBUNTU_AMD64 ?= ml-node-01
 HOSTNAME_OPENWRT ?= OpenWrt
 HOSTNAME_WINDOWS11 ?= WORKSTATION-01
+HOSTNAME_FEDORA ?= fedora-srv-01
+HOSTNAME_NETBSD_VAX ?= vaxstation-01
+HOSTNAME_AIX ?= p9-lpar01
+HOSTNAME_PLAN9 ?= glenda
+HOSTNAME_OPENVMS ?= VMSNODE
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
@@ -118,6 +123,11 @@ FREEBSD_AMD64_DB ?= out/freebsd-amd64.db
 UBUNTU_AMD64_DB ?= out/ubuntu-amd64.db
 OPENWRT_DB ?= out/openwrt.db
 WINDOWS11_DB ?= out/windows11.db
+FEDORA_DB ?= out/fedora.db
+NETBSD_VAX_DB ?= out/netbsd-vax.db
+AIX_DB ?= out/aix.db
+PLAN9_DB ?= out/plan9.db
+OPENVMS_DB ?= out/openvms.db
 MASTER_DB ?= out/master.db
 MASTER_HOST ?= 127.0.0.1
 MASTER_PORT ?= 8090
@@ -268,6 +278,72 @@ run-windows11:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-fedora
+run-fedora:
+	@mkdir -p "$(dir $(FEDORA_DB))"
+	GOTOOLCHAIN=auto go run . --dist=fedora --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_FEDORA)" --db="$(FEDORA_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-netbsd-vax
+run-netbsd-vax:
+	@mkdir -p "$(dir $(NETBSD_VAX_DB))"
+	GOTOOLCHAIN=auto go run . --dist=netbsd-vax --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_NETBSD_VAX)" --db="$(NETBSD_VAX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-aix
+run-aix:
+	@mkdir -p "$(dir $(AIX_DB))"
+	GOTOOLCHAIN=auto go run . --dist=aix --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_AIX)" --db="$(AIX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-plan9
+run-plan9:
+	@mkdir -p "$(dir $(PLAN9_DB))"
+	GOTOOLCHAIN=auto go run . --dist=plan9 --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_PLAN9)" --db="$(PLAN9_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-openvms
+run-openvms:
+	@mkdir -p "$(dir $(OPENVMS_DB))"
+	GOTOOLCHAIN=auto go run . --dist=openvms --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_OPENVMS)" --db="$(OPENVMS_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: deploy
+deploy:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	RANDOM_DEPLOY=0 \
+	./hacks/deploy.sh
+
+.PHONY: deploy-random
+deploy-random:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	RANDOM_DEPLOY=1 \
+	./hacks/deploy.sh
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
@@ -370,6 +446,31 @@ deploy-windows11:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-windows11.sh
+
+.PHONY: deploy-fedora
+deploy-fedora:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-fedora.sh
+
+.PHONY: deploy-netbsd-vax
+deploy-netbsd-vax:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-netbsd-vax.sh
+
+.PHONY: deploy-aix
+deploy-aix:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_AIX="$(HOSTNAME_AIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-aix.sh
+
+.PHONY: deploy-plan9
+deploy-plan9:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-plan9.sh
+
+.PHONY: deploy-openvms
+deploy-openvms:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-openvms.sh
 
 .PHONY: build-master
 build-master:

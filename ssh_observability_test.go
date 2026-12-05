@@ -18,11 +18,16 @@ import (
 
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
@@ -917,6 +922,26 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fedEnv, err := fedora.New(nil, fedora.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaxEnv, err := netbsdvax.New(nil, netbsdvax.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aixEnv, err := aix73.New(nil, aix73.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p9Env, err := plan9.New(nil, plan9.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmsEnv, err := openvms.New(nil, openvms.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	origHostKey := *hostKeyFlag
 	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
@@ -931,13 +956,24 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		{name: "solaris11", persona: solEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "G\n", wantRC: 0}},
 		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "57.0G\n", wantRC: 0}},
 		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
+		{name: "fedora", persona: fedEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "450G\n", wantRC: 0}},
 		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},
 		{name: "freebsd-amd64", persona: fbsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "886G\n", wantRC: 0}},
 		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
+		{name: "netbsd-vax", persona: vaxEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "912M\n", wantRC: 0}},
 		{name: "haiku", persona: haikuEnv, user: "user", check: sshExecCheck{cmd: cmd, wantOut: "---------------\n", wantRC: 0}},
+		{name: "aix", persona: aixEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "10.00\n", wantRC: 0}},
 		{
 			name: "windows11", persona: winEnv, user: "Administrator",
 			check: sshExecCheck{cmd: cmd, wantErr: "is not recognized as an internal or external command", wantRC: 1},
+		},
+		{
+			name: "plan9", persona: p9Env, user: "glenda",
+			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: not found", wantRC: 1},
+		},
+		{
+			name: "openvms", persona: vmsEnv, user: "SYSTEM",
+			check: sshExecCheck{cmd: cmd, wantErr: "%DCL-W-IVVERB", wantRC: 1},
 		},
 	}
 	for _, tc := range cases {

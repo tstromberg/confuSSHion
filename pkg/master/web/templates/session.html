@@ -6,7 +6,7 @@
         <strong class="ok">ATOMDRIFT BOT BLOTTER :: INCIDENT #{{.Session.ID}}</strong>
         {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
       </div>
-      <div>
+      <div class="dossier-actions">
         <a class="btn" href="/s/{{.Session.ID}}.txt">[raw .txt]</a>
         <a class="btn" href="/s/{{.Session.ID}}.cast">[.cast]</a>
         <a class="btn" href="/s/{{.Session.ID}}/card.svg">[card.svg]</a>
@@ -56,9 +56,9 @@
 
       <div class="dossier-key">VICTIM</div>
       <div>
-        <a href="/host/{{pesc .Session.Hostname}}">{{.Session.Hostname}}</a>
+        <a href="{{hostURL .Session.Sensor .Session.Hostname .Session.Env}}"><strong>{{.Session.Hostname}}</strong></a>
         [<a href="/sessions?os={{qesc .Session.Env}}">{{.Session.OS}} / {{.Session.Arch}}</a>]
-        <span class="muted">via sensor {{.Session.Sensor}}</span>
+        <span class="muted">node #{{shortHash .Session.Sensor}}</span>
       </div>
 
       {{if .Session.ClientVersion}}

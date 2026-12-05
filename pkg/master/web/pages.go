@@ -455,26 +455,103 @@ func (s *Server) handleSuspect(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
-	host := strings.TrimPrefix(r.URL.Path, "/host/")
-	if host == "" {
-		http.Redirect(w, r, "/sessions", http.StatusSeeOther)
+func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
+	honeypots, err := s.store.ListHoneypots(r.Context())
+	if err != nil {
+		http.Error(w, "error loading honeypots", http.StatusInternalServerError)
 		return
 	}
-	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{Hostname: host, Limit: 50})
+	s.render(w, http.StatusOK, "hosts.html", struct {
+		basePage
+
+		Honeypots []store.StatsSummary
+	}{
+		basePage:  s.base("Honeypots", "hosts", ""),
+		Honeypots: honeypots,
+	})
+}
+
+func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
+	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, "/host/"), "/")
+	if rest == "" {
+		http.Redirect(w, r, "/hosts", http.StatusSeeOther)
+		return
+	}
+	parts := strings.Split(rest, "/")
+	var sensor, host, env string
+	switch len(parts) {
+	case 1:
+		host = parts[0]
+	case 2:
+		host, env = parts[0], parts[1]
+	case 3:
+		sensor, host, env = parts[0], parts[1], parts[2]
+	default:
+		s.renderNotFound(w, r)
+		return
+	}
+
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 50
+	}
+
+	filter := store.SessionFilter{
+		Sensor:          sensor,
+		Hostname:        host,
+		OS:              env,
+		InterestingOnly: q.Get("interesting") == "1",
+		Sort:            strings.TrimSpace(q.Get("sort")),
+		Limit:           pageSize + 1,
+		Offset:          max(offset, 0),
+	}
+	sessions, err := s.store.ListSessions(r.Context(), &filter)
 	if err != nil {
 		http.Error(w, "error loading host sessions", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "host.html", struct {
+	hasMore := len(sessions) > pageSize
+	if hasMore {
+		sessions = sessions[:pageSize]
+	}
+
+	dossier, err := s.store.GetHoneypotStats(r.Context(), sensor, host, env)
+	if err != nil {
+		http.Error(w, "error loading honeypot stats", http.StatusInternalServerError)
+		return
+	}
+
+	basePath := r.URL.Path
+	var prevURL, nextURL string
+	if filter.Offset > 0 {
+		prevURL = basePath + "?" + cloneQueryWithOffset(q, max(filter.Offset-pageSize, 0)).Encode()
+	}
+	if hasMore {
+		nextURL = basePath + "?" + cloneQueryWithOffset(q, filter.Offset+pageSize).Encode()
+	}
+
+	title := "Honeypot " + host
+	if dossier.OS != "" {
+		title += " (" + dossier.OS + ")"
+	}
+	type hostPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
-		Hostname string
+		Dossier  *store.StatsSummary
 		Sessions []*store.Session
-	}{
-		basePage: s.base("Victim "+host, "sessions", ""),
-		Hostname: host,
+		PrevURL  string
+		NextURL  string
+		PageNum  int
+	}
+	s.render(w, http.StatusOK, "host.html", hostPage{
+		basePage: s.base(title, "hosts", ""),
+		Dossier:  dossier,
 		Sessions: sessions,
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
+		PageNum:  (filter.Offset / pageSize) + 1,
 	})
 }
 
@@ -684,7 +761,7 @@ func formatRawDump(sess *store.Session) string {
 	}
 	fmt.Fprintf(&sb, "| SUSPECT    %s\n", sess.RemoteAddr)
 	fmt.Fprintf(&sb, "| CREDENTIAL %s : %s (%s)\n", sanitizeOneLine(sess.User, 40), sanitizeOneLine(sess.Password, 40), sess.AuthMethod)
-	fmt.Fprintf(&sb, "| VICTIM     %s [%s / %s] via %s\n", sess.Hostname, sess.OS, sess.Arch, sess.Sensor)
+	fmt.Fprintf(&sb, "| VICTIM     %s [%s / %s] node #%s\n", sess.Hostname, sess.OS, sess.Arch, sess.Sensor[:min(12, len(sess.Sensor))])
 	if sess.ClientVersion != "" {
 		fmt.Fprintf(&sb, "| CLIENT     %s\n", sanitizeOneLine(sess.ClientVersion, 60))
 	}

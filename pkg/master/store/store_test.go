@@ -216,6 +216,15 @@ func TestSearchStatsAwardsAndDiff(t *testing.T) {
 	if err != nil || left == nil || right == nil {
 		t.Fatalf("expected diff pair across OSes, got left=%v right=%v err=%v", left, right, err)
 	}
+
+	honeypots, err := st.ListHoneypots(ctx)
+	if err != nil || len(honeypots) != 3 {
+		t.Fatalf("expected 3 distinct honeypots, got %d err=%v", len(honeypots), err)
+	}
+	dossier, err := st.GetHoneypotStats(ctx, "sensor-sol", "sparky-t4", "solaris11")
+	if err != nil || dossier.TotalSessions != 1 || dossier.OS != "Oracle Solaris 11.2" {
+		t.Fatalf("unexpected honeypot dossier: %+v err=%v", dossier, err)
+	}
 }
 
 func TestPublicKeyLinksAlterEgosAcrossDifferentIPs(t *testing.T) {

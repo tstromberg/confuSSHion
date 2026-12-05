@@ -10,10 +10,12 @@
   function markActiveTheme(name) {
     var btns = document.querySelectorAll("[data-set-theme]");
     for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle("active", btns[i].getAttribute("data-set-theme") === name);
+      var active = btns[i].getAttribute("data-set-theme") === name;
+      btns[i].classList.toggle("active", active);
+      btns[i].setAttribute("aria-pressed", active ? "true" : "false");
     }
   }
-  markActiveTheme(saved || "vt100");
+  markActiveTheme(saved || "solaris");
 
   document.addEventListener("click", function (ev) {
     var t = ev.target;

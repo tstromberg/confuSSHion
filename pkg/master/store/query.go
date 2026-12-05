@@ -209,6 +209,10 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	var where []string
 	var args []any
 
+	if filter.Sensor != "" {
+		where = append(where, "s.sensor = ?")
+		args = append(args, filter.Sensor)
+	}
 	if filter.IP != "" {
 		where = append(where, "s.remote_ip = ?")
 		args = append(args, filter.IP)

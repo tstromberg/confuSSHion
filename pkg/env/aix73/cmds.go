@@ -1,0 +1,374 @@
+package aix73
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// Commands returns the map of native IBM AIX 7.3 commands.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 140)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	portable := solaris11.PortableCommands()
+	for name, fn := range portable {
+		reg(fn, "/usr/bin/"+name, "/bin/"+name)
+	}
+	if fn := portable["awk"]; fn != nil {
+		reg(fn, "/usr/bin/nawk")
+	}
+
+	reg(shell.Sh, "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/sh", "/bin/ksh", "/bin/sh")
+	reg(debianriscv.CmdLs, "/usr/bin/ls")
+	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
+
+	reg(e.cmdUname, "/usr/bin/uname")
+	reg(e.cmdHostname, "/usr/bin/hostname")
+	reg(cmdOslevel, "/usr/bin/oslevel")
+	reg(cmdLparstat, "/usr/bin/lparstat")
+	reg(cmdPrtconf, "/usr/sbin/prtconf")
+	reg(cmdLsdev, "/usr/sbin/lsdev")
+	reg(cmdLscfg, "/usr/sbin/lscfg")
+	reg(cmdLsvg, "/usr/sbin/lsvg")
+	reg(cmdLspv, "/usr/sbin/lspv")
+	reg(cmdLsfs, "/usr/sbin/lsfs")
+	reg(cmdLslpp, "/usr/bin/lslpp")
+	reg(cmdLssrc, "/usr/bin/lssrc")
+	reg(cmdStartStopSrc, "/usr/bin/startsrc", "/usr/bin/stopsrc")
+	reg(cmdErrpt, "/usr/bin/errpt")
+	reg(cmdVmstat, "/usr/bin/vmstat")
+	reg(e.cmdUptime, "/usr/bin/uptime")
+	reg(e.cmdW, "/usr/bin/w")
+	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdID, "/usr/bin/id")
+	reg(cmdPs, "/usr/bin/ps")
+	reg(cmdDf, "/usr/bin/df")
+	reg(cmdMount, "/usr/sbin/mount")
+	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
+	reg(e.cmdRoute, "/usr/sbin/route")
+	reg(e.cmdNetstat, "/usr/bin/netstat")
+	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd")
+	reg(cmdSu, "/usr/bin/su")
+	reg(cmdPower, "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
+
+	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/8.6.0"}
+	reg(solaris11.NewWgetCommand(xferCfg), "/usr/opt/freeware/bin/wget")
+	reg(solaris11.NewCurlCommand(xferCfg), "/usr/opt/freeware/bin/curl")
+	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/ftp")
+	return cmds
+}
+
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
+	var showS, showN, showR, showV, showM, showP bool
+	anyFlag := false
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		for _, ch := range arg[1:] {
+			anyFlag = true
+			switch ch {
+			case 'a':
+				showS, showN, showR, showV, showM = true, true, true, true, true
+			case 's':
+				showS = true
+			case 'n':
+				showN = true
+			case 'r':
+				showR = true
+			case 'v':
+				showV = true
+			case 'm':
+				showM = true
+			case 'p':
+				showP = true
+			default:
+				proc.Errorf("uname: Not a recognized flag: %c", ch)
+				return 1
+			}
+		}
+	}
+	if !anyFlag {
+		showS = true
+	}
+	var parts []string
+	if showS {
+		parts = append(parts, "AIX")
+	}
+	if showN {
+		parts = append(parts, e.Config.Hostname)
+	}
+	if showR {
+		parts = append(parts, "3")
+	}
+	if showV {
+		parts = append(parts, "7")
+	}
+	if showM {
+		parts = append(parts, machineID)
+	}
+	if showP {
+		parts = append(parts, "powerpc")
+	}
+	proc.Printf("%s\n", strings.Join(parts, " "))
+	return 0
+}
+
+func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", e.Config.Hostname)
+	return 0
+}
+
+func cmdOslevel(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-s") {
+		p.Printf("%s\n", oslevelFull)
+		return 0
+	}
+	if slices.Contains(p.Args[1:], "-r") {
+		p.Printf("7300-02\n")
+		return 0
+	}
+	p.Printf("7.3.0.0\n")
+	return 0
+}
+
+func cmdLparstat(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-i") {
+		p.Printf("Node Name                                  : %s\n", defaultHostname)
+		p.Printf("Partition Name                             : %s\n", defaultHostname)
+		p.Printf("Type                                       : Shared-SMT-8\n")
+		p.Printf("Online Virtual CPUs                        : 2\n")
+		p.Printf("Online Memory                              : 32768 MB\n")
+		return 0
+	}
+	p.Printf("System configuration: type=Shared mode=Uncapped smt=8 lcpu=16 mem=32768MB psize=16 ent=2.00\n\n")
+	p.Printf("%%user  %%sys  %%wait  %%idle physc %%entc  lbusy   app  vcsw phint\n")
+	p.Printf("----- ----- ------ ------ ----- ----- ------   --- ----- -----\n")
+	p.Printf("  1.4   0.6    0.0   98.0  0.04   2.0    0.3 14.82   218     0\n")
+	return 0
+}
+
+func cmdPrtconf(_ context.Context, p *shell.Proc) int {
+	p.Printf("System Model: IBM,9009-42A\n")
+	p.Printf("Machine Serial Number: 78A41C4\n")
+	p.Printf("Processor Type: PowerPC_POWER9\n")
+	p.Printf("Processor Implementation Mode: POWER 9\n")
+	p.Printf("Number Of Processors: 4\n")
+	p.Printf("Processor Clock Speed: 3800 MHz\n")
+	p.Printf("CPU Type: 64-bit\n")
+	p.Printf("Kernel Type: 64-bit\n")
+	p.Printf("Memory Size: 32768 MB\n")
+	p.Printf("Good Memory Size: 32768 MB\n")
+	return 0
+}
+
+func cmdLsdev(_ context.Context, p *shell.Proc) int {
+	p.Printf("ent0     Available  Virtual I/O Ethernet Adapter (l-lan)\n")
+	p.Printf("en0      Available  Standard Ethernet Network Interface\n")
+	p.Printf("hdisk0   Available  Virtual SCSI Disk Drive\n")
+	p.Printf("proc0    Available  Processor\n")
+	p.Printf("sys0     Available  System Object\n")
+	return 0
+}
+
+func cmdLscfg(_ context.Context, p *shell.Proc) int {
+	p.Printf("INSTALLED RESOURCE LIST\n\n")
+	p.Printf("Model Architecture: chrp\n")
+	p.Printf("Model Implementation: Multiple Processor, PCI bus\n")
+	p.Printf("+ sys0             System Object\n")
+	p.Printf("+ ent0             Virtual I/O Ethernet Adapter (l-lan)\n")
+	p.Printf("+ hdisk0           Virtual SCSI Disk Drive\n")
+	return 0
+}
+
+func cmdLsvg(_ context.Context, p *shell.Proc) int { p.Printf("rootvg\ndatavg\n"); return 0 }
+
+func cmdLspv(_ context.Context, p *shell.Proc) int {
+	p.Printf("hdisk0          00f8a41c4c00a1b2                    rootvg          active\n")
+	return 0
+}
+
+func cmdLsfs(_ context.Context, p *shell.Proc) int {
+	p.Printf("Name            Nodename   Mount Pt               VFS   Size    Options    Auto Accounting\n")
+	p.Printf("/dev/hd4        --         /                      jfs2  20971520 --         yes  no\n")
+	p.Printf("/dev/hd2        --         /usr                   jfs2  20971520 --         yes  no\n")
+	p.Printf("/dev/hd9var     --         /var                   jfs2  10485760 --         yes  no\n")
+	p.Printf("/dev/hd3        --         /tmp                   jfs2  10485760 --         yes  no\n")
+	return 0
+}
+
+func cmdLslpp(_ context.Context, p *shell.Proc) int {
+	p.Printf("  Fileset                      Level  State      Description\n")
+	p.Printf("  ----------------------------------------------------------------------------\n")
+	p.Printf("  bos.mp64                 7.3.2.1    COMMITTED  Base Operating System 64-bit MP\n")
+	p.Printf("  openssh.base.server     9.2.112.1   COMMITTED  Open Secure Shell Server\n")
+	return 0
+}
+
+func cmdLssrc(_ context.Context, p *shell.Proc) int {
+	p.Printf("Subsystem         Group            PID          Status\n")
+	p.Printf(" syslogd          ras              2621620      active\n")
+	p.Printf(" sshd             ssh              3408124      active\n")
+	p.Printf(" cron             cron             3014880      active\n")
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		if vp.Unit != "" {
+			p.Printf(" %-16s local            %-12d active\n", vp.Unit, vp.PID)
+		}
+	}
+	return 0
+}
+
+func cmdStartStopSrc(_ context.Context, p *shell.Proc) int {
+	sub := ""
+	for i := 1; i < len(p.Args); i++ {
+		if p.Args[i] == "-s" && i+1 < len(p.Args) {
+			sub = p.Args[i+1]
+			break
+		}
+	}
+	if sub == "" {
+		return 0
+	}
+	if path.Base(p.Args[0]) == "startsrc" {
+		shell.RegisterProc(p.Sh.FS, shell.VirtualProc{PPID: 1, User: p.Sh.FS.User, Cmd: sub, Args: sub, Unit: sub})
+		p.Printf("0513-059 The %s Subsystem has been started.\n", sub)
+		return 0
+	}
+	shell.StopUnitProc(p.Sh.FS, sub)
+	p.Printf("0513-044 The %s Subsystem was requested to stop.\n", sub)
+	return 0
+}
+
+func cmdErrpt(_ context.Context, p *shell.Proc) int {
+	p.Printf("IDENTIFIER TIMESTAMP  T C RESOURCE_NAME  DESCRIPTION\n")
+	p.Printf("9DBCFDEE   0814091225 T O errdemon       ERROR LOGGING TURNED ON\n")
+	return 0
+}
+
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("System configuration: lcpu=16 mem=32768MB ent=2.00\n\n")
+	p.Printf("kthr    memory              page              faults              cpu\n")
+	p.Printf("----- ----------- ------------------------ ------------ -----------------------\n")
+	p.Printf(" r  b   avm   fre  re  pi  po  fr   sr  cy  in   sy  cs us sy id wa    pc    ec\n")
+	p.Printf(" 1  0 1421800 6841200   0   0   0   0    0   0 142 1840 412  1  1 98  0  0.04   2.0\n")
+	return 0
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	dur := max(time.Since(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	p.Printf("  %s   up %d days,  %2d:%02d,  1 user,  load average: 0.04, 0.06, 0.05\n",
+		time.Now().UTC().Format("03:04PM"), days, hours, mins)
+	return 0
+}
+
+func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
+	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	p.Printf("User     tty           login@       idle      JCPU      PCPU what\n")
+	p.Printf("%-8s pts/0        %s          0         0         0 w\n", p.Sh.FS.User, time.Now().UTC().Format("03:04PM"))
+	return 0
+}
+
+func cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0       %s (10.60.12.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"))
+	return 0
+}
+
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
+	p.Printf("uid=%d(%s) gid=%d(%s) groups=0(system)\n", usr.UID, usr.Name, usr.GID, usr.Group)
+	return 0
+}
+
+func cmdPs(_ context.Context, p *shell.Proc) int {
+	p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
+	p.Printf("    root        1        0   0   Aug 08      -  0:12 /etc/init\n")
+	p.Printf("    root  2621620        1   0   Aug 08      -  0:04 /usr/sbin/syslogd\n")
+	p.Printf("    root  3014880        1   0   Aug 08      -  0:02 /usr/sbin/cron\n")
+	p.Printf("    root  3408124        1   0   Aug 08      -  0:08 /usr/sbin/sshd -D\n")
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		p.Printf("%8s %8d %8d   0   Aug 08      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, vp.Args)
+	}
+	p.Printf("%8s %8d  3408124   0 12:00:00  pts/0  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID)
+	return 0
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-h") || slices.Contains(p.Args[1:], "-g") {
+		p.Printf("Filesystem    GB blocks      Free %%Used    Iused %%Iused Mounted on\n")
+		p.Printf("/dev/hd4          10.00      7.42   26%%    14820     2%% /\n")
+		p.Printf("/dev/hd2          10.00      5.84   42%%    62140     5%% /usr\n")
+		p.Printf("/dev/hd9var        5.00      4.12   18%%     8420     1%% /var\n")
+		p.Printf("/dev/hd3           5.00      4.98    1%%       84     1%% /tmp\n")
+		return 0
+	}
+	p.Printf("Filesystem    512-blocks      Free %%Used    Iused %%Iused Mounted on\n")
+	p.Printf("/dev/hd4        20971520  15560864   26%%    14820     2%% /\n")
+	p.Printf("/dev/hd2        20971520  12247367   42%%    62140     5%% /usr\n")
+	return 0
+}
+
+func cmdMount(_ context.Context, p *shell.Proc) int {
+	p.Printf("  node       mounted        mounted over    vfs       date        options\n")
+	p.Printf("-------- ---------------  ---------------  ------ ------------ ---------------\n")
+	p.Printf("         /dev/hd4         /                jfs2   Aug 08 04:12 rw,log=/dev/hd8\n")
+	p.Printf("         /dev/hd2         /usr             jfs2   Aug 08 04:12 rw,log=/dev/hd8\n")
+	return 0
+}
+
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	p.Printf("en0: flags=1e084863,814c0<UP,BROADCAST,NOTRAILERS,RUNNING,SIMPLEX,MULTICAST>\n"+
+		"\tinet %s netmask 0xffffff00 broadcast 10.60.12.255\n", e.Config.IPv4)
+	p.Printf("lo0: flags=e08084b,c0<UP,BROADCAST,LOOPBACK,RUNNING,SIMPLEX,MULTICAST>\n\tinet 127.0.0.1 netmask 0xff000000\n")
+	return 0
+}
+
+func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	p.Printf("default %s UG en0\n", e.Config.Gateway)
+	return 0
+}
+
+func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("Active Internet connections (including servers)\n")
+	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
+	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp4       0      0  %-22s 10.60.12.2.50114       ESTABLISHED\n", e.Config.IPv4+".22")
+	return 0
+}
+
+func cmdPasswd(_ context.Context, p *shell.Proc) int {
+	p.Errorf("3004-687 User authentication failed.")
+	return 1
+}
+
+func cmdSu(_ context.Context, p *shell.Proc) int {
+	p.Errorf("3004-501 Cannot su to user.")
+	return 1
+}
+
+func cmdPower(_ context.Context, p *shell.Proc) int {
+	p.Sh.Exited = true
+	return 0
+}
+
+func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
+	if e.OnOutbound != nil {
+		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
+	}
+	p.Errorf("%s: connect: Network is unreachable", path.Base(p.Args[0]))
+	return 1
+}
