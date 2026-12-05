@@ -43,7 +43,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name)
 	}
 
-	reg(shell.Sh, "/bin/ash", "/bin/sh", "/usr/bin/sh")
+	reg(shell.BusyBoxSh, "/bin/ash", "/bin/sh", "/usr/bin/sh")
 	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")

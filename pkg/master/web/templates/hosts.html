@@ -1,45 +1,21 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title">
-    <span>HONEYPOTS ({{len .Honeypots}} active)</span>
-    <span class="muted">click any host to see its sessions, credentials, and dropped files</span>
-  </div>
-  {{if .Honeypots}}
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead>
-      <tr>
-        <th>Honeypot</th>
-        <th>OS &amp; Console</th>
-        <th>Sessions</th>
-        <th>Logins</th>
-        <th>IPs</th>
-        <th>Cmd / Err</th>
-        <th>Time Wasted</th>
-        <th>Last Seen (<span class="tz-label">UTC</span>)</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{range .Honeypots}}
-      <tr>
-        <td><a href="{{hostURL .Sensor .Hostname .Env}}"><strong>{{.Hostname}}</strong></a></td>
-        <td>
-          {{.OS}}
-          <div class="muted">{{osTermLabel .Env .OS}}</div>
-        </td>
-        <td><strong>{{.TotalSessions}}</strong></td>
-        <td>{{.TotalAuthAttempts}}</td>
-        <td>{{.UniqueIPs}}</td>
-        <td>{{.TotalCommands}} / <span class="{{if gt .TotalErrors 0}}err{{else}}muted{{end}}">{{.TotalErrors}}</span></td>
-        <td class="ok">{{wastedFmt .TotalWastedSec}}</td>
-        <td class="muted">{{if not .LastSeen.IsZero}}{{localTime .LastSeen "datetime-short"}}{{end}}</td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  </div>
-  {{else}}
-  <p class="muted">No honeypots have reported sessions yet.</p>
-  {{end}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>honeypots</b> — {{len .Hosts}} machines that do not exist, and the login screens bots see.</p>
 </section>
+
+{{if .Hosts}}
+<div class="gallery gallery-3">
+  {{range .Hosts}}
+  <a class="card" href="{{hostURL .Sensor .Hostname .Env}}">
+    <div class="card-win">{{template "term" .Term}}</div>
+    <div class="card-name"><b>{{.Hostname}}</b>{{if not .LastSeen.IsZero}}{{age .LastSeen}}{{end}}</div>
+    <div class="card-line">{{.OS}} · {{osTermLabel .Env .OS}}</div>
+    <div class="card-line"><b>{{.TotalSessions}}</b> sessions · {{.UniqueIPs}} IPs · {{wastedFmt .TotalWastedSec}} wasted</div>
+  </a>
+  {{end}}
+</div>
+{{else}}
+<p class="empty">No honeypots have reported in. They may be shy.</p>
+{{end}}
 {{end}}

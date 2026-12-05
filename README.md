@@ -23,10 +23,12 @@ Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six
 - 🔷 **NetBSD 10.1/vax** (`netbsd-vax`) — real VAX sets, `/netbsd`
 - 🍃 **Haiku R1/beta5** (`haiku`) — real BFS disk image, `bash`
 - 🐰 **Plan 9 / 9front** (`plan9`) — real ISO, `rc`, Glenda's house
+- 🔥 **Inferno Fourth Edition** (`inferno`) — Lucent's other OS, hosted `emu` on Debian 13: real inferno-os tree, Inferno `sh` at `; `, a read-only Styx export on 6666
 - 🪟 **Windows 11 Pro** (`windows11`) — `cmd.exe` & PowerShell
 - 🐦 **IBM AIX 7.3** (`aix`) — POWER9 LPAR, `ksh93`
 - 🖥️ **OpenVMS V9.2-3** (`openvms`) — `DCL`, `SHOW SYSTEM`
 - 🌐 **DEC ULTRIX V4.5** (`ultrix`) — vintage MIPS RISC
+- 🧿 **ArcaOS 5.1.2** (`arcaos`) — OS/2 lives on: `CMD.EXE` at `[C:\]`, IBM TCP/IP telnetd, kLIBC `bash`
 
 ## Shenanigans
 
@@ -81,10 +83,11 @@ make deploy-random HOST=my-box
 | `--db` | SQLite path (empty = in-memory) | `""` |
 | `--cache-dir` | Cached OS ISOs & converted base images | OS cache dir |
 | `--http-port` | Local web UI port (`0` disables) | `18080` |
+| `--pg-port` | PostgreSQL decoy port (`0` disables) | `0` |
+| `--styx-port` | Styx (9P2000) export decoy port, answered by the `inferno` persona (`0` disables) | `0` |
 | `--auth` | Auth mode (`auto`, `first`, `second`, `third`, `canary`, `pubkey`) | `auto` |
 | `--llm-url` | OpenAI-compatible endpoint (empty disables) | Gemini |
 | `--master-url` | Showcase ingest URL (empty disables) | `bots.atomdrift.org` |
-| `--ntfy-topic` | Real-time ntfy.sh alerts | `""` |
 
 ## Contributing
 

@@ -161,6 +161,49 @@ func TestKsh93Dialect(t *testing.T) {
 	}
 }
 
+func TestEchoDialects(t *testing.T) {
+	miraiCmd := `echo -en "\x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44"`
+	cases := []struct {
+		name    string
+		shell   string
+		busybox bool
+		cmd     string
+		want    string
+	}{
+		{"bash-mirai", "/bin/bash", false, miraiCmd, "HELLOWORLD"},
+		{"busybox-ash-mirai", "/bin/ash", false, miraiCmd, "HELLOWORLD"},
+		{"busybox-sh-mirai", "/bin/sh", true, miraiCmd, "HELLOWORLD"},
+		{"bsd-sh-mirai", "/bin/sh", false, miraiCmd, `-en \x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44` + "\n"},
+		{"openbsd-ksh-mirai", "/bin/ksh", false, miraiCmd, `-en \x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44` + "\n"},
+		{"bsd-sh-separate-flags", "/bin/sh", false, `echo -n -e 'a\tb\x48'`, "a\tb\\x48"},
+		{"solaris-ksh93", "/usr/bin/sh", false, `echo "a\tb\c"`, "a\tb"},
+		{"aix-ksh", "/usr/bin/ksh", false, `echo "a\tb\c"`, "a\tb"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := map[string]*vfs.Node{
+				"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+				"/bin": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+			}
+			if tc.busybox {
+				nodes["/bin/busybox"] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root"}
+			}
+			base, err := vfs.NewBase(nodes)
+			if err != nil {
+				t.Fatalf("vfs.NewBase: %v", err)
+			}
+			fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+			sh := New(fsys, 100, "/", map[string]string{"SHELL": tc.shell, "PATH": "/bin:/usr/bin"})
+			var out bytes.Buffer
+			sh.Stdout = &out
+			sh.RunCommand(t.Context(), tc.cmd)
+			if out.String() != tc.want {
+				t.Errorf("%s (%s): got %q, want %q", tc.name, tc.cmd, out.String(), tc.want)
+			}
+		})
+	}
+}
+
 func TestScripts(t *testing.T) {
 	s, out, errs := newTestShell(t)
 	steps := []string{

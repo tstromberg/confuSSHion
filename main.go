@@ -2,7 +2,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -29,11 +27,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
@@ -52,7 +52,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
-	"github.com/tstromberg/confuSSHion/pkg/notify"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/ui"
@@ -77,8 +76,8 @@ var (
 		"dist",
 		"solaris11",
 		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
-			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, "+
-			"netlink-gpon, or random)",
+			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, "+
+			"netlink-gpon, arcaos, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
@@ -102,8 +101,8 @@ var (
 	llmKeyFileFlag      = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
 	atomdriftURLFlag    = flag.String("atomdrift-url", atomdrift.DefaultURL, "Atomdrift Beamline API base URL (empty disables uploads)")
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
-	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic or URL for new Atomdrift payload alerts (empty disables)")
-	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
+	_                   = flag.String("ntfy-topic", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
+	_                   = flag.String("ntfy-token-file", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
 	masterURLFlag       = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
 	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
 	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
@@ -112,6 +111,7 @@ var (
 	webListenFlag       = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
 	webPortFlag         = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
 	pgPortFlag          = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
+	styxPortFlag        = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
 	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
 	webPortsFlag        = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
 	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
@@ -169,20 +169,9 @@ func run() error {
 		return err
 	}
 
-	notifier, err := buildNotifier(ctx)
-	if err != nil {
-		return err
-	}
-	if notifier != nil {
-		defer notifier.Close()
-	}
-
 	sysHost := systemHostname()
 	sshState := newSSHPersonaState(persona)
 	displayHost := currentDisplayHost(sshState)
-	notifyHostFn := func() string {
-		return formatNotifyHost(sysHost, currentDisplayHost(sshState))
-	}
 
 	shipper, err := buildShipper(ctx, st, persona, hashHostID(sysHost), displayHost)
 	if err != nil {
@@ -192,7 +181,7 @@ func run() error {
 		defer shipper.Close()
 	}
 
-	uploader, err := buildUploader(ctx, st, notifier, shipper, notifyHostFn)
+	uploader, err := buildUploader(ctx, st, shipper)
 	if err != nil {
 		return err
 	}
@@ -238,7 +227,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *pgPortFlag, slices.Collect(maps.Keys(webPorts)))
+	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *pgPortFlag, *styxPortFlag, slices.Collect(maps.Keys(webPorts)))
 	if err != nil {
 		return fmt.Errorf("systemd socket activation: %w", err)
 	}
@@ -272,6 +261,7 @@ func run() error {
 	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
 	startWebDecoy(ctx, h, onPackage, *webListenFlag, webPorts, sockets.web, filepath.Dir(baseKeyPath))
 	startPGDecoy(ctx, h, *webListenFlag, *pgPortFlag, sockets.pg)
+	startStyxDecoy(ctx, h, *webListenFlag, *styxPortFlag, sockets.styx)
 
 	if *rotateFlag > 0 {
 		go rotator.run(ctx)
@@ -490,9 +480,7 @@ func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, def
 func buildUploader(
 	ctx context.Context,
 	st *store.Store,
-	notifier *notify.Notifier,
 	shipper *ingest.Shipper,
-	notifyHost func() string,
 ) (*atomdrift.Uploader, error) {
 	if *atomdriftURLFlag == "" {
 		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
@@ -509,7 +497,6 @@ func buildUploader(
 		if shipper != nil {
 			shipper.SendVerdictAsync(digest, verdict.RawJSON)
 		}
-		notifyVerdict(notifier, notifyHost(), digest, verdict)
 	})
 	uploader.Start(ctx)
 	log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
@@ -540,6 +527,14 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := openvms.New(nil, openvms.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init openvms persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "arcaos", "os2", "os/2", "warp", "arcaos5":
+		e, err := arcaos.New(nil, arcaos.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init arcaos persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
@@ -692,6 +687,13 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		return e, nil
+	case "inferno", "inferno-os", "lucent", "styx":
+		e, err := inferno.New(nodes, inferno.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	default:
 		e, err := solaris11.New(nodes, solaris11.Config{Hostname: host, RoleDescription: role})
 		if err != nil {
@@ -812,15 +814,15 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 // socketListeners holds the pre-bound sockets systemd passed, by role. Any
 // may be nil; web holds the decoy web sockets by port.
 type socketListeners struct {
-	ssh, telnet, pg net.Listener
-	web             map[int]net.Listener
+	ssh, telnet, pg, styx net.Listener
+	web                   map[int]net.Listener
 }
 
 // systemdListeners returns pre-bound TCP listeners passed by systemd socket
 // activation (LISTEN_PID + LISTEN_FDS, starting at fd 3) so the process can
 // serve privileged ports (22, and optionally 23, 80, and 443) with zero Linux
 // capabilities. Web sockets are matched to webPorts by port number.
-func systemdListeners(sshPort, telnetPort, pgPort int, webPorts []int) (sl socketListeners, err error) {
+func systemdListeners(sshPort, telnetPort, pgPort, styxPort int, webPorts []int) (sl socketListeners, err error) {
 	pidStr := os.Getenv("LISTEN_PID")
 	fdsStr := os.Getenv("LISTEN_FDS")
 	fdNamesStr := os.Getenv("LISTEN_FDNAMES")
@@ -878,8 +880,8 @@ func systemdListeners(sshPort, telnetPort, pgPort int, webPorts []int) (sl socke
 	}
 
 	// Prefer explicit LISTEN_FDNAMES, then port match, then declaration order;
-	// only ssh and telnet take a socket by order alone. PostgreSQL goes by name
-	// (pgsql) or port, web sockets by port.
+	// only ssh and telnet take a socket by order alone. PostgreSQL and Styx go
+	// by name (pgsql, styx) or port, web sockets by port.
 	type role struct {
 		ln   *net.Listener
 		name string
@@ -889,6 +891,7 @@ func systemdListeners(sshPort, telnetPort, pgPort int, webPorts []int) (sl socke
 		{&sl.ssh, "ssh", sshPort},
 		{&sl.telnet, "telnet", telnetPort},
 		{&sl.pg, "pgsql", pgPort},
+		{&sl.styx, "styx", styxPort},
 	}
 	used := make([]bool, len(lns))
 	claim := func(rs []role, match func(namedLn, role) bool) {
@@ -1071,24 +1074,6 @@ func readToken(filePath, envVar string) (string, error) {
 	return strings.TrimSpace(os.Getenv(envVar)), nil
 }
 
-func buildNotifier(ctx context.Context) (*notify.Notifier, error) {
-	topic := strings.TrimSpace(*ntfyTopicFlag)
-	if topic == "" {
-		return nil, nil //nolint:nilnil // empty --ntfy-topic disables notifications
-	}
-	token, err := readToken(*ntfyTokenFlag, "NTFY_TOKEN")
-	if err != nil {
-		return nil, err
-	}
-	n, err := notify.New(topic, token, 256)
-	if err != nil {
-		return nil, fmt.Errorf("configure ntfy: %w", err)
-	}
-	n.Start(ctx)
-	log.Printf("ntfy notifications enabled -> %s", n.URL())
-	return n, nil
-}
-
 func systemHostname() string {
 	host, err := os.Hostname()
 	if err != nil {
@@ -1104,71 +1089,4 @@ func hashHostID(sysHost string) string {
 	}
 	sum := sha256.Sum256([]byte("confusshion-host:" + host))
 	return hex.EncodeToString(sum[:])[:12]
-}
-
-func formatNotifyHost(sysHost, innerHost string) string {
-	sysHost = strings.TrimSpace(sysHost)
-	innerHost = strings.TrimSpace(innerHost)
-	switch {
-	case sysHost != "" && innerHost != "" && sysHost != innerHost:
-		return sysHost + "/" + innerHost
-	case innerHost != "":
-		return innerHost
-	default:
-		return sysHost
-	}
-}
-
-func notifyVerdict(n *notify.Notifier, host string, digest []byte, verdict *atomdrift.Verdict) {
-	if n == nil || verdict == nil || !verdict.NewToAtomdrift {
-		return
-	}
-	hexHash := hex.EncodeToString(digest)
-	shaURL := "https://sha256.is/" + hexHash
-	name := cmp.Or(verdict.Filename, verdict.PURL)
-	if name == "" && verdict.Path != "" {
-		name = path.Base(verdict.Path)
-	}
-	if name == "" || name == "." || name == "/" {
-		name = hexHash[:min(12, len(hexHash))]
-	}
-	outcome := verdict.Outcome()
-	prio := "low"
-	tags := "package"
-	switch {
-	case verdict.Severity == "hostile" || verdict.Label == "bad":
-		prio = "high"
-		tags = "rotating_light"
-	case verdict.IsNotable():
-		prio = "default"
-		tags = "rotating_light"
-	case verdict.Status == "unavailable":
-		prio = "default"
-	default:
-	}
-
-	var body strings.Builder
-	if verdict.Path != "" {
-		fmt.Fprintf(&body, "%s (%d B)\n", verdict.Path, verdict.Size)
-	}
-	if verdict.URL != "" {
-		fmt.Fprintf(&body, "from: %s\n", verdict.URL)
-	}
-	reason := verdict.ReasonText()
-	if reason != "" {
-		fmt.Fprintf(&body, "%s: %s", outcome, reason)
-	} else {
-		body.WriteString(outcome)
-	}
-	if findings := verdict.FormatFindings(); findings != "" && findings != reason {
-		fmt.Fprintf(&body, "\n%s", findings)
-	}
-	fmt.Fprintf(&body, "\n%s", shaURL)
-	n.Send(notify.Message{
-		Title:    fmt.Sprintf("[%s] %s: %s", host, outcome, name),
-		Body:     body.String(),
-		Click:    shaURL,
-		Priority: prio,
-		Tags:     tags,
-	})
 }

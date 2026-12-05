@@ -1,1948 +1,533 @@
-/* ==========================================================================
-   bots.atomdrift.org — Retro OS Accessibility-First Stylesheet
-   Apple HIG Typography (17px / 1.0625rem body, >=14px captions, 44px touch)
-   WCAG AAA/AA Verified Palettes across 5 geeky OS themes
-   ========================================================================== */
+/* Bots Behaving Badly — a man page with terminal windows in it.
+ *
+ * Part 1: the site, set like a printed manual page.
+ * Part 2: terminal windows. Each window family (cde, twm, crt, ...) draws one
+ *         kind of chrome; each skin ([data-os-term="..."]) sets its colors
+ *         and font through custom properties.
+ */
 
-:root, [data-theme="solaris"] {
-  --bg: #111a24;
-  --panel: #182432;
-  --panel-alt: #1d2c3d;
-  --border: #6c8aa8;
-  --bevel-hi: #8fb3d6;
-  --bevel-lo: #0a1017;
-  --fg: #f3f7fc;
-  --muted: #bdd2e6;
-  --accent: #ffd454;
-  --warn: #ffe07d;
-  --err: #ff9999;
-  --link: #8edbff;
-  --badge-bg: #24384d;
-  --tab-bg: #2b4560;
-  --tab-fg: #ffffff;
-  --focus: #ffd454;
-  --glow: none;
+/* ---------- fonts (self-hosted; see fonts/LICENSES.txt) ---------- */
+
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url(fonts/ibm-plex-mono-400.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 700; font-display: swap; src: url(fonts/ibm-plex-mono-700.woff2) format("woff2"); }
+@font-face { font-family: "Go Mono"; font-weight: 400; font-display: swap; src: url(fonts/go-mono-400.woff2) format("woff2"); }
+@font-face { font-family: "Go Mono"; font-weight: 700; font-display: swap; src: url(fonts/go-mono-700.woff2) format("woff2"); }
+@font-face { font-family: "Cousine"; font-weight: 400; font-display: swap; src: url(fonts/cousine-400.woff2) format("woff2"); }
+@font-face { font-family: "Cousine"; font-weight: 700; font-display: swap; src: url(fonts/cousine-700.woff2) format("woff2"); }
+@font-face { font-family: "VT323"; font-weight: 400; font-display: swap; src: url(fonts/vt323-400.woff2) format("woff2"); }
+@font-face { font-family: "Noto Sans Mono"; font-weight: 100 900; font-display: swap; src: url(fonts/noto-sans-mono.woff2) format("woff2"); }
+@font-face { font-family: "Ubuntu Sans Mono"; font-weight: 100 900; font-display: swap; src: url(fonts/ubuntu-sans-mono.woff2) format("woff2"); }
+@font-face { font-family: "Iosevka Charon Mono"; font-weight: 400; font-display: swap; src: url(fonts/iosevka-charon-mono-400.woff2) format("woff2"); }
+@font-face { font-family: "Iosevka Charon Mono"; font-weight: 700; font-display: swap; src: url(fonts/iosevka-charon-mono-700.woff2) format("woff2"); }
+@font-face { font-family: "Cascadia Mono"; font-weight: 100 900; font-display: swap; src: url(fonts/cascadia-mono.woff2) format("woff2"); }
+@font-face { font-family: "PT Mono"; font-weight: 400; font-display: swap; src: url(fonts/pt-mono-400.woff2) format("woff2"); }
+
+/* ---------- part 1: the page ---------- */
+
+:root {
+  --paper: #fbfbf8;
+  --ink: #15171a;
+  --muted: #4d5259;
+  --faint: #8a8f96;
+  --rule: #e2e2dc;
+  --accent: #0b6e4f;
+  --danger: #b00020;
+  --warn: #8a5300;
+  --label: 120px;
+  color-scheme: light;
 }
 
-[data-theme="vt100"] {
-  --bg: #040906;
-  --panel: #08120c;
-  --panel-alt: #0d1b12;
-  --border: #3bd16f;
-  --bevel-hi: #4dff88;
-  --bevel-lo: #020503;
-  --fg: #e6ffed;
-  --muted: #9be2b1;
-  --accent: #4dff88;
-  --warn: #ffe66d;
-  --err: #ff9999;
-  --link: #7dffaa;
-  --badge-bg: #102918;
-  --tab-bg: #102b1a;
-  --tab-fg: #6eff9c;
-  --focus: #ffe66d;
-  --glow: 0 0 10px rgba(77, 255, 136, 0.22);
-}
+*, *::before, *::after { box-sizing: border-box; }
 
-[data-theme="amber"] {
-  --bg: #0d0802;
-  --panel: #170f04;
-  --panel-alt: #211607;
-  --border: #cc8b28;
-  --bevel-hi: #ffc43d;
-  --bevel-lo: #050300;
-  --fg: #fff3dc;
-  --muted: #e5be7e;
-  --accent: #ffc43d;
-  --warn: #ffe270;
-  --err: #ff997a;
-  --link: #ffd978;
-  --badge-bg: #2d1d08;
-  --tab-bg: #332008;
-  --tab-fg: #ffd25a;
-  --focus: #fff3dc;
-  --glow: 0 0 10px rgba(255, 196, 61, 0.22);
-}
-
-[data-theme="haiku"] {
-  --bg: #141414;
-  --panel: #1e1e1e;
-  --panel-alt: #262626;
-  --border: #a88618;
-  --bevel-hi: #ffe680;
-  --bevel-lo: #0d0d0d;
-  --fg: #f5f5f5;
-  --muted: #c8c8c8;
-  --accent: #ffd43b;
-  --warn: #ffe57f;
-  --err: #ff9c9c;
-  --link: #84d8ff;
-  --badge-bg: #2d2918;
-  --tab-bg: #ffd43b;
-  --tab-fg: #111111;
-  --focus: #84d8ff;
-  --glow: none;
-}
-
-[data-theme="plan9"] {
-  --bg: #f5f5dc;
-  --panel: #ffffea;
-  --panel-alt: #f2f2d8;
-  --border: #55aaaa;
-  --bevel-hi: #99dddd;
-  --bevel-lo: #2e6b6b;
-  --fg: #111111;
-  --muted: #3f4a4a;
-  --accent: #005a5a;
-  --warn: #7a4400;
-  --err: #a80000;
-  --link: #004a8f;
-  --badge-bg: #e2f4f4;
-  --tab-bg: #b8ecec;
-  --tab-fg: #111111;
-  --focus: #a80000;
-  --glow: none;
-}
-
-* { box-sizing: border-box; }
-
-html {
-  font-size: 100%;
-  -webkit-text-size-adjust: 100%;
-}
+html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 1.0625rem; /* 17px — Apple HIG Body */
-  line-height: 1.55;
-  min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.5 "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
-/* Subtle CRT scanlines only for phosphor themes */
-[data-theme="vt100"] body::after,
-[data-theme="amber"] body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 9999;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0px,
-    rgba(0, 0, 0, 0) 2px,
-    rgba(0, 0, 0, 0.08) 3px
-  );
-}
+a { color: var(--ink); text-underline-offset: 2px; }
+a:hover { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* Skip link for keyboard & VoiceOver users */
-.skip-link {
-  position: absolute;
-  left: -9999px;
-  top: 8px;
-  background: var(--tab-bg);
-  color: var(--tab-fg);
-  border: 2px solid var(--focus);
-  padding: 10px 16px;
-  font-weight: bold;
-  z-index: 10000;
-}
-.skip-link:focus {
-  left: 12px;
-}
+code { font: inherit; overflow-wrap: anywhere; }
+b, strong { font-weight: 700; }
+p { margin: 0 0 6px; }
+h1, h2, h3, h4 { margin: 0; font-size: 14px; font-weight: 700; }
+h4 { margin: 18px 0 6px; }
 
-a {
-  color: var(--link);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-}
-a:hover {
-  text-decoration-thickness: 2px;
-}
-
-a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-summary:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.wrap {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 18px;
-}
-
-/* Top bar */
-.topbar {
-  border: 2px solid var(--border);
-  background: var(--panel);
-  padding: 12px 16px;
-  margin-bottom: 18px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  box-shadow: var(--glow);
-}
-
-[data-theme="solaris"] .topbar,
-[data-theme="solaris"] .box,
-[data-theme="solaris"] .terminal-frame,
-[data-theme="solaris"] details.forensics {
-  border-width: 2px;
-  box-shadow: inset 2px 2px 0 var(--bevel-hi), inset -2px -2px 0 var(--bevel-lo);
-}
-
-[data-theme="plan9"] .topbar,
-[data-theme="plan9"] .box,
-[data-theme="plan9"] .terminal-frame,
-[data-theme="plan9"] details.forensics {
-  border: 4px solid var(--border);
-}
-
-.brand {
-  font-weight: bold;
-  color: var(--accent);
-  font-size: 1.15rem;
-  letter-spacing: 0.03em;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 38px;
-}
-.brand:hover {
-  text-decoration: underline;
-}
-
-.cursor-block {
-  display: inline-block;
-  width: 0.65em;
-  height: 1.1em;
-  background: var(--accent);
-  vertical-align: -0.15em;
-  animation: blink-cursor 1.1s steps(2, start) infinite;
-}
-@keyframes blink-cursor {
-  to { visibility: hidden; }
-}
-
-.nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.nav a {
-  padding: 6px 10px;
-  border: 2px solid transparent;
-  text-decoration: none;
-  font-size: 0.95rem;
-  font-weight: bold;
-  min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-}
-.nav a.active,
-.nav a:hover {
-  border-color: var(--accent);
-  background: var(--tab-bg);
-  color: var(--tab-fg);
-  text-decoration: none;
-}
-
-.topbar-right {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.search-form input {
-  background: var(--bg);
-  color: var(--fg);
-  border: 2px solid var(--border);
-  padding: 6px 10px;
-  font-family: inherit;
-  font-size: 0.95rem;
-  min-height: 38px;
-  width: 190px;
-}
-.search-form input::placeholder {
-  color: var(--muted);
-  opacity: 1;
-}
-
-.theme-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.theme-btn,
-.btn {
-  background: var(--panel-alt);
-  color: var(--fg);
-  border: 2px solid var(--border);
-  padding: 6px 11px;
-  font-family: inherit;
-  font-size: 0.875rem; /* 14px minimum */
-  font-weight: bold;
-  cursor: pointer;
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-}
-
-[data-theme="solaris"] .theme-btn,
-[data-theme="solaris"] .btn {
-  box-shadow: inset 2px 2px 0 var(--bevel-hi), inset -2px -2px 0 var(--bevel-lo);
-}
-[data-theme="solaris"] .theme-btn:active,
-[data-theme="solaris"] .btn:active {
-  box-shadow: inset -2px -2px 0 var(--bevel-hi), inset 2px 2px 0 var(--bevel-lo);
-}
-
-.theme-btn:hover,
-.btn:hover,
-.theme-btn.active {
-  background: var(--tab-bg);
-  color: var(--tab-fg);
-  border-color: var(--accent);
-  text-decoration: none;
-}
-
-/* Telemetry ticker */
-.ticker {
-  border: 2px dashed var(--border);
-  background: var(--panel-alt);
-  padding: 10px 14px;
-  margin-bottom: 18px;
-  color: var(--muted);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  font-size: 0.95rem;
-}
-.ticker strong {
-  color: var(--accent);
-}
-.ticker a {
-  text-decoration: none;
-  color: var(--fg);
-}
-.ticker a:hover {
-  text-decoration: underline;
-  color: var(--link);
-}
-
-/* Window / Box styling */
-.box {
-  border: 2px solid var(--border);
-  background: var(--panel);
-  padding: 14px 16px;
-  margin-bottom: 20px;
-  position: relative;
-  box-shadow: var(--glow);
-}
-
-.box-title {
-  background: var(--tab-bg);
-  color: var(--tab-fg);
-  font-weight: bold;
-  font-size: 1rem;
-  border-bottom: 2px solid var(--border);
-  padding: 8px 12px;
-  margin: -14px -16px 14px -16px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-.box-title a {
-  color: var(--tab-fg);
-}
-.box-title .muted {
-  color: var(--tab-fg);
-  opacity: 0.9;
-  font-weight: normal;
-  font-size: 0.9rem;
-}
-
-/* Authentic Sun Solaris CDE Motif window menu & maximize glyphs */
-[data-theme="solaris"] .box-title::before {
-  content: "[—]";
-  margin-right: 8px;
-  letter-spacing: -1px;
-  color: var(--accent);
-}
-[data-theme="solaris"] .box-title::after {
-  content: "[□]";
-  margin-left: auto;
-  color: var(--accent);
-}
-
-/* Authentic Haiku / BeOS floating yellow folder tab above windows! */
-[data-theme="haiku"] .box {
-  margin-top: 34px;
-}
-[data-theme="haiku"] .box-title {
-  margin: -46px 0 14px -18px;
-  display: inline-flex;
-  width: auto;
-  max-width: calc(100% + 18px);
-  border: 2px solid var(--border);
-  border-bottom: none;
-  border-radius: 3px 6px 0 0;
-  padding: 6px 14px;
-  box-shadow: inset 1px 1px 0 #fff2a6;
-}
-[data-theme="haiku"] .box-title .btn {
-  background: #1e1e1e;
-  color: #ffd43b;
-  border-color: #111111;
-}
-
-.featured {
-  border-left: 6px solid var(--accent);
-}
-
-.roast {
-  color: var(--warn);
-  font-style: italic;
-  font-size: 1.05rem;
-}
-.session-roast {
-  margin: 0 0 14px 0;
-  padding: 10px 14px;
-  background: var(--panel-alt);
-  border-left: 4px solid var(--warn);
-}
-.badge-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.badge-explain {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.latin {
-  color: var(--muted);
-  font-style: italic;
-}
 .muted { color: var(--muted); }
-.err { color: var(--err); font-weight: bold; }
-.ok { color: var(--accent); font-weight: bold; }
-.warn { color: var(--warn); }
+.err { color: var(--danger); }
+.num { text-align: right; white-space: nowrap; }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 14px;
+.sr-only, .skip-link:not(:focus) {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-.tabs a {
-  border: 2px solid var(--border);
-  padding: 6px 12px;
-  background: var(--panel);
-  text-decoration: none;
-  font-size: 0.95rem;
-  font-weight: bold;
-  min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-}
-.tabs a.active,
-.tabs a:hover {
-  border-color: var(--accent);
-  background: var(--tab-bg);
-  color: var(--tab-fg);
-}
+.skip-link:focus { position: absolute; top: 8px; left: 8px; z-index: 10; background: var(--ink); color: var(--paper); padding: 6px 10px; }
 
-.badge {
-  display: inline-block;
-  border: 1.5px solid var(--border);
-  background: var(--badge-bg);
-  color: var(--warn);
-  padding: 2px 8px;
-  font-size: 0.875rem; /* 14px — HIG accessible */
-  font-weight: bold;
-  text-decoration: none;
-  margin: 2px 4px 2px 0;
+.wrap { max-width: 1240px; margin: 0 auto; padding: 16px 40px 40px; }
+
+/* header */
+.site-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 32px; padding-bottom: 8px; border-bottom: 2px solid var(--ink);
 }
-.badge:hover {
-  border-color: var(--accent);
-  text-decoration: underline;
+.brand {
+  display: inline-flex; align-items: center; min-height: 44px;
+  font-size: 22px; font-weight: 700; text-decoration: none;
 }
-.badge-new {
-  border-color: var(--accent);
-  color: var(--accent);
+.cursor { display: inline-block; width: 11px; height: 22px; margin-left: 6px; background: var(--ink); animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; }
+.nav > a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: none; border-bottom: 2px solid transparent;
 }
-.badge-hostile {
-  border-color: var(--err);
-  color: var(--err);
+.nav > a[aria-current] { font-weight: 700; border-bottom-color: var(--ink); }
+.search label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; }
+
+input[type="search"], input[type="text"], select {
+  font: inherit; height: 32px; padding: 0 8px;
+  border: 1px solid var(--ink); border-radius: 0; background: #fff; color: var(--ink);
 }
-.badge-suspicious {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-.badge-benign {
-  border-color: var(--accent);
-  color: var(--accent);
+.search input { width: 170px; font-weight: 400; }
+button {
+  font: inherit; min-height: 32px; padding: 0 12px; cursor: pointer;
+  border: 1px solid var(--ink); border-radius: 0; background: var(--ink); color: var(--paper);
 }
 
-.table-scroll {
-  overflow-x: auto;
+main { display: block; }
+
+/* man-page sections: a bold label column, then content */
+.man { display: flex; flex-wrap: wrap; gap: 2px 0; margin-top: 28px; }
+.man > h1, .man > h2 { flex: none; width: var(--label); line-height: 28px; }
+.man > :not(h1, h2) { flex: 1 1 300px; min-width: 0; }
+.man + .man { margin-top: 18px; }
+.lede { margin: 0; font-size: 20px; line-height: 1.4; }
+.prose { max-width: 72ch; }
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.title-row h1, .man h1:not(:first-child) { font-size: 22px; line-height: 28px; }
+.man > div > h1 { font-size: 22px; line-height: 28px; overflow-wrap: anywhere; }
+.facts > span { display: block; }
+.tag { font-size: 11px; font-weight: 700; padding: 0 5px; border: 1px solid var(--accent); color: var(--accent); }
+
+/* SYNOPSIS option pills */
+.synopsis { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 0; font-size: 15px; }
+.synopsis > b { margin-right: 6px; }
+.synopsis a { display: inline-block; padding: 3px 8px; margin: 7px 0; text-decoration: none; }
+.synopsis a:hover { text-decoration: underline; }
+.synopsis a[aria-current] { background: var(--ink); color: var(--paper); }
+.synopsis input { margin-left: 12px; width: 220px; }
+
+.pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; }
+.pills > a, .pills > span { padding: 1px 8px; border: 1px solid var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.pills > a:hover { background: var(--ink); color: var(--paper); }
+.pills > a:hover .muted { color: var(--paper); }
+
+.notes { margin: 0; padding: 0; list-style: none; }
+.notes li { margin-bottom: 4px; }
+
+.more { margin: 16px 0 0; text-align: right; }
+.empty { margin: 40px 0 40px var(--label); font-size: 20px; }
+
+/* gallery of terminal thumbnails */
+.gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 34px 24px; margin-top: 24px; }
+.gallery-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.man .gallery { margin-top: 6px; }
+.card { display: block; min-width: 0; text-decoration: none; }
+.card-win { min-height: 186px; display: flex; flex-direction: column; justify-content: flex-end; }
+.card-name { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.card-name > b { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card:hover .card-name > b { text-decoration: underline; }
+.card-line { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-line + .card-line { margin-top: 0; }
+.card-line b { color: var(--ink); }
+
+.age { flex: none; font-size: 11px; font-weight: 700; line-height: 16px; padding: 0 5px; border: 1px solid var(--ink); color: var(--ink); }
+.age-new { background: var(--ink); color: var(--paper); }
+.age-days { border-color: var(--faint); color: var(--muted); }
+
+.verdict { display: inline-block; font-size: 11px; font-weight: 700; line-height: 16px; padding: 0 5px; border: 1px solid var(--faint); color: var(--muted); text-transform: lowercase; }
+.v-hostile { background: var(--danger); border-color: var(--danger); color: #fff; }
+.v-suspicious { border-color: var(--warn); color: var(--warn); }
+.v-benign { border-color: var(--accent); color: var(--accent); }
+
+/* tables */
+.table-scroll { overflow-x: auto; }
+.rows { width: 100%; border-collapse: collapse; }
+.rows th { text-align: left; font-weight: 400; font-size: 12px; color: var(--muted); padding: 0 14px 4px 0; border-bottom: 2px solid var(--ink); }
+.rows td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.rows th:last-child, .rows td:last-child { padding-right: 0; }
+.board td.bar { color: var(--faint); white-space: nowrap; letter-spacing: -1px; width: 1%; }
+
+.stack > p { padding: 8px 0; margin: 0; border-bottom: 1px solid var(--rule); }
+.stack > p:first-child { padding-top: 4px; }
+
+.species, .files { margin: 24px 0 0; padding: 0; list-style: none; }
+.species li, .files li { padding: 14px 0; border-top: 1px solid var(--rule); }
+.species li:first-child, .files li:first-child { border-top: 2px solid var(--ink); }
+.species p, .files p { margin: 4px 0 0; max-width: 90ch; }
+.species-name { font-size: 16px; text-decoration: none; }
+.species-meta { margin-left: 10px; font-size: 12px; color: var(--muted); }
+
+.playbook {
+  margin: 0 0 6px; padding: 12px 14px; overflow: auto; max-height: 420px;
+  background: #f1f1ec; border: 1px solid #d9d9d2;
+  font: 13px/1.5 "IBM Plex Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-table.term-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.95rem;
-}
-table.term-table th,
-table.term-table td {
-  text-align: left;
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: top;
-}
-table.term-table th {
-  color: var(--accent);
-  background: var(--panel-alt);
-  white-space: nowrap;
-  border-bottom: 2px solid var(--border);
-}
-table.term-table tr:hover td {
-  background: var(--panel-alt);
-}
+.split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 24px; align-items: end; }
+.tally { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
+.tally dt { color: var(--muted); }
+.tally dd { margin: 0; font-weight: 700; text-align: right; }
 
-/* Raw Terminal Dump + Dossier */
-.terminal-frame {
-  border: 2px solid var(--accent);
-  background: var(--bg);
-  margin-bottom: 20px;
-  box-shadow: var(--glow);
+/* stats */
+.totals {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px;
+  margin: 24px 0 0; padding: 12px 0; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
 }
+.totals dt { font-size: 12px; color: var(--muted); }
+.totals dd { margin: 0; font-size: 22px; font-weight: 700; }
+.boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 40px; margin-top: 32px; }
+.boards h2 { padding-bottom: 4px; border-bottom: 2px solid var(--ink); }
+.boards .rows td { font-size: 13px; }
+.shame { margin: 0; padding: 0; list-style: none; }
+.shame li { padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.shame-title { display: inline-block; min-width: 26ch; font-weight: 700; }
 
-.dossier {
-  background: var(--panel);
-  border-bottom: 2px solid var(--border);
-  padding: 14px 16px;
-  font-size: 0.95rem;
-}
-.dossier-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 10px;
-  margin-bottom: 10px;
-  border-bottom: 2px dashed var(--border);
-}
-.dossier-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.dossier-grid {
-  display: grid;
-  grid-template-columns: 128px 1fr;
-  gap: 6px 14px;
-}
-.dossier-key {
-  color: var(--muted);
-  font-weight: bold;
-}
+/* search */
+.grep p { margin: 0 0 8px; }
+.grep > p:first-child { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+.grep > p:first-child input { flex: 1; max-width: 520px; }
+.grep-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 13px; }
+.grep-opts input[type="text"] { width: 130px; }
 
-.terminal-body {
-  padding: 16px;
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-x: auto;
-  font-size: 0.975rem;
-  line-height: 1.5;
-}
-.term-line {
-  display: flex;
-  gap: 12px;
-}
-.term-ts {
-  color: var(--muted);
-  user-select: none;
-  flex-shrink: 0;
-  font-size: 0.875rem;
-}
-.hide-ts .term-ts {
-  display: none;
-}
-.term-cmd {
-  color: var(--accent);
-  font-weight: bold;
-}
-.term-prompt {
-  color: var(--muted);
-}
-.term-exit {
-  color: var(--err);
-  font-size: 0.875rem;
-  font-weight: bold;
-  margin-left: 8px;
-}
+/* session */
+.transcript { margin-top: 24px; }
+.toolbar { display: flex; justify-content: flex-end; gap: 16px; margin: 0 0 8px; font-size: 12px; }
+.fold summary { cursor: pointer; }
+.fold[open] summary { margin-bottom: 8px; }
+.forensics { margin-top: 40px; padding-top: 12px; border-top: 1px dashed var(--faint); font-size: 13px; }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 16px;
-}
+.pager { display: flex; justify-content: space-between; align-items: center; margin-top: 24px; }
 
-.passport {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0;
+/* footer */
+.site-foot {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+  gap: 8px 24px; margin-top: 44px; padding-top: 12px; border-top: 2px solid var(--ink);
 }
-.stamp {
-  border: 2px dashed var(--border);
-  padding: 5px 11px;
-  font-size: 0.875rem;
-  color: var(--muted);
-}
-.stamp.visited {
-  border-style: solid;
-  border-color: var(--accent);
-  background: var(--badge-bg);
-  color: var(--accent);
-  font-weight: bold;
-}
+.site-foot .man { margin: 0; }
+.site-foot .man > h2 { line-height: inherit; }
+.site-foot .man p { margin: 0; }
 
-.bar-text {
-  color: var(--accent);
-  letter-spacing: -0.5px;
-  white-space: nowrap;
+@media (max-width: 1000px) {
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gallery-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .totals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .boards, .split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  :root { --label: 100%; }
+  .wrap { padding: 12px 16px 32px; }
+  .gallery, .gallery-3 { grid-template-columns: minmax(0, 1fr); }
+  .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .empty { margin-left: 0; }
+  .search input { width: 140px; }
 }
-
-.scanner {
-  background: var(--bg);
-  border: 2px solid var(--accent);
-  padding: 14px;
-  min-height: 440px;
-  max-height: 70vh;
-  overflow-y: auto;
-  white-space: pre;
-  font-size: 0.95rem;
-  line-height: 1.55;
-}
-
-details.forensics {
-  border: 2px solid var(--border);
-  background: var(--panel);
-  padding: 12px 16px;
-  margin-bottom: 20px;
-}
-details.forensics summary {
-  cursor: pointer;
-  color: var(--accent);
-  font-weight: bold;
-  font-size: 1rem;
-  min-height: 36px;
-  display: flex;
-  align-items: center;
-}
-
-.filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.pager {
-  margin-top: 14px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.footer {
-  margin-top: 28px;
-  padding-top: 12px;
-  border-top: 2px dashed var(--border);
-  color: var(--muted);
-  font-size: 0.9rem;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-/* ==========================================================================
-   Authentic Per-OS Native Terminal Window Dressing (.os-term)
-   Overrides page theme inside the session terminal so each victim OS looks
-   like its own real workstation console (all WCAG AAA/AA verified).
-   ========================================================================== */
-
-.os-term {
-  --t-bg: #14171c;
-  --t-fg: #f2f4f8;
-  --t-prompt: #b5c0cc;
-  --t-cmd: #7dffaa;
-  --t-err: #ff9999;
-  --t-bar-bg: #232933;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #1d232c;
-  --t-menu-fg: #e2e8f0;
-  --t-frame: #4a5568;
-  --t-hi: #7c8ca3;
-  --t-lo: #0b0e12;
-  --t-rail-bg: #181d24;
-  --t-thumb-bg: #465264;
-  margin-bottom: 22px;
-  background: var(--t-bg);
-  color: var(--t-fg);
-  border: 2px solid var(--t-frame);
-  position: relative;
-}
-
-.os-term-tall {
-  max-width: 960px;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.os-term-tall .os-term-viewport {
-  min-height: 7.5rem;
-}
-
-.os-term-titlebar {
-  background: var(--t-bar-bg);
-  color: var(--t-bar-fg);
-  padding: 7px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-weight: bold;
-  font-size: 0.95rem;
-  border-bottom: 2px solid var(--t-lo);
-  user-select: none;
-}
-
-.os-term-title {
-  text-align: center;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.os-term-left-ctrl,
-.os-term-right-ctrl {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.875rem;
-  white-space: nowrap;
-}
-
-.os-term-menubar {
-  background: var(--t-menu-bg);
-  color: var(--t-menu-fg);
-  padding: 5px 14px;
-  font-size: 0.875rem;
-  display: flex;
-  justify-content: space-between;
-  border-bottom: 2px solid var(--t-lo);
-  user-select: none;
-}
-
-.os-term-viewport {
-  display: flex;
-  align-items: stretch;
-  background: var(--t-bg);
-}
-
-.os-term-body {
-  flex: 1;
-  min-width: 0;
-  background: var(--t-bg);
-  color: var(--t-fg);
-}
-.os-term-body .term-ts { color: var(--t-prompt); }
-.os-term-body .term-prompt { color: var(--t-prompt); }
-.os-term-body .term-cmd { color: var(--t-cmd); }
-.os-term-body .term-exit { color: var(--t-err); }
-
-.os-term-scroll {
-  display: none;
-  width: 18px;
-  flex-shrink: 0;
-  background: var(--t-rail-bg);
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 0;
-  user-select: none;
-}
-.os-term-arrow {
-  font-size: 11px;
-  line-height: 1;
-  color: var(--t-bar-fg);
-  padding: 2px 0;
-}
-.os-term-thumb {
-  width: 12px;
-  min-height: 24px;
-  height: 44px;
-  margin-top: 6px;
-  margin-bottom: auto;
-  background: var(--t-thumb-bg);
-}
-
-/* --- 1. Sun Solaris CDE dtterm (tall beveled Motif workstation window) --- */
-.os-term[data-os-term="solaris"] {
-  --t-bg: #111a24;
-  --t-fg: #f3f7fc;
-  --t-prompt: #bdd2e6;
-  --t-cmd: #ffd454;
-  --t-err: #ff9999;
-  --t-bar-bg: #2b4560;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #22354a;
-  --t-menu-fg: #eaf2fa;
-  --t-frame: #4c6885;
-  --t-hi: #94b8db;
-  --t-lo: #0c131b;
-  --t-rail-bg: #172330;
-  --t-thumb-bg: #4c6885;
-  border: 6px solid var(--t-frame);
-  box-shadow:
-    inset 2px 2px 0 var(--t-hi),
-    inset -2px -2px 0 var(--t-lo),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-}
-.os-term[data-os-term="solaris"].os-term-tall {
-  max-width: 820px;
-}
-.os-term[data-os-term="solaris"] .os-term-titlebar {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="solaris"] .os-term-left-ctrl::before {
-  content: "━";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #365575;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="solaris"] .os-term-right-ctrl::before {
-  content: "▪";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #365575;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="solaris"] .os-term-right-ctrl::after {
-  content: "□";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #365575;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="solaris"] .os-term-menubar {
-  box-shadow: inset 0 1px 0 var(--t-hi);
-}
-.os-term[data-os-term="solaris"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-lo);
-}
-.os-term[data-os-term="solaris"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-
-/* --- 2. IBM AIX CDE aixterm (tall IBM steel-blue Motif chrome + amber screen) --- */
-.os-term[data-os-term="aix"] {
-  --t-bg: #121820;
-  --t-fg: #fff3dc;
-  --t-prompt: #d6be96;
-  --t-cmd: #ffc43d;
-  --t-err: #ff997a;
-  --t-bar-bg: #243a54;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #1c2e42;
-  --t-menu-fg: #f0f4f8;
-  --t-frame: #46668a;
-  --t-hi: #89acd4;
-  --t-lo: #090e14;
-  --t-rail-bg: #15212f;
-  --t-thumb-bg: #46668a;
-  border: 6px solid var(--t-frame);
-  box-shadow:
-    inset 2px 2px 0 var(--t-hi),
-    inset -2px -2px 0 var(--t-lo),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-}
-.os-term[data-os-term="aix"].os-term-tall {
-  max-width: 840px;
-}
-.os-term[data-os-term="aix"] .os-term-titlebar {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="aix"] .os-term-left-ctrl::before {
-  content: "━";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #2f4b6e;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="aix"] .os-term-right-ctrl::before {
-  content: "▪";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #2f4b6e;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="aix"] .os-term-right-ctrl::after {
-  content: "□";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #2f4b6e;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="aix"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid var(--t-lo);
-}
-.os-term[data-os-term="aix"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-
-/* --- 3. HP-UX VUE / CDE hpterm (dusty-teal Motif chrome + HP softkey bar) --- */
-.os-term[data-os-term="hpux"] {
-  --t-bg: #0d1616;
-  --t-fg: #edf7f6;
-  --t-prompt: #a8cccc;
-  --t-cmd: #7de8d8;
-  --t-err: #ff9c9c;
-  --t-bar-bg: #2a4747;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #1e3636;
-  --t-menu-fg: #d9f2f0;
-  --t-frame: #466e6e;
-  --t-hi: #8ab8b8;
-  --t-lo: #071010;
-  --t-rail-bg: #132222;
-  --t-thumb-bg: #466e6e;
-  border: 6px solid var(--t-frame);
-  box-shadow:
-    inset 2px 2px 0 var(--t-hi),
-    inset -2px -2px 0 var(--t-lo),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-}
-.os-term[data-os-term="hpux"].os-term-tall {
-  max-width: 840px;
-}
-.os-term[data-os-term="hpux"] .os-term-left-ctrl::before {
-  content: "━";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #355858;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hpux"] .os-term-right-ctrl::before {
-  content: "▪";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #355858;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hpux"] .os-term-right-ctrl::after {
-  content: "□";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #355858;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hpux"] .os-term-menubar {
-  font-weight: bold;
-  letter-spacing: 0.03em;
-  box-shadow: inset 0 1px 0 var(--t-hi);
-}
-.os-term[data-os-term="hpux"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid var(--t-lo);
-}
-.os-term[data-os-term="hpux"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-
-/* --- 4. SGI IRIX 4Dwm / Indigo Magic winterm (indigo-violet beveled chrome) --- */
-.os-term[data-os-term="irix"] {
-  --t-bg: #0f1022;
-  --t-fg: #f4f5ff;
-  --t-prompt: #c4c0e8;
-  --t-cmd: #66e6ff;
-  --t-err: #ff9eb5;
-  --t-bar-bg: #4b3c7a;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #322854;
-  --t-menu-fg: #eceaff;
-  --t-frame: #6a5a9e;
-  --t-hi: #b2a4e8;
-  --t-lo: #18122e;
-  --t-rail-bg: #1b1733;
-  --t-thumb-bg: #6a5a9e;
-  border: 6px solid var(--t-frame);
-  box-shadow:
-    inset 2px 2px 0 var(--t-hi),
-    inset -2px -2px 0 var(--t-lo),
-    0 6px 20px rgba(0, 0, 0, 0.45);
-}
-.os-term[data-os-term="irix"].os-term-tall {
-  max-width: 840px;
-}
-.os-term[data-os-term="irix"] .os-term-titlebar {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="irix"] .os-term-left-ctrl::before {
-  content: "◆";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #5c4b91;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="irix"] .os-term-right-ctrl::before {
-  content: "▫";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #5c4b91;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="irix"] .os-term-right-ctrl::after {
-  content: "□";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #5c4b91;
-  border: 1px solid var(--t-lo);
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="irix"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid var(--t-lo);
-}
-.os-term[data-os-term="irix"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-
-/* --- 5. DEC ULTRIX VT320 Amber P3 Phosphor CRT --- */
-.os-term[data-os-term="ultrix"] {
-  --t-bg: #0b0703;
-  --t-fg: #ffe9c2;
-  --t-prompt: #d9a95b;
-  --t-cmd: #ffbe4f;
-  --t-err: #ff8e72;
-  --t-bar-bg: #261a0a;
-  --t-bar-fg: #ffd27a;
-  --t-menu-bg: #181006;
-  --t-menu-fg: #d9a95b;
-  --t-frame: #4e493e;
-  --t-lo: #050301;
-  border: 10px solid var(--t-frame);
-  border-radius: 14px;
-  box-shadow: inset 0 0 24px rgba(255, 190, 79, 0.14);
-}
-.os-term[data-os-term="ultrix"] .os-term-titlebar {
-  letter-spacing: 0.07em;
-}
-
-/* --- 6. DEC OpenVMS VT220 Green P31 Phosphor CRT --- */
-.os-term[data-os-term="vms"] {
-  --t-bg: #040906;
-  --t-fg: #e6ffed;
-  --t-prompt: #9be2b1;
-  --t-cmd: #4dff88;
-  --t-err: #ff9999;
-  --t-bar-bg: #102b1a;
-  --t-bar-fg: #6eff9c;
-  --t-menu-bg: #091a10;
-  --t-menu-fg: #9be2b1;
-  --t-frame: #2f3b31;
-  --t-lo: #020503;
-  border: 10px solid var(--t-frame);
-  border-radius: 14px;
-  box-shadow: inset 0 0 24px rgba(77, 255, 136, 0.14);
-}
-.os-term[data-os-term="vms"] .os-term-titlebar {
-  letter-spacing: 0.08em;
-}
-
-/* --- 7. Cray UNICOS/mk Supercomputer Operator Console --- */
-.os-term[data-os-term="unicos"] {
-  --t-bg: #090a0d;
-  --t-fg: #f5f6fa;
-  --t-prompt: #c0c6d4;
-  --t-cmd: #ffd43b;
-  --t-err: #ff8c8c;
-  --t-bar-bg: #1e2128;
-  --t-bar-fg: #ffd43b;
-  --t-menu-bg: #14171d;
-  --t-menu-fg: #dce1ec;
-  --t-frame: #3a3f4a;
-  --t-lo: #050608;
-  border: 5px solid var(--t-frame);
-  border-top: 6px solid #c92a2a;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-}
-.os-term[data-os-term="unicos"] .os-term-titlebar {
-  letter-spacing: 0.08em;
-  border-bottom: 2px solid #c92a2a;
-}
-.os-term[data-os-term="unicos"] .os-term-left-ctrl::before {
-  content: "[SYS]";
-  color: #ff8c8c;
-}
-.os-term[data-os-term="unicos"] .os-term-right-ctrl::after {
-  content: "[MPP]";
-  color: #ffd43b;
-}
-
-/* --- 8. NeXTSTEP Terminal.app (jet-black titlebar, left scrollbar, paper screen) --- */
-.os-term[data-os-term="nextstep"] {
-  --t-bg: #f2f2f2;
-  --t-fg: #000000;
-  --t-prompt: #3a3a3a;
-  --t-cmd: #003875;
-  --t-err: #9e0000;
-  --t-bar-bg: #000000;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #d4d4d4;
-  --t-menu-fg: #000000;
-  --t-frame: #555555;
-  --t-hi: #ffffff;
-  --t-lo: #000000;
-  --t-rail-bg: #b8b8b8;
-  --t-thumb-bg: #444444;
-  border: 2px solid #000000;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-}
-.os-term[data-os-term="nextstep"].os-term-tall {
-  max-width: 820px;
-}
-.os-term[data-os-term="nextstep"] .os-term-left-ctrl::before {
-  content: "◫";
-  display: inline-block;
-  padding: 0 5px;
-  background: #cccccc;
-  color: #000000;
-  border: 1px solid #000000;
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #666666;
-}
-.os-term[data-os-term="nextstep"] .os-term-right-ctrl::after {
-  content: "×";
-  display: inline-block;
-  padding: 0 6px;
-  background: #cccccc;
-  color: #000000;
-  border: 1px solid #000000;
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #666666;
-}
-.os-term[data-os-term="nextstep"] .os-term-menubar {
-  border-bottom: 1px solid #000000;
-  font-weight: bold;
-}
-.os-term[data-os-term="nextstep"] .os-term-scroll-left {
-  display: flex;
-  border-right: 1px solid #000000;
-}
-.os-term[data-os-term="nextstep"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 #888888, inset -1px -1px 0 #111111;
-}
-
-/* --- 9. Bell Labs Plan 9 rio / rc (teal border + left scrollbar + parchment) --- */
-.os-term[data-os-term="plan9"] {
-  --t-bg: #ffffea;
-  --t-fg: #111111;
-  --t-prompt: #3f4a4a;
-  --t-cmd: #005a5a;
-  --t-err: #a80000;
-  --t-bar-bg: #b8ecec;
-  --t-bar-fg: #111111;
-  --t-menu-bg: #e2f6f6;
-  --t-menu-fg: #111111;
-  --t-frame: #55aaaa;
-  --t-lo: #55aaaa;
-  --t-rail-bg: #d8ece4;
-  --t-thumb-bg: #366b6b;
-  border: 5px solid var(--t-frame);
-}
-.os-term[data-os-term="plan9"] .os-term-titlebar {
-  justify-content: flex-start;
-  padding: 4px 10px;
-}
-.os-term[data-os-term="plan9"] .os-term-title {
-  text-align: left;
-}
-.os-term[data-os-term="plan9"] .os-term-left-ctrl::before {
-  content: "■";
-  color: #005a5a;
-}
-.os-term[data-os-term="plan9"] .os-term-scroll-left {
-  display: flex;
-  border-right: 2px solid #55aaaa;
-}
-
-/* --- 10. Haiku Terminal (iconic floating yellow tab + silver-grey chrome + crisp white screen) --- */
-.os-term[data-os-term="haiku"] {
-  --t-bg: #ffffff;
-  --t-fg: #111111;
-  --t-prompt: #4a5568;
-  --t-cmd: #004499;
-  --t-err: #b00020;
-  --t-bar-bg: #ffd43b;
-  --t-bar-fg: #111111;
-  --t-menu-bg: #e2e2e2;
-  --t-menu-fg: #111111;
-  --t-frame: #9e9e9e;
-  --t-hi: #fff2a8;
-  --t-lo: #6b6b6b;
-  --t-rail-bg: #dcdcdc;
-  --t-thumb-bg: #b4b4b4;
-  margin-top: 46px;
-  border: 3px solid var(--t-frame);
-  box-shadow:
-    inset 1px 1px 0 #ffffff,
-    inset -1px -1px 0 #707070,
-    0 6px 18px rgba(0, 0, 0, 0.35);
-}
-.os-term[data-os-term="haiku"] .os-term-titlebar {
-  position: absolute;
-  top: -40px;
-  left: -3px;
-  padding: 6px 14px;
-  background: linear-gradient(180deg, #ffe566 0%, #ffd026 100%);
-  border: 3px solid #a88618;
-  border-bottom: none;
-  border-radius: 3px 8px 0 0;
-  box-shadow: inset 1px 1px 0 var(--t-hi);
-}
-.os-term[data-os-term="haiku"] .os-term-left-ctrl::before {
-  content: "□";
-  display: inline-block;
-  padding: 0 4px;
-  background: #ffe97d;
-  border: 1px solid #8a6c10;
-  font-weight: bold;
-}
-.os-term[data-os-term="haiku"] .os-term-right-ctrl::after {
-  content: "❐";
-  display: inline-block;
-  padding: 0 4px;
-  background: #ffe97d;
-  border: 1px solid #8a6c10;
-  font-weight: bold;
-}
-.os-term[data-os-term="haiku"] .os-term-menubar {
-  border-bottom: 1px solid #9e9e9e;
-  box-shadow: inset 0 1px 0 #ffffff;
-}
-.os-term[data-os-term="haiku"] .os-term-scroll-right {
-  display: flex;
-  border-left: 1px solid #9e9e9e;
-}
-.os-term[data-os-term="haiku"] .os-term-arrow {
-  color: #222222;
-}
-.os-term[data-os-term="haiku"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #707070;
-}
-
-/* --- 11. BeOS R5 Terminal (BeBox goldenrod tab + beveled silver frame + classic white screen) --- */
-.os-term[data-os-term="beos"] {
-  --t-bg: #fafafa;
-  --t-fg: #111111;
-  --t-prompt: #4a4a58;
-  --t-cmd: #003d8f;
-  --t-err: #a8001c;
-  --t-bar-bg: #f5c518;
-  --t-bar-fg: #111111;
-  --t-menu-bg: #d8d8d8;
-  --t-menu-fg: #111111;
-  --t-frame: #84848c;
-  --t-hi: #ffec94;
-  --t-lo: #4a4a52;
-  --t-rail-bg: #d2d2d8;
-  --t-thumb-bg: #a4a4ae;
-  margin-top: 46px;
-  border: 4px solid var(--t-frame);
-  box-shadow:
-    inset 1px 1px 0 #ffffff,
-    inset -1px -1px 0 #55555e,
-    0 6px 18px rgba(0, 0, 0, 0.35);
-}
-.os-term[data-os-term="beos"] .os-term-titlebar {
-  position: absolute;
-  top: -42px;
-  left: -4px;
-  padding: 6px 14px;
-  background: linear-gradient(180deg, #ffdf59 0%, #f0b810 100%);
-  border: 4px solid var(--t-frame);
-  border-bottom: none;
-  box-shadow: inset 1px 1px 0 var(--t-hi);
-}
-.os-term[data-os-term="beos"] .os-term-left-ctrl::before {
-  content: "▪";
-  display: inline-block;
-  padding: 0 4px;
-  background: #ffe57a;
-  border: 1px solid #7a5c00;
-  font-weight: bold;
-}
-.os-term[data-os-term="beos"] .os-term-right-ctrl::after {
-  content: "❐";
-  display: inline-block;
-  padding: 0 4px;
-  background: #ffe57a;
-  border: 1px solid #7a5c00;
-  font-weight: bold;
-}
-.os-term[data-os-term="beos"] .os-term-menubar {
-  border-bottom: 1px solid #84848c;
-  box-shadow: inset 0 1px 0 #ffffff;
-}
-.os-term[data-os-term="beos"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid #84848c;
-}
-.os-term[data-os-term="beos"] .os-term-arrow {
-  color: #222222;
-}
-.os-term[data-os-term="beos"] .os-term-thumb {
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #55555e;
-}
-
-/* --- 12. Windows 11 PowerShell (cobalt navy console + Fluent titlebar) --- */
-.os-term[data-os-term="windows"] {
-  --t-bg: #012456;
-  --t-fg: #ffffff;
-  --t-prompt: #b8dcff;
-  --t-cmd: #ffe66d;
-  --t-err: #ff9e9e;
-  --t-bar-bg: #1c1f26;
-  --t-bar-fg: #f5f7fa;
-  --t-frame: #3a4252;
-  --t-lo: #0a1426;
-  --t-rail-bg: #021a3e;
-  --t-thumb-bg: #4f6f9e;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="windows"] .os-term-titlebar {
-  padding: 6px 14px;
-}
-.os-term[data-os-term="windows"] .os-term-title {
-  text-align: left;
-  display: inline-block;
-  flex: 0 1 auto;
-  background: #012456;
-  padding: 4px 14px;
-  border-radius: 6px 6px 0 0;
-  margin-bottom: -6px;
-}
-.os-term[data-os-term="windows"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  letter-spacing: 2px;
-}
-.os-term[data-os-term="windows"] .os-term-scroll-right {
-  display: flex;
-  border-left: 1px solid #163a70;
-}
-
-/* --- 13. Microsoft Windows NT 4.0 Command Prompt (classic Win32 3D grey bevels) --- */
-.os-term[data-os-term="winnt"] {
-  --t-bg: #000000;
-  --t-fg: #e8e8e8;
-  --t-prompt: #c0c0c0;
-  --t-cmd: #ffff66;
-  --t-err: #ff8a8a;
-  --t-bar-bg: #000080;
-  --t-bar-fg: #ffffff;
-  --t-frame: #c0c0c0;
-  --t-hi: #ffffff;
-  --t-lo: #404040;
-  --t-rail-bg: #c0c0c0;
-  --t-thumb-bg: #808080;
-  border: 4px solid var(--t-frame);
-  box-shadow:
-    inset 2px 2px 0 var(--t-hi),
-    inset -2px -2px 0 var(--t-lo),
-    0 5px 16px rgba(0, 0, 0, 0.45);
-}
-.os-term[data-os-term="winnt"] .os-term-titlebar {
-  padding: 5px 8px;
-  border-bottom: 2px solid #c0c0c0;
-}
-.os-term[data-os-term="winnt"] .os-term-title {
-  text-align: left;
-}
-.os-term[data-os-term="winnt"] .os-term-left-ctrl::before {
-  content: "C:\\";
-  display: inline-block;
-  padding: 0 4px;
-  background: #000000;
-  color: #ffffff;
-  border: 1px solid #c0c0c0;
-  font-size: 0.78rem;
-}
-.os-term[data-os-term="winnt"] .os-term-right-ctrl::after {
-  content: "_  □  ×";
-  display: inline-block;
-  padding: 1px 6px;
-  background: #c0c0c0;
-  color: #000000;
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #404040;
-}
-.os-term[data-os-term="winnt"] .os-term-scroll-right {
-  display: flex;
-  border-left: 2px solid #808080;
-}
-.os-term[data-os-term="winnt"] .os-term-arrow {
-  color: #000000;
-}
-.os-term[data-os-term="winnt"] .os-term-thumb {
-  background: #c0c0c0;
-  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #404040;
-}
-
-/* --- 14. FreeBSD Daemon Crimson X11 xterm --- */
-.os-term[data-os-term="freebsd"] {
-  --t-bg: #0b0d12;
-  --t-fg: #f2f5fa;
-  --t-prompt: #c4b4b8;
-  --t-cmd: #ffd454;
-  --t-err: #ff9494;
-  --t-bar-bg: #6e1414;
-  --t-bar-fg: #ffffff;
-  --t-frame: #a83232;
-  --t-lo: #05070a;
-  --t-rail-bg: #1a202c;
-  --t-thumb-bg: #a83232;
-  border: 3px solid var(--t-frame);
-}
-.os-term[data-os-term="freebsd"] .os-term-left-ctrl::before { content: "[■]"; }
-.os-term[data-os-term="freebsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
-.os-term[data-os-term="freebsd"] .os-term-scroll-left {
-  display: flex;
-  border-right: 1px solid #5c3338;
-  background: repeating-linear-gradient(45deg, #1a1518 0 2px, #2e2024 2px 4px);
-}
-
-/* --- 15. OpenBSD cwm / fvwm Puffy-Gold & Navy xterm --- */
-.os-term[data-os-term="openbsd"] {
-  --t-bg: #0a1018;
-  --t-fg: #f2f6fc;
-  --t-prompt: #b2c6de;
-  --t-cmd: #ffd84d;
-  --t-err: #ff9494;
-  --t-bar-bg: #183052;
-  --t-bar-fg: #ffd84d;
-  --t-frame: #e0b422;
-  --t-lo: #060a10;
-  --t-rail-bg: #142236;
-  --t-thumb-bg: #c9a11e;
-  border: 3px solid var(--t-frame);
-}
-.os-term[data-os-term="openbsd"] .os-term-left-ctrl::before { content: "[■]"; }
-.os-term[data-os-term="openbsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
-.os-term[data-os-term="openbsd"] .os-term-scroll-left {
-  display: flex;
-  border-right: 1px solid #355078;
-  background: repeating-linear-gradient(45deg, #121e30 0 2px, #1f3352 2px 4px);
-}
-
-/* --- 16. NetBSD Flag-Orange X11 xterm --- */
-.os-term[data-os-term="netbsd"] {
-  --t-bg: #0d0b0a;
-  --t-fg: #f8f4f0;
-  --t-prompt: #d4bfb2;
-  --t-cmd: #ff9b54;
-  --t-err: #ff9494;
-  --t-bar-bg: #7d3008;
-  --t-bar-fg: #ffffff;
-  --t-frame: #e06d1f;
-  --t-lo: #080504;
-  --t-rail-bg: #221710;
-  --t-thumb-bg: #c95c16;
-  border: 3px solid var(--t-frame);
-}
-.os-term[data-os-term="netbsd"] .os-term-left-ctrl::before { content: "[■]"; }
-.os-term[data-os-term="netbsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
-.os-term[data-os-term="netbsd"] .os-term-scroll-left {
-  display: flex;
-  border-right: 1px solid #6b3c1e;
-  background: repeating-linear-gradient(45deg, #1d140e 0 2px, #332116 2px 4px);
-}
-
-/* --- 17. GNU/Hurd Window Maker / Mach Console --- */
-.os-term[data-os-term="hurd"] {
-  --t-bg: #0a0c0f;
-  --t-fg: #eef2f6;
-  --t-prompt: #b2c0d2;
-  --t-cmd: #7ce8ff;
-  --t-err: #ff9999;
-  --t-bar-bg: #2c333d;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #1d232b;
-  --t-menu-fg: #c8d6e8;
-  --t-frame: #5e81ac;
-  --t-hi: #88a9d1;
-  --t-lo: #07090c;
-  --t-rail-bg: #171d26;
-  --t-thumb-bg: #5e81ac;
-  border: 3px solid var(--t-frame);
-}
-.os-term[data-os-term="hurd"] .os-term-titlebar {
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hurd"] .os-term-left-ctrl::before {
-  content: "▪";
-  display: inline-block;
-  padding: 0 6px;
-  background: #3d4857;
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hurd"] .os-term-right-ctrl::after {
-  content: "×";
-  display: inline-block;
-  padding: 0 6px;
-  background: #3d4857;
-  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
-}
-.os-term[data-os-term="hurd"] .os-term-scroll-left {
-  display: flex;
-  border-right: 1px solid #3c4b5e;
-}
-
-/* --- 18. Debian GNU/Linux Terminal (Swirl Crimson header + menubar) --- */
-.os-term[data-os-term="debian"] {
-  --t-bg: #121418;
-  --t-fg: #f4f6fa;
-  --t-prompt: #c6b8c0;
-  --t-cmd: #80f5b5;
-  --t-err: #ff8fa8;
-  --t-bar-bg: #5a0f26;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #26141b;
-  --t-menu-fg: #f0e4e8;
-  --t-frame: #a80030;
-  --t-lo: #1a060d;
-  --t-rail-bg: #181418;
-  --t-thumb-bg: #8c2040;
-  border-radius: 8px 8px 3px 3px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="debian"] .os-term-titlebar {
-  border-bottom: 2px solid #c70036;
-}
-.os-term[data-os-term="debian"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #f4dce4;
-}
-.os-term[data-os-term="debian"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 19. Ubuntu GNOME Terminal (aubergine well + orange Yaru close dot) --- */
-.os-term[data-os-term="ubuntu"] {
-  --t-bg: #2c001e;
-  --t-fg: #ffffff;
-  --t-prompt: #e0c2d6;
-  --t-cmd: #9fffa8;
-  --t-err: #ff9eb5;
-  --t-bar-bg: #2e2e2e;
-  --t-bar-fg: #ffffff;
-  --t-frame: #523047;
-  --t-lo: #1b0012;
-  --t-rail-bg: #200016;
-  --t-thumb-bg: #7a4268;
-  border-radius: 8px 8px 3px 3px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="ubuntu"] .os-term-right-ctrl::before {
-  content: "─  □";
-  color: #dcdcdc;
-}
-.os-term[data-os-term="ubuntu"] .os-term-right-ctrl::after {
-  content: "×";
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #e95420;
-  color: #ffffff;
-  font-weight: bold;
-}
-.os-term[data-os-term="ubuntu"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20. Fedora Workstation GNOME Console (Adwaita Cobalt Blue) --- */
-.os-term[data-os-term="fedora"] {
-  --t-bg: #181c24;
-  --t-fg: #f4f7fc;
-  --t-prompt: #b6c6de;
-  --t-cmd: #7ec4ff;
-  --t-err: #ff9999;
-  --t-bar-bg: #294172;
-  --t-bar-fg: #ffffff;
-  --t-frame: #3c6eb4;
-  --t-lo: #101828;
-  --t-rail-bg: #141923;
-  --t-thumb-bg: #3c6eb4;
-  border-radius: 10px 10px 4px 4px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="fedora"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #dce9fa;
-}
-.os-term[data-os-term="fedora"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20b. openEuler LoongArch64 Server Terminal (openEuler Klein Blue) --- */
-.os-term[data-os-term="openeuler"] {
-  --t-bg: #0f1629;
-  --t-fg: #f4f7fc;
-  --t-prompt: #b2c4e6;
-  --t-cmd: #7dd4ff;
-  --t-err: #ff8c7a;
-  --t-bar-bg: #002fa7;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #131d38;
-  --t-menu-fg: #dce6f8;
-  --t-frame: #1e4bd1;
-  --t-lo: #080d1c;
-  --t-rail-bg: #101830;
-  --t-thumb-bg: #1e4bd1;
-  border-radius: 6px 6px 2px 2px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="openeuler"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #dce6f8;
-}
-.os-term[data-os-term="openeuler"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20c. openSUSE Leap Konsole (Chameleon Green) --- */
-.os-term[data-os-term="opensuse"] {
-  --t-bg: #101c14;
-  --t-fg: #f2faf4;
-  --t-prompt: #b4d4bd;
-  --t-cmd: #9be04a;
-  --t-err: #ff8c8c;
-  --t-bar-bg: #1d4d1d;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #152b1c;
-  --t-menu-fg: #dcf2e0;
-  --t-frame: #73ba25;
-  --t-lo: #0a140d;
-  --t-rail-bg: #0e1a12;
-  --t-thumb-bg: #5a961c;
-  border-radius: 6px 6px 2px 2px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="opensuse"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #dcf2e0;
-}
-.os-term[data-os-term="opensuse"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20d. AlmaLinux 9 Terminal (Ukraine Blue + Gold Accent) --- */
-.os-term[data-os-term="almalinux"] {
-  --t-bg: #0f1b28;
-  --t-fg: #f4f8fc;
-  --t-prompt: #b2cadf;
-  --t-cmd: #72d6ff;
-  --t-err: #ff9494;
-  --t-bar-bg: #0057b7;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #132538;
-  --t-menu-fg: #e2eef9;
-  --t-frame: #0069da;
-  --t-lo: #081019;
-  --t-rail-bg: #0d1824;
-  --t-thumb-bg: #ffd500;
-  border-radius: 6px 6px 2px 2px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="almalinux"] .os-term-titlebar {
-  border-bottom: 2px solid #ffd500;
-}
-.os-term[data-os-term="almalinux"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #e2eef9;
-}
-.os-term[data-os-term="almalinux"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20e. Astra Linux SE Fly-Term (Steel Slate + Cobalt) --- */
-.os-term[data-os-term="astra"] {
-  --t-bg: #111820;
-  --t-fg: #f2f5f9;
-  --t-prompt: #b4c3d4;
-  --t-cmd: #7cc4ff;
-  --t-err: #ff8c8c;
-  --t-bar-bg: #1e3a5f;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #182536;
-  --t-menu-fg: #dce6f2;
-  --t-frame: #2b6cb0;
-  --t-lo: #0a0f14;
-  --t-rail-bg: #0f161f;
-  --t-thumb-bg: #2b6cb0;
-  border-radius: 4px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="astra"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #dce6f2;
-}
-.os-term[data-os-term="astra"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 20f. Red Star OS 3.0 Terminal (Crimson Star Aqua-inspired bar) --- */
-.os-term[data-os-term="redstar"] {
-  --t-bg: #180f10;
-  --t-fg: #faf2f2;
-  --t-prompt: #d9b4b8;
-  --t-cmd: #ffd166;
-  --t-err: #ff6b6b;
-  --t-bar-bg: #7a141c;
-  --t-bar-fg: #fff4f4;
-  --t-menu-bg: #2a1517;
-  --t-menu-fg: #f2dcdc;
-  --t-frame: #c81e2b;
-  --t-lo: #0d0708;
-  --t-rail-bg: #140c0d;
-  --t-thumb-bg: #c81e2b;
-  border-radius: 10px 10px 3px 3px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="redstar"] .os-term-left-ctrl::before {
-  content: "●  ●  ●";
-  color: #ff6b6b;
-  letter-spacing: 0.1em;
-}
-.os-term[data-os-term="redstar"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 21. Red Hat Enterprise Linux Terminal (Red Hat Scarlet crown + Workstation bar) --- */
-.os-term[data-os-term="rhel"] {
-  --t-bg: #141414;
-  --t-fg: #f5f5f5;
-  --t-prompt: #c2c2c2;
-  --t-cmd: #80e8ff;
-  --t-err: #ff8a8a;
-  --t-bar-bg: #202020;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #1a1a1a;
-  --t-menu-fg: #e2e2e2;
-  --t-frame: #525252;
-  --t-lo: #0a0a0a;
-  --t-rail-bg: #191919;
-  --t-thumb-bg: #8c2020;
-  border-radius: 6px 6px 2px 2px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-  border-top: 5px solid #cc0000;
-}
-.os-term[data-os-term="rhel"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #dcdcdc;
-}
-.os-term[data-os-term="rhel"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 22. Gentoo Linux i3 / urxvt Tiling Window (razor-sharp violet border) --- */
-.os-term[data-os-term="gentoo"] {
-  --t-bg: #0c0a14;
-  --t-fg: #f4f2fc;
-  --t-prompt: #beb6d9;
-  --t-cmd: #a4f59a;
-  --t-err: #ff94b2;
-  --t-bar-bg: #2c2445;
-  --t-bar-fg: #e6dcff;
-  --t-frame: #7a68b8;
-  --t-lo: #1b1530;
-  border: 2px solid var(--t-frame);
-  border-radius: 0;
-}
-.os-term[data-os-term="gentoo"] .os-term-titlebar {
-  padding: 4px 10px;
-  font-size: 0.875rem;
-}
-.os-term[data-os-term="gentoo"] .os-term-title {
-  text-align: left;
-}
-.os-term[data-os-term="gentoo"] .os-term-right-ctrl::after {
-  content: "i3 :: tiling";
-  color: #cbbaff;
-  font-size: 0.85rem;
-}
-
-/* --- 23. Wolfi Minimal Container Shell (Chainguard electric indigo) --- */
-.os-term[data-os-term="wolfi"] {
-  --t-bg: #0d1022;
-  --t-fg: #f2f4ff;
-  --t-prompt: #b4bce0;
-  --t-cmd: #7dffcc;
-  --t-err: #ff94a8;
-  --t-bar-bg: #171d40;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #111633;
-  --t-menu-fg: #c2caf2;
-  --t-frame: #4a58ff;
-  --t-lo: #0a0d1c;
-  --t-rail-bg: #10142b;
-  --t-thumb-bg: #4a58ff;
-  border-radius: 6px;
-  overflow: hidden;
-  border: 2px solid var(--t-frame);
-}
-.os-term[data-os-term="wolfi"] .os-term-left-ctrl::before {
-  content: "● ● ●";
-  color: #8d9bff;
-  letter-spacing: 2px;
-}
-.os-term[data-os-term="wolfi"] .os-term-scroll-right {
-  display: flex;
-}
-
-/* --- 24. OpenWrt Embedded Router Serial / LuCI Console (cyan-teal UART) --- */
-.os-term[data-os-term="openwrt"] {
-  --t-bg: #0a131a;
-  --t-fg: #f0f9fc;
-  --t-prompt: #a6ccd8;
-  --t-cmd: #6ce5ff;
-  --t-err: #ff9999;
-  --t-bar-bg: #004b61;
-  --t-bar-fg: #ffffff;
-  --t-menu-bg: #072836;
-  --t-menu-fg: #bceeff;
-  --t-frame: #00b5e2;
-  --t-lo: #041821;
-  border: 2px solid var(--t-frame);
-  border-top: 4px solid #00b5e2;
-}
-.os-term[data-os-term="openwrt"] .os-term-left-ctrl::before {
-  content: "UART0";
-  color: #7ee8ff;
-}
-.os-term[data-os-term="openwrt"] .os-term-right-ctrl::after {
-  content: "LINK UP";
-  color: #7dffaa;
-}
-
-/* --- 25. Generic Linux Fallback (Adwaita Dark Terminal) --- */
-.os-term[data-os-term="linux"] {
-  border-radius: 8px 8px 3px 3px;
-  overflow: hidden;
-}
-.os-term[data-os-term="linux"] .os-term-right-ctrl::after {
-  content: "─   □   ×";
-  color: #cbd5e1;
-}
-
-/* Apple HIG 44x44pt minimum touch targets on touch screens */
-@media (pointer: coarse) {
-  .nav a,
-  .tabs a,
-  .theme-btn,
-  .btn,
-  .search-form input,
-  .badge {
-    min-height: 44px;
-    padding-top: 9px;
-    padding-bottom: 9px;
-  }
-}
-
-@media (max-width: 720px) {
-  .dossier-grid {
-    grid-template-columns: 1fr;
-  }
-  .grid-2 {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Respect Apple Reduce Motion */
 @media (prefers-reduced-motion: reduce) {
-  .cursor-block {
-    animation: none;
-  }
-  [data-theme="vt100"] body::after,
-  [data-theme="amber"] body::after {
-    display: none;
-  }
+  .cursor, .tcur { animation: none; }
 }
 
-/* Respect Apple Increase Contrast */
-@media (prefers-contrast: more) {
-  :root, [data-theme] {
-    --glow: none;
-  }
-  [data-theme="vt100"] body::after,
-  [data-theme="amber"] body::after {
-    display: none;
-  }
-  .box, .topbar, .terminal-frame, .btn, .theme-btn, .badge {
-    border-width: 2.5px;
-  }
+/* ---------- part 2: terminal windows ---------- */
+
+.term {
+  /* frame */
+  --fb: transparent; --fp: 0; --fbd: 0; --fr: 0; --fs: none;
+  /* title bar */
+  --tb: #2e2e32; --tf: #fff; --bc: #000; --cb: #46464b; --bv: none;
+  /* menu bar */
+  --mb: #efefef; --mf: #000;
+  /* screen */
+  --bg: #1d1d20; --pc: #fff; --cm: #fff; --out: #a9a9b0; --er: #ff7b63;
+  --br: 0; --bs: none; --ts: none;
+  --ff: "Iosevka Charon Mono", ui-monospace, monospace; --fz: 1;
+  --uf: system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* scrollbar */
+  --sbg: #d0d0d0; --sth: #ececec; --sbd: #8a8a8a;
+  margin: 0; min-width: 0; text-align: left; color: #000;
 }
+.term-frame {
+  background: var(--fb); padding: var(--fp); border: var(--fbd);
+  border-radius: var(--fr); box-shadow: var(--fs); overflow: hidden;
+}
+.term-bar { display: flex; align-items: center; overflow: hidden; }
+.term-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb { flex: none; display: none; }
+.term-menu {
+  display: flex; gap: 12px; height: 18px; padding: 0 7px; overflow: hidden;
+  background: var(--mb); color: var(--mf); font: 400 11px/18px var(--uf); white-space: pre;
+}
+.term-menu span + span { margin-left: auto; }
+.term-view { display: flex; }
+.term-screen {
+  flex: 1; min-width: 0; height: 140px; overflow: hidden; padding: 7px 9px;
+  background: var(--bg); color: var(--out); border-radius: var(--br); box-shadow: var(--bs); text-shadow: var(--ts);
+  font-family: var(--ff); font-size: calc(12px * var(--fz)); line-height: 18px;
+}
+.tl { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.tp { color: var(--pc); }
+.tl-cmd { color: var(--cm); font-weight: 700; }
+.tl-cmd .tp { font-weight: 400; }
+.tl-err { color: var(--er); }
+.tl-sep, .tl-note { color: var(--out); font-style: italic; opacity: 0.8; }
+.tl-sep { margin: 6px 0; }
+.tcur { display: inline-block; width: 0.6em; height: 1.05em; vertical-align: text-bottom; background: var(--cm); animation: blink 1.1s steps(1) infinite; }
+.term-scroll { display: none; flex: none; width: 11px; padding: 1px; background: var(--sbg); border-left: 1px solid var(--sbd); }
+.term-scroll span { display: block; height: 42%; background: var(--sth); border: 1px solid var(--sbd); }
+.term-foot { display: none; }
+
+/* full transcript */
+.term-full .term-screen {
+  height: auto; min-height: 160px; max-height: 78vh; overflow: auto; padding: 12px 14px;
+  font-size: calc(14.5px * var(--fz)); line-height: 22px;
+}
+.term-full .tl { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
+.term-full .tl-cmd { margin-top: 2px; }
+.term-live .term-screen { height: 70vh; max-height: none; }
+
+/* --- family: cde (Motif/CDE: Solaris, AIX, HP-UX, IRIX, OpenBSD fvwm) --- */
+.term-cde { --fp: 4px; --tf: #fff; }
+.term-cde .term-bar { height: 18px; margin-bottom: 2px; font: 700 11px/18px Helvetica, Arial, sans-serif; color: var(--tf); }
+.term-cde .term-bar > span { box-shadow: var(--bv); height: 18px; }
+.term-cde .tb-a, .term-cde .tb-b, .term-cde .tb-c { display: flex; align-items: center; justify-content: center; width: 18px; }
+.term-cde .tb::before { content: ""; box-shadow: var(--bv); }
+.term-cde .tb-a::before { width: 8px; height: 3px; }
+.term-cde .tb-b::before { width: 3px; height: 3px; }
+.term-cde .tb-c::before { width: 9px; height: 9px; }
+.term-cde .tb-a { order: 0; }
+.term-cde .term-title { order: 1; flex: 1; text-align: center; }
+.term-cde .tb-b { order: 2; }
+.term-cde .tb-c { order: 3; }
+.term-cde .term-menu { box-shadow: inset 1px 1px 0 #e3e5ee, inset -1px -1px 0 #5d6178; }
+
+/* --- family: twm (X11 twm / xterm: FreeBSD, NetBSD, Inferno) --- */
+.term-twm { --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020; --ff: "Cousine", monospace; --fz: 0.96; --fbd: 2px solid var(--bc); }
+.term-twm .term-bar { gap: 5px; height: 18px; padding: 0 3px; background: var(--tb); color: var(--tf); border-bottom: 1px solid var(--bc); font: 700 11px/18px Helvetica, Arial, sans-serif; }
+.term-twm .tb-a, .term-twm .tb-c { display: flex; width: 11px; height: 11px; border: 1px solid var(--tf); }
+.term-twm .tb-a { align-items: center; justify-content: center; }
+.term-twm .tb-a::before { content: ""; width: 3px; height: 3px; background: var(--tf); }
+.term-twm .tb-b { display: block; flex: 1; min-width: 8px; height: 9px; opacity: 0.5; background: repeating-linear-gradient(0deg, var(--tf) 0 1px, transparent 1px 3px); }
+.term-twm .tb-c { align-items: flex-end; }
+.term-twm .tb-c::before { content: ""; width: 6px; height: 6px; border-top: 1px solid var(--tf); border-right: 1px solid var(--tf); }
+
+/* --- family: crt (glass terminals: ULTRIX, VMS, UNICOS, Hurd console) --- */
+.term-crt {
+  --ff: "VT323", monospace; --fz: 1.36;
+  --fb: #d9d3c3; --fp: 10px 10px 0; --fr: 10px; --fs: inset 0 -3px 0 #b9b2a0, inset 0 1px 0 #f4f0e4;
+  --br: 14px / 10px; --bs: inset 0 0 14px #000;
+}
+.term-crt .term-bar, .term-crt .term-menu { display: none; }
+.term-crt .term-screen { line-height: 18px; }
+.term-crt.term-full .term-screen { line-height: 22px; }
+.term-crt .term-foot {
+  display: flex; align-items: center; justify-content: space-between; height: 18px; padding: 0 5px;
+  font: 700 9px/1 Helvetica, Arial, sans-serif; letter-spacing: 0.1em; color: #554f43;
+}
+.term-crt .term-foot span:empty::before { content: "\00a0"; }
+.term-crt .term-foot i { width: 5px; height: 5px; border-radius: 50%; background: #3a9a45; }
+
+/* --- family: tab (BeOS / Haiku yellow tab) --- */
+.term-tab { --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020; --ff: "Noto Sans Mono", monospace; --fz: 0.94; --mb: #d8d8d8; }
+.term-tab .term-bar {
+  display: inline-flex; gap: 8px; height: 19px; max-width: 85%; padding: 0 6px;
+  background: linear-gradient(#fff3a8, #ffcb00); border: 1px solid #6e6e6e; border-bottom: 0;
+  font: 700 11px/1 var(--uf); color: #000;
+}
+.term-tab .tb-a { display: block; width: 9px; height: 9px; border: 1px solid #7a6000; background: linear-gradient(135deg, #fffbe0, #e0a800); }
+.term-tab .tb-b { display: block; position: relative; width: 10px; height: 10px; border: 1px solid #7a6000; background: #fff3b0; }
+.term-tab .tb-b::before { content: ""; position: absolute; left: -1px; top: -1px; width: 5px; height: 5px; border: 1px solid #7a6000; background: #ffe680; }
+.term-tab .term-menu, .term-tab .term-view { border: 1px solid #6e6e6e; }
+.term-tab .term-menu { border-bottom: 1px solid #9c9c9c; }
+.term-tab .term-menu + .term-view { border-top: 0; }
+.term-tab .term-view { padding: 3px; background: #d8d8d8; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #9c9c9c; }
+.term-tab .term-scroll { display: block; }
+
+/* --- family: gnome (GNOME / libadwaita header bars) --- */
+.term-gnome, .term-kde { --fbd: 1px solid #151517; --fr: 9px 9px 0 0; }
+.term-gnome .term-bar, .term-kde .term-bar { gap: 6px; height: 26px; padding: 0 6px; background: var(--tb); color: var(--tf); font: 700 11px/1 var(--uf); }
+.term-gnome .term-title, .term-kde .term-title { flex: 1; text-align: center; }
+.term-gnome .tb-a { order: -1; display: flex; width: 16px; height: 16px; border-radius: 4px; background: var(--cb); align-items: center; justify-content: center; }
+.term-gnome .tb-a::before { content: "+"; font: 400 13px/1 sans-serif; }
+.term-gnome .tb-d, .term-kde .tb-b, .term-kde .tb-c, .term-kde .tb-d {
+  display: flex; width: 16px; height: 16px; border-radius: 50%; background: var(--cb);
+  align-items: center; justify-content: center; font: 400 11px/1 sans-serif;
+}
+.term-gnome .tb-b::before, .term-kde .tb-b::before { content: "\2013"; }
+.term-gnome .tb-c::before, .term-kde .tb-c::before { content: "\25A1"; }
+.term-gnome .tb-d::before, .term-kde .tb-d::before { content: "\00D7"; }
+
+/* --- family: kde (Konsole, Breeze) --- */
+.term-kde { --fr: 4px 4px 0 0; --uf: "Noto Sans", system-ui, sans-serif; }
+.term-kde .tb-b, .term-kde .tb-c, .term-kde .tb-d { background: transparent; }
+.term-kde .tb-d { background: #da4453; color: #fff; }
+
+/* --- family: i3 (tiling WM title bar) --- */
+.term-i3 { --fbd: 2px solid #4c7899; --ff: "Cousine", monospace; --fz: 0.96; }
+.term-i3 .term-bar { height: 16px; padding: 0 5px; background: #285577; color: #fff; border-bottom: 1px solid #4c7899; font: 400 10.5px/16px "Cousine", monospace; }
+
+/* --- family: wt (Windows Terminal) --- */
+.term-wt { --bg: #0c0c0c; --pc: #ccc; --cm: #f9f1a5; --out: #ccc; --er: #f14c4c; --ff: "Cascadia Mono", Consolas, monospace; --fz: 0.95; --fbd: 1px solid #3b3b3b; --fr: 7px; }
+.term-wt .term-bar { align-items: flex-end; height: 26px; padding-left: 6px; background: #202020; color: #fff; font: 400 10.5px/1 "Segoe UI", system-ui, sans-serif; }
+.term-wt .term-title { display: flex; align-items: center; gap: 6px; height: 21px; max-width: 62%; padding: 0 8px; background: #0c0c0c; border-radius: 5px 5px 0 0; }
+.term-wt .term-title::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: #2671be; }
+.term-wt .tb-b { display: block; align-self: center; margin-left: 10px; color: #bdbdbd; white-space: pre; }
+.term-wt .tb-b::before { content: "+   \2304"; }
+.term-wt .tb-c { display: flex; align-self: stretch; align-items: center; margin-left: auto; padding: 0 10px; font-size: 10px; white-space: pre; }
+.term-wt .tb-c::before { content: "\2500     \25A1     \2715"; }
+
+/* --- family: win32 (Windows NT 4 / OS/2 classic frames) --- */
+.term-win32 {
+  --tb: #000080; --tf: #fff; --bg: #000; --pc: #c0c0c0; --cm: #fff; --out: #c0c0c0; --er: #ff5555;
+  --ff: "Cousine", "Lucida Console", monospace; --fz: 0.96;
+  --fb: #c0c0c0; --fp: 3px; --fs: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #000, inset 2px 2px 0 #fff, inset -2px -2px 0 #808080;
+}
+.term-win32 .term-bar { gap: 2px; height: 18px; padding: 0 2px; margin-bottom: 1px; background: var(--tb); color: var(--tf); font: 700 11px/18px Tahoma, Verdana, sans-serif; }
+.term-win32 .tb-a { display: block; width: 14px; height: 12px; margin-right: 3px; background: #000; border: 1px solid #c0c0c0; }
+.term-win32 .term-title { flex: 1; }
+.term-win32 .tb-b, .term-win32 .tb-c, .term-win32 .tb-d {
+  display: flex; align-items: center; justify-content: center; width: 16px; height: 14px;
+  background: #c0c0c0; color: #000; font: 700 9px/1 Tahoma, sans-serif;
+  box-shadow: inset -1px -1px 0 #000, inset 1px 1px 0 #fff, inset -2px -2px 0 #808080;
+}
+.term-win32 .tb-b::before { content: "_"; margin-top: -4px; }
+.term-win32 .tb-c::before { content: "\25A1"; }
+.term-win32 .tb-d { margin-left: 2px; }
+.term-win32 .tb-d::before { content: "\00D7"; font-size: 11px; }
+
+/* --- family: putty (PuTTY on a serial console: OpenWrt) --- */
+.term-putty { --bg: #000; --pc: #bbb; --cm: #fff; --out: #bbb; --er: #f55; --ff: "Courier New", Courier, monospace; --fz: 1; --fbd: 1px solid #707070; --sbg: #f0f0f0; --sth: #c1c1c1; --sbd: #f0f0f0; }
+.term-putty .term-bar { gap: 6px; height: 22px; padding-left: 6px; background: #fff; color: #000; font: 400 11px/1 "Segoe UI", system-ui, sans-serif; }
+.term-putty .tb-a { display: block; width: 11px; height: 10px; border: 1px solid #1a3a8a; background: #0b0b6b; }
+.term-putty .term-title { flex: 1; }
+.term-putty .tb-d { display: block; padding: 0 10px; font-size: 10px; white-space: pre; }
+.term-putty .tb-d::before { content: "\2500     \25A1     \2715"; }
+.term-putty .term-scroll { display: block; }
+
+/* --- family: fly (Astra Linux Fly) --- */
+.term-fly { --bg: #000; --pc: #b2b2b2; --cm: #fff; --out: #b2b2b2; --er: #ff6b6b; --ff: "PT Mono", monospace; --fz: 0.95; --fbd: 2px solid #3567a8; --uf: "PT Sans", system-ui, sans-serif; }
+.term-fly .term-bar { gap: 3px; height: 20px; padding: 0 3px 0 7px; background: linear-gradient(#6f9bd1, #3567a8); color: #fff; font: 700 11px/1 var(--uf); }
+.term-fly .term-title { flex: 1; }
+.term-fly .tb-b, .term-fly .tb-c, .term-fly .tb-d {
+  display: flex; align-items: center; justify-content: center; width: 16px; height: 13px;
+  border-radius: 2px; background: #dfe7f3; color: #1c3c66; font: 700 10px/1 sans-serif;
+}
+.term-fly .tb-b::before { content: "\2013"; }
+.term-fly .tb-c::before { content: "\25A1"; font-size: 9px; }
+.term-fly .tb-d { background: #c9463d; color: #fff; }
+.term-fly .tb-d::before { content: "\00D7"; }
+
+/* --- family: next (NeXTSTEP) --- */
+.term-next { --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #7a0000; --ff: "Cousine", monospace; --fz: 0.96; --fbd: 1px solid #000; }
+.term-next .term-bar { gap: 4px; height: 19px; padding: 0 3px; background: #000; color: #fff; font: 700 11px/19px Helvetica, Arial, sans-serif; }
+.term-next .term-title { flex: 1; text-align: center; }
+.term-next .tb-a, .term-next .tb-d { display: block; width: 14px; height: 14px; background: #aaa; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555; }
+.term-next .tb-a { order: -1; }
+.term-next .tb-d { display: flex; align-items: center; justify-content: center; color: #000; font: 700 10px/1 sans-serif; }
+.term-next .tb-d::before { content: "\00D7"; }
+
+/* --- family: rio (Plan 9: no title bar, just a fat border) --- */
+.term-rio { --bg: #fff; --pc: #000; --cm: #000; --out: #333; --er: #990000; --ff: "Go Mono", monospace; --fz: 0.94; --fbd: 4px solid #55aaaa; }
+.term-rio .term-bar { display: none; }
+
+/* ---------- skins ---------- */
+
+/* CDE / Motif */
+[data-os-term="solaris"] {
+  --fb: #b24d7a; --bv: inset 1px 1px 0 #e3a9c4, inset -1px -1px 0 #5a1f3c; --mb: #aeb2c3;
+  --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020;
+  --ff: "Go Mono", monospace; --fz: 0.94; --sbg: #8f93a6; --sth: #aeb2c3; --sbd: #5d6178;
+}
+[data-os-term="solaris"] .term-scroll { display: block; }
+[data-os-term="aix"] {
+  --fb: #5f86a8; --bv: inset 1px 1px 0 #b3cbe0, inset -1px -1px 0 #2a4660; --mb: #a8bccd;
+  --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020;
+  --ff: "IBM Plex Mono", monospace; --fz: 0.96;
+}
+[data-os-term="hpux"] {
+  --fb: #8a7f6a; --bv: inset 1px 1px 0 #c9bfa8, inset -1px -1px 0 #463e2f; --mb: #b9b09c;
+  --bg: #f5f2ea; --pc: #000; --cm: #000; --out: #4f4a40; --er: #a00000;
+  --ff: "Cousine", monospace; --fz: 0.96;
+}
+[data-os-term="irix"] {
+  --fb: #6f8ea8; --bv: inset 1px 1px 0 #b9cddd, inset -1px -1px 0 #34495c; --mb: #b4c2cf;
+  --bg: #e9e9e2; --pc: #000; --cm: #000; --out: #444; --er: #a00000;
+  --ff: "Cousine", monospace; --fz: 0.96;
+}
+[data-os-term="openbsd"] {
+  --fb: #c06077; --bv: inset 1px 1px 0 #e6a9b7, inset -1px -1px 0 #6b2f3c; --tf: #000;
+  --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020;
+  --ff: "Cousine", monospace; --fz: 0.96;
+}
+
+/* twm / xterm */
+[data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #fff; }
+[data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
+[data-os-term="inferno"] { --bc: #2b2b7a; --tb: #3c3c9e; --tf: #fff; --bg: #fff; --ff: "Go Mono", monospace; --fz: 0.94; }
+
+/* glass terminals */
+[data-os-term="ultrix"] { --bg: #140c00; --pc: #d99000; --cm: #ffd98a; --out: #e09a00; --er: #ff8a5c; --ts: 0 0 5px rgba(255, 176, 0, 0.4); }
+[data-os-term="vms"] { --bg: #001408; --pc: #22c55e; --cm: #b8ffcc; --out: #33dd66; --er: #ffd166; --ts: 0 0 5px rgba(51, 255, 102, 0.35); }
+[data-os-term="unicos"] { --bg: #0a0d14; --pc: #9fb4d8; --cm: #f2f6ff; --out: #c7d3ea; --er: #ff9b8a; --ts: 0 0 5px rgba(200, 220, 255, 0.3); --fb: #2d3036; --fs: inset 0 -3px 0 #1d1f23, inset 0 1px 0 #4a4e57; }
+[data-os-term="unicos"] .term-foot { color: #9aa3b2; }
+[data-os-term="hurd"] { --bg: #000; --pc: #aaa; --cm: #fff; --out: #aaa; --er: #ff5555; --fb: #e8e6df; --br: 6px; --bs: inset 0 0 8px #000; }
+
+/* tabs */
+[data-os-term="haiku"] { --sbg: #d0d0d0; --sth: #ececec; --sbd: #8a8a8a; }
+[data-os-term="beos"] { --bg: #fff; --sbg: #c8c8c8; --sth: #e4e4e4; --sbd: #808080; }
+
+/* Windows, OS/2 */
+[data-os-term="windows"] { --tb: #202020; }
+[data-os-term="winnt"] { --tb: #000080; }
+[data-os-term="os2"] { --tb: #1d4f91; --bg: #000; --pc: #c0c0c0; --out: #c0c0c0; }
+
+/* GNOME and friends */
+[data-os-term="ubuntu"] {
+  --bg: #300a24; --pc: #8ae234; --cm: #fff; --out: #d5c3d0; --er: #ff9a9a;
+  --tb: #2c2c2c; --tf: #fff; --cb: #454545; --fbd: 1px solid #1b1b1b; --fr: 8px 8px 0 0;
+  --ff: "Ubuntu Sans Mono", "Ubuntu Mono", monospace; --fz: 1.06; --uf: "Ubuntu", system-ui, sans-serif;
+}
+[data-os-term="ubuntu"] .tb-b, [data-os-term="ubuntu"] .tb-c {
+  display: flex; width: 16px; height: 16px; border-radius: 50%; background: var(--cb);
+  align-items: center; justify-content: center; font: 400 11px/1 sans-serif;
+}
+[data-os-term="fedora"] { --bg: #1d1d20; --pc: #fff; --cm: #fff; --out: #a9a9b0; --er: #ff7b63; --tb: #2e2e32; --cb: #46464b; --fz: 1.02; }
+[data-os-term="debian"] { --bg: #fff; --pc: #000; --cm: #000; --out: #5e5c64; --er: #c01c28; --tb: #ebebeb; --tf: #2e3436; --cb: #d5d5d5; --fbd: 1px solid #c0bfbc; --fz: 1.02; }
+[data-os-term="openeuler"] { --bg: #0b1a2b; --pc: #5ab0ff; --cm: #fff; --out: #b8c7d9; --er: #ff8a80; --tb: #13263d; --cb: #22395a; --fbd: 1px solid #0a1524; --fz: 1.02; }
+[data-os-term="almalinux"] { --bg: #101418; --pc: #ffcb45; --cm: #fff; --out: #b5bec8; --er: #ff7b63; --tb: #22272e; --cb: #39414c; --fz: 1.02; }
+[data-os-term="rhel"] { --bg: #151515; --pc: #ee0000; --cm: #fff; --out: #c7c7c7; --er: #ff8a80; --tb: #2b2b2b; --cb: #444; --mb: #f0f0f0; --fz: 1.02; }
+[data-os-term="wolfi"] { --bg: #0d0b1f; --pc: #b49cff; --cm: #fff; --out: #bdb6d9; --er: #ff7b9c; --tb: #1a1733; --cb: #2d2950; --fz: 1.02; }
+[data-os-term="linux"] { --fz: 1.02; }
+[data-os-term="redstar"] {
+  --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020;
+  --tb: linear-gradient(#e8e8e8, #c9c9c9); --tf: #222; --fbd: 1px solid #8f8f8f; --fr: 6px 6px 0 0; --mb: #f2f2f2; --fz: 1.02;
+}
+[data-os-term="redstar"] .term-bar { background: var(--tb); }
+[data-os-term="redstar"] .tb-a { display: none; }
+[data-os-term="redstar"] .tb-b, [data-os-term="redstar"] .tb-c, [data-os-term="redstar"] .tb-d {
+  display: block; order: -1; width: 12px; height: 12px; border-radius: 50%; font-size: 0;
+}
+[data-os-term="redstar"] .tb-d { order: -3; background: #ff5f57; }
+[data-os-term="redstar"] .tb-b { order: -2; background: #febc2e; }
+[data-os-term="redstar"] .tb-c { background: #28c840; }
+[data-os-term="redstar"] .tb::before { content: none; }
+[data-os-term="opensuse"] { --bg: #232627; --pc: #73ba25; --cm: #fcfcfc; --out: #c4c9cc; --er: #ed1515; --tb: #dee0e2; --tf: #232627; --cb: transparent; --mb: #eff0f1; --mf: #232627; --fbd: 1px solid #a7aaad; --ff: "Noto Sans Mono", monospace; --fz: 0.96; }
+
+/* the rest */
+[data-os-term="gentoo"] { --bg: #1c1c1c; --pc: #9b8fdb; --cm: #fff; --out: #c5c5c5; --er: #ff6e67; }
+[data-os-term="openwrt"] { --bg: #000; }
+[data-os-term="astra"] { --bg: #000; }
+[data-os-term="nextstep"] { --bg: #fff; }
+[data-os-term="plan9"] { --bg: #fff; }

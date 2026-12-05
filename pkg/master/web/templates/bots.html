@@ -1,55 +1,30 @@
 {{define "content"}}
-<div class="tabs">
-  <a href="/bots?sort=sightings" {{if eq .Sort "sightings"}}class="active"{{end}}>Most Sightings</a>
-  <a href="/bots?sort=newest" {{if eq .Sort "newest"}}class="active"{{end}}>Newest Species</a>
-  <a href="/bots?sort=funny" {{if eq .Sort "funny"}}class="active"{{end}}>Funniest</a>
-  <a href="/bots?sort=duration" {{if eq .Sort "duration"}}class="active"{{end}}>Most Time Wasted</a>
-  <a href="/diff">Cross-OS Diff &rarr;</a>
-</div>
-
-<section class="box">
-  <div class="box-title">
-    <span>BOT FIELD GUIDE ({{len .Bots}} species)</span>
-    <span class="muted">grouped by command fingerprint</span>
-  </div>
-  {{if .Bots}}
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead>
-      <tr>
-        <th>Bot Species</th>
-        <th>Summary</th>
-        <th>Hits</th>
-        <th>IPs</th>
-        <th>Victims</th>
-        <th>Best Session</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{range .Bots}}
-      <tr>
-        <td>
-          <a href="/bot/{{.Hash}}"><strong>{{.Name}}</strong></a>
-          <div class="latin">{{.LatinName}}</div>
-        </td>
-        <td>
-          <span class="badge">{{.Archetype}}</span>
-          {{if .AlterEgos}}<a class="badge badge-new" href="/diff?bot={{.Hash}}">{{len .AlterEgos}} OS variant(s)</a>{{end}}
-          <div class="roast">"{{.Roast}}"</div>
-        </td>
-        <td><strong>{{.Sightings}}</strong></td>
-        <td>{{.UniqueIPs}}</td>
-        <td class="muted">{{join .Targets ", "}}</td>
-        <td>
-          {{if .BestSessionID}}<a class="btn" href="/s/{{.BestSessionID}}">View &rarr;</a>{{end}}
-        </td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  </div>
-  {{else}}
-  <p class="muted">No bot species catalogued yet.</p>
-  {{end}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>bots</b> — {{len .Bots}} species, grouped by what they type.</p>
 </section>
+
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <p class="synopsis"><b>bots</b> [
+    <a href="/bots?sort=sightings" {{if eq .Sort "sightings"}}aria-current="true"{{end}}>most seen</a>
+    <a href="/bots?sort=newest" {{if eq .Sort "newest"}}aria-current="true"{{end}}>newest</a>
+    <a href="/bots?sort=funny" {{if eq .Sort "funny"}}aria-current="true"{{end}}>funniest</a>
+    <a href="/bots?sort=duration" {{if eq .Sort "duration"}}aria-current="true"{{end}}>most time wasted</a> ]</p>
+</section>
+
+{{if .Bots}}
+<ol class="species">
+  {{range .Bots}}
+  <li>
+    <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
+    <span class="species-meta"><b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
+    <p>{{if .LatinName}}<i>{{.LatinName}}.</i> {{end}}{{.Roast}}</p>
+    {{if .Targets}}<p class="muted">{{join .Targets " · "}}</p>{{end}}
+  </li>
+  {{end}}
+</ol>
+{{else}}
+<p class="empty">No species catalogued. The internet is briefly well-behaved.</p>
+{{end}}
 {{end}}

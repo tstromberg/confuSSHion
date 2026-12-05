@@ -28,7 +28,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/usr/ucb/"+name)
 	}
 
-	reg(shell.Sh, "/bin/sh", "/bin/sh5", "/bin/csh")
+	reg(shell.POSIXSh, "/bin/sh", "/bin/sh5", "/bin/csh")
 	if fn := portable["chown"]; fn != nil {
 		reg(fn, "/etc/chown")
 	}

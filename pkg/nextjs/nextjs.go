@@ -43,8 +43,9 @@ type Install struct {
 type App struct { //nolint:govet // Install leads, as embedded fields should
 	Install
 
-	grafts []graft // backdoors payloads have installed
-	mu     sync.Mutex
+	grafts   []graft                   // backdoors payloads have installed
+	sessions map[string]dokploySession // Better Auth sessions created via /api/auth/*
+	mu       sync.Mutex
 }
 
 // New returns the application described by in.

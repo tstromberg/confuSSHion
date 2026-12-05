@@ -45,6 +45,21 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			return a.page(http.StatusOK, "text/x-component", a.flight(p))
 		}
 		return a.page(http.StatusOK, "text/html; charset=utf-8", a.html(p))
+	case get && p == "/register":
+		if r.Header.Get("Rsc") == "1" {
+			return a.page(http.StatusOK, "text/x-component", a.flight(p))
+		}
+		return a.page(http.StatusOK, "text/html; charset=utf-8", a.registerHTML())
+	case r.Method == http.MethodPost && p == "/register":
+		return a.dokployAuth(r, p, body, run)
+	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
+		return a.dokployAuth(r, p, body, run)
+	case p == "/api/trpc":
+		return trpcNotFound()
+	case strings.HasPrefix(p, "/api/trpc/"):
+		return a.dokployTRPC(r, p, body, run)
+	case isDokployREST(p):
+		return a.dokployREST(r, p, body, run)
 	case get:
 		resp := a.page(http.StatusNotFound, "text/html; charset=utf-8", a.notFound())
 		resp.Header["Cache-Control"] = []string{noStore}

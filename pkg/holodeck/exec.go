@@ -283,3 +283,15 @@ func newNonSSHSID(method string) string {
 	}
 	return prefix + "-" + hex.EncodeToString(b[:])
 }
+
+// OverlayFS returns the active persona's file system as remoteAddr's per-IP
+// overlay shows it to user, or nil if no persona is active. Network decoys
+// that export files read through it, so a client sees what it dropped over
+// other protocols.
+func (h *Holodeck) OverlayFS(ctx context.Context, remoteAddr, user string) *vfs.FS {
+	curEnv, curBase := h.currentEnvAndBase()
+	if curEnv == nil {
+		return nil
+	}
+	return &vfs.FS{Base: curBase, Over: h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv), User: user, Group: user}
+}

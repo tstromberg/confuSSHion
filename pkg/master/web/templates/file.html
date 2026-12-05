@@ -1,0 +1,54 @@
+{{define "content"}}
+{{$f := .Sample}}
+<section class="man">
+  <h2>NAME</h2>
+  <div>
+    <h1 class="hash">{{shortHash $f.SHA256}}</h1>
+    <p class="muted">{{template "verdict" $f.Outcome}} {{if $f.FileType}}{{cleanLine $f.FileType}} · {{end}}{{bytesFmt $f.Size}} · dropped {{$f.RefCount}}× · first {{localTime $f.FirstSeen "datetime-tz"}}</p>
+  </div>
+</section>
+
+{{if or $f.LLMDesc $f.Reason}}
+<section class="man">
+  <h2>DESCRIPTION</h2>
+  <div class="prose">
+    {{if $f.LLMDesc}}<p>{{$f.LLMDesc}}</p>{{end}}
+    {{if $f.Reason}}<p class="muted">{{cleanLine $f.Reason}}</p>{{end}}
+  </div>
+</section>
+{{end}}
+
+<section class="man">
+  <h2>SHA-256</h2>
+  <p><a href="https://sha256.is/{{$f.SHA256}}" rel="noopener noreferrer"><code>{{$f.SHA256}}</code></a> <span class="muted">(sha256.is)</span></p>
+</section>
+
+{{if $f.Commands}}
+<section class="man">
+  <h2>FETCHED BY</h2>
+  <pre class="playbook">{{range $f.Commands}}{{cleanLine .}}
+{{end}}</pre>
+</section>
+{{end}}
+
+{{if $f.Findings}}
+<section class="man">
+  <h2>FINDINGS</h2>
+  <table class="rows">
+    <tbody>{{range $f.Findings}}<tr><td><code>{{.ID}}</code></td><td><span class="verdict {{verdictClass .CritLabel}}">{{.CritLabel}}</span></td><td>{{cleanLine .Desc}}</td></tr>{{end}}</tbody>
+  </table>
+</section>
+{{end}}
+
+<section class="man">
+  <h2>DROPPED</h2>
+  <div>
+  {{if $f.Refs}}
+  <table class="rows">
+    <tbody>{{range $f.Refs}}<tr><td><code>{{cleanLine .Label}}</code></td><td class="muted">{{cleanLine .Extra}}</td><td><a href="/s/{{.Sublabel}}">session &rarr;</a></td></tr>{{end}}</tbody>
+  </table>
+  {{else}}<p class="muted">No sightings recorded.</p>{{end}}
+  {{if $f.Honeypots}}<p class="muted">on {{join $f.Honeypots ", "}}</p>{{end}}
+  </div>
+</section>
+{{end}}

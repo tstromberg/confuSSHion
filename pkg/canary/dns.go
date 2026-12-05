@@ -277,21 +277,6 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "archive", "netbsd"),
 		))
 
-	case "plan9":
-		putText(dst, "/usr/glenda/lib/ndb", "glenda", "glenda", 0o644, fmt.Sprintf(
-			"# Local Plan 9 network database overrides\n"+
-				"auth=%s authdom=corp.internal\n"+
-				"sys=fs-replica dom=%s\n",
-			dnsHost(domain, "auth", "plan9"),
-			dnsHost(domain, "fs-replica", "plan9"),
-		))
-		putText(dst, "/usr/glenda/bin/rc/sync-fossil", "glenda", "glenda", 0o755, fmt.Sprintf(
-			"#!/bin/rc\n"+
-				"# Sync Fossil/Venti score index to offsite replica\n"+
-				"hget http://%s/fossil/last-score\n",
-			dnsHost(domain, "venti", "plan9"),
-		))
-
 	case "openvms":
 		putText(dst, "/SYS$SYSROOT/SYSMGR/BACKUP_OFFSITE.COM", "SYSTEM", "SYSTEM", 0o644, fmt.Sprintf(
 			"$! Nightly OpenVMS system disk backup to offsite vault\r\n"+
@@ -312,6 +297,19 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"/etc/dump 0uf \"${TAPE_HOST}:/dev/nrmt0h\" /dev/rrz0a\n",
 			dnsHost(domain, "tape-srv", "ultrix"),
 		))
+
+	case "arcaos":
+		putText(dst, "/home/operator/BACKUP.CMD", "operator", "users", 0o644, fmt.Sprintf(
+			"/* Nightly HOSTLINK spool copy to the DR site */\r\n"+
+				"'@ECHO OFF'\r\n"+
+				"'CD \\PROGRAMS\\HOSTLINK\\SPOOL'\r\n"+
+				"'ftp -n -s:C:\\home\\operator\\BACKUP.FTP %s'\r\n"+
+				"EXIT\r\n",
+			dnsHost(domain, "hl-backup", "arcaos"),
+		))
+
+	case "plan9", "inferno":
+		addLucentDNSDecoys(dst, info.Name, domain)
 
 	default:
 	}
@@ -615,5 +613,38 @@ func addDNSNetrc(dst map[string]*vfs.Node, info env.Info, domain string) {
 	for _, t := range dnsNetrcTargets[info.Name] {
 		stanza := renderDNSNetrc(domain, t.role, t.tag, t.login, t.decoyVal, t.crlf)
 		appendOrPutText(dst, info.Base, t.path, t.owner, t.group, 0o600, stanza)
+	}
+}
+
+// addLucentDNSDecoys adds the Bell Labs systems' decoys: Plan 9's network
+// database and Fossil sync, and Inferno's grid sync script.
+func addLucentDNSDecoys(dst map[string]*vfs.Node, persona, domain string) {
+	switch persona {
+	case "plan9":
+		putText(dst, "/usr/glenda/lib/ndb", "glenda", "glenda", 0o644, fmt.Sprintf(
+			"# Local Plan 9 network database overrides\n"+
+				"auth=%s authdom=corp.internal\n"+
+				"sys=fs-replica dom=%s\n",
+			dnsHost(domain, "auth", "plan9"),
+			dnsHost(domain, "fs-replica", "plan9"),
+		))
+		putText(dst, "/usr/glenda/bin/rc/sync-fossil", "glenda", "glenda", 0o755, fmt.Sprintf(
+			"#!/bin/rc\n"+
+				"# Sync Fossil/Venti score index to offsite replica\n"+
+				"hget http://%s/fossil/last-score\n",
+			dnsHost(domain, "venti", "plan9"),
+		))
+
+	case "inferno":
+		putText(dst, "/usr/inferno/lib/gridsync", "inferno", "inferno", 0o775, fmt.Sprintf(
+			"#!/dis/sh\n"+
+				"# Pull the grid's Dis modules from the build node\n"+
+				"load std\n"+
+				"mount -A tcp!%s!styx /n/remote\n"+
+				"for m in /n/remote/dis/grid/*.dis {cp $m /dis/grid}\n"+
+				"unmount /n/remote\n",
+			dnsHost(domain, "build", "inferno"),
+		))
+	default:
 	}
 }

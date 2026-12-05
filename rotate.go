@@ -46,9 +46,11 @@ var allPersonas = []string{
 	"haiku",
 	"aix",
 	"plan9",
+	"inferno",
 	"openvms",
 	"ultrix",
 	"netlink-gpon",
+	"arcaos",
 }
 
 // sshPersonaState holds the active OS persona and host keys for atomic
@@ -211,12 +213,16 @@ func canonicalPersona(dist string) string {
 		return "aix"
 	case "plan9", "9front":
 		return "plan9"
+	case "inferno", "inferno-os", "lucent", "styx":
+		return "inferno"
 	case "openvms", "vms":
 		return "openvms"
 	case "ultrix", "ultrix45", "ultrix-mips":
 		return "ultrix"
 	case "netlink-gpon", "netlink", "gpon":
 		return "netlink-gpon"
+	case "arcaos", "os2", "os/2", "warp", "arcaos5":
+		return "arcaos"
 	default:
 		return dist
 	}

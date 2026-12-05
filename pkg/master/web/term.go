@@ -1,0 +1,297 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/master/store"
+	"k8s.io/klog/v2"
+)
+
+// Thumbnail limits: enough to recognize a bot at a glance, small enough that
+// a gallery of twelve stays light. thumbLines must match the thumbnail screen
+// height in static/style.css (.term-screen: 7 rows of 18px).
+const (
+	thumbCommands    = 6
+	thumbLines       = 7
+	thumbOutputLines = 2
+)
+
+// osTermFamilies groups each skin by the window manager or terminal emulator
+// whose decorations it borrows; static/style.css draws one chrome per family
+// and colors it per skin.
+var osTermFamilies = map[string]string{
+	"solaris": "cde", "aix": "cde", "hpux": "cde", "irix": "cde", "openbsd": "cde",
+	"freebsd": "twm", "netbsd": "twm", "inferno": "twm",
+	"plan9":  "rio",
+	"ultrix": "crt", "vms": "crt", "unicos": "crt", "hurd": "crt",
+	"haiku": "tab", "beos": "tab",
+	"windows": "wt",
+	"winnt":   "win32", "os2": "win32",
+	"openwrt":  "putty",
+	"astra":    "fly",
+	"nextstep": "next",
+	"gentoo":   "i3",
+	"opensuse": "kde",
+}
+
+// termLine is one rendered row of a terminal window.
+type termLine struct {
+	Kind   string // cmd, out, err, sep, note
+	Prompt string
+	Text   string
+	Title  string
+}
+
+// termView is everything the "term" template needs to draw one window.
+type termView struct {
+	Skin      string
+	Family    string
+	Title     string
+	Label     string
+	Menu      string
+	MenuRight string
+	Foot      string
+	Prompt    string
+	Lines     []termLine
+	Full      bool
+	Cursor    bool
+}
+
+// sessionCard pairs a session with its thumbnail window for gallery grids.
+type sessionCard struct {
+	*store.Session
+
+	Term termView
+}
+
+func osTermFamily(skin string) string {
+	if f, ok := osTermFamilies[skin]; ok {
+		return f
+	}
+	return "gnome"
+}
+
+// shortPrompt reduces a full prompt to its sigil so thumbnails spend their
+// width on the command rather than on user@host.
+func shortPrompt(p string) string {
+	switch {
+	case strings.HasPrefix(p, "PS "):
+		return "PS> "
+	case strings.HasPrefix(p, `C:\`):
+		return `C:\>`
+	}
+	t := strings.TrimRight(p, " ")
+	if t == "" {
+		return p
+	}
+	switch t[len(t)-1] {
+	case '$', '#', '>', '%':
+		return t[len(t)-1:] + " "
+	default:
+		return p
+	}
+}
+
+// newTerm returns an empty window dressed for the honeypot's OS.
+func newTerm(env, osName, user, host string, full bool) termView {
+	meta := osTermMetaFor(env, osName)
+	skin := osTermTheme(env, osName)
+	tv := termView{
+		Skin:   skin,
+		Family: osTermFamily(skin),
+		Title:  osTermTitle(env, osName, user, host),
+		Label:  meta.label,
+		Prompt: osPromptFor(env, osName, user, host),
+		Full:   full,
+	}
+	if tv.Family == "crt" {
+		tv.Foot = meta.menuLeft
+	} else {
+		tv.Menu, tv.MenuRight = meta.menuLeft, meta.menuRight
+	}
+	if !full {
+		tv.Prompt = shortPrompt(tv.Prompt)
+	}
+	return tv
+}
+
+func outputLines(s string) []string {
+	s = strings.TrimRight(sanitizeTerminal(s), "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// transcriptTerm renders a complete session, reconnect markers and exit codes
+// included.
+func transcriptTerm(sess *store.Session) termView {
+	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, true)
+	var prevSID string
+	logins := 0
+	for i := range sess.Events {
+		ev := &sess.Events[i]
+		if ev.LoginSID != "" && ev.LoginSID != prevSID {
+			logins++
+			if prevSID != "" {
+				tv.Lines = append(tv.Lines, termLine{
+					Kind:  "sep",
+					Text:  fmt.Sprintf("--- reconnect #%d ---", logins),
+					Title: ev.TS.UTC().Format("15:04:05 UTC"),
+				})
+			}
+			prevSID = ev.LoginSID
+		}
+		if ev.Kind != "login" && ev.Input != "" {
+			tv.Lines = append(tv.Lines, termLine{
+				Kind:   "cmd",
+				Prompt: tv.Prompt,
+				Text:   sanitizeTerminal(ev.Input),
+				Title:  ev.TS.UTC().Format("15:04:05 UTC"),
+			})
+		}
+		kind := "out"
+		if ev.ExitCode != 0 {
+			kind = "err"
+		}
+		for _, l := range outputLines(ev.Output) {
+			tv.Lines = append(tv.Lines, termLine{Kind: kind, Text: l})
+		}
+		if ev.ExitCode != 0 {
+			tv.Lines = append(tv.Lines, termLine{Kind: "err", Text: fmt.Sprintf("[exit %d]", ev.ExitCode)})
+		}
+	}
+	if len(tv.Lines) == 0 {
+		tv.Lines = []termLine{{Kind: "note", Text: "<no terminal output — logged in, stared into the abyss, left>"}}
+	}
+	return tv
+}
+
+// thumbTerm renders the first few commands of a session. Runs of the same
+// command collapse into one line plus a count, so a bot that retried 600
+// times still shows what it tried.
+func thumbTerm(sess *store.Session, events []ingest.Event) termView {
+	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, false)
+	repeats := 0
+	flush := func() {
+		if repeats > 0 {
+			tv.Lines = append(tv.Lines, termLine{Kind: "note", Text: fmt.Sprintf("… and %d more times", repeats)})
+			repeats = 0
+		}
+	}
+	prev := ""
+	for i := range events {
+		ev := &events[i]
+		in := sanitizeOneLine(ev.Input, 0)
+		if in == "" {
+			continue
+		}
+		if in == prev {
+			repeats++
+			continue
+		}
+		flush()
+		if len(tv.Lines) >= thumbLines {
+			break
+		}
+		prev = in
+		tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: tv.Prompt, Text: in})
+		kind := "out"
+		if ev.ExitCode != 0 {
+			kind = "err"
+		}
+		out := outputLines(ev.Output)
+		for _, l := range out[:min(len(out), thumbOutputLines)] {
+			tv.Lines = append(tv.Lines, termLine{Kind: kind, Text: l})
+		}
+	}
+	flush()
+	tv.Lines = tv.Lines[:min(len(tv.Lines), thumbLines)]
+	if len(events) == 0 {
+		tv.Cursor = true
+	}
+	return tv
+}
+
+// bannerTerm renders an idle window showing a honeypot's login banner and a
+// waiting prompt.
+func bannerTerm(env, osName, host, banner string) termView {
+	user := "root"
+	if osTermTheme(env, osName) == "windows" {
+		user = "Administrator"
+	}
+	tv := newTerm(env, osName, user, host, false)
+	// Like a real screen, keep the bottom of a long banner above the prompt.
+	lines := outputLines(banner)
+	for _, l := range lines[max(0, len(lines)-(thumbLines-1)):] {
+		tv.Lines = append(tv.Lines, termLine{Kind: "out", Text: l})
+	}
+	tv.Cursor = true
+	return tv
+}
+
+// cards loads thumbnail previews for sessions in one query. A failed lookup
+// degrades to empty windows rather than failing the page.
+func (s *Server) cards(ctx context.Context, sessions []*store.Session) []sessionCard {
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID)
+	}
+	previews, err := s.store.SessionPreviews(ctx, ids, thumbCommands*4)
+	if err != nil {
+		klog.Warningf("session previews for %d sessions: %v", len(ids), err)
+	}
+	out := make([]sessionCard, 0, len(sessions))
+	for _, sess := range sessions {
+		out = append(out, sessionCard{Session: sess, Term: thumbTerm(sess, previews[sess.ID])})
+	}
+	return out
+}
+
+// ago renders a compact age such as "38s", "7m", "2h" or "3d".
+func ago(t, now time.Time) string {
+	d := max(now.Sub(t), 0)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+// agoClass buckets an age for styling: under an hour, under a day, older.
+func agoClass(t, now time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Hour:
+		return "age-new"
+	case d < 24*time.Hour:
+		return "age-hours"
+	default:
+		return "age-days"
+	}
+}
+
+// dignityParts splits an LLM dignity line like "3/10 — mildly embarrassing"
+// into its score and its gag. Lines without a score return the whole line as
+// the gag.
+func dignityParts(s string) (score, quip string) {
+	s = strings.TrimSpace(s)
+	for _, sep := range []string{" — ", " – ", " - ", "—", ":"} {
+		if head, tail, ok := strings.Cut(s, sep); ok && strings.Contains(head, "/10") {
+			return strings.TrimSpace(head), strings.TrimSpace(tail)
+		}
+	}
+	if strings.HasSuffix(s, "/10") {
+		return s, ""
+	}
+	return "", s
+}

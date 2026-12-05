@@ -1,160 +1,66 @@
 {{define "content"}}
-<div class="tabs">
-  <a href="/stats" class="active">Leaderboards</a>
-  <a href="/awards">Hall of Shame Awards</a>
-  <a href="/diff">Cross-OS Diff</a>
-</div>
+{{$s := .Stats}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>stats</b> — everything the bots tried, counted.</p>
+</section>
 
-<div class="ticker">
-  <span><strong>{{wastedFmt .Stats.TotalWastedSec}}</strong> bot time wasted</span>
-  <span><strong>{{.Stats.TotalSessions}}</strong> sessions</span>
-  <span><strong>{{.Stats.TotalAuthAttempts}}</strong> login attempts</span>
-  <span><strong>{{.Stats.TotalCommands}}</strong> commands</span>
-  <span><strong>{{.Stats.TotalErrors}}</strong> errors</span>
-  <span><strong>{{.Stats.UniqueIPs}}</strong> unique IPs</span>
-</div>
+<dl class="totals">
+  <div><dt>wasted</dt><dd>{{wastedFmt $s.TotalWastedSec}}</dd></div>
+  <div><dt>sessions</dt><dd>{{$s.TotalSessions}}</dd></div>
+  <div><dt>login tries</dt><dd>{{$s.TotalAuthAttempts}}</dd></div>
+  <div><dt>commands</dt><dd>{{$s.TotalCommands}}</dd></div>
+  <div><dt>errors</dt><dd>{{$s.TotalErrors}}</dd></div>
+  <div><dt>IPs</dt><dd>{{$s.UniqueIPs}}</dd></div>
+</dl>
 
-<div class="grid-2">
-  <section class="box">
-    <div class="box-title"><span>MOST OPTIMISTIC CREDENTIALS (user:password)</span></div>
-    <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Login</th><th>Chart</th><th>Tries</th></tr></thead>
-      <tbody>
-        {{range .Stats.TopCreds}}
-        <tr>
-          <td><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
-          <td class="bar-text">{{bar .Percent 14}}</td>
-          <td>{{.Count}} <span class="muted">({{pctFmt .Percent}})</span></td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-    </div>
+<div class="boards">
+  <section>
+    <h2>MOST OPTIMISTIC CREDENTIALS</h2>
+    <table class="rows board"><tbody>{{range $s.TopCreds}}<tr><td><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
-
-  <section class="box">
-    <div class="box-title"><span>COMMANDS THEY WISHED EXISTED (exit 127)</span></div>
-    <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Command</th><th>On Victim</th><th>Hits</th></tr></thead>
-      <tbody>
-        {{range .Stats.TopMissingCmds}}
-        <tr>
-          <td><a href="/sessions?q={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
-          <td class="muted">{{.Sublabel}}</td>
-          <td><span class="bar-text">{{bar .Percent 10}}</span> {{.Count}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-    </div>
+  <section>
+    <h2>COMMANDS THEY WISHED EXISTED</h2>
+    <table class="rows board"><tbody>{{range $s.TopMissingCmds}}<tr><td><a href="/sessions?q={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> <span class="muted">{{.Sublabel}}</span></td><td class="bar">{{bar .Percent 10}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
-</div>
-
-<div class="grid-2">
-  <section class="box">
-    <div class="box-title"><span>TOP USERNAMES &amp; PASSWORDS</span></div>
-    <div class="grid-2">
-      <table class="term-table">
-        <thead><tr><th>Username</th><th>Tries</th></tr></thead>
-        <tbody>
-          {{range .Stats.TopUsers}}
-          <tr><td><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td>{{.Count}}</td></tr>
-          {{end}}
-        </tbody>
-      </table>
-      <table class="term-table">
-        <thead><tr><th>Password</th><th>Tries</th></tr></thead>
-        <tbody>
-          {{range .Stats.TopPasswords}}
-          <tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td>{{.Count}}</td></tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
+  <section>
+    <h2>USERNAMES</h2>
+    <table class="rows board"><tbody>{{range $s.TopUsers}}<tr><td><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
-
-  <section class="box">
-    <div class="box-title"><span>ARTISANAL 1-OF-1 PASSWORDS</span></div>
-    <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Unique Guess</th><th>User</th></tr></thead>
-      <tbody>
-        {{range .Stats.ArtisanalPasswords}}
-        <tr>
-          <td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
-          <td class="muted">{{cleanLine .Sublabel}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-    </div>
+  <section>
+    <h2>PASSWORDS</h2>
+    <table class="rows board"><tbody>{{range $s.TopPasswords}}<tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <section>
+    <h2>ARTISANAL ONE-OFF PASSWORDS</h2>
+    <table class="rows board"><tbody>{{range $s.ArtisanalPasswords}}<tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="muted">{{cleanLine .Sublabel}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <section>
+    <h2>MOST PERSISTENT IPS</h2>
+    <table class="rows board"><tbody>{{range $s.TopIPs}}<tr><td><a href="/ip/{{.Label}}">{{.Label}}</a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <section>
+    <h2>FAVORITE VICTIMS</h2>
+    <table class="rows board"><tbody>{{range $s.VictimLeaderboard}}<tr><td><a href="/host/{{pesc .Label}}">{{.Label}}</a> <span class="muted">{{.Sublabel}}</span></td><td class="num">{{.Count}}</td><td class="num muted">{{.Extra}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <section>
+    <h2>CLIENTS</h2>
+    <table class="rows board"><tbody>{{range $s.TopClients}}<tr><td><a href="/sessions?client={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="bar">{{bar .Percent 10}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
+  </section>
+  <section>
+    <h2>NOTES</h2>
+    <table class="rows board"><tbody>{{range $s.TopBadges}}<tr><td><a href="/sessions?badge={{qesc .Label}}">{{badgeLabel .Label}}</a> <span class="muted">{{badgeDesc .Label}}</span></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
 </div>
 
-<div class="grid-2">
-  <section class="box">
-    <div class="box-title"><span>MOST PERSISTENT IPS</span></div>
-    <table class="term-table">
-      <thead><tr><th>Suspect IP</th><th>Login Attempts</th></tr></thead>
-      <tbody>
-        {{range .Stats.TopIPs}}
-        <tr><td><a href="/ip/{{.Label}}">{{.Label}}</a></td><td>{{.Count}}</td></tr>
-        {{end}}
-      </tbody>
-    </table>
-  </section>
-
-  <section class="box">
-    <div class="box-title"><span>BADGE GUIDE &amp; COUNTS</span></div>
-    <table class="term-table">
-      <thead><tr><th>Badge</th><th>Meaning</th><th>Count</th></tr></thead>
-      <tbody>
-        {{range .Stats.TopBadges}}
-        <tr>
-          <td><a class="badge" href="/sessions?badge={{qesc .Label}}">{{badgeLabel .Label}}</a></td>
-          <td class="muted">{{badgeDesc .Label}}</td>
-          <td>{{.Count}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </section>
-</div>
-
-<div class="grid-2">
-  <section class="box">
-    <div class="box-title"><span>VICTIM LEADERBOARD</span></div>
-    <table class="term-table">
-      <thead><tr><th>Hostname</th><th>OS Persona</th><th>Sessions</th><th>Wasted</th></tr></thead>
-      <tbody>
-        {{range .Stats.VictimLeaderboard}}
-        <tr>
-          <td><a href="/host/{{pesc .Label}}">{{.Label}}</a></td>
-          <td class="muted">{{.Sublabel}}</td>
-          <td>{{.Count}}</td>
-          <td class="ok">{{.Extra}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </section>
-
-  <section class="box">
-    <div class="box-title"><span>SSH CLIENT BANNERS</span></div>
-    <table class="term-table">
-      <thead><tr><th>Client</th><th>Chart</th><th>Sessions</th></tr></thead>
-      <tbody>
-        {{range .Stats.TopClients}}
-        <tr>
-          <td><a href="/sessions?client={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td>
-          <td class="bar-text">{{bar .Percent 10}}</td>
-          <td>{{.Count}}</td>
-        </tr>
-        {{end}}
-      </tbody>
-    </table>
-  </section>
-</div>
+{{if .Awards}}
+<section class="man" id="shame">
+  <h2>HALL OF SHAME</h2>
+  <ul class="shame">
+    {{range .Awards}}
+    <li><span class="shame-title">{{.Title}}</span> <a href="{{.Link}}"><b>{{.Winner}}</b></a> <span class="muted">{{.Metric}}{{if .Personality}} · {{.Personality}}{{end}}</span><br><span class="muted">{{.Subtitle}}</span></li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
 {{end}}

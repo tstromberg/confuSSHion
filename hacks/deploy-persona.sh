@@ -24,11 +24,12 @@ WEB_PORT="${WEB_PORT:-}"
 WEB_TLS_PORT="${WEB_TLS_PORT:-}"
 WEB_EXTRA_PORTS="${WEB_EXTRA_PORTS-unset}"
 PG_PORT="${PG_PORT:-}"
+STYX_PORT="${STYX_PORT:-}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-18080}"
 ISO_URL="${ISO_URL:-}"
-NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
+NTFY_TOPIC="${NTFY_TOPIC:-}"
 SUDO="${SUDO:-}"
 ROTATE="${ROTATE:-0}"
 
@@ -147,6 +148,13 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=1
         SUPPORTS_TELNET=0
         ;;
+    inferno)
+        BASE_SUBDIR="${BASE_SUBDIR:-inferno}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-virgil}"
+        PERSONA_DESC="Inferno Fourth Edition (hosted emu on Debian 13)"
+        HAS_BASE_IMAGE=1
+        SUPPORTS_TELNET=0
+        ;;
     openvms)
         BASE_SUBDIR="${BASE_SUBDIR:-openvms}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-VMSNODE}"
@@ -157,6 +165,12 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-ultrix}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-ds5000-01}"
         PERSONA_DESC="DEC ULTRIX V4.5 RISC"
+        HAS_BASE_IMAGE=0
+        ;;
+    arcaos)
+        BASE_SUBDIR="${BASE_SUBDIR:-arcaos}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-warpgw01}"
+        PERSONA_DESC="ArcaOS 5.1.2 (OS/2)"
         HAS_BASE_IMAGE=0
         ;;
     netlink-gpon)
@@ -172,7 +186,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -309,6 +323,16 @@ if [ "${ROTATE_ENABLED}" = "1" ]; then
 fi
 register_service_port pgsql  --pg-port      PG_PORT      "${PG_PORT}"      "${DEFAULT_PG_PORT}"  0
 RESOLVED_PG_PORT="${LAST_REGISTERED_PORT}"
+
+# Styx (6666) serves the Inferno persona's read-only export to whoever mounts
+# it, and is open on every persona when rotation is enabled. STYX_PORT
+# overrides (0 disables).
+DEFAULT_STYX_PORT=0
+if [ "${PERSONA}" = "inferno" ] || [ "${PERSONA}" = "random" ] || [ "${ROTATE_ENABLED}" = "1" ]; then
+    DEFAULT_STYX_PORT=6666
+fi
+register_service_port styx   --styx-port    STYX_PORT    "${STYX_PORT}"    "${DEFAULT_STYX_PORT}" 0
+RESOLVED_STYX_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
 # 3000, Apache with Movable Type on 8000, Kestra on 8080, and the Ubuntu,
@@ -481,6 +505,7 @@ RESOLVED_WEB_PORT=$(sh_quote "${RESOLVED_WEB_PORT}")
 RESOLVED_WEB_TLS_PORT=$(sh_quote "${RESOLVED_WEB_TLS_PORT}")
 RESOLVED_WEB_EXTRA_PORTS=$(sh_quote "${RESOLVED_WEB_EXTRA_PORTS}")
 RESOLVED_PG_PORT=$(sh_quote "${RESOLVED_PG_PORT}")
+RESOLVED_STYX_PORT=$(sh_quote "${RESOLVED_STYX_PORT}")
 HTTP_HOST=$(sh_quote "${HTTP_HOST}")
 HTTP_PORT=$(sh_quote "${HTTP_PORT}")
 ACTIVE_PORTS=$(sh_quote "${ACTIVE_PORTS}")
@@ -537,7 +562,6 @@ render_linux_units() {
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
-        -e "s|__NTFY_TOPIC__|${NTFY_TOPIC}|g" \
         -e "s|__SOCKET_BIND_ALLOW__|${SOCKET_BIND_ALLOW}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.service" \
         > "${out_dir}/${SERVICE_NAME}.service"
@@ -626,6 +650,9 @@ if command -v ss >/dev/null 2>&1; then
             if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
                 RESOLVED_PG_PORT=0
             fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_STYX_PORT}" ]; then
+                RESOLVED_STYX_PORT=0
+            fi
             NEW_EXTRA=""
             for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
                 if [ "${ep}" -ne "${CHECK_PORT}" ]; then
@@ -657,7 +684,7 @@ if [ "${PORTS_CHANGED}" = "1" ]; then
     for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
         WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
     done
-    NEW_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --web-ports=${WEB_PORTS_LIST}"
+    NEW_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
     STREAMS_FILE="${STAGE}/listen_streams.conf"
     : > "${STREAMS_FILE}"
     for p in ${ACTIVE_PORTS}; do
@@ -1165,6 +1192,9 @@ if command -v sockstat >/dev/null 2>&1; then
             if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
                 RESOLVED_PG_PORT=0
             fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_STYX_PORT}" ]; then
+                RESOLVED_STYX_PORT=0
+            fi
             NEW_EXTRA=""
             for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
                 if [ "${ep}" -ne "${CHECK_PORT}" ]; then
@@ -1195,7 +1225,7 @@ if [ "${PORTS_CHANGED}" = "1" ]; then
     for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
         WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
     done
-    SERVICE_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --web-ports=${WEB_PORTS_LIST}"
+    SERVICE_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
 fi
 
 # If binding privileged ports (<1024) as non-root, configure FreeBSD mac_portacl(4).

@@ -321,7 +321,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 				"AND s.auth_method != 'postgres' AND s.auth_method NOT LIKE 'postgres/%' "+
 				"AND s.auth_method != 'postgresql' AND s.auth_method NOT LIKE 'postgresql/%' "+
 				"AND s.auth_method != 'pgsql' AND s.auth_method NOT LIKE 'pgsql/%' "+
-				"AND s.auth_method != 'docker' AND s.auth_method NOT LIKE 'docker/%'")
+				"AND s.auth_method != 'docker' AND s.auth_method NOT LIKE 'docker/%' "+
+				"AND s.auth_method != 'styx' AND s.auth_method NOT LIKE 'styx/%'")
 	case "telnet":
 		where = append(where, "(s.auth_method = 'telnet' OR s.auth_method LIKE 'telnet/%')")
 	case "http":
@@ -337,6 +338,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		where = append(where,
 			"(s.auth_method = 'docker' OR s.auth_method LIKE 'docker/%' "+
 				"OR s.auth_method LIKE 'http/docker%' OR s.auth_method LIKE 'https/docker%')")
+	case "styx":
+		where = append(where, "(s.auth_method = 'styx' OR s.auth_method LIKE 'styx/%')")
 	default:
 	}
 	if filter.IP != "" {
@@ -745,62 +748,4 @@ func sanitizeFTSQuery(raw string) string {
 		parts = append(parts, `"`+clean+`"`)
 	}
 	return strings.Join(parts, " AND ")
-}
-
-// FindDiffPair finds two sessions of the same personality (or linked alter-egos)
-// running on two different OSes for side-by-side culture-shock comparison.
-func (s *Store) FindDiffPair(ctx context.Context, personalityHash string) (left, right *Session, err error) {
-	var leftID, rightID string
-	if personalityHash != "" {
-		err = s.db.QueryRowContext(ctx, `
-			SELECT s1.id, s2.id
-			FROM sessions s1
-			JOIN sessions s2 ON s1.personality_hash = s2.personality_hash AND s1.env != s2.env
-			WHERE s1.personality_hash = ?
-			ORDER BY (s1.comedy_score + s2.comedy_score) DESC
-			LIMIT 1`, personalityHash).Scan(&leftID, &rightID)
-		if err != nil {
-			err = s.db.QueryRowContext(ctx, `
-				SELECT s1.id, s2.id
-				FROM personality_links l
-				JOIN sessions s1 ON s1.personality_hash = ?
-				JOIN sessions s2 ON s2.personality_hash = CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END
-				WHERE (l.hash_a = ? OR l.hash_b = ?) AND s1.env != s2.env
-				ORDER BY (s1.comedy_score + s2.comedy_score) DESC
-				LIMIT 1`, personalityHash, personalityHash, personalityHash, personalityHash).Scan(&leftID, &rightID)
-		}
-	} else {
-		err = s.db.QueryRowContext(ctx, `
-			SELECT s1.id, s2.id
-			FROM sessions s1
-			JOIN sessions s2 ON s1.personality_hash = s2.personality_hash AND s1.env != s2.env
-			WHERE s1.command_count > 0 AND s2.command_count > 0
-			ORDER BY (s1.comedy_score + s2.comedy_score) DESC
-			LIMIT 1`).Scan(&leftID, &rightID)
-		if err != nil {
-			err = s.db.QueryRowContext(ctx, `
-				SELECT s1.id, s2.id
-				FROM personality_links l
-				JOIN sessions s1 ON s1.personality_hash = l.hash_a
-				JOIN sessions s2 ON s2.personality_hash = l.hash_b
-				WHERE s1.env != s2.env
-				ORDER BY (s1.comedy_score + s2.comedy_score) DESC
-				LIMIT 1`).Scan(&leftID, &rightID)
-		}
-	}
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, nil
-		}
-		return nil, nil, err
-	}
-	left, err = s.GetSession(ctx, leftID)
-	if err != nil {
-		return nil, nil, err
-	}
-	right, err = s.GetSession(ctx, rightID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return left, right, nil
 }

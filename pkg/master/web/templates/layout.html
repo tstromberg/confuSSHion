@@ -1,51 +1,42 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="solaris">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Title}} :: {{.SiteTitle}}</title>
+  <title>{{if eq .Title .SiteTitle}}{{.SiteTitle}}{{else}}{{.Title}} · {{.SiteTitle}}{{end}}</title>
   {{if .OGTitle}}<meta property="og:title" content="{{.OGTitle}}">{{end}}
   {{if .OGDesc}}<meta property="og:description" content="{{.OGDesc}}">{{end}}
   {{if .OGImage}}<meta property="og:image" content="{{.OGImage}}">{{end}}
   {{if .OGURL}}<meta property="og:url" content="{{.OGURL}}">{{end}}
   <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="/static/fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css?v={{assetVer}}">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="wrap">
-  <header class="topbar">
-    <a class="brand" href="/">&gt;_ {{.SiteTitle}}<span class="cursor-block" aria-hidden="true"></span></a>
+  <header class="site-head">
+    <a class="brand" href="/">{{.SiteTitle}}<span class="cursor" aria-hidden="true"></span></a>
     <nav class="nav" aria-label="Primary">
-      <a href="/" {{if eq .Nav "home"}}class="active" aria-current="page"{{end}}>Sessions</a>
-      <a href="/hosts" {{if eq .Nav "hosts"}}class="active" aria-current="page"{{end}}>Honeypots</a>
-      <a href="/bots" {{if eq .Nav "bots"}}class="active" aria-current="page"{{end}}>Bots</a>
-      <a href="/samples" {{if eq .Nav "samples"}}class="active" aria-current="page"{{end}}>Loot</a>
-      <a href="/canaries" {{if eq .Nav "canaries"}}class="active" aria-current="page"{{end}}>Canaries</a>
-      <a href="/stats" {{if eq .Nav "stats"}}class="active" aria-current="page"{{end}}>Stats</a>
-      <a href="/live" {{if eq .Nav "live"}}class="active" aria-current="page"{{end}}>Live</a>
-    </nav>
-    <div class="topbar-right">
-      <form class="search-form" action="/sessions" method="get" role="search">
-        <input type="text" name="q" value="{{.SearchQuery}}" placeholder="Search commands..." aria-label="Search commands and output">
+      <a href="/" {{if eq .Nav "home"}}aria-current="page"{{end}}>attacks</a>
+      <a href="/bots" {{if eq .Nav "bots"}}aria-current="page"{{end}}>bots</a>
+      <a href="/hosts" {{if eq .Nav "hosts"}}aria-current="page"{{end}}>honeypots</a>
+      <a href="/files" {{if eq .Nav "files"}}aria-current="page"{{end}}>files</a>
+      <a href="/stats" {{if eq .Nav "stats"}}aria-current="page"{{end}}>stats</a>
+      <form class="search" action="/sessions" method="get" role="search">
+        <label><span aria-hidden="true">/</span><input type="search" name="q" value="{{.SearchQuery}}" placeholder="grep commands" aria-label="Search commands and output"></label>
       </form>
-      <div class="theme-bar" role="group" aria-label="Site theme">
-        <button type="button" class="theme-btn" data-set-theme="solaris" aria-pressed="true">CDE</button>
-        <button type="button" class="theme-btn" data-set-theme="vt100" aria-pressed="false">VT100</button>
-        <button type="button" class="theme-btn" data-set-theme="amber" aria-pressed="false">AMBER</button>
-        <button type="button" class="theme-btn" data-set-theme="haiku" aria-pressed="false">HAIKU</button>
-        <button type="button" class="theme-btn" data-set-theme="plan9" aria-pressed="false">PLAN9</button>
-      </div>
-    </div>
+    </nav>
   </header>
 
   <main id="main">
     {{template "content" .}}
   </main>
 
-  <footer class="footer">
-    <span>powered by confuSSHion · every bot shown here volunteered for science</span>
-    <span><a href="/sessions">Advanced Search</a> · <a href="/awards">Hall of Shame</a> · <a href="/diff">OS Diff</a></span>
+  <footer class="site-foot">
+    <div class="man"><h2>SEE ALSO</h2><p><a href="/hosts">honeypots</a>(8), <a href="/files">files</a>(8), <a href="/stats">stats</a>(8), <a href="/sessions">search</a>(1), <a href="/live">live</a>(1), <a href="/canaries">canaries</a>(8)</p></div>
+    <span class="muted">Every bot shown here volunteered.</span>
+    <b>BOTS(8)</b>
   </footer>
 </div>
 <script src="/static/app.js?v={{assetVer}}"></script>

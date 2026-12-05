@@ -10,7 +10,7 @@ HOST="${HOST:-}"
 MASTER_HOST="${MASTER_HOST:-127.0.0.1}"
 MASTER_PORT="${MASTER_PORT:-8090}"
 PUBLIC_URL="${PUBLIC_URL:-https://bots.atomdrift.org}"
-SITE_TITLE="${SITE_TITLE:-bots.atomdrift.org}"
+SITE_TITLE="${SITE_TITLE-}"
 SUDO="${SUDO:-}"
 
 SERVICE_NAME="confusshion-master"

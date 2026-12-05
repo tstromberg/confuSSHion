@@ -1,0 +1,11 @@
+Terminal fonts, self-hosted (latin subsets) so the CSP can stay 'self'-only.
+
+ibm-plex-mono-*.woff2         IBM Plex Mono           SIL Open Font License 1.1  (site text, AIX aixterm)
+vt323-400.woff2               VT323                   SIL Open Font License 1.1  (DEC VT220/VT320 CRTs)
+cousine-*.woff2               Cousine                 Apache License 2.0         (X11 xterm "fixed")
+go-mono-*.woff2               Go Mono                 BSD 3-Clause (The Go Authors) (Sun dtterm, Lucida lineage)
+noto-sans-mono.woff2          Noto Sans Mono          SIL Open Font License 1.1  (Haiku/BeOS, DejaVu lineage)
+ubuntu-sans-mono.woff2        Ubuntu Sans Mono        Ubuntu Font Licence 1.0    (Ubuntu GNOME Terminal)
+iosevka-charon-mono-*.woff2   Iosevka Charon Mono     SIL Open Font License 1.1  (GNOME Console, Adwaita Mono lineage)
+cascadia-mono.woff2           Cascadia Mono           SIL Open Font License 1.1  (Windows Terminal)
+pt-mono-400.woff2             PT Mono                 SIL Open Font License 1.1  (Astra Linux Fly-term)

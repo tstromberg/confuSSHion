@@ -47,10 +47,14 @@ const (
 type Dialect int
 
 const (
-	// DialectBash matches Solaris 11.2's /usr/bin/bash (root's login shell).
+	// DialectBash matches GNU bash (Linux personas, Solaris root, Haiku).
 	DialectBash Dialect = iota
-	// DialectKsh matches Solaris 11.2's /usr/bin/sh (ksh93).
+	// DialectKsh matches SysV ksh93 (Solaris /usr/bin/sh, AIX /usr/bin/ksh).
 	DialectKsh
+	// DialectPOSIX matches BSD /bin/sh and OpenBSD pdksh (FreeBSD, OpenBSD, NetBSD, ULTRIX).
+	DialectPOSIX
+	// DialectBusyBox matches BusyBox ash (OpenWrt, embedded Linux routers).
+	DialectBusyBox
 )
 
 // A Command is a program. It returns the exit status.
@@ -147,6 +151,7 @@ type Shell struct {
 	Dir            string
 	Params         []string // $0 and the positional parameters
 	History        []string
+	PathExt        []string // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
 	Dialect        Dialect
 	Status         int
 	PID            int
@@ -174,8 +179,15 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		base := path.Base(shPath)
 		if base != "" && base != "." && base != "/" {
 			shellName = base
-			if base != "bash" {
+			switch {
+			case base == "bash":
+				dialect = DialectBash
+			case base == "ash" || hasBusyBox(fsys):
+				dialect = DialectBusyBox
+			case strings.HasPrefix(shPath, "/usr/bin/") && (base == "sh" || strings.HasPrefix(base, "ksh")):
 				dialect = DialectKsh
+			default:
+				dialect = DialectPOSIX
 			}
 		}
 	}
@@ -1055,6 +1067,11 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	}
 	interpPath, err := s.FS.Real(interp)
 	if err != nil {
+		if _, rp, extErr := s.fileExt(interp); extErr == nil {
+			interpPath, err = rp, nil
+		}
+	}
+	if err != nil {
 		if s.Dialect == DialectBash {
 			s.errorf(f.err, "%s: %s: bad interpreter: No such file or directory", name, interp)
 			return 126
@@ -1105,20 +1122,32 @@ func (s *Shell) lookPath(name string) (string, error) {
 
 func (s *Shell) lookPathResolved(name string) (origPath, realPath string, err error) {
 	if strings.Contains(name, "/") {
-		cand := s.abs(name)
-		rp, fErr := s.file(cand)
-		return cand, rp, fErr
+		return s.fileExt(s.abs(name))
 	}
 	for dir := range strings.SplitSeq(s.Vars["PATH"], ":") {
 		if dir == "" {
 			dir = "."
 		}
-		cand := s.abs(path.Join(dir, name))
-		if rp, fErr := s.file(cand); fErr == nil {
+		if cand, rp, fErr := s.fileExt(s.abs(path.Join(dir, name))); fErr == nil {
 			return cand, rp, nil
 		}
 	}
 	return "", "", vfs.ErrNotExist
+}
+
+// fileExt resolves cand as a regular file, trying each PathExt suffix when
+// the bare name is missing.
+func (s *Shell) fileExt(cand string) (origPath, realPath string, err error) {
+	rp, err := s.file(cand)
+	if err == nil {
+		return cand, rp, nil
+	}
+	for _, ext := range s.PathExt {
+		if rp, extErr := s.file(cand + ext); extErr == nil {
+			return cand + ext, rp, nil
+		}
+	}
+	return cand, "", err
 }
 
 // file resolves p and reports an error unless it is a regular file.
@@ -1148,6 +1177,24 @@ func Bash(ctx context.Context, p *Proc) int {
 // Sh is /usr/bin/sh (ksh93 on Solaris 11.2) as a program.
 func Sh(ctx context.Context, p *Proc) int {
 	return runSubShell(ctx, p, DialectKsh)
+}
+
+// POSIXSh is BSD /bin/sh (or OpenBSD /bin/ksh) as a program.
+func POSIXSh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectPOSIX)
+}
+
+// BusyBoxSh is BusyBox ash/sh as a program.
+func BusyBoxSh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectBusyBox)
+}
+
+func hasBusyBox(fsys *vfs.FS) bool {
+	if fsys == nil {
+		return false
+	}
+	_, err := fsys.Stat("/bin/busybox")
+	return err == nil
 }
 
 func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {

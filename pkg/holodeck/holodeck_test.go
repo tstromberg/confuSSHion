@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -19,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -484,11 +486,23 @@ func TestAllPersonasHaveGuessableAndDynamicLogins(t *testing.T) {
 			builtinUsers: []string{"glenda", "user", "admin"},
 			wantDynHome:  "/usr/claude",
 		},
+		"inferno": {
+			build:        func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) },
+			builtinUsers: []string{"inferno", "root", "admin"},
+			wantDynHome:  "/usr/claude",
+		},
 		"openvms": {
 			build:        func() (env.Persona, error) { return openvms.New(nil, openvms.Config{}) },
 			builtinUsers: []string{"SYSTEM", "ADMIN", "TEST", "admin"},
 			wantDynHome:  "/DSA0/USERS/CLAUDE",
 			verifyVMSLog: true,
+		},
+		"arcaos": {
+			build:         func() (env.Persona, error) { return arcaos.New(nil, arcaos.Config{}) },
+			builtinUsers:  []string{"root", "operator", "jkrueger"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
 		},
 		"ultrix": {
 			build:         func() (env.Persona, error) { return ultrix.New(nil, ultrix.Config{}) },

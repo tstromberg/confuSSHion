@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
@@ -31,6 +32,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -972,6 +974,14 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	infEnv, err := inferno.New(nil, inferno.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arcaEnv, err := arcaos.New(nil, arcaos.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	origHostKey := *hostKeyFlag
 	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
@@ -1014,8 +1024,16 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: 'df' does not exist", wantRC: 0},
 		},
 		{
+			name: "inferno", persona: infEnv, user: "inferno",
+			check: sshExecCheck{cmd: cmd, wantErr: "sh: df: './df' file does not exist", wantRC: 1},
+		},
+		{
 			name: "openvms", persona: vmsEnv, user: "SYSTEM",
 			check: sshExecCheck{cmd: cmd, wantErr: "%DCL-W-IVVERB", wantRC: 1},
+		},
+		{
+			name: "arcaos", persona: arcaEnv, user: "root",
+			check: sshExecCheck{cmd: cmd, wantErr: "SYS1041: The name df is not recognized", wantRC: 0},
 		},
 	}
 	for _, tc := range cases {

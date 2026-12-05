@@ -216,14 +216,18 @@ func cd(_ context.Context, p *Proc) int {
 	return 0
 }
 
-// Echo writes its arguments to stdout, matching bash under DialectBash and
-// ksh93 under DialectKsh.
+// Echo writes its arguments to stdout, matching the shell's active dialect:
+// bash/BusyBox (combined -neE flags + \xHH), ksh93 (escapes on by default,
+// standalone -n), or BSD/POSIX sh (standalone -n/-e, escapes off by default,
+// no \xHH).
 func Echo(_ context.Context, p *Proc) int {
 	args := p.Args[1:]
 	noNewline := false
 	escapes := p.Sh.Dialect == DialectKsh
+	allowHex := p.Sh.Dialect != DialectPOSIX
 
-	if p.Sh.Dialect == DialectBash {
+	switch p.Sh.Dialect {
+	case DialectBash, DialectBusyBox:
 		for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
 			flag := args[0][1:]
 			valid := true
@@ -249,9 +253,21 @@ func Echo(_ context.Context, p *Proc) int {
 			}
 			args = args[1:]
 		}
-	} else if len(args) > 0 && args[0] == "-n" {
-		noNewline = true
-		args = args[1:]
+	case DialectPOSIX:
+		for len(args) > 0 && (args[0] == "-n" || args[0] == "-e") {
+			if args[0] == "-n" {
+				noNewline = true
+			} else {
+				escapes = true
+			}
+			args = args[1:]
+		}
+	case DialectKsh:
+		if len(args) > 0 && args[0] == "-n" {
+			noNewline = true
+			args = args[1:]
+		}
+	default:
 	}
 
 	var b strings.Builder
@@ -263,7 +279,7 @@ func Echo(_ context.Context, p *Proc) int {
 			b.WriteString(arg)
 			continue
 		}
-		if stop := writeEchoEscapes(&b, arg); stop {
+		if stop := writeEchoEscapes(&b, arg, allowHex); stop {
 			p.Printf("%s", b.String())
 			return 0
 		}
@@ -276,7 +292,7 @@ func Echo(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func writeEchoEscapes(b *strings.Builder, arg string) (stop bool) {
+func writeEchoEscapes(b *strings.Builder, arg string, allowHex bool) (stop bool) {
 	for j := 0; j < len(arg); j++ {
 		if arg[j] != '\\' || j+1 == len(arg) {
 			b.WriteByte(arg[j])
@@ -313,6 +329,10 @@ func writeEchoEscapes(b *strings.Builder, arg string) (stop bool) {
 			b.WriteByte(byte(n))
 			j = k - 1
 		case 'x':
+			if !allowHex {
+				b.WriteString(`\x`)
+				continue
+			}
 			k := j + 1
 			for k < len(arg) && k < j+3 && isHex(arg[k]) {
 				k++

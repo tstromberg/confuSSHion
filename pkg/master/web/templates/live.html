@@ -1,9 +1,10 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title">
-    <span>LIVE POLICE SCANNER :: INCOMING BOT TRAFFIC (<span class="tz-label">UTC</span>)</span>
-    <button type="button" class="btn" id="live-pause">⏸ Pause</button>
-  </div>
-  <div id="live-scanner" class="scanner" role="log" aria-live="polite" aria-label="Live incoming bot traffic"></div>
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>tail -f</b> — bots, as it happens. Times in <span class="tz-label">UTC</span>. <button type="button" id="live-pause">pause</button></p>
 </section>
+<div class="term term-crt term-full term-live" data-os-term="ultrix">
+  <div class="term-frame"><div class="term-view"><div id="live-scanner" class="term-screen scanner" role="log" aria-live="polite" aria-label="Live bot traffic"></div></div>
+  <div class="term-foot" aria-hidden="true"><span>VT320</span><i></i></div></div>
+</div>
 {{end}}

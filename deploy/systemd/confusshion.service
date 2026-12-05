@@ -39,7 +39,6 @@ ExecStart=/usr/local/bin/confusshion \
     --hostname=__HOSTNAME__ \
     --http-host=__HTTP_HOST__ \
     --http-port=__HTTP_PORT__ \
-    --ntfy-topic=__NTFY_TOPIC__ \
     --canary-dir=/etc/__SERVICE_NAME__/canaries \
     $CONFUSSHION_EXTRA_ARGS
 

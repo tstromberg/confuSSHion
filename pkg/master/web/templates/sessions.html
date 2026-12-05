@@ -1,97 +1,68 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title">
-    <span>SEARCH &amp; FILTER SESSIONS</span>
-    <a class="btn" href="/sessions">Clear filters</a>
-  </div>
-  <form method="get" action="/sessions" class="filter-row">
-    <input class="btn" type="text" name="q" value="{{.Filter.Query}}" placeholder="Search commands/output...">
-    <input class="btn" type="text" name="user" value="{{.Filter.User}}" placeholder="Username">
-    <input class="btn" type="text" name="password" value="{{.Filter.Password}}" placeholder="Password">
-    <input class="btn" type="text" name="ip" value="{{.Filter.IP}}" placeholder="Suspect IP">
-    <input class="btn" type="text" name="host" value="{{.Filter.Hostname}}" placeholder="Hostname">
-    <input class="btn" type="text" name="os" value="{{.Filter.OS}}" placeholder="OS / persona">
-    <select class="btn" name="proto" aria-label="Filter by protocol">
-      <option value="" {{if eq .Filter.Proto ""}}selected{{end}}>All protocols</option>
-      <option value="ssh" {{if eq .Filter.Proto "ssh"}}selected{{end}}>SSH</option>
-      <option value="telnet" {{if eq .Filter.Proto "telnet"}}selected{{end}}>Telnet</option>
-      <option value="http" {{if eq .Filter.Proto "http"}}selected{{end}}>HTTP</option>
-      <option value="https" {{if eq .Filter.Proto "https"}}selected{{end}}>HTTPS</option>
-      <option value="postgres" {{if eq .Filter.Proto "postgres"}}selected{{end}}>Postgres</option>
-      <option value="docker" {{if eq .Filter.Proto "docker"}}selected{{end}}>Docker</option>
-    </select>
-    {{if .Filter.Badge}}<input type="hidden" name="badge" value="{{.Filter.Badge}}">{{end}}
-    {{if .Filter.PersonalityHash}}<input type="hidden" name="bot" value="{{.Filter.PersonalityHash}}">{{end}}
-    {{if .Filter.Client}}<input type="hidden" name="client" value="{{.Filter.Client}}">{{end}}
-    <select class="btn" name="sort" aria-label="Sort sessions">
-      <option value="" {{if eq .Filter.Sort ""}}selected{{end}}>Newest</option>
-      <option value="funny" {{if eq .Filter.Sort "funny"}}selected{{end}}>Funniest</option>
-      <option value="duration" {{if eq .Filter.Sort "duration"}}selected{{end}}>Longest</option>
-      <option value="errors" {{if eq .Filter.Sort "errors"}}selected{{end}}>Most errors</option>
-    </select>
-    <label class="muted"><input type="checkbox" name="interesting" value="1" {{if .Filter.InterestingOnly}}checked{{end}}> Hide empty logins</label>
-    <button type="submit" class="btn">Filter</button>
+{{$f := .Filter}}
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <form method="get" action="/sessions" class="grep">
+    <p><b>grep</b> <input type="search" name="q" value="{{$f.Query}}" placeholder="wget" aria-label="Commands or output"></p>
+    <p class="grep-opts">
+      <label>-u <input type="text" name="user" value="{{$f.User}}" placeholder="user"></label>
+      <label>-p <input type="text" name="password" value="{{$f.Password}}" placeholder="password"></label>
+      <label>-i <input type="text" name="ip" value="{{$f.IP}}" placeholder="ip"></label>
+      <label>-h <input type="text" name="host" value="{{$f.Hostname}}" placeholder="host"></label>
+      <label>-o <input type="text" name="os" value="{{$f.OS}}" placeholder="os"></label>
+      <label>--proto <select name="proto" aria-label="Protocol">
+        <option value="" {{if eq $f.Proto ""}}selected{{end}}>any</option>
+        {{range .Protos}}<option value="{{.}}" {{if eq $f.Proto .}}selected{{end}}>{{.}}</option>{{end}}
+      </select></label>
+      <label>--sort <select name="sort" aria-label="Sort">
+        <option value="" {{if eq $f.Sort ""}}selected{{end}}>newest</option>
+        <option value="funny" {{if eq $f.Sort "funny"}}selected{{end}}>funniest</option>
+        <option value="duration" {{if eq $f.Sort "duration"}}selected{{end}}>longest</option>
+        <option value="errors" {{if eq $f.Sort "errors"}}selected{{end}}>most errors</option>
+      </select></label>
+      <label><input type="checkbox" name="interesting" value="1" {{if $f.InterestingOnly}}checked{{end}}> skip empty logins</label>
+      {{if $f.Badge}}<input type="hidden" name="badge" value="{{$f.Badge}}">{{end}}
+      {{if $f.PersonalityHash}}<input type="hidden" name="bot" value="{{$f.PersonalityHash}}">{{end}}
+      {{if $f.Client}}<input type="hidden" name="client" value="{{$f.Client}}">{{end}}
+      {{if $f.Cred}}<input type="hidden" name="cred" value="{{$f.Cred}}">{{end}}
+      <button type="submit">run</button> <a href="/sessions">reset</a>
+    </p>
+    {{if or $f.Badge $f.PersonalityHash $f.Client $f.Cred}}
+    <p class="pills">
+      {{if $f.Badge}}<span>note: {{badgeLabel $f.Badge}}</span>{{end}}
+      {{if $f.Cred}}<span>login: {{cleanLine $f.Cred}}</span>{{end}}
+      {{if $f.Client}}<span>client: {{cleanLine $f.Client}}</span>{{end}}
+      {{if $f.PersonalityHash}}<span>species: #{{$f.PersonalityHash}}</span>{{end}}
+    </p>
+    {{end}}
   </form>
-  {{if or .Filter.Proto .Filter.Badge .Filter.PersonalityHash .Filter.Client .Filter.Cred}}
-  <div class="muted">
-    Active:
-    {{if .Filter.Proto}}<span class="badge">Protocol: {{upper .Filter.Proto}}</span>{{end}}
-    {{if .Filter.Badge}}<span class="badge">Badge: {{badgeLabel .Filter.Badge}}</span>{{end}}
-    {{if .Filter.Cred}}<span class="badge">Login: {{cleanLine .Filter.Cred}}</span>{{end}}
-    {{if .Filter.Client}}<span class="badge">Client: {{cleanLine .Filter.Client}}</span>{{end}}
-    {{if .Filter.PersonalityHash}}<span class="badge">Species: #{{.Filter.PersonalityHash}}</span>{{end}}
-  </div>
-  {{end}}
 </section>
 
-<section class="box">
-  <div class="box-title">
-    <span>MATCHING SESSIONS ({{len .Sessions}} on page {{.PageNum}})</span>
-    <span>
-      {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">&larr; prev</a>{{end}}
-      {{if .NextURL}}<a class="btn" href="{{.NextURL}}">next &rarr;</a>{{end}}
-    </span>
-  </div>
+<section class="man">
+  <h2>OUTPUT</h2>
+  <div>
   {{if .Sessions}}
   <div class="table-scroll">
-  <table class="term-table">
-    <thead>
-      <tr>
-        <th>Time (<span class="tz-label">UTC</span>)</th>
-        <th>Bot Species</th>
-        <th>Suspect</th>
-        <th>Login</th>
-        <th>Victim</th>
-        <th>Dur</th>
-        <th>Cmd / Err</th>
-        <th>Badges</th>
-      </tr>
-    </thead>
+  <table class="rows">
+    <thead><tr><th>when (<span class="tz-label">UTC</span>)</th><th>bot</th><th>from</th><th>login</th><th>onto</th><th class="num">cmds</th></tr></thead>
     <tbody>
       {{range .Sessions}}
       <tr>
         <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
-        <td><a href="/s/{{.ID}}"><strong>{{.PersonalityName}}</strong></a></td>
+        <td><a href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td>{{$p := proto .AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a> <a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a></td>
-        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
-        <td>{{durMS .DurationMS}}{{if gt .LoginCount 1}}<div class="muted">{{.LoginCount}} logins</div>{{end}}</td>
-        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
-        <td>{{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}</td>
+        <td><span class="muted">{{proto .AuthMethod}}</span> <code>{{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></td>
+        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>
+        <td class="num">{{.CommandCount}}{{if gt .ErrorCount 0}} <span class="err">/{{.ErrorCount}}</span>{{end}}</td>
       </tr>
       {{end}}
     </tbody>
   </table>
   </div>
-  {{if or .PrevURL .NextURL}}
-  <div class="pager">
-    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">&larr; prev page</a>{{else}}<span class="muted">&larr; prev page</span>{{end}}
-    <span class="muted">page {{.PageNum}}</span>
-    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">next page &rarr;</a>{{else}}<span class="muted">next page &rarr;</span>{{end}}
-  </div>
-  {{end}}
+  {{template "pager" .}}
   {{else}}
-  <p class="muted">No sessions matched those filters.</p>
+  <p class="empty">grep: no matches. The bots are innocent of this one.</p>
   {{end}}
+  </div>
 </section>
 {{end}}

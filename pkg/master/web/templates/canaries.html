@@ -1,74 +1,25 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title">
-    <span>TRIPPED CANARYTOKENS ({{.TotalCount}} total · page {{.PageNum}})</span>
-    <span class="muted">exfiltrated decoys detonated in the wild · manage URLs stripped</span>
-  </div>
-
-  {{if .Hits}}
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead>
-      <tr>
-        <th>Triggered (<span class="tz-label">UTC</span>)</th>
-        <th>Token / Channel</th>
-        <th>Memo</th>
-        <th>Source IP &amp; Context</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{range .Hits}}
-      <tr>
-        <td>
-          <div><strong>{{localTime .ReceivedAt "datetime"}}</strong></div>
-          {{if .EventTime}}<div class="muted">{{cleanLine .EventTime}}</div>{{end}}
-        </td>
-        <td>
-          <div>
-            {{if .TokenType}}<span class="badge hostile">{{cleanLine .TokenType}}</span>{{else}}<span class="badge hostile">canary</span>{{end}}
-            {{if .Channel}}<span class="badge">{{cleanLine .Channel}}</span>{{end}}
-          </div>
-          {{if .Token}}<div class="muted"><code>{{shortHash .Token}}</code></div>{{end}}
-        </td>
-        <td>
-          <div><strong>{{if .Memo}}{{cleanLine .Memo}}{{else}}<span class="muted">(no memo)</span>{{end}}</strong></div>
-          {{if .AdditionalJSON}}
-          <details>
-            <summary class="muted">additional_data</summary>
-            <pre class="term-pre">{{.AdditionalJSON}}</pre>
-          </details>
-          {{end}}
-        </td>
-        <td>
-          {{if .SrcIP}}
-            <div>
-              {{if .KnownSuspect}}
-                <a href="/ip/{{.SrcIP}}"><strong><code>{{.SrcIP}}</code></strong></a>
-                <span class="badge suspicious">seen in honeypot</span>
-              {{else}}
-                <code>{{.SrcIP}}</code>
-              {{end}}
-            </div>
-          {{else}}
-            <div class="muted">unknown IP</div>
-          {{end}}
-          {{if .GeoSummary}}<div class="muted">{{cleanLine .GeoSummary}}</div>{{end}}
-          {{if .UserAgent}}<div class="muted"><code>{{cleanLine .UserAgent}}</code></div>{{end}}
-        </td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  </div>
-  {{if or .PrevURL .NextURL}}
-  <div class="pager">
-    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">&larr; prev page</a>{{else}}<span class="muted">&larr; prev page</span>{{end}}
-    <span class="muted">page {{.PageNum}}</span>
-    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">next page &rarr;</a>{{else}}<span class="muted">next page &rarr;</span>{{end}}
-  </div>
-  {{end}}
-  {{else}}
-  <p class="muted">No Canarytokens have tripped yet. Waiting for an intruder to take the bait...</p>
-  {{end}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>canaries</b> — {{.TotalCount}} fake secrets bots stole and then tried to use. Manage URLs stripped.</p>
 </section>
+
+{{if .Hits}}
+<ol class="files">
+  {{range .Hits}}
+  <li>
+    <p><b>{{if .Memo}}{{cleanLine .Memo}}{{else}}(no memo){{end}}</b> <span class="verdict v-hostile">{{if .TokenType}}{{cleanLine .TokenType}}{{else}}canary{{end}}</span>{{if .Channel}} <span class="muted">{{cleanLine .Channel}}</span>{{end}} <span class="muted">· {{localTime .ReceivedAt "datetime"}}</span></p>
+    <p>
+      {{if .SrcIP}}{{if .KnownSuspect}}<a href="/ip/{{.SrcIP}}"><b>{{.SrcIP}}</b></a> <span class="muted">seen in honeypot</span>{{else}}<code>{{.SrcIP}}</code>{{end}}{{else}}<span class="muted">unknown IP</span>{{end}}
+      {{if .GeoSummary}} · <span class="muted">{{cleanLine .GeoSummary}}</span>{{end}}
+    </p>
+    {{if .UserAgent}}<p class="muted"><code>{{cleanLine .UserAgent}}</code></p>{{end}}
+    {{if .AdditionalJSON}}<details class="fold"><summary>additional_data</summary><pre class="playbook">{{.AdditionalJSON}}</pre></details>{{end}}
+  </li>
+  {{end}}
+</ol>
+{{template "pager" .}}
+{{else}}
+<p class="empty">No canaries tripped. The bait sits uneaten.</p>
+{{end}}
 {{end}}

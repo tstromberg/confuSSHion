@@ -8,7 +8,7 @@
 # Environment:
 #   BOTS_LISTEN     - Listen addr inside run jail (default: :8090)
 #   PUBLIC_URL      - Public URL for embeds/alerts (default: https://bots.atomdrift.org)
-#   SITE_TITLE      - Site title (default: bots.atomdrift.org)
+#   SITE_TITLE      - Site title, one word (default: empty, meaning "Bots Behaving Badly")
 #   BOTS_TOKENS_SRC - Host file with sensor token(s) (default: ~/.tok/bots)
 #                     If absent on first deploy, an initial token is auto-generated.
 #   LLM_KEY_SRC     - Host file with LLM API key (default: ~/.tok/llm)
@@ -23,7 +23,7 @@ RUN="${2:-bots}"
 
 BOTS_LISTEN="${BOTS_LISTEN:-:8090}"
 PUBLIC_URL="${PUBLIC_URL:-https://bots.atomdrift.org}"
-SITE_TITLE="${SITE_TITLE:-bots.atomdrift.org}"
+SITE_TITLE="${SITE_TITLE-}"
 NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 
 die() {
@@ -185,7 +185,7 @@ load_rc_config $name
 : "${bots_listen:=:8090}"
 : "${bots_db:=/var/db/bots/master.db}"
 : "${bots_public_url:=https://bots.atomdrift.org}"
-: "${bots_site_title:=bots.atomdrift.org}"
+: "${bots_site_title=}"
 : "${bots_tokens_file:=/home/bots/.tok/bots}"
 : "${bots_ntfy_topic:=}"
 : "${bots_extra_args:=}"

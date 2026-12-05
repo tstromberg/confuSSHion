@@ -53,10 +53,12 @@ func TestWordCanaryPlacements(t *testing.T) {
 		"netbsd-vax":          "/root/vax-migration-notes.docx",
 		"haiku":               "/boot/home/Documents/Workstation-Access-Notes.docx",
 		"plan9":               "/usr/glenda/doc/fileserver-migration.docx",
+		"inferno":             "/usr/inferno/doc/grid-node-handover.docx",
 		"windows11":           "/C/Users/ops/Documents/Infrastructure-Access-Handover.docx",
 		"aix":                 "/home/ops/Documents/LPAR-Recovery-Handover.docx",
 		"openvms":             "/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx",
 		"ultrix":              "/usr/adm/ultrix-migration-notes.docx",
+		"arcaos":              "/home/operator/Documents/HOSTLINK-Gateway-Handover.docx",
 	}
 	for persona, targetPath := range paths {
 		t.Run(persona, func(t *testing.T) {

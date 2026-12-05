@@ -29,6 +29,7 @@ const (
 	maxHeaderCount      = 64
 	maxHeaderValueBytes = 2048
 	maxLogHeadersBytes  = 1024
+	maxLogBodyBytes     = 512
 	// maxBodyPreview bounds the request body kept in a session: enough for
 	// whole exploit payloads, which run to several kilobytes, within the
 	// master's 64 KiB per event.
@@ -95,12 +96,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if tripped {
-		klog.Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
-			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		if len(body) > 0 {
+			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		} else {
+			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		}
 	} else {
-		klog.V(2).Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
-			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
-		s.visits.note(r, scheme, resp.Status, len(body))
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || len(body) > 0 {
+			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		} else {
+			klog.V(2).Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		}
+		s.visits.note(r, scheme, resp.Status, body)
 	}
 	webapp.Write(w, r, resp)
 }
@@ -228,6 +243,13 @@ func collectHTTPHeaders(r *http.Request) []holodeck.HTTPHeader {
 		appendHdr("Transfer-Encoding", strings.Join(r.TransferEncoding, ", "))
 	}
 	return out
+}
+
+func formatBodyPreview(body []byte, limit int) string {
+	if len(body) <= limit {
+		return string(body)
+	}
+	return fmt.Sprintf("%s...(%dB)", string(body[:limit]), len(body))
 }
 
 func formatHTTPHeadersSummary(hdrs []holodeck.HTTPHeader) string {

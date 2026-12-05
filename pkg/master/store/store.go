@@ -389,20 +389,22 @@ type SessionFilter struct {
 }
 
 // NormalizeProto canonicalizes a user-supplied protocol filter to one of
-// "ssh", "telnet", "http", "https", "postgres", "docker", or "" for all.
+// "ssh", "telnet", "http", "https", "postgres", "docker", "styx", or "" for all.
 func NormalizeProto(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ssh", "telnet", "http", "https", "postgres", "docker":
+	case "ssh", "telnet", "http", "https", "postgres", "docker", "styx":
 		return strings.ToLower(strings.TrimSpace(raw))
 	case "pgsql", "postgresql", "pg":
 		return "postgres"
+	case "9p", "9p2000":
+		return "styx"
 	default:
 		return ""
 	}
 }
 
 // SessionProto classifies a session's auth_method into its protocol:
-// "postgres", "docker", "https", "http", "telnet", or "ssh".
+// "postgres", "docker", "styx", "https", "http", "telnet", or "ssh".
 func SessionProto(authMethod string) string {
 	m := strings.ToLower(strings.TrimSpace(authMethod))
 	switch {
@@ -410,6 +412,8 @@ func SessionProto(authMethod string) string {
 		m == "postgresql" || strings.HasPrefix(m, "postgresql/") ||
 		m == "pgsql" || strings.HasPrefix(m, "pgsql/"):
 		return "postgres"
+	case m == "styx" || strings.HasPrefix(m, "styx/"):
+		return "styx"
 	case m == "docker" || strings.HasPrefix(m, "docker/") ||
 		strings.HasPrefix(m, "http/docker") || strings.HasPrefix(m, "https/docker"):
 		return "docker"

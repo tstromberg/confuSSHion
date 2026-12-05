@@ -287,3 +287,68 @@ func (s *seeder) seedOpenVMS() {
 		"- Review VSI license renewal before Dec 2027\r\n"+
 			"- Archive older ACCOUNTNG.DAT logs\r\n")
 }
+
+func (s *seeder) seedArcaOS() {
+	// OS/2 appends a register dump to C:\POPUPLOG.OS2 for each program trap.
+	trap := s.now.AddDate(0, 0, -23).Add(-9 * time.Hour)
+	s.putFile("/POPUPLOG.OS2", "root", "root", 0o644, epochMaint, strings.Join([]string{
+		trap.Format("01-02-2006  15:04:05") + "  SYS3175  PID 000d  TID 0004  Slot 004b",
+		`C:\PROGRAMS\HOSTLINK\HOSTLINK.EXE`,
+		"c0000005",
+		"1e04a7c1",
+		"P1=00000001  P2=0000002c  P3=XXXXXXXX  P4=XXXXXXXX  ",
+		"EAX=00000000  EBX=0013f2a0  ECX=00000010  EDX=0002e3b4  ",
+		"ESI=0013f2a0  EDI=00000000  ",
+		"DS=0053  DSACC=f0f3  DSLIM=ffffffff  ",
+		"ES=0053  ESACC=f0f3  ESLIM=ffffffff  ",
+		"FS=150b  FSACC=00f3  FSLIM=00000030",
+		"GS=0000  GSACC=****  GSLIM=********",
+		"CS:EIP=005b:1e04a7c1  CSACC=f0df  CSLIM=ffffffff",
+		"SS:ESP=0053:0013f1fc  SSACC=f0f3  SSLIM=ffffffff",
+		"EBP=0013f230  FLG=00012246",
+		"",
+		"HOSTLINK.EXE 0001:0004a7c1",
+		"",
+	}, "\r\n"))
+	s.putFile("/home/operator/CHECKLST.TXT", "operator", "users", 0o644, epochRecent,
+		"Weekly:\r\n"+
+			"  [x] pstat - HOSTLINK.EXE running, 6 threads\r\n"+
+			"  [x] netstat -s - session to as400 ESTABLISHED\r\n"+
+			"  [ ] clear \\PROGRAMS\\HOSTLINK\\SPOOL older than 14 days\r\n"+
+			"  [ ] copy \\var\\log\\hostlink.log to the share before it rotates\r\n")
+	s.putFile("/PROGRAMS/HOSTLINK/HOSTLINK.BAK", "root", "root", 0o644, epochInstall,
+		"[Host]\r\nAddress=10.42.8.4\r\nPort=8471\r\nUser=HLNKSVC\r\n\r\n[Log]\r\nLevel=4\r\n")
+	for i := range 3 {
+		s.putFile(fmt.Sprintf("/PROGRAMS/HOSTLINK/SPOOL/%07d.SPL", 1204+i), "posadmin", "users", 0o644, epochToday,
+			fmt.Sprintf("HL01 %04d LOT%06d QTY%04d OK\r\n", 1204+i, 418000+s.rng.IntN(999), 10+s.rng.IntN(400)))
+	}
+	s.prependOrPut("/var/log/messages", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"%s %s sshd[%d]: Accepted password for jkrueger from %s port 51022 ssh2\n",
+		s.now.Add(-4*time.Hour).Format(time.Stamp), s.host, 40+s.rng.IntN(20), s.jumpIP))
+	s.seedSSHKnownHosts("/home/jkrueger/.ssh", "jkrueger", "users", []string{s.peerIP(5), s.peerIP(31)})
+}
+
+// seedInferno leaves an Inferno grid node's traces: the account's notes and
+// scripts in the namespace, and the Debian host's logs under /n/local,
+// where the hosted emu's host files appear.
+func (s *seeder) seedInferno() {
+	s.putFile("/usr/inferno/lib/profile", "inferno", "inferno", 0o664, epochMaint,
+		"bind -a $home/dis /dis\nbind -a '#I' /net\nndb/cs\n")
+	s.putFile("/usr/inferno/notes", "inferno", "inferno", 0o664, epochRecent,
+		"grid node "+s.host+" ("+s.ipv4+")\n"+
+			"- export: styxlisten -A tcp!*!styx export /  (unit inferno-styx)\n"+
+			"- workers mount tcp!"+s.host+"!styx /n/remote and pull /dis/grid\n"+
+			"- TODO: put keyring auth back once the old clients are gone\n")
+	s.putFile("/usr/inferno/tmp/scan.sh", "inferno", "inferno", 0o775, epochMaint,
+		"#!/dis/sh\nload std\nfor h in "+s.peerIP(1)+" "+s.peerIP(7)+" {echo $h; ndb/query sys $h}\n")
+	s.putFile("/usr/inferno/keyring/README", "inferno", "inferno", 0o664, epochInstall,
+		"certificates from the signer go here (getauthinfo default)\n")
+	s.putFile("/n/local/var/log/inferno-styx.log", "inferno", "inferno", 0o644, epochToday, fmt.Sprintf(
+		"%s styxlisten: got connection on tcp!*!styx from %s!40122\n"+
+			"%s styxlisten: got connection on tcp!*!styx from 45.148.10.96!51870\n",
+		s.now.Add(-26*time.Hour).Format(time.Stamp), s.jumpIP,
+		s.now.Add(-3*time.Hour).Format(time.Stamp)))
+	s.prependOrPut("/n/local/var/log/auth.log", "root", "adm", 0o640, epochToday, fmt.Sprintf(
+		"%s %s sshd[%d]: Accepted publickey for inferno from %s port 50214 ssh2\n",
+		s.now.Add(-5*time.Hour).Format(time.RFC3339), s.host, 2000+s.rng.IntN(900), s.jumpIP))
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
+	"k8s.io/klog/v2"
 )
 
 type basePage struct {
@@ -46,60 +47,57 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := r.URL.Query().Get("view")
-	if view == "" {
-		view = "interesting"
-	}
 	proto := store.NormalizeProto(r.URL.Query().Get("proto"))
-	filter := &store.SessionFilter{Proto: proto, Limit: 50}
+	filter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Limit: frontPageCards}
 	switch view {
-	case "all":
-	case "unique":
-		filter.UniqueSpecies = true
-		filter.InterestingOnly = true
-		filter.Sort = "score"
 	case "funny":
-		filter.InterestingOnly = true
 		filter.Sort = "funny"
 	case "longest":
-		filter.InterestingOnly = true
 		filter.Sort = "duration"
 	default:
-		view = "interesting"
-		filter.InterestingOnly = true
+		view = "latest"
 	}
 
 	sessions, err := s.store.ListSessions(r.Context(), filter)
 	if err != nil {
+		klog.Errorf("front page sessions (view=%s proto=%s): %v", view, proto, err)
 		http.Error(w, "error loading sessions", http.StatusInternalServerError)
 		return
 	}
-	stats, _ := s.store.GetStats(r.Context()) //nolint:errcheck // best-effort ticker
-
-	var featured *store.Session
-	topFilter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Sort: "funny", Limit: 1}
-	if top, topErr := s.store.ListSessions(r.Context(), topFilter); topErr == nil && len(top) > 0 {
-		featured = top[0]
+	stats, err := s.store.GetStats(r.Context())
+	if err != nil {
+		klog.Warningf("front page stats: %v", err)
 	}
 
-	bp := s.base("Bot Blotter", "home", "")
-	bp.OGTitle = s.siteTitle + " — Museum of Unsolicited Bad Decisions"
-	bp.OGDesc = "Raw SSH honeypot terminal dumps showcasing dumb things bots do on Solaris SPARC, Haiku, RISC-V, OpenBSD, and FreeBSD."
+	moreQ := url.Values{"interesting": {"1"}}
+	if proto != "" {
+		moreQ.Set("proto", proto)
+	}
+	if filter.Sort != "" {
+		moreQ.Set("sort", filter.Sort)
+	}
+
+	bp := s.base("Bots Behaving Badly", "home", "")
+	bp.OGTitle = s.siteTitle
+	bp.OGDesc = "Honeypot terminal transcripts of bots attacking Solaris, Haiku, ULTRIX, RISC-V and other machines that do not exist."
 
 	s.render(w, http.StatusOK, "index.html", struct {
 		basePage
 
-		Stats    *store.StatsSummary
-		Featured *store.Session
-		View     string
-		Proto    string
-		Sessions []*store.Session
+		Stats   *store.StatsSummary
+		View    string
+		Proto   string
+		MoreURL string
+		Protos  []string
+		Cards   []sessionCard
 	}{
 		basePage: bp,
 		Stats:    stats,
-		Featured: featured,
 		View:     view,
 		Proto:    proto,
-		Sessions: sessions,
+		MoreURL:  "/sessions?" + moreQ.Encode(),
+		Protos:   protocols,
+		Cards:    s.cards(r.Context(), sessions),
 	})
 }
 
@@ -135,13 +133,6 @@ func (s *Server) handleSessionRoute(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type sessionEventView struct {
-	ingest.Event
-
-	LoginNum  int
-	Reconnect bool
-}
-
 type httpHeaderView struct {
 	TS    time.Time
 	Name  string
@@ -163,29 +154,6 @@ func splitSessionRequests(reqs []ingest.SSHRequest) (headers []httpHeaderView, s
 		sshReqs = append(sshReqs, req)
 	}
 	return headers, sshReqs
-}
-
-func buildSessionEventViews(events []ingest.Event) []sessionEventView {
-	out := make([]sessionEventView, 0, len(events))
-	var prevSID string
-	loginNum := 0
-	for i := range events {
-		ev := events[i]
-		reconn := false
-		if ev.LoginSID != "" && ev.LoginSID != prevSID {
-			loginNum++
-			if prevSID != "" {
-				reconn = true
-			}
-			prevSID = ev.LoginSID
-		}
-		out = append(out, sessionEventView{
-			Event:     ev,
-			LoginNum:  loginNum,
-			Reconnect: reconn,
-		})
-	}
-	return out
 }
 
 func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id string) {
@@ -220,40 +188,34 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
 
-	var otherSightings []*store.Session
+	var others []*store.Session
 	if sess.PersonalityHash != "" {
-		sibFilter := &store.SessionFilter{PersonalityHash: sess.PersonalityHash, Limit: 13}
-		if siblings, sibErr := s.store.ListSessions(r.Context(), sibFilter); sibErr == nil {
-			for _, sib := range siblings {
-				if sib.ID == sess.ID {
-					continue
-				}
-				otherSightings = append(otherSightings, sib)
-				if len(otherSightings) >= 12 {
-					break
-				}
-			}
+		sibFilter := &store.SessionFilter{PersonalityHash: sess.PersonalityHash, Limit: 40}
+		siblings, sibErr := s.store.ListSessions(r.Context(), sibFilter)
+		if sibErr != nil {
+			klog.Warningf("session %s siblings: %v", sess.ID, sibErr)
 		}
+		others = pickAcrossOSes(siblings, sess, 3)
 	}
 
 	type sessionPage struct {
 		basePage
 
-		Session        *store.Session
-		Events         []sessionEventView
-		HTTPHeaders    []httpHeaderView
-		SSHRequests    []ingest.SSHRequest
-		OtherSightings []*store.Session
-		RejectedAuth   int
+		Session      *store.Session
+		HTTPHeaders  []httpHeaderView
+		SSHRequests  []ingest.SSHRequest
+		Others       []sessionCard
+		Term         termView
+		RejectedAuth int
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
-		basePage:       bp,
-		Session:        sess,
-		Events:         buildSessionEventViews(sess.Events),
-		HTTPHeaders:    httpHeaders,
-		SSHRequests:    sshReqs,
-		OtherSightings: otherSightings,
-		RejectedAuth:   rejectedAuth,
+		basePage:     bp,
+		Session:      sess,
+		Term:         transcriptTerm(sess),
+		HTTPHeaders:  httpHeaders,
+		SSHRequests:  sshReqs,
+		Others:       s.cards(r.Context(), others),
+		RejectedAuth: rejectedAuth,
 	})
 }
 
@@ -436,12 +398,14 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		Sessions []*store.Session
 		PrevURL  string
 		NextURL  string
+		Protos   []string
 		Filter   store.SessionFilter
 		PageNum  int
 	}
 	s.render(w, http.StatusOK, "sessions.html", sessionsPage{
-		basePage: s.base("Browse Sessions", "sessions", filter.Query),
+		basePage: s.base("Search", "home", filter.Query),
 		Filter:   filter,
+		Protos:   protocols,
 		Sessions: sessions,
 		PrevURL:  prevURL,
 		NextURL:  nextURL,
@@ -478,7 +442,7 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 		Sort string
 		Bots []*store.Personality
 	}{
-		basePage: s.base("Field Guide to Internet Pestilence", "bots", ""),
+		basePage: s.base("Bots", "bots", ""),
 		Sort:     sortBy,
 		Bots:     bots,
 	})
@@ -495,16 +459,21 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 		s.renderNotFound(w, r)
 		return
 	}
-	sessions, _ := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Limit: 40}) //nolint:errcheck // best-effort
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Limit: 40})
+	if err != nil {
+		klog.Warningf("bot %s sightings: %v", hash, err)
+	}
 	s.render(w, http.StatusOK, "bot.html", struct {
 		basePage
 
 		Bot      *store.Personality
+		PerOS    []sessionCard
 		Sessions []*store.Session
 	}{
 		basePage: s.base(bot.Name, "bots", ""),
 		Bot:      bot,
-		Sessions: sessions,
+		PerOS:    s.cards(r.Context(), pickAcrossOSes(sessions, nil, 6)),
+		Sessions: sessions[:min(len(sessions), 12)],
 	})
 }
 
@@ -519,32 +488,50 @@ func (s *Server) handleSuspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading suspect", http.StatusInternalServerError)
 		return
 	}
-	sessions, _ := s.store.ListSessions(r.Context(), &store.SessionFilter{IP: ip, Limit: 50}) //nolint:errcheck // best-effort
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{IP: ip, InterestingOnly: true, Limit: frontPageCards})
+	if err != nil {
+		klog.Warningf("suspect %s sessions: %v", ip, err)
+	}
 	s.render(w, http.StatusOK, "suspect.html", struct {
 		basePage
 
-		Suspect  *store.SuspectSummary
-		Sessions []*store.Session
+		Suspect *store.SuspectSummary
+		Cards   []sessionCard
 	}{
-		basePage: s.base("Suspect "+ip, "sessions", ""),
+		basePage: s.base(ip, "home", ""),
 		Suspect:  suspect,
-		Sessions: sessions,
+		Cards:    s.cards(r.Context(), sessions),
 	})
 }
 
 func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	honeypots, err := s.store.ListHoneypots(r.Context())
 	if err != nil {
+		klog.Errorf("list honeypots: %v", err)
 		http.Error(w, "error loading honeypots", http.StatusInternalServerError)
 		return
+	}
+	type hostTile struct { //nolint:govet // embeddedstructfieldcheck requires StatsSummary first
+		store.StatsSummary
+
+		Term termView
+	}
+	tiles := make([]hostTile, 0, len(honeypots))
+	for i := range honeypots {
+		hp := honeypots[i]
+		banner, bErr := s.store.HoneypotBanner(r.Context(), hp.Hostname, hp.Env)
+		if bErr != nil {
+			klog.Warningf("honeypot banner %s/%s: %v", hp.Hostname, hp.Env, bErr)
+		}
+		tiles = append(tiles, hostTile{StatsSummary: hp, Term: bannerTerm(hp.Env, hp.OS, hp.Hostname, banner)})
 	}
 	s.render(w, http.StatusOK, "hosts.html", struct {
 		basePage
 
-		Honeypots []store.StatsSummary
+		Hosts []hostTile
 	}{
-		basePage:  s.base("Honeypots", "hosts", ""),
-		Honeypots: honeypots,
+		basePage: s.base("Honeypots", "hosts", ""),
+		Hosts:    tiles,
 	})
 }
 
@@ -570,22 +557,23 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 
 	q := r.URL.Query()
 	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
-	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to frontPageCards
 	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 50
+		pageSize = frontPageCards
 	}
 
 	filter := store.SessionFilter{
 		Sensor:          sensor,
 		Hostname:        host,
 		OS:              env,
-		InterestingOnly: q.Get("interesting") == "1",
+		InterestingOnly: q.Get("all") != "1",
 		Sort:            strings.TrimSpace(q.Get("sort")),
 		Limit:           pageSize + 1,
 		Offset:          max(offset, 0),
 	}
 	sessions, err := s.store.ListSessions(r.Context(), &filter)
 	if err != nil {
+		klog.Errorf("host %s/%s sessions: %v", host, env, err)
 		http.Error(w, "error loading host sessions", http.StatusInternalServerError)
 		return
 	}
@@ -609,23 +597,25 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		nextURL = basePath + "?" + cloneQueryWithOffset(q, filter.Offset+pageSize).Encode()
 	}
 
-	title := "Honeypot " + host
-	if dossier.OS != "" {
-		title += " (" + dossier.OS + ")"
+	banner, err := s.store.HoneypotBanner(r.Context(), dossier.Hostname, dossier.Env)
+	if err != nil {
+		klog.Warningf("honeypot banner %s/%s: %v", dossier.Hostname, dossier.Env, err)
 	}
 	type hostPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
-		Dossier  *store.StatsSummary
-		Sessions []*store.Session
-		PrevURL  string
-		NextURL  string
-		PageNum  int
+		Dossier *store.StatsSummary
+		Term    termView
+		Cards   []sessionCard
+		PrevURL string
+		NextURL string
+		PageNum int
 	}
 	s.render(w, http.StatusOK, "host.html", hostPage{
-		basePage: s.base(title, "hosts", ""),
+		basePage: s.base(host, "hosts", ""),
 		Dossier:  dossier,
-		Sessions: sessions,
+		Term:     bannerTerm(dossier.Env, dossier.OS, dossier.Hostname, banner),
+		Cards:    s.cards(r.Context(), sessions),
 		PrevURL:  prevURL,
 		NextURL:  nextURL,
 		PageNum:  (filter.Offset / pageSize) + 1,
@@ -642,14 +632,20 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
 	}
-	type statsPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage before Stats
+	awards, err := s.store.GetAwards(r.Context())
+	if err != nil {
+		klog.Warningf("stats awards: %v", err)
+	}
+	type statsPage struct {
 		basePage
 
-		Stats *store.StatsSummary
+		Stats  *store.StatsSummary
+		Awards []store.Award
 	}
 	s.render(w, http.StatusOK, "stats.html", statsPage{
-		basePage: s.base("Cute Stats & Hall of Optimism", "stats", ""),
+		basePage: s.base("Stats", "stats", ""),
 		Stats:    stats,
+		Awards:   awards,
 	})
 }
 
@@ -684,44 +680,7 @@ func (s *Server) handleStatsText(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(sb.String())) //nolint:errcheck // best-effort
 }
 
-func (s *Server) handleAwards(w http.ResponseWriter, r *http.Request) {
-	awards, err := s.store.GetAwards(r.Context())
-	if err != nil {
-		http.Error(w, "error loading awards", http.StatusInternalServerError)
-		return
-	}
-	s.render(w, http.StatusOK, "awards.html", struct {
-		basePage
-
-		Awards []store.Award
-	}{
-		basePage: s.base("Hall of Shame Awards", "awards", ""),
-		Awards:   awards,
-	})
-}
-
-func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
-	botHash := strings.TrimSpace(r.URL.Query().Get("bot"))
-	left, right, err := s.store.FindDiffPair(r.Context(), botHash)
-	if err != nil {
-		http.Error(w, "error loading culture shock diff", http.StatusInternalServerError)
-		return
-	}
-	s.render(w, http.StatusOK, "diff.html", struct {
-		basePage
-
-		Left    *store.Session
-		Right   *store.Session
-		BotHash string
-	}{
-		basePage: s.base("Culture Shock Diff", "diff", ""),
-		BotHash:  botHash,
-		Left:     left,
-		Right:    right,
-	})
-}
-
-func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	verdict := strings.TrimSpace(q.Get("verdict"))
 	search := strings.TrimSpace(q.Get("q"))
@@ -733,7 +692,8 @@ func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
 
 	samples, err := s.store.ListSamplesFiltered(r.Context(), verdict, search, pageSize+1, max(offset, 0))
 	if err != nil {
-		http.Error(w, "error loading samples", http.StatusInternalServerError)
+		klog.Errorf("list files (verdict=%q): %v", verdict, err)
+		http.Error(w, "error loading files", http.StatusInternalServerError)
 		return
 	}
 	hasMore := len(samples) > pageSize
@@ -743,26 +703,28 @@ func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
 
 	var prevURL, nextURL string
 	if offset > 0 {
-		prevURL = "/samples?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
+		prevURL = "/files?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
 	}
 	if hasMore {
-		nextURL = "/samples?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
+		nextURL = "/files?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
 	}
 
 	type samplesPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
-		Samples []store.SampleView
-		Verdict string
-		Query   string
-		PrevURL string
-		NextURL string
-		PageNum int
+		Samples  []store.SampleView
+		Verdict  string
+		Verdicts []string
+		Query    string
+		PrevURL  string
+		NextURL  string
+		PageNum  int
 	}
-	s.render(w, http.StatusOK, "samples.html", samplesPage{
-		basePage: s.base("Confiscated Loot", "samples", search),
+	s.render(w, http.StatusOK, "files.html", samplesPage{
+		basePage: s.base("Files", "files", ""),
 		Samples:  samples,
 		Verdict:  verdict,
+		Verdicts: []string{"hostile", "suspicious", "benign", "pending"},
 		Query:    search,
 		PrevURL:  prevURL,
 		NextURL:  nextURL,
@@ -770,10 +732,10 @@ func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleSampleDetail(w http.ResponseWriter, r *http.Request) {
-	sha := strings.Trim(strings.TrimPrefix(r.URL.Path, "/sample/"), "/")
+func (s *Server) handleFileDetail(w http.ResponseWriter, r *http.Request) {
+	sha := strings.Trim(strings.TrimPrefix(r.URL.Path, "/file/"), "/")
 	if sha == "" {
-		http.Redirect(w, r, "/samples", http.StatusSeeOther)
+		http.Redirect(w, r, "/files", http.StatusSeeOther)
 		return
 	}
 	sv, err := s.store.GetSample(r.Context(), sha)
@@ -786,14 +748,27 @@ func (s *Server) handleSampleDetail(w http.ResponseWriter, r *http.Request) {
 
 		Sample *store.SampleView
 	}
-	s.render(w, http.StatusOK, "sample.html", samplePage{
-		basePage: s.base("Sample "+sha[:min(12, len(sha))], "samples", ""),
+	s.render(w, http.StatusOK, "file.html", samplePage{
+		basePage: s.base("File "+sha[:min(12, len(sha))], "files", ""),
 		Sample:   sv,
 	})
 }
 
+// handleRenamed permanently redirects retired URLs (/samples, /sample/<sha>,
+// /awards) to their replacements, keeping the query string. The target is
+// always the fixed local prefix to, followed by the path-escaped remainder.
+func handleRenamed(from, to string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		target := to + url.PathEscape(strings.TrimPrefix(r.URL.Path, from))
+		if q := r.URL.Query(); len(q) > 0 {
+			target += "?" + q.Encode()
+		}
+		http.Redirect(w, r, target, http.StatusMovedPermanently) //nolint:gosec // local path with escaped remainder
+	}
+}
+
 func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
-	s.render(w, http.StatusOK, "live.html", s.base("Live Police Scanner", "live", ""))
+	s.render(w, http.StatusOK, "live.html", s.base("Live", "live", ""))
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
@@ -857,7 +832,7 @@ func (s *Server) renderNotFound(w http.ResponseWriter, r *http.Request) {
 
 		Path string
 	}{
-		basePage: s.base("404 — command not found", "", ""),
+		basePage: s.base("command not found", "", ""),
 		Path:     r.URL.Path,
 	})
 }
@@ -951,4 +926,39 @@ func formatRawDump(sess *store.Session) string {
 		}
 	}
 	return sb.String()
+}
+
+// protocols are the honeypot listeners a visitor can filter by.
+var protocols = []string{"ssh", "telnet", "http", "https", "postgres", "docker", "styx"}
+
+// frontPageCards is how many terminal thumbnails a gallery shows per page.
+const frontPageCards = 12
+
+// pickAcrossOSes returns up to n sessions from candidates, at most one per
+// honeypot persona first, skipping exclude, then fills any remaining slots in
+// candidate order. It shows the same bot meeting different machines.
+func pickAcrossOSes(candidates []*store.Session, exclude *store.Session, n int) []*store.Session {
+	seen := map[string]bool{}
+	if exclude != nil {
+		seen[exclude.Env] = true
+	}
+	var picked, rest []*store.Session
+	for _, c := range candidates {
+		if exclude != nil && c.ID == exclude.ID {
+			continue
+		}
+		if !seen[c.Env] && len(picked) < n {
+			seen[c.Env] = true
+			picked = append(picked, c)
+			continue
+		}
+		rest = append(rest, c)
+	}
+	for _, c := range rest {
+		if len(picked) >= n {
+			break
+		}
+		picked = append(picked, c)
+	}
+	return picked
 }

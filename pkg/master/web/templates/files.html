@@ -1,0 +1,32 @@
+{{define "content"}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>files</b> — what bots left behind. Hashes and verdicts only; the files themselves stay in jail.</p>
+</section>
+
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <form method="get" action="/files" class="synopsis">
+    <b>files</b> [
+    <a href="/files{{if .Query}}?q={{qesc .Query}}{{end}}" {{if eq .Verdict ""}}aria-current="true"{{end}}>all</a>
+    {{range $v := .Verdicts}}<a href="/files?verdict={{$v}}{{if $.Query}}&amp;q={{qesc $.Query}}{{end}}" {{if eq $.Verdict $v}}aria-current="true"{{end}}>{{$v}}</a> {{end}}]
+    {{if .Verdict}}<input type="hidden" name="verdict" value="{{.Verdict}}">{{end}}
+    <input type="search" name="q" value="{{.Query}}" placeholder="hash, type or path" aria-label="Filter files">
+  </form>
+</section>
+
+{{if .Samples}}
+<ol class="files">
+  {{range .Samples}}
+  <li>
+    <p><a href="/file/{{.SHA256}}"><b>{{shortHash .SHA256}}</b></a> {{template "verdict" .Outcome}} <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · ×{{.RefCount}} · {{localTime .FirstSeen "datetime-short-tz"}}</span></p>
+    {{if .LLMDesc}}<p>{{.LLMDesc}}</p>{{else if .Reason}}<p class="muted">{{cleanLine .Reason}}</p>{{end}}
+    {{range .Refs}}<p class="muted"><code>{{cleanLine .Label}}</code> · <a href="/s/{{.Sublabel}}">session</a></p>{{end}}
+  </li>
+  {{end}}
+</ol>
+{{template "pager" .}}
+{{else}}
+<p class="empty">No files matched. The bots travelled light.</p>
+{{end}}
+{{end}}

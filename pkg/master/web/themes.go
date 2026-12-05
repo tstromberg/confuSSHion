@@ -52,7 +52,7 @@ var (
 		},
 		"hpux": {
 			label:     "HP-UX VUE hpterm",
-			menuLeft:  "[f1] [f2] [f3] [f4]   HPTERM   [f5] [f6] [f7] [f8]",
+			menuLeft:  "Window   Edit   Options",
 			menuRight: "Help",
 			card: osCardPalette{
 				bg: "#0c1414", panel: "#162626", border: "#467070", accent: "#7de8d8",
@@ -61,8 +61,8 @@ var (
 		},
 		"irix": {
 			label:     "SGI IRIX Indigo Magic winterm",
-			menuLeft:  "File   Edit   Options   View",
-			menuRight: "Help",
+			menuLeft:  "File   Edit   Options   Help",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0e0e1e", panel: "#1a1836", border: "#7a68b8", accent: "#66e6ff",
 				fg: "#f4f5ff", muted: "#c4c0e8", cmdBG: "#0a0a16", cmd: "#66e6ff", roast: "#ffd466",
@@ -70,8 +70,8 @@ var (
 		},
 		"ultrix": {
 			label:     "DEC ULTRIX VT320 Amber CRT",
-			menuLeft:  "ON LINE   DEC-423   VT320   80x24",
-			menuRight: "HOLD",
+			menuLeft:  "VT320",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0b0703", panel: "#171007", border: "#b87a24", accent: "#ffbe4f",
 				fg: "#ffe9c2", muted: "#d9a95b", cmdBG: "#070401", cmd: "#ffbe4f", roast: "#ffd98a",
@@ -79,17 +79,26 @@ var (
 		},
 		"vms": {
 			label:     "DEC OpenVMS VT220 Green CRT",
-			menuLeft:  "ON LINE   DUPLEX: FULL   VT220-7",
-			menuRight: "CAPS",
+			menuLeft:  "VT220",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#040906", panel: "#0a170f", border: "#33aa55", accent: "#4dff88",
 				fg: "#e6ffed", muted: "#9be2b1", cmdBG: "#020503", cmd: "#4dff88", roast: "#ffd166",
 			},
 		},
+		"os2": {
+			label:     "ArcaOS OS/2 Window",
+			menuLeft:  "",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#000000", panel: "#0c1a2e", border: "#5a7fbf", accent: "#7fb3ff",
+				fg: "#e8e8e8", muted: "#b8c0cc", cmdBG: "#000000", cmd: "#ffffff", roast: "#ffd166",
+			},
+		},
 		"unicos": {
 			label:     "Cray UNICOS/mk Operator Console",
-			menuLeft:  "PE: 128 MPP   MEM: 64GB   VECTOR: ON",
-			menuRight: "TTY0",
+			menuLeft:  "CRAY T3E",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0a0b0e", panel: "#14161c", border: "#c92a2a", accent: "#ffd43b",
 				fg: "#f5f6fa", muted: "#c0c6d4", cmdBG: "#060709", cmd: "#ffd43b", roast: "#ff8c8c",
@@ -97,16 +106,25 @@ var (
 		},
 		"nextstep": {
 			label:     "NeXTSTEP Terminal.app",
-			menuLeft:  "Info   Shell   Edit   Format   Windows",
-			menuRight: "Services",
+			menuLeft:  "",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#d8d8d8", panel: "#f2f2f2", border: "#000000", accent: "#000000",
 				fg: "#000000", muted: "#3a3a3a", cmdBG: "#e4e4e4", cmd: "#003875", roast: "#7a1414",
 			},
 		},
+		"inferno": {
+			label:     "Inferno wm/sh",
+			menuLeft:  "",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#f2f2f2", panel: "#ffffff", border: "#8b1a1a", accent: "#b22222",
+				fg: "#111111", muted: "#4a4a4a", cmdBG: "#ececec", cmd: "#8b1a1a", roast: "#00507a",
+			},
+		},
 		"plan9": {
 			label:     "Bell Labs Plan 9 rio / rc",
-			menuLeft:  "New   Cut   Paste   Snarf   Look",
+			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#e8f4ef", panel: "#ffffea", border: "#55aaaa", accent: "#005a5a",
@@ -115,7 +133,7 @@ var (
 		},
 		"haiku": {
 			label:     "Haiku Terminal",
-			menuLeft:  "File   Edit   Settings",
+			menuLeft:  "Terminal   Edit   Settings",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#121212", panel: "#1d1d1d", border: "#ffd43b", accent: "#ffd43b",
@@ -124,7 +142,7 @@ var (
 		},
 		"beos": {
 			label:     "BeOS R5 Terminal",
-			menuLeft:  "File   Edit   Settings   Font",
+			menuLeft:  "Terminal   Edit   Settings",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#141418", panel: "#202028", border: "#f5c518", accent: "#f5c518",
@@ -178,8 +196,8 @@ var (
 		},
 		"hurd": {
 			label:     "GNU/Hurd Mach Console",
-			menuLeft:  "GNU Mach 1.8   Hurd 0.9   /dev/console",
-			menuRight: "tty1",
+			menuLeft:  "GNU Mach",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0a0c0f", panel: "#151a22", border: "#5e81ac", accent: "#7ce8ff",
 				fg: "#eef2f6", muted: "#b2c0d2", cmdBG: "#06080b", cmd: "#7ce8ff", roast: "#ffd466",
@@ -187,8 +205,8 @@ var (
 		},
 		"debian": {
 			label:     "Debian GNU/Linux Terminal",
-			menuLeft:  "File   Edit   View   Search   Terminal",
-			menuRight: "Help",
+			menuLeft:  "",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#101216", panel: "#1b141a", border: "#c70036", accent: "#ff7a9e",
 				fg: "#f4f6fa", muted: "#c6b8c0", cmdBG: "#0b0c10", cmd: "#80f5b5", roast: "#ffd466",
@@ -223,8 +241,8 @@ var (
 		},
 		"opensuse": {
 			label:     "openSUSE Leap Konsole",
-			menuLeft:  "Datei   Bearbeiten   Ansicht   Lesezeichen   Einstellungen",
-			menuRight: "Hilfe",
+			menuLeft:  "File   Edit   View   Bookmarks   Plugins   Settings",
+			menuRight: "Help",
 			card: osCardPalette{
 				bg: "#0c1710", panel: "#13261a", border: "#73ba25", accent: "#9be04a",
 				fg: "#f2faf4", muted: "#b4d4bd", cmdBG: "#08100b", cmd: "#9be04a", roast: "#ffd466",
@@ -277,8 +295,8 @@ var (
 		},
 		"wolfi": {
 			label:     "Wolfi Minimal Container Shell",
-			menuLeft:  "apk   /bin/sh   distroless-minimal",
-			menuRight: "wolfi",
+			menuLeft:  "",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0b0e1e", panel: "#121730", border: "#4a58ff", accent: "#8d9bff",
 				fg: "#f2f4ff", muted: "#b4bce0", cmdBG: "#080a16", cmd: "#7dffcc", roast: "#ffd466",
@@ -286,8 +304,8 @@ var (
 		},
 		"openwrt": {
 			label:     "OpenWrt BusyBox Serial Console",
-			menuLeft:  "BusyBox ash   ttyS0 115200 8N1",
-			menuRight: "Dropbear",
+			menuLeft:  "",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#081016", panel: "#0e1d26", border: "#00b5e2", accent: "#6ce5ff",
 				fg: "#f0f9fc", muted: "#a6ccd8", cmdBG: "#050b0f", cmd: "#6ce5ff", roast: "#ffd466",
@@ -311,6 +329,10 @@ func osTermTheme(env, osName string) string {
 	switch {
 	case strings.Contains(combined, "solaris") || strings.Contains(combined, "sunos"):
 		return "solaris"
+	case strings.Contains(combined, "arcaos") || strings.Contains(combined, "os/2"):
+		return "os2"
+	case strings.Contains(combined, "inferno"):
+		return "inferno"
 	case strings.Contains(combined, "aix"):
 		return "aix"
 	case strings.Contains(combined, "hpux") || strings.Contains(combined, "hp-ux"):
@@ -403,12 +425,16 @@ func osTermTitle(env, osName, user, host string) string {
 		return "VT320 :: " + strings.ToUpper(host) + " :: ULTRIX 4.5 :: 9600 8N1"
 	case "vms":
 		return "VT220 :: " + strings.ToUpper(host) + " :: 9600 8N1"
+	case "os2":
+		return "OS/2 Window — " + host
 	case "unicos":
 		return "CRAY T3E :: UNICOS/mk :: " + strings.ToUpper(host)
 	case "nextstep":
 		return "Terminal — " + host
 	case "plan9":
 		return "rio / rc — " + host
+	case "inferno":
+		return "Shell — " + host
 	case "haiku":
 		return "Terminal — " + user + "@" + host
 	case "beos":
@@ -460,14 +486,6 @@ func osTermTitle(env, osName, user, host string) string {
 	}
 }
 
-func osTermMenu(env, osName string) string {
-	return osTermMetaFor(env, osName).menuLeft
-}
-
-func osTermMenuRight(env, osName string) string {
-	return osTermMetaFor(env, osName).menuRight
-}
-
 func osPromptFor(env, osName, user, host string) string {
 	if user == "" {
 		user = "user"
@@ -486,8 +504,12 @@ func osPromptFor(env, osName, user, host string) string {
 		return `C:\WINNT\system32> `
 	case "vms":
 		return "$ "
+	case "os2":
+		return `[C:\]`
 	case "plan9":
 		return host + "% "
+	case "inferno":
+		return "; "
 	case "haiku", "beos":
 		return "~> "
 	case "aix", "hpux", "irix", "ultrix", "unicos":

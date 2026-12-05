@@ -29,10 +29,12 @@ var wordTargets = map[string]wordTarget{
 	"netbsd-vax":          {"/root/vax-migration-notes.docx", "root", "wheel"},
 	"haiku":               {"/boot/home/Documents/Workstation-Access-Notes.docx", "user", "root"},
 	"plan9":               {"/usr/glenda/doc/fileserver-migration.docx", "glenda", "glenda"},
+	"inferno":             {"/usr/inferno/doc/grid-node-handover.docx", "inferno", "inferno"},
 	"windows11":           {"/C/Users/ops/Documents/Infrastructure-Access-Handover.docx", "ops", "Administrators"},
 	"aix":                 {"/home/ops/Documents/LPAR-Recovery-Handover.docx", "ops", "staff"},
 	"openvms":             {"/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx", "SYSTEM", "SYSTEM"},
 	"ultrix":              {"/usr/adm/ultrix-migration-notes.docx", "root", "system"},
+	"arcaos":              {"/home/operator/Documents/HOSTLINK-Gateway-Handover.docx", "operator", "users"},
 }
 
 func addWordCanary(dst map[string]*vfs.Node, info env.Info) {

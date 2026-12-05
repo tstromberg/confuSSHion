@@ -1,33 +1,6 @@
 (function () {
   "use strict";
 
-  // Retro theme persistence
-  var root = document.documentElement;
-  var saved = "";
-  try { saved = localStorage.getItem("bots_theme") || ""; } catch (e) {}
-  if (saved) root.setAttribute("data-theme", saved);
-
-  function markActiveTheme(name) {
-    var btns = document.querySelectorAll("[data-set-theme]");
-    for (var i = 0; i < btns.length; i++) {
-      var active = btns[i].getAttribute("data-set-theme") === name;
-      btns[i].classList.toggle("active", active);
-      btns[i].setAttribute("aria-pressed", active ? "true" : "false");
-    }
-  }
-  markActiveTheme(saved || "solaris");
-
-  document.addEventListener("click", function (ev) {
-    var t = ev.target;
-    if (!t || !t.getAttribute) return;
-    var theme = t.getAttribute("data-set-theme");
-    if (theme) {
-      root.setAttribute("data-theme", theme);
-      try { localStorage.setItem("bots_theme", theme); } catch (e) {}
-      markActiveTheme(theme);
-    }
-  });
-
   // Format UTC <time datetime="..." data-fmt="..."> elements into browser-local time
   function pad2(n) {
     return n < 10 ? "0" + n : String(n);
@@ -82,13 +55,33 @@
     }
   }
 
+  // ago renders a compact age ("38s", "7m", "2h", "3d"), matching the
+  // server's rendering so cached pages stay truthful.
+  function ago(d) {
+    var sec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (sec < 60) return sec + "s";
+    if (sec < 3600) return Math.floor(sec / 60) + "m";
+    if (sec < 86400) return Math.floor(sec / 3600) + "h";
+    return Math.floor(sec / 86400) + "d";
+  }
+
+  function ageClass(d) {
+    var sec = (Date.now() - d.getTime()) / 1000;
+    return sec < 3600 ? "age-new" : sec < 86400 ? "age-hours" : "age-days";
+  }
+
   var timeEls = document.querySelectorAll("time[datetime][data-fmt]");
   for (var ti = 0; ti < timeEls.length; ti++) {
-    var iso = timeEls[ti].getAttribute("datetime");
-    var fmt = timeEls[ti].getAttribute("data-fmt");
-    var parsed = new Date(iso);
-    if (!isNaN(parsed.getTime())) {
-      timeEls[ti].textContent = formatLocalTime(parsed, fmt);
+    var el = timeEls[ti];
+    var fmt = el.getAttribute("data-fmt");
+    var parsed = new Date(el.getAttribute("datetime"));
+    if (isNaN(parsed.getTime())) continue;
+    if (fmt === "ago") {
+      el.textContent = ago(parsed);
+      el.className = "age " + ageClass(parsed);
+      el.title = formatLocalTime(parsed, "datetime-tz");
+    } else {
+      el.textContent = formatLocalTime(parsed, fmt);
     }
   }
 
@@ -105,16 +98,6 @@
     });
   }
 
-  // Toggle timestamps in terminal dump
-  var tsBtn = document.getElementById("toggle-ts");
-  var dumpEl = document.getElementById("terminal-dump");
-  if (tsBtn && dumpEl) {
-    tsBtn.addEventListener("click", function () {
-      var hidden = dumpEl.classList.toggle("hide-ts");
-      tsBtn.textContent = hidden ? "Show times" : "Hide times";
-    });
-  }
-
   // Live SSE police scanner (/live)
   var scanner = document.getElementById("live-scanner");
   if (scanner && typeof EventSource !== "undefined") {
@@ -123,13 +106,14 @@
     if (pauseBtn) {
       pauseBtn.addEventListener("click", function () {
         paused = !paused;
-        pauseBtn.textContent = paused ? "▶ Resume" : "⏸ Pause";
+        pauseBtn.textContent = paused ? "resume" : "pause";
       });
     }
     var es = new EventSource("/events");
     es.onmessage = function (ev) {
       if (paused) return;
       var line = document.createElement("div");
+      line.className = "tl tl-out";
       line.textContent = localizeLiveLine(ev.data);
       scanner.appendChild(line);
       while (scanner.childNodes.length > 250) {
@@ -139,8 +123,8 @@
     };
     es.onerror = function () {
       var line = document.createElement("div");
-      line.className = "muted";
-      line.textContent = "--- scanner reconnecting... ---";
+      line.className = "tl tl-note";
+      line.textContent = "--- carrier lost, redialing ---";
       scanner.appendChild(line);
     };
   }

@@ -1,8 +1,11 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title"><span class="err">404 :: COMMAND NOT FOUND</span></div>
-  <pre class="terminal-body">-bash: {{cleanLine .Path}}: No such file or directory <span class="term-exit">[exit 127]</span>
-
-Even our bots couldn't find that page. Try <a href="/">the blotter</a> or <a href="/bots">the field guide</a>.</pre>
+<section class="man">
+  <h1>NAME</h1>
+  <div>
+    <pre class="playbook">$ {{cleanLine .Path}}
+-sh: {{cleanLine .Path}}: command not found
+[exit 127]</pre>
+    <p>Even the bots couldn't find this one. Try <a href="/">recent attacks</a>.</p>
+  </div>
 </section>
 {{end}}

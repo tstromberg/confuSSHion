@@ -77,6 +77,8 @@ func ForDist(dist string) *Spec {
 		return NetBSDVax
 	case "plan9", "9front":
 		return Plan9
+	case "inferno", "inferno-os", "lucent", "styx":
+		return Inferno
 	default:
 		return nil
 	}

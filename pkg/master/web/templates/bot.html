@@ -1,94 +1,80 @@
 {{define "content"}}
-<section class="box featured">
-  <div class="box-title">
-    <span>SPECIES DOSSIER :: {{.Bot.Name}}</span>
-    <span>
-      {{if .Bot.BestSessionID}}<a class="btn" href="/s/{{.Bot.BestSessionID}}">Best session &rarr;</a>{{end}}
-      <a class="btn" href="/diff?bot={{.Bot.Hash}}">Compare OSes</a>
-    </span>
-  </div>
-  <p class="roast session-roast">"{{.Bot.Roast}}"</p>
-  <div class="dossier-grid">
-    <div class="dossier-key">TAXONOMY</div>
-    <div><span class="latin">{{.Bot.LatinName}}</span> · <span class="badge">{{.Bot.Archetype}}</span>{{if .Bot.DignityScore}} · <span class="warn">{{.Bot.DignityScore}}</span>{{end}}</div>
-
-    {{if .Bot.SignatureMove}}
-    <div class="dossier-key">SIGNATURE</div>
-    <div>{{.Bot.SignatureMove}}</div>
-    {{end}}
-
-    <div class="dossier-key">STATS</div>
-    <div>
-      <strong>{{.Bot.Sightings}}</strong> sightings · <strong>{{.Bot.UniqueIPs}}</strong> IP(s) ·
-      {{.Bot.TotalCommands}} cmds / {{.Bot.TotalErrors}} errs ·
-      {{durMS .Bot.TotalDurationMS}} wasted ·
-      first seen {{localTime .Bot.FirstSeen "date-tz"}}
-    </div>
-
-    {{if .Bot.Targets}}
-    <div class="dossier-key">VICTIMS</div>
-    <div class="passport">
-      {{range .Bot.Targets}}<span class="stamp visited">✓ {{.}}</span>{{end}}
-    </div>
-    {{end}}
+{{$b := .Bot}}
+<section class="man">
+  <h2>NAME</h2>
+  <div>
+    <h1>{{$b.Name}}</h1>
+    <p class="muted">{{if $b.LatinName}}<i>{{$b.LatinName}}</i> · {{end}}{{if $b.Archetype}}{{$b.Archetype}} · {{end}}{{with dignityScore $b.DignityScore}}<b>{{.}}</b> dignity{{end}}{{with dignityQuip $b.DignityScore}} — {{.}}{{end}}</p>
   </div>
 </section>
 
-<div class="grid-2">
-  <section class="box">
-    <div class="box-title"><span>CANONICAL COMMAND SIGNATURE</span></div>
-    <pre class="terminal-body">{{cleanTerm .Bot.CanonicalText}}</pre>
-  </section>
+<section class="man">
+  <h2>DESCRIPTION</h2>
+  <div class="prose">
+    <p>{{$b.Roast}}</p>
+    {{if $b.SignatureMove}}<p><b>Signature move:</b> {{$b.SignatureMove}}</p>{{end}}
+    <p class="muted"><b>{{$b.Sightings}}</b> sightings from <b>{{$b.UniqueIPs}}</b> IP{{if ne $b.UniqueIPs 1}}s{{end}} · {{$b.TotalCommands}} cmds, {{$b.TotalErrors}} errors · {{durMS $b.TotalDurationMS}} wasted · first seen {{localTime $b.FirstSeen "date-tz"}}</p>
+  </div>
+</section>
 
-  <section class="box">
-    <div class="box-title"><span>ALTER EGOS &amp; FAVORITE LOGINS</span></div>
-    {{if .Bot.AlterEgos}}
-      <div class="table-scroll">
-      <table class="term-table">
-        <thead><tr><th>Alter Ego</th><th>OS(es)</th><th>Link</th></tr></thead>
-        <tbody>
-          {{range .Bot.AlterEgos}}
-          <tr>
-            <td><a href="/bot/{{.OtherHash}}"><strong>{{.OtherName}}</strong></a></td>
-            <td class="muted">{{join .OtherOSes ", "}}</td>
-            <td><code>{{.Reason}}</code> <div class="muted">{{cleanLine .Evidence}}</div></td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-      </div>
-    {{else}}
-      <p class="muted">No cross-OS alter egos detected for this species yet.</p>
+<section class="man">
+  <h2>PLAYBOOK</h2>
+  <div>
+    <pre class="playbook">{{cleanTerm $b.CanonicalText}}</pre>
+    <p class="muted">URLs, IPs and random filenames normalized, so every copy of this script hashes alike.</p>
+  </div>
+</section>
+
+{{if .PerOS}}
+<section class="man">
+  <h2>ON EVERY OS</h2>
+  <div class="gallery gallery-3">
+    {{range .PerOS}}
+    <a class="card" href="/s/{{.ID}}">
+      <div class="card-win">{{template "term" .Term}}</div>
+      <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
+      <div class="card-line">{{.Hostname}} · {{.CommandCount}} cmds · {{.ErrorCount}} errors</div>
+    </a>
     {{end}}
+  </div>
+</section>
+{{end}}
 
-    {{if .Bot.TopCreds}}
-      <h4 class="ok">Favorite Logins</h4>
-      <div>
-        {{range .Bot.TopCreds}}<a class="badge" href="/sessions?cred={{qesc .Label}}">{{cleanLine .Label}} ({{.Count}}x)</a>{{end}}
-      </div>
-    {{end}}
-  </section>
-</div>
+{{if $b.TopCreds}}
+<section class="man">
+  <h2>FAVORITE LOGINS</h2>
+  <p class="pills">{{range $b.TopCreds}}<a href="/sessions?cred={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
+</section>
+{{end}}
 
-<section class="box">
-  <div class="box-title"><span>RECENT SIGHTINGS ({{len .Sessions}})</span></div>
+{{if $b.AlterEgos}}
+<section class="man">
+  <h2>ALTER EGOS</h2>
+  <ul class="notes">
+    {{range $b.AlterEgos}}<li><a href="/bot/{{.OtherHash}}"><b>{{.OtherName}}</b></a> <span class="muted">({{join .OtherOSes ", "}})</span> — same {{.Reason}}{{if .Evidence}}: <code>{{cleanLine .Evidence}}</code>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+
+{{if .Sessions}}
+<section class="man">
+  <h2>SIGHTINGS</h2>
   <div class="table-scroll">
-  <table class="term-table">
-    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Suspect IP</th><th>Login</th><th>Victim</th><th>Dur</th><th>Cmd / Err</th><th>Session</th></tr></thead>
+  <table class="rows">
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td class="muted">{{localTime .StartTime "datetime"}}</td>
+        <td><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
+        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td><a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{cleanLine .Password}}</code></a></td>
-        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
-        <td>{{durMS .DurationMS}}</td>
-        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
-        <td><a class="btn" href="/s/{{.ID}}">Open &rarr;</a></td>
+        <td><code>{{cleanLine .User}}:{{cleanLine .Password}}</code></td>
+        <td class="num">{{.CommandCount}} cmds</td>
       </tr>
       {{end}}
     </tbody>
   </table>
   </div>
+  <p class="more"><a href="/sessions?bot={{$b.Hash}}">all sightings &rarr;</a></p>
 </section>
+{{end}}
 {{end}}

@@ -14,11 +14,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
@@ -68,9 +70,11 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(openwrt.New(baseRoot(), openwrt.Config{})),
 		must(netlinkgpon.New(nil, netlinkgpon.Config{})),
 		must(plan9.New(nil, plan9.Config{})),
+		must(inferno.New(nil, inferno.Config{})),
 		must(openvms.New(nil, openvms.Config{})),
 		must(netbsdvax.New(baseRoot(), netbsdvax.Config{})),
 		must(ultrix.New(baseRoot(), ultrix.Config{})),
+		must(arcaos.New(nil, arcaos.Config{})),
 	}
 }
 
@@ -254,6 +258,12 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/tmp/pon_status.txt",
 			"/var/log/boa_access.log",
 		},
+		"inferno": {
+			"/usr/inferno/notes",
+			"/usr/inferno/tmp/scan.sh",
+			"/n/local/var/log/inferno-styx.log",
+			"/n/local/var/log/auth.log",
+		},
 		"plan9": {
 			"/usr/glenda/tmp/notes",
 			"/usr/glenda/tmp/test.c",
@@ -271,6 +281,13 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/home/ops/dead.letter",
 			"/var/mail/root",
 			"/etc/rc.conf.old",
+		},
+		"arcaos": {
+			"/POPUPLOG.OS2",
+			"/home/operator/CHECKLST.TXT",
+			"/PROGRAMS/HOSTLINK/HOSTLINK.BAK",
+			"/PROGRAMS/HOSTLINK/SPOOL/0001204.SPL",
+			"/var/log/messages",
 		},
 		"ultrix": {
 			"/usr/users/ops/notes.txt",

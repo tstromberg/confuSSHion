@@ -1,0 +1,28 @@
+{{/* term draws one terminal window. Takes a termView. */}}
+{{define "term"}}<figure class="term term-{{.Family}}{{if .Full}} term-full{{end}}" data-os-term="{{.Skin}}">
+<figcaption class="sr-only">{{.Label}}: {{.Title}}</figcaption>
+<div class="term-frame">
+<div class="term-bar" aria-hidden="true"><span class="tb tb-a"></span><span class="term-title">{{.Title}}</span><span class="tb tb-b"></span><span class="tb tb-c"></span><span class="tb tb-d"></span></div>
+{{- if .Menu}}<div class="term-menu" aria-hidden="true"><span>{{.Menu}}</span>{{if .MenuRight}}<span>{{.MenuRight}}</span>{{end}}</div>{{end}}
+<div class="term-view"><div class="term-screen">
+{{- range .Lines}}<div class="tl tl-{{.Kind}}"{{if .Title}} title="{{.Title}}"{{end}}>{{if .Prompt}}<span class="tp">{{.Prompt}}</span>{{end}}{{.Text}}</div>{{end}}
+{{- if .Cursor}}<div class="tl tl-cmd"><span class="tp">{{.Prompt}}</span><span class="tcur"></span></div>{{end -}}
+</div><div class="term-scroll" aria-hidden="true"><span></span></div></div>
+{{- if .Foot}}<div class="term-foot" aria-hidden="true"><span>{{.Foot}}</span><i></i></div>{{end}}
+</div>
+</figure>{{end}}
+
+{{/* card is one gallery tile. Takes a sessionCard. */}}
+{{define "card"}}<a class="card" href="/s/{{.ID}}">
+<div class="card-win">{{template "term" .Term}}</div>
+<div class="card-name"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b>{{age .StartTime}}</div>
+<div class="card-line">{{with dignityQuip .PersonalityDignity}}{{.}}{{else}}{{cleanLine .PersonalityRoast}}{{end}}</div>
+<div class="card-line">{{with dignityScore .PersonalityDignity}}<b>{{.}}</b> dignity · {{end}}{{.CommandCount}} cmds · {{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</div>
+</a>{{end}}
+
+{{/* gallery lays out cards. Takes []sessionCard. */}}
+{{define "gallery"}}{{if .}}<div class="gallery">{{range .}}{{template "card" .}}{{end}}</div>{{else}}<p class="empty">No bots. Suspicious.</p>{{end}}{{end}}
+
+{{define "pager"}}{{if or .PrevURL .NextURL}}<nav class="pager" aria-label="Pages">{{if .PrevURL}}<a href="{{.PrevURL}}">&larr; prev</a>{{else}}<span></span>{{end}}<span class="muted">page {{.PageNum}}</span>{{if .NextURL}}<a href="{{.NextURL}}">next &rarr;</a>{{else}}<span></span>{{end}}</nav>{{end}}{{end}}
+
+{{define "verdict"}}<span class="verdict {{verdictClass .}}">{{if .}}{{.}}{{else}}pending{{end}}</span>{{end}}

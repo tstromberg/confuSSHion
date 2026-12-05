@@ -99,12 +99,16 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedNetlinkGPON()
 	case "plan9":
 		s.seedPlan9()
+	case "inferno":
+		s.seedInferno()
 	case "openvms":
 		s.seedOpenVMS()
 	case "netbsd-vax":
 		s.seedNetBSDVax()
 	case "ultrix":
 		s.seedUltrix()
+	case "arcaos":
+		s.seedArcaOS()
 	default:
 		return info.Base
 	}

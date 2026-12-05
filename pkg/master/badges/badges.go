@@ -308,7 +308,7 @@ func isNonLinuxOrExoticArch(osName, arch, env string) bool {
 	for _, token := range []string{
 		"solaris", "sunos", "haiku", "beos", "openbsd", "freebsd", "netbsd",
 		"aix", "irix", "hpux", "hp-ux", "ultrix", "unicos", "nextstep",
-		"plan9", "plan 9", "openvms", "vms", "windows", "hurd",
+		"plan9", "plan 9", "inferno", "openvms", "vms", "windows", "hurd", "arcaos", "os/2",
 	} {
 		if strings.Contains(combined, token) {
 			return true

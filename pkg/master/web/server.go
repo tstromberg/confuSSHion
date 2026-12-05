@@ -83,7 +83,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.ListenAddr = "127.0.0.1:8080"
 	}
 	if cfg.SiteTitle == "" {
-		cfg.SiteTitle = "bots.atomdrift.org"
+		cfg.SiteTitle = "Bots Behaving Badly"
 	}
 	if cfg.PublicURL == "" {
 		cfg.PublicURL = "https://bots.atomdrift.org"
@@ -101,17 +101,15 @@ func New(cfg Config) (*Server, error) {
 		"hosts.html",
 		"host.html",
 		"stats.html",
-		"awards.html",
-		"diff.html",
-		"samples.html",
-		"sample.html",
+		"files.html",
+		"file.html",
 		"canaries.html",
 		"live.html",
 		"notfound.html",
 	}
 	pages := make(map[string]*template.Template, len(pageNames))
 	for _, name := range pageNames {
-		tmpl, err := template.New("layout.html").Funcs(funcs).ParseFS(assetsFS, "templates/layout.html", "templates/"+name)
+		tmpl, err := template.New("layout.html").Funcs(funcs).ParseFS(assetsFS, "templates/layout.html", "templates/parts.html", "templates/"+name)
 		if err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)
 		}
@@ -177,10 +175,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/host/", s.handleHost)
 	mux.HandleFunc("/stats", s.handleStats)
 	mux.HandleFunc("/stats.txt", s.handleStatsText)
-	mux.HandleFunc("/awards", s.handleAwards)
-	mux.HandleFunc("/diff", s.handleDiff)
-	mux.HandleFunc("/samples", s.handleSamples)
-	mux.HandleFunc("/sample/", s.handleSampleDetail)
+	mux.HandleFunc("/files", s.handleFiles)
+	mux.HandleFunc("/file/", s.handleFileDetail)
+	mux.HandleFunc("/samples", handleRenamed("/samples", "/files"))
+	mux.HandleFunc("/sample/", handleRenamed("/sample/", "/file/"))
+	mux.HandleFunc("/awards", handleRenamed("/awards", "/stats#shame"))
 	mux.HandleFunc("/canaries", s.handleCanaries)
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/events", s.handleSSE)
@@ -192,7 +191,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			const csp = "default-src 'none'; style-src 'self'; script-src 'self'; " +
+			const csp = "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; " +
 				"img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 			w.Header().Set("Content-Security-Policy", csp)
 		}
@@ -313,18 +312,24 @@ func templateFuncs(assetVer string) template.FuncMap {
 			}
 			return s
 		},
-		"promptFor": func(user, host string) string {
-			sigil := "$"
-			if user == "root" {
-				sigil = "#"
+		"age": ageHTML,
+		"dignityScore": func(s string) string {
+			score, _ := dignityParts(s)
+			return score
+		},
+		"dignityQuip": func(s string) string {
+			_, quip := dignityParts(s)
+			return quip
+		},
+		"skin": func(osName string) string { return osTermTheme("", osName) },
+		"lines": func(s string, maxLines int) []string {
+			var out []string
+			for l := range strings.SplitSeq(sanitizeTerminal(s), "\n") {
+				if l = strings.TrimSpace(l); l != "" && len(out) < maxLines {
+					out = append(out, l)
+				}
 			}
-			if user == "" {
-				user = "user"
-			}
-			if host == "" {
-				host = "honeypot"
-			}
-			return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
+			return out
 		},
 		"badgeLabel": badges.BadgeLabel,
 		"badgeDesc":  badges.BadgeDescription,
@@ -367,14 +372,14 @@ func templateFuncs(assetVer string) template.FuncMap {
 		},
 		"verdictClass": func(outcome string) string {
 			switch strings.ToLower(strings.TrimSpace(outcome)) {
-			case "hostile", "bad":
-				return "badge-hostile"
-			case "suspicious", "dual-use":
-				return "badge-suspicious"
-			case "benign", "good":
-				return "badge-benign"
+			case "hostile", "bad", "critical", "high":
+				return "v-hostile"
+			case "suspicious", "dual-use", "medium":
+				return "v-suspicious"
+			case "benign", "good", "low", "info":
+				return "v-benign"
 			default:
-				return ""
+				return "v-pending"
 			}
 		},
 		"join": strings.Join,
@@ -386,23 +391,7 @@ func templateFuncs(assetVer string) template.FuncMap {
 			}
 			return "/host/" + url.PathEscape(hostname)
 		},
-		"osTermTheme":     osTermTheme,
-		"osTermTitle":     osTermTitle,
-		"osTermMenu":      osTermMenu,
-		"osTermMenuRight": osTermMenuRight,
-		"osTermLabel":     osTermLabel,
-		"osPromptFor":     osPromptFor,
-		"add":             func(a, b int) int { return a + b },
-		"sub":             func(a, b int) int { return a - b },
-		"hasPassport": func(visited []string, needle string) bool {
-			low := strings.ToLower(needle)
-			for _, osName := range visited {
-				if strings.Contains(strings.ToLower(osName), low) {
-					return true
-				}
-			}
-			return false
-		},
+		"osTermLabel": osTermLabel,
 	}
 }
 
@@ -439,6 +428,18 @@ func formatLocalTimeHTML(t time.Time, fmtName string) template.HTML {
 		`<time datetime="` + iso + `" data-fmt="` + template.HTMLEscapeString(fmtName) +
 			`" title="` + title + `">` + text + `</time>`,
 	)
+}
+
+// ageHTML renders a compact age badge ("7m") that app.js keeps current.
+func ageHTML(t time.Time) template.HTML {
+	if t.IsZero() {
+		return ""
+	}
+	now := time.Now()
+	u := t.UTC()
+	//nolint:gosec // every interpolated value is time.Format or a fixed class name
+	return template.HTML(`<time class="age ` + agoClass(t, now) + `" datetime="` + u.Format(time.RFC3339) +
+		`" data-fmt="ago" title="` + u.Format("2006-01-02 15:04:05 UTC") + `">` + ago(t, now) + `</time>`)
 }
 
 func asciiBar(pct float64, width int) string {

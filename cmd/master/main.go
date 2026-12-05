@@ -27,7 +27,7 @@ var (
 	listenFlag       = flag.String("listen", "127.0.0.1:8090", "HTTP bind address for the master web UI and ingest API")
 	dbPathFlag       = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
 	publicURLFlag    = flag.String("public-url", "https://bots.atomdrift.org", "Canonical public base URL for embeds and notifications")
-	siteTitleFlag    = flag.String("site-title", "bots.atomdrift.org", "Site title displayed in the terminal header")
+	siteTitleFlag    = flag.String("site-title", "Bots Behaving Badly", "Site title shown in the page header")
 	tokensFileFlag   = flag.String("tokens-file", "", "Sensor bearer tokens file (defaults to ~/.tok/bots; one per line: token or sensor=token)")
 	allowUnauthFlag  = flag.Bool("allow-unauth-ingest", false, "Allow unauthenticated ingest when no tokens are configured (local dev only)")
 	llmURLFlag       = flag.String("llm-url", llm.DefaultURL, "OpenAI-compatible LLM base URL for naming new bot species (empty disables)")

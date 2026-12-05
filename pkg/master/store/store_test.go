@@ -157,7 +157,7 @@ func TestIngestAlterEgosAndIdempotency(t *testing.T) {
 	}
 }
 
-func TestSearchStatsAwardsAndDiff(t *testing.T) {
+func TestSearchStatsAwardsAndPreviews(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, "")
 	if err != nil {
@@ -208,13 +208,18 @@ func TestSearchStatsAwardsAndDiff(t *testing.T) {
 		t.Fatalf("expected awards, got %d err=%v", len(awards), err)
 	}
 
-	s1, err := st.GetSession(ctx, s1ID)
+	previews, err := st.SessionPreviews(ctx, []string{s1ID, s2ID, "missing"}, 2)
 	if err != nil {
-		t.Fatalf("get s1: %v", err)
+		t.Fatalf("session previews: %v", err)
 	}
-	left, right, err := st.FindDiffPair(ctx, s1.PersonalityHash)
-	if err != nil || left == nil || right == nil {
-		t.Fatalf("expected diff pair across OSes, got left=%v right=%v err=%v", left, right, err)
+	if got := previews[s1ID]; len(got) != 2 || got[0].Input != "uname -a" || got[1].Input != "cat /proc/cpuinfo" {
+		t.Fatalf("expected first two s1 commands, got %+v", got)
+	}
+	if len(previews["missing"]) != 0 {
+		t.Fatalf("expected no preview for unknown session, got %+v", previews["missing"])
+	}
+	if banner, err := st.HoneypotBanner(ctx, "nowhere", "none"); err != nil || banner != "" {
+		t.Fatalf("expected empty banner for unknown honeypot, got %q err=%v", banner, err)
 	}
 
 	honeypots, err := st.ListHoneypots(ctx)
@@ -546,5 +551,18 @@ func TestHoneypotsGroupByPersonalityAcrossNodes(t *testing.T) {
 	}
 	if hps[0].Hostname != "sparky-t4" || hps[0].TotalSessions != 2 {
 		t.Fatalf("expected sparky-t4 to aggregate 2 sessions across node-a & node-b, got %+v", hps[0])
+	}
+}
+
+func TestProtoClassification(t *testing.T) {
+	for raw, want := range map[string]string{"styx": "styx", "9P2000": "styx", "9p": "styx", "pgsql": "postgres", "ftp": ""} {
+		if got := NormalizeProto(raw); got != want {
+			t.Errorf("NormalizeProto(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	for method, want := range map[string]string{"styx/glenda": "styx", "styx": "styx", "styxsh": "ssh", "pgsql/postgres": "postgres", "password": "ssh"} {
+		if got := SessionProto(method); got != want {
+			t.Errorf("SessionProto(%q) = %q, want %q", method, got, want)
+		}
 	}
 }

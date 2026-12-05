@@ -327,7 +327,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
 	}
-	reg(shell.Sh, "/bin/sh", "/bin/ash")
+	reg(shell.BusyBoxSh, "/bin/sh", "/bin/ash")
 	reg(cmdBusybox, "/bin/busybox")
 	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")

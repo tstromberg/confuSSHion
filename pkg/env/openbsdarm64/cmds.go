@@ -33,7 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	for name, fn := range solaris11.PortableCommands() {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
-	reg(shell.Sh, "/bin/ksh", "/bin/sh")
+	reg(shell.POSIXSh, "/bin/ksh", "/bin/sh")
 	reg(shell.Bash, "/usr/local/bin/bash")
 
 	reg(e.cmdUname, "/usr/bin/uname")

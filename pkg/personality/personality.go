@@ -29,6 +29,8 @@ func New(nc NodeConfig) Personality {
 	switch nc.OS {
 	case "aix":
 		return &AIX{NodeConfig: nc}
+	case "arcaos", "os2", "os/2", "warp", "arcaos5":
+		return &ArcaOS{NodeConfig: nc}
 	case "almalinux-ua", "almalinux", "alma", "alma9", "ukraine", "ua":
 		return &AlmaLinuxUA{NodeConfig: nc}
 	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":

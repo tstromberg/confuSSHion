@@ -126,28 +126,27 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", "Mirai DDoS implant"},
 		{"/s/" + resp.ID, "text/html", "Default Password"},
 		{"/s/" + resp.ID, "text/html", "logged in with common default password"},
-		{"/s/" + resp.ID, "text/html", "CREDENTIALS TRIED"},
+		{"/s/" + resp.ID, "text/html", "tried on sparky-t4"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
 		{"/s/" + resp.ID + ".cast", "application/x-asciicast", `"version":2`},
 		{"/s/" + resp.ID + "/card.svg", "image/svg+xml", "<svg"},
 		{"/bots", "text/html", resp.PersonalityHash},
-		{"/bot/" + resp.PersonalityHash, "text/html", "CANONICAL COMMAND SIGNATURE"},
-		{"/ip/203.0.113.42", "text/html", "MOOD SWINGS BY TARGET OS"},
+		{"/bot/" + resp.PersonalityHash, "text/html", "<h2>PLAYBOOK</h2>"},
+		{"/ip/203.0.113.42", "text/html", "<h2>PERSONAS</h2>"},
 		{"/hosts", "text/html", "/host/sparky-t4/solaris11"},
-		{"/host/sparky-t4", "text/html", "HONEYPOT DOSSIER"},
-		{"/host/sparky-t4/solaris11", "text/html", "FILES DROPPED ON sparky-t4"},
-		{"/host/sensor-sol/sparky-t4/solaris11", "text/html", "/sample/" + sampleSHA},
+		{"/host/sparky-t4", "text/html", "<h2>DOSSIER</h2>"},
+		{"/host/sparky-t4/solaris11", "text/html", "Files dropped on sparky-t4"},
+		{"/host/sensor-sol/sparky-t4/solaris11", "text/html", "/file/" + sampleSHA},
 		{"/sessions?password=123456&q=apt-get", "text/html", "203.0.113.42"},
 		{"/stats", "text/html", "MOST OPTIMISTIC CREDENTIALS"},
 		{"/stats.txt", "text/plain", "BOT SHAME TELEMETRY"},
-		{"/awards", "text/html", "HALL OF SHAME"},
-		{"/diff", "text/html", "CULTURE SHOCK DIFF"},
-		{"/samples", "text/html", "CONFISCATED LOOT"},
-		{"/samples?verdict=hostile&q=x86_64", "text/html", "https://sha256.is/" + sampleSHA},
-		{"/sample/" + sampleSHA, "text/html", "net/raw-socket"},
-		{"/sample/" + sampleSHA, "text/html", "Mirai DDoS implant"},
-		{"/sample/" + sampleSHA, "text/html", "https://sha256.is/" + sampleSHA},
-		{"/live", "text/html", "LIVE POLICE SCANNER"},
+		{"/stats", "text/html", `id="shame"`},
+		{"/files", "text/html", "what bots left behind"},
+		{"/files?verdict=hostile&q=x86_64", "text/html", "/file/" + sampleSHA},
+		{"/file/" + sampleSHA, "text/html", "net/raw-socket"},
+		{"/file/" + sampleSHA, "text/html", "Mirai DDoS implant"},
+		{"/file/" + sampleSHA, "text/html", "https://sha256.is/" + sampleSHA},
+		{"/live", "text/html", `id="live-scanner"`},
 		{"/robots.txt", "text/plain", "cousins"},
 		{"/static/style.css", "text/css", "--accent"},
 		{"/static/app.js", "javascript", "EventSource"},
@@ -172,6 +171,24 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		if strings.Contains(body, "\x1b]0;evil") {
 			t.Errorf("GET %s: raw ANSI OSC leaked into output", tc.path)
 		}
+	}
+
+	// Retired URLs redirect permanently; OS Diff is gone.
+	for _, tc := range []struct{ path, want string }{
+		{"/samples?verdict=hostile", "/files?verdict=hostile"},
+		{"/sample/" + sampleSHA, "/file/" + sampleSHA},
+		{"/awards", "/stats#shame"},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.path, http.NoBody))
+		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != tc.want {
+			t.Errorf("GET %s => %d Location=%q, want 301 to %q", tc.path, w.Code, w.Header().Get("Location"), tc.want)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/diff", http.NoBody))
+	if w.Code != http.StatusNotFound {
+		t.Errorf("GET /diff => %d, want 404", w.Code)
 	}
 
 	// Custom 404 check.
@@ -268,10 +285,12 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"hpux", "HP-UX 11iv3", "hpux"},
 		{"irix", "SGI IRIX 6.5", "irix"},
 		{"ultrix", "DEC ULTRIX 4.5", "ultrix"},
+		{"arcaos", "ArcaOS 5.1.2", "os2"},
 		{"openvms", "VSI OpenVMS V9.2 x86_64", "vms"},
 		{"unicos", "UNICOS/mk 10.0.0", "unicos"},
 		{"nextstep", "NeXTSTEP 3.3", "nextstep"},
 		{"plan9", "Plan 9 from Bell Labs (9front amd64)", "plan9"},
+		{"inferno", "Inferno Fourth Edition (hosted emu, Debian 13 amd64)", "inferno"},
 		{"haiku", "Haiku R1/beta5 x86_64", "haiku"},
 		{"beos", "BeOS 5.0.3", "beos"},
 		{"windows11", "Microsoft Windows 11 Pro (x64, RTX 4090)", "windows"},
@@ -481,10 +500,10 @@ func TestLocalTimeMarkup(t *testing.T) {
 		path string
 		want []string
 	}{
-		{"/", []string{`<span class="tz-label">UTC</span>`, `datetime="2026-12-05T15:04:05Z"`, `data-fmt="md-time"`}},
-		{"/s/" + id, []string{`data-fmt="datetime-tz"`, `data-fmt="term-time"`, `datetime="2026-12-05T15:04:06Z"`}},
+		{"/", []string{`datetime="2026-12-05T15:04:05Z"`, `data-fmt="ago"`}},
+		{"/s/" + id, []string{`data-fmt="datetime-tz"`, `title="15:04:06 UTC"`}},
 		{"/sessions", []string{`<span class="tz-label">UTC</span>`, `data-fmt="datetime"`}},
-		{"/hosts", []string{`<span class="tz-label">UTC</span>`, `data-fmt="datetime-short"`}},
+		{"/hosts", []string{`data-fmt="ago"`}},
 		{"/live", []string{`<span class="tz-label">UTC</span>`}},
 		{"/static/app.js", []string{`formatLocalTime`, `localTZLabel`, `localizeLiveLine`}},
 	} {
@@ -657,22 +676,34 @@ func TestProtocolFilter(t *testing.T) {
 		{"postgres", []string{"198.51.100.5"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.6", "198.51.100.7"}},
 		{"docker", []string{"198.51.100.6", "198.51.100.7"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5"}},
 	}
+	// The search page lists remote IPs; the front-page gallery only links to
+	// transcripts, so match those by session ID instead.
+	sidByIP := map[string]string{}
+	for _, s := range seed {
+		sidByIP[s.ip] = `href="/s/` + s.sid + `-`
+	}
 	for _, tc := range cases {
-		for _, target := range []string{"/sessions?proto=" + tc.proto, "/?view=all&proto=" + tc.proto} {
+		for _, target := range []string{"/sessions?proto=" + tc.proto, "/?proto=" + tc.proto} {
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, http.NoBody))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s => %d", target, rec.Code)
 			}
 			body := rec.Body.String()
+			needle := func(ip string) string {
+				if strings.HasPrefix(target, "/?") {
+					return sidByIP[ip]
+				}
+				return ip
+			}
 			for _, want := range tc.wantIPs {
-				if !strings.Contains(body, want) {
-					t.Errorf("GET %s missing expected IP %s", target, want)
+				if !strings.Contains(body, needle(want)) {
+					t.Errorf("GET %s missing session from %s", target, want)
 				}
 			}
 			for _, bad := range tc.hideIPs {
-				if strings.Contains(body, bad) {
-					t.Errorf("GET %s unexpectedly included IP %s", target, bad)
+				if strings.Contains(body, needle(bad)) {
+					t.Errorf("GET %s unexpectedly included session from %s", target, bad)
 				}
 			}
 		}
@@ -747,7 +778,7 @@ func TestSessionEncounterTitleAndOtherSightings(t *testing.T) {
 	for _, want := range []string{
 		"The Unfortunate Tourist meets an open PowerShell",
 		"Tried piping lspci into grep inside Windows 11 PowerShell.",
-		"OTHER TRANSCRIPTS FROM THIS SPECIES",
+		"<h2>SEE ALSO</h2>",
 		"/s/" + vaxID,
 		"vaxstation-01",
 		"NetBSD 10.1/vax",

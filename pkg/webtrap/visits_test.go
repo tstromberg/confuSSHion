@@ -24,6 +24,10 @@ func TestVisitsRecorded(t *testing.T) {
 	get("198.51.100.40:50000", "/", "zgrab/0.x")
 	get("198.51.100.40:50001", "/.env", "zgrab/0.x")
 	get("198.51.100.40:50002", "/wp-login.php", "Mozilla/5.0")
+	postReq := httptest.NewRequest(http.MethodPost, "/boaform/admin/formPing", strings.NewReader("target_addr=127.0.0.1;id&waninf=255"))
+	postReq.RemoteAddr = "198.51.100.40:50003"
+	postReq.Header.Set("User-Agent", "zgrab/0.x")
+	srv.ServeHTTP(httptest.NewRecorder(), postReq)
 	get("203.0.113.9:41000", "/robots.txt", "Googlebot")
 
 	// Nothing is recorded while the visits are under way.
@@ -49,7 +53,14 @@ func TestVisitsRecorded(t *testing.T) {
 			t.Fatalf("events = %d, %v", len(events), err)
 		}
 		out := events[0].Output
-		for _, want := range []string{"3 request(s) to port 3000", "User-Agent: zgrab/0.x", "GET / 200", "GET /.env 404", `GET /wp-login.php 404 host=example.com ua="Mozilla/5.0"`} {
+		for _, want := range []string{
+			"4 request(s) to port 3000",
+			"User-Agent: zgrab/0.x",
+			"GET / 200",
+			"GET /.env 404",
+			`GET /wp-login.php 404 host=example.com ua="Mozilla/5.0"`,
+			`POST /boaform/admin/formPing 405 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
+		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("visit transcript missing %q:\n%s", want, out)
 			}
@@ -66,14 +77,14 @@ func TestVisitsBounded(t *testing.T) {
 	for i := range maxVisitLines + 10 {
 		req := httptest.NewRequest(http.MethodGet, "/"+strconv.Itoa(i), http.NoBody)
 		req.RemoteAddr = "198.51.100.1:1"
-		vs.note(req, "http", 404, 0)
+		vs.note(req, "http", 404, nil)
 	}
 	// One address is tracked; the rest fill the table, and the last six
 	// requests, from addresses beyond it, are counted as dropped.
 	for i := range maxVisitors + 5 {
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 		req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:1", i>>16&255, i>>8&255, i&255)
-		vs.note(req, "http", 404, 0)
+		vs.note(req, "http", 404, nil)
 	}
 	done, dropped := vs.take(time.Now().UTC(), true)
 	if len(done) != maxVisitors || dropped != 6 {

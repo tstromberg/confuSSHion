@@ -26,6 +26,7 @@ const (
 	maxVisitors    = 4096             // addresses tracked at once, per port
 	maxVisitLines  = 64               // requests listed per visit; more are counted
 	maxVisitTarget = 256              // bytes of a request target kept
+	maxVisitBody   = 512              // bytes of a request body kept per line
 )
 
 // visit is the requests one address made to a port that ran nothing.
@@ -49,7 +50,7 @@ type visits struct {
 }
 
 // note adds a request that ran nothing to its address's visit.
-func (vs *visits) note(r *http.Request, scheme string, status int, bodyLen int) {
+func (vs *visits) note(r *http.Request, scheme string, status int, body []byte) {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
@@ -78,7 +79,7 @@ func (vs *visits) note(r *http.Request, scheme string, status int, bodyLen int) 
 	}
 	v.last = now
 	v.requests++
-	v.rxBytes += int64(bodyLen)
+	v.rxBytes += int64(len(body))
 	if len(v.lines) < maxVisitLines {
 		line := fmt.Sprintf("%s %s %s %d", now.Format(time.TimeOnly), r.Method, target, status)
 		if host := r.Host; host != "" {
@@ -86,6 +87,9 @@ func (vs *visits) note(r *http.Request, scheme string, status int, bodyLen int) 
 		}
 		if ua := r.UserAgent(); ua != v.agent {
 			line += fmt.Sprintf(" ua=%q", ua)
+		}
+		if len(body) > 0 {
+			line += fmt.Sprintf(" body=%q", formatBodyPreview(body, maxVisitBody))
 		}
 		v.lines = append(v.lines, line)
 	}
@@ -123,7 +127,8 @@ func (s *Server) recordVisits(ctx context.Context, all bool) {
 		if more := v.requests - len(v.lines); more > 0 {
 			fmt.Fprintf(&b, "... and %d more\n", more)
 		}
-		klog.Infof("webtrap %s visit from=%s port=%d requests=%d first=%q", v.scheme, v.remote, s.Port, v.requests, v.login)
+		klog.Infof("webtrap %s visit from=%s port=%d requests=%d rx=%dB first=%q",
+			v.scheme, v.remote, s.Port, v.requests, v.rxBytes, v.login)
 		s.Runner.Exec(ctx, holodeck.ExecRequest{
 			RemoteAddr: v.remote, LocalAddr: v.local, AuthMethod: v.scheme + "/visit",
 			ClientVersion: v.agent, LoginCommand: v.login, HTTPExchange: b.String(), RXBytes: v.rxBytes,

@@ -102,18 +102,20 @@ TELNET_PORT ?=
 WEB_PORT ?=
 WEB_TLS_PORT ?=
 PG_PORT ?=
+STYX_PORT ?=
 WEB_PORTS ?=
 RUN_PORT_FLAGS = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",) \
 	$(if $(WEB_PORT),--web-port="$(WEB_PORT)",) \
 	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",) \
 	$(if $(PG_PORT),--pg-port="$(PG_PORT)",) \
+	$(if $(STYX_PORT),--styx-port="$(STYX_PORT)",) \
 	$(if $(WEB_PORTS),--web-ports="$(WEB_PORTS)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 DEPLOY_ENV = HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" \
-	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" PG_PORT="$(PG_PORT)" \
+	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" PG_PORT="$(PG_PORT)" STYX_PORT="$(STYX_PORT)" \
 	$(if $(filter-out undefined,$(origin WEB_EXTRA_PORTS)),WEB_EXTRA_PORTS="$(WEB_EXTRA_PORTS)",) \
 	LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)"
+	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(NTFY_TOPIC)" SUDO="$(SUDO)"
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
 HTTP_PORT ?= 18080
@@ -134,8 +136,10 @@ HOSTNAME_REDSTAR ?= pyongyang-srv01
 HOSTNAME_NETBSD_VAX ?= vaxstation-01
 HOSTNAME_AIX ?= p9-lpar01
 HOSTNAME_PLAN9 ?= glenda
+HOSTNAME_INFERNO ?= virgil
 HOSTNAME_OPENVMS ?= VMSNODE
 HOSTNAME_ULTRIX ?= ds5000-01
+HOSTNAME_ARCAOS ?= warpgw01
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
@@ -154,13 +158,15 @@ REDSTAR_DB ?= out/redstar.db
 NETBSD_VAX_DB ?= out/netbsd-vax.db
 AIX_DB ?= out/aix.db
 PLAN9_DB ?= out/plan9.db
+INFERNO_DB ?= out/inferno.db
 OPENVMS_DB ?= out/openvms.db
 ULTRIX_DB ?= out/ultrix.db
+ARCAOS_DB ?= out/arcaos.db
 MASTER_DB ?= out/master.db
 MASTER_HOST ?= 127.0.0.1
 MASTER_PORT ?= 8090
 PUBLIC_URL ?= https://bots.atomdrift.org
-SITE_TITLE ?= bots.atomdrift.org
+SITE_TITLE ?=
 BUILD ?= build
 RUN ?= bots
 HOST_KEY ?=
@@ -177,6 +183,7 @@ LOCAL_OPENSUSE_LEAP_BASE = $(if $(wildcard base-opensuse-leap/base.mounts),--bas
 LOCAL_ALMALINUX_UA_BASE = $(if $(wildcard base-almalinux-ua/base.mounts),--base=base-almalinux-ua/base.mounts,)
 LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
 LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
+LOCAL_INFERNO_BASE = $(if $(wildcard base-inferno/base.mounts),--base=base-inferno/base.mounts,)
 
 .PHONY: run
 run:
@@ -400,6 +407,15 @@ run-plan9:
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
+.PHONY: run-inferno
+run-inferno:
+	@mkdir -p "$(dir $(INFERNO_DB))"
+	GOTOOLCHAIN=auto go run . --dist=inferno --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_INFERNO)" --db="$(INFERNO_DB)" $(LOCAL_INFERNO_BASE) \
+		--styx-port="$(or $(STYX_PORT),6666)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
 .PHONY: run-openvms
 run-openvms:
 	@mkdir -p "$(dir $(OPENVMS_DB))"
@@ -413,6 +429,14 @@ run-ultrix:
 	@mkdir -p "$(dir $(ULTRIX_DB))"
 	GOTOOLCHAIN=auto go run . --dist=ultrix --listen="$(LISTEN)" --port="$(RUN_PORT)" \
 		--hostname="$(HOSTNAME_ULTRIX)" --db="$(ULTRIX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-arcaos
+run-arcaos:
+	@mkdir -p "$(dir $(ARCAOS_DB))"
+	GOTOOLCHAIN=auto go run . --dist=arcaos --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_ARCAOS)" --db="$(ARCAOS_DB)" \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
 
@@ -492,6 +516,10 @@ deploy-aix:
 deploy-plan9:
 	$(DEPLOY_ENV) HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" ./hacks/deploy-plan9.sh
 
+.PHONY: deploy-inferno
+deploy-inferno:
+	$(DEPLOY_ENV) HOSTNAME_INFERNO="$(HOSTNAME_INFERNO)" ./hacks/deploy-inferno.sh
+
 .PHONY: deploy-openvms
 deploy-openvms:
 	$(DEPLOY_ENV) HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" ./hacks/deploy-openvms.sh
@@ -499,6 +527,10 @@ deploy-openvms:
 .PHONY: deploy-ultrix
 deploy-ultrix:
 	$(DEPLOY_ENV) HOSTNAME_ULTRIX="$(HOSTNAME_ULTRIX)" ./hacks/deploy-ultrix.sh
+
+.PHONY: deploy-arcaos
+deploy-arcaos:
+	$(DEPLOY_ENV) HOSTNAME_ARCAOS="$(HOSTNAME_ARCAOS)" ./hacks/deploy-arcaos.sh
 
 .PHONY: build-master
 build-master:

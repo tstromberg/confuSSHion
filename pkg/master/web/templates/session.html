@@ -1,209 +1,122 @@
 {{define "content"}}
-<section class="box">
-  <div class="box-title">
-    <span>
-      {{if .Session.SessionTitle}}
-        <strong>{{.Session.SessionTitle}}</strong>
-        · <a class="badge" href="/bot/{{.Session.PersonalityHash}}">{{.Session.PersonalityName}}</a>
-      {{else}}
-        <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
-      {{end}}
-      {{if .Session.PersonalityLatin}}<span class="latin">({{.Session.PersonalityLatin}})</span>{{end}}
-      {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
-    </span>
-    <span class="dossier-actions">
-      <button type="button" class="btn" id="toggle-ts">Hide times</button>
-      <a class="btn" href="/s/{{.Session.ID}}.txt">Raw .txt</a>
-    </span>
-  </div>
-
-  {{if .Session.PersonalityRoast}}
-  <p class="roast session-roast">"{{.Session.PersonalityRoast}}"</p>
-  {{end}}
-
-  <div class="dossier-grid">
-      <div class="dossier-key">VICTIM</div>
-      <div>
-        <a href="{{hostURL .Session.Sensor .Session.Hostname .Session.Env}}"><strong>{{.Session.Hostname}}</strong></a>
-        · <a href="/sessions?os={{qesc .Session.Env}}">{{.Session.OS}} ({{.Session.Arch}})</a>
-      </div>
-
-      <div class="dossier-key">SUSPECT</div>
-      <div>
-        <a href="/ip/{{.Session.RemoteIP}}"><strong>{{.Session.RemoteIP}}</strong></a>
-        {{if .Session.ClientVersion}} · <a class="muted" href="/sessions?client={{qesc .Session.ClientVersion}}">{{cleanLine .Session.ClientVersion}}</a>{{end}}
-      </div>
-
-      <div class="dossier-key">LOGIN</div>
-      <div>
-        <a href="/sessions?user={{qesc .Session.User}}"><code>{{.Session.User}}</code></a>
-        :
-        {{if .Session.Password}}
-          <a href="/sessions?password={{qesc .Session.Password}}"><code>{{cleanLine .Session.Password}}</code></a>
-          <a class="badge" href="/sessions?cred={{qesc (printf "%s:%s" .Session.User .Session.Password)}}">find same login</a>
-        {{else}}
-          <span class="muted">&lt;no password&gt;</span>
-        {{end}}
-        {{$p := proto .Session.AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
-        <span class="muted">via {{if .Session.AuthMethod}}{{.Session.AuthMethod}}{{else}}ssh{{end}}{{if gt .RejectedAuth 0}} · <span class="err">{{.RejectedAuth}} rejected try{{if gt .RejectedAuth 1}}s{{end}}</span>{{end}}</span>
-      </div>
-
-      <div class="dossier-key">SESSION</div>
-      <div>
-        {{localTime .Session.StartTime "datetime-tz"}} ·
-        <strong>{{durMS .Session.DurationMS}}</strong>
-        {{if gt .Session.LoginCount 1}} · <strong>{{.Session.LoginCount}} logins</strong>{{end}} ·
-        {{.Session.CommandCount}} cmd{{if ne .Session.CommandCount 1}}s{{end}} ·
-        <span class="{{if gt .Session.ErrorCount 0}}err{{else}}muted{{end}}">{{.Session.ErrorCount}} error{{if ne .Session.ErrorCount 1}}s{{end}}</span>
-        {{if gt .Session.LLMCalls 0}} · {{.Session.LLMCalls}} LLM response{{if ne .Session.LLMCalls 1}}s{{end}}{{end}}
-        · <a href="/bot/{{.Session.PersonalityHash}}">{{.Session.PersonalityCount}} sighting{{if ne .Session.PersonalityCount 1}}s{{end}}</a>
-      </div>
-
-      {{if .Session.Badges}}
-      <div class="dossier-key">BADGES</div>
-      <div class="badge-list">
-        {{range .Session.Badges}}
-        <div class="badge-explain">
-          <a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>
-          <span class="muted">{{badgeReason . $.Session}}</span>
-        </div>
-        {{end}}
-      </div>
-      {{end}}
-
-      {{if .Session.SampleViews}}
-      <div class="dossier-key">DROPPED FILES</div>
-      <div>
-        {{range .Session.SampleViews}}
-          <div>
-            {{range .Refs}}<code>{{cleanLine .Label}}</code>{{end}}
-            {{if .FileType}}<span class="badge">{{cleanLine .FileType}}</span>{{end}}
-            ({{bytesFmt .Size}}) &rarr;
-            <a href="/sample/{{.SHA256}}"><code>{{shortHash .SHA256}}...</code></a>
-            <a class="badge" href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer">sha256.is &nearr;</a>
-            <span class="badge {{verdictClass .Outcome}}">{{if .Outcome}}{{.Outcome}}{{else}}pending{{end}}</span>
-            {{if .Reason}}<span class="muted">{{cleanLine .Reason}}</span>{{end}}
-            {{range .Findings}}<span class="badge {{verdictClass .CritLabel}}" title="{{.Desc}}">{{.ID}}</span>{{end}}
-            {{if .LLMDesc}}<div class="roast">{{.LLMDesc}}</div>{{end}}
-          </div>
-        {{end}}
-      </div>
-      {{end}}
+{{$s := .Session}}
+<section class="man">
+  <h2>NAME</h2>
+  <div>
+    <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
+    <p class="muted">
+      {{with dignityScore $s.PersonalityDignity}}<b>{{.}}</b> dignity{{end}}{{with dignityQuip $s.PersonalityDignity}} — {{.}}{{end}}
+      {{if $s.PersonalityLatin}} · <i>{{$s.PersonalityLatin}}</i>{{end}}
+      {{if $s.SessionTitle}} · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{end}}
+      · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
+    </p>
   </div>
 </section>
 
-{{$skin := osTermTheme .Session.Env .Session.OS}}
-{{$menu := osTermMenu .Session.Env .Session.OS}}
-{{$menuRight := osTermMenuRight .Session.Env .Session.OS}}
-<div class="os-term os-term-tall" data-os-term="{{$skin}}" role="region" aria-label="{{osTermLabel .Session.Env .Session.OS}} output">
-  <div class="os-term-titlebar" aria-hidden="true">
-    <span class="os-term-left-ctrl"></span>
-    <span class="os-term-title">{{osTermTitle .Session.Env .Session.OS .Session.User .Session.Hostname}}</span>
-    <span class="os-term-right-ctrl"></span>
-  </div>
-  {{if $menu}}
-  <div class="os-term-menubar" aria-hidden="true">
-    <span>{{$menu}}</span>
-    {{if $menuRight}}<span>{{$menuRight}}</span>{{end}}
-  </div>
-  {{end}}
-  <div class="os-term-viewport">
-    <div class="os-term-scroll os-term-scroll-left" aria-hidden="true"><span class="os-term-thumb"></span></div>
-    <div class="terminal-body os-term-body" id="terminal-dump">{{if .Events}}{{range .Events}}{{if .Reconnect}}<div class="term-line muted"><span class="term-ts">{{localTime .TS "term-time"}}</span><span>--- reconnect #{{.LoginNum}} ---</span></div>{{end}}<div class="term-line"><span class="term-ts">{{localTime .TS "term-time"}}</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Session.Env $.Session.OS $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
-{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>{{end}}{{end}}</span></div>{{end}}{{else}}<span class="term-prompt">&lt;no terminal output — bot logged in, stared into the abyss, and immediately disconnected&gt;</span>{{end}}</div>
-    <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
-  </div>
+{{if $s.PersonalityRoast}}
+<section class="man">
+  <h2>DESCRIPTION</h2>
+  <p class="prose">{{$s.PersonalityRoast}}</p>
+</section>
+{{end}}
+
+<section class="man">
+  <h2>LOGIN</h2>
+  <p class="facts">
+    {{$p := proto $s.AuthMethod}}
+    <span>{{if $s.Password}}<a href="/sessions?cred={{qesc (printf "%s:%s" $s.User $s.Password)}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{qesc $s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
+    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if $s.ClientVersion}} · <a href="/sessions?client={{qesc $s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
+    <span>onto <a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{$s.Hostname}}</a> · {{$s.OS}}</span>
+    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
+  </p>
+</section>
+
+<div class="transcript">
+  <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
+  {{template "term" .Term}}
 </div>
 
-{{if .Session.AuthAttempts}}
-<section class="box">
-  <div class="box-title">
-    <span>CREDENTIALS TRIED ({{len .Session.AuthAttempts}} attempt{{if ne (len .Session.AuthAttempts) 1}}s{{end}} on {{.Session.Hostname}})</span>
-    <a class="btn" href="/ip/{{.Session.RemoteIP}}">All history for {{.Session.RemoteIP}} &rarr;</a>
-  </div>
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Username</th><th>Password / Key</th><th>Method</th><th>Result</th></tr></thead>
-    <tbody>
-      {{range .Session.AuthAttempts}}
-      <tr>
-        <td class="muted">{{localTime .TS "time"}}</td>
-        <td><a href="/sessions?user={{qesc .User}}"><code>{{cleanLine .User}}</code></a></td>
-        <td>
-          {{if .Secret}}
-            {{if eq .Method "publickey"}}
-              <code>{{cleanLine .Secret}}</code>
-            {{else}}
-              <a href="/sessions?password={{qesc .Secret}}"><code>{{cleanLine .Secret}}</code></a>
-            {{end}}
-          {{else}}
-            <span class="muted">&lt;empty&gt;</span>
-          {{end}}
-        </td>
-        <td class="muted">{{if .Method}}{{.Method}}{{else}}password{{end}}</td>
-        <td><span class="badge {{if .Accepted}}badge-benign{{else}}badge-hostile{{end}}">{{if .Accepted}}ACCEPTED{{else}}REJECTED{{end}}</span></td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
+{{if $s.SampleViews}}
+<section class="man">
+  <h2>FILES</h2>
+  <div class="stack">
+    {{range $s.SampleViews}}
+    <p>
+      {{range .Refs}}<b>{{cleanLine .Label}}</b> {{end}}
+      <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a>
+      {{template "verdict" .Outcome}}
+      <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · <a href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">sha256.is</a></span>
+      {{if .LLMDesc}}<br><span class="muted">{{.LLMDesc}}</span>{{end}}
+    </p>
+    {{end}}
   </div>
 </section>
 {{end}}
 
-{{if .OtherSightings}}
-<section class="box">
-  <div class="box-title">
-    <span>OTHER TRANSCRIPTS FROM THIS SPECIES ({{len .OtherSightings}} of {{.Session.PersonalityCount}} sightings)</span>
-    <span>
-      <a class="btn" href="/bot/{{.Session.PersonalityHash}}">Species dossier &rarr;</a>
-      <a class="btn" href="/diff?bot={{.Session.PersonalityHash}}">Compare OSes &rarr;</a>
-    </span>
-  </div>
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Victim</th><th>Suspect</th><th>Login</th><th>Dur</th><th>Cmd / Err</th><th>Transcript</th></tr></thead>
-    <tbody>
-      {{range .OtherSightings}}
-      <tr>
-        <td class="muted">{{localTime .StartTime "datetime"}}</td>
-        <td>
-          <a href="{{hostURL .Sensor .Hostname .Env}}"><strong>{{.Hostname}}</strong></a>
-          <div class="muted">{{.OS}}</div>
-        </td>
-        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td>
-          {{$p := proto .AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
-          <a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a>
-        </td>
-        <td>{{durMS .DurationMS}}</td>
-        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
-        <td><a class="btn" href="/s/{{.ID}}">Open &rarr;</a></td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  </div>
+{{if $s.Badges}}
+<section class="man">
+  <h2>NOTES</h2>
+  <ul class="notes">
+    {{range $s.Badges}}<li><a href="/sessions?badge={{qesc .}}"><b>{{badgeLabel .}}</b></a> — {{badgeReason . $s}}</li>{{end}}
+  </ul>
 </section>
 {{end}}
 
-<details class="forensics">
-  <summary>Technical Details (session #{{.Session.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHRequests}} · {{len .SSHRequests}} SSH request{{if ne (len .SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt .Session.RXBytes}} rx / {{bytesFmt .Session.TXBytes}} tx)</summary>
-  <p class="muted">
-    Remote: <code>{{.Session.RemoteAddr}}</code> ·
-    Node: <code>#{{shortHash .Session.Sensor}}</code> ·
-    Species hash: <code>#{{.Session.PersonalityHash}}</code>
-  </p>
-  {{if .Session.PublicKey}}
-    <p><strong>Public Key:</strong> <code>{{cleanLine .Session.PublicKey}}</code></p>
-  {{end}}
-  {{if gt (len .Session.Logins) 1}}
-    {{$mp := proto .Session.AuthMethod}}
-    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len .Session.Logins}})</h4>
+{{if $s.AuthAttempts}}
+<section class="man">
+  <h2>TRIED</h2>
+  <details class="fold">
+    <summary>{{len $s.AuthAttempts}} credential{{if ne (len $s.AuthAttempts) 1}}s{{end}} tried on {{$s.Hostname}}{{if gt .RejectedAuth 0}}, {{.RejectedAuth}} rejected{{end}}</summary>
     <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Start (<span class="tz-label">UTC</span>)</th><th>Dur</th><th>SID</th><th>Remote</th><th>Client</th><th>Exec</th></tr></thead>
+    <table class="rows">
+      <thead><tr><th>time</th><th>user</th><th>password / key</th><th>method</th><th>result</th></tr></thead>
       <tbody>
-        {{range .Session.Logins}}
+        {{range $s.AuthAttempts}}
+        <tr>
+          <td class="muted">{{localTime .TS "time"}}</td>
+          <td><a href="/sessions?user={{qesc .User}}">{{cleanLine .User}}</a></td>
+          <td>{{if .Secret}}{{if eq .Method "publickey"}}{{cleanLine .Secret}}{{else}}<a href="/sessions?password={{qesc .Secret}}">{{cleanLine .Secret}}</a>{{end}}{{else}}<span class="muted">&lt;empty&gt;</span>{{end}}</td>
+          <td class="muted">{{if .Method}}{{.Method}}{{else}}password{{end}}</td>
+          <td>{{if .Accepted}}<b>accepted</b>{{else}}<span class="muted">rejected</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+  </details>
+</section>
+{{end}}
+
+{{if .Others}}
+<section class="man">
+  <h2>SEE ALSO</h2>
+  <div>
+    <div class="gallery gallery-3">
+      {{range .Others}}
+      <a class="card" href="/s/{{.ID}}">
+        <div class="card-win">{{template "term" .Term}}</div>
+        <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
+        <div class="card-line">{{.Hostname}} · {{.CommandCount}} cmds</div>
+      </a>
+      {{end}}
+    </div>
+    <p class="more"><a href="/bot/{{$s.PersonalityHash}}">all {{$s.PersonalityCount}} sightings &rarr;</a></p>
+  </div>
+</section>
+{{end}}
+
+<details class="fold forensics">
+  <summary>Technical details (session #{{$s.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHRequests}} · {{len .SSHRequests}} SSH request{{if ne (len .SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt $s.RXBytes}} rx / {{bytesFmt $s.TXBytes}} tx)</summary>
+  <p class="muted">remote <code>{{$s.RemoteAddr}}</code> · node <code>#{{shortHash $s.Sensor}}</code> · species <code>#{{$s.PersonalityHash}}</code></p>
+  {{if $s.PublicKey}}<p class="muted">public key <code>{{cleanLine $s.PublicKey}}</code></p>{{end}}
+  {{if gt (len $s.Logins) 1}}
+    {{$mp := proto $s.AuthMethod}}
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len $s.Logins}})</h4>
+    <div class="table-scroll">
+    <table class="rows">
+      <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th><th>client</th><th>exec</th></tr></thead>
+      <tbody>
+        {{range $s.Logins}}
         <tr>
           <td class="muted">{{localTime .StartTime "datetime"}}</td>
           <td>{{durMS .DurationMS}}</td>
@@ -220,15 +133,11 @@
   {{if .HTTPHeaders}}
     <h4>Client HTTP Headers</h4>
     <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Header</th><th>Value</th></tr></thead>
+    <table class="rows">
+      <thead><tr><th>time</th><th>header</th><th>value</th></tr></thead>
       <tbody>
         {{range .HTTPHeaders}}
-        <tr>
-          <td class="muted">{{localTime .TS "time"}}</td>
-          <td><code>{{cleanLine .Name}}</code></td>
-          <td><code>{{cleanLine .Value}}</code></td>
-        </tr>
+        <tr><td class="muted">{{localTime .TS "time"}}</td><td><code>{{cleanLine .Name}}</code></td><td><code>{{cleanLine .Value}}</code></td></tr>
         {{end}}
       </tbody>
     </table>
@@ -237,16 +146,11 @@
   {{if .SSHRequests}}
     <h4>SSH Channel Requests</h4>
     <div class="table-scroll">
-    <table class="term-table">
-      <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Type</th><th>Value</th><th>Reply?</th></tr></thead>
+    <table class="rows">
+      <thead><tr><th>time</th><th>type</th><th>value</th><th>reply?</th></tr></thead>
       <tbody>
         {{range .SSHRequests}}
-        <tr>
-          <td class="muted">{{localTime .TS "time"}}</td>
-          <td><code>{{.Type}}</code></td>
-          <td><code>{{cleanLine .Value}}</code></td>
-          <td>{{.WantReply}}</td>
-        </tr>
+        <tr><td class="muted">{{localTime .TS "time"}}</td><td><code>{{.Type}}</code></td><td><code>{{cleanLine .Value}}</code></td><td>{{.WantReply}}</td></tr>
         {{end}}
       </tbody>
     </table>

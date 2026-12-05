@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
@@ -26,6 +27,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -131,6 +133,7 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("aix", func() (env.Persona, error) { return aix73.New(nil, aix73.Config{}) }),
 		mustNew("openvms", func() (env.Persona, error) { return openvms.New(nil, openvms.Config{}) }),
 		mustNew("ultrix", func() (env.Persona, error) { return ultrix.New(nil, ultrix.Config{}) }),
+		mustNew("arcaos", func() (env.Persona, error) { return arcaos.New(nil, arcaos.Config{}) }),
 	}
 	for _, p := range supported {
 		info := p.Info()
@@ -147,6 +150,7 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("openbsd-arm64", func() (env.Persona, error) { return openbsdarm64.New(emptyBase(), openbsdarm64.Config{}) }),
 		mustNew("windows11", func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) }),
 		mustNew("plan9", func() (env.Persona, error) { return plan9.New(emptyBase(), plan9.Config{}) }),
+		mustNew("inferno", func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) }),
 	}
 	for _, p := range unsupported {
 		info := p.Info()
@@ -380,5 +384,43 @@ func TestTelnetOpenVMSDCLSession(t *testing.T) {
 
 	if !strings.Contains(string(out), "logged out") {
 		t.Errorf("expected OpenVMS logout message, got %q", string(out))
+	}
+}
+
+func TestTelnetArcaOSCMDSession(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	arcaEnv, err := arcaos.New(nil, arcaos.Config{})
+	if err != nil {
+		t.Fatalf("init arcaos: %v", err)
+	}
+	h := New(Config{Store: st, Env: arcaEnv, AuthBehavior: AuthFirst, AuthDelay: false})
+
+	srvConn, cliConn := newTelnetPipe("198.51.100.42")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	readUntil(t, cliConn, "login: ")
+	mustWriteStr(t, cliConn, "operator\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "operator\r\n")
+	readUntil(t, cliConn, "]")
+
+	mustWriteStr(t, cliConn, "ver\r\n")
+	if out := readUntil(t, cliConn, "]"); !strings.Contains(out, "The Operating System/2 Version is 4.50") {
+		t.Errorf("ver output = %q", out)
+	}
+	mustWriteStr(t, cliConn, "exit\r\n")
+	if _, err := io.ReadAll(cliConn); err != nil {
+		t.Fatalf("read ArcaOS output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
 	}
 }

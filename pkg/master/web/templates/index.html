@@ -1,99 +1,23 @@
 {{define "content"}}
-{{if .Stats}}
-<div class="ticker">
-  <a href="/sessions"><strong>{{.Stats.TotalSessions}}</strong> sessions</a>
-  <a href="/stats"><strong>{{wastedFmt .Stats.TotalWastedSec}}</strong> bot time wasted</a>
-  <a href="/bots"><strong>{{.Stats.TotalSpecies}}</strong> bot species</a>
-  <a href="/samples"><strong>{{.Stats.TotalSamples}}</strong> files captured</a>
-</div>
-{{end}}
-
-{{if .Featured}}
-<section class="box featured">
-  <div class="box-title">
-    <span>FEATURED :: <a href="/bot/{{.Featured.PersonalityHash}}">{{.Featured.PersonalityName}}</a></span>
-    <a class="btn" href="/s/{{.Featured.ID}}">Open terminal &rarr;</a>
-  </div>
-  <p class="roast">"{{.Featured.PersonalityRoast}}"</p>
-  <div class="muted">
-    <a href="/ip/{{.Featured.RemoteIP}}">{{.Featured.RemoteIP}}</a>
-    logged in as
-    <a href="/sessions?user={{qesc .Featured.User}}"><code>{{.Featured.User}}</code></a>:<a href="/sessions?password={{qesc .Featured.Password}}"><code>{{if .Featured.Password}}{{cleanLine .Featured.Password}}{{else}}&lt;empty&gt;{{end}}</code></a>
-    on <a href="{{hostURL .Featured.Sensor .Featured.Hostname .Featured.Env}}">{{.Featured.Hostname}}</a> ({{.Featured.OS}})
-    · {{durMS .Featured.DurationMS}} · {{.Featured.CommandCount}} cmds / {{.Featured.ErrorCount}} errs
-    {{range .Featured.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}
-  </div>
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>bots</b>{{with .Stats}} — {{.TotalSessions}} sessions. {{.TotalSpecies}} species. {{wastedFmt .TotalWastedSec}} of their time, wasted.{{else}} — behaving badly.{{end}}</p>
 </section>
-{{end}}
 
-<div class="tabs">
-  <a href="/?view=interesting{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "interesting"}}class="active"{{end}}>Interesting</a>
-  <a href="/?view=unique{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "unique"}}class="active"{{end}}>Unique Species</a>
-  <a href="/?view=funny{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "funny"}}class="active"{{end}}>Funniest</a>
-  <a href="/?view=longest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "longest"}}class="active"{{end}}>Longest</a>
-  <a href="/?view=all{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "all"}}class="active"{{end}}>All Sessions</a>
-  <a href="/sessions{{if .Proto}}?proto={{.Proto}}{{end}}">Filter &amp; Search &rarr;</a>
-</div>
-
-<div class="tabs" role="navigation" aria-label="Filter by protocol">
-  <a href="/?view={{.View}}" {{if eq .Proto ""}}class="active"{{end}}>All Protocols</a>
-  <a href="/?view={{.View}}&amp;proto=ssh" {{if eq .Proto "ssh"}}class="active"{{end}}>SSH</a>
-  <a href="/?view={{.View}}&amp;proto=telnet" {{if eq .Proto "telnet"}}class="active"{{end}}>Telnet</a>
-  <a href="/?view={{.View}}&amp;proto=http" {{if eq .Proto "http"}}class="active"{{end}}>HTTP</a>
-  <a href="/?view={{.View}}&amp;proto=https" {{if eq .Proto "https"}}class="active"{{end}}>HTTPS</a>
-  <a href="/?view={{.View}}&amp;proto=postgres" {{if eq .Proto "postgres"}}class="active"{{end}}>Postgres</a>
-  <a href="/?view={{.View}}&amp;proto=docker" {{if eq .Proto "docker"}}class="active"{{end}}>Docker</a>
-</div>
-
-<section class="box">
-  <div class="box-title">
-    <span>RECENT SESSIONS</span>
-    <span class="muted">click any row to inspect terminal output &amp; credentials</span>
-  </div>
-  {{if .Sessions}}
-  <div class="table-scroll">
-  <table class="term-table">
-    <thead>
-      <tr>
-        <th>Time (<span class="tz-label">UTC</span>)</th>
-        <th>Bot Species</th>
-        <th>Suspect</th>
-        <th>Login</th>
-        <th>Victim</th>
-        <th>Dur</th>
-        <th>Cmd / Err</th>
-        <th>Badges</th>
-      </tr>
-    </thead>
-    <tbody>
-      {{range .Sessions}}
-      <tr>
-        <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "md-time"}}</a></td>
-        <td>
-          {{if .IsNewSpecies}}<span class="badge badge-new">NEW</span>{{end}}
-          <a href="/s/{{.ID}}"><strong>{{.PersonalityName}}</strong></a>
-        </td>
-        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td>
-          {{$p := proto .AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
-          <a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a>
-        </td>
-        <td>
-          <a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a>
-          <div class="muted">{{.OS}}</div>
-        </td>
-        <td>{{durMS .DurationMS}}{{if gt .LoginCount 1}}<div class="muted">{{.LoginCount}} logins</div>{{end}}</td>
-        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
-        <td>
-          {{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}
-        </td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
-  </div>
-  {{else}}
-  <p class="muted">No sessions recorded yet.</p>
-  {{end}}
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <p class="synopsis">
+    <b>bots</b> [
+    <a href="/?view=latest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "latest"}}aria-current="true"{{end}}>latest</a>
+    <a href="/?view=funny{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "funny"}}aria-current="true"{{end}}>funniest</a>
+    <a href="/?view=longest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "longest"}}aria-current="true"{{end}}>longest</a>
+    ] [ --proto
+    <a href="/?view={{.View}}" {{if eq .Proto ""}}aria-current="true"{{end}}>all</a>
+    {{range .Protos}}<a href="/?view={{$.View}}&amp;proto={{.}}" {{if eq $.Proto .}}aria-current="true"{{end}}>{{.}}</a> {{end}}]
+  </p>
 </section>
+
+{{template "gallery" .Cards}}
+
+{{if .Cards}}<p class="more"><a href="{{.MoreURL}}">more &rarr;</a></p>{{end}}
 {{end}}
