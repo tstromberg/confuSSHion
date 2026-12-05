@@ -157,6 +157,8 @@ func PortableCommands() map[string]shell.Command {
 		"awk":       cmdAwk,
 		"date":      cmdDate,
 		"whoami":    cmdWhoami,
+		"logname":   cmdWhoami,
+		"groups":    cmdGroups,
 		"crontab":   cmdCrontab,
 		"man":       cmdMan,
 		"apropos":   cmdMan,

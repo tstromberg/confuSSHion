@@ -488,10 +488,26 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	vprocs := shell.ListProcs(p.Sh.FS)
+	total := 24 + len(vprocs)
 	p.Printf("load averages:  0.05,  0.07,  0.04    %s.%s %s\n",
 		e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
-	p.Printf("24 processes: 23 idle, 1 on processor\n")
-	p.Printf("Memory: Real: 214M/982M act/tot Free: 2912M Cache: 612M Swap: 0K/1024M\n")
+	p.Printf("%d processes: %d idle, 1 on processor\n", total, total-1)
+	p.Printf("CPU states:  0.2%% user,  0.0%% nice,  0.3%% sys,  0.0%% spin,  0.0%% intr, 99.5%% idle\n")
+	p.Printf("Memory: Real: 214M/982M act/tot Free: 2912M Cache: 612M Swap: 0K/1024M\n\n")
+	p.Printf("  PID USERNAME PRI NICE  SIZE   RES STATE     WAIT      TIME    CPU COMMAND\n")
+	p.Printf("    1 root      10    0  912K  724K idle      wait      0:01  0.00%% init\n")
+	p.Printf("  214 _syslogd   2    0 1420K 2180K idle      kqread    0:03  0.00%% syslogd\n")
+	p.Printf("  268 _pflogd    4    0  880K 1120K sleep/0   bpf       0:02  0.00%% pflogd\n")
+	p.Printf("  388 _ntp       2    0 1180K 1940K sleep/0   poll      0:08  0.00%% ntpd\n")
+	p.Printf("  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00%% sshd\n")
+	p.Printf("  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00%% cron\n")
+	for _, vp := range vprocs {
+		p.Printf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s\n",
+			vp.PID, vp.User, path.Base(vp.Cmd))
+	}
+	p.Printf("%5d %-8s  18    0 1240K 2120K idle      sigsusp   0:00  0.00%% ksh\n", p.Sh.PID, p.Sh.FS.User)
+	p.Printf("%5d %-8s  28    0 1560K 2480K onproc/0  -         0:00  0.05%% top\n", p.PID, p.Sh.FS.User)
 	return 0
 }
 
@@ -550,13 +566,16 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	u, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	extra := ""
-	if u.Name == "ops" {
-		extra = ", 0(wheel)"
-	}
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s\n", u.UID, u.Name, u.GID, u.Group, u.GID, u.Group, extra)
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		u, _ := e.LookupPersonaUser(name)
+		info := shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
+		if u.Name == "ops" {
+			info.ExtraGroups = ", 0(wheel)"
+			info.ExtraGIDs = "0"
+			info.ExtraNames = "wheel"
+		}
+		return info
+	})
 }
 
 func cmdLs(_ context.Context, p *shell.Proc) int {
@@ -645,8 +664,7 @@ func cmdStat(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: permission denied")
-	return 1
+	return shell.RunPasswd(p, "")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

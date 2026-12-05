@@ -302,7 +302,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{"ifconfig", "route", "mount", "umount", "setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat"} {
 		putExec("/etc/" + name)
 	}
-	for _, name := range []string{"uptime", "w", "whoami", "which", "vmstat", "netstat", "ftp", "telnet", "crontab"} {
+	for _, name := range []string{"uptime", "w", "whoami", "logname", "groups", "which", "vmstat", "netstat", "ftp", "telnet", "crontab"} {
 		putExec("/usr/ucb/" + name)
 	}
 	for _, name := range []string{"uerf"} {

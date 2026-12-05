@@ -90,7 +90,7 @@ var (
 	llmKeyFileFlag      = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
 	atomdriftURLFlag    = flag.String("atomdrift-url", atomdrift.DefaultURL, "Atomdrift Beamline API base URL (empty disables uploads)")
 	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
-	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic name (e.g. confusshion) or full URL for real-time alerts (empty disables)")
+	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic or URL for new Atomdrift payload alerts (empty disables)")
 	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
 	masterURLFlag       = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
 	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
@@ -218,9 +218,6 @@ func run() error {
 		RequirePubKey:   *publicKeyAuthFlag,
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
-		OnCommand: func(sess *store.Session, cmd string) {
-			notifyCommand(notifier, sysHost, sess, cmd)
-		},
 		OnSample: func(samplePath, sourceURL string, digest, data []byte) {
 			if uploader != nil {
 				uploader.EnqueueSample(samplePath, sourceURL, digest, data)
@@ -422,9 +419,6 @@ func buildUploader(
 		}
 		notifyVerdict(notifier, notifyHost(), digest, verdict)
 	})
-	uploader.OnError = func(digest []byte, samplePath string, size int, upErr error) {
-		notifySampleError(notifier, notifyHost(), samplePath, digest, size, upErr)
-	}
 	uploader.Start(ctx)
 	log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
 	return uploader, nil
@@ -955,45 +949,8 @@ func formatNotifyHost(sysHost, innerHost string) string {
 	}
 }
 
-func notifyCommand(n *notify.Notifier, sysHost string, sess *store.Session, cmd string) {
-	if n == nil || sess == nil {
-		return
-	}
-	n.Send(notify.Message{
-		Title: fmt.Sprintf("[%s] %s@%s", formatNotifyHost(sysHost, sess.Hostname), sess.User, sess.RemoteIP),
-		Body:  cmd,
-		Tags:  "terminal",
-	})
-}
-
-func notifySampleError(n *notify.Notifier, host, samplePath string, digest []byte, size int, upErr error) {
-	if n == nil {
-		return
-	}
-	hexHash := hex.EncodeToString(digest)
-	shaURL := "https://sha256.is/" + hexHash
-	name := path.Base(samplePath)
-	if name == "." || name == "/" || name == "" {
-		name = hexHash[:min(12, len(hexHash))]
-	}
-	var body strings.Builder
-	if samplePath != "" {
-		fmt.Fprintf(&body, "%s (%d B)\n", samplePath, size)
-	}
-	if upErr != nil {
-		fmt.Fprintf(&body, "error: %v\n", upErr)
-	}
-	body.WriteString(shaURL)
-	n.Send(notify.Message{
-		Title: fmt.Sprintf("[%s] error: %s", host, name),
-		Body:  body.String(),
-		Click: shaURL,
-		Tags:  "package",
-	})
-}
-
 func notifyVerdict(n *notify.Notifier, host string, digest []byte, verdict *atomdrift.Verdict) {
-	if n == nil || verdict == nil {
+	if n == nil || verdict == nil || !verdict.NewToAtomdrift {
 		return
 	}
 	hexHash := hex.EncodeToString(digest)

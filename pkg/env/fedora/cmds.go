@@ -279,12 +279,39 @@ func procList(p *shell.Proc) []procRow {
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	boot := e.BootTime.Format("Jan02")
-	p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
-		"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-	for _, pr := range procList(p) {
-		p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:01 %s\n",
-			pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+	aux, full := false, false
+	for _, arg := range p.Args[1:] {
+		clean := strings.TrimPrefix(arg, "-")
+		if strings.Contains(clean, "u") {
+			aux = true
+		}
+		if strings.ContainsAny(clean, "feA") {
+			full = true
+		}
 	}
+	if aux {
+		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
+			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
+		for _, pr := range procList(p) {
+			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:01 %s\n",
+				pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+		}
+		return 0
+	}
+	if full || len(p.Args) > 1 {
+		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
+		for _, pr := range procList(p) {
+			ppid := 1
+			if pr.pid == 1 {
+				ppid = 0
+			}
+			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, ppid, boot, pr.tty, pr.args)
+		}
+		return 0
+	}
+	p.Printf("%5s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
+	p.Printf("%5d %-8s 00:00:00 bash\n", p.Sh.PID, "pts/0")
+	p.Printf("%5d %-8s 00:00:00 ps\n", p.PID, "pts/0")
 	return 0
 }
 
@@ -292,7 +319,9 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	rows := procList(p)
 	p.Printf("top - %s up 18 days,  1 user,  load average: 0.08, 0.11, 0.09\n", time.Now().UTC().Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
-	p.Printf("MiB Mem :  32072.9 total,  23555.5 free,   3575.5 used,   4941.9 buff/cache\n\n")
+	p.Printf("%%Cpu(s):  0.6 us,  0.3 sy,  0.0 ni, 99.1 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
+	p.Printf("MiB Mem :  32072.9 total,  23555.5 free,   3575.5 used,   4941.9 buff/cache\n")
+	p.Printf("MiB Swap:   8192.0 total,   8192.0 free,      0.0 used.  28497.4 avail Mem\n\n")
 	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
 	for _, pr := range rows {
 		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0  0.1   0:01.05 %s\n",
@@ -323,10 +352,16 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s) context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023\n",
-		usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{
+			User:   usr.Name,
+			Group:  usr.Group,
+			UID:    usr.UID,
+			GID:    usr.GID,
+			Suffix: " context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023",
+		}
+	})
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
@@ -434,8 +469,7 @@ func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: Authentication token manipulation error")
-	return 1
+	return shell.RunPasswd(p, "passwd: all authentication tokens updated successfully.")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

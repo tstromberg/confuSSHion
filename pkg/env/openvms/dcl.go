@@ -161,6 +161,8 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		return 0
 	case matchVerb(verb, "SHOW") || verb == "SH":
 		return s.cmdShow(tokens[1:], stdout, stderr)
+	case matchVerb(verb, "MONITOR"):
+		return s.cmdMonitor(tokens[1:], stdout)
 	case matchVerb(verb, "SET"):
 		return s.cmdSet(tokens[1:], stderr)
 	case matchVerb(verb, "DEFINE") || verb == "DEF":
@@ -356,6 +358,34 @@ func matchVerb(got, full string) bool {
 		return false
 	}
 	return strings.HasPrefix(full, got)
+}
+
+func (s *dclSession) cmdMonitor(args []string, stdout io.Writer) int {
+	topic := "SYSTEM"
+	if len(args) > 0 {
+		topic = strings.ToUpper(args[0])
+	}
+	now := formatVMSTime(time.Now())
+	wprintf(stdout, "\r\n                                OpenVMS Monitor Utility\r\n")
+	if matchVerb(topic, "PROCESSES") {
+		wprintf(stdout, "                                 TOP CPU TIME PROCESSES\r\n")
+		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", s.env.Config.Hostname, now)
+		wprintf(stdout, "  PID       Process Name    State  Pri      I/O       CPU       Page flts  Pages\r\n")
+		wprintf(stdout, "  00000101  SWAPPER         HIB     16        0   0 00:00:01.14        0       0\r\n")
+		wprintf(stdout, "  00000124  VSI$SSH_SSHD    HIB      6     1482   0 00:00:14.22      842    1240\r\n")
+		wprintf(stdout, "  00000142  %-14s  CUR      4      184   0 00:00:00.42      312     860\r\n\r\n",
+			strings.ToUpper(s.fsys.User))
+		return 0
+	}
+	wprintf(stdout, "                                   SYSTEM STATISTICS\r\n")
+	wprintf(stdout, "                                 on node %s  %s\r\n\r\n", s.env.Config.Hostname, now)
+	wprintf(stdout, "                                       CUR        AVE        MIN        MAX\r\n")
+	wprintf(stdout, "  CPU Busy (%%)                        2.40       1.80       0.20       6.10\r\n")
+	wprintf(stdout, "  Free Memory (Pages)              1842100    1841920    1838400    1845200\r\n")
+	wprintf(stdout, "  Direct I/O Rate                     4.20       3.80       0.00      18.40\r\n")
+	wprintf(stdout, "  Buffered I/O Rate                  12.60      10.40       1.20      42.00\r\n")
+	wprintf(stdout, "  Process Count                         14         14         14         15\r\n\r\n")
+	return 0
 }
 
 func matchKeyword(got, full string) bool {

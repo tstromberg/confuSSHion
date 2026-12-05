@@ -270,9 +270,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld",
 		"/home", "/home/fedora", "/home/ops", "/root", "/root/.ssh",
-		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run",
-		"/proc", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
-		"/sys", "/dev", "/boot", "/srv",
+		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/systemd",
+		"/proc", "/proc/1", "/proc/self", "/proc/net",
+		"/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
+		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/dm-0", "/sys/block/zram0",
+		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eno1",
+		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
+		"/dev", "/boot", "/srv",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" {
@@ -318,12 +322,41 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/shadow", "root:!:20200:0:99999:7:::\nfedora:!:20200:0:99999:7:::\nops:!:20200:0:99999:7:::\n", 0o600)
 
 	var cpu strings.Builder
+	const amdEpycFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
+		"clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc " +
+		"rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf pni pclmulqdq monitor ssse3 fma " +
+		"cx16 sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm " +
+		"extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext " +
+		"perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba " +
+		"ibrs ibpb stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a rdseed adx " +
+		"smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves clzero irperf xsaveerptr " +
+		"rdpru wbnoinvd amd_ppin arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid " +
+		"decodeassists pausefilter pfthreshold v_vmsave_vmload vgif umip pku ospke vaes vpclmulqdq rdpid"
 	for i := range cpuCores {
 		fmt.Fprintf(&cpu, "processor\t: %d\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 1\n"+
-			"model name\t: %s\ncpu MHz\t\t: 3000.000\ncache size\t: 512 KB\ncpu cores\t: %d\n\n",
-			i, cpuModelName, cpuCores)
+			"model name\t: %s\ncpu MHz\t\t: 3000.000\ncache size\t: 512 KB\ncpu cores\t: %d\n"+
+			"flags\t\t: %s\n\n",
+			i, cpuModelName, cpuCores, amdEpycFlags)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
+	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)
+	putFile("/proc/1/cmdline", "/usr/lib/systemd/systemd\x00--switched-root\x00--system\x00", 0o444)
+	putFile("/proc/1/comm", "systemd\n", 0o444)
+	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444)
+	putFile("/sys/class/dmi/id/sys_vendor", "Dell Inc.\n", 0o444)
+	putFile("/sys/class/dmi/id/product_name", "PowerEdge R6515\n", 0o444)
+	putFile("/sys/class/dmi/id/bios_vendor", "Dell Inc.\n", 0o444)
+	putFile("/sys/class/dmi/id/bios_version", "2.14.2\n", 0o444)
+	putFile("/sys/class/dmi/id/board_vendor", "Dell Inc.\n", 0o444)
+	putFile("/sys/class/dmi/id/board_name", "0R4CNN\n", 0o444)
+	putFile("/sys/class/dmi/id/chassis_vendor", "Dell Inc.\n", 0o444)
+	putFile("/sys/block/nvme0n1/size", "976773168\n", 0o444)
+	putFile("/sys/block/nvme0n1/rotational", "0\n", 0o444)
+	putFile("/sys/block/dm-0/size", "943718400\n", 0o444)
+	putFile("/sys/block/zram0/size", "16777216\n", 0o444)
+	putFile("/sys/class/net/eno1/address", defaultMAC+"\n", 0o444)
+	putFile("/sys/class/net/eno1/operstate", "up\n", 0o444)
+	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuCores-1), 0o444)
 	putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\n"+
 			"Buffers:          248120 kB\nCached:          4812400 kB\n"+
@@ -343,7 +376,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
 		"lsblk", "lspci", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
-		"w", "who", "id", "whoami", "df", "du", "mount", "stat", "tar", "gzip", "gunzip",
+		"w", "who", "id", "whoami", "logname", "groups", "df", "du", "mount", "stat", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",

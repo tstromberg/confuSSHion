@@ -59,6 +59,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdPs, "/usr/bin/ps")
+	reg(e.cmdTopas, "/usr/bin/topas")
 	reg(cmdDf, "/usr/bin/df")
 	reg(cmdMount, "/usr/sbin/mount")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
@@ -408,17 +409,43 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	if usr.UID == 0 {
-		p.Printf("uid=0(root) gid=0(system) groups=2(bin),3(sys),7(security),8(cron),10(audit),11(lp)\n")
-		return 0
+	hasFlags := false
+	target := p.Sh.FS.User
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			hasFlags = true
+		} else {
+			target = arg
+		}
 	}
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
-	return 0
+	if !hasFlags {
+		usr, _ := e.LookupPersonaUser(target)
+		if usr.UID == 0 {
+			p.Printf("uid=0(root) gid=0(system) groups=2(bin),3(sys),7(security),8(cron),10(audit),11(lp)\n")
+			return 0
+		}
+	}
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		info := shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+		if usr.UID == 0 {
+			info.ExtraGroups = ",2(bin),3(sys),7(security),8(cron),10(audit),11(lp)"
+			info.ExtraGIDs = "2 3 7 8 10 11"
+			info.ExtraNames = "bin sys security cron audit lp"
+		}
+		return info
+	})
 }
 
 func cmdPs(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && strings.Contains(p.Args[1], "u") && !strings.HasPrefix(p.Args[1], "-") {
+	bsdAux := false
+	for _, arg := range p.Args[1:] {
+		clean := strings.TrimPrefix(arg, "-")
+		if strings.Contains(clean, "u") && !strings.ContainsAny(clean, "ef") {
+			bsdAux = true
+		}
+	}
+	if bsdAux {
 		p.Printf("USER         PID %%CPU %%MEM   SZ  RSS    TTY STAT    STIME  TIME COMMAND\n")
 		p.Printf("root           1  0.0  0.0 1024  980      - A      Aug 08  0:12 /etc/init\n")
 		p.Printf("root     2621620  0.0  0.0 1840 1620      - A      Aug 08  0:04 /usr/sbin/syslogd\n")
@@ -438,6 +465,24 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 		p.Printf("%8s %8d %8d   0   Aug 08      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, vp.Args)
 	}
 	p.Printf("%8s %8d  3408124   0 12:00:00  pts/0  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID)
+	return 0
+}
+
+func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
+	p.Printf("Topas Monitor for host:    %-20s %s\n", e.Config.Hostname, time.Now().UTC().Format("Mon Jan  2 15:04:05 2006"))
+	p.Printf("Interval:  2\n\n")
+	p.Printf("Kernel    0.4%%   |  MEMORY\n")
+	p.Printf("User      0.8%%   |  Real,MB    32768\n")
+	p.Printf("Wait      0.1%%   |  %% Comp        18\n")
+	p.Printf("Idle     98.7%%   |  %% Noncomp     12\n\n")
+	p.Printf("Name            PID  CPU%%  PgSp Owner\n")
+	p.Printf("sshd        3408124   0.2   2.8 root\n")
+	p.Printf("syslogd     2621620   0.1   1.6 root\n")
+	p.Printf("cron        3014880   0.0   1.2 root\n")
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		p.Printf("%-11s %7d   0.1   2.0 %s\n", path.Base(vp.Cmd), vp.PID, vp.User)
+	}
+	p.Printf("%-11s %7d   0.1   1.4 %s\n", "ksh", p.Sh.PID, p.Sh.FS.User)
 	return 0
 }
 
@@ -541,8 +586,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("3004-687 User authentication failed.")
-	return 1
+	return shell.RunPasswd(p, "")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

@@ -113,13 +113,15 @@ func (e *Env) Info() env.Info {
 
 // LookupPersonaUser implements env.Persona.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
-	for _, u := range e.Users {
-		if u.Name == name {
-			return u, true
+	if name == "sshd" {
+		for _, u := range e.Users {
+			if u.Name == "sshd" {
+				return u, true
+			}
 		}
 	}
-	// Haiku is a single-user OS; unrecognized SSH usernames land in /boot/home as user.
-	return e.Users[0], false
+	// Haiku is a single-user OS; SSH logins land in /boot/home as user (UID 0).
+	return e.Users[0], true
 }
 
 // LookupPersonaUID implements env.Persona.

@@ -17,6 +17,8 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+
+	"k8s.io/klog/v2"
 )
 
 // ErrTooLarge reports a body longer than the client's limit.
@@ -119,6 +121,7 @@ func New(limit int64, timeout time.Duration) *Client {
 // returned without error. A body over the limit is returned truncated, with
 // ErrTooLarge.
 func (c *Client) Get(ctx context.Context, url, userAgent string) (*Response, error) {
+	start := time.Now()
 	var addr string
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(i httptrace.GotConnInfo) {
@@ -129,14 +132,19 @@ func (c *Client) Get(ctx context.Context, url, userAgent string) (*Response, err
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
+		klog.Infof("outbound fetch url=%q ua=%q err=%q", url, userAgent, err)
 		return nil, err
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-		return nil, fmt.Errorf("scheme %q: %w", req.URL.Scheme, ErrForbidden)
+		err = fmt.Errorf("scheme %q: %w", req.URL.Scheme, ErrForbidden)
+		klog.Infof("outbound fetch url=%q ua=%q err=%q", url, userAgent, err)
+		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
+		klog.Infof("outbound fetch url=%q ua=%q addr=%q duration=%s err=%q",
+			url, userAgent, addr, time.Since(start).Round(time.Millisecond), err)
 		return nil, err
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing useful to do with a close error on a read body
@@ -152,10 +160,16 @@ func (c *Client) Get(ctx context.Context, url, userAgent string) (*Response, err
 	}
 	switch {
 	case err != nil:
+		klog.Infof("outbound fetch url=%q ua=%q addr=%q status=%d bytes=%d duration=%s err=%q",
+			url, userAgent, addr, r.Code, len(body), time.Since(start).Round(time.Millisecond), err)
 		return r, err
 	case int64(len(body)) > c.max:
 		r.Body = body[:c.max]
+		klog.Infof("outbound fetch url=%q ua=%q addr=%q status=%d bytes=%d truncated=true duration=%s",
+			url, userAgent, addr, r.Code, len(r.Body), time.Since(start).Round(time.Millisecond))
 		return r, ErrTooLarge
 	}
+	klog.Infof("outbound fetch url=%q ua=%q addr=%q status=%d bytes=%d type=%q duration=%s",
+		url, userAgent, addr, r.Code, len(body), r.Type, time.Since(start).Round(time.Millisecond))
 	return r, nil
 }

@@ -51,6 +51,7 @@ type Node struct {
 	Owner  string
 	Group  string
 	Target string // where a symbolic link points
+	Origin string // original base-image path if moved or copied from a native binary
 	Data   []byte // content, once written
 	Size   int64
 	Mode   fs.FileMode
@@ -91,13 +92,14 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 
 // Overlay holds one tenant's changes to a base tree.
 type Overlay struct {
-	nodes      map[string]*Node // a nil node marks a deleted base path
-	sourceURLs map[string]string
-	meta       map[string]string
-	onWrite    func(p string, data []byte)
-	onRead     func(p string, data []byte)
-	onChange   func(p string, n *Node, removed bool)
-	mu         sync.RWMutex
+	nodes            map[string]*Node // a nil node marks a deleted base path
+	sourceURLs       map[string]string
+	meta             map[string]string
+	onWrite          func(p string, data []byte)
+	onRead           func(p string, data []byte)
+	onChange         func(p string, n *Node, removed bool)
+	onPasswordChange func(user, password string)
+	mu               sync.RWMutex
 }
 
 // NewOverlay returns an overlay with no changes. If onWrite is not nil, it
@@ -181,6 +183,28 @@ func (o *Overlay) SetOnChange(fn func(p string, n *Node, removed bool)) {
 	o.mu.Unlock()
 }
 
+// SetOnPasswordChange registers fn to be called whenever an interactive or
+// scripted command inside a session updates a local account's password (e.g.
+// chpasswd, passwd, net user).
+func (o *Overlay) SetOnPasswordChange(fn func(user, password string)) {
+	o.mu.Lock()
+	o.onPasswordChange = fn
+	o.mu.Unlock()
+}
+
+// NotifyPasswordChange invokes the registered password-change hook, if any.
+func (o *Overlay) NotifyPasswordChange(user, password string) {
+	if o == nil || user == "" || password == "" {
+		return
+	}
+	o.mu.RLock()
+	fn := o.onPasswordChange
+	o.mu.RUnlock()
+	if fn != nil {
+		fn(user, password)
+	}
+}
+
 // Restore loads previously persisted overlay entries without triggering hooks.
 // A nil node value marks a whiteout of a base path.
 func (o *Overlay) Restore(entries map[string]*Node) {
@@ -249,6 +273,15 @@ func (f *FS) Meta(key string) (string, bool) {
 		return "", false
 	}
 	return f.Over.Meta(key)
+}
+
+// NotifyPasswordChange notifies the overlay that user's password was updated
+// inside this session (e.g. via chpasswd, passwd, or net user).
+func (f *FS) NotifyPasswordChange(user, password string) {
+	if f == nil || f.Over == nil {
+		return
+	}
+	f.Over.NotifyPasswordChange(user, password)
 }
 
 // Lstat returns the node at p. A final symbolic link is not followed.
@@ -398,7 +431,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		c := *n
 		n = &c
 	}
-	n.Data, n.Source, n.Size, n.MTime = data, nil, int64(len(data)), time.Now().UTC()
+	n.Data, n.Source, n.Origin, n.Size, n.MTime = data, nil, "", int64(len(data)), time.Now().UTC()
 	if err := f.put(rp, n); err != nil {
 		return changeEvent{}, err
 	}
@@ -506,14 +539,18 @@ func (f *FS) Rename(from, to string) error {
 		for _, p := range f.tree(src) {
 			m := f.node(p)
 			removed := f.Base.nodes[p] == nil
+			moved := *m
+			if !moved.Mode.IsDir() && moved.Mode&fs.ModeSymlink == 0 && moved.Origin == "" && moved.Data == nil && moved.Size > 0 {
+				moved.Origin = p
+			}
 			f.drop(p)
 			targetPath := dst + strings.TrimPrefix(p, src)
-			if err := f.put(targetPath, m); err != nil {
+			if err := f.put(targetPath, &moved); err != nil {
 				f.Over.nodes = saved
 				events = nil
 				return err
 			}
-			cp := *m
+			cp := moved
 			events = append(events,
 				changeEvent{path: p, removed: removed},
 				changeEvent{path: targetPath, node: &cp},
@@ -531,6 +568,12 @@ func (f *FS) Rename(from, to string) error {
 func (f *FS) Chmod(p string, mode fs.FileMode) error {
 	const bits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 	return f.edit(p, func(n *Node) { n.Mode = n.Mode&^bits | mode&bits })
+}
+
+// SetOrigin records the original base-image path of a copied binary at p so
+// shells can continue dispatching native command handlers (e.g. `cp wget good`).
+func (f *FS) SetOrigin(p, origin string) error {
+	return f.edit(p, func(n *Node) { n.Origin = origin })
 }
 
 // Chown sets the owner and group of p. An empty name leaves that half alone.

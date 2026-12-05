@@ -995,10 +995,13 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 		return 127
 	}
 	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
-	if node.Data == nil && node.Size > 0 { // not overwritten
+	if (node.Data == nil && node.Size > 0) || node.Origin != "" { // not overwritten (or moved/copied base binary)
 		cmd := s.Cmds[progPath]
 		if cmd == nil && origPath != progPath {
 			cmd = s.Cmds[origPath]
+		}
+		if cmd == nil && node.Origin != "" {
+			cmd = s.Cmds[node.Origin]
 		}
 		if cmd != nil {
 			if s.ExecDelay != nil {

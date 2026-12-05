@@ -240,6 +240,15 @@ func cmdWhoami(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func cmdGroups(_ context.Context, p *shell.Proc) int {
+	grp := p.Sh.FS.Group
+	if grp == "" {
+		grp = p.Sh.FS.User
+	}
+	p.Printf("%s\n", grp)
+	return 0
+}
+
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 	now := time.Now().UTC()
 	for _, arg := range p.Args[1:] {
@@ -290,7 +299,7 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
-	if status, delegated := delegateUnknownFlags(ctx, proc, "eAaxfluZ", ""); delegated {
+	if status, delegated := delegateUnknownFlags(ctx, proc, "eAaxfluZwm", ""); delegated {
 		return status
 	}
 	allProcs := false
@@ -298,7 +307,7 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 	bsdAux := false
 	showZone := false
 	for _, arg := range proc.Args[1:] {
-		if arg == "aux" || arg == "-aux" {
+		if arg == "aux" || arg == "-aux" || strings.HasPrefix(arg, "aux") || strings.HasPrefix(arg, "-aux") {
 			allProcs = true
 			bsdAux = true
 			continue
@@ -1267,7 +1276,7 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 	cronPath := cronDir + "/" + user
 	if len(args) == 0 {
 		// Piped `echo ... | crontab` installs from stdin when non-interactive.
-		if p.Sh.TTY != nil {
+		if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
 			p.Errorf("crontab: usage: crontab [file | -e | -l | -r]")
 			return 1
 		}
@@ -1322,18 +1331,26 @@ func (e *Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) > 1 && !strings.HasPrefix(p.Args[1], "-") {
 		target = p.Args[1]
 	}
-	if p.Sh.TTY != nil {
+	if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
 		pw, err := p.Sh.TTY.ReadPassword("New Password: ")
 		if err != nil {
 			return 1
 		}
-		_, _ = p.Sh.TTY.ReadPassword("Re-enter new Password: ") //nolint:errcheck // honeypot prompt
+		pw2, _ := p.Sh.TTY.ReadPassword("Re-enter new Password: ") //nolint:errcheck // honeypot prompt
 		if e.OnOutbound != nil {
 			e.OnOutbound("passwd", []string{target, pw})
 		}
+		if pw != "" && (pw2 == "" || pw == pw2) {
+			p.Sh.FS.NotifyPasswordChange(target, pw)
+		}
+		p.Printf("passwd: password successfully changed for %s\n", target)
+		return 0
 	}
-	p.Printf("passwd: password successfully changed for %s\n", target)
-	return 0
+	rc := shell.RunPasswd(p, "")
+	if rc == 0 {
+		p.Printf("passwd: password successfully changed for %s\n", target)
+	}
+	return rc
 }
 
 func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {

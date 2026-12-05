@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"io/fs"
 	"math/big"
+	"path"
 	"strings"
 	"time"
 
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
 	"k8s.io/klog/v2"
 )
@@ -176,15 +179,20 @@ func (h *Holodeck) PublicKeyHandler(ctx ssh.Context, key ssh.PublicKey) bool {
 	accepted := h.acceptAnyPubKey
 	authUser := ""
 	reason := ""
-	if h.auth != nil {
+	switch {
+	case h.auth != nil:
 		if user := h.auth.ValidKey(txt); user != nil {
 			accepted = true
 			authUser = user.Username
 		} else {
 			accepted = false
 		}
-	} else if accepted {
+	case h.hasPlantedKey(ctx, ctx.User(), txt):
+		accepted = true
+		reason = "planted authorized_keys"
+	case accepted:
 		accepted, reason = h.checkOrClaimCred(ctx, remoteIP, ctx.User(), "publickey", txt)
+	default:
 	}
 
 	klog.Infof("Public key auth [%s] user=%q from=%q local=%q client=%q key_type=%q fp=%q public_key=%q accepted=%t auth_user=%q reason=%q",
@@ -322,9 +330,215 @@ func (h *Holodeck) bumpIPAttempts(remoteIP string) int {
 	return st.attempts
 }
 
+type plantedKeyEntry struct {
+	keys map[string]struct{}
+	user string
+}
+
+func isAuthorizedKeysPath(p string) bool {
+	base := strings.ToLower(path.Base(p))
+	return base == "authorized_keys" || base == "authorized_keys2" || base == "administrators_authorized_keys"
+}
+
+func authorizedKeysUser(p string) string {
+	cleaned := path.Clean(p)
+	lower := strings.ToLower(cleaned)
+	switch {
+	case strings.HasPrefix(cleaned, "/root/"), cleaned == "/etc/dropbear/authorized_keys":
+		return "root"
+	case lower == "/c/programdata/ssh/administrators_authorized_keys":
+		return "Administrator"
+	case strings.HasPrefix(cleaned, "/boot/home/"):
+		return "user"
+	default:
+	}
+	for _, prefix := range []string{"/home/", "/export/home/", "/usr/home/", "/C/Users/", "/c/users/"} {
+		if after, ok := strings.CutPrefix(cleaned, prefix); ok {
+			if user, _, hasSlash := strings.Cut(after, "/"); hasSlash && user != "" {
+				return user
+			}
+		}
+	}
+	return ""
+}
+
+func parseAuthorizedKeys(data []byte) []string {
+	if len(data) == 0 {
+		return nil
+	}
+	const maxKeysPerFile = 128
+	seen := make(map[string]struct{})
+	var keys []string
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		pub, _, _, _, err := gossh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			continue
+		}
+		canonical := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(pub)))
+		if canonical == "" {
+			continue
+		}
+		if _, dup := seen[canonical]; dup {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		keys = append(keys, canonical)
+		if len(keys) >= maxKeysPerFile {
+			break
+		}
+	}
+	return keys
+}
+
+func (h *Holodeck) syncPlantedKeys(ctx context.Context, remoteIP, keyPath string, n *vfs.Node, removed bool) {
+	if remoteIP == "" || keyPath == "" {
+		return
+	}
+	user := authorizedKeysUser(keyPath)
+	mapKey := remoteIP + "|" + keyPath
+
+	var keys []string
+	if !removed && n != nil && !n.Mode.IsDir() && n.Mode&fs.ModeSymlink == 0 {
+		keys = parseAuthorizedKeys(n.Data)
+	}
+
+	h.mu.Lock()
+	if len(keys) == 0 {
+		delete(h.plantedKeys, mapKey)
+	} else {
+		if len(h.plantedKeys) >= maxAuthRecords {
+			clear(h.plantedKeys)
+		}
+		set := make(map[string]struct{}, len(keys))
+		for _, k := range keys {
+			set[k] = struct{}{}
+		}
+		h.plantedKeys[mapKey] = plantedKeyEntry{user: user, keys: set}
+	}
+	h.mu.Unlock()
+
+	if len(keys) > 0 {
+		klog.Infof("Authorized SSH keys updated from=%s path=%q user=%q keys=%d", remoteIP, keyPath, user, len(keys))
+	}
+	if h.store != nil {
+		if err := h.store.ReplacePlantedKeys(ctx, remoteIP, keyPath, user, keys); err != nil {
+			klog.Errorf("persist planted keys for %s (%s): %v", keyPath, remoteIP, err)
+		}
+	}
+}
+
+func (h *Holodeck) hasPlantedKey(ctx context.Context, user, pubkey string) bool {
+	if pubkey == "" {
+		return false
+	}
+	h.mu.Lock()
+	for _, entry := range h.plantedKeys {
+		if entry.user != "" && !strings.EqualFold(entry.user, user) {
+			continue
+		}
+		if _, ok := entry.keys[pubkey]; ok {
+			h.mu.Unlock()
+			return true
+		}
+	}
+	h.mu.Unlock()
+
+	if h.store == nil {
+		return false
+	}
+	found, err := h.store.HasPlantedKey(ctx, user, pubkey)
+	if err != nil {
+		klog.Errorf("lookup planted key for %s: %v", user, err)
+		return false
+	}
+	return found
+}
+
+func (h *Holodeck) updateUserPassword(ctx context.Context, remoteIP, user, password string) {
+	if remoteIP == "" || user == "" || password == "" {
+		return
+	}
+	const maxUsersPerIP = 64
+	h.mu.Lock()
+	if len(h.ipPasswords) >= maxAuthRecords {
+		clear(h.ipPasswords)
+	}
+	byUser := h.ipPasswords[remoteIP]
+	if byUser == nil {
+		byUser = make(map[string]string)
+		h.ipPasswords[remoteIP] = byUser
+	}
+	if _, exists := byUser[user]; !exists && len(byUser) >= maxUsersPerIP {
+		clear(byUser)
+	}
+	byUser[user] = password
+	if existing, ok := h.ipLockedCreds[remoteIP]; ok && existing.user == user {
+		h.ipLockedCreds[remoteIP] = lockedCred{user: user, kind: "password", secret: password}
+	}
+	h.mu.Unlock()
+
+	klog.Infof("Password changed in session for user=%q from=%s", user, remoteIP)
+	if h.store != nil {
+		if err := h.store.SetIPPassword(ctx, remoteIP, user, password); err != nil {
+			klog.Errorf("persist password change for %s@%s: %v", user, remoteIP, err)
+		}
+	}
+}
+
+func (h *Holodeck) lookupIPPassword(ctx context.Context, remoteIP, user string) (string, bool) {
+	if remoteIP == "" || user == "" {
+		return "", false
+	}
+	h.mu.Lock()
+	if byUser := h.ipPasswords[remoteIP]; byUser != nil {
+		if pw, ok := byUser[user]; ok {
+			h.mu.Unlock()
+			return pw, true
+		}
+	}
+	h.mu.Unlock()
+
+	if h.store == nil {
+		return "", false
+	}
+	pw, found, err := h.store.LookupIPPassword(ctx, remoteIP, user)
+	if err != nil {
+		klog.Errorf("lookup changed password for %s@%s: %v", user, remoteIP, err)
+		return "", false
+	}
+	if !found {
+		return "", false
+	}
+	h.mu.Lock()
+	if len(h.ipPasswords) >= maxAuthRecords {
+		clear(h.ipPasswords)
+	}
+	byUser := h.ipPasswords[remoteIP]
+	if byUser == nil {
+		byUser = make(map[string]string)
+		h.ipPasswords[remoteIP] = byUser
+	}
+	byUser[user] = pw
+	h.mu.Unlock()
+	return pw, true
+}
+
 func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secret string) (accepted bool, reason string) {
 	if secret == "" {
 		return false, "empty password"
+	}
+
+	// If this IP changed the password for user inside a session (e.g. via
+	// chpasswd, passwd, or net user), enforce that updated password.
+	if updated, ok := h.lookupIPPassword(ctx, remoteIP, user); ok {
+		if secret == updated {
+			return true, ""
+		}
+		return false, fmt.Sprintf("invalid credentials for user %q (password changed)", user)
 	}
 
 	// Once an IP has logged in successfully, enforce that exact (user, secret).

@@ -23,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
+	"github.com/tstromberg/confuSSHion/pkg/notify"
 	"k8s.io/klog/v2"
 )
 
@@ -45,28 +46,32 @@ var (
 
 // Config configures the master HTTP server.
 type Config struct {
-	Store             *store.Store
-	Roaster           *roast.Worker
-	Tokens            map[string]string // bearer token -> default sensor name
-	ListenAddr        string
-	PublicURL         string
-	SiteTitle         string
-	AllowUnauthIngest bool
+	Store               *store.Store
+	Roaster             *roast.Worker
+	Notifier            *notify.Notifier
+	Tokens              map[string]string // bearer token -> default sensor name
+	CanaryWebhookSecret string
+	ListenAddr          string
+	PublicURL           string
+	SiteTitle           string
+	AllowUnauthIngest   bool
 }
 
 // Server serves both the public bots.atomdrift.org UI and the ingest API.
 type Server struct {
-	store             *store.Store
-	roaster           *roast.Worker
-	hub               *liveHub
-	pages             map[string]*template.Template
-	staticHandler     http.Handler
-	tokens            map[string]string
-	listenAddr        string
-	publicURL         string
-	siteTitle         string
-	headerSeq         atomic.Uint64
-	allowUnauthIngest bool
+	store               *store.Store
+	roaster             *roast.Worker
+	notifier            *notify.Notifier
+	hub                 *liveHub
+	pages               map[string]*template.Template
+	staticHandler       http.Handler
+	tokens              map[string]string
+	canaryWebhookSecret string
+	listenAddr          string
+	publicURL           string
+	siteTitle           string
+	headerSeq           atomic.Uint64
+	allowUnauthIngest   bool
 }
 
 // New initializes templates, static assets, and handlers for Server.
@@ -100,6 +105,7 @@ func New(cfg Config) (*Server, error) {
 		"diff.html",
 		"samples.html",
 		"sample.html",
+		"canaries.html",
 		"live.html",
 		"notfound.html",
 	}
@@ -125,26 +131,29 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	return &Server{
-		store:             cfg.Store,
-		roaster:           cfg.Roaster,
-		hub:               newLiveHub(),
-		pages:             pages,
-		staticHandler:     http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
-		tokens:            tokensCopy,
-		listenAddr:        cfg.ListenAddr,
-		publicURL:         strings.TrimRight(cfg.PublicURL, "/"),
-		siteTitle:         cfg.SiteTitle,
-		allowUnauthIngest: cfg.AllowUnauthIngest,
+		store:               cfg.Store,
+		roaster:             cfg.Roaster,
+		notifier:            cfg.Notifier,
+		hub:                 newLiveHub(),
+		pages:               pages,
+		staticHandler:       http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
+		tokens:              tokensCopy,
+		canaryWebhookSecret: strings.TrimSpace(cfg.CanaryWebhookSecret),
+		listenAddr:          cfg.ListenAddr,
+		publicURL:           strings.TrimRight(cfg.PublicURL, "/"),
+		siteTitle:           cfg.SiteTitle,
+		allowUnauthIngest:   cfg.AllowUnauthIngest,
 	}, nil
 }
 
 // Handler builds the root http.Handler with strict security headers and routing.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	// Ingest API
+	// Ingest API & Webhooks
 	mux.HandleFunc("/api/v1/ingest/session", s.handleIngestSession)
 	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
 	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
+	mux.HandleFunc(canaryWebhookPrefix, s.handleCanaryWebhook)
 	// Public assets & utilities
 	mux.Handle("/static/", s.staticHandler)
 	mux.HandleFunc("/robots.txt", s.handleRobots)
@@ -167,6 +176,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/diff", s.handleDiff)
 	mux.HandleFunc("/samples", s.handleSamples)
 	mux.HandleFunc("/sample/", s.handleSampleDetail)
+	mux.HandleFunc("/canaries", s.handleCanaries)
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/events", s.handleSSE)
 

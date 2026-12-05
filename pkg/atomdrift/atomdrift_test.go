@@ -57,7 +57,7 @@ func TestAnalyzeKnown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Analyze() error = %v", err)
 	}
-	if calls != 1 || v.Status != "analyzed" || v.Severity != "benign" {
+	if calls != 1 || v.Status != "analyzed" || v.Severity != "benign" || v.NewToAtomdrift {
 		t.Errorf("calls=%d verdict=%+v", calls, v)
 	}
 }
@@ -91,7 +91,7 @@ func TestAnalyzeUnanalyzedNDJSON(t *testing.T) {
 	if !bytes.Equal(gotBody, payload) || gotLen != int64(len(payload)) {
 		t.Errorf("upload body/len mismatch: len=%d want=%d", gotLen, len(payload))
 	}
-	if v.Severity != "hostile" || v.FiresAt != 5 || !v.Uploaded || !v.IsNotable() || !strings.Contains(v.FormatFindings(), "crit=5/hostile") {
+	if v.Severity != "hostile" || v.FiresAt != 5 || !v.Uploaded || !v.NewToAtomdrift || !v.IsNotable() || !strings.Contains(v.FormatFindings(), "crit=5/hostile") {
 		t.Errorf("verdict = %+v", v)
 	}
 }
@@ -238,9 +238,15 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	payload := []byte("attacker shell script payload longer than thirty-two bytes")
 	var gotURLs []string
 	var gotFilenames []string
+	var lookupCount int
 	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
-		if r.Method != http.MethodPost {
-			t.Errorf("expected direct POST when sourceURL is present, got %s %s", r.Method, r.URL)
+		if r.Method == http.MethodGet {
+			lookupCount++
+			// First lookup reports unanalyzed (brand new); subsequent lookups report already analyzed.
+			if lookupCount == 1 {
+				return makeResp(http.StatusOK, `{"status":"unanalyzed","severity":"unknown"}`, nil), nil
+			}
+			return makeResp(http.StatusOK, `{"status":"analyzed","severity":"hostile","fires_at":5}`, nil), nil
 		}
 		if got := r.URL.Query().Get("follow"); got != "all" {
 			t.Errorf("analyze with url follow = %q, want %q", got, "all")
@@ -256,6 +262,9 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	}
 	if v.URL != "http://113.94.58.151:7431/i" {
 		t.Errorf("Verdict.URL = %q, want stripped http URL", v.URL)
+	}
+	if !v.NewToAtomdrift {
+		t.Errorf("first AnalyzeSample NewToAtomdrift = false, want true")
 	}
 
 	var verdicts []*Verdict
@@ -293,5 +302,8 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	}
 	if len(verdicts) != 2 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "http://198.51.100.2/drop.elf" {
 		t.Errorf("verdicts = %+v", verdicts)
+	}
+	if verdicts[0].NewToAtomdrift || verdicts[1].NewToAtomdrift {
+		t.Errorf("backfilled verdicts should have NewToAtomdrift=false: %+v", verdicts)
 	}
 }

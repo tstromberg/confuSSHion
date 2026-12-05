@@ -150,6 +150,24 @@ CREATE TABLE IF NOT EXISTS session_sync (
 	sid       TEXT PRIMARY KEY REFERENCES sessions(sid) ON DELETE CASCADE,
 	synced_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS ip_passwords (
+	remote_ip  TEXT NOT NULL,
+	user       TEXT NOT NULL,
+	password   TEXT NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (remote_ip, user)
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS planted_keys (
+	remote_ip  TEXT NOT NULL,
+	path       TEXT NOT NULL,
+	user       TEXT NOT NULL,
+	pubkey     TEXT NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (remote_ip, path, pubkey)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_planted_keys_pubkey ON planted_keys(pubkey, user);
 `
 
 // Store wraps a SQLite database holding honeypot state.
@@ -594,6 +612,118 @@ func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (Accepte
 	return cred, nil
 }
 
+// SetIPPassword persists a password change made inside a session from remoteIP
+// (e.g. via chpasswd, passwd, or net user) so subsequent logins from remoteIP
+// enforce the updated password across restarts until the next persona rotation.
+func (s *Store) SetIPPassword(ctx context.Context, remoteIP, user, password string) error {
+	if remoteIP == "" || user == "" || password == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO ip_passwords (remote_ip, user, password, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(remote_ip, user) DO UPDATE SET
+			password = excluded.password,
+			updated_at = excluded.updated_at`,
+		remoteIP, user, password, time.Now().UTC().Unix(),
+	)
+	if err != nil {
+		return fmt.Errorf("set ip password: %w", err)
+	}
+	return nil
+}
+
+// LookupIPPassword returns the updated password set for (remoteIP, user), if any.
+func (s *Store) LookupIPPassword(ctx context.Context, remoteIP, user string) (password string, found bool, err error) {
+	if remoteIP == "" || user == "" {
+		return "", false, nil
+	}
+	err = s.db.QueryRowContext(ctx, `
+		SELECT password FROM ip_passwords
+		WHERE remote_ip = ? AND user = ?`,
+		remoteIP, user,
+	).Scan(&password)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("lookup ip password: %w", err)
+	}
+	return password, true, nil
+}
+
+// ClearIPPasswords removes all persisted per-IP password overrides.
+func (s *Store) ClearIPPasswords(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM ip_passwords`); err != nil {
+		return fmt.Errorf("clear ip passwords: %w", err)
+	}
+	return nil
+}
+
+// ReplacePlantedKeys replaces the set of authorized SSH public keys recorded
+// for (remoteIP, keyPath) with pubkeys (or deletes them when pubkeys is empty).
+func (s *Store) ReplacePlantedKeys(ctx context.Context, remoteIP, keyPath, user string, pubkeys []string) error {
+	if remoteIP == "" || keyPath == "" {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin replace planted keys: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM planted_keys WHERE remote_ip = ? AND path = ?`, remoteIP, keyPath); err != nil {
+		return fmt.Errorf("delete planted keys: %w", err)
+	}
+	now := time.Now().UTC().Unix()
+	for _, pk := range pubkeys {
+		if pk == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO planted_keys (remote_ip, path, user, pubkey, updated_at)
+			VALUES (?, ?, ?, ?, ?)`,
+			remoteIP, keyPath, user, pk, now,
+		); err != nil {
+			return fmt.Errorf("insert planted key: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit planted keys: %w", err)
+	}
+	return nil
+}
+
+// HasPlantedKey reports whether pubkey was planted into an authorized_keys
+// file applicable to user (case-insensitive) since the last persona rotation.
+func (s *Store) HasPlantedKey(ctx context.Context, user, pubkey string) (bool, error) {
+	if pubkey == "" {
+		return false, nil
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT 1 FROM planted_keys
+		WHERE pubkey = ? AND (user = '' OR LOWER(user) = LOWER(?))
+		LIMIT 1`,
+		pubkey, user,
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lookup planted key: %w", err)
+	}
+	return true, nil
+}
+
+// ClearPlantedKeys removes all persisted planted SSH public keys.
+func (s *Store) ClearPlantedKeys(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM planted_keys`); err != nil {
+		return fmt.Errorf("clear planted keys: %w", err)
+	}
+	return nil
+}
+
 // ListAuthAttempts returns authentication attempts recorded for sid.
 func (s *Store) ListAuthAttempts(ctx context.Context, sid string) ([]AuthAttempt, error) {
 	query := `
@@ -938,6 +1068,12 @@ func (s *Store) SyncPersonaState(ctx context.Context, activePersona string) (cha
 	if prev != "" {
 		cleared, err = s.ClearOverlays(ctx)
 		if err != nil {
+			return false, 0, err
+		}
+		if err := s.ClearIPPasswords(ctx); err != nil {
+			return false, 0, err
+		}
+		if err := s.ClearPlantedKeys(ctx); err != nil {
 			return false, 0, err
 		}
 		var maxAuthID int64

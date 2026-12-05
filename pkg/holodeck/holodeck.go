@@ -172,6 +172,8 @@ type Holodeck struct {
 	sessionCounts   map[string]int
 	ipAuthAttempts  map[string]*ipAuthState
 	ipLockedCreds   map[string]lockedCred
+	ipPasswords     map[string]map[string]string
+	plantedKeys     map[string]plantedKeyEntry
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
 	ipBudgets       map[string]ipBudget
@@ -246,6 +248,8 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		sessionCounts:   make(map[string]int),
 		ipAuthAttempts:  make(map[string]*ipAuthState),
 		ipLockedCreds:   make(map[string]lockedCred),
+		ipPasswords:     make(map[string]map[string]string),
+		plantedKeys:     make(map[string]plantedKeyEntry),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
 		globalCache:     make(map[string]*Response),
@@ -264,6 +268,7 @@ func (h *Holodeck) DetachOverlays() {
 	h.mu.Lock()
 	for _, ov := range h.overlays {
 		ov.SetOnChange(nil)
+		ov.SetOnPasswordChange(nil)
 	}
 	h.mu.Unlock()
 }
@@ -293,6 +298,7 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 	defer h.mu.Unlock()
 	for _, ov := range h.overlays {
 		ov.SetOnChange(nil)
+		ov.SetOnPasswordChange(nil)
 	}
 	h.env = persona
 	if persona != nil {
@@ -307,6 +313,8 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 	clear(h.overlays)
 	clear(h.ipAuthAttempts)
 	clear(h.ipLockedCreds)
+	clear(h.ipPasswords)
+	clear(h.plantedKeys)
 	clear(h.globalCache)
 }
 
@@ -393,6 +401,9 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	}
 	ov.SetOnChange(func(p string, n *vfs.Node, removed bool) {
 		h.handleNodeChange(bg, envName, remoteIP, p, n, removed)
+	})
+	ov.SetOnPasswordChange(func(user, password string) {
+		h.updateUserPassword(bg, remoteIP, user, password)
 	})
 
 	h.mu.Lock()
@@ -556,6 +567,9 @@ func (h *Holodeck) formatCachedVerdict(ctx context.Context, digest []byte) strin
 }
 
 func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p string, n *vfs.Node, removed bool) {
+	if isAuthorizedKeysPath(p) {
+		h.syncPlantedKeys(ctx, remoteIP, p, n, removed)
+	}
 	act := h.getActiveCmd(remoteIP)
 	switch {
 	case removed:
@@ -602,6 +616,10 @@ func (h *Holodeck) toStoreNode(p string, n *vfs.Node) *store.Node {
 			uid, gid = usr.UID, usr.GID
 		}
 	}
+	target := n.Target
+	if kind == store.KindFile && n.Origin != "" {
+		target = n.Origin
+	}
 	return &store.Node{
 		Path:   p,
 		Kind:   kind,
@@ -609,7 +627,7 @@ func (h *Holodeck) toStoreNode(p string, n *vfs.Node) *store.Node {
 		UID:    uid,
 		GID:    gid,
 		MTime:  n.MTime,
-		Target: n.Target,
+		Target: target,
 		Data:   n.Data,
 	}
 }
@@ -641,12 +659,18 @@ func (h *Holodeck) fromStoreNode(sn *store.Node) *vfs.Node {
 		size = int64(len(sn.Target))
 	default:
 	}
+	target, origin := sn.Target, ""
+	if sn.Kind == store.KindFile && sn.Target != "" {
+		origin = sn.Target
+		target = ""
+	}
 	return &vfs.Node{
 		Mode:   mode,
 		Owner:  owner,
 		Group:  group,
 		MTime:  sn.MTime,
-		Target: sn.Target,
+		Target: target,
+		Origin: origin,
 		Data:   sn.Data,
 		Size:   size,
 	}

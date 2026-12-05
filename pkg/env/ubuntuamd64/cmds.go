@@ -398,11 +398,38 @@ func procList(p *shell.Proc) []procRow {
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	boot := e.BootTime.Format("Jan02")
-	p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
-		"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-	for _, pr := range procList(p) {
-		p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:02 %s\n", pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+	aux, full := false, false
+	for _, arg := range p.Args[1:] {
+		clean := strings.TrimPrefix(arg, "-")
+		if strings.Contains(clean, "u") {
+			aux = true
+		}
+		if strings.ContainsAny(clean, "feA") {
+			full = true
+		}
 	}
+	if aux {
+		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
+			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
+		for _, pr := range procList(p) {
+			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:02 %s\n", pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+		}
+		return 0
+	}
+	if full || len(p.Args) > 1 {
+		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
+		for _, pr := range procList(p) {
+			ppid := 1
+			if pr.pid == 1 {
+				ppid = 0
+			}
+			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:02 %s\n", pr.user, pr.pid, ppid, boot, pr.tty, pr.args)
+		}
+		return 0
+	}
+	p.Printf("%5s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
+	p.Printf("%5d %-8s 00:00:00 bash\n", p.Sh.PID, "pts/0")
+	p.Printf("%5d %-8s 00:00:00 ps\n", p.PID, "pts/0")
 	return 0
 }
 
@@ -442,9 +469,10 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+	})
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
@@ -561,8 +589,7 @@ func cmdApt(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: Authentication token manipulation error")
-	return 1
+	return shell.RunPasswd(p, "passwd: password updated successfully")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

@@ -840,7 +840,19 @@ func copyPathBounded(fsys *vfs.FS, src, dst string, recursive bool, depth int, c
 	if err != nil {
 		return err
 	}
-	return fsys.WriteFile(dst, slices.Clone(data), node.Mode.Perm(), false)
+	if err := fsys.WriteFile(dst, slices.Clone(data), node.Mode.Perm(), false); err != nil {
+		return err
+	}
+	origin := node.Origin
+	if origin == "" && node.Data == nil && node.Size > 0 {
+		if realSrc, rErr := fsys.Real(src); rErr == nil {
+			origin = realSrc
+		}
+	}
+	if origin != "" {
+		_ = fsys.SetOrigin(dst, origin) //nolint:errcheck // best-effort origin propagation for copied native binaries
+	}
+	return nil
 }
 
 func cmdMv(_ context.Context, p *shell.Proc) int {

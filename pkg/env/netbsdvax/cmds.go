@@ -459,8 +459,7 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: Unable to change password")
-	return 1
+	return shell.RunPasswd(p, "")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

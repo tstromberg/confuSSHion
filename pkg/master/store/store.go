@@ -210,6 +210,22 @@ CREATE TABLE IF NOT EXISTS missing_cmd_stats (
 	count   INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (os, command)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS canary_hits (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	received_at     INTEGER NOT NULL,
+	event_time      TEXT NOT NULL DEFAULT '',
+	channel         TEXT NOT NULL DEFAULT '',
+	token_type      TEXT NOT NULL DEFAULT '',
+	token           TEXT NOT NULL DEFAULT '',
+	memo            TEXT NOT NULL DEFAULT '',
+	src_ip          TEXT NOT NULL DEFAULT '',
+	user_agent      TEXT NOT NULL DEFAULT '',
+	geo_summary     TEXT NOT NULL DEFAULT '',
+	additional_json TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_canary_received ON canary_hits(received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_canary_ip ON canary_hits(src_ip, received_at DESC);
 `
 
 // Store wraps the cmd/master SQLite database.

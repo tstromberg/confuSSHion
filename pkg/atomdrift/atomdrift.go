@@ -64,20 +64,21 @@ func (f Finding) CritLabel() string {
 
 // Verdict holds the parsed top-level fields and raw JSON of a Beamline answer.
 type Verdict struct {
-	Status   string    `json:"status"`
-	SHA256   string    `json:"sha256,omitempty"`
-	Severity string    `json:"severity,omitempty"`
-	Cause    string    `json:"cause,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-	Label    string    `json:"label,omitempty"`
-	RawJSON  string    `json:"-"`
-	Filename string    `json:"-"`
-	Path     string    `json:"-"`
-	URL      string    `json:"-"`
-	Findings []Finding `json:"findings,omitempty"`
-	FiresAt  int       `json:"fires_at,omitempty"`
-	Size     int       `json:"-"`
-	Uploaded bool      `json:"-"`
+	Status         string    `json:"status"`
+	SHA256         string    `json:"sha256,omitempty"`
+	Severity       string    `json:"severity,omitempty"`
+	Cause          string    `json:"cause,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
+	Label          string    `json:"label,omitempty"`
+	RawJSON        string    `json:"-"`
+	Filename       string    `json:"-"`
+	Path           string    `json:"-"`
+	URL            string    `json:"-"`
+	Findings       []Finding `json:"findings,omitempty"`
+	FiresAt        int       `json:"fires_at,omitempty"`
+	Size           int       `json:"-"`
+	Uploaded       bool      `json:"-"`
+	NewToAtomdrift bool      `json:"-"`
 }
 
 // ParseVerdict decodes a stored Beamline verdict JSON string, returning nil if
@@ -199,28 +200,37 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 	cleanName := sanitizeFilename(filename)
 	cleanURL := sanitizeSourceURL(sourceURL)
 
-	// When we have an observed provenance URL and the payload fits comfortably
-	// in Beamline's buffered upload tier, POST directly with ?url= so Scan
-	// either analyzes+stores bytes+URL or answers immediately from cache (zero
-	// analysis slots) and backfills fetch.url into Hopper.
-	if cleanURL == "" || len(data) > maxDirectUploadWithURLSize {
-		verdict, err := c.lookupWithRetry(ctx, hexHash)
-		if err != nil {
-			return nil, err
-		}
-		if verdict.Status != "unanalyzed" {
-			verdict.Filename = cleanName
-			verdict.URL = cleanURL
-			return verdict, nil
-		}
+	// Always look up the hash first so we know definitively whether Atomdrift
+	// already has this payload. When an observed provenance URL is present on an
+	// already-known hash (and fits in the buffered upload tier), still POST with
+	// ?url= so Hopper backfills fetch.url without marking it NewToAtomdrift.
+	lookup, err := c.lookupWithRetry(ctx, hexHash)
+	if err != nil {
+		return nil, err
 	}
-	klog.Infof("atomdrift uploading sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
+	if lookup.Status != "unanalyzed" {
+		if cleanURL != "" && len(data) <= maxDirectUploadWithURLSize {
+			klog.Infof("atomdrift backfilling url for known sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
+				hexHash, cleanName, cleanURL, len(data), c.BaseURL)
+			if updated, upErr := c.uploadWithRetry(ctx, cleanName, cleanURL, data); upErr == nil && updated != nil {
+				updated.Uploaded = true
+				updated.Filename = cleanName
+				updated.URL = cleanURL
+				return updated, nil
+			}
+		}
+		lookup.Filename = cleanName
+		lookup.URL = cleanURL
+		return lookup, nil
+	}
+	klog.Infof("atomdrift uploading new sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
 		hexHash, cleanName, cleanURL, len(data), c.BaseURL)
 	uploaded, err := c.uploadWithRetry(ctx, cleanName, cleanURL, data)
 	if err != nil {
 		return nil, err
 	}
 	uploaded.Uploaded = true
+	uploaded.NewToAtomdrift = uploaded.Status == "analyzed"
 	uploaded.Filename = cleanName
 	uploaded.URL = cleanURL
 	return uploaded, nil

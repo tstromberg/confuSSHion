@@ -685,11 +685,26 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdTop(_ context.Context, p *shell.Proc) int {
-	p.Printf("last pid:  1482;  load averages:  0.06,  0.09,  0.05  up 42+14:28:12 %s\n", time.Now().UTC().Format("15:04:05"))
-	p.Printf("34 processes:  1 running, 33 sleeping\n")
+	vprocs := shell.ListProcs(p.Sh.FS)
+	total := 34 + len(vprocs)
+	p.Printf("last pid: %5d;  load averages:  0.06,  0.09,  0.05  up 42+14:28:12 %s\n",
+		p.PID, time.Now().UTC().Format("15:04:05"))
+	p.Printf("%d processes:  1 running, %d sleeping\n", total, total-1)
 	p.Printf("CPU:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
 	p.Printf("Mem: 842M Active, 2140M Inact, 4120M Wired, 24G Free\n")
-	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n")
+	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n\n")
+	p.Printf("  PID USERNAME    THR PRI NICE   SIZE    RES STATE    C   TIME    WCPU COMMAND\n")
+	p.Printf("    1 root          1  20    0    13M  1240K wait     0   0:01   0.00%% init\n")
+	p.Printf("  512 root          1  20    0    14M  3180K select   1   0:04   0.00%% syslogd\n")
+	p.Printf("  614 ntpd          1  20    0    21M  5420K select   2   0:12   0.00%% ntpd\n")
+	p.Printf("  812 root          1  20    0    24M  8120K select   0   0:06   0.00%% sshd\n")
+	p.Printf("  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00%% cron\n")
+	for _, vp := range vprocs {
+		p.Printf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s\n",
+			vp.PID, vp.User, path.Base(vp.Cmd))
+	}
+	p.Printf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh\n", p.Sh.PID, p.Sh.FS.User)
+	p.Printf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00   0.10%% top\n", p.PID, p.Sh.FS.User)
 	return 0
 }
 
@@ -748,13 +763,16 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	u, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	extra := ""
-	if u.Name == "ops" {
-		extra = ",0(wheel)"
-	}
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s\n", u.UID, u.Name, u.GID, u.Group, u.GID, u.Group, extra)
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		u, _ := e.LookupPersonaUser(name)
+		info := shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
+		if u.Name == "ops" {
+			info.ExtraGroups = ",0(wheel)"
+			info.ExtraGIDs = "0"
+			info.ExtraNames = "wheel"
+		}
+		return info
+	})
 }
 
 func cmdLs(_ context.Context, p *shell.Proc) int {
@@ -859,8 +877,7 @@ func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: pam_chauthtok(): authentication error")
-	return 1
+	return shell.RunPasswd(p, "")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

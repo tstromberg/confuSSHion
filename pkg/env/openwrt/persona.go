@@ -40,8 +40,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",
 		"/etc/dropbear", "/etc/init.d", "/etc/uci-defaults", "/root", "/root/.ssh",
 		"/tmp", "/tmp/run", "/tmp/log", "/overlay", "/rom",
-		"/proc", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
-		"/proc/net", "/sys", "/dev", "/mnt",
+		"/proc", "/proc/1", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
+		"/proc/net", "/sys", "/sys/block",
+		"/sys/block/mtdblock0", "/sys/block/mtdblock1", "/sys/block/mtdblock2",
+		"/sys/block/mtdblock3", "/sys/block/mtdblock4",
+		"/dev", "/mnt",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" {
@@ -155,6 +158,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			i, cpuModelName)
 	}
 	putFile("/proc/cpuinfo", cpuinfo.String(), 0o444)
+	putFile("/proc/1/cgroup", "0::/\n", 0o444)
+	putFile("/proc/1/cmdline", "/sbin/procd\x00", 0o444)
+	putFile("/proc/1/comm", "procd\n", 0o444)
 	putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\n"+
 			"Buffers:           12480 kB\nCached:            41220 kB\n"+
@@ -193,7 +199,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"uptime", "date", "sleep", "true", "false", "grep", "egrep", "fgrep", "sed",
 		"awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs",
 		"tar", "gzip", "gunzip", "zcat", "md5sum", "sha256sum", "base64", "which", "id",
-		"whoami", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
+		"whoami", "logname", "groups", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
 		"vi", "passwd", "chpasswd",
 	} {
 		putSymlink("/bin/"+bin, "busybox")

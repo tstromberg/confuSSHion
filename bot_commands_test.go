@@ -833,6 +833,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			uname: "Haiku\n", unameM: "x86_64\n", unameR: "1\n",
 			unameA: "Haiku shredder 1", unameSMR: "Haiku 1 x86_64\n",
 			hostname: "shredder\n", dfSize: "---------------\n", lsPath: "/bin/ls",
+			hasTop: true,
 		},
 	}
 
@@ -872,8 +873,8 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 	t.Run("debian-riscv-admin-nonroot", func(t *testing.T) {
 		ts := newTestShell(t, personas["debian-riscv"], "admin")
 		assertCmd(t, ts, "admin", chpasswdHeredoc, 0, "__RP_A__\n", "")
-		assertCmd(t, ts, "admin", `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, 1, "", "Authentication token")
-		assertCmd(t, ts, "admin", `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, 0, "", "Authentication token")
+		assertCmd(t, ts, "admin", `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, 1, "", "unchanged")
+		assertCmd(t, ts, "admin", `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, 0, "", "password updated successfully")
 		assertCmd(t, ts, "admin", combinedSSHDrop, 0, "", "")
 		data, err := ts.fsys.ReadFile("/tmp/.ssh/authorized_keys")
 		if err != nil || !strings.Contains(string(data), "mdrfckr") {
@@ -890,7 +891,11 @@ func assertPlatformOptionalCmds(t *testing.T, ts testShell, name string, exp *pl
 		assertCmd(t, ts, name, `lscpu | grep Model`, 1, "", "")
 	}
 	if exp.hasTop {
-		assertCmd(t, ts, name, `top`, 0, "load average", "")
+		wantTop := "load average"
+		if name == "haiku" {
+			wantTop = "Total CPU:"
+		}
+		assertCmd(t, ts, name, `top`, 0, wantTop, "")
 		if name == "debian-riscv" && (!strings.Contains(ts.stdout.String(), "MiB Mem") || !strings.Contains(ts.stdout.String(), "PID USER")) {
 			t.Errorf("debian-riscv top output missing expected procps-ng headers:\n%s", ts.stdout.String())
 		}

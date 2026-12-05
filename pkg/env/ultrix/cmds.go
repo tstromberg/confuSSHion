@@ -185,9 +185,10 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	p.Printf("uid=%d(%s) gid=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group)
-	return 0
+	return shell.RunIDCompact(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+	})
 }
 
 func cmdPs(_ context.Context, p *shell.Proc) int {
@@ -276,8 +277,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("Permission denied.")
-	return 1
+	return shell.RunPasswd(p, "")
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

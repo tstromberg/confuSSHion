@@ -24,18 +24,22 @@ import (
 )
 
 var (
-	listenFlag      = flag.String("listen", "127.0.0.1:8090", "HTTP bind address for the master web UI and ingest API")
-	dbPathFlag      = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
-	publicURLFlag   = flag.String("public-url", "https://bots.atomdrift.org", "Canonical public base URL for embeds and notifications")
-	siteTitleFlag   = flag.String("site-title", "bots.atomdrift.org", "Site title displayed in the terminal header")
-	tokensFileFlag  = flag.String("tokens-file", "", "Sensor bearer tokens file (defaults to ~/.tok/bots; one per line: token or sensor=token)")
-	allowUnauthFlag = flag.Bool("allow-unauth-ingest", false, "Allow unauthenticated ingest when no tokens are configured (local dev only)")
-	llmURLFlag      = flag.String("llm-url", llm.DefaultURL, "OpenAI-compatible LLM base URL for naming new bot species (empty disables)")
-	llmModelFlag    = flag.String("llm-model", llm.DefaultModel, "LLM model name")
-	llmKeyFileFlag  = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
-	ntfyTopicFlag   = flag.String("ntfy-topic", "", "Optional ntfy.sh topic or URL for brand-new bot species alerts")
-	ntfyTokenFlag   = flag.String("ntfy-token-file", "", "Optional ntfy bearer token file (falls back to NTFY_TOKEN)")
-	seedDemoFlag    = flag.Bool("seed-demo", false, "Seed sample bot incidents into an empty database for local UI preview")
+	listenFlag       = flag.String("listen", "127.0.0.1:8090", "HTTP bind address for the master web UI and ingest API")
+	dbPathFlag       = flag.String("db", "", "Path to SQLite database (empty runs in memory)")
+	publicURLFlag    = flag.String("public-url", "https://bots.atomdrift.org", "Canonical public base URL for embeds and notifications")
+	siteTitleFlag    = flag.String("site-title", "bots.atomdrift.org", "Site title displayed in the terminal header")
+	tokensFileFlag   = flag.String("tokens-file", "", "Sensor bearer tokens file (defaults to ~/.tok/bots; one per line: token or sensor=token)")
+	allowUnauthFlag  = flag.Bool("allow-unauth-ingest", false, "Allow unauthenticated ingest when no tokens are configured (local dev only)")
+	llmURLFlag       = flag.String("llm-url", llm.DefaultURL, "OpenAI-compatible LLM base URL for naming new bot species (empty disables)")
+	llmModelFlag     = flag.String("llm-model", llm.DefaultModel, "LLM model name")
+	llmKeyFileFlag   = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
+	ntfyTopicFlag    = flag.String("ntfy-topic", "", "Optional ntfy.sh topic or URL for Canarytokens webhook alerts")
+	ntfyTokenFlag    = flag.String("ntfy-token-file", "", "Optional ntfy bearer token file (falls back to NTFY_TOKEN)")
+	canarySecretFlag = flag.String(
+		"canary-webhook-secret-file", "",
+		"File holding Canarytokens webhook path secret (defaults to ~/.tok/canary or CANARY_WEBHOOK_SECRET)",
+	)
+	seedDemoFlag = flag.Bool("seed-demo", false, "Seed sample bot incidents into an empty database for local UI preview")
 )
 
 func main() {
@@ -79,22 +83,32 @@ func run() error {
 		defer notifier.Close()
 	}
 
+	canarySecret, err := loadCanarySecret(*canarySecretFlag)
+	if err != nil {
+		return err
+	}
+	if canarySecret != "" {
+		log.Printf("Canarytokens webhook enabled -> %s/api/v1/webhooks/canarytokens/<secret>", strings.TrimRight(*publicURLFlag, "/"))
+	}
+
 	llmClient, err := buildLLMClient()
 	if err != nil {
 		return err
 	}
-	roaster := roast.NewWorker(st, llmClient, notifier, *publicURLFlag)
+	roaster := roast.NewWorker(st, llmClient, nil, *publicURLFlag)
 	roaster.Start(ctx)
 	defer roaster.Close()
 
 	srv, err := web.New(web.Config{
-		Store:             st,
-		Roaster:           roaster,
-		Tokens:            tokens,
-		ListenAddr:        *listenFlag,
-		PublicURL:         *publicURLFlag,
-		SiteTitle:         *siteTitleFlag,
-		AllowUnauthIngest: *allowUnauthFlag,
+		Store:               st,
+		Roaster:             roaster,
+		Notifier:            notifier,
+		Tokens:              tokens,
+		CanaryWebhookSecret: canarySecret,
+		ListenAddr:          *listenFlag,
+		PublicURL:           *publicURLFlag,
+		SiteTitle:           *siteTitleFlag,
+		AllowUnauthIngest:   *allowUnauthFlag,
 	})
 	if err != nil {
 		return fmt.Errorf("init master web server: %w", err)
@@ -214,8 +228,29 @@ func buildNotifier(ctx context.Context) (*notify.Notifier, error) {
 		return nil, fmt.Errorf("configure ntfy: %w", err)
 	}
 	notifier.Start(ctx)
-	log.Printf("New-species ntfy notifications enabled -> %s", notifier.URL())
+	log.Printf("Canarytokens ntfy notifications enabled -> %s", notifier.URL())
 	return notifier, nil
+}
+
+func loadCanarySecret(filePath string) (string, error) {
+	if filePath != "" {
+		return readToken(expandHome(filePath), "")
+	}
+	if val := strings.TrimSpace(os.Getenv("CANARY_WEBHOOK_SECRET")); val != "" {
+		return val, nil
+	}
+	defaultPath := expandHome("~/.tok/canary")
+	if defaultPath == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(defaultPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read canary secret %q: %w", defaultPath, err)
+	}
+	return strings.TrimSpace(string(raw)), nil
 }
 
 func readOptionalLLMKey() string {

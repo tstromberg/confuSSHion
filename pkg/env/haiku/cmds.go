@@ -36,6 +36,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSysinfo, "sysinfo")
 	reg(cmdPkgman, "pkgman")
 	reg(e.cmdPs, "ps")
+	reg(cmdTop, "top")
 	reg(cmdDf, "df")
 	reg(cmdMount, "mount")
 	reg(e.cmdIfconfig, "ifconfig")
@@ -237,6 +238,23 @@ func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func cmdTop(_ context.Context, p *shell.Proc) int {
+	p.Printf("Total CPU:   1.2%%  (kernel: 0.4%%, user: 0.8%%)\n\n")
+	p.Printf("  THID   TEAM  %%CPU      USER    KERNEL  NAME\n")
+	p.Printf("------------------------------------------------------------\n")
+	p.Printf("     1      1   0.1%%     0.00s     1.42s  kernel_team\n")
+	p.Printf("    54     54   0.2%%     0.12s     0.08s  package_daemon\n")
+	p.Printf("   112    112   0.3%%     0.44s     0.18s  app_server\n")
+	p.Printf("   176    176   0.1%%     0.21s     0.11s  net_server\n")
+	p.Printf("   204    204   0.1%%     0.32s     0.09s  Tracker\n")
+	p.Printf("   312    312   0.1%%     0.08s     0.04s  sshd\n")
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		p.Printf("%6d %6d   0.1%%     0.02s     0.01s  %s\n", vp.PID, vp.PID, path.Base(vp.Cmd))
+	}
+	p.Printf("%6d %6d   0.2%%     0.01s     0.01s  top\n", p.PID, p.PID)
+	return 0
+}
+
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	p.Printf("Mount                   Type            Total     Free      Flags   Device\n")
 	p.Printf("----------------------- --------------- --------- --------- ------- ---------------------\n")
@@ -368,8 +386,9 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdID(_ context.Context, p *shell.Proc) int {
-	p.Printf("uid=0(user) gid=0(root) groups=0(root)\n")
-	return 0
+	return shell.RunID(p, func(string) shell.IDInfo {
+		return shell.IDInfo{User: "user", Group: "root", UID: 0, GID: 0}
+	})
 }
 
 func cmdWho(_ context.Context, p *shell.Proc) int {

@@ -734,6 +734,9 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	switch strings.ToLower(args[0]) {
 	case "user":
 		if len(args) >= 3 {
+			if !strings.HasPrefix(args[1], "/") && !strings.HasPrefix(args[2], "/") && args[2] != "*" {
+				s.fsys.NotifyPasswordChange(args[1], args[2])
+			}
 			wprint(stdout, "The command completed successfully.\r\n")
 			return 0
 		}

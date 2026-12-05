@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
+	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+func TestOpenWrtChpasswdAndPasswdUpdateAcceptedSSHPassword(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "honeypot.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatalf("openwrt.New: %v", err)
+	}
+	if _, _, err := st.SyncPersonaState(ctx, "openwrt"); err != nil {
+		t.Fatal(err)
+	}
+
+	startServer := func(deck *holodeck.Holodeck) *pipeListener {
+		sshState := newSSHPersonaState(owEnv)
+		srv, srvErr := buildSSHServerWithState(deck, sshState, filepath.Join(tmpDir, "ssh_host_rsa_key"))
+		if srvErr != nil {
+			t.Fatalf("buildSSHServerWithState: %v", srvErr)
+		}
+		ln := newPipeListener()
+		go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+		t.Cleanup(func() { closeQuietly(srv) })
+		return ln
+	}
+
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          owEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+	})
+	ln := startServer(deck)
+
+	dial := func(l *pipeListener, user, pass string) (*gossh.Client, error) {
+		return l.dialSSH(&gossh.ClientConfig{
+			User:            user,
+			Auth:            []gossh.AuthMethod{gossh.Password(pass)},
+			HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+			Timeout:         5 * time.Second,
+		})
+	}
+
+	// 1. Initial login with oldpass123 succeeds and runs the real-world chpasswd heredoc.
+	c1, err := dial(ln, "root", "oldpass123")
+	if err != nil {
+		t.Fatalf("initial dial: %v", err)
+	}
+	sess1, err := c1.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out1 bytes.Buffer
+	sess1.Stdout = &out1
+	botCmd := "HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0; set +o history 2>/dev/null; " +
+		"unset HISTFILE HISTSIZE HISTFILESIZE 2>/dev/null; chpasswd 2>/dev/null <<'__GPW__'\n" +
+		"root:KanRxCWedR8B\n" +
+		"__GPW__\n" +
+		"echo __RP_A__\n"
+	if err := sess1.Run(botCmd); err != nil {
+		t.Fatalf("chpasswd exec: %v", err)
+	}
+	closeQuietly(sess1)
+	closeQuietly(c1)
+	if !strings.Contains(out1.String(), "__RP_A__") {
+		t.Fatalf("stdout = %q, want __RP_A__", out1.String())
+	}
+
+	// 2. Old password must now be rejected; new password KanRxCWedR8B must be accepted.
+	if cOld, oldErr := dial(ln, "root", "oldpass123"); oldErr == nil {
+		closeQuietly(cOld)
+		t.Fatal("old password was still accepted after chpasswd")
+	}
+	c2, err := dial(ln, "root", "KanRxCWedR8B")
+	if err != nil {
+		t.Fatalf("new password KanRxCWedR8B rejected: %v", err)
+	}
+
+	// 3. Piped passwd updates the accepted password again.
+	sess2, err := c2.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess2.Run(`printf 'SecondPass99\nSecondPass99\n' | passwd`); err != nil {
+		t.Fatalf("piped passwd exec: %v", err)
+	}
+	closeQuietly(sess2)
+	closeQuietly(c2)
+
+	if cPrev, prevErr := dial(ln, "root", "KanRxCWedR8B"); prevErr == nil {
+		closeQuietly(cPrev)
+		t.Fatal("previous password KanRxCWedR8B was still accepted after passwd")
+	}
+	c3, err := dial(ln, "root", "SecondPass99")
+	if err != nil {
+		t.Fatalf("updated password SecondPass99 rejected: %v", err)
+	}
+	closeQuietly(c3)
+
+	// 4. Simulate server restart (fresh Holodeck over same SQLite DB): SecondPass99 persists.
+	deck2 := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          owEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+	})
+	ln2 := startServer(deck2)
+	if cOld2, oldErr := dial(ln2, "root", "oldpass123"); oldErr == nil {
+		closeQuietly(cOld2)
+		t.Fatal("old password accepted after restart")
+	}
+	c4, err := dial(ln2, "root", "SecondPass99")
+	if err != nil {
+		t.Fatalf("updated password SecondPass99 rejected after restart: %v", err)
+	}
+	closeQuietly(c4)
+
+	// 5. Persona rotation clears persisted password overrides.
+	if _, _, err := st.SyncPersonaState(ctx, "plan9"); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := st.LookupIPPassword(ctx, "198.51.100.42", "root"); err != nil || found {
+		t.Errorf("LookupIPPassword after rotation = (%v, %v), want not found", found, err)
+	}
+}
+
+func TestWindowsNetUserUpdatesAcceptedSSHPassword(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "win.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	winEnv, err := windows11.New(nil, windows11.Config{})
+	if err != nil {
+		t.Fatalf("windows11.New: %v", err)
+	}
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          winEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+	})
+	sshState := newSSHPersonaState(winEnv)
+	srv, err := buildSSHServerWithState(deck, sshState, filepath.Join(tmpDir, "ssh_host_rsa_key"))
+	if err != nil {
+		t.Fatalf("buildSSHServerWithState: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	dial := func(user, pass string) (*gossh.Client, error) {
+		return ln.dialSSH(&gossh.ClientConfig{
+			User:            user,
+			Auth:            []gossh.AuthMethod{gossh.Password(pass)},
+			HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+			Timeout:         5 * time.Second,
+		})
+	}
+
+	c1, err := dial("Administrator", "InitialWin1")
+	if err != nil {
+		t.Fatalf("initial dial: %v", err)
+	}
+	sess, err := c1.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Run("net user Administrator NewWinPass99"); err != nil {
+		t.Fatalf("net user exec: %v", err)
+	}
+	closeQuietly(sess)
+	closeQuietly(c1)
+
+	if cOld, oldErr := dial("Administrator", "InitialWin1"); oldErr == nil {
+		closeQuietly(cOld)
+		t.Fatal("old Windows password still accepted after net user")
+	}
+	c2, err := dial("Administrator", "NewWinPass99")
+	if err != nil {
+		t.Fatalf("new Windows password rejected after net user: %v", err)
+	}
+	closeQuietly(c2)
+}
+
+func newTestEd25519Signer(t *testing.T) (signer gossh.Signer, authorizedLine string) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	signer, err = gossh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatalf("NewSignerFromKey: %v", err)
+	}
+	return signer, strings.TrimSpace(string(gossh.MarshalAuthorizedKey(signer.PublicKey())))
+}
+
+func TestPlantedAuthorizedKeysAllowSubsequentPubKeyLogin(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "keys.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatalf("openwrt.New: %v", err)
+	}
+	if _, _, err := st.SyncPersonaState(ctx, "openwrt"); err != nil {
+		t.Fatal(err)
+	}
+
+	startServer := func(deck *holodeck.Holodeck) *pipeListener {
+		sshState := newSSHPersonaState(owEnv)
+		srv, srvErr := buildSSHServerWithState(deck, sshState, filepath.Join(tmpDir, "ssh_host_rsa_key"))
+		if srvErr != nil {
+			t.Fatalf("buildSSHServerWithState: %v", srvErr)
+		}
+		ln := newPipeListener()
+		go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+		t.Cleanup(func() { closeQuietly(srv) })
+		return ln
+	}
+
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          owEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+	})
+	ln := startServer(deck)
+
+	signer1, pub1 := newTestEd25519Signer(t)
+	signer2, pub2 := newTestEd25519Signer(t)
+	signer3, _ := newTestEd25519Signer(t)
+
+	dialKey := func(l *pipeListener, user string, s gossh.Signer) (*gossh.Client, error) {
+		return l.dialSSH(&gossh.ClientConfig{
+			User:            user,
+			Auth:            []gossh.AuthMethod{gossh.PublicKeys(s)},
+			HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+			Timeout:         5 * time.Second,
+		})
+	}
+
+	// 1. Before planting any key, pubkey auth under AuthFirst must be rejected.
+	if c, kErr := dialKey(ln, "root", signer1); kErr == nil {
+		closeQuietly(c)
+		t.Fatal("unplanted SSH key accepted before being added to authorized_keys")
+	}
+
+	// 2. Log in via password and run the exact real-world bot authorized_keys command.
+	cPass, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("pass123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("password dial: %v", err)
+	}
+	sess1, err := cPass.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantCmd := `cd ~; chattr -ia .ssh; lockr -ia .ssh; cd ~ && rm -rf .ssh && mkdir .ssh && echo "` +
+		pub1 + ` mdrfckr">>.ssh/authorized_keys && chmod -R go= ~/.ssh && cd ~`
+	if err := sess1.Run(plantCmd); err != nil {
+		t.Fatalf("plant authorized_keys command: %v", err)
+	}
+	closeQuietly(sess1)
+	closeQuietly(cPass)
+
+	// 3. Reconnect with planted key1 (no password!) -> accepted.
+	cKey1, err := dialKey(ln, "root", signer1)
+	if err != nil {
+		t.Fatalf("planted key1 rejected: %v", err)
+	}
+
+	// Append a second key and verify both keys work while an unplanted key3 is rejected.
+	sess2, err := cKey1.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess2.Run(`echo "` + pub2 + ` second-key" >> ~/.ssh/authorized_keys`); err != nil {
+		t.Fatalf("append key2: %v", err)
+	}
+	closeQuietly(sess2)
+	closeQuietly(cKey1)
+
+	cKey2, err := dialKey(ln, "root", signer2)
+	if err != nil {
+		t.Fatalf("planted key2 rejected: %v", err)
+	}
+	closeQuietly(cKey2)
+
+	if cBad, badErr := dialKey(ln, "root", signer3); badErr == nil {
+		closeQuietly(cBad)
+		t.Fatal("unplanted key3 accepted")
+	}
+
+	// 4. Simulate server restart (fresh Holodeck over same SQLite DB): planted keys persist.
+	deck2 := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          owEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+	})
+	ln2 := startServer(deck2)
+	cRestart, err := dialKey(ln2, "root", signer1)
+	if err != nil {
+		t.Fatalf("planted key1 rejected after restart: %v", err)
+	}
+	closeQuietly(cRestart)
+
+	// 5. Persona rotation clears planted keys so the new OS starts fresh.
+	if _, _, err := st.SyncPersonaState(ctx, "plan9"); err != nil {
+		t.Fatal(err)
+	}
+	deck2.SetEnv(owEnv)
+	if cAfterRot, rotErr := dialKey(ln2, "root", signer1); rotErr == nil {
+		closeQuietly(cAfterRot)
+		t.Fatal("planted key1 still accepted after persona rotation")
+	}
+}

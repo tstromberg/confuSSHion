@@ -325,7 +325,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/sbin/" + name)
 	}
 	for _, name := range []string{
-		"uname", "id", "whoami", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill",
+		"uname", "id", "whoami", "logname", "groups", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill",
 		"netstat", "ftp", "ssh", "scp", "telnet", "nc", "passwd", "su", "crontab",
 		"awk", "grep", "egrep", "fgrep", "sed", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "printf",

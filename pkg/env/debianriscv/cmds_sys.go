@@ -991,8 +991,7 @@ func (*Env) cmdApt(_ context.Context, p *shell.Proc) int {
 }
 
 func (*Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
-	p.Errorf("passwd: Authentication token manipulation error")
-	return 1
+	return shell.RunPasswd(p, "passwd: password updated successfully")
 }
 
 func (*Env) cmdChpasswd(_ context.Context, proc *shell.Proc) int {
@@ -1000,8 +999,26 @@ func (*Env) cmdChpasswd(_ context.Context, proc *shell.Proc) int {
 		proc.Errorf("chpasswd: Permission denied.")
 		return 1
 	}
+	encrypted := false
+	for _, arg := range proc.Args[1:] {
+		if arg == "-e" || arg == "--encrypted" {
+			encrypted = true
+		}
+	}
 	if proc.Stdin != nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(proc.Stdin, 64<<10)) //nolint:errcheck // drain stdin
+		raw, _ := io.ReadAll(io.LimitReader(proc.Stdin, 64<<10)) //nolint:errcheck // best-effort stdin read
+		if !encrypted {
+			for line := range strings.SplitSeq(string(raw), "\n") {
+				line = strings.TrimSuffix(line, "\r")
+				if line == "" {
+					continue
+				}
+				user, pass, ok := strings.Cut(line, ":")
+				if ok && user != "" && pass != "" {
+					proc.Sh.FS.NotifyPasswordChange(user, pass)
+				}
+			}
+		}
 	}
 	return 0
 }

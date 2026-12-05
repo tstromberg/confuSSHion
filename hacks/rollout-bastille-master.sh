@@ -12,8 +12,9 @@
 #   BOTS_TOKENS_SRC - Host file with sensor token(s) (default: ~/.tok/bots)
 #                     If absent on first deploy, an initial token is auto-generated.
 #   LLM_KEY_SRC     - Host file with LLM API key (default: ~/.tok/llm)
-#   NTFY_TOPIC      - Optional ntfy.sh topic for new-species alerts
+#   NTFY_TOPIC      - Optional ntfy.sh topic for Canarytokens webhook alerts
 #   NTFY_TOKEN_SRC  - Optional host file with ntfy token (default: ~/.tok/ntfy)
+#   CANARY_SECRET_SRC - Optional host file with Canarytokens webhook secret (default: ~/.tok/canary)
 
 set -ex
 
@@ -132,6 +133,28 @@ if [ -s "$NTFY_TOKEN_SRC" ]; then
     set -x
 fi
 
+# --- Canarytokens webhook path secret (~bots/.tok/canary, 0600) ---
+CANARY_SECRET_SRC="${CANARY_SECRET_SRC:-${HOME:-}/.tok/canary}"
+if [ -s "$CANARY_SECRET_SRC" ]; then
+    log "Installing Canarytokens webhook secret from ${CANARY_SECRET_SRC}"
+    set +x
+    _csec=$(head -n 1 "$CANARY_SECRET_SRC")
+    doas bastille cmd "$RUN" su -l bots -c \
+        "umask 077; mkdir -p ~/.tok && printf '%s\n' '$_csec' > ~/.tok/canary && chmod 600 ~/.tok/canary"
+    unset _csec
+    set -x
+elif ! doas bastille cmd "$RUN" test -s /home/bots/.tok/canary; then
+    log "Generating Canarytokens webhook secret in $RUN:/home/bots/.tok/canary"
+    set +x
+    _csec=$(doas bastille cmd "$RUN" openssl rand -hex 24)
+    [ -z "$_csec" ] && { set -x; die "failed to generate Canarytokens webhook secret"; }
+    doas bastille cmd "$RUN" su -l bots -c \
+        "umask 077; mkdir -p ~/.tok && printf '%s\n' '$_csec' > ~/.tok/canary && chmod 600 ~/.tok/canary"
+    unset _csec
+    set -x
+    log "Generated Canarytokens webhook secret (inspect with: doas bastille cmd $RUN cat /home/bots/.tok/canary)"
+fi
+
 # Persist runtime settings in rc.conf inside the run jail.
 doas bastille sysrc "$RUN" bots_listen="$BOTS_LISTEN" >/dev/null
 doas bastille sysrc "$RUN" bots_public_url="$PUBLIC_URL" >/dev/null
@@ -175,6 +198,9 @@ if [ -n "${bots_ntfy_topic}" ]; then
 fi
 if [ -s /home/bots/.tok/ntfy ]; then
     bots_args="${bots_args} --ntfy-token-file=/home/bots/.tok/ntfy"
+fi
+if [ -s /home/bots/.tok/canary ]; then
+    bots_args="${bots_args} --canary-webhook-secret-file=/home/bots/.tok/canary"
 fi
 if [ -n "${bots_extra_args}" ]; then
     bots_args="${bots_args} ${bots_extra_args}"
