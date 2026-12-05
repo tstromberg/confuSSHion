@@ -19,5 +19,5 @@
 
 {{template "gallery" .Cards}}
 
-{{if .Cards}}<p class="more"><a href="{{.MoreURL}}">more &rarr;</a></p>{{end}}
+{{if .PrevURL}}{{template "pager" .}}{{else if .NextURL}}<p class="more"><a href="{{.NextURL}}">more &rarr;</a></p>{{end}}
 {{end}}

@@ -46,9 +46,21 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	view := r.URL.Query().Get("view")
-	proto := store.NormalizeProto(r.URL.Query().Get("proto"))
-	filter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Dedupe: true, Limit: frontPageCards}
+	q := r.URL.Query()
+	view := q.Get("view")
+	proto := store.NormalizeProto(q.Get("proto"))
+	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to frontPageCards
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = frontPageCards
+	}
+	filter := &store.SessionFilter{
+		Proto:           proto,
+		InterestingOnly: true,
+		Dedupe:          true,
+		Limit:           pageSize + 1,
+		Offset:          max(offset, 0),
+	}
 	switch view {
 	case "funny":
 		filter.Sort = "funny"
@@ -64,17 +76,28 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading sessions", http.StatusInternalServerError)
 		return
 	}
+	hasMore := len(sessions) > pageSize
+	if hasMore {
+		sessions = sessions[:pageSize]
+	}
+
 	stats, err := s.store.GetStats(r.Context())
 	if err != nil {
 		klog.Warningf("front page stats: %v", err)
 	}
 
-	moreQ := url.Values{"interesting": {"1"}}
-	if proto != "" {
-		moreQ.Set("proto", proto)
+	var prevURL, nextURL string
+	if filter.Offset > 0 {
+		prevQ := cloneQueryWithOffset(q, max(filter.Offset-pageSize, 0))
+		if enc := prevQ.Encode(); enc != "" {
+			prevURL = "/?" + enc
+		} else {
+			prevURL = "/"
+		}
 	}
-	if filter.Sort != "" {
-		moreQ.Set("sort", filter.Sort)
+	if hasMore {
+		nextQ := cloneQueryWithOffset(q, filter.Offset+pageSize)
+		nextURL = "/?" + nextQ.Encode()
 	}
 
 	bp := s.base("Bots Behaving Badly", "home", "")
@@ -87,17 +110,21 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		Stats   *store.StatsSummary
 		View    string
 		Proto   string
-		MoreURL string
+		PrevURL string
+		NextURL string
 		Protos  []string
 		Cards   []sessionCard
+		PageNum int
 	}{
 		basePage: bp,
 		Stats:    stats,
 		View:     view,
 		Proto:    proto,
-		MoreURL:  "/sessions?" + moreQ.Encode(),
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
 		Protos:   []string{"ssh", "telnet", "http", "postgres", "docker"},
 		Cards:    s.cards(r.Context(), sessions),
+		PageNum:  (filter.Offset / pageSize) + 1,
 	})
 }
 
