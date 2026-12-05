@@ -1,0 +1,14 @@
+[Unit]
+Description=Rotate confuSSHion SSH Honeypot OS Personality
+Documentation=https://github.com/tstromberg/confuSSHion
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30min
+ExecStart=/usr/local/sbin/confusshion-rotate
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=__SERVICE_NAME__-rotate
