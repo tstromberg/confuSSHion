@@ -47,7 +47,7 @@
   <table class="term-table">
     <thead>
       <tr>
-        <th>Time (UTC)</th>
+        <th>Time (<span class="tz-label">UTC</span>)</th>
         <th>Bot Species</th>
         <th>Suspect</th>
         <th>Login</th>
@@ -60,7 +60,7 @@
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td class="muted"><a href="/s/{{.ID}}">{{.StartTime.Format "2006-01-02 15:04:05"}}</a></td>
+        <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
         <td><a href="/s/{{.ID}}"><strong>{{.PersonalityName}}</strong></a></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a></td>

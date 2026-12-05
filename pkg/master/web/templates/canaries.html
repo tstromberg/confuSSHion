@@ -10,7 +10,7 @@
   <table class="term-table">
     <thead>
       <tr>
-        <th>Triggered (UTC)</th>
+        <th>Triggered (<span class="tz-label">UTC</span>)</th>
         <th>Token / Channel</th>
         <th>Memo</th>
         <th>Source IP &amp; Context</th>
@@ -20,7 +20,7 @@
       {{range .Hits}}
       <tr>
         <td>
-          <div><strong>{{.ReceivedAt.Format "2006-01-02 15:04:05"}}</strong></div>
+          <div><strong>{{localTime .ReceivedAt "datetime"}}</strong></div>
           {{if .EventTime}}<div class="muted">{{cleanLine .EventTime}}</div>{{end}}
         </td>
         <td>

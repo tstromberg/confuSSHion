@@ -959,7 +959,9 @@ func (e *Env) cmdNetstat(ctx context.Context, p *shell.Proc) int {
 		p.Printf("   Local Address        Remote Address     Swind  Send-Q  Rwind  Recv-Q    State\n")
 		p.Printf("-------------------- -------------------- ------- ------ ------- ------ -----------\n")
 		p.Printf("      *.22                 *.*                  0      0  128000      0 LISTEN\n")
+		p.Printf("      *.80                 *.*                  0      0  128000      0 LISTEN\n")
 		p.Printf("      *.111                *.*                  0      0  128000      0 LISTEN\n")
+		p.Printf("      *.443                *.*                  0      0  128000      0 LISTEN\n")
 		p.Printf("127.0.0.1.25               *.*                  0      0  128000      0 LISTEN\n")
 		p.Printf("%-20s %-20s  64240      0  128872      0 ESTABLISHED\n",
 			e.Config.IPv4+".22", env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5")+".52418")

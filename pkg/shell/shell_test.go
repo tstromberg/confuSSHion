@@ -109,6 +109,8 @@ func TestRunBash(t *testing.T) {
 		{"export assign", `export FOO=bar; bash -c 'echo $FOO'`, "bar\n", "", 0},
 		{"typeset ps1", `typeset +x PS1='\u@\h:\w\$ '; echo "$PS1"`, `\u@\h:\w\$ ` + "\n", "", 0},
 		{"test -e", `[ -e /etc/motd -a -L /bin -a -O /root ] && echo ok`, "ok\n", "", 0},
+		{"braces", `echo a{b,c}d {1..3} '{x,y}' {lone}; {echo,hi}|cat`, "abd acd 1 2 3 {x,y} {lone}\nhi\n", "", 0},
+		{"brace bomb", `echo {1..9999}{1..9999}{1..9999}; echo after`, "after\n", "bash: expansion would exceed 1048576 fields\n", 0},
 		{"glob", `cd /etc; echo *; echo .h*; echo /usr/*/c?t; echo none*`, "hosts inet motd\n.hidden\n/usr/bin/cat\nnone*\n", "", 0},
 		{"at", `set -- 'a b' c; for i in "$@"; do echo "<$i>"; done; echo $#`, "<a b>\n<c>\n2\n", "", 0},
 		{"pipe and pipeall", `echo piped | cat; cat /nope |& cat`, "piped\ncat: cannot open /nope\n", "", 0},

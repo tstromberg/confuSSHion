@@ -110,6 +110,12 @@ func (e *Env) Info() env.Info {
 		Arch:          "vax",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nNetBSD/vax (%s) (ttyp0)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password:",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

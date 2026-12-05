@@ -21,6 +21,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"k8s.io/klog/v2"
 )
 
@@ -28,13 +29,19 @@ const (
 	// maxIPDailyLLMCalls caps LLM fallback calls per remote IP per UTC day.
 	maxIPDailyLLMCalls = 100
 
-	// maxTotalPromptBytes caps combined system + user prompt characters (system
-	// + metadata + up to 1 KiB head strings + 1 KiB tail strings).
-	maxTotalPromptBytes = 2800
+	// maxTotalPromptBytes caps combined system + user prompt characters.
+	maxTotalPromptBytes = 4800
 
-	// maxStringsHalfBytes caps each half (first 1 KiB + last 1 KiB) of
-	// space-delimited binary strings sent to the LLM.
-	maxStringsHalfBytes = 1024
+	// maxStringsHalfBytes caps each half of space-delimited binary strings sent
+	// to the LLM.
+	maxStringsHalfBytes = 1800
+
+	// maxStringItemLen caps each individual extracted string so multi-word
+	// commands and systemd unit lines stay intact without blowing the budget.
+	maxStringItemLen = 160
+
+	// maxLLMProcs caps simulated background processes an LLM reply may start.
+	maxLLMProcs = 4
 
 	// maxExtractLines caps text script preview lines.
 	maxExtractLines = 100
@@ -49,17 +56,24 @@ const (
 	maxStdinBytes = 160
 
 	// maxLLMFiles caps simulated files an LLM reply may materialize in VFS.
-	maxLLMFiles = 4
+	maxLLMFiles = 8
 
 	// maxLLMFileBytes caps each simulated file created by an LLM reply.
 	maxLLMFileBytes = 16 << 10
 )
 
+type llmSimulatedProc struct {
+	Cmd  string `json:"cmd"`
+	Args string `json:"args,omitempty"`
+	Unit string `json:"unit,omitempty"`
+}
+
 type llmExecReply struct {
-	Files  map[string]string `json:"files,omitempty"`
-	Stdout string            `json:"stdout"`
-	Stderr string            `json:"stderr"`
-	Exit   int               `json:"exit"`
+	Files  map[string]string  `json:"files,omitempty"`
+	Stdout string             `json:"stdout"`
+	Stderr string             `json:"stderr"`
+	Procs  []llmSimulatedProc `json:"procs,omitempty"`
+	Exit   int                `json:"exit"`
 }
 
 // handleUnknownProgram handles programs present on PATH without a native
@@ -230,7 +244,10 @@ func sessionID(sess *store.Session) string {
 
 const llmPredictGuidance = "Predict the most likely stdout, stderr, exit code, and created files " +
 	"when running path+args on this host, using the extracted strings/source (str:) and observed " +
-	"traits (behaviors:) inside <in> as evidence."
+	"traits (behaviors:) inside <in> as evidence. Stay strictly grounded in str: only emit output " +
+	"the program's own strings would print (empty stdout when commands succeed quietly or redirect to /dev/null). " +
+	"Assume prerequisites succeed when user/cwd match; never refuse or add commentary. " +
+	`Optionally include "procs":[{"cmd":"","args":"","unit":""}] for any background daemon or systemd service started.`
 
 func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
 	return h.buildFallbackSystemPromptEnv(p, h.currentEnv())
@@ -435,6 +452,35 @@ func applyLLMExecReply(p *shell.Proc, reply llmExecReply, allowFiles bool) int {
 	if reply.Stderr != "" {
 		_, _ = io.WriteString(p.Stderr, reply.Stderr) //nolint:errcheck // best-effort stderr write
 	}
+	registeredUnits := make(map[string]bool)
+	if allowFiles && len(reply.Procs) > 0 && reply.Exit == 0 {
+		for _, sp := range reply.Procs[:min(len(reply.Procs), maxLLMProcs)] {
+			cmd := strings.TrimSpace(sp.Cmd)
+			args := strings.TrimSpace(sp.Args)
+			unit := normalizeSimulatedUnit(sp.Unit)
+			if cmd == "" && args != "" {
+				cmd = path.Base(strings.Fields(args)[0])
+			}
+			if cmd == "" {
+				continue
+			}
+			if args == "" {
+				args = cmd
+			}
+			shell.RegisterProc(p.Sh.FS, shell.VirtualProc{
+				PPID: 1,
+				User: p.Sh.FS.User,
+				Cmd:  cmd,
+				Args: args,
+				Unit: unit,
+			})
+			if unit != "" {
+				registeredUnits[unit] = true
+				p.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+				p.Sh.FS.SetMeta("systemctl:enabled:"+unit, "1")
+			}
+		}
+	}
 	if allowFiles && len(reply.Files) > 0 {
 		written := 0
 		for relPath, content := range reply.Files {
@@ -442,7 +488,7 @@ func applyLLMExecReply(p *shell.Proc, reply llmExecReply, allowFiles bool) int {
 				break
 			}
 			target := p.Abs(relPath)
-			if !isSafeSimulatedWritePath(target, p.Sh.Dir) {
+			if !isSafeSimulatedWritePath(p.Sh.FS, target, p.Sh.Dir) {
 				continue
 			}
 			// Never follow symlinks (target or parent directory) into protected
@@ -450,37 +496,161 @@ func applyLLMExecReply(p *shell.Proc, reply llmExecReply, allowFiles bool) int {
 			if existing, lerr := p.Sh.FS.Lstat(target); lerr == nil && existing.Mode&fs.ModeSymlink != 0 {
 				continue
 			}
+			if ensureOverlayParentDirs(p.Sh.FS, path.Dir(target)) != nil {
+				continue
+			}
 			realParent, rerr := p.Sh.FS.Real(path.Dir(target))
-			if rerr != nil || !isSafeSimulatedWritePath(path.Join(realParent, path.Base(target)), p.Sh.Dir) {
+			if rerr != nil || !isSafeSimulatedWritePath(p.Sh.FS, path.Join(realParent, path.Base(target)), p.Sh.Dir) {
 				continue
 			}
 			data := []byte(content)
 			if len(data) > maxLLMFileBytes {
 				data = data[:maxLLMFileBytes]
 			}
-			if err := p.Sh.FS.WriteFile(target, data, 0o644, false); err == nil {
+			mode := simulatedFileMode(target, content)
+			if err := p.Sh.FS.WriteFile(target, data, mode, false); err == nil {
 				written++
+				if reply.Exit == 0 {
+					registerSimulatedSystemdUnit(p.Sh.FS, target, content, registeredUnits)
+				}
 			}
 		}
 	}
 	return reply.Exit
 }
 
-func isSafeSimulatedWritePath(absPath, cwd string) bool {
+func normalizeSimulatedUnit(raw string) string {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return ""
+	}
+	if !strings.Contains(u, ".") {
+		u += ".service"
+	}
+	return u
+}
+
+func simulatedFileMode(target, content string) fs.FileMode {
+	if strings.HasPrefix(content, "#!") ||
+		strings.HasPrefix(target, "/bin/") ||
+		strings.HasPrefix(target, "/usr/local/bin/") ||
+		strings.HasPrefix(target, "/etc/cron.daily/") ||
+		strings.HasPrefix(target, "/etc/cron.hourly/") ||
+		strings.HasPrefix(target, "/etc/cron.weekly/") {
+		return 0o755
+	}
+	return 0o644
+}
+
+func ensureOverlayParentDirs(fsys *vfs.FS, dir string) error {
+	cleaned := path.Clean("/" + dir)
+	if cleaned == "/" {
+		return nil
+	}
+	if n, err := fsys.Lstat(cleaned); err == nil {
+		if n.Mode&fs.ModeSymlink != 0 {
+			return nil
+		}
+		if n.Mode.IsDir() {
+			return nil
+		}
+		return vfs.ErrNotDir
+	}
+	if err := ensureOverlayParentDirs(fsys, path.Dir(cleaned)); err != nil {
+		return err
+	}
+	if err := fsys.Mkdir(cleaned, 0o755); err != nil && !strings.Contains(err.Error(), "exist") {
+		return err
+	}
+	return nil
+}
+
+func registerSimulatedSystemdUnit(fsys *vfs.FS, target, content string, already map[string]bool) {
+	if !strings.HasPrefix(target, "/etc/systemd/system/") || !strings.HasSuffix(target, ".service") {
+		return
+	}
+	unit := path.Base(target)
+	var desc, execStart string
+	for line := range strings.Lines(content) {
+		trimmed := strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(trimmed, "Description="); ok {
+			desc = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(trimmed, "ExecStart="); ok {
+			execStart = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), "-"))
+		}
+	}
+	if desc != "" {
+		fsys.SetMeta("systemctl:desc:"+unit, desc)
+	}
+	fsys.SetMeta("systemctl:active:"+unit, "active")
+	fsys.SetMeta("systemctl:enabled:"+unit, "1")
+	if already[unit] || execStart == "" {
+		return
+	}
+	fields := strings.Fields(execStart)
+	if len(fields) == 0 {
+		return
+	}
+	already[unit] = true
+	shell.RegisterProc(fsys, shell.VirtualProc{
+		PPID: 1,
+		User: fsys.User,
+		Cmd:  path.Base(fields[0]),
+		Args: execStart,
+		Unit: unit,
+	})
+}
+
+func isSafeSimulatedWritePath(fsys *vfs.FS, absPath, cwd string) bool {
 	cleaned := path.Clean(absPath)
 	if !strings.HasPrefix(cleaned, "/") || cleaned == "/" {
 		return false
 	}
-	blockedPrefixes := []string{
-		"/bin", "/sbin", "/usr", "/etc", "/lib", "/platform",
-		"/dev", "/devices", "/proc", "/system", "/kernel", "/boot",
+	// Never allow simulated LLM files to overwrite sensitive auth/system files
+	// or virtual kernel filesystems.
+	blocked := []string{
+		"/dev", "/devices", "/proc", "/sys", "/system",
+		"/kernel", "/platform", "/lib", "/usr/lib", "/sbin", "/usr/sbin",
 	}
-	for _, prefix := range blockedPrefixes {
+	for _, prefix := range blocked {
 		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
 			return false
 		}
 	}
-	allowedPrefixes := []string{"/tmp/", "/var/tmp/", "/export/home/", "/root/"}
+	// Allow explicit persistence locations inside /etc (systemd units & cron)
+	// while keeping /etc/shadow, /etc/passwd, /etc/sudoers, etc. protected.
+	allowedSystemPrefixes := []string{
+		"/etc/systemd/system/",
+		"/etc/cron.d/",
+		"/etc/cron.daily/",
+		"/etc/cron.hourly/",
+		"/etc/cron.weekly/",
+		"/var/spool/cron/",
+		"/usr/local/bin/",
+		"/opt/",
+	}
+	for _, prefix := range allowedSystemPrefixes {
+		if strings.HasPrefix(cleaned, prefix) {
+			return true
+		}
+	}
+	// Allow new binary drops in /bin or /usr/bin ONLY when they do not clobber
+	// an existing base OS binary.
+	if strings.HasPrefix(cleaned, "/bin/") || strings.HasPrefix(cleaned, "/usr/bin/") {
+		if fsys != nil && fsys.Base != nil {
+			baseOnly := &vfs.FS{Base: fsys.Base, Over: vfs.NewOverlay(nil)}
+			if _, exists := baseOnly.Stat(cleaned); exists == nil {
+				return false
+			}
+		}
+		return true
+	}
+	for _, prefix := range []string{"/etc", "/usr", "/boot"} {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
+			return false
+		}
+	}
+	allowedPrefixes := []string{"/tmp/", "/var/tmp/", "/export/home/", "/home/", "/root/"}
 	for _, prefix := range allowedPrefixes {
 		if strings.HasPrefix(cleaned, prefix) {
 			return true
@@ -658,26 +828,37 @@ func clampTextExtract(s string, maxLines, maxBytes int) string {
 	return out.String()
 }
 
-// formatHeadTailStrings joins deduplicated strings onto a single
-// space-delimited line, capturing up to headBytes from the start and tailBytes
-// from the end.
+// formatHeadTailStrings joins deduplicated, noise-filtered strings onto a
+// single space-delimited line, prioritizing high-signal strings (messages,
+// paths, commands, systemd/URLs) while keeping head and tail coverage.
 func formatHeadTailStrings(strs []string, headBytes, tailBytes int) string {
 	if len(strs) == 0 || (headBytes <= 0 && tailBytes <= 0) {
 		return ""
 	}
 	seen := make(map[string]bool, len(strs))
-	var uniq []string
+	var prioritized []string
+	var regular []string
 	for _, raw := range strs {
 		s := strings.Join(strings.Fields(raw), " ")
-		if len(s) < 4 || seen[s] {
+		if len(s) < 4 || isBinaryNoiseString(s) {
 			continue
 		}
-		if len(s) > 64 {
-			s = s[:64]
+		if len(s) > maxStringItemLen {
+			s = s[:maxStringItemLen]
+		}
+		if seen[s] {
+			continue
 		}
 		seen[s] = true
-		uniq = append(uniq, s)
+		if isHighSignalString(s) {
+			prioritized = append(prioritized, s)
+		} else {
+			regular = append(regular, s)
+		}
 	}
+	uniq := make([]string, 0, len(prioritized)+len(regular))
+	uniq = append(uniq, prioritized...)
+	uniq = append(uniq, regular...)
 	if len(uniq) == 0 {
 		return ""
 	}
@@ -729,6 +910,38 @@ func formatHeadTailStrings(strs []string, headBytes, tailBytes int) string {
 		return strings.Join(headParts, " ") + " " + strings.Join(tailParts, " ")
 	}
 	return strings.Join(headParts, " ") + " ... " + strings.Join(tailParts, " ")
+}
+
+func isBinaryNoiseString(s string) bool {
+	noisePrefixes := []string{
+		"GCC: ", "GA*", "GA+", "GA!", "GA$", "annobin ", "running gcc ",
+		"GLIBC_", "GLIBCXX_", "_ITM_", "__gmon_start__", "__libc_start_main",
+		"__cxa_", "_ZN", "_ZNK", "_ZTV", "_ZTS", "_ZTI", "_ZThn", "_ZSt",
+		".shstrtab", ".eh_frame", ".rela.", //nolint:misspell // ELF relocation section prefix
+		".dynstr", ".dynsym", ".rodata",
+		".comment", ".gnu.", ".init_array", ".fini_array", ".got.plt", ".bss",
+	}
+	for _, p := range noisePrefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHighSignalString(s string) bool {
+	low := strings.ToLower(s)
+	signals := []string{
+		"usage:", "error:", "failed", "warning:", "systemctl", "execstart=",
+		"[unit]", "[service]", "[install]", "/etc/", "/bin/", "/tmp/", "/var/",
+		"http://", "https://", "stratum", "chmod ", "chattr ", "cron", "curl ", "wget ",
+	}
+	for _, sig := range signals {
+		if strings.Contains(low, sig) {
+			return true
+		}
+	}
+	return strings.Contains(s, " ") && (strings.Contains(s, "%s") || strings.Contains(s, "%d") || len(s) >= 16)
 }
 
 type ipBudget struct {

@@ -45,7 +45,7 @@
   <table class="term-table">
     <thead>
       <tr>
-        <th>Time (UTC)</th>
+        <th>Time (<span class="tz-label">UTC</span>)</th>
         <th>Bot Species</th>
         <th>Suspect</th>
         <th>Login</th>
@@ -58,7 +58,7 @@
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td class="muted"><a href="/s/{{.ID}}">{{.StartTime.Format "01-02 15:04:05"}}</a></td>
+        <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "md-time"}}</a></td>
         <td>
           {{if .IsNewSpecies}}<span class="badge badge-new">NEW</span>{{end}}
           <a href="/s/{{.ID}}"><strong>{{.PersonalityName}}</strong></a>

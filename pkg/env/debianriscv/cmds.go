@@ -89,6 +89,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Debian / systemd administration commands.
 	debListeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 446},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
 	}
 	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
@@ -138,11 +140,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
+		Local:      e.mb,
+		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 		WgetUA:     "Wget/1.25.0",
 		CurlUA:     "curl/8.14.1",
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")
 	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional")

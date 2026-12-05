@@ -2,7 +2,9 @@ package ingest
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/binary"
+	"fmt"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -54,42 +56,73 @@ func DetectFileType(filename string, data []byte) string {
 func detectELF(data []byte) string {
 	bits := "ELF"
 	switch data[4] {
-	case 1:
+	case byte(elf.ELFCLASS32):
 		bits = "ELF 32-bit"
-	case 2:
+	case byte(elf.ELFCLASS64):
 		bits = "ELF 64-bit"
 	default:
 	}
-	var machine uint16
+	var machine elf.Machine
+	littleEndian := false
 	switch data[5] {
-	case 1: // little-endian
-		machine = binary.LittleEndian.Uint16(data[18:20])
-	case 2: // big-endian
-		machine = binary.BigEndian.Uint16(data[18:20])
+	case byte(elf.ELFDATA2LSB):
+		littleEndian = true
+		machine = elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
+	case byte(elf.ELFDATA2MSB):
+		machine = elf.Machine(binary.BigEndian.Uint16(data[18:20]))
 	default:
 		return bits
 	}
 	switch machine {
-	case 3:
+	case elf.EM_386:
 		return bits + " x86"
-	case 8:
+	case elf.EM_68K:
+		return bits + " m68k"
+	case elf.EM_MIPS:
+		if littleEndian {
+			return bits + " MIPSEL"
+		}
 		return bits + " MIPS"
-	case 20:
+	case elf.EM_PARISC:
+		return bits + " PA-RISC"
+	case elf.EM_PPC:
 		return bits + " PowerPC"
-	case 21:
+	case elf.EM_PPC64:
+		if littleEndian {
+			return bits + " PowerPC64LE"
+		}
 		return bits + " PowerPC64"
-	case 2, 18, 43:
+	case elf.EM_S390:
+		if data[4] == byte(elf.ELFCLASS64) {
+			return bits + " s390x"
+		}
+		return bits + " s390"
+	case elf.EM_SPARC, elf.EM_SPARC32PLUS, elf.EM_SPARCV9:
 		return bits + " SPARC"
-	case 40:
+	case elf.EM_ARM:
 		return bits + " ARM"
-	case 62:
+	case elf.EM_SH:
+		return bits + " SuperH"
+	case elf.EM_IA_64:
+		return bits + " IA-64"
+	case elf.EM_X86_64:
 		return bits + " x86_64"
-	case 183:
+	case elf.EM_VAX:
+		return bits + " VAX"
+	case elf.EM_ARC_COMPACT, elf.EM_ARC_COMPACT2:
+		return bits + " ARC"
+	case elf.EM_XTENSA:
+		return bits + " Xtensa"
+	case elf.EM_AARCH64:
 		return bits + " ARM64"
-	case 243:
+	case elf.EM_RISCV:
 		return bits + " RISC-V"
+	case elf.EM_LOONGARCH:
+		return bits + " LoongArch"
+	case elf.EM_ALPHA:
+		return bits + " Alpha"
 	default:
-		return bits
+		return fmt.Sprintf("%s arch 0x%x", bits, uint16(machine))
 	}
 }
 

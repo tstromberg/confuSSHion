@@ -14,17 +14,17 @@ import (
 func newPortableTestShell(t *testing.T) (*shell.Shell, *vfs.FS, *bool) {
 	t.Helper()
 	nodes := map[string]*vfs.Node{
-		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/bin":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr/bin":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/usr/sbin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/tmp":         {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "root"},
-		"/etc":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
-		"/etc/passwd":  {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
-		"/tmp/a.txt":   {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("alpha\nbeta\ngamma\n")},
-		"/tmp/b.txt":   {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("alpha\nbeta2\ngamma\n")},
-		"/tmp/link":    {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "/tmp/a.txt"},
+		"/":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/bin":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/sbin":   {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/tmp":        {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "root"},
+		"/etc":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/etc/passwd": {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("root:x:0:0:root:/root:/bin/bash\n")},
+		"/tmp/a.txt":  {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("alpha\nbeta\ngamma\n")},
+		"/tmp/b.txt":  {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("alpha\nbeta2\ngamma\n")},
+		"/tmp/link":   {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "/tmp/a.txt"},
 	}
 	portable := PortableCommands()
 	for name := range portable {

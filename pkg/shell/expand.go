@@ -12,28 +12,54 @@ import (
 	"unicode/utf8"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
 var errBadSubst = errors.New("bad substitution")
 
-// fields expands words into fields: parameters, command substitution, field
-// splitting, then filename generation.
+// fields expands words into fields: braces, parameters, command
+// substitution, field splitting, then filename generation.
 func (s *Shell) fields(ctx context.Context, words []*syntax.Word) ([]string, error) {
 	var out []string
 	for _, word := range words {
-		exp := &expander{sh: s, split: true, cur: &field{}}
-		if err := exp.word(ctx, word.Parts, false, true); err != nil {
+		expanded, err := braces(word)
+		if err != nil {
 			return nil, err
 		}
-		exp.end()
-		for _, fld := range exp.done {
-			if matches := s.glob(fld.pat.String()); fld.glob && len(matches) > 0 {
-				out = append(out, matches...)
-			} else {
-				out = append(out, fld.text.String())
+		for _, w := range expanded {
+			exp := &expander{sh: s, split: true, cur: &field{}}
+			if err := exp.word(ctx, w.Parts, false, true); err != nil {
+				return nil, err
+			}
+			exp.end()
+			for _, fld := range exp.done {
+				if matches := s.glob(fld.pat.String()); fld.glob && len(matches) > 0 {
+					out = append(out, matches...)
+				} else {
+					out = append(out, fld.text.String())
+				}
 			}
 		}
+	}
+	return out, nil
+}
+
+// braces performs bash brace expansion, so "{echo,aGk=}" yields "echo" and
+// "aGk=". A word without braces is returned as is. Expansions too large to
+// be plausible, like {1..99999}{1..99999}, are an error rather than an
+// allocation bomb.
+func braces(word *syntax.Word) ([]*syntax.Word, error) {
+	w := *word // SplitBraces replaces Parts; leave the parsed tree intact
+	if !syntax.SplitBraces(&w) {
+		return []*syntax.Word{word}, nil
+	}
+	var out []*syntax.Word
+	for bw, err := range expand.BracesSeq(nil, &w) {
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, bw)
 	}
 	return out, nil
 }

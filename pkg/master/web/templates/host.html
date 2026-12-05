@@ -19,7 +19,7 @@
       <strong>{{.Dossier.TotalSpecies}}</strong> species ·
       {{.Dossier.TotalCommands}} cmds / <span class="err">{{.Dossier.TotalErrors}} errs</span> ·
       <span class="ok">{{wastedFmt .Dossier.TotalWastedSec}} wasted</span>
-      {{if not .Dossier.LastSeen.IsZero}} · last hit {{.Dossier.LastSeen.Format "2006-01-02 15:04"}} UTC{{end}}
+      {{if not .Dossier.LastSeen.IsZero}} · last hit {{localTime .Dossier.LastSeen "datetime-short-tz"}}{{end}}
     </div>
 
     {{if .Dossier.TopBadges}}
@@ -123,11 +123,11 @@
   {{if .Sessions}}
   <div class="table-scroll">
   <table class="term-table">
-    <thead><tr><th>Time (UTC)</th><th>Bot Species</th><th>Suspect IP</th><th>Login</th><th>Dur</th><th>Cmd / Err</th><th>Badges</th><th>Session</th></tr></thead>
+    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Bot Species</th><th>Suspect IP</th><th>Login</th><th>Dur</th><th>Cmd / Err</th><th>Badges</th><th>Session</th></tr></thead>
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+        <td class="muted">{{localTime .StartTime "datetime"}}</td>
         <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a></td>

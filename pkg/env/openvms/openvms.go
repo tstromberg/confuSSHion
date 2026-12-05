@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -49,6 +50,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -94,6 +96,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("openvms: build base vfs: %w", err)
@@ -113,6 +116,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "x86_64",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{
+			Banner: fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n",
+				vmsVersion),
+			LoginPrompt:    "Username: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "User authorization failure\r\n",
+		},
 	}
 }
 

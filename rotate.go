@@ -43,6 +43,7 @@ var allPersonas = []string{
 	"plan9",
 	"openvms",
 	"ultrix",
+	"netlink-gpon",
 }
 
 // sshPersonaState holds the active OS persona and host keys for atomic
@@ -199,6 +200,8 @@ func canonicalPersona(dist string) string {
 		return "openvms"
 	case "ultrix", "ultrix45", "ultrix-mips":
 		return "ultrix"
+	case "netlink-gpon", "netlink", "gpon":
+		return "netlink-gpon"
 	default:
 		return dist
 	}
@@ -340,6 +343,7 @@ type personaRotator struct {
 	deck         *holodeck.Holodeck
 	srv          *ssh.Server
 	sshState     *sshPersonaState
+	telnetSrv    *telnetServer
 	shipper      *ingest.Shipper
 	loader       personaLoaderFunc
 	now          func() time.Time
@@ -468,6 +472,11 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 	}
 	if r.deck != nil {
 		r.deck.SetEnv(nextPersona)
+	}
+	if r.telnetSrv != nil {
+		if syncErr := r.telnetSrv.syncPersona(ctx, nextPersona); syncErr != nil {
+			log.Printf("sync telnet listener on rotation to %s: %v", info.Name, syncErr)
+		}
 	}
 	if r.shipper != nil {
 		r.shipper.SetIdentity(info.Hostname, info.OSDisplayName, info.Arch)

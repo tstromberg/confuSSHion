@@ -424,3 +424,79 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 		t.Fatalf("expected 301 redirect to /s/%s, got %d location=%q", id1, recRedir.Code, recRedir.Header().Get("Location"))
 	}
 }
+
+func TestLocalTimeMarkup(t *testing.T) {
+	ts := time.Date(2026, 12, 5, 15, 4, 5, 0, time.UTC)
+	got := string(formatLocalTimeHTML(ts, "datetime-tz"))
+	want := `<time datetime="2026-12-05T15:04:05Z" data-fmt="datetime-tz" title="2026-12-05 15:04:05 UTC">2026-12-05 15:04:05 UTC</time>`
+	if got != want {
+		t.Fatalf("formatLocalTimeHTML = %q, want %q", got, want)
+	}
+	if empty := formatLocalTimeHTML(time.Time{}, "datetime"); empty != "" {
+		t.Fatalf("expected empty HTML for zero time, got %q", empty)
+	}
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Logf("close store: %v", err)
+		}
+	})
+
+	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-tz",
+		SID:           "tz-1",
+		Env:           "openwrt",
+		Hostname:      "OpenWrt",
+		OS:            "OpenWrt 24.10.1 mipsel",
+		Arch:          "mips",
+		User:          "root",
+		AuthMethod:    "telnet",
+		Password:      "admin",
+		ClientVersion: "telnet",
+		RemoteAddr:    "203.0.113.99:40001",
+		RemoteIP:      "203.0.113.99",
+		StartTime:     ts,
+		EndTime:       ts.Add(2 * time.Second),
+		Events: []ingest.Event{
+			{TS: ts.Add(time.Second), Kind: "cmd", Input: "id", Output: "uid=0(root)\n"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest session: %v", err)
+	}
+
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	for _, tc := range []struct {
+		path string
+		want []string
+	}{
+		{"/", []string{`<span class="tz-label">UTC</span>`, `datetime="2026-12-05T15:04:05Z"`, `data-fmt="md-time"`}},
+		{"/s/" + id, []string{`data-fmt="datetime-tz"`, `data-fmt="term-time"`, `datetime="2026-12-05T15:04:06Z"`}},
+		{"/sessions", []string{`<span class="tz-label">UTC</span>`, `data-fmt="datetime"`}},
+		{"/hosts", []string{`<span class="tz-label">UTC</span>`, `data-fmt="datetime-short"`}},
+		{"/live", []string{`<span class="tz-label">UTC</span>`}},
+		{"/static/app.js", []string{`formatLocalTime`, `localTZLabel`, `localizeLiveLine`}},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, http.NoBody))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s => %d", tc.path, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, needle := range tc.want {
+			if !strings.Contains(body, needle) {
+				t.Errorf("GET %s missing %q", tc.path, needle)
+			}
+		}
+	}
+}

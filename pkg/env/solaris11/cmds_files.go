@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	crand "crypto/rand"
+	"debug/elf"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -943,7 +944,16 @@ func cmdTouch(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdChmod(_ context.Context, p *shell.Proc) int {
+func cmdChmod(ctx context.Context, p *shell.Proc) int {
+	return runChmod(ctx, p, false)
+}
+
+// CmdGNUChmod implements GNU coreutils chmod(1) with Linux error wording.
+func CmdGNUChmod(ctx context.Context, p *shell.Proc) int {
+	return runChmod(ctx, p, true)
+}
+
+func runChmod(_ context.Context, p *shell.Proc, gnu bool) int {
 	recursive := false
 	endOpts := false
 	var args []string
@@ -961,6 +971,10 @@ func cmdChmod(_ context.Context, p *shell.Proc) int {
 		args = append(args, arg)
 	}
 	if len(args) < 2 {
+		if gnu {
+			p.Errorf("chmod: missing operand")
+			return 1
+		}
 		p.Errorf("Usage: chmod [-fR] <absolute-mode> file ...")
 		return 2
 	}
@@ -968,7 +982,11 @@ func cmdChmod(_ context.Context, p *shell.Proc) int {
 	status := 0
 	for _, target := range args[1:] {
 		if err := chmodPath(p.Sh.FS, p.Abs(target), spec, recursive); err != nil {
-			p.Errorf("chmod: WARNING: can't change %s: %s", target, vfsErrMsg(err))
+			if gnu {
+				p.Errorf("chmod: cannot access '%s': %s", target, vfsErrMsg(err))
+			} else {
+				p.Errorf("chmod: WARNING: can't change %s: %s", target, vfsErrMsg(err))
+			}
 			status = 1
 		}
 	}
@@ -1430,25 +1448,62 @@ func globToRegex(pat string, caseInsensitive bool) *regexp.Regexp {
 }
 
 func cmdFile(_ context.Context, p *shell.Proc) int {
+	deref := false
+	brief := false
 	var files []string
 	for _, arg := range p.Args[1:] {
+		if arg == "--dereference" {
+			deref = true
+			continue
+		}
+		if arg == "--brief" {
+			brief = true
+			continue
+		}
+		if len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--") {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'L':
+					deref = true
+				case 'b':
+					brief = true
+				default:
+				}
+			}
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
 		files = append(files, arg)
 	}
 	if len(files) == 0 {
-		p.Errorf("usage: file [-dh] file ...")
+		p.Errorf("usage: file [-bdhL] file ...")
 		return 1
 	}
 	for _, name := range files {
 		abs := p.Abs(name)
-		node, err := p.Sh.FS.Lstat(abs)
+		var node vfs.Node
+		var err error
+		if deref {
+			node, err = p.Sh.FS.Stat(abs)
+		} else {
+			node, err = p.Sh.FS.Lstat(abs)
+		}
 		if err != nil {
-			p.Printf("%s:\tcannot open: %s\n", name, vfsErrMsg(err))
+			if brief {
+				p.Printf("cannot open: %s\n", vfsErrMsg(err))
+			} else {
+				p.Printf("%s:\tcannot open: %s\n", name, vfsErrMsg(err))
+			}
 			continue
 		}
-		p.Printf("%s:\t%s\n", name, describeNode(p.Sh.FS, abs, node))
+		desc := describeNode(p.Sh.FS, abs, node)
+		if brief {
+			p.Printf("%s\n", desc)
+		} else {
+			p.Printf("%s:\t%s\n", name, desc)
+		}
 	}
 	return 0
 }
@@ -1550,45 +1605,114 @@ func classifyTextOrData(data []byte) string {
 }
 
 func describeELF(data []byte) string {
-	bits := "32-bit"
-	if data[4] == 2 {
+	var bits string
+	switch data[4] {
+	case byte(elf.ELFCLASS32):
+		bits = "32-bit"
+	case byte(elf.ELFCLASS64):
 		bits = "64-bit"
+	default:
+		return "ELF (invalid class)"
 	}
-	endian := "MSB"
-	var order binary.ByteOrder = binary.BigEndian
-	if data[5] == 1 {
+
+	var endian string
+	var order binary.ByteOrder
+	switch data[5] {
+	case byte(elf.ELFDATA2LSB):
 		endian = "LSB"
 		order = binary.LittleEndian
+	case byte(elf.ELFDATA2MSB):
+		endian = "MSB"
+		order = binary.BigEndian
+	default:
+		return fmt.Sprintf("ELF %s (invalid byte order)", bits)
 	}
-	eType := order.Uint16(data[16:18])
+
+	eType := elf.Type(order.Uint16(data[16:18]))
 	kind := "executable"
 	switch eType {
-	case 1:
+	case elf.ET_REL:
 		kind = "relocatable"
-	case 3:
+	case elf.ET_DYN:
 		kind = "dynamic lib"
+	case elf.ET_CORE:
+		kind = "core file"
 	default:
 	}
-	machine := order.Uint16(data[18:20])
-	arch := "SPARC"
+
+	machine := elf.Machine(order.Uint16(data[18:20]))
+	arch := describeELFMachine(machine, data[4])
+
+	linkage := "dynamically linked"
+	if ef, err := elf.NewFile(bytes.NewReader(data)); err == nil {
+		if len(ef.Progs) > 0 {
+			hasDyn := false
+			for _, prog := range ef.Progs {
+				if prog.Type == elf.PT_INTERP || prog.Type == elf.PT_DYNAMIC {
+					hasDyn = true
+					break
+				}
+			}
+			if !hasDyn {
+				linkage = "statically linked"
+			}
+		}
+		_ = ef.Close() //nolint:errcheck // read-only in-memory reader
+	}
+
+	return fmt.Sprintf("ELF %s %s %s %s Version 1, %s", bits, endian, kind, arch, linkage)
+}
+
+func describeELFMachine(machine elf.Machine, class byte) string {
 	switch machine {
-	case 2, 18:
-		arch = "SPARC32PLUS"
-	case 43:
-		arch = "SPARCV9"
-	case 3:
-		arch = "80386"
-	case 62:
-		arch = "AMD64"
-	case 40:
-		arch = "ARM"
-	case 183:
-		arch = "AArch64"
-	case 243:
-		arch = "UCB RISC-V, RVC, double-float ABI,"
+	case elf.EM_SPARC:
+		return "SPARC"
+	case elf.EM_SPARC32PLUS:
+		return "SPARC32PLUS"
+	case elf.EM_SPARCV9:
+		return "SPARCV9"
+	case elf.EM_386:
+		return "80386"
+	case elf.EM_68K:
+		return "Motorola m68k"
+	case elf.EM_MIPS:
+		if class == byte(elf.ELFCLASS64) {
+			return "MIPS64"
+		}
+		return "MIPS"
+	case elf.EM_PARISC:
+		return "PA-RISC"
+	case elf.EM_PPC:
+		return "PowerPC"
+	case elf.EM_PPC64:
+		return "64-bit PowerPC"
+	case elf.EM_S390:
+		return "IBM S/390"
+	case elf.EM_ARM:
+		return "ARM"
+	case elf.EM_SH:
+		return "Renesas SH"
+	case elf.EM_IA_64:
+		return "IA-64"
+	case elf.EM_X86_64:
+		return "AMD64"
+	case elf.EM_VAX:
+		return "Digital VAX"
+	case elf.EM_ARC_COMPACT, elf.EM_ARC_COMPACT2:
+		return "ARC Cores"
+	case elf.EM_XTENSA:
+		return "Tensilica Xtensa"
+	case elf.EM_AARCH64:
+		return "AArch64"
+	case elf.EM_RISCV:
+		return "UCB RISC-V"
+	case elf.EM_LOONGARCH:
+		return "LoongArch"
+	case elf.EM_ALPHA:
+		return "Alpha"
 	default:
+		return fmt.Sprintf("unknown arch 0x%x", uint16(machine))
 	}
-	return fmt.Sprintf("ELF %s %s %s %s Version 1, dynamically linked", bits, endian, kind, arch)
 }
 
 func cmdStrings(_ context.Context, p *shell.Proc) int {
@@ -1775,10 +1899,31 @@ func applyDDOflag(opts *ddOpts, val string) {
 	}
 }
 
-func readDDInput(p *shell.Proc, opts *ddOpts) ([]byte, error) {
+func readDDInput(p *shell.Proc, opts *ddOpts) (data []byte, sliced bool, err error) {
 	switch opts.inFile {
 	case "":
-		return io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		// Stream from stdin without over-reading past skip+count so grouped
+		// pipelines like `{ dd count=N; dd count=M; }` (e.g. Makeself) preserve
+		// unread bytes for subsequent dd invocations.
+		if opts.skip > 0 {
+			skipBytes := clampMul(opts.skip, opts.ibs, vfs.MaxBytes)
+			if _, skipErr := io.CopyN(io.Discard, p.Stdin, int64(skipBytes)); skipErr != nil && !errors.Is(skipErr, io.EOF) {
+				return nil, true, skipErr
+			}
+		}
+		if opts.count == 0 {
+			return nil, true, nil
+		}
+		limit := int64(vfs.MaxBytes)
+		if opts.count > 0 {
+			if opts.countBytes {
+				limit = int64(min(opts.count, vfs.MaxBytes))
+			} else {
+				limit = int64(clampMul(opts.count, opts.ibs, vfs.MaxBytes))
+			}
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(p.Stdin, limit))
+		return raw, true, readErr
 	case "/dev/zero", "/dev/urandom", "/dev/random":
 		var n int
 		switch {
@@ -1789,15 +1934,16 @@ func readDDInput(p *shell.Proc, opts *ddOpts) ([]byte, error) {
 		default:
 			n = clampMul(opts.ibs, max(opts.count, 1), vfs.MaxBytes)
 		}
-		data := make([]byte, n)
+		buf := make([]byte, n)
 		if opts.inFile != "/dev/zero" && n > 0 {
-			_, _ = crand.Read(data)
+			_, _ = crand.Read(buf)
 		}
-		return data, nil
+		return buf, true, nil
 	case "/dev/null":
-		return nil, nil
+		return nil, true, nil
 	default:
-		return p.Sh.FS.ReadFile(p.Abs(opts.inFile))
+		raw, readErr := p.Sh.FS.ReadFile(p.Abs(opts.inFile))
+		return raw, false, readErr
 	}
 }
 
@@ -1836,7 +1982,7 @@ func runDD(ctx context.Context, p *shell.Proc, gnu bool) int {
 		return 1
 	}
 
-	data, err := readDDInput(p, &opts)
+	data, alreadySliced, err := readDDInput(p, &opts)
 	if err != nil {
 		if gnu {
 			p.Errorf("dd: failed to open '%s': %s", opts.inFile, vfsErrMsg(err))
@@ -1846,14 +1992,16 @@ func runDD(ctx context.Context, p *shell.Proc, gnu bool) int {
 		return 1
 	}
 
-	startOff := clampMul(opts.skip, opts.ibs, len(data))
-	data = data[startOff:]
-	if opts.count >= 0 {
-		limit := clampMul(opts.count, opts.ibs, len(data))
-		if opts.countBytes {
-			limit = min(opts.count, len(data))
+	if !alreadySliced {
+		startOff := clampMul(opts.skip, opts.ibs, len(data))
+		data = data[startOff:]
+		if opts.count >= 0 {
+			limit := clampMul(opts.count, opts.ibs, len(data))
+			if opts.countBytes {
+				limit = min(opts.count, len(data))
+			}
+			data = data[:limit]
 		}
-		data = data[:limit]
 	}
 	if opts.convUcase {
 		data = bytes.ToUpper(data)

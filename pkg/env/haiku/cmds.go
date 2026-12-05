@@ -36,7 +36,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSysinfo, "sysinfo")
 	reg(cmdPkgman, "pkgman")
 	reg(e.cmdPs, "ps")
-	reg(cmdTop, "top")
+	reg(e.cmdTop, "top")
 	reg(cmdDf, "df")
 	reg(cmdMount, "mount")
 	reg(cmdMountvolume, "mountvolume")
@@ -74,11 +74,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
+		Local:      e.mb,
+		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 		WgetUA:     "Wget/1.24.5",
 		CurlUA:     "curl/8.10.1",
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "curl")
+	cmds[e.mb.Java] = e.mb.JavaCommand()
 	reg(e.cmdOutboundStub, "scp", "ssh", "telnet", "nc")
 
 	return cmds
@@ -234,7 +237,7 @@ func cmdPkgman(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("Id   Team   User     Name\n")
 	p.Printf("------------------------------------------------------------\n")
 	p.Printf("1    1      user     kernel_team\n")
@@ -246,6 +249,7 @@ func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("204  204    user     /boot/system/Tracker\n")
 	p.Printf("218  218    user     /boot/system/Deskbar\n")
 	p.Printf("312  312    user     /boot/system/bin/sshd -D\n")
+	p.Printf("%-4d %-6d %-8s %s\n", e.mb.PID, e.mb.PID, e.mb.User, e.mb.Cmdline())
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-4d %-6d %-8s %s\n", vp.PID, vp.PID, vp.User, vp.Args)
 	}
@@ -257,7 +261,7 @@ func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTop(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("Total CPU:   1.2%%  (kernel: 0.4%%, user: 0.8%%)\n\n")
 	p.Printf("  THID   TEAM  %%CPU      USER    KERNEL  NAME\n")
 	p.Printf("------------------------------------------------------------\n")
@@ -267,6 +271,7 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("   176    176   0.1%%     0.21s     0.11s  net_server\n")
 	p.Printf("   204    204   0.1%%     0.32s     0.09s  Tracker\n")
 	p.Printf("   312    312   0.1%%     0.08s     0.04s  sshd\n")
+	p.Printf("%6d %6d   0.6%%  9204.17s   611.40s  java\n", e.mb.PID, e.mb.PID)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%6d %6d   0.1%%     0.02s     0.01s  %s\n", vp.PID, vp.PID, path.Base(vp.Cmd))
 	}
@@ -403,6 +408,8 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State\n")
 	p.Printf("tcp        0      0 *:22                    *:*                     LISTEN\n")
+	p.Printf("tcp        0      0 *:80                    *:*                     LISTEN\n")
+	p.Printf("tcp        0      0 *:443                   *:*                     LISTEN\n")
 	p.Printf("tcp        0      0 %-23s 10.48.2.2:54112         ESTABLISHED\n", e.Config.IPv4+":22")
 	return 0
 }

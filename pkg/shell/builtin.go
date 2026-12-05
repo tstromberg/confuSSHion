@@ -694,13 +694,30 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 
 func historyBuiltin(_ context.Context, p *Proc) int {
 	args := p.Args[1:]
-	if len(args) > 0 && args[0] == "-c" {
-		p.Sh.History = nil
+	quietOp := false
+	var rest []string
+	for _, arg := range args {
+		if len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'c':
+					p.Sh.History = nil
+					quietOp = true
+				case 'a', 'n', 'r', 'w':
+					quietOp = true
+				default:
+				}
+			}
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	if quietOp {
 		return 0
 	}
 	start := 0
-	if len(args) > 0 {
-		if n, err := strconv.Atoi(args[0]); err == nil && n >= 0 && n < len(p.Sh.History) {
+	if len(rest) > 0 {
+		if n, err := strconv.Atoi(rest[0]); err == nil && n >= 0 && n < len(p.Sh.History) {
 			start = len(p.Sh.History) - n
 		}
 	}

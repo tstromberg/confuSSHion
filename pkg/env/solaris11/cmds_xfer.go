@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,32 +26,79 @@ const (
 // TransferConfig configures the shared wget and curl implementations for any
 // VFS-backed OS persona.
 type TransferConfig struct {
+	// Local answers requests to this machine on ports 80 and 443; nil means
+	// nothing listens there. Requests to other local ports are refused.
+	Local      http.Handler
 	Fetcher    *fetch.Client
 	OnOutbound func(tool string, args []string)
 	WgetUA     string
 	CurlUA     string
+	// LocalHosts are names and addresses, besides localhost and 127/8, that
+	// refer to this machine, such as its hostname and IPv4 address.
+	LocalHosts []string
 }
 
 // NewWgetCommand returns a shared wget command handler using cfg.
 func NewWgetCommand(cfg TransferConfig) shell.Command {
-	ua := cfg.WgetUA
-	if ua == "" {
-		ua = wgetUserAgent
+	if cfg.WgetUA == "" {
+		cfg.WgetUA = wgetUserAgent
 	}
 	return func(ctx context.Context, proc *shell.Proc) int {
-		return runWget(ctx, proc, cfg.Fetcher, cfg.OnOutbound, ua)
+		return runWget(ctx, proc, cfg)
 	}
 }
 
 // NewCurlCommand returns a shared curl command handler using cfg.
 func NewCurlCommand(cfg TransferConfig) shell.Command {
-	ua := cfg.CurlUA
-	if ua == "" {
-		ua = curlUserAgent
+	if cfg.CurlUA == "" {
+		cfg.CurlUA = curlUserAgent
 	}
 	return func(ctx context.Context, proc *shell.Proc) int {
-		return runCurl(ctx, proc, cfg.Fetcher, cfg.OnOutbound, ua)
+		return runCurl(ctx, proc, cfg)
 	}
+}
+
+// Get downloads rawURL, parsed as u, answering requests for this machine
+// itself through cfg.Local rather than the network.
+func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua string) (*fetch.Response, error) {
+	if !cfg.IsLocal(u.Hostname()) {
+		if cfg.Fetcher == nil {
+			return nil, fetch.ErrForbidden
+		}
+		return cfg.Fetcher.Get(ctx, rawURL, ua)
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"https": "443"}[u.Scheme]
+		if port == "" {
+			port = "80"
+		}
+	}
+	if cfg.Local == nil || (port != "80" && port != "443") {
+		return nil, fetch.ErrForbidden
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", ua)
+	rec := httptest.NewRecorder()
+	cfg.Local.ServeHTTP(rec, req)
+	return &fetch.Response{
+		URL:    rawURL,
+		Status: strconv.Itoa(rec.Code) + " " + http.StatusText(rec.Code),
+		Type:   rec.Header().Get("Content-Type"),
+		Addr:   "127.0.0.1",
+		Body:   rec.Body.Bytes(),
+		Code:   rec.Code,
+	}, nil
+}
+
+// IsLocal reports whether host names this machine.
+func (cfg TransferConfig) IsLocal(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	return host == "localhost" || host == "::1" || host == "0.0.0.0" ||
+		strings.HasPrefix(host, "127.") || slices.Contains(cfg.LocalHosts, host)
 }
 
 type wgetOpts struct {
@@ -103,18 +153,9 @@ func parseWgetArgs(args []string, defaultUA string) wgetOpts {
 	return opts
 }
 
-func (e *Env) cmdWget(ctx context.Context, proc *shell.Proc) int {
-	return runWget(ctx, proc, e.Fetcher, e.OnOutbound, wgetUserAgent)
-}
-
-func runWget(
-	ctx context.Context,
-	proc *shell.Proc,
-	fetcher *fetch.Client,
-	onOutbound func(tool string, args []string),
-	defaultUA string,
-) int {
-	opts := parseWgetArgs(proc.Args[1:], defaultUA)
+func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
+	onOutbound := cfg.OnOutbound
+	opts := parseWgetArgs(proc.Args[1:], cfg.WgetUA)
 	if len(opts.urls) == 0 {
 		proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
 		return 1
@@ -139,7 +180,7 @@ func runWget(
 			proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
 			proc.Errorf("Resolving %s...", parsed.Hostname())
 		}
-		if fetcher == nil {
+		if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
 			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection timed out.", parsed.Hostname())
 			}
@@ -147,7 +188,7 @@ func runWget(
 			continue
 		}
 		start := time.Now()
-		resp, err := fetcher.Get(ctx, fullURL, opts.userAgent)
+		resp, err := cfg.Get(ctx, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
@@ -288,18 +329,9 @@ func parseCurlShortFlags(flags string, args []string, idx int, opts *curlOpts) b
 	return false
 }
 
-func (e *Env) cmdCurl(ctx context.Context, proc *shell.Proc) int {
-	return runCurl(ctx, proc, e.Fetcher, e.OnOutbound, curlUserAgent)
-}
-
-func runCurl(
-	ctx context.Context,
-	proc *shell.Proc,
-	fetcher *fetch.Client,
-	onOutbound func(tool string, args []string),
-	defaultUA string,
-) int {
-	opts := parseCurlArgs(proc.Args[1:], defaultUA)
+func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
+	onOutbound := cfg.OnOutbound
+	opts := parseCurlArgs(proc.Args[1:], cfg.CurlUA)
 	if len(opts.urls) == 0 {
 		proc.Errorf("curl: try 'curl --help' for more information")
 		return 2
@@ -322,7 +354,7 @@ func runCurl(
 			status = 6
 			continue
 		}
-		if fetcher == nil {
+		if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection timed out", parsed.Hostname())
 			}
@@ -330,7 +362,7 @@ func runCurl(
 			continue
 		}
 		start := time.Now()
-		resp, err := fetcher.Get(ctx, fullURL, opts.userAgent)
+		resp, err := cfg.Get(ctx, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())

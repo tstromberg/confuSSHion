@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -61,6 +62,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -86,6 +88,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		MemoryMB:  8192,
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	e.Users = []env.User{
 		{Name: "user", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "root", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
@@ -113,6 +116,12 @@ func (e *Env) Info() env.Info {
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nHaiku R1/beta5 (%s)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

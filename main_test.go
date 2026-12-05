@@ -57,9 +57,9 @@ func TestResolveHostKeyPath(t *testing.T) {
 func TestSystemdListenerInactive(t *testing.T) {
 	t.Setenv("LISTEN_PID", "")
 	t.Setenv("LISTEN_FDS", "")
-	ln, err := systemdListener()
-	if err != nil || ln != nil {
-		t.Errorf("systemdListener() = %v, %v; want nil, nil", ln, err)
+	sl, err := systemdListeners(22, 23, 80, 443)
+	if err != nil || sl != (socketListeners{}) {
+		t.Errorf("systemdListeners() = %+v, %v; want none", sl, err)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -49,6 +50,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -95,6 +97,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -115,6 +118,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "powerpc",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{ //nolint:gosec // AIX login prompt text, not a credential
+			Banner: fmt.Sprintf("\r\ntelnet (%s)\r\n\r\nAIX Version 7\r\nCopyright IBM Corporation, 1982, 2023.\r\n",
+				e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "%s's Password: ",
+			FailMessage:    "3004-007 You entered an invalid login name or password.\r\n",
+		},
 	}
 }
 

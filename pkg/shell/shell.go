@@ -6,6 +6,7 @@
 package shell
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1202,7 +1203,7 @@ func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
 			p.Errorf("%s: %s: cannot open", c.Params[0], args[0])
 			return 1
 		}
-		src = string(data)
+		src = trimBinaryPayload(data)
 		c.Params = slices.Clone(args)
 	case p.Terminal():
 		return 0 // an interactive child shell is indistinguishable from this one
@@ -1211,12 +1212,28 @@ func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
 		if err != nil {
 			return 1
 		}
-		src = string(data)
+		src = trimBinaryPayload(data)
 	}
 	c.steps = p.Sh.steps
 	c.eval(ctx, src, fds{in: c.Stdin, out: c.Stdout, err: c.Stderr})
 	p.Sh.steps = c.steps
 	return c.Status
+}
+
+// trimBinaryPayload strips any trailing binary archive (such as a Makeself or
+// shar gzip/tar payload appended after `exit $res`) starting at the line that
+// contains the first NUL byte. The full file stays intact on VFS so commands
+// like `head`/`dd`/`tail` invoked by the script read the complete payload.
+func trimBinaryPayload(data []byte) string {
+	head, _, found := bytes.Cut(data, []byte{0})
+	if !found {
+		return string(data)
+	}
+	cut := bytes.LastIndexByte(head, '\n')
+	if cut < 0 {
+		return string(head)
+	}
+	return string(head[:cut+1])
 }
 
 func (s *Shell) setVar(name, val string) {

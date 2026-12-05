@@ -37,6 +37,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
@@ -61,7 +62,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
 		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
 	reg(cmdWho, "/usr/bin/who")
@@ -89,10 +90,12 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "systemd-r", User: "systemd-resolve", Proto: "TCP", Addr: "127.0.0.53:53", Port: 53, PID: 618},
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
 		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: 1014},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
 	}
 	reg(solaris11.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
@@ -147,9 +150,13 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/sbin/halt", "/sbin/halt", "/usr/sbin/poweroff", "/sbin/poweroff")
 
 	// Transfers.
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.5.0"}
+	xferCfg := solaris11.TransferConfig{
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.5.0",
+		Local: e.mb, LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
+	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
 	return cmds
 }
@@ -607,7 +614,7 @@ type procRow struct {
 	pid, ppid, vsz, rss                        int
 }
 
-func procList(p *shell.Proc, bootDate string) []procRow {
+func (e *Env) procList(p *shell.Proc, bootDate string) []procRow {
 	nowHM := time.Now().UTC().Format("15:04")
 	sessTTY := "?"
 	sessStat := "Ss"
@@ -661,6 +668,10 @@ func procList(p *shell.Proc, bootDate string) []procRow {
 			args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
 		},
 		{
+			pid: e.mb.PID, ppid: 1, user: e.mb.User, tty: "?", stat: "Ssl", vsz: 7841232, rss: 1310456,
+			start: bootDate, cpuTime: "214:37", cmd: "java", args: e.mb.Cmdline(),
+		},
+		{
 			pid: 1140, ppid: 812, user: p.Sh.FS.User, tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
 			start: nowHM, cpuTime: "0:00", cmd: "sshd", args: sshdSessArgs,
 		},
@@ -706,7 +717,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	if aux {
 		p.Printf("%-8s %7s %4s %4s %7s %6s %-8s %-4s %-5s %6s %s\n",
 			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		rows := procList(p, boot)
+		rows := e.procList(p, boot)
 		for i := range rows {
 			pr := &rows[i]
 			memPct := float64(pr.rss) * 100.0 / float64(memTotalKB)
@@ -717,7 +728,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	if full || len(p.Args) > 1 {
 		p.Printf("%-8s %7s %7s  C %-5s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
-		rows := procList(p, boot)
+		rows := e.procList(p, boot)
 		for i := range rows {
 			pr := &rows[i]
 			p.Printf("%-8s %7d %7d  0 %-5s %-8s 00:%05s %s\n",
@@ -752,7 +763,7 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	}
 
 	now := time.Now().UTC()
-	rows := procList(p, e.BootTime.Format("Jan02"))
+	rows := e.procList(p, e.BootTime.Format("Jan02"))
 	p.Printf("top - %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), e.uptimeSpan(now))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
 	p.Printf("%%Cpu(s):  1.2 us,  0.4 sy,  0.0 ni, 98.4 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
@@ -772,8 +783,8 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := procList(p, "")
+func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	rows := e.procList(p, "")
 	procs := make([]solaris11.ProcessInfo, len(rows))
 	for i := range rows {
 		procs[i] = solaris11.ProcessInfo{PID: rows[i].pid, Cmd: rows[i].cmd, Args: rows[i].args}
@@ -963,6 +974,8 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=17))\n")
 			p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
+			p.Printf("tcp   LISTEN 0      50     0.0.0.0:80          0.0.0.0:*         users:((\"java\",pid=%d,fd=41))\n", e.mb.PID)
+			p.Printf("tcp   LISTEN 0      50     0.0.0.0:443         0.0.0.0:*         users:((\"java\",pid=%d,fd=42))\n", e.mb.PID)
 			p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=812,fd=4))\n")
 		}
 		if !listenOnly || showAll {
@@ -1020,6 +1033,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp        0      0 127.0.0.54:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
 			p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd: /usr/sbin\n")
 			p.Printf("tcp        0      0 127.0.0.1:8000          0.0.0.0:*               LISTEN      1014/docker-proxy\n")
+			p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+			p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
 		}
 		if !listenOnly || showAll {
 			p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")

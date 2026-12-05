@@ -211,6 +211,8 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		return s.cmdPipe(ctx, strings.Join(tokens[1:], " "), stdin, stdout, stderr)
 	case verb == "CURL":
 		return s.cmdFetch(ctx, tokens[1:], stdout, stderr)
+	case verb == "JAVA":
+		return s.cmdJava(tokens[1:], stdout, stderr)
 	default:
 		wprintf(stderr, "%%DCL-W-IVVERB, unrecognized command verb - check validity and spelling\r\n \\%s\\\r\n", verb)
 		return 1
@@ -586,8 +588,9 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 			"20200109 CONFIGURE       HIB     10       42   0 00:00:00.18       140    212\r\n"+
 			"20200112 JOB_CONTROL     HIB     10      842   0 00:00:02.41       420    618\r\n"+
 			"2020011A TCPIP$INETACP   HIB     10    14280   0 00:01:12.04      1240   1420\r\n"+
-			"20200122 VSI$SSH_SSHD    LEF      8     4120   0 00:00:18.42      1840   2120\r\n",
-			vmsVersion, node, nowStr, upDays, upHours, upMins, upSecs)
+			"20200122 VSI$SSH_SSHD    LEF      8     4120   0 00:00:18.42      1840   2120\r\n"+
+			"%08X METABASE        LEF      6   418823   0 03:17:42.18    981245 262144\r\n",
+			vmsVersion, node, nowStr, upDays, upHours, upMins, upSecs, s.env.mb.PID)
 		for _, vp := range shell.ListProcs(s.fsys) {
 			wprintf(stdout, "2020%04X %-15s LEF      4       12   0 00:00:00.10       120    512\r\n", vp.PID, strings.ToUpper(vp.Cmd))
 		}
@@ -1137,11 +1140,8 @@ func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
 				continue
 			}
 			found = true
-			dir := "DSA0:[USERS." + u + "]"
-			if u == "SYSTEM" {
-				dir = "SYS$SYSROOT:[SYSMGR]"
-			}
-			wprintf(stdout, "Username: %-16s Owner: %-16s Default: %s\r\n", u, u, dir)
+			usr, _ := s.env.LookupPersonaUser(u)
+			wprintf(stdout, "Username: %-16s Owner: %-16s Default: %s\r\n", u, u, vfsToVMS(usr.Home))
 		}
 		if !found {
 			wprintf(stderr, "%%UAF-W-BADSPC, no user matches specification %s\r\n", want)
@@ -1154,7 +1154,25 @@ func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func (s *dclSession) cmdTCPIP(_ []string, stdout io.Writer) int {
+func (s *dclSession) cmdTCPIP(args []string, stdout io.Writer) int {
+	sub := strings.ToUpper(strings.Join(args, " "))
+	switch {
+	case strings.HasPrefix(sub, "NETSTAT"):
+		wprintf(stdout, "Active Internet connections (including servers)\r\n"+
+			"Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\r\n"+
+			"tcp4       0      0  %-22s 10.9.8.2.52814         ESTABLISHED\r\n"+
+			"tcp4       0      0  *.443                  *.*                    LISTEN\r\n"+
+			"tcp4       0      0  *.80                   *.*                    LISTEN\r\n"+
+			"tcp4       0      0  *.22                   *.*                    LISTEN\r\n", s.env.Config.IPv4+".22")
+		return 0
+	case strings.HasPrefix(sub, "SHOW DEV"):
+		wprint(stdout, "                                          Port         Remote\r\n"+
+			"Device_socket  Type      Local  Remote  Service             Host\r\n\r\n"+
+			"bg82           STREAM       22       0  SSHD22              0.0.0.0\r\n"+
+			"bg1214         STREAM       80       0                      0.0.0.0\r\n"+
+			"bg1215         STREAM      443       0                      0.0.0.0\r\n")
+		return 0
+	}
 	wprintf(stdout, "                                                           Packets\r\n"+
 		"Interface   IP_Addr         Network mask          Receive          Send     MTU\r\n\r\n"+
 		" LO0        127.0.0.1       255.0.0.0                 412           412   65535\r\n"+
@@ -1174,11 +1192,11 @@ func (s *dclSession) cmdFetch(ctx context.Context, args []string, stdout, stderr
 			rawURL = args[i]
 		}
 	}
-	if rawURL == "" || s.env.Fetcher == nil {
+	if rawURL == "" || s.env.offline(rawURL) {
 		wprint(stderr, "%TCPIP-E-CONNECT, network unreachable\r\n")
 		return 1
 	}
-	resp, err := s.env.Fetcher.Get(ctx, rawURL, "curl/8.4.0 (OpenVMS)")
+	resp, err := s.env.download(ctx, rawURL, "curl/8.4.0 (OpenVMS)")
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		wprintf(stderr, "%%TCPIP-E-CONNECT, %v\r\n", err)
 		return 1

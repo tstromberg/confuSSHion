@@ -98,6 +98,8 @@ fix:
 ROTATE ?= 80h
 DEPLOY_PORT = $(or $(PORT),22)
 RUN_PORT = $(or $(PORT),2222)
+TELNET_PORT ?=
+RUN_TELNET_FLAG = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
@@ -158,6 +160,7 @@ run:
 		--rotate="$(ROTATE)" \
 		--listen="$(LISTEN)" \
 		--port="$(RUN_PORT)" \
+		$(RUN_TELNET_FLAG) \
 		--db="out/confusshion.db" \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
 		--http-host="$(HTTP_HOST)" \
@@ -351,6 +354,7 @@ run-ultrix:
 deploy:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -365,6 +369,7 @@ deploy:
 deploy-random:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -379,6 +384,7 @@ deploy-random:
 deploy-solaris:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -392,6 +398,7 @@ deploy-solaris:
 deploy-debian-riscv:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -405,6 +412,7 @@ deploy-debian-riscv:
 deploy-haiku:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -418,6 +426,7 @@ deploy-haiku:
 deploy-openbsd-arm64:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -431,6 +440,7 @@ deploy-openbsd-arm64:
 deploy-freebsd-amd64:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -444,6 +454,7 @@ deploy-freebsd-amd64:
 deploy-ubuntu-amd64:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -457,6 +468,7 @@ deploy-ubuntu-amd64:
 deploy-openwrt:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -470,6 +482,7 @@ deploy-openwrt:
 deploy-windows11:
 	HOST="$(HOST)" \
 	PORT="$(DEPLOY_PORT)" \
+	TELNET_PORT="$(TELNET_PORT)" \
 	LISTEN="$(LISTEN)" \
 	HTTP_HOST="$(HTTP_HOST)" \
 	HTTP_PORT="$(HTTP_PORT)" \
@@ -480,32 +493,32 @@ deploy-windows11:
 
 .PHONY: deploy-fedora
 deploy-fedora:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-fedora.sh
 
 .PHONY: deploy-netbsd-vax
 deploy-netbsd-vax:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-netbsd-vax.sh
 
 .PHONY: deploy-aix
 deploy-aix:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_AIX="$(HOSTNAME_AIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-aix.sh
 
 .PHONY: deploy-plan9
 deploy-plan9:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-plan9.sh
 
 .PHONY: deploy-openvms
 deploy-openvms:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-openvms.sh
 
 .PHONY: deploy-ultrix
 deploy-ultrix:
-	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_ULTRIX="$(HOSTNAME_ULTRIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-ultrix.sh
 
 .PHONY: build-master

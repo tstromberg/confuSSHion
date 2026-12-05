@@ -140,6 +140,12 @@ func (e *Env) Info() env.Info {
 		Arch:          "mips",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{
+			Banner:         "\r\n",
+			LoginPrompt:    e.Config.Hostname + " login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

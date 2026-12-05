@@ -43,7 +43,7 @@
             {{if .FileType}}<span class="badge">{{cleanLine .FileType}}</span>{{end}}
             <span class="muted">{{bytesFmt .Size}} · {{.RefCount}}x</span>
           </div>
-          <div class="muted">{{.FirstSeen.Format "2006-01-02 15:04"}} UTC</div>
+          <div class="muted">{{localTime .FirstSeen "datetime-short-tz"}}</div>
         </td>
         <td>
           <span class="badge {{verdictClass .Outcome}}">{{if .Outcome}}{{.Outcome}}{{else}}pending{{end}}</span>

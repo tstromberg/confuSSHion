@@ -344,6 +344,8 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdCertutil(ctx, args[1:], stdout, stderr)
 	case "curl":
 		return s.cmdCurl(ctx, args[1:], stdout, stderr)
+	case "java", "java.exe":
+		return s.cmdJava(args[1:], stdout, stderr)
 	case "bitsadmin":
 		return s.cmdBitsadmin(ctx, args[1:], stdout, stderr)
 	case "powershell", "pwsh":
@@ -814,10 +816,12 @@ func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
 	wprintf(stdout, "\r\nActive Connections\r\n\r\n"+
 		"  Proto  Local Address          Foreign Address        State           PID\r\n"+
 		"  TCP    0.0.0.0:22             0.0.0.0:0              LISTENING       2812\r\n"+
+		"  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       %[2]d\r\n"+
 		"  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1024\r\n"+
+		"  TCP    0.0.0.0:443            0.0.0.0:0              LISTENING       %[2]d\r\n"+
 		"  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4\r\n"+
 		"  TCP    0.0.0.0:3389           0.0.0.0:0              LISTENING       1940\r\n"+
-		"  TCP    %-22s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22")
+		"  TCP    %-22[1]s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22", s.env.mb.PID)
 	return 0
 }
 
@@ -847,6 +851,8 @@ func (s *cmdSession) winProcs() []winProc {
 		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K", user: sysUser},
 		{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser},
 		{name: "sshd.exe", pid: 2812, session: "Services", mem: "12,480 K", user: sysUser},
+		{name: "metabase-service.exe", pid: metabaseWrapperPID, session: "Services", mem: "21,904 K", user: sysUser},
+		{name: "java.exe", pid: s.env.mb.PID, session: "Services", mem: "1,284,512 K", user: sysUser},
 		{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K", user: sessionUser},
 		{name: "cmd.exe", pid: 5120, session: "Console", mem: "5,180 K", user: sessionUser},
 	}
@@ -1483,7 +1489,14 @@ func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
 				"        STATE              : 4  RUNNING\r\n")
 			return 0
 		}
-		wprint(stdout, "\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
+		const metabaseSvc = "\r\nSERVICE_NAME: metabase\r\nDISPLAY_NAME: Metabase\r\n" +
+			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n" +
+			"        STATE              : 4  RUNNING\r\n"
+		if len(args) >= 2 && strings.EqualFold(args[1], "metabase") {
+			wprint(stdout, metabaseSvc)
+			return 0
+		}
+		wprint(stdout, metabaseSvc+"\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
 			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
 			"        STATE              : 4  RUNNING\r\n\r\n"+
 			"SERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
@@ -1754,10 +1767,10 @@ func (s *cmdSession) cmdNvidiaSMI(ctx context.Context, args []string, stdout, st
 }
 
 func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAgent string) error {
-	if s.env.Fetcher == nil {
+	if s.env.offline(rawURL) {
 		return errors.New("network unavailable")
 	}
-	resp, err := s.env.Fetcher.Get(ctx, rawURL, userAgent)
+	resp, err := s.env.download(ctx, rawURL, userAgent)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		return err
 	}
@@ -1837,11 +1850,11 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 		}
 		return 0
 	}
-	if s.env.Fetcher == nil {
+	if s.env.offline(rawURL) {
 		wprint(stderr, "curl: (7) Failed to connect\r\n")
 		return 7
 	}
-	resp, err := s.env.Fetcher.Get(ctx, rawURL, "curl/8.9.1")
+	resp, err := s.env.download(ctx, rawURL, "curl/8.9.1")
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		wprintf(stderr, "curl: (7) %v\r\n", err)
 		return 7

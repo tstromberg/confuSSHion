@@ -267,7 +267,9 @@ func computeAssetVersion() string {
 
 func templateFuncs(assetVer string) template.FuncMap {
 	return template.FuncMap{
-		"assetVer": func() string { return assetVer },
+		"hasPrefix": strings.HasPrefix,
+		"assetVer":  func() string { return assetVer },
+		"localTime": formatLocalTimeHTML,
 		"durMS": func(ms int64) string {
 			if ms <= 0 {
 				return "<1s"
@@ -400,6 +402,41 @@ func templateFuncs(assetVer string) template.FuncMap {
 			return false
 		},
 	}
+}
+
+func formatLocalTimeHTML(t time.Time, fmtName string) template.HTML {
+	if t.IsZero() {
+		return ""
+	}
+	u := t.UTC()
+	iso := u.Format(time.RFC3339)
+	title := u.Format("2006-01-02 15:04:05 UTC")
+	var text string
+	switch fmtName {
+	case "datetime-tz":
+		text = u.Format("2006-01-02 15:04:05 UTC")
+	case "datetime-short":
+		text = u.Format("2006-01-02 15:04")
+	case "datetime-short-tz":
+		text = u.Format("2006-01-02 15:04 UTC")
+	case "md-time":
+		text = u.Format("01-02 15:04:05")
+	case "time":
+		text = u.Format("15:04:05")
+	case "term-time":
+		text = "[" + u.Format("15:04:05") + "]"
+	case "date":
+		text = u.Format("2006-01-02")
+	case "date-tz":
+		text = u.Format("2006-01-02 UTC")
+	default:
+		text = u.Format("2006-01-02 15:04:05")
+	}
+	//nolint:gosec // iso/title/text are time.Format output; fmtName is HTML-escaped
+	return template.HTML(
+		`<time datetime="` + iso + `" data-fmt="` + template.HTMLEscapeString(fmtName) +
+			`" title="` + title + `">` + text + `</time>`,
+	)
 }
 
 func asciiBar(pct float64, width int) string {

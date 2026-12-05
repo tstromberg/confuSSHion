@@ -63,8 +63,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdDmesg, "/usr/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
-	reg(cmdTop, "/usr/bin/top")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+	reg(e.cmdTop, "/usr/bin/top")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
 		"/usr/sbin/pidof", "/sbin/pidof", "/bin/pidof")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdWho, "/usr/bin/who")
@@ -88,6 +88,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	fedoraListeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
 		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
+		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
 	}
 	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
@@ -143,9 +145,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPower, "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/2.2.0", CurlUA: "curl/8.11.1"}
+	xferCfg := solaris11.TransferConfig{
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/2.2.0", CurlUA: "curl/8.11.1",
+		Local: e.mb, LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
+	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -562,7 +568,7 @@ type procRow struct {
 	pid, ppid, vsz, rss        int
 }
 
-func procList(p *shell.Proc) []procRow {
+func (e *Env) procList(p *shell.Proc) []procRow {
 	rows := []procRow{
 		{
 			pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 24180, rss: 14120,
@@ -580,6 +586,10 @@ func procList(p *shell.Proc) []procRow {
 		{
 			pid: 912, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 16420, rss: 8840,
 			cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+		},
+		{
+			pid: e.mb.PID, ppid: 1, user: e.mb.User, tty: "?", stat: "Ssl", vsz: 7612480, rss: 1243904,
+			cmd: "java", args: e.mb.Cmdline(),
 		},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
@@ -613,7 +623,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	if aux {
 		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
 			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for _, pr := range procList(p) {
+		for _, pr := range e.procList(p) {
 			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:01 %s\n",
 				pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
 		}
@@ -621,7 +631,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	if full || len(p.Args) > 1 {
 		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
-		for _, pr := range procList(p) {
+		for _, pr := range e.procList(p) {
 			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, pr.ppid, boot, pr.tty, pr.args)
 		}
 		return 0
@@ -632,8 +642,8 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	rows := e.procList(p)
 	p.Printf("top - %s up 18 days,  1 user,  load average: 0.08, 0.11, 0.09\n", time.Now().UTC().Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
 	p.Printf("%%Cpu(s):  0.6 us,  0.3 sy,  0.0 ni, 99.1 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
@@ -647,8 +657,8 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	rows := e.procList(p)
 	procs := make([]solaris11.ProcessInfo, len(rows))
 	for i, r := range rows {
 		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
@@ -773,6 +783,8 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=912,fd=3))\n")
 	p.Printf("tcp   LISTEN 0      4096   *:9090             *:*               users:((\"systemd\",pid=1,fd=48))\n")
+	p.Printf("tcp   LISTEN 0      50     0.0.0.0:80         0.0.0.0:*         users:((\"java\",pid=%d,fd=40))\n", e.mb.PID)
+	p.Printf("tcp   LISTEN 0      50     0.0.0.0:443        0.0.0.0:*         users:((\"java\",pid=%d,fd=41))\n", e.mb.PID)
 	p.Printf("tcp   ESTAB  0      0      %s:22       10.42.8.2:50120   users:((\"sshd\",pid=1402,fd=4))\n", e.Config.IPv4)
 	return 0
 }
@@ -781,6 +793,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
+	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+	p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
 	p.Printf("tcp        0      0 %-23s 10.42.8.2:50120         ESTABLISHED 1402/sshd\n", e.Config.IPv4+":22")
 	return 0
 }

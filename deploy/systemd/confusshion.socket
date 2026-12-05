@@ -6,6 +6,7 @@ Wants=network-online.target
 
 [Socket]
 ListenStream=__LISTEN_STREAM__
+__TELNET_LISTEN_LINE__
 Service=__SERVICE_NAME__.service
 FreeBind=yes
 KeepAlive=yes

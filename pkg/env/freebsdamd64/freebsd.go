@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -77,6 +78,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -102,6 +104,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		MemoryMB:  32768,
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)
@@ -124,6 +127,12 @@ func (e *Env) Info() env.Info {
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nFreeBSD/amd64 (%s) (pts/0)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password:",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

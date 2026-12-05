@@ -16,7 +16,7 @@
         <th>IPs</th>
         <th>Cmd / Err</th>
         <th>Time Wasted</th>
-        <th>Last Seen (UTC)</th>
+        <th>Last Seen (<span class="tz-label">UTC</span>)</th>
       </tr>
     </thead>
     <tbody>
@@ -32,7 +32,7 @@
         <td>{{.UniqueIPs}}</td>
         <td>{{.TotalCommands}} / <span class="{{if gt .TotalErrors 0}}err{{else}}muted{{end}}">{{.TotalErrors}}</span></td>
         <td class="ok">{{wastedFmt .TotalWastedSec}}</td>
-        <td class="muted">{{if not .LastSeen.IsZero}}{{.LastSeen.Format "2006-01-02 15:04"}}{{end}}</td>
+        <td class="muted">{{if not .LastSeen.IsZero}}{{localTime .LastSeen "datetime-short"}}{{end}}</td>
       </tr>
       {{end}}
     </tbody>

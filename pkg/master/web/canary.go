@@ -168,7 +168,7 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 		id, hit.TokenType, hit.Channel, hit.SrcIP, hit.Memo, hit.Token)
 
 	line := fmt.Sprintf("%s  %-7s  %-15s  [%s/%s] %q  /canaries",
-		hit.ReceivedAt.Format("15:04:05"), "CANARY", hit.SrcIP,
+		hit.ReceivedAt.UTC().Format(time.RFC3339), "CANARY", hit.SrcIP,
 		hit.TokenType, hit.Channel, sanitizeOneLine(hit.Memo, 64))
 	s.hub.broadcast(line)
 

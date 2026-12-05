@@ -25,7 +25,7 @@
       {{if .Sample.FileType}}<span class="badge">{{cleanLine .Sample.FileType}}</span>{{else}}<span class="muted">unknown</span>{{end}}
       · <strong>{{bytesFmt .Sample.Size}}</strong>
       · seen <strong>{{.Sample.RefCount}}</strong> time(s)
-      · first seen {{.Sample.FirstSeen.Format "2006-01-02 15:04:05"}} UTC
+      · first seen {{localTime .Sample.FirstSeen "datetime-tz"}}
     </div>
 
     {{if .Sample.Honeypots}}

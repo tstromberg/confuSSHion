@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,6 +128,9 @@ func NewJournalctlCmd(logPath string) shell.Command {
 			}
 			lines = append(lines, line)
 		}
+		if len(lines) == 0 && unit != "" {
+			lines = virtualProcJournalLines(p, unit)
+		}
 		if len(lines) == 0 {
 			p.Printf("-- No entries --\n")
 			return 0
@@ -139,6 +143,33 @@ func NewJournalctlCmd(logPath string) shell.Command {
 		}
 		return 0
 	}
+}
+
+func virtualProcJournalLines(p *shell.Proc, unit string) []string {
+	wantUnit := normalizeSystemdUnit(unit)
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		if !strings.EqualFold(vp.Unit, wantUnit) && !strings.EqualFold(vp.Cmd, unit) {
+			continue
+		}
+		host := p.Env["HOSTNAME"]
+		if host == "" {
+			host = "localhost"
+		}
+		desc, _ := p.Sh.FS.Meta("systemctl:desc:" + wantUnit)
+		if desc == "" {
+			desc = vp.Cmd
+		}
+		ts := time.Now().UTC()
+		if vp.Started > 0 {
+			ts = time.Unix(vp.Started, 0).UTC()
+		}
+		stamp := ts.UTC().Format("Jan _2 15:04:05")
+		return []string{
+			fmt.Sprintf("%s %s systemd[1]: Started %s - %s.", stamp, host, wantUnit, desc),
+			fmt.Sprintf("%s %s %s[%d]: service initialized", stamp, host, vp.Cmd, vp.PID),
+		}
+	}
+	return nil
 }
 
 // NewPython3Cmd handles python3 --version/-V and simple `python3 -c 'print(...)'`

@@ -79,7 +79,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
-	reg(cmdPs, "/usr/bin/ps")
+	reg(e.cmdPs, "/usr/bin/ps")
 	reg(e.cmdTopas, "/usr/bin/topas")
 	reg(cmdDf, "/usr/bin/df")
 	reg(cmdMount, "/usr/sbin/mount")
@@ -91,9 +91,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
 
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/8.6.0"}
+	xferCfg := solaris11.TransferConfig{
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/8.6.0",
+		Local: e.mb, LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
+	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/opt/freeware/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/opt/freeware/bin/curl")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/ftp")
 	return cmds
 }
@@ -311,6 +315,7 @@ func cmdLslpp(_ context.Context, p *shell.Proc) int {
 	p.Printf("  ----------------------------------------------------------------------------\n")
 	p.Printf("  bos.mp64                 7.3.2.1    COMMITTED  Base Operating System 64-bit MP\n")
 	p.Printf("  openssh.base.server     9.2.112.1   COMMITTED  Open Secure Shell Server\n")
+	p.Printf("  Java11_64.jre           11.0.24.0   COMMITTED  Java SDK 64-bit Java Runtime\n")
 	return 0
 }
 
@@ -414,7 +419,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdPs(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	bsdAux := false
 	for _, arg := range p.Args[1:] {
 		clean := strings.TrimPrefix(arg, "-")
@@ -427,6 +432,7 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 		p.Printf("root           1  0.0  0.0 1024  980      - A      Aug 08  0:12 /etc/init\n")
 		p.Printf("root     2621620  0.0  0.0 1840 1620      - A      Aug 08  0:04 /usr/sbin/syslogd\n")
 		p.Printf("root     3408124  0.0  0.0 3420 2840      - A      Aug 08  0:08 /usr/sbin/sshd -D\n")
+		p.Printf("root     %7d  0.4  3.9 1278412 1301240      - A      Aug 08 287:14 %s\n", e.mb.PID, e.mb.Cmdline())
 		for _, vp := range shell.ListProcs(p.Sh.FS) {
 			p.Printf("%-8s %7d  0.0  0.1 4096 2048      - A      Aug 08  0:00 %s\n", vp.User, vp.PID, vp.Args)
 		}
@@ -438,6 +444,7 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("    root  2621620        1   0   Aug 08      -  0:04 /usr/sbin/syslogd\n")
 	p.Printf("    root  3014880        1   0   Aug 08      -  0:02 /usr/sbin/cron\n")
 	p.Printf("    root  3408124        1   0   Aug 08      -  0:08 /usr/sbin/sshd -D\n")
+	p.Printf("    root  %7d        1   0   Aug 08      - 287:14 %s\n", e.mb.PID, e.mb.Cmdline())
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%8s %8d %8d   0   Aug 08      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, vp.Args)
 	}
@@ -456,6 +463,7 @@ func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
 	p.Printf("sshd        3408124   0.2   2.8 root\n")
 	p.Printf("syslogd     2621620   0.1   1.6 root\n")
 	p.Printf("cron        3014880   0.0   1.2 root\n")
+	p.Printf("java        %7d   0.4 1248.4 root\n", e.mb.PID)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-11s %7d   0.1   2.0 %s\n", path.Base(vp.Cmd), vp.PID, vp.User)
 	}
@@ -502,6 +510,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp        0      0  *.80                   *.*                    LISTEN\n")
+	p.Printf("tcp        0      0  *.443                  *.*                    LISTEN\n")
 	p.Printf("tcp4       0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".50114")
 	return 0
 }

@@ -59,13 +59,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdCamcontrol, "/sbin/camcontrol")
 	reg(cmdSwapinfo, "/usr/sbin/swapinfo")
 	reg(cmdFdisk, "/sbin/fdisk")
-	reg(cmdService, "/usr/sbin/service")
+	reg(e.cmdService, "/usr/sbin/service")
 	reg(cmdPkg, "/usr/sbin/pkg")
 	reg(cmdPfctl, "/sbin/pfctl")
 	reg(cmdIpfw, "/sbin/ipfw")
 	reg(e.cmdPs, "/bin/ps")
-	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
-	reg(cmdTop, "/usr/bin/top")
+	reg(e.cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
+	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
@@ -97,12 +97,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
+		Local:      e.mb,
+		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 		WgetUA:     "Wget/1.25.0",
 		CurlUA:     "curl/8.14.1",
 	}
 	reg(e.cmdFetch, "/usr/bin/fetch")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
@@ -479,6 +482,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0 *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp4       0      0 *.80                   *.*                    LISTEN\n")
+	p.Printf("tcp4       0      0 *.443                  *.*                    LISTEN\n")
 	p.Printf("tcp4       0      0 %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".52418")
 	p.Printf("tcp6       0      0 *.22                   *.*                    LISTEN\n")
 	return 0
@@ -494,6 +499,8 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
 	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
 	p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
+	p.Printf("metabase java       %-5d 41  tcp4   *:80                  *:*\n", e.mb.PID)
+	p.Printf("metabase java       %-5d 42  tcp4   *:443                 *:*\n", e.mb.PID)
 	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
 	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
 	return 0
@@ -504,13 +511,18 @@ func cmdJls(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdService(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-e") {
-		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n")
+		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n" +
+			"/usr/local/etc/rc.d/metabase\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[2] == "status" {
-		p.Printf("%s is running as pid 812.\n", p.Args[1])
+		pid := 812
+		if p.Args[1] == "metabase" {
+			pid = e.mb.PID
+		}
+		p.Printf("%s is running as pid %d.\n", p.Args[1], pid)
 		return 0
 	}
 	p.Printf("Usage: service [-e | -l | -r] [service command]\n")
@@ -530,6 +542,7 @@ func cmdPkg(_ context.Context, p *shell.Proc) int {
 		p.Printf("bash-5.2.37                    GNU Project's Bourne Again SHell\n")
 		p.Printf("ca_root_nss-3.108              Root certificate bundle from the Mozilla Project\n")
 		p.Printf("curl-8.14.1                    Command line tool and library for transferring data\n")
+		p.Printf("openjdk17-17.0.13+11.1         Java Development Kit 17\n")
 		p.Printf("pkg-2.1.2                      Package manager\n")
 		p.Printf("sudo-1.9.16p2                  Allow others to run commands as root\n")
 		p.Printf("wget-1.25.0                    Retrieve files from the Net via HTTP(S) and FTP\n")
@@ -668,6 +681,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("ntpd     614  0.0  0.0 21840 5420  -  Ss   %-6s     0:12.40 /usr/sbin/ntpd -p /var/db/ntp/ntpd.pid\n", boot)
 	p.Printf("root     812  0.0  0.0 24180 8120  -  Is   %-6s     0:06.18 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
 	p.Printf("root     864  0.0  0.0 13840 2410  -  Is   %-6s     0:02.04 /usr/sbin/cron -s\n", boot)
+	p.Printf("metabase %d  0.3  3.7 7524116 1248320  -  I    %-6s   193:41.07 %s\n", e.mb.PID, boot, e.mb.Cmdline())
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-8s %5d  0.0  0.1 24576 8192  -  Ss   %s     0:00.12 %s\n",
 			vp.User, vp.PID, time.Unix(vp.Started, 0).UTC().Format("15:04"), vp.Args)
@@ -676,7 +690,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTop(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	vprocs := shell.ListProcs(p.Sh.FS)
 	total := 34 + len(vprocs)
 	p.Printf("last pid: %5d;  load averages:  0.06,  0.09,  0.05  up 42+14:28:12 %s\n",
@@ -692,6 +706,7 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("  614 ntpd          1  20    0    21M  5420K select   2   0:12   0.00%% ntpd\n")
 	p.Printf("  812 root          1  20    0    24M  8120K select   0   0:06   0.00%% sshd\n")
 	p.Printf("  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00%% cron\n")
+	p.Printf("%5d metabase     47  20    0  7348M  1219M uwait    2 193:41   0.29%% java\n", e.mb.PID)
 	for _, vp := range vprocs {
 		p.Printf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s\n",
 			vp.PID, vp.User, path.Base(vp.Cmd))
@@ -898,13 +913,14 @@ func cmdSudo(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "sudo")
 }
 
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 	procs := []solaris11.ProcessInfo{
 		{PID: 1, Cmd: "init", Args: "/sbin/init"},
 		{PID: 512, Cmd: "syslogd", Args: "/usr/sbin/syslogd -s"},
 		{PID: 614, Cmd: "ntpd", Args: "/usr/sbin/ntpd -p /var/db/ntp/ntpd.pid"},
 		{PID: 812, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
 		{PID: 864, Cmd: "cron", Args: "/usr/sbin/cron -s"},
+		{PID: e.mb.PID, Cmd: "java", Args: e.mb.Cmdline()},
 		{PID: p.Sh.PID, Cmd: "sh", Args: "-sh (sh)"},
 	}
 	return solaris11.RunPgrepPkill(p, procs)

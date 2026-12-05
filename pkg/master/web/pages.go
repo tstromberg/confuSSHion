@@ -756,7 +756,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	hello := fmt.Sprintf("data: %s  TUNED IN to %s police scanner — waiting for bad decisions...\n\n",
-		time.Now().UTC().Format("15:04:05"), s.siteTitle)
+		time.Now().UTC().Format(time.RFC3339), s.siteTitle)
 	_, _ = w.Write([]byte(hello)) //nolint:errcheck // best-effort initial SSE banner
 	flusher.Flush()
 

@@ -617,6 +617,8 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("udp   UNCONN 0      0      127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=14))\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=446,fd=3))\n")
 	p.Printf("tcp   LISTEN 0      128    127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=15))\n")
+	p.Printf("tcp   LISTEN 0      50     0.0.0.0:80          0.0.0.0:*         users:((\"java\",pid=%d,fd=38))\n", e.mb.PID)
+	p.Printf("tcp   LISTEN 0      50     0.0.0.0:443         0.0.0.0:*         users:((\"java\",pid=%d,fd=39))\n", e.mb.PID)
 	p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=446,fd=4))\n")
 	p.Printf("tcp   ESTAB  0      0      %s:22      10.24.6.2:51942   users:((\"sshd\",pid=1108,fd=4))\n", e.Config.IPv4)
 	return 0
@@ -637,6 +639,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      446/sshd: /usr/sbin\n")
 	p.Printf("tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN      344/systemd-resolve\n")
+	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+	p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
 	p.Printf("tcp        0      0 %-23s 10.24.6.2:51942         ESTABLISHED 1108/sshd\n", e.Config.IPv4+":22")
 	p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      446/sshd: /usr/sbin\n")
 	return 0
@@ -1496,24 +1500,26 @@ func runWhich(p *shell.Proc, gnuStderr bool) int {
 	return status
 }
 
-func cmdGNUTar(_ context.Context, p *shell.Proc) int {
-	extract, list, useGzip := false, false, false
+func cmdGNUTar(_ context.Context, proc *shell.Proc) int {
+	extract, list, useGzip, verbose := false, false, false, false
 	archive, chdir := "", ""
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
 		switch {
-		case arg == "-C" && i+1 < len(p.Args):
+		case arg == "-C" && i+1 < len(proc.Args):
 			i++
-			chdir = p.Args[i]
-		case arg == "-f" && i+1 < len(p.Args):
+			chdir = proc.Args[i]
+		case arg == "-f" && i+1 < len(proc.Args):
 			i++
-			archive = p.Args[i]
+			archive = proc.Args[i]
 		case strings.HasPrefix(arg, "--file="):
 			archive = strings.TrimPrefix(arg, "--file=")
 		case arg == "--extract" || arg == "--get":
 			extract = true
 		case arg == "--list":
 			list = true
+		case arg == "--verbose":
+			verbose = true
 		case arg == "--gzip" || arg == "--gunzip":
 			useGzip = true
 		case strings.HasPrefix(arg, "--"):
@@ -1526,15 +1532,17 @@ func cmdGNUTar(_ context.Context, p *shell.Proc) int {
 					extract = true
 				case 't':
 					list = true
+				case 'v':
+					verbose = true
 				case 'z':
 					useGzip = true
 				case 'f':
 					if j+1 < len(flags) {
 						archive = flags[j+1:]
 						break flagLoop
-					} else if i+1 < len(p.Args) {
+					} else if i+1 < len(proc.Args) {
 						i++
-						archive = p.Args[i]
+						archive = proc.Args[i]
 					}
 				default:
 				}
@@ -1543,38 +1551,38 @@ func cmdGNUTar(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if !extract && !list {
-		p.Errorf("tar: You must specify one of the '-Acdtrux' options")
+		proc.Errorf("tar: You must specify one of the '-Acdtrux' options")
 		return 2
 	}
 	var raw []byte
 	var err error
 	if archive == "" || archive == "-" {
-		raw, err = io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		raw, err = io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
 	} else {
-		raw, err = p.Sh.FS.ReadFile(p.Abs(archive))
+		raw, err = proc.Sh.FS.ReadFile(proc.Abs(archive))
 	}
 	if err != nil {
-		p.Errorf("tar: %s: Cannot open: No such file or directory", archive)
+		proc.Errorf("tar: %s: Cannot open: No such file or directory", archive)
 		return 2
 	}
 	var reader io.Reader = bytes.NewReader(raw)
 	if useGzip || bytes.HasPrefix(raw, []byte("\x1f\x8b")) {
 		gz, gzErr := gzip.NewReader(reader)
 		if gzErr != nil {
-			p.Errorf("tar: %v", gzErr)
+			proc.Errorf("tar: %v", gzErr)
 			return 2
 		}
 		defer gz.Close() //nolint:errcheck // read-only gzip stream
 		reader = io.LimitReader(gz, vfs.MaxBytes)
 	}
-	baseDir := p.Sh.Dir
+	baseDir := proc.Sh.Dir
 	if chdir != "" {
-		baseDir = p.Abs(chdir)
+		baseDir = proc.Abs(chdir)
 	}
-	return extractTarStream(p, tar.NewReader(reader), baseDir, extract)
+	return extractTarStream(proc, tar.NewReader(reader), baseDir, extract, verbose)
 }
 
-func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract bool) int {
+func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract, verbose bool) int {
 	const maxEntries = 2048
 	entries := 0
 	var totalBytes int64
@@ -1596,6 +1604,9 @@ func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract boo
 			p.Printf("%s\n", hdr.Name)
 			continue
 		}
+		if verbose {
+			p.Printf("%s\n", hdr.Name)
+		}
 		rel := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
 		if rel == "" {
 			continue
@@ -1607,6 +1618,15 @@ func extractTarStream(p *shell.Proc, tr *tar.Reader, baseDir string, extract boo
 		case tar.TypeSymlink:
 			_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
 			_ = p.Sh.FS.Symlink(hdr.Linkname, dst)          //nolint:errcheck // best-effort symlink
+		case tar.TypeLink:
+			linkRel := strings.TrimPrefix(path.Clean("/"+hdr.Linkname), "/")
+			linkSrc := path.Join(baseDir, linkRel)
+			if linkRel != "" && linkSrc != dst {
+				if data, rErr := p.Sh.FS.ReadFile(linkSrc); rErr == nil {
+					_ = mkdirParents(p.Sh.FS, path.Dir(dst), 0o755) //nolint:errcheck // ensure parent dir
+					_ = p.Sh.FS.WriteFile(dst, data, 0o755, false)  //nolint:errcheck // best-effort hardlink copy
+				}
+			}
 		case tar.TypeReg:
 			rem := int64(vfs.MaxBytes) - totalBytes
 			if rem <= 0 {

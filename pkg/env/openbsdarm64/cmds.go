@@ -49,7 +49,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgAdd, "/usr/sbin/pkg_add")
 	reg(cmdDoas, "/usr/bin/doas")
 	reg(e.cmdPs, "/bin/ps")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
@@ -88,12 +88,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
+		Local:      e.mb,
+		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 		WgetUA:     "Wget/1.25.0",
 		CurlUA:     "curl/8.15.0",
 	}
 	reg(e.cmdFTP, "/usr/bin/ftp")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
@@ -389,6 +392,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto   Recv-Q Send-Q  Local Address          Foreign Address        TCP-State\n")
 	p.Printf("tcp          0      0  *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp          0      0  *.80                   *.*                    LISTEN\n")
+	p.Printf("tcp          0      0  *.443                  *.*                    LISTEN\n")
 	p.Printf("tcp          0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".49182")
 	p.Printf("tcp6         0      0  *.22                   *.*                    LISTEN\n")
 	return 0
@@ -462,7 +467,7 @@ func obsdPFStatus(enabled bool) string {
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "ls" {
-		p.Printf("cron\nntpd\npflogd\nslaacd\nsshd\nsyslogd\n")
+		p.Printf("cron\nmetabase\nntpd\npflogd\nslaacd\nsshd\nsyslogd\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[1] == "check" {
@@ -476,6 +481,7 @@ func cmdRcctl(_ context.Context, p *shell.Proc) int {
 func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
 	p.Printf("bash-5.2.37         GNU Bourne Again Shell\n")
 	p.Printf("curl-8.15.0         transfer files with URL syntax\n")
+	p.Printf("jdk-17.0.13.11.1v0  OpenJDK Software Development Kit v17\n")
 	p.Printf("quirks-7.82         exceptions to pkg_add rules\n")
 	p.Printf("wget-1.25.0         retrieve files from the web via HTTP, HTTPS and FTP\n")
 	return 0
@@ -494,13 +500,14 @@ func cmdDoas(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "doas")
 }
 
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 	procs := []solaris11.ProcessInfo{
 		{PID: 1, Cmd: "init", Args: "/sbin/init"},
 		{PID: 214, Cmd: "syslogd", Args: "syslogd: [priv]"},
 		{PID: 268, Cmd: "pflogd", Args: "pflogd: [running]"},
 		{PID: 388, Cmd: "ntpd", Args: "ntpd: ntp engine"},
 		{PID: 412, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
+		{PID: e.mb.PID, Cmd: "java", Args: e.mb.Cmdline()},
 		{PID: 456, Cmd: "cron", Args: "/usr/sbin/cron"},
 		{PID: p.Sh.PID, Cmd: "ksh", Args: "-ksh (ksh)"},
 	}
@@ -515,6 +522,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("_pflogd    268  0.0  0.0   880  1120 ??  Sp     %-6s     0:02.18 pflogd: [running]\n", boot)
 	p.Printf("_ntp       388  0.0  0.1  1180  1940 ??  Sp     %-6s     0:08.91 ntpd: ntp engine\n", boot)
 	p.Printf("root       412  0.0  0.1  1620  2840 ??  Is     %-6s     0:04.12 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
+	p.Printf("root       %d  0.4 31.2 3218840 1281204 ??  I      %-6s   211:08.33 %s\n", e.mb.PID, boot, e.mb.Cmdline())
 	p.Printf("root       456  0.0  0.0   840  1140 ??  Is     %-6s     0:01.08 /usr/sbin/cron\n", boot)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-10s %5d  0.0  0.2  8192  4096 ??  Ss     %s     0:00.10 %s\n",
@@ -538,6 +546,7 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("  268 _pflogd    4    0  880K 1120K sleep/0   bpf       0:02  0.00%% pflogd\n")
 	p.Printf("  388 _ntp       2    0 1180K 1940K sleep/0   poll      0:08  0.00%% ntpd\n")
 	p.Printf("  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00%% sshd\n")
+	p.Printf("%5d root       2    0 3143M 1251M sleep/1   fsleep  211:08  0.39%% java\n", e.mb.PID)
 	p.Printf("  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00%% cron\n")
 	for _, vp := range vprocs {
 		p.Printf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s\n",

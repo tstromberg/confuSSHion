@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -58,6 +59,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -119,6 +121,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -153,6 +156,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "x86_64",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{
+			Banner: fmt.Sprintf("\r\nFedora Linux 42 (Server Edition)\r\nKernel %s on x86_64 (pts/0)\r\n\r\n",
+				kernelRelease),
+			LoginPrompt:    e.Config.Hostname + " login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

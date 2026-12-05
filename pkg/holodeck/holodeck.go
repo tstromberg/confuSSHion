@@ -337,6 +337,12 @@ func seedPersonaBase(info env.Info) *vfs.Base {
 	return canary.SeedBase(info)
 }
 
+// Persona returns the active OS persona, so network decoys can present the
+// services it runs.
+func (h *Holodeck) Persona() env.Persona {
+	return h.currentEnv()
+}
+
 func (h *Holodeck) currentEnv() env.Persona {
 	h.mu.Lock()
 	cur := h.env

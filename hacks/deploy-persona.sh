@@ -16,8 +16,10 @@ BASE_SUBDIR="${BASE_SUBDIR:-}"
 PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-}"
 PERSONA_DESC=""
 HAS_BASE_IMAGE=0
+SUPPORTS_TELNET=1
 HOST="${HOST:-}"
 PORT="${PORT:-22}"
+TELNET_PORT="${TELNET_PORT:-}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-8080}"
@@ -53,6 +55,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-puffy-arm64}"
         PERSONA_DESC="OpenBSD 8.0 arm64"
         HAS_BASE_IMAGE=1
+        SUPPORTS_TELNET=0
         ;;
     debian-riscv)
         BASE_SUBDIR="${BASE_SUBDIR:-debian-riscv}"
@@ -95,6 +98,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WORKSTATION-01}"
         PERSONA_DESC="Windows 11 Pro"
         HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
         ;;
     aix)
         BASE_SUBDIR="${BASE_SUBDIR:-aix}"
@@ -107,6 +111,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-glenda}"
         PERSONA_DESC="Plan 9 (9front amd64)"
         HAS_BASE_IMAGE=1
+        SUPPORTS_TELNET=0
         ;;
     openvms)
         BASE_SUBDIR="${BASE_SUBDIR:-openvms}"
@@ -188,8 +193,21 @@ fi
 ROTATE_ENABLED=0
 if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] && [ "${ROTATE}" != "0h" ]; then
     ROTATE_ENABLED=1
+    SUPPORTS_TELNET=1
     # Let each rotated persona use its authentic OS default hostname unless overridden.
     PERSONA_HOSTNAME=""
+fi
+
+if [ -z "${TELNET_PORT}" ]; then
+    if [ "${SUPPORTS_TELNET}" = "1" ] && [ "${PORT}" -eq 22 ]; then
+        TELNET_PORT=23
+    else
+        TELNET_PORT=0
+    fi
+fi
+validate_port "${TELNET_PORT}" "TELNET_PORT" 1
+if [ "${TELNET_PORT}" -gt 0 ] && [ "${TELNET_PORT}" -eq "${PORT}" ]; then
+    die "TELNET_PORT (${TELNET_PORT}) cannot equal PORT (${PORT})"
 fi
 
 # Fail fast before SSH or go build if either required token (bots or llm) is missing.
@@ -226,6 +244,21 @@ if [ -n "${LISTEN}" ]; then
     esac
 else
     LISTEN_STREAM="${PORT}"
+fi
+
+if [ "${TELNET_PORT}" -gt 0 ]; then
+    if [ -n "${LISTEN}" ]; then
+        case "${LISTEN}" in
+            \[*\]) TELNET_LISTEN_STREAM="${LISTEN}:${TELNET_PORT}" ;;
+            *:*)   TELNET_LISTEN_STREAM="[${LISTEN}]:${TELNET_PORT}" ;;
+            *)     TELNET_LISTEN_STREAM="${LISTEN}:${TELNET_PORT}" ;;
+        esac
+    else
+        TELNET_LISTEN_STREAM="${TELNET_PORT}"
+    fi
+    TELNET_LISTEN_LINE="ListenStream=${TELNET_LISTEN_STREAM}"
+else
+    TELNET_LISTEN_LINE="# Telnet disabled for this persona/configuration."
 fi
 
 if [ "${HTTP_PORT}" -gt 0 ]; then
@@ -311,6 +344,7 @@ render_linux_units() {
     out_dir="$1"
     sed \
         -e "s|__LISTEN_STREAM__|${LISTEN_STREAM}|g" \
+        -e "s|__TELNET_LISTEN_LINE__|${TELNET_LISTEN_LINE}|g" \
         -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.socket" \
         > "${out_dir}/${SERVICE_NAME}.socket"
@@ -334,6 +368,8 @@ render_linux_units() {
         -e "s|__BASE_FLAG__|${BASE_FLAG}|g" \
         -e "s|__READ_ONLY_BASE_LINE__|${READ_ONLY_BASE_LINE}|g" \
         -e "s|__ROTATE__|${ROTATE}|g" \
+        -e "s|__PORT__|${PORT}|g" \
+        -e "s|__TELNET_PORT__|${TELNET_PORT}|g" \
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
@@ -358,6 +394,7 @@ ELEVATE="${5:-}"
 SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
+TELNET_PORT="${11:-0}"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -383,18 +420,23 @@ REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
 
 if command -v ss >/dev/null 2>&1; then
-    CONFLICTS="$(ss -H -tlnp "sport = :${PORT}" 2>/dev/null || true)"
-    if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
-        CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|0\.0\.0\.0|\*|\[::\]):${PORT}([[:space:]]|$)" || true)"
-    fi
-    if [ -n "${CONFLICTS}" ]; then
-        OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
-        if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
-            printf 'error: port %s is already in use on %s:\n%s\n' "${PORT}" "$(hostname)" "${CONFLICTS}" >&2
-            printf 'hint: pass PORT=2222 to test on an alternate port, or move sshd off port %s first.\n' "${PORT}" >&2
-            exit 1
+    for CHECK_PORT in "${PORT}" "${TELNET_PORT}"; do
+        if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
+            continue
         fi
-    fi
+        CONFLICTS="$(ss -H -tlnp "sport = :${CHECK_PORT}" 2>/dev/null || true)"
+        if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
+            CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|0\.0\.0\.0|\*|\[::\]):${CHECK_PORT}([[:space:]]|$)" || true)"
+        fi
+        if [ -n "${CONFLICTS}" ]; then
+            OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
+            if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
+                printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+                printf 'hint: pass PORT=2222 or TELNET_PORT=0 to avoid port %s.\n' "${CHECK_PORT}" >&2
+                exit 1
+            fi
+        fi
+    done
 fi
 
 # Earlier builds set CacheDirectory=confusshion with DynamicUser=yes, which
@@ -539,6 +581,7 @@ load_rc_config "\$name"
 : "\${${rc_name}_hostname:=${PERSONA_HOSTNAME}}"
 : "\${${rc_name}_listen:=${LISTEN}}"
 : "\${${rc_name}_port:=${PORT}}"
+: "\${${rc_name}_telnet_port:=${TELNET_PORT}}"
 : "\${${rc_name}_http_host:=${HTTP_HOST}}"
 : "\${${rc_name}_http_port:=${HTTP_PORT}}"
 : "\${${rc_name}_ntfy_topic:=${NTFY_TOPIC}}"
@@ -574,6 +617,7 @@ ${rc_name}_start()
         --cache-dir="\$${rc_name}_cachedir" \
         --hostname="\$${rc_name}_hostname" \
         --port="\$${rc_name}_port" \
+        --telnet-port="\$${rc_name}_telnet_port" \
         --db="\$${rc_name}_statedir/confusshion.db" \
         --host-key="\$${rc_name}_statedir/ssh_host_rsa_key" \
         --http-host="\$${rc_name}_http_host" \
@@ -653,6 +697,7 @@ BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
 HAS_BASE_IMAGE="$9"
 ROTATE_VAL="${10:-0}"
+TELNET_PORT="${11:-0}"
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ -n "${ELEVATE}" ]; then
@@ -694,37 +739,51 @@ if [ -x "${RC_FILE}" ]; then
     service "${SERVICE_NAME}" stop 2>/dev/null || true
 fi
 
-# Verify nothing else (like real sshd) is bound to the requested port.
+# Verify nothing else (like real sshd/inetd) is bound to the requested ports.
 if command -v sockstat >/dev/null 2>&1; then
-    CONFLICTS="$(sockstat -46 -l -P tcp -p "${PORT}" 2>/dev/null | awk 'NR > 1' || true)"
-    if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
-        CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|\*):${PORT}([[:space:]]|$)" || true)"
-    fi
-    if [ -n "${CONFLICTS}" ]; then
-        printf 'error: port %s is already in use on %s:\n%s\n' "${PORT}" "$(hostname)" "${CONFLICTS}" >&2
-        printf 'hint: pass PORT=2222 (gmake deploy DEPLOY_PORT=2222), or move sshd off port %s first.\n' "${PORT}" >&2
-        exit 1
-    fi
+    for CHECK_PORT in "${PORT}" "${TELNET_PORT}"; do
+        if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
+            continue
+        fi
+        CONFLICTS="$(sockstat -46 -l -P tcp -p "${CHECK_PORT}" 2>/dev/null | awk 'NR > 1' || true)"
+        if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
+            CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|\*):${CHECK_PORT}([[:space:]]|$)" || true)"
+        fi
+        if [ -n "${CONFLICTS}" ]; then
+            printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+            printf 'hint: pass PORT=2222 or TELNET_PORT=0 to avoid port %s.\n' "${CHECK_PORT}" >&2
+            exit 1
+        fi
+    done
 fi
 
-# If binding a privileged port (<1024) as non-root, configure FreeBSD mac_portacl(4).
-if [ "${PORT}" -lt 1024 ]; then
+# If binding privileged ports (<1024) as non-root, configure FreeBSD mac_portacl(4).
+NEED_PORTACL=0
+if [ "${PORT}" -lt 1024 ] || { [ "${TELNET_PORT}" -gt 0 ] && [ "${TELNET_PORT}" -lt 1024 ]; }; then
+    NEED_PORTACL=1
+fi
+if [ "${NEED_PORTACL}" = "1" ]; then
     if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
         kldload mac_portacl 2>/dev/null || true
     fi
     if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
-        printf 'error: cannot bind port %s as unprivileged user "%s" because mac_portacl is unavailable.\n' "${PORT}" "${SVC_USER}" >&2
-        printf 'hint: either run with DEPLOY_PORT=2222, or load mac_portacl on the FreeBSD host (kldload mac_portacl).\n' >&2
+        printf 'error: cannot bind privileged port as unprivileged user "%s" because mac_portacl is unavailable.\n' "${SVC_USER}" >&2
+        printf 'hint: either run with DEPLOY_PORT=2222 TELNET_PORT=0, or load mac_portacl on the FreeBSD host (kldload mac_portacl).\n' >&2
         exit 1
     fi
-    printf '==> Granting %s (uid %s) non-root bind on tcp/%s via mac_portacl(4)...\n' "${SVC_USER}" "${SVC_UID}" "${PORT}"
-    RULE="uid:${SVC_UID}:tcp:${PORT}"
-    CUR_RULES="$(sysctl -n security.mac.portacl.rules 2>/dev/null || true)"
-    case ",${CUR_RULES}," in
-        *",${RULE},"*) NEW_RULES="${CUR_RULES}" ;;
-        ",,")          NEW_RULES="${RULE}" ;;
-        *)             NEW_RULES="${CUR_RULES},${RULE}" ;;
-    esac
+    NEW_RULES="$(sysctl -n security.mac.portacl.rules 2>/dev/null || true)"
+    for PRIV_PORT in "${PORT}" "${TELNET_PORT}"; do
+        if [ -z "${PRIV_PORT}" ] || [ "${PRIV_PORT}" -eq 0 ] || [ "${PRIV_PORT}" -ge 1024 ]; then
+            continue
+        fi
+        printf '==> Granting %s (uid %s) non-root bind on tcp/%s via mac_portacl(4)...\n' "${SVC_USER}" "${SVC_UID}" "${PRIV_PORT}"
+        RULE="uid:${SVC_UID}:tcp:${PRIV_PORT}"
+        case ",${NEW_RULES}," in
+            *",${RULE},"*) ;;
+            ",,")          NEW_RULES="${RULE}" ;;
+            *)             NEW_RULES="${NEW_RULES},${RULE}" ;;
+        esac
+    done
     sysctl security.mac.portacl.enabled=1 >/dev/null
     sysctl security.mac.portacl.suser_exempt=1 >/dev/null
     sysctl security.mac.portacl.port_high=1023 >/dev/null
@@ -822,6 +881,7 @@ sysrc "${RC_NAME}_enable=YES" >/dev/null
 sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
 sysrc "${RC_NAME}_rotate=${ROTATE_VAL}" >/dev/null
 sysrc "${RC_NAME}_port=${PORT}" >/dev/null
+sysrc "${RC_NAME}_telnet_port=${TELNET_PORT}" >/dev/null
 if [ -n "${LISTEN}" ]; then
     sysrc "${RC_NAME}_listen=${LISTEN}" >/dev/null
 else
@@ -876,7 +936,7 @@ if [ "${is_remote}" -eq 1 ]; then
     fi
 
     printf '==> Installing and starting %s (%s) on %s (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${HOST}" "${PORT}"
-    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${ROTATE}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
+    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${ROTATE}") $(sh_quote "${TELNET_PORT}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
     ssh -t "${HOST}" "${REMOTE_CMD}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
@@ -893,7 +953,7 @@ if [ "${is_remote}" -eq 1 ]; then
     fi
 else
     printf '==> Installing and starting %s (%s) locally (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${PORT}"
-    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${ROTATE}"
+    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${ROTATE}" "${TELNET_PORT}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then

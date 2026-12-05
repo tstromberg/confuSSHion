@@ -14,6 +14,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -72,6 +73,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	Config     Config
 	Users      []env.User
 }
@@ -139,6 +141,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("windows11: build base vfs: %w", err)
@@ -211,6 +214,9 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 		if strings.EqualFold(usr.Name, name) {
 			return usr, true
 		}
+	}
+	if strings.EqualFold(name, systemUser.Name) {
+		return systemUser, true
 	}
 	if name == "" {
 		name = "Administrator"

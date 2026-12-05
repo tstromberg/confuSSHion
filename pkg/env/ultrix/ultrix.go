@@ -105,6 +105,12 @@ func (e *Env) Info() env.Info {
 		Arch:          "RISC",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nULTRIX V4.5 (Rev. 47) (%s)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password:",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 
@@ -295,7 +301,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/ttys", "console \"/etc/getty std.9600\" vt220 on secure\nttyp0 none network\nttyp1 none network\n")
 	putFile("/etc/inetd.conf", "# Internet server configuration database\n"+
 		"ftp\tstream\ttcp\tnowait\troot\t/usr/etc/ftpd\tftpd\n"+
-		"#telnet\tstream\ttcp\tnowait\troot\t/usr/etc/telnetd\ttelnetd\n")
+		"telnet\tstream\ttcp\tnowait\troot\t/usr/etc/telnetd\ttelnetd\n")
 	putFile("/etc/services", "ftp\t\t21/tcp\nssh\t\t22/tcp\ntelnet\t\t23/tcp\nsmtp\t\t25/tcp\ndomain\t\t53/udp\n")
 	putFile("/etc/protocols", "ip\t0\tIP\nicmp\t1\tICMP\ntcp\t6\tTCP\nudp\t17\tUDP\n")
 	putFile("/etc/syslog.conf", "*.err;kern.debug\t/dev/console\n*.info\t\t\t/usr/adm/messages\n")

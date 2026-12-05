@@ -30,6 +30,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
@@ -54,10 +55,11 @@ import (
 )
 
 var (
-	listenFlag  = flag.String("listen", "", "Address to bind for SSH connections (empty binds all interfaces)")
-	portFlag    = flag.Int("port", 2222, "Port to listen on for SSH connections")
-	hostKeyFlag = flag.String("host-key", "", "Path to persistent SSH host key PEM (defaults to <cache-dir>/ssh_host_rsa_key)")
-	promptFlag  = flag.String(
+	listenFlag     = flag.String("listen", "", "Address to bind for SSH/Telnet connections (empty binds all interfaces)")
+	portFlag       = flag.Int("port", 2222, "Port to listen on for SSH connections")
+	telnetPortFlag = flag.Int("telnet-port", 0, "Port to listen on for incoming Telnet connections on supported OS personas (0 disables)")
+	hostKeyFlag    = flag.String("host-key", "", "Path to persistent SSH host key PEM (defaults to <cache-dir>/ssh_host_rsa_key)")
+	promptFlag     = flag.String(
 		"prompt",
 		"this machine acts as a firewall and proxy protecting very sensitive data",
 		"Extra role description for the persona",
@@ -67,7 +69,7 @@ var (
 		"dist",
 		"solaris11",
 		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
-			"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, or random)",
+			"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
@@ -98,6 +100,9 @@ var (
 	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
+	webListenFlag       = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
+	webPortFlag         = flag.Int("web-port", 0, "Port for the HTTP decoy honeypot, e.g. 80 or 8081 (0 to disable)")
+	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port for the HTTPS decoy honeypot, e.g. 443 (0 to disable)")
 	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
 )
 
@@ -250,11 +255,26 @@ func run() error {
 		return err
 	}
 
+	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *webPortFlag, *webTLSPortFlag)
+	if err != nil {
+		return fmt.Errorf("systemd socket activation: %w", err)
+	}
+	sshLn := sockets.ssh
+
+	telnetSrv, err := startTelnetServer(ctx, h, sshState, persona, sockets.telnet)
+	if err != nil {
+		return err
+	}
+	if telnetSrv != nil {
+		defer telnetSrv.close()
+	}
+
 	rotator := &personaRotator{
 		st:          st,
 		deck:        h,
 		srv:         srv,
 		sshState:    sshState,
+		telnetSrv:   telnetSrv,
 		shipper:     shipper,
 		baseKeyPath: baseKeyPath,
 		current:     activePersona,
@@ -271,15 +291,15 @@ func run() error {
 	rotator.swapCloser(closeBase)
 	defer rotator.closeAll()
 
+	startWebDecoy(ctx, h, *webListenFlag, *webPortFlag, *webTLSPortFlag, sockets.web, sockets.webTLS)
+
 	if *rotateFlag > 0 {
 		go rotator.run(ctx)
 	}
 
-	if ln, err := systemdListener(); err != nil {
-		return fmt.Errorf("systemd socket activation: %w", err)
-	} else if ln != nil {
-		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), activePersona)
-		return srv.Serve(ln)
+	if sshLn != nil {
+		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", sshLn.Addr(), activePersona)
+		return srv.Serve(sshLn)
 	}
 
 	log.Printf("Listening on %s as %s honeypot...", srv.Addr, activePersona)
@@ -461,6 +481,14 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := ultrix.New(nil, ultrix.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init ultrix persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "netlink-gpon", "netlink", "gpon":
+		e, err := netlinkgpon.New(nil, netlinkgpon.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init netlink-gpon persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
@@ -725,33 +753,105 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 	return srv, nil
 }
 
-// systemdListener returns the pre-bound TCP listener passed by systemd socket
-// activation (LISTEN_PID + LISTEN_FDS, fd 3) so the process can serve port 22
-// with zero Linux capabilities.
-func systemdListener() (net.Listener, error) {
+// socketListeners holds the pre-bound sockets systemd passed, by role. Any
+// may be nil.
+type socketListeners struct {
+	ssh, telnet, web, webTLS net.Listener
+}
+
+// systemdListeners returns pre-bound TCP listeners passed by systemd socket
+// activation (LISTEN_PID + LISTEN_FDS, starting at fd 3) so the process can
+// serve privileged ports (22, and optionally 23, 80, and 443) with zero Linux
+// capabilities.
+func systemdListeners(sshPort, telnetPort, webPort, webTLSPort int) (sl socketListeners, err error) {
 	pidStr := os.Getenv("LISTEN_PID")
 	fdsStr := os.Getenv("LISTEN_FDS")
+	fdNamesStr := os.Getenv("LISTEN_FDNAMES")
 	if pidStr == "" || fdsStr == "" {
-		return nil, nil //nolint:nilnil // no socket activation configured
+		return sl, nil
 	}
 	pid, err := strconv.Atoi(pidStr)
 	if err != nil || pid != os.Getpid() {
-		return nil, nil //nolint:nilnil // LISTEN_PID targets a different process
+		return sl, nil //nolint:nilerr // invalid LISTEN_PID disables socket activation
 	}
 	nfds, err := strconv.Atoi(fdsStr)
 	if err != nil || nfds < 1 {
-		return nil, nil //nolint:nilnil // no activated sockets passed
+		return sl, nil //nolint:nilerr // invalid LISTEN_FDS disables socket activation
 	}
 	_ = os.Unsetenv("LISTEN_PID")     //nolint:errcheck // best-effort cleanup
 	_ = os.Unsetenv("LISTEN_FDS")     //nolint:errcheck // best-effort cleanup
 	_ = os.Unsetenv("LISTEN_FDNAMES") //nolint:errcheck // best-effort cleanup
 
-	f := os.NewFile(3, "systemd-ssh")
-	if f == nil {
-		return nil, errors.New("systemd socket fd 3 unavailable")
+	var fdNames []string
+	if fdNamesStr != "" {
+		fdNames = strings.Split(fdNamesStr, ":")
 	}
-	defer f.Close() //nolint:errcheck // FileListener dups the underlying fd
-	return net.FileListener(f)
+
+	type namedLn struct {
+		ln   net.Listener
+		name string
+		port int
+	}
+	lns := make([]namedLn, 0, nfds)
+	for i := range nfds {
+		name := ""
+		if i < len(fdNames) {
+			name = strings.ToLower(strings.TrimSpace(fdNames[i]))
+		}
+		f := os.NewFile(uintptr(3+i), fmt.Sprintf("systemd-fd-%d", 3+i))
+		if f == nil {
+			for _, item := range lns {
+				_ = item.ln.Close() //nolint:errcheck // cleanup on error
+			}
+			return sl, fmt.Errorf("systemd socket fd %d unavailable", 3+i)
+		}
+		ln, lnErr := net.FileListener(f)
+		_ = f.Close() //nolint:errcheck // FileListener dups the underlying fd
+		if lnErr != nil {
+			for _, item := range lns {
+				_ = item.ln.Close() //nolint:errcheck // cleanup on error
+			}
+			return sl, fmt.Errorf("systemd socket fd %d: %w", 3+i, lnErr)
+		}
+		port := 0
+		if ta, ok := ln.Addr().(*net.TCPAddr); ok {
+			port = ta.Port
+		}
+		lns = append(lns, namedLn{ln: ln, name: name, port: port})
+	}
+
+	// Prefer explicit LISTEN_FDNAMES, then port match, then declaration order;
+	// only ssh and telnet take a socket by order alone.
+	type role struct {
+		ln   *net.Listener
+		name string
+		port int
+	}
+	roles := []role{
+		{&sl.ssh, "ssh", sshPort},
+		{&sl.telnet, "telnet", telnetPort},
+		{&sl.web, "http", webPort},
+		{&sl.webTLS, "https", webTLSPort},
+	}
+	used := make([]bool, len(lns))
+	claim := func(rs []role, match func(namedLn, role) bool) {
+		for _, r := range rs {
+			for i, item := range lns {
+				if *r.ln == nil && !used[i] && match(item, r) {
+					*r.ln, used[i] = item.ln, true
+				}
+			}
+		}
+	}
+	claim(roles, func(item namedLn, r role) bool { return item.name == r.name })
+	claim(roles, func(item namedLn, r role) bool { return r.port > 0 && item.port == r.port })
+	claim(roles[:2], func(namedLn, role) bool { return true })
+	for i, item := range lns {
+		if !used[i] {
+			_ = item.ln.Close() //nolint:errcheck // close unused extra socket
+		}
+	}
+	return sl, nil
 }
 
 // resolveHostKeyPath picks the persistent SSH host key path so server restarts

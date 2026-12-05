@@ -26,6 +26,12 @@ func (e *Env) Info() env.Info {
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: true,
+		Telnet: &env.TelnetConfig{
+			Banner:         "\r\n",
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 

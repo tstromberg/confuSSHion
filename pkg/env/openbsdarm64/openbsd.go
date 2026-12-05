@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -60,6 +61,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -91,6 +93,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		MemoryMB: 4096,
 	}
 	e.applyPersona(nodes)
+	e.addMetabase(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)

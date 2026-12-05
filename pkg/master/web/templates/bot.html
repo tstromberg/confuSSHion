@@ -22,7 +22,7 @@
       <strong>{{.Bot.Sightings}}</strong> sightings · <strong>{{.Bot.UniqueIPs}}</strong> IP(s) ·
       {{.Bot.TotalCommands}} cmds / {{.Bot.TotalErrors}} errs ·
       {{durMS .Bot.TotalDurationMS}} wasted ·
-      first seen {{.Bot.FirstSeen.Format "2006-01-02"}} UTC
+      first seen {{localTime .Bot.FirstSeen "date-tz"}}
     </div>
 
     {{if .Bot.Targets}}
@@ -74,11 +74,11 @@
   <div class="box-title"><span>RECENT SIGHTINGS ({{len .Sessions}})</span></div>
   <div class="table-scroll">
   <table class="term-table">
-    <thead><tr><th>Time (UTC)</th><th>Suspect IP</th><th>Login</th><th>Victim</th><th>Dur</th><th>Cmd / Err</th><th>Session</th></tr></thead>
+    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Suspect IP</th><th>Login</th><th>Victim</th><th>Dur</th><th>Cmd / Err</th><th>Session</th></tr></thead>
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+        <td class="muted">{{localTime .StartTime "datetime"}}</td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{cleanLine .Password}}</code></a></td>
         <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>

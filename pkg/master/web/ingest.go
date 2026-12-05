@@ -99,7 +99,7 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 		}
 		dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
 		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)  %q (%s, %d cmds, %d errs)  /s/%s",
-			time.Now().UTC().Format("15:04:05"), tag, sess.RemoteIP,
+			time.Now().UTC().Format(time.RFC3339), tag, sess.RemoteIP,
 			sanitizeOneLine(sess.User, 24), sanitizeOneLine(sess.Password, 24),
 			sess.Hostname, sess.OS, sanitizeOneLine(sess.PersonalityName, 40),
 			dur, sess.CommandCount, sess.ErrorCount, sess.ID)
@@ -165,7 +165,7 @@ func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 			secret = secret[:20] + "..."
 		}
 		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)",
-			att.TS.UTC().Format("15:04:05"), status, att.RemoteIP,
+			att.TS.UTC().Format(time.RFC3339), status, att.RemoteIP,
 			sanitizeOneLine(att.User, 24), secret, batch.Hostname, batch.OS)
 		s.hub.broadcast(line)
 	}

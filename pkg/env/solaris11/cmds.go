@@ -187,8 +187,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdUadmin, "/usr/sbin/uadmin", "/sbin/uadmin")
 
 	// Transfer and remote commands.
-	reg(e.cmdWget, "/usr/bin/wget")
-	reg(e.cmdCurl, "/usr/bin/curl")
+	reg(NewWgetCommand(e.transferConfig()), "/usr/bin/wget")
+	reg(NewCurlCommand(e.transferConfig()), "/usr/bin/curl")
+	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.cmdFtp, "/usr/bin/ftp")
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")

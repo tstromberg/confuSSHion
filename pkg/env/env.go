@@ -23,9 +23,21 @@ type User struct {
 	Locked bool
 }
 
+// TelnetConfig describes incoming Telnet (RFC 854) login presentation for an
+// OS persona. A nil Telnet pointer on Info indicates the OS does not support
+// incoming Telnet connections.
+type TelnetConfig struct {
+	Banner         string // Pre-login banner written before the first login prompt
+	LoginPrompt    string // e.g. "login: ", "OpenWrt login: ", "Username: "
+	PasswordPrompt string // e.g. "Password: ", "%s's Password: " (formatted with user if %s present)
+	FailMessage    string // e.g. "Login incorrect\r\n", "User authorization failure\r\n"
+	MaxAttempts    int    // Max login attempts per TCP connection (0 defaults to 3)
+}
+
 // Info holds immutable identity metadata and base filesystem for an OS persona.
 type Info struct {
 	Base            *vfs.Base
+	Telnet          *TelnetConfig
 	Name            string // canonical short name, e.g. "solaris11", "debian-riscv"
 	OSDisplayName   string // e.g. "Oracle Solaris 11.2 SPARC"
 	Hostname        string
@@ -34,6 +46,11 @@ type Info struct {
 	SSHBanner       string // e.g. "SSH-2.0-Sun_SSH_2.2"
 	MOTD            string
 	UseLegacySunSSH bool
+}
+
+// SupportsTelnet reports whether this OS persona supports incoming Telnet.
+func (i Info) SupportsTelnet() bool {
+	return i.Telnet != nil
 }
 
 // Persona is a deterministic VFS-backed OS environment served by Holodeck.

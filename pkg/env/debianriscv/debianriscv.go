@@ -16,6 +16,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -139,6 +140,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mb         *metabase.App
 	SSHBanner  string
 	MOTD       string
 	Users      []env.User
@@ -180,9 +182,10 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.Interfaces = e.defaultInterfaces()
 	e.Mounts = defaultMounts()
 	e.applyPersona(nodes)
-	e.Users = parseUsers(nodes)
 	e.Processes = e.defaultProcesses()
 	e.Units = e.defaultUnits()
+	e.addMetabase(nodes)
+	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -204,6 +207,12 @@ func (e *Env) Info() env.Info {
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
+		Telnet: &env.TelnetConfig{
+			Banner:         "\r\nDebian GNU/Linux 13\r\n",
+			LoginPrompt:    e.Config.Hostname + " login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+		},
 	}
 }
 
