@@ -378,7 +378,10 @@ func (h *Holodeck) runTelnetSession(
 		curEnv.LoginDelay(ctx, true)
 		// Line-oriented non-POSIX runners (e.g. OpenVMS DCL) rely on client-side
 		// line editing/echo rather than term.Terminal.
-		_ = tconn.SetServerEcho(false) //nolint:errcheck // best-effort return echo control to client
+		_, echoes := curEnv.(env.InputEchoer)
+		_ = tconn.SetServerEcho(echoes) //nolint:errcheck // best-effort echo negotiation
+		fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
+		fsys.SetMeta(env.MetaService, "telnet")
 		motd := renderLoginBanner(curEnv, fsys, home, true)
 		if motd != "" {
 			_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd

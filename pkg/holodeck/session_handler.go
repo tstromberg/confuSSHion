@@ -350,6 +350,8 @@ func (h *Holodeck) handlePersona(
 	}
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {
+		fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
+		fsys.SetMeta(env.MetaService, "ssh")
 		var status int
 		if sess.LoginCommand != "" {
 			curEnv.LoginDelay(ctx, false)

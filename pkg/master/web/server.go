@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
@@ -266,9 +265,7 @@ func computeAssetVersion() string {
 
 func templateFuncs(assetVer string) template.FuncMap {
 	return template.FuncMap{
-		"hasPrefix": strings.HasPrefix,
 		"proto":     store.SessionProto,
-		"upper":     strings.ToUpper,
 		"assetVer":  func() string { return assetVer },
 		"localTime": formatLocalTimeHTML,
 		"durMS": func(ms int64) string {
@@ -300,10 +297,7 @@ func templateFuncs(assetVer string) template.FuncMap {
 				return fmt.Sprintf("%d B", n)
 			}
 		},
-		"bar": asciiBar,
-		"pctFmt": func(pct float64) string {
-			return fmt.Sprintf("%.1f%%", pct)
-		},
+		"bar":       asciiBar,
 		"cleanTerm": sanitizeTerminal,
 		"cleanLine": func(s string) string { return sanitizeOneLine(s, 140) },
 		"shortHash": func(s string) string {
@@ -320,16 +314,6 @@ func templateFuncs(assetVer string) template.FuncMap {
 		"dignityQuip": func(s string) string {
 			_, quip := dignityParts(s)
 			return quip
-		},
-		"skin": func(osName string) string { return osTermTheme("", osName) },
-		"lines": func(s string, maxLines int) []string {
-			var out []string
-			for l := range strings.SplitSeq(sanitizeTerminal(s), "\n") {
-				if l = strings.TrimSpace(l); l != "" && len(out) < maxLines {
-					out = append(out, l)
-				}
-			}
-			return out
 		},
 		"badgeLabel": badges.BadgeLabel,
 		"badgeDesc":  badges.BadgeDescription,
@@ -357,18 +341,6 @@ func templateFuncs(assetVer string) template.FuncMap {
 			default:
 			}
 			return badges.BadgeDescription(badge)
-		},
-		"verdictOutcome": func(raw string) string {
-			if v := atomdrift.ParseVerdict(raw); v != nil {
-				return v.Outcome()
-			}
-			return "pending"
-		},
-		"verdictReason": func(raw string) string {
-			if v := atomdrift.ParseVerdict(raw); v != nil {
-				return v.ReasonText()
-			}
-			return ""
 		},
 		"verdictClass": func(outcome string) string {
 			switch strings.ToLower(strings.TrimSpace(outcome)) {

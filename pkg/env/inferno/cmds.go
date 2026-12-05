@@ -30,7 +30,8 @@ var modules map[string]module
 //nolint:gochecknoinits // the table names modules that run commands, which consult it
 func init() {
 	modules = map[string]module{
-		"basename": cmdBasename, "bind": cmdBind, "cat": cmdCat, "cd": cmdCd, "chmod": cmdChmod,
+		"basename": cmdBasename, "diff": cmdDiff, "du": cmdDu, "ip/ping": cmdPing, "limbo": cmdLimbo, "man": cmdMan,
+		"ndb/query": cmdQuery, "p": cmdCat, "bind": cmdBind, "cat": cmdCat, "cd": cmdCd, "chmod": cmdChmod,
 		"cleanname": cmdCleanname, "cp": cmdCp, "cpu": cmdDial, "date": cmdDate, "echo": cmdEcho,
 		"env": cmdEnv, "ftpfs": cmdDial, "grep": cmdGrep, "import": cmdDial, "kill": cmdKill,
 		"listen": cmdListen, "ls": cmdLs, "mc": cmdMc, "md5sum": cmdSum, "mkdir": cmdMkdir,

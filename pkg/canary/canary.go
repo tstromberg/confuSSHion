@@ -89,6 +89,10 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/export/home/jwalsh/Documents", owner: "jwalsh", group: "staff"},
 		{dir: "/root/Documents", owner: "root", group: "root"},
 	},
+	"arcaos": {
+		{dir: "/home/operator/Documents", owner: "operator", group: "users"},
+		{dir: "/home/jkrueger/Documents", owner: "jkrueger", group: "users"},
+	},
 	"aix": {
 		{dir: "/home/ops/Documents", owner: "ops", group: "staff"},
 		{dir: "/root/Documents", owner: "root", group: "system"},

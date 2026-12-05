@@ -188,6 +188,7 @@ func TestSeedBaseAddsPDFCanary(t *testing.T) {
 		{"openbsd-arm64", "/home/ops/Documents/" + pdfCanaryFilename, "ops"},
 		{"solaris11", "/export/home/jwalsh/Documents/" + pdfCanaryFilename, "jwalsh"},
 		{"aix", "/home/ops/Documents/" + pdfCanaryFilename, "ops"},
+		{"arcaos", "/home/operator/Documents/" + pdfCanaryFilename, "operator"},
 	}
 
 	for _, tc := range tests {

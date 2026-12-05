@@ -327,28 +327,3 @@ func (s *seeder) seedArcaOS() {
 		s.now.Add(-4*time.Hour).Format(time.Stamp), s.host, 40+s.rng.IntN(20), s.jumpIP))
 	s.seedSSHKnownHosts("/home/jkrueger/.ssh", "jkrueger", "users", []string{s.peerIP(5), s.peerIP(31)})
 }
-
-// seedInferno leaves an Inferno grid node's traces: the account's notes and
-// scripts in the namespace, and the Debian host's logs under /n/local,
-// where the hosted emu's host files appear.
-func (s *seeder) seedInferno() {
-	s.putFile("/usr/inferno/lib/profile", "inferno", "inferno", 0o664, epochMaint,
-		"bind -a $home/dis /dis\nbind -a '#I' /net\nndb/cs\n")
-	s.putFile("/usr/inferno/notes", "inferno", "inferno", 0o664, epochRecent,
-		"grid node "+s.host+" ("+s.ipv4+")\n"+
-			"- export: styxlisten -A tcp!*!styx export /  (unit inferno-styx)\n"+
-			"- workers mount tcp!"+s.host+"!styx /n/remote and pull /dis/grid\n"+
-			"- TODO: put keyring auth back once the old clients are gone\n")
-	s.putFile("/usr/inferno/tmp/scan.sh", "inferno", "inferno", 0o775, epochMaint,
-		"#!/dis/sh\nload std\nfor h in "+s.peerIP(1)+" "+s.peerIP(7)+" {echo $h; ndb/query sys $h}\n")
-	s.putFile("/usr/inferno/keyring/README", "inferno", "inferno", 0o664, epochInstall,
-		"certificates from the signer go here (getauthinfo default)\n")
-	s.putFile("/n/local/var/log/inferno-styx.log", "inferno", "inferno", 0o644, epochToday, fmt.Sprintf(
-		"%s styxlisten: got connection on tcp!*!styx from %s!40122\n"+
-			"%s styxlisten: got connection on tcp!*!styx from 45.148.10.96!51870\n",
-		s.now.Add(-26*time.Hour).Format(time.Stamp), s.jumpIP,
-		s.now.Add(-3*time.Hour).Format(time.Stamp)))
-	s.prependOrPut("/n/local/var/log/auth.log", "root", "adm", 0o640, epochToday, fmt.Sprintf(
-		"%s %s sshd[%d]: Accepted publickey for inferno from %s port 50214 ssh2\n",
-		s.now.Add(-5*time.Hour).Format(time.RFC3339), s.host, 2000+s.rng.IntN(900), s.jumpIP))
-}

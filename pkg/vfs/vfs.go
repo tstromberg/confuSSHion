@@ -61,8 +61,10 @@ type Node struct {
 
 // Base is a read-only tree shared by every overlay.
 type Base struct {
-	nodes map[string]*Node
-	kids  map[string][]string // directory to sorted child names
+	nodes   map[string]*Node
+	kids    map[string][]string // directory to sorted child names
+	aliases map[string]string   // virtual directory prefixes, such as /@unixroot
+	fold    bool                // whether names match regardless of case
 }
 
 // NewBase returns a base tree of nodes keyed by absolute path.
@@ -88,6 +90,13 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 		slices.Sort(names)
 	}
 	return &Base{nodes: nodes, kids: kids}, nil
+}
+
+// CaseInsensitive returns b matching names regardless of case, as OS/2's
+// JFS does, and resolving each alias prefix to the directory it names without
+// listing it. Names keep the spelling they were created with.
+func (b *Base) CaseInsensitive(aliases map[string]string) *Base {
+	return &Base{nodes: b.nodes, kids: b.kids, aliases: aliases, fold: true}
 }
 
 // WithNodes returns a new Base containing all nodes from b plus extra,
@@ -123,7 +132,12 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 		}
 		merged[p] = node
 	}
-	return NewBase(merged)
+	nb, err := NewBase(merged)
+	if err != nil {
+		return nil, err
+	}
+	nb.fold, nb.aliases = b.fold, b.aliases
+	return nb, nil
 }
 
 // Overlay holds one tenant's changes to a base tree.
@@ -677,6 +691,11 @@ func (f *FS) node(p string) *Node {
 // returned, with ErrNotExist, so that the caller can create it.
 func (f *FS) walk(p string, follow bool) (resolved string, node *Node, err error) {
 	p = path.Clean("/" + p)
+	for from, to := range f.Base.aliases {
+		if rest, ok := strings.CutPrefix(p, from); ok && (rest == "" || rest[0] == '/') {
+			p = path.Join(to, rest)
+		}
+	}
 restart:
 	for range maxLinks {
 		cur, n := "/", f.node("/")
@@ -693,6 +712,12 @@ restart:
 			}
 			next := path.Join(cur, name)
 			child := f.node(next)
+			if child == nil && f.Base.fold {
+				if j := slices.IndexFunc(f.list(cur), func(s string) bool { return strings.EqualFold(s, name) }); j >= 0 {
+					next = path.Join(cur, f.list(cur)[j])
+					child = f.node(next)
+				}
+			}
 			last := i == len(names)-1
 			switch {
 			case child == nil && last:

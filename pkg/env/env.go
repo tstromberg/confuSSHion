@@ -94,6 +94,20 @@ type AccountProvisioner interface {
 	ProvisionUser(fsys *vfs.FS, usr User) (home string)
 }
 
+// Metadata keys holodeck records on a session's filesystem, so that a
+// ShellRunner's process and socket listings can show the caller's own
+// connection.
+const (
+	MetaPeer    = "session:peer"    // the client's address, as host:port
+	MetaService = "session:service" // "ssh" or "telnet"
+)
+
+// InputEchoer is optionally implemented by a ShellRunner that echoes and
+// edits the input it reads, so that Telnet keeps echo on the server.
+type InputEchoer interface {
+	EchoesInput()
+}
+
 // ShellRunner is optionally implemented by non-POSIX personas (such as Windows
 // OpenSSH cmd.exe / PowerShell) that supply their own shell interpreter instead
 // of using pkg/shell's POSIX Bourne shell.

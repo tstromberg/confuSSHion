@@ -261,8 +261,10 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 		"inferno": {
 			"/usr/inferno/notes",
 			"/usr/inferno/tmp/scan.sh",
-			"/n/local/var/log/inferno-styx.log",
+			"/n/local/var/log/syslog",
 			"/n/local/var/log/auth.log",
+			"/usr/akaur/src/envd/envd.b",
+			"/services/logs/collect",
 		},
 		"plan9": {
 			"/usr/glenda/tmp/notes",

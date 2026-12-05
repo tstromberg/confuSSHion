@@ -25,23 +25,32 @@ import (
 // hostLocal is where the host's files live in the namespace.
 const hostLocal = "/n/local"
 
-// seedHost writes the host's files under /n/local.
-func (e *Env) seedHost(nodes map[string]*vfs.Node, now time.Time) {
+// seedHost writes the host's files under /n/local, dated from when the
+// node was installed; /proc's are as old as the last boot.
+func (e *Env) seedHost(nodes map[string]*vfs.Node, installed time.Time) {
 	put := func(p, group string, mode fs.FileMode, body string) {
+		now := installed.Add(time.Duration(len(p)*len(body)%97) * time.Hour)
+		if strings.HasPrefix(p, "/proc/") {
+			now = e.BootTime
+		}
 		p = hostLocal + p
 		for d := path.Dir(p); d != hostLocal && d != "/"; d = path.Dir(d) {
 			if _, ok := nodes[d]; !ok {
-				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now}
+				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: installed}
 			}
 		}
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: group, MTime: now, Data: []byte(body), Size: int64(len(body))}
 	}
 	dir := func(p, owner string, mode fs.FileMode) {
-		nodes[hostLocal+p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: owner, Group: owner, MTime: now}
+		nodes[hostLocal+p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: owner, Group: owner, MTime: installed}
 	}
 	dir("/root", "root", 0o700)
 	dir("/tmp", "root", 0o777|fs.ModeSticky)
-	dir("/home/"+emuOwner, emuOwner, 0o700)
+	for _, u := range e.Users {
+		if u.UID != 0 {
+			dir("/home/"+u.Name, u.Name, 0o700)
+		}
+	}
 	put("/etc/os-release", "root", 0o644, osRelease)
 	put("/etc/debian_version", "root", 0o644, "13.2\n")
 	put("/etc/hostname", "root", 0o644, e.Config.Hostname+"\n")
@@ -58,6 +67,7 @@ func (e *Env) seedHost(nodes map[string]*vfs.Node, now time.Time) {
 	put("/etc/resolv.conf", "root", 0o644, "nameserver "+e.Config.Gateway+"\n")
 	put("/etc/machine-id", "root", 0o444, "6f1e0c9a2b7d4e8f9a0b1c2d3e4f5a6b\n")
 	put("/etc/systemd/system/inferno-styx.service", "root", 0o644, styxUnit)
+	put("/etc/systemd/system/inferno-collect.service", "root", 0o644, collectUnit)
 	put("/proc/version", "root", 0o444, "Linux version "+release+" (debian-kernel@lists.debian.org) "+
 		"(x86_64-linux-gnu-gcc-14 (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) "+kversion+"\n")
 	put("/proc/cpuinfo", "root", 0o444, cpuinfo)
@@ -103,6 +113,9 @@ systemd-timesync:x:996:996:systemd Time Synchronization:/:/usr/sbin/nologin
 messagebus:x:990:990:System Message Bus:/nonexistent:/usr/sbin/nologin
 sshd:x:989:65534:sshd user:/run/sshd:/usr/sbin/nologin
 inferno:x:1000:1000:Inferno,,,:/home/inferno:` + emuShell + `
+dbarrett:x:1001:1001:Dana Barrett,,,:/home/dbarrett:` + emuShell + `
+akaur:x:1002:1002:A Kaur,,,:/home/akaur:` + emuShell + `
+mfell:x:1003:1003:M Fell,,,:/home/mfell:` + emuShell + `
 `
 
 const hostGroup = `root:x:0:
@@ -122,7 +135,7 @@ kmem:x:15:
 dialout:x:20:
 cdrom:x:24:inferno
 floppy:x:25:inferno
-sudo:x:27:
+sudo:x:27:dbarrett
 audio:x:29:inferno
 www-data:x:33:
 backup:x:34:
@@ -131,7 +144,7 @@ utmp:x:43:
 video:x:44:inferno
 plugdev:x:46:inferno
 staff:x:50:
-users:x:100:inferno
+users:x:100:inferno,dbarrett,akaur,mfell
 nogroup:x:65534:
 systemd-journal:x:999:
 systemd-network:x:998:
@@ -139,6 +152,9 @@ systemd-timesync:x:996:
 netdev:x:106:inferno
 messagebus:x:990:
 inferno:x:1000:
+dbarrett:x:1001:
+akaur:x:1002:
+mfell:x:1003:
 `
 
 const hostShadow = `root:$y$j9T$4Hc2EwUq0oQ1i.9TnF4n0/$dPq3l8xvN7mWQkB2c5yZ0sJ1rV6tA9uE3fG4hK8iL7O:20348:0:99999:7:::
@@ -148,6 +164,9 @@ sys:*:20348:0:99999:7:::
 nobody:*:20348:0:99999:7:::
 sshd:!:20348::::::
 inferno:$y$j9T$Lm0aP2kQ7rT9wX1zB3dF5h$Q8sV2nC6xZ4bN1mL9kJ7hG5fD3sA0pO8iU6yT4rE2wQ:20349:0:99999:7:::
+dbarrett:$y$j9T$pQ7wN2xKc9mV4bZ1sD8fG/$hT3yU6iO0pA2sD4fG6hJ8kL1zX3cV5bN7mQ9wE2rT4y:20361:0:99999:7:::
+akaur:$y$j9T$Zx3cV6bN9mA2sD5fG8hJ1/$kL4qW7eR0tY3uI6oP9aS2dF5gH8jK1lZ4xC7vB0nM3q:20402:0:99999:7:::
+mfell:!$y$j9T$Hn5mJ8kL2pO4iU7yT0rE3/$wQ6aS9dF1gH4jK7lZ0xC3vB6nM9qW2eR5tY8uI1oP4a:20377:0:99999:7:::
 `
 
 const styxUnit = `[Unit]
@@ -159,6 +178,20 @@ User=inferno
 WorkingDirectory=` + emuRoot + `
 ExecStart=` + emuBin + ` -r` + emuRoot + ` /dis/sh.dis -c 'styxlisten -A tcp!*!styx export /'
 Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+`
+
+const collectUnit = `[Unit]
+Description=Inferno gateway log collector
+After=inferno-styx.service
+
+[Service]
+User=inferno
+WorkingDirectory=` + emuRoot + `
+ExecStart=` + emuBin + ` -r` + emuRoot + ` /dis/sh.dis /usr/inferno/lib/collect
+Restart=always
 
 [Install]
 WantedBy=multi-user.target
@@ -271,6 +304,8 @@ var hostBins = map[string]string{
 	"true": "/usr/bin", "false": "/usr/bin", "kill": "/usr/bin", "nohup": "/usr/bin", "which": "/usr/bin",
 	"crontab": "/usr/bin", "w": "/usr/bin", "who": "/usr/bin", "head": "/usr/bin", "env": "/usr/bin",
 	"perl": "/usr/bin", "chattr": "/usr/bin", "lscpu": "/usr/bin", "date": "/usr/bin",
+	"grep": "/usr/bin", "tail": "/usr/bin", "find": "/usr/bin", "last": "/usr/bin", "systemctl": "/usr/bin",
+	"journalctl": "/usr/bin", "sudo": "/usr/bin",
 }
 
 // run runs argv; ok is false if no such program exists.
@@ -339,11 +374,25 @@ func (h *hostProc) run(ctx context.Context, argv []string) (code int, ok bool) {
 		}
 		return code, true
 	case "crontab":
-		wprintf(h.err, "no crontab for %s\n", h.user)
+		return h.crontab(args), true
+	case "grep":
+		return h.grep(args), true
+	case "tail":
+		return h.tail(args), true
+	case "find":
+		return h.find(args), true
+	case "last":
+		h.last()
+	case "systemctl":
+		return h.systemctl(args), true
+	case "journalctl":
+		return h.journal(args), true
+	case "sudo":
+		wprintf(h.err, "sudo: a terminal is required to read the password; either use the -S option to read from "+
+			"standard input or configure an askpass helper\nsudo: a password is required\n")
 		return 1, true
 	case "w", "who":
-		wprintf(h.out, "%-8s pts/0        %s (%s)\n", h.user, time.Now().UTC().Format("2006-01-02 15:04"),
-			"10.20.6.12")
+		wprintf(h.out, "%-8s pts/0        %s (%s)\n", h.user, time.Now().UTC().Format("2006-01-02 15:04"), h.s.env.jumpIP())
 	case "env":
 		wprintf(h.out, "USER=%s\nLOGNAME=%s\nHOME=/home/%s\nPATH=/usr/local/bin:/usr/bin:/bin:/usr/games\n"+
 			"SHELL=%s\nPWD=%s\nLANG=C.UTF-8\n", h.user, h.user, h.user, emuShell, h.dir)
@@ -393,7 +442,7 @@ func (h *hostProc) uid() int {
 	if u, ok := h.s.env.LookupPersonaUser(h.user); ok {
 		return u.UID
 	}
-	return 1001
+	return dynamicUID
 }
 
 func (h *hostProc) id() string {
@@ -404,7 +453,11 @@ func (h *hostProc) id() string {
 		return "uid=1000(inferno) gid=1000(inferno) groups=1000(inferno),24(cdrom),25(floppy),29(audio)," +
 			"44(video),46(plugdev),100(users),106(netdev)"
 	default:
-		return fmt.Sprintf("uid=%d(%s) gid=%d(%s) groups=%d(%s),100(users)", uid, h.user, uid, h.user, uid, h.user)
+		sudo := ""
+		if h.user == "dbarrett" {
+			sudo = ",27(sudo)"
+		}
+		return fmt.Sprintf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s,100(users)", uid, h.user, uid, h.user, uid, h.user, sudo)
 	}
 }
 
@@ -566,12 +619,14 @@ var hostProcs = []struct{ user, cmd string }{
 	{"messagebus", "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"},
 	{"root", "/usr/lib/systemd/systemd-logind"},
 	{"root", "/usr/sbin/cron -f"},
+	{"root", "/usr/sbin/rsyslogd -n -iNONE"},
 	{"root", "/sbin/agetty -o -- \\u --noreset --noclear - linux"},
 	{"root", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"},
 	{emuOwner, emuBin + " -r" + emuRoot + " /dis/sh.dis -c styxlisten -A tcp!*!styx export /"},
+	{emuOwner, emuBin + " -r" + emuRoot + " /dis/sh.dis /usr/inferno/lib/collect"},
 }
 
-var hostPIDs = []int{1, 2, 14, 31, 312, 355, 512, 540, 548, 603, 611, 640, 702}
+var hostPIDs = []int{1, 2, 14, 31, 312, 355, 512, 540, 548, 603, 560, 611, 640, 702, 731}
 
 func (h *hostProc) ps(args []string) {
 	procs := slices.Clone(hostProcs)

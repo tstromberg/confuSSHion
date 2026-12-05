@@ -299,6 +299,8 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 		))
 
 	case "arcaos":
+		cfg := renderSSHConfig(domain, "mes-jump", "mes-jump", "arcaos", "jkrueger", 22)
+		putText(dst, "/home/jkrueger/.ssh/config", "jkrueger", "users", 0o600, cfg)
 		putText(dst, "/home/operator/BACKUP.CMD", "operator", "users", 0o644, fmt.Sprintf(
 			"/* Nightly HOSTLINK spool copy to the DR site */\r\n"+
 				"'@ECHO OFF'\r\n"+
@@ -470,6 +472,10 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 		{path: "/root/.ssh/authorized_keys", owner: "root", group: "wheel", role: "authkey", tag: "netbsd", user: "ops", withFrom: true},
 		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "netbsd", user: "ops", withFrom: true},
 	},
+	"arcaos": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "arcaos", user: "jkrueger", withFrom: true},
+		{path: "/home/jkrueger/.ssh/authorized_keys", owner: "jkrueger", group: "users", role: "authkey", tag: "arcaos", user: "jkrueger", withFrom: true},
+	},
 	"ultrix": {
 		{path: "/usr/users/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "ultrix", user: "ops", withFrom: true},
 	},
@@ -498,6 +504,12 @@ type dnsNetrcTarget struct {
 // omitted because .netrc is not native there; NetBSD/vax and ULTRIX place
 // operator FTP .netrc files in their non-root home directories.
 var dnsNetrcTargets = map[string][]dnsNetrcTarget{
+	"inferno": {
+		{
+			path: "/n/local/home/inferno/.netrc", owner: "inferno", group: "inferno",
+			role: "ftp-images", tag: "inferno", login: "gwimages", decoyVal: "Gw_Im4ges_2026!",
+		},
+	},
 	"ubuntu-amd64": {
 		{path: "/root/.netrc", owner: "root", group: "root", role: "artifacts", tag: "ubuntu", login: "svc_mlops", decoyVal: "M1Ops_Art1fact_2026!"},
 		{
@@ -600,6 +612,9 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 	},
 	"netbsd-vax": {
 		{path: "/home/ops/.netrc", owner: "ops", group: "users", role: "ftp-archive", tag: "netbsd", login: "vaxarch", decoyVal: "Vax_Arch_2026!"},
+	},
+	"arcaos": {
+		{path: "/home/operator/.netrc", owner: "operator", group: "users", role: "ftp-spool", tag: "arcaos", login: "hlspool", decoyVal: "H0stl1nk_Spl_26!"},
 	},
 	"ultrix": {
 		{

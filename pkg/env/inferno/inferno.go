@@ -43,6 +43,11 @@ const (
 
 	shellPID        = 1 // emuinit loads sh into the first Dis process
 	firstCommandPID = 9 // after ndb/cs, which the site profile starts
+
+	dynamicUID = 1004 // the first uid after the node's own accounts
+
+	// installAge is how long before the last boot the node was set up.
+	installAge = 200 * 24 * time.Hour
 )
 
 const stockDebianMOTD = "\nThe programs included with the Debian GNU/Linux system are free software;\n" +
@@ -101,6 +106,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		Users: []env.User{
 			{Name: "root", Group: "root", Home: "/usr/root", Shell: emuShell, UID: 0, GID: 0},
 			{Name: emuOwner, Group: emuOwner, GECOS: "Inferno", Home: "/usr/inferno", Shell: emuShell, UID: 1000, GID: 1000},
+			{Name: "dbarrett", Group: "dbarrett", GECOS: "Dana Barrett", Home: "/usr/dbarrett", Shell: emuShell, UID: 1001, GID: 1001},
+			{Name: "akaur", Group: "akaur", GECOS: "A Kaur", Home: "/usr/akaur", Shell: emuShell, UID: 1002, GID: 1002},
+			{Name: "mfell", Group: "mfell", GECOS: "M Fell", Home: "/usr/mfell", Shell: emuShell, UID: 1003, GID: 1003, Locked: true},
 		},
 	}
 	nodes := maps.Clone(baseNodes)
@@ -135,7 +143,15 @@ func (e *Env) Info() env.Info {
 func (e *Env) LoginBanner(now time.Time) string {
 	last := now.UTC().Add(-19 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
 	return fmt.Sprintf("Linux %s %s %s x86_64\n%s\nLast login: %s from %s\n",
-		e.Config.Hostname, release, kversion, stockDebianMOTD, last, env.SubnetJumpIP(e.Config.IPv4, "10.20.6.12"))
+		e.Config.Hostname, release, kversion, stockDebianMOTD, last, e.jumpIP())
+}
+
+// jumpIP is the admins' jump host, from which logins come.
+func (e *Env) jumpIP() string { return env.SubnetJumpIP(e.Config.IPv4, "10.20.6.2") }
+
+// peerIP is the address of the node with last octet n on ipv4's subnet.
+func peerIP(ipv4 string, n int) string {
+	return ipv4[:strings.LastIndexByte(ipv4, '.')+1] + strconv.Itoa(n)
 }
 
 // StyxExport implements styx.Host: the export that
@@ -171,7 +187,7 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	if name == "" {
 		name = emuOwner
 	}
-	return env.User{Name: name, Group: name, Home: "/usr/" + name, Shell: emuShell, UID: 1001, GID: 1001}, false
+	return env.User{Name: name, Group: name, Home: "/usr/" + name, Shell: emuShell, UID: dynamicUID, GID: dynamicUID}, false
 }
 
 // LookupPersonaUID implements env.Persona.
@@ -280,8 +296,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			nodes[p] = &c
 		}
 	}
+	installed := now.Add(-installAge)
 	if _, ok := nodes["/dis/sh.dis"]; !ok {
-		synthesizeTree(nodes, now)
+		synthesizeTree(nodes, installed)
 	}
 	dir := func(p string, mode fs.FileMode) {
 		nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: emuOwner, Group: emuOwner, MTime: now}
@@ -342,7 +359,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for i, conv := range [][3]string{
 		{"0.0.0.0!6666", "0.0.0.0!0", "Listen"},
-		{e.Config.IPv4 + "!6666", "10.20.6.12!51442", "Established"},
+		{e.Config.IPv4 + "!6666", peerIP(e.Config.IPv4, 21) + "!51442", "Established"},
 	} {
 		d := "/net/tcp/" + strconv.Itoa(i)
 		dir(d, 0o555)
@@ -366,8 +383,21 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	file("/lib/sh/profile", "# emu sh initialisation here\nbind -a '#C' /\nndb/cs\n")
-	e.seedHost(nodes, now)
-	addParents(nodes, now)
+	nodes["/lib/sh/profile"].MTime = installed.Add(26 * time.Hour)
+	for i, u := range e.Users {
+		made := installed.Add(time.Duration(i*i*9*24+3) * time.Hour)
+		for _, d := range []string{u.Home, u.Home + "/lib", u.Home + "/tmp", u.Home + "/charon"} {
+			if _, ok := nodes[d]; !ok {
+				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o775, Owner: u.Name, Group: u.Name, MTime: made}
+			}
+		}
+		if _, ok := nodes[u.Home+"/namespace"]; !ok {
+			body := []byte("bind -ia #C /\n")
+			nodes[u.Home+"/namespace"] = &vfs.Node{Mode: 0o664, Owner: u.Name, Group: u.Name, MTime: made, Data: body, Size: int64(len(body))}
+		}
+	}
+	e.seedHost(nodes, installed)
+	addParents(nodes, installed)
 }
 
 // addParents adds the directories that hold nodes but have none of their
