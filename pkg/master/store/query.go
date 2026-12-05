@@ -12,8 +12,28 @@ import (
 )
 
 // GetSession returns one session with all events, auth attempts, requests,
-// samples, badges, and personality metadata.
+// samples, badges, merged SSH logins, and personality metadata. If id belongs
+// to a login that was absorbed into a supersession, it resolves and returns the
+// canonical supersession.
 func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+	sess, err := s.getSessionByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		var canonicalID string
+		lookupErr := s.db.QueryRowContext(ctx, `SELECT session_id FROM session_logins WHERE login_id = ? LIMIT 1`, id).Scan(&canonicalID)
+		if lookupErr == nil && canonicalID != "" && canonicalID != id {
+			sess, err = s.getSessionByID(ctx, canonicalID)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get session %s: %w", id, err)
+	}
+	if err := s.loadSessionDetails(ctx, sess); err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error) {
 	var sess Session
 	var startSec, endSec int64
 	var isNew int
@@ -21,7 +41,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 		SELECT s.id, s.sensor, s.sid, s.connection_id, s.env, s.hostname, s.os, s.arch,
 		       s.user, s.auth_user, s.auth_method, s.password, s.public_key, s.client_version,
 		       s.remote_addr, s.remote_ip, s.local_addr, s.login_command,
-		       s.start_time, s.end_time, s.duration_ms, s.llm_calls, s.rx_bytes, s.tx_bytes,
+		       s.start_time, s.end_time, s.duration_ms, s.llm_calls, s.login_count, s.rx_bytes, s.tx_bytes,
 		       s.command_count, s.error_count, s.comedy_score,
 		       s.personality_hash, s.exact_hash, s.opening_hash, s.is_new_species,
 		       COALESCE(p.name, ''), COALESCE(p.latin_name, ''), COALESCE(p.roast, ''),
@@ -32,23 +52,22 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 		&sess.ID, &sess.Sensor, &sess.SID, &sess.ConnectionID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
 		&sess.User, &sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey, &sess.ClientVersion,
 		&sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr, &sess.LoginCommand,
-		&startSec, &endSec, &sess.DurationMS, &sess.LLMCalls, &sess.RXBytes, &sess.TXBytes,
+		&startSec, &endSec, &sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.RXBytes, &sess.TXBytes,
 		&sess.CommandCount, &sess.ErrorCount, &sess.ComedyScore,
 		&sess.PersonalityHash, &sess.ExactHash, &sess.OpeningHash, &isNew,
 		&sess.PersonalityName, &sess.PersonalityLatin, &sess.PersonalityRoast,
 		&sess.PersonalityDignity, &sess.PersonalityCount,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("get session %s: %w", id, err)
+		return nil, err
 	}
 	sess.StartTime = time.Unix(startSec, 0).UTC()
 	if endSec > 0 {
 		sess.EndTime = time.Unix(endSec, 0).UTC()
 	}
 	sess.IsNewSpecies = isNew != 0
-
-	if err := s.loadSessionDetails(ctx, &sess); err != nil {
-		return nil, err
+	if sess.LoginCount <= 0 {
+		sess.LoginCount = 1
 	}
 	return &sess, nil
 }
@@ -73,13 +92,48 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 	if views, vErr := s.ListSamplesBySession(ctx, sess.ID); vErr == nil {
 		sess.SampleViews = views
 	}
+	if logins, lErr := s.listSessionLogins(ctx, sess.ID); lErr == nil {
+		sess.Logins = logins
+	}
 	return nil
+}
+
+func (s *Store) listSessionLogins(ctx context.Context, sessionID string) ([]SessionLogin, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sensor, sid, login_id, connection_id, remote_addr, client_version,
+		       login_command, start_time, end_time, duration_ms, rx_bytes, tx_bytes, llm_calls
+		FROM session_logins
+		WHERE session_id = ?
+		ORDER BY start_time ASC, sid ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session logins %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []SessionLogin
+	for rows.Next() {
+		var lg SessionLogin
+		var startSec, endSec int64
+		scanErr := rows.Scan(
+			&lg.Sensor, &lg.SID, &lg.LoginID, &lg.ConnectionID, &lg.RemoteAddr,
+			&lg.ClientVersion, &lg.LoginCommand, &startSec, &endSec,
+			&lg.DurationMS, &lg.RXBytes, &lg.TXBytes, &lg.LLMCalls,
+		)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan session login: %w", scanErr)
+		}
+		lg.StartTime = time.Unix(startSec, 0).UTC()
+		if endSec > 0 {
+			lg.EndTime = time.Unix(endSec, 0).UTC()
+		}
+		out = append(out, lg)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) listSessionEvents(ctx context.Context, sessionID string) ([]ingest.Event, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT ts, kind, input, output, exit_code
-		FROM events WHERE session_id = ? ORDER BY id ASC`, sessionID)
+		SELECT ts, kind, input, output, exit_code, login_sid
+		FROM events WHERE session_id = ? ORDER BY ts ASC, id ASC`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list events %s: %w", sessionID, err)
 	}
@@ -88,7 +142,7 @@ func (s *Store) listSessionEvents(ctx context.Context, sessionID string) ([]inge
 	for rows.Next() {
 		var ev ingest.Event
 		var ts int64
-		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode); err != nil {
+		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode, &ev.LoginSID); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		ev.TS = time.Unix(ts, 0).UTC()
@@ -310,7 +364,7 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		SELECT s.id, s.sensor, s.sid, s.env, s.hostname, s.os, s.arch,
 		       s.user, s.auth_method, s.password, s.client_version,
 		       s.remote_ip, s.login_command, s.start_time, s.end_time,
-		       s.duration_ms, s.llm_calls, s.command_count, s.error_count,
+		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
 		       s.comedy_score, s.personality_hash, s.is_new_species,
 		       COALESCE(p.name, ''), COALESCE(p.roast, ''), COALESCE(p.sightings, 0)
 		FROM sessions s
@@ -347,7 +401,7 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 			&sess.ID, &sess.Sensor, &sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
 			&sess.User, &sess.AuthMethod, &sess.Password, &sess.ClientVersion,
 			&sess.RemoteIP, &sess.LoginCommand, &startSec, &endSec,
-			&sess.DurationMS, &sess.LLMCalls, &sess.CommandCount, &sess.ErrorCount,
+			&sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.CommandCount, &sess.ErrorCount,
 			&sess.ComedyScore, &sess.PersonalityHash, &isNew,
 			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount,
 		)
@@ -359,6 +413,9 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 			sess.EndTime = time.Unix(endSec, 0).UTC()
 		}
 		sess.IsNewSpecies = isNew != 0
+		if sess.LoginCount <= 0 {
+			sess.LoginCount = 1
+		}
 		out = append(out, &sess)
 	}
 	return out, rows.Err()
@@ -474,14 +531,35 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit i
 // ListPendingRoasts returns up to limit personalities ready for an LLM roast
 // (whose retry backoff window has elapsed).
 func (s *Store) ListPendingRoasts(ctx context.Context, limit int) ([]*Personality, error) {
+	return s.ListPendingRoastsSettled(ctx, limit, 0)
+}
+
+// ListPendingRoastsSettled returns up to limit pending personalities whose
+// retry backoff has elapsed and whose sessions have been quiet (no new logins
+// ingested) for at least settleDelay.
+func (s *Store) ListPendingRoastsSettled(ctx context.Context, limit int, settleDelay time.Duration) ([]*Personality, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 	nowSec := time.Now().UTC().Unix()
-	hashes, err := s.listDistinctStrings(ctx, `
-		SELECT hash FROM personalities
-		WHERE llm_status = 'pending' AND llm_next_retry <= ?
-		ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
+	var hashes []string
+	var err error
+	if settleDelay > 0 {
+		cutoff := nowSec - int64(settleDelay.Seconds())
+		hashes, err = s.listDistinctStrings(ctx, `
+			SELECT p.hash FROM personalities p
+			WHERE p.llm_status = 'pending' AND p.llm_next_retry <= ?
+			  AND NOT EXISTS (
+				SELECT 1 FROM sessions s
+				WHERE s.personality_hash = p.hash AND s.ingested_at > ?
+			  )
+			ORDER BY p.llm_next_retry ASC, p.first_seen ASC LIMIT ?`, nowSec, cutoff, limit)
+	} else {
+		hashes, err = s.listDistinctStrings(ctx, `
+			SELECT hash FROM personalities
+			WHERE llm_status = 'pending' AND llm_next_retry <= ?
+			ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list pending roasts: %w", err)
 	}

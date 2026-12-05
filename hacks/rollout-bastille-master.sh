@@ -12,7 +12,7 @@
 #   BOTS_TOKENS_SRC - Host file with sensor token(s) (default: ~/.tok/bots)
 #                     If absent on first deploy, an initial token is auto-generated.
 #   LLM_KEY_SRC     - Host file with LLM API key (default: ~/.tok/llm)
-#   NTFY_TOPIC      - Optional ntfy.sh topic for Canarytokens webhook alerts
+#   NTFY_TOPIC      - ntfy.sh topic for Canarytokens webhook alerts (default: confusshion; empty disables)
 #   NTFY_TOKEN_SRC  - Optional host file with ntfy token (default: ~/.tok/ntfy)
 #   CANARY_SECRET_SRC - Optional host file with Canarytokens webhook secret (default: ~/.tok/canary)
 
@@ -24,7 +24,7 @@ RUN="${2:-bots}"
 BOTS_LISTEN="${BOTS_LISTEN:-:8090}"
 PUBLIC_URL="${PUBLIC_URL:-https://bots.atomdrift.org}"
 SITE_TITLE="${SITE_TITLE:-bots.atomdrift.org}"
-NTFY_TOPIC="${NTFY_TOPIC:-}"
+NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 
 die() {
     echo "error: $*" >&2
@@ -156,11 +156,13 @@ elif ! doas bastille cmd "$RUN" test -s /home/bots/.tok/canary; then
 fi
 
 # Persist runtime settings in rc.conf inside the run jail.
+_prev_ntfy=$(doas bastille sysrc "$RUN" -n bots_ntfy_topic 2>/dev/null || true)
 doas bastille sysrc "$RUN" bots_listen="$BOTS_LISTEN" >/dev/null
 doas bastille sysrc "$RUN" bots_public_url="$PUBLIC_URL" >/dev/null
 doas bastille sysrc "$RUN" bots_site_title="$SITE_TITLE" >/dev/null
-if [ -n "$NTFY_TOPIC" ]; then
-    doas bastille sysrc "$RUN" bots_ntfy_topic="$NTFY_TOPIC" >/dev/null
+doas bastille sysrc "$RUN" bots_ntfy_topic="$NTFY_TOPIC" >/dev/null
+if [ "$_prev_ntfy" != "$NTFY_TOPIC" ]; then
+    NEEDS_BOTS_RESTART=1
 fi
 
 # Stage rc.d/bots and only trigger restart when changed.

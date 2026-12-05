@@ -155,6 +155,8 @@ func TestBotCommandsAcrossAllDistrosNoLLM(t *testing.T) {
 		`cat /proc/version 2>/dev/null`,
 		antiVMOneLiner,
 		hwReconOneLiner,
+		`nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1`,
+		`nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`,
 		sshDropCmd,
 		`cd ~; chattr -ia .ssh; lockr -ia .ssh`,
 	}
@@ -426,6 +428,8 @@ func TestBSDAndSolarisSysctlAndPCI(t *testing.T) {
 			{`pciconf -lv`, "NVIDIA"},
 			{`nvidia-smi`, "NVIDIA L4"},
 			{`nvidia-smi -L`, "GPU 0: NVIDIA L4"},
+			{`nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1`, "NVIDIA L4\n"},
+			{`nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, "NVIDIA L4      \n"},
 			{`nvidia-smi --query-gpu=name,memory.total,utilization.gpu --format=csv,noheader`, "NVIDIA L4, 24576 MiB"},
 		} {
 			ts.stdout.Reset()
@@ -759,6 +763,7 @@ type platformExpect struct {
 	hasLinuxProc  bool
 	hasPasswd     bool
 	hasChpasswd   bool
+	gpuName       string
 }
 
 func assertCmd(t *testing.T, ts testShell, label, cmd string, wantRC int, wantOut, wantErr string) {
@@ -822,6 +827,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			unameA: "FreeBSD beastie-01 15.1-RELEASE", unameSMR: "FreeBSD 15.1-RELEASE amd64\n",
 			hostname: "beastie-01.", dfSize: "886G\n", lsPath: "/bin/ls",
 			hasTop: true, hasW: true, hasOSRelease: true, osReleaseWant: "FreeBSD", hasPasswd: true,
+			gpuName: "NVIDIA L4\n",
 		},
 		"openbsd-arm64": {
 			uname: "OpenBSD\n", unameM: "arm64\n", unameR: "8.0\n",
@@ -922,6 +928,19 @@ func assertPlatformOptionalCmds(t *testing.T, ts testShell, name string, exp *pl
 		assertCmd(t, ts, name, `nproc 2>/dev/null`, 0, exp.nprocWant, "")
 	} else {
 		assertCmd(t, ts, name, `nproc 2>/dev/null`, 127, "", "")
+	}
+	assertCmd(t, ts, name, `nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1`, 0, exp.gpuName, "")
+	if ts.stdout.String() != exp.gpuName || ts.stderr.String() != "" {
+		t.Errorf("%s nvidia-smi query => stdout=%q stderr=%q, want stdout=%q stderr=\"\"",
+			name, ts.stdout.String(), ts.stderr.String(), exp.gpuName)
+	}
+	assertCmd(t, ts, name, `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, 0, strings.TrimSpace(exp.gpuName), "")
+	if strings.TrimSpace(ts.stdout.String()) != strings.TrimSpace(exp.gpuName) {
+		t.Errorf("%s nvidia-smi -q product name => stdout=%q, want trimmed %q",
+			name, ts.stdout.String(), strings.TrimSpace(exp.gpuName))
+	}
+	if exp.gpuName != "" && ts.stderr.String() != "" {
+		t.Errorf("%s nvidia-smi -q product name unexpected stderr=%q", name, ts.stderr.String())
 	}
 }
 

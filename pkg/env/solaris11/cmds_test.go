@@ -2,6 +2,7 @@ package solaris11
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -228,5 +229,60 @@ func TestParseCurlArgsCombinedFlags(t *testing.T) {
 	o5 := parseCurlArgs([]string{"--output=/tmp/x", "http://example.com/d"}, "curl/8.14.1")
 	if o5.outFile != "/tmp/x" || len(o5.urls) != 1 {
 		t.Errorf("parseCurlArgs(--output=...) = %+v", o5)
+	}
+}
+
+func TestNvidiaSMIQueryGPUNameHead(t *testing.T) {
+	const gpuName = "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+	nodes := map[string]*vfs.Node{
+		"/":                   {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/dev":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/dev/null":           {Mode: fs.ModeCharDevice | 0o666, Owner: "root", Group: "root"},
+		"/usr":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin/nvidia-smi": {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+		"/usr/bin/head":       {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+		"/usr/bin/grep":       {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+		"/usr/bin/awk":        {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+	}
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		t.Fatalf("vfs.NewBase: %v", err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	sh := shell.New(fsys, 1200, "/", map[string]string{"PATH": "/usr/bin"})
+	var out, errs strings.Builder
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &errs
+	sh.Cmds = map[string]shell.Command{
+		"/usr/bin/nvidia-smi": NewNvidiaSMICommand(GPUConfig{Name: gpuName}),
+		"/usr/bin/head":       cmdHead,
+		"/usr/bin/grep":       cmdGrep,
+		"/usr/bin/awk":        cmdAwk,
+	}
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected fallback for %q %v", p.Path, p.Args)
+		return 127
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{
+			cmd:  `nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1`,
+			want: gpuName + "\n",
+		},
+		{
+			cmd:  `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`,
+			want: gpuName + " \n",
+		},
+	} {
+		out.Reset()
+		errs.Reset()
+		code := sh.RunCommand(t.Context(), tc.cmd)
+		if code != 0 || out.String() != tc.want || errs.Len() != 0 {
+			t.Errorf("%q => exit=%d stdout=%q stderr=%q, want exit=0 stdout=%q stderr=\"\"",
+				tc.cmd, code, out.String(), errs.String(), tc.want)
+		}
 	}
 }

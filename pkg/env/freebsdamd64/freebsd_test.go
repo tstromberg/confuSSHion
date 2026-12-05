@@ -63,6 +63,8 @@ func TestFreeBSDAmd64PersonaAndCommands(t *testing.T) {
 		{"pfctl root", "root", "pfctl -si", "Status: Enabled", "", 0},
 		{"pfctl nonroot", "ops", "pfctl -si", "", "Permission denied", 1},
 		{"ps aux", "root", "ps aux", "/usr/sbin/sshd", "", 0},
+		{"nvidia-smi query name", "root", "nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1", "NVIDIA L4\n", "", 0},
+		{"nvidia-smi -q product name", "root", `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, "NVIDIA L4      \n", "", 0},
 		{"file sh", "root", "file /bin/sh", "AMD64", "", 0},
 	}
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
 
@@ -124,10 +125,44 @@ func (s *Server) handleSessionRoute(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type sessionEventView struct {
+	ingest.Event
+
+	LoginNum  int
+	Reconnect bool
+}
+
+func buildSessionEventViews(events []ingest.Event) []sessionEventView {
+	out := make([]sessionEventView, 0, len(events))
+	var prevSID string
+	loginNum := 0
+	for i := range events {
+		ev := events[i]
+		reconn := false
+		if ev.LoginSID != "" && ev.LoginSID != prevSID {
+			loginNum++
+			if prevSID != "" {
+				reconn = true
+			}
+			prevSID = ev.LoginSID
+		}
+		out = append(out, sessionEventView{
+			Event:     ev,
+			LoginNum:  loginNum,
+			Reconnect: reconn,
+		})
+	}
+	return out
+}
+
 func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id string) {
 	sess, err := s.store.GetSession(r.Context(), id)
 	if err != nil {
 		s.renderNotFound(w, r)
+		return
+	}
+	if sess.ID != id {
+		http.Redirect(w, r, "/s/"+url.PathEscape(sess.ID), http.StatusMovedPermanently)
 		return
 	}
 	rejectedAuth := 0
@@ -144,15 +179,17 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGImage = s.publicURL + "/s/" + url.PathEscape(sess.ID) + "/card.svg"
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
-	type sessionPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
+	type sessionPage struct {
 		basePage
 
 		Session      *store.Session
+		Events       []sessionEventView
 		RejectedAuth int
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:     bp,
 		Session:      sess,
+		Events:       buildSessionEventViews(sess.Events),
 		RejectedAuth: rejectedAuth,
 	})
 }
@@ -790,8 +827,12 @@ func formatRawDump(sess *store.Session) string {
 		fmt.Fprintf(&sb, "| CLIENT     %s\n", sanitizeOneLine(sess.ClientVersion, 60))
 	}
 	dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
-	fmt.Fprintf(&sb, "| SESSION    %s UTC | %s | %d cmds | %d errs | %d LLM\n",
-		sess.StartTime.Format("2006-01-02 15:04:05"), dur, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)
+	loginsPart := ""
+	if sess.LoginCount > 1 {
+		loginsPart = fmt.Sprintf(" | %d logins", sess.LoginCount)
+	}
+	fmt.Fprintf(&sb, "| SESSION    %s UTC | %s%s | %d cmds | %d errs | %d LLM\n",
+		sess.StartTime.Format("2006-01-02 15:04:05"), dur, loginsPart, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)
 	if len(sess.Badges) > 0 {
 		fmt.Fprintf(&sb, "| BADGES     [%s]\n", strings.Join(sess.Badges, "] ["))
 	}
@@ -810,8 +851,17 @@ func formatRawDump(sess *store.Session) string {
 	sb.WriteString(hr)
 
 	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
+	var prevSID string
+	loginNum := 0
 	for i := range sess.Events {
 		ev := sess.Events[i]
+		if ev.LoginSID != "" && ev.LoginSID != prevSID {
+			loginNum++
+			if prevSID != "" {
+				fmt.Fprintf(&sb, "--- reconnect #%d (%s UTC) ---\n", loginNum, ev.TS.Format("15:04:05"))
+			}
+			prevSID = ev.LoginSID
+		}
 		if ev.Kind == "login" {
 			sb.WriteString(sanitizeTerminal(ev.Output))
 			if !strings.HasSuffix(ev.Output, "\n") {

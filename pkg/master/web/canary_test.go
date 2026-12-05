@@ -113,18 +113,21 @@ func TestCanaryWebhookLifecycleAndAlerts(t *testing.T) {
 		t.Fatalf("GET webhook status = %d, want 405", recGet.Code)
 	}
 
-	// 2. Validation probes -> 200 OK, zero stored rows, zero ntfy alerts.
-	probes := []string{
-		`{"Description":"Fake Location","Timestamp":"2026-02-02 14:10:14 (UTC)","CanaryName":"DummyDevice"}`,
-		`{"text":"Congratulations! The newly saved webhook works"}`,
-		`{"channel":"DNS","token":"example-canary-token-id","memo":"Test Webhook Payload"}`,
+	// 2. Validation probes (both bare /<secret> and /<secret>/<purpose>) -> 200 OK, zero stored rows, zero ntfy alerts.
+	probes := []struct {
+		path string
+		body string
+	}{
+		{canaryWebhookPrefix + secret, `{"Description":"Fake Location","Timestamp":"2026-02-02 14:10:14 (UTC)","CanaryName":"DummyDevice"}`},
+		{canaryWebhookPrefix + secret + "/webbug", `{"text":"Congratulations! The newly saved webhook works"}`},
+		{canaryWebhookPrefix + secret + "/kubectl", `{"channel":"DNS","token":"example-canary-token-id","memo":"Test Webhook Payload"}`},
 	}
-	for _, body := range probes {
-		req := httptest.NewRequest(http.MethodPost, canaryWebhookPrefix+secret, strings.NewReader(body))
+	for _, probe := range probes {
+		req := httptest.NewRequest(http.MethodPost, probe.path, strings.NewReader(probe.body))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("probe %s status = %d, want 200 (body=%q)", body, rec.Code, rec.Body.String())
+			t.Fatalf("probe %s status = %d, want 200 (body=%q)", probe.path, rec.Code, rec.Body.String())
 		}
 	}
 	if n, err := st.CountCanaryHits(ctx); err != nil || n != 0 {
@@ -151,7 +154,7 @@ func TestCanaryWebhookLifecycleAndAlerts(t *testing.T) {
 			}
 		}
 	}`
-	reqReal := httptest.NewRequest(http.MethodPost, canaryWebhookPrefix+secret, strings.NewReader(realPayload))
+	reqReal := httptest.NewRequest(http.MethodPost, canaryWebhookPrefix+secret+"/aws", strings.NewReader(realPayload))
 	recReal := httptest.NewRecorder()
 	h.ServeHTTP(recReal, reqReal)
 	if recReal.Code != http.StatusOK {

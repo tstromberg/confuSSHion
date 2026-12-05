@@ -18,6 +18,12 @@ import (
 	_ "modernc.org/sqlite" // register pure-Go sqlite driver
 )
 
+// SupersessionGap is the maximum idle gap between logins from the same IP and
+// credentials to the same honeypot that are merged into one supersession.
+const SupersessionGap = 4 * time.Hour
+
+const supersessionMigrationKey = "supersessions_v1"
+
 const schema = `
 CREATE TABLE IF NOT EXISTS personalities (
 	hash              TEXT PRIMARY KEY,
@@ -87,6 +93,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	opening_hash     TEXT NOT NULL DEFAULT '',
 	is_new_species   INTEGER NOT NULL DEFAULT 0,
 	ingested_at      INTEGER NOT NULL,
+	login_count      INTEGER NOT NULL DEFAULT 1,
 	UNIQUE(sensor, sid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_time DESC);
@@ -96,6 +103,29 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_pass ON sessions(password, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(personality_hash, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_score ON sessions(comedy_score DESC, start_time DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_super ON sessions(
+	sensor, env, hostname, remote_ip, user, auth_user, auth_method, password, public_key, end_time DESC
+);
+
+CREATE TABLE IF NOT EXISTS session_logins (
+	sensor         TEXT NOT NULL,
+	sid            TEXT NOT NULL,
+	login_id       TEXT NOT NULL DEFAULT '',
+	session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	connection_id  TEXT NOT NULL DEFAULT '',
+	remote_addr    TEXT NOT NULL DEFAULT '',
+	client_version TEXT NOT NULL DEFAULT '',
+	login_command  TEXT NOT NULL DEFAULT '',
+	start_time     INTEGER NOT NULL,
+	end_time       INTEGER NOT NULL DEFAULT 0,
+	duration_ms    INTEGER NOT NULL DEFAULT 0,
+	rx_bytes       INTEGER NOT NULL DEFAULT 0,
+	tx_bytes       INTEGER NOT NULL DEFAULT 0,
+	llm_calls      INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (sensor, sid)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_session_logins_session ON session_logins(session_id, start_time ASC);
+CREATE INDEX IF NOT EXISTS idx_session_logins_legacy ON session_logins(login_id);
 
 CREATE TABLE IF NOT EXISTS events (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,7 +134,8 @@ CREATE TABLE IF NOT EXISTS events (
 	kind       TEXT NOT NULL,
 	input      TEXT NOT NULL DEFAULT '',
 	output     TEXT NOT NULL DEFAULT '',
-	exit_code  INTEGER NOT NULL DEFAULT 0
+	exit_code  INTEGER NOT NULL DEFAULT 0,
+	login_sid  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, id);
 
@@ -226,6 +257,11 @@ CREATE TABLE IF NOT EXISTS canary_hits (
 );
 CREATE INDEX IF NOT EXISTS idx_canary_received ON canary_hits(received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_canary_ip ON canary_hits(src_ip, received_at DESC);
+
+CREATE TABLE IF NOT EXISTS master_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+) WITHOUT ROWID;
 `
 
 // Store wraps the cmd/master SQLite database.
@@ -268,10 +304,12 @@ type Session struct {
 	SSHRequests        []ingest.SSHRequest
 	Samples            []ingest.Sample
 	SampleViews        []SampleView
+	Logins             []SessionLogin
 	DurationMS         int64
 	RXBytes            int64
 	TXBytes            int64
 	LLMCalls           int
+	LoginCount         int
 	CommandCount       int
 	ErrorCount         int
 	ComedyScore        int
@@ -464,7 +502,36 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := ensureSampleColumns(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &Store{db: db}, nil
+	if err := ensureSupersessionColumns(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	st := &Store{db: db}
+	if err := st.maybeCompactSessions(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return st, nil
+}
+
+func ensureSupersessionColumns(ctx context.Context, db *sql.DB) error {
+	sessCols, err := listTableColumns(ctx, db, "sessions")
+	if err != nil {
+		return err
+	}
+	if !sessCols["login_count"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN login_count INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return fmt.Errorf("migrate sessions.login_count: %w", err)
+		}
+	}
+	evCols, err := listTableColumns(ctx, db, "events")
+	if err != nil {
+		return err
+	}
+	if !evCols["login_sid"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE events ADD COLUMN login_sid TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("migrate events.login_sid: %w", err)
+		}
+	}
+	return nil
 }
 
 func ensureSampleColumns(ctx context.Context, db *sql.DB) error {

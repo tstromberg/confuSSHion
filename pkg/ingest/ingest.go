@@ -70,6 +70,7 @@ type Event struct {
 	Kind     string    `json:"kind"`
 	Input    string    `json:"input,omitempty"`
 	Output   string    `json:"output,omitempty"`
+	LoginSID string    `json:"login_sid,omitempty"`
 	ExitCode int       `json:"exit_code,omitempty"`
 }
 

@@ -57,6 +57,7 @@ type Worker struct {
 	publicURL   string
 	interval    time.Duration
 	baseBackoff time.Duration
+	settleDelay time.Duration
 	maxAttempts int
 	wg          sync.WaitGroup
 	stopOnce    sync.Once
@@ -75,6 +76,16 @@ func NewWorker(st *store.Store, llmClient *llm.Client, notifier *notify.Notifier
 		baseBackoff: defaultBackoff,
 		maxAttempts: maxRoastAttempts,
 	}
+}
+
+// SetSettleDelay configures how long a personality's sessions must be quiet
+// (no newly ingested logins) before the worker roasts it. This avoids wasting
+// an LLM roast on command #1 of a multi-connection burst.
+func (w *Worker) SetSettleDelay(d time.Duration) {
+	if w == nil {
+		return
+	}
+	w.settleDelay = max(d, 0)
 }
 
 // Start runs the background roaster loop until ctx cancels or Close is called.
@@ -115,7 +126,7 @@ func (w *Worker) ProcessPending(ctx context.Context, limit int) int {
 		return 0
 	}
 	done := 0
-	if pending, err := w.store.ListPendingRoasts(ctx, limit); err != nil {
+	if pending, err := w.store.ListPendingRoastsSettled(ctx, limit, w.settleDelay); err != nil {
 		klog.Errorf("roast list pending: %v", err)
 	} else {
 		for _, p := range pending {

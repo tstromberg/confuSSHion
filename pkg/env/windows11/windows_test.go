@@ -75,6 +75,7 @@ func TestWindows11CmdAndPowerShell(t *testing.T) {
 		{"net user", "Administrator"},
 		{"wmic path win32_videocontroller get name", "NVIDIA GeForce RTX 4090"},
 		{"nvidia-smi", "NVIDIA GeForce RTX 4090"},
+		{"nvidia-smi --query-gpu=name --format=csv,noheader", "NVIDIA GeForce RTX 4090\n"},
 		{`echo hello-win > C:\Temp\hello.txt && type C:\Temp\hello.txt`, "hello-win"},
 		{`powershell -NoP -Command "$PSVersionTable"`, "5.1.26300.9974"},
 		{`powershell -c "Get-CimInstance Win32_OperatingSystem"`, "Microsoft Windows 11 Pro"},

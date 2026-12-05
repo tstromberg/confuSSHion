@@ -196,22 +196,29 @@ func TestSessionsPaginationPreservesFilters(t *testing.T) {
 	})
 
 	now := time.Now().UTC().Truncate(time.Second)
-	for i, sid := range []string{"pg-1", "pg-2", "pg-3"} {
+	for i, tc := range []struct {
+		sid string
+		ip  string
+	}{
+		{"pg-1", "203.0.113.7"},
+		{"pg-2", "203.0.113.8"},
+		{"pg-3", "203.0.113.9"},
+	} {
 		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
 			Sensor:    "s1",
-			SID:       sid,
+			SID:       tc.sid,
 			Env:       "solaris11",
 			Hostname:  "sparky-t4",
 			OS:        "Oracle Solaris 11.2",
 			Arch:      "sparc64",
 			User:      "root",
 			Password:  "hunter2",
-			RemoteIP:  "203.0.113.7",
+			RemoteIP:  tc.ip,
 			StartTime: now.Add(time.Duration(i) * time.Minute),
 			EndTime:   now.Add(time.Duration(i)*time.Minute + time.Second),
 		})
 		if err != nil {
-			t.Fatalf("ingest %s: %v", sid, err)
+			t.Fatalf("ingest %s: %v", tc.sid, err)
 		}
 	}
 
@@ -322,5 +329,98 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	}
 	if p := osPromptFor("haiku", "Haiku", "user", "shredder"); p != "~> " {
 		t.Errorf("haiku prompt = %q", p)
+	}
+}
+
+func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	id1, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-ubu",
+		SID:           "ss-1",
+		Env:           "ubuntu-amd64",
+		Hostname:      "ml-node-01",
+		OS:            "Ubuntu 24.04.5 LTS x86_64",
+		Arch:          "x86_64",
+		User:          "root",
+		AuthMethod:    "password",
+		Password:      "gpu123",
+		ClientVersion: "SSH-2.0-Go",
+		RemoteAddr:    "203.0.113.50:40001",
+		RemoteIP:      "203.0.113.50",
+		StartTime:     now,
+		EndTime:       now.Add(2 * time.Second),
+		Events: []ingest.Event{
+			{TS: now, Kind: "exec", Input: "uname -m", Output: "x86_64\n"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest ss-1: %v", err)
+	}
+	id2, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-ubu",
+		SID:           "ss-2",
+		Env:           "ubuntu-amd64",
+		Hostname:      "ml-node-01",
+		OS:            "Ubuntu 24.04.5 LTS x86_64",
+		Arch:          "x86_64",
+		User:          "root",
+		AuthMethod:    "password",
+		Password:      "gpu123",
+		ClientVersion: "SSH-2.0-Go",
+		RemoteAddr:    "203.0.113.50:40002",
+		RemoteIP:      "203.0.113.50",
+		StartTime:     now.Add(30 * time.Second),
+		EndTime:       now.Add(33 * time.Second),
+		Events: []ingest.Event{
+			{TS: now.Add(30 * time.Second), Kind: "exec", Input: "nvidia-smi --query-gpu=name --format=csv,noheader", Output: "NVIDIA GeForce RTX 4090\n"},
+		},
+	})
+	if err != nil || id2 != id1 {
+		t.Fatalf("expected ss-2 to merge into %s, got %s err=%v", id1, id2, err)
+	}
+
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	// Session detail HTML shows login count, reconnect marker, and merged logins table.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id1, http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /s/%s => %d", id1, rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"2 logins", "--- reconnect #2 ---", "Merged SSH Logins (2)", "ss-1", "ss-2"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("session HTML missing %q", want)
+		}
+	}
+
+	// Raw .txt export includes login count and reconnect marker.
+	recTxt := httptest.NewRecorder()
+	h.ServeHTTP(recTxt, httptest.NewRequest(http.MethodGet, "/s/"+id1+".txt", http.NoBody))
+	if recTxt.Code != http.StatusOK || !strings.Contains(recTxt.Body.String(), "2 logins") || !strings.Contains(recTxt.Body.String(), "--- reconnect #2") {
+		t.Errorf("unexpected .txt dump: status=%d body=%s", recTxt.Code, recTxt.Body.String())
+	}
+
+	// Visiting absorbed legacy child ID redirects to canonical supersession URL.
+	legacyID := store.MakeSessionID("s-ubu", "ss-2")
+	recRedir := httptest.NewRecorder()
+	h.ServeHTTP(recRedir, httptest.NewRequest(http.MethodGet, "/s/"+legacyID, http.NoBody))
+	if recRedir.Code != http.StatusMovedPermanently || recRedir.Header().Get("Location") != "/s/"+id1 {
+		t.Fatalf("expected 301 redirect to /s/%s, got %d location=%q", id1, recRedir.Code, recRedir.Header().Get("Location"))
 	}
 }

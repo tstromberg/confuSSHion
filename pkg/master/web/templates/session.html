@@ -45,7 +45,8 @@
       <div class="dossier-key">SESSION</div>
       <div>
         {{.Session.StartTime.Format "2006-01-02 15:04:05"}} UTC ·
-        <strong>{{durMS .Session.DurationMS}}</strong> ·
+        <strong>{{durMS .Session.DurationMS}}</strong>
+        {{if gt .Session.LoginCount 1}} · <strong>{{.Session.LoginCount}} logins</strong>{{end}} ·
         {{.Session.CommandCount}} cmd{{if ne .Session.CommandCount 1}}s{{end}} ·
         <span class="{{if gt .Session.ErrorCount 0}}err{{else}}muted{{end}}">{{.Session.ErrorCount}} error{{if ne .Session.ErrorCount 1}}s{{end}}</span>
         {{if gt .Session.LLMCalls 0}} · {{.Session.LLMCalls}} LLM response{{if ne .Session.LLMCalls 1}}s{{end}}{{end}}
@@ -102,7 +103,7 @@
   {{end}}
   <div class="os-term-viewport">
     <div class="os-term-scroll os-term-scroll-left" aria-hidden="true"><span class="os-term-thumb"></span></div>
-    <div class="terminal-body os-term-body" id="terminal-dump">{{if .Session.Events}}{{range .Session.Events}}<div class="term-line"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Session.Env $.Session.OS $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+    <div class="terminal-body os-term-body" id="terminal-dump">{{if .Events}}{{range .Events}}{{if .Reconnect}}<div class="term-line muted"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>--- reconnect #{{.LoginNum}} ---</span></div>{{end}}<div class="term-line"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Session.Env $.Session.OS $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
 {{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>{{end}}{{end}}</span></div>{{end}}{{else}}<span class="term-prompt">&lt;no terminal output — bot logged in, stared into the abyss, and immediately disconnected&gt;</span>{{end}}</div>
     <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
   </div>
@@ -152,6 +153,26 @@
   </p>
   {{if .Session.PublicKey}}
     <p><strong>Public Key:</strong> <code>{{cleanLine .Session.PublicKey}}</code></p>
+  {{end}}
+  {{if gt (len .Session.Logins) 1}}
+    <h4>Merged SSH Logins ({{len .Session.Logins}})</h4>
+    <div class="table-scroll">
+    <table class="term-table">
+      <thead><tr><th>Start (UTC)</th><th>Dur</th><th>SID</th><th>Remote</th><th>Client</th><th>Exec</th></tr></thead>
+      <tbody>
+        {{range .Session.Logins}}
+        <tr>
+          <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
+          <td>{{durMS .DurationMS}}</td>
+          <td><code>{{.SID}}</code></td>
+          <td class="muted"><code>{{.RemoteAddr}}</code></td>
+          <td class="muted">{{cleanLine .ClientVersion}}</td>
+          <td><code>{{cleanLine .LoginCommand}}</code></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
   {{end}}
   {{if .Session.SSHRequests}}
     <h4>SSH Channel Requests</h4>

@@ -17,16 +17,18 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-// IngestSession stores a completed honeypot session, updates its canonical
-// personality, detects cross-OS alter-egos, computes Shame Badges, and updates
-// FTS5 and pre-aggregated stats. Re-ingesting an existing (sensor, sid) is a
-// safe no-op that returns its existing ID.
+// IngestSession stores a completed honeypot session — merging it into an
+// existing supersession when the same IP and credentials reconnected to the
+// same honeypot within SupersessionGap — updates its canonical personality,
+// detects cross-OS alter-egos, computes Shame Badges, and updates FTS5 and
+// pre-aggregated stats. Re-ingesting an existing (sensor, sid) is a safe no-op
+// that returns its supersession ID.
 func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle) (sessionID string, isNewSpecies bool, err error) {
 	if bundle == nil || strings.TrimSpace(bundle.SID) == "" {
 		return "", false, errors.New("session bundle missing sid")
 	}
 
-	sessionID = MakeSessionID(bundle.Sensor, bundle.SID)
+	loginID := MakeSessionID(bundle.Sensor, bundle.SID)
 	fp := fingerprint.Compute(bundle)
 	assess := badges.Evaluate(bundle, fp.CommandCount)
 	now := time.Now().UTC()
@@ -36,7 +38,7 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 		startTS = now
 	}
 	endTS := bundle.EndTime.UTC()
-	if endTS.IsZero() {
+	if endTS.IsZero() || endTS.Before(startTS) {
 		endTS = startTS
 	}
 	durMS := max(endTS.Sub(startTS).Milliseconds(), 0)
@@ -51,49 +53,99 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 		}
 	}()
 
-	var existingID string
-	checkErr := tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE id = ?`, sessionID).Scan(&existingID)
-	if checkErr == nil {
-		if commitErr := tx.Commit(); commitErr != nil {
-			return "", false, fmt.Errorf("commit duplicate check: %w", commitErr)
-		}
-		return sessionID, false, nil
-	}
-	if !errors.Is(checkErr, sql.ErrNoRows) {
-		return "", false, fmt.Errorf("check existing session %s: %w", sessionID, checkErr)
-	}
-
-	isNewSpecies, err = upsertPersonalityTx(ctx, tx, &fp, &assess, sessionID, startTS, durMS)
+	existingID, exists, err := findExistingLoginSessionTx(ctx, tx, bundle.Sensor, bundle.SID, loginID)
 	if err != nil {
 		return "", false, err
 	}
-
-	isNewInt := 0
-	if isNewSpecies {
-		isNewInt = 1
+	if exists {
+		if commitErr := tx.Commit(); commitErr != nil {
+			return "", false, fmt.Errorf("commit duplicate check: %w", commitErr)
+		}
+		return existingID, false, nil
 	}
+
+	target, found, err := findSupersessionTargetTx(ctx, tx, bundle, startTS, endTS)
+	if err != nil {
+		return "", false, err
+	}
+	if found {
+		isNewSpecies, err = mergeIntoSupersessionTx(ctx, tx, &mergeLoginInput{
+			target:         target,
+			loginID:        loginID,
+			bundle:         bundle,
+			incomingAssess: &assess,
+			startTS:        startTS,
+			endTS:          endTS,
+			durMS:          durMS,
+			now:            now,
+		})
+		if err != nil {
+			return "", false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return "", false, fmt.Errorf("commit merged supersession %s: %w", target.id, err)
+		}
+		return target.id, isNewSpecies, nil
+	}
+
+	sessionID = loginID
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO sessions (
 			id, sensor, sid, connection_id, env, hostname, os, arch, user, auth_user,
 			auth_method, password, public_key, client_version, remote_addr, remote_ip,
 			local_addr, login_command, start_time, end_time, duration_ms, llm_calls,
 			rx_bytes, tx_bytes, command_count, error_count, comedy_score,
-			personality_hash, exact_hash, opening_hash, is_new_species, ingested_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			personality_hash, exact_hash, opening_hash, is_new_species, ingested_at, login_count
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1)`,
 		sessionID, bundle.Sensor, bundle.SID, bundle.ConnectionID, bundle.Env, bundle.Hostname,
 		bundle.OS, bundle.Arch, bundle.User, bundle.AuthUser, bundle.AuthMethod, bundle.Password,
 		bundle.PublicKey, bundle.ClientVersion, bundle.RemoteAddr, bundle.RemoteIP,
 		bundle.LocalAddr, bundle.LoginCommand, startTS.Unix(), endTS.Unix(), durMS,
 		bundle.LLMCalls, bundle.RXBytes, bundle.TXBytes, fp.CommandCount, assess.ErrorCount,
-		assess.ComedyScore, fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, isNewInt, now.Unix(),
+		assess.ComedyScore, fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, now.Unix(),
 	)
 	if err != nil {
 		return "", false, fmt.Errorf("insert session %s: %w", sessionID, err)
 	}
 
-	if childErr := insertSessionChildrenTx(ctx, tx, sessionID, bundle, &fp, &assess, now); childErr != nil {
+	if loginErr := insertSessionLoginTx(ctx, tx, sessionID, loginID, bundle, startTS, endTS, durMS); loginErr != nil {
+		err = loginErr
+		return "", false, err
+	}
+	if childErr := appendBundleChildrenTx(ctx, tx, sessionID, bundle, &assess, now); childErr != nil {
 		err = childErr
 		return "", false, err
+	}
+	for _, host := range fp.C2Hosts {
+		_, c2Err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO session_c2 (session_id, host, personality_hash) VALUES (?, ?, ?)`,
+			sessionID, host, fp.PersonalityHash,
+		)
+		if c2Err != nil {
+			err = fmt.Errorf("insert c2 host %s: %w", host, c2Err)
+			return "", false, err
+		}
+	}
+	for _, pkFP := range collectPubKeyFingerprints(bundle) {
+		_, pkErr := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO session_pubkeys (session_id, pubkey_fp, personality_hash) VALUES (?, ?, ?)`,
+			sessionID, pkFP, fp.PersonalityHash,
+		)
+		if pkErr != nil {
+			err = fmt.Errorf("insert pubkey %s: %w", pkFP, pkErr)
+			return "", false, err
+		}
+	}
+
+	isNewSpecies, err = reconcilePersonalityTx(ctx, tx, fp.PersonalityHash, &fp, &assess)
+	if err != nil {
+		return "", false, err
+	}
+	if isNewSpecies {
+		if _, uErr := tx.ExecContext(ctx, `UPDATE sessions SET is_new_species = 1 WHERE id = ?`, sessionID); uErr != nil {
+			err = fmt.Errorf("mark session %s new species: %w", sessionID, uErr)
+			return "", false, err
+		}
 	}
 
 	extraBadges, err := detectAlterEgosAndTouristsTx(ctx, tx, sessionID, bundle, &fp, now)
@@ -173,214 +225,6 @@ func (s *Store) UpdateVerdict(ctx context.Context, sha256Hex, verdict string) er
 	)
 	if err != nil {
 		return fmt.Errorf("update verdict %s: %w", sha256Hex, err)
-	}
-	return nil
-}
-
-func upsertPersonalityTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	fp *fingerprint.Result,
-	assess *badges.Assessment,
-	sessionID string,
-	ts time.Time,
-	durMS int64,
-) (bool, error) {
-	var existing string
-	err := tx.QueryRowContext(ctx, `SELECT hash FROM personalities WHERE hash = ?`, fp.PersonalityHash).Scan(&existing)
-	if errors.Is(err, sql.ErrNoRows) {
-		name := assess.FallbackName
-		latin := assess.FallbackLatin
-		archetype := assess.FallbackArchetype
-		roast := assess.FallbackRoast
-		dignity := assess.FallbackDignity
-		status := "pending"
-		if !fp.NeedsLLMRoast {
-			name = fp.StaticName
-			latin = fp.StaticLatin
-			archetype = fp.StaticArchetype
-			roast = fp.StaticRoast
-			dignity = fp.StaticDignity
-			status = "static"
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO personalities (
-				hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
-				signature_move, llm_status, llm_os_count, first_seen, last_seen,
-				sightings, total_commands, total_errors, total_duration_ms,
-				best_session_id, best_score
-			) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, 1, ?, ?, ?, ?, ?)`,
-			fp.PersonalityHash, fp.CanonicalText, name, latin, archetype, roast, dignity,
-			status, ts.Unix(), ts.Unix(), fp.CommandCount, assess.ErrorCount, durMS,
-			sessionID, assess.ComedyScore,
-		)
-		if err != nil {
-			return false, fmt.Errorf("insert personality %s: %w", fp.PersonalityHash, err)
-		}
-		return true, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lookup personality %s: %w", fp.PersonalityHash, err)
-	}
-
-	_, err = tx.ExecContext(ctx, `
-		UPDATE personalities SET
-			last_seen = MAX(last_seen, ?),
-			sightings = sightings + 1,
-			total_commands = total_commands + ?,
-			total_errors = total_errors + ?,
-			total_duration_ms = total_duration_ms + ?,
-			best_session_id = CASE WHEN ? > best_score THEN ? ELSE best_session_id END,
-			best_score = CASE WHEN ? > best_score THEN ? ELSE best_score END
-		WHERE hash = ?`,
-		ts.Unix(), fp.CommandCount, assess.ErrorCount, durMS,
-		assess.ComedyScore, sessionID, assess.ComedyScore, assess.ComedyScore,
-		fp.PersonalityHash,
-	)
-	if err != nil {
-		return false, fmt.Errorf("update personality %s: %w", fp.PersonalityHash, err)
-	}
-	return false, nil
-}
-
-func insertSessionChildrenTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	sessionID string,
-	bundle *ingest.SessionBundle,
-	fp *fingerprint.Result,
-	assess *badges.Assessment,
-	now time.Time,
-) error {
-	for i := range bundle.Events {
-		ev := bundle.Events[i]
-		ts := ev.TS.UTC()
-		if ts.IsZero() {
-			ts = now
-		}
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO events (session_id, ts, kind, input, output, exit_code) VALUES (?, ?, ?, ?, ?, ?)`,
-			sessionID, ts.Unix(), ev.Kind, ev.Input, ev.Output, ev.ExitCode,
-		)
-		if err != nil {
-			return fmt.Errorf("insert event: %w", err)
-		}
-		if ev.Input != "" || ev.Output != "" {
-			_, ftsErr := tx.ExecContext(ctx,
-				`INSERT INTO events_fts (session_id, input, output) VALUES (?, ?, ?)`,
-				sessionID, ev.Input, ev.Output,
-			)
-			if ftsErr != nil {
-				return fmt.Errorf("insert events_fts: %w", ftsErr)
-			}
-		}
-	}
-
-	for i := range bundle.AuthAttempts {
-		att := bundle.AuthAttempts[i]
-		if _, err := insertAuthAttemptTx(ctx, tx, bundle.Sensor, sessionID, bundle.Hostname, bundle.OS, &att); err != nil {
-			return err
-		}
-	}
-	if len(bundle.AuthAttempts) == 0 && (bundle.User != "" || bundle.Password != "") {
-		fallbackAtt := &ingest.AuthAttempt{
-			TS:            bundle.StartTime,
-			SID:           bundle.SID,
-			RemoteIP:      bundle.RemoteIP,
-			User:          bundle.User,
-			Method:        bundle.AuthMethod,
-			Secret:        bundle.Password,
-			ClientVersion: bundle.ClientVersion,
-			Accepted:      true,
-		}
-		if _, err := insertAuthAttemptTx(ctx, tx, bundle.Sensor, sessionID, bundle.Hostname, bundle.OS, fallbackAtt); err != nil {
-			return err
-		}
-	}
-
-	for i := range bundle.SSHRequests {
-		req := bundle.SSHRequests[i]
-		want := 0
-		if req.WantReply {
-			want = 1
-		}
-		ts := req.TS.UTC()
-		if ts.IsZero() {
-			ts = now
-		}
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO ssh_requests (session_id, ts, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`,
-			sessionID, ts.Unix(), req.Type, req.Value, req.Payload, want,
-		)
-		if err != nil {
-			return fmt.Errorf("insert ssh request: %w", err)
-		}
-	}
-
-	for i := range bundle.Samples {
-		sm := bundle.Samples[i]
-		sha := strings.ToLower(strings.TrimSpace(sm.SHA256))
-		if sha == "" {
-			continue
-		}
-		ts := sm.TS.UTC()
-		if ts.IsZero() {
-			ts = now
-		}
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO samples (sha256, size, first_seen, verdict, file_type, llm_status)
-			VALUES (?, ?, ?, ?, ?, 'pending')
-			ON CONFLICT(sha256) DO UPDATE SET
-				size = CASE WHEN excluded.size > samples.size THEN excluded.size ELSE samples.size END,
-				file_type = CASE WHEN excluded.file_type != '' THEN excluded.file_type ELSE samples.file_type END,
-				verdict = CASE WHEN excluded.verdict != '' THEN excluded.verdict ELSE samples.verdict END`,
-			sha, sm.Size, ts.Unix(), sm.Verdict, sm.FileType,
-		)
-		if err != nil {
-			return fmt.Errorf("upsert sample %s: %w", sha, err)
-		}
-		_, err = tx.ExecContext(ctx,
-			`INSERT INTO sample_refs (sha256, session_id, ts, op, path, command) VALUES (?, ?, ?, ?, ?, ?)`,
-			sha, sessionID, ts.Unix(), sm.Op, sm.Path, sm.Command,
-		)
-		if err != nil {
-			return fmt.Errorf("insert sample ref %s: %w", sha, err)
-		}
-	}
-
-	for _, host := range fp.C2Hosts {
-		_, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO session_c2 (session_id, host, personality_hash) VALUES (?, ?, ?)`,
-			sessionID, host, fp.PersonalityHash,
-		)
-		if err != nil {
-			return fmt.Errorf("insert c2 host %s: %w", host, err)
-		}
-	}
-
-	for _, pkFP := range collectPubKeyFingerprints(bundle) {
-		_, err := tx.ExecContext(ctx,
-			`INSERT OR IGNORE INTO session_pubkeys (session_id, pubkey_fp, personality_hash) VALUES (?, ?, ?)`,
-			sessionID, pkFP, fp.PersonalityHash,
-		)
-		if err != nil {
-			return fmt.Errorf("insert pubkey %s: %w", pkFP, err)
-		}
-	}
-
-	osLabel := bundle.OS
-	if osLabel == "" {
-		osLabel = bundle.Env
-	}
-	for _, cmd := range assess.MissingCommands {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO missing_cmd_stats (os, command, count) VALUES (?, ?, 1)
-			ON CONFLICT(os, command) DO UPDATE SET count = count + 1`,
-			osLabel, cmd,
-		)
-		if err != nil {
-			return fmt.Errorf("upsert missing cmd %s: %w", cmd, err)
-		}
 	}
 	return nil
 }

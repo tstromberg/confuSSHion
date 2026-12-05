@@ -103,9 +103,12 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	provided := strings.TrimPrefix(r.URL.Path, canaryWebhookPrefix)
-	if provided == "" || strings.Contains(provided, "/") ||
+	rest := strings.TrimPrefix(r.URL.Path, canaryWebhookPrefix)
+	provided, purpose, _ := strings.Cut(rest, "/")
+	purpose = strings.Trim(strings.TrimSpace(purpose), "/")
+	if provided == "" ||
 		subtle.ConstantTimeCompare([]byte(provided), []byte(s.canaryWebhookSecret)) != 1 {
+		klog.Warningf("canarytokens webhook unauthorized from=%s purpose=%q", r.RemoteAddr, sanitizeOneLine(purpose, 64))
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -113,12 +116,13 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxCanaryBodyBytes)
 	var payload canaryWebhookPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		klog.Warningf("canarytokens webhook bad json from=%s purpose=%q: %v", r.RemoteAddr, sanitizeOneLine(purpose, 64), err)
 		http.Error(w, fmt.Sprintf("decode json: %v", err), http.StatusBadRequest)
 		return
 	}
 
 	if payload.isValidationProbe() {
-		klog.Infof("canarytokens webhook validation probe accepted from=%s", r.RemoteAddr)
+		klog.Infof("canarytokens webhook validation probe accepted from=%s purpose=%q", r.RemoteAddr, sanitizeOneLine(purpose, 64))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok","test":true}` + "\n")) //nolint:errcheck // best-effort response
@@ -126,13 +130,26 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userAgent, geoSummary, extraJSON := parseCanaryAdditional(payload.AdditionalData)
+	tokenType := sanitizeOneLine(payload.TokenType, 64)
+	memo := sanitizeOneLine(payload.normalizedMemo(), 256)
+	if purpose != "" {
+		cleanPurpose := sanitizeOneLine(purpose, 64)
+		if tokenType == "" {
+			tokenType = cleanPurpose
+		}
+		if memo == "" {
+			memo = cleanPurpose
+		} else if !strings.Contains(strings.ToLower(memo), strings.ToLower(cleanPurpose)) {
+			memo = sanitizeOneLine("["+cleanPurpose+"] "+memo, 256)
+		}
+	}
 	hit := &store.CanaryHit{
 		ReceivedAt:     time.Now().UTC(),
 		EventTime:      sanitizeOneLine(payload.normalizedTime(), 64),
 		Channel:        sanitizeOneLine(payload.Channel, 32),
-		TokenType:      sanitizeOneLine(payload.TokenType, 64),
+		TokenType:      tokenType,
 		Token:          sanitizeOneLine(payload.normalizedToken(), 128),
-		Memo:           sanitizeOneLine(payload.normalizedMemo(), 256),
+		Memo:           memo,
 		SrcIP:          sanitizeOneLine(payload.normalizedSrcIP(), 64),
 		UserAgent:      sanitizeOneLine(userAgent, 200),
 		GeoSummary:     sanitizeOneLine(geoSummary, 160),

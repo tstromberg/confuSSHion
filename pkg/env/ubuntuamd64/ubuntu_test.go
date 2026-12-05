@@ -59,6 +59,7 @@ func TestUbuntuGPUCommandsLLMFree(t *testing.T) {
 		{"uname -a", "6.8.0-57-generic"},
 		{"lscpu | grep Model", "Intel(R) Xeon(R) Silver 4314"},
 		{"nvidia-smi", "NVIDIA GeForce RTX 4090"},
+		{"nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1", "NVIDIA GeForce RTX 4090\n"},
 		{"nvcc --version", "release 12.4"},
 		{"docker ps", "inference-worker"},
 		{"docker images", "pytorch/pytorch"},
@@ -83,6 +84,26 @@ func TestUbuntuGPUCommandsLLMFree(t *testing.T) {
 		}
 		if tc.want != "" && !strings.Contains(stdout, tc.want) {
 			t.Errorf("%q stdout = %q, want substring %q", tc.cmd, stdout, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{
+			cmd:  `nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1`,
+			want: "NVIDIA GeForce RTX 4090\n",
+		},
+		{
+			cmd:  `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`,
+			want: "NVIDIA GeForce RTX 4090    \n",
+		},
+	} {
+		code, stdout, stderr := run(t, sh, outBuf, errBuf, tc.cmd)
+		if code != 0 || stdout != tc.want || stderr != "" {
+			t.Errorf("%q => code=%d stdout=%q stderr=%q, want code=0 stdout=%q stderr=\"\"",
+				tc.cmd, code, stdout, stderr, tc.want)
 		}
 	}
 }

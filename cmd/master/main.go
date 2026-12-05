@@ -96,6 +96,7 @@ func run() error {
 		return err
 	}
 	roaster := roast.NewWorker(st, llmClient, nil, *publicURLFlag)
+	roaster.SetSettleDelay(2 * time.Minute)
 	roaster.Start(ctx)
 	defer roaster.Close()
 

@@ -253,3 +253,53 @@ func TestWorkerDescribesPendingSample(t *testing.T) {
 		t.Fatalf("unexpected described sample: %+v", sv)
 	}
 }
+
+func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC()
+	if _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "s1",
+		SID:       "burst-1",
+		Env:       "solaris11",
+		Hostname:  "sparky-t4",
+		OS:        "Oracle Solaris 11.2",
+		Arch:      "sparc64",
+		User:      "root",
+		Password:  "123456",
+		RemoteIP:  "203.0.113.5",
+		StartTime: now,
+		EndTime:   now.Add(time.Second),
+		Events: []ingest.Event{
+			{TS: now, Kind: "exec", Input: "uname -m", Output: "sun4v\n"},
+		},
+	}); err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+
+	replyJSON := `{"choices":[{"message":{"content":"{\"name\":\"The Quick Scout\",\"latin_name\":\"Botulus fastus\",\"archetype\":\"Scout\",\"roast\":\"Ran one command.\",\"dignity_score\":\"2/10\",\"signature_move\":\"uname\"}"}}]}`
+	llmClient := &llm.Client{
+		HTTP:  &http.Client{Transport: fakeLLMTransport{body: replyJSON}},
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+	}
+
+	worker := NewWorker(st, llmClient, nil, "https://bots.atomdrift.org")
+	worker.SetSettleDelay(2 * time.Minute)
+	if got := worker.ProcessPending(ctx, 5); got != 0 {
+		t.Fatalf("expected 0 roasts while settling, got %d", got)
+	}
+	worker.SetSettleDelay(0)
+	if got := worker.ProcessPending(ctx, 5); got != 1 {
+		t.Fatalf("expected 1 roast once settle delay cleared, got %d", got)
+	}
+}

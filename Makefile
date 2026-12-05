@@ -529,6 +529,7 @@ deploy-master-freebsd:
 	BOTS_LISTEN="$(or $(BOTS_LISTEN),:$(MASTER_PORT))" \
 	PUBLIC_URL="$(PUBLIC_URL)" \
 	SITE_TITLE="$(SITE_TITLE)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	./hacks/rollout-bastille-master.sh "$(BUILD)" "$(RUN)"
 
 .PHONY: deploy-master
@@ -537,6 +538,7 @@ deploy-master:
 		BOTS_LISTEN="$(or $(BOTS_LISTEN),:$(MASTER_PORT))" \
 		PUBLIC_URL="$(PUBLIC_URL)" \
 		SITE_TITLE="$(SITE_TITLE)" \
+		NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 		./hacks/rollout-bastille-master.sh "$(BUILD)" "$(RUN)"; \
 	else \
 		HOST="$(HOST)" \
@@ -544,6 +546,7 @@ deploy-master:
 		MASTER_PORT="$(MASTER_PORT)" \
 		PUBLIC_URL="$(PUBLIC_URL)" \
 		SITE_TITLE="$(SITE_TITLE)" \
+		NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 		SUDO="$(SUDO)" \
 		./hacks/deploy-master.sh; \
 	fi

@@ -71,7 +71,7 @@
           <a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a>
           <div class="muted">{{.OS}}</div>
         </td>
-        <td>{{durMS .DurationMS}}</td>
+        <td>{{durMS .DurationMS}}{{if gt .LoginCount 1}}<div class="muted">{{.LoginCount}} logins</div>{{end}}</td>
         <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
         <td>
           {{range .Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}
