@@ -207,20 +207,28 @@ func TestShouldAcceptSecretAndClaimAuthSession(t *testing.T) {
 		t.Errorf("repeat same cred = (%t, %q), want (true, \"\")", ok, reason)
 	}
 	// Same IP with same user but WRONG password must be rejected.
-	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "otherpass"); ok || reason != `invalid credentials for locked user "ops"` {
-		t.Errorf("wrong password for locked user = (%t, %q), want rejected", ok, reason)
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "otherpass"); ok ||
+		!strings.Contains(reason, `ip 198.51.100.1 pinned to ops:"pass3" (password`) ||
+		!strings.HasSuffix(reason, ": wrong password") {
+		t.Errorf("wrong password for locked user = (%t, %q), want specific pin + wrong password", ok, reason)
 	}
 	// Same IP with a different username must be rejected.
-	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
-		t.Errorf("different user from locked IP = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
+	if ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok ||
+		!strings.Contains(reason, `ip 198.51.100.1 pinned to ops:"pass3" (password`) ||
+		!strings.HasSuffix(reason, ": wrong user") {
+		t.Errorf("different user from locked IP = (%t, %q), want specific pin + wrong user", ok, reason)
 	}
 	// Fresh Holodeck instance on the same SQLite DB must preserve the (user, secret) lock across restarts.
 	h2 := New(Config{Store: st, AuthBehavior: AuthFirst})
-	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok || reason != `ip locked to user "ops"` {
-		t.Errorf("after restart different user = (%t, %q), want (false, ip locked to user \"ops\")", ok, reason)
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "root", "toor"); ok ||
+		!strings.Contains(reason, `ip 198.51.100.1 pinned to ops:"pass3" (password`) ||
+		!strings.HasSuffix(reason, ": wrong user") {
+		t.Errorf("after restart different user = (%t, %q), want specific pin + wrong user", ok, reason)
 	}
-	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "wrong"); ok || reason != `invalid credentials for locked user "ops"` {
-		t.Errorf("after restart wrong password = (%t, %q), want rejected", ok, reason)
+	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "wrong"); ok ||
+		!strings.Contains(reason, `ip 198.51.100.1 pinned to ops:"pass3" (password`) ||
+		!strings.HasSuffix(reason, ": wrong password") {
+		t.Errorf("after restart wrong password = (%t, %q), want specific pin + wrong password", ok, reason)
 	}
 	if ok, reason := h2.shouldAcceptSecret(ctx, "198.51.100.1", "ops", "pass3"); !ok || reason != "" {
 		t.Errorf("after restart locked cred = (%t, %q), want (true, \"\")", ok, reason)

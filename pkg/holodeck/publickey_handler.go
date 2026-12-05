@@ -256,6 +256,7 @@ func (h *Holodeck) lookupLockedCred(ctx context.Context, remoteIP string) locked
 		}
 		if cred.User != "" {
 			locked = lockedCred{
+				since:  cred.TS,
 				user:   cred.User,
 				kind:   credKind(cred.Method),
 				secret: cred.Secret,
@@ -277,7 +278,7 @@ func (h *Holodeck) lookupLockedCred(ctx context.Context, remoteIP string) locked
 
 func (h *Holodeck) checkOrClaimCred(ctx context.Context, remoteIP, user, kind, secret string) (accepted bool, reason string) {
 	if locked := h.lookupLockedCred(ctx, remoteIP); locked.user != "" {
-		return matchLockedCred(locked, user, kind, secret)
+		return matchLockedCred(remoteIP, locked, user, kind, secret)
 	}
 	if user == "" {
 		return true, ""
@@ -285,21 +286,40 @@ func (h *Holodeck) checkOrClaimCred(ctx context.Context, remoteIP, user, kind, s
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if existing := h.ipLockedCreds[remoteIP]; existing.user != "" {
-		return matchLockedCred(existing, user, kind, secret)
+		return matchLockedCred(remoteIP, existing, user, kind, secret)
 	}
 	if len(h.ipLockedCreds) >= maxAuthRecords {
 		clear(h.ipLockedCreds)
 	}
-	h.ipLockedCreds[remoteIP] = lockedCred{user: user, kind: kind, secret: secret}
+	h.ipLockedCreds[remoteIP] = lockedCred{since: time.Now().UTC(), user: user, kind: kind, secret: secret}
 	return true, ""
 }
 
-func matchLockedCred(locked lockedCred, user, kind, secret string) (accepted bool, reason string) {
-	if locked.user != user {
-		return false, fmt.Sprintf("ip locked to user %q", locked.user)
+func formatPinnedCred(remoteIP string, locked lockedCred) string {
+	pin := fmt.Sprintf("%s:%q", locked.user, previewText(locked.secret, 40))
+	if locked.kind == "publickey" {
+		keyDesc := previewText(locked.secret, 32)
+		if pub, _, _, _, err := gossh.ParseAuthorizedKey([]byte(locked.secret)); err == nil {
+			keyDesc = gossh.FingerprintSHA256(pub)
+		}
+		pin = fmt.Sprintf("%s:%s", locked.user, keyDesc)
 	}
-	if locked.kind != kind || locked.secret != secret {
-		return false, fmt.Sprintf("invalid credentials for locked user %q", locked.user)
+	if !locked.since.IsZero() {
+		return fmt.Sprintf("ip %s pinned to %s (%s, since %s)",
+			remoteIP, pin, locked.kind, locked.since.UTC().Format(time.RFC3339))
+	}
+	return fmt.Sprintf("ip %s pinned to %s (%s)", remoteIP, pin, locked.kind)
+}
+
+func matchLockedCred(remoteIP string, locked lockedCred, user, kind, secret string) (accepted bool, reason string) {
+	if locked.user != user {
+		return false, formatPinnedCred(remoteIP, locked) + ": wrong user"
+	}
+	if locked.kind != kind {
+		return false, fmt.Sprintf("%s: wrong auth method (attempted %s)", formatPinnedCred(remoteIP, locked), kind)
+	}
+	if locked.secret != secret {
+		return false, fmt.Sprintf("%s: wrong %s", formatPinnedCred(remoteIP, locked), kind)
 	}
 	return true, ""
 }
@@ -539,12 +559,12 @@ func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secre
 		if secret == updated {
 			return true, ""
 		}
-		return false, fmt.Sprintf("invalid credentials for user %q (password changed)", user)
+		return false, fmt.Sprintf("ip %s changed %q password in-session to %q: wrong password", remoteIP, user, previewText(updated, 40))
 	}
 
 	// Once an IP has logged in successfully, enforce that exact (user, secret).
 	if locked := h.lookupLockedCred(ctx, remoteIP); locked.user != "" {
-		return matchLockedCred(locked, user, "password", secret)
+		return matchLockedCred(remoteIP, locked, user, "password", secret)
 	}
 
 	switch h.authBehavior {

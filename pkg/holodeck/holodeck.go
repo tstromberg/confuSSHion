@@ -149,6 +149,7 @@ type ipAuthState struct {
 }
 
 type lockedCred struct {
+	since  time.Time
 	user   string
 	kind   string // "password" or "publickey"
 	secret string

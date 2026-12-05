@@ -637,6 +637,7 @@ func (s *Store) RecordAuth(ctx context.Context, attempt *AuthAttempt) error {
 
 // AcceptedCred identifies the first accepted credential for a remote IP.
 type AcceptedCred struct {
+	TS     time.Time
 	User   string
 	Method string
 	Secret string
@@ -653,17 +654,21 @@ func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (Accepte
 		}
 	}
 	var cred AcceptedCred
+	var tsUnix int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT user, method, secret FROM auth_attempts
+		SELECT ts, user, method, secret FROM auth_attempts
 		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND id > ?
 		ORDER BY id ASC
 		LIMIT 1`, remoteIP, minID,
-	).Scan(&cred.User, &cred.Method, &cred.Secret)
+	).Scan(&tsUnix, &cred.User, &cred.Method, &cred.Secret)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AcceptedCred{}, nil
 	}
 	if err != nil {
 		return AcceptedCred{}, fmt.Errorf("first accepted cred: %w", err)
+	}
+	if tsUnix > 0 {
+		cred.TS = time.Unix(tsUnix, 0).UTC()
 	}
 	return cred, nil
 }
