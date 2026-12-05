@@ -331,19 +331,21 @@ func (h *Holodeck) handlePersona(
 		h.setActiveCmd(sess.RemoteIP, sess.SID, sess.LoginCommand)
 		h.notifyCommand(sess, sess.LoginCommand)
 		status := xfer.ServeSCP(fsys, home, scpArgs, session)
-		klog.Infof("session[%s] scp user=%q from=%s exit=%d cmd=%q", sess.SID, sess.User, sess.RemoteIP, status, sess.LoginCommand)
+		klog.Infof("session[%s] scp persona=%q host=%q user=%q from=%s exit=%d cmd=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, sess.LoginCommand)
 		h.recordEvent(ctx, sess, "scp", sess.LoginCommand, "", status)
 		return session.Exit(status)
 	}
 
 	onStart := func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
-		klog.V(2).Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
+		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, cmd)
 		h.notifyCommand(sess, cmd)
 	}
 	onCmd := func(cmd, output string, exitCode int) {
-		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
-			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
+		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 	}
 
@@ -365,8 +367,10 @@ func (h *Holodeck) handlePersona(
 			})
 			outStr := outBuf.String()
 			errStr := errBuf.String()
-			klog.Infof("session[%s] exec user=%q from=%s exit=%d duration=%s llm_calls=0 stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
-				sess.SID, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
+			klog.Infof(
+				"session[%s] exec persona=%q host=%q user=%q from=%s exit=%d duration=%s llm_calls=0 "+
+					"stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
+				sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outStr+errStr, status)
 		} else {
@@ -408,7 +412,8 @@ func (h *Holodeck) handlePersona(
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd
 	sh.OnUnsupported = func(kind, detail string) {
-		klog.V(2).Infof("session[%s] unsupported shell construct kind=%q detail=%q", sess.SID, kind, previewText(detail, 256))
+		klog.V(2).Infof("session[%s] unsupported shell construct persona=%q host=%q kind=%q detail=%q",
+			sess.SID, sess.Env, sess.Hostname, kind, previewText(detail, 256))
 		if h.store == nil || unsupportedCount.Add(1) > 64 {
 			return
 		}
@@ -442,8 +447,10 @@ func (h *Holodeck) handlePersona(
 		outStr := outBuf.String()
 		errStr := errBuf.String()
 		combined := outStr + errStr
-		klog.Infof("session[%s] exec user=%q from=%s exit=%d duration=%s llm_calls=%d stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
-			sess.SID, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
+		klog.Infof(
+			"session[%s] exec persona=%q host=%q user=%q from=%s exit=%d duration=%s llm_calls=%d "+
+				"stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
 			llmCalls.Load(), len(outStr), len(errStr),
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)

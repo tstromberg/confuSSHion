@@ -211,8 +211,9 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 	res.Stdout = outBuf.String()
 	res.Stderr = errBuf.String()
 	combined := res.Stdout + res.Stderr
-	klog.Infof("session[%s] %s user=%q from=%s exit=%d llm_calls=%d stdout=%dB stderr=%dB cmd=%q",
-		sid, req.AuthMethod, usr.Name, remoteIP, res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(req.Cmd, maxLogPreview))
+	klog.Infof("session[%s] %s persona=%q host=%q user=%q from=%s exit=%d llm_calls=%d stdout=%dB stderr=%dB cmd=%q",
+		sid, req.AuthMethod, sess.Env, sess.Hostname, usr.Name, remoteIP,
+		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(req.Cmd, maxLogPreview))
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, combined, res.ExitCode)
 	return res
 }

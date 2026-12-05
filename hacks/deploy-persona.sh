@@ -781,6 +781,157 @@ else
     systemctl enable "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
 fi
 
+open_iptables_family() {
+    ipt="$1"
+    if ! command -v "${ipt}" >/dev/null 2>&1; then
+        return 1
+    fi
+    rules="$("${ipt}" -S INPUT 2>/dev/null || true)"
+    if [ -z "${rules}" ]; then
+        return 1
+    fi
+    # Only touch iptables if INPUT is actively filtering (policy DROP/REJECT or a DROP/REJECT rule).
+    if ! printf '%s\n' "${rules}" | grep -Eq '^-P INPUT (DROP|REJECT)$| -j (DROP|REJECT)([[:space:]]|$)'; then
+        return 1
+    fi
+    opened=""
+    for p in ${ACTIVE_PORTS}; do
+        if [ -z "${p}" ] || [ "${p}" -eq 0 ]; then
+            continue
+        fi
+        if "${ipt}" -C INPUT -p tcp --dport "${p}" -j ACCEPT >/dev/null 2>&1 \
+            || "${ipt}" -C INPUT -p tcp --dport "${p}" -m comment --comment "${SERVICE_NAME}" -j ACCEPT >/dev/null 2>&1; then
+            continue
+        fi
+        # Insert right before the first DROP/REJECT rule so we are not shadowed by a catch-all reject.
+        drop_line="$("${ipt}" -L INPUT --line-numbers -n 2>/dev/null | awk '$2 == "DROP" || $2 == "REJECT" { print $1; exit }')"
+        if [ -n "${drop_line}" ]; then
+            "${ipt}" -I INPUT "${drop_line}" -p tcp --dport "${p}" -m comment --comment "${SERVICE_NAME}" -j ACCEPT 2>/dev/null \
+                || "${ipt}" -I INPUT "${drop_line}" -p tcp --dport "${p}" -j ACCEPT 2>/dev/null || continue
+        else
+            "${ipt}" -A INPUT -p tcp --dport "${p}" -m comment --comment "${SERVICE_NAME}" -j ACCEPT 2>/dev/null \
+                || "${ipt}" -A INPUT -p tcp --dport "${p}" -j ACCEPT 2>/dev/null || continue
+        fi
+        opened="${opened:+${opened} }${p}/tcp"
+    done
+    if [ -n "${opened}" ]; then
+        printf '==> Opened ports in active %s: %s\n' "${ipt}" "${opened}"
+    fi
+    return 0
+}
+
+open_linux_firewall() {
+    if [ -z "${ACTIVE_PORTS}" ]; then
+        return 0
+    fi
+
+    # 1. ufw (only if already active; never enable an inactive firewall)
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status:[[:space:]]*active'; then
+        ufw_status="$(ufw status 2>/dev/null || true)"
+        opened=""
+        for p in ${ACTIVE_PORTS}; do
+            if [ -z "${p}" ] || [ "${p}" -eq 0 ]; then
+                continue
+            fi
+            if printf '%s\n' "${ufw_status}" | grep -Eq "^${p}(/tcp)?([[:space:]]|\(v6\)).*ALLOW"; then
+                continue
+            fi
+            if ufw allow "${p}/tcp" comment "${SERVICE_NAME}" >/dev/null 2>&1; then
+                opened="${opened:+${opened} }${p}/tcp"
+            fi
+        done
+        if [ -n "${opened}" ]; then
+            printf '==> Opened ports in active ufw: %s\n' "${opened}"
+        fi
+        return 0
+    fi
+
+    # 2. firewalld (only if already running)
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        opened=""
+        for p in ${ACTIVE_PORTS}; do
+            if [ -z "${p}" ] || [ "${p}" -eq 0 ]; then
+                continue
+            fi
+            changed=0
+            if ! firewall-cmd --query-port="${p}/tcp" >/dev/null 2>&1; then
+                firewall-cmd --add-port="${p}/tcp" >/dev/null 2>&1 && changed=1
+            fi
+            if ! firewall-cmd --permanent --query-port="${p}/tcp" >/dev/null 2>&1; then
+                firewall-cmd --permanent --add-port="${p}/tcp" >/dev/null 2>&1 && changed=1
+            fi
+            if [ "${changed}" = "1" ]; then
+                opened="${opened:+${opened} }${p}/tcp"
+            fi
+        done
+        if [ -n "${opened}" ]; then
+            printf '==> Opened ports in active firewalld: %s\n' "${opened}"
+        fi
+        return 0
+    fi
+
+    # 3. Raw iptables / ip6tables (only if INPUT has DROP/REJECT policy or rules)
+    ipt_active=0
+    if open_iptables_family iptables; then
+        ipt_active=1
+    fi
+    if open_iptables_family ip6tables; then
+        ipt_active=1
+    fi
+    if [ "${ipt_active}" = "1" ]; then
+        if command -v netfilter-persistent >/dev/null 2>&1; then
+            netfilter-persistent save >/dev/null 2>&1 || true
+        fi
+        return 0
+    fi
+
+    # 4. Native nftables (only if an input hook chain actively drops/rejects)
+    if command -v nft >/dev/null 2>&1; then
+        nft_target="$(nft list ruleset 2>/dev/null | awk '
+            /^table / { fam=$2; tbl=$3; next }
+            /^[[:space:]]*chain / { ch=$2; in_input=0; restrictive=0; next }
+            /type filter hook input/ {
+                in_input=1
+                if ($0 ~ /policy (drop|reject)/) restrictive=1
+                next
+            }
+            in_input && /(^|[[:space:]])(drop|reject)([[:space:];]|$)/ { restrictive=1 }
+            /^[[:space:]]*\}/ {
+                if (in_input && restrictive) {
+                    print fam, tbl, ch
+                    exit
+                }
+                in_input=0; restrictive=0
+            }
+        ' || true)"
+        if [ -n "${nft_target}" ]; then
+            # shellcheck disable=SC2086
+            set -- ${nft_target}
+            nft_fam="$1"
+            nft_tbl="$2"
+            nft_ch="$3"
+            chain_rules="$(nft list chain "${nft_fam}" "${nft_tbl}" "${nft_ch}" 2>/dev/null || true)"
+            opened=""
+            for p in ${ACTIVE_PORTS}; do
+                if [ -z "${p}" ] || [ "${p}" -eq 0 ]; then
+                    continue
+                fi
+                if printf '%s\n' "${chain_rules}" | grep -Eq "tcp dport (\{[^}]*[^0-9])?${p}([^0-9]|$).*accept"; then
+                    continue
+                fi
+                if nft insert rule "${nft_fam}" "${nft_tbl}" "${nft_ch}" tcp dport "${p}" accept comment "\"${SERVICE_NAME}\"" >/dev/null 2>&1; then
+                    opened="${opened:+${opened} }${p}/tcp"
+                fi
+            done
+            if [ -n "${opened}" ]; then
+                printf '==> Opened ports in active nftables (%s %s %s): %s\n' "${nft_fam}" "${nft_tbl}" "${nft_ch}" "${opened}"
+            fi
+        fi
+    fi
+}
+
+open_linux_firewall
+
 systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
 systemctl restart "${SERVICE_NAME}.socket"
 systemctl start "${SERVICE_NAME}.service"
@@ -1190,6 +1341,38 @@ fi
 install -d -m 0755 /usr/local/etc/confusshion
 printf '%s\n' "${PERSONA_NAME}" > /usr/local/etc/confusshion/persona
 chmod 0644 /usr/local/etc/confusshion/persona
+
+open_freebsd_firewall() {
+    if [ -z "${ACTIVE_PORTS}" ]; then
+        return 0
+    fi
+    if command -v pfctl >/dev/null 2>&1 && pfctl -s info 2>/dev/null | grep -q '^Status: Enabled'; then
+        if pfctl -s Anchors 2>/dev/null | grep -Eq "(^|[[:space:]])${SERVICE_NAME}([[:space:]]|$)"; then
+            pf_ports=""
+            for p in ${ACTIVE_PORTS}; do
+                if [ -n "${p}" ] && [ "${p}" -gt 0 ]; then
+                    pf_ports="${pf_ports:+${pf_ports}, }${p}"
+                fi
+            done
+            if [ -n "${pf_ports}" ]; then
+                printf 'pass in quick proto tcp to any port { %s } keep state\n' "${pf_ports}" \
+                    | pfctl -a "${SERVICE_NAME}" -f - >/dev/null 2>&1 \
+                    && printf '==> Updated active pf anchor "%s" for tcp ports: %s\n' "${SERVICE_NAME}" "${pf_ports}"
+            fi
+        else
+            printf 'note: pf is enabled on %s; ensure tcp ports (%s) are allowed in /etc/pf.conf (or add '\''anchor "%s"'\'').\n' \
+                "$(hostname)" "${ACTIVE_PORTS}" "${SERVICE_NAME}" >&2
+        fi
+        return 0
+    fi
+    if [ "$(sysctl -n net.inet.ip.fw.enable 2>/dev/null || printf 0)" = "1" ] && command -v ipfw >/dev/null 2>&1; then
+        if ipfw list 2>/dev/null | grep -Eq '[[:space:]](deny|reject|unreach)[[:space:]]'; then
+            printf 'note: ipfw is enabled on %s; ensure tcp ports (%s) are allowed.\n' "$(hostname)" "${ACTIVE_PORTS}" >&2
+        fi
+    fi
+}
+
+open_freebsd_firewall
 
 service "${SERVICE_NAME}" start
 sleep 1

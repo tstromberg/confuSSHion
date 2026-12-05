@@ -192,10 +192,14 @@ func logLLMFallback(
 	sess *store.Session, p *shell.Proc, promptBytes, replyBytes int,
 	elapsed time.Duration, reply llmExecReply, cached bool, callNum int,
 ) {
+	persona, host := "", ""
+	if sess != nil {
+		persona, host = sess.Env, sess.Hostname
+	}
 	klog.Infof(
-		"session[%s] llm fallback path=%q args=%q prompt_bytes=%d reply_bytes=%d "+
+		"session[%s] llm fallback persona=%q host=%q path=%q args=%q prompt_bytes=%d reply_bytes=%d "+
 			"elapsed=%s exit=%d cached=%v call=%d/%d stdout=%q stderr=%q files=%d",
-		sessionID(sess), p.Path, p.Args, promptBytes, replyBytes,
+		sessionID(sess), persona, host, p.Path, p.Args, promptBytes, replyBytes,
 		elapsed, reply.Exit, cached, callNum, maxSessionLLMCalls,
 		previewText(reply.Stdout, maxLogOutput), previewText(reply.Stderr, maxLogOutput), len(reply.Files),
 	)

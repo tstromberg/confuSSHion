@@ -364,12 +364,13 @@ func (h *Holodeck) runTelnetSession(
 
 	onStart := func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
-		klog.V(2).Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
+		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, cmd)
 		h.notifyCommand(sess, cmd)
 	}
 	onCmd := func(cmd, output string, exitCode int) {
-		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
-			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
+		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
+			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 	}
 
@@ -404,7 +405,8 @@ func (h *Holodeck) runTelnetSession(
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd
 	sh.OnUnsupported = func(kind, detail string) {
-		klog.V(2).Infof("session[%s] unsupported shell construct kind=%q detail=%q", sess.SID, kind, previewText(detail, 256))
+		klog.V(2).Infof("session[%s] unsupported shell construct persona=%q host=%q kind=%q detail=%q",
+			sess.SID, sess.Env, sess.Hostname, kind, previewText(detail, 256))
 		if h.store == nil || unsupportedCount.Add(1) > 64 {
 			return
 		}
