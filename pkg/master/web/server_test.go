@@ -245,7 +245,7 @@ func TestSessionsPaginationPreservesFilters(t *testing.T) {
 
 	// Page 1 (limit=2): must show Next link preserving password=hunter2 and offset=2, no Prev link.
 	w1 := httptest.NewRecorder()
-	h.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&limit=2", http.NoBody))
+	h.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&repeats=1&limit=2", http.NoBody))
 	if w1.Code != http.StatusOK {
 		t.Fatalf("page 1 status %d", w1.Code)
 	}
@@ -256,7 +256,7 @@ func TestSessionsPaginationPreservesFilters(t *testing.T) {
 
 	// Page 2 (offset=2, limit=2): must show Prev link without offset, and no Next link (only 1 remaining row).
 	w2 := httptest.NewRecorder()
-	h.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&limit=2&offset=2", http.NoBody))
+	h.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&repeats=1&limit=2&offset=2", http.NoBody))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("page 2 status %d", w2.Code)
 	}

@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -8,7 +9,11 @@ import (
 )
 
 func TestAliases(t *testing.T) {
-	fsys := &vfs.FS{Base: vfs.NewBase(nil), Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	base, err := vfs.NewBase(map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
 	var out strings.Builder
 	s := New(fsys, 100, "/", nil)
 	s.Aliases = map[string]string{}

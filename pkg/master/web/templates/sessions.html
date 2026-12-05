@@ -21,6 +21,7 @@
         <option value="errors" {{if eq $f.Sort "errors"}}selected{{end}}>most errors</option>
       </select></label>
       <label><input type="checkbox" name="interesting" value="1" {{if $f.InterestingOnly}}checked{{end}}> skip empty logins</label>
+      <label><input type="checkbox" name="repeats" value="1" {{if not $f.Dedupe}}checked{{end}}> show repeats</label>
       {{if $f.Badge}}<input type="hidden" name="badge" value="{{$f.Badge}}">{{end}}
       {{if $f.PersonalityHash}}<input type="hidden" name="bot" value="{{$f.PersonalityHash}}">{{end}}
       {{if $f.Client}}<input type="hidden" name="client" value="{{$f.Client}}">{{end}}
@@ -49,7 +50,7 @@
       {{range .Sessions}}
       <tr>
         <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
-        <td><a href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a></td>
+        <td><a href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a>{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><span class="muted">{{proto .AuthMethod}}</span> <code>{{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></td>
         <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>

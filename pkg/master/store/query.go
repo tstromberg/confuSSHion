@@ -392,7 +392,23 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		args = append(args, q)
 	}
 
+	var cond string
+	if len(where) > 0 {
+		cond = " WHERE " + strings.Join(where, " AND ")
+	}
 	var sb strings.Builder
+	repeats, dedupe := "1", ""
+	if filter.Dedupe {
+		sb.WriteString(`
+		WITH matched AS (
+			SELECT s.id AS id,
+			       ROW_NUMBER() OVER (PARTITION BY s.hostname, s.env, s.interaction_hash ORDER BY s.start_time DESC, s.id) AS rn,
+			       COUNT(*) OVER (PARTITION BY s.hostname, s.env, s.interaction_hash) AS repeats
+			FROM sessions s
+			LEFT JOIN personalities p ON p.hash = s.personality_hash` + cond + `
+		)`)
+		repeats, dedupe, cond = "matched.repeats", " JOIN matched ON matched.id = s.id AND matched.rn = 1", ""
+	}
 	sb.WriteString(`
 		SELECT s.id, s.sensor, s.sid, s.env, s.hostname, s.os, s.arch,
 		       s.user, s.auth_method, s.password, s.client_version,
@@ -400,14 +416,10 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
 		       s.comedy_score, s.personality_hash, s.is_new_species,
 		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
-		       COALESCE(p.sightings, 0), COALESCE(er.title, '')
-		FROM sessions s
+		       COALESCE(p.sightings, 0), COALESCE(er.title, ''), ` + repeats + `
+		FROM sessions s` + dedupe + `
 		LEFT JOIN personalities p ON p.hash = s.personality_hash
-		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env`)
-	if len(where) > 0 {
-		sb.WriteString(" WHERE ")
-		sb.WriteString(strings.Join(where, " AND "))
-	}
+		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env` + cond)
 	switch filter.Sort {
 	case "funny", "score":
 		sb.WriteString(" ORDER BY s.comedy_score DESC, s.start_time DESC")
@@ -439,6 +451,7 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 			&sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.CommandCount, &sess.ErrorCount,
 			&sess.ComedyScore, &sess.PersonalityHash, &isNew,
 			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount, &sess.SessionTitle,
+			&sess.Repeats,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan session row: %w", err)

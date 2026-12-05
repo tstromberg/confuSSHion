@@ -48,7 +48,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 	view := r.URL.Query().Get("view")
 	proto := store.NormalizeProto(r.URL.Query().Get("proto"))
-	filter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Limit: frontPageCards}
+	filter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Dedupe: true, Limit: frontPageCards}
 	switch view {
 	case "funny":
 		filter.Sort = "funny"
@@ -190,7 +190,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 
 	var others []*store.Session
 	if sess.PersonalityHash != "" {
-		sibFilter := &store.SessionFilter{PersonalityHash: sess.PersonalityHash, Limit: 40}
+		sibFilter := &store.SessionFilter{PersonalityHash: sess.PersonalityHash, Dedupe: true, Limit: 40}
 		siblings, sibErr := s.store.ListSessions(r.Context(), sibFilter)
 		if sibErr != nil {
 			klog.Warningf("session %s siblings: %v", sess.ID, sibErr)
@@ -367,6 +367,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		Query:           strings.TrimSpace(q.Get("q")),
 		Sort:            strings.TrimSpace(q.Get("sort")),
 		InterestingOnly: q.Get("interesting") == "1",
+		Dedupe:          q.Get("repeats") != "1",
 		Limit:           pageSize + 1, // fetch 1 extra row to know accurately if a next page exists
 		Offset:          max(offset, 0),
 	}
@@ -459,7 +460,7 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 		s.renderNotFound(w, r)
 		return
 	}
-	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Limit: 40})
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Dedupe: true, Limit: 40})
 	if err != nil {
 		klog.Warningf("bot %s sightings: %v", hash, err)
 	}
@@ -488,7 +489,7 @@ func (s *Server) handleSuspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading suspect", http.StatusInternalServerError)
 		return
 	}
-	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{IP: ip, InterestingOnly: true, Limit: frontPageCards})
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{IP: ip, InterestingOnly: true, Dedupe: true, Limit: frontPageCards})
 	if err != nil {
 		klog.Warningf("suspect %s sessions: %v", ip, err)
 	}
@@ -567,6 +568,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Hostname:        host,
 		OS:              env,
 		InterestingOnly: q.Get("all") != "1",
+		Dedupe:          q.Get("repeats") != "1",
 		Sort:            strings.TrimSpace(q.Get("sort")),
 		Limit:           pageSize + 1,
 		Offset:          max(offset, 0),

@@ -95,14 +95,16 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 			auth_method, password, public_key, client_version, remote_addr, remote_ip,
 			local_addr, login_command, start_time, end_time, duration_ms, llm_calls,
 			rx_bytes, tx_bytes, command_count, error_count, comedy_score,
-			personality_hash, exact_hash, opening_hash, is_new_species, ingested_at, login_count
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1)`,
+			personality_hash, exact_hash, opening_hash, is_new_species, ingested_at, login_count,
+			interaction_hash
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?)`,
 		sessionID, bundle.Sensor, bundle.SID, bundle.ConnectionID, bundle.Env, bundle.Hostname,
 		bundle.OS, bundle.Arch, bundle.User, bundle.AuthUser, bundle.AuthMethod, bundle.Password,
 		bundle.PublicKey, bundle.ClientVersion, bundle.RemoteAddr, bundle.RemoteIP,
 		bundle.LocalAddr, bundle.LoginCommand, startTS.Unix(), endTS.Unix(), durMS,
 		bundle.LLMCalls, bundle.RXBytes, bundle.TXBytes, fp.CommandCount, assess.ErrorCount,
 		assess.ComedyScore, fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, now.Unix(),
+		fingerprint.Interaction(bundle),
 	)
 	if err != nil {
 		return "", false, fmt.Errorf("insert session %s: %w", sessionID, err)

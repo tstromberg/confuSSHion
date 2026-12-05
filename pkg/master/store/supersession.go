@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+	"k8s.io/klog/v2"
 )
 
 // SessionLogin records one underlying raw SSH session merged into a supersession.
@@ -602,10 +603,11 @@ func recomputeSessionTx(
 			comedy_score = ?,
 			personality_hash = ?,
 			exact_hash = ?,
-			opening_hash = ?
+			opening_hash = ?,
+			interaction_hash = ?
 		WHERE id = ?`,
 		fp.CommandCount, assess.ErrorCount, assess.ComedyScore,
-		fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, sessionID,
+		fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, fingerprint.Interaction(combined), sessionID,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("update recomputed session %s: %w", sessionID, err)
@@ -654,6 +656,52 @@ func recomputeSessionTx(
 		}
 	}
 	return &fp, &assess, nil
+}
+
+// backfillInteractions hashes the sessions recorded before interaction
+// hashes were.
+func (s *Store) backfillInteractions(ctx context.Context) (err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin interaction backfill: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = tx.Rollback() //nolint:errcheck // best-effort rollback on error
+		}
+	}()
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE interaction_hash = ''`)
+	if err != nil {
+		return fmt.Errorf("find unhashed sessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return fmt.Errorf("scan unhashed session: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return fmt.Errorf("find unhashed sessions: %w", err)
+	}
+	for _, id := range ids {
+		bundle, loadErr := loadCombinedBundleTx(ctx, tx, id)
+		if loadErr != nil {
+			return loadErr
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE sessions SET interaction_hash = ? WHERE id = ?`, fingerprint.Interaction(bundle), id); err != nil {
+			return fmt.Errorf("hash session %s: %w", id, err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit interaction backfill: %w", err)
+	}
+	if len(ids) > 0 {
+		klog.Infof("hashed the interactions of %d earlier sessions", len(ids))
+	}
+	return nil
 }
 
 // reconcilePersonalityTx recalculates aggregate counters for hash from sessions,

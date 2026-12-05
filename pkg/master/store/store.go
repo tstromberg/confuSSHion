@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 	is_new_species   INTEGER NOT NULL DEFAULT 0,
 	ingested_at      INTEGER NOT NULL,
 	login_count      INTEGER NOT NULL DEFAULT 1,
+	interaction_hash TEXT NOT NULL DEFAULT '',
 	UNIQUE(sensor, sid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_time DESC);
@@ -364,6 +365,7 @@ type Session struct {
 	ErrorCount         int
 	ComedyScore        int
 	PersonalityCount   int
+	Repeats            int // in a deduplicated listing, sessions this one stands for
 	IsNewSpecies       bool
 }
 
@@ -386,6 +388,9 @@ type SessionFilter struct {
 	Offset          int
 	InterestingOnly bool
 	UniqueSpecies   bool
+	// Dedupe lists each interaction once per honeypot: the newest matching
+	// session, with Repeats counting all of them.
+	Dedupe bool
 }
 
 // NormalizeProto canonicalizes a user-supplied protocol filter to one of
@@ -600,6 +605,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := st.maybeCompactSessions(ctx); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	if err := st.backfillInteractions(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	return st, nil
 }
 
@@ -611,6 +619,11 @@ func ensureSupersessionColumns(ctx context.Context, db *sql.DB) error {
 	if !sessCols["login_count"] {
 		if _, err := db.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN login_count INTEGER NOT NULL DEFAULT 1`); err != nil {
 			return fmt.Errorf("migrate sessions.login_count: %w", err)
+		}
+	}
+	if !sessCols["interaction_hash"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE sessions ADD COLUMN interaction_hash TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("migrate sessions.interaction_hash: %w", err)
 		}
 	}
 	evCols, err := listTableColumns(ctx, db, "events")
