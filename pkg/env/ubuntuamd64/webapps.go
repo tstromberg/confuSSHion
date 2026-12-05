@@ -5,12 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -29,6 +31,8 @@ const (
 //   - Kestra on the distribution's OpenJDK 21 (8080/8081)
 //   - Apache serving an unfinished Movable Type (8000), bound to the host
 //     address because the inference worker's docker-proxy holds 127.0.0.1:8000
+//   - Docker CE from Docker's apt repository, its API opened on 2375 by a
+//     systemd drop-in so the training notebooks could reach it
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mb = metabase.New(&metabase.Install{
 		Started:  e.BootTime.Add(41 * time.Second),
@@ -111,6 +115,46 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	}
 	debianriscv.EnableApacheSite(nodes, "movabletype", installed)
 
+	e.docker = dockerapi.New(&dockerapi.Install{
+		Started: e.BootTime.Add(19 * time.Second),
+		// Docker CE 27.3.1 and the components its packages ship. The commit
+		// IDs, Go version, and build time are from memory and unverified.
+		Engine: dockerapi.Engine{
+			BuildTime: time.Date(2024, 9, 20, 11, 41, 0, 0, time.UTC),
+			Platform:  "Docker Engine - Community", Version: "27.3.1", APIVersion: "1.47", MinAPIVersion: "1.24",
+			GitCommit: "41ca978", ClientCommit: "ce12230", GoVersion: "go1.22.7",
+			Containerd: "1.7.22", ContainerdCommit: "7f7fdf5fed64eb6a7caf99b3e12efcf9d60e311c",
+			Runc: "1.1.14", RuncCommit: "v1.1.14-0-g2c9f560", Init: "0.19.0", InitCommit: "de40ad0",
+			Buildx: "v0.17.1", Compose: "v2.29.7",
+		},
+		Hostname: e.Config.Hostname, OS: "Ubuntu 24.04.5 LTS", OSVersion: "24.04", Kernel: kernelRelease, Arch: "x86_64",
+		Dockerd:   "/usr/bin/dockerd",
+		Args:      "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock",
+		ExecStart: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+		Files: map[string]string{
+			"/etc/systemd/system/docker.service.d/override.conf": "[Service]\nExecStart=\n" +
+				"ExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock\n",
+			"/etc/docker/daemon.json": "{\n    \"runtimes\": {\n        \"nvidia\": {\n            \"args\": [],\n" +
+				"            \"path\": \"nvidia-container-runtime\"\n        }\n    }\n}\n",
+		},
+		Security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
+		Runtimes: []string{"nvidia"},
+		Images: []dockerapi.Image{
+			{Ref: "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime", Size: 8_420_000_000, Created: e.BootTime.AddDate(0, -2, 0)},
+			{Ref: "nvidia/cuda:12.4.1-base-ubuntu22.04", Cmd: []string{"/bin/bash"}, Size: 243_000_000, Created: e.BootTime.AddDate(0, -3, -9)},
+			{Ref: "alpine:latest", Cmd: []string{"/bin/sh"}, Size: 7_830_000, Created: e.BootTime.AddDate(0, 0, -41)},
+		},
+		Containers: []dockerapi.Container{{
+			Created: e.BootTime.Add(16*24*time.Hour - 3*time.Minute), Started: e.BootTime.Add(16 * 24 * time.Hour),
+			Name: "inference-worker", Image: "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime",
+			Cmd:   []string{"python3", "-m", "vllm.entrypoints.openai.api_server", "--model", "/models/llama-3.1-8b-instruct", "--port", "8000"},
+			Ports: []dockerapi.PortMap{{HostIP: "127.0.0.1", HostPort: 8000, Port: 8000}},
+			IP:    "172.17.0.2", Comm: "python3", ShimPID: 1006, PID: 1027, RSSKB: 6_214_880, VSZKB: 41_203_116,
+		}},
+		MemTotal: memTotalKB * 1024, NCPU: cpuCores, GID: 998, PID: 944, ContainerdPID: 880,
+	})
+	e.docker.Seed(nodes, e.BootTime.AddDate(0, 0, -44))
+
 	e.Units = append(e.Units,
 		debianriscv.Unit{
 			Name: "apache2.service", Load: "loaded", Active: "active", Sub: "running",
@@ -131,9 +175,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	)
 }
 
-// webDaemons returns every web application's processes.
+// webDaemons returns every web application's processes, and PostgreSQL's.
 func (e *Env) webDaemons() []webapp.Daemon {
-	return append([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons()...)
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -151,6 +195,11 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 			s.Backlog = 4096
 		case e.mt.Port:
 			s.Addr, s.FD = e.Config.IPv4, 3
+		case dockerapi.Port:
+			s.Addr, s.Backlog = "0.0.0.0", 4096
+		case pgsql.Port:
+			socks = append(socks, e.pgSockets(l)...)
+			continue
 		default:
 		}
 		socks = append(socks, s)
@@ -167,5 +216,5 @@ func (e *Env) WebSites() []webapp.Site {
 	for i := range mt {
 		mt[i].Addr = e.Config.IPv4 // docker-proxy holds 127.0.0.1:8000
 	}
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt)
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites())
 }

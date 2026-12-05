@@ -5,6 +5,7 @@ package atomdrift
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -65,6 +66,7 @@ func (f Finding) CritLabel() string {
 // Verdict holds the parsed top-level fields and raw JSON of a Beamline answer.
 type Verdict struct {
 	Status         string    `json:"status"`
+	PURL           string    `json:"purl,omitempty"`
 	SHA256         string    `json:"sha256,omitempty"`
 	Severity       string    `json:"severity,omitempty"`
 	Cause          string    `json:"cause,omitempty"`
@@ -204,15 +206,19 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 	// already has this payload. When an observed provenance URL is present on an
 	// already-known hash (and fits in the buffered upload tier), still POST with
 	// ?url= so Hopper backfills fetch.url without marking it NewToAtomdrift.
-	lookup, err := c.lookupWithRetry(ctx, hexHash)
+	lookup, err := c.lookupWithRetry(ctx, "sha256="+hexHash)
 	if err != nil {
 		return nil, err
+	}
+	query := ""
+	if cleanURL != "" {
+		query = "url=" + url.QueryEscape(cleanURL)
 	}
 	if lookup.Status != "unanalyzed" {
 		if cleanURL != "" && len(data) <= maxDirectUploadWithURLSize {
 			klog.Infof("atomdrift backfilling url for known sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
 				hexHash, cleanName, cleanURL, len(data), c.BaseURL)
-			if updated, upErr := c.uploadWithRetry(ctx, cleanName, cleanURL, data); upErr == nil && updated != nil {
+			if updated, upErr := c.analyzeWithRetry(ctx, query, cleanName, data); upErr == nil && updated != nil {
 				updated.Uploaded = true
 				updated.Filename = cleanName
 				updated.URL = cleanURL
@@ -225,7 +231,7 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 	}
 	klog.Infof("atomdrift uploading new sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
 		hexHash, cleanName, cleanURL, len(data), c.BaseURL)
-	uploaded, err := c.uploadWithRetry(ctx, cleanName, cleanURL, data)
+	uploaded, err := c.analyzeWithRetry(ctx, query, cleanName, data)
 	if err != nil {
 		return nil, err
 	}
@@ -236,10 +242,30 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 	return uploaded, nil
 }
 
-func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict, error) {
+// AnalyzePURL looks up the release purl names and, if unanalyzed, has
+// Beamline fetch and analyze it, so a public artifact such as a container
+// image is judged without its bytes passing through here.
+func (c *Client) AnalyzePURL(ctx context.Context, purl string) (*Verdict, error) {
+	query := "purl=" + url.QueryEscape(purl)
+	lookup, err := c.lookupWithRetry(ctx, query)
+	if err != nil || lookup.Status != "unanalyzed" {
+		return lookup, err
+	}
+	klog.Infof("atomdrift analyzing new release purl=%q -> %s/v1/analyze", purl, c.BaseURL)
+	v, err := c.analyzeWithRetry(ctx, query, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	v.NewToAtomdrift = v.Status == "analyzed"
+	return v, nil
+}
+
+// lookupWithRetry asks /v1/lookup about the artifact query names, such as
+// "sha256=…" or "purl=…".
+func (c *Client) lookupWithRetry(ctx context.Context, query string) (*Verdict, error) {
 	var lastErr error
 	for attempt := range maxAttempts {
-		res, err := c.lookupOnce(ctx, hexHash)
+		res, err := c.lookupOnce(ctx, query)
 		if err == nil && !res.retryable {
 			return res.verdict, nil
 		}
@@ -257,10 +283,12 @@ func (c *Client) lookupWithRetry(ctx context.Context, hexHash string) (*Verdict,
 	return nil, lastErr
 }
 
-func (c *Client) uploadWithRetry(ctx context.Context, filename, sourceURL string, data []byte) (*Verdict, error) {
+// analyzeWithRetry posts to /v1/analyze with query, and data as the body
+// unless it is nil.
+func (c *Client) analyzeWithRetry(ctx context.Context, query, filename string, data []byte) (*Verdict, error) {
 	var lastErr error
 	for attempt := range maxAttempts {
-		res, err := c.uploadOnce(ctx, filename, sourceURL, data)
+		res, err := c.analyzeOnce(ctx, query, filename, data)
 		if err == nil && !res.retryable {
 			return res.verdict, nil
 		}
@@ -284,8 +312,8 @@ type attemptResult struct {
 	retryable  bool
 }
 
-func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult, error) {
-	reqURL := c.BaseURL + "/v1/lookup?sha256=" + hexHash + "&follow=all"
+func (c *Client) lookupOnce(ctx context.Context, query string) (attemptResult, error) {
+	reqURL := c.BaseURL + "/v1/lookup?" + query + "&follow=all"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
 	if err != nil {
 		return attemptResult{}, err
@@ -301,17 +329,23 @@ func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult,
 	return handleStatusAndJSON(resp)
 }
 
-func (c *Client) uploadOnce(ctx context.Context, filename, sourceURL string, data []byte) (attemptResult, error) {
+func (c *Client) analyzeOnce(ctx context.Context, query, filename string, data []byte) (attemptResult, error) {
 	reqURL := c.BaseURL + "/v1/analyze?follow=all"
-	if sourceURL != "" {
-		reqURL += "&url=" + url.QueryEscape(sourceURL)
+	if query != "" {
+		reqURL += "&" + query
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(data))
+	body := io.Reader(http.NoBody)
+	if data != nil {
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, body)
 	if err != nil {
 		return attemptResult{}, err
 	}
-	req.ContentLength = int64(len(data))
-	req.Header.Set("Content-Type", "application/octet-stream")
+	if data != nil {
+		req.ContentLength = int64(len(data))
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
 	if filename != "" {
 		req.Header.Set("X-Filename", filename)
 	}
@@ -508,6 +542,7 @@ func sanitizeSourceURL(raw string) string {
 }
 
 type uploadJob struct {
+	purl      string // a release for Beamline to fetch, in place of data
 	path      string
 	filename  string
 	sourceURL string
@@ -574,33 +609,45 @@ func (u *Uploader) EnqueueSample(filename, sourceURL string, digest, data []byte
 		return false
 	}
 	cleanURL := sanitizeSourceURL(sourceURL)
-	dedupeKey := hex.EncodeToString(digest) + "|" + cleanURL
+	return u.enqueue(hex.EncodeToString(digest)+"|"+cleanURL, uploadJob{
+		path:      filename,
+		filename:  sanitizeFilename(filename),
+		sourceURL: cleanURL,
+		sha256:    append([]byte(nil), digest...),
+		data:      append([]byte(nil), data...),
+	})
+}
+
+// EnqueuePURL schedules the release purl names, such as a container image,
+// for Beamline to look up and, if new, fetch and analyze, unless it was
+// already queued or the queue is full.
+func (u *Uploader) EnqueuePURL(purl string) bool {
+	if u == nil || u.client == nil || purl == "" {
+		return false
+	}
+	return u.enqueue("purl|"+purl, uploadJob{purl: purl})
+}
+
+// enqueue queues job unless key was already queued or the queue is full.
+func (u *Uploader) enqueue(key string, job uploadJob) bool {
 	u.mu.Lock()
-	if u.seen[dedupeKey] {
+	if u.seen[key] {
 		u.mu.Unlock()
 		return false
 	}
 	if len(u.seen) >= maxSeenHashes {
 		clear(u.seen)
 	}
-	u.seen[dedupeKey] = true
+	u.seen[key] = true
 	u.mu.Unlock()
-
-	job := uploadJob{
-		path:      filename,
-		filename:  sanitizeFilename(filename),
-		sourceURL: cleanURL,
-		sha256:    append([]byte(nil), digest...),
-		data:      append([]byte(nil), data...),
-	}
 	select {
 	case u.queue <- job:
 		return true
 	default:
 		u.mu.Lock()
-		delete(u.seen, dedupeKey)
+		delete(u.seen, key)
 		u.mu.Unlock()
-		klog.Warningf("atomdrift upload queue full; dropping %s", dedupeKey)
+		klog.Warningf("atomdrift upload queue full; dropping %s", key)
 		return false
 	}
 }
@@ -616,6 +663,10 @@ func (u *Uploader) worker(ctx context.Context) {
 	for job := range u.queue {
 		if ctx.Err() != nil {
 			return
+		}
+		if job.purl != "" {
+			u.analyzePURL(ctx, job.purl)
+			continue
 		}
 		hexHash := hex.EncodeToString(job.sha256)
 		verdict, err := u.client.AnalyzeSample(ctx, job.filename, job.sourceURL, job.data)
@@ -640,8 +691,31 @@ func (u *Uploader) worker(ctx context.Context) {
 	}
 }
 
+// analyzePURL has Beamline judge the release purl names. Its verdict goes to
+// onVerdict under the digest of the bytes Beamline analyzed, if it names one.
+func (u *Uploader) analyzePURL(ctx context.Context, purl string) {
+	verdict, err := u.client.AnalyzePURL(ctx, purl)
+	if err != nil {
+		klog.Errorf("atomdrift lookup purl=%q outcome=error reason=%q", purl, err.Error())
+		return
+	}
+	verdict.PURL = cmp.Or(verdict.PURL, purl)
+	action := "lookup_hit"
+	if verdict.NewToAtomdrift {
+		action = "analyzed"
+	}
+	logVerdict(action, verdict.SHA256, verdict)
+	digest, err := hex.DecodeString(verdict.SHA256)
+	if err == nil && len(digest) == sha256.Size && u.onVerdict != nil {
+		u.onVerdict(digest, verdict)
+	}
+}
+
 func logVerdict(action, hexHash string, v *Verdict) {
 	var extra strings.Builder
+	if v.PURL != "" {
+		fmt.Fprintf(&extra, " purl=%q", v.PURL)
+	}
 	if v.URL != "" {
 		fmt.Fprintf(&extra, " url=%q", v.URL)
 	}

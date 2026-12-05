@@ -283,6 +283,7 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"debian-riscv", "Debian GNU/Linux 13 (trixie) riscv64", "debian"},
 		{"ubuntu-amd64", "Ubuntu 24.04.5 LTS x86_64", "ubuntu"},
 		{"fedora", "Fedora Linux 42 (Server Edition) x86_64", "fedora"},
+		{"openeuler-loongarch", "openEuler 24.03 (LTS) loongarch64", "openeuler"},
 		{"rhel", "Red Hat Enterprise Linux 9", "rhel"},
 		{"gentoo", "Gentoo Linux", "gentoo"},
 		{"wolfi", "Wolfi Linux", "wolfi"},
@@ -611,6 +612,9 @@ func TestProtocolFilter(t *testing.T) {
 		{"s-telnet-1", "telnet", "198.51.100.2"},
 		{"s-http-1", "http/netlink-gpon-rce", "198.51.100.3"},
 		{"s-https-1", "https/metabase-validate", "198.51.100.4"},
+		{"s-pg-1", "pgsql/password", "198.51.100.5"},
+		{"s-docker-1", "docker/api", "198.51.100.6"},
+		{"s-docker-2", "http/docker-exec", "198.51.100.7"},
 	}
 	for i, s := range seed {
 		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
@@ -642,14 +646,16 @@ func TestProtocolFilter(t *testing.T) {
 	h := srv.Handler()
 
 	cases := []struct {
-		proto  string
-		wantIP string
-		hideIP []string
+		proto   string
+		wantIPs []string
+		hideIPs []string
 	}{
-		{"ssh", "198.51.100.1", []string{"198.51.100.2", "198.51.100.3", "198.51.100.4"}},
-		{"telnet", "198.51.100.2", []string{"198.51.100.1", "198.51.100.3", "198.51.100.4"}},
-		{"http", "198.51.100.3", []string{"198.51.100.1", "198.51.100.2", "198.51.100.4"}},
-		{"https", "198.51.100.4", []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}},
+		{"ssh", []string{"198.51.100.1"}, []string{"198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5", "198.51.100.6", "198.51.100.7"}},
+		{"telnet", []string{"198.51.100.2"}, []string{"198.51.100.1", "198.51.100.3", "198.51.100.4", "198.51.100.5", "198.51.100.6", "198.51.100.7"}},
+		{"http", []string{"198.51.100.3"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.4", "198.51.100.5", "198.51.100.6", "198.51.100.7"}},
+		{"https", []string{"198.51.100.4"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.5", "198.51.100.6", "198.51.100.7"}},
+		{"postgres", []string{"198.51.100.5"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.6", "198.51.100.7"}},
+		{"docker", []string{"198.51.100.6", "198.51.100.7"}, []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4", "198.51.100.5"}},
 	}
 	for _, tc := range cases {
 		for _, target := range []string{"/sessions?proto=" + tc.proto, "/?view=all&proto=" + tc.proto} {
@@ -659,14 +665,101 @@ func TestProtocolFilter(t *testing.T) {
 				t.Fatalf("GET %s => %d", target, rec.Code)
 			}
 			body := rec.Body.String()
-			if !strings.Contains(body, tc.wantIP) {
-				t.Errorf("GET %s missing expected IP %s", target, tc.wantIP)
+			for _, want := range tc.wantIPs {
+				if !strings.Contains(body, want) {
+					t.Errorf("GET %s missing expected IP %s", target, want)
+				}
 			}
-			for _, bad := range tc.hideIP {
+			for _, bad := range tc.hideIPs {
 				if strings.Contains(body, bad) {
 					t.Errorf("GET %s unexpectedly included IP %s", target, bad)
 				}
 			}
 		}
+	}
+}
+
+func TestSessionEncounterTitleAndOtherSightings(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	ts := time.Date(2026, 12, 5, 16, 40, 0, 0, time.UTC)
+	vaxID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s1", SID: "vax-1", Env: "netbsd-vax", Hostname: "vaxstation-01",
+		OS: "NetBSD 10.1/vax", Arch: "vax", User: "ubuntu", Password: "ubuntu",
+		RemoteIP: "165.140.158.172", StartTime: ts, EndTime: ts.Add(2 * time.Second),
+		Events: []ingest.Event{
+			{TS: ts, Kind: "cmd", Input: "lspci | grep VGA", Output: "sh: lspci: not found\n", ExitCode: 127},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest vax: %v", err)
+	}
+	winID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s2", SID: "win-1", Env: "windows11", Hostname: "WORKSTATION-01",
+		OS: "Microsoft Windows 11 Pro", Arch: "amd64", User: "deploy", Password: "deploy",
+		RemoteIP: "165.140.158.172", StartTime: ts.Add(time.Minute), EndTime: ts.Add(time.Minute + 2*time.Second),
+		Events: []ingest.Event{
+			{TS: ts.Add(time.Minute), Kind: "cmd", Input: "lspci | grep VGA", Output: "'lspci' is not recognized\n", ExitCode: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest win: %v", err)
+	}
+	winSess, err := st.GetSession(ctx, winID)
+	if err != nil {
+		t.Fatalf("get win session: %v", err)
+	}
+	if err := st.SaveRoast(ctx, &store.Personality{
+		Hash:  winSess.PersonalityHash,
+		Name:  "The Unfortunate Tourist",
+		Roast: "Sprays lspci everywhere.",
+	}); err != nil {
+		t.Fatalf("save species roast: %v", err)
+	}
+	if err := st.SaveEnvRoast(ctx, winSess.PersonalityHash, "windows11",
+		"The Unfortunate Tourist meets an open PowerShell",
+		"Tried piping lspci into grep inside Windows 11 PowerShell.",
+	); err != nil {
+		t.Fatalf("save env roast: %v", err)
+	}
+
+	srv, err := New(Config{Store: st, PublicURL: "https://bots.atomdrift.org"})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+winID, http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /s/%s => %d", winID, rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"The Unfortunate Tourist meets an open PowerShell",
+		"Tried piping lspci into grep inside Windows 11 PowerShell.",
+		"OTHER TRANSCRIPTS FROM THIS SPECIES",
+		"/s/" + vaxID,
+		"vaxstation-01",
+		"NetBSD 10.1/vax",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /s/%s missing %q", winID, want)
+		}
+	}
+
+	txtRec := httptest.NewRecorder()
+	h.ServeHTTP(txtRec, httptest.NewRequest(http.MethodGet, "/s/"+winID+".txt", http.NoBody))
+	if !strings.Contains(txtRec.Body.String(), "| ENCOUNTER  The Unfortunate Tourist meets an open PowerShell") {
+		t.Errorf("GET /s/%s.txt missing encounter title:\n%s", winID, txtRec.Body.String())
 	}
 }

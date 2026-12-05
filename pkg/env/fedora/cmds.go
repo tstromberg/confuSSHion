@@ -84,6 +84,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSestatus, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
 	reg(cmdFirewallCmd, "/usr/bin/firewall-cmd")
 	reg(cmdPodman, "/usr/bin/podman")
+	reg(e.docker.Command(), "/usr/bin/docker")
 	reg(debianriscv.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
 
 	// Networking & firewall.
@@ -125,6 +126,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr")
+	reg(debianriscv.CmdChroot, "/usr/bin/chroot", "/usr/sbin/chroot")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
@@ -157,6 +159,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
 	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/sbin/httpd")
+	e.pgCommands(reg)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -598,6 +601,8 @@ func (e *Env) procList(p *shell.Proc) []procRow {
 		d := &ds[i]
 		stat := "Ssl"
 		switch {
+		case d.Comm == "postmaster": // single-threaded, its workers too
+			stat = "Ss"
 		case d.PPID != 1:
 			stat = "Sl"
 		case d.Comm == "httpd":
@@ -810,6 +815,8 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
 			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
 	}
+	pgSS, _ := e.pgV6Socket()
+	p.Printf("%s", pgSS)
 	p.Printf("tcp   ESTAB  0      0      %s:22       10.42.8.2:50120   users:((\"sshd\",pid=1402,fd=4))\n", e.Config.IPv4)
 	return 0
 }
@@ -832,6 +839,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
 	}
+	_, pgNetstat := e.pgV6Socket()
+	p.Printf("%s", pgNetstat)
 	p.Printf("tcp        0      0 %-23s 10.42.8.2:50120         ESTABLISHED 1402/sshd\n", e.Config.IPv4+":22")
 	return 0
 }

@@ -31,6 +31,7 @@ func (s *seeder) seedUbuntu() {
 		"python3 train_v2.py --batch-size 16 --epochs 6",
 		"docker ps -a",
 		"docker system df",
+		"PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d mlflow -c '\\dt'",
 		"git status",
 		"gt status",
 		"exit",
@@ -119,6 +120,36 @@ func (s *seeder) seedUbuntu() {
 			"UUID=A1B2-C3D4                            /boot/efi   vfat umask=0077        0 1\n"+
 			"UUID=88d1e420-1c7a-4b92-9f11-4c22e81b9a03 /srv/models ext4 noatime           0 2\n"+
 			"/swap.img                                 none        swap sw                0 0\n")
+	s.putFile("/etc/apt/sources.list.d/ubuntu.sources", "root", "root", 0o644, epochInstall,
+		"Types: deb\n"+
+			"URIs: http://archive.ubuntu.com/ubuntu/\n"+
+			"Suites: noble noble-updates noble-backports\n"+
+			"Components: main restricted universe multiverse\n"+
+			"Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n"+
+			"Types: deb\n"+
+			"URIs: http://security.ubuntu.com/ubuntu/\n"+
+			"Suites: noble-security\n"+
+			"Components: main restricted universe multiverse\n"+
+			"Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n")
+	s.putFile("/etc/timezone", "root", "root", 0o644, epochInstall, "Etc/UTC\n")
+	s.putFile("/etc/systemd/timesyncd.conf", "root", "root", 0o644, epochInstall,
+		"[Time]\nNTP=ntp.ubuntu.com\nFallbackNTP=0.pool.ntp.org 1.pool.ntp.org\n")
+	s.putFile("/var/spool/cron/crontabs/root", "root", "crontab", 0o600, epochMaint,
+		"# m h  dom mon dow   command\n"+
+			"15 3 * * * /usr/bin/pg_dump -U postgres mlflow | gzip > /var/backups/mysql/mlflow_$(date +\\%F).sql.gz\n"+
+			"0 4 * * 0 /usr/bin/docker system prune -f --filter until=168h >/dev/null 2>&1\n")
+	s.putFile("/var/spool/cron/crontabs/mlops", "mlops", "crontab", 0o600, epochMaint,
+		"# m h  dom mon dow   command\n"+
+			"*/15 * * * * /usr/bin/nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,temperature.gpu "+
+			"--format=csv,noheader >> /tmp/nvidia-smi-check.log\n")
+	s.putFile("/var/log/unattended-upgrades/unattended-upgrades.log", "root", "adm", 0o640, epochRecent, fmt.Sprintf(
+		"%s INFO Starting unattended upgrades script\n"+
+			"%s INFO Allowed origins are: o=Ubuntu,a=noble-security\n"+
+			"%s INFO No packages found that can be upgraded unattended\n",
+		s.now.AddDate(0, 0, -2).Format("2006-01-02 06:25:01,104"),
+		s.now.AddDate(0, 0, -2).Format("2006-01-02 06:25:01,412"),
+		s.now.AddDate(0, 0, -2).Format("2006-01-02 06:25:04,881"),
+	))
 
 	// Enrich logs & rotated archives.
 	s.putFile("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(true, "sshd", "mlops"))
@@ -167,6 +198,10 @@ func (s *seeder) seedUbuntu() {
 		"# old profile\nalias ll='ls -la'\n")
 	s.putFile("/home/dpatel/README-handover.txt", "dpatel", "dpatel", 0o644, epochMaint,
 		"Moved remaining training scripts into /srv/models before leaving.\n-- dev\n")
+	s.putFile("/home/deploy/.bashrc", "deploy", "deploy", 0o644, epochInstall,
+		"# deploy automation profile\nalias ll='ls -alF'\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
+		"docker ps\nsystemctl status portal.service\ncurl -sI http://127.0.0.1:3000/\nexit\n")
 }
 
 func (s *seeder) seedFedora() {
@@ -183,6 +218,7 @@ func (s *seeder) seedFedora() {
 
 	s.prependOrPut("/home/ops/.bash_history", "ops", "ops", 0o600, epochToday, strings.Join([]string{
 		"uptime",
+		"docker ps -a",
 		"podman ps -a",
 		"ls -la ~/Documents",
 		"tail -n 30 /var/log/secure",
@@ -213,6 +249,14 @@ func (s *seeder) seedFedora() {
 			"- Podman rootless timers moved to ops user in October\n")
 	s.putFile("/home/ops/.bashrc", "ops", "ops", 0o644, epochInstall,
 		"# .bashrc\nalias ll='ls -alh'\nalias fw='sudo firewall-cmd --list-all'\nexport EDITOR=vim\n")
+	s.putFile("/home/ops/scripts/check-services.sh", "ops", "ops", 0o755, epochMaint, strings.Join([]string{
+		"#!/bin/bash",
+		"# Quick health check for Fedora 42 application host",
+		"set -euo pipefail",
+		"systemctl is-active sshd firewalld docker httpd metabase opsportal kestra",
+		"sestatus | grep -E 'SELinux status|Current mode'",
+		"df -h / /boot /boot/efi",
+	}, "\n")+"\n")
 
 	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
 	s.seedBoringDocs("/home/fedora/Documents", "fedora", "fedora", false)
@@ -228,9 +272,36 @@ func (s *seeder) seedFedora() {
 	s.backupConfig("/etc/selinux/config", "/etc/selinux/config.rpmorig", "#", "stock fedora selinux config")
 	s.putFile("/etc/ssh/sshd_config.rpmnew", "root", "root", 0o600, epochMaint,
 		"# OpenSSH 9.9 package default - review before replacing\nInclude /etc/ssh/sshd_config.d/*.conf\n")
+	s.putFile("/etc/locale.conf", "root", "root", 0o644, epochInstall, "LANG=\"en_US.UTF-8\"\n")
+	s.putFile("/etc/chrony.conf", "root", "root", 0o644, epochInstall,
+		"pool 2.fedora.pool.ntp.org iburst\ndriftfile /var/lib/chrony/drift\nmakestep 1.0 3\nrtcsync\n")
+	s.putFile("/etc/yum.repos.d/fedora.repo", "root", "root", 0o644, epochInstall, strings.Join([]string{
+		"[fedora]",
+		"name=Fedora $releasever - $basearch",
+		"metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-$releasever&arch=$basearch",
+		"enabled=1",
+		"gpgcheck=1",
+		"gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-$releasever-$basearch",
+	}, "\n")+"\n")
+	s.putFile("/var/spool/cron/root", "root", "root", 0o600, epochMaint,
+		"# Nightly service health check\n"+
+			"20 3 * * * /home/ops/scripts/check-services.sh >> /var/log/health-check.log 2>&1\n")
 
+	s.putFile("/var/log/messages", "root", "root", 0o600, epochToday, fmt.Sprintf(
+		"%s %s systemd[1]: Started sshd.service - OpenSSH server daemon.\n"+
+			"%s %s systemd[1]: Started firewalld.service - firewalld - dynamic firewall daemon.\n"+
+			"%s %s systemd[1]: Started docker.service - Docker Application Container Engine.\n"+
+			"%s %s systemd[1]: Starting dnf-makecache.service - dnf makecache...\n"+
+			"%s %s systemd[1]: Finished dnf-makecache.service - dnf makecache.\n",
+		formatLogTime(s.now.Add(-18*time.Hour), false), s.host,
+		formatLogTime(s.now.Add(-18*time.Hour+2*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-18*time.Hour+5*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-4*time.Hour), false), s.host,
+		formatLogTime(s.now.Add(-4*time.Hour+11*time.Second), false), s.host,
+	))
 	s.putFile("/var/log/secure", "root", "root", 0o600, epochToday, s.buildSSHNoiseLines(false, "sshd", "ops"))
 	s.putSynthetic("/var/log/secure-20261122.gz", "root", "root", 0o600, epochMaint, magicGzip, 8<<10, 26<<10)
+	s.putSynthetic("/var/log/audit/audit.log.1.gz", "root", "root", 0o600, epochMaint, magicGzip, 14<<10, 38<<10)
 	s.putFile("/var/log/dnf5.log", "root", "root", 0o644, epochMaint, fmt.Sprintf(
 		"%s [1842] INFO DNF5 version 5.2.12.0\n"+
 			"%s [1842] INFO Transaction succeeded: upgraded kernel-core, openssl-libs, openssh-server\n",
@@ -249,6 +320,283 @@ func (s *seeder) seedFedora() {
 		"systemctl status cockpit.socket\njournalctl -n 20\ndf -h\nexit\n")
 	s.putFile("/home/tnguyen/.bashrc", "tnguyen", "tnguyen", 0o644, epochInstall,
 		"# inactive account\n")
+	s.putFile("/home/tnguyen/README-handover.txt", "tnguyen", "tnguyen", 0o644, epochMaint,
+		"Handed Cockpit and httpd configs over to ops before moving teams.\n-- Tuan\n")
+	s.putFile("/home/admin/.bashrc", "admin", "admin", 0o644, epochInstall,
+		"alias ll='ls -alh'\nexport EDITOR=vim\n")
+	s.putFile("/home/admin/.bash_history", "admin", "admin", 0o600, epochRecent,
+		"sestatus\nfirewall-cmd --list-all\ndnf check-update\nexit\n")
+	s.putFile("/home/deploy/.bashrc", "deploy", "deploy", 0o644, epochInstall,
+		"alias ll='ls -alF'\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
+		"docker ps\nsystemctl status opsportal.service kestra.service\nexit\n")
+}
+
+//nolint:gosmopolitan // authentic Simplified Chinese openEuler artifacts
+func (s *seeder) seedOpenEuler() {
+	s.prependOrPut("/root/.bash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
+		"dnf check-update",
+		"lscpu",
+		"timedatectl",
+		"atune-adm list",
+		"sestatus",
+		"firewall-cmd --list-all",
+		"docker ps -a",
+		"isula ps -a",
+		"su - postgres -c \"psql -l\"",
+		"journalctl -u sshd -n 30",
+		"df -h",
+		"rpm -qa | grep -i openssl",
+		"vim /etc/ssh/sshd_config",
+	}, "\n")+"\n")
+
+	s.prependOrPut("/home/ops/.bash_history", "ops", "ops", 0o600, epochToday, strings.Join([]string{
+		"uptime",
+		"docker ps -a",
+		"isula ps -a",
+		"psql -h 127.0.0.1 -U postgres -d eulerdb -c '\\dt'",
+		"ls -la ~/Documents",
+		"tail -n 30 /var/log/secure",
+		"cat ~/运维记录.md",
+		"cat ~/loong-notes.txt",
+		"sudo dnf check-update",
+		"exit",
+	}, "\n")+"\n")
+
+	s.prependOrPut("/home/openeuler/.bash_history", "openeuler", "openeuler", 0o600, epochRecent, strings.Join([]string{
+		"uname -a",
+		"ls -la",
+		"free -h",
+		"docker images",
+		"systemctl --failed",
+		"exit",
+	}, "\n")+"\n")
+
+	peers := []string{s.jumpIP, s.peerIP(1), s.peerIP(14), "euler-repo.corp.local"}
+	s.seedSSHKnownHosts("/root/.ssh", "root", "root", peers)
+	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "ops", peers)
+	s.seedUnixDotfiles("/root", "root", "root", "bash")
+	s.seedUnixDotfiles("/home/ops", "ops", "ops", "bash")
+	s.seedUnixDotfiles("/home/openeuler", "openeuler", "openeuler", "bash")
+
+	s.putFile("/home/ops/loong-notes.txt", "ops", "ops", 0o644, epochRecent,
+		"openEuler 24.03 LTS LoongArch64 ("+s.host+") notes:\n"+
+			"- Hardware: Loongson-3C5000 16-core server (7A2000 bridge)\n"+
+			"- SELinux stays enforcing; run restorecon -Rv after editing /etc configs\n"+
+			"- Docker & iSulad pull loongarch64 images via hub.oepkgs.net\n"+
+			"- PostgreSQL 16 (eulerdb) listens on :5432 with Asia/Shanghai timezone\n")
+	s.putFile("/home/ops/运维记录.md", "ops", "ops", 0o644, epochRecent, strings.Join([]string{
+		"# " + s.host + " 龙芯 3C5000 节点运维记录",
+		"",
+		"## 2026-11-18 — 例行巡检与软件更新",
+		"- 系统：openEuler 24.03 (LTS) loongarch64，内核 `6.6.0-28.0.0.34.oe2403.loongarch64`",
+		"- 硬件检查：Loongson-3C5000 16核温度正常，NVMe 健康度 99%，内存 64G 余量充足",
+		"- 容器引擎：Docker 24.0.9 + iSulad 2.1.5 均运行正常，镜像加速已切至 `hub.oepkgs.net`",
+		"- 待办：CI 联调结束后关闭 Docker TCP 2375 端口或补齐双向 TLS 证书（@lwang 跟进）",
+		"",
+		"## 2026-11-04 — PostgreSQL 16 迁移与备份",
+		"- `eulerdb` 已从旧测试机迁入本机 `/var/lib/pgsql/data`，时区统一为 `Asia/Shanghai`",
+		"- 每日凌晨 03:30 通过 root crontab 备份到 `/var/backups/mysql` 与 NAS 归档",
+		"- 重启窗口仅限周日 02:00-04:00 (CST)，变更前先在运维群报备",
+	}, "\n")+"\n")
+	s.putFile("/home/ops/Documents/信创迁移清单.txt", "ops", "ops", 0o644, epochMaint, strings.Join([]string{
+		"龙芯 LoongArch64 信创平台迁移核对清单 (" + s.host + ")",
+		"====================================================",
+		"[已完成] 操作系统: openEuler 24.03 LTS (loongarch64)",
+		"[已完成] JDK 环境: OpenJDK 17 / 21 (oe2403 原生构建，替代原 x86 二进制)",
+		"[已完成] 数据库:   PostgreSQL 16.4 (兼容现有业务库 eulerdb)",
+		"[已完成] 中间件:   Apache httpd 2.4.58 / Redis 7.2 / Node.js 20.18",
+		"[已完成] 容器镜像: 已重新构建 linux/loongarch64 架构镜像并推送至内网仓库",
+		"[待收尾] 监控告警: 企业微信/钉钉告警脚本联调，核对 chrony 时钟漂移",
+	}, "\n")+"\n")
+	s.putFile("/home/ops/Documents/上线前检查表.md", "ops", "ops", 0o644, epochRecent, strings.Join([]string{
+		"# 上线前安全与基线检查表",
+		"",
+		"1. 确认 SELinux 保持 `Enforcing` (`getenforce`)",
+		"2. 核对 `firewall-cmd --list-all` 仅放行必要业务端口",
+		"3. 检查 `docker ps` 与 `isula ps` 容器状态及日志轮转限制",
+		"4. 确认 `systemctl is-active postgresql sshd firewalld docker atuned` 均为 active",
+		"5. 抽查 `/var/log/secure` 与 `/var/log/dnf.log` 无异常登录或升级报错",
+	}, "\n")+"\n")
+	s.putFile("/home/ops/Documents/A-Tune调优记录.md", "ops", "ops", 0o644, epochMaint, strings.Join([]string{
+		"# 龙芯 3C5000 A-Tune 与数据库选型评估记录 (" + s.host + ")",
+		"",
+		"- 机房位置：北京亦庄机房 B04 机柜 U12",
+		"- A-Tune 当前生效配置：`postgresql-2p-tpcc` (`atune-adm list`)",
+		"- 对比结果：开启 A-Tune 后 PostgreSQL 16 (eulerdb) 并发 TPS 提升约 14%，sysctl 与透明大页参数已持久化",
+		"- openGauss 5.0 评估：已验证兼容，当前生产仍沿用 PostgreSQL 16.4 以减少存量 SQL 改动",
+		"- JDK 备注：业务服务已统一采用 openEuler 原生 BiSheng JDK / OpenJDK 17 与 21",
+	}, "\n")+"\n")
+	s.putFile("/home/ops/scripts/notify_alert.sh", "ops", "ops", 0o755, epochMaint, strings.Join([]string{
+		"#!/bin/bash",
+		"# 企业微信 / 钉钉 运维群告警推送脚本（北京亦庄机房 B04）",
+		"set -euo pipefail",
+		"SCRIPT_DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"",
+		"if [ -f \"${SCRIPT_DIR}/alert.env\" ]; then",
+		"  # shellcheck disable=SC1091",
+		"  source \"${SCRIPT_DIR}/alert.env\"",
+		"fi",
+		"MSG=\"${1:-节点例行巡检正常}\"",
+		"PAYLOAD=$(printf '{\"msgtype\":\"text\",\"text\":{\"content\":\"【北京亦庄B04 龙芯节点告警】主机: %s\\n详情: %s\"}}' \"$(hostname)\" \"${MSG}\")",
+		"if [ -n \"${WECOM_WEBHOOK_URL:-}\" ]; then",
+		"  curl -fsS -m 5 -H 'Content-Type: application/json' -d \"${PAYLOAD}\" \"${WECOM_WEBHOOK_URL}\" >/dev/null",
+		"fi",
+		"if [ -n \"${DINGTALK_WEBHOOK_URL:-}\" ]; then",
+		"  curl -fsS -m 5 -H 'Content-Type: application/json' -d \"${PAYLOAD}\" \"${DINGTALK_WEBHOOK_URL}\" >/dev/null",
+		"fi",
+	}, "\n")+"\n")
+	s.putFile("/home/openeuler/README.txt", "openeuler", "openeuler", 0o644, epochInstall,
+		"openEuler 24.03 LTS (LoongArch64) 节点说明\n"+
+			"- 默认软件源: repo.openeuler.org（内网慢时可切换 /etc/yum.repos.d/openEuler.repo 中的清华 TUNA 源）\n"+
+			"- 维护窗口: 每周日 02:00-04:00 CST (Asia/Shanghai)\n"+
+			"- 联系人: 王磊 (lwang) / 运维组 (ops)\n")
+	s.putFile("/home/ops/.bashrc", "ops", "ops", 0o644, epochInstall,
+		"# .bashrc\nalias ll='ls -alh'\nalias fw='sudo firewall-cmd --list-all'\nexport TZ=Asia/Shanghai\nexport EDITOR=vim\n")
+
+	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
+	s.seedBoringDocs("/home/openeuler/Documents", "openeuler", "openeuler", false)
+	s.seedBoringDocs("/root/Documents", "root", "root", false)
+	s.seedMySQLBackupSiblings("root")
+
+	s.seedOpenEulerConfigs()
+}
+
+//nolint:gosmopolitan // authentic Simplified Chinese openEuler configs and scripts
+func (s *seeder) seedOpenEulerConfigs() {
+	// Chinese openEuler infrastructure configs & cron.
+	s.putFile("/etc/locale.conf", "root", "root", 0o644, epochInstall,
+		"# 系统默认简体中文，SSH 脚本环境可覆盖为 en_US.UTF-8\nLANG=\"zh_CN.UTF-8\"\n")
+	s.putFile("/etc/yum.repos.d/openEuler.repo", "root", "root", 0o644, epochInstall, strings.Join([]string{
+		"[OS]",
+		"name=OS",
+		"baseurl=http://repo.openeuler.org/openEuler-24.03-LTS/OS/$basearch/",
+		"# baseurl=https://mirrors.tuna.tsinghua.edu.cn/openeuler/openEuler-24.03-LTS/OS/$basearch/",
+		"enabled=1",
+		"gpgcheck=1",
+		"gpgkey=http://repo.openeuler.org/openEuler-24.03-LTS/OS/$basearch/RPM-GPG-KEY-openEuler",
+		"",
+		"[everything]",
+		"name=everything",
+		"baseurl=http://repo.openeuler.org/openEuler-24.03-LTS/everything/$basearch/",
+		"# baseurl=https://mirrors.tuna.tsinghua.edu.cn/openeuler/openEuler-24.03-LTS/everything/$basearch/",
+		"enabled=1",
+		"gpgcheck=1",
+		"gpgkey=http://repo.openeuler.org/openEuler-24.03-LTS/everything/$basearch/RPM-GPG-KEY-openEuler",
+		"",
+		"[update]",
+		"name=update",
+		"baseurl=http://repo.openeuler.org/openEuler-24.03-LTS/update/$basearch/",
+		"enabled=1",
+		"gpgcheck=1",
+		"gpgkey=http://repo.openeuler.org/openEuler-24.03-LTS/OS/$basearch/RPM-GPG-KEY-openEuler",
+	}, "\n")+"\n")
+	s.putFile("/etc/isulad/daemon.json", "root", "root", 0o640, epochInstall,
+		"{\n"+
+			"    \"group\": \"isula\",\n"+
+			"    \"default-runtime\": \"lcr\",\n"+
+			"    \"graph\": \"/var/lib/isulad\",\n"+
+			"    \"state\": \"/var/run/isulad\",\n"+
+			"    \"registry-mirrors\": [\n"+
+			"        \"https://hub.oepkgs.net\"\n"+
+			"    ]\n"+
+			"}\n")
+	s.putFile("/etc/atuned/atuned.cnf", "root", "root", 0o640, epochInstall, strings.Join([]string{
+		"# 龙芯 3C5000 A-Tune 性能调优服务配置 (北京亦庄 B04-U12)",
+		"[server]",
+		"protocol = unix",
+		"address = /var/run/atuned/atuned.sock",
+		"connect = localhost:3838",
+		"",
+		"[system]",
+		"disk = nvme0n1",
+		"network = enp3s0",
+		"user = root",
+		"",
+		"[tuning]",
+		"noise = 0.000000001",
+		"sel_feature = false",
+	}, "\n")+"\n")
+	s.putFile("/etc/chrony.conf", "root", "root", 0o644, epochInstall,
+		"# 国内 NTP 授时源 (Asia/Shanghai)\n"+
+			"pool ntp.aliyun.com iburst\n"+
+			"pool cn.pool.ntp.org iburst\n"+
+			"driftfile /var/lib/chrony/drift\n"+
+			"makestep 1.0 3\n"+
+			"rtcsync\n")
+	s.putFile("/var/spool/cron/root", "root", "root", 0o600, epochMaint,
+		"# 每天凌晨 03:30 备份 PostgreSQL 数据库并记录巡检结果\n"+
+			"30 3 * * * /home/lwang/scripts/check_health.sh >> /var/log/health-check.log 2>&1\n")
+
+	s.putFile("/etc/fstab", "root", "root", 0o644, epochInstall,
+		"# /etc/fstab\n"+
+			"/dev/mapper/openeuler-root                /         xfs  defaults                   0 0\n"+
+			"UUID=31f8c4a2-7b9d-4e0a-9c52-8d1f3a6e4b71 /boot     ext4 defaults                   1 2\n"+
+			"UUID=4C1E-9A2B                            /boot/efi vfat umask=0077,shortname=winnt 0 2\n"+
+			"/dev/mapper/openeuler-swap                none      swap defaults                   0 0\n")
+	s.backupConfig("/etc/selinux/config", "/etc/selinux/config.rpmorig", "#", "stock openEuler selinux config")
+	s.putFile("/etc/ssh/sshd_config.rpmnew", "root", "root", 0o600, epochMaint,
+		"# OpenSSH 9.3 package default - review before replacing\nInclude /etc/ssh/sshd_config.d/*.conf\n")
+
+	s.putFile("/var/log/messages", "root", "root", 0o600, epochToday, fmt.Sprintf(
+		"%s %s systemd[1]: Started sshd.service - OpenSSH server daemon.\n"+
+			"%s %s systemd[1]: Started firewalld.service - firewalld - dynamic firewall daemon.\n"+
+			"%s %s systemd[1]: Started atuned.service - A-Tune Daemon.\n"+
+			"%s %s systemd[1]: Started docker.service - Docker Application Container Engine.\n"+
+			"%s %s systemd[1]: Started postgresql.service - PostgreSQL database server.\n"+
+			"%s %s systemd[1]: Started isulad.service - iSulad Application Container Engine.\n",
+		formatLogTime(s.now.Add(-16*time.Hour), false), s.host,
+		formatLogTime(s.now.Add(-16*time.Hour+2*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-16*time.Hour+3*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-16*time.Hour+4*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-16*time.Hour+7*time.Second), false), s.host,
+		formatLogTime(s.now.Add(-16*time.Hour+9*time.Second), false), s.host,
+	))
+	s.putFile("/var/log/secure", "root", "root", 0o600, epochToday, s.buildSSHNoiseLines(false, "sshd", "ops"))
+	s.putSynthetic("/var/log/secure-20261122.gz", "root", "root", 0o600, epochMaint, magicGzip, 8<<10, 26<<10)
+	s.putFile("/var/log/dnf.log", "root", "root", 0o644, epochMaint, fmt.Sprintf(
+		"%s INFO DNF version: 4.16.2\n"+
+			"%s INFO Upgraded: kernel-6.6.0-28.0.0.34.oe2403.loongarch64, openssh-server-9.3p2-3.oe2403.loongarch64\n",
+		s.now.AddDate(0, 0, -24).Format(time.RFC3339),
+		s.now.AddDate(0, 0, -24).Add(94*time.Second).Format(time.RFC3339),
+	))
+	s.putFile("/var/log/health-check.log", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"[%s] 节点 %s 巡检完成: load=0.09 根分区使用率=11%% postgresql=active docker=active isulad=active\n",
+		s.now.Add(-6*time.Hour).Format("2006-01-02 15:04:05"), s.host))
+	s.putFile("/var/spool/mail/root", "root", "mail", 0o600, epochRecent, fmt.Sprintf(
+		"From root@%s %s\nSubject: Anacron job 'cron.daily' on %s\n\n"+
+			"/etc/cron.daily/logrotate:\nwarning: /var/log/audit/audit.log rotated cleanly\n",
+		s.host, s.now.AddDate(0, 0, -3).Format(time.ANSIC), s.host))
+	s.seedTmpDebris("root")
+	s.putDir("/tmp/tmux-1001", "ops", "ops", 0o700, epochRecent)
+	s.putFile("/home/lwang/.bashrc", "lwang", "lwang", 0o644, epochInstall,
+		"alias ll='ls -alF'\nexport TZ=Asia/Shanghai\nexport EDITOR=vim\n")
+	s.putFile("/home/lwang/.bash_history", "lwang", "lwang", 0o600, epochRecent,
+		"docker ps\nisula ps\n./scripts/check_health.sh\njournalctl -n 20\ndf -h\nexit\n")
+	s.putFile("/home/lwang/scripts/check_health.sh", "lwang", "lwang", 0o755, epochMaint, strings.Join([]string{
+		"#!/bin/bash",
+		"# 龙芯 3C5000 节点日常巡检脚本 (openEuler 24.03 LTS)",
+		"set -euo pipefail",
+		"echo \"=== 节点巡检: $(hostname) ($(date '+%F %T')) ===\"",
+		"uptime",
+		"free -h",
+		"df -h / /boot",
+		"systemctl is-active sshd postgresql docker isulad firewalld",
+		"docker ps --format 'table {{.Names}}\\t{{.Status}}'",
+	}, "\n")+"\n")
+	s.putFile("/home/zchen/.bashrc", "zchen", "zchen", 0o644, epochInstall,
+		"# inactive account\n")
+	s.putFile("/home/zchen/交接说明.txt", "zchen", "zchen", 0o644, epochMaint,
+		"离职交接说明（陈志）：\n"+
+			"1. 原龙芯适配构建脚本已整理移交至 /home/lwang/scripts/\n"+
+			"2. PostgreSQL 测试数据已并入 eulerdb，运维文档见 /home/ops/运维记录.md\n")
+	s.putFile("/home/admin/.bashrc", "admin", "admin", 0o644, epochInstall,
+		"alias ll='ls -alh'\nexport TZ=Asia/Shanghai\n")
+	s.putFile("/home/admin/.bash_history", "admin", "admin", 0o600, epochRecent,
+		"sestatus\nfirewall-cmd --list-all\ndnf check-update\nexit\n")
+	s.putFile("/home/deploy/.bashrc", "deploy", "deploy", 0o644, epochInstall,
+		"alias ll='ls -alF'\nexport TZ=Asia/Shanghai\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
+		"docker ps\nisula ps\nsystemctl status opsportal.service kestra.service\nexit\n")
 }
 
 func (s *seeder) seedDebianRISCV() {
@@ -266,6 +614,7 @@ func (s *seeder) seedDebianRISCV() {
 		"cd /srv/build",
 		"ls -la",
 		"tail -n 40 /srv/build/last-build.log",
+		"docker ps -a",
 		"cat /proc/cpuinfo | grep isa",
 		"free -m",
 		"ls -la ~/Documents",
@@ -310,10 +659,38 @@ func (s *seeder) seedDebianRISCV() {
 	s.seedBoringDocs("/root/Documents", "root", "root", false)
 	s.seedMySQLBackupSiblings("root")
 
+	s.putFile("/etc/fstab", "root", "root", 0o644, epochInstall,
+		"# /etc/fstab: static file system information.\n"+
+			"UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 /          ext4 errors=remount-ro 0 1\n"+
+			"UUID=41e9a812-30f1-4c2b-9d1a-61e04b8c12a0 /boot/efi  vfat umask=0077        0 1\n"+
+			"UUID=c21b09e2-4a91-428d-8e5c-9410a28f0b17 /srv/build ext4 noatime           0 2\n"+
+			"/swapfile                                 none       swap sw                0 0\n")
+	s.putFile("/etc/apt/sources.list.d/debian.sources", "root", "root", 0o644, epochInstall,
+		"Types: deb\n"+
+			"URIs: http://deb.debian.org/debian\n"+
+			"Suites: trixie trixie-updates\n"+
+			"Components: main non-free-firmware\n"+
+			"Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n"+
+			"Types: deb\n"+
+			"URIs: http://deb.debian.org/debian-security\n"+
+			"Suites: trixie-security\n"+
+			"Components: main non-free-firmware\n"+
+			"Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n")
+	s.putFile("/etc/timezone", "root", "root", 0o644, epochInstall, "Etc/UTC\n")
+	s.putFile("/var/spool/cron/crontabs/root", "root", "crontab", 0o600, epochMaint,
+		"# m h  dom mon dow   command\n"+
+			"45 2 * * * find /srv/build/tmp -type f -mtime +14 -delete\n")
 	s.backupConfig("/etc/ssh/sshd_config", "/etc/ssh/sshd_config.ucf-old", "#", "prior sshd_config before trixie upgrade")
 	s.prependOrPut("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(true, "sshd", "ops"))
 	s.putFile("/var/log/auth.log.1", "root", "adm", 0o640, epochRecent, s.buildSSHNoiseLines(true, "sshd", "debian"))
 	s.putSynthetic("/var/log/syslog.2.gz", "root", "adm", 0o640, epochMaint, magicGzip, 10<<10, 32<<10)
+	s.putFile("/var/log/apt/history.log", "root", "root", 0o644, epochMaint, fmt.Sprintf(
+		"Start-Date: %s\nCommandline: apt install -y build-essential debhelper zstd docker.io\n"+
+			"Install: build-essential:riscv64 (12.12), zstd:riscv64 (1.5.6+dfsg-2)\n"+
+			"End-Date: %s\n",
+		s.now.AddDate(0, 0, -28).Format("2006-01-02  15:04:05"),
+		s.now.AddDate(0, 0, -28).Add(2*time.Minute).Format("2006-01-02  15:04:05"),
+	))
 	s.putFile("/var/log/dpkg.log", "root", "root", 0o644, epochMaint, fmt.Sprintf(
 		"%s status installed openssh-server:riscv64 1:10.0p2-5\n"+
 			"%s status installed linux-image-6.12.27-riscv64:riscv64 6.12.27-1\n",
@@ -330,4 +707,10 @@ func (s *seeder) seedDebianRISCV() {
 		"ls -la /srv/build\njournalctl -u rv-worker -n 30\nexit\n")
 	s.putFile("/home/rgarcia/.bashrc", "rgarcia", "rgarcia", 0o644, epochInstall,
 		"# former build maintainer\n")
+	s.putFile("/home/rgarcia/handover.txt", "rgarcia", "rgarcia", 0o644, epochMaint,
+		"RISC-V sbuild recipes moved to /srv/build; contact ops for upload credentials.\n-- Rosa\n")
+	s.putFile("/home/deploy/.bashrc", "deploy", "deploy", 0o644, epochInstall,
+		"alias ll='ls -alF'\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
+		"ls -la /srv/build\ndocker ps\nsystemctl status rv-worker\nexit\n")
 }

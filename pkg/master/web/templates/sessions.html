@@ -17,6 +17,8 @@
       <option value="telnet" {{if eq .Filter.Proto "telnet"}}selected{{end}}>Telnet</option>
       <option value="http" {{if eq .Filter.Proto "http"}}selected{{end}}>HTTP</option>
       <option value="https" {{if eq .Filter.Proto "https"}}selected{{end}}>HTTPS</option>
+      <option value="postgres" {{if eq .Filter.Proto "postgres"}}selected{{end}}>Postgres</option>
+      <option value="docker" {{if eq .Filter.Proto "docker"}}selected{{end}}>Docker</option>
     </select>
     {{if .Filter.Badge}}<input type="hidden" name="badge" value="{{.Filter.Badge}}">{{end}}
     {{if .Filter.PersonalityHash}}<input type="hidden" name="bot" value="{{.Filter.PersonalityHash}}">{{end}}

@@ -3,6 +3,7 @@ package atomdrift
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -305,5 +306,73 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	}
 	if verdicts[0].NewToAtomdrift || verdicts[1].NewToAtomdrift {
 		t.Errorf("backfilled verdicts should have NewToAtomdrift=false: %+v", verdicts)
+	}
+}
+
+func TestAnalyzePURL(t *testing.T) {
+	const purl = "pkg:docker/kazutod/tene@ten"
+	var methods []string
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		methods = append(methods, r.Method)
+		if got := r.URL.Query().Get("purl"); got != purl {
+			t.Errorf("%s purl = %q, want %q", r.Method, got, purl)
+		}
+		if r.URL.Query().Has("sha256") || r.ContentLength > 0 || r.Header.Get("Content-Type") != "" {
+			t.Errorf("%s %s sent bytes or a digest: len=%d type=%q", r.Method, r.URL, r.ContentLength, r.Header.Get("Content-Type"))
+		}
+		if r.Method == http.MethodGet {
+			return makeResp(http.StatusOK, `{"status":"unanalyzed","purl":"`+purl+`"}`, nil), nil
+		}
+		return makeResp(http.StatusOK, `{"state":"analyzing","phase":"fetch"}`+"\n"+
+			`{"status":"analyzed","purl":"`+purl+`","sha256":"`+strings.Repeat("ab", 32)+`","severity":"hostile","fires_at":0}`+"\n", nil), nil
+	})
+	v, err := cli.AnalyzePURL(t.Context(), purl)
+	if err != nil {
+		t.Fatalf("AnalyzePURL() error = %v", err)
+	}
+	if strings.Join(methods, ",") != "GET,POST" || v.Severity != "hostile" || !v.NewToAtomdrift || v.Uploaded || v.PURL != purl {
+		t.Errorf("methods=%v verdict=%+v", methods, v)
+	}
+}
+
+func TestAnalyzePURLKnownSkipsAnalyze(t *testing.T) {
+	var calls int
+	cli := newMockClient(func(*http.Request) (*http.Response, error) {
+		calls++
+		return makeResp(http.StatusOK, `{"status":"analyzed","purl":"pkg:docker/alpine@latest","severity":"benign","fires_at":-1}`, nil), nil
+	})
+	v, err := cli.AnalyzePURL(t.Context(), "pkg:docker/alpine@latest")
+	if err != nil || calls != 1 || v.Severity != "benign" || v.NewToAtomdrift {
+		t.Errorf("calls=%d verdict=%+v err=%v", calls, v, err)
+	}
+}
+
+func TestUploaderPURL(t *testing.T) {
+	digest := strings.Repeat("cd", 32)
+	var mu sync.Mutex
+	var lookups int
+	cli := newMockClient(func(*http.Request) (*http.Response, error) {
+		mu.Lock()
+		lookups++
+		mu.Unlock()
+		return makeResp(http.StatusOK, `{"status":"analyzed","sha256":"`+digest+`","severity":"suspicious"}`, nil), nil
+	})
+	got := make(chan []byte, 1)
+	u := NewUploader(cli, 4, 1, func(d []byte, v *Verdict) {
+		if v.PURL != "pkg:docker/x/y@1" {
+			t.Errorf("PURL = %q", v.PURL)
+		}
+		got <- d
+	})
+	if !u.EnqueuePURL("pkg:docker/x/y@1") || u.EnqueuePURL("pkg:docker/x/y@1") {
+		t.Fatal("EnqueuePURL did not queue once")
+	}
+	u.Start(t.Context())
+	if d := <-got; fmt.Sprintf("%x", d) != digest {
+		t.Errorf("onVerdict digest = %x, want %s", d, digest)
+	}
+	u.Close()
+	if lookups != 1 {
+		t.Errorf("lookups = %d, want 1", lookups)
 	}
 }

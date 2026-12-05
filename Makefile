@@ -124,6 +124,7 @@ HOSTNAME_UBUNTU_AMD64 ?= ml-node-01
 HOSTNAME_OPENWRT ?= OpenWrt
 HOSTNAME_WINDOWS11 ?= WORKSTATION-01
 HOSTNAME_FEDORA ?= fedora-srv-01
+HOSTNAME_OPENEULER_LOONGARCH ?= loong-srv-01
 HOSTNAME_NETBSD_VAX ?= vaxstation-01
 HOSTNAME_AIX ?= p9-lpar01
 HOSTNAME_PLAN9 ?= glenda
@@ -139,6 +140,7 @@ UBUNTU_AMD64_DB ?= out/ubuntu-amd64.db
 OPENWRT_DB ?= out/openwrt.db
 WINDOWS11_DB ?= out/windows11.db
 FEDORA_DB ?= out/fedora.db
+OPENEULER_LOONGARCH_DB ?= out/openeuler-loongarch.db
 NETBSD_VAX_DB ?= out/netbsd-vax.db
 AIX_DB ?= out/aix.db
 PLAN9_DB ?= out/plan9.db
@@ -160,6 +162,7 @@ LOCAL_FREEBSD_AMD64_BASE = $(if $(wildcard base-freebsd-amd64/base.mounts),--bas
 LOCAL_UBUNTU_AMD64_BASE = $(if $(wildcard base-ubuntu-amd64/base.mounts),--base=base-ubuntu-amd64/base.mounts,)
 LOCAL_OPENWRT_BASE = $(if $(wildcard base-openwrt/base.mounts),--base=base-openwrt/base.mounts,)
 LOCAL_FEDORA_BASE = $(if $(wildcard base-fedora/base.mounts),--base=base-fedora/base.mounts,)
+LOCAL_OPENEULER_LOONGARCH_BASE = $(if $(wildcard base-openeuler-loongarch/base.mounts),--base=base-openeuler-loongarch/base.mounts,)
 LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
 LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
 
@@ -321,6 +324,14 @@ run-fedora:
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
+.PHONY: run-openeuler-loongarch
+run-openeuler-loongarch:
+	@mkdir -p "$(dir $(OPENEULER_LOONGARCH_DB))"
+	GOTOOLCHAIN=auto go run . --dist=openeuler-loongarch --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_OPENEULER_LOONGARCH)" --db="$(OPENEULER_LOONGARCH_DB)" $(LOCAL_OPENEULER_LOONGARCH_BASE) \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
+
 .PHONY: run-netbsd-vax
 run-netbsd-vax:
 	@mkdir -p "$(dir $(NETBSD_VAX_DB))"
@@ -404,6 +415,10 @@ deploy-windows11:
 .PHONY: deploy-fedora
 deploy-fedora:
 	$(DEPLOY_ENV) HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" ./hacks/deploy-fedora.sh
+
+.PHONY: deploy-openeuler-loongarch
+deploy-openeuler-loongarch:
+	$(DEPLOY_ENV) HOSTNAME_OPENEULER_LOONGARCH="$(HOSTNAME_OPENEULER_LOONGARCH)" ./hacks/deploy-openeuler-loongarch.sh
 
 .PHONY: deploy-netbsd-vax
 deploy-netbsd-vax:

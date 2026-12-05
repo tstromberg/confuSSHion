@@ -2,6 +2,7 @@ package aix73
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -123,9 +124,10 @@ func (e *Env) WebSites() []webapp.Site {
 	return append(append(append(e.mb.Sites(), e.next.Sites()...), e.kestra.Sites()...), e.mt.Sites()...)
 }
 
-// webDaemons returns the web applications' processes, in PID-table order.
+// webDaemons returns the web applications' processes, and PostgreSQL's, in
+// PID-table order.
 func (e *Env) webDaemons() []webapp.Daemon {
-	return append([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons()...)
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons())
 }
 
 // psTime formats CPU time as AIX ps(1) does, minutes:seconds.

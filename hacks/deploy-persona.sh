@@ -23,6 +23,7 @@ TELNET_PORT="${TELNET_PORT:-}"
 WEB_PORT="${WEB_PORT:-}"
 WEB_TLS_PORT="${WEB_TLS_PORT:-}"
 WEB_EXTRA_PORTS="${WEB_EXTRA_PORTS-unset}"
+PG_PORT="${PG_PORT:-}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-18080}"
@@ -90,6 +91,12 @@ case "${PERSONA}" in
         PERSONA_DESC="Fedora Linux 42 x86_64"
         HAS_BASE_IMAGE=1
         ;;
+    openeuler-loongarch)
+        BASE_SUBDIR="${BASE_SUBDIR:-openeuler-loongarch}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-loong-srv-01}"
+        PERSONA_DESC="openEuler 24.03 LTS loongarch64"
+        HAS_BASE_IMAGE=1
+        ;;
     netbsd-vax)
         BASE_SUBDIR="${BASE_SUBDIR:-netbsd-vax}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-vaxstation-01}"
@@ -141,7 +148,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -249,6 +256,7 @@ register_service_port() {
         ACTIVE_PORT_SPECS="${ACTIVE_PORT_SPECS:+${ACTIVE_PORT_SPECS} }${svc_name}:${raw_val}"
     fi
     SERVICE_PORT_FLAGS="${SERVICE_PORT_FLAGS:+${SERVICE_PORT_FLAGS} }${cli_flag}=${raw_val}"
+    LAST_REGISTERED_PORT="${raw_val}"
 }
 
 DEFAULT_TELNET_PORT=0
@@ -258,23 +266,43 @@ fi
 
 register_service_port ssh    --port         PORT         "${PORT}"         22                    1
 register_service_port telnet --telnet-port  TELNET_PORT  "${TELNET_PORT}"  "${DEFAULT_TELNET_PORT}" 0
+RESOLVED_TELNET_PORT="${LAST_REGISTERED_PORT}"
 register_service_port http   --web-port     WEB_PORT     "${WEB_PORT}"     80                    0
+RESOLVED_WEB_PORT="${LAST_REGISTERED_PORT}"
 register_service_port https  --web-tls-port WEB_TLS_PORT "${WEB_TLS_PORT}" 443                   0
+RESOLVED_WEB_TLS_PORT="${LAST_REGISTERED_PORT}"
+
+# PostgreSQL (5432) answers botnets such as PGMiner on the personas that run
+# it, or on all of them when rotation is enabled. PG_PORT overrides (0 disables).
+DEFAULT_PG_PORT=0
+case "${PERSONA}" in
+    ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|freebsd-amd64|openbsd-arm64|aix|solaris11|haiku|windows11|random)
+        DEFAULT_PG_PORT=5432 ;;
+    *) ;;
+esac
+if [ "${ROTATE_ENABLED}" = "1" ]; then
+    DEFAULT_PG_PORT=5432
+fi
+register_service_port pgsql  --pg-port      PG_PORT      "${PG_PORT}"      "${DEFAULT_PG_PORT}"  0
+RESOLVED_PG_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
-# 3000, Apache with Movable Type on 8000, Kestra on 8080 (all plain HTTP). By
-# default (on port 22) open the ones this persona runs — or all three when
-# rotation is enabled so any rotated persona's web apps are reachable.
+# 3000, Apache with Movable Type on 8000, Kestra on 8080, and the Ubuntu,
+# Debian, and Fedora personas' Docker API on 2375 (all plain HTTP). By default
+# (on port 22) open the ones this persona runs — or all of them when rotation
+# is enabled so any rotated persona's web apps are reachable.
 # WEB_EXTRA_PORTS overrides the list (space-separated; empty disables).
 # The local web UI's HTTP_PORT (default 18080) always wins if it collides.
 if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     WEB_EXTRA_PORTS=""
     if [ "${PORT}" -eq 22 ]; then
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            WEB_EXTRA_PORTS="3000 8000 8080"
+            WEB_EXTRA_PORTS="2375 3000 8000 8080"
         else
             case "${PERSONA}" in
-                ubuntu-amd64|debian-riscv|fedora|freebsd-amd64|openbsd-arm64|aix|windows11|random)
+                ubuntu-amd64|debian-riscv|fedora|random)
+                    WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
+                openeuler-loongarch|freebsd-amd64|openbsd-arm64|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000" ;;
                 solaris11|openvms) WEB_EXTRA_PORTS="8000" ;;
@@ -284,6 +312,7 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     fi
 fi
 WEB_PORTS_LIST=""
+RESOLVED_WEB_EXTRA_PORTS=""
 for extra_port in ${WEB_EXTRA_PORTS}; do
     validate_port "${extra_port}" "WEB_EXTRA_PORTS" 0
     if [ "${extra_port}" -eq "${HTTP_PORT}" ]; then
@@ -298,6 +327,7 @@ for extra_port in ${WEB_EXTRA_PORTS}; do
     ACTIVE_PORTS="${ACTIVE_PORTS:+${ACTIVE_PORTS} }${extra_port}"
     ACTIVE_PORT_SPECS="${ACTIVE_PORT_SPECS:+${ACTIVE_PORT_SPECS} }web:${extra_port}"
     WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${extra_port}"
+    RESOLVED_WEB_EXTRA_PORTS="${RESOLVED_WEB_EXTRA_PORTS:+${RESOLVED_WEB_EXTRA_PORTS} }${extra_port}"
 done
 SERVICE_PORT_FLAGS="${SERVICE_PORT_FLAGS:+${SERVICE_PORT_FLAGS} }--web-ports=${WEB_PORTS_LIST}"
 
@@ -422,6 +452,13 @@ fi
 write_deploy_conf() {
     cat > "${TMPDIR_DEPLOY}/deploy.conf" <<EOF
 PORT=$(sh_quote "${PORT}")
+RESOLVED_TELNET_PORT=$(sh_quote "${RESOLVED_TELNET_PORT}")
+RESOLVED_WEB_PORT=$(sh_quote "${RESOLVED_WEB_PORT}")
+RESOLVED_WEB_TLS_PORT=$(sh_quote "${RESOLVED_WEB_TLS_PORT}")
+RESOLVED_WEB_EXTRA_PORTS=$(sh_quote "${RESOLVED_WEB_EXTRA_PORTS}")
+RESOLVED_PG_PORT=$(sh_quote "${RESOLVED_PG_PORT}")
+HTTP_HOST=$(sh_quote "${HTTP_HOST}")
+HTTP_PORT=$(sh_quote "${HTTP_PORT}")
 ACTIVE_PORTS=$(sh_quote "${ACTIVE_PORTS}")
 ACTIVE_PORT_SPECS=$(sh_quote "${ACTIVE_PORT_SPECS}")
 SERVICE_PORT_FLAGS=$(sh_quote "${SERVICE_PORT_FLAGS}")
@@ -516,7 +553,27 @@ REMOTE_BASE_DIR="/usr/share/confusshion/${BASE_SUBDIR}"
 REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
 
+# Gracefully stop any running previous instance and its socket before checking
+# ports so upgrades and port reassignments never conflict with ourselves.
+systemctl stop "${SERVICE_NAME}.service" "${SERVICE_NAME}.socket" 2>/dev/null || true
+
+format_listen_stream() {
+    p="$1"
+    if [ -n "${LISTEN}" ]; then
+        case "${LISTEN}" in
+            \[*\]) printf '%s:%s' "${LISTEN}" "${p}" ;;
+            *:*)   printf '[%s]:%s' "${LISTEN}" "${p}" ;;
+            *)     printf '%s:%s' "${LISTEN}" "${p}" ;;
+        esac
+    else
+        printf '%s' "${p}"
+    fi
+}
+
+PORTS_CHANGED=0
+HTTP_PORT_CHANGED=0
 if command -v ss >/dev/null 2>&1; then
+    KEPT_PORTS=""
     for CHECK_PORT in ${ACTIVE_PORTS}; do
         if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
             continue
@@ -526,14 +583,84 @@ if command -v ss >/dev/null 2>&1; then
             CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|0\.0\.0\.0|\*|\[::\]):${CHECK_PORT}([[:space:]]|$)" || true)"
         fi
         if [ -n "${CONFLICTS}" ]; then
-            OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
-            if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
-                printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-                printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0, WEB_EXTRA_PORTS=) to avoid port %s.\n' "${CHECK_PORT}" >&2
+            if [ "${CHECK_PORT}" -eq "${PORT}" ]; then
+                printf 'error: primary SSH port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+                printf 'hint: override PORT (e.g. PORT=2222) or free port %s.\n' "${CHECK_PORT}" >&2
                 exit 1
             fi
+            printf 'warning: port %s is already in use on %s; skipping it:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+            PORTS_CHANGED=1
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_TELNET_PORT}" ]; then
+                RESOLVED_TELNET_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_WEB_PORT}" ]; then
+                RESOLVED_WEB_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_WEB_TLS_PORT}" ]; then
+                RESOLVED_WEB_TLS_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
+                RESOLVED_PG_PORT=0
+            fi
+            NEW_EXTRA=""
+            for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
+                if [ "${ep}" -ne "${CHECK_PORT}" ]; then
+                    NEW_EXTRA="${NEW_EXTRA:+${NEW_EXTRA} }${ep}"
+                fi
+            done
+            RESOLVED_WEB_EXTRA_PORTS="${NEW_EXTRA}"
+            continue
         fi
+        KEPT_PORTS="${KEPT_PORTS:+${KEPT_PORTS} }${CHECK_PORT}"
     done
+    ACTIVE_PORTS="${KEPT_PORTS}"
+
+    if [ "${HTTP_PORT}" -gt 0 ]; then
+        UI_CONFLICTS="$(ss -H -tlnp "sport = :${HTTP_PORT}" 2>/dev/null || true)"
+        if [ -n "${UI_CONFLICTS}" ] && [ -n "${HTTP_HOST}" ]; then
+            UI_CONFLICTS="$(printf '%s\n' "${UI_CONFLICTS}" | grep -E "(^|[[:space:]])(${HTTP_HOST}|0\.0\.0\.0|\*|\[::\]):${HTTP_PORT}([[:space:]]|$)" || true)"
+        fi
+        if [ -n "${UI_CONFLICTS}" ]; then
+            printf 'warning: local web UI port %s is already in use on %s; disabling local web UI:\n%s\n' "${HTTP_PORT}" "$(hostname)" "${UI_CONFLICTS}" >&2
+            HTTP_PORT=0
+            HTTP_PORT_CHANGED=1
+        fi
+    fi
+fi
+
+if [ "${PORTS_CHANGED}" = "1" ]; then
+    WEB_PORTS_LIST=""
+    for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
+        WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
+    done
+    NEW_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --web-ports=${WEB_PORTS_LIST}"
+    STREAMS_FILE="${STAGE}/listen_streams.conf"
+    : > "${STREAMS_FILE}"
+    for p in ${ACTIVE_PORTS}; do
+        printf 'ListenStream=%s\n' "$(format_listen_stream "${p}")" >> "${STREAMS_FILE}"
+    done
+    awk -v sfile="${STREAMS_FILE}" '
+        /^ListenStream=/ {
+            if (!done) {
+                while ((getline line < sfile) > 0) print line
+                close(sfile)
+                done = 1
+            }
+            next
+        }
+        { print }
+    ' "${STAGE}/${SERVICE_NAME}.socket" > "${STAGE}/${SERVICE_NAME}.socket.new"
+    mv -f "${STAGE}/${SERVICE_NAME}.socket.new" "${STAGE}/${SERVICE_NAME}.socket"
+    rm -f "${STREAMS_FILE}"
+    sed -i "s|${SERVICE_PORT_FLAGS}|${NEW_PORT_FLAGS}|g" "${STAGE}/${SERVICE_NAME}.service"
+    SERVICE_PORT_FLAGS="${NEW_PORT_FLAGS}"
+fi
+
+if [ "${HTTP_PORT_CHANGED}" = "1" ]; then
+    sed -i \
+        -e "s|--http-port=[0-9]*|--http-port=0|g" \
+        -e "s|^SocketBindAllow=tcp:[0-9]*$|# Web UI disabled (--http-port=0); no listening binds permitted.|" \
+        "${STAGE}/${SERVICE_NAME}.service"
 fi
 
 # Earlier builds set CacheDirectory=confusshion with DynamicUser=yes, which
@@ -830,7 +957,11 @@ if [ -x "${RC_FILE}" ]; then
 fi
 
 # Verify nothing else (like real sshd/inetd/nginx) is bound to the requested ports.
+# Skip busy auxiliary ports with a warning; fail only if the primary SSH port is taken.
+PORTS_CHANGED=0
+HTTP_PORT_CHANGED=0
 if command -v sockstat >/dev/null 2>&1; then
+    KEPT_PORTS=""
     for CHECK_PORT in ${ACTIVE_PORTS}; do
         if [ -z "${CHECK_PORT}" ] || [ "${CHECK_PORT}" -eq 0 ]; then
             continue
@@ -840,11 +971,56 @@ if command -v sockstat >/dev/null 2>&1; then
             CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|\*):${CHECK_PORT}([[:space:]]|$)" || true)"
         fi
         if [ -n "${CONFLICTS}" ]; then
-            printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-            printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0, WEB_EXTRA_PORTS=) to avoid port %s.\n' "${CHECK_PORT}" >&2
-            exit 1
+            if [ "${CHECK_PORT}" -eq "${PORT}" ]; then
+                printf 'error: primary SSH port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+                printf 'hint: override PORT (e.g. PORT=2222) or free port %s.\n' "${CHECK_PORT}" >&2
+                exit 1
+            fi
+            printf 'warning: port %s is already in use on %s; skipping it:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
+            PORTS_CHANGED=1
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_TELNET_PORT}" ]; then
+                RESOLVED_TELNET_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_WEB_PORT}" ]; then
+                RESOLVED_WEB_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_WEB_TLS_PORT}" ]; then
+                RESOLVED_WEB_TLS_PORT=0
+            fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
+                RESOLVED_PG_PORT=0
+            fi
+            NEW_EXTRA=""
+            for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
+                if [ "${ep}" -ne "${CHECK_PORT}" ]; then
+                    NEW_EXTRA="${NEW_EXTRA:+${NEW_EXTRA} }${ep}"
+                fi
+            done
+            RESOLVED_WEB_EXTRA_PORTS="${NEW_EXTRA}"
+            continue
         fi
+        KEPT_PORTS="${KEPT_PORTS:+${KEPT_PORTS} }${CHECK_PORT}"
     done
+    ACTIVE_PORTS="${KEPT_PORTS}"
+
+    if [ "${HTTP_PORT}" -gt 0 ]; then
+        UI_CONFLICTS="$(sockstat -46 -l -P tcp -p "${HTTP_PORT}" 2>/dev/null | awk 'NR > 1' || true)"
+        if [ -n "${UI_CONFLICTS}" ] && [ -n "${HTTP_HOST}" ]; then
+            UI_CONFLICTS="$(printf '%s\n' "${UI_CONFLICTS}" | grep -E "(^|[[:space:]])(${HTTP_HOST}|\*):${HTTP_PORT}([[:space:]]|$)" || true)"
+        fi
+        if [ -n "${UI_CONFLICTS}" ]; then
+            printf 'warning: local web UI port %s is already in use on %s; disabling local web UI:\n%s\n' "${HTTP_PORT}" "$(hostname)" "${UI_CONFLICTS}" >&2
+            HTTP_PORT=0
+            HTTP_PORT_CHANGED=1
+        fi
+    fi
+fi
+if [ "${PORTS_CHANGED}" = "1" ]; then
+    WEB_PORTS_LIST=""
+    for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
+        WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
+    done
+    SERVICE_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --web-ports=${WEB_PORTS_LIST}"
 fi
 
 # If binding privileged ports (<1024) as non-root, configure FreeBSD mac_portacl(4).
@@ -974,6 +1150,11 @@ sysrc "${RC_NAME}_enable=YES" >/dev/null
 sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
 sysrc "${RC_NAME}_rotate=${ROTATE_VAL}" >/dev/null
 sysrc "${RC_NAME}_port_flags=${SERVICE_PORT_FLAGS}" >/dev/null
+if [ "${HTTP_PORT_CHANGED}" = "1" ]; then
+    sysrc "${RC_NAME}_http_port=0" >/dev/null
+else
+    sysrc "${RC_NAME}_http_port=${HTTP_PORT}" >/dev/null
+fi
 sysrc -x "${RC_NAME}_port" >/dev/null 2>&1 || true
 sysrc -x "${RC_NAME}_telnet_port" >/dev/null 2>&1 || true
 if [ -n "${LISTEN}" ]; then

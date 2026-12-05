@@ -49,6 +49,8 @@ func New(nc NodeConfig) Personality {
 		return &NetBSD{NodeConfig: nc}
 	case "openbsd", "openbsd-arm64":
 		return &OpenBSD{NodeConfig: nc}
+	case "openeuler", "openeuler-loongarch", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
+		return &OpenEuler{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
 	case "rhel":

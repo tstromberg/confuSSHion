@@ -83,7 +83,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		PowerCapW:     450,
 	}), "/usr/bin/nvidia-smi", "/bin/nvidia-smi")
 	reg(cmdNvcc, "/usr/local/cuda/bin/nvcc", "/usr/bin/nvcc")
-	reg(cmdDocker, "/usr/bin/docker", "/bin/docker")
+	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	reg(debianriscv.NewPython3Cmd("3.12.3"), "/usr/bin/python3", "/bin/python3")
 
 	// Networking & firewall.
@@ -126,6 +126,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(debianriscv.CmdChroot, "/usr/sbin/chroot", "/sbin/chroot")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(cmdDpkg, "/usr/bin/dpkg")
 	reg(cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
@@ -160,6 +161,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
 	reg(e.next.NodeCommand(), e.next.Node)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
+	e.pgCommands(reg)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
 	return cmds
 }
@@ -657,21 +659,13 @@ func (e *Env) procList(p *shell.Proc, bootDate string) []procRow {
 			start: bootDate, cpuTime: "0:04", cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
 		{
-			pid: 880, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 1421680, rss: 58240,
-			start: bootDate, cpuTime: "1:12", cmd: "containerd", args: "/usr/bin/containerd",
-		},
-		{
-			pid: 944, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 1842200, rss: 98420,
-			start: bootDate, cpuTime: "1:45", cmd: "dockerd",
-			args: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
-		},
-		{
 			pid: 1014, ppid: 944, user: "root", tty: "?", stat: "Sl", vsz: 1236480, rss: 6420,
 			start: bootDate, cpuTime: "0:06", cmd: "docker-proxy",
 			args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
 		},
 	}
 	rows = append(rows, e.webProcRows(bootDate)...)
+	slices.SortStableFunc(rows, func(a, b procRow) int { return a.pid - b.pid })
 	rows = append(rows, []procRow{
 		{
 			pid: 1140, ppid: 812, user: p.Sh.FS.User, tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
@@ -894,32 +888,6 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 
 func cmdNvcc(_ context.Context, p *shell.Proc) int {
 	p.Printf("nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2024 NVIDIA Corporation\nCuda compilation tools, release 12.4, V12.4.131\n")
-	return 0
-}
-
-func cmdDocker(_ context.Context, p *shell.Proc) int {
-	sub := ""
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			sub = arg
-			break
-		}
-	}
-	switch sub {
-	case "ps":
-		p.Printf("CONTAINER ID   IMAGE                           COMMAND                  " +
-			"CREATED       STATUS       PORTS                    NAMES\n")
-		p.Printf("a4f8c21e9b01   pytorch/pytorch:2.4.0-cuda12.4  \"python3 -m vllm.ent…\"   " +
-			"11 days ago   Up 11 days   127.0.0.1:8000->8000/tcp inference-worker\n")
-	case "images":
-		p.Printf("REPOSITORY        TAG               IMAGE ID       CREATED        SIZE\n")
-		p.Printf("pytorch/pytorch   2.4.0-cuda12.4    9e2b4a1c8d7f   2 months ago   8.42GB\n")
-	case "version", "info":
-		p.Printf("Client: Docker Engine - Community\n Version: 27.3.1\n" +
-			"Server: Docker Engine - Community\n Engine Version: 27.3.1\n Runtimes: nvidia runc\n")
-	default:
-		p.Printf("Usage:  docker [OPTIONS] COMMAND\n")
-	}
 	return 0
 }
 

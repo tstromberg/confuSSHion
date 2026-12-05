@@ -25,7 +25,14 @@ const MaxBody = 64 << 10
 type Response struct {
 	Header http.Header
 	Body   []byte
-	Status int
+	// Raw, if set, is the whole response, status line and headers included,
+	// written to a connection the application takes over and then closes,
+	// as servers that hijack connections for streams do.
+	Raw []byte
+	// Packages are the package URLs of artifacts the request fetched, such
+	// as a pulled container image, for Atomdrift to analyze.
+	Packages []string
+	Status   int
 }
 
 // Runner records a request as an intrusion session of the given method (such
@@ -79,7 +86,20 @@ func Local(app App) http.Handler {
 // application spells in lower case, as Netty-based servers do, replaces the
 // header net/http would otherwise add itself. Content-Length is net/http's to
 // send, since it frames the body.
+//
+// A Raw response takes over the connection. Where that is impossible, as
+// for requests from inside the persona, Raw is sent as an ordinary body.
 func Write(w http.ResponseWriter, r *http.Request, resp Response) {
+	if resp.Raw != nil {
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_, _ = conn.Write(resp.Raw) //nolint:errcheck // best-effort response
+				_ = conn.Close()            //nolint:errcheck // best-effort close
+				return
+			}
+		}
+		resp.Body = resp.Raw
+	}
 	h := w.Header()
 	maps.Copy(h, resp.Header)
 	for k := range resp.Header {

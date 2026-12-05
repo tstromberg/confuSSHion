@@ -3,6 +3,8 @@ package ubuntuamd64
 import (
 	"strings"
 	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
 func TestUbuntuWebApps(t *testing.T) {
@@ -77,5 +79,43 @@ func TestUbuntuWebApps(t *testing.T) {
 	}
 	if _, pw, _ := exec("getent passwd portal kestra"); !strings.Contains(pw, "portal:x:994:994") || !strings.Contains(pw, "kestra:x:993:993") {
 		t.Errorf("getent passwd = %q", pw)
+	}
+}
+
+func TestUbuntuDocker(t *testing.T) {
+	e, sh, out, errb := newTestShell(t)
+	exec := func(cmd string) (int, string, string) {
+		t.Helper()
+		return run(t, sh, out, errb, cmd)
+	}
+	for _, tt := range []struct{ cmd, want string }{
+		{"ps aux", "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock"},
+		{"ps aux", "/usr/bin/containerd-shim-runc-v2 -namespace moby -id "},
+		{"ps aux", "python3 -m vllm.entrypoints.openai.api_server"},
+		{"ss -tlnp", `0.0.0.0:2375        0.0.0.0:*         users:(("dockerd",pid=944,`},
+		{"netstat -tlnp", "0.0.0.0:2375            0.0.0.0:*               LISTEN      944/dockerd"},
+		{"docker ps", "127.0.0.1:8000->8000/tcp   inference-worker"},
+		{"docker images", "pytorch/pytorch   2.4.0-cuda12.4-cudnn9-runtime"},
+		{"docker version", "API version:      1.47 (minimum version 1.24)"},
+		{"docker info", "WARNING: API is accessible on http://0.0.0.0:2375 without encryption."},
+		{"docker info", "Runtimes: io.containerd.runc.v2 nvidia runc"},
+		{"docker --version", "Docker version 27.3.1, build ce12230"},
+		{"curl -s http://localhost:2375/version", `"ApiVersion":"1.47"`},
+		{"cat /etc/systemd/system/docker.service.d/override.conf", "-H tcp://0.0.0.0:2375"},
+		{"ls -l /run/docker.sock", "srw-rw---- 1 root docker"},
+		{"systemctl status containerd", "active (running)"},
+		{"docker run --rm -v /:/mnt alpine chroot /mnt sh -c 'id -u'", "0\n"},
+	} {
+		if code, got, stderr := exec(tt.cmd); code != 0 || !strings.Contains(got, tt.want) {
+			t.Errorf("%s = %d %.600q %q, want %q", tt.cmd, code, got, stderr, tt.want)
+		}
+	}
+	// Only root and the docker group reach the socket.
+	fsys := *sh.FS
+	fsys.User, fsys.Group = "nobody", "nogroup"
+	nobody := shell.New(&fsys, 1300, "/tmp", e.InitialEnv("nobody"))
+	nobody.Cmds, nobody.Stdout, nobody.Stderr = sh.Cmds, out, errb
+	if code, _, stderr := run(t, nobody, out, errb, "docker ps"); code == 0 || !strings.Contains(stderr, "permission denied while trying to connect to the Docker daemon socket") {
+		t.Errorf("docker ps as nobody = %d %q", code, stderr)
 	}
 }

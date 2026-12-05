@@ -100,6 +100,13 @@ func (s *Server) Start() error {
 func sessionProto(authMethod string) string {
 	m := strings.ToLower(strings.TrimSpace(authMethod))
 	switch {
+	case m == "postgres" || strings.HasPrefix(m, "postgres/") ||
+		m == "postgresql" || strings.HasPrefix(m, "postgresql/") ||
+		m == "pgsql" || strings.HasPrefix(m, "pgsql/"):
+		return "postgres"
+	case m == "docker" || strings.HasPrefix(m, "docker/") ||
+		strings.HasPrefix(m, "http/docker") || strings.HasPrefix(m, "https/docker"):
+		return "docker"
 	case m == "https" || strings.HasPrefix(m, "https/"):
 		return "https"
 	case m == "http" || strings.HasPrefix(m, "http/"):
@@ -123,7 +130,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	proto := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("proto")))
 	switch proto {
-	case "ssh", "telnet", "http", "https":
+	case "pgsql", "postgresql", "pg":
+		proto = "postgres"
+	default:
+	}
+	switch proto {
+	case "ssh", "telnet", "http", "https", "postgres", "docker":
 		filtered := make([]*store.Session, 0, len(sessions))
 		for _, sess := range sessions {
 			if sessionProto(sess.AuthMethod) == proto {
@@ -277,7 +289,9 @@ const indexTemplate = `<!DOCTYPE html>
         <a href="/?proto=ssh">{{if eq .Proto "ssh"}}<strong>SSH</strong>{{else}}SSH{{end}}</a> |
         <a href="/?proto=telnet">{{if eq .Proto "telnet"}}<strong>Telnet</strong>{{else}}Telnet{{end}}</a> |
         <a href="/?proto=http">{{if eq .Proto "http"}}<strong>HTTP</strong>{{else}}HTTP{{end}}</a> |
-        <a href="/?proto=https">{{if eq .Proto "https"}}<strong>HTTPS</strong>{{else}}HTTPS{{end}}</a>
+        <a href="/?proto=https">{{if eq .Proto "https"}}<strong>HTTPS</strong>{{else}}HTTPS{{end}}</a> |
+        <a href="/?proto=postgres">{{if eq .Proto "postgres"}}<strong>Postgres</strong>{{else}}Postgres{{end}}</a> |
+        <a href="/?proto=docker">{{if eq .Proto "docker"}}<strong>Docker</strong>{{else}}Docker{{end}}</a>
     </p>
 
     {{if .Sessions}}

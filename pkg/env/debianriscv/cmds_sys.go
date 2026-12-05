@@ -445,6 +445,48 @@ func cmdSystemdDetectVirt(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
+// cmdChroot implements GNU chroot(8). The persona has one filesystem, so
+// the command runs in it as is: chrooting into the host's root through a
+// container's bind mount, the common escape, lands where it would.
+func cmdChroot(ctx context.Context, p *shell.Proc) int {
+	args := p.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+		stop := args[0] == "--"
+		args = args[1:]
+		if stop {
+			break
+		}
+	}
+	if len(args) == 0 {
+		p.Errorf("chroot: missing operand\nTry 'chroot --help' for more information.")
+		return 125
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("chroot: cannot change root directory to '%s': Operation not permitted", args[0])
+		return 125
+	}
+	n, err := p.Sh.FS.Stat(p.Abs(args[0]))
+	switch {
+	case err != nil:
+		p.Errorf("chroot: cannot change root directory to '%s': No such file or directory", args[0])
+		return 125
+	case !n.Mode.IsDir():
+		p.Errorf("chroot: cannot change root directory to '%s': Not a directory", args[0])
+		return 125
+	case len(args) == 1:
+		return 0 // an interactive shell, with no input to read
+	default:
+	}
+	quoted := make([]string, len(args)-1)
+	for i, a := range args[1:] {
+		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	sub := shell.New(p.Sh.FS, p.PID, "/", p.Env)
+	sub.Cmds, sub.Unknown, sub.OnUnsupported = p.Sh.Cmds, p.Sh.Unknown, p.Sh.OnUnsupported
+	sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
+	return sub.RunCommand(ctx, strings.Join(quoted, " "))
+}
+
 func cmdChattr(_ context.Context, p *shell.Proc) int {
 	force := false
 	settingRestricted := false

@@ -4,14 +4,15 @@ An SSH honeypot having an identity crisis.
 
 Watch live bots get lost in the sauce at **[bots.atomdrift.org](https://bots.atomdrift.org)**.
 
-## 14 Personalities, One Binary
+## 15 Personalities, One Binary
 
-Ten are parsed straight out of real upstream OS disk images in pure Go. Four are shameless, lovingly hand-crafted fabrications (patches welcome!):
+Eleven are parsed straight out of real upstream OS disk images in pure Go. Four are shameless, lovingly hand-crafted fabrications (patches welcome!):
 
 - ☀️ **Solaris 11.2** (`solaris11`) — real SPARC ISO, `ksh93`
 - 🌀 **Debian 13** (`debian-riscv`) — real RISC-V rootfs, `bash`
 - 🐧 **Ubuntu 24.04** (`ubuntu-amd64`) — real rootfs + fake RTX 4090 bait
 - 🦊 **Fedora 42** (`fedora`) — real rootfs, `dnf`
+- 🐉 **openEuler 24.03 LTS** (`openeuler-loongarch`) — real LoongArch64 rootfs (Loongson-3C5000), `dnf`, `isula`
 - 📡 **OpenWrt 24.10** (`openwrt`) — real mipsel squashfs, `ash`
 - 😈 **FreeBSD 15.1** (`freebsd-amd64`) — real base sets, `sh`
 - 🐡 **OpenBSD 8.0** (`openbsd-arm64`) — real sets, `ksh`, `doas`
@@ -28,7 +29,7 @@ Ten are parsed straight out of real upstream OS disk images in pure Go. Four are
 - 🎲 **OS roulette** (`--dist=random --rotate=80h`) — swaps host keys, kicks active bots, wipes overlays, wakes up as a brand-new OS on Linux, FreeBSD, or macOS
 - 🐚 **Real-ish shells** — native `sh`/`bash`/`ksh`/`ash`/`rc`/`cmd`/DCL with per-IP SQLite overlays, plus optional LLM improv when attackers get weird
 - 🎣 **Malware vacuum** — captures `scp`/`sftp` drops and `curl`/`wget` payloads
-- 🔍 **Live web UI** — spy on sessions at `http://127.0.0.1:8080/`
+- 🔍 **Live web UI** — spy on sessions at `http://127.0.0.1:18080/`
 
 ## Quick Start
 
@@ -75,7 +76,7 @@ make deploy-random HOST=my-box
 | `--hostname` | Fake hostname | per-OS |
 | `--db` | SQLite path (empty = in-memory) | `""` |
 | `--cache-dir` | Cached OS ISOs & converted base images | OS cache dir |
-| `--http-port` | Local web UI port (`0` disables) | `8080` |
+| `--http-port` | Local web UI port (`0` disables) | `18080` |
 | `--auth` | Auth mode (`auto`, `first`, `second`, `third`, `canary`, `pubkey`) | `auto` |
 | `--llm-url` | OpenAI-compatible endpoint (empty disables) | Gemini |
 | `--master-url` | Showcase ingest URL (empty disables) | `bots.atomdrift.org` |

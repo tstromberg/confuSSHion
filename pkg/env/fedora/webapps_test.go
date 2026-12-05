@@ -71,3 +71,35 @@ func TestWebApps(t *testing.T) {
 		t.Errorf("curl to an unused port succeeded: %q", got)
 	}
 }
+
+func TestDocker(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var out, errOut bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds, sh.Stdout, sh.Stderr = e.Commands(), &out, &errOut
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	for _, tt := range []struct{ cmd, want string }{
+		{"ps aux", "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375"},
+		{"ps aux", "redis-server *:6379"},
+		{"ss -tlnp", `0.0.0.0:2375       0.0.0.0:*         users:(("dockerd",pid=905,`},
+		{"netstat -tlnp", "0.0.0.0:2375            0.0.0.0:*               LISTEN      905/dockerd"},
+		{"systemctl status docker", "active (running)"},
+		{"docker ps", "ops-redis"},
+		{"docker version", "Version:          28.3.3"},
+		{"curl -s http://localhost:2375/info", `"OperatingSystem":"Fedora Linux 42 (Server Edition)"`},
+		{"chroot / sh -c 'echo inside'", "inside"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if code := sh.RunCommand(context.Background(), tt.cmd); code != 0 || !strings.Contains(out.String(), tt.want) {
+			t.Errorf("%s = %d %.600q %q, want %q", tt.cmd, code, out.String(), errOut.String(), tt.want)
+		}
+	}
+}

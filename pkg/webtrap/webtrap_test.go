@@ -2,11 +2,15 @@ package webtrap
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -448,5 +452,73 @@ func TestWebtrapNoSessionOnNonAppEndpoints(t *testing.T) {
 		} else if len(sessions) != 0 {
 			t.Errorf("port %d noise requests created %d session(s), want 0: %+v", port, len(sessions), sessions[0])
 		}
+	}
+}
+
+// TestDockerEndToEnd follows AESDDoS's Docker tool over a real connection:
+// list the containers, create an exec in a running one, and start it
+// attached, which upgrades the connection to a raw stream.
+func TestDockerEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 2375)
+	packages := make(chan string, 1)
+	srv.OnPackage = func(purl string) { packages <- purl }
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	call := func(method, target, body string, v any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, ts.URL+target, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close() //nolint:errcheck // test
+		if resp.Header.Get("Server") != "Docker/27.3.1 (linux)" {
+			t.Errorf("%s %s Server = %q", method, target, resp.Header.Get("Server"))
+		}
+		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+			t.Fatalf("%s %s: %v", method, target, err)
+		}
+	}
+	var pulled struct{ Status string }
+	call(http.MethodPost, "/v1.41/images/create?fromImage=kazutod%2Ftene&tag=ten", "", &pulled)
+	if got := <-packages; got != "pkg:docker/kazutod/tene@ten" {
+		t.Errorf("OnPackage got %q", got)
+	}
+
+	var cs []struct {
+		ID    string `json:"Id"`
+		Names []string
+	}
+	call(http.MethodGet, "/containers/json", "", &cs)
+	if len(cs) != 1 || cs[0].Names[0] != "/inference-worker" {
+		t.Fatalf("containers = %+v", cs)
+	}
+	var ex struct {
+		ID string `json:"Id"`
+	}
+	call(http.MethodPost, "/v1.41/containers/"+cs[0].ID[:12]+"/exec", `{"AttachStdout":true,"AttachStderr":true,"Cmd":["sh","-c","echo docker-$((6*7))"]}`, &ex)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() //nolint:errcheck // test
+	body := `{"Detach":false,"Tty":false}`
+	fmt.Fprintf(conn, "POST /v1.41/exec/%s/start HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n"+ //nolint:errcheck // checked by the read
+		"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", ex.ID, len(body), body)
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck // test
+	raw, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("read: %v (%q)", err, raw)
+	}
+	if !strings.HasPrefix(string(raw), "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\n") ||
+		!strings.HasSuffix(string(raw), "\x01\x00\x00\x00\x00\x00\x00\x0adocker-42\n") {
+		t.Errorf("exec start = %q", raw)
+	}
+	if !sessionAs(t, st, "http/docker-exec", "root") {
+		t.Error("no http/docker-exec session as root")
 	}
 }

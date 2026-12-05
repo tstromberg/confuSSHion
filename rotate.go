@@ -33,6 +33,7 @@ var allPersonas = []string{
 	"debian-riscv",
 	"ubuntu-amd64",
 	"fedora",
+	"openeuler-loongarch",
 	"openwrt",
 	"windows11",
 	"freebsd-amd64",
@@ -180,6 +181,8 @@ func canonicalPersona(dist string) string {
 		return "ubuntu-amd64"
 	case "fedora", "fedora-amd64", "fedora42":
 		return "fedora"
+	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
+		return "openeuler-loongarch"
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
 		return "openwrt"
 	case "windows11", "windows", "win11":

@@ -353,6 +353,8 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdHttpd(args[1:], stdout, stderr)
 	case "perl":
 		return s.cmdPerl(args[1:], stdout)
+	case "psql":
+		return s.cmdPsql(ctx, rawName, args[1:], stdin, stdout, stderr)
 	case "bitsadmin":
 		return s.cmdBitsadmin(ctx, args[1:], stdout, stderr)
 	case "powershell", "pwsh":
@@ -833,6 +835,7 @@ func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
 		wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", "0.0.0.0:"+strconv.Itoa(l.port), l.pid)
 	}
 	wprintf(stdout, "  TCP    %-22s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22")
+	netstatV6(stdout)
 	return 0
 }
 
@@ -865,12 +868,14 @@ func (s *cmdSession) winProcs() []winProc {
 	}
 	for _, svc := range s.env.webServices() {
 		if svc.wrapper != "" {
-			rows = append(rows, winProc{name: svc.wrapper, pid: svc.wrapperPID, session: "Services", mem: "21,904 K", user: sysUser})
+			rows = append(rows, winProc{name: svc.wrapper, pid: svc.wrapperPID, session: "Services", mem: "21,904 K", user: ntAccount(svc.user)})
 		}
 	}
 	ds := s.env.webDaemons()
 	for i := range ds {
-		rows = append(rows, winProc{name: imageName(ds[i].Comm), pid: ds[i].PID, session: "Services", mem: memK(ds[i].RSSKB), user: sysUser})
+		rows = append(rows, winProc{
+			name: imageName(ds[i].Comm), pid: ds[i].PID, session: "Services", mem: memK(ds[i].RSSKB), user: ntAccount(ds[i].User),
+		})
 	}
 	rows = append(rows,
 		winProc{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K", user: sessionUser},

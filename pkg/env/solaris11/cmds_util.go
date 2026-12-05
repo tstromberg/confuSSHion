@@ -577,6 +577,7 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	isRoot := p.Sh.FS.User == "root"
 	var cmdArgs []string
 	listPrivs := false
+	runAs := ""
 	for i := 1; i < len(p.Args); i++ {
 		arg := p.Args[i]
 		if len(cmdArgs) > 0 {
@@ -592,6 +593,9 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 			continue
 		}
 		if isSudoValOpt(arg) && i+1 < len(p.Args) {
+			if arg == "-u" {
+				runAs = p.Args[i+1]
+			}
 			i++
 			continue
 		}
@@ -619,7 +623,11 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	for _, a := range cmdArgs {
 		quoted = append(quoted, shellQuote(a))
 	}
-	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
+	fsys := p.Sh.FS
+	if runAs != "" && runAs != fsys.User { // -u: run as that user and their group
+		fsys = &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: runAs, Group: runAs}
+	}
+	sub := shell.New(fsys, p.PID, p.Sh.Dir, p.Env)
 	sub.Cmds = p.Sh.Cmds
 	sub.Unknown = p.Sh.Unknown
 	sub.OnUnsupported = p.Sh.OnUnsupported

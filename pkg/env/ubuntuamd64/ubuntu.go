@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -21,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -68,6 +70,8 @@ type Env struct {
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App
+	pg         *pgsql.Instance
+	docker     *dockerapi.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -110,6 +114,10 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 				Description: "Docker Application Container Engine", MainPID: 944, Since: boot,
 			},
 			{
+				Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
+				Description: "containerd container runtime", MainPID: 880, Since: boot,
+			},
+			{
 				Name: "nvidia-persistenced.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "NVIDIA Persistence Daemon", MainPID: 788, Since: boot,
 			},
@@ -136,6 +144,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {

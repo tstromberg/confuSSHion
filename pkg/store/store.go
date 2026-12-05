@@ -595,7 +595,8 @@ type AcceptedCred struct {
 }
 
 // FirstAcceptedCred returns the first username, auth method, and secret
-// accepted from remoteIP since the last persona rotation, or a zero
+// accepted from remoteIP over SSH or telnet since the last persona rotation
+// (other services record methods such as "pgsql/password"), or a zero
 // AcceptedCred if none has been accepted yet.
 func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (AcceptedCred, error) {
 	var minID int64
@@ -608,7 +609,7 @@ func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (Accepte
 	var tsUnix int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT ts, user, method, secret FROM auth_attempts
-		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND id > ?
+		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND id > ? AND method NOT LIKE '%/%'
 		ORDER BY id ASC
 		LIMIT 1`, remoteIP, minID,
 	).Scan(&tsUnix, &cred.User, &cred.Method, &cred.Secret)

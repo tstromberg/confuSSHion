@@ -17,6 +17,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -89,6 +90,10 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 		},
 		{
 			name: "fedora", p: mustNew(fedora.New(nil, fedora.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "openeuler-loongarch", p: mustNew(openeuler.New(nil, openeuler.Config{})), wantUser: "deploy",
 			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
 		},
 		{

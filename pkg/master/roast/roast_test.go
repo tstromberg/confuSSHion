@@ -303,3 +303,150 @@ func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
 		t.Fatalf("expected 1 roast once settle delay cleared, got %d", got)
 	}
 }
+
+func TestBuildPromptIncludesMechanismHeadersRetriesAndResponses(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	p := &store.Personality{
+		Hash:          "abc123def456",
+		Sightings:     4,
+		UniqueIPs:     2,
+		Targets:       []string{"Oracle Solaris 11.2"},
+		CanonicalText: "apt-get update",
+	}
+	sess := &store.Session{
+		ID:            "s1",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "metabase",
+		Password:      "",
+		AuthMethod:    "https/metabase-validate",
+		ClientVersion: "Go-http-client/1.1",
+		LocalAddr:     "10.0.0.1:443",
+		LoginCommand:  "POST /api/setup/validate",
+		LoginCount:    2,
+		CommandCount:  3,
+		ErrorCount:    3,
+		SSHRequests: []ingest.SSHRequest{
+			{TS: now, Type: "http-header", Value: "Host: sparky-t4.internal"},
+			{TS: now, Type: "http-header", Value: "X-Forwarded-For: 127.0.0.1"},
+			{TS: now, Type: "env", Value: "LANG=C"},
+		},
+		Samples: []ingest.Sample{
+			{Op: "write", Path: "/tmp/x86.elf", Size: 65536, FileType: "ELF 64-bit x86_64"},
+		},
+		Events: []ingest.Event{
+			{TS: now, Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
+			{TS: now.Add(time.Second), Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
+			{TS: now.Add(2 * time.Second), Kind: "cmd", LoginSID: "l2", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
+		},
+	}
+
+	got := buildPrompt(p, sess)
+	for _, want := range []string{
+		"Entry: https/metabase-validate (https) -> sparky-t4 (Oracle Solaris 11.2/sparc64) @ 10.0.0.1:443",
+		"Client: Go-http-client/1.1",
+		"Logins: 2",
+		"Headers: Host: sparky-t4.internal; X-Forwarded-For: 127.0.0.1",
+		"SSH reqs: env=LANG=C",
+		"Files: write /tmp/x86.elf (65536B, ELF 64-bit x86_64)",
+		"$ apt-get update  (x3)",
+		"bash: apt-get: command not found",
+		"[exit 127]",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("buildPrompt() missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "reconnect #") {
+		t.Errorf("buildPrompt() should omit verbose reconnect banners:\n%s", got)
+	}
+}
+
+type queuedLLMTransport struct {
+	replies []string
+	idx     int
+}
+
+func (q *queuedLLMTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	body := q.replies[min(q.idx, len(q.replies)-1)]
+	q.idx++
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}, nil
+}
+
+func TestWorkerMintsPerOSEncounterRoasts(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Date(2026, 12, 5, 16, 0, 0, 0, time.UTC)
+	vaxID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s1", SID: "vax-1", Env: "netbsd-vax", Hostname: "vaxstation-01",
+		OS: "NetBSD 10.1/vax", Arch: "vax", User: "ubuntu", Password: "ubuntu",
+		RemoteIP: "165.140.158.172", StartTime: now, EndTime: now.Add(2 * time.Second),
+		Events: []ingest.Event{
+			{TS: now, Kind: "cmd", Input: "lspci | grep VGA", Output: "sh: lspci: not found\n", ExitCode: 127},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest vax: %v", err)
+	}
+	winID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s2", SID: "win-1", Env: "windows11", Hostname: "WORKSTATION-01",
+		OS: "Microsoft Windows 11 Pro", Arch: "amd64", User: "deploy", Password: "deploy",
+		RemoteIP: "165.140.158.172", StartTime: now.Add(time.Minute), EndTime: now.Add(time.Minute + 2*time.Second),
+		Events: []ingest.Event{
+			{TS: now.Add(time.Minute), Kind: "cmd", Input: "lspci | grep VGA", Output: "'lspci' is not recognized\n", ExitCode: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest win: %v", err)
+	}
+
+	tr := &queuedLLMTransport{
+		replies: []string{
+			`{"choices":[{"message":{"content":"{\"name\":\"The Unfortunate Tourist\",\"latin_name\":\"Botulus optimistus\",\"archetype\":\"Blind GPU Scout\",\"roast\":\"Sprays lspci at every port without checking the OS.\",\"dignity_score\":\"1/10\",\"signature_move\":\"blind lspci\"}"}}]}`,
+			`{"choices":[{"message":{"content":"{\"title\":\"The Unfortunate Tourist meets a 1993 VAXstation\",\"roast\":\"Demanded lspci from NetBSD 10.1/vax.\"}"}}]}`,
+			`{"choices":[{"message":{"content":"{\"title\":\"The Unfortunate Tourist meets an open PowerShell\",\"roast\":\"Ran lspci | grep straight into PowerShell on Windows 11.\"}"}}]}`,
+		},
+	}
+	llmClient := &llm.Client{
+		HTTP:  &http.Client{Transport: tr},
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+	}
+
+	worker := NewWorker(st, llmClient, nil, "https://bots.atomdrift.org")
+	if got := worker.ProcessPending(ctx, 5); got != 3 {
+		t.Fatalf("ProcessPending() = %d, want 3 (1 species + 2 per-OS encounters)", got)
+	}
+
+	vaxSess, err := st.GetSession(ctx, vaxID)
+	if err != nil {
+		t.Fatalf("get vax session: %v", err)
+	}
+	winSess, err := st.GetSession(ctx, winID)
+	if err != nil {
+		t.Fatalf("get win session: %v", err)
+	}
+	if vaxSess.SessionTitle != "The Unfortunate Tourist meets a 1993 VAXstation" || !strings.Contains(vaxSess.PersonalityRoast, "NetBSD") {
+		t.Errorf("vax session = title:%q roast:%q", vaxSess.SessionTitle, vaxSess.PersonalityRoast)
+	}
+	if winSess.SessionTitle != "The Unfortunate Tourist meets an open PowerShell" || !strings.Contains(winSess.PersonalityRoast, "PowerShell") {
+		t.Errorf("win session = title:%q roast:%q", winSess.SessionTitle, winSess.PersonalityRoast)
+	}
+	if strings.Contains(winSess.PersonalityRoast, "NetBSD") {
+		t.Errorf("win session roast leaked NetBSD: %q", winSess.PersonalityRoast)
+	}
+}

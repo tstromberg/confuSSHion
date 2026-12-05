@@ -47,6 +47,11 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
 		{dir: "/root/Documents", owner: "root", group: "root"},
 	},
+	"openeuler-loongarch": {
+		{dir: "/home/openeuler/Documents", owner: "openeuler", group: "openeuler"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
 	"debian-riscv": {
 		{dir: "/home/debian/Documents", owner: "debian", group: "debian"},
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},

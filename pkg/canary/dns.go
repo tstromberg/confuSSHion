@@ -146,6 +146,27 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "vault", "fedora"),
 		))
 
+	case "openeuler-loongarch":
+		cfg := renderSSHConfig(domain, "loong-bastion", "bastion", "openeuler", "ops", 2222)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# openEuler LoongArch cluster & Vault endpoints\n"+
+				"DATABASE_URL=postgres://svc_euler:Eu1er_Pr0d_2026!@%s:5432/eulerdb?sslmode=require\n"+
+				"VAULT_ADDR=https://%s:8200\n",
+			dnsHost(domain, "pg-euler", "openeuler"),
+			dnsHost(domain, "vault", "openeuler"),
+		))
+		//nolint:gosmopolitan // authentic Simplified Chinese comment in WeCom/DingTalk webhook config
+		putText(dst, "/home/ops/scripts/alert.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# 企业微信与钉钉运维告警机器人配置（勿泄露）\n"+
+				"WECOM_WEBHOOK_URL=https://%s/cgi-bin/webhook/send?key=8e4b91c2-4a7d-4e11-9b30-7c2f5a1e6d04\n"+
+				"DINGTALK_WEBHOOK_URL=https://%s/robot/send?access_token=6a9f3e2c8b1d4a70e5f2c9b8a1d3e6f4\n"+
+				"DINGTALK_SECRET=SEC9a4c7e1b2d8f0a3c5e7b9d1f3a5c7e9b\n",
+			dnsHost(domain, "wecom-gw", "openeuler"),
+			dnsHost(domain, "dingtalk-gw", "openeuler"),
+		))
+
 	case "debian-riscv":
 		cfg := renderSSHConfig(domain, "ci-jump", "ci-jump", "debian", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
@@ -318,6 +339,14 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "fedora", user: "ops", withFrom: true},
 		{path: "/home/fedora/.ssh/authorized_keys", owner: "fedora", group: "fedora", role: "authkey", tag: "fedora", user: "fedora", withFrom: true},
 	},
+	"openeuler-loongarch": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "openeuler", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "openeuler", user: "ops", withFrom: true},
+		{
+			path: "/home/openeuler/.ssh/authorized_keys", owner: "openeuler", group: "openeuler",
+			role: "authkey", tag: "openeuler", user: "openeuler", withFrom: true,
+		},
+	},
 	"debian-riscv": {
 		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "debian", user: "ops", withFrom: true},
 		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "debian", user: "ci-runner", withFrom: true},
@@ -405,6 +434,16 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 	"fedora": {
 		{path: "/root/.netrc", owner: "root", group: "root", role: "repo-sync", tag: "fedora", login: "svc_deploy", decoyVal: "F42_D3pl0y_2026!"},
 		{path: "/home/ops/.netrc", owner: "ops", group: "ops", role: "repo-sync", tag: "fedora", login: "svc_deploy", decoyVal: "F42_D3pl0y_2026!"},
+	},
+	"openeuler-loongarch": {
+		{
+			path: "/root/.netrc", owner: "root", group: "root",
+			role: "repo-sync", tag: "openeuler", login: "svc_deploy", decoyVal: "Oe24_D3pl0y_2026!",
+		},
+		{
+			path: "/home/ops/.netrc", owner: "ops", group: "ops",
+			role: "repo-sync", tag: "openeuler", login: "svc_deploy", decoyVal: "Oe24_D3pl0y_2026!",
+		},
 	},
 	"debian-riscv": {
 		{path: "/root/.netrc", owner: "root", group: "root", role: "artifacts", tag: "debian", login: "ci_upload", decoyVal: "Rv64_Upl0ad_2026!"},

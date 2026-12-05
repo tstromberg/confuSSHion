@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -104,6 +105,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.kestra.Command(), "/usr/local/kestra/kestra")
 	reg(e.next.NodeCommand(), e.next.Node)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
+	e.pgCommands(reg)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
@@ -484,6 +486,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for i := range ls {
 		l := &ls[i]
 		p.Printf("%-5s      0      0 %-22s %-22s LISTEN\n", sockProto(&l.Daemon, l.Port), "*."+strconv.Itoa(l.Port), "*.*")
+		if l.Port == pgsql.Port { // PostgreSQL binds IPv4 and IPv6 sockets apart
+			p.Printf("tcp6       0      0 %-22s %-22s LISTEN\n", "*."+strconv.Itoa(l.Port), "*.*")
+		}
 	}
 	p.Printf("tcp4       0      0 %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".52418")
 	p.Printf("tcp6       0      0 *.22                   *.*                    LISTEN\n")
@@ -505,6 +510,10 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 		l := &ls[i]
 		p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
 			l.Daemon.PID, 20+i, sockProto(&l.Daemon, l.Port), "*:"+strconv.Itoa(l.Port))
+		if l.Port == pgsql.Port { // PostgreSQL binds IPv4 and IPv6 sockets apart
+			p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
+				l.Daemon.PID, 7, "tcp6", "*:"+strconv.Itoa(l.Port))
+		}
 	}
 	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
 	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
@@ -519,6 +528,7 @@ func cmdJls(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-e") {
 		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n"+
+			"/usr/local/etc/rc.d/postgresql\n"+
 			"/usr/local/etc/rc.d/apache24\n/usr/local/etc/rc.d/metabase\n/usr/local/etc/rc.d/%s\n/usr/local/etc/rc.d/kestra\n", e.next.Name)
 		return 0
 	}
@@ -549,6 +559,8 @@ func cmdPkg(_ context.Context, p *shell.Proc) int {
 		p.Printf("curl-8.14.1                    Command line tool and library for transferring data\n")
 		p.Printf("openjdk17-17.0.13+11.1         Java Development Kit 17\n")
 		p.Printf("pkg-2.1.2                      Package manager\n")
+		p.Printf("postgresql17-client-17.6       PostgreSQL database (client)\n")
+		p.Printf("postgresql17-server-17.6       PostgreSQL is the most advanced open-source database available anywhere\n")
 		p.Printf("sudo-1.9.16p2                  Allow others to run commands as root\n")
 		p.Printf("wget-1.25.0                    Retrieve files from the Net via HTTP(S) and FTP\n")
 		return 0

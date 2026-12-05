@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -79,6 +80,13 @@ func TestPersonas(t *testing.T) {
 			"id metabase":   "uid=985(metabase)",
 			props:           "TOKEN",
 			"java -version": "Temurin",
+		}},
+		{"openeuler", must(openeuler.New(root(), openeuler.Config{})), "root", "/root", map[string]string{
+			"ps aux":        "metabase.jar",
+			"ss -tlnp":      ":443",
+			"id metabase":   "uid=985(metabase)",
+			props:           "TOKEN",
+			"java -version": "17.0.11+9-oe2403",
 		}},
 		{"freebsd", must(freebsdamd64.New(root(), freebsdamd64.Config{})), "root", "/root", map[string]string{
 			"ps aux":                           "metabase.jar",

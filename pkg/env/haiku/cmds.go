@@ -86,6 +86,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	cmds[e.mb.Java] = e.mb.JavaCommand()
 	cmds[e.next.Node] = e.next.NodeCommand()
 	cmds[e.mt.Httpd] = e.mt.HttpdCommand()
+	e.pgCommands(cmds)
 	reg(e.cmdOutboundStub, "scp", "ssh", "telnet", "nc")
 
 	return cmds

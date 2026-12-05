@@ -396,7 +396,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	})
 	install("/usr/local/cuda/bin", []string{"nvcc"})
 	install("/usr/sbin", []string{
-		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd", "chroot",
 		"fdisk", "blkid", "swapon",
 		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel", "delgroup",
 		"iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore",

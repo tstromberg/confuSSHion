@@ -118,6 +118,34 @@ func (h *Holodeck) PasswordHandler(ctx ssh.Context, password string) bool {
 	return true
 }
 
+// CheckPassword applies the SSH password policy to a login on another
+// service, such as "pgsql/password", and records the attempt under that
+// method. Each service keeps its own attempt count and pinned credential,
+// as a real host's services have their own accounts. known reports whether
+// the service has an account named user; unknown users are always refused.
+func (h *Holodeck) CheckPassword(ctx context.Context, method, remoteAddr, clientVersion, user, password string, known bool) bool {
+	remoteIP := hostIP(remoteAddr)
+	accepted, reason := false, "no such account"
+	if h.requirePubKey {
+		reason = "public key auth required"
+	} else if known {
+		accepted, reason = h.shouldAcceptSecret(ctx, remoteIP+"|"+method, user, password)
+	}
+	h.sleepAuthDelay(ctx, accepted)
+	klog.Infof("%s auth user=%q from=%q client=%q accepted=%t password=%q reason=%q",
+		method, user, remoteAddr, clientVersion, accepted, password, reason)
+	if h.store != nil {
+		att := &store.AuthAttempt{
+			TS: time.Now().UTC(), RemoteIP: remoteIP, User: user, Method: method,
+			Secret: password, ClientVersion: clientVersion, Accepted: accepted,
+		}
+		if err := h.store.RecordAuth(ctx, att); err != nil {
+			klog.Errorf("record %s auth: %v", method, err)
+		}
+	}
+	return accepted
+}
+
 // KeyboardInteractiveHandler prompts for a password, evaluates the answer
 // using the same policy as PasswordHandler, and records the attempt.
 func (h *Holodeck) KeyboardInteractiveHandler(ctx ssh.Context, challenger gossh.KeyboardInteractiveChallenge) bool {

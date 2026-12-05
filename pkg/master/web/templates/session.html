@@ -2,7 +2,12 @@
 <section class="box">
   <div class="box-title">
     <span>
-      <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
+      {{if .Session.SessionTitle}}
+        <strong>{{.Session.SessionTitle}}</strong>
+        · <a class="badge" href="/bot/{{.Session.PersonalityHash}}">{{.Session.PersonalityName}}</a>
+      {{else}}
+        <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
+      {{end}}
       {{if .Session.PersonalityLatin}}<span class="latin">({{.Session.PersonalityLatin}})</span>{{end}}
       {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
     </span>
@@ -145,6 +150,42 @@
 </section>
 {{end}}
 
+{{if .OtherSightings}}
+<section class="box">
+  <div class="box-title">
+    <span>OTHER TRANSCRIPTS FROM THIS SPECIES ({{len .OtherSightings}} of {{.Session.PersonalityCount}} sightings)</span>
+    <span>
+      <a class="btn" href="/bot/{{.Session.PersonalityHash}}">Species dossier &rarr;</a>
+      <a class="btn" href="/diff?bot={{.Session.PersonalityHash}}">Compare OSes &rarr;</a>
+    </span>
+  </div>
+  <div class="table-scroll">
+  <table class="term-table">
+    <thead><tr><th>Time (<span class="tz-label">UTC</span>)</th><th>Victim</th><th>Suspect</th><th>Login</th><th>Dur</th><th>Cmd / Err</th><th>Transcript</th></tr></thead>
+    <tbody>
+      {{range .OtherSightings}}
+      <tr>
+        <td class="muted">{{localTime .StartTime "datetime"}}</td>
+        <td>
+          <a href="{{hostURL .Sensor .Hostname .Env}}"><strong>{{.Hostname}}</strong></a>
+          <div class="muted">{{.OS}}</div>
+        </td>
+        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
+        <td>
+          {{$p := proto .AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
+          <a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a>
+        </td>
+        <td>{{durMS .DurationMS}}</td>
+        <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
+        <td><a class="btn" href="/s/{{.ID}}">Open &rarr;</a></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+
 <details class="forensics">
   <summary>Technical Details (session #{{.Session.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHRequests}} · {{len .SSHRequests}} SSH request{{if ne (len .SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt .Session.RXBytes}} rx / {{bytesFmt .Session.TXBytes}} tx)</summary>
   <p class="muted">
@@ -157,7 +198,7 @@
   {{end}}
   {{if gt (len .Session.Logins) 1}}
     {{$mp := proto .Session.AuthMethod}}
-    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else}}Merged SSH Logins{{end}} ({{len .Session.Logins}})</h4>
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len .Session.Logins}})</h4>
     <div class="table-scroll">
     <table class="term-table">
       <thead><tr><th>Start (<span class="tz-label">UTC</span>)</th><th>Dur</th><th>SID</th><th>Remote</th><th>Client</th><th>Exec</th></tr></thead>

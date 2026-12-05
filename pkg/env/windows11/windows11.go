@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -80,6 +81,7 @@ type Env struct {
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App
+	pg         *pgsql.Instance
 	Config     Config
 	Users      []env.User
 }
@@ -148,6 +150,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addPostgres(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("windows11: build base vfs: %w", err)

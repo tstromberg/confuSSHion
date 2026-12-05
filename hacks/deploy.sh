@@ -34,7 +34,7 @@ if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LL
     exit 1
 fi
 
-ALL_PERSONAS="solaris11 debian-riscv ubuntu-amd64 fedora openwrt windows11 freebsd-amd64 openbsd-arm64 netbsd-vax haiku aix plan9 openvms ultrix netlink-gpon"
+ALL_PERSONAS="solaris11 debian-riscv ubuntu-amd64 fedora openeuler-loongarch openwrt windows11 freebsd-amd64 openbsd-arm64 netbsd-vax haiku aix plan9 openvms ultrix netlink-gpon"
 
 is_valid_persona() {
     want="$1"

@@ -19,6 +19,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -163,6 +164,7 @@ type Env struct {
 	OnOutbound func(tool string, args []string)
 	mb         *metabase.App
 	mt         *movabletype.App
+	pg         *pgsql.Instance
 	SSHBanner  string
 	MOTD       string
 	Users      []User

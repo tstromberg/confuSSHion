@@ -34,7 +34,8 @@ type ExecRequest struct {
 	AuthMethod    string
 	ClientVersion string
 	LoginCommand  string
-	HTTPExchange  string
+	HTTPExchange  string // the request transcript, recorded as an event of kind ExchangeKind
+	ExchangeKind  string // defaults to "http"; "sql" for database decoys
 	Cmd           string
 	HTTPHeaders   []HTTPHeader
 	RXBytes       int64
@@ -128,7 +129,11 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 	}()
 
 	if req.HTTPExchange != "" {
-		h.recordEvent(ctx, sess, "http", req.LoginCommand, req.HTTPExchange, 0)
+		kind := req.ExchangeKind
+		if kind == "" {
+			kind = "http"
+		}
+		h.recordEvent(ctx, sess, kind, req.LoginCommand, req.HTTPExchange, 0)
 	}
 	if strings.TrimSpace(req.Cmd) == "" {
 		return res

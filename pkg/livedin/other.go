@@ -168,6 +168,39 @@ func (s *seeder) seedOpenWrt() {
 			"- Keep overlay free space > 2MB before running opkg upgrade\n"+
 			"- Printer reserved at "+s.peerIP(115)+"\n")
 	s.putSynthetic("/tmp/opkg-lists/openwrt_base", "root", "root", 0o644, epochMaint, magicGzip, 60<<10, 140<<10)
+	s.putFile("/etc/crontabs/root", "root", "root", 0o600, epochMaint,
+		"# Renew DDNS and trim old leases\n"+
+			"*/15 * * * * /usr/lib/ddns/dynamic_dns_updater.sh -- start >/dev/null 2>&1\n"+
+			"0 4 * * 0 /sbin/logread -l 200 > /tmp/log/weekly.log\n")
+	s.putFile("/etc/ethers", "root", "root", 0o644, epochInstall,
+		fmt.Sprintf("d4:85:64:1b:7e:a0 %s\n00:11:32:9e:4c:21 %s\n", s.peerIP(115), s.peerIP(108)))
+}
+
+func (s *seeder) seedNetlinkGPON() {
+	s.putFile("/root/.ash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
+		"cat /etc/version",
+		"ifconfig",
+		"route -n",
+		"cat /var/log/messages | tail -n 20",
+		"ps",
+		"free",
+	}, "\n")+"\n")
+	s.backupConfig("/var/config/lastgood.xml", "/var/config/lastgood.xml.bak", "<!--", "backup before ISP VLAN change -->")
+	exp := s.now.Add(11 * time.Hour).Unix()
+	s.putFile("/tmp/dhcp.leases", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"%d 8c:85:90:14:22:a1 192.168.1.102 DESKTOP-HOME *\n"+
+			"%d 64:a2:f9:7c:31:08 192.168.1.105 Android-TV *\n"+
+			"%d ac:de:48:00:11:22 192.168.1.109 iPhone *\n",
+		exp, exp+900, exp+2100))
+	s.putFile("/tmp/pon_status.txt", "root", "root", 0o644, epochToday,
+		"ONU State: O5 (Operation)\nRx Optical Power: -18.42 dBm\nTx Optical Power: 2.15 dBm\nTemperature: 43.2 C\n")
+	s.putFile("/var/log/boa_access.log", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"192.168.1.102 - - [%s] \"GET /admin/login.asp HTTP/1.1\" 200 1842\n"+
+			"192.168.1.102 - - [%s] \"GET /admin/status.asp HTTP/1.1\" 200 4120\n",
+		s.now.Add(-5*time.Hour).Format("02/Jan/2006:15:04:05 +0000"),
+		s.now.Add(-5*time.Hour+12*time.Second).Format("02/Jan/2006:15:04:05 +0000")))
+	s.prependOrPut("/var/log/messages", "root", "root", 0o644, epochToday,
+		s.buildSSHNoiseLines(false, "dropbear", "admin"))
 }
 
 func (s *seeder) seedPlan9() {

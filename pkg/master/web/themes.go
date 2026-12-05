@@ -212,6 +212,15 @@ var (
 				fg: "#f4f7fc", muted: "#b6c6de", cmdBG: "#0d1017", cmd: "#7ec4ff", roast: "#ffd466",
 			},
 		},
+		"openeuler": {
+			label:     "openEuler LoongArch64 Terminal",
+			menuLeft:  "File   Edit   View   Search   Terminal",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#0b1124", panel: "#111b3a", border: "#002fa7", accent: "#6eb5ff",
+				fg: "#f4f7fc", muted: "#b2c4e6", cmdBG: "#080d1c", cmd: "#7dd4ff", roast: "#ff8c7a",
+			},
+		},
 		"rhel": {
 			label:     "Red Hat Enterprise Terminal",
 			menuLeft:  "File   Edit   View   Search   Terminal",
@@ -304,6 +313,8 @@ func osTermTheme(env, osName string) string {
 		return "ubuntu"
 	case strings.Contains(combined, "fedora"):
 		return "fedora"
+	case strings.Contains(combined, "openeuler") || strings.Contains(combined, "loongarch") || strings.Contains(combined, "loongson"):
+		return "openeuler"
 	case strings.Contains(combined, "rhel") || strings.Contains(combined, "red hat") || strings.Contains(combined, "redhat"):
 		return "rhel"
 	case strings.Contains(combined, "gentoo"):
@@ -379,6 +390,8 @@ func osTermTitle(env, osName, user, host string) string {
 		return user + "@" + host + ": ~"
 	case "fedora":
 		return user + "@" + host + ": ~ — Fedora"
+	case "openeuler":
+		return user + "@" + host + ": ~ — openEuler"
 	case "rhel":
 		return user + "@" + host + ": ~ — RHEL"
 	case "gentoo":

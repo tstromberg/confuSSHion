@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -107,6 +108,17 @@ func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
 		{
 			name:      "fedora",
 			persona:   must(fedora.New(nil, fedora.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G wheel alice"},
+			verifyCmd: "id alice && getent group wheel",
+			wants:     []string{"(alice)", "(wheel)", "context=unconfined_u:"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "openeuler-loongarch",
+			persona:   must(openeuler.New(nil, openeuler.Config{})),
 			runUser:   "root",
 			runGroup:  "root",
 			addCmds:   []string{"useradd -m -G wheel alice"},

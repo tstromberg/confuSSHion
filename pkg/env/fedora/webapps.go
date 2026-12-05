@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -32,6 +33,8 @@ const (
 //   - a Next.js portal on Fedora's nodejs22 (3000)
 //   - Kestra on java-21-openjdk (8080, 8081)
 //   - Apache httpd serving an unfinished Movable Type (8000)
+//   - Docker CE from Docker's repository beside the distribution's Podman, its
+//     API opened on 2375 by a systemd drop-in for a CI runner
 //
 // It adds their accounts, files, and systemd units.
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
@@ -120,7 +123,51 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mt.Seed(nodes, mtInstalled)
 	seedHttpd(nodes, mtInstalled)
 
+	const dockerd = "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock"
+	e.docker = dockerapi.New(&dockerapi.Install{
+		Started: e.BootTime.Add(24 * time.Second),
+		// Docker CE 28.3.3 and the components its packages ship. The commit
+		// IDs, Go version, and build time are from memory and unverified.
+		Engine: dockerapi.Engine{
+			BuildTime: time.Date(2025, 7, 25, 11, 34, 9, 0, time.UTC),
+			Platform:  "Docker Engine - Community", Version: "28.3.3", APIVersion: "1.51", MinAPIVersion: "1.24",
+			GitCommit: "bea959c", ClientCommit: "980b856", GoVersion: "go1.24.5",
+			Containerd: "1.7.27", ContainerdCommit: "05044ec0a9a75232cad458027ca83437aae3f4da",
+			Runc: "1.2.5", RuncCommit: "v1.2.5-0-g59923ef", Init: "0.19.0", InitCommit: "de40ad0",
+			Buildx: "v0.26.1", Compose: "v2.39.1",
+		},
+		Hostname: e.Config.Hostname, OS: "Fedora Linux 42 (Server Edition)", OSVersion: "42", Kernel: kernelRelease, Arch: "x86_64",
+		Dockerd:   "/usr/bin/dockerd",
+		Args:      dockerd,
+		ExecStart: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+		Files: map[string]string{
+			"/etc/systemd/system/docker.service.d/override.conf": "# gitlab-runner on ci-02 drives builds here\n" +
+				"[Service]\nExecStart=\nExecStart=" + dockerd + "\n",
+		},
+		Security: []string{"name=seccomp,profile=builtin", "name=cgroupns"},
+		Images: []dockerapi.Image{
+			{Ref: "redis:7.4.5-alpine", Cmd: []string{"redis-server"}, Size: 41_400_000, Created: e.BootTime.AddDate(0, -3, -4)},
+			{Ref: "alpine:latest", Cmd: []string{"/bin/sh"}, Size: 8_310_000, Created: e.BootTime.AddDate(0, -1, -21)},
+		},
+		Containers: []dockerapi.Container{{
+			Created: installed.AddDate(0, 0, 30), Started: e.BootTime.Add(41 * time.Second),
+			Name: "ops-redis", Image: "redis:7.4.5-alpine",
+			Cmd: []string{"docker-entrypoint.sh", "redis-server", "--appendonly", "yes"}, Args: "redis-server *:6379",
+			IP: "172.17.0.2", Comm: "redis-server", ShimPID: 1138, PID: 1159, RSSKB: 14_220, VSZKB: 61_304,
+		}},
+		MemTotal: memTotalKB * 1024, NCPU: cpuCores, GID: 974, PID: 905, ContainerdPID: 862,
+	})
+	e.docker.Seed(nodes, installed.AddDate(0, 0, 28))
+
 	e.Units = append(e.Units,
+		debianriscv.Unit{
+			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "containerd container runtime", MainPID: e.docker.ContainerdPID, Since: e.docker.Started.Add(-time.Second),
+		},
+		debianriscv.Unit{
+			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Docker Application Container Engine", MainPID: e.docker.PID, Since: e.docker.Started,
+		},
 		debianriscv.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
@@ -192,7 +239,8 @@ func (e *Env) WebSites() []webapp.Site {
 	sites := e.mb.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
-	return append(sites, e.mt.Sites()...)
+	sites = append(sites, e.mt.Sites()...)
+	return append(sites, e.docker.Sites()...)
 }
 
 // webDaemons returns the processes of every web application, in PID order.
@@ -203,6 +251,8 @@ func (e *Env) webDaemons() []webapp.Daemon {
 		ds[i].Args = "/usr/sbin/httpd -DFOREGROUND" // as systemd starts it, through the /usr/sbin link
 	}
 	ds = append(ds, e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon())
+	ds = append(ds, e.docker.Daemons()...)
+	ds = append(ds, e.pg.RPMDaemons()...)
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }
@@ -222,21 +272,25 @@ func (e *Env) webListeners() []solaris11.PortListener {
 	return out
 }
 
-// listenAddr returns how ss shows a daemon's listening address: Jetty binds
-// 0.0.0.0, the others the IPv6 wildcard, which also takes IPv4.
+// listenAddr returns how ss shows a daemon's listening address: Jetty,
+// dockerd, and PostgreSQL (which binds IPv6 separately) bind 0.0.0.0, the
+// others the IPv6 wildcard, which also takes IPv4.
 func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
-	if d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort) {
+	if d.Comm == "dockerd" || d.Comm == "postmaster" || d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort) {
 		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
 	}
 	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
 }
 
 // backlog returns the listen backlog a daemon asks for on port: the JDK's
-// default of 50 for Jetty, somaxconn for Netty, and 511 for Apache and Node.
+// default of 50 for Jetty, somaxconn for Netty and Go, and 511 for Apache and
+// Node.
 func backlog(d *webapp.Daemon, port int) int {
 	switch {
-	case d.Comm == "java" && (port == kestra.Port || port == kestra.ManagementPort):
+	case d.Comm == "dockerd", d.Comm == "java" && (port == kestra.Port || port == kestra.ManagementPort):
 		return 4096
+	case d.Comm == "postmaster": // twice its backends
+		return 244
 	case d.Comm == "java":
 		return 50
 	default:

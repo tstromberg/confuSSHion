@@ -14,7 +14,7 @@ import (
 // WebSocket is how one web daemon's listening port shows in ss, netstat,
 // lsof, and fuser on a Linux persona. Debian-family siblings share it.
 type WebSocket struct {
-	Addr     string // bound address: 0.0.0.0, :: (dual-stack), or a host address
+	Addr     string // bound address: 0.0.0.0, :: (dual-stack), [::] (IPv6 only), or a host address
 	Listener webapp.Listener
 	Backlog  int
 	FD       int
@@ -28,8 +28,12 @@ func (s WebSocket) dualStack() bool { return s.Addr == "::" }
 // SSLine returns the socket's line in ss -tlnp output.
 func (s WebSocket) SSLine() string {
 	local, peer := s.Addr+":"+s.port(), "0.0.0.0:*"
-	if s.dualStack() {
+	switch {
+	case s.dualStack():
 		local, peer = "*:"+s.port(), "*:*"
+	case s.Addr == "[::]":
+		peer = "[::]:*"
+	default:
 	}
 	d := s.Listener.Daemon
 	return fmt.Sprintf("tcp   LISTEN 0      %-6d %-19s %-17s users:((%q,pid=%d,fd=%d))\n", s.Backlog, local, peer, d.Comm, d.PID, s.FD)
@@ -39,7 +43,7 @@ func (s WebSocket) SSLine() string {
 // program column holds at most 19 characters.
 func (s WebSocket) NetstatLine() string {
 	proto, local, peer := "tcp", s.Addr+":"+s.port(), "0.0.0.0:*"
-	if s.dualStack() {
+	if s.dualStack() || s.Addr == "[::]" {
 		proto, local, peer = "tcp6", ":::"+s.port(), ":::*"
 	}
 	prog := strconv.Itoa(s.Listener.Daemon.PID) + "/" + s.Listener.Daemon.Comm
@@ -53,7 +57,7 @@ func (s WebSocket) NetstatLine() string {
 // command column holds nine characters.
 func (s WebSocket) PortListener() solaris11.PortListener {
 	addr := s.Addr + ":" + s.port()
-	if s.Addr == "0.0.0.0" || s.dualStack() {
+	if s.Addr == "0.0.0.0" || s.Addr == "[::]" || s.dualStack() {
 		addr = "*:" + s.port()
 	}
 	d := s.Listener.Daemon
@@ -77,6 +81,8 @@ func PortListeners(socks []WebSocket) []solaris11.PortListener {
 // Apache's parent leads its session while its threaded workers do not.
 func DaemonStat(d webapp.Daemon) string {
 	switch {
+	case d.Comm == "postgres" || d.Comm == "postmaster": // single-threaded; each backend leads a session
+		return "Ss"
 	case d.PPID != 1:
 		return "Sl"
 	case d.Comm == "apache2":

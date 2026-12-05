@@ -104,6 +104,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.kestra.Command(), e.kestra.Dir+"/kestra")
 	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
+	e.pgCommands(reg)
 	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/ftp")
 	return cmds
 }

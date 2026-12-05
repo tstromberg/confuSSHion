@@ -22,6 +22,11 @@ var kubeconfigTargets = map[string][]docTarget{
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
 		{dir: "/home/fedora/.kube", owner: "fedora", group: "fedora"},
 	},
+	"openeuler-loongarch": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+		{dir: "/home/openeuler/.kube", owner: "openeuler", group: "openeuler"},
+	},
 	"debian-riscv": {
 		{dir: "/root/.kube", owner: "root", group: "root"},
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},

@@ -103,6 +103,7 @@ func TestSeedBaseAddsConfidentialWebBugHTML(t *testing.T) {
 		{"haiku", "shredder", "/boot/home/Documents/Internal-Access-Roster.html", "user"},
 		{"ubuntu-amd64", "ml-node-01", "/home/ubuntu/Documents/Internal-Access-Roster.html", "ubuntu"},
 		{"fedora", "fedora-srv-01", "/home/fedora/Documents/Internal-Access-Roster.html", "fedora"},
+		{"openeuler-loongarch", "loong-srv-01", "/home/openeuler/Documents/Internal-Access-Roster.html", "openeuler"},
 		{"debian-riscv", "rv64-01", "/home/debian/Documents/Internal-Access-Roster.html", "debian"},
 		{"freebsd-amd64", "beastie-01", "/home/ops/Documents/Internal-Access-Roster.html", "ops"},
 		{"openbsd-arm64", "puffy-arm64", "/home/ops/Documents/Internal-Access-Roster.html", "ops"},
@@ -226,6 +227,8 @@ func TestSeedBaseAddsDNSDecoysAll14Personas(t *testing.T) {
 	}{
 		{"ubuntu-amd64", "/srv/models/.env", "pg-mlops.ubuntu." + testDNSDomain},
 		{"fedora", "/home/ops/.env", "pg-prod.fedora." + testDNSDomain},
+		{"openeuler-loongarch", "/home/ops/.env", "pg-euler.openeuler." + testDNSDomain},
+		{"openeuler-loongarch", "/home/ops/scripts/alert.env", "wecom-gw.openeuler." + testDNSDomain},
 		{"debian-riscv", "/home/ops/.ssh/config", "ci-jump.debian." + testDNSDomain},
 		{"freebsd-amd64", "/home/ops/zfs-replicate.sh", "zfs-dr.freebsd." + testDNSDomain},
 		{"openbsd-arm64", "/home/ops/pf-backup.sh", "fw-backup.openbsd." + testDNSDomain},

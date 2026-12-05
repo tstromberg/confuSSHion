@@ -51,3 +51,25 @@ func TestDebianRISCVWebApps(t *testing.T) {
 		t.Errorf("a local curl ran its payload: %.200q", out)
 	}
 }
+
+func TestDebianRISCVDocker(t *testing.T) {
+	e := newTestEnv(t)
+	for _, tt := range []struct{ cmd, want string }{
+		{"ps aux", "/usr/sbin/dockerd -H fd:// -H tcp://0.0.0.0:2375"},
+		{"ps aux", "/usr/sbin/apt-cacher-ng -c /etc/apt-cacher-ng ForeGround=1"},
+		{"ss -tlnp", `0.0.0.0:2375        0.0.0.0:*         users:(("dockerd",pid=489,`},
+		{"netstat -tlnp", "489/dockerd"},
+		{"systemctl status docker", "active (running)"},
+		{"grep DOCKER_OPTS= /etc/default/docker", `DOCKER_OPTS="-H tcp://0.0.0.0:2375"`},
+		{"grep EnvironmentFile /usr/lib/systemd/system/docker.service", "EnvironmentFile=-/etc/default/docker"},
+		{"grep ^docker: /etc/group", "docker:x:119:"},
+		{"docker ps", "apt-cacher"},
+		{"docker version", "OS/Arch:          linux/riscv64"},
+		{"docker info", "Architecture: riscv64"},
+		{"curl -s http://127.0.0.1:2375/version", `"Version":"26.1.5+dfsg1"`},
+	} {
+		if got, stderr, code := runShell(t, e, "root", tt.cmd); code != 0 || !strings.Contains(got, tt.want) {
+			t.Errorf("%s = %d %.600q %q, want %q", tt.cmd, code, got, stderr, tt.want)
+		}
+	}
+}

@@ -244,6 +244,8 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "mlops", 1001, []string{"mlops", "ubuntu"}, "/srv/models", true)
 	case "fedora":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "fedora"}, "/var/backups", true)
+	case "openeuler-loongarch":
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "openeuler"}, "/var/backups", true)
 	case "debian-riscv":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "debian"}, "/srv/build", false)
 	case "freebsd-amd64":

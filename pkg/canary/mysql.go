@@ -24,6 +24,10 @@ var mysqlDumpTargets = map[string][]docTarget{
 		{dir: "/var/backups/mysql", owner: "root", group: "root"},
 		{dir: "/home/ops", owner: "ops", group: "ops"},
 	},
+	"openeuler-loongarch": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/ops", owner: "ops", group: "ops"},
+	},
 	"debian-riscv": {
 		{dir: "/var/backups/mysql", owner: "root", group: "root"},
 	},

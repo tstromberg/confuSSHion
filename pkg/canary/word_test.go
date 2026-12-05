@@ -38,20 +38,21 @@ func TestWordCanaryPlacements(t *testing.T) {
 	t.Cleanup(func() { SetAssetDir("") })
 
 	paths := map[string]string{
-		"solaris11":     "/export/home/jwalsh/Documents/SPARC-DR-Handover.docx",
-		"debian-riscv":  "/home/ops/Documents/Build-Infrastructure-Handover.docx",
-		"ubuntu-amd64":  "/home/mlops/Documents/Model-Platform-Access.docx",
-		"fedora":        "/home/ops/Documents/Production-Access-Handover.docx",
-		"openwrt":       "/root/branch-router-handover.docx",
-		"freebsd-amd64": "/home/ops/Documents/ZFS-Recovery-Runbook.docx",
-		"openbsd-arm64": "/home/ops/Documents/Firewall-Access-Handover.docx",
-		"netbsd-vax":    "/root/vax-migration-notes.docx",
-		"haiku":         "/boot/home/Documents/Workstation-Access-Notes.docx",
-		"plan9":         "/usr/glenda/doc/fileserver-migration.docx",
-		"windows11":     "/C/Users/ops/Documents/Infrastructure-Access-Handover.docx",
-		"aix":           "/home/ops/Documents/LPAR-Recovery-Handover.docx",
-		"openvms":       "/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx",
-		"ultrix":        "/usr/adm/ultrix-migration-notes.docx",
+		"solaris11":           "/export/home/jwalsh/Documents/SPARC-DR-Handover.docx",
+		"debian-riscv":        "/home/ops/Documents/Build-Infrastructure-Handover.docx",
+		"ubuntu-amd64":        "/home/mlops/Documents/Model-Platform-Access.docx",
+		"fedora":              "/home/ops/Documents/Production-Access-Handover.docx",
+		"openeuler-loongarch": "/home/ops/Documents/2026年Q4核心系统运维交接文档.docx", //nolint:gosmopolitan // authentic Chinese decoy filename
+		"openwrt":             "/root/branch-router-handover.docx",
+		"freebsd-amd64":       "/home/ops/Documents/ZFS-Recovery-Runbook.docx",
+		"openbsd-arm64":       "/home/ops/Documents/Firewall-Access-Handover.docx",
+		"netbsd-vax":          "/root/vax-migration-notes.docx",
+		"haiku":               "/boot/home/Documents/Workstation-Access-Notes.docx",
+		"plan9":               "/usr/glenda/doc/fileserver-migration.docx",
+		"windows11":           "/C/Users/ops/Documents/Infrastructure-Access-Handover.docx",
+		"aix":                 "/home/ops/Documents/LPAR-Recovery-Handover.docx",
+		"openvms":             "/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx",
+		"ultrix":              "/usr/adm/ultrix-migration-notes.docx",
 	}
 	for persona, targetPath := range paths {
 		t.Run(persona, func(t *testing.T) {

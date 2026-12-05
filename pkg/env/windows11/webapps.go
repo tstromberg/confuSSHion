@@ -56,16 +56,18 @@ var systemUser = env.User{
 type winService struct {
 	name, display string
 	wrapper       string
+	user          string // the service account, if not LocalSystem
 	wrapperPID    int
 }
 
-// webServices lists the services behind webDaemons.
+// webServices lists the services behind webDaemons, PostgreSQL's included.
 func (e *Env) webServices() []winService {
 	return []winService{
 		{name: apacheServer, display: apacheServer},
 		{name: "kestra", display: "Kestra workflow orchestrator", wrapper: "kestra-service.exe", wrapperPID: 3688},
 		{name: "metabase", display: "Metabase", wrapper: "metabase-service.exe", wrapperPID: 3316},
 		{name: e.next.Name, display: e.next.Title + " (Next.js)", wrapper: e.next.Name + "-service.exe", wrapperPID: 3584},
+		{name: pgService, display: pgService + " - PostgreSQL Server 17", wrapper: "pg_ctl.exe", wrapperPID: pgCtlPID, user: pgAccount},
 	}
 }
 
@@ -178,10 +180,10 @@ func (e *Env) WebSites() []webapp.Site {
 	return append(sites, e.mt.Sites()...)
 }
 
-// webDaemons returns the web applications' processes.
+// webDaemons returns the web applications' processes, and PostgreSQL's.
 func (e *Env) webDaemons() []webapp.Daemon {
 	ds := []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
-	return append(ds, e.mt.Daemons()...)
+	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)
 }
 
 // imageName returns a process name as tasklist shows it.

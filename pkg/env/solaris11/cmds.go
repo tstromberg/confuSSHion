@@ -180,6 +180,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(NewCurlCommand(e.transferConfig()), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
+	e.pgCommands(reg)
 	reg(e.cmdFtp, "/usr/bin/ftp")
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")

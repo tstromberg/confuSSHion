@@ -1642,6 +1642,33 @@ details.forensics summary {
   display: flex;
 }
 
+/* --- 20b. openEuler LoongArch64 Server Terminal (openEuler Klein Blue) --- */
+.os-term[data-os-term="openeuler"] {
+  --t-bg: #0f1629;
+  --t-fg: #f4f7fc;
+  --t-prompt: #b2c4e6;
+  --t-cmd: #7dd4ff;
+  --t-err: #ff8c7a;
+  --t-bar-bg: #002fa7;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #131d38;
+  --t-menu-fg: #dce6f8;
+  --t-frame: #1e4bd1;
+  --t-lo: #080d1c;
+  --t-rail-bg: #101830;
+  --t-thumb-bg: #1e4bd1;
+  border-radius: 6px 6px 2px 2px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="openeuler"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #dce6f8;
+}
+.os-term[data-os-term="openeuler"] .os-term-scroll-right {
+  display: flex;
+}
+
 /* --- 21. Red Hat Enterprise Linux Terminal (Red Hat Scarlet crown + Workstation bar) --- */
 .os-term[data-os-term="rhel"] {
   --t-bg: #141414;

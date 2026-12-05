@@ -39,7 +39,7 @@ func TestWebDecoyServesPersonaMetabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWebDecoy(ctx, h, "127.0.0.1", map[int]int{1: 80, 2: 443, 3: 9}, map[int]net.Listener{1: httpLn, 2: httpsLn, 3: unusedLn}, t.TempDir())
+	startWebDecoy(ctx, h, nil, "127.0.0.1", map[int]int{1: 80, 2: 443, 3: 9}, map[int]net.Listener{1: httpLn, 2: httpsLn, 3: unusedLn}, t.TempDir())
 
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // the decoy certificate is self-signed

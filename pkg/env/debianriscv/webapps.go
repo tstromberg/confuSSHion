@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -15,10 +16,12 @@ import (
 
 // Web daemon process IDs, chosen around the persona's own.
 const (
-	apachePID = 529
-	nextPID   = 544
-	kestraPID = 561
-	wwwDataID = 33
+	containerdPID = 455
+	dockerdPID    = 489
+	apachePID     = 529
+	nextPID       = 544
+	kestraPID     = 561
+	wwwDataID     = 33
 )
 
 // addWebApps installs the persona's web applications, each with its account,
@@ -28,6 +31,8 @@ const (
 //   - the build dashboard, a Next.js app on Debian's nodejs 20 (3000)
 //   - Kestra on Debian's OpenJDK 21, whose riscv64 port is a full HotSpot (8080/8081)
 //   - Apache serving an unfinished Movable Type (8000)
+//   - Debian's docker.io, its API opened on 2375 through DOCKER_OPTS so build
+//     jobs on other workers can start containers here
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mb = metabase.New(&metabase.Install{
 		Started:  e.BootTime.Add(47 * time.Second),
@@ -107,6 +112,44 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mt.Seed(nodes, installed)
 	EnableApacheSite(nodes, "movabletype", installed)
 
+	e.docker = dockerapi.New(&dockerapi.Install{
+		Started: e.BootTime.Add(21 * time.Second),
+		// Debian's docker.io 26.1.5+dfsg1 and the trixie packages it depends
+		// on. The commit IDs, Go version, and build time are unverified.
+		Engine: dockerapi.Engine{
+			BuildTime: time.Date(2025, 6, 7, 18, 12, 44, 0, time.UTC),
+			Version:   "26.1.5+dfsg1", APIVersion: "1.45", MinAPIVersion: "1.24",
+			GitCommit: "411e817", ClientCommit: "a72d7cd", GoVersion: "go1.24.4",
+			Containerd: "1.7.24~ds1", ContainerdCommit: "1.7.24~ds1-6",
+			Runc: "1.1.15+ds1", RuncCommit: "1.1.15+ds1-2", Init: "0.19.0",
+		},
+		Hostname: e.Config.Hostname, OS: "Debian GNU/Linux 13 (trixie)", OSVersion: "13", Kernel: kernelRelease, Arch: "riscv64",
+		Dockerd:   "/usr/sbin/dockerd",
+		Args:      "/usr/sbin/dockerd -H fd:// -H tcp://0.0.0.0:2375",
+		ExecStart: "/usr/sbin/dockerd -H fd:// $DOCKER_OPTS",
+		Files: map[string]string{
+			"/etc/default/docker": "# Here in Debian, this file is sourced by:\n#   - /etc/init.d/docker (sysvinit)\n" +
+				"#   - systemd's docker.service\n\n# Use of this file for configuring your Docker daemon is discouraged.\n\n" +
+				"# Customize location of Docker binary (especially for development testing).\n#DOCKERD=\"/usr/local/bin/dockerd\"\n\n" +
+				"# Use DOCKER_OPTS to modify the daemon startup options.\n#DOCKER_OPTS=\"--dns 8.8.8.8 --dns 8.8.4.4\"\n" +
+				"# remote builds from rv-worker-02..04 (TODO: TLS)\nDOCKER_OPTS=\"-H tcp://0.0.0.0:2375\"\n",
+		},
+		Security: []string{"name=apparmor", "name=seccomp,profile=builtin", "name=cgroupns"},
+		Images: []dockerapi.Image{
+			{Ref: "rvbuild/apt-cacher-ng:3.7.4", Size: 96_400_000, Created: e.BootTime.AddDate(0, -1, -2)},
+			{Ref: "debian:trixie-slim", Cmd: []string{"bash"}, Size: 79_800_000, Created: e.BootTime.AddDate(0, -1, -9)},
+			{Ref: "alpine:latest", Cmd: []string{"/bin/sh"}, Size: 7_560_000, Created: e.BootTime.AddDate(0, -2, -3)},
+		},
+		Containers: []dockerapi.Container{{
+			Created: e.BootTime.AddDate(0, -1, 0), Started: e.BootTime.Add(38 * time.Second),
+			Name: "apt-cacher", Image: "rvbuild/apt-cacher-ng:3.7.4",
+			Cmd: []string{"/usr/sbin/apt-cacher-ng", "-c", "/etc/apt-cacher-ng", "ForeGround=1"},
+			IP:  "172.17.0.2", Comm: "apt-cacher-ng", ShimPID: 590, PID: 611, RSSKB: 21_408, VSZKB: 412_880,
+		}},
+		MemTotal: int64(e.Hardware.MemoryKB) * 1024, NCPU: e.Hardware.Cores, GID: 119, PID: dockerdPID, ContainerdPID: containerdPID,
+	})
+	e.docker.Seed(nodes, e.BootTime.AddDate(0, -1, -12))
+
 	daemons := e.webDaemons()
 	for i := range daemons {
 		d := &daemons[i]
@@ -124,6 +167,14 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Unit{
 			Name: "dashboard.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "RISC-V Build Dashboard (Next.js)", MainPID: nextPID, Since: e.next.Started,
+		},
+		Unit{
+			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "containerd container runtime", MainPID: containerdPID, Since: e.BootTime.Add(20 * time.Second),
+		},
+		Unit{
+			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Docker Application Container Engine", MainPID: dockerdPID, Since: e.docker.Started,
 		},
 		Unit{
 			Name: "kestra.service", Load: "loaded", Active: "active", Sub: "running",
@@ -154,7 +205,7 @@ func (e *Env) webUID(user string) int {
 
 // webDaemons returns every web application's processes.
 func (e *Env) webDaemons() []webapp.Daemon {
-	return append([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons()...)
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -171,11 +222,13 @@ func (e *Env) webSockets() []WebSocket {
 			s.Addr, s.Backlog, s.FD = "0.0.0.0", 50, 38+i
 		case kestra.Port, kestra.ManagementPort:
 			s.Backlog = 4096
+		case dockerapi.Port:
+			s.Addr, s.Backlog = "0.0.0.0", 4096
 		default:
 		}
 		socks = append(socks, s)
 	}
-	return socks
+	return append(socks, e.pgSockets()...)
 }
 
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
@@ -183,5 +236,5 @@ func (e *Env) Metabase() *metabase.App { return e.mb }
 
 // WebSites implements webapp.Host.
 func (e *Env) WebSites() []webapp.Site {
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites())
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites())
 }

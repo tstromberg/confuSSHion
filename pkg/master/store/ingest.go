@@ -532,6 +532,7 @@ func isLinuxEnv(env, osName string) bool {
 	combined := strings.ToLower(env + " " + osName)
 	return strings.Contains(combined, "linux") || strings.Contains(combined, "debian") ||
 		strings.Contains(combined, "ubuntu") || strings.Contains(combined, "rhel") ||
-		strings.Contains(combined, "fedora") || strings.Contains(combined, "gentoo") ||
+		strings.Contains(combined, "fedora") || strings.Contains(combined, "openeuler") ||
+		strings.Contains(combined, "loongarch") || strings.Contains(combined, "gentoo") ||
 		strings.Contains(combined, "wolfi")
 }

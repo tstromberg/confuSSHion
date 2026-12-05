@@ -132,24 +132,47 @@ func TestUIRoutes(t *testing.T) {
 	if postRec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST / = %d, want 405", postRec.Code)
 	}
+}
 
-	// HTTP session displays Client HTTP Headers table.
-	if err := st.SaveSession(ctx, &store.Session{
-		SID:           "http-deadbeef",
-		Env:           "ubuntu-amd64",
-		Hostname:      "ml-node-01",
-		OS:            "Ubuntu 24.04.5 LTS",
-		Arch:          "x86_64",
-		User:          "www-data",
-		AuthMethod:    "http/nextjs-rsc",
-		ClientVersion: "ExploitBot/1.0",
-		RemoteAddr:    "198.51.100.88:44444",
-		RemoteIP:      "198.51.100.88",
-		LocalAddr:     "10.0.0.1:80",
-		StartTime:     now,
-		EndTime:       now.Add(time.Second),
-	}); err != nil {
+func TestUIHTTPHeadersAndProtoFilter(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	for _, s := range []*store.Session{
+		{
+			SID: "ssh-1", Env: "solaris11", Hostname: "t4-gw01", OS: "Solaris 11.2", Arch: "sun4v",
+			User: "root", AuthMethod: "password", RemoteAddr: "203.0.113.5:1234", RemoteIP: "203.0.113.5",
+			LocalAddr: "10.0.0.1:22", StartTime: now, EndTime: now.Add(time.Second),
+		},
+		{
+			SID: "http-deadbeef", Env: "ubuntu-amd64", Hostname: "ml-node-01", OS: "Ubuntu 24.04.5 LTS", Arch: "x86_64",
+			User: "www-data", AuthMethod: "http/nextjs-rsc", ClientVersion: "ExploitBot/1.0",
+			RemoteAddr: "198.51.100.88:44444", RemoteIP: "198.51.100.88", LocalAddr: "10.0.0.1:80",
+			StartTime: now, EndTime: now.Add(time.Second),
+		},
+		{
+			SID: "pg-1", Env: "ubuntu-amd64", Hostname: "ml-node-01", OS: "Ubuntu 24.04.5 LTS", Arch: "x86_64",
+			User: "postgres", AuthMethod: "pgsql/password", RemoteAddr: "198.51.100.90:5432", RemoteIP: "198.51.100.90",
+			LocalAddr: "10.0.0.1:5432", StartTime: now, EndTime: now.Add(time.Second),
+		},
+		{
+			SID: "dk-1", Env: "ubuntu-amd64", Hostname: "ml-node-01", OS: "Ubuntu 24.04.5 LTS", Arch: "x86_64",
+			User: "root", AuthMethod: "docker/api", RemoteAddr: "198.51.100.91:2375", RemoteIP: "198.51.100.91",
+			LocalAddr: "10.0.0.1:2375", StartTime: now, EndTime: now.Add(time.Second),
+		},
+	} {
+		if err := st.SaveSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := st.LinkSessionConnection(ctx, "http-deadbeef", "http-deadbeef"); err != nil {
 		t.Fatal(err)
@@ -160,6 +183,13 @@ func TestUIRoutes(t *testing.T) {
 	if err := st.RecordSSHRequest(ctx, "http-deadbeef", "http-header", "X-Forwarded-For: 10.1.2.3", nil, false); err != nil {
 		t.Fatal(err)
 	}
+
+	srv, err := NewServer(st, "127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.Handler()
+
 	httpRec := httptest.NewRecorder()
 	handler.ServeHTTP(httpRec, httptest.NewRequest(http.MethodGet, "/session/http-deadbeef", http.NoBody))
 	if httpRec.Code != http.StatusOK {
@@ -167,19 +197,30 @@ func TestUIRoutes(t *testing.T) {
 	}
 	for _, want := range []string{"Client HTTP Headers", "Next-Action", "deadbeef", "X-Forwarded-For", "10.1.2.3"} {
 		if !strings.Contains(httpRec.Body.String(), want) {
-			t.Errorf("GET /session/http-deadbeef missing %q\nbody=%s", want, httpRec.Body.String())
+			t.Errorf("GET /session/http-deadbeef missing %q", want)
 		}
 	}
 
-	// Protocol filter on index separates SSH and HTTP sessions.
-	sshIdx := httptest.NewRecorder()
-	handler.ServeHTTP(sshIdx, httptest.NewRequest(http.MethodGet, "/?proto=ssh", http.NoBody))
-	if !strings.Contains(sshIdx.Body.String(), "abc123") || strings.Contains(sshIdx.Body.String(), "http-deadbeef") {
-		t.Errorf("GET /?proto=ssh unexpected body: %s", sshIdx.Body.String())
-	}
-	httpIdx := httptest.NewRecorder()
-	handler.ServeHTTP(httpIdx, httptest.NewRequest(http.MethodGet, "/?proto=http", http.NoBody))
-	if !strings.Contains(httpIdx.Body.String(), "http-deadbeef") || strings.Contains(httpIdx.Body.String(), "abc123") {
-		t.Errorf("GET /?proto=http unexpected body: %s", httpIdx.Body.String())
+	for _, tc := range []struct {
+		proto string
+		want  string
+		hide  []string
+	}{
+		{"ssh", "ssh-1", []string{"http-deadbeef", "pg-1", "dk-1"}},
+		{"http", "http-deadbeef", []string{"ssh-1", "pg-1", "dk-1"}},
+		{"postgres", "pg-1", []string{"ssh-1", "http-deadbeef", "dk-1"}},
+		{"docker", "dk-1", []string{"ssh-1", "http-deadbeef", "pg-1"}},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/?proto="+tc.proto, http.NoBody))
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("GET /?proto=%s missing %q", tc.proto, tc.want)
+		}
+		for _, bad := range tc.hide {
+			if strings.Contains(body, bad) {
+				t.Errorf("GET /?proto=%s unexpectedly included %q", tc.proto, bad)
+			}
+		}
 	}
 }

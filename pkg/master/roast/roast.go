@@ -22,18 +22,26 @@ const (
 	defaultBackoff   = 1 * time.Minute
 	maxRoastBackoff  = 6 * time.Hour
 	maxRoastAttempts = 8
-	systemPrompt     = `You are a deadpan nature-documentary narrator writing short, hilarious field-guide entries
-mocking dumb SSH bots caught in exotic OS honeypots (Solaris 11.2 SPARC, Haiku OS, Debian RISC-V, OpenBSD arm64, FreeBSD).
-Respond with ONLY a single JSON object (no markdown fences) with these exact string fields:
-- "name": punchy 2-5 word nickname (e.g. "The apt-get Amnesiac")
-- "latin_name": funny fake two-word Latin taxonomy (e.g. "Botulus optimistus")
-- "archetype": 2-4 word species category (e.g. "Linux-Only Crypto Scout")
-- "roast": 1-2 dry, witty sentences mocking the exact commands and victim OSes
-- "dignity_score": short joke rating like "1/10 — defeated by SunOS 5.11"
-- "signature_move": one concise phrase describing its trademark blunder`
+	systemPrompt     = "Irreverent, deadpan nature-documentary narrator naming bot species caught in honeypots " +
+		"(SSH, Telnet, HTTP/HTTPS web exploits, Postgres, Docker).\n" +
+		"Focus ONLY on the bot's own habits: entry vector, commands, headers/client, and stubborn retries. " +
+		"NEVER name a specific victim OS, hostname, or login password in the species name or roast (the same species hits many OSes).\n" +
+		"Avoid clichés (\"digital predator\", \"hapless intruder\", \"cybercriminal\").\n" +
+		"Reply ONLY with one JSON object (no markdown):\n" +
+		`{"name":"2-5 word OS-agnostic nickname","latin_name":"Two-word fake Latin","archetype":"2-4 word category",` +
+		`"roast":"1-2 dry irreverent sentences about this bot's habits","dignity_score":"N/10 — short gag","signature_move":"concise blunder"}`
+
+	envRoastSystemPrompt = "Irreverent, deadpan narrator writing a punchy encounter title and roast for a known bot species " +
+		"hitting one specific honeypot OS.\n" +
+		"Frame \"title\" as \"<Species Name> meets <short punchy victim/shell/service>\" " +
+		"(e.g. \"The Unfortunate Tourist meets an open PowerShell\").\n" +
+		"In \"roast\", mock how it got in, goofy headers/client, stubborn retries, and the honeypot's actual responses.\n" +
+		"Avoid clichés (\"digital predator\", \"hapless intruder\", \"cybercriminal\").\n" +
+		"Reply ONLY with one JSON object (no markdown):\n" +
+		`{"title":"<Species Name> meets <victim>","roast":"1-2 dry irreverent sentences about this encounter"}`
 
 	sampleSystemPrompt = `You are a witty security analyst writing a 1-2 sentence plain-English description of a file
-dropped by an SSH bot into an exotic honeypot. Mention what the file appears to be (filetype, path, command,
+dropped by a bot into an exotic honeypot. Mention what the file appears to be (filetype, path, command,
 and cached Atomdrift Beamline findings) and mock any blunder (e.g. x86 ELF on SPARC/RISC-V or chmod+x on an HTML 404).
 Respond with ONLY 1-2 plain sentences (no markdown, no quotes, max 260 characters).`
 )
@@ -45,6 +53,11 @@ type llmRoastReply struct {
 	Roast         string `json:"roast"`
 	DignityScore  string `json:"dignity_score"`
 	SignatureMove string `json:"signature_move"`
+}
+
+type llmEnvRoastReply struct {
+	Title string `json:"title"`
+	Roast string `json:"roast"`
 }
 
 // Worker polls for unroasted bot personalities and enriches them via LLM.
@@ -119,8 +132,9 @@ func (w *Worker) Close() {
 	w.wg.Wait()
 }
 
-// ProcessPending roasts up to limit pending personalities and describes up to
-// limit pending dropped-file samples synchronously.
+// ProcessPending roasts up to limit pending personalities, up to limit pending
+// per-(species, OS) encounter roasts, and up to limit pending dropped-file
+// samples synchronously.
 func (w *Worker) ProcessPending(ctx context.Context, limit int) int {
 	if w == nil || w.store == nil || w.llm == nil {
 		return 0
@@ -134,6 +148,18 @@ func (w *Worker) ProcessPending(ctx context.Context, limit int) int {
 				break
 			}
 			if w.roastOne(ctx, p) {
+				done++
+			}
+		}
+	}
+	if envPending, err := w.store.ListPendingEnvRoastsSettled(ctx, limit, w.settleDelay); err != nil {
+		klog.Errorf("env roast list pending: %v", err)
+	} else {
+		for i := range envPending {
+			if ctx.Err() != nil {
+				break
+			}
+			if w.roastEnvOne(ctx, &envPending[i]) {
 				done++
 			}
 		}
@@ -234,6 +260,47 @@ func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
 	return true
 }
 
+func (w *Worker) roastEnvOne(ctx context.Context, er *store.EnvRoast) bool {
+	if er.BestSessionID == "" {
+		return false
+	}
+	best, err := w.store.GetSession(ctx, er.BestSessionID)
+	if err != nil {
+		return false
+	}
+
+	prompt := buildEnvPrompt(er.PersonalityName, best)
+	reqCtx, cancel := context.WithTimeout(ctx, roastTimeout)
+	defer cancel()
+
+	raw, err := w.llm.Generate(reqCtx, envRoastSystemPrompt, prompt)
+	if err != nil {
+		wait := w.nextBackoff(er.LLMAttempts)
+		klog.Warningf("env roast llm failed for %s/%s (attempt %d/%d, retry in %s): %v",
+			er.PersonalityHash, er.Env, er.LLMAttempts+1, w.maxAttempts, wait, err)
+		retryAt := time.Now().UTC().Add(wait)
+		_ = w.store.RecordEnvRoastFailure(ctx, er.PersonalityHash, er.Env, retryAt, w.maxAttempts) //nolint:errcheck // best-effort backoff
+		return false
+	}
+
+	reply, err := parseEnvRoastJSON(raw)
+	if err != nil {
+		wait := w.nextBackoff(er.LLMAttempts)
+		klog.Warningf("env roast parse failed for %s/%s (attempt %d/%d, retry in %s): %v (raw=%.160q)",
+			er.PersonalityHash, er.Env, er.LLMAttempts+1, w.maxAttempts, wait, err, raw)
+		retryAt := time.Now().UTC().Add(wait)
+		_ = w.store.RecordEnvRoastFailure(ctx, er.PersonalityHash, er.Env, retryAt, w.maxAttempts) //nolint:errcheck // best-effort backoff
+		return false
+	}
+
+	if err := w.store.SaveEnvRoast(ctx, er.PersonalityHash, er.Env, reply.Title, reply.Roast); err != nil {
+		klog.Errorf("env roast save %s/%s: %v", er.PersonalityHash, er.Env, err)
+		return false
+	}
+	klog.Infof("roast minted encounter[%s/%s] title=%q", er.PersonalityHash, er.Env, reply.Title)
+	return true
+}
+
 func (w *Worker) describeSampleOne(ctx context.Context, sv *store.SampleView) bool {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "SHA-256: %s\n", sv.SHA256)
@@ -300,44 +367,200 @@ func (w *Worker) nextBackoff(priorAttempts int) time.Duration {
 
 func buildPrompt(p *store.Personality, best *store.Session) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Personality Hash: %s\n", p.Hash)
-	fmt.Fprintf(&sb, "Sightings: %d across %d IP(s)\n", p.Sightings, p.UniqueIPs)
+	fmt.Fprintf(&sb, "Sightings: %d (%d IP)", p.Sightings, p.UniqueIPs)
 	if len(p.Targets) > 0 {
-		fmt.Fprintf(&sb, "Victim OSes hit: %s\n", strings.Join(p.Targets, ", "))
+		fmt.Fprintf(&sb, " | OSes: %s", strings.Join(p.Targets, ", "))
 	}
-	if len(p.AlterEgos) > 0 {
-		sb.WriteString("Known Alter-Egos on other OSes (same bot family):\n")
-		for i := range p.AlterEgos {
-			ae := &p.AlterEgos[i]
-			fmt.Fprintf(&sb, "- %q on [%s] (linked via %s)\n", ae.OtherName, strings.Join(ae.OtherOSes, ", "), ae.Reason)
-		}
-	}
-	fmt.Fprintf(&sb, "\nDeduplicated canonical commands:\n%s\n", trimBlock(p.CanonicalText, 1200))
+	sb.WriteByte('\n')
 
-	if best != nil {
-		fmt.Fprintf(&sb, "\nRepresentative session on %s (%s / %s) using %s:%s:\n",
-			best.Hostname, best.OS, best.Arch, best.User, best.Password)
-		if len(best.Badges) > 0 {
-			fmt.Fprintf(&sb, "Shame Badges: %s\n", strings.Join(best.Badges, ", "))
-		}
-		var transcript strings.Builder
-		for i := range best.Events {
-			ev := best.Events[i]
-			if ev.Kind == "login" {
-				continue
-			}
-			fmt.Fprintf(&transcript, "$ %s\n%s", ev.Input, trimBlock(ev.Output, 300))
-			if ev.ExitCode != 0 {
-				fmt.Fprintf(&transcript, " [exit %d]", ev.ExitCode)
-			}
-			transcript.WriteByte('\n')
-			if transcript.Len() > 1600 {
-				break
-			}
-		}
-		sb.WriteString(transcript.String())
+	if best == nil {
+		fmt.Fprintf(&sb, "Commands:\n%s\n", trimBlock(p.CanonicalText, 800))
+		return sb.String()
 	}
+
+	proto := store.SessionProto(best.AuthMethod)
+	entry := best.AuthMethod
+	if entry == "" {
+		entry = "ssh"
+	}
+	fmt.Fprintf(&sb, "Entry: %s (%s) -> %s (%s/%s)", entry, proto, best.Hostname, best.OS, best.Arch)
+	if best.LocalAddr != "" {
+		fmt.Fprintf(&sb, " @ %s", best.LocalAddr)
+	}
+	sb.WriteByte('\n')
+	fmt.Fprintf(&sb, "Login: %s:%s", best.User, best.Password)
+	if best.ClientVersion != "" {
+		fmt.Fprintf(&sb, " | Client: %s", clampField(best.ClientVersion, 80))
+	}
+	if best.LoginCount > 1 {
+		fmt.Fprintf(&sb, " | Logins: %d", best.LoginCount)
+	}
+	fmt.Fprintf(&sb, " | Cmds: %d Errs: %d\n", best.CommandCount, best.ErrorCount)
+	if len(best.Badges) > 0 {
+		fmt.Fprintf(&sb, "Badges: %s\n", strings.Join(best.Badges, ", "))
+	}
+
+	writeConnectionDetails(&sb, best)
+	writeDroppedSamples(&sb, best)
+	writeTranscript(&sb, best)
 	return sb.String()
+}
+
+func writeConnectionDetails(sb *strings.Builder, best *store.Session) {
+	if len(best.SSHRequests) == 0 {
+		return
+	}
+	var httpHdrs []string
+	var sshReqs []string
+	seen := make(map[string]bool)
+	for i := range best.SSHRequests {
+		req := best.SSHRequests[i]
+		if req.Type == "negotiated-algorithms" {
+			continue
+		}
+		if req.Type == "http-header" {
+			h := clampField(req.Value, 100)
+			if len(httpHdrs) < 8 && !seen["h:"+h] {
+				seen["h:"+h] = true
+				httpHdrs = append(httpHdrs, h)
+			}
+			continue
+		}
+		entry := req.Type
+		if req.Value != "" {
+			entry += "=" + clampField(req.Value, 80)
+		}
+		if len(sshReqs) < 6 && !seen["s:"+entry] {
+			seen["s:"+entry] = true
+			sshReqs = append(sshReqs, entry)
+		}
+	}
+	if len(httpHdrs) > 0 {
+		fmt.Fprintf(sb, "Headers: %s\n", strings.Join(httpHdrs, "; "))
+	}
+	if len(sshReqs) > 0 {
+		fmt.Fprintf(sb, "SSH reqs: %s\n", strings.Join(sshReqs, "; "))
+	}
+}
+
+func writeDroppedSamples(sb *strings.Builder, best *store.Session) {
+	if len(best.Samples) == 0 {
+		return
+	}
+	parts := make([]string, 0, min(len(best.Samples), 4))
+	for i := range best.Samples {
+		if i >= 4 {
+			break
+		}
+		sm := best.Samples[i]
+		desc := fmt.Sprintf("%s %s (%dB", sm.Op, sm.Path, sm.Size)
+		if sm.FileType != "" {
+			desc += ", " + sm.FileType
+		}
+		desc += ")"
+		parts = append(parts, desc)
+	}
+	fmt.Fprintf(sb, "Files: %s\n", strings.Join(parts, "; "))
+}
+
+// writeTranscript writes a compact ordered transcript (with honeypot responses
+// and exit codes), collapsing consecutive identical turns into "(xN)" so
+// stubborn retries stay visible without bloating prompt tokens.
+func writeTranscript(sb *strings.Builder, best *store.Session) {
+	sb.WriteString("Transcript:\n")
+	type turn struct {
+		input    string
+		output   string
+		exitCode int
+		count    int
+	}
+	var turns []turn
+	for i := range best.Events {
+		ev := best.Events[i]
+		if ev.Kind == "login" {
+			continue
+		}
+		in := trimBlock(ev.Input, 200)
+		out := trimBlock(ev.Output, 180)
+		if n := len(turns); n > 0 && turns[n-1].input == in && turns[n-1].output == out && turns[n-1].exitCode == ev.ExitCode {
+			turns[n-1].count++
+			continue
+		}
+		turns = append(turns, turn{input: in, output: out, exitCode: ev.ExitCode, count: 1})
+	}
+	var transcript strings.Builder
+	for _, t := range turns {
+		if t.input != "" {
+			if t.count > 1 {
+				fmt.Fprintf(&transcript, "$ %s  (x%d)\n", t.input, t.count)
+			} else {
+				fmt.Fprintf(&transcript, "$ %s\n", t.input)
+			}
+		}
+		if t.output != "" {
+			transcript.WriteString(t.output)
+			if !strings.HasSuffix(t.output, "\n") {
+				transcript.WriteByte('\n')
+			}
+		}
+		if t.exitCode != 0 {
+			fmt.Fprintf(&transcript, "[exit %d]\n", t.exitCode)
+		}
+		if transcript.Len() > 1200 {
+			transcript.WriteString("...\n")
+			break
+		}
+	}
+	sb.WriteString(transcript.String())
+}
+
+func buildEnvPrompt(speciesName string, best *store.Session) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Species: %s\n", speciesName)
+	proto := store.SessionProto(best.AuthMethod)
+	entry := best.AuthMethod
+	if entry == "" {
+		entry = "ssh"
+	}
+	fmt.Fprintf(&sb, "Entry: %s (%s) -> %s (%s/%s)", entry, proto, best.Hostname, best.OS, best.Arch)
+	if best.LocalAddr != "" {
+		fmt.Fprintf(&sb, " @ %s", best.LocalAddr)
+	}
+	sb.WriteByte('\n')
+	fmt.Fprintf(&sb, "Login: %s:%s", best.User, best.Password)
+	if best.ClientVersion != "" {
+		fmt.Fprintf(&sb, " | Client: %s", clampField(best.ClientVersion, 80))
+	}
+	if best.LoginCount > 1 {
+		fmt.Fprintf(&sb, " | Logins: %d", best.LoginCount)
+	}
+	fmt.Fprintf(&sb, " | Cmds: %d Errs: %d\n", best.CommandCount, best.ErrorCount)
+	if len(best.Badges) > 0 {
+		fmt.Fprintf(&sb, "Badges: %s\n", strings.Join(best.Badges, ", "))
+	}
+	writeConnectionDetails(&sb, best)
+	writeDroppedSamples(&sb, best)
+	writeTranscript(&sb, best)
+	return sb.String()
+}
+
+func parseEnvRoastJSON(raw string) (*llmEnvRoastReply, error) {
+	cleaned := strings.TrimSpace(raw)
+	if start := strings.Index(cleaned, "{"); start >= 0 {
+		if end := strings.LastIndex(cleaned, "}"); end > start {
+			cleaned = cleaned[start : end+1]
+		}
+	}
+	var reply llmEnvRoastReply
+	if err := json.Unmarshal([]byte(cleaned), &reply); err != nil {
+		return nil, err
+	}
+	reply.Title = clampField(reply.Title, 110)
+	reply.Roast = clampField(reply.Roast, 320)
+	if reply.Title == "" || reply.Roast == "" {
+		return nil, fmt.Errorf("missing required title or roast in %q", cleaned)
+	}
+	return &reply, nil
 }
 
 func parseRoastJSON(raw string) (*llmRoastReply, error) {

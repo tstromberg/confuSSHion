@@ -25,6 +25,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -927,6 +928,10 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	oeEnv, err := openeuler.New(nil, openeuler.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	vaxEnv, err := netbsdvax.New(nil, netbsdvax.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -962,6 +967,7 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "58G\n", wantRC: 0}},
 		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
 		{name: "fedora", persona: fedEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "450G\n", wantRC: 0}},
+		{name: "openeuler-loongarch", persona: oeEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
 		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},
 		{name: "freebsd-amd64", persona: fbsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "886G\n", wantRC: 0}},
 		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
@@ -1055,6 +1061,7 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 		{name: "debian-riscv", user: "root", persona: mustPersona(debianriscv.New(nil, debianriscv.Config{}))},
 		{name: "ubuntu-amd64", user: "root", persona: mustPersona(ubuntuamd64.New(nil, ubuntuamd64.Config{}))},
 		{name: "fedora", user: "root", persona: mustPersona(fedora.New(nil, fedora.Config{}))},
+		{name: "openeuler-loongarch", user: "root", persona: mustPersona(openeuler.New(nil, openeuler.Config{}))},
 		{name: "openwrt", user: "root", persona: mustPersona(openwrt.New(nil, openwrt.Config{}))},
 		{name: "freebsd-amd64", user: "root", persona: mustPersona(freebsdamd64.New(nil, freebsdamd64.Config{}))},
 		{name: "openbsd-arm64", user: "root", persona: mustPersona(openbsdarm64.New(nil, openbsdarm64.Config{}))},

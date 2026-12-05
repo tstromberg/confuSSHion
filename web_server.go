@@ -65,8 +65,11 @@ func parseWebPorts(httpPort, httpsPort int, list string) (map[int]int, error) {
 
 // startWebDecoy serves, on each listen port in ports, whatever web
 // application the active persona runs on the port it maps to, using the
-// systemd-passed listener for a port when there is one.
-func startWebDecoy(ctx context.Context, h *holodeck.Holodeck, host string, ports map[int]int, lns map[int]net.Listener, certDir string) {
+// systemd-passed listener for a port when there is one. The package URLs of
+// what requests fetch, such as pulled images, go to onPackage if it is set.
+func startWebDecoy(
+	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string, ports map[int]int, lns map[int]net.Listener, certDir string,
+) {
 	tlsCfg := personaTLSConfig(h, certDir)
 	for listen, persona := range ports {
 		go func() {
@@ -79,7 +82,7 @@ func startWebDecoy(ctx context.Context, h *holodeck.Holodeck, host string, ports
 				}
 			}
 			log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), persona)
-			srv := &webtrap.Server{Runner: h, Port: persona}
+			srv := &webtrap.Server{Runner: h, OnPackage: onPackage, Port: persona}
 			if err := srv.Serve(ctx, ln, tlsCfg); err != nil {
 				log.Printf("web decoy on %s: %v", ln.Addr(), err)
 			}

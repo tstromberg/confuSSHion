@@ -69,6 +69,8 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedUbuntu()
 	case "fedora":
 		s.seedFedora()
+	case "openeuler-loongarch":
+		s.seedOpenEuler()
 	case "debian-riscv":
 		s.seedDebianRISCV()
 	case "freebsd-amd64":
@@ -85,6 +87,8 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedHaiku()
 	case "openwrt":
 		s.seedOpenWrt()
+	case "netlink-gpon":
+		s.seedNetlinkGPON()
 	case "plan9":
 		s.seedPlan9()
 	case "openvms":

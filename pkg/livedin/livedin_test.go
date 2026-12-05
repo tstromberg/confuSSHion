@@ -18,7 +18,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -47,6 +49,7 @@ func allRealPersonas(t *testing.T) []env.Persona {
 	return []env.Persona{
 		must(ubuntuamd64.New(baseRoot(), ubuntuamd64.Config{})),
 		must(fedora.New(baseRoot(), fedora.Config{})),
+		must(openeuler.New(baseRoot(), openeuler.Config{})),
 		must(debianriscv.New(baseRoot(), debianriscv.Config{})),
 		must(freebsdamd64.New(baseRoot(), freebsdamd64.Config{})),
 		must(openbsdarm64.New(baseRoot(), openbsdarm64.Config{})),
@@ -55,6 +58,7 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(windows11.New(nil, windows11.Config{})),
 		must(haiku.New(baseRoot(), haiku.Config{})),
 		must(openwrt.New(baseRoot(), openwrt.Config{})),
+		must(netlinkgpon.New(nil, netlinkgpon.Config{})),
 		must(plan9.New(nil, plan9.Config{})),
 		must(openvms.New(nil, openvms.Config{})),
 		must(netbsdvax.New(baseRoot(), netbsdvax.Config{})),
@@ -70,6 +74,10 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/srv/models/nohup.out",
 			"/srv/models/train_v2.py",
 			"/srv/models/weights/epoch3_backup.pt",
+			"/etc/apt/sources.list.d/ubuntu.sources",
+			"/var/spool/cron/crontabs/root",
+			"/var/log/unattended-upgrades/unattended-upgrades.log",
+			"/home/deploy/.bash_history",
 			"/var/log/auth.log",
 			"/var/log/apt/history.log",
 			"/var/backups/mysql/backup.log",
@@ -77,14 +85,46 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 		},
 		"fedora": {
 			"/home/ops/deploy-notes.txt",
+			"/home/ops/scripts/check-services.sh",
+			"/etc/yum.repos.d/fedora.repo",
+			"/etc/chrony.conf",
+			"/var/spool/cron/root",
+			"/var/log/messages",
 			"/var/log/secure",
 			"/var/log/dnf5.log",
+			"/home/admin/.bash_history",
+			"/home/deploy/.bash_history",
+			"/etc/ssh/sshd_config.rpmnew",
+		},
+		"openeuler-loongarch": {
+			"/home/ops/loong-notes.txt",
+			"/home/ops/运维记录.md",                 //nolint:gosmopolitan // authentic Simplified Chinese filename
+			"/home/ops/Documents/信创迁移清单.txt",    //nolint:gosmopolitan // authentic Simplified Chinese filename
+			"/home/ops/Documents/上线前检查表.md",     //nolint:gosmopolitan // authentic Simplified Chinese filename
+			"/home/ops/Documents/A-Tune调优记录.md", //nolint:gosmopolitan // authentic Simplified Chinese filename
+			"/home/ops/scripts/notify_alert.sh",
+			"/etc/atuned/atuned.cnf",
+			"/home/lwang/scripts/check_health.sh",
+			"/home/zchen/交接说明.txt", //nolint:gosmopolitan // authentic Simplified Chinese filename
+			"/home/admin/.bash_history",
+			"/home/deploy/.bash_history",
+			"/etc/yum.repos.d/openEuler.repo",
+			"/etc/chrony.conf",
+			"/var/log/messages",
+			"/var/log/secure",
+			"/var/log/dnf.log",
 			"/etc/ssh/sshd_config.rpmnew",
 		},
 		"debian-riscv": {
 			"/srv/build/last-build.log",
 			"/home/ops/src/bench-rv64/bench.c",
+			"/etc/fstab",
+			"/etc/apt/sources.list.d/debian.sources",
+			"/var/spool/cron/crontabs/root",
+			"/var/log/apt/history.log",
 			"/var/log/dpkg.log",
+			"/home/rgarcia/handover.txt",
+			"/home/deploy/.bash_history",
 			"/etc/ssh/sshd_config.ucf-old",
 		},
 		"freebsd-amd64": {
@@ -128,8 +168,17 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 		"openwrt": {
 			"/tmp/dhcp.leases",
 			"/etc/config/firewall.bak",
+			"/etc/crontabs/root",
+			"/etc/ethers",
 			"/root/.ash_history",
 			"/root/sysupgrade-backup-2026-10.tar.gz",
+		},
+		"netlink-gpon": {
+			"/root/.ash_history",
+			"/var/config/lastgood.xml.bak",
+			"/tmp/dhcp.leases",
+			"/tmp/pon_status.txt",
+			"/var/log/boa_access.log",
 		},
 		"plan9": {
 			"/usr/glenda/tmp/notes",

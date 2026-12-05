@@ -30,6 +30,10 @@ var wireGuardTargets = map[string][]wgTarget{
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
 	},
+	"openeuler-loongarch": {
+		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
+		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
+	},
 	"debian-riscv": {
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},

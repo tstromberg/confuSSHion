@@ -57,6 +57,11 @@ func CmdSystemdDetectVirt(ctx context.Context, proc *shell.Proc) int {
 	return cmdSystemdDetectVirt(ctx, proc)
 }
 
+// CmdChroot handles chroot(8).
+func CmdChroot(ctx context.Context, proc *shell.Proc) int {
+	return cmdChroot(ctx, proc)
+}
+
 // CmdChattr handles chattr(1).
 func CmdChattr(ctx context.Context, proc *shell.Proc) int {
 	return cmdChattr(ctx, proc)

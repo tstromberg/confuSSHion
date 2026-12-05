@@ -44,10 +44,13 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 		       s.start_time, s.end_time, s.duration_ms, s.llm_calls, s.login_count, s.rx_bytes, s.tx_bytes,
 		       s.command_count, s.error_count, s.comedy_score,
 		       s.personality_hash, s.exact_hash, s.opening_hash, s.is_new_species,
-		       COALESCE(p.name, ''), COALESCE(p.latin_name, ''), COALESCE(p.roast, ''),
-		       COALESCE(p.dignity_score, ''), COALESCE(p.sightings, 0)
+		       COALESCE(p.name, ''), COALESCE(p.latin_name, ''),
+		       COALESCE(NULLIF(er.roast, ''), p.roast, ''),
+		       COALESCE(p.dignity_score, ''), COALESCE(p.sightings, 0),
+		       COALESCE(er.title, '')
 		FROM sessions s
 		LEFT JOIN personalities p ON p.hash = s.personality_hash
+		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env
 		WHERE s.id = ?`, id).Scan(
 		&sess.ID, &sess.Sensor, &sess.SID, &sess.ConnectionID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
 		&sess.User, &sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey, &sess.ClientVersion,
@@ -56,7 +59,7 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 		&sess.CommandCount, &sess.ErrorCount, &sess.ComedyScore,
 		&sess.PersonalityHash, &sess.ExactHash, &sess.OpeningHash, &isNew,
 		&sess.PersonalityName, &sess.PersonalityLatin, &sess.PersonalityRoast,
-		&sess.PersonalityDignity, &sess.PersonalityCount,
+		&sess.PersonalityDignity, &sess.PersonalityCount, &sess.SessionTitle,
 	)
 	if err != nil {
 		return nil, err
@@ -314,13 +317,26 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		where = append(where,
 			"s.auth_method != 'telnet' AND s.auth_method NOT LIKE 'telnet/%' "+
 				"AND s.auth_method != 'http' AND s.auth_method NOT LIKE 'http/%' "+
-				"AND s.auth_method != 'https' AND s.auth_method NOT LIKE 'https/%'")
+				"AND s.auth_method != 'https' AND s.auth_method NOT LIKE 'https/%' "+
+				"AND s.auth_method != 'postgres' AND s.auth_method NOT LIKE 'postgres/%' "+
+				"AND s.auth_method != 'postgresql' AND s.auth_method NOT LIKE 'postgresql/%' "+
+				"AND s.auth_method != 'pgsql' AND s.auth_method NOT LIKE 'pgsql/%' "+
+				"AND s.auth_method != 'docker' AND s.auth_method NOT LIKE 'docker/%'")
 	case "telnet":
 		where = append(where, "(s.auth_method = 'telnet' OR s.auth_method LIKE 'telnet/%')")
 	case "http":
-		where = append(where, "(s.auth_method = 'http' OR s.auth_method LIKE 'http/%')")
+		where = append(where, "((s.auth_method = 'http' OR s.auth_method LIKE 'http/%') AND s.auth_method NOT LIKE 'http/docker%')")
 	case "https":
-		where = append(where, "(s.auth_method = 'https' OR s.auth_method LIKE 'https/%')")
+		where = append(where, "((s.auth_method = 'https' OR s.auth_method LIKE 'https/%') AND s.auth_method NOT LIKE 'https/docker%')")
+	case "postgres":
+		where = append(where,
+			"(s.auth_method = 'postgres' OR s.auth_method LIKE 'postgres/%' "+
+				"OR s.auth_method = 'postgresql' OR s.auth_method LIKE 'postgresql/%' "+
+				"OR s.auth_method = 'pgsql' OR s.auth_method LIKE 'pgsql/%')")
+	case "docker":
+		where = append(where,
+			"(s.auth_method = 'docker' OR s.auth_method LIKE 'docker/%' "+
+				"OR s.auth_method LIKE 'http/docker%' OR s.auth_method LIKE 'https/docker%')")
 	default:
 	}
 	if filter.IP != "" {
@@ -380,9 +396,11 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		       s.remote_ip, s.login_command, s.start_time, s.end_time,
 		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
 		       s.comedy_score, s.personality_hash, s.is_new_species,
-		       COALESCE(p.name, ''), COALESCE(p.roast, ''), COALESCE(p.sightings, 0)
+		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
+		       COALESCE(p.sightings, 0), COALESCE(er.title, '')
 		FROM sessions s
-		LEFT JOIN personalities p ON p.hash = s.personality_hash`)
+		LEFT JOIN personalities p ON p.hash = s.personality_hash
+		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env`)
 	if len(where) > 0 {
 		sb.WriteString(" WHERE ")
 		sb.WriteString(strings.Join(where, " AND "))
@@ -417,7 +435,7 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 			&sess.RemoteIP, &sess.LoginCommand, &startSec, &endSec,
 			&sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.CommandCount, &sess.ErrorCount,
 			&sess.ComedyScore, &sess.PersonalityHash, &isNew,
-			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount,
+			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount, &sess.SessionTitle,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan session row: %w", err)

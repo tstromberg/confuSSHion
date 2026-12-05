@@ -67,6 +67,8 @@ func ForDist(dist string) *Spec {
 		return OpenWrtMipsel
 	case "fedora", "fedora-amd64", "fedora42":
 		return Fedora42
+	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
+		return OpenEulerLoongArch
 	case "netbsd-vax", "netbsd", "vax":
 		return NetBSDVax
 	case "plan9", "9front":

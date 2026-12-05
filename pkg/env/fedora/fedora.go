@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -22,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -66,6 +68,8 @@ type Env struct {
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App
+	docker     *dockerapi.App
+	pg         *pgsql.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -128,6 +132,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -366,7 +371,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
+		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot",
 		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
 		"ss", "netstat", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {

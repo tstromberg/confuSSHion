@@ -45,7 +45,10 @@ type Runner interface {
 // every connection and request.
 type Server struct {
 	Runner Runner
-	Port   int
+	// OnPackage, if set, receives the package URL of each artifact a
+	// request fetched, such as a pulled container image.
+	OnPackage func(purl string)
+	Port      int
 }
 
 // site returns the active persona's application on s.Port.
@@ -80,6 +83,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return res.Stdout, res.Stderr
 	}
 	resp := site.App.Respond(r, body, run)
+	for _, p := range resp.Packages {
+		klog.Infof("webtrap %s package from=%s port=%d purl=%q", scheme, r.RemoteAddr, s.Port, p)
+		if s.OnPackage != nil {
+			s.OnPackage(p)
+		}
+	}
 	if tripped {
 		klog.Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
 			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))

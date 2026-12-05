@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -67,6 +68,7 @@ type Env struct {
 	mb         *metabase.App
 	next       *nextjs.App
 	mt         *movabletype.App
+	pg         *pgsql.Instance
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -93,6 +95,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addPostgres(nodes)
 	e.Users = []env.User{
 		{Name: "user", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "root", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},

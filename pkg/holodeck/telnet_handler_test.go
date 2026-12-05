@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -113,6 +114,7 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("debian-riscv", func() (env.Persona, error) { return debianriscv.New(emptyBase(), debianriscv.Config{}) }),
 		mustNew("ubuntu-amd64", func() (env.Persona, error) { return ubuntuamd64.New(emptyBase(), ubuntuamd64.Config{}) }),
 		mustNew("fedora", func() (env.Persona, error) { return fedora.New(emptyBase(), fedora.Config{}) }),
+		mustNew("openeuler-loongarch", func() (env.Persona, error) { return openeuler.New(emptyBase(), openeuler.Config{}) }),
 		mustNew("openwrt", func() (env.Persona, error) { return openwrt.New(emptyBase(), openwrt.Config{}) }),
 		mustNew("netlink-gpon", func() (env.Persona, error) { return netlinkgpon.New(nil, netlinkgpon.Config{}) }),
 		mustNew("freebsd-amd64", func() (env.Persona, error) { return freebsdamd64.New(emptyBase(), freebsdamd64.Config{}) }),

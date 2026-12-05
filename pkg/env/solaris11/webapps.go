@@ -62,6 +62,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	})
 	e.mt.Seed(nodes, e.BootTime.AddDate(0, 0, -15))
 
+	e.addPostgres(nodes)
+
 	passwd, _ := readBaseNode(nodes, "/etc/passwd") //nolint:errcheck // Seed just wrote it
 	group, _ := readBaseNode(nodes, "/etc/group")   //nolint:errcheck // Seed just wrote it
 	e.Users = parsePasswd(filterColonLines(passwd), parseGroupNames(filterColonLines(group)))
@@ -90,9 +92,9 @@ func (e *Env) Metabase() *metabase.App { return e.mb }
 // WebSites implements webapp.Host.
 func (e *Env) WebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
 
-// webDaemons returns the web applications' processes.
+// webDaemons returns the web applications' processes, and PostgreSQL's.
 func (e *Env) webDaemons() []webapp.Daemon {
-	return append(e.mt.Daemons(), e.mb.Daemon())
+	return slices.Concat(e.mt.Daemons(), []webapp.Daemon{e.mb.Daemon()}, e.pgDaemons())
 }
 
 // transferConfig configures wget and curl, which reach the web applications

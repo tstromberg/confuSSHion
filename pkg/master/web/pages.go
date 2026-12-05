@@ -205,31 +205,55 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		}
 	}
 
-	bp := s.base(fmt.Sprintf("%s @ %s (%s)", sess.User, sess.Hostname, sess.ID), "home", "")
-	bp.OGTitle = fmt.Sprintf("%q — %s:%s @ %s (%s)",
+	pageTitle := fmt.Sprintf("%s @ %s (%s)", sess.User, sess.Hostname, sess.ID)
+	ogTitle := fmt.Sprintf("%q — %s:%s @ %s (%s)",
 		sess.PersonalityName, sanitizeOneLine(sess.User, 20), sanitizeOneLine(sess.Password, 20), sess.Hostname, sess.OS)
+	if sess.SessionTitle != "" {
+		pageTitle = sess.SessionTitle
+		ogTitle = sess.SessionTitle
+	}
+	bp := s.base(pageTitle, "home", "")
+	bp.OGTitle = ogTitle
 	bp.OGDesc = sanitizeOneLine(sess.PersonalityRoast, 200)
 	bp.OGImage = s.publicURL + "/s/" + url.PathEscape(sess.ID) + "/card.svg"
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
 
+	var otherSightings []*store.Session
+	if sess.PersonalityHash != "" {
+		sibFilter := &store.SessionFilter{PersonalityHash: sess.PersonalityHash, Limit: 13}
+		if siblings, sibErr := s.store.ListSessions(r.Context(), sibFilter); sibErr == nil {
+			for _, sib := range siblings {
+				if sib.ID == sess.ID {
+					continue
+				}
+				otherSightings = append(otherSightings, sib)
+				if len(otherSightings) >= 12 {
+					break
+				}
+			}
+		}
+	}
+
 	type sessionPage struct {
 		basePage
 
-		Session      *store.Session
-		Events       []sessionEventView
-		HTTPHeaders  []httpHeaderView
-		SSHRequests  []ingest.SSHRequest
-		RejectedAuth int
+		Session        *store.Session
+		Events         []sessionEventView
+		HTTPHeaders    []httpHeaderView
+		SSHRequests    []ingest.SSHRequest
+		OtherSightings []*store.Session
+		RejectedAuth   int
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
-		basePage:     bp,
-		Session:      sess,
-		Events:       buildSessionEventViews(sess.Events),
-		HTTPHeaders:  httpHeaders,
-		SSHRequests:  sshReqs,
-		RejectedAuth: rejectedAuth,
+		basePage:       bp,
+		Session:        sess,
+		Events:         buildSessionEventViews(sess.Events),
+		HTTPHeaders:    httpHeaders,
+		SSHRequests:    sshReqs,
+		OtherSightings: otherSightings,
+		RejectedAuth:   rejectedAuth,
 	})
 }
 
@@ -857,6 +881,9 @@ func formatRawDump(sess *store.Session) string {
 	fmt.Fprintf(&sb, "| ATOMDRIFT BOT BLOTTER :: INCIDENT #%-41s |\n", sess.ID)
 	sb.WriteString(hr)
 	fmt.Fprintf(&sb, "| SPECIES    %s (#%s) [%d sightings]\n", sess.PersonalityName, sess.PersonalityHash, sess.PersonalityCount)
+	if sess.SessionTitle != "" {
+		fmt.Fprintf(&sb, "| ENCOUNTER  %s\n", sanitizeOneLine(sess.SessionTitle, 110))
+	}
 	if sess.PersonalityLatin != "" || sess.PersonalityDignity != "" {
 		fmt.Fprintf(&sb, "| TAXONOMY   %s | Dignity: %s\n", sess.PersonalityLatin, sess.PersonalityDignity)
 	}

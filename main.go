@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,6 +35,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -70,7 +72,7 @@ var (
 	distroFlag   = flag.String(
 		"dist",
 		"solaris11",
-		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
+		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, openwrt, windows11, "+
 			"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, or random)",
 	)
 	rotateFlag = flag.Duration(
@@ -101,9 +103,10 @@ var (
 	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
 	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
-	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
+	httpPortFlag        = flag.Int("http-port", 18080, "Port for the web UI (0 to disable)")
 	webListenFlag       = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
 	webPortFlag         = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
+	pgPortFlag          = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
 	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
 	webPortsFlag        = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
 	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
@@ -230,7 +233,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, slices.Collect(maps.Keys(webPorts)))
+	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *pgPortFlag, slices.Collect(maps.Keys(webPorts)))
 	if err != nil {
 		return fmt.Errorf("systemd socket activation: %w", err)
 	}
@@ -260,7 +263,10 @@ func run() error {
 	rotator.swapCloser(closeBase)
 	defer rotator.closeAll()
 
-	startWebDecoy(ctx, h, *webListenFlag, webPorts, sockets.web, filepath.Dir(baseKeyPath))
+	// Atomdrift fetches public artifacts, such as pulled images, itself.
+	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
+	startWebDecoy(ctx, h, onPackage, *webListenFlag, webPorts, sockets.web, filepath.Dir(baseKeyPath))
+	startPGDecoy(ctx, h, *webListenFlag, *pgPortFlag, sockets.pg)
 
 	if *rotateFlag > 0 {
 		go rotator.run(ctx)
@@ -660,6 +666,19 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 		fedEnv.OnOutbound = onOutbound
 		log.Printf("Loaded %s base tree from %s (%d base entries)", fedEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
 		return fedEnv, tree.Close, nil
+	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
+		oeEnv, initErr := openeuler.New(tree.Nodes, openeuler.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init openeuler-loongarch persona: %w", initErr), tree.Close())
+		}
+		oeEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		oeEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		oeEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", oeEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return oeEnv, tree.Close, nil
 	case "netbsd-vax", "netbsd", "vax":
 		vaxEnv, initErr := netbsdvax.New(tree.Nodes, netbsdvax.Config{
 			Hostname:        *hostnameFlag,
@@ -812,15 +831,15 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 // socketListeners holds the pre-bound sockets systemd passed, by role. Any
 // may be nil; web holds the decoy web sockets by port.
 type socketListeners struct {
-	ssh, telnet net.Listener
-	web         map[int]net.Listener
+	ssh, telnet, pg net.Listener
+	web             map[int]net.Listener
 }
 
 // systemdListeners returns pre-bound TCP listeners passed by systemd socket
 // activation (LISTEN_PID + LISTEN_FDS, starting at fd 3) so the process can
 // serve privileged ports (22, and optionally 23, 80, and 443) with zero Linux
 // capabilities. Web sockets are matched to webPorts by port number.
-func systemdListeners(sshPort, telnetPort int, webPorts []int) (sl socketListeners, err error) {
+func systemdListeners(sshPort, telnetPort, pgPort int, webPorts []int) (sl socketListeners, err error) {
 	pidStr := os.Getenv("LISTEN_PID")
 	fdsStr := os.Getenv("LISTEN_FDS")
 	fdNamesStr := os.Getenv("LISTEN_FDNAMES")
@@ -878,7 +897,8 @@ func systemdListeners(sshPort, telnetPort int, webPorts []int) (sl socketListene
 	}
 
 	// Prefer explicit LISTEN_FDNAMES, then port match, then declaration order;
-	// only ssh and telnet take a socket by order alone. Web sockets go by port.
+	// only ssh and telnet take a socket by order alone. PostgreSQL goes by name
+	// (pgsql) or port, web sockets by port.
 	type role struct {
 		ln   *net.Listener
 		name string
@@ -887,6 +907,7 @@ func systemdListeners(sshPort, telnetPort int, webPorts []int) (sl socketListene
 	roles := []role{
 		{&sl.ssh, "ssh", sshPort},
 		{&sl.telnet, "telnet", telnetPort},
+		{&sl.pg, "pgsql", pgPort},
 	}
 	used := make([]bool, len(lns))
 	claim := func(rs []role, match func(namedLn, role) bool) {
@@ -908,7 +929,7 @@ func systemdListeners(sshPort, telnetPort int, webPorts []int) (sl socketListene
 			sl.web[item.port], used[i] = item.ln, true
 		}
 	}
-	claim(roles, func(namedLn, role) bool { return true })
+	claim(roles[:2], func(namedLn, role) bool { return true })
 	for i, item := range lns {
 		if !used[i] {
 			_ = item.ln.Close() //nolint:errcheck // close unused extra socket
@@ -1123,7 +1144,7 @@ func notifyVerdict(n *notify.Notifier, host string, digest []byte, verdict *atom
 	}
 	hexHash := hex.EncodeToString(digest)
 	shaURL := "https://sha256.is/" + hexHash
-	name := verdict.Filename
+	name := cmp.Or(verdict.Filename, verdict.PURL)
 	if name == "" && verdict.Path != "" {
 		name = path.Base(verdict.Path)
 	}

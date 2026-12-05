@@ -60,6 +60,17 @@ CREATE TABLE IF NOT EXISTS personality_links (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_plinks_b ON personality_links(hash_b);
 
+CREATE TABLE IF NOT EXISTS personality_env_roasts (
+	personality_hash TEXT NOT NULL,
+	env              TEXT NOT NULL,
+	title            TEXT NOT NULL DEFAULT '',
+	roast            TEXT NOT NULL DEFAULT '',
+	llm_status       TEXT NOT NULL DEFAULT 'pending',
+	llm_attempts     INTEGER NOT NULL DEFAULT 0,
+	llm_next_retry   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (personality_hash, env)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS sessions (
 	id               TEXT PRIMARY KEY,
 	sensor           TEXT NOT NULL,
@@ -334,6 +345,7 @@ type Session struct {
 	PersonalityLatin   string
 	PersonalityRoast   string
 	PersonalityDignity string
+	SessionTitle       string
 	ExactHash          string
 	OpeningHash        string
 	Badges             []string
@@ -377,21 +389,30 @@ type SessionFilter struct {
 }
 
 // NormalizeProto canonicalizes a user-supplied protocol filter to one of
-// "ssh", "telnet", "http", "https", or "" for all protocols.
+// "ssh", "telnet", "http", "https", "postgres", "docker", or "" for all.
 func NormalizeProto(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ssh", "telnet", "http", "https":
+	case "ssh", "telnet", "http", "https", "postgres", "docker":
 		return strings.ToLower(strings.TrimSpace(raw))
+	case "pgsql", "postgresql", "pg":
+		return "postgres"
 	default:
 		return ""
 	}
 }
 
-// SessionProto classifies a session's auth_method into its transport protocol:
-// "https", "http", "telnet", or "ssh".
+// SessionProto classifies a session's auth_method into its protocol:
+// "postgres", "docker", "https", "http", "telnet", or "ssh".
 func SessionProto(authMethod string) string {
 	m := strings.ToLower(strings.TrimSpace(authMethod))
 	switch {
+	case m == "postgres" || strings.HasPrefix(m, "postgres/") ||
+		m == "postgresql" || strings.HasPrefix(m, "postgresql/") ||
+		m == "pgsql" || strings.HasPrefix(m, "pgsql/"):
+		return "postgres"
+	case m == "docker" || strings.HasPrefix(m, "docker/") ||
+		strings.HasPrefix(m, "http/docker") || strings.HasPrefix(m, "https/docker"):
+		return "docker"
 	case m == "https" || strings.HasPrefix(m, "https/"):
 		return "https"
 	case m == "http" || strings.HasPrefix(m, "http/"):

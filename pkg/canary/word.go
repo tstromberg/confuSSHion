@@ -14,20 +14,21 @@ type wordTarget struct {
 }
 
 var wordTargets = map[string]wordTarget{
-	"solaris11":     {"/export/home/jwalsh/Documents/SPARC-DR-Handover.docx", "jwalsh", "staff"},
-	"debian-riscv":  {"/home/ops/Documents/Build-Infrastructure-Handover.docx", "ops", "ops"},
-	"ubuntu-amd64":  {"/home/mlops/Documents/Model-Platform-Access.docx", "mlops", "mlops"},
-	"fedora":        {"/home/ops/Documents/Production-Access-Handover.docx", "ops", "ops"},
-	"openwrt":       {"/root/branch-router-handover.docx", "root", "root"},
-	"freebsd-amd64": {"/home/ops/Documents/ZFS-Recovery-Runbook.docx", "ops", "ops"},
-	"openbsd-arm64": {"/home/ops/Documents/Firewall-Access-Handover.docx", "ops", "ops"},
-	"netbsd-vax":    {"/root/vax-migration-notes.docx", "root", "wheel"},
-	"haiku":         {"/boot/home/Documents/Workstation-Access-Notes.docx", "user", "root"},
-	"plan9":         {"/usr/glenda/doc/fileserver-migration.docx", "glenda", "glenda"},
-	"windows11":     {"/C/Users/ops/Documents/Infrastructure-Access-Handover.docx", "ops", "Administrators"},
-	"aix":           {"/home/ops/Documents/LPAR-Recovery-Handover.docx", "ops", "staff"},
-	"openvms":       {"/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx", "SYSTEM", "SYSTEM"},
-	"ultrix":        {"/usr/adm/ultrix-migration-notes.docx", "root", "system"},
+	"solaris11":           {"/export/home/jwalsh/Documents/SPARC-DR-Handover.docx", "jwalsh", "staff"},
+	"debian-riscv":        {"/home/ops/Documents/Build-Infrastructure-Handover.docx", "ops", "ops"},
+	"ubuntu-amd64":        {"/home/mlops/Documents/Model-Platform-Access.docx", "mlops", "mlops"},
+	"fedora":              {"/home/ops/Documents/Production-Access-Handover.docx", "ops", "ops"},
+	"openeuler-loongarch": {"/home/ops/Documents/2026年Q4核心系统运维交接文档.docx", "ops", "ops"}, //nolint:gosmopolitan // authentic Chinese decoy filename
+	"openwrt":             {"/root/branch-router-handover.docx", "root", "root"},
+	"freebsd-amd64":       {"/home/ops/Documents/ZFS-Recovery-Runbook.docx", "ops", "ops"},
+	"openbsd-arm64":       {"/home/ops/Documents/Firewall-Access-Handover.docx", "ops", "ops"},
+	"netbsd-vax":          {"/root/vax-migration-notes.docx", "root", "wheel"},
+	"haiku":               {"/boot/home/Documents/Workstation-Access-Notes.docx", "user", "root"},
+	"plan9":               {"/usr/glenda/doc/fileserver-migration.docx", "glenda", "glenda"},
+	"windows11":           {"/C/Users/ops/Documents/Infrastructure-Access-Handover.docx", "ops", "Administrators"},
+	"aix":                 {"/home/ops/Documents/LPAR-Recovery-Handover.docx", "ops", "staff"},
+	"openvms":             {"/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx", "SYSTEM", "SYSTEM"},
+	"ultrix":              {"/usr/adm/ultrix-migration-notes.docx", "root", "system"},
 }
 
 func addWordCanary(dst map[string]*vfs.Node, info env.Info) {

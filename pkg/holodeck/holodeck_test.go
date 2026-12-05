@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
@@ -408,6 +409,13 @@ func TestAllPersonasHaveGuessableAndDynamicLogins(t *testing.T) {
 		"fedora": {
 			build:         func() (env.Persona, error) { return fedora.New(nil, fedora.Config{}) },
 			builtinUsers:  []string{"root", "fedora", "admin", "deploy"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"openeuler-loongarch": {
+			build:         func() (env.Persona, error) { return openeuler.New(nil, openeuler.Config{}) },
+			builtinUsers:  []string{"root", "openeuler", "admin", "deploy"},
 			wantDynHome:   "/home/claude",
 			wantPasswd:    "/etc/passwd",
 			wantPasswdSub: "claude:x:",

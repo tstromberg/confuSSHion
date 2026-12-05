@@ -267,6 +267,85 @@ func TestForDistAndConvertersNetBSDAndFedora(t *testing.T) {
 	}
 }
 
+func TestForDistAndConverterOpenEulerLoongArch(t *testing.T) {
+	for _, alias := range []string{"openeuler-loongarch", "openeuler", "loongson", "loongarch64"} {
+		if got := ForDist(alias); got != OpenEulerLoongArch {
+			t.Fatalf("ForDist(%q) = %v, want OpenEulerLoongArch", alias, got)
+		}
+	}
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	body := []byte("openEuler release 24.03 (LTS)\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "etc/openEuler-release", Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var outerTar bytes.Buffer
+	otw := tar.NewWriter(&outerTar)
+	manifest := []byte(`[{"Layers":["layer.tar"]}]`)
+	if err := otw.WriteHeader(&tar.Header{Name: "manifest.json", Mode: 0o644, Size: int64(len(manifest))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otw.Write(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := otw.WriteHeader(&tar.Header{Name: "abc123.tar", Mode: 0o444, Size: int64(tarBuf.Len())}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otw.Write(tarBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := otw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var oeXz bytes.Buffer
+	oeXw, err := xz.NewWriter(&oeXz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oeXw.Write(outerTar.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := oeXw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	oePath := filepath.Join(tmp, "openeuler-docker.tar.xz")
+	if err := os.WriteFile(oePath, oeXz.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oeOut := filepath.Join(tmp, "openeuler-out")
+	if err := os.MkdirAll(oeOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := OpenEulerLoongArch.Convert(oePath, oeOut, func(string, ...any) {}); err != nil {
+		t.Fatalf("OpenEulerLoongArch.Convert: %v", err)
+	}
+	gotLayer, err := os.ReadFile(filepath.Join(oeOut, "rootfs.tar"))
+	if err != nil {
+		t.Fatalf("openeuler rootfs.tar missing: %v", err)
+	}
+	if !bytes.Equal(gotLayer, tarBuf.Bytes()) {
+		t.Errorf("openeuler rootfs.tar mismatch: got %d bytes, want %d", len(gotLayer), tarBuf.Len())
+	}
+	oeMounts, err := os.ReadFile(filepath.Join(oeOut, "base.mounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(oeMounts), "rootfs.tar") {
+		t.Errorf("openeuler base.mounts = %q, want rootfs.tar", string(oeMounts))
+	}
+}
+
 type failAfterReader struct {
 	data []byte
 	pos  int

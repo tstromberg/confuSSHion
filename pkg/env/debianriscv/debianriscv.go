@@ -14,12 +14,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -147,6 +149,8 @@ type Env struct {
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App
+	docker     *dockerapi.App
+	pg         *pgsql.Instance
 	SSHBanner  string
 	MOTD       string
 	Users      []env.User
@@ -191,6 +195,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.Processes = e.defaultProcesses()
 	e.Units = e.defaultUnits()
 	e.addWebApps(nodes)
+	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)
