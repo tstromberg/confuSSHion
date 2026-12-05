@@ -365,3 +365,77 @@ func TestMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestAtExpansionEmptyAfterShift(t *testing.T) {
+	s, out, errBuf := newTestShell(t)
+	script := `
+count_args() { printf 'argc=%d' "$#"; for a in "$@"; do printf '|%s' "$a"; done; printf '\n'; }
+_try() { "$@" </dev/null; }
+_find() { name=$1; shift; _try "$name" "$@"; }
+_find count_args
+_find count_args a b
+_find count_args ""
+_find cat && printf 'cat-ok\n'
+`
+	s.Run(t.Context(), script)
+	if s.Status != 0 {
+		t.Fatalf("status=%d stderr=%q", s.Status, errBuf.String())
+	}
+	want := "argc=0\nargc=2|a|b\nargc=1|\ncat-ok\n"
+	if out.String() != want {
+		t.Errorf("stdout = %q, want %q", out.String(), want)
+	}
+}
+
+func TestPrintfAdvanced(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		want string
+	}{
+		{`printf '%s,' a b c`, "a,b,c,"},
+		{`printf -- '-n %s\n' ok`, "-n ok\n"},
+		{`printf -v out '%d|%s' 42 hi; printf '%s' "$out"`, "42|hi"},
+		{`printf '%i|%u|%x|%X|%o' -7 42 255 255 64`, "-7|42|ff|FF|100"},
+		{`printf '%u' -1`, "18446744073709551615"},
+		{`printf '%d' "'A"`, "65"},
+		{`printf '%*s|%0*d' 5 hi 4 7`, "   hi|0007"},
+		{`printf '%.2f' 3.14159`, "3.14"},
+		{`printf '%b' 'a\nb\cignored'`, "a\nb"},
+		{`printf '%q' "a b'c"`, `'a b'\''c'`},
+		{`printf '\n%s|%s\n' small_math "$((295*949+64))"`, "\nsmall_math|280019\n"},
+	}
+	for _, tc := range cases {
+		s, out, errBuf := newTestShell(t)
+		s.Run(t.Context(), tc.cmd)
+		if s.Status != 0 {
+			t.Errorf("%q: status=%d stderr=%q", tc.cmd, s.Status, errBuf.String())
+			continue
+		}
+		if out.String() != tc.want {
+			t.Errorf("%q: stdout = %q, want %q", tc.cmd, out.String(), tc.want)
+		}
+	}
+}
+
+func TestArithAdvanced(t *testing.T) {
+	cases := []struct {
+		cmd  string
+		want string
+	}{
+		{`x="2+3"; echo $((x*4))`, "20\n"},
+		{`echo $((295*949+64)) $((604*670+73))`, "280019 404753\n"},
+		{`echo $((16#ff)) $((2#101010)) $((64#10)) $((64#_))`, "255 42 64 63\n"},
+		{`a="1+2"; a=$((a+3)); echo $((++a)) $a`, "7 7\n"},
+	}
+	for _, tc := range cases {
+		s, out, errBuf := newTestShell(t)
+		s.Run(t.Context(), tc.cmd)
+		if s.Status != 0 {
+			t.Errorf("%q: status=%d stderr=%q", tc.cmd, s.Status, errBuf.String())
+			continue
+		}
+		if out.String() != tc.want {
+			t.Errorf("%q: stdout = %q, want %q", tc.cmd, out.String(), tc.want)
+		}
+	}
+}

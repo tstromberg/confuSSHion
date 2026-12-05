@@ -70,6 +70,9 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 	if sess.Samples, err = s.listSessionSamples(ctx, sess.ID); err != nil {
 		return err
 	}
+	if views, vErr := s.ListSamplesBySession(ctx, sess.ID); vErr == nil {
+		sess.SampleViews = views
+	}
 	return nil
 }
 
@@ -159,7 +162,7 @@ func (s *Store) listSessionRequests(ctx context.Context, sessionID string) ([]in
 
 func (s *Store) listSessionSamples(ctx context.Context, sessionID string) ([]ingest.Sample, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.verdict
+		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.file_type, sm.verdict
 		FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
 		WHERE r.session_id = ?
@@ -172,7 +175,7 @@ func (s *Store) listSessionSamples(ctx context.Context, sessionID string) ([]ing
 	for rows.Next() {
 		var sm ingest.Sample
 		var ts int64
-		if err := rows.Scan(&ts, &sm.SHA256, &sm.Size, &sm.Op, &sm.Path, &sm.Command, &sm.Verdict); err != nil {
+		if err := rows.Scan(&ts, &sm.SHA256, &sm.Size, &sm.Op, &sm.Path, &sm.Command, &sm.FileType, &sm.Verdict); err != nil {
 			return nil, err
 		}
 		sm.TS = time.Unix(ts, 0).UTC()

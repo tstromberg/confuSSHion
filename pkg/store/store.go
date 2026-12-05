@@ -1026,16 +1026,22 @@ func (s *Store) ListAuthAttemptsAfter(ctx context.Context, afterID int64, limit 
 	return out, rows.Err()
 }
 
-// GetBlobMeta returns size and verdict for a blob digest without reading its
-// raw payload bytes.
-func (s *Store) GetBlobMeta(ctx context.Context, digest []byte) (size int64, verdict string, err error) {
+// GetBlobMeta returns a Blob populated with Size, Verdict, and up to a 512-byte
+// magic header prefix in Data (without loading full blob payloads).
+func (s *Store) GetBlobMeta(ctx context.Context, digest []byte) (*Blob, error) {
+	var blob Blob
 	var rawVerdict sql.NullString
-	err = s.db.QueryRowContext(ctx, `SELECT size, verdict FROM blobs WHERE sha256 = ?`, digest).Scan(&size, &rawVerdict)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT size, verdict, substr(data, 1, 512) FROM blobs WHERE sha256 = ?`,
+		digest,
+	).Scan(&blob.Size, &rawVerdict, &blob.Data)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", nil
+		return nil, nil //nolint:nilnil // nil signals blob not found
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("get blob meta: %w", err)
+		return nil, fmt.Errorf("get blob meta: %w", err)
 	}
-	return size, rawVerdict.String, nil
+	blob.SHA256 = digest
+	blob.Verdict = rawVerdict.String
+	return &blob, nil
 }

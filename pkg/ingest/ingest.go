@@ -98,13 +98,14 @@ type SSHRequest struct {
 // Sample describes metadata and optional Beamline verdict for a captured file.
 // Raw malware payloads are intentionally never uploaded to the master showcase.
 type Sample struct {
-	TS      time.Time `json:"ts"`
-	SHA256  string    `json:"sha256"`
-	Op      string    `json:"op"`
-	Path    string    `json:"path"`
-	Command string    `json:"command,omitempty"`
-	Verdict string    `json:"verdict,omitempty"`
-	Size    int64     `json:"size,omitempty"`
+	TS       time.Time `json:"ts"`
+	SHA256   string    `json:"sha256"`
+	Op       string    `json:"op"`
+	Path     string    `json:"path"`
+	Command  string    `json:"command,omitempty"`
+	FileType string    `json:"file_type,omitempty"`
+	Verdict  string    `json:"verdict,omitempty"`
+	Size     int64     `json:"size,omitempty"`
 }
 
 // AuthBatch uploads a batch of raw authentication attempts from a sensor.

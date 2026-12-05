@@ -289,6 +289,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			MTime: now, Target: link[1], Size: int64(len(link[1])),
 		}
 	}
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
+		if _, ok := nodes[dev]; !ok {
+			nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "root", MTime: now}
+		}
+	}
 
 	putFile("/etc/fedora-release", "Fedora release 42 (Adams)\n", 0o644)
 	putFile("/etc/redhat-release", "Fedora release 42 (Adams)\n", 0o644)

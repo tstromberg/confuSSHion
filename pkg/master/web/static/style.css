@@ -468,6 +468,14 @@ summary:focus-visible {
   border-color: var(--err);
   color: var(--err);
 }
+.badge-suspicious {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.badge-benign {
+  border-color: var(--accent);
+  color: var(--accent);
+}
 
 .table-scroll {
   overflow-x: auto;
@@ -636,6 +644,7 @@ details.forensics summary {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  margin-bottom: 12px;
 }
 
 .pager {
@@ -656,6 +665,1043 @@ details.forensics summary {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* ==========================================================================
+   Authentic Per-OS Native Terminal Window Dressing (.os-term)
+   Overrides page theme inside the session terminal so each victim OS looks
+   like its own real workstation console (all WCAG AAA/AA verified).
+   ========================================================================== */
+
+.os-term {
+  --t-bg: #14171c;
+  --t-fg: #f2f4f8;
+  --t-prompt: #b5c0cc;
+  --t-cmd: #7dffaa;
+  --t-err: #ff9999;
+  --t-bar-bg: #232933;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #1d232c;
+  --t-menu-fg: #e2e8f0;
+  --t-frame: #4a5568;
+  --t-hi: #7c8ca3;
+  --t-lo: #0b0e12;
+  --t-rail-bg: #181d24;
+  --t-thumb-bg: #465264;
+  margin-bottom: 22px;
+  background: var(--t-bg);
+  color: var(--t-fg);
+  border: 2px solid var(--t-frame);
+  position: relative;
+}
+
+.os-term-tall {
+  max-width: 960px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.os-term-tall .os-term-viewport {
+  min-height: 520px;
+}
+
+.os-term-titlebar {
+  background: var(--t-bar-bg);
+  color: var(--t-bar-fg);
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-weight: bold;
+  font-size: 0.95rem;
+  border-bottom: 2px solid var(--t-lo);
+  user-select: none;
+}
+
+.os-term-title {
+  text-align: center;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.os-term-left-ctrl,
+.os-term-right-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.os-term-menubar {
+  background: var(--t-menu-bg);
+  color: var(--t-menu-fg);
+  padding: 5px 14px;
+  font-size: 0.875rem;
+  display: flex;
+  justify-content: space-between;
+  border-bottom: 2px solid var(--t-lo);
+  user-select: none;
+}
+
+.os-term-viewport {
+  display: flex;
+  align-items: stretch;
+  background: var(--t-bg);
+}
+
+.os-term-body {
+  flex: 1;
+  min-width: 0;
+  background: var(--t-bg);
+  color: var(--t-fg);
+}
+.os-term-body .term-ts { color: var(--t-prompt); }
+.os-term-body .term-prompt { color: var(--t-prompt); }
+.os-term-body .term-cmd { color: var(--t-cmd); }
+.os-term-body .term-exit { color: var(--t-err); }
+
+.os-term-scroll {
+  display: none;
+  width: 18px;
+  flex-shrink: 0;
+  background: var(--t-rail-bg);
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+  user-select: none;
+}
+.os-term-arrow {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--t-bar-fg);
+  padding: 2px 0;
+}
+.os-term-thumb {
+  width: 12px;
+  height: 72px;
+  margin-top: 8px;
+  margin-bottom: auto;
+  background: var(--t-thumb-bg);
+}
+
+/* --- 1. Sun Solaris CDE dtterm (tall beveled Motif workstation window) --- */
+.os-term[data-os-term="solaris"] {
+  --t-bg: #111a24;
+  --t-fg: #f3f7fc;
+  --t-prompt: #bdd2e6;
+  --t-cmd: #ffd454;
+  --t-err: #ff9999;
+  --t-bar-bg: #2b4560;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #22354a;
+  --t-menu-fg: #eaf2fa;
+  --t-frame: #4c6885;
+  --t-hi: #94b8db;
+  --t-lo: #0c131b;
+  --t-rail-bg: #172330;
+  --t-thumb-bg: #4c6885;
+  border: 6px solid var(--t-frame);
+  box-shadow:
+    inset 2px 2px 0 var(--t-hi),
+    inset -2px -2px 0 var(--t-lo),
+    0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.os-term[data-os-term="solaris"].os-term-tall {
+  max-width: 820px;
+}
+.os-term[data-os-term="solaris"].os-term-tall .os-term-viewport {
+  min-height: 580px;
+}
+.os-term[data-os-term="solaris"] .os-term-titlebar {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="solaris"] .os-term-left-ctrl::before {
+  content: "━";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #365575;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="solaris"] .os-term-right-ctrl::before {
+  content: "▪";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #365575;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="solaris"] .os-term-right-ctrl::after {
+  content: "□";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #365575;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="solaris"] .os-term-menubar {
+  box-shadow: inset 0 1px 0 var(--t-hi);
+}
+.os-term[data-os-term="solaris"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-lo);
+}
+.os-term[data-os-term="solaris"] .os-term-thumb {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+
+/* --- 2. IBM AIX CDE aixterm (tall IBM steel-blue Motif chrome + amber screen) --- */
+.os-term[data-os-term="aix"] {
+  --t-bg: #121820;
+  --t-fg: #fff3dc;
+  --t-prompt: #d6be96;
+  --t-cmd: #ffc43d;
+  --t-err: #ff997a;
+  --t-bar-bg: #243a54;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #1c2e42;
+  --t-menu-fg: #f0f4f8;
+  --t-frame: #46668a;
+  --t-hi: #89acd4;
+  --t-lo: #090e14;
+  --t-rail-bg: #15212f;
+  --t-thumb-bg: #46668a;
+  border: 6px solid var(--t-frame);
+  box-shadow:
+    inset 2px 2px 0 var(--t-hi),
+    inset -2px -2px 0 var(--t-lo),
+    0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.os-term[data-os-term="aix"].os-term-tall {
+  max-width: 840px;
+}
+.os-term[data-os-term="aix"].os-term-tall .os-term-viewport {
+  min-height: 560px;
+}
+.os-term[data-os-term="aix"] .os-term-titlebar {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="aix"] .os-term-left-ctrl::before {
+  content: "━";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #2f4b6e;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="aix"] .os-term-right-ctrl::before {
+  content: "▪";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #2f4b6e;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="aix"] .os-term-right-ctrl::after {
+  content: "□";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #2f4b6e;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="aix"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid var(--t-lo);
+}
+.os-term[data-os-term="aix"] .os-term-thumb {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+
+/* --- 3. HP-UX VUE / CDE hpterm (dusty-teal Motif chrome + HP softkey bar) --- */
+.os-term[data-os-term="hpux"] {
+  --t-bg: #0d1616;
+  --t-fg: #edf7f6;
+  --t-prompt: #a8cccc;
+  --t-cmd: #7de8d8;
+  --t-err: #ff9c9c;
+  --t-bar-bg: #2a4747;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #1e3636;
+  --t-menu-fg: #d9f2f0;
+  --t-frame: #466e6e;
+  --t-hi: #8ab8b8;
+  --t-lo: #071010;
+  --t-rail-bg: #132222;
+  --t-thumb-bg: #466e6e;
+  border: 6px solid var(--t-frame);
+  box-shadow:
+    inset 2px 2px 0 var(--t-hi),
+    inset -2px -2px 0 var(--t-lo),
+    0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.os-term[data-os-term="hpux"].os-term-tall {
+  max-width: 840px;
+}
+.os-term[data-os-term="hpux"].os-term-tall .os-term-viewport {
+  min-height: 560px;
+}
+.os-term[data-os-term="hpux"] .os-term-left-ctrl::before {
+  content: "━";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #355858;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hpux"] .os-term-right-ctrl::before {
+  content: "▪";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #355858;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hpux"] .os-term-right-ctrl::after {
+  content: "□";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #355858;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hpux"] .os-term-menubar {
+  font-weight: bold;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 1px 0 var(--t-hi);
+}
+.os-term[data-os-term="hpux"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid var(--t-lo);
+}
+.os-term[data-os-term="hpux"] .os-term-thumb {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+
+/* --- 4. SGI IRIX 4Dwm / Indigo Magic winterm (indigo-violet beveled chrome) --- */
+.os-term[data-os-term="irix"] {
+  --t-bg: #0f1022;
+  --t-fg: #f4f5ff;
+  --t-prompt: #c4c0e8;
+  --t-cmd: #66e6ff;
+  --t-err: #ff9eb5;
+  --t-bar-bg: #4b3c7a;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #322854;
+  --t-menu-fg: #eceaff;
+  --t-frame: #6a5a9e;
+  --t-hi: #b2a4e8;
+  --t-lo: #18122e;
+  --t-rail-bg: #1b1733;
+  --t-thumb-bg: #6a5a9e;
+  border: 6px solid var(--t-frame);
+  box-shadow:
+    inset 2px 2px 0 var(--t-hi),
+    inset -2px -2px 0 var(--t-lo),
+    0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.os-term[data-os-term="irix"].os-term-tall {
+  max-width: 840px;
+}
+.os-term[data-os-term="irix"].os-term-tall .os-term-viewport {
+  min-height: 560px;
+}
+.os-term[data-os-term="irix"] .os-term-titlebar {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="irix"] .os-term-left-ctrl::before {
+  content: "◆";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #5c4b91;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="irix"] .os-term-right-ctrl::before {
+  content: "▫";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #5c4b91;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="irix"] .os-term-right-ctrl::after {
+  content: "□";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #5c4b91;
+  border: 1px solid var(--t-lo);
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="irix"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid var(--t-lo);
+}
+.os-term[data-os-term="irix"] .os-term-thumb {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+
+/* --- 5. DEC ULTRIX VT320 Amber P3 Phosphor CRT --- */
+.os-term[data-os-term="ultrix"] {
+  --t-bg: #0b0703;
+  --t-fg: #ffe9c2;
+  --t-prompt: #d9a95b;
+  --t-cmd: #ffbe4f;
+  --t-err: #ff8e72;
+  --t-bar-bg: #261a0a;
+  --t-bar-fg: #ffd27a;
+  --t-menu-bg: #181006;
+  --t-menu-fg: #d9a95b;
+  --t-frame: #4e493e;
+  --t-lo: #050301;
+  border: 10px solid var(--t-frame);
+  border-radius: 14px;
+  box-shadow: inset 0 0 24px rgba(255, 190, 79, 0.14);
+}
+.os-term[data-os-term="ultrix"] .os-term-titlebar {
+  letter-spacing: 0.07em;
+}
+
+/* --- 6. DEC OpenVMS VT220 Green P31 Phosphor CRT --- */
+.os-term[data-os-term="vms"] {
+  --t-bg: #040906;
+  --t-fg: #e6ffed;
+  --t-prompt: #9be2b1;
+  --t-cmd: #4dff88;
+  --t-err: #ff9999;
+  --t-bar-bg: #102b1a;
+  --t-bar-fg: #6eff9c;
+  --t-menu-bg: #091a10;
+  --t-menu-fg: #9be2b1;
+  --t-frame: #2f3b31;
+  --t-lo: #020503;
+  border: 10px solid var(--t-frame);
+  border-radius: 14px;
+  box-shadow: inset 0 0 24px rgba(77, 255, 136, 0.14);
+}
+.os-term[data-os-term="vms"] .os-term-titlebar {
+  letter-spacing: 0.08em;
+}
+
+/* --- 7. Cray UNICOS/mk Supercomputer Operator Console --- */
+.os-term[data-os-term="unicos"] {
+  --t-bg: #090a0d;
+  --t-fg: #f5f6fa;
+  --t-prompt: #c0c6d4;
+  --t-cmd: #ffd43b;
+  --t-err: #ff8c8c;
+  --t-bar-bg: #1e2128;
+  --t-bar-fg: #ffd43b;
+  --t-menu-bg: #14171d;
+  --t-menu-fg: #dce1ec;
+  --t-frame: #3a3f4a;
+  --t-lo: #050608;
+  border: 5px solid var(--t-frame);
+  border-top: 6px solid #c92a2a;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.os-term[data-os-term="unicos"] .os-term-titlebar {
+  letter-spacing: 0.08em;
+  border-bottom: 2px solid #c92a2a;
+}
+.os-term[data-os-term="unicos"] .os-term-left-ctrl::before {
+  content: "[SYS]";
+  color: #ff8c8c;
+}
+.os-term[data-os-term="unicos"] .os-term-right-ctrl::after {
+  content: "[MPP]";
+  color: #ffd43b;
+}
+
+/* --- 8. NeXTSTEP Terminal.app (jet-black titlebar, left scrollbar, paper screen) --- */
+.os-term[data-os-term="nextstep"] {
+  --t-bg: #f2f2f2;
+  --t-fg: #000000;
+  --t-prompt: #3a3a3a;
+  --t-cmd: #003875;
+  --t-err: #9e0000;
+  --t-bar-bg: #000000;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #d4d4d4;
+  --t-menu-fg: #000000;
+  --t-frame: #555555;
+  --t-hi: #ffffff;
+  --t-lo: #000000;
+  --t-rail-bg: #b8b8b8;
+  --t-thumb-bg: #444444;
+  border: 2px solid #000000;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.os-term[data-os-term="nextstep"].os-term-tall {
+  max-width: 820px;
+}
+.os-term[data-os-term="nextstep"].os-term-tall .os-term-viewport {
+  min-height: 560px;
+}
+.os-term[data-os-term="nextstep"] .os-term-left-ctrl::before {
+  content: "◫";
+  display: inline-block;
+  padding: 0 5px;
+  background: #cccccc;
+  color: #000000;
+  border: 1px solid #000000;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #666666;
+}
+.os-term[data-os-term="nextstep"] .os-term-right-ctrl::after {
+  content: "×";
+  display: inline-block;
+  padding: 0 6px;
+  background: #cccccc;
+  color: #000000;
+  border: 1px solid #000000;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #666666;
+}
+.os-term[data-os-term="nextstep"] .os-term-menubar {
+  border-bottom: 1px solid #000000;
+  font-weight: bold;
+}
+.os-term[data-os-term="nextstep"] .os-term-scroll-left {
+  display: flex;
+  border-right: 1px solid #000000;
+}
+.os-term[data-os-term="nextstep"] .os-term-thumb {
+  box-shadow: inset 1px 1px 0 #888888, inset -1px -1px 0 #111111;
+}
+
+/* --- 9. Bell Labs Plan 9 rio / rc (teal border + left scrollbar + parchment) --- */
+.os-term[data-os-term="plan9"] {
+  --t-bg: #ffffea;
+  --t-fg: #111111;
+  --t-prompt: #3f4a4a;
+  --t-cmd: #005a5a;
+  --t-err: #a80000;
+  --t-bar-bg: #b8ecec;
+  --t-bar-fg: #111111;
+  --t-menu-bg: #e2f6f6;
+  --t-menu-fg: #111111;
+  --t-frame: #55aaaa;
+  --t-lo: #55aaaa;
+  --t-rail-bg: #d8ece4;
+  --t-thumb-bg: #366b6b;
+  border: 5px solid var(--t-frame);
+}
+.os-term[data-os-term="plan9"] .os-term-titlebar {
+  justify-content: flex-start;
+  padding: 4px 10px;
+}
+.os-term[data-os-term="plan9"] .os-term-title {
+  text-align: left;
+}
+.os-term[data-os-term="plan9"] .os-term-left-ctrl::before {
+  content: "■";
+  color: #005a5a;
+}
+.os-term[data-os-term="plan9"] .os-term-scroll-left {
+  display: flex;
+  border-right: 2px solid #55aaaa;
+}
+
+/* --- 10. Haiku Terminal (floating yellow folder tab) --- */
+.os-term[data-os-term="haiku"] {
+  --t-bg: #121212;
+  --t-fg: #f5f5f5;
+  --t-prompt: #c8c8c8;
+  --t-cmd: #ffd43b;
+  --t-err: #ff9c9c;
+  --t-bar-bg: #ffd43b;
+  --t-bar-fg: #111111;
+  --t-menu-bg: #2a2a2a;
+  --t-menu-fg: #f0f0f0;
+  --t-frame: #a88618;
+  --t-hi: #fff0a0;
+  --t-lo: #0a0a0a;
+  --t-rail-bg: #1d1d1d;
+  --t-thumb-bg: #7a6b30;
+  margin-top: 44px;
+  border: 3px solid var(--t-frame);
+}
+.os-term[data-os-term="haiku"] .os-term-titlebar {
+  position: absolute;
+  top: -39px;
+  left: -3px;
+  padding: 5px 12px;
+  border: 3px solid var(--t-frame);
+  border-bottom: none;
+  border-radius: 3px 7px 0 0;
+  box-shadow: inset 1px 1px 0 var(--t-hi);
+}
+.os-term[data-os-term="haiku"] .os-term-left-ctrl::before {
+  content: "□";
+  font-weight: bold;
+}
+.os-term[data-os-term="haiku"] .os-term-right-ctrl::after {
+  content: "❐";
+  font-weight: bold;
+}
+.os-term[data-os-term="haiku"] .os-term-scroll-right {
+  display: flex;
+  border-left: 1px solid #3a3a3a;
+}
+
+/* --- 11. BeOS R5 Terminal (BeBox goldenrod tab + beveled grey frame) --- */
+.os-term[data-os-term="beos"] {
+  --t-bg: #141418;
+  --t-fg: #f5f5f8;
+  --t-prompt: #c4c4d0;
+  --t-cmd: #6ee2ff;
+  --t-err: #ff9c9c;
+  --t-bar-bg: #f5c518;
+  --t-bar-fg: #111111;
+  --t-menu-bg: #303038;
+  --t-menu-fg: #f2f2f5;
+  --t-frame: #767680;
+  --t-hi: #ffe885;
+  --t-lo: #1c1c20;
+  --t-rail-bg: #24242c;
+  --t-thumb-bg: #767680;
+  margin-top: 44px;
+  border: 4px solid var(--t-frame);
+  box-shadow: inset 1px 1px 0 #b8b8c4, inset -1px -1px 0 #2a2a30;
+}
+.os-term[data-os-term="beos"] .os-term-titlebar {
+  position: absolute;
+  top: -40px;
+  left: -4px;
+  padding: 5px 12px;
+  border: 4px solid var(--t-frame);
+  border-bottom: none;
+  box-shadow: inset 1px 1px 0 var(--t-hi);
+}
+.os-term[data-os-term="beos"] .os-term-left-ctrl::before {
+  content: "▪";
+  font-weight: bold;
+}
+.os-term[data-os-term="beos"] .os-term-right-ctrl::after {
+  content: "❐";
+  font-weight: bold;
+}
+.os-term[data-os-term="beos"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid #44444e;
+}
+
+/* --- 12. Windows 11 PowerShell (cobalt navy console + Fluent titlebar) --- */
+.os-term[data-os-term="windows"] {
+  --t-bg: #012456;
+  --t-fg: #ffffff;
+  --t-prompt: #b8dcff;
+  --t-cmd: #ffe66d;
+  --t-err: #ff9e9e;
+  --t-bar-bg: #1c1f26;
+  --t-bar-fg: #f5f7fa;
+  --t-frame: #3a4252;
+  --t-lo: #0a1426;
+  --t-rail-bg: #021a3e;
+  --t-thumb-bg: #4f6f9e;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="windows"] .os-term-titlebar {
+  padding: 6px 14px;
+}
+.os-term[data-os-term="windows"] .os-term-title {
+  text-align: left;
+  display: inline-block;
+  flex: 0 1 auto;
+  background: #012456;
+  padding: 4px 14px;
+  border-radius: 6px 6px 0 0;
+  margin-bottom: -6px;
+}
+.os-term[data-os-term="windows"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  letter-spacing: 2px;
+}
+.os-term[data-os-term="windows"] .os-term-scroll-right {
+  display: flex;
+  border-left: 1px solid #163a70;
+}
+
+/* --- 13. Microsoft Windows NT 4.0 Command Prompt (classic Win32 3D grey bevels) --- */
+.os-term[data-os-term="winnt"] {
+  --t-bg: #000000;
+  --t-fg: #e8e8e8;
+  --t-prompt: #c0c0c0;
+  --t-cmd: #ffff66;
+  --t-err: #ff8a8a;
+  --t-bar-bg: #000080;
+  --t-bar-fg: #ffffff;
+  --t-frame: #c0c0c0;
+  --t-hi: #ffffff;
+  --t-lo: #404040;
+  --t-rail-bg: #c0c0c0;
+  --t-thumb-bg: #808080;
+  border: 4px solid var(--t-frame);
+  box-shadow:
+    inset 2px 2px 0 var(--t-hi),
+    inset -2px -2px 0 var(--t-lo),
+    0 5px 16px rgba(0, 0, 0, 0.45);
+}
+.os-term[data-os-term="winnt"] .os-term-titlebar {
+  padding: 5px 8px;
+  border-bottom: 2px solid #c0c0c0;
+}
+.os-term[data-os-term="winnt"] .os-term-title {
+  text-align: left;
+}
+.os-term[data-os-term="winnt"] .os-term-left-ctrl::before {
+  content: "C:\\";
+  display: inline-block;
+  padding: 0 4px;
+  background: #000000;
+  color: #ffffff;
+  border: 1px solid #c0c0c0;
+  font-size: 0.78rem;
+}
+.os-term[data-os-term="winnt"] .os-term-right-ctrl::after {
+  content: "_  □  ×";
+  display: inline-block;
+  padding: 1px 6px;
+  background: #c0c0c0;
+  color: #000000;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #404040;
+}
+.os-term[data-os-term="winnt"] .os-term-scroll-right {
+  display: flex;
+  border-left: 2px solid #808080;
+}
+.os-term[data-os-term="winnt"] .os-term-arrow {
+  color: #000000;
+}
+.os-term[data-os-term="winnt"] .os-term-thumb {
+  background: #c0c0c0;
+  box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #404040;
+}
+
+/* --- 14. FreeBSD Daemon Crimson X11 xterm --- */
+.os-term[data-os-term="freebsd"] {
+  --t-bg: #0b0d12;
+  --t-fg: #f2f5fa;
+  --t-prompt: #c4b4b8;
+  --t-cmd: #ffd454;
+  --t-err: #ff9494;
+  --t-bar-bg: #6e1414;
+  --t-bar-fg: #ffffff;
+  --t-frame: #a83232;
+  --t-lo: #05070a;
+  --t-rail-bg: #1a202c;
+  --t-thumb-bg: #a83232;
+  border: 3px solid var(--t-frame);
+}
+.os-term[data-os-term="freebsd"] .os-term-left-ctrl::before { content: "[■]"; }
+.os-term[data-os-term="freebsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
+.os-term[data-os-term="freebsd"] .os-term-scroll-left {
+  display: flex;
+  border-right: 1px solid #5c3338;
+  background: repeating-linear-gradient(45deg, #1a1518 0 2px, #2e2024 2px 4px);
+}
+
+/* --- 15. OpenBSD cwm / fvwm Puffy-Gold & Navy xterm --- */
+.os-term[data-os-term="openbsd"] {
+  --t-bg: #0a1018;
+  --t-fg: #f2f6fc;
+  --t-prompt: #b2c6de;
+  --t-cmd: #ffd84d;
+  --t-err: #ff9494;
+  --t-bar-bg: #183052;
+  --t-bar-fg: #ffd84d;
+  --t-frame: #e0b422;
+  --t-lo: #060a10;
+  --t-rail-bg: #142236;
+  --t-thumb-bg: #c9a11e;
+  border: 3px solid var(--t-frame);
+}
+.os-term[data-os-term="openbsd"] .os-term-left-ctrl::before { content: "[■]"; }
+.os-term[data-os-term="openbsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
+.os-term[data-os-term="openbsd"] .os-term-scroll-left {
+  display: flex;
+  border-right: 1px solid #355078;
+  background: repeating-linear-gradient(45deg, #121e30 0 2px, #1f3352 2px 4px);
+}
+
+/* --- 16. NetBSD Flag-Orange X11 xterm --- */
+.os-term[data-os-term="netbsd"] {
+  --t-bg: #0d0b0a;
+  --t-fg: #f8f4f0;
+  --t-prompt: #d4bfb2;
+  --t-cmd: #ff9b54;
+  --t-err: #ff9494;
+  --t-bar-bg: #7d3008;
+  --t-bar-fg: #ffffff;
+  --t-frame: #e06d1f;
+  --t-lo: #080504;
+  --t-rail-bg: #221710;
+  --t-thumb-bg: #c95c16;
+  border: 3px solid var(--t-frame);
+}
+.os-term[data-os-term="netbsd"] .os-term-left-ctrl::before { content: "[■]"; }
+.os-term[data-os-term="netbsd"] .os-term-right-ctrl::after { content: "[_] [□]"; }
+.os-term[data-os-term="netbsd"] .os-term-scroll-left {
+  display: flex;
+  border-right: 1px solid #6b3c1e;
+  background: repeating-linear-gradient(45deg, #1d140e 0 2px, #332116 2px 4px);
+}
+
+/* --- 17. GNU/Hurd Window Maker / Mach Console --- */
+.os-term[data-os-term="hurd"] {
+  --t-bg: #0a0c0f;
+  --t-fg: #eef2f6;
+  --t-prompt: #b2c0d2;
+  --t-cmd: #7ce8ff;
+  --t-err: #ff9999;
+  --t-bar-bg: #2c333d;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #1d232b;
+  --t-menu-fg: #c8d6e8;
+  --t-frame: #5e81ac;
+  --t-hi: #88a9d1;
+  --t-lo: #07090c;
+  --t-rail-bg: #171d26;
+  --t-thumb-bg: #5e81ac;
+  border: 3px solid var(--t-frame);
+}
+.os-term[data-os-term="hurd"] .os-term-titlebar {
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hurd"] .os-term-left-ctrl::before {
+  content: "▪";
+  display: inline-block;
+  padding: 0 6px;
+  background: #3d4857;
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hurd"] .os-term-right-ctrl::after {
+  content: "×";
+  display: inline-block;
+  padding: 0 6px;
+  background: #3d4857;
+  box-shadow: inset 1px 1px 0 var(--t-hi), inset -1px -1px 0 var(--t-lo);
+}
+.os-term[data-os-term="hurd"] .os-term-scroll-left {
+  display: flex;
+  border-right: 1px solid #3c4b5e;
+}
+
+/* --- 18. Debian GNU/Linux Terminal (Swirl Crimson header + menubar) --- */
+.os-term[data-os-term="debian"] {
+  --t-bg: #121418;
+  --t-fg: #f4f6fa;
+  --t-prompt: #c6b8c0;
+  --t-cmd: #80f5b5;
+  --t-err: #ff8fa8;
+  --t-bar-bg: #5a0f26;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #26141b;
+  --t-menu-fg: #f0e4e8;
+  --t-frame: #a80030;
+  --t-lo: #1a060d;
+  --t-rail-bg: #181418;
+  --t-thumb-bg: #8c2040;
+  border-radius: 8px 8px 3px 3px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="debian"] .os-term-titlebar {
+  border-bottom: 2px solid #c70036;
+}
+.os-term[data-os-term="debian"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #f4dce4;
+}
+.os-term[data-os-term="debian"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 19. Ubuntu GNOME Terminal (aubergine well + orange Yaru close dot) --- */
+.os-term[data-os-term="ubuntu"] {
+  --t-bg: #2c001e;
+  --t-fg: #ffffff;
+  --t-prompt: #e0c2d6;
+  --t-cmd: #9fffa8;
+  --t-err: #ff9eb5;
+  --t-bar-bg: #2e2e2e;
+  --t-bar-fg: #ffffff;
+  --t-frame: #523047;
+  --t-lo: #1b0012;
+  --t-rail-bg: #200016;
+  --t-thumb-bg: #7a4268;
+  border-radius: 8px 8px 3px 3px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="ubuntu"] .os-term-right-ctrl::before {
+  content: "─  □";
+  color: #dcdcdc;
+}
+.os-term[data-os-term="ubuntu"] .os-term-right-ctrl::after {
+  content: "×";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #e95420;
+  color: #ffffff;
+  font-weight: bold;
+}
+.os-term[data-os-term="ubuntu"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 20. Fedora Workstation GNOME Console (Adwaita Cobalt Blue) --- */
+.os-term[data-os-term="fedora"] {
+  --t-bg: #181c24;
+  --t-fg: #f4f7fc;
+  --t-prompt: #b6c6de;
+  --t-cmd: #7ec4ff;
+  --t-err: #ff9999;
+  --t-bar-bg: #294172;
+  --t-bar-fg: #ffffff;
+  --t-frame: #3c6eb4;
+  --t-lo: #101828;
+  --t-rail-bg: #141923;
+  --t-thumb-bg: #3c6eb4;
+  border-radius: 10px 10px 4px 4px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="fedora"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #dce9fa;
+}
+.os-term[data-os-term="fedora"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 21. Red Hat Enterprise Linux Terminal (Red Hat Scarlet crown + Workstation bar) --- */
+.os-term[data-os-term="rhel"] {
+  --t-bg: #141414;
+  --t-fg: #f5f5f5;
+  --t-prompt: #c2c2c2;
+  --t-cmd: #80e8ff;
+  --t-err: #ff8a8a;
+  --t-bar-bg: #202020;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #1a1a1a;
+  --t-menu-fg: #e2e2e2;
+  --t-frame: #525252;
+  --t-lo: #0a0a0a;
+  --t-rail-bg: #191919;
+  --t-thumb-bg: #8c2020;
+  border-radius: 6px 6px 2px 2px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+  border-top: 5px solid #cc0000;
+}
+.os-term[data-os-term="rhel"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #dcdcdc;
+}
+.os-term[data-os-term="rhel"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 22. Gentoo Linux i3 / urxvt Tiling Window (razor-sharp violet border) --- */
+.os-term[data-os-term="gentoo"] {
+  --t-bg: #0c0a14;
+  --t-fg: #f4f2fc;
+  --t-prompt: #beb6d9;
+  --t-cmd: #a4f59a;
+  --t-err: #ff94b2;
+  --t-bar-bg: #2c2445;
+  --t-bar-fg: #e6dcff;
+  --t-frame: #7a68b8;
+  --t-lo: #1b1530;
+  border: 2px solid var(--t-frame);
+  border-radius: 0;
+}
+.os-term[data-os-term="gentoo"] .os-term-titlebar {
+  padding: 4px 10px;
+  font-size: 0.875rem;
+}
+.os-term[data-os-term="gentoo"] .os-term-title {
+  text-align: left;
+}
+.os-term[data-os-term="gentoo"] .os-term-right-ctrl::after {
+  content: "i3 :: tiling";
+  color: #cbbaff;
+  font-size: 0.85rem;
+}
+
+/* --- 23. Wolfi Minimal Container Shell (Chainguard electric indigo) --- */
+.os-term[data-os-term="wolfi"] {
+  --t-bg: #0d1022;
+  --t-fg: #f2f4ff;
+  --t-prompt: #b4bce0;
+  --t-cmd: #7dffcc;
+  --t-err: #ff94a8;
+  --t-bar-bg: #171d40;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #111633;
+  --t-menu-fg: #c2caf2;
+  --t-frame: #4a58ff;
+  --t-lo: #0a0d1c;
+  --t-rail-bg: #10142b;
+  --t-thumb-bg: #4a58ff;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="wolfi"] .os-term-left-ctrl::before {
+  content: "● ● ●";
+  color: #8d9bff;
+  letter-spacing: 2px;
+}
+.os-term[data-os-term="wolfi"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 24. OpenWrt Embedded Router Serial / LuCI Console (cyan-teal UART) --- */
+.os-term[data-os-term="openwrt"] {
+  --t-bg: #0a131a;
+  --t-fg: #f0f9fc;
+  --t-prompt: #a6ccd8;
+  --t-cmd: #6ce5ff;
+  --t-err: #ff9999;
+  --t-bar-bg: #004b61;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #072836;
+  --t-menu-fg: #bceeff;
+  --t-frame: #00b5e2;
+  --t-lo: #041821;
+  border: 2px solid var(--t-frame);
+  border-top: 4px solid #00b5e2;
+}
+.os-term[data-os-term="openwrt"] .os-term-left-ctrl::before {
+  content: "UART0";
+  color: #7ee8ff;
+}
+.os-term[data-os-term="openwrt"] .os-term-right-ctrl::after {
+  content: "LINK UP";
+  color: #7dffaa;
+}
+
+/* --- 25. Generic Linux Fallback (Adwaita Dark Terminal) --- */
+.os-term[data-os-term="linux"] {
+  border-radius: 8px 8px 3px 3px;
+  overflow: hidden;
+}
+.os-term[data-os-term="linux"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #cbd5e1;
 }
 
 /* Apple HIG 44x44pt minimum touch targets on touch screens */

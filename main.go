@@ -35,6 +35,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
@@ -62,7 +63,7 @@ var (
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
 	distroFlag   = flag.String("dist", "solaris11", "Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
-		"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms)")
+		"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -377,6 +378,14 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := openvms.New(nil, openvms.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init openvms persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "ultrix", "ultrix45", "ultrix-mips":
+		e, err := ultrix.New(nil, ultrix.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init ultrix persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)

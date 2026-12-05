@@ -47,10 +47,10 @@ func (s *Shell) arithWord(ctx context.Context, word *syntax.Word, depth int) (in
 	if err != nil {
 		return 0, err
 	}
-	return s.parseArithValue(strings.TrimSpace(raw), depth)
+	return s.parseArithValue(ctx, strings.TrimSpace(raw), depth)
 }
 
-func (s *Shell) parseArithValue(raw string, depth int) (int64, error) {
+func (s *Shell) parseArithValue(ctx context.Context, raw string, depth int) (int64, error) {
 	if depth > maxDepth {
 		return 0, errArithDepth
 	}
@@ -65,21 +65,59 @@ func (s *Shell) parseArithValue(raw string, depth int) (int64, error) {
 		if !ok || strings.TrimSpace(val) == "" {
 			return 0, nil
 		}
-		return s.parseArithValue(strings.TrimSpace(val), depth+1)
+		return s.parseArithValue(ctx, strings.TrimSpace(val), depth+1)
+	}
+	// Support variables holding full arithmetic expressions (e.g. x="2+3"; echo $((x*4))).
+	if parsed, err := syntax.NewParser().Arithmetic(strings.NewReader(raw)); err == nil && parsed != nil {
+		if _, isWord := parsed.(*syntax.Word); !isWord {
+			return s.arithDepth(ctx, parsed, depth+1)
+		}
 	}
 	return 0, fmt.Errorf("%s: %w", raw, errBadArith)
 }
 
 func parseShellInt(raw string) (int64, error) {
-	if strings.Contains(raw, "#") {
-		baseStr, digits, _ := strings.Cut(raw, "#")
+	if baseStr, digits, ok := strings.Cut(raw, "#"); ok {
 		base, err := strconv.Atoi(baseStr)
-		if err != nil || base < 2 || base > 36 {
+		if err != nil || base < 2 || base > 64 {
 			return 0, errBadArith
 		}
-		return strconv.ParseInt(digits, base, 64)
+		if base <= 36 {
+			return strconv.ParseInt(digits, base, 64)
+		}
+		return parseBase64ShellInt(digits, int64(base))
 	}
 	return strconv.ParseInt(raw, 0, 64)
+}
+
+func parseBase64ShellInt(digits string, base int64) (int64, error) {
+	if digits == "" {
+		return 0, errBadArith
+	}
+	var acc int64
+	for i := range len(digits) {
+		c := digits[i]
+		var d int64
+		switch {
+		case c >= '0' && c <= '9':
+			d = int64(c - '0')
+		case c >= 'a' && c <= 'z':
+			d = int64(c-'a') + 10
+		case c >= 'A' && c <= 'Z':
+			d = int64(c-'A') + 36
+		case c == '@':
+			d = 62
+		case c == '_':
+			d = 63
+		default:
+			return 0, errBadArith
+		}
+		if d >= base {
+			return 0, errBadArith
+		}
+		acc = acc*base + d
+	}
+	return acc, nil
 }
 
 func arithVarName(expr syntax.ArithmExpr) (string, bool) {
@@ -101,7 +139,7 @@ func (s *Shell) arithUnary(ctx context.Context, ex *syntax.UnaryArithm, depth in
 		if !ok {
 			return 0, errBadArith
 		}
-		cur, err := s.parseArithValue(strings.TrimSpace(s.Vars[name]), depth+1)
+		cur, err := s.parseArithValue(ctx, strings.TrimSpace(s.Vars[name]), depth+1)
 		if err != nil {
 			return 0, err
 		}
@@ -213,7 +251,7 @@ func (s *Shell) arithAssign(ctx context.Context, ex *syntax.BinaryArithm, depth 
 	if ex.Op == syntax.Assgn {
 		res = rhs
 	} else {
-		cur, err := s.parseArithValue(strings.TrimSpace(s.Vars[name]), depth+1)
+		cur, err := s.parseArithValue(ctx, strings.TrimSpace(s.Vars[name]), depth+1)
 		if err != nil {
 			return 0, err
 		}

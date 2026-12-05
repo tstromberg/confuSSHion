@@ -1,0 +1,294 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+)
+
+// ListSamples returns up to limit captured samples ordered newest first.
+func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error) {
+	return s.ListSamplesFiltered(ctx, "", "", limit, 0)
+}
+
+// ListSamplesFiltered lists unique captured files filtered by verdict outcome
+// ("hostile", "suspicious", "benign", "pending") and optional search query
+// matching hash, file type, LLM description, path, or verdict text.
+func (s *Store) ListSamplesFiltered(ctx context.Context, outcomeFilter, query string, limit, offset int) ([]SampleView, error) {
+	out, err := s.queryFilteredSampleRows(ctx, outcomeFilter, query, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		s.enrichSampleView(ctx, &out[i], 6)
+	}
+	return out, nil
+}
+
+func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, query string, limit, offset int) ([]SampleView, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	offset = max(offset, 0)
+
+	var where []string
+	var args []any
+
+	switch strings.ToLower(strings.TrimSpace(outcomeFilter)) {
+	case "hostile":
+		where = append(where, `(sm.verdict LIKE '%"severity":"hostile"%' OR sm.verdict LIKE '%"label":"bad"%')`)
+	case "suspicious":
+		where = append(where, `(sm.verdict LIKE '%"severity":"suspicious"%' OR sm.verdict LIKE '%"severity":"dual-use"%')`)
+	case "benign":
+		where = append(where, `(sm.verdict LIKE '%"severity":"benign"%' OR sm.verdict LIKE '%"label":"good"%')`)
+	case "pending":
+		where = append(where, `(sm.verdict = '' OR sm.verdict LIKE '%"status":"unanalyzed"%' OR sm.verdict LIKE '%"status":"unavailable"%')`)
+	default:
+	}
+
+	if q := strings.TrimSpace(query); q != "" {
+		like := "%" + q + "%"
+		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.llm_desc LIKE ? OR sm.verdict LIKE ? OR EXISTS (
+			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND (r.path LIKE ? OR r.command LIKE ?)
+		))`)
+		args = append(args, like, like, like, like, like, like)
+	}
+
+	var sb strings.Builder
+	sb.WriteString(`
+		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		FROM samples sm
+		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256`)
+	if len(where) > 0 {
+		sb.WriteString(" WHERE ")
+		sb.WriteString(strings.Join(where, " AND "))
+	}
+	sb.WriteString(" GROUP BY sm.sha256 ORDER BY sm.first_seen DESC LIMIT ? OFFSET ?")
+	args = append(args, limit, offset)
+
+	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list samples: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	return scanSampleViews(rows)
+}
+
+// GetSample loads one full dropped-file dossier by SHA-256 hex digest.
+func (s *Store) GetSample(ctx context.Context, sha256Hex string) (*SampleView, error) {
+	sha := strings.ToLower(strings.TrimSpace(sha256Hex))
+	var sv SampleView
+	var firstSec int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		FROM samples sm
+		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256
+		WHERE sm.sha256 = ?
+		GROUP BY sm.sha256`, sha).Scan(
+		&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.FileType,
+		&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts, &sv.RefCount,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get sample %s: %w", sha, err)
+	}
+	sv.FirstSeen = time.Unix(firstSec, 0).UTC()
+	populateVerdictFields(&sv)
+	s.enrichSampleView(ctx, &sv, 100)
+	return &sv, nil
+}
+
+// ListSamplesByHoneypot returns unique files dropped on a specific honeypot.
+func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	out, err := s.queryHoneypotSampleRows(ctx, sensor, hostname, env, limit)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		s.enrichSampleView(ctx, &out[i], 4)
+	}
+	return out, nil
+}
+
+func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		FROM sample_refs r
+		JOIN sessions s ON s.id = r.session_id
+		JOIN samples sm ON sm.sha256 = r.sha256
+		WHERE (? = '' OR s.sensor = ?)
+		  AND s.hostname = ?
+		  AND (? = '' OR s.env = ?)
+		GROUP BY sm.sha256
+		ORDER BY MAX(r.ts) DESC
+		LIMIT ?`, sensor, sensor, hostname, env, env, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list honeypot samples: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	return scanSampleViews(rows)
+}
+
+// ListSamplesBySession returns enriched sample metadata (filetype, cached
+// Beamline findings, LLM description, path, op, command) for one session.
+func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]SampleView, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT sm.sha256, sm.size, r.ts, sm.verdict, sm.file_type,
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts,
+		       r.op, r.path, r.command
+		FROM sample_refs r
+		JOIN samples sm ON sm.sha256 = r.sha256
+		WHERE r.session_id = ?
+		ORDER BY r.id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session sample views %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []SampleView
+	for rows.Next() {
+		var sv SampleView
+		var tsSec int64
+		var op, p, cmd string
+		scanErr := rows.Scan(
+			&sv.SHA256, &sv.Size, &tsSec, &sv.Verdict, &sv.FileType,
+			&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts,
+			&op, &p, &cmd,
+		)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		sv.FirstSeen = time.Unix(tsSec, 0).UTC()
+		sv.RefCount = 1
+		sv.Refs = []StatRow{{Label: op + " " + p, Sublabel: sessionID, Extra: cmd, Count: 1}}
+		if p != "" {
+			sv.Paths = []string{p}
+		}
+		if cmd != "" {
+			sv.Commands = []string{cmd}
+		}
+		populateVerdictFields(&sv)
+		out = append(out, sv)
+	}
+	return out, rows.Err()
+}
+
+// ListPendingSampleDescs returns samples awaiting an LLM description whose
+// retry backoff window has elapsed.
+func (s *Store) ListPendingSampleDescs(ctx context.Context, limit int) ([]*SampleView, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	nowSec := time.Now().UTC().Unix()
+	hashes, err := s.listDistinctStrings(ctx, `
+		SELECT sha256 FROM samples
+		WHERE llm_status = 'pending' AND llm_next_retry <= ?
+		ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending sample descs: %w", err)
+	}
+	out := make([]*SampleView, 0, len(hashes))
+	for _, h := range hashes {
+		if sv, svErr := s.GetSample(ctx, h); svErr == nil {
+			out = append(out, sv)
+		}
+	}
+	return out, nil
+}
+
+// SaveSampleDesc persists an LLM-generated description for sha256Hex.
+func (s *Store) SaveSampleDesc(ctx context.Context, sha256Hex, desc string) error {
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE samples SET llm_desc = ?, llm_status = 'done', llm_attempts = 0, llm_next_retry = 0
+		WHERE sha256 = ?`, desc, sha256Hex)
+	if err != nil {
+		return fmt.Errorf("save sample desc %s: %w", sha256Hex, err)
+	}
+	return nil
+}
+
+// RecordSampleDescFailure increments retry attempts and schedules exponential
+// backoff for a failed sample description call.
+func (s *Store) RecordSampleDescFailure(ctx context.Context, sha256Hex string, nextRetry time.Time, maxAttempts int) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 8
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE samples SET
+			llm_attempts = llm_attempts + 1,
+			llm_next_retry = ?,
+			llm_status = CASE WHEN llm_attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
+		WHERE sha256 = ?`,
+		nextRetry.UTC().Unix(), maxAttempts, sha256Hex,
+	)
+	if err != nil {
+		return fmt.Errorf("record sample desc failure %s: %w", sha256Hex, err)
+	}
+	return nil
+}
+
+func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs int) {
+	const refQ = `
+		SELECT r.op || ' ' || r.path, r.session_id,
+		       COALESCE(s.hostname || ' (' || s.os || ') · ' || s.remote_ip, ''), 1
+		FROM sample_refs r
+		LEFT JOIN sessions s ON s.id = r.session_id
+		WHERE r.sha256 = ?
+		ORDER BY r.id DESC LIMIT ?`
+	if refs, err := s.queryStatRows(ctx, refQ, sv.SHA256, maxRefs); err == nil {
+		sv.Refs = refs
+	}
+	const hpQ = `
+		SELECT DISTINCT s.hostname || ' (' || s.os || ')'
+		FROM sample_refs r JOIN sessions s ON s.id = r.session_id
+		WHERE r.sha256 = ? ORDER BY s.hostname ASC LIMIT 12`
+	if hps, err := s.listDistinctStrings(ctx, hpQ, sv.SHA256); err == nil {
+		sv.Honeypots = hps
+	}
+	if paths, err := s.listDistinctStrings(ctx, `SELECT DISTINCT path FROM sample_refs WHERE sha256 = ? LIMIT 8`, sv.SHA256); err == nil {
+		sv.Paths = paths
+	}
+	const cmdQ = `SELECT DISTINCT command FROM sample_refs WHERE sha256 = ? AND command != '' LIMIT 6`
+	if cmds, err := s.listDistinctStrings(ctx, cmdQ, sv.SHA256); err == nil {
+		sv.Commands = cmds
+	}
+}
+
+func scanSampleViews(rows *sql.Rows) ([]SampleView, error) {
+	var out []SampleView
+	for rows.Next() {
+		var sv SampleView
+		var firstSec int64
+		scanErr := rows.Scan(
+			&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.FileType,
+			&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts, &sv.RefCount,
+		)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		sv.FirstSeen = time.Unix(firstSec, 0).UTC()
+		populateVerdictFields(&sv)
+		out = append(out, sv)
+	}
+	return out, rows.Err()
+}
+
+func populateVerdictFields(sv *SampleView) {
+	v := atomdrift.ParseVerdict(sv.Verdict)
+	if v == nil {
+		sv.Outcome = "pending"
+		return
+	}
+	sv.Outcome = v.Outcome()
+	sv.Reason = v.ReasonText()
+	sv.Findings = v.Findings
+}

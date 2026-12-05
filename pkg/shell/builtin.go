@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"mvdan.cc/sh/v3/syntax"
@@ -745,11 +746,26 @@ func killBuiltin(_ context.Context, p *Proc) int {
 }
 
 func printfBuiltin(_ context.Context, proc *Proc) int {
-	if len(proc.Args) < 2 {
+	args := proc.Args[1:]
+	var targetVar string
+	for len(args) > 0 {
+		switch {
+		case args[0] == "--":
+			args = args[1:]
+			goto parsedOpts
+		case args[0] == "-v" && len(args) >= 2:
+			targetVar = args[1]
+			args = args[2:]
+		default:
+			goto parsedOpts
+		}
+	}
+parsedOpts:
+	if len(args) == 0 {
 		return 0
 	}
-	format := proc.Args[1]
-	vals := proc.Args[2:]
+	format := args[0]
+	vals := args[1:]
 	valIdx := 0
 	nextVal := func() string {
 		if valIdx < len(vals) {
@@ -760,48 +776,30 @@ func printfBuiltin(_ context.Context, proc *Proc) int {
 		return ""
 	}
 	var out strings.Builder
+	// POSIX printf repeats the format string until all arguments are consumed.
+	for range 1024 {
+		startIdx := valIdx
+		stopped := runPrintfFormat(&out, format, nextVal)
+		if stopped || valIdx >= len(vals) || valIdx == startIdx {
+			break
+		}
+	}
+	if targetVar != "" {
+		proc.Sh.Vars[targetVar] = out.String()
+		return 0
+	}
+	proc.Printf("%s", out.String())
+	return 0
+}
+
+func runPrintfFormat(out *strings.Builder, format string, nextVal func() string) bool {
 	for idx := 0; idx < len(format); idx++ {
 		switch format[idx] {
 		case '\\':
-			if idx+1 >= len(format) {
-				out.WriteByte('\\')
-				continue
-			}
-			idx++
-			switch format[idx] {
-			case 'n':
-				out.WriteByte('\n')
-			case 't':
-				out.WriteByte('\t')
-			case 'r':
-				out.WriteByte('\r')
-			case '\\':
-				out.WriteByte('\\')
-			case 'x':
-				end := idx + 1
-				for end < len(format) && end < idx+3 && isHex(format[end]) {
-					end++
-				}
-				if end > idx+1 {
-					if val, err := strconv.ParseUint(format[idx+1:end], 16, 8); err == nil {
-						out.WriteByte(byte(val))
-						idx = end - 1
-						continue
-					}
-				}
-				out.WriteString(`\x`)
-			case '0', '1', '2', '3', '4', '5', '6', '7':
-				end := idx + 1
-				for end < len(format) && end < idx+3 && format[end] >= '0' && format[end] <= '7' {
-					end++
-				}
-				if val, err := strconv.ParseUint(format[idx:end], 8, 8); err == nil {
-					out.WriteByte(byte(val))
-					idx = end - 1
-				}
-			default:
-				out.WriteByte('\\')
-				out.WriteByte(format[idx])
+			var stopped bool
+			idx, stopped = writePrintfEscape(out, format, idx)
+			if stopped {
+				return true
 			}
 		case '%':
 			if idx+1 >= len(format) {
@@ -813,36 +811,176 @@ func printfBuiltin(_ context.Context, proc *Proc) int {
 				idx++
 				continue
 			}
-			start := idx
-			idx++
-			for idx < len(format) && strings.ContainsRune("-+ #0123456789.", rune(format[idx])) {
-				idx++
-			}
-			if idx >= len(format) {
-				out.WriteString(format[start:])
-				break
-			}
-			spec := sanitizePrintfSpec(format[start : idx+1])
-			switch format[idx] {
-			case 's':
-				fmt.Fprintf(&out, spec, nextVal())
-			case 'd', 'i', 'u', 'x', 'X', 'o':
-				n, _ := strconv.ParseInt(strings.TrimSpace(nextVal()), 0, 64) //nolint:errcheck // non-numeric formats as 0 in shell printf
-				fmt.Fprintf(&out, spec, n)
-			case 'c':
-				v := nextVal()
-				if v != "" {
-					out.WriteByte(v[0])
-				}
-			default:
-				out.WriteString(spec)
+			var stopped bool
+			idx, stopped = writePrintfSpec(out, format, idx, nextVal)
+			if stopped {
+				return true
 			}
 		default:
 			out.WriteByte(format[idx])
 		}
 	}
-	proc.Printf("%s", out.String())
+	return false
+}
+
+func writePrintfEscape(out *strings.Builder, format string, idx int) (nextIdx int, stopped bool) {
+	if idx+1 >= len(format) {
+		out.WriteByte('\\')
+		return idx, false
+	}
+	idx++
+	switch format[idx] {
+	case 'a':
+		out.WriteByte('\a')
+	case 'b':
+		out.WriteByte('\b')
+	case 'c':
+		return idx, true
+	case 'e', 'E':
+		out.WriteByte(0x1b)
+	case 'f':
+		out.WriteByte('\f')
+	case 'n':
+		out.WriteByte('\n')
+	case 'r':
+		out.WriteByte('\r')
+	case 't':
+		out.WriteByte('\t')
+	case 'v':
+		out.WriteByte('\v')
+	case '\\', '"', '\'':
+		out.WriteByte(format[idx])
+	case 'x':
+		end := idx + 1
+		for end < len(format) && end < idx+3 && isHex(format[end]) {
+			end++
+		}
+		if end > idx+1 {
+			if val, err := strconv.ParseUint(format[idx+1:end], 16, 8); err == nil {
+				out.WriteByte(byte(val))
+				return end - 1, false
+			}
+		}
+		out.WriteString(`\x`)
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		end := idx + 1
+		maxEnd := idx + 3
+		if format[idx] == '0' {
+			maxEnd = idx + 4
+		}
+		for end < len(format) && end < maxEnd && format[end] >= '0' && format[end] <= '7' {
+			end++
+		}
+		if val, err := strconv.ParseUint(format[idx:end], 8, 8); err == nil {
+			out.WriteByte(byte(val))
+			return end - 1, false
+		}
+	default:
+		out.WriteByte('\\')
+		out.WriteByte(format[idx])
+	}
+	return idx, false
+}
+
+func writePrintfSpec(out *strings.Builder, format string, start int, nextVal func() string) (nextIdx int, stopped bool) {
+	idx := start + 1
+	var specBuf strings.Builder
+	specBuf.WriteByte('%')
+	for idx < len(format) && strings.ContainsRune("-+ #0123456789.*", rune(format[idx])) {
+		if format[idx] == '*' {
+			w := parsePrintfInt(nextVal())
+			w = max(-4096, min(4096, w))
+			specBuf.WriteString(strconv.FormatInt(w, 10))
+		} else {
+			specBuf.WriteByte(format[idx])
+		}
+		idx++
+	}
+	if idx >= len(format) {
+		out.WriteString(format[start:])
+		return idx, false
+	}
+	verb := format[idx]
+	specBuf.WriteByte(verb)
+	spec := sanitizePrintfSpec(specBuf.String())
+	switch verb {
+	case 's':
+		fmt.Fprintf(out, spec, nextVal())
+	case 'b':
+		val := nextVal()
+		var sub strings.Builder
+		for j := 0; j < len(val); j++ {
+			if val[j] == '\\' {
+				var stop bool
+				j, stop = writePrintfEscape(&sub, val, j)
+				if stop {
+					out.WriteString(sub.String())
+					return idx, true
+				}
+			} else {
+				sub.WriteByte(val[j])
+			}
+		}
+		out.WriteString(sub.String())
+	case 'q':
+		out.WriteString(shellQuote(nextVal()))
+	case 'd', 'i':
+		goSpec := spec[:len(spec)-1] + "d"
+		fmt.Fprintf(out, goSpec, parsePrintfInt(nextVal()))
+	case 'u':
+		goSpec := spec[:len(spec)-1] + "d"
+		fmt.Fprintf(out, goSpec, uint64(parsePrintfInt(nextVal()))) //nolint:gosec // POSIX %u formats two's-complement unsigned
+	case 'x', 'X', 'o':
+		fmt.Fprintf(out, spec, uint64(parsePrintfInt(nextVal()))) //nolint:gosec // POSIX hex/octal formats unsigned
+	case 'f', 'F', 'e', 'E', 'g', 'G':
+		f, _ := strconv.ParseFloat(strings.TrimSpace(nextVal()), 64) //nolint:errcheck // non-numeric formats as 0 in shell printf
+		fmt.Fprintf(out, spec, f)
+	case 'c':
+		v := nextVal()
+		if v != "" {
+			out.WriteByte(v[0])
+		}
+	default:
+		out.WriteString(spec)
+	}
+	return idx, false
+}
+
+func parsePrintfInt(raw string) int64 {
+	// POSIX printf: leading ' or " evaluates to the ASCII/Unicode code point of the following char.
+	if len(raw) >= 2 && (raw[0] == '\'' || raw[0] == '"') {
+		r, _ := utf8.DecodeRuneInString(raw[1:])
+		return int64(r)
+	}
+	s := strings.TrimSpace(raw)
+	if n, err := strconv.ParseInt(s, 0, 64); err == nil {
+		return n
+	}
+	if u, err := strconv.ParseUint(s, 0, 64); err == nil {
+		return int64(u) //nolint:gosec // POSIX wraps large unsigned constants into 64-bit int
+	}
 	return 0
+}
+
+func isShellSafeRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("@%+=:,./-_", r)
+}
+
+func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	safe := true
+	for _, r := range s {
+		if !isShellSafeRune(r) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // sanitizePrintfSpec rejects excessive field widths or precisions so an

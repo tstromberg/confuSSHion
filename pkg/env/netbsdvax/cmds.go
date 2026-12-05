@@ -40,7 +40,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdPs, "/bin/ps")
-	reg(cmdTop, "/usr/bin/top")
+	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
@@ -125,20 +125,35 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 	vals := map[string]string{
-		"kern.ostype":    "NetBSD",
-		"kern.osrelease": kernelRelease,
-		"kern.hostname":  e.Config.Hostname,
-		"hw.machine":     "vax",
-		"hw.model":       "VAXstation 4000/90",
-		"hw.ncpu":        "1",
-		"hw.physmem":     "67108864",
-		"hw.usermem":     "54288384",
-		"hw.pagesize":    "4096",
+		"kern.ostype":     "NetBSD",
+		"kern.osrelease":  kernelRelease,
+		"kern.version":    kernelVersion,
+		"kern.hostname":   e.Config.Hostname,
+		"hw.machine":      "vax",
+		"hw.machine_arch": "vax",
+		"hw.model":        "VAXstation 4000/90",
+		"hw.ncpu":         "1",
+		"hw.physmem":      "67108864",
+		"hw.physmem64":    "67108864",
+		"hw.usermem":      "54288384",
+		"hw.usermem64":    "54288384",
+		"hw.pagesize":     "4096",
+	}
+	getVal := func(k string) (string, bool) {
+		if v, ok := p.Sh.FS.Meta("sysctl:" + k); ok {
+			return v, true
+		}
+		v, ok := vals[k]
+		return v, ok
 	}
 	if slices.Contains(p.Args[1:], "-a") || len(p.Args) == 1 {
-		keys := []string{"kern.ostype", "kern.osrelease", "kern.hostname", "hw.machine", "hw.model", "hw.ncpu", "hw.physmem"}
+		keys := []string{
+			"kern.ostype", "kern.osrelease", "kern.version", "kern.hostname",
+			"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu", "hw.physmem", "hw.usermem", "hw.pagesize",
+		}
 		for _, k := range keys {
-			p.Printf("%s = %s\n", k, vals[k])
+			v, _ := getVal(k)
+			p.Printf("%s = %s\n", k, v)
 		}
 		return 0
 	}
@@ -147,7 +162,17 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
-		if v, ok := vals[arg]; ok {
+		if k, v, isWrite := strings.Cut(arg, "="); isWrite {
+			oldVal, ok := getVal(k)
+			if !ok {
+				p.Errorf("sysctl: second level name %s is invalid", k)
+				return 1
+			}
+			p.Sh.FS.SetMeta("sysctl:"+k, v)
+			p.Printf("%s: %s -> %s\n", k, oldVal, v)
+			continue
+		}
+		if v, ok := getVal(arg); ok {
 			if valOnly {
 				p.Printf("%s\n", v)
 			} else {
@@ -162,21 +187,7 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDmesg(_ context.Context, p *shell.Proc) int {
-	p.Printf("[     1.000000] Copyright (c) 1996, 1997, 1998, 1999, 2000-2024\n")
-	p.Printf("[     1.000000]     The NetBSD Foundation, Inc.  All rights reserved.\n")
-	p.Printf("[     1.000000] %s\n", kernelVersion)
-	p.Printf("[     1.000000] total memory = 65536 KB\n")
-	p.Printf("[     1.000000] avail memory = 56124 KB\n")
-	p.Printf("[     1.000000] mainbus0 (root)\n")
-	p.Printf("[     1.000000] cpu0 at mainbus0: KA49, NVAX (0x01040006)\n")
-	p.Printf("[     1.000000] vsbus0 at mainbus0\n")
-	p.Printf("[     1.000000] le0 at vsbus0 csr 0x200e0000 vec 770 ipl 14 maskbit 1 buf 0x00000000-0x0000ffff\n")
-	p.Printf("[     1.000000] le0: address %s\n", defaultMAC)
-	p.Printf("[     1.000000] asc0 at vsbus0 csr 0x200c0080 vec 774 ipl 14 maskbit 0: NCR53C94, 25MHz, SCSI ID 6\n")
-	p.Printf("[     1.000000] sd0 at scsibus0 target 0 lun 0: <DEC, RZ26     (C) DEC, 392A> disk fixed\n")
-	p.Printf("[     1.000000] sd0: 1001 MB, 2570 cyl, 14 head, 57 sec, 512 bytes/sect x 2050860 sectors\n")
-	p.Printf("[     1.000000] boot device: sd0\n")
-	p.Printf("[     1.000000] root on sd0a dumps on sd0b\n")
+	p.Printf("%s", dmesgText())
 	return 0
 }
 
@@ -210,8 +221,40 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
+	var optU, optG, optBigG, optN bool
+	target := p.Sh.FS.User
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, ch := range arg[1:] {
+				switch ch {
+				case 'u':
+					optU = true
+				case 'g':
+					optG = true
+				case 'G':
+					optBigG = true
+				case 'n':
+					optN = true
+				default:
+				}
+			}
+			continue
+		}
+		target = arg
+	}
+	usr, _ := e.LookupPersonaUser(target)
+	switch {
+	case optU && optN:
+		p.Printf("%s\n", usr.Name)
+	case optU:
+		p.Printf("%d\n", usr.UID)
+	case optG && optN, optBigG && optN:
+		p.Printf("%s\n", usr.Group)
+	case optG, optBigG:
+		p.Printf("%d\n", usr.GID)
+	default:
+		p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
+	}
 	return 0
 }
 
@@ -252,9 +295,14 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTop(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	rows := procList(p)
-	p.Printf("load averages:  0.12,  0.08,  0.05;               up 62+14:02:18\n")
+	dur := max(time.Since(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	secs := int((dur % time.Minute) / time.Second)
+	p.Printf("load averages:  0.12,  0.08,  0.05;               up %d+%02d:%02d:%02d\n", days, hours, mins, secs)
 	p.Printf("%d processes: 1 runnable, %d sleeping\n", len(rows), len(rows)-1)
 	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n\n")
 	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE      TIME   WCPU    CPU COMMAND\n")
@@ -294,20 +342,72 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("le0: flags=0x8863<UP,BROADCAST,NOTRAILERS,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"+
-		"\taddress: %s\n\tinet %s/24 broadcast 10.10.4.255 flags 0\n",
-		defaultMAC, e.Config.IPv4)
-	p.Printf("lo0: flags=0x8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 33624\n\tinet 127.0.0.1/8 flags 0\n")
+	if slices.Contains(p.Args[1:], "-l") {
+		p.Printf("le0 lo0\n")
+		return 0
+	}
+	var iface string
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			iface = arg
+			break
+		}
+	}
+	printLe0 := func() {
+		p.Printf("le0: flags=0x8863<UP,BROADCAST,NOTRAILERS,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"+
+			"\taddress: %s\n\tinet %s/24 broadcast 10.10.4.255 flags 0\n",
+			defaultMAC, e.Config.IPv4)
+	}
+	printLo0 := func() {
+		p.Printf("lo0: flags=0x8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 33624\n\tinet 127.0.0.1/8 flags 0\n")
+	}
+	switch iface {
+	case "":
+		printLe0()
+		printLo0()
+	case "le0":
+		printLe0()
+	case "lo0":
+		printLo0()
+	default:
+		p.Errorf("ifconfig: SIOCGIFFLAGS %s: Device not configured", iface)
+		return 1
+	}
 	return 0
 }
 
 func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
-	p.Printf("Routing tables\nInternet:\nDestination        Gateway            Flags    Interface\n")
-	p.Printf("default            %-18s UG       le0\n", e.Config.Gateway)
+	p.Printf("Routing tables\n\nInternet:\nDestination        Gateway            Flags    Refs      Use    Mtu Interface\n")
+	p.Printf("default            %-18s UG          -        -      -  le0\n", e.Config.Gateway)
+	p.Printf("10.10.4/24         link#1             UC          -        -      -  le0\n")
+	p.Printf("127/8              127.0.0.1          UGRS        -        -  33624  lo0\n")
+	p.Printf("127.0.0.1          lo0                UHl         -        -  33624  lo0\n")
 	return 0
 }
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	var routeFlag, ifaceFlag bool
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.ContainsRune(arg, 'r') {
+				routeFlag = true
+			}
+			if strings.ContainsRune(arg, 'i') {
+				ifaceFlag = true
+			}
+		}
+	}
+	if routeFlag {
+		return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
+	}
+	if ifaceFlag {
+		p.Printf("Name  Mtu   Network       Address               Ipkts Ierrs    Opkts Oerrs Colls\n")
+		p.Printf("le0   1500  <Link>        %s      18421     0    14209     0     0\n", defaultMAC)
+		p.Printf("le0   1500  10.10.4/24    %-21s 18421     0    14209     0     0\n", e.Config.IPv4)
+		p.Printf("lo0   33624 <Link>                                412     0      412     0     0\n")
+		p.Printf("lo0   33624 127/8         127.0.0.1               412     0      412     0     0\n")
+		return 0
+	}
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        State\n")
 	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
@@ -339,10 +439,22 @@ func cmdPkgin(_ context.Context, p *shell.Proc) int {
 
 func cmdService(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[2] == "status" {
-		p.Printf("%s is running as pid 312.\n", p.Args[1])
+		switch p.Args[1] {
+		case "sshd":
+			p.Printf("sshd is running as pid 312.\n")
+		case "syslogd":
+			p.Printf("syslogd is running as pid 184.\n")
+		case "cron":
+			p.Printf("cron is running as pid 388.\n")
+		case "npf":
+			p.Printf("npf is active.\n")
+		default:
+			p.Errorf("%s does not exist in /etc/rc.d or the local startup directories", p.Args[1])
+			return 1
+		}
 		return 0
 	}
-	p.Printf("sshd\nsyslogd\ncron\nnpf\n")
+	p.Printf("sshd\nsyslogd\ncron\nnpf\nnetwork\n")
 	return 0
 }
 

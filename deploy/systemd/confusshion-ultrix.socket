@@ -1,0 +1,17 @@
+[Unit]
+Description=confuSSHion DEC ULTRIX V4.5 RISC Honeypot Socket
+Documentation=https://github.com/tstromberg/confuSSHion
+After=network-online.target
+Wants=network-online.target
+
+[Socket]
+ListenStream=__LISTEN_STREAM__
+Service=confusshion-ultrix.service
+FreeBind=yes
+KeepAlive=yes
+NoDelay=yes
+Backlog=128
+ReusePort=false
+
+[Install]
+WantedBy=sockets.target

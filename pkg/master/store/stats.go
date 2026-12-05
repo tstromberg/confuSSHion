@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 )
 
 // GetSuspect builds a per-IP rap sheet with passport stamps, OS mood swings,
@@ -257,57 +255,6 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 	}
 
 	return awards, nil
-}
-
-// ListSamples returns captured samples ordered newest first with referencing
-// sessions and parsed Atomdrift Beamline verdicts.
-func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error) {
-	out, err := s.querySampleRows(ctx, limit)
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		refs, refErr := s.queryStatRows(ctx, `
-			SELECT r.op || ' ' || r.path, r.session_id, r.command, 1
-			FROM sample_refs r WHERE r.sha256 = ? ORDER BY r.id DESC LIMIT 6`, out[i].SHA256)
-		if refErr == nil {
-			out[i].Refs = refs
-		}
-	}
-	return out, nil
-}
-
-func (s *Store) querySampleRows(ctx context.Context, limit int) ([]SampleView, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, COUNT(r.id)
-		FROM samples sm
-		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256
-		GROUP BY sm.sha256
-		ORDER BY sm.first_seen DESC
-		LIMIT ?`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list samples: %w", err)
-	}
-	defer rows.Close() //nolint:errcheck // read-only query
-
-	var out []SampleView
-	for rows.Next() {
-		var sv SampleView
-		var firstSec int64
-		if err := rows.Scan(&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.RefCount); err != nil {
-			return nil, err
-		}
-		sv.FirstSeen = time.Unix(firstSec, 0).UTC()
-		if v := atomdrift.ParseVerdict(sv.Verdict); v != nil {
-			sv.Outcome = v.Outcome()
-			sv.Reason = v.ReasonText()
-		}
-		out = append(out, sv)
-	}
-	return out, rows.Err()
 }
 
 func fillPercents(rows []StatRow, total int64) {

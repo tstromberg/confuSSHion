@@ -6,6 +6,8 @@ package plan9
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand/v2"
@@ -214,25 +216,99 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "glenda", Group: "sys", MTime: now, Data: data, Size: int64(len(data))}
 	}
+	putScript := func(p, body string) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "glenda", Group: "sys", MTime: now, Data: data, Size: int64(len(data))}
+	}
+	// Plan 9 amd64 a.out magic: 0x00008a97 (S_MAGIC for 6l).
+	aoutStub := []byte{0x00, 0x00, 0x8a, 0x97, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00}
+	putBin := func(p string) {
+		if _, ok := nodes[p]; !ok {
+			sz := realisticSize(p)
+			nodes[p] = &vfs.Node{
+				Mode: 0o755, Owner: "sys", Group: "sys", MTime: now,
+				Source: paddedReader{header: aoutStub, size: sz}, Size: sz,
+			}
+		}
+	}
 
 	for _, d := range []string{
-		"/", "/adm", "/amd64", "/amd64/bin", "/bin", "/bin/ip", "/dev", "/env",
-		"/lib", "/lib/ndb", "/mnt", "/n", "/net", "/proc", "/rc", "/rc/bin",
+		"/", "/adm", "/amd64", "/amd64/bin", "/amd64/bin/ip", "/bin", "/bin/ip", "/dev", "/env",
+		"/lib", "/lib/ndb", "/mnt", "/n", "/net", "/proc", "/proc/1", "/proc/14",
+		"/proc/28", "/proc/84", "/rc", "/rc/bin",
 		"/srv", "/sys", "/sys/log", "/tmp", "/usr", "/usr/glenda", "/usr/glenda/bin",
 		"/usr/glenda/lib", "/usr/bootes",
 	} {
 		putDir(d)
 	}
 
+	// Booted 9front amd64 kernel image (matches sysinfo).
+	nodes["/amd64/9pc64"] = &vfs.Node{
+		Mode: 0o755, Owner: "sys", Group: "sys", MTime: now,
+		Source: paddedReader{header: aoutStub, size: 5283840}, Size: 5283840,
+	}
+
+	// Plan 9 /amd64/bin and union-bound /bin executables.
+	for _, name := range []string{
+		"rc", "ls", "cat", "cp", "mv", "rm", "mkdir", "echo", "pwd", "grep",
+		"sed", "awk", "wc", "tail", "ps", "date", "fortune", "hget", "ns",
+		"bind", "mount", "xd", "dd", "sort", "tr", "uniq",
+	} {
+		putBin("/amd64/bin/" + name)
+		putBin("/bin/" + name)
+	}
+	putBin("/amd64/bin/ip/ipconfig")
+	putBin("/bin/ip/ipconfig")
+
+	// Plan 9 rc scripts in /rc/bin (also union-bound into /bin).
+	rcScripts := map[string]string{
+		"lc":      "#!/bin/rc\nls -p $* | mc\n",
+		"sysinfo": "#!/bin/rc\necho sysname: $sysname\necho cputype: $cputype\n",
+		"uptime":  "#!/bin/rc\nsed 's/ .*//' /dev/cputime\n",
+	}
+	for name, body := range rcScripts {
+		putScript("/rc/bin/"+name, body)
+		putScript("/bin/"+name, body)
+	}
+
+	// /srv 9P service descriptors (consistent with ns and ps).
+	for _, svc := range []string{"boot", "cwfs", "cs", "dns", "factotum", "slashn"} {
+		nodes["/srv/"+svc] = &vfs.Node{Mode: 0o660, Owner: "glenda", Group: "sys", MTime: now, Size: 0}
+	}
+
+	nodes["/dev/null"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "glenda", Group: "sys", MTime: now}
+	nodes["/dev/zero"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o444, Owner: "glenda", Group: "sys", MTime: now}
+	nodes["/dev/random"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o444, Owner: "glenda", Group: "sys", MTime: now}
 	putFile("/dev/sysname", e.Config.Hostname)
 	putFile("/dev/osversion", "2000")
 	putFile("/dev/user", "glenda")
+	putFile("/dev/hostowner", "glenda")
+	putFile("/dev/hostdomain", e.Config.Domain)
+	putFile("/dev/time", fmt.Sprintf("%11d %20d %20d %20d", now.Unix(), now.UnixNano(), 124000, 1000))
 	putFile("/dev/cputime", "1240 480 2692800000 0 0 0\n")
+	putFile("/dev/sysstat", "0 18420 94120 4210 1820 0 0 1 99 0\n")
+	putFile("/dev/drivers", "#/\troot\n#c\tcons\n#e\tenv\n#I\tip\n#p\tproc\n#s\tsrv\n#S\tsd\n#l\tether\n")
+	putFile("/dev/kprint", "Plan 9\n9front amd64\nether0: virtio: 1Gbps port 0xC000 irq 11\n")
 	putFile("/dev/swap", "4194304 memory\n4096 pagesize\n12840 kernel\n48210/1048576 user\n0/0 swap\n")
+	putFile("/env/sysname", e.Config.Hostname)
+	putFile("/env/user", "glenda")
+	putFile("/env/cputype", "amd64")
+	putFile("/env/objtype", "amd64")
+	putFile("/env/service", "cpu")
+	putFile("/proc/1/status", "init                        glenda       Await          100       20     4096\n")
+	putFile("/proc/1/args", "/boot/init -t")
+	putFile("/proc/14/status", "cwfs64x                     glenda       Sleep         4120     1040    18432\n")
+	putFile("/proc/14/args", "cwfs64x -C -f /dev/sdE0/fscache")
+	putFile("/proc/28/status", "factotum                    glenda       Sleep         1840      120     6144\n")
+	putFile("/proc/28/args", "auth/factotum")
+	putFile("/proc/84/status", "sshserve                    glenda       Sleep          940       80     5120\n")
+	putFile("/proc/84/args", "aux/sshserve")
 	putFile("/net/ipselftab", fmt.Sprintf("%s  127.0.0.1        04u\n%s  %s        04u\n",
 		"127.0.0.1", e.Config.IPv4, e.Config.IPv4))
 	putFile("/net/iproute", fmt.Sprintf("0.0.0.0         /0    %s     4i  0   -\n10.9.9.0        /24   %s     4i  0   -\n",
 		e.Config.Gateway, e.Config.IPv4))
+	putFile("/lib/namespace", "mount -aC #s/boot /root $rootspec\nbind -a $rootdir / \n"+
+		"bind -c #e /env\nbind #p /proc\nbind -c #s /srv\nbind /$cputype/bin /bin\nbind -a /rc/bin /bin\n")
 	putFile("/lib/ndb/local", fmt.Sprintf("database=\n\tfile=/lib/ndb/local\n\n"+
 		"ipnet=9grid ip=10.9.9.0 ipmask=255.255.255.0\n\tipgw=%s\n\tdns=%s\n\tauth=%s\n\n"+
 		"ip=%s sys=%s dom=%s.%s\n",
@@ -242,8 +318,34 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"prompt=($sysname'% ' '	')\n")
 	putFile("/lib/fortunes", "Plan 9 from Bell Labs: everything is a file.\n"+
 		"The UNIX philosophy is still alive in 9P.\n")
-	putFile("/sys/log/ssh", fmt.Sprintf("%s %s sshd: listen on tcp!*!22\n",
+	putFile("/sys/log/ssh", fmt.Sprintf("%s %s sshserve: listen on tcp!*!22\n",
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname))
+}
+
+type paddedReader struct {
+	header []byte
+	size   int64
+}
+
+func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	avail := int(min(int64(len(p)), r.size-off))
+	clear(p[:avail])
+	if off < int64(len(r.header)) {
+		copy(p[:avail], r.header[off:])
+	}
+	if off+int64(avail) >= r.size {
+		return avail, io.EOF
+	}
+	return avail, nil
+}
+
+func realisticSize(p string) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(p))
+	return 32768 + int64(h.Sum32()%120000)
 }
 
 func resolvePath(cwd, p string) string {

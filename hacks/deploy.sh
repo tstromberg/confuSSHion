@@ -29,6 +29,7 @@ ALL_PERSONAS=(
     aix
     plan9
     openvms
+    ultrix
 )
 
 is_valid_persona() {

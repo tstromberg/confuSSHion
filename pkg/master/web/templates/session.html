@@ -1,26 +1,25 @@
 {{define "content"}}
-<div class="terminal-frame">
-  <div class="dossier">
-    <div class="dossier-head">
-      <div>
-        <strong class="ok">ATOMDRIFT BOT BLOTTER :: INCIDENT #{{.Session.ID}}</strong>
-        {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
-      </div>
-      <div class="dossier-actions">
-        <a class="btn" href="/s/{{.Session.ID}}.txt">[raw .txt]</a>
-        <a class="btn" href="/s/{{.Session.ID}}.cast">[.cast]</a>
-        <a class="btn" href="/s/{{.Session.ID}}/card.svg">[card.svg]</a>
-        <button type="button" class="btn" id="toggle-ts">[hide timestamps]</button>
-        <button type="button" class="btn" id="replay-btn">[▶ replay]</button>
-        <select id="replay-speed" class="btn" aria-label="Replay speed">
-          <option value="1">1x</option>
-          <option value="5" selected>5x</option>
-          <option value="20">20x</option>
-        </select>
-      </div>
-    </div>
+<section class="box">
+  <div class="box-title">
+    <span>
+      ATOMDRIFT BOT BLOTTER :: INCIDENT #{{.Session.ID}}
+      {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
+    </span>
+    <span class="dossier-actions">
+      <a class="btn" href="/s/{{.Session.ID}}.txt">[raw .txt]</a>
+      <a class="btn" href="/s/{{.Session.ID}}.cast">[.cast]</a>
+      <a class="btn" href="/s/{{.Session.ID}}/card.svg">[card.svg]</a>
+      <button type="button" class="btn" id="toggle-ts">[hide timestamps]</button>
+      <button type="button" class="btn" id="replay-btn">[▶ replay]</button>
+      <select id="replay-speed" class="btn" aria-label="Replay speed">
+        <option value="1">1x</option>
+        <option value="5" selected>5x</option>
+        <option value="20">20x</option>
+      </select>
+    </span>
+  </div>
 
-    <div class="dossier-grid">
+  <div class="dossier-grid">
       <div class="dossier-key">SPECIES</div>
       <div>
         <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
@@ -77,15 +76,20 @@
         comedy score <strong>{{.Session.ComedyScore}}</strong>
       </div>
 
-      {{if .Session.Samples}}
-      <div class="dossier-key">LOOT</div>
+      {{if .Session.SampleViews}}
+      <div class="dossier-key">DROPPED FILES</div>
       <div>
-        {{range .Session.Samples}}
+        {{range .Session.SampleViews}}
           <div>
-            <code>{{.Op}}</code> <code>{{.Path}}</code> ({{bytesFmt .Size}}) &rarr;
-            <a href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer"><code>{{shortHash .SHA256}}...</code></a>
-            <span class="badge {{if eq (verdictOutcome .Verdict) "hostile"}}badge-hostile{{end}}">{{verdictOutcome .Verdict}}</span>
-            {{if verdictReason .Verdict}}<span class="muted">{{verdictReason .Verdict}}</span>{{end}}
+            {{range .Refs}}<code>{{cleanLine .Label}}</code>{{end}}
+            {{if .FileType}}<span class="badge">{{cleanLine .FileType}}</span>{{end}}
+            ({{bytesFmt .Size}}) &rarr;
+            <a href="/sample/{{.SHA256}}"><code>{{shortHash .SHA256}}...</code></a>
+            <a class="badge" href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer">sha256.is &nearr;</a>
+            <span class="badge {{verdictClass .Outcome}}">{{if .Outcome}}{{.Outcome}}{{else}}pending{{end}}</span>
+            {{if .Reason}}<span class="muted">{{cleanLine .Reason}}</span>{{end}}
+            {{range .Findings}}<span class="badge {{verdictClass .CritLabel}}" title="{{.Desc}}">{{.ID}}</span>{{end}}
+            {{if .LLMDesc}}<div class="roast">{{.LLMDesc}}</div>{{end}}
           </div>
         {{end}}
       </div>
@@ -102,11 +106,30 @@
       <div class="dossier-key">ROAST</div>
       <div class="roast">"{{.Session.PersonalityRoast}}"</div>
       {{end}}
-    </div>
   </div>
+</section>
 
-  <div class="terminal-body" id="terminal-dump">{{if .Session.Events}}{{range .Session.Events}}<div class="term-line"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
-{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>{{end}}{{end}}</span></div>{{end}}{{else}}<span class="muted">&lt;no terminal output — bot logged in, stared into the abyss, and immediately disconnected&gt;</span>{{end}}</div>
+{{$skin := osTermTheme .Session.Env .Session.OS}}
+{{$menu := osTermMenu .Session.Env .Session.OS}}
+{{$menuRight := osTermMenuRight .Session.Env .Session.OS}}
+<div class="os-term os-term-tall" data-os-term="{{$skin}}" role="region" aria-label="{{osTermLabel .Session.Env .Session.OS}} output">
+  <div class="os-term-titlebar" aria-hidden="true">
+    <span class="os-term-left-ctrl"></span>
+    <span class="os-term-title">{{osTermTitle .Session.Env .Session.OS .Session.User .Session.Hostname}}</span>
+    <span class="os-term-right-ctrl"></span>
+  </div>
+  {{if $menu}}
+  <div class="os-term-menubar" aria-hidden="true">
+    <span>{{$menu}}</span>
+    {{if $menuRight}}<span>{{$menuRight}}</span>{{end}}
+  </div>
+  {{end}}
+  <div class="os-term-viewport">
+    <div class="os-term-scroll os-term-scroll-left" aria-hidden="true"><span class="os-term-thumb"></span></div>
+    <div class="terminal-body os-term-body" id="terminal-dump">{{if .Session.Events}}{{range .Session.Events}}<div class="term-line"><span class="term-ts">[{{.TS.Format "15:04:05"}}]</span><span>{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Session.Env $.Session.OS $.Session.User $.Session.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+{{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>{{end}}{{end}}</span></div>{{end}}{{else}}<span class="term-prompt">&lt;no terminal output — bot logged in, stared into the abyss, and immediately disconnected&gt;</span>{{end}}</div>
+    <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
+  </div>
 </div>
 
 <script type="application/json" id="replay-data">{{.ReplayJSON}}</script>

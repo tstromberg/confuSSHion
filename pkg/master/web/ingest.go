@@ -203,5 +203,8 @@ func (s *Server) handleIngestVerdict(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "update verdict failed", http.StatusInternalServerError)
 		return
 	}
+	if s.roaster != nil {
+		s.roaster.Trigger()
+	}
 	w.WriteHeader(http.StatusAccepted)
 }

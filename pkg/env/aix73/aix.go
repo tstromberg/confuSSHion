@@ -3,9 +3,10 @@
 package aix73
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand/v2"
@@ -115,11 +116,11 @@ func (e *Env) Info() env.Info {
 }
 
 // Prompt implements env.Persona.
-func (e *Env) Prompt(user, _ string) string {
+func (e *Env) Prompt(user, cwd string) string {
 	if user == "root" {
-		return fmt.Sprintf("[root@%s]:/# ", e.Config.Hostname)
+		return fmt.Sprintf("[root@%s]:%s# ", e.Config.Hostname, cwd)
 	}
-	return fmt.Sprintf("[%s@%s]:$ ", user, e.Config.Hostname)
+	return fmt.Sprintf("[%s@%s]:%s$ ", user, e.Config.Hostname, cwd)
 }
 
 // InitialEnv implements env.Persona.
@@ -222,20 +223,25 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "system", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	// XCOFF64 magic header (0x01F7) so native commands resolve cleanly.
-	stub := []byte{0x01, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00}
+	// XCOFF64 magic header (0x01F7) with realistic virtual file size (zero extra RAM).
+	xcoffMagic := []byte{0x01, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00}
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			sz := realisticSize(p, 24576, 131072)
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "system", MTime: now, Source: paddedReader{head: xcoffMagic, size: sz}, Size: sz}
 		}
+	}
+	putDev := func(p string, mode fs.FileMode) {
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "system", MTime: now}
 	}
 
 	for _, d := range []string{
 		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/ucb", "/usr/lpp", "/usr/lpp/bos",
-		"/usr/opt", "/usr/opt/freeware", "/usr/opt/freeware/bin",
+		"/usr/lib", "/usr/lib/boot", "/usr/opt", "/usr/opt/freeware", "/usr/opt/freeware/bin",
 		"/etc", "/etc/security", "/etc/ssh", "/etc/objrepos",
 		"/home", "/home/padmin", "/home/ops", "/root", "/root/.ssh",
-		"/tmp", "/var", "/var/adm", "/var/spool", "/var/spool/cron", "/var/tmp", "/dev",
+		"/proc", "/proc/1", "/proc/2621620", "/proc/3014880", "/proc/3408124",
+		"/tmp", "/var", "/var/adm", "/var/adm/ras", "/var/spool", "/var/spool/cron", "/var/tmp", "/dev",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" {
@@ -248,11 +254,34 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	nodes["/bin"] = &vfs.Node{Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system", MTime: now, Target: "usr/bin", Size: 7}
 	nodes["/sbin"] = &vfs.Node{Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system", MTime: now, Target: "usr/sbin", Size: 8}
+	nodes["/usr/lib/boot/unix_64"] = &vfs.Node{
+		Mode: 0o755, Owner: "root", Group: "system", MTime: now,
+		Source: paddedReader{head: xcoffMagic, size: 38412288}, Size: 38412288,
+	}
+	nodes["/unix"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system",
+		MTime: now, Target: "/usr/lib/boot/unix_64", Size: 21,
+	}
+
+	// Authentic AIX device nodes.
+	putDev("/dev/null", fs.ModeDevice|fs.ModeCharDevice|0o666)
+	putDev("/dev/zero", fs.ModeDevice|fs.ModeCharDevice|0o666)
+	putDev("/dev/random", fs.ModeDevice|fs.ModeCharDevice|0o644)
+	putDev("/dev/urandom", fs.ModeDevice|fs.ModeCharDevice|0o644)
+	for _, blk := range []string{"/dev/hdisk0", "/dev/hd4", "/dev/hd2", "/dev/hd9var", "/dev/hd3", "/dev/hd6", "/dev/hd8"} {
+		putDev(blk, fs.ModeDevice|0o660)
+	}
+	putDev("/dev/rhdisk0", fs.ModeDevice|fs.ModeCharDevice|0o660)
 
 	putFile("/etc/motd", e.MOTD)
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 loopback localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "domain "+e.Config.Domain+"\nnameserver "+e.Config.Gateway+"\n")
+	putFile("/etc/inittab", "init:2:initdefault:\nbrc::sysinit:/sbin/rc.boot 3 >/dev/console 2>&1\n"+
+		"powerfail::powerfail:/etc/rc.powerfail 2>&1 | alog -tboot > /dev/console\n"+
+		"srcmstr:23456789:respawn:/usr/sbin/srcmstr\n"+
+		"rctcpip:23456789:wait:/etc/rc.tcpip > /dev/console 2>&1\n"+
+		"cron:23456789:respawn:/usr/sbin/cron\n")
 	putFile("/etc/filesystems", "/:\n\tdev = /dev/hd4\n\tvfs = jfs2\n\tmount = automatic\n\n"+
 		"/usr:\n\tdev = /dev/hd2\n\tvfs = jfs2\n\tmount = automatic\n")
 	putFile("/etc/passwd", "root:!:0:0::/:/usr/bin/ksh\n"+
@@ -262,23 +291,39 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"nobody:!:4294967294:4294967294::/:\n"+
 		"padmin:!:201:1:Power Systems Admin:/home/padmin:/usr/bin/ksh\n"+
 		"ops:!:202:1:AIX Operations:/home/ops:/usr/bin/ksh\n")
-	putFile("/etc/group", "system:!:0:root\nstaff:!:1:padmin,ops\n")
+	putFile("/etc/group", "system:!:0:root\nstaff:!:1:padmin,ops\nbin:!:2:root,bin\nsys:!:3:root,bin,sys\nsecurity:!:7:root\n")
+	// Authentic AIX /etc/security/* stanza files (0600 on passwd).
+	secPasswd := []byte("root:\n\tpassword = {ssha512}06$8f4c1a9b2e3d5a7c$fakehashplaceholder9128401284\n\tlastupdate = 1742019200\n\n" +
+		"padmin:\n\tpassword = {ssha512}06$1a2b3c4d5e6f7081$fakehashplaceholder4910294810\n\tlastupdate = 1741001200\n\n" +
+		"ops:\n\tpassword = {ssha512}06$9a8b7c6d5e4f3021$fakehashplaceholder7819204120\n\tlastupdate = 1741504800\n")
+	nodes["/etc/security/passwd"] = &vfs.Node{
+		Mode: 0o600, Owner: "root", Group: "security", MTime: now, Data: secPasswd, Size: int64(len(secPasswd)),
+	}
+	putFile("/etc/security/user", "default:\n\tadmin = false\n\tlogin = true\n\tsu = true\n\trlogin = true\n\tmaxage = 0\n\n"+
+		"root:\n\tadmin = true\n\tSYSTEM = \"compat\"\n\tloginretries = 5\n\n"+
+		"padmin:\n\tadmin = false\n\tgroups = staff\n")
+	putFile("/etc/security/limits", "default:\n\tfsize = 2097151\n\tcore = 2097151\n\tcpu = -1\n"+
+		"\tdata = 262144\n\trss = 65536\n\tstack = 65536\n\tnofiles = 2000\n\n"+
+		"root:\n\tfsize = -1\n\tdata = -1\n\tstack = -1\n")
+	putFile("/etc/security/login.cfg", "usw:\n\tshells = /bin/sh,/bin/bsh,/bin/csh,/bin/ksh,/bin/ksh93\n"+
+		"\tmaxlogins = 32767\n\tpwd_algorithm = ssha512\n")
+	putFile("/var/adm/ras/errlog", "ERRLOG_V73\n")
 	putFile("/usr/lpp/bos/README", "IBM AIX Version 7.3 Technology Level 2 ("+oslevelFull+")\n")
 
 	for _, name := range []string{
 		"ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "oslevel", "lparstat",
-		"vmstat", "uptime", "w", "who", "id", "whoami", "ps", "df", "du", "tar", "gzip", "gunzip",
+		"vmstat", "svmon", "uptime", "w", "who", "id", "whoami", "ps", "df", "du", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "nawk", "head", "tail", "wc", "sort", "uniq",
-		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"true", "false", "base64", "crontab", "lslpp", "lssrc", "startsrc", "stopsrc", "errpt",
+		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep", "nohup",
+		"true", "false", "base64", "crontab", "chpasswd", "lslpp", "lssrc", "startsrc", "stopsrc", "errpt",
 		"netstat", "passwd", "su", "ssh", "scp", "telnet", "ftp",
 	} {
 		putExec("/usr/bin/" + name)
 	}
 	for _, name := range []string{
-		"prtconf", "lsdev", "lscfg", "lsvg", "lspv", "lsfs", "ifconfig", "route", "mount",
-		"shutdown", "reboot", "halt", "chpasswd",
+		"prtconf", "lsdev", "lsattr", "lscfg", "lsvg", "lspv", "lsfs", "lsuser", "lsgroup",
+		"bootinfo", "bindprocessor", "ifconfig", "route", "mount", "shutdown", "reboot", "halt", "chpasswd",
 	} {
 		putExec("/usr/sbin/" + name)
 	}
@@ -310,4 +355,33 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
 	}
 	return out
+}
+
+// paddedReader implements io.ReaderAt returning head followed by zero padding
+// up to size bytes, giving synthetic executables realistic file sizes with zero
+// extra heap allocation.
+type paddedReader struct {
+	head []byte
+	size int64
+}
+
+func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.size-off))
+	clear(p[:n])
+	if off < int64(len(r.head)) {
+		copy(p[:n], r.head[off:])
+	}
+	if off+int64(n) >= r.size {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func realisticSize(p string, minSz, maxSz int64) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(p))
+	return minSz + int64(h.Sum32())%(maxSz-minSz)
 }

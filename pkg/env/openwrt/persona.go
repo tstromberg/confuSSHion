@@ -52,6 +52,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 		putDir(d, mode)
 	}
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
+		if _, ok := nodes[dev]; !ok {
+			nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "root", MTime: now}
+		}
+	}
 
 	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n%s %s.%s %s\n",

@@ -32,12 +32,23 @@ func TestNetBSDVaxCommandsLLMFree(t *testing.T) {
 		{"uname -m", "vax"},
 		{"uname -a", "NetBSD vaxstation-01 10.1"},
 		{"sysctl hw.model", "VAXstation 4000/90"},
+		{"sysctl -w kern.hostname=vax2 && sysctl -n kern.hostname", "vax2"},
 		{"dmesg", "KA49, NVAX"},
+		{"cat /var/run/dmesg.boot", "KA49, NVAX"},
 		{"ifconfig", "le0:"},
+		{"ifconfig -l", "le0 lo0"},
+		{"ifconfig le0", "10.10.4.90"},
+		{"netstat -rn", "default"},
+		{"netstat -in", "08:00:2b:3c:49:10"},
 		{"npfctl show", "group \"external\" on le0"},
 		{"pkg_info", "pkgin-23.8.1"},
+		{"service cron status", "pid 388"},
+		{"id -u", "0"},
+		{"id -un", "root"},
 		{"df -h | head -n 2 | awk 'FNR == 2 {print $2;}'", "912M"},
 		{"ps aux", "/sbin/init"},
+		{"ls -l /netbsd /boot /dev/null /etc/rc.d/sshd", "/netbsd"},
+		{"cat </dev/null >/dev/null 2>&1 && echo ok", "ok"},
 	}
 	for _, tc := range cases {
 		outBuf.Reset()
@@ -46,6 +57,26 @@ func TestNetBSDVaxCommandsLLMFree(t *testing.T) {
 		if code != 0 || !strings.Contains(outBuf.String(), tc.want) {
 			t.Errorf("%q: code=%d stdout=%q stderr=%q want=%q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
 		}
+	}
+
+	// ifconfig le0 must NOT include lo0; unknown interface must error.
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "ifconfig le0"); code != 0 || strings.Contains(outBuf.String(), "lo0:") {
+		t.Errorf("ifconfig le0 leaked lo0: code=%d out=%q", code, outBuf.String())
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "ifconfig eth0"); code == 0 || !strings.Contains(errBuf.String(), "Device not configured") {
+		t.Errorf("ifconfig eth0: code=%d stderr=%q", code, errBuf.String())
+	}
+
+	// Verify /netbsd has realistic kernel size and /bin/sh has realistic binary size (> 10 KB).
+	if st, err := fsys.Stat("/netbsd"); err != nil || st.Size < 1000000 {
+		t.Errorf("/netbsd stat = %v, %v", st, err)
+	}
+	if st, err := fsys.Stat("/bin/sh"); err != nil || st.Size < 10000 {
+		t.Errorf("/bin/sh stat = %v, %v", st, err)
 	}
 
 	// Verify VAX ELF accepted and x86_64 ELF rejected with NetBSD sh message.

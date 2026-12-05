@@ -6,24 +6,54 @@
   </div>
   {{if and .Left .Right}}
   <div class="grid-2">
-    <div class="terminal-frame">
+    <div>
       <div class="dossier">
         <strong><a href="/s/{{.Left.ID}}">{{.Left.Hostname}}</a> [{{.Left.OS}} / {{.Left.Arch}}]</strong><br>
         <span class="muted">Species: <a href="/bot/{{.Left.PersonalityHash}}">{{.Left.PersonalityName}}</a> · IP: <a href="/ip/{{.Left.RemoteIP}}">{{.Left.RemoteIP}}</a> · {{.Left.CommandCount}} cmds / {{.Left.ErrorCount}} errs</span>
       </div>
-      <pre class="terminal-body">{{range .Left.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Left.User $.Left.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+      {{$lskin := osTermTheme .Left.Env .Left.OS}}
+      {{$lmenu := osTermMenu .Left.Env .Left.OS}}
+      {{$lmenuR := osTermMenuRight .Left.Env .Left.OS}}
+      <div class="os-term" data-os-term="{{$lskin}}">
+        <div class="os-term-titlebar" aria-hidden="true">
+          <span class="os-term-left-ctrl"></span>
+          <span class="os-term-title">{{osTermTitle .Left.Env .Left.OS .Left.User .Left.Hostname}}</span>
+          <span class="os-term-right-ctrl"></span>
+        </div>
+        {{if $lmenu}}<div class="os-term-menubar" aria-hidden="true"><span>{{$lmenu}}</span>{{if $lmenuR}}<span>{{$lmenuR}}</span>{{end}}</div>{{end}}
+        <div class="os-term-viewport">
+          <div class="os-term-scroll os-term-scroll-left" aria-hidden="true"><span class="os-term-thumb"></span></div>
+          <pre class="terminal-body os-term-body">{{range .Left.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Left.Env $.Left.OS $.Left.User $.Left.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
 {{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>
 {{end}}{{end}}{{end}}</pre>
+          <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
+        </div>
+      </div>
     </div>
 
-    <div class="terminal-frame">
+    <div>
       <div class="dossier">
         <strong><a href="/s/{{.Right.ID}}">{{.Right.Hostname}}</a> [{{.Right.OS}} / {{.Right.Arch}}]</strong><br>
         <span class="muted">Species: <a href="/bot/{{.Right.PersonalityHash}}">{{.Right.PersonalityName}}</a> · IP: <a href="/ip/{{.Right.RemoteIP}}">{{.Right.RemoteIP}}</a> · {{.Right.CommandCount}} cmds / {{.Right.ErrorCount}} errs</span>
       </div>
-      <pre class="terminal-body">{{range .Right.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{promptFor $.Right.User $.Right.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
+      {{$rskin := osTermTheme .Right.Env .Right.OS}}
+      {{$rmenu := osTermMenu .Right.Env .Right.OS}}
+      {{$rmenuR := osTermMenuRight .Right.Env .Right.OS}}
+      <div class="os-term" data-os-term="{{$rskin}}">
+        <div class="os-term-titlebar" aria-hidden="true">
+          <span class="os-term-left-ctrl"></span>
+          <span class="os-term-title">{{osTermTitle .Right.Env .Right.OS .Right.User .Right.Hostname}}</span>
+          <span class="os-term-right-ctrl"></span>
+        </div>
+        {{if $rmenu}}<div class="os-term-menubar" aria-hidden="true"><span>{{$rmenu}}</span>{{if $rmenuR}}<span>{{$rmenuR}}</span>{{end}}</div>{{end}}
+        <div class="os-term-viewport">
+          <div class="os-term-scroll os-term-scroll-left" aria-hidden="true"><span class="os-term-thumb"></span></div>
+          <pre class="terminal-body os-term-body">{{range .Right.Events}}{{if eq .Kind "login"}}{{cleanTerm .Output}}{{else}}{{if .Input}}<span class="term-prompt">{{osPromptFor $.Right.Env $.Right.OS $.Right.User $.Right.Hostname}}</span><span class="term-cmd">{{cleanTerm .Input}}</span>
 {{end}}{{if .Output}}{{cleanTerm .Output}}{{end}}{{if ne .ExitCode 0}}<span class="term-exit">[exit {{.ExitCode}}]</span>
 {{end}}{{end}}{{end}}</pre>
+          <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
+        </div>
+      </div>
     </div>
   </div>
   {{else}}

@@ -20,6 +20,7 @@ make run-netbsd-vax              # NetBSD 10.1/vax VAXstation 4000/90 (vaxstatio
 make run-aix                     # IBM AIX 7.3 POWER9 LPAR (p9-lpar01) on port 2222
 make run-plan9                   # Plan 9 from Bell Labs 9front amd64 rc shell (glenda) on port 2222
 make run-openvms                 # VSI OpenVMS V9.2-3 x86_64 DCL shell (VMSNODE) on port 2222
+make run-ultrix                  # DEC ULTRIX V4.5 RISC DECstation 5000/240 (ds5000-01) on port 2222
 PORT=2223 make run-haiku         # custom SSH port
 ```
 
@@ -54,6 +55,7 @@ make deploy-netbsd-vax HOST=my-honeypot
 make deploy-aix HOST=my-honeypot
 make deploy-plan9 HOST=my-honeypot
 make deploy-openvms HOST=my-honeypot
+make deploy-ultrix HOST=my-honeypot
 
 # Deploy to a test host on an alternate port (avoids colliding with live sshd):
 make deploy-solaris HOST=nazgul PORT=2222
@@ -75,7 +77,8 @@ make deploy-fedora HOST=my-honeypot
 make deploy-netbsd-vax HOST=my-honeypot
 make deploy-aix HOST=my-honeypot
 make deploy-plan9 HOST=my-honeypot
-make deploy-openvms HOST=my-honeypot PORT=22 HOSTNAME_FREEBSD_AMD64=beastie-01 NTFY_TOPIC=confusshion
+make deploy-openvms HOST=my-honeypot
+make deploy-ultrix HOST=my-honeypot PORT=22 HOSTNAME_FREEBSD_AMD64=beastie-01 NTFY_TOPIC=confusshion
 ```
 
 How deployment works:
@@ -98,7 +101,7 @@ How deployment works:
 | `--listen` | Address to bind for SSH connections | `""` (all interfaces) |
 | `--port` | SSH server port (ignored under systemd socket activation) | `2222` |
 | `--host-key` | Path to persistent RSA SSH host key PEM (generated once if absent) | `<cache-dir>/ssh_host_rsa_key` |
-| `--dist` | Target distribution (`solaris11`, `debian-riscv`, `ubuntu-amd64`, `fedora`, `openwrt`, `windows11`, `freebsd-amd64`, `openbsd-arm64`, `netbsd-vax`, `haiku`, `aix`, `plan9`, `openvms`) | `solaris11` |
+| `--dist` | Target distribution (`solaris11`, `debian-riscv`, `ubuntu-amd64`, `fedora`, `openwrt`, `windows11`, `freebsd-amd64`, `openbsd-arm64`, `netbsd-vax`, `haiku`, `aix`, `plan9`, `openvms`, `ultrix`) | `solaris11` |
 | `--hostname` | Custom hostname | `sparky-t4` |
 | `--base` | Path to `base.mounts` (auto-fetched & converted if absent) | `<cache-dir>/solaris11/base.mounts` |
 | `--cache-dir` | Directory caching downloaded OS ISOs and converted images | `$XDG_CACHE_HOME/confusshion` |

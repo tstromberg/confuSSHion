@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -98,8 +101,13 @@ func (e *Env) RunInteractive(
 }
 
 func (s *rcSession) execLine(ctx context.Context, line string, stdin io.Reader, stdout, stderr io.Writer) int {
+	// Plan 9 rc does not support POSIX && or || operators; both are syntax errors.
+	if hasUnquotedPOSIXOp(line) {
+		wprint(stderr, "rc: syntax error\n")
+		return 1
+	}
 	status := 0
-	for part := range strings.SplitSeq(line, ";") {
+	for _, part := range splitUnquoted(line, ';') {
 		if s.exited {
 			break
 		}
@@ -113,7 +121,7 @@ func (s *rcSession) execLine(ctx context.Context, line string, stdin io.Reader, 
 }
 
 func (s *rcSession) execPipeline(ctx context.Context, raw string, stdin io.Reader, stdout, stderr io.Writer) int {
-	stages := strings.Split(raw, "|")
+	stages := splitUnquoted(raw, '|')
 	curIn := stdin
 	code := 0
 	for i, st := range stages {
@@ -134,13 +142,23 @@ func (s *rcSession) execSingle(ctx context.Context, raw string, stdin io.Reader,
 	if raw == "" {
 		return 0
 	}
+	// Handle Plan 9 stderr redirect >[2]/dev/null.
+	errW := stderr
+	if idx := strings.Index(raw, ">[2]"); idx >= 0 {
+		rest := strings.TrimSpace(raw[idx+4:])
+		if target, _, _ := strings.Cut(rest, " "); target == "/dev/null" {
+			errW = io.Discard
+			raw = strings.TrimSpace(raw[:idx])
+		}
+	}
+
 	var redirPath string
 	var redirAppend bool
-	if before, after, ok := strings.Cut(raw, ">>"); ok {
+	if before, after, ok := cutUnquoted(raw, ">>"); ok {
 		raw = strings.TrimSpace(before)
 		redirPath = strings.TrimSpace(after)
 		redirAppend = true
-	} else if before, after, ok := strings.Cut(raw, ">"); ok {
+	} else if before, after, ok := cutUnquoted(raw, ">"); ok {
 		raw = strings.TrimSpace(before)
 		redirPath = strings.TrimSpace(after)
 	}
@@ -148,16 +166,34 @@ func (s *rcSession) execSingle(ctx context.Context, raw string, stdin io.Reader,
 	if len(args) == 0 {
 		return 0
 	}
+
+	// Process leading rc variable assignments (e.g. HISTFILE=/dev/null cmd).
+	for len(args) > 0 {
+		if k, v, ok := strings.Cut(args[0], "="); ok && isIdent(k) {
+			s.envVars[k] = v
+			args = args[1:]
+			continue
+		}
+		break
+	}
+	if len(args) == 0 {
+		return 0
+	}
+
 	var fileBuf bytes.Buffer
 	outW := stdout
 	if redirPath != "" {
-		outW = &fileBuf
+		if redirPath == "/dev/null" {
+			outW = io.Discard
+		} else {
+			outW = &fileBuf
+		}
 	}
-	code := s.dispatch(ctx, args, stdin, outW, stderr)
-	if redirPath != "" {
+	code := s.dispatch(ctx, args, stdin, outW, errW)
+	if redirPath != "" && redirPath != "/dev/null" {
 		target := resolvePath(s.cwd, redirPath)
 		if err := s.fsys.WriteFile(target, fileBuf.Bytes(), 0o644, redirAppend); err != nil {
-			wprintf(stderr, "rc: can't open %s: %v\n", redirPath, err)
+			wprintf(errW, "rc: can't open %s: %v\n", redirPath, err)
 		}
 	}
 	return code
@@ -171,8 +207,14 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		s.exited = true
 		return 0
 	case "echo":
-		wprintf(stdout, "%s\n", strings.Join(args[1:], " "))
+		if len(args) > 1 && args[1] == "-n" {
+			wprint(stdout, strings.Join(args[2:], " "))
+		} else {
+			wprintf(stdout, "%s\n", strings.Join(args[1:], " "))
+		}
 		return 0
+	case "whatis":
+		return s.cmdWhatis(args[1:], stdout, stderr)
 	case "pwd":
 		wprintf(stdout, "%s\n", s.cwd)
 		return 0
@@ -183,7 +225,7 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		}
 		info, err := s.fsys.Stat(target)
 		if err != nil || !info.Mode.IsDir() {
-			wprintf(stderr, "cd: %s: directory does not exist\n", target)
+			wprintf(stderr, "Can't cd %s: '%s' does not exist\n", target, target)
 			return 1
 		}
 		s.cwd = target
@@ -209,11 +251,15 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 	case "cp", "mv":
 		return s.cmdCpMv(cmd == "mv", args[1:], stderr)
 	case "grep":
-		return s.cmdGrep(args[1:], stdin, stdout)
+		return s.cmdGrep(args[1:], stdin, stdout, stderr)
+	case "sed":
+		return s.cmdSed(args[1:], stdin, stdout, stderr)
+	case "awk":
+		return s.cmdAwk(ctx, args, stdin, stdout, stderr)
 	case "wc":
 		return s.cmdWC(args[1:], stdin, stdout)
-	case "head":
-		return s.cmdHead(args[1:], stdin, stdout)
+	case "tail":
+		return s.cmdTail(args[1:], stdin, stdout)
 	case "ns":
 		wprint(stdout, "mount #s/cwfs /\nbind /amd64/bin /bin\nbind -a /rc/bin /bin\n"+
 			"bind #c /dev\nbind #I /net\nbind #p /proc\nbind #s /srv\n")
@@ -243,22 +289,96 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 	case "hget":
 		return s.cmdHget(ctx, args[1:], stdout, stderr)
 	default:
-		wprintf(stderr, "rc: %s: not found\n", cmd)
+		wprintf(stderr, "rc: %s: '%s' does not exist\n", cmd, cmd)
 		return 1
 	}
+}
+
+func (s *rcSession) cmdWhatis(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		keys := make([]string, 0, len(s.envVars))
+		for k := range s.envVars {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			wprintf(stdout, "%s=%s\n", k, s.envVars[k])
+		}
+		return 0
+	}
+	code := 0
+	for _, name := range args {
+		if val, ok := s.envVars[name]; ok {
+			wprintf(stdout, "%s=%s\n", name, val)
+			continue
+		}
+		switch name {
+		case "cd", "exit", "whatis":
+			wprintf(stdout, "builtin %s\n", name)
+		default:
+			if _, err := s.fsys.Stat("/bin/" + name); err == nil {
+				wprintf(stdout, "/bin/%s\n", name)
+			} else {
+				wprintf(stderr, "%s: not found\n", name)
+				code = 1
+			}
+		}
+	}
+	return code
+}
+
+func plan9Mode(m fs.FileMode) string {
+	var b [11]byte
+	if m.IsDir() {
+		b[0] = 'd'
+	} else {
+		b[0] = '-'
+	}
+	b[1] = '-'
+	perm := m.Perm()
+	const rwx = "rwxrwxrwx"
+	for i := range 9 {
+		if perm&(1<<uint(8-i)) != 0 {
+			b[2+i] = rwx[i]
+		} else {
+			b[2+i] = '-'
+		}
+	}
+	return string(b[:])
 }
 
 func (s *rcSession) cmdLS(columns bool, args []string, stdout, stderr io.Writer) int {
 	long := false
 	target := s.cwd
 	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			if strings.Contains(a, "l") {
-				long = true
+		if strings.HasPrefix(a, "-") && a != "-" {
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'l':
+					long = true
+				case 'a', 'd', 'F', 'n', 'p', 'q', 'r', 's', 't', 'u':
+				default:
+					wprint(stderr, "usage: ls [-ACDFHLMPQSTUacdfglmnopqrstux] [file ...]\n")
+					return 1
+				}
 			}
 			continue
 		}
 		target = resolvePath(s.cwd, a)
+	}
+	info, statErr := s.fsys.Stat(target)
+	if statErr != nil {
+		wprintf(stderr, "ls: %s: '%s' does not exist\n", target, target)
+		return 1
+	}
+	if !info.Mode.IsDir() {
+		if long {
+			wprintf(stdout, "%s M 0 %-6s %-6s %7d %s %s\n",
+				plan9Mode(info.Mode), info.Owner, info.Group, info.Size, info.MTime.Format("Jan _2 15:04"), target)
+		} else {
+			wprintf(stdout, "%s\n", target)
+		}
+		return 0
 	}
 	names, err := s.fsys.ReadDir(target)
 	if err != nil {
@@ -272,12 +392,12 @@ func (s *rcSession) cmdLS(columns bool, args []string, stdout, stderr io.Writer)
 	}
 	for _, name := range names {
 		if long {
-			ent, statErr := s.fsys.Stat(path.Join(target, name))
-			if statErr != nil {
+			ent, entErr := s.fsys.Stat(path.Join(target, name))
+			if entErr != nil {
 				continue
 			}
-			wprintf(stdout, "%s M 0 %-6s %-6s %6d %s %s\n",
-				ent.Mode.String(), ent.Owner, ent.Group, ent.Size, ent.MTime.Format("Jan _2 15:04"), name)
+			wprintf(stdout, "%s M 0 %-6s %-6s %7d %s %s\n",
+				plan9Mode(ent.Mode), ent.Owner, ent.Group, ent.Size, ent.MTime.Format("Jan _2 15:04"), name)
 		} else {
 			wprintf(stdout, "%s\n", name)
 		}
@@ -295,6 +415,22 @@ func (s *rcSession) cmdCat(args []string, stdin io.Reader, stdout, stderr io.Wri
 	code := 0
 	for _, a := range args {
 		p := resolvePath(s.cwd, a)
+		if p == "/dev/user" {
+			wprint(stdout, s.fsys.User)
+			continue
+		}
+		if p == "/dev/time" {
+			now := time.Now().UTC()
+			ticks := max(int64(time.Since(s.env.BootTime)/time.Millisecond), 1)
+			wprintf(stdout, "%11d %20d %20d %20d", now.Unix(), now.UnixNano(), ticks, 1000)
+			continue
+		}
+		if envKey, ok := strings.CutPrefix(p, "/env/"); ok && !strings.Contains(envKey, "/") {
+			if val, exists := s.envVars[envKey]; exists {
+				wprint(stdout, val)
+				continue
+			}
+		}
 		data, err := s.fsys.ReadFile(p)
 		if err != nil {
 			wprintf(stderr, "cat: can't open %s: '%s' file does not exist\n", a, a)
@@ -328,32 +464,132 @@ func (s *rcSession) cmdCpMv(isMove bool, args []string, stderr io.Writer) int {
 	return 0
 }
 
-func (s *rcSession) cmdGrep(args []string, stdin io.Reader, stdout io.Writer) int {
-	if len(args) == 0 {
+func (s *rcSession) cmdGrep(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var invert, ignoreCase, countOnly, lineNum bool
+	var pat string
+	var files []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" && pat == "" {
+			if a == "-e" && i+1 < len(args) {
+				pat = args[i+1]
+				i++
+				continue
+			}
+			for _, ch := range a[1:] {
+				switch ch {
+				case 'i':
+					ignoreCase = true
+				case 'v':
+					invert = true
+				case 'c':
+					countOnly = true
+				case 'n':
+					lineNum = true
+				case 'l', 's', 'b', 'h', 'L':
+				default:
+					wprint(stderr, "usage: grep [-bchiLlnsv] [-e pattern | -f patternfile | pattern] [file ...]\n")
+					return 1
+				}
+			}
+			continue
+		}
+		if pat == "" {
+			pat = a
+		} else {
+			files = append(files, a)
+		}
+	}
+	if pat == "" {
+		wprint(stderr, "usage: grep [-bchiLlnsv] [-e pattern | -f patternfile | pattern] [file ...]\n")
 		return 1
 	}
-	pat := args[0]
 	var data []byte
-	if len(args) == 1 && stdin != nil {
+	if len(files) == 0 && stdin != nil {
 		data, _ = io.ReadAll(stdin) //nolint:errcheck // best-effort pipe read
 	} else {
-		for _, f := range args[1:] {
+		for _, f := range files {
 			if raw, err := s.fsys.ReadFile(resolvePath(s.cwd, f)); err == nil {
 				data = append(data, raw...)
 			}
 		}
 	}
-	found := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.Contains(line, pat) {
-			wprintf(stdout, "%s\n", line)
-			found = true
+	needle := pat
+	if ignoreCase {
+		needle = strings.ToLower(needle)
+	}
+	matches := 0
+	for idx, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		hay := line
+		if ignoreCase {
+			hay = strings.ToLower(hay)
+		}
+		hit := strings.Contains(hay, needle)
+		if invert {
+			hit = !hit
+		}
+		if hit {
+			matches++
+			if !countOnly {
+				if lineNum {
+					wprintf(stdout, "%d:%s\n", idx+1, line)
+				} else {
+					wprintf(stdout, "%s\n", line)
+				}
+			}
 		}
 	}
-	if found {
+	if countOnly {
+		wprintf(stdout, "%d\n", matches)
+	}
+	if matches > 0 {
 		return 0
 	}
 	return 1
+}
+
+func (s *rcSession) cmdSed(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		wprint(stderr, "usage: sed [-n] script [file ...]\n")
+		return 1
+	}
+	script := args[0]
+	var data []byte
+	if len(args) == 1 && stdin != nil {
+		data, _ = io.ReadAll(stdin) //nolint:errcheck // best-effort pipe read
+	} else if raw, err := s.fsys.ReadFile(resolvePath(s.cwd, args[1])); err == nil {
+		data = raw
+	}
+	// Support classic Plan 9 `sed Nq` (Plan 9's idiom for `head -n N`).
+	if numStr, ok := strings.CutSuffix(script, "q"); ok {
+		if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			for i := 0; i < len(lines) && i < n; i++ {
+				wprintf(stdout, "%s\n", lines[i])
+			}
+			return 0
+		}
+	}
+	_, _ = stdout.Write(data) //nolint:errcheck // best-effort sed passthrough
+	return 0
+}
+
+func (s *rcSession) cmdAwk(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fn := solaris11.PortableCommands()["awk"]
+	if fn == nil {
+		return 1
+	}
+	sh := shell.New(s.fsys, 142, s.cwd, s.envVars)
+	proc := &shell.Proc{
+		Sh:     sh,
+		PID:    143,
+		Path:   "/amd64/bin/awk",
+		Args:   args,
+		Stdin:  stdin,
+		Stdout: stdout,
+		Stderr: stderr,
+	}
+	return fn(ctx, proc)
 }
 
 func (s *rcSession) cmdWC(args []string, stdin io.Reader, stdout io.Writer) int {
@@ -367,31 +603,56 @@ func (s *rcSession) cmdWC(args []string, stdin io.Reader, stdout io.Writer) int 
 	}
 	lines := strings.Count(string(data), "\n")
 	words := len(strings.Fields(string(data)))
+	if slices.Contains(args, "-l") {
+		wprintf(stdout, "%7d\n", lines)
+		return 0
+	}
 	wprintf(stdout, "%7d %7d %7d\n", lines, words, len(data))
 	return 0
 }
 
-func (*rcSession) cmdHead(_ []string, stdin io.Reader, stdout io.Writer) int {
-	if stdin == nil {
-		return 0
+func (s *rcSession) cmdTail(args []string, stdin io.Reader, stdout io.Writer) int {
+	limit := 10
+	var file string
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-n" && i+1 < len(args) {
+			if v, err := strconv.Atoi(args[i+1]); err == nil && v > 0 {
+				limit = v
+			}
+			i++
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") {
+			if v, err := strconv.Atoi(args[i][1:]); err == nil && v > 0 {
+				limit = v
+			}
+			continue
+		}
+		file = args[i]
 	}
-	data, _ := io.ReadAll(stdin) //nolint:errcheck // best-effort pipe read
-	lines := strings.Split(string(data), "\n")
-	for i := 0; i < len(lines) && i < 10; i++ {
-		wprintf(stdout, "%s\n", lines[i])
+	var data []byte
+	if file != "" {
+		data, _ = s.fsys.ReadFile(resolvePath(s.cwd, file)) //nolint:errcheck // best-effort tail read
+	} else if stdin != nil {
+		data, _ = io.ReadAll(stdin) //nolint:errcheck // best-effort pipe read
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	start := max(len(lines)-limit, 0)
+	for _, l := range lines[start:] {
+		wprintf(stdout, "%s\n", l)
 	}
 	return 0
 }
 
 func (s *rcSession) cmdPS(stdout io.Writer) int {
-	wprintf(stdout, "%-10s %5d    0:01   0:00    4096K Await    init\n", "glenda", 1)
-	wprintf(stdout, "%-10s %5d    0:04   0:01   18432K Sleep    cwfs64x\n", "glenda", 14)
-	wprintf(stdout, "%-10s %5d    0:02   0:00    6144K Sleep    factotum\n", "glenda", 28)
-	wprintf(stdout, "%-10s %5d    0:01   0:00    5120K Sleep    sshd\n", "glenda", 84)
+	wprintf(stdout, "%-10s %5d    0:01   0:00   0:00     4096K Await    init\n", "glenda", 1)
+	wprintf(stdout, "%-10s %5d    0:04   0:01   0:00    18432K Sleep    cwfs64x\n", "glenda", 14)
+	wprintf(stdout, "%-10s %5d    0:02   0:00   0:00     6144K Sleep    factotum\n", "glenda", 28)
+	wprintf(stdout, "%-10s %5d    0:01   0:00   0:00     5120K Sleep    sshserve\n", "glenda", 84)
 	for _, vp := range shell.ListProcs(s.fsys) {
-		wprintf(stdout, "%-10s %5d    0:00   0:00    4096K Sleep    %s\n", vp.User, vp.PID, vp.Cmd)
+		wprintf(stdout, "%-10s %5d    0:00   0:00   0:00     4096K Sleep    %s\n", vp.User, vp.PID, vp.Cmd)
 	}
-	wprintf(stdout, "%-10s %5d    0:00   0:00    2048K Running  rc\n", s.fsys.User, 142)
+	wprintf(stdout, "%-10s %5d    0:00   0:00   0:00     2048K Running  rc\n", s.fsys.User, 142)
 	return 0
 }
 
@@ -437,27 +698,110 @@ func (s *rcSession) cmdHget(ctx context.Context, args []string, stdout, stderr i
 	return 0
 }
 
+func hasUnquotedPOSIXOp(line string) bool {
+	inSingle := false
+	for i := range len(line) {
+		if line[i] == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if !inSingle && i+1 < len(line) {
+			if (line[i] == '&' && line[i+1] == '&') || (line[i] == '|' && line[i+1] == '|') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func splitUnquoted(line string, sep byte) []string {
+	var out []string
+	var cur strings.Builder
+	inSingle := false
+	for i := range len(line) {
+		c := line[i]
+		if c == '\'' {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && c == sep {
+			out = append(out, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(c)
+	}
+	out = append(out, cur.String())
+	return out
+}
+
+func cutUnquoted(raw, sep string) (before, after string, ok bool) {
+	inSingle := false
+	for i := 0; i <= len(raw)-len(sep); i++ {
+		if raw[i] == '\'' {
+			inSingle = !inSingle
+			continue
+		}
+		if !inSingle && raw[i:i+len(sep)] == sep {
+			return raw[:i], raw[i+len(sep):], true
+		}
+	}
+	return raw, "", false
+}
+
+func isIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 func splitRCArgs(raw string, envVars map[string]string) []string {
 	var args []string
 	var cur strings.Builder
 	inSingle := false
-	for i := range len(raw) {
+	wasQuoted := false
+	hasToken := false
+	flush := func() {
+		if !hasToken {
+			return
+		}
+		tok := cur.String()
+		if !wasQuoted {
+			tok = expandRCVar(tok, envVars)
+		}
+		args = append(args, tok)
+		cur.Reset()
+		wasQuoted = false
+		hasToken = false
+	}
+	for i := 0; i < len(raw); i++ {
 		c := raw[i]
 		switch {
+		case c == '\'' && inSingle && i+1 < len(raw) && raw[i+1] == '\'':
+			// Real Plan 9 rc escapes a literal single quote as '' inside '...'.
+			cur.WriteByte('\'')
+			hasToken = true
+			i++
 		case c == '\'':
 			inSingle = !inSingle
+			wasQuoted = true
+			hasToken = true
 		case (c == ' ' || c == '\t') && !inSingle:
-			if cur.Len() > 0 {
-				args = append(args, expandRCVar(cur.String(), envVars))
-				cur.Reset()
-			}
+			flush()
 		default:
 			cur.WriteByte(c)
+			hasToken = true
 		}
 	}
-	if cur.Len() > 0 {
-		args = append(args, expandRCVar(cur.String(), envVars))
-	}
+	flush()
 	return args
 }
 

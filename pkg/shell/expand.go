@@ -156,7 +156,9 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 				e.add(p.Value, true)
 			}
 		case *syntax.DblQuoted:
-			e.cur.set = true
+			if !isBareAtDblQuote(p.Parts) || !e.split || len(e.sh.Params) > 1 {
+				e.cur.set = true
+			}
 			if err := e.word(ctx, p.Parts, true, false); err != nil {
 				return err
 			}
@@ -188,6 +190,16 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 		}
 	}
 	return nil
+}
+
+func isBareAtDblQuote(parts []syntax.WordPart) bool {
+	if len(parts) != 1 {
+		return false
+	}
+	pe, ok := parts[0].(*syntax.ParamExp)
+	return ok && pe.Param != nil && pe.Param.Value == "@" &&
+		pe.Exp == nil && pe.Slice == nil && pe.Repl == nil &&
+		!pe.Length && !pe.Excl && !pe.Width && pe.Index == nil && pe.Names == 0
 }
 
 func (e *expander) expandTilde(val string) (string, bool) {

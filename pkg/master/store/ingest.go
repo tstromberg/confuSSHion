@@ -163,8 +163,12 @@ func (s *Store) UpdateVerdict(ctx context.Context, sha256Hex, verdict string) er
 	}
 	now := time.Now().UTC().Unix()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO samples (sha256, size, first_seen, verdict) VALUES (?, 0, ?, ?)
-		ON CONFLICT(sha256) DO UPDATE SET verdict = excluded.verdict`,
+		INSERT INTO samples (sha256, size, first_seen, verdict, llm_status) VALUES (?, 0, ?, ?, 'pending')
+		ON CONFLICT(sha256) DO UPDATE SET
+			verdict = excluded.verdict,
+			llm_status = 'pending',
+			llm_attempts = 0,
+			llm_next_retry = 0`,
 		sha256Hex, now, verdict,
 	)
 	if err != nil {
@@ -324,11 +328,13 @@ func insertSessionChildrenTx(
 			ts = now
 		}
 		_, err := tx.ExecContext(ctx, `
-			INSERT INTO samples (sha256, size, first_seen, verdict) VALUES (?, ?, ?, ?)
+			INSERT INTO samples (sha256, size, first_seen, verdict, file_type, llm_status)
+			VALUES (?, ?, ?, ?, ?, 'pending')
 			ON CONFLICT(sha256) DO UPDATE SET
 				size = CASE WHEN excluded.size > samples.size THEN excluded.size ELSE samples.size END,
+				file_type = CASE WHEN excluded.file_type != '' THEN excluded.file_type ELSE samples.file_type END,
 				verdict = CASE WHEN excluded.verdict != '' THEN excluded.verdict ELSE samples.verdict END`,
-			sha, sm.Size, ts.Unix(), sm.Verdict,
+			sha, sm.Size, ts.Unix(), sm.Verdict, sm.FileType,
 		)
 		if err != nil {
 			return fmt.Errorf("upsert sample %s: %w", sha, err)

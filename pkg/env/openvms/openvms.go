@@ -6,6 +6,8 @@ package openvms
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand/v2"
@@ -79,7 +81,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		Config:   cfg,
 		MOTD: fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
 			"    Last interactive login on %s\r\n\r\n",
-			vmsVersion, now.Add(-6*time.Hour).Format("Monday, 2-JAN-2006 15:04:05.00")),
+			vmsVersion, formatVMSTimeLong(now.Add(-6*time.Hour))),
 		Users: []env.User{
 			{Name: "SYSTEM", Group: "SYSTEM", Home: "/SYS$SYSROOT/SYSMGR", Shell: "DCL", UID: 1, GID: 1},
 			{Name: "OPS", Group: "USERS", Home: "/DSA0/USERS/OPS", Shell: "DCL", UID: 200, GID: 200},
@@ -211,6 +213,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "SYSTEM", Group: "SYSTEM", MTime: now, Data: data, Size: int64(len(data))}
 	}
+	elfMagic := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00")
+	putImg := func(p string) {
+		sz := realisticSize(p, 65536, 524288)
+		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "SYSTEM", Group: "SYSTEM", MTime: now, Source: paddedReader{head: elfMagic, size: sz}, Size: sz}
+	}
 
 	for _, d := range []string{
 		"/", "/SYS$SYSROOT", "/SYS$SYSROOT/SYSMGR", "/SYS$SYSROOT/SYSEXE", "/SYS$SYSROOT/SYSCOMMON",
@@ -226,12 +233,32 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/SYS$SYSROOT/SYSMGR/SYSTARTUP_VMS.COM",
 		"$! Site-specific startup command procedure\r\n"+
 			"$ SET NOON\r\n"+
-			"$ @SYS$STARTUP:TCPIP$STARTUP.COM\r\n"+
-			"$ @SYS$STARTUP:SSH$STARTUP.COM\r\n"+
+			"$ WRITE SYS$OUTPUT \"Starting TCP/IP Services and VSI OpenSSH...\"\r\n"+
+			"$ EXIT\r\n")
+	putFile("/SYS$SYSROOT/SYSMGR/SYLOGICALS.COM",
+		"$! Site-specific logical name definitions\r\n"+
+			"$ DEFINE/SYSTEM/EXECUTIVE SYS$ANNOUNCE \"@SYS$MANAGER:WELCOME.TXT\"\r\n"+
+			"$ EXIT\r\n")
+	putFile("/SYS$SYSROOT/SYSMGR/SYLOGIN.COM",
+		"$! System-wide login command procedure\r\n"+
+			"$ SET TERMINAL/INQUIRE\r\n"+
 			"$ EXIT\r\n")
 	putFile("/SYS$SYSROOT/SYSMGR/WELCOME.TXT",
 		"VSI OpenVMS "+vmsVersion+" on node "+strings.ToUpper(e.Config.Hostname)+"\r\n")
+	putFile("/DSA0/USERS/SYSTEM/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 	putFile("/DSA0/USERS/OPS/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
+
+	for _, img := range []string{
+		"AUTHORIZE.EXE", "DCL.EXE", "LOGINOUT.EXE", "SYSGEN.EXE",
+		"TCPIP$INETACP.EXE", "VSI$SSH_SSHD.EXE", "SHOW.EXE", "DIRECTORY.EXE",
+	} {
+		putImg("/SYS$SYSROOT/SYSEXE/" + img)
+	}
+	uafData := []byte("SYSUAF_VMS92_BINARY_RECORD\r\n")
+	nodes["/SYS$SYSROOT/SYSEXE/SYSUAF.DAT"] = &vfs.Node{
+		Mode: 0o600, Owner: "SYSTEM", Group: "SYSTEM", MTime: now, Data: uafData, Size: int64(len(uafData)),
+	}
+	putFile("/SYS$SYSROOT/SYSEXE/RIGHTSLIST.DAT", "RIGHTSLIST_VMS92\r\n")
 }
 
 // vfsToVMS formats a VFS path ("/SYS$SYSROOT/SYSMGR") as "SYS$SYSROOT:[SYSMGR]".
@@ -247,9 +274,9 @@ func vfsToVMS(p string) string {
 	return dev + ":[" + strings.ToUpper(strings.Join(parts[1:], ".")) + "]"
 }
 
-// vmsToVFS translates an OpenVMS spec (e.g. "SYS$SYSROOT:[SYSMGR]WELCOME.TXT"
-// or "[.SUB]" or "WELCOME.TXT") to a VFS path.
-func vmsToVFS(cwd, spec string) string {
+// vmsToVFS translates an OpenVMS spec (including standard logicals like
+// SYS$MANAGER:, SYS$SYSTEM:, SYS$LOGIN:) to a VFS path.
+func vmsToVFS(cwd, spec string, logicals map[string]string) string {
 	s := strings.TrimSpace(strings.Trim(spec, `"`))
 	if s == "" {
 		return cwd
@@ -260,6 +287,12 @@ func vmsToVFS(cwd, spec string) string {
 	}
 	s = strings.ToUpper(s)
 	if dev, rest, ok := strings.Cut(s, ":"); ok {
+		if target, exists := logicals[dev]; exists && !strings.HasPrefix(rest, "[") {
+			if rest == "" {
+				return target
+			}
+			return path.Join(target, rest)
+		}
 		dirPart := ""
 		filePart := rest
 		if strings.HasPrefix(rest, "[") {
@@ -289,4 +322,30 @@ func vmsToVFS(cwd, spec string) string {
 		}
 	}
 	return path.Join(cwd, s)
+}
+
+type paddedReader struct {
+	head []byte
+	size int64
+}
+
+func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.size-off))
+	clear(p[:n])
+	if off < int64(len(r.head)) {
+		copy(p[:n], r.head[off:])
+	}
+	if off+int64(n) >= r.size {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func realisticSize(p string, minSz, maxSz int64) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(p))
+	return minSz + int64(h.Sum32())%(maxSz-minSz)
 }

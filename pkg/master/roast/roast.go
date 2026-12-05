@@ -31,6 +31,11 @@ Respond with ONLY a single JSON object (no markdown fences) with these exact str
 - "roast": 1-2 dry, witty sentences mocking the exact commands and victim OSes
 - "dignity_score": short joke rating like "1/10 — defeated by SunOS 5.11"
 - "signature_move": one concise phrase describing its trademark blunder`
+
+	sampleSystemPrompt = `You are a witty security analyst writing a 1-2 sentence plain-English description of a file
+dropped by an SSH bot into an exotic honeypot. Mention what the file appears to be (filetype, path, command,
+and cached Atomdrift Beamline findings) and mock any blunder (e.g. x86 ELF on SPARC/RISC-V or chmod+x on an HTML 404).
+Respond with ONLY 1-2 plain sentences (no markdown, no quotes, max 260 characters).`
 )
 
 type llmRoastReply struct {
@@ -103,23 +108,35 @@ func (w *Worker) Close() {
 	w.wg.Wait()
 }
 
-// ProcessPending roasts up to limit pending personalities synchronously.
+// ProcessPending roasts up to limit pending personalities and describes up to
+// limit pending dropped-file samples synchronously.
 func (w *Worker) ProcessPending(ctx context.Context, limit int) int {
 	if w == nil || w.store == nil || w.llm == nil {
 		return 0
 	}
-	pending, err := w.store.ListPendingRoasts(ctx, limit)
-	if err != nil {
-		klog.Errorf("roast list pending: %v", err)
-		return 0
-	}
 	done := 0
-	for _, p := range pending {
-		if ctx.Err() != nil {
-			break
+	if pending, err := w.store.ListPendingRoasts(ctx, limit); err != nil {
+		klog.Errorf("roast list pending: %v", err)
+	} else {
+		for _, p := range pending {
+			if ctx.Err() != nil {
+				break
+			}
+			if w.roastOne(ctx, p) {
+				done++
+			}
 		}
-		if w.roastOne(ctx, p) {
-			done++
+	}
+	if samples, err := w.store.ListPendingSampleDescs(ctx, limit); err != nil {
+		klog.Errorf("sample desc list pending: %v", err)
+	} else {
+		for _, sv := range samples {
+			if ctx.Err() != nil {
+				break
+			}
+			if w.describeSampleOne(ctx, sv) {
+				done++
+			}
 		}
 	}
 	return done
@@ -203,6 +220,61 @@ func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
 			Tags:  "robot,microscope",
 		})
 	}
+	return true
+}
+
+func (w *Worker) describeSampleOne(ctx context.Context, sv *store.SampleView) bool {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "SHA-256: %s\n", sv.SHA256)
+	if sv.FileType != "" {
+		fmt.Fprintf(&sb, "File type: %s\n", sv.FileType)
+	}
+	fmt.Fprintf(&sb, "Size: %d bytes\n", sv.Size)
+	if sv.Outcome != "" {
+		fmt.Fprintf(&sb, "Atomdrift Beamline verdict: %s\n", sv.Outcome)
+	}
+	if sv.Reason != "" {
+		fmt.Fprintf(&sb, "Beamline reason: %s\n", sv.Reason)
+	}
+	if len(sv.Findings) > 0 {
+		sb.WriteString("Beamline trait findings:\n")
+		for i := range sv.Findings {
+			f := &sv.Findings[i]
+			fmt.Fprintf(&sb, "- %s (%s): %s\n", f.ID, f.CritLabel(), f.Desc)
+		}
+	}
+	if len(sv.Paths) > 0 {
+		fmt.Fprintf(&sb, "Dropped paths: %s\n", strings.Join(sv.Paths, ", "))
+	}
+	if len(sv.Honeypots) > 0 {
+		fmt.Fprintf(&sb, "Victim honeypots: %s\n", strings.Join(sv.Honeypots, ", "))
+	}
+	if len(sv.Commands) > 0 {
+		fmt.Fprintf(&sb, "Commands: %s\n", trimBlock(strings.Join(sv.Commands, " ; "), 400))
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, roastTimeout)
+	defer cancel()
+
+	raw, err := w.llm.Generate(reqCtx, sampleSystemPrompt, sb.String())
+	if err != nil {
+		wait := w.nextBackoff(sv.LLMAttempts)
+		klog.Warningf("sample desc llm failed for %s (attempt %d/%d, retry in %s): %v",
+			sv.SHA256[:min(12, len(sv.SHA256))], sv.LLMAttempts+1, w.maxAttempts, wait, err)
+		_ = w.store.RecordSampleDescFailure(ctx, sv.SHA256, time.Now().UTC().Add(wait), w.maxAttempts) //nolint:errcheck // best-effort backoff
+		return false
+	}
+	desc := clampField(strings.Trim(strings.TrimSpace(raw), `"`), 280)
+	if desc == "" {
+		wait := w.nextBackoff(sv.LLMAttempts)
+		_ = w.store.RecordSampleDescFailure(ctx, sv.SHA256, time.Now().UTC().Add(wait), w.maxAttempts) //nolint:errcheck // best-effort backoff
+		return false
+	}
+	if err := w.store.SaveSampleDesc(ctx, sv.SHA256, desc); err != nil {
+		klog.Errorf("save sample desc %s: %v", sv.SHA256[:min(12, len(sv.SHA256))], err)
+		return false
+	}
+	klog.Infof("sample[%s] described: %q", sv.SHA256[:min(12, len(sv.SHA256))], desc)
 	return true
 }
 

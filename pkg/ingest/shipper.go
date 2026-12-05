@@ -350,18 +350,25 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 	if refs, refErr := s.store.ListSampleRefsBySession(ctx, sid); refErr == nil {
 		for i := range refs {
 			ref := refs[i]
-			size, verdict, metaErr := s.store.GetBlobMeta(ctx, ref.SHA256)
-			if metaErr != nil {
+			var size int64
+			var verdict string
+			var hdr []byte
+			if meta, metaErr := s.store.GetBlobMeta(ctx, ref.SHA256); metaErr != nil {
 				klog.Warningf("load blob meta %x: %v", ref.SHA256, metaErr)
+			} else if meta != nil {
+				size = meta.Size
+				verdict = meta.Verdict
+				hdr = meta.Data
 			}
 			bundle.Samples = append(bundle.Samples, Sample{
-				TS:      ref.TS,
-				SHA256:  ref.HexSHA256(),
-				Size:    size,
-				Op:      ref.Op,
-				Path:    ref.Path,
-				Command: ref.Command,
-				Verdict: verdict,
+				TS:       ref.TS,
+				SHA256:   ref.HexSHA256(),
+				Size:     size,
+				Op:       ref.Op,
+				Path:     ref.Path,
+				Command:  ref.Command,
+				FileType: DetectFileType(ref.Path, hdr),
+				Verdict:  verdict,
 			})
 		}
 	}

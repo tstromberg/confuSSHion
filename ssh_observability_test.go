@@ -30,6 +30,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
@@ -942,6 +943,10 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ultEnv, err := ultrix.New(nil, ultrix.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	origHostKey := *hostKeyFlag
 	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
@@ -962,14 +967,21 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
 		{name: "netbsd-vax", persona: vaxEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "912M\n", wantRC: 0}},
 		{name: "haiku", persona: haikuEnv, user: "user", check: sshExecCheck{cmd: cmd, wantOut: "---------------\n", wantRC: 0}},
-		{name: "aix", persona: aixEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "10.00\n", wantRC: 0}},
+		{
+			name: "aix", persona: aixEnv, user: "root",
+			check: sshExecCheck{cmd: cmd, wantErr: "df: Not a recognized flag: h", wantRC: 0},
+		},
+		{
+			name: "ultrix", persona: ultEnv, user: "root",
+			check: sshExecCheck{cmd: cmd, wantErr: "df: illegal option -- h", wantRC: 0},
+		},
 		{
 			name: "windows11", persona: winEnv, user: "Administrator",
 			check: sshExecCheck{cmd: cmd, wantErr: "is not recognized as an internal or external command", wantRC: 1},
 		},
 		{
 			name: "plan9", persona: p9Env, user: "glenda",
-			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: not found", wantRC: 1},
+			check: sshExecCheck{cmd: cmd, wantErr: "rc: df: 'df' does not exist", wantRC: 0},
 		},
 		{
 			name: "openvms", persona: vmsEnv, user: "SYSTEM",
@@ -979,6 +991,86 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			verifySSHExecPersona(t, tc.name, tc.persona, tc.user, tc.persona.Info().SSHBanner, []sshExecCheck{tc.check})
+		})
+	}
+}
+
+func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
+	// Reproduces the real anti-honeypot probe from bots.atomdrift.org/s/7cd6f3d73716-3ea7
+	// (nested sh -c printf, arithmetic, positional params, shell functions, and the
+	// _filter_find_utility / _filter_try "$@" probe over uname/true/cat/sort/head/tail/wc/date).
+	const utilityProbe = `sh -c '` +
+		`_filter_try() { "$@" </dev/null >/dev/null 2>&1; }; ` +
+		`_filter_find_utility() { _filter_name=$1; shift; if _filter_try "$_filter_name" "$@"; then return 0; fi; return 1; }; ` +
+		`for _u in uname true cat sort head tail wc date; do ` +
+		`if ! _filter_find_utility "$_u"; then printf "%s\n" "utility-failed:$_u"; exit 1; fi; ` +
+		`done; ` +
+		`printf "%s\n" utilities-ok'`
+
+	checks := []sshExecCheck{
+		{
+			cmd:     `sh -c 'printf '\''\n%s|%s\n'\'' '\''probe_math'\'' "$((295*949+64))"'`,
+			wantOut: "probe_math|280019\n", wantRC: 0,
+		},
+		{
+			cmd:     `sh -c 'set -- '\''arg1'\'' '\''arg2'\''; printf '\''\n%s|%s\n'\'' '\''probe_pos'\'' "$#|$1|$2"'`,
+			wantOut: "probe_pos|2|arg1|arg2\n", wantRC: 0,
+		},
+		{
+			cmd:     `sh -c 'f_chk() { printf '\''\n%s|%s\n'\'' '\''probe_fn'\'' "$1|$#"; }; f_chk val1'`,
+			wantOut: "probe_fn|val1|1\n", wantRC: 0,
+		},
+		{
+			cmd:     utilityProbe,
+			wantOut: "utilities-ok\n", wantRC: 0,
+		},
+	}
+
+	solNodes := map[string]*vfs.Node{
+		"/":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/dev":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/dev/null":      {Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "sys"},
+		"/usr":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/bin/ksh93": {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/sh":    {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
+	}
+	for _, bin := range []string{"uname", "true", "cat", "sort", "head", "tail", "wc", "date"} {
+		solNodes["/usr/bin/"+bin] = &vfs.Node{Mode: 0o555, Owner: "root", Group: "bin", Size: 64}
+	}
+
+	mustPersona := func(p env.Persona, err error) env.Persona {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	personas := []struct {
+		persona env.Persona
+		name    string
+		user    string
+	}{
+		{name: "solaris11", user: "root", persona: mustPersona(solaris11.New(solNodes, solaris11.Config{}))},
+		{name: "debian-riscv", user: "root", persona: mustPersona(debianriscv.New(nil, debianriscv.Config{}))},
+		{name: "ubuntu-amd64", user: "root", persona: mustPersona(ubuntuamd64.New(nil, ubuntuamd64.Config{}))},
+		{name: "fedora", user: "root", persona: mustPersona(fedora.New(nil, fedora.Config{}))},
+		{name: "openwrt", user: "root", persona: mustPersona(openwrt.New(nil, openwrt.Config{}))},
+		{name: "freebsd-amd64", user: "root", persona: mustPersona(freebsdamd64.New(nil, freebsdamd64.Config{}))},
+		{name: "openbsd-arm64", user: "root", persona: mustPersona(openbsdarm64.New(nil, openbsdarm64.Config{}))},
+		{name: "netbsd-vax", user: "root", persona: mustPersona(netbsdvax.New(nil, netbsdvax.Config{}))},
+		{name: "haiku", user: "user", persona: mustPersona(haiku.New(nil, haiku.Config{}))},
+		{name: "aix", user: "root", persona: mustPersona(aix73.New(nil, aix73.Config{}))},
+		{name: "ultrix", user: "root", persona: mustPersona(ultrix.New(nil, ultrix.Config{}))},
+	}
+
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	for _, tc := range personas {
+		t.Run(tc.name, func(t *testing.T) {
+			verifySSHExecPersona(t, tc.name, tc.persona, tc.user, tc.persona.Info().SSHBanner, checks)
 		})
 	}
 }

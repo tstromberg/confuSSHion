@@ -9,7 +9,7 @@
   </div>
   <div class="dossier-grid">
     <div class="dossier-key">NODE HASH</div>
-    <div><code>#{{shortHash .Dossier.Sensor}}</code> <span class="muted">(persona: {{.Dossier.Env}})</span></div>
+    <div><code>#{{shortHash .Dossier.Sensor}}</code> <span class="muted">(persona: {{.Dossier.Env}} · console: {{osTermLabel .Dossier.Env .Dossier.OS}})</span></div>
 
     <div class="dossier-key">TELEMETRY</div>
     <div>
@@ -75,6 +75,38 @@
     {{end}}
   </section>
 </div>
+
+{{if .Dossier.Samples}}
+<section class="box">
+  <div class="box-title">
+    <span>FILES DROPPED ON {{.Dossier.Hostname}} ({{len .Dossier.Samples}} unique)</span>
+    <a class="btn" href="/samples">[browse all loot]</a>
+  </div>
+  <div class="table-scroll">
+  <table class="term-table">
+    <thead><tr><th>File / SHA-256</th><th>Verdict &amp; Findings</th><th>Description</th><th>Dropped In</th></tr></thead>
+    <tbody>
+      {{range .Dossier.Samples}}
+      <tr>
+        <td>
+          <a href="/sample/{{.SHA256}}"><strong><code>{{shortHash .SHA256}}...</code></strong></a>
+          <a class="badge" href="https://sha256.is/{{.SHA256}}" target="_blank" rel="noopener noreferrer">sha256.is &nearr;</a>
+          <div>{{if .FileType}}<span class="badge">{{cleanLine .FileType}}</span>{{end}} <span class="muted">{{bytesFmt .Size}}</span></div>
+        </td>
+        <td>
+          <span class="badge {{verdictClass .Outcome}}">{{if .Outcome}}{{.Outcome}}{{else}}pending{{end}}</span>
+          {{if .Reason}}<div class="muted">{{cleanLine .Reason}}</div>{{end}}
+          {{range .Findings}}<span class="badge {{verdictClass .CritLabel}}" title="{{.Desc}}">{{.ID}}</span>{{end}}
+        </td>
+        <td>{{if .LLMDesc}}<div class="roast">{{.LLMDesc}}</div>{{else}}<span class="muted">-</span>{{end}}</td>
+        <td>{{range .Refs}}<div><code>{{cleanLine .Label}}</code> (<a href="/s/{{.Sublabel}}">#{{.Sublabel}}</a>)</div>{{end}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
 
 <section class="box">
   <div class="box-title">

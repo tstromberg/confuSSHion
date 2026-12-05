@@ -148,6 +148,11 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 		}
 	}
 
+	// Files dropped on this honeypot.
+	if samples, sErr := s.ListSamplesByHoneypot(ctx, sensor, hostname, env, 30); sErr == nil {
+		hp.Samples = samples
+	}
+
 	return hp, nil
 }
 

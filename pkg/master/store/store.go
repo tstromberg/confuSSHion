@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	_ "modernc.org/sqlite" // register pure-Go sqlite driver
 )
@@ -146,10 +147,15 @@ CREATE TABLE IF NOT EXISTS ssh_requests (
 CREATE INDEX IF NOT EXISTS idx_ssh_req_session ON ssh_requests(session_id, id);
 
 CREATE TABLE IF NOT EXISTS samples (
-	sha256     TEXT PRIMARY KEY,
-	size       INTEGER NOT NULL DEFAULT 0,
-	first_seen INTEGER NOT NULL,
-	verdict    TEXT NOT NULL DEFAULT ''
+	sha256         TEXT PRIMARY KEY,
+	size           INTEGER NOT NULL DEFAULT 0,
+	first_seen     INTEGER NOT NULL,
+	verdict        TEXT NOT NULL DEFAULT '',
+	file_type      TEXT NOT NULL DEFAULT '',
+	llm_desc       TEXT NOT NULL DEFAULT '',
+	llm_status     TEXT NOT NULL DEFAULT 'pending',
+	llm_attempts   INTEGER NOT NULL DEFAULT 0,
+	llm_next_retry INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS sample_refs (
@@ -244,6 +250,7 @@ type Session struct {
 	AuthAttempts       []ingest.AuthAttempt
 	SSHRequests        []ingest.SSHRequest
 	Samples            []ingest.Sample
+	SampleViews        []SampleView
 	DurationMS         int64
 	RXBytes            int64
 	TXBytes            int64
@@ -352,6 +359,7 @@ type StatsSummary struct {
 	TopClients         []StatRow
 	TopIPs             []StatRow
 	TopBadges          []StatRow
+	Samples            []SampleView
 	TotalWastedSec     int64
 	TotalSessions      int64
 	TotalAuthAttempts  int64
@@ -383,16 +391,25 @@ type Award struct {
 	Link        string
 }
 
-// SampleView summarizes a captured file hash and its referencing sessions.
+// SampleView summarizes a captured file hash, its filetype, cached Atomdrift
+// Beamline findings, LLM description, and referencing sessions/honeypots.
 type SampleView struct {
-	FirstSeen time.Time
-	SHA256    string
-	Verdict   string
-	Outcome   string
-	Reason    string
-	Refs      []StatRow
-	Size      int64
-	RefCount  int
+	FirstSeen   time.Time
+	SHA256      string
+	FileType    string
+	Verdict     string
+	Outcome     string
+	Reason      string
+	LLMDesc     string
+	LLMStatus   string
+	Findings    []atomdrift.Finding
+	Refs        []StatRow
+	Honeypots   []string
+	Paths       []string
+	Commands    []string
+	Size        int64
+	RefCount    int
+	LLMAttempts int
 }
 
 // Open opens or initializes the master SQLite database. Empty dbPath uses memory.
@@ -426,7 +443,34 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := ensurePersonalityColumns(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	if err := ensureSampleColumns(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	return &Store{db: db}, nil
+}
+
+func ensureSampleColumns(ctx context.Context, db *sql.DB) error {
+	cols, err := listTableColumns(ctx, db, "samples")
+	if err != nil {
+		return err
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"file_type", `ALTER TABLE samples ADD COLUMN file_type TEXT NOT NULL DEFAULT ''`},
+		{"llm_desc", `ALTER TABLE samples ADD COLUMN llm_desc TEXT NOT NULL DEFAULT ''`},
+		{"llm_status", `ALTER TABLE samples ADD COLUMN llm_status TEXT NOT NULL DEFAULT 'pending'`},
+		{"llm_attempts", `ALTER TABLE samples ADD COLUMN llm_attempts INTEGER NOT NULL DEFAULT 0`},
+		{"llm_next_retry", `ALTER TABLE samples ADD COLUMN llm_next_retry INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if !cols[col.name] {
+			if _, err := db.ExecContext(ctx, col.ddl); err != nil {
+				return fmt.Errorf("migrate samples.%s: %w", col.name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func ensurePersonalityColumns(ctx context.Context, db *sql.DB) error {

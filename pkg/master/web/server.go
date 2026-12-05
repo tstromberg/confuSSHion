@@ -96,6 +96,7 @@ func New(cfg Config) (*Server, error) {
 		"awards.html",
 		"diff.html",
 		"samples.html",
+		"sample.html",
 		"live.html",
 		"notfound.html",
 	}
@@ -162,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/awards", s.handleAwards)
 	mux.HandleFunc("/diff", s.handleDiff)
 	mux.HandleFunc("/samples", s.handleSamples)
+	mux.HandleFunc("/sample/", s.handleSampleDetail)
 	mux.HandleFunc("/live", s.handleLive)
 	mux.HandleFunc("/events", s.handleSSE)
 
@@ -304,6 +306,18 @@ func templateFuncs() template.FuncMap {
 			}
 			return ""
 		},
+		"verdictClass": func(outcome string) string {
+			switch strings.ToLower(strings.TrimSpace(outcome)) {
+			case "hostile", "bad":
+				return "badge-hostile"
+			case "suspicious", "dual-use":
+				return "badge-suspicious"
+			case "benign", "good":
+				return "badge-benign"
+			default:
+				return ""
+			}
+		},
 		"join": strings.Join,
 		"qesc": url.QueryEscape,
 		"pesc": url.PathEscape,
@@ -313,8 +327,14 @@ func templateFuncs() template.FuncMap {
 			}
 			return "/host/" + url.PathEscape(hostname)
 		},
-		"add": func(a, b int) int { return a + b },
-		"sub": func(a, b int) int { return a - b },
+		"osTermTheme":     osTermTheme,
+		"osTermTitle":     osTermTitle,
+		"osTermMenu":      osTermMenu,
+		"osTermMenuRight": osTermMenuRight,
+		"osTermLabel":     osTermLabel,
+		"osPromptFor":     osPromptFor,
+		"add":             func(a, b int) int { return a + b },
+		"sub":             func(a, b int) int { return a - b },
 		"hasPassport": func(visited []string, needle string) bool {
 			low := strings.ToLower(needle)
 			for _, osName := range visited {

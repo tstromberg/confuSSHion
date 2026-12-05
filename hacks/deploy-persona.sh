@@ -90,8 +90,13 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-openvms}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-VMSNODE}"
         ;;
+    ultrix)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-ultrix}"
+        BASE_SUBDIR="${BASE_SUBDIR:-ultrix}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-ds5000-01}"
+        ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"

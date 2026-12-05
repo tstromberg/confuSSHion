@@ -3,11 +3,12 @@
 package netbsdvax
 
 import (
-	"bytes"
 	"context"
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand/v2"
@@ -221,10 +222,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "wheel", MTime: now, Data: data, Size: int64(len(data))}
 	}
+	putFileMode := func(p, body string, mode fs.FileMode) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "wheel", MTime: now, Data: data, Size: int64(len(data))}
+	}
 	stub := []byte("\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x4b\x00") // EM_VAX=75 (0x4b)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "wheel", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			sz := realisticSize(p)
+			nodes[p] = &vfs.Node{
+				Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
+				Source: paddedReader{header: stub, size: sz}, Size: sz,
+			}
 		}
 	}
 
@@ -242,11 +251,35 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 		putDir(d, mode)
 	}
+	nodes["/home/ops"].Owner = "ops"
+	nodes["/home/ops"].Group = "users"
+
+	// Booted NetBSD/vax kernel image and second-stage bootloader.
+	nodes["/netbsd"] = &vfs.Node{
+		Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
+		Source: paddedReader{header: stub, size: 4684288}, Size: 4684288,
+	}
+	nodes["/boot"] = &vfs.Node{
+		Mode: 0o444, Owner: "root", Group: "wheel", MTime: now,
+		Source: paddedReader{header: stub, size: 73216}, Size: 73216,
+	}
+
+	// Character and block device nodes.
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
+		nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "wheel", MTime: now}
+	}
+	nodes["/dev/console"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o600, Owner: "root", Group: "wheel", MTime: now}
+	nodes["/dev/rsd0a"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
+	for _, blk := range []string{"/dev/sd0a", "/dev/sd0b"} {
+		nodes[blk] = &vfs.Node{Mode: fs.ModeDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
+	}
 
 	putFile("/etc/release", "NetBSD 10.1/vax\n\nCopyright (c) 1996, 1997, 1998, 1999, 2000-2024\n"+
 		"    The NetBSD Foundation, Inc.  All rights reserved.\n")
 	putFile("/etc/motd", e.MOTD)
 	putFile("/etc/myname", e.Config.Hostname+"\n")
+	putFile("/etc/mygate", e.Config.Gateway+"\n")
+	putFile("/etc/ifconfig.le0", fmt.Sprintf("inet %s/24\n", e.Config.IPv4))
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "search "+e.Config.Domain+"\nnameserver "+e.Config.Gateway+"\n")
@@ -259,7 +292,22 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"daemon:*:1:1:The devil himself:/:/sbin/nologin\n"+
 		"nobody:*:32767:39:Unprivileged user:/nonexistent:/sbin/nologin\n"+
 		"ops:*:1000:100:VAX Operator:/home/ops:/bin/sh\n")
-	putFile("/etc/group", "wheel:*:0:root,ops\nusers:*:100:ops\n")
+	putFileMode("/etc/master.passwd", "root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"+
+		"toor:*:0:0::0:0:Bourne-again Superuser:/root:/bin/sh\n"+
+		"daemon:*:1:1::0:0:The devil himself:/:/sbin/nologin\n"+
+		"nobody:*:32767:39::0:0:Unprivileged user:/nonexistent:/sbin/nologin\n"+
+		"ops:*:1000:100::0:0:VAX Operator:/home/ops:/bin/sh\n", 0o600)
+	putFile("/etc/group", "wheel:*:0:root,ops\noperator:*:5:root\nusers:*:100:ops\n")
+	putFile("/etc/services", "ssh\t\t22/tcp\nssh\t\t22/udp\ndomain\t\t53/tcp\ndomain\t\t53/udp\nhttp\t\t80/tcp\nhttps\t\t443/tcp\n")
+	putFile("/etc/protocols", "ip\t0\tIP\nicmp\t1\tICMP\ntcp\t6\tTCP\nudp\t17\tUDP\n")
+	putFile("/etc/ttys", "console\t\"/usr/libexec/getty std.9600\"\tvt100\ton secure\n")
+	putFile("/etc/ssh/sshd_config", "Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\nSubsystem sftp /usr/libexec/sftp-server\n")
+	for _, svc := range []string{"sshd", "npf", "cron", "syslogd", "network"} {
+		putFileMode("/etc/rc.d/"+svc, fmt.Sprintf("#!/bin/sh\n# PROVIDE: %s\n. /etc/rc.subr\nname=%q\nrun_rc_command \"$1\"\n", svc, svc), 0o555)
+	}
+	putFile("/var/run/dmesg.boot", dmesgText())
+	putFile("/var/log/messages", fmt.Sprintf("%s %s syslogd[184]: restart\n%s %s sshd[312]: Server listening on 0.0.0.0 port 22.\n",
+		now.Format("Jan _2 15:04:05"), e.Config.Hostname, now.Format("Jan _2 15:04:05"), e.Config.Hostname))
 
 	for _, name := range []string{
 		"sh", "ksh", "csh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "ln",
@@ -312,4 +360,48 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
 	}
 	return out
+}
+
+type paddedReader struct {
+	header []byte
+	size   int64
+}
+
+func (r paddedReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	avail := int(min(int64(len(p)), r.size-off))
+	clear(p[:avail])
+	if off < int64(len(r.header)) {
+		copy(p[:avail], r.header[off:])
+	}
+	if off+int64(avail) >= r.size {
+		return avail, io.EOF
+	}
+	return avail, nil
+}
+
+func realisticSize(p string) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(p))
+	return 24576 + int64(h.Sum32()%90000)
+}
+
+func dmesgText() string {
+	return "[     1.000000] Copyright (c) 1996, 1997, 1998, 1999, 2000-2024\n" +
+		"[     1.000000]     The NetBSD Foundation, Inc.  All rights reserved.\n" +
+		"[     1.000000] " + kernelVersion + "\n" +
+		"[     1.000000] total memory = 65536 KB\n" +
+		"[     1.000000] avail memory = 56124 KB\n" +
+		"[     1.000000] mainbus0 (root)\n" +
+		"[     1.000000] cpu0 at mainbus0: KA49, NVAX (0x01040006)\n" +
+		"[     1.000000] vsbus0 at mainbus0\n" +
+		"[     1.000000] le0 at vsbus0 csr 0x200e0000 vec 770 ipl 14 maskbit 1 buf 0x00000000-0x0000ffff\n" +
+		"[     1.000000] le0: address " + defaultMAC + "\n" +
+		"[     1.000000] asc0 at vsbus0 csr 0x200c0080 vec 774 ipl 14 maskbit 0: NCR53C94, 25MHz, SCSI ID 6\n" +
+		"[     1.000000] sd0 at scsibus0 target 0 lun 0: <DEC, RZ26     (C) DEC, 392A> disk fixed\n" +
+		"[     1.000000] sd0: 1001 MB, 2570 cyl, 14 head, 57 sec, 512 bytes/sect x 2050860 sectors\n" +
+		"[     1.000000] boot device: sd0\n" +
+		"[     1.000000] root on sd0a dumps on sd0b\n"
 }

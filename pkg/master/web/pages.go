@@ -152,7 +152,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		OffsetMS int64  `json:"t"`
 		ExitCode int    `json:"e,omitempty"`
 	}
-	prompt := fmt.Sprintf("%s@%s:~%s ", sess.User, sess.Hostname, sigilFor(sess.User))
+	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
 	steps := make([]replayStep, 0, len(sess.Events))
 	for i := range sess.Events {
 		ev := sess.Events[i]
@@ -230,7 +230,7 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 		sess.Hostname, sess.OS, sess.Arch, sess.RemoteIP)
 	writeCastFrame(w, 0.0, banner)
 
-	prompt := fmt.Sprintf("%s@%s:~%s ", sess.User, sess.Hostname, sigilFor(sess.User))
+	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
 	var lastSec float64
 	for i := range sess.Events {
 		ev := sess.Events[i]
@@ -275,33 +275,37 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 			break
 		}
 	}
+	pal := osTermMetaFor(sess.Env, sess.OS).card
 	svg := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420">
-  <rect width="900" height="420" fill="#0b100d"/>
-  <rect x="18" y="18" width="864" height="384" rx="6" fill="#0f1712" stroke="#33ff66" stroke-width="2"/>
-  <text x="42" y="60" fill="#33ff66" font-family="monospace" font-size="18" font-weight="bold">ATOMDRIFT BOT BLOTTER :: INCIDENT #%s</text>
-  <text x="42" y="108" fill="#ffffff" font-family="monospace" font-size="28" font-weight="bold">%s</text>
-  <text x="42" y="138" fill="#88d498" font-family="monospace" font-size="16" font-style="italic">%s  |  %s</text>
-  <line x1="42" y1="158" x2="858" y2="158" stroke="#245c34" stroke-width="1"/>
-  <text x="42" y="192" fill="#9ae6b4" font-family="monospace" font-size="16">SUSPECT : %s  (%s:%s)</text>
-  <text x="42" y="222" fill="#9ae6b4" font-family="monospace" font-size="16">VICTIM  : %s  [%s / %s]</text>
-  <text x="42" y="252" fill="#9ae6b4" font-family="monospace" font-size="16">DAMAGE  : %d cmd(s), %d error(s), score %d</text>
-  <rect x="42" y="276" width="816" height="54" rx="4" fill="#070b08" stroke="#1e462a"/>
-  <text x="58" y="309" fill="#33ff66" font-family="monospace" font-size="16">$ %s</text>
-  <text x="42" y="368" fill="#ffd166" font-family="monospace" font-size="15">%s</text>
+  <rect width="900" height="420" fill="%s"/>
+  <rect x="18" y="18" width="864" height="384" rx="6" fill="%s" stroke="%s" stroke-width="2"/>
+  <text x="42" y="60" fill="%s" font-family="monospace" font-size="18" font-weight="bold">ATOMDRIFT BOT BLOTTER :: INCIDENT #%s</text>
+  <text x="42" y="108" fill="%s" font-family="monospace" font-size="28" font-weight="bold">%s</text>
+  <text x="42" y="138" fill="%s" font-family="monospace" font-size="16" font-style="italic">%s  |  %s</text>
+  <line x1="42" y1="158" x2="858" y2="158" stroke="%s" stroke-width="1"/>
+  <text x="42" y="192" fill="%s" font-family="monospace" font-size="16">SUSPECT : %s  (%s:%s)</text>
+  <text x="42" y="222" fill="%s" font-family="monospace" font-size="16">VICTIM  : %s  [%s / %s]</text>
+  <text x="42" y="252" fill="%s" font-family="monospace" font-size="16">DAMAGE  : %d cmd(s), %d error(s), score %d</text>
+  <rect x="42" y="276" width="816" height="54" rx="4" fill="%s" stroke="%s"/>
+  <text x="58" y="309" fill="%s" font-family="monospace" font-size="16">%s%s</text>
+  <text x="42" y="368" fill="%s" font-family="monospace" font-size="15">%s</text>
 </svg>`,
-		html.EscapeString(sess.ID),
-		html.EscapeString(sanitizeOneLine(sess.PersonalityName, 44)),
-		html.EscapeString(sanitizeOneLine(sess.PersonalityLatin, 36)),
+		pal.bg, pal.panel, pal.border,
+		pal.accent, html.EscapeString(sess.ID),
+		pal.fg, html.EscapeString(sanitizeOneLine(sess.PersonalityName, 44)),
+		pal.muted, html.EscapeString(sanitizeOneLine(sess.PersonalityLatin, 36)),
 		html.EscapeString(sanitizeOneLine(sess.PersonalityDignity, 42)),
-		html.EscapeString(sess.RemoteIP),
+		pal.border,
+		pal.muted, html.EscapeString(sess.RemoteIP),
 		html.EscapeString(sanitizeOneLine(sess.User, 20)),
 		html.EscapeString(sanitizeOneLine(sess.Password, 20)),
-		html.EscapeString(sess.Hostname),
+		pal.muted, html.EscapeString(sess.Hostname),
 		html.EscapeString(sess.OS),
 		html.EscapeString(sess.Arch),
-		sess.CommandCount, sess.ErrorCount, sess.ComedyScore,
-		html.EscapeString(firstCmd),
-		html.EscapeString(sanitizeOneLine(sess.PersonalityRoast, 92)),
+		pal.muted, sess.CommandCount, sess.ErrorCount, sess.ComedyScore,
+		pal.cmdBG, pal.border,
+		pal.cmd, html.EscapeString(osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)), html.EscapeString(firstCmd),
+		pal.roast, html.EscapeString(sanitizeOneLine(sess.PersonalityRoast, 92)),
 	)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
@@ -645,18 +649,73 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
-	samples, err := s.store.ListSamples(r.Context(), 100)
+	q := r.URL.Query()
+	verdict := strings.TrimSpace(q.Get("verdict"))
+	search := strings.TrimSpace(q.Get("q"))
+	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 50
+	}
+
+	samples, err := s.store.ListSamplesFiltered(r.Context(), verdict, search, pageSize+1, max(offset, 0))
 	if err != nil {
 		http.Error(w, "error loading samples", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "samples.html", struct {
+	hasMore := len(samples) > pageSize
+	if hasMore {
+		samples = samples[:pageSize]
+	}
+
+	var prevURL, nextURL string
+	if offset > 0 {
+		prevURL = "/samples?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
+	}
+	if hasMore {
+		nextURL = "/samples?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
+	}
+
+	type samplesPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
 		Samples []store.SampleView
-	}{
-		basePage: s.base("Confiscated Loot", "samples", ""),
+		Verdict string
+		Query   string
+		PrevURL string
+		NextURL string
+		PageNum int
+	}
+	s.render(w, http.StatusOK, "samples.html", samplesPage{
+		basePage: s.base("Confiscated Loot", "samples", search),
 		Samples:  samples,
+		Verdict:  verdict,
+		Query:    search,
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
+		PageNum:  (max(offset, 0) / pageSize) + 1,
+	})
+}
+
+func (s *Server) handleSampleDetail(w http.ResponseWriter, r *http.Request) {
+	sha := strings.Trim(strings.TrimPrefix(r.URL.Path, "/sample/"), "/")
+	if sha == "" {
+		http.Redirect(w, r, "/samples", http.StatusSeeOther)
+		return
+	}
+	sv, err := s.store.GetSample(r.Context(), sha)
+	if err != nil {
+		s.renderNotFound(w, r)
+		return
+	}
+	type samplePage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
+		basePage
+
+		Sample *store.SampleView
+	}
+	s.render(w, http.StatusOK, "sample.html", samplePage{
+		basePage: s.base("Sample "+sha[:min(12, len(sha))], "samples", ""),
+		Sample:   sv,
 	})
 }
 
@@ -742,13 +801,6 @@ func wantsPlainText(r *http.Request) bool {
 	return (strings.HasPrefix(ua, "curl/") || strings.HasPrefix(ua, "wget/")) && !strings.Contains(accept, "text/html")
 }
 
-func sigilFor(user string) string {
-	if user == "root" {
-		return "#"
-	}
-	return "$"
-}
-
 func formatRawDump(sess *store.Session) string {
 	var sb strings.Builder
 	hr := "+" + strings.Repeat("-", 78) + "+\n"
@@ -785,7 +837,7 @@ func formatRawDump(sess *store.Session) string {
 	}
 	sb.WriteString(hr)
 
-	prompt := fmt.Sprintf("%s@%s:~%s ", sess.User, sess.Hostname, sigilFor(sess.User))
+	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
 	for i := range sess.Events {
 		ev := sess.Events[i]
 		if ev.Kind == "login" {

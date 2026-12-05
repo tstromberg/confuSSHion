@@ -114,6 +114,7 @@ HOSTNAME_NETBSD_VAX ?= vaxstation-01
 HOSTNAME_AIX ?= p9-lpar01
 HOSTNAME_PLAN9 ?= glenda
 HOSTNAME_OPENVMS ?= VMSNODE
+HOSTNAME_ULTRIX ?= ds5000-01
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
@@ -128,6 +129,7 @@ NETBSD_VAX_DB ?= out/netbsd-vax.db
 AIX_DB ?= out/aix.db
 PLAN9_DB ?= out/plan9.db
 OPENVMS_DB ?= out/openvms.db
+ULTRIX_DB ?= out/ultrix.db
 MASTER_DB ?= out/master.db
 MASTER_HOST ?= 127.0.0.1
 MASTER_PORT ?= 8090
@@ -318,6 +320,14 @@ run-openvms:
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
 
+.PHONY: run-ultrix
+run-ultrix:
+	@mkdir -p "$(dir $(ULTRIX_DB))"
+	GOTOOLCHAIN=auto go run . --dist=ultrix --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_ULTRIX)" --db="$(ULTRIX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
 .PHONY: deploy
 deploy:
 	HOST="$(HOST)" \
@@ -471,6 +481,11 @@ deploy-plan9:
 deploy-openvms:
 	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 		HOSTNAME_OPENVMS="$(HOSTNAME_OPENVMS)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-openvms.sh
+
+.PHONY: deploy-ultrix
+deploy-ultrix:
+	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
+		HOSTNAME_ULTRIX="$(HOSTNAME_ULTRIX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-ultrix.sh
 
 .PHONY: build-master
 build-master:
