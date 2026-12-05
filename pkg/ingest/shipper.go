@@ -395,6 +395,37 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 		}
 	}
 
+	if fallbacks, fbErr := s.store.ListLLMFallbacksBySession(ctx, sid); fbErr == nil {
+		for i := range fallbacks {
+			fb := &fallbacks[i]
+			bundle.LLMFallbacks = append(bundle.LLMFallbacks, LLMFallback{
+				TS:           fb.TS,
+				Path:         fb.Path,
+				Args:         truncateUTF8(fb.Args, 512),
+				Command:      truncateUTF8(fb.Command, 1024),
+				IsBaseBinary: fb.IsBaseBinary,
+				Cached:       fb.Cached,
+				ElapsedMS:    fb.ElapsedMS,
+				ExitCode:     fb.ExitCode,
+				Stdout:       truncateUTF8(fb.Stdout, 1024),
+				Stderr:       truncateUTF8(fb.Stderr, 1024),
+				Error:        truncateUTF8(fb.Error, 512),
+			})
+		}
+	}
+
+	if unsup, uErr := s.store.ListShellUnsupportedBySession(ctx, sid); uErr == nil {
+		for i := range unsup {
+			u := &unsup[i]
+			bundle.Unsupported = append(bundle.Unsupported, ShellUnsupported{
+				TS:      u.TS,
+				Kind:    truncateUTF8(u.Kind, 128),
+				Detail:  truncateUTF8(u.Detail, 512),
+				Command: truncateUTF8(u.Command, 1024),
+			})
+		}
+	}
+
 	return bundle, nil
 }
 

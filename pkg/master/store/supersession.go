@@ -401,6 +401,9 @@ func appendBundleChildrenTx(
 	if osLabel == "" {
 		osLabel = bundle.Env
 	}
+	if err := appendBundleAuditTelemetryTx(ctx, tx, sessionID, bundle, osLabel, now); err != nil {
+		return err
+	}
 	if assess != nil {
 		for _, cmd := range assess.MissingCommands {
 			_, err := tx.ExecContext(ctx, `
@@ -411,6 +414,59 @@ func appendBundleChildrenTx(
 			if err != nil {
 				return fmt.Errorf("upsert missing cmd %s: %w", cmd, err)
 			}
+		}
+	}
+	return nil
+}
+
+func appendBundleAuditTelemetryTx(
+	ctx context.Context, tx *sql.Tx, sessionID string, bundle *ingest.SessionBundle, osLabel string, now time.Time,
+) error {
+	for i := range bundle.LLMFallbacks {
+		fb := &bundle.LLMFallbacks[i]
+		if strings.TrimSpace(fb.Path) == "" {
+			continue
+		}
+		ts := fb.TS.UTC()
+		if ts.IsZero() {
+			ts = now
+		}
+		isBase, cached := 0, 0
+		if fb.IsBaseBinary {
+			isBase = 1
+		}
+		if fb.Cached {
+			cached = 1
+		}
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO llm_fallbacks (
+				session_id, login_sid, ts, env, os, path, args, command,
+				is_base_binary, cached, elapsed_ms, exit_code, stdout, stderr, error
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, bundle.SID, ts.Unix(), bundle.Env, osLabel,
+			fb.Path, fb.Args, fb.Command, isBase, cached,
+			fb.ElapsedMS, fb.ExitCode, fb.Stdout, fb.Stderr, fb.Error,
+		)
+		if err != nil {
+			return fmt.Errorf("insert llm fallback %s: %w", fb.Path, err)
+		}
+	}
+	for i := range bundle.Unsupported {
+		u := &bundle.Unsupported[i]
+		if strings.TrimSpace(u.Kind) == "" {
+			continue
+		}
+		ts := u.TS.UTC()
+		if ts.IsZero() {
+			ts = now
+		}
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO shell_unsupported (session_id, login_sid, ts, env, os, kind, detail, command)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			sessionID, bundle.SID, ts.Unix(), bundle.Env, osLabel, u.Kind, u.Detail, u.Command,
+		)
+		if err != nil {
+			return fmt.Errorf("insert shell unsupported %s: %w", u.Kind, err)
 		}
 	}
 	return nil

@@ -129,6 +129,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	}
 	winHome := vfsToWin(home)
 	return map[string]string{
+		"APPDATA":              winHome + `\AppData\Roaming`,
 		"COMPUTERNAME":         strings.ToUpper(e.Config.Hostname),
 		"ComSpec":              `C:\Windows\System32\cmd.exe`,
 		"HOMEDRIVE":            "C:",

@@ -36,32 +36,34 @@ const (
 // SessionBundle carries a completed honeypot session together with its events,
 // connection auth attempts, SSH channel requests, and captured sample metadata.
 type SessionBundle struct {
-	StartTime     time.Time     `json:"start_time"`
-	EndTime       time.Time     `json:"end_time"`
-	Sensor        string        `json:"sensor"`
-	SID           string        `json:"sid"`
-	ConnectionID  string        `json:"connection_id,omitempty"`
-	Env           string        `json:"env"`
-	Hostname      string        `json:"hostname"`
-	OS            string        `json:"os"`
-	Arch          string        `json:"arch"`
-	User          string        `json:"user"`
-	AuthUser      string        `json:"auth_user,omitempty"`
-	AuthMethod    string        `json:"auth_method,omitempty"`
-	Password      string        `json:"password,omitempty"`
-	PublicKey     string        `json:"public_key,omitempty"`
-	ClientVersion string        `json:"client_version,omitempty"`
-	RemoteAddr    string        `json:"remote_addr"`
-	RemoteIP      string        `json:"remote_ip"`
-	LocalAddr     string        `json:"local_addr"`
-	LoginCommand  string        `json:"login_command,omitempty"`
-	Events        []Event       `json:"events,omitempty"`
-	AuthAttempts  []AuthAttempt `json:"auth_attempts,omitempty"`
-	SSHRequests   []SSHRequest  `json:"ssh_requests,omitempty"`
-	Samples       []Sample      `json:"samples,omitempty"`
-	RXBytes       int64         `json:"rx_bytes,omitempty"`
-	TXBytes       int64         `json:"tx_bytes,omitempty"`
-	LLMCalls      int           `json:"llm_calls,omitempty"`
+	StartTime     time.Time          `json:"start_time"`
+	EndTime       time.Time          `json:"end_time"`
+	Sensor        string             `json:"sensor"`
+	SID           string             `json:"sid"`
+	ConnectionID  string             `json:"connection_id,omitempty"`
+	Env           string             `json:"env"`
+	Hostname      string             `json:"hostname"`
+	OS            string             `json:"os"`
+	Arch          string             `json:"arch"`
+	User          string             `json:"user"`
+	AuthUser      string             `json:"auth_user,omitempty"`
+	AuthMethod    string             `json:"auth_method,omitempty"`
+	Password      string             `json:"password,omitempty"`
+	PublicKey     string             `json:"public_key,omitempty"`
+	ClientVersion string             `json:"client_version,omitempty"`
+	RemoteAddr    string             `json:"remote_addr"`
+	RemoteIP      string             `json:"remote_ip"`
+	LocalAddr     string             `json:"local_addr"`
+	LoginCommand  string             `json:"login_command,omitempty"`
+	Events        []Event            `json:"events,omitempty"`
+	AuthAttempts  []AuthAttempt      `json:"auth_attempts,omitempty"`
+	SSHRequests   []SSHRequest       `json:"ssh_requests,omitempty"`
+	Samples       []Sample           `json:"samples,omitempty"`
+	LLMFallbacks  []LLMFallback      `json:"llm_fallbacks,omitempty"`
+	Unsupported   []ShellUnsupported `json:"unsupported,omitempty"`
+	RXBytes       int64              `json:"rx_bytes,omitempty"`
+	TXBytes       int64              `json:"tx_bytes,omitempty"`
+	LLMCalls      int                `json:"llm_calls,omitempty"`
 }
 
 // Event describes one recorded terminal interaction inside a session.
@@ -107,6 +109,32 @@ type Sample struct {
 	FileType string    `json:"file_type,omitempty"`
 	Verdict  string    `json:"verdict,omitempty"`
 	Size     int64     `json:"size,omitempty"`
+}
+
+// LLMFallback describes a single command/program execution that fell through to
+// the LLM fallback (live call, cache hit, or error), enabling the master to
+// rank missing or incomplete native simulations per OS persona.
+type LLMFallback struct {
+	TS           time.Time `json:"ts"`
+	Path         string    `json:"path"`
+	Args         string    `json:"args,omitempty"`
+	Command      string    `json:"command,omitempty"`
+	Stdout       string    `json:"stdout,omitempty"`
+	Stderr       string    `json:"stderr,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	ElapsedMS    int64     `json:"elapsed_ms,omitempty"`
+	ExitCode     int       `json:"exit_code,omitempty"`
+	IsBaseBinary bool      `json:"is_base_binary,omitempty"`
+	Cached       bool      `json:"cached,omitempty"`
+}
+
+// ShellUnsupported describes a parsed shell construct not yet implemented by
+// the deterministic evaluator, shipped to the master to rank shell gaps.
+type ShellUnsupported struct {
+	TS      time.Time `json:"ts"`
+	Kind    string    `json:"kind"`
+	Detail  string    `json:"detail,omitempty"`
+	Command string    `json:"command,omitempty"`
 }
 
 // AuthBatch uploads a batch of raw authentication attempts from a sensor.

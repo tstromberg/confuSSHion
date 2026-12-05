@@ -187,7 +187,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	loginCmd := session.RawCommand()
 	cs := newCountingSession(session)
 
-	curEnv := h.currentEnv()
+	curEnv, curBase := h.currentEnvAndBase()
 	sess := &store.Session{
 		SID:          sid,
 		Env:          h.envNameFor(curEnv),
@@ -249,7 +249,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	}()
 
 	if curEnv != nil {
-		return h.handlePersona(ctx, cs, sess, curEnv)
+		return h.handlePersona(ctx, cs, sess, curEnv, curBase)
 	}
 	return h.handleLegacyLLM(ctx, cs, sess)
 }
@@ -312,7 +312,9 @@ func (h *Holodeck) archFor(curEnv env.Persona) string {
 // handlePersona runs a deterministic shell session over the per-IP VFS for a
 // configured OS persona, delegating unimplemented binaries/scripts to the
 // guarded LLM fallback.
-func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess *store.Session, curEnv env.Persona) error {
+func (h *Holodeck) handlePersona(
+	ctx context.Context, session ssh.Session, sess *store.Session, curEnv env.Persona, curBase *vfs.Base,
+) error {
 	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
 	home := usr.Home
@@ -320,7 +322,7 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  curEnv.Info().Base,
+		Base:  curBase,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,
@@ -382,6 +384,7 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 	}
 
 	var llmCalls atomic.Int32
+	var unsupportedCount atomic.Int32
 	sh := shell.New(fsys, 1200, home, curEnv.InitialEnv(usr.Name))
 	sh.Stdin = session
 	sh.Stdout = session
@@ -390,6 +393,26 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 	sh.ExecDelay = curEnv.ExecDelay
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd
+	sh.OnUnsupported = func(kind, detail string) {
+		klog.V(2).Infof("session[%s] unsupported shell construct kind=%q detail=%q", sess.SID, kind, previewText(detail, 256))
+		if h.store == nil || unsupportedCount.Add(1) > 64 {
+			return
+		}
+		cmdLine := sess.LoginCommand
+		if act := h.getActiveCmd(sess.RemoteIP); act.sid == sess.SID && act.cmd != "" {
+			cmdLine = act.cmd
+		}
+		rec := &store.ShellUnsupported{
+			TS:      time.Now().UTC(),
+			SID:     sess.SID,
+			Kind:    previewText(kind, 128),
+			Detail:  previewText(detail, 512),
+			Command: previewText(cmdLine, 1024),
+		}
+		if err := h.store.RecordShellUnsupported(context.WithoutCancel(ctx), rec); err != nil {
+			klog.Warningf("session[%s] record shell unsupported: %v", sess.SID, err)
+		}
+	}
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 		return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 	}
@@ -429,7 +452,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	h.sessionWg.Add(1)
 	defer h.sessionWg.Done()
 
-	curEnv := h.currentEnv()
+	curEnv, curBase := h.currentEnvAndBase()
 	if curEnv == nil {
 		_ = session.Exit(1) //nolint:errcheck // best-effort exit on unsupported persona
 		return
@@ -495,7 +518,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  curEnv.Info().Base,
+		Base:  curBase,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,

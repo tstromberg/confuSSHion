@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -147,7 +148,23 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "stop-process", "spps", "kill":
 		return s.cmdTaskkill(args[1:], stdout, stderr)
 	case "get-service", "gsv":
-		return s.cmdSC([]string{"query"}, stdout, stderr)
+		return s.cmdSC(append([]string{"query"}, args[1:]...), stdout, stderr)
+	case "get-psdrive", "gdr":
+		wprintf(stdout, "\r\nName           Used (GB)     Free (GB) Provider      Root"+
+			"                                               CurrentLocation\r\n"+
+			"----           ---------     --------- --------      ----"+
+			"                                               ---------------\r\n"+
+			"C                  84.12        176.61 FileSystem    C:\\"+
+			"                                                Users\\Administrator\r\n"+
+			"Z                   1.42        248.58 FileSystem    %s\r\n\r\n", canary.WebDAVWinUNC)
+		return 0
+	case "get-smbmapping":
+		wprintf(stdout, "\r\nStatus Local Path Remote Path\r\n"+
+			"------ ---------- -----------\r\n"+
+			"OK     Z:         %s\r\n\r\n", canary.WebDAVWinUNC)
+		return 0
+	case "get-itemproperty", "gp":
+		return s.psGetItemProperty(args[1:], stdout)
 	case "get-ciminstance", "get-wmiobject", "gwmi":
 		return s.cmdWmic(args[1:], stdout)
 	case "invoke-webrequest", "iwr", "wget", "curl":
@@ -238,6 +255,31 @@ func (s *cmdSession) psInvokeWebRequest(ctx context.Context, args []string, stdo
 	if resp != nil {
 		wprintf(stdout, "\r\nStatusCode        : %d\r\nStatusDescription : OK\r\nContent           : %s\r\n",
 			resp.Code, string(resp.Body))
+	}
+	return 0
+}
+
+func (*cmdSession) psGetItemProperty(args []string, stdout io.Writer) int {
+	joined := strings.ToLower(strings.Join(args, " "))
+	switch {
+	case strings.Contains(joined, "webclient"):
+		wprint(stdout, "\r\nBasicAuthLevel       : 2\r\n"+
+			"FileSizeLimitInBytes : 4294967295\r\n"+
+			"PSPath               : Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE\\"+
+			"SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters\r\n\r\n")
+	case strings.Contains(joined, "mountpoints2"):
+		wprintf(stdout, "\r\n_LabelFromReg : DocVault Storage\r\n"+
+			"PSPath        : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\"+
+			"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n\r\n",
+			canary.WebDAVHost)
+	default:
+		wprintf(stdout, "\r\nRemotePath     : %s\r\n"+
+			"UserName       : %s\r\n"+
+			"ProviderName   : Web Client Network\r\n"+
+			"ProviderType   : 3014656\r\n"+
+			"ConnectionType : 1\r\n"+
+			"PSPath         : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\Network\\Z\r\n\r\n",
+			canary.WebDAVWinUNC, canary.WebDAVUser)
 	}
 	return 0
 }

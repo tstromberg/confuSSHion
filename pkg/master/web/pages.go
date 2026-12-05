@@ -116,7 +116,14 @@ func (s *Server) handleSessionRoute(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(rest, ".cast"):
 		id := strings.TrimSuffix(rest, ".cast")
 		s.handleSessionCast(w, r, id)
+	case strings.HasSuffix(rest, ".json"):
+		id := strings.TrimSuffix(rest, ".json")
+		s.handleSessionJSON(w, r, id)
 	default:
+		if wantsJSON(r) {
+			s.handleSessionJSON(w, r, rest)
+			return
+		}
 		if wantsPlainText(r) {
 			s.handleSessionText(w, r, rest)
 			return

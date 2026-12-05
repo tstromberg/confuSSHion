@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS events (
 	login_sid  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, id);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts DESC, id DESC);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
 	session_id UNINDEXED,
@@ -241,6 +242,43 @@ CREATE TABLE IF NOT EXISTS missing_cmd_stats (
 	count   INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (os, command)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS llm_fallbacks (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	login_sid      TEXT NOT NULL DEFAULT '',
+	ts             INTEGER NOT NULL,
+	env            TEXT NOT NULL DEFAULT '',
+	os             TEXT NOT NULL DEFAULT '',
+	path           TEXT NOT NULL,
+	args           TEXT NOT NULL DEFAULT '',
+	command        TEXT NOT NULL DEFAULT '',
+	is_base_binary INTEGER NOT NULL DEFAULT 0,
+	cached         INTEGER NOT NULL DEFAULT 0,
+	elapsed_ms     INTEGER NOT NULL DEFAULT 0,
+	exit_code      INTEGER NOT NULL DEFAULT 0,
+	stdout         TEXT NOT NULL DEFAULT '',
+	stderr         TEXT NOT NULL DEFAULT '',
+	error          TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_llm_fb_ts ON llm_fallbacks(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_llm_fb_env_path ON llm_fallbacks(env, path);
+CREATE INDEX IF NOT EXISTS idx_llm_fb_sess ON llm_fallbacks(session_id, login_sid);
+
+CREATE TABLE IF NOT EXISTS shell_unsupported (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	login_sid  TEXT NOT NULL DEFAULT '',
+	ts         INTEGER NOT NULL,
+	env        TEXT NOT NULL DEFAULT '',
+	os         TEXT NOT NULL DEFAULT '',
+	kind       TEXT NOT NULL,
+	detail     TEXT NOT NULL DEFAULT '',
+	command    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_shell_unsup_ts ON shell_unsupported(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_shell_unsup_env_kind ON shell_unsupported(env, kind);
+CREATE INDEX IF NOT EXISTS idx_shell_unsup_sess ON shell_unsupported(session_id, id);
 
 CREATE TABLE IF NOT EXISTS canary_hits (
 	id              INTEGER PRIMARY KEY AUTOINCREMENT,

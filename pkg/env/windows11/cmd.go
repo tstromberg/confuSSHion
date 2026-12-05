@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -259,6 +260,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdSchtasks(args[1:], stdout)
 	case "reg":
 		return s.cmdReg(args[1:], stdout)
+	case "cmdkey":
+		return s.cmdCmdkey(args[1:], stdout)
+	case "vaultcmd":
+		return s.cmdVaultcmd(args[1:], stdout)
 	case "netsh":
 		return s.cmdNetsh(args[1:], stdout)
 	case "findstr":
@@ -728,10 +733,32 @@ func (s *cmdSession) cmdTaskkill(args []string, stdout, stderr io.Writer) int {
 func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		wprint(stdout, "The syntax of this command is:\r\n"+
-			"NET [ ACCOUNTS | COMPUTER | CONFIG | LOCALGROUP | SHARE | START | STOP | USER | VIEW ]\r\n")
+			"NET [ ACCOUNTS | COMPUTER | CONFIG | LOCALGROUP | SHARE | START | STOP | USE | USER | VIEW ]\r\n")
 		return 0
 	}
 	switch strings.ToLower(args[0]) {
+	case "use":
+		if len(args) == 1 {
+			wprintf(stdout, "New connections will be remembered.\r\n\r\n\r\n"+
+				"Status       Local     Remote                    Network\r\n\r\n"+
+				"-------------------------------------------------------------------------------\r\n"+
+				"OK           Z:        %s\r\n"+
+				"                                                 Web Client Network\r\n"+
+				"The command completed successfully.\r\n\r\n", canary.WebDAVWinUNC)
+			return 0
+		}
+		if len(args) == 2 && strings.EqualFold(args[1], "z:") {
+			wprintf(stdout, "Local name        Z:\r\n"+
+				"Remote name       %s\r\n"+
+				"Resource type     Disk\r\n"+
+				"Status            OK\r\n"+
+				"# Opens           0\r\n"+
+				"# Connections     1\r\n"+
+				"The command completed successfully.\r\n", canary.WebDAVWinUNC)
+			return 0
+		}
+		wprint(stdout, "The command completed successfully.\r\n")
+		return 0
 	case "user":
 		if len(args) >= 3 {
 			if !strings.HasPrefix(args[1], "/") && !strings.HasPrefix(args[2], "/") && args[2] != "*" {
@@ -777,6 +804,13 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 	case strings.Contains(joined, "operatingsystem") || strings.Contains(joined, " os") || joined == "os":
 		wprintf(stdout, "Caption                     Version         \r\n"+
 			"Microsoft Windows 11 Pro    %s  \r\n", winVersionFull)
+	case strings.Contains(joined, "netuse") || strings.Contains(joined, "mappedlogicaldisk"):
+		wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
+			"Z:         %s  %s      OK      \r\n", canary.WebDAVWinUNC, canary.WebDAVUser)
+	case strings.Contains(joined, "logicaldisk"):
+		wprintf(stdout, "DeviceID  DriveType  ProviderName                                \r\n"+
+			"C:        3                                                      \r\n"+
+			"Z:        4          %s  \r\n", canary.WebDAVWinUNC)
 	default:
 		wprintf(stdout, "Domain     Name            \r\n%s  %s  \r\n", s.env.Config.Domain, s.env.Config.Hostname)
 	}
@@ -792,8 +826,17 @@ func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
 	sub := strings.ToLower(args[0])
 	switch sub {
 	case "query":
+		if len(args) >= 2 && strings.EqualFold(args[1], "webclient") {
+			wprint(stdout, "\r\nSERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
+				"        TYPE               : 30  WIN32\r\n"+
+				"        STATE              : 4  RUNNING\r\n")
+			return 0
+		}
 		wprint(stdout, "\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
 			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
+			"        STATE              : 4  RUNNING\r\n\r\n"+
+			"SERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
+			"        TYPE               : 30  WIN32\r\n"+
 			"        STATE              : 4  RUNNING\r\n")
 		for _, vp := range shell.ListProcs(s.fsys) {
 			if vp.Unit != "" {
@@ -846,10 +889,106 @@ func (*cmdSession) cmdReg(args []string, stdout io.Writer) int {
 		wprint(stdout, "The operation completed successfully.\r\n")
 		return 0
 	}
+	joined := strings.ToLower(strings.Join(args, " "))
+	switch {
+	case strings.Contains(joined, `network`):
+		wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Network\\Z\r\n"+
+			"    RemotePath    REG_SZ    %s\r\n"+
+			"    UserName    REG_SZ    %s\r\n"+
+			"    ProviderName    REG_SZ    Web Client Network\r\n"+
+			"    ProviderType    REG_DWORD    0x2e0000\r\n"+
+			"    ConnectionType    REG_DWORD    0x1\r\n", canary.WebDAVWinUNC, canary.WebDAVUser)
+		return 0
+	case strings.Contains(joined, "mountpoints2"):
+		wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n"+
+			"    _LabelFromReg    REG_SZ    DocVault Storage\r\n", canary.WebDAVHost)
+		return 0
+	case strings.Contains(joined, "webclient"):
+		wprint(stdout, "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters\r\n"+
+			"    BasicAuthLevel    REG_DWORD    0x2\r\n"+
+			"    FileSizeLimitInBytes    REG_DWORD    0xffffffff\r\n")
+		return 0
+	default:
+	}
 	wprintf(stdout, "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n"+
 		"    ProductName    REG_SZ    Microsoft Windows 11 Pro\r\n"+
 		"    CurrentBuild   REG_SZ    %s\r\n", winBuildNumber)
 	return 0
+}
+
+func (*cmdSession) cmdCmdkey(args []string, stdout io.Writer) int {
+	if len(args) == 0 {
+		wprint(stdout, "\r\nCreates, displays and deletes stored user names and passwords.\r\n\r\n"+
+			"The syntax of this command is:\r\n\r\n"+
+			"CMDKEY [{/add | /generic}:targetname {/smartcard | /user:username {/pass{:password}}}"+
+			" | /delete{:targetname | /ras} | /list{:targetname}]\r\n")
+		return 0
+	}
+	joined := strings.ToLower(strings.Join(args, " "))
+	switch {
+	case strings.Contains(joined, "/add") || strings.Contains(joined, "/generic"):
+		wprint(stdout, "\r\nCMDKEY: Credential added successfully.\r\n")
+		return 0
+	case strings.Contains(joined, "/delete"):
+		wprint(stdout, "\r\nCMDKEY: Credential deleted successfully.\r\n")
+		return 0
+	default:
+		wprintf(stdout, "\r\nCurrently stored credentials:\r\n\r\n"+
+			"    Target: Domain:target=%s\r\n"+
+			"    Type: Generic\r\n"+
+			"    User: %s\r\n\r\n"+
+			"    Target: LegacyGeneric:target=%s/\r\n"+
+			"    Type: Generic\r\n"+
+			"    User: %s\r\n\r\n",
+			canary.WebDAVHost, canary.WebDAVUser, canary.WebDAVURL, canary.WebDAVUser)
+		return 0
+	}
+}
+
+func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
+	joined := strings.ToLower(strings.Join(args, " "))
+	winHome := vfsToWin(s.cwd)
+	if home, ok := s.lookupEnv("USERPROFILE"); ok && home != "" {
+		winHome = home
+	}
+	switch {
+	case strings.Contains(joined, "/listcreds"):
+		if strings.Contains(joined, "windows") {
+			wprintf(stdout, "\r\nVault: Windows Credentials\r\n\r\n"+
+				"Credential:\r\n"+
+				"  Type: Generic Credential\r\n"+
+				"  Resource: %s\r\n"+
+				"  Identity: %s\r\n"+
+				"  PackageSid: (null)\r\n"+
+				"  LastWritten: 11/21/2026 1:27:00 PM\r\n\r\n",
+				canary.WebDAVWinUNC, canary.WebDAVUser)
+			return 0
+		}
+		wprintf(stdout, "\r\nVault: Web Credentials\r\n\r\n"+
+			"Credential:\r\n"+
+			"  Type: Windows Web Password Credential\r\n"+
+			"  Resource: %s/\r\n"+
+			"  Identity: %s\r\n"+
+			"  PackageSid: (null)\r\n"+
+			"  LastWritten: 11/21/2026 1:27:00 PM\r\n\r\n",
+			canary.WebDAVURL, canary.WebDAVUser)
+		return 0
+	case strings.Contains(joined, "/listschema"):
+		wprint(stdout, "\r\nVault schema:\r\n"+
+			"  {3ccd5499-87a8-4b10-a215-608888dd3b55} Windows Web Password Credential\r\n"+
+			"  {e69d7838-91b5-4fc9-89d5-230d4d4cc2bc} Windows Domain Password Credential\r\n\r\n")
+		return 0
+	default:
+		wprintf(stdout, "\r\nCurrently available vaults:\r\n\r\n"+
+			"Vault: Web Credentials (4bf4c442-9b8a-41a0-b380-dd4a704ddb28)\r\n"+
+			"  Location: %s\\AppData\\Local\\Microsoft\\Vault\\4BF4C442-9B8A-41A0-B380-DD4A704DDB28\r\n"+
+			"  Credentials: 1\r\n\r\n"+
+			"Vault: Windows Credentials (df9d8cd0-1501-11d1-8c7a-00c04fc297eb)\r\n"+
+			"  Location: %s\\AppData\\Roaming\\Microsoft\\Vault\\DF9D8CD0-1501-11D1-8C7A-00C04FC297EB\r\n"+
+			"  Credentials: 1\r\n\r\n",
+			winHome, winHome)
+		return 0
+	}
 }
 
 func (*cmdSession) cmdNetsh(args []string, stdout io.Writer) int {

@@ -128,3 +128,121 @@ func TestUbuntuCheckELF(t *testing.T) {
 		t.Errorf("riscv64 ELF error = %q, want Exec format error", msg)
 	}
 }
+
+func TestUbuntuBotSessionFidelity(t *testing.T) {
+	_, sh, outBuf, errBuf := newTestShell(t)
+
+	// 1. Native getent pipeline from session 3a0663ffcbb2-2-8a07 (no LLM fallback).
+	code, stdout, stderr := run(t, sh, outBuf, errBuf,
+		`getent passwd | grep -E ':/bin/|:/usr/bin/|:/usr/sbin/' | cut -d: -f1,6 | grep -v '^root:'`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("getent passwd pipeline => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	for _, want := range []string{"ubuntu:/home/ubuntu", "mlops:/home/mlops"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("getent passwd pipeline missing %q in:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "root:/root") {
+		t.Errorf("getent passwd pipeline should exclude root, got:\n%s", stdout)
+	}
+
+	// getent key lookups and error codes.
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `getent passwd ubuntu`); code != 0 || !strings.HasPrefix(stdout, "ubuntu:x:1000:") {
+		t.Errorf("getent passwd ubuntu => code=%d stdout=%q", code, stdout)
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `getent passwd nonexistent`); code != 2 || stdout != "" {
+		t.Errorf("getent passwd nonexistent => code=%d stdout=%q, want code=2 empty", code, stdout)
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `getent hosts ml-node-01`); code != 0 || !strings.Contains(stdout, "10.32.4.18") {
+		t.Errorf("getent hosts ml-node-01 => code=%d stdout=%q", code, stdout)
+	}
+	if code, _, stderr = run(t, sh, outBuf, errBuf, `getent bogusdb`); code != 1 || !strings.Contains(stderr, "Unknown database") {
+		t.Errorf("getent bogusdb => code=%d stderr=%q", code, stderr)
+	}
+
+	// 2. ls -la / and stat -c %A /tmp POSIX mode strings, total, . and ..
+	code, stdout, stderr = run(t, sh, outBuf, errBuf, `ls -la /`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("ls -la / => code=%d stderr=%q", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "total ") {
+		t.Errorf("ls -la / missing 'total ' header:\n%s", stdout)
+	}
+	for _, bad := range []string{"Lrwx", "dtrwx"} {
+		if strings.Contains(stdout, bad) {
+			t.Errorf("ls -la / leaked Go FileMode artifact %q:\n%s", bad, stdout)
+		}
+	}
+	for _, want := range []string{"lrwxrwxrwx", "drwxrwxrwt", " .\n", " ..\n"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("ls -la / missing %q:\n%s", want, stdout)
+		}
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `stat -c %A /tmp`); code != 0 || stdout != "drwxrwxrwt\n" {
+		t.Errorf("stat -c %%A /tmp => code=%d stdout=%q, want drwxrwxrwt", code, stdout)
+	}
+
+	// 3. Debian/Ubuntu which: silent exit 1 when missing.
+	if code, stdout, stderr = run(t, sh, outBuf, errBuf, `which yum 2>/dev/null`); code != 1 || stdout != "" || stderr != "" {
+		t.Errorf("which yum => code=%d stdout=%q stderr=%q, want code=1 empty", code, stdout, stderr)
+	}
+	if code, stdout, stderr = run(t, sh, outBuf, errBuf, `which apt 2>/dev/null`); code != 0 || stdout != "/usr/bin/apt\n" || stderr != "" {
+		t.Errorf("which apt => code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	// 4. time dd if=/dev/zero of=/tmp/test bs=1M count=10 2>&1
+	code, stdout, stderr = run(t, sh, outBuf, errBuf, `time dd if=/dev/zero of=/tmp/test bs=1M count=10 2>&1`)
+	if code != 0 {
+		t.Fatalf("time dd => code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	for _, want := range []string{"10+0 records in", "10+0 records out", "10485760 bytes (10 MB, 10 MiB) copied,", " s, "} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("time dd stdout missing %q:\nstdout=%q\nstderr=%q", want, stdout, stderr)
+		}
+	}
+	for _, want := range []string{"real\t0m", "user\t0m", "sys\t0m"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("time dd stderr missing %q:\nstderr=%q", want, stderr)
+		}
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `stat -c %s /tmp/test && rm -f /tmp/test`); code != 0 || stdout != "10485760\n" {
+		t.Errorf("dd file size => code=%d stdout=%q", code, stdout)
+	}
+	// dd status=noxfer omits throughput line.
+	if code, _, stderr = run(t, sh, outBuf, errBuf, `dd if=/dev/zero of=/dev/null bs=1K count=4 status=noxfer`); code != 0 ||
+		!strings.Contains(stderr, "4+0 records out") || strings.Contains(stderr, "copied") {
+		t.Errorf("dd status=noxfer => code=%d stderr=%q", code, stderr)
+	}
+
+	// 5. netstat -tulpn respects -l (only servers, no ESTABLISHED) and matches ps/ss.
+	code, stdout, stderr = run(t, sh, outBuf, errBuf, `netstat -tulpn`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("netstat -tulpn => code=%d stderr=%q", code, stderr)
+	}
+	if strings.Contains(stdout, "ESTABLISHED") {
+		t.Errorf("netstat -tulpn must not list ESTABLISHED:\n%s", stdout)
+	}
+	for _, want := range []string{"(only servers)", "0.0.0.0:22", "127.0.0.1:8000", "127.0.0.53:53", "618/systemd-resolve"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("netstat -tulpn missing %q:\n%s", want, stdout)
+		}
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `netstat -an`); code != 0 || !strings.Contains(stdout, "ESTABLISHED") {
+		t.Errorf("netstat -an missing ESTABLISHED:\n%s", stdout)
+	}
+
+	// 6. ps aux realism: truncated long username, matching PIDs, 0:00 for fresh ps, ? TTY on non-interactive exec.
+	code, stdout, stderr = run(t, sh, outBuf, errBuf, `ps aux`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("ps aux => code=%d stderr=%q", code, stderr)
+	}
+	for _, want := range []string{"systemd+", "1014", "1140", "0:00 ps aux"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("ps aux missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "pts/0") {
+		t.Errorf("non-interactive ps aux should not claim pts/0:\n%s", stdout)
+	}
+}

@@ -76,7 +76,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdFind, "/usr/bin/find")
 	reg(cmdFile, "/usr/bin/file")
 	reg(cmdStrings, "/usr/bin/strings")
-	reg(cmdDD, "/usr/bin/dd", "/usr/gnu/bin/dd")
+	reg(cmdDD, "/usr/bin/dd")
+	reg(CmdGNUDD, "/usr/gnu/bin/dd")
 	reg(cmdTar, "/usr/sbin/tar")
 	reg(cmdGzip, "/usr/bin/gzip")
 	reg(cmdGunzip, "/usr/bin/gunzip")
@@ -106,6 +107,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id", "/usr/gnu/bin/id")
 	reg(cmdWhoami, "/usr/bin/whoami", "/usr/bin/logname", "/usr/gnu/bin/whoami", "/usr/gnu/bin/logname")
 	reg(cmdGroups, "/usr/bin/groups", "/usr/gnu/bin/groups")
+	reg(cmdGetent, "/usr/bin/getent")
 	reg(e.cmdWho, "/usr/bin/who", "/usr/gnu/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdPs, "/usr/bin/ps")
@@ -262,13 +264,13 @@ func cmdWhich(_ context.Context, p *shell.Proc) int {
 		}
 		found := ""
 		if strings.Contains(name, "/") {
-			if n, err := p.Sh.FS.Stat(p.Abs(name)); err == nil && n.Mode.IsRegular() {
+			if n, err := p.Sh.FS.Stat(p.Abs(name)); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
 				found = name
 			}
 		} else {
 			for _, dir := range dirs {
 				cand := path.Join(dir, name)
-				if n, err := p.Sh.FS.Stat(cand); err == nil && n.Mode.IsRegular() {
+				if n, err := p.Sh.FS.Stat(cand); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
 					found = cand
 					break
 				}

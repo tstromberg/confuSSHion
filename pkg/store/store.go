@@ -129,6 +129,33 @@ CREATE TABLE IF NOT EXISTS llm_cache (
 	created_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS llm_fallbacks (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	sid            TEXT NOT NULL REFERENCES sessions(sid) ON DELETE CASCADE,
+	ts             INTEGER NOT NULL,
+	path           TEXT NOT NULL,
+	args           TEXT NOT NULL DEFAULT '',
+	command        TEXT NOT NULL DEFAULT '',
+	is_base_binary INTEGER NOT NULL DEFAULT 0,
+	cached         INTEGER NOT NULL DEFAULT 0,
+	elapsed_ms     INTEGER NOT NULL DEFAULT 0,
+	exit_code      INTEGER NOT NULL DEFAULT 0,
+	stdout         TEXT NOT NULL DEFAULT '',
+	stderr         TEXT NOT NULL DEFAULT '',
+	error          TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_llm_fallbacks_sid ON llm_fallbacks(sid, id);
+
+CREATE TABLE IF NOT EXISTS shell_unsupported (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	sid     TEXT NOT NULL REFERENCES sessions(sid) ON DELETE CASCADE,
+	ts      INTEGER NOT NULL,
+	kind    TEXT NOT NULL,
+	detail  TEXT NOT NULL DEFAULT '',
+	command TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_shell_unsupported_sid ON shell_unsupported(sid, id);
+
 CREATE TABLE IF NOT EXISTS sample_refs (
 	id      INTEGER PRIMARY KEY AUTOINCREMENT,
 	sha256  BLOB NOT NULL REFERENCES blobs(sha256) ON DELETE CASCADE,
@@ -209,6 +236,35 @@ type Event struct {
 	Output   string
 	ID       int64
 	ExitCode int
+}
+
+// LLMFallback records one command execution handled by the LLM fallback
+// (either served from llm_cache or via a live LLM request).
+type LLMFallback struct {
+	TS           time.Time
+	SID          string
+	Path         string
+	Args         string
+	Command      string
+	Stdout       string
+	Stderr       string
+	Error        string
+	ID           int64
+	ElapsedMS    int64
+	ExitCode     int
+	IsBaseBinary bool
+	Cached       bool
+}
+
+// ShellUnsupported records one shell syntax/feature construct encountered that
+// the evaluator does not yet handle (from shell.Shell.OnUnsupported).
+type ShellUnsupported struct {
+	TS      time.Time
+	SID     string
+	Kind    string
+	Detail  string
+	Command string
+	ID      int64
 }
 
 // AuthAttempt describes a login attempt (password, keyboard-interactive, or
@@ -1115,6 +1171,115 @@ func (s *Store) PutCache(ctx context.Context, key, response string) error {
 		return fmt.Errorf("put cache: %w", err)
 	}
 	return nil
+}
+
+// RecordLLMFallback appends a per-program LLM fallback record for a session.
+func (s *Store) RecordLLMFallback(ctx context.Context, rec *LLMFallback) error {
+	if rec == nil || rec.SID == "" {
+		return nil
+	}
+	ts := rec.TS.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	isBase := 0
+	if rec.IsBaseBinary {
+		isBase = 1
+	}
+	cached := 0
+	if rec.Cached {
+		cached = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO llm_fallbacks (
+			sid, ts, path, args, command, is_base_binary, cached,
+			elapsed_ms, exit_code, stdout, stderr, error
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		rec.SID, ts.Unix(), rec.Path, rec.Args, rec.Command, isBase, cached,
+		rec.ElapsedMS, rec.ExitCode, rec.Stdout, rec.Stderr, rec.Error,
+	)
+	if err != nil {
+		return fmt.Errorf("record llm fallback: %w", err)
+	}
+	return nil
+}
+
+// ListLLMFallbacksBySession returns all LLM fallback records recorded for sid.
+func (s *Store) ListLLMFallbacksBySession(ctx context.Context, sid string) ([]LLMFallback, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sid, ts, path, args, command, is_base_binary, cached,
+		       elapsed_ms, exit_code, stdout, stderr, error
+		FROM llm_fallbacks
+		WHERE sid = ?
+		ORDER BY id`, sid)
+	if err != nil {
+		return nil, fmt.Errorf("list llm fallbacks for %s: %w", sid, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []LLMFallback
+	for rows.Next() {
+		var rec LLMFallback
+		var tsUnix int64
+		var isBase, cached int
+		err := rows.Scan(
+			&rec.ID, &rec.SID, &tsUnix, &rec.Path, &rec.Args, &rec.Command,
+			&isBase, &cached, &rec.ElapsedMS, &rec.ExitCode, &rec.Stdout, &rec.Stderr, &rec.Error,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan llm fallback: %w", err)
+		}
+		rec.TS = time.Unix(tsUnix, 0).UTC()
+		rec.IsBaseBinary = isBase != 0
+		rec.Cached = cached != 0
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// RecordShellUnsupported appends an unsupported shell construct observation for a session.
+func (s *Store) RecordShellUnsupported(ctx context.Context, rec *ShellUnsupported) error {
+	if rec == nil || rec.SID == "" || rec.Kind == "" {
+		return nil
+	}
+	ts := rec.TS.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO shell_unsupported (sid, ts, kind, detail, command)
+		VALUES (?, ?, ?, ?, ?)`,
+		rec.SID, ts.Unix(), rec.Kind, rec.Detail, rec.Command,
+	)
+	if err != nil {
+		return fmt.Errorf("record shell unsupported: %w", err)
+	}
+	return nil
+}
+
+// ListShellUnsupportedBySession returns all unsupported shell constructs recorded for sid.
+func (s *Store) ListShellUnsupportedBySession(ctx context.Context, sid string) ([]ShellUnsupported, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, sid, ts, kind, detail, command
+		FROM shell_unsupported
+		WHERE sid = ?
+		ORDER BY id`, sid)
+	if err != nil {
+		return nil, fmt.Errorf("list shell unsupported for %s: %w", sid, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []ShellUnsupported
+	for rows.Next() {
+		var rec ShellUnsupported
+		var tsUnix int64
+		if err := rows.Scan(&rec.ID, &rec.SID, &tsUnix, &rec.Kind, &rec.Detail, &rec.Command); err != nil {
+			return nil, fmt.Errorf("scan shell unsupported: %w", err)
+		}
+		rec.TS = time.Unix(tsUnix, 0).UTC()
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }
 
 // GetSyncState retrieves a persisted sync cursor value by key.

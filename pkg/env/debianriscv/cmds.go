@@ -24,9 +24,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/mawk", "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	if fn := portable["which"]; fn != nil {
-		reg(fn, "/usr/bin/which.debianutils")
-	}
+	reg(cmdWhichSilent, "/usr/bin/which", "/bin/which", "/usr/bin/which.debianutils")
 	if fn := portable["less"]; fn != nil {
 		reg(fn, "/usr/bin/pager")
 	}
@@ -39,6 +37,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(e.cmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(cmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
 	// Linux & RISC-V system recon commands.
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")

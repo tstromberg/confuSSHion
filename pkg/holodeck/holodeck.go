@@ -23,6 +23,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
+	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
@@ -165,6 +166,7 @@ type Holodeck struct {
 	llm             *llm.Client
 	store           *store.Store
 	env             env.Persona
+	base            *vfs.Base
 	onCommand       func(sess *store.Session, cmd string)
 	onSample        func(path, sourceURL string, sha256, data []byte)
 	onSessionEnd    func(sess *store.Session)
@@ -195,8 +197,11 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		persona = cfg.Solaris
 	}
 	var p personality.Personality
+	var seededBase *vfs.Base
 	if persona == nil {
 		p = personality.New(cfg.NodeConfig)
+	} else {
+		seededBase = canary.SeedBase(persona.Info())
 	}
 
 	behavior := cfg.AuthBehavior
@@ -236,6 +241,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		llm:             cfg.LLM,
 		store:           cfg.Store,
 		env:             persona,
+		base:            seededBase,
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
 		onSessionEnd:    cfg.OnSessionEnd,
@@ -303,12 +309,15 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 	h.env = persona
 	if persona != nil {
 		info := persona.Info()
+		h.base = canary.SeedBase(info)
 		if info.Name != "" {
 			h.nc.OS = info.Name
 		}
 		if info.Hostname != "" {
 			h.nc.Hostname = info.Hostname
 		}
+	} else {
+		h.base = nil
 	}
 	clear(h.overlays)
 	clear(h.ipAuthAttempts)
@@ -323,6 +332,17 @@ func (h *Holodeck) currentEnv() env.Persona {
 	cur := h.env
 	h.mu.Unlock()
 	return cur
+}
+
+func (h *Holodeck) currentEnvAndBase() (env.Persona, *vfs.Base) {
+	h.mu.Lock()
+	cur := h.env
+	base := h.base
+	h.mu.Unlock()
+	if base == nil && cur != nil {
+		base = cur.Info().Base
+	}
+	return cur, base
 }
 
 func (h *Holodeck) currentOS() string {

@@ -90,6 +90,42 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 	return &Base{nodes: nodes, kids: kids}, nil
 }
 
+// WithNodes returns a new Base containing all nodes from b plus extra,
+// creating any missing intermediate parent directories automatically without
+// mutating b.
+func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
+	if b == nil || len(extra) == 0 {
+		return b, nil
+	}
+	merged := make(map[string]*Node, len(b.nodes)+len(extra))
+	maps.Copy(merged, b.nodes)
+	for rawPath, node := range extra {
+		p := path.Clean(rawPath)
+		if !path.IsAbs(p) || p == "/" {
+			return nil, fmt.Errorf("%q is not a valid non-root absolute path", rawPath)
+		}
+		var missing []string
+		for cur := path.Dir(p); cur != "/" && merged[cur] == nil; cur = path.Dir(cur) {
+			missing = append(missing, cur)
+		}
+		for _, dir := range slices.Backward(missing) {
+			dirMode := fs.ModeDir | 0o755
+			if base := path.Base(dir); base == ".ssh" || base == ".kube" || base == "wireguard" || base == ".davfs2" || base == "rclone" {
+				dirMode = fs.ModeDir | 0o700
+			}
+			merged[dir] = &Node{
+				Mode:  dirMode,
+				Owner: node.Owner,
+				Group: node.Group,
+				MTime: node.MTime,
+				Size:  512,
+			}
+		}
+		merged[p] = node
+	}
+	return NewBase(merged)
+}
+
 // Overlay holds one tenant's changes to a base tree.
 type Overlay struct {
 	nodes            map[string]*Node // a nil node marks a deleted base path

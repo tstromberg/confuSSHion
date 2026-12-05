@@ -109,12 +109,22 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 	}
 
 	sess := &store.Session{
-		SID:      "sess-llm",
-		RemoteIP: "203.0.113.55",
+		SID:       "sess-llm",
+		Env:       "solaris11",
+		Hostname:  "t4-gw01",
+		OS:        "Solaris 11.2",
+		Arch:      "sparc64",
+		User:      "root",
+		RemoteIP:  "203.0.113.55",
+		StartTime: time.Now().UTC(),
 		Events: []store.Event{
 			{TS: time.Now().UTC(), Kind: "cmd", Input: "uname -a", Output: "SunOS t4-gw01 5.11 11.2 sun4v\n", ExitCode: 0},
 		},
 	}
+	if err := st.SaveSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	h.setActiveCmd(sess.RemoteIP, sess.SID, "netstat -s")
 
 	// 1. Stock base binary (netstat -s) -> hits LLM once, caches in SQLite.
 	var stdout, stderr bytes.Buffer
@@ -170,6 +180,7 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 			t.Errorf("LLM prompt missing Atomdrift behavior %q: %s", wantTrait, lastPrompt)
 		}
 	}
+
 	if strings.Contains(lastPrompt, "objectives/fourth/ignored") {
 		t.Errorf("LLM prompt should include only top 3 Atomdrift behaviors")
 	}
@@ -178,6 +189,27 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 	}
 	if shadowData, err := fsys.ReadFile("/etc/shadow"); err == nil && string(shadowData) == "blocked" {
 		t.Errorf("/etc/shadow should NOT be overwritten by simulated LLM files")
+	}
+	verifyRecordedLLMFallbacks(t, st, sess.SID)
+}
+
+func verifyRecordedLLMFallbacks(t *testing.T, st *store.Store, sid string) {
+	t.Helper()
+	fbs, err := st.ListLLMFallbacksBySession(t.Context(), sid)
+	if err != nil {
+		t.Fatalf("ListLLMFallbacksBySession: %v", err)
+	}
+	if len(fbs) != 3 {
+		t.Fatalf("recorded llm fallbacks = %d, want 3: %+v", len(fbs), fbs)
+	}
+	if fbs[0].Path != "/usr/bin/netstat" || !fbs[0].IsBaseBinary || fbs[0].Cached || fbs[0].Command != "netstat -s" {
+		t.Errorf("fallback[0] = %+v", fbs[0])
+	}
+	if fbs[1].Path != "/usr/bin/netstat" || !fbs[1].IsBaseBinary || !fbs[1].Cached {
+		t.Errorf("fallback[1] = %+v, want cached base binary", fbs[1])
+	}
+	if fbs[2].Path != "/tmp/probe.py" || fbs[2].IsBaseBinary || fbs[2].ExitCode != 2 {
+		t.Errorf("fallback[2] = %+v, want non-base exit 2", fbs[2])
 	}
 }
 

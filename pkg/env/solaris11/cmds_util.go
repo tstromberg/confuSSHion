@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -682,6 +683,229 @@ func cmdStrip(_ context.Context, proc *shell.Proc) int {
 		if !bytes.HasPrefix(data, []byte("\x7fELF")) {
 			proc.Errorf("strip: %s: invalid file type", f)
 			status = 1
+		}
+	}
+	return status
+}
+
+// cmdGetent implements getent(1), querying /etc databases directly from VFS so
+// enumeration commands like `getent passwd` or `getent hosts` run natively
+// without falling back to the LLM.
+func cmdGetent(_ context.Context, p *shell.Proc) int {
+	var pos []string
+	endOpts := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") {
+			if (arg == "-s" || arg == "--service") && i+1 < len(p.Args) {
+				i++
+			}
+			continue
+		}
+		pos = append(pos, arg)
+	}
+	if len(pos) == 0 {
+		p.Errorf("Usage: getent [OPTION...] database [key ...]")
+		return 1
+	}
+
+	db := pos[0]
+	keys := pos[1:]
+	switch db {
+	case "passwd":
+		return getentColonDB(p, "/etc/passwd", keys, []int{0, 2})
+	case "group":
+		return getentColonDB(p, "/etc/group", keys, []int{0, 2})
+	case "shadow":
+		return getentColonDB(p, "/etc/shadow", keys, []int{0})
+	case "hosts":
+		return getentHosts(p, keys, false)
+	case "ahosts", "ahostsv4", "ahostsv6":
+		return getentHosts(p, keys, true)
+	case "services":
+		return getentWhitespaceDB(p, "/etc/services", keys)
+	case "protocols":
+		return getentWhitespaceDB(p, "/etc/protocols", keys)
+	case "networks":
+		return getentWhitespaceDB(p, "/etc/networks", keys)
+	case "shells":
+		return getentLinesDB(p, "/etc/shells", keys)
+	default:
+		p.Errorf("Unknown database: %s", db)
+		return 1
+	}
+}
+
+func getentColonDB(p *shell.Proc, dbPath string, keys []string, matchCols []int) int {
+	raw, err := p.Sh.FS.ReadFile(dbPath)
+	if err != nil {
+		if len(keys) > 0 {
+			return 2
+		}
+		return 0
+	}
+	var lines []string
+	for line := range strings.Lines(string(raw)) {
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	if len(keys) == 0 {
+		for _, line := range lines {
+			p.Printf("%s\n", line)
+		}
+		return 0
+	}
+	status := 0
+	for _, key := range keys {
+		matched := false
+		for _, line := range lines {
+			fields := strings.Split(line, ":")
+			for _, col := range matchCols {
+				if col < len(fields) && fields[col] == key {
+					p.Printf("%s\n", line)
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			status = 2
+		}
+	}
+	return status
+}
+
+func getentHosts(p *shell.Proc, keys []string, ahosts bool) int {
+	raw, err := p.Sh.FS.ReadFile("/etc/hosts")
+	if err != nil {
+		if len(keys) > 0 {
+			return 2
+		}
+		return 0
+	}
+	type hostEntry struct {
+		ip    string
+		names []string
+	}
+	var entries []hostEntry
+	for line := range strings.Lines(string(raw)) {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		entries = append(entries, hostEntry{ip: fields[0], names: fields[1:]})
+	}
+	emit := func(e hostEntry) {
+		if ahosts {
+			p.Printf("%-15s STREAM %s\n%-15s DGRAM  \n%-15s RAW    \n", e.ip, e.names[0], e.ip, e.ip)
+			return
+		}
+		p.Printf("%-15s %s\n", e.ip, strings.Join(e.names, " "))
+	}
+	if len(keys) == 0 {
+		for _, e := range entries {
+			emit(e)
+		}
+		return 0
+	}
+	status := 0
+	for _, key := range keys {
+		matched := false
+		for _, e := range entries {
+			if e.ip == key || slices.ContainsFunc(e.names, func(n string) bool { return strings.EqualFold(n, key) }) {
+				emit(e)
+				matched = true
+			}
+		}
+		if !matched {
+			status = 2
+		}
+	}
+	return status
+}
+
+func getentWhitespaceDB(p *shell.Proc, dbPath string, keys []string) int {
+	raw, err := p.Sh.FS.ReadFile(dbPath)
+	if err != nil {
+		if len(keys) > 0 {
+			return 2
+		}
+		return 0
+	}
+	var lines []string
+	for line := range strings.Lines(string(raw)) {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	if len(keys) == 0 {
+		for _, line := range lines {
+			p.Printf("%s\n", line)
+		}
+		return 0
+	}
+	status := 0
+	for _, key := range keys {
+		matched := false
+		for _, line := range lines {
+			if slices.Contains(strings.Fields(line), key) {
+				p.Printf("%s\n", line)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			status = 2
+		}
+	}
+	return status
+}
+
+func getentLinesDB(p *shell.Proc, dbPath string, keys []string) int {
+	raw, err := p.Sh.FS.ReadFile(dbPath)
+	if err != nil {
+		if len(keys) > 0 {
+			return 2
+		}
+		return 0
+	}
+	var lines []string
+	for line := range strings.Lines(string(raw)) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	if len(keys) == 0 {
+		for _, line := range lines {
+			p.Printf("%s\n", line)
+		}
+		return 0
+	}
+	status := 0
+	for _, key := range keys {
+		if slices.Contains(lines, key) {
+			p.Printf("%s\n", key)
+		} else {
+			status = 2
 		}
 	}
 	return status

@@ -85,6 +85,16 @@ func CmdLs(ctx context.Context, proc *shell.Proc) int {
 	return (*Env)(nil).cmdLs(ctx, proc)
 }
 
+// CmdWhich handles Debian/Ubuntu debianutils which(1) (silent exit 1 when missing).
+func CmdWhich(ctx context.Context, proc *shell.Proc) int {
+	return cmdWhichSilent(ctx, proc)
+}
+
+// CmdGNUWhich handles GNU which(1) (prints "no <cmd> in (...)" to stderr when missing).
+func CmdGNUWhich(ctx context.Context, proc *shell.Proc) int {
+	return cmdWhichGNU(ctx, proc)
+}
+
 // RunSystemctl executes systemctl(1) against the provided host and unit list.
 func RunSystemctl(ctx context.Context, proc *shell.Proc, hostname string, units []Unit) int {
 	e := &Env{Config: Config{Hostname: hostname}, Units: units}

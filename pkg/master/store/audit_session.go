@@ -1,0 +1,196 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+)
+
+// SessionAuditMeta holds top-level metadata for a JSON session export.
+type SessionAuditMeta struct {
+	StartTime     time.Time `json:"start_time"`
+	EndTime       time.Time `json:"end_time,omitzero"`
+	ID            string    `json:"id"`
+	URL           string    `json:"url"`
+	Sensor        string    `json:"sensor"`
+	Env           string    `json:"env"`
+	OS            string    `json:"os"`
+	Arch          string    `json:"arch"`
+	Hostname      string    `json:"hostname"`
+	User          string    `json:"user"`
+	AuthMethod    string    `json:"auth_method,omitempty"`
+	RemoteIP      string    `json:"remote_ip"`
+	ClientVersion string    `json:"client_version,omitempty"`
+	LoginCommand  string    `json:"login_command,omitempty"`
+	Badges        []string  `json:"badges,omitempty"`
+	DurationMS    int64     `json:"duration_ms"`
+	RXBytes       int64     `json:"rx_bytes"`
+	TXBytes       int64     `json:"tx_bytes"`
+	LoginCount    int       `json:"login_count"`
+	CommandCount  int       `json:"command_count"`
+	ErrorCount    int       `json:"error_count"`
+	LLMCalls      int       `json:"llm_calls"`
+}
+
+// SessionAuditLogin describes one SSH login/reconnect inside a session JSON export.
+type SessionAuditLogin struct {
+	StartTime     time.Time `json:"start_time"`
+	EndTime       time.Time `json:"end_time,omitzero"`
+	SID           string    `json:"sid"`
+	ClientVersion string    `json:"client_version,omitempty"`
+	LoginCommand  string    `json:"login_command,omitempty"`
+	DurationMS    int64     `json:"duration_ms"`
+	RXBytes       int64     `json:"rx_bytes"`
+	TXBytes       int64     `json:"tx_bytes"`
+	LLMCalls      int       `json:"llm_calls"`
+}
+
+// SessionAuditReport is returned by GET /s/{id}.json and GET /api/v1/audit/sessions/{id}.
+type SessionAuditReport struct {
+	GeneratedAt           time.Time               `json:"generated_at"`
+	Logins                []SessionAuditLogin     `json:"logins"`
+	Events                []ingest.Event          `json:"events"`
+	LLMFallbacks          []LLMFallbackEvent      `json:"llm_fallbacks"`
+	UnsupportedConstructs []AuditUnsupportedEvent `json:"unsupported_constructs"`
+	Samples               []ingest.Sample         `json:"samples"`
+	Session               SessionAuditMeta        `json:"session"`
+}
+
+// AuditSession builds a structured JSON audit view of a single session,
+// including merged SSH logins, events, LLM fallbacks, unsupported shell
+// constructs, and captured sample metadata.
+func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*SessionAuditReport, error) {
+	sess, err := s.GetSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	sessionURL := makeSessionURLFunc(publicURL)
+
+	logins := make([]SessionAuditLogin, 0, len(sess.Logins))
+	for i := range sess.Logins {
+		lg := &sess.Logins[i]
+		logins = append(logins, SessionAuditLogin{
+			StartTime:     lg.StartTime,
+			EndTime:       lg.EndTime,
+			SID:           lg.SID,
+			ClientVersion: lg.ClientVersion,
+			LoginCommand:  lg.LoginCommand,
+			DurationMS:    lg.DurationMS,
+			RXBytes:       lg.RXBytes,
+			TXBytes:       lg.TXBytes,
+			LLMCalls:      lg.LLMCalls,
+		})
+	}
+
+	events := sess.Events
+	if events == nil {
+		events = []ingest.Event{}
+	}
+	samples := sess.Samples
+	if samples == nil {
+		samples = []ingest.Sample{}
+	}
+
+	llmFBs, err := s.listSessionLLMFallbacks(ctx, sess.ID, sessionURL)
+	if err != nil {
+		return nil, err
+	}
+	unsup, err := s.listSessionUnsupported(ctx, sess.ID, sessionURL)
+	if err != nil {
+		return nil, err
+	}
+
+	return &SessionAuditReport{
+		GeneratedAt: time.Now().UTC(),
+		Session: SessionAuditMeta{
+			StartTime:     sess.StartTime,
+			EndTime:       sess.EndTime,
+			ID:            sess.ID,
+			URL:           sessionURL(sess.ID),
+			Sensor:        sess.Sensor,
+			Env:           sess.Env,
+			OS:            sess.OS,
+			Arch:          sess.Arch,
+			Hostname:      sess.Hostname,
+			User:          sess.User,
+			AuthMethod:    sess.AuthMethod,
+			RemoteIP:      sess.RemoteIP,
+			ClientVersion: sess.ClientVersion,
+			LoginCommand:  sess.LoginCommand,
+			Badges:        sess.Badges,
+			DurationMS:    sess.DurationMS,
+			RXBytes:       sess.RXBytes,
+			TXBytes:       sess.TXBytes,
+			LoginCount:    sess.LoginCount,
+			CommandCount:  sess.CommandCount,
+			ErrorCount:    sess.ErrorCount,
+			LLMCalls:      sess.LLMCalls,
+		},
+		Logins:                logins,
+		Events:                events,
+		LLMFallbacks:          llmFBs,
+		UnsupportedConstructs: unsup,
+		Samples:               samples,
+	}, nil
+}
+
+func (s *Store) listSessionLLMFallbacks(ctx context.Context, sessionID string, sessionURL func(string) string) ([]LLMFallbackEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ts, session_id, env, os, path, args, command,
+		       is_base_binary, cached, elapsed_ms, exit_code, stdout, stderr, error
+		FROM llm_fallbacks
+		WHERE session_id = ?
+		ORDER BY ts ASC, id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session llm fallbacks %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	out := []LLMFallbackEvent{}
+	for rows.Next() {
+		var ev LLMFallbackEvent
+		var tsUnix int64
+		var isBase, cached int
+		scanErr := rows.Scan(
+			&tsUnix, &ev.SessionID, &ev.Env, &ev.OS, &ev.Path, &ev.Args, &ev.Command,
+			&isBase, &cached, &ev.ElapsedMS, &ev.ExitCode, &ev.Stdout, &ev.Stderr, &ev.Error,
+		)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan session llm fallback: %w", scanErr)
+		}
+		ev.TS = time.Unix(tsUnix, 0).UTC()
+		ev.URL = sessionURL(ev.SessionID)
+		ev.IsBaseBinary = isBase != 0
+		ev.Cached = cached != 0
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) listSessionUnsupported(ctx context.Context, sessionID string, sessionURL func(string) string) ([]AuditUnsupportedEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ts, session_id, env, os, kind, detail, command
+		FROM shell_unsupported
+		WHERE session_id = ?
+		ORDER BY ts ASC, id ASC`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list session shell unsupported %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	out := []AuditUnsupportedEvent{}
+	for rows.Next() {
+		var ev AuditUnsupportedEvent
+		var tsUnix int64
+		scanErr := rows.Scan(&tsUnix, &ev.SessionID, &ev.Env, &ev.OS, &ev.Kind, &ev.Detail, &ev.Command)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan session shell unsupported: %w", scanErr)
+		}
+		ev.TS = time.Unix(tsUnix, 0).UTC()
+		ev.URL = sessionURL(ev.SessionID)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}

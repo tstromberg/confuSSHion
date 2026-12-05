@@ -42,9 +42,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	reg(shell.Sh, "/bin/ash", "/bin/sh", "/usr/bin/sh")
+	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
 	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
+	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
 
 	reg(e.cmdUname, "/bin/uname", "/usr/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname", "/usr/bin/hostname")

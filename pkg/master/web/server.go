@@ -149,10 +149,15 @@ func New(cfg Config) (*Server, error) {
 // Handler builds the root http.Handler with strict security headers and routing.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	// Ingest API & Webhooks
+	// Ingest API, Audit APIs & Webhooks
 	mux.HandleFunc("/api/v1/ingest/session", s.handleIngestSession)
 	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
 	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
+	mux.HandleFunc("/api/v1/audit/llm", s.handleAuditLLM)
+	mux.HandleFunc("/api/v1/audit/commands", s.handleAuditCommands)
+	mux.HandleFunc("/api/v1/audit/errors", s.handleAuditErrors)
+	mux.HandleFunc("/api/v1/audit/unsupported", s.handleAuditUnsupported)
+	mux.HandleFunc("/api/v1/audit/sessions/", s.handleAuditSessionRoute)
 	mux.HandleFunc(canaryWebhookPrefix, s.handleCanaryWebhook)
 	// Public assets & utilities
 	mux.Handle("/static/", s.staticHandler)

@@ -99,6 +99,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
 				reply := parseLLMExecReply(cached)
 				logLLMFallback(sess, proc, 0, len(cached), 0, reply, true, int(llmCalls.Load()))
+				h.recordLLMFallback(ctx, sess, proc, isBaseBinary, true, 0, reply, nil)
 				return applyLLMExecReply(proc, reply, false)
 			}
 		}
@@ -129,6 +130,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	if err != nil {
 		klog.Errorf("session[%s] llm fallback error path=%q args=%q prompt_bytes=%d elapsed=%s: %v",
 			sessionID(sess), proc.Path, proc.Args, promptBytes, elapsed, err)
+		h.recordLLMFallback(ctx, sess, proc, isBaseBinary, false, elapsed, llmExecReply{}, err)
 		return 0
 	}
 
@@ -139,6 +141,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		}
 	}
 	logLLMFallback(sess, proc, promptBytes, len(rawReply), elapsed, reply, false, callNum)
+	h.recordLLMFallback(ctx, sess, proc, isBaseBinary, false, elapsed, reply, nil)
 	if !isBaseBinary && reply.Exit == 0 && looksLikeDaemonLaunch(proc.Args) {
 		cmdLine := strings.Join(proc.Args, " ")
 		shell.RegisterProc(proc.Sh.FS, shell.VirtualProc{
@@ -173,6 +176,40 @@ func logLLMFallback(
 		elapsed, reply.Exit, cached, callNum, maxSessionLLMCalls,
 		previewText(reply.Stdout, maxLogOutput), previewText(reply.Stderr, maxLogOutput), len(reply.Files),
 	)
+}
+
+func (h *Holodeck) recordLLMFallback(
+	ctx context.Context, sess *store.Session, p *shell.Proc,
+	isBaseBinary, cached bool, elapsed time.Duration, reply llmExecReply, callErr error,
+) {
+	if h.store == nil || sess == nil || sess.SID == "" {
+		return
+	}
+	cmdLine := sess.LoginCommand
+	if act := h.getActiveCmd(sess.RemoteIP); act.sid == sess.SID && act.cmd != "" {
+		cmdLine = act.cmd
+	}
+	errStr := ""
+	if callErr != nil {
+		errStr = previewText(callErr.Error(), 512)
+	}
+	rec := &store.LLMFallback{
+		TS:           time.Now().UTC(),
+		SID:          sess.SID,
+		Path:         p.Path,
+		Args:         previewText(strings.Join(p.Args, " "), 512),
+		Command:      previewText(cmdLine, 1024),
+		IsBaseBinary: isBaseBinary,
+		Cached:       cached,
+		ElapsedMS:    elapsed.Milliseconds(),
+		ExitCode:     reply.Exit,
+		Stdout:       previewText(reply.Stdout, 1024),
+		Stderr:       previewText(reply.Stderr, 1024),
+		Error:        errStr,
+	}
+	if err := h.store.RecordLLMFallback(context.WithoutCancel(ctx), rec); err != nil {
+		klog.Warningf("session[%s] record llm fallback: %v", sess.SID, err)
+	}
 }
 
 func sessionID(sess *store.Session) string {

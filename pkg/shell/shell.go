@@ -628,10 +628,19 @@ func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 	case *syntax.TestClause:
 		return s.testClause(ctx, c, f)
 	case *syntax.TimeClause:
+		start := time.Now()
 		if c.Stmt != nil {
 			s.stmt(ctx, c.Stmt, f)
 		}
-		printf(f.err, "\nreal\t0m0.004s\nuser\t0m0.001s\nsys\t0m0.002s\n")
+		elapsed := time.Since(start)
+		userDur, sysDur := splitTimeUsage(elapsed)
+		if c.PosixFormat {
+			printf(f.err, "real %.2f\nuser %.2f\nsys %.2f\n",
+				elapsed.Seconds(), userDur.Seconds(), sysDur.Seconds())
+		} else {
+			printf(f.err, "\nreal\t%s\nuser\t%s\nsys\t%s\n",
+				formatBashDuration(elapsed), formatBashDuration(userDur), formatBashDuration(sysDur))
+		}
 		return s.Status
 	default:
 		s.unsupported("cmd", fmt.Sprintf("%T: %s", cmd, source(cmd)))
@@ -1200,4 +1209,26 @@ func (s *Shell) setVar(name, val string) {
 		val = val[:maxVarBytes]
 	}
 	s.Vars[name] = val
+}
+
+func splitTimeUsage(elapsed time.Duration) (user, sys time.Duration) {
+	if elapsed <= 0 {
+		return 0, 0
+	}
+	if elapsed <= time.Millisecond {
+		return 0, elapsed
+	}
+	user = min(elapsed/10, 4*time.Millisecond)
+	sys = min(elapsed*4/10, 15*time.Millisecond)
+	if user+sys > elapsed {
+		sys = elapsed - user
+	}
+	return user, sys
+}
+
+func formatBashDuration(d time.Duration) string {
+	ms := max(d.Round(time.Millisecond), 0)
+	mins := ms / time.Minute
+	rem := ms % time.Minute
+	return fmt.Sprintf("%dm%d.%03ds", mins, rem/time.Second, (rem%time.Second)/time.Millisecond)
 }

@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	crand "crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
+	mathrand "math/rand/v2"
 	"path"
 	"regexp"
 	"slices"
@@ -1634,79 +1637,323 @@ func cmdStrings(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdDD(_ context.Context, p *shell.Proc) int {
-	var inFile, outFile string
-	bs := 512
-	count := -1
-	skip := 0
-	quiet := false
+func cmdDD(ctx context.Context, p *shell.Proc) int {
+	return runDD(ctx, p, false)
+}
+
+// CmdGNUDD handles GNU coreutils dd(1), including the bytes/duration/throughput
+// summary line, GNU size suffixes (kB/KiB/MB/MiB/GB/GiB), conv/oflag/iflag
+// operands, and realistic NVMe write timing for multi-megabyte transfers.
+func CmdGNUDD(ctx context.Context, p *shell.Proc) int {
+	return runDD(ctx, p, true)
+}
+
+type ddOpts struct {
+	inFile      string
+	outFile     string
+	statusMode  string
+	ibs         int
+	obs         int
+	count       int
+	skip        int
+	seek        int
+	convNotrunc bool
+	convUcase   bool
+	convLcase   bool
+	syncWrite   bool
+	countBytes  bool
+	appendOut   bool
+}
+
+func parseDDArgs(p *shell.Proc) (ddOpts, bool) {
+	opts := ddOpts{ibs: 512, obs: 512, count: -1}
 	for _, arg := range p.Args[1:] {
-		k, v, ok := strings.Cut(arg, "=")
+		key, val, ok := strings.Cut(arg, "=")
 		if !ok {
-			continue
-		}
-		switch k {
-		case "if":
-			inFile = v
-		case "of":
-			outFile = v
-		case "bs", "ibs":
-			if n := parseDDSize(v); n > 0 {
-				bs = n
+			if strings.HasPrefix(arg, "--") {
+				continue
 			}
+			p.Errorf("dd: unrecognized operand '%s'", arg)
+			return opts, false
+		}
+		switch key {
+		case "if":
+			opts.inFile = val
+		case "of":
+			opts.outFile = val
+		case "bs":
+			n := parseDDSize(val)
+			if n <= 0 {
+				p.Errorf("dd: invalid number: '%s'", val)
+				return opts, false
+			}
+			opts.ibs, opts.obs = n, n
+		case "ibs":
+			n := parseDDSize(val)
+			if n <= 0 {
+				p.Errorf("dd: invalid number: '%s'", val)
+				return opts, false
+			}
+			opts.ibs = n
+		case "obs":
+			n := parseDDSize(val)
+			if n <= 0 {
+				p.Errorf("dd: invalid number: '%s'", val)
+				return opts, false
+			}
+			opts.obs = n
 		case "count":
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				count = n
+			switch {
+			case val == "0":
+				opts.count = 0
+			case parseDDSize(val) > 0:
+				opts.count = parseDDSize(val)
+			default:
+				p.Errorf("dd: invalid number: '%s'", val)
+				return opts, false
 			}
 		case "skip":
-			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
-				skip = n
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				opts.skip = n
+			}
+		case "seek":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 {
+				opts.seek = n
 			}
 		case "status":
-			quiet = v == "none"
+			opts.statusMode = val
+		case "conv":
+			applyDDConv(&opts, val)
+		case "oflag":
+			applyDDOflag(&opts, val)
+		case "iflag":
+			for flag := range strings.SplitSeq(val, ",") {
+				if flag == "count_bytes" {
+					opts.countBytes = true
+				}
+			}
 		default:
 		}
 	}
+	return opts, true
+}
 
-	var data []byte
-	var err error
-	switch inFile {
-	case "":
-		data, err = io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
-	case "/dev/zero":
-		n := clampMul(bs, max(count, 1), vfs.MaxBytes)
-		data = make([]byte, n)
-	case "/dev/null":
-		data = nil
-	default:
-		data, err = p.Sh.FS.ReadFile(p.Abs(inFile))
+func applyDDConv(opts *ddOpts, val string) {
+	for flag := range strings.SplitSeq(val, ",") {
+		switch flag {
+		case "notrunc":
+			opts.convNotrunc = true
+		case "ucase":
+			opts.convUcase = true
+		case "lcase":
+			opts.convLcase = true
+		case "fsync", "fdatasync":
+			opts.syncWrite = true
+		default:
+		}
 	}
-	if err != nil {
-		p.Errorf("dd: %s: %s", inFile, vfsErrMsg(err))
+}
+
+func applyDDOflag(opts *ddOpts, val string) {
+	for flag := range strings.SplitSeq(val, ",") {
+		switch flag {
+		case "direct", "dsync", "sync":
+			opts.syncWrite = true
+		case "append":
+			opts.appendOut = true
+		default:
+		}
+	}
+}
+
+func readDDInput(p *shell.Proc, opts *ddOpts) ([]byte, error) {
+	switch opts.inFile {
+	case "":
+		return io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+	case "/dev/zero", "/dev/urandom", "/dev/random":
+		var n int
+		switch {
+		case opts.count == 0:
+			n = 0
+		case opts.countBytes && opts.count > 0:
+			n = min(opts.count, vfs.MaxBytes)
+		default:
+			n = clampMul(opts.ibs, max(opts.count, 1), vfs.MaxBytes)
+		}
+		data := make([]byte, n)
+		if opts.inFile != "/dev/zero" && n > 0 {
+			_, _ = crand.Read(data)
+		}
+		return data, nil
+	case "/dev/null":
+		return nil, nil
+	default:
+		return p.Sh.FS.ReadFile(p.Abs(opts.inFile))
+	}
+}
+
+func writeDDOutput(p *shell.Proc, opts *ddOpts, data []byte) error {
+	switch opts.outFile {
+	case "":
+		writeBytes(p.Stdout, data)
+		return nil
+	case "/dev/null":
+		return nil
+	default:
+		outAbs := p.Abs(opts.outFile)
+		outBytes := slices.Clone(data)
+		if !opts.appendOut && (opts.seek > 0 || opts.convNotrunc) {
+			existing, _ := p.Sh.FS.ReadFile(outAbs) //nolint:errcheck // non-existent target starts empty
+			seekOff := clampMul(opts.seek, opts.obs, vfs.MaxBytes)
+			needLen := min(seekOff+len(outBytes), vfs.MaxBytes)
+			if opts.convNotrunc && len(existing) > needLen {
+				needLen = len(existing)
+			}
+			merged := make([]byte, needLen)
+			copy(merged, existing)
+			if seekOff < len(merged) {
+				copy(merged[seekOff:], outBytes)
+			}
+			outBytes = merged
+		}
+		return p.Sh.FS.WriteFile(outAbs, outBytes, 0o644, opts.appendOut)
+	}
+}
+
+func runDD(ctx context.Context, p *shell.Proc, gnu bool) int {
+	start := time.Now()
+	opts, ok := parseDDArgs(p)
+	if !ok {
 		return 1
 	}
 
-	start := clampMul(skip, bs, len(data))
-	data = data[start:]
-	if count >= 0 {
-		limit := clampMul(count, bs, len(data))
+	data, err := readDDInput(p, &opts)
+	if err != nil {
+		if gnu {
+			p.Errorf("dd: failed to open '%s': %s", opts.inFile, vfsErrMsg(err))
+		} else {
+			p.Errorf("dd: %s: %s", opts.inFile, vfsErrMsg(err))
+		}
+		return 1
+	}
+
+	startOff := clampMul(opts.skip, opts.ibs, len(data))
+	data = data[startOff:]
+	if opts.count >= 0 {
+		limit := clampMul(opts.count, opts.ibs, len(data))
+		if opts.countBytes {
+			limit = min(opts.count, len(data))
+		}
 		data = data[:limit]
 	}
-	if outFile == "" {
-		writeBytes(p.Stdout, data)
-	} else if err := p.Sh.FS.WriteFile(p.Abs(outFile), slices.Clone(data), 0o644, false); err != nil {
-		p.Errorf("dd: %s: %s", outFile, vfsErrMsg(err))
+	if opts.convUcase {
+		data = bytes.ToUpper(data)
+	} else if opts.convLcase {
+		data = bytes.ToLower(data)
+	}
+
+	if err := writeDDOutput(p, &opts, data); err != nil {
+		if gnu {
+			p.Errorf("dd: failed to open '%s': %s", opts.outFile, vfsErrMsg(err))
+		} else {
+			p.Errorf("dd: %s: %s", opts.outFile, vfsErrMsg(err))
+		}
 		return 1
 	}
-	if !quiet {
-		full := len(data) / bs
-		part := 0
-		if len(data)%bs != 0 {
-			part = 1
+
+	// Simulate plausible NVMe write latency for multi-megabyte transfers so
+	// `dd` throughput and wrapping `time` measurements stay realistic and consistent.
+	if gnu && len(data) >= mib && opts.outFile != "" && opts.outFile != "/dev/null" {
+		mibs := float64(len(data)) / float64(mib)
+		perMiB := 0.7 // ~1.4 GB/s buffered page-cache write
+		if opts.syncWrite {
+			perMiB = 1.8 // ~550 MB/s synced/direct NVMe write
 		}
-		p.Errorf("%d+%d records in\n%d+%d records out", full, part, full, part)
+		targetMs := min(mibs*perMiB+float64(mathrand.IntN(3)), 150.0) //nolint:gosec // non-crypto latency jitter
+		if rem := time.Duration(targetMs*float64(time.Millisecond)) - time.Since(start); rem > 0 {
+			timer := time.NewTimer(rem)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+	}
+
+	if opts.statusMode != "none" {
+		fullIn, partIn := len(data)/opts.ibs, 0
+		if len(data)%opts.ibs != 0 {
+			partIn = 1
+		}
+		fullOut, partOut := len(data)/opts.obs, 0
+		if len(data)%opts.obs != 0 {
+			partOut = 1
+		}
+		p.Errorf("%d+%d records in\n%d+%d records out", fullIn, partIn, fullOut, partOut)
+		if gnu && opts.statusMode != "noxfer" {
+			elapsed := max(time.Since(start), 120*time.Microsecond)
+			p.Errorf("%s", formatGNUDDSummary(int64(len(data)), elapsed))
+		}
 	}
 	return 0
+}
+
+func formatGNUDDSummary(n int64, elapsed time.Duration) string {
+	secs := elapsed.Seconds()
+	rate := formatGNURate(float64(n) / secs)
+	switch {
+	case n == 1:
+		return fmt.Sprintf("1 byte copied, %.6f s, %s", secs, rate)
+	case n < 1000:
+		return fmt.Sprintf("%d bytes copied, %.6f s, %s", n, secs, rate)
+	case n < 1024:
+		return fmt.Sprintf("%d bytes (%s) copied, %.6f s, %s", n, formatGNUSI(float64(n)), secs, rate)
+	default:
+		return fmt.Sprintf("%d bytes (%s, %s) copied, %.6f s, %s",
+			n, formatGNUSI(float64(n)), formatGNUIEC(float64(n)), secs, rate)
+	}
+}
+
+func formatGNUSI(n float64) string {
+	switch {
+	case n >= 1e9:
+		return formatGNUScaled(n/1e9, "GB")
+	case n >= 1e6:
+		return formatGNUScaled(n/1e6, "MB")
+	default:
+		return formatGNUScaled(n/1e3, "kB")
+	}
+}
+
+func formatGNUIEC(n float64) string {
+	switch {
+	case n >= 1<<30:
+		return formatGNUScaled(n/(1<<30), "GiB")
+	case n >= 1<<20:
+		return formatGNUScaled(n/(1<<20), "MiB")
+	default:
+		return formatGNUScaled(n/1024, "KiB")
+	}
+}
+
+func formatGNURate(bytesPerSec float64) string {
+	switch {
+	case bytesPerSec >= 1e9:
+		return formatGNUScaled(bytesPerSec/1e9, "GB/s")
+	case bytesPerSec >= 1e6:
+		return formatGNUScaled(bytesPerSec/1e6, "MB/s")
+	case bytesPerSec >= 1e3:
+		return formatGNUScaled(bytesPerSec/1e3, "kB/s")
+	default:
+		return fmt.Sprintf("%.1f B/s", bytesPerSec)
+	}
+}
+
+func formatGNUScaled(val float64, unit string) string {
+	if val >= 9.95 {
+		return fmt.Sprintf("%.0f %s", math.Round(val), unit)
+	}
+	return fmt.Sprintf("%.1f %s", val, unit)
 }
 
 // clampMul computes a*b clamped to [0, maxVal] without signed integer overflow.
@@ -1722,19 +1969,36 @@ func clampMul(a, b, maxVal int) int {
 
 func parseDDSize(s string) int {
 	mult := 1
-	if s != "" {
+	switch {
+	case strings.HasSuffix(s, "KiB"):
+		mult, s = 1024, strings.TrimSuffix(s, "KiB")
+	case strings.HasSuffix(s, "MiB"):
+		mult, s = mib, strings.TrimSuffix(s, "MiB")
+	case strings.HasSuffix(s, "GiB"):
+		mult, s = gib, strings.TrimSuffix(s, "GiB")
+	case strings.HasSuffix(s, "kB"):
+		mult, s = 1000, strings.TrimSuffix(s, "kB")
+	case strings.HasSuffix(s, "MB"):
+		mult, s = 1_000_000, strings.TrimSuffix(s, "MB")
+	case strings.HasSuffix(s, "GB"):
+		mult, s = 1_000_000_000, strings.TrimSuffix(s, "GB")
+	case len(s) > 1:
 		switch s[len(s)-1] {
-		case 'k', 'K':
-			mult = 1024
-			s = s[:len(s)-1]
-		case 'm', 'M':
-			mult = mib
-			s = s[:len(s)-1]
+		case 'c':
+			mult, s = 1, s[:len(s)-1]
+		case 'w':
+			mult, s = 2, s[:len(s)-1]
 		case 'b':
-			mult = 512
-			s = s[:len(s)-1]
+			mult, s = 512, s[:len(s)-1]
+		case 'k', 'K':
+			mult, s = 1024, s[:len(s)-1]
+		case 'm', 'M':
+			mult, s = mib, s[:len(s)-1]
+		case 'g', 'G':
+			mult, s = gib, s[:len(s)-1]
 		default:
 		}
+	default:
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 {

@@ -147,3 +147,44 @@ func TestWindowsCheckELF(t *testing.T) {
 		t.Errorf("ELF binary error = %q", msg)
 	}
 }
+
+func TestWindows11WebDAVStoredCredentialsAndDrives(t *testing.T) {
+	e, fsys := newTestFS(t)
+
+	cases := []struct {
+		cmd  string
+		want string
+	}{
+		{"cmdkey /list", "Target: Domain:target=docvaultstorage.com"},
+		{"cmdkey /list", "User: user"},
+		{"cmdkey /generic:test /user:u /pass:p", "Credential added successfully"},
+		{"cmdkey /delete:test", "Credential deleted successfully"},
+		{"vaultcmd /list", "Web Credentials"},
+		{`vaultcmd /listcreds:"Web Credentials"`, "https://docvaultstorage.com/"},
+		{`vaultcmd /listcreds:"Windows Credentials"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{"net use", `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{"net use", "Web Client Network"},
+		{"net use Z:", "Local name        Z:"},
+		{`reg query HKCU\Network /s`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2`, "##docvaultstorage.com@SSL#DavWWWRoot"},
+		{`reg query HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters`, "BasicAuthLevel"},
+		{"sc query webclient", "SERVICE_NAME: WebClient"},
+		{"wmic netuse", `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{"wmic logicaldisk", "Z:"},
+		{"echo %APPDATA%", `C:\Users\Administrator\AppData\Roaming`},
+		{`powershell -c "Get-PSDrive"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{`powershell -c "Get-SmbMapping"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{`powershell -c "Get-ItemProperty HKCU:\Network\Z"`, "Web Client Network"},
+		{`powershell -c "Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\WebClient\Parameters"`, "BasicAuthLevel"},
+		{`powershell -c "cmdkey /list"`, "docvaultstorage.com"},
+	}
+	for _, tc := range cases {
+		code, stdout, stderr := runWin(e, fsys, tc.cmd, nil)
+		if code != 0 {
+			t.Errorf("%q exit=%d stderr=%q stdout=%q", tc.cmd, code, stderr, stdout)
+		}
+		if !strings.Contains(stdout, tc.want) {
+			t.Errorf("%q stdout = %q, want substring %q", tc.cmd, stdout, tc.want)
+		}
+	}
+}

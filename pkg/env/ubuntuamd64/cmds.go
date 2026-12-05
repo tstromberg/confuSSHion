@@ -2,6 +2,7 @@ package ubuntuamd64
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -28,15 +29,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/mawk", "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	if fn := portable["which"]; fn != nil {
-		reg(fn, "/usr/bin/which.debianutils")
-	}
+	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which", "/usr/bin/which.debianutils")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Sh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
 	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
@@ -333,7 +333,24 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), days, hours, mins)
+	var upStr string
+	switch {
+	case days > 0:
+		dayWord := "days"
+		if days == 1 {
+			dayWord = "day"
+		}
+		if hours == 0 {
+			upStr = fmt.Sprintf("%d %s, %2d min", days, dayWord, mins)
+		} else {
+			upStr = fmt.Sprintf("%d %s, %2d:%02d", days, dayWord, hours, mins)
+		}
+	case hours > 0:
+		upStr = fmt.Sprintf("%2d:%02d", hours, mins)
+	default:
+		upStr = fmt.Sprintf("%d min", mins)
+	}
+	p.Printf(" %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), upStr)
 	return 0
 }
 
@@ -351,49 +368,92 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 }
 
 type procRow struct {
-	user, tty, stat, cmd, args string
-	pid, ppid, vsz, rss        int
+	user, tty, stat, cmd, args, start, cpuTime string
+	pid, ppid, vsz, rss                        int
 }
 
-func procList(p *shell.Proc) []procRow {
+func procList(p *shell.Proc, bootDate string) []procRow {
+	nowHM := time.Now().UTC().Format("15:04")
+	sessTTY := "?"
+	sessStat := "Ss"
+	psStat := "R"
+	shellArgs := "bash"
+	sshdSessArgs := fmt.Sprintf("sshd: %s@notty", p.Sh.FS.User)
+	if p.Sh.TTY != nil {
+		sessTTY = "pts/0"
+		psStat = "R+"
+		shellArgs = "-bash"
+		sshdSessArgs = fmt.Sprintf("sshd: %s@pts/0", p.Sh.FS.User)
+	}
 	rows := []procRow{
-		{pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 22410, rss: 12180, cmd: "systemd", args: "/sbin/init"},
+		{
+			pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 22410, rss: 12180,
+			start: bootDate, cpuTime: "0:14", cmd: "systemd", args: "/sbin/init",
+		},
 		{
 			pid: 412, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 49120, rss: 15240,
-			cmd: "systemd-journald", args: "/usr/lib/systemd/systemd-journald",
+			start: bootDate, cpuTime: "0:08", cmd: "systemd-journald", args: "/usr/lib/systemd/systemd-journald",
 		},
 		{
 			pid: 618, ppid: 1, user: "systemd-resolve", tty: "?", stat: "Ss", vsz: 19840, rss: 8420,
-			cmd: "systemd-resolved", args: "/usr/lib/systemd/systemd-resolved",
+			start: bootDate, cpuTime: "0:03", cmd: "systemd-resolved", args: "/usr/lib/systemd/systemd-resolved",
 		},
 		{
 			pid: 788, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 14820, rss: 4120,
-			cmd: "nvidia-persistenced", args: "/usr/bin/nvidia-persistenced --user nvidia-persistenced",
+			start: bootDate, cpuTime: "0:01", cmd: "nvidia-persistenced",
+			args: "/usr/bin/nvidia-persistenced --user nvidia-persistenced",
 		},
-		{pid: 801, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 6812, rss: 2940, cmd: "cron", args: "/usr/sbin/cron -f -P"},
+		{
+			pid: 801, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 6812, rss: 2940,
+			start: bootDate, cpuTime: "0:02", cmd: "cron", args: "/usr/sbin/cron -f -P",
+		},
 		{
 			pid: 812, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 15640, rss: 8120,
-			cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+			start: bootDate, cpuTime: "0:04", cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+		},
+		{
+			pid: 880, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 1421680, rss: 58240,
+			start: bootDate, cpuTime: "1:12", cmd: "containerd", args: "/usr/bin/containerd",
 		},
 		{
 			pid: 944, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 1842200, rss: 98420,
-			cmd: "dockerd", args: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+			start: bootDate, cpuTime: "1:45", cmd: "dockerd",
+			args: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+		},
+		{
+			pid: 1014, ppid: 944, user: "root", tty: "?", stat: "Sl", vsz: 1236480, rss: 6420,
+			start: bootDate, cpuTime: "0:06", cmd: "docker-proxy",
+			args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
+		},
+		{
+			pid: 1140, ppid: 812, user: "root", tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
+			start: nowHM, cpuTime: "0:00", cmd: "sshd", args: sshdSessArgs,
 		},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, procRow{
 			pid: vp.PID, ppid: vp.PPID, user: vp.User, tty: "?", stat: "Ssl",
-			vsz: 65536, rss: 24576, cmd: vp.Cmd, args: vp.Args,
+			vsz: 65536, rss: 24576, start: nowHM, cpuTime: "0:00", cmd: vp.Cmd, args: vp.Args,
 		})
 	}
 	rows = append(rows,
-		procRow{pid: p.Sh.PID, ppid: 812, user: p.Sh.FS.User, tty: "pts/0", stat: "Ss", vsz: 8420, rss: 4120, cmd: "bash", args: "-bash"},
 		procRow{
-			pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, tty: "pts/0", stat: "R+",
-			vsz: 7210, rss: 3180, cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
+			pid: p.Sh.PID, ppid: 1140, user: p.Sh.FS.User, tty: sessTTY, stat: sessStat,
+			vsz: 8420, rss: 4120, start: nowHM, cpuTime: "0:00", cmd: "bash", args: shellArgs,
+		},
+		procRow{
+			pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, tty: sessTTY, stat: psStat,
+			vsz: 7210, rss: 3180, start: nowHM, cpuTime: "0:00", cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
 		},
 	)
 	return rows
+}
+
+func formatPSUser(user string) string {
+	if len(user) > 8 {
+		return user[:7] + "+"
+	}
+	return user
 }
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
@@ -409,49 +469,59 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if aux {
-		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
+		p.Printf("%-8s %7s %4s %4s %7s %6s %-8s %-4s %-5s %6s %s\n",
 			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for _, pr := range procList(p) {
-			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:02 %s\n", pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+		rows := procList(p, boot)
+		for i := range rows {
+			pr := &rows[i]
+			memPct := float64(pr.rss) * 100.0 / float64(memTotalKB)
+			p.Printf("%-8s %7d  0.0 %4.1f %7d %6d %-8s %-4s %-5s %6s %s\n",
+				formatPSUser(pr.user), pr.pid, memPct, pr.vsz, pr.rss, pr.tty, pr.stat, pr.start, pr.cpuTime, pr.args)
 		}
 		return 0
 	}
 	if full || len(p.Args) > 1 {
-		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
-		for _, pr := range procList(p) {
-			ppid := 1
-			if pr.pid == 1 {
-				ppid = 0
-			}
-			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:02 %s\n", pr.user, pr.pid, ppid, boot, pr.tty, pr.args)
+		p.Printf("%-8s %7s %7s  C %-5s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
+		rows := procList(p, boot)
+		for i := range rows {
+			pr := &rows[i]
+			p.Printf("%-8s %7d %7d  0 %-5s %-8s 00:%05s %s\n",
+				formatPSUser(pr.user), pr.pid, pr.ppid, pr.start, pr.tty, pr.cpuTime, pr.args)
 		}
 		return 0
 	}
-	p.Printf("%5s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
-	p.Printf("%5d %-8s 00:00:00 bash\n", p.Sh.PID, "pts/0")
-	p.Printf("%5d %-8s 00:00:00 ps\n", p.PID, "pts/0")
+	tty := "?"
+	if p.Sh.TTY != nil {
+		tty = "pts/0"
+	}
+	p.Printf("%7s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
+	p.Printf("%7d %-8s 00:00:00 bash\n", p.Sh.PID, tty)
+	p.Printf("%7d %-8s 00:00:00 ps\n", p.PID, tty)
 	return 0
 }
 
 func cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+	rows := procList(p, time.Now().UTC().Add(-(27*24+6)*time.Hour).Format("Jan02"))
 	p.Printf("top - %s up 27 days,  1 user,  load average: 0.14, 0.18, 0.12\n", time.Now().UTC().Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
 	p.Printf("%%Cpu(s):  1.2 us,  0.4 sy,  0.0 ni, 98.4 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
 	p.Printf("MiB Mem :  64270.0 total,  52947.7 free,   3671.2 used,   7651.2 buff/cache\n")
 	p.Printf("MiB Swap:   8192.0 total,   8192.0 free,      0.0 used.  60041.1 avail Mem\n\n")
 	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
-	for _, pr := range rows {
-		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0  0.1   0:02.10 %s\n", pr.pid, pr.user, pr.vsz, pr.rss, pr.rss/2, pr.cmd)
+	for i := range rows {
+		pr := &rows[i]
+		memPct := float64(pr.rss) * 100.0 / float64(memTotalKB)
+		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0 %4.1f   %s.00 %s\n",
+			pr.pid, formatPSUser(pr.user), pr.vsz, pr.rss, pr.rss/2, memPct, pr.cpuTime, pr.cmd)
 	}
 	return 0
 }
 
 func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+	rows := procList(p, "")
 	procs := make([]solaris11.ProcessInfo, len(rows))
-	for i, r := range rows {
-		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
+	for i := range rows {
+		procs[i] = solaris11.ProcessInfo{PID: rows[i].pid, Cmd: rows[i].cmd, Args: rows[i].args}
 	}
 	return solaris11.RunPgrepPkill(p, procs)
 }
@@ -542,18 +612,107 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
+	var wantTCP, wantUDP, listenOnly, showAll bool
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if strings.ContainsRune(arg, 't') {
+			wantTCP = true
+		}
+		if strings.ContainsRune(arg, 'u') {
+			wantUDP = true
+		}
+		if strings.ContainsRune(arg, 'l') {
+			listenOnly = true
+		}
+		if strings.ContainsRune(arg, 'a') {
+			showAll = true
+		}
+	}
+	if !wantTCP && !wantUDP {
+		wantTCP, wantUDP = true, true
+	}
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process\n")
-	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
-	p.Printf("tcp   LISTEN 0      128    127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
-	p.Printf("tcp   ESTAB  0      0      %s:22      10.32.4.2:54102   users:((\"sshd\",pid=1140,fd=4))\n", e.Config.IPv4)
+	if wantUDP && (listenOnly || showAll) {
+		p.Printf("udp   UNCONN 0      0      127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=14))\n")
+		p.Printf("udp   UNCONN 0      0      127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=16))\n")
+	}
+	if wantTCP {
+		if listenOnly || showAll {
+			p.Printf("tcp   LISTEN 0      4096   127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=15))\n")
+			p.Printf("tcp   LISTEN 0      4096   127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=17))\n")
+			p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
+			p.Printf("tcp   LISTEN 0      4096   127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
+			p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=812,fd=4))\n")
+		}
+		if !listenOnly || showAll {
+			p.Printf("tcp   ESTAB  0      0      %-19s 10.32.4.2:54102   users:((\"sshd\",pid=1140,fd=4))\n", e.Config.IPv4+":22")
+		}
+	}
 	return 0
 }
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
+	var wantTCP, wantUDP, listenOnly, showAll, showRoutes bool
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if strings.ContainsRune(arg, 't') {
+			wantTCP = true
+		}
+		if strings.ContainsRune(arg, 'u') {
+			wantUDP = true
+		}
+		if strings.ContainsRune(arg, 'l') {
+			listenOnly = true
+		}
+		if strings.ContainsRune(arg, 'a') {
+			showAll = true
+		}
+		if strings.ContainsRune(arg, 'r') {
+			showRoutes = true
+		}
+	}
+	if showRoutes {
+		p.Printf("Kernel IP routing table\n")
+		p.Printf("Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n")
+		p.Printf("0.0.0.0         %-15s 0.0.0.0         UG        0 0          0 eno1\n", e.Config.Gateway)
+		p.Printf("10.32.4.0       0.0.0.0         255.255.255.0   U         0 0          0 eno1\n")
+		return 0
+	}
+	if !wantTCP && !wantUDP {
+		wantTCP, wantUDP = true, true
+	}
+	header := "Active Internet connections (w/o servers)"
+	switch {
+	case showAll:
+		header = "Active Internet connections (servers and established)"
+	case listenOnly:
+		header = "Active Internet connections (only servers)"
+	default:
+	}
+	p.Printf("%s\n", header)
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd\n")
-	p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")
+	if wantTCP {
+		if listenOnly || showAll {
+			p.Printf("tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
+			p.Printf("tcp        0      0 127.0.0.54:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
+			p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd: /usr/sbin\n")
+			p.Printf("tcp        0      0 127.0.0.1:8000          0.0.0.0:*               LISTEN      1014/docker-proxy\n")
+		}
+		if !listenOnly || showAll {
+			p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")
+		}
+		if listenOnly || showAll {
+			p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      812/sshd: /usr/sbin\n")
+		}
+	}
+	if wantUDP && (listenOnly || showAll) {
+		p.Printf("udp        0      0 127.0.0.53:53           0.0.0.0:*                           618/systemd-resolve\n")
+		p.Printf("udp        0      0 127.0.0.54:53           0.0.0.0:*                           618/systemd-resolve\n")
+	}
 	return 0
 }
 

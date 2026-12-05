@@ -1,0 +1,57 @@
+package canary
+
+import (
+	_ "embed"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+//go:embed assets/kubeconfig
+var kubeconfigCanary []byte
+
+var kubeconfigMTime = time.Date(2026, 11, 20, 14, 8, 0, 0, time.UTC)
+
+var kubeconfigTargets = map[string][]docTarget{
+	"ubuntu-amd64": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/mlops/.kube", owner: "mlops", group: "mlops"},
+		{dir: "/home/ubuntu/.kube", owner: "ubuntu", group: "ubuntu"},
+	},
+	"fedora": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+		{dir: "/home/fedora/.kube", owner: "fedora", group: "fedora"},
+	},
+	"debian-riscv": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+	},
+	"freebsd-amd64": {
+		{dir: "/root/.kube", owner: "root", group: "wheel"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+	},
+	"openbsd-arm64": {
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+	},
+	"windows11": {
+		{dir: "/C/Users/Administrator/.kube", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Users/ops/.kube", owner: "ops", group: "Administrators"},
+	},
+}
+
+func addKubeconfigs(dst map[string]*vfs.Node, info env.Info) {
+	targets := kubeconfigTargets[info.Name]
+	for _, t := range targets {
+		p := t.dir + "/config"
+		dst[p] = &vfs.Node{
+			Mode:  0o600,
+			Owner: t.owner,
+			Group: t.group,
+			MTime: kubeconfigMTime,
+			Data:  kubeconfigCanary,
+			Size:  int64(len(kubeconfigCanary)),
+		}
+	}
+}

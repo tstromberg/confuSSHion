@@ -28,12 +28,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
 	}
+	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Sh, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
 	reg(cmdArch, "/usr/bin/arch", "/bin/arch")

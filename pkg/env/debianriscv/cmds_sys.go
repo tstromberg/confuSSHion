@@ -1042,25 +1042,70 @@ func (*Env) cmdPower(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
-	showAll, longFmt, human := false, false, false
-	var targets []string
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "--") {
-			if arg == "--all" {
-				showAll = true
+type lsItem struct {
+	name  string
+	node  vfs.Node
+	links int
+}
+
+type lsOpts struct {
+	showAll   bool
+	almostAll bool
+	longFmt   bool
+	human     bool
+	dirOnly   bool
+	reverse   bool
+	byTime    bool
+	bySize    bool
+	classify  bool
+}
+
+func parseLsArgs(args []string) (opts lsOpts, targets []string) {
+	endOpts := false
+	for _, arg := range args {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--all":
+				opts.showAll = true
+			case "--almost-all":
+				opts.almostAll = true
+			case "--human-readable":
+				opts.human = true
+			case "--directory":
+				opts.dirOnly = true
+			case "--reverse":
+				opts.reverse = true
+			case "--classify":
+				opts.classify = true
+			default:
 			}
 			continue
 		}
-		if len(arg) > 1 && arg[0] == '-' {
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
 			for i := 1; i < len(arg); i++ {
 				switch arg[i] {
-				case 'a', 'A':
-					showAll = true
+				case 'a':
+					opts.showAll = true
+				case 'A':
+					opts.almostAll = true
 				case 'l':
-					longFmt = true
+					opts.longFmt = true
 				case 'h':
-					human = true
+					opts.human = true
+				case 'd':
+					opts.dirOnly = true
+				case 'r':
+					opts.reverse = true
+				case 't':
+					opts.byTime = true
+				case 'S':
+					opts.bySize = true
+				case 'F':
+					opts.classify = true
 				default:
 				}
 			}
@@ -1071,78 +1116,317 @@ func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
 	if len(targets) == 0 {
 		targets = []string{"."}
 	}
+	return opts, targets
+}
+
+func sortLsItems(items []lsItem, opts lsOpts) {
+	slices.SortFunc(items, func(a, b lsItem) int {
+		var cmp int
+		switch {
+		case opts.byTime:
+			if a.node.MTime.After(b.node.MTime) {
+				cmp = -1
+			} else if a.node.MTime.Before(b.node.MTime) {
+				cmp = 1
+			}
+		case opts.bySize:
+			if a.node.Size > b.node.Size {
+				cmp = -1
+			} else if a.node.Size < b.node.Size {
+				cmp = 1
+			}
+		default:
+		}
+		if cmp == 0 {
+			cmp = strings.Compare(a.name, b.name)
+		}
+		if opts.reverse {
+			return -cmp
+		}
+		return cmp
+	})
+}
+
+func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
+	opts, targets := parseLsArgs(p.Args[1:])
 	status := 0
-	for i, tgt := range targets {
+	var fileItems []lsItem
+	var dirTargets []string
+	for _, tgt := range targets {
 		abs := p.Abs(tgt)
 		node, err := p.Sh.FS.Lstat(abs)
 		if err != nil {
-			p.Errorf("ls: cannot access '%s': %v", tgt, err)
+			p.Errorf("ls: cannot access '%s': %s", tgt, vfsErrText(err))
 			status = 2
 			continue
 		}
-		if !node.Mode.IsDir() {
-			printLsEntry(p, tgt, node, longFmt, human)
-			continue
+		if node.Mode&fs.ModeSymlink != 0 && !opts.dirOnly && !opts.longFmt {
+			if targetNode, sErr := p.Sh.FS.Stat(abs); sErr == nil && targetNode.Mode.IsDir() {
+				node = targetNode
+			}
 		}
+		if node.Mode.IsDir() && !opts.dirOnly {
+			dirTargets = append(dirTargets, tgt)
+		} else {
+			fileItems = append(fileItems, lsItem{name: tgt, node: node, links: lsLinkCount(p.Sh.FS, abs, node)})
+		}
+	}
+
+	if len(fileItems) > 0 {
+		sortLsItems(fileItems, opts)
+		printLsBatch(p, fileItems, opts.longFmt, opts.human, opts.classify)
+		if len(dirTargets) > 0 {
+			p.Printf("\n")
+		}
+	}
+
+	for i, tgt := range dirTargets {
 		if len(targets) > 1 {
 			if i > 0 {
 				p.Printf("\n")
 			}
 			p.Printf("%s:\n", tgt)
 		}
-		names, err := p.Sh.FS.ReadDir(abs)
-		if err != nil {
-			p.Errorf("ls: cannot open directory '%s': %v", tgt, err)
+		if listLsDir(p, tgt, opts) != 0 {
 			status = 2
-			continue
-		}
-		for _, name := range names {
-			if !showAll && strings.HasPrefix(name, ".") {
-				continue
-			}
-			child, cErr := p.Sh.FS.Lstat(path.Join(abs, name))
-			if cErr != nil {
-				continue
-			}
-			printLsEntry(p, name, child, longFmt, human)
 		}
 	}
 	return status
 }
 
-func printLsEntry(p *shell.Proc, name string, node vfs.Node, longFmt, human bool) {
+func listLsDir(p *shell.Proc, tgt string, opts lsOpts) int {
+	abs := p.Abs(tgt)
+	names, err := p.Sh.FS.ReadDir(abs)
+	if err != nil {
+		p.Errorf("ls: cannot open directory '%s': %s", tgt, vfsErrText(err))
+		return 2
+	}
+	var items []lsItem
+	if opts.showAll {
+		if dot, dErr := p.Sh.FS.Stat(abs); dErr == nil {
+			items = append(items, lsItem{name: ".", node: dot, links: lsLinkCount(p.Sh.FS, abs, dot)})
+		}
+		parent := path.Dir(abs)
+		if dotdot, dErr := p.Sh.FS.Stat(parent); dErr == nil {
+			items = append(items, lsItem{name: "..", node: dotdot, links: lsLinkCount(p.Sh.FS, parent, dotdot)})
+		}
+	}
+	for _, name := range names {
+		if !opts.showAll && !opts.almostAll && strings.HasPrefix(name, ".") {
+			continue
+		}
+		childPath := path.Join(abs, name)
+		child, cErr := p.Sh.FS.Lstat(childPath)
+		if cErr != nil {
+			continue
+		}
+		items = append(items, lsItem{name: name, node: child, links: lsLinkCount(p.Sh.FS, childPath, child)})
+	}
+	sortLsItems(items, opts)
+	if opts.longFmt {
+		var totalKB int64
+		for j := range items {
+			n := items[j].node
+			if n.Mode&fs.ModeSymlink != 0 || n.Mode&fs.ModeDevice != 0 || n.Size <= 0 {
+				continue
+			}
+			totalKB += ((n.Size + 4095) / 4096) * 4
+		}
+		p.Printf("total %d\n", totalKB)
+	}
+	printLsBatch(p, items, opts.longFmt, opts.human, opts.classify)
+	return 0
+}
+
+func lsLinkCount(fsys *vfs.FS, abs string, node vfs.Node) int {
+	if !node.Mode.IsDir() {
+		return 1
+	}
+	links := 2
+	names, err := fsys.ReadDir(abs)
+	if err != nil {
+		return links
+	}
+	for _, name := range names {
+		if child, cErr := fsys.Lstat(path.Join(abs, name)); cErr == nil && child.Mode.IsDir() {
+			links++
+		}
+	}
+	return links
+}
+
+func printLsBatch(p *shell.Proc, items []lsItem, longFmt, human, classify bool) {
 	if !longFmt {
-		p.Printf("%s\n", name)
+		for i := range items {
+			p.Printf("%s%s\n", items[i].name, lsClassifySuffix(items[i].node.Mode, classify))
+		}
 		return
 	}
-	owner := node.Owner
-	if owner == "" {
-		owner = "root"
+	type formattedRow struct {
+		mode, links, owner, group, size, mtime, disp string
 	}
-	group := node.Group
-	if group == "" {
-		group = "root"
+	now := time.Now().UTC()
+	rows := make([]formattedRow, len(items))
+	var wLinks, wOwner, wGroup, wSize int
+	for i := range items {
+		it := &items[i]
+		owner := it.node.Owner
+		if owner == "" {
+			owner = "root"
+		}
+		group := it.node.Group
+		if group == "" {
+			group = "root"
+		}
+		var sizeStr string
+		switch {
+		case it.node.Mode&fs.ModeDevice != 0:
+			sizeStr = fmt.Sprintf("%d, %3d", it.node.Major, it.node.Minor)
+		case human && it.node.Size >= 1024:
+			sizeStr = humanKB(uint64(it.node.Size) / 1024)
+		default:
+			sizeStr = strconv.FormatInt(it.node.Size, 10)
+		}
+		disp := it.name + lsClassifySuffix(it.node.Mode, classify)
+		if it.node.Mode&fs.ModeSymlink != 0 && it.node.Target != "" {
+			disp += " -> " + it.node.Target
+		}
+		linksStr := strconv.Itoa(it.links)
+		rows[i] = formattedRow{
+			mode:  formatPOSIXMode(it.node.Mode),
+			links: linksStr,
+			owner: owner,
+			group: group,
+			size:  sizeStr,
+			mtime: formatLsTime(it.node.MTime, now),
+			disp:  disp,
+		}
+		wLinks = max(wLinks, len(linksStr))
+		wOwner = max(wOwner, len(owner))
+		wGroup = max(wGroup, len(group))
+		wSize = max(wSize, len(sizeStr))
 	}
-	sizeStr := strconv.FormatInt(node.Size, 10)
-	if human && node.Size >= 1024 {
-		sizeStr = humanKB(uint64(node.Size) / 1024)
+	for i := range rows {
+		r := &rows[i]
+		p.Printf("%s %*s %-*s %-*s %*s %s %s\n",
+			r.mode, wLinks, r.links, wOwner, r.owner, wGroup, r.group, wSize, r.size, r.mtime, r.disp)
 	}
-	disp := name
-	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
-		disp += " -> " + node.Target
+}
+
+func lsClassifySuffix(mode fs.FileMode, enabled bool) string {
+	if !enabled {
+		return ""
 	}
-	p.Printf("%s 1 %-8s %-8s %8s %s %s\n",
-		node.Mode.String(), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
+	switch {
+	case mode.IsDir():
+		return "/"
+	case mode&fs.ModeSymlink != 0:
+		return "@"
+	case mode&fs.ModeNamedPipe != 0:
+		return "|"
+	case mode&fs.ModeSocket != 0:
+		return "="
+	case mode&0o111 != 0:
+		return "*"
+	default:
+		return ""
+	}
+}
+
+func formatPOSIXMode(mode fs.FileMode) string {
+	var buf [10]byte
+	switch {
+	case mode.IsDir():
+		buf[0] = 'd'
+	case mode&fs.ModeSymlink != 0:
+		buf[0] = 'l'
+	case mode&fs.ModeCharDevice != 0:
+		buf[0] = 'c'
+	case mode&fs.ModeDevice != 0:
+		buf[0] = 'b'
+	case mode&fs.ModeNamedPipe != 0:
+		buf[0] = 'p'
+	case mode&fs.ModeSocket != 0:
+		buf[0] = 's'
+	default:
+		buf[0] = '-'
+	}
+	const rwx = "rwxrwxrwx"
+	perm := mode.Perm()
+	for i := range 9 {
+		if perm&(1<<uint(8-i)) != 0 {
+			buf[i+1] = rwx[i]
+		} else {
+			buf[i+1] = '-'
+		}
+	}
+	if mode&fs.ModeSetuid != 0 {
+		if buf[3] == 'x' {
+			buf[3] = 's'
+		} else {
+			buf[3] = 'S'
+		}
+	}
+	if mode&fs.ModeSetgid != 0 {
+		if buf[6] == 'x' {
+			buf[6] = 's'
+		} else {
+			buf[6] = 'S'
+		}
+	}
+	if mode&fs.ModeSticky != 0 {
+		if buf[9] == 'x' {
+			buf[9] = 't'
+		} else {
+			buf[9] = 'T'
+		}
+	}
+	return string(buf[:])
+}
+
+func formatLsTime(t, now time.Time) string {
+	if t.IsZero() {
+		return "Jan  1  1970"
+	}
+	const sixMonths = 180 * 24 * time.Hour
+	if now.Sub(t) > sixMonths || t.Sub(now) > sixMonths {
+		return t.Format("Jan _2  2006")
+	}
+	return t.Format("Jan _2 15:04")
+}
+
+func vfsErrText(err error) string {
+	switch {
+	case errors.Is(err, vfs.ErrNotExist):
+		return "No such file or directory"
+	case errors.Is(err, vfs.ErrPerm):
+		return "Permission denied"
+	case errors.Is(err, vfs.ErrIsDir):
+		return "Is a directory"
+	case errors.Is(err, vfs.ErrNotDir):
+		return "Not a directory"
+	default:
+		return err.Error()
+	}
 }
 
 func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 	format := ""
+	deref := false
 	var files []string
 	for i := 1; i < len(p.Args); i++ {
 		arg := p.Args[i]
+		if arg == "-L" || arg == "--dereference" {
+			deref = true
+			continue
+		}
 		if (arg == "-c" || arg == "--format") && i+1 < len(p.Args) {
 			i++
 			format = p.Args[i]
+			continue
+		}
+		if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
+			format = arg[2:]
 			continue
 		}
 		if val, ok := strings.CutPrefix(arg, "--format="); ok {
@@ -1156,17 +1440,24 @@ func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 	}
 	status := 0
 	for _, name := range files {
-		node, err := p.Sh.FS.Lstat(p.Abs(name))
+		var node vfs.Node
+		var err error
+		if deref {
+			node, err = p.Sh.FS.Stat(p.Abs(name))
+		} else {
+			node, err = p.Sh.FS.Lstat(p.Abs(name))
+		}
 		if err != nil {
-			p.Errorf("stat: cannot statx '%s': No such file or directory", name)
+			p.Errorf("stat: cannot statx '%s': %s", name, vfsErrText(err))
 			status = 1
 			continue
 		}
+		modeStr := formatPOSIXMode(node.Mode)
 		if format != "" {
 			r := strings.NewReplacer(
 				"%s", strconv.FormatInt(node.Size, 10),
 				"%a", fmt.Sprintf("%o", node.Mode.Perm()),
-				"%A", node.Mode.String(),
+				"%A", modeStr,
 				"%U", node.Owner,
 				"%G", node.Group,
 				"%n", name,
@@ -1176,8 +1467,85 @@ func (*Env) cmdStat(_ context.Context, p *shell.Proc) int {
 			continue
 		}
 		p.Printf("  File: %s\n  Size: %-15d Blocks: %-10d IO Block: 4096\n", name, node.Size, (node.Size+511)/512)
-		p.Printf("Access: (%04o/%s)  Uid: (%s)  Gid: (%s)\n", node.Mode.Perm(), node.Mode.String(), node.Owner, node.Group)
+		p.Printf("Access: (%04o/%s)  Uid: (%s)  Gid: (%s)\n", node.Mode.Perm(), modeStr, node.Owner, node.Group)
 		p.Printf("Modify: %s\n", node.MTime.Format("2006-01-02 15:04:05.000000000 +0000"))
+	}
+	return status
+}
+
+func cmdWhichSilent(_ context.Context, p *shell.Proc) int {
+	return runWhich(p, false)
+}
+
+func cmdWhichGNU(_ context.Context, p *shell.Proc) int {
+	return runWhich(p, true)
+}
+
+func runWhich(p *shell.Proc, gnuStderr bool) int {
+	showAll := false
+	silent := false
+	var names []string
+	endOpts := false
+	for _, arg := range p.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'a':
+					showAll = true
+				case 's':
+					silent = true
+				default:
+				}
+			}
+			continue
+		}
+		names = append(names, arg)
+	}
+	if len(names) == 0 {
+		return 1
+	}
+	pathEnv := p.Env["PATH"]
+	if pathEnv == "" {
+		pathEnv = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	}
+	dirs := strings.Split(pathEnv, ":")
+	status := 0
+	for _, name := range names {
+		var matches []string
+		if strings.Contains(name, "/") {
+			if n, err := p.Sh.FS.Stat(p.Abs(name)); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
+				matches = append(matches, name)
+			}
+		} else {
+			for _, dir := range dirs {
+				if dir == "" {
+					dir = "."
+				}
+				cand := path.Join(dir, name)
+				if n, err := p.Sh.FS.Stat(p.Abs(cand)); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
+					matches = append(matches, cand)
+					if !showAll {
+						break
+					}
+				}
+			}
+		}
+		if len(matches) > 0 {
+			if !silent {
+				for _, m := range matches {
+					p.Printf("%s\n", m)
+				}
+			}
+			continue
+		}
+		status = 1
+		if gnuStderr && !silent {
+			p.Errorf("/usr/bin/which: no %s in (%s)", name, pathEnv)
+		}
 	}
 	return status
 }
