@@ -343,7 +343,6 @@ SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
-ROTATE_NAME="${SERVICE_NAME}-rotate"
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ -n "${ELEVATE}" ]; then
@@ -367,20 +366,6 @@ REMOTE_BASE_DIR="/usr/share/confusshion/${BASE_SUBDIR}"
 REMOTE_CACHE_DIR="/var/cache/confusshion"
 UNIT_DIR="/etc/systemd/system"
 
-# Cleanly retire any legacy per-persona confusshion-*.socket units (preserving
-# confusshion-master) when deploying the unified default confusshion service.
-if [ "${SERVICE_NAME}" = "confusshion" ]; then
-    for old_unit in "${UNIT_DIR}"/confusshion-*.socket; do
-        [ -e "${old_unit}" ] || continue
-        base="$(basename "${old_unit}" .socket)"
-        if [ "${base}" = "confusshion-master" ] || [ "${base}" = "${SERVICE_NAME}" ]; then
-            continue
-        fi
-        printf '==> Migrating legacy unit %s -> %s...\n' "${base}" "${SERVICE_NAME}"
-        systemctl disable --now "${base}.socket" "${base}.service" "${base}-prepare.service" 2>/dev/null || true
-    done
-fi
-
 if command -v ss >/dev/null 2>&1; then
     CONFLICTS="$(ss -H -tlnp "sport = :${PORT}" 2>/dev/null || true)"
     if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
@@ -396,30 +381,20 @@ if command -v ss >/dev/null 2>&1; then
     fi
 fi
 
-install -d -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" "/etc/${SERVICE_NAME}"
+# Earlier builds set CacheDirectory=confusshion with DynamicUser=yes, which
+# turned /var/cache/confusshion into a symlink to private/confusshion owned by
+# a transient UID. Replace any such symlink with a real root-owned directory so
+# confusshion-prepare.service (which drops CAP_DAC_OVERRIDE) can write to it.
+if [ -L "${REMOTE_CACHE_DIR}" ]; then
+    systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
+    rm -f "${REMOTE_CACHE_DIR}"
+fi
+install -d -o root -g root -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" "/etc/${SERVICE_NAME}"
+chown root:root "${REMOTE_CACHE_DIR}" "${REMOTE_BASE_DIR}"
+chmod 0755 "${REMOTE_CACHE_DIR}" "${REMOTE_BASE_DIR}"
 
 install -o root -g root -m 0755 "${STAGE}/confusshion" "${REMOTE_BIN}.new"
 mv -f "${REMOTE_BIN}.new" "${REMOTE_BIN}"
-
-# Retire any old external systemd rotation timer/script now that rotation is native in confusshion.
-if [ -f "${UNIT_DIR}/${ROTATE_NAME}.timer" ] || [ -f "${UNIT_DIR}/${ROTATE_NAME}.service" ]; then
-    systemctl disable --now "${ROTATE_NAME}.timer" "${ROTATE_NAME}.service" 2>/dev/null || true
-    rm -f "${UNIT_DIR}/${ROTATE_NAME}.timer" "${UNIT_DIR}/${ROTATE_NAME}.service" /usr/local/sbin/confusshion-rotate
-fi
-
-# Migrate legacy /etc/confusshion-<persona>/env into /etc/confusshion/env on first unified deploy.
-if [ ! -f "/etc/${SERVICE_NAME}/env" ] && [ "${SERVICE_NAME}" = "confusshion" ]; then
-    for old_env in /etc/confusshion-*/env; do
-        [ -f "${old_env}" ] || continue
-        if [ "${old_env}" = "/etc/confusshion-master/env" ]; then
-            continue
-        fi
-        cp -p "${old_env}" "/etc/${SERVICE_NAME}/env"
-        chown root:root "/etc/${SERVICE_NAME}/env"
-        chmod 0600 "/etc/${SERVICE_NAME}/env"
-        break
-    done
-fi
 
 if [ ! -f "/etc/${SERVICE_NAME}/env" ]; then
     cat > "/etc/${SERVICE_NAME}/env" <<'ENVEOF'

@@ -64,19 +64,6 @@ if [ -r /etc/systemd/system/confusshion.service ]; then
         exit 0
     fi
 fi
-if command -v systemctl >/dev/null 2>&1; then
-    unit="$(systemctl list-units --type=socket --state=active --no-legend "confusshion-*.socket" 2>/dev/null | awk "NR==1 {print \$1}")"
-    if [ -z "${unit}" ]; then
-        unit="$(systemctl list-unit-files --type=socket --state=enabled --no-legend "confusshion-*.socket" 2>/dev/null | awk "NR==1 {print \$1}")"
-    fi
-    case "${unit}" in
-        confusshion-solaris.socket) echo "solaris11" ;;
-        confusshion-*.socket)
-            name="${unit#confusshion-}"
-            echo "${name%.socket}"
-            ;;
-    esac
-fi
 '
     if [ -n "${HOST}" ] && [ "${HOST}" != "localhost" ] && [ "${HOST}" != "127.0.0.1" ]; then
         # shellcheck disable=SC2029
