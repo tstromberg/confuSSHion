@@ -61,7 +61,7 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 	if sess.Badges, err = s.listSessionBadges(ctx, sess.ID); err != nil {
 		return err
 	}
-	if sess.AuthAttempts, err = s.listSessionAuth(ctx, sess.ID); err != nil {
+	if sess.AuthAttempts, err = s.listSessionAuth(ctx, sess); err != nil {
 		return err
 	}
 	if sess.SSHRequests, err = s.listSessionRequests(ctx, sess.ID); err != nil {
@@ -114,12 +114,28 @@ func (s *Store) listSessionBadges(ctx context.Context, sessionID string) ([]stri
 	return out, rows.Err()
 }
 
-func (s *Store) listSessionAuth(ctx context.Context, sessionID string) ([]ingest.AuthAttempt, error) {
+func (s *Store) listSessionAuth(ctx context.Context, sess *Session) ([]ingest.AuthAttempt, error) {
+	endSec := sess.EndTime.Unix()
+	if endSec < sess.StartTime.Unix() {
+		endSec = sess.StartTime.Unix()
+	}
+	winStart := sess.StartTime.Unix() - 15*60
+	winEnd := endSec + 15*60
+
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
-		FROM auth_attempts WHERE session_id = ? ORDER BY id ASC`, sessionID)
+		FROM auth_attempts
+		WHERE session_id = ?
+		   OR (? != '' AND sensor = ? AND hostname = ? AND sid = ?)
+		   OR (? != '' AND hostname = ? AND remote_ip = ? AND ts BETWEEN ? AND ?)
+		ORDER BY ts ASC, id ASC
+		LIMIT 100`,
+		sess.ID,
+		sess.ConnectionID, sess.Sensor, sess.Hostname, sess.ConnectionID,
+		sess.RemoteIP, sess.Hostname, sess.RemoteIP, winStart, winEnd,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("list session auth %s: %w", sessionID, err)
+		return nil, fmt.Errorf("list session auth %s: %w", sess.ID, err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
 	var out []ingest.AuthAttempt
@@ -134,7 +150,30 @@ func (s *Store) listSessionAuth(ctx context.Context, sessionID string) ([]ingest
 		att.Accepted = acc != 0
 		out = append(out, att)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 && (sess.User != "" || sess.Password != "" || sess.PublicKey != "") {
+		secret := sess.Password
+		if secret == "" && sess.PublicKey != "" {
+			secret = sess.PublicKey
+		}
+		method := sess.AuthMethod
+		if method == "" {
+			method = "password"
+		}
+		out = append(out, ingest.AuthAttempt{
+			TS:            sess.StartTime,
+			SID:           sess.SID,
+			RemoteIP:      sess.RemoteIP,
+			User:          sess.User,
+			Method:        method,
+			Secret:        secret,
+			ClientVersion: sess.ClientVersion,
+			Accepted:      true,
+		})
+	}
+	return out, nil
 }
 
 func (s *Store) listSessionRequests(ctx context.Context, sessionID string) ([]ingest.SSHRequest, error) {

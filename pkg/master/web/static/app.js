@@ -34,7 +34,7 @@
   if (tsBtn && dumpEl) {
     tsBtn.addEventListener("click", function () {
       var hidden = dumpEl.classList.toggle("hide-ts");
-      tsBtn.textContent = hidden ? "[show timestamps]" : "[hide timestamps]";
+      tsBtn.textContent = hidden ? "Show times" : "Hide times";
     });
   }
 
@@ -51,7 +51,7 @@
       for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
       timers = [];
       playing = false;
-      replayBtn.textContent = "[▶ replay]";
+      replayBtn.textContent = "▶ Replay";
       if (restore) dumpEl.innerHTML = originalHTML;
     }
 
@@ -66,7 +66,7 @@
 
       var speed = Number(replaySpeedEl ? replaySpeedEl.value : 5) || 5;
       playing = true;
-      replayBtn.textContent = "[■ stop]";
+      replayBtn.textContent = "■ Stop";
       dumpEl.textContent = "";
 
       var cursor = 0;
@@ -106,7 +106,7 @@
             }
             if (isLast) {
               playing = false;
-              replayBtn.textContent = "[▶ replay]";
+              replayBtn.textContent = "▶ Replay";
             }
           }, wait));
         })(steps[i], i === steps.length - 1);
@@ -122,7 +122,7 @@
     if (pauseBtn) {
       pauseBtn.addEventListener("click", function () {
         paused = !paused;
-        pauseBtn.textContent = paused ? "[▶ resume]" : "[⏸ pause]";
+        pauseBtn.textContent = paused ? "▶ Resume" : "⏸ Pause";
       });
     }
     var es = new EventSource("/events");

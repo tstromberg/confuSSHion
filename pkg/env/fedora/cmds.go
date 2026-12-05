@@ -42,10 +42,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLscpu, "/usr/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk")
 	reg(cmdLspci, "/usr/bin/lspci")
-	reg(debianriscv.CmdLsmod, "/usr/sbin/lsmod", "/sbin/lsmod")
-	reg(debianriscv.CmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe")
-	reg(cmdDmidecode, "/usr/sbin/dmidecode", "/sbin/dmidecode")
-	reg(debianriscv.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl")
+	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
+	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
+	reg(cmdDmidecode, "/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
+	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(cmdFree, "/usr/bin/free")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdDmesg, "/usr/bin/dmesg")
@@ -61,9 +61,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Fedora / RHEL ecosystem tools.
 	reg(cmdDnf, "/usr/bin/dnf", "/usr/bin/yum")
 	reg(cmdRpm, "/usr/bin/rpm")
-	reg(cmdGetenforce, "/usr/sbin/getenforce", "/sbin/getenforce")
-	reg(cmdSetenforce, "/usr/sbin/setenforce", "/sbin/setenforce")
-	reg(cmdSestatus, "/usr/sbin/sestatus", "/sbin/sestatus")
+	reg(cmdGetenforce, "/usr/bin/getenforce", "/usr/sbin/getenforce", "/sbin/getenforce")
+	reg(cmdSetenforce, "/usr/bin/setenforce", "/usr/sbin/setenforce", "/sbin/setenforce")
+	reg(cmdSestatus, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
 	reg(cmdFirewallCmd, "/usr/bin/firewall-cmd")
 	reg(cmdPodman, "/usr/bin/podman")
 
@@ -71,11 +71,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
-	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
-	reg(debianriscv.CmdIptables, "/usr/sbin/iptables", "/sbin/iptables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
-	reg(debianriscv.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
-	reg(debianriscv.CmdNft, "/usr/sbin/nft", "/sbin/nft")
+	reg(e.cmdIfconfig, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	reg(debianriscv.CmdIptables,
+		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
+		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
+	reg(debianriscv.CmdIptablesSave, "/usr/bin/iptables-save", "/usr/sbin/iptables-save", "/sbin/iptables-save")
+	reg(debianriscv.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
+	reg(debianriscv.CmdNft, "/usr/bin/nft", "/usr/sbin/nft", "/sbin/nft")
 
 	// Admin & transfers.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl")
@@ -83,10 +85,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
 	reg(cmdPasswd, "/usr/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo")
-	reg(cmdPower, "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
+	reg(cmdPower, "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
+		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
 
 	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/2.2.0", CurlUA: "curl/8.11.1"}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")

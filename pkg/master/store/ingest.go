@@ -408,8 +408,8 @@ func insertAuthAttemptTx(ctx context.Context, tx *sql.Tx, sensor, sessionID, hos
 	rows, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
 	if rows == 0 {
 		if sessionID != "" && att.LocalID > 0 {
-			const backfillQ = `UPDATE auth_attempts SET session_id = ? WHERE sensor = ? AND local_id = ? AND session_id = ''`
-			if _, bfErr := tx.ExecContext(ctx, backfillQ, sessionID, sensor, att.LocalID); bfErr != nil {
+			const backfillQ = `UPDATE auth_attempts SET session_id = ? WHERE sensor = ? AND hostname = ? AND local_id = ? AND session_id = ''`
+			if _, bfErr := tx.ExecContext(ctx, backfillQ, sessionID, sensor, hostname, att.LocalID); bfErr != nil {
 				return false, fmt.Errorf("backfill auth session link: %w", bfErr)
 			}
 		}

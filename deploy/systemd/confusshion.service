@@ -1,32 +1,35 @@
 [Unit]
-Description=confuSSHion NetBSD 10.1/vax Honeypot
+Description=confuSSHion __PERSONA_DESC__ SSH Honeypot
 Documentation=https://github.com/tstromberg/confuSSHion
-Requires=confusshion-netbsd-vax.socket
-After=network-online.target confusshion-netbsd-vax.socket
+Requires=__SERVICE_NAME__.socket__PREPARE_UNIT_SUFFIX__
+After=network-online.target __SERVICE_NAME__.socket__PREPARE_UNIT_SUFFIX__
 Wants=network-online.target
 
 [Service]
 Type=exec
 
+# Transient unprivileged identity isolated in its own Linux user namespace.
+# Port 22 is pre-bound by systemd socket activation (fd 3), so this process
+# needs zero Linux capabilities.
 DynamicUser=yes
-User=confusshion-netbsd-vax
+User=__SERVICE_NAME__
 PrivateUsers=yes
 RemoveIPC=yes
 
-StateDirectory=confusshion-netbsd-vax
+StateDirectory=__SERVICE_NAME__
 StateDirectoryMode=0700
-ConfigurationDirectory=confusshion-netbsd-vax
-ConfigurationDirectoryMode=0750
-WorkingDirectory=%S/confusshion-netbsd-vax
+ConfigurationDirectory=__SERVICE_NAME__
+ConfigurationDirectoryMode=0755
+WorkingDirectory=%S/__SERVICE_NAME__
 
-Environment=HOME=%S/confusshion-netbsd-vax
+Environment=HOME=%S/__SERVICE_NAME__
 Environment=CONFUSSHION_EXTRA_ARGS=
-EnvironmentFile=-/etc/confusshion-netbsd-vax/env
+EnvironmentFile=-/etc/__SERVICE_NAME__/env
 
 ExecStart=/usr/local/bin/confusshion \
-    --dist=netbsd-vax \
-    --db=%S/confusshion-netbsd-vax/honeypot.db \
-    --host-key=%S/confusshion-netbsd-vax/ssh_host_rsa_key \
+    --dist=__PERSONA__ __BASE_FLAG__ \
+    --db=%S/__SERVICE_NAME__/honeypot.db \
+    --host-key=%S/__SERVICE_NAME__/ssh_host_rsa_key \
     --hostname=__HOSTNAME__ \
     --http-host=__HTTP_HOST__ \
     --http-port=__HTTP_PORT__ \
@@ -37,6 +40,7 @@ Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=15s
 
+# Resource caps to prevent memory, CPU, FD, or fork exhaustion.
 MemoryHigh=1G
 MemoryMax=2G
 MemorySwapMax=0
@@ -45,6 +49,8 @@ TasksMax=256
 LimitNOFILE=8192
 LimitCORE=0
 
+# Filesystem isolation: read-only root + base images, private /tmp and /dev,
+# invisible /proc for other PIDs, and inaccessible host directories.
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -62,8 +68,10 @@ ProcSubset=pid
 DevicePolicy=closed
 DeviceAllow=
 InaccessiblePaths=-/boot -/lost+found -/media -/mnt -/root -/srv
+__READ_ONLY_BASE_LINE__
 UMask=0077
 
+# Process, capability, and syscall sandboxing.
 CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
@@ -77,6 +85,9 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources @mount @reboot @swap @obsolete @debug @cpu-emulation @raw-io @module @clock
 SystemCallErrorNumber=EPERM
 
+# Network & BPF socket restrictions: only IPv4/IPv6 sockets; no local socket
+# binds except the localhost web UI port; kernel-level block on link-local
+# (including cloud metadata 169.254.169.254) and multicast ranges.
 RestrictAddressFamilies=AF_INET AF_INET6
 SocketBindDeny=any
 __SOCKET_BIND_ALLOW__
@@ -84,7 +95,7 @@ IPAddressDeny=link-local multicast
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=confusshion-netbsd-vax
+SyslogIdentifier=__SERVICE_NAME__
 
 [Install]
 WantedBy=multi-user.target

@@ -130,7 +130,8 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
 	client_version TEXT NOT NULL DEFAULT '',
 	accepted       INTEGER NOT NULL DEFAULT 0
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sensor_local ON auth_attempts(sensor, local_id) WHERE local_id > 0;
+DROP INDEX IF EXISTS idx_auth_sensor_local;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sensor_host_local ON auth_attempts(sensor, hostname, local_id) WHERE local_id > 0;
 CREATE INDEX IF NOT EXISTS idx_auth_ip ON auth_attempts(remote_ip, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_auth_session ON auth_attempts(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_auth_ts ON auth_attempts(ts DESC);
@@ -333,6 +334,7 @@ type SuspectSummary struct {
 	TopUsers       []StatRow
 	Badges         []string
 	Clients        []string
+	RecentAuth     []ingest.AuthAttempt
 	TotalSessions  int
 	TotalAuthTries int
 	RejectedAuth   int

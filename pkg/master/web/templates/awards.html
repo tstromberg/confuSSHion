@@ -1,4 +1,10 @@
 {{define "content"}}
+<div class="tabs">
+  <a href="/stats">Leaderboards</a>
+  <a href="/awards" class="active">Hall of Shame Awards</a>
+  <a href="/diff">Cross-OS Diff</a>
+</div>
+
 <section class="box">
   <div class="box-title">
     <span>HALL OF SHAME :: SUPERLATIVE AWARDS</span>
@@ -17,7 +23,7 @@
         <strong>Winner:</strong> <a href="{{.Link}}">{{.Winner}}</a>
         {{if .Personality}}<br><span class="muted">Species: {{.Personality}}</span>{{end}}
       </p>
-      <a class="btn" href="{{.Link}}">[inspect evidence &rarr;]</a>
+      <a class="btn" href="{{.Link}}">Inspect evidence &rarr;</a>
     </div>
     {{end}}
   </div>

@@ -334,6 +334,14 @@ summary:focus-visible {
 .ticker strong {
   color: var(--accent);
 }
+.ticker a {
+  text-decoration: none;
+  color: var(--fg);
+}
+.ticker a:hover {
+  text-decoration: underline;
+  color: var(--link);
+}
 
 /* Window / Box styling */
 .box {
@@ -411,6 +419,23 @@ summary:focus-visible {
   color: var(--warn);
   font-style: italic;
   font-size: 1.05rem;
+}
+.session-roast {
+  margin: 0 0 14px 0;
+  padding: 10px 14px;
+  background: var(--panel-alt);
+  border-left: 4px solid var(--warn);
+}
+.badge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.badge-explain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .latin {
   color: var(--muted);

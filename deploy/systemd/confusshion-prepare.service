@@ -1,9 +1,9 @@
 [Unit]
-Description=Prepare OpenWrt 24.10 mipsel base filesystem images for confuSSHion
+Description=Prepare __PERSONA_DESC__ base filesystem images for confuSSHion
 Documentation=https://github.com/tstromberg/confuSSHion
 After=network-online.target
 Wants=network-online.target
-Before=confusshion-openwrt.service
+Before=__SERVICE_NAME__.service
 
 [Service]
 Type=oneshot
@@ -11,17 +11,17 @@ RemainAfterExit=yes
 TimeoutStartSec=30min
 
 Environment=CONFUSSHION_PREPARE_ARGS=
-EnvironmentFile=-/etc/confusshion-openwrt/env
+EnvironmentFile=-/etc/__SERVICE_NAME__/env
 
 ExecStart=/usr/local/bin/confusshion \
     --prepare-only \
-    --dist=openwrt \
+    --dist=__PERSONA__ \
     --cache-dir=/var/cache/confusshion \
-    --base=/usr/share/confusshion/openwrt/base.mounts \
+    --base=/usr/share/confusshion/__BASE_SUBDIR__/base.mounts \
     $CONFUSSHION_PREPARE_ARGS
 
 ProtectSystem=strict
-ReadWritePaths=/var/cache/confusshion /usr/share/confusshion/openwrt
+ReadWritePaths=/var/cache/confusshion /usr/share/confusshion/__BASE_SUBDIR__
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -58,7 +58,7 @@ IPAddressDeny=link-local multicast
 
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=confusshion-openwrt-prepare
+SyslogIdentifier=__SERVICE_NAME__-prepare
 
 [Install]
 WantedBy=multi-user.target

@@ -31,6 +31,7 @@ type iso struct {
 	r     io.ReaderAt
 	block int64 // bytes per block
 	skip  int   // bytes before the system use entries
+	plan9 bool  // Plan 9 mk9660 -9 extensions instead of Rock Ridge
 }
 
 // openISO reads the volume descriptor and returns the root directory.
@@ -44,8 +45,18 @@ func openISO(r io.ReaderAt) (volume, *entry, error) {
 		return nil, nil, errors.New("bad volume descriptor")
 	}
 
-	// The root directory's own entry says whether Rock Ridge is in use.
 	extent := le32(pvd[156+2:])
+	// Plan 9 mk9660 -9 images identify themselves with system ID "PLAN 9...".
+	if string(pvd[8:14]) == "PLAN 9" {
+		img.plan9 = true
+		root, err := img.self(extent)
+		if err != nil {
+			return nil, nil, err
+		}
+		return img, &root.entry, nil
+	}
+
+	// The root directory's own entry says whether Rock Ridge is in use.
 	sec := make([]byte, sectorSize)
 	if _, err := r.ReadAt(sec, extent*img.block); err != nil {
 		return nil, nil, fmt.Errorf("read root directory: %w", err)
@@ -129,8 +140,12 @@ func (img *iso) parse(raw []byte) (*record, error) {
 		return nil, errors.New("files in several extents are not supported")
 	}
 	name, _, _ := strings.Cut(string(raw[33:33+n]), ";")
+	baseName := strings.TrimSuffix(name, ".")
+	if img.plan9 {
+		baseName = strings.ToLower(baseName)
+	}
 	k := &record{
-		name:    strings.TrimSuffix(name, "."),
+		name:    baseName,
 		at:      le32(raw[2:]) + int64(raw[1]),
 		Size:    le32(raw[10:]),
 		ModTime: recordTime(raw[18:25]),
@@ -141,7 +156,9 @@ func (img *iso) parse(raw []byte) (*record, error) {
 	}
 	start := 33 + n + (n+1)%2 + img.skip // names are padded to an odd length
 	if start < len(raw) {
-		if err := img.systemUse(k, raw[start:]); err != nil {
+		if img.plan9 {
+			parsePlan9SystemUse(k, raw[start:], raw[25]&2 != 0)
+		} else if err := img.systemUse(k, raw[start:]); err != nil {
 			return nil, fmt.Errorf("%s: %w", k.name, err)
 		}
 	}
@@ -214,6 +231,58 @@ func (img *iso) systemUse(k *record, su []byte) error {
 		su = next
 	}
 	return errors.New("too many continuations")
+}
+
+// parsePlan9SystemUse decodes Plan 9 mk9660 -9 directory record extensions:
+// [namelen, name...], [uidlen, uid...], [gidlen, gid...], optional 1-byte pad
+// to an even offset, and 4-byte little-endian Plan 9 mode (DMDIR = 0x80000000).
+func parsePlan9SystemUse(k *record, su []byte, isDir bool) {
+	pos := 0
+	readPascal := func() (string, bool) {
+		if pos >= len(su) {
+			return "", false
+		}
+		l := int(su[pos])
+		pos++
+		if pos+l > len(su) {
+			return "", false
+		}
+		s := string(su[pos : pos+l])
+		pos += l
+		return s, true
+	}
+	name, ok := readPascal()
+	if !ok {
+		return
+	}
+	if name != "" {
+		k.name = name
+	}
+	owner, ok := readPascal()
+	if !ok {
+		return
+	}
+	if owner != "" {
+		k.Owner = owner
+	}
+	group, ok := readPascal()
+	if !ok {
+		return
+	}
+	if group != "" {
+		k.Group = group
+	}
+	if pos%2 != 0 {
+		pos++
+	}
+	if pos+4 <= len(su) {
+		const plan9DMDIR = 0x80000000
+		p9mode := binary.LittleEndian.Uint32(su[pos : pos+4])
+		k.Mode = fs.FileMode(p9mode & 0o777)
+		if p9mode&plan9DMDIR != 0 || isDir {
+			k.Mode |= fs.ModeDir
+		}
+	}
 }
 
 // le32 reads the little-endian half of a both-endian 32-bit field.

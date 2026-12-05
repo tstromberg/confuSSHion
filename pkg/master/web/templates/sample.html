@@ -1,12 +1,15 @@
 {{define "content"}}
 <section class="box featured">
   <div class="box-title">
-    <span>DROPPED FILE DOSSIER :: {{shortHash .Sample.SHA256}}</span>
+    <span>DROPPED FILE :: {{shortHash .Sample.SHA256}}</span>
     <span>
-      <a class="btn" href="/samples">[all loot]</a>
-      <a class="btn" href="https://sha256.is/{{.Sample.SHA256}}" target="_blank" rel="noopener noreferrer">[open on sha256.is &nearr;]</a>
+      <a class="btn" href="/samples">All loot</a>
+      <a class="btn" href="https://sha256.is/{{.Sample.SHA256}}" target="_blank" rel="noopener noreferrer">Open on sha256.is &nearr;</a>
     </span>
   </div>
+  {{if .Sample.LLMDesc}}
+  <p class="roast session-roast">{{.Sample.LLMDesc}}</p>
+  {{end}}
   <div class="dossier-grid">
     <div class="dossier-key">SHA-256</div>
     <div><a href="https://sha256.is/{{.Sample.SHA256}}" target="_blank" rel="noopener noreferrer"><code>{{.Sample.SHA256}}</code></a></div>
@@ -25,11 +28,6 @@
       · first seen {{.Sample.FirstSeen.Format "2006-01-02 15:04:05"}} UTC
     </div>
 
-    {{if .Sample.LLMDesc}}
-    <div class="dossier-key">SUMMARY</div>
-    <div class="roast">{{.Sample.LLMDesc}}</div>
-    {{end}}
-
     {{if .Sample.Honeypots}}
     <div class="dossier-key">HONEYPOTS</div>
     <div>{{range .Sample.Honeypots}}<span class="badge">{{.}}</span>{{end}}</div>
@@ -40,8 +38,9 @@
 {{if .Sample.Findings}}
 <section class="box">
   <div class="box-title"><span>CACHED ATOMDRIFT BEAMLINE FINDINGS ({{len .Sample.Findings}})</span></div>
+  <div class="table-scroll">
   <table class="term-table">
-    <thead><tr><th>Trait ID</th><th>Criticality</th><th>Description</th></tr></thead>
+    <thead><tr><th>Trait ID</th><th>Severity</th><th>Description</th></tr></thead>
     <tbody>
       {{range .Sample.Findings}}
       <tr>
@@ -52,24 +51,27 @@
       {{end}}
     </tbody>
   </table>
+  </div>
 </section>
 {{end}}
 
 <section class="box">
   <div class="box-title"><span>DROP HISTORY ({{len .Sample.Refs}} sightings)</span></div>
   {{if .Sample.Refs}}
+  <div class="table-scroll">
   <table class="term-table">
-    <thead><tr><th>Operation &amp; Path</th><th>Victim &amp; Suspect</th><th>Session Dump</th></tr></thead>
+    <thead><tr><th>Operation &amp; Path</th><th>Victim &amp; Suspect</th><th>Session</th></tr></thead>
     <tbody>
       {{range .Sample.Refs}}
       <tr>
         <td><code>{{cleanLine .Label}}</code></td>
         <td class="muted">{{cleanLine .Extra}}</td>
-        <td><a href="/s/{{.Sublabel}}">[dump #{{.Sublabel}}]</a></td>
+        <td><a class="btn" href="/s/{{.Sublabel}}">Open &rarr;</a></td>
       </tr>
       {{end}}
     </tbody>
   </table>
+  </div>
   {{else}}
   <p class="muted">No session references recorded yet.</p>
   {{end}}

@@ -106,10 +106,18 @@ func (t *Tree) mount(image, dir, at string) error {
 		if old := t.Nodes[p]; old != nil && old.Mode.IsDir() && !file.Mode.IsDir() {
 			t.removeBelow(p)
 		}
+		owner := file.Owner
+		if owner == "" {
+			owner = strconv.Itoa(file.UID)
+		}
+		group := file.Group
+		if group == "" {
+			group = strconv.Itoa(file.GID)
+		}
 		n := &vfs.Node{
 			Mode:   file.Mode,
-			Owner:  strconv.Itoa(file.UID),
-			Group:  strconv.Itoa(file.GID),
+			Owner:  owner,
+			Group:  group,
 			MTime:  file.ModTime,
 			Target: file.Target,
 			Size:   file.Size,

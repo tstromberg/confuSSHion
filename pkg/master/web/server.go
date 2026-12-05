@@ -293,7 +293,33 @@ func templateFuncs() template.FuncMap {
 			}
 			return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
 		},
-		"badgeDesc": badges.BadgeDescription,
+		"badgeLabel": badges.BadgeLabel,
+		"badgeDesc":  badges.BadgeDescription,
+		"badgeReason": func(badge string, sess *store.Session) string {
+			if sess == nil {
+				return badges.BadgeDescription(badge)
+			}
+			switch badge {
+			case "PASSWORD-CRIME":
+				if sess.Password != "" {
+					return fmt.Sprintf("logged in with common default password %q", sanitizeOneLine(sess.Password, 32))
+				}
+			case "WRONG-ARCH":
+				if sess.OS != "" {
+					return fmt.Sprintf("ran Linux/x86 commands on %s", sess.OS)
+				}
+			case "BOT-VS-LLM":
+				if sess.LLMCalls > 0 {
+					return fmt.Sprintf("kept interacting with the LLM fallback (%d calls)", sess.LLMCalls)
+				}
+			case "LOOT-DONOR":
+				if len(sess.Samples) > 0 {
+					return fmt.Sprintf("dropped %d file(s) captured for analysis", len(sess.Samples))
+				}
+			default:
+			}
+			return badges.BadgeDescription(badge)
+		},
 		"verdictOutcome": func(raw string) string {
 			if v := atomdrift.ParseVerdict(raw); v != nil {
 				return v.Outcome()
@@ -321,9 +347,9 @@ func templateFuncs() template.FuncMap {
 		"join": strings.Join,
 		"qesc": url.QueryEscape,
 		"pesc": url.PathEscape,
-		"hostURL": func(sensor, hostname, env string) string {
-			if sensor != "" && env != "" {
-				return "/host/" + url.PathEscape(sensor) + "/" + url.PathEscape(hostname) + "/" + url.PathEscape(env)
+		"hostURL": func(_, hostname, env string) string {
+			if env != "" {
+				return "/host/" + url.PathEscape(hostname) + "/" + url.PathEscape(env)
 			}
 			return "/host/" + url.PathEscape(hostname)
 		},

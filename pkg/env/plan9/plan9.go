@@ -217,8 +217,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "glenda", Group: "sys", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	putScript := func(p, body string) {
-		data := []byte(body)
-		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "glenda", Group: "sys", MTime: now, Data: data, Size: int64(len(data))}
+		if _, ok := nodes[p]; !ok {
+			data := []byte(body)
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "glenda", Group: "sys", MTime: now, Data: data, Size: int64(len(data))}
+		}
 	}
 	// Plan 9 amd64 a.out magic: 0x00008a97 (S_MAGIC for 6l).
 	aoutStub := []byte{0x00, 0x00, 0x8a, 0x97, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x08, 0x00}
@@ -243,12 +245,35 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	// Booted 9front amd64 kernel image (matches sysinfo).
-	nodes["/amd64/9pc64"] = &vfs.Node{
-		Mode: 0o755, Owner: "sys", Group: "sys", MTime: now,
-		Source: paddedReader{header: aoutStub, size: 5283840}, Size: 5283840,
+	if _, ok := nodes["/amd64/9pc64"]; !ok {
+		nodes["/amd64/9pc64"] = &vfs.Node{
+			Mode: 0o755, Owner: "sys", Group: "sys", MTime: now,
+			Source: paddedReader{header: aoutStub, size: 5283840}, Size: 5283840,
+		}
 	}
 
-	// Plan 9 /amd64/bin and union-bound /bin executables.
+	// Simulate Plan 9's boot-time union bind:
+	//   bind /amd64/bin /bin
+	//   bind -a /rc/bin /bin
+	// When a real 9front ISO is mounted, expose all real /amd64/bin and /rc/bin entries under /bin.
+	unionBind := func(srcPrefix, dstPrefix string) {
+		prefix := srcPrefix + "/"
+		for p, n := range nodes {
+			rel, ok := strings.CutPrefix(p, prefix)
+			if !ok || rel == "" {
+				continue
+			}
+			dst := dstPrefix + "/" + rel
+			if _, exists := nodes[dst]; !exists {
+				cloned := *n
+				nodes[dst] = &cloned
+			}
+		}
+	}
+	unionBind("/amd64/bin", "/bin")
+	unionBind("/rc/bin", "/bin")
+
+	// Plan 9 /amd64/bin and union-bound /bin executables (synthetic fallback when no ISO is mounted).
 	for _, name := range []string{
 		"rc", "ls", "cat", "cp", "mv", "rm", "mkdir", "echo", "pwd", "grep",
 		"sed", "awk", "wc", "tail", "ps", "date", "fortune", "hget", "ns",

@@ -8,11 +8,13 @@ import (
 	"time"
 )
 
-// ListHoneypots returns one summary row per distinct (sensor, hostname, env)
-// honeypot ordered by session count and recency.
+// ListHoneypots returns one summary row per distinct (hostname, env) virtual
+// honeypot personality across all physical nodes, ordered by session count and
+// recency. Physical nodes can rotate personalities without splitting a
+// personality's virtual hostname into duplicate entries.
 func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT sensor, hostname, env,
+		SELECT hostname, env,
 		       MAX(os), MAX(arch),
 		       COUNT(*),
 		       COUNT(DISTINCT remote_ip),
@@ -22,7 +24,7 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 		       COALESCE(SUM(duration_ms), 0),
 		       MAX(start_time)
 		FROM sessions
-		GROUP BY sensor, hostname, env
+		GROUP BY hostname, env
 		ORDER BY COUNT(*) DESC, MAX(start_time) DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list honeypots: %w", err)
@@ -34,7 +36,7 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 		var hp StatsSummary
 		var totalMS, lastSec int64
 		scanErr := rows.Scan(
-			&hp.Sensor, &hp.Hostname, &hp.Env,
+			&hp.Hostname, &hp.Env,
 			&hp.OS, &hp.Arch,
 			&hp.TotalSessions, &hp.UniqueIPs, &hp.TotalSpecies,
 			&hp.TotalCommands, &hp.TotalErrors, &totalMS, &lastSec,
@@ -52,15 +54,15 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 		return nil, err
 	}
 	for i := range out {
-		const authCountQ = `SELECT COUNT(*) FROM auth_attempts WHERE sensor = ? AND hostname = ?`
-		_ = s.db.QueryRowContext(ctx, authCountQ, out[i].Sensor, out[i].Hostname).Scan(&out[i].TotalAuthAttempts) //nolint:errcheck // zero ok
+		const authCountQ = `SELECT COUNT(*) FROM auth_attempts WHERE hostname = ? AND (? = '' OR os = '' OR os = ?)`
+		_ = s.db.QueryRowContext(ctx, authCountQ, out[i].Hostname, out[i].OS, out[i].OS).Scan(&out[i].TotalAuthAttempts) //nolint:errcheck // zero ok
 	}
 	return out, nil
 }
 
 // GetHoneypotStats computes the per-honeypot dossier for a given
-// (sensor, hostname, env). Empty sensor or env widens the match to aggregate
-// across nodes or personas sharing that honeypot hostname.
+// (sensor, hostname, env). When sensor is empty (the default per-personality
+// view), metrics aggregate across all physical nodes that hosted (hostname, env).
 func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env string) (*StatsSummary, error) {
 	hp := &StatsSummary{
 		Sensor:   sensor,
@@ -69,15 +71,15 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 	}
 
 	whereSQL, args := buildHoneypotWhere("s.", sensor, hostname, env)
-	var osVal, archVal, envVal, sensorVal sql.NullString
+	var osVal, archVal, envVal sql.NullString
 	var totalMS, lastSec int64
-	summaryQ := `SELECT MAX(s.os), MAX(s.arch), MAX(s.env), MAX(s.sensor),
+	summaryQ := `SELECT MAX(s.os), MAX(s.arch), MAX(s.env),
 		COUNT(*), COUNT(DISTINCT s.remote_ip), COUNT(DISTINCT s.personality_hash),
 		COALESCE(SUM(s.command_count), 0), COALESCE(SUM(s.error_count), 0),
 		COALESCE(SUM(s.duration_ms), 0), COALESCE(MAX(s.start_time), 0)
 		FROM sessions s WHERE ` + whereSQL
 	err := s.db.QueryRowContext(ctx, summaryQ, args...).Scan(
-		&osVal, &archVal, &envVal, &sensorVal,
+		&osVal, &archVal, &envVal,
 		&hp.TotalSessions, &hp.UniqueIPs, &hp.TotalSpecies,
 		&hp.TotalCommands, &hp.TotalErrors, &totalMS, &lastSec,
 	)
@@ -89,16 +91,13 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 	if hp.Env == "" {
 		hp.Env = envVal.String
 	}
-	if hp.Sensor == "" {
-		hp.Sensor = sensorVal.String
-	}
 	hp.TotalWastedSec = totalMS / 1000
 	if lastSec > 0 {
 		hp.LastSeen = time.Unix(lastSec, 0).UTC()
 	}
 
 	// Auth attempts targeting this honeypot.
-	authWhere, authArgs := buildAuthWhere(sensor, hostname)
+	authWhere, authArgs := buildAuthWhere(sensor, hostname, hp.OS)
 	authCntQ := `SELECT COUNT(*) FROM auth_attempts WHERE ` + authWhere
 	_ = s.db.QueryRowContext(ctx, authCntQ, authArgs...).Scan(&hp.TotalAuthAttempts) //nolint:errcheck // zero ok
 
@@ -176,7 +175,7 @@ func buildHoneypotWhere(prefix, sensor, hostname, env string) (sqlFrag string, a
 	return strings.Join(parts, " AND "), args
 }
 
-func buildAuthWhere(sensor, hostname string) (sqlFrag string, args []any) {
+func buildAuthWhere(sensor, hostname, osName string) (sqlFrag string, args []any) {
 	var parts []string
 	if sensor != "" {
 		parts = append(parts, "sensor = ?")
@@ -185,6 +184,10 @@ func buildAuthWhere(sensor, hostname string) (sqlFrag string, args []any) {
 	if hostname != "" {
 		parts = append(parts, "hostname = ?")
 		args = append(args, hostname)
+	}
+	if osName != "" {
+		parts = append(parts, "(os = '' OR os = ?)")
+		args = append(args, osName)
 	}
 	if len(parts) == 0 {
 		return "1=1", nil

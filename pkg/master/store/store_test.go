@@ -413,3 +413,138 @@ func TestSamplesBrowseFilterAndVerdictRequeue(t *testing.T) {
 		t.Fatalf("expected UpdateVerdict to set suspicious + requeue llm_status=pending, got outcome=%s status=%s", updated.Outcome, updated.LLMStatus)
 	}
 }
+
+func TestMultiPersonaAuthDoesNotCollideAndLinksNearbyTries(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Two personas on the SAME physical host (same sensor hash) both have local_id=1.
+	n1, err := st.IngestAuthBatch(ctx, &ingest.AuthBatch{
+		Sensor:   "same-host-hash",
+		Hostname: "sparky-t4",
+		OS:       "Oracle Solaris 11.2",
+		Attempts: []ingest.AuthAttempt{
+			{LocalID: 1, TS: now, RemoteIP: "198.51.100.77", User: "root", Method: "password", Secret: "wrong1", Accepted: false},
+		},
+	})
+	if err != nil || n1 != 1 {
+		t.Fatalf("ingest persona 1 auth: n=%d err=%v", n1, err)
+	}
+	n2, err := st.IngestAuthBatch(ctx, &ingest.AuthBatch{
+		Sensor:   "same-host-hash",
+		Hostname: "puffy-arm64",
+		OS:       "OpenBSD 8.0 arm64",
+		Attempts: []ingest.AuthAttempt{
+			{LocalID: 1, TS: now.Add(-10 * time.Second), RemoteIP: "198.51.100.77", User: "admin", Method: "password", Secret: "admin123", Accepted: false},
+			{LocalID: 2, TS: now.Add(-5 * time.Second), RemoteIP: "198.51.100.77", User: "root", Method: "password", Secret: "toor", Accepted: false},
+		},
+	})
+	if err != nil || n2 != 2 {
+		t.Fatalf("expected persona 2 auth_attempts not to collide with persona 1, got n=%d err=%v", n2, err)
+	}
+
+	sid, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:     "same-host-hash",
+		SID:        "openbsd-login-1",
+		Env:        "openbsd-arm64",
+		Hostname:   "puffy-arm64",
+		OS:         "OpenBSD 8.0 arm64",
+		Arch:       "arm64",
+		User:       "root",
+		AuthMethod: "password",
+		Password:   "root",
+		RemoteIP:   "198.51.100.77",
+		StartTime:  now,
+		EndTime:    now.Add(2 * time.Second),
+		AuthAttempts: []ingest.AuthAttempt{
+			{LocalID: 3, TS: now, RemoteIP: "198.51.100.77", User: "root", Method: "password", Secret: "root", Accepted: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest session: %v", err)
+	}
+
+	sess, err := st.GetSession(ctx, sid)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if len(sess.AuthAttempts) != 3 {
+		t.Fatalf("expected all 3 nearby auth attempts (2 rejected + 1 accepted), got %d: %+v", len(sess.AuthAttempts), sess.AuthAttempts)
+	}
+
+	suspect, err := st.GetSuspect(ctx, "198.51.100.77")
+	if err != nil {
+		t.Fatalf("get suspect: %v", err)
+	}
+	if len(suspect.RecentAuth) != 4 {
+		t.Fatalf("expected 4 total recent auth attempts for suspect IP, got %d", len(suspect.RecentAuth))
+	}
+}
+
+func TestHoneypotsGroupByPersonalityAcrossNodes(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, sensor := range []string{"node-a-hash", "node-b-hash"} {
+		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:    sensor,
+			SID:       "rot-" + sensor,
+			Env:       "solaris11",
+			Hostname:  "sparky-t4",
+			OS:        "Oracle Solaris 11.2",
+			Arch:      "sparc64",
+			User:      "root",
+			RemoteIP:  "203.0.113.10",
+			StartTime: now.Add(time.Duration(i) * time.Minute),
+			EndTime:   now.Add(time.Duration(i)*time.Minute + 3*time.Second),
+		})
+		if err != nil {
+			t.Fatalf("ingest %s: %v", sensor, err)
+		}
+	}
+	// Node A rotates to a second personality with its own virtual hostname.
+	if _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "node-a-hash",
+		SID:       "rot-haiku",
+		Env:       "haiku",
+		Hostname:  "shredder",
+		OS:        "Haiku R1/beta5",
+		Arch:      "x86_64",
+		User:      "user",
+		RemoteIP:  "203.0.113.11",
+		StartTime: now.Add(5 * time.Minute),
+		EndTime:   now.Add(5*time.Minute + 2*time.Second),
+	}); err != nil {
+		t.Fatalf("ingest haiku: %v", err)
+	}
+
+	hps, err := st.ListHoneypots(ctx)
+	if err != nil {
+		t.Fatalf("list honeypots: %v", err)
+	}
+	if len(hps) != 2 {
+		t.Fatalf("expected 2 per-personality honeypots across rotating nodes, got %d: %+v", len(hps), hps)
+	}
+	if hps[0].Hostname != "sparky-t4" || hps[0].TotalSessions != 2 {
+		t.Fatalf("expected sparky-t4 to aggregate 2 sessions across node-a & node-b, got %+v", hps[0])
+	}
+}

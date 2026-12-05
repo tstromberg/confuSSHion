@@ -255,13 +255,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	nodes["/home/ops"].Group = "users"
 
 	// Booted NetBSD/vax kernel image and second-stage bootloader.
-	nodes["/netbsd"] = &vfs.Node{
-		Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
-		Source: paddedReader{header: stub, size: 4684288}, Size: 4684288,
+	if _, ok := nodes["/netbsd"]; !ok {
+		nodes["/netbsd"] = &vfs.Node{
+			Mode: 0o755, Owner: "root", Group: "wheel", MTime: now,
+			Source: paddedReader{header: stub, size: 4684288}, Size: 4684288,
+		}
 	}
-	nodes["/boot"] = &vfs.Node{
-		Mode: 0o444, Owner: "root", Group: "wheel", MTime: now,
-		Source: paddedReader{header: stub, size: 73216}, Size: 73216,
+	if _, ok := nodes["/boot"]; !ok {
+		nodes["/boot"] = &vfs.Node{
+			Mode: 0o444, Owner: "root", Group: "wheel", MTime: now,
+			Source: paddedReader{header: stub, size: 73216}, Size: 73216,
+		}
 	}
 
 	// Character and block device nodes.

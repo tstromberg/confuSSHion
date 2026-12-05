@@ -27,6 +27,10 @@ var OpenBSDArm64 = &Spec{
 }
 
 func convertOpenBSDArm64TarGz(srcPath, outDir string, logf func(string, ...any)) error {
+	return convertGzipTar(srcPath, outDir, "OpenBSD 8.0 arm64 base80.tgz", openBSDArm64MountsTable, maxOpenBSDRootfsBytes, logf)
+}
+
+func convertGzipTar(srcPath, outDir, label, mountsTable string, maxBytes int64, logf func(string, ...any)) error {
 	srcFile, err := os.Open(filepath.Clean(srcPath))
 	if err != nil {
 		return fmt.Errorf("open %s: %w", srcPath, err)
@@ -52,15 +56,15 @@ func convertOpenBSDArm64TarGz(srcPath, outDir string, logf func(string, ...any))
 		}
 	}()
 
-	logf("  decompressing OpenBSD 8.0 arm64 base80.tgz -> rootfs.tar...")
-	n, err := io.Copy(out, io.LimitReader(gz, maxOpenBSDRootfsBytes+1))
+	logf("  decompressing %s -> rootfs.tar...", label)
+	n, err := io.Copy(out, io.LimitReader(gz, maxBytes+1))
 	if err != nil {
 		_ = out.Close() //nolint:errcheck // already returning copy error
 		return fmt.Errorf("decompress rootfs.tar: %w", err)
 	}
-	if n > maxOpenBSDRootfsBytes {
+	if n > maxBytes {
 		_ = out.Close() //nolint:errcheck // already returning limit error
-		return fmt.Errorf("decompressed rootfs.tar exceeds %d bytes", maxOpenBSDRootfsBytes)
+		return fmt.Errorf("decompressed rootfs.tar exceeds %d bytes", maxBytes)
 	}
 	if err := out.Close(); err != nil {
 		return err
@@ -70,7 +74,7 @@ func convertOpenBSDArm64TarGz(srcPath, outDir string, logf func(string, ...any))
 	}
 	cleanup = false
 
-	if err := writeAtomicFile(filepath.Join(outDir, "base.mounts"), []byte(openBSDArm64MountsTable)); err != nil {
+	if err := writeAtomicFile(filepath.Join(outDir, "base.mounts"), []byte(mountsTable)); err != nil {
 		return fmt.Errorf("write base.mounts: %w", err)
 	}
 	return nil

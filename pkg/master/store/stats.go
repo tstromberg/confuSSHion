@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
 // GetSuspect builds a per-IP rap sheet with passport stamps, OS mood swings,
@@ -79,8 +81,37 @@ func (s *Store) GetSuspect(ctx context.Context, ip string) (*SuspectSummary, err
 	if v, qErr := s.queryStatRows(ctx, userQ, ip); qErr == nil {
 		sum.TopUsers = v
 	}
+	if recent, rErr := s.listIPAuthAttempts(ctx, ip, 50); rErr == nil {
+		sum.RecentAuth = recent
+	}
 
 	return sum, nil
+}
+
+func (s *Store) listIPAuthAttempts(ctx context.Context, ip string, limit int) ([]ingest.AuthAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+		FROM auth_attempts
+		WHERE remote_ip = ?
+		ORDER BY ts DESC, id DESC
+		LIMIT ?`, ip, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.AuthAttempt
+	for rows.Next() {
+		var att ingest.AuthAttempt
+		var ts int64
+		var acc int
+		if err := rows.Scan(&att.LocalID, &ts, &att.SID, &att.RemoteIP, &att.User, &att.Method, &att.Secret, &att.ClientVersion, &acc); err != nil {
+			return nil, err
+		}
+		att.TS = time.Unix(ts, 0).UTC()
+		att.Accepted = acc != 0
+		out = append(out, att)
+	}
+	return out, rows.Err()
 }
 
 // GetStats returns global comedy counters and leaderboards for /stats.

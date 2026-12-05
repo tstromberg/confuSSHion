@@ -1,23 +1,23 @@
 {{define "content"}}
 <div class="tabs">
-  <a href="/samples" {{if eq .Verdict ""}}class="active"{{end}}>[All Loot]</a>
-  <a href="/samples?verdict=hostile" {{if eq .Verdict "hostile"}}class="active"{{end}}>[Hostile]</a>
-  <a href="/samples?verdict=suspicious" {{if eq .Verdict "suspicious"}}class="active"{{end}}>[Suspicious]</a>
-  <a href="/samples?verdict=benign" {{if eq .Verdict "benign"}}class="active"{{end}}>[Benign]</a>
-  <a href="/samples?verdict=pending" {{if eq .Verdict "pending"}}class="active"{{end}}>[Pending]</a>
+  <a href="/samples" {{if eq .Verdict ""}}class="active"{{end}}>All Loot</a>
+  <a href="/samples?verdict=hostile" {{if eq .Verdict "hostile"}}class="active"{{end}}>Hostile</a>
+  <a href="/samples?verdict=suspicious" {{if eq .Verdict "suspicious"}}class="active"{{end}}>Suspicious</a>
+  <a href="/samples?verdict=benign" {{if eq .Verdict "benign"}}class="active"{{end}}>Benign</a>
+  <a href="/samples?verdict=pending" {{if eq .Verdict "pending"}}class="active"{{end}}>Pending</a>
 </div>
 
 <section class="box">
   <div class="box-title">
     <span>CONFISCATED LOOT ({{len .Samples}} on page {{.PageNum}})</span>
-    <span class="muted">cached Atomdrift Beamline findings · raw malware is never served here</span>
+    <span class="muted">cached Atomdrift Beamline findings · raw files are never served</span>
   </div>
 
   <form method="get" action="/samples" class="filter-row">
     {{if .Verdict}}<input type="hidden" name="verdict" value="{{.Verdict}}">{{end}}
-    <input class="btn" type="text" name="q" value="{{.Query}}" placeholder="filter hash, filetype, path, verdict...">
-    <button type="submit" class="btn">[filter]</button>
-    {{if or .Query .Verdict}}<a class="btn" href="/samples">[clear]</a>{{end}}
+    <input class="btn" type="text" name="q" value="{{.Query}}" placeholder="Filter hash, filetype, path, verdict...">
+    <button type="submit" class="btn">Filter</button>
+    {{if or .Query .Verdict}}<a class="btn" href="/samples">Clear</a>{{end}}
   </form>
 
   {{if .Samples}}
@@ -26,8 +26,8 @@
     <thead>
       <tr>
         <th>File / SHA-256</th>
-        <th>Verdict &amp; Cached Findings</th>
-        <th>Description</th>
+        <th>Verdict &amp; Findings</th>
+        <th>Summary</th>
         <th>Dropped In</th>
       </tr>
     </thead>
@@ -63,7 +63,7 @@
         </td>
         <td>
           {{range .Refs}}
-          <div><code>{{cleanLine .Label}}</code> (<a href="/s/{{.Sublabel}}">#{{.Sublabel}}</a>)</div>
+          <div><code>{{cleanLine .Label}}</code> (<a href="/s/{{.Sublabel}}">session</a>)</div>
           {{end}}
         </td>
       </tr>
@@ -73,9 +73,9 @@
   </div>
   {{if or .PrevURL .NextURL}}
   <div class="pager">
-    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">[&larr; prev page]</a>{{else}}<span class="muted">[&larr; prev page]</span>{{end}}
+    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">&larr; prev page</a>{{else}}<span class="muted">&larr; prev page</span>{{end}}
     <span class="muted">page {{.PageNum}}</span>
-    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">[next page &rarr;]</a>{{else}}<span class="muted">[next page &rarr;]</span>{{end}}
+    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">next page &rarr;</a>{{else}}<span class="muted">next page &rarr;</span>{{end}}
   </div>
   {{end}}
   {{else}}

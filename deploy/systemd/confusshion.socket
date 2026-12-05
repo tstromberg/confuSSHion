@@ -1,12 +1,12 @@
 [Unit]
-Description=confuSSHion Plan 9 (9front amd64) Honeypot Socket
+Description=confuSSHion SSH Honeypot Socket
 Documentation=https://github.com/tstromberg/confuSSHion
 After=network-online.target
 Wants=network-online.target
 
 [Socket]
 ListenStream=__LISTEN_STREAM__
-Service=confusshion-plan9.service
+Service=__SERVICE_NAME__.service
 FreeBind=yes
 KeepAlive=yes
 NoDelay=yes

@@ -49,6 +49,13 @@ if [ -r /etc/confusshion/persona ]; then
     head -n 1 /etc/confusshion/persona
     exit 0
 fi
+if [ -r /etc/systemd/system/confusshion.service ]; then
+    dist="$(sed -n "s/.*--dist=\([a-z0-9-]*\).*/\1/p" /etc/systemd/system/confusshion.service | head -n 1)"
+    if [ -n "${dist}" ]; then
+        echo "${dist}"
+        exit 0
+    fi
+fi
 if command -v systemctl >/dev/null 2>&1; then
     unit="$(systemctl list-units --type=socket --state=active --no-legend "confusshion-*.socket" 2>/dev/null | awk "NR==1 {print \$1}")"
     if [ -z "${unit}" ]; then
@@ -92,12 +99,10 @@ if [[ -n "${EXISTING}" ]] && ! is_valid_persona "${EXISTING}"; then
 fi
 
 CHOSEN=""
-SWITCH_PERSONA=0
 if [[ "${RANDOM_DEPLOY}" == "1" ]]; then
     CHOSEN="$(pick_random_persona "${EXISTING}")"
     if [[ -n "${EXISTING}" ]]; then
         printf '==> Re-rolling persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
-        SWITCH_PERSONA=1
     else
         printf '==> Selected random persona %q for %s\n' "${CHOSEN}" "${TARGET_LABEL}"
     fi
@@ -109,4 +114,4 @@ else
     printf '==> Selected random persona %q for %s (will be remembered for future deploys)\n' "${CHOSEN}" "${TARGET_LABEL}"
 fi
 
-PERSONA="${CHOSEN}" PORT="${PORT}" SWITCH_PERSONA="${SWITCH_PERSONA}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"
+PERSONA="${CHOSEN}" PORT="${PORT}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"

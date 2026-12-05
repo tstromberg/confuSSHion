@@ -25,6 +25,8 @@ type File struct {
 	ModTime time.Time
 	Data    io.ReaderAt // the Size bytes of a regular file
 	Target  string      // where a symbolic link points
+	Owner   string      // optional symbolic owner name (e.g. Plan 9 ISO9660)
+	Group   string      // optional symbolic group name (e.g. Plan 9 ISO9660)
 	Size    int64
 	Mode    fs.FileMode
 	UID     int

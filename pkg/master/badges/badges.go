@@ -162,37 +162,73 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	return res
 }
 
+// BadgeLabel returns a short, immediately understandable display label for a badge code.
+func BadgeLabel(badge string) string {
+	switch badge {
+	case "WRONG-ARCH":
+		return "Wrong OS"
+	case "BLIND-SCRIPTER":
+		return "Blind One-Liner"
+	case "CHMOD-A-404":
+		return "Executed a 404"
+	case "CRYPTO-BRO":
+		return "Crypto Miner"
+	case "BOT-VS-LLM":
+		return "Fooled by LLM"
+	case "PASSWORD-CRIME":
+		return "Default Password"
+	case "CISCO-LOST-IN-UNIX":
+		return "Router Bot"
+	case "PERSISTENT-NUISANCE":
+		return "Brute-Forcer"
+	case "DOORBELL-DITCHER":
+		return "No Commands"
+	case "TYPO-FIEND":
+		return "Syntax Typo"
+	case "LOOT-DONOR":
+		return "Dropped File"
+	case "WORLD-TOURIST":
+		return "3+ OSes Hit"
+	case "CHAMELEON":
+		return "OS-Adaptive"
+	case "OS-SNOB":
+		return "Linux-Only"
+	default:
+		return badge
+	}
+}
+
 // BadgeDescription returns a short tooltip-friendly explanation of a badge.
 func BadgeDescription(badge string) string {
 	switch badge {
 	case "WRONG-ARCH":
 		return "Tried Linux/x86 commands on an exotic OS or architecture"
 	case "BLIND-SCRIPTER":
-		return "Chained 5+ commands in one breath without checking a single exit code"
+		return "Chained 5+ commands in one line without checking exit codes"
 	case "CHMOD-A-404":
 		return "Tried to chmod +x and execute a failed download or 404 page"
 	case "CRYPTO-BRO":
-		return "Immediately went hunting for CPU cores or a crypto-miner"
+		return "Went looking for CPU cores or a crypto-miner"
 	case "BOT-VS-LLM":
-		return "Went off-script and stayed to argue with the LLM hallucination engine"
+		return "Went off-script and stayed to interact with the LLM fallback"
 	case "PASSWORD-CRIME":
-		return "Logged in with a Hall-of-Shame default password"
+		return "Logged in using a cliché default password (like root, admin, or 123456)"
 	case "CISCO-LOST-IN-UNIX":
-		return "Typed router/telnet CLI commands into a Unix shell"
+		return "Typed Cisco/router CLI commands into a Unix shell"
 	case "PERSISTENT-NUISANCE":
-		return "Hammered through repeated auth rejections without taking the hint"
+		return "Hammered through 5+ rejected login attempts"
 	case "DOORBELL-DITCHER":
-		return "Logged in, typed nothing, and immediately hung up"
+		return "Logged in, typed nothing, and immediately disconnected"
 	case "TYPO-FIEND":
 		return "Botched basic command syntax or sent raw HTTP over SSH"
 	case "LOOT-DONOR":
-		return "Generously donated a captured payload to Atomdrift Beamline"
+		return "Dropped a file captured for Atomdrift Beamline analysis"
 	case "WORLD-TOURIST":
 		return "Got fooled by 3+ different honeypot OS personas"
 	case "CHAMELEON":
 		return "Switched playbooks depending on which OS persona it landed on"
 	case "OS-SNOB":
-		return "Ran a full payload on Linux but chickened out on Solaris/Haiku/BSD"
+		return "Ran commands on Linux but bailed out on non-Linux OSes"
 	default:
 		return badge
 	}
@@ -269,15 +305,22 @@ func fillFallbackRoast(bundle *ingest.SessionBundle, res *Assessment, cmdCount i
 
 func isNonLinuxOrExoticArch(osName, arch, env string) bool {
 	combined := strings.ToLower(osName + " " + env)
-	if strings.Contains(combined, "solaris") || strings.Contains(combined, "sunos") ||
-		strings.Contains(combined, "haiku") || strings.Contains(combined, "openbsd") ||
-		strings.Contains(combined, "freebsd") || strings.Contains(combined, "netbsd") ||
-		strings.Contains(combined, "aix") || strings.Contains(combined, "irix") {
-		return true
+	for _, token := range []string{
+		"solaris", "sunos", "haiku", "beos", "openbsd", "freebsd", "netbsd",
+		"aix", "irix", "hpux", "hp-ux", "ultrix", "unicos", "nextstep",
+		"plan9", "plan 9", "openvms", "vms", "windows", "hurd",
+	} {
+		if strings.Contains(combined, token) {
+			return true
+		}
 	}
 	archLower := strings.ToLower(arch)
-	return strings.Contains(archLower, "sparc") || strings.Contains(archLower, "riscv") ||
-		strings.Contains(archLower, "mips") || strings.Contains(archLower, "ppc")
+	for _, token := range []string{"sparc", "riscv", "mips", "ppc", "vax", "alpha"} {
+		if strings.Contains(archLower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func concatEvents(bundle *ingest.SessionBundle) (inputs, outputs string) {

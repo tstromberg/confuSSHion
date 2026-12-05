@@ -2,6 +2,7 @@ package diskimage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"io/fs"
 	"os"
@@ -137,4 +138,105 @@ func FuzzWalk(f *testing.F) {
 		img[int(at)%len(img)] = b
 		_ = Walk(strings.NewReader(string(img)), "/tree", func(string, *File) error { return nil }) //nolint:errcheck // either result is fine
 	})
+}
+
+func TestWalkPlan9ISO9660(t *testing.T) {
+	// Build a minimal 20-sector Plan 9 mk9660 -9 ISO9660 image in memory:
+	// sector 16: PVD ("PLAN 9 BOOT ISO9660"), root at sector 17
+	// sector 17: root dir (".", "..", "amd64" -> sector 18)
+	// sector 18: /amd64 dir (".", "..", "9pc64" -> sector 19)
+	// sector 19: file contents of /amd64/9pc64
+	img := make([]byte, 20*sectorSize)
+	putBoth32 := func(dst []byte, v uint32) {
+		binary.LittleEndian.PutUint32(dst[0:4], v)
+		binary.BigEndian.PutUint32(dst[4:8], v)
+	}
+	putBoth16 := func(dst []byte, v uint16) {
+		binary.LittleEndian.PutUint16(dst[0:2], v)
+		binary.BigEndian.PutUint16(dst[2:4], v)
+	}
+	makeRec := func(isoName string, ext, size uint32, isDir bool, p9Name, owner, group string, p9Mode uint32) []byte {
+		var su []byte
+		su = append(su, byte(len(p9Name)))
+		su = append(su, p9Name...)
+		su = append(su, byte(len(owner)))
+		su = append(su, owner...)
+		su = append(su, byte(len(group)))
+		su = append(su, group...)
+		if len(su)%2 != 0 {
+			su = append(su, 0)
+		}
+		var modeBuf [4]byte
+		binary.LittleEndian.PutUint32(modeBuf[:], p9Mode)
+		su = append(su, modeBuf[:]...)
+
+		recLen := 33 + len(isoName) + (len(isoName)+1)%2 + len(su)
+		rec := make([]byte, recLen)
+		rec[0] = byte(recLen)
+		putBoth32(rec[2:10], ext)
+		putBoth32(rec[10:18], size)
+		rec[18], rec[19], rec[20] = 126, 8, 1 // 2026-08-01
+		if isDir {
+			rec[25] = 2
+		}
+		rec[32] = byte(len(isoName))
+		copy(rec[33:], isoName)
+		copy(rec[33+len(isoName)+(len(isoName)+1)%2:], su)
+		return rec
+	}
+
+	// PVD at sector 16.
+	pvd := img[16*sectorSize : 17*sectorSize]
+	pvd[0] = 1
+	copy(pvd[1:6], "CD001")
+	pvd[6] = 1
+	copy(pvd[8:40], "PLAN 9 BOOT ISO9660             ")
+	putBoth16(pvd[128:132], sectorSize)
+	putBoth32(pvd[156+2:156+10], 17)
+	putBoth32(pvd[156+10:156+18], sectorSize)
+
+	// Root directory at sector 17.
+	rootDir := img[17*sectorSize : 18*sectorSize]
+	off := 0
+	for _, r := range [][]byte{
+		makeRec("\x00", 17, sectorSize, true, "", "sys", "sys", 0x80000000|0o755),
+		makeRec("\x01", 17, sectorSize, true, "", "sys", "sys", 0x80000000|0o755),
+		makeRec("AMD64", 18, sectorSize, true, "amd64", "sys", "sys", 0x80000000|0o775),
+	} {
+		copy(rootDir[off:], r)
+		off += len(r)
+	}
+
+	// /amd64 directory at sector 18.
+	payload := []byte("plan9-kernel-payload")
+	copy(img[19*sectorSize:], payload)
+	amd64Dir := img[18*sectorSize : 19*sectorSize]
+	off = 0
+	for _, r := range [][]byte{
+		makeRec("\x00", 18, sectorSize, true, "", "sys", "sys", 0x80000000|0o775),
+		makeRec("\x01", 17, sectorSize, true, "", "sys", "sys", 0x80000000|0o755),
+		makeRec("9PC64;1", 19, uint32(len(payload)), false, "9pc64", "glenda", "sys", 0o755),
+	} {
+		copy(amd64Dir[off:], r)
+		off += len(r)
+	}
+
+	got := make(map[string]*File)
+	if err := Walk(bytes.NewReader(img), "/", func(name string, f *File) error {
+		got[name] = f
+		return nil
+	}); err != nil {
+		t.Fatalf("Walk(Plan 9 ISO) error = %v", err)
+	}
+	kern := got["amd64/9pc64"]
+	if kern == nil {
+		t.Fatalf("missing amd64/9pc64 in %v", got)
+	}
+	if kern.Mode != 0o755 || kern.Owner != "glenda" || kern.Group != "sys" {
+		t.Errorf("amd64/9pc64 = mode=%v owner=%q group=%q, want 0755 glenda:sys", kern.Mode, kern.Owner, kern.Group)
+	}
+	raw, err := io.ReadAll(io.NewSectionReader(kern.Data, 0, kern.Size))
+	if err != nil || !bytes.Equal(raw, payload) {
+		t.Errorf("amd64/9pc64 content = %q, %v", raw, err)
+	}
 }

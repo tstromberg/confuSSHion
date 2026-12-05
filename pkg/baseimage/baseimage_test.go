@@ -1,15 +1,20 @@
 package baseimage
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -156,5 +161,106 @@ func TestConvertSolaris11ISOLive(t *testing.T) {
 	}
 	if _, err := os.Stat(mounts); err != nil {
 		t.Fatalf("stat %s: %v", mounts, err)
+	}
+}
+
+func TestForDistAndConvertersNetBSDAndFedora(t *testing.T) {
+	if got := ForDist("netbsd-vax"); got != NetBSDVax {
+		t.Fatalf("ForDist(netbsd-vax) = %v, want NetBSDVax", got)
+	}
+	if got := ForDist("fedora"); got != Fedora42 {
+		t.Fatalf("ForDist(fedora) = %v, want Fedora42", got)
+	}
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	body := []byte("hello-rootfs\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "etc/test", Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+
+	// NetBSD/vax gzipped tar conversion.
+	gzPath := filepath.Join(tmp, "netbsd.tgz")
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	if _, err := gw.Write(tarBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gzPath, gzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	netbsdOut := filepath.Join(tmp, "netbsd-out")
+	if err := os.MkdirAll(netbsdOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := NetBSDVax.Convert(gzPath, netbsdOut, func(string, ...any) {}); err != nil {
+		t.Fatalf("NetBSDVax.Convert: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(netbsdOut, "rootfs.tar")); err != nil {
+		t.Fatalf("netbsd rootfs.tar missing: %v", err)
+	}
+
+	// Fedora 42 xz tar conversion + WSL hide lines in base.mounts.
+	xzPath := filepath.Join(tmp, "fedora.tar.xz")
+	var xzBuf bytes.Buffer
+	xw, err := xz.NewWriter(&xzBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := xw.Write(tarBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := xw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(xzPath, xzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fedoraOut := filepath.Join(tmp, "fedora-out")
+	if err := os.MkdirAll(fedoraOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Fedora42.Convert(xzPath, fedoraOut, func(string, ...any) {}); err != nil {
+		t.Fatalf("Fedora42.Convert: %v", err)
+	}
+	mountsRaw, err := os.ReadFile(filepath.Join(fedoraOut, "base.mounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mountsRaw), "hide         /etc/wsl.conf") {
+		t.Errorf("fedora base.mounts missing WSL hide: %q", string(mountsRaw))
+	}
+
+	// Plan 9 (9front) gzipped ISO conversion.
+	if got := ForDist("plan9"); got != Plan9 {
+		t.Fatalf("ForDist(plan9) = %v, want Plan9", got)
+	}
+	p9Out := filepath.Join(tmp, "plan9-out")
+	if err := os.MkdirAll(p9Out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Plan9.Convert(gzPath, p9Out, func(string, ...any) {}); err != nil {
+		t.Fatalf("Plan9.Convert: %v", err)
+	}
+	p9Mounts, err := os.ReadFile(filepath.Join(p9Out, "base.mounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(p9Mounts), "rootfs.iso") {
+		t.Errorf("plan9 base.mounts = %q, want rootfs.iso", string(p9Mounts))
+	}
+	if _, err := os.Stat(filepath.Join(p9Out, "rootfs.iso")); err != nil {
+		t.Fatalf("plan9 rootfs.iso missing: %v", err)
 	}
 }

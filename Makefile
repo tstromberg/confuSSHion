@@ -145,6 +145,9 @@ LOCAL_OPENBSD_ARM64_BASE = $(if $(wildcard base-openbsd-arm64/base.mounts),--bas
 LOCAL_FREEBSD_AMD64_BASE = $(if $(wildcard base-freebsd-amd64/base.mounts),--base=base-freebsd-amd64/base.mounts,)
 LOCAL_UBUNTU_AMD64_BASE = $(if $(wildcard base-ubuntu-amd64/base.mounts),--base=base-ubuntu-amd64/base.mounts,)
 LOCAL_OPENWRT_BASE = $(if $(wildcard base-openwrt/base.mounts),--base=base-openwrt/base.mounts,)
+LOCAL_FEDORA_BASE = $(if $(wildcard base-fedora/base.mounts),--base=base-fedora/base.mounts,)
+LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
+LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
 
 .PHONY: run-solaris
 run-solaris:
@@ -284,17 +287,17 @@ run-windows11:
 run-fedora:
 	@mkdir -p "$(dir $(FEDORA_DB))"
 	GOTOOLCHAIN=auto go run . --dist=fedora --listen="$(LISTEN)" --port="$(RUN_PORT)" \
-		--hostname="$(HOSTNAME_FEDORA)" --db="$(FEDORA_DB)" \
+		--hostname="$(HOSTNAME_FEDORA)" --db="$(FEDORA_DB)" $(LOCAL_FEDORA_BASE) \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
-		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
 .PHONY: run-netbsd-vax
 run-netbsd-vax:
 	@mkdir -p "$(dir $(NETBSD_VAX_DB))"
 	GOTOOLCHAIN=auto go run . --dist=netbsd-vax --listen="$(LISTEN)" --port="$(RUN_PORT)" \
-		--hostname="$(HOSTNAME_NETBSD_VAX)" --db="$(NETBSD_VAX_DB)" \
+		--hostname="$(HOSTNAME_NETBSD_VAX)" --db="$(NETBSD_VAX_DB)" $(LOCAL_NETBSD_VAX_BASE) \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
-		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
 .PHONY: run-aix
 run-aix:
@@ -308,9 +311,9 @@ run-aix:
 run-plan9:
 	@mkdir -p "$(dir $(PLAN9_DB))"
 	GOTOOLCHAIN=auto go run . --dist=plan9 --listen="$(LISTEN)" --port="$(RUN_PORT)" \
-		--hostname="$(HOSTNAME_PLAN9)" --db="$(PLAN9_DB)" \
+		--hostname="$(HOSTNAME_PLAN9)" --db="$(PLAN9_DB)" $(LOCAL_PLAN9_BASE) \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
-		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
 .PHONY: run-openvms
 run-openvms:
@@ -460,12 +463,12 @@ deploy-windows11:
 .PHONY: deploy-fedora
 deploy-fedora:
 	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-fedora.sh
+		HOSTNAME_FEDORA="$(HOSTNAME_FEDORA)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-fedora.sh
 
 .PHONY: deploy-netbsd-vax
 deploy-netbsd-vax:
 	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-netbsd-vax.sh
+		HOSTNAME_NETBSD_VAX="$(HOSTNAME_NETBSD_VAX)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-netbsd-vax.sh
 
 .PHONY: deploy-aix
 deploy-aix:
@@ -475,7 +478,7 @@ deploy-aix:
 .PHONY: deploy-plan9
 deploy-plan9:
 	HOST="$(HOST)" PORT="$(DEPLOY_PORT)" LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
-		HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-plan9.sh
+		HOSTNAME_PLAN9="$(HOSTNAME_PLAN9)" ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)" ./hacks/deploy-plan9.sh
 
 .PHONY: deploy-openvms
 deploy-openvms:

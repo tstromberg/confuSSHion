@@ -17,21 +17,18 @@
   <header class="topbar">
     <a class="brand" href="/">&gt;_ {{.SiteTitle}}<span class="cursor-block" aria-hidden="true"></span></a>
     <nav class="nav" aria-label="Primary">
-      <a href="/" {{if eq .Nav "home"}}class="active" aria-current="page"{{end}}>[BLOTTER]</a>
-      <a href="/hosts" {{if eq .Nav "hosts"}}class="active" aria-current="page"{{end}}>[HONEYPOTS]</a>
-      <a href="/bots" {{if eq .Nav "bots"}}class="active" aria-current="page"{{end}}>[FIELD GUIDE]</a>
-      <a href="/sessions" {{if eq .Nav "sessions"}}class="active" aria-current="page"{{end}}>[BROWSE]</a>
-      <a href="/stats" {{if eq .Nav "stats"}}class="active" aria-current="page"{{end}}>[STATS]</a>
-      <a href="/awards" {{if eq .Nav "awards"}}class="active" aria-current="page"{{end}}>[AWARDS]</a>
-      <a href="/diff" {{if eq .Nav "diff"}}class="active" aria-current="page"{{end}}>[DIFF]</a>
-      <a href="/samples" {{if eq .Nav "samples"}}class="active" aria-current="page"{{end}}>[LOOT]</a>
-      <a href="/live" {{if eq .Nav "live"}}class="active" aria-current="page"{{end}}>[LIVE]</a>
+      <a href="/" {{if eq .Nav "home"}}class="active" aria-current="page"{{end}}>Sessions</a>
+      <a href="/hosts" {{if eq .Nav "hosts"}}class="active" aria-current="page"{{end}}>Honeypots</a>
+      <a href="/bots" {{if eq .Nav "bots"}}class="active" aria-current="page"{{end}}>Bots</a>
+      <a href="/samples" {{if eq .Nav "samples"}}class="active" aria-current="page"{{end}}>Loot</a>
+      <a href="/stats" {{if eq .Nav "stats"}}class="active" aria-current="page"{{end}}>Stats</a>
+      <a href="/live" {{if eq .Nav "live"}}class="active" aria-current="page"{{end}}>Live</a>
     </nav>
     <div class="topbar-right">
       <form class="search-form" action="/sessions" method="get" role="search">
-        <input type="text" name="q" value="{{.SearchQuery}}" placeholder="grep commands..." aria-label="Search commands and output">
+        <input type="text" name="q" value="{{.SearchQuery}}" placeholder="Search commands..." aria-label="Search commands and output">
       </form>
-      <div class="theme-bar" role="group" aria-label="Terminal theme">
+      <div class="theme-bar" role="group" aria-label="Site theme">
         <button type="button" class="theme-btn" data-set-theme="solaris" aria-pressed="true">CDE</button>
         <button type="button" class="theme-btn" data-set-theme="vt100" aria-pressed="false">VT100</button>
         <button type="button" class="theme-btn" data-set-theme="amber" aria-pressed="false">AMBER</button>
@@ -46,8 +43,8 @@
   </main>
 
   <footer class="footer">
-    <span>powered by confuSSHion :: every bot shown here volunteered for science</span>
-    <span>themes: Solaris CDE · DEC VT100 · IBM Amber · Haiku BeOS · Plan 9 Acme</span>
+    <span>powered by confuSSHion · every bot shown here volunteered for science</span>
+    <span><a href="/sessions">Advanced Search</a> · <a href="/awards">Hall of Shame</a> · <a href="/diff">OS Diff</a></span>
   </footer>
 </div>
 <script src="/static/app.js"></script>

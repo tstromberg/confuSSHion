@@ -2,32 +2,28 @@
 <section class="box">
   <div class="box-title">
     <span>SUSPECT RAP SHEET :: {{.Suspect.IP}}</span>
-    <a class="btn" href="/sessions?ip={{qesc .Suspect.IP}}">[all sessions]</a>
+    <a class="btn" href="/sessions?ip={{qesc .Suspect.IP}}">Filter sessions</a>
   </div>
 
   <div class="dossier-grid">
     <div class="dossier-key">SUMMARY</div>
     <div>
       <strong>{{.Suspect.TotalSessions}}</strong> sessions ·
-      <strong>{{.Suspect.TotalAuthTries}}</strong> auth tries (<span class="err">{{.Suspect.RejectedAuth}} rejected</span>) ·
-      {{.Suspect.TotalCommands}} commands · {{.Suspect.TotalErrors}} errors
-      {{if not .Suspect.FirstSeen.IsZero}}· seen {{.Suspect.FirstSeen.Format "2006-01-02"}} to {{.Suspect.LastSeen.Format "2006-01-02"}} UTC{{end}}
+      <strong>{{.Suspect.TotalAuthTries}}</strong> login attempts (<span class="err">{{.Suspect.RejectedAuth}} rejected</span>) ·
+      {{.Suspect.TotalCommands}} cmds / {{.Suspect.TotalErrors}} errs
+      {{if not .Suspect.FirstSeen.IsZero}} · {{.Suspect.FirstSeen.Format "2006-01-02"}} to {{.Suspect.LastSeen.Format "2006-01-02"}} UTC{{end}}
     </div>
 
-    <div class="dossier-key">PASSPORT</div>
-    <div>
-      <div class="passport">
-        <span class="stamp {{if hasPassport .Suspect.PassportOSes "solaris"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "solaris"}}✓{{else}} {{end}} SOLARIS SPARC]</span>
-        <span class="stamp {{if hasPassport .Suspect.PassportOSes "haiku"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "haiku"}}✓{{else}} {{end}} HAIKU]</span>
-        <span class="stamp {{if hasPassport .Suspect.PassportOSes "debian"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "debian"}}✓{{else}} {{end}} DEBIAN RISC-V]</span>
-        <span class="stamp {{if hasPassport .Suspect.PassportOSes "openbsd"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "openbsd"}}✓{{else}} {{end}} OPENBSD ARM64]</span>
-        <span class="stamp {{if hasPassport .Suspect.PassportOSes "freebsd"}}visited{{end}}">[{{if hasPassport .Suspect.PassportOSes "freebsd"}}✓{{else}} {{end}} FREEBSD AMD64]</span>
-      </div>
+    {{if .Suspect.PassportOSes}}
+    <div class="dossier-key">VICTIMS HIT</div>
+    <div class="passport">
+      {{range .Suspect.PassportOSes}}<span class="stamp visited">✓ {{.}}</span>{{end}}
     </div>
+    {{end}}
 
     {{if .Suspect.Badges}}
     <div class="dossier-key">BADGES</div>
-    <div>{{range .Suspect.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{.}}</a>{{end}}</div>
+    <div>{{range .Suspect.Badges}}<a class="badge" href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}</div>
     {{end}}
 
     {{if .Suspect.Clients}}
@@ -41,8 +37,9 @@
   <section class="box">
     <div class="box-title"><span>MOOD SWINGS BY TARGET OS</span></div>
     {{if .Suspect.MoodSwings}}
+    <div class="table-scroll">
     <table class="term-table">
-      <thead><tr><th>Target Victim</th><th>Playbook / Species</th><th>Visits</th></tr></thead>
+      <thead><tr><th>Target Victim</th><th>Species</th><th>Visits</th></tr></thead>
       <tbody>
         {{range .Suspect.MoodSwings}}
         <tr>
@@ -53,49 +50,80 @@
         {{end}}
       </tbody>
     </table>
+    </div>
     {{else}}
     <p class="muted">Only failed auth probes recorded so far (never reached a shell).</p>
     {{end}}
   </section>
 
   <section class="box">
-    <div class="box-title"><span>FAVORITE CREDENTIALS TRIED</span></div>
+    <div class="box-title"><span>TOP CREDENTIALS TRIED</span></div>
     <div class="grid-2">
       <div>
-        <strong class="ok">Users</strong>
-        <ul>
-          {{range .Suspect.TopUsers}}<li><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> ({{.Count}})</li>{{end}}
-        </ul>
+        <strong class="ok">Usernames</strong>
+        <div>
+          {{range .Suspect.TopUsers}}<a class="badge" href="/sessions?user={{qesc .Label}}">{{cleanLine .Label}} ({{.Count}})</a>{{end}}
+        </div>
       </div>
       <div>
         <strong class="ok">Passwords</strong>
-        <ul>
-          {{range .Suspect.TopPasswords}}<li><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> ({{.Count}})</li>{{end}}
-        </ul>
+        <div>
+          {{range .Suspect.TopPasswords}}<a class="badge" href="/sessions?password={{qesc .Label}}">{{cleanLine .Label}} ({{.Count}})</a>{{end}}
+        </div>
       </div>
     </div>
   </section>
 </div>
 
+{{if .Suspect.RecentAuth}}
+<section class="box">
+  <div class="box-title"><span>RECENT LOGIN ATTEMPTS ({{len .Suspect.RecentAuth}})</span></div>
+  <div class="table-scroll">
+  <table class="term-table">
+    <thead><tr><th>Time (UTC)</th><th>Username</th><th>Password / Key</th><th>Method</th><th>Result</th></tr></thead>
+    <tbody>
+      {{range .Suspect.RecentAuth}}
+      <tr>
+        <td class="muted">{{.TS.Format "2006-01-02 15:04:05"}}</td>
+        <td><a href="/sessions?user={{qesc .User}}"><code>{{cleanLine .User}}</code></a></td>
+        <td>
+          {{if .Secret}}
+            {{if eq .Method "publickey"}}<code>{{cleanLine .Secret}}</code>{{else}}<a href="/sessions?password={{qesc .Secret}}"><code>{{cleanLine .Secret}}</code></a>{{end}}
+          {{else}}
+            <span class="muted">&lt;empty&gt;</span>
+          {{end}}
+        </td>
+        <td class="muted">{{if .Method}}{{.Method}}{{else}}password{{end}}</td>
+        <td><span class="badge {{if .Accepted}}badge-benign{{else}}badge-hostile{{end}}">{{if .Accepted}}ACCEPTED{{else}}REJECTED{{end}}</span></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+
 <section class="box">
   <div class="box-title"><span>SESSIONS FROM {{.Suspect.IP}}</span></div>
   {{if .Sessions}}
+  <div class="table-scroll">
   <table class="term-table">
-    <thead><tr><th>Time (UTC)</th><th>Bot Species</th><th>Creds</th><th>Victim</th><th>Dur</th><th>Cmd/Err</th><th>Dump</th></tr></thead>
+    <thead><tr><th>Time (UTC)</th><th>Bot Species</th><th>Login</th><th>Victim</th><th>Dur</th><th>Cmd / Err</th><th>Session</th></tr></thead>
     <tbody>
       {{range .Sessions}}
       <tr>
         <td class="muted">{{.StartTime.Format "2006-01-02 15:04:05"}}</td>
         <td><a href="/bot/{{.PersonalityHash}}">{{.PersonalityName}}</a></td>
-        <td><a href="/sessions?user={{qesc .User}}">{{.User}}</a>:<a href="/sessions?password={{qesc .Password}}">{{cleanLine .Password}}</a></td>
+        <td><a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{cleanLine .Password}}</code></a></td>
         <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">({{.OS}})</span></td>
         <td>{{durMS .DurationMS}}</td>
         <td>{{.CommandCount}} / <span class="{{if gt .ErrorCount 0}}err{{else}}muted{{end}}">{{.ErrorCount}}</span></td>
-        <td><a href="/s/{{.ID}}">[dump #{{.ID}}]</a></td>
+        <td><a class="btn" href="/s/{{.ID}}">Open &rarr;</a></td>
       </tr>
       {{end}}
     </tbody>
   </table>
+  </div>
   {{else}}
   <p class="muted">No interactive sessions recorded for this IP.</p>
   {{end}}

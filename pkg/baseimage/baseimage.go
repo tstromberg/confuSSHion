@@ -62,6 +62,12 @@ func ForDist(dist string) *Spec {
 		return UbuntuAmd64
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
 		return OpenWrtMipsel
+	case "fedora", "fedora-amd64", "fedora42":
+		return Fedora42
+	case "netbsd-vax", "netbsd", "vax":
+		return NetBSDVax
+	case "plan9", "9front":
+		return Plan9
 	default:
 		return nil
 	}

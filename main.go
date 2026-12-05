@@ -342,34 +342,10 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
-	case "fedora", "fedora-amd64", "fedora42":
-		e, err := fedora.New(nil, fedora.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init fedora persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
-	case "netbsd-vax", "netbsd", "vax":
-		e, err := netbsdvax.New(nil, netbsdvax.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init netbsd-vax persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
 	case "aix", "aix73":
 		e, err := aix73.New(nil, aix73.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init aix persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
-	case "plan9", "9front":
-		e, err := plan9.New(nil, plan9.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init plan9 persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
@@ -488,6 +464,45 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 		obsdEnv.OnOutbound = onOutbound
 		log.Printf("Loaded %s base tree from %s (%d base entries)", obsdEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
 		return obsdEnv, tree.Close, nil
+	case "fedora", "fedora-amd64", "fedora42":
+		fedEnv, initErr := fedora.New(tree.Nodes, fedora.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init fedora persona: %w", initErr), tree.Close())
+		}
+		fedEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		fedEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		fedEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", fedEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return fedEnv, tree.Close, nil
+	case "netbsd-vax", "netbsd", "vax":
+		vaxEnv, initErr := netbsdvax.New(tree.Nodes, netbsdvax.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init netbsd-vax persona: %w", initErr), tree.Close())
+		}
+		vaxEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		vaxEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		vaxEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", vaxEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return vaxEnv, tree.Close, nil
+	case "plan9", "9front":
+		p9Env, initErr := plan9.New(tree.Nodes, plan9.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init plan9 persona: %w", initErr), tree.Close())
+		}
+		p9Env.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		p9Env.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		p9Env.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", p9Env.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return p9Env, tree.Close, nil
 	default:
 		solEnv, initErr := solaris11.New(tree.Nodes, solaris11.Config{
 			Hostname:        *hostnameFlag,

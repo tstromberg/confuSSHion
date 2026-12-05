@@ -267,7 +267,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
+		"/", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld",
 		"/home", "/home/fedora", "/home/ops", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run",
@@ -283,10 +283,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 		putDir(d, mode)
 	}
-	for _, link := range [][2]string{{"/bin", "usr/bin"}, {"/sbin", "usr/sbin"}} {
-		nodes[link[0]] = &vfs.Node{
-			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
-			MTime: now, Target: link[1], Size: int64(len(link[1])),
+	// Fedora 42 merged /usr/sbin into /usr/bin (symlink /usr/sbin -> bin).
+	for _, link := range [][2]string{{"/bin", "usr/bin"}, {"/sbin", "usr/bin"}, {"/usr/sbin", "bin"}} {
+		if _, ok := nodes[link[0]]; !ok {
+			nodes[link[0]] = &vfs.Node{
+				Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+				MTime: now, Target: link[1], Size: int64(len(link[1])),
+			}
 		}
 	}
 	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
@@ -355,7 +358,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
 	} {
-		putExec("/usr/sbin/" + name)
+		putExec("/usr/bin/" + name)
 	}
 }
 
