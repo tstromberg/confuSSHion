@@ -141,4 +141,4 @@ else
     printf '==> Selected random persona "%s" for %s (will be remembered for future deploys)\n' "${CHOSEN}" "${TARGET_LABEL}"
 fi
 
-PERSONA="${CHOSEN}" PORT="${PORT}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"
+PERSONA="${CHOSEN}" PORT="${PORT}" ROTATE="${ROTATE:-80h}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"

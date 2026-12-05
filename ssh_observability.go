@@ -102,8 +102,9 @@ func (s *connStats) snapshot(ctx ssh.Context) (sid, user, clientVersion string) 
 type loggingConn struct {
 	net.Conn
 
-	ctx   ssh.Context
-	stats *connStats
+	ctx     ssh.Context
+	stats   *connStats
+	onClose func()
 }
 
 func (c *loggingConn) Read(b []byte) (int, error) {
@@ -125,6 +126,9 @@ func (c *loggingConn) Write(b []byte) (int, error) {
 func (c *loggingConn) Close() error {
 	err := c.Conn.Close()
 	if c.stats.closed.CompareAndSwap(false, true) {
+		if c.onClose != nil {
+			c.onClose()
+		}
 		sid, user, clientVer := c.stats.snapshot(c.ctx)
 		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
 		klog.V(2).Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",

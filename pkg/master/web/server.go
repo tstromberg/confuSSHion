@@ -4,7 +4,9 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -82,7 +84,8 @@ func New(cfg Config) (*Server, error) {
 		cfg.PublicURL = "https://bots.atomdrift.org"
 	}
 
-	funcs := templateFuncs()
+	assetVer := computeAssetVersion()
+	funcs := templateFuncs(assetVer)
 	pageNames := []string{
 		"index.html",
 		"session.html",
@@ -237,8 +240,19 @@ func (s *Server) render(w http.ResponseWriter, status int, name string, data any
 	}
 }
 
-func templateFuncs() template.FuncMap {
+func computeAssetVersion() string {
+	h := sha256.New()
+	for _, p := range []string{"static/style.css", "static/app.js"} {
+		if b, err := assetsFS.ReadFile(p); err == nil {
+			_, _ = h.Write(b)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))[:8]
+}
+
+func templateFuncs(assetVer string) template.FuncMap {
 	return template.FuncMap{
+		"assetVer": func() string { return assetVer },
 		"durMS": func(ms int64) string {
 			if ms <= 0 {
 				return "<1s"

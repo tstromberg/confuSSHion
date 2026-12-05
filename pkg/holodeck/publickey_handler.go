@@ -224,8 +224,8 @@ func (h *Holodeck) isRealisticUsername(user string) bool {
 	if commonSSHUsernames[strings.ToLower(user)] {
 		return true
 	}
-	if h.env != nil {
-		if _, ok := h.env.LookupPersonaUser(user); ok {
+	if curEnv := h.currentEnv(); curEnv != nil {
+		if _, ok := curEnv.LookupPersonaUser(user); ok {
 			return true
 		}
 	}

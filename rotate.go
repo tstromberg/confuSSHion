@@ -1,0 +1,405 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log"
+	"math/big"
+	"net"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	gossh "golang.org/x/crypto/ssh"
+)
+
+const rotatedAtSyncKey = "rotated_at"
+
+// allPersonas lists every supported OS personality eligible for random selection
+// and automatic rotation.
+var allPersonas = []string{
+	"solaris11",
+	"debian-riscv",
+	"ubuntu-amd64",
+	"fedora",
+	"openwrt",
+	"windows11",
+	"freebsd-amd64",
+	"openbsd-arm64",
+	"netbsd-vax",
+	"haiku",
+	"aix",
+	"plan9",
+	"openvms",
+	"ultrix",
+}
+
+// sshPersonaState holds the active OS persona for dynamic per-connection SSH
+// banner and KEX/cipher selection in ServerConfigCallback, and tracks active
+// client connections so personality rotation can disconnect them cleanly.
+type sshPersonaState struct {
+	persona env.Persona
+	conns   map[net.Conn]struct{}
+	mu      sync.RWMutex
+	connWg  sync.WaitGroup
+}
+
+func newSSHPersonaState(initial env.Persona) *sshPersonaState {
+	return &sshPersonaState{
+		persona: initial,
+		conns:   make(map[net.Conn]struct{}),
+	}
+}
+
+func (s *sshPersonaState) trackConn(conn net.Conn) func() {
+	if s == nil || conn == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.conns[conn] = struct{}{}
+	s.connWg.Add(1)
+	s.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.conns, conn)
+			s.mu.Unlock()
+			s.connWg.Done()
+		})
+	}
+}
+
+func (s *sshPersonaState) disconnectAll() int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	active := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		active = append(active, c)
+	}
+	s.mu.Unlock()
+	for _, c := range active {
+		_ = c.Close() //nolint:errcheck // best-effort client disconnect on persona swap
+	}
+	if len(active) > 0 {
+		done := make(chan struct{})
+		go func() {
+			s.connWg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return len(active)
+}
+
+func (s *sshPersonaState) current() env.Persona {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	p := s.persona
+	s.mu.RUnlock()
+	return p
+}
+
+func (s *sshPersonaState) set(p env.Persona) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.persona = p
+	s.mu.Unlock()
+}
+
+// canonicalPersona maps CLI aliases to their canonical persona name.
+func canonicalPersona(dist string) string {
+	switch dist {
+	case "solaris11", "solaris":
+		return "solaris11"
+	case "debian-riscv", "debian-riscv64", "debianriscv":
+		return "debian-riscv"
+	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
+		return "ubuntu-amd64"
+	case "fedora", "fedora-amd64", "fedora42":
+		return "fedora"
+	case "openwrt", "openwrt-mipsel", "openwrt-mips":
+		return "openwrt"
+	case "windows11", "windows", "win11":
+		return "windows11"
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
+		return "freebsd-amd64"
+	case "openbsd-arm64", "openbsd":
+		return "openbsd-arm64"
+	case "netbsd-vax", "netbsd", "vax":
+		return "netbsd-vax"
+	case "haiku", "haiku-x86_64", "haikuos":
+		return "haiku"
+	case "aix", "aix73":
+		return "aix"
+	case "plan9", "9front":
+		return "plan9"
+	case "openvms", "vms":
+		return "openvms"
+	case "ultrix", "ultrix45", "ultrix-mips":
+		return "ultrix"
+	default:
+		return dist
+	}
+}
+
+func isValidPersona(name string) bool {
+	return slices.Contains(allPersonas, name)
+}
+
+func pickRandomPersona(exclude string) (string, error) {
+	candidates := make([]string, 0, len(allPersonas))
+	for _, p := range allPersonas {
+		if p != exclude {
+			candidates = append(candidates, p)
+		}
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(candidates))))
+	if err != nil {
+		return "", fmt.Errorf("select random persona: %w", err)
+	}
+	return candidates[n.Int64()], nil
+}
+
+func readRotatedAt(ctx context.Context, st *store.Store) time.Time {
+	if st == nil {
+		return time.Time{}
+	}
+	raw, err := st.GetSyncState(ctx, rotatedAtSyncKey)
+	if err != nil || raw == "" {
+		return time.Time{}
+	}
+	sec, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || sec <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(sec, 0).UTC()
+}
+
+func writeRotatedAt(ctx context.Context, st *store.Store, at time.Time) {
+	if st == nil {
+		return
+	}
+	if err := st.SetSyncState(ctx, rotatedAtSyncKey, strconv.FormatInt(at.UTC().Unix(), 10)); err != nil {
+		log.Printf("persist rotated_at: %v", err)
+	}
+}
+
+// resolveStartupPersona chooses the persona to boot with, honoring persisted
+// active_persona + rotated_at across reboots and triggering an immediate swap
+// if rotateInterval elapsed while the host was stopped.
+func resolveStartupPersona(
+	ctx context.Context,
+	st *store.Store,
+	requestedDist string,
+	rotateInterval time.Duration,
+	now time.Time,
+) (dist string, rotatedAt time.Time, err error) {
+	var prev string
+	if st != nil {
+		prev, _ = st.GetSyncState(ctx, "active_persona") //nolint:errcheck // best-effort startup lookup
+		prev = canonicalPersona(prev)
+		rotatedAt = readRotatedAt(ctx, st)
+	}
+
+	req := requestedDist
+	isRandom := req == "" || req == "random"
+	if !isRandom {
+		req = canonicalPersona(req)
+	}
+
+	// If rotation is enabled (or --dist=random) and we have a previously
+	// persisted persona, preserve it across reboots until rotateInterval elapses.
+	if prev != "" && isValidPersona(prev) && (rotateInterval > 0 || isRandom) {
+		if rotateInterval > 0 && !rotatedAt.IsZero() && now.Sub(rotatedAt) >= rotateInterval {
+			next, pickErr := pickRandomPersona(prev)
+			if pickErr != nil {
+				return "", time.Time{}, pickErr
+			}
+			log.Printf("Rotation interval (%s) elapsed while stopped; rotating %s -> %s", rotateInterval, prev, next)
+			return next, time.Time{}, nil
+		}
+		if rotatedAt.IsZero() {
+			rotatedAt = now
+		}
+		return prev, rotatedAt, nil
+	}
+
+	if isRandom {
+		chosen, pickErr := pickRandomPersona("")
+		if pickErr != nil {
+			return "", time.Time{}, pickErr
+		}
+		return chosen, time.Time{}, nil
+	}
+	return req, rotatedAt, nil
+}
+
+// personaHostKeyPath returns a per-persona host key directory path when
+// rotation is active so each OS has its own distinct Ed25519/ECDSA/RSA/DSA
+// SSH fingerprints while remaining stable across reboots for that same OS.
+func personaHostKeyPath(basePath, personaName string, perPersona bool) string {
+	if !perPersona || personaName == "" {
+		return basePath
+	}
+	return filepath.Join(filepath.Dir(basePath), "keys", personaName, "ssh_host_rsa_key")
+}
+
+type personaLoaderFunc func(ctx context.Context, dist string) (env.Persona, func() error, error)
+
+type personaRotator struct {
+	rotatedAt    time.Time
+	st           *store.Store
+	deck         *holodeck.Holodeck
+	srv          *ssh.Server
+	sshState     *sshPersonaState
+	shipper      *ingest.Shipper
+	loader       personaLoaderFunc
+	now          func() time.Time
+	closeCurrent func() error
+	baseKeyPath  string
+	current      string
+	interval     time.Duration
+	closersMu    sync.Mutex
+}
+
+func (r *personaRotator) swapCloser(next func() error) func() error {
+	r.closersMu.Lock()
+	prev := r.closeCurrent
+	r.closeCurrent = next
+	r.closersMu.Unlock()
+	return prev
+}
+
+func (r *personaRotator) closeAll() {
+	if prev := r.swapCloser(nil); prev != nil {
+		if err := prev(); err != nil {
+			log.Printf("close base images: %v", err)
+		}
+	}
+}
+
+func (r *personaRotator) run(ctx context.Context) {
+	if r.interval <= 0 {
+		return
+	}
+	if r.now == nil {
+		r.now = func() time.Time { return time.Now().UTC() }
+	}
+	retryDelay := min(r.interval, 15*time.Minute)
+
+	for {
+		wait := time.Until(r.rotatedAt.Add(r.interval))
+		if r.now != nil {
+			wait = r.rotatedAt.Add(r.interval).Sub(r.now())
+		}
+		if wait < 0 {
+			wait = 0
+		}
+		log.Printf("Native personality rotation active (current=%s, interval=%s, next in %s)",
+			r.current, r.interval, wait.Round(time.Second))
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+
+		if err := r.rotateOnce(ctx); err != nil {
+			log.Printf("Personality rotation failed (keeping %s, retrying in %s): %v", r.current, retryDelay, err)
+			retryTimer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				retryTimer.Stop()
+				return
+			case <-retryTimer.C:
+			}
+		}
+	}
+}
+
+func (r *personaRotator) rotateOnce(ctx context.Context) error {
+	nextDist, err := pickRandomPersona(r.current)
+	if err != nil {
+		return err
+	}
+	log.Printf("Preparing next OS personality for rotation: %s -> %s", r.current, nextDist)
+	nextPersona, closeBase, err := r.loader(ctx, nextDist)
+	if err != nil {
+		return fmt.Errorf("load %s: %w", nextDist, err)
+	}
+	if nextPersona == nil {
+		return fmt.Errorf("load %s returned nil persona", nextDist)
+	}
+
+	info := nextPersona.Info()
+	if r.baseKeyPath != "" && r.srv != nil {
+		hkPath := personaHostKeyPath(r.baseKeyPath, info.Name, true)
+		hostKeys, keyErr := loadOrCreateHostKeys(hkPath, info.UseLegacySunSSH)
+		if keyErr != nil {
+			if closeBase != nil {
+				_ = closeBase() //nolint:errcheck // best-effort cleanup on failed swap
+			}
+			return fmt.Errorf("load host keys for %s: %w", nextDist, keyErr)
+		}
+		for _, hk := range hostKeys {
+			r.srv.AddHostKey(hk.Signer)
+			log.Printf("Rotated SSH host key %s (%s %s)",
+				hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
+		}
+	}
+
+	now := time.Now().UTC()
+	if r.now != nil {
+		now = r.now()
+	}
+
+	var cleared int64
+	if r.st != nil {
+		_, cleared, err = r.st.SyncPersonaState(ctx, info.Name)
+		if err != nil {
+			log.Printf("sync persona state on rotation to %s: %v", info.Name, err)
+		}
+		writeRotatedAt(ctx, r.st, now)
+	}
+
+	r.sshState.set(nextPersona)
+	if r.deck != nil {
+		r.deck.SetEnv(nextPersona)
+	}
+	if r.shipper != nil {
+		r.shipper.SetIdentity(info.Hostname, info.OSDisplayName, info.Arch)
+	}
+	disconnected := r.sshState.disconnectAll()
+	if prevClose := r.swapCloser(closeBase); prevClose != nil {
+		if closeErr := prevClose(); closeErr != nil {
+			log.Printf("close previous base images: %v", closeErr)
+		}
+	}
+
+	prev := r.current
+	r.current = info.Name
+	r.rotatedAt = now
+	log.Printf("Rotated OS personality: %s -> %s (%s); disconnected %d clients; cleared %d persisted overlays; next rotation in %s",
+		prev, info.Name, info.OSDisplayName, disconnected, cleared, r.interval)
+	return nil
+}

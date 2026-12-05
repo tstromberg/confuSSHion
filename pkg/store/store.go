@@ -572,18 +572,18 @@ type AcceptedCred struct {
 // accepted from remoteIP since the last persona rotation, or a zero
 // AcceptedCred if none has been accepted yet.
 func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (AcceptedCred, error) {
-	var minTS int64
-	if raw, err := s.GetSyncState(ctx, "auth_lock_since"); err == nil && raw != "" {
+	var minID int64
+	if raw, err := s.GetSyncState(ctx, "auth_lock_after_id"); err == nil && raw != "" {
 		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			minTS = parsed
+			minID = parsed
 		}
 	}
 	var cred AcceptedCred
 	err := s.db.QueryRowContext(ctx, `
 		SELECT user, method, secret FROM auth_attempts
-		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND ts >= ?
+		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND id > ?
 		ORDER BY id ASC
-		LIMIT 1`, remoteIP, minTS,
+		LIMIT 1`, remoteIP, minID,
 	).Scan(&cred.User, &cred.Method, &cred.Secret)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AcceptedCred{}, nil
@@ -940,7 +940,9 @@ func (s *Store) SyncPersonaState(ctx context.Context, activePersona string) (cha
 		if err != nil {
 			return false, 0, err
 		}
-		if err := s.SetSyncState(ctx, "auth_lock_since", strconv.FormatInt(time.Now().UTC().Unix(), 10)); err != nil {
+		var maxAuthID int64
+		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM auth_attempts`).Scan(&maxAuthID)
+		if err := s.SetSyncState(ctx, "auth_lock_after_id", strconv.FormatInt(maxAuthID, 10)); err != nil {
 			return false, 0, err
 		}
 		changed = true

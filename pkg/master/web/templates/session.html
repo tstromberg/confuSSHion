@@ -2,20 +2,13 @@
 <section class="box">
   <div class="box-title">
     <span>
-      <a href="/bot/{{.Session.PersonalityHash}}">{{.Session.PersonalityName}}</a>
-      <span class="muted">on {{.Session.Hostname}}</span>
+      <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
+      {{if .Session.PersonalityLatin}}<span class="latin">({{.Session.PersonalityLatin}})</span>{{end}}
       {{if .Session.IsNewSpecies}}<span class="badge badge-new">NEW SPECIES</span>{{end}}
     </span>
     <span class="dossier-actions">
-      <button type="button" class="btn" id="replay-btn">▶ Replay</button>
-      <select id="replay-speed" class="btn" aria-label="Replay speed">
-        <option value="1">1x</option>
-        <option value="5" selected>5x</option>
-        <option value="20">20x</option>
-      </select>
       <button type="button" class="btn" id="toggle-ts">Hide times</button>
       <a class="btn" href="/s/{{.Session.ID}}.txt">Raw .txt</a>
-      <a class="btn" href="/s/{{.Session.ID}}.cast">.cast</a>
     </span>
   </div>
 
@@ -49,21 +42,14 @@
         <span class="muted">via {{if .Session.AuthMethod}}{{.Session.AuthMethod}}{{else}}ssh{{end}}{{if gt .RejectedAuth 0}} · <span class="err">{{.RejectedAuth}} rejected try{{if gt .RejectedAuth 1}}s{{end}}</span>{{end}}</span>
       </div>
 
-      <div class="dossier-key">SPECIES</div>
-      <div>
-        <a href="/bot/{{.Session.PersonalityHash}}"><strong>{{.Session.PersonalityName}}</strong></a>
-        {{if .Session.PersonalityLatin}}<span class="latin">({{.Session.PersonalityLatin}})</span>{{end}}
-        <span class="muted">· {{.Session.PersonalityCount}} sighting{{if ne .Session.PersonalityCount 1}}s{{end}}</span>
-        {{if .Session.PersonalityDignity}} · <span class="warn">{{.Session.PersonalityDignity}}</span>{{end}}
-      </div>
-
-      <div class="dossier-key">ACTIVITY</div>
+      <div class="dossier-key">SESSION</div>
       <div>
         {{.Session.StartTime.Format "2006-01-02 15:04:05"}} UTC ·
         <strong>{{durMS .Session.DurationMS}}</strong> ·
         {{.Session.CommandCount}} cmd{{if ne .Session.CommandCount 1}}s{{end}} ·
         <span class="{{if gt .Session.ErrorCount 0}}err{{else}}muted{{end}}">{{.Session.ErrorCount}} error{{if ne .Session.ErrorCount 1}}s{{end}}</span>
         {{if gt .Session.LLMCalls 0}} · {{.Session.LLMCalls}} LLM response{{if ne .Session.LLMCalls 1}}s{{end}}{{end}}
+        · <a href="/bot/{{.Session.PersonalityHash}}">{{.Session.PersonalityCount}} sighting{{if ne .Session.PersonalityCount 1}}s{{end}}</a>
       </div>
 
       {{if .Session.Badges}}
@@ -121,8 +107,6 @@
     <div class="os-term-scroll os-term-scroll-right" aria-hidden="true"><span class="os-term-arrow">▲</span><span class="os-term-thumb"></span><span class="os-term-arrow">▼</span></div>
   </div>
 </div>
-
-<script type="application/json" id="replay-data">{{.ReplayJSON}}</script>
 
 {{if .Session.AuthAttempts}}
 <section class="box">

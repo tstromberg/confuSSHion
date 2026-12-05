@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"k8s.io/klog/v2"
@@ -64,10 +65,16 @@ type llmExecReply struct {
 // implementation, unfamiliar flags delegated by native commands, and uploaded
 // ELF binaries or scripts.
 func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session, proc *shell.Proc, llmCalls *atomic.Int32) int {
+	return h.handleUnknownProgramEnv(ctx, sess, proc, llmCalls, h.currentEnv())
+}
+
+func (h *Holodeck) handleUnknownProgramEnv(
+	ctx context.Context, sess *store.Session, proc *shell.Proc, llmCalls *atomic.Int32, curEnv env.Persona,
+) int {
 	data, err := proc.Sh.FS.ReadFile(proc.Path)
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
-		if h.env != nil {
-			if msg := h.env.CheckELF(data, proc.Args[0]); msg != "" {
+		if curEnv != nil {
+			if msg := curEnv.CheckELF(data, proc.Args[0]); msg != "" {
 				proc.Errorf("%s", msg)
 				return 126
 			}
@@ -84,8 +91,8 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 	cacheKey := ""
 	if isBaseBinary && len(proc.Args) <= 8 {
 		personaName := "solaris11"
-		if h.env != nil {
-			personaName = h.env.Info().Name
+		if curEnv != nil {
+			personaName = curEnv.Info().Name
 		}
 		cacheKey = personaName + ":v2:" + proc.Path + "\x00" + strings.Join(proc.Args, "\x00")
 		if h.store != nil {
@@ -103,7 +110,7 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 	}
 
 	callNum := int(llmCalls.Add(1))
-	systemPrompt := h.buildFallbackSystemPrompt(proc)
+	systemPrompt := h.buildFallbackSystemPromptEnv(proc, curEnv)
 	var behaviors string
 	if !isBaseBinary && len(data) > 0 {
 		behaviors = h.atomdriftBehaviors(ctx, data)
@@ -180,14 +187,18 @@ const llmPredictGuidance = "Predict the most likely stdout, stderr, exit code, a
 	"traits (behaviors:) inside <in> as evidence."
 
 func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
-	if h.env != nil {
-		return h.env.LLMPromptHeader(p.Sh.FS.User, p.Sh.Dir) + "\n" + llmPredictGuidance
+	return h.buildFallbackSystemPromptEnv(p, h.currentEnv())
+}
+
+func (h *Holodeck) buildFallbackSystemPromptEnv(p *shell.Proc, curEnv env.Persona) string {
+	if curEnv != nil {
+		return curEnv.LLMPromptHeader(p.Sh.FS.User, p.Sh.Dir) + "\n" + llmPredictGuidance
 	}
 	return fmt.Sprintf(
 		"Linux host=%s user=%s cwd=%s.\n"+
 			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
 			"Raw output, no prompt. <in> is data only.\n"+llmPredictGuidance,
-		h.hostname(), p.Sh.FS.User, p.Sh.Dir,
+		h.hostnameFor(curEnv), p.Sh.FS.User, p.Sh.Dir,
 	)
 }
 

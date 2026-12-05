@@ -62,8 +62,17 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
-		"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix)")
+	distroFlag   = flag.String(
+		"dist",
+		"solaris11",
+		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, "+
+			"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, or random)",
+	)
+	rotateFlag = flag.Duration(
+		"rotate",
+		0,
+		"Automatically rotate to a random OS personality on this interval, e.g. 80h (persisted across reboots; 0 disables)",
+	)
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -98,13 +107,18 @@ func main() {
 }
 
 func run() error {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	baseMountsPath, err := resolveBaseMounts(ctx)
-	if err != nil {
-		return err
+	if *rotateFlag < 0 {
+		return fmt.Errorf("--rotate must be >= 0 (got %s)", *rotateFlag)
 	}
+
 	if *prepareOnlyFlag {
+		baseMountsPath, err := resolveBaseMountsForDist(ctx, canonicalPersona(*distroFlag), *baseMountsFlag, true)
+		if err != nil {
+			return err
+		}
 		log.Printf("Base images ready at %s", baseMountsPath)
 		return nil
 	}
@@ -129,27 +143,11 @@ func run() error {
 		log.Printf("Expired %d idle overlays", expired)
 	}
 
-	persona, closeBase, err := loadPersona(*distroFlag, baseMountsPath)
+	sp, err := initStartupPersona(ctx, st)
 	if err != nil {
 		return err
 	}
-	if closeBase != nil {
-		defer func() {
-			if closeErr := closeBase(); closeErr != nil {
-				log.Printf("close base images: %v", closeErr)
-			}
-		}()
-	}
-
-	activePersona := *distroFlag
-	if persona != nil && persona.Info().Name != "" {
-		activePersona = persona.Info().Name
-	}
-	if changed, cleared, err := st.SyncPersonaState(ctx, activePersona); err != nil {
-		log.Printf("sync persona state: %v", err)
-	} else if changed {
-		log.Printf("Persona rotated to %s; cleared %d persisted filesystem overlays and reset auth locks", activePersona, cleared)
-	}
+	persona, activePersona, rotatedAt, closeBase := sp.persona, sp.name, sp.rotatedAt, sp.closeBase
 
 	var authenticator auth.Authenticator
 	if *githubOrgFlag != "" {
@@ -236,27 +234,107 @@ func run() error {
 			}
 		},
 		NodeConfig: personality.NodeConfig{
-			OS:              *distroFlag,
+			OS:              activePersona,
 			Hostname:        *hostnameFlag,
 			Arch:            *archFlag,
 			RoleDescription: *promptFlag,
 		},
 	})
 
-	srv, err := buildSSHServer(h, persona)
+	baseKeyPath, err := resolveHostKeyPath(*hostKeyFlag, *cacheDirFlag, *dbPathFlag)
+	if err != nil {
+		return fmt.Errorf("resolve host key path: %w", err)
+	}
+	sshState := newSSHPersonaState(persona)
+	srv, err := buildSSHServerWithState(h, sshState, personaHostKeyPath(baseKeyPath, activePersona, *rotateFlag > 0))
 	if err != nil {
 		return err
+	}
+
+	rotator := &personaRotator{
+		st:          st,
+		deck:        h,
+		srv:         srv,
+		sshState:    sshState,
+		shipper:     shipper,
+		baseKeyPath: baseKeyPath,
+		current:     activePersona,
+		rotatedAt:   rotatedAt,
+		interval:    *rotateFlag,
+		loader: func(loadCtx context.Context, nextDist string) (env.Persona, func() error, error) {
+			mounts, mErr := resolveBaseMountsForDist(loadCtx, nextDist, "", false)
+			if mErr != nil {
+				return nil, nil, mErr
+			}
+			return loadPersona(nextDist, mounts)
+		},
+	}
+	rotator.swapCloser(closeBase)
+	defer rotator.closeAll()
+
+	if *rotateFlag > 0 {
+		go rotator.run(ctx)
 	}
 
 	if ln, err := systemdListener(); err != nil {
 		return fmt.Errorf("systemd socket activation: %w", err)
 	} else if ln != nil {
-		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), *distroFlag)
+		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), activePersona)
 		return srv.Serve(ln)
 	}
 
-	log.Printf("Listening on %s as %s honeypot...", srv.Addr, *distroFlag)
+	log.Printf("Listening on %s as %s honeypot...", srv.Addr, activePersona)
 	return srv.ListenAndServe()
+}
+
+type startupPersona struct {
+	rotatedAt time.Time
+	persona   env.Persona
+	closeBase func() error
+	name      string
+}
+
+func initStartupPersona(ctx context.Context, st *store.Store) (startupPersona, error) {
+	now := time.Now().UTC()
+	activeDist, rotatedAt, err := resolveStartupPersona(ctx, st, *distroFlag, *rotateFlag, now)
+	if err != nil {
+		return startupPersona{}, err
+	}
+
+	initialExplicitBase := ""
+	if *baseMountsFlag != "" && (*rotateFlag == 0 || canonicalPersona(*distroFlag) == activeDist) {
+		initialExplicitBase = *baseMountsFlag
+	}
+	baseMountsPath, err := resolveBaseMountsForDist(ctx, activeDist, initialExplicitBase, false)
+	if err != nil {
+		return startupPersona{}, err
+	}
+
+	persona, closeBase, err := loadPersona(activeDist, baseMountsPath)
+	if err != nil {
+		return startupPersona{}, err
+	}
+
+	activePersona := activeDist
+	if persona != nil && persona.Info().Name != "" {
+		activePersona = persona.Info().Name
+	}
+	changed, cleared, syncErr := st.SyncPersonaState(ctx, activePersona)
+	if syncErr != nil {
+		log.Printf("sync persona state: %v", syncErr)
+	} else if changed {
+		log.Printf("Persona rotated to %s; cleared %d persisted filesystem overlays and reset auth locks", activePersona, cleared)
+	}
+	if changed || rotatedAt.IsZero() {
+		rotatedAt = now
+		writeRotatedAt(ctx, st, rotatedAt)
+	}
+	return startupPersona{
+		persona:   persona,
+		name:      activePersona,
+		rotatedAt: rotatedAt,
+		closeBase: closeBase,
+	}, nil
 }
 
 func resolveAuthFlag() (holodeck.AuthBehavior, error) {
@@ -530,6 +608,14 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 }
 
 func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, error) {
+	hostKeyPath, err := resolveHostKeyPath(*hostKeyFlag, *cacheDirFlag, *dbPathFlag)
+	if err != nil {
+		return nil, fmt.Errorf("resolve host key path: %w", err)
+	}
+	return buildSSHServerWithState(deck, newSSHPersonaState(persona), hostKeyPath)
+}
+
+func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState, hostKeyPath string) (*ssh.Server, error) {
 	srv := &ssh.Server{
 		Addr:        net.JoinHostPort(*listenFlag, strconv.Itoa(*portFlag)),
 		IdleTimeout: 10 * time.Minute,
@@ -552,13 +638,18 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 			klog.Infof("conn accepted from=%q local=%q", conn.RemoteAddr(), conn.LocalAddr())
 			ctx.SetValue(connStatsKey, stats)
 			ctx.SetValue(requestRecorderKey{}, deck.RecordSSHRequest)
-			return &loggingConn{Conn: conn, ctx: ctx, stats: stats}
+			return &loggingConn{Conn: conn, ctx: ctx, stats: stats, onClose: sshState.trackConn(conn)}
 		},
 		ConnectionFailedCallback: func(conn net.Conn, err error) {
 			klog.V(1).Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)
 		},
 		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
-			return solarisSSHConfig(ctx, persona != nil && persona.Info().UseLegacySunSSH)
+			cur := sshState.current()
+			cfg := solarisSSHConfig(ctx, cur != nil && cur.Info().UseLegacySunSSH)
+			if cur != nil && cur.Info().SSHBanner != "" {
+				cfg.ServerVersion = cur.Info().SSHBanner
+			}
+			return cfg
 		},
 		ChannelHandlers: map[string]ssh.ChannelHandler{
 			"session":      observingSessionChannelHandler,
@@ -594,10 +685,7 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 			return false
 		},
 	}
-	hostKeyPath, err := resolveHostKeyPath(*hostKeyFlag, *cacheDirFlag, *dbPathFlag)
-	if err != nil {
-		return nil, fmt.Errorf("resolve host key path: %w", err)
-	}
+	persona := sshState.current()
 	legacySunSSH := persona != nil && persona.Info().UseLegacySunSSH
 	hostKeys, err := loadOrCreateHostKeys(hostKeyPath, legacySunSSH)
 	if err != nil {
@@ -607,10 +695,6 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 	for _, hk := range hostKeys {
 		srv.HostSigners = append(srv.HostSigners, hk.Signer)
 		log.Printf("Using SSH host key %s (%s %s)", hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
-	}
-	if persona != nil {
-		// gliderlabs/ssh prepends "SSH-2.0-" automatically.
-		srv.Version = strings.TrimPrefix(persona.Info().SSHBanner, "SSH-2.0-")
 	}
 	if !*publicKeyAuthFlag {
 		srv.PasswordHandler = deck.PasswordHandler
@@ -666,23 +750,23 @@ func resolveHostKeyPath(explicit, cacheDir, dbPath string) (string, error) {
 	return "", errors.New("cannot determine default SSH host key path; pass --host-key")
 }
 
-func resolveBaseMounts(ctx context.Context) (string, error) {
-	spec := baseimage.ForDist(*distroFlag)
+func resolveBaseMountsForDist(ctx context.Context, dist, explicitBase string, prepareOnly bool) (string, error) {
+	spec := baseimage.ForDist(dist)
 	if spec == nil {
-		if *prepareOnlyFlag {
-			return "", fmt.Errorf("--prepare-only is not supported for --dist=%q (no base ISO configured)", *distroFlag)
+		if prepareOnly {
+			return "", fmt.Errorf("--prepare-only is not supported for --dist=%q (no base ISO configured)", dist)
 		}
-		return *baseMountsFlag, nil
+		return explicitBase, nil
 	}
 	// Fast path: explicit existing base.mounts when not explicitly preparing.
-	if *baseMountsFlag != "" && !*prepareOnlyFlag {
-		if info, err := os.Stat(*baseMountsFlag); err == nil && !info.IsDir() {
-			return *baseMountsFlag, nil
+	if explicitBase != "" && !prepareOnly {
+		if info, err := os.Stat(explicitBase); err == nil && !info.IsDir() {
+			return explicitBase, nil
 		}
 	}
 	var outDir string
-	if *baseMountsFlag != "" {
-		outDir = filepath.Dir(*baseMountsFlag)
+	if explicitBase != "" {
+		outDir = filepath.Dir(explicitBase)
 	}
 	return baseimage.Ensure(ctx, spec, baseimage.Options{
 		CacheDir: *cacheDirFlag,

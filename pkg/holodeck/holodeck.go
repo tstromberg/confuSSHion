@@ -253,6 +253,46 @@ func (h *Holodeck) AuthBehavior() AuthBehavior {
 	return h.authBehavior
 }
 
+// SetEnv atomically swaps the active OS persona and clears in-memory per-IP
+// filesystem overlays, auth locks, and legacy command caches so subsequent
+// connections immediately see the new OS and a clean filesystem state.
+func (h *Holodeck) SetEnv(persona env.Persona) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.env = persona
+	if persona != nil {
+		info := persona.Info()
+		if info.Name != "" {
+			h.nc.OS = info.Name
+		}
+		if info.Hostname != "" {
+			h.nc.Hostname = info.Hostname
+		}
+	}
+	clear(h.overlays)
+	clear(h.ipAuthAttempts)
+	clear(h.ipLockedCreds)
+	clear(h.globalCache)
+}
+
+func (h *Holodeck) currentEnv() env.Persona {
+	h.mu.Lock()
+	cur := h.env
+	h.mu.Unlock()
+	return cur
+}
+
+func (h *Holodeck) currentOS() string {
+	h.mu.Lock()
+	osName := h.nc.OS
+	cur := h.env
+	h.mu.Unlock()
+	if cur != nil && cur.Info().Name != "" {
+		return cur.Info().Name
+	}
+	return osName
+}
+
 func (h *Holodeck) setActiveCmd(remoteIP, sid, cmd string) {
 	h.mu.Lock()
 	if len(h.activeCmds) >= maxActiveCmds {
@@ -282,9 +322,16 @@ func hostIP(addr string) string {
 // previously persisted nodes from the SQLite store and wiring change
 // persistence and sample capture hooks.
 func (h *Holodeck) overlayFor(ctx context.Context, remoteIP string) *vfs.Overlay {
-	envName := h.nc.OS
-	if envName == "" && h.env != nil {
-		envName = h.env.Info().Name
+	return h.overlayForEnv(ctx, remoteIP, h.currentEnv())
+}
+
+func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv env.Persona) *vfs.Overlay {
+	envName := ""
+	if curEnv != nil {
+		envName = curEnv.Info().Name
+	}
+	if envName == "" {
+		envName = h.currentOS()
 	}
 	if envName == "" {
 		envName = "solaris11"
@@ -515,8 +562,8 @@ func (h *Holodeck) toStoreNode(p string, n *vfs.Node) *store.Node {
 	default:
 	}
 	uid, gid := 0, 0
-	if h.env != nil && n.Owner != "" {
-		if usr, ok := h.env.LookupPersonaUser(n.Owner); ok {
+	if curEnv := h.currentEnv(); curEnv != nil && n.Owner != "" {
+		if usr, ok := curEnv.LookupPersonaUser(n.Owner); ok {
 			uid, gid = usr.UID, usr.GID
 		}
 	}
@@ -545,8 +592,8 @@ func (h *Holodeck) fromStoreNode(sn *store.Node) *vfs.Node {
 	default:
 	}
 	owner, group := "root", "root"
-	if h.env != nil {
-		if usr, ok := h.env.LookupPersonaUID(sn.UID); ok {
+	if curEnv := h.currentEnv(); curEnv != nil {
+		if usr, ok := curEnv.LookupPersonaUID(sn.UID); ok {
 			owner = usr.Name
 			group = usr.Group
 		}

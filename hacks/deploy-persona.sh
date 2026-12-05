@@ -24,8 +24,7 @@ HTTP_PORT="${HTTP_PORT:-8080}"
 ISO_URL="${ISO_URL:-}"
 NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 SUDO="${SUDO:-}"
-ROTATE="${ROTATE:-1}"
-ROTATE_HOURS="${ROTATE_HOURS:-80}"
+ROTATE="${ROTATE:-0}"
 
 die() {
     printf 'error: %s\n' "$*" >&2
@@ -121,8 +120,14 @@ case "${PERSONA}" in
         PERSONA_DESC="DEC ULTRIX V4.5 RISC"
         HAS_BASE_IMAGE=0
         ;;
+    random)
+        BASE_SUBDIR="${BASE_SUBDIR:-random}"
+        PERSONA_HOSTNAME=""
+        PERSONA_DESC="Random Rotating OS"
+        HAS_BASE_IMAGE=0
+        ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -177,16 +182,15 @@ if [ -n "${SUDO}" ] && [ "${SUDO}" != "sudo" ] && [ "${SUDO}" != "doas" ]; then
     die "SUDO must be 'sudo', 'doas', or empty (auto-detect), got '${SUDO}'"
 fi
 
-if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "1" ]; then
-    die "ROTATE must be 0 or 1, got '${ROTATE}'"
+if ! printf '%s\n' "${ROTATE}" | grep -Eq '^(0|([0-9]+(ns|us|ms|s|m|h))+)$'; then
+    die "ROTATE must be 0 or a Go duration like 80h, 24h, 30m (got '${ROTATE}')"
 fi
-case "${ROTATE_HOURS}" in
-    ""|*[!0-9]*) die "ROTATE_HOURS must be between 1 and 8760, got '${ROTATE_HOURS}'" ;;
-esac
-if [ "${ROTATE_HOURS}" -lt 1 ] || [ "${ROTATE_HOURS}" -gt 8760 ]; then
-    die "ROTATE_HOURS must be between 1 and 8760, got '${ROTATE_HOURS}'"
+ROTATE_ENABLED=0
+if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] && [ "${ROTATE}" != "0h" ]; then
+    ROTATE_ENABLED=1
+    # Let each rotated persona use its authentic OS default hostname unless overridden.
+    PERSONA_HOSTNAME=""
 fi
-ROTATE_INTERVAL_SECS=$(( ROTATE_HOURS * 3600 ))
 
 # Fail fast before SSH or go build if either required token (bots or llm) is missing.
 read_token_file() {
@@ -313,6 +317,7 @@ render_linux_units() {
         -e "s|__PREPARE_UNIT_SUFFIX__|${PREPARE_UNIT_SUFFIX}|g" \
         -e "s|__BASE_FLAG__|${BASE_FLAG}|g" \
         -e "s|__READ_ONLY_BASE_LINE__|${READ_ONLY_BASE_LINE}|g" \
+        -e "s|__ROTATE__|${ROTATE}|g" \
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
@@ -320,21 +325,6 @@ render_linux_units() {
         -e "s|__SOCKET_BIND_ALLOW__|${SOCKET_BIND_ALLOW}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.service" \
         > "${out_dir}/${SERVICE_NAME}.service"
-
-    sed \
-        -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
-        "${REPO_ROOT}/deploy/systemd/confusshion-rotate.service" \
-        > "${out_dir}/${SERVICE_NAME}-rotate.service"
-
-    sed \
-        -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
-        "${REPO_ROOT}/deploy/systemd/confusshion-rotate.timer" \
-        > "${out_dir}/${SERVICE_NAME}-rotate.timer"
-
-    cp "${REPO_ROOT}/deploy/systemd/confusshion.service" "${out_dir}/template-confusshion.service"
-    cp "${REPO_ROOT}/deploy/systemd/confusshion-prepare.service" "${out_dir}/template-confusshion-prepare.service"
-    cp "${REPO_ROOT}/hacks/confusshion-rotate.sh" "${out_dir}/confusshion-rotate"
-    chmod 0755 "${out_dir}/confusshion-rotate"
 }
 
 write_linux_installer() {
@@ -352,11 +342,6 @@ ELEVATE="${5:-}"
 SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
-HTTP_HOST="${10:-127.0.0.1}"
-HTTP_PORT="${11:-8080}"
-NTFY_TOPIC="${12:-confusshion}"
-ROTATE="${13:-1}"
-ROTATE_INTERVAL_SECS="${14:-288000}"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
 ROTATE_NAME="${SERVICE_NAME}-rotate"
 
@@ -411,13 +396,16 @@ if command -v ss >/dev/null 2>&1; then
     fi
 fi
 
-install -d -m 0755 /usr/local/bin /usr/local/sbin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" /usr/share/confusshion/templates "/etc/${SERVICE_NAME}"
+install -d -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" "/etc/${SERVICE_NAME}"
 
 install -o root -g root -m 0755 "${STAGE}/confusshion" "${REMOTE_BIN}.new"
 mv -f "${REMOTE_BIN}.new" "${REMOTE_BIN}"
-install -o root -g root -m 0755 "${STAGE}/confusshion-rotate" /usr/local/sbin/confusshion-rotate
-install -o root -g root -m 0644 "${STAGE}/template-confusshion.service" /usr/share/confusshion/templates/confusshion.service
-install -o root -g root -m 0644 "${STAGE}/template-confusshion-prepare.service" /usr/share/confusshion/templates/confusshion-prepare.service
+
+# Retire any old external systemd rotation timer/script now that rotation is native in confusshion.
+if [ -f "${UNIT_DIR}/${ROTATE_NAME}.timer" ] || [ -f "${UNIT_DIR}/${ROTATE_NAME}.service" ]; then
+    systemctl disable --now "${ROTATE_NAME}.timer" "${ROTATE_NAME}.service" 2>/dev/null || true
+    rm -f "${UNIT_DIR}/${ROTATE_NAME}.timer" "${UNIT_DIR}/${ROTATE_NAME}.service" /usr/local/sbin/confusshion-rotate
+fi
 
 # Migrate legacy /etc/confusshion-<persona>/env into /etc/confusshion/env on first unified deploy.
 if [ ! -f "/etc/${SERVICE_NAME}/env" ] && [ "${SERVICE_NAME}" = "confusshion" ]; then
@@ -474,22 +462,14 @@ elif [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
     rm -f "${UNIT_DIR}/${PREPARE_NAME}.service"
 fi
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.service" "${UNIT_DIR}/${SERVICE_NAME}.service"
-install -o root -g root -m 0644 "${STAGE}/${ROTATE_NAME}.service" "${UNIT_DIR}/${ROTATE_NAME}.service"
-install -o root -g root -m 0644 "${STAGE}/${ROTATE_NAME}.timer" "${UNIT_DIR}/${ROTATE_NAME}.timer"
 
 if command -v restorecon >/dev/null 2>&1; then
     restorecon -F \
         "${REMOTE_BIN}" \
-        /usr/local/sbin/confusshion-rotate \
-        /usr/share/confusshion/templates \
-        /usr/share/confusshion/templates/confusshion.service \
-        /usr/share/confusshion/templates/confusshion-prepare.service \
         "/etc/${SERVICE_NAME}" \
         "/etc/${SERVICE_NAME}/env" \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.timer" 2>/dev/null || true
+        "${UNIT_DIR}/${SERVICE_NAME}.service" 2>/dev/null || true
     if [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
         restorecon -F "${UNIT_DIR}/${PREPARE_NAME}.service" 2>/dev/null || true
     fi
@@ -500,18 +480,14 @@ if [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
     systemd-analyze verify \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
         "${UNIT_DIR}/${PREPARE_NAME}.service" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.timer"
+        "${UNIT_DIR}/${SERVICE_NAME}.service"
     systemctl enable "${PREPARE_NAME}.service" "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
     printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
     systemctl restart "${PREPARE_NAME}.service"
 else
     systemd-analyze verify \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.service" \
-        "${UNIT_DIR}/${ROTATE_NAME}.timer"
+        "${UNIT_DIR}/${SERVICE_NAME}.service"
     systemctl enable "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
 fi
 
@@ -520,32 +496,8 @@ systemctl restart "${SERVICE_NAME}.socket"
 systemctl start "${SERVICE_NAME}.service"
 
 install -d -m 0755 /etc/confusshion
-PREV_PERSONA=""
-if [ -r /etc/confusshion/persona ]; then
-    PREV_PERSONA="$(head -n 1 /etc/confusshion/persona | tr -d '\r\n ')"
-fi
 printf '%s\n' "${PERSONA_NAME}" > /etc/confusshion/persona
 chmod 0644 /etc/confusshion/persona
-
-cat > /etc/confusshion/deploy.conf <<CONFEOF
-SERVICE_NAME=${SERVICE_NAME}
-HTTP_HOST=${HTTP_HOST}
-HTTP_PORT=${HTTP_PORT}
-NTFY_TOPIC=${NTFY_TOPIC}
-ROTATE_INTERVAL_SECS=${ROTATE_INTERVAL_SECS}
-CONFEOF
-chmod 0644 /etc/confusshion/deploy.conf
-
-if [ ! -s /etc/confusshion/rotated_at ] || [ "${PREV_PERSONA}" != "${PERSONA_NAME}" ]; then
-    date -u +%s > /etc/confusshion/rotated_at
-    chmod 0644 /etc/confusshion/rotated_at
-fi
-
-if [ "${ROTATE}" = "1" ]; then
-    systemctl enable --now "${ROTATE_NAME}.timer"
-else
-    systemctl disable --now "${ROTATE_NAME}.timer" 2>/dev/null || true
-fi
 
 systemctl --no-pager status "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service" | head -n 40
 systemd-analyze security "${SERVICE_NAME}.service" | tail -n 15
@@ -581,7 +533,9 @@ load_rc_config "\$name"
 : "\${${rc_name}_envfile:=/usr/local/etc/${SERVICE_NAME}/env}"
 : "\${${rc_name}_logfile:=/var/log/${SERVICE_NAME}.log}"
 : "\${${rc_name}_statedir:=/var/db/${SERVICE_NAME}}"
+: "\${${rc_name}_cachedir:=/var/cache/confusshion}"
 : "\${${rc_name}_dist:=${PERSONA}}"
+: "\${${rc_name}_rotate:=${ROTATE}}"
 : "\${${rc_name}_hostname:=${PERSONA_HOSTNAME}}"
 : "\${${rc_name}_listen:=${LISTEN}}"
 : "\${${rc_name}_port:=${PORT}}"
@@ -616,6 +570,8 @@ ${rc_name}_start()
 
     set -- \
         --dist="\$${rc_name}_dist" \
+        --rotate="\$${rc_name}_rotate" \
+        --cache-dir="\$${rc_name}_cachedir" \
         --hostname="\$${rc_name}_hostname" \
         --port="\$${rc_name}_port" \
         --db="\$${rc_name}_statedir/confusshion.db" \
@@ -695,6 +651,7 @@ SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
 HAS_BASE_IMAGE="$9"
+ROTATE_VAL="${10:-0}"
 
 if [ "$(id -u)" -ne 0 ]; then
     if [ -n "${ELEVATE}" ]; then
@@ -853,6 +810,7 @@ install -o root -g wheel -m 0755 "${STAGE}/${SERVICE_NAME}.rc" "${RC_FILE}"
 
 sysrc "${RC_NAME}_enable=YES" >/dev/null
 sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
+sysrc "${RC_NAME}_rotate=${ROTATE_VAL}" >/dev/null
 sysrc "${RC_NAME}_port=${PORT}" >/dev/null
 if [ -n "${LISTEN}" ]; then
     sysrc "${RC_NAME}_listen=${LISTEN}" >/dev/null
@@ -890,12 +848,7 @@ if [ "${is_remote}" -eq 1 ]; then
     if [ "${TARGET_OS}" = "Linux" ]; then
         set -- "$@" \
             "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \
-            "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service" \
-            "${TMPDIR_DEPLOY}/${SERVICE_NAME}-rotate.service" \
-            "${TMPDIR_DEPLOY}/${SERVICE_NAME}-rotate.timer" \
-            "${TMPDIR_DEPLOY}/template-confusshion.service" \
-            "${TMPDIR_DEPLOY}/template-confusshion-prepare.service" \
-            "${TMPDIR_DEPLOY}/confusshion-rotate"
+            "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service"
         if [ -f "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" ]; then
             set -- "$@" "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service"
         fi
@@ -910,28 +863,34 @@ if [ "${is_remote}" -eq 1 ]; then
     fi
 
     printf '==> Installing and starting %s (%s) on %s (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${HOST}" "${PORT}"
-    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${HTTP_HOST}") $(sh_quote "${HTTP_PORT}") $(sh_quote "${NTFY_TOPIC}") $(sh_quote "${ROTATE}") $(sh_quote "${ROTATE_INTERVAL_SECS}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
+    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${ROTATE}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
     ssh -t "${HOST}" "${REMOTE_CMD}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+        if [ "${ROTATE_ENABLED}" = "1" ]; then
+            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+        fi
         printf '==> Logs: ssh %s '\''tail -f /var/log/%s.log'\''\n' "${HOST}" "${SERVICE_NAME}"
     else
         printf '\n==> Deployed %s (%s.service) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
-        if [ "${ROTATE}" = "1" ]; then
-            printf '==> Rotation: auto-swaps personality every %sh via %s-rotate.timer (persists across reboots)\n' "${ROTATE_HOURS}" "${SERVICE_NAME}"
+        if [ "${ROTATE_ENABLED}" = "1" ]; then
+            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi
         printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
     fi
 else
     printf '==> Installing and starting %s (%s) locally (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${PORT}"
-    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${HTTP_HOST}" "${HTTP_PORT}" "${NTFY_TOPIC}" "${ROTATE}" "${ROTATE_INTERVAL_SECS}"
+    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${ROTATE}"
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+        if [ "${ROTATE_ENABLED}" = "1" ]; then
+            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+        fi
         printf '==> Logs: tail -f /var/log/%s.log\n' "${SERVICE_NAME}"
     else
         printf '\n==> Deployed %s (%s.service) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
-        if [ "${ROTATE}" = "1" ]; then
-            printf '==> Rotation: auto-swaps personality every %sh via %s-rotate.timer (persists across reboots)\n' "${ROTATE_HOURS}" "${SERVICE_NAME}"
+        if [ "${ROTATE_ENABLED}" = "1" ]; then
+            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
         fi
         printf '==> Logs: journalctl -fu %s.service\n' "${SERVICE_NAME}"
     fi

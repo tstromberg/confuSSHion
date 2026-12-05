@@ -18,6 +18,8 @@ RemoveIPC=yes
 
 StateDirectory=__SERVICE_NAME__
 StateDirectoryMode=0700
+CacheDirectory=__SERVICE_NAME__
+CacheDirectoryMode=0750
 ConfigurationDirectory=__SERVICE_NAME__
 ConfigurationDirectoryMode=0755
 WorkingDirectory=%S/__SERVICE_NAME__
@@ -28,8 +30,10 @@ EnvironmentFile=-/etc/__SERVICE_NAME__/env
 
 ExecStart=/usr/local/bin/confusshion \
     --dist=__PERSONA__ __BASE_FLAG__ \
+    --cache-dir=%C/__SERVICE_NAME__ \
+    --rotate=__ROTATE__ \
     --db=%S/__SERVICE_NAME__/honeypot.db \
-    --host-key=%S/__SERVICE_NAME__/ssh_host___PERSONA___rsa_key \
+    --host-key=%S/__SERVICE_NAME__/ssh_host_rsa_key \
     --hostname=__HOSTNAME__ \
     --http-host=__HTTP_HOST__ \
     --http-port=__HTTP_PORT__ \

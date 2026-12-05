@@ -9,7 +9,7 @@
   {{if .OGImage}}<meta property="og:image" content="{{.OGImage}}">{{end}}
   {{if .OGURL}}<meta property="og:url" content="{{.OGURL}}">{{end}}
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{assetVer}}">
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -47,6 +47,6 @@
     <span><a href="/sessions">Advanced Search</a> · <a href="/awards">Hall of Shame</a> · <a href="/diff">OS Diff</a></span>
   </footer>
 </div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v={{assetVer}}"></script>
 </body>
 </html>

@@ -144,43 +144,15 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGImage = s.publicURL + "/s/" + url.PathEscape(sess.ID) + "/card.svg"
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
-	type replayStep struct {
-		Kind     string `json:"k"`
-		Prompt   string `json:"p,omitempty"`
-		Input    string `json:"i,omitempty"`
-		Output   string `json:"o,omitempty"`
-		OffsetMS int64  `json:"t"`
-		ExitCode int    `json:"e,omitempty"`
-	}
-	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
-	steps := make([]replayStep, 0, len(sess.Events))
-	for i := range sess.Events {
-		ev := sess.Events[i]
-		offset := max(ev.TS.Sub(sess.StartTime).Milliseconds(), 0)
-		steps = append(steps, replayStep{
-			OffsetMS: offset,
-			Kind:     ev.Kind,
-			Prompt:   prompt,
-			Input:    sanitizeTerminal(ev.Input),
-			Output:   sanitizeTerminal(ev.Output),
-			ExitCode: ev.ExitCode,
-		})
-	}
-	replayJSON, marshalErr := json.Marshal(steps)
-	if marshalErr != nil {
-		replayJSON = []byte("[]")
-	}
-
-	s.render(w, http.StatusOK, "session.html", struct {
+	type sessionPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
 		Session      *store.Session
-		ReplayJSON   string
 		RejectedAuth int
-	}{
+	}
+	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:     bp,
 		Session:      sess,
-		ReplayJSON:   string(replayJSON),
 		RejectedAuth: rejectedAuth,
 	})
 }

@@ -184,12 +184,13 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	loginCmd := session.RawCommand()
 	cs := newCountingSession(session)
 
+	curEnv := h.currentEnv()
 	sess := &store.Session{
 		SID:          sid,
-		Env:          h.nc.OS,
-		Hostname:     h.hostname(),
-		OS:           h.osName(),
-		Arch:         h.arch(),
+		Env:          h.currentOS(),
+		Hostname:     h.hostnameFor(curEnv),
+		OS:           h.osNameFor(curEnv),
+		Arch:         h.archFor(curEnv),
 		User:         session.User(),
 		RemoteAddr:   remoteAddr,
 		RemoteIP:     remoteIP,
@@ -244,8 +245,8 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		}
 	}()
 
-	if h.env != nil {
-		return h.handlePersona(ctx, cs, sess)
+	if curEnv != nil {
+		return h.handlePersona(ctx, cs, sess, curEnv)
 	}
 	return h.handleLegacyLLM(ctx, cs, sess)
 }
@@ -259,9 +260,9 @@ func hasCommandEvent(events []store.Event) bool {
 	return false
 }
 
-func (h *Holodeck) hostname() string {
-	if h.env != nil {
-		return h.env.Info().Hostname
+func (h *Holodeck) hostnameFor(curEnv env.Persona) string {
+	if curEnv != nil {
+		return curEnv.Info().Hostname
 	}
 	if h.p != nil {
 		return h.p.Hostname()
@@ -269,9 +270,9 @@ func (h *Holodeck) hostname() string {
 	return h.nc.Hostname
 }
 
-func (h *Holodeck) osName() string {
-	if h.env != nil {
-		return h.env.Info().OSDisplayName
+func (h *Holodeck) osNameFor(curEnv env.Persona) string {
+	if curEnv != nil {
+		return curEnv.Info().OSDisplayName
 	}
 	if h.p != nil {
 		return h.p.Name()
@@ -279,9 +280,9 @@ func (h *Holodeck) osName() string {
 	return h.nc.OS
 }
 
-func (h *Holodeck) arch() string {
-	if h.env != nil {
-		return h.env.Info().Arch
+func (h *Holodeck) archFor(curEnv env.Persona) string {
+	if curEnv != nil {
+		return curEnv.Info().Arch
 	}
 	if h.p != nil {
 		return h.p.Arch()
@@ -292,15 +293,15 @@ func (h *Holodeck) arch() string {
 // handlePersona runs a deterministic shell session over the per-IP VFS for a
 // configured OS persona, delegating unimplemented binaries/scripts to the
 // guarded LLM fallback.
-func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess *store.Session) error {
-	overlay := h.overlayFor(ctx, sess.RemoteIP)
-	usr, ok := h.env.LookupPersonaUser(session.User())
+func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess *store.Session, curEnv env.Persona) error {
+	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
+	usr, ok := curEnv.LookupPersonaUser(session.User())
 	home := usr.Home
 	if !ok {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.env.Info().Base,
+		Base:  curEnv.Info().Base,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,
@@ -327,10 +328,10 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 	}
 
-	if runner, ok := h.env.(env.ShellRunner); ok {
+	if runner, ok := curEnv.(env.ShellRunner); ok {
 		var status int
 		if sess.LoginCommand != "" {
-			h.env.LoginDelay(ctx, false)
+			curEnv.LoginDelay(ctx, false)
 			outBuf := &cappedBuffer{max: maxExecCapture}
 			errBuf := &cappedBuffer{max: maxExecCapture}
 			status = runner.RunExec(ctx, env.ExecRequest{
@@ -350,8 +351,8 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outStr+errStr, status)
 		} else {
-			h.env.LoginDelay(ctx, true)
-			motd := h.env.Info().MOTD
+			curEnv.LoginDelay(ctx, true)
+			motd := curEnv.Info().MOTD
 			if motd != "" {
 				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 			}
@@ -362,21 +363,21 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 	}
 
 	var llmCalls atomic.Int32
-	sh := shell.New(fsys, 1200, home, h.env.InitialEnv(usr.Name))
+	sh := shell.New(fsys, 1200, home, curEnv.InitialEnv(usr.Name))
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
-	sh.Cmds = h.env.Commands()
-	sh.ExecDelay = h.env.ExecDelay
+	sh.Cmds = curEnv.Commands()
+	sh.ExecDelay = curEnv.ExecDelay
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
-		return h.handleUnknownProgram(cmdCtx, sess, p, &llmCalls)
+		return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 	}
 
 	var status int
 	if sess.LoginCommand != "" {
-		h.env.LoginDelay(ctx, false)
+		curEnv.LoginDelay(ctx, false)
 		outBuf := &cappedBuffer{max: maxExecCapture}
 		errBuf := &cappedBuffer{max: maxExecCapture}
 		sh.Stdout = io.MultiWriter(session, outBuf)
@@ -391,12 +392,12 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
-		h.env.LoginDelay(ctx, true)
-		motd := h.env.Info().MOTD
+		curEnv.LoginDelay(ctx, true)
+		motd := curEnv.Info().MOTD
 		_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
 		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
-			return h.env.Prompt(cur.FS.User, cur.Dir)
+			return curEnv.Prompt(cur.FS.User, cur.Dir)
 		})
 	}
 	sess.LLMCalls = int(llmCalls.Load())
@@ -406,7 +407,8 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 // SFTPHandler serves the SFTP subsystem (used by `sftp` and OpenSSH 9+ `scp`)
 // against the same per-IP VFS overlay as shell sessions.
 func (h *Holodeck) SFTPHandler(session ssh.Session) {
-	if h.env == nil {
+	curEnv := h.currentEnv()
+	if curEnv == nil {
 		_ = session.Exit(1) //nolint:errcheck // best-effort exit on unsupported persona
 		return
 	}
@@ -418,10 +420,10 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	cs := newCountingSession(session)
 	sess := &store.Session{
 		SID:          sid,
-		Env:          h.nc.OS,
-		Hostname:     h.hostname(),
-		OS:           h.osName(),
-		Arch:         h.arch(),
+		Env:          h.currentOS(),
+		Hostname:     h.hostnameFor(curEnv),
+		OS:           h.osNameFor(curEnv),
+		Arch:         h.archFor(curEnv),
 		User:         session.User(),
 		RemoteAddr:   remoteAddr,
 		RemoteIP:     remoteIP,
@@ -464,14 +466,14 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	}()
 
 	h.setActiveCmd(remoteIP, sid, "sftp")
-	overlay := h.overlayFor(ctx, remoteIP)
-	usr, ok := h.env.LookupPersonaUser(session.User())
+	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
+	usr, ok := curEnv.LookupPersonaUser(session.User())
 	home := usr.Home
 	if !ok {
 		home = "/tmp"
 	}
 	fsys := &vfs.FS{
-		Base:  h.env.Info().Base,
+		Base:  curEnv.Info().Base,
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,

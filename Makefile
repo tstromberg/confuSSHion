@@ -95,8 +95,7 @@ fix:
 
 # END: lint-install .
 
-ROTATE ?= 1
-ROTATE_HOURS ?= 80
+ROTATE ?= 80h
 DEPLOY_PORT = $(or $(PORT),22)
 RUN_PORT = $(or $(PORT),2222)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
@@ -150,6 +149,21 @@ LOCAL_OPENWRT_BASE = $(if $(wildcard base-openwrt/base.mounts),--base=base-openw
 LOCAL_FEDORA_BASE = $(if $(wildcard base-fedora/base.mounts),--base=base-fedora/base.mounts,)
 LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
 LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
+
+.PHONY: run
+run:
+	@mkdir -p out
+	GOTOOLCHAIN=auto go run . \
+		--dist=random \
+		--rotate="$(ROTATE)" \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--db="out/confusshion.db" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
 
 .PHONY: run-solaris
 run-solaris:
@@ -344,7 +358,6 @@ deploy:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	ROTATE="$(ROTATE)" \
-	ROTATE_HOURS="$(ROTATE_HOURS)" \
 	RANDOM_DEPLOY=0 \
 	./hacks/deploy.sh
 
@@ -359,7 +372,6 @@ deploy-random:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	ROTATE="$(ROTATE)" \
-	ROTATE_HOURS="$(ROTATE_HOURS)" \
 	RANDOM_DEPLOY=1 \
 	./hacks/deploy.sh
 

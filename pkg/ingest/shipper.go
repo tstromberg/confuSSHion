@@ -34,6 +34,7 @@ type Shipper struct {
 	osName   string
 	arch     string
 	interval time.Duration
+	metaMu   sync.RWMutex
 	wg       sync.WaitGroup
 	stopOnce sync.Once
 }
@@ -59,6 +60,26 @@ func (s *Shipper) SetInterval(d time.Duration) {
 	if d > 0 {
 		s.interval = d
 	}
+}
+
+// SetIdentity updates the sensor's reported hostname, OS display name, and arch
+// when the honeypot rotates to a new OS personality.
+func (s *Shipper) SetIdentity(hostname, osName, arch string) {
+	if s == nil {
+		return
+	}
+	s.metaMu.Lock()
+	s.hostname = hostname
+	s.osName = osName
+	s.arch = arch
+	s.metaMu.Unlock()
+}
+
+func (s *Shipper) identity() (hostname, osName, arch string) {
+	s.metaMu.RLock()
+	hostname, osName, arch = s.hostname, s.osName, s.arch
+	s.metaMu.RUnlock()
+	return hostname, osName, arch
 }
 
 // Start launches the background sync loop until ctx is canceled or Close is called.
@@ -223,11 +244,12 @@ func (s *Shipper) syncAuth(ctx context.Context) {
 		if len(attempts) == 0 {
 			return
 		}
+		host, osName, arch := s.identity()
 		batch := &AuthBatch{
 			Sensor:   s.sensor,
-			Hostname: s.hostname,
-			OS:       s.osName,
-			Arch:     s.arch,
+			Hostname: host,
+			OS:       osName,
+			Arch:     arch,
 			Attempts: make([]AuthAttempt, 0, len(attempts)),
 		}
 		var maxID int64
