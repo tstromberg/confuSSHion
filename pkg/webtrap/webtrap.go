@@ -6,11 +6,13 @@ package webtrap
 import (
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"k8s.io/klog/v2"
 )
 
 const maxRequestBodyBytes = 64 << 10
@@ -23,10 +25,10 @@ type Runner interface {
 
 // Response is returned by a Handler when it claims an HTTP request.
 type Response struct {
-	Status      int
-	ContentType string
 	Headers     map[string]string
+	ContentType string
 	Body        string
+	Status      int
 }
 
 // Handler matches and handles one class of HTTP decoy or vulnerability probe.
@@ -67,7 +69,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		limited := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		defer limited.Close() //nolint:errcheck // best-effort close
-		body, _ = io.ReadAll(limited)
+		var err error
+		if body, err = io.ReadAll(limited); err != nil {
+			klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), err)
+		}
 	}
 
 	for _, h := range s.Handlers {
@@ -104,7 +109,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
-	_, _ = fmt.Fprintf(w, "<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\nThe requested URL %s was not found on this server.\n</BODY></HTML>\n", r.URL.Path) //nolint:errcheck
+	const notFound = "<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n" +
+		"The requested URL %s was not found on this server.\n</BODY></HTML>\n"
+	_, _ = fmt.Fprintf(w, notFound, html.EscapeString(r.URL.Path)) //nolint:errcheck // best-effort HTTP response
 }
 
 // formatHTTPExchange builds a concise request summary stored in session events.

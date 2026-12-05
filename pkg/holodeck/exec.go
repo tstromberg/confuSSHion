@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"io"
 	"io/fs"
 	"path"
 	"strings"
@@ -167,7 +166,7 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 			if h.store == nil || unsupportedCount.Add(1) > 64 {
 				return
 			}
-			_ = h.store.RecordShellUnsupported(context.WithoutCancel(ctx), &store.ShellUnsupported{ //nolint:errcheck
+			_ = h.store.RecordShellUnsupported(context.WithoutCancel(ctx), &store.ShellUnsupported{ //nolint:errcheck // best-effort diagnostics
 				TS:      time.Now().UTC(),
 				SID:     sid,
 				Kind:    previewText(kind, 128),
@@ -229,7 +228,7 @@ func (h *Holodeck) WriteOverlayFile(ctx context.Context, remoteAddr, user, vfsPa
 		if rootErr := rootFS.WriteFile(cleanPath, data, mode, false); rootErr != nil {
 			return err
 		}
-		_ = rootFS.Chown(cleanPath, user, user) //nolint:errcheck
+		_ = rootFS.Chown(cleanPath, user, user) //nolint:errcheck // ownership is cosmetic; the write succeeded
 	}
 	return nil
 }
@@ -243,13 +242,13 @@ func ensureOverlayDir(rootFS *vfs.FS, dir, owner string) {
 	}
 	ensureOverlayDir(rootFS, path.Dir(dir), owner)
 	if err := rootFS.Mkdir(dir, 0o755); err == nil && owner != "" {
-		_ = rootFS.Chown(dir, owner, owner) //nolint:errcheck
+		_ = rootFS.Chown(dir, owner, owner) //nolint:errcheck // ownership is cosmetic; the directory exists
 	}
 }
 
 func newNonSSHSID(method string) string {
 	var b [6]byte
-	_, _ = io.ReadFull(rand.Reader, b[:])
+	rand.Read(b[:]) // never fails: it crashes the program instead
 	prefix := "http"
 	if p, _, ok := strings.Cut(method, "/"); ok && p != "" {
 		prefix = p

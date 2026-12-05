@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,17 +25,17 @@ type kestraFlow struct {
 }
 
 type kestraExec struct {
+	Created   time.Time
 	ID        string
 	Namespace string
 	FlowID    string
 	Output    string
-	Created   time.Time
 }
 
 type kestraDecoy struct {
-	mu    sync.Mutex
 	flows map[string]kestraFlow
 	execs map[string]kestraExec
+	mu    sync.Mutex
 }
 
 func newKestraDecoy() *kestraDecoy {
@@ -384,6 +383,7 @@ func collectJSONCommands(v any, cmds *[]string) {
 		for _, child := range cur {
 			collectJSONCommands(child, cmds)
 		}
+	default:
 	}
 }
 
@@ -408,6 +408,7 @@ func parseKestraFlowYAML(src string) parsedKestraFlow {
 				out.Namespace = unquoteYAMLValue(strings.TrimPrefix(trimmed, "namespace:"))
 			case strings.HasPrefix(trimmed, "triggers:"):
 				out.HasTriggers = true
+			default:
 			}
 			continue
 		}
@@ -440,6 +441,7 @@ func parseKestraFlowYAML(src string) parsedKestraFlow {
 			listItems, nextIdx := readYAMLList(lines, i+1, indent)
 			cmds = append(cmds, listItems...)
 			i = nextIdx - 1
+		default:
 		}
 	}
 
@@ -447,7 +449,9 @@ func parseKestraFlowYAML(src string) parsedKestraFlow {
 	return out
 }
 
-func readYAMLBlock(lines []string, start, parentIndent int) (string, int) {
+// readYAMLBlock reads the block scalar starting at lines[start], returning
+// its text and the index of the first line after it.
+func readYAMLBlock(lines []string, start, parentIndent int) (block string, next int) {
 	var collected []string
 	blockIndent := -1
 	i := start
@@ -472,8 +476,9 @@ func readYAMLBlock(lines []string, start, parentIndent int) (string, int) {
 	return strings.TrimSpace(strings.Join(collected, "\n")), i
 }
 
-func readYAMLList(lines []string, start, parentIndent int) ([]string, int) {
-	var items []string
+// readYAMLList reads the "- item" list starting at lines[start], returning
+// its items and the index of the first line after it.
+func readYAMLList(lines []string, start, parentIndent int) (items []string, next int) {
 	i := start
 	for ; i < len(lines); i++ {
 		line := lines[i]
@@ -508,8 +513,4 @@ func unquoteYAMLValue(raw string) string {
 		return s[1 : len(s)-1]
 	}
 	return s
-}
-
-func formatKestraLogLine(msg string) string {
-	return fmt.Sprintf("%s INFO %s", time.Now().UTC().Format(time.RFC3339), msg)
 }

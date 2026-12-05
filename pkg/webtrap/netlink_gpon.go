@@ -128,7 +128,8 @@ func handleBoaNotFound(ctx context.Context, r *http.Request, body []byte, run Ru
 	return Response{
 		Status: http.StatusNotFound,
 		Body: fmt.Sprintf(
-			"<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\nThe requested URL %s was not found on this server.\n</BODY></HTML>\n",
+			"<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n"+
+				"The requested URL %s was not found on this server.\n</BODY></HTML>\n",
 			html.EscapeString(r.URL.Path),
 		),
 	}, true

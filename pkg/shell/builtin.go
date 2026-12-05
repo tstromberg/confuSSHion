@@ -15,15 +15,15 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// builtin returns the command that runs inside the shell under the given
-// name, or nil. It is not a map because some builtins run commands, which
-// looks builtins up again.
 // PrintfCmd exposes the POSIX printf builtin for standalone /usr/bin/printf invocations.
 func PrintfCmd(ctx context.Context, p *Proc) int { return printfBuiltin(ctx, p) }
 
 // KillCmd exposes the POSIX kill builtin for standalone /bin/kill invocations.
 func KillCmd(ctx context.Context, p *Proc) int { return killBuiltin(ctx, p) }
 
+// builtin returns the command that runs inside the shell under the given
+// name, or nil. It is not a map because some builtins run commands, which
+// looks builtins up again.
 func builtin(name string, dialect Dialect) Command {
 	switch name {
 	case ":", "hash", "trap", "wait", "true":

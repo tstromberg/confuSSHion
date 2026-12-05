@@ -664,14 +664,6 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		t.Errorf("authorized_keys mode = %v err=%v, want 0600", st.Mode.Perm(), err)
 	}
 
-	// Event 3 & 12: cpuinfo counts.
-	if code, stdout, stderr = execCmd(`cat /proc/cpuinfo | grep name | wc -l`); code != 0 || stdout != "16\n" || stderr != "" {
-		t.Errorf("event 3 => code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	if code, stdout, stderr = execCmd(`cat /proc/cpuinfo | grep model | grep name | wc -l`); code != 0 || stdout != "16\n" || stderr != "" {
-		t.Errorf("event 12 => code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-
 	// Event 4: non-root passwd piped into bash updates password, prints prompts/status to stderr,
 	// and pipes "Changing password for deploy." into bash which fails with exit 127.
 	code, stdout, stderr = execCmd(`echo -e "USER@1\nGLudsA6Pdrro\nGLudsA6Pdrro"|passwd|bash`)
@@ -700,33 +692,32 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		t.Errorf("event 5 stderr = %q, want %q", stderr, wantErr5)
 	}
 
-	// Events 6, 7, 8, 9, 11, 13, 14, 16, 18.
-	if code, stdout, _ = execCmd(`cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`); code != 0 || stdout != "Intel(R) Xeon(R) Silver 4314 CPU @\n" {
-		t.Errorf("event 6 => code=%d stdout=%q", code, stdout)
-	}
-	if code, stdout, _ = execCmd(`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`); code != 0 || stdout != "64270 3671 52947 24 7651 60041\n" {
-		t.Errorf("event 7 => code=%d stdout=%q", code, stdout)
+	// Events 3, 6, 7, 9, 11, 12, 13, 14, 16, 18: exact output; unchecked
+	// streams are skipped.
+	const unchecked = "\x00"
+	for _, tc := range []struct {
+		event, cmd     string
+		code           int
+		stdout, stderr string
+	}{
+		{"3", `cat /proc/cpuinfo | grep name | wc -l`, 0, "16\n", ""},
+		{"12", `cat /proc/cpuinfo | grep model | grep name | wc -l`, 0, "16\n", ""},
+		{"6", `cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`, 0, "Intel(R) Xeon(R) Silver 4314 CPU @\n", unchecked},
+		{"7", `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, 0, "64270 3671 52947 24 7651 60041\n", unchecked},
+		{"9", `crontab -l`, 1, unchecked, "no crontab for deploy\n"},
+		{"11", `uname -m`, 0, "x86_64\n", unchecked},
+		{"13", `top`, 1, unchecked, "top: failed tty get\n"},
+		{"14", `uname`, 0, "Linux\n", unchecked},
+		{"16", `whoami`, 0, "deploy\n", unchecked},
+		{"18", `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, 0, "938G\n", unchecked},
+	} {
+		code, stdout, stderr = execCmd(tc.cmd)
+		if code != tc.code || tc.stdout != unchecked && stdout != tc.stdout || tc.stderr != unchecked && stderr != tc.stderr {
+			t.Errorf("event %s => code=%d stdout=%q stderr=%q", tc.event, code, stdout, stderr)
+		}
 	}
 	if code, stdout, _ = execCmd(`ls -lh $(which ls)`); code != 0 || !strings.HasSuffix(stdout, " /usr/bin/ls\n") {
 		t.Errorf("event 8 => code=%d stdout=%q", code, stdout)
-	}
-	if code, _, stderr = execCmd(`crontab -l`); code != 1 || stderr != "no crontab for deploy\n" {
-		t.Errorf("event 9 => code=%d stderr=%q", code, stderr)
-	}
-	if code, stdout, _ = execCmd(`uname -m`); code != 0 || stdout != "x86_64\n" {
-		t.Errorf("event 11 => code=%d stdout=%q", code, stdout)
-	}
-	if code, _, stderr = execCmd(`top`); code != 1 || stderr != "top: failed tty get\n" {
-		t.Errorf("event 13 => code=%d stderr=%q", code, stderr)
-	}
-	if code, stdout, _ = execCmd(`uname`); code != 0 || stdout != "Linux\n" {
-		t.Errorf("event 14 => code=%d stdout=%q", code, stdout)
-	}
-	if code, stdout, _ = execCmd(`whoami`); code != 0 || stdout != "deploy\n" {
-		t.Errorf("event 16 => code=%d stdout=%q", code, stdout)
-	}
-	if code, stdout, _ = execCmd(`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`); code != 0 || stdout != "938G\n" {
-		t.Errorf("event 18 => code=%d stdout=%q", code, stdout)
 	}
 
 	// Event 10: w shows FROM column by default with SSH_CLIENT IP and OpenSSH 9.6 "sshd: deploy [priv]";
@@ -753,8 +744,14 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		t.Errorf("event 15 uname -a => code=%d stderr=%q stdout=%q, want %q", code, stderr, stdout, wantUnameA)
 	}
 
-	// Event 17: piped lscpu prints flat (no leading indentation), while TTY lscpu prints indented tree.
-	code, stdout, stderr = execCmd(`lscpu | grep Model`)
+	checkLscpuLayout(t, e, fsys, execCmd)
+}
+
+// checkLscpuLayout covers event 17: piped lscpu prints flat (no leading
+// indentation), while TTY lscpu prints the indented tree.
+func checkLscpuLayout(t *testing.T, e *Env, fsys *vfs.FS, execCmd func(string) (int, string, string)) {
+	t.Helper()
+	code, stdout, stderr := execCmd(`lscpu | grep Model`)
 	if code != 0 || stderr != "" {
 		t.Fatalf("event 17 lscpu | grep Model => code=%d stderr=%q", code, stderr)
 	}

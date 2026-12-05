@@ -281,55 +281,6 @@ type AuthAttempt struct {
 	Accepted      bool
 }
 
-type SSHRequest struct {
-	TS                   time.Time
-	Type, Value, Payload string
-	WantReply            bool
-}
-
-func (s *Store) LinkSessionConnection(ctx context.Context, sid, connectionID string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO session_connections (sid, connection_id) VALUES (?, ?)`, sid, connectionID)
-	return err
-}
-
-func (s *Store) RecordSSHRequest(ctx context.Context, connectionID, typ, value string, payload []byte, wantReply bool) error {
-	if payload == nil {
-		payload = []byte{}
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO ssh_requests (ts, connection_id, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`, time.Now().UTC().Unix(), connectionID, typ, value, payload, wantReply)
-	return err
-}
-
-func (s *Store) SessionConnection(ctx context.Context, sid string) (string, error) {
-	var connectionID string
-	err := s.db.QueryRowContext(ctx, `SELECT connection_id FROM session_connections WHERE sid = ?`, sid).Scan(&connectionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return connectionID, err
-}
-
-func (s *Store) ListSSHRequests(ctx context.Context, connectionID string) ([]SSHRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ts, type, value, payload, want_reply FROM ssh_requests WHERE connection_id = ? ORDER BY id`, connectionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SSHRequest
-	for rows.Next() {
-		var req SSHRequest
-		var ts int64
-		var payload []byte
-		if err := rows.Scan(&ts, &req.Type, &req.Value, &payload, &req.WantReply); err != nil {
-			return nil, err
-		}
-		req.TS = time.Unix(ts, 0).UTC()
-		req.Payload = hex.EncodeToString(payload)
-		out = append(out, req)
-	}
-	return out, rows.Err()
-}
-
 // Blob describes a deduplicated captured file stored by SHA-256.
 type Blob struct {
 	SeenAt  time.Time
@@ -741,11 +692,12 @@ func (s *Store) ReplacePlantedKeys(ctx context.Context, remoteIP, keyPath, user 
 		if pk == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO planted_keys (remote_ip, path, user, pubkey, updated_at)
 			VALUES (?, ?, ?, ?, ?)`,
 			remoteIP, keyPath, user, pk, now,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert planted key: %w", err)
 		}
 	}
@@ -1138,7 +1090,9 @@ func (s *Store) SyncPersonaState(ctx context.Context, activePersona string) (cha
 			return false, 0, err
 		}
 		var maxAuthID int64
-		_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM auth_attempts`).Scan(&maxAuthID)
+		if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM auth_attempts`).Scan(&maxAuthID); err != nil {
+			return false, 0, fmt.Errorf("find latest auth attempt: %w", err)
+		}
 		if err := s.SetSyncState(ctx, "auth_lock_after_id", strconv.FormatInt(maxAuthID, 10)); err != nil {
 			return false, 0, err
 		}

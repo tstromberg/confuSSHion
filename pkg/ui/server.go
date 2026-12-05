@@ -283,8 +283,10 @@ LLM Calls: {{.Session.LLMCalls}}
     {{template "attempts" .Attempts}}
     <h2>Client SSH Channel Requests</h2>
     <p>Requests are shared across channels on this connection; payloads are hexadecimal.</p>
-    <table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Type</th><th>Value</th><th>Reply requested</th><th>Raw payload (hex)</th></tr>
-    {{range .Requests}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td>{{.Type}}</td><td><pre>{{.Value}}</pre></td><td>{{.WantReply}}</td><td><code>{{.Payload}}</code></td></tr>{{end}}
+    <table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Type</th><th>Value</th>` +
+	`<th>Reply requested</th><th>Raw payload (hex)</th></tr>
+    {{range .Requests}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td>{{.Type}}</td><td><pre>{{.Value}}</pre></td>` +
+	`<td>{{.WantReply}}</td><td><code>{{.Payload}}</code></td></tr>{{end}}
     </table>
 
     <h2>Events</h2>
@@ -315,9 +317,12 @@ LLM Calls: {{.Session.LLMCalls}}
 </body>
 </html>`
 
-const authTemplate = `{{define "attempts"}}<table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Connection ID</th><th>IP</th><th>User</th><th>Method</th><th>Secret or public key</th><th>Client</th><th>Accepted</th></tr>
-{{range .}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td><code>{{.SID}}</code></td><td>{{.RemoteIP}}</td><td>{{.User}}</td><td>{{.Method}}</td><td><pre>{{.Secret}}</pre></td><td>{{.ClientVersion}}</td><td>{{.Accepted}}</td></tr>{{end}}</table>{{end}}
-<!DOCTYPE html><html><head><title>Authentication Attempts</title><meta charset="utf-8"></head><body><h1>Authentication Attempts</h1><p><a href="/">Back to sessions</a></p>{{template "attempts" .}}</body></html>`
+const authTemplate = `{{define "attempts"}}<table border="1" cellpadding="6"><tr><th>Time (UTC)</th><th>Connection ID</th>` +
+	`<th>IP</th><th>User</th><th>Method</th><th>Secret or public key</th><th>Client</th><th>Accepted</th></tr>
+{{range .}}<tr><td>{{.TS.Format "2006-01-02 15:04:05"}}</td><td><code>{{.SID}}</code></td><td>{{.RemoteIP}}</td>` +
+	`<td>{{.User}}</td><td>{{.Method}}</td><td><pre>{{.Secret}}</pre></td><td>{{.ClientVersion}}</td><td>{{.Accepted}}</td></tr>{{end}}</table>{{end}}
+<!DOCTYPE html><html><head><title>Authentication Attempts</title><meta charset="utf-8"></head><body>` +
+	`<h1>Authentication Attempts</h1><p><a href="/">Back to sessions</a></p>{{template "attempts" .}}</body></html>`
 
 const samplesTemplate = `<!DOCTYPE html>
 <html>

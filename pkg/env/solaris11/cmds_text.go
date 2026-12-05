@@ -1082,14 +1082,14 @@ type sedOp struct {
 // cmdSed handles common sed scripts (s/// with escapes & backrefs, y///, d, p,
 // q, line/$/regex addresses, combined/long flags -n/-e/-i/-E/-r) natively and
 // delegates unfamiliar scripts to the LLM fallback.
-func cmdSed(ctx context.Context, p *shell.Proc) int {
+func cmdSed(ctx context.Context, proc *shell.Proc) int {
 	suppress := false
 	inPlace := false
 	var exprs []string
 	var files []string
 	endOpts := false
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
 		if !endOpts && arg == "--" {
 			endOpts = true
 			continue
@@ -1101,13 +1101,13 @@ func cmdSed(ctx context.Context, p *shell.Proc) int {
 			case arg == "--regexp-extended":
 			case arg == "--in-place" || strings.HasPrefix(arg, "--in-place="):
 				inPlace = true
-			case arg == "--expression" && i+1 < len(p.Args):
+			case arg == "--expression" && i+1 < len(proc.Args):
 				i++
-				exprs = append(exprs, p.Args[i])
+				exprs = append(exprs, proc.Args[i])
 			case strings.HasPrefix(arg, "--expression="):
 				exprs = append(exprs, arg[len("--expression="):])
 			default:
-				return p.Delegate(ctx)
+				return proc.Delegate(ctx)
 			}
 			continue
 		}
@@ -1126,15 +1126,16 @@ func cmdSed(ctx context.Context, p *shell.Proc) int {
 					if j+1 < len(flags) {
 						exprs = append(exprs, flags[j+1:])
 						j = len(flags)
-					} else if i+1 < len(p.Args) {
-						i++
-						exprs = append(exprs, p.Args[i])
-					} else {
-						p.Errorf("sed: option requires an argument -- 'e'")
+						continue
+					}
+					if i+1 >= len(proc.Args) {
+						proc.Errorf("sed: option requires an argument -- 'e'")
 						return 2
 					}
+					i++
+					exprs = append(exprs, proc.Args[i])
 				default:
-					return p.Delegate(ctx)
+					return proc.Delegate(ctx)
 				}
 			}
 			continue
@@ -1146,33 +1147,33 @@ func cmdSed(ctx context.Context, p *shell.Proc) int {
 		}
 	}
 	if len(exprs) == 0 {
-		p.Errorf("sed: no script specified")
+		proc.Errorf("sed: no script specified")
 		return 2
 	}
 	ops, ok := parseSedScripts(exprs)
 	if !ok {
-		return p.Delegate(ctx)
+		return proc.Delegate(ctx)
 	}
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
 	status := 0
 	for _, name := range files {
-		data, err := readInput(p, name)
+		data, err := readInput(proc, name)
 		if err != nil {
-			p.Errorf("sed: can't read %s: %s", name, vfsErrMsg(err))
+			proc.Errorf("sed: can't read %s: %s", name, vfsErrMsg(err))
 			status = 2
 			continue
 		}
 		out := runSedOps(string(data), ops, suppress)
 		if inPlace && name != "-" {
-			if err := p.Sh.FS.WriteFile(p.Abs(name), []byte(out), 0o644, false); err != nil {
-				p.Errorf("sed: %s: %s", name, vfsErrMsg(err))
+			if err := proc.Sh.FS.WriteFile(proc.Abs(name), []byte(out), 0o644, false); err != nil {
+				proc.Errorf("sed: %s: %s", name, vfsErrMsg(err))
 				status = 2
 			}
 			continue
 		}
-		p.Printf("%s", out)
+		proc.Printf("%s", out)
 	}
 	return status
 }
@@ -1236,11 +1237,12 @@ func splitSedCommands(expr string) []string {
 						cur.WriteByte(expr[i])
 						continue
 					}
-					if expr[i] == delim {
-						seps++
-						if seps == 2 {
-							break
-						}
+					if expr[i] != delim {
+						continue
+					}
+					seps++
+					if seps == 2 {
+						break
 					}
 				}
 				continue
@@ -1323,6 +1325,7 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 				op.lineHi = hi
 			}
 		}
+	default:
 	}
 	switch {
 	case rest == "d" || rest == "p" || rest == "q":
@@ -1330,7 +1333,8 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 		return op, true
 	case len(rest) >= 4 && rest[0] == 's':
 		delim := rest[1]
-		pat, repl, flags, ok := splitSedDelimited(rest[2:], delim)
+		parts, flags, ok := splitSedDelimited(rest[2:], delim)
+		pat, repl := parts[0], parts[1]
 		if !ok {
 			return op, false
 		}
@@ -1349,7 +1353,8 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 		return op, true
 	case len(rest) >= 4 && rest[0] == 'y':
 		delim := rest[1]
-		src, dst, flags, ok := splitSedDelimited(rest[2:], delim)
+		parts, flags, ok := splitSedDelimited(rest[2:], delim)
+		src, dst := parts[0], parts[1]
 		if !ok || strings.TrimSpace(flags) != "" {
 			return op, false
 		}
@@ -1366,18 +1371,19 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 	}
 }
 
-func splitSedDelimited(s string, delim byte) (part1, part2, flags string, ok bool) {
-	var parts [2]strings.Builder
+// splitSedDelimited splits "PART1<d>PART2<d>FLAGS", as in s/re/repl/g,
+// unescaping \<d> within the parts.
+func splitSedDelimited(s string, delim byte) (parts [2]string, flags string, ok bool) {
+	var buf [2][]byte
 	partIdx := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c == '\\' && i+1 < len(s) {
 			next := s[i+1]
 			if next == delim {
-				parts[partIdx].WriteByte(delim)
+				buf[partIdx] = append(buf[partIdx], delim)
 			} else {
-				parts[partIdx].WriteByte('\\')
-				parts[partIdx].WriteByte(next)
+				buf[partIdx] = append(buf[partIdx], '\\', next)
 			}
 			i++
 			continue
@@ -1385,13 +1391,13 @@ func splitSedDelimited(s string, delim byte) (part1, part2, flags string, ok boo
 		if c == delim {
 			partIdx++
 			if partIdx == 2 {
-				return parts[0].String(), parts[1].String(), s[i+1:], true
+				return [2]string{string(buf[0]), string(buf[1])}, s[i+1:], true
 			}
 			continue
 		}
-		parts[partIdx].WriteByte(c)
+		buf[partIdx] = append(buf[partIdx], c)
 	}
-	return "", "", "", false
+	return [2]string{}, "", false
 }
 
 func expandSedRepl(repl, line string, match []int) string {
@@ -1423,6 +1429,7 @@ func expandSedRepl(repl, line string, match []int) string {
 				b.WriteByte(next)
 				i++
 				continue
+			default:
 			}
 		}
 		b.WriteByte(repl[i])

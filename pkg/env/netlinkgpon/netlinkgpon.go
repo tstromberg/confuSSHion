@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -231,8 +232,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/boa/boa.conf", "Port 80\nUser 0\nGroup 0\nDocumentRoot /home/httpd/web\n", 0o644)
 	putDir("/etc/boa", 0o755)
 	putFile("/var/config/lastgood.xml",
-		"<Config Name=\"ROOT\">\n  <Value Name=\"HW_MODEL\" Value=\""+hardwareModel+"\"/>\n  <Value Name=\"FW_VER\" Value=\""+firmwareVersion+"\"/>\n  <Value Name=\"LAN_IP\" Value=\""+e.Config.IPv4+"\"/>\n</Config>\n", 0o600)
-	putFile("/var/log/messages", fmt.Sprintf("%s %s syslog.info syslogd started: BusyBox v1.22.1\n%s %s daemon.info boa[214]: boa: starting server pid=214, port 80\n%s %s authpriv.info dropbear[248]: Running in background\n",
+		"<Config Name=\"ROOT\">\n"+
+			"  <Value Name=\"HW_MODEL\" Value=\""+hardwareModel+"\"/>\n"+
+			"  <Value Name=\"FW_VER\" Value=\""+firmwareVersion+"\"/>\n"+
+			"  <Value Name=\"LAN_IP\" Value=\""+e.Config.IPv4+"\"/>\n</Config>\n", 0o600)
+	putFile("/var/log/messages", fmt.Sprintf("%s %s syslog.info syslogd started: BusyBox v1.22.1\n"+
+		"%s %s daemon.info boa[214]: boa: starting server pid=214, port 80\n"+
+		"%s %s authpriv.info dropbear[248]: Running in background\n",
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname), 0o644)
@@ -253,7 +259,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"cpu model\t\t: MIPS interAptiv (multi) V2.0\n"+
 			"BogoMIPS\t\t: 598.01\n", 0o444)
 	putFile("/proc/meminfo",
-		fmt.Sprintf("MemTotal:          %d kB\nMemFree:           24820 kB\nMemAvailable:      38120 kB\nBuffers:            3420 kB\nCached:            11240 kB\nSwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444)
+		fmt.Sprintf("MemTotal:          %d kB\nMemFree:           24820 kB\nMemAvailable:      38120 kB\n"+
+			"Buffers:            3420 kB\nCached:            11240 kB\n"+
+			"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444)
 	putFile("/proc/mtd",
 		"dev:    size   erasesize  name\n"+
 			"mtd0: 00040000 00010000 \"boot\"\n"+
@@ -357,11 +365,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")
 	reg(e.cmdOutboundStub, "/bin/nc", "/bin/tftp", "/bin/telnet")
 	reg(func(_ context.Context, p *shell.Proc) int {
-		for _, a := range p.Args[1:] {
-			if a == "-V" {
-				p.Errorf("Dropbear v2016.74")
-				return 0
-			}
+		if slices.Contains(p.Args[1:], "-V") {
+			p.Errorf("Dropbear v2016.74")
+			return 0
 		}
 		p.Errorf("dropbear: Address already in use")
 		return 1
@@ -430,6 +436,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 				v = true
 			case 'm', 'p':
 				m = true
+			default:
 			}
 		}
 	}
@@ -488,7 +495,7 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("  PID USER       VSZ STAT COMMAND\n")
 	p.Printf("    1 root      1420 S    init\n")
 	p.Printf("  108 root      1384 S    /sbin/syslogd -n\n")
@@ -576,7 +583,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+func (*Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      214/boa\n")

@@ -87,13 +87,13 @@ func cmdPrintenv(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdDu(_ context.Context, p *shell.Proc) int {
+func cmdDu(_ context.Context, proc *shell.Proc) int {
 	summary := false
 	human := false
 	bytesMode := false
 	allFiles := false
 	var targets []string
-	for _, arg := range p.Args[1:] {
+	for _, arg := range proc.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--") {
 			for i := 1; i < len(arg); i++ {
 				switch arg[i] {
@@ -153,19 +153,19 @@ func cmdDu(_ context.Context, p *shell.Proc) int {
 
 	var walkSize func(abs, disp string, depth int) int64
 	walkSize = func(abs, disp string, depth int) int64 {
-		node, err := p.Sh.FS.Lstat(abs)
+		node, err := proc.Sh.FS.Lstat(abs)
 		if err != nil {
 			return 0
 		}
 		if !node.Mode.IsDir() {
 			sz := max(node.Size, int64(0))
 			if allFiles && !summary && depth > 0 {
-				p.Printf("%s\t%s\n", formatSize(sz), disp)
+				proc.Printf("%s\t%s\n", formatSize(sz), disp)
 			}
 			return sz
 		}
 		total := int64(4096)
-		names, err := p.Sh.FS.ReadDir(abs)
+		names, err := proc.Sh.FS.ReadDir(abs)
 		if err == nil {
 			for _, name := range names {
 				childAbs := path.Join(abs, name)
@@ -177,21 +177,21 @@ func cmdDu(_ context.Context, p *shell.Proc) int {
 			}
 		}
 		if !summary && depth > 0 {
-			p.Printf("%s\t%s\n", formatSize(total), disp)
+			proc.Printf("%s\t%s\n", formatSize(total), disp)
 		}
 		return total
 	}
 
 	status := 0
 	for _, tgt := range targets {
-		abs := p.Abs(tgt)
-		if _, err := p.Sh.FS.Lstat(abs); err != nil {
-			p.Errorf("du: cannot access '%s': %s", tgt, vfsErrMsg(err))
+		abs := proc.Abs(tgt)
+		if _, err := proc.Sh.FS.Lstat(abs); err != nil {
+			proc.Errorf("du: cannot access '%s': %s", tgt, vfsErrMsg(err))
 			status = 1
 			continue
 		}
 		total := walkSize(abs, tgt, 0)
-		p.Printf("%s\t%s\n", formatSize(total), tgt)
+		proc.Printf("%s\t%s\n", formatSize(total), tgt)
 	}
 	return status
 }
@@ -723,12 +723,12 @@ func cmdCmp(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
-func cmdDiff(_ context.Context, p *shell.Proc) int {
+func cmdDiff(_ context.Context, proc *shell.Proc) int {
 	brief := false
 	unified := false
 	ignoreCase := false
 	var files []string
-	for _, arg := range p.Args[1:] {
+	for _, arg := range proc.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--") {
 			for i := 1; i < len(arg); i++ {
 				switch arg[i] {
@@ -756,17 +756,17 @@ func cmdDiff(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if len(files) < 2 {
-		p.Errorf("diff: missing operand")
+		proc.Errorf("diff: missing operand")
 		return 2
 	}
-	a, err := readInput(p, files[0])
+	a, err := readInput(proc, files[0])
 	if err != nil {
-		p.Errorf("diff: %s: %s", files[0], vfsErrMsg(err))
+		proc.Errorf("diff: %s: %s", files[0], vfsErrMsg(err))
 		return 2
 	}
-	b, err := readInput(p, files[1])
+	b, err := readInput(proc, files[1])
 	if err != nil {
-		p.Errorf("diff: %s: %s", files[1], vfsErrMsg(err))
+		proc.Errorf("diff: %s: %s", files[1], vfsErrMsg(err))
 		return 2
 	}
 	eq := bytes.Equal(a, b)
@@ -777,7 +777,7 @@ func cmdDiff(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	if brief {
-		p.Printf("Files %s and %s differ\n", files[0], files[1])
+		proc.Printf("Files %s and %s differ\n", files[0], files[1])
 		return 1
 	}
 	aLines := strings.Split(strings.TrimSuffix(string(a), "\n"), "\n")
@@ -789,21 +789,21 @@ func cmdDiff(_ context.Context, p *shell.Proc) int {
 		bLines = nil
 	}
 	if unified {
-		p.Printf("--- %s\n+++ %s\n@@ -1,%d +1,%d @@\n", files[0], files[1], len(aLines), len(bLines))
+		proc.Printf("--- %s\n+++ %s\n@@ -1,%d +1,%d @@\n", files[0], files[1], len(aLines), len(bLines))
 		for _, l := range aLines {
-			p.Printf("-%s\n", l)
+			proc.Printf("-%s\n", l)
 		}
 		for _, l := range bLines {
-			p.Printf("+%s\n", l)
+			proc.Printf("+%s\n", l)
 		}
 		return 1
 	}
 	for _, l := range aLines {
-		p.Printf("< %s\n", l)
+		proc.Printf("< %s\n", l)
 	}
-	p.Printf("---\n")
+	proc.Printf("---\n")
 	for _, l := range bLines {
-		p.Printf("> %s\n", l)
+		proc.Printf("> %s\n", l)
 	}
 	return 1
 }
@@ -958,39 +958,39 @@ func cmdExpr(_ context.Context, p *shell.Proc) int {
 	return 2
 }
 
-func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
+func cmdSSHKeygen(_ context.Context, proc *shell.Proc) int {
 	keyType := "ed25519"
 	outFile := ""
 	comment := ""
 	removeHost := ""
 	findHost := ""
 	showFP := false
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
 		switch {
-		case arg == "-t" && i+1 < len(p.Args):
+		case arg == "-t" && i+1 < len(proc.Args):
 			i++
-			keyType = p.Args[i]
-		case arg == "-f" && i+1 < len(p.Args):
+			keyType = proc.Args[i]
+		case arg == "-f" && i+1 < len(proc.Args):
 			i++
-			outFile = p.Args[i]
-		case arg == "-C" && i+1 < len(p.Args):
+			outFile = proc.Args[i]
+		case arg == "-C" && i+1 < len(proc.Args):
 			i++
-			comment = p.Args[i]
-		case (arg == "-N" || arg == "-b" || arg == "-P") && i+1 < len(p.Args):
+			comment = proc.Args[i]
+		case (arg == "-N" || arg == "-b" || arg == "-P") && i+1 < len(proc.Args):
 			i++
-		case arg == "-R" && i+1 < len(p.Args):
+		case arg == "-R" && i+1 < len(proc.Args):
 			i++
-			removeHost = p.Args[i]
-		case arg == "-F" && i+1 < len(p.Args):
+			removeHost = proc.Args[i]
+		case arg == "-F" && i+1 < len(proc.Args):
 			i++
-			findHost = p.Args[i]
+			findHost = proc.Args[i]
 		case arg == "-l":
 			showFP = true
 		case arg == "-q" || arg == "-y" || arg == "-A":
 		}
 	}
-	home := p.Env["HOME"]
+	home := proc.Env["HOME"]
 	if home == "" {
 		home = "/root"
 	}
@@ -999,9 +999,9 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 		if khPath == "" {
 			khPath = path.Join(home, ".ssh/known_hosts")
 		}
-		data, err := p.Sh.FS.ReadFile(p.Abs(khPath))
+		data, err := proc.Sh.FS.ReadFile(proc.Abs(khPath))
 		if err != nil {
-			p.Errorf("Failed to open %s: %s", khPath, vfsErrMsg(err))
+			proc.Errorf("Failed to open %s: %s", khPath, vfsErrMsg(err))
 			return 255
 		}
 		var kept []string
@@ -1015,10 +1015,10 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 			kept = append(kept, line)
 		}
 		if found {
-			_ = p.Sh.FS.WriteFile(p.Abs(khPath), []byte(strings.Join(kept, "\n")+"\n"), 0o644, false) //nolint:errcheck
-			p.Printf("# Host %s found: line 1\n%s updated.\n", removeHost, khPath)
+			_ = proc.Sh.FS.WriteFile(proc.Abs(khPath), []byte(strings.Join(kept, "\n")+"\n"), 0o644, false) //nolint:errcheck
+			proc.Printf("# Host %s found: line 1\n%s updated.\n", removeHost, khPath)
 		} else {
-			p.Errorf("Host %s not found in %s", removeHost, khPath)
+			proc.Errorf("Host %s not found in %s", removeHost, khPath)
 		}
 		return 0
 	}
@@ -1027,7 +1027,7 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 		if khPath == "" {
 			khPath = path.Join(home, ".ssh/known_hosts")
 		}
-		data, err := p.Sh.FS.ReadFile(p.Abs(khPath))
+		data, err := proc.Sh.FS.ReadFile(proc.Abs(khPath))
 		if err != nil {
 			return 1
 		}
@@ -1037,7 +1037,7 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 			lineNo++
 			line := strings.TrimSuffix(raw, "\n")
 			if strings.Contains(line, findHost) {
-				p.Printf("# Host %s found: line %d\n%s\n", findHost, lineNo, line)
+				proc.Printf("# Host %s found: line %d\n%s\n", findHost, lineNo, line)
 				found = true
 			}
 		}
@@ -1047,33 +1047,33 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	if showFP && outFile != "" {
-		data, err := p.Sh.FS.ReadFile(p.Abs(outFile))
+		data, err := proc.Sh.FS.ReadFile(proc.Abs(outFile))
 		if err != nil {
-			p.Errorf("%s: %s", outFile, vfsErrMsg(err))
+			proc.Errorf("%s: %s", outFile, vfsErrMsg(err))
 			return 255
 		}
 		sum := sha256.Sum256(data)
 		fp := base64.RawStdEncoding.EncodeToString(sum[:])
-		p.Printf("256 SHA256:%s %s (ED25519)\n", fp, outFile)
+		proc.Printf("256 SHA256:%s %s (ED25519)\n", fp, outFile)
 		return 0
 	}
 	if outFile == "" {
 		outFile = path.Join(home, ".ssh/id_"+keyType)
 	}
 	if comment == "" {
-		user := p.Sh.FS.User
+		user := proc.Sh.FS.User
 		if user == "" {
 			user = "root"
 		}
-		host := p.Env["HOSTNAME"]
+		host := proc.Env["HOSTNAME"]
 		if host == "" {
 			host = "localhost"
 		}
 		comment = user + "@" + host
 	}
-	absOut := p.Abs(outFile)
-	_ = mkdirAll(p.Sh.FS, path.Dir(absOut), 0o700) //nolint:errcheck
-	seed := sha256.Sum256([]byte(absOut + comment + strconv.Itoa(p.PID)))
+	absOut := proc.Abs(outFile)
+	_ = mkdirAll(proc.Sh.FS, path.Dir(absOut), 0o700) //nolint:errcheck
+	seed := sha256.Sum256([]byte(absOut + comment + strconv.Itoa(proc.PID)))
 	pubRaw := make([]byte, 51)
 	copy(pubRaw, []byte{0, 0, 0, 11})
 	copy(pubRaw[4:], "ssh-ed25519")
@@ -1083,16 +1083,16 @@ func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
 	privBody := "-----BEGIN OPENSSH PRIVATE KEY-----\n" +
 		base64.StdEncoding.EncodeToString(append(seed[:], seed[:]...)) + "\n" +
 		"-----END OPENSSH PRIVATE KEY-----\n"
-	if err := p.Sh.FS.WriteFile(absOut, []byte(privBody), 0o600, false); err != nil {
-		p.Errorf("Saving key %q failed: %s", outFile, vfsErrMsg(err))
+	if err := proc.Sh.FS.WriteFile(absOut, []byte(privBody), 0o600, false); err != nil {
+		proc.Errorf("Saving key %q failed: %s", outFile, vfsErrMsg(err))
 		return 1
 	}
-	_ = p.Sh.FS.WriteFile(absOut+".pub", []byte(pubLine), 0o644, false) //nolint:errcheck
+	_ = proc.Sh.FS.WriteFile(absOut+".pub", []byte(pubLine), 0o644, false) //nolint:errcheck
 	fp := base64.RawStdEncoding.EncodeToString(seed[:])
-	p.Printf("Generating public/private %s key pair.\n", keyType)
-	p.Printf("Your identification has been saved in %s\n", outFile)
-	p.Printf("Your public key has been saved in %s.pub\n", outFile)
-	p.Printf("The key fingerprint is:\nSHA256:%s %s\n", fp, comment)
+	proc.Printf("Generating public/private %s key pair.\n", keyType)
+	proc.Printf("Your identification has been saved in %s\n", outFile)
+	proc.Printf("Your public key has been saved in %s.pub\n", outFile)
+	proc.Printf("The key fingerprint is:\nSHA256:%s %s\n", fp, comment)
 	return 0
 }
 

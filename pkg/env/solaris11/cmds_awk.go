@@ -2,6 +2,7 @@ package solaris11
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -14,47 +15,47 @@ import (
 // printf, string concatenation, field assignment + sub/gsub, and compound
 // numeric/string/regex predicates) and delegates general awk programs to
 // p.Delegate(ctx).
-func cmdAwk(ctx context.Context, p *shell.Proc) int {
+func cmdAwk(ctx context.Context, proc *shell.Proc) int {
 	fsSep := ""
 	vars := make(map[string]string)
 	var prog string
 	var files []string
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
 		switch {
-		case arg == "-F" && i+1 < len(p.Args):
+		case arg == "-F" && i+1 < len(proc.Args):
 			i++
-			fsSep = p.Args[i]
+			fsSep = proc.Args[i]
 		case strings.HasPrefix(arg, "-F") && len(arg) > 2:
 			fsSep = arg[2:]
-		case arg == "-v" && i+1 < len(p.Args):
+		case arg == "-v" && i+1 < len(proc.Args):
 			i++
-			k, v, ok := strings.Cut(p.Args[i], "=")
+			k, v, ok := strings.Cut(proc.Args[i], "=")
 			if !ok {
-				return p.Delegate(ctx)
+				return proc.Delegate(ctx)
 			}
 			vars[k] = v
 		case strings.HasPrefix(arg, "-v") && len(arg) > 2:
 			k, v, ok := strings.Cut(arg[2:], "=")
 			if !ok {
-				return p.Delegate(ctx)
+				return proc.Delegate(ctx)
 			}
 			vars[k] = v
 		case prog == "" && !strings.HasPrefix(arg, "-"):
 			prog = arg
 		case prog == "":
-			return p.Delegate(ctx)
+			return proc.Delegate(ctx)
 		default:
 			files = append(files, arg)
 		}
 	}
 	if prog == "" {
-		p.Errorf("awk: no program given")
+		proc.Errorf("awk: no program given")
 		return 2
 	}
 	parsed, ok := parseSimpleAwk(prog)
 	if !ok {
-		return p.Delegate(ctx)
+		return proc.Delegate(ctx)
 	}
 	if len(files) == 0 {
 		files = []string{"-"}
@@ -64,7 +65,7 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 	if len(fsSep) > 1 {
 		re, err := regexp.Compile(fsSep)
 		if err != nil {
-			return p.Delegate(ctx)
+			return proc.Delegate(ctx)
 		}
 		fsRe = re
 	}
@@ -72,9 +73,9 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 	status := 0
 	nr := 0
 	for _, name := range files {
-		data, err := readInput(p, name)
+		data, err := readInput(proc, name)
 		if err != nil {
-			p.Errorf("awk: can't open %s", name)
+			proc.Errorf("awk: can't open %s", name)
 			status = 2
 			continue
 		}
@@ -93,7 +94,7 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 			if parsed.pred != nil && !parsed.pred.eval(st) {
 				continue
 			}
-			exited, exitCode := parsed.exec(p, st, fsSep, fsRe)
+			exited, exitCode := parsed.exec(proc, st, fsSep, fsRe)
 			if exited {
 				return exitCode
 			}
@@ -114,11 +115,11 @@ func splitAwkFields(line, fsSep string, fsRe *regexp.Regexp) []string {
 }
 
 type awkRecord struct {
+	vars   map[string]string
 	line   string
 	fields []string
 	nr     int
 	fnr    int
-	vars   map[string]string
 }
 
 func (r *awkRecord) getField(idx int) string {
@@ -207,6 +208,7 @@ func (prog *simpleAwkProg) exec(p *shell.Proc, st *awkRecord, fsSep string, fsRe
 			return false, 0
 		case awkStmtExit:
 			return true, stmt.exitCode
+		default:
 		}
 	}
 	return false, 0
@@ -225,11 +227,11 @@ const (
 )
 
 type awkStmt struct {
-	kind      awkStmtKind
+	subRe     *regexp.Regexp
+	rhs       awkExpr
 	args      []awkExpr
 	targets   []int // field indices for chained assignment ($1=$2=$3="")
-	rhs       awkExpr
-	subRe     *regexp.Regexp
+	kind      awkStmtKind
 	subTarget int // 0 for $0, N for $N
 	exitCode  int
 }
@@ -253,8 +255,8 @@ const (
 )
 
 type awkTerm struct {
-	kind     awkTermKind
 	strVal   string
+	kind     awkTermKind
 	numVal   float64
 	fieldIdx int
 	nfOffset int // for $(NF-1) => -1
@@ -269,13 +271,6 @@ func (e awkExpr) evalString(st *awkRecord) string {
 		b.WriteString(t.evalString(st))
 	}
 	return b.String()
-}
-
-func (e awkExpr) isNumericLiteral() (float64, bool) {
-	if len(e.terms) == 1 && e.terms[0].kind == awkTermNum {
-		return e.terms[0].numVal, true
-	}
-	return 0, false
 }
 
 func (e awkExpr) isPureNumber(st *awkRecord) (float64, bool) {
@@ -429,10 +424,11 @@ func parseSimpleAwk(prog string) (simpleAwkProg, bool) {
 	}
 
 	// Reject BEGIN / END blocks and multi-rule programs (delegate to LLM).
-	predStr, blockStr, hasBlock, ok := splitAwkRule(rest)
+	rule, ok := splitAwkRule(rest)
 	if !ok {
 		return out, false
 	}
+	predStr, blockStr, hasBlock := rule.pred, rule.block, rule.hasBlock
 	if predStr != "" {
 		upper := strings.TrimSpace(predStr)
 		if upper == "BEGIN" || upper == "END" {
@@ -456,10 +452,16 @@ func parseSimpleAwk(prog string) (simpleAwkProg, bool) {
 	return out, true
 }
 
+// awkRule is a single `predicate { action }` awk rule.
+type awkRule struct {
+	pred, block string
+	hasBlock    bool
+}
+
 // splitAwkRule splits a single `predicate { action }` rule, respecting quotes
 // and /regex/ literals. Returns ok=false if braces are unbalanced or trailing
 // rules exist.
-func splitAwkRule(s string) (pred, block string, hasBlock, ok bool) {
+func splitAwkRule(s string) (awkRule, bool) {
 	inQuote := false
 	inRegex := false
 	braceStart := -1
@@ -494,7 +496,7 @@ func splitAwkRule(s string) (pred, block string, hasBlock, ok bool) {
 		case '{':
 			if depth == 0 {
 				if braceStart >= 0 {
-					return "", "", false, false // multiple rules
+					return awkRule{}, false // multiple rules
 				}
 				braceStart = i
 			}
@@ -502,20 +504,21 @@ func splitAwkRule(s string) (pred, block string, hasBlock, ok bool) {
 		case '}':
 			depth--
 			if depth < 0 {
-				return "", "", false, false
+				return awkRule{}, false
 			}
 			if depth == 0 {
 				if strings.TrimSpace(s[i+1:]) != "" {
-					return "", "", false, false // trailing tokens / second rule
+					return awkRule{}, false // trailing tokens / second rule
 				}
-				return strings.TrimSpace(s[:braceStart]), strings.TrimSpace(s[braceStart+1 : i]), true, true
+				return awkRule{pred: strings.TrimSpace(s[:braceStart]), block: strings.TrimSpace(s[braceStart+1 : i]), hasBlock: true}, true
 			}
+		default:
 		}
 	}
 	if inQuote || inRegex || depth != 0 {
-		return "", "", false, false
+		return awkRule{}, false
 	}
-	return strings.TrimSpace(s), "", false, true
+	return awkRule{pred: strings.TrimSpace(s)}, true
 }
 
 func parseAwkPred(s string) (awkPred, bool) {
@@ -566,7 +569,7 @@ func parseAwkAtomPred(s string) (awkPred, bool) {
 		return parseAwkPred(s[1 : len(s)-1])
 	}
 	// Standalone /regex/ or !/regex/
-	if strings.HasPrefix(s, "/") && strings.HasSuffix(s, "/") && len(s) >= 2 && findAwkRegexEnd(s, 0) == len(s)-1 {
+	if strings.HasPrefix(s, "/") && strings.HasSuffix(s, "/") && len(s) >= 2 && findAwkRegexEnd(s) == len(s)-1 {
 		re, err := regexp.Compile(s[1 : len(s)-1])
 		if err != nil {
 			return nil, false
@@ -575,7 +578,7 @@ func parseAwkAtomPred(s string) (awkPred, bool) {
 	}
 	if strings.HasPrefix(s, "!") {
 		rest := strings.TrimSpace(s[1:])
-		if strings.HasPrefix(rest, "/") && strings.HasSuffix(rest, "/") && len(rest) >= 2 && findAwkRegexEnd(rest, 0) == len(rest)-1 {
+		if strings.HasPrefix(rest, "/") && strings.HasSuffix(rest, "/") && len(rest) >= 2 && findAwkRegexEnd(rest) == len(rest)-1 {
 			re, err := regexp.Compile(rest[1 : len(rest)-1])
 			if err != nil {
 				return nil, false
@@ -585,21 +588,23 @@ func parseAwkAtomPred(s string) (awkPred, bool) {
 	}
 	// Regex match operators: expr !~ /re/ or expr ~ /re/
 	for _, op := range []string{"!~", "~"} {
-		if lhsStr, rhsStr, ok := splitAwkBinaryOp(s, op); ok {
-			lhs, lOK := parseAwkExpr(lhsStr)
-			if !lOK {
-				return nil, false
-			}
-			rhsStr = strings.TrimSpace(rhsStr)
-			if !strings.HasPrefix(rhsStr, "/") || !strings.HasSuffix(rhsStr, "/") || len(rhsStr) < 2 || findAwkRegexEnd(rhsStr, 0) != len(rhsStr)-1 {
-				return nil, false
-			}
-			re, err := regexp.Compile(rhsStr[1 : len(rhsStr)-1])
-			if err != nil {
-				return nil, false
-			}
-			return awkRegexPred{target: &lhs, re: re, negate: op == "!~"}, true
+		lhsStr, rhsStr, ok := splitAwkBinaryOp(s, op)
+		if !ok {
+			continue
 		}
+		lhs, lOK := parseAwkExpr(lhsStr)
+		if !lOK {
+			return nil, false
+		}
+		rhsStr = strings.TrimSpace(rhsStr)
+		if !strings.HasPrefix(rhsStr, "/") || !strings.HasSuffix(rhsStr, "/") || len(rhsStr) < 2 || findAwkRegexEnd(rhsStr) != len(rhsStr)-1 {
+			return nil, false
+		}
+		re, err := regexp.Compile(rhsStr[1 : len(rhsStr)-1])
+		if err != nil {
+			return nil, false
+		}
+		return awkRegexPred{target: &lhs, re: re, negate: op == "!~"}, true
 	}
 	// Comparison operators
 	for _, op := range []string{"==", "!=", ">=", "<=", ">", "<"} {
@@ -702,7 +707,7 @@ func parseAwkSubStmt(s string) (awkStmt, bool) {
 	pat := strings.TrimSpace(parts[0])
 	var reStr string
 	switch {
-	case strings.HasPrefix(pat, "/") && strings.HasSuffix(pat, "/") && len(pat) >= 2 && findAwkRegexEnd(pat, 0) == len(pat)-1:
+	case strings.HasPrefix(pat, "/") && strings.HasSuffix(pat, "/") && len(pat) >= 2 && findAwkRegexEnd(pat) == len(pat)-1:
 		reStr = pat[1 : len(pat)-1]
 	case strings.HasPrefix(pat, "\"") && strings.HasSuffix(pat, "\"") && len(pat) >= 2:
 		u, ok := unquoteAwkString(pat)
@@ -781,103 +786,119 @@ func parseAwkExpr(s string) (awkExpr, bool) {
 		return awkExpr{}, false
 	}
 	var terms []awkTerm
-	i := 0
-	for i < len(s) {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-			i++
+	pos := 0
+	for pos < len(s) {
+		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
+			pos++
 		}
-		if i >= len(s) {
+		if pos >= len(s) {
 			break
 		}
-		switch {
-		case s[i] == '"':
-			end := findAwkQuoteEnd(s, i)
-			if end < 0 {
-				return awkExpr{}, false
-			}
-			val, ok := unquoteAwkString(s[i : end+1])
-			if !ok {
-				return awkExpr{}, false
-			}
-			terms = append(terms, awkTerm{kind: awkTermStr, strVal: val})
-			i = end + 1
-		case s[i] == '$':
-			i++
-			if i >= len(s) {
-				return awkExpr{}, false
-			}
-			if strings.HasPrefix(s[i:], "NF") && (i+2 == len(s) || !isAwkIdentChar(s[i+2])) {
-				terms = append(terms, awkTerm{kind: awkTermDollarNF})
-				i += 2
-				continue
-			}
-			if s[i] == '(' {
-				closeIdx := strings.IndexByte(s[i:], ')')
-				if closeIdx < 0 {
-					return awkExpr{}, false
-				}
-				inner := strings.ReplaceAll(s[i+1:i+closeIdx], " ", "")
-				if rest, ok := strings.CutPrefix(inner, "NF-"); ok {
-					off, err := strconv.Atoi(rest)
-					if err != nil {
-						return awkExpr{}, false
-					}
-					terms = append(terms, awkTerm{kind: awkTermDollarNF, nfOffset: -off})
-					i += closeIdx + 1
-					continue
-				}
-				return awkExpr{}, false
-			}
-			start := i
-			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-				i++
-			}
-			if i == start {
-				return awkExpr{}, false
-			}
-			idx, err := strconv.Atoi(s[start:i])
-			if err != nil {
-				return awkExpr{}, false
-			}
-			terms = append(terms, awkTerm{kind: awkTermField, fieldIdx: idx})
-		case (s[i] >= '0' && s[i] <= '9') || (s[i] == '.' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9'):
-			start := i
-			for i < len(s) && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.') {
-				i++
-			}
-			v, err := strconv.ParseFloat(s[start:i], 64)
-			if err != nil {
-				return awkExpr{}, false
-			}
-			terms = append(terms, awkTerm{kind: awkTermNum, numVal: v})
-		case isAwkIdentStart(s[i]):
-			start := i
-			for i < len(s) && isAwkIdentChar(s[i]) {
-				i++
-			}
-			ident := s[start:i]
-			switch ident {
-			case "NR":
-				terms = append(terms, awkTerm{kind: awkTermNR})
-			case "FNR":
-				terms = append(terms, awkTerm{kind: awkTermFNR})
-			case "NF":
-				terms = append(terms, awkTerm{kind: awkTermNF})
-			default:
-				// If followed by '(' it's an unsupported function call; delegate.
-				if i < len(s) && s[i] == '(' {
-					return awkExpr{}, false
-				}
-				terms = append(terms, awkTerm{kind: awkTermVar, strVal: ident})
-			}
-		default:
+		term, next, ok := parseAwkTerm(s, pos)
+		if !ok {
 			return awkExpr{}, false
 		}
+		terms = append(terms, term)
+		pos = next
 	}
 	if len(terms) == 0 {
 		return awkExpr{}, false
 	}
 	return awkExpr{terms: terms}, true
+}
+
+// parseAwkTerm parses the primary term starting at s[pos], returning it and
+// the position after it.
+func parseAwkTerm(s string, pos int) (term awkTerm, next int, ok bool) {
+	switch c := s[pos]; {
+	case c == '"':
+		end := findAwkQuoteEnd(s, pos)
+		if end < 0 {
+			return awkTerm{}, 0, false
+		}
+		val, ok := unquoteAwkString(s[pos : end+1])
+		if !ok {
+			return awkTerm{}, 0, false
+		}
+		return awkTerm{kind: awkTermStr, strVal: val}, end + 1, true
+	case c == '$':
+		return parseAwkField(s, pos+1)
+	case (c >= '0' && c <= '9') || (c == '.' && pos+1 < len(s) && s[pos+1] >= '0' && s[pos+1] <= '9'):
+		end := pos
+		for end < len(s) && ((s[end] >= '0' && s[end] <= '9') || s[end] == '.') {
+			end++
+		}
+		v, err := strconv.ParseFloat(s[pos:end], 64)
+		if err != nil {
+			return awkTerm{}, 0, false
+		}
+		return awkTerm{kind: awkTermNum, numVal: v}, end, true
+	case isAwkIdentStart(c):
+		return parseAwkIdent(s, pos)
+	default:
+		return awkTerm{}, 0, false
+	}
+}
+
+// parseAwkField parses the field reference after a '$' at s[pos]: $N, $NF,
+// or $(NF-k).
+func parseAwkField(s string, pos int) (term awkTerm, next int, ok bool) {
+	if pos >= len(s) {
+		return awkTerm{}, 0, false
+	}
+	if strings.HasPrefix(s[pos:], "NF") && (pos+2 == len(s) || !isAwkIdentChar(s[pos+2])) {
+		return awkTerm{kind: awkTermDollarNF}, pos + 2, true
+	}
+	if s[pos] == '(' {
+		closeIdx := strings.IndexByte(s[pos:], ')')
+		if closeIdx < 0 {
+			return awkTerm{}, 0, false
+		}
+		inner := strings.ReplaceAll(s[pos+1:pos+closeIdx], " ", "")
+		rest, ok := strings.CutPrefix(inner, "NF-")
+		if !ok {
+			return awkTerm{}, 0, false
+		}
+		off, err := strconv.Atoi(rest)
+		if err != nil {
+			return awkTerm{}, 0, false
+		}
+		return awkTerm{kind: awkTermDollarNF, nfOffset: -off}, pos + closeIdx + 1, true
+	}
+	end := pos
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == pos {
+		return awkTerm{}, 0, false
+	}
+	idx, err := strconv.Atoi(s[pos:end])
+	if err != nil {
+		return awkTerm{}, 0, false
+	}
+	return awkTerm{kind: awkTermField, fieldIdx: idx}, end, true
+}
+
+// parseAwkIdent parses a built-in variable (NR, FNR, NF) or user variable at
+// s[pos]. A function call is unsupported and left to the delegate.
+func parseAwkIdent(s string, pos int) (term awkTerm, next int, ok bool) {
+	end := pos
+	for end < len(s) && isAwkIdentChar(s[end]) {
+		end++
+	}
+	switch ident := s[pos:end]; ident {
+	case "NR":
+		return awkTerm{kind: awkTermNR}, end, true
+	case "FNR":
+		return awkTerm{kind: awkTermFNR}, end, true
+	case "NF":
+		return awkTerm{kind: awkTermNF}, end, true
+	default:
+		if end < len(s) && s[end] == '(' {
+			return awkTerm{}, 0, false
+		}
+		return awkTerm{kind: awkTermVar, strVal: ident}, end, true
+	}
 }
 
 func isAwkIdentStart(c byte) bool {
@@ -901,8 +922,10 @@ func findAwkQuoteEnd(s string, start int) int {
 	return -1
 }
 
-func findAwkRegexEnd(s string, start int) int {
-	for i := start + 1; i < len(s); i++ {
+// findAwkRegexEnd returns the index of the slash closing the /regex/ that
+// starts s, or -1.
+func findAwkRegexEnd(s string) int {
+	for i := 1; i < len(s); i++ {
 		if s[i] == '\\' && i+1 < len(s) {
 			i++
 			continue
@@ -1179,6 +1202,7 @@ func hasAwkRedirectOrPipe(s string) bool {
 			inRegex = true
 		case '>', '|':
 			return true
+		default:
 		}
 	}
 	return false
@@ -1220,6 +1244,7 @@ func wrapsWholeExpr(s string) bool {
 			if depth == 0 && i < len(s)-1 {
 				return false
 			}
+		default:
 		}
 	}
 	return depth == 0
@@ -1257,13 +1282,11 @@ func formatAwkPrintf(format string, vals []string) string {
 		case 's':
 			fmt.Fprintf(&out, spec, val)
 		case 'd', 'i', 'u', 'x', 'X', 'o':
-			n, _ := strconv.ParseFloat(strings.TrimSpace(val), 64)
-			fmt.Fprintf(&out, spec, int64(n))
+			fmt.Fprintf(&out, spec, int64(awkNumber(val)))
 		case 'f', 'F', 'e', 'E', 'g', 'G':
-			f, _ := strconv.ParseFloat(strings.TrimSpace(val), 64)
-			fmt.Fprintf(&out, spec, f)
+			fmt.Fprintf(&out, spec, awkNumber(val))
 		case 'c':
-			if len(val) > 0 {
+			if val != "" {
 				out.WriteByte(val[0])
 			}
 		default:
@@ -1272,4 +1295,14 @@ func formatAwkPrintf(format string, vals []string) string {
 		i = j
 	}
 	return out.String()
+}
+
+// awkNumber converts s as awk printf does: text that is not a number is 0,
+// and a number too large for a float64 is infinite.
+func awkNumber(s string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0
+	}
+	return v
 }

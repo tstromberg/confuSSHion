@@ -125,12 +125,7 @@ func run() error {
 	}
 
 	if *prepareOnlyFlag {
-		baseMountsPath, err := resolveBaseMountsForDist(ctx, canonicalPersona(*distroFlag), *baseMountsFlag, true)
-		if err != nil {
-			return err
-		}
-		log.Printf("Base images ready at %s", baseMountsPath)
-		return nil
+		return prepareBaseImages(ctx)
 	}
 
 	llmClient, err := buildLLMClient()
@@ -138,20 +133,15 @@ func run() error {
 		return err
 	}
 
-	st, err := store.Open(ctx, *dbPathFlag)
+	st, err := openStore(ctx)
 	if err != nil {
-		return fmt.Errorf("open store: %w", err)
+		return err
 	}
 	defer func() {
 		if err := st.Close(); err != nil {
 			log.Printf("close store: %v", err)
 		}
 	}()
-	if expired, err := st.ExpireOverlays(ctx, time.Now().UTC().Add(-store.DefaultOverlayTTL)); err != nil {
-		log.Printf("expire overlays: %v", err)
-	} else if expired > 0 {
-		log.Printf("Expired %d idle overlays", expired)
-	}
 
 	sp, err := initStartupPersona(ctx, st)
 	if err != nil {
@@ -159,27 +149,13 @@ func run() error {
 	}
 	persona, activePersona, rotatedAt, closeBase := sp.persona, sp.name, sp.rotatedAt, sp.closeBase
 
-	var authenticator auth.Authenticator
-	if *githubOrgFlag != "" {
-		authenticator = auth.NewGitHubAuthenticator(*githubOrgFlag, *refreshIntervalFlag)
-		authenticator.UpdateLoop()
-	} else if *publicKeyAuthFlag {
-		authenticator = auth.NewPermissiveAuthenticator()
-	}
+	authenticator := buildAuthenticator()
 	if authenticator != nil {
 		defer authenticator.Close()
 	}
 
-	if *httpPortFlag > 0 {
-		uiServer, err := ui.NewServer(st, *httpHostFlag, *httpPortFlag)
-		if err != nil {
-			return fmt.Errorf("create UI server: %w", err)
-		}
-		go func() {
-			if err := uiServer.Start(); err != nil {
-				log.Printf("Web UI error: %v", err)
-			}
-		}()
+	if err := startUI(st); err != nil {
+		return err
 	}
 
 	notifier, err := buildNotifier(ctx)
@@ -228,16 +204,8 @@ func run() error {
 		RequirePubKey:   *publicKeyAuthFlag,
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
-		OnSample: func(samplePath, sourceURL string, digest, data []byte) {
-			if uploader != nil {
-				uploader.EnqueueSample(samplePath, sourceURL, digest, data)
-			}
-		},
-		OnSessionEnd: func(_ *store.Session) {
-			if shipper != nil {
-				shipper.Trigger()
-			}
-		},
+		OnSample:        sampleHook(uploader),
+		OnSessionEnd:    sessionEndHook(shipper),
 		NodeConfig: personality.NodeConfig{
 			OS:              activePersona,
 			Hostname:        *hostnameFlag,
@@ -280,13 +248,7 @@ func run() error {
 		current:     activePersona,
 		rotatedAt:   rotatedAt,
 		interval:    *rotateFlag,
-		loader: func(loadCtx context.Context, nextDist string) (env.Persona, func() error, error) {
-			mounts, mErr := resolveBaseMountsForDist(loadCtx, nextDist, "", false)
-			if mErr != nil {
-				return nil, nil, mErr
-			}
-			return loadPersona(nextDist, mounts)
-		},
+		loader:      loadRotationPersona,
 	}
 	rotator.swapCloser(closeBase)
 	defer rotator.closeAll()
@@ -304,6 +266,93 @@ func run() error {
 
 	log.Printf("Listening on %s as %s honeypot...", srv.Addr, activePersona)
 	return srv.ListenAndServe()
+}
+
+// prepareBaseImages downloads and unpacks the selected persona's base images
+// for --prepare-only.
+func prepareBaseImages(ctx context.Context) error {
+	baseMountsPath, err := resolveBaseMountsForDist(ctx, canonicalPersona(*distroFlag), *baseMountsFlag, true)
+	if err != nil {
+		return err
+	}
+	log.Printf("Base images ready at %s", baseMountsPath)
+	return nil
+}
+
+// openStore opens the session database and drops overlays idle past their
+// TTL. The caller closes the store.
+func openStore(ctx context.Context) (*store.Store, error) {
+	st, err := store.Open(ctx, *dbPathFlag)
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	if expired, err := st.ExpireOverlays(ctx, time.Now().UTC().Add(-store.DefaultOverlayTTL)); err != nil {
+		log.Printf("expire overlays: %v", err)
+	} else if expired > 0 {
+		log.Printf("Expired %d idle overlays", expired)
+	}
+	return st, nil
+}
+
+// buildAuthenticator returns the public-key authenticator the flags select,
+// or nil for none. The caller closes it.
+func buildAuthenticator() auth.Authenticator {
+	switch {
+	case *githubOrgFlag != "":
+		a := auth.NewGitHubAuthenticator(*githubOrgFlag, *refreshIntervalFlag)
+		a.UpdateLoop()
+		return a
+	case *publicKeyAuthFlag:
+		return auth.NewPermissiveAuthenticator()
+	default:
+		return nil
+	}
+}
+
+// startUI serves the session-browsing web UI unless --http-port is 0.
+func startUI(st *store.Store) error {
+	if *httpPortFlag <= 0 {
+		return nil
+	}
+	uiServer, err := ui.NewServer(st, *httpHostFlag, *httpPortFlag)
+	if err != nil {
+		return fmt.Errorf("create UI server: %w", err)
+	}
+	go func() {
+		if err := uiServer.Start(); err != nil {
+			log.Printf("Web UI error: %v", err)
+		}
+	}()
+	return nil
+}
+
+// sampleHook queues captured samples for upload, if uploads are enabled.
+func sampleHook(uploader *atomdrift.Uploader) func(samplePath, sourceURL string, digest, data []byte) {
+	return func(samplePath, sourceURL string, digest, data []byte) {
+		if uploader != nil {
+			uploader.EnqueueSample(samplePath, sourceURL, digest, data)
+		}
+	}
+}
+
+// sessionEndHook ships finished sessions to the master, if shipping is
+// enabled.
+func sessionEndHook(shipper *ingest.Shipper) func(*store.Session) {
+	return func(*store.Session) {
+		if shipper != nil {
+			shipper.Trigger()
+		}
+	}
+}
+
+// loadRotationPersona loads the next persona for rotation from its default
+// base images.
+func loadRotationPersona(ctx context.Context, dist string) (env.Persona, func() error, error) {
+	mounts, err := resolveBaseMountsForDist(ctx, dist, "", false)
+	if err != nil {
+		return nil, nil, err
+	}
+	return loadPersona(dist, mounts)
 }
 
 type startupPersona struct {
