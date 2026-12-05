@@ -2,6 +2,7 @@ package arcaos
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -91,5 +92,56 @@ func TestHistoryDates(t *testing.T) {
 	walk("/")
 	if len(months) < 6 {
 		t.Errorf("file times span only %d months", len(months))
+	}
+}
+
+// TestBashStartup checks that jkrueger's startup files apply at a terminal
+// and that history holds both the saved and the session's commands.
+func TestBashStartup(t *testing.T) {
+	e, _ := newTestEnv(t)
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "jkrueger", Group: "users"}
+	var out bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader("ll\recho \"$EDITOR $PAGER\"\rtype hl\rifconfig lan0\rhistory\rexit\r"), &out}
+	e.RunInteractive(t.Context(), fsys, "/home/jkrueger", rw, nil, nil)
+	for _, want := range []string{
+		"todo.txt", "vi less", "hl is aliased to", "inet 10.42.8.20",
+		"  1  cd /home/jkrueger/projects/spoolrpt", "  13  ll", "  17  history",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("session output lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	// sshd's command shell reads .bashrc but expands no aliases.
+	out.Reset()
+	code := e.RunExec(t.Context(), env.ExecRequest{
+		FS: fsys, Home: "/home/jkrueger", Cmd: "echo $PAGER; ll", Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out,
+	})
+	if code != 127 || !strings.Contains(out.String(), "less\n") || !strings.Contains(out.String(), "ll: command not found") {
+		t.Errorf("exec = %d %q", code, out.String())
+	}
+}
+
+// TestNoProc checks that OS/2 has no /proc and that no port of procps is
+// installed to provide free.
+func TestNoProc(t *testing.T) {
+	e, _ := newTestEnv(t)
+	for _, tt := range []struct{ user, cmd, want string }{
+		{"jkrueger", "free", "free: command not found"},
+		{"jkrueger", "cat /proc/cpuinfo", "/proc/cpuinfo: No such file or directory"},
+		{"jkrueger", "cat /proc/meminfo", "/proc/meminfo: No such file or directory"},
+		{"operator", "free", "SYS1041: The name free is not recognized"},
+	} {
+		fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: tt.user, Group: "users"}
+		var out bytes.Buffer
+		code := e.RunExec(t.Context(), env.ExecRequest{
+			FS: fsys, Home: "/home/" + tt.user, Cmd: tt.cmd, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &out,
+		})
+		if code == 0 || !strings.Contains(out.String(), tt.want) {
+			t.Errorf("%s: %s = %d %q, want %q", tt.user, tt.cmd, code, out.String(), tt.want)
+		}
 	}
 }

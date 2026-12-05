@@ -605,7 +605,10 @@ func typ(_ context.Context, p *Proc) int {
 		if strings.HasPrefix(name, "-") {
 			continue
 		}
+		value, aliased := p.Sh.Aliases[name]
 		switch file, err := p.Sh.lookPath(name); {
+		case aliased:
+			printf(p.Stdout, "%s is aliased to `%s'\n", name, value)
 		case p.Sh.funcs[name] != nil:
 			printf(p.Stdout, "%s is a function\n", name)
 		case builtin(name, p.Sh.Dialect) != nil:

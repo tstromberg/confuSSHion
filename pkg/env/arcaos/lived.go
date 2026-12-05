@@ -281,7 +281,9 @@ func (s *story) homes() {
 		"tail -20 /var/log/hostlink.log", "df -h", "grep SYS3175 /POPUPLOG.OS2",
 		"scp /var/log/hostlink.log jkrueger@mesgw01:/tmp/", "pstat | grep -i hostlink", "exit")
 	s.unix("/home/jkrueger/.profile", "jkrueger", 0o644, s.before(180, 0),
-		"export EDITOR=vi", "alias ll='ls -l'", "alias hl='tail -f /var/log/hostlink.log'")
+		"export EDITOR=vi", "[ -f ~/.bashrc ] && . ~/.bashrc")
+	s.unix("/home/jkrueger/.bashrc", "jkrueger", 0o644, s.before(180, 0),
+		"export PAGER=less", "alias ll='ls -l'", "alias hl='tail -f /var/log/hostlink.log'")
 	s.unix("/home/jkrueger/projects/spoolrpt/spoolrpt.sh", "jkrueger", 0o755, s.before(12, 0),
 		"#!/bin/sh", "# records forwarded per day", "grep 'records forwarded' /var/log/hostlink.log | tail -14")
 	s.unix("/home/jkrueger/projects/spoolrpt/spoolrpt.sh.bak", "jkrueger", 0o755, s.before(58, 0),

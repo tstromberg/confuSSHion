@@ -149,7 +149,9 @@ type Shell struct {
 	procs          *procs
 	localScopes    []map[string]savedVar
 	Dir            string
-	Params         []string // $0 and the positional parameters
+	Params         []string          // $0 and the positional parameters
+	Aliases        map[string]string // if non-nil, the shell has alias and unalias
+	aliasing       []string          // aliases being expanded
 	History        []string
 	PathExt        []string // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
 	Dialect        Dialect
@@ -263,6 +265,9 @@ func (s *Shell) sub(process bool) *Shell {
 	c.localScopes = nil
 	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
 	if process {
+		if c.Aliases != nil {
+			c.Aliases = make(map[string]string)
+		}
 		maps.DeleteFunc(c.Vars, func(k, _ string) bool { return !s.Export[k] && k != "IFS" })
 		clear(c.funcs)
 		c.TTY = nil
@@ -930,6 +935,9 @@ func (s *Shell) caseClause(ctx context.Context, c *syntax.CaseClause, f fds) int
 
 func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 	s.steps++
+	if s.aliasCall(ctx, c, f) {
+		return s.Status
+	}
 	args, err := s.fields(ctx, c.Args)
 	if err != nil {
 		s.errorf(f.err, "%v", err)

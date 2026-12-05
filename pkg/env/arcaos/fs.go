@@ -200,7 +200,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node, now time.Time) {
 		"tbecker:x:1004:100:Tanja Becker:/home/tbecker:"+osShell+"\n"+
 		"svcftp:x:1005:100:MES label drop:/home/svcftp:/@unixroot/usr/bin/false\n")
 	file("/etc/group", "root:x:0:root\nsshd:x:74:\nusers:x:100:operator,jkrueger,posadmin,mhoang,tbecker,svcftp\nnobody:x:65534:\n")
-	file("/etc/profile", "export PATH=/usr/local/bin:/usr/bin:/usr/sbin\nexport PS1='\\s-\\v\\$ '\n")
+	file("/etc/profile", "export PATH=/usr/local/bin:/usr/bin:/usr/sbin:/mptn/bin:/tcpip/bin:/os2\nexport PS1='\\s-\\v\\$ '\n")
 	file("/etc/ssh/sshd_config", "# OpenSSH for OS/2 (bitwiseworks RPM)\n"+
 		"Port 22\n"+
 		"HostKey /@unixroot/etc/ssh/ssh_host_rsa_key\n"+

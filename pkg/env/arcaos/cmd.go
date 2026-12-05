@@ -109,7 +109,10 @@ func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	}
 	if usesBash(req.FS) {
 		sh := s.shell()
-		sh.Stdin, sh.Stdout, sh.Stderr = req.Stdin, req.Stdout, req.Stderr
+		// bash reads ~/.bashrc when sshd runs it for a command.
+		sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), req.Stdout, req.Stderr
+		startup(ctx, sh, s.home+"/.bashrc")
+		sh.Stdin = req.Stdin
 		return sh.RunCommand(ctx, req.Cmd)
 	}
 	return s.execLine(ctx, req.Cmd, req.Stdin, req.Stdout, req.Stderr)
@@ -145,7 +148,7 @@ func (e *Env) RunInteractive(
 	s.tty, s.rw, s.onStart, s.onCmd = term.NewTerminal(rw, ""), rw, onStart, onCmd
 	if usesBash(fsys) {
 		s.rw = rw
-		return s.bash(ctx)
+		return s.bash(ctx, true)
 	}
 	out := lfWriter{s.tty}
 	wprint(out, "\n")
@@ -684,6 +687,7 @@ func (s *session) shell() *shell.Shell {
 		sh := shell.New(s.fsys, sessionPID, s.cwd, s.env.unixVars(s.fsys.User, s.home))
 		sh.Cmds = s.env.Commands()
 		sh.PathExt = []string{".exe"}
+		sh.Aliases = make(map[string]string)
 		sh.Unknown = s.env.unknownProgram
 		sh.ExecDelay = s.env.ExecDelay
 		s.unix = sh
@@ -703,7 +707,7 @@ func (s *session) runUnix(ctx context.Context, p, argText string, stdin io.Reade
 	args := klibcArgs(argText)
 	if (prog == "bash" || prog == "sh") && len(args) == 0 {
 		if s.tty != nil && stdout != io.Discard {
-			return s.bash(ctx)
+			return s.bash(ctx, false)
 		}
 		script, err := io.ReadAll(stdin)
 		if err != nil || len(script) == 0 {
@@ -721,7 +725,19 @@ func (s *session) runUnix(ctx context.Context, p, argText string, stdin io.Reade
 }
 
 // bash runs an interactive bash at the terminal until it exits.
-func (s *session) bash(ctx context.Context) int {
+// startup runs those of the named bash startup files that exist.
+func startup(ctx context.Context, sh *shell.Shell, files ...string) {
+	for _, f := range files {
+		if data, err := sh.FS.ReadFile(f); err == nil {
+			sh.Run(ctx, string(data))
+		}
+	}
+	sh.Status = 0
+}
+
+// bash runs interactive bash: a login shell for the session itself,
+// otherwise one started from CMD.EXE.
+func (s *session) bash(ctx context.Context, login bool) int {
 	sh := s.shell()
 	sh.TTY, sh.Stdout, sh.Stderr = s.tty, s.tty, s.tty
 	sh.OnCommandStart, sh.OnCommand = s.onStart, s.onCmd
@@ -731,6 +747,18 @@ func (s *session) bash(ctx context.Context) int {
 	sign := "$"
 	if s.fsys.User == "root" {
 		sign = "#"
+	}
+	sh.Stdin = strings.NewReader("")
+	if login {
+		profile := s.home + "/.profile"
+		for _, name := range []string{"/.bash_login", "/.bash_profile"} {
+			if _, err := s.fsys.Stat(s.home + name); err == nil {
+				profile = s.home + name
+			}
+		}
+		startup(ctx, sh, "/etc/profile", profile)
+	} else {
+		startup(ctx, sh, s.home+"/.bashrc")
 	}
 	return sh.RunInteractive(ctx, s.rw, func(*shell.Shell) string { return "bash-" + bashVersion + sign + " " })
 }
