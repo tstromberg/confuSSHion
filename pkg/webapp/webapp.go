@@ -12,6 +12,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -41,6 +43,7 @@ type App interface {
 // Site is an application listening on a TCP port.
 type Site struct {
 	App  App
+	Addr string // the address it binds, if not every one
 	Port int
 	TLS  bool
 }
@@ -72,11 +75,17 @@ func Local(app App) http.Handler {
 	})
 }
 
-// Write sends resp, keeping its header keys as written.
+// Write sends resp, keeping its header keys as written. A key the
+// application spells in lower case, as Netty-based servers do, replaces the
+// header net/http would otherwise add itself. Content-Length is net/http's to
+// send, since it frames the body.
 func Write(w http.ResponseWriter, r *http.Request, resp Response) {
-	maps.Copy(w.Header(), resp.Header)
-	if _, ok := resp.Header["Date"]; !ok {
-		w.Header()["Date"] = []string{time.Now().UTC().Format(http.TimeFormat)}
+	h := w.Header()
+	maps.Copy(h, resp.Header)
+	for k := range resp.Header {
+		if c := http.CanonicalHeaderKey(k); c != k && c != "Content-Length" {
+			h[c] = nil // suppresses net/http's own Date and Content-Type
+		}
 	}
 	status := resp.Status
 	if status == 0 {
@@ -106,9 +115,9 @@ type Daemon struct {
 // the daemon holding it.
 func Listeners(ds []Daemon) []Listener {
 	var out []Listener
-	for _, d := range ds {
-		for _, p := range d.Ports {
-			out = append(out, Listener{Daemon: d, Port: p})
+	for i := range ds {
+		for _, p := range ds[i].Ports {
+			out = append(out, Listener{Daemon: ds[i], Port: p})
 		}
 	}
 	return out
@@ -118,4 +127,31 @@ func Listeners(ds []Daemon) []Listener {
 type Listener struct {
 	Daemon Daemon
 	Port   int
+}
+
+// FormValue returns the first non-empty value among keys, looking in a
+// URL-encoded request body before the query string. Pairs are split on "&"
+// alone, as CGI programs split them, so a value keeps any ";" in it, which
+// net/url's parser would drop along with the whole pair.
+func FormValue(r *http.Request, body []byte, keys ...string) string {
+	for _, src := range []string{string(body), r.URL.RawQuery} {
+		for _, k := range keys {
+			for pair := range strings.SplitSeq(src, "&") {
+				name, val, _ := strings.Cut(pair, "=")
+				if n, err := url.QueryUnescape(name); err == nil {
+					name = n
+				}
+				if name != k {
+					continue
+				}
+				if v, err := url.QueryUnescape(val); err == nil {
+					val = v
+				}
+				if val = strings.TrimSpace(val); val != "" {
+					return val
+				}
+			}
+		}
+	}
+	return ""
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native FreeBSD 15.1-RELEASE amd64 commands keyed
@@ -94,18 +95,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPower, "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
 	// Native FreeBSD fetch(1) + shared curl/wget with Solaris.
-	xferCfg := solaris11.TransferConfig{
-		Fetcher:    e.Fetcher,
-		OnOutbound: e.OnOutbound,
-		Sites:      e.WebSites(),
-		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
-		WgetUA:     "Wget/1.25.0",
-		CurlUA:     "curl/8.14.1",
-	}
+	xferCfg := e.transferConfig()
 	reg(e.cmdFetch, "/usr/bin/fetch")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), "/usr/local/kestra/kestra")
+	reg(e.next.NodeCommand(), e.next.Node)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
@@ -482,8 +480,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0 *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp4       0      0 *.80                   *.*                    LISTEN\n")
-	p.Printf("tcp4       0      0 *.443                  *.*                    LISTEN\n")
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		p.Printf("%-5s      0      0 %-22s %-22s LISTEN\n", sockProto(&l.Daemon, l.Port), "*."+strconv.Itoa(l.Port), "*.*")
+	}
 	p.Printf("tcp4       0      0 %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".52418")
 	p.Printf("tcp6       0      0 *.22                   *.*                    LISTEN\n")
 	return 0
@@ -499,8 +500,12 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
 	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
 	p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
-	p.Printf("metabase java       %-5d 41  tcp4   *:80                  *:*\n", e.mb.PID)
-	p.Printf("metabase java       %-5d 42  tcp4   *:443                 *:*\n", e.mb.PID)
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
+			l.Daemon.PID, 20+i, sockProto(&l.Daemon, l.Port), "*:"+strconv.Itoa(l.Port))
+	}
 	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
 	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
 	return 0
@@ -513,14 +518,14 @@ func cmdJls(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-e") {
-		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n" +
-			"/usr/local/etc/rc.d/metabase\n")
+		p.Printf("/etc/rc.d/hostid\n/etc/rc.d/zfs\n/etc/rc.d/pf\n/etc/rc.d/syslogd\n/etc/rc.d/ntpd\n/etc/rc.d/sshd\n/etc/rc.d/cron\n"+
+			"/usr/local/etc/rc.d/apache24\n/usr/local/etc/rc.d/metabase\n/usr/local/etc/rc.d/%s\n/usr/local/etc/rc.d/kestra\n", e.next.Name)
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[2] == "status" {
 		pid := 812
-		if p.Args[1] == "metabase" {
-			pid = e.mb.PID
+		if web, ok := e.webServices()[p.Args[1]]; ok {
+			pid = web
 		}
 		p.Printf("%s is running as pid %d.\n", p.Args[1], pid)
 		return 0
@@ -681,7 +686,12 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("ntpd     614  0.0  0.0 21840 5420  -  Ss   %-6s     0:12.40 /usr/sbin/ntpd -p /var/db/ntp/ntpd.pid\n", boot)
 	p.Printf("root     812  0.0  0.0 24180 8120  -  Is   %-6s     0:06.18 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
 	p.Printf("root     864  0.0  0.0 13840 2410  -  Is   %-6s     0:02.04 /usr/sbin/cron -s\n", boot)
-	p.Printf("metabase %d  0.3  3.7 7524116 1248320  -  I    %-6s   193:41.07 %s\n", e.mb.PID, boot, e.mb.Cmdline())
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%-8s %d  0.0  %3.1f %d %d  -  %-4s %-6s %10s %s\n", d.User, d.PID, float64(d.RSSKB)*100/(32<<20),
+			d.VSZKB, d.RSSKB, psState(d), boot, cpuTime(d.CPU), d.Args)
+	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-8s %5d  0.0  0.1 24576 8192  -  Ss   %s     0:00.12 %s\n",
 			vp.User, vp.PID, time.Unix(vp.Started, 0).UTC().Format("15:04"), vp.Args)
@@ -706,7 +716,12 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("  614 ntpd          1  20    0    21M  5420K select   2   0:12   0.00%% ntpd\n")
 	p.Printf("  812 root          1  20    0    24M  8120K select   0   0:06   0.00%% sshd\n")
 	p.Printf("  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00%% cron\n")
-	p.Printf("%5d metabase     47  20    0  7348M  1219M uwait    2 193:41   0.29%% java\n", e.mb.PID)
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%5d %-11s %3d  20    0 %6s %6s %-8s 2 %6s   0.00%% %s\n", d.PID, truncate(d.User, 11), threads(d),
+			memSize(d.VSZKB), memSize(d.RSSKB), topState(d), topTime(d.CPU), truncate(d.Comm, 16))
+	}
 	for _, vp := range vprocs {
 		p.Printf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s\n",
 			vp.PID, vp.User, path.Base(vp.Cmd))
@@ -920,9 +935,13 @@ func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 		{PID: 614, Cmd: "ntpd", Args: "/usr/sbin/ntpd -p /var/db/ntp/ntpd.pid"},
 		{PID: 812, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
 		{PID: 864, Cmd: "cron", Args: "/usr/sbin/cron -s"},
-		{PID: e.mb.PID, Cmd: "java", Args: e.mb.Cmdline()},
-		{PID: p.Sh.PID, Cmd: "sh", Args: "-sh (sh)"},
 	}
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		procs = append(procs, solaris11.ProcessInfo{PID: d.PID, Cmd: d.Comm, Args: d.Args})
+	}
+	procs = append(procs, solaris11.ProcessInfo{PID: p.Sh.PID, Cmd: "sh", Args: "-sh (sh)"})
 	return solaris11.RunPgrepPkill(p, procs)
 }
 
@@ -971,11 +990,16 @@ func (e *Env) cmdFetch(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("usage: fetch [-q] [-o file] URL")
 		return 1
 	}
-	if e.Fetcher == nil {
+	u, err := url.Parse(targetURL)
+	if err != nil || u.Host == "" {
+		p.Errorf("fetch: %s: Invalid URL", targetURL)
+		return 1
+	}
+	if e.Fetcher == nil && !e.transferConfig().IsLocal(u.Hostname()) {
 		p.Errorf("fetch: %s: No address record", targetURL)
 		return 1
 	}
-	resp, err := e.Fetcher.Get(ctx, targetURL, "fetch libfetch/2.0")
+	resp, err := e.transferConfig().Get(ctx, targetURL, u, "fetch libfetch/2.0")
 	if err != nil {
 		p.Errorf("fetch: %s: %v", targetURL, err)
 		return 1

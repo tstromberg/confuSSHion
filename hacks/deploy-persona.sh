@@ -22,6 +22,7 @@ PORT="${PORT:-22}"
 TELNET_PORT="${TELNET_PORT:-}"
 WEB_PORT="${WEB_PORT:-}"
 WEB_TLS_PORT="${WEB_TLS_PORT:-}"
+WEB_EXTRA_PORTS="${WEB_EXTRA_PORTS-unset}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
 HTTP_PORT="${HTTP_PORT:-8080}"
@@ -260,6 +261,40 @@ register_service_port telnet --telnet-port  TELNET_PORT  "${TELNET_PORT}"  "${DE
 register_service_port http   --web-port     WEB_PORT     "${WEB_PORT}"     80                    0
 register_service_port https  --web-tls-port WEB_TLS_PORT "${WEB_TLS_PORT}" 443                   0
 
+# The persona's other web applications listen on their own ports: Next.js on
+# 3000, Apache with Movable Type on 8000, Kestra on 8080. By default (on port
+# 22) open the ones this persona runs; WEB_EXTRA_PORTS overrides the list
+# (space-separated; empty disables). The web UI's HTTP_PORT always wins.
+if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
+    WEB_EXTRA_PORTS=""
+    if [ "${PORT}" -eq 22 ]; then
+        case "${PERSONA}" in
+            ubuntu-amd64|debian-riscv|fedora|freebsd-amd64|openbsd-arm64|aix|windows11|random)
+                WEB_EXTRA_PORTS="3000 8000 8080" ;;
+            haiku) WEB_EXTRA_PORTS="3000 8000" ;;
+            solaris11|openvms) WEB_EXTRA_PORTS="8000" ;;
+            *) ;;
+        esac
+    fi
+fi
+WEB_PORTS_LIST=""
+for extra_port in ${WEB_EXTRA_PORTS}; do
+    validate_port "${extra_port}" "WEB_EXTRA_PORTS" 0
+    if [ "${extra_port}" -eq "${HTTP_PORT}" ]; then
+        printf 'note: skipping web decoy port %s, which the web UI uses (set HTTP_PORT to another port to open it).\n' "${extra_port}" >&2
+        continue
+    fi
+    case " ${ACTIVE_PORTS} " in
+        *" ${extra_port} "*)
+            die "WEB_EXTRA_PORTS (${extra_port}) conflicts with another enabled service port (${ACTIVE_PORT_SPECS})"
+            ;;
+    esac
+    ACTIVE_PORTS="${ACTIVE_PORTS:+${ACTIVE_PORTS} }${extra_port}"
+    ACTIVE_PORT_SPECS="${ACTIVE_PORT_SPECS:+${ACTIVE_PORT_SPECS} }web:${extra_port}"
+    WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${extra_port}"
+done
+SERVICE_PORT_FLAGS="${SERVICE_PORT_FLAGS:+${SERVICE_PORT_FLAGS} }--web-ports=${WEB_PORTS_LIST}"
+
 # Fail fast before SSH or go build if either required token (bots or llm) is missing.
 read_token_file() {
     if [ -s "$1" ]; then
@@ -488,7 +523,7 @@ if command -v ss >/dev/null 2>&1; then
             OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
             if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
                 printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-                printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0) to avoid port %s.\n' "${CHECK_PORT}" >&2
+                printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0, WEB_EXTRA_PORTS=) to avoid port %s.\n' "${CHECK_PORT}" >&2
                 exit 1
             fi
         fi
@@ -800,7 +835,7 @@ if command -v sockstat >/dev/null 2>&1; then
         fi
         if [ -n "${CONFLICTS}" ]; then
             printf 'error: port %s is already in use on %s:\n%s\n' "${CHECK_PORT}" "$(hostname)" "${CONFLICTS}" >&2
-            printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0) to avoid port %s.\n' "${CHECK_PORT}" >&2
+            printf 'hint: override that service port (PORT=2222, TELNET_PORT=0, WEB_PORT=0, WEB_TLS_PORT=0, WEB_EXTRA_PORTS=) to avoid port %s.\n' "${CHECK_PORT}" >&2
             exit 1
         fi
     done

@@ -75,7 +75,12 @@ func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua
 	if u.Port() != "" {
 		port, _ = strconv.Atoi(u.Port()) //nolint:errcheck // a bad port matches no site
 	}
-	i := slices.IndexFunc(cfg.Sites, func(s webapp.Site) bool { return s.Port == port })
+	host := u.Hostname()
+	loopback := host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
+	i := slices.IndexFunc(cfg.Sites, func(s webapp.Site) bool {
+		// A site bound to the host's address is not reachable over loopback.
+		return s.Port == port && (s.Addr == "" || !loopback || strings.HasPrefix(s.Addr, "127."))
+	})
 	if i < 0 {
 		return nil, fetch.ErrForbidden
 	}

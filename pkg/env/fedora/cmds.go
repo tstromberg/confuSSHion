@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native Fedora 42 x86_64 commands.
@@ -88,9 +90,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	fedoraListeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
 		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
 	}
+	fedoraListeners = append(fedoraListeners, e.webListeners()...)
 	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
@@ -152,6 +153,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), "/opt/kestra/kestra")
+	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/sbin/httpd")
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -587,10 +592,21 @@ func (e *Env) procList(p *shell.Proc) []procRow {
 			pid: 912, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 16420, rss: 8840,
 			cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
-		{
-			pid: e.mb.PID, ppid: 1, user: e.mb.User, tty: "?", stat: "Ssl", vsz: 7612480, rss: 1243904,
-			cmd: "java", args: e.mb.Cmdline(),
-		},
+	}
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		stat := "Ssl"
+		switch {
+		case d.PPID != 1:
+			stat = "Sl"
+		case d.Comm == "httpd":
+			stat = "Ss"
+		default:
+		}
+		rows = append(rows, procRow{
+			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: stat, vsz: d.VSZKB, rss: d.RSSKB, cmd: d.Comm, args: d.Args,
+		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, procRow{
@@ -783,8 +799,17 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=912,fd=3))\n")
 	p.Printf("tcp   LISTEN 0      4096   *:9090             *:*               users:((\"systemd\",pid=1,fd=48))\n")
-	p.Printf("tcp   LISTEN 0      50     0.0.0.0:80         0.0.0.0:*         users:((\"java\",pid=%d,fd=40))\n", e.mb.PID)
-	p.Printf("tcp   LISTEN 0      50     0.0.0.0:443        0.0.0.0:*         users:((\"java\",pid=%d,fd=41))\n", e.mb.PID)
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		addr, _, _ := listenAddr(&l.Daemon, l.Port)
+		peer := "0.0.0.0:*"
+		if strings.HasPrefix(addr, "*") {
+			peer = "*:*"
+		}
+		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
+			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
+	}
 	p.Printf("tcp   ESTAB  0      0      %s:22       10.42.8.2:50120   users:((\"sshd\",pid=1402,fd=4))\n", e.Config.IPv4)
 	return 0
 }
@@ -793,8 +818,20 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
-	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
-	p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		_, addr, proto := listenAddr(&l.Daemon, l.Port)
+		foreign := "0.0.0.0:*"
+		if proto == "tcp6" {
+			foreign = ":::*"
+		}
+		prog := l.Daemon.Comm
+		if len(prog) > 18-len(strconv.Itoa(l.Daemon.PID)) {
+			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
+		}
+		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
+	}
 	p.Printf("tcp        0      0 %-23s 10.42.8.2:50120         ESTABLISHED 1402/sshd\n", e.Config.IPv4+":22")
 	return 0
 }

@@ -19,15 +19,18 @@ var assets = map[string]struct{ contentType, body string }{
 		`(self.webpackChunkmetabase=self.webpackChunkmetabase||[]).push([[736],{87363:(e,t,n)=>{"use strict";e.exports=n(52541)}}]);` + "\n"},
 	"/app/dist/app-main.bundle.js": {"application/javascript", "/*! For license information please see app-main.bundle.js.LICENSE.txt */\n" +
 		`(()=>{var e,t={34190:(e,t,n)=>{"use strict";n.r(t);var r=n(87363);window.MetabaseBootstrap=window._metabaseBootstrap||{};` +
-		`window.MetabaseRoot="/";window.MetabaseLocalization={headers:{language:"en","plural-forms":"nplurals=2; plural=(n != 1);"},translations:{"":{}}}}},` +
-		`n={};function r(e){var o=n[e];if(void 0!==o)return o.exports;var a=n[e]={exports:{}};return t[e](a,a.exports,r),a.exports}r(34190)})();` + "\n"},
+		`window.MetabaseRoot="/";window.MetabaseLocalization={headers:{language:"en",` +
+		`"plural-forms":"nplurals=2; plural=(n != 1);"},translations:{"":{}}}}},` +
+		`n={};function r(e){var o=n[e];if(void 0!==o)return o.exports;var a=n[e]={exports:{}};` +
+		`return t[e](a,a.exports,r),a.exports}r(34190)})();` + "\n"},
 	"/app/dist/styles.bundle.css": {"text/css", `:root{--color-brand:#509ee3;--color-text-dark:#4c5773;--color-bg-light:#f9fbfc}` +
 		`html,body{height:100%;margin:0}body{font-family:Lato,"Helvetica Neue",Helvetica,sans-serif;color:var(--color-text-dark)}` +
 		`#root{height:100%}` + "\n"},
 	"/app/assets/img/site.webmanifest": {"application/manifest+json", `{"name":"Metabase","short_name":"Metabase",` +
 		`"icons":[{"src":"/app/assets/img/android-chrome-192x192.png","sizes":"192x192","type":"image/png"}],` +
 		`"theme_color":"#509ee3","background_color":"#ffffff","display":"standalone"}` + "\n"},
-	"/app/assets/img/favicon.ico":          {"image/x-icon", "\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00\x20\x00\x68\x04\x00\x00\x16\x00\x00\x00"},
+	"/app/assets/img/favicon.ico": {"image/x-icon", "\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00" +
+		"\x20\x00\x68\x04\x00\x00\x16\x00\x00\x00"},
 	"/app/assets/img/apple-touch-icon.png": {"image/png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\xb4\x00\x00\x00\xb4\x08\x06\x00\x00\x00"},
 }
 

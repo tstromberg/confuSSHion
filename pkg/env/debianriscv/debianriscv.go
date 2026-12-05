@@ -16,7 +16,10 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
+	"github.com/tstromberg/confuSSHion/pkg/movabletype"
+	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -141,6 +144,9 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	mb         *metabase.App
+	next       *nextjs.App
+	kestra     *kestra.App
+	mt         *movabletype.App
 	SSHBanner  string
 	MOTD       string
 	Users      []env.User
@@ -184,7 +190,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.applyPersona(nodes)
 	e.Processes = e.defaultProcesses()
 	e.Units = e.defaultUnits()
-	e.addMetabase(nodes)
+	e.addWebApps(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)

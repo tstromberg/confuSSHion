@@ -1,129 +1,179 @@
-// Package webtrap provides a minimal, extensible HTTP honeypot listener that
-// executes simulated web-triggered commands inside confuSSHion's per-IP VFS
-// and shell via holodeck.Holodeck.
+// Package webtrap serves the web applications a persona runs, port by port,
+// recording what visitors try and running their commands in confuSSHion's
+// per-IP VFS and shell via holodeck.Holodeck.
 package webtrap
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
-	"html"
 	"io"
+	"log"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
 
 const (
-	maxRequestBodyBytes = 64 << 10
 	maxHeaderCount      = 64
 	maxHeaderValueBytes = 2048
 	maxLogHeadersBytes  = 1024
+	sniffTimeout        = 10 * time.Second
+	tlsHandshakeRecord  = 0x16 // first byte of a TLS ClientHello
 )
 
-// Runner executes simulated commands and records HTTP sessions in Holodeck.
-// *holodeck.Holodeck implements Runner directly.
+// Runner records sessions and runs commands in Holodeck, and names the
+// persona being served. *holodeck.Holodeck implements it.
 type Runner interface {
 	Exec(ctx context.Context, req holodeck.ExecRequest) holodeck.ExecResult
+	Persona() env.Persona
 }
 
-// Response is returned by a Handler when it claims an HTTP request.
-type Response struct {
-	Headers     map[string]string
-	ContentType string
-	Body        string
-	Status      int
-}
-
-// Handler matches and handles one class of HTTP decoy or vulnerability probe.
-// Return handled=false to pass the request to the next handler.
-type Handler func(ctx context.Context, r *http.Request, body []byte, run Runner) (resp Response, handled bool)
-
-// Server dispatches incoming HTTP requests through an ordered list of handlers.
+// Server answers on one TCP port as whatever web application the active
+// persona runs there. Personas rotate, so the application is looked up for
+// every connection and request.
 type Server struct {
-	ServerHeader string
-	Runner       Runner
-	Handlers     []Handler
+	Runner Runner
+	Port   int
 }
 
-// NewMulti constructs an HTTP honeypot server combining all disjoint web decoy
-// handlers (Kestra workflow API, Next.js Server Actions, Movable Type setup
-// wizard, and Netlink GPON Boa) behind a single listener.
-func NewMulti(run Runner) *Server {
-	kestra := newKestraDecoy()
-	return &Server{
-		ServerHeader: boaServerHeader,
-		Runner:       run,
-		Handlers: []Handler{
-			kestra.handle,
-			handleNextJSRSC,
-			handleMovableTypeWizard,
-			handleMetabase,
-			handleBoaFormPing,
-			handleBoaFormLogin,
-			handleBoaAdminPages,
-			handleBoaNotFound,
-		},
+// site returns the active persona's application on s.Port.
+func (s *Server) site() (webapp.Site, bool) {
+	host, ok := s.Runner.Persona().(webapp.Host)
+	if !ok {
+		return webapp.Site{}, false
 	}
+	return webapp.SiteAt(host, s.Port)
 }
 
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	var body []byte
-	if r.Body != nil {
-		limited := http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-		defer limited.Close() //nolint:errcheck // best-effort close
-		var err error
-		if body, err = io.ReadAll(limited); err != nil {
-			klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), err)
-		}
+	site, ok := s.site()
+	if !ok {
+		panic(http.ErrAbortHandler) // the persona rotated away: drop the connection as a closed port would
 	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webapp.MaxBody))
+	if err != nil {
+		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), err)
+	}
+	ctx := r.Context()
+	run := func(method, user, cmd string) (string, string) {
+		klog.Infof("webtrap %s from=%s port=%d path=%s user=%q cmd=%q", method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
+		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, "http/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
+		return res.Stdout, res.Stderr
+	}
+	resp := site.App.Respond(r, body, run)
+	klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
+		r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+	webapp.Write(w, r, resp)
+}
 
-	for _, h := range s.Handlers {
-		resp, ok := h(r.Context(), r, body, s.Runner)
-		if !ok {
-			continue
-		}
-		if s.ServerHeader != "" {
-			w.Header().Set("Server", s.ServerHeader)
-		}
-		for k, v := range resp.Headers {
-			if v == "" {
-				w.Header().Del(k) // e.g. a decoy whose real server sends no Server header
-				continue
+// Serve accepts connections on ln until ctx ends. Each goes to the active
+// persona's application on s.Port, over TLS when the application uses it.
+// Connections to a port the persona leaves unused, or that speak plain HTTP
+// to a TLS port or TLS to a plain one, are closed, as the real servers'
+// differing errors would otherwise give the decoy away.
+func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCfg *tls.Config) error {
+	q := &connQueue{addr: ln.Addr(), ch: make(chan net.Conn), done: make(chan struct{})}
+	srv := &http.Server{
+		Handler:           s,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake noise from scanners
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = ln.Close()            //nolint:errcheck // stops the accept loop
+		_ = srv.Shutdown(shutCtx) //nolint:errcheck // best-effort shutdown
+	}()
+	go func() {
+		defer q.Close() //nolint:errcheck // always nil
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
 			}
-			w.Header().Set(k, v)
+			go s.route(c, q, tlsCfg)
 		}
-		if resp.ContentType != "" {
-			w.Header().Set("Content-Type", resp.ContentType)
-		} else {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		}
-		status := resp.Status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
-			r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, resp.Body) //nolint:errcheck // best-effort HTTP response
+	}()
+	if err := srv.Serve(q); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
+}
+
+// route sniffs a new connection's first byte and queues it for the HTTP
+// server, or closes it.
+func (s *Server) route(c net.Conn, q *connQueue, tlsCfg *tls.Config) {
+	_ = c.SetReadDeadline(time.Now().Add(sniffTimeout)) //nolint:errcheck // a failed deadline only delays the close
+	br := bufio.NewReader(c)
+	first, err := br.Peek(1)
+	site, ok := s.site()
+	if err != nil || !ok || (first[0] == tlsHandshakeRecord) != site.TLS || (site.TLS && tlsCfg == nil) {
+		klog.V(1).Infof("webtrap: closing %s on port %d (site=%v err=%v)", c.RemoteAddr(), s.Port, ok, err)
+		_ = c.Close() //nolint:errcheck // best-effort close
 		return
 	}
-
-	klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
-		r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), http.StatusNotFound, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
-	if s.ServerHeader != "" {
-		w.Header().Set("Server", s.ServerHeader)
+	_ = c.SetReadDeadline(time.Time{}) //nolint:errcheck // the HTTP server sets its own
+	var conn net.Conn = &peekedConn{Conn: c, r: br}
+	if site.TLS {
+		conn = tls.Server(conn, tlsCfg)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusNotFound)
-	const notFound = "<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n" +
-		"The requested URL %s was not found on this server.\n</BODY></HTML>\n"
-	_, _ = fmt.Fprintf(w, notFound, html.EscapeString(r.URL.Path)) //nolint:errcheck // best-effort HTTP response
+	select {
+	case q.ch <- conn:
+	case <-q.done:
+		_ = conn.Close() //nolint:errcheck // shutting down
+	}
 }
+
+// peekedConn reads first from the buffer that sniffed the connection.
+type peekedConn struct {
+	net.Conn
+
+	r *bufio.Reader
+}
+
+func (c *peekedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// connQueue is a net.Listener fed by route.
+type connQueue struct {
+	addr net.Addr
+	ch   chan net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func (q *connQueue) Accept() (net.Conn, error) {
+	select {
+	case c := <-q.ch:
+		return c, nil
+	case <-q.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (q *connQueue) Close() error {
+	q.once.Do(func() { close(q.done) })
+	return nil
+}
+
+func (q *connQueue) Addr() net.Addr { return q.addr }
 
 // collectHTTPHeaders extracts all client-supplied HTTP request headers in
 // deterministic order (Host first, then sorted header names with all values

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native NetBSD 10.1/vax commands.
@@ -46,9 +48,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
-	reg(cmdPs, "/bin/ps")
+	reg(e.cmdPs, "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
 	reg(cmdUmount, "/sbin/umount")
@@ -60,10 +62,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
+	reg(e.cmdSockstat, "/usr/bin/sockstat")
 	reg(cmdNpfctl, "/sbin/npfctl")
 	reg(cmdPkgInfo, "/usr/sbin/pkg_info")
 	reg(cmdPkgin, "/usr/pkg/bin/pkgin")
-	reg(cmdService, "/usr/sbin/service")
+	reg(e.cmdService, "/usr/sbin/service")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
@@ -77,9 +80,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
 
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "NetBSD-ftp/20240201", CurlUA: "curl/8.10.1"}
+	xferCfg := solaris11.TransferConfig{
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "NetBSD-ftp/20240201", CurlUA: "curl/8.10.1",
+		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
+	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/pkg/bin/wget", "/usr/bin/ftp")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/pkg/bin/curl")
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -255,7 +262,7 @@ type procRow struct {
 	pid, vsz, rss              int
 }
 
-func procList(p *shell.Proc) []procRow {
+func (e *Env) procList(p *shell.Proc) []procRow {
 	rows := []procRow{
 		{pid: 1, user: "root", vsz: 1624, rss: 780, tty: "?", stat: "Is", cmd: "init", args: "/sbin/init"},
 		{pid: 184, user: "root", vsz: 2412, rss: 1120, tty: "?", stat: "Ss", cmd: "syslogd", args: "/usr/sbin/syslogd -s"},
@@ -264,6 +271,11 @@ func procList(p *shell.Proc) []procRow {
 			cmd: "sshd", args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
 		},
 		{pid: 388, user: "root", vsz: 1840, rss: 940, tty: "?", stat: "Is", cmd: "cron", args: "/usr/sbin/cron"},
+	}
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		rows = append(rows, procRow{pid: d.PID, user: d.User, vsz: d.VSZKB, rss: d.RSSKB, tty: "?", stat: "Is", cmd: d.Comm, args: d.Args})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, procRow{pid: vp.PID, user: vp.User, vsz: 4096, rss: 2048, tty: "?", stat: "S", cmd: vp.Cmd, args: vp.Args})
@@ -278,9 +290,9 @@ func procList(p *shell.Proc) []procRow {
 	return rows
 }
 
-func cmdPs(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("USER     PID %%CPU %%MEM   VSZ  RSS TTY   STAT STARTED    TIME COMMAND\n")
-	for _, r := range procList(p) {
+	for _, r := range e.procList(p) {
 		p.Printf("%-8s %3d  0.0  1.5 %5d %4d %-5s %-4s 10:00AM 0:00.12 %s\n",
 			r.user, r.pid, r.vsz, r.rss, r.tty, r.stat, r.args)
 	}
@@ -288,7 +300,7 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+	rows := e.procList(p)
 	dur := max(time.Since(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
@@ -306,8 +318,8 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
+func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	rows := e.procList(p)
 	procs := make([]solaris11.ProcessInfo, len(rows))
 	for i, r := range rows {
 		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
@@ -386,6 +398,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        State\n")
 	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		p.Printf("tcp        0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
+	}
 	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".51204")
 	return 0
 }
@@ -404,6 +421,8 @@ func cmdNpfctl(_ context.Context, p *shell.Proc) int {
 func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
 	p.Printf("pkgin-23.8.1        Apt / yum like tool for managing pkgsrc binary packages\n")
 	p.Printf("curl-8.10.1         Client that groks URLs\n")
+	p.Printf("apache-2.4.62       Apache HTTP (Web) server, version 2.4\n")
+	p.Printf("perl-5.40.0         Practical Extraction and Report Language\n")
 	return 0
 }
 
@@ -412,7 +431,7 @@ func cmdPkgin(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdService(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[2] == "status" {
 		switch p.Args[1] {
 		case "sshd":
@@ -421,6 +440,8 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 			p.Printf("syslogd is running as pid 184.\n")
 		case "cron":
 			p.Printf("cron is running as pid 388.\n")
+		case "apache":
+			p.Printf("apache is running as pid %d.\n", e.mt.PIDs[0])
 		case "npf":
 			p.Printf("npf is active.\n")
 		default:
@@ -429,7 +450,27 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 		}
 		return 0
 	}
-	p.Printf("sshd\nsyslogd\ncron\nnpf\nnetwork\n")
+	p.Printf("sshd\nsyslogd\ncron\nnpf\nnetwork\napache\n")
+	return 0
+}
+
+// cmdSockstat lists sockets as sockstat(1) does: the listeners, plus the
+// session's own connection unless -l is given.
+func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
+	listenOnly := slices.ContainsFunc(p.Args[1:], func(a string) bool { return strings.HasPrefix(a, "-") && strings.Contains(a, "l") })
+	p.Printf("USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
+	row := func(user, cmd string, pid, fd int, local, foreign string) {
+		p.Printf("%-8s %-10s %-5d %2d %-6s %-21s %s\n", user, cmd, pid, fd, "tcp", local, foreign)
+	}
+	if !listenOnly {
+		row("root", "sshd", 4120, 4, e.Config.IPv4+".22", env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")+".51204")
+	}
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		row(l.Daemon.User, l.Daemon.Comm, l.Daemon.PID, 3, "*."+strconv.Itoa(l.Port), "*.*")
+	}
+	row("root", "sshd", 312, 3, "*.22", "*.*")
 	return 0
 }
 

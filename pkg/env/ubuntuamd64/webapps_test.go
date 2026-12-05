@@ -1,0 +1,81 @@
+package ubuntuamd64
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestUbuntuWebApps(t *testing.T) {
+	e, sh, out, errb := newTestShell(t)
+	exec := func(cmd string) (int, string, string) {
+		t.Helper()
+		return run(t, sh, out, errb, cmd)
+	}
+
+	_, ps, _ := exec("ps aux")
+	for _, want := range []string{
+		"next-server (v15.5.6)", "/opt/kestra/kestra server standalone", "/usr/sbin/apache2 -k start",
+		"metabase.jar", "www-data", "portal",
+	} {
+		if !strings.Contains(ps, want) {
+			t.Errorf("ps aux lacks %q:\n%s", want, ps)
+		}
+	}
+	_, ss, _ := exec("ss -tlnp")
+	for _, want := range []string{`*:3000`, `"next-server (v1",pid=1071`, `*:8080`, `*:8081`, e.Config.IPv4 + ":8000", `"apache2",pid=1052`, "0.0.0.0:80 "} {
+		if !strings.Contains(ss, want) {
+			t.Errorf("ss -tlnp lacks %q:\n%s", want, ss)
+		}
+	}
+	_, ns, _ := exec("netstat -tlnp")
+	for _, want := range []string{":::3000", "1071/next-server (v", ":::8080", "1120/java", e.Config.IPv4 + ":8000", "127.0.0.1:8000"} {
+		if !strings.Contains(ns, want) {
+			t.Errorf("netstat -tlnp lacks %q:\n%s", want, ns)
+		}
+	}
+	if _, st, _ := exec("systemctl status kestra"); !strings.Contains(st, "active (running)") {
+		t.Errorf("systemctl status kestra = %q", st)
+	}
+
+	for _, tt := range []struct{ cmd, want string }{
+		{"curl -s http://localhost:3000/", "Model Registry Portal"},
+		{"curl -s http://127.0.0.1:8080/api/v1/configs", `"edition":"OSS"`},
+		{"curl -s http://" + e.Config.IPv4 + ":8000/cgi-bin/mt/mt-wizard.cgi", "Welcome to Movable Type"},
+		{"curl -s http://localhost/api/health", `{"status":"ok"}`},
+		{"node -v", "v22.21.1"},
+		{"/opt/kestra/kestra --version", "1.3.18"},
+		{"apache2 -v", "Server version: Apache/2.4.58 (Ubuntu)"},
+	} {
+		if code, got, stderr := exec(tt.cmd); code != 0 || !strings.Contains(got, tt.want) {
+			t.Errorf("%s = %d %.200q %q, want %q", tt.cmd, code, got, stderr, tt.want)
+		}
+	}
+	if _, _, ver := exec("/usr/lib/jvm/java-21-openjdk-amd64/bin/java -version"); !strings.Contains(ver, `openjdk version "21.0.8"`) {
+		t.Errorf("kestra java -version = %q", ver)
+	}
+
+	// Apache binds only the host address: docker-proxy holds loopback.
+	if code, got, _ := exec("curl -s http://127.0.0.1:8000/cgi-bin/mt/mt-wizard.cgi"); code == 0 || strings.Contains(got, "Movable Type") {
+		t.Errorf("loopback :8000 reached Movable Type: %d %.100q", code, got)
+	}
+
+	// Requests from inside the persona run nothing.
+	exec("curl -s 'http://" + e.Config.IPv4 + ":8000/cgi-bin/mt/mt-wizard.cgi?__mode=optional&sendmail_path=x;touch%20/tmp/mt-local'")
+	if code, _, _ := exec("ls /tmp/mt-local"); code == 0 {
+		t.Error("a local curl to the wizard ran its sendmail_path")
+	}
+	for _, f := range []string{
+		"/srv/portal/.next/BUILD_ID", "/opt/kestra/application.yaml", "/usr/lib/cgi-bin/mt/mt-wizard.cgi",
+		"/etc/apache2/sites-enabled/movabletype.conf", "/etc/systemd/system/portal.service",
+	} {
+		if code, _, _ := exec("test -e " + f); code != 0 {
+			t.Errorf("%s is missing", f)
+		}
+	}
+	if _, conf, _ := exec("cat /etc/apache2/sites-enabled/movabletype.conf"); !strings.Contains(conf, "Listen "+e.Config.IPv4+":8000") {
+		t.Errorf("movabletype.conf = %q", conf)
+	}
+	if _, pw, _ := exec("getent passwd portal kestra"); !strings.Contains(pw, "portal:x:994:994") || !strings.Contains(pw, "kestra:x:993:993") {
+		t.Errorf("getent passwd = %q", pw)
+	}
+}

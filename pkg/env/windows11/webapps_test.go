@@ -1,0 +1,53 @@
+package windows11
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestWindows11WebApps(t *testing.T) {
+	e, fsys := newTestFS(t)
+	cases := []struct{ cmd, want string }{
+		{"tasklist", "node.exe"},
+		{"tasklist", "httpd.exe"},
+		{"tasklist", "kestra-service.exe"},
+		{"tasklist", "portal-service.exe"},
+		{"tasklist", "1,046,220 K"},
+		{"netstat -ano", "0.0.0.0:3000"},
+		{"netstat -ano", "0.0.0.0:8000"},
+		{"netstat -ano", "0.0.0.0:8080"},
+		{"netstat -ano", "0.0.0.0:8081"},
+		{"sc query Apache2.4", "RUNNING"},
+		{"sc query kestra", "Kestra workflow orchestrator"},
+		{"sc query portal", "Field Service Portal (Next.js)"},
+		{"powershell Get-Service", "Apache2.4"},
+		{"node -v", "v22.20.0"},
+		{`C:\Apache24\bin\httpd.exe -v`, "Apache/2.4.65 (Win64)"},
+		{"perl -v", "MSWin32-x64-multi-thread"},
+		{`"C:\Program Files\Eclipse Adoptium\jdk-21.0.8.9-hotspot\bin\java.exe" -version`, "Temurin-21.0.8+9"},
+		{"java -version", "Temurin-17"},
+		{`dir C:\inetpub\portal`, "package.json"},
+		{`dir C:\kestra`, "application.yaml"},
+		{`dir C:\Apache24\cgi-bin\mt`, "mt-wizard.cgi"},
+		{"curl http://localhost:3000/", "Field Service Portal"},
+		{"curl http://127.0.0.1:8080/api/v1/configs", `"edition":"OSS"`},
+		{"curl http://localhost:8000/cgi-bin/mt/mt-wizard.cgi", "Welcome to Movable Type"},
+		{"curl http://localhost:8000/nope", "Apache/2.4.65 (Win64) Server at localhost Port 8000"},
+	}
+	for _, tc := range cases {
+		code, stdout, stderr := runWin(e, fsys, tc.cmd, nil)
+		if !strings.Contains(stdout+stderr, tc.want) {
+			t.Errorf("%s => %d, want %q in:\n%s%s", tc.cmd, code, tc.want, stdout, stderr)
+		}
+	}
+
+	// A wizard submission from inside the persona is answered but runs nothing.
+	_, stdout, _ := runWin(e, fsys, `curl "http://localhost:8000/cgi-bin/mt/mt-wizard.cgi?sendmail_path=x%3Becho%20win-42-local"`, nil)
+	if strings.HasPrefix(stdout, "win-42-local") || !strings.Contains(stdout, "Mail Configuration") {
+		t.Errorf("local wizard submission ran a command or failed:\n%s", stdout)
+	}
+	if code, _, stderr := runWin(e, fsys, `node C:\inetpub\portal\node_modules\next\dist\bin\next start -p 3000`, nil); code != 1 ||
+		!strings.Contains(stderr, "EADDRINUSE") {
+		t.Errorf("second next start => %d %q", code, stderr)
+	}
+}

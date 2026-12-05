@@ -23,7 +23,6 @@ const (
 // Install describes how the application is deployed on one persona.
 type Install struct {
 	Started     time.Time
-	Account     webapp.Account // the account node runs as; Home is ignored
 	Hostname    string
 	Title       string // the site's name, such as "Northwind Customer Portal"
 	Name        string // package and service name, such as portal
@@ -34,6 +33,7 @@ type Install struct {
 	Comm        string // process name: "next-server (v1" on Linux, which truncates the title; node elsewhere
 	Args        string // command line ps shows; defaults to the title next start sets
 	LogFile     string
+	Account     webapp.Account // the account node runs as; Home is ignored
 	PID         int
 	Init        webapp.Init
 }

@@ -9,11 +9,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -101,8 +103,9 @@ var (
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
 	webListenFlag       = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
-	webPortFlag         = flag.Int("web-port", 0, "Port for the HTTP decoy honeypot, e.g. 80 or 8081 (0 to disable)")
-	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port for the HTTPS decoy honeypot, e.g. 443 (0 to disable)")
+	webPortFlag         = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
+	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
+	webPortsFlag        = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
 	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
 )
 
@@ -223,7 +226,11 @@ func run() error {
 		return err
 	}
 
-	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *webPortFlag, *webTLSPortFlag)
+	webPorts, err := parseWebPorts(*webPortFlag, *webTLSPortFlag, *webPortsFlag)
+	if err != nil {
+		return err
+	}
+	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, slices.Collect(maps.Keys(webPorts)))
 	if err != nil {
 		return fmt.Errorf("systemd socket activation: %w", err)
 	}
@@ -253,7 +260,7 @@ func run() error {
 	rotator.swapCloser(closeBase)
 	defer rotator.closeAll()
 
-	startWebDecoy(ctx, h, *webListenFlag, *webPortFlag, *webTLSPortFlag, sockets.web, sockets.webTLS)
+	startWebDecoy(ctx, h, *webListenFlag, webPorts, sockets.web, filepath.Dir(baseKeyPath))
 
 	if *rotateFlag > 0 {
 		go rotator.run(ctx)
@@ -803,16 +810,17 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 }
 
 // socketListeners holds the pre-bound sockets systemd passed, by role. Any
-// may be nil.
+// may be nil; web holds the decoy web sockets by port.
 type socketListeners struct {
-	ssh, telnet, web, webTLS net.Listener
+	ssh, telnet net.Listener
+	web         map[int]net.Listener
 }
 
 // systemdListeners returns pre-bound TCP listeners passed by systemd socket
 // activation (LISTEN_PID + LISTEN_FDS, starting at fd 3) so the process can
 // serve privileged ports (22, and optionally 23, 80, and 443) with zero Linux
-// capabilities.
-func systemdListeners(sshPort, telnetPort, webPort, webTLSPort int) (sl socketListeners, err error) {
+// capabilities. Web sockets are matched to webPorts by port number.
+func systemdListeners(sshPort, telnetPort int, webPorts []int) (sl socketListeners, err error) {
 	pidStr := os.Getenv("LISTEN_PID")
 	fdsStr := os.Getenv("LISTEN_FDS")
 	fdNamesStr := os.Getenv("LISTEN_FDNAMES")
@@ -870,7 +878,7 @@ func systemdListeners(sshPort, telnetPort, webPort, webTLSPort int) (sl socketLi
 	}
 
 	// Prefer explicit LISTEN_FDNAMES, then port match, then declaration order;
-	// only ssh and telnet take a socket by order alone.
+	// only ssh and telnet take a socket by order alone. Web sockets go by port.
 	type role struct {
 		ln   *net.Listener
 		name string
@@ -879,8 +887,6 @@ func systemdListeners(sshPort, telnetPort, webPort, webTLSPort int) (sl socketLi
 	roles := []role{
 		{&sl.ssh, "ssh", sshPort},
 		{&sl.telnet, "telnet", telnetPort},
-		{&sl.web, "http", webPort},
-		{&sl.webTLS, "https", webTLSPort},
 	}
 	used := make([]bool, len(lns))
 	claim := func(rs []role, match func(namedLn, role) bool) {
@@ -894,7 +900,15 @@ func systemdListeners(sshPort, telnetPort, webPort, webTLSPort int) (sl socketLi
 	}
 	claim(roles, func(item namedLn, r role) bool { return item.name == r.name })
 	claim(roles, func(item namedLn, r role) bool { return r.port > 0 && item.port == r.port })
-	claim(roles[:2], func(namedLn, role) bool { return true })
+	for i, item := range lns {
+		if !used[i] && item.port > 0 && slices.Contains(webPorts, item.port) && sl.web[item.port] == nil {
+			if sl.web == nil {
+				sl.web = map[int]net.Listener{}
+			}
+			sl.web[item.port], used[i] = item.ln, true
+		}
+	}
+	claim(roles, func(namedLn, role) bool { return true })
 	for i, item := range lns {
 		if !used[i] {
 			_ = item.ln.Close() //nolint:errcheck // close unused extra socket

@@ -17,6 +17,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 type dclSession struct {
@@ -213,6 +214,8 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		return s.cmdFetch(ctx, tokens[1:], stdout, stderr)
 	case verb == "JAVA":
 		return s.cmdJava(tokens[1:], stdout, stderr)
+	case verb == "HTTPD":
+		return s.cmdHTTPD(tokens[1:], stdout, stderr)
 	default:
 		wprintf(stderr, "%%DCL-W-IVVERB, unrecognized command verb - check validity and spelling\r\n \\%s\\\r\n", verb)
 		return 1
@@ -588,9 +591,16 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 			"20200109 CONFIGURE       HIB     10       42   0 00:00:00.18       140    212\r\n"+
 			"20200112 JOB_CONTROL     HIB     10      842   0 00:00:02.41       420    618\r\n"+
 			"2020011A TCPIP$INETACP   HIB     10    14280   0 00:01:12.04      1240   1420\r\n"+
-			"20200122 VSI$SSH_SSHD    LEF      8     4120   0 00:00:18.42      1840   2120\r\n"+
-			"%08X METABASE        LEF      6   418823   0 03:17:42.18    981245 262144\r\n",
-			vmsVersion, node, nowStr, upDays, upHours, upMins, upSecs, s.env.mb.PID)
+			"20200122 VSI$SSH_SSHD    LEF      8     4120   0 00:00:18.42      1840   2120\r\n",
+			vmsVersion, node, nowStr, upDays, upHours, upMins, upSecs)
+		procs := s.env.webProcesses()
+		for i := range procs {
+			p := &procs[i]
+			cpu := p.d.CPU
+			wprintf(stdout, "%08X %-15s LEF      6 %8d %3d %02d:%02d:%02d.%02d %9d %6d\r\n",
+				p.d.PID, p.name, int(cpu/time.Millisecond)/37, int(cpu/(24*time.Hour)), int(cpu/time.Hour)%24,
+				int(cpu/time.Minute)%60, int(cpu/time.Second)%60, int(cpu/(10*time.Millisecond))%100, p.d.RSSKB*3/4, min(p.d.RSSKB/4, 262144))
+		}
 		for _, vp := range shell.ListProcs(s.fsys) {
 			wprintf(stdout, "2020%04X %-15s LEF      4       12   0 00:00:00.10       120    512\r\n", vp.PID, strings.ToUpper(vp.Cmd))
 		}
@@ -1158,19 +1168,27 @@ func (s *dclSession) cmdTCPIP(args []string, stdout io.Writer) int {
 	sub := strings.ToUpper(strings.Join(args, " "))
 	switch {
 	case strings.HasPrefix(sub, "NETSTAT"):
+		ports := []int{22}
+		ls := webapp.Listeners(s.env.webDaemons())
+		for i := range ls {
+			ports = append(ports, ls[i].Port)
+		}
+		slices.Sort(ports)
 		wprintf(stdout, "Active Internet connections (including servers)\r\n"+
 			"Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\r\n"+
-			"tcp4       0      0  %-22s 10.9.8.2.52814         ESTABLISHED\r\n"+
-			"tcp4       0      0  *.443                  *.*                    LISTEN\r\n"+
-			"tcp4       0      0  *.80                   *.*                    LISTEN\r\n"+
-			"tcp4       0      0  *.22                   *.*                    LISTEN\r\n", s.env.Config.IPv4+".22")
+			"tcp4       0      0  %-22s 10.9.8.2.52814         ESTABLISHED\r\n", s.env.Config.IPv4+".22")
+		for _, p := range slices.Backward(ports) {
+			wprintf(stdout, "tcp4       0      0  %-22s *.*                    LISTEN\r\n", "*."+strconv.Itoa(p))
+		}
 		return 0
 	case strings.HasPrefix(sub, "SHOW DEV"):
 		wprint(stdout, "                                          Port         Remote\r\n"+
 			"Device_socket  Type      Local  Remote  Service             Host\r\n\r\n"+
-			"bg82           STREAM       22       0  SSHD22              0.0.0.0\r\n"+
-			"bg1214         STREAM       80       0                      0.0.0.0\r\n"+
-			"bg1215         STREAM      443       0                      0.0.0.0\r\n")
+			"bg82           STREAM       22       0  SSHD22              0.0.0.0\r\n")
+		ls := webapp.Listeners(s.env.webDaemons())
+		for i := range ls {
+			wprintf(stdout, "%-14s STREAM %8d       0                      0.0.0.0\r\n", "bg"+strconv.Itoa(1214+i), ls[i].Port)
+		}
 		return 0
 	}
 	wprintf(stdout, "                                                           Packets\r\n"+

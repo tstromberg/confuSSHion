@@ -87,11 +87,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUfw, "/usr/sbin/ufw", "/sbin/ufw")
 
 	// Debian / systemd administration commands.
-	debListeners := []solaris11.PortListener{
+	debListeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 446},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
-	}
+	}, PortListeners(e.webSockets())...)
 	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
@@ -148,6 +146,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), "/opt/kestra/kestra")
+	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")
 	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional")

@@ -16,12 +16,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/boa"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -683,3 +685,6 @@ func (r *paddedReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	return n, nil
 }
+
+// WebSites implements webapp.Host: the router's Boa web interface on port 80.
+func (*Env) WebSites() []webapp.Site { return boa.App{}.Sites() }

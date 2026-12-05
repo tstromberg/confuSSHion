@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native IBM AIX 7.3 commands.
@@ -98,6 +100,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/opt/freeware/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/opt/freeware/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), e.kestra.Dir+"/kestra")
+	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/ftp")
 	return cmds
 }
@@ -316,6 +322,7 @@ func cmdLslpp(_ context.Context, p *shell.Proc) int {
 	p.Printf("  bos.mp64                 7.3.2.1    COMMITTED  Base Operating System 64-bit MP\n")
 	p.Printf("  openssh.base.server     9.2.112.1   COMMITTED  Open Secure Shell Server\n")
 	p.Printf("  Java11_64.jre           11.0.24.0   COMMITTED  Java SDK 64-bit Java Runtime\n")
+	p.Printf("  Java21_64.jre           %-11s COMMITTED  Java SDK 64-bit Java Runtime\n", semeru21)
 	return 0
 }
 
@@ -432,7 +439,14 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 		p.Printf("root           1  0.0  0.0 1024  980      - A      Aug 08  0:12 /etc/init\n")
 		p.Printf("root     2621620  0.0  0.0 1840 1620      - A      Aug 08  0:04 /usr/sbin/syslogd\n")
 		p.Printf("root     3408124  0.0  0.0 3420 2840      - A      Aug 08  0:08 /usr/sbin/sshd -D\n")
-		p.Printf("root     %7d  0.4  3.9 1278412 1301240      - A      Aug 08 287:14 %s\n", e.mb.PID, e.mb.Cmdline())
+		now := time.Now()
+		ds := e.webDaemons()
+		for i := range ds {
+			d := &ds[i]
+			cpu := 100 * float64(d.CPU) / float64(max(now.Sub(d.Started), time.Second))
+			mem := 100 * float64(d.RSSKB) / (32768 * 1024)
+			p.Printf("%-8s %7d %4.1f %4.1f %d %d      - A      Aug 08 %s %s\n", d.User, d.PID, cpu, mem, d.VSZKB, d.RSSKB, psTime(d.CPU), d.Args)
+		}
 		for _, vp := range shell.ListProcs(p.Sh.FS) {
 			p.Printf("%-8s %7d  0.0  0.1 4096 2048      - A      Aug 08  0:00 %s\n", vp.User, vp.PID, vp.Args)
 		}
@@ -444,7 +458,11 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("    root  2621620        1   0   Aug 08      -  0:04 /usr/sbin/syslogd\n")
 	p.Printf("    root  3014880        1   0   Aug 08      -  0:02 /usr/sbin/cron\n")
 	p.Printf("    root  3408124        1   0   Aug 08      -  0:08 /usr/sbin/sshd -D\n")
-	p.Printf("    root  %7d        1   0   Aug 08      - 287:14 %s\n", e.mb.PID, e.mb.Cmdline())
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%8s %8d %8d   0   Aug 08      - %s %s\n", d.User, d.PID, d.PPID, psTime(d.CPU), d.Args)
+	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%8s %8d %8d   0   Aug 08      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, vp.Args)
 	}
@@ -463,7 +481,11 @@ func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
 	p.Printf("sshd        3408124   0.2   2.8 root\n")
 	p.Printf("syslogd     2621620   0.1   1.6 root\n")
 	p.Printf("cron        3014880   0.0   1.2 root\n")
-	p.Printf("java        %7d   0.4 1248.4 root\n", e.mb.PID)
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%-11s %7d   %.1f %6.1f %s\n", d.Comm, d.PID, float64(d.PID%5)/10, float64(d.RSSKB)/1024, d.User)
+	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-11s %7d   0.1   2.0 %s\n", path.Base(vp.Cmd), vp.PID, vp.User)
 	}
@@ -510,8 +532,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp        0      0  *.80                   *.*                    LISTEN\n")
-	p.Printf("tcp        0      0  *.443                  *.*                    LISTEN\n")
+	lns := webapp.Listeners(e.webDaemons())
+	for i := range lns {
+		l := &lns[i]
+		p.Printf("tcp        0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
+	}
 	p.Printf("tcp4       0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".50114")
 	return 0
 }

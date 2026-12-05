@@ -40,6 +40,14 @@ type Service struct {
 
 func (s Service) cmdline() string { return strings.TrimSpace(s.Exec + " " + s.Args) }
 
+// redirect sends a backgrounded command's output to LogFile, or discards it.
+func (s Service) redirect() string {
+	if s.LogFile == "" {
+		return " >/dev/null 2>&1"
+	}
+	return " >> " + s.LogFile + " 2>&1"
+}
+
 // Write adds the service's init files: the unit, rc script, manifest, or
 // startup procedure, and whatever enables it at boot.
 func (s Service) Write(f *Files) {
@@ -55,12 +63,12 @@ func (s Service) Write(f *Files) {
 	case AIXInittab:
 		s.writeAIX(f)
 	case HaikuLaunch:
-		env := ""
+		envSetup := ""
 		if s.EnvFile != "" {
-			env = "\tenv " + s.EnvFile + "\n"
+			envSetup = "\tenv " + s.EnvFile + "\n"
 		}
 		f.File("/boot/home/config/settings/launch/"+s.Name, s.User, s.Group, 0o644,
-			"job "+s.Name+" {\n\tlaunch "+s.cmdline()+"\n"+env+"\tlegacy\n}\n")
+			"job "+s.Name+" {\n\tlaunch "+s.cmdline()+"\n"+envSetup+"\tlegacy\n}\n")
 	case WindowsService:
 		s.writeWinSW(f)
 	case OpenVMSStartup:
@@ -94,16 +102,20 @@ func (s Service) writeSystemd(f *Files) {
 // daemon(8) on FreeBSD, or in the background on NetBSD.
 func (s Service) writeRCSubr(f *Files) {
 	rcName := strings.ReplaceAll(s.Name, "-", "_")
-	env := ""
+	envSetup := ""
 	if s.EnvFile != "" {
-		env = "set -a; . " + s.EnvFile + "; set +a; "
+		envSetup = "set -a; . " + s.EnvFile + "; set +a; "
+	}
+	logOpt := ""
+	if s.LogFile != "" {
+		logOpt = " -o " + s.LogFile
 	}
 	script, group := "/usr/local/etc/rc.d/"+s.Name, "wheel"
 	body := "pidfile=/var/run/" + s.Name + ".pid\nprocname=" + s.Exec + "\ncommand=/usr/sbin/daemon\n" +
-		"command_args=\"-f -p ${pidfile} -o " + s.LogFile + " /bin/sh -c '" + env + "cd " + s.Dir + " && exec " + s.cmdline() + "'\"\n"
+		"command_args=\"-f -p ${pidfile}" + logOpt + " /bin/sh -c '" + envSetup + "cd " + s.Dir + " && exec " + s.cmdline() + "'\"\n"
 	if s.Init == NetBSDRC {
 		script = "/etc/rc.d/" + s.Name
-		body = "command=" + s.Exec + "\ncommand_args=\"" + s.Args + " >>" + s.LogFile + " 2>&1 &\"\n" +
+		body = "command=" + s.Exec + "\ncommand_args=\"" + s.Args + s.redirect() + " &\"\n" +
 			s.Name + "_user=" + s.User + "\n"
 	}
 	f.File(script, "root", group, 0o555, "#!/bin/sh\n#\n# PROVIDE: "+rcName+"\n# REQUIRE: LOGIN\n# KEYWORD: shutdown\n\n"+
@@ -126,7 +138,7 @@ func (s Service) writeOpenBSD(f *Files) {
 	}
 	f.File("/etc/rc.d/"+s.Name, "root", "wheel", 0o555, "#!/bin/ksh\n\ndaemon=\""+s.Exec+"\"\n"+
 		"daemon_flags=\""+s.Args+"\"\ndaemon_user="+s.User+"\ndaemon_logger=daemon.info\n\n. /etc/rc.d/rc.subr\n\n"+
-		"pexp=\"${daemon} .*"+s.Match+".*\"\nrc_bg=YES\nrc_reload=NO\n\n"+pre+"rc_cmd $1\n")
+		"pexp=\".*"+s.Match+".*\"\nrc_bg=YES\nrc_reload=NO\n\n"+pre+"rc_cmd $1\n")
 	f.addPkgScript(s.Name)
 }
 
@@ -176,22 +188,22 @@ func (s Service) writeSMF(f *Files) {
   </service>
 </service_bundle>
 `)
-	env := ""
+	envSetup := ""
 	if s.EnvFile != "" {
-		env = "set -a\n. " + s.EnvFile + "\nset +a\n\n"
+		envSetup = "set -a\n. " + s.EnvFile + "\nset +a\n\n"
 	}
-	f.File("/lib/svc/method/"+s.Name, "root", "bin", 0o555, "#!/sbin/sh\n. /lib/svc/share/smf_include.sh\n\n"+env+
-		s.cmdline()+" >> "+s.LogFile+" 2>&1 &\nexit $SMF_EXIT_OK\n")
+	f.File("/lib/svc/method/"+s.Name, "root", "bin", 0o555, "#!/sbin/sh\n. /lib/svc/share/smf_include.sh\n\n"+envSetup+
+		s.cmdline()+s.redirect()+" &\nexit $SMF_EXIT_OK\n")
 }
 
 func (s Service) writeAIX(f *Files) {
-	env := ""
+	envSetup := ""
 	if s.EnvFile != "" {
-		env = "\tset -a; . " + s.EnvFile + "; set +a\n"
+		envSetup = "\tset -a; . " + s.EnvFile + "; set +a\n"
 	}
 	script := "/etc/rc.d/init.d/" + s.Name
 	f.File(script, "root", "system", 0o755, "#!/usr/bin/ksh\n# "+s.Description+"\n\ncase \"$1\" in\n"+
-		"start)\n"+env+"\tcd "+s.Dir+" && nohup "+s.cmdline()+" >> "+s.LogFile+" 2>&1 &\n\t;;\n"+
+		"start)\n"+envSetup+"\tcd "+s.Dir+" && nohup "+s.cmdline()+s.redirect()+" &\n\t;;\n"+
 		"stop)\n\tkill $(ps -eo pid,args | awk '/"+s.Match+"/ && !/awk/ {print $1}')\n\t;;\n"+
 		"*)\n\techo \"Usage: $0 {start|stop}\"\n\texit 1\n\t;;\nesac\n")
 	f.Link("/etc/rc.d/rc2.d/S99"+s.Name, script)
@@ -215,19 +227,23 @@ func (s Service) writeWinSW(f *Files) {
 func (s Service) writeVMS(f *Files) {
 	name := strings.ToUpper(s.Name)
 	run := strings.ToUpper(strings.TrimRight(s.Dir, "/") + "/" + name + "_RUN.COM")
-	env := ""
+	envSetup := ""
 	if s.EnvFile != "" {
-		env = "$ @" + s.EnvFile + "\r\n"
+		envSetup = "$ @" + s.EnvFile + "\r\n"
 	}
 	f.File(run, s.User, s.Group, 0o750, "$! Run by "+name+"$STARTUP.COM in a detached process\r\n"+
-		"$ SET NOON\r\n$ SET PROCESS/PARSE_STYLE=EXTENDED\r\n"+env+"$ SET DEFAULT "+s.Dir+"\r\n$ "+s.cmdline()+"\r\n$ EXIT\r\n")
+		"$ SET NOON\r\n$ SET PROCESS/PARSE_STYLE=EXTENDED\r\n"+envSetup+"$ SET DEFAULT "+s.Dir+"\r\n$ "+s.cmdline()+"\r\n$ EXIT\r\n")
+	log := s.LogFile
+	if log == "" {
+		log = "NLA0:"
+	}
 	privs := "NETMBX,TMPMBX"
 	if s.Privileged {
 		privs += ",SYSPRV"
 	}
 	f.File("/SYS$SYSROOT/SYSMGR/"+name+"$STARTUP.COM", f.Owner, f.Group, 0o750, "$! Start "+s.Description+"\r\n"+
 		"$ RUN/DETACHED/PROCESS_NAME=\""+name+"\"/UIC=["+strings.ToUpper(s.User)+"]/PRIVILEGES=("+privs+") -\r\n"+
-		"      /INPUT="+run+"/OUTPUT="+s.LogFile+"/ERROR="+s.LogFile+" -\r\n"+
+		"      /INPUT="+run+"/OUTPUT="+log+"/ERROR="+log+" -\r\n"+
 		"      /WORKING_SET=65536/MAXIMUM_WORKING_SET=262144/PAGE_FILE=4000000 SYS$SYSTEM:LOGINOUT.EXE\r\n$ EXIT\r\n")
 	f.InsertBefore("/SYS$SYSROOT/SYSMGR/SYSTARTUP_VMS.COM", "$ EXIT", "$ @SYS$MANAGER:"+name+"$STARTUP.COM\r\n")
 }

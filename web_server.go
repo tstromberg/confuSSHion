@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"errors"
-	"io"
+	"fmt"
 	"log"
 	"net"
-	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,59 +16,81 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webtrap"
 )
 
-// startWebDecoy serves the web decoy over HTTP on httpPort and over HTTPS on
-// httpsPort (0 disables either), using the systemd-passed listener for a port
-// when there is one. The decoy answers as whatever the active persona runs:
-// Metabase on personas that have it, otherwise the Netlink GPON router UI.
-func startWebDecoy(ctx context.Context, h *holodeck.Holodeck, host string, httpPort, httpsPort int, httpLn, httpsLn net.Listener) {
-	handler := webtrap.NewNetlinkGPON(h)
-	serve := func(port int, ln net.Listener, tlsCfg *tls.Config) {
-		if port <= 0 && ln == nil {
-			return
+// parseWebPorts maps each decoy listen port to the persona port it serves.
+// --web-port and --web-tls-port keep their meaning: the persona's port 80
+// and 443. --web-ports lists more, each PORT or LISTEN:PERSONA.
+func parseWebPorts(httpPort, httpsPort int, list string) (map[int]int, error) {
+	ports := map[int]int{}
+	add := func(listen, persona int) error {
+		if listen <= 0 || listen > 65535 || persona <= 0 || persona > 65535 {
+			return fmt.Errorf("invalid web port %d:%d", listen, persona)
 		}
-		srv := &http.Server{
-			Addr:              net.JoinHostPort(host, strconv.Itoa(port)),
-			Handler:           handler,
-			TLSConfig:         tlsCfg,
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      30 * time.Second,
-			IdleTimeout:       60 * time.Second,
-			ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake noise from scanners
+		if _, dup := ports[listen]; dup {
+			return fmt.Errorf("web port %d given twice", listen)
 		}
+		ports[listen] = persona
+		return nil
+	}
+	if httpPort > 0 {
+		if err := add(httpPort, 80); err != nil {
+			return nil, err
+		}
+	}
+	if httpsPort > 0 {
+		if err := add(httpsPort, 443); err != nil {
+			return nil, err
+		}
+	}
+	for item := range strings.SplitSeq(list, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		l, p, mapped := strings.Cut(item, ":")
+		listen, err := strconv.Atoi(l)
+		if err != nil {
+			return nil, fmt.Errorf("web port %q: %w", item, err)
+		}
+		persona := listen
+		if mapped {
+			if persona, err = strconv.Atoi(p); err != nil {
+				return nil, fmt.Errorf("web port %q: %w", item, err)
+			}
+		}
+		if err := add(listen, persona); err != nil {
+			return nil, err
+		}
+	}
+	return ports, nil
+}
+
+// startWebDecoy serves, on each listen port in ports, whatever web
+// application the active persona runs on the port it maps to, using the
+// systemd-passed listener for a port when there is one.
+func startWebDecoy(ctx context.Context, h *holodeck.Holodeck, host string, ports map[int]int, lns map[int]net.Listener, certDir string) {
+	tlsCfg := personaTLSConfig(h, certDir)
+	for listen, persona := range ports {
 		go func() {
-			<-ctx.Done()
-			shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_ = srv.Shutdown(shutCtx) //nolint:errcheck // best-effort shutdown
-		}()
-		go func() {
-			var err error
+			ln := lns[listen]
 			if ln == nil {
-				if ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", srv.Addr); err != nil {
+				var err error
+				if ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(listen))); err != nil {
 					log.Printf("web decoy: %v", err)
 					return
 				}
 			}
-			scheme := "http"
-			if tlsCfg != nil {
-				scheme = "https"
-				ln = tls.NewListener(ln, tlsCfg)
-			}
-			log.Printf("Listening on %s for %s decoy traffic...", ln.Addr(), scheme)
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Printf("%s decoy server error: %v", scheme, err)
+			log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), persona)
+			srv := &webtrap.Server{Runner: h, Port: persona}
+			if err := srv.Serve(ctx, ln, tlsCfg); err != nil {
+				log.Printf("web decoy on %s: %v", ln.Addr(), err)
 			}
 		}()
 	}
-	serve(httpPort, httpLn, nil)
-	serve(httpsPort, httpsLn, personaTLSConfig(h))
 }
 
-// personaTLSConfig presents a self-signed certificate for the active
-// persona's hostname, as a freshly installed server would, minting one the
-// first time each persona is seen.
-func personaTLSConfig(h *holodeck.Holodeck) *tls.Config {
+// personaTLSConfig presents, for the active persona's hostname, the
+// keytool-made certificate a Java server's admin would have installed. Each
+// is created once and kept in certDir, so restarts present the same one.
+func personaTLSConfig(h *holodeck.Holodeck, certDir string) *tls.Config {
 	var mu sync.Mutex
 	certs := map[string]*tls.Certificate{} // by hostname; personas are few
 	return &tls.Config{
@@ -80,12 +102,19 @@ func personaTLSConfig(h *holodeck.Holodeck) *tls.Config {
 			if c, ok := certs[host]; ok {
 				return c, nil
 			}
-			cfg, err := webtrap.SelfSignedTLSConfig(host)
+			name := strings.Map(func(r rune) rune {
+				if r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+					return r
+				}
+				return '_'
+			}, host)
+			c, err := webtrap.KeytoolCertificate(filepath.Join(certDir, "web_tls_"+name+".pem"), host, time.Now().AddDate(0, 0, -61))
 			if err != nil {
+				log.Printf("web decoy certificate for %s: %v", host, err)
 				return nil, err
 			}
-			certs[host] = &cfg.Certificates[0]
-			return certs[host], nil
+			certs[host] = c
+			return c, nil
 		},
 	}
 }

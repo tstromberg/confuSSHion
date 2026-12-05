@@ -18,6 +18,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
+	"github.com/tstromberg/confuSSHion/pkg/movabletype"
+	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -63,6 +65,8 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	mb         *metabase.App
+	next       *nextjs.App
+	mt         *movabletype.App
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -88,7 +92,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		MemoryMB:  8192,
 	}
 	e.applyPersona(nodes)
-	e.addMetabase(nodes)
+	e.addWebApps(nodes)
 	e.Users = []env.User{
 		{Name: "user", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "root", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},

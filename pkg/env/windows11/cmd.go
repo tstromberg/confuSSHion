@@ -19,6 +19,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 type cmdSession struct {
@@ -344,8 +345,14 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdCertutil(ctx, args[1:], stdout, stderr)
 	case "curl":
 		return s.cmdCurl(ctx, args[1:], stdout, stderr)
-	case "java", "java.exe":
-		return s.cmdJava(args[1:], stdout, stderr)
+	case "java":
+		return s.cmdJava(rawName, args[1:], stdout, stderr)
+	case "node":
+		return s.cmdNode(args[1:], stdout, stderr)
+	case "httpd":
+		return s.cmdHttpd(args[1:], stdout, stderr)
+	case "perl":
+		return s.cmdPerl(args[1:], stdout)
 	case "bitsadmin":
 		return s.cmdBitsadmin(ctx, args[1:], stdout, stderr)
 	case "powershell", "pwsh":
@@ -813,15 +820,19 @@ func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
 }
 
 func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
-	wprintf(stdout, "\r\nActive Connections\r\n\r\n"+
-		"  Proto  Local Address          Foreign Address        State           PID\r\n"+
-		"  TCP    0.0.0.0:22             0.0.0.0:0              LISTENING       2812\r\n"+
-		"  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       %[2]d\r\n"+
-		"  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1024\r\n"+
-		"  TCP    0.0.0.0:443            0.0.0.0:0              LISTENING       %[2]d\r\n"+
-		"  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4\r\n"+
-		"  TCP    0.0.0.0:3389           0.0.0.0:0              LISTENING       1940\r\n"+
-		"  TCP    %-22[1]s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22", s.env.mb.PID)
+	type listener struct{ port, pid int }
+	ls := []listener{{22, 2812}, {135, 1024}, {445, 4}, {3389, 1940}}
+	web := webapp.Listeners(s.env.webDaemons())
+	for i := range web {
+		ls = append(ls, listener{web[i].Port, web[i].Daemon.PID})
+	}
+	slices.SortFunc(ls, func(a, b listener) int { return a.port - b.port })
+	wprint(stdout, "\r\nActive Connections\r\n\r\n"+
+		"  Proto  Local Address          Foreign Address        State           PID\r\n")
+	for _, l := range ls {
+		wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", "0.0.0.0:"+strconv.Itoa(l.port), l.pid)
+	}
+	wprintf(stdout, "  TCP    %-22s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22")
 	return 0
 }
 
@@ -851,11 +862,20 @@ func (s *cmdSession) winProcs() []winProc {
 		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K", user: sysUser},
 		{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser},
 		{name: "sshd.exe", pid: 2812, session: "Services", mem: "12,480 K", user: sysUser},
-		{name: "metabase-service.exe", pid: metabaseWrapperPID, session: "Services", mem: "21,904 K", user: sysUser},
-		{name: "java.exe", pid: s.env.mb.PID, session: "Services", mem: "1,284,512 K", user: sysUser},
-		{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K", user: sessionUser},
-		{name: "cmd.exe", pid: 5120, session: "Console", mem: "5,180 K", user: sessionUser},
 	}
+	for _, svc := range s.env.webServices() {
+		if svc.wrapper != "" {
+			rows = append(rows, winProc{name: svc.wrapper, pid: svc.wrapperPID, session: "Services", mem: "21,904 K", user: sysUser})
+		}
+	}
+	ds := s.env.webDaemons()
+	for i := range ds {
+		rows = append(rows, winProc{name: imageName(ds[i].Comm), pid: ds[i].PID, session: "Services", mem: memK(ds[i].RSSKB), user: sysUser})
+	}
+	rows = append(rows,
+		winProc{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K", user: sessionUser},
+		winProc{name: "cmd.exe", pid: 5120, session: "Console", mem: "5,180 K", user: sessionUser},
+	)
 	for _, vp := range shell.ListProcs(s.fsys) {
 		procUser := strings.TrimSpace(vp.User)
 		if procUser == "" {
@@ -1489,14 +1509,18 @@ func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
 				"        STATE              : 4  RUNNING\r\n")
 			return 0
 		}
-		const metabaseSvc = "\r\nSERVICE_NAME: metabase\r\nDISPLAY_NAME: Metabase\r\n" +
-			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n" +
-			"        STATE              : 4  RUNNING\r\n"
-		if len(args) >= 2 && strings.EqualFold(args[1], "metabase") {
-			wprint(stdout, metabaseSvc)
-			return 0
+		var web strings.Builder
+		for _, svc := range s.env.webServices() {
+			entry := "\r\nSERVICE_NAME: " + svc.name + "\r\nDISPLAY_NAME: " + svc.display + "\r\n" +
+				"        TYPE               : 10  WIN32_OWN_PROCESS\r\n" +
+				"        STATE              : 4  RUNNING\r\n"
+			if len(args) >= 2 && strings.EqualFold(args[1], svc.name) {
+				wprint(stdout, entry)
+				return 0
+			}
+			web.WriteString(entry)
 		}
-		wprint(stdout, metabaseSvc+"\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
+		wprint(stdout, web.String()+"\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
 			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
 			"        STATE              : 4  RUNNING\r\n\r\n"+
 			"SERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+

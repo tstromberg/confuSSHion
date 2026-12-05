@@ -1,66 +1,10 @@
-package webtrap
+package nextjs
 
 import (
-	"context"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strings"
-
-	"k8s.io/klog/v2"
 )
-
-// nextBuildID is the build the decoy's Flight responses claim to be from.
-const nextBuildID = "qX3m9vL2kTzR8wYpN4cHd"
-
-// handleNextJSRSC answers React Server Function calls (any POST carrying a
-// Next-Action header), the entry point of React2Shell (CVE-2025-55182,
-// CVE-2025-66478). Exploits smuggle server-side JavaScript in the Flight
-// form body that runs child_process; the command is read out as text, never
-// evaluated, and run in the persona's simulated shell. When the payload
-// reports its result through a NEXT_REDIRECT digest, as scanners use to
-// confirm the bug, the answer carries the output the same way.
-func handleNextJSRSC(ctx context.Context, r *http.Request, body []byte, run Runner) (Response, bool) {
-	if r.Method != http.MethodPost || r.Header.Get("Next-Action") == "" {
-		return Response{}, false
-	}
-	src := unescapeJS(string(body))
-	cmd := nodeCommand(src)
-	klog.Infof("nextjs server action from=%s path=%s action=%q cmd=%q", r.RemoteAddr, r.URL.Path, r.Header.Get("Next-Action"), cmd)
-
-	var out string
-	if run != nil {
-		res := run.Exec(ctx, buildExecRequest(r, body, "", "http/nextjs-rsc", r.Method+" "+r.URL.RequestURI(), cmd))
-		out = strings.TrimSpace(res.Stdout)
-	}
-
-	headers := map[string]string{
-		"Server":        "", // Next.js sends none
-		"X-Powered-By":  "Next.js",
-		"Vary":          "RSC, Next-Router-State-Tree, Next-Router-Prefetch, Accept-Encoding",
-		"Cache-Control": "no-store, must-revalidate",
-	}
-	if digest, ok := redirectDigest(src, out); ok {
-		// NEXT_REDIRECT;<type>;<url>;<status>;
-		parts := strings.Split(digest, ";")
-		if len(parts) >= 3 {
-			headers["X-Action-Redirect"] = parts[2] + ";" + parts[1]
-		}
-		return Response{
-			Status:      http.StatusSeeOther,
-			ContentType: "text/x-component",
-			Headers:     headers,
-			Body:        `0:{"a":"$@1","f":"","b":"` + nextBuildID + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n",
-		}, true
-	}
-	// Production builds hide server errors behind an opaque digest.
-	return Response{
-		Status:      http.StatusInternalServerError,
-		ContentType: "text/x-component",
-		Headers:     headers,
-		Body:        `0:{"a":"$@1","f":"","b":"` + nextBuildID + `"}` + "\n" + `1:E{"digest":"2971658870"}` + "\n",
-	}, true
-}
 
 // unescapeJS undoes the JSON and JavaScript string escaping that wraps code
 // in a Flight body, so quotes around a command can be found.

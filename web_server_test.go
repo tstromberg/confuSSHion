@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
@@ -34,7 +35,11 @@ func TestWebDecoyServesPersonaMetabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWebDecoy(ctx, h, "127.0.0.1", 0, 0, httpLn, httpsLn)
+	unusedLn, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startWebDecoy(ctx, h, "127.0.0.1", map[int]int{1: 80, 2: 443, 3: 9}, map[int]net.Listener{1: httpLn, 2: httpsLn, 3: unusedLn}, t.TempDir())
 
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // the decoy certificate is self-signed
@@ -55,9 +60,20 @@ func TestWebDecoyServesPersonaMetabase(t *testing.T) {
 			t.Errorf("GET %s => %d %.120q, %v", u, resp.StatusCode, body, err)
 		}
 		if resp.TLS != nil {
-			if cn := resp.TLS.PeerCertificates[0].Subject.CommonName; cn != "bi-prod-02" {
-				t.Errorf("certificate CN = %q, want the persona hostname", cn)
+			c := resp.TLS.PeerCertificates[0]
+			if c.Subject.CommonName != "bi-prod-02" || c.Subject.Organization[0] != "Unknown" || c.PublicKeyAlgorithm != x509.RSA {
+				t.Errorf("certificate = %v %v, want keytool's RSA for the persona hostname", c.Subject, c.PublicKeyAlgorithm)
 			}
+		}
+	}
+
+	// A plain request to the TLS port, or one to a port the persona leaves
+	// unused, is dropped rather than answered.
+	for _, ln := range []net.Listener{httpsLn, unusedLn} {
+		resp, err := http.Get("http://" + ln.Addr().String() + "/")
+		if err == nil {
+			resp.Body.Close() //nolint:errcheck // test
+			t.Errorf("plain GET to %s => %d, want the connection dropped", ln.Addr(), resp.StatusCode)
 		}
 	}
 }

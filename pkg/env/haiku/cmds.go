@@ -3,6 +3,7 @@ package haiku
 import (
 	"context"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native Haiku OS commands keyed by resolved path.
@@ -82,6 +84,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "curl")
 	cmds[e.mb.Java] = e.mb.JavaCommand()
+	cmds[e.next.Node] = e.next.NodeCommand()
+	cmds[e.mt.Httpd] = e.mt.HttpdCommand()
 	reg(e.cmdOutboundStub, "scp", "ssh", "telnet", "nc")
 
 	return cmds
@@ -249,7 +253,11 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("204  204    user     /boot/system/Tracker\n")
 	p.Printf("218  218    user     /boot/system/Deskbar\n")
 	p.Printf("312  312    user     /boot/system/bin/sshd -D\n")
-	p.Printf("%-4d %-6d %-8s %s\n", e.mb.PID, e.mb.PID, e.mb.User, e.mb.Cmdline())
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%-4d %-6d %-8s %s\n", d.PID, d.PID, d.User, d.Args)
+	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-4d %-6d %-8s %s\n", vp.PID, vp.PID, vp.User, vp.Args)
 	}
@@ -271,7 +279,11 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("   176    176   0.1%%     0.21s     0.11s  net_server\n")
 	p.Printf("   204    204   0.1%%     0.32s     0.09s  Tracker\n")
 	p.Printf("   312    312   0.1%%     0.08s     0.04s  sshd\n")
-	p.Printf("%6d %6d   0.6%%  9204.17s   611.40s  java\n", e.mb.PID, e.mb.PID)
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		p.Printf("%6d %6d   0.1%% %8.2fs %8.2fs  %s\n", d.PID, d.PID, d.CPU.Seconds(), d.CPU.Seconds()/15, d.Comm)
+	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%6d %6d   0.1%%     0.02s     0.01s  %s\n", vp.PID, vp.PID, path.Base(vp.Cmd))
 	}
@@ -408,8 +420,11 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State\n")
 	p.Printf("tcp        0      0 *:22                    *:*                     LISTEN\n")
-	p.Printf("tcp        0      0 *:80                    *:*                     LISTEN\n")
-	p.Printf("tcp        0      0 *:443                   *:*                     LISTEN\n")
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		p.Printf("tcp        0      0 %-23s *:*                     LISTEN\n", "*:"+strconv.Itoa(l.Port))
+	}
 	p.Printf("tcp        0      0 %-23s 10.48.2.2:54112         ESTABLISHED\n", e.Config.IPv4+":22")
 	return 0
 }

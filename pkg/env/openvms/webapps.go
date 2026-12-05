@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
+	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -22,6 +24,28 @@ const javaSetup = "/SYS$COMMON/OPENJDK$17/COM/OPENJDK$17_SETUP.COM"
 
 // metabaseUser is the account the detached METABASE process runs under.
 var metabaseUser = env.User{Name: "METABASE", Group: "METABASE", Home: "/DSA0/METABASE", Shell: "DCL", UID: 300, GID: 300}
+
+// apacheUser is the account VSI's Apache web server runs as, and so the
+// CGI scripts it starts.
+var apacheUser = env.User{Name: "APACHE$WWW", Group: "APACHE$WWW", Home: "/SYS$COMMON/APACHE", Shell: "DCL", UID: 301, GID: 301}
+
+// apacheStartup is VSI Apache's startup procedure, run from SYSTARTUP_VMS.COM.
+const apacheStartup = "/SYS$SYSROOT/SYS$STARTUP/APACHE$STARTUP.COM"
+
+// vmsProcess is a web application process as SHOW SYSTEM names it.
+type vmsProcess struct {
+	name string
+	d    webapp.Daemon
+}
+
+// addWebApps installs the web applications this node serves: Metabase on
+// VSI OpenJDK 17 (80, 443) and VSI's Apache port with an unfinished Movable
+// Type on VSI Perl (8000), each as a detached process started at boot under
+// its own UAF account.
+func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
+	e.addMetabase(nodes)
+	e.addApache(nodes)
+}
 
 // addMetabase installs Metabase on VSI OpenJDK 17 as a detached process
 // started at boot, with its own UAF account.
@@ -63,11 +87,69 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 	}
 }
 
+// addApache installs VSI's Apache web server (CSWS) serving Movable Type's
+// CGI scripts on port 8000.
+func (e *Env) addApache(nodes map[string]*vfs.Node) {
+	e.Users = append(e.Users, apacheUser)
+	installed := e.BootTime.AddDate(0, 0, -64)
+	e.mt = movabletype.New(&movabletype.Install{
+		Started:      e.BootTime.Add(1*time.Minute + 38*time.Second),
+		Hostname:     strings.ToLower(e.Config.Hostname),
+		ServerHeader: "Apache/2.4.58 (OpenVMS)",
+		HttpdBuilt:   "Feb 22 2024 10:31:05",
+		Httpd:        "/SYS$COMMON/APACHE/APACHE$HTTPD_SHR.EXE",
+		Comm:         apacheUser.Name,
+		User:         apacheUser.Name,
+		Group:        apacheUser.Group,
+		RootGroup:    "SYSTEM",
+		ConfFile:     "/SYS$COMMON/APACHE/CONF/MT.CONF",
+		CGIDir:       "/SYS$COMMON/APACHE/CGI-BIN/MT",
+		StaticDir:    "/SYS$COMMON/APACHE/HTDOCS/MT-STATIC",
+		DocRoot:      "/SYS$COMMON/APACHE/HTDOCS",
+		Perl:         "/perl_root/perl",
+		PIDs:         []int{0x20200130, 0x20200131, 0x20200132},
+		Port:         8000,
+		Init:         webapp.OpenVMSStartup,
+	})
+	e.mt.Seed(nodes, installed)
+
+	files := webapp.Files{Nodes: nodes, Owner: "SYSTEM", Group: "SYSTEM", MTime: installed}
+	files.File("/SYS$COMMON/APACHE/CONF/HTTPD.CONF", "SYSTEM", "SYSTEM", 0o644,
+		"ServerRoot \"/apache$root\"\nUser APACHE$WWW\nGroup APACHE$WWW\nServerName "+strings.ToLower(e.Config.Hostname)+"\n"+
+			"DocumentRoot \"/apache$common/htdocs\"\nErrorLog logs/error_log\nLogLevel warn\nInclude /apache$common/conf/mt.conf\n")
+	files.File(apacheStartup, "SYSTEM", "SYSTEM", 0o750, "$! VSI Apache Web Server startup\r\n"+
+		"$ DEFINE/SYSTEM/EXECUTIVE APACHE$ROOT SYS$COMMON:[APACHE.]/TRANSLATION=CONCEALED\r\n"+
+		"$ DEFINE/SYSTEM/EXECUTIVE APACHE$COMMON APACHE$ROOT:[000000]\r\n"+
+		"$ RUN/DETACHED/PROCESS_NAME=\"APACHE$WWW\"/UIC=[APACHE$WWW]/PRIVILEGES=(NETMBX,TMPMBX) -\r\n"+
+		"      /INPUT=NL:/OUTPUT=APACHE$COMMON:[LOGS]APACHE$SERVER.LOG APACHE$COMMON:[000000]APACHE$HTTPD_SHR.EXE\r\n$ EXIT\r\n")
+	files.InsertBefore("/SYS$SYSROOT/SYSMGR/SYSTARTUP_VMS.COM", "$ EXIT", "$ @SYS$STARTUP:APACHE$STARTUP.COM\r\n")
+}
+
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
 // WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site { return e.mb.Sites() }
+func (e *Env) WebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
+
+// webDaemons returns the web applications' processes.
+func (e *Env) webDaemons() []webapp.Daemon {
+	return append([]webapp.Daemon{e.mb.Daemon()}, e.mt.Daemons()...)
+}
+
+// webProcesses names webDaemons as SHOW SYSTEM does: by process name, with
+// Apache's worker processes numbered after the parent's.
+func (e *Env) webProcesses() []vmsProcess {
+	procs := []vmsProcess{{name: "METABASE", d: e.mb.Daemon()}}
+	ds := e.mt.Daemons()
+	for i := range ds {
+		name := apacheUser.Name
+		if i > 0 {
+			name += strconv.Itoa(i)
+		}
+		procs = append(procs, vmsProcess{name: name, d: ds[i]})
+	}
+	return procs
+}
 
 func (e *Env) transfer() solaris11.TransferConfig {
 	host := strings.ToLower(e.Config.Hostname)
@@ -78,8 +160,8 @@ func (e *Env) transfer() solaris11.TransferConfig {
 	}
 }
 
-// download fetches rawURL, answering requests for this node from the local
-// Metabase rather than the network.
+// download fetches rawURL, answering requests for this node from its own web
+// applications rather than the network.
 func (e *Env) download(ctx context.Context, rawURL, userAgent string) (*fetch.Response, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -96,6 +178,23 @@ func (e *Env) offline(rawURL string) bool {
 	}
 	u, err := url.Parse(rawURL)
 	return err != nil || !e.transfer().IsLocal(u.Hostname())
+}
+
+// cmdHTTPD is the HTTPD foreign command VSI Apache's login procedure defines.
+func (s *dclSession) cmdHTTPD(args []string, stdout, stderr io.Writer) int {
+	for _, a := range args {
+		switch strings.ToLower(a) {
+		case "-v", "-V":
+			wprintf(stdout, "Server version: %s\r\nServer built:   %s\r\n", s.env.mt.ServerHeader, s.env.mt.HttpdBuilt)
+			return 0
+		case "-t":
+			wprint(stderr, "Syntax OK\r\n")
+			return 0
+		}
+	}
+	wprintf(stderr, "(SYSTEM-F-DUPLNAM)duplicate name: AH00072: make_sock: could not bind to address 0.0.0.0:%d\r\n"+
+		"no listening sockets available, shutting down\r\nAH00015: Unable to open logs\r\n", s.env.mt.Port)
+	return 1
 }
 
 // cmdJava is the java foreign command defined by the OpenJDK setup

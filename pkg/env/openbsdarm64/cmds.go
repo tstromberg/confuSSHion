@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native OpenBSD 8.0 arm64 commands keyed by
@@ -97,6 +98,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), e.kestra.Dir+"/kestra")
+	reg(e.next.NodeCommand(), e.next.Node)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
@@ -392,8 +397,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto   Recv-Q Send-Q  Local Address          Foreign Address        TCP-State\n")
 	p.Printf("tcp          0      0  *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp          0      0  *.80                   *.*                    LISTEN\n")
-	p.Printf("tcp          0      0  *.443                  *.*                    LISTEN\n")
+	lns := webapp.Listeners(e.webDaemons())
+	for i := range lns {
+		l := &lns[i]
+		p.Printf("tcp          0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
+	}
 	p.Printf("tcp          0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".49182")
 	p.Printf("tcp6         0      0  *.22                   *.*                    LISTEN\n")
 	return 0
@@ -467,7 +475,7 @@ func obsdPFStatus(enabled bool) string {
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "ls" {
-		p.Printf("cron\nmetabase\nntpd\npflogd\nslaacd\nsshd\nsyslogd\n")
+		p.Printf("apache2\ncron\nkestra\nmetabase\nntpd\npflogd\nportal\nslaacd\nsshd\nsyslogd\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[1] == "check" {
@@ -479,9 +487,12 @@ func cmdRcctl(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
+	p.Printf("apache-httpd-%s apache HTTP server\n", apacheVersion)
 	p.Printf("bash-5.2.37         GNU Bourne Again Shell\n")
 	p.Printf("curl-8.15.0         transfer files with URL syntax\n")
 	p.Printf("jdk-17.0.13.11.1v0  OpenJDK Software Development Kit v17\n")
+	p.Printf("jdk-21.0.8.9.1v0    OpenJDK Software Development Kit v21\n")
+	p.Printf("node-%s       JavaScript runtime built on Chrome's V8 JavaScript engine\n", strings.TrimPrefix(nodeVersion, "v"))
 	p.Printf("quirks-7.82         exceptions to pkg_add rules\n")
 	p.Printf("wget-1.25.0         retrieve files from the web via HTTP, HTTPS and FTP\n")
 	return 0
@@ -507,9 +518,13 @@ func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 		{PID: 268, Cmd: "pflogd", Args: "pflogd: [running]"},
 		{PID: 388, Cmd: "ntpd", Args: "ntpd: ntp engine"},
 		{PID: 412, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
-		{PID: e.mb.PID, Cmd: "java", Args: e.mb.Cmdline()},
 		{PID: 456, Cmd: "cron", Args: "/usr/sbin/cron"},
 		{PID: p.Sh.PID, Cmd: "ksh", Args: "-ksh (ksh)"},
+	}
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		procs = append(procs, solaris11.ProcessInfo{PID: d.PID, Cmd: d.Comm, Args: d.Args})
 	}
 	return solaris11.RunPgrepPkill(p, procs)
 }
@@ -522,7 +537,15 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("_pflogd    268  0.0  0.0   880  1120 ??  Sp     %-6s     0:02.18 pflogd: [running]\n", boot)
 	p.Printf("_ntp       388  0.0  0.1  1180  1940 ??  Sp     %-6s     0:08.91 ntpd: ntp engine\n", boot)
 	p.Printf("root       412  0.0  0.1  1620  2840 ??  Is     %-6s     0:04.12 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
-	p.Printf("root       %d  0.4 31.2 3218840 1281204 ??  I      %-6s   211:08.33 %s\n", e.mb.PID, boot, e.mb.Cmdline())
+	now := time.Now()
+	ds := e.webDaemons()
+	for i := range ds {
+		d := &ds[i]
+		cpu := 100 * float64(d.CPU) / float64(max(now.Sub(d.Started), time.Second))
+		mem := 100 * float64(d.RSSKB) / float64(e.MemoryMB*1024)
+		p.Printf("%-10s %3d %4.1f %4.1f %5d %5d ??  I      %-6s %10s %s\n",
+			d.User, d.PID, cpu, mem, d.VSZKB, d.RSSKB, d.Started.Format("Jan02"), psTime(d.CPU), d.Args)
+	}
 	p.Printf("root       456  0.0  0.0   840  1140 ??  Is     %-6s     0:01.08 /usr/sbin/cron\n", boot)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-10s %5d  0.0  0.2  8192  4096 ??  Ss     %s     0:00.10 %s\n",
@@ -534,19 +557,34 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	vprocs := shell.ListProcs(p.Sh.FS)
-	total := 24 + len(vprocs)
+	daemons := e.webDaemons()
+	total := 23 + len(daemons) + len(vprocs)
+	rss := 0
+	for i := range daemons {
+		d := &daemons[i]
+		rss += d.RSSKB
+	}
+	act := 214 + rss/1024
 	p.Printf("load averages:  0.05,  0.07,  0.04    %s.%s %s\n",
 		e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
 	p.Printf("%d processes: %d idle, 1 on processor\n", total, total-1)
 	p.Printf("CPU states:  0.2%% user,  0.0%% nice,  0.3%% sys,  0.0%% spin,  0.0%% intr, 99.5%% idle\n")
-	p.Printf("Memory: Real: 214M/982M act/tot Free: 2912M Cache: 612M Swap: 0K/1024M\n\n")
+	p.Printf("Memory: Real: %dM/%dM act/tot Free: %dM Cache: 612M Swap: 0K/1024M\n\n", act, act+120, max(e.MemoryMB-act-120-612, 64))
 	p.Printf("  PID USERNAME PRI NICE  SIZE   RES STATE     WAIT      TIME    CPU COMMAND\n")
 	p.Printf("    1 root      10    0  912K  724K idle      wait      0:01  0.00%% init\n")
 	p.Printf("  214 _syslogd   2    0 1420K 2180K idle      kqread    0:03  0.00%% syslogd\n")
 	p.Printf("  268 _pflogd    4    0  880K 1120K sleep/0   bpf       0:02  0.00%% pflogd\n")
 	p.Printf("  388 _ntp       2    0 1180K 1940K sleep/0   poll      0:08  0.00%% ntpd\n")
 	p.Printf("  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00%% sshd\n")
-	p.Printf("%5d root       2    0 3143M 1251M sleep/1   fsleep  211:08  0.39%% java\n", e.mb.PID)
+	for i := range daemons {
+		d := &daemons[i]
+		wait := map[string]string{"java": "fsleep", "node": "kqread"}[d.Comm]
+		if wait == "" {
+			wait = "select"
+		}
+		p.Printf("%5d %-8s   2    0 %5s %5s sleep/1   %-7s %3d:%02d  0.%02d%% %s\n", d.PID, d.User, topSize(d.VSZKB), topSize(d.RSSKB),
+			wait, int(d.CPU.Minutes()), int(d.CPU.Seconds())%60, d.PID%40, d.Comm)
+	}
 	p.Printf("  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00%% cron\n")
 	for _, vp := range vprocs {
 		p.Printf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s\n",

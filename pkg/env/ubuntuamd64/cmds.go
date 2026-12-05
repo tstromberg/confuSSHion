@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native Ubuntu 24.04 x86_64 + GPU commands.
@@ -86,13 +87,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.NewPython3Cmd("3.12.3"), "/usr/bin/python3", "/bin/python3")
 
 	// Networking & firewall.
-	ubuntuListeners := []solaris11.PortListener{
+	ubuntuListeners := append([]solaris11.PortListener{
 		{Command: "systemd-r", User: "systemd-resolve", Proto: "TCP", Addr: "127.0.0.53:53", Port: 53, PID: 618},
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
 		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: 1014},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:80", Port: 80, PID: e.mb.PID},
-		{Command: "java", User: e.mb.User, Proto: "TCP", Addr: "*:443", Port: 443, PID: e.mb.PID},
-	}
+	}, debianriscv.PortListeners(e.webSockets())...)
 	reg(solaris11.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
@@ -157,6 +156,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
+	reg(e.kestra.JavaCommand(), e.kestra.Java)
+	reg(e.kestra.Command(), "/opt/kestra/kestra")
+	reg(e.next.NodeCommand(), e.next.Node)
+	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
 	return cmds
 }
@@ -667,15 +670,14 @@ func (e *Env) procList(p *shell.Proc, bootDate string) []procRow {
 			start: bootDate, cpuTime: "0:06", cmd: "docker-proxy",
 			args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
 		},
-		{
-			pid: e.mb.PID, ppid: 1, user: e.mb.User, tty: "?", stat: "Ssl", vsz: 7841232, rss: 1310456,
-			start: bootDate, cpuTime: "214:37", cmd: "java", args: e.mb.Cmdline(),
-		},
+	}
+	rows = append(rows, e.webProcRows(bootDate)...)
+	rows = append(rows, []procRow{
 		{
 			pid: 1140, ppid: 812, user: p.Sh.FS.User, tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
 			start: nowHM, cpuTime: "0:00", cmd: "sshd", args: sshdSessArgs,
 		},
-	}
+	}...)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, procRow{
 			pid: vp.PID, ppid: vp.PPID, user: vp.User, tty: "?", stat: "Ssl",
@@ -692,6 +694,22 @@ func (e *Env) procList(p *shell.Proc, bootDate string) []procRow {
 			vsz: 7210, rss: 3180, start: nowHM, cpuTime: "0:00", cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
 		},
 	)
+	return rows
+}
+
+// webProcRows returns the web daemons' ps rows in PID order.
+func (e *Env) webProcRows(bootDate string) []procRow {
+	daemons := e.webDaemons()
+	slices.SortFunc(daemons, func(a, b webapp.Daemon) int { return a.PID - b.PID })
+	rows := make([]procRow, len(daemons))
+	for i := range daemons {
+		d := &daemons[i]
+		rows[i] = procRow{
+			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: debianriscv.DaemonStat(*d), vsz: d.VSZKB, rss: d.RSSKB,
+			start: bootDate, cpuTime: fmt.Sprintf("%d:%02d", int(d.CPU/time.Minute), int(d.CPU%time.Minute/time.Second)),
+			cmd: d.Comm, args: d.Args,
+		}
+	}
 	return rows
 }
 
@@ -974,8 +992,10 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=17))\n")
 			p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
-			p.Printf("tcp   LISTEN 0      50     0.0.0.0:80          0.0.0.0:*         users:((\"java\",pid=%d,fd=41))\n", e.mb.PID)
-			p.Printf("tcp   LISTEN 0      50     0.0.0.0:443         0.0.0.0:*         users:((\"java\",pid=%d,fd=42))\n", e.mb.PID)
+			socks := e.webSockets()
+			for i := range socks {
+				p.Printf("%s", socks[i].SSLine())
+			}
 			p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=812,fd=4))\n")
 		}
 		if !listenOnly || showAll {
@@ -1033,8 +1053,10 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp        0      0 127.0.0.54:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
 			p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd: /usr/sbin\n")
 			p.Printf("tcp        0      0 127.0.0.1:8000          0.0.0.0:*               LISTEN      1014/docker-proxy\n")
-			p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
-			p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+			socks := e.webSockets()
+			for i := range socks {
+				p.Printf("%s", socks[i].NetstatLine())
+			}
 		}
 		if !listenOnly || showAll {
 			p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")

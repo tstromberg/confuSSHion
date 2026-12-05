@@ -19,6 +19,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -53,6 +54,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	mt         *movabletype.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -90,6 +92,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addWebApps(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -311,7 +314,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/resolv.conf", "search "+e.Config.Domain+"\nnameserver "+e.Config.Gateway+"\n")
 	putFile("/etc/rc.conf", fmt.Sprintf("rc_configured=YES\nhostname=%s\nsshd=YES\nnpf=YES\ndhcpcd=NO\n", e.Config.Hostname))
 	putFile("/etc/npf.conf", "group \"external\" on le0 {\n\tpass stateful out final all\n"+
-		"\tpass in final proto tcp to any port 22\n\tblock in all\n}\n")
+		"\tpass in final proto tcp to any port { 22, 80 }\n\tblock in all\n}\n")
 	putFile("/etc/fstab", "/dev/sd0a\t/\tffs\trw\t1 1\n/dev/sd0b\tnone\tswap\tsw\t0 0\ntmpfs\t/tmp\ttmpfs\trw,-m=1777,-s=16M\n")
 	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/sh\n" +
 		"toor:*:0:0:Bourne-again Superuser:/root:/bin/sh\n" +
@@ -388,7 +391,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{
 		"uname", "id", "whoami", "logname", "groups", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill",
-		"netstat", "ftp", "ssh", "scp", "telnet", "nc", "passwd", "su", "crontab",
+		"netstat", "sockstat", "ftp", "ssh", "scp", "telnet", "nc", "passwd", "su", "crontab",
 		"awk", "grep", "egrep", "fgrep", "sed", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "printf",
 		"touch", "du", "stat", "gzip", "gunzip", "base64", "md5", "sha256", "true", "false",

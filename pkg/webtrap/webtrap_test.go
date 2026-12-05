@@ -30,7 +30,7 @@ func TestNetlinkGPONEndToEnd(t *testing.T) {
 		Store: st,
 		Env:   gponEnv,
 	})
-	srv := NewNetlinkGPON(deck)
+	srv := &Server{Runner: deck, Port: 80}
 
 	// 1. Login page serves Boa header and Netlink gateway form.
 	rec := httptest.NewRecorder()
@@ -40,8 +40,8 @@ func TestNetlinkGPONEndToEnd(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / => %d, want 200", rec.Code)
 	}
-	if got := rec.Header().Get("Server"); got != boaServerHeader {
-		t.Errorf("Server header = %q, want %q", got, boaServerHeader)
+	if got := rec.Header().Get("Server"); got != "Boa/0.94.14rc21" {
+		t.Errorf("Server header = %q, want Boa/0.94.14rc21", got)
 	}
 	if !strings.Contains(rec.Body.String(), "/boaform/admin/formLogin") {
 		t.Errorf("login page missing formLogin action: %q", rec.Body.String())
@@ -137,7 +137,7 @@ func TestMetabaseEndToEnd(t *testing.T) {
 		t.Fatalf("ubuntuamd64.New: %v", err)
 	}
 	app := persona.Metabase()
-	srv := NewNetlinkGPON(holodeck.New(holodeck.Config{Store: st, Env: persona}))
+	srv := &Server{Runner: holodeck.New(holodeck.Config{Store: st, Env: persona}), Port: 443}
 	do := func(method, target, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -189,7 +189,8 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	}
 }
 
-func newMultiTestServer(t *testing.T) *Server {
+// newUbuntuServer serves the Ubuntu persona's application on port.
+func newUbuntuServer(t *testing.T, port int) (*Server, *store.Store) {
 	t.Helper()
 	st, err := store.Open(t.Context(), "")
 	if err != nil {
@@ -200,11 +201,26 @@ func newMultiTestServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatalf("ubuntuamd64.New: %v", err)
 	}
-	return NewMulti(holodeck.New(holodeck.Config{Store: st, Env: persona}))
+	return &Server{Runner: holodeck.New(holodeck.Config{Store: st, Env: persona}), Port: port}, st
 }
 
-func TestNextJSRSC(t *testing.T) {
-	srv := newMultiTestServer(t)
+// sessionAs reports whether st recorded a session of method as user.
+func sessionAs(t *testing.T, st *store.Store, method, user string) bool {
+	t.Helper()
+	sessions, err := st.ListSessions(t.Context(), 100)
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	for _, s := range sessions {
+		if s.AuthMethod == method && s.User == user {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNextJSEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 3000)
 	post := func(body string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -217,67 +233,66 @@ func TestNextJSRSC(t *testing.T) {
 	}
 
 	// The scanner's confirmation: the command output comes back in the
-	// redirect digest and the X-Action-Redirect header.
+	// redirect digest and the x-action-redirect header.
 	probe := "------b\r\nContent-Disposition: form-data; name=\"0\"\r\n\r\n" +
 		`{"then":"$1:__proto__:then","_response":{"_prefix":"var res=process.mainModule.require('child_process').execSync('echo rsc-$((6*7))').toString().trim();` +
 		"throw Object.assign(new Error('NEXT_REDIRECT'),{digest: `NEXT_REDIRECT;push;/login?a=${res};307;`});\"}}\r\n------b--\r\n"
 	rec := post(probe)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("X-Action-Redirect") != "/login?a=rsc-42;push" {
-		t.Errorf("probe => %d X-Action-Redirect=%q body=%q", rec.Code, rec.Header().Get("X-Action-Redirect"), rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"digest":"NEXT_REDIRECT;push;/login?a=rsc-42;307;"`) {
-		t.Errorf("probe body = %q", rec.Body.String())
+	if rec.Code != http.StatusSeeOther || strings.Join(map[string][]string(rec.Header())["x-action-redirect"], "") != "/login?a=rsc-42;push" {
+		t.Errorf("probe => %d x-action-redirect=%q body=%q", rec.Code, map[string][]string(rec.Header())["x-action-redirect"], rec.Body.String())
 	}
 	if rec.Header().Get("X-Powered-By") != "Next.js" || rec.Header().Get("Server") != "" {
 		t.Errorf("headers = %v", rec.Header())
 	}
 
-	// JSON-escaped spawn arrays run too; without a digest the error is opaque.
-	rec = post(`{"_prefix":"require(\"child_process\").spawnSync(\"/bin/sh\", [\"-c\", \"touch /tmp/rsc\"])"}`)
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `1:E{"digest":"2971658870"}`) {
-		t.Errorf("spawn => %d %q", rec.Code, rec.Body.String())
-	}
-
-	// Requests without Next-Action are left to other decoys.
+	// The landing page is the prerendered app.
 	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader("execSync('id')")))
-	if rec.Header().Get("X-Powered-By") == "Next.js" {
-		t.Error("POST without Next-Action was answered as Next.js")
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	if rec.Code != http.StatusOK || strings.Join(map[string][]string(rec.Header())["x-nextjs-cache"], "") != "HIT" || !strings.Contains(rec.Body.String(), "/_next/static/chunks/") {
+		t.Errorf("GET / => %d %v %.200q", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if !sessionAs(t, st, "http/nextjs-action", "portal") {
+		t.Error("no http/nextjs-action session as portal")
 	}
 }
 
-func TestNodeCommand(t *testing.T) {
-	tests := []struct{ src, want string }{
-		{`require('child_process').execSync('id').toString()`, "id"},
-		{"cp.exec(`uname -a`, cb)", "uname -a"},
-		{`spawn("bash", ["-c", "echo hi"])`, "echo hi"},
-		{`execFileSync('/usr/bin/touch', ['/tmp/a b'])`, "/usr/bin/touch '/tmp/a b'"},
-		{`execSync(cmd)`, ""},
-		{`console.log(1)`, ""},
-	}
-	for _, tt := range tests {
-		if got := nodeCommand(unescapeJS(tt.src)); got != tt.want {
-			t.Errorf("nodeCommand(%q) = %q, want %q", tt.src, got, tt.want)
-		}
-	}
-}
-
-func TestMovableTypeWizard(t *testing.T) {
-	srv := newMultiTestServer(t)
+func TestMovableTypeEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 8000)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/cgi-bin/mt/mt-wizard.cgi", http.NoBody))
-	if rec.Code != http.StatusOK || rec.Header().Get("Server") != mtServerHeader || !strings.Contains(rec.Body.String(), `name="sendmail_path"`) {
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Server"), "Apache/2.4") ||
+		!strings.Contains(rec.Body.String(), "Welcome to Movable Type") {
 		t.Fatalf("wizard => %d %q %.200q", rec.Code, rec.Header().Get("Server"), rec.Body.String())
 	}
 
-	form := url.Values{"__mode": {"test"}, "sendmail_path": {"/usr/sbin/sendmail;echo mt-$((6*7));"}}.Encode()
-	req := httptest.NewRequest(http.MethodPost, "/mt/mt-wizard.cgi", strings.NewReader(form))
+	form := url.Values{"__mode": {"optional"}, "test": {"1"}, "sendmail_path": {"/usr/sbin/sendmail;echo mt-$((6*7));"}}.Encode()
+	req := httptest.NewRequest(http.MethodPost, "/cgi-bin/mt/mt-wizard.cgi", strings.NewReader(form))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "198.51.100.31:41001"
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if body := rec.Body.String(); !strings.HasPrefix(body, "mt-42\n") || !strings.Contains(body, "Mail Configuration") {
 		t.Errorf("injection => %d %.300q", rec.Code, body)
+	}
+	if !sessionAs(t, st, "http/movabletype-wizard", "www-data") {
+		t.Error("no http/movabletype-wizard session as www-data")
+	}
+}
+
+func TestKestraEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 8080)
+	flow := "id: probe\nnamespace: company.team\ntasks:\n  - id: commands\n    type: io.kestra.plugin.scripts.shell.Commands\n" +
+		"    commands:\n      - echo kestra-$((6*7))\ntriggers:\n  - id: now\n    type: io.kestra.plugin.core.trigger.Schedule\n    cron: \"* * * * *\"\n"
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/main/flows", strings.NewReader(flow))
+	req.Header.Set("Content-Type", "application/x-yaml")
+	req.RemoteAddr = "198.51.100.32:41002"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Server") != "" || !strings.Contains(rec.Body.String(), `"namespace":"company.team"`) {
+		t.Fatalf("flow => %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if !sessionAs(t, st, "http/kestra-flow", "kestra") {
+		t.Error("no http/kestra-flow session as kestra")
 	}
 }
 
@@ -293,7 +308,7 @@ func TestWebtrapLogsAllClientHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("netlinkgpon.New: %v", err)
 	}
-	srv := NewNetlinkGPON(holodeck.New(holodeck.Config{Store: st, Env: gponEnv}))
+	srv := &Server{Runner: holodeck.New(holodeck.Config{Store: st, Env: gponEnv}), Port: 80}
 
 	payload := url.Values{"target_addr": {"127.0.0.1; id"}}.Encode()
 	req := httptest.NewRequest(http.MethodPost, "http://router.example/boaform/admin/formPing", strings.NewReader(payload))

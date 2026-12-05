@@ -617,8 +617,10 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("udp   UNCONN 0      0      127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=14))\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=446,fd=3))\n")
 	p.Printf("tcp   LISTEN 0      128    127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=15))\n")
-	p.Printf("tcp   LISTEN 0      50     0.0.0.0:80          0.0.0.0:*         users:((\"java\",pid=%d,fd=38))\n", e.mb.PID)
-	p.Printf("tcp   LISTEN 0      50     0.0.0.0:443         0.0.0.0:*         users:((\"java\",pid=%d,fd=39))\n", e.mb.PID)
+	socks := e.webSockets()
+	for i := range socks {
+		p.Printf("%s", socks[i].SSLine())
+	}
 	p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=446,fd=4))\n")
 	p.Printf("tcp   ESTAB  0      0      %s:22      10.24.6.2:51942   users:((\"sshd\",pid=1108,fd=4))\n", e.Config.IPv4)
 	return 0
@@ -639,8 +641,10 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      446/sshd: /usr/sbin\n")
 	p.Printf("tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN      344/systemd-resolve\n")
-	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
-	p.Printf("tcp        0      0 0.0.0.0:443             0.0.0.0:*               LISTEN      %d/java\n", e.mb.PID)
+	socks := e.webSockets()
+	for i := range socks {
+		p.Printf("%s", socks[i].NetstatLine())
+	}
 	p.Printf("tcp        0      0 %-23s 10.24.6.2:51942         ESTABLISHED 1108/sshd\n", e.Config.IPv4+":22")
 	p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      446/sshd: /usr/sbin\n")
 	return 0
