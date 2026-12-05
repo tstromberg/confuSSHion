@@ -1,0 +1,749 @@
+package dockerapi
+
+import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
+	"k8s.io/klog/v2"
+)
+
+// waitLimit bounds how long an attach or wait request waits for its
+// container's command, below the decoy's write timeout.
+const waitLimit = 20 * time.Second
+
+// Stream media types.
+const (
+	rawStream         = "application/vnd.docker.raw-stream"
+	multiplexedStream = "application/vnd.docker.multiplexed-stream"
+)
+
+// request is one API request being answered.
+type request struct {
+	a       *App
+	r       *http.Request
+	run     webapp.Runner
+	key     string // the client's address
+	version string // the API version the client asked for
+	body    []byte
+}
+
+// Respond answers r as dockerd does, running the commands of containers
+// started and execs run through run.
+func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	p := path.Clean("/" + r.URL.Path)
+	rq := &request{a: a, r: r, run: run, key: clientKey(r.RemoteAddr), version: a.Engine.APIVersion, body: body}
+	if v, rest, ok := splitVersion(p); ok {
+		if compareVersions(v, a.Engine.MinAPIVersion) < 0 {
+			return a.errorf(http.StatusBadRequest, "client version %s is too old. Minimum supported API version is %s, "+
+				"please upgrade your client to a newer version", v, a.Engine.MinAPIVersion)
+		}
+		if compareVersions(v, a.Engine.APIVersion) > 0 {
+			return a.errorf(http.StatusBadRequest, "client version %s is too new. Maximum supported API version is %s", v, a.Engine.APIVersion)
+		}
+		rq.version, p = v, rest
+	}
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	get := r.Method == http.MethodGet || r.Method == http.MethodHead
+	post := r.Method == http.MethodPost
+	switch {
+	case p == "/_ping" && get:
+		return a.ping()
+	case p == "/version" && get:
+		return a.json(http.StatusOK, a.version())
+	case p == "/info" && get:
+		return a.json(http.StatusOK, a.info(rq.key))
+	case p == "/containers/json" && get:
+		return rq.listContainers()
+	case p == "/containers/create" && post:
+		return rq.create()
+	case len(parts) == 3 && parts[0] == "containers" && get:
+		return rq.containerRead(parts[1], parts[2])
+	case len(parts) == 3 && parts[0] == "containers" && post:
+		return rq.containerAction(parts[1], parts[2])
+	case len(parts) == 2 && parts[0] == "containers" && r.Method == http.MethodDelete:
+		return rq.remove(parts[1])
+	case len(parts) == 3 && parts[0] == "exec" && parts[2] == "start" && post:
+		return rq.execStart(parts[1])
+	case len(parts) == 3 && parts[0] == "exec" && parts[2] == "json" && get:
+		return rq.execInspect(parts[1])
+	case p == "/images/json" && get:
+		return rq.listImages()
+	case p == "/images/create" && post:
+		return rq.pull()
+	case p == "/networks" && get:
+		return a.json(http.StatusOK, a.networks())
+	case p == "/volumes" && get:
+		return a.json(http.StatusOK, map[string]any{"Volumes": []any{}, "Warnings": nil})
+	case get && (p == "/swarm" || p == "/nodes" || p == "/services" || p == "/tasks" || p == "/secrets" || p == "/configs"):
+		return a.errorf(http.StatusServiceUnavailable,
+			"This node is not a swarm manager. Use \"docker swarm init\" or \"docker swarm join\" to connect this node to swarm and try again.")
+	default:
+		return a.errorf(http.StatusNotFound, "page not found")
+	}
+}
+
+// containerRead answers GET /containers/{id}/{op}.
+func (rq *request) containerRead(id, op string) webapp.Response {
+	switch op {
+	case "json":
+		return rq.inspect(id)
+	case "logs":
+		return rq.logs(id)
+	default:
+		return rq.a.errorf(http.StatusNotFound, "page not found")
+	}
+}
+
+// containerAction answers POST /containers/{id}/{op}.
+func (rq *request) containerAction(id, op string) webapp.Response {
+	switch op {
+	case "start":
+		return rq.start(id, false)
+	case "restart":
+		return rq.start(id, true)
+	case "stop", "kill":
+		return rq.stop(id, op)
+	case "wait":
+		return rq.wait(id)
+	case "attach":
+		return rq.attach(id)
+	case "exec":
+		return rq.execCreate(id)
+	default:
+		return rq.a.errorf(http.StatusNotFound, "page not found")
+	}
+}
+
+// record records the request as an intrusion of the given kind, running cmd
+// as root, and returns its output.
+func (rq *request) record(method, cmd string) (stdout, stderr string) {
+	if rq.run == nil {
+		return "", ""
+	}
+	return rq.run(method, "root", cmd)
+}
+
+func (a *App) ping() webapp.Response {
+	h := a.header("text/plain; charset=utf-8")
+	h["Builder-Version"] = []string{"2"}
+	h["Cache-Control"] = []string{"no-cache, no-store, must-revalidate"}
+	h["Pragma"] = []string{"no-cache"}
+	h["Swarm"] = []string{"inactive"}
+	return webapp.Response{Status: http.StatusOK, Header: h, Body: []byte("OK")}
+}
+
+func (rq *request) listContainers() webapp.Response {
+	a := rq.a
+	all := boolValue(rq.r.URL.Query().Get("all"))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cl := a.peek(rq.key)
+	out := []containerSummary{}
+	for _, c := range a.containers(cl) {
+		if all || c.state == stateRunning {
+			out = append(out, a.summary(c))
+		}
+	}
+	return a.json(http.StatusOK, out)
+}
+
+func (rq *request) create() webapp.Response {
+	a := rq.a
+	if len(bytes.TrimSpace(rq.body)) == 0 {
+		return a.errorf(http.StatusBadRequest, "config cannot be empty in order to create a container")
+	}
+	var cfg createConfig
+	if err := json.Unmarshal(rq.body, &cfg); err != nil {
+		return a.errorf(http.StatusBadRequest, "%v", err)
+	}
+	name := strings.TrimPrefix(rq.r.URL.Query().Get("name"), "/")
+	if name != "" && !validName(name) {
+		return a.errorf(http.StatusBadRequest, "Invalid container name (%s), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed", name)
+	}
+	now := time.Now()
+	a.mu.Lock()
+	cl := a.client(rq.key, now)
+	if name == "" {
+		name = randomName()
+	} else if id, ok := a.nameInUse(cl, name); ok {
+		a.mu.Unlock()
+		return a.errorf(http.StatusConflict, "Conflict. The container name \"/%s\" is already in use by container \"%s\". "+
+			"You have to remove (or rename) that container to be able to reuse that name.", name, id)
+	}
+	im, ok := a.hasImage(cl, cfg.Image)
+	if !ok {
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such image: %s", normalizeRef(cfg.Image))
+	}
+	argv := slices.Concat(cfg.Entrypoint, cfg.Cmd) // an Entrypoint drops the image's Cmd
+	if len(argv) == 0 {
+		argv = im.Cmd
+	}
+	network := cmp.Or(cfg.HostConfig.NetworkMode, "default")
+	if network == "default" {
+		network = "bridge"
+	}
+	c := &container{
+		created: now, done: make(chan struct{}), id: newID(), name: name, image: cfg.Image,
+		state: stateCreated, network: network, cfg: cfg, argv: argv, privileged: cfg.HostConfig.Privileged,
+	}
+	if network == "bridge" {
+		c.ip = bridgeIP(cl.nextIP)
+		cl.nextIP++
+	}
+	a.makeRoom(rq.key)
+	if len(cl.containers) >= maxContainers {
+		oldest := ""
+		for id, o := range cl.containers {
+			if oldest == "" || o.created.Before(cl.containers[oldest].created) {
+				oldest = id
+			}
+		}
+		delete(cl.containers, oldest)
+	}
+	cl.containers[c.id] = c
+	a.mu.Unlock()
+
+	klog.Infof("dockerapi: create from=%s id=%.12s name=%s image=%q privileged=%v network=%s pid=%q binds=%q argv=%q",
+		rq.key, c.id, name, cfg.Image, cfg.HostConfig.Privileged, network, cfg.HostConfig.PidMode, cfg.HostConfig.Binds, argv)
+	rq.record("docker-create", "")
+	return a.json(http.StatusCreated, map[string]any{"Id": c.id, "Warnings": []string{}})
+}
+
+// start runs a container's command. A restart runs it again.
+func (rq *request) start(id string, restart bool) webapp.Response {
+	a := rq.a
+	now := time.Now()
+	a.mu.Lock()
+	cl := a.client(rq.key, now)
+	c, ok := a.lookup(cl, id)
+	switch {
+	case !ok:
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	case c.persona:
+		_, stopped := cl.stopped[c.id]
+		delete(cl.stopped, c.id)
+		a.mu.Unlock()
+		if !stopped && !restart {
+			return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
+		}
+		klog.Infof("dockerapi: start from=%s persona container %s", rq.key, c.name)
+		rq.record("docker-start", "")
+		return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+	case c.state == stateRunning && !restart:
+		a.mu.Unlock()
+		return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
+	case c.state == stateRunning && !c.finished.After(c.started):
+		a.mu.Unlock() // its command is still running
+		return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+	case c.state != stateCreated:
+		c.done = make(chan struct{})
+	default:
+	}
+	c.state, c.started, c.finished = stateRunning, now, time.Time{}
+	cmd := shellCommand(c.argv, c.cfg.Env)
+	done := c.done
+	a.mu.Unlock()
+
+	klog.Infof("dockerapi: start from=%s id=%.12s image=%q cmd=%q", rq.key, c.id, c.image, cmd)
+	stdout, stderr := rq.record("docker-start", cmd)
+
+	a.mu.Lock()
+	c.stdout, c.stderr, c.finished = truncate(stdout), truncate(stderr), time.Now()
+	if c.state == stateRunning && c.attached {
+		c.state, c.exitCode = stateExited, 0
+	}
+	close(done)
+	a.mu.Unlock()
+	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+}
+
+func (rq *request) stop(id, op string) webapp.Response {
+	a := rq.a
+	now := time.Now()
+	a.mu.Lock()
+	cl := a.client(rq.key, now)
+	c, ok := a.lookup(cl, id)
+	if !ok {
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if c.state != stateRunning {
+		a.mu.Unlock()
+		if op == "kill" {
+			return a.errorf(http.StatusConflict, "Cannot kill container: %s: container %s is not running", id, c.id)
+		}
+		return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
+	}
+	if c.persona {
+		cl.stopped[c.id] = now
+	} else {
+		c.state, c.finished, c.exitCode = stateExited, now, 137
+	}
+	a.mu.Unlock()
+	klog.Infof("dockerapi: %s from=%s id=%.12s name=%s", op, rq.key, c.id, c.name)
+	rq.record("docker-"+op, "")
+	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+}
+
+func (rq *request) remove(id string) webapp.Response {
+	a := rq.a
+	force := boolValue(rq.r.URL.Query().Get("force"))
+	a.mu.Lock()
+	cl := a.client(rq.key, time.Now())
+	c, ok := a.lookup(cl, id)
+	if !ok {
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if c.state == stateRunning && !force {
+		a.mu.Unlock()
+		return a.errorf(http.StatusConflict,
+			"cannot remove container \"/%s\": container is running: stop the container before removing or force remove", c.name)
+	}
+	if c.persona {
+		cl.removed[c.id] = true
+	} else {
+		delete(cl.containers, c.id)
+	}
+	a.mu.Unlock()
+	klog.Infof("dockerapi: remove from=%s id=%.12s name=%s", rq.key, c.id, c.name)
+	rq.record("docker-remove", "")
+	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+}
+
+// await waits until the client's container c has run its command, marking
+// it as one whose command ends rather than running on. It reports false if
+// the wait outlasts waitLimit or the request, as it always does for the
+// persona's containers, which run on.
+func (rq *request) await(c *container) bool {
+	a := rq.a
+	a.mu.Lock()
+	c.attached = true
+	done := c.done // nil for the persona's containers
+	ran := c.state == stateRunning && c.finished.After(c.started)
+	a.mu.Unlock()
+	if !ran {
+		t := time.NewTimer(waitLimit)
+		defer t.Stop()
+		select {
+		case <-done:
+		case <-t.C:
+			return false
+		case <-rq.r.Context().Done():
+			return false
+		}
+	}
+	a.mu.Lock()
+	if c.state == stateRunning {
+		c.state = stateExited
+	}
+	a.mu.Unlock()
+	return true
+}
+
+// wait answers when the container's command has ended.
+func (rq *request) wait(id string) webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
+	a.mu.Unlock()
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if c.state != stateExited && !rq.await(c) {
+		panic(http.ErrAbortHandler) // as a container still running when a proxy gives up
+	}
+	a.mu.Lock()
+	code := c.exitCode
+	a.mu.Unlock()
+	return a.json(http.StatusOK, map[string]int{"StatusCode": code})
+}
+
+// attach streams the container's output once its command has run.
+func (rq *request) attach(id string) webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
+	a.mu.Unlock()
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if c.state != stateExited && !rq.await(c) {
+		panic(http.ErrAbortHandler)
+	}
+	q := rq.r.URL.Query()
+	a.mu.Lock()
+	stdout, stderr := c.stdout, c.stderr
+	a.mu.Unlock()
+	if !boolValue(q.Get("stdout")) {
+		stdout = ""
+	}
+	if !boolValue(q.Get("stderr")) {
+		stderr = ""
+	}
+	return rq.hijacked(c.cfg.Tty, frames(stdout, stderr, c.cfg.Tty))
+}
+
+func (rq *request) logs(id string) webapp.Response {
+	a := rq.a
+	q := rq.r.URL.Query()
+	wantOut, wantErr := boolValue(q.Get("stdout")), boolValue(q.Get("stderr"))
+	if !wantOut && !wantErr {
+		return a.errorf(http.StatusBadRequest, "Bad parameters: you must choose at least one stream")
+	}
+	a.mu.Lock()
+	c, ok := a.lookup(a.peek(rq.key), id)
+	var stdout, stderr string
+	if ok {
+		stdout, stderr = c.stdout, c.stderr
+	}
+	a.mu.Unlock()
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if !wantOut {
+		stdout = ""
+	}
+	if !wantErr {
+		stderr = ""
+	}
+	ct := rawStream
+	if !c.cfg.Tty && compareVersions(rq.version, "1.42") >= 0 {
+		ct = multiplexedStream
+	}
+	return webapp.Response{Status: http.StatusOK, Header: a.header(ct), Body: frames(stdout, stderr, c.cfg.Tty)}
+}
+
+func (rq *request) execCreate(id string) webapp.Response {
+	a := rq.a
+	var cfg execConfig
+	if err := json.Unmarshal(rq.body, &cfg); err != nil {
+		return a.errorf(http.StatusBadRequest, "%v", err)
+	}
+	if len(cfg.Cmd) == 0 {
+		return a.errorf(http.StatusBadRequest, "No exec command specified")
+	}
+	a.mu.Lock()
+	cl := a.client(rq.key, time.Now())
+	c, ok := a.lookup(cl, id)
+	switch {
+	case !ok:
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	case c.state != stateRunning:
+		a.mu.Unlock()
+		return a.errorf(http.StatusConflict, "container %s is not running", c.id)
+	default:
+	}
+	if len(cl.execs) >= maxExecs {
+		clear(cl.execs)
+	}
+	ex := &execInst{id: newID(), containerID: c.id, cfg: cfg}
+	cl.execs[ex.id] = ex
+	a.mu.Unlock()
+	klog.Infof("dockerapi: exec create from=%s container=%.12s exec=%.12s argv=%q", rq.key, c.id, ex.id, []string(cfg.Cmd))
+	return a.json(http.StatusCreated, map[string]string{"Id": ex.id})
+}
+
+func (rq *request) execStart(id string) webapp.Response {
+	a := rq.a
+	var opts struct{ Detach, Tty bool }
+	_ = json.Unmarshal(rq.body, &opts) //nolint:errcheck // an unreadable body starts attached, as an empty one does
+	a.mu.Lock()
+	cl := a.client(rq.key, time.Now())
+	ex, ok := cl.execs[id]
+	switch {
+	case !ok:
+		a.mu.Unlock()
+		return a.errorf(http.StatusNotFound, "No such exec instance: %s", id)
+	case ex.ran:
+		a.mu.Unlock()
+		return a.errorf(http.StatusConflict, "Error: Exec command %s has already run", id)
+	default:
+	}
+	ex.ran = true
+	cmd := shellCommand(ex.cfg.Cmd, ex.cfg.Env)
+	a.mu.Unlock()
+
+	klog.Infof("dockerapi: exec start from=%s container=%.12s exec=%.12s detach=%v cmd=%q", rq.key, ex.containerID, id, opts.Detach, cmd)
+	stdout, stderr := rq.record("docker-exec", cmd)
+	code := 0
+	a.mu.Lock()
+	ex.exitCode = &code
+	a.mu.Unlock()
+	if opts.Detach {
+		return webapp.Response{Status: http.StatusOK, Header: a.header("")}
+	}
+	return rq.hijacked(opts.Tty, frames(stdout, stderr, opts.Tty))
+}
+
+func (rq *request) execInspect(id string) webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ex, ok := a.peek(rq.key).execs[id]
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such exec instance: %s", id)
+	}
+	cmd := ex.cfg.Cmd
+	return a.json(http.StatusOK, execInspect{
+		ID: ex.id, ExitCode: ex.exitCode,
+		ProcessConfig: processConfig{Arguments: cmd[1:], Entrypoint: cmd[0], Privileged: ex.cfg.Privileged, Tty: ex.cfg.Tty, User: ex.cfg.User},
+		OpenStderr:    ex.cfg.AttachStderr, OpenStdout: ex.cfg.AttachStdout, OpenStdin: ex.cfg.AttachStdin, ContainerID: ex.containerID,
+	})
+}
+
+func (rq *request) inspect(id string) webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c, ok := a.lookup(a.peek(rq.key), id)
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	return a.json(http.StatusOK, a.inspectJSON(c))
+}
+
+func (rq *request) listImages() webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	cl := a.peek(rq.key)
+	images := a.images(cl)
+	counts := map[string]int{}
+	for _, c := range a.containers(cl) {
+		counts[normalizeRef(c.image)]++
+	}
+	a.mu.Unlock()
+	out := make([]imageSummary, 0, len(images))
+	for _, im := range images {
+		ref := normalizeRef(im.Ref)
+		repo, _, _ := strings.Cut(ref, ":")
+		out = append(out, imageSummary{
+			Containers: -1, Created: im.Created.Unix(), ID: a.imageID(ref),
+			RepoDigests: []string{repo + "@sha256:" + a.hash("digest|"+ref)}, RepoTags: []string{ref}, SharedSize: -1, Size: im.Size,
+		})
+	}
+	return a.json(http.StatusOK, out)
+}
+
+// pull answers an image pull with the daemon's progress messages. Nothing
+// is fetched: the image is listed as pulled for this client.
+func (rq *request) pull() webapp.Response {
+	a := rq.a
+	q := rq.r.URL.Query()
+	from, tag := q.Get("fromImage"), q.Get("tag")
+	if from == "" {
+		return a.errorf(http.StatusBadRequest, "Bad parameters: fromImage or fromSrc is required")
+	}
+	ref := from
+	switch {
+	case tag == "" || strings.Contains(path.Base(from), ":") || strings.Contains(from, "@"):
+	case strings.HasPrefix(tag, "sha256:"):
+		ref += "@" + tag
+	default:
+		ref += ":" + tag
+	}
+	ref = normalizeRef(ref)
+	if !validRef(ref) {
+		return a.errorf(http.StatusBadRequest, "invalid reference format")
+	}
+	remote, tagOrDigest := splitRemote(ref)
+
+	now := time.Now()
+	a.mu.Lock()
+	cl := a.client(rq.key, now)
+	_, have := a.hasImage(cl, ref)
+	if !have {
+		h := sha256.Sum256([]byte("pull|" + ref + "|" + a.Hostname))
+		age := time.Duration(binary.BigEndian.Uint16(h[:2])%400+3) * 24 * time.Hour
+		size := 3_000_000 + int64(binary.BigEndian.Uint32(h[2:6])%200_000_000)
+		cl.pulled[ref] = Image{Ref: ref, Created: now.Add(-age), Size: size, Cmd: defaultCmd(remote)}
+	}
+	a.mu.Unlock()
+
+	klog.Infof("dockerapi: pull from=%s image=%q present=%v", rq.key, ref, have)
+	rq.record("docker-pull", "")
+	type progress struct {
+		Status         string    `json:"status"`
+		ProgressDetail *struct{} `json:"progressDetail,omitempty"`
+		ID             string    `json:"id,omitempty"`
+	}
+	msgs := []progress{{Status: "Pulling from " + remote, ID: tagOrDigest}}
+	status := "Status: Image is up to date for " + ref
+	if !have {
+		for i := range a.layers(ref) {
+			for _, s := range []string{"Pulling fs layer", "Verifying Checksum", "Download complete", "Pull complete"} {
+				msgs = append(msgs, progress{Status: s, ProgressDetail: &struct{}{}, ID: a.layerID(ref, i)})
+			}
+		}
+		status = "Status: Downloaded newer image for " + ref
+	}
+	msgs = append(msgs, progress{Status: "Digest: sha256:" + a.hash("digest|"+ref)}, progress{Status: status})
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	for _, m := range msgs {
+		if err := enc.Encode(m); err != nil {
+			return a.errorf(http.StatusInternalServerError, "%v", err)
+		}
+	}
+	resp := webapp.Response{Status: http.StatusOK, Header: a.header("application/json"), Body: b.Bytes()}
+	if purl := imagePURL(ref); purl != "" {
+		resp.Packages = []string{purl}
+	}
+	return resp
+}
+
+// layers returns how many layers the image ref has.
+func (a *App) layers(ref string) int { return 1 + int(a.hash("layers|" + ref)[0]%3) }
+
+// layerID returns the short ID of the i'th layer of the image ref.
+func (a *App) layerID(ref string, i int) string { return a.hash("layer|" + ref + strconv.Itoa(i))[:12] }
+
+// splitRemote splits a normalized reference into its repository's path on
+// its registry, such as library/alpine, and its tag or digest.
+func splitRemote(ref string) (remote, tagOrDigest string) {
+	repo, tagOrDigest, ok := strings.Cut(ref, "@")
+	if !ok {
+		i := strings.LastIndexByte(ref, ':')
+		repo, tagOrDigest = ref[:i], ref[i+1:]
+	}
+	switch host, rest, ok := strings.Cut(repo, "/"); {
+	case !ok:
+		return "library/" + repo, tagOrDigest
+	case strings.ContainsAny(host, ".:"):
+		return rest, tagOrDigest
+	default:
+		return repo, tagOrDigest
+	}
+}
+
+// defaultCmd returns the default command of a well-known base image, given
+// its repository, or nil for an image whose command is unknown here.
+func defaultCmd(repo string) []string {
+	switch path.Base(repo) {
+	case "alpine", "busybox":
+		return []string{"/bin/sh"}
+	case "ubuntu", "debian", "centos", "fedora", "rockylinux", "almalinux":
+		return []string{"/bin/bash"}
+	default:
+		return nil
+	}
+}
+
+// hijacked returns payload sent as dockerd sends a stream over a
+// connection it takes over: upgraded to a raw TCP stream if the client
+// asked, else as an HTTP response without a length.
+func (rq *request) hijacked(tty bool, payload []byte) webapp.Response {
+	var b bytes.Buffer
+	if _, upgrade := rq.r.Header["Upgrade"]; upgrade {
+		ct := rawStream
+		if !tty && compareVersions(rq.version, "1.42") >= 0 {
+			ct = multiplexedStream
+		}
+		b.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: " + ct + "\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n")
+	} else {
+		b.WriteString("HTTP/1.1 200 OK\r\nContent-Type: " + rawStream + "\r\n")
+	}
+	_ = rq.a.header("").WriteSubset(&b, nil) //nolint:errcheck // a bytes.Buffer does not fail
+	b.WriteString("\r\n")
+	b.Write(payload)
+	return webapp.Response{Raw: b.Bytes()}
+}
+
+// header returns the headers dockerd sets on every response.
+func (a *App) header(contentType string) http.Header {
+	h := http.Header{
+		"Api-Version":         {a.Engine.APIVersion},
+		"Docker-Experimental": {"false"},
+		"Ostype":              {"linux"},
+		"Server":              {"Docker/" + a.Engine.Version + " (linux)"},
+	}
+	if contentType != "" {
+		h["Content-Type"] = []string{contentType}
+	}
+	return h
+}
+
+// json returns v encoded as dockerd encodes it: without HTML escaping, and
+// ending in a newline.
+func (a *App) json(status int, v any) webapp.Response {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		klog.Errorf("dockerapi: encode %T: %v", v, err)
+		return a.errorf(http.StatusInternalServerError, "%v", err)
+	}
+	return webapp.Response{Status: status, Header: a.header("application/json"), Body: b.Bytes()}
+}
+
+// errorf returns an error response in dockerd's form.
+func (a *App) errorf(status int, format string, args ...any) webapp.Response {
+	return a.json(status, map[string]string{"message": fmt.Sprintf(format, args...)})
+}
+
+// splitVersion splits a /vX.Y API version prefix from p.
+func splitVersion(p string) (version, rest string, ok bool) {
+	if !strings.HasPrefix(p, "/v") {
+		return "", p, false
+	}
+	seg, rest, _ := strings.Cut(p[2:], "/")
+	if seg == "" || strings.Trim(seg, "0123456789.") != "" {
+		return "", p, false
+	}
+	return seg, "/" + rest, true
+}
+
+// compareVersions compares dotted version numbers field by field.
+func compareVersions(x, y string) int {
+	xs, ys := strings.Split(x, "."), strings.Split(y, ".")
+	for i := range max(len(xs), len(ys)) {
+		var xi, yi int
+		if i < len(xs) {
+			xi, _ = strconv.Atoi(xs[i]) //nolint:errcheck // a malformed field counts as 0
+		}
+		if i < len(ys) {
+			yi, _ = strconv.Atoi(ys[i]) //nolint:errcheck // see above
+		}
+		if xi != yi {
+			return xi - yi
+		}
+	}
+	return 0
+}
+
+// boolValue parses a query flag as dockerd does: anything but empty, 0,
+// no, false, and none is true.
+func boolValue(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "0", "no", "false", "none":
+		return false
+	default:
+		return true
+	}
+}
+
+// validName reports whether name is a valid container name.
+func validName(name string) bool {
+	for i, r := range name {
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if !alnum && (i == 0 || (r != '_' && r != '.' && r != '-')) {
+			return false
+		}
+	}
+	return len(name) >= 2
+}
