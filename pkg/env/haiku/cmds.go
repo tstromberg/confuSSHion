@@ -22,8 +22,12 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
-	for name, fn := range solaris11.PortableCommands() {
+	portable := solaris11.PortableCommands()
+	for name, fn := range portable {
 		reg(fn, name)
+	}
+	if fn := portable["awk"]; fn != nil {
+		reg(fn, "gawk", "nawk", "mawk")
 	}
 	reg(shell.Bash, "bash")
 	reg(shell.Sh, "sh")

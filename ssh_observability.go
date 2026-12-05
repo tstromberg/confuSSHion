@@ -127,7 +127,7 @@ func (c *loggingConn) Close() error {
 	if c.stats.closed.CompareAndSwap(false, true) {
 		sid, user, clientVer := c.stats.snapshot(c.ctx)
 		dur := time.Since(c.stats.startedAt).Round(time.Millisecond)
-		klog.Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
+		klog.V(2).Infof("conn[%s] disconnected from=%q local=%q user=%q client=%q duration=%s rx=%dB tx=%dB channels=%d sessions=%d",
 			shortSID(sid), c.RemoteAddr(), c.LocalAddr(), user, clientVer, dur,
 			c.stats.bytesIn.Load(), c.stats.bytesOut.Load(),
 			c.stats.channels.Load(), c.stats.sessions.Load())
@@ -181,7 +181,8 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 				}
 				if meta, ok := conn.(gossh.AlgorithmsConnMetadata); ok && stats.algorithmsRecorded.CompareAndSwap(false, true) {
 					if data, jsonErr := json.Marshal(meta.Algorithms()); jsonErr == nil {
-						klog.Infof("conn[%s] negotiated user=%q from=%q local=%q client=%q algorithms=%s", sid, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, data)
+						klog.V(2).Infof("conn[%s] negotiated user=%q from=%q local=%q client=%q algorithms=%s",
+							sid, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, data)
 						if record, ok := ctx.Value(requestRecorderKey{}).(func(context.Context, string, string, string, []byte, bool)); ok {
 							record(ctx, sid, "negotiated-algorithms", string(data), nil, false)
 						}
@@ -193,7 +194,7 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 			switch method {
 			case "password", "keyboard-interactive", "publickey":
 			default:
-				klog.Infof("auth[%s] probe method=%q user=%q from=%q local=%q client=%q err=%q",
+				klog.V(2).Infof("auth[%s] probe method=%q user=%q from=%q local=%q client=%q err=%q",
 					sid, method, conn.User(), conn.RemoteAddr(), conn.LocalAddr(), clientVer, err)
 			}
 		},
@@ -234,7 +235,7 @@ func observingSessionChannelHandler(srv *ssh.Server, conn *gossh.ServerConn, new
 	sid := shortSID(ctxString(ctx, ssh.ContextKeySessionID))
 	user := ctxString(ctx, ssh.ContextKeyUser)
 	from := conn.RemoteAddr().String()
-	klog.Infof("channel[%s] open type=%q user=%q from=%s", sid, newChan.ChannelType(), user, from)
+	klog.V(2).Infof("channel[%s] open type=%q user=%q from=%s", sid, newChan.ChannelType(), user, from)
 
 	wrapped := &observingNewChannel{
 		NewChannel:   newChan,
@@ -260,7 +261,7 @@ type observingNewChannel struct {
 func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, error) {
 	ch, reqs, err := nc.NewChannel.Accept()
 	if err != nil {
-		klog.Infof("channel[%s] accept failed type=%q user=%q from=%s err=%v",
+		klog.V(2).Infof("channel[%s] accept failed type=%q user=%q from=%s err=%v",
 			nc.sid, nc.ChannelType(), nc.user, nc.from, err)
 		return nil, nil, err
 	}
@@ -290,11 +291,11 @@ func (nc *observingNewChannel) Accept() (gossh.Channel, <-chan *gossh.Request, e
 		rx := counted.rxBytes.Load()
 		tx := counted.txBytes.Load()
 		if !hasExecOrShell && rx > 0 {
-			klog.Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q rx_preview=%q",
+			klog.V(2).Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q rx_preview=%q",
 				nc.sid, nc.ChannelType(), nc.user, nc.from, dur, rx, tx, strings.Join(reqNames, ","), counted.rxPreviewText())
 			return
 		}
-		klog.Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q",
+		klog.V(2).Infof("channel[%s] closed type=%q user=%q from=%s duration=%s rx=%dB tx=%dB reqs=%q",
 			nc.sid, nc.ChannelType(), nc.user, nc.from, dur, rx, tx, strings.Join(reqNames, ","))
 	}()
 
@@ -322,6 +323,7 @@ func requestValue(req *gossh.Request) string {
 		if gossh.Unmarshal(req.Payload, &v) == nil {
 			return fmt.Sprintf("width=%d height=%d pixel_width=%d pixel_height=%d", v.Width, v.Height, v.PixelWidth, v.PixelHeight)
 		}
+	default:
 	}
 	return ""
 }
@@ -406,33 +408,33 @@ func logChannelRequest(sid, user, from string, req *gossh.Request) {
 	case "exec":
 		var payload struct{ Value string }
 		if err := gossh.Unmarshal(req.Payload, &payload); err == nil {
-			klog.Infof("channel[%s] req=%q user=%q from=%s cmd=%q", sid, req.Type, user, from, payload.Value)
+			klog.V(2).Infof("channel[%s] req=%q user=%q from=%s cmd=%q", sid, req.Type, user, from, payload.Value)
 			return
 		}
 	case "subsystem":
 		var payload struct{ Value string }
 		if err := gossh.Unmarshal(req.Payload, &payload); err == nil {
-			klog.Infof("channel[%s] req=%q user=%q from=%s name=%q", sid, req.Type, user, from, payload.Value)
+			klog.V(2).Infof("channel[%s] req=%q user=%q from=%s name=%q", sid, req.Type, user, from, payload.Value)
 			return
 		}
 	case "env":
 		var kv struct{ Key, Value string }
 		if err := gossh.Unmarshal(req.Payload, &kv); err == nil {
-			klog.Infof("channel[%s] req=%q user=%q from=%q name=%q value=%q", sid, req.Type, user, from, kv.Key, kv.Value)
+			klog.V(2).Infof("channel[%s] req=%q user=%q from=%q name=%q value=%q", sid, req.Type, user, from, kv.Key, kv.Value)
 			return
 		}
 	case "pty-req":
 		if ptyInfo, ok := parsePtyReqSummary(req.Payload); ok {
-			klog.Infof("channel[%s] req=%q user=%q from=%s term=%q size=%dx%d",
+			klog.V(2).Infof("channel[%s] req=%q user=%q from=%s term=%q size=%dx%d",
 				sid, req.Type, user, from, ptyInfo.term, ptyInfo.width, ptyInfo.height)
 			return
 		}
 	case "shell":
-		klog.Infof("channel[%s] req=%q user=%q from=%s", sid, req.Type, user, from)
+		klog.V(2).Infof("channel[%s] req=%q user=%q from=%s", sid, req.Type, user, from)
 		return
 	default:
 	}
-	klog.Infof("channel[%s] req=%q user=%q from=%s want_reply=%t payload=%dB",
+	klog.V(2).Infof("channel[%s] req=%q user=%q from=%s want_reply=%t payload=%dB",
 		sid, req.Type, user, from, req.WantReply, len(req.Payload))
 }
 

@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -205,7 +206,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	}
 
 	ptyReq, _, hasPty := session.Pty()
-	klog.Infof("session[%s] opened connection=%q user=%q from=%q local=%q method=%q client=%q pty=%t term=%q env=%d cmd=%q",
+	klog.V(2).Infof("session[%s] opened connection=%q user=%q from=%q local=%q method=%q client=%q pty=%t term=%q env=%d cmd=%q",
 		sid, fullSID, sess.User, remoteAddr, localAddr, sess.AuthMethod, sess.ClientVersion, hasPty, ptyReq.Term, len(session.Environ()), loginCmd)
 
 	if h.store != nil {
@@ -230,7 +231,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		if tx > 0 && len(sess.Events) <= 1 {
 			fmt.Fprintf(&extra, " tx_preview=%q", previewText(cs.txText(), maxLogPreview))
 		}
-		klog.Infof("session[%s] closed user=%q from=%s duration=%s events=%d llm_calls=%d rx=%dB tx=%dB%s",
+		klog.V(2).Infof("session[%s] closed user=%q from=%s duration=%s events=%d llm_calls=%d rx=%dB tx=%dB%s",
 			sid, sess.User, remoteAddr, sess.EndTime.Sub(sess.StartTime).Round(time.Millisecond),
 			len(sess.Events), sess.LLMCalls, rx, tx, extra.String())
 		if h.store != nil {
@@ -315,6 +316,51 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		return session.Exit(status)
 	}
 
+	onStart := func(cmd string) {
+		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
+		klog.V(2).Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
+		h.notifyCommand(sess, cmd)
+	}
+	onCmd := func(cmd, output string, exitCode int) {
+		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
+			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
+		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
+	}
+
+	if runner, ok := h.env.(env.ShellRunner); ok {
+		var status int
+		if sess.LoginCommand != "" {
+			h.env.LoginDelay(ctx, false)
+			outBuf := &cappedBuffer{max: maxExecCapture}
+			errBuf := &cappedBuffer{max: maxExecCapture}
+			status = runner.RunExec(ctx, env.ExecRequest{
+				FS:      fsys,
+				Home:    home,
+				Cmd:     sess.LoginCommand,
+				Stdin:   session,
+				Stdout:  io.MultiWriter(session, outBuf),
+				Stderr:  io.MultiWriter(session.Stderr(), errBuf),
+				OnStart: onStart,
+				OnCmd:   onCmd,
+			})
+			outStr := outBuf.String()
+			errStr := errBuf.String()
+			klog.Infof("session[%s] exec user=%q from=%s exit=%d duration=%s llm_calls=0 stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
+				sess.SID, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
+				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
+			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outStr+errStr, status)
+		} else {
+			h.env.LoginDelay(ctx, true)
+			motd := h.env.Info().MOTD
+			if motd != "" {
+				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+			}
+			h.recordEvent(ctx, sess, "login", "", motd, 0)
+			status = runner.RunInteractive(ctx, fsys, home, session, onStart, onCmd)
+		}
+		return session.Exit(status)
+	}
+
 	var llmCalls atomic.Int32
 	sh := shell.New(fsys, 1200, home, h.env.InitialEnv(usr.Name))
 	sh.Stdin = session
@@ -322,16 +368,8 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 	sh.Stderr = session.Stderr()
 	sh.Cmds = h.env.Commands()
 	sh.ExecDelay = h.env.ExecDelay
-	sh.OnCommandStart = func(cmd string) {
-		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
-		klog.Infof("session[%s] cmd start user=%q from=%s cmd=%q", sess.SID, sess.User, sess.RemoteIP, cmd)
-		h.notifyCommand(sess, cmd)
-	}
-	sh.OnCommand = func(cmd, output string, exitCode int) {
-		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
-			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
-		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
-	}
+	sh.OnCommandStart = onStart
+	sh.OnCommand = onCmd
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 		return h.handleUnknownProgram(cmdCtx, sess, p, &llmCalls)
 	}
@@ -347,8 +385,9 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		outStr := outBuf.String()
 		errStr := errBuf.String()
 		combined := outStr + errStr
-		klog.Infof("session[%s] exec user=%q from=%s exit=%d stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
-			sess.SID, sess.User, sess.RemoteIP, status, len(outStr), len(errStr),
+		klog.Infof("session[%s] exec user=%q from=%s exit=%d duration=%s llm_calls=%d stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
+			sess.SID, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
+			llmCalls.Load(), len(outStr), len(errStr),
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
@@ -397,7 +436,8 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		sess.PublicKey = authRec.publicKey
 		sess.ClientVersion = authRec.clientVersion
 	}
-	klog.Infof("session[%s] sftp opened connection=%q user=%q from=%q local=%q method=%q client=%q", sid, fullSID, sess.User, remoteAddr, sess.LocalAddr, sess.AuthMethod, sess.ClientVersion)
+	klog.V(2).Infof("session[%s] sftp opened connection=%q user=%q from=%q local=%q method=%q client=%q",
+		sid, fullSID, sess.User, remoteAddr, sess.LocalAddr, sess.AuthMethod, sess.ClientVersion)
 	if h.store != nil {
 		if err := h.store.SaveSession(ctx, sess); err != nil {
 			klog.Errorf("save sftp session start %s: %v", sid, err)

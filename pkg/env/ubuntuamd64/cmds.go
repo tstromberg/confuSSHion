@@ -1,0 +1,592 @@
+package ubuntuamd64
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// Commands returns the map of native Ubuntu 24.04 x86_64 + GPU commands.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 160)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	portable := solaris11.PortableCommands()
+	for name, fn := range portable {
+		reg(fn, "/usr/bin/"+name, "/bin/"+name)
+	}
+	if fn := portable["awk"]; fn != nil {
+		reg(fn, "/usr/bin/mawk", "/usr/bin/gawk", "/usr/bin/nawk")
+	}
+	if fn := portable["which"]; fn != nil {
+		reg(fn, "/usr/bin/which.debianutils")
+	}
+
+	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
+	reg(shell.Sh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+
+	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
+	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
+	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(cmdNproc, "/usr/bin/nproc")
+	reg(cmdLscpu, "/usr/bin/lscpu")
+	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
+	reg(cmdLspci, "/usr/bin/lspci", "/bin/lspci")
+	reg(debianriscv.CmdLsmod, "/usr/sbin/lsmod", "/sbin/lsmod", "/usr/bin/lsmod", "/bin/lsmod")
+	reg(debianriscv.CmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe")
+	reg(cmdDmidecode, "/usr/sbin/dmidecode", "/sbin/dmidecode")
+	reg(debianriscv.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl")
+	reg(cmdFree, "/usr/bin/free")
+	reg(e.cmdUptime, "/usr/bin/uptime")
+	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
+	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
+	reg(cmdTop, "/usr/bin/top")
+	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/bin/pgrep", "/bin/pkill", "/bin/killall")
+	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
+	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdID, "/usr/bin/id")
+	reg(cmdDf, "/usr/bin/df", "/bin/df")
+	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+
+	// GPU & ML stack.
+	reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
+		Name:          "NVIDIA GeForce RTX 4090",
+		PCIID:         "00000000:01:00.0",
+		DriverVersion: "550.144.03",
+		CUDAVersion:   "12.4",
+		MemoryMiB:     24576,
+		PowerCapW:     450,
+	}), "/usr/bin/nvidia-smi", "/bin/nvidia-smi")
+	reg(cmdNvcc, "/usr/local/cuda/bin/nvcc", "/usr/bin/nvcc")
+	reg(cmdDocker, "/usr/bin/docker", "/bin/docker")
+	reg(cmdPython3, "/usr/bin/python3", "/bin/python3")
+
+	// Networking & firewall.
+	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
+	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
+	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
+	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	reg(debianriscv.CmdIptables, "/usr/sbin/iptables", "/sbin/iptables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
+	reg(debianriscv.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save", "/usr/sbin/ip6tables-save", "/sbin/ip6tables-save")
+	reg(debianriscv.CmdIptablesRestore,
+		"/usr/sbin/iptables-restore", "/sbin/iptables-restore",
+		"/usr/sbin/ip6tables-restore", "/sbin/ip6tables-restore")
+	reg(debianriscv.CmdNft, "/usr/sbin/nft", "/sbin/nft")
+	reg(debianriscv.CmdUfw, "/usr/sbin/ufw", "/sbin/ufw")
+
+	// Administration.
+	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
+	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
+	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
+	reg(cmdDpkg, "/usr/bin/dpkg")
+	reg(cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
+	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(cmdSu, "/usr/bin/su", "/bin/su")
+	reg(cmdSudo, "/usr/bin/sudo")
+	reg(cmdPower,
+		"/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
+		"/usr/sbin/halt", "/sbin/halt", "/usr/sbin/poweroff", "/sbin/poweroff")
+
+	// Transfers.
+	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.5.0"}
+	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
+	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
+	return cmds
+}
+
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
+	var showS, showN, showR, showV, showM, showP, showI, showO bool
+	anyFlag := false
+	endOpts := false
+	for _, arg := range proc.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
+			proc.Errorf("uname: extra operand '%s'\nTry 'uname --help' for more information.", arg)
+			return 1
+		}
+		if strings.HasPrefix(arg, "--") {
+			anyFlag = true
+			switch arg {
+			case "--all":
+				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
+			case "--kernel-name":
+				showS = true
+			case "--nodename":
+				showN = true
+			case "--kernel-release":
+				showR = true
+			case "--kernel-version":
+				showV = true
+			case "--machine":
+				showM = true
+			case "--processor":
+				showP = true
+			case "--hardware-platform":
+				showI = true
+			case "--operating-system":
+				showO = true
+			default:
+				proc.Errorf("uname: unrecognized option '%s'", arg)
+				return 1
+			}
+			continue
+		}
+		anyFlag = true
+		for i := 1; i < len(arg); i++ {
+			switch arg[i] {
+			case 'a':
+				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
+			case 's':
+				showS = true
+			case 'n':
+				showN = true
+			case 'r':
+				showR = true
+			case 'v':
+				showV = true
+			case 'm':
+				showM = true
+			case 'p':
+				showP = true
+			case 'i':
+				showI = true
+			case 'o':
+				showO = true
+			default:
+				proc.Errorf("uname: invalid option -- '%c'", arg[i])
+				return 1
+			}
+		}
+	}
+	if !anyFlag {
+		showS = true
+	}
+	var out []string
+	if showS {
+		out = append(out, "Linux")
+	}
+	if showN {
+		out = append(out, e.Config.Hostname)
+	}
+	if showR {
+		out = append(out, kernelRelease)
+	}
+	if showV {
+		out = append(out, kernelVersion)
+	}
+	if showM {
+		out = append(out, "x86_64")
+	}
+	if showP {
+		out = append(out, "x86_64")
+	}
+	if showI {
+		out = append(out, "x86_64")
+	}
+	if showO {
+		out = append(out, "GNU/Linux")
+	}
+	proc.Printf("%s\n", strings.Join(out, " "))
+	return 0
+}
+
+func cmdArch(_ context.Context, p *shell.Proc) int  { p.Printf("x86_64\n"); return 0 }
+func cmdNproc(_ context.Context, p *shell.Proc) int { p.Printf("%d\n", cpuCores); return 0 }
+
+func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-f", "--fqdn", "--long":
+			p.Printf("%s\n", e.FQDN())
+			return 0
+		case "-I", "-i":
+			p.Printf("%s\n", e.Config.IPv4)
+			return 0
+		default:
+		}
+	}
+	p.Printf("%s\n", e.Config.Hostname)
+	return 0
+}
+
+func cmdLscpu(_ context.Context, p *shell.Proc) int {
+	p.Printf("Architecture:             x86_64\n")
+	p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
+	p.Printf("  Byte Order:             Little Endian\n")
+	p.Printf("CPU(s):                   %d\n", cpuCores)
+	p.Printf("  On-line CPU(s) list:    0-%d\n", cpuCores-1)
+	p.Printf("Vendor ID:                GenuineIntel\n")
+	p.Printf("  Model name:             %s\n", cpuModelName)
+	p.Printf("    CPU family:           6\n")
+	p.Printf("    Model:                106\n")
+	p.Printf("    Thread(s) per core:   1\n")
+	p.Printf("    Core(s) per socket:   %d\n", cpuCores)
+	p.Printf("    Socket(s):            1\n")
+	p.Printf("    CPU max MHz:          3400.0000\n")
+	p.Printf("    CPU min MHz:          800.0000\n")
+	return 0
+}
+
+func cmdLsblk(_ context.Context, p *shell.Proc) int {
+	p.Printf("NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n")
+	p.Printf("nvme0n1     259:0    0 953.9G  0 disk \n")
+	p.Printf("├─nvme0n1p1 259:1    0   512M  0 part /boot/efi\n")
+	p.Printf("└─nvme0n1p2 259:2    0 953.4G  0 part /\n")
+	p.Printf("nvme1n1     259:3    0   1.8T  0 disk \n")
+	p.Printf("└─nvme1n1p1 259:4    0   1.8T  0 part /srv/models\n")
+	return 0
+}
+
+func cmdLspci(_ context.Context, proc *shell.Proc) int {
+	numeric := false
+	verbose := false
+	for _, arg := range proc.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "n") {
+				numeric = true
+			}
+			if strings.Contains(arg, "v") || strings.Contains(arg, "k") {
+				verbose = true
+			}
+		}
+	}
+	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
+		{"00:00.0", "Host bridge", "0600", "Intel Corporation 10nm Ice Lake-SP Host Bridge (rev 06)", "8086:09a2", "skx_edac"},
+		{"01:00.0", "VGA compatible controller", "0300", "NVIDIA Corporation AD102 [GeForce RTX 4090] (rev a1)", "10de:2684", "nvidia"},
+		{
+			"02:00.0", "Non-Volatile memory controller", "0108",
+			"Samsung Electronics Co Ltd NVMe SSD Controller PM9A1/PM9A3/980PRO", "144d:a80a", "nvme",
+		},
+		{"03:00.0", "Ethernet controller", "0200", "Intel Corporation Ethernet Controller I225-V (rev 03)", "8086:15f3", "igc"},
+	}
+	for _, d := range devs {
+		if numeric {
+			proc.Printf("%s %s [%s]: %s [%s]\n", d.slot, d.cls, d.clsID, d.desc, d.vid)
+		} else {
+			proc.Printf("%s %s: %s\n", d.slot, d.cls, d.desc)
+		}
+		if verbose {
+			proc.Printf("\tKernel driver in use: %s\n", d.drv)
+		}
+	}
+	return 0
+}
+
+func cmdDmidecode(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("/sys/firmware/dmi/tables/smbios_entry_point: Permission denied")
+		return 1
+	}
+	proc.Printf("# dmidecode 3.5\nSystem Information\n\tManufacturer: Supermicro\n" +
+		"\tProduct Name: SYS-740GP-TNRT\n\tVersion: 0123456789\n\tSerial Number: S481920X2409112\n")
+	return 0
+}
+
+func cmdFree(_ context.Context, p *shell.Proc) int {
+	human, div := false, 1
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-h", "--human":
+			human = true
+		case "-m", "--mebi":
+			div = 1024
+		case "-g", "--gibi":
+			div = 1024 * 1024
+		default:
+		}
+	}
+	if human {
+		p.Printf("               total        used        free      shared  buff/cache   available\n")
+		p.Printf("Mem:            62Gi       3.6Gi        51Gi        24Mi       7.5Gi        58Gi\n")
+		p.Printf("Swap:          8.0Gi          0B       8.0Gi\n")
+		return 0
+	}
+	p.Printf("               total        used        free      shared  buff/cache   available\n")
+	p.Printf("Mem:     %11d %11d %11d %11d %11d %11d\n",
+		memTotalKB/div, 3759280/div, 54218400/div, 24576/div, 7834800/div, 61482100/div)
+	p.Printf("Swap:    %11d %11d %11d\n", 8388604/div, 0, 8388604/div)
+	return 0
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	dur := max(now.Sub(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), days, hours, mins)
+	return 0
+}
+
+func cmdDmesg(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("dmesg: read kernel buffer failed: Operation not permitted")
+		return 1
+	}
+	p.Printf("[    0.000000] %s\n", kernelBuildLine)
+	p.Printf("[    0.000000] DMI: Supermicro SYS-740GP-TNRT/X12DPG-QT6, BIOS 2.1 08/14/2024\n")
+	p.Printf("[    1.241008] nvme0: pci function 0000:02:00.0\n")
+	p.Printf("[    2.884210] nvidia: loading out-of-tree module taints kernel.\n")
+	p.Printf("[    2.942180] NVRM: loading NVIDIA UNIX x86_64 Kernel Module  550.144.03\n")
+	return 0
+}
+
+type procRow struct {
+	user, tty, stat, cmd, args string
+	pid, ppid, vsz, rss        int
+}
+
+func procList(p *shell.Proc) []procRow {
+	rows := []procRow{
+		{pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 22410, rss: 12180, cmd: "systemd", args: "/sbin/init"},
+		{
+			pid: 412, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 49120, rss: 15240,
+			cmd: "systemd-journald", args: "/usr/lib/systemd/systemd-journald",
+		},
+		{
+			pid: 618, ppid: 1, user: "systemd-resolve", tty: "?", stat: "Ss", vsz: 19840, rss: 8420,
+			cmd: "systemd-resolved", args: "/usr/lib/systemd/systemd-resolved",
+		},
+		{
+			pid: 788, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 14820, rss: 4120,
+			cmd: "nvidia-persistenced", args: "/usr/bin/nvidia-persistenced --user nvidia-persistenced",
+		},
+		{pid: 801, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 6812, rss: 2940, cmd: "cron", args: "/usr/sbin/cron -f -P"},
+		{
+			pid: 812, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 15640, rss: 8120,
+			cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+		},
+		{
+			pid: 944, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 1842200, rss: 98420,
+			cmd: "dockerd", args: "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+		},
+	}
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		rows = append(rows, procRow{
+			pid: vp.PID, ppid: vp.PPID, user: vp.User, tty: "?", stat: "Ssl",
+			vsz: 65536, rss: 24576, cmd: vp.Cmd, args: vp.Args,
+		})
+	}
+	rows = append(rows,
+		procRow{pid: p.Sh.PID, ppid: 812, user: p.Sh.FS.User, tty: "pts/0", stat: "Ss", vsz: 8420, rss: 4120, cmd: "bash", args: "-bash"},
+		procRow{
+			pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, tty: "pts/0", stat: "R+",
+			vsz: 7210, rss: 3180, cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
+		},
+	)
+	return rows
+}
+
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
+	boot := e.BootTime.Format("Jan02")
+	p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
+		"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
+	for _, pr := range procList(p) {
+		p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:02 %s\n", pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
+	}
+	return 0
+}
+
+func cmdTop(_ context.Context, p *shell.Proc) int {
+	rows := procList(p)
+	p.Printf("top - %s up 27 days,  1 user,  load average: 0.14, 0.18, 0.12\n", time.Now().UTC().Format("15:04:05"))
+	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
+	p.Printf("%%Cpu(s):  1.2 us,  0.4 sy,  0.0 ni, 98.4 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
+	p.Printf("MiB Mem :  64270.0 total,  52947.7 free,   3671.2 used,   7651.2 buff/cache\n")
+	p.Printf("MiB Swap:   8192.0 total,   8192.0 free,      0.0 used.  60041.1 avail Mem\n\n")
+	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
+	for _, pr := range rows {
+		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0  0.1   0:02.10 %s\n", pr.pid, pr.user, pr.vsz, pr.rss, pr.rss/2, pr.cmd)
+	}
+	return 0
+}
+
+func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+	rows := procList(p)
+	procs := make([]solaris11.ProcessInfo, len(rows))
+	for i, r := range rows {
+		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
+	}
+	return solaris11.RunPgrepPkill(p, procs)
+}
+
+func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
+	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
+	p.Printf("%-8s pts/0    10.32.4.2        %s    0.00s  0.02s  0.00s w\n", p.Sh.FS.User, time.Now().UTC().Format("15:04"))
+	return 0
+}
+
+func cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0        %s (10.32.4.2)\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"))
+	return 0
+}
+
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
+	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
+	return 0
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
+	p.Printf("/dev/nvme0n1p2  938G  134G  757G  15%% /\n")
+	p.Printf("/dev/nvme1n1p1  1.8T  412G  1.3T  24%% /srv/models\n")
+	p.Printf("/dev/nvme0n1p1  511M  6.2M  505M   2%% /boot/efi\n")
+	return 0
+}
+
+func cmdMount(_ context.Context, p *shell.Proc) int {
+	p.Printf("/dev/nvme0n1p2 on / type ext4 (rw,relatime)\n/dev/nvme1n1p1 on /srv/models type ext4 (rw,noatime)\n")
+	return 0
+}
+
+func cmdNvcc(_ context.Context, p *shell.Proc) int {
+	p.Printf("nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2024 NVIDIA Corporation\nCuda compilation tools, release 12.4, V12.4.131\n")
+	return 0
+}
+
+func cmdDocker(_ context.Context, p *shell.Proc) int {
+	sub := ""
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			sub = arg
+			break
+		}
+	}
+	switch sub {
+	case "ps":
+		p.Printf("CONTAINER ID   IMAGE                           COMMAND                  " +
+			"CREATED       STATUS       PORTS                    NAMES\n")
+		p.Printf("a4f8c21e9b01   pytorch/pytorch:2.4.0-cuda12.4  \"python3 -m vllm.ent…\"   " +
+			"11 days ago   Up 11 days   127.0.0.1:8000->8000/tcp inference-worker\n")
+	case "images":
+		p.Printf("REPOSITORY        TAG               IMAGE ID       CREATED        SIZE\n")
+		p.Printf("pytorch/pytorch   2.4.0-cuda12.4    9e2b4a1c8d7f   2 months ago   8.42GB\n")
+	case "version", "info":
+		p.Printf("Client: Docker Engine - Community\n Version: 27.3.1\n" +
+			"Server: Docker Engine - Community\n Engine Version: 27.3.1\n Runtimes: nvidia runc\n")
+	default:
+		p.Printf("Usage:  docker [OPTIONS] COMMAND\n")
+	}
+	return 0
+}
+
+func cmdPython3(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "--version") || slices.Contains(p.Args[1:], "-V") {
+		p.Printf("Python 3.12.3\n")
+		return 0
+	}
+	return 0
+}
+
+func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "r") {
+			p.Printf("default via %s dev eno1 proto static\n10.32.4.0/24 dev eno1 proto kernel scope link src %s\n", e.Config.Gateway, e.Config.IPv4)
+			return 0
+		}
+	}
+	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
+	p.Printf("2: eno1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
+		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global eno1\n    inet6 %s scope link\n",
+		defaultMAC, e.Config.IPv4, defaultIPv6)
+	return 0
+}
+
+func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
+	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process\n")
+	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
+	p.Printf("tcp   LISTEN 0      128    127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
+	p.Printf("tcp   ESTAB  0      0      %s:22      10.32.4.2:54102   users:((\"sshd\",pid=1140,fd=4))\n", e.Config.IPv4)
+	return 0
+}
+
+func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("Active Internet connections (servers and established)\n")
+	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
+	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd\n")
+	p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")
+	return 0
+}
+
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	p.Printf("eno1: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
+		e.Config.IPv4, defaultNetmask, defaultMAC)
+	return 0
+}
+
+func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
+	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
+}
+
+func cmdDpkg(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "--print-architecture") {
+		p.Printf("amd64\n")
+		return 0
+	}
+	p.Printf("ii  base-files                     13ubuntu10.2                   amd64        Debian base system miscellaneous files\n")
+	p.Printf("ii  nvidia-driver-550              550.144.03-0ubuntu0.24.04.1    amd64        NVIDIA driver metapackage\n")
+	p.Printf("ii  docker-ce                      5:27.3.1-1~ubuntu.24.04~noble  amd64        Docker: the open-source application container engine\n")
+	return 0
+}
+
+func cmdApt(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)")
+		return 100
+	}
+	p.Printf("Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n" +
+		"Hit:2 http://security.ubuntu.com/ubuntu noble-security InRelease\nAll packages are up to date.\n")
+	return 0
+}
+
+func cmdPasswd(_ context.Context, p *shell.Proc) int {
+	p.Errorf("passwd: Authentication token manipulation error")
+	return 1
+}
+
+func cmdSu(_ context.Context, p *shell.Proc) int {
+	p.Errorf("su: Authentication failure")
+	return 1
+}
+
+func cmdSudo(ctx context.Context, p *shell.Proc) int {
+	return solaris11.RunSudo(ctx, p, "sudo")
+}
+
+func cmdPower(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("%s: Operation not permitted", path.Base(p.Args[0]))
+		return 1
+	}
+	p.Sh.Exited = true
+	return 0
+}
+
+func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
+	if e.OnOutbound != nil {
+		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
+	}
+	p.Errorf("%s: connect to host: Network is unreachable", path.Base(p.Args[0]))
+	return 1
+}

@@ -58,6 +58,10 @@ func ForDist(dist string) *Spec {
 		return OpenBSDArm64
 	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
 		return FreeBSDAmd64
+	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
+		return UbuntuAmd64
+	case "openwrt", "openwrt-mipsel", "openwrt-mips":
+		return OpenWrtMipsel
 	default:
 		return nil
 	}

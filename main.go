@@ -26,7 +26,10 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
@@ -52,8 +55,8 @@ var (
 		"Extra role description for the persona",
 	)
 	hostnameFlag = flag.String("hostname", "", "Custom hostname to use")
-	distroFlag   = flag.String("dist", "solaris11", "Target distribution (aix, beos, debian-riscv, fedora, freebsd, freebsd-amd64, gentoo, haiku, "+
-		"hpux, hurd, irix, nextstep, netbsd, openbsd, openbsd-arm64, openvms, rhel, solaris, solaris11, ubuntu, ultrix, unicos, windows, wolfi)")
+	distroFlag   = flag.String("dist", "solaris11", "Target distribution (solaris11, debian-riscv, ubuntu-amd64, openwrt, windows11, "+
+		"freebsd-amd64, openbsd-arm64, haiku, aix, beos, fedora, gentoo, hpux, hurd, irix, nextstep, netbsd, openvms, rhel, ultrix, unicos, wolfi)")
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
 	refreshIntervalFlag = flag.Duration("github-refresh-interval", 12*time.Hour, "Interval to refresh GitHub SSH keys")
@@ -317,6 +320,25 @@ func buildUploader(
 }
 
 func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error) {
+	onOutbound := func(tool string, args []string) {
+		klog.Infof("blocked outbound %s %q", tool, args)
+	}
+	switch dist {
+	case "windows11", "windows", "win11":
+		winEnv, initErr := windows11.New(nil, windows11.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, fmt.Errorf("init windows11 persona: %w", initErr)
+		}
+		winEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		winEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		winEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s synthetic persona", winEnv.Info().OSDisplayName)
+		return winEnv, nil, nil
+	default:
+	}
 	if baseMountsPath == "" {
 		return nil, nil, nil
 	}
@@ -324,10 +346,33 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load base mounts %q: %w", baseMountsPath, err)
 	}
-	onOutbound := func(tool string, args []string) {
-		klog.Infof("blocked outbound %s %q", tool, args)
-	}
 	switch dist {
+	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
+		ubEnv, initErr := ubuntuamd64.New(tree.Nodes, ubuntuamd64.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init ubuntu-amd64 persona: %w", initErr), tree.Close())
+		}
+		ubEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		ubEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		ubEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", ubEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return ubEnv, tree.Close, nil
+	case "openwrt", "openwrt-mipsel", "openwrt-mips":
+		owEnv, initErr := openwrt.New(tree.Nodes, openwrt.Config{
+			Hostname:        *hostnameFlag,
+			RoleDescription: *promptFlag,
+		})
+		if initErr != nil {
+			return nil, nil, errors.Join(fmt.Errorf("init openwrt persona: %w", initErr), tree.Close())
+		}
+		owEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
+		owEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+		owEnv.OnOutbound = onOutbound
+		log.Printf("Loaded %s base tree from %s (%d base entries)", owEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+		return owEnv, tree.Close, nil
 	case "debian-riscv", "debian-riscv64", "debianriscv":
 		debEnv, initErr := debianriscv.New(tree.Nodes, debianriscv.Config{
 			Hostname:        *hostnameFlag,
@@ -422,7 +467,7 @@ func buildSSHServer(deck *holodeck.Holodeck, persona env.Persona) (*ssh.Server, 
 			return &loggingConn{Conn: conn, ctx: ctx, stats: stats}
 		},
 		ConnectionFailedCallback: func(conn net.Conn, err error) {
-			klog.Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)
+			klog.V(1).Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)
 		},
 		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
 			return solarisSSHConfig(ctx, persona != nil && persona.Info().UseLegacySunSSH)

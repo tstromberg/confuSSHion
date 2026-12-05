@@ -50,8 +50,23 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-solaris11}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-sparky-t4}"
         ;;
+    ubuntu-amd64)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-ubuntu-amd64}"
+        BASE_SUBDIR="${BASE_SUBDIR:-ubuntu-amd64}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-ml-node-01}"
+        ;;
+    openwrt)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-openwrt}"
+        BASE_SUBDIR="${BASE_SUBDIR:-openwrt}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-OpenWrt}"
+        ;;
+    windows11)
+        SERVICE_NAME="${SERVICE_NAME:-confusshion-windows11}"
+        BASE_SUBDIR="${BASE_SUBDIR:-windows11}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WORKSTATION-01}"
+        ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, haiku, openbsd-arm64, freebsd-amd64 (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, openwrt, windows11, haiku, openbsd-arm64, freebsd-amd64 (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -114,8 +129,10 @@ render_units() {
         "${REPO_ROOT}/deploy/systemd/${SERVICE_NAME}.socket" \
         > "${out_dir}/${SERVICE_NAME}.socket"
 
-    cp "${REPO_ROOT}/deploy/systemd/${PREPARE_NAME}.service" \
-        "${out_dir}/${PREPARE_NAME}.service"
+    if [[ -f "${REPO_ROOT}/deploy/systemd/${PREPARE_NAME}.service" ]]; then
+        cp "${REPO_ROOT}/deploy/systemd/${PREPARE_NAME}.service" \
+            "${out_dir}/${PREPARE_NAME}.service"
+    fi
 
     sed \
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
@@ -243,7 +260,9 @@ if [[ -n "${ISO_URL}" ]]; then
 fi
 
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.socket" "${UNIT_DIR}/${SERVICE_NAME}.socket"
-install -o root -g root -m 0644 "${STAGE}/${PREPARE_NAME}.service" "${UNIT_DIR}/${PREPARE_NAME}.service"
+if [[ -f "${STAGE}/${PREPARE_NAME}.service" ]]; then
+    install -o root -g root -m 0644 "${STAGE}/${PREPARE_NAME}.service" "${UNIT_DIR}/${PREPARE_NAME}.service"
+fi
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.service" "${UNIT_DIR}/${SERVICE_NAME}.service"
 
 if command -v restorecon >/dev/null 2>&1; then
@@ -252,20 +271,27 @@ if command -v restorecon >/dev/null 2>&1; then
         "/etc/${SERVICE_NAME}" \
         "/etc/${SERVICE_NAME}/env" \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-        "${UNIT_DIR}/${PREPARE_NAME}.service" \
         "${UNIT_DIR}/${SERVICE_NAME}.service" 2>/dev/null || true
+    if [[ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]]; then
+        restorecon -F "${UNIT_DIR}/${PREPARE_NAME}.service" 2>/dev/null || true
+    fi
 fi
 
 systemctl daemon-reload
-systemd-analyze verify \
-    "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-    "${UNIT_DIR}/${PREPARE_NAME}.service" \
-    "${UNIT_DIR}/${SERVICE_NAME}.service"
-
-systemctl enable "${PREPARE_NAME}.service" "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
-
-printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
-systemctl restart "${PREPARE_NAME}.service"
+if [[ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]]; then
+    systemd-analyze verify \
+        "${UNIT_DIR}/${SERVICE_NAME}.socket" \
+        "${UNIT_DIR}/${PREPARE_NAME}.service" \
+        "${UNIT_DIR}/${SERVICE_NAME}.service"
+    systemctl enable "${PREPARE_NAME}.service" "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
+    printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
+    systemctl restart "${PREPARE_NAME}.service"
+else
+    systemd-analyze verify \
+        "${UNIT_DIR}/${SERVICE_NAME}.socket" \
+        "${UNIT_DIR}/${SERVICE_NAME}.service"
+    systemctl enable "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
+fi
 
 systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
 systemctl restart "${SERVICE_NAME}.socket"

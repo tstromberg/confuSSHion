@@ -4,6 +4,7 @@ package env
 
 import (
 	"context"
+	"io"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -45,4 +46,28 @@ type Persona interface {
 	ExecDelay(ctx context.Context, resolvedPath string)
 	LoginDelay(ctx context.Context, interactive bool)
 	LLMPromptHeader(user, cwd string) string
+}
+
+// ExecRequest carries per-session I/O and hooks for non-POSIX ShellRunner exec calls.
+type ExecRequest struct {
+	FS      *vfs.FS
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	OnStart func(string)
+	OnCmd   func(string, string, int)
+	Home    string
+	Cmd     string
+}
+
+// ShellRunner is optionally implemented by non-POSIX personas (such as Windows
+// OpenSSH cmd.exe / PowerShell) that supply their own shell interpreter instead
+// of using pkg/shell's POSIX Bourne shell.
+type ShellRunner interface {
+	RunExec(ctx context.Context, req ExecRequest) int
+	RunInteractive(
+		ctx context.Context, fsys *vfs.FS, home string,
+		rw io.ReadWriter,
+		onStart func(string), onCmd func(string, string, int),
+	) int
 }

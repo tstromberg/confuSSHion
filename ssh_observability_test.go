@@ -17,8 +17,15 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -705,5 +712,237 @@ func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
 		if sess.LLMCalls != 0 {
 			t.Errorf("session %s (%q) made %d LLM calls, want 0", sess.SID, sess.LoginCommand, sess.LLMCalls)
 		}
+	}
+}
+
+type sshExecCheck struct {
+	cmd     string
+	wantOut string
+	wantErr string
+	wantRC  int
+}
+
+func TestSSHExecNewPersonasEndToEnd(t *testing.T) {
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	winEnv, err := windows11.New(nil, windows11.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	personas := []struct {
+		persona    env.Persona
+		name       string
+		user       string
+		wantBanner string
+		checks     []sshExecCheck
+	}{
+		{
+			name:       "ubuntu-amd64",
+			persona:    ubEnv,
+			user:       "root",
+			wantBanner: ubuntuamd64.DefaultSSHBanner,
+			checks: []sshExecCheck{
+				{cmd: "uname -m", wantOut: "x86_64"},
+				{cmd: "nvidia-smi", wantOut: "NVIDIA GeForce RTX 4090"},
+				{cmd: "docker ps", wantOut: "inference-worker"},
+				{cmd: "lscpu | grep Model", wantOut: "Xeon(R) Silver 4314"},
+			},
+		},
+		{
+			name:       "openwrt",
+			persona:    owEnv,
+			user:       "root",
+			wantBanner: openwrt.DefaultSSHBanner,
+			checks: []sshExecCheck{
+				{cmd: "uname -m", wantOut: "mips"},
+				{cmd: "busybox uname -a", wantOut: "Linux OpenWrt 6.6.86"},
+				{cmd: "/bin/busybox ECCHI", wantErr: "ECCHI: applet not found", wantRC: 127},
+				{cmd: "uci get system.@system[0].hostname", wantOut: "OpenWrt"},
+				{cmd: "opkg list-installed", wantOut: "dropbear"},
+			},
+		},
+		{
+			name:       "windows11",
+			persona:    winEnv,
+			user:       "Administrator",
+			wantBanner: windows11.DefaultSSHBanner,
+			checks: []sshExecCheck{
+				{cmd: "ver", wantOut: "Microsoft Windows [Version 10.0.26300.9974]"},
+				{cmd: "whoami", wantOut: `workstation-01\administrator`},
+				{cmd: `dir C:\Users`, wantOut: `Directory of C:\Users`},
+				{cmd: "nvidia-smi", wantOut: "NVIDIA GeForce RTX 4090"},
+				{cmd: "uname -a", wantErr: "is not recognized as an internal or external command", wantRC: 1},
+				{cmd: `start C:\Temp\miner.exe`, wantRC: 0},
+				{cmd: "tasklist", wantOut: "miner.exe"},
+			},
+		},
+	}
+
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	for _, p := range personas {
+		t.Run(p.name, func(t *testing.T) {
+			verifySSHExecPersona(t, p.name, p.persona, p.user, p.wantBanner, p.checks)
+		})
+	}
+}
+
+func verifySSHExecPersona(t *testing.T, name string, persona env.Persona, user, wantBanner string, checks []sshExecCheck) {
+	t.Helper()
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeQuietly(st)
+
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          persona,
+		AuthBehavior: holodeck.AuthFirst,
+		NodeConfig:   personality.NodeConfig{OS: name},
+	})
+	srv, err := buildSSHServer(deck, persona)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	client, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            user,
+		Auth:            []gossh.AuthMethod{gossh.Password("pass123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("dialSSH: %v", err)
+	}
+	defer closeQuietly(client)
+
+	if got := string(client.ServerVersion()); got != wantBanner {
+		t.Errorf("ServerVersion = %q, want %q", got, wantBanner)
+	}
+	for _, tc := range checks {
+		sess, sErr := client.NewSession()
+		if sErr != nil {
+			t.Fatalf("NewSession(%q): %v", tc.cmd, sErr)
+		}
+		var outBuf, errBuf bytes.Buffer
+		sess.Stdout = &outBuf
+		sess.Stderr = &errBuf
+		runErr := sess.Run(tc.cmd)
+		closeQuietly(sess)
+		rc := 0
+		if runErr != nil {
+			if exitErr, ok := errors.AsType[*gossh.ExitError](runErr); ok {
+				rc = exitErr.ExitStatus()
+			} else {
+				t.Fatalf("sess.Run(%q): %v", tc.cmd, runErr)
+			}
+		}
+		if rc != tc.wantRC {
+			t.Errorf("%q exit=%d want=%d stdout=%q stderr=%q", tc.cmd, rc, tc.wantRC, outBuf.String(), errBuf.String())
+		}
+		if tc.wantOut != "" && !strings.Contains(outBuf.String(), tc.wantOut) {
+			t.Errorf("%q stdout=%q want=%q", tc.cmd, outBuf.String(), tc.wantOut)
+		}
+		if tc.wantErr != "" && !strings.Contains(errBuf.String(), tc.wantErr) {
+			t.Errorf("%q stderr=%q want=%q", tc.cmd, errBuf.String(), tc.wantErr)
+		}
+	}
+	sessions, err := st.ListSessions(ctx, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range sessions {
+		if sess.LLMCalls != 0 {
+			t.Errorf("session %s (%q) made %d LLM calls, want 0", sess.SID, sess.LoginCommand, sess.LLMCalls)
+		}
+	}
+}
+
+func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
+	const cmd = `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`
+
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/sbin":      {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/bin/ksh93": {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/sh":    {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
+		"/usr/sbin/df":   {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/head":  {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+		"/usr/bin/awk":   {Mode: 0o555, Owner: "root", Group: "bin", Size: 64},
+	}, solaris11.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	debEnv, err := debianriscv.New(nil, debianriscv.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fbsdEnv, err := freebsdamd64.New(nil, freebsdamd64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obsdEnv, err := openbsdarm64.New(nil, openbsdarm64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	haikuEnv, err := haiku.New(nil, haiku.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	winEnv, err := windows11.New(nil, windows11.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(t.TempDir(), "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	cases := []struct {
+		persona env.Persona
+		name    string
+		user    string
+		check   sshExecCheck
+	}{
+		{name: "solaris11", persona: solEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "G\n", wantRC: 0}},
+		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "57.0G\n", wantRC: 0}},
+		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
+		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},
+		{name: "freebsd-amd64", persona: fbsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "886G\n", wantRC: 0}},
+		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
+		{name: "haiku", persona: haikuEnv, user: "user", check: sshExecCheck{cmd: cmd, wantOut: "---------------\n", wantRC: 0}},
+		{
+			name: "windows11", persona: winEnv, user: "Administrator",
+			check: sshExecCheck{cmd: cmd, wantErr: "is not recognized as an internal or external command", wantRC: 1},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verifySSHExecPersona(t, tc.name, tc.persona, tc.user, tc.persona.Info().SSHBanner, []sshExecCheck{tc.check})
+		})
 	}
 }

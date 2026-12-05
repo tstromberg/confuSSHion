@@ -1,0 +1,370 @@
+package ubuntuamd64
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"io/fs"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+	now := e.BootTime.Add(5 * time.Minute)
+	ensureDir(nodes, "/", 0o755, "root", "root", now)
+	for _, dir := range []string{
+		"/bin", "/boot", "/dev", "/dev/pts", "/dev/shm",
+		"/etc", "/etc/apt", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
+		"/home", "/home/ubuntu", "/home/mlops", "/home/mlops/.ssh",
+		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net",
+		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",
+		"/proc/sys/net", "/proc/sys/net/core", "/proc/sys/net/ipv4",
+		"/proc/sys/net/ipv6", "/proc/sys/net/ipv6/conf", "/proc/sys/net/ipv6/conf/all",
+		"/root", "/root/.ssh", "/run", "/run/sshd", "/sbin", "/srv", "/srv/models",
+		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme1n1",
+		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0",
+		"/sys/bus/pci/devices/0000:02:00.0",
+		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id",
+		"/sys/class/net", "/sys/class/net/eno1",
+		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
+		"/tmp", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin",
+		"/usr/local/cuda", "/usr/local/cuda/bin", "/usr/sbin",
+		"/var", "/var/cache", "/var/lib", "/var/lib/dpkg", "/var/log",
+		"/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/tmp",
+	} {
+		if existing := nodes[dir]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
+			continue
+		}
+		mode := fs.FileMode(0o755)
+		owner, group := "root", "root"
+		switch dir {
+		case "/tmp", "/var/tmp", "/dev/shm":
+			mode = fs.ModeSticky | 0o777
+		case "/root", "/root/.ssh":
+			mode = 0o700
+		case "/home/ubuntu":
+			owner, group = "ubuntu", "ubuntu"
+		case "/home/mlops", "/srv/models":
+			owner, group = "mlops", "mlops"
+		case "/home/mlops/.ssh":
+			mode = 0o700
+			owner, group = "mlops", "mlops"
+		default:
+		}
+		ensureDir(nodes, dir, mode, owner, group, now)
+	}
+
+	e.populateDev(nodes, now)
+	e.populateProc(nodes, now)
+	e.populateSys(nodes, now)
+	e.populateEtc(nodes, now)
+	e.populateUsersAndLogs(nodes, now)
+	e.populateCommandStubs(nodes, now)
+}
+
+func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
+	for _, dev := range []struct {
+		path  string
+		mode  fs.FileMode
+		major int
+		minor int
+	}{
+		{"/dev/null", 0o666, 1, 3},
+		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/random", 0o666, 1, 8},
+		{"/dev/urandom", 0o666, 1, 9},
+		{"/dev/tty", 0o666, 5, 0},
+		{"/dev/nvidia0", 0o666, 195, 0},
+		{"/dev/nvidiactl", 0o666, 195, 255},
+		{"/dev/nvidia-uvm", 0o666, 510, 0},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
+			MTime: mtime, Major: dev.major, Minor: dev.minor,
+		}
+	}
+}
+
+func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
+	var cpuinfo strings.Builder
+	for i := range cpuCores {
+		fmt.Fprintf(&cpuinfo,
+			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 106\n"+
+				"model name\t: %s\nstepping\t: 6\ncpu MHz\t\t: 2400.000\ncache size\t: 24576 KB\n"+
+				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
+				"flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat "+
+				"pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb "+
+				"rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology "+
+				"nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx "+
+				"est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe "+
+				"popcnt tsc_deadline_timer aes xsave avx f16c rdrand avx2 bmi1 bmi2 avx512f "+
+				"avx512dq avx512cd avx512bw avx512vl sha_ni\n\n",
+			i, cpuModelName, cpuCores, i, cpuCores,
+		)
+	}
+	setFile(nodes, "/proc/cpuinfo", cpuinfo.String(), 0o444, "root", "root", mtime)
+
+	meminfo := fmt.Sprintf(
+		"MemTotal:       %d kB\n"+
+			"MemFree:        54218400 kB\n"+
+			"MemAvailable:   61482100 kB\n"+
+			"Buffers:          412880 kB\n"+
+			"Cached:          7421920 kB\n"+
+			"SwapCached:            0 kB\n"+
+			"SwapTotal:       8388604 kB\n"+
+			"SwapFree:        8388604 kB\n"+
+			"HugePages_Total:       0\n"+
+			"HugePages_Free:        0\n"+
+			"HugePages_Rsvd:        0\n"+
+			"HugePages_Surp:        0\n"+
+			"Hugepagesize:       2048 kB\n",
+		memTotalKB,
+	)
+	setFile(nodes, "/proc/meminfo", meminfo, 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/version", kernelBuildLine+"\n", 0o444, "root", "root", mtime)
+	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
+	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*15.4), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/loadavg", "0.14 0.18 0.12 1/248 2014\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/cmdline",
+		"BOOT_IMAGE=/boot/vmlinuz-"+kernelRelease+
+			" root=UUID=a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d ro quiet\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/modules",
+		"nvidia_uvm 1843200 0 - Live 0xffffffffc1420000 (POE)\n"+
+			"nvidia_drm 122880 1 - Live 0xffffffffc13a0000 (POE)\n"+
+			"nvidia_modeset 1605632 2 nvidia_drm, Live 0xffffffffc11f0000 (POE)\n"+
+			"nvidia 60514304 38 nvidia_uvm,nvidia_modeset, Live 0xffffffffc0200000 (POE)\n"+
+			"nvme 61440 3 - Live 0xffffffffc0140000\n"+
+			"igc 180224 0 - Live 0xffffffffc0100000\n"+
+			"overlay 212992 2 - Live 0xffffffffc00a0000\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/1/cmdline", "/sbin/init\x00", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/1/comm", "systemd\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/1/cgroup", "0::/init.scope\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/ostype", "Linux\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/version", kernelVersion+"\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/pid_max", "4194304\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/randomize_va_space", "2\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/kernel/dmesg_restrict", "1\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/nr_hugepages", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/swappiness", "60\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/overcommit_memory", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/vm/max_map_count", "262144\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/ipv4/ip_forward", "1\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/ipv6/conf/all/forwarding", "0\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/net/core/somaxconn", "4096\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/proc/sys/fs/file-max", "9223372036854775807\n", 0o644, "root", "root", mtime)
+}
+
+func (*Env) populateSys(nodes map[string]*vfs.Node, mtime time.Time) {
+	setFile(nodes, "/sys/devices/system/cpu/online", "0-15\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/devices/system/cpu/present", "0-15\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/net/eno1/address", defaultMAC+"\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/net/eno1/operstate", "up\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/dmi/id/sys_vendor", "Supermicro\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/dmi/id/product_name", "SYS-740GP-TNRT\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/dmi/id/bios_vendor", "American Megatrends Inc.\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/class/dmi/id/board_vendor", "Supermicro\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/vendor", "0x8086\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/device", "0x09a2\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:00:00.0/class", "0x060000\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/vendor", "0x10de\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/device", "0x2684\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:01:00.0/class", "0x030000\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/vendor", "0x144d\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/device", "0xa80a\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/class", "0x010802\n", 0o444, "root", "root", mtime)
+}
+
+func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
+	if nodes["/etc/os-release"] == nil {
+		setFile(nodes, "/etc/os-release",
+			"PRETTY_NAME=\"Ubuntu 24.04.5 LTS\"\n"+
+				"NAME=\"Ubuntu\"\n"+
+				"VERSION_ID=\"24.04\"\n"+
+				"VERSION=\"24.04.5 LTS (Noble Numbat)\"\n"+
+				"VERSION_CODENAME=noble\n"+
+				"ID=ubuntu\n"+
+				"ID_LIKE=debian\n"+
+				"HOME_URL=\"https://www.ubuntu.com/\"\n",
+			0o644, "root", "root", mtime)
+	}
+	if nodes["/etc/debian_version"] == nil {
+		setFile(nodes, "/etc/debian_version", "trixie/sid\n", 0o644, "root", "root", mtime)
+	}
+	setFile(nodes, "/etc/lsb-release",
+		"DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=24.04\nDISTRIB_CODENAME=noble\nDISTRIB_DESCRIPTION=\"Ubuntu 24.04.5 LTS\"\n",
+		0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/hostname", e.Config.Hostname+"\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/hosts", fmt.Sprintf("127.0.0.1\tlocalhost\n127.0.1.1\t%s %s\n%s\t%s %s\n",
+		e.FQDN(), e.Config.Hostname, e.Config.IPv4, e.FQDN(), e.Config.Hostname), 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/resolv.conf", fmt.Sprintf("search %s\nnameserver 127.0.0.53\n", e.Config.Domain), 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/issue", "Ubuntu 24.04.5 LTS \\n \\l\n\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/motd", e.MOTD, 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/sysctl.conf", "net.ipv4.ip_forward = 1\nvm.max_map_count = 262144\n", 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/ssh/sshd_config",
+		"Port 22\nPermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n",
+		0o644, "root", "root", mtime)
+
+	passwd := readNodeText(nodes["/etc/passwd"])
+	if passwd == "" {
+		passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
+			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
+	}
+	for _, entry := range []struct{ name, line string }{
+		{"sshd", "sshd:x:104:65534::/run/sshd:/usr/sbin/nologin"},
+		{"ubuntu", "ubuntu:x:1000:1000:Ubuntu,,,:/home/ubuntu:/bin/bash"},
+		{"mlops", "mlops:x:1001:1001:ML Operations,,,:/home/mlops:/bin/bash"},
+	} {
+		if !strings.Contains(passwd, "\n"+entry.name+":") && !strings.HasPrefix(passwd, entry.name+":") {
+			if !strings.HasSuffix(passwd, "\n") {
+				passwd += "\n"
+			}
+			passwd += entry.line + "\n"
+		}
+	}
+	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "root", mtime)
+
+	group := readNodeText(nodes["/etc/group"])
+	if group == "" {
+		group = "root:x:0:\nsudo:x:27:ubuntu,mlops\ndocker:x:998:ubuntu,mlops\nubuntu:x:1000:\nmlops:x:1001:\n"
+	}
+	setFile(nodes, "/etc/group", group, 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/shadow",
+		"root:!:20214:0:99999:7:::\nubuntu:!:20214:0:99999:7:::\nmlops:!:20214:0:99999:7:::\n",
+		0o640, "root", "root", mtime)
+}
+
+func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) {
+	setFile(nodes, "/root/.bash_history", "nvidia-smi\ndocker ps\nlscpu\ndf -h\nfree -h\n", 0o600, "root", "root", mtime)
+	setFile(nodes, "/srv/models/README.md",
+		"# GPU Compute Node ("+e.Config.Hostname+")\nGPU: NVIDIA GeForce RTX 4090 (24 GiB)\nCUDA: 12.4\n",
+		0o644, "mlops", "mlops", mtime)
+	setFile(nodes, "/var/log/syslog",
+		fmt.Sprintf("%s %s systemd[1]: Started nvidia-persistenced.service.\n",
+			mtime.Format(time.RFC3339), e.Config.Hostname),
+		0o640, "root", "root", mtime)
+}
+
+func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
+	amd64Stub := make([]byte, 64)
+	copy(amd64Stub, "\x7fELF\x02\x01\x01\x00")
+	amd64Stub[16] = 3  // ET_DYN
+	amd64Stub[18] = 62 // EM_X86_64
+
+	install := func(dir string, names []string) {
+		for _, name := range names {
+			p := dir + "/" + name
+			if nodes[p] == nil {
+				nodes[p] = &vfs.Node{
+					Mode: 0o755, Owner: "root", Group: "root", MTime: mtime,
+					Source: bytes.NewReader(amd64Stub), Size: int64(len(amd64Stub)),
+				}
+			}
+		}
+	}
+	install("/usr/bin", []string{
+		"bash", "sh", "dash", "true", "false", "echo", "test", "[",
+		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux",
+		"pwd", "env", "which", "basename", "dirname", "readlink", "seq", "xargs", "renice", "strip",
+		"cat", "more", "less", "rm", "mkdir", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",
+		"find", "file", "strings", "dd", "tar", "gzip", "gunzip", "unzip",
+		"sha256sum", "sha512sum", "sha1sum", "md5sum", "base64", "openssl",
+		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq", "cut", "tr", "sed", "awk",
+		"date", "whoami", "crontab", "man", "apropos", "whatis",
+		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsmod",
+		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
+		"who", "w", "last", "id", "stat", "ls", "df", "mount", "chattr", "lsattr",
+		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
+		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",
+		"nvidia-smi", "docker", "python3", "wget", "curl", "scp", "ssh", "telnet", "nc",
+	})
+	install("/usr/local/cuda/bin", []string{"nvcc"})
+	install("/usr/sbin", []string{
+		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore",
+		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init",
+	})
+	for _, link := range [][2]string{{"/bin", "usr/bin"}, {"/sbin", "usr/sbin"}} {
+		if n := nodes[link[0]]; n != nil && n.Mode.IsDir() && !hasChildUnder(nodes, link[0]) {
+			nodes[link[0]] = &vfs.Node{
+				Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+				MTime: mtime, Target: link[1], Size: int64(len(link[1])),
+			}
+		}
+	}
+}
+
+func hasChildUnder(nodes map[string]*vfs.Node, dir string) bool {
+	prefix := dir + "/"
+	for p := range nodes {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {
+	if n := nodes[dir]; n != nil && n.Mode.IsDir() {
+		return
+	}
+	nodes[dir] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: owner, Group: group, MTime: mtime, Size: 4096}
+}
+
+func setFile(nodes map[string]*vfs.Node, filePath, content string, mode fs.FileMode, owner, group string, mtime time.Time) {
+	data := []byte(content)
+	nodes[filePath] = &vfs.Node{Mode: mode, Owner: owner, Group: group, MTime: mtime, Data: data, Size: int64(len(data))}
+}
+
+func readNodeText(n *vfs.Node) string {
+	if n == nil {
+		return ""
+	}
+	if len(n.Data) > 0 {
+		return string(n.Data)
+	}
+	if n.Source != nil && n.Size > 0 {
+		if raw, err := io.ReadAll(io.NewSectionReader(n.Source, 0, n.Size)); err == nil {
+			return string(raw)
+		}
+	}
+	return ""
+}
+
+func parseUsers(nodes map[string]*vfs.Node) []env.User {
+	groupNames := make(map[int]string)
+	for line := range strings.Lines(readNodeText(nodes["/etc/group"])) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) >= 3 {
+			if gid, err := strconv.Atoi(f[2]); err == nil {
+				groupNames[gid] = f[0]
+			}
+		}
+	}
+	var users []env.User
+	for line := range strings.Lines(readNodeText(nodes["/etc/passwd"])) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 7 {
+			continue
+		}
+		uid, err1 := strconv.Atoi(f[2])
+		gid, err2 := strconv.Atoi(f[3])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		grp := groupNames[gid]
+		if grp == "" {
+			grp = strconv.Itoa(gid)
+		}
+		users = append(users, env.User{Name: f[0], UID: uid, GID: gid, Group: grp, GECOS: f[4], Home: f[5], Shell: f[6]})
+	}
+	return users
+}

@@ -169,18 +169,18 @@ pidfile="/var/run/${name}.pid"
 bots_log="/var/log/${name}.log"
 command="/usr/sbin/daemon"
 
-bots_flags="--listen=${bots_listen} --db=${bots_db} --public-url=${bots_public_url} --site-title=${bots_site_title} --tokens-file=${bots_tokens_file}"
+bots_args="--listen=${bots_listen} --db=${bots_db} --public-url=${bots_public_url} --site-title=${bots_site_title} --tokens-file=${bots_tokens_file}"
 if [ -n "${bots_ntfy_topic}" ]; then
-    bots_flags="${bots_flags} --ntfy-topic=${bots_ntfy_topic}"
+    bots_args="${bots_args} --ntfy-topic=${bots_ntfy_topic}"
 fi
 if [ -s /home/bots/.tok/ntfy ]; then
-    bots_flags="${bots_flags} --ntfy-token-file=/home/bots/.tok/ntfy"
+    bots_args="${bots_args} --ntfy-token-file=/home/bots/.tok/ntfy"
 fi
 if [ -n "${bots_extra_args}" ]; then
-    bots_flags="${bots_flags} ${bots_extra_args}"
+    bots_args="${bots_args} ${bots_extra_args}"
 fi
 
-command_args="-c -f -P ${pidfile} -S -R 5 -o ${bots_log} -u bots /usr/bin/env HOME=/home/bots /usr/local/bin/confusshion-master ${bots_flags}"
+command_args="-c -f -P ${pidfile} -S -R 5 -o ${bots_log} -u bots -- /usr/bin/env HOME=/home/bots /usr/local/bin/confusshion-master ${bots_args}"
 
 run_rc_command "$1"
 EOF

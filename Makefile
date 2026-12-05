@@ -106,12 +106,18 @@ HOSTNAME_DEBIAN_RISCV ?= rv64-01
 HOSTNAME_HAIKU ?= shredder
 HOSTNAME_OPENBSD_ARM64 ?= puffy-arm64
 HOSTNAME_FREEBSD_AMD64 ?= beastie-01
+HOSTNAME_UBUNTU_AMD64 ?= ml-node-01
+HOSTNAME_OPENWRT ?= OpenWrt
+HOSTNAME_WINDOWS11 ?= WORKSTATION-01
 ISO_URL ?=
 DB ?= out/solaris.db
 DEBIAN_RISCV_DB ?= out/debian-riscv.db
 HAIKU_DB ?= out/haiku.db
 OPENBSD_ARM64_DB ?= out/openbsd-arm64.db
 FREEBSD_AMD64_DB ?= out/freebsd-amd64.db
+UBUNTU_AMD64_DB ?= out/ubuntu-amd64.db
+OPENWRT_DB ?= out/openwrt.db
+WINDOWS11_DB ?= out/windows11.db
 MASTER_DB ?= out/master.db
 MASTER_HOST ?= 127.0.0.1
 MASTER_PORT ?= 8090
@@ -125,6 +131,8 @@ LOCAL_DEBIAN_RISCV_BASE = $(if $(wildcard base-debian-riscv/base.mounts),--base=
 LOCAL_HAIKU_BASE = $(if $(wildcard base-haiku/base.mounts),--base=base-haiku/base.mounts,)
 LOCAL_OPENBSD_ARM64_BASE = $(if $(wildcard base-openbsd-arm64/base.mounts),--base=base-openbsd-arm64/base.mounts,)
 LOCAL_FREEBSD_AMD64_BASE = $(if $(wildcard base-freebsd-amd64/base.mounts),--base=base-freebsd-amd64/base.mounts,)
+LOCAL_UBUNTU_AMD64_BASE = $(if $(wildcard base-ubuntu-amd64/base.mounts),--base=base-ubuntu-amd64/base.mounts,)
+LOCAL_OPENWRT_BASE = $(if $(wildcard base-openwrt/base.mounts),--base=base-openwrt/base.mounts,)
 
 .PHONY: run-solaris
 run-solaris:
@@ -211,6 +219,55 @@ run-freebsd-amd64:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-ubuntu-amd64
+run-ubuntu-amd64:
+	@mkdir -p "$(dir $(UBUNTU_AMD64_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=ubuntu-amd64 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_UBUNTU_AMD64)" \
+		--db="$(UBUNTU_AMD64_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_UBUNTU_AMD64_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-openwrt
+run-openwrt:
+	@mkdir -p "$(dir $(OPENWRT_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=openwrt \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_OPENWRT)" \
+		--db="$(OPENWRT_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(LOCAL_OPENWRT_BASE) \
+		$(if $(ISO_URL),--iso-url="$(ISO_URL)",) \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows11
+run-windows11:
+	@mkdir -p "$(dir $(WINDOWS11_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows11 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS11)" \
+		--db="$(WINDOWS11_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	HOST="$(HOST)" \
@@ -275,6 +332,44 @@ deploy-freebsd-amd64:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-freebsd-amd64.sh
+
+.PHONY: deploy-ubuntu-amd64
+deploy-ubuntu-amd64:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_UBUNTU_AMD64="$(HOSTNAME_UBUNTU_AMD64)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-ubuntu-amd64.sh
+
+.PHONY: deploy-openwrt
+deploy-openwrt:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_OPENWRT="$(HOSTNAME_OPENWRT)" \
+	ISO_URL="$(ISO_URL)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-openwrt.sh
+
+.PHONY: deploy-windows11
+deploy-windows11:
+	HOST="$(HOST)" \
+	PORT="$(DEPLOY_PORT)" \
+	LISTEN="$(LISTEN)" \
+	HTTP_HOST="$(HTTP_HOST)" \
+	HTTP_PORT="$(HTTP_PORT)" \
+	HOSTNAME_WINDOWS11="$(HOSTNAME_WINDOWS11)" \
+	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
+	SUDO="$(SUDO)" \
+	./hacks/deploy-windows11.sh
 
 .PHONY: build-master
 build-master:

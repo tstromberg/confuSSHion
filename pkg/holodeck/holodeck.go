@@ -477,7 +477,7 @@ func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p st
 	act := h.getActiveCmd(remoteIP)
 	switch {
 	case removed:
-		klog.Infof("session[%s] file remove from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+		klog.V(2).Infof("session[%s] file remove from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
 		if h.store != nil {
 			if err := h.store.DeleteNode(ctx, envName, remoteIP, p); err != nil {
 				klog.Errorf("delete overlay node %s: %v", p, err)
@@ -485,13 +485,13 @@ func (h *Holodeck) handleNodeChange(ctx context.Context, envName, remoteIP, p st
 		}
 		return
 	case n == nil:
-		klog.Infof("session[%s] file whiteout from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
+		klog.V(2).Infof("session[%s] file whiteout from=%s path=%q cmd=%q", act.sid, remoteIP, p, act.cmd)
 	case n.Mode.IsDir():
-		klog.Infof("session[%s] dir modify from=%s path=%q mode=%o cmd=%q", act.sid, remoteIP, p, n.Mode.Perm(), act.cmd)
+		klog.V(2).Infof("session[%s] dir modify from=%s path=%q mode=%o cmd=%q", act.sid, remoteIP, p, n.Mode.Perm(), act.cmd)
 	case n.Mode&fs.ModeSymlink != 0:
-		klog.Infof("session[%s] symlink from=%s path=%q target=%q cmd=%q", act.sid, remoteIP, p, n.Target, act.cmd)
+		klog.V(2).Infof("session[%s] symlink from=%s path=%q target=%q cmd=%q", act.sid, remoteIP, p, n.Target, act.cmd)
 	default:
-		klog.Infof("session[%s] file modify from=%s path=%q size=%d mode=%o cmd=%q", act.sid, remoteIP, p, n.Size, n.Mode.Perm(), act.cmd)
+		klog.V(2).Infof("session[%s] file modify from=%s path=%q size=%d mode=%o cmd=%q", act.sid, remoteIP, p, n.Size, n.Mode.Perm(), act.cmd)
 	}
 	if h.store == nil {
 		return
