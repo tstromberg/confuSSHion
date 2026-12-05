@@ -74,7 +74,7 @@ var (
 	ntfyTopicFlag       = flag.String("ntfy-topic", "", "ntfy.sh topic name (e.g. confusshion) or full URL for real-time alerts (empty disables)")
 	ntfyTokenFlag       = flag.String("ntfy-token-file", "", "File holding optional ntfy bearer token (falls back to NTFY_TOKEN)")
 	masterURLFlag       = flag.String("master-url", "", "Master showcase server base URL (e.g. https://bots.atomdrift.org; empty disables)")
-	masterTokenFlag     = flag.String("master-token-file", "", "File holding master ingest bearer token (falls back to MASTER_TOKEN)")
+	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
 	sensorNameFlag      = flag.String("sensor-name", "", "Sensor identifier reported to master (defaults to host/persona)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
@@ -264,6 +264,9 @@ func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, def
 	if err != nil {
 		return nil, err
 	}
+	if token == "" && *masterTokenFlag == "" {
+		token = readOptionalTokenFile("~/.tok/bots")
+	}
 	sensor := strings.TrimSpace(*sensorNameFlag)
 	if sensor == "" {
 		sensor = defaultSensor
@@ -281,7 +284,13 @@ func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, def
 	return shipper, nil
 }
 
-func buildUploader(ctx context.Context, st *store.Store, notifier *notify.Notifier, shipper *ingest.Shipper, notifyHost string) (*atomdrift.Uploader, error) {
+func buildUploader(
+	ctx context.Context,
+	st *store.Store,
+	notifier *notify.Notifier,
+	shipper *ingest.Shipper,
+	notifyHost string,
+) (*atomdrift.Uploader, error) {
 	if *atomdriftURLFlag == "" {
 		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
 	}
@@ -600,15 +609,29 @@ func readOptionalLLMKey() string {
 			return val
 		}
 	}
-	defaultPath := expandHome("~/.tok/llm")
-	if defaultPath == "" {
+	return readOptionalTokenFile("~/.tok/llm")
+}
+
+func readOptionalTokenFile(rawPath string) string {
+	p := expandHome(rawPath)
+	if p == "" {
 		return ""
 	}
-	raw, err := os.ReadFile(filepath.Clean(defaultPath))
+	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(raw))
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if _, tok, ok := strings.Cut(line, "="); ok {
+			return strings.TrimSpace(tok)
+		}
+		return line
+	}
+	return ""
 }
 
 func expandHome(p string) string {

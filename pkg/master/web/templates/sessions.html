@@ -26,9 +26,10 @@
 
 <section class="box">
   <div class="box-title">
-    <span>MATCHING SESSIONS ({{len .Sessions}})</span>
-    <span class="muted">
-      {{if gt .Filter.Offset 0}}offset {{.Filter.Offset}}{{end}}
+    <span>MATCHING SESSIONS ({{len .Sessions}} on page {{.PageNum}})</span>
+    <span>
+      {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">[&larr; prev]</a>{{end}}
+      {{if .NextURL}}<a class="btn" href="{{.NextURL}}">[next &rarr;]</a>{{end}}
     </span>
   </div>
   {{if .Sessions}}
@@ -60,6 +61,13 @@
       {{end}}
     </tbody>
   </table>
+  {{if or .PrevURL .NextURL}}
+  <div class="pager">
+    {{if .PrevURL}}<a class="btn" href="{{.PrevURL}}">[&larr; prev page]</a>{{else}}<span class="muted">[&larr; prev page]</span>{{end}}
+    <span class="muted">page {{.PageNum}}</span>
+    {{if .NextURL}}<a class="btn" href="{{.NextURL}}">[next page &rarr;]</a>{{else}}<span class="muted">[next page &rarr;]</span>{{end}}
+  </div>
+  {{end}}
   {{else}}
   <p class="muted">No sessions matched those filters.</p>
   {{end}}

@@ -17,9 +17,13 @@ import (
 )
 
 const (
-	defaultInterval = 30 * time.Second
-	roastTimeout    = 90 * time.Second
-	systemPrompt    = `You are a deadpan nature-documentary narrator writing short, hilarious field-guide entries mocking dumb SSH bots caught in exotic OS honeypots (Solaris 11.2 SPARC, Haiku OS, Debian RISC-V, OpenBSD arm64, FreeBSD).
+	defaultInterval  = 30 * time.Second
+	roastTimeout     = 90 * time.Second
+	defaultBackoff   = 1 * time.Minute
+	maxRoastBackoff  = 6 * time.Hour
+	maxRoastAttempts = 8
+	systemPrompt     = `You are a deadpan nature-documentary narrator writing short, hilarious field-guide entries
+mocking dumb SSH bots caught in exotic OS honeypots (Solaris 11.2 SPARC, Haiku OS, Debian RISC-V, OpenBSD arm64, FreeBSD).
 Respond with ONLY a single JSON object (no markdown fences) with these exact string fields:
 - "name": punchy 2-5 word nickname (e.g. "The apt-get Amnesiac")
 - "latin_name": funny fake two-word Latin taxonomy (e.g. "Botulus optimistus")
@@ -40,27 +44,31 @@ type llmRoastReply struct {
 
 // Worker polls for unroasted bot personalities and enriches them via LLM.
 type Worker struct {
-	store     *store.Store
-	llm       *llm.Client
-	notifier  *notify.Notifier
-	wake      chan struct{}
-	stop      chan struct{}
-	publicURL string
-	interval  time.Duration
-	wg        sync.WaitGroup
-	stopOnce  sync.Once
+	store       *store.Store
+	llm         *llm.Client
+	notifier    *notify.Notifier
+	wake        chan struct{}
+	stop        chan struct{}
+	publicURL   string
+	interval    time.Duration
+	baseBackoff time.Duration
+	maxAttempts int
+	wg          sync.WaitGroup
+	stopOnce    sync.Once
 }
 
 // NewWorker creates an async roaster. A nil llmClient disables LLM calls safely.
 func NewWorker(st *store.Store, llmClient *llm.Client, notifier *notify.Notifier, publicURL string) *Worker {
 	return &Worker{
-		store:     st,
-		llm:       llmClient,
-		notifier:  notifier,
-		wake:      make(chan struct{}, 1),
-		stop:      make(chan struct{}),
-		publicURL: strings.TrimRight(strings.TrimSpace(publicURL), "/"),
-		interval:  defaultInterval,
+		store:       st,
+		llm:         llmClient,
+		notifier:    notifier,
+		wake:        make(chan struct{}, 1),
+		stop:        make(chan struct{}),
+		publicURL:   strings.TrimRight(strings.TrimSpace(publicURL), "/"),
+		interval:    defaultInterval,
+		baseBackoff: defaultBackoff,
+		maxAttempts: maxRoastAttempts,
 	}
 }
 
@@ -151,20 +159,33 @@ func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
 
 	raw, err := w.llm.Generate(reqCtx, systemPrompt, prompt)
 	if err != nil {
-		klog.Warningf("roast llm failed for %s: %v", p.Hash, err)
-		_ = w.store.MarkRoastFailed(ctx, p.Hash) //nolint:errcheck // best-effort status update
+		wait := w.nextBackoff(p.LLMAttempts)
+		klog.Warningf("roast llm failed for %s (attempt %d/%d, retry in %s): %v", p.Hash, p.LLMAttempts+1, w.maxAttempts, wait, err)
+		_ = w.store.RecordRoastFailure(ctx, p.Hash, time.Now().UTC().Add(wait), w.maxAttempts) //nolint:errcheck // best-effort backoff update
 		return false
 	}
 
 	reply, err := parseRoastJSON(raw)
 	if err != nil {
-		klog.Warningf("roast parse failed for %s: %v (raw=%.160q)", p.Hash, err, raw)
-		_ = w.store.MarkRoastFailed(ctx, p.Hash) //nolint:errcheck // best-effort status update
+		wait := w.nextBackoff(p.LLMAttempts)
+		klog.Warningf("roast parse failed for %s (attempt %d/%d, retry in %s): %v (raw=%.160q)",
+			p.Hash, p.LLMAttempts+1, w.maxAttempts, wait, err, raw)
+		_ = w.store.RecordRoastFailure(ctx, p.Hash, time.Now().UTC().Add(wait), w.maxAttempts) //nolint:errcheck // best-effort backoff update
 		return false
 	}
 
 	osCount := max(len(p.Targets), 1)
-	if err := w.store.SaveRoast(ctx, p.Hash, reply.Name, reply.LatinName, reply.Archetype, reply.Roast, reply.DignityScore, reply.SignatureMove, osCount); err != nil {
+	updated := &store.Personality{
+		Hash:          p.Hash,
+		Name:          reply.Name,
+		LatinName:     reply.LatinName,
+		Archetype:     reply.Archetype,
+		Roast:         reply.Roast,
+		DignityScore:  reply.DignityScore,
+		SignatureMove: reply.SignatureMove,
+		LLMOSCount:    osCount,
+	}
+	if err := w.store.SaveRoast(ctx, updated); err != nil {
 		klog.Errorf("roast save %s: %v", p.Hash, err)
 		return false
 	}
@@ -185,6 +206,15 @@ func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
 	return true
 }
 
+func (w *Worker) nextBackoff(priorAttempts int) time.Duration {
+	base := w.baseBackoff
+	if base <= 0 {
+		base = defaultBackoff
+	}
+	shift := min(max(priorAttempts, 0), 10)
+	return min(base<<uint(shift), maxRoastBackoff)
+}
+
 func buildPrompt(p *store.Personality, best *store.Session) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Personality Hash: %s\n", p.Hash)
@@ -194,7 +224,8 @@ func buildPrompt(p *store.Personality, best *store.Session) string {
 	}
 	if len(p.AlterEgos) > 0 {
 		sb.WriteString("Known Alter-Egos on other OSes (same bot family):\n")
-		for _, ae := range p.AlterEgos {
+		for i := range p.AlterEgos {
+			ae := &p.AlterEgos[i]
 			fmt.Fprintf(&sb, "- %q on [%s] (linked via %s)\n", ae.OtherName, strings.Join(ae.OtherOSes, ", "), ae.Reason)
 		}
 	}

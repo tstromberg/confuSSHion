@@ -159,6 +159,9 @@ func TestLLMFallbackContextJSONFilesAndCaching(t *testing.T) {
 	if stdout.String() != "probe ok\n" || stderr.String() != "warn: non-root\n" {
 		t.Errorf("probe.py stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
+	if !strings.Contains(lastPrompt, "Predict the most likely stdout") || !strings.Contains(lastPrompt, "behaviors:") {
+		t.Errorf("LLM prompt missing explicit prediction guidance from strings/traits: %s", lastPrompt)
+	}
 	if !strings.Contains(lastPrompt, "stdin-payload") {
 		t.Errorf("LLM prompt missing piped stdin")
 	}

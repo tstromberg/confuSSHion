@@ -336,7 +336,25 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 			Start: now, VSZKB: 3584, RSSKB: 2176, Cmd: "ps", Args: strings.Join(proc.Args, " "),
 		},
 	)
+	seenPID := make(map[int]bool, len(list)+8)
+	for i := range list {
+		seenPID[list[i].PID] = true
+	}
+	for _, vp := range shell.ListProcs(proc.Sh.FS) {
+		if seenPID[vp.PID] {
+			continue
+		}
+		seenPID[vp.PID] = true
+		list = append(list, Process{
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "pts/0", State: "S", Zone: "global",
+			Start: time.Unix(vp.Started, 0).UTC(), VSZKB: 8192, RSSKB: 4096, Cmd: vp.Cmd, Args: vp.Args,
+		})
+	}
 	for _, job := range proc.Sh.Jobs() {
+		if seenPID[job.PID] {
+			continue
+		}
+		seenPID[job.PID] = true
 		list = append(list, Process{
 			PID: job.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
 			Start: job.Start, VSZKB: 4096, RSSKB: 2048, Cmd: job.Cmd, Args: job.Cmd,
@@ -1259,14 +1277,22 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 	case "-l":
 		data, err := p.Sh.FS.ReadFile(cronPath)
 		if err != nil {
-			p.Errorf("crontab: can't open your crontab file.")
+			if _, devErr := p.Sh.FS.Stat("/devices/pseudo"); devErr == nil {
+				p.Errorf("crontab: can't open your crontab file.")
+			} else {
+				p.Errorf("no crontab for %s", user)
+			}
 			return 1
 		}
 		writeBytes(p.Stdout, data)
 		return 0
 	case "-r":
 		if err := p.Sh.FS.Remove(cronPath); err != nil {
-			p.Errorf("crontab: can't open your crontab file.")
+			if _, devErr := p.Sh.FS.Stat("/devices/pseudo"); devErr == nil {
+				p.Errorf("crontab: can't open your crontab file.")
+			} else {
+				p.Errorf("no crontab for %s", user)
+			}
 			return 1
 		}
 		return 0

@@ -338,28 +338,10 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 }
 
 func ensureSessionColumns(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	cols, err := listSessionColumns(ctx, db)
 	if err != nil {
-		return fmt.Errorf("inspect sessions columns: %w", err)
+		return err
 	}
-	cols := make(map[string]bool)
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close on scan error
-			return fmt.Errorf("scan sessions column: %w", err)
-		}
-		cols[name] = true
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close() //nolint:errcheck // best-effort close on iterate error
-		return fmt.Errorf("iterate sessions columns: %w", err)
-	}
-	_ = rows.Close() //nolint:errcheck // release single sqlite conn before ALTER
-
 	for _, col := range []struct {
 		name string
 		ddl  string
@@ -374,6 +356,30 @@ func ensureSessionColumns(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+func listSessionColumns(ctx context.Context, db *sql.DB) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(sessions)`)
+	if err != nil {
+		return nil, fmt.Errorf("inspect sessions columns: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only pragma query
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return nil, fmt.Errorf("scan sessions column: %w", err)
+		}
+		cols[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate sessions columns: %w", err)
+	}
+	return cols, nil
 }
 
 // Close closes the database.
@@ -1022,14 +1028,14 @@ func (s *Store) ListAuthAttemptsAfter(ctx context.Context, afterID int64, limit 
 
 // GetBlobMeta returns size and verdict for a blob digest without reading its
 // raw payload bytes.
-func (s *Store) GetBlobMeta(ctx context.Context, digest []byte) (size int64, verdict string, found bool, err error) {
+func (s *Store) GetBlobMeta(ctx context.Context, digest []byte) (size int64, verdict string, err error) {
 	var rawVerdict sql.NullString
 	err = s.db.QueryRowContext(ctx, `SELECT size, verdict FROM blobs WHERE sha256 = ?`, digest).Scan(&size, &rawVerdict)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", false, nil
+		return 0, "", nil
 	}
 	if err != nil {
-		return 0, "", false, fmt.Errorf("get blob meta: %w", err)
+		return 0, "", fmt.Errorf("get blob meta: %w", err)
 	}
-	return size, rawVerdict.String, true, nil
+	return size, rawVerdict.String, nil
 }

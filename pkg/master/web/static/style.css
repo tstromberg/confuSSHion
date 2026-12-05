@@ -383,6 +383,13 @@ details.forensics summary {
   align-items: center;
 }
 
+.pager {
+  margin-top: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
 .footer {
   margin-top: 24px;
   padding-top: 10px;

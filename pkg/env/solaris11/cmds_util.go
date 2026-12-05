@@ -321,7 +321,24 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 	}
 
 	matched := false
+	seenPID := make(map[int]bool)
+	for _, vp := range shell.ListProcs(proc.Sh.FS) {
+		seenPID[vp.PID] = true
+		if matchPgrepTarget(vp.Cmd, vp.Args, patterns, res, opts) {
+			matched = true
+			emitPgrepMatch(proc, vp.PID, vp.Args, isKill, opts.listName, false)
+		}
+	}
+	if isKill && matched {
+		shell.KillProcs(proc.Sh.FS, func(vp shell.VirtualProc) bool {
+			return matchPgrepTarget(vp.Cmd, vp.Args, patterns, res, opts)
+		})
+	}
 	for _, job := range proc.Sh.Jobs() {
+		if seenPID[job.PID] {
+			continue
+		}
+		seenPID[job.PID] = true
 		if matchPgrepTarget(path.Base(job.Cmd), job.Cmd, patterns, res, opts) {
 			matched = true
 			emitPgrepMatch(proc, job.PID, job.Cmd, isKill, opts.listName, true)
@@ -329,6 +346,9 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 	}
 	for i := range procs {
 		pr := &procs[i]
+		if seenPID[pr.PID] {
+			continue
+		}
 		if matchPgrepTarget(pr.Cmd, pr.Args, patterns, res, opts) {
 			matched = true
 			emitPgrepMatch(proc, pr.PID, pr.Cmd, isKill, opts.listName, false)

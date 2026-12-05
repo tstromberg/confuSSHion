@@ -183,62 +183,78 @@ func (s *Store) listSessionSamples(ctx context.Context, sessionID string) ([]ing
 
 // ListSessions returns sessions matching filter along with their badges and
 // personality names (events are not loaded for list rows).
-func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, error) {
-	limit := f.Limit
+func (s *Store) ListSessions(ctx context.Context, filter *SessionFilter) ([]*Session, error) {
+	if filter == nil {
+		filter = &SessionFilter{}
+	}
+	out, err := s.querySessionRows(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	for _, sess := range out {
+		if b, bErr := s.listSessionBadges(ctx, sess.ID); bErr == nil {
+			sess.Badges = b
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]*Session, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	offset := max(f.Offset, 0)
+	offset := max(filter.Offset, 0)
 
 	var where []string
 	var args []any
 
-	if f.IP != "" {
+	if filter.IP != "" {
 		where = append(where, "s.remote_ip = ?")
-		args = append(args, f.IP)
+		args = append(args, filter.IP)
 	}
-	if f.User != "" {
+	if filter.User != "" {
 		where = append(where, "s.user = ?")
-		args = append(args, f.User)
+		args = append(args, filter.User)
 	}
-	if f.Password != "" {
+	if filter.Password != "" {
 		where = append(where, "s.password = ?")
-		args = append(args, f.Password)
+		args = append(args, filter.Password)
 	}
-	if f.Cred != "" {
-		u, p, ok := strings.Cut(f.Cred, ":")
+	if filter.Cred != "" {
+		u, p, ok := strings.Cut(filter.Cred, ":")
 		if ok {
 			where = append(where, "s.user = ? AND s.password = ?")
 			args = append(args, u, p)
 		}
 	}
-	if f.Hostname != "" {
+	if filter.Hostname != "" {
 		where = append(where, "s.hostname = ?")
-		args = append(args, f.Hostname)
+		args = append(args, filter.Hostname)
 	}
-	if f.OS != "" {
+	if filter.OS != "" {
 		where = append(where, "(s.env = ? OR s.os = ?)")
-		args = append(args, f.OS, f.OS)
+		args = append(args, filter.OS, filter.OS)
 	}
-	if f.Client != "" {
+	if filter.Client != "" {
 		where = append(where, "s.client_version = ?")
-		args = append(args, f.Client)
+		args = append(args, filter.Client)
 	}
-	if f.PersonalityHash != "" {
+	if filter.PersonalityHash != "" {
 		where = append(where, "s.personality_hash = ?")
-		args = append(args, f.PersonalityHash)
+		args = append(args, filter.PersonalityHash)
 	}
-	if f.Badge != "" {
+	if filter.Badge != "" {
 		where = append(where, "EXISTS (SELECT 1 FROM session_badges b WHERE b.session_id = s.id AND b.badge = ?)")
-		args = append(args, f.Badge)
+		args = append(args, filter.Badge)
 	}
-	if f.InterestingOnly {
+	if filter.InterestingOnly {
 		where = append(where, "(s.command_count > 0 OR EXISTS (SELECT 1 FROM sample_refs r WHERE r.session_id = s.id))")
 	}
-	if f.UniqueSpecies {
+	if filter.UniqueSpecies {
 		where = append(where, "s.id = p.best_session_id")
 	}
-	if q := sanitizeFTSQuery(f.Query); q != "" {
+	if q := sanitizeFTSQuery(filter.Query); q != "" {
 		where = append(where, "s.id IN (SELECT session_id FROM events_fts WHERE events_fts MATCH ?)")
 		args = append(args, q)
 	}
@@ -257,7 +273,7 @@ func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, 
 		sb.WriteString(" WHERE ")
 		sb.WriteString(strings.Join(where, " AND "))
 	}
-	switch f.Sort {
+	switch filter.Sort {
 	case "funny", "score":
 		sb.WriteString(" ORDER BY s.comedy_score DESC, s.start_time DESC")
 	case "duration":
@@ -274,6 +290,8 @@ func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, 
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
 	var out []*Session
 	for rows.Next() {
 		var sess Session
@@ -288,7 +306,6 @@ func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, 
 			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount,
 		)
 		if err != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close
 			return nil, fmt.Errorf("scan session row: %w", err)
 		}
 		sess.StartTime = time.Unix(startSec, 0).UTC()
@@ -298,16 +315,7 @@ func (s *Store) ListSessions(ctx context.Context, f SessionFilter) ([]*Session, 
 		sess.IsNewSpecies = isNew != 0
 		out = append(out, &sess)
 	}
-	_ = rows.Close() //nolint:errcheck // release single conn before loading badges
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, sess := range out {
-		if b, bErr := s.listSessionBadges(ctx, sess.ID); bErr == nil {
-			sess.Badges = b
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // GetPersonality loads a single bot Field Guide dossier including victim OSes,
@@ -317,12 +325,12 @@ func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, 
 	var firstSec, lastSec int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
-		       signature_move, llm_status, llm_os_count, first_seen, last_seen,
+		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
 		       sightings, total_commands, total_errors, total_duration_ms,
 		       best_session_id, best_score
 		FROM personalities WHERE hash = ?`, hash).Scan(
 		&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
-		&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &firstSec, &lastSec,
+		&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &p.LLMAttempts, &firstSec, &lastSec,
 		&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
 		&p.BestSessionID, &p.BestScore,
 	)
@@ -332,19 +340,46 @@ func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, 
 	p.FirstSeen = time.Unix(firstSec, 0).UTC()
 	p.LastSeen = time.Unix(lastSec, 0).UTC()
 
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, hash).Scan(&p.UniqueIPs) //nolint:errcheck // non-fatal stat
-	p.Targets, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, hash)       //nolint:errcheck // non-fatal stat
-	p.TopCreds, _ = s.queryStatRows(ctx, `
-		SELECT user || ':' || password, '', '', COUNT(*)
-		FROM sessions WHERE personality_hash = ? AND (user != '' OR password != '')
-		GROUP BY user, password ORDER BY COUNT(*) DESC LIMIT 8`, hash) //nolint:errcheck // non-fatal stat
-	p.AlterEgos, _ = s.listAlterEgos(ctx, hash) //nolint:errcheck // non-fatal stat
+	s.enrichPersonality(ctx, &p, true)
 	return &p, nil
+}
+
+func (s *Store) enrichPersonality(ctx context.Context, p *Personality, includeCreds bool) {
+	var ips int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, p.Hash).Scan(&ips); err == nil {
+		p.UniqueIPs = ips
+	}
+	if targets, err := s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, p.Hash); err == nil {
+		p.Targets = targets
+	}
+	if alterEgos, err := s.listAlterEgos(ctx, p.Hash); err == nil {
+		p.AlterEgos = alterEgos
+	}
+	if includeCreds {
+		creds, err := s.queryStatRows(ctx, `
+			SELECT user || ':' || password, '', '', COUNT(*)
+			FROM sessions WHERE personality_hash = ? AND (user != '' OR password != '')
+			GROUP BY user, password ORDER BY COUNT(*) DESC LIMIT 8`, p.Hash)
+		if err == nil {
+			p.TopCreds = creds
+		}
+	}
 }
 
 // ListPersonalities returns Field Guide entries ordered by sightings, newest,
 // or score.
 func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int) ([]*Personality, error) {
+	out, err := s.queryPersonalityRows(ctx, sortBy, limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range out {
+		s.enrichPersonality(ctx, p, false)
+	}
+	return out, nil
+}
+
+func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit int) ([]*Personality, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
@@ -360,7 +395,7 @@ func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int)
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
-		       signature_move, llm_status, llm_os_count, first_seen, last_seen,
+		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
 		       sightings, total_commands, total_errors, total_duration_ms,
 		       best_session_id, best_score
 		FROM personalities
@@ -368,59 +403,41 @@ func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int)
 	if err != nil {
 		return nil, fmt.Errorf("list personalities: %w", err)
 	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
 	var out []*Personality
 	for rows.Next() {
 		var p Personality
 		var firstSec, lastSec int64
-		if err := rows.Scan(
+		scanErr := rows.Scan(
 			&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
-			&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &firstSec, &lastSec,
+			&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &p.LLMAttempts, &firstSec, &lastSec,
 			&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
 			&p.BestSessionID, &p.BestScore,
-		); err != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close
-			return nil, err
+		)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		p.FirstSeen = time.Unix(firstSec, 0).UTC()
 		p.LastSeen = time.Unix(lastSec, 0).UTC()
 		out = append(out, &p)
 	}
-	_ = rows.Close() //nolint:errcheck // release conn before enrichment
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, p := range out {
-		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, p.Hash).Scan(&p.UniqueIPs) //nolint:errcheck // non-fatal
-		p.Targets, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, p.Hash)       //nolint:errcheck // non-fatal
-		p.AlterEgos, _ = s.listAlterEgos(ctx, p.Hash)                                                                                          //nolint:errcheck // non-fatal
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// ListPendingRoasts returns up to limit personalities awaiting an LLM roast.
+// ListPendingRoasts returns up to limit personalities ready for an LLM roast
+// (whose retry backoff window has elapsed).
 func (s *Store) ListPendingRoasts(ctx context.Context, limit int) ([]*Personality, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	nowSec := time.Now().UTC().Unix()
+	hashes, err := s.listDistinctStrings(ctx, `
 		SELECT hash FROM personalities
-		WHERE llm_status = 'pending'
-		ORDER BY first_seen ASC LIMIT ?`, limit)
+		WHERE llm_status = 'pending' AND llm_next_retry <= ?
+		ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending roasts: %w", err)
-	}
-	var hashes []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close
-			return nil, err
-		}
-		hashes = append(hashes, h)
-	}
-	_ = rows.Close() //nolint:errcheck // release conn before GetPersonality
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	out := make([]*Personality, 0, len(hashes))
 	for _, h := range hashes {
@@ -432,28 +449,62 @@ func (s *Store) ListPendingRoasts(ctx context.Context, limit int) ([]*Personalit
 }
 
 // SaveRoast updates a personality with LLM-generated roast metadata.
-func (s *Store) SaveRoast(ctx context.Context, hash, name, latin, archetype, roastText, dignity, sigMove string, osCount int) error {
+func (s *Store) SaveRoast(ctx context.Context, p *Personality) error {
+	if p == nil || p.Hash == "" {
+		return errors.New("save roast: empty personality")
+	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE personalities SET
 			name = ?, latin_name = ?, archetype = ?, roast = ?,
 			dignity_score = ?, signature_move = ?, llm_status = 'done',
-			llm_os_count = ?
+			llm_os_count = ?, llm_attempts = 0, llm_next_retry = 0
 		WHERE hash = ?`,
-		name, latin, archetype, roastText, dignity, sigMove, osCount, hash,
+		p.Name, p.LatinName, p.Archetype, p.Roast, p.DignityScore, p.SignatureMove, p.LLMOSCount, p.Hash,
 	)
 	if err != nil {
-		return fmt.Errorf("save roast %s: %w", hash, err)
+		return fmt.Errorf("save roast %s: %w", p.Hash, err)
 	}
 	return nil
 }
 
-// MarkRoastFailed records a failed LLM attempt so the worker won't hot-loop.
-func (s *Store) MarkRoastFailed(ctx context.Context, hash string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE personalities SET llm_status = 'failed' WHERE hash = ?`, hash)
-	return err
+// RecordRoastFailure increments llm_attempts and schedules nextRetry, flipping
+// llm_status to 'failed' once maxAttempts is reached.
+func (s *Store) RecordRoastFailure(ctx context.Context, hash string, nextRetry time.Time, maxAttempts int) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 8
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE personalities SET
+			llm_attempts = llm_attempts + 1,
+			llm_next_retry = ?,
+			llm_status = CASE WHEN llm_attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
+		WHERE hash = ?`,
+		nextRetry.UTC().Unix(), maxAttempts, hash,
+	)
+	if err != nil {
+		return fmt.Errorf("record roast failure %s: %w", hash, err)
+	}
+	return nil
 }
 
 func (s *Store) listAlterEgos(ctx context.Context, hash string) ([]PersonalityLink, error) {
+	out, err := s.queryAlterEgoRows(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		oses, osErr := s.listDistinctStrings(ctx,
+			`SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`,
+			out[i].OtherHash,
+		)
+		if osErr == nil {
+			out[i].OtherOSes = oses
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) queryAlterEgoRows(ctx context.Context, hash string) ([]PersonalityLink, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END AS other_hash,
 		       COALESCE(p.name, ''), COALESCE(p.archetype, ''),
@@ -466,26 +517,24 @@ func (s *Store) listAlterEgos(ctx context.Context, hash string) ([]PersonalityLi
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
 	var out []PersonalityLink
 	for rows.Next() {
 		var lnk PersonalityLink
 		var firstSec, lastSec int64
-		if err := rows.Scan(&lnk.OtherHash, &lnk.OtherName, &lnk.OtherArche, &lnk.Reason, &lnk.Evidence, &firstSec, &lastSec, &lnk.Count); err != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close
-			return nil, err
+		scanErr := rows.Scan(
+			&lnk.OtherHash, &lnk.OtherName, &lnk.OtherArche,
+			&lnk.Reason, &lnk.Evidence, &firstSec, &lastSec, &lnk.Count,
+		)
+		if scanErr != nil {
+			return nil, scanErr
 		}
 		lnk.FirstSeen = time.Unix(firstSec, 0).UTC()
 		lnk.LastSeen = time.Unix(lastSec, 0).UTC()
 		out = append(out, lnk)
 	}
-	_ = rows.Close() //nolint:errcheck // release conn before nested query
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].OtherOSes, _ = s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, out[i].OtherHash) //nolint:errcheck // non-fatal
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Store) listDistinctStrings(ctx context.Context, query string, args ...any) ([]string, error) {
@@ -547,7 +596,6 @@ func sanitizeFTSQuery(raw string) string {
 func (s *Store) FindDiffPair(ctx context.Context, personalityHash string) (left, right *Session, err error) {
 	var leftID, rightID string
 	if personalityHash != "" {
-		// Try same personality on two different OSes first.
 		err = s.db.QueryRowContext(ctx, `
 			SELECT s1.id, s2.id
 			FROM sessions s1
@@ -556,7 +604,6 @@ func (s *Store) FindDiffPair(ctx context.Context, personalityHash string) (left,
 			ORDER BY (s1.comedy_score + s2.comedy_score) DESC
 			LIMIT 1`, personalityHash).Scan(&leftID, &rightID)
 		if err != nil {
-			// Fall back to linked alter-egos on different OSes.
 			err = s.db.QueryRowContext(ctx, `
 				SELECT s1.id, s2.id
 				FROM personality_links l

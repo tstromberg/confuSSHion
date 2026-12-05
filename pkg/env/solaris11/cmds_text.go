@@ -1274,9 +1274,50 @@ func sedMatchesAddr(op *sedOp, lineNum int, line string) bool {
 	return true
 }
 
+type awkNumPred struct {
+	op    string // "==", "!=", ">", ">=", "<", "<="
+	val   int
+	isFNR bool
+}
+
+func (p *awkNumPred) match(nr, fnr int) bool {
+	if p == nil {
+		return true
+	}
+	lhs := nr
+	if p.isFNR {
+		lhs = fnr
+	}
+	switch p.op {
+	case "==":
+		return lhs == p.val
+	case "!=":
+		return lhs != p.val
+	case ">":
+		return lhs > p.val
+	case ">=":
+		return lhs >= p.val
+	case "<":
+		return lhs < p.val
+	case "<=":
+		return lhs <= p.val
+	default:
+		return false
+	}
+}
+
+var awkNumPredRe = regexp.MustCompile(`^(F?NR)\s*(==|!=|>=|<=|>|<)\s*(\d+)\s*(.*)$`)
+
+type simpleAwkProg struct {
+	cond    *regexp.Regexp
+	numPred *awkNumPred
+	exprs   []string
+}
+
 // cmdAwk handles common awk field-extraction patterns natively (e.g.
-// awk -F: '{print $1, $6}' /etc/passwd, awk '/root/ {print $1}') and delegates
-// general awk programs to p.Delegate(ctx).
+// awk -F: '{print $1, $6}' /etc/passwd, awk '/root/ {print $1}',
+// awk 'FNR == 2 {print $2;}') and delegates general awk programs to
+// p.Delegate(ctx).
 func cmdAwk(ctx context.Context, p *shell.Proc) int {
 	fsSep := ""
 	var prog string
@@ -1301,7 +1342,7 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("awk: no program given")
 		return 2
 	}
-	condRe, printExprs, ok := parseSimpleAwk(prog)
+	parsed, ok := parseSimpleAwk(prog)
 	if !ok {
 		return p.Delegate(ctx)
 	}
@@ -1317,10 +1358,15 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 			status = 2
 			continue
 		}
+		fnr := 0
 		for raw := range strings.Lines(string(data)) {
 			nr++
+			fnr++
 			line := strings.TrimSuffix(raw, "\n")
-			if condRe != nil && !condRe.MatchString(line) {
+			if parsed.cond != nil && !parsed.cond.MatchString(line) {
+				continue
+			}
+			if !parsed.numPred.match(nr, fnr) {
 				continue
 			}
 			var fields []string
@@ -1330,8 +1376,8 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 				fields = strings.Split(line, fsSep)
 			}
 			var cols []string
-			for _, expr := range printExprs {
-				cols = append(cols, evalAwkExpr(expr, line, fields, nr))
+			for _, expr := range parsed.exprs {
+				cols = append(cols, evalAwkExpr(expr, line, fields, nr, fnr))
 			}
 			p.Printf("%s\n", strings.Join(cols, " "))
 		}
@@ -1339,49 +1385,67 @@ func cmdAwk(ctx context.Context, p *shell.Proc) int {
 	return status
 }
 
-func parseSimpleAwk(prog string) (cond *regexp.Regexp, exprs []string, ok bool) {
+func parseSimpleAwk(prog string) (simpleAwkProg, bool) {
+	var out simpleAwkProg
 	rest := strings.TrimSpace(prog)
 	if strings.HasPrefix(rest, "/") {
 		end := strings.IndexByte(rest[1:], '/')
 		if end < 0 {
-			return nil, nil, false
+			return out, false
 		}
 		re, err := regexp.Compile(rest[1 : end+1])
 		if err != nil {
-			return nil, nil, false
+			return out, false
 		}
-		cond = re
+		out.cond = re
 		rest = strings.TrimSpace(rest[end+2:])
 		if rest == "" {
-			return cond, []string{"$0"}, true
+			out.exprs = []string{"$0"}
+			return out, true
+		}
+	} else if m := awkNumPredRe.FindStringSubmatch(rest); m != nil {
+		val, err := strconv.Atoi(m[3])
+		if err != nil {
+			return out, false
+		}
+		out.numPred = &awkNumPred{
+			isFNR: m[1] == "FNR",
+			op:    m[2],
+			val:   val,
+		}
+		rest = strings.TrimSpace(m[4])
+		if rest == "" {
+			out.exprs = []string{"$0"}
+			return out, true
 		}
 	}
 	if !strings.HasPrefix(rest, "{") || !strings.HasSuffix(rest, "}") {
-		return nil, nil, false
+		return out, false
 	}
 	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest[1:len(rest)-1]), ";"))
 	if body == "print" {
-		return cond, []string{"$0"}, true
+		out.exprs = []string{"$0"}
+		return out, true
 	}
 	after, found := strings.CutPrefix(body, "print ")
 	if !found {
-		return nil, nil, false
+		return out, false
 	}
 	if strings.ContainsAny(after, ";|>") {
-		return nil, nil, false
+		return out, false
 	}
 	for part := range strings.SplitSeq(after, ",") {
 		part = strings.TrimSpace(part)
 		if !isSimpleAwkToken(part) {
-			return nil, nil, false
+			return out, false
 		}
-		exprs = append(exprs, part)
+		out.exprs = append(out.exprs, part)
 	}
-	return cond, exprs, len(exprs) > 0
+	return out, len(out.exprs) > 0
 }
 
 func isSimpleAwkToken(tok string) bool {
-	if tok == "NF" || tok == "NR" || tok == "$NF" {
+	if tok == "NF" || tok == "NR" || tok == "FNR" || tok == "$NF" {
 		return true
 	}
 	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") && len(tok) >= 2 {
@@ -1394,12 +1458,14 @@ func isSimpleAwkToken(tok string) bool {
 	return false
 }
 
-func evalAwkExpr(tok, line string, fields []string, nr int) string {
+func evalAwkExpr(tok, line string, fields []string, nr, fnr int) string {
 	switch tok {
 	case "$0":
 		return line
 	case "NR":
 		return strconv.Itoa(nr)
+	case "FNR":
+		return strconv.Itoa(fnr)
 	case "NF":
 		return strconv.Itoa(len(fields))
 	case "$NF":

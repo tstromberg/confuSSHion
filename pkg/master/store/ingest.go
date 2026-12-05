@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,15 +14,16 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+	gossh "golang.org/x/crypto/ssh"
 )
 
 // IngestSession stores a completed honeypot session, updates its canonical
 // personality, detects cross-OS alter-egos, computes Shame Badges, and updates
 // FTS5 and pre-aggregated stats. Re-ingesting an existing (sensor, sid) is a
 // safe no-op that returns its existing ID.
-func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle) (sessionID, personalityHash string, isNewSpecies bool, err error) {
+func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle) (sessionID string, isNewSpecies bool, err error) {
 	if bundle == nil || strings.TrimSpace(bundle.SID) == "" {
-		return "", "", false, errors.New("session bundle missing sid")
+		return "", false, errors.New("session bundle missing sid")
 	}
 
 	sessionID = MakeSessionID(bundle.Sensor, bundle.SID)
@@ -40,7 +43,7 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", "", false, fmt.Errorf("begin ingest session tx: %w", err)
+		return "", false, fmt.Errorf("begin ingest session tx: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -48,21 +51,21 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 		}
 	}()
 
-	var existingHash string
-	checkErr := tx.QueryRowContext(ctx, `SELECT personality_hash FROM sessions WHERE id = ?`, sessionID).Scan(&existingHash)
+	var existingID string
+	checkErr := tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE id = ?`, sessionID).Scan(&existingID)
 	if checkErr == nil {
 		if commitErr := tx.Commit(); commitErr != nil {
-			return "", "", false, fmt.Errorf("commit duplicate check: %w", commitErr)
+			return "", false, fmt.Errorf("commit duplicate check: %w", commitErr)
 		}
-		return sessionID, existingHash, false, nil
+		return sessionID, false, nil
 	}
 	if !errors.Is(checkErr, sql.ErrNoRows) {
-		return "", "", false, fmt.Errorf("check existing session %s: %w", sessionID, checkErr)
+		return "", false, fmt.Errorf("check existing session %s: %w", sessionID, checkErr)
 	}
 
 	isNewSpecies, err = upsertPersonalityTx(ctx, tx, &fp, &assess, sessionID, startTS, durMS)
 	if err != nil {
-		return "", "", false, err
+		return "", false, err
 	}
 
 	isNewInt := 0
@@ -85,34 +88,37 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 		assess.ComedyScore, fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, isNewInt, now.Unix(),
 	)
 	if err != nil {
-		return "", "", false, fmt.Errorf("insert session %s: %w", sessionID, err)
+		return "", false, fmt.Errorf("insert session %s: %w", sessionID, err)
 	}
 
-	if err = insertSessionChildrenTx(ctx, tx, sessionID, bundle, &fp, &assess, now); err != nil {
-		return "", "", false, err
+	if childErr := insertSessionChildrenTx(ctx, tx, sessionID, bundle, &fp, &assess, now); childErr != nil {
+		err = childErr
+		return "", false, err
 	}
 
 	extraBadges, err := detectAlterEgosAndTouristsTx(ctx, tx, sessionID, bundle, &fp, now)
 	if err != nil {
-		return "", "", false, err
+		return "", false, err
 	}
 	allBadges := append(append([]string(nil), assess.Badges...), extraBadges...)
 	slices.Sort(allBadges)
 	allBadges = slices.Compact(allBadges)
 	for _, badge := range allBadges {
-		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_badges (session_id, badge) VALUES (?, ?)`, sessionID, badge); err != nil {
-			return "", "", false, fmt.Errorf("insert badge %s: %w", badge, err)
+		if _, bErr := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_badges (session_id, badge) VALUES (?, ?)`, sessionID, badge); bErr != nil {
+			err = fmt.Errorf("insert badge %s: %w", badge, bErr)
+			return "", false, err
 		}
 	}
 
-	if err = maybeTriggerEvolutionTx(ctx, tx, fp.PersonalityHash); err != nil {
-		return "", "", false, err
+	if evoErr := maybeTriggerEvolutionTx(ctx, tx, fp.PersonalityHash); evoErr != nil {
+		err = evoErr
+		return "", false, err
 	}
 
 	if err = tx.Commit(); err != nil {
-		return "", "", false, fmt.Errorf("commit ingest session %s: %w", sessionID, err)
+		return "", false, fmt.Errorf("commit ingest session %s: %w", sessionID, err)
 	}
-	return sessionID, fp.PersonalityHash, isNewSpecies, nil
+	return sessionID, isNewSpecies, nil
 }
 
 // IngestAuthBatch stores a batch of raw auth attempts idempotently and updates
@@ -167,7 +173,15 @@ func (s *Store) UpdateVerdict(ctx context.Context, sha256Hex, verdict string) er
 	return nil
 }
 
-func upsertPersonalityTx(ctx context.Context, tx *sql.Tx, fp *fingerprint.Result, assess *badges.Assessment, sessionID string, ts time.Time, durMS int64) (bool, error) {
+func upsertPersonalityTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	fp *fingerprint.Result,
+	assess *badges.Assessment,
+	sessionID string,
+	ts time.Time,
+	durMS int64,
+) (bool, error) {
 	var existing string
 	err := tx.QueryRowContext(ctx, `SELECT hash FROM personalities WHERE hash = ?`, fp.PersonalityHash).Scan(&existing)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -225,23 +239,35 @@ func upsertPersonalityTx(ctx context.Context, tx *sql.Tx, fp *fingerprint.Result
 	return false, nil
 }
 
-func insertSessionChildrenTx(ctx context.Context, tx *sql.Tx, sessionID string, bundle *ingest.SessionBundle, fp *fingerprint.Result, assess *badges.Assessment, now time.Time) error {
+func insertSessionChildrenTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	bundle *ingest.SessionBundle,
+	fp *fingerprint.Result,
+	assess *badges.Assessment,
+	now time.Time,
+) error {
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
 		ts := ev.TS.UTC()
 		if ts.IsZero() {
 			ts = now
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO events (session_id, ts, kind, input, output, exit_code)
-			VALUES (?, ?, ?, ?, ?, ?)`,
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO events (session_id, ts, kind, input, output, exit_code) VALUES (?, ?, ?, ?, ?, ?)`,
 			sessionID, ts.Unix(), ev.Kind, ev.Input, ev.Output, ev.ExitCode,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert event: %w", err)
 		}
 		if ev.Input != "" || ev.Output != "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO events_fts (session_id, input, output) VALUES (?, ?, ?)`, sessionID, ev.Input, ev.Output); err != nil {
-				return fmt.Errorf("insert events_fts: %w", err)
+			_, ftsErr := tx.ExecContext(ctx,
+				`INSERT INTO events_fts (session_id, input, output) VALUES (?, ?, ?)`,
+				sessionID, ev.Input, ev.Output,
+			)
+			if ftsErr != nil {
+				return fmt.Errorf("insert events_fts: %w", ftsErr)
 			}
 		}
 	}
@@ -252,7 +278,6 @@ func insertSessionChildrenTx(ctx context.Context, tx *sql.Tx, sessionID string, 
 			return err
 		}
 	}
-	// If the session carried credentials without a matching auth_attempts entry, ensure cred_stats counts it.
 	if len(bundle.AuthAttempts) == 0 && (bundle.User != "" || bundle.Password != "") {
 		fallbackAtt := &ingest.AuthAttempt{
 			TS:            bundle.StartTime,
@@ -279,11 +304,11 @@ func insertSessionChildrenTx(ctx context.Context, tx *sql.Tx, sessionID string, 
 		if ts.IsZero() {
 			ts = now
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ssh_requests (session_id, ts, type, value, payload, want_reply)
-			VALUES (?, ?, ?, ?, ?, ?)`,
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO ssh_requests (session_id, ts, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`,
 			sessionID, ts.Unix(), req.Type, req.Value, req.Payload, want,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert ssh request: %w", err)
 		}
 	}
@@ -298,30 +323,42 @@ func insertSessionChildrenTx(ctx context.Context, tx *sql.Tx, sessionID string, 
 		if ts.IsZero() {
 			ts = now
 		}
-		if _, err := tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO samples (sha256, size, first_seen, verdict) VALUES (?, ?, ?, ?)
 			ON CONFLICT(sha256) DO UPDATE SET
 				size = CASE WHEN excluded.size > samples.size THEN excluded.size ELSE samples.size END,
 				verdict = CASE WHEN excluded.verdict != '' THEN excluded.verdict ELSE samples.verdict END`,
 			sha, sm.Size, ts.Unix(), sm.Verdict,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("upsert sample %s: %w", sha, err)
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO sample_refs (sha256, session_id, ts, op, path, command)
-			VALUES (?, ?, ?, ?, ?, ?)`,
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO sample_refs (sha256, session_id, ts, op, path, command) VALUES (?, ?, ?, ?, ?, ?)`,
 			sha, sessionID, ts.Unix(), sm.Op, sm.Path, sm.Command,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert sample ref %s: %w", sha, err)
 		}
 	}
 
 	for _, host := range fp.C2Hosts {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO session_c2 (session_id, host, personality_hash) VALUES (?, ?, ?)`,
+		_, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO session_c2 (session_id, host, personality_hash) VALUES (?, ?, ?)`,
 			sessionID, host, fp.PersonalityHash,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("insert c2 host %s: %w", host, err)
+		}
+	}
+
+	for _, pkFP := range collectPubKeyFingerprints(bundle) {
+		_, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO session_pubkeys (session_id, pubkey_fp, personality_hash) VALUES (?, ?, ?)`,
+			sessionID, pkFP, fp.PersonalityHash,
+		)
+		if err != nil {
+			return fmt.Errorf("insert pubkey %s: %w", pkFP, err)
 		}
 	}
 
@@ -330,11 +367,12 @@ func insertSessionChildrenTx(ctx context.Context, tx *sql.Tx, sessionID string, 
 		osLabel = bundle.Env
 	}
 	for _, cmd := range assess.MissingCommands {
-		if _, err := tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			INSERT INTO missing_cmd_stats (os, command, count) VALUES (?, ?, 1)
 			ON CONFLICT(os, command) DO UPDATE SET count = count + 1`,
 			osLabel, cmd,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("upsert missing cmd %s: %w", cmd, err)
 		}
 	}
@@ -363,9 +401,11 @@ func insertAuthAttemptTx(ctx context.Context, tx *sql.Tx, sensor, sessionID, hos
 	}
 	rows, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
 	if rows == 0 {
-		// If this attempt arrived earlier via batch, link it to session_id now if present.
 		if sessionID != "" && att.LocalID > 0 {
-			_, _ = tx.ExecContext(ctx, `UPDATE auth_attempts SET session_id = ? WHERE sensor = ? AND local_id = ? AND session_id = ''`, sessionID, sensor, att.LocalID) //nolint:errcheck // best-effort backfill
+			const backfillQ = `UPDATE auth_attempts SET session_id = ? WHERE sensor = ? AND local_id = ? AND session_id = ''`
+			if _, bfErr := tx.ExecContext(ctx, backfillQ, sessionID, sensor, att.LocalID); bfErr != nil {
+				return false, fmt.Errorf("backfill auth session link: %w", bfErr)
+			}
 		}
 		return false, nil
 	}
@@ -391,12 +431,26 @@ func insertAuthAttemptTx(ctx context.Context, tx *sql.Tx, sensor, sessionID, hos
 	return true, nil
 }
 
+type crossOSSibling struct {
+	hash    string
+	env     string
+	osName  string
+	opening string
+	cmds    int
+}
+
 // detectAlterEgosAndTouristsTx finds cross-OS alter-ego links for the incoming
-// session and returns any cross-session badges (CHAMELEON, OS-SNOB, WORLD-TOURIST).
-func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID string, bundle *ingest.SessionBundle, fp *fingerprint.Result, now time.Time) ([]string, error) {
+// session and returns cross-session badges (CHAMELEON, OS-SNOB, WORLD-TOURIST).
+func detectAlterEgosAndTouristsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	bundle *ingest.SessionBundle,
+	fp *fingerprint.Result,
+	now time.Time,
+) ([]string, error) {
 	var extra []string
 
-	// 1. Check WORLD-TOURIST: IP visited 3+ distinct OS environments.
 	var distinctOS int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT env) FROM sessions WHERE remote_ip = ?`, bundle.RemoteIP).Scan(&distinctOS); err != nil {
 		return nil, fmt.Errorf("count ip oses: %w", err)
@@ -405,38 +459,9 @@ func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID str
 		extra = append(extra, "WORLD-TOURIST")
 	}
 
-	// 2. Check cross-OS sessions from the same (remote_ip, client_version) within 24h.
-	windowStart := now.Add(-24 * time.Hour).Unix()
-	rows, err := tx.QueryContext(ctx, `
-		SELECT personality_hash, env, os, opening_hash, command_count
-		FROM sessions
-		WHERE remote_ip = ? AND client_version = ? AND env != ? AND personality_hash != ?
-		  AND start_time >= ? AND id != ?
-		LIMIT 20`,
-		bundle.RemoteIP, bundle.ClientVersion, bundle.Env, fp.PersonalityHash, windowStart, sessionID,
-	)
+	siblings, err := queryCrossOSSiblingsTx(ctx, tx, sessionID, bundle, fp.PersonalityHash, now.Add(-24*time.Hour).Unix())
 	if err != nil {
-		return nil, fmt.Errorf("find cross-os siblings: %w", err)
-	}
-	type sibling struct {
-		hash    string
-		env     string
-		osName  string
-		opening string
-		cmds    int
-	}
-	var siblings []sibling
-	for rows.Next() {
-		var sib sibling
-		if scanErr := rows.Scan(&sib.hash, &sib.env, &sib.osName, &sib.opening, &sib.cmds); scanErr != nil {
-			_ = rows.Close() //nolint:errcheck // best-effort close
-			return nil, fmt.Errorf("scan sibling: %w", scanErr)
-		}
-		siblings = append(siblings, sib)
-	}
-	_ = rows.Close() //nolint:errcheck // release conn before writes
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate siblings: %w", err)
+		return nil, err
 	}
 
 	chameleon := false
@@ -459,24 +484,14 @@ func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID str
 		}
 	}
 
-	// 3. Link via shared C2 host across different personalities.
 	for _, host := range fp.C2Hosts {
-		c2Rows, c2Err := tx.QueryContext(ctx, `
-			SELECT DISTINCT personality_hash FROM session_c2
-			WHERE host = ? AND personality_hash != ? LIMIT 10`,
+		peers, c2Err := queryDistinctPeersTx(ctx, tx,
+			`SELECT DISTINCT personality_hash FROM session_c2 WHERE host = ? AND personality_hash != ? LIMIT 10`,
 			host, fp.PersonalityHash,
 		)
 		if c2Err != nil {
 			return nil, fmt.Errorf("find c2 siblings: %w", c2Err)
 		}
-		var peers []string
-		for c2Rows.Next() {
-			var peer string
-			if scanErr := c2Rows.Scan(&peer); scanErr == nil {
-				peers = append(peers, peer)
-			}
-		}
-		_ = c2Rows.Close() //nolint:errcheck // release conn before writes
 		for _, peer := range peers {
 			if err := linkPersonalitiesTx(ctx, tx, fp.PersonalityHash, peer, "shared_c2", host, now); err != nil {
 				return nil, err
@@ -484,13 +499,12 @@ func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID str
 		}
 	}
 
-	// 4. Link via shared dropped sample SHA-256 across different personalities.
 	for i := range bundle.Samples {
 		sha := strings.ToLower(strings.TrimSpace(bundle.Samples[i].SHA256))
 		if sha == "" {
 			continue
 		}
-		sRows, sErr := tx.QueryContext(ctx, `
+		peers, sErr := queryDistinctPeersTx(ctx, tx, `
 			SELECT DISTINCT s.personality_hash
 			FROM sample_refs r
 			JOIN sessions s ON s.id = r.session_id
@@ -500,16 +514,24 @@ func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID str
 		if sErr != nil {
 			return nil, fmt.Errorf("find sample siblings: %w", sErr)
 		}
-		var peers []string
-		for sRows.Next() {
-			var peer string
-			if scanErr := sRows.Scan(&peer); scanErr == nil {
-				peers = append(peers, peer)
-			}
-		}
-		_ = sRows.Close() //nolint:errcheck // release conn before writes
 		for _, peer := range peers {
 			if err := linkPersonalitiesTx(ctx, tx, fp.PersonalityHash, peer, "shared_sample", sha[:min(12, len(sha))], now); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// 5. Link via shared SSH public key (accepted or offered during auth) across personalities.
+	for _, pkFP := range collectPubKeyFingerprints(bundle) {
+		peers, pkErr := queryDistinctPeersTx(ctx, tx,
+			`SELECT DISTINCT personality_hash FROM session_pubkeys WHERE pubkey_fp = ? AND personality_hash != ? LIMIT 10`,
+			pkFP, fp.PersonalityHash,
+		)
+		if pkErr != nil {
+			return nil, fmt.Errorf("find pubkey siblings: %w", pkErr)
+		}
+		for _, peer := range peers {
+			if err := linkPersonalitiesTx(ctx, tx, fp.PersonalityHash, peer, "shared_pubkey", pkFP, now); err != nil {
 				return nil, err
 			}
 		}
@@ -522,6 +544,55 @@ func detectAlterEgosAndTouristsTx(ctx context.Context, tx *sql.Tx, sessionID str
 		extra = append(extra, "OS-SNOB")
 	}
 	return extra, nil
+}
+
+func queryCrossOSSiblingsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	bundle *ingest.SessionBundle,
+	personalityHash string,
+	windowStart int64,
+) ([]crossOSSibling, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT personality_hash, env, os, opening_hash, command_count
+		FROM sessions
+		WHERE remote_ip = ? AND client_version = ? AND env != ? AND personality_hash != ?
+		  AND start_time >= ? AND id != ?
+		LIMIT 20`,
+		bundle.RemoteIP, bundle.ClientVersion, bundle.Env, personalityHash, windowStart, sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("find cross-os siblings: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var siblings []crossOSSibling
+	for rows.Next() {
+		var sib crossOSSibling
+		if scanErr := rows.Scan(&sib.hash, &sib.env, &sib.osName, &sib.opening, &sib.cmds); scanErr != nil {
+			return nil, fmt.Errorf("scan sibling: %w", scanErr)
+		}
+		siblings = append(siblings, sib)
+	}
+	return siblings, rows.Err()
+}
+
+func queryDistinctPeersTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var peers []string
+	for rows.Next() {
+		var peer string
+		if scanErr := rows.Scan(&peer); scanErr != nil {
+			return nil, scanErr
+		}
+		peers = append(peers, peer)
+	}
+	return peers, rows.Err()
 }
 
 func linkPersonalitiesTx(ctx context.Context, tx *sql.Tx, hash1, hash2, reason, evidence string, now time.Time) error {
@@ -549,7 +620,8 @@ func linkPersonalitiesTx(ctx context.Context, tx *sql.Tx, hash1, hash2, reason, 
 func maybeTriggerEvolutionTx(ctx context.Context, tx *sql.Tx, hash string) error {
 	var status string
 	var llmOSCount int
-	if err := tx.QueryRowContext(ctx, `SELECT llm_status, llm_os_count FROM personalities WHERE hash = ?`, hash).Scan(&status, &llmOSCount); err != nil {
+	err := tx.QueryRowContext(ctx, `SELECT llm_status, llm_os_count FROM personalities WHERE hash = ?`, hash).Scan(&status, &llmOSCount)
+	if err != nil {
 		return nil //nolint:nilerr // non-fatal lookup
 	}
 	if status != "done" || llmOSCount >= 3 {
@@ -560,10 +632,50 @@ func maybeTriggerEvolutionTx(ctx context.Context, tx *sql.Tx, hash string) error
 		return nil //nolint:nilerr // non-fatal count
 	}
 	if distinctOS >= 3 {
-		_, err := tx.ExecContext(ctx, `UPDATE personalities SET llm_status = 'pending' WHERE hash = ?`, hash)
+		_, err := tx.ExecContext(ctx, `UPDATE personalities SET llm_status = 'pending', llm_attempts = 0, llm_next_retry = 0 WHERE hash = ?`, hash)
 		return err
 	}
 	return nil
+}
+
+func collectPubKeyFingerprints(bundle *ingest.SessionBundle) []string {
+	if bundle == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	addRaw := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		fp := pubKeyFingerprint(trimmed)
+		if fp != "" {
+			seen[fp] = true
+		}
+	}
+	addRaw(bundle.PublicKey)
+	for i := range bundle.AuthAttempts {
+		if bundle.AuthAttempts[i].Method == "publickey" {
+			addRaw(bundle.AuthAttempts[i].Secret)
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for fp := range seen {
+		out = append(out, fp)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func pubKeyFingerprint(raw string) string {
+	if key, _, _, _, err := gossh.ParseAuthorizedKey([]byte(raw)); err == nil {
+		return gossh.FingerprintSHA256(key)
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return "raw:" + hex.EncodeToString(sum[:])[:16]
 }
 
 func isLinuxEnv(env, osName string) bool {

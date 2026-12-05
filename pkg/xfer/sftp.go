@@ -64,15 +64,32 @@ func (s *sftpVFS) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	abs := s.resolve(r.Filepath)
 	var initData []byte
 	mode := fs.FileMode(0o644)
-	if node, err := s.fsys.Stat(abs); err == nil {
+	if r.AttrFlags().Permissions {
+		if perm := r.Attributes().FileMode().Perm(); perm != 0 {
+			mode = perm
+		}
+	}
+	pflags := r.Pflags()
+	node, statErr := s.fsys.Stat(abs)
+	if statErr == nil {
+		if pflags.Excl {
+			return nil, os.ErrExist
+		}
 		if node.Mode.IsDir() {
 			return nil, os.ErrInvalid
 		}
 		mode = node.Mode.Perm()
-		if !r.Pflags().Trunc {
+		if !pflags.Trunc {
 			if existing, readErr := s.fsys.ReadFile(abs); readErr == nil {
 				initData = append([]byte(nil), existing...)
 			}
+		}
+	}
+	// Materialize the file immediately on open so Fstat/Setstat on the open
+	// handle (e.g. libssh clients) succeed before Close.
+	if statErr != nil || pflags.Trunc {
+		if err := s.fsys.WriteFile(abs, initData, mode, false); err != nil {
+			return nil, mapSFTPErr(err)
 		}
 	}
 	return &vfsWriterAt{
@@ -148,6 +165,15 @@ func (s *sftpVFS) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 	default:
 		return nil, sftp.ErrSSHFxOpUnsupported
 	}
+}
+
+func (s *sftpVFS) Lstat(r *sftp.Request) (sftp.ListerAt, error) {
+	abs := s.resolve(r.Filepath)
+	node, err := s.fsys.Lstat(abs)
+	if err != nil {
+		return nil, mapSFTPErr(err)
+	}
+	return listerAt{vfsFileInfo{name: path.Base(abs), node: node}}, nil
 }
 
 type vfsWriterAt struct {

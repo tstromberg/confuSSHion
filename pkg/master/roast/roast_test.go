@@ -31,10 +31,14 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 
 	now := time.Now().UTC()
-	_, hash, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+	sid, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
 		Sensor:    "s1",
 		SID:       "roast-1",
 		Env:       "solaris11",
@@ -53,6 +57,11 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest: %v", err)
 	}
+	sess, err := st.GetSession(ctx, sid)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	hash := sess.PersonalityHash
 
 	replyJSON := `{"choices":[{"message":{"content":"{\"name\":\"The apt-get Amnesiac\",\"latin_name\":\"Botulus aptgetus\",\"archetype\":\"Confused Linux Bot\",\"roast\":\"Demanded apt-get from a 2014 SPARC Solaris server.\",\"dignity_score\":\"1/10 — defeated by SunOS 5.11\",\"signature_move\":\"Ignoring stderr\"}"}}]}`
 	llmClient := &llm.Client{
@@ -72,5 +81,104 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 	}
 	if p.Name != "The apt-get Amnesiac" || p.LatinName != "Botulus aptgetus" || p.LLMStatus != "done" {
 		t.Fatalf("unexpected roasted personality: %+v", p)
+	}
+}
+
+type flakyLLMTransport struct {
+	calls int
+	failN int
+	body  string
+}
+
+func (f *flakyLLMTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	f.calls++
+	if f.calls <= f.failN {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Status:     "503 Service Unavailable",
+			Header:     http.Header{"Content-Type": []string{"text/plain"}},
+			Body:       io.NopCloser(strings.NewReader("overloaded")),
+		}, nil
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(f.body)),
+	}, nil
+}
+
+func TestWorkerRetriesWithBackoffAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC()
+	sid, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "s1",
+		SID:       "retry-1",
+		Env:       "haiku",
+		Hostname:  "shredder",
+		OS:        "Haiku R1/beta5",
+		Arch:      "x86_64",
+		User:      "user",
+		RemoteIP:  "198.51.100.5",
+		StartTime: now,
+		EndTime:   now.Add(2 * time.Second),
+		Events: []ingest.Event{
+			{TS: now, Kind: "cmd", Input: "systemctl restart sshd", Output: "bash: systemctl: command not found\n", ExitCode: 127},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	sess, err := st.GetSession(ctx, sid)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+
+	replyJSON := `{"choices":[{"message":{"content":"{\"name\":\"The Systemd Ghost\",\"latin_name\":\"Daemonus confusedus\",\"archetype\":\"Lost Linux Bot\",\"roast\":\"Demanded systemd on Haiku OS.\",\"dignity_score\":\"1/10 — Haiku said no\",\"signature_move\":\"Calling systemctl everywhere\"}"}}]}`
+	tr := &flakyLLMTransport{failN: 1, body: replyJSON}
+	llmClient := &llm.Client{
+		HTTP:  &http.Client{Transport: tr},
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+	}
+
+	worker := NewWorker(st, llmClient, nil, "https://bots.atomdrift.org")
+	worker.baseBackoff = 10 * time.Millisecond
+	worker.maxAttempts = 3
+
+	// Attempt 1 fails -> stays pending with llm_attempts=1 and future next_retry.
+	if got := worker.ProcessPending(ctx, 5); got != 0 {
+		t.Fatalf("expected 0 succeeded on flaky attempt 1, got %d", got)
+	}
+	p, err := st.GetPersonality(ctx, sess.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get personality after fail: %v", err)
+	}
+	if p.LLMStatus != "pending" || p.LLMAttempts != 1 {
+		t.Fatalf("expected pending with 1 attempt, got status=%s attempts=%d", p.LLMStatus, p.LLMAttempts)
+	}
+
+	// Because llm_next_retry is unix-second granular, push it into the past or wait briefly.
+	if err := st.RecordRoastFailure(ctx, sess.PersonalityHash, time.Now().UTC().Add(-time.Second), 3); err != nil {
+		t.Fatalf("backdate retry: %v", err)
+	}
+	if got := worker.ProcessPending(ctx, 5); got != 1 {
+		t.Fatalf("expected recovery on attempt 2, got %d", got)
+	}
+	p, err = st.GetPersonality(ctx, sess.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get personality after recovery: %v", err)
+	}
+	if p.LLMStatus != "done" || p.LLMAttempts != 0 || p.Name != "The Systemd Ghost" {
+		t.Fatalf("unexpected recovered personality: %+v", p)
 	}
 }

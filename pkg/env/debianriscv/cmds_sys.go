@@ -306,6 +306,35 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 func (e *Env) allProcesses(p *shell.Proc) []Process {
 	now := time.Now().UTC()
 	out := slices.Clone(e.Processes)
+	seenPID := make(map[int]bool, len(out)+8)
+	for i := range out {
+		seenPID[out[i].PID] = true
+	}
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		if seenPID[vp.PID] {
+			continue
+		}
+		seenPID[vp.PID] = true
+		start := time.Unix(vp.Started, 0).UTC()
+		tty := "?"
+		if vp.Unit == "" {
+			tty = "pts/0"
+		}
+		out = append(out, Process{
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: tty, Stat: "Ssl", Start: start,
+			VSZKB: 32768, RSSKB: 12480, Cmd: vp.Cmd, Args: vp.Args,
+		})
+	}
+	for _, job := range p.Sh.Jobs() {
+		if seenPID[job.PID] {
+			continue
+		}
+		seenPID[job.PID] = true
+		out = append(out, Process{
+			PID: job.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "pts/0", Stat: "S", Start: job.Start,
+			VSZKB: 16384, RSSKB: 6144, Cmd: shell.ExtractCmdName(job.Cmd), Args: job.Cmd,
+		})
+	}
 	out = append(out,
 		Process{
 			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: "pts/0", Stat: "Ss", Start: now,
@@ -688,10 +717,23 @@ func (e *Env) cmdSystemctl(_ context.Context, proc *shell.Proc) int {
 	}
 	if len(pos) == 0 || pos[0] == "list-units" {
 		proc.Printf("  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION\n")
+		count := 0
 		for _, u := range e.Units {
 			proc.Printf("  %-27s %-6s %-6s %-7s %s\n", u.Name, u.Load, u.Active, u.Sub, u.Description)
+			count++
 		}
-		proc.Printf("\n%d loaded units listed.\n", len(e.Units))
+		for _, vp := range shell.ListProcs(proc.Sh.FS) {
+			if vp.Unit == "" {
+				continue
+			}
+			desc, _ := proc.Sh.FS.Meta("systemctl:desc:" + vp.Unit)
+			if desc == "" {
+				desc = vp.Cmd
+			}
+			proc.Printf("  %-27s %-6s %-6s %-7s %s\n", vp.Unit, "loaded", "active", "running", desc)
+			count++
+		}
+		proc.Printf("\n%d loaded units listed.\n", count)
 		return 0
 	}
 	switch pos[0] {
@@ -749,10 +791,21 @@ func (e *Env) systemctlStatus(proc *shell.Proc, targets []string) int {
 		if en, ok := proc.Sh.FS.Meta("systemctl:enabled:" + target); ok && en == "1" {
 			enabled = "enabled"
 		}
-		proc.Printf("● %s\n", target)
+		desc, _ := proc.Sh.FS.Meta("systemctl:desc:" + target)
+		if desc != "" {
+			proc.Printf("● %s - %s\n", target, desc)
+		} else {
+			proc.Printf("● %s\n", target)
+		}
 		proc.Printf("     Loaded: loaded (/etc/systemd/system/%s; %s; preset: enabled)\n", target, enabled)
 		if state == "active" {
 			proc.Printf("     Active: active (running)\n")
+			for _, vp := range shell.ListProcs(proc.Sh.FS) {
+				if vp.Unit == target {
+					proc.Printf("   Main PID: %d (%s)\n", vp.PID, vp.Cmd)
+					break
+				}
+			}
 			return 0
 		}
 		proc.Printf("     Active: inactive (dead)\n")
@@ -781,6 +834,49 @@ func (e *Env) systemctlIsActive(proc *shell.Proc, targets []string) int {
 	return 3
 }
 
+func startSystemdUnitProc(proc *shell.Proc, unit string) {
+	raw, err := proc.Sh.FS.ReadFile("/etc/systemd/system/" + unit)
+	if err != nil {
+		raw, _ = proc.Sh.FS.ReadFile("/usr/lib/systemd/system/" + unit) //nolint:errcheck // best-effort unit lookup
+	}
+	unitUser := "root"
+	execStart := strings.TrimSuffix(unit, ".service")
+	desc := ""
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "ExecStart="):
+			val := strings.TrimSpace(strings.TrimPrefix(line, "ExecStart="))
+			val = strings.TrimLeft(val, "-@+!:")
+			if val != "" {
+				execStart = val
+			}
+		case strings.HasPrefix(line, "User="):
+			if val := strings.TrimSpace(strings.TrimPrefix(line, "User=")); val != "" {
+				unitUser = val
+			}
+		case strings.HasPrefix(line, "Description="):
+			desc = strings.TrimSpace(strings.TrimPrefix(line, "Description="))
+		default:
+		}
+	}
+	if desc != "" {
+		proc.Sh.FS.SetMeta("systemctl:desc:"+unit, desc)
+	}
+	proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+	cmdName := shell.ExtractCmdName(execStart)
+	if cmdName == "" {
+		cmdName = strings.TrimSuffix(unit, ".service")
+	}
+	shell.RegisterProc(proc.Sh.FS, shell.VirtualProc{
+		PPID: 1,
+		User: unitUser,
+		Cmd:  cmdName,
+		Args: execStart,
+		Unit: unit,
+	})
+}
+
 func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag bool) int {
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("Failed to %s: Interactive authentication required.", action)
@@ -793,17 +889,19 @@ func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag 
 			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "1")
 			proc.Printf("Created symlink /etc/systemd/system/multi-user.target.wants/%s → /etc/systemd/system/%s.\n", unit, unit)
 			if nowFlag {
-				proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+				startSystemdUnitProc(proc, unit)
 			}
 		case "disable":
 			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "0")
 			if nowFlag {
 				proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+				shell.StopUnitProc(proc.Sh.FS, unit)
 			}
 		case "start", "restart", "reload":
-			proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+			startSystemdUnitProc(proc, unit)
 		case "stop":
 			proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+			shell.StopUnitProc(proc.Sh.FS, unit)
 		default:
 		}
 	}
@@ -895,6 +993,17 @@ func (*Env) cmdApt(_ context.Context, p *shell.Proc) int {
 func (*Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
 	p.Errorf("passwd: Authentication token manipulation error")
 	return 1
+}
+
+func (*Env) cmdChpasswd(_ context.Context, proc *shell.Proc) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("chpasswd: Permission denied.")
+		return 1
+	}
+	if proc.Stdin != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(proc.Stdin, 64<<10)) //nolint:errcheck // drain stdin
+	}
+	return 0
 }
 
 func (*Env) cmdSu(_ context.Context, p *shell.Proc) int {

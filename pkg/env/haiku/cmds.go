@@ -226,6 +226,9 @@ func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("204  204    user     /boot/system/Tracker\n")
 	p.Printf("218  218    user     /boot/system/Deskbar\n")
 	p.Printf("312  312    user     /boot/system/bin/sshd -D\n")
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		p.Printf("%-4d %-6d %-8s %s\n", vp.PID, vp.PID, vp.User, vp.Args)
+	}
 	p.Printf("%-4d %-6d user     /bin/bash\n", p.Sh.PID, p.Sh.PID)
 	return 0
 }

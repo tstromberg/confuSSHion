@@ -79,7 +79,7 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, hash, isNew, err := s.store.IngestSession(r.Context(), &bundle)
+	id, isNew, err := s.store.IngestSession(r.Context(), &bundle)
 	if err != nil {
 		klog.Errorf("ingest session %s/%s: %v", bundle.Sensor, bundle.SID, err)
 		http.Error(w, "ingest failed", http.StatusInternalServerError)
@@ -90,7 +90,9 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 		s.roaster.Trigger()
 	}
 
+	hash := ""
 	if sess, err := s.store.GetSession(r.Context(), id); err == nil {
+		hash = sess.PersonalityHash
 		tag := "CLOSED"
 		if isNew {
 			tag = "NEW-BOT"
@@ -106,11 +108,19 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck // best-effort HTTP response
-		"id":               id,
-		"personality_hash": hash,
-		"new_species":      isNew,
-	})
+	type ingestResp struct {
+		ID              string `json:"id"`
+		PersonalityHash string `json:"personality_hash"`
+		NewSpecies      bool   `json:"new_species"`
+	}
+	resp := ingestResp{
+		ID:              id,
+		PersonalityHash: hash,
+		NewSpecies:      isNew,
+	}
+	if encErr := json.NewEncoder(w).Encode(resp); encErr != nil {
+		klog.Warningf("encode ingest session response: %v", encErr)
+	}
 }
 
 func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +154,8 @@ func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 
 	// Broadcast up to 5 recent attempts to the /live scanner so it stays readable.
 	startIdx := max(len(batch.Attempts)-5, 0)
-	for _, att := range batch.Attempts[startIdx:] {
+	for i := startIdx; i < len(batch.Attempts); i++ {
+		att := &batch.Attempts[i]
 		status := "REJECT"
 		if att.Accepted {
 			status = "LOGIN "
@@ -161,7 +172,12 @@ func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]int{"inserted": inserted}) //nolint:errcheck // best-effort HTTP response
+	type authResp struct {
+		Inserted int `json:"inserted"`
+	}
+	if encErr := json.NewEncoder(w).Encode(authResp{Inserted: inserted}); encErr != nil {
+		klog.Warningf("encode ingest auth response: %v", encErr)
+	}
 }
 
 func (s *Server) handleIngestVerdict(w http.ResponseWriter, r *http.Request) {

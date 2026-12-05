@@ -83,7 +83,23 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	}
 
 	jobs := proc.Sh.Jobs()
-	busy := len(jobs) > 0
+	vprocs := shell.ListProcs(proc.Sh.FS)
+	type gpuProc struct {
+		cmd string
+		pid int
+	}
+	seenPID := make(map[int]bool)
+	var active []gpuProc
+	for _, vp := range vprocs {
+		seenPID[vp.PID] = true
+		active = append(active, gpuProc{pid: vp.PID, cmd: vp.Args})
+	}
+	for _, job := range jobs {
+		if !seenPID[job.PID] {
+			active = append(active, gpuProc{pid: job.PID, cmd: job.Cmd})
+		}
+	}
+	busy := len(active) > 0
 	utilPct := 0
 	memUsed := 12
 	tempC := 34
@@ -136,15 +152,15 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	proc.Printf("| Processes:                                                                              |\n")
 	proc.Printf("|  GPU   GI   CI        PID   Type   Process name                              GPU Memory |\n")
 	proc.Printf("|=========================================================================================|\n")
-	if len(jobs) == 0 {
+	if len(active) == 0 {
 		proc.Printf("|  No running processes found                                                             |\n")
 	} else {
-		for _, job := range jobs {
-			name := job.Cmd
+		for _, job := range active {
+			name := job.cmd
 			if len(name) > 40 {
 				name = name[:40]
 			}
-			proc.Printf("|    0   N/A  N/A   %7d      C   %-40s  %6dMiB |\n", job.PID, name, memUsed)
+			proc.Printf("|    0   N/A  N/A   %7d      C   %-40s  %6dMiB |\n", job.pid, name, memUsed)
 		}
 	}
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
@@ -224,6 +240,21 @@ func runSubCommand(ctx context.Context, p *shell.Proc, args []string) int {
 	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
 
+func registerDetachedProc(p *shell.Proc, subArgs []string) {
+	if len(subArgs) == 0 {
+		return
+	}
+	cmdLine := strings.Join(subArgs, " ")
+	if cmdName := shell.ExtractCmdName(cmdLine); shell.IsLingeringCommand(cmdName) {
+		shell.RegisterProc(p.Sh.FS, shell.VirtualProc{
+			PPID: 1,
+			User: p.Sh.FS.User,
+			Cmd:  cmdName,
+			Args: cmdLine,
+		})
+	}
+}
+
 func cmdSetsid(ctx context.Context, p *shell.Proc) int {
 	i := 1
 	for i < len(p.Args) && strings.HasPrefix(p.Args[i], "-") {
@@ -237,6 +268,7 @@ func cmdSetsid(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("setsid: not enough arguments")
 		return 1
 	}
+	registerDetachedProc(p, p.Args[i:])
 	return runSubCommand(ctx, p, p.Args[i:])
 }
 
@@ -338,6 +370,7 @@ func cmdScreen(ctx context.Context, p *shell.Proc) int {
 		return 0
 	}
 	if execIdx >= 0 {
+		registerDetachedProc(p, p.Args[execIdx:])
 		return runSubCommand(ctx, p, p.Args[execIdx:])
 	}
 	return 0
@@ -374,6 +407,7 @@ func cmdTmux(ctx context.Context, p *shell.Proc) int {
 			i++
 		}
 		if i < len(p.Args) {
+			registerDetachedProc(p, p.Args[i:])
 			return runSubCommand(ctx, p, p.Args[i:])
 		}
 		return 0

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"io/fs"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
@@ -587,5 +589,121 @@ func verifyMultiplexedSessions(t *testing.T, fx *testSSHFixture, client *gossh.C
 	attempts, err := fx.st.ListAuthAttempts(ctx, connectionID)
 	if err != nil || len(attempts) != 1 || attempts[0].Secret != "toor" {
 		t.Errorf("connection attempts = %+v, %v", attempts, err)
+	}
+}
+
+func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "exec.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := st.Close(); cErr != nil {
+			t.Error(cErr)
+		}
+	})
+
+	debEnv, err := debianriscv.New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+	}, debianriscv.Config{Hostname: "rv64-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          debEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		NodeConfig:   personality.NodeConfig{OS: "debian-riscv"},
+	})
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, debEnv)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	client, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("secret123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("dialSSH: %v", err)
+	}
+	defer closeQuietly(client)
+
+	runExec := func(cmd string) (stdout, stderr string, exitCode int) {
+		sess, sErr := client.NewSession()
+		if sErr != nil {
+			t.Fatalf("NewSession(%q): %v", cmd, sErr)
+		}
+		defer closeQuietly(sess)
+		var outBuf, errBuf bytes.Buffer
+		sess.Stdout = &outBuf
+		sess.Stderr = &errBuf
+		runErr := sess.Run(cmd)
+		if runErr != nil {
+			if exitErr, ok := errors.AsType[*gossh.ExitError](runErr); ok {
+				return outBuf.String(), errBuf.String(), exitErr.ExitStatus()
+			}
+			t.Fatalf("sess.Run(%q): unexpected err %v", cmd, runErr)
+		}
+		return outBuf.String(), errBuf.String(), 0
+	}
+
+	tests := []struct {
+		cmd     string
+		wantOut string
+		wantRC  int
+	}{
+		{`lscpu | grep Model`, "  Model name:            SiFive U74-MC\n", 0},
+		{`lscpu | grep moo`, "", 1},
+		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "57.0G\n", 0},
+		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1035 4805 1 2027 6654\n", 0},
+		{`ls -lh $(which ls)`, "/usr/bin/ls", 0},
+		{`cat /proc/cpuinfo | grep model | grep name | wc -l`, "0\n", 0},
+		{"HISTFILE=/dev/null; set +o history 2>/dev/null; chpasswd 2>/dev/null <<'__GPW__'\nroot:NewPass123\n__GPW__\necho __RP_A__", "__RP_A__\n", 0},
+	}
+	for _, tc := range tests {
+		out, errOut, rc := runExec(tc.cmd)
+		if rc != tc.wantRC {
+			t.Errorf("ssh exec %q: exit=%d, want %d (stdout=%q stderr=%q)", tc.cmd, rc, tc.wantRC, out, errOut)
+		}
+		if tc.wantOut != "" && !strings.Contains(out, tc.wantOut) {
+			t.Errorf("ssh exec %q: stdout=%q, want %q (stderr=%q)", tc.cmd, out, tc.wantOut, errOut)
+		}
+		if tc.wantOut == "" && out != "" {
+			t.Errorf("ssh exec %q: stdout=%q, want empty", tc.cmd, out)
+		}
+	}
+
+	// Verify background command launched in one SSH exec channel stays visible
+	// in `ps aux` on a subsequent SSH exec channel.
+	_, _, rc := runExec(`echo '#!/bin/sh' > /tmp/xmrig && chmod +x /tmp/xmrig && nohup /tmp/xmrig -o pool:3333 &`)
+	if rc != 0 {
+		t.Fatalf("launch bg over ssh exec: exit=%d", rc)
+	}
+	out, _, rc := runExec(`ps aux`)
+	if rc != 0 || !strings.Contains(out, "xmrig") {
+		t.Errorf("ps aux on next SSH exec channel: exit=%d out=%q", rc, out)
+	}
+
+	// Confirm every SSH exec session ran with zero LLM calls.
+	sessions, err := st.ListSessions(ctx, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range sessions {
+		if sess.LLMCalls != 0 {
+			t.Errorf("session %s (%q) made %d LLM calls, want 0", sess.SID, sess.LoginCommand, sess.LLMCalls)
+		}
 	}
 }

@@ -59,6 +59,7 @@ const (
 	ipAuthTTL         = 1 * time.Hour
 	maxExecCapture    = 64 << 10
 	maxLogPreview     = 160
+	maxLogOutput      = 2048
 )
 
 var (

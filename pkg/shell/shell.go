@@ -522,14 +522,24 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	}
 	s.steps++
 	if st.Background {
+		cmdLine := source(st.Cmd)
 		pid := s.fork()
+		if cmdName := ExtractCmdName(cmdLine); IsLingeringCommand(cmdName) {
+			vp := RegisterProc(s.FS, VirtualProc{
+				PPID: 1,
+				User: s.FS.User,
+				Cmd:  cmdName,
+				Args: trailingCommandClause(cmdLine),
+			})
+			pid = vp.PID
+		}
 		if s.Dialect == DialectBash {
 			printf(f.out, "[%d] %d\n", len(s.procs.jobs)+1, pid)
 		} else {
 			printf(f.out, "%d\n", pid)
 		}
 		s.LastBG = pid
-		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: source(st.Cmd), Start: time.Now().UTC()})
+		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: cmdLine, Start: time.Now().UTC()})
 		f.in = strings.NewReader("")
 	}
 
@@ -958,7 +968,7 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 // exec runs the program named by args[0].
 func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, f fds) int {
 	name := args[0]
-	progPath, err := s.lookPath(name)
+	origPath, progPath, err := s.lookPathResolved(name)
 	if err != nil {
 		if strings.Contains(name, "/") {
 			if errors.Is(err, vfs.ErrIsDir) {
@@ -985,11 +995,17 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 		return 127
 	}
 	proc := &Proc{Sh: s, Path: progPath, Args: args, Env: env, Stdin: f.in, Stdout: f.out, Stderr: f.err, PID: s.fork()}
-	if cmd := s.Cmds[progPath]; cmd != nil && node.Data == nil && node.Size > 0 { // not overwritten
-		if s.ExecDelay != nil {
-			s.ExecDelay(ctx, progPath)
+	if node.Data == nil && node.Size > 0 { // not overwritten
+		cmd := s.Cmds[progPath]
+		if cmd == nil && origPath != progPath {
+			cmd = s.Cmds[origPath]
 		}
-		return cmd(ctx, proc)
+		if cmd != nil {
+			if s.ExecDelay != nil {
+				s.ExecDelay(ctx, progPath)
+			}
+			return cmd(ctx, proc)
+		}
 	}
 	data, err := s.FS.ReadFile(progPath)
 	if err != nil || node.Mode&0o111 == 0 {
@@ -1055,18 +1071,26 @@ func isText(data []byte) bool {
 // lookPath resolves name to a program file, searching PATH if name has no
 // slash.
 func (s *Shell) lookPath(name string) (string, error) {
+	_, realPath, err := s.lookPathResolved(name)
+	return realPath, err
+}
+
+func (s *Shell) lookPathResolved(name string) (origPath, realPath string, err error) {
 	if strings.Contains(name, "/") {
-		return s.file(s.abs(name))
+		cand := s.abs(name)
+		rp, fErr := s.file(cand)
+		return cand, rp, fErr
 	}
 	for dir := range strings.SplitSeq(s.Vars["PATH"], ":") {
 		if dir == "" {
 			dir = "."
 		}
-		if p, err := s.file(s.abs(path.Join(dir, name))); err == nil {
-			return p, nil
+		cand := s.abs(path.Join(dir, name))
+		if rp, fErr := s.file(cand); fErr == nil {
+			return cand, rp, nil
 		}
 	}
-	return "", vfs.ErrNotExist
+	return "", "", vfs.ErrNotExist
 }
 
 // file resolves p and reports an error unless it is a regular file.
@@ -1104,6 +1128,7 @@ func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
 		return 1
 	}
 	c := p.Sh.sub(true)
+	c.Status = 0
 	c.Dialect = dialect
 	c.depth = p.Sh.depth + 1
 	c.Stdin, c.Stdout, c.Stderr = p.Stdin, p.Stdout, p.Stderr

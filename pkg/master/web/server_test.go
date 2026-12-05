@@ -21,7 +21,11 @@ func TestMasterWebEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 
 	srv, err := New(Config{
 		Store:     st,
@@ -145,5 +149,66 @@ func TestMasterWebEndToEnd(t *testing.T) {
 	h.ServeHTTP(w404, r404)
 	if w404.Code != http.StatusNotFound || !strings.Contains(w404.Body.String(), "exit 127") {
 		t.Errorf("expected custom 404 with exit 127, got %d: %s", w404.Code, w404.Body.String())
+	}
+}
+
+func TestSessionsPaginationPreservesFilters(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, sid := range []string{"pg-1", "pg-2", "pg-3"} {
+		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:    "s1",
+			SID:       sid,
+			Env:       "solaris11",
+			Hostname:  "sparky-t4",
+			OS:        "Oracle Solaris 11.2",
+			Arch:      "sparc64",
+			User:      "root",
+			Password:  "hunter2",
+			RemoteIP:  "203.0.113.7",
+			StartTime: now.Add(time.Duration(i) * time.Minute),
+			EndTime:   now.Add(time.Duration(i)*time.Minute + time.Second),
+		})
+		if err != nil {
+			t.Fatalf("ingest %s: %v", sid, err)
+		}
+	}
+
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	// Page 1 (limit=2): must show Next link preserving password=hunter2 and offset=2, no Prev link.
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&limit=2", http.NoBody))
+	if w1.Code != http.StatusOK {
+		t.Fatalf("page 1 status %d", w1.Code)
+	}
+	b1 := w1.Body.String()
+	if !strings.Contains(b1, "offset=2") || !strings.Contains(b1, "password=hunter2") {
+		t.Fatalf("expected page 1 next link with offset=2 & password=hunter2, got:\n%s", b1)
+	}
+
+	// Page 2 (offset=2, limit=2): must show Prev link without offset, and no Next link (only 1 remaining row).
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/sessions?password=hunter2&limit=2&offset=2", http.NoBody))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("page 2 status %d", w2.Code)
+	}
+	b2 := w2.Body.String()
+	if !strings.Contains(b2, "page 2") || !strings.Contains(b2, "prev") || strings.Contains(b2, "offset=4") {
+		t.Fatalf("unexpected page 2 pagination output:\n%s", b2)
 	}
 }

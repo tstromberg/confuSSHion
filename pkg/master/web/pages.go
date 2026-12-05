@@ -48,7 +48,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if view == "" {
 		view = "interesting"
 	}
-	filter := store.SessionFilter{Limit: 50}
+	filter := &store.SessionFilter{Limit: 50}
 	switch view {
 	case "all":
 	case "unique":
@@ -74,11 +74,8 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	stats, _ := s.store.GetStats(r.Context()) //nolint:errcheck // best-effort ticker
 
 	var featured *store.Session
-	if top, topErr := s.store.ListSessions(r.Context(), store.SessionFilter{
-		InterestingOnly: true,
-		Sort:            "funny",
-		Limit:           1,
-	}); topErr == nil && len(top) > 0 {
+	topFilter := &store.SessionFilter{InterestingOnly: true, Sort: "funny", Limit: 1}
+	if top, topErr := s.store.ListSessions(r.Context(), topFilter); topErr == nil && len(top) > 0 {
 		featured = top[0]
 	}
 
@@ -88,6 +85,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 	s.render(w, http.StatusOK, "index.html", struct {
 		basePage
+
 		Stats    *store.StatsSummary
 		Featured *store.Session
 		View     string
@@ -146,13 +144,12 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGImage = s.publicURL + "/s/" + url.PathEscape(sess.ID) + "/card.svg"
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
-	// Build replay JSON payload for the vanilla JS [▶ Replay] player.
 	type replayStep struct {
-		OffsetMS int64  `json:"t"`
 		Kind     string `json:"k"`
 		Prompt   string `json:"p,omitempty"`
 		Input    string `json:"i,omitempty"`
 		Output   string `json:"o,omitempty"`
+		OffsetMS int64  `json:"t"`
 		ExitCode int    `json:"e,omitempty"`
 	}
 	prompt := fmt.Sprintf("%s@%s:~%s ", sess.User, sess.Hostname, sigilFor(sess.User))
@@ -169,10 +166,14 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 			ExitCode: ev.ExitCode,
 		})
 	}
-	replayJSON, _ := json.Marshal(steps) //nolint:errcheck // simple slice always marshals
+	replayJSON, marshalErr := json.Marshal(steps)
+	if marshalErr != nil {
+		replayJSON = []byte("[]")
+	}
 
 	s.render(w, http.StatusOK, "session.html", struct {
 		basePage
+
 		Session      *store.Session
 		ReplayJSON   string
 		RejectedAuth int
@@ -203,14 +204,24 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 	w.Header().Set("Content-Type", "application/x-asciicast; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s.cast"`, sess.ID))
 
-	header, _ := json.Marshal(map[string]any{ //nolint:errcheck // static map
-		"version":   2,
-		"width":     100,
-		"height":    32,
-		"timestamp": sess.StartTime.Unix(),
-		"title":     fmt.Sprintf("%s — %s@%s (%s)", sess.PersonalityName, sess.User, sess.Hostname, sess.OS),
+	type castHeader struct {
+		Title     string `json:"title"`
+		Timestamp int64  `json:"timestamp"`
+		Version   int    `json:"version"`
+		Width     int    `json:"width"`
+		Height    int    `json:"height"`
+	}
+	header, marshalErr := json.Marshal(castHeader{
+		Version:   2,
+		Width:     100,
+		Height:    32,
+		Timestamp: sess.StartTime.Unix(),
+		Title:     fmt.Sprintf("%s — %s@%s (%s)", sess.PersonalityName, sess.User, sess.Hostname, sess.OS),
 	})
-	_, _ = w.Write(header)     //nolint:errcheck // best-effort
+	if marshalErr != nil {
+		return
+	}
+	_, _ = w.Write(header)       //nolint:errcheck // best-effort
 	_, _ = w.Write([]byte("\n")) //nolint:errcheck // best-effort
 
 	banner := fmt.Sprintf("# %s (%s) | %s:%s -> %s (%s/%s) | %s\r\n",
@@ -247,7 +258,7 @@ func writeCastFrame(w http.ResponseWriter, sec float64, text string) {
 	if err != nil {
 		return
 	}
-	_, _ = w.Write(line)       //nolint:errcheck // best-effort
+	_, _ = w.Write(line)         //nolint:errcheck // best-effort
 	_, _ = w.Write([]byte("\n")) //nolint:errcheck // best-effort
 }
 
@@ -294,12 +305,16 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 	)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	_, _ = w.Write([]byte(svg)) //nolint:errcheck // best-effort
+	_, _ = w.Write([]byte(svg)) //nolint:errcheck,gosec // every interpolated field is HTML/XML escaped
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	offset, _ := strconv.Atoi(q.Get("offset")) //nolint:errcheck // defaults to 0
+	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 50
+	}
 	filter := store.SessionFilter{
 		IP:              strings.TrimSpace(q.Get("ip")),
 		User:            q.Get("user"),
@@ -313,31 +328,61 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		Query:           strings.TrimSpace(q.Get("q")),
 		Sort:            strings.TrimSpace(q.Get("sort")),
 		InterestingOnly: q.Get("interesting") == "1",
-		Limit:           50,
+		Limit:           pageSize + 1, // fetch 1 extra row to know accurately if a next page exists
 		Offset:          max(offset, 0),
 	}
 
-	sessions, err := s.store.ListSessions(r.Context(), filter)
+	sessions, err := s.store.ListSessions(r.Context(), &filter)
 	if err != nil {
 		http.Error(w, "error querying sessions", http.StatusInternalServerError)
 		return
 	}
 
-	s.render(w, http.StatusOK, "sessions.html", struct {
+	hasMore := len(sessions) > pageSize
+	if hasMore {
+		sessions = sessions[:pageSize]
+	}
+
+	var prevURL, nextURL string
+	if filter.Offset > 0 {
+		prevQ := cloneQueryWithOffset(q, max(filter.Offset-pageSize, 0))
+		prevURL = "/sessions?" + prevQ.Encode()
+	}
+	if hasMore {
+		nextQ := cloneQueryWithOffset(q, filter.Offset+pageSize)
+		nextURL = "/sessions?" + nextQ.Encode()
+	}
+
+	type sessionsPage struct {
 		basePage
-		Filter   store.SessionFilter
+
 		Sessions []*store.Session
-		HasMore  bool
-		NextOff  int
-		PrevOff  int
-	}{
+		PrevURL  string
+		NextURL  string
+		Filter   store.SessionFilter
+		PageNum  int
+	}
+	s.render(w, http.StatusOK, "sessions.html", sessionsPage{
 		basePage: s.base("Browse Sessions", "sessions", filter.Query),
 		Filter:   filter,
 		Sessions: sessions,
-		HasMore:  len(sessions) == filter.Limit,
-		NextOff:  filter.Offset + filter.Limit,
-		PrevOff:  max(filter.Offset-filter.Limit, 0),
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
+		PageNum:  (filter.Offset / pageSize) + 1,
 	})
+}
+
+func cloneQueryWithOffset(orig url.Values, offset int) url.Values {
+	cp := make(url.Values, len(orig)+1)
+	for k, vals := range orig {
+		cp[k] = append([]string(nil), vals...)
+	}
+	if offset <= 0 {
+		cp.Del("offset")
+	} else {
+		cp.Set("offset", strconv.Itoa(offset))
+	}
+	return cp
 }
 
 func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
@@ -352,6 +397,7 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "bots.html", struct {
 		basePage
+
 		Sort string
 		Bots []*store.Personality
 	}{
@@ -372,9 +418,10 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 		s.renderNotFound(w, r)
 		return
 	}
-	sessions, _ := s.store.ListSessions(r.Context(), store.SessionFilter{PersonalityHash: hash, Limit: 40}) //nolint:errcheck // best-effort
+	sessions, _ := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Limit: 40}) //nolint:errcheck // best-effort
 	s.render(w, http.StatusOK, "bot.html", struct {
 		basePage
+
 		Bot      *store.Personality
 		Sessions []*store.Session
 	}{
@@ -395,9 +442,10 @@ func (s *Server) handleSuspect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading suspect", http.StatusInternalServerError)
 		return
 	}
-	sessions, _ := s.store.ListSessions(r.Context(), store.SessionFilter{IP: ip, Limit: 50}) //nolint:errcheck // best-effort
+	sessions, _ := s.store.ListSessions(r.Context(), &store.SessionFilter{IP: ip, Limit: 50}) //nolint:errcheck // best-effort
 	s.render(w, http.StatusOK, "suspect.html", struct {
 		basePage
+
 		Suspect  *store.SuspectSummary
 		Sessions []*store.Session
 	}{
@@ -413,13 +461,14 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/sessions", http.StatusSeeOther)
 		return
 	}
-	sessions, err := s.store.ListSessions(r.Context(), store.SessionFilter{Hostname: host, Limit: 50})
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{Hostname: host, Limit: 50})
 	if err != nil {
 		http.Error(w, "error loading host sessions", http.StatusInternalServerError)
 		return
 	}
 	s.render(w, http.StatusOK, "host.html", struct {
 		basePage
+
 		Hostname string
 		Sessions []*store.Session
 	}{
@@ -439,10 +488,12 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
 	}
-	s.render(w, http.StatusOK, "stats.html", struct {
+	type statsPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage before Stats
 		basePage
+
 		Stats *store.StatsSummary
-	}{
+	}
+	s.render(w, http.StatusOK, "stats.html", statsPage{
 		basePage: s.base("Cute Stats & Hall of Optimism", "stats", ""),
 		Stats:    stats,
 	})
@@ -462,11 +513,13 @@ func (s *Server) handleStatsText(w http.ResponseWriter, r *http.Request) {
 
 	sb.WriteString("--- MOST OPTIMISTIC CREDENTIALS (user:password) ---\n")
 	for _, row := range stats.TopCreds {
-		fmt.Fprintf(&sb, "%-26s  %s  %6d  (%4.1f%%)\n", sanitizeOneLine(row.Label, 26), asciiBar(row.Percent, 20), row.Count, row.Percent)
+		fmt.Fprintf(&sb, "%-26s  %s  %6d  (%4.1f%%)\n",
+			sanitizeOneLine(row.Label, 26), asciiBar(row.Percent, 20), row.Count, row.Percent)
 	}
 	sb.WriteString("\n--- COMMANDS THEY WISHED EXISTED (command not found) ---\n")
 	for _, row := range stats.TopMissingCmds {
-		fmt.Fprintf(&sb, "%-18s  %-22s  %s  %6d\n", sanitizeOneLine(row.Label, 18), sanitizeOneLine(row.Sublabel, 22), asciiBar(row.Percent, 16), row.Count)
+		fmt.Fprintf(&sb, "%-18s  %-22s  %s  %6d\n",
+			sanitizeOneLine(row.Label, 18), sanitizeOneLine(row.Sublabel, 22), asciiBar(row.Percent, 16), row.Count)
 	}
 	sb.WriteString("\n--- VICTIM EFFECTIVENESS ---\n")
 	for _, row := range stats.VictimLeaderboard {
@@ -485,6 +538,7 @@ func (s *Server) handleAwards(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "awards.html", struct {
 		basePage
+
 		Awards []store.Award
 	}{
 		basePage: s.base("Hall of Shame Awards", "awards", ""),
@@ -501,9 +555,10 @@ func (s *Server) handleDiff(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "diff.html", struct {
 		basePage
-		BotHash string
+
 		Left    *store.Session
 		Right   *store.Session
+		BotHash string
 	}{
 		basePage: s.base("Culture Shock Diff", "diff", ""),
 		BotHash:  botHash,
@@ -520,6 +575,7 @@ func (s *Server) handleSamples(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "samples.html", struct {
 		basePage
+
 		Samples []store.SampleView
 	}{
 		basePage: s.base("Confiscated Loot", "samples", ""),
@@ -547,8 +603,9 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	_, _ = fmt.Fprintf(w, "data: %s  TUNED IN to %s police scanner — waiting for bad decisions...\n\n",
-		time.Now().UTC().Format("15:04:05"), s.siteTitle) //nolint:errcheck // best-effort
+	hello := fmt.Sprintf("data: %s  TUNED IN to %s police scanner — waiting for bad decisions...\n\n",
+		time.Now().UTC().Format("15:04:05"), s.siteTitle)
+	_, _ = w.Write([]byte(hello)) //nolint:errcheck // best-effort initial SSE banner
 	flusher.Flush()
 
 	keepalive := time.NewTicker(25 * time.Second)
@@ -571,20 +628,24 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handleRobots(w http.ResponseWriter, _ *http.Request) {
+func (*Server) handleRobots(w http.ResponseWriter, _ *http.Request) {
+	const body = "# Welcome, scraper bot. Yes, this site is about your cousins.\n" +
+		"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /events\n"
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte("# Welcome, scraper bot. Yes, this site is about your cousins.\nUser-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /events\n")) //nolint:errcheck // best-effort
+	_, _ = w.Write([]byte(body)) //nolint:errcheck // best-effort
 }
 
 func (s *Server) renderNotFound(w http.ResponseWriter, r *http.Request) {
 	if wantsPlainText(r) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = fmt.Fprintf(w, "-bash: %s: No such file or directory [exit 127]\n", sanitizeOneLine(r.URL.Path, 80)) //nolint:errcheck // best-effort
+		msg := fmt.Sprintf("-bash: %s: No such file or directory [exit 127]\n", sanitizeOneLine(r.URL.Path, 80))
+		_, _ = w.Write([]byte(msg)) //nolint:errcheck,gosec // plain-text 404 response with nosniff header
 		return
 	}
 	s.render(w, http.StatusNotFound, "notfound.html", struct {
 		basePage
+
 		Path string
 	}{
 		basePage: s.base("404 — command not found", "", ""),
@@ -639,7 +700,8 @@ func formatRawDump(sess *store.Session) string {
 		if v := atomdrift.ParseVerdict(sm.Verdict); v != nil {
 			outcome = v.Outcome()
 		}
-		fmt.Fprintf(&sb, "| LOOT       %s (%s %s) -> %s https://sha256.is/%s\n", sm.SHA256[:min(12, len(sm.SHA256))], sm.Op, sm.Path, outcome, sm.SHA256)
+		fmt.Fprintf(&sb, "| LOOT       %s (%s %s) -> %s https://sha256.is/%s\n",
+			sm.SHA256[:min(12, len(sm.SHA256))], sm.Op, sm.Path, outcome, sm.SHA256)
 	}
 	if sess.PersonalityRoast != "" {
 		fmt.Fprintf(&sb, "| ROAST      %s\n", sanitizeOneLine(sess.PersonalityRoast, 240))

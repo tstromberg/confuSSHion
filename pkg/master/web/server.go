@@ -3,6 +3,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -28,8 +29,8 @@ var assetsFS embed.FS
 
 var (
 	ansiOSCRe = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
-	ansiCSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
-	ansiEscRe = regexp.MustCompile(`\x1b[@-Z\\-_]`)
+	ansiCSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[\x20-\x2f]*[\x40-\x7e]`)
+	ansiEscRe = regexp.MustCompile(`\x1b[\x40-\x5f]`)
 
 	snarkyHeaders = []string{
 		"SunOS 5.11 sun4v (definitely real)",
@@ -169,7 +170,9 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+			const csp = "default-src 'none'; style-src 'self'; script-src 'self'; " +
+				"img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+			w.Header().Set("Content-Security-Policy", csp)
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -179,8 +182,9 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// Start runs the HTTP server on ListenAddr.
-func (s *Server) Start() error {
+// Start runs the HTTP server on ListenAddr until ctx is canceled, then drains
+// in-flight requests cleanly before returning.
+func (s *Server) Start(ctx context.Context) error {
 	klog.Infof("Starting master showcase server (%s) on http://%s", s.siteTitle, s.listenAddr)
 	srv := &http.Server{
 		Addr:              s.listenAddr,
@@ -191,7 +195,29 @@ func (s *Server) Start() error {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
-	return srv.ListenAndServe()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if shutErr := srv.Shutdown(shutCtx); shutErr != nil {
+			klog.Warningf("master HTTP shutdown: %v", shutErr)
+		}
+		err := <-errCh
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
@@ -238,9 +264,7 @@ func templateFuncs() template.FuncMap {
 				return fmt.Sprintf("%d B", n)
 			}
 		},
-		"bar": func(pct float64, width int) string {
-			return asciiBar(pct, width)
-		},
+		"bar": asciiBar,
 		"pctFmt": func(pct float64) string {
 			return fmt.Sprintf("%.1f%%", pct)
 		},
@@ -305,10 +329,7 @@ func asciiBar(pct float64, width int) string {
 	if pct > 100 {
 		pct = 100
 	}
-	filled := int((pct/100.0)*float64(width) + 0.5)
-	if filled > width {
-		filled = width
-	}
+	filled := min(int((pct/100.0)*float64(width)+0.5), width)
 	if filled == 0 && pct > 0 {
 		filled = 1
 	}

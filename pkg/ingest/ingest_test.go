@@ -19,7 +19,11 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	defer st.Close()
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 
 	now := time.Now().UTC().Truncate(time.Second)
 	sess := &store.Session{
@@ -119,7 +123,11 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		defer gzr.Close()
+		defer func() {
+			if err := gzr.Close(); err != nil {
+				t.Errorf("close gzip: %v", err)
+			}
+		}()
 
 		mu.Lock()
 		defer mu.Unlock()

@@ -16,8 +16,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	// Register portable POSIX commands at Debian's usrmerge paths.
-	for name, fn := range solaris11.PortableCommands() {
+	portable := solaris11.PortableCommands()
+	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
+	}
+	// Register Debian alternatives / implementation targets directly as well.
+	if fn := portable["awk"]; fn != nil {
+		reg(fn, "/usr/bin/mawk", "/usr/bin/gawk", "/usr/bin/nawk")
+	}
+	if fn := portable["which"]; fn != nil {
+		reg(fn, "/usr/bin/which.debianutils")
+	}
+	if fn := portable["less"]; fn != nil {
+		reg(fn, "/usr/bin/pager")
 	}
 
 	// Shells.
@@ -51,7 +62,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall",
 		"/bin/pgrep", "/bin/pkill", "/bin/killall")
 	reg(e.cmdWho, "/usr/bin/who")
-	reg(e.cmdW, "/usr/bin/w")
+	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
 	reg(e.cmdLast, "/usr/bin/last")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(e.cmdDf, "/usr/bin/df", "/bin/df")
@@ -80,6 +91,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdDpkg, "/usr/bin/dpkg")
 	reg(e.cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
 	reg(e.cmdPasswd, "/usr/bin/passwd")
+	reg(e.cmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	reg(e.cmdSu, "/usr/bin/su", "/bin/su")
 	reg(e.cmdSudo, "/usr/bin/sudo")
 	reg(e.cmdPower, "/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
@@ -96,7 +108,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.cmdScp, "/usr/bin/scp")
 	reg(e.cmdSSH, "/usr/bin/ssh")
-	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc")
+	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional")
 
 	return cmds
 }

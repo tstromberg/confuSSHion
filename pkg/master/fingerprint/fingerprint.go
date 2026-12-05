@@ -34,14 +34,14 @@ type Result struct {
 	ExactHash       string
 	OpeningHash     string
 	CanonicalText   string
-	RawCommands     []string
-	CanonicalLines  []string
-	C2Hosts         []string
 	StaticName      string
 	StaticLatin     string
 	StaticArchetype string
 	StaticRoast     string
 	StaticDignity   string
+	RawCommands     []string
+	CanonicalLines  []string
+	C2Hosts         []string
 	CommandCount    int
 	NeedsLLMRoast   bool
 }

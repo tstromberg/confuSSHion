@@ -676,6 +676,10 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("ntpd     614  0.0  0.0 21840 5420  -  Ss   %-6s     0:12.40 /usr/sbin/ntpd -p /var/db/ntp/ntpd.pid\n", boot)
 	p.Printf("root     812  0.0  0.0 24180 8120  -  Is   %-6s     0:06.18 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
 	p.Printf("root     864  0.0  0.0 13840 2410  -  Is   %-6s     0:02.04 /usr/sbin/cron -s\n", boot)
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		p.Printf("%-8s %5d  0.0  0.1 24576 8192  -  Ss   %s     0:00.12 %s\n",
+			vp.User, vp.PID, time.Unix(vp.Started, 0).UTC().Format("15:04"), vp.Args)
+	}
 	p.Printf("%-8s %3d  0.0  0.0 14120 3420  0  Ss   %s     0:00.03 -sh (sh)\n", p.Sh.FS.User, p.Sh.PID, time.Now().UTC().Format("15:04"))
 	return 0
 }

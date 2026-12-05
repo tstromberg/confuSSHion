@@ -24,6 +24,8 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 	solNodes := map[string]*vfs.Node{
 		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
 		"/tmp":         {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+		"/var":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/var/tmp":     {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
 		"/usr":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
 		"/usr/bin":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
 		"/usr/sbin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
@@ -40,6 +42,10 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 		"/usr/bin/setsid", "/usr/bin/nice", "/usr/bin/timeout",
 		"/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip", "/usr/bin/scanpci",
 		"/usr/sbin/ipfstat", "/usr/sbin/ipf",
+		"/usr/bin/which", "/usr/bin/base64", "/usr/sbin/tar", "/usr/sbin/df",
+		"/usr/bin/mv", "/usr/bin/sleep", "/usr/bin/nohup", "/usr/bin/w",
+		"/usr/bin/whoami", "/usr/bin/bash", "/usr/bin/uptime", "/usr/bin/nproc",
+		"/usr/bin/passwd", "/usr/bin/ps",
 	} {
 		solNodes[bin] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "bin", Size: 64, Source: bytes.NewReader(make([]byte, 64))}
 	}
@@ -610,6 +616,471 @@ func TestFirewallCommandsAcrossDistros(t *testing.T) {
 			if rc := ts.sh.RunCommand(t.Context(), tc.cmd); rc != 0 || !strings.Contains(ts.stdout.String(), tc.want) {
 				t.Errorf("%q => rc=%d out=%q want=%q", tc.cmd, rc, ts.stdout.String(), tc.want)
 			}
+		}
+	})
+}
+
+func TestDota3BotAuditAcrossAllDistros(t *testing.T) {
+	// Verify Debian symlinked binaries (/usr/bin/awk -> /usr/bin/mawk and
+	// /usr/bin/which -> /usr/bin/which.debianutils) still invoke native handlers
+	// with zero LLM calls and never fall back to running Debian's getopts script.
+	t.Run("debian-symlinked-alternatives", func(t *testing.T) {
+		nodes := map[string]*vfs.Node{
+			"/":                 {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+			"/etc":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+			"/etc/alternatives": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+			"/usr":              {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+			"/usr/bin":          {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 512},
+			"/usr/bin/mawk": {
+				Mode: 0o755, Owner: "root", Group: "root", Size: 64,
+				Source: bytes.NewReader(make([]byte, 64)),
+			},
+			"/etc/alternatives/awk": {
+				Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "/usr/bin/mawk", Size: 13,
+			},
+			"/usr/bin/awk": {
+				Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "/etc/alternatives/awk", Size: 21,
+			},
+			"/usr/bin/which.debianutils": {
+				Mode: 0o755, Owner: "root", Group: "root", Size: 32,
+				Source: bytes.NewReader([]byte("#!/bin/sh\ngetopts as opt\n")),
+			},
+			"/usr/bin/which": {
+				Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "which.debianutils", Size: 17,
+			},
+		}
+		deb, err := debianriscv.New(nodes, debianriscv.Config{Hostname: "rv64-01"})
+		if err != nil {
+			t.Fatalf("debianriscv.New: %v", err)
+		}
+		ts := newTestShell(t, deb, "root")
+
+		if rc := ts.sh.RunCommand(t.Context(), `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`); rc != 0 || strings.TrimSpace(ts.stdout.String()) == "" {
+			t.Errorf("free|awk via mawk symlink => rc=%d out=%q err=%q", rc, ts.stdout.String(), ts.stderr.String())
+		}
+		ts.stdout.Reset()
+		ts.stderr.Reset()
+		if rc := ts.sh.RunCommand(t.Context(), `ls -lh $(which ls)`); rc != 0 || !strings.Contains(ts.stdout.String(), "/usr/bin/ls") || ts.stderr.String() != "" {
+			t.Errorf("ls -lh $(which ls) => rc=%d out=%q err=%q", rc, ts.stdout.String(), ts.stderr.String())
+		}
+		ts.stdout.Reset()
+		ts.stderr.Reset()
+		if rc := ts.sh.RunCommand(t.Context(), `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`); rc != 0 || strings.TrimSpace(ts.stdout.String()) == "" {
+			t.Errorf("df|awk FNR==2 => rc=%d out=%q err=%q", rc, ts.stdout.String(), ts.stderr.String())
+		}
+		ts.stdout.Reset()
+		if rc := ts.sh.RunCommand(t.Context(), `echo "root:vO9jfeXrmwtb"|chpasswd|bash`); rc != 0 {
+			t.Errorf("chpasswd pipe => rc=%d err=%q", rc, ts.stderr.String())
+		}
+	})
+
+	personas := testPersonas(t)
+	const b64Payload = `IyEvYmluL2Jhc2gKY2QgL3RtcAp0b3VjaCAuZDAtb2sKZXhpdCAwCg==`
+	for name, persona := range personas {
+		t.Run(name, func(t *testing.T) {
+			user := "root"
+			if name == "haiku" {
+				user = "user"
+			}
+			ts := newTestShell(t, persona, user)
+
+			// df -h | head -n 2 | awk 'FNR == 2 {print $2;}' works natively on all 5 OSes.
+			if rc := ts.sh.RunCommand(t.Context(), `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`); rc != 0 || strings.TrimSpace(ts.stdout.String()) == "" {
+				t.Errorf("%s: df|awk FNR==2 => rc=%d out=%q err=%q", name, rc, ts.stdout.String(), ts.stderr.String())
+			}
+
+			// OS-authentic missing-file cat error & exit code.
+			ts.stdout.Reset()
+			ts.stderr.Reset()
+			rc := ts.sh.RunCommand(t.Context(), `cat /var/tmp/.systemcache436621`)
+			if name == "solaris11" {
+				if rc != 2 || !strings.Contains(ts.stderr.String(), "cannot open") {
+					t.Errorf("solaris11 cat missing => rc=%d err=%q", rc, ts.stderr.String())
+				}
+			} else if rc != 1 || strings.Contains(ts.stderr.String(), "cannot open") {
+				t.Errorf("%s cat missing => rc=%d err=%q", name, rc, ts.stderr.String())
+			}
+
+			// OS-authentic empty crontab -l message (Solaris ships a root crontab, so probe -u nobody).
+			ts.stdout.Reset()
+			ts.stderr.Reset()
+			if name == "solaris11" {
+				rc = ts.sh.RunCommand(t.Context(), `crontab -u nobody -l`)
+				if rc != 1 || !strings.Contains(ts.stderr.String(), "can't open your crontab file") {
+					t.Errorf("solaris11 crontab -u nobody -l => rc=%d err=%q", rc, ts.stderr.String())
+				}
+			} else {
+				rc = ts.sh.RunCommand(t.Context(), `crontab -l`)
+				if rc != 1 || !strings.Contains(ts.stderr.String(), "no crontab for "+user) {
+					t.Errorf("%s crontab -l => rc=%d err=%q", name, rc, ts.stderr.String())
+				}
+			}
+
+			// All remaining observed bot commands execute with zero LLM calls.
+			for _, cmd := range []string{
+				`rm -rf /tmp/secure.sh; rm -rf /tmp/auth.sh; pkill -9 secure.sh; pkill -9 sleep;`,
+				`ls -lh $(which ls)`,
+				`w`,
+				`whoami`,
+				`uname`,
+				`uname -a`,
+				`uname -m`,
+				`echo "1" > /var/tmp/.systemcache436621 && cat /var/tmp/.systemcache436621`,
+				`sleep 15s && echo "` + b64Payload + `" | base64 --decode | bash`,
+			} {
+				ts.stdout.Reset()
+				ts.stderr.Reset()
+				ts.sh.RunCommand(t.Context(), cmd)
+			}
+		})
+	}
+}
+
+type platformExpect struct {
+	uname         string
+	unameM        string
+	unameR        string
+	unameA        string
+	unameSMR      string
+	hostname      string
+	dfSize        string
+	lsPath        string
+	hasLscpu      bool
+	lscpuModel    string
+	hasTop        bool
+	hasW          bool
+	hasFree       bool
+	freeMemPrefix string
+	hasNproc      bool
+	nprocWant     string
+	hasDebianVer  bool
+	hasOSRelease  bool
+	osReleaseWant string
+	hasLinuxProc  bool
+	hasPasswd     bool
+	hasChpasswd   bool
+}
+
+func assertCmd(t *testing.T, ts testShell, label, cmd string, wantRC int, wantOut, wantErr string) {
+	t.Helper()
+	ts.stdout.Reset()
+	ts.stderr.Reset()
+	rc := ts.sh.RunCommand(t.Context(), cmd)
+	if wantRC >= 0 && rc != wantRC {
+		t.Errorf("%s (%s): exit=%d, want %d (stdout=%q stderr=%q)", label, cmd, rc, wantRC, ts.stdout.String(), ts.stderr.String())
+	}
+	if wantOut != "" && !strings.Contains(ts.stdout.String(), wantOut) {
+		t.Errorf("%s (%s): stdout=%q, want substring %q (stderr=%q)", label, cmd, ts.stdout.String(), wantOut, ts.stderr.String())
+	}
+	if wantErr != "" && !strings.Contains(ts.stderr.String(), wantErr) {
+		t.Errorf("%s (%s): stderr=%q, want substring %q (stdout=%q)", label, cmd, ts.stderr.String(), wantErr, ts.stdout.String())
+	}
+}
+
+func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
+	const (
+		antiVMOneLiner = `for f in /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name ` +
+			`/sys/class/dmi/id/bios_vendor /sys/class/dmi/id/board_vendor; do ` +
+			`printf '%s=' "$f"; cat "$f" 2>/dev/null | head -c 64; echo; done; ` +
+			`printf 'hypervisor_flag='; grep -m1 -o hypervisor /proc/cpuinfo 2>/dev/null; echo; ` +
+			`printf 'block='; ls /sys/block 2>/dev/null | tr '\n' ',' | head -c 200; echo; ` +
+			`printf 'detectvirt='; (systemd-detect-virt 2>/dev/null || echo '-'); echo; ` +
+			`printf 'dockerenv='; ([ -f /.dockerenv ] && echo yes || echo no); echo; ` +
+			`printf 'container='; cat /run/systemd/container 2>/dev/null; echo; ` +
+			`printf 'cgroup='; head -1 /proc/1/cgroup 2>/dev/null | head -c 80; echo; ` +
+			`printf 'proc='; grep -c ^processor /proc/cpuinfo 2>/dev/null; echo`
+
+		chpasswdHeredoc = "HISTFILE=/dev/null HISTSIZE=0 HISTFILESIZE=0; " +
+			"set +o history 2>/dev/null; unset HISTFILE HISTSIZE HISTFILESIZE 2>/dev/null; " +
+			"chpasswd 2>/dev/null <<'__GPW__'\nroot:KvV8R93brLec\n__GPW__\necho __RP_A__"
+
+		combinedSSHDrop = `cd ~; chattr -ia .ssh; lockr -ia .ssh; cd ~ && rm -rf .ssh && mkdir .ssh && ` +
+			`echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKey mdrfckr">>.ssh/authorized_keys && ` +
+			`chmod -R go= ~/.ssh && cd ~`
+	)
+
+	expects := map[string]platformExpect{
+		"debian-riscv": {
+			uname: "Linux\n", unameM: "riscv64\n", unameR: "6.12.27-riscv64\n",
+			unameA:   "Linux rv64-01 6.12.27-riscv64 #1 SMP Debian 6.12.27-1 (2025-05-06) riscv64 GNU/Linux\n",
+			unameSMR: "Linux 6.12.27-riscv64 riscv64\n",
+			hostname: "rv64-01\n", dfSize: "57.0G\n", lsPath: "/usr/bin/ls",
+			hasLscpu: true, lscpuModel: "  Model name:            SiFive U74-MC\n",
+			hasTop: true, hasW: true, hasFree: true, freeMemPrefix: "7869 1035 4805 1 2027 6654\n",
+			hasNproc: true, nprocWant: "4\n",
+			hasDebianVer: true, hasOSRelease: true, osReleaseWant: "Debian GNU/Linux 13",
+			hasLinuxProc: true, hasPasswd: true, hasChpasswd: true,
+		},
+		"solaris11": {
+			uname: "SunOS\n", unameM: "sun4v\n", unameR: "5.11\n",
+			unameA: "SunOS sparky-t4 5.11", unameSMR: "SunOS 5.11 sun4v\n",
+			hostname: "sparky-t4\n", dfSize: "273.4G\n", lsPath: "/usr/bin/ls",
+			hasW: true, hasNproc: true, nprocWant: "64\n", hasPasswd: true,
+		},
+		"freebsd-amd64": {
+			uname: "FreeBSD\n", unameM: "amd64\n", unameR: "15.1-RELEASE\n",
+			unameA: "FreeBSD beastie-01 15.1-RELEASE", unameSMR: "FreeBSD 15.1-RELEASE amd64\n",
+			hostname: "beastie-01.", dfSize: "886G\n", lsPath: "/bin/ls",
+			hasTop: true, hasW: true, hasOSRelease: true, osReleaseWant: "FreeBSD", hasPasswd: true,
+		},
+		"openbsd-arm64": {
+			uname: "OpenBSD\n", unameM: "arm64\n", unameR: "8.0\n",
+			unameA: "OpenBSD puffy-arm64 8.0", unameSMR: "OpenBSD 8.0 arm64\n",
+			hostname: "puffy-arm64.", dfSize: "1005M\n", lsPath: "/bin/ls",
+			hasTop: true, hasW: true, hasPasswd: true,
+		},
+		"haiku": {
+			uname: "Haiku\n", unameM: "x86_64\n", unameR: "1\n",
+			unameA: "Haiku shredder 1", unameSMR: "Haiku 1 x86_64\n",
+			hostname: "shredder\n", dfSize: "---------------\n", lsPath: "/bin/ls",
+		},
+	}
+
+	personas := testPersonas(t)
+	for name, exp := range expects {
+		t.Run(name, func(t *testing.T) {
+			user := "root"
+			if name == "haiku" {
+				user = "user"
+			}
+			ts := newTestShell(t, personas[name], user)
+
+			// Core identity, uname, hostname, uptime, echo, df|awk, ls -lh $(which ls).
+			assertCmd(t, ts, name, `echo 'SSH check'`, 0, "SSH check\n", "")
+			assertCmd(t, ts, name, `whoami`, 0, user+"\n", "")
+			assertCmd(t, ts, name, `uname`, 0, exp.uname, "")
+			assertCmd(t, ts, name, `uname -m`, 0, exp.unameM, "")
+			assertCmd(t, ts, name, `uname -r`, 0, exp.unameR, "")
+			assertCmd(t, ts, name, `uname -a`, 0, exp.unameA, "")
+			assertCmd(t, ts, name, `uname -s -m -r 2>/dev/null`, 0, exp.unameSMR, "")
+			assertCmd(t, ts, name, `hostname`, 0, exp.hostname, "")
+			assertCmd(t, ts, name, `uptime`, 0, "up ", "")
+			assertCmd(t, ts, name, `df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, 0, exp.dfSize, "")
+			assertCmd(t, ts, name, `ls -lh $(which ls)`, 0, exp.lsPath, "")
+			if ts.stderr.String() != "" {
+				t.Errorf("%s: ls -lh $(which ls) unexpected stderr=%q", name, ts.stderr.String())
+			}
+
+			// Optional / platform-specific commands.
+			assertPlatformOptionalCmds(t, ts, name, &exp)
+			assertPlatformProcAndFiles(t, ts, name, &exp, antiVMOneLiner)
+			assertPlatformCredAndPersistCmds(t, ts, name, &exp, chpasswdHeredoc, combinedSSHDrop)
+		})
+	}
+
+	// Non-root unknown user ("admin") running the observed password/SSH drop probes on Debian.
+	t.Run("debian-riscv-admin-nonroot", func(t *testing.T) {
+		ts := newTestShell(t, personas["debian-riscv"], "admin")
+		assertCmd(t, ts, "admin", chpasswdHeredoc, 0, "__RP_A__\n", "")
+		assertCmd(t, ts, "admin", `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, 1, "", "Authentication token")
+		assertCmd(t, ts, "admin", `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, 0, "", "Authentication token")
+		assertCmd(t, ts, "admin", combinedSSHDrop, 0, "", "")
+		data, err := ts.fsys.ReadFile("/tmp/.ssh/authorized_keys")
+		if err != nil || !strings.Contains(string(data), "mdrfckr") {
+			t.Errorf("admin /tmp/.ssh/authorized_keys => %q err=%v", string(data), err)
+		}
+	})
+}
+
+func assertPlatformOptionalCmds(t *testing.T, ts testShell, name string, exp *platformExpect) {
+	t.Helper()
+	if exp.hasLscpu {
+		assertCmd(t, ts, name, `lscpu | grep Model`, 0, exp.lscpuModel, "")
+	} else {
+		assertCmd(t, ts, name, `lscpu | grep Model`, 1, "", "")
+	}
+	if exp.hasTop {
+		assertCmd(t, ts, name, `top`, 0, "load average", "")
+		if name == "debian-riscv" && (!strings.Contains(ts.stdout.String(), "MiB Mem") || !strings.Contains(ts.stdout.String(), "PID USER")) {
+			t.Errorf("debian-riscv top output missing expected procps-ng headers:\n%s", ts.stdout.String())
+		}
+	} else {
+		assertCmd(t, ts, name, `top`, 127, "", "")
+	}
+	if exp.hasW {
+		assertCmd(t, ts, name, `w`, 0, "up ", "")
+		if name == "debian-riscv" && !strings.Contains(ts.stdout.String(), "USER     TTY") {
+			t.Errorf("debian-riscv w output missing USER TTY header:\n%s", ts.stdout.String())
+		}
+	} else {
+		assertCmd(t, ts, name, `w`, 127, "", "")
+	}
+	if exp.hasFree {
+		assertCmd(t, ts, name, `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, 0, exp.freeMemPrefix, "")
+		if ts.stdout.String() != exp.freeMemPrefix {
+			t.Errorf("%s free|awk exact stdout = %q, want %q", name, ts.stdout.String(), exp.freeMemPrefix)
+		}
+	} else {
+		assertCmd(t, ts, name, `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, 0, "", "")
+	}
+	if exp.hasNproc {
+		assertCmd(t, ts, name, `nproc 2>/dev/null`, 0, exp.nprocWant, "")
+	} else {
+		assertCmd(t, ts, name, `nproc 2>/dev/null`, 127, "", "")
+	}
+}
+
+func assertPlatformProcAndFiles(t *testing.T, ts testShell, name string, exp *platformExpect, antiVMOneLiner string) {
+	t.Helper()
+	if exp.hasDebianVer {
+		assertCmd(t, ts, name, `cat /etc/debian_version`, 0, "13.", "")
+	} else {
+		assertCmd(t, ts, name, `cat /etc/debian_version`, -1, "", "No such file")
+	}
+	if exp.hasOSRelease {
+		assertCmd(t, ts, name, `cat /etc/os-release`, 0, exp.osReleaseWant, "")
+		assertCmd(t, ts, name, `cat /etc/os-release 2>/dev/null`, 0, exp.osReleaseWant, "")
+	} else {
+		assertCmd(t, ts, name, `cat /etc/os-release 2>/dev/null`, -1, "", "")
+	}
+	if exp.hasLinuxProc {
+		assertCmd(t, ts, name, `cat /proc/meminfo`, 0, "MemTotal:", "")
+		assertCmd(t, ts, name, `cat /proc/meminfo 2>/dev/null`, 0, "MemTotal:", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo`, 0, "processor", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo 2>/dev/null`, 0, "processor", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep name | wc -l`, 0, "0\n", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep model | grep name | wc -l`, 0, "0\n", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`, 0, "", "")
+		assertCmd(t, ts, name, `cat /proc/version`, 0, "Linux version 6.12.27-riscv64", "")
+		assertCmd(t, ts, name, `cat /proc/version 2>/dev/null`, 0, "Linux version 6.12.27-riscv64", "")
+		assertCmd(t, ts, name, `cat /proc/uptime`, 0, ".", "")
+		assertCmd(t, ts, name, `cat /proc/uptime 2>/dev/null`, 0, ".", "")
+		assertCmd(t, ts, name, `cat /proc/loadavg`, 0, "0.08 0.12 0.09", "")
+		assertCmd(t, ts, name, `cat /proc/sys/kernel/hostname`, 0, "rv64-01\n", "")
+		assertCmd(t, ts, name, `cat /proc/sys/kernel/osrelease`, 0, "6.12.27-riscv64\n", "")
+		assertCmd(t, ts, name, antiVMOneLiner, 0, "detectvirt=none\n", "")
+	} else {
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep name | wc -l`, 0, "0\n", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep model | grep name | wc -l`, 0, "0\n", "")
+		assertCmd(t, ts, name, `cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`, 0, "", "")
+		assertCmd(t, ts, name, antiVMOneLiner, 0, "dockerenv=no\n", "")
+	}
+}
+
+func assertPlatformCredAndPersistCmds(t *testing.T, ts testShell, name string, exp *platformExpect, chpasswdHeredoc, combinedSSHDrop string) {
+	t.Helper()
+	assertCmd(t, ts, name, chpasswdHeredoc, 0, "__RP_A__\n", "")
+	assertCmd(t, ts, name, `echo "root:3cj7XJuuYWsQ"|chpasswd|bash`, 0, "", "")
+	if exp.hasChpasswd && ts.stderr.String() != "" {
+		t.Errorf("%s: chpasswd unexpected stderr=%q", name, ts.stderr.String())
+	}
+	if exp.hasPasswd {
+		assertCmd(t, ts, name, `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, -1, "", "")
+		wantPipeRC := 0
+		if name == "solaris11" {
+			// Solaris passwd writes confirmation to stdout, which |bash attempts to execute.
+			wantPipeRC = 127
+		}
+		assertCmd(t, ts, name, `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, wantPipeRC, "", "")
+	}
+	assertCmd(t, ts, name, `rm -rf /tmp/secure.sh; rm -rf /tmp/auth.sh; pkill -9 secure.sh; pkill -9 auth.sh; echo > /etc/hosts.deny; pkill -9 sleep;`, -1, "", "")
+	assertCmd(t, ts, name, `cd ~; chattr -ia .ssh; lockr -ia .ssh`, 127, "", "lockr")
+	assertCmd(t, ts, name, combinedSSHDrop, 0, "", "")
+	assertCmd(t, ts, name, `crontab -l`, -1, "", "")
+}
+
+func TestVirtualProcessAndSystemdVisibilityAcrossSessions(t *testing.T) {
+	personas := testPersonas(t)
+
+	// 1. Cross-distro: background process started in one exec shell stays
+	// visible in ps / pgrep / nvidia-smi in a fresh exec shell on the same IP
+	// overlay, and disappears after pkill.
+	for name, persona := range personas {
+		t.Run("bg-proc/"+name, func(t *testing.T) {
+			user := "root"
+			if name == "haiku" {
+				user = "user"
+			}
+			usr, _ := persona.LookupPersonaUser(user)
+			over := vfs.NewOverlay(nil)
+			newExecShell := func() testShell {
+				fsys := &vfs.FS{Base: persona.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+				var outBuf, errBuf bytes.Buffer
+				sh := shell.New(fsys, 1200, usr.Home, persona.InitialEnv(usr.Name))
+				sh.Cmds = persona.Commands()
+				sh.Stdout = &outBuf
+				sh.Stderr = &errBuf
+				return testShell{sh: sh, fsys: fsys, stdout: &outBuf, stderr: &errBuf}
+			}
+
+			// Session 1: launch a background command.
+			s1 := newExecShell()
+			if err := s1.fsys.WriteFile("/tmp/xmrig", []byte("#!/bin/sh\n"), 0o755, false); err != nil {
+				t.Fatalf("%s: write /tmp/xmrig: %v", name, err)
+			}
+			if rc := s1.sh.RunCommand(t.Context(), `nohup /tmp/xmrig -o pool.example:3333 &`); rc != 0 {
+				t.Fatalf("%s: launch bg => rc=%d err=%q", name, rc, s1.stderr.String())
+			}
+
+			// Session 2 (fresh shell, same per-IP overlay): ps shows the running process.
+			s2 := newExecShell()
+			psCmd := "ps aux"
+			if name == "haiku" {
+				psCmd = "ps"
+			}
+			assertCmd(t, s2, name, psCmd, 0, "xmrig", "")
+			if name == "freebsd-amd64" {
+				assertCmd(t, s2, name, "nvidia-smi", 0, "xmrig", "")
+			}
+			if name != "haiku" {
+				assertCmd(t, s2, name, "pgrep -f xmrig", 0, "", "")
+				assertCmd(t, s2, name, "pkill xmrig", 0, "", "")
+
+				// Session 3: process is gone after pkill.
+				s3 := newExecShell()
+				s3.sh.RunCommand(t.Context(), psCmd)
+				if strings.Contains(s3.stdout.String(), "xmrig") {
+					t.Errorf("%s: xmrig still present in ps after pkill:\n%s", name, s3.stdout.String())
+				}
+			}
+		})
+	}
+
+	// 2. Debian: starting a dropped systemd .service unit shows it in
+	// systemctl list-units, systemctl status (with Main PID), ps aux, top, and
+	// pgrep across separate exec shells, and stops cleanly on systemctl stop.
+	t.Run("debian-systemd-service-in-ps", func(t *testing.T) {
+		persona := personas["debian-riscv"]
+		usr, _ := persona.LookupPersonaUser("root")
+		over := vfs.NewOverlay(nil)
+		newExecShell := func() testShell {
+			fsys := &vfs.FS{Base: persona.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+			var outBuf, errBuf bytes.Buffer
+			sh := shell.New(fsys, 1200, usr.Home, persona.InitialEnv(usr.Name))
+			sh.Cmds = persona.Commands()
+			sh.Stdout = &outBuf
+			sh.Stderr = &errBuf
+			sh.Unknown = func(_ context.Context, proc *shell.Proc) int {
+				t.Errorf("unexpected LLM fallback for %q %q", proc.Path, proc.Args)
+				return 99
+			}
+			return testShell{sh: sh, fsys: fsys, stdout: &outBuf, stderr: &errBuf}
+		}
+
+		s1 := newExecShell()
+		unitBody := "[Unit]\nDescription=XMRig Worker\n[Service]\nUser=ops\nExecStart=/tmp/xmrig --coin xmr\n"
+		if err := s1.fsys.WriteFile("/etc/systemd/system/xmr-worker.service", []byte(unitBody), 0o644, false); err != nil {
+			t.Fatalf("write unit: %v", err)
+		}
+		assertCmd(t, s1, "systemd-start", `systemctl daemon-reload && systemctl enable --now xmr-worker`, 0, "Created symlink", "")
+
+		// Fresh exec shell sees the service running in systemctl, ps aux, top, and pgrep.
+		s2 := newExecShell()
+		assertCmd(t, s2, "list-units", `systemctl list-units`, 0, "xmr-worker.service", "")
+		assertCmd(t, s2, "status", `systemctl status xmr-worker`, 0, "Main PID:", "")
+		assertCmd(t, s2, "ps-aux", `ps aux`, 0, "/tmp/xmrig --coin xmr", "")
+		assertCmd(t, s2, "ps-user", `ps aux`, 0, "ops", "")
+		assertCmd(t, s2, "top", `top`, 0, "xmrig", "")
+		assertCmd(t, s2, "pgrep", `pgrep -f xmrig`, 0, "", "")
+
+		// Stopping the service removes it from ps and marks status inactive.
+		s3 := newExecShell()
+		assertCmd(t, s3, "stop", `systemctl stop xmr-worker`, 0, "", "")
+		assertCmd(t, s3, "status-stopped", `systemctl status xmr-worker`, 3, "inactive (dead)", "")
+		s3.stdout.Reset()
+		s3.sh.RunCommand(t.Context(), `ps aux`)
+		if strings.Contains(s3.stdout.String(), "xmrig") {
+			t.Errorf("xmrig still present in ps after systemctl stop:\n%s", s3.stdout.String())
 		}
 	})
 }

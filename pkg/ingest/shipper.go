@@ -350,7 +350,7 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 	if refs, refErr := s.store.ListSampleRefsBySession(ctx, sid); refErr == nil {
 		for i := range refs {
 			ref := refs[i]
-			size, verdict, _, metaErr := s.store.GetBlobMeta(ctx, ref.SHA256)
+			size, verdict, metaErr := s.store.GetBlobMeta(ctx, ref.SHA256)
 			if metaErr != nil {
 				klog.Warningf("load blob meta %x: %v", ref.SHA256, metaErr)
 			}

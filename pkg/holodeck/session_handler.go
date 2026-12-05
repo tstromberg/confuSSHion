@@ -328,8 +328,8 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		h.notifyCommand(sess, cmd)
 	}
 	sh.OnCommand = func(cmd, output string, exitCode int) {
-		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q out_preview=%q",
-			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogPreview))
+		klog.Infof("session[%s] cmd user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
+			sess.SID, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
 	}
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
@@ -344,10 +344,12 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 		sh.Stdout = io.MultiWriter(session, outBuf)
 		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf)
 		status = sh.RunCommand(ctx, sess.LoginCommand)
-		combined := outBuf.String() + errBuf.String()
-		klog.Infof("session[%s] exec user=%q from=%s exit=%d stdout=%dB stderr=%dB cmd=%q out_preview=%q",
-			sess.SID, sess.User, sess.RemoteIP, status, len(outBuf.String()), len(errBuf.String()),
-			sess.LoginCommand, previewText(combined, maxLogPreview))
+		outStr := outBuf.String()
+		errStr := errBuf.String()
+		combined := outStr + errStr
+		klog.Infof("session[%s] exec user=%q from=%s exit=%d stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
+			sess.SID, sess.User, sess.RemoteIP, status, len(outStr), len(errStr),
+			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
 		h.env.LoginDelay(ctx, true)

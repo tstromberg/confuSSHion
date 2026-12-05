@@ -47,6 +47,9 @@ func TestAnalyzeKnown(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer tok-secret" {
 			t.Errorf("Authorization header missing")
 		}
+		if got := r.URL.Query().Get("follow"); got != "all" {
+			t.Errorf("lookup follow = %q, want %q", got, "all")
+		}
 		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"benign","fires_at":-1}`, nil), nil
 	})
 
@@ -64,6 +67,9 @@ func TestAnalyzeUnanalyzedNDJSON(t *testing.T) {
 	var gotBody []byte
 	var gotLen int64
 	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if got := r.URL.Query().Get("follow"); got != "all" {
+			t.Errorf("%s %s follow = %q, want %q", r.Method, r.URL, got, "all")
+		}
 		if r.Method == http.MethodGet {
 			return makeResp(http.StatusOK, `{"status":"unanalyzed","severity":"unknown"}`, nil), nil
 		}
@@ -235,6 +241,9 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodPost {
 			t.Errorf("expected direct POST when sourceURL is present, got %s %s", r.Method, r.URL)
+		}
+		if got := r.URL.Query().Get("follow"); got != "all" {
+			t.Errorf("analyze with url follow = %q, want %q", got, "all")
 		}
 		gotURLs = append(gotURLs, r.URL.Query().Get("url"))
 		gotFilenames = append(gotFilenames, r.Header.Get("X-Filename"))

@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS personalities (
 	signature_move    TEXT NOT NULL DEFAULT '',
 	llm_status        TEXT NOT NULL DEFAULT 'pending',
 	llm_os_count      INTEGER NOT NULL DEFAULT 0,
+	llm_attempts      INTEGER NOT NULL DEFAULT 0,
+	llm_next_retry    INTEGER NOT NULL DEFAULT 0,
 	first_seen        INTEGER NOT NULL,
 	last_seen         INTEGER NOT NULL,
 	sightings         INTEGER NOT NULL DEFAULT 0,
@@ -177,6 +179,14 @@ CREATE TABLE IF NOT EXISTS session_c2 (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_c2_host ON session_c2(host, personality_hash);
 
+CREATE TABLE IF NOT EXISTS session_pubkeys (
+	session_id       TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+	pubkey_fp        TEXT NOT NULL,
+	personality_hash TEXT NOT NULL,
+	PRIMARY KEY (session_id, pubkey_fp)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_pubkeys_fp ON session_pubkeys(pubkey_fp, personality_hash);
+
 CREATE TABLE IF NOT EXISTS cred_stats (
 	user           TEXT NOT NULL,
 	password       TEXT NOT NULL,
@@ -288,6 +298,7 @@ type Personality struct {
 	TotalErrors     int
 	BestScore       int
 	LLMOSCount      int
+	LLMAttempts     int
 }
 
 // PersonalityLink connects two OS-specific behaviors of the same adaptive bot.
@@ -403,7 +414,52 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, errors.Join(fmt.Errorf("init master schema: %w", err), db.Close())
 	}
+	if err := ensurePersonalityColumns(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	return &Store{db: db}, nil
+}
+
+func ensurePersonalityColumns(ctx context.Context, db *sql.DB) error {
+	cols, err := listTableColumns(ctx, db, "personalities")
+	if err != nil {
+		return err
+	}
+	for _, col := range []struct {
+		name string
+		ddl  string
+	}{
+		{"llm_attempts", `ALTER TABLE personalities ADD COLUMN llm_attempts INTEGER NOT NULL DEFAULT 0`},
+		{"llm_next_retry", `ALTER TABLE personalities ADD COLUMN llm_next_retry INTEGER NOT NULL DEFAULT 0`},
+	} {
+		if !cols[col.name] {
+			if _, err := db.ExecContext(ctx, col.ddl); err != nil {
+				return fmt.Errorf("migrate personalities.%s: %w", col.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func listTableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only pragma query
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			return nil, fmt.Errorf("scan %s column: %w", table, err)
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 // Close closes the database handle.

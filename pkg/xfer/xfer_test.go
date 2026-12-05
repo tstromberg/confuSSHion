@@ -119,17 +119,23 @@ func TestSFTPRoundTrip(t *testing.T) {
 		t.Errorf("motd = %q, %v", motd, err)
 	}
 
-	// Upload a new file into /tmp, chmod, rename, and read back.
+	// Upload a new file into /tmp, verify Fstat before Close and Lstat after, chmod, rename, and read back.
 	payload := []byte("sftp dropped sample payload longer than thirty-two bytes\n")
 	wf, err := cli.Create("/tmp/up.bin")
 	if err != nil {
 		t.Fatalf("Create(/tmp/up.bin) error = %v", err)
+	}
+	if _, err := wf.Stat(); err != nil {
+		t.Fatalf("Fstat before write error = %v", err)
 	}
 	if _, err := wf.Write(payload); err != nil {
 		t.Fatal(err)
 	}
 	if err := wf.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if info, err := cli.Lstat("/tmp/up.bin"); err != nil || info.Size() != int64(len(payload)) {
+		t.Fatalf("Lstat(/tmp/up.bin) = %v, %v", info, err)
 	}
 	if err := cli.Rename("/tmp/up.bin", "/tmp/moved.bin"); err != nil {
 		t.Fatalf("Rename() error = %v", err)

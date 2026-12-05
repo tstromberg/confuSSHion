@@ -472,8 +472,13 @@ func cmdCat(_ context.Context, p *shell.Proc) int {
 			data, err = p.Sh.FS.ReadFile(p.Abs(name))
 		}
 		if err != nil {
-			p.Errorf("cat: cannot open %s: %s", name, vfsErrMsg(err))
-			status = 2
+			if _, devErr := p.Sh.FS.Stat("/devices/pseudo"); devErr == nil {
+				p.Errorf("cat: cannot open %s: %s", name, vfsErrMsg(err))
+				status = 2
+			} else {
+				p.Errorf("cat: %s: %s", name, vfsErrMsg(err))
+				status = 1
+			}
 			continue
 		}
 		if !numberAll && !numberNonBlank && !showEnds {

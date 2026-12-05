@@ -9,18 +9,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
-func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, "")
-	if err != nil {
-		t.Fatalf("open master store: %v", err)
-	}
-	defer st.Close()
-
+func seedThreeCrossOSSessions(t *testing.T, ctx context.Context, st *Store) (s1ID, s2ID, s3ID string) {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// Session 1: Adaptive bot hits Debian RISC-V and runs a 4-command blitz.
-	s1ID, h1, new1, err := st.IngestSession(ctx, &ingest.SessionBundle{
+	var err error
+	var new1 bool
+	s1ID, new1, err = st.IngestSession(ctx, &ingest.SessionBundle{
 		Sensor:        "sensor-de",
 		SID:           "aaa111",
 		Env:           "debian-riscv",
@@ -55,24 +50,11 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("ingest s1: %v", err)
-	}
-	if !new1 {
-		t.Fatalf("expected s1 to be a new species")
+	if err != nil || !new1 {
+		t.Fatalf("ingest s1: new=%v err=%v", new1, err)
 	}
 
-	// Re-ingesting s1 must be idempotent.
-	dupID, dupH, dupNew, err := st.IngestSession(ctx, &ingest.SessionBundle{
-		Sensor: "sensor-de",
-		SID:    "aaa111",
-	})
-	if err != nil || dupID != s1ID || dupH != h1 || dupNew {
-		t.Fatalf("duplicate ingest mismatch: id=%s h=%s new=%v err=%v", dupID, dupH, dupNew, err)
-	}
-
-	// Session 2: Same IP + same SSH client hits Solaris SPARC, runs uname -a, panics & leaves!
-	s2ID, h2, new2, err := st.IngestSession(ctx, &ingest.SessionBundle{
+	s2ID, _, err = st.IngestSession(ctx, &ingest.SessionBundle{
 		Sensor:        "sensor-sol",
 		SID:           "bbb222",
 		Env:           "solaris11",
@@ -95,12 +77,8 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest s2: %v", err)
 	}
-	if !new2 || h1 == h2 {
-		t.Fatalf("expected distinct personality for Solaris panic-quit: h1=%s h2=%s new2=%v", h1, h2, new2)
-	}
 
-	// Session 3: Same IP hits Haiku too -> triggers WORLD-TOURIST.
-	s3ID, _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+	s3ID, _, err = st.IngestSession(ctx, &ingest.SessionBundle{
 		Sensor:        "sensor-haiku",
 		SID:           "ccc333",
 		Env:           "haiku",
@@ -123,8 +101,32 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest s3: %v", err)
 	}
+	return s1ID, s2ID, s3ID
+}
 
-	// Verify CHAMELEON + OS-SNOB on s2, and WORLD-TOURIST on s3.
+func TestIngestAlterEgosAndIdempotency(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	s1ID, s2ID, s3ID := seedThreeCrossOSSessions(t, ctx, st)
+
+	dupID, dupNew, err := st.IngestSession(ctx, &ingest.SessionBundle{Sensor: "sensor-de", SID: "aaa111"})
+	if err != nil || dupID != s1ID || dupNew {
+		t.Fatalf("duplicate ingest mismatch: id=%s new=%v err=%v", dupID, dupNew, err)
+	}
+
+	gotS1, err := st.GetSession(ctx, s1ID)
+	if err != nil {
+		t.Fatalf("get s1: %v", err)
+	}
 	gotS2, err := st.GetSession(ctx, s2ID)
 	if err != nil {
 		t.Fatalf("get s2: %v", err)
@@ -140,32 +142,42 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 		t.Fatalf("expected WORLD-TOURIST on s3, got %v", gotS3.Badges)
 	}
 
-	// Verify alter-ego link between h1 and h2 (plus h3 on Haiku).
-	p1, err := st.GetPersonality(ctx, h1)
+	p1, err := st.GetPersonality(ctx, gotS1.PersonalityHash)
 	if err != nil {
 		t.Fatalf("get p1: %v", err)
 	}
 	foundH2 := false
 	for _, ae := range p1.AlterEgos {
-		if ae.OtherHash == h2 {
+		if ae.OtherHash == gotS2.PersonalityHash {
 			foundH2 = true
 		}
 	}
 	if !foundH2 || len(p1.AlterEgos) < 2 {
-		t.Fatalf("expected alter ego link %s -> %s (and Haiku), got %+v", h1, h2, p1.AlterEgos)
+		t.Fatalf("expected alter ego link %s -> %s, got %+v", gotS1.PersonalityHash, gotS2.PersonalityHash, p1.AlterEgos)
 	}
+}
 
-	// Verify FTS5 search.
-	found, err := st.ListSessions(ctx, SessionFilter{Query: "sun4v"})
+func TestSearchStatsAwardsAndDiff(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
 	if err != nil {
-		t.Fatalf("fts search: %v", err)
+		t.Fatalf("open master store: %v", err)
 	}
-	if len(found) != 1 || found[0].ID != s2ID {
-		t.Fatalf("expected FTS match on s2 (%s), got %d results", s2ID, len(found))
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	s1ID, s2ID, _ := seedThreeCrossOSSessions(t, ctx, st)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	found, err := st.ListSessions(ctx, &SessionFilter{Query: "sun4v"})
+	if err != nil || len(found) != 1 || found[0].ID != s2ID {
+		t.Fatalf("expected FTS match on s2 (%s), got %d err=%v", s2ID, len(found), err)
 	}
 
-	// Verify batch auth ingestion + idempotency.
-	n, err := st.IngestAuthBatch(ctx, &ingest.AuthBatch{
+	batch := &ingest.AuthBatch{
 		Sensor:   "sensor-sol",
 		Hostname: "sparky-t4",
 		OS:       "Oracle Solaris 11.2",
@@ -173,37 +185,22 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 			{LocalID: 1, TS: now, RemoteIP: "198.51.100.1", User: "root", Method: "password", Secret: "toor", Accepted: false},
 			{LocalID: 2, TS: now, RemoteIP: "198.51.100.1", User: "root", Method: "password", Secret: "123456", Accepted: false},
 		},
-	})
-	if err != nil || n != 2 {
+	}
+	if n, err := st.IngestAuthBatch(ctx, batch); err != nil || n != 2 {
 		t.Fatalf("ingest auth batch: n=%d err=%v", n, err)
 	}
-	n2, err := st.IngestAuthBatch(ctx, &ingest.AuthBatch{
-		Sensor:   "sensor-sol",
-		Hostname: "sparky-t4",
-		OS:       "Oracle Solaris 11.2",
-		Attempts: []ingest.AuthAttempt{
-			{LocalID: 1, TS: now, RemoteIP: "198.51.100.1", User: "root", Method: "password", Secret: "toor", Accepted: false},
-		},
-	})
-	if err != nil || n2 != 0 {
+	if n2, err := st.IngestAuthBatch(ctx, batch); err != nil || n2 != 0 {
 		t.Fatalf("expected duplicate auth batch to insert 0, got n=%d err=%v", n2, err)
 	}
 
-	// Verify suspect dossier, stats, awards, and diff pair.
 	suspect, err := st.GetSuspect(ctx, "203.0.113.42")
-	if err != nil {
-		t.Fatalf("get suspect: %v", err)
-	}
-	if len(suspect.PassportOSes) != 3 || len(suspect.MoodSwings) != 3 {
-		t.Fatalf("expected 3 passport OSes & 3 mood swings, got %+v", suspect)
+	if err != nil || len(suspect.PassportOSes) != 3 || len(suspect.MoodSwings) != 3 {
+		t.Fatalf("unexpected suspect: %+v err=%v", suspect, err)
 	}
 
 	stats, err := st.GetStats(ctx)
-	if err != nil {
-		t.Fatalf("get stats: %v", err)
-	}
-	if stats.TotalSessions != 3 || len(stats.TopCreds) == 0 || len(stats.TopMissingCmds) == 0 {
-		t.Fatalf("unexpected stats: %+v", stats)
+	if err != nil || stats.TotalSessions != 3 || len(stats.TopCreds) == 0 || len(stats.TopMissingCmds) == 0 {
+		t.Fatalf("unexpected stats: %+v err=%v", stats, err)
 	}
 
 	awards, err := st.GetAwards(ctx)
@@ -211,8 +208,100 @@ func TestIngestAlterEgosSearchStatsAndAwards(t *testing.T) {
 		t.Fatalf("expected awards, got %d err=%v", len(awards), err)
 	}
 
-	left, right, err := st.FindDiffPair(ctx, h1)
+	s1, err := st.GetSession(ctx, s1ID)
+	if err != nil {
+		t.Fatalf("get s1: %v", err)
+	}
+	left, right, err := st.FindDiffPair(ctx, s1.PersonalityHash)
 	if err != nil || left == nil || right == nil {
 		t.Fatalf("expected diff pair across OSes, got left=%v right=%v err=%v", left, right, err)
+	}
+}
+
+func TestPublicKeyLinksAlterEgosAcrossDifferentIPs(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	const pubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl bot@c2"
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Bot 1 on IP A offers pubKey (rejected) then logs in with password on Debian.
+	id1, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-deb",
+		SID:           "pk-1",
+		Env:           "debian-riscv",
+		Hostname:      "rv64-01",
+		OS:            "Debian GNU/Linux 13",
+		Arch:          "riscv64",
+		User:          "root",
+		AuthMethod:    "password",
+		Password:      "123456",
+		ClientVersion: "SSH-2.0-OpenSSH_8.9",
+		RemoteIP:      "198.51.100.10",
+		StartTime:     now,
+		EndTime:       now.Add(4 * time.Second),
+		AuthAttempts: []ingest.AuthAttempt{
+			{LocalID: 1, TS: now, RemoteIP: "198.51.100.10", User: "root", Method: "publickey", Secret: pubKey, Accepted: false},
+			{LocalID: 2, TS: now, RemoteIP: "198.51.100.10", User: "root", Method: "password", Secret: "123456", Accepted: true},
+		},
+		Events: []ingest.Event{
+			{TS: now, Kind: "cmd", Input: "cat /proc/cpuinfo", Output: "hart: 0\n"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest pk-1: %v", err)
+	}
+
+	// Bot 2 on a DIFFERENT IP B uses the exact same SSH pubKey on Solaris with a different script.
+	id2, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s-sol",
+		SID:           "pk-2",
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "root",
+		AuthMethod:    "publickey",
+		PublicKey:     pubKey,
+		ClientVersion: "SSH-2.0-Go",
+		RemoteIP:      "203.0.113.99",
+		StartTime:     now.Add(time.Minute),
+		EndTime:       now.Add(time.Minute + 2*time.Second),
+		Events: []ingest.Event{
+			{TS: now.Add(time.Minute), Kind: "cmd", Input: "uname -a", Output: "SunOS sparky-t4 5.11 sun4v\n"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest pk-2: %v", err)
+	}
+
+	s1, err := st.GetSession(ctx, id1)
+	if err != nil {
+		t.Fatalf("get s1: %v", err)
+	}
+	s2, err := st.GetSession(ctx, id2)
+	if err != nil {
+		t.Fatalf("get s2: %v", err)
+	}
+	p1, err := st.GetPersonality(ctx, s1.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get p1: %v", err)
+	}
+	linked := false
+	for _, ae := range p1.AlterEgos {
+		if ae.OtherHash == s2.PersonalityHash && ae.Reason == "shared_pubkey" && ae.Evidence != "" {
+			linked = true
+		}
+	}
+	if !linked {
+		t.Fatalf("expected shared_pubkey alter-ego link %s <-> %s, got %+v", s1.PersonalityHash, s2.PersonalityHash, p1.AlterEgos)
 	}
 }

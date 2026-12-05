@@ -112,6 +112,13 @@ DEBIAN_RISCV_DB ?= out/debian-riscv.db
 HAIKU_DB ?= out/haiku.db
 OPENBSD_ARM64_DB ?= out/openbsd-arm64.db
 FREEBSD_AMD64_DB ?= out/freebsd-amd64.db
+MASTER_DB ?= out/master.db
+MASTER_HOST ?= 127.0.0.1
+MASTER_PORT ?= 8090
+PUBLIC_URL ?= https://bots.atomdrift.org
+SITE_TITLE ?= bots.atomdrift.org
+BUILD ?= build
+RUN ?= bots
 HOST_KEY ?=
 LOCAL_BASE = $(if $(wildcard base/base.mounts),--base=base/base.mounts,)
 LOCAL_DEBIAN_RISCV_BASE = $(if $(wildcard base-debian-riscv/base.mounts),--base=base-debian-riscv/base.mounts,)
@@ -268,3 +275,43 @@ deploy-freebsd-amd64:
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
 	./hacks/deploy-freebsd-amd64.sh
+
+.PHONY: build-master
+build-master:
+	@mkdir -p out
+	GOTOOLCHAIN=auto CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o out/confusshion-master ./cmd/master
+
+.PHONY: run-master
+run-master:
+	@mkdir -p "$(dir $(MASTER_DB))"
+	GOTOOLCHAIN=auto go run ./cmd/master \
+		--listen="$(MASTER_HOST):$(MASTER_PORT)" \
+		--db="$(MASTER_DB)" \
+		--public-url="$(PUBLIC_URL)" \
+		--site-title="$(SITE_TITLE)" \
+		--allow-unauth-ingest \
+		$(ARGS)
+
+.PHONY: deploy-master-freebsd
+deploy-master-freebsd:
+	BOTS_LISTEN="$(or $(BOTS_LISTEN),:$(MASTER_PORT))" \
+	PUBLIC_URL="$(PUBLIC_URL)" \
+	SITE_TITLE="$(SITE_TITLE)" \
+	./hacks/rollout-bastille-master.sh "$(BUILD)" "$(RUN)"
+
+.PHONY: deploy-master
+deploy-master:
+	@if [ -z "$(HOST)" ] && [ "$$(uname -s)" = "FreeBSD" ]; then \
+		BOTS_LISTEN="$(or $(BOTS_LISTEN),:$(MASTER_PORT))" \
+		PUBLIC_URL="$(PUBLIC_URL)" \
+		SITE_TITLE="$(SITE_TITLE)" \
+		./hacks/rollout-bastille-master.sh "$(BUILD)" "$(RUN)"; \
+	else \
+		HOST="$(HOST)" \
+		MASTER_HOST="$(MASTER_HOST)" \
+		MASTER_PORT="$(MASTER_PORT)" \
+		PUBLIC_URL="$(PUBLIC_URL)" \
+		SITE_TITLE="$(SITE_TITLE)" \
+		SUDO="$(SUDO)" \
+		./hacks/deploy-master.sh; \
+	fi

@@ -275,7 +275,7 @@ type attemptResult struct {
 }
 
 func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult, error) {
-	reqURL := c.BaseURL + "/v1/lookup?sha256=" + hexHash
+	reqURL := c.BaseURL + "/v1/lookup?sha256=" + hexHash + "&follow=all"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, http.NoBody)
 	if err != nil {
 		return attemptResult{}, err
@@ -292,9 +292,9 @@ func (c *Client) lookupOnce(ctx context.Context, hexHash string) (attemptResult,
 }
 
 func (c *Client) uploadOnce(ctx context.Context, filename, sourceURL string, data []byte) (attemptResult, error) {
-	reqURL := c.BaseURL + "/v1/analyze"
+	reqURL := c.BaseURL + "/v1/analyze?follow=all"
 	if sourceURL != "" {
-		reqURL += "?url=" + url.QueryEscape(sourceURL)
+		reqURL += "&url=" + url.QueryEscape(sourceURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(data))
 	if err != nil {
