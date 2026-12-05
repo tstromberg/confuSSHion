@@ -348,6 +348,33 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	if p := osPromptFor("haiku", "Haiku", "user", "shredder"); p != "~> " {
 		t.Errorf("haiku prompt = %q", p)
 	}
+	if p := osPromptFor("arcaos", "ArcaOS 5.1.2", "root", "warpgw01"); p != `[C:\]` {
+		t.Errorf("arcaos prompt = %q", p)
+	}
+	if p := osPromptFor("inferno", "Inferno Fourth Edition", "inferno", "virgil"); p != "; " {
+		t.Errorf("inferno prompt = %q", p)
+	}
+
+	// Verify dedicated ArcaOS (OS/2 PM) and Inferno (wm/sh Tk) window families.
+	if fam := osTermFamily("os2"); fam != "os2" {
+		t.Errorf("osTermFamily(os2) = %q, want os2", fam)
+	}
+	if fam := osTermFamily("inferno"); fam != "inferno" {
+		t.Errorf("osTermFamily(inferno) = %q, want inferno", fam)
+	}
+	for _, selector := range []string{".term-os2", ".term-inferno"} {
+		if !strings.Contains(css, selector) {
+			t.Errorf("embedded style.css missing dedicated family rules for %s", selector)
+		}
+	}
+	os2Term := newTerm("arcaos", "ArcaOS 5.1.2", "root", "warpgw01", false)
+	if os2Term.Family != "os2" || !strings.Contains(os2Term.Menu, "Window List") || !strings.Contains(os2Term.MenuRight, "HELP") {
+		t.Errorf("unexpected ArcaOS termView: %+v", os2Term)
+	}
+	infTerm := newTerm("inferno", "Inferno Fourth Edition", "inferno", "virgil", false)
+	if infTerm.Family != "inferno" || infTerm.Menu != "" {
+		t.Errorf("unexpected Inferno termView: %+v", infTerm)
+	}
 }
 
 func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
@@ -790,5 +817,116 @@ func TestSessionEncounterTitleAndOtherSightings(t *testing.T) {
 	h.ServeHTTP(txtRec, httptest.NewRequest(http.MethodGet, "/s/"+winID+".txt", http.NoBody))
 	if !strings.Contains(txtRec.Body.String(), "| ENCOUNTER  The Unfortunate Tourist meets an open PowerShell") {
 		t.Errorf("GET /s/%s.txt missing encounter title:\n%s", winID, txtRec.Body.String())
+	}
+}
+
+func TestFrontPageMoreShowsThumbnails(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	ts := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	seed := []struct {
+		sid, env, host, osName, arch, ip, cmd string
+	}{
+		{"fp-1", "arcaos", "warpgw01", "ArcaOS 5.1.2", "i386", "198.51.100.11", "ver"},
+		{"fp-2", "inferno", "virgil", "Inferno Fourth Edition", "386", "198.51.100.12", "lc /dis"},
+		{"fp-3", "solaris11", "sparky-t4", "Oracle Solaris 11.2", "sparc64", "198.51.100.13", "uname -a"},
+	}
+	for i, s := range seed {
+		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:     "s-fp",
+			SID:        s.sid,
+			Env:        s.env,
+			Hostname:   s.host,
+			OS:         s.osName,
+			Arch:       s.arch,
+			User:       "root",
+			Password:   "123456",
+			AuthMethod: "password",
+			RemoteIP:   s.ip,
+			StartTime:  ts.Add(time.Duration(i) * time.Minute),
+			EndTime:    ts.Add(time.Duration(i)*time.Minute + 2*time.Second),
+			Events: []ingest.Event{
+				{TS: ts.Add(time.Duration(i) * time.Minute), Kind: "cmd", Input: s.cmd, Output: "ok\n"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ingest %s: %v", s.sid, err)
+		}
+	}
+
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	// Page 1 (limit=2): shows gallery thumbnails and "more ->" pointing to front-page offset, not /sessions.
+	w1 := httptest.NewRecorder()
+	h.ServeHTTP(w1, httptest.NewRequest(http.MethodGet, "/?view=latest&proto=ssh&limit=2", http.NoBody))
+	if w1.Code != http.StatusOK {
+		t.Fatalf("GET page 1 => %d", w1.Code)
+	}
+	b1 := w1.Body.String()
+	for _, want := range []string{
+		`class="gallery"`,
+		`class="term term-inferno"`,
+		`data-os-term="inferno"`,
+		`more &rarr;`,
+		`offset=2`,
+		`proto=ssh`,
+		`view=latest`,
+	} {
+		if !strings.Contains(b1, want) {
+			t.Errorf("page 1 missing %q", want)
+		}
+	}
+	if strings.Contains(b1, `href="/sessions?interesting=1`) {
+		t.Errorf("page 1 more button still links to /sessions table view")
+	}
+
+	// Page 2 (offset=2, limit=2): shows remaining ArcaOS thumbnail card in gallery style with prev pager link.
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, httptest.NewRequest(http.MethodGet, "/?view=latest&proto=ssh&limit=2&offset=2", http.NoBody))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("GET page 2 => %d", w2.Code)
+	}
+	b2 := w2.Body.String()
+	for _, want := range []string{
+		`class="gallery"`,
+		`class="term term-os2"`,
+		`data-os-term="os2"`,
+		`Ctrl&#43;Esc = Window List`,
+		`Type HELP = help`,
+		`page 2`,
+		`&larr; prev`,
+	} {
+		if !strings.Contains(b2, want) {
+			t.Errorf("page 2 missing %q", want)
+		}
+	}
+	if strings.Contains(b2, `<table class="rows">`) {
+		t.Errorf("page 2 unexpectedly rendered table view instead of thumbnail gallery")
+	}
+	if strings.Contains(b2, `offset=4`) {
+		t.Errorf("page 2 unexpectedly rendered next link past end of results")
+	}
+
+	// Default page (limit=12 >= 3 sessions): no dead "more ->" link.
+	wAll := httptest.NewRecorder()
+	h.ServeHTTP(wAll, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	if wAll.Code != http.StatusOK {
+		t.Fatalf("GET / => %d", wAll.Code)
+	}
+	if strings.Contains(wAll.Body.String(), `more &rarr;`) {
+		t.Errorf("GET / showed dead more link when all sessions fit on page 1")
 	}
 }

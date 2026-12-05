@@ -4,7 +4,7 @@
 package leftovers
 
 import (
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // emulates PHP md5()
 	"encoding/base64"
 	"encoding/hex"
 	"html"
@@ -80,7 +80,7 @@ func eval(src, user string, run webapp.Runner) string {
 		}
 		switch {
 		case fn == "md5":
-			sum := md5.Sum([]byte(arg))
+			sum := md5.Sum([]byte(arg)) //nolint:gosec // emulates PHP md5()
 			if echoed {
 				out.WriteString(hex.EncodeToString(sum[:]))
 			}
@@ -131,7 +131,8 @@ const wpLogin = `<!DOCTYPE html>
 <p><label for="user_login">Username or Email Address</label>
 <input type="text" name="log" id="user_login" class="input" value="" size="20" autocapitalize="off" autocomplete="username" required="required" /></p>
 <div class="user-pass-wrap"><label for="user_pass">Password</label>
-<input type="password" name="pwd" id="user_pass" class="input password-input" value="" size="20" autocomplete="current-password" required="required" /></div>
+<input type="password" name="pwd" id="user_pass" class="input password-input" value="" size="20"
+ autocomplete="current-password" required="required" /></div>
 <p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="Log In" />
 <input type="hidden" name="redirect_to" value="/wp-admin/" /><input type="hidden" name="testcookie" value="1" /></p>
 </form>
