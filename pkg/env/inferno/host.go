@@ -501,11 +501,18 @@ func (h *hostProc) uname(args []string) int {
 }
 
 func (h *hostProc) cat(name string, args []string) int {
-	code := 0
+	code, count := 0, 10
 	var files []string
-	for _, a := range args {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if name == "head" && a == "-n" && i+1 < len(args) {
+			i++
+			a = "-" + args[i]
+		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
 			files = append(files, a)
+		} else if v, err := strconv.Atoi(a[1:]); err == nil && v >= 0 {
+			count = v
 		}
 	}
 	if len(files) == 0 {
@@ -521,7 +528,7 @@ func (h *hostProc) cat(name string, args []string) int {
 		}
 		if name == "head" {
 			lines := strings.SplitAfter(string(data), "\n")
-			data = []byte(strings.Join(lines[:min(10, len(lines))], ""))
+			data = []byte(strings.Join(lines[:min(count, len(lines))], ""))
 		}
 		_, _ = h.out.Write(data) //nolint:errcheck // best-effort terminal output
 	}
@@ -563,7 +570,13 @@ func (h *hostProc) ls(args []string) int {
 		p := hostPath(h.abs(d))
 		names, err := h.s.fsys.ReadDir(p)
 		if err != nil {
-			if _, serr := h.s.fsys.Stat(p); serr != nil {
+			st, serr := h.s.fsys.Stat(p)
+			if serr == nil && st.Mode.IsDir() {
+				wprintf(h.err, "ls: cannot open directory '%s': %s\n", d, hostErr(err))
+				code = 2
+				continue
+			}
+			if serr != nil {
 				wprintf(h.err, "ls: cannot access '%s': %s\n", d, hostErr(err))
 				code = 2
 				continue
@@ -585,8 +598,12 @@ func (h *hostProc) ls(args []string) int {
 			if err != nil {
 				continue
 			}
+			size := st.Size
+			if st.Mode.IsDir() {
+				size = 4096
+			}
 			wprintf(h.out, "%s %2d %-8s %-8s %8d %s %s\n", unixMode(st.Mode), 1,
-				st.Owner, st.Group, st.Size, st.MTime.Format("Jan _2 15:04"), n)
+				st.Owner, st.Group, size, st.MTime.Format("Jan _2 15:04"), n)
 		}
 	}
 	return code
@@ -618,15 +635,15 @@ var hostProcs = []struct{ user, cmd string }{
 	{"systemd-timesync", "/usr/lib/systemd/systemd-timesyncd"},
 	{"messagebus", "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only"},
 	{"root", "/usr/lib/systemd/systemd-logind"},
-	{"root", "/usr/sbin/cron -f"},
 	{"root", "/usr/sbin/rsyslogd -n -iNONE"},
+	{"root", "/usr/sbin/cron -f"},
 	{"root", "/sbin/agetty -o -- \\u --noreset --noclear - linux"},
 	{"root", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"},
 	{emuOwner, emuBin + " -r" + emuRoot + " /dis/sh.dis -c styxlisten -A tcp!*!styx export /"},
 	{emuOwner, emuBin + " -r" + emuRoot + " /dis/sh.dis /usr/inferno/lib/collect"},
 }
 
-var hostPIDs = []int{1, 2, 14, 31, 312, 355, 512, 540, 548, 603, 560, 611, 640, 702, 731}
+var hostPIDs = []int{1, 2, 14, 31, 312, 355, 512, 540, 548, 560, 603, 611, 640, 702, 731}
 
 func (h *hostProc) ps(args []string) {
 	procs := slices.Clone(hostProcs)
@@ -639,6 +656,11 @@ func (h *hostProc) ps(args []string) {
 	)
 	pids = append(pids, 1912, 1918, 1919, 1932)
 	start := h.s.env.BootTime.Format("Jan02")
+	for i, p := range procs {
+		if len(p.user) > 8 { // as procps shortens a long name
+			procs[i].user = p.user[:7] + "+"
+		}
+	}
 	switch {
 	case len(args) == 0:
 		wprint(h.out, "    PID TTY          TIME CMD\n")

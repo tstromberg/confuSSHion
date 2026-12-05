@@ -19,7 +19,7 @@
   <li>
     <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
     <span class="species-meta"><b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
-    <p>{{if .LatinName}}<i>{{.LatinName}}.</i> {{end}}{{.Roast}}</p>
+    <p>{{.Roast}}</p>
     {{if .Targets}}<p class="muted">{{join .Targets " · "}}</p>{{end}}
   </li>
   {{end}}

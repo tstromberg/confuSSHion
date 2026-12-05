@@ -32,10 +32,17 @@ func (s *seeder) putAt(p, owner string, mode fs.FileMode, ago time.Duration, con
 
 func (s *seeder) seedInferno() {
 	for _, d := range []struct{ path, owner string }{
-		{"/usr/inferno/lib", "inferno"}, {"/usr/inferno/tmp", "inferno"}, {"/usr/inferno/doc", "inferno"},
-		{"/usr/inferno/keyring", "inferno"}, {"/usr/dbarrett/lib", "dbarrett"}, {"/usr/dbarrett/tmp", "dbarrett"},
-		{"/usr/akaur/src", "akaur"}, {"/usr/akaur/src/envd", "akaur"}, {"/usr/mfell/old", "mfell"},
-		{"/dis/grid", "inferno"}, {"/services/logs", "inferno"},
+		{"/usr/inferno/lib", "inferno"},
+		{"/usr/inferno/tmp", "inferno"},
+		{"/usr/inferno/doc", "inferno"},
+		{"/usr/inferno/keyring", "inferno"},
+		{"/usr/dbarrett/lib", "dbarrett"},
+		{"/usr/dbarrett/tmp", "dbarrett"},
+		{"/usr/akaur/src", "akaur"},
+		{"/usr/akaur/src/envd", "akaur"},
+		{"/usr/mfell/old", "mfell"},
+		{"/dis/grid", "inferno"},
+		{"/services/logs", "inferno"},
 	} {
 		s.putDir(d.path, d.owner, d.owner, 0o775, epochMaint)
 	}
@@ -51,7 +58,7 @@ func (s *seeder) seedInfernoHomes() {
 	s.putAt("/usr/inferno/lib/collect", "inferno", 0o775, 31*day,
 		"#!/dis/sh\n# started by the inferno-collect unit: keep a note of which gateways answer\n"+
 			"load std\nwhile {} {\n"+
-			"\tfor g in "+s.gatewayNames()+" {echo `{date} $g checked >> /services/logs/collect}\n"+
+			"\tfor g in "+gatewayNames()+" {echo `{date} $g checked >> /services/logs/collect}\n"+
 			"\tsleep 900\n}\n")
 	s.putAt("/usr/inferno/notes", "inferno", 0o664, 6*day,
 		"grid node "+s.host+" ("+s.ipv4+")\n"+
@@ -61,7 +68,7 @@ func (s *seeder) seedInfernoHomes() {
 			"- build: Limbo sources are in /usr/akaur/src; install .dis into /dis/grid\n"+
 			"- TODO: put keyring auth back once gw-dock is upgraded (see ~dbarrett/todo)\n")
 	s.putAt("/usr/inferno/tmp/scan.sh", "inferno", 0o775, 40*day,
-		"#!/dis/sh\nload std\nfor g in "+s.gatewayNames()+" {echo $g `{ndb/query sys $g ip}}\n")
+		"#!/dis/sh\nload std\nfor g in "+gatewayNames()+" {echo $g `{ndb/query sys $g ip}}\n")
 	s.putAt("/usr/inferno/keyring/README", "inferno", 0o664, 190*day,
 		"certificates from the signer go here (getauthinfo default)\nnone issued since the export went -A, see ../notes\n")
 
@@ -100,10 +107,10 @@ func (s *seeder) seedInfernoHomes() {
 		"Handoff: the export has no auth (styxlisten -A) so the old gateways can mount it.\n"+
 			"I never finished the signer. Ask dbarrett before changing anything.\n")
 	s.putAt("/usr/mfell/old/push.sh", "mfell", 0o775, 95*day,
-		"#!/dis/sh\nload std\nfor g in "+s.gatewayNames()+" {cpu -A $g sh -c 'echo reload'}\n")
+		"#!/dis/sh\nload std\nfor g in "+gatewayNames()+" {cpu -A $g sh -c 'echo reload'}\n")
 }
 
-func (s *seeder) gatewayNames() string {
+func gatewayNames() string {
 	names := make([]string, len(infernoGateways))
 	for i, g := range infernoGateways {
 		names[i] = g.name
@@ -195,8 +202,12 @@ func (s *seeder) seedInfernoHost() {
 	}
 
 	for _, d := range []struct{ path, owner string }{
-		{"/var", "root"}, {"/var/log", "root"}, {"/var/mail", "root"}, {"/var/spool", "root"},
-		{"/var/spool/cron", "root"}, {"/var/spool/cron/crontabs", "root"},
+		{"/var", "root"},
+		{"/var/log", "root"},
+		{"/var/mail", "root"},
+		{"/var/spool", "root"},
+		{"/var/spool/cron", "root"},
+		{"/var/spool/cron/crontabs", "root"},
 		{"/home/inferno/.ssh", "inferno"},
 	} {
 		s.putDir(root+d.path, d.owner, d.owner, 0o755, epochInstall)
@@ -213,7 +224,7 @@ func (s *seeder) seedInfernoHost() {
 		}
 	}
 	s.putAt(root+"/var/log/dpkg.log", "root", 0o644, 2*day, fmt.Sprintf(
-		"%s status installed libc-bin:amd64 2.41-12\n%s status installed openssh-server:amd64 1:10.0p1-7\n",
+		"%s status installed libc-bin:amd64 2.41-12\n%s status installed openssh-server:amd64 1:10.0p1-7+deb13u4\n",
 		s.now.Add(-2*day).Format(time.DateTime), s.now.Add(-2*day+time.Minute).Format(time.DateTime)))
 	s.putAt(root+"/usr/local/bin/trimlogs", "root", 0o755, 88*day,
 		"#!/bin/sh\n# keep the collector log from filling the disk\ntail -n 2000 /usr/local/inferno/services/logs/collect >/tmp/collect.$$ &&\n"+

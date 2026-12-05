@@ -53,6 +53,42 @@ type dirEntry struct {
 	node vfs.Node
 }
 
+// cmdDirTree lists dir and, for DIR /S, every directory beneath it.
+func (s *session) cmdDirTree(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if !slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/s") }) {
+		return s.cmdDir(args, stdout, stderr)
+	}
+	root := s.cwd
+	var others []string
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "/"):
+			if !strings.EqualFold(a, "/s") {
+				others = append(others, a)
+			}
+		default:
+			p, ok := s.resolve(a, stderr)
+			if !ok {
+				return 1
+			}
+			root = p
+		}
+	}
+	queue := []string{root}
+	for len(queue) > 0 && ctx.Err() == nil {
+		d := queue[0]
+		queue = queue[1:]
+		s.cmdDir(append([]string{toOS2(d), "/s"}, others...), stdout, io.Discard)
+		entries, _ := s.listDir(d, "")
+		for i := range entries {
+			if n := entries[i].name; n != "." && n != ".." && entries[i].node.Mode.IsDir() {
+				queue = append(queue, path.Join(d, n))
+			}
+		}
+	}
+	return 0
+}
+
 // cmdDir lists a directory in the OS/2 format, which adds a column for the
 // size of each file's extended attributes. The column widths are
 // reconstructed from Warp 4 listings (unverified for ArcaOS).
@@ -83,7 +119,11 @@ func (s *session) cmdDir(args []string, stdout, stderr io.Writer) int {
 		ent := &entries[i]
 		if bare {
 			if ent.name != "." && ent.name != ".." {
-				wprint(stdout, ent.name+"\r\n")
+				name := ent.name
+				if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/s") }) {
+					name = toOS2(path.Join(dir, name))
+				}
+				wprint(stdout, name+"\r\n")
 			}
 			continue
 		}
@@ -104,7 +144,7 @@ func (s *session) cmdDir(args []string, stdout, stderr io.Writer) int {
 			t.Month(), t.Day(), t.Year()%100, hour, t.Minute(), ampm, size, 0, ent.name)
 	}
 	if !bare {
-		wprintf(stdout, "%8d file(s)%11d bytes used\r\n%26d K bytes free\r\n", len(entries), used, 6211584)
+		wprintf(stdout, "%8d file(s)%11d bytes used\r\n%26d K bytes free\r\n", len(entries), used, freeKB)
 	}
 	return 0
 }
@@ -465,6 +505,18 @@ func (s *session) native(ctx context.Context, p string, args []string, stdin io.
 		run = func() int { return cmdSyslevel(stdout) }
 	case "/OS2/PSTAT.EXE":
 		run = func() int { return s.cmdPstat(stdout) }
+	case "/OS2/FIND.EXE":
+		run = func() int { return s.cmdFind(args, stdin, stdout, stderr) }
+	case "/OS2/MORE.COM":
+		run = func() int { return s.cmdFilter(false, args, stdin, stdout, stderr) }
+	case "/OS2/SORT.EXE":
+		run = func() int { return s.cmdFilter(true, args, stdin, stdout, stderr) }
+	case "/OS2/ATTRIB.EXE":
+		run = func() int { return s.cmdAttrib(args, stdout, stderr) }
+	case "/OS2/CHKDSK.COM":
+		run = func() int { return cmdChkdsk(stdout) }
+	case "/OS2/XCOPY.EXE":
+		run = func() int { return s.cmdCopy(args[1:], stdout, stderr) }
 	case "/MPTN/BIN/IFCONFIG.EXE":
 		run = func() int { return s.cmdIfconfig(args, stdout, stderr) }
 	case "/MPTN/BIN/NETSTAT.EXE":
@@ -606,18 +658,7 @@ func (s *session) cmdNetstat(args []string, stdout io.Writer) int {
 			"addr 127.0.0.1 interface 9  mask 0xff000000 broadcast 127.255.255.255\r\n",
 			ip, subnetHost(ip, 255))
 	default:
-		wprintf(stdout, "\r\nAF_INET Addr Family:\r\nTotal Number of sockets 7\r\n\r\n"+
-			" SOCK    TYPE       FOREIGN     LOCAL        FOREIGN           STATE\r\n"+
-			"                    PORT        PORT         HOST\r\n"+
-			" ====  ==========  ==========  ===========  ===============  ===========\r\n"+
-			"    3  STREAM      0..         ssh..22      0.0.0.0          LISTEN\r\n"+
-			"    4  STREAM      0..         telnet..23   0.0.0.0          LISTEN\r\n"+
-			"    5  STREAM      0..         ftp..21      0.0.0.0          LISTEN\r\n"+
-			"    6  DGRAM       0..         syslog..514  0.0.0.0          UDP\r\n"+
-			"    7  STREAM      8471        1034         %-15s  ESTABLISHED\r\n"+
-			"    8  STREAM      0..         1035         127.0.0.1        LISTEN\r\n"+
-			"    9  STREAM      51022       ssh..22      %-15s  ESTABLISHED\r\n",
-			subnetHost(ip, 5), subnetHost(ip, 31))
+		s.sockets(stdout)
 	}
 	return 0
 }
@@ -654,14 +695,49 @@ func (s *session) cmdArp(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// cmdPing pings as the BSD-derived TCP/IP 4.x ping does.
+// cmdPing pings as the BSD-derived TCP/IP 4.x ping does. The hosts this
+// machine talks to answer; everything else is beyond the firewall.
 func (s *session) cmdPing(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	sh := s.shell()
-	ping := solaris11.NewPingCommand(s.env.Config.IPv4, "bsd")
-	return ping(ctx, &shell.Proc{
-		Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: lfToCRLF{stdout}, Stderr: lfToCRLF{stderr},
-		Path: "/MPTN/BIN/PING.EXE", Args: append([]string{"ping"}, args[1:]...), PID: sessionPID + 1,
-	})
+	ip := s.env.Config.IPv4
+	count, target := 4, ""
+	for i := 1; i < len(args); i++ {
+		switch {
+		case args[i] == "-c" && i+1 < len(args):
+			if n, err := strconv.Atoi(args[i+1]); err == nil {
+				count = min(max(n, 1), 20)
+			}
+			i++
+		case !strings.HasPrefix(args[i], "-"):
+			target = args[i]
+		default:
+		}
+	}
+	addr := s.hostsLookup(target)
+	if addr == "" {
+		addr = target
+	}
+	neighbours := []string{ip, "127.0.0.1"}
+	for _, n := range []int{1, 2, 5, 31, 32} {
+		neighbours = append(neighbours, subnetHost(ip, n))
+	}
+	if !slices.Contains(neighbours, addr) {
+		sh := s.shell()
+		ping := solaris11.NewPingCommand(ip, "bsd")
+		return ping(ctx, &shell.Proc{
+			Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: lfToCRLF{stdout}, Stderr: lfToCRLF{stderr},
+			Path: "/MPTN/BIN/PING.EXE", Args: append([]string{"ping"}, args[1:]...), PID: sessionPID + 1,
+		})
+	}
+	wprintf(stdout, "PING %s (%s): 56 data bytes\r\n", target, addr)
+	for i := range count {
+		wprintf(stdout, "64 bytes from %s: icmp_seq=%d. time=%d. ms\r\n", addr, i, i%2)
+		if i+1 < count {
+			sleepJitter(ctx, 900, 1000)
+		}
+	}
+	wprintf(stdout, "\r\n----%s PING Statistics----\r\n%d packets transmitted, %d packets received, 0%% packet loss\r\n"+
+		"round-trip (ms)  min/avg/max = 0/0/1\r\n", target, count, count)
+	return 0
 }
 
 // cmdLookup resolves a name from %ETC%\HOSTS, as host and nslookup do when

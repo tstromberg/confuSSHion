@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -29,8 +30,12 @@ const (
 	msgNotCommand = "SYS1041: The name %s is not recognized as an internal or external command, operable program or batch file."
 )
 
-// maxBatchDepth bounds .CMD files that call themselves.
-const maxBatchDepth = 8
+// maxBatchDepth bounds .CMD files that call themselves, and maxJumps the
+// loops GOTO can make.
+const (
+	maxBatchDepth = 8
+	maxJumps      = 64
+)
 
 // session is one CMD.EXE process.
 type session struct {
@@ -102,10 +107,35 @@ func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	if req.OnStart != nil {
 		req.OnStart(req.Cmd)
 	}
+	if usesBash(req.FS) {
+		sh := s.shell()
+		sh.Stdin, sh.Stdout, sh.Stderr = req.Stdin, req.Stdout, req.Stderr
+		return sh.RunCommand(ctx, req.Cmd)
+	}
 	return s.execLine(ctx, req.Cmd, req.Stdin, req.Stdout, req.Stderr)
 }
 
-// RunInteractive implements env.ShellRunner: CMD.EXE at a terminal.
+// EchoesInput implements env.InputEchoer.
+func (*Env) EchoesInput() {}
+
+// usesBash reports whether the account's login shell in %UNIXROOT%\etc\passwd
+// is bash; sshd and telnetd start CMD.EXE for the others.
+func usesBash(fsys *vfs.FS) bool {
+	data, err := fsys.ReadFile("/etc/passwd")
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(data)) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) >= 7 && f[0] == fsys.User {
+			return path.Base(f[6]) == "bash" || path.Base(f[6]) == "sh"
+		}
+	}
+	return false
+}
+
+// RunInteractive implements env.ShellRunner: the account's shell at a
+// terminal.
 func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
@@ -113,6 +143,10 @@ func (e *Env) RunInteractive(
 ) int {
 	s := e.newSession(fsys, home)
 	s.tty, s.rw, s.onStart, s.onCmd = term.NewTerminal(rw, ""), rw, onStart, onCmd
+	if usesBash(fsys) {
+		s.rw = rw
+		return s.bash(ctx)
+	}
 	out := lfWriter{s.tty}
 	wprint(out, "\n")
 	for !s.exited && ctx.Err() == nil {
@@ -298,7 +332,7 @@ func (s *session) dispatch(ctx context.Context, args []string, raw string, stdin
 	case "CD", "CHDIR":
 		return s.cmdCD(args[1:], stdout, stderr)
 	case "DIR":
-		return s.cmdDir(args[1:], stdout, stderr)
+		return s.cmdDirTree(ctx, args[1:], stdout, stderr)
 	case "TYPE":
 		return s.cmdType(args[1:], stdout, stderr)
 	case "SET":
@@ -346,10 +380,18 @@ func (s *session) dispatch(ctx context.Context, args []string, raw string, stdin
 				"For help on a message, type HELP followed by the message number, e.g. HELP SYS1041.\r\n\r\n")
 		}
 		return 0
-	case "REM":
+	case "REM", "GOTO": // only a batch file has labels to go to
 		return 0
 	case "PAUSE":
 		wprint(stdout, "Press any key when ready . . . \r\n")
+		return 0
+	case "IF":
+		return s.cmdIf(ctx, rest(raw), stdin, stdout, stderr)
+	case "DATE":
+		wprintf(stdout, "Current date is:  %s\r\n", time.Now().UTC().Format("Mon 1-02-2006"))
+		return 0
+	case "TIME":
+		wprintf(stdout, "Current time is: %s\r\n", time.Now().UTC().Format("15:04:05.00"))
 		return 0
 	case "CALL":
 		return s.execLine(ctx, rest(raw), stdin, stdout, stderr)
@@ -480,14 +522,25 @@ func (s *session) runBatch(ctx context.Context, p string, args []string, stdin i
 		return s.runRexx(ctx, text, stdin, stdout, stderr)
 	}
 	code := 0
-	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(line)
+	lines := strings.Split(text, "\n")
+	for i, jumps := 0, 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
 		upper := strings.ToUpper(line)
 		if line == "" || strings.HasPrefix(line, ":") || strings.HasPrefix(upper, "REM") ||
 			strings.HasPrefix(upper, "@ECHO OFF") || strings.HasPrefix(upper, "ECHO OFF") {
 			continue
 		}
-		code = s.execLine(ctx, batchParams(line, args), stdin, stdout, stderr)
+		line = batchParams(line, args)
+		if label, ok := s.gotoTarget(line); ok {
+			j := slices.IndexFunc(lines, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), ":"+label) })
+			jumps++
+			if j < 0 || jumps > maxJumps {
+				break
+			}
+			i = j
+			continue
+		}
+		code = s.execLine(ctx, line, stdin, stdout, stderr)
 		if s.exited || ctx.Err() != nil {
 			break
 		}
@@ -527,22 +580,25 @@ func batchParams(line string, args []string) string {
 // RxFuncAdd or SysLoadFuncs, is accepted without effect.
 func (s *session) runRexx(ctx context.Context, text string, stdin io.Reader, stdout, stderr io.Writer) int {
 	text = stripRexxComments(text)
+	vars := make(map[string]string)
 	for stmt := range strings.FieldsFuncSeq(text, func(r rune) bool { return r == '\n' || r == ';' }) {
 		stmt = strings.TrimSpace(stmt)
 		word, arg, _ := strings.Cut(stmt, " ")
 		switch strings.ToUpper(word) {
 		case "":
 		case "SAY":
-			wprint(stdout, rexxLiteral(arg)+"\r\n")
+			wprint(stdout, rexxValue(arg, vars)+"\r\n")
 		case "EXIT", "RETURN":
 			return 0
 		case "ADDRESS":
 			if _, cmd, ok := strings.Cut(strings.TrimSpace(arg), " "); ok {
-				s.execLine(ctx, rexxLiteral(cmd), stdin, stdout, stderr)
+				s.execLine(ctx, rexxValue(cmd, vars), stdin, stdout, stderr)
 			}
 		default:
 			if stmt[0] == '\'' || stmt[0] == '"' {
-				s.execLine(ctx, rexxLiteral(stmt), stdin, stdout, stderr)
+				s.execLine(ctx, rexxValue(stmt, vars), stdin, stdout, stderr)
+			} else if name, expr, ok := strings.Cut(stmt, "="); ok && !strings.ContainsAny(strings.TrimSpace(name), " ('\"") {
+				vars[strings.ToUpper(strings.TrimSpace(name))] = rexxValue(strings.TrimSpace(expr), vars)
 			}
 		}
 		if s.exited || ctx.Err() != nil {
@@ -570,11 +626,11 @@ func stripRexxComments(text string) string {
 	}
 }
 
-// rexxLiteral evaluates a REXX expression of quoted strings and symbols, as
-// REXX does when no symbol has a value: strings lose their quotes, symbols
-// become upper case, and terms are joined by single spaces or, with ||,
-// abutted.
-func rexxLiteral(expr string) string {
+// rexxValue evaluates a REXX expression of strings, symbols and the DATE and
+// TIME functions: strings lose their quotes, a symbol is its value or, if it
+// has none, its name in upper case, and terms are joined by single spaces
+// or, with ||, abutted.
+func rexxValue(expr string, vars map[string]string) string {
 	var b strings.Builder
 	space := false
 	for i := 0; i < len(expr); {
@@ -604,7 +660,17 @@ func rexxLiteral(expr string) string {
 			if space {
 				b.WriteByte(' ')
 			}
-			b.WriteString(strings.ToUpper(expr[i:j]))
+			switch word := strings.ToUpper(expr[i:j]); word {
+			case "DATE()":
+				b.WriteString(time.Now().UTC().Format("2 Jan 2006"))
+			case "TIME()":
+				b.WriteString(time.Now().UTC().Format("15:04:05"))
+			default:
+				if v, ok := vars[word]; ok {
+					word = v
+				}
+				b.WriteString(word)
+			}
 			i = j
 			space = false
 		}

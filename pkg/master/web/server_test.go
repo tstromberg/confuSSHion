@@ -124,8 +124,6 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", "ELF 64-bit x86_64"},
 		{"/s/" + resp.ID, "text/html", "https://sha256.is/" + sampleSHA},
 		{"/s/" + resp.ID, "text/html", "Mirai DDoS implant"},
-		{"/s/" + resp.ID, "text/html", "Default Password"},
-		{"/s/" + resp.ID, "text/html", "logged in with common default password"},
 		{"/s/" + resp.ID, "text/html", "tried on sparky-t4"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
 		{"/s/" + resp.ID + ".cast", "application/x-asciicast", `"version":2`},

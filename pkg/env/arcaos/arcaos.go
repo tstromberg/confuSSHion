@@ -71,6 +71,7 @@ type Env struct {
 var (
 	_ env.Persona     = (*Env)(nil)
 	_ env.ShellRunner = (*Env)(nil)
+	_ env.InputEchoer = (*Env)(nil)
 )
 
 // New builds an ArcaOS persona over baseNodes, which may be nil.
@@ -87,21 +88,24 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if cfg.Gateway == "" {
 		cfg.Gateway = defaultGateway
 	}
+	now := time.Now().UTC()
 	e := &Env{
-		BootTime: time.Now().UTC().Add(-(41*24 + 5) * time.Hour),
+		BootTime: now.Add(-(41*24 + 5) * time.Hour),
 		Config:   cfg,
 	}
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
 	}
-	e.applyPersona(nodes)
+	e.applyPersona(nodes, now)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("arcaos: build base vfs: %w", err)
 	}
-	e.Base = base
+	// JFS keeps names' case but ignores it, as kLIBC does. kLIBC also maps
+	// /@unixroot to %UNIXROOT%, here the root of C:, and /tmp to %TMP%.
+	e.Base = base.CaseInsensitive(map[string]string{"/@unixroot": "/", "/tmp": "/var/temp"})
 	return e, nil
 }
 
@@ -300,32 +304,10 @@ func fromOS2(fsys *vfs.FS, cwd, p string) (string, bool) {
 	return foldCase(fsys, path.Clean(p)), true
 }
 
-// foldCase returns p with each existing component spelled as stored. A
-// component that matches nothing, and the rest after it, are kept as given.
+// foldCase returns p spelled as stored, as far as it exists.
 func foldCase(fsys *vfs.FS, p string) string {
-	if p == "/" {
-		return p
+	if rp, _ := fsys.Real(p); rp != "" { //nolint:errcheck // a missing leaf still resolves
+		return rp
 	}
-	cur := "/"
-	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	for i, part := range parts {
-		next := path.Join(cur, part)
-		if _, err := fsys.Lstat(next); err != nil {
-			names, dirErr := fsys.ReadDir(cur)
-			found := false
-			if dirErr == nil {
-				for _, name := range names {
-					if strings.EqualFold(name, part) {
-						next, found = path.Join(cur, name), true
-						break
-					}
-				}
-			}
-			if !found {
-				return path.Join(append([]string{cur}, parts[i:]...)...)
-			}
-		}
-		cur = next
-	}
-	return cur
+	return p
 }

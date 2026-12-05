@@ -10,9 +10,10 @@ import (
 	"time"
 )
 
-// TestVisitsRecorded checks that requests that run nothing are gathered per
-// address into one session each, recorded when the visit ends.
-func TestVisitsRecorded(t *testing.T) {
+// TestVisitsDoNotCreateSessions checks that non-RCE requests (including POSTs
+// that do not execute commands) are summarized for logging without creating
+// sessions in the store.
+func TestVisitsDoNotCreateSessions(t *testing.T) {
 	ctx := t.Context()
 	srv, st := newUbuntuServer(t, 3000)
 	get := func(addr, target, ua string) {
@@ -30,29 +31,16 @@ func TestVisitsRecorded(t *testing.T) {
 	srv.ServeHTTP(httptest.NewRecorder(), postReq)
 	get("203.0.113.9:41000", "/robots.txt", "Googlebot")
 
-	// Nothing is recorded while the visits are under way.
-	srv.recordVisits(ctx, false)
-	if sessions, err := st.ListSessions(ctx, 10); err != nil || len(sessions) != 0 {
-		t.Fatalf("sessions before the visits end = %d, %v", len(sessions), err)
+	// Verify summary captures all requests and POST body.
+	done, dropped := srv.visits.take(time.Now().UTC(), true)
+	if len(done) != 2 || dropped != 0 {
+		t.Fatalf("visits = %d (dropped %d), want 2", len(done), dropped)
 	}
-
-	srv.recordVisits(ctx, true)
-	sessions, err := st.ListSessions(ctx, 10)
-	if err != nil || len(sessions) != 2 {
-		t.Fatalf("sessions = %d, %v; want one per address", len(sessions), err)
-	}
-	for _, s := range sessions {
-		if s.AuthMethod != "http/visit" {
-			t.Errorf("session %s method = %q, want http/visit", s.SID, s.AuthMethod)
-		}
-		if !strings.HasPrefix(s.RemoteIP, "198.51.100.40") {
+	for _, v := range done {
+		if !strings.HasPrefix(v.remote, "198.51.100.40") {
 			continue
 		}
-		events, err := st.ListEvents(ctx, s.SID)
-		if err != nil || len(events) != 1 {
-			t.Fatalf("events = %d, %v", len(events), err)
-		}
-		out := events[0].Output
+		out := v.summary(3000)
 		for _, want := range []string{
 			"4 request(s) to port 3000",
 			"User-Agent: zgrab/0.x",
@@ -62,12 +50,15 @@ func TestVisitsRecorded(t *testing.T) {
 			`POST /boaform/admin/formPing 405 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
 		} {
 			if !strings.Contains(out, want) {
-				t.Errorf("visit transcript missing %q:\n%s", want, out)
+				t.Errorf("visit summary missing %q:\n%s", want, out)
 			}
 		}
-		if s.ClientVersion != "zgrab/0.x" || s.LoginCommand != "GET /" {
-			t.Errorf("session client=%q login=%q", s.ClientVersion, s.LoginCommand)
-		}
+	}
+
+	// Flushing visits must NOT create sessions in the store.
+	srv.recordVisits(true)
+	if sessions, err := st.ListSessions(ctx, 10); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions after non-RCE visits = %d, %v; want 0", len(sessions), err)
 	}
 }
 

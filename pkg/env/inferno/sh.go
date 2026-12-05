@@ -773,6 +773,9 @@ func (s *session) runExternal(ctx context.Context, args []string, sio stdio) str
 			lastErr = s.ioErr(p, err)
 		case !n.Mode.IsDir() && n.Mode&0o111 != 0:
 			s.nextPID++
+			if s.abs(p) == "/dis/man" { // a script over man's formatter, which is built in
+				return cmdMan(ctx, s, args, sio)
+			}
 			return s.runScript(ctx, p, args[1:], sio)
 		default:
 		}

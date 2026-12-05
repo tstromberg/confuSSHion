@@ -245,6 +245,8 @@ func TestSeedBaseAddsDNSDecoysAll14Personas(t *testing.T) {
 		{"netbsd-vax", "/root/archive-sync.sh", "archive.netbsd." + testDNSDomain},
 		{"plan9", "/usr/glenda/lib/ndb", "auth.plan9." + testDNSDomain},
 		{"inferno", "/usr/inferno/lib/gridsync", "build.inferno." + testDNSDomain},
+		{"inferno", "/n/local/home/inferno/.netrc", "ftp-images.inferno." + testDNSDomain},
+		{"inferno", "/n/local/home/inferno/.ssh/authorized_keys", "inferno." + testDNSDomain},
 		{"openvms", "/SYS$SYSROOT/SYSMGR/BACKUP_OFFSITE.COM", "vms-vault.openvms." + testDNSDomain},
 		{"ultrix", "/usr/adm/backup-offsite.sh", "tape-srv.ultrix." + testDNSDomain},
 		{"arcaos", "/home/operator/BACKUP.CMD", "hl-backup.arcaos." + testDNSDomain},

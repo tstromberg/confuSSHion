@@ -6,7 +6,6 @@
     <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
     <p class="muted">
       {{with dignityScore $s.PersonalityDignity}}<b>{{.}}</b> dignity{{end}}{{with dignityQuip $s.PersonalityDignity}} — {{.}}{{end}}
-      {{if $s.PersonalityLatin}} · <i>{{$s.PersonalityLatin}}</i>{{end}}
       {{if $s.SessionTitle}} · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{end}}
       · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
     </p>
@@ -50,15 +49,6 @@
     </p>
     {{end}}
   </div>
-</section>
-{{end}}
-
-{{if $s.Badges}}
-<section class="man">
-  <h2>NOTES</h2>
-  <ul class="notes">
-    {{range $s.Badges}}<li><a href="/sessions?badge={{qesc .}}"><b>{{badgeLabel .}}</b></a> — {{badgeReason . $s}}</li>{{end}}
-  </ul>
 </section>
 {{end}}
 

@@ -548,10 +548,15 @@ func TestDokployEndToEnd(t *testing.T) {
 		t.Fatalf("GET settings.ai = %d %q", rec.Code, rec.Body.String())
 	}
 
-	// Stage 3: sign up and run command injection + compose image deployment.
+	// Stage 2 recon + Stage 3 sign-up must NOT create sessions until RCE is invoked.
 	if rec := do(http.MethodPost, "/api/auth/sign-up/email", `{"email":"bot@example.com","password":"pw"}`); rec.Code != http.StatusOK {
 		t.Fatalf("sign-up = %d %q", rec.Code, rec.Body.String())
 	}
+	if sessions, err := st.ListSessions(t.Context(), 10); err != nil || len(sessions) != 0 {
+		t.Fatalf("sessions before RCE = %d, %v; want 0", len(sessions), err)
+	}
+
+	// Stage 3 RCE creates a session; compose image pull still reports OnPackage.
 	rce := do(http.MethodPost, "/api/trpc/patch.readRepoDirectories", `{"json":{"repoPath":"/tmp; echo dokploy-$((6*7))"}}`)
 	if rce.Code != http.StatusOK || !strings.Contains(rce.Body.String(), "dokploy-42") {
 		t.Fatalf("patch.readRepoDirectories = %d %q", rce.Code, rce.Body.String())
@@ -560,8 +565,8 @@ func TestDokployEndToEnd(t *testing.T) {
 	if cmp.Code != http.StatusOK || len(pkgs) != 1 || pkgs[0] != "pkg:docker/attacker/payload@v2" {
 		t.Fatalf("compose.update = %d pkgs=%q", cmp.Code, pkgs)
 	}
-	if !sessionAs(t, st, "http/dokploy-auth", "portal") {
-		t.Error("no http/dokploy-auth session as portal")
+	if sessionAs(t, st, "http/dokploy-auth", "portal") {
+		t.Error("non-RCE http/dokploy-auth unexpectedly created a session")
 	}
 	if !sessionAs(t, st, "http/dokploy-trpc", "portal") {
 		t.Error("no http/dokploy-trpc session as portal")

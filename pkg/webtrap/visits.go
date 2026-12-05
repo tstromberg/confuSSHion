@@ -10,15 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"k8s.io/klog/v2"
 )
 
 // Requests that run nothing (scans, crawls, probes for paths a persona does
-// not serve) are recorded too, so that what reaches a decoy can be measured
-// against what trips it. Each address's requests to a port are gathered into
-// one visit, recorded as a single session once the address falls quiet, so a
-// scanner's thousand requests cost one session rather than a thousand.
+// not serve) are summarized to the log once each address falls quiet, without
+// creating sessions (web sessions only start once RCE is invoked).
 const (
 	visitIdle      = 2 * time.Minute  // quiet time that ends a visit
 	visitMaxAge    = 15 * time.Minute // longest a visit is held before it is recorded
@@ -111,42 +108,42 @@ func (vs *visits) take(now time.Time, all bool) (done []*visit, dropped int) {
 	return done, dropped
 }
 
-// recordVisits records the visits that are over as sessions.
-func (s *Server) recordVisits(ctx context.Context, all bool) {
+func (v *visit) summary(port int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d request(s) to port %d that ran nothing, %s to %s UTC\nUser-Agent: %s\n\n",
+		v.requests, port, v.first.Format(time.DateTime), v.last.Format(time.TimeOnly), v.agent)
+	for _, l := range v.lines {
+		b.WriteString(l + "\n")
+	}
+	if more := v.requests - len(v.lines); more > 0 {
+		fmt.Fprintf(&b, "... and %d more\n", more)
+	}
+	return b.String()
+}
+
+// recordVisits logs finished non-RCE visits without creating sessions.
+func (s *Server) recordVisits(all bool) {
 	done, dropped := s.visits.take(time.Now().UTC(), all)
 	if dropped > 0 {
-		klog.Warningf("webtrap: port %d: %d requests not recorded: %d addresses already tracked", s.Port, dropped, maxVisitors)
+		klog.Warningf("webtrap: port %d: %d requests not logged: %d addresses already tracked", s.Port, dropped, maxVisitors)
 	}
 	for _, v := range done {
-		var b strings.Builder
-		fmt.Fprintf(&b, "%d request(s) to port %d that ran nothing, %s to %s UTC\nUser-Agent: %s\n\n",
-			v.requests, s.Port, v.first.Format(time.DateTime), v.last.Format(time.TimeOnly), v.agent)
-		for _, l := range v.lines {
-			b.WriteString(l + "\n")
-		}
-		if more := v.requests - len(v.lines); more > 0 {
-			fmt.Fprintf(&b, "... and %d more\n", more)
-		}
-		klog.Infof("webtrap %s visit from=%s port=%d requests=%d rx=%dB first=%q",
-			v.scheme, v.remote, s.Port, v.requests, v.rxBytes, v.login)
-		s.Runner.Exec(ctx, holodeck.ExecRequest{
-			RemoteAddr: v.remote, LocalAddr: v.local, AuthMethod: v.scheme + "/visit",
-			ClientVersion: v.agent, LoginCommand: v.login, HTTPExchange: b.String(), RXBytes: v.rxBytes,
-		})
+		klog.Infof("webtrap %s visit from=%s port=%d requests=%d rx=%dB first=%q\n%s",
+			v.scheme, v.remote, s.Port, v.requests, v.rxBytes, v.login, v.summary(s.Port))
 	}
 }
 
-// sweepVisits records visits as they end, and the rest when ctx ends.
+// sweepVisits logs visits as they end, and the rest when ctx ends.
 func (s *Server) sweepVisits(ctx context.Context) {
 	t := time.NewTicker(visitSweep)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			s.recordVisits(context.WithoutCancel(ctx), true)
+			s.recordVisits(true)
 			return
 		case <-t.C:
-			s.recordVisits(ctx, false)
+			s.recordVisits(false)
 		}
 	}
 }

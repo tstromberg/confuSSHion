@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
@@ -223,6 +224,22 @@ func TestNonPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 	winEnv.RunExec(t.Context(), env.ExecRequest{FS: winFS, Home: winUsr.Home, Cmd: "whoami", Stdout: &out, Stderr: &errB})
 	if !strings.Contains(strings.ToLower(out.String()), `\deploy`) {
 		t.Errorf("windows whoami = %q, want \\deploy", out.String())
+	}
+
+	// ArcaOS
+	arcaEnv, err := arcaos.New(nil, arcaos.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arcaUsr, _ := arcaEnv.LookupPersonaUser("deploy")
+	arcaFS := &vfs.FS{Base: arcaEnv.Info().Base, Over: vfs.NewOverlay(nil), User: arcaUsr.Name, Group: arcaUsr.Group}
+	out.Reset()
+	errB.Reset()
+	arcaEnv.RunExec(t.Context(), env.ExecRequest{FS: arcaFS, Home: arcaUsr.Home, Cmd: "whoami & id & pstat & ps -ef", Stdout: &out, Stderr: &errB})
+	for _, want := range []string{"deploy\r\n", "(deploy)", `C:\OS2\CMD.EXE`, "deploy      43"} {
+		if !strings.Contains(strings.ReplaceAll(out.String(), "\n", "\r\n"), want) {
+			t.Errorf("arcaos identity = %q, want %q (stderr %q)", out.String(), want, errB.String())
+		}
 	}
 
 	// Plan 9

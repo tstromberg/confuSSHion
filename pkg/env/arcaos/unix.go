@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -23,7 +24,17 @@ var unixTools = []string{
 	"echo", "printf", "true", "false", "sleep", "env", "printenv", "which", "basename", "dirname",
 	"pwd", "tee", "du", "dd", "gzip", "gunzip", "tar", "base64", "md5sum", "sha1sum", "sha256sum",
 	"sha512sum", "openssl", "ssh", "scp", "ssh-keygen", "xargs", "expr", "seq", "yes", "diff",
-	"cmp", "kill", "less", "wget", "curl",
+	"cmp", "kill", "less", "wget", "curl", "df", "nproc", "uptime", "who", "stat", "rpm", "yum", "nohup",
+	"setsid", "nice", "timeout", "test", "clear", "tty", "stty", "users", "hostid", "nl", "rev", "tac",
+	"strings", "readlink", "realpath", "mktemp", "sync", "renice", "more", "man", "getent", "crontab",
+}
+
+// nativePrograms are the OS/2 programs bash can run besides the RPM tools.
+var nativePrograms = []string{
+	"/OS2/CMD.EXE", "/OS2/SYSLEVEL.EXE", "/OS2/PSTAT.EXE", "/OS2/CHKDSK.COM",
+	"/MPTN/BIN/IFCONFIG.EXE", "/MPTN/BIN/NETSTAT.EXE", "/MPTN/BIN/ROUTE.EXE", "/MPTN/BIN/ARP.EXE",
+	"/MPTN/BIN/PING.EXE", "/TCPIP/BIN/HOST.EXE", "/TCPIP/BIN/NSLOOKUP.EXE", "/TCPIP/BIN/FTP.EXE",
+	"/TCPIP/BIN/TELNET.EXE",
 }
 
 // Commands implements env.Persona: the RPM tools bash runs, by path.
@@ -58,6 +69,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xfer), "wget")
 	reg(solaris11.NewCurlCommand(xfer), "curl")
 	cmds["/usr/sbin/sshd.exe"] = solaris11.NewSshdCommand(DefaultSSHBanner)
+	reg(debianriscv.CmdStat, "stat")
+	reg(cmdDf, "df")
+	reg(cmdNproc, "nproc")
+	reg(e.cmdUptime, "uptime")
+	reg(cmdWho, "who")
+	reg(cmdRPM, "rpm")
+	reg(e.cmdYum, "yum")
+	for _, p := range nativePrograms {
+		cmds[p] = e.cmdNative
+	}
+
 	return cmds
 }
 
@@ -177,8 +199,8 @@ type os2Proc struct {
 // sessionPID is the CMD.EXE (or bash) the remote session runs in.
 const sessionPID = 0x2b
 
-// procs returns the process table: the system's resident processes and those
-// the session started.
+// procs returns the process table: the system's resident processes, the
+// remote session's, and those it started.
 func procs(fsys *vfs.FS) []os2Proc {
 	user := fsys.User
 	if user == "" {
@@ -199,9 +221,16 @@ func procs(fsys *vfs.FS) []os2Proc {
 		{`C:\OS2\PMSHELL.EXE`, "root", 0x0c, 0x03, 0x01, 23},
 		{`C:\PROGRAMS\HOSTLINK\HOSTLINK.EXE`, "posadmin", 0x0d, 0x03, 0x00, 6},
 		{`C:\TCPIP\BIN\TELNETD.EXE`, "root", 0x0e, 0x0b, 0x00, 2},
-		{`C:\usr\sbin\sshd.exe`, "root", 0x2a, 0x09, 0x03, 2},
-		{`C:\OS2\CMD.EXE`, user, sessionPID, 0x2a, 0x03, 1},
 	}
+	server := os2Proc{`C:\usr\sbin\sshd.exe`, "root", sessionPID - 1, 0x09, 0x03, 2}
+	if service, _ := fsys.Meta(env.MetaService); service == "telnet" {
+		server.name, server.ppid = `C:\TCPIP\BIN\TELNETD.EXE`, 0x0b
+	}
+	login := os2Proc{`C:\OS2\CMD.EXE`, user, sessionPID, server.pid, 0x03, 1}
+	if usesBash(fsys) {
+		login.name = `C:\usr\bin\bash.exe`
+	}
+	ps = append(ps, server, login)
 	for _, vp := range shell.ListProcs(fsys) {
 		ps = append(ps, os2Proc{name: vp.Cmd, user: vp.User, pid: vp.PID, ppid: vp.PPID, session: 0x03, threads: 1})
 	}
@@ -255,7 +284,7 @@ func (e *Env) unixVars(user, home string) map[string]string {
 	ps1 := `\s-\v\$ `
 	return map[string]string{
 		"HOME": home, "USER": user, "LOGNAME": user, "HOSTNAME": e.Config.Hostname,
-		"PATH": "/usr/local/bin:/usr/bin:/usr/sbin", "SHELL": "/usr/bin/bash", "TERM": "ansi",
+		"PATH": "/usr/local/bin:/usr/bin:/usr/sbin:/mptn/bin:/tcpip/bin:/os2", "SHELL": "/usr/bin/bash", "TERM": "ansi",
 		"UNIXROOT": "C:", "TMPDIR": "/var/temp", "PS1": ps1, "OSTYPE": "os2", "MACHTYPE": "i386-pc-os2",
 	}
 }

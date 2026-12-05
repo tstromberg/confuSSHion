@@ -267,13 +267,15 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 	case "openwrt":
 		addOpenWrtWebDAVDecoys(dst, cfg)
 	case "arcaos":
+		now := time.Now().UTC()
+		lastMonth := time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, time.UTC)
 		mergeWebDAVNetrc(dst, cfg, "/home/operator/.netrc", "operator", "users", renderNetrc(cfg, true), true)
 		putWebDAVFile(dst, "/home/operator/ARCHIVE.CMD", "operator", "users", 0o644, fmt.Sprintf(
 			"/* Monthly copy of the host-link archive to the document vault */\r\n"+
 				"'@ECHO OFF'\r\n"+
 				"'CD \\PROGRAMS\\HOSTLINK\\ARCHIVE'\r\n"+
-				"'curl --netrc -fsS -T HL2611.ZIP %s/hostlink/'\r\n"+
-				"EXIT\r\n", cfg.URL))
+				"'curl --netrc -fsS -T HL%s.ZIP %s/hostlink/'\r\n"+
+				"EXIT\r\n", lastMonth.Format("0601"), cfg.URL))
 	default:
 		// Retro/legacy personas (NetBSD/vax, Plan 9, OpenVMS, ULTRIX) omit WebDAV decoys.
 	}

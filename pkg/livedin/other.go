@@ -289,41 +289,23 @@ func (s *seeder) seedOpenVMS() {
 }
 
 func (s *seeder) seedArcaOS() {
-	// OS/2 appends a register dump to C:\POPUPLOG.OS2 for each program trap.
-	trap := s.now.AddDate(0, 0, -23).Add(-9 * time.Hour)
-	s.putFile("/POPUPLOG.OS2", "root", "root", 0o644, epochMaint, strings.Join([]string{
-		trap.Format("01-02-2006  15:04:05") + "  SYS3175  PID 000d  TID 0004  Slot 004b",
-		`C:\PROGRAMS\HOSTLINK\HOSTLINK.EXE`,
-		"c0000005",
-		"1e04a7c1",
-		"P1=00000001  P2=0000002c  P3=XXXXXXXX  P4=XXXXXXXX  ",
-		"EAX=00000000  EBX=0013f2a0  ECX=00000010  EDX=0002e3b4  ",
-		"ESI=0013f2a0  EDI=00000000  ",
-		"DS=0053  DSACC=f0f3  DSLIM=ffffffff  ",
-		"ES=0053  ESACC=f0f3  ESLIM=ffffffff  ",
-		"FS=150b  FSACC=00f3  FSLIM=00000030",
-		"GS=0000  GSACC=****  GSLIM=********",
-		"CS:EIP=005b:1e04a7c1  CSACC=f0df  CSLIM=ffffffff",
-		"SS:ESP=0053:0013f1fc  SSACC=f0f3  SSLIM=ffffffff",
-		"EBP=0013f230  FLG=00012246",
-		"",
-		"HOSTLINK.EXE 0001:0004a7c1",
-		"",
-	}, "\r\n"))
+	// The persona carries its own history; this adds the stratified clutter
+	// and configuration backups every lived-in host has.
+	s.backupConfig("/etc/ssh/sshd_config", "/etc/ssh/sshd_config.bak", "#", "before PermitRootLogin was enabled")
+	s.backupConfig("/MPTN/ETC/INETD.LST", "/MPTN/ETC/INETD.BAK", "#", "before ftp was added")
+	s.backupConfig("/STARTUP.CMD", "/STARTUP.BAK", "REM", "copy kept before adding sshd")
 	s.putFile("/home/operator/CHECKLST.TXT", "operator", "users", 0o644, epochRecent,
 		"Weekly:\r\n"+
-			"  [x] pstat - HOSTLINK.EXE running, 6 threads\r\n"+
+			"  [x] C:\\PROGRAMS\\HOSTLINK\\CHKLINK.CMD\r\n"+
 			"  [x] netstat -s - session to as400 ESTABLISHED\r\n"+
-			"  [ ] clear \\PROGRAMS\\HOSTLINK\\SPOOL older than 14 days\r\n"+
+			"  [ ] C:\\PROGRAMS\\HOSTLINK\\CLEANSPL.CMD (Mondays)\r\n"+
 			"  [ ] copy \\var\\log\\hostlink.log to the share before it rotates\r\n")
 	s.putFile("/PROGRAMS/HOSTLINK/HOSTLINK.BAK", "root", "root", 0o644, epochInstall,
-		"[Host]\r\nAddress=10.42.8.4\r\nPort=8471\r\nUser=HLNKSVC\r\n\r\n[Log]\r\nLevel=4\r\n")
-	for i := range 3 {
-		s.putFile(fmt.Sprintf("/PROGRAMS/HOSTLINK/SPOOL/%07d.SPL", 1204+i), "posadmin", "users", 0o644, epochToday,
-			fmt.Sprintf("HL01 %04d LOT%06d QTY%04d OK\r\n", 1204+i, 418000+s.rng.IntN(999), 10+s.rng.IntN(400)))
-	}
-	s.prependOrPut("/var/log/messages", "root", "root", 0o644, epochToday, fmt.Sprintf(
-		"%s %s sshd[%d]: Accepted password for jkrueger from %s port 51022 ssh2\n",
-		s.now.Add(-4*time.Hour).Format(time.Stamp), s.host, 40+s.rng.IntN(20), s.jumpIP))
-	s.seedSSHKnownHosts("/home/jkrueger/.ssh", "jkrueger", "users", []string{s.peerIP(5), s.peerIP(31)})
+		"[Host]\r\nAddress="+s.peerIP(4)+"\r\nPort=8471\r\nUser=HLNKSVC\r\n\r\n[Log]\r\nLevel=4\r\n")
+	s.putFile("/home/svcftp/LABELS.LST", "svcftp", "users", 0o644, epochToday, fmt.Sprintf(
+		"LOT%06d.LBL queued %s\r\n", 418000+s.rng.IntN(999), s.now.Add(-3*time.Hour).Format("2006-01-02 15:04")))
+	s.seedSSHKnownHosts("/home/jkrueger/.ssh", "jkrueger", "users", []string{s.peerIP(5), s.peerIP(31), "mesgw01"})
+	s.putFile("/var/temp/netstat.txt", "operator", "users", 0o644, epochRecent,
+		"saved netstat -s output for JK: 8471 session was up at 06:05\r\n")
+	s.putFile("/var/temp/CONFIG.TMP", "root", "root", 0o644, epochMaint, "REM scratch copy while editing CONFIG.SYS\r\nSET TZ=UTC0\r\n")
 }

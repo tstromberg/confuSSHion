@@ -45,7 +45,8 @@ func cmdDu(_ context.Context, s *session, args []string, sio stdio) string {
 			size = 0
 			names, _ := s.fsys.ReadDir(p) //nolint:errcheck // an unreadable directory counts as empty
 			for _, name := range names {
-				if seen++; seen < maxWalk {
+				seen++
+				if seen < maxWalk {
 					size += walk(path.Join(shown, name), false)
 				}
 			}

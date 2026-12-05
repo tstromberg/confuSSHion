@@ -26,13 +26,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
-	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -1033,7 +1033,7 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		},
 		{
 			name: "arcaos", persona: arcaEnv, user: "root",
-			check: sshExecCheck{cmd: cmd, wantErr: "SYS1041: The name df is not recognized", wantRC: 0},
+			check: sshExecCheck{cmd: cmd, wantOut: "20.0G", wantRC: 0},
 		},
 	}
 	for _, tc := range cases {
@@ -1115,6 +1115,8 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 		{name: "haiku", user: "user", persona: mustPersona(haiku.New(nil, haiku.Config{}))},
 		{name: "aix", user: "root", persona: mustPersona(aix73.New(nil, aix73.Config{}))},
 		{name: "ultrix", user: "root", persona: mustPersona(ultrix.New(nil, ultrix.Config{}))},
+		// jkrueger's login shell is bash; the other ArcaOS accounts get CMD.EXE.
+		{name: "arcaos", user: "jkrueger", persona: mustPersona(arcaos.New(nil, arcaos.Config{}))},
 	}
 
 	origHostKey := *hostKeyFlag

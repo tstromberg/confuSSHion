@@ -96,7 +96,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		View:     view,
 		Proto:    proto,
 		MoreURL:  "/sessions?" + moreQ.Encode(),
-		Protos:   protocols,
+		Protos:   []string{"ssh", "telnet", "http", "postgres", "docker"},
 		Cards:    s.cards(r.Context(), sessions),
 	})
 }

@@ -34,15 +34,16 @@ func (h *hostProc) crontab(args []string) int {
 }
 
 func (h *hostProc) grep(args []string) int {
-	flags := ""
+	var set strings.Builder
 	var rest []string
 	for _, a := range args {
 		if len(a) > 1 && a[0] == '-' && len(rest) == 0 {
-			flags += a[1:]
+			set.WriteString(a[1:])
 			continue
 		}
 		rest = append(rest, a)
 	}
+	flags := set.String()
 	if len(rest) == 0 {
 		wprint(h.err, "Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n")
 		return 2

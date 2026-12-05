@@ -317,31 +317,6 @@ func templateFuncs(assetVer string) template.FuncMap {
 		},
 		"badgeLabel": badges.BadgeLabel,
 		"badgeDesc":  badges.BadgeDescription,
-		"badgeReason": func(badge string, sess *store.Session) string {
-			if sess == nil {
-				return badges.BadgeDescription(badge)
-			}
-			switch badge {
-			case "PASSWORD-CRIME":
-				if sess.Password != "" {
-					return fmt.Sprintf("logged in with common default password %q", sanitizeOneLine(sess.Password, 32))
-				}
-			case "WRONG-ARCH":
-				if sess.OS != "" {
-					return fmt.Sprintf("ran Linux/x86 commands on %s", sess.OS)
-				}
-			case "BOT-VS-LLM":
-				if sess.LLMCalls > 0 {
-					return fmt.Sprintf("kept interacting with the LLM fallback (%d calls)", sess.LLMCalls)
-				}
-			case "LOOT-DONOR":
-				if len(sess.Samples) > 0 {
-					return fmt.Sprintf("dropped %d file(s) captured for analysis", len(sess.Samples))
-				}
-			default:
-			}
-			return badges.BadgeDescription(badge)
-		},
 		"verdictClass": func(outcome string) string {
 			switch strings.ToLower(strings.TrimSpace(outcome)) {
 			case "hostile", "bad", "critical", "high":

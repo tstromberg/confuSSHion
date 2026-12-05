@@ -27,7 +27,7 @@ import (
 
 const (
 	// DefaultSSHBanner is Debian 13's OpenSSH, which the host runs.
-	DefaultSSHBanner = "SSH-2.0-OpenSSH_10.0p2 Debian-5"
+	DefaultSSHBanner = "SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4"
 
 	defaultHostname = "virgil"
 	defaultIPv4     = "10.20.6.66"
@@ -45,6 +45,9 @@ const (
 	firstCommandPID = 9 // after ndb/cs, which the site profile starts
 
 	dynamicUID = 1004 // the first uid after the node's own accounts
+
+	// uptime is how long the host has been up when the node is built.
+	uptime = (23*24 + 7) * time.Hour
 
 	// installAge is how long before the last boot the node was set up.
 	installAge = 200 * 24 * time.Hour
@@ -101,7 +104,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		cfg.Gateway = defaultGateway
 	}
 	e := &Env{
-		BootTime: time.Now().UTC().Add(-(23*24 + 7) * time.Hour),
+		BootTime: time.Now().UTC().Add(-uptime),
 		Config:   cfg,
 		Users: []env.User{
 			{Name: "root", Group: "root", Home: "/usr/root", Shell: emuShell, UID: 0, GID: 0},
@@ -141,9 +144,13 @@ func (e *Env) Info() env.Info {
 // LoginBanner implements env.LoginBannerProvider: the host's pam_motd,
 // printed by sshd before the login shell starts emu.
 func (e *Env) LoginBanner(now time.Time) string {
-	last := now.UTC().Add(-19 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	// The login auth.log records last, five hours before the node was seeded.
+	last := now.UTC()
+	if seeded := e.BootTime.Add(uptime - 5*time.Hour); seeded.Before(last) {
+		last = seeded
+	}
 	return fmt.Sprintf("Linux %s %s %s x86_64\n%s\nLast login: %s from %s\n",
-		e.Config.Hostname, release, kversion, stockDebianMOTD, last, e.jumpIP())
+		e.Config.Hostname, release, kversion, stockDebianMOTD, last.Format("Mon Jan _2 15:04:05 2006"), e.jumpIP())
 }
 
 // jumpIP is the admins' jump host, from which logins come.
@@ -533,6 +540,7 @@ func synthesizeTree(nodes map[string]*vfs.Node, now time.Time) {
 	text("/usr/inferno/lib/plumbing", 0o664, "# these are in order from most specific to least,\n# since first rule that fires wins.\n")
 	text("/NOTICE", 0o664, "Inferno® Copyright © 1996-1999 Lucent Technologies Inc.  All rights reserved.\n"+
 		"Inferno Copyright © 2001-2015 Vita Nuova Holdings Limited.  All rights reserved.\n")
+	text("/man/1/ls", 0o664, ".TH LS 1\n.SH NAME\nls, lc \\- list files\n")
 	for _, d := range []string{"/appl/cmd", "/fonts/lucidasans", "/icons", "/man/1", "/keydb", "/mnt", "/n/remote", "/services/logs"} {
 		put(d, &vfs.Node{Mode: fs.ModeDir | 0o775, Owner: emuOwner, Group: emuOwner, MTime: now})
 	}
@@ -554,7 +562,8 @@ sh/mpexpr sh/regex sh/sexprs sh/sh sh/shmk sh/std sh/string sh/test sh/tk auth/f
 
 // disScripts are the pinned tree's shell scripts in /dis.
 var disScripts = map[string]string{
-	"lc": "#!/dis/sh\nls -p $* | mc\n",
+	"lc":  "#!/dis/sh\nls -p $* | mc\n",
+	"man": "#!/dis/sh.dis\n",
 	"broke": "#!/dis/sh.dis\nload std\nif {~ $#* 1} {U=$1} {U=`{cat /dev/user}}\n" +
 		"ps | sed -n -e '/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+'$U'.*broken/s%^[ \t]*([0-9]+)[ \t]+.*([^ \t]+)$%echo kill>/prog/\\1/ctl # &%p'\n",
 	"shutdown": "#!/dis/sh\nload std\nx=$*\n" +

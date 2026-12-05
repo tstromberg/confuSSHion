@@ -85,6 +85,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	run := func(method, user, cmd string) (string, string) {
 		tripped = true
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
+		if strings.TrimSpace(cmd) == "" {
+			return "", ""
+		}
 		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
 		return res.Stdout, res.Stderr
 	}

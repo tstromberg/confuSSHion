@@ -24,32 +24,8 @@
     <table class="rows board"><tbody>{{range $s.TopMissingCmds}}<tr><td><a href="/sessions?q={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> <span class="muted">{{.Sublabel}}</span></td><td class="bar">{{bar .Percent 10}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
   <section>
-    <h2>USERNAMES</h2>
-    <table class="rows board"><tbody>{{range $s.TopUsers}}<tr><td><a href="/sessions?user={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>PASSWORDS</h2>
-    <table class="rows board"><tbody>{{range $s.TopPasswords}}<tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>ARTISANAL ONE-OFF PASSWORDS</h2>
-    <table class="rows board"><tbody>{{range $s.ArtisanalPasswords}}<tr><td><a href="/sessions?password={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="muted">{{cleanLine .Sublabel}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>MOST PERSISTENT IPS</h2>
-    <table class="rows board"><tbody>{{range $s.TopIPs}}<tr><td><a href="/ip/{{.Label}}">{{.Label}}</a></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
     <h2>FAVORITE VICTIMS</h2>
     <table class="rows board"><tbody>{{range $s.VictimLeaderboard}}<tr><td><a href="/host/{{pesc .Label}}">{{.Label}}</a> <span class="muted">{{.Sublabel}}</span></td><td class="num">{{.Count}}</td><td class="num muted">{{.Extra}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>CLIENTS</h2>
-    <table class="rows board"><tbody>{{range $s.TopClients}}<tr><td><a href="/sessions?client={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="bar">{{bar .Percent 10}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>NOTES</h2>
-    <table class="rows board"><tbody>{{range $s.TopBadges}}<tr><td><a href="/sessions?badge={{qesc .Label}}">{{badgeLabel .Label}}</a> <span class="muted">{{badgeDesc .Label}}</span></td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
   </section>
 </div>
 

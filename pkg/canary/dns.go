@@ -309,6 +309,8 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"EXIT\r\n",
 			dnsHost(domain, "hl-backup", "arcaos"),
 		))
+		putText(dst, "/home/operator/BACKUP.FTP", "operator", "users", 0o600,
+			"user hlspool H0stl1nk_Spl_26!\r\nbinary\r\nprompt\r\nmput *.SPL\r\nquit\r\n")
 
 	case "plan9", "inferno":
 		addLucentDNSDecoys(dst, info.Name, domain)
@@ -386,6 +388,12 @@ type dnsAuthKeyTarget struct {
 }
 
 var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
+	"inferno": {
+		{
+			path: "/n/local/home/inferno/.ssh/authorized_keys", owner: "inferno", group: "inferno",
+			role: "authkey", tag: "inferno", user: "inferno", withFrom: true,
+		},
+	},
 	"ubuntu-amd64": {
 		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "ubuntu", user: "ops", withFrom: true},
 		{path: "/home/mlops/.ssh/authorized_keys", owner: "mlops", group: "mlops", role: "authkey", tag: "ubuntu", user: "mlops", withFrom: true},
@@ -474,7 +482,10 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 	},
 	"arcaos": {
 		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "arcaos", user: "jkrueger", withFrom: true},
-		{path: "/home/jkrueger/.ssh/authorized_keys", owner: "jkrueger", group: "users", role: "authkey", tag: "arcaos", user: "jkrueger", withFrom: true},
+		{
+			path: "/home/jkrueger/.ssh/authorized_keys", owner: "jkrueger", group: "users",
+			role: "authkey", tag: "arcaos", user: "jkrueger", withFrom: true,
+		},
 	},
 	"ultrix": {
 		{path: "/usr/users/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "ultrix", user: "ops", withFrom: true},
@@ -614,7 +625,10 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 		{path: "/home/ops/.netrc", owner: "ops", group: "users", role: "ftp-archive", tag: "netbsd", login: "vaxarch", decoyVal: "Vax_Arch_2026!"},
 	},
 	"arcaos": {
-		{path: "/home/operator/.netrc", owner: "operator", group: "users", role: "ftp-spool", tag: "arcaos", login: "hlspool", decoyVal: "H0stl1nk_Spl_26!"},
+		{
+			path: "/home/operator/.netrc", owner: "operator", group: "users",
+			role: "ftp-spool", tag: "arcaos", login: "hlspool", decoyVal: "H0stl1nk_Spl_26!",
+		},
 	},
 	"ultrix": {
 		{

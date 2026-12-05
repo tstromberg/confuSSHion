@@ -16,19 +16,20 @@ import (
 // CMD.EXE; kLIBC resolves a rooted path on the current drive, C:.
 const osShell = "/OS2/CMD.EXE"
 
-// installed is when ArcaOS 5.1.2 was installed on this machine.
-var installed = time.Date(2026, 3, 19, 14, 22, 0, 0, time.UTC)
-
 // homes are the accounts with home directories, and their owners.
 var homes = []struct{ dir, owner string }{
 	{"/root", "root"},
 	{"/home/operator", "operator"},
 	{"/home/jkrueger", "jkrueger"},
 	{"/home/posadmin", "posadmin"},
+	{"/home/mhoang", "mhoang"},
+	{"/home/tbecker", "tbecker"},
+	{"/home/svcftp", "svcftp"},
 }
 
-// applyPersona adds the ArcaOS boot volume to nodes.
-func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+// applyPersona adds the ArcaOS boot volume, as it stands at now, to nodes.
+func (e *Env) applyPersona(nodes map[string]*vfs.Node, now time.Time) {
+	installedAt := installed(e.BootTime)
 	var dir func(p string)
 	dir = func(p string) {
 		if _, ok := nodes[p]; ok {
@@ -37,12 +38,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		if p != "/" {
 			dir(path.Dir(p))
 		}
-		nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: installed, Size: 4096}
+		nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: installedAt, Size: 4096}
 	}
 	file := func(p, body string) {
 		dir(path.Dir(p))
 		data := []byte(body)
-		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: installed, Data: data, Size: int64(len(data))}
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: installedAt, Data: data, Size: int64(len(data))}
 	}
 	// OS/2 text files end lines with CR LF.
 	text := func(p string, lines ...string) {
@@ -52,7 +53,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		dir(path.Dir(p))
 		sz := realisticSize(p, minSz, maxSz)
 		nodes[p] = &vfs.Node{
-			Mode: 0o755, Owner: "root", Group: "root", MTime: installed,
+			Mode: 0o755, Owner: "root", Group: "root", MTime: installedAt,
 			Source: paddedReader{head: lxHeader, size: sz}, Size: sz,
 		}
 	}
@@ -81,6 +82,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		`DETACH C:\usr\sbin\sshd.exe`,
 		`CD \PROGRAMS\HOSTLINK`,
 		`DETACH HOSTLINK.EXE /SERVICE /INI:HOSTLINK.INI`,
+		`CD \`,
 		"EXIT")
 
 	for _, b := range binaries {
@@ -180,6 +182,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		`Directory=C:\PROGRAMS\HOSTLINK\SPOOL`,
 		"Retain=14",
 		"",
+		"[MES]",
+		"Listen=5150",
+		"",
 		"[Log]",
 		`File=C:\var\log\hostlink.log`,
 		"Level=2")
@@ -190,8 +195,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"nobody:*:65534:65534:Nobody:/:/@unixroot/usr/bin/false\n"+
 		"operator:x:1000:100:Plant Operations:/home/operator:"+osShell+"\n"+
 		"jkrueger:x:1001:100:Jens Krueger:/home/jkrueger:/@unixroot/usr/bin/bash\n"+
-		"posadmin:x:1002:100:Host Link Service:/home/posadmin:"+osShell+"\n")
-	file("/etc/group", "root:x:0:root\nsshd:x:74:\nusers:x:100:operator,jkrueger,posadmin\nnobody:x:65534:\n")
+		"posadmin:x:1002:100:Host Link Service:/home/posadmin:"+osShell+"\n"+
+		"mhoang:x:1003:100:Minh Hoang:/home/mhoang:/@unixroot/usr/bin/bash\n"+
+		"tbecker:x:1004:100:Tanja Becker:/home/tbecker:"+osShell+"\n"+
+		"svcftp:x:1005:100:MES label drop:/home/svcftp:/@unixroot/usr/bin/false\n")
+	file("/etc/group", "root:x:0:root\nsshd:x:74:\nusers:x:100:operator,jkrueger,posadmin,mhoang,tbecker,svcftp\nnobody:x:65534:\n")
 	file("/etc/profile", "export PATH=/usr/local/bin:/usr/bin:/usr/sbin\nexport PS1='\\s-\\v\\$ '\n")
 	file("/etc/ssh/sshd_config", "# OpenSSH for OS/2 (bitwiseworks RPM)\n"+
 		"Port 22\n"+
@@ -205,23 +213,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"Subsystem sftp /@unixroot/usr/libexec/sftp-server\n")
 	file("/etc/ssh/ssh_config", "Host *\n    StrictHostKeyChecking ask\n")
 	file("/var/run/sshd.pid", "9\n")
-	file("/var/log/messages", fmt.Sprintf(
-		"%s %s syslogd: restart\n"+
-			"%s %s sshd[9]: Server listening on 0.0.0.0 port 22.\n",
-		e.BootTime.Format(time.Stamp), e.Config.Hostname,
-		e.BootTime.Add(40*time.Second).Format(time.Stamp), e.Config.Hostname))
-	text("/var/log/hostlink.log",
-		e.BootTime.Add(time.Minute).Format("2006-01-02 15:04:05")+" HOSTLINK 3.2 started, session AS400 connected",
-		e.BootTime.Add(26*time.Hour).Format("2006-01-02 15:04:05")+" spool: 1,204 records forwarded")
-	file("/home/jkrueger/.bash_history", "cd /usr/bin\nls\nrpm -qa | grep openssh\nyum update openssh\n"+
-		"cat /etc/ssh/sshd_config\nexit\n")
-	nodes["/home/jkrueger/.bash_history"].Owner = "jkrueger"
-	nodes["/home/jkrueger/.bash_history"].Mode = 0o600
-	text("/home/operator/NOTES.TXT",
-		"- HOSTLINK spool cleared on Mondays (see \\PROGRAMS\\HOSTLINK\\SPOOL)",
-		"- telnet kept for the MES terminals; ssh for everything else",
-		"- do NOT apply the E1000E driver update before the plant shutdown")
-	nodes["/home/operator/NOTES.TXT"].Owner = "operator"
+	e.history(nodes, dir, now)
 }
 
 // binaries are the executables, drivers and libraries on the boot volume,
@@ -233,6 +225,12 @@ var binaries = []struct {
 	{"/OS2/CMD.EXE", 90_000, 110_000},
 	{"/OS2/PMSHELL.EXE", 20_000, 40_000},
 	{"/OS2/SYSLEVEL.EXE", 20_000, 30_000},
+	{"/OS2/FIND.EXE", 8_000, 16_000},
+	{"/OS2/MORE.COM", 6_000, 12_000},
+	{"/OS2/SORT.EXE", 8_000, 16_000},
+	{"/OS2/ATTRIB.EXE", 10_000, 20_000},
+	{"/OS2/CHKDSK.COM", 12_000, 24_000},
+	{"/OS2/XCOPY.EXE", 30_000, 50_000},
 	{"/OS2/PSTAT.EXE", 30_000, 50_000},
 	{"/OS2/JFS.IFS", 260_000, 300_000},
 	{"/OS2/SYSTEM/HARDERR.EXE", 8_000, 16_000},

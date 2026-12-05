@@ -15,12 +15,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
-	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -488,7 +488,7 @@ func TestAllPersonasHaveGuessableAndDynamicLogins(t *testing.T) {
 		},
 		"inferno": {
 			build:        func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) },
-			builtinUsers: []string{"inferno", "root", "admin"},
+			builtinUsers: []string{"inferno", "root", "dbarrett", "akaur"},
 			wantDynHome:  "/usr/claude",
 		},
 		"openvms": {
