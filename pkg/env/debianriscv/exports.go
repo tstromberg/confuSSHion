@@ -2,6 +2,8 @@ package debianriscv
 
 import (
 	"context"
+	"io/fs"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -93,6 +95,18 @@ func CmdWhich(ctx context.Context, proc *shell.Proc) int {
 // CmdGNUWhich handles GNU which(1) (prints "no <cmd> in (...)" to stderr when missing).
 func CmdGNUWhich(ctx context.Context, proc *shell.Proc) int {
 	return cmdWhichGNU(ctx, proc)
+}
+
+// FormatPOSIXMode formats an fs.FileMode as a standard 10-char POSIX ls mode
+// string (using lowercase 'l' for symlinks rather than Go's 'L').
+func FormatPOSIXMode(mode fs.FileMode) string {
+	return formatPOSIXMode(mode)
+}
+
+// FormatPrettyUptime formats a duration in procps-ng `uptime -p` style
+// (e.g. "up 3 weeks, 6 days, 9 hours, 3 minutes").
+func FormatPrettyUptime(dur time.Duration) string {
+	return formatPrettyUptime(dur)
 }
 
 // RunSystemctl executes systemctl(1) against the provided host and unit list.

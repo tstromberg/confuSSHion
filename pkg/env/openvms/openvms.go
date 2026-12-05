@@ -55,8 +55,10 @@ type Env struct {
 }
 
 var (
-	_ env.Persona     = (*Env)(nil)
-	_ env.ShellRunner = (*Env)(nil)
+	_ env.Persona             = (*Env)(nil)
+	_ env.ShellRunner         = (*Env)(nil)
+	_ env.AccountProvisioner  = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
 )
 
 // New builds a VSI OpenVMS V9.2-3 x86_64 persona.
@@ -79,14 +81,14 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,
-		MOTD: fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
-			"    Last interactive login on %s\r\n\r\n",
-			vmsVersion, formatVMSTimeLong(now.Add(-6*time.Hour))),
 		Users: []env.User{
 			{Name: "SYSTEM", Group: "SYSTEM", Home: "/SYS$SYSROOT/SYSMGR", Shell: "DCL", UID: 1, GID: 1},
 			{Name: "OPS", Group: "USERS", Home: "/DSA0/USERS/OPS", Shell: "DCL", UID: 200, GID: 200},
+			{Name: "ADMIN", Group: "SYSTEM", Home: "/DSA0/USERS/ADMIN", Shell: "DCL", UID: 201, GID: 1},
+			{Name: "TEST", Group: "USERS", Home: "/DSA0/USERS/TEST", Shell: "DCL", UID: 202, GID: 200},
 		},
 	}
+	e.MOTD = e.LoginBanner(now)
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
@@ -114,15 +116,31 @@ func (e *Env) Info() env.Info {
 	}
 }
 
+// LoginBanner implements env.LoginBannerProvider by rendering the VSI OpenVMS
+// interactive welcome banner with a dynamic "Last interactive login" timestamp.
+func (*Env) LoginBanner(now time.Time) string {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
+		"    Last interactive login on %s\r\n\r\n",
+		vmsVersion, formatVMSTimeLong(now.UTC().Add(-6*time.Hour)))
+}
+
 // Prompt implements env.Persona.
 func (*Env) Prompt(_, _ string) string { return "$ " }
 
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
+	usr, _ := e.LookupPersonaUser(user)
+	sysLogin := "SYS$SYSROOT:[SYSMGR]"
+	if usr.Home != "" && usr.Home != "/SYS$SYSROOT/SYSMGR" {
+		sysLogin = vfsToVMS(usr.Home)
+	}
 	return map[string]string{
 		"SYS$NODE":  strings.ToUpper(e.Config.Hostname) + "::",
-		"SYS$LOGIN": "SYS$SYSROOT:[SYSMGR]",
-		"USER":      strings.ToUpper(user),
+		"SYS$LOGIN": sysLogin,
+		"USER":      strings.ToUpper(usr.Name),
 	}
 }
 
@@ -136,11 +154,44 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 			return u, true
 		}
 	}
-	upper := strings.ToUpper(name)
+	upper := strings.ToUpper(strings.TrimSpace(name))
 	if upper == "" {
 		upper = "SYSTEM"
 	}
-	return env.User{Name: upper, Group: "USERS", Home: "/DSA0/USERS/" + upper, Shell: "DCL", UID: 201, GID: 200}, true
+	return env.User{Name: upper, Group: "USERS", Home: "/DSA0/USERS/" + upper, Shell: "DCL", UID: 250, GID: 200}, false
+}
+
+// ProvisionUser implements env.AccountProvisioner by creating the OpenVMS user
+// login directory under DSA0:[USERS.<USER>] and registering the account in
+// SYS$SYSTEM:SYSUAF.DAT in the per-IP VFS overlay.
+func (*Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	upper := strings.ToUpper(strings.TrimSpace(usr.Name))
+	if upper == "" {
+		return "/SYS$SYSROOT/SYSMGR"
+	}
+	home := "/DSA0/USERS/" + upper
+	if fsys != nil {
+		if _, err := fsys.Stat(home); err != nil {
+			_ = fsys.Mkdir(home, 0o750) //nolint:errcheck // best-effort VMS login dir
+		}
+		_ = fsys.Chown(home, upper, "USERS") //nolint:errcheck // best-effort ownership
+		const uafPath = "/SYS$SYSROOT/SYSEXE/SYSUAF.DAT"
+		if raw, err := fsys.ReadFile(uafPath); err == nil {
+			text := string(raw)
+			entry := "USER=" + upper + "\r\n"
+			if !strings.Contains(text, entry) {
+				var sb strings.Builder
+				sb.WriteString(text)
+				if text != "" && !strings.HasSuffix(text, "\n") {
+					sb.WriteString("\r\n")
+				}
+				sb.WriteString(entry)
+				_ = fsys.WriteFile(uafPath, []byte(sb.String()), 0o600, false) //nolint:errcheck // best-effort overlay update
+				_ = fsys.Chown(uafPath, "SYSTEM", "SYSTEM")                    //nolint:errcheck // preserve SYSTEM ownership
+			}
+		}
+	}
+	return home
 }
 
 // LookupPersonaUID implements env.Persona.
@@ -221,7 +272,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, d := range []string{
 		"/", "/SYS$SYSROOT", "/SYS$SYSROOT/SYSMGR", "/SYS$SYSROOT/SYSEXE", "/SYS$SYSROOT/SYSCOMMON",
-		"/DSA0", "/DSA0/USERS", "/DSA0/USERS/SYSTEM", "/DSA0/USERS/OPS",
+		"/DSA0", "/DSA0/USERS", "/DSA0/USERS/SYSTEM", "/DSA0/USERS/OPS", "/DSA0/USERS/ADMIN", "/DSA0/USERS/TEST",
 	} {
 		putDir(d)
 	}
@@ -244,7 +295,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"$ SET TERMINAL/INQUIRE\r\n"+
 			"$ EXIT\r\n")
 	putFile("/SYS$SYSROOT/SYSMGR/WELCOME.TXT",
-		"VSI OpenVMS "+vmsVersion+" on node "+strings.ToUpper(e.Config.Hostname)+"\r\n")
+		"\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version "+vmsVersion+"\r\n"+
+			"    VSI OpenVMS "+vmsVersion+" on node "+strings.ToUpper(e.Config.Hostname)+"\r\n")
 	putFile("/DSA0/USERS/SYSTEM/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 	putFile("/DSA0/USERS/OPS/LOGIN.COM", "$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n")
 

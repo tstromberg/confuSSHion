@@ -66,7 +66,10 @@ type Env struct {
 	Units      []debianriscv.Unit
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds an Ubuntu 24.04.5 LTS x86_64 + NVIDIA RTX 4090 persona over
 // baseNodes (loaded from the official ubuntu-base-24.04.5-base-amd64.tar.gz or
@@ -89,22 +92,6 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		Config:   cfg,
 		BootTime: boot,
-		MOTD: fmt.Sprintf(
-			"Welcome to Ubuntu 24.04.5 LTS (GNU/Linux %s x86_64)\n\n"+
-				" * Documentation:  https://help.ubuntu.com\n"+
-				" * Management:     https://landscape.canonical.com\n"+
-				" * Support:        https://ubuntu.com/pro\n\n"+
-				" System information as of %s\n\n"+
-				"  System load:  0.14               Processes:             184\n"+
-				"  Usage of /:   14.2%% of 937.34GB  Users logged in:       1\n"+
-				"  Memory usage: 6%%                 IPv4 address for eno1: %s\n"+
-				"  Swap usage:   0%%\n\n"+
-				"Last login: %s from 10.32.4.2\n",
-			kernelRelease,
-			time.Now().UTC().Format("Mon Jan _2 15:04:05 UTC 2006"),
-			cfg.IPv4,
-			time.Now().UTC().Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
-		),
 		Units: []debianriscv.Unit{
 			{
 				Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running",
@@ -133,6 +120,8 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		},
 	}
 
+	e.MOTD = e.LoginBanner(time.Now().UTC())
+
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
@@ -149,6 +138,37 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 
 // FQDN returns hostname.domain.
 func (e *Env) FQDN() string { return e.Config.Hostname + "." + e.Config.Domain }
+
+// dynamicMOTD renders the Ubuntu 24.04.5 LTS pam_motd output stored in
+// /run/motd.dynamic (excluding the PAM Last login line).
+func (e *Env) dynamicMOTD(now time.Time) string {
+	now = now.UTC()
+	return fmt.Sprintf(
+		"Welcome to Ubuntu 24.04.5 LTS (GNU/Linux %s x86_64)\n\n"+
+			" * Documentation:  https://help.ubuntu.com\n"+
+			" * Management:     https://landscape.canonical.com\n"+
+			" * Support:        https://ubuntu.com/pro\n\n"+
+			" System information as of %s\n\n"+
+			"  System load:  0.14               Processes:             184\n"+
+			"  Usage of /:   14.2%% of 937.34GB  Users logged in:       1\n"+
+			"  Memory usage: 6%%                 IPv4 address for eno1: %s\n"+
+			"  Swap usage:   0%%\n\n"+
+			"Expanded Security Maintenance for Applications is not enabled.\n\n"+
+			"0 updates can be applied immediately.\n",
+		kernelRelease,
+		now.Format("Mon Jan _2 15:04:05 UTC 2006"),
+		e.Config.IPv4,
+	)
+}
+
+// LoginBanner implements env.LoginBannerProvider.
+func (e *Env) LoginBanner(now time.Time) string {
+	now = now.UTC()
+	return e.dynamicMOTD(now) + fmt.Sprintf("\nLast login: %s from %s\n",
+		now.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
+		env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2"),
+	)
+}
 
 // Info implements env.Persona.
 func (e *Env) Info() env.Info {

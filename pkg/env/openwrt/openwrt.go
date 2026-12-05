@@ -44,6 +44,15 @@ const (
 	cpuModelName    = "MIPS 1004Kc V2.15"
 	cpuCores        = 4
 	memTotalKB      = 254784
+
+	openwrtBanner = "  _______                     ________        __\n" +
+		" |       |.-----.-----.-----.|  |  |  |.----.|  |_\n" +
+		" |   -   ||  _  |  -__|     ||  |  |  ||   _||   _|\n" +
+		" |_______||   __|_____|__|__||________||__|  |____|\n" +
+		"          |__| W I R E L E S S   F R E E D O M\n" +
+		" -----------------------------------------------------\n" +
+		" OpenWrt " + openwrtVersion + ", " + openwrtRevision + "\n" +
+		" -----------------------------------------------------\n"
 )
 
 // Config controls OpenWrt router identity and runtime parameters.
@@ -68,7 +77,10 @@ type Env struct {
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds an OpenWrt 24.10.1 mipsel persona over baseNodes (loaded from
 // openwrt-24.10.1-malta-le-default-rootfs.tar.gz or a synthetic test map).
@@ -93,17 +105,8 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		Config:   cfg,
 		BootTime: boot,
-		MOTD: "\n\n" +
-			"BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) built-in shell (ash)\n\n" +
-			"  _______                     ________        __\n" +
-			" |       |.-----.-----.-----.|  |  |  |.----.|  |_\n" +
-			" |   -   ||  _  |  -__|     ||  |  |  ||   _||   _|\n" +
-			" |_______||   __|_____|__|__||________||__|  |____|\n" +
-			"          |__| W I R E L E S S   F R E E D O M\n" +
-			" -----------------------------------------------------\n" +
-			" OpenWrt " + openwrtVersion + ", " + openwrtRevision + "\n" +
-			" -----------------------------------------------------\n",
 	}
+	e.MOTD = e.LoginBanner(time.Now().UTC())
 
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
@@ -117,6 +120,13 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+// LoginBanner implements env.LoginBannerProvider.
+// OpenWrt Dropbear + BusyBox ash displays the BusyBox banner followed by
+// /etc/banner (with no Last login line).
+func (*Env) LoginBanner(_ time.Time) string {
+	return "BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) built-in shell (ash)\n\n" + openwrtBanner
 }
 
 // Info implements env.Persona.
@@ -136,10 +146,15 @@ func (e *Env) Info() env.Info {
 // Prompt implements env.Persona.
 func (e *Env) Prompt(user, cwd string) string {
 	displayDir := cwd
-	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
-		if cwd == usr.Home {
+	usr, _ := e.LookupPersonaUser(user)
+	home := usr.Home
+	if home == "" && user != "" {
+		home = "/home/" + user
+	}
+	if home != "" {
+		if cwd == home {
 			displayDir = "~"
-		} else if after, cut := strings.CutPrefix(cwd, usr.Home+"/"); cut {
+		} else if after, cut := strings.CutPrefix(cwd, home+"/"); cut {
 			displayDir = "~/" + after
 		}
 	}
@@ -171,12 +186,15 @@ func (e *Env) InitialEnv(user string) map[string]string {
 
 // LookupPersonaUser implements env.Persona.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
+	if name == "" {
+		return env.User{Name: "root", Group: "root", Home: "/root", Shell: "/bin/ash", UID: 0, GID: 0}, false
+	}
 	for _, u := range e.Users {
 		if u.Name == name {
 			return u, true
 		}
 	}
-	return env.User{Name: name, Group: "root", Home: "/root", Shell: "/bin/ash", UID: 0, GID: 0}, false
+	return env.User{Name: name, Group: name, Home: "/home/" + name, Shell: "/bin/ash", UID: 1500, GID: 1500}, false
 }
 
 // LookupPersonaUID implements env.Persona.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -98,5 +99,277 @@ func TestFedoraAntiVMProbe(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("probe output missing %q\nfull output:\n%s", want, got)
 		}
+	}
+}
+
+func TestFedoraStorageAndDeviceConsistency(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	runCmd := func(s *shell.Shell, ob, eb *bytes.Buffer, cmd string) (int, string, string) {
+		ob.Reset()
+		eb.Reset()
+		c := s.RunCommand(t.Context(), cmd)
+		return c, ob.String(), eb.String()
+	}
+
+	// Verify /dev major:minor and symlinks.
+	for _, wantDev := range []struct {
+		path         string
+		major, minor int
+	}{
+		{"/dev/null", 1, 3},
+		{"/dev/zero", 1, 5},
+		{"/dev/random", 1, 8},
+		{"/dev/urandom", 1, 9},
+		{"/dev/tty", 5, 0},
+		{"/dev/nvme0", 242, 0},
+		{"/dev/nvme0n1", 259, 0},
+		{"/dev/nvme0n1p1", 259, 1},
+		{"/dev/nvme0n1p2", 259, 2},
+		{"/dev/nvme0n1p3", 259, 3},
+		{"/dev/dm-0", 253, 0},
+		{"/dev/zram0", 252, 0},
+	} {
+		st, statErr := fsys.Stat(wantDev.path)
+		if statErr != nil {
+			t.Fatalf("Stat(%s): %v", wantDev.path, statErr)
+		}
+		if st.Major != wantDev.major || st.Minor != wantDev.minor {
+			t.Errorf("%s major:minor = %d:%d, want %d:%d", wantDev.path, st.Major, st.Minor, wantDev.major, wantDev.minor)
+		}
+	}
+	if link, lErr := fsys.Lstat("/dev/mapper/fedora-root"); lErr != nil || link.Target != "../dm-0" {
+		t.Errorf("/dev/mapper/fedora-root = (%v, %v), want symlink -> ../dm-0", link, lErr)
+	}
+	for _, p := range []string{
+		"/boot/efi", "/proc/modules", "/proc/cmdline", "/proc/partitions", "/proc/swaps", "/proc/filesystems",
+		"/sys/bus/pci/devices/0000:00:00.0/vendor", "/sys/bus/pci/devices/0000:01:00.0/device",
+		"/sys/bus/pci/devices/0000:02:00.0/class", "/sys/block/nvme0n1/device/model",
+	} {
+		if _, statErr := fsys.Stat(p); statErr != nil {
+			t.Errorf("missing %s: %v", p, statErr)
+		}
+	}
+
+	// BIOS version consistency between DMI sysfs and dmesg.
+	biosRaw, err := fsys.ReadFile("/sys/class/dmi/id/bios_version")
+	if err != nil {
+		t.Fatalf("ReadFile(bios_version): %v", err)
+	}
+	biosVer := strings.TrimSpace(string(biosRaw))
+	if code, stdout, _ := runCmd(sh, &outBuf, &errBuf, "dmesg"); code != 0 || !strings.Contains(stdout, "BIOS "+biosVer) {
+		t.Errorf("dmesg BIOS mismatch with /sys/class/dmi/id/bios_version (%q):\n%s", biosVer, stdout)
+	}
+
+	for _, tc := range []struct {
+		cmd   string
+		wants []string
+	}{
+		{"lsmod", []string{"nvme", "xfs", "dm_mod", "zram", "igb"}},
+		{"df -h", []string{"450G", "42G", "408G", "/boot/efi", "/tmp"}},
+		{"df -T", []string{"1K-blocks", "xfs", "ext4", "vfat", "tmpfs"}},
+		{"df -m", []string{"1M-blocks", "/dev/mapper/fedora-root"}},
+		{"df -h / /boot/efi", []string{"/dev/mapper/fedora-root", "/dev/nvme0n1p1"}},
+		{"mount", []string{"/dev/mapper/fedora-root on / type xfs", "selinuxfs on /sys/fs/selinux type selinuxfs", "/dev/nvme0n1p1 on /boot/efi type vfat"}},
+		{"lsblk", []string{"zram0", "8G", "[SWAP]", "fedora-root"}},
+		{"lsblk -f", []string{"8F2A-4C19", "64e19a8c-3b12-4d7e-a890-1c2b3d4e5f6a", "9b4c2d10-7e3a-4f8b-9c12-3d4e5f6a7b8c"}},
+		{"lsblk -p -d", []string{"/dev/nvme0n1", "/dev/zram0"}},
+		{"lspci -nn -k", []string{"1344:51c1", "Kernel driver in use: nvme", "8086:1521", "Kernel driver in use: igb"}},
+		{"fdisk -l", []string{"465.76 GiB", "976773168 sectors", "/dev/mapper/fedora-root: 450 GiB", "/dev/zram0: 8 GiB"}},
+		{"blkid", []string{`UUID="8F2A-4C19"`, `UUID="64e19a8c-3b12-4d7e-a890-1c2b3d4e5f6a"`, `TYPE="LVM2_member"`, `TYPE="xfs"`}},
+		{"findmnt", []string{"TARGET", "/boot/efi", "/sys/fs/selinux"}},
+		{"swapon --show", []string{"/dev/zram0", "partition", "100"}},
+		{"zramctl", []string{"/dev/zram0", "lzo-rle", "8G", "[SWAP]"}},
+		{"pvs", []string{"/dev/nvme0n1p3", "fedora"}},
+		{"vgs", []string{"fedora"}},
+		{"lvs", []string{"root", "fedora", "450.00g"}},
+		{"lsusb", []string{"Dell Computer Corp."}},
+	} {
+		code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, tc.cmd)
+		if code != 0 || stderr != "" {
+			t.Errorf("%q => code=%d stderr=%q stdout=%q", tc.cmd, code, stderr, stdout)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%q missing %q in:\n%s", tc.cmd, want, stdout)
+			}
+		}
+	}
+	if _, stdout, _ := runCmd(sh, &outBuf, &errBuf, "df -h / /boot/efi"); strings.Contains(stdout, "/tmp") {
+		t.Errorf("df -h / /boot/efi should filter out /tmp:\n%s", stdout)
+	}
+
+	// Non-root checks: fdisk, mount, lvs.
+	nrFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "ops", Group: "ops"}
+	var nrOut, nrErr bytes.Buffer
+	nrSh := shell.New(nrFS, 1201, "/home/ops", e.InitialEnv("ops"))
+	nrSh.Cmds = e.Commands()
+	nrSh.Stdout = &nrOut
+	nrSh.Stderr = &nrErr
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "fdisk -l"); code != 1 || !strings.Contains(stderr, "Permission denied") {
+		t.Errorf("non-root fdisk -l => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "mount /dev/nvme0n1p1 /mnt"); code != 1 || !strings.Contains(stderr, "superuser") {
+		t.Errorf("non-root mount => code=%d stderr=%q", code, stderr)
+	}
+	if code, _, stderr := runCmd(nrSh, &nrOut, &nrErr, "lvs"); code != 5 || !strings.Contains(stderr, "Permission denied") {
+		t.Errorf("non-root lvs => code=%d stderr=%q", code, stderr)
+	}
+}
+
+func TestFedoraAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	delegated := false
+	sh.Unknown = func(_ context.Context, _ *shell.Proc) int {
+		delegated = true
+		return 0
+	}
+	runCmd := func(s *shell.Shell, o, er *bytes.Buffer, cmd string) (int, string, string) {
+		o.Reset()
+		er.Reset()
+		s.RunCommand(t.Context(), cmd)
+		return s.Status, o.String(), er.String()
+	}
+
+	// which ls must resolve to /usr/bin/ls, not /usr/sbin/ls.
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, "which ls"); code != 0 || stderr != "" || stdout != "/usr/bin/ls\n" {
+		t.Errorf("which ls => code=%d out=%q err=%q, want /usr/bin/ls", code, stdout, stderr)
+	}
+	// Fedora cpuinfo awk pipeline must return CPU model without LLM fallback.
+	cmd := `cat /proc/cpuinfo 2>/dev/null | grep -m 1 'model name' | awk '{$1=$2=$3=""; sub(/^ */, ""); print}'`
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, cmd); code != 0 || stderr != "" || stdout != "AMD EPYC 7313P 16-Core Processor\n" {
+		t.Errorf("cpuinfo awk => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	// uptime -p and pidof sshd.
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, "uptime -p"); code != 0 || stderr != "" || !strings.HasPrefix(stdout, "up ") {
+		t.Errorf("uptime -p => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, "pidof sshd"); code != 0 || stderr != "" || strings.TrimSpace(stdout) == "" {
+		t.Errorf("pidof sshd => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, "du -sh /etc && printenv HOSTNAME && echo ok | tee /tmp/ft.txt"); code != 0 || stderr != "" || !strings.Contains(stdout, "fedora-srv-01") {
+		t.Errorf("fedora portable tools => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	if delegated {
+		t.Errorf("Fedora audit commands unexpectedly delegated to LLM")
+	}
+}
+
+func TestFedoraMOTDAndDynamicUser(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.5.30"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "claude", Group: "claude"}
+
+	// /run/motd.d/cockpit and /etc/issue are seeded authentically; /etc/motd does not hold Last login.
+	cockpitRaw, err := fsys.ReadFile("/run/motd.d/cockpit")
+	if err != nil {
+		t.Fatalf("ReadFile(/run/motd.d/cockpit): %v", err)
+	}
+	wantCockpit := "Web console: https://fedora-srv-01:9090/ or https://10.88.5.30:9090/\n"
+	if string(cockpitRaw) != wantCockpit {
+		t.Errorf("/run/motd.d/cockpit = %q, want %q", string(cockpitRaw), wantCockpit)
+	}
+	issueRaw, err := fsys.ReadFile("/etc/issue")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/issue): %v", err)
+	}
+	if string(issueRaw) != "\\S\nKernel \\r on an \\m (\\l)\n\n" {
+		t.Errorf("/etc/issue = %q, want stock Fedora issue", string(issueRaw))
+	}
+	if _, err := fsys.Stat("/etc/motd"); err == nil {
+		t.Errorf("/etc/motd unexpectedly seeded on Fedora 42")
+	}
+
+	// LoginBanner renders fresh timestamp, single newline before Last login, and SubnetJumpIP.
+	t1 := time.Date(2026, 7, 10, 14, 30, 0, 0, time.UTC)
+	t2 := time.Date(2026, 9, 15, 8, 15, 0, 0, time.UTC)
+	want1 := wantCockpit + "Last login: Fri Jul 10 11:30:00 2026 from 10.88.5.2\n"
+	want2 := wantCockpit + "Last login: Tue Sep 15 05:15:00 2026 from 10.88.5.2\n"
+	if got := e.LoginBanner(t1); got != want1 {
+		t.Errorf("LoginBanner(t1) = %q, want %q", got, want1)
+	}
+	if got := e.LoginBanner(t2); got != want2 {
+		t.Errorf("LoginBanner(t2) = %q, want %q", got, want2)
+	}
+
+	// Prompt collapses /home/<user> to ~ for dynamic users.
+	if got := e.Prompt("claude", "/home/claude"); got != "[claude@fedora-srv-01 ~]$ " {
+		t.Errorf("Prompt(claude, /home/claude) = %q, want %q", got, "[claude@fedora-srv-01 ~]$ ")
+	}
+	if got := e.Prompt("claude", "/home/claude/src"); got != "[claude@fedora-srv-01 src]$ " {
+		t.Errorf("Prompt(claude, /home/claude/src) = %q, want %q", got, "[claude@fedora-srv-01 src]$ ")
+	}
+	if got := e.Prompt("root", "/root"); got != "[root@fedora-srv-01 ~]# " {
+		t.Errorf("Prompt(root, /root) = %q, want %q", got, "[root@fedora-srv-01 ~]# ")
+	}
+
+	// Dynamic user propagation through ps -ef (real PPIDs), top, w, who, last, id.
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/home/claude", e.InitialEnv("claude"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	runCmd := func(cmd string) (int, string, string) {
+		outBuf.Reset()
+		errBuf.Reset()
+		code := sh.RunCommand(t.Context(), cmd)
+		return code, outBuf.String(), errBuf.String()
+	}
+
+	code, stdout, stderr := runCmd("ps -ef")
+	if code != 0 || stderr != "" {
+		t.Fatalf("ps -ef => code=%d stderr=%q", code, stderr)
+	}
+	var sawBashPPID912, sawPsPPID1200 bool
+	for line := range strings.Lines(stdout) {
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		if fields[0] == "claude" && fields[1] == "1200" && fields[2] == "912" && fields[7] == "-bash" {
+			sawBashPPID912 = true
+		}
+		if fields[0] == "claude" && fields[2] == "1200" && fields[7] == "ps" {
+			sawPsPPID1200 = true
+		}
+	}
+	if !sawBashPPID912 || !sawPsPPID1200 {
+		t.Errorf("ps -ef missing real PPIDs for claude (bash=%v, ps=%v):\n%s", sawBashPPID912, sawPsPPID1200, stdout)
+	}
+
+	if code, stdout, stderr = runCmd("top"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {
+		t.Errorf("top => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	for _, cmd := range []string{"w", "who", "last"} {
+		if code, stdout, stderr = runCmd(cmd); code != 0 || stderr != "" ||
+			!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.88.5.2") {
+			t.Errorf("%s => code=%d stderr=%q stdout=%q", cmd, code, stderr, stdout)
+		}
+	}
+	if code, stdout, stderr = runCmd("id"); code != 0 || stderr != "" || !strings.Contains(stdout, "uid=1002(claude)") {
+		t.Errorf("id => code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
 }

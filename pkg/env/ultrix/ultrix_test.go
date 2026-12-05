@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -173,5 +174,37 @@ func TestUltrix45DiskDeviceConsistency(t *testing.T) {
 		if rc := opsSh.RunCommand(context.Background(), tc.cmd); rc == 0 || !strings.Contains(errBuf.String(), tc.wantErr) {
 			t.Errorf("non-root %q: rc=%d stderr=%q, want %q", tc.cmd, rc, errBuf.String(), tc.wantErr)
 		}
+	}
+}
+
+func TestUltrixLoginBannerAndMOTD(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.0.24"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	wantMOTD := "ULTRIX V4.5 (Rev. 47) System #1: Tue Nov 14 14:22:10 EST 1995\n"
+	if e.MOTD != wantMOTD {
+		t.Errorf("MOTD = %q, want %q", e.MOTD, wantMOTD)
+	}
+	if strings.Contains(e.MOTD, "DECstation") {
+		t.Errorf("MOTD must not contain non-stock hardware line: %q", e.MOTD)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "system"}
+	gotMOTD, err := fsys.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != wantMOTD {
+		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
+	}
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	wantBanner := "Last login: Sat Dec  5 07:30:00 2026 from 10.88.0.2\n" + wantMOTD
+	if got := e.LoginBanner(now); got != wantBanner {
+		t.Errorf("LoginBanner = %q, want %q", got, wantBanner)
+	}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	if rc := sh.RunCommand(t.Context(), "who"); rc != 0 || !strings.Contains(outBuf.String(), "10.88.0.2") {
+		t.Errorf("who rc=%d out=%q err=%q, want 10.88.0.2", rc, outBuf.String(), errBuf.String())
 	}
 }

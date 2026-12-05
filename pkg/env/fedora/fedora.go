@@ -64,7 +64,10 @@ type Env struct {
 	Units      []debianriscv.Unit
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds a Fedora 42 Server x86_64 persona.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
@@ -85,8 +88,6 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,
-		MOTD: fmt.Sprintf("Web console: https://%s:9090/ or https://%s:9090/\n\nLast login: %s from 10.42.8.2\n",
-			cfg.Hostname, cfg.IPv4, time.Now().UTC().Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006")),
 		Units: []debianriscv.Unit{
 			{
 				Name: "sshd.service", Load: "loaded", Active: "active", Sub: "running",
@@ -111,6 +112,8 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		},
 	}
 
+	e.MOTD = e.LoginBanner(time.Now().UTC())
+
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
@@ -123,6 +126,20 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+func (e *Env) cockpitMOTD() string {
+	return fmt.Sprintf("Web console: https://%s:9090/ or https://%s:9090/\n", e.Config.Hostname, e.Config.IPv4)
+}
+
+// LoginBanner implements env.LoginBannerProvider.
+func (e *Env) LoginBanner(now time.Time) string {
+	now = now.UTC()
+	return fmt.Sprintf("%sLast login: %s from %s\n",
+		e.cockpitMOTD(),
+		now.Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
+		env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2"),
+	)
 }
 
 // Info implements env.Persona.
@@ -142,10 +159,17 @@ func (e *Env) Info() env.Info {
 // Prompt implements env.Persona.
 func (e *Env) Prompt(user, cwd string) string {
 	dir := path.Base(cwd)
-	if usr, ok := e.LookupPersonaUser(user); ok && cwd == usr.Home {
+	usr, _ := e.LookupPersonaUser(user)
+	home := usr.Home
+	if home == "" {
+		home = "/home/" + user
+	}
+	switch cwd {
+	case home:
 		dir = "~"
-	} else if cwd == "/" {
+	case "/":
 		dir = "/"
+	default:
 	}
 	sigil := "$"
 	if user == "root" {
@@ -165,7 +189,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"HOME":     home,
 		"USER":     user,
 		"LOGNAME":  user,
-		"PATH":     "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"PATH":     "/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin",
 		"SHELL":    "/bin/bash",
 		"TERM":     "xterm-256color",
 		"LANG":     "en_US.UTF-8",
@@ -256,9 +280,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", MTime: now, Size: 4096}
 		}
 	}
-	putFile := func(p, body string, mode fs.FileMode) {
+	putFile := func(p, body string) {
 		data := []byte(body)
-		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	stub := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00")
 	putExec := func(p string) {
@@ -271,7 +295,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld",
 		"/home", "/home/fedora", "/home/ops", "/home/knovak", "/home/tnguyen", "/root", "/root/.ssh",
-		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/systemd",
+		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/motd.d", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device", "/sys/block/dm-0", "/sys/block/zram0",
@@ -301,6 +325,49 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
+	populateDev(nodes, now)
+
+	putFile("/etc/fedora-release", "Fedora release 42 (Adams)\n")
+	putFile("/etc/redhat-release", "Fedora release 42 (Adams)\n")
+	putFile("/etc/os-release", "NAME=\"Fedora Linux\"\nVERSION=\"42 (Server Edition)\"\nID=fedora\n"+
+		"VERSION_ID=42\nPRETTY_NAME=\"Fedora Linux 42 (Server Edition)\"\n"+
+		"ANSI_COLOR=\"0;38;2;60;110;180\"\nCPE_NAME=\"cpe:/o:fedoraproject:fedora:42\"\n")
+	putFile("/etc/hostname", e.Config.Hostname+"\n")
+	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
+		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
+	putFile("/etc/resolv.conf", "nameserver 127.0.0.53\nsearch "+e.Config.Domain+"\n")
+	putFile("/etc/issue", "\\S\nKernel \\r on an \\m (\\l)\n\n")
+	putFile("/run/motd.d/cockpit", e.cockpitMOTD())
+	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
+	populateAccounts(nodes, now)
+	e.populateProcAndSys(nodes, now)
+
+	for _, name := range []string{
+		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
+		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
+		"w", "who", "last", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
+		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
+		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
+		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
+		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
+		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
+		"ss", "netstat", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+	} {
+		putExec("/usr/bin/" + name)
+	}
+	for _, name := range []string{
+		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"fdisk", "blkid", "swapon", "zramctl", "pvs", "vgs", "lvs",
+		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
+		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
+		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
+	} {
+		putExec("/usr/bin/" + name)
+	}
+}
+
+func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	for _, dev := range []struct {
 		path  string
 		mode  fs.FileMode
@@ -347,19 +414,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			MTime: now, Target: link[1], Size: int64(len(link[1])),
 		}
 	}
+}
 
-	putFile("/etc/fedora-release", "Fedora release 42 (Adams)\n", 0o644)
-	putFile("/etc/redhat-release", "Fedora release 42 (Adams)\n", 0o644)
-	putFile("/etc/os-release", "NAME=\"Fedora Linux\"\nVERSION=\"42 (Server Edition)\"\nID=fedora\n"+
-		"VERSION_ID=42\nPRETTY_NAME=\"Fedora Linux 42 (Server Edition)\"\n"+
-		"ANSI_COLOR=\"0;38;2;60;110;180\"\nCPE_NAME=\"cpe:/o:fedoraproject:fedora:42\"\n", 0o644)
-	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
-	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
-		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname), 0o644)
-	putFile("/etc/resolv.conf", "nameserver 127.0.0.53\nsearch "+e.Config.Domain+"\n", 0o644)
-	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n", 0o644)
-	populateAccounts(nodes, now)
-
+func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
+	putFile := func(p, body string, mode fs.FileMode) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
+	}
 	var cpu strings.Builder
 	const amdEpycFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
 		"clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc " +
@@ -435,30 +496,6 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"nf_tables 376832 48 - Live 0xffffffffc0020000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
-
-	for _, name := range []string{
-		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
-		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
-		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
-		"w", "who", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
-		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
-		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
-		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
-		"ss", "netstat", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
-	} {
-		putExec("/usr/bin/" + name)
-	}
-	for _, name := range []string{
-		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
-		"fdisk", "blkid", "swapon", "zramctl", "pvs", "vgs", "lvs",
-		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
-		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
-		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
-	} {
-		putExec("/usr/bin/" + name)
-	}
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
@@ -496,6 +533,8 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 		"ops:x:1001:1001:Operations:/home/ops:/bin/bash",
 		"knovak:x:1002:1002:Klara Novak:/home/knovak:/bin/bash",
 		"tnguyen:x:1003:1003:Tuan Nguyen (inactive):/home/tnguyen:/usr/sbin/nologin",
+		"admin:x:1004:1004:System Administrator:/home/admin:/bin/bash",
+		"deploy:x:1005:1005:Deployment User:/home/deploy:/bin/bash",
 	})
 	put("/etc/passwd", passwd, 0o644)
 
@@ -504,13 +543,15 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 		"systemd-journal:x:190:\nchrony:x:993:\npolkitd:x:994:\nnobody:x:65534:\n"
 	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
 		{Name: "adm", GID: 4, Members: []string{"ops"}},
-		{Name: "wheel", GID: 10, Members: []string{"fedora", "ops", "knovak"}},
+		{Name: "wheel", GID: 10, Members: []string{"fedora", "ops", "knovak", "admin"}},
 		{Name: "mysql", GID: 27},
-		{Name: "systemd-journal", GID: 190, Members: []string{"ops", "knovak"}},
+		{Name: "systemd-journal", GID: 190, Members: []string{"ops", "knovak", "admin"}},
 		{Name: "fedora", GID: 1000},
 		{Name: "ops", GID: 1001},
 		{Name: "knovak", GID: 1002},
 		{Name: "tnguyen", GID: 1003},
+		{Name: "admin", GID: 1004},
+		{Name: "deploy", GID: 1005},
 	})
 	put("/etc/group", group, 0o644)
 
@@ -520,12 +561,17 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 		"ops":     "$y$j9T$D6f0hJ4lN8pR2tV6xZ0bD3$9gI3kM7oQ1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5",
 		"knovak":  "$y$j9T$E7g1iK5mO9qS3uW7yA1cE4$2jL6nP0rT4vX8zB2dF6hJ0lN4pR8tV2xZ6bD0fH4jL8",
 		"tnguyen": "!$y$j9T$F8h2jL6nP0rT4vX8zB2dF5$5mO9qS3uW7yA1cE5gI9kM3oQ7sU1wY5aC9eG3iK7mO1",
+		"admin":   "$y$j9T$G9i3kM7oQ1sU5wY9aC3eG6$8pR2tV6xZ0bD4fH8jL2nP6rT0vX4zB8dF2hJ6lN0pR4",
+		"deploy":  "$y$j9T$H0j4lN8pR2tV6xZ0bD4fH7$1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5kM9oQ3sU7",
 	}, "!!")
 	put("/etc/shadow", shadow, 0o000)
 
-	for _, u := range []string{"fedora", "ops", "knovak", "tnguyen"} {
-		if n := nodes["/home/"+u]; n != nil {
-			n.Owner, n.Group = u, u
+	for _, u := range []string{"fedora", "ops", "knovak", "tnguyen", "admin", "deploy"} {
+		home := "/home/" + u
+		if nodes[home] == nil {
+			nodes[home] = &vfs.Node{Mode: fs.ModeDir | 0o700, Owner: u, Group: u, MTime: now, Size: 4096}
+		} else {
+			nodes[home].Owner, nodes[home].Group = u, u
 		}
 	}
 }

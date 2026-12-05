@@ -57,7 +57,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDmesg, "/bin/dmesg", "/usr/bin/dmesg")
 	reg(cmdPs, "/bin/ps", "/usr/bin/ps")
 	reg(cmdTop, "/bin/top", "/usr/bin/top")
-	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/bin/killall", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
+	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof",
+		"/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
 	reg(e.cmdID, "/bin/id", "/usr/bin/id")
 	reg(cmdDf, "/bin/df", "/usr/bin/df")
 	reg(cmdDu, "/bin/du", "/usr/bin/du")
@@ -81,6 +82,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig", "/bin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route", "/bin/route")
 	reg(e.cmdNetstat, "/bin/netstat", "/usr/bin/netstat")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/bin/ping", "/usr/bin/ping")
+	reg(func(_ context.Context, p *shell.Proc) int {
+		if slices.Contains(p.Args[1:], "-V") {
+			p.Errorf("Dropbear v2024.85")
+			return 0
+		}
+		p.Errorf("dropbear: Failed listening on '22': Error listening: Address in use")
+		return 1
+	}, "/usr/sbin/dropbear")
 	reg(debianriscv.CmdIptables, "/usr/sbin/iptables", "/sbin/iptables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
 	reg(debianriscv.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save")
 	reg(debianriscv.CmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
@@ -260,31 +270,34 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 
 type procRow struct {
 	user, stat, cmd, args string
-	pid, vsz              int
+	pid, ppid, vsz        int
 }
 
 func procList(p *shell.Proc) []procRow {
 	rows := []procRow{
-		{pid: 1, user: "root", vsz: 1844, stat: "S", cmd: "procd", args: "/sbin/procd"},
-		{pid: 412, user: "ubus", vsz: 1320, stat: "S", cmd: "ubusd", args: "/sbin/ubusd"},
-		{pid: 618, user: "root", vsz: 1524, stat: "S", cmd: "logd", args: "/sbin/logd -S 64"},
-		{pid: 804, user: "root", vsz: 2140, stat: "S", cmd: "netifd", args: "/sbin/netifd"},
-		{pid: 912, user: "root", vsz: 1620, stat: "S", cmd: "dropbear", args: "/usr/sbin/dropbear -F -P /var/run/dropbear.1.pid -p 22 -K 300 -T 3"},
+		{pid: 1, ppid: 0, user: "root", vsz: 1844, stat: "S", cmd: "procd", args: "/sbin/procd"},
+		{pid: 412, ppid: 1, user: "ubus", vsz: 1320, stat: "S", cmd: "ubusd", args: "/sbin/ubusd"},
+		{pid: 618, ppid: 1, user: "root", vsz: 1524, stat: "S", cmd: "logd", args: "/sbin/logd -S 64"},
+		{pid: 804, ppid: 1, user: "root", vsz: 2140, stat: "S", cmd: "netifd", args: "/sbin/netifd"},
 		{
-			pid: 1024, user: "dnsmasq", vsz: 2480, stat: "S", cmd: "dnsmasq",
+			pid: 912, ppid: 1, user: "root", vsz: 1620, stat: "S", cmd: "dropbear",
+			args: "/usr/sbin/dropbear -F -P /var/run/dropbear.1.pid -p 22 -K 300 -T 3",
+		},
+		{
+			pid: 1024, ppid: 1, user: "dnsmasq", vsz: 2480, stat: "S", cmd: "dnsmasq",
 			args: "/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid",
 		},
 		{
-			pid: 1108, user: "root", vsz: 1984, stat: "S", cmd: "uhttpd",
+			pid: 1108, ppid: 1, user: "root", vsz: 1984, stat: "S", cmd: "uhttpd",
 			args: "/usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.0.0:80",
 		},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, procRow{pid: vp.PID, user: vp.User, vsz: 4096, stat: "S", cmd: vp.Cmd, args: vp.Args})
+		rows = append(rows, procRow{pid: vp.PID, ppid: vp.PPID, user: vp.User, vsz: 4096, stat: "S", cmd: vp.Cmd, args: vp.Args})
 	}
 	rows = append(rows,
-		procRow{pid: p.Sh.PID, user: p.Sh.FS.User, vsz: 1412, stat: "S", cmd: "ash", args: "-ash"},
-		procRow{pid: p.PID, user: p.Sh.FS.User, vsz: 1412, stat: "R", cmd: path.Base(p.Path), args: strings.Join(p.Args, " ")},
+		procRow{pid: p.Sh.PID, ppid: 912, user: p.Sh.FS.User, vsz: 1412, stat: "S", cmd: "ash", args: "-ash"},
+		procRow{pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, vsz: 1412, stat: "R", cmd: path.Base(p.Path), args: strings.Join(p.Args, " ")},
 	)
 	return rows
 }
@@ -304,7 +317,7 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("Load average: 0.06 0.04 0.01 1/%d %d\n", len(rows), p.PID)
 	p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ CPU %%CPU COMMAND\n")
 	for _, r := range rows {
-		p.Printf("%5d     1 %-8s %-4s %5d   1%%   0   0%% %s\n", r.pid, r.user, r.stat, r.vsz, r.args)
+		p.Printf("%5d %5d %-8s %-4s %5d   1%%   0   0%% %s\n", r.pid, r.ppid, r.user, r.stat, r.vsz, r.args)
 	}
 	return 0
 }
@@ -351,7 +364,6 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 					human = true
 				case 'T':
 					showType = true
-				case 'k', 'P':
 				default:
 				}
 			}
@@ -498,21 +510,27 @@ func cmdUmount(_ context.Context, proc *shell.Proc) int {
 	return 1
 }
 
-func cmdDu(_ context.Context, proc *shell.Proc) int {
-	var summary, human, allFiles bool
-	maxDepth := -1
-	var targets []string
-	for idx := 1; idx < len(proc.Args); idx++ {
-		arg := proc.Args[idx]
+type duOpts struct {
+	targets  []string
+	maxDepth int
+	human    bool
+	allFiles bool
+}
+
+func parseDuArgs(args []string) duOpts {
+	opts := duOpts{maxDepth: -1}
+	summary := false
+	for idx := 1; idx < len(args); idx++ {
+		arg := args[idx]
 		switch {
-		case arg == "-d" && idx+1 < len(proc.Args):
+		case arg == "-d" && idx+1 < len(args):
 			idx++
-			if depth, err := strconv.Atoi(proc.Args[idx]); err == nil {
-				maxDepth = depth
+			if depth, err := strconv.Atoi(args[idx]); err == nil {
+				opts.maxDepth = depth
 			}
 		case strings.HasPrefix(arg, "--max-depth="):
 			if depth, err := strconv.Atoi(strings.TrimPrefix(arg, "--max-depth=")); err == nil {
-				maxDepth = depth
+				opts.maxDepth = depth
 			}
 		case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
 			for ci := 1; ci < len(arg); ci++ {
@@ -520,73 +538,73 @@ func cmdDu(_ context.Context, proc *shell.Proc) int {
 				case 's':
 					summary = true
 				case 'h':
-					human = true
+					opts.human = true
 				case 'a':
-					allFiles = true
-				case 'k', 'x', 'c':
+					opts.allFiles = true
 				default:
 				}
 			}
 		default:
-			targets = append(targets, arg)
+			opts.targets = append(opts.targets, arg)
 		}
 	}
 	if summary {
-		maxDepth = 0
+		opts.maxDepth = 0
 	}
-	if len(targets) == 0 {
-		targets = []string{"."}
+	if len(opts.targets) == 0 {
+		opts.targets = []string{"."}
 	}
+	return opts
+}
 
-	fmtKB := func(kb int64) string {
-		if !human {
-			return strconv.FormatInt(kb, 10)
+func duWalk(proc *shell.Proc, curAbs, curDisp string, depth int, opts duOpts) int64 {
+	st, err := proc.Sh.FS.Lstat(curAbs)
+	if err != nil {
+		return 0
+	}
+	fmtSize := func(kb int64) string {
+		if opts.human {
+			return formatBusyBoxSize(kb)
 		}
-		return formatBusyBoxSize(kb)
+		return strconv.FormatInt(kb, 10)
 	}
+	if !st.Mode.IsDir() {
+		kb := (st.Size + 1023) / 1024
+		if kb == 0 && st.Size > 0 {
+			kb = 1
+		}
+		if depth == 0 || (opts.allFiles && (opts.maxDepth < 0 || depth <= opts.maxDepth)) {
+			proc.Printf("%s\t%s\n", fmtSize(kb), curDisp)
+		}
+		return kb
+	}
+	total := int64(4)
+	if names, err := proc.Sh.FS.ReadDir(curAbs); err == nil {
+		for _, name := range names {
+			childDisp := path.Join(curDisp, name)
+			if curDisp == "." {
+				childDisp = "./" + name
+			}
+			total += duWalk(proc, path.Join(curAbs, name), childDisp, depth+1, opts)
+		}
+	}
+	if opts.maxDepth < 0 || depth <= opts.maxDepth {
+		proc.Printf("%s\t%s\n", fmtSize(total), curDisp)
+	}
+	return total
+}
 
+func cmdDu(_ context.Context, proc *shell.Proc) int {
+	opts := parseDuArgs(proc.Args)
 	exitCode := 0
-	for _, tgt := range targets {
+	for _, tgt := range opts.targets {
 		abs := proc.Abs(tgt)
 		if _, err := proc.Sh.FS.Lstat(abs); err != nil {
 			proc.Errorf("du: %s: No such file or directory", tgt)
 			exitCode = 1
 			continue
 		}
-		var walk func(curAbs, curDisp string, depth int) int64
-		walk = func(curAbs, curDisp string, depth int) int64 {
-			st, err := proc.Sh.FS.Lstat(curAbs)
-			if err != nil {
-				return 0
-			}
-			if !st.Mode.IsDir() {
-				kb := (st.Size + 1023) / 1024
-				if kb == 0 && st.Size > 0 {
-					kb = 1
-				}
-				if depth == 0 || (allFiles && (maxDepth < 0 || depth <= maxDepth)) {
-					proc.Printf("%s\t%s\n", fmtKB(kb), curDisp)
-				}
-				return kb
-			}
-			total := int64(4)
-			names, err := proc.Sh.FS.ReadDir(curAbs)
-			if err == nil {
-				for _, name := range names {
-					childAbs := path.Join(curAbs, name)
-					childDisp := path.Join(curDisp, name)
-					if curDisp == "." {
-						childDisp = "./" + name
-					}
-					total += walk(childAbs, childDisp, depth+1)
-				}
-			}
-			if maxDepth < 0 || depth <= maxDepth {
-				proc.Printf("%s\t%s\n", fmtKB(total), curDisp)
-			}
-			return total
-		}
-		walk(abs, tgt, 0)
+		duWalk(proc, abs, tgt, 0, opts)
 	}
 	return exitCode
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -191,5 +192,84 @@ func TestRealHaikuBaseImage(t *testing.T) {
 	out, _, code := runShell(t, e, "ls /boot/system/lib/libroot.so && file /boot/system/bin/sysinfo && sysinfo")
 	if code != 0 || !strings.Contains(out, "libroot.so") || !strings.Contains(out, "AMD64") {
 		t.Fatalf("real Haiku check code=%d out=%q", code, out)
+	}
+}
+
+func TestHaikuAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	// ls -lh $(which ls) must show realistic size (139K, never 64 bytes).
+	out, errOut, code := runShell(t, e, `ls -lh $(which ls)`)
+	if code != 0 || errOut != "" || !strings.Contains(out, "139K") {
+		t.Errorf("ls -lh $(which ls) => code=%d out=%q err=%q, want 139K", code, out, errOut)
+	}
+	// Symlinks must render with lowercase 'l', never Go's 'L'.
+	out, _, code = runShell(t, e, `ls -la /`)
+	if code != 0 || strings.Contains(out, "Lrwx") || !strings.Contains(out, "lrwx") {
+		t.Errorf("ls -la / symlink mode wrong: %q", out)
+	}
+	// passwd must work natively without LLM fallback.
+	out, errOut, code = runShell(t, e, `echo -e "old\nNewPass123\nNewPass123" | passwd`)
+	if code != 0 {
+		t.Errorf("passwd via pipe => code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+func TestHaikuDynamicUserAndProfile(t *testing.T) {
+	e, err := New(nil, Config{Hostname: "shredder", IPv4: "10.77.5.19"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	if got := e.Info().MOTD; got != "Welcome to the Haiku shell.\n\n" {
+		t.Errorf("Info().MOTD = %q", got)
+	}
+
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	fsys := &vfs.FS{Base: e.Base, Over: over, User: "claude", Group: "users"}
+	home1 := e.ProvisionUser(rootFS, env.User{Name: "claude"})
+	home2 := e.ProvisionUser(rootFS, env.User{Name: "second"})
+	if home1 != "/boot/home" || home2 != "/boot/home" {
+		t.Errorf("ProvisionUser homes = %q, %q; want /boot/home", home1, home2)
+	}
+
+	passwdRaw, err := fsys.ReadFile("/boot/system/settings/etc/passwd")
+	if err != nil {
+		t.Fatalf("ReadFile passwd: %v", err)
+	}
+	passwdText := string(passwdRaw)
+	if !strings.Contains(passwdText, "claude:x:1000:100:claude:/boot/home:/bin/bash") {
+		t.Errorf("passwd missing claude UID 1000:\n%s", passwdText)
+	}
+	if !strings.Contains(passwdText, "second:x:1001:100:second:/boot/home:/bin/bash") {
+		t.Errorf("passwd missing collision-free UID 1001 for second user:\n%s", passwdText)
+	}
+
+	runAs := func(cmd string) (string, string, int) {
+		sh := shell.New(fsys, 1200, "/boot/home", e.InitialEnv("claude"))
+		var outBuf, errBuf bytes.Buffer
+		sh.Stdin = strings.NewReader("")
+		sh.Stdout = &outBuf
+		sh.Stderr = &errBuf
+		sh.Cmds = e.Commands()
+		c := sh.RunCommand(t.Context(), cmd)
+		return outBuf.String(), errBuf.String(), c
+	}
+
+	out, errOut, code := runAs("ps")
+	if code != 0 || !strings.Contains(out, "claude   /bin/bash") {
+		t.Errorf("ps as claude => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	out, errOut, code = runAs("who")
+	if code != 0 || !strings.Contains(out, "claude") || !strings.Contains(out, "(10.77.5.2)") {
+		t.Errorf("who as claude => code=%d out=%q err=%q (want claude and 10.77.5.2)", code, out, errOut)
+	}
+
+	out, errOut, code = runAs("cat /etc/profile")
+	if code != 0 || !strings.Contains(out, `echo "Welcome to the Haiku shell."`) {
+		t.Errorf("cat /etc/profile => code=%d out=%q err=%q", code, out, errOut)
 	}
 }

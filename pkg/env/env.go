@@ -5,6 +5,7 @@ package env
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -12,13 +13,14 @@ import (
 
 // User describes a local account parsed from /etc/passwd.
 type User struct {
-	Name  string
-	Group string
-	GECOS string
-	Home  string
-	Shell string
-	UID   int
-	GID   int
+	Name   string
+	Group  string
+	GECOS  string
+	Home   string
+	Shell  string
+	UID    int
+	GID    int
+	Locked bool
 }
 
 // Info holds immutable identity metadata and base filesystem for an OS persona.
@@ -58,6 +60,21 @@ type ExecRequest struct {
 	OnCmd   func(string, string, int)
 	Home    string
 	Cmd     string
+}
+
+// LoginBannerProvider is optionally implemented by personas to render a
+// dynamic interactive SSH login banner (MOTD + Last login timestamp) at session
+// start rather than freezing timestamps at process startup.
+type LoginBannerProvider interface {
+	LoginBanner(now time.Time) string
+}
+
+// AccountProvisioner is optionally implemented by personas with non-POSIX user
+// databases (such as Windows 11, OpenVMS, Plan 9, and Haiku) to dynamically
+// register an authenticated unknown SSH user in the per-IP VFS overlay and
+// return their home directory.
+type AccountProvisioner interface {
+	ProvisionUser(fsys *vfs.FS, usr User) (home string)
 }
 
 // ShellRunner is optionally implemented by non-POSIX personas (such as Windows

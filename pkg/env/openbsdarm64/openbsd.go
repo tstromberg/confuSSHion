@@ -39,7 +39,10 @@ const (
 // DisableDelays suppresses simulated latency under `go test`.
 var DisableDelays = strings.HasSuffix(os.Args[0], ".test") || strings.Contains(os.Args[0], ".test.")
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // Config controls host identity and runtime parameters for OpenBSD 8.0 arm64.
 type Config struct {
@@ -83,7 +86,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 			"Before reporting a bug, please try to reproduce it with the latest\n" +
 			"version of the code.  With bug reports, please try to ensure that\n" +
 			"enough information to reproduce the problem is included, and if a\n" +
-			"known fix for it exists, include that as well.\n\n",
+			"known fix for it exists, include that as well.\n",
 		Cores:    4,
 		MemoryMB: 4096,
 	}
@@ -111,6 +114,13 @@ func (e *Env) Info() env.Info {
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
 	}
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic OpenBSD OpenSSH
+// login order (Last login before /etc/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-2 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2")) + e.MOTD
 }
 
 // LookupPersonaUser implements env.Persona.

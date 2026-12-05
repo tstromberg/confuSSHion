@@ -144,7 +144,7 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "get-content", "gc", "cat", "type":
 		return s.cmdType(args[1:], stdout, stderr)
 	case "get-process", "gps", "ps":
-		return s.cmdTasklist(stdout)
+		return s.cmdTasklist(nil, stdout)
 	case "stop-process", "spps", "kill":
 		return s.cmdTaskkill(args[1:], stdout, stderr)
 	case "get-service", "gsv":

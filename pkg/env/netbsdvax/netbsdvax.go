@@ -58,7 +58,10 @@ type Env struct {
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds a NetBSD 10.1/vax (VAXstation 4000/90) persona.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
@@ -80,8 +83,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		BootTime: boot,
 		Config:   cfg,
 		MOTD: "NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024\n\n" +
-			"Welcome to NetBSD!\n\n" +
-			"This system is running NetBSD/vax on a VAXstation 4000/90.\n",
+			"Welcome to NetBSD!\n",
 	}
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
@@ -109,6 +111,13 @@ func (e *Env) Info() env.Info {
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
 	}
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic NetBSD OpenSSH
+// login order (Last login before /etc/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-4 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")) + e.MOTD
 }
 
 // Prompt implements env.Persona.
@@ -319,6 +328,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
 		"ops:*:1000:100:VAX Operator:/home/ops:/bin/sh",
 		"pberg:*:1001:100:Paul Berg:/home/pberg:/bin/ksh",
+		"user:*:1002:100:Local User:/home/user:/bin/sh",
+		"test:*:1003:100:Test Account:/home/test:/bin/sh",
 	})
 	putFile("/etc/passwd", passwd)
 
@@ -326,6 +337,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"root":  "$sha1$24000$r8K3mN2pQ5vX$9aB3cD5eF7gH9iJ1kL3mN5oP7qR9sT1u",
 		"ops":   "$sha1$24000$w4L9pR1tV6zB$3cE5gI7kM9oQ1sU3wY5aC7eG9iK1mO3q",
 		"pberg": "$sha1$24000$m7N2qS4uW8yA$5eG7iK9mO1qS3uW5yA7cE9gI1kM3oQ5s",
+		"user":  "$sha1$24000$n8O3rT5vX9zB$7gI9kM1oQ3sU5wY7aC9eG1iK3mO5qS7u",
+		"test":  "$sha1$24000$p9P4sU6wY0aC$9iK1mO3qS5uW7yA9cE1gI3kM5oQ7sU9w",
 	})
 	putFileMode("/etc/master.passwd", master, 0o600)
 
@@ -335,9 +348,15 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "pberg"}},
 		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops"}},
 		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"root", "ops", "pberg"}},
-		{Name: "users", Passwd: "*", GID: 100, Members: []string{"ops", "pberg"}},
+		{Name: "users", Passwd: "*", GID: 100, Members: []string{"ops", "pberg", "user", "test"}},
 	})
 	putFile("/etc/group", group)
+	for _, u := range []string{"user", "test"} {
+		home := "/home/" + u
+		if nodes[home] == nil {
+			nodes[home] = &vfs.Node{Mode: fs.ModeDir | 0o750, Owner: u, Group: "users", MTime: now, Size: 512}
+		}
+	}
 	putFile("/etc/services", "ssh\t\t22/tcp\nssh\t\t22/udp\ndomain\t\t53/tcp\ndomain\t\t53/udp\nhttp\t\t80/tcp\nhttps\t\t443/tcp\n")
 	putFile("/etc/protocols", "ip\t0\tIP\nicmp\t1\tICMP\ntcp\t6\tTCP\nudp\t17\tUDP\n")
 	putFile("/etc/ttys", "console\t\"/usr/libexec/getty std.9600\"\tvt100\ton secure\n")

@@ -53,8 +53,9 @@ type Env struct {
 }
 
 var (
-	_ env.Persona     = (*Env)(nil)
-	_ env.ShellRunner = (*Env)(nil)
+	_ env.Persona            = (*Env)(nil)
+	_ env.ShellRunner        = (*Env)(nil)
+	_ env.AccountProvisioner = (*Env)(nil)
 )
 
 // New builds a Plan 9 (9front amd64) persona.
@@ -80,6 +81,8 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 			{Name: "glenda", Group: "sys", Home: "/usr/glenda", Shell: "/bin/rc", UID: 100, GID: 100},
 			{Name: "adm", Group: "adm", Home: "/adm", Shell: "/bin/rc", UID: 0, GID: 0},
 			{Name: "bootes", Group: "sys", Home: "/usr/bootes", Shell: "/bin/rc", UID: 101, GID: 100},
+			{Name: "user", Group: "sys", Home: "/usr/user", Shell: "/bin/rc", UID: 102, GID: 100},
+			{Name: "admin", Group: "sys", Home: "/usr/admin", Shell: "/bin/rc", UID: 103, GID: 100},
 		},
 	}
 	nodes := maps.Clone(baseNodes)
@@ -143,7 +146,36 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	if name == "" {
 		name = "glenda"
 	}
-	return env.User{Name: name, Group: "sys", Home: "/usr/" + name, Shell: "/bin/rc", UID: 102, GID: 100}, true
+	return env.User{Name: name, Group: "sys", Home: "/usr/" + name, Shell: "/bin/rc", UID: 150, GID: 100}, false
+}
+
+// ProvisionUser implements env.AccountProvisioner by creating the Plan 9 user's
+// /usr/<name> directory tree, updating /dev/user and /env/user, and registering
+// the user in /adm/users in the per-IP VFS overlay.
+func (*Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	name := strings.TrimSpace(usr.Name)
+	if name == "" {
+		return "/usr/glenda"
+	}
+	home := "/usr/" + name
+	if fsys != nil {
+		for _, sub := range []string{home, home + "/bin", home + "/lib"} {
+			if _, err := fsys.Stat(sub); err != nil {
+				_ = fsys.Mkdir(sub, 0o755) //nolint:errcheck // best-effort Plan 9 home dir
+			}
+			_ = fsys.Chown(sub, name, "sys") //nolint:errcheck // best-effort ownership
+		}
+		_ = fsys.WriteFile("/dev/user", []byte(name), 0o644, false) //nolint:errcheck // best-effort per-session user
+		_ = fsys.WriteFile("/env/user", []byte(name), 0o644, false) //nolint:errcheck // best-effort per-session user
+		if raw, err := fsys.ReadFile("/adm/users"); err == nil {
+			updated := env.MergeColonEntries(string(raw), "", []string{
+				fmt.Sprintf("%s:%s:%s:", name, name, name),
+			})
+			_ = fsys.WriteFile("/adm/users", []byte(updated), 0o644, false) //nolint:errcheck // best-effort overlay update
+			_ = fsys.Chown("/adm/users", "glenda", "sys")                   //nolint:errcheck // preserve Plan 9 ownership
+		}
+	}
+	return home
 }
 
 // LookupPersonaUID implements env.Persona.
@@ -240,7 +272,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/lib", "/lib/ndb", "/mnt", "/n", "/net", "/net/ether0", "/proc", "/proc/1", "/proc/14",
 		"/proc/28", "/proc/84", "/rc", "/rc/bin", "/rc/bin/disk",
 		"/srv", "/sys", "/sys/log", "/tmp", "/usr", "/usr/glenda", "/usr/glenda/bin",
-		"/usr/glenda/lib", "/usr/bootes",
+		"/usr/glenda/lib", "/usr/bootes", "/usr/user", "/usr/admin",
 	} {
 		putDir(d)
 	}
@@ -298,7 +330,6 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			e.Config.IPv4),
 		"uptime":     "#!/bin/rc\nsed 's/ .*//' /dev/cputime\n",
 		"pci":        "#!/bin/rc\ncat /dev/pci\n",
-		"df":         "#!/bin/rc\n# cwfs disk usage\n",
 		"disk/parts": "#!/bin/rc\n# sd partition layout\n",
 	}
 	for name, body := range rcScripts {
@@ -314,6 +345,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	nodes["/dev/null"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "glenda", Group: "sys", MTime: now}
 	nodes["/dev/zero"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o444, Owner: "glenda", Group: "sys", MTime: now}
 	nodes["/dev/random"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o444, Owner: "glenda", Group: "sys", MTime: now}
+	putFile("/adm/users",
+		"adm:adm:adm:\n"+
+			"glenda:glenda:glenda:\n"+
+			"bootes:bootes:bootes:\n"+
+			"user:user:user:\n"+
+			"admin:admin:admin:\n"+
+			"sys:sys:glenda,bootes,user,admin:\n")
 	putFile("/dev/sysname", e.Config.Hostname)
 	putFile("/dev/osversion", "2000")
 	putFile("/dev/user", "glenda")

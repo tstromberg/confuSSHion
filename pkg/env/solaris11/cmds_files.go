@@ -267,10 +267,19 @@ func (e *Env) printLsItems(p *shell.Proc, items []lsItem, opts lsOpts) {
 			group = "root"
 		}
 		if opts.numeric {
-			if u, ok := e.LookupUser(owner); ok {
+			fsInfo, hasFSInfo := shell.ResolveIDFromFS(p.Sh.FS, owner)
+			if hasFSInfo {
+				owner = strconv.Itoa(fsInfo.UID)
+			} else if u, ok := e.LookupUser(owner); ok {
 				owner = strconv.Itoa(u.UID)
 			}
-			group = e.groupIDString(group)
+			if g, ok := resolveGroupIDFromFS(p.Sh.FS, group); ok {
+				group = strconv.Itoa(g)
+			} else if hasFSInfo && group == fsInfo.Group {
+				group = strconv.Itoa(fsInfo.GID)
+			} else {
+				group = e.groupIDString(group)
+			}
 		}
 		links := 1
 		if it.node.Mode.IsDir() {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -252,7 +253,7 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	mins := int((dur % time.Hour) / time.Minute)
 	for _, arg := range p.Args[1:] {
 		if arg == "-p" || arg == "--pretty" {
-			p.Printf("up %d days, %d hours, %d minutes\n", days, hours, mins)
+			p.Printf("%s\n", formatPrettyUptime(dur))
 			return 0
 		}
 		if arg == "-s" || arg == "--since" {
@@ -263,6 +264,35 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.08, 0.12, 0.09\n",
 		now.Format("15:04:05"), days, hours, mins)
 	return 0
+}
+
+func formatPrettyUptime(dur time.Duration) string {
+	dur = max(dur, time.Minute)
+	totalDays := int(dur / (24 * time.Hour))
+	weeks := totalDays / 7
+	days := totalDays % 7
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	var parts []string
+	plural := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	if weeks > 0 {
+		parts = append(parts, plural(weeks, "week"))
+	}
+	if days > 0 {
+		parts = append(parts, plural(days, "day"))
+	}
+	if hours > 0 {
+		parts = append(parts, plural(hours, "hour"))
+	}
+	if mins > 0 || len(parts) == 0 {
+		parts = append(parts, plural(mins, "minute"))
+	}
+	return "up " + strings.Join(parts, ", ")
 }
 
 func (e *Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
@@ -496,8 +526,9 @@ func cmdLsattr(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func (*Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0        %s (10.24.6.2)\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0        %s (%s)\n",
+		p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"))
 	return 0
 }
 
@@ -506,14 +537,16 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	days := int(max(now.Sub(e.BootTime), time.Minute) / (24 * time.Hour))
 	p.Printf(" %s up %d days,  1 user,  load average: 0.08, 0.12, 0.09\n", now.Format("15:04:05"), days)
 	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	p.Printf("%-8s pts/0    10.24.6.2        %s    0.00s  0.04s  0.00s w\n", p.Sh.FS.User, now.Format("15:04"))
+	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.04s  0.00s w\n",
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"), now.Format("15:04"))
 	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	t1 := time.Now().UTC().Add(-27 * time.Hour)
-	p.Printf("%-8s pts/0        10.24.6.2        %s   still logged in\n", p.Sh.FS.User, time.Now().UTC().Format("Mon Jan _2 15:04"))
-	p.Printf("%-8s pts/0        10.24.6.2        %s - %s  (00:18)\n", "ops", t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2")
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jumpIP, time.Now().UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s pts/0        %-16s %s - %s  (00:18)\n", "ops", jumpIP, t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
 	p.Printf("reboot   system boot  %-16s %s   still running\n\n", kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"))
 	p.Printf("wtmp begins %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
 	return 0
@@ -827,15 +860,6 @@ func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag 
 		default:
 		}
 	}
-	return 0
-}
-
-func (*Env) cmdJournalctl(_ context.Context, p *shell.Proc) int {
-	if data, err := p.Sh.FS.ReadFile("/var/log/syslog"); err == nil {
-		p.Printf("%s", string(data))
-		return 0
-	}
-	p.Printf("-- No entries --\n")
 	return 0
 }
 

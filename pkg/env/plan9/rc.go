@@ -281,8 +281,6 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		return s.cmdDiskPrep(args[1:], stdout, stderr)
 	case "disk/parts", "/bin/disk/parts", "/rc/bin/disk/parts":
 		return s.cmdDiskParts(args[1:], stdout, stderr)
-	case "df", "/bin/df", "/rc/bin/df":
-		return s.cmdDF(stdout)
 	case "newuser":
 		return s.cmdNewuser(args[1:], stdout, stderr)
 	case "ip/ipconfig":
@@ -812,13 +810,6 @@ func (s *rcSession) cmdDiskParts(args []string, stdout, stderr io.Writer) int {
 		"%s/fsworm 8595457 58927105\n"+
 		"%s/other 58927105 67108864\n",
 		target, target, target, target, target, target, target)
-	return 0
-}
-
-func (*rcSession) cmdDF(stdout io.Writer) int {
-	wprint(stdout, "/dev/sdE0/fscache       4194304K total    1142848K used    3051456K free  27%\n"+
-		"/dev/sdE0/fsworm       25165824K total    4812800K used   20353024K free  19%\n"+
-		"/dev/sdE0/other         4090879K total     512000K used    3578879K free  12%\n")
 	return 0
 }
 

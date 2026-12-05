@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -239,5 +240,74 @@ func TestRealFreeBSDAmd64BaseImage(t *testing.T) {
 	out, _, code := runShell(t, e, "root", "file /bin/sh && freebsd-version && uname -a")
 	if code != 0 || !strings.Contains(out, "AMD64") || !strings.Contains(out, "15.1-RELEASE") {
 		t.Fatalf("real FreeBSD amd64 check code=%d out=%q", code, out)
+	}
+}
+
+func TestFreeBSDLoginBannerMOTDAndDynamicIdentity(t *testing.T) {
+	e, err := New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel", Size: 512},
+	}, Config{Hostname: "beastie-01", IPv4: "192.168.50.14"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	banner := e.LoginBanner(now)
+	wantPrefix := "Last login: Sat Dec  5 12:30:00 2026 from 192.168.50.2\n"
+	if !strings.HasPrefix(banner, wantPrefix) {
+		t.Errorf("LoginBanner = %q, want prefix %q", banner, wantPrefix)
+	}
+	motdPart := strings.TrimPrefix(banner, wantPrefix)
+	if motdPart != e.MOTD {
+		t.Errorf("LoginBanner MOTD portion mismatch:\ngot:  %q\nwant: %q", motdPart, e.MOTD)
+	}
+	for _, want := range []string{
+		"FreeBSD 15.1-RELEASE (GENERIC) releng/15.1-n279124-8f3c2a1b9e0d",
+		"Welcome to FreeBSD!",
+		"Release Notes, Errata: https://www.FreeBSD.org/releases/",
+		"Security Advisories:   https://www.FreeBSD.org/security/",
+		"FreeBSD Handbook:      https://docs.freebsd.org/en/books/handbook/",
+		"FreeBSD FAQ:           https://docs.freebsd.org/en/books/faq/",
+		"FreeBSD Forums:        https://forums.FreeBSD.org/",
+		"freebsd-version ; uname -a",
+		"man man",
+		"man hier",
+		"To change this login announcement, see motd(5).",
+	} {
+		if !strings.Contains(e.MOTD, want) {
+			t.Errorf("MOTD missing %q", want)
+		}
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	link, err := fsys.Lstat("/etc/motd")
+	if err != nil {
+		t.Fatalf("Lstat(/etc/motd): %v", err)
+	}
+	if link.Mode&fs.ModeSymlink == 0 || link.Target != "/var/run/motd" {
+		t.Errorf("/etc/motd = mode %v target %q, want symlink -> /var/run/motd", link.Mode, link.Target)
+	}
+	gotMOTD, err := fsys.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != e.MOTD {
+		t.Errorf("ReadFile(/etc/motd) = %q, %v", string(gotMOTD), err)
+	}
+	gotTmpl, err := fsys.ReadFile("/etc/motd.template")
+	if err != nil || !strings.Contains(string(gotTmpl), "To change this login announcement, see motd(5).") {
+		t.Errorf("ReadFile(/etc/motd.template) = %q, %v", string(gotTmpl), err)
+	}
+
+	// Dynamic identity in sockstat (session socket owned by current user, listener owned by root)
+	// and subnet jump IP in who / w / last.
+	out, _, code := runShell(t, e, "claude", "sockstat")
+	if code != 0 {
+		t.Fatalf("sockstat code=%d", code)
+	}
+	if !strings.Contains(out, "root     sshd       812") || !strings.Contains(out, "claude   sshd       1428") || !strings.Contains(out, "192.168.50.2:52418") {
+		t.Errorf("sockstat output mismatch:\n%s", out)
+	}
+	for _, cmd := range []string{"who", "w", "last"} {
+		out, _, code := runShell(t, e, "claude", cmd)
+		if code != 0 || !strings.Contains(out, "claude") || !strings.Contains(out, "192.168.50.2") {
+			t.Errorf("%s code=%d out=%q, want claude and 192.168.50.2", cmd, code, out)
+		}
 	}
 }

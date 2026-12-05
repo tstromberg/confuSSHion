@@ -153,6 +153,8 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 		"ops:x:1002:10:Operations:/export/home/ops:/usr/bin/bash",
 		"lchen:x:1003:10:Lin Chen:/export/home/lchen:/usr/bin/bash",
 		"rshaw:x:1004:10:Ray Shaw (offboarded):/export/home/rshaw:/usr/bin/false",
+		"oracle:x:1005:10:Oracle Software Owner:/export/home/oracle:/usr/bin/bash",
+		"admin:x:1006:10:System Administrator:/export/home/admin:/usr/bin/bash",
 	)
 	if !strings.Contains(passwdRaw, "\nmysql:") && !strings.HasPrefix(passwdRaw, "mysql:") {
 		passwdLines = append(passwdLines, "mysql:x:70:70:MySQL Reserved UID:/var/mysql:/usr/bin/false")
@@ -173,6 +175,8 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 		"ops:$5$Op41mNrS$a3BcD6eF9gH2iJ5kL8mN1pQ4rS7tU0vW3xY6zA9bC2/:19984::::::",
 		"lchen:$5$Lc74pQrT$m9NpQ2rS5tU8vW1xY4zA7bC0dE3fG6hI9jK2lM5nO8/:20105::::::",
 		"rshaw:*LK*:19420::::::",
+		"oracle:$5$Or55qRsU$p1QrS4tU7vW0xY3zA6bC9dE2fG5hI8jK1lM4nO7pQ0/:20042::::::",
+		"admin:$5$Ad66rStV$r3StU6vW9xY2zA5bC8dE1fG4hI7jK0lM3nO6pQ9rS2/:20118::::::",
 	)
 	if !strings.Contains(shadowRaw, "\nmysql:") && !strings.HasPrefix(shadowRaw, "mysql:") {
 		shadowLines = append(shadowLines, "mysql:NP:::::::")
@@ -192,9 +196,9 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 	for i, line := range groupLines {
 		switch {
 		case strings.HasPrefix(line, "staff:"):
-			groupLines[i] = "staff::10:jwalsh,ops,lchen"
+			groupLines[i] = "staff::10:jwalsh,ops,lchen,oracle,admin"
 		case strings.HasPrefix(line, "sysadmin:"):
-			groupLines[i] = "sysadmin::14:jwalsh,ops"
+			groupLines[i] = "sysadmin::14:jwalsh,ops,admin"
 			hasSysadmin = true
 		case strings.HasPrefix(line, "mysql:"):
 			hasMySQLGrp = true
@@ -202,12 +206,14 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 		}
 	}
 	if !hasSysadmin {
-		groupLines = append(groupLines, "sysadmin::14:jwalsh,ops")
+		groupLines = append(groupLines, "sysadmin::14:jwalsh,ops,admin")
 	}
 	if !hasMySQLGrp {
 		groupLines = append(groupLines, "mysql::70:")
 	}
 	setFile(nodes, "/etc/group", strings.Join(groupLines, "\n")+"\n", 0o644, "root", "sys", now)
+	ensureDir(nodes, "/export/home/oracle", 0o750, "oracle", "staff", now)
+	ensureDir(nodes, "/export/home/admin", 0o750, "admin", "staff", now)
 
 	if nodes["/etc/ftpd/ftpusers"] != nil {
 		ftpRaw, err := readBaseNode(nodes, "/etc/ftpd/ftpusers")

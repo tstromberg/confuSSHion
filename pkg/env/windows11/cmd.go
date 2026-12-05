@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -168,31 +169,80 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 		return 0
 	}
 
-	var fileBuf bytes.Buffer
+	var fileBuf, errBuf bytes.Buffer
 	outW := stdout
 	errW := stderr
+	var outTarget, errTarget string
 	if redir.path != "" {
 		if strings.EqualFold(redir.path, "nul") {
 			outW = io.Discard
 		} else {
+			outTarget = winToVFS(s.fsys, s.cwd, redir.path)
+			if err := s.checkRedirectTarget(outTarget); err != nil {
+				wprintf(stderr, "%s\r\n", winRedirErrText(err))
+				return 1
+			}
 			outW = &fileBuf
 		}
 	}
-	if redir.dropErr {
+	switch {
+	case redir.dropErr:
 		errW = io.Discard
-	} else if redir.mergeErr {
+	case redir.errPath != "":
+		if strings.EqualFold(redir.errPath, "nul") {
+			errW = io.Discard
+		} else {
+			errTarget = winToVFS(s.fsys, s.cwd, redir.errPath)
+			if err := s.checkRedirectTarget(errTarget); err != nil {
+				wprintf(stderr, "%s\r\n", winRedirErrText(err))
+				return 1
+			}
+			errW = &errBuf
+		}
+	case redir.mergeErr:
 		errW = outW
+	default:
 	}
 
 	code := s.dispatch(ctx, args, redir.cmdText, stdin, outW, errW)
 
-	if redir.path != "" && !strings.EqualFold(redir.path, "nul") {
-		vfsTarget := winToVFS(s.fsys, s.cwd, redir.path)
-		if err := s.fsys.WriteFile(vfsTarget, fileBuf.Bytes(), 0o644, redir.append); err != nil {
-			wprintf(stderr, "%v\r\n", err)
+	if outTarget != "" {
+		if err := s.fsys.WriteFile(outTarget, fileBuf.Bytes(), 0o644, redir.append); err != nil {
+			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			return 1
+		}
+	}
+	if errTarget != "" {
+		if err := s.fsys.WriteFile(errTarget, errBuf.Bytes(), 0o644, redir.errAppend); err != nil {
+			wprintf(stderr, "%s\r\n", winRedirErrText(err))
+			return 1
 		}
 	}
 	return code
+}
+
+func (s *cmdSession) checkRedirectTarget(vfsTarget string) error {
+	parent := path.Dir(vfsTarget)
+	node, err := s.fsys.Stat(parent)
+	if err != nil {
+		return err
+	}
+	if !node.Mode.IsDir() {
+		return vfs.ErrNotExist
+	}
+	if existing, err := s.fsys.Stat(vfsTarget); err == nil && existing.Mode.IsDir() {
+		return vfs.ErrIsDir
+	}
+	return nil
+}
+
+func winRedirErrText(err error) string {
+	switch {
+	case errors.Is(err, vfs.ErrPerm), errors.Is(err, vfs.ErrIsDir):
+		return "Access is denied."
+	default:
+		return "The system cannot find the path specified."
+	}
 }
 
 func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -208,6 +258,14 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	switch lower {
 	case "rem":
 		return 0
+	case "for":
+		// Linux-style `for f in ...` triggers a cmd.exe syntax error on the loop variable.
+		if len(args) >= 2 && !strings.HasPrefix(args[1], "%") && !strings.HasPrefix(args[1], "/") {
+			wprintf(stderr, "%s was unexpected at this time.\r\n", args[1])
+			return 1
+		}
+		wprintf(stderr, "The syntax of the command is incorrect.\r\n")
+		return 1
 	case "exit":
 		s.exited = true
 		return 0
@@ -222,6 +280,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return 0
 	case "whoami":
 		return s.cmdWhoami(args[1:], stdout)
+	case "quser":
+		return s.cmdQuser(stdout)
+	case "query":
+		return s.cmdQuery(args[1:], stdout, stderr)
 	case "echo":
 		return s.cmdEcho(rawLine, stdout)
 	case "set":
@@ -247,7 +309,7 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "netstat":
 		return s.cmdNetstat(stdout)
 	case "tasklist":
-		return s.cmdTasklist(stdout)
+		return s.cmdTasklist(args[1:], stdout)
 	case "taskkill":
 		return s.cmdTaskkill(args[1:], stdout, stderr)
 	case "net":
@@ -342,38 +404,123 @@ func (s *cmdSession) execUnknown(ctx context.Context, rawName string, args []str
 }
 
 func (s *cmdSession) cmdWhoami(args []string, stdout io.Writer) int {
-	hostUser := strings.ToLower(s.env.Config.Hostname) + `\` + strings.ToLower(s.fsys.User)
+	user := strings.TrimSpace(s.fsys.User)
+	if user == "" {
+		user = "Administrator"
+	}
+	hostUser := strings.ToLower(s.env.Config.Hostname) + `\` + strings.ToLower(user)
+	sid, groups, isAdmin := s.currentUserToken()
 	for _, arg := range args {
 		switch strings.ToLower(arg) {
+		case "/user":
+			writeWhoamiUser(stdout, hostUser, sid)
+			return 0
 		case "/priv":
-			wprint(stdout, "\r\nPRIVILEGES INFORMATION\r\n----------------------\r\n\r\n"+
-				"Privilege Name                Description                          State\r\n"+
-				"============================= ==================================== ========\r\n"+
-				"SeDebugPrivilege              Debug programs                       Enabled\r\n"+
-				"SeImpersonatePrivilege        Impersonate a client after auth      Enabled\r\n"+
-				"SeBackupPrivilege             Back up files and directories        Disabled\r\n"+
-				"SeRestorePrivilege            Restore files and directories        Disabled\r\n")
+			writeWhoamiPrivs(stdout, isAdmin)
 			return 0
 		case "/groups":
-			wprint(stdout, "\r\nGROUP INFORMATION\r\n-----------------\r\n\r\n"+
-				"Group Name                             Type             SID          Attributes\r\n"+
-				"====================================== ================ ============ "+
-				"==================================================\r\n"+
-				"BUILTIN\\Administrators                 Alias            S-1-5-32-544 "+
-				"Mandatory group, Enabled by default, Group owner\r\n"+
-				"NT AUTHORITY\\Authenticated Users       Well-known group S-1-5-11     "+
-				"Mandatory group, Enabled by default\r\n")
+			writeWhoamiGroups(stdout, groups, isAdmin)
 			return 0
 		case "/all":
-			wprintf(stdout, "\r\nUSER INFORMATION\r\n----------------\r\n\r\nUser Name      SID\r\n"+
-				"============== =============================================\r\n"+
-				"%s S-1-5-21-3623811015-3361044348-30300820-500\r\n", hostUser)
+			writeWhoamiUser(stdout, hostUser, sid)
+			writeWhoamiGroups(stdout, groups, isAdmin)
+			writeWhoamiPrivs(stdout, isAdmin)
 			return 0
 		default:
 		}
 	}
 	wprintf(stdout, "%s\r\n", hostUser)
 	return 0
+}
+
+func writeWhoamiUser(stdout io.Writer, hostUser, sid string) {
+	wprintf(stdout, "\r\nUSER INFORMATION\r\n----------------\r\n\r\n"+
+		"User Name                      SID\r\n"+
+		"============================== =============================================\r\n"+
+		"%-30s %s\r\n", hostUser, sid)
+}
+
+func writeWhoamiGroups(stdout io.Writer, groups []string, isAdmin bool) {
+	wprint(stdout, "\r\nGROUP INFORMATION\r\n-----------------\r\n\r\n"+
+		"Group Name                             Type             SID          Attributes\r\n"+
+		"====================================== ================ ============ "+
+		"==================================================\r\n"+
+		"Everyone                               Well-known group S-1-1-0      "+
+		"Mandatory group, Enabled by default, Enabled group\r\n")
+	if isAdmin {
+		wprint(stdout, "BUILTIN\\Administrators                 Alias            S-1-5-32-544 "+
+			"Mandatory group, Enabled by default, Enabled group, Group owner\r\n")
+	}
+	wprint(stdout, "BUILTIN\\Users                          Alias            S-1-5-32-545 "+
+		"Mandatory group, Enabled by default, Enabled group\r\n")
+	if hasGroupCI(groups, "Remote Desktop Users") {
+		wprint(stdout, "BUILTIN\\Remote Desktop Users           Alias            S-1-5-32-555 "+
+			"Mandatory group, Enabled by default, Enabled group\r\n")
+	}
+	wprint(stdout, "NT AUTHORITY\\Authenticated Users       Well-known group S-1-5-11     "+
+		"Mandatory group, Enabled by default, Enabled group\r\n")
+	if isAdmin {
+		wprint(stdout, "Mandatory Label\\High Mandatory Level   Label            S-1-16-12288 \r\n")
+	} else {
+		wprint(stdout, "Mandatory Label\\Medium Mandatory Level Label            S-1-16-8192  \r\n")
+	}
+}
+
+func writeWhoamiPrivs(stdout io.Writer, isAdmin bool) {
+	wprint(stdout, "\r\nPRIVILEGES INFORMATION\r\n----------------------\r\n\r\n"+
+		"Privilege Name                Description                          State\r\n"+
+		"============================= ==================================== ========\r\n")
+	if isAdmin {
+		wprint(stdout,
+			"SeDebugPrivilege              Debug programs                       Enabled\r\n"+
+				"SeBackupPrivilege             Back up files and directories        Disabled\r\n"+
+				"SeRestorePrivilege            Restore files and directories        Disabled\r\n"+
+				"SeTakeOwnershipPrivilege      Take ownership of files or other obj Disabled\r\n"+
+				"SeImpersonatePrivilege        Impersonate a client after auth      Enabled\r\n"+
+				"SeShutdownPrivilege           Shut down the system                 Disabled\r\n"+
+				"SeChangeNotifyPrivilege       Bypass traverse checking             Enabled\r\n")
+		return
+	}
+	wprint(stdout,
+		"SeShutdownPrivilege           Shut down the system                 Disabled\r\n"+
+			"SeChangeNotifyPrivilege       Bypass traverse checking             Enabled\r\n"+
+			"SeUndockPrivilege             Remove computer from docking station Disabled\r\n"+
+			"SeIncreaseWorkingSetPrivilege Increase a process working set       Disabled\r\n"+
+			"SeTimeZonePrivilege           Change the time zone                 Disabled\r\n")
+}
+
+func (s *cmdSession) cmdQuser(stdout io.Writer) int {
+	user := strings.TrimSpace(s.fsys.User)
+	if user == "" {
+		user = "Administrator"
+	}
+	logon := time.Now().UTC().Add(-12 * time.Minute).Format("1/2/2006 3:04 PM")
+	wprintf(stdout, " USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME\r\n"+
+		">%-21s %-18s %2d  Active      none  %s\r\n", user, "console", 1, logon)
+	return 0
+}
+
+func (s *cmdSession) cmdQuery(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		wprint(stderr, "Invalid parameter(s)\r\nQUERY { PROCESS | SESSION | TERMSERVER | USER }\r\n")
+		return 1
+	}
+	switch strings.ToLower(args[0]) {
+	case "user":
+		return s.cmdQuser(stdout)
+	case "session":
+		user := strings.TrimSpace(s.fsys.User)
+		if user == "" {
+			user = "Administrator"
+		}
+		wprintf(stdout, " SESSIONNAME       USERNAME                 ID  STATE   TYPE        DEVICE\r\n"+
+			" services                                    0  Disc\r\n"+
+			">console           %-24s  1  Active\r\n", user)
+		return 0
+	default:
+		wprint(stderr, "Invalid parameter(s)\r\nQUERY { PROCESS | SESSION | TERMSERVER | USER }\r\n")
+		return 1
+	}
 }
 
 func (*cmdSession) cmdEcho(rawLine string, stdout io.Writer) int {
@@ -678,33 +825,86 @@ type winProc struct {
 	name    string
 	session string
 	mem     string
+	user    string
 	pid     int
 }
 
 func (s *cmdSession) winProcs() []winProc {
+	user := strings.TrimSpace(s.fsys.User)
+	if user == "" {
+		user = "Administrator"
+	}
+	host := strings.ToUpper(s.env.Config.Hostname)
+	const sysUser = `NT AUTHORITY\SYSTEM`
+	sessionUser := host + `\` + user
 	rows := []winProc{
-		{name: "System Idle Process", pid: 0, session: "Services", mem: "8 K"},
-		{name: "System", pid: 4, session: "Services", mem: "144 K"},
-		{name: "smss.exe", pid: 520, session: "Services", mem: "1,180 K"},
-		{name: "csrss.exe", pid: 716, session: "Services", mem: "5,412 K"},
-		{name: "services.exe", pid: 880, session: "Services", mem: "11,420 K"},
-		{name: "lsass.exe", pid: 904, session: "Services", mem: "24,812 K"},
-		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K"},
-		{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K"},
-		{name: "sshd.exe", pid: 2812, session: "Services", mem: "12,480 K"},
-		{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K"},
-		{name: "cmd.exe", pid: 5120, session: "Console", mem: "5,180 K"},
+		{name: "System Idle Process", pid: 0, session: "Services", mem: "8 K", user: sysUser},
+		{name: "System", pid: 4, session: "Services", mem: "144 K", user: sysUser},
+		{name: "smss.exe", pid: 520, session: "Services", mem: "1,180 K", user: sysUser},
+		{name: "csrss.exe", pid: 716, session: "Services", mem: "5,412 K", user: sysUser},
+		{name: "services.exe", pid: 880, session: "Services", mem: "11,420 K", user: sysUser},
+		{name: "lsass.exe", pid: 904, session: "Services", mem: "24,812 K", user: sysUser},
+		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K", user: sysUser},
+		{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser},
+		{name: "sshd.exe", pid: 2812, session: "Services", mem: "12,480 K", user: sysUser},
+		{name: "explorer.exe", pid: 4108, session: "Console", mem: "98,420 K", user: sessionUser},
+		{name: "cmd.exe", pid: 5120, session: "Console", mem: "5,180 K", user: sessionUser},
 	}
 	for _, vp := range shell.ListProcs(s.fsys) {
-		rows = append(rows, winProc{name: vp.Cmd, pid: vp.PID, session: "Console", mem: "18,432 K"})
+		procUser := strings.TrimSpace(vp.User)
+		if procUser == "" {
+			procUser = user
+		}
+		rows = append(rows, winProc{
+			name:    vp.Cmd,
+			pid:     vp.PID,
+			session: "Console",
+			mem:     "18,432 K",
+			user:    host + `\` + procUser,
+		})
 	}
 	return rows
 }
 
-func (s *cmdSession) cmdTasklist(stdout io.Writer) int {
+func (s *cmdSession) cmdTasklist(args []string, stdout io.Writer) int {
+	verbose := false
+	for _, arg := range args {
+		if strings.EqualFold(arg, "/v") {
+			verbose = true
+		}
+	}
+	user := strings.TrimSpace(s.fsys.User)
+	if user == "" {
+		user = "Administrator"
+	}
+	procs := append(s.winProcs(), winProc{
+		name:    "tasklist.exe",
+		pid:     5340,
+		session: "Console",
+		mem:     "8,640 K",
+		user:    strings.ToUpper(s.env.Config.Hostname) + `\` + user,
+	})
+	if verbose {
+		wprint(stdout, "\r\nImage Name                     PID Session Name        Session#    Mem Usage "+
+			"Status          User Name                                              CPU Time Window Title\r\n"+
+			"========================= ======== ================ =========== ============ "+
+			"=============== ================================================== ============ "+
+			"========================================================================\r\n")
+		for _, pr := range procs {
+			sessNum := 0
+			status := "Unknown"
+			if pr.session == "Console" {
+				sessNum = 1
+				status = "Running"
+			}
+			wprintf(stdout, "%-25s %8d %-16s %11d %12s %-15s %-50s %12s %s\r\n",
+				pr.name, pr.pid, pr.session, sessNum, pr.mem, status, pr.user, "0:00:01", "N/A")
+		}
+		return 0
+	}
 	wprint(stdout, "\r\nImage Name                     PID Session Name        Session#    Mem Usage\r\n"+
 		"========================= ======== ================ =========== ============\r\n")
-	for _, pr := range s.winProcs() {
+	for _, pr := range procs {
 		sessNum := 0
 		if pr.session == "Console" {
 			sessNum = 1
@@ -1753,6 +1953,7 @@ func splitCmdOperators(line string) []cmdChunk {
 	var chunks []cmdChunk
 	var cur strings.Builder
 	inQuote := false
+	parenDepth := 0
 	nextOp := ""
 	for i := 0; i < len(line); i++ {
 		c := line[i]
@@ -1762,6 +1963,18 @@ func splitCmdOperators(line string) []cmdChunk {
 			continue
 		}
 		if !inQuote {
+			if c == '(' {
+				parenDepth++
+				cur.WriteByte(c)
+				continue
+			}
+			if c == ')' && parenDepth > 0 {
+				parenDepth--
+				cur.WriteByte(c)
+				continue
+			}
+		}
+		if !inQuote && parenDepth == 0 {
 			if c == '&' && i+1 < len(line) && line[i+1] == '&' {
 				chunks = append(chunks, cmdChunk{text: strings.TrimSpace(cur.String()), op: nextOp})
 				cur.Reset()
@@ -1795,6 +2008,7 @@ func splitPipe(raw string) []string {
 	var stages []string
 	var cur strings.Builder
 	inQuote := false
+	parenDepth := 0
 	for i := range len(raw) {
 		c := raw[i]
 		if c == '"' {
@@ -1802,7 +2016,14 @@ func splitPipe(raw string) []string {
 			cur.WriteByte(c)
 			continue
 		}
-		if !inQuote && c == '|' {
+		if !inQuote {
+			if c == '(' {
+				parenDepth++
+			} else if c == ')' && parenDepth > 0 {
+				parenDepth--
+			}
+		}
+		if !inQuote && parenDepth == 0 && c == '|' {
 			stages = append(stages, strings.TrimSpace(cur.String()))
 			cur.Reset()
 			continue
@@ -1816,44 +2037,105 @@ func splitPipe(raw string) []string {
 }
 
 type redirSpec struct {
-	cmdText  string
-	path     string
-	append   bool
-	dropErr  bool
-	mergeErr bool
+	cmdText   string
+	path      string
+	errPath   string
+	append    bool
+	errAppend bool
+	dropErr   bool
+	mergeErr  bool
 }
 
 func parseRedirections(line string) redirSpec {
 	var r redirSpec
-	if strings.Contains(line, "2>&1") {
-		r.mergeErr = true
-		line = strings.ReplaceAll(line, "2>&1", "")
-	}
-	for _, tok := range []string{"2>nul", "2>NUL", "2> nul", "2> NUL"} {
-		if strings.Contains(line, tok) {
-			r.dropErr = true
-			line = strings.ReplaceAll(line, tok, "")
-		}
-	}
+	var cmdOut strings.Builder
 	inQuote := false
-	for i := range len(line) {
-		if line[i] == '"' {
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c == '"' {
 			inQuote = !inQuote
+			cmdOut.WriteByte(c)
 			continue
 		}
-		if !inQuote && line[i] == '>' {
-			r.cmdText = strings.TrimSpace(line[:i])
-			rest := line[i+1:]
-			if strings.HasPrefix(rest, ">") {
-				r.append = true
-				rest = rest[1:]
-			}
-			r.path = strings.Trim(strings.TrimSpace(rest), `"`)
-			return r
+		if inQuote {
+			cmdOut.WriteByte(c)
+			continue
 		}
+		// Handle 2>&1
+		if c == '2' && strings.HasPrefix(line[i:], "2>&1") && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			r.mergeErr = true
+			i += 3
+			continue
+		}
+		// Handle 2> / 2>> and 1> / 1>>
+		if (c == '1' || c == '2') && i+1 < len(line) && line[i+1] == '>' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			fd := c
+			j := i + 2
+			isAppend := false
+			if j < len(line) && line[j] == '>' {
+				isAppend = true
+				j++
+			}
+			target, nextIdx := readRedirTarget(line, j)
+			if fd == '2' {
+				if strings.EqualFold(target, "nul") {
+					r.dropErr = true
+				} else {
+					r.errPath = target
+					r.errAppend = isAppend
+				}
+			} else {
+				r.path = target
+				r.append = isAppend
+			}
+			i = nextIdx - 1
+			continue
+		}
+		// Handle bare > / >>
+		if c == '>' {
+			j := i + 1
+			isAppend := false
+			if j < len(line) && line[j] == '>' {
+				isAppend = true
+				j++
+			}
+			target, nextIdx := readRedirTarget(line, j)
+			r.path = target
+			r.append = isAppend
+			i = nextIdx - 1
+			continue
+		}
+		cmdOut.WriteByte(c)
 	}
-	r.cmdText = strings.TrimSpace(line)
+	r.cmdText = strings.TrimSpace(cmdOut.String())
 	return r
+}
+
+func readRedirTarget(line string, start int) (target string, nextIdx int) {
+	i := start
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if i >= len(line) {
+		return "", i
+	}
+	if line[i] == '"' {
+		i++
+		s := i
+		for i < len(line) && line[i] != '"' {
+			i++
+		}
+		t := line[s:i]
+		if i < len(line) && line[i] == '"' {
+			i++
+		}
+		return t, i
+	}
+	s := i
+	for i < len(line) && line[i] != ' ' && line[i] != '\t' && line[i] != '>' {
+		i++
+	}
+	return line[s:i], i
 }
 
 func splitCmdArgs(line string) []string {

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +39,10 @@ const (
 // DisableDelays suppresses simulated latency under `go test`.
 var DisableDelays = strings.HasSuffix(os.Args[0], ".test") || strings.Contains(os.Args[0], ".test.")
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona            = (*Env)(nil)
+	_ env.AccountProvisioner = (*Env)(nil)
+)
 
 // Config controls host identity and runtime parameters for Haiku OS.
 type Config struct {
@@ -85,6 +89,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.Users = []env.User{
 		{Name: "user", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "root", Group: "root", GECOS: "Baron Arnold", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
+		{Name: "admin", Group: "root", GECOS: "System Admin", Home: "/boot/home", Shell: "/bin/bash", UID: 0, GID: 0},
 		{Name: "sshd", Group: "sshd", GECOS: "sshd privilege separation", Home: "/boot/system/var/empty", Shell: "/bin/false", UID: 27, GID: 27},
 	}
 
@@ -113,15 +118,61 @@ func (e *Env) Info() env.Info {
 
 // LookupPersonaUser implements env.Persona.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
-	if name == "sshd" {
-		for _, u := range e.Users {
-			if u.Name == "sshd" {
-				return u, true
-			}
+	for _, u := range e.Users {
+		if u.Name == name {
+			return u, true
 		}
 	}
-	// Haiku is a single-user OS; SSH logins land in /boot/home as user (UID 0).
-	return e.Users[0], true
+	if name == "" {
+		return e.Users[0], true
+	}
+	return env.User{Name: name, Group: "users", GECOS: name, Home: "/boot/home", Shell: "/bin/bash", UID: 1000, GID: 100}, false
+}
+
+// ProvisionUser implements env.AccountProvisioner by adding a dynamically
+// authenticated user to Haiku's /boot/system/settings/etc/{passwd,group} in the
+// per-IP VFS overlay while landing in Haiku's /boot/home directory.
+func (*Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	name := strings.TrimSpace(usr.Name)
+	if fsys != nil && name != "" {
+		const passwdPath = "/boot/system/settings/etc/passwd"
+		if raw, err := fsys.ReadFile(passwdPath); err == nil {
+			passwdText := string(raw)
+			uid := nextHaikuUID(passwdText)
+			updated := env.MergeColonEntries(passwdText, "", []string{
+				fmt.Sprintf("%s:x:%d:100:%s:/boot/home:/bin/bash", name, uid, name),
+			})
+			_ = fsys.WriteFile(passwdPath, []byte(updated), 0o644, false) //nolint:errcheck // best-effort overlay update
+			_ = fsys.Chown(passwdPath, "user", "root")                    //nolint:errcheck // preserve Haiku ownership
+		}
+		const groupPath = "/boot/system/settings/etc/group"
+		if raw, err := fsys.ReadFile(groupPath); err == nil {
+			updated := env.MergeGroupEntries(string(raw), "", []env.GroupSpec{
+				{Name: "users", GID: 100, Members: []string{name}},
+			})
+			_ = fsys.WriteFile(groupPath, []byte(updated), 0o644, false) //nolint:errcheck // best-effort overlay update
+			_ = fsys.Chown(groupPath, "user", "root")                    //nolint:errcheck // preserve Haiku ownership
+		}
+	}
+	return "/boot/home"
+}
+
+func nextHaikuUID(passwdText string) int {
+	used := make(map[int]bool)
+	for line := range strings.Lines(passwdText) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 3 {
+			continue
+		}
+		if uid, err := strconv.Atoi(f[2]); err == nil {
+			used[uid] = true
+		}
+	}
+	uid := 1000
+	for used[uid] {
+		uid++
+	}
+	return uid
 }
 
 // LookupPersonaUID implements env.Persona.

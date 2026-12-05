@@ -41,9 +41,18 @@ const (
 	defaultModelName = "StarFive VisionFive 2 v1.3B"
 	defaultCPUModel  = "SiFive U74-MC"
 	defaultISA       = "rv64imafdc_zicntr_zicsr_zifencei_zihpm_zba_zbb"
+
+	stockDebianMOTD = "\nThe programs included with the Debian GNU/Linux system are free software;\n" +
+		"the exact distribution terms for each program are described in the\n" +
+		"individual files in /usr/share/doc/*/copyright.\n\n" +
+		"Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\n" +
+		"permitted by applicable law.\n"
 )
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // Config controls host identity and runtime parameters for the Debian 13
 // RISC-V persona. Zero fields receive realistic defaults.
@@ -167,7 +176,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 			MemoryKB: 8058412,
 		},
 	}
-	e.MOTD = e.buildMOTD()
+	e.MOTD = e.LoginBanner(time.Now().UTC())
 	e.Interfaces = e.defaultInterfaces()
 	e.Mounts = defaultMounts()
 	e.applyPersona(nodes)
@@ -305,17 +314,13 @@ func (e *Env) Prompt(user, dir string) string {
 	return fmt.Sprintf("%s@%s:%s%s ", user, e.Config.Hostname, display, sigil)
 }
 
-func (e *Env) buildMOTD() string {
-	lastLogin := time.Now().UTC().Add(-27 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
-	return fmt.Sprintf(
-		"Linux %s %s %s riscv64\n\n"+
-			"The programs included with the Debian GNU/Linux system are free software;\n"+
-			"the exact distribution terms for each program are described in the\n"+
-			"individual files in /usr/share/doc/*/copyright.\n\n"+
-			"Debian GNU/Linux comes with ABSOLUTELY NO WARRANTY, to the extent\n"+
-			"permitted by applicable law.\n"+
-			"Last login: %s from 10.24.6.2\n",
-		e.Config.Hostname, kernelRelease, kernelVersion, lastLogin,
+// LoginBanner implements env.LoginBannerProvider.
+func (e *Env) LoginBanner(now time.Time) string {
+	now = now.UTC()
+	lastLogin := now.Add(-27 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Linux %s %s %s riscv64\n%sLast login: %s from %s\n",
+		e.Config.Hostname, kernelRelease, kernelVersion,
+		stockDebianMOTD, lastLogin, env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"),
 	)
 }
 

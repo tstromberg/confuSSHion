@@ -167,6 +167,17 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 	if vars == nil {
 		vars = make(map[string]string)
 	}
+	shellName := "bash"
+	dialect := DialectBash
+	if shPath := vars["SHELL"]; shPath != "" {
+		base := path.Base(shPath)
+		if base != "" && base != "." && base != "/" {
+			shellName = base
+			if base != "bash" {
+				dialect = DialectKsh
+			}
+		}
+	}
 	s := &Shell{
 		FS:      fsys,
 		Dir:     dir,
@@ -174,8 +185,8 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Export:  make(map[string]bool),
 		funcs:   make(map[string]*syntax.Stmt),
 		procs:   &procs{next: pid + 1},
-		Params:  []string{"bash"},
-		Dialect: DialectBash,
+		Params:  []string{shellName},
+		Dialect: dialect,
 		PID:     pid,
 		Umask:   0o022,
 	}
@@ -1032,7 +1043,11 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	interp, ok := shebang(data)
 	switch {
 	case !ok && isText(data):
-		interp = "/usr/bin/sh"
+		if _, err := s.FS.Real("/bin/sh"); err == nil {
+			interp = "/bin/sh"
+		} else {
+			interp = "/usr/bin/sh"
+		}
 	case !ok:
 		return s.delegateUnknown(ctx, proc)
 	default: // the script names its interpreter

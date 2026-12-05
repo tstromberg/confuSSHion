@@ -2,6 +2,7 @@ package freebsdamd64
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"path"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -67,12 +70,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
 	reg(e.cmdUptime, "/usr/bin/uptime")
-	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdLast, "/usr/bin/last")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
+	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
+	reg(solaris11.CmdBSDChecksum, "/sbin/md5", "/sbin/sha1", "/sbin/sha256", "/sbin/sha512")
+	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
+	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 	reg(cmdSudo, "/usr/local/bin/sudo")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
@@ -467,19 +475,25 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
 		}
 	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0 *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp4       0      0 %-22s 10.72.8.2.52418        ESTABLISHED\n", e.Config.IPv4+".22")
+	p.Printf("tcp4       0      0 %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".52418")
 	p.Printf("tcp6       0      0 *.22                   *.*                    LISTEN\n")
 	return 0
 }
 
 func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
+	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
 	p.Printf("USER     COMMAND    PID   FD  PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
 	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
 	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
-	p.Printf("root     sshd       1428  4   tcp4   %-21s 10.72.8.2:52418\n", e.Config.IPv4+":22")
+	p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
 	p.Printf("ntpd     ntpd       614   20  udp4   *:123                 *:*\n")
 	p.Printf("root     syslogd    512   7   udp4   *:514                 *:*\n")
 	return 0
@@ -704,20 +718,21 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0    %s (10.72.8.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0    %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"))
 	return 0
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
 	p.Printf("USER    TTY FROM             LOGIN@  IDLE WHAT\n")
-	p.Printf("%-7s pts 10.72.8.2        %s     - w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04PM"))
+	p.Printf("%-7s pts %-16s %s     - w\n", p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"), time.Now().UTC().Format("3:04PM"))
 	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0    10.72.8.2        %s   still logged in\n", p.Sh.FS.User, time.Now().UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s pts/0    %-16s %s   still logged in\n",
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"), time.Now().UTC().Format("Mon Jan _2 15:04"))
 	p.Printf("boot time                         %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	return 0
 }
@@ -736,7 +751,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLs(_ context.Context, p *shell.Proc) int {
-	showAll, longFmt := false, false
+	showAll, longFmt, human, dirOnly := false, false, false, false
 	var targets []string
 	for _, arg := range p.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' {
@@ -745,6 +760,12 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 			}
 			if strings.Contains(arg[1:], "l") {
 				longFmt = true
+			}
+			if strings.Contains(arg[1:], "h") {
+				human = true
+			}
+			if strings.Contains(arg[1:], "d") {
+				dirOnly = true
 			}
 			continue
 		}
@@ -762,8 +783,8 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 			status = 1
 			continue
 		}
-		if !node.Mode.IsDir() {
-			printFreeBSDLs(p, tgt, node, longFmt)
+		if !node.Mode.IsDir() || dirOnly {
+			printFreeBSDLs(p, tgt, node, longFmt, human)
 			continue
 		}
 		names, err := p.Sh.FS.ReadDir(abs)
@@ -777,45 +798,98 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 				continue
 			}
 			if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
-				printFreeBSDLs(p, name, child, longFmt)
+				printFreeBSDLs(p, name, child, longFmt, human)
 			}
 		}
 	}
 	return status
 }
 
-func printFreeBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt bool) {
+func resolveFreeBSDOwner(s, fallback string) string {
+	switch s {
+	case "", "0":
+		return fallback
+	default:
+		return s
+	}
+}
+
+func printFreeBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt, human bool) {
 	if !longFmt {
 		p.Printf("%s\n", name)
 		return
 	}
-	owner, group := node.Owner, node.Group
-	if owner == "" {
-		owner = "root"
-	}
-	if group == "" {
-		group = "wheel"
-	}
+	owner := resolveFreeBSDOwner(node.Owner, "root")
+	group := resolveFreeBSDOwner(node.Group, "wheel")
 	disp := name
 	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
 		disp += " -> " + node.Target
 	}
-	p.Printf("%s 1 %-8s %-8s %8d %s %s\n",
-		node.Mode.String(), owner, group, node.Size, node.MTime.Format("Jan _2 15:04"), disp)
+	var sizeStr string
+	if human && node.Size >= 1024 {
+		sizeStr = debianriscv.GNUHumanKB(uint64(node.Size) / 1024)
+	} else {
+		sizeStr = strconv.FormatInt(node.Size, 10)
+	}
+	p.Printf("%s 1 %-8s %-8s %8s %s %s\n",
+		debianriscv.FormatPOSIXMode(node.Mode), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
 }
 
 func cmdStat(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
+	fmtSpec := ""
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if (arg == "-f" || arg == "-c") && i+1 < len(p.Args) {
+			i++
+			fmtSpec = p.Args[i]
+			continue
+		}
+		if strings.HasPrefix(arg, "-f") && len(arg) > 2 {
+			fmtSpec = arg[2:]
+			continue
+		}
+		if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
+			fmtSpec = arg[2:]
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
+		files = append(files, arg)
+	}
+	for _, arg := range files {
 		node, err := p.Sh.FS.Lstat(p.Abs(arg))
 		if err != nil {
 			p.Errorf("stat: %s: stat: No such file or directory", arg)
 			return 1
 		}
+		modeStr := debianriscv.FormatPOSIXMode(node.Mode)
+		owner := resolveFreeBSDOwner(node.Owner, "root")
+		group := resolveFreeBSDOwner(node.Group, "wheel")
+		if fmtSpec != "" {
+			r := strings.NewReplacer(
+				"%z", strconv.FormatInt(node.Size, 10),
+				"%s", strconv.FormatInt(node.Size, 10),
+				"%Sp", modeStr,
+				"%A", modeStr,
+				"%Lp", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%a", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%Su", owner,
+				"%U", owner,
+				"%Sg", group,
+				"%G", group,
+				"%N", arg,
+				"%n", arg,
+				"%m", strconv.FormatInt(node.MTime.Unix(), 10),
+				"%Y", strconv.FormatInt(node.MTime.Unix(), 10),
+				"%Sm", node.MTime.Format("Jan _2 15:04:05 2006"),
+			)
+			p.Printf("%s\n", r.Replace(fmtSpec))
+			continue
+		}
 		p.Printf("0 0 %s 1 %s %s 0 %d %q %s\n",
-			node.Mode.String(), node.Owner, node.Group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
+			modeStr, owner, group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
 	}
 	return 0
 }

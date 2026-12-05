@@ -40,7 +40,26 @@ const (
 // DisableDelays suppresses simulated latency under `go test`.
 var DisableDelays = strings.HasSuffix(os.Args[0], ".test") || strings.Contains(os.Args[0], ".test.")
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
+
+const motdTemplate = "Welcome to FreeBSD!\n\n" +
+	"Release Notes, Errata: https://www.FreeBSD.org/releases/\n" +
+	"Security Advisories:   https://www.FreeBSD.org/security/\n" +
+	"FreeBSD Handbook:      https://docs.freebsd.org/en/books/handbook/\n" +
+	"FreeBSD FAQ:           https://docs.freebsd.org/en/books/faq/\n" +
+	"Questions List:        https://www.FreeBSD.org/lists/questions/\n" +
+	"FreeBSD Forums:        https://forums.FreeBSD.org/\n\n" +
+	"Documents installed with the system are in the /usr/local/share/doc/freebsd/\n" +
+	"directory, or can be installed later with:  pkg install en-freebsd-doc\n" +
+	"For other languages, replace \"en\" with a language code like de or fr.\n\n" +
+	"Show the version of FreeBSD installed:  freebsd-version ; uname -a\n" +
+	"Please include that output and any error messages when posting questions.\n" +
+	"Introduction to manual pages:  man man\n" +
+	"FreeBSD directory layout:      man hier\n\n" +
+	"To change this login announcement, see motd(5).\n"
 
 // Config controls host identity and runtime parameters for FreeBSD 15.1 amd64.
 type Config struct {
@@ -78,13 +97,9 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		Config:    cfg,
 		BootTime:  cfg.BootTime,
 		SSHBanner: DefaultSSHBanner,
-		MOTD: "FreeBSD " + osRelease + " (GENERIC) releng/15.1-n279124-8f3c2a1b9e0d\n\n" +
-			"Welcome to FreeBSD!\n\n" +
-			"Release Notes, Errata: https://www.FreeBSD.org/releases/\n" +
-			"Security Advisories:   https://www.FreeBSD.org/security/\n" +
-			"FreeBSD Handbook:      https://docs.freebsd.org/en/books/handbook/\n\n",
-		Cores:    8,
-		MemoryMB: 32768,
+		MOTD:      "FreeBSD " + osRelease + " (GENERIC) releng/15.1-n279124-8f3c2a1b9e0d\n\n" + motdTemplate,
+		Cores:     8,
+		MemoryMB:  32768,
 	}
 	e.applyPersona(nodes)
 	e.Users = parseUsers(nodes)
@@ -110,6 +125,13 @@ func (e *Env) Info() env.Info {
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
 	}
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic FreeBSD OpenSSH
+// login order (Last login before /var/run/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-3 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")) + e.MOTD
 }
 
 // LookupPersonaUser implements env.Persona.

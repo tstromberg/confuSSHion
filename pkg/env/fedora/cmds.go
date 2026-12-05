@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -58,13 +59,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDmidecode, "/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
 	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(cmdFree, "/usr/bin/free")
+	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdDmesg, "/usr/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
 	reg(cmdTop, "/usr/bin/top")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
+	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+		"/usr/sbin/pidof", "/sbin/pidof", "/bin/pidof")
 	reg(e.cmdW, "/usr/bin/w")
-	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdWho, "/usr/bin/who")
+	reg(e.cmdLast, "/usr/bin/last")
+	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
@@ -77,8 +82,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSestatus, "/usr/bin/sestatus", "/usr/sbin/sestatus", "/sbin/sestatus")
 	reg(cmdFirewallCmd, "/usr/bin/firewall-cmd")
 	reg(cmdPodman, "/usr/bin/podman")
+	reg(debianriscv.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
 
 	// Networking & firewall.
+	fedoraListeners := []solaris11.PortListener{
+		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
+		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
+	}
+	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
+	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
@@ -92,6 +105,21 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Admin & transfers.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl")
+	reg(debianriscv.NewJournalctlCmd("/var/log/messages"), "/usr/bin/journalctl")
+	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+		Hostname:     e.Config.Hostname,
+		OSPrettyName: "Fedora Linux 42 (Server Edition)",
+		Kernel:       kernelRelease,
+		Arch:         "x86-64",
+		Chassis:      "server",
+		Vendor:       "Dell Inc.",
+		Model:        "PowerEdge R6515",
+	}), "/usr/bin/hostnamectl")
+	reg(debianriscv.CmdTimedatectl, "/usr/bin/timedatectl")
+	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl")
+	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/bin/sshd")
+	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron")
+	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
@@ -495,12 +523,23 @@ func cmdFree(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	dur := max(time.Since(e.BootTime), time.Minute)
+	now := time.Now().UTC()
+	dur := max(now.Sub(e.BootTime), time.Minute)
+	for _, arg := range p.Args[1:] {
+		if arg == "-p" || arg == "--pretty" {
+			p.Printf("%s\n", debianriscv.FormatPrettyUptime(dur))
+			return 0
+		}
+		if arg == "-s" || arg == "--since" {
+			p.Printf("%s\n", e.BootTime.Format("2006-01-02 15:04:05"))
+			return 0
+		}
+	}
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
 	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.08, 0.11, 0.09\n",
-		time.Now().UTC().Format("15:04:05"), days, hours, mins)
+		now.Format("15:04:05"), days, hours, mins)
 	return 0
 }
 
@@ -583,11 +622,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	if full || len(p.Args) > 1 {
 		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
 		for _, pr := range procList(p) {
-			ppid := 1
-			if pr.pid == 1 {
-				ppid = 0
-			}
-			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, ppid, boot, pr.tty, pr.args)
+			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, pr.ppid, boot, pr.tty, pr.args)
 		}
 		return 0
 	}
@@ -624,12 +659,36 @@ func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
 	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	p.Printf("%-8s pts/0    10.42.8.2        %s    0.00s  0.02s  0.00s w\n", p.Sh.FS.User, time.Now().UTC().Format("15:04"))
+	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.02s  0.00s w\n",
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2"), time.Now().UTC().Format("15:04"))
 	return 0
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0        %s (10.42.8.2)\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0        %s (%s)\n",
+		p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2"))
+	return 0
+}
+
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------\n")
+	p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu\n")
+	p.Printf(" 1  0      0 24120800 248120 4812400    0    0     1     3   44  118  1  0 99  0  0  0\n")
+	return 0
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
+	}
+	now := time.Now().UTC()
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2")
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, jumpIP, now.Format("Mon Jan _2 15:04"))
+	p.Printf("ops      pts/1        %-16s %s - %s  (00:25)\n",
+		jumpIP, now.Add(-4*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-3*time.Hour-35*time.Minute).Format("15:04"))
+	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
+		kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"), e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
 	return 0
 }
 

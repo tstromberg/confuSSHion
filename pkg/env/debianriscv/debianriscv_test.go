@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -183,5 +184,161 @@ func TestRealDebianRISCVBaseImage(t *testing.T) {
 	out, _, code := runShell(t, e, "root", "dpkg -l | grep bash && file /usr/bin/bash && cat /etc/debian_version")
 	if code != 0 || !strings.Contains(out, "bash") || !strings.Contains(out, "UCB RISC-V") {
 		t.Fatalf("real image check code=%d out=%q", code, out)
+	}
+}
+
+func TestDebianRISCVStorageAndDeviceConsistency(t *testing.T) {
+	e := newTestEnv(t)
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+
+	for _, p := range []string{
+		"/proc/partitions", "/swapfile",
+		"/dev/disk/by-uuid/41e9a812-30f1-4c2b-9d1a-61e04b8c12a0",
+		"/dev/disk/by-uuid/8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204",
+		"/dev/disk/by-uuid/c21b09e2-4a91-428d-8e5c-9410a28f0b17",
+		"/sys/block/mmcblk0/size", "/sys/block/mmcblk0/rotational", "/sys/block/mmcblk0/device/model",
+		"/sys/block/nvme0n1/size", "/sys/block/nvme0n1/rotational", "/sys/block/nvme0n1/device/model",
+	} {
+		if _, err := fsys.Lstat(p); err != nil {
+			t.Errorf("missing expected path %s: %v", p, err)
+		}
+	}
+
+	// df bugs fixed: df -T uses 1K-blocks, df -m uses 1M-blocks, df -h / /srv/build filters and uses GNU ceiling Use%.
+	out, errOut, code := runShell(t, e, "root", "df -T")
+	if code != 0 || errOut != "" || !strings.Contains(out, "1K-blocks") {
+		t.Errorf("df -T => code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	out, errOut, code = runShell(t, e, "root", "df -m")
+	if code != 0 || errOut != "" || !strings.Contains(out, "1M-blocks") {
+		t.Errorf("df -m => code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+	out, errOut, code = runShell(t, e, "root", "df -h / /srv/build")
+	if code != 0 || errOut != "" || !strings.Contains(out, "/dev/mmcblk0p2") || !strings.Contains(out, "/dev/nvme0n1p1") ||
+		!strings.Contains(out, "26%") || !strings.Contains(out, "161G") || strings.Contains(out, "/boot") {
+		t.Errorf("df -h / /srv/build => code=%d stderr=%q stdout=%q", code, errOut, out)
+	}
+
+	// Cross-command consistency across fstab, lsblk -f, blkid, fdisk -l, /proc/partitions, findmnt, swapon, lsusb.
+	fstabRaw, err := fsys.ReadFile("/etc/fstab")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/fstab): %v", err)
+	}
+	uuids := []string{
+		"41e9a812-30f1-4c2b-9d1a-61e04b8c12a0",
+		"8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204",
+		"c21b09e2-4a91-428d-8e5c-9410a28f0b17",
+	}
+	for _, u := range uuids {
+		if !strings.Contains(string(fstabRaw), u) {
+			t.Errorf("/etc/fstab missing UUID %s", u)
+		}
+	}
+
+	for _, tc := range []struct {
+		cmd   string
+		wants []string
+	}{
+		{"lsblk -f", uuids},
+		{"lsblk -p -d", []string{"/dev/mmcblk0", "/dev/nvme0n1"}},
+		{"lsblk -b", []string{"62537072640", "256060514304"}},
+		{"blkid", uuids},
+		{"fdisk -l", []string{"/dev/mmcblk0: 58.24 GiB", "122142720 sectors", "/dev/nvme0n1: 238.47 GiB", "500118192 sectors"}},
+		{"findmnt", []string{"TARGET", "/boot", "/srv/build"}},
+		{"swapon --show", []string{"/swapfile", "file"}},
+		{"lsusb", []string{"VIA Labs, Inc. Hub"}},
+	} {
+		out, errOut, code = runShell(t, e, "root", tc.cmd)
+		if code != 0 || errOut != "" {
+			t.Errorf("%q => code=%d stderr=%q stdout=%q", tc.cmd, code, errOut, out)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q missing %q in:\n%s", tc.cmd, want, out)
+			}
+		}
+	}
+
+	// Non-root fdisk -l must fail with Permission denied.
+	_, errOut, code = runShell(t, e, "ops", "/usr/sbin/fdisk -l")
+	if code != 1 || !strings.Contains(errOut, "Permission denied") {
+		t.Errorf("non-root fdisk -l => code=%d stderr=%q", code, errOut)
+	}
+}
+
+func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
+	e, err := New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 4096},
+	}, Config{Hostname: "rv64-lab", IPv4: "10.77.3.25"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "claude", Group: "claude"}
+
+	// /etc/motd contains ONLY the stock Debian disclaimer (no uname line, no Last login).
+	motdRaw, err := fsys.ReadFile("/etc/motd")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/motd): %v", err)
+	}
+	if string(motdRaw) != stockDebianMOTD {
+		t.Errorf("/etc/motd = %q, want %q", string(motdRaw), stockDebianMOTD)
+	}
+	if strings.Contains(string(motdRaw), "Linux rv64-lab") || strings.Contains(string(motdRaw), "Last login:") {
+		t.Errorf("/etc/motd must not contain uname or Last login:\n%s", string(motdRaw))
+	}
+
+	// /etc/update-motd.d/10-uname is seeded with 0o755.
+	st, err := fsys.Stat("/etc/update-motd.d/10-uname")
+	if err != nil {
+		t.Fatalf("Stat(/etc/update-motd.d/10-uname): %v", err)
+	}
+	if st.Mode.Perm() != 0o755 {
+		t.Errorf("/etc/update-motd.d/10-uname mode = %o, want 0755", st.Mode.Perm())
+	}
+	scriptRaw, err := fsys.ReadFile("/etc/update-motd.d/10-uname")
+	if err != nil || string(scriptRaw) != "#!/bin/sh\nuname -snrvm\n" {
+		t.Errorf("/etc/update-motd.d/10-uname = (%q, %v), want uname script", string(scriptRaw), err)
+	}
+
+	// LoginBanner composes uname + stock /etc/motd + dynamic Last login with SubnetJumpIP.
+	t1 := time.Date(2026, 7, 10, 14, 30, 0, 0, time.UTC)
+	t2 := time.Date(2026, 9, 15, 8, 15, 0, 0, time.UTC)
+	b1 := e.LoginBanner(t1)
+	b2 := e.LoginBanner(t2)
+	if b1 == b2 {
+		t.Errorf("LoginBanner did not update timestamps")
+	}
+	wantPrefix := "Linux rv64-lab 6.12.27-riscv64 #1 SMP Debian 6.12.27-1 (2025-05-06) riscv64\n" + stockDebianMOTD
+	if b1 != wantPrefix+"Last login: Thu Jul  9 11:30:00 2026 from 10.77.3.2\n" {
+		t.Errorf("LoginBanner(t1) = %q", b1)
+	}
+	if b2 != wantPrefix+"Last login: Mon Sep 14 05:15:00 2026 from 10.77.3.2\n" {
+		t.Errorf("LoginBanner(t2) = %q", b2)
+	}
+
+	// Prompt and dynamic user propagation across ps, top, w, who, last, id.
+	if got := e.Prompt("claude", "/home/claude"); got != "claude@rv64-lab:~$ " {
+		t.Errorf("Prompt(claude, /home/claude) = %q, want %q", got, "claude@rv64-lab:~$ ")
+	}
+	for _, tc := range []struct {
+		cmd   string
+		wants []string
+	}{
+		{"ps aux", []string{"claude", "ps aux"}},
+		{"top", []string{"claude"}},
+		{"w", []string{"claude", "10.77.3.2"}},
+		{"who", []string{"claude", "10.77.3.2"}},
+		{"last", []string{"claude", "10.77.3.2"}},
+		{"id", []string{"uid=1050(claude)", "gid=1050(claude)"}},
+	} {
+		out, errOut, code := runShell(t, e, "claude", tc.cmd)
+		if code != 0 || errOut != "" {
+			t.Errorf("%q as claude => code=%d stderr=%q stdout=%q", tc.cmd, code, errOut, out)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q as claude missing %q:\n%s", tc.cmd, want, out)
+			}
+		}
 	}
 }

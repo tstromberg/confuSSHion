@@ -116,8 +116,7 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 			wantPsAFE: "PID", wantPsAux: "%CPU", checkWho: true,
 		},
 		{
-			// Single-user OS: SSH login as "deploy" must report "user" consistently.
-			name: "haiku", p: mustNew(haiku.New(nil, haiku.Config{})), wantUser: "user",
+			name: "haiku", p: mustNew(haiku.New(nil, haiku.Config{})), wantUser: "deploy",
 			wantPsAFE: "Team", wantPsAux: "Team", topCmd: "top", wantTop: "Total CPU:", checkWho: true,
 		},
 	}

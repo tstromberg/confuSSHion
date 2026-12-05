@@ -2,6 +2,7 @@ package openbsdarm64
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"path"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -57,12 +60,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdBioctl, "/sbin/bioctl")
 	reg(cmdUsbdevs, "/usr/sbin/usbdevs")
 	reg(e.cmdUptime, "/usr/bin/uptime")
-	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdLast, "/usr/bin/last")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
+	reg(debianriscv.CmdGNUTar, "/bin/tar")
+	reg(solaris11.CmdBSDChecksum, "/bin/md5", "/bin/sha1", "/bin/sha256", "/bin/sha512")
+	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
+	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(cmdUserinfo, "/usr/sbin/userinfo")
+	reg(cmdGroupinfo, "/usr/sbin/groupinfo")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/ksh",
@@ -375,10 +385,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			return e.cmdRoute(context.Background(), p) //nolint:contextcheck // pure print helper
 		}
 	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2")
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto   Recv-Q Send-Q  Local Address          Foreign Address        TCP-State\n")
 	p.Printf("tcp          0      0  *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp          0      0  %-22s 10.64.4.2.49182        ESTABLISHED\n", e.Config.IPv4+".22")
+	p.Printf("tcp          0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".49182")
 	p.Printf("tcp6         0      0  *.22                   *.*                    LISTEN\n")
 	return 0
 }
@@ -554,20 +565,21 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s ttyp0    %s\t(10.64.4.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s ttyp0    %s\t(%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2"))
 	return 0
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
 	p.Printf("USER    TTY FROM              LOGIN@  IDLE WHAT\n")
-	p.Printf("%-7s p0  10.64.4.2        %s     0 w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04PM"))
+	p.Printf("%-7s p0  %-17s %s     0 w\n", p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2"), time.Now().UTC().Format("3:04PM"))
 	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s ttyp0    10.64.4.2        %s   still logged in\n", p.Sh.FS.User, time.Now().UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s ttyp0    %-16s %s   still logged in\n",
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2"), time.Now().UTC().Format("Mon Jan _2 15:04"))
 	p.Printf("reboot   ~                         %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	return 0
 }
@@ -586,7 +598,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLs(_ context.Context, p *shell.Proc) int {
-	showAll, longFmt := false, false
+	showAll, longFmt, human, dirOnly := false, false, false, false
 	var targets []string
 	for _, arg := range p.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' {
@@ -595,6 +607,12 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 			}
 			if strings.Contains(arg[1:], "l") {
 				longFmt = true
+			}
+			if strings.Contains(arg[1:], "h") {
+				human = true
+			}
+			if strings.Contains(arg[1:], "d") {
+				dirOnly = true
 			}
 			continue
 		}
@@ -612,8 +630,8 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 			status = 1
 			continue
 		}
-		if !node.Mode.IsDir() {
-			printBSDLs(p, tgt, node, longFmt)
+		if !node.Mode.IsDir() || dirOnly {
+			printBSDLs(p, tgt, node, longFmt, human)
 			continue
 		}
 		names, err := p.Sh.FS.ReadDir(abs)
@@ -627,51 +645,185 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 				continue
 			}
 			if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
-				printBSDLs(p, name, child, longFmt)
+				printBSDLs(p, name, child, longFmt, human)
 			}
 		}
 	}
 	return status
 }
 
-func printBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt bool) {
+func resolveBSDOwner(s, fallback string) string {
+	switch s {
+	case "", "0":
+		return fallback
+	case "7":
+		return "bin"
+	default:
+		return s
+	}
+}
+
+func printBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt, human bool) {
 	if !longFmt {
 		p.Printf("%s\n", name)
 		return
 	}
-	owner, group := node.Owner, node.Group
-	if owner == "" {
-		owner = "root"
-	}
-	if group == "" {
-		group = "wheel"
-	}
+	owner := resolveBSDOwner(node.Owner, "root")
+	group := resolveBSDOwner(node.Group, "wheel")
 	disp := name
 	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
 		disp += " -> " + node.Target
 	}
-	p.Printf("%s 1 %-8s %-8s %8d %s %s\n",
-		node.Mode.String(), owner, group, node.Size, node.MTime.Format("Jan _2 15:04"), disp)
+	var sizeStr string
+	if human && node.Size >= 1024 {
+		sizeStr = debianriscv.GNUHumanKB(uint64(node.Size) / 1024)
+	} else {
+		sizeStr = strconv.FormatInt(node.Size, 10)
+	}
+	p.Printf("%s 1 %-8s %-8s %8s %s %s\n",
+		debianriscv.FormatPOSIXMode(node.Mode), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
 }
 
 func cmdStat(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
+	fmtSpec := ""
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if (arg == "-f" || arg == "-c") && i+1 < len(p.Args) {
+			i++
+			fmtSpec = p.Args[i]
+			continue
+		}
+		if strings.HasPrefix(arg, "-f") && len(arg) > 2 {
+			fmtSpec = arg[2:]
+			continue
+		}
+		if strings.HasPrefix(arg, "-c") && len(arg) > 2 {
+			fmtSpec = arg[2:]
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
 			continue
 		}
+		files = append(files, arg)
+	}
+	for _, arg := range files {
 		node, err := p.Sh.FS.Lstat(p.Abs(arg))
 		if err != nil {
 			p.Errorf("stat: %s: No such file or directory", arg)
 			return 1
 		}
+		modeStr := debianriscv.FormatPOSIXMode(node.Mode)
+		owner := resolveBSDOwner(node.Owner, "root")
+		group := resolveBSDOwner(node.Group, "wheel")
+		if fmtSpec != "" {
+			r := strings.NewReplacer(
+				"%z", strconv.FormatInt(node.Size, 10),
+				"%s", strconv.FormatInt(node.Size, 10),
+				"%Sp", modeStr,
+				"%A", modeStr,
+				"%Lp", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%a", fmt.Sprintf("%o", node.Mode.Perm()),
+				"%Su", owner,
+				"%U", owner,
+				"%Sg", group,
+				"%G", group,
+				"%N", arg,
+				"%n", arg,
+				"%m", strconv.FormatInt(node.MTime.Unix(), 10),
+				"%Y", strconv.FormatInt(node.MTime.Unix(), 10),
+				"%Sm", node.MTime.Format("Jan _2 15:04:05 2006"),
+			)
+			p.Printf("%s\n", r.Replace(fmtSpec))
+			continue
+		}
 		p.Printf("0 0 %s 1 %s %s 0 %d %q %s\n",
-			node.Mode.String(), node.Owner, node.Group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
+			modeStr, owner, group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
 	}
 	return 0
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
+}
+
+func cmdUserinfo(_ context.Context, p *shell.Proc) int {
+	var target string
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			target = arg
+			break
+		}
+	}
+	if target == "" {
+		p.Errorf("usage: userinfo [-e] user")
+		return 1
+	}
+	data, err := p.Sh.FS.ReadFile("/etc/passwd")
+	if err != nil {
+		p.Errorf("userinfo: can't find user `%s'", target)
+		return 1
+	}
+	for raw := range strings.Lines(string(data)) {
+		f := strings.Split(strings.TrimSpace(raw), ":")
+		if len(f) < 7 || (f[0] != target && f[2] != target) {
+			continue
+		}
+		grpName := f[3]
+		if gData, gErr := p.Sh.FS.ReadFile("/etc/group"); gErr == nil {
+			var groups []string
+			for graw := range strings.Lines(string(gData)) {
+				gf := strings.Split(strings.TrimSpace(graw), ":")
+				if len(gf) < 4 {
+					continue
+				}
+				if gf[2] == f[3] {
+					grpName = gf[0]
+					groups = append([]string{gf[0]}, groups...)
+				} else if slices.Contains(strings.Split(gf[3], ","), f[0]) {
+					groups = append(groups, gf[0])
+				}
+			}
+			if len(groups) > 0 {
+				grpName = strings.Join(groups, " ")
+			}
+		}
+		p.Printf("login\t%s\npasswd\t*\nuid\t%s\ngroups\t%s\nchange\tNEVER\nclass\tdefault\ngecos\t%s\ndir\t%s\nshell\t%s\nexpire\tNEVER\n",
+			f[0], f[2], grpName, f[4], f[5], f[6])
+		return 0
+	}
+	p.Errorf("userinfo: can't find user `%s'", target)
+	return 1
+}
+
+func cmdGroupinfo(_ context.Context, p *shell.Proc) int {
+	var target string
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			target = arg
+			break
+		}
+	}
+	if target == "" {
+		p.Errorf("usage: groupinfo [-e] group")
+		return 1
+	}
+	data, err := p.Sh.FS.ReadFile("/etc/group")
+	if err != nil {
+		p.Errorf("groupinfo: can't find group `%s'", target)
+		return 1
+	}
+	for raw := range strings.Lines(string(data)) {
+		f := strings.Split(strings.TrimSpace(raw), ":")
+		if len(f) < 4 || (f[0] != target && f[2] != target) {
+			continue
+		}
+		members := strings.ReplaceAll(f[3], ",", " ")
+		p.Printf("name\t%s\npasswd\t%s\ngid\t%s\nmembers\t%s\n", f[0], f[1], f[2], members)
+		return 0
+	}
+	p.Errorf("groupinfo: can't find group `%s'", target)
+	return 1
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

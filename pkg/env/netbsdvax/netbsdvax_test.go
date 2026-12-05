@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -181,6 +182,42 @@ func TestNetBSDVaxStorageConsistency(t *testing.T) {
 		}
 		if tc.wantErr != "" && !strings.Contains(errOut, tc.wantErr) {
 			t.Errorf("%s (%s): err=%q missing %q", tc.cmd, tc.user, errOut, tc.wantErr)
+		}
+	}
+}
+
+func TestNetBSDVaxLoginBannerAndMOTD(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.99.4.90"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	wantMOTD := "NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024\n\nWelcome to NetBSD!\n"
+	if e.MOTD != wantMOTD {
+		t.Errorf("MOTD = %q, want %q", e.MOTD, wantMOTD)
+	}
+	if strings.Contains(e.MOTD, "VAXstation") {
+		t.Errorf("MOTD must not contain non-stock hardware line: %q", e.MOTD)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	gotMOTD, err := fsys.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != wantMOTD {
+		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
+	}
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	wantBanner := "Last login: Sat Dec  5 11:30:00 2026 from 10.99.4.2\n" + wantMOTD
+	if got := e.LoginBanner(now); got != wantBanner {
+		t.Errorf("LoginBanner = %q, want %q", got, wantBanner)
+	}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	for _, cmd := range []string{"who", "w"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		if rc := sh.RunCommand(t.Context(), cmd); rc != 0 || !strings.Contains(outBuf.String(), "10.99.4.2") {
+			t.Errorf("%s rc=%d out=%q err=%q, want 10.99.4.2", cmd, rc, outBuf.String(), errBuf.String())
 		}
 	}
 }

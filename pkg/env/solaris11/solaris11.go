@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -180,21 +181,21 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		return nil, errors.New("solaris11: nil base node map")
 	}
 
-	env := &Env{
+	e := &Env{
 		Config:    cfg,
 		BootTime:  cfg.BootTime,
 		SSHBanner: DefaultSSHBanner,
 		MOTD:      defaultMOTD,
 		Hardware:  defaultHardware(),
 	}
-	env.Interfaces = buildInterfaces(cfg)
-	env.Zones = buildZones()
-	env.ZPools = buildZPools(env.BootTime)
-	env.Datasets = buildDatasets()
-	env.Processes = buildProcesses(env.BootTime, cfg.Hostname)
-	env.Services = buildServices(env.BootTime)
+	e.Interfaces = buildInterfaces(cfg)
+	e.Zones = buildZones()
+	e.ZPools = buildZPools(e.BootTime)
+	e.Datasets = buildDatasets()
+	e.Processes = buildProcesses(e.BootTime, cfg.Hostname)
+	e.Services = buildServices(e.BootTime)
 
-	if err := env.applyPersona(nodes); err != nil {
+	if err := e.applyPersona(nodes); err != nil {
 		return nil, fmt.Errorf("solaris11: apply persona: %w", err)
 	}
 
@@ -202,8 +203,15 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("solaris11: build base vfs: %w", err)
 	}
-	env.Base = base
-	return env, nil
+	e.Base = base
+	return e, nil
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic Sun_SSH_2.2
+// login order (Last login before /etc/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-5 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5")) + e.MOTD
 }
 
 // FQDN returns the fully qualified domain name of the server.

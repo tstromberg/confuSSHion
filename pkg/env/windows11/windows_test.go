@@ -302,3 +302,196 @@ func TestWindows11DiskAndStorageConsistency(t *testing.T) {
 		}
 	}
 }
+
+func TestWindows11UnixProbesDoNotLeakGoErrors(t *testing.T) {
+	e, fsys := newTestFS(t)
+
+	// 2>/dev/null must fail with Windows path error, never Go's "file does not exist".
+	code, stdout, stderr := runWin(e, fsys, "cat /etc/issue 2>/dev/null", nil)
+	if code != 1 {
+		t.Errorf("cat 2>/dev/null exit=%d, want 1", code)
+	}
+	if strings.Contains(stderr, "file does not exist") {
+		t.Errorf("cat 2>/dev/null leaked Go error: %q", stderr)
+	}
+	if !strings.Contains(stderr, "The system cannot find the path specified.") {
+		t.Errorf("cat 2>/dev/null stderr = %q, want Windows path error", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("cat 2>/dev/null stdout = %q, want empty", stdout)
+	}
+
+	// Linux VM/container probe with parenthesized &&/|| must never execute `echo yes`.
+	probe := `for f in /sys/class/dmi/id/sys_vendor; do printf '%s=' "$f"; cat "$f" 2>/dev/null | head -c 64; echo; done; printf 'dockerenv='; ([ -f /.dockerenv ] && echo yes || echo no); echo`
+	code, stdout, stderr = runWin(e, fsys, probe, nil)
+	if strings.Contains(stdout, "yes") {
+		t.Errorf("Linux container probe unexpectedly printed yes on Windows: stdout=%q stderr=%q", stdout, stderr)
+	}
+	if strings.Contains(stderr, "file does not exist") {
+		t.Errorf("Linux container probe leaked Go error: %q", stderr)
+	}
+	if code != 1 {
+		t.Errorf("Linux container probe exit=%d, want 1", code)
+	}
+}
+
+func TestWindows11DynamicUserIdentity(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Info().MOTD != "" {
+		t.Errorf("Info().MOTD = %q, want empty", e.Info().MOTD)
+	}
+
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	fsys := &vfs.FS{
+		Base:  e.Base,
+		Over:  over,
+		User:  "claude",
+		Group: "Users",
+	}
+	usr, _ := e.LookupPersonaUser("claude")
+	home := e.ProvisionUser(rootFS, usr)
+	if home != "/C/Users/claude" {
+		t.Fatalf("ProvisionUser home = %q, want /C/Users/claude", home)
+	}
+
+	runAs := func(fs *vfs.FS, h, cmd string) (int, string, string) {
+		var outBuf, errBuf bytes.Buffer
+		c := e.RunExec(context.Background(), env.ExecRequest{
+			FS:     fs,
+			Home:   h,
+			Cmd:    cmd,
+			Stdin:  strings.NewReader(""),
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+		})
+		return c, outBuf.String(), errBuf.String()
+	}
+
+	// whoami /groups for standard user claude.
+	code, out, errOut := runAs(fsys, home, "whoami /groups")
+	if code != 0 {
+		t.Fatalf("whoami /groups exit=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{`BUILTIN\Users`, `Medium Mandatory Level`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("whoami /groups missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{`BUILTIN\Administrators`, `High Mandatory Level`} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("whoami /groups unexpectedly contained %q for standard user:\n%s", forbidden, out)
+		}
+	}
+
+	// whoami /priv for standard user claude.
+	code, out, errOut = runAs(fsys, home, "whoami /priv")
+	if code != 0 {
+		t.Fatalf("whoami /priv exit=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{
+		"SeShutdownPrivilege",
+		"SeChangeNotifyPrivilege",
+		"SeUndockPrivilege",
+		"SeIncreaseWorkingSetPrivilege",
+		"SeTimeZonePrivilege",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("whoami /priv missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{
+		"SeDebugPrivilege",
+		"SeBackupPrivilege",
+		"SeRestorePrivilege",
+		"SeTakeOwnershipPrivilege",
+		"SeImpersonatePrivilege",
+	} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("whoami /priv unexpectedly contained %q for standard user:\n%s", forbidden, out)
+		}
+	}
+
+	// whoami /all for standard user claude: user + SID (never -500) + groups + privs.
+	code, out, errOut = runAs(fsys, home, "whoami /all")
+	if code != 0 {
+		t.Fatalf("whoami /all exit=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{
+		`workstation-01\claude`,
+		"USER INFORMATION",
+		"GROUP INFORMATION",
+		"PRIVILEGES INFORMATION",
+		`BUILTIN\Users`,
+		"Medium Mandatory Level",
+		"SeChangeNotifyPrivilege",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("whoami /all missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "-500") {
+		t.Errorf("whoami /all for claude leaked Administrator RID -500:\n%s", out)
+	}
+	if strings.Contains(out, `BUILTIN\Administrators`) || strings.Contains(out, "SeDebugPrivilege") {
+		t.Errorf("whoami /all for claude leaked admin membership/privs:\n%s", out)
+	}
+
+	// whoami /all for Administrator still shows -500 and admin groups/privs.
+	adminFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	code, adminOut, _ := runAs(adminFS, "/C/Users/Administrator", "whoami /all")
+	if code != 0 {
+		t.Fatalf("admin whoami /all exit=%d", code)
+	}
+	for _, want := range []string{"-500", `BUILTIN\Administrators`, "High Mandatory Level", "SeDebugPrivilege", "SeTakeOwnershipPrivilege"} {
+		if !strings.Contains(adminOut, want) {
+			t.Errorf("admin whoami /all missing %q:\n%s", want, adminOut)
+		}
+	}
+
+	// quser and query user show claude as active console session.
+	for _, cmd := range []string{"quser", "query user"} {
+		code, out, errOut = runAs(fsys, home, cmd)
+		if code != 0 {
+			t.Fatalf("%q exit=%d stderr=%q", cmd, code, errOut)
+		}
+		for _, want := range []string{">claude", "console", "Active"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q missing %q:\n%s", cmd, want, out)
+			}
+		}
+	}
+
+	// tasklist /v shows NT AUTHORITY\SYSTEM for services and WORKSTATION-01\claude for user procs.
+	if code, _, errOut = runAs(fsys, home, `start C:\Temp\worker.exe`); code != 0 {
+		t.Fatalf("start worker.exe exit=%d stderr=%q", code, errOut)
+	}
+	code, out, errOut = runAs(fsys, home, "tasklist /v")
+	if code != 0 {
+		t.Fatalf("tasklist /v exit=%d stderr=%q", code, errOut)
+	}
+	for _, want := range []string{
+		"User Name",
+		`NT AUTHORITY\SYSTEM`,
+		`WORKSTATION-01\claude`,
+		"cmd.exe",
+		"tasklist.exe",
+		"worker.exe",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tasklist /v missing %q:\n%s", want, out)
+		}
+	}
+	for line := range strings.Lines(out) {
+		if strings.Contains(line, "sshd.exe") && !strings.Contains(line, `NT AUTHORITY\SYSTEM`) {
+			t.Errorf("sshd.exe not owned by NT AUTHORITY\\SYSTEM: %q", line)
+		}
+		if (strings.Contains(line, "cmd.exe") || strings.Contains(line, "tasklist.exe") || strings.Contains(line, "worker.exe")) &&
+			!strings.Contains(line, `WORKSTATION-01\claude`) {
+			t.Errorf("user proc not owned by WORKSTATION-01\\claude: %q", line)
+		}
+	}
+}

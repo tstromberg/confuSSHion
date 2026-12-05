@@ -69,10 +69,10 @@ func (e *Env) cmdStat(_ context.Context, proc *shell.Proc) int {
 			continue
 		}
 		if format != "" {
-			proc.Printf("%s\n", e.formatStat(format, name, node))
+			proc.Printf("%s\n", e.formatStat(proc.Sh.FS, format, name, node))
 			continue
 		}
-		uid, gid := e.nodeIDs(node)
+		uid, gid := e.nodeIDs(proc.Sh.FS, node)
 		proc.Printf("  File: '%s'\n", name)
 		proc.Printf("  Size: %-15d Blocks: %-10d IO Block: 8192   %s\n", node.Size, (node.Size+511)/512, statFileType(node.Mode))
 		proc.Printf("Access: (%04o/%s)  Uid: (%5d/%8s)   Gid: (%5d/%8s)\n",
@@ -82,8 +82,8 @@ func (e *Env) cmdStat(_ context.Context, proc *shell.Proc) int {
 	return status
 }
 
-func (e *Env) formatStat(spec, name string, node vfs.Node) string {
-	uid, gid := e.nodeIDs(node)
+func (e *Env) formatStat(fsys *vfs.FS, spec, name string, node vfs.Node) string {
+	uid, gid := e.nodeIDs(fsys, node)
 	owner := defaultRoot(node.Owner)
 	group := defaultRoot(node.Group)
 	var out strings.Builder
@@ -130,20 +130,58 @@ func (e *Env) formatStat(spec, name string, node vfs.Node) string {
 	return out.String()
 }
 
-func (e *Env) nodeIDs(node vfs.Node) (uid, gid int) {
-	if u, ok := e.LookupUser(node.Owner); ok {
+func (e *Env) nodeIDs(fsys *vfs.FS, node vfs.Node) (uid, gid int) {
+	owner := defaultRoot(node.Owner)
+	if fsInfo, ok := shell.ResolveIDFromFS(fsys, owner); ok {
+		uid = fsInfo.UID
+		gid = fsInfo.GID
+	} else if u, ok := e.LookupUser(owner); ok {
 		uid = u.UID
 		gid = u.GID
 	}
 	if node.Group != "" {
-		for _, u := range e.Users {
-			if u.Group == node.Group {
-				gid = u.GID
-				break
+		if g, ok := resolveGroupIDFromFS(fsys, node.Group); ok {
+			gid = g
+		} else {
+			for _, u := range e.Users {
+				if u.Group == node.Group {
+					gid = u.GID
+					break
+				}
 			}
 		}
 	}
 	return uid, gid
+}
+
+func resolveGroupIDFromFS(fsys *vfs.FS, group string) (int, bool) {
+	if group == "" {
+		return 0, false
+	}
+	if gid, err := strconv.Atoi(group); err == nil {
+		return gid, true
+	}
+	if fsys == nil {
+		return 0, false
+	}
+	raw, err := fsys.ReadFile("/etc/group")
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.Lines(string(raw)) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		f := strings.Split(trimmed, ":")
+		if len(f) < 3 || f[0] != group {
+			continue
+		}
+		if gid, convErr := strconv.Atoi(f[2]); convErr == nil {
+			return gid, true
+		}
+	}
+	return 0, false
 }
 
 func statFileType(mode fs.FileMode) string {
@@ -307,6 +345,9 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 	if proc.Path != "" {
 		cmdName = path.Base(proc.Path)
 	}
+	if cmdName == "pidof" {
+		return runPidof(proc, procs)
+	}
 	isKill := cmdName == "pkill" || cmdName == "killall"
 	isKillall := cmdName == "killall"
 	opts, patterns := parsePgrepArgs(proc.Args[1:], isKillall)
@@ -359,6 +400,96 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 		return 0
 	}
 	return 1
+}
+
+func runPidof(proc *shell.Proc, procs []ProcessInfo) int {
+	singleShot := false
+	quiet := false
+	sep := " "
+	omit := make(map[int]bool)
+	omit[proc.PID] = true
+	var names []string
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case arg == "-s":
+			singleShot = true
+		case arg == "-q":
+			quiet = true
+		case arg == "-o" && i+1 < len(proc.Args):
+			i++
+			for tok := range strings.SplitSeq(proc.Args[i], ",") {
+				if tok == "%PPID" {
+					omit[proc.Sh.PID] = true
+				} else if n, err := strconv.Atoi(tok); err == nil {
+					omit[n] = true
+				}
+			}
+		case arg == "-d" && i+1 < len(proc.Args):
+			i++
+			sep = proc.Args[i]
+		case strings.HasPrefix(arg, "-"):
+			// Ignore -c, -x, -z, etc.
+		default:
+			names = append(names, path.Base(arg))
+		}
+	}
+	if len(names) == 0 {
+		return 1
+	}
+
+	matchName := func(cmd, args string) bool {
+		baseCmd := path.Base(cmd)
+		firstArg := ""
+		if fields := strings.Fields(args); len(fields) > 0 {
+			firstArg = path.Base(fields[0])
+		}
+		for _, want := range names {
+			if baseCmd == want || (firstArg != "" && firstArg == want) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var pids []string
+	seen := make(map[int]bool)
+	addPID := func(pid int) bool {
+		if omit[pid] || seen[pid] {
+			return false
+		}
+		seen[pid] = true
+		pids = append(pids, strconv.Itoa(pid))
+		return singleShot
+	}
+
+	for _, vp := range shell.ListProcs(proc.Sh.FS) {
+		if matchName(vp.Cmd, vp.Args) && addPID(vp.PID) {
+			break
+		}
+	}
+	if !singleShot || len(pids) == 0 {
+		for _, job := range proc.Sh.Jobs() {
+			if matchName(path.Base(job.Cmd), job.Cmd) && addPID(job.PID) {
+				break
+			}
+		}
+	}
+	if !singleShot || len(pids) == 0 {
+		for i := range procs {
+			pr := &procs[i]
+			if matchName(pr.Cmd, pr.Args) && addPID(pr.PID) {
+				break
+			}
+		}
+	}
+	if len(pids) == 0 {
+		return 1
+	}
+	if !quiet {
+		proc.Printf("%s\n", strings.Join(pids, sep))
+	}
+	return 0
 }
 
 func compilePgrepPatterns(patterns []string, literal, ignoreCase bool) ([]*regexp.Regexp, error) {

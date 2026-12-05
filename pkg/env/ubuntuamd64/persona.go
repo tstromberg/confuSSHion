@@ -266,7 +266,8 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		e.FQDN(), e.Config.Hostname, e.Config.IPv4, e.FQDN(), e.Config.Hostname), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/resolv.conf", fmt.Sprintf("search %s\nnameserver 127.0.0.53\n", e.Config.Domain), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/issue", "Ubuntu 24.04.5 LTS \\n \\l\n\n", 0o644, "root", "root", mtime)
-	setFile(nodes, "/etc/motd", e.MOTD, 0o644, "root", "root", mtime)
+	delete(nodes, "/etc/motd")
+	setFile(nodes, "/run/motd.dynamic", e.dynamicMOTD(time.Now().UTC()), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/sysctl.conf", "net.ipv4.ip_forward = 1\nvm.max_map_count = 262144\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/ssh/sshd_config",
 		"Port 22\nPermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n",
@@ -306,6 +307,7 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		"mlops:x:1001:1001:ML Operations,,,:/home/mlops:/bin/bash",
 		"mchen:x:1002:1002:Maya Chen,,,:/home/mchen:/bin/bash",
 		"dpatel:x:1003:1003:Dev Patel (offboarded),,,:/home/dpatel:/usr/sbin/nologin",
+		"deploy:x:1004:1004:Deployment User,,,:/home/deploy:/bin/bash",
 	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "root", mtime)
 
@@ -322,11 +324,12 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		{Name: "mysql", GID: 119},
 		{Name: "render", GID: 992, Members: []string{"mlops", "mchen"}},
 		{Name: "node_exporter", GID: 996},
-		{Name: "docker", GID: 998, Members: []string{"ubuntu", "mlops", "mchen"}},
+		{Name: "docker", GID: 998, Members: []string{"ubuntu", "mlops", "mchen", "deploy"}},
 		{Name: "ubuntu", GID: 1000},
 		{Name: "mlops", GID: 1001},
 		{Name: "mchen", GID: 1002},
 		{Name: "dpatel", GID: 1003},
+		{Name: "deploy", GID: 1004},
 	})
 	setFile(nodes, "/etc/group", group, 0o644, "root", "root", mtime)
 
@@ -336,8 +339,10 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		"mlops":  "$y$j9T$K8n4pQ2rS6tV9wX1yZ3aB5$5dF7hJ9lN1pR3tV5xZ7bD9fH1jL3nP5rT7vX9zB1dF3",
 		"mchen":  "$y$j9T$M3p7rT1vX5zB9dF2hJ6lN0$8gI2kM6oQ0sU4wY8aC1eG5iK9mO3qS7uW1yA5cE9gI2",
 		"dpatel": "!$y$j9T$P6r0tV4xZ8bD2fH5jL9nP3$4cE8gI2kM6oQ0sU3wY7aC1eG5iK9mO2qS6uW0yA4cE8gI1",
+		"deploy": "$y$j9T$R1s5tW9xY3zA7bC1dE5fG9$3kM7oQ1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5kM9",
 	}, "*")
 	setFile(nodes, "/etc/shadow", shadow, 0o640, "root", "shadow", mtime)
+	ensureDir(nodes, "/home/deploy", 0o750, "deploy", "deploy", mtime)
 	ensureDir(nodes, "/etc/sudoers.d", 0o750, "root", "root", mtime)
 	setFile(nodes, "/etc/sudoers.d/90-mlops",
 		"mlops ALL=(ALL) NOPASSWD: /usr/bin/nvidia-smi, /usr/bin/docker\n"+
@@ -383,7 +388,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq", "cut", "tr", "sed", "awk",
 		"date", "whoami", "logname", "groups", "getent", "crontab", "man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
-		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
+		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",

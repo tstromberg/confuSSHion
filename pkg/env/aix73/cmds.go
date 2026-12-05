@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -32,6 +33,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Sh, "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/sh", "/bin/ksh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
+	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/sbin/ping", "/etc/ping")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdHostname, "/usr/bin/hostname")
@@ -74,7 +77,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(e.cmdW, "/usr/bin/w")
-	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdPs, "/usr/bin/ps")
 	reg(e.cmdTopas, "/usr/bin/topas")
@@ -377,8 +380,8 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0       %s (10.60.12.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0       %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2"))
 	return 0
 }
 
@@ -495,10 +498,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		p.Printf("127/8              127.0.0.1         U         1      412 lo0      -      -\n")
 		return 0
 	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2")
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp4       0      0  %-22s 10.60.12.2.50114       ESTABLISHED\n", e.Config.IPv4+".22")
+	p.Printf("tcp4       0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".50114")
 	return 0
 }
 

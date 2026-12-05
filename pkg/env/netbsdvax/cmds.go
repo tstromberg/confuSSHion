@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -26,9 +27,15 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
 	reg(shell.Sh, "/bin/sh", "/bin/ksh", "/bin/csh")
+	if fn := portable["chown"]; fn != nil {
+		reg(fn, "/sbin/chown")
+	}
 	reg(debianriscv.CmdLs, "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/bin/tar")
+	reg(debianriscv.CmdGNUTar, "/bin/tar", "/bin/pax")
+	reg(solaris11.CmdBSDChecksum, "/usr/bin/md5", "/usr/bin/sha1", "/usr/bin/sha256", "/usr/bin/sha512")
+	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")
@@ -37,7 +44,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(e.cmdW, "/usr/bin/w")
-	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdPs, "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
@@ -227,12 +234,12 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
 	p.Printf("USER    TTY FROM             LOGIN@  IDLE WHAT\n")
-	p.Printf("%-7s pts 10.10.4.2        %s     0 w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04PM"))
+	p.Printf("%-7s pts %-16s %s     0 w\n", p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2"), time.Now().UTC().Format("3:04PM"))
 	return 0
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0    %s (10.10.4.2)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	p.Printf("%-8s pts/0    %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2"))
 	return 0
 }
 
@@ -375,10 +382,11 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		p.Printf("lo0   33624 127/8         127.0.0.1               412     0      412     0     0\n")
 		return 0
 	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        State\n")
 	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
-	p.Printf("tcp        0      0  %-22s 10.10.4.2.51204        ESTABLISHED\n", e.Config.IPv4+".22")
+	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".51204")
 	return 0
 }
 

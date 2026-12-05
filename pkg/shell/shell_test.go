@@ -439,3 +439,100 @@ func TestArithAdvanced(t *testing.T) {
 		}
 	}
 }
+
+func TestShellPrefixAndShebangFallback(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":       {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"},
+		"/bin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"},
+		"/bin/sh": {Mode: 0o555, Owner: "root", Group: "wheel", Size: 100},
+		"/tmp":    {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "wheel"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	if err := fsys.WriteFile("/tmp/upnpsetup", []byte("echo ok\n"), 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+
+	s := New(fsys, 200, "/tmp", map[string]string{"PATH": "/bin", "HOME": "/root", "SHELL": "/bin/ksh"})
+	var out, errs bytes.Buffer
+	s.Stdout = &out
+	s.Stderr = &errs
+	s.Cmds = map[string]Command{"/bin/sh": Sh}
+
+	s.RunCommand(t.Context(), `nosuchcmd`)
+	if errs.String() != "ksh: nosuchcmd: not found\n" {
+		t.Errorf("ksh stderr = %q, want %q", errs.String(), "ksh: nosuchcmd: not found\n")
+	}
+	errs.Reset()
+	s.RunCommand(t.Context(), `./upnpsetup`)
+	if s.Status != 0 || out.String() != "ok\n" || errs.String() != "" {
+		t.Errorf("./upnpsetup status=%d out=%q err=%q, want 0/ok/empty", s.Status, out.String(), errs.String())
+	}
+}
+
+func TestRunShadowPasswd(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":               {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin/passwd": {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+		"/usr/bin/bash":   {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runAs := func(user, cmd string) (rc int, out, errOut, lastUser, lastPass string) {
+		t.Helper()
+		ov := vfs.NewOverlay(nil)
+		ov.SetOnPasswordChange(func(u, p string) {
+			lastUser, lastPass = u, p
+		})
+		fsys := &vfs.FS{Base: base, Over: ov, User: user, Group: user}
+		sh := New(fsys, 300, "/", map[string]string{"PATH": "/usr/bin", "HOME": "/", "SHELL": "/usr/bin/bash"})
+		var ob, eb bytes.Buffer
+		sh.Stdout = &ob
+		sh.Stderr = &eb
+		sh.Cmds = map[string]Command{
+			"/usr/bin/passwd": func(_ context.Context, p *Proc) int { return RunShadowPasswd(p) },
+			"/usr/bin/bash":   Bash,
+		}
+		rc = sh.RunCommand(t.Context(), cmd)
+		return rc, ob.String(), eb.String(), lastUser, lastPass
+	}
+
+	// Root piped into bash exits 0 because root shadow passwd does not write "Changing password" to stdout.
+	rc, out, errOut, u, p := runAs("root", `echo -e "NewPass1\nNewPass1" | passwd | bash`)
+	if rc != 0 || out != "" || u != "root" || p != "NewPass1" ||
+		errOut != "New password: Retype new password: passwd: password updated successfully\n" {
+		t.Errorf("root pipe => rc=%d out=%q err=%q hook=(%q,%q)", rc, out, errOut, u, p)
+	}
+
+	// Root literal \n fails with exit 10.
+	rc, out, errOut, u, p = runAs("root", `echo "NewPass1\nNewPass1\n" | passwd`)
+	if rc != 10 || out != "" || u != "" || p != "" || !strings.Contains(errOut, "Password change has been aborted.") ||
+		!strings.Contains(errOut, "passwd: password unchanged") {
+		t.Errorf("root abort => rc=%d out=%q err=%q hook=(%q,%q)", rc, out, errOut, u, p)
+	}
+
+	// Non-root with only 2 lines fails (missing retype / aborted) with exit 10.
+	rc, out, errOut, u, p = runAs("deploy", `echo -e "NewPass1\nNewPass1" | passwd`)
+	if rc != 10 || out != "Changing password for deploy.\n" || u != "" || p != "" ||
+		!strings.Contains(errOut, "Password change has been aborted.") {
+		t.Errorf("non-root 2 lines => rc=%d out=%q err=%q hook=(%q,%q)", rc, out, errOut, u, p)
+	}
+
+	// Non-root mismatched new passwords fails with exit 10.
+	rc, out, errOut, u, p = runAs("deploy", `echo -e "Old1\nNew1\nNew2" | passwd`)
+	if rc != 10 || out != "Changing password for deploy.\n" || u != "" || p != "" ||
+		!strings.Contains(errOut, "Sorry, passwords do not match.") {
+		t.Errorf("non-root mismatch => rc=%d out=%q err=%q hook=(%q,%q)", rc, out, errOut, u, p)
+	}
+
+	// Non-root changing another user fails with exit 1.
+	rc, out, errOut, _, _ = runAs("deploy", `passwd root`)
+	if rc != 1 || out != "" || !strings.Contains(errOut, "You may not view or modify password information for root.") {
+		t.Errorf("non-root other user => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -55,13 +56,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDmidecode, "/usr/sbin/dmidecode", "/sbin/dmidecode")
 	reg(debianriscv.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(cmdFree, "/usr/bin/free")
+	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/bin/pgrep", "/bin/pkill", "/bin/killall")
+	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
 	reg(cmdWho, "/usr/bin/who")
+	reg(e.cmdLast, "/usr/bin/last")
+	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
@@ -77,9 +82,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	}), "/usr/bin/nvidia-smi", "/bin/nvidia-smi")
 	reg(cmdNvcc, "/usr/local/cuda/bin/nvcc", "/usr/bin/nvcc")
 	reg(cmdDocker, "/usr/bin/docker", "/bin/docker")
-	reg(cmdPython3, "/usr/bin/python3", "/bin/python3")
+	reg(debianriscv.NewPython3Cmd("3.12.3"), "/usr/bin/python3", "/bin/python3")
 
 	// Networking & firewall.
+	ubuntuListeners := []solaris11.PortListener{
+		{Command: "systemd-r", User: "systemd-resolve", Proto: "TCP", Addr: "127.0.0.53:53", Port: 53, PID: 618},
+		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
+		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: 1014},
+	}
+	reg(solaris11.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
+	reg(solaris11.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
@@ -94,6 +107,21 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Administration.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
+	reg(debianriscv.NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
+	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+		Hostname:     e.Config.Hostname,
+		OSPrettyName: "Ubuntu 24.04.5 LTS",
+		Kernel:       kernelRelease,
+		Arch:         "x86-64",
+		Chassis:      "server",
+		Vendor:       "Supermicro",
+		Model:        "SYS-740GP-TNRT",
+	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
+	reg(debianriscv.CmdTimedatectl, "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
+	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
+	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
+	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
@@ -143,7 +171,7 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 			anyFlag = true
 			switch arg {
 			case "--all":
-				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
+				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
 			case "--kernel-name":
 				showS = true
 			case "--nodename":
@@ -170,7 +198,7 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 		for i := 1; i < len(arg); i++ {
 			switch arg[i] {
 			case 'a':
-				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
+				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
 			case 's':
 				showS = true
 			case 'n':
@@ -245,20 +273,37 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	p.Printf("Architecture:             x86_64\n")
-	p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
-	p.Printf("  Byte Order:             Little Endian\n")
-	p.Printf("CPU(s):                   %d\n", cpuCores)
-	p.Printf("  On-line CPU(s) list:    0-%d\n", cpuCores-1)
-	p.Printf("Vendor ID:                GenuineIntel\n")
-	p.Printf("  Model name:             %s\n", cpuModelName)
-	p.Printf("    CPU family:           6\n")
-	p.Printf("    Model:                106\n")
-	p.Printf("    Thread(s) per core:   1\n")
-	p.Printf("    Core(s) per socket:   %d\n", cpuCores)
-	p.Printf("    Socket(s):            1\n")
-	p.Printf("    CPU max MHz:          3400.0000\n")
-	p.Printf("    CPU min MHz:          800.0000\n")
+	if p.Terminal() {
+		p.Printf("Architecture:             x86_64\n")
+		p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
+		p.Printf("  Byte Order:             Little Endian\n")
+		p.Printf("CPU(s):                   %d\n", cpuCores)
+		p.Printf("  On-line CPU(s) list:    0-%d\n", cpuCores-1)
+		p.Printf("Vendor ID:                GenuineIntel\n")
+		p.Printf("  Model name:             %s\n", cpuModelName)
+		p.Printf("    CPU family:           6\n")
+		p.Printf("    Model:                106\n")
+		p.Printf("    Thread(s) per core:   1\n")
+		p.Printf("    Core(s) per socket:   %d\n", cpuCores)
+		p.Printf("    Socket(s):            1\n")
+		p.Printf("    CPU max MHz:          3400.0000\n")
+		p.Printf("    CPU min MHz:          800.0000\n")
+		return 0
+	}
+	p.Printf("Architecture:                         x86_64\n")
+	p.Printf("CPU op-mode(s):                       32-bit, 64-bit\n")
+	p.Printf("Byte Order:                           Little Endian\n")
+	p.Printf("CPU(s):                               %d\n", cpuCores)
+	p.Printf("On-line CPU(s) list:                  0-%d\n", cpuCores-1)
+	p.Printf("Vendor ID:                            GenuineIntel\n")
+	p.Printf("Model name:                           %s\n", cpuModelName)
+	p.Printf("CPU family:                           6\n")
+	p.Printf("Model:                                106\n")
+	p.Printf("Thread(s) per core:                   1\n")
+	p.Printf("Core(s) per socket:                   %d\n", cpuCores)
+	p.Printf("Socket(s):                            1\n")
+	p.Printf("CPU max MHz:                          3400.0000\n")
+	p.Printf("CPU min MHz:                          800.0000\n")
 	return 0
 }
 
@@ -527,6 +572,16 @@ func (e *Env) uptimeSpan(now time.Time) string {
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	now := time.Now().UTC()
+	for _, arg := range p.Args[1:] {
+		if arg == "-p" || arg == "--pretty" {
+			p.Printf("%s\n", debianriscv.FormatPrettyUptime(now.Sub(e.BootTime)))
+			return 0
+		}
+		if arg == "-s" || arg == "--since" {
+			p.Printf("%s\n", e.BootTime.Format("2006-01-02 15:04:05"))
+			return 0
+		}
+	}
 	p.Printf(" %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), e.uptimeSpan(now))
 	return 0
 }
@@ -606,7 +661,7 @@ func procList(p *shell.Proc, bootDate string) []procRow {
 			args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
 		},
 		{
-			pid: 1140, ppid: 812, user: "root", tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
+			pid: 1140, ppid: 812, user: p.Sh.FS.User, tty: "?", stat: "Ss", vsz: 17420, rss: 9640,
 			start: nowHM, cpuTime: "0:00", cmd: "sshd", args: sshdSessArgs,
 		},
 	}
@@ -727,11 +782,17 @@ func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	showFrom := false
+	showFrom := true
+	ipAddr := false
 	noHeader := false
 	for _, arg := range p.Args[1:] {
-		if arg == "--ip-addr" || arg == "--from" {
+		if arg == "--ip-addr" {
 			showFrom = true
+			ipAddr = true
+			continue
+		}
+		if arg == "--from" {
+			showFrom = !showFrom
 			continue
 		}
 		if arg == "--no-header" {
@@ -739,8 +800,12 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 			continue
 		}
 		if len(arg) > 1 && arg[0] == '-' && arg[1] != '-' {
-			if strings.ContainsAny(arg[1:], "if") {
+			if strings.ContainsRune(arg[1:], 'f') {
+				showFrom = !showFrom
+			}
+			if strings.ContainsRune(arg[1:], 'i') {
 				showFrom = true
+				ipAddr = true
 			}
 			if strings.ContainsRune(arg[1:], 'h') {
 				noHeader = true
@@ -752,22 +817,29 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	}
 	nowHM := time.Now().UTC().Format("15:04")
 	tty := ""
-	what := fmt.Sprintf("sshd-session: %s [postauth]", p.Sh.FS.User)
+	what := fmt.Sprintf("sshd: %s [priv]", p.Sh.FS.User)
 	if p.Sh.TTY != nil {
 		tty = "pts/0"
 		what = "w"
 	}
 	if showFrom {
-		if !noHeader {
-			p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
+		from := "-"
+		if fields := strings.Fields(p.Env["SSH_CLIENT"]); len(fields) > 0 {
+			from = fields[0]
+		} else if ipAddr || p.Sh.TTY != nil {
+			from = env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2")
 		}
-		p.Printf("%-8s %-8s %-16s %s    0.00s  0.02s  0.00s %s\n", p.Sh.FS.User, tty, "-", nowHM, what)
+		if !noHeader {
+			p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU  WHAT\n")
+		}
+		p.Printf("%-8s %-8s %-16s %s    0.00s  0.00s  0.01s %s\n",
+			p.Sh.FS.User, tty, from, nowHM, what)
 		return 0
 	}
 	if !noHeader {
 		p.Printf("USER     TTY       LOGIN@   IDLE   JCPU   PCPU  WHAT\n")
 	}
-	p.Printf("%-8s %-9s %s    0.00s  0.02s  0.00s %s\n", p.Sh.FS.User, tty, nowHM, what)
+	p.Printf("%-8s %-9s %s    0.00s  0.00s  0.01s %s\n", p.Sh.FS.User, tty, nowHM, what)
 	return 0
 }
 
@@ -822,11 +894,25 @@ func cmdDocker(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdPython3(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--version") || slices.Contains(p.Args[1:], "-V") {
-		p.Printf("Python 3.12.3\n")
-		return 0
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------\n")
+	p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu\n")
+	p.Printf(" 1  0      0 54218400 412880 7422140    0    0     1     4   58  142  1  0 99  0  0  0\n")
+	return 0
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
 	}
+	now := time.Now().UTC()
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2")
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, jumpIP, now.Format("Mon Jan _2 15:04"))
+	p.Printf("mlops    pts/1        %-16s %s - %s  (00:42)\n",
+		jumpIP, now.Add(-5*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-4*time.Hour-18*time.Minute).Format("15:04"))
+	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
+		kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"), e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
 	return 0
 }
 
@@ -981,7 +1067,7 @@ func cmdApt(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: password updated successfully")
+	return shell.RunShadowPasswd(p)
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

@@ -152,3 +152,80 @@ func TestOpenVMSDiskDeviceAndMonitorConsistency(t *testing.T) {
 		t.Errorf("SHOW DEVICE ZZZ9: code=%d stderr=%q", code, stderr)
 	}
 }
+
+func TestOpenVMSDynamicUserAndLoginBanner(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	// Dynamic LoginBanner reflects passed timestamp (now - 6h).
+	t1 := time.Date(2026, time.July, 15, 18, 30, 0, 0, time.UTC)
+	t2 := time.Date(2026, time.November, 3, 14, 15, 0, 0, time.UTC)
+	b1 := e.LoginBanner(t1)
+	b2 := e.LoginBanner(t2)
+	if !strings.Contains(b1, "Welcome to OpenVMS (TM) x86_64 Operating System, Version V9.2-3") || !strings.Contains(b1, "15-JUL-2026 12:30") {
+		t.Errorf("LoginBanner(t1) = %q", b1)
+	}
+	if !strings.Contains(b2, "3-NOV-2026 08:15") || b1 == b2 {
+		t.Errorf("LoginBanner(t2) = %q (expected distinct dynamic timestamp)", b2)
+	}
+
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	fsys := &vfs.FS{Base: e.Base, Over: over, User: "CLAUDE", Group: "USERS"}
+	home := e.ProvisionUser(rootFS, env.User{Name: "claude"})
+	if home != "/DSA0/USERS/CLAUDE" {
+		t.Fatalf("ProvisionUser home = %q, want /DSA0/USERS/CLAUDE", home)
+	}
+	if writeErr := fsys.WriteFile(home+"/NOTES.TXT", []byte("hello\r\n"), 0o644, false); writeErr != nil {
+		t.Fatalf("WriteFile: %v", writeErr)
+	}
+
+	runAs := func(fs *vfs.FS, h, cmd string) (int, string, string) {
+		var outBuf, errBuf bytes.Buffer
+		c := e.RunExec(context.Background(), env.ExecRequest{
+			FS: fs, Home: h, Cmd: cmd,
+			Stdin: strings.NewReader(""), Stdout: &outBuf, Stderr: &errBuf,
+		})
+		return c, outBuf.String(), errBuf.String()
+	}
+
+	// AUTHORIZE SHOW CLAUDE and AUTHORIZE SHOW * include base users + dynamic CLAUDE.
+	code, out, errOut := runAs(fsys, home, "AUTHORIZE SHOW CLAUDE")
+	if code != 0 || !strings.Contains(out, "CLAUDE") || !strings.Contains(out, "DSA0:[USERS.CLAUDE]") {
+		t.Errorf("AUTHORIZE SHOW CLAUDE => code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = runAs(fsys, home, "AUTHORIZE SHOW *")
+	if code != 0 {
+		t.Fatalf("AUTHORIZE SHOW * => code=%d err=%q", code, errOut)
+	}
+	for _, want := range []string{"SYSTEM", "OPS", "ADMIN", "TEST", "CLAUDE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("AUTHORIZE SHOW * missing %q:\n%s", want, out)
+		}
+	}
+
+	// F$USER() returns per-user octal UIC (not hardcoded [000200,000200]).
+	code, out, errOut = runAs(fsys, home, `WRITE SYS$OUTPUT F$USER()`)
+	if code != 0 || !strings.Contains(out, "[000310,000372]") {
+		t.Errorf("CLAUDE F$USER() => code=%d out=%q err=%q, want [000310,000372]", code, out, errOut)
+	}
+	opsFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "OPS", Group: "USERS"}
+	code, out, errOut = runAs(opsFS, "/DSA0/USERS/OPS", `WRITE SYS$OUTPUT F$USER()`)
+	if code != 0 || !strings.Contains(out, "[000310,000310]") {
+		t.Errorf("OPS F$USER() => code=%d out=%q err=%q, want [000310,000310]", code, out, errOut)
+	}
+
+	// DIRECTORY/FULL prints actual file owner [CLAUDE], not hardcoded [SYSTEM].
+	code, out, errOut = runAs(fsys, home, "DIR/FULL NOTES.TXT")
+	if code != 0 || !strings.Contains(out, "Owner:    [CLAUDE]") {
+		t.Errorf("DIR/FULL NOTES.TXT => code=%d out=%q err=%q, want Owner:    [CLAUDE]", code, out, errOut)
+	}
+
+	// Reconciled WELCOME.TXT matches both authentic banner and VSI OpenVMS V9.2-3.
+	code, out, errOut = runAs(fsys, "/SYS$SYSROOT/SYSMGR", "TYPE WELCOME.TXT")
+	if code != 0 || !strings.Contains(out, "Welcome to OpenVMS (TM) x86_64 Operating System, Version V9.2-3") || !strings.Contains(out, "VSI OpenVMS V9.2-3") {
+		t.Errorf("TYPE WELCOME.TXT => code=%d out=%q err=%q", code, out, errOut)
+	}
+}

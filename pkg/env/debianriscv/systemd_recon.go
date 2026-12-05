@@ -1,0 +1,176 @@
+package debianriscv
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// HostIdentity holds distro-accurate metadata rendered by systemd's hostnamectl(1).
+type HostIdentity struct {
+	Hostname     string
+	OSPrettyName string
+	Kernel       string
+	Arch         string
+	Chassis      string
+	Vendor       string
+	Model        string
+}
+
+// NewHostnamectlCmd returns a systemd hostnamectl(1) handler tailored to id.
+func NewHostnamectlCmd(id HostIdentity) shell.Command {
+	h := sha256.Sum256([]byte(id.Hostname + ":" + id.OSPrettyName))
+	h2 := sha256.Sum256(h[:])
+	machineID := hex.EncodeToString(h[:16])
+	bootID := hex.EncodeToString(h2[:16])
+	return func(_ context.Context, p *shell.Proc) int {
+		for _, arg := range p.Args[1:] {
+			switch arg {
+			case "hostname", "--static", "--transient", "--pretty":
+				p.Printf("%s\n", id.Hostname)
+				return 0
+			}
+		}
+		p.Printf(" Static hostname: %s\n", id.Hostname)
+		if id.Chassis != "" {
+			p.Printf("       Icon name: computer-%s\n", id.Chassis)
+			p.Printf("         Chassis: %s\n", id.Chassis)
+		}
+		p.Printf("      Machine ID: %s\n", machineID)
+		p.Printf("         Boot ID: %s\n", bootID)
+		p.Printf("Operating System: %s\n", id.OSPrettyName)
+		p.Printf("          Kernel: Linux %s\n", id.Kernel)
+		p.Printf("    Architecture: %s\n", id.Arch)
+		if id.Vendor != "" {
+			p.Printf(" Hardware Vendor: %s\n", id.Vendor)
+		}
+		if id.Model != "" {
+			p.Printf("  Hardware Model: %s\n", id.Model)
+		}
+		return 0
+	}
+}
+
+// CmdTimedatectl renders authentic systemd timedatectl(1) output.
+func CmdTimedatectl(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	p.Printf("               Local time: %s\n", now.Format("Mon 2006-01-02 15:04:05 UTC"))
+	p.Printf("           Universal time: %s\n", now.Format("Mon 2006-01-02 15:04:05 UTC"))
+	p.Printf("                 RTC time: %s\n", now.Format("Mon 2006-01-02 15:04:05"))
+	p.Printf("                Time zone: Etc/UTC (UTC, +0000)\n")
+	p.Printf("System clock synchronized: yes\n")
+	p.Printf("              NTP service: active\n")
+	p.Printf("          RTC in local TZ: no\n")
+	return 0
+}
+
+// CmdLoginctl renders authentic systemd loginctl(1) output.
+func CmdLoginctl(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
+	}
+	uid := 0
+	if user != "root" {
+		uid = 1000
+	}
+	if slices.Contains(p.Args[1:], "list-users") {
+		p.Printf(" UID USER   LINGER STATE\n%4d %-6s no     active\n\n1 users listed.\n", uid, user)
+		return 0
+	}
+	p.Printf("SESSION  UID USER   SEAT TTY   STATE  IDLE SINCE\n")
+	p.Printf("      1 %4d %-6s -    pts/0 active no   -\n\n1 sessions listed.\n", uid, user)
+	return 0
+}
+
+// NewJournalctlCmd reads the persona's syslog/messages file and filters by -u / -n.
+func NewJournalctlCmd(logPath string) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		unit := ""
+		limit := 0
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case (arg == "-u" || arg == "--unit") && i+1 < len(p.Args):
+				i++
+				unit = strings.TrimSuffix(p.Args[i], ".service")
+			case strings.HasPrefix(arg, "--unit="):
+				unit = strings.TrimSuffix(arg[len("--unit="):], ".service")
+			case (arg == "-n" || arg == "--lines") && i+1 < len(p.Args):
+				i++
+				if n, err := strconv.Atoi(p.Args[i]); err == nil {
+					limit = n
+				}
+			case strings.HasPrefix(arg, "-n") && len(arg) > 2:
+				if n, err := strconv.Atoi(arg[2:]); err == nil {
+					limit = n
+				}
+			default:
+			}
+		}
+		data, err := p.Sh.FS.ReadFile(logPath)
+		if err != nil {
+			p.Printf("-- No entries --\n")
+			return 0
+		}
+		var lines []string
+		for raw := range strings.Lines(string(data)) {
+			line := strings.TrimSuffix(raw, "\n")
+			if unit != "" && !strings.Contains(strings.ToLower(line), strings.ToLower(unit)) {
+				continue
+			}
+			lines = append(lines, line)
+		}
+		if len(lines) == 0 {
+			p.Printf("-- No entries --\n")
+			return 0
+		}
+		if limit > 0 && len(lines) > limit {
+			lines = lines[len(lines)-limit:]
+		}
+		for _, l := range lines {
+			p.Printf("%s\n", l)
+		}
+		return 0
+	}
+}
+
+// NewPython3Cmd handles python3 --version/-V and simple `python3 -c 'print(...)'`
+// probes with the distro's exact Python 3 version string.
+func NewPython3Cmd(version string) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		if slices.Contains(p.Args[1:], "--version") || slices.Contains(p.Args[1:], "-V") {
+			p.Printf("Python %s\n", version)
+			return 0
+		}
+		for i := 1; i < len(p.Args); i++ {
+			if p.Args[i] == "-c" && i+1 < len(p.Args) {
+				code := strings.TrimSpace(p.Args[i+1])
+				if rest, ok := strings.CutPrefix(code, "print("); ok && strings.HasSuffix(rest, ")") {
+					inner := strings.TrimSpace(rest[:len(rest)-1])
+					if len(inner) >= 2 && ((inner[0] == '"' && inner[len(inner)-1] == '"') || (inner[0] == '\'' && inner[len(inner)-1] == '\'')) {
+						p.Printf("%s\n", inner[1:len(inner)-1])
+					}
+				}
+				return 0
+			}
+		}
+		return 0
+	}
+}
+
+// CmdInitStub handles direct invocation of /sbin/init or /usr/sbin/init.
+func CmdInitStub(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("Excess arguments.")
+		return 1
+	}
+	p.Errorf("init: must be run as PID 1")
+	return 1
+}

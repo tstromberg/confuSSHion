@@ -809,7 +809,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			uname: "Linux\n", unameM: "riscv64\n", unameR: "6.12.27-riscv64\n",
 			unameA:   "Linux rv64-01 6.12.27-riscv64 #1 SMP Debian 6.12.27-1 (2025-05-06) riscv64 GNU/Linux\n",
 			unameSMR: "Linux 6.12.27-riscv64 riscv64\n",
-			hostname: "rv64-01\n", dfSize: "57.0G\n", lsPath: "/usr/bin/ls",
+			hostname: "rv64-01\n", dfSize: "58G\n", lsPath: "/usr/bin/ls",
 			hasLscpu: true, lscpuModel: "  Model name:            SiFive U74-MC\n",
 			hasTop: true, hasW: true, hasFree: true, freeMemPrefix: "7869 1035 4805 1 2027 6654\n",
 			hasNproc: true, nprocWant: "4\n",

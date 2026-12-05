@@ -2,14 +2,14 @@ package haiku
 
 import (
 	"context"
-	"io/fs"
 	"path"
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // Commands returns the map of native Haiku OS commands keyed by resolved path.
@@ -54,7 +54,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdQuery, "query")
 	reg(e.cmdUptime, "uptime")
 	reg(e.cmdHostname, "hostname")
-	reg(cmdID, "id")
+	reg(e.cmdID, "id")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBPasswdOnly, DefaultHome: "/boot/home", DefaultShell: "/bin/bash",
 		DefaultGroup: "users", MinUID: 1000, AllowNonRoot: true,
@@ -63,9 +63,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUsermodCmd(uadm), "usermod")
 	reg(shell.NewUserdelCmd(uadm), "userdel")
 	reg(shell.NewGroupaddCmd(uadm), "groupadd")
-	reg(cmdWho, "who")
-	reg(cmdLs, "ls")
-	reg(cmdStat, "stat")
+	reg(e.cmdWho, "who")
+	reg(debianriscv.CmdLs, "ls")
+	reg(debianriscv.CmdStat, "stat")
+	reg(debianriscv.CmdGNUTar, "tar")
+	reg(solaris11.NewSshdCommand(e.SSHBanner), "sshd")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping")
+	reg(cmdPasswd, "passwd")
 	reg(cmdShutdown, "shutdown", "reboot")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
@@ -245,7 +249,11 @@ func (*Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		p.Printf("%-4d %-6d %-8s %s\n", vp.PID, vp.PID, vp.User, vp.Args)
 	}
-	p.Printf("%-4d %-6d user     /bin/bash\n", p.Sh.PID, p.Sh.PID)
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "user"
+	}
+	p.Printf("%-4d %-6d %-8s /bin/bash\n", p.Sh.PID, p.Sh.PID, user)
 	return 0
 }
 
@@ -515,93 +523,31 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdID(_ context.Context, p *shell.Proc) int {
-	return shell.RunID(p, func(string) shell.IDInfo {
-		return shell.IDInfo{User: "user", Group: "root", UID: 0, GID: 0}
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, name); ok {
+			return info
+		}
+		usr, _ := e.LookupPersonaUser(name)
+		if usr.Name == "" {
+			return shell.IDInfo{User: "user", Group: "root", UID: 0, GID: 0}
+		}
+		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
 	})
 }
 
-func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("user     ttyp0        %s (10.48.2.2)\n", time.Now().UTC().Format("2006-01-02 15:04"))
+func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "user"
+	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")
+	p.Printf("%-8s ttyp0        %s (%s)\n", user, time.Now().UTC().Format("2006-01-02 15:04"), jumpIP)
 	return 0
 }
 
-func cmdLs(_ context.Context, p *shell.Proc) int {
-	showAll, longFmt := false, false
-	var targets []string
-	for _, arg := range p.Args[1:] {
-		if len(arg) > 1 && arg[0] == '-' {
-			if strings.ContainsAny(arg[1:], "aA") {
-				showAll = true
-			}
-			if strings.Contains(arg[1:], "l") {
-				longFmt = true
-			}
-			continue
-		}
-		targets = append(targets, arg)
-	}
-	if len(targets) == 0 {
-		targets = []string{"."}
-	}
-	status := 0
-	for _, tgt := range targets {
-		abs := p.Abs(tgt)
-		node, err := p.Sh.FS.Lstat(abs)
-		if err != nil {
-			p.Errorf("ls: cannot access '%s': No such file or directory", tgt)
-			status = 2
-			continue
-		}
-		if !node.Mode.IsDir() {
-			printHaikuLs(p, tgt, node, longFmt)
-			continue
-		}
-		names, err := p.Sh.FS.ReadDir(abs)
-		if err != nil {
-			p.Errorf("ls: %s: %v", tgt, err)
-			status = 2
-			continue
-		}
-		for _, name := range names {
-			if !showAll && strings.HasPrefix(name, ".") {
-				continue
-			}
-			if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
-				printHaikuLs(p, name, child, longFmt)
-			}
-		}
-	}
-	return status
-}
-
-func printHaikuLs(p *shell.Proc, name string, node vfs.Node, longFmt bool) {
-	if !longFmt {
-		p.Printf("%s\n", name)
-		return
-	}
-	disp := name
-	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
-		disp += " -> " + node.Target
-	}
-	p.Printf("%s 1 %-8s %-8s %8d %s %s\n",
-		node.Mode.String(), "user", "root", node.Size, node.MTime.Format("Jan _2 15:04"), disp)
-}
-
-func cmdStat(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		node, err := p.Sh.FS.Lstat(p.Abs(arg))
-		if err != nil {
-			p.Errorf("stat: cannot stat '%s': No such file or directory", arg)
-			return 1
-		}
-		p.Printf("  File: %s\n  Size: %d\tBlocks: %d\tIO Block: 2048\n", arg, node.Size, (node.Size+511)/512)
-		p.Printf("Access: (%04o/%s)  Uid: (    0/    user)   Gid: (    0/    root)\n", node.Mode.Perm(), node.Mode.String())
-	}
-	return 0
+func cmdPasswd(_ context.Context, p *shell.Proc) int {
+	return shell.RunPasswd(p, "")
 }
 
 func cmdShutdown(_ context.Context, p *shell.Proc) int {

@@ -254,7 +254,7 @@ func TestExtractELFRealSolarisNetstat(t *testing.T) {
 		},
 	}
 	sys := h.buildFallbackSystemPrompt(proc)
-	usr := buildFallbackUserPrompt(sess, proc, data, "", maxTotalPromptBytes-len(sys))
+	usr := buildFallbackUserPrompt(sess, proc, data, "", "", maxTotalPromptBytes-len(sys))
 	t.Logf("netstat -s prompt sizes: system=%d user=%d total=%d", len(sys), len(usr), len(sys)+len(usr))
 	if total := len(sys) + len(usr); total > maxTotalPromptBytes {
 		t.Errorf("combined prompt size = %d, want <= %d", total, maxTotalPromptBytes)
@@ -301,8 +301,77 @@ func TestSecurityLLMFileSymlinkEscapeAndPromptDelimiter(t *testing.T) {
 	}
 
 	// Prompt injection closing </in> inside untrusted args must be neutralized.
-	prompt := buildFallbackUserPrompt(nil, proc, nil, "", 1024)
+	prompt := buildFallbackUserPrompt(nil, proc, nil, "", "", 1024)
 	if strings.Count(prompt, "</in>") != 1 || !strings.HasSuffix(prompt, "</in>") {
 		t.Errorf("delimiter breakout not neutralized: %q", prompt)
+	}
+}
+
+func TestLLMFallbackCacheKeysOnPipedStdin(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin/awk": {Mode: 0o555, Owner: "root", Group: "bin", Size: 40, Source: bytes.NewReader([]byte("\x00awk\x00"))},
+		"/tmp":         {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-gw01", IPv4: "10.42.8.14"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls atomic.Int32
+	llmClient := &llm.Client{
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+		HTTP: &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				raw, _ := io.ReadAll(r.Body) //nolint:errcheck // test helper
+				body := string(raw)
+				if strings.Contains(body, "stdin:ml-node-01") {
+					return mockLLMResponse(t, `{"stdout":"ml-node-01","stderr":"","exit":0}`), nil
+				}
+				return mockLLMResponse(t, `{"stdout":"x86_64","stderr":"","exit":0}`), nil
+			}),
+		},
+	}
+
+	h := New(Config{Store: st, Solaris: solEnv, LLM: llmClient})
+	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	sh := shell.New(fsys, 100, "/tmp", nil)
+	var sessCalls atomic.Int32
+
+	run := func(stdin string) string {
+		var out, errs bytes.Buffer
+		p := &shell.Proc{
+			Sh: sh, Path: "/usr/bin/awk", Args: []string{"awk", "{printf $1}"},
+			Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errs,
+		}
+		h.handleUnknownProgram(ctx, nil, p, &sessCalls)
+		return out.String()
+	}
+
+	if got := run("x86_64\n"); got != "x86_64" {
+		t.Fatalf("first piped call = %q, want x86_64", got)
+	}
+	if got := run("ml-node-01\n"); got != "ml-node-01" {
+		t.Fatalf("second piped call with different stdin = %q, want ml-node-01 (cache collision!)", got)
+	}
+	if got := run("ml-node-01\n"); got != "ml-node-01" {
+		t.Fatalf("third piped call (repeat stdin) = %q, want ml-node-01", got)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("LLM HTTP calls = %d, want 2 (distinct stdins miss, repeat stdin hits)", calls.Load())
 	}
 }

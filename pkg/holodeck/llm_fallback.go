@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -86,15 +87,23 @@ func (h *Holodeck) handleUnknownProgramEnv(
 
 	node, statErr := proc.Sh.FS.Stat(proc.Path)
 	isBaseBinary := statErr == nil && node.Data == nil
+	pipedStdin := readPipedStdin(proc)
 
-	// Check stateless SQLite cache for stock OS binaries.
+	// Check stateless SQLite cache for stock OS binaries. Include a digest of
+	// any piped/redirected stdin so identical args with different piped inputs
+	// (e.g. `uname -m | awk ...` vs `uname -n | awk ...`) never collide.
 	cacheKey := ""
 	if isBaseBinary && len(proc.Args) <= 8 {
 		personaName := "solaris11"
 		if curEnv != nil {
 			personaName = curEnv.Info().Name
 		}
-		cacheKey = personaName + ":v2:" + proc.Path + "\x00" + strings.Join(proc.Args, "\x00")
+		stdinHash := ""
+		if pipedStdin != "" {
+			sum := sha256.Sum256([]byte(pipedStdin))
+			stdinHash = hex.EncodeToString(sum[:8])
+		}
+		cacheKey = personaName + ":v3:" + proc.Path + "\x00" + strings.Join(proc.Args, "\x00") + "\x00" + stdinHash
 		if h.store != nil {
 			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
 				reply := parseLLMExecReply(cached)
@@ -117,7 +126,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		behaviors = h.atomdriftBehaviors(ctx, data)
 	}
 	userBudget := max(maxTotalPromptBytes-len(systemPrompt), 256)
-	userPrompt := buildFallbackUserPrompt(sess, proc, data, behaviors, userBudget)
+	userPrompt := buildFallbackUserPrompt(sess, proc, data, behaviors, pipedStdin, userBudget)
 	promptBytes := len(systemPrompt) + len(userPrompt)
 	klog.Infof("session[%s] llm request path=%q args=%q prompt_bytes=%d call=%d/%d\n--- system ---\n%s\n--- user ---\n%s",
 		sessionID(sess), proc.Path, proc.Args, promptBytes, callNum, maxSessionLLMCalls, systemPrompt, userPrompt)
@@ -239,7 +248,7 @@ func (h *Holodeck) buildFallbackSystemPromptEnv(p *shell.Proc, curEnv env.Person
 	)
 }
 
-func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, behaviors string, maxBytes int) string {
+func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, behaviors, pipedStdin string, maxBytes int) string {
 	const closeTag = "</in>"
 	var body strings.Builder
 	fmt.Fprintf(&body, "path:%s args:%q\n", p.Path, p.Args)
@@ -260,8 +269,8 @@ func buildFallbackUserPrompt(sess *store.Session, p *shell.Proc, data []byte, be
 		fmt.Fprintf(&body, "behaviors:%s\n", behaviors)
 	}
 
-	if stdinPreview := readPipedStdin(p); stdinPreview != "" {
-		fmt.Fprintf(&body, "stdin:%s\n", strings.TrimSpace(stdinPreview))
+	if trimmed := strings.TrimSpace(pipedStdin); trimmed != "" {
+		fmt.Fprintf(&body, "stdin:%s\n", trimmed)
 	}
 
 	const openTag = "<in>\n"
@@ -347,7 +356,7 @@ func formatRecentHistory(sess *store.Session) string {
 }
 
 func readPipedStdin(p *shell.Proc) string {
-	if p.Stdin == nil || p.Sh.TTY != nil {
+	if p.Stdin == nil || (p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin) {
 		return ""
 	}
 	// Only read when Stdin is a concrete non-blocking buffer/reader (e.g. pipe

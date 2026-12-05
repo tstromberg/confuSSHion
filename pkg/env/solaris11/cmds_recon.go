@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -298,7 +299,8 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 		default:
 		}
 	}
-	p.Printf("%-10s pts/0        %s\t(10.42.8.5)\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("Jan _2 15:04"))
+	p.Printf("%-10s pts/0        %s\t(%s)\n",
+		p.Sh.FS.User, now.Add(-4*time.Minute).Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5"))
 	return 0
 }
 
@@ -531,10 +533,7 @@ func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
 			hrs, mins, secs, cpuPct, pr.Cmd, nlwp)
 	}
 	if showUsers {
-		proc.Printf(" NPROC USERNAME  SWAP   RSS MEMORY      TIME  CPU\n")
-		proc.Printf("    %2d root      152M  128M   0.4%%   0:03:18 0.1%%\n", len(list)-2)
-		proc.Printf("     1 dladm    6184K 3840K   0.0%%   0:00:03 0.0%%\n")
-		proc.Printf("     1 netadm   5920K 3488K   0.0%%   0:00:02 0.0%%\n")
+		printPrstatUsers(proc, list, e.Hardware.MemoryMB)
 	}
 	if showZones {
 		proc.Printf("ZONEID    NPROC  SWAP   RSS MEMORY      TIME  CPU ZONE\n")
@@ -543,6 +542,63 @@ func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
 	}
 	proc.Printf("Total: %d processes, 148 lwps, load averages: 0.08, 0.11, 0.14\n", len(e.Processes)+2)
 	return 0
+}
+
+func printPrstatUsers(proc *shell.Proc, list []Process, memMB int) {
+	type userAgg struct {
+		user   string
+		nproc  int
+		vszKB  int
+		rssKB  int
+		cpu    time.Duration
+		hasCPU bool
+	}
+	byUser := make(map[string]*userAgg)
+	var users []*userAgg
+	for i := range list {
+		pr := &list[i]
+		u := pr.User
+		if u == "" {
+			u = "root"
+		}
+		agg := byUser[u]
+		if agg == nil {
+			agg = &userAgg{user: u}
+			byUser[u] = agg
+			users = append(users, agg)
+		}
+		agg.nproc++
+		agg.vszKB += pr.VSZKB
+		agg.rssKB += pr.RSSKB
+		agg.cpu += pr.CPUTime
+		if pr.Cmd == "prstat" {
+			agg.hasCPU = true
+		}
+	}
+	slices.SortFunc(users, func(a, b *userAgg) int {
+		if a.nproc != b.nproc {
+			return b.nproc - a.nproc
+		}
+		if a.rssKB != b.rssKB {
+			return b.rssKB - a.rssKB
+		}
+		return strings.Compare(a.user, b.user)
+	})
+	totalMemKB := max(memMB*1024, 1)
+	proc.Printf(" NPROC USERNAME  SWAP   RSS MEMORY      TIME  CPU\n")
+	for _, agg := range users {
+		hrs := int(agg.cpu / time.Hour)
+		mins := int((agg.cpu % time.Hour) / time.Minute)
+		secs := int((agg.cpu % time.Minute) / time.Second)
+		memPct := float64(agg.rssKB) * 100.0 / float64(totalMemKB)
+		cpuPct := "0.0%"
+		if agg.hasCPU {
+			cpuPct = "0.1%"
+		}
+		proc.Printf("   %3d %-8s %5s %5s  %4.1f%% %3d:%02d:%02d %s\n",
+			agg.nproc, agg.user, formatKB(agg.vszKB), formatKB(agg.rssKB),
+			memPct, hrs, mins, secs, cpuPct)
+	}
 }
 
 func prstatNLWP(cmd string) int {
@@ -905,7 +961,8 @@ func (e *Env) cmdNetstat(ctx context.Context, p *shell.Proc) int {
 		p.Printf("      *.22                 *.*                  0      0  128000      0 LISTEN\n")
 		p.Printf("      *.111                *.*                  0      0  128000      0 LISTEN\n")
 		p.Printf("127.0.0.1.25               *.*                  0      0  128000      0 LISTEN\n")
-		p.Printf("%-20s 10.42.8.5.52418       64240      0  128872      0 ESTABLISHED\n", e.Config.IPv4+".22")
+		p.Printf("%-20s %-20s  64240      0  128872      0 ESTABLISHED\n",
+			e.Config.IPv4+".22", env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5")+".52418")
 	}
 	return 0
 }
@@ -914,9 +971,10 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	now := time.Now().UTC()
 	t1 := e.BootTime.Add(29*24*time.Hour + 14*time.Hour)
 	t2 := e.BootTime.Add(12*24*time.Hour + 3*time.Hour)
-	p.Printf("%-8s pts/0        10.42.8.5        %s   still logged in\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("Mon Jan _2 15:04"))
-	p.Printf("root     pts/0        10.42.8.5        %s - %s  (00:18)\n", t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
-	p.Printf("jwalsh   pts/0        10.42.8.5        %s - %s  (00:42)\n", t2.Format("Mon Jan _2 15:04"), t2.Add(42*time.Minute).Format("15:04"))
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5")
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jumpIP, now.Add(-4*time.Minute).Format("Mon Jan _2 15:04"))
+	p.Printf("root     pts/0        %-16s %s - %s  (00:18)\n", jumpIP, t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
+	p.Printf("jwalsh   pts/0        %-16s %s - %s  (00:42)\n", jumpIP, t2.Format("Mon Jan _2 15:04"), t2.Add(42*time.Minute).Format("15:04"))
 	p.Printf("reboot   system boot                   %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	p.Printf("\nwtmp begins %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	return 0
@@ -1618,11 +1676,11 @@ func (e *Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return rc
 }
 
-func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
+func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 	loginShell := false
 	target := "root"
 	var cmdStr string
-	args := p.Args[1:]
+	args := proc.Args[1:]
 	for len(args) > 0 {
 		switch {
 		case args[0] == "-":
@@ -1638,11 +1696,32 @@ func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
 	}
 	usr, ok := e.LookupUser(target)
 	if !ok {
-		p.Errorf("su: Unknown id: %s", target)
+		if fsInfo, fsOK := shell.ResolveIDFromFS(proc.Sh.FS, target); fsOK {
+			usr = User{
+				Name:  fsInfo.User,
+				Group: fsInfo.Group,
+				UID:   fsInfo.UID,
+				GID:   fsInfo.GID,
+				Home:  "/export/home/" + fsInfo.User,
+				Shell: "/usr/bin/bash",
+			}
+			if home, loginSh, found := lookupPasswdHomeShell(proc.Sh.FS, fsInfo.User); found {
+				if home != "" {
+					usr.Home = home
+				}
+				if loginSh != "" {
+					usr.Shell = loginSh
+				}
+			}
+			ok = true
+		}
+	}
+	if !ok {
+		proc.Errorf("su: Unknown id: %s", target)
 		return 1
 	}
-	if p.Sh.FS.User != "root" && p.Sh.TTY != nil {
-		pw, err := p.Sh.TTY.ReadPassword("Password: ")
+	if proc.Sh.FS.User != "root" && proc.Sh.TTY != nil {
+		pw, err := proc.Sh.TTY.ReadPassword("Password: ")
 		if err != nil {
 			return 1
 		}
@@ -1650,11 +1729,18 @@ func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
 			e.OnOutbound("su", []string{target, pw})
 		}
 	}
-	childFS := &vfs.FS{Base: p.Sh.FS.Base, Over: p.Sh.FS.Over, User: usr.Name, Group: usr.Group}
-	childEnv := maps.Clone(p.Env)
-	childDir := p.Sh.Dir
+	childFS := &vfs.FS{Base: proc.Sh.FS.Base, Over: proc.Sh.FS.Over, User: usr.Name, Group: usr.Group}
+	childEnv := maps.Clone(proc.Env)
+	childDir := proc.Sh.Dir
 	if loginShell {
 		childEnv = e.InitialEnv(usr.Name)
+		if usr.Home != "" {
+			childEnv["HOME"] = usr.Home
+			childEnv["PWD"] = usr.Home
+		}
+		if usr.Shell != "" {
+			childEnv["SHELL"] = usr.Shell
+		}
 		childDir = usr.Home
 	} else {
 		childEnv["USER"] = usr.Name
@@ -1662,17 +1748,34 @@ func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
 		childEnv["HOME"] = usr.Home
 	}
 	if cmdStr == "" {
-		p.Sh.FS = childFS
-		p.Sh.Dir = childDir
-		maps.Copy(p.Sh.Vars, childEnv)
+		proc.Sh.FS = childFS
+		proc.Sh.Dir = childDir
+		maps.Copy(proc.Sh.Vars, childEnv)
 		return 0
 	}
-	sub := shell.New(childFS, p.PID, childDir, childEnv)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin = p.Stdin
-	sub.Stdout = p.Stdout
-	sub.Stderr = p.Stderr
+	sub := shell.New(childFS, proc.PID, childDir, childEnv)
+	sub.Cmds = proc.Sh.Cmds
+	sub.Unknown = proc.Sh.Unknown
+	sub.OnUnsupported = proc.Sh.OnUnsupported
+	sub.Stdin = proc.Stdin
+	sub.Stdout = proc.Stdout
+	sub.Stderr = proc.Stderr
 	return sub.RunCommand(ctx, cmdStr)
+}
+
+func lookupPasswdHomeShell(fsys *vfs.FS, user string) (home, loginShell string, ok bool) {
+	if fsys == nil || user == "" {
+		return "", "", false
+	}
+	raw, err := fsys.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", "", false
+	}
+	for line := range strings.Lines(string(raw)) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) >= 7 && f[0] == user {
+			return f[5], f[6], true
+		}
+	}
+	return "", "", false
 }

@@ -1,0 +1,1438 @@
+package solaris11
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"  //nolint:gosec // simulated md5(1) tool
+	"crypto/sha1" //nolint:gosec // simulated sha1(1) tool
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"hash"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func cmdTee(_ context.Context, p *shell.Proc) int {
+	appendMode := false
+	var files []string
+	for _, arg := range p.Args[1:] {
+		if arg == "-a" || arg == "--append" {
+			appendMode = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			continue
+		}
+		files = append(files, arg)
+	}
+	var data []byte
+	if p.Stdin != nil {
+		raw, err := io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		if err != nil {
+			p.Errorf("tee: %v", err)
+			return 1
+		}
+		data = raw
+	}
+	if len(data) > 0 {
+		_, _ = p.Stdout.Write(data) //nolint:errcheck // best-effort output
+	}
+	status := 0
+	for _, f := range files {
+		if f == "-" {
+			_, _ = p.Stdout.Write(data) //nolint:errcheck // best-effort output
+			continue
+		}
+		if err := p.Sh.FS.WriteFile(p.Abs(f), data, 0o644, appendMode); err != nil {
+			p.Errorf("tee: %s: %s", f, vfsErrMsg(err))
+			status = 1
+		}
+	}
+	return status
+}
+
+func cmdPrintenv(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) == 1 {
+		keys := make([]string, 0, len(p.Env))
+		for k := range p.Env {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			p.Printf("%s=%s\n", k, p.Env[k])
+		}
+		return 0
+	}
+	status := 0
+	for _, name := range p.Args[1:] {
+		if val, ok := p.Env[name]; ok {
+			p.Printf("%s\n", val)
+		} else {
+			status = 1
+		}
+	}
+	return status
+}
+
+func cmdDu(_ context.Context, p *shell.Proc) int {
+	summary := false
+	human := false
+	bytesMode := false
+	allFiles := false
+	var targets []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--") {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 's':
+					summary = true
+				case 'h':
+					human = true
+				case 'b':
+					bytesMode = true
+				case 'a':
+					allFiles = true
+				case 'k', 'c', 'x', 'L':
+				default:
+				}
+			}
+			continue
+		}
+		switch arg {
+		case "--summarize":
+			summary = true
+		case "--human-readable":
+			human = true
+		case "--bytes":
+			bytesMode = true
+		case "--all":
+			allFiles = true
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				targets = append(targets, arg)
+			}
+		}
+	}
+	if len(targets) == 0 {
+		targets = []string{"."}
+	}
+
+	formatSize := func(sz int64) string {
+		if bytesMode {
+			return strconv.FormatInt(sz, 10)
+		}
+		kb := (sz + 1023) / 1024
+		if kb == 0 && sz > 0 {
+			kb = 1
+		}
+		if !human {
+			return strconv.FormatInt(kb, 10)
+		}
+		switch {
+		case kb >= 1024*1024:
+			return fmt.Sprintf("%.1fG", float64(kb)/(1024*1024))
+		case kb >= 1024:
+			return fmt.Sprintf("%.1fM", float64(kb)/1024)
+		default:
+			return fmt.Sprintf("%dK", kb)
+		}
+	}
+
+	var walkSize func(abs, disp string, depth int) int64
+	walkSize = func(abs, disp string, depth int) int64 {
+		node, err := p.Sh.FS.Lstat(abs)
+		if err != nil {
+			return 0
+		}
+		if !node.Mode.IsDir() {
+			sz := max(node.Size, int64(0))
+			if allFiles && !summary && depth > 0 {
+				p.Printf("%s\t%s\n", formatSize(sz), disp)
+			}
+			return sz
+		}
+		total := int64(4096)
+		names, err := p.Sh.FS.ReadDir(abs)
+		if err == nil {
+			for _, name := range names {
+				childAbs := path.Join(abs, name)
+				childDisp := path.Join(disp, name)
+				if disp == "." {
+					childDisp = "./" + name
+				}
+				total += walkSize(childAbs, childDisp, depth+1)
+			}
+		}
+		if !summary && depth > 0 {
+			p.Printf("%s\t%s\n", formatSize(total), disp)
+		}
+		return total
+	}
+
+	status := 0
+	for _, tgt := range targets {
+		abs := p.Abs(tgt)
+		if _, err := p.Sh.FS.Lstat(abs); err != nil {
+			p.Errorf("du: cannot access '%s': %s", tgt, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		total := walkSize(abs, tgt, 0)
+		p.Printf("%s\t%s\n", formatSize(total), tgt)
+	}
+	return status
+}
+
+func cmdMktemp(_ context.Context, p *shell.Proc) int {
+	makeDir := false
+	dryRun := false
+	baseDir := ""
+	useTmpDir := false
+	tmpl := ""
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-d" || arg == "--directory":
+			makeDir = true
+		case arg == "-u" || arg == "--dry-run":
+			dryRun = true
+		case arg == "-q" || arg == "--quiet":
+		case arg == "-t":
+			useTmpDir = true
+		case arg == "-p" && i+1 < len(p.Args):
+			i++
+			baseDir = p.Args[i]
+		case strings.HasPrefix(arg, "--tmpdir="):
+			baseDir = arg[len("--tmpdir="):]
+		case arg == "--tmpdir":
+			useTmpDir = true
+		case strings.HasPrefix(arg, "-"):
+			for _, ch := range arg[1:] {
+				switch ch {
+				case 'd':
+					makeDir = true
+				case 'u':
+					dryRun = true
+				case 't':
+					useTmpDir = true
+				}
+			}
+		default:
+			tmpl = arg
+		}
+	}
+	if baseDir == "" {
+		if tmp := p.Env["TMPDIR"]; tmp != "" {
+			baseDir = tmp
+		} else {
+			baseDir = "/tmp"
+		}
+	}
+	if tmpl == "" {
+		tmpl = path.Join(baseDir, "tmp.XXXXXXXXXX")
+	} else if !strings.Contains(tmpl, "/") && (useTmpDir || baseDir != "") {
+		tmpl = path.Join(baseDir, tmpl)
+	}
+
+	// Deterministic pseudo-random suffix from PID + timestamp so repeated calls
+	// inside a session produce distinct names.
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	seed := uint64(time.Now().UnixNano()) ^ uint64(p.PID)*2654435761
+	fillTemplate := func(t string, salt uint64) string {
+		b := []byte(t)
+		x := seed ^ salt
+		// Replace trailing run of X's (at least 3) or append random suffix.
+		end := len(b)
+		start := end
+		for start > 0 && b[start-1] == 'X' {
+			start--
+		}
+		if end-start < 3 {
+			// Find last contiguous X run anywhere in basename.
+			baseStart := strings.LastIndexByte(t, '/') + 1
+			bestS, bestE := -1, -1
+			for i := baseStart; i < len(b); {
+				if b[i] == 'X' {
+					j := i
+					for j < len(b) && b[j] == 'X' {
+						j++
+					}
+					if j-i >= 3 {
+						bestS, bestE = i, j
+					}
+					i = j
+				} else {
+					i++
+				}
+			}
+			if bestS >= 0 {
+				start, end = bestS, bestE
+			}
+		}
+		for i := start; i < end; i++ {
+			x ^= x << 13
+			x ^= x >> 7
+			x ^= x << 17
+			b[i] = alphabet[x%uint64(len(alphabet))]
+		}
+		return string(b)
+	}
+
+	for attempt := range uint64(32) {
+		cand := fillTemplate(tmpl, attempt*1013904223)
+		abs := p.Abs(cand)
+		if _, err := p.Sh.FS.Lstat(abs); err == nil {
+			continue
+		}
+		if !dryRun {
+			var err error
+			if makeDir {
+				err = p.Sh.FS.Mkdir(abs, 0o700)
+			} else {
+				err = p.Sh.FS.WriteFile(abs, nil, 0o600, false)
+			}
+			if err != nil {
+				p.Errorf("mktemp: failed to create %s: %s", cand, vfsErrMsg(err))
+				return 1
+			}
+		}
+		p.Printf("%s\n", cand)
+		return 0
+	}
+	p.Errorf("mktemp: too many templates")
+	return 1
+}
+
+func cmdRealpath(_ context.Context, p *shell.Proc) int {
+	noSymlinks := false
+	mustExist := false
+	var paths []string
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-s", "--no-symlinks":
+			noSymlinks = true
+		case "-e", "--canonicalize-existing":
+			mustExist = true
+		case "-m", "--canonicalize-missing", "-q", "--quiet":
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				paths = append(paths, arg)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		p.Errorf("realpath: missing operand")
+		return 1
+	}
+	status := 0
+	for _, arg := range paths {
+		abs := p.Abs(arg)
+		if noSymlinks {
+			if mustExist {
+				if _, err := p.Sh.FS.Lstat(abs); err != nil {
+					p.Errorf("realpath: %s: %s", arg, vfsErrMsg(err))
+					status = 1
+					continue
+				}
+			}
+			p.Printf("%s\n", abs)
+			continue
+		}
+		realPath, err := p.Sh.FS.Real(abs)
+		if err != nil {
+			if mustExist {
+				p.Errorf("realpath: %s: %s", arg, vfsErrMsg(err))
+				status = 1
+				continue
+			}
+			// Canonicalize longest existing prefix.
+			cur := abs
+			var tail []string
+			for cur != "/" && cur != "." {
+				if r, rErr := p.Sh.FS.Real(cur); rErr == nil {
+					slices.Reverse(tail)
+					realPath = path.Join(append([]string{r}, tail...)...)
+					break
+				}
+				tail = append(tail, path.Base(cur))
+				cur = path.Dir(cur)
+			}
+			if realPath == "" {
+				realPath = abs
+			}
+		}
+		p.Printf("%s\n", realPath)
+	}
+	return status
+}
+
+func cmdLocate(_ context.Context, p *shell.Proc) int {
+	ignoreCase := false
+	countOnly := false
+	baseOnly := false
+	limit := 0
+	var patterns []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-i" || arg == "--ignore-case":
+			ignoreCase = true
+		case arg == "-c" || arg == "--count":
+			countOnly = true
+		case arg == "-b" || arg == "--basename":
+			baseOnly = true
+		case (arg == "-l" || arg == "-n" || arg == "--limit") && i+1 < len(p.Args):
+			i++
+			limit, _ = strconv.Atoi(p.Args[i])
+		case strings.HasPrefix(arg, "-"):
+		default:
+			patterns = append(patterns, arg)
+		}
+	}
+	if len(patterns) == 0 {
+		return 1
+	}
+
+	matchPath := func(full string) bool {
+		hay := full
+		if baseOnly {
+			hay = path.Base(full)
+		}
+		if ignoreCase {
+			hay = strings.ToLower(hay)
+		}
+		for _, pat := range patterns {
+			needle := pat
+			if ignoreCase {
+				needle = strings.ToLower(needle)
+			}
+			if strings.ContainsAny(needle, "*?[") {
+				if ok, _ := path.Match(needle, hay); ok {
+					return true
+				}
+				if ok, _ := path.Match(needle, path.Base(hay)); ok {
+					return true
+				}
+			} else if strings.Contains(hay, needle) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var matches []string
+	const maxVisited = 6000
+	visited := 0
+	var walk func(dir string)
+	walk = func(dir string) {
+		if visited >= maxVisited || (limit > 0 && len(matches) >= limit) {
+			return
+		}
+		names, err := p.Sh.FS.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, name := range names {
+			if visited >= maxVisited || (limit > 0 && len(matches) >= limit) {
+				return
+			}
+			visited++
+			full := path.Join(dir, name)
+			if matchPath(full) {
+				matches = append(matches, full)
+			}
+			if st, err := p.Sh.FS.Lstat(full); err == nil && st.Mode.IsDir() {
+				// Skip pseudo filesystems for speed & realism (updatedb prunes /proc /sys /dev).
+				if full == "/proc" || full == "/sys" || full == "/dev" {
+					continue
+				}
+				walk(full)
+			}
+		}
+	}
+	walk("/")
+
+	if countOnly {
+		p.Printf("%d\n", len(matches))
+		if len(matches) == 0 {
+			return 1
+		}
+		return 0
+	}
+	for _, m := range matches {
+		p.Printf("%s\n", m)
+	}
+	if len(matches) == 0 {
+		return 1
+	}
+	return 0
+}
+
+func cmdSync(_ context.Context, _ *shell.Proc) int { return 0 }
+
+func cmdClear(_ context.Context, p *shell.Proc) int {
+	p.Printf("\x1b[H\x1b[2J\x1b[3J")
+	return 0
+}
+
+func cmdTTY(_ context.Context, p *shell.Proc) int {
+	silent := false
+	for _, arg := range p.Args[1:] {
+		if arg == "-s" || arg == "--silent" || arg == "--quiet" {
+			silent = true
+		}
+	}
+	if p.Terminal() {
+		if !silent {
+			p.Printf("/dev/pts/0\n")
+		}
+		return 0
+	}
+	if !silent {
+		p.Printf("not a tty\n")
+	}
+	return 1
+}
+
+func cmdStty(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) == 1 {
+		p.Printf("speed 38400 baud; line = 0;\n-brkint -imaxbel iutf8\n")
+		return 0
+	}
+	switch p.Args[1] {
+	case "size":
+		p.Printf("24 80\n")
+	case "-a":
+		p.Printf("speed 38400 baud; rows 24; columns 80; line = 0;\n" +
+			"intr = ^C; quit = ^\\; erase = ^?; kill = ^U; eof = ^D; eol = <undef>;\n" +
+			"-parenb -parodd -cmspar cs8 -hupcl -cstopb cread -clocal -crtscts\n" +
+			"icrnl ixon -ixoff -iuclc -ixany -imaxbel iutf8\n" +
+			"opost -olcuc -ocrnl onlcr -onocr -onlret -ofill -ofdel nl0 cr0 tab0 bs0 vt0 ff0\n" +
+			"isig icanon iexten echo echoe echok -echonl -noflsh -xcase -tostop -echoprt echoctl echoke\n")
+	case "-g":
+		p.Printf("500:5:bf:8a3b:3:1c:7f:15:4:0:1:0:11:13:1a:0:12:f:17:16:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0:0\n")
+	default:
+		// Accept mode toggles (e.g. stty -echo, stty raw, stty cols 200).
+	}
+	return 0
+}
+
+func cmdUsers(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	if user == "" {
+		user = "root"
+	}
+	p.Printf("%s\n", user)
+	return 0
+}
+
+func cmdHostid(_ context.Context, p *shell.Proc) int {
+	host := p.Env["HOSTNAME"]
+	if host == "" {
+		host = "localhost"
+	}
+	sum := sha256.Sum256([]byte(host))
+	p.Printf("%02x%02x%02x%02x\n", sum[0], sum[1], sum[2], sum[3])
+	return 0
+}
+
+func cmdTac(_ context.Context, p *shell.Proc) int {
+	files := p.Args[1:]
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	for _, f := range files {
+		data, err := readInput(p, f)
+		if err != nil {
+			p.Errorf("tac: failed to open '%s' for reading: %s", f, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		var lines []string
+		for raw := range strings.Lines(string(data)) {
+			lines = append(lines, raw)
+		}
+		for i := len(lines) - 1; i >= 0; i-- {
+			p.Printf("%s", lines[i])
+			if !strings.HasSuffix(lines[i], "\n") {
+				p.Printf("\n")
+			}
+		}
+	}
+	return status
+}
+
+func cmdRev(_ context.Context, p *shell.Proc) int {
+	files := p.Args[1:]
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	for _, f := range files {
+		data, err := readInput(p, f)
+		if err != nil {
+			p.Errorf("rev: cannot open %s: %s", f, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		for raw := range strings.Lines(string(data)) {
+			hasNL := strings.HasSuffix(raw, "\n")
+			r := []rune(strings.TrimSuffix(raw, "\n"))
+			slices.Reverse(r)
+			if hasNL {
+				p.Printf("%s\n", string(r))
+			} else {
+				p.Printf("%s", string(r))
+			}
+		}
+	}
+	return status
+}
+
+func cmdNl(_ context.Context, p *shell.Proc) int {
+	style := "t" // non-empty lines by default
+	sep := "\t"
+	width := 6
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-b" && i+1 < len(p.Args):
+			i++
+			style = p.Args[i]
+		case strings.HasPrefix(arg, "-b") && len(arg) > 2:
+			style = arg[2:]
+		case arg == "-s" && i+1 < len(p.Args):
+			i++
+			sep = p.Args[i]
+		case arg == "-w" && i+1 < len(p.Args):
+			i++
+			if w, err := strconv.Atoi(p.Args[i]); err == nil && w > 0 {
+				width = w
+			}
+		case strings.HasPrefix(arg, "-") && arg != "-":
+		default:
+			files = append(files, arg)
+		}
+	}
+	if len(files) == 0 {
+		files = []string{"-"}
+	}
+	status := 0
+	n := 0
+	for _, f := range files {
+		data, err := readInput(p, f)
+		if err != nil {
+			p.Errorf("nl: %s: %s", f, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		for raw := range strings.Lines(string(data)) {
+			line := strings.TrimSuffix(raw, "\n")
+			number := style == "a" || (style == "t" && line != "")
+			if number {
+				n++
+				p.Printf("%*d%s%s\n", width, n, sep, line)
+			} else {
+				p.Printf("%*s%s%s\n", width, "", sep, line)
+			}
+		}
+	}
+	return status
+}
+
+func cmdYes(_ context.Context, p *shell.Proc) int {
+	word := "y"
+	if len(p.Args) > 1 {
+		word = strings.Join(p.Args[1:], " ")
+	}
+	// Cap output so `yes | head -n 5` works cleanly without exhausting memory.
+	const maxLines = 1024
+	for range maxLines {
+		p.Printf("%s\n", word)
+	}
+	return 0
+}
+
+func cmdCmp(_ context.Context, p *shell.Proc) int {
+	silent := false
+	var files []string
+	for _, arg := range p.Args[1:] {
+		if arg == "-s" || arg == "--quiet" || arg == "--silent" {
+			silent = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			continue
+		}
+		files = append(files, arg)
+	}
+	if len(files) < 2 {
+		p.Errorf("cmp: missing operand")
+		return 2
+	}
+	a, err := readInput(p, files[0])
+	if err != nil {
+		if !silent {
+			p.Errorf("cmp: %s: %s", files[0], vfsErrMsg(err))
+		}
+		return 2
+	}
+	b, err := readInput(p, files[1])
+	if err != nil {
+		if !silent {
+			p.Errorf("cmp: %s: %s", files[1], vfsErrMsg(err))
+		}
+		return 2
+	}
+	if bytes.Equal(a, b) {
+		return 0
+	}
+	if !silent {
+		line := 1
+		n := min(len(a), len(b))
+		for i := range n {
+			if a[i] != b[i] {
+				p.Printf("%s %s differ: byte %d, line %d\n", files[0], files[1], i+1, line)
+				return 1
+			}
+			if a[i] == '\n' {
+				line++
+			}
+		}
+		if len(a) < len(b) {
+			p.Errorf("cmp: EOF on %s after byte %d", files[0], len(a))
+		} else {
+			p.Errorf("cmp: EOF on %s after byte %d", files[1], len(b))
+		}
+	}
+	return 1
+}
+
+func cmdDiff(_ context.Context, p *shell.Proc) int {
+	brief := false
+	unified := false
+	ignoreCase := false
+	var files []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' && !strings.HasPrefix(arg, "--") {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'q':
+					brief = true
+				case 'u':
+					unified = true
+				case 'i':
+					ignoreCase = true
+				}
+			}
+			continue
+		}
+		switch arg {
+		case "--brief":
+			brief = true
+		case "--unified":
+			unified = true
+		case "--ignore-case":
+			ignoreCase = true
+		default:
+			if !strings.HasPrefix(arg, "-") || arg == "-" {
+				files = append(files, arg)
+			}
+		}
+	}
+	if len(files) < 2 {
+		p.Errorf("diff: missing operand")
+		return 2
+	}
+	a, err := readInput(p, files[0])
+	if err != nil {
+		p.Errorf("diff: %s: %s", files[0], vfsErrMsg(err))
+		return 2
+	}
+	b, err := readInput(p, files[1])
+	if err != nil {
+		p.Errorf("diff: %s: %s", files[1], vfsErrMsg(err))
+		return 2
+	}
+	eq := bytes.Equal(a, b)
+	if !eq && ignoreCase {
+		eq = strings.EqualFold(string(a), string(b))
+	}
+	if eq {
+		return 0
+	}
+	if brief {
+		p.Printf("Files %s and %s differ\n", files[0], files[1])
+		return 1
+	}
+	aLines := strings.Split(strings.TrimSuffix(string(a), "\n"), "\n")
+	bLines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(a) == 0 {
+		aLines = nil
+	}
+	if len(b) == 0 {
+		bLines = nil
+	}
+	if unified {
+		p.Printf("--- %s\n+++ %s\n@@ -1,%d +1,%d @@\n", files[0], files[1], len(aLines), len(bLines))
+		for _, l := range aLines {
+			p.Printf("-%s\n", l)
+		}
+		for _, l := range bLines {
+			p.Printf("+%s\n", l)
+		}
+		return 1
+	}
+	for _, l := range aLines {
+		p.Printf("< %s\n", l)
+	}
+	p.Printf("---\n")
+	for _, l := range bLines {
+		p.Printf("> %s\n", l)
+	}
+	return 1
+}
+
+func cmdExpr(_ context.Context, p *shell.Proc) int {
+	args := p.Args[1:]
+	if len(args) == 0 {
+		p.Errorf("expr: missing operand")
+		return 2
+	}
+	if len(args) == 1 {
+		p.Printf("%s\n", args[0])
+		if args[0] == "" || args[0] == "0" {
+			return 1
+		}
+		return 0
+	}
+	if len(args) == 2 && args[0] == "length" {
+		n := len([]rune(args[1]))
+		p.Printf("%d\n", n)
+		if n == 0 {
+			return 1
+		}
+		return 0
+	}
+	if len(args) == 4 && args[0] == "substr" {
+		pos, err1 := strconv.Atoi(args[2])
+		length, err2 := strconv.Atoi(args[3])
+		if err1 != nil || err2 != nil || pos < 1 || length <= 0 {
+			p.Printf("\n")
+			return 1
+		}
+		r := []rune(args[1])
+		if pos-1 >= len(r) {
+			p.Printf("\n")
+			return 1
+		}
+		end := min(pos-1+length, len(r))
+		sub := string(r[pos-1 : end])
+		p.Printf("%s\n", sub)
+		return 0
+	}
+	if len(args) == 3 {
+		lhs, op, rhs := args[0], args[1], args[2]
+		if op == ":" {
+			re, err := regexp.Compile("^" + rhs)
+			if err != nil {
+				p.Errorf("expr: %v", err)
+				return 2
+			}
+			m := re.FindStringSubmatch(lhs)
+			if m == nil {
+				p.Printf("0\n")
+				return 1
+			}
+			if len(m) > 1 {
+				p.Printf("%s\n", m[1])
+				if m[1] == "" || m[1] == "0" {
+					return 1
+				}
+				return 0
+			}
+			p.Printf("%d\n", len(m[0]))
+			if len(m[0]) == 0 {
+				return 1
+			}
+			return 0
+		}
+		if a, err1 := strconv.ParseInt(lhs, 10, 64); err1 == nil {
+			if b, err2 := strconv.ParseInt(rhs, 10, 64); err2 == nil {
+				var res int64
+				switch op {
+				case "+":
+					res = a + b
+				case "-":
+					res = a - b
+				case "*":
+					res = a * b
+				case "/":
+					if b == 0 {
+						p.Errorf("expr: division by zero")
+						return 2
+					}
+					res = a / b
+				case "%":
+					if b == 0 {
+						p.Errorf("expr: division by zero")
+						return 2
+					}
+					res = a % b
+				case "=", "==":
+					if a == b {
+						res = 1
+					}
+				case "!=":
+					if a != b {
+						res = 1
+					}
+				case "<":
+					if a < b {
+						res = 1
+					}
+				case "<=":
+					if a <= b {
+						res = 1
+					}
+				case ">":
+					if a > b {
+						res = 1
+					}
+				case ">=":
+					if a >= b {
+						res = 1
+					}
+				default:
+					p.Errorf("expr: syntax error: unexpected argument '%s'", op)
+					return 2
+				}
+				p.Printf("%d\n", res)
+				if res == 0 {
+					return 1
+				}
+				return 0
+			}
+		}
+		var truth bool
+		switch op {
+		case "=", "==":
+			truth = lhs == rhs
+		case "!=":
+			truth = lhs != rhs
+		case "<":
+			truth = lhs < rhs
+		case "<=":
+			truth = lhs <= rhs
+		case ">":
+			truth = lhs > rhs
+		case ">=":
+			truth = lhs >= rhs
+		default:
+			p.Errorf("expr: non-integer argument")
+			return 2
+		}
+		if truth {
+			p.Printf("1\n")
+			return 0
+		}
+		p.Printf("0\n")
+		return 1
+	}
+	p.Errorf("expr: syntax error")
+	return 2
+}
+
+func cmdSSHKeygen(_ context.Context, p *shell.Proc) int {
+	keyType := "ed25519"
+	outFile := ""
+	comment := ""
+	removeHost := ""
+	findHost := ""
+	showFP := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-t" && i+1 < len(p.Args):
+			i++
+			keyType = p.Args[i]
+		case arg == "-f" && i+1 < len(p.Args):
+			i++
+			outFile = p.Args[i]
+		case arg == "-C" && i+1 < len(p.Args):
+			i++
+			comment = p.Args[i]
+		case (arg == "-N" || arg == "-b" || arg == "-P") && i+1 < len(p.Args):
+			i++
+		case arg == "-R" && i+1 < len(p.Args):
+			i++
+			removeHost = p.Args[i]
+		case arg == "-F" && i+1 < len(p.Args):
+			i++
+			findHost = p.Args[i]
+		case arg == "-l":
+			showFP = true
+		case arg == "-q" || arg == "-y" || arg == "-A":
+		}
+	}
+	home := p.Env["HOME"]
+	if home == "" {
+		home = "/root"
+	}
+	if removeHost != "" {
+		khPath := outFile
+		if khPath == "" {
+			khPath = path.Join(home, ".ssh/known_hosts")
+		}
+		data, err := p.Sh.FS.ReadFile(p.Abs(khPath))
+		if err != nil {
+			p.Errorf("Failed to open %s: %s", khPath, vfsErrMsg(err))
+			return 255
+		}
+		var kept []string
+		found := false
+		for raw := range strings.Lines(string(data)) {
+			line := strings.TrimSuffix(raw, "\n")
+			if strings.Contains(line, removeHost) {
+				found = true
+				continue
+			}
+			kept = append(kept, line)
+		}
+		if found {
+			_ = p.Sh.FS.WriteFile(p.Abs(khPath), []byte(strings.Join(kept, "\n")+"\n"), 0o644, false) //nolint:errcheck
+			p.Printf("# Host %s found: line 1\n%s updated.\n", removeHost, khPath)
+		} else {
+			p.Errorf("Host %s not found in %s", removeHost, khPath)
+		}
+		return 0
+	}
+	if findHost != "" {
+		khPath := outFile
+		if khPath == "" {
+			khPath = path.Join(home, ".ssh/known_hosts")
+		}
+		data, err := p.Sh.FS.ReadFile(p.Abs(khPath))
+		if err != nil {
+			return 1
+		}
+		found := false
+		lineNo := 0
+		for raw := range strings.Lines(string(data)) {
+			lineNo++
+			line := strings.TrimSuffix(raw, "\n")
+			if strings.Contains(line, findHost) {
+				p.Printf("# Host %s found: line %d\n%s\n", findHost, lineNo, line)
+				found = true
+			}
+		}
+		if !found {
+			return 1
+		}
+		return 0
+	}
+	if showFP && outFile != "" {
+		data, err := p.Sh.FS.ReadFile(p.Abs(outFile))
+		if err != nil {
+			p.Errorf("%s: %s", outFile, vfsErrMsg(err))
+			return 255
+		}
+		sum := sha256.Sum256(data)
+		fp := base64.RawStdEncoding.EncodeToString(sum[:])
+		p.Printf("256 SHA256:%s %s (ED25519)\n", fp, outFile)
+		return 0
+	}
+	if outFile == "" {
+		outFile = path.Join(home, ".ssh/id_"+keyType)
+	}
+	if comment == "" {
+		user := p.Sh.FS.User
+		if user == "" {
+			user = "root"
+		}
+		host := p.Env["HOSTNAME"]
+		if host == "" {
+			host = "localhost"
+		}
+		comment = user + "@" + host
+	}
+	absOut := p.Abs(outFile)
+	_ = mkdirAll(p.Sh.FS, path.Dir(absOut), 0o700) //nolint:errcheck
+	seed := sha256.Sum256([]byte(absOut + comment + strconv.Itoa(p.PID)))
+	pubRaw := make([]byte, 51)
+	copy(pubRaw, []byte{0, 0, 0, 11})
+	copy(pubRaw[4:], "ssh-ed25519")
+	copy(pubRaw[15:], []byte{0, 0, 0, 32})
+	copy(pubRaw[19:], seed[:])
+	pubLine := fmt.Sprintf("ssh-%s %s %s\n", keyType, base64.StdEncoding.EncodeToString(pubRaw), comment)
+	privBody := "-----BEGIN OPENSSH PRIVATE KEY-----\n" +
+		base64.StdEncoding.EncodeToString(append(seed[:], seed[:]...)) + "\n" +
+		"-----END OPENSSH PRIVATE KEY-----\n"
+	if err := p.Sh.FS.WriteFile(absOut, []byte(privBody), 0o600, false); err != nil {
+		p.Errorf("Saving key %q failed: %s", outFile, vfsErrMsg(err))
+		return 1
+	}
+	_ = p.Sh.FS.WriteFile(absOut+".pub", []byte(pubLine), 0o644, false) //nolint:errcheck
+	fp := base64.RawStdEncoding.EncodeToString(seed[:])
+	p.Printf("Generating public/private %s key pair.\n", keyType)
+	p.Printf("Your identification has been saved in %s\n", outFile)
+	p.Printf("Your public key has been saved in %s.pub\n", outFile)
+	p.Printf("The key fingerprint is:\nSHA256:%s %s\n", fp, comment)
+	return 0
+}
+
+// CmdBSDChecksum implements BSD md5(1), sha1(1), sha256(1), sha512(1)
+// (e.g. `MD5 (file) = <hex>`).
+func CmdBSDChecksum(_ context.Context, p *shell.Proc) int {
+	tool := path.Base(p.Args[0])
+	var algo string
+	var newHash func() hash.Hash
+	switch tool {
+	case "md5":
+		algo, newHash = "MD5", md5.New
+	case "sha1":
+		algo, newHash = "SHA1", sha1.New
+	case "sha512":
+		algo, newHash = "SHA512", sha512.New
+	default:
+		algo, newHash = "SHA256", sha256.New
+	}
+	quiet := false
+	reverse := false
+	var strVal string
+	hasStr := false
+	var files []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-q":
+			quiet = true
+		case arg == "-r":
+			reverse = true
+		case arg == "-s" && i+1 < len(p.Args):
+			i++
+			strVal = p.Args[i]
+			hasStr = true
+		case strings.HasPrefix(arg, "-"):
+		default:
+			files = append(files, arg)
+		}
+	}
+	emit := func(label string, data []byte, isStr bool) {
+		h := newHash()
+		_, _ = h.Write(data)
+		digest := hex.EncodeToString(h.Sum(nil))
+		switch {
+		case quiet:
+			p.Printf("%s\n", digest)
+		case reverse:
+			p.Printf("%s %s\n", digest, label)
+		case isStr:
+			p.Printf("%s (%q) = %s\n", algo, label, digest)
+		case label == "":
+			p.Printf("%s\n", digest)
+		default:
+			p.Printf("%s (%s) = %s\n", algo, label, digest)
+		}
+	}
+	if hasStr {
+		emit(strVal, []byte(strVal), true)
+		return 0
+	}
+	if len(files) == 0 {
+		data, err := readInput(p, "-")
+		if err != nil {
+			return 1
+		}
+		emit("", data, false)
+		return 0
+	}
+	status := 0
+	for _, f := range files {
+		data, err := readInput(p, f)
+		if err != nil {
+			p.Errorf("%s: %s: %s", tool, f, vfsErrMsg(err))
+			status = 1
+			continue
+		}
+		emit(f, data, false)
+	}
+	return status
+}
+
+// NewSshdCommand returns an OS-authentic sshd(8) command handler supporting
+// `-V`, `-t`, and `-T` derived from the persona's SSH banner and sshd_config.
+func NewSshdCommand(banner string) shell.Command {
+	ver := strings.TrimPrefix(banner, "SSH-2.0-")
+	if ver == "" {
+		ver = "OpenSSH_9.6p1"
+	}
+	return func(_ context.Context, p *shell.Proc) int {
+		for _, arg := range p.Args[1:] {
+			switch arg {
+			case "-V":
+				p.Errorf("%s, OpenSSL 3.0.13 30 Jan 2024", ver)
+				return 0
+			case "-t":
+				return 0
+			case "-T":
+				p.Printf("port 22\naddressfamily any\nlistenaddress 0.0.0.0:22\n" +
+					"permitrootlogin yes\npasswordauthentication yes\npubkeyauthentication yes\n" +
+					"usepam yes\nx11forwarding no\nprintmotd yes\n")
+				return 0
+			}
+		}
+		if p.Sh.FS.User != "root" {
+			p.Errorf("sshd re-exec requires execution with an absolute path")
+			return 1
+		}
+		p.Errorf("sshd: no hostkeys available -- exiting.")
+		return 1
+	}
+}
+
+// CmdCronStub handles accidental direct invocation of cron(8)/crond(8).
+func CmdCronStub(_ context.Context, p *shell.Proc) int {
+	name := path.Base(p.Args[0])
+	if p.Sh.FS.User != "root" {
+		p.Errorf("%s: can't lock /var/run/%s.pid, otherpid may be 812: Permission denied", name, name)
+		return 1
+	}
+	p.Errorf("%s: can't lock /var/run/%s.pid, otherpid may be 812: Resource temporarily unavailable", name, name)
+	return 1
+}
+
+// NewPingCommand returns an OS-authentic ping(8) handler. Loopback and the
+// host's own IPv4 succeed with realistic latency; external hosts time out
+// (100% packet loss) since the honeypot has no outbound ICMP.
+func NewPingCommand(hostIPv4, style string) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		count := 4
+		target := ""
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case arg == "-c" && i+1 < len(p.Args):
+				i++
+				if n, err := strconv.Atoi(p.Args[i]); err == nil && n > 0 {
+					count = min(n, 5)
+				}
+			case (arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(p.Args):
+				i++
+			case strings.HasPrefix(arg, "-"):
+			default:
+				target = arg
+			}
+		}
+		if target == "" {
+			p.Errorf("ping: usage error: Destination address required")
+			return 2
+		}
+		isLocal := target == "127.0.0.1" || target == "localhost" || target == "::1" || (hostIPv4 != "" && target == hostIPv4)
+		resolvedIP := target
+		if target == "localhost" {
+			resolvedIP = "127.0.0.1"
+		}
+		if style == "solaris" {
+			if isLocal {
+				p.Printf("%s is alive\n", target)
+				return 0
+			}
+			p.Printf("no answer from %s\n", target)
+			return 1
+		}
+		p.Printf("PING %s (%s) 56(84) bytes of data.\n", target, resolvedIP)
+		if isLocal {
+			for seq := 1; seq <= count; seq++ {
+				p.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq)
+			}
+			p.Printf("\n--- %s ping statistics ---\n", target)
+			p.Printf("%d packets transmitted, %d received, 0%% packet loss, time %dms\n", count, count, (count-1)*1000)
+			p.Printf("rtt min/avg/max/mdev = 0.041/0.043/0.045/0.002 ms\n")
+			return 0
+		}
+		p.Printf("\n--- %s ping statistics ---\n", target)
+		p.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, count*1000)
+		return 1
+	}
+}
+
+// PortListener describes a listening TCP/UDP socket for lsof(8) and fuser(1).
+type PortListener struct {
+	Command string
+	User    string
+	Proto   string // "TCP" or "UDP"
+	Addr    string // e.g. "*:ssh" or "*:22"
+	Port    int
+	PID     int
+}
+
+// NewLsofCommand returns a Linux/POSIX lsof(8) handler backed by the persona's
+// listening sockets and active virtual processes.
+func NewLsofCommand(listeners []PortListener) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		portFilter := 0
+		pidFilter := 0
+		terse := false
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case arg == "-t":
+				terse = true
+			case arg == "-i":
+				if i+1 < len(p.Args) && !strings.HasPrefix(p.Args[i+1], "-") {
+					i++
+					portFilter = parseLsofPort(p.Args[i])
+				}
+			case strings.HasPrefix(arg, "-i") && len(arg) > 2:
+				portFilter = parseLsofPort(arg[2:])
+			case arg == "-p" && i+1 < len(p.Args):
+				i++
+				pidFilter, _ = strconv.Atoi(p.Args[i])
+			}
+		}
+
+		var rows []PortListener
+		for _, l := range listeners {
+			if portFilter > 0 && l.Port != portFilter {
+				continue
+			}
+			if pidFilter > 0 && l.PID != pidFilter {
+				continue
+			}
+			rows = append(rows, l)
+		}
+		if len(rows) == 0 {
+			return 1
+		}
+		if terse {
+			seen := make(map[int]bool)
+			for _, r := range rows {
+				if !seen[r.PID] {
+					seen[r.PID] = true
+					p.Printf("%d\n", r.PID)
+				}
+			}
+			return 0
+		}
+		p.Printf("%-9s %6s %8s %4s %6s %8s %7s %4s %s\n",
+			"COMMAND", "PID", "USER", "FD", "TYPE", "DEVICE", "SIZE/OFF", "NODE", "NAME")
+		for _, r := range rows {
+			p.Printf("%-9s %6d %8s %4s %6s %8d %7s %4s %s (LISTEN)\n",
+				r.Command, r.PID, r.User, "3u", "IPv4", 18420+r.PID, "0t0", r.Proto, r.Addr)
+		}
+		return 0
+	}
+}
+
+func parseLsofPort(spec string) int {
+	if _, portStr, ok := strings.Cut(spec, ":"); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(portStr)); err == nil {
+			return n
+		}
+	}
+	return 0
+}
+
+// NewFuserCommand returns a fuser(1) handler backed by the persona's listeners
+// and virtual processes.
+func NewFuserCommand(listeners []PortListener) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		proto := ""
+		var targets []string
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			if arg == "-n" && i+1 < len(p.Args) {
+				i++
+				proto = strings.ToUpper(p.Args[i])
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			targets = append(targets, arg)
+		}
+		if len(targets) == 0 {
+			return 1
+		}
+		matched := false
+		for _, tgt := range targets {
+			portStr, tgtProto, hasSlash := strings.Cut(tgt, "/")
+			if hasSlash {
+				proto = strings.ToUpper(tgtProto)
+			}
+			port, err := strconv.Atoi(portStr)
+			if err != nil {
+				continue
+			}
+			var pids []string
+			for _, l := range listeners {
+				if l.Port == port && (proto == "" || strings.EqualFold(l.Proto, proto)) {
+					pids = append(pids, strconv.Itoa(l.PID))
+				}
+			}
+			if len(pids) > 0 {
+				matched = true
+				p.Errorf("%s: ", tgt)
+				p.Printf(" %s\n", strings.Join(pids, " "))
+			}
+		}
+		if !matched {
+			return 1
+		}
+		return 0
+	}
+}
+
+// CmdLastlog renders authentic Linux lastlog(8) output from live /etc/passwd.
+func CmdLastlog(_ context.Context, p *shell.Proc) int {
+	userFilter := ""
+	for i := 1; i < len(p.Args); i++ {
+		if (p.Args[i] == "-u" || p.Args[i] == "--user") && i+1 < len(p.Args) {
+			i++
+			userFilter = p.Args[i]
+		}
+	}
+	data, err := p.Sh.FS.ReadFile("/etc/passwd")
+	if err != nil {
+		return 1
+	}
+	p.Printf("%-16s %-8s %-16s %s\n", "Username", "Port", "From", "Latest")
+	recent := time.Now().UTC().Add(-2 * time.Hour).Format("Mon Jan _2 15:04:05 +0000 2006")
+	for raw := range strings.Lines(string(data)) {
+		f := strings.Split(strings.TrimSpace(raw), ":")
+		if len(f) < 7 {
+			continue
+		}
+		name, shPath := f[0], f[6]
+		if userFilter != "" && name != userFilter {
+			continue
+		}
+		if name == "root" || name == p.Sh.FS.User {
+			p.Printf("%-16s %-8s %-16s %s\n", name, "pts/0", "10.32.4.2", recent)
+		} else if !strings.Contains(shPath, "nologin") && !strings.Contains(shPath, "false") && !strings.Contains(shPath, "sync") {
+			p.Printf("%-16s %-8s %-16s %s\n", name, "pts/1", "10.32.4.2", recent)
+		} else {
+			p.Printf("%-16s                                    **Never logged in**\n", name)
+		}
+	}
+	return 0
+}
+
+// Ensure fs import is used cleanly.
+var _ fs.FileMode

@@ -54,7 +54,10 @@ type Env struct {
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds a DEC ULTRIX V4.5 RISC (DECstation 5000/240) persona.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
@@ -75,8 +78,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,
-		MOTD: "ULTRIX V4.5 (Rev. 47) System #1: Tue Nov 14 14:22:10 EST 1995\n" +
-			"DECstation 5000/240 (KN03-AA)\n",
+		MOTD:     "ULTRIX V4.5 (Rev. 47) System #1: Tue Nov 14 14:22:10 EST 1995\n",
 	}
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
@@ -104,6 +106,13 @@ func (e *Env) Info() env.Info {
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
 	}
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic ULTRIX OpenSSH
+// login order (Last login before /etc/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-8 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.45.0.2")) + e.MOTD
 }
 
 // Prompt implements env.Persona.
@@ -310,14 +319,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ris:*:11:11:Remote Installation Services:/usr/adm/ris:\n"+
 		"nobody:*:32767:32767:anonymous:/:\n"+
 		"ops:Jw4nR8tV2yA5b:101:15:DECstation Operator:/usr/users/ops:/bin/sh\n"+
-		"dreed:Lp7qT3wZ9cF1k:102:15:Dave Reed:/usr/users/dreed:/bin/csh\n")
+		"dreed:Lp7qT3wZ9cF1k:102:15:Dave Reed:/usr/users/dreed:/bin/csh\n"+
+		"user:Mq8rU4xA0dG2m:103:15:Local User:/usr/users/user:/bin/sh\n"+
+		"test:Nr9sV5yB1eH3n:104:15:Test Account:/usr/users/test:/bin/sh\n")
 	putFile("/etc/group", "system:*:0:root,ops\ndaemon:*:1:daemon\nuucp:*:4:uucp\nbin:*:4:root,bin\n"+
-		"news:*:6:news\nkmem:*:2:root\noperator:*:28:root,operator,ops\nusers:*:15:ops,dreed\nstaff:*:10:root,ops,dreed\n")
-	if n := nodes["/usr/users/ops"]; n != nil {
-		n.Owner, n.Group = "ops", "users"
-	}
-	if n := nodes["/usr/users/dreed"]; n != nil {
-		n.Owner, n.Group = "dreed", "users"
+		"news:*:6:news\nkmem:*:2:root\noperator:*:28:root,operator,ops\nusers:*:15:ops,dreed,user,test\nstaff:*:10:root,ops,dreed\n")
+	for _, u := range []string{"ops", "dreed", "user", "test"} {
+		home := "/usr/users/" + u
+		if nodes[home] == nil {
+			nodes[home] = &vfs.Node{Mode: fs.ModeDir | 0o750, Owner: u, Group: "users", MTime: now, Size: 512}
+		} else {
+			nodes[home].Owner, nodes[home].Group = u, "users"
+		}
 	}
 
 	for _, name := range []string{
@@ -369,7 +382,9 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		if gid == 0 {
 			grp = "system"
 		}
-		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
+		out = append(out, env.User{
+			Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid, Locked: f[1] == "*",
+		})
 	}
 	return out
 }

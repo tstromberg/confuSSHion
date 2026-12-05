@@ -416,3 +416,132 @@ func TestSolaris11DiskAndZpoolCommands(t *testing.T) {
 		t.Errorf("format missing /pci path:\n%s", fmtOut)
 	}
 }
+
+func TestSolaris11LoginBannerAndDynamicIdentity(t *testing.T) {
+	nodes := syntheticNodes()
+	nodes["/usr"] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512}
+	nodes["/usr/bin"] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512}
+	nodes["/usr/bin/whoami"] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "bin", Size: 64}
+	e, err := New(nodes, Config{
+		Hostname: "sparky-t4",
+		IPv4:     "10.55.8.14",
+		BootTime: time.Date(2026, 10, 18, 5, 12, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+
+	const stockMOTD = "Oracle Corporation\tSunOS 5.11\t11.2\tJune 2014\n"
+	if e.MOTD != stockMOTD {
+		t.Errorf("MOTD = %q, want %q", e.MOTD, stockMOTD)
+	}
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	gotMOTD, err := rootFS.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != stockMOTD {
+		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
+	}
+
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	wantBanner := "Last login: Sat Dec  5 10:30:00 2026 from 10.55.8.2\n" + stockMOTD
+	if got := e.LoginBanner(now); got != wantBanner {
+		t.Errorf("LoginBanner = %q, want %q", got, wantBanner)
+	}
+
+	// Provision a dynamic user into live overlay /etc/passwd and /etc/group.
+	origPasswd, err := rootFS.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/passwd): %v", err)
+	}
+	if err := rootFS.WriteFile("/etc/passwd", append(origPasswd, []byte("claude:x:1051:1051:Claude:/export/home/claude:/usr/bin/bash\n")...), 0o644, false); err != nil {
+		t.Fatalf("WriteFile(/etc/passwd): %v", err)
+	}
+	origGroup, err := rootFS.ReadFile("/etc/group")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/group): %v", err)
+	}
+	if err := rootFS.WriteFile("/etc/group", append(origGroup, []byte("claude::1051:\n")...), 0o644, false); err != nil {
+		t.Fatalf("WriteFile(/etc/group): %v", err)
+	}
+	claudeFS := &vfs.FS{Base: e.Base, Over: over, User: "claude", Group: "claude"}
+	if err := rootFS.Mkdir("/export/home/claude", 0o755); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	if err := rootFS.Chown("/export/home/claude", "claude", "claude"); err != nil {
+		t.Fatalf("Chown home: %v", err)
+	}
+	if err := claudeFS.WriteFile("/export/home/claude/note.txt", []byte("hello\n"), 0o644, false); err != nil {
+		t.Fatalf("WriteFile note: %v", err)
+	}
+
+	runCmd := func(fsys *vfs.FS, cmdPath string, args ...string) (string, string, int) {
+		t.Helper()
+		sh := shell.New(fsys, 1400, "/", e.InitialEnv(fsys.User))
+		sh.Cmds = e.Commands()
+		fn := sh.Cmds[cmdPath]
+		if fn == nil {
+			t.Fatalf("missing command %s", cmdPath)
+		}
+		var outBuf, errBuf strings.Builder
+		p := &shell.Proc{
+			Sh:     sh,
+			Args:   append([]string{cmdPath}, args...),
+			Path:   cmdPath,
+			Stdin:  strings.NewReader(""),
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+			Env:    sh.Vars,
+			PID:    1401,
+		}
+		rc := fn(t.Context(), p)
+		return outBuf.String(), errBuf.String(), rc
+	}
+
+	// 1. prstat -a aggregates actual process counts including dynamic user.
+	out, errOut, rc := runCmd(claudeFS, "/usr/bin/prstat", "-a", "1", "1")
+	if rc != 0 || errOut != "" {
+		t.Fatalf("prstat -a rc=%d err=%q", rc, errOut)
+	}
+	if !strings.Contains(out, "     2 claude") {
+		t.Errorf("prstat -a missing dynamic user aggregation (expected 2 claude):\n%s", out)
+	}
+	if !strings.Contains(out, "dladm") || !strings.Contains(out, "netadm") {
+		t.Errorf("prstat -a missing system users:\n%s", out)
+	}
+
+	// 2. su to dynamic user resolves live /etc/passwd.
+	out, errOut, rc = runCmd(rootFS, "/usr/bin/su", "-", "claude", "-c", "whoami; pwd")
+	if rc != 0 || errOut != "" || out != "claude\n/export/home/claude\n" {
+		t.Errorf("su - claude => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+
+	// 3. stat resolves numeric UID/GID from live /etc/passwd and /etc/group.
+	out, errOut, rc = runCmd(rootFS, "/usr/bin/stat", "-c", "%u:%g:%U:%G", "/export/home/claude/note.txt")
+	if rc != 0 || errOut != "" || out != "1051:1051:claude:claude\n" {
+		t.Errorf("stat -c => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	out, errOut, rc = runCmd(rootFS, "/usr/bin/stat", "/export/home/claude/note.txt")
+	if rc != 0 || errOut != "" || !strings.Contains(out, "Uid: ( 1051/  claude)") || !strings.Contains(out, "Gid: ( 1051/  claude)") {
+		t.Errorf("stat default => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+
+	// 4. ls -n resolves numeric UID/GID from live /etc/passwd and /etc/group.
+	out, errOut, rc = runCmd(rootFS, "/usr/bin/ls", "-n", "/export/home/claude/note.txt")
+	if rc != 0 || errOut != "" || !strings.Contains(out, "1051     1051") {
+		t.Errorf("ls -n => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+
+	// 5. who and last use SubnetJumpIP derived from Config.IPv4.
+	for _, tc := range []struct {
+		path string
+		args []string
+	}{
+		{"/usr/bin/who", nil},
+		{"/usr/bin/last", nil},
+	} {
+		out, errOut, rc = runCmd(claudeFS, tc.path, tc.args...)
+		if rc != 0 || errOut != "" || !strings.Contains(out, "10.55.8.2") || !strings.Contains(out, "claude") {
+			t.Errorf("%s => rc=%d out=%q err=%q, want claude and 10.55.8.2", tc.path, rc, out, errOut)
+		}
+	}
+}

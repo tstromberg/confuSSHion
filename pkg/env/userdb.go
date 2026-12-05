@@ -279,6 +279,59 @@ func ParsePasswdUsers(passwdText, groupText string) []User {
 	return users
 }
 
+// IsInteractiveUser reports whether u represents a real interactive login
+// account (as opposed to a locked, disabled, or service account using nologin/false).
+func IsInteractiveUser(u User) bool {
+	name := strings.TrimSpace(u.Name)
+	if u.Locked || name == "" {
+		return false
+	}
+	lowerName := strings.ToLower(name)
+	if lowerName == "nobody" || lowerName == "nfsnobody" {
+		return false
+	}
+	shell := strings.ToLower(strings.TrimSpace(u.Shell))
+	if shell == "" {
+		return false
+	}
+	if shell == "dcl" {
+		return true
+	}
+	switch shell {
+	case "/bin/false", "/usr/bin/false", "/sbin/nologin", "/usr/sbin/nologin",
+		"/bin/sync", "/usr/sbin/sync", "/sbin/halt", "/sbin/shutdown",
+		"/usr/lib/uucp/uucico", "/bin/true", "/usr/bin/true":
+		return false
+	default:
+		if strings.HasSuffix(shell, "/nologin") || strings.HasSuffix(shell, "/false") {
+			return false
+		}
+	}
+	// On Unix systems, UIDs 1..99 belong to system/service accounts (daemon,
+	// bin, sys, operator, news, uucp, sshd, etc.) rather than human logins.
+	if u.UID > 0 && u.UID < 100 {
+		return false
+	}
+	return true
+}
+
+// SubnetJumpIP derives a realistic jump-host IP on the persona's own /24 subnet
+// (e.g. "10.32.4.14" -> "10.32.4.2") for Last-login and auth log entries.
+func SubnetJumpIP(ipv4, fallback string) string {
+	parts := strings.Split(strings.TrimSpace(ipv4), ".")
+	if len(parts) == 4 {
+		last := "2"
+		if parts[3] == "2" {
+			last = "3"
+		}
+		return parts[0] + "." + parts[1] + "." + parts[2] + "." + last
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "10.0.0.2"
+}
+
 func shadowEpochDay(user string) int {
 	sum := sha256.Sum256([]byte("shadow-day:" + user))
 	// Varied realistic dates between 2024 and late 2026 (epoch days 19850..20450).

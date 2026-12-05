@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
@@ -233,7 +234,7 @@ func (h *Holodeck) isRealisticUsername(user string) bool {
 		return true
 	}
 	if curEnv := h.currentEnv(); curEnv != nil {
-		if _, ok := curEnv.LookupPersonaUser(user); ok {
+		if usr, ok := curEnv.LookupPersonaUser(user); ok && env.IsInteractiveUser(usr) {
 			return true
 		}
 	}

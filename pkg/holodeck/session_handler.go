@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"path"
 	"path/filepath"
 	"strings"
@@ -316,8 +317,8 @@ func (h *Holodeck) handlePersona(
 	ctx context.Context, session ssh.Session, sess *store.Session, curEnv env.Persona, curBase *vfs.Base,
 ) error {
 	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
-	usr, ok := curEnv.LookupPersonaUser(session.User())
-	home := ensureSessionHome(curBase, overlay, usr, ok)
+	usr, known := curEnv.LookupPersonaUser(session.User())
+	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, known)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -370,7 +371,8 @@ func (h *Holodeck) handlePersona(
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outStr+errStr, status)
 		} else {
 			curEnv.LoginDelay(ctx, true)
-			motd := curEnv.Info().MOTD
+			_, _, hasPTY := session.Pty()
+			motd := renderLoginBanner(curEnv, fsys, home, hasPTY)
 			if motd != "" {
 				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 			}
@@ -386,6 +388,16 @@ func (h *Holodeck) handlePersona(
 	if home != "" {
 		initEnv["HOME"] = home
 		initEnv["PWD"] = home
+	}
+	if sess.RemoteIP != "" {
+		rPort := "54321"
+		if _, p, err := net.SplitHostPort(sess.RemoteAddr); err == nil && p != "" {
+			rPort = p
+		}
+		initEnv["SSH_CLIENT"] = fmt.Sprintf("%s %s 22", sess.RemoteIP, rPort)
+		if serverIP := curEnv.Info().IPv4; serverIP != "" {
+			initEnv["SSH_CONNECTION"] = fmt.Sprintf("%s %s %s 22", sess.RemoteIP, rPort, serverIP)
+		}
 	}
 	sh := shell.New(fsys, 1200, home, initEnv)
 	sh.Stdin = session
@@ -437,8 +449,11 @@ func (h *Holodeck) handlePersona(
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
 		curEnv.LoginDelay(ctx, true)
-		motd := curEnv.Info().MOTD
-		_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+		_, _, hasPTY := session.Pty()
+		motd := renderLoginBanner(curEnv, fsys, home, hasPTY)
+		if motd != "" {
+			_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+		}
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
 		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
 			return curEnv.Prompt(cur.FS.User, cur.Dir)
@@ -515,7 +530,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	h.setActiveCmd(remoteIP, sid, "sftp")
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
-	home := ensureSessionHome(curBase, overlay, usr, ok)
+	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, ok)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -552,30 +567,24 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 // get a writable /home/<user> directory inside the per-IP overlay when /home
 // exists on the persona (falling back to /tmp otherwise), so commands like
 // `cd ~ && mkdir .ssh` succeed instead of hitting `/root: Permission denied`.
-func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {
-	if known && usr.Home != "" {
-		return usr.Home
+func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool) string {
+	if curEnv == nil || !hasPTY {
+		return ""
 	}
-	name := strings.TrimSpace(usr.Name)
-	if base != nil && overlay != nil && isSafeHomeUser(name) {
-		rootFS := &vfs.FS{Base: base, Over: overlay, User: "root", Group: "root"}
-		if homeParent, err := rootFS.Stat("/home"); err == nil && homeParent.Mode.IsDir() {
-			userHome := path.Join("/home", name)
-			if _, statErr := rootFS.Stat(userHome); statErr != nil {
-				if mkErr := rootFS.Mkdir(userHome, 0o750); mkErr == nil {
-					grp := usr.Group
-					if grp == "" {
-						grp = name
-					}
-					_ = rootFS.Chown(userHome, name, grp) //nolint:errcheck // best-effort home ownership
-				}
-			}
-			if node, statErr := rootFS.Stat(userHome); statErr == nil && node.Mode.IsDir() {
-				return userHome
-			}
+	if fsys != nil && home != "" {
+		if _, err := fsys.Stat(path.Join(home, ".hushlogin")); err == nil {
+			return ""
 		}
 	}
-	return "/tmp"
+	if prov, ok := curEnv.(env.LoginBannerProvider); ok {
+		return prov.LoginBanner(time.Now().UTC())
+	}
+	return curEnv.Info().MOTD
+}
+
+func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {
+	_, home := ensureSessionAccount(base, overlay, nil, usr, known)
+	return home
 }
 
 func isSafeHomeUser(name string) bool {

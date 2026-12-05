@@ -54,7 +54,10 @@ type Env struct {
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona             = (*Env)(nil)
+	_ env.LoginBannerProvider = (*Env)(nil)
+)
 
 // New builds an IBM AIX 7.3 POWER9 LPAR persona.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
@@ -113,6 +116,13 @@ func (e *Env) Info() env.Info {
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
 	}
+}
+
+// LoginBanner implements env.LoginBannerProvider with authentic AIX OpenSSH
+// login order (Last login before /etc/motd).
+func (e *Env) LoginBanner(now time.Time) string {
+	last := now.UTC().Add(-6 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2")) + e.MOTD
 }
 
 // Prompt implements env.Persona.
@@ -305,7 +315,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"sys:!:3:3::/usr/sys:\n"+
 		"adm:!:4:4::/var/adm:\n"+
 		"uucp:!:5:5::/usr/lib/uucp:\n"+
-		"guest:!:100:100::/home/guest:\n"+
+		"guest:!:100:100::/home/guest:/usr/bin/ksh\n"+
 		"nobody:!:4294967294:4294967294::/:\n"+
 		"lpd:!:9:4294967294::/:\n"+
 		"lp:*:11:11::/var/spool/lp:/bin/false\n"+
@@ -319,8 +329,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"padmin:!:204:1:Power Systems Admin:/home/padmin:/usr/bin/ksh\n"+
 		"ops:!:205:1:AIX Operations:/home/ops:/usr/bin/ksh\n"+
 		"bkowalski:!:206:1:Barbara Kowalski:/home/bkowalski:/usr/bin/ksh\n"+
-		"nimadm:!:207:1:NIM Backup Operator:/home/nimadm:/usr/bin/ksh\n")
-	putFile("/etc/group", "system:!:0:root,padmin\nstaff:!:1:ipsec,padmin,ops,bkowalski,nimadm\n"+
+		"nimadm:!:207:1:NIM Backup Operator:/home/nimadm:/usr/bin/ksh\n"+
+		"admin:!:208:1:System Administrator:/home/admin:/usr/bin/ksh\n"+
+		"oracle:!:209:1:Oracle Database Owner:/home/oracle:/usr/bin/ksh\n")
+	putFile("/etc/group", "system:!:0:root,padmin,admin\nstaff:!:1:ipsec,padmin,ops,bkowalski,nimadm,admin,oracle\n"+
 		"bin:!:2:root,bin\nsys:!:3:root,bin,sys\nadm:!:4:bin,adm,ops\nuucp:!:5:uucp,nuucp\n"+
 		"mail:!:6:\nsecurity:!:7:root\ncron:!:8:root\nprintq:!:9:lp\naudit:!:10:root\n"+
 		"ecs:!:28:\ninvscout:!:12:invscout\nsnapp:!:13:snapp\nusr:!:100:guest\nsshd:!:202:sshd\n")
@@ -334,7 +346,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"bkowalski:\n\tpassword = {ssha512}06$4c5d6e7f8a9b0c1d$" +
 		"p7QrS0tU3vW6xY9zA2bC5dE8fG1hI4jK7lM0nO3pQ6rS9tU2vW5xY8zA1bC4dE7fG0hI3jK6lM9nO2pQ5rS8t\n\tlastupdate = 1757894400\n\n" +
 		"nimadm:\n\tpassword = {ssha512}06$7e8f9a0b1c2d3e4f$" +
-		"w2XyZ5aB8cD1eF4gH7iJ0kL3mN6oP9qR2sT5uV8wX1yZ4aB7cD0eF3gH6iJ9kL2mN5oP8qR1sT4uV7wX0yZ3a\n\tlastupdate = 1751328000\n")
+		"w2XyZ5aB8cD1eF4gH7iJ0kL3mN6oP9qR2sT5uV8wX1yZ4aB7cD0eF3gH6iJ9kL2mN5oP8qR1sT4uV7wX0yZ3a\n\tlastupdate = 1751328000\n\n" +
+		"admin:\n\tpassword = {ssha512}06$2b3c4d5e6f708192$" +
+		"x3YzA6bC9dE2fG5hI8jK1lM4nO7pQ0rS3tU6vW9xY2zA5bC8dE1fG4hI7jK0lM3nO6pQ9rS2tU5vW8xY1zA4b\n\tlastupdate = 1758326400\n\n" +
+		"oracle:\n\tpassword = {ssha512}06$3c4d5e6f708192a3$" +
+		"y4ZaB7cD0eF3gH6iJ9kL2mN5oP8qR1sT4uV7wX0yZ3aB6cD9eF2gH5iJ8kL1mN4oP7qR0sT3uV6wX9yZ2aB5c\n\tlastupdate = 1754956800\n")
 	nodes["/etc/security/passwd"] = &vfs.Node{
 		Mode: 0o600, Owner: "root", Group: "security", MTime: now, Data: secPasswd, Size: int64(len(secPasswd)),
 	}
@@ -343,9 +359,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		{"/home/ops", "ops", "staff"},
 		{"/home/bkowalski", "bkowalski", "staff"},
 		{"/home/nimadm", "nimadm", "staff"},
+		{"/home/admin", "admin", "staff"},
+		{"/home/oracle", "oracle", "staff"},
+		{"/home/guest", "guest", "usr"},
 	} {
-		if n := nodes[home.dir]; n != nil {
-			n.Owner, n.Group = home.owner, home.group
+		if nodes[home.dir] == nil {
+			nodes[home.dir] = &vfs.Node{Mode: fs.ModeDir | 0o750, Owner: home.owner, Group: home.group, MTime: now, Size: 256}
+		} else {
+			nodes[home.dir].Owner, nodes[home.dir].Group = home.owner, home.group
 		}
 	}
 	putFile("/etc/security/user", "default:\n\tadmin = false\n\tlogin = true\n\tsu = true\n\trlogin = true\n\tmaxage = 0\n\n"+
@@ -405,7 +426,9 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 		if gid == 0 {
 			grp = "system"
 		}
-		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
+		out = append(out, env.User{
+			Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid, Locked: f[1] == "*",
+		})
 	}
 	return out
 }

@@ -18,7 +18,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	ensureDir(nodes, "/", 0o755, "root", "root", now)
 	for _, dir := range []string{
 		"/bin", "/boot", "/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/pts", "/dev/shm",
-		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
+		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/update-motd.d",
 		"/home", "/home/debian", "/home/ops", "/home/ops/.ssh", "/home/sbrooks", "/home/rgarcia",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/device-tree",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",
@@ -323,7 +323,8 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 	)
 	setFile(nodes, "/etc/issue", "Debian GNU/Linux 13 \\n \\l\n\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/issue.net", "Debian GNU/Linux 13\n", 0o644, "root", "root", mtime)
-	setFile(nodes, "/etc/motd", e.MOTD, 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/motd", stockDebianMOTD, 0o644, "root", "root", mtime)
+	setFile(nodes, "/etc/update-motd.d/10-uname", "#!/bin/sh\nuname -snrvm\n", 0o755, "root", "root", mtime)
 	setFile(nodes, "/etc/ssh/sshd_config",
 		"Include /etc/ssh/sshd_config.d/*.conf\n"+
 			"Port 22\n"+
@@ -392,6 +393,7 @@ func (*Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
 		"buildbot:x:1002:1002:RISC-V Build Worker,,,:/srv/build:/usr/sbin/nologin",
 		"sbrooks:x:1003:1003:Sam Brooks,,,:/home/sbrooks:/bin/bash",
 		"rgarcia:x:1004:1004:Rosa Garcia (former),,,:/home/rgarcia:/usr/sbin/nologin",
+		"deploy:x:1005:1005:Deployment User,,,:/home/deploy:/bin/bash",
 	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "root", mtime)
 
@@ -407,9 +409,10 @@ func (*Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
 		{Name: "mysql", GID: 115},
 		{Name: "debian", GID: 1000},
 		{Name: "ops", GID: 1001},
-		{Name: "buildbot", GID: 1002, Members: []string{"ops", "sbrooks"}},
+		{Name: "buildbot", GID: 1002, Members: []string{"ops", "sbrooks", "deploy"}},
 		{Name: "sbrooks", GID: 1003},
 		{Name: "rgarcia", GID: 1004},
+		{Name: "deploy", GID: 1005},
 	})
 	setFile(nodes, "/etc/group", group, 0o644, "root", "root", mtime)
 
@@ -419,8 +422,10 @@ func (*Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
 		"ops":     "$y$j9T$K8n4pQ2rS6tV9wX1yZ3aB5$5dF7hJ9lN1pR3tV5xZ7bD9fH1jL3nP5rT7vX9zB1dF3",
 		"sbrooks": "$y$j9T$R2t6vX0zB4dF8hJ1lN5pR9$7pR1tV5xZ9bD3fH7jL1nP5rT9vX3zB7dF1hJ5lN9pR3",
 		"rgarcia": "!$y$j9T$T4v8xZ2bD6fH0jL3nP7rT1$1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5kM9oQ3sU7",
+		"deploy":  "$y$j9T$U5w9yA3cE7gI1kM5oQ9sU3$4nP8rT2vX6zB0dF4hJ8lN2pR6tV0xZ4bD8fH2jL6nP0",
 	}, "*")
 	setFile(nodes, "/etc/shadow", shadow, 0o640, "root", "shadow", mtime)
+	ensureDir(nodes, "/home/deploy", 0o750, "deploy", "deploy", mtime)
 }
 
 func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -488,7 +493,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"cut", "tr", "sed", "awk", "date", "whoami", "logname", "groups", "getent", "crontab",
 		"man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
-		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
+		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache",

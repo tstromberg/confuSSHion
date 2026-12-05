@@ -150,7 +150,6 @@ func TestPlan9DiskDeviceAndMemoryConsistency(t *testing.T) {
 		{"disk/fdisk -p /dev/sdE0/data", []string{"part plan9 2048 67108864"}},
 		{"disk/prep -p /dev/sdE0/plan9", []string{"part 9fat 0 204800", "part nvram 204800 204801", "part fscache 204801 8593409", "part fsworm 8593409 58925057", "part other 58925057 67106816"}},
 		{"disk/parts", []string{"/dev/sdE0/data 0 67108864", "/dev/sdE0/fscache 206849 8595457"}},
-		{"df", []string{"/dev/sdE0/fscache", "4194304K total", "/dev/sdE0/fsworm", "25165824K total", "/dev/sdE0/other"}},
 	}
 	for _, tc := range cases {
 		c, out, errOut := run(tc.cmd)
@@ -160,6 +159,66 @@ func TestPlan9DiskDeviceAndMemoryConsistency(t *testing.T) {
 		for _, want := range tc.wants {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q stdout missing %q:\n%s", tc.cmd, want, out)
+			}
+		}
+	}
+}
+
+func TestPlan9DynamicUserProvisioning(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Info().MOTD != "" {
+		t.Errorf("Info().MOTD = %q, want empty", e.Info().MOTD)
+	}
+
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	fsys := &vfs.FS{Base: e.Base, Over: over, User: "claude", Group: "sys"}
+	home := e.ProvisionUser(rootFS, env.User{Name: "claude"})
+	if home != "/usr/claude" {
+		t.Fatalf("ProvisionUser home = %q, want /usr/claude", home)
+	}
+
+	// Non-cat readers of /dev/user and /env/user must see claude with no trailing newline.
+	devUser, err := fsys.ReadFile("/dev/user")
+	if err != nil || string(devUser) != "claude" {
+		t.Errorf("/dev/user = %q, err=%v; want exact %q", string(devUser), err, "claude")
+	}
+	envUser, err := fsys.ReadFile("/env/user")
+	if err != nil || string(envUser) != "claude" {
+		t.Errorf("/env/user = %q, err=%v; want exact %q", string(envUser), err, "claude")
+	}
+
+	run := func(cmd string) (int, string, string) {
+		var outBuf, errBuf bytes.Buffer
+		c := e.RunExec(context.Background(), env.ExecRequest{
+			FS: fsys, Home: home, Cmd: cmd,
+			Stdin: strings.NewReader(""), Stdout: &outBuf, Stderr: &errBuf,
+		})
+		return c, outBuf.String(), errBuf.String()
+	}
+
+	// grep and cat on /adm/users and /dev/user both see claude and seeded base users.
+	cases := []struct {
+		cmd   string
+		wants []string
+	}{
+		{"cat /adm/users", []string{"adm:adm:adm:", "glenda:glenda:glenda:", "bootes:bootes:bootes:", "sys:sys:glenda,bootes,user,admin:", "claude:claude:claude:"}},
+		{"grep claude /adm/users", []string{"claude:claude:claude:"}},
+		{"grep claude /dev/user", []string{"claude"}},
+		{"sed 1q /dev/user", []string{"claude"}},
+		{"ps", []string{"claude"}},
+	}
+	for _, tc := range cases {
+		code, out, errOut := run(tc.cmd)
+		if code != 0 {
+			t.Errorf("%q failed: code=%d err=%q out=%q", tc.cmd, code, errOut, out)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q missing %q:\n%s", tc.cmd, want, out)
 			}
 		}
 	}

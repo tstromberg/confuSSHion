@@ -413,10 +413,11 @@ func (s *dclSession) evalLexical(call string) string {
 			return ""
 		}
 	case "F$USER":
-		if strings.EqualFold(s.fsys.User, "SYSTEM") {
+		usr, _ := s.env.LookupPersonaUser(s.fsys.User)
+		if strings.EqualFold(usr.Name, "SYSTEM") {
 			return "[000001,000004]"
 		}
-		return "[000200,000200]"
+		return fmt.Sprintf("[%06o,%06o]", usr.GID, usr.UID)
 	case "F$TIME":
 		return formatVMSTime(time.Now())
 	case "F$DIRECTORY":
@@ -980,10 +981,14 @@ func (s *dclSession) cmdDirectory(verbQual string, args []string, stdout, stderr
 		}
 		if full {
 			blocks := max((ent.Size+511)/512, 1)
+			owner := strings.ToUpper(strings.TrimSpace(ent.Owner))
+			if owner == "" {
+				owner = "SYSTEM"
+			}
 			wprintf(stdout, "%s                  File ID:  (412,1,0)\r\n"+
-				"Size:           %d/%d         Owner:    [SYSTEM]\r\n"+
+				"Size:           %d/%d         Owner:    [%s]\r\n"+
 				"Created:    %s\r\n"+
-				"File organization:  Sequential\r\n\r\n", disp, blocks, blocks, formatVMSTime(ent.MTime))
+				"File organization:  Sequential\r\n\r\n", disp, blocks, blocks, owner, formatVMSTime(ent.MTime))
 		} else {
 			wprintf(stdout, "%s\r\n", disp)
 		}
@@ -1061,6 +1066,26 @@ func (s *dclSession) cmdCopy(args []string, stderr io.Writer) int {
 	return 0
 }
 
+func (s *dclSession) uafUsers() []string {
+	users := make([]string, 0, len(s.env.Users)+4)
+	for _, u := range s.env.Users {
+		upper := strings.ToUpper(u.Name)
+		if upper != "" && !slices.Contains(users, upper) {
+			users = append(users, upper)
+		}
+	}
+	privFS := &vfs.FS{Base: s.fsys.Base, Over: s.fsys.Over, User: "root", Group: "root"}
+	if raw, err := privFS.ReadFile("/SYS$SYSROOT/SYSEXE/SYSUAF.DAT"); err == nil {
+		for line := range strings.Lines(string(raw)) {
+			trimmed := strings.TrimSpace(line)
+			if u, ok := strings.CutPrefix(trimmed, "USER="); ok && u != "" && !slices.Contains(users, u) {
+				users = append(users, u)
+			}
+		}
+	}
+	return users
+}
+
 func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		wprint(stdout, "UAF> \r\n")
@@ -1079,7 +1104,7 @@ func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
 			raw = nil
 		}
 		text := string(raw)
-		if strings.Contains(text, "USER="+user+"\r\n") || user == "SYSTEM" || user == "OPS" {
+		if slices.Contains(s.uafUsers(), user) {
 			wprintf(stderr, "%%UAF-E-ADDERR, unable to add %s value\r\n-RMS-E-DUP, duplicate key detected\r\n", user)
 			return 1
 		}
@@ -1105,15 +1130,7 @@ func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
 		if len(args) >= 2 && !strings.HasPrefix(args[1], "/") {
 			want = strings.ToUpper(args[1])
 		}
-		users := []string{"SYSTEM", "OPS"}
-		if raw, err := s.fsys.ReadFile("/SYS$SYSROOT/SYSEXE/SYSUAF.DAT"); err == nil {
-			for line := range strings.Lines(string(raw)) {
-				trimmed := strings.TrimSpace(line)
-				if u, ok := strings.CutPrefix(trimmed, "USER="); ok && u != "" && !slices.Contains(users, u) {
-					users = append(users, u)
-				}
-			}
-		}
+		users := s.uafUsers()
 		found := false
 		for _, u := range users {
 			if want != "*" && want != u {

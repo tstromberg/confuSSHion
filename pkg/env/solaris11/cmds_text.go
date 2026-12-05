@@ -1068,36 +1068,80 @@ type sedOp struct {
 	re         *regexp.Regexp
 	addrRe     *regexp.Regexp
 	repl       string
+	ySrc       []rune
+	yDst       []rune
 	lineLo     int
 	lineHi     int
-	kind       byte // 's', 'd', 'p'
+	addrLast   bool // `$` address
+	hiLast     bool // `N,$` range
+	kind       byte // 's', 'd', 'p', 'q', 'y'
 	global     bool
 	printAfter bool
 }
 
-// cmdSed handles common sed scripts (s///, d, p, line/regex addresses, -n, -e, -i)
-// natively and delegates unfamiliar scripts to the LLM fallback.
+// cmdSed handles common sed scripts (s/// with escapes & backrefs, y///, d, p,
+// q, line/$/regex addresses, combined/long flags -n/-e/-i/-E/-r) natively and
+// delegates unfamiliar scripts to the LLM fallback.
 func cmdSed(ctx context.Context, p *shell.Proc) int {
 	suppress := false
 	inPlace := false
 	var exprs []string
 	var files []string
+	endOpts := false
 	for i := 1; i < len(p.Args); i++ {
 		arg := p.Args[i]
-		switch {
-		case arg == "-n":
-			suppress = true
-		case arg == "-i" || strings.HasPrefix(arg, "-i"):
-			inPlace = true
-		case arg == "-e" && i+1 < len(p.Args):
-			i++
-			exprs = append(exprs, p.Args[i])
-		case arg == "-E" || arg == "-r":
-		case strings.HasPrefix(arg, "-") && len(arg) > 1:
-			return p.Delegate(ctx)
-		case len(exprs) == 0:
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			switch {
+			case arg == "--quiet" || arg == "--silent":
+				suppress = true
+			case arg == "--regexp-extended":
+			case arg == "--in-place" || strings.HasPrefix(arg, "--in-place="):
+				inPlace = true
+			case arg == "--expression" && i+1 < len(p.Args):
+				i++
+				exprs = append(exprs, p.Args[i])
+			case strings.HasPrefix(arg, "--expression="):
+				exprs = append(exprs, arg[len("--expression="):])
+			default:
+				return p.Delegate(ctx)
+			}
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			flags := arg[1:]
+			for j := 0; j < len(flags); j++ {
+				switch flags[j] {
+				case 'n':
+					suppress = true
+				case 'E', 'r':
+				case 'i':
+					inPlace = true
+					// Any remaining suffix on -i (e.g. -i.bak) is the backup extension.
+					j = len(flags)
+				case 'e':
+					if j+1 < len(flags) {
+						exprs = append(exprs, flags[j+1:])
+						j = len(flags)
+					} else if i+1 < len(p.Args) {
+						i++
+						exprs = append(exprs, p.Args[i])
+					} else {
+						p.Errorf("sed: option requires an argument -- 'e'")
+						return 2
+					}
+				default:
+					return p.Delegate(ctx)
+				}
+			}
+			continue
+		}
+		if len(exprs) == 0 {
 			exprs = append(exprs, arg)
-		default:
+		} else {
 			files = append(files, arg)
 		}
 	}
@@ -1136,7 +1180,7 @@ func cmdSed(ctx context.Context, p *shell.Proc) int {
 func parseSedScripts(exprs []string) ([]sedOp, bool) {
 	var ops []sedOp
 	for _, expr := range exprs {
-		for raw := range strings.SplitSeq(expr, ";") {
+		for _, raw := range splitSedCommands(expr) {
 			raw = strings.TrimSpace(raw)
 			if raw == "" {
 				continue
@@ -1151,24 +1195,112 @@ func parseSedScripts(exprs []string) ([]sedOp, bool) {
 	return ops, len(ops) > 0
 }
 
+// splitSedCommands splits a sed script on ';' or '\n' without splitting inside
+// s/pat/repl/ or y/src/dst/ or /addr/ delimiters.
+func splitSedCommands(expr string) []string {
+	var out []string
+	var cur strings.Builder
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if c == ';' || c == '\n' {
+			out = append(out, cur.String())
+			cur.Reset()
+			continue
+		}
+		if c == '/' && strings.TrimSpace(cur.String()) == "" {
+			cur.WriteByte(c)
+			for i++; i < len(expr); i++ {
+				cur.WriteByte(expr[i])
+				if expr[i] == '\\' && i+1 < len(expr) {
+					i++
+					cur.WriteByte(expr[i])
+					continue
+				}
+				if expr[i] == '/' {
+					break
+				}
+			}
+			continue
+		}
+		if (c == 's' || c == 'y') && i+1 < len(expr) {
+			prev := strings.TrimSpace(cur.String())
+			if prev == "" || isSedAddrPrefix(prev) {
+				delim := expr[i+1]
+				cur.WriteByte(c)
+				cur.WriteByte(delim)
+				seps := 0
+				for i += 2; i < len(expr); i++ {
+					cur.WriteByte(expr[i])
+					if expr[i] == '\\' && i+1 < len(expr) {
+						i++
+						cur.WriteByte(expr[i])
+						continue
+					}
+					if expr[i] == delim {
+						seps++
+						if seps == 2 {
+							break
+						}
+					}
+				}
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+func isSedAddrPrefix(s string) bool {
+	if s == "$" {
+		return true
+	}
+	if strings.HasPrefix(s, "/") && strings.HasSuffix(s, "/") {
+		return true
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && c != ',' && c != '$' && c != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
 func parseOneSedOp(raw string) (sedOp, bool) {
 	var op sedOp
-	rest := raw
-	// Optional /regex/ address.
-	if strings.HasPrefix(rest, "/") {
-		end := strings.IndexByte(rest[1:], '/')
+	rest := strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(rest, "/"):
+		end := -1
+		for i := 1; i < len(rest); i++ {
+			if rest[i] == '\\' && i+1 < len(rest) {
+				i++
+				continue
+			}
+			if rest[i] == '/' {
+				end = i
+				break
+			}
+		}
 		if end < 0 {
 			return op, false
 		}
-		re, err := regexp.Compile(rest[1 : end+1])
+		re, err := regexp.Compile(rest[1:end])
 		if err != nil {
 			return op, false
 		}
 		op.addrRe = re
-		rest = strings.TrimSpace(rest[end+2:])
-	} else if rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+		rest = strings.TrimSpace(rest[end+1:])
+	case strings.HasPrefix(rest, "$"):
+		op.addrLast = true
+		rest = strings.TrimSpace(rest[1:])
+	case rest != "" && rest[0] >= '0' && rest[0] <= '9':
 		idx := 0
-		for idx < len(rest) && (rest[idx] >= '0' && rest[idx] <= '9' || rest[idx] == ',') {
+		for idx < len(rest) && ((rest[idx] >= '0' && rest[idx] <= '9') || rest[idx] == ',' || rest[idx] == '$') {
 			idx++
 		}
 		addr := rest[:idx]
@@ -1181,24 +1313,27 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 		op.lineLo = lo
 		op.lineHi = lo
 		if hasComma {
-			hi, err := strconv.Atoi(hiStr)
-			if err != nil {
-				return op, false
+			if hiStr == "$" {
+				op.hiLast = true
+			} else {
+				hi, err := strconv.Atoi(hiStr)
+				if err != nil {
+					return op, false
+				}
+				op.lineHi = hi
 			}
-			op.lineHi = hi
 		}
 	}
 	switch {
-	case rest == "d" || rest == "p":
+	case rest == "d" || rest == "p" || rest == "q":
 		op.kind = rest[0]
 		return op, true
 	case len(rest) >= 4 && rest[0] == 's':
 		delim := rest[1]
-		parts := strings.Split(rest[2:], string(delim))
-		if len(parts) < 3 {
+		pat, repl, flags, ok := splitSedDelimited(rest[2:], delim)
+		if !ok {
 			return op, false
 		}
-		pat, repl, flags := parts[0], parts[1], parts[2]
 		if strings.Contains(flags, "i") || strings.Contains(flags, "I") {
 			pat = "(?i)" + pat
 		}
@@ -1212,21 +1347,127 @@ func parseOneSedOp(raw string) (sedOp, bool) {
 		op.global = strings.Contains(flags, "g")
 		op.printAfter = strings.Contains(flags, "p")
 		return op, true
+	case len(rest) >= 4 && rest[0] == 'y':
+		delim := rest[1]
+		src, dst, flags, ok := splitSedDelimited(rest[2:], delim)
+		if !ok || strings.TrimSpace(flags) != "" {
+			return op, false
+		}
+		sr, dr := []rune(src), []rune(dst)
+		if len(sr) != len(dr) {
+			return op, false
+		}
+		op.kind = 'y'
+		op.ySrc = sr
+		op.yDst = dr
+		return op, true
 	default:
 		return op, false
 	}
 }
 
-func runSedOps(input string, ops []sedOp, suppress bool) string {
+func splitSedDelimited(s string, delim byte) (part1, part2, flags string, ok bool) {
+	var parts [2]strings.Builder
+	partIdx := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && i+1 < len(s) {
+			next := s[i+1]
+			if next == delim {
+				parts[partIdx].WriteByte(delim)
+			} else {
+				parts[partIdx].WriteByte('\\')
+				parts[partIdx].WriteByte(next)
+			}
+			i++
+			continue
+		}
+		if c == delim {
+			partIdx++
+			if partIdx == 2 {
+				return parts[0].String(), parts[1].String(), s[i+1:], true
+			}
+			continue
+		}
+		parts[partIdx].WriteByte(c)
+	}
+	return "", "", "", false
+}
+
+func expandSedRepl(repl, line string, match []int) string {
+	var b strings.Builder
+	for i := 0; i < len(repl); i++ {
+		if repl[i] == '&' {
+			b.WriteString(line[match[0]:match[1]])
+			continue
+		}
+		if repl[i] == '\\' && i+1 < len(repl) {
+			next := repl[i+1]
+			switch {
+			case next >= '1' && next <= '9':
+				grp := int(next - '0')
+				if grp*2+1 < len(match) && match[grp*2] >= 0 {
+					b.WriteString(line[match[grp*2]:match[grp*2+1]])
+				}
+				i++
+				continue
+			case next == 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case next == 't':
+				b.WriteByte('\t')
+				i++
+				continue
+			case next == '&' || next == '\\':
+				b.WriteByte(next)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(repl[i])
+	}
+	return b.String()
+}
+
+func applySedSubst(re *regexp.Regexp, line, repl string, global bool) (string, bool) {
+	if !global {
+		m := re.FindStringSubmatchIndex(line)
+		if m == nil {
+			return line, false
+		}
+		return line[:m[0]] + expandSedRepl(repl, line, m) + line[m[1]:], true
+	}
+	matches := re.FindAllStringSubmatchIndex(line, -1)
+	if len(matches) == 0 {
+		return line, false
+	}
 	var out strings.Builder
-	lineNum := 0
+	last := 0
+	for _, m := range matches {
+		out.WriteString(line[last:m[0]])
+		out.WriteString(expandSedRepl(repl, line, m))
+		last = m[1]
+	}
+	out.WriteString(line[last:])
+	return out.String(), true
+}
+
+func runSedOps(input string, ops []sedOp, suppress bool) string {
+	var lines []string
 	for raw := range strings.Lines(input) {
-		lineNum++
-		line := strings.TrimSuffix(raw, "\n")
+		lines = append(lines, strings.TrimSuffix(raw, "\n"))
+	}
+	totalLines := len(lines)
+	var out strings.Builder
+	for idx, line := range lines {
+		lineNum := idx + 1
+		isLast := lineNum == totalLines
 		deleted := false
+		quit := false
 		for i := range ops {
 			op := &ops[i]
-			if !sedMatchesAddr(op, lineNum, line) {
+			if !sedMatchesAddr(op, lineNum, isLast, line) {
 				continue
 			}
 			switch op.kind {
@@ -1235,16 +1476,23 @@ func runSedOps(input string, ops []sedOp, suppress bool) string {
 			case 'p':
 				out.WriteString(line)
 				out.WriteByte('\n')
-			case 's':
-				var next string
-				if op.global {
-					next = op.re.ReplaceAllLiteralString(line, op.repl)
-				} else if loc := op.re.FindStringIndex(line); loc != nil {
-					next = line[:loc[0]] + op.repl + line[loc[1]:]
-				} else {
-					next = line
+			case 'q':
+				quit = true
+			case 'y':
+				var b strings.Builder
+				for _, r := range line {
+					replaced := r
+					for k, sr := range op.ySrc {
+						if r == sr {
+							replaced = op.yDst[k]
+							break
+						}
+					}
+					b.WriteRune(replaced)
 				}
-				changed := next != line
+				line = b.String()
+			case 's':
+				next, changed := applySedSubst(op.re, line, op.repl, op.global)
 				line = next
 				if changed && op.printAfter {
 					out.WriteString(line)
@@ -1252,7 +1500,7 @@ func runSedOps(input string, ops []sedOp, suppress bool) string {
 				}
 			default:
 			}
-			if deleted {
+			if deleted || quit {
 				break
 			}
 		}
@@ -1260,228 +1508,25 @@ func runSedOps(input string, ops []sedOp, suppress bool) string {
 			out.WriteString(line)
 			out.WriteByte('\n')
 		}
+		if quit {
+			break
+		}
 	}
 	return out.String()
 }
 
-func sedMatchesAddr(op *sedOp, lineNum int, line string) bool {
+func sedMatchesAddr(op *sedOp, lineNum int, isLast bool, line string) bool {
 	if op.addrRe != nil {
 		return op.addrRe.MatchString(line)
 	}
+	if op.addrLast {
+		return isLast
+	}
 	if op.lineLo > 0 {
+		if op.hiLast {
+			return lineNum >= op.lineLo
+		}
 		return lineNum >= op.lineLo && lineNum <= op.lineHi
 	}
 	return true
-}
-
-type awkNumPred struct {
-	op    string // "==", "!=", ">", ">=", "<", "<="
-	val   int
-	isFNR bool
-}
-
-func (p *awkNumPred) match(nr, fnr int) bool {
-	if p == nil {
-		return true
-	}
-	lhs := nr
-	if p.isFNR {
-		lhs = fnr
-	}
-	switch p.op {
-	case "==":
-		return lhs == p.val
-	case "!=":
-		return lhs != p.val
-	case ">":
-		return lhs > p.val
-	case ">=":
-		return lhs >= p.val
-	case "<":
-		return lhs < p.val
-	case "<=":
-		return lhs <= p.val
-	default:
-		return false
-	}
-}
-
-var awkNumPredRe = regexp.MustCompile(`^(F?NR)\s*(==|!=|>=|<=|>|<)\s*(\d+)\s*(.*)$`)
-
-type simpleAwkProg struct {
-	cond    *regexp.Regexp
-	numPred *awkNumPred
-	exprs   []string
-}
-
-// cmdAwk handles common awk field-extraction patterns natively (e.g.
-// awk -F: '{print $1, $6}' /etc/passwd, awk '/root/ {print $1}',
-// awk 'FNR == 2 {print $2;}') and delegates general awk programs to
-// p.Delegate(ctx).
-func cmdAwk(ctx context.Context, p *shell.Proc) int {
-	fsSep := ""
-	var prog string
-	var files []string
-	for i := 1; i < len(p.Args); i++ {
-		arg := p.Args[i]
-		switch {
-		case arg == "-F" && i+1 < len(p.Args):
-			i++
-			fsSep = p.Args[i]
-		case strings.HasPrefix(arg, "-F") && len(arg) > 2:
-			fsSep = arg[2:]
-		case prog == "" && !strings.HasPrefix(arg, "-"):
-			prog = arg
-		case prog == "":
-			return p.Delegate(ctx)
-		default:
-			files = append(files, arg)
-		}
-	}
-	if prog == "" {
-		p.Errorf("awk: no program given")
-		return 2
-	}
-	parsed, ok := parseSimpleAwk(prog)
-	if !ok {
-		return p.Delegate(ctx)
-	}
-	if len(files) == 0 {
-		files = []string{"-"}
-	}
-	status := 0
-	nr := 0
-	for _, name := range files {
-		data, err := readInput(p, name)
-		if err != nil {
-			p.Errorf("awk: can't open %s", name)
-			status = 2
-			continue
-		}
-		fnr := 0
-		for raw := range strings.Lines(string(data)) {
-			nr++
-			fnr++
-			line := strings.TrimSuffix(raw, "\n")
-			if parsed.cond != nil && !parsed.cond.MatchString(line) {
-				continue
-			}
-			if !parsed.numPred.match(nr, fnr) {
-				continue
-			}
-			var fields []string
-			if fsSep == "" {
-				fields = strings.Fields(line)
-			} else {
-				fields = strings.Split(line, fsSep)
-			}
-			var cols []string
-			for _, expr := range parsed.exprs {
-				cols = append(cols, evalAwkExpr(expr, line, fields, nr, fnr))
-			}
-			p.Printf("%s\n", strings.Join(cols, " "))
-		}
-	}
-	return status
-}
-
-func parseSimpleAwk(prog string) (simpleAwkProg, bool) {
-	var out simpleAwkProg
-	rest := strings.TrimSpace(prog)
-	if strings.HasPrefix(rest, "/") {
-		end := strings.IndexByte(rest[1:], '/')
-		if end < 0 {
-			return out, false
-		}
-		re, err := regexp.Compile(rest[1 : end+1])
-		if err != nil {
-			return out, false
-		}
-		out.cond = re
-		rest = strings.TrimSpace(rest[end+2:])
-		if rest == "" {
-			out.exprs = []string{"$0"}
-			return out, true
-		}
-	} else if m := awkNumPredRe.FindStringSubmatch(rest); m != nil {
-		val, err := strconv.Atoi(m[3])
-		if err != nil {
-			return out, false
-		}
-		out.numPred = &awkNumPred{
-			isFNR: m[1] == "FNR",
-			op:    m[2],
-			val:   val,
-		}
-		rest = strings.TrimSpace(m[4])
-		if rest == "" {
-			out.exprs = []string{"$0"}
-			return out, true
-		}
-	}
-	if !strings.HasPrefix(rest, "{") || !strings.HasSuffix(rest, "}") {
-		return out, false
-	}
-	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest[1:len(rest)-1]), ";"))
-	if body == "print" {
-		out.exprs = []string{"$0"}
-		return out, true
-	}
-	after, found := strings.CutPrefix(body, "print ")
-	if !found {
-		return out, false
-	}
-	if strings.ContainsAny(after, ";|>") {
-		return out, false
-	}
-	for part := range strings.SplitSeq(after, ",") {
-		part = strings.TrimSpace(part)
-		if !isSimpleAwkToken(part) {
-			return out, false
-		}
-		out.exprs = append(out.exprs, part)
-	}
-	return out, len(out.exprs) > 0
-}
-
-func isSimpleAwkToken(tok string) bool {
-	if tok == "NF" || tok == "NR" || tok == "FNR" || tok == "$NF" {
-		return true
-	}
-	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") && len(tok) >= 2 {
-		return true
-	}
-	if rest, ok := strings.CutPrefix(tok, "$"); ok {
-		_, err := strconv.Atoi(rest)
-		return err == nil
-	}
-	return false
-}
-
-func evalAwkExpr(tok, line string, fields []string, nr, fnr int) string {
-	switch tok {
-	case "$0":
-		return line
-	case "NR":
-		return strconv.Itoa(nr)
-	case "FNR":
-		return strconv.Itoa(fnr)
-	case "NF":
-		return strconv.Itoa(len(fields))
-	case "$NF":
-		if len(fields) == 0 {
-			return ""
-		}
-		return fields[len(fields)-1]
-	default:
-	}
-	if strings.HasPrefix(tok, "\"") && strings.HasSuffix(tok, "\"") {
-		return tok[1 : len(tok)-1]
-	}
-	if rest, ok := strings.CutPrefix(tok, "$"); ok {
-		if idx, err := strconv.Atoi(rest); err == nil && idx >= 1 && idx <= len(fields) {
-			return fields[idx-1]
-		}
-	}
-	return ""
 }

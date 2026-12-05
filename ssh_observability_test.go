@@ -679,7 +679,7 @@ func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
 	}{
 		{`lscpu | grep Model`, "  Model name:            SiFive U74-MC\n", 0},
 		{`lscpu | grep moo`, "", 1},
-		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "57.0G\n", 0},
+		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "58G\n", 0},
 		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1035 4805 1 2027 6654\n", 0},
 		{`ls -lh $(which ls)`, "/usr/bin/ls", 0},
 		{`cat /proc/cpuinfo | grep model | grep name | wc -l`, "0\n", 0},
@@ -959,7 +959,7 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		check   sshExecCheck
 	}{
 		{name: "solaris11", persona: solEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "G\n", wantRC: 0}},
-		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "57.0G\n", wantRC: 0}},
+		{name: "debian-riscv", persona: debEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "58G\n", wantRC: 0}},
 		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
 		{name: "fedora", persona: fedEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "450G\n", wantRC: 0}},
 		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},

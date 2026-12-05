@@ -77,8 +77,9 @@ type Env struct {
 }
 
 var (
-	_ env.Persona     = (*Env)(nil)
-	_ env.ShellRunner = (*Env)(nil)
+	_ env.Persona            = (*Env)(nil)
+	_ env.ShellRunner        = (*Env)(nil)
+	_ env.AccountProvisioner = (*Env)(nil)
 )
 
 // New builds a Windows 11 Pro x64 persona. baseNodes may be nil (Windows uses
@@ -116,11 +117,19 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 			},
 			{
 				Name: "svc_render", Group: "Users", GECOS: "Blender Batch Render Service",
-				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 1003, GID: 545,
+				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 1003, GID: 545, Locked: true,
 			},
 			{
 				Name: "Guest", Group: "Guests", GECOS: "Built-in account for guest access",
-				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 501, GID: 546,
+				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 501, GID: 546, Locked: true,
+			},
+			{
+				Name: "admin", Group: "Administrators", GECOS: "Local Admin",
+				Home: "/C/Users/admin", Shell: `C:\Windows\System32\cmd.exe`, UID: 1004, GID: 544,
+			},
+			{
+				Name: "user", Group: "Users", GECOS: "Standard User",
+				Home: "/C/Users/user", Shell: `C:\Windows\System32\cmd.exe`, UID: 1005, GID: 545,
 			},
 		},
 	}
@@ -208,12 +217,12 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	}
 	return env.User{
 		Name:  name,
-		Group: "Administrators",
+		Group: "Users",
 		Home:  "/C/Users/" + name,
 		Shell: `C:\Windows\System32\cmd.exe`,
-		UID:   1002,
-		GID:   544,
-	}, true
+		UID:   1500,
+		GID:   545,
+	}, false
 }
 
 // LookupPersonaUID implements env.Persona.

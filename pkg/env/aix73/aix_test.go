@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -199,5 +200,33 @@ func TestAIX73DiskDeviceConsistency(t *testing.T) {
 				t.Errorf("%q: stdout missing %q:\n%s", tc.cmd, w, out)
 			}
 		}
+	}
+}
+
+func TestAIX73LoginBannerAndMOTD(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.77.12.40"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "system"}
+	gotMOTD, err := fsys.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != e.MOTD {
+		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
+	}
+	if !strings.Contains(e.MOTD, "Welcome to AIX Version 7.3!") {
+		t.Errorf("MOTD missing AIX banner: %q", e.MOTD)
+	}
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	wantBanner := "Last login: Sat Dec  5 09:30:00 2026 from 10.77.12.2\n" + e.MOTD
+	if got := e.LoginBanner(now); got != wantBanner {
+		t.Errorf("LoginBanner = %q, want %q", got, wantBanner)
+	}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	if rc := sh.RunCommand(t.Context(), "who"); rc != 0 || !strings.Contains(outBuf.String(), "10.77.12.2") {
+		t.Errorf("who rc=%d out=%q err=%q, want 10.77.12.2", rc, outBuf.String(), errBuf.String())
 	}
 }

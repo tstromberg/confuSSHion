@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -212,5 +213,72 @@ func TestRealOpenBSDArm64BaseImage(t *testing.T) {
 	out, _, code := runShell(t, e, "root", "file /bin/ksh && uname -a && sysctl -n hw.model")
 	if code != 0 || !strings.Contains(out, "AArch64") || !strings.Contains(out, "OpenBSD") {
 		t.Fatalf("real OpenBSD arm64 check code=%d out=%q", code, out)
+	}
+}
+
+func TestOpenBSDAuditFixes(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	// Shell errors must use ksh: prefix, not bash:.
+	_, errOut, code := runShell(t, e, "root", "nosuchcmd")
+	if code != 127 || !strings.Contains(errOut, "ksh: nosuchcmd: not found") {
+		t.Errorf("nosuchcmd => code=%d err=%q, want ksh: not found", code, errOut)
+	}
+	// ls -lh must format human-readable size and lowercase symlink mode.
+	out, errOut, code := runShell(t, e, "root", "ls -lh /bin/ls")
+	if code != 0 || errOut != "" || strings.Contains(out, "Lrwx") || !strings.Contains(out, "root") {
+		t.Errorf("ls -lh /bin/ls => code=%d out=%q err=%q", code, out, errOut)
+	}
+	// stat -f must format BSD stat specifiers.
+	out, errOut, code = runShell(t, e, "root", "stat -f '%Su:%Sg:%Sp' /bin/ls")
+	if code != 0 || errOut != "" || !strings.Contains(out, "root:") || strings.Contains(out, "Lrwx") {
+		t.Errorf("stat -f => code=%d out=%q err=%q", code, out, errOut)
+	}
+	// Shebang-less script must execute via /bin/sh without bad interpreter error.
+	out, errOut, code = runShell(t, e, "root", `printf 'echo ran-ok\n' > /tmp/upnpsetup && chmod 755 /tmp/upnpsetup && /tmp/upnpsetup`)
+	if code != 0 || errOut != "" || out != "ran-ok\n" {
+		t.Errorf("shebang-less script => code=%d out=%q err=%q", code, out, errOut)
+	}
+	// OpenBSD-native userinfo / groupinfo and sshd -V.
+	out, errOut, code = runShell(t, e, "root", "userinfo root")
+	if code != 0 || errOut != "" || !strings.Contains(out, "login\troot") || !strings.Contains(out, "shell\t/bin/ksh") {
+		t.Errorf("userinfo root => code=%d out=%q err=%q", code, out, errOut)
+	}
+	out, errOut, code = runShell(t, e, "root", "groupinfo wheel")
+	if code != 0 || errOut != "" || !strings.Contains(out, "name\twheel") {
+		t.Errorf("groupinfo wheel => code=%d out=%q err=%q", code, out, errOut)
+	}
+	_, errOut, code = runShell(t, e, "root", "sshd -V")
+	if code != 0 || !strings.Contains(errOut, "OpenSSH_") {
+		t.Errorf("sshd -V => code=%d err=%q", code, errOut)
+	}
+}
+
+func TestOpenBSDLoginBannerAndMOTD(t *testing.T) {
+	e, err := New(nil, Config{Hostname: "puffy-arm64", IPv4: "172.16.20.12"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	if !strings.HasSuffix(e.MOTD, "include that as well.\n") || strings.HasSuffix(e.MOTD, "\n\n") {
+		t.Errorf("MOTD trailing newline mismatch: %q", e.MOTD)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	gotMOTD, err := fsys.ReadFile("/etc/motd")
+	if err != nil || string(gotMOTD) != e.MOTD {
+		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
+	}
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	banner := e.LoginBanner(now)
+	wantPrefix := "Last login: Sat Dec  5 13:30:00 2026 from 172.16.20.2\n"
+	if banner != wantPrefix+e.MOTD {
+		t.Errorf("LoginBanner = %q, want %q", banner, wantPrefix+e.MOTD)
+	}
+	for _, cmd := range []string{"who", "w", "last"} {
+		out, _, code := runShell(t, e, "ops", cmd)
+		if code != 0 || !strings.Contains(out, "172.16.20.2") {
+			t.Errorf("%s code=%d out=%q, want 172.16.20.2", cmd, code, out)
+		}
 	}
 }

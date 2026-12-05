@@ -99,56 +99,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	setFile(nodes, "/etc/ssh/sshd_config",
 		"Port 22\nPermitRootLogin yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/libexec/sftp-server\n",
 		0o644, "root", "wheel", now)
+	setFile(nodes, "/etc/motd.template", motdTemplate, 0o644, "root", "wheel", now)
 	setFile(nodes, "/var/run/motd", e.MOTD, 0o644, "root", "wheel", now)
+	if nodes["/etc/motd"] == nil {
+		nodes["/etc/motd"] = &vfs.Node{
+			Mode:   fs.ModeSymlink | fs.ModePerm,
+			Owner:  "root",
+			Group:  "wheel",
+			MTime:  now,
+			Target: "/var/run/motd",
+			Size:   int64(len("/var/run/motd")),
+		}
+	}
 	setFile(nodes, "/etc/sysctl.conf", "security.bsd.see_other_uids=0\n", 0o644, "root", "wheel", now)
-
-	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/sh\n" +
-		"toor:*:0:0:Bourne-again Superuser:/root:\n" +
-		"daemon:*:1:1:Owner of many system processes:/root:/usr/sbin/nologin\n" +
-		"operator:*:2:5:System &:/:/usr/sbin/nologin\n" +
-		"bin:*:3:7:Binaries Commands and Source:/:/usr/sbin/nologin\n" +
-		"tty:*:4:65533:Tty Sandbox:/:/usr/sbin/nologin\n" +
-		"kmem:*:5:65533:KMem Sandbox:/:/usr/sbin/nologin\n" +
-		"games:*:7:13:Games pseudo-user:/:/usr/sbin/nologin\n" +
-		"news:*:8:8:News Subsystem:/:/usr/sbin/nologin\n" +
-		"man:*:9:9:Mister Man Pages:/usr/share/man:/usr/sbin/nologin\n" +
-		"sshd:*:22:22:Secure Shell Daemon:/var/empty:/usr/sbin/nologin\n" +
-		"smmsp:*:25:25:Sendmail Submission User:/var/spool/clientmqueue:/usr/sbin/nologin\n" +
-		"mailnull:*:26:26:Sendmail Default User:/var/spool/mqueue:/usr/sbin/nologin\n" +
-		"unbound:*:59:59:Unbound DNS Resolver:/var/unbound:/usr/sbin/nologin\n" +
-		"proxy:*:62:62:Packet Filter pseudo-user:/nonexistent:/usr/sbin/nologin\n" +
-		"www:*:80:80:World Wide Web Owner:/nonexistent:/usr/sbin/nologin\n" +
-		"ntpd:*:123:123:NTP Daemon:/var/db/ntp:/usr/sbin/nologin\n" +
-		"_ypldap:*:160:160:YP LDAP unprivileged user:/var/empty:/usr/sbin/nologin\n" +
-		"auditdistd:*:78:77:Auditdistd unprivileged user:/var/empty:/usr/sbin/nologin\n" +
-		"nobody:*:65534:65534:Unprivileged user:/nonexistent:/usr/sbin/nologin\n"
-	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
-		"mysql:*:88:88:MySQL Daemon:/var/db/mysql:/usr/sbin/nologin",
-		"ops:*:1001:1001:Operations:/home/ops:/bin/sh",
-		"ahansen:*:1002:1002:Anders Hansen:/home/ahansen:/bin/sh",
-		"zfsbackup:*:1003:1003:ZFS Offsite Replication:/var/empty:/usr/sbin/nologin",
-	})
-	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "wheel", now)
-
-	master := env.EnsureMasterPasswdSync(env.ReadNodeText(nodes["/etc/master.passwd"]), passwd, map[string]string{
-		"root":    "$6$Q4a9xR7vN2mK8pL1$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0",
-		"ops":     "$6$V7b2mN9kP4qR6tY8$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0",
-		"ahansen": "$6$W8c3nO0lQ5rS7uZ9$4bD6fH8jL0nP2rT4vX6zB8dF0hJ2lN4pR6tV8xZ0bD2",
-	})
-	setFile(nodes, "/etc/master.passwd", master, 0o600, "root", "wheel", now)
-
-	const defaultGroup = "wheel:*:0:root\ndaemon:*:1:\nkmem:*:2:\nsys:*:3:\ntty:*:4:\noperator:*:5:root\n" +
-		"mail:*:6:\nbin:*:7:\nnews:*:8:\nman:*:9:\nstaff:*:20:\nsshd:*:22:\nwww:*:80:\nntpd:*:123:\nnobody:*:65534:\n"
-	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
-		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "ahansen"}},
-		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops"}},
-		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"ops", "ahansen"}},
-		{Name: "mysql", Passwd: "*", GID: 88},
-		{Name: "ops", Passwd: "*", GID: 1001},
-		{Name: "ahansen", Passwd: "*", GID: 1002},
-		{Name: "zfsbackup", Passwd: "*", GID: 1003},
-	})
-	setFile(nodes, "/etc/group", group, 0o644, "root", "wheel", now)
+	populateFreeBSDAccounts(nodes, now)
 
 	setFile(nodes, "/root/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "root", "wheel", now)
 	setFile(nodes, "/home/ops/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "ops", "ops", now)
@@ -156,11 +120,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"freebsd-version -kru\nzpool status\nsockstat -4l\nservice -e\npkg info\n",
 		0o600, "ops", "ops", now)
 
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
 	ts := time.Now().UTC().Add(-75 * time.Minute).Format("Jan _2 15:04:05")
 	setFile(nodes, "/var/log/auth.log",
 		fmt.Sprintf("%s %s sshd[812]: Server listening on 0.0.0.0 port 22.\n"+
-			"%s %s sshd[1428]: Accepted publickey for ops from 10.72.8.2 port 52418 ssh2\n",
-			ts, e.Config.Hostname, ts, e.Config.Hostname),
+			"%s %s sshd[1428]: Accepted publickey for ops from %s port 52418 ssh2\n",
+			ts, e.Config.Hostname, ts, e.Config.Hostname, jumpIP),
 		0o640, "root", "wheel", now)
 	setFile(nodes, "/var/log/messages",
 		fmt.Sprintf("%s %s kernel: FreeBSD %s (GENERIC)\n%s %s ntpd[614]: leapsecond file loaded\n",
@@ -209,6 +174,64 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"pw", "adduser", "rmuser",
 	})
 	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
+}
+
+func populateFreeBSDAccounts(nodes map[string]*vfs.Node, now time.Time) {
+	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/sh\n" +
+		"toor:*:0:0:Bourne-again Superuser:/root:\n" +
+		"daemon:*:1:1:Owner of many system processes:/root:/usr/sbin/nologin\n" +
+		"operator:*:2:5:System &:/:/usr/sbin/nologin\n" +
+		"bin:*:3:7:Binaries Commands and Source:/:/usr/sbin/nologin\n" +
+		"tty:*:4:65533:Tty Sandbox:/:/usr/sbin/nologin\n" +
+		"kmem:*:5:65533:KMem Sandbox:/:/usr/sbin/nologin\n" +
+		"games:*:7:13:Games pseudo-user:/:/usr/sbin/nologin\n" +
+		"news:*:8:8:News Subsystem:/:/usr/sbin/nologin\n" +
+		"man:*:9:9:Mister Man Pages:/usr/share/man:/usr/sbin/nologin\n" +
+		"sshd:*:22:22:Secure Shell Daemon:/var/empty:/usr/sbin/nologin\n" +
+		"smmsp:*:25:25:Sendmail Submission User:/var/spool/clientmqueue:/usr/sbin/nologin\n" +
+		"mailnull:*:26:26:Sendmail Default User:/var/spool/mqueue:/usr/sbin/nologin\n" +
+		"unbound:*:59:59:Unbound DNS Resolver:/var/unbound:/usr/sbin/nologin\n" +
+		"proxy:*:62:62:Packet Filter pseudo-user:/nonexistent:/usr/sbin/nologin\n" +
+		"www:*:80:80:World Wide Web Owner:/nonexistent:/usr/sbin/nologin\n" +
+		"ntpd:*:123:123:NTP Daemon:/var/db/ntp:/usr/sbin/nologin\n" +
+		"_ypldap:*:160:160:YP LDAP unprivileged user:/var/empty:/usr/sbin/nologin\n" +
+		"auditdistd:*:78:77:Auditdistd unprivileged user:/var/empty:/usr/sbin/nologin\n" +
+		"nobody:*:65534:65534:Unprivileged user:/nonexistent:/usr/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"mysql:*:88:88:MySQL Daemon:/var/db/mysql:/usr/sbin/nologin",
+		"ops:*:1001:1001:Operations:/home/ops:/bin/sh",
+		"ahansen:*:1002:1002:Anders Hansen:/home/ahansen:/bin/sh",
+		"zfsbackup:*:1003:1003:ZFS Offsite Replication:/var/empty:/usr/sbin/nologin",
+		"admin:*:1004:1004:System Administrator:/home/admin:/bin/sh",
+		"deploy:*:1005:1005:Deployment User:/home/deploy:/bin/sh",
+	})
+	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "wheel", now)
+
+	master := env.EnsureMasterPasswdSync(env.ReadNodeText(nodes["/etc/master.passwd"]), passwd, map[string]string{
+		"root":    "$6$Q4a9xR7vN2mK8pL1$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0",
+		"ops":     "$6$V7b2mN9kP4qR6tY8$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0",
+		"ahansen": "$6$W8c3nO0lQ5rS7uZ9$4bD6fH8jL0nP2rT4vX6zB8dF0hJ2lN4pR6tV8xZ0bD2",
+		"admin":   "$6$X9d4oP1mR6sT8vA0$6cE8gI0kM2oQ4sU6wY8aC0eG2iK4mO6qS8uW0yA2cE4",
+		"deploy":  "$6$Y0e5pQ2nS7tU9wB1$8dF0hJ2lN4pR6tV8xZ0bD2fH4jL6nP8rT0vX2zB4dF6",
+	})
+	setFile(nodes, "/etc/master.passwd", master, 0o600, "root", "wheel", now)
+
+	const defaultGroup = "wheel:*:0:root\ndaemon:*:1:\nkmem:*:2:\nsys:*:3:\ntty:*:4:\noperator:*:5:root\n" +
+		"mail:*:6:\nbin:*:7:\nnews:*:8:\nman:*:9:\nstaff:*:20:\nsshd:*:22:\nwww:*:80:\nntpd:*:123:\nnobody:*:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "ahansen", "admin"}},
+		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops", "admin"}},
+		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"ops", "ahansen", "admin", "deploy"}},
+		{Name: "mysql", Passwd: "*", GID: 88},
+		{Name: "ops", Passwd: "*", GID: 1001},
+		{Name: "ahansen", Passwd: "*", GID: 1002},
+		{Name: "zfsbackup", Passwd: "*", GID: 1003},
+		{Name: "admin", Passwd: "*", GID: 1004},
+		{Name: "deploy", Passwd: "*", GID: 1005},
+	})
+	setFile(nodes, "/etc/group", group, 0o644, "root", "wheel", now)
+	ensureDir(nodes, "/home/admin", 0o750, "admin", "admin", now)
+	ensureDir(nodes, "/home/deploy", 0o750, "deploy", "deploy", now)
 }
 
 func seedFreeBSDDevices(nodes map[string]*vfs.Node, now time.Time) {

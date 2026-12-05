@@ -8,8 +8,21 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
+	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -282,7 +295,7 @@ func TestAuthBehaviors(t *testing.T) {
 		t.Error("AuthFirst should reject different password for locked user")
 	}
 
-	// AuthCanary accepts attempt 1 for realistic usernames and persona /etc/passwd users,
+	// AuthCanary accepts attempt 1 for realistic usernames and persona interactive users,
 	// but rejects unknown/canary usernames on attempt 1 (accepting on retry).
 	solEnv, err := solaris11.New(map[string]*vfs.Node{
 		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
@@ -296,6 +309,9 @@ func TestAuthBehaviors(t *testing.T) {
 	}
 	if ok, reason := hCanary.shouldAcceptSecret(ctx, "203.0.113.21", "jwalsh", "pw"); !ok || reason != "" {
 		t.Errorf("AuthCanary persona user jwalsh attempt 1 = (%t, %q), want accepted", ok, reason)
+	}
+	if ok, reason := hCanary.shouldAcceptSecret(ctx, "203.0.113.25", "oracle", "oracle123"); !ok || reason != "" {
+		t.Errorf("AuthCanary persona user oracle attempt 1 = (%t, %q), want accepted", ok, reason)
 	}
 	if ok, _ := hCanary.shouldAcceptSecret(ctx, "203.0.113.22", "pakchoi", "canary123"); ok {
 		t.Error("AuthCanary should reject unknown username pakchoi on attempt 1")
@@ -353,5 +369,201 @@ func TestEnsureSessionHomeForUnknownUser(t *testing.T) {
 	data, err := fsys.ReadFile("/home/claude/.ssh/authorized_keys")
 	if err != nil || !strings.Contains(string(data), "mdrfckr") {
 		t.Fatalf("authorized_keys = %q, err = %v", data, err)
+	}
+}
+
+func TestAllPersonasHaveGuessableAndDynamicLogins(t *testing.T) {
+	type personaCase struct {
+		build         func() (env.Persona, error)
+		builtinUsers  []string
+		wantDynHome   string
+		wantPasswd    string
+		wantPasswdSub string
+		verifyWinNet  bool
+		verifyVMSLog  bool
+	}
+	cases := map[string]personaCase{
+		"ubuntu-amd64": {
+			build:         func() (env.Persona, error) { return ubuntuamd64.New(nil, ubuntuamd64.Config{}) },
+			builtinUsers:  []string{"root", "ubuntu", "deploy"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"debian-riscv": {
+			build:         func() (env.Persona, error) { return debianriscv.New(nil, debianriscv.Config{}) },
+			builtinUsers:  []string{"root", "debian", "deploy"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"fedora": {
+			build:         func() (env.Persona, error) { return fedora.New(nil, fedora.Config{}) },
+			builtinUsers:  []string{"root", "fedora", "admin", "deploy"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"openwrt": {
+			build:         func() (env.Persona, error) { return openwrt.New(nil, openwrt.Config{}) },
+			builtinUsers:  []string{"root", "admin"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"freebsd-amd64": {
+			build:         func() (env.Persona, error) { return freebsdamd64.New(nil, freebsdamd64.Config{}) },
+			builtinUsers:  []string{"root", "admin", "deploy"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:*:",
+		},
+		"openbsd-arm64": {
+			build:         func() (env.Persona, error) { return openbsdarm64.New(nil, openbsdarm64.Config{}) },
+			builtinUsers:  []string{"root", "admin", "user"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:*:",
+		},
+		"netbsd-vax": {
+			build:         func() (env.Persona, error) { return netbsdvax.New(nil, netbsdvax.Config{}) },
+			builtinUsers:  []string{"root", "user", "test"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:*:",
+		},
+		"solaris11": {
+			build: func() (env.Persona, error) {
+				return solaris11.New(map[string]*vfs.Node{
+					"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+				}, solaris11.Config{})
+			},
+			builtinUsers:  []string{"root", "oracle", "admin"},
+			wantDynHome:   "/export/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"aix": {
+			build:         func() (env.Persona, error) { return aix73.New(nil, aix73.Config{}) },
+			builtinUsers:  []string{"root", "admin", "oracle", "guest"},
+			wantDynHome:   "/home/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:!:",
+		},
+		"windows11": {
+			build:        func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) },
+			builtinUsers: []string{"Administrator", "admin", "user"},
+			wantDynHome:  "/C/Users/claude",
+			verifyWinNet: true,
+		},
+		"haiku": {
+			build:         func() (env.Persona, error) { return haiku.New(nil, haiku.Config{}) },
+			builtinUsers:  []string{"user", "admin", "root"},
+			wantDynHome:   "/boot/home",
+			wantPasswd:    "/boot/system/settings/etc/passwd",
+			wantPasswdSub: "claude:x:",
+		},
+		"plan9": {
+			build:        func() (env.Persona, error) { return plan9.New(nil, plan9.Config{}) },
+			builtinUsers: []string{"glenda", "user", "admin"},
+			wantDynHome:  "/usr/claude",
+		},
+		"openvms": {
+			build:        func() (env.Persona, error) { return openvms.New(nil, openvms.Config{}) },
+			builtinUsers: []string{"SYSTEM", "ADMIN", "TEST", "admin"},
+			wantDynHome:  "/DSA0/USERS/CLAUDE",
+			verifyVMSLog: true,
+		},
+		"ultrix": {
+			build:         func() (env.Persona, error) { return ultrix.New(nil, ultrix.Config{}) },
+			builtinUsers:  []string{"root", "user", "test"},
+			wantDynHome:   "/usr/users/claude",
+			wantPasswd:    "/etc/passwd",
+			wantPasswdSub: "claude:",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			verifyPersonaLoginsAndDynamicUser(t, name, tc.build, tc.builtinUsers, tc.wantDynHome, tc.wantPasswd, tc.wantPasswdSub, tc.verifyWinNet, tc.verifyVMSLog)
+		})
+	}
+}
+
+func verifyPersonaLoginsAndDynamicUser(
+	t *testing.T,
+	name string,
+	build func() (env.Persona, error),
+	builtinUsers []string,
+	wantDynHome, wantPasswd, wantPasswdSub string,
+	verifyWinNet, verifyVMSLog bool,
+) {
+	t.Helper()
+	p, err := build()
+	if err != nil {
+		t.Fatalf("build %s: %v", name, err)
+	}
+	// 1. Verify built-in guessable accounts exist and are interactive.
+	for _, u := range builtinUsers {
+		usr, ok := p.LookupPersonaUser(u)
+		if !ok || !env.IsInteractiveUser(usr) {
+			t.Errorf("%s: expected built-in interactive user %q (ok=%t, usr=%+v)", name, u, ok, usr)
+		}
+	}
+	// 2. Verify an arbitrary dynamically authenticated user ("claude") is
+	// provisioned cleanly into the per-IP overlay user database and home dir.
+	over := vfs.NewOverlay(nil)
+	usr, known := p.LookupPersonaUser("claude")
+	if known {
+		t.Fatalf("%s: expected claude not to be pre-existing", name)
+	}
+	provUsr, home := ensureSessionAccount(p.Info().Base, over, p, usr, known)
+	if home != wantDynHome {
+		t.Errorf("%s: dynamic home = %q, want %q", name, home, wantDynHome)
+	}
+	fsys := &vfs.FS{Base: p.Info().Base, Over: over, User: provUsr.Name, Group: provUsr.Group}
+	if st, statErr := fsys.Stat(home); statErr != nil || !st.Mode.IsDir() {
+		t.Errorf("%s: home %q not created as dir (err=%v)", name, home, statErr)
+	}
+	if wantPasswd != "" {
+		raw, readErr := fsys.ReadFile(wantPasswd)
+		if readErr != nil || !strings.Contains(string(raw), wantPasswdSub) {
+			t.Errorf("%s: %s missing %q (err=%v)", name, wantPasswd, wantPasswdSub, readErr)
+		}
+		if wantPasswd == "/etc/passwd" {
+			info, idOK := shell.ResolveIDFromFS(fsys, "claude")
+			if !idOK || info.User != "claude" || info.UID < 1000 {
+				t.Errorf("%s: ResolveIDFromFS(claude) = (%+v, %t)", name, info, idOK)
+			}
+		}
+	}
+	if verifyWinNet {
+		runner, ok := p.(env.ShellRunner)
+		if !ok {
+			t.Fatalf("windows11 does not implement env.ShellRunner")
+		}
+		var out bytes.Buffer
+		if code := runner.RunExec(t.Context(), env.ExecRequest{
+			FS: fsys, Home: home, Cmd: "net user", Stdout: &out, Stderr: &bytes.Buffer{},
+		}); code != 0 || !strings.Contains(out.String(), "claude") {
+			t.Errorf("windows11 net user = (code=%d, %q), want claude", code, out.String())
+		}
+	}
+	if verifyVMSLog {
+		runner, ok := p.(env.ShellRunner)
+		if !ok {
+			t.Fatalf("openvms does not implement env.ShellRunner")
+		}
+		var out bytes.Buffer
+		if code := runner.RunExec(t.Context(), env.ExecRequest{
+			FS: fsys, Home: home, Cmd: "SHOW LOGICAL SYS$LOGIN", Stdout: &out, Stderr: &bytes.Buffer{},
+		}); code != 0 || !strings.Contains(out.String(), "DSA0:[USERS.CLAUDE]") {
+			t.Errorf("openvms SHOW LOGICAL SYS$LOGIN = (code=%d, %q), want DSA0:[USERS.CLAUDE]", code, out.String())
+		}
+	}
+	// 3. Re-provisioning on a second session from the same IP is idempotent.
+	provUsr2, home2 := ensureSessionAccount(p.Info().Base, over, p, usr, known)
+	if home2 != home || provUsr2.UID != provUsr.UID {
+		t.Errorf("%s: second provision mismatch: (%+v, %q) vs (%+v, %q)", name, provUsr2, home2, provUsr, home)
 	}
 }

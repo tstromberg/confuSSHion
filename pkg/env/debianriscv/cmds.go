@@ -63,8 +63,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall",
-		"/bin/pgrep", "/bin/pkill", "/bin/killall")
+	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(e.cmdWho, "/usr/bin/who")
 	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
 	reg(e.cmdLast, "/usr/bin/last")
@@ -87,8 +87,30 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUfw, "/usr/sbin/ufw", "/sbin/ufw")
 
 	// Debian / systemd administration commands.
+	debListeners := []solaris11.PortListener{
+		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 446},
+	}
+	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
+	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
+	reg(NewPython3Cmd("3.13.2"), "/usr/bin/python3", "/bin/python3")
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
-	reg(e.cmdJournalctl, "/usr/bin/journalctl", "/bin/journalctl")
+	reg(NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
+	reg(NewHostnamectlCmd(HostIdentity{
+		Hostname:     e.Config.Hostname,
+		OSPrettyName: "Debian GNU/Linux 13 (trixie)",
+		Kernel:       kernelRelease,
+		Arch:         "riscv64",
+		Chassis:      "embedded",
+		Vendor:       "StarFive",
+		Model:        e.Hardware.Model,
+	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
+	reg(CmdTimedatectl, "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
+	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
+	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
+	reg(CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(cmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
 	reg(cmdChattr, "/usr/bin/chattr", "/bin/chattr")
 	reg(cmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")

@@ -2,9 +2,13 @@ package windows11
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 const winAccountsMetaKey = "win:accounts"
@@ -58,6 +62,84 @@ func findWinAccount(accts []winAccount, name string) int {
 		}
 	}
 	return -1
+}
+
+func (s *cmdSession) currentUserToken() (sid string, groups []string, isAdmin bool) {
+	user := strings.TrimSpace(s.fsys.User)
+	if user == "" {
+		user = "Administrator"
+	}
+	accts := s.loadWinAccounts()
+	idx := findWinAccount(accts, user)
+	var rid int
+	switch {
+	case strings.EqualFold(user, "Administrator"):
+		rid = 500
+	case strings.EqualFold(user, "Guest"):
+		rid = 501
+	case idx >= 0:
+		rid = 1000 + idx
+	default:
+		rid = 1500
+	}
+	if idx >= 0 {
+		groups = accts[idx].Groups
+	} else {
+		usr, _ := s.env.LookupPersonaUser(user)
+		if usr.Group != "" {
+			groups = []string{usr.Group}
+		} else {
+			groups = []string{"Users"}
+		}
+	}
+	isAdmin = hasGroupCI(groups, "Administrators")
+	sid = fmt.Sprintf("S-1-5-21-3623811015-3361044348-30300820-%d", rid)
+	return sid, groups, isAdmin
+}
+
+// ProvisionUser implements env.AccountProvisioner by creating a Windows profile
+// directory tree and registering the authenticated user in win:accounts so
+// net user, net localgroup, and Get-LocalUser reflect the dynamic account.
+func (e *Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	name := strings.TrimSpace(usr.Name)
+	if name == "" {
+		return "/C/Users/Administrator"
+	}
+	home := "/C/Users/" + name
+	if fsys != nil {
+		for _, sub := range []string{
+			home,
+			home + "/Desktop",
+			home + "/Documents",
+			home + "/Downloads",
+			home + "/AppData",
+			home + "/AppData/Local",
+			home + "/AppData/Local/Temp",
+			home + "/AppData/Roaming",
+		} {
+			if _, err := fsys.Stat(sub); err != nil {
+				_ = fsys.Mkdir(sub, 0o750) //nolint:errcheck // best-effort profile dir
+			}
+			_ = fsys.Chown(sub, name, "Users") //nolint:errcheck // best-effort ownership
+		}
+		tmp := &cmdSession{env: e, fsys: fsys}
+		accts := tmp.loadWinAccounts()
+		if findWinAccount(accts, name) < 0 {
+			grp := usr.Group
+			if grp == "" {
+				grp = "Users"
+			}
+			accts = append(accts, winAccount{
+				Name:        name,
+				FullName:    name,
+				Description: "Local user account",
+				Groups:      []string{grp},
+				Active:      true,
+			})
+			tmp.saveWinAccounts(accts)
+		}
+	}
+	return home
 }
 
 func (s *cmdSession) cmdNetUser(args []string, stdout, stderr io.Writer) int {

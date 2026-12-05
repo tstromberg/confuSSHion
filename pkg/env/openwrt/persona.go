@@ -58,47 +58,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	// Real OpenWrt rootfs symlinks /var -> tmp (so /var/run and /var/log live in /tmp).
 	putSymlink("/var", "tmp")
-	for _, dev := range []struct {
-		path  string
-		mode  fs.FileMode
-		major int
-		minor int
-	}{
-		{"/dev/null", 0o666, 1, 3},
-		{"/dev/zero", 0o666, 1, 5},
-		{"/dev/random", 0o666, 1, 8},
-		{"/dev/urandom", 0o666, 1, 9},
-		{"/dev/tty", 0o666, 5, 0},
-		{"/dev/mtd0", 0o600, 90, 0},
-		{"/dev/mtd1", 0o600, 90, 2},
-		{"/dev/mtd2", 0o600, 90, 4},
-		{"/dev/mtd3", 0o600, 90, 6},
-		{"/dev/mtd4", 0o600, 90, 8},
-		{"/dev/ubi0", 0o600, 251, 0},
-		{"/dev/ubi0_0", 0o600, 251, 1},
-	} {
-		nodes[dev.path] = &vfs.Node{
-			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
-			MTime: now, Major: dev.major, Minor: dev.minor,
-		}
-	}
-	for _, dev := range []struct {
-		path  string
-		major int
-		minor int
-	}{
-		{"/dev/mtdblock0", 31, 0},
-		{"/dev/mtdblock1", 31, 1},
-		{"/dev/mtdblock2", 31, 2},
-		{"/dev/mtdblock3", 31, 3},
-		{"/dev/mtdblock4", 31, 4},
-		{"/dev/root", 254, 0},
-	} {
-		nodes[dev.path] = &vfs.Node{
-			Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root",
-			MTime: now, Major: dev.major, Minor: dev.minor,
-		}
-	}
+	populateDev(nodes, now)
 
 	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n%s %s.%s %s\n",
@@ -124,7 +84,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"BUILD_ID=\""+openwrtRevision+"\"\n"+
 		"OPENWRT_BOARD=\"ramips/mt7621\"\n"+
 		"OPENWRT_ARCH=\"mipsel_24kc\"\n", 0o644)
-	putFile("/etc/banner", e.MOTD, 0o644)
+	putFile("/etc/banner", openwrtBanner, 0o644)
 	populateAccounts(nodes, now)
 
 	// Authentic UCI configuration files under /etc/config.
@@ -171,7 +131,88 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"\toption auto_swap '1'\n\toption auto_mount '1'\n"+
 			"\toption delay_root '5'\n\toption check_fs '0'\n", 0o644)
 
-	// /proc files for MIPS router authenticity.
+	e.populateProcAndSys(nodes, now)
+
+	// BusyBox binary and applet symlinks so synthetic tests and real rootfs both work seamlessly.
+	putExec("/bin/busybox")
+	for _, bin := range []string{
+		"ash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "ps", "top", "kill",
+		"killall", "pgrep", "pkill", "pidof", "df", "du", "free", "mount", "umount", "dmesg",
+		"uptime", "date", "sleep", "true", "false", "grep", "egrep", "fgrep", "sed",
+		"awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs",
+		"tar", "gzip", "gunzip", "zcat", "md5sum", "sha256sum", "base64", "which", "id",
+		"whoami", "logname", "groups", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
+		"vi", "passwd", "chpasswd",
+	} {
+		putSymlink("/bin/"+bin, "busybox")
+	}
+	for _, sbin := range []string{
+		"ip", "ifconfig", "route", "sysctl", "reboot", "poweroff", "halt",
+		"uci", "logread", "ubus", "dropbear", "block", "blkid", "lsmod", "fdisk",
+	} {
+		putExec("/sbin/" + sbin)
+	}
+	for _, usrbin := range []string{"opkg", "iwinfo", "curl", "ssh", "dbclient", "scp", "crontab"} {
+		putExec("/usr/bin/" + usrbin)
+	}
+	for _, usrsbin := range []string{
+		"iptables", "ip6tables", "nft", "dropbear",
+		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel",
+	} {
+		putExec("/usr/sbin/" + usrsbin)
+	}
+}
+
+func populateDev(nodes map[string]*vfs.Node, now time.Time) {
+	for _, dev := range []struct {
+		path  string
+		mode  fs.FileMode
+		major int
+		minor int
+	}{
+		{"/dev/null", 0o666, 1, 3},
+		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/random", 0o666, 1, 8},
+		{"/dev/urandom", 0o666, 1, 9},
+		{"/dev/tty", 0o666, 5, 0},
+		{"/dev/mtd0", 0o600, 90, 0},
+		{"/dev/mtd1", 0o600, 90, 2},
+		{"/dev/mtd2", 0o600, 90, 4},
+		{"/dev/mtd3", 0o600, 90, 6},
+		{"/dev/mtd4", 0o600, 90, 8},
+		{"/dev/ubi0", 0o600, 251, 0},
+		{"/dev/ubi0_0", 0o600, 251, 1},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+	for _, dev := range []struct {
+		path  string
+		major int
+		minor int
+	}{
+		{"/dev/mtdblock0", 31, 0},
+		{"/dev/mtdblock1", 31, 1},
+		{"/dev/mtdblock2", 31, 2},
+		{"/dev/mtdblock3", 31, 3},
+		{"/dev/mtdblock4", 31, 4},
+		{"/dev/root", 254, 0},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+}
+
+func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
+	putFile := func(p, body string, mode fs.FileMode) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
+	}
 	var cpuinfo strings.Builder
 	for i := range cpuCores {
 		fmt.Fprintf(&cpuinfo,
@@ -237,36 +278,6 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 	putFile("/proc/sys/net/ipv4/ip_forward", "1\n", 0o644)
-
-	// BusyBox binary and applet symlinks so synthetic tests and real rootfs both work seamlessly.
-	putExec("/bin/busybox")
-	for _, bin := range []string{
-		"ash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
-		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "ps", "top", "kill",
-		"killall", "pgrep", "pkill", "df", "du", "free", "mount", "umount", "dmesg",
-		"uptime", "date", "sleep", "true", "false", "grep", "egrep", "fgrep", "sed",
-		"awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs",
-		"tar", "gzip", "gunzip", "zcat", "md5sum", "sha256sum", "base64", "which", "id",
-		"whoami", "logname", "groups", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
-		"vi", "passwd", "chpasswd",
-	} {
-		putSymlink("/bin/"+bin, "busybox")
-	}
-	for _, sbin := range []string{
-		"ip", "ifconfig", "route", "sysctl", "reboot", "poweroff", "halt",
-		"uci", "logread", "ubus", "dropbear", "block", "blkid", "lsmod", "fdisk",
-	} {
-		putExec("/sbin/" + sbin)
-	}
-	for _, usrbin := range []string{"opkg", "iwinfo", "curl", "ssh", "dbclient", "scp", "crontab"} {
-		putExec("/usr/bin/" + usrbin)
-	}
-	for _, usrsbin := range []string{
-		"iptables", "ip6tables", "nft", "dropbear",
-		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel",
-	} {
-		putExec("/usr/sbin/" + usrsbin)
-	}
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
@@ -283,16 +294,27 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 		"ubus:x:81:81:ubus:/var/run/ubus:/bin/false\n" +
 		"logd:x:514:514:logd:/var/run/logd:/bin/false\n" +
 		"ntp:x:123:123:ntp:/var/run/ntp:/bin/false\n"
-	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, nil)
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"admin:x:1000:1000:Router Admin:/home/admin:/bin/ash",
+	})
 	put("/etc/passwd", passwd, 0o644)
 
 	const defaultGroup = "root:x:0:\ndaemon:x:1:\nftp:x:55:\nubus:x:81:\nnetwork:x:101:\n" +
 		"ntp:x:123:\ndnsmasq:x:453:\nlogd:x:514:\nnobody:x:65534:\n"
-	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, nil)
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "admin", GID: 1000},
+	})
 	put("/etc/group", group, 0o644)
 
 	shadow := env.EnsureShadowSync(env.ReadNodeText(nodes["/etc/shadow"]), passwd, map[string]string{
-		"root": "$5$9a3b1f2c$kP7vM2xR8wQ4nL9tY1bE6dH3jF5cA0gS2uW8zN4pK1/",
+		"root":  "$5$9a3b1f2c$kP7vM2xR8wQ4nL9tY1bE6dH3jF5cA0gS2uW8zN4pK1/",
+		"admin": "$5$4e7c2d8a$mN3pQ7rS1tV5wX9yZ3aB7cD1eF5gH9jK3lM7nP1qR5.",
 	}, "*")
 	put("/etc/shadow", shadow, 0o600)
+	if nodes["/home"] == nil {
+		nodes["/home"] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now, Size: 4096}
+	}
+	if nodes["/home/admin"] == nil {
+		nodes["/home/admin"] = &vfs.Node{Mode: fs.ModeDir | 0o750, Owner: "admin", Group: "admin", MTime: now, Size: 4096}
+	}
 }

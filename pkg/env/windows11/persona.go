@@ -39,6 +39,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/C/Users/ops/AppData", "/C/Users/ops/AppData/Local", "/C/Users/ops/AppData/Local/Temp",
 		"/C/Users/ops/AppData/Roaming",
 		"/C/Users/mreed", "/C/Users/mreed/Desktop", "/C/Users/mreed/Documents", "/C/Users/mreed/Downloads",
+		"/C/Users/admin", "/C/Users/admin/Desktop", "/C/Users/admin/Documents", "/C/Users/admin/Downloads",
+		"/C/Users/user", "/C/Users/user/Desktop", "/C/Users/user/Documents", "/C/Users/user/Downloads",
 		"/C/Users/Public", "/C/Users/Public/Desktop", "/C/Users/Public/Documents", "/C/Users/Public/Downloads",
 		"/C/Windows", "/C/Windows/System32", "/C/Windows/System32/OpenSSH",
 		"/C/Windows/System32/Wbem",
@@ -78,6 +80,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, exe := range []string{
 		"/C/Windows/System32/cmd.exe",
 		"/C/Windows/System32/whoami.exe",
+		"/C/Windows/System32/quser.exe",
+		"/C/Windows/System32/query.exe",
 		"/C/Windows/System32/hostname.exe",
 		"/C/Windows/System32/systeminfo.exe",
 		"/C/Windows/System32/ipconfig.exe",

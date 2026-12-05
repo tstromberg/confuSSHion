@@ -1,8 +1,8 @@
 package haiku
 
 import (
-	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"time"
 
@@ -83,15 +83,22 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	setFile(nodes, "/boot/system/settings/etc/passwd",
 		"user:x:0:0:Baron Arnold:/boot/home:/bin/bash\n"+
+			"root:x:0:0:Baron Arnold:/boot/home:/bin/bash\n"+
+			"admin:x:0:0:System Admin:/boot/home:/bin/bash\n"+
 			"sshd:x:27:27:sshd privilege separation:/boot/system/var/empty:/bin/false\n"+
 			"nobody:x:65534:65534:Nobody:/nonexistent:/bin/false\n",
 		0o644, now)
 	setFile(nodes, "/boot/system/settings/etc/group",
-		"root:x:0:user\nsshd:x:27:sshd\nusers:x:100:user\nnobody:x:65534:\n", 0o644, now)
+		"root:x:0:user,root,admin\nsshd:x:27:sshd\nusers:x:100:user,admin\nnobody:x:65534:\n", 0o644, now)
 	setFile(nodes, "/boot/system/settings/etc/hosts",
 		fmt.Sprintf("127.0.0.1\tlocalhost\n%s\t%s %s.%s\n::1\t\tlocalhost\n",
 			e.Config.IPv4, e.Config.Hostname, e.Config.Hostname, e.Config.Domain),
 		0o644, now)
+	if _, exists := nodes["/boot/system/settings/etc/profile"]; !exists {
+		setFile(nodes, "/boot/system/settings/etc/profile",
+			"echo \"Welcome to the Haiku shell.\"\necho\n",
+			0o644, now)
+	}
 	setFile(nodes, "/boot/system/settings/network/hostname", e.Config.Hostname+"\n", 0o644, now)
 	setFile(nodes, "/boot/system/settings/network/interfaces",
 		fmt.Sprintf("interface /dev/net/ipro1000/0 {\n\taddress {\n\t\tfamily inet\n\t\taddress %s\n\t\tmask %s\n\t}\n}\n",
@@ -139,22 +146,87 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"uname", "sysinfo", "pkgman", "ps", "top", "df", "mount", "mountvolume", "ifconfig", "route",
 		"netstat", "listdev", "listusb", "driveinfo", "listarea", "listsem", "listattr", "catattr",
 		"lsindex", "query", "uptime", "hostname", "id", "who", "ls", "stat",
-		"shutdown", "reboot", "wget", "curl", "scp", "ssh", "sshd", "telnet", "nc",
+		"passwd", "shutdown", "reboot", "wget", "curl", "scp", "ssh", "sshd", "telnet", "nc",
 		"useradd", "usermod", "userdel", "groupadd",
 	}
 	for _, name := range tools {
 		p := "/boot/system/bin/" + name
 		if nodes[p] == nil {
+			sz := haikuToolSize(name)
 			nodes[p] = &vfs.Node{
 				Mode:   0o755,
 				Owner:  "user",
 				Group:  "root",
 				MTime:  now,
-				Source: bytes.NewReader(x86Stub),
-				Size:   int64(len(x86Stub)),
+				Source: &paddedReader{header: x86Stub, size: sz},
+				Size:   sz,
 			}
 		}
 	}
+}
+
+func haikuToolSize(name string) int64 {
+	switch name {
+	case "bash", "sh":
+		return 1142784
+	case "ls":
+		return 142336
+	case "sshd":
+		return 835584
+	case "ssh":
+		return 761856
+	case "openssl":
+		return 712704
+	case "awk":
+		return 540672
+	case "wget":
+		return 462848
+	case "tar":
+		return 425984
+	case "curl":
+		return 348160
+	case "find":
+		return 278528
+	case "grep", "egrep", "fgrep":
+		return 221184
+	case "sed":
+		return 139264
+	case "passwd":
+		return 65536
+	default:
+		var h int64
+		for i := range len(name) {
+			h = h*31 + int64(name[i])
+		}
+		if h < 0 {
+			h = -h
+		}
+		return 36864 + (h%32)*4096
+	}
+}
+
+type paddedReader struct {
+	header []byte
+	size   int64
+}
+
+func (r *paddedReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.size-off))
+	for i := range n {
+		pos := off + int64(i)
+		if pos < int64(len(r.header)) {
+			p[i] = r.header[pos]
+		} else {
+			p[i] = 0
+		}
+	}
+	if off+int64(n) >= r.size {
+		return n, io.EOF
+	}
+	return n, nil
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, mtime time.Time) {
