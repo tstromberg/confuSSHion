@@ -68,14 +68,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), err)
 	}
 	ctx := r.Context()
+	scheme := "http"
+	if site.TLS || r.TLS != nil {
+		scheme = "https"
+	}
+	tripped := false
 	run := func(method, user, cmd string) (string, string) {
-		klog.Infof("webtrap %s from=%s port=%d path=%s user=%q cmd=%q", method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
-		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, "http/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
+		tripped = true
+		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
+		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
 		return res.Stdout, res.Stderr
 	}
 	resp := site.App.Respond(r, body, run)
-	klog.Infof("webtrap %s %s from=%s local=%s status=%d headers=%q",
-		r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+	if tripped {
+		klog.Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
+			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+	} else {
+		klog.V(2).Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
+			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+	}
 	webapp.Write(w, r, resp)
 }
 

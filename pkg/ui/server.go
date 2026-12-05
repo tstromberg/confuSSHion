@@ -28,7 +28,9 @@ func NewServer(st *store.Store, host string, port int) (*Server, error) {
 		host = "127.0.0.1"
 	}
 	tmpl := template.New("").Funcs(template.FuncMap{
-		"add": func(a, b int) int { return a + b },
+		"add":   func(a, b int) int { return a + b },
+		"proto": sessionProto,
+		"upper": strings.ToUpper,
 		"dur": func(start, end time.Time) string {
 			if end.IsZero() {
 				return "active"
@@ -95,6 +97,20 @@ func (s *Server) Start() error {
 	return server.ListenAndServe()
 }
 
+func sessionProto(authMethod string) string {
+	m := strings.ToLower(strings.TrimSpace(authMethod))
+	switch {
+	case m == "https" || strings.HasPrefix(m, "https/"):
+		return "https"
+	case m == "http" || strings.HasPrefix(m, "http/"):
+		return "http"
+	case m == "telnet" || strings.HasPrefix(m, "telnet/"):
+		return "telnet"
+	default:
+		return "ssh"
+	}
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -105,14 +121,29 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("Error listing sessions: %v", err), http.StatusInternalServerError)
 		return
 	}
+	proto := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("proto")))
+	switch proto {
+	case "ssh", "telnet", "http", "https":
+		filtered := make([]*store.Session, 0, len(sessions))
+		for _, sess := range sessions {
+			if sessionProto(sess.AuthMethod) == proto {
+				filtered = append(filtered, sess)
+			}
+		}
+		sessions = filtered
+	default:
+		proto = ""
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	err = s.templates.ExecuteTemplate(w, "index.html", struct {
 		Time     time.Time
 		Title    string
+		Proto    string
 		Sessions []*store.Session
 	}{
 		Title:    "confuSSHion Sessions",
 		Time:     time.Now().UTC(),
+		Proto:    proto,
 		Sessions: sessions,
 	})
 	if err != nil {
@@ -239,13 +270,21 @@ const indexTemplate = `<!DOCTYPE html>
     <meta charset="utf-8">
 </head>
 <body>
-    <h1>SSH Sessions</h1>
+    <h1>Sessions</h1>
     <p><a href="/samples">Captured Samples</a> | <a href="/auth">Authentication Attempts</a></p>
+    <p>Protocol:
+        <a href="/">{{if eq .Proto ""}}<strong>All</strong>{{else}}All{{end}}</a> |
+        <a href="/?proto=ssh">{{if eq .Proto "ssh"}}<strong>SSH</strong>{{else}}SSH{{end}}</a> |
+        <a href="/?proto=telnet">{{if eq .Proto "telnet"}}<strong>Telnet</strong>{{else}}Telnet{{end}}</a> |
+        <a href="/?proto=http">{{if eq .Proto "http"}}<strong>HTTP</strong>{{else}}HTTP{{end}}</a> |
+        <a href="/?proto=https">{{if eq .Proto "https"}}<strong>HTTPS</strong>{{else}}HTTPS{{end}}</a>
+    </p>
 
     {{if .Sessions}}
         <ul>
         {{range .Sessions}}
             <li>
+                [{{upper (proto .AuthMethod)}}]
                 <a href="/session/{{.SID}}">{{.SID}}</a> -
                 User: {{.User}} ({{.AuthMethod}}) -
                 IP: {{.RemoteIP}} -

@@ -309,6 +309,20 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		where = append(where, "s.sensor = ?")
 		args = append(args, filter.Sensor)
 	}
+	switch NormalizeProto(filter.Proto) {
+	case "ssh":
+		where = append(where,
+			"s.auth_method != 'telnet' AND s.auth_method NOT LIKE 'telnet/%' "+
+				"AND s.auth_method != 'http' AND s.auth_method NOT LIKE 'http/%' "+
+				"AND s.auth_method != 'https' AND s.auth_method NOT LIKE 'https/%'")
+	case "telnet":
+		where = append(where, "(s.auth_method = 'telnet' OR s.auth_method LIKE 'telnet/%')")
+	case "http":
+		where = append(where, "(s.auth_method = 'http' OR s.auth_method LIKE 'http/%')")
+	case "https":
+		where = append(where, "(s.auth_method = 'https' OR s.auth_method LIKE 'https/%')")
+	default:
+	}
 	if filter.IP != "" {
 		where = append(where, "s.remote_ip = ?")
 		args = append(args, filter.IP)

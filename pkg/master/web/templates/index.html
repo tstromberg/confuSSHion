@@ -27,12 +27,20 @@
 {{end}}
 
 <div class="tabs">
-  <a href="/?view=interesting" {{if eq .View "interesting"}}class="active"{{end}}>Interesting</a>
-  <a href="/?view=unique" {{if eq .View "unique"}}class="active"{{end}}>Unique Species</a>
-  <a href="/?view=funny" {{if eq .View "funny"}}class="active"{{end}}>Funniest</a>
-  <a href="/?view=longest" {{if eq .View "longest"}}class="active"{{end}}>Longest</a>
-  <a href="/?view=all" {{if eq .View "all"}}class="active"{{end}}>All Sessions</a>
-  <a href="/sessions">Filter &amp; Search &rarr;</a>
+  <a href="/?view=interesting{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "interesting"}}class="active"{{end}}>Interesting</a>
+  <a href="/?view=unique{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "unique"}}class="active"{{end}}>Unique Species</a>
+  <a href="/?view=funny{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "funny"}}class="active"{{end}}>Funniest</a>
+  <a href="/?view=longest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "longest"}}class="active"{{end}}>Longest</a>
+  <a href="/?view=all{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "all"}}class="active"{{end}}>All Sessions</a>
+  <a href="/sessions{{if .Proto}}?proto={{.Proto}}{{end}}">Filter &amp; Search &rarr;</a>
+</div>
+
+<div class="tabs" role="navigation" aria-label="Filter by protocol">
+  <a href="/?view={{.View}}" {{if eq .Proto ""}}class="active"{{end}}>All Protocols</a>
+  <a href="/?view={{.View}}&amp;proto=ssh" {{if eq .Proto "ssh"}}class="active"{{end}}>SSH</a>
+  <a href="/?view={{.View}}&amp;proto=telnet" {{if eq .Proto "telnet"}}class="active"{{end}}>Telnet</a>
+  <a href="/?view={{.View}}&amp;proto=http" {{if eq .Proto "http"}}class="active"{{end}}>HTTP</a>
+  <a href="/?view={{.View}}&amp;proto=https" {{if eq .Proto "https"}}class="active"{{end}}>HTTPS</a>
 </div>
 
 <section class="box">
@@ -65,6 +73,7 @@
         </td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td>
+          {{$p := proto .AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
           <a href="/sessions?user={{qesc .User}}"><code>{{.User}}</code></a>:<a href="/sessions?password={{qesc .Password}}"><code>{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></a>
         </td>
         <td>

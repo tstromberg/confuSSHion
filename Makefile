@@ -101,17 +101,20 @@ RUN_PORT = $(or $(PORT),2222)
 TELNET_PORT ?=
 WEB_PORT ?=
 WEB_TLS_PORT ?=
+WEB_PORTS ?=
 RUN_PORT_FLAGS = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",) \
 	$(if $(WEB_PORT),--web-port="$(WEB_PORT)",) \
-	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",)
+	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",) \
+	$(if $(WEB_PORTS),--web-ports="$(WEB_PORTS)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 DEPLOY_ENV = HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" \
 	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" \
+	$(if $(filter-out undefined,$(origin WEB_EXTRA_PORTS)),WEB_EXTRA_PORTS="$(WEB_EXTRA_PORTS)",) \
 	LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)"
 LISTEN ?=
 HTTP_HOST ?= 127.0.0.1
-HTTP_PORT ?= 8080
+HTTP_PORT ?= 18080
 HOSTNAME_SOLARIS ?= sparky-t4
 HOSTNAME_DEBIAN_RISCV ?= rv64-01
 HOSTNAME_HAIKU ?= shredder

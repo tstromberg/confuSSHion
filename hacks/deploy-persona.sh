@@ -25,7 +25,7 @@ WEB_TLS_PORT="${WEB_TLS_PORT:-}"
 WEB_EXTRA_PORTS="${WEB_EXTRA_PORTS-unset}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
-HTTP_PORT="${HTTP_PORT:-8080}"
+HTTP_PORT="${HTTP_PORT:-18080}"
 ISO_URL="${ISO_URL:-}"
 NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 SUDO="${SUDO:-}"
@@ -262,19 +262,25 @@ register_service_port http   --web-port     WEB_PORT     "${WEB_PORT}"     80   
 register_service_port https  --web-tls-port WEB_TLS_PORT "${WEB_TLS_PORT}" 443                   0
 
 # The persona's other web applications listen on their own ports: Next.js on
-# 3000, Apache with Movable Type on 8000, Kestra on 8080. By default (on port
-# 22) open the ones this persona runs; WEB_EXTRA_PORTS overrides the list
-# (space-separated; empty disables). The web UI's HTTP_PORT always wins.
+# 3000, Apache with Movable Type on 8000, Kestra on 8080 (all plain HTTP). By
+# default (on port 22) open the ones this persona runs — or all three when
+# rotation is enabled so any rotated persona's web apps are reachable.
+# WEB_EXTRA_PORTS overrides the list (space-separated; empty disables).
+# The local web UI's HTTP_PORT (default 18080) always wins if it collides.
 if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     WEB_EXTRA_PORTS=""
     if [ "${PORT}" -eq 22 ]; then
-        case "${PERSONA}" in
-            ubuntu-amd64|debian-riscv|fedora|freebsd-amd64|openbsd-arm64|aix|windows11|random)
-                WEB_EXTRA_PORTS="3000 8000 8080" ;;
-            haiku) WEB_EXTRA_PORTS="3000 8000" ;;
-            solaris11|openvms) WEB_EXTRA_PORTS="8000" ;;
-            *) ;;
-        esac
+        if [ "${ROTATE_ENABLED}" = "1" ]; then
+            WEB_EXTRA_PORTS="3000 8000 8080"
+        else
+            case "${PERSONA}" in
+                ubuntu-amd64|debian-riscv|fedora|freebsd-amd64|openbsd-arm64|aix|windows11|random)
+                    WEB_EXTRA_PORTS="3000 8000 8080" ;;
+                haiku) WEB_EXTRA_PORTS="3000 8000" ;;
+                solaris11|openvms) WEB_EXTRA_PORTS="8000" ;;
+                *) ;;
+            esac
+        fi
     fi
 fi
 WEB_PORTS_LIST=""

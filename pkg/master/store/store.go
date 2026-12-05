@@ -358,6 +358,7 @@ type Session struct {
 // SessionFilter narrows session listings for pivot pages and search.
 type SessionFilter struct {
 	Sensor          string
+	Proto           string
 	IP              string
 	User            string
 	Password        string
@@ -373,6 +374,33 @@ type SessionFilter struct {
 	Offset          int
 	InterestingOnly bool
 	UniqueSpecies   bool
+}
+
+// NormalizeProto canonicalizes a user-supplied protocol filter to one of
+// "ssh", "telnet", "http", "https", or "" for all protocols.
+func NormalizeProto(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ssh", "telnet", "http", "https":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+// SessionProto classifies a session's auth_method into its transport protocol:
+// "https", "http", "telnet", or "ssh".
+func SessionProto(authMethod string) string {
+	m := strings.ToLower(strings.TrimSpace(authMethod))
+	switch {
+	case m == "https" || strings.HasPrefix(m, "https/"):
+		return "https"
+	case m == "http" || strings.HasPrefix(m, "http/"):
+		return "http"
+	case m == "telnet" || strings.HasPrefix(m, "telnet/"):
+		return "telnet"
+	default:
+		return "ssh"
+	}
 }
 
 // Personality is a Field Guide entry for one canonical bot behavior strain.

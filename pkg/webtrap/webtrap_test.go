@@ -182,10 +182,10 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	}
 	var found bool
 	for _, s := range sessions {
-		found = found || s.AuthMethod == "http/metabase-validate" && s.User == app.User
+		found = found || s.AuthMethod == "https/metabase-validate" && s.User == app.User
 	}
 	if !found {
-		t.Errorf("no http/metabase-validate session as %s among %d sessions", app.User, len(sessions))
+		t.Errorf("no https/metabase-validate session as %s among %d sessions", app.User, len(sessions))
 	}
 }
 
@@ -389,6 +389,64 @@ func TestWebtrapLogsAllClientHeaders(t *testing.T) {
 	} {
 		if !gotVals[want] {
 			t.Errorf("recorded headers missing %q; got %+v", want, reqs)
+		}
+	}
+}
+
+func TestWebtrapNoSessionOnNonAppEndpoints(t *testing.T) {
+	ctx := t.Context()
+
+	// 1. Boa (Netlink GPON, HTTP port 80): /, /robots.txt, random POSTs and
+	// query strings must not start sessions.
+	boaStore, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { boaStore.Close() }) //nolint:errcheck // in-memory store
+	gponEnv, err := netlinkgpon.New(nil, netlinkgpon.Config{})
+	if err != nil {
+		t.Fatalf("netlinkgpon.New: %v", err)
+	}
+	boaSrv := &Server{Runner: holodeck.New(holodeck.Config{Store: boaStore, Env: gponEnv}), Port: 80}
+
+	noiseReqs := []struct {
+		method string
+		target string
+		body   string
+	}{
+		{http.MethodGet, "/", ""},
+		{http.MethodGet, "/robots.txt", ""},
+		{http.MethodGet, "/favicon.ico", ""},
+		{http.MethodGet, "/?XDEBUG_SESSION_START=1", ""},
+		{http.MethodGet, "/robots.txt?v=1", ""},
+		{http.MethodPost, "/robots.txt", "a=1"},
+		{http.MethodPost, "/wp-login.php", "log=admin&pwd=admin"},
+		{http.MethodGet, "/missing.asp", ""},
+	}
+	for _, nr := range noiseReqs {
+		req := httptest.NewRequest(nr.method, nr.target, strings.NewReader(nr.body))
+		req.RemoteAddr = "198.51.100.90:40001"
+		boaSrv.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if sessions, listErr := boaStore.ListSessions(ctx, 50); listErr != nil {
+		t.Fatalf("ListSessions(boa): %v", listErr)
+	} else if len(sessions) != 0 {
+		t.Errorf("boa noise requests created %d session(s), want 0: %+v", len(sessions), sessions[0])
+	}
+
+	// 2. Ubuntu web apps across HTTP and HTTPS ports: /, /robots.txt, /favicon.ico,
+	// and unrouted paths must not create sessions.
+	for _, port := range []int{443, 3000, 8000, 8080} {
+		srv, st := newUbuntuServer(t, port)
+		for _, nr := range noiseReqs {
+			req := httptest.NewRequest(nr.method, nr.target, strings.NewReader(nr.body))
+			req.RemoteAddr = "198.51.100.91:40002"
+			srv.ServeHTTP(httptest.NewRecorder(), req)
+		}
+		if sessions, listErr := st.ListSessions(ctx, 50); listErr != nil {
+			t.Fatalf("ListSessions(port %d): %v", port, listErr)
+		} else if len(sessions) != 0 {
+			t.Errorf("port %d noise requests created %d session(s), want 0: %+v", port, len(sessions), sessions[0])
 		}
 	}
 }

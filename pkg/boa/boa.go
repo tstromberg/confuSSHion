@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -56,7 +57,9 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		return page(http.StatusOK, netlinkPingHTML)
 	default:
 	}
-	if run != nil && (r.Method == http.MethodPost || strings.Contains(r.URL.Path, "boaform") || strings.Contains(r.URL.RawQuery, "=")) {
+	// Only start a session when a visitor hits an actual Boa CGI endpoint,
+	// not on random 404s, POSTs, or query strings against / or /robots.txt.
+	if run != nil && strings.HasPrefix(path.Clean("/"+r.URL.Path), "/boaform/") {
 		run("boa-probe", "root", "")
 	}
 	return page(http.StatusNotFound, fmt.Sprintf("<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n"+

@@ -49,7 +49,8 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	if view == "" {
 		view = "interesting"
 	}
-	filter := &store.SessionFilter{Limit: 50}
+	proto := store.NormalizeProto(r.URL.Query().Get("proto"))
+	filter := &store.SessionFilter{Proto: proto, Limit: 50}
 	switch view {
 	case "all":
 	case "unique":
@@ -75,7 +76,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 	stats, _ := s.store.GetStats(r.Context()) //nolint:errcheck // best-effort ticker
 
 	var featured *store.Session
-	topFilter := &store.SessionFilter{InterestingOnly: true, Sort: "funny", Limit: 1}
+	topFilter := &store.SessionFilter{Proto: proto, InterestingOnly: true, Sort: "funny", Limit: 1}
 	if top, topErr := s.store.ListSessions(r.Context(), topFilter); topErr == nil && len(top) > 0 {
 		featured = top[0]
 	}
@@ -90,12 +91,14 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		Stats    *store.StatsSummary
 		Featured *store.Session
 		View     string
+		Proto    string
 		Sessions []*store.Session
 	}{
 		basePage: bp,
 		Stats:    stats,
 		Featured: featured,
 		View:     view,
+		Proto:    proto,
 		Sessions: sessions,
 	})
 }
@@ -365,6 +368,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		pageSize = 50
 	}
 	filter := store.SessionFilter{
+		Proto:           store.NormalizeProto(q.Get("proto")),
 		IP:              strings.TrimSpace(q.Get("ip")),
 		User:            q.Get("user"),
 		Password:        q.Get("password"),

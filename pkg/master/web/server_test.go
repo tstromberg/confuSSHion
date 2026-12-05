@@ -590,3 +590,83 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		t.Errorf("ssh_requests = %+v, want empty", rep.SSHRequests)
 	}
 }
+
+func TestProtocolFilter(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	ts := time.Date(2026, 12, 5, 17, 0, 0, 0, time.UTC)
+	seed := []struct {
+		sid, method, ip string
+	}{
+		{"s-ssh-1", "password", "198.51.100.1"},
+		{"s-telnet-1", "telnet", "198.51.100.2"},
+		{"s-http-1", "http/netlink-gpon-rce", "198.51.100.3"},
+		{"s-https-1", "https/metabase-validate", "198.51.100.4"},
+	}
+	for i, s := range seed {
+		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:     "s-proto",
+			SID:        s.sid,
+			Env:        "ubuntu-amd64",
+			Hostname:   "ml-node-01",
+			OS:         "Ubuntu 24.04.5 LTS",
+			Arch:       "x86_64",
+			User:       "root",
+			AuthMethod: s.method,
+			RemoteAddr: s.ip + ":40000",
+			RemoteIP:   s.ip,
+			StartTime:  ts.Add(time.Duration(i) * time.Minute),
+			EndTime:    ts.Add(time.Duration(i)*time.Minute + time.Second),
+			Events: []ingest.Event{
+				{TS: ts.Add(time.Duration(i) * time.Minute), Kind: "cmd", Input: "id", Output: "uid=0(root)\n"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ingest %s: %v", s.sid, err)
+		}
+	}
+
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	cases := []struct {
+		proto  string
+		wantIP string
+		hideIP []string
+	}{
+		{"ssh", "198.51.100.1", []string{"198.51.100.2", "198.51.100.3", "198.51.100.4"}},
+		{"telnet", "198.51.100.2", []string{"198.51.100.1", "198.51.100.3", "198.51.100.4"}},
+		{"http", "198.51.100.3", []string{"198.51.100.1", "198.51.100.2", "198.51.100.4"}},
+		{"https", "198.51.100.4", []string{"198.51.100.1", "198.51.100.2", "198.51.100.3"}},
+	}
+	for _, tc := range cases {
+		for _, target := range []string{"/sessions?proto=" + tc.proto, "/?view=all&proto=" + tc.proto} {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, http.NoBody))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s => %d", target, rec.Code)
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, tc.wantIP) {
+				t.Errorf("GET %s missing expected IP %s", target, tc.wantIP)
+			}
+			for _, bad := range tc.hideIP {
+				if strings.Contains(body, bad) {
+					t.Errorf("GET %s unexpectedly included IP %s", target, bad)
+				}
+			}
+		}
+	}
+}

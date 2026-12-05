@@ -39,6 +39,7 @@
         {{else}}
           <span class="muted">&lt;no password&gt;</span>
         {{end}}
+        {{$p := proto .Session.AuthMethod}}<a class="badge" href="/sessions?proto={{$p}}">{{upper $p}}</a>
         <span class="muted">via {{if .Session.AuthMethod}}{{.Session.AuthMethod}}{{else}}ssh{{end}}{{if gt .RejectedAuth 0}} · <span class="err">{{.RejectedAuth}} rejected try{{if gt .RejectedAuth 1}}s{{end}}</span>{{end}}</span>
       </div>
 
@@ -155,7 +156,8 @@
     <p><strong>Public Key:</strong> <code>{{cleanLine .Session.PublicKey}}</code></p>
   {{end}}
   {{if gt (len .Session.Logins) 1}}
-    <h4>{{if hasPrefix .Session.AuthMethod "http/"}}Merged HTTP Requests{{else}}Merged SSH Logins{{end}} ({{len .Session.Logins}})</h4>
+    {{$mp := proto .Session.AuthMethod}}
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else}}Merged SSH Logins{{end}} ({{len .Session.Logins}})</h4>
     <div class="table-scroll">
     <table class="term-table">
       <thead><tr><th>Start (<span class="tz-label">UTC</span>)</th><th>Dur</th><th>SID</th><th>Remote</th><th>Client</th><th>Exec</th></tr></thead>

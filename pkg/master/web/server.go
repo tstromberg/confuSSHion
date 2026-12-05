@@ -268,6 +268,8 @@ func computeAssetVersion() string {
 func templateFuncs(assetVer string) template.FuncMap {
 	return template.FuncMap{
 		"hasPrefix": strings.HasPrefix,
+		"proto":     store.SessionProto,
+		"upper":     strings.ToUpper,
 		"assetVer":  func() string { return assetVer },
 		"localTime": formatLocalTimeHTML,
 		"durMS": func(ms int64) string {

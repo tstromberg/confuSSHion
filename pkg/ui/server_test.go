@@ -170,4 +170,16 @@ func TestUIRoutes(t *testing.T) {
 			t.Errorf("GET /session/http-deadbeef missing %q\nbody=%s", want, httpRec.Body.String())
 		}
 	}
+
+	// Protocol filter on index separates SSH and HTTP sessions.
+	sshIdx := httptest.NewRecorder()
+	handler.ServeHTTP(sshIdx, httptest.NewRequest(http.MethodGet, "/?proto=ssh", http.NoBody))
+	if !strings.Contains(sshIdx.Body.String(), "abc123") || strings.Contains(sshIdx.Body.String(), "http-deadbeef") {
+		t.Errorf("GET /?proto=ssh unexpected body: %s", sshIdx.Body.String())
+	}
+	httpIdx := httptest.NewRecorder()
+	handler.ServeHTTP(httpIdx, httptest.NewRequest(http.MethodGet, "/?proto=http", http.NoBody))
+	if !strings.Contains(httpIdx.Body.String(), "http-deadbeef") || strings.Contains(httpIdx.Body.String(), "abc123") {
+		t.Errorf("GET /?proto=http unexpected body: %s", httpIdx.Body.String())
+	}
 }
