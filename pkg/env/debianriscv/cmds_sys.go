@@ -181,13 +181,27 @@ func (e *Env) cmdLscpu(_ context.Context, p *shell.Proc) int {
 }
 
 func (*Env) cmdLsblk(_ context.Context, p *shell.Proc) int {
-	p.Printf("NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n")
-	p.Printf("mmcblk0     179:0    0  58.2G  0 disk \n")
-	p.Printf("├─mmcblk0p1 179:1    0   512M  0 part /boot\n")
-	p.Printf("└─mmcblk0p2 179:2    0  57.7G  0 part /\n")
-	p.Printf("nvme0n1     259:0    0 238.5G  0 disk \n")
-	p.Printf("└─nvme0n1p1 259:1    0 238.5G  0 part /srv/build\n")
-	return 0
+	return RunLsblk(p, defaultDisks())
+}
+
+func (*Env) cmdFdisk(_ context.Context, p *shell.Proc) int {
+	return RunFdisk(p, defaultDisks())
+}
+
+func (*Env) cmdBlkid(_ context.Context, p *shell.Proc) int {
+	return RunBlkid(p, defaultDisks())
+}
+
+func (e *Env) cmdFindmnt(_ context.Context, p *shell.Proc) int {
+	return RunFindmnt(p, e.Mounts)
+}
+
+func (*Env) cmdSwapon(_ context.Context, p *shell.Proc) int {
+	return RunSwapon(p)
+}
+
+func (*Env) cmdLsusb(_ context.Context, p *shell.Proc) int {
+	return RunLsusb(p, defaultUSB())
 }
 
 func (e *Env) cmdFree(_ context.Context, p *shell.Proc) int {
@@ -513,67 +527,11 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
-	human := false
-	showType := false
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "h") {
-				human = true
-			}
-			if strings.Contains(arg, "T") {
-				showType = true
-			}
-		}
-	}
-	switch {
-	case showType:
-		p.Printf("%-16s %-8s %10s %10s %10s %5s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on")
-	case human:
-		p.Printf("%-16s %6s %6s %6s %5s %s\n", "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on")
-	default:
-		p.Printf("%-16s %10s %10s %10s %5s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
-	}
-	for _, m := range e.Mounts {
-		var pct uint64
-		if m.SizeKB > 0 {
-			pct = (m.UsedKB * 100) / m.SizeKB
-		}
-		switch {
-		case showType && human:
-			p.Printf("%-16s %-8s %10s %10s %10s %4d%% %s\n",
-				m.Device, m.FSType, humanKB(m.SizeKB), humanKB(m.UsedKB), humanKB(m.AvailKB), pct, m.Mountpoint)
-		case showType:
-			p.Printf("%-16s %-8s %10d %10d %10d %4d%% %s\n",
-				m.Device, m.FSType, m.SizeKB, m.UsedKB, m.AvailKB, pct, m.Mountpoint)
-		case human:
-			p.Printf("%-16s %6s %6s %6s %4d%% %s\n",
-				m.Device, humanKB(m.SizeKB), humanKB(m.UsedKB), humanKB(m.AvailKB), pct, m.Mountpoint)
-		default:
-			p.Printf("%-16s %10d %10d %10d %4d%% %s\n",
-				m.Device, m.SizeKB, m.UsedKB, m.AvailKB, pct, m.Mountpoint)
-		}
-	}
-	return 0
-}
-
-func humanKB(kb uint64) string {
-	switch {
-	case kb >= 1<<20:
-		return fmt.Sprintf("%.1fG", float64(kb)/(1<<20))
-	case kb >= 1<<10:
-		return fmt.Sprintf("%.0fM", float64(kb)/(1<<10))
-	default:
-		return fmt.Sprintf("%dK", kb)
-	}
+	return RunDf(p, e.Mounts)
 }
 
 func (e *Env) cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)\n")
-	p.Printf("sysfs on /sys type sysfs (rw,nosuid,nodev,noexec,relatime)\n")
-	for _, m := range e.Mounts {
-		p.Printf("%s on %s type %s (%s)\n", m.Device, m.Mountpoint, m.FSType, m.Options)
-	}
-	return 0
+	return RunMount(p, e.Mounts)
 }
 
 func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
@@ -1247,7 +1205,7 @@ func printLsBatch(p *shell.Proc, items []lsItem, longFmt, human, classify bool) 
 		case it.node.Mode&fs.ModeDevice != 0:
 			sizeStr = fmt.Sprintf("%d, %3d", it.node.Major, it.node.Minor)
 		case human && it.node.Size >= 1024:
-			sizeStr = humanKB(uint64(it.node.Size) / 1024)
+			sizeStr = GNUHumanKB(uint64(it.node.Size) / 1024)
 		default:
 			sizeStr = strconv.FormatInt(it.node.Size, 10)
 		}

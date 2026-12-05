@@ -243,3 +243,176 @@ func TestExecDelayRangesAndCancel(t *testing.T) {
 		t.Errorf("cancelled delay did not return promptly")
 	}
 }
+
+func runSolarisCmd(t *testing.T, env *Env, user, group, cmdPath string, args ...string) (stdout, stderr string, exitCode int) {
+	t.Helper()
+	cmds := env.Commands()
+	fn := cmds[cmdPath]
+	if fn == nil {
+		t.Fatalf("command %q not registered", cmdPath)
+	}
+	ufs := &vfs.FS{Base: env.Base, Over: vfs.NewOverlay(nil), User: user, Group: group}
+	var out, errBuf strings.Builder
+	sh := shell.New(ufs, 1400, "/root", env.InitialEnv(user))
+	sh.Cmds = cmds
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &errBuf
+	proc := &shell.Proc{
+		Sh:     sh,
+		Path:   cmdPath,
+		Args:   append([]string{cmdPath}, args...),
+		Env:    sh.Vars,
+		Stdin:  strings.NewReader(""),
+		Stdout: &out,
+		Stderr: &errBuf,
+	}
+	rc := fn(t.Context(), proc)
+	return out.String(), errBuf.String(), rc
+}
+
+func TestSolaris11DiskVFSAndMounts(t *testing.T) {
+	boot := time.Date(2026, 10, 18, 5, 12, 0, 0, time.UTC)
+	env, err := New(syntheticNodes(), Config{
+		Hostname: "fw-sparc01.example.internal",
+		IPv4:     "10.10.2.9",
+		BootTime: boot,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	fsys := &vfs.FS{Base: env.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+
+	for _, p := range []string{"/dev/zvol/dsk/rpool/swap", "/dev/zvol/dsk/rpool/dump"} {
+		st, err := fsys.Stat(p)
+		if err != nil || st.Mode&fs.ModeDevice == 0 || st.Mode&fs.ModeCharDevice != 0 {
+			t.Errorf("Stat(%s) = %v, %v; want block device", p, st.Mode, err)
+		}
+	}
+	for _, p := range []string{"/dev/zvol/rdsk/rpool/swap", "/dev/zvol/rdsk/rpool/dump"} {
+		st, err := fsys.Stat(p)
+		if err != nil || st.Mode&fs.ModeCharDevice == 0 {
+			t.Errorf("Stat(%s) = %v, %v; want char device", p, st.Mode, err)
+		}
+	}
+	if st, err := fsys.Stat("/var/share"); err != nil || !st.Mode.IsDir() {
+		t.Errorf("Stat(/var/share) = %v, %v; want dir", st.Mode, err)
+	}
+	vfstab, err := fsys.ReadFile("/etc/vfstab")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/vfstab): %v", err)
+	}
+	for _, want := range []string{"/dev/zvol/dsk/rpool/swap", "/tmp", "tmpfs"} {
+		if !strings.Contains(string(vfstab), want) {
+			t.Errorf("/etc/vfstab missing %q:\n%s", want, string(vfstab))
+		}
+	}
+	msgs, err := fsys.ReadFile("/var/adm/messages")
+	if err != nil {
+		t.Fatalf("ReadFile(/var/adm/messages): %v", err)
+	}
+	if strings.Contains(string(msgs), "x86_feature") {
+		t.Errorf("SPARC /var/adm/messages still contains x86_feature:\n%s", string(msgs))
+	}
+
+	// Verify /etc/mnttab, mount, df, and zfs list agree 100%.
+	mntOut, _, rc := runSolarisCmd(t, env, "root", "root", "/usr/sbin/mount")
+	if rc != 0 {
+		t.Fatalf("mount rc=%d", rc)
+	}
+	dfOut, _, rc := runSolarisCmd(t, env, "root", "root", "/usr/sbin/df", "-k")
+	if rc != 0 {
+		t.Fatalf("df -k rc=%d", rc)
+	}
+	zfsOut, _, rc := runSolarisCmd(t, env, "root", "root", "/usr/sbin/zfs", "list", "-H", "-o", "name,type,mountpoint")
+	if rc != 0 {
+		t.Fatalf("zfs list rc=%d", rc)
+	}
+	for line := range strings.Lines(zfsOut) {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) != 3 || fields[1] != "filesystem" || fields[2] == "legacy" || fields[2] == "-" {
+			continue
+		}
+		name, mp := fields[0], fields[2]
+		if !strings.Contains(mntOut, mp+" on "+name+" ") {
+			t.Errorf("mount output missing ZFS dataset %s (%s):\n%s", name, mp, mntOut)
+		}
+		if !strings.Contains(dfOut, name) || !strings.Contains(dfOut, mp) {
+			t.Errorf("df output missing ZFS dataset %s (%s):\n%s", name, mp, dfOut)
+		}
+	}
+
+	// Verify df tmpfs swap size aligns with swap -s (28419200k ≈ 27.1G).
+	swapOut, _, _ := runSolarisCmd(t, env, "root", "root", "/usr/sbin/swap", "-s")
+	dfHOut, _, _ := runSolarisCmd(t, env, "root", "root", "/usr/sbin/df", "-h")
+	if !strings.Contains(swapOut, "28419200k available") || !strings.Contains(dfOut, "28419200") || !strings.Contains(dfHOut, "27.1G") {
+		t.Errorf("swap/df mismatch:\nswap=%q\ndf -k=%q\ndf -h=%q", swapOut, dfOut, dfHOut)
+	}
+
+	// Verify prtconf PCI tree path matches /devices and dmesg.
+	prtOut, _, _ := runSolarisCmd(t, env, "root", "root", "/usr/sbin/prtconf")
+	for _, want := range []string{"pci@400", "pci@2", "pci@0", "pci@4", "scsi@0, instance #0 (mpt_sas0)", "iport@f", "disk@w5000cca0163b2d14,0"} {
+		if !strings.Contains(prtOut, want) {
+			t.Errorf("prtconf missing %q:\n%s", want, prtOut)
+		}
+	}
+}
+
+func TestSolaris11DiskAndZpoolCommands(t *testing.T) {
+	boot := time.Date(2026, 10, 18, 5, 12, 0, 0, time.UTC)
+	env, err := New(syntheticNodes(), Config{
+		Hostname: "fw-sparc01.example.internal",
+		IPv4:     "10.10.2.9",
+		BootTime: boot,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		user     string
+		group    string
+		cmd      string
+		args     []string
+		wantOut  string
+		wantErr  string
+		wantExit int
+	}{
+		{"zpool status -x", "root", "root", "/usr/sbin/zpool", []string{"status", "-x"}, "all pools are healthy", "", 0},
+		{"zpool iostat", "root", "root", "/usr/sbin/zpool", []string{"iostat", "rpool", "2", "3"}, "rpool", "", 0},
+		{"zpool iostat -v", "root", "root", "/usr/sbin/zpool", []string{"iostat", "-v"}, "c0t5000CCA0163B2D14d0s0", "", 0},
+		{"zpool history", "root", "root", "/usr/sbin/zpool", []string{"history"}, "zpool create -f -B rpool c0t5000CCA0163B2D14d0s0", "", 0},
+		{"zpool get", "root", "root", "/usr/sbin/zpool", []string{"get", "bootfs,health", "rpool"}, "rpool/ROOT/solaris", "", 0},
+		{"zpool scrub root", "root", "root", "/usr/sbin/zpool", []string{"scrub", "rpool"}, "", "", 0},
+		{"zpool scrub non-root", "jwalsh", "staff", "/usr/sbin/zpool", []string{"scrub", "rpool"}, "", "permission denied", 1},
+		{"format root", "root", "root", "/usr/sbin/format", nil, "HITACHI-H109030SESUN300G-A35A cyl 46873 alt 2 hd 20 sec 625", "", 0},
+		{"format non-root", "jwalsh", "staff", "/usr/sbin/format", nil, "", "permission denied", 1},
+		{"iostat -En", "root", "root", "/usr/bin/iostat", []string{"-En"}, "c0t5000CCA0163B2D14d0", "", 0},
+		{"iostat -en", "root", "root", "/usr/bin/iostat", []string{"-en"}, "s/w h/w trn tot device", "", 0},
+		{"iostat -xnz", "root", "root", "/usr/bin/iostat", []string{"-xnz"}, "extended device statistics", "", 0},
+		{"iostat default", "root", "root", "/usr/bin/iostat", nil, "sd0", "", 0},
+		{"prtvtoc s2 root", "root", "root", "/usr/sbin/prtvtoc", []string{"/dev/rdsk/c0t5000CCA0163B2D14d0s2"}, "585912500", "", 0},
+		{"prtvtoc s0 root", "root", "root", "/usr/sbin/prtvtoc", []string{"/dev/rdsk/c0t5000CCA0163B2D14d0s0"}, "46873 accessible cylinders", "", 0},
+		{"prtvtoc non-root", "jwalsh", "staff", "/usr/sbin/prtvtoc", []string{"/dev/rdsk/c0t5000CCA0163B2D14d0s2"}, "", "Permission denied", 1},
+		{"cfgadm -al", "root", "root", "/usr/sbin/cfgadm", []string{"-al"}, "c0::w5000cca0163b2d14,0", "", 0},
+		{"dumpadm", "root", "root", "/usr/sbin/dumpadm", nil, "/dev/zvol/dsk/rpool/dump", "", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, errOut, got := runSolarisCmd(t, env, tc.user, tc.group, tc.cmd, tc.args...)
+			if got != tc.wantExit {
+				t.Errorf("exit=%d want=%d stdout=%q stderr=%q", got, tc.wantExit, out, errOut)
+			}
+			if tc.wantOut != "" && !strings.Contains(out, tc.wantOut) {
+				t.Errorf("stdout=%q want substring %q", out, tc.wantOut)
+			}
+			if tc.wantErr != "" && !strings.Contains(errOut, tc.wantErr) {
+				t.Errorf("stderr=%q want substring %q", errOut, tc.wantErr)
+			}
+		})
+	}
+
+	fmtOut, _, _ := runSolarisCmd(t, env, "root", "root", "/usr/sbin/format")
+	if !strings.Contains(fmtOut, "/pci@400/pci@2/pci@0/pci@4/scsi@0/iport@f/disk@w5000cca0163b2d14,0") {
+		t.Errorf("format missing /pci path:\n%s", fmtOut)
+	}
+}

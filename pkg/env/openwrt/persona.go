@@ -40,12 +40,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",
 		"/etc/dropbear", "/etc/init.d", "/etc/uci-defaults", "/root", "/root/.ssh",
-		"/tmp", "/tmp/run", "/tmp/log", "/overlay", "/rom",
+		"/tmp", "/tmp/run", "/tmp/log", "/overlay", "/overlay/upper", "/overlay/work", "/rom",
 		"/proc", "/proc/1", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/proc/net", "/sys", "/sys/block",
 		"/sys/block/mtdblock0", "/sys/block/mtdblock1", "/sys/block/mtdblock2",
 		"/sys/block/mtdblock3", "/sys/block/mtdblock4",
-		"/dev", "/mnt",
+		"/dev", "/dev/pts", "/mnt",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" {
@@ -58,9 +58,45 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	// Real OpenWrt rootfs symlinks /var -> tmp (so /var/run and /var/log live in /tmp).
 	putSymlink("/var", "tmp")
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
-		if _, ok := nodes[dev]; !ok {
-			nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "root", MTime: now}
+	for _, dev := range []struct {
+		path  string
+		mode  fs.FileMode
+		major int
+		minor int
+	}{
+		{"/dev/null", 0o666, 1, 3},
+		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/random", 0o666, 1, 8},
+		{"/dev/urandom", 0o666, 1, 9},
+		{"/dev/tty", 0o666, 5, 0},
+		{"/dev/mtd0", 0o600, 90, 0},
+		{"/dev/mtd1", 0o600, 90, 2},
+		{"/dev/mtd2", 0o600, 90, 4},
+		{"/dev/mtd3", 0o600, 90, 6},
+		{"/dev/mtd4", 0o600, 90, 8},
+		{"/dev/ubi0", 0o600, 251, 0},
+		{"/dev/ubi0_0", 0o600, 251, 1},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+	for _, dev := range []struct {
+		path  string
+		major int
+		minor int
+	}{
+		{"/dev/mtdblock0", 31, 0},
+		{"/dev/mtdblock1", 31, 1},
+		{"/dev/mtdblock2", 31, 2},
+		{"/dev/mtdblock3", 31, 3},
+		{"/dev/mtdblock4", 31, 4},
+		{"/dev/root", 254, 0},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
 		}
 	}
 
@@ -130,6 +166,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"\toption expandhosts '1'\n\toption authoritative '1'\n\n"+
 			"config dhcp 'lan'\n\toption interface 'lan'\n\toption start '100'\n"+
 			"\toption limit '150'\n\toption leasetime '12h'\n", 0o644)
+	putFile("/etc/config/fstab",
+		"config global\n\toption anon_swap '0'\n\toption anon_mount '0'\n"+
+			"\toption auto_swap '1'\n\toption auto_mount '1'\n"+
+			"\toption delay_root '5'\n\toption check_fs '0'\n", 0o644)
 
 	// /proc files for MIPS router authenticity.
 	var cpuinfo strings.Builder
@@ -165,6 +205,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"proc /proc proc rw,nosuid,nodev,noexec,noatime 0 0\n"+
 		"sysfs /sys sysfs rw,nosuid,nodev,noexec,noatime 0 0\n"+
 		"tmpfs /tmp tmpfs rw,nosuid,nodev,noatime 0 0\n"+
+		"tmpfs /dev tmpfs rw,nosuid,noexec,noatime,size=512k,mode=755 0 0\n"+
+		"devpts /dev/pts devpts rw,nosuid,noexec,noatime,mode=600,ptmxmode=000 0 0\n"+
 		"ubi0:rootfs_data /overlay ubifs rw,noatime 0 0\n"+
 		"overlayfs:/overlay / overlay rw,noatime,lowerdir=/,upperdir=/overlay/upper,workdir=/overlay/work 0 0\n", 0o444)
 	putFile("/proc/mtd", "dev:    size   erasesize  name\n"+
@@ -173,6 +215,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"mtd2: 00060000 00020000 \"factory\"\n"+
 		"mtd3: 00300000 00020000 \"kernel\"\n"+
 		"mtd4: 0fb00000 00020000 \"ubi\"\n", 0o444)
+	putFile("/proc/partitions", "major minor  #blocks  name\n\n"+
+		"  31        0        512 mtdblock0\n"+
+		"  31        1        384 mtdblock1\n"+
+		"  31        2        384 mtdblock2\n"+
+		"  31        3       3072 mtdblock3\n"+
+		"  31        4     257024 mtdblock4\n", 0o444)
+	putFile("/proc/filesystems", "nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\n"+
+		"nodev\tdevpts\nnodev\toverlay\nnodev\tubifs\n\tsquashfs\n", 0o444)
+	putFile("/proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n", 0o444)
+	putFile("/sys/block/mtdblock0/size", "1024\n", 0o444)
+	putFile("/sys/block/mtdblock1/size", "768\n", 0o444)
+	putFile("/sys/block/mtdblock2/size", "768\n", 0o444)
+	putFile("/sys/block/mtdblock3/size", "6144\n", 0o444)
+	putFile("/sys/block/mtdblock4/size", "514048\n", 0o444)
 	putFile("/proc/modules", "mt7603e 77824 0 - Live 0x8f240000\n"+
 		"mac80211 614400 1 mt7603e, Live 0x8f180000\n"+
 		"cfg80211 294912 2 mt7603e,mac80211, Live 0x8f120000\n"+
@@ -198,7 +254,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, sbin := range []string{
 		"ip", "ifconfig", "route", "sysctl", "reboot", "poweroff", "halt",
-		"uci", "logread", "ubus", "dropbear",
+		"uci", "logread", "ubus", "dropbear", "block", "blkid", "lsmod", "fdisk",
 	} {
 		putExec("/sbin/" + sbin)
 	}

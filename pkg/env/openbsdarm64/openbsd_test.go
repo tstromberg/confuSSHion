@@ -102,6 +102,98 @@ func TestOpenBSDArm64PersonaAndCommands(t *testing.T) {
 	}
 }
 
+func TestOpenBSDStorageConsistency(t *testing.T) {
+	e := newTestEnv(t)
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+
+	// Verify /dev nodes and /dev/console mode 0600.
+	consoleSt, err := fsys.Stat("/dev/console")
+	if err != nil {
+		t.Fatalf("Stat(/dev/console): %v", err)
+	}
+	if consoleSt.Mode.Perm() != 0o600 {
+		t.Errorf("/dev/console perm = %#o, want 0600", consoleSt.Mode.Perm())
+	}
+	for _, part := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		blk, bErr := fsys.Stat("/dev/sd0" + part)
+		if bErr != nil || blk.Mode&fs.ModeDevice == 0 || blk.Mode&fs.ModeCharDevice != 0 {
+			t.Errorf("/dev/sd0%s missing or not block device: st=%v err=%v", part, blk, bErr)
+		}
+		raw, rErr := fsys.Stat("/dev/rsd0" + part)
+		if rErr != nil || raw.Mode&fs.ModeCharDevice == 0 {
+			t.Errorf("/dev/rsd0%s missing or not char device: st=%v err=%v", part, raw, rErr)
+		}
+	}
+	for _, dev := range []string{"/dev/pci0", "/dev/pf"} {
+		if st, stErr := fsys.Stat(dev); stErr != nil || st.Mode&fs.ModeCharDevice == 0 {
+			t.Errorf("%s missing or not char device: st=%v err=%v", dev, st, stErr)
+		}
+	}
+
+	// Verify /var/run/dmesg.boot matches dmesg output and includes PCIe/USB probes.
+	dmesgOut, _, code := runShell(t, e, "root", "dmesg")
+	if code != 0 {
+		t.Fatalf("dmesg code=%d", code)
+	}
+	dmesgBoot, err := fsys.ReadFile("/var/run/dmesg.boot")
+	if err != nil {
+		t.Fatalf("ReadFile(/var/run/dmesg.boot): %v", err)
+	}
+	if string(dmesgBoot) != dmesgOut {
+		t.Errorf("/var/run/dmesg.boot does not match dmesg output")
+	}
+	for _, want := range []string{"brcmpcie0", "pci0 at brcmpcie0", "xhci0", "usb0 at xhci0"} {
+		if !strings.Contains(dmesgOut, want) {
+			t.Errorf("dmesg missing %q", want)
+		}
+	}
+
+	checks := []struct {
+		user    string
+		cmd     string
+		wantOut []string
+		wantErr string
+		code    int
+	}{
+		{"root", "sysctl hw.disknames hw.diskcount", []string{"hw.disknames=sd0:c4b81a92e0d412f1", "hw.diskcount=1"}, "", 0},
+		{"root", "disklabel sd0", []string{"duid: c4b81a92e0d412f1", "total sectors: 124735488", "boundstart: 65536", "a:", "b:", "c:", "g:"}, "", 0},
+		{"root", "disklabel -h sd0", []string{"1005.0M", "1024.0M", "2.0G", "4.0G", "12.0G", "38.0G"}, "", 0},
+		{"ops", "disklabel sd0", nil, "Permission denied", 1},
+		{"root", "fdisk sd0", []string{"124735488 Sectors", "A6", "65536:", "124669952", "OpenBSD"}, "", 0},
+		{"ops", "fdisk sd0", nil, "Permission denied", 1},
+		{"root", "swapctl -l", []string{"512-blocks", "/dev/sd0b", "2097152"}, "", 0},
+		{"root", "swapctl -lk", []string{"1K-blocks", "/dev/sd0b", "1048576"}, "", 0},
+		{"root", "swapctl -lh", []string{"Size", "/dev/sd0b", "1024M"}, "", 0},
+		{"root", "swapctl -sh", []string{"total: 1024M allocated, 0B used, 1024M available"}, "", 0},
+		{"root", "bioctl softraid0", nil, "", 0},
+		{"root", "bioctl sd0", nil, "Can't locate sd0 device", 1},
+		{"root", "usbdevs -v", []string{"Controller /dev/usb0:", "xHCI root hub", "uhub0"}, "", 0},
+		{"root", "df", []string{"512-blocks", "/dev/sd0a", "/dev/sd0g"}, "", 0},
+		{"root", "df -k", []string{"1K-blocks", "/dev/sd0a", "1029120"}, "", 0},
+		{"root", "df -h /var", []string{"/dev/sd0e", "4.0G", "/var"}, "", 0},
+		{"root", "mount", []string{"/dev/sd0a on / type ffs", "/dev/sd0g on /home type ffs"}, "", 0},
+	}
+	for _, tc := range checks {
+		out, errOut, rc := runShell(t, e, tc.user, tc.cmd)
+		if rc != tc.code {
+			t.Errorf("%s (%s): code=%d want=%d out=%q err=%q", tc.cmd, tc.user, rc, tc.code, out, errOut)
+		}
+		for _, w := range tc.wantOut {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s (%s): out=%q missing %q", tc.cmd, tc.user, out, w)
+			}
+		}
+		if tc.wantErr != "" && !strings.Contains(errOut, tc.wantErr) {
+			t.Errorf("%s (%s): err=%q missing %q", tc.cmd, tc.user, errOut, tc.wantErr)
+		}
+	}
+
+	out, _, _ := runShell(t, e, "root", "df -h /var")
+	if strings.Contains(out, "/home") {
+		t.Errorf("df -h /var leaked /home: %q", out)
+	}
+}
+
 func TestRealOpenBSDArm64BaseImage(t *testing.T) {
 	mountsPath := os.Getenv("CONFUSSHION_OPENBSD_ARM64_BASE")
 	if mountsPath == "" {

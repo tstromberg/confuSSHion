@@ -439,7 +439,8 @@ func cmdGetconf(_ context.Context, p *shell.Proc) int {
 
 func cmdLsfs(_ context.Context, p *shell.Proc) int {
 	p.Printf("Name            Nodename   Mount Pt               VFS   Size    Options    Auto Accounting\n")
-	for _, mnt := range aixMounts {
+	for i := range aixMounts {
+		mnt := &aixMounts[i]
 		p.Printf("%-15s --         %-22s jfs2  %-7d --         yes  no\n", mnt.dev, mnt.mount, mnt.kbTotal*2)
 	}
 	return 0
@@ -471,25 +472,29 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 	switch {
 	case useGB:
 		p.Printf("Filesystem    GB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for _, mnt := range aixMounts {
+		for i := range aixMounts {
+			mnt := &aixMounts[i]
 			p.Printf("%-13s %9s %9s %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.gbTotal, mnt.gbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	case useMB:
 		p.Printf("Filesystem    MB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for _, mnt := range aixMounts {
+		for i := range aixMounts {
+			mnt := &aixMounts[i]
 			p.Printf("%-13s %9s %9s %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.mbTotal, mnt.mbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	case useKB:
 		p.Printf("Filesystem    1024-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for _, mnt := range aixMounts {
+		for i := range aixMounts {
+			mnt := &aixMounts[i]
 			p.Printf("%-13s %11d %9d %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.kbTotal, mnt.kbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	default:
 		p.Printf("Filesystem    512-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for _, mnt := range aixMounts {
+		for i := range aixMounts {
+			mnt := &aixMounts[i]
 			p.Printf("%-13s %10d %9d %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.kbTotal*2, mnt.kbFree*2, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
@@ -500,7 +505,8 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 func cmdMount(_ context.Context, p *shell.Proc) int {
 	p.Printf("  node       mounted        mounted over    vfs       date        options\n")
 	p.Printf("-------- ---------------  ---------------  ------ ------------ ---------------\n")
-	for _, mnt := range aixMounts {
+	for i := range aixMounts {
+		mnt := &aixMounts[i]
 		p.Printf("         %-16s %-16s jfs2   Aug 08 04:12 rw,log=/dev/hd8\n", mnt.dev, mnt.mount)
 	}
 	return 0

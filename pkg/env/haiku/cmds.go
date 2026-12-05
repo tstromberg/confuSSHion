@@ -271,10 +271,10 @@ type haikuMountEntry struct {
 	fsType      string
 	totalHuman  string
 	freeHuman   string
-	totalBlocks int64
-	freeBlocks  int64
 	flags       string
 	device      string
+	totalBlocks int64
+	freeBlocks  int64
 }
 
 var haikuMounts = []haikuMountEntry{

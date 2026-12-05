@@ -2,8 +2,10 @@ package openwrt
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,13 +21,13 @@ const busyboxBanner = "BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) multi-call bina
 	"   or: busybox --list\n" +
 	"   or: function [arguments]...\n\n" +
 	"Currently defined functions:\n" +
-	"\t[, [[, ash, awk, basename, base64, cat, chgrp, chmod, chown, chpasswd, chroot, clear, cmp, cp, crond, crontab,\n" +
-	"\tcut, date, dd, df, dirname, dmesg, du, echo, egrep, env, expr, false, fgrep, find, free, grep, gunzip, gzip,\n" +
-	"\thalt, head, hexdump, hostname, id, ifconfig, ip, kill, killall, ln, logger, login, ls, md5sum, mkdir, mkfifo,\n" +
-	"\tmknod, mktemp, mount, mv, nc, netstat, nice, nohup, nslookup, passwd, pgrep, pidof, ping, pkill, poweroff,\n" +
-	"\tprintf, ps, pwd, readlink, reboot, rm, rmdir, route, sed, seq, sh, sha256sum, sleep, sort, strings, sync,\n" +
-	"\tsysctl, tail, tar, tee, telnet, test, tftp, time, top, touch, tr, true, umount, uname, uniq, uptime, vi, wc,\n" +
-	"\twget, which, whoami, xargs, yes, zcat\n"
+	"\t[, [[, ash, awk, basename, base64, blkid, cat, chgrp, chmod, chown, chpasswd, chroot, clear, cmp, cp, crond,\n" +
+	"\tcrontab, cut, date, dd, df, dirname, dmesg, du, echo, egrep, env, expr, false, fdisk, fgrep, find, free,\n" +
+	"\tgrep, gunzip, gzip, halt, head, hexdump, hostname, id, ifconfig, ip, kill, killall, ln, logger, login, ls,\n" +
+	"\tlsmod, md5sum, mkdir, mkfifo, mknod, mktemp, mount, mv, nc, netstat, nice, nohup, nslookup, passwd, pgrep,\n" +
+	"\tpidof, ping, pkill, poweroff, printf, ps, pwd, readlink, reboot, rm, rmdir, route, sed, seq, sh, sha256sum,\n" +
+	"\tsleep, sort, strings, sync, sysctl, tail, tar, tee, telnet, test, tftp, time, top, touch, tr, true, umount,\n" +
+	"\tuname, uniq, uptime, vi, wc, wget, which, whoami, xargs, yes, zcat\n"
 
 // Commands returns the map of native OpenWrt 24.10.1 mipsel commands.
 func (e *Env) Commands() map[string]shell.Command {
@@ -58,7 +60,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/bin/killall", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
 	reg(e.cmdID, "/bin/id", "/usr/bin/id")
 	reg(cmdDf, "/bin/df", "/usr/bin/df")
+	reg(cmdDu, "/bin/du", "/usr/bin/du")
 	reg(cmdMount, "/bin/mount", "/usr/bin/mount")
+	reg(cmdUmount, "/bin/umount", "/usr/bin/umount", "/sbin/umount")
+	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
+	reg(cmdBlock, "/sbin/block", "/usr/sbin/block")
+	reg(cmdBlkid, "/sbin/blkid", "/usr/sbin/blkid")
+	reg(cmdFdisk, "/sbin/fdisk", "/usr/sbin/fdisk", "/bin/fdisk")
 	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
 
 	// OpenWrt-specific tools.
@@ -126,9 +134,9 @@ func dispatchBusyBox(ctx context.Context, proc *shell.Proc, cmds map[string]shel
 		return 0
 	}
 	if proc.Args[1] == "--list" || proc.Args[1] == "--list-full" {
-		proc.Printf("ash\nawk\ncat\nchmod\nchown\ncp\ndf\ndmesg\necho\nfind\nfree\ngrep\nhostname\nid\n" +
-			"ifconfig\nip\nkill\nkillall\nls\nmkdir\nmount\nmv\nnc\nnetstat\npasswd\npgrep\nping\npkill\n" +
-			"ps\npwd\nrm\nroute\nsed\nsh\nsleep\nsysctl\ntar\ntelnet\ntftp\ntop\ntouch\nuname\nuptime\n" +
+		proc.Printf("ash\nawk\nblkid\ncat\nchmod\nchown\ncp\ndf\ndmesg\ndu\necho\nfdisk\nfind\nfree\ngrep\nhostname\nid\n" +
+			"ifconfig\nip\nkill\nkillall\nls\nlsmod\nmkdir\nmount\nmv\nnc\nnetstat\npasswd\npgrep\nping\npkill\n" +
+			"ps\npwd\nrm\nroute\nsed\nsh\nsleep\nsysctl\ntar\ntelnet\ntftp\ntop\ntouch\numount\nuname\nuptime\n" +
 			"wc\nwget\nwhich\nwhoami\n")
 		return 0
 	}
@@ -232,6 +240,19 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	p.Printf("[    0.000000] %s\n", kernelBuildLine)
 	p.Printf("[    0.000000] SoC Type: MediaTek MT7621 ver:1 eco:3\n")
 	p.Printf("[    0.000000] MIPS: machine is Ubiquiti EdgeRouter X\n")
+	p.Printf("[    0.618240] nand: device found, Manufacturer ID: 0x01, Chip ID: 0xda\n")
+	p.Printf("[    0.624810] nand: AMD/Spansion S34ML02G1\n")
+	p.Printf("[    0.628512] nand: 256 MiB, SLC, erase size: 128 KiB, page size: 2048, OOB size: 64\n")
+	p.Printf("[    0.642100] 5 fixed-partitions partitions found on MTD device mt7621-nand\n")
+	p.Printf("[    0.648920] Creating 5 MTD partitions on \"mt7621-nand\":\n")
+	p.Printf("[    0.654120] 0x000000000000-0x000000080000 : \"u-boot\"\n")
+	p.Printf("[    0.660410] 0x000000080000-0x0000000e0000 : \"u-boot-env\"\n")
+	p.Printf("[    0.666190] 0x0000000e0000-0x000000140000 : \"factory\"\n")
+	p.Printf("[    0.672080] 0x000000140000-0x000000440000 : \"kernel\"\n")
+	p.Printf("[    0.678910] 0x000000440000-0x00000ff40000 : \"ubi\"\n")
+	p.Printf("[    0.812440] ubi0: attaching mtd4\n")
+	p.Printf("[    0.894120] ubi0: attached mtd4 (name \"ubi\", size 251 MiB)\n")
+	p.Printf("[    1.124800] UBIFS (ubi0:0): Mounting in unauthenticated mode\n")
 	p.Printf("[    1.412890] mt7530-mdio mdio-bus:1f: configuring for fixed/rgmii link mode\n")
 	p.Printf("[    5.108422] procd: - init complete -\n")
 	return 0
@@ -304,28 +325,370 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-h") {
-		p.Printf("Filesystem                Size      Used Available Use%% Mounted on\n")
-		p.Printf("/dev/root                 5.5M      5.5M         0 100%% /rom\n")
-		p.Printf("tmpfs                   124.4M    148.0K    124.3M   0%% /tmp\n")
-		p.Printf("ubi0:rootfs_data        214.2M      8.4M    205.8M   4%% /overlay\n")
-		p.Printf("overlayfs:/overlay      214.2M      8.4M    205.8M   4%% /\n")
+type openwrtDfRow struct {
+	fs, fstype, hSize, hUsed, hAvail, pct, mount string
+	sizeKB, usedKB, availKB                      uint64
+}
+
+func openwrtDfRows() []openwrtDfRow {
+	return []openwrtDfRow{
+		{"/dev/root", "squashfs", "5.5M", "5.5M", "0", "100%", "/rom", 5632, 5632, 0},
+		{"tmpfs", "tmpfs", "124.4M", "148.0K", "124.3M", "0%", "/tmp", 127392, 148, 127244},
+		{"tmpfs", "tmpfs", "512.0K", "0", "512.0K", "0%", "/dev", 512, 0, 512},
+		{"ubi0:rootfs_data", "ubifs", "214.2M", "8.4M", "205.8M", "4%", "/overlay", 219340, 8602, 210738},
+		{"overlayfs:/overlay", "overlay", "214.2M", "8.4M", "205.8M", "4%", "/", 219340, 8602, 210738},
+	}
+}
+
+func cmdDf(_ context.Context, proc *shell.Proc) int {
+	var human, showType bool
+	var operands []string
+	for _, arg := range proc.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+				case 'T':
+					showType = true
+				case 'k', 'P':
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+
+	allRows := openwrtDfRows()
+	var selected []openwrtDfRow
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := proc.Abs(op)
+			if _, err := proc.Sh.FS.Stat(absPath); err != nil {
+				proc.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range allRows {
+				mp := allRows[idx].mount
+				matched := absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/")
+				if matched && len(mp) > bestLen {
+					bestIdx = idx
+					bestLen = len(mp)
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, allRows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = allRows
+	}
+
+	switch {
+	case showType && human:
+		proc.Printf("%-20s %-10s %9s %9s %9s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Available", "Use%", "Mounted on")
+	case showType:
+		proc.Printf("%-20s %-10s %10s %9s %9s %4s %s\n", "Filesystem", "Type", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
+	case human:
+		proc.Printf("%-20s %9s %9s %9s %4s %s\n", "Filesystem", "Size", "Used", "Available", "Use%", "Mounted on")
+	default:
+		proc.Printf("%-20s %10s %9s %9s %4s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
+	}
+	for i := range selected {
+		row := &selected[i]
+		switch {
+		case showType && human:
+			proc.Printf("%-20s %-10s %9s %9s %9s %4s %s\n", row.fs, row.fstype, row.hSize, row.hUsed, row.hAvail, row.pct, row.mount)
+		case showType:
+			proc.Printf("%-20s %-10s %10d %9d %9d %4s %s\n", row.fs, row.fstype, row.sizeKB, row.usedKB, row.availKB, row.pct, row.mount)
+		case human:
+			proc.Printf("%-20s %9s %9s %9s %4s %s\n", row.fs, row.hSize, row.hUsed, row.hAvail, row.pct, row.mount)
+		default:
+			proc.Printf("%-20s %10d %9d %9d %4s %s\n", row.fs, row.sizeKB, row.usedKB, row.availKB, row.pct, row.mount)
+		}
+	}
+	return exitCode
+}
+
+func cmdMount(_ context.Context, proc *shell.Proc) int {
+	var pos []string
+	var fsType string
+	mountAction := false
+	for idx := 1; idx < len(proc.Args); idx++ {
+		arg := proc.Args[idx]
+		switch {
+		case arg == "-t" && idx+1 < len(proc.Args):
+			idx++
+			fsType = proc.Args[idx]
+		case arg == "-o" && idx+1 < len(proc.Args):
+			idx++
+			mountAction = true
+		case arg == "-a" || arg == "-r" || arg == "-w":
+			mountAction = true
+		case strings.HasPrefix(arg, "-"):
+		default:
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) > 0 || mountAction {
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("mount: permission denied (are you root?)")
+			return 1
+		}
+		if len(pos) >= 2 {
+			proc.Errorf("mount: mounting %s on %s failed: No such device", pos[0], pos[1])
+			return 1
+		}
+		if len(pos) == 1 {
+			proc.Errorf("mount: can't find %s in /etc/fstab", pos[0])
+			return 1
+		}
 		return 0
 	}
-	p.Printf("Filesystem           1K-blocks      Used Available Use%% Mounted on\n")
-	p.Printf("/dev/root                 5632      5632         0 100%% /rom\n")
-	p.Printf("tmpfs                   127392       148    127244   0%% /tmp\n")
-	p.Printf("ubi0:rootfs_data        219340      8602    210738   4%% /overlay\n")
-	p.Printf("overlayfs:/overlay      219340      8602    210738   4%% /\n")
+
+	raw, err := proc.Sh.FS.ReadFile("/proc/mounts")
+	if err != nil {
+		return 0
+	}
+	for line := range strings.Lines(string(raw)) {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		if fsType != "" && fields[2] != fsType {
+			continue
+		}
+		proc.Printf("%s on %s type %s (%s)\n", fields[0], fields[1], fields[2], fields[3])
+	}
 	return 0
 }
 
-func cmdMount(_ context.Context, p *shell.Proc) int {
-	if data, err := p.Sh.FS.ReadFile("/proc/mounts"); err == nil {
-		p.Printf("%s", string(data))
+func cmdUmount(_ context.Context, proc *shell.Proc) int {
+	var targets []string
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			targets = append(targets, arg)
+		}
+	}
+	if len(targets) == 0 {
+		proc.Errorf("umount: BusyBox v1.36.1 multi-call binary\nUsage: umount [OPTIONS] FILESYSTEM|DIRECTORY")
+		return 1
+	}
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("umount: must be superuser to umount")
+		return 1
+	}
+	busyTargets := []string{"/", "/rom", "/overlay", "/proc", "/sys", "/tmp", "/dev", "/dev/pts"}
+	for _, tgt := range targets {
+		clean := path.Clean(proc.Abs(tgt))
+		if slices.Contains(busyTargets, clean) {
+			proc.Errorf("umount: can't unmount %s: Resource busy", tgt)
+		} else {
+			proc.Errorf("umount: can't unmount %s: Invalid argument", tgt)
+		}
+	}
+	return 1
+}
+
+func cmdDu(_ context.Context, proc *shell.Proc) int {
+	var summary, human, allFiles bool
+	maxDepth := -1
+	var targets []string
+	for idx := 1; idx < len(proc.Args); idx++ {
+		arg := proc.Args[idx]
+		switch {
+		case arg == "-d" && idx+1 < len(proc.Args):
+			idx++
+			if depth, err := strconv.Atoi(proc.Args[idx]); err == nil {
+				maxDepth = depth
+			}
+		case strings.HasPrefix(arg, "--max-depth="):
+			if depth, err := strconv.Atoi(strings.TrimPrefix(arg, "--max-depth=")); err == nil {
+				maxDepth = depth
+			}
+		case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 's':
+					summary = true
+				case 'h':
+					human = true
+				case 'a':
+					allFiles = true
+				case 'k', 'x', 'c':
+				default:
+				}
+			}
+		default:
+			targets = append(targets, arg)
+		}
+	}
+	if summary {
+		maxDepth = 0
+	}
+	if len(targets) == 0 {
+		targets = []string{"."}
+	}
+
+	fmtKB := func(kb int64) string {
+		if !human {
+			return strconv.FormatInt(kb, 10)
+		}
+		return formatBusyBoxSize(kb)
+	}
+
+	exitCode := 0
+	for _, tgt := range targets {
+		abs := proc.Abs(tgt)
+		if _, err := proc.Sh.FS.Lstat(abs); err != nil {
+			proc.Errorf("du: %s: No such file or directory", tgt)
+			exitCode = 1
+			continue
+		}
+		var walk func(curAbs, curDisp string, depth int) int64
+		walk = func(curAbs, curDisp string, depth int) int64 {
+			st, err := proc.Sh.FS.Lstat(curAbs)
+			if err != nil {
+				return 0
+			}
+			if !st.Mode.IsDir() {
+				kb := (st.Size + 1023) / 1024
+				if kb == 0 && st.Size > 0 {
+					kb = 1
+				}
+				if depth == 0 || (allFiles && (maxDepth < 0 || depth <= maxDepth)) {
+					proc.Printf("%s\t%s\n", fmtKB(kb), curDisp)
+				}
+				return kb
+			}
+			total := int64(4)
+			names, err := proc.Sh.FS.ReadDir(curAbs)
+			if err == nil {
+				for _, name := range names {
+					childAbs := path.Join(curAbs, name)
+					childDisp := path.Join(curDisp, name)
+					if curDisp == "." {
+						childDisp = "./" + name
+					}
+					total += walk(childAbs, childDisp, depth+1)
+				}
+			}
+			if maxDepth < 0 || depth <= maxDepth {
+				proc.Printf("%s\t%s\n", fmtKB(total), curDisp)
+			}
+			return total
+		}
+		walk(abs, tgt, 0)
+	}
+	return exitCode
+}
+
+func formatBusyBoxSize(kb int64) string {
+	switch {
+	case kb >= 1<<20:
+		return fmt.Sprintf("%.1fG", float64(kb)/(1<<20))
+	case kb >= 1<<10:
+		return fmt.Sprintf("%.1fM", float64(kb)/(1<<10))
+	default:
+		return fmt.Sprintf("%d.0K", kb)
+	}
+}
+
+func cmdBlock(_ context.Context, proc *shell.Proc) int {
+	if len(proc.Args) < 2 {
+		proc.Errorf("Usage: block <info|mount|umount|detect>")
+		return 1
+	}
+	switch proc.Args[1] {
+	case "info":
+		proc.Printf("/dev/root: VERSION=\"4.0\" MOUNT=\"/rom\" TYPE=\"squashfs\"\n")
+		proc.Printf("/dev/ubi0_0: UUID=\"8d4e2f1a-6c9b-4a3e-9f1d-2b3c4d5e6f7a\" VERSION=\"w5r0\" MOUNT=\"/overlay\" TYPE=\"ubifs\"\n")
+		return 0
+	case "detect":
+		proc.Printf("config 'global'\n\toption\tanon_swap\t'0'\n\toption\tanon_mount\t'0'\n" +
+			"\toption\tauto_swap\t'1'\n\toption\tauto_mount\t'1'\n\toption\tdelay_root\t'5'\n\toption\tcheck_fs\t'0'\n")
+		return 0
+	case "mount", "umount":
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("block: must be root")
+			return 1
+		}
+		return 0
+	default:
+		proc.Errorf("Usage: block <info|mount|umount|detect>")
+		return 1
+	}
+}
+
+func cmdBlkid(_ context.Context, proc *shell.Proc) int {
+	var targets []string
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			targets = append(targets, arg)
+		}
+	}
+	entries := []struct{ dev, line string }{
+		{"/dev/root", `/dev/root: BLOCK_SIZE="131072" TYPE="squashfs"`},
+		{"/dev/ubi0_0", `/dev/ubi0_0: UUID="8d4e2f1a-6c9b-4a3e-9f1d-2b3c4d5e6f7a" TYPE="ubifs"`},
+	}
+	matched := 0
+	for _, ent := range entries {
+		if len(targets) > 0 && !slices.Contains(targets, ent.dev) {
+			continue
+		}
+		proc.Printf("%s\n", ent.line)
+		matched++
+	}
+	if len(targets) > 0 && matched == 0 {
+		return 2
 	}
 	return 0
+}
+
+func cmdFdisk(_ context.Context, proc *shell.Proc) int {
+	listMode := false
+	var targets []string
+	for _, arg := range proc.Args[1:] {
+		switch arg {
+		case "-l":
+			listMode = true
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				targets = append(targets, arg)
+			}
+		}
+	}
+	if proc.Sh.FS.User != "root" {
+		target := "/dev/mtdblock0"
+		if len(targets) > 0 {
+			target = targets[0]
+		}
+		proc.Errorf("fdisk: can't open '%s': Permission denied", target)
+		return 1
+	}
+	if len(targets) > 0 {
+		for _, tgt := range targets {
+			if _, err := proc.Sh.FS.Stat(proc.Abs(tgt)); err != nil {
+				proc.Errorf("fdisk: can't open '%s': No such file or directory", tgt)
+				return 1
+			}
+		}
+		return 0
+	}
+	if listMode {
+		// Pure NAND/UBI flash router has no partitioned block disks; BusyBox fdisk -l exits 0 with no output.
+		return 0
+	}
+	proc.Errorf("BusyBox v1.36.1 multi-call binary\nUsage: fdisk [-ul] [-C CYLINDERS] [-H HEADS] [-S SECTORS] [-b SSZ] DISK")
+	return 1
 }
 
 func (e *Env) cmdUci(_ context.Context, p *shell.Proc) int {

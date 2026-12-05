@@ -45,50 +45,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		ensureDir(nodes, dir, mode, owner, group, now)
 	}
 
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
-		nodes[dev] = &vfs.Node{
-			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
-			Owner: "root",
-			Group: "wheel",
-			MTime: now,
-		}
-	}
-	nodes["/dev/console"] = &vfs.Node{
-		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
-		Owner: "root",
-		Group: "wheel",
-		MTime: now,
-	}
-	for _, dev := range []string{
-		"/dev/nvd0", "/dev/nvd0p1", "/dev/nvd0p2", "/dev/nvd0p3",
-		"/dev/nvd1", "/dev/nvd1p1", "/dev/nvd1p2", "/dev/nvd1p3",
-		"/dev/nvme0", "/dev/nvme0ns1", "/dev/nvme1", "/dev/nvme1ns1",
-	} {
-		nodes[dev] = &vfs.Node{
-			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o640,
-			Owner: "root",
-			Group: "operator",
-			MTime: now,
-		}
-	}
-	nodes["/dev/zfs"] = &vfs.Node{
-		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
-		Owner: "root",
-		Group: "wheel",
-		MTime: now,
-	}
-	nodes["/dev/pci"] = &vfs.Node{
-		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
-		Owner: "root",
-		Group: "wheel",
-		MTime: now,
-	}
-	nodes["/dev/pf"] = &vfs.Node{
-		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
-		Owner: "root",
-		Group: "wheel",
-		MTime: now,
-	}
+	seedFreeBSDDevices(nodes, now)
 	setFile(nodes, "/boot/loader.conf",
 		"zfs_load=\"YES\"\nhw.nvme.use_nvd=\"1\"\n",
 		0o644, "root", "wheel", now)
@@ -252,6 +209,31 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"pw", "adduser", "rmuser",
 	})
 	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
+}
+
+func seedFreeBSDDevices(nodes map[string]*vfs.Node, now time.Time) {
+	putChar := func(dev string, perm fs.FileMode, group string) {
+		nodes[dev] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | perm,
+			Owner: "root",
+			Group: group,
+			MTime: now,
+		}
+	}
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
+		putChar(dev, 0o666, "wheel")
+	}
+	putChar("/dev/console", 0o600, "wheel")
+	for _, dev := range []string{
+		"/dev/nvd0", "/dev/nvd0p1", "/dev/nvd0p2", "/dev/nvd0p3",
+		"/dev/nvd1", "/dev/nvd1p1", "/dev/nvd1p2", "/dev/nvd1p3",
+		"/dev/nvme0", "/dev/nvme0ns1", "/dev/nvme1", "/dev/nvme1ns1",
+	} {
+		putChar(dev, 0o640, "operator")
+	}
+	putChar("/dev/zfs", 0o666, "wheel")
+	putChar("/dev/pci", 0o644, "wheel")
+	putChar("/dev/pf", 0o600, "wheel")
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {

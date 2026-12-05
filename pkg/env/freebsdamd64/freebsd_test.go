@@ -104,6 +104,123 @@ func TestFreeBSDAmd64PersonaAndCommands(t *testing.T) {
 	}
 }
 
+func TestFreeBSDStorageConsistency(t *testing.T) {
+	e := newTestEnv(t)
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+
+	// Verify /dev nodes and /dev/console mode 0600.
+	consoleSt, err := fsys.Stat("/dev/console")
+	if err != nil {
+		t.Fatalf("Stat(/dev/console): %v", err)
+	}
+	if consoleSt.Mode.Perm() != 0o600 {
+		t.Errorf("/dev/console perm = %#o, want 0600", consoleSt.Mode.Perm())
+	}
+	for _, dev := range []string{
+		"/dev/nvd0", "/dev/nvd0p1", "/dev/nvd0p2", "/dev/nvd0p3",
+		"/dev/nvd1", "/dev/nvd1p1", "/dev/nvd1p2", "/dev/nvd1p3",
+		"/dev/nvme0", "/dev/nvme0ns1", "/dev/nvme1", "/dev/nvme1ns1",
+		"/dev/zfs", "/dev/pci", "/dev/pf",
+	} {
+		if st, stErr := fsys.Stat(dev); stErr != nil || st.Mode&fs.ModeCharDevice == 0 {
+			t.Errorf("device %s missing or not char device: st=%v err=%v", dev, st, stErr)
+		}
+	}
+
+	loaderConf, err := fsys.ReadFile("/boot/loader.conf")
+	if err != nil {
+		t.Fatalf("ReadFile(/boot/loader.conf): %v", err)
+	}
+	for _, want := range []string{`zfs_load="YES"`, `hw.nvme.use_nvd="1"`} {
+		if !strings.Contains(string(loaderConf), want) {
+			t.Errorf("/boot/loader.conf = %q, want %q", string(loaderConf), want)
+		}
+	}
+
+	// Verify dmesg probes nvme1 on pci4 before nvd1, and pciconf uses vgapci0@pci0:1:0:0.
+	dmesgOut, _, code := runShell(t, e, "root", "dmesg")
+	if code != 0 {
+		t.Fatalf("dmesg code=%d", code)
+	}
+	nvme1Idx := strings.Index(dmesgOut, "nvme1:")
+	nvd1Idx := strings.Index(dmesgOut, "nvd1:")
+	if nvme1Idx < 0 || nvd1Idx < 0 || nvme1Idx >= nvd1Idx || !strings.Contains(dmesgOut, "on pci4") {
+		t.Errorf("dmesg missing nvme1 on pci4 before nvd1:\n%s", dmesgOut)
+	}
+	pciOut, _, code := runShell(t, e, "root", "pciconf -lv")
+	if code != 0 || !strings.Contains(pciOut, "vgapci0@pci0:1:0:0:") || strings.Contains(pciOut, "nvidia0@pci0:1:0:0:") {
+		t.Errorf("pciconf -lv GPU entry mismatch: code=%d out=%q", code, pciOut)
+	}
+
+	// Verify gpart, geom, nvmecontrol, camcontrol, fdisk, swapinfo, zfs, zpool, sysctl, df, mount, top.
+	checks := []struct {
+		user    string
+		cmd     string
+		wantOut []string
+		wantErr string
+		code    int
+	}{
+		{"root", "sysctl -n kern.disks", []string{"nvd1 nvd0"}, "", 0},
+		{"root", "sysctl -n vm.swap_total", []string{"17179869184"}, "", 0},
+		{"root", "gpart show", []string{"nvd0  GPT  (932G)", "nvd1  GPT  (932G)", "freebsd-swap  (8.0G)", "freebsd-zfs  (923G)"}, "", 0},
+		{"root", "gpart show nvd1", []string{"nvd1  GPT  (932G)"}, "", 0},
+		{"root", "gpart list nvd0", []string{"Geom name: nvd0", "Mediasize: 1000204886016 (932G)", "1. Name: nvd0p1", "3. Name: nvd0p3"}, "", 0},
+		{"root", "geom disk list", []string{"Geom name: nvd0", "Geom name: nvd1", "INTEL SSDPE2KX010T8", "1000204886016"}, "", 0},
+		{"root", "geom part list nvd1", []string{"Geom name: nvd1", "3. Name: nvd1p3"}, "", 0},
+		{"root", "nvmecontrol devlist", []string{"nvme0: INTEL SSDPE2KX010T8", "nvme0ns1 (953869MB)", "nvme1: INTEL SSDPE2KX010T8", "nvme1ns1 (953869MB)"}, "", 0},
+		{"root", "nvmecontrol identify nvme0", []string{"INTEL SSDPE2KX010T8", "1000204886016 bytes"}, "", 0},
+		{"root", "nvmecontrol identify nvme1ns1", []string{"1953525168 blocks", "Data Size:   512"}, "", 0},
+		{"root", "camcontrol devlist", nil, "", 0},
+		{"root", "swapinfo", []string{"512-blocks", "/dev/nvd0p2", "/dev/nvd1p2", "33554432"}, "", 0},
+		{"root", "swapinfo -k", []string{"1K-blocks", "8388608", "16777216"}, "", 0},
+		{"root", "swapinfo -h", []string{"Size", "/dev/nvd0p2", "8.0G", "16G"}, "", 0},
+		{"root", "top", []string{"Swap: 16G Total, 16G Free"}, "", 0},
+		{"root", "fdisk nvd0", []string{"/dev/nvd0", "0xee", "1953525167", "953869 Meg"}, "", 0},
+		{"ops", "fdisk nvd0", nil, "Permission denied", 1},
+		{"root", "zpool status -x", []string{"all pools are healthy"}, "", 0},
+		{"root", "zpool list", []string{"zroot", "920G", "14.2G", "ONLINE"}, "", 0},
+		{"root", "zpool iostat -v", []string{"mirror-0", "nvd0p3", "nvd1p3"}, "", 0},
+		{"root", "zpool history", []string{"zpool create", "zroot/data"}, "", 0},
+		{"root", "zfs list", []string{"zroot/ROOT/default", "zroot/data", "zroot/usr/local", "zroot/var/log"}, "", 0},
+		{"root", "zfs list -t snapshot", []string{"zroot/data@20261205", "zroot/ROOT/default@install"}, "", 0},
+		{"root", "zfs get compression zroot/data", []string{"zroot/data", "compression", "lz4"}, "", 0},
+		{"root", "df", []string{"512-blocks", "zroot/ROOT/default", "zroot/data"}, "", 0},
+		{"root", "df -k", []string{"1K-blocks", "zroot/ROOT/default"}, "", 0},
+		{"root", "df -hT /home", []string{"Type", "zfs", "zroot/home", "/home"}, "", 0},
+		{"root", "mount", []string{"zroot/ROOT/default on /", "zroot/data on /data", "zroot/usr/local on /usr/local"}, "", 0},
+	}
+	for _, tc := range checks {
+		out, errOut, rc := runShell(t, e, tc.user, tc.cmd)
+		if rc != tc.code {
+			t.Errorf("%s (%s): code=%d want=%d out=%q err=%q", tc.cmd, tc.user, rc, tc.code, out, errOut)
+		}
+		for _, w := range tc.wantOut {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s (%s): out=%q missing %q", tc.cmd, tc.user, out, w)
+			}
+		}
+		if tc.wantErr != "" && !strings.Contains(errOut, tc.wantErr) {
+			t.Errorf("%s (%s): err=%q missing %q", tc.cmd, tc.user, errOut, tc.wantErr)
+		}
+	}
+
+	// Ensure gpart show nvd1 does NOT leak nvd0, and df -h /home does NOT leak /var/log.
+	out, _, _ := runShell(t, e, "root", "gpart show nvd1")
+	if strings.Contains(out, "nvd0") {
+		t.Errorf("gpart show nvd1 leaked nvd0: %q", out)
+	}
+	out, _, _ = runShell(t, e, "root", "df -h /home")
+	if strings.Contains(out, "/var/log") {
+		t.Errorf("df -h /home leaked /var/log: %q", out)
+	}
+	// Ensure /zroot and /data mountpoint directories exist in VFS.
+	for _, dir := range []string{"/zroot", "/data", "/usr/local", "/var/log", "/var/mail", "/var/tmp"} {
+		if st, stErr := fsys.Stat(dir); stErr != nil || !st.Mode.IsDir() {
+			t.Errorf("ZFS mountpoint %s missing in VFS: st=%v err=%v", dir, st, stErr)
+		}
+	}
+}
+
 func TestRealFreeBSDAmd64BaseImage(t *testing.T) {
 	mountsPath := os.Getenv("CONFUSSHION_FREEBSD_AMD64_BASE")
 	if mountsPath == "" {

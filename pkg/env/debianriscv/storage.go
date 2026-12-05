@@ -165,7 +165,6 @@ func RunDf(proc *shell.Proc, mounts []MountInfo) int {
 					megabytes = true
 				case 'a':
 					showAll = true
-				case 'k', 'P', 'l':
 				default:
 				}
 			}
@@ -396,17 +395,15 @@ func parseColList(raw string) []string {
 }
 
 type lsblkRow struct {
-	dev    DiskDevice
+	dev    *DiskDevice
 	prefix string
 }
 
 func buildLsblkTree(devs []DiskDevice, opts lsblkOpts) ([]lsblkRow, error) {
-	byName := make(map[string]DiskDevice, len(devs))
-	children := make(map[string][]DiskDevice)
-	var roots []DiskDevice
+	children := make(map[string][]*DiskDevice)
+	var roots []*DiskDevice
 	for i := range devs {
-		dev := devs[i]
-		byName[dev.Name] = dev
+		dev := &devs[i]
 		if dev.Parent == "" {
 			roots = append(roots, dev)
 		} else {
@@ -420,7 +417,7 @@ func buildLsblkTree(devs []DiskDevice, opts lsblkOpts) ([]lsblkRow, error) {
 			found := false
 			for i := range devs {
 				if devs[i].DevPath == target || devs[i].Name == target {
-					roots = append(roots, devs[i])
+					roots = append(roots, &devs[i])
 					found = true
 					break
 				}
@@ -432,8 +429,8 @@ func buildLsblkTree(devs []DiskDevice, opts lsblkOpts) ([]lsblkRow, error) {
 	}
 
 	var rows []lsblkRow
-	var walk func(dev DiskDevice, treePrefix, childIndent string)
-	walk = func(dev DiskDevice, treePrefix, childIndent string) {
+	var walk func(dev *DiskDevice, treePrefix, childIndent string)
+	walk = func(dev *DiskDevice, treePrefix, childIndent string) {
 		rows = append(rows, lsblkRow{dev: dev, prefix: treePrefix})
 		if opts.noDeps {
 			return
@@ -460,7 +457,7 @@ func buildLsblkTree(devs []DiskDevice, opts lsblkOpts) ([]lsblkRow, error) {
 	return rows, nil
 }
 
-func lsblkCell(row lsblkRow, col string, opts lsblkOpts) string {
+func lsblkCell(row *lsblkRow, col string, opts lsblkOpts) string {
 	dev := row.dev
 	switch col {
 	case "NAME":
@@ -518,9 +515,9 @@ func lsblkRightAlign(col string) bool {
 	}
 }
 
-func lsblkJSONNode(dev DiskDevice, children map[string][]DiskDevice, cols []string, opts lsblkOpts) map[string]any {
+func lsblkJSONNode(dev *DiskDevice, children map[string][]*DiskDevice, cols []string, opts lsblkOpts) map[string]any {
 	obj := make(map[string]any, len(cols)+1)
-	row := lsblkRow{dev: dev}
+	row := &lsblkRow{dev: dev}
 	for _, col := range cols {
 		key := strings.ToLower(col)
 		switch col {
@@ -574,13 +571,13 @@ func RunLsblk(proc *shell.Proc, devs []DiskDevice) int {
 	}
 
 	if opts.jsonMode {
-		children := make(map[string][]DiskDevice)
-		var roots []DiskDevice
+		children := make(map[string][]*DiskDevice)
+		var roots []*DiskDevice
 		for i := range devs {
 			if devs[i].Parent == "" {
-				roots = append(roots, devs[i])
+				roots = append(roots, &devs[i])
 			} else {
-				children[devs[i].Parent] = append(children[devs[i].Parent], devs[i])
+				children[devs[i].Parent] = append(children[devs[i].Parent], &devs[i])
 			}
 		}
 		top := make([]map[string]any, 0, len(roots))
@@ -607,10 +604,10 @@ func RunLsblk(proc *shell.Proc, devs []DiskDevice) int {
 		widths[ci] = len(col)
 	}
 	grid := make([][]string, len(rows))
-	for ri, row := range rows {
+	for ri := range rows {
 		cells := make([]string, len(cols))
 		for ci, col := range cols {
-			val := lsblkCell(row, col, opts)
+			val := lsblkCell(&rows[ri], col, opts)
 			cells[ci] = val
 			if runeLen := len([]rune(val)); runeLen > widths[ci] {
 				widths[ci] = runeLen
@@ -650,6 +647,55 @@ func RunLsblk(proc *shell.Proc, devs []DiskDevice) int {
 	return 0
 }
 
+func fdiskPermError(proc *shell.Proc, disks []*DiskDevice, targets []string) int {
+	if len(targets) > 0 {
+		for _, target := range targets {
+			if _, err := proc.Sh.FS.Stat(proc.Abs(target)); err != nil {
+				proc.Errorf("fdisk: cannot open %s: No such file or directory", target)
+			} else {
+				proc.Errorf("fdisk: cannot open %s: Permission denied", target)
+			}
+		}
+		return 1
+	}
+	for _, disk := range disks {
+		proc.Errorf("fdisk: cannot open %s: Permission denied", disk.DevPath)
+	}
+	return 1
+}
+
+func printFdiskDisk(proc *shell.Proc, disk *DiskDevice, parts []*DiskDevice) {
+	secSize := disk.SectorSize
+	if secSize == 0 {
+		secSize = 512
+	}
+	proc.Printf("Disk %s: %s, %d bytes, %d sectors\n", disk.DevPath, disk.FdiskSize, disk.SizeBytes, disk.Sectors)
+	if disk.Model != "" {
+		proc.Printf("Disk model: %s\n", disk.Model)
+	}
+	proc.Printf("Units: sectors of 1 * 512 = 512 bytes\n")
+	proc.Printf("Sector size (logical/physical): %d bytes / %d bytes\n", secSize, secSize)
+	proc.Printf("I/O size (minimum/optimal): %d bytes / %d bytes\n", secSize, secSize)
+	if disk.DiskID != "" {
+		proc.Printf("Disklabel type: gpt\n")
+		proc.Printf("Disk identifier: %s\n", disk.DiskID)
+	}
+	if len(parts) == 0 {
+		return
+	}
+	devW := len("Device")
+	for _, part := range parts {
+		if len(part.DevPath) > devW {
+			devW = len(part.DevPath)
+		}
+	}
+	proc.Printf("\n%-*s %10s %10s %10s %6s %s\n", devW, "Device", "Start", "End", "Sectors", "Size", "Type")
+	for _, part := range parts {
+		proc.Printf("%-*s %10d %10d %10d %6s %s\n",
+			devW, part.DevPath, part.StartSector, part.EndSector, part.Sectors, part.SizeHuman, part.PartType)
+	}
+}
+
 // RunFdisk implements util-linux fdisk(8) listing (-l) with authentic root checks and GPT tables.
 func RunFdisk(proc *shell.Proc, devs []DiskDevice) int {
 	listMode := false
@@ -659,7 +705,6 @@ func RunFdisk(proc *shell.Proc, devs []DiskDevice) int {
 		switch {
 		case arg == "-l" || arg == "--list":
 			listMode = true
-		case arg == "-u" || arg == "--units" || strings.HasPrefix(arg, "-u=") || strings.HasPrefix(arg, "--units="):
 		case arg == "-h" || arg == "--help":
 			proc.Printf("Usage:\n fdisk [options] <disk>      change partition table\n fdisk [options] -l [<disk>] list partition table(s)\n")
 			return 0
@@ -673,94 +718,47 @@ func RunFdisk(proc *shell.Proc, devs []DiskDevice) int {
 		return 1
 	}
 
-	var disks []DiskDevice
-	partsByDisk := make(map[string][]DiskDevice)
+	var disks []*DiskDevice
+	partsByDisk := make(map[string][]*DiskDevice)
 	for i := range devs {
 		if devs[i].IsDisk {
-			disks = append(disks, devs[i])
+			disks = append(disks, &devs[i])
 		}
 		if devs[i].Type == "part" && devs[i].Parent != "" {
-			partsByDisk[devs[i].Parent] = append(partsByDisk[devs[i].Parent], devs[i])
+			partsByDisk[devs[i].Parent] = append(partsByDisk[devs[i].Parent], &devs[i])
 		}
 	}
-
 	if proc.Sh.FS.User != "root" {
-		if len(targets) > 0 {
-			for _, target := range targets {
-				if _, err := proc.Sh.FS.Stat(proc.Abs(target)); err != nil {
-					proc.Errorf("fdisk: cannot open %s: No such file or directory", target)
-				} else {
-					proc.Errorf("fdisk: cannot open %s: Permission denied", target)
-				}
-			}
-			return 1
-		}
-		for i := range disks {
-			proc.Errorf("fdisk: cannot open %s: Permission denied", disks[i].DevPath)
-		}
-		return 1
+		return fdiskPermError(proc, disks, targets)
 	}
 
-	var selected []DiskDevice
+	selected := disks
 	if len(targets) > 0 {
+		selected = nil
 		for _, target := range targets {
-			found := false
-			for i := range disks {
-				if disks[i].DevPath == target {
-					selected = append(selected, disks[i])
-					found = true
+			var match *DiskDevice
+			for _, disk := range disks {
+				if disk.DevPath == target {
+					match = disk
 					break
 				}
 			}
-			if !found {
+			if match == nil {
 				proc.Errorf("fdisk: cannot open %s: No such file or directory", target)
 				return 1
 			}
+			selected = append(selected, match)
 		}
-	} else {
-		selected = disks
 	}
-
 	if !listMode {
 		proc.Errorf("fdisk: cannot operate interactively on %s: not a tty", targets[0])
 		return 1
 	}
-
-	for di := range selected {
-		disk := &selected[di]
+	for di, disk := range selected {
 		if di > 0 {
 			proc.Printf("\n")
 		}
-		secSize := disk.SectorSize
-		if secSize == 0 {
-			secSize = 512
-		}
-		proc.Printf("Disk %s: %s, %d bytes, %d sectors\n", disk.DevPath, disk.FdiskSize, disk.SizeBytes, disk.Sectors)
-		if disk.Model != "" {
-			proc.Printf("Disk model: %s\n", disk.Model)
-		}
-		proc.Printf("Units: sectors of 1 * 512 = 512 bytes\n")
-		proc.Printf("Sector size (logical/physical): %d bytes / %d bytes\n", secSize, secSize)
-		proc.Printf("I/O size (minimum/optimal): %d bytes / %d bytes\n", secSize, secSize)
-		parts := partsByDisk[disk.Name]
-		if disk.DiskID != "" {
-			proc.Printf("Disklabel type: gpt\n")
-			proc.Printf("Disk identifier: %s\n", disk.DiskID)
-		}
-		if len(parts) > 0 {
-			devW := len("Device")
-			for i := range parts {
-				if len(parts[i].DevPath) > devW {
-					devW = len(parts[i].DevPath)
-				}
-			}
-			proc.Printf("\n%-*s %10s %10s %10s %6s %s\n", devW, "Device", "Start", "End", "Sectors", "Size", "Type")
-			for i := range parts {
-				part := &parts[i]
-				proc.Printf("%-*s %10d %10d %10d %6s %s\n",
-					devW, part.DevPath, part.StartSector, part.EndSector, part.Sectors, part.SizeHuman, part.PartType)
-			}
-		}
+		printFdiskDisk(proc, disk, partsByDisk[disk.Name])
 	}
 	return 0
 }
@@ -845,51 +843,55 @@ func blkidTag(dev *DiskDevice, tag string) string {
 	}
 }
 
-// RunFindmnt implements util-linux findmnt(8).
-func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
-	var listMode, noHeadings, dfMode bool
-	var fsType string
-	var cols []string
-	var targets []string
-	for idx := 1; idx < len(proc.Args); idx++ {
-		arg := proc.Args[idx]
+type findmntOpts struct {
+	fsType     string
+	cols       []string
+	targets    []string
+	listMode   bool
+	noHeadings bool
+	dfMode     bool
+}
+
+func parseFindmntArgs(args []string) findmntOpts {
+	var opts findmntOpts
+	for idx := 1; idx < len(args); idx++ {
+		arg := args[idx]
 		switch {
 		case arg == "-l" || arg == "--list" || arg == "-r" || arg == "--raw":
-			listMode = true
+			opts.listMode = true
 		case arg == "-n" || arg == "--noheadings":
-			noHeadings = true
+			opts.noHeadings = true
 		case arg == "-D" || arg == "--df":
-			dfMode = true
-		case (arg == "-t" || arg == "--types") && idx+1 < len(proc.Args):
+			opts.dfMode = true
+		case (arg == "-t" || arg == "--types") && idx+1 < len(args):
 			idx++
-			fsType = proc.Args[idx]
-		case (arg == "-o" || arg == "--output") && idx+1 < len(proc.Args):
+			opts.fsType = args[idx]
+		case (arg == "-o" || arg == "--output") && idx+1 < len(args):
 			idx++
-			cols = parseColList(proc.Args[idx])
+			opts.cols = parseColList(args[idx])
 		case strings.HasPrefix(arg, "-"):
 			for ci := 1; ci < len(arg); ci++ {
 				switch arg[ci] {
 				case 'l', 'r':
-					listMode = true
+					opts.listMode = true
 				case 'n':
-					noHeadings = true
+					opts.noHeadings = true
 				case 'D':
-					dfMode = true
+					opts.dfMode = true
 				default:
 				}
 			}
 		default:
-			targets = append(targets, arg)
+			opts.targets = append(opts.targets, arg)
 		}
 	}
+	return opts
+}
 
-	if dfMode {
-		return findmntDf(proc, mounts, noHeadings)
-	}
-
+func filterFindmntMounts(mounts []MountInfo, opts findmntOpts) []MountInfo {
 	var filterTypes []string
-	if fsType != "" {
-		filterTypes = strings.Split(fsType, ",")
+	if opts.fsType != "" {
+		filterTypes = strings.Split(opts.fsType, ",")
 	}
 	var filtered []MountInfo
 	for i := range mounts {
@@ -897,11 +899,10 @@ func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
 		if len(filterTypes) > 0 && !slices.Contains(filterTypes, mnt.FSType) {
 			continue
 		}
-		if len(targets) > 0 {
+		if len(opts.targets) > 0 {
 			matched := false
-			for _, tgt := range targets {
-				clean := path.Clean(tgt)
-				if mnt.Mountpoint == clean || mnt.Device == tgt {
+			for _, tgt := range opts.targets {
+				if mnt.Mountpoint == path.Clean(tgt) || mnt.Device == tgt {
 					matched = true
 					break
 				}
@@ -912,18 +913,43 @@ func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
 		}
 		filtered = append(filtered, mnt)
 	}
-	if len(targets) > 0 && len(filtered) == 0 {
+	return filtered
+}
+
+func findmntCell(row *findmntRow, col string) string {
+	switch col {
+	case "TARGET":
+		return row.target
+	case "SOURCE":
+		return row.mnt.Device
+	case "FSTYPE":
+		return row.mnt.FSType
+	case "OPTIONS":
+		return row.mnt.Options
+	default:
+		return ""
+	}
+}
+
+// RunFindmnt implements util-linux findmnt(8).
+func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
+	opts := parseFindmntArgs(proc.Args)
+	if opts.dfMode {
+		return findmntDf(proc, mounts, opts.noHeadings)
+	}
+	filtered := filterFindmntMounts(mounts, opts)
+	if len(opts.targets) > 0 && len(filtered) == 0 {
 		return 1
 	}
 
+	cols := opts.cols
 	if len(cols) == 0 {
 		cols = []string{"TARGET", "SOURCE", "FSTYPE", "OPTIONS"}
 	}
-
 	var rows []findmntRow
-	if listMode || len(targets) > 0 || len(filterTypes) > 0 {
-		for _, mnt := range filtered {
-			rows = append(rows, findmntRow{mnt: mnt, target: mnt.Mountpoint})
+	if opts.listMode || len(opts.targets) > 0 || opts.fsType != "" {
+		for i := range filtered {
+			rows = append(rows, findmntRow{mnt: &filtered[i], target: filtered[i].Mountpoint})
 		}
 	} else {
 		rows = buildFindmntTree(filtered)
@@ -934,21 +960,10 @@ func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
 		widths[ci] = len(col)
 	}
 	grid := make([][]string, len(rows))
-	for ri, row := range rows {
+	for ri := range rows {
 		cells := make([]string, len(cols))
 		for ci, col := range cols {
-			var val string
-			switch col {
-			case "TARGET":
-				val = row.target
-			case "SOURCE":
-				val = row.mnt.Device
-			case "FSTYPE":
-				val = row.mnt.FSType
-			case "OPTIONS":
-				val = row.mnt.Options
-			default:
-			}
+			val := findmntCell(&rows[ri], col)
 			cells[ci] = val
 			if runeLen := len([]rune(val)); runeLen > widths[ci] {
 				widths[ci] = runeLen
@@ -970,7 +985,7 @@ func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
 		}
 		proc.Printf("%s\n", sb.String())
 	}
-	if !noHeadings {
+	if !opts.noHeadings {
 		printLine(cols)
 	}
 	for _, cells := range grid {
@@ -980,50 +995,47 @@ func RunFindmnt(proc *shell.Proc, mounts []MountInfo) int {
 }
 
 type findmntRow struct {
-	mnt    MountInfo
+	mnt    *MountInfo
 	target string
 }
 
 func buildFindmntTree(mounts []MountInfo) []findmntRow {
 	var root *MountInfo
-	var others []MountInfo
+	var others []*MountInfo
 	for i := range mounts {
 		if mounts[i].Mountpoint == "/" {
-			cp := mounts[i]
-			root = &cp
+			root = &mounts[i]
 		} else {
-			others = append(others, mounts[i])
+			others = append(others, &mounts[i])
 		}
 	}
 	if root == nil {
 		rows := make([]findmntRow, len(mounts))
 		for i := range mounts {
-			rows[i] = findmntRow{mnt: mounts[i], target: mounts[i].Mountpoint}
+			rows[i] = findmntRow{mnt: &mounts[i], target: mounts[i].Mountpoint}
 		}
 		return rows
 	}
 
-	// Build parent map by longest mountpoint prefix.
 	parentOf := make(map[string]string, len(others))
-	for i := range others {
-		mp := others[i].Mountpoint
+	for _, oth := range others {
+		mp := oth.Mountpoint
 		bestParent := "/"
-		for j := range others {
-			cand := others[j].Mountpoint
-			if cand != mp && strings.HasPrefix(mp, cand+"/") && len(cand) > len(bestParent) {
-				bestParent = cand
+		for _, cand := range others {
+			if cand.Mountpoint != mp && strings.HasPrefix(mp, cand.Mountpoint+"/") && len(cand.Mountpoint) > len(bestParent) {
+				bestParent = cand.Mountpoint
 			}
 		}
 		parentOf[mp] = bestParent
 	}
-	kids := make(map[string][]MountInfo)
-	for i := range others {
-		par := parentOf[others[i].Mountpoint]
-		kids[par] = append(kids[par], others[i])
+	kids := make(map[string][]*MountInfo)
+	for _, oth := range others {
+		par := parentOf[oth.Mountpoint]
+		kids[par] = append(kids[par], oth)
 	}
 
 	var rows []findmntRow
-	rows = append(rows, findmntRow{mnt: *root, target: "/"})
+	rows = append(rows, findmntRow{mnt: root, target: "/"})
 	var walk func(parent, indent string)
 	walk = func(parent, indent string) {
 		children := kids[parent]

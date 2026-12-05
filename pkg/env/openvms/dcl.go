@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -384,9 +385,9 @@ func (s *dclSession) evalLexical(call string) string {
 		}
 		switch item {
 		case "FREEBLOCKS":
-			return fmt.Sprintf("%d", d.freeBlks)
+			return strconv.Itoa(d.freeBlks)
 		case "MAXBLOCK":
-			return fmt.Sprintf("%d", d.maxBlks)
+			return strconv.Itoa(d.maxBlks)
 		case "VOLNAM":
 			return d.volLabel
 		case "MNT":
@@ -397,7 +398,7 @@ func (s *dclSession) evalLexical(call string) string {
 		case "DEVNAM":
 			return "_" + d.name
 		case "CLUSTER":
-			return fmt.Sprintf("%d", d.cluster)
+			return strconv.Itoa(d.cluster)
 		case "SHDW_MASTER":
 			if d.name == "DSA0:" {
 				return "TRUE"

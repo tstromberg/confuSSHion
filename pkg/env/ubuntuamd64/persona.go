@@ -17,7 +17,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
 	ensureDir(nodes, "/", 0o755, "root", "root", now)
 	for _, dir := range []string{
-		"/bin", "/boot", "/dev", "/dev/pts", "/dev/shm",
+		"/bin", "/boot", "/boot/efi", "/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/pts", "/dev/shm",
 		"/etc", "/etc/apt", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
 		"/home", "/home/ubuntu", "/home/mlops", "/home/mlops/.ssh", "/home/mchen", "/home/dpatel",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net",
@@ -25,10 +25,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/proc/sys/net", "/proc/sys/net/core", "/proc/sys/net/ipv4",
 		"/proc/sys/net/ipv6", "/proc/sys/net/ipv6/conf", "/proc/sys/net/ipv6/conf/all",
 		"/root", "/root/.ssh", "/run", "/run/sshd", "/sbin", "/srv", "/srv/models",
-		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme1n1",
+		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device",
+		"/sys/block/nvme1n1", "/sys/block/nvme1n1/device",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
 		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0",
-		"/sys/bus/pci/devices/0000:02:00.0",
+		"/sys/bus/pci/devices/0000:02:00.0", "/sys/bus/pci/devices/0000:03:00.0",
+		"/sys/bus/pci/devices/0000:04:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id",
 		"/sys/class/net", "/sys/class/net/eno1",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
@@ -45,7 +47,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		switch dir {
 		case "/tmp", "/var/tmp", "/dev/shm":
 			mode = fs.ModeSticky | 0o777
-		case "/root", "/root/.ssh":
+		case "/root", "/root/.ssh", "/boot/efi":
 			mode = 0o700
 		case "/home/ubuntu":
 			owner, group = "ubuntu", "ubuntu"
@@ -86,11 +88,42 @@ func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 		{"/dev/nvidia0", 0o666, 195, 0},
 		{"/dev/nvidiactl", 0o666, 195, 255},
 		{"/dev/nvidia-uvm", 0o666, 510, 0},
+		{"/dev/nvme0", 0o600, 242, 0},
+		{"/dev/nvme1", 0o600, 242, 1},
 	} {
 		nodes[dev.path] = &vfs.Node{
 			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
 			MTime: mtime, Major: dev.major, Minor: dev.minor,
 		}
+	}
+	for _, dev := range []struct {
+		path  string
+		major int
+		minor int
+	}{
+		{"/dev/nvme0n1", 259, 0},
+		{"/dev/nvme0n1p1", 259, 1},
+		{"/dev/nvme0n1p2", 259, 2},
+		{"/dev/nvme1n1", 259, 3},
+		{"/dev/nvme1n1p1", 259, 4},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | 0o660, Owner: "root", Group: "disk",
+			MTime: mtime, Major: dev.major, Minor: dev.minor,
+		}
+	}
+	for _, link := range [][2]string{
+		{"/dev/disk/by-uuid/A1B2-C3D4", "../../nvme0n1p1"},
+		{"/dev/disk/by-uuid/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "../../nvme0n1p2"},
+		{"/dev/disk/by-uuid/88d1e420-1c7a-4b92-9f11-4c22e81b9a03", "../../nvme1n1p1"},
+	} {
+		nodes[link[0]] = &vfs.Node{
+			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+			MTime: mtime, Target: link[1], Size: int64(len(link[1])),
+		}
+	}
+	nodes["/swap.img"] = &vfs.Node{
+		Mode: 0o600, Owner: "root", Group: "root", MTime: mtime, Size: 8 << 30,
 	}
 }
 
@@ -137,6 +170,16 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/cmdline",
 		"BOOT_IMAGE=/boot/vmlinuz-"+kernelRelease+
 			" root=UUID=a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d ro quiet\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/mounts", ubuntuProcMounts(), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/partitions", ubuntuProcPartitions(), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/swaps",
+		"Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"+
+			"/swap.img                               file\t\t8388604\t\t0\t\t-2\n",
+		0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/filesystems",
+		"nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup\n"+
+			"nodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\toverlay\n\text4\n\tvfat\n",
 		0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/modules",
 		"nvidia_uvm 1843200 0 - Live 0xffffffffc1420000 (POE)\n"+
@@ -185,6 +228,18 @@ func (*Env) populateSys(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/vendor", "0x144d\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/device", "0xa80a\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/sys/bus/pci/devices/0000:02:00.0/class", "0x010802\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:03:00.0/vendor", "0x8086\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:03:00.0/device", "0x15f3\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:03:00.0/class", "0x020000\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:04:00.0/vendor", "0x144d\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:04:00.0/device", "0xa80a\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/bus/pci/devices/0000:04:00.0/class", "0x010802\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme0n1/size", "2000409264\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme0n1/rotational", "0\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme0n1/device/model", "SAMSUNG MZVL21T0HCLR-00B00\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme1n1/size", "3907029168\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme1n1/rotational", "0\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/sys/block/nvme1n1/device/model", "SAMSUNG MZVL22T0HBLB-00B00\n", 0o444, "root", "root", mtime)
 }
 
 func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -327,9 +382,9 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"sha256sum", "sha512sum", "sha1sum", "md5sum", "base64", "openssl",
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq", "cut", "tr", "sed", "awk",
 		"date", "whoami", "logname", "groups", "getent", "crontab", "man", "apropos", "whatis",
-		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsmod",
+		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
-		"who", "w", "last", "id", "stat", "ls", "df", "mount", "chattr", "lsattr",
+		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",
 		"nvidia-smi", "docker", "python3", "wget", "curl", "scp", "ssh", "telnet", "nc",
@@ -337,6 +392,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	install("/usr/local/cuda/bin", []string{"nvcc"})
 	install("/usr/sbin", []string{
 		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"fdisk", "blkid", "swapon",
 		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel", "delgroup",
 		"iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore",
 		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init",

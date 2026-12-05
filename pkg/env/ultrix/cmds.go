@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdSetld, "/etc/setld")
 	reg(cmdPstat, "/etc/pstat")
 	reg(cmdVmstat, "/usr/ucb/vmstat")
+	reg(cmdIostat, "/usr/bin/iostat", "/usr/ucb/iostat")
+	reg(cmdChpt, "/etc/chpt")
+	reg(cmdRzdisk, "/etc/rzdisk")
+	reg(cmdDmesg, "/etc/dmesg")
+	reg(cmdSwapon, "/etc/swapon")
 	reg(e.cmdUptime, "/usr/ucb/uptime")
 	reg(e.cmdW, "/usr/ucb/w")
 	reg(cmdWho, "/bin/who")
@@ -44,6 +50,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPs, "/bin/ps")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/etc/mount")
+	reg(cmdUmount, "/etc/umount")
 	reg(e.cmdIfconfig, "/etc/ifconfig")
 	reg(e.cmdRoute, "/etc/route")
 	reg(e.cmdNetstat, "/usr/ucb/netstat")
@@ -159,7 +166,207 @@ func cmdSetld(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPstat(_ context.Context, p *shell.Proc) int {
+	showTables := false
+	showSwap := false
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		if strings.Contains(arg, "T") {
+			showTables = true
+		}
+		if strings.Contains(arg, "s") {
+			showSwap = true
+		}
+	}
+	if showTables {
+		p.Printf(" 42/128  files\n")
+		p.Printf(" 78/240  gnode\n")
+		p.Printf(" 18/96   processes\n")
+		p.Printf("12840/48128 swap\n")
+		if !showSwap {
+			return 0
+		}
+	}
 	p.Printf("48128k allocated, 12840k used, 35288k available\n")
+	return 0
+}
+
+func cmdIostat(_ context.Context, p *shell.Proc) int {
+	var nums []int
+	for _, arg := range p.Args[1:] {
+		if n, err := strconv.Atoi(arg); err == nil && n > 0 {
+			nums = append(nums, n)
+		}
+	}
+	samples := 1
+	if len(nums) >= 2 {
+		samples = min(nums[1], 10)
+	}
+	p.Printf("      tty           rz0             cpu\n")
+	p.Printf(" tin tout  bps tps msps  us ni sy id\n")
+	for i := range samples {
+		if i == 0 {
+			p.Printf("   0    4    8   2  0.0   1  0  2 97\n")
+		} else {
+			p.Printf("   0    2    4   1  0.0   0  0  1 99\n")
+		}
+	}
+	return 0
+}
+
+func cmdChpt(_ context.Context, p *shell.Proc) int {
+	queryOnly := false
+	modifying := false
+	var target string
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if strings.Contains(arg, "q") {
+				queryOnly = true
+			}
+			if strings.ContainsAny(arg, "pdav") {
+				modifying = true
+			}
+			continue
+		}
+		if target == "" {
+			target = arg
+		}
+	}
+	if target == "" {
+		p.Errorf("usage: chpt [-q | -d | -p<part> <offset> <size>] <raw_device>")
+		return 1
+	}
+	if modifying && !queryOnly && p.Sh.FS.User != "root" {
+		p.Errorf("chpt: %s: Permission denied", target)
+		return 1
+	}
+	abs := p.Abs(target)
+	if _, err := p.Sh.FS.Stat(abs); err != nil {
+		p.Errorf("chpt: %s: No such file or directory", target)
+		return 1
+	}
+	if !strings.HasPrefix(path.Base(abs), "rrz0") && !strings.HasPrefix(path.Base(abs), "rz0") {
+		p.Errorf("chpt: %s: Not a SCSI disk device", target)
+		return 1
+	}
+	p.Printf("%s\n", target)
+	p.Printf("Current partition table:\n")
+	p.Printf("partition     bottom        top       size    overlap\n")
+	p.Printf("    a              0      65535      65536    c\n")
+	p.Printf("    b          65536     161791      96256    c\n")
+	p.Printf("    c              0     832535     832536    a,b,g\n")
+	p.Printf("    d              0          0          0\n")
+	p.Printf("    e              0          0          0\n")
+	p.Printf("    f              0          0          0\n")
+	p.Printf("    g         161792     832535     670744    c\n")
+	p.Printf("    h              0          0          0\n")
+	return 0
+}
+
+func cmdRzdisk(_ context.Context, p *shell.Proc) int {
+	showGeom := false
+	showInq := false
+	var target string
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if strings.Contains(arg, "g") {
+				showGeom = true
+			}
+			if strings.Contains(arg, "i") {
+				showInq = true
+			}
+			continue
+		}
+		if arg == "current" || arg == "default" || arg == "saved" || arg == "changeable" {
+			continue
+		}
+		target = arg
+	}
+	if target == "" {
+		p.Errorf("usage: rzdisk [-g | -i | -c | -f | -r | -s] <raw_device>")
+		return 1
+	}
+	abs := p.Abs(target)
+	if _, err := p.Sh.FS.Stat(abs); err != nil {
+		p.Errorf("rzdisk: cannot open %s: No such file or directory", target)
+		return 1
+	}
+	if showInq && !showGeom {
+		p.Printf("Inquiry data for %s:\n", target)
+		p.Printf("  Device type:      0 (Direct-Access)\n")
+		p.Printf("  Vendor ID:        DEC\n")
+		p.Printf("  Product ID:       RZ25     (C) DEC\n")
+		p.Printf("  Firmware rev:     0700\n")
+		return 0
+	}
+	p.Printf("Disk geometry for %s (DEC RZ25):\n", target)
+	p.Printf("Number of cylinders:            1492\n")
+	p.Printf("Number of heads:                   9\n")
+	p.Printf("Sectors per track:                62\n")
+	p.Printf("Bytes per sector:                512\n")
+	p.Printf("Total logical blocks:         832536\n")
+	return 0
+}
+
+func cmdDmesg(_ context.Context, p *shell.Proc) int {
+	data, err := p.Sh.FS.ReadFile("/usr/adm/messages")
+	if err != nil {
+		p.Errorf("dmesg: cannot open /usr/adm/messages")
+		return 1
+	}
+	_, _ = p.Stdout.Write(data) //nolint:errcheck // stdout writes ignore pipe errors
+	return 0
+}
+
+func cmdSwapon(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("swapon: permission denied")
+		return 1
+	}
+	if len(p.Args) < 2 {
+		p.Errorf("usage: swapon [-a] [name ...]")
+		return 1
+	}
+	if slices.Contains(p.Args[1:], "-a") {
+		p.Printf("Adding /dev/rz0b as swap device\n")
+		return 0
+	}
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if _, err := p.Sh.FS.Stat(p.Abs(arg)); err != nil {
+			p.Errorf("swapon: %s: No such file or directory", arg)
+			return 1
+		}
+		p.Printf("Adding %s as swap device\n", arg)
+	}
+	return 0
+}
+
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("umount: must be super-user")
+		return 1
+	}
+	if len(p.Args) < 2 {
+		p.Errorf("usage: umount [-a] [special | node]")
+		return 1
+	}
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		switch arg {
+		case "/", "/usr", "/dev/rz0a", "/dev/rz0g":
+			p.Errorf("umount: %s: Device busy", arg)
+			return 1
+		default:
+			p.Errorf("umount: %s: not currently mounted", arg)
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -214,19 +421,29 @@ func cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
+	showInodes := false
 	for _, arg := range p.Args[1:] {
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			continue
 		}
 		for _, ch := range arg[1:] {
 			switch ch {
-			case 'i', 't':
+			case 'i':
+				showInodes = true
+			case 't':
 			default:
 				// Authentic ULTRIX 4.5 df rejects GNU -h!
 				p.Errorf("df: illegal option -- %c\nusage: df [ -i ] [ -t type ] [ file | file_system ... ]", ch)
 				return 1
 			}
 		}
+	}
+	if showInodes {
+		p.Printf("Filesystem      Total    kbytes  kbytes  %%     iused   ifree  %%iused\n")
+		p.Printf("node            kbytes   used    free    used  inodes  inodes inodes Mounted on\n")
+		p.Printf("/dev/rz0a        31671   18420   10084    65%%    2140   14244    13%% /\n")
+		p.Printf("/dev/rz0g       324180  142810  148952    49%%   18420  145420    11%% /usr\n")
+		return 0
 	}
 	// Classic two-line ULTRIX 4.5 df header.
 	p.Printf("Filesystem      Total    kbytes  kbytes  %%\n")

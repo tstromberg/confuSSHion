@@ -3,6 +3,7 @@ package openbsdarm64
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -53,13 +54,14 @@ var openbsdMounts = []openbsdMountRow{
 
 func matchOpenBSDMount(absPath string) openbsdMountRow {
 	best := openbsdMounts[0]
-	for _, row := range openbsdMounts {
+	for idx := range openbsdMounts {
+		row := &openbsdMounts[idx]
 		if row.mountpoint == "/" {
 			continue
 		}
 		if absPath == row.mountpoint || strings.HasPrefix(absPath, row.mountpoint+"/") {
 			if len(row.mountpoint) > len(best.mountpoint) {
-				best = row
+				best = *row
 			}
 		}
 	}
@@ -106,17 +108,20 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 	switch unit {
 	case "h":
 		proc.Printf("Filesystem     Size    Used   Avail Capacity  Mounted on\n")
-		for _, row := range rows {
+		for idx := range rows {
+			row := &rows[idx]
 			proc.Printf("%-11s %7s %7s %7s %6s    %s\n", row.dev, row.humanSize, row.humanUsed, row.humanAvail, row.capPct, row.mountpoint)
 		}
 	case "k":
 		proc.Printf("Filesystem  1K-blocks      Used     Avail Capacity  Mounted on\n")
-		for _, row := range rows {
+		for idx := range rows {
+			row := &rows[idx]
 			proc.Printf("%-11s %9d %9d %9d %6s    %s\n", row.dev, row.sizeK, row.usedK, row.availK, row.capPct, row.mountpoint)
 		}
 	default:
 		proc.Printf("Filesystem  512-blocks      Used     Avail Capacity  Mounted on\n")
-		for _, row := range rows {
+		for idx := range rows {
+			row := &rows[idx]
 			proc.Printf("%-11s %10d %9d %9d %6s    %s\n", row.dev, row.sizeK*2, row.usedK*2, row.availK*2, row.capPct, row.mountpoint)
 		}
 	}
@@ -124,7 +129,8 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 }
 
 func cmdMount(_ context.Context, proc *shell.Proc) int {
-	for _, row := range openbsdMounts {
+	for idx := range openbsdMounts {
+		row := &openbsdMounts[idx]
 		proc.Printf("%s on %s type ffs (%s)\n", row.dev, row.mountpoint, row.mountOpts)
 	}
 	return 0
@@ -212,7 +218,7 @@ func cmdDisklabel(_ context.Context, proc *shell.Proc) int {
 	proc.Printf("16 partitions:\n")
 	proc.Printf("#                size           offset  fstype [fsize bsize   cpg]\n")
 	for _, part := range openbsdSD0Parts {
-		szStr := fmt.Sprintf("%d", part.sectors)
+		szStr := strconv.FormatInt(part.sectors, 10)
 		switch {
 		case human:
 			szStr = part.humanSize

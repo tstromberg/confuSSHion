@@ -2,8 +2,8 @@ package freebsdamd64
 
 import (
 	"context"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -133,7 +133,7 @@ var freebsdZFSSnapshots = []zfsDataset{
 	},
 }
 
-func zfsDatasetProp(ds zfsDataset, prop string) (string, string, bool) {
+func zfsDatasetProp(ds *zfsDataset, prop string) (val, source string, ok bool) {
 	switch prop {
 	case "name":
 		return ds.name, "-", true
@@ -248,9 +248,9 @@ func cmdZfsList(proc *shell.Proc, args []string) int {
 		var filtered []zfsDataset
 		for _, tgt := range targets {
 			found := false
-			for _, row := range rows {
-				if row.name == tgt {
-					filtered = append(filtered, row)
+			for idx := range rows {
+				if rows[idx].name == tgt {
+					filtered = append(filtered, rows[idx])
 					found = true
 				}
 			}
@@ -264,13 +264,14 @@ func cmdZfsList(proc *shell.Proc, args []string) int {
 
 	if !noHeader && len(cols) == 5 && cols[0] == "name" && cols[1] == "used" && cols[2] == "avail" && cols[3] == "refer" && cols[4] == "mountpoint" {
 		nameWidth := 20
-		for _, row := range rows {
-			if len(row.name)+2 > nameWidth {
-				nameWidth = len(row.name) + 2
+		for idx := range rows {
+			if len(rows[idx].name)+2 > nameWidth {
+				nameWidth = len(rows[idx].name) + 2
 			}
 		}
 		proc.Printf("%-*s %5s  %5s  %5s  %s\n", nameWidth, "NAME", "USED", "AVAIL", "REFER", "MOUNTPOINT")
-		for _, row := range rows {
+		for idx := range rows {
+			row := &rows[idx]
 			proc.Printf("%-*s %5s  %5s  %5s  %s\n", nameWidth, row.name, row.used, row.avail, row.refer, row.mountpoint)
 		}
 		return 0
@@ -283,14 +284,14 @@ func cmdZfsList(proc *shell.Proc, args []string) int {
 		}
 		proc.Printf("%s\n", strings.Join(headers, "\t"))
 	}
-	for _, row := range rows {
+	for idx := range rows {
 		vals := make([]string, len(cols))
-		for idx, col := range cols {
-			val, _, ok := zfsDatasetProp(row, strings.ToLower(col))
+		for cIdx, col := range cols {
+			val, _, ok := zfsDatasetProp(&rows[idx], strings.ToLower(col))
 			if !ok {
 				val = "-"
 			}
-			vals[idx] = val
+			vals[cIdx] = val
 		}
 		proc.Printf("%s\n", strings.Join(vals, "\t"))
 	}
@@ -322,7 +323,10 @@ func cmdZfsGet(proc *shell.Proc, args []string) int {
 	propSpec := pos[0]
 	var props []string
 	if propSpec == "all" {
-		props = []string{"type", "used", "available", "referenced", "mountpoint", "canmount", "compression", "atime", "quota", "recordsize", "checksum"}
+		props = []string{
+			"type", "used", "available", "referenced", "mountpoint",
+			"canmount", "compression", "atime", "quota", "recordsize", "checksum",
+		}
 	} else {
 		props = strings.Split(propSpec, ",")
 	}
@@ -333,9 +337,9 @@ func cmdZfsGet(proc *shell.Proc, args []string) int {
 		rows = nil
 		for _, tgt := range pos[1:] {
 			found := false
-			for _, candidate := range allRows {
-				if candidate.name == tgt {
-					rows = append(rows, candidate)
+			for idx := range allRows {
+				if allRows[idx].name == tgt {
+					rows = append(rows, allRows[idx])
 					found = true
 					break
 				}
@@ -350,7 +354,8 @@ func cmdZfsGet(proc *shell.Proc, args []string) int {
 	if !noHeader {
 		proc.Printf("%-24s %-14s %-16s %s\n", "NAME", "PROPERTY", "VALUE", "SOURCE")
 	}
-	for _, row := range rows {
+	for idx := range rows {
+		row := &rows[idx]
 		for _, prop := range props {
 			val, src, ok := zfsDatasetProp(row, strings.ToLower(prop))
 			if !ok {
@@ -485,7 +490,7 @@ func cmdZpoolHistory(proc *shell.Proc, args []string) int {
 	return 0
 }
 
-func selectNVMeDisks(args []string) ([]nvmeDisk, string) {
+func selectNVMeDisks(args []string) (disks []nvmeDisk, badName string) {
 	var selected []nvmeDisk
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
@@ -493,9 +498,9 @@ func selectNVMeDisks(args []string) ([]nvmeDisk, string) {
 		}
 		clean := strings.TrimPrefix(arg, "/dev/")
 		matched := false
-		for _, disk := range freebsdNVMeDisks {
-			if disk.name == clean {
-				selected = append(selected, disk)
+		for idx := range freebsdNVMeDisks {
+			if freebsdNVMeDisks[idx].name == clean {
+				selected = append(selected, freebsdNVMeDisks[idx])
 				matched = true
 				break
 			}
@@ -524,7 +529,8 @@ func cmdGpart(_ context.Context, proc *shell.Proc) int {
 		return runGpartList(proc, args)
 	case "status":
 		proc.Printf("  Name  Status  Components\n")
-		for _, disk := range freebsdNVMeDisks {
+		for idx := range freebsdNVMeDisks {
+			disk := &freebsdNVMeDisks[idx]
 			proc.Printf("%sp1      OK  %s\n", disk.name, disk.name)
 			proc.Printf("%sp2      OK  %s\n", disk.name, disk.name)
 			proc.Printf("%sp3      OK  %s\n", disk.name, disk.name)
@@ -554,7 +560,8 @@ func runGpartShow(proc *shell.Proc, args []string) int {
 		proc.Errorf("gpart: No such geom: %s.", bad)
 		return 1
 	}
-	for idx, disk := range disks {
+	for idx := range disks {
+		disk := &disks[idx]
 		if idx > 0 {
 			proc.Printf("\n")
 		}
@@ -584,7 +591,8 @@ func runGpartList(proc *shell.Proc, args []string) int {
 		proc.Errorf("gpart: No such geom: %s.", bad)
 		return 1
 	}
-	for idx, disk := range disks {
+	for idx := range disks {
+		disk := &disks[idx]
 		if idx > 0 {
 			proc.Printf("\n")
 		}
@@ -672,7 +680,8 @@ func cmdGeom(_ context.Context, proc *shell.Proc) int {
 				proc.Errorf("geom: Class 'DISK' does not have a geom named '%s'.", bad)
 				return 1
 			}
-			for idx, disk := range disks {
+			for idx := range disks {
+				disk := &disks[idx]
 				if idx > 0 {
 					proc.Printf("\n")
 				}
@@ -692,8 +701,8 @@ func cmdGeom(_ context.Context, proc *shell.Proc) int {
 			return 0
 		case "status":
 			proc.Printf("Name  Status  Components\n")
-			for _, disk := range freebsdNVMeDisks {
-				proc.Printf("%s     N/A  N/A\n", disk.name)
+			for idx := range freebsdNVMeDisks {
+				proc.Printf("%s     N/A  N/A\n", freebsdNVMeDisks[idx].name)
 			}
 			return 0
 		default:
@@ -723,7 +732,8 @@ func cmdNvmecontrol(_ context.Context, proc *shell.Proc) int {
 	}
 	switch proc.Args[1] {
 	case "devlist":
-		for _, disk := range freebsdNVMeDisks {
+		for idx := range freebsdNVMeDisks {
+			disk := &freebsdNVMeDisks[idx]
 			proc.Printf(" %s: INTEL SSDPE2KX010T8\n", disk.ctrl)
 			proc.Printf("    %s (953869MB)\n", disk.ns)
 		}
@@ -734,7 +744,8 @@ func cmdNvmecontrol(_ context.Context, proc *shell.Proc) int {
 			return 1
 		}
 		target := strings.TrimPrefix(proc.Args[2], "/dev/")
-		for _, disk := range freebsdNVMeDisks {
+		for idx := range freebsdNVMeDisks {
+			disk := &freebsdNVMeDisks[idx]
 			if target == disk.ctrl {
 				proc.Printf("Controller Capabilities/Features\n")
 				proc.Printf("================================\n")
@@ -850,8 +861,8 @@ func cmdFdisk(_ context.Context, proc *shell.Proc) int {
 	}
 	clean := strings.TrimPrefix(devPath, "/dev/")
 	valid := false
-	for _, disk := range freebsdNVMeDisks {
-		if disk.name == clean {
+	for idx := range freebsdNVMeDisks {
+		if freebsdNVMeDisks[idx].name == clean {
 			valid = true
 			break
 		}
@@ -956,13 +967,14 @@ var freebsdMounts = []freebsdMountRow{
 
 func matchFreeBSDMount(absPath string) freebsdMountRow {
 	best := freebsdMounts[0]
-	for _, row := range freebsdMounts {
+	for idx := range freebsdMounts {
+		row := &freebsdMounts[idx]
 		if row.mountpoint == "/" {
 			continue
 		}
 		if absPath == row.mountpoint || strings.HasPrefix(absPath, row.mountpoint+"/") {
 			if len(row.mountpoint) > len(best.mountpoint) {
-				best = row
+				best = *row
 			}
 		}
 	}
@@ -1031,27 +1043,28 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 	} else {
 		proc.Printf("%-18s %11s %10s %10s Capacity  Mounted on\n", "Filesystem", sizeHdr, "Used", "Avail")
 	}
-	for _, row := range rows {
+	for idx := range rows {
+		row := &rows[idx]
 		var szStr, usedStr, availStr string
 		switch unit {
 		case "h":
 			szStr, usedStr, availStr = row.humanSize, row.humanUsed, row.humanAvail
 		case "k":
-			szStr = fmt.Sprintf("%d", row.sizeK)
-			usedStr = fmt.Sprintf("%d", row.usedK)
-			availStr = fmt.Sprintf("%d", row.availK)
+			szStr = strconv.FormatInt(row.sizeK, 10)
+			usedStr = strconv.FormatInt(row.usedK, 10)
+			availStr = strconv.FormatInt(row.availK, 10)
 		case "m":
-			szStr = fmt.Sprintf("%d", row.sizeK/1024)
-			usedStr = fmt.Sprintf("%d", row.usedK/1024)
-			availStr = fmt.Sprintf("%d", row.availK/1024)
+			szStr = strconv.FormatInt(row.sizeK/1024, 10)
+			usedStr = strconv.FormatInt(row.usedK/1024, 10)
+			availStr = strconv.FormatInt(row.availK/1024, 10)
 		case "g":
-			szStr = fmt.Sprintf("%d", row.sizeK/(1024*1024))
-			usedStr = fmt.Sprintf("%d", row.usedK/(1024*1024))
-			availStr = fmt.Sprintf("%d", row.availK/(1024*1024))
+			szStr = strconv.FormatInt(row.sizeK/(1024*1024), 10)
+			usedStr = strconv.FormatInt(row.usedK/(1024*1024), 10)
+			availStr = strconv.FormatInt(row.availK/(1024*1024), 10)
 		default:
-			szStr = fmt.Sprintf("%d", row.sizeK*2)
-			usedStr = fmt.Sprintf("%d", row.usedK*2)
-			availStr = fmt.Sprintf("%d", row.availK*2)
+			szStr = strconv.FormatInt(row.sizeK*2, 10)
+			usedStr = strconv.FormatInt(row.usedK*2, 10)
+			availStr = strconv.FormatInt(row.availK*2, 10)
 		}
 		if showType {
 			proc.Printf("%-18s %-6s %11s %10s %10s %7s   %s\n", row.fsName, row.fsType, szStr, usedStr, availStr, row.capPct, row.mountpoint)
@@ -1063,7 +1076,8 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 }
 
 func cmdMount(_ context.Context, proc *shell.Proc) int {
-	for _, row := range freebsdMounts {
+	for idx := range freebsdMounts {
+		row := &freebsdMounts[idx]
 		proc.Printf("%s on %s (%s)\n", row.fsName, row.mountpoint, row.mountOpts)
 	}
 	return 0

@@ -42,8 +42,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdNproc, "/usr/bin/nproc")
 	reg(cmdLscpu, "/usr/bin/lscpu")
-	reg(cmdLsblk, "/usr/bin/lsblk")
-	reg(cmdLspci, "/usr/bin/lspci")
+	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
+	reg(cmdLspci, "/usr/bin/lspci", "/bin/lspci")
+	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
+	reg(cmdFdisk, "/usr/bin/fdisk", "/usr/sbin/fdisk", "/sbin/fdisk")
+	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
+	reg(cmdFindmnt, "/usr/bin/findmnt", "/bin/findmnt")
+	reg(cmdSwapon, "/usr/bin/swapon", "/usr/sbin/swapon", "/sbin/swapon")
+	reg(cmdZramctl, "/usr/bin/zramctl", "/usr/sbin/zramctl", "/sbin/zramctl")
+	reg(cmdPvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
+	reg(cmdVgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
+	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(cmdDmidecode, "/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
@@ -192,20 +201,275 @@ func cmdLscpu(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func fedoraDisks() []debianriscv.DiskDevice {
+	return []debianriscv.DiskDevice{
+		{
+			Name:      "nvme0n1",
+			DevPath:   "/dev/nvme0n1",
+			Model:     "Micron_7450_MTFDKBA480TFR",
+			DiskID:    "A0B1C2D3-1111-4222-8333-010203040500",
+			Type:      "disk",
+			SizeHuman: "465.8G",
+			FdiskSize: "465.76 GiB",
+			SizeBytes: 500107862016,
+			Sectors:   976773168,
+			Major:     259,
+			Minor:     0,
+			IsDisk:    true,
+		},
+		{
+			Name:        "nvme0n1p1",
+			DevPath:     "/dev/nvme0n1p1",
+			Parent:      "nvme0n1",
+			FSType:      "vfat",
+			UUID:        "8F2A-4C19",
+			PartUUID:    "a0b1c2d3-1111-4222-8333-010203040501",
+			PartLabel:   "EFI System Partition",
+			Type:        "part",
+			PartType:    "EFI System",
+			Mountpoint:  "/boot/efi",
+			SizeHuman:   "600M",
+			FSAvail:     "592M",
+			FSUsePct:    "2%",
+			BlockSize:   "512",
+			SizeBytes:   629145600,
+			StartSector: 2048,
+			EndSector:   1230847,
+			Sectors:     1228800,
+			Major:       259,
+			Minor:       1,
+		},
+		{
+			Name:        "nvme0n1p2",
+			DevPath:     "/dev/nvme0n1p2",
+			Parent:      "nvme0n1",
+			FSType:      "ext4",
+			UUID:        "64e19a8c-3b12-4d7e-a890-1c2b3d4e5f6a",
+			PartUUID:    "a0b1c2d3-1111-4222-8333-010203040502",
+			Type:        "part",
+			PartType:    "Linux extended boot",
+			Mountpoint:  "/boot",
+			SizeHuman:   "1G",
+			FSAvail:     "623M",
+			FSUsePct:    "32%",
+			BlockSize:   "4096",
+			SizeBytes:   1073741824,
+			StartSector: 1230848,
+			EndSector:   3327999,
+			Sectors:     2097152,
+			Major:       259,
+			Minor:       2,
+		},
+		{
+			Name:        "nvme0n1p3",
+			DevPath:     "/dev/nvme0n1p3",
+			Parent:      "nvme0n1",
+			FSType:      "LVM2_member",
+			UUID:        "kL9mN0-pQ1r-S2tU-3vW4-xY5z-6A7B-cD8eF9",
+			PartUUID:    "a0b1c2d3-1111-4222-8333-010203040503",
+			Type:        "part",
+			PartType:    "Linux LVM",
+			SizeHuman:   "464.2G",
+			SizeBytes:   498403901440,
+			StartSector: 3328000,
+			EndSector:   976773119,
+			Sectors:     973445120,
+			Major:       259,
+			Minor:       3,
+		},
+		{
+			Name:       "fedora-root",
+			DevPath:    "/dev/mapper/fedora-root",
+			Parent:     "nvme0n1p3",
+			FSType:     "xfs",
+			UUID:       "9b4c2d10-7e3a-4f8b-9c12-3d4e5f6a7b8c",
+			Type:       "lvm",
+			Mountpoint: "/",
+			SizeHuman:  "450G",
+			FdiskSize:  "450 GiB",
+			FSAvail:    "408G",
+			FSUsePct:   "10%",
+			BlockSize:  "512",
+			SizeBytes:  483183820800,
+			Sectors:    943718400,
+			Major:      253,
+			Minor:      0,
+			IsDisk:     true,
+		},
+		{
+			Name:       "zram0",
+			DevPath:    "/dev/zram0",
+			FSType:     "swap",
+			Label:      "zram0",
+			UUID:       "7c3e9a10-4b2d-4e8f-a1b2-9c8d7e6f5a4b",
+			Type:       "disk",
+			Mountpoint: "[SWAP]",
+			SizeHuman:  "8G",
+			FdiskSize:  "8 GiB",
+			SizeBytes:  8589934592,
+			Sectors:    16777216,
+			SectorSize: 4096,
+			Major:      252,
+			Minor:      0,
+			IsDisk:     true,
+		},
+	}
+}
+
+func fedoraMounts() []debianriscv.MountInfo {
+	return []debianriscv.MountInfo{
+		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
+		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
+		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
+		{
+			Device: "/dev/mapper/fedora-root", Mountpoint: "/", FSType: "xfs",
+			Options: "rw,seclabel,relatime,attr2,inode64,logbufs=8,logbsize=32k,noquota",
+			SizeKB:  471859200, UsedKB: 44040192, AvailKB: 427819008,
+		},
+		{
+			Device: "devtmpfs", Mountpoint: "/dev", FSType: "devtmpfs",
+			Options: "rw,seclabel,nosuid,size=16401408k,nr_inodes=4100352,mode=755",
+			SizeKB:  16401408, UsedKB: 0, AvailKB: 16401408,
+		},
+		{Device: "devpts", Mountpoint: "/dev/pts", FSType: "devpts", Options: "rw,seclabel,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000"},
+		{
+			Device: "tmpfs", Mountpoint: "/dev/shm", FSType: "tmpfs",
+			Options: "rw,seclabel,nosuid,nodev",
+			SizeKB:  16421320, UsedKB: 0, AvailKB: 16421320,
+		},
+		{
+			Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs",
+			Options: "rw,seclabel,nosuid,nodev,size=6568528k,nr_inodes=819200,mode=755",
+			SizeKB:  6568528, UsedKB: 1536, AvailKB: 6566992,
+		},
+		{
+			Device: "tmpfs", Mountpoint: "/tmp", FSType: "tmpfs",
+			Options: "rw,seclabel,nosuid,nodev",
+			SizeKB:  16421320, UsedKB: 1228, AvailKB: 16420092,
+		},
+		{
+			Device: "/dev/nvme0n1p2", Mountpoint: "/boot", FSType: "ext4",
+			Options: "rw,seclabel,relatime",
+			SizeKB:  996780, UsedKB: 290816, AvailKB: 637952,
+		},
+		{
+			Device: "/dev/nvme0n1p1", Mountpoint: "/boot/efi", FSType: "vfat",
+			Options: "rw,relatime,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=winnt,errors=remount-ro",
+			SizeKB:  613184, UsedKB: 7168, AvailKB: 606016,
+		},
+	}
+}
+
+func fedoraProcMounts() string     { return debianriscv.FormatProcMounts(fedoraMounts()) }
+func fedoraProcPartitions() string { return debianriscv.FormatProcPartitions(fedoraDisks()) }
+
 func cmdLsblk(_ context.Context, p *shell.Proc) int {
-	p.Printf("NAME              MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS\n")
-	p.Printf("nvme0n1           259:0    0 465.8G  0 disk \n")
-	p.Printf("├─nvme0n1p1       259:1    0   600M  0 part /boot/efi\n")
-	p.Printf("├─nvme0n1p2       259:2    0     1G  0 part /boot\n")
-	p.Printf("└─nvme0n1p3       259:3    0 464.2G  0 part \n")
-	p.Printf("  └─fedora-root   253:0    0   450G  0 lvm  /\n")
+	return debianriscv.RunLsblk(p, fedoraDisks())
+}
+
+func cmdFdisk(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunFdisk(p, fedoraDisks())
+}
+
+func cmdBlkid(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunBlkid(p, fedoraDisks())
+}
+
+func cmdFindmnt(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunFindmnt(p, fedoraMounts())
+}
+
+func cmdSwapon(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunSwapon(p)
+}
+
+func cmdZramctl(_ context.Context, p *shell.Proc) int {
+	p.Printf("NAME       ALGORITHM DISKSIZE DATA COMPR TOTAL STREAMS MOUNTPOINT\n")
+	p.Printf("/dev/zram0 lzo-rle         8G   4K   80B   12K       8 [SWAP]\n")
 	return 0
 }
 
-func cmdLspci(_ context.Context, p *shell.Proc) int {
-	p.Printf("00:00.0 Host bridge: Advanced Micro Devices, Inc. [AMD] Starship/Matisse Root Complex\n")
-	p.Printf("01:00.0 Ethernet controller: Intel Corporation I350 Gigabit Network Connection (rev 01)\n")
-	p.Printf("02:00.0 Non-Volatile memory controller: Micron Technology Inc 7450 PRO NVMe SSD\n")
+func checkLVMRoot(p *shell.Proc) bool {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("  WARNING: Running as a non-root user. Functionality may be unavailable.\n" +
+			"  /run/lock/lvm/P_global:aux: open failed: Permission denied")
+		return false
+	}
+	return true
+}
+
+func cmdPvs(_ context.Context, p *shell.Proc) int {
+	if !checkLVMRoot(p) {
+		return 5
+	}
+	p.Printf("  PV             VG     Fmt  Attr PSize    PFree\n")
+	p.Printf("  /dev/nvme0n1p3 fedora lvm2 a--  <464.17g <14.17g\n")
+	return 0
+}
+
+func cmdVgs(_ context.Context, p *shell.Proc) int {
+	if !checkLVMRoot(p) {
+		return 5
+	}
+	p.Printf("  VG     #PV #LV #SN Attr   VSize    VFree\n")
+	p.Printf("  fedora   1   1   0 wz--n- <464.17g <14.17g\n")
+	return 0
+}
+
+func cmdLvs(_ context.Context, p *shell.Proc) int {
+	if !checkLVMRoot(p) {
+		return 5
+	}
+	p.Printf("  LV   VG     Attr       LSize   Pool Origin Data%%  Meta%%  Move Log Cpy%%Sync Convert\n")
+	p.Printf("  root fedora -wi-ao---- 450.00g\n")
+	return 0
+}
+
+func cmdLsusb(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunLsusb(p, []string{
+		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
+		"Bus 001 Device 002: ID 413c:a001 Dell Computer Corp. Hub",
+		"Bus 002 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub",
+	})
+}
+
+func cmdLspci(_ context.Context, proc *shell.Proc) int {
+	var numeric, both, verbose, kernel bool
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if strings.Contains(arg, "nn") {
+			both = true
+		} else if strings.Contains(arg, "n") {
+			numeric = true
+		}
+		if strings.Contains(arg, "v") {
+			verbose = true
+		}
+		if strings.Contains(arg, "k") {
+			kernel = true
+		}
+	}
+	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
+		{"00:00.0", "Host bridge", "0600", "Advanced Micro Devices, Inc. [AMD] Starship/Matisse Root Complex", "1022:1480", ""},
+		{"01:00.0", "Ethernet controller", "0200", "Intel Corporation I350 Gigabit Network Connection (rev 01)", "8086:1521", "igb"},
+		{"02:00.0", "Non-Volatile memory controller", "0108", "Micron Technology Inc 7450 PRO NVMe SSD", "1344:51c1", "nvme"},
+	}
+	for _, dev := range devs {
+		switch {
+		case both:
+			proc.Printf("%s %s [%s]: %s [%s]\n", dev.slot, dev.cls, dev.clsID, dev.desc, dev.vid)
+		case numeric:
+			proc.Printf("%s %s: %s\n", dev.slot, dev.clsID, dev.vid)
+		default:
+			proc.Printf("%s %s: %s\n", dev.slot, dev.cls, dev.desc)
+		}
+		if (verbose || kernel) && dev.drv != "" {
+			proc.Printf("\tKernel driver in use: %s\n", dev.drv)
+			proc.Printf("\tKernel modules: %s\n", dev.drv)
+		}
+	}
 	return 0
 }
 
@@ -246,8 +510,11 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 		return 1
 	}
 	p.Printf("[    0.000000] %s\n", kernelBuildLine)
-	p.Printf("[    0.000000] DMI: Dell Inc. PowerEdge R6515/0R4CNN, BIOS 2.13.3 09/12/2024\n")
+	p.Printf("[    0.000000] DMI: Dell Inc. PowerEdge R6515/0R4CNN, BIOS 2.14.2 09/12/2024\n")
 	p.Printf("[    1.042180] SELinux:  Initializing.\n")
+	p.Printf("[    1.418220] nvme0: pci function 0000:02:00.0\n")
+	p.Printf("[    1.432910]  nvme0n1: p1 p2 p3\n")
+	p.Printf("[    2.118400] zram0: detected capacity change from 0 to 16777216\n")
 	return 0
 }
 
@@ -380,24 +647,11 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-h") {
-		p.Printf("Filesystem              Size  Used Avail Use%% Mounted on\n")
-		p.Printf("/dev/mapper/fedora-root 450G   42G  409G  10%% /\n")
-		p.Printf("/dev/nvme0n1p2          974M  284M  623M  32%% /boot\n")
-		p.Printf("tmpfs                    16G  1.2M   16G   1%% /tmp\n")
-		return 0
-	}
-	p.Printf("Filesystem              1K-blocks     Used Available Use%% Mounted on\n")
-	p.Printf("/dev/mapper/fedora-root 471859200 44040192 427819008  10%% /\n")
-	p.Printf("/dev/nvme0n1p2             996780   290816    637952  32%% /boot\n")
-	return 0
+	return debianriscv.RunDf(p, fedoraMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	if data, err := p.Sh.FS.ReadFile("/proc/mounts"); err == nil {
-		p.Printf("%s", string(data))
-	}
-	return 0
+	return debianriscv.RunMount(p, fedoraMounts())
 }
 
 func cmdDnf(_ context.Context, p *shell.Proc) int {

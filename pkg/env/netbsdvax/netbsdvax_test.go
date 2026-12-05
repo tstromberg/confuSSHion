@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -93,5 +94,93 @@ func TestNetBSDVaxCommandsLLMFree(t *testing.T) {
 	}
 	if msg := e.CheckELF(makeELF(elf.ELFCLASS64, elf.EM_X86_64), "./x86bin"); !strings.Contains(msg, "Cannot execute ELF binary") {
 		t.Errorf("x86_64 ELF msg = %q", msg)
+	}
+}
+
+func TestNetBSDVaxStorageConsistency(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+
+	// Verify /dev nodes and /etc/fstab tmpfs entry.
+	for _, blk := range []string{"/dev/sd0a", "/dev/sd0b", "/dev/sd0c"} {
+		if st, stErr := fsys.Stat(blk); stErr != nil || st.Mode&fs.ModeDevice == 0 || st.Mode&fs.ModeCharDevice != 0 {
+			t.Errorf("%s missing or not block device: st=%v err=%v", blk, st, stErr)
+		}
+	}
+	for _, raw := range []string{"/dev/rsd0a", "/dev/rsd0b", "/dev/rsd0c", "/dev/scsibus0"} {
+		if st, stErr := fsys.Stat(raw); stErr != nil || st.Mode&fs.ModeCharDevice == 0 {
+			t.Errorf("%s missing or not char device: st=%v err=%v", raw, st, stErr)
+		}
+	}
+	if _, fErr := fsys.Stat("/sbin/fdisk"); fErr == nil {
+		t.Errorf("NetBSD/vax should NOT seed x86 /sbin/fdisk")
+	}
+	if _, hasFdisk := e.Commands()["/sbin/fdisk"]; hasFdisk {
+		t.Errorf("NetBSD/vax Commands() should NOT register /sbin/fdisk")
+	}
+
+	fstab, err := fsys.ReadFile("/etc/fstab")
+	if err != nil {
+		t.Fatalf("ReadFile(/etc/fstab): %v", err)
+	}
+	if !strings.Contains(string(fstab), "tmpfs\t/tmp\ttmpfs\trw,-m=1777,-s=16M") {
+		t.Errorf("/etc/fstab missing tmpfs entry: %q", string(fstab))
+	}
+
+	run := func(user, cmd string) (string, string, int) {
+		usr, _ := e.LookupPersonaUser(user)
+		userFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
+		var outBuf, errBuf bytes.Buffer
+		sh := shell.New(userFS, 1200, usr.Home, e.InitialEnv(usr.Name))
+		sh.Cmds = e.Commands()
+		sh.Stdout = &outBuf
+		sh.Stderr = &errBuf
+		rc := sh.RunCommand(t.Context(), cmd)
+		return outBuf.String(), errBuf.String(), rc
+	}
+
+	checks := []struct {
+		user    string
+		cmd     string
+		wantOut []string
+		wantErr string
+		code    int
+	}{
+		{"root", "dmesg", []string{"scsibus0 at asc0: 8 targets, 8 luns per target", "2570 cyl, 14 head, 57 sec, 512 bytes/sect x 2050860 sectors"}, "", 0},
+		{"root", "sysctl hw.disknames", []string{"hw.disknames = sd0"}, "", 0},
+		{"root", "top", []string{"Swap: 89M Total, 89M Free"}, "", 0},
+		{"root", "disklabel sd0", []string{"disk: RZ26", "cylinders: 2570", "tracks/cylinder: 14", "sectors/track: 57", "total sectors: 2050860", "1868118", "182742", "2050860"}, "", 0},
+		{"root", "disklabel -h sd0", []string{"912M", "89M", "1001M"}, "", 0},
+		{"root", "dkctl sd0 getcache", []string{"/dev/rsd0c: read cache enabled"}, "", 0},
+		{"root", "dkctl sd0 listwedges", []string{"/dev/rsd0c: no wedges configured"}, "", 0},
+		{"root", "swapctl -l", []string{"/dev/sd0b", "182742"}, "", 0},
+		{"root", "swapctl -lk", []string{"1K-blocks", "91371"}, "", 0},
+		{"root", "swapctl -lh", []string{"/dev/sd0b", "89M"}, "", 0},
+		{"root", "swapctl -sh", []string{"total: 89M allocated, 0B used, 89M available"}, "", 0},
+		{"root", "drvctl -lt", []string{"mainbus0", "vsbus0", "asc0", "scsibus0", "sd0"}, "", 0},
+		{"root", "pstat -s", []string{"/dev/sd0b", "182742"}, "", 0},
+		{"root", "pstat -T", []string{"0M/89M swap space"}, "", 0},
+		{"root", "umount /", nil, "Device busy", 1},
+		{"ops", "umount /", nil, "Operation not permitted", 1},
+		{"root", "df -k", []string{"1K-blocks", "/dev/sd0a", "933888"}, "", 0},
+		{"root", "df -h /tmp", []string{"tmpfs", "16M", "/tmp"}, "", 0},
+		{"root", "mount", []string{"/dev/sd0a on / type ffs", "tmpfs on /tmp type tmpfs"}, "", 0},
+	}
+	for _, tc := range checks {
+		out, errOut, rc := run(tc.user, tc.cmd)
+		if rc != tc.code {
+			t.Errorf("%s (%s): code=%d want=%d out=%q err=%q", tc.cmd, tc.user, rc, tc.code, out, errOut)
+		}
+		for _, w := range tc.wantOut {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s (%s): out=%q missing %q", tc.cmd, tc.user, out, w)
+			}
+		}
+		if tc.wantErr != "" && !strings.Contains(errOut, tc.wantErr) {
+			t.Errorf("%s (%s): err=%q missing %q", tc.cmd, tc.user, errOut, tc.wantErr)
+		}
 	}
 }

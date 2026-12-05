@@ -253,7 +253,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, blk := range []string{"/dev/rz0a", "/dev/rz0b", "/dev/rz0c", "/dev/rz0g"} {
 		putDev(blk, fs.ModeDevice|0o640)
 	}
-	putDev("/dev/rrz0a", fs.ModeDevice|fs.ModeCharDevice|0o640)
+	for _, raw := range []string{"/dev/rrz0a", "/dev/rrz0b", "/dev/rrz0c", "/dev/rrz0g"} {
+		putDev(raw, fs.ModeDevice|fs.ModeCharDevice|0o640)
+	}
+	for _, tape := range []string{"/dev/rmt0h", "/dev/nrmt0h"} {
+		putDev(tape, fs.ModeDevice|fs.ModeCharDevice|0o660)
+	}
 
 	putFile("/etc/motd", e.MOTD)
 	putFile("/etc/version", "ULTRIX V4.5 (Rev. 47)\n")
@@ -261,7 +266,19 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "domain "+e.Config.Domain+"\nnameserver "+e.Config.Gateway+"\n")
 	// Classic ULTRIX colon-delimited /etc/fstab!
-	putFile("/etc/fstab", "/dev/rz0a:/:rw:1:1:ufs::\n/dev/rz0g:/usr:rw:1:2:ufs::\n")
+	putFile("/etc/fstab", "/dev/rz0a:/:rw:1:1:ufs::\n/dev/rz0b::sw:0:0:ufs::\n/dev/rz0g:/usr:rw:1:2:ufs::\n")
+	// DEC ULTRIX /etc/disktab entry for RZ25 (426 MB SCSI: 62 sec/trk, 9 trk/cyl, 1492 cyl = 832536 sectors).
+	putFile("/etc/disktab", "#\n# DEC ULTRIX V4.5 Disk geometry and partition layout table\n#\n"+
+		"rz25|RZ25|DEC RZ25 Winchester:\\\n"+
+		"\t:ty=winchester:ns#62:nt#9:nc#1492:\\\n"+
+		"\t:pa#65536:ba#8192:fa#1024:\\\n"+
+		"\t:pb#96256:bb#4096:fb#1024:\\\n"+
+		"\t:pc#832536:bc#8192:fc#1024:\\\n"+
+		"\t:pd#0:bd#8192:fd#1024:\\\n"+
+		"\t:pe#0:be#8192:fe#1024:\\\n"+
+		"\t:pf#0:bf#8192:ff#1024:\\\n"+
+		"\t:pg#670744:bg#8192:fg#1024:\\\n"+
+		"\t:ph#0:bh#8192:fh#1024:\n")
 	putFile("/etc/rc", "#!/bin/sh\nPATH=/bin:/usr/bin:/etc:/usr/etc\n/etc/mount -a -t ufs\n"+
 		"/etc/swapon -a\nsh /etc/rc.local\n")
 	putFile("/etc/rc.local", fmt.Sprintf("#!/bin/sh\n/bin/hostname %s\n/etc/ifconfig ln0 %s netmask 255.255.255.0 up\n"+
@@ -313,11 +330,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/bin/" + name)
 	}
 	for _, name := range []string{
-		"ifconfig", "route", "mount", "umount", "setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat",
+		"ifconfig", "route", "mount", "umount", "swapon", "chpt", "rzdisk", "dmesg",
+		"setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat",
 		"adduser", "useradd", "usermod", "userdel", "groupadd",
 	} {
 		putExec("/etc/" + name)
 	}
+	putExec("/usr/bin/iostat")
 	for _, name := range []string{"uptime", "w", "whoami", "logname", "groups", "which", "vmstat", "netstat", "ftp", "telnet", "crontab"} {
 		putExec("/usr/ucb/" + name)
 	}

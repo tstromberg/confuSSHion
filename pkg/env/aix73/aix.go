@@ -290,10 +290,15 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"srcmstr:23456789:respawn:/usr/sbin/srcmstr\n"+
 		"rctcpip:23456789:wait:/etc/rc.tcpip > /dev/console 2>&1\n"+
 		"cron:23456789:respawn:/usr/sbin/cron\n")
-	putFile("/etc/filesystems", "/:\n\tdev\t\t= /dev/hd4\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= root\n\tfree\t\t= true\n\n"+
-		"/usr:\n\tdev\t\t= /dev/hd2\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /usr\n\tfree\t\t= false\n\n"+
-		"/var:\n\tdev\t\t= /dev/hd9var\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /var\n\tfree\t\t= false\n\n"+
-		"/tmp:\n\tdev\t\t= /dev/hd3\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\tvol\t\t= /tmp\n\tfree\t\t= false\n")
+	putFile("/etc/filesystems",
+		"/:\n\tdev\t\t= /dev/hd4\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n"+
+			"\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= root\n\tfree\t\t= true\n\n"+
+			"/usr:\n\tdev\t\t= /dev/hd2\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n"+
+			"\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /usr\n\tfree\t\t= false\n\n"+
+			"/var:\n\tdev\t\t= /dev/hd9var\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n"+
+			"\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /var\n\tfree\t\t= false\n\n"+
+			"/tmp:\n\tdev\t\t= /dev/hd3\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n"+
+			"\tmount\t\t= automatic\n\tcheck\t\t= false\n\tvol\t\t= /tmp\n\tfree\t\t= false\n")
 	putFile("/etc/passwd", "root:!:0:0::/:/usr/bin/ksh\n"+
 		"daemon:!:1:1::/etc:\n"+
 		"bin:!:2:2::/bin:\n"+
@@ -357,7 +362,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{
 		"ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "oslevel", "lparstat",
-		"vmstat", "svmon", "iostat", "getconf", "uptime", "w", "who", "id", "whoami", "logname", "groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",
+		"vmstat", "svmon", "iostat", "getconf", "uptime", "w", "who", "id", "whoami", "logname",
+		"groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "nawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep", "nohup",
 		"true", "false", "base64", "crontab", "chpasswd", "lslpp", "lssrc", "startsrc", "stopsrc", "errpt",

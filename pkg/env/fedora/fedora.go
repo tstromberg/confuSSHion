@@ -274,16 +274,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
-		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/dm-0", "/sys/block/zram0",
+		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device", "/sys/block/dm-0", "/sys/block/zram0",
+		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:02:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eno1",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
-		"/dev", "/boot", "/srv",
+		"/sys/fs", "/sys/fs/selinux",
+		"/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/mapper", "/dev/pts", "/dev/shm",
+		"/boot", "/boot/efi", "/srv",
 	} {
 		mode := fs.FileMode(0o755)
-		if d == "/tmp" || d == "/var/tmp" {
+		if d == "/tmp" || d == "/var/tmp" || d == "/dev/shm" {
 			mode = 0o1777
 		}
-		if d == "/root" || d == "/root/.ssh" {
+		if d == "/root" || d == "/root/.ssh" || d == "/boot/efi" {
 			mode = 0o700
 		}
 		putDir(d, mode)
@@ -297,9 +301,50 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
-		if _, ok := nodes[dev]; !ok {
-			nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "root", MTime: now}
+	for _, dev := range []struct {
+		path  string
+		mode  fs.FileMode
+		major int
+		minor int
+	}{
+		{"/dev/null", 0o666, 1, 3},
+		{"/dev/zero", 0o666, 1, 5},
+		{"/dev/random", 0o666, 1, 8},
+		{"/dev/urandom", 0o666, 1, 9},
+		{"/dev/tty", 0o666, 5, 0},
+		{"/dev/nvme0", 0o600, 242, 0},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | fs.ModeCharDevice | dev.mode, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+	for _, dev := range []struct {
+		path  string
+		major int
+		minor int
+	}{
+		{"/dev/nvme0n1", 259, 0},
+		{"/dev/nvme0n1p1", 259, 1},
+		{"/dev/nvme0n1p2", 259, 2},
+		{"/dev/nvme0n1p3", 259, 3},
+		{"/dev/dm-0", 253, 0},
+		{"/dev/zram0", 252, 0},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | 0o660, Owner: "root", Group: "disk",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+	for _, link := range [][2]string{
+		{"/dev/mapper/fedora-root", "../dm-0"},
+		{"/dev/disk/by-uuid/8F2A-4C19", "../../nvme0n1p1"},
+		{"/dev/disk/by-uuid/64e19a8c-3b12-4d7e-a890-1c2b3d4e5f6a", "../../nvme0n1p2"},
+		{"/dev/disk/by-uuid/9b4c2d10-7e3a-4f8b-9c12-3d4e5f6a7b8c", "../../dm-0"},
+	} {
+		nodes[link[0]] = &vfs.Node{
+			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+			MTime: now, Target: link[1], Size: int64(len(link[1])),
 		}
 	}
 
@@ -346,8 +391,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/sys/class/dmi/id/chassis_vendor", "Dell Inc.\n", 0o444)
 	putFile("/sys/block/nvme0n1/size", "976773168\n", 0o444)
 	putFile("/sys/block/nvme0n1/rotational", "0\n", 0o444)
+	putFile("/sys/block/nvme0n1/device/model", "Micron_7450_MTFDKBA480TFR\n", 0o444)
 	putFile("/sys/block/dm-0/size", "943718400\n", 0o444)
 	putFile("/sys/block/zram0/size", "16777216\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:00:00.0/vendor", "0x1022\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:00:00.0/device", "0x1480\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:00:00.0/class", "0x060000\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:01:00.0/vendor", "0x8086\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:01:00.0/device", "0x1521\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:01:00.0/class", "0x020000\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/vendor", "0x1344\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/device", "0x51c1\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x010802\n", 0o444)
 	putFile("/sys/class/net/eno1/address", defaultMAC+"\n", 0o444)
 	putFile("/sys/class/net/eno1/operstate", "up\n", 0o444)
 	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuCores-1), 0o444)
@@ -359,18 +414,33 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*7.5), 0o444)
 	putFile("/proc/loadavg", "0.08 0.11 0.09 1/192 1428\n", 0o444)
-	putFile("/proc/mounts", "/dev/mapper/fedora-root / xfs rw,seclabel,relatime 0 0\n"+
-		"/dev/nvme0n1p2 /boot ext4 rw,seclabel,relatime 0 0\n"+
-		"proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n"+
-		"tmpfs /tmp tmpfs rw,seclabel,nosuid,nodev 0 0\n", 0o444)
+	putFile("/proc/mounts", fedoraProcMounts(), 0o444)
+	putFile("/proc/partitions", fedoraProcPartitions(), 0o444)
+	putFile("/proc/swaps",
+		"Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"+
+			"/dev/zram0                              partition\t8388604\t\t0\t\t100\n", 0o444)
+	putFile("/proc/filesystems",
+		"nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup\n"+
+			"nodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tselinuxfs\nnodev\toverlay\n"+
+			"\txfs\n\text4\n\tvfat\n", 0o444)
+	putFile("/proc/cmdline",
+		"BOOT_IMAGE=(hd0,gpt2)/vmlinuz-"+kernelRelease+" root=/dev/mapper/fedora-root ro rd.lvm.lv=fedora/root rhgb quiet\n", 0o444)
+	putFile("/proc/modules",
+		"nvme 65536 3 - Live 0xffffffffc0420000\n"+
+			"nvme_core 225280 4 nvme, Live 0xffffffffc03d0000\n"+
+			"xfs 2490368 1 - Live 0xffffffffc0170000\n"+
+			"dm_mod 221184 2 - Live 0xffffffffc0120000\n"+
+			"zram 45056 2 - Live 0xffffffffc0100000\n"+
+			"igb 315392 0 - Live 0xffffffffc00a0000\n"+
+			"nf_tables 376832 48 - Live 0xffffffffc0020000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
-		"lsblk", "lspci", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
-		"w", "who", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "stat", "dd", "tar", "gzip", "gunzip",
+		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall",
+		"w", "who", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
@@ -382,6 +452,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"fdisk", "blkid", "swapon", "zramctl", "pvs", "vgs", "lvs",
 		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
