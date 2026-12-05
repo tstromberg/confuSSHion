@@ -1,0 +1,277 @@
+package metabase
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func testApp() *App {
+	return New(&Install{
+		Started:     time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC),
+		Hostname:    "bi-prod-02",
+		User:        "metabase",
+		UID:         995,
+		GID:         995,
+		Shell:       "/usr/sbin/nologin",
+		Dir:         "/opt/metabase",
+		Java:        "/usr/lib/jvm/java-11-openjdk-amd64/bin/java",
+		JavaLink:    "/usr/bin/java",
+		JavaVersion: "openjdk version \"11.0.25\" 2024-10-15",
+		ConfigFile:  "/etc/default/metabase",
+		LogFile:     "/var/log/metabase.log",
+		PID:         1098,
+		Init:        Systemd,
+	})
+}
+
+func TestCommand(t *testing.T) {
+	tests := []struct {
+		name, db, want string
+	}{
+		{"none", "file:/tmp/x.db", ""},
+		{"exec string", `zip:/x.jar!/s.db;TRACE_LEVEL_SYSTEM_OUT=1\;CREATE TRIGGER t BEFORE SELECT ON INFORMATION_SCHEMA.TABLES AS $$//javascript
+java.lang.Runtime.getRuntime().exec('id')
+$$--=x`, "id"},
+		{"exec splits on whitespace", `AS $$//javascript
+java.lang.Runtime.getRuntime().exec("uname -a")$$`, "uname -a"},
+		{"sh -c script", `AS $$//javascript
+java.lang.Runtime.getRuntime().exec('sh -c {echo,aWQ=}|{base64,-d}|sh')$$`, "{echo,aWQ=}|{base64,-d}|sh"},
+		{"string array", `AS $$//javascript
+java.lang.Runtime.getRuntime().exec(["/bin/sh", "-c", "touch /tmp/a b"])$$`, "touch /tmp/a b"},
+		{"java array quoted", `AS $$ java.lang.Runtime.getRuntime().exec(new String[]{"ls", "-l", "/tmp/my dir"}) $$`, "ls -l '/tmp/my dir'"},
+		{"process builder overload", `AS $$//javascript
+new java.lang.ProcessBuilder["(java.lang.String[])"](["bash","-c","id"]).start()$$`, "id"},
+		{"process builder varargs", `AS $$ new ProcessBuilder("bash", "-c", "whoami").start(); $$`, "whoami"},
+		{"escapes", `x.exec("echo \"a\"\tb")`, `echo '"a"' b`},
+		{"unterminated", `exec('id`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Command(tt.db); got != tt.want {
+				t.Errorf("Command(%q) = %q, want %q", tt.db, got, tt.want)
+			}
+		})
+	}
+}
+
+func get(t *testing.T, a *App, method, target, body string) Response {
+	t.Helper()
+	r := httptest.NewRequest(method, target, strings.NewReader(body))
+	return a.Handle(r, []byte(body))
+}
+
+func TestHandle(t *testing.T) {
+	a := testApp()
+
+	resp := get(t, a, http.MethodGet, "/api/session/properties", "")
+	var props map[string]any
+	if err := json.Unmarshal(resp.Body, &props); err != nil {
+		t.Fatalf("properties: %v", err)
+	}
+	if props["setup-token"] != a.SetupToken() || resp.Status != http.StatusOK {
+		t.Errorf("properties status=%d token=%v, want 200 %s", resp.Status, props["setup-token"], a.SetupToken())
+	}
+	if v, ok := props["version"].(map[string]any); !ok || v["tag"] != Version {
+		t.Errorf("version = %v, want tag %s", props["version"], Version)
+	}
+	if resp.Header.Get("Server") != "" || resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("headers = %v", resp.Header)
+	}
+	if resp.Attempt != nil {
+		t.Errorf("properties Attempt = %+v, want nil", resp.Attempt)
+	}
+
+	index := get(t, a, http.MethodGet, "/auth/login", "")
+	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), a.SetupToken()) ||
+		!strings.Contains(string(index.Body), "<title>Metabase</title>") {
+		t.Errorf("index status=%d body=%.200q", index.Status, index.Body)
+	}
+	if r := get(t, a, http.MethodGet, "/api/user/current", ""); r.Status != http.StatusUnauthorized {
+		t.Errorf("/api/user/current = %d, want 401", r.Status)
+	}
+	if r := get(t, a, http.MethodGet, "/api/health", ""); string(r.Body) != `{"status":"ok"}` {
+		t.Errorf("/api/health = %q", r.Body)
+	}
+
+	login := get(t, a, http.MethodPost, "/api/session", `{"username":"admin@example.com","password":"x"}`)
+	if login.Status != http.StatusUnauthorized || login.Attempt == nil || login.Attempt.User != "admin@example.com" {
+		t.Errorf("login = %d %+v", login.Status, login.Attempt)
+	}
+
+	trigger := `AS $$//javascript\njava.lang.Runtime.getRuntime().exec('id')\n$$`
+	validate := func(token, engine string) Response {
+		body, err := json.Marshal(map[string]any{
+			"token":   token,
+			"details": map[string]any{"engine": engine, "details": map[string]any{"db": "zip:/x!/s.db;" + trigger}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return get(t, a, http.MethodPost, "/api/setup/validate", string(body))
+	}
+	if r := validate("wrong", "h2"); r.Status != http.StatusBadRequest || r.Attempt == nil || r.Attempt.Command != "" ||
+		!strings.Contains(string(r.Body), "Token does not match") {
+		t.Errorf("wrong token = %d %+v %s", r.Status, r.Attempt, r.Body)
+	}
+	if r := validate(a.SetupToken(), "postgres"); r.Attempt == nil || r.Attempt.Command != "" {
+		t.Errorf("postgres = %+v", r.Attempt)
+	}
+	if r := validate(a.SetupToken(), "h2"); r.Status != http.StatusBadRequest || r.Attempt == nil || r.Attempt.Command != "id" {
+		t.Errorf("exploit = %d %+v %s", r.Status, r.Attempt, r.Body)
+	}
+	if r := get(t, a, http.MethodPost, "/api/setup/validate", "{"); r.Status != http.StatusBadRequest {
+		t.Errorf("malformed = %d", r.Status)
+	}
+
+	// ServeHTTP serves the same answers to commands run inside the persona.
+	rec := httptest.NewRecorder()
+	a.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/", http.NoBody))
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Errorf("HEAD / = %d with %d body bytes", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestTokenStable(t *testing.T) {
+	a, b := testApp(), testApp()
+	if a.SetupToken() != b.SetupToken() {
+		t.Error("setup token differs between restarts")
+	}
+	c := New(&Install{Hostname: "other"})
+	if c.SetupToken() == a.SetupToken() {
+		t.Error("setup token is the same for different hosts")
+	}
+}
+
+func baseNodes() map[string]*vfs.Node {
+	file := func(s string) *vfs.Node {
+		return &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", Data: []byte(s), Size: int64(len(s))}
+	}
+	dir := func() *vfs.Node { return &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"} }
+	return map[string]*vfs.Node{
+		"/":             dir(),
+		"/etc":          dir(),
+		"/usr":          dir(),
+		"/usr/bin":      dir(),
+		"/etc/passwd":   file("root:x:0:0:root:/root:/bin/bash\n"),
+		"/etc/group":    file("root:x:0:\n"),
+		"/etc/shadow":   file("root:$y$abc:20000:0:99999:7:::\n"),
+		"/bin":          {Mode: fs.ModeSymlink | 0o777, Target: "usr/bin"},
+		"/etc/hostname": file("bi-prod-02\n"),
+	}
+}
+
+func TestSeed(t *testing.T) {
+	a := testApp()
+	nodes := baseNodes()
+	a.Seed(nodes, a.Started.AddDate(0, 0, -30))
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		t.Fatalf("NewBase after Seed: %v", err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	read := func(p string) string {
+		data, err := fsys.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		return string(data)
+	}
+
+	users := env.ParsePasswdUsers(read("/etc/passwd"), read("/etc/group"))
+	var found bool
+	for _, u := range users {
+		if u.Name == "metabase" {
+			found = u.UID == 995 && u.Group == "metabase" && u.Home == "/opt/metabase"
+		}
+	}
+	if !found {
+		t.Errorf("metabase account missing or wrong: %+v", users)
+	}
+	if shadow := read("/etc/shadow"); !strings.Contains(shadow, "root:$y$abc:") || !strings.Contains(shadow, "\nmetabase:*:") {
+		t.Errorf("shadow = %q", shadow)
+	}
+	for _, p := range []string{a.Jar(), "/opt/metabase/metabase.db.mv.db", a.ConfigFile, a.LogFile, a.Java, "/etc/systemd/system/metabase.service"} {
+		if _, err := fsys.Stat(p); err != nil {
+			t.Errorf("stat %s: %v", p, err)
+		}
+	}
+	if st, _ := fsys.Stat(a.Jar()); st.Owner != "metabase" || st.Size < 100<<20 { //nolint:errcheck // checked above
+		t.Errorf("jar owner=%s size=%d", st.Owner, st.Size)
+	}
+	if target, err := fsys.Real("/usr/bin/java"); err != nil || target != a.Java {
+		t.Errorf("/usr/bin/java -> %q, %v", target, err)
+	}
+	if !strings.Contains(read(a.ConfigFile), "MB_JETTY_PORT=80") || !strings.Contains(read("/etc/systemd/system/metabase.service"), "User=metabase") {
+		t.Error("config or unit lacks the listener settings")
+	}
+}
+
+func TestSeedNativeStyles(t *testing.T) {
+	nodes := baseNodes()
+	nodes["/etc/passwd"].Data = []byte("root:*:0:0:Charlie &:/root:/bin/csh\n")
+	nodes["/etc/group"].Data = []byte("wheel:*:0:root\n")
+	nodes["/etc/master.passwd"] = &vfs.Node{Mode: 0o600, Data: []byte("root:$6$x:0:0:daemon:0:0:Charlie &:/root:/bin/csh\n")}
+	delete(nodes, "/etc/shadow")
+	a := testApp()
+	a.Seed(nodes, a.Started)
+	if got := string(nodes["/etc/passwd"].Data); !strings.Contains(got, "\nmetabase:*:995:995:") {
+		t.Errorf("passwd = %q", got)
+	}
+	if got := string(nodes["/etc/group"].Data); !strings.Contains(got, "\nmetabase:*:995:") {
+		t.Errorf("group = %q", got)
+	}
+	if got := string(nodes["/etc/master.passwd"].Data); !strings.Contains(got, "root:$6$x:") || !strings.Contains(got, "\nmetabase:*:995:995:") {
+		t.Errorf("master.passwd = %q", got)
+	}
+
+	// A persona whose /etc/passwd is a symlink keeps it.
+	nodes = baseNodes()
+	nodes["/etc/passwd"] = &vfs.Node{Mode: fs.ModeSymlink | 0o777, Target: "/boot/etc/passwd"}
+	a.Seed(nodes, a.Started)
+	if nodes["/etc/passwd"].Mode&fs.ModeSymlink == 0 {
+		t.Error("Seed replaced a symlinked /etc/passwd")
+	}
+}
+
+func TestJavaCommand(t *testing.T) {
+	a := testApp()
+	nodes := baseNodes()
+	a.Seed(nodes, a.Started)
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	tests := []struct {
+		cmd, out, err string
+		status        int
+	}{
+		{"java -version", "", "openjdk version \"11.0.25\" 2024-10-15\n", 0},
+		{"java -jar /opt/metabase/metabase.jar version", "Metabase v0.46.6 (1bb88f5 release-x.46.x)\n", "", 0},
+		{"java -jar /tmp/nope.jar", "", "Error: Unable to access jarfile /tmp/nope.jar\n", 1},
+		{"java Main", "", "Error: Could not find or load main class Main\nCaused by: java.lang.ClassNotFoundException: Main\n", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd, func(t *testing.T) {
+			sh := shell.New(fsys, 100, "/", map[string]string{"PATH": "/usr/bin"})
+			var out, errs strings.Builder
+			sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &errs
+			sh.Cmds = map[string]shell.Command{a.Java: a.JavaCommand()}
+			if got := sh.RunCommand(t.Context(), tt.cmd); got != tt.status {
+				t.Errorf("status = %d, want %d", got, tt.status)
+			}
+			if out.String() != tt.out || errs.String() != tt.err {
+				t.Errorf("out=%q err=%q, want %q %q", out.String(), errs.String(), tt.out, tt.err)
+			}
+		})
+	}
+}

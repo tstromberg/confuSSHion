@@ -1,0 +1,374 @@
+package holodeck
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
+	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
+	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
+	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
+	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/telnet"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+// addrConn wraps a net.Conn (like net.Pipe) with deterministic TCP-like remote/local addrs.
+type addrConn struct {
+	net.Conn
+
+	remote net.Addr
+	local  net.Addr
+}
+
+func (c *addrConn) RemoteAddr() net.Addr { return c.remote }
+func (c *addrConn) LocalAddr() net.Addr  { return c.local }
+
+func newTelnetPipe(remoteIP string) (server, client net.Conn) {
+	s, c := net.Pipe()
+	rAddr := &net.TCPAddr{IP: net.ParseIP(remoteIP), Port: 54321}
+	lAddr := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 23}
+	return &addrConn{Conn: s, remote: rAddr, local: lAddr}, &addrConn{Conn: c, remote: lAddr, local: rAddr}
+}
+
+func mustCloseCloser(t *testing.T, c io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Logf("close: %v", err)
+		}
+	})
+}
+
+func mustWriteStr(t *testing.T, w io.Writer, s string) {
+	t.Helper()
+	if _, err := io.WriteString(w, s); err != nil {
+		t.Fatalf("write %q: %v", s, err)
+	}
+}
+
+func mustWriteBytes(t *testing.T, w io.Writer, b []byte) {
+	t.Helper()
+	if _, err := w.Write(b); err != nil {
+		t.Fatalf("write %d bytes: %v", len(b), err)
+	}
+}
+
+// readUntil reads from conn until substr appears in the accumulated stream.
+func readUntil(t *testing.T, conn net.Conn, substr string) string {
+	t.Helper()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	var acc bytes.Buffer
+	buf := make([]byte, 512)
+	for !strings.Contains(acc.String(), substr) {
+		n, err := conn.Read(buf)
+		if n > 0 {
+			acc.Write(buf[:n])
+		}
+		if err != nil {
+			t.Fatalf("readUntil(%q) failed after %q: %v", substr, acc.String(), err)
+		}
+	}
+	return acc.String()
+}
+
+func TestTelnetSupportMatrix(t *testing.T) {
+	mustNew := func(name string, fn func() (env.Persona, error)) env.Persona {
+		t.Helper()
+		p, err := fn()
+		if err != nil {
+			t.Fatalf("init %s: %v", name, err)
+		}
+		return p
+	}
+
+	emptyBase := func() map[string]*vfs.Node {
+		return map[string]*vfs.Node{
+			"/": {Mode: fs.ModeDir | 0o755},
+		}
+	}
+	supported := []env.Persona{
+		mustNew("solaris11", func() (env.Persona, error) { return solaris11.New(emptyBase(), solaris11.Config{}) }),
+		mustNew("debian-riscv", func() (env.Persona, error) { return debianriscv.New(emptyBase(), debianriscv.Config{}) }),
+		mustNew("ubuntu-amd64", func() (env.Persona, error) { return ubuntuamd64.New(emptyBase(), ubuntuamd64.Config{}) }),
+		mustNew("fedora", func() (env.Persona, error) { return fedora.New(emptyBase(), fedora.Config{}) }),
+		mustNew("openwrt", func() (env.Persona, error) { return openwrt.New(emptyBase(), openwrt.Config{}) }),
+		mustNew("netlink-gpon", func() (env.Persona, error) { return netlinkgpon.New(nil, netlinkgpon.Config{}) }),
+		mustNew("freebsd-amd64", func() (env.Persona, error) { return freebsdamd64.New(emptyBase(), freebsdamd64.Config{}) }),
+		mustNew("netbsd-vax", func() (env.Persona, error) { return netbsdvax.New(emptyBase(), netbsdvax.Config{}) }),
+		mustNew("haiku", func() (env.Persona, error) { return haiku.New(emptyBase(), haiku.Config{}) }),
+		mustNew("aix", func() (env.Persona, error) { return aix73.New(nil, aix73.Config{}) }),
+		mustNew("openvms", func() (env.Persona, error) { return openvms.New(nil, openvms.Config{}) }),
+		mustNew("ultrix", func() (env.Persona, error) { return ultrix.New(nil, ultrix.Config{}) }),
+	}
+	for _, p := range supported {
+		info := p.Info()
+		if !info.SupportsTelnet() {
+			t.Errorf("%s: expected SupportsTelnet() = true", info.Name)
+			continue
+		}
+		if info.Telnet.LoginPrompt == "" || info.Telnet.PasswordPrompt == "" || info.Telnet.FailMessage == "" {
+			t.Errorf("%s: incomplete TelnetConfig: %+v", info.Name, info.Telnet)
+		}
+	}
+
+	unsupported := []env.Persona{
+		mustNew("openbsd-arm64", func() (env.Persona, error) { return openbsdarm64.New(emptyBase(), openbsdarm64.Config{}) }),
+		mustNew("windows11", func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) }),
+		mustNew("plan9", func() (env.Persona, error) { return plan9.New(emptyBase(), plan9.Config{}) }),
+	}
+	for _, p := range unsupported {
+		info := p.Info()
+		if info.SupportsTelnet() {
+			t.Errorf("%s: expected SupportsTelnet() = false", info.Name)
+		}
+		h := New(Config{Env: p, AuthBehavior: AuthFirst})
+		srvConn, cliConn := newTelnetPipe("198.51.100.7")
+		mustCloseCloser(t, cliConn)
+		done := make(chan error, 1)
+		go func() { done <- h.HandleTelnetConn(context.Background(), srvConn) }()
+
+		if err := cliConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			t.Fatalf("%s: set read deadline: %v", info.Name, err)
+		}
+		out, err := io.ReadAll(cliConn)
+		if err != nil {
+			t.Fatalf("%s: read closed conn: %v", info.Name, err)
+		}
+		if len(out) != 0 {
+			t.Errorf("%s: expected 0 bytes on rejected Telnet conn, got %q", info.Name, out)
+		}
+		if err := <-done; err != nil {
+			t.Errorf("%s: HandleTelnetConn error: %v", info.Name, err)
+		}
+	}
+}
+
+func TestTelnetOpenWRTRawBotSessionAndPinning(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	owEnv, err := openwrt.New(nil, openwrt.Config{})
+	if err != nil {
+		t.Fatalf("init openwrt: %v", err)
+	}
+	h := New(Config{
+		Store:        st,
+		Env:          owEnv,
+		AuthBehavior: AuthFirst,
+		AuthDelay:    false,
+	})
+
+	// 1. First connection: raw Mirai-style bot logs in without IAC replies as a dynamic user "admin".
+	srvConn, cliConn := newTelnetPipe("203.0.113.42")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	readUntil(t, cliConn, "OpenWrt login: ")
+	mustWriteStr(t, cliConn, "admin\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "vizxv\r\n")
+	readUntil(t, cliConn, "admin@OpenWrt")
+
+	// Run commands and verify dynamic user provisioning + absence of SSH_CONNECTION.
+	mustWriteStr(t, cliConn, "whoami; env; exit\r\n")
+	out, err := io.ReadAll(cliConn)
+	if err != nil {
+		t.Fatalf("read session output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
+	}
+
+	outStr := string(out)
+	if !strings.Contains(outStr, "admin") {
+		t.Errorf("expected whoami output 'admin', got %q", outStr)
+	}
+	if strings.Contains(outStr, "SSH_CONNECTION") {
+		t.Errorf("Telnet session leaked SSH_CONNECTION in env: %q", outStr)
+	}
+
+	// Verify store recorded telnet auth and session.
+	sessions, err := st.ListSessions(ctx, 10)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("ListSessions = (%d, %v), want 1", len(sessions), err)
+	}
+	if sessions[0].AuthMethod != "telnet" || sessions[0].User != "admin" || sessions[0].Password != "vizxv" {
+		t.Errorf("unexpected session metadata: %+v", sessions[0])
+	}
+
+	// 2. Second connection from same IP with wrong password must be rejected by pin,
+	//    then succeed on retry with the pinned cred!
+	srvConn2, cliConn2 := newTelnetPipe("203.0.113.42")
+	mustCloseCloser(t, cliConn2)
+	done2 := make(chan error, 1)
+	go func() { done2 <- h.HandleTelnetConn(ctx, srvConn2) }()
+
+	readUntil(t, cliConn2, "OpenWrt login: ")
+	mustWriteStr(t, cliConn2, "admin\r\n")
+	readUntil(t, cliConn2, "Password: ")
+	mustWriteStr(t, cliConn2, "wrongpass\r\n")
+	readUntil(t, cliConn2, "Login incorrect")
+	readUntil(t, cliConn2, "OpenWrt login: ")
+	mustWriteStr(t, cliConn2, "admin\r\n")
+	readUntil(t, cliConn2, "Password: ")
+	mustWriteStr(t, cliConn2, "vizxv\r\n")
+	readUntil(t, cliConn2, "admin@OpenWrt")
+	mustWriteStr(t, cliConn2, "exit\r\n")
+	if _, err := io.ReadAll(cliConn2); err != nil {
+		t.Fatalf("read second session: %v", err)
+	}
+	if err := <-done2; err != nil {
+		t.Fatalf("second HandleTelnetConn: %v", err)
+	}
+}
+
+func TestTelnetAIXInteractiveNegotiationAndRetry(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	aixEnv, err := aix73.New(nil, aix73.Config{})
+	if err != nil {
+		t.Fatalf("init aix: %v", err)
+	}
+	h := New(Config{
+		Store:        st,
+		Env:          aixEnv,
+		AuthBehavior: AuthSecond,
+		AuthDelay:    false,
+	})
+
+	srvConn, cliConn := newTelnetPipe("198.51.100.88")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	banner := readUntil(t, cliConn, "login: ")
+	if !strings.Contains(banner, "AIX Version 7") {
+		t.Errorf("expected AIX banner, got %q", banner)
+	}
+
+	// Send IAC DO ECHO + WILL TTYPE + SB TTYPE IS vt100 + first login attempt.
+	seq := []byte{
+		telnet.CmdIAC, telnet.CmdDO, telnet.OptEcho,
+		telnet.CmdIAC, telnet.CmdWILL, telnet.OptTTYPE,
+		telnet.CmdIAC, telnet.CmdSB, telnet.OptTTYPE, 0,
+		'V', 'T', '1', '0', '0',
+		telnet.CmdIAC, telnet.CmdSE,
+		'r', 'o', 'o', 't', '\r', '\n',
+	}
+	mustWriteBytes(t, cliConn, seq)
+
+	readUntil(t, cliConn, "root's Password: ")
+	mustWriteStr(t, cliConn, "firsttry\r\n")
+	readUntil(t, cliConn, "3004-007 You entered an invalid login name or password.")
+	readUntil(t, cliConn, "login: ")
+
+	mustWriteStr(t, cliConn, "root\r\n")
+	readUntil(t, cliConn, "root's Password: ")
+	mustWriteStr(t, cliConn, "secondtry\r\n")
+	readUntil(t, cliConn, "# ")
+
+	mustWriteStr(t, cliConn, "echo TERM=$TERM; exit\r\n")
+	out, err := io.ReadAll(cliConn)
+	if err != nil {
+		t.Fatalf("read AIX output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
+	}
+
+	if !strings.Contains(string(out), "TERM=vt100") {
+		t.Errorf("expected TERM=vt100 from TTYPE subnegotiation, got %q", string(out))
+	}
+
+	sessions, err := st.ListSessions(ctx, 10)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("ListSessions = (%d, %v), want 1", len(sessions), err)
+	}
+	if sessions[0].ClientVersion != "telnet (vt100)" {
+		t.Errorf("ClientVersion = %q, want %q", sessions[0].ClientVersion, "telnet (vt100)")
+	}
+}
+
+func TestTelnetOpenVMSDCLSession(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	vmsEnv, err := openvms.New(nil, openvms.Config{})
+	if err != nil {
+		t.Fatalf("init openvms: %v", err)
+	}
+	h := New(Config{
+		Store:        st,
+		Env:          vmsEnv,
+		AuthBehavior: AuthFirst,
+		AuthDelay:    false,
+	})
+
+	srvConn, cliConn := newTelnetPipe("198.51.100.99")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	banner := readUntil(t, cliConn, "Username: ")
+	if !strings.Contains(banner, "Welcome to OpenVMS") {
+		t.Errorf("expected OpenVMS banner, got %q", banner)
+	}
+	mustWriteStr(t, cliConn, "SYSTEM\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "MANAGER\r\n")
+	readUntil(t, cliConn, "$ ")
+
+	mustWriteStr(t, cliConn, "SHOW SYSTEM\r\n")
+	sysOut := readUntil(t, cliConn, "$ ")
+	if !strings.Contains(sysOut, "OpenVMS") {
+		t.Errorf("expected SHOW SYSTEM output to contain OpenVMS, got %q", sysOut)
+	}
+	mustWriteStr(t, cliConn, "LOGOUT\r\n")
+	out, err := io.ReadAll(cliConn)
+	if err != nil {
+		t.Fatalf("read OpenVMS output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
+	}
+
+	if !strings.Contains(string(out), "logged out") {
+		t.Errorf("expected OpenVMS logout message, got %q", string(out))
+	}
+}
