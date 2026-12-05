@@ -39,6 +39,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
 	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
@@ -497,6 +499,10 @@ func cmdLspci(_ context.Context, proc *shell.Proc) int {
 		{"00:00.0", "Host bridge", "0600", "Advanced Micro Devices, Inc. [AMD] Starship/Matisse Root Complex", "1022:1480", ""},
 		{"01:00.0", "Ethernet controller", "0200", "Intel Corporation I350 Gigabit Network Connection (rev 01)", "8086:1521", "igb"},
 		{"02:00.0", "Non-Volatile memory controller", "0108", "Micron Technology Inc 7450 PRO NVMe SSD", "1344:51c1", "nvme"},
+		{
+			"03:00.0", "VGA compatible controller", "0300",
+			"Matrox Electronics Systems Ltd. Integrated Matrox G200eW3 Graphics Controller (rev 04)", "102b:0536", "mgag200",
+		},
 	}
 	for _, dev := range devs {
 		switch {

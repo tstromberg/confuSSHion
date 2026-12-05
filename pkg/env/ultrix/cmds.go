@@ -383,18 +383,28 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+func (e *Env) printUptime(p *shell.Proc) {
 	dur := max(time.Since(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
 	p.Printf("  %s  up %d days, %2d:%02d,  1 user,  load average: 0.04, 0.03, 0.01\n",
 		time.Now().UTC().Format("3:04pm"), days, hours, mins)
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			p.Errorf("uptime: illegal option -- %c\nusage: uptime", arg[1])
+			return 1
+		}
+	}
+	e.printUptime(p)
 	return 0
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	e.printUptime(p)
 	p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
 	p.Printf("%-8s ttyp0     %s         0      0      0  w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04pm"))
 	return 0

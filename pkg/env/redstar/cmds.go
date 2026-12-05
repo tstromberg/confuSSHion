@@ -434,6 +434,7 @@ func cmdLspci(_ context.Context, proc *shell.Proc) int {
 		{"00:00.0", "Host bridge", "0600", "Intel Corporation Xeon E5 v2/Core i7 DMI2", "8086:0e00", ""},
 		{"00:1f.2", "SATA controller", "0106", "Intel Corporation C600/X79 series chipset 6-Port SATA AHCI", "8086:1d02", "ahci"},
 		{"02:00.0", "Ethernet controller", "0200", "Intel Corporation I350 Gigabit Network Connection", "8086:1521", "igb"},
+		{"05:00.0", "VGA compatible controller", "0300", "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)", "1a03:2000", "ast"},
 	}
 	for _, dev := range devs {
 		switch {
@@ -492,6 +493,16 @@ func cmdFree(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if arg == "-V" {
+			p.Printf("procps version 3.2.7\n")
+			return 0
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			p.Errorf("uptime: invalid option -- '%c'\nUsage: uptime [-V]", arg[1])
+			return 1
+		}
+	}
 	now := time.Now().In(pyongyangZone)
 	dur := max(time.Since(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))

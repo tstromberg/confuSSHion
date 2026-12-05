@@ -40,6 +40,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
 	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
@@ -544,6 +546,7 @@ func cmdLspci(_ context.Context, proc *shell.Proc) int {
 	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
 		{"00:00.0", "Host bridge", "0600", "Loongson Technology LLC 7A2000 Host Bridge", "0014:7a00", ""},
 		{"00:03.0", "Ethernet controller", "0200", "Loongson Technology LLC 7A2000 Gigabit Ethernet", "0014:7a03", "dwmac-loongson"},
+		{"00:06.1", "VGA compatible controller", "0300", "Loongson Technology LLC 7A2000 Display Controller (rev 01)", "0014:7a36", "loonggpu"},
 		{"01:00.0", "Non-Volatile memory controller", "0108", "Micron Technology Inc 7450 PRO NVMe SSD", "1344:51c1", "nvme"},
 	}
 	for _, dev := range devs {

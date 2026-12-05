@@ -242,6 +242,20 @@ func cmdGrep(ctx context.Context, p *shell.Proc) int  { return runGrep(ctx, p, f
 func cmdEgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, false) }
 func cmdFgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, true) }
 
+// CmdGNUEgrep implements GNU grep >= 3.8's egrep wrapper, which warns to stderr
+// that egrep is obsolescent before delegating to grep -E.
+func CmdGNUEgrep(ctx context.Context, p *shell.Proc) int {
+	p.Errorf("egrep: warning: egrep is obsolescent; using grep -E")
+	return runGrep(ctx, p, false)
+}
+
+// CmdGNUFgrep implements GNU grep >= 3.8's fgrep wrapper, which warns to stderr
+// that fgrep is obsolescent before delegating to grep -F.
+func CmdGNUFgrep(ctx context.Context, p *shell.Proc) int {
+	p.Errorf("fgrep: warning: fgrep is obsolescent; using grep -F")
+	return runGrep(ctx, p, true)
+}
+
 func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool) int {
 	opts, patterns, files := parseGrepArgs(proc.Args[1:], fixedDefault)
 	if len(patterns) == 0 {

@@ -453,6 +453,10 @@ func cmdLspci(_ context.Context, proc *shell.Proc) int {
 	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
 		{"00:00.0", "Host bridge", "0600", "Intel Corporation Ice Lake-SP Host Bridge", "8086:09a2", ""},
 		{"01:00.0", "Non-Volatile memory controller", "0108", "Intel Corporation NVMe Datacenter SSD [3DNAND, Beta Rock]", "8086:0b60", "nvme"},
+		{
+			"03:00.0", "VGA compatible controller", "0300",
+			"Matrox Electronics Systems Ltd. Integrated Matrox G200eW3 Graphics Controller (rev 04)", "102b:0536", "mgag200",
+		},
 		{"04:00.0", "Ethernet controller", "0200", "Broadcom Inc. BCM57414 NetXtreme-E 10Gb/25Gb Ethernet", "14e4:16d7", "bnxt_en"},
 	}
 	for _, dev := range devs {

@@ -23,6 +23,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 	t.Helper()
 	solNodes := map[string]*vfs.Node{
 		"/":            {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/bin":         {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "usr/bin"},
 		"/tmp":         {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
 		"/var":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
 		"/var/tmp":     {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
@@ -35,7 +36,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 	// Populate minimal Solaris bin stubs matching the real ISO for unit tests.
 	for _, bin := range []string{
 		"/usr/bin/uname", "/usr/sbin/uname", "/usr/gnu/bin/uname", "/usr/bin/hostname", "/usr/bin/cat",
-		"/usr/bin/echo", "/usr/bin/head", "/usr/bin/grep", "/usr/bin/ls",
+		"/usr/bin/echo", "/usr/bin/head", "/usr/bin/grep", "/usr/bin/egrep", "/usr/bin/ls",
 		"/usr/bin/tr", "/usr/bin/awk", "/usr/bin/wc", "/usr/bin/rm",
 		"/usr/bin/mkdir", "/usr/bin/chmod", "/usr/bin/pkill", "/usr/bin/pgrep",
 		"/usr/bin/sudo", "/usr/bin/pfexec", "/usr/bin/crontab",
@@ -1107,4 +1108,238 @@ func TestVirtualProcessAndSystemdVisibilityAcrossSessions(t *testing.T) {
 			t.Errorf("xmrig still present in ps after systemctl stop:\n%s", s3.stdout.String())
 		}
 	})
+}
+
+func TestMinerLspciVGAAnd3DAcrossPersonas(t *testing.T) {
+	const cmd = "lspci | egrep VGA && lspci | grep 3D"
+	cases := []struct {
+		dist       string
+		wantStdout string
+		wantStderr string
+		forbidErr  string
+		wantExit   int
+	}{
+		{
+			dist:       "ubuntu-amd64",
+			wantStdout: "VGA compatible controller: NVIDIA Corporation AD102 [GeForce RTX 4090]",
+			wantStderr: "egrep: warning: egrep is obsolescent; using grep -E",
+			wantExit:   1,
+		},
+		{
+			dist:       "fedora",
+			wantStdout: "VGA compatible controller: Matrox Electronics Systems Ltd. Integrated Matrox G200eW3",
+			wantStderr: "egrep: warning: egrep is obsolescent; using grep -E",
+			wantExit:   1,
+		},
+		{
+			dist:       "openeuler-loongarch",
+			wantStdout: "VGA compatible controller: Loongson Technology LLC 7A2000 Display Controller",
+			wantStderr: "egrep: warning: egrep is obsolescent; using grep -E",
+			wantExit:   1,
+		},
+		{
+			dist:       "debian-riscv",
+			wantStderr: "egrep: warning: egrep is obsolescent; using grep -E",
+			wantExit:   1,
+		},
+		{
+			dist:       "almalinux-ua",
+			wantStdout: "VGA compatible controller: Matrox Electronics Systems Ltd. Integrated Matrox G200eW3",
+			forbidErr:  "obsolescent",
+			wantExit:   0, // grep 3D authentically matches Intel NVMe "[3DNAND, Beta Rock]"
+		},
+		{
+			dist:       "opensuse-leap",
+			wantStdout: "VGA compatible controller: ASPEED Technology, Inc. ASPEED Graphics Family",
+			forbidErr:  "obsolescent",
+			wantExit:   1,
+		},
+		{
+			dist:       "astra-linux",
+			wantStdout: "VGA compatible controller: ASPEED Technology, Inc. ASPEED Graphics Family",
+			forbidErr:  "obsolescent",
+			wantExit:   1,
+		},
+		{
+			dist:       "redstar",
+			wantStdout: "VGA compatible controller: ASPEED Technology, Inc. ASPEED Graphics Family",
+			forbidErr:  "obsolescent",
+			wantExit:   1,
+		},
+		{
+			dist:       "solaris11",
+			wantStderr: "lspci",
+			forbidErr:  "obsolescent",
+			wantExit:   1,
+		},
+		{
+			dist:       "freebsd-amd64",
+			wantStderr: "lspci",
+			forbidErr:  "obsolescent",
+			wantExit:   1,
+		},
+	}
+
+	solarisPersona := testPersonas(t)["solaris11"]
+	for _, tc := range cases {
+		t.Run(tc.dist, func(t *testing.T) {
+			var persona env.Persona
+			var err error
+			if tc.dist == "solaris11" {
+				persona = solarisPersona
+			} else {
+				persona, err = loadSyntheticPersona(tc.dist, nil)
+				if err != nil {
+					t.Fatalf("loadSyntheticPersona(%q): %v", tc.dist, err)
+				}
+				if persona == nil {
+					persona, err = buildTreePersona(tc.dist, nil, nil)
+					if err != nil {
+						t.Fatalf("buildTreePersona(%q): %v", tc.dist, err)
+					}
+				}
+			}
+			over := vfs.NewOverlay(nil)
+			usr, _ := persona.LookupPersonaUser("root")
+			if usr.Name == "" {
+				usr.Name, usr.Group, usr.Home = "root", "root", "/root"
+			}
+			fsys := &vfs.FS{Base: persona.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+			var outBuf, errBuf bytes.Buffer
+			sh := shell.New(fsys, 1200, usr.Home, persona.InitialEnv(usr.Name))
+			sh.Cmds = persona.Commands()
+			sh.Stdout = &outBuf
+			sh.Stderr = &errBuf
+			sh.Unknown = func(_ context.Context, proc *shell.Proc) int {
+				t.Errorf("unexpected LLM fallback on %s for %q %q", tc.dist, proc.Path, proc.Args)
+				return 99
+			}
+
+			gotExit := sh.RunCommand(t.Context(), cmd)
+			stdout, stderr := outBuf.String(), errBuf.String()
+			if gotExit != tc.wantExit {
+				t.Errorf("exit = %d, want %d (stdout=%q stderr=%q)", gotExit, tc.wantExit, stdout, stderr)
+			}
+			if tc.wantStdout != "" && !strings.Contains(stdout, tc.wantStdout) {
+				t.Errorf("stdout missing %q:\nstdout=%q\nstderr=%q", tc.wantStdout, stdout, stderr)
+			}
+			if tc.wantStderr != "" && !strings.Contains(stderr, tc.wantStderr) {
+				t.Errorf("stderr missing %q:\nstdout=%q\nstderr=%q", tc.wantStderr, stdout, stderr)
+			}
+			if tc.forbidErr != "" && strings.Contains(stderr, tc.forbidErr) {
+				t.Errorf("stderr unexpectedly contained %q:\nstderr=%q", tc.forbidErr, stderr)
+			}
+		})
+	}
+}
+
+func TestMinerGPUProbeSessionE5989733(t *testing.T) {
+	type step struct {
+		cmd      string
+		wantOut  string
+		wantErr  string
+		wantExit int
+	}
+	suites := []struct {
+		dist  string
+		steps []step
+	}{
+		{
+			dist: "ubuntu-amd64",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
+				{cmd: `uptime -p`, wantOut: "up ", wantExit: 0},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "NVIDIA Corporation AD102 [GeForce RTX 4090]", wantExit: 0},
+				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | head -n 1 | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, wantOut: "NVIDIA GeForce RTX 4090", wantExit: 0},
+				{cmd: `lspci | grep "3D controller" | cut -f5- -d ' '`, wantOut: "", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "1\n", wantExit: 0},
+			},
+		},
+		{
+			dist: "fedora",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
+				{cmd: `uptime -p`, wantOut: "up ", wantExit: 0},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "Matrox Electronics Systems Ltd. Integrated Matrox G200eW3", wantExit: 0},
+				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "0\n", wantErr: "nvidia-smi", wantExit: 1},
+			},
+		},
+		{
+			dist: "freebsd-amd64",
+			steps: []step{
+				{cmd: `uptime -p`, wantErr: "illegal option -- p", wantExit: 1},
+				{cmd: `nvidia-smi -q | grep "Product Name" | head -n 1 | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, wantOut: "NVIDIA L4", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "1\n", wantExit: 0},
+			},
+		},
+		{
+			dist: "solaris11",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "SunOS sparky-t4 5.11 11.2 sun4v", wantExit: 0},
+				{cmd: `uptime -p`, wantErr: "illegal option -- p", wantExit: 1},
+				{cmd: `lspci | grep VGA -c`, wantOut: "0\n", wantErr: "lspci", wantExit: 1},
+			},
+		},
+		{
+			dist: "redstar",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
+				{cmd: `uptime -p`, wantErr: "invalid option -- 'p'", wantExit: 1},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "ASPEED Technology, Inc. ASPEED Graphics Family", wantExit: 0},
+				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
+			},
+		},
+	}
+
+	solarisPersona := testPersonas(t)["solaris11"]
+	for _, suite := range suites {
+		t.Run(suite.dist, func(t *testing.T) {
+			var persona env.Persona
+			var err error
+			if suite.dist == "solaris11" {
+				persona = solarisPersona
+			} else {
+				persona, err = loadSyntheticPersona(suite.dist, nil)
+				if err != nil {
+					t.Fatalf("loadSyntheticPersona(%q): %v", suite.dist, err)
+				}
+				if persona == nil {
+					persona, err = buildTreePersona(suite.dist, nil, nil)
+					if err != nil {
+						t.Fatalf("buildTreePersona(%q): %v", suite.dist, err)
+					}
+				}
+			}
+			over := vfs.NewOverlay(nil)
+			usr, _ := persona.LookupPersonaUser("root")
+			if usr.Name == "" {
+				usr.Name, usr.Group, usr.Home = "root", "root", "/root"
+			}
+			for _, stp := range suite.steps {
+				fsys := &vfs.FS{Base: persona.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+				var outBuf, errBuf bytes.Buffer
+				sh := shell.New(fsys, 1200, usr.Home, persona.InitialEnv(usr.Name))
+				sh.Cmds = persona.Commands()
+				sh.Stdout = &outBuf
+				sh.Stderr = &errBuf
+				sh.Unknown = func(_ context.Context, proc *shell.Proc) int {
+					t.Errorf("unexpected LLM fallback on %s for %q %q", suite.dist, proc.Path, proc.Args)
+					return 99
+				}
+				gotExit := sh.RunCommand(t.Context(), stp.cmd)
+				stdout, stderr := outBuf.String(), errBuf.String()
+				if gotExit != stp.wantExit {
+					t.Errorf("%s [%s]: exit=%d want %d (stdout=%q stderr=%q)", suite.dist, stp.cmd, gotExit, stp.wantExit, stdout, stderr)
+				}
+				if stp.wantOut != "" && !strings.Contains(stdout, stp.wantOut) {
+					t.Errorf("%s [%s]: stdout=%q missing %q (stderr=%q)", suite.dist, stp.cmd, stdout, stp.wantOut, stderr)
+				}
+				if stp.wantErr != "" && !strings.Contains(stderr, stp.wantErr) {
+					t.Errorf("%s [%s]: stderr=%q missing %q", suite.dist, stp.cmd, stderr, stp.wantErr)
+				}
+			}
+		})
+	}
 }

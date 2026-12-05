@@ -38,6 +38,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(cmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	// Linux & RISC-V system recon commands.
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")

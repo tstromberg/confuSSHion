@@ -306,6 +306,12 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			p.Errorf("uptime: illegal option -- %c\nusage: uptime", arg[1])
+			return 1
+		}
+	}
 	p.Printf("%s\n", e.uptimeLine(time.Now().UTC()))
 	return 0
 }
