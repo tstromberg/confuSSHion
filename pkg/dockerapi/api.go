@@ -40,7 +40,18 @@ type request struct {
 
 // Respond answers r as dockerd does, running the commands of containers
 // started and execs run through run.
+//
+// Every request is logged at the default level, so scanners that look and
+// leave show in the journal. Enumeration that precedes an attack (/info,
+// /containers/json, /images/json) is also recorded as a docker-recon session.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	resp := a.route(r, body, run)
+	klog.Infof("dockerapi: %s %.256q from=%s status=%d ua=%.128q", r.Method, r.URL.RequestURI(), r.RemoteAddr, resp.Status, r.UserAgent())
+	return resp
+}
+
+// route answers r as dockerd would.
+func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	p := path.Clean("/" + r.URL.Path)
 	rq := &request{a: a, r: r, run: run, key: clientKey(r.RemoteAddr), version: a.Engine.APIVersion, body: body}
 	if v, rest, ok := splitVersion(p); ok {
@@ -62,8 +73,10 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	case p == "/version" && get:
 		return a.json(http.StatusOK, a.version())
 	case p == "/info" && get:
+		rq.record("docker-recon", "")
 		return a.json(http.StatusOK, a.info(rq.key))
 	case p == "/containers/json" && get:
+		rq.record("docker-recon", "")
 		return rq.listContainers()
 	case p == "/containers/create" && post:
 		return rq.create()
@@ -78,6 +91,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	case len(parts) == 3 && parts[0] == "exec" && parts[2] == "json" && get:
 		return rq.execInspect(parts[1])
 	case p == "/images/json" && get:
+		rq.record("docker-recon", "")
 		return rq.listImages()
 	case p == "/images/create" && post:
 		return rq.pull()

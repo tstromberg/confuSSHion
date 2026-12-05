@@ -19,6 +19,10 @@ var wordTargets = map[string]wordTarget{
 	"ubuntu-amd64":        {"/home/mlops/Documents/Model-Platform-Access.docx", "mlops", "mlops"},
 	"fedora":              {"/home/ops/Documents/Production-Access-Handover.docx", "ops", "ops"},
 	"openeuler-loongarch": {"/home/ops/Documents/2026年Q4核心系统运维交接文档.docx", "ops", "ops"}, //nolint:gosmopolitan // authentic Chinese decoy filename
+	"opensuse-leap":       {"/home/ops/Documents/Betriebshandbuch-2026-Q4.docx", "ops", "ops"},
+	"almalinux-ua":        {"/home/ops/Documents/Регламент-доступу-2026-Q4.docx", "ops", "ops"},
+	"astra-linux":         {"/home/ops/Documents/Передача-доступов-2026-Q4.docx", "ops", "ops"},
+	"redstar":             {"/home/ops/Documents/봉사기-인계문서-주체115.docx", "ops", "ops"},
 	"openwrt":             {"/root/branch-router-handover.docx", "root", "root"},
 	"freebsd-amd64":       {"/home/ops/Documents/ZFS-Recovery-Runbook.docx", "ops", "ops"},
 	"openbsd-arm64":       {"/home/ops/Documents/Firewall-Access-Handover.docx", "ops", "ops"},

@@ -25,8 +25,13 @@ const (
 // exploit's JavaScript would start through child_process is read out as
 // text, never evaluated, and run through run as the account node runs as.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	if r.Method == http.MethodPost && r.Header.Get("Next-Action") != "" {
-		return a.action(body, run)
+	if r.Method == http.MethodPost {
+		if g, ok := a.grafted(r.URL.RequestURI()); ok {
+			return a.serveGraft(g, body, run)
+		}
+		if r.Header.Get("Next-Action") != "" {
+			return a.action(body, run)
+		}
 	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
@@ -52,20 +57,19 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 }
 
-// action answers a server function call. When the payload reports its result
-// through a NEXT_REDIRECT digest, as React2Shell scanners do to confirm the
-// bug, the answer carries the output the same way, as a redirect; otherwise
-// it is the opaque error digest production builds return.
+// action answers a server function call. Every command its JavaScript
+// would start runs; when the payload reports its result through a
+// NEXT_REDIRECT digest, as React2Shell scanners do to confirm the bug, the
+// answer carries it the same way, as a redirect; otherwise it is the opaque
+// error digest production builds return. A payload that grafts a handler
+// onto node's HTTP server leaves it in place for later requests.
 func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 	src := unescapeJS(string(body))
-	cmd := nodeCommand(src)
-	var out string
-	if run != nil {
-		stdout, _ := run("nextjs-action", a.Account.Name, cmd)
-		out = strings.TrimSpace(stdout)
-	}
+	ev := &evaluation{a: a, src: src, calls: nodeCalls(src)}
+	ev.outs = a.runCalls(run, "nextjs-action", ev.calls)
+	a.graft(src)
 	h := header("text/x-component", noStore, "")
-	if digest, ok := redirectDigest(src, out); ok {
+	if digest, ok := ev.redirectDigest(); ok {
 		// NEXT_REDIRECT;<type>;<url>;<status>;
 		if parts := strings.Split(digest, ";"); len(parts) >= 3 {
 			h["x-action-redirect"] = []string{parts[2] + ";" + parts[1]}
@@ -79,6 +83,22 @@ func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 		Status: http.StatusInternalServerError, Header: h,
 		Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":"` + errorDigestID + `"}` + "\n"),
 	}
+}
+
+// runCalls runs the commands as node's account, as one command line so the
+// request is one session, and returns each one's output. With no commands
+// the request is still recorded.
+func (a *App) runCalls(run webapp.Runner, method string, calls []nodeCall) []string {
+	if run == nil {
+		return make([]string, len(calls))
+	}
+	cmds := make([]string, len(calls))
+	for i, c := range calls {
+		cmds[i] = c.cmd
+	}
+	marker := "__next_" + a.hash("marker")[:12]
+	stdout, _ := run(method, a.Account.Name, script(cmds, marker, a.Init == webapp.WindowsService))
+	return splitOutput(stdout, marker, len(calls))
 }
 
 // header returns the headers next start sends with every response.

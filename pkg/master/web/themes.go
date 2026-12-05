@@ -221,6 +221,42 @@ var (
 				fg: "#f4f7fc", muted: "#b2c4e6", cmdBG: "#080d1c", cmd: "#7dd4ff", roast: "#ff8c7a",
 			},
 		},
+		"opensuse": {
+			label:     "openSUSE Leap Konsole",
+			menuLeft:  "Datei   Bearbeiten   Ansicht   Lesezeichen   Einstellungen",
+			menuRight: "Hilfe",
+			card: osCardPalette{
+				bg: "#0c1710", panel: "#13261a", border: "#73ba25", accent: "#9be04a",
+				fg: "#f2faf4", muted: "#b4d4bd", cmdBG: "#08100b", cmd: "#9be04a", roast: "#ffd466",
+			},
+		},
+		"almalinux": {
+			label:     "AlmaLinux 9 Terminal",
+			menuLeft:  "File   Edit   View   Search   Terminal",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#0a1520", panel: "#102436", border: "#0069da", accent: "#ffd500",
+				fg: "#f4f8fc", muted: "#b2cadf", cmdBG: "#071018", cmd: "#72d6ff", roast: "#ffd500",
+			},
+		},
+		"astra": {
+			label:     "Astra Linux Fly-Term",
+			menuLeft:  "Файл   Правка   Вид   Параметры",
+			menuRight: "Справка",
+			card: osCardPalette{
+				bg: "#0e131a", panel: "#16202c", border: "#2b6cb0", accent: "#7cc4ff",
+				fg: "#f2f5f9", muted: "#b4c3d4", cmdBG: "#090d12", cmd: "#7cc4ff", roast: "#ff8c8c",
+			},
+		},
+		"redstar": {
+			label:     "Red Star OS 3.0 Terminal",
+			menuLeft:  "파일   편집   보기   봉사기",
+			menuRight: "도움말",
+			card: osCardPalette{
+				bg: "#160d0e", panel: "#241416", border: "#c81e2b", accent: "#ff6b6b",
+				fg: "#faf2f2", muted: "#d9b4b8", cmdBG: "#0e0809", cmd: "#ffd166", roast: "#ff6b6b",
+			},
+		},
 		"rhel": {
 			label:     "Red Hat Enterprise Terminal",
 			menuLeft:  "File   Edit   View   Search   Terminal",
@@ -315,6 +351,14 @@ func osTermTheme(env, osName string) string {
 		return "fedora"
 	case strings.Contains(combined, "openeuler") || strings.Contains(combined, "loongarch") || strings.Contains(combined, "loongson"):
 		return "openeuler"
+	case strings.Contains(combined, "opensuse") || strings.Contains(combined, "suse"):
+		return "opensuse"
+	case strings.Contains(combined, "almalinux") || strings.Contains(combined, "alma"):
+		return "almalinux"
+	case strings.Contains(combined, "astra") || strings.Contains(combined, "smolensk"):
+		return "astra"
+	case strings.Contains(combined, "redstar") || strings.Contains(combined, "red star") || strings.Contains(combined, "pyongyang"):
+		return "redstar"
 	case strings.Contains(combined, "rhel") || strings.Contains(combined, "red hat") || strings.Contains(combined, "redhat"):
 		return "rhel"
 	case strings.Contains(combined, "gentoo"):
@@ -392,6 +436,14 @@ func osTermTitle(env, osName, user, host string) string {
 		return user + "@" + host + ": ~ — Fedora"
 	case "openeuler":
 		return user + "@" + host + ": ~ — openEuler"
+	case "opensuse":
+		return user + "@" + host + ": ~ — openSUSE Konsole"
+	case "almalinux":
+		return user + "@" + host + ": ~ — AlmaLinux"
+	case "astra":
+		return user + "@" + host + ": ~ — Astra Linux Fly-Term"
+	case "redstar":
+		return "★ " + user + "@" + host + " — Red Star OS 3.0"
 	case "rhel":
 		return user + "@" + host + ": ~ — RHEL"
 	case "gentoo":
@@ -440,6 +492,11 @@ func osPromptFor(env, osName, user, host string) string {
 		return "~> "
 	case "aix", "hpux", "irix", "ultrix", "unicos":
 		return fmt.Sprintf("%s %s ", host, sigil)
+	case "opensuse":
+		if user == "root" {
+			return fmt.Sprintf("%s:~ # ", host)
+		}
+		return fmt.Sprintf("%s@%s:~> ", user, host)
 	default:
 		return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
 	}

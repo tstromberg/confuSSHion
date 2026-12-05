@@ -52,6 +52,26 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
 		{dir: "/root/Documents", owner: "root", group: "root"},
 	},
+	"opensuse-leap": {
+		{dir: "/home/suse/Documents", owner: "suse", group: "users"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
+	"almalinux-ua": {
+		{dir: "/home/alma/Documents", owner: "alma", group: "alma"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
+	"astra-linux": {
+		{dir: "/home/astra/Documents", owner: "astra", group: "astra"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
+	"redstar": {
+		{dir: "/home/kcc/Documents", owner: "kcc", group: "kcc"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
 	"debian-riscv": {
 		{dir: "/home/debian/Documents", owner: "debian", group: "debian"},
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},

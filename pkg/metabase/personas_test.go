@@ -9,13 +9,17 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
@@ -87,6 +91,34 @@ func TestPersonas(t *testing.T) {
 			"id metabase":   "uid=985(metabase)",
 			props:           "TOKEN",
 			"java -version": "17.0.11+9-oe2403",
+		}},
+		{"opensuse", must(opensuse.New(root(), opensuse.Config{})), "root", "/root", map[string]string{
+			"ps aux":        "metabase.jar",
+			"ss -tlnp":      ":443",
+			"id metabase":   "uid=485(metabase)",
+			props:           "TOKEN",
+			"java -version": "17.0.13+11-suse",
+		}},
+		{"almalinux", must(almalinux.New(root(), almalinux.Config{})), "root", "/root", map[string]string{
+			"ps aux":        "metabase.jar",
+			"ss -tlnp":      ":443",
+			"id metabase":   "uid=985(metabase)",
+			props:           "TOKEN",
+			"java -version": "17.0.13+11-LTS",
+		}},
+		{"astralinux", must(astralinux.New(root(), astralinux.Config{})), "root", "/root", map[string]string{
+			"ps aux":        "metabase.jar",
+			"ss -tlnp":      ":443",
+			"id metabase":   "uid=985(metabase)",
+			props:           "TOKEN",
+			"java -version": "17.0.12+7-astra1",
+		}},
+		{"redstar", must(redstar.New(root(), redstar.Config{})), "root", "/root", map[string]string{
+			"ps aux":        "metabase.jar",
+			"ss -tlnp":      ":443",
+			"id metabase":   "uid=495(metabase)",
+			props:           "TOKEN",
+			"java -version": "11.0.21",
 		}},
 		{"freebsd", must(freebsdamd64.New(root(), freebsdamd64.Config{})), "root", "/root", map[string]string{
 			"ps aux":                           "metabase.jar",

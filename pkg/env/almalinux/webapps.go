@@ -1,0 +1,346 @@
+package almalinux
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/kestra"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
+	"github.com/tstromberg/confuSSHion/pkg/movabletype"
+	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
+)
+
+const (
+	httpdServer  = "Apache/2.4.62 (AlmaLinux)"
+	httpdBuilt   = "Oct 18 2024 00:00:00"
+	nodeVersion  = "v20.18.0"
+	java21       = "/usr/lib/jvm/java-21-openjdk/bin/java"
+	java21String = "openjdk version \"21.0.5\" 2024-10-15 LTS\n" +
+		"OpenJDK Runtime Environment (Red_Hat-21.0.5.0.11-1) (build 21.0.5+11-LTS)\n" +
+		"OpenJDK 64-Bit Server VM (Red_Hat-21.0.5.0.11-1) (build 21.0.5+11-LTS, mixed mode, sharing)"
+)
+
+func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
+	installed := e.BootTime.AddDate(0, 0, -52)
+	e.addDockerAndPostgres(nodes, installed)
+
+	e.mb = metabase.New(&metabase.Install{
+		Started:  e.BootTime.Add(39 * time.Second),
+		Hostname: e.Config.Hostname,
+		User:     "metabase",
+		UID:      985,
+		GID:      985,
+		GECOS:    "Metabase BI",
+		Shell:    "/sbin/nologin",
+		Dir:      "/opt/metabase",
+		Java:     "/usr/lib/jvm/java-17-openjdk/bin/java",
+		JavaLink: "/usr/bin/java",
+		JavaVersion: "openjdk version \"17.0.13\" 2024-10-15 LTS\n" +
+			"OpenJDK Runtime Environment (Red_Hat-17.0.13.0.11-1) (build 17.0.13+11-LTS)\n" +
+			"OpenJDK 64-Bit Server VM (Red_Hat-17.0.13.0.11-1) (build 17.0.13+11-LTS, mixed mode, sharing)",
+		ConfigFile: "/etc/sysconfig/metabase",
+		LogFile:    "/var/log/metabase.log",
+		PID:        1051,
+		Init:       metabase.Systemd,
+	})
+	e.mb.Seed(nodes, installed)
+
+	e.next = nextjs.New(&nextjs.Install{
+		Started: e.BootTime.Add(42 * time.Second),
+		Account: webapp.Account{
+			Name: "opsportal", GECOS: "Operations portal (Next.js)", Shell: "/sbin/nologin", UID: 984, GID: 984,
+		},
+		Hostname:    e.Config.Hostname,
+		Title:       "Kyiv Ops Portal",
+		Name:        "opsportal",
+		Dir:         "/srv/opsportal",
+		Node:        "/usr/bin/node-20",
+		NodeLink:    "/usr/bin/node",
+		NodeVersion: nodeVersion,
+		Comm:        "next-server (v1",
+		LogFile:     "/var/log/opsportal/next.log",
+		PID:         1097,
+		Init:        webapp.Systemd,
+	})
+	e.next.Seed(nodes, installed.AddDate(0, 0, 8))
+
+	e.kestra = kestra.New(&kestra.Install{
+		Started: e.BootTime.Add(45 * time.Second),
+		Account: webapp.Account{
+			Name: "kestra", GECOS: "Kestra orchestrator", Shell: "/sbin/nologin", UID: 983, GID: 983,
+		},
+		Hostname:    e.Config.Hostname,
+		Dir:         "/opt/kestra",
+		Java:        java21,
+		JavaVersion: java21String,
+		LogFile:     "/var/log/kestra/kestra.log",
+		PID:         1125,
+		Init:        webapp.Systemd,
+	})
+	e.kestra.Seed(nodes, installed.AddDate(0, 0, 21))
+
+	mtInstalled := installed.AddDate(0, 0, 34)
+	webapp.AddAccount(nodes, webapp.Account{
+		Name: "apache", GECOS: "Apache", Home: "/usr/share/httpd", Shell: "/sbin/nologin", UID: 48, GID: 48,
+	}, mtInstalled)
+	e.mt = movabletype.New(&movabletype.Install{
+		Started:      e.BootTime.Add(37 * time.Second),
+		Hostname:     e.Config.Hostname,
+		ServerHeader: httpdServer,
+		HttpdBuilt:   httpdBuilt,
+		Httpd:        "/usr/sbin/httpd",
+		Comm:         "httpd",
+		HttpdArgs:    "-DFOREGROUND",
+		User:         "apache",
+		Group:        "apache",
+		ConfFile:     "/etc/httpd/conf.d/mt.conf",
+		CGIDir:       "/var/www/cgi-bin/mt",
+		StaticDir:    "/var/www/html/mt-static",
+		DocRoot:      "/var/www/html",
+		Perl:         "/usr/bin/perl",
+		IndexHTML: "<!doctype html>\n<html>\n<head>\n<title>Test Page for the HTTP Server on AlmaLinux</title>\n</head>\n" +
+			"<body>\n<h1><strong>AlmaLinux</strong> HTTP Server Test Page</h1>\n</body>\n</html>\n",
+		PIDs: []int{1035, 1056, 1057, 1058},
+		Port: 8000,
+		Init: webapp.Systemd,
+	})
+	e.mt.Seed(nodes, mtInstalled)
+	seedHttpd(nodes, mtInstalled)
+
+	e.Units = append(e.Units,
+		debianriscv.Unit{
+			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "containerd container runtime", MainPID: e.docker.ContainerdPID, Since: e.docker.Started.Add(-time.Second),
+		},
+		debianriscv.Unit{
+			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Docker Application Container Engine", MainPID: e.docker.PID, Since: e.docker.Started,
+		},
+		debianriscv.Unit{
+			Name: "postgresql.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "PostgreSQL database server", MainPID: e.pg.PID, Since: e.pg.Started,
+		},
+		debianriscv.Unit{
+			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
+		},
+		debianriscv.Unit{
+			Name: "opsportal.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Kyiv Ops Portal (Next.js)", MainPID: e.next.PID, Since: e.next.Started,
+		},
+		debianriscv.Unit{
+			Name: "kestra.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Kestra workflow orchestrator", MainPID: e.kestra.PID, Since: e.kestra.Started,
+		},
+		debianriscv.Unit{
+			Name: "httpd.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "The Apache HTTP Server", MainPID: e.mt.PIDs[0], Since: e.mt.Started,
+		},
+	)
+}
+
+func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Time) {
+	e.docker = dockerapi.New(&dockerapi.Install{
+		Started: e.BootTime.Add(28 * time.Second),
+		Engine: dockerapi.Engine{
+			BuildTime:        time.Date(2024, 9, 20, 11, 40, 0, 0, time.UTC),
+			Version:          "27.3.1",
+			APIVersion:       "1.47",
+			MinAPIVersion:    "1.24",
+			GitCommit:        "41ca978",
+			ClientCommit:     "ce12230",
+			GoVersion:        "go1.22.7",
+			Containerd:       "1.7.22",
+			ContainerdCommit: "7f7fdf5fed64eb6a7caf99b3e12efcf9d60e311c",
+			Runc:             "1.1.14",
+			RuncCommit:       "v1.1.14-0-g2c9f560",
+			Init:             "0.19.0",
+			InitCommit:       "de40ad0",
+		},
+		Hostname:      e.Config.Hostname,
+		OS:            "AlmaLinux 9.9 (Chartreuse Bobcat)",
+		OSVersion:     "9.9",
+		Kernel:        kernelRelease,
+		Arch:          "x86_64",
+		Dockerd:       "/usr/bin/dockerd",
+		Args:          "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock",
+		ExecStart:     "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock",
+		Security:      []string{"name=seccomp,profile=builtin", "name=selinux", "name=cgroupns"},
+		MemTotal:      int64(memTotalKB) * 1024,
+		NCPU:          cpuCores,
+		GID:           982,
+		ContainerdPID: 978,
+		PID:           992,
+		Files: map[string]string{
+			"/etc/docker/daemon.json": "{\n" +
+				"  \"log-driver\": \"json-file\",\n" +
+				"  \"log-opts\": {\n" +
+				"    \"max-size\": \"50m\",\n" +
+				"    \"max-file\": \"3\"\n" +
+				"  }\n" +
+				"}\n",
+			"/etc/systemd/system/docker.service.d/override.conf": "# Тимчасово відкрито 2375 для CI-раннера в Києві, додати TLS -- okovalenko\n" +
+				"[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock\n",
+		},
+		Images: []dockerapi.Image{
+			{
+				Created: installed.AddDate(0, 0, -6),
+				Ref:     "almalinux:9",
+				Cmd:     []string{"/bin/bash"},
+				Size:    210_140_160,
+			},
+			{
+				Created: installed.AddDate(0, 0, -14),
+				Ref:     "redis:7.2-alpine",
+				Cmd:     []string{"redis-server"},
+				Size:    41_820_160,
+			},
+		},
+		Containers: []dockerapi.Container{
+			{
+				Created: installed.AddDate(0, 0, 2),
+				Started: e.BootTime.Add(33 * time.Second),
+				Name:    "kyiv-cache",
+				Image:   "redis:7.2-alpine",
+				Cmd:     []string{"redis-server", "--appendonly", "yes"},
+				IP:      "172.17.0.2",
+				Comm:    "redis-server",
+				ShimPID: 1004,
+				PID:     1008,
+				RSSKB:   14_820,
+				VSZKB:   86_420,
+			},
+			{
+				Created: installed.AddDate(0, 0, 5),
+				Started: e.BootTime.Add(35 * time.Second),
+				Name:    "ua-worker",
+				Image:   "almalinux:9",
+				Cmd:     []string{"/bin/sleep", "infinity"},
+				IP:      "172.17.0.3",
+				Comm:    "sleep",
+				ShimPID: 1014,
+				PID:     1018,
+				RSSKB:   2_140,
+				VSZKB:   8_420,
+			},
+		},
+	})
+	e.docker.Seed(nodes, installed.AddDate(0, 0, -12))
+
+	pgStarted := e.BootTime.Add(31 * time.Second)
+	e.pg = pgsql.New(&pgsql.Install{
+		Started:  pgStarted,
+		Hostname: e.Config.Hostname,
+		Version: "PostgreSQL 16.6 on x86_64-redhat-linux-gnu, " +
+			"compiled by gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5), 64-bit",
+		ServerVersion: "16.6",
+		Major:         16,
+		Bin:           "/usr/bin",
+		DataDir:       "/var/lib/pgsql/data",
+		SocketDir:     "/var/run/postgresql",
+		LogFile:       "/var/lib/pgsql/data/log/postgresql-" + pgStarted.Format("Mon") + ".log",
+		TimeZone:      "Europe/Kyiv",
+		Database:      "kyivdb",
+		Password:      "postgres",
+		PID:           1020,
+		Account: webapp.Account{
+			Name: "postgres", GECOS: "PostgreSQL Server",
+			Home: "/var/lib/pgsql", Shell: "/bin/bash", UID: 26, GID: 26,
+		},
+		Init: webapp.Systemd,
+	})
+	e.pg.Seed(nodes, installed.AddDate(0, 0, -10))
+	e.pg.SeedRPM(nodes, installed.AddDate(0, 0, -10))
+}
+
+func seedHttpd(nodes map[string]*vfs.Node, mtime time.Time) {
+	f := webapp.Files{Nodes: nodes, Owner: "root", Group: "root", MTime: mtime}
+	if !f.Exists("/etc/httpd/conf/httpd.conf") {
+		f.File("/etc/httpd/conf/httpd.conf", "root", "root", 0o644, strings.Join([]string{
+			"# Main Apache HTTP server configuration",
+			`ServerRoot "/etc/httpd"`,
+			"#Listen 80",
+			"Include conf.modules.d/*.conf",
+			"User apache",
+			"Group apache",
+			`DocumentRoot "/var/www/html"`,
+			"IncludeOptional conf.d/*.conf",
+			"",
+		}, "\n"))
+	}
+	const unit = "/usr/lib/systemd/system/httpd.service"
+	if !f.Exists(unit) {
+		f.File(unit, "root", "root", 0o644, "[Unit]\nDescription=The Apache HTTP Server\nAfter=network.target\n\n"+
+			"[Service]\nType=notify\nExecStart=/usr/sbin/httpd $OPTIONS -DFOREGROUND\n\n[Install]\nWantedBy=multi-user.target\n")
+	}
+	f.Link("/etc/systemd/system/multi-user.target.wants/httpd.service", unit)
+}
+
+// Metabase returns the Metabase server this persona runs on ports 80 and 443.
+func (e *Env) Metabase() *metabase.App { return e.mb }
+
+// Docker returns the Docker Engine API decoy this persona runs on port 2375.
+func (e *Env) Docker() *dockerapi.App { return e.docker }
+
+// PostgreSQL returns the PostgreSQL 16 server this persona runs on port 5432.
+func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
+
+// WebSites implements webapp.Host.
+func (e *Env) WebSites() []webapp.Site {
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites())
+}
+
+func (e *Env) webDaemons() []webapp.Daemon {
+	ds := e.mt.Daemons()
+	ds[0].VSZKB = 20_380
+	for i := range ds {
+		ds[i].Args = "/usr/sbin/httpd -DFOREGROUND"
+	}
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.RPMDaemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
+	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
+	return ds
+}
+
+func (e *Env) webListeners() []solaris11.PortListener {
+	var out []solaris11.PortListener
+	ls := webapp.Listeners(e.webDaemons())
+	for i := range ls {
+		l := &ls[i]
+		out = append(out, solaris11.PortListener{
+			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
+			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
+		})
+	}
+	return out
+}
+
+func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
+	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) ||
+		d.Comm == "postmaster" {
+		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
+	}
+	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
+}
+
+func backlog(d *webapp.Daemon, port int) int {
+	switch {
+	case d.Comm == "java" && (port == kestra.Port || port == kestra.ManagementPort):
+		return 4096
+	case d.Comm == "java":
+		return 50
+	case d.Comm == "dockerd":
+		return 4096
+	case d.Comm == "postmaster":
+		return 244
+	default:
+		return 511
+	}
+}

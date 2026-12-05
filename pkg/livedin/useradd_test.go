@@ -10,6 +10,8 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -17,9 +19,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -47,7 +51,20 @@ func runPOSIXSession(t *testing.T, p env.Persona, user, group string, cmds ...st
 	return fsys, lastOut, lastErr, lastRC
 }
 
-func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
+type posixUseraddCase struct {
+	name      string
+	persona   env.Persona
+	runUser   string
+	runGroup  string
+	addCmds   []string
+	verifyCmd string
+	wants     []string
+	wantHome  string
+	wantAuth  string // secondary auth file expected to contain the new user
+}
+
+func posixUseraddCases(t *testing.T) []posixUseraddCase {
+	t.Helper()
 	refNow := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
 	must := func(p env.Persona, err error) env.Persona {
 		t.Helper()
@@ -72,17 +89,7 @@ func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
 		"/usr/sbin/groupadd": {Mode: 0o555, Owner: "root", Group: "bin", MTime: refNow, Size: 64},
 	}
 
-	tests := []struct {
-		name      string
-		persona   env.Persona
-		runUser   string
-		runGroup  string
-		addCmds   []string
-		verifyCmd string
-		wants     []string
-		wantHome  string
-		wantAuth  string // secondary auth file expected to contain the new user
-	}{
+	return []posixUseraddCase{
 		{
 			name:      "ubuntu-amd64",
 			persona:   must(ubuntuamd64.New(nil, ubuntuamd64.Config{})),
@@ -119,6 +126,50 @@ func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
 		{
 			name:      "openeuler-loongarch",
 			persona:   must(openeuler.New(nil, openeuler.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G wheel alice"},
+			verifyCmd: "id alice && getent group wheel",
+			wants:     []string{"(alice)", "(wheel)", "context=unconfined_u:"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "opensuse-leap",
+			persona:   must(opensuse.New(nil, opensuse.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G wheel alice"},
+			verifyCmd: "id alice && getent group wheel",
+			wants:     []string{"(alice)", "(wheel)"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "almalinux-ua",
+			persona:   must(almalinux.New(nil, almalinux.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G wheel alice"},
+			verifyCmd: "id alice && getent group wheel",
+			wants:     []string{"(alice)", "(wheel)", "context=unconfined_u:"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "astra-linux",
+			persona:   must(astralinux.New(nil, astralinux.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G sudo alice"},
+			verifyCmd: "id alice && getent group sudo",
+			wants:     []string{"(alice)", "(sudo)"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "redstar",
+			persona:   must(redstar.New(nil, redstar.Config{})),
 			runUser:   "root",
 			runGroup:  "root",
 			addCmds:   []string{"useradd -m -G wheel alice"},
@@ -215,8 +266,10 @@ func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
 			wantAuth:  "/etc/passwd",
 		},
 	}
+}
 
-	for _, tc := range tests {
+func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
+	for _, tc := range posixUseraddCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			allCmds := append(append([]string{}, tc.addCmds...), tc.verifyCmd)
 			fsys, out, errOut, rc := runPOSIXSession(t, tc.persona, tc.runUser, tc.runGroup, allCmds...)

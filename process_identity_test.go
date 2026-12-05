@@ -11,6 +11,8 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -18,9 +20,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -95,6 +99,22 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 		{
 			name: "openeuler-loongarch", p: mustNew(openeuler.New(nil, openeuler.Config{})), wantUser: "deploy",
 			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "opensuse-leap", p: mustNew(opensuse.New(nil, opensuse.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "almalinux-ua", p: mustNew(almalinux.New(nil, almalinux.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "astra-linux", p: mustNew(astralinux.New(nil, astralinux.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "redstar", p: mustNew(redstar.New(nil, redstar.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "Cpu(s):", checkWho: true,
 		},
 		{
 			name: "openwrt", p: mustNew(openwrt.New(nil, openwrt.Config{})), wantUser: "deploy",

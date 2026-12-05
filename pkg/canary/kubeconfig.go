@@ -27,6 +27,21 @@ var kubeconfigTargets = map[string][]docTarget{
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
 		{dir: "/home/openeuler/.kube", owner: "openeuler", group: "openeuler"},
 	},
+	"opensuse-leap": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+		{dir: "/home/suse/.kube", owner: "suse", group: "users"},
+	},
+	"almalinux-ua": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+		{dir: "/home/alma/.kube", owner: "alma", group: "alma"},
+	},
+	"astra-linux": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+		{dir: "/home/astra/.kube", owner: "astra", group: "astra"},
+	},
 	"debian-riscv": {
 		{dir: "/root/.kube", owner: "root", group: "root"},
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},

@@ -97,6 +97,30 @@ case "${PERSONA}" in
         PERSONA_DESC="openEuler 24.03 LTS loongarch64"
         HAS_BASE_IMAGE=1
         ;;
+    opensuse-leap)
+        BASE_SUBDIR="${BASE_SUBDIR:-opensuse-leap}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-nbg-suse-01}"
+        PERSONA_DESC="openSUSE Leap 15.6 x86_64"
+        HAS_BASE_IMAGE=1
+        ;;
+    almalinux-ua)
+        BASE_SUBDIR="${BASE_SUBDIR:-almalinux-ua}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-kyiv-alma-01}"
+        PERSONA_DESC="AlmaLinux 9.9 x86_64 (Kyiv)"
+        HAS_BASE_IMAGE=1
+        ;;
+    astra-linux)
+        BASE_SUBDIR="${BASE_SUBDIR:-astra-linux}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-msk-astra-01}"
+        PERSONA_DESC="Astra Linux SE 1.7.5 x86_64"
+        HAS_BASE_IMAGE=0
+        ;;
+    redstar)
+        BASE_SUBDIR="${BASE_SUBDIR:-redstar}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-pyongyang-srv01}"
+        PERSONA_DESC="Red Star OS 3.0 Server x86_64"
+        HAS_BASE_IMAGE=0
+        ;;
     netbsd-vax)
         BASE_SUBDIR="${BASE_SUBDIR:-netbsd-vax}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-vaxstation-01}"
@@ -148,7 +172,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -276,7 +300,7 @@ RESOLVED_WEB_TLS_PORT="${LAST_REGISTERED_PORT}"
 # it, or on all of them when rotation is enabled. PG_PORT overrides (0 disables).
 DEFAULT_PG_PORT=0
 case "${PERSONA}" in
-    ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|freebsd-amd64|openbsd-arm64|aix|solaris11|haiku|windows11|random)
+    ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|openbsd-arm64|aix|solaris11|haiku|windows11|random)
         DEFAULT_PG_PORT=5432 ;;
     *) ;;
 esac
@@ -300,12 +324,12 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
             WEB_EXTRA_PORTS="2375 3000 8000 8080"
         else
             case "${PERSONA}" in
-                ubuntu-amd64|debian-riscv|fedora|random)
+                ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|random)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                openeuler-loongarch|freebsd-amd64|openbsd-arm64|aix|windows11)
+                freebsd-amd64|openbsd-arm64|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000" ;;
-                solaris11|openvms) WEB_EXTRA_PORTS="8000" ;;
+                solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000" ;;
                 *) ;;
             esac
         fi

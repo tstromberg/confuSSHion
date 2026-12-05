@@ -97,3 +97,26 @@ func TestSeed(t *testing.T) {
 		t.Errorf("socket = %v, %v", n.Mode, err)
 	}
 }
+
+// TestSeedThroughLinks seeds a root filesystem laid out as distributions
+// ship it, where /var/run links to ../run: the socket directory lands in
+// /run, and the tree stays valid.
+func TestSeedThroughLinks(t *testing.T) {
+	dir := &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}
+	nodes := map[string]*vfs.Node{
+		"/": dir, "/var": dir, "/run": dir,
+		"/var/run": {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "../run"},
+	}
+	testInstance().Seed(nodes, time.Now().Add(-24*time.Hour))
+	if _, err := vfs.NewBase(nodes); err != nil {
+		t.Fatalf("NewBase: %v", err)
+	}
+	if n := nodes["/var/run"]; n.Mode&fs.ModeSymlink == 0 {
+		t.Errorf("/var/run = %v, want the link kept", n.Mode)
+	}
+	for _, p := range []string{"/run/postgresql", "/run/postgresql/.s.PGSQL.5432", "/run/postgresql/.s.PGSQL.5432.lock", "/run/postgresql/16-main.pid"} {
+		if nodes[p] == nil {
+			t.Errorf("%s missing", p)
+		}
+	}
+}

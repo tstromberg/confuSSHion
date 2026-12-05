@@ -167,6 +167,9 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "dingtalk-gw", "openeuler"),
 		))
 
+	case "opensuse-leap", "almalinux-ua", "astra-linux", "redstar":
+		addRegionalLinuxDNSDecoys(dst, info.Name, domain)
+
 	case "debian-riscv":
 		cfg := renderSSHConfig(domain, "ci-jump", "ci-jump", "debian", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
@@ -317,6 +320,60 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 	addDNSNetrc(dst, info, domain)
 }
 
+func addRegionalLinuxDNSDecoys(dst map[string]*vfs.Node, persona, domain string) {
+	switch persona {
+	case "opensuse-leap":
+		cfg := renderSSHConfig(domain, "nbg-bastion", "bastion", "opensuse", "ops", 2222)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# openSUSE RZ2 Datenbank- und Vault-Zugangsdaten\n"+
+				"DATABASE_URL=postgres://svc_suse:Suse_Rz2_2026!@%s:5432/susedb?sslmode=require\n"+
+				"VAULT_ADDR=https://%s:8200\n",
+			dnsHost(domain, "pg-nbg", "opensuse"),
+			dnsHost(domain, "vault", "opensuse"),
+		))
+	case "almalinux-ua":
+		cfg := renderSSHConfig(domain, "kyiv-bastion", "bastion", "almalinux", "ops", 2222)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# Київ ДЦ — підключення до БД та Vault\n"+
+				"DATABASE_URL=postgres://svc_kyiv:Ky1v_Pr0d_2026!@%s:5432/kyivdb?sslmode=require\n"+
+				"VAULT_ADDR=https://%s:8200\n",
+			dnsHost(domain, "pg-kyiv", "almalinux"),
+			dnsHost(domain, "vault", "almalinux"),
+		))
+		putText(dst, "/home/ops/scripts/alert.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# Сповіщення ДБЖ через внутрішній Telegram-шлюз\n"+
+				"TELEGRAM_API_PROXY=https://%s/bot78412093:AAHk9p2xL4mN8qR1sT5vW0yZ/sendMessage\n"+
+				"TELEGRAM_CHAT_ID=-1002194857120\n",
+			dnsHost(domain, "tg-gw", "almalinux"),
+		))
+	case "astra-linux":
+		cfg := renderSSHConfig(domain, "msk-bastion", "bastion", "astra", "ops", 2222)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
+			"# Параметры подключения к БД и хранилищу секретов (М9)\n"+
+				"DATABASE_URL=postgres://svc_astra:Astr4_M9_2026!@%s:5432/astradb?sslmode=require\n"+
+				"VAULT_ADDR=https://%s:8200\n",
+			dnsHost(domain, "pg-msk", "astra"),
+			dnsHost(domain, "vault", "astra"),
+		))
+	case "redstar":
+		cfg := renderSSHConfig(domain, "kcc-jump", "kcc-jump", "redstar", "ops", 22)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/scripts/archive-sync.sh", "ops", "ops", 0o755, fmt.Sprintf(
+			"#!/bin/sh\n# 평양 중앙보관소 자료기지 동기화\n"+
+				"scp /var/backups/kccdb-*.sql.gz backup@%s:/srv/archive/pyongyang-srv01/\n",
+			dnsHost(domain, "kcc-archive", "redstar"),
+		))
+	default:
+	}
+}
+
 type dnsAuthKeyTarget struct {
 	path     string
 	owner    string
@@ -346,6 +403,25 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 			path: "/home/openeuler/.ssh/authorized_keys", owner: "openeuler", group: "openeuler",
 			role: "authkey", tag: "openeuler", user: "openeuler", withFrom: true,
 		},
+	},
+	"opensuse-leap": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "opensuse", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "opensuse", user: "ops", withFrom: true},
+		{path: "/home/suse/.ssh/authorized_keys", owner: "suse", group: "users", role: "authkey", tag: "opensuse", user: "suse", withFrom: true},
+	},
+	"almalinux-ua": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "almalinux", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "almalinux", user: "ops", withFrom: true},
+		{path: "/home/alma/.ssh/authorized_keys", owner: "alma", group: "alma", role: "authkey", tag: "almalinux", user: "alma", withFrom: true},
+	},
+	"astra-linux": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "astra", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "astra", user: "ops", withFrom: true},
+		{path: "/home/astra/.ssh/authorized_keys", owner: "astra", group: "astra", role: "authkey", tag: "astra", user: "astra", withFrom: true},
+	},
+	"redstar": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "redstar", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "redstar", user: "ops", withFrom: true},
 	},
 	"debian-riscv": {
 		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "debian", user: "ops", withFrom: true},
@@ -443,6 +519,46 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 		{
 			path: "/home/ops/.netrc", owner: "ops", group: "ops",
 			role: "repo-sync", tag: "openeuler", login: "svc_deploy", decoyVal: "Oe24_D3pl0y_2026!",
+		},
+	},
+	"opensuse-leap": {
+		{
+			path: "/root/.netrc", owner: "root", group: "root",
+			role: "repo-sync", tag: "opensuse", login: "svc_rz2", decoyVal: "Suse_Rz2_2026!",
+		},
+		{
+			path: "/home/ops/.netrc", owner: "ops", group: "ops",
+			role: "repo-sync", tag: "opensuse", login: "svc_rz2", decoyVal: "Suse_Rz2_2026!",
+		},
+	},
+	"almalinux-ua": {
+		{
+			path: "/root/.netrc", owner: "root", group: "root",
+			role: "repo-sync", tag: "almalinux", login: "svc_kyiv", decoyVal: "Alma_Ua_2026!",
+		},
+		{
+			path: "/home/ops/.netrc", owner: "ops", group: "ops",
+			role: "repo-sync", tag: "almalinux", login: "svc_kyiv", decoyVal: "Alma_Ua_2026!",
+		},
+	},
+	"astra-linux": {
+		{
+			path: "/root/.netrc", owner: "root", group: "root",
+			role: "repo-sync", tag: "astra", login: "svc_astra", decoyVal: "Astr4_M9_2026!",
+		},
+		{
+			path: "/home/ops/.netrc", owner: "ops", group: "ops",
+			role: "repo-sync", tag: "astra", login: "svc_astra", decoyVal: "Astr4_M9_2026!",
+		},
+	},
+	"redstar": {
+		{
+			path: "/root/.netrc", owner: "root", group: "root",
+			role: "ftp-archive", tag: "redstar", login: "kccsync", decoyVal: "Kcc_Juche115!",
+		},
+		{
+			path: "/home/ops/.netrc", owner: "ops", group: "ops",
+			role: "ftp-archive", tag: "redstar", login: "kccsync", decoyVal: "Kcc_Juche115!",
 		},
 	},
 	"debian-riscv": {

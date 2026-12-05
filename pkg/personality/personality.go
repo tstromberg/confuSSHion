@@ -29,6 +29,10 @@ func New(nc NodeConfig) Personality {
 	switch nc.OS {
 	case "aix":
 		return &AIX{NodeConfig: nc}
+	case "almalinux-ua", "almalinux", "alma", "alma9", "ukraine", "ua":
+		return &AlmaLinuxUA{NodeConfig: nc}
+	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
+		return &AstraLinux{NodeConfig: nc}
 	case "beos", "haiku":
 		return &BeOS{NodeConfig: nc}
 	case "fedora":
@@ -51,8 +55,12 @@ func New(nc NodeConfig) Personality {
 		return &OpenBSD{NodeConfig: nc}
 	case "openeuler", "openeuler-loongarch", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
 		return &OpenEuler{NodeConfig: nc}
+	case "opensuse-leap", "opensuse", "suse", "sles", "leap", "leap15":
+		return &OpenSUSE{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
+		return &RedStar{NodeConfig: nc}
 	case "rhel":
 		return &RHEL{NodeConfig: nc}
 	case "solaris", "solaris11":

@@ -28,6 +28,22 @@ var mysqlDumpTargets = map[string][]docTarget{
 		{dir: "/var/backups/mysql", owner: "root", group: "root"},
 		{dir: "/home/ops", owner: "ops", group: "ops"},
 	},
+	"opensuse-leap": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/ops", owner: "ops", group: "ops"},
+	},
+	"almalinux-ua": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/ops", owner: "ops", group: "ops"},
+	},
+	"astra-linux": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/ops", owner: "ops", group: "ops"},
+	},
+	"redstar": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/ops", owner: "ops", group: "ops"},
+	},
 	"debian-riscv": {
 		{dir: "/var/backups/mysql", owner: "root", group: "root"},
 	},

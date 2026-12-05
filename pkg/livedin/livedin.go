@@ -71,6 +71,14 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedFedora()
 	case "openeuler-loongarch":
 		s.seedOpenEuler()
+	case "opensuse-leap":
+		s.seedOpenSUSE()
+	case "almalinux-ua":
+		s.seedAlmaLinuxUA()
+	case "astra-linux":
+		s.seedAstraLinux()
+	case "redstar":
+		s.seedRedStar()
 	case "debian-riscv":
 		s.seedDebianRISCV()
 	case "freebsd-amd64":

@@ -1,10 +1,19 @@
 package nextjs
 
 import (
+	"cmp"
+	"encoding/base64"
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
+
+// maxCommands bounds the commands run for one payload.
+const maxCommands = 8
 
 // unescapeJS undoes the JSON and JavaScript string escaping that wraps code
 // in a Flight body, so quotes around a command can be found.
@@ -12,25 +21,69 @@ func unescapeJS(s string) string {
 	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`, `'`, `'`, `"`, `"`, `\x27`, `'`).Replace(s)
 }
 
-// nodeCommand returns, as a shell command line, the command the JavaScript in
-// src would start through child_process, or "" if it starts none.
-func nodeCommand(src string) string {
+// nodeCall is one command the JavaScript would start through child_process.
+type nodeCall struct {
+	cmd  string // as a shell command line
+	v    string // the variable its result is assigned to, if any
+	pos  int    // where the call is in the source
+	trim bool   // whether its statement trims the result
+}
+
+// assignment matches an assignment, "var res=" or "_out+=", but not a
+// comparison or an arrow function.
+var assignment = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*\+?=($|[^=>])`)
+
+// assignedVar returns the variable the statement holding the call at pos
+// assigns to: its first assignment, as in _out+='User: '+execSync('id -un').
+func assignedVar(src string, pos int) string {
+	stmt := src[strings.LastIndexByte(src[:pos], ';')+1 : pos]
+	for _, m := range assignment.FindAllStringSubmatchIndex(stmt, -1) {
+		if m[2] == 0 || !strings.ContainsRune("!=<>", rune(stmt[m[2]-1])) {
+			return stmt[m[2]:m[3]]
+		}
+	}
+	return ""
+}
+
+// nodeCalls returns, in source order, the commands the JavaScript in src
+// would start through child_process, up to maxCommands, each once.
+func nodeCalls(src string) []nodeCall {
+	var calls []nodeCall
 	for _, call := range []string{"execSync(", "exec(", "spawnSync(", "spawn(", "execFileSync(", "execFile("} {
-		for rest := src; ; {
-			_, after, ok := strings.Cut(rest, call)
-			if !ok {
+		for off := 0; ; {
+			i := strings.Index(src[off:], call)
+			if i < 0 {
 				break
 			}
-			rest = after
-			argv := jsArgs(after)
+			pos, end := off+i, off+i+len(call)
+			off = end
+			argv := jsArgs(src[end:])
 			if len(argv) == 0 {
 				continue
 			}
-			if call == "exec(" || call == "execSync(" {
-				return argv[0] // run by a shell, as given
+			c := nodeCall{cmd: argv[0], pos: pos} // exec and execSync run a shell
+			if call != "exec(" && call != "execSync(" {
+				c.cmd = argvCommand(argv)
 			}
-			return argvCommand(argv)
+			c.v = assignedVar(src, pos)
+			stmt := src[end:]
+			if j := strings.IndexAny(stmt, ";\n"); j >= 0 {
+				stmt = stmt[:j]
+			}
+			c.trim = strings.Contains(stmt, ".trim()")
+			calls = append(calls, c)
 		}
+	}
+	slices.SortFunc(calls, func(a, b nodeCall) int { return cmp.Compare(a.pos, b.pos) })
+	calls = slices.CompactFunc(calls, func(a, b nodeCall) bool { return a.cmd == b.cmd })
+	return calls[:min(len(calls), maxCommands)]
+}
+
+// nodeCommand returns the first command the JavaScript in src would start,
+// or "".
+func nodeCommand(src string) string {
+	if calls := nodeCalls(src); len(calls) > 0 {
+		return calls[0].cmd
 	}
 	return ""
 }
@@ -93,31 +146,243 @@ func argvCommand(argv []string) string {
 	return strings.Join(quoted, " ")
 }
 
-// redirectDigest returns the payload's NEXT_REDIRECT digest with each ${...}
-// expression replaced by the command output, as Node would render it.
-func redirectDigest(src, out string) (string, bool) {
-	i := strings.Index(src, "NEXT_REDIRECT;")
-	if i < 0 {
+// script joins commands into one command line for the shell node's
+// child_process uses, with marker echoed between them so that their
+// outputs can be told apart.
+func script(cmds []string, marker string, windows bool) string {
+	sep := "\necho " + marker + "\n"
+	if windows {
+		sep = " & echo " + marker + " & "
+	}
+	return strings.Join(cmds, sep)
+}
+
+// splitOutput splits the output of script(cmds, marker) into n outputs.
+func splitOutput(out, marker string, n int) []string {
+	parts := strings.SplitN(out, marker, n)
+	for i := 1; i < len(parts); i++ {
+		parts[i] = strings.TrimPrefix(strings.TrimPrefix(parts[i], "\r"), "\n")
+	}
+	for len(parts) < n {
+		parts = append(parts, "")
+	}
+	return parts
+}
+
+// evaluation is what an action's JavaScript would compute: the outputs of
+// the commands it started, and the values node reports about itself.
+type evaluation struct {
+	a     *App
+	src   string
+	calls []nodeCall
+	outs  []string
+}
+
+// platform returns process.platform on the persona.
+func (a *App) platform() string {
+	switch a.Init {
+	case webapp.FreeBSDRC:
+		return "freebsd"
+	case webapp.OpenBSDRC:
+		return "openbsd"
+	case webapp.NetBSDRC:
+		return "netbsd"
+	case webapp.SMF:
+		return "sunos"
+	case webapp.AIXInittab:
+		return "aix"
+	case webapp.HaikuLaunch:
+		return "haiku"
+	case webapp.WindowsService:
+		return "win32"
+	default:
+		return "linux"
+	}
+}
+
+// identifier matches JavaScript identifiers.
+var identifier = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
+
+// value returns what the JavaScript expression expr, found at off in the
+// source, evaluates to, as far as it can be told without running it: the
+// output of the commands it calls or reads the results of, or a property
+// node reports. Anything else is all the commands' output, so that a probe
+// echoing its result back always finds it.
+func (ev *evaluation) value(expr string, off int) string {
+	var parts []string
+	out := func(i int) string {
+		if ev.calls[i].trim {
+			return strings.TrimSpace(ev.outs[i])
+		}
+		return ev.outs[i]
+	}
+	for i, c := range ev.calls {
+		if c.pos >= off && c.pos < off+len(expr) {
+			parts = append(parts, out(i))
+		}
+	}
+	if len(parts) == 0 {
+		used := map[string]bool{}
+		for _, id := range identifier.FindAllString(expr, -1) {
+			used[id] = true
+		}
+		for i, c := range ev.calls {
+			if c.v != "" && used[c.v] {
+				parts = append(parts, out(i))
+			}
+		}
+	}
+	v := strings.Join(parts, "\n")
+	if len(parts) == 0 {
+		v = ev.property(expr)
+	}
+	if strings.Contains(expr, ".trim()") {
+		v = strings.TrimSpace(v)
+	}
+	switch {
+	case strings.Contains(expr, "encodeURIComponent(") || strings.Contains(expr, "encodeURI("):
+		v = encodeURIComponent(v)
+	case strings.Contains(expr, "'base64'") || strings.Contains(expr, `"base64"`) || strings.Contains(expr, "btoa("):
+		v = base64.StdEncoding.EncodeToString([]byte(v))
+	default:
+	}
+	return v
+}
+
+// property returns the value of a property of process or os that expr
+// reads, or, failing that, the commands' output.
+func (ev *evaluation) property(expr string) string {
+	a := ev.a
+	switch {
+	case strings.Contains(expr, "hostname"):
+		return a.Hostname
+	case strings.Contains(expr, "platform"):
+		return a.platform()
+	case strings.Contains(expr, ".version"):
+		return a.NodeVersion
+	case strings.Contains(expr, "cwd("):
+		return a.Dir
+	case strings.Contains(expr, ".pid"):
+		return strconv.Itoa(a.PID)
+	case strings.Contains(expr, "username") || strings.Contains(expr, "USER"):
+		return a.Account.Name
+	case strings.Contains(expr, ".uid") || strings.Contains(expr, "getuid("):
+		return strconv.Itoa(a.Account.UID)
+	default:
+		return strings.TrimSpace(strings.Join(ev.outs, "\n"))
+	}
+}
+
+// encodeURIComponent escapes s as JavaScript's encodeURIComponent does.
+func encodeURIComponent(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("-_.!~*'()", c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteString("%" + strings.ToUpper(strconv.FormatUint(uint64(c)>>4, 16)+strconv.FormatUint(uint64(c)&15, 16)))
+	}
+	return b.String()
+}
+
+// redirectDigest returns the payload's NEXT_REDIRECT digest as node would
+// build it: the string expression holding it, quoted literals and template
+// literals joined by +, with each other operand and ${} expression
+// evaluated.
+func (ev *evaluation) redirectDigest() (string, bool) {
+	src := ev.src
+	before, _, ok := strings.Cut(src, "NEXT_REDIRECT;")
+	if !ok {
 		return "", false
 	}
-	tmpl := src[i:]
-	if end := strings.IndexAny(tmpl, "'\"`"); end >= 0 {
-		tmpl = tmpl[:end]
+	start := strings.LastIndexAny(before, "'\"`")
+	if start < 0 {
+		return "", false
 	}
 	var b strings.Builder
-	for {
-		pre, expr, ok := strings.Cut(tmpl, "${")
-		b.WriteString(pre)
-		if !ok {
+	for p := start; p < len(src); {
+		p = skipSpace(src, p)
+		if p >= len(src) {
 			break
 		}
-		_, tmpl, ok = strings.Cut(expr, "}")
-		if !ok {
+		if q := src[p]; q == '\'' || q == '"' || q == '`' {
+			end := strings.IndexByte(src[p+1:], q)
+			if end < 0 {
+				break
+			}
+			lit := src[p+1 : p+1+end]
+			if q == '`' {
+				lit = ev.template(lit, p+1)
+			}
+			b.WriteString(lit)
+			p += end + 2
+		} else {
+			end := operandEnd(src, p)
+			b.WriteString(ev.value(src[p:end], p))
+			p = end
+		}
+		p = skipSpace(src, p)
+		if p >= len(src) || src[p] != '+' {
 			break
 		}
-		b.WriteString(out)
+		p++
 	}
 	return b.String(), true
+}
+
+// template evaluates the ${} expressions in a template literal's text,
+// found at off in the source.
+func (ev *evaluation) template(lit string, off int) string {
+	var b strings.Builder
+	for p := 0; ; {
+		i := strings.Index(lit[p:], "${")
+		if i < 0 {
+			b.WriteString(lit[p:])
+			return b.String()
+		}
+		b.WriteString(lit[p : p+i])
+		j := strings.IndexByte(lit[p+i:], '}')
+		if j < 0 {
+			return b.String()
+		}
+		b.WriteString(ev.value(lit[p+i+2:p+i+j], off+p+i+2))
+		p += i + j + 1
+	}
+}
+
+func skipSpace(s string, p int) int {
+	for p < len(s) && strings.IndexByte(" \t\r\n", s[p]) >= 0 {
+		p++
+	}
+	return p
+}
+
+// operandEnd returns where the JavaScript operand starting at p ends: at a
+// + or a closing token outside brackets and strings.
+func operandEnd(s string, p int) int {
+	depth := 0
+	for ; p < len(s); p++ {
+		switch c := s[p]; c {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth == 0 {
+				return p
+			}
+			depth--
+		case '+', ',', ';':
+			if depth == 0 {
+				return p
+			}
+		case '\'', '"', '`':
+			if end := strings.IndexByte(s[p+1:], c); end >= 0 {
+				p += end + 1
+			}
+		default:
+		}
+	}
+	return p
 }
 
 // jsonString quotes s as a JSON string.

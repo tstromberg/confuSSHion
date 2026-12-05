@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -39,8 +40,11 @@ type Install struct {
 }
 
 // App is one simulated Next.js application.
-type App struct {
+type App struct { //nolint:govet // Install leads, as embedded fields should
 	Install
+
+	grafts []graft // backdoors payloads have installed
+	mu     sync.Mutex
 }
 
 // New returns the application described by in.

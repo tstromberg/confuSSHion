@@ -43,6 +43,10 @@ func TestWordCanaryPlacements(t *testing.T) {
 		"ubuntu-amd64":        "/home/mlops/Documents/Model-Platform-Access.docx",
 		"fedora":              "/home/ops/Documents/Production-Access-Handover.docx",
 		"openeuler-loongarch": "/home/ops/Documents/2026年Q4核心系统运维交接文档.docx", //nolint:gosmopolitan // authentic Chinese decoy filename
+		"opensuse-leap":       "/home/ops/Documents/Betriebshandbuch-2026-Q4.docx",
+		"almalinux-ua":        "/home/ops/Documents/Регламент-доступу-2026-Q4.docx",
+		"astra-linux":         "/home/ops/Documents/Передача-доступов-2026-Q4.docx",
+		"redstar":             "/home/ops/Documents/봉사기-인계문서-주체115.docx",
 		"openwrt":             "/root/branch-router-handover.docx",
 		"freebsd-amd64":       "/home/ops/Documents/ZFS-Recovery-Runbook.docx",
 		"openbsd-arm64":       "/home/ops/Documents/Firewall-Access-Handover.docx",

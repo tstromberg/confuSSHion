@@ -101,14 +101,16 @@ RUN_PORT = $(or $(PORT),2222)
 TELNET_PORT ?=
 WEB_PORT ?=
 WEB_TLS_PORT ?=
+PG_PORT ?=
 WEB_PORTS ?=
 RUN_PORT_FLAGS = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",) \
 	$(if $(WEB_PORT),--web-port="$(WEB_PORT)",) \
 	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",) \
+	$(if $(PG_PORT),--pg-port="$(PG_PORT)",) \
 	$(if $(WEB_PORTS),--web-ports="$(WEB_PORTS)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 DEPLOY_ENV = HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" \
-	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" \
+	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" PG_PORT="$(PG_PORT)" \
 	$(if $(filter-out undefined,$(origin WEB_EXTRA_PORTS)),WEB_EXTRA_PORTS="$(WEB_EXTRA_PORTS)",) \
 	LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" SUDO="$(SUDO)"
@@ -125,6 +127,10 @@ HOSTNAME_OPENWRT ?= OpenWrt
 HOSTNAME_WINDOWS11 ?= WORKSTATION-01
 HOSTNAME_FEDORA ?= fedora-srv-01
 HOSTNAME_OPENEULER_LOONGARCH ?= loong-srv-01
+HOSTNAME_OPENSUSE_LEAP ?= nbg-suse-01
+HOSTNAME_ALMALINUX_UA ?= kyiv-alma-01
+HOSTNAME_ASTRA_LINUX ?= msk-astra-01
+HOSTNAME_REDSTAR ?= pyongyang-srv01
 HOSTNAME_NETBSD_VAX ?= vaxstation-01
 HOSTNAME_AIX ?= p9-lpar01
 HOSTNAME_PLAN9 ?= glenda
@@ -141,6 +147,10 @@ OPENWRT_DB ?= out/openwrt.db
 WINDOWS11_DB ?= out/windows11.db
 FEDORA_DB ?= out/fedora.db
 OPENEULER_LOONGARCH_DB ?= out/openeuler-loongarch.db
+OPENSUSE_LEAP_DB ?= out/opensuse-leap.db
+ALMALINUX_UA_DB ?= out/almalinux-ua.db
+ASTRA_LINUX_DB ?= out/astra-linux.db
+REDSTAR_DB ?= out/redstar.db
 NETBSD_VAX_DB ?= out/netbsd-vax.db
 AIX_DB ?= out/aix.db
 PLAN9_DB ?= out/plan9.db
@@ -163,6 +173,8 @@ LOCAL_UBUNTU_AMD64_BASE = $(if $(wildcard base-ubuntu-amd64/base.mounts),--base=
 LOCAL_OPENWRT_BASE = $(if $(wildcard base-openwrt/base.mounts),--base=base-openwrt/base.mounts,)
 LOCAL_FEDORA_BASE = $(if $(wildcard base-fedora/base.mounts),--base=base-fedora/base.mounts,)
 LOCAL_OPENEULER_LOONGARCH_BASE = $(if $(wildcard base-openeuler-loongarch/base.mounts),--base=base-openeuler-loongarch/base.mounts,)
+LOCAL_OPENSUSE_LEAP_BASE = $(if $(wildcard base-opensuse-leap/base.mounts),--base=base-opensuse-leap/base.mounts,)
+LOCAL_ALMALINUX_UA_BASE = $(if $(wildcard base-almalinux-ua/base.mounts),--base=base-almalinux-ua/base.mounts,)
 LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
 LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
 
@@ -332,6 +344,38 @@ run-openeuler-loongarch:
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
+.PHONY: run-opensuse-leap
+run-opensuse-leap:
+	@mkdir -p "$(dir $(OPENSUSE_LEAP_DB))"
+	GOTOOLCHAIN=auto go run . --dist=opensuse-leap --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_OPENSUSE_LEAP)" --db="$(OPENSUSE_LEAP_DB)" $(LOCAL_OPENSUSE_LEAP_BASE) \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
+
+.PHONY: run-almalinux-ua
+run-almalinux-ua:
+	@mkdir -p "$(dir $(ALMALINUX_UA_DB))"
+	GOTOOLCHAIN=auto go run . --dist=almalinux-ua --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_ALMALINUX_UA)" --db="$(ALMALINUX_UA_DB)" $(LOCAL_ALMALINUX_UA_BASE) \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
+
+.PHONY: run-astra-linux
+run-astra-linux:
+	@mkdir -p "$(dir $(ASTRA_LINUX_DB))"
+	GOTOOLCHAIN=auto go run . --dist=astra-linux --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_ASTRA_LINUX)" --db="$(ASTRA_LINUX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
+.PHONY: run-redstar
+run-redstar:
+	@mkdir -p "$(dir $(REDSTAR_DB))"
+	GOTOOLCHAIN=auto go run . --dist=redstar --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_REDSTAR)" --db="$(REDSTAR_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+
 .PHONY: run-netbsd-vax
 run-netbsd-vax:
 	@mkdir -p "$(dir $(NETBSD_VAX_DB))"
@@ -419,6 +463,22 @@ deploy-fedora:
 .PHONY: deploy-openeuler-loongarch
 deploy-openeuler-loongarch:
 	$(DEPLOY_ENV) HOSTNAME_OPENEULER_LOONGARCH="$(HOSTNAME_OPENEULER_LOONGARCH)" ./hacks/deploy-openeuler-loongarch.sh
+
+.PHONY: deploy-opensuse-leap
+deploy-opensuse-leap:
+	$(DEPLOY_ENV) HOSTNAME_OPENSUSE_LEAP="$(HOSTNAME_OPENSUSE_LEAP)" ./hacks/deploy-opensuse-leap.sh
+
+.PHONY: deploy-almalinux-ua
+deploy-almalinux-ua:
+	$(DEPLOY_ENV) HOSTNAME_ALMALINUX_UA="$(HOSTNAME_ALMALINUX_UA)" ./hacks/deploy-almalinux-ua.sh
+
+.PHONY: deploy-astra-linux
+deploy-astra-linux:
+	$(DEPLOY_ENV) HOSTNAME_ASTRA_LINUX="$(HOSTNAME_ASTRA_LINUX)" ./hacks/deploy-astra-linux.sh
+
+.PHONY: deploy-redstar
+deploy-redstar:
+	$(DEPLOY_ENV) HOSTNAME_REDSTAR="$(HOSTNAME_REDSTAR)" ./hacks/deploy-redstar.sh
 
 .PHONY: deploy-netbsd-vax
 deploy-netbsd-vax:

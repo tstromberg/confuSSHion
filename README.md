@@ -4,15 +4,19 @@ An SSH honeypot having an identity crisis.
 
 Watch live bots get lost in the sauce at **[bots.atomdrift.org](https://bots.atomdrift.org)**.
 
-## 15 Personalities, One Binary
+## 19 Personalities, One Binary
 
-Eleven are parsed straight out of real upstream OS disk images in pure Go. Four are shameless, lovingly hand-crafted fabrications (patches welcome!):
+Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six are shameless, lovingly hand-crafted fabrications (patches welcome!):
 
 - ☀️ **Solaris 11.2** (`solaris11`) — real SPARC ISO, `ksh93`
 - 🌀 **Debian 13** (`debian-riscv`) — real RISC-V rootfs, `bash`
 - 🐧 **Ubuntu 24.04** (`ubuntu-amd64`) — real rootfs + fake RTX 4090 bait
 - 🦊 **Fedora 42** (`fedora`) — real rootfs, `dnf`
 - 🐉 **openEuler 24.03 LTS** (`openeuler-loongarch`) — real LoongArch64 rootfs (Loongson-3C5000), `dnf`, `isula`
+- 🦎 **openSUSE Leap 15.6** (`opensuse-leap`) — real x86_64 rootfs (Nuremberg RZ2), `zypper`, `snapper`, Btrfs, AppArmor
+- 🇺🇦 **AlmaLinux 9.9** (`almalinux-ua`) — real x86_64 rootfs (Kyiv DC / UA-IX), `dnf`, SELinux, NUT UPS (`upsc`)
+- 🛡️ **Astra Linux SE 1.7.5** (`astra-linux`) — Moscow M9 Smolensk edition, `apt`, PARSEC MAC/MIC (`pdp-id`, `astra-modeswitch`)
+- ⭐ **Red Star OS 3.0 Server** (`redstar`) — Pyongyang KCC, Linux 2.6.32, Juche calendar, `rtscan`/`opprc`/`rsbav`, Kwangmyong intranet
 - 📡 **OpenWrt 24.10** (`openwrt`) — real mipsel squashfs, `ash`
 - 😈 **FreeBSD 15.1** (`freebsd-amd64`) — real base sets, `sh`
 - 🐡 **OpenBSD 8.0** (`openbsd-arm64`) — real sets, `ksh`, `doas`

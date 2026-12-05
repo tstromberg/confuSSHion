@@ -34,6 +34,10 @@ var allPersonas = []string{
 	"ubuntu-amd64",
 	"fedora",
 	"openeuler-loongarch",
+	"opensuse-leap",
+	"almalinux-ua",
+	"astra-linux",
+	"redstar",
 	"openwrt",
 	"windows11",
 	"freebsd-amd64",
@@ -183,6 +187,14 @@ func canonicalPersona(dist string) string {
 		return "fedora"
 	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
 		return "openeuler-loongarch"
+	case "opensuse-leap", "opensuse", "suse", "sles", "leap", "leap15":
+		return "opensuse-leap"
+	case "almalinux-ua", "almalinux", "alma", "alma9", "ukraine", "ua":
+		return "almalinux-ua"
+	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
+		return "astra-linux"
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
+		return "redstar"
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
 		return "openwrt"
 	case "windows11", "windows", "win11":

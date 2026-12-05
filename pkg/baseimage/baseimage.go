@@ -69,6 +69,10 @@ func ForDist(dist string) *Spec {
 		return Fedora42
 	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
 		return OpenEulerLoongArch
+	case "opensuse-leap", "opensuse", "suse", "sles", "leap", "leap15":
+		return OpenSUSELeap
+	case "almalinux-ua", "almalinux", "alma", "alma9", "ukraine", "ua":
+		return AlmaLinuxUA
 	case "netbsd-vax", "netbsd", "vax":
 		return NetBSDVax
 	case "plan9", "9front":

@@ -346,6 +346,69 @@ func TestForDistAndConverterOpenEulerLoongArch(t *testing.T) {
 	}
 }
 
+func TestForDistAndConvertersOpenSUSEAndAlmaLinux(t *testing.T) {
+	for _, alias := range []string{"opensuse-leap", "opensuse", "suse", "leap"} {
+		if got := ForDist(alias); got != OpenSUSELeap {
+			t.Fatalf("ForDist(%q) = %v, want OpenSUSELeap", alias, got)
+		}
+	}
+	for _, alias := range []string{"almalinux-ua", "almalinux", "alma", "ukraine"} {
+		if got := ForDist(alias); got != AlmaLinuxUA {
+			t.Fatalf("ForDist(%q) = %v, want AlmaLinuxUA", alias, got)
+		}
+	}
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	body := []byte("hello-rootfs\n")
+	if err := tw.WriteHeader(&tar.Header{Name: "etc/test", Mode: 0o644, Size: int64(len(body))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var xzBuf bytes.Buffer
+	xw, err := xz.NewWriter(&xzBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := xw.Write(tarBuf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := xw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	xzPath := filepath.Join(tmp, "rootfs.tar.xz")
+	if err := os.WriteFile(xzPath, xzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, spec := range []*Spec{OpenSUSELeap, AlmaLinuxUA} {
+		outDir := filepath.Join(tmp, spec.Name)
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := spec.Convert(xzPath, outDir, func(string, ...any) {}); err != nil {
+			t.Fatalf("%s.Convert: %v", spec.Name, err)
+		}
+		if _, err := os.Stat(filepath.Join(outDir, "rootfs.tar")); err != nil {
+			t.Fatalf("%s rootfs.tar missing: %v", spec.Name, err)
+		}
+		mountsRaw, err := os.ReadFile(filepath.Join(outDir, "base.mounts"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(mountsRaw), "rootfs.tar") {
+			t.Errorf("%s base.mounts = %q, want rootfs.tar", spec.Name, string(mountsRaw))
+		}
+	}
+}
+
 type failAfterReader struct {
 	data []byte
 	pos  int

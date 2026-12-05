@@ -246,6 +246,12 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "fedora"}, "/var/backups", true)
 	case "openeuler-loongarch":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "openeuler"}, "/var/backups", true)
+	case "opensuse-leap":
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "suse"}, "/var/backups", true)
+	case "almalinux-ua":
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "alma"}, "/var/backups", true)
+	case "astra-linux":
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "astra"}, "/var/backups", true)
 	case "debian-riscv":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "debian"}, "/srv/build", false)
 	case "freebsd-amd64":

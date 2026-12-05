@@ -1669,6 +1669,118 @@ details.forensics summary {
   display: flex;
 }
 
+/* --- 20c. openSUSE Leap Konsole (Chameleon Green) --- */
+.os-term[data-os-term="opensuse"] {
+  --t-bg: #101c14;
+  --t-fg: #f2faf4;
+  --t-prompt: #b4d4bd;
+  --t-cmd: #9be04a;
+  --t-err: #ff8c8c;
+  --t-bar-bg: #1d4d1d;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #152b1c;
+  --t-menu-fg: #dcf2e0;
+  --t-frame: #73ba25;
+  --t-lo: #0a140d;
+  --t-rail-bg: #0e1a12;
+  --t-thumb-bg: #5a961c;
+  border-radius: 6px 6px 2px 2px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="opensuse"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #dcf2e0;
+}
+.os-term[data-os-term="opensuse"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 20d. AlmaLinux 9 Terminal (Ukraine Blue + Gold Accent) --- */
+.os-term[data-os-term="almalinux"] {
+  --t-bg: #0f1b28;
+  --t-fg: #f4f8fc;
+  --t-prompt: #b2cadf;
+  --t-cmd: #72d6ff;
+  --t-err: #ff9494;
+  --t-bar-bg: #0057b7;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #132538;
+  --t-menu-fg: #e2eef9;
+  --t-frame: #0069da;
+  --t-lo: #081019;
+  --t-rail-bg: #0d1824;
+  --t-thumb-bg: #ffd500;
+  border-radius: 6px 6px 2px 2px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="almalinux"] .os-term-titlebar {
+  border-bottom: 2px solid #ffd500;
+}
+.os-term[data-os-term="almalinux"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #e2eef9;
+}
+.os-term[data-os-term="almalinux"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 20e. Astra Linux SE Fly-Term (Steel Slate + Cobalt) --- */
+.os-term[data-os-term="astra"] {
+  --t-bg: #111820;
+  --t-fg: #f2f5f9;
+  --t-prompt: #b4c3d4;
+  --t-cmd: #7cc4ff;
+  --t-err: #ff8c8c;
+  --t-bar-bg: #1e3a5f;
+  --t-bar-fg: #ffffff;
+  --t-menu-bg: #182536;
+  --t-menu-fg: #dce6f2;
+  --t-frame: #2b6cb0;
+  --t-lo: #0a0f14;
+  --t-rail-bg: #0f161f;
+  --t-thumb-bg: #2b6cb0;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="astra"] .os-term-right-ctrl::after {
+  content: "─   □   ×";
+  color: #dce6f2;
+}
+.os-term[data-os-term="astra"] .os-term-scroll-right {
+  display: flex;
+}
+
+/* --- 20f. Red Star OS 3.0 Terminal (Crimson Star Aqua-inspired bar) --- */
+.os-term[data-os-term="redstar"] {
+  --t-bg: #180f10;
+  --t-fg: #faf2f2;
+  --t-prompt: #d9b4b8;
+  --t-cmd: #ffd166;
+  --t-err: #ff6b6b;
+  --t-bar-bg: #7a141c;
+  --t-bar-fg: #fff4f4;
+  --t-menu-bg: #2a1517;
+  --t-menu-fg: #f2dcdc;
+  --t-frame: #c81e2b;
+  --t-lo: #0d0708;
+  --t-rail-bg: #140c0d;
+  --t-thumb-bg: #c81e2b;
+  border-radius: 10px 10px 3px 3px;
+  overflow: hidden;
+  border: 2px solid var(--t-frame);
+}
+.os-term[data-os-term="redstar"] .os-term-left-ctrl::before {
+  content: "●  ●  ●";
+  color: #ff6b6b;
+  letter-spacing: 0.1em;
+}
+.os-term[data-os-term="redstar"] .os-term-scroll-right {
+  display: flex;
+}
+
 /* --- 21. Red Hat Enterprise Linux Terminal (Red Hat Scarlet crown + Workstation bar) --- */
 .os-term[data-os-term="rhel"] {
   --t-bg: #141414;

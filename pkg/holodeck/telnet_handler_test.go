@@ -13,6 +13,8 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -21,9 +23,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -115,6 +119,10 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("ubuntu-amd64", func() (env.Persona, error) { return ubuntuamd64.New(emptyBase(), ubuntuamd64.Config{}) }),
 		mustNew("fedora", func() (env.Persona, error) { return fedora.New(emptyBase(), fedora.Config{}) }),
 		mustNew("openeuler-loongarch", func() (env.Persona, error) { return openeuler.New(emptyBase(), openeuler.Config{}) }),
+		mustNew("opensuse-leap", func() (env.Persona, error) { return opensuse.New(emptyBase(), opensuse.Config{}) }),
+		mustNew("almalinux-ua", func() (env.Persona, error) { return almalinux.New(emptyBase(), almalinux.Config{}) }),
+		mustNew("astra-linux", func() (env.Persona, error) { return astralinux.New(nil, astralinux.Config{}) }),
+		mustNew("redstar", func() (env.Persona, error) { return redstar.New(nil, redstar.Config{}) }),
 		mustNew("openwrt", func() (env.Persona, error) { return openwrt.New(emptyBase(), openwrt.Config{}) }),
 		mustNew("netlink-gpon", func() (env.Persona, error) { return netlinkgpon.New(nil, netlinkgpon.Config{}) }),
 		mustNew("freebsd-amd64", func() (env.Persona, error) { return freebsdamd64.New(emptyBase(), freebsdamd64.Config{}) }),

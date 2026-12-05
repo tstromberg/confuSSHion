@@ -34,6 +34,18 @@ var wireGuardTargets = map[string][]wgTarget{
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
 	},
+	"opensuse-leap": {
+		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
+		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
+	},
+	"almalinux-ua": {
+		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
+		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
+	},
+	"astra-linux": {
+		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
+		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
+	},
 	"debian-riscv": {
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},

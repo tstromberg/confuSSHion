@@ -28,6 +28,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -36,9 +38,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -72,8 +76,9 @@ var (
 	distroFlag   = flag.String(
 		"dist",
 		"solaris11",
-		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, openwrt, windows11, "+
-			"freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, netlink-gpon, or random)",
+		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
+			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, openvms, ultrix, "+
+			"netlink-gpon, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
@@ -555,6 +560,22 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
+	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
+		e, err := astralinux.New(nil, astralinux.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init astra-linux persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
+		e, err := redstar.New(nil, redstar.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init redstar persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
 	default:
 		return nil, nil //nolint:nilnil // non-synthetic personas load from base mounts
 	}
@@ -574,150 +595,110 @@ func loadPersona(dist, baseMountsPath string) (env.Persona, func() error, error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load base mounts %q: %w", baseMountsPath, err)
 	}
+	p, initErr := buildTreePersona(dist, tree.Nodes, onOutbound)
+	if initErr != nil {
+		return nil, nil, errors.Join(fmt.Errorf("init %s persona: %w", dist, initErr), tree.Close())
+	}
+	log.Printf("Loaded %s base tree from %s (%d base entries)", p.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
+	return p, tree.Close, nil
+}
+
+func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(string, []string)) (env.Persona, error) {
+	fetcher := fetch.New(vfs.MaxBytes, 30*time.Second)
+	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
+	host, role := *hostnameFlag, *promptFlag
 	switch dist {
 	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
-		ubEnv, initErr := ubuntuamd64.New(tree.Nodes, ubuntuamd64.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init ubuntu-amd64 persona: %w", initErr), tree.Close())
+		e, err := ubuntuamd64.New(nodes, ubuntuamd64.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		ubEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		ubEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		ubEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", ubEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return ubEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
-		owEnv, initErr := openwrt.New(tree.Nodes, openwrt.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init openwrt persona: %w", initErr), tree.Close())
+		e, err := openwrt.New(nodes, openwrt.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		owEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		owEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		owEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", owEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return owEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "debian-riscv", "debian-riscv64", "debianriscv":
-		debEnv, initErr := debianriscv.New(tree.Nodes, debianriscv.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init debian-riscv persona: %w", initErr), tree.Close())
+		e, err := debianriscv.New(nodes, debianriscv.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		debEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		debEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		debEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", debEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return debEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "haiku", "haiku-x86_64", "haikuos":
-		haikuEnv, initErr := haiku.New(tree.Nodes, haiku.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init haiku persona: %w", initErr), tree.Close())
+		e, err := haiku.New(nodes, haiku.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		haikuEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		haikuEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		haikuEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", haikuEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return haikuEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
-		fbsdEnv, initErr := freebsdamd64.New(tree.Nodes, freebsdamd64.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init freebsd-amd64 persona: %w", initErr), tree.Close())
+		e, err := freebsdamd64.New(nodes, freebsdamd64.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		fbsdEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		fbsdEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		fbsdEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", fbsdEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return fbsdEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "openbsd-arm64", "openbsd":
-		obsdEnv, initErr := openbsdarm64.New(tree.Nodes, openbsdarm64.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init openbsd-arm64 persona: %w", initErr), tree.Close())
+		e, err := openbsdarm64.New(nodes, openbsdarm64.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		obsdEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		obsdEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		obsdEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", obsdEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return obsdEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "fedora", "fedora-amd64", "fedora42":
-		fedEnv, initErr := fedora.New(tree.Nodes, fedora.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init fedora persona: %w", initErr), tree.Close())
+		e, err := fedora.New(nodes, fedora.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		fedEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		fedEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		fedEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", fedEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return fedEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
-		oeEnv, initErr := openeuler.New(tree.Nodes, openeuler.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init openeuler-loongarch persona: %w", initErr), tree.Close())
+		e, err := openeuler.New(nodes, openeuler.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		oeEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		oeEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		oeEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", oeEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return oeEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "opensuse-leap", "opensuse", "suse", "sles", "leap", "leap15":
+		e, err := opensuse.New(nodes, opensuse.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "almalinux-ua", "almalinux", "alma", "alma9", "ukraine", "ua":
+		e, err := almalinux.New(nodes, almalinux.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "netbsd-vax", "netbsd", "vax":
-		vaxEnv, initErr := netbsdvax.New(tree.Nodes, netbsdvax.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init netbsd-vax persona: %w", initErr), tree.Close())
+		e, err := netbsdvax.New(nodes, netbsdvax.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		vaxEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		vaxEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		vaxEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", vaxEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return vaxEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	case "plan9", "9front":
-		p9Env, initErr := plan9.New(tree.Nodes, plan9.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init plan9 persona: %w", initErr), tree.Close())
+		e, err := plan9.New(nodes, plan9.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		p9Env.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		p9Env.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		p9Env.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", p9Env.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return p9Env, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	default:
-		solEnv, initErr := solaris11.New(tree.Nodes, solaris11.Config{
-			Hostname:        *hostnameFlag,
-			RoleDescription: *promptFlag,
-		})
-		if initErr != nil {
-			return nil, nil, errors.Join(fmt.Errorf("init solaris11 persona: %w", initErr), tree.Close())
+		e, err := solaris11.New(nodes, solaris11.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
 		}
-		solEnv.Fetcher = fetch.New(vfs.MaxBytes, 30*time.Second)
-		solEnv.SCP = xfer.NewClient(vfs.MaxBytes, 30*time.Second)
-		solEnv.OnOutbound = onOutbound
-		log.Printf("Loaded %s base tree from %s (%d base entries)", solEnv.Info().OSDisplayName, baseMountsPath, len(tree.Nodes))
-		return solEnv, tree.Close, nil
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
 	}
 }
 

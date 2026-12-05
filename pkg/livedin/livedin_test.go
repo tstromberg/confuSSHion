@@ -13,6 +13,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -21,9 +23,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -50,6 +54,10 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(ubuntuamd64.New(baseRoot(), ubuntuamd64.Config{})),
 		must(fedora.New(baseRoot(), fedora.Config{})),
 		must(openeuler.New(baseRoot(), openeuler.Config{})),
+		must(opensuse.New(baseRoot(), opensuse.Config{})),
+		must(almalinux.New(baseRoot(), almalinux.Config{})),
+		must(astralinux.New(nil, astralinux.Config{})),
+		must(redstar.New(nil, redstar.Config{})),
 		must(debianriscv.New(baseRoot(), debianriscv.Config{})),
 		must(freebsdamd64.New(baseRoot(), freebsdamd64.Config{})),
 		must(openbsdarm64.New(baseRoot(), openbsdarm64.Config{})),
@@ -114,6 +122,72 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/var/log/secure",
 			"/var/log/dnf.log",
 			"/etc/ssh/sshd_config.rpmnew",
+		},
+		"opensuse-leap": {
+			"/etc/chrony.conf",
+			"/etc/zypp/repos.d/repo-oss.repo",
+			"/etc/snapper/configs/root",
+			"/home/ops/Documents/wartungsfenster-rz2.txt",
+			"/home/ops/scripts/snapper-audit.sh",
+			"/var/log/zypp/history",
+			"/var/log/messages",
+		},
+		"almalinux-ua": {
+			"/etc/chrony.conf",
+			"/etc/yum.repos.d/almalinux-ua.repo",
+			"/etc/ups/upsmon.conf",
+			"/home/ops/Documents/регламент-обслуговування.txt",
+			"/home/ops/scripts/ups-telegram-alert.sh",
+			"/var/log/ups-power.log",
+			"/var/log/messages",
+		},
+		"astra-linux": {
+			"/etc/fstab",
+			"/etc/chrony/chrony.conf",
+			"/etc/apt/sources.list",
+			"/etc/apt/sources.list.d/astra-docker.list",
+			"/etc/parsec/aud.conf",
+			"/etc/ssh/sshd_config.ucf-old",
+			"/var/spool/cron/crontabs/root",
+			"/var/spool/mail/root",
+			"/home/ops/Documents/регламент-мрд-parsec.txt",
+			"/home/ops/Documents/журнал-обновлений-1.7.5.md",
+			"/home/ops/Documents/продление-гост-сертификатов.md",
+			"/home/ops/scripts/parsec-audit.sh",
+			"/home/ops/scripts/check-gost-certs.sh",
+			"/home/emorozova/передача-дел.txt",
+			"/home/astra/Documents/aldpro-domain-notes.txt",
+			"/var/log/parsec/audit.log",
+			"/var/log/parsec/audit.log.1.gz",
+			"/var/log/apt/history.log",
+			"/var/log/syslog",
+			"/var/log/syslog.2.gz",
+		},
+		"redstar": {
+			"/etc/fstab",
+			"/etc/ntp.conf",
+			"/etc/yum.repos.d/redstar-kcc.repo",
+			"/etc/sysconfig/iptables",
+			"/etc/ssh/sshd_config.rpmorig",
+			"/root/anaconda-ks.cfg",
+			"/root/install.log",
+			"/var/spool/cron/root",
+			"/var/spool/mail/root",
+			"/home/ops/Documents/봉사기-점검일지.txt",
+			"/home/ops/Documents/자료기지-보관절차.txt",
+			"/home/ops/Documents/주체115년-4분기-보안점검표.txt",
+			"/home/ops/scripts/pg-backup.sh",
+			"/home/ops/scripts/check-rtscan.sh",
+			"/home/kcc/Documents/저장소-동기화안내.txt",
+			"/home/ckim/작업메모.txt",
+			"/home/rpak/인계서.txt",
+			"/var/backups/kccdb-20261204.sql.gz",
+			"/var/log/rtscan.log",
+			"/var/log/opprc.log",
+			"/var/log/rsbav.log",
+			"/var/log/audit/audit.log",
+			"/var/log/messages",
+			"/var/log/messages-20261122.gz",
 		},
 		"debian-riscv": {
 			"/srv/build/last-build.log",
@@ -589,5 +663,57 @@ func TestDeterminismAndPerHostVariation(t *testing.T) {
 	}
 	if !strings.Contains(string(kh2), "10.88.12.2") {
 		t.Errorf("known_hosts did not adapt to host subnet 10.88.12.x:\n%s", string(kh2))
+	}
+}
+
+func TestAstraAndRedStarRegionalAuthenticity(t *testing.T) {
+	refNow := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
+
+	// Astra Linux: no English boring docs in /home/ops/Documents, Russian docs present,
+	// Vim 8.1 dotfiles without github.com, and /etc/fstab ready for WebDAV canary composition.
+	aEnv, err := astralinux.New(nil, astralinux.Config{Hostname: "spb-astra-09", IPv4: "10.62.22.29"})
+	if err != nil {
+		t.Fatalf("astralinux.New: %v", err)
+	}
+	aFS := &vfs.FS{Base: SeedBaseAt(aEnv.Info(), refNow), Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	if _, err := aFS.Stat("/home/ops/Documents/maintenance-notes.txt"); err == nil {
+		t.Errorf("astra-linux should not seed English maintenance-notes.txt in /home/ops/Documents")
+	}
+	if hsts, err := aFS.ReadFile("/root/.wget-hsts"); err != nil || strings.Contains(string(hsts), "github.com") {
+		t.Errorf("astra-linux /root/.wget-hsts err=%v content=%q, should reference dl.astralinux.ru not github.com", err, string(hsts))
+	}
+
+	// Red Star OS 3.0: custom hostname flows into rtscan.log, Munhwaŏ vocabulary used (no South Korean
+	// loanwords), OpenSSH 5.3 ssh-rsa known_hosts, Vim 7.2 .viminfo, and no .wget-hsts.
+	rEnv, err := redstar.New(nil, redstar.Config{Hostname: "kcc-node-07", IPv4: "10.76.3.77"})
+	if err != nil {
+		t.Fatalf("redstar.New: %v", err)
+	}
+	rFS := &vfs.FS{Base: SeedBaseAt(rEnv.Info(), refNow), Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+
+	rtLog, err := rFS.ReadFile("/var/log/rtscan.log")
+	if err != nil || !strings.Contains(string(rtLog), "kcc-node-07") || strings.Contains(string(rtLog), "pyongyang-srv01") {
+		t.Errorf("redstar /var/log/rtscan.log err=%v content=%q, want hostname kcc-node-07", err, string(rtLog))
+	}
+	fwDoc, err := rFS.ReadFile("/home/ops/Documents/광명망-방화벽규정.txt")
+	if err != nil {
+		t.Fatalf("ReadFile 광명망-방화벽규정.txt: %v", err)
+	}
+	for _, want := range []string{"전자표식", "꾸러미", "핵심모듈"} {
+		if !strings.Contains(string(fwDoc), want) {
+			t.Errorf("redstar firewall doc missing Munhwaŏ term %q", want)
+		}
+	}
+	for _, avoid := range []string{"전자워터마크", "패키지", "커널모듈"} {
+		if strings.Contains(string(fwDoc), avoid) {
+			t.Errorf("redstar firewall doc still contains South Korean term %q", avoid)
+		}
+	}
+	kh, err := rFS.ReadFile("/root/.ssh/known_hosts")
+	if err != nil || !strings.Contains(string(kh), "ssh-rsa ") || strings.Contains(string(kh), "ssh-ed25519") {
+		t.Errorf("redstar OpenSSH 5.3 known_hosts err=%v content=%q, want ssh-rsa only", err, string(kh))
+	}
+	if _, err := rFS.Stat("/root/.wget-hsts"); err == nil {
+		t.Errorf("redstar (Wget 1.12 / air-gapped) should not contain /root/.wget-hsts")
 	}
 }

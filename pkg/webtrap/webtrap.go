@@ -29,8 +29,12 @@ const (
 	maxHeaderCount      = 64
 	maxHeaderValueBytes = 2048
 	maxLogHeadersBytes  = 1024
-	sniffTimeout        = 10 * time.Second
-	tlsHandshakeRecord  = 0x16 // first byte of a TLS ClientHello
+	// maxBodyPreview bounds the request body kept in a session: enough for
+	// whole exploit payloads, which run to several kilobytes, within the
+	// master's 64 KiB per event.
+	maxBodyPreview     = 32 << 10
+	sniffTimeout       = 10 * time.Second
+	tlsHandshakeRecord = 0x16 // first byte of a TLS ClientHello
 )
 
 // Runner records sessions and runs commands in Holodeck, and names the
@@ -48,6 +52,7 @@ type Server struct {
 	// OnPackage, if set, receives the package URL of each artifact a
 	// request fetched, such as a pulled container image.
 	OnPackage func(purl string)
+	visits    visits // requests that ran nothing, recorded by Serve
 	Port      int
 }
 
@@ -95,6 +100,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		klog.V(2).Infof("webtrap %s %s %s from=%s local=%s status=%d headers=%q",
 			scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), resp.Status, formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+		s.visits.note(r, scheme, resp.Status, len(body))
 	}
 	webapp.Write(w, r, resp)
 }
@@ -115,6 +121,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCfg *tls.Config)
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake noise from scanners
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
+	go s.sweepVisits(ctx)
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -265,8 +272,8 @@ func formatHTTPExchange(r *http.Request, hdrs []holodeck.HTTPHeader, body []byte
 	}
 	if len(body) > 0 {
 		preview := string(body)
-		if len(preview) > 2048 {
-			preview = preview[:2048] + "...(truncated)"
+		if len(preview) > maxBodyPreview {
+			preview = preview[:maxBodyPreview] + "...(truncated)"
 		}
 		b.WriteByte('\n')
 		b.WriteString(preview)

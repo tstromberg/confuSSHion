@@ -124,8 +124,10 @@ func TestRecon(t *testing.T) {
 		cs[0].NetworkSettings.Networks["bridge"].IPAddress != "172.17.0.2" {
 		t.Errorf("containers = %+v, %v", cs, err)
 	}
-	if runs := rec.all(); len(runs) != 0 {
-		t.Errorf("recon recorded %q", runs)
+	// /info and /containers/json, which precede attacks, are recorded;
+	// /_ping, /version and errors are only logged.
+	if runs := rec.all(); strings.Join(runs, ",") != "docker-recon|root|,docker-recon|root|" {
+		t.Errorf("recon recorded %q, want two docker-recon sessions", runs)
 	}
 	if len(a.clients) != 0 {
 		t.Errorf("recon kept state for %d clients", len(a.clients))

@@ -46,3 +46,27 @@ func TestServiceWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesResolve(t *testing.T) {
+	dir := &vfs.Node{Mode: fs.ModeDir | 0o755}
+	link := func(target string) *vfs.Node { return &vfs.Node{Mode: fs.ModeSymlink | 0o777, Target: target} }
+	f := Files{Nodes: map[string]*vfs.Node{
+		"/": dir, "/var": dir, "/run": dir, "/boot": dir, "/boot/cache": dir,
+		"/var/run": link("../run"),
+		"/tmp":     link("/boot/cache"),
+		"/loop":    link("/loop"),
+	}}
+	for in, want := range map[string]string{
+		"/var/run/postgresql": "/run/postgresql",
+		"/var/run":            "/run",
+		"/tmp":                "/boot/cache",
+		"/tmp/.s.PGSQL.5432":  "/boot/cache/.s.PGSQL.5432",
+		"/var/lib/pgsql/data": "/var/lib/pgsql/data",
+		"/srv/missing/../x":   "/srv/x",
+		"/loop/x":             "/loop/x",
+	} {
+		if got := f.Resolve(in); got != want {
+			t.Errorf("Resolve(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

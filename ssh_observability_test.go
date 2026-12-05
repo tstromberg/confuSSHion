@@ -19,6 +19,8 @@ import (
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
+	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
@@ -26,9 +28,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
+	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -932,6 +936,22 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	suseEnv, err := opensuse.New(nil, opensuse.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	almaEnv, err := almalinux.New(nil, almalinux.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	astraEnv, err := astralinux.New(nil, astralinux.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsEnv, err := redstar.New(nil, redstar.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	vaxEnv, err := netbsdvax.New(nil, netbsdvax.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -968,6 +988,10 @@ func TestSSHExecDfHeadAwkAllPersonas(t *testing.T) {
 		{name: "ubuntu-amd64", persona: ubEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "938G\n", wantRC: 0}},
 		{name: "fedora", persona: fedEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "450G\n", wantRC: 0}},
 		{name: "openeuler-loongarch", persona: oeEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
+		{name: "opensuse-leap", persona: suseEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "878G\n", wantRC: 0}},
+		{name: "almalinux-ua", persona: almaEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
+		{name: "astra-linux", persona: astraEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "440G\n", wantRC: 0}},
+		{name: "redstar", persona: rsEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "443G\n", wantRC: 0}},
 		{name: "openwrt", persona: owEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "5.5M\n", wantRC: 0}},
 		{name: "freebsd-amd64", persona: fbsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "886G\n", wantRC: 0}},
 		{name: "openbsd-arm64", persona: obsdEnv, user: "root", check: sshExecCheck{cmd: cmd, wantOut: "1005M\n", wantRC: 0}},
@@ -1062,6 +1086,10 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 		{name: "ubuntu-amd64", user: "root", persona: mustPersona(ubuntuamd64.New(nil, ubuntuamd64.Config{}))},
 		{name: "fedora", user: "root", persona: mustPersona(fedora.New(nil, fedora.Config{}))},
 		{name: "openeuler-loongarch", user: "root", persona: mustPersona(openeuler.New(nil, openeuler.Config{}))},
+		{name: "opensuse-leap", user: "root", persona: mustPersona(opensuse.New(nil, opensuse.Config{}))},
+		{name: "almalinux-ua", user: "root", persona: mustPersona(almalinux.New(nil, almalinux.Config{}))},
+		{name: "astra-linux", user: "root", persona: mustPersona(astralinux.New(nil, astralinux.Config{}))},
+		{name: "redstar", user: "root", persona: mustPersona(redstar.New(nil, redstar.Config{}))},
 		{name: "openwrt", user: "root", persona: mustPersona(openwrt.New(nil, openwrt.Config{}))},
 		{name: "freebsd-amd64", user: "root", persona: mustPersona(freebsdamd64.New(nil, freebsdamd64.Config{}))},
 		{name: "openbsd-arm64", user: "root", persona: mustPersona(openbsdarm64.New(nil, openbsdarm64.Config{}))},
