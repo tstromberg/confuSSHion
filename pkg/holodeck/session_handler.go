@@ -317,10 +317,7 @@ func (h *Holodeck) handlePersona(
 ) error {
 	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
-	home := usr.Home
-	if !ok {
-		home = "/tmp"
-	}
+	home := ensureSessionHome(curBase, overlay, usr, ok)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -385,7 +382,12 @@ func (h *Holodeck) handlePersona(
 
 	var llmCalls atomic.Int32
 	var unsupportedCount atomic.Int32
-	sh := shell.New(fsys, 1200, home, curEnv.InitialEnv(usr.Name))
+	initEnv := curEnv.InitialEnv(usr.Name)
+	if home != "" {
+		initEnv["HOME"] = home
+		initEnv["PWD"] = home
+	}
+	sh := shell.New(fsys, 1200, home, initEnv)
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
@@ -513,10 +515,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	h.setActiveCmd(remoteIP, sid, "sftp")
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
-	home := usr.Home
-	if !ok {
-		home = "/tmp"
-	}
+	home := ensureSessionHome(curBase, overlay, usr, ok)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -546,6 +545,51 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 			klog.Errorf("append event %s: %v", sess.SID, err)
 		}
 	}
+}
+
+// ensureSessionHome resolves the login home directory for usr. Known persona
+// accounts keep their configured home; arbitrary accepted non-root usernames
+// get a writable /home/<user> directory inside the per-IP overlay when /home
+// exists on the persona (falling back to /tmp otherwise), so commands like
+// `cd ~ && mkdir .ssh` succeed instead of hitting `/root: Permission denied`.
+func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {
+	if known && usr.Home != "" {
+		return usr.Home
+	}
+	name := strings.TrimSpace(usr.Name)
+	if base != nil && overlay != nil && isSafeHomeUser(name) {
+		rootFS := &vfs.FS{Base: base, Over: overlay, User: "root", Group: "root"}
+		if homeParent, err := rootFS.Stat("/home"); err == nil && homeParent.Mode.IsDir() {
+			userHome := path.Join("/home", name)
+			if _, statErr := rootFS.Stat(userHome); statErr != nil {
+				if mkErr := rootFS.Mkdir(userHome, 0o750); mkErr == nil {
+					grp := usr.Group
+					if grp == "" {
+						grp = name
+					}
+					_ = rootFS.Chown(userHome, name, grp) //nolint:errcheck // best-effort home ownership
+				}
+			}
+			if node, statErr := rootFS.Stat(userHome); statErr == nil && node.Mode.IsDir() {
+				return userHome
+			}
+		}
+	}
+	return "/tmp"
+}
+
+func isSafeHomeUser(name string) bool {
+	if name == "" || name == "root" || name == "." || name == ".." || len(name) > 64 {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // handleLegacyLLM serves personalities that do not yet have a VFS base image.

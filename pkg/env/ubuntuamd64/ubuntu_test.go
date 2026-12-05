@@ -246,3 +246,64 @@ func TestUbuntuBotSessionFidelity(t *testing.T) {
 		t.Errorf("non-interactive ps aux should not claim pts/0:\n%s", stdout)
 	}
 }
+
+func TestUbuntuTopWAndDf(t *testing.T) {
+	_, sh, outBuf, errBuf := newTestShell(t)
+
+	// Non-interactive top fails without -b; top -b -n 1 prints R state for top and real uptime.
+	if code, _, stderr := run(t, sh, outBuf, errBuf, `top`); code != 1 || !strings.Contains(stderr, "top: failed tty get") {
+		t.Errorf("non-tty top => code=%d stderr=%q, want code=1 failed tty get", code, stderr)
+	}
+	code, stdout, stderr := run(t, sh, outBuf, errBuf, `top -b -n 1`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("top -b -n 1 => code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, " R   0.0 ") {
+		t.Errorf("top -b -n 1 should mark top process as state R:\n%s", stdout)
+	}
+
+	// w on non-interactive exec omits pts/0 and hardcoded 10.32.4.2; w -i adds FROM column.
+	if code, stdout, stderr = run(t, sh, outBuf, errBuf, `w`); code != 0 || stderr != "" {
+		t.Fatalf("w => code=%d stderr=%q", code, stderr)
+	}
+	if strings.Contains(stdout, "pts/0") || strings.Contains(stdout, "10.32.4.2") {
+		t.Errorf("non-interactive w leaked pts/0 or 10.32.4.2:\n%s", stdout)
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `w -i`); code != 0 || !strings.Contains(stdout, "FROM") {
+		t.Errorf("w -i missing FROM column:\n%s", stdout)
+	}
+
+	// df respects -h, -T, and default 1K-blocks while keeping / on line 2.
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `df`); code != 0 || !strings.Contains(stdout, "1K-blocks") || !strings.Contains(stdout, "982874112") {
+		t.Errorf("df without -h => code=%d stdout=%q", code, stdout)
+	}
+	if code, stdout, _ = run(t, sh, outBuf, errBuf, `df -hT`); code != 0 || !strings.Contains(stdout, "ext4") || !strings.Contains(stdout, "devtmpfs") {
+		t.Errorf("df -hT => code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestUbuntuUnknownNonRootHome(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	initEnv := e.InitialEnv("claude")
+	if initEnv["HOME"] == "/root" || initEnv["HOME"] == "" {
+		t.Fatalf("InitialEnv(claude) HOME = %q, must not be /root", initEnv["HOME"])
+	}
+	fsys := &vfs.FS{
+		Base:  e.Base,
+		Over:  vfs.NewOverlay(nil),
+		User:  "claude",
+		Group: "claude",
+	}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, initEnv["HOME"], initEnv)
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	code, _, stderr := run(t, sh, &outBuf, &errBuf, `cd ~ && mkdir -p .ssh && echo "ssh-rsa AAAA test" >> .ssh/authorized_keys`)
+	if code != 0 || stderr != "" {
+		t.Fatalf("unknown non-root cd ~ key drop => code=%d stderr=%q", code, stderr)
+	}
+}

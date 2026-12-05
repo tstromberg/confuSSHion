@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -318,5 +320,38 @@ func TestAuthBehaviors(t *testing.T) {
 	}
 	if ok, reason := hPub.checkOrClaimCred(ctx, "203.0.113.30", "root", "publickey", "ssh-ed25519 KEY1"); !ok || reason != "" {
 		t.Errorf("AuthPubKey repeat same key = (%t, %q), want accepted", ok, reason)
+	}
+}
+
+func TestEnsureSessionHomeForUnknownUser(t *testing.T) {
+	uEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("ubuntuamd64.New: %v", err)
+	}
+	over := vfs.NewOverlay(nil)
+	usr, ok := uEnv.LookupPersonaUser("claude")
+	if ok {
+		t.Fatalf("expected claude to be unknown persona user")
+	}
+	home := ensureSessionHome(uEnv.Info().Base, over, usr, ok)
+	if home != "/home/claude" {
+		t.Fatalf("ensureSessionHome(claude) = %q, want /home/claude", home)
+	}
+	fsys := &vfs.FS{Base: uEnv.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+	initEnv := uEnv.InitialEnv(usr.Name)
+	initEnv["HOME"] = home
+	initEnv["PWD"] = home
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, home, initEnv)
+	sh.Cmds = uEnv.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	cmd := `cd ~ && rm -rf .ssh && mkdir .ssh && echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQ== mdrfckr">>.ssh/authorized_keys && chmod -R go= ~/.ssh && cd ~`
+	if code := sh.RunCommand(t.Context(), cmd); code != 0 || errBuf.String() != "" {
+		t.Fatalf("bot ssh key install as claude => code=%d stderr=%q", code, errBuf.String())
+	}
+	data, err := fsys.ReadFile("/home/claude/.ssh/authorized_keys")
+	if err != nil || !strings.Contains(string(data), "mdrfckr") {
+		t.Fatalf("authorized_keys = %q, err = %v", data, err)
 	}
 }

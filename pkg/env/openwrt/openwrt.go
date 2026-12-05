@@ -152,9 +152,10 @@ func (e *Env) Prompt(user, cwd string) string {
 
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
-	home := "/root"
-	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
-		home = usr.Home
+	usr, ok := e.LookupPersonaUser(user)
+	home := usr.Home
+	if !ok || home == "" {
+		home = "/tmp"
 	}
 	return map[string]string{
 		"HOME":     home,
@@ -164,6 +165,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"SHELL":    "/bin/ash",
 		"TERM":     "xterm",
 		"HOSTNAME": e.Config.Hostname,
+		"PWD":      home,
 	}
 }
 

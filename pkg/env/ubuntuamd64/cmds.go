@@ -53,7 +53,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
-	reg(cmdTop, "/usr/bin/top")
+	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/bin/pgrep", "/bin/pkill", "/bin/killall")
 	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
 	reg(cmdWho, "/usr/bin/who")
@@ -327,13 +327,11 @@ func cmdFree(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
+func (e *Env) uptimeSpan(now time.Time) string {
 	dur := max(now.Sub(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
-	var upStr string
 	switch {
 	case days > 0:
 		dayWord := "days"
@@ -341,16 +339,19 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 			dayWord = "day"
 		}
 		if hours == 0 {
-			upStr = fmt.Sprintf("%d %s, %2d min", days, dayWord, mins)
-		} else {
-			upStr = fmt.Sprintf("%d %s, %2d:%02d", days, dayWord, hours, mins)
+			return fmt.Sprintf("%d %s, %2d min", days, dayWord, mins)
 		}
+		return fmt.Sprintf("%d %s, %2d:%02d", days, dayWord, hours, mins)
 	case hours > 0:
-		upStr = fmt.Sprintf("%2d:%02d", hours, mins)
+		return fmt.Sprintf("%2d:%02d", hours, mins)
 	default:
-		upStr = fmt.Sprintf("%d min", mins)
+		return fmt.Sprintf("%d min", mins)
 	}
-	p.Printf(" %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), upStr)
+}
+
+func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	p.Printf(" %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), e.uptimeSpan(now))
 	return 0
 }
 
@@ -500,9 +501,25 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := procList(p, time.Now().UTC().Add(-(27*24+6)*time.Hour).Format("Jan02"))
-	p.Printf("top - %s up 27 days,  1 user,  load average: 0.14, 0.18, 0.12\n", time.Now().UTC().Format("15:04:05"))
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	batch := false
+	for _, arg := range p.Args[1:] {
+		if arg == "--batch" || (len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg[1:], 'b')) {
+			batch = true
+		}
+	}
+	if !batch && !p.Terminal() {
+		if strings.TrimSpace(p.Env["TERM"]) == "" {
+			p.Errorf("TERM environment variable not set.")
+		} else {
+			p.Errorf("top: failed tty get")
+		}
+		return 1
+	}
+
+	now := time.Now().UTC()
+	rows := procList(p, e.BootTime.Format("Jan02"))
+	p.Printf("top - %s up %s,  1 user,  load average: 0.14, 0.18, 0.12\n", now.Format("15:04:05"), e.uptimeSpan(now))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
 	p.Printf("%%Cpu(s):  1.2 us,  0.4 sy,  0.0 ni, 98.4 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
 	p.Printf("MiB Mem :  64270.0 total,  52947.7 free,   3671.2 used,   7651.2 buff/cache\n")
@@ -510,9 +527,13 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
 	for i := range rows {
 		pr := &rows[i]
+		state := "S"
+		if pr.pid == p.PID {
+			state = "R"
+		}
 		memPct := float64(pr.rss) * 100.0 / float64(memTotalKB)
-		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0 %4.1f   %s.00 %s\n",
-			pr.pid, formatPSUser(pr.user), pr.vsz, pr.rss, pr.rss/2, memPct, pr.cpuTime, pr.cmd)
+		p.Printf("%7d %-9s 20   0 %7d %6d %6d %s   0.0 %4.1f   %s.00 %s\n",
+			pr.pid, formatPSUser(pr.user), pr.vsz, pr.rss, pr.rss/2, state, memPct, pr.cpuTime, pr.cmd)
 	}
 	return 0
 }
@@ -527,14 +548,52 @@ func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
-	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	p.Printf("%-8s pts/0    10.32.4.2        %s    0.00s  0.02s  0.00s w\n", p.Sh.FS.User, time.Now().UTC().Format("15:04"))
+	showFrom := false
+	noHeader := false
+	for _, arg := range p.Args[1:] {
+		if arg == "--ip-addr" || arg == "--from" {
+			showFrom = true
+			continue
+		}
+		if arg == "--no-header" {
+			noHeader = true
+			continue
+		}
+		if len(arg) > 1 && arg[0] == '-' && arg[1] != '-' {
+			if strings.ContainsAny(arg[1:], "if") {
+				showFrom = true
+			}
+			if strings.ContainsRune(arg[1:], 'h') {
+				noHeader = true
+			}
+		}
+	}
+	if !noHeader {
+		_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	}
+	nowHM := time.Now().UTC().Format("15:04")
+	tty := ""
+	what := fmt.Sprintf("sshd-session: %s [postauth]", p.Sh.FS.User)
+	if p.Sh.TTY != nil {
+		tty = "pts/0"
+		what = "w"
+	}
+	if showFrom {
+		if !noHeader {
+			p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
+		}
+		p.Printf("%-8s %-8s %-16s %s    0.00s  0.02s  0.00s %s\n", p.Sh.FS.User, tty, "-", nowHM, what)
+		return 0
+	}
+	if !noHeader {
+		p.Printf("USER     TTY       LOGIN@   IDLE   JCPU   PCPU  WHAT\n")
+	}
+	p.Printf("%-8s %-9s %s    0.00s  0.02s  0.00s %s\n", p.Sh.FS.User, tty, nowHM, what)
 	return 0
 }
 
 func cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0        %s (10.32.4.2)\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"))
+	p.Printf("%-8s pts/0        %s\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"))
 	return 0
 }
 
@@ -546,10 +605,73 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
-	p.Printf("/dev/nvme0n1p2  938G  134G  757G  15%% /\n")
-	p.Printf("/dev/nvme1n1p1  1.8T  412G  1.3T  24%% /srv/models\n")
-	p.Printf("/dev/nvme0n1p1  511M  6.2M  505M   2%% /boot/efi\n")
+	human, showType, megabytes := false, false, false
+	for _, arg := range p.Args[1:] {
+		if arg == "--human-readable" {
+			human = true
+			continue
+		}
+		if arg == "--print-type" {
+			showType = true
+			continue
+		}
+		if len(arg) > 1 && arg[0] == '-' && arg[1] != '-' {
+			if strings.ContainsRune(arg[1:], 'h') {
+				human = true
+			}
+			if strings.ContainsRune(arg[1:], 'T') {
+				showType = true
+			}
+			if strings.ContainsRune(arg[1:], 'm') {
+				megabytes = true
+			}
+		}
+	}
+
+	type dfRow struct {
+		fs, fstype, hSize, hUsed, hAvail, pct, mount string
+		sizeKB, usedKB, availKB                      int64
+	}
+	rows := []dfRow{
+		{"/dev/nvme0n1p2", "ext4", "938G", "134G", "757G", "15%", "/", 982874112, 140509184, 793772032},
+		{"devtmpfs", "devtmpfs", "32G", "0", "32G", "0%", "/dev", 32882688, 0, 32882688},
+		{"tmpfs", "tmpfs", "32G", "0", "32G", "0%", "/dev/shm", 32906240, 0, 32906240},
+		{"tmpfs", "tmpfs", "6.3G", "2.1M", "6.3G", "1%", "/run", 6581248, 2152, 6579096},
+		{"/dev/nvme1n1p1", "ext4", "1.8T", "412G", "1.3T", "24%", "/srv/models", 1921802240, 432013312, 1391460352},
+		{"/dev/nvme0n1p1", "vfat", "511M", "6.2M", "505M", "2%", "/boot/efi", 523248, 6348, 516900},
+	}
+
+	div := int64(1)
+	sizeHdr := "1K-blocks"
+	if megabytes && !human {
+		div = 1024
+		sizeHdr = "1M-blocks"
+	}
+
+	switch {
+	case showType && human:
+		p.Printf("%-15s %-9s %6s %6s %6s %5s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on")
+	case showType:
+		p.Printf("%-15s %-9s %11s %11s %11s %5s %s\n", "Filesystem", "Type", sizeHdr, "Used", "Available", "Use%", "Mounted on")
+	case human:
+		p.Printf("%-15s %6s %6s %6s %5s %s\n", "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on")
+	default:
+		p.Printf("%-15s %11s %11s %11s %5s %s\n", "Filesystem", sizeHdr, "Used", "Available", "Use%", "Mounted on")
+	}
+
+	for i := range rows {
+		r := &rows[i]
+		switch {
+		case showType && human:
+			p.Printf("%-15s %-9s %6s %6s %6s %5s %s\n", r.fs, r.fstype, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
+		case showType:
+			p.Printf("%-15s %-9s %11d %11d %11d %5s %s\n", r.fs, r.fstype, r.sizeKB/div, r.usedKB/div, r.availKB/div, r.pct, r.mount)
+		case human:
+			p.Printf("%-15s %6s %6s %6s %5s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
+		default:
+			p.Printf("%-15s %11d %11d %11d %5s %s\n", r.fs, r.sizeKB/div, r.usedKB/div, r.availKB/div, r.pct, r.mount)
+		}
+	}
 	return 0
 }
 

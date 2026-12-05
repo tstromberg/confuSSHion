@@ -167,12 +167,14 @@ func (e *Env) Info() env.Info {
 // Prompt implements env.Persona.
 func (e *Env) Prompt(user, cwd string) string {
 	displayDir := cwd
+	home := "/home/" + user
 	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
-		if cwd == usr.Home {
-			displayDir = "~"
-		} else if after, cut := strings.CutPrefix(cwd, usr.Home+"/"); cut {
-			displayDir = "~/" + after
-		}
+		home = usr.Home
+	}
+	if cwd == home {
+		displayDir = "~"
+	} else if after, cut := strings.CutPrefix(cwd, home+"/"); cut {
+		displayDir = "~/" + after
 	}
 	sigil := "$"
 	if user == "root" {
@@ -183,13 +185,14 @@ func (e *Env) Prompt(user, cwd string) string {
 
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
-	home := "/root"
+	usr, ok := e.LookupPersonaUser(user)
+	home := usr.Home
+	if !ok || home == "" {
+		home = "/tmp"
+	}
 	shellPath := "/bin/bash"
-	if usr, ok := e.LookupPersonaUser(user); ok {
-		home = usr.Home
-		if usr.Shell != "" {
-			shellPath = usr.Shell
-		}
+	if ok && usr.Shell != "" {
+		shellPath = usr.Shell
 	}
 	pathVal := "/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if user != "root" {
