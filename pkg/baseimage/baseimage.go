@@ -20,7 +20,10 @@ import (
 const (
 	stampFileName       = ".iso.sha256"
 	downloadLogInterval = 64 << 20
+	downloadMaxAttempts = 5
 )
+
+var downloadRetryBaseDelay = 2 * time.Second
 
 // Spec describes the base OS installer ISO and pure-Go converter for one
 // honeypot personality.
@@ -208,6 +211,111 @@ func ensureISO(
 	return cached, got, nil
 }
 
+func defaultDownloadClient() *http.Client {
+	transport := http.DefaultTransport
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := t.Clone()
+		// Never transparently decompress .tgz/.gz base images if a mirror
+		// mistakenly sets Content-Encoding: gzip.
+		cloned.DisableCompression = true
+		transport = cloned
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Minute,
+	}
+}
+
+func isRetryableStatus(code int) bool {
+	return code == http.StatusRequestTimeout ||
+		code == http.StatusTooManyRequests ||
+		(code >= http.StatusInternalServerError && code <= 599)
+}
+
+type downloadState struct {
+	out     *os.File
+	hasher  io.Writer
+	resetFn func() error
+	pw      *progressWriter
+	ifRange string
+}
+
+func (s *downloadState) attempt(ctx context.Context, httpClient *http.Client, isoURL string) (retryable bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, isoURL, http.NoBody)
+	if err != nil {
+		return false, fmt.Errorf("build download request: %w", err)
+	}
+	resuming := s.pw.written > 0
+	if resuming {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", s.pw.written))
+		if s.ifRange != "" {
+			req.Header.Set("If-Range", s.ifRange)
+		}
+	}
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return ctx.Err() == nil, fmt.Errorf("download %s: %w", isoURL, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only response body
+
+	if ok, retry, statusErr := s.handleStatus(resp, isoURL, resuming); !ok {
+		return retry, statusErr
+	}
+
+	s.pw.writeErr = nil
+	_, copyErr := io.Copy(s.pw, resp.Body)
+	if s.pw.writeErr != nil {
+		return false, fmt.Errorf("write %s: %w", s.out.Name(), s.pw.writeErr)
+	}
+	if copyErr != nil {
+		return ctx.Err() == nil, fmt.Errorf("stream %s: %w", isoURL, copyErr)
+	}
+	if s.pw.total > 0 && s.pw.written < s.pw.total {
+		return true, fmt.Errorf("stream %s: %w (got %d of %d bytes)", isoURL, io.ErrUnexpectedEOF, s.pw.written, s.pw.total)
+	}
+	return false, nil
+}
+
+func (s *downloadState) handleStatus(resp *http.Response, isoURL string, resuming bool) (proceed, retryable bool, err error) {
+	switch resp.StatusCode {
+	case http.StatusPartialContent:
+		wantPrefix := fmt.Sprintf("bytes %d-", s.pw.written)
+		if !resuming || !strings.HasPrefix(resp.Header.Get("Content-Range"), wantPrefix) {
+			if resetErr := s.resetFn(); resetErr != nil {
+				return false, false, fmt.Errorf("reset %s: %w", s.out.Name(), resetErr)
+			}
+			s.ifRange = ""
+			return false, true, fmt.Errorf("download %s: unexpected Content-Range %q", isoURL, resp.Header.Get("Content-Range"))
+		}
+		if s.pw.total <= 0 && resp.ContentLength >= 0 {
+			s.pw.total = s.pw.written + resp.ContentLength
+		}
+		return true, false, nil
+	case http.StatusOK:
+		if resuming {
+			if resetErr := s.resetFn(); resetErr != nil {
+				return false, false, fmt.Errorf("reset %s: %w", s.out.Name(), resetErr)
+			}
+		}
+		s.pw.total = resp.ContentLength
+		if etag := strings.TrimSpace(resp.Header.Get("ETag")); etag != "" {
+			s.ifRange = etag
+		} else if lm := strings.TrimSpace(resp.Header.Get("Last-Modified")); lm != "" {
+			s.ifRange = lm
+		}
+		return true, false, nil
+	case http.StatusRequestedRangeNotSatisfiable:
+		if resetErr := s.resetFn(); resetErr != nil {
+			return false, false, fmt.Errorf("reset %s: %w", s.out.Name(), resetErr)
+		}
+		s.ifRange = ""
+		return false, true, fmt.Errorf("download %s: HTTP %s", isoURL, resp.Status)
+	default:
+		return false, isRetryableStatus(resp.StatusCode), fmt.Errorf("download %s: HTTP %s", isoURL, resp.Status)
+	}
+}
+
 func downloadISO(
 	ctx context.Context,
 	isoURL, destPath, wantSHA string,
@@ -215,21 +323,9 @@ func downloadISO(
 	logf func(string, ...any),
 ) (string, error) {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Minute}
+		httpClient = defaultDownloadClient()
 	}
 	logf("Downloading %s -> %s...", isoURL, destPath)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, isoURL, http.NoBody)
-	if err != nil {
-		return "", fmt.Errorf("build download request: %w", err)
-	}
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download %s: %w", isoURL, err)
-	}
-	defer resp.Body.Close() //nolint:errcheck // read-only response body
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s: HTTP %s", isoURL, resp.Status)
-	}
 
 	partPath := destPath + ".part"
 	out, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) //nolint:gosec // cached read-only ISO
@@ -245,13 +341,58 @@ func downloadISO(
 
 	hasher := sha256.New()
 	pw := &progressWriter{
-		w:     io.MultiWriter(out, hasher),
-		total: resp.ContentLength,
-		logf:  logf,
+		out:    out,
+		hasher: hasher,
+		logf:   logf,
 	}
-	if _, err := io.Copy(pw, resp.Body); err != nil {
-		_ = out.Close() //nolint:errcheck // already returning copy error
-		return "", fmt.Errorf("stream %s: %w", isoURL, err)
+	st := &downloadState{
+		out:    out,
+		hasher: hasher,
+		pw:     pw,
+		resetFn: func() error {
+			if _, seekErr := out.Seek(0, io.SeekStart); seekErr != nil {
+				return seekErr
+			}
+			if truncErr := out.Truncate(0); truncErr != nil {
+				return truncErr
+			}
+			hasher.Reset()
+			pw.written = 0
+			pw.total = 0
+			pw.nextReport = 0
+			pw.writeErr = nil
+			return nil
+		},
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= downloadMaxAttempts; attempt++ {
+		if attempt > 1 {
+			delay := downloadRetryBaseDelay << (attempt - 2)
+			logf("  download interrupted (%v) at %d MiB; retrying (%d/%d) in %s...", lastErr, pw.written/(1<<20), attempt, downloadMaxAttempts, delay)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				_ = out.Close() //nolint:errcheck // already returning context error
+				return "", fmt.Errorf("download %s: %w", isoURL, ctx.Err())
+			case <-timer.C:
+			}
+		}
+
+		retryable, attemptErr := st.attempt(ctx, httpClient, isoURL)
+		if attemptErr == nil {
+			lastErr = nil
+			break
+		}
+		lastErr = attemptErr
+		if !retryable {
+			break
+		}
+	}
+	if lastErr != nil {
+		_ = out.Close() //nolint:errcheck // retries exhausted or fatal error
+		return "", lastErr
 	}
 	if err := out.Close(); err != nil {
 		return "", fmt.Errorf("close %s: %w", partPath, err)
@@ -270,7 +411,9 @@ func downloadISO(
 }
 
 type progressWriter struct {
-	w          io.Writer
+	out        io.Writer
+	hasher     io.Writer
+	writeErr   error
 	logf       func(string, ...any)
 	total      int64
 	written    int64
@@ -278,8 +421,15 @@ type progressWriter struct {
 }
 
 func (p *progressWriter) Write(b []byte) (int, error) {
-	n, err := p.w.Write(b)
-	p.written += int64(n)
+	n, err := p.out.Write(b)
+	if n > 0 {
+		_, _ = p.hasher.Write(b[:n]) //nolint:errcheck // hash.Hash.Write never fails
+		p.written += int64(n)
+	}
+	if err != nil {
+		p.writeErr = err
+		return n, err
+	}
 	if p.nextReport == 0 {
 		p.nextReport = downloadLogInterval
 	}
@@ -294,7 +444,7 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 			p.logf("  downloaded %d MiB", p.written/(1<<20))
 		}
 	}
-	return n, err
+	return n, nil
 }
 
 func hashFile(filePath string) (string, error) {

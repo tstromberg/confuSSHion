@@ -29,11 +29,11 @@ func New(nc NodeConfig) Personality {
 	switch nc.OS {
 	case "aix":
 		return &AIX{NodeConfig: nc}
-	case "beos":
+	case "beos", "haiku":
 		return &BeOS{NodeConfig: nc}
 	case "fedora":
 		return &Fedora{NodeConfig: nc}
-	case "freebsd":
+	case "freebsd", "freebsd-amd64":
 		return &FreeBSD{NodeConfig: nc}
 	case "gentoo":
 		return &Gentoo{NodeConfig: nc}
@@ -45,9 +45,9 @@ func New(nc NodeConfig) Personality {
 		return &IRIX{NodeConfig: nc}
 	case "nextstep":
 		return &NeXTStep{NodeConfig: nc}
-	case "netbsd":
+	case "netbsd", "netbsd-vax":
 		return &NetBSD{NodeConfig: nc}
-	case "openbsd":
+	case "openbsd", "openbsd-arm64":
 		return &OpenBSD{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
@@ -55,13 +55,13 @@ func New(nc NodeConfig) Personality {
 		return &RHEL{NodeConfig: nc}
 	case "solaris", "solaris11":
 		return &Solaris{NodeConfig: nc}
-	case "ubuntu":
+	case "ubuntu", "ubuntu-amd64":
 		return &Ubuntu{NodeConfig: nc}
 	case "ultrix":
 		return &Ultrix{NodeConfig: nc}
 	case "unicos":
 		return &UNICOS{NodeConfig: nc}
-	case "windows":
+	case "windows", "windows11":
 		return &Windows{NodeConfig: nc}
 	case "wolfi":
 		return &Wolfi{NodeConfig: nc}

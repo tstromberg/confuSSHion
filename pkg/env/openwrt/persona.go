@@ -39,7 +39,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",
 		"/etc/dropbear", "/etc/init.d", "/etc/uci-defaults", "/root", "/root/.ssh",
-		"/tmp", "/var", "/var/run", "/var/log", "/overlay", "/rom",
+		"/tmp", "/tmp/run", "/tmp/log", "/overlay", "/rom",
 		"/proc", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/proc/net", "/sys", "/dev", "/mnt",
 	} {
@@ -52,6 +52,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 		putDir(d, mode)
 	}
+	// Real OpenWrt rootfs symlinks /var -> tmp (so /var/run and /var/log live in /tmp).
+	putSymlink("/var", "tmp")
 	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
 		if _, ok := nodes[dev]; !ok {
 			nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "root", MTime: now}

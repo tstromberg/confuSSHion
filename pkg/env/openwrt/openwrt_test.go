@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -113,5 +114,25 @@ func TestOpenWrtCheckELF(t *testing.T) {
 	}
 	if msg := e.CheckELF(makeELF(elf.ELFCLASS64, elf.EM_X86_64), "./bot.x86"); !strings.Contains(msg, "ash: ./bot.x86: Exec format error") {
 		t.Errorf("x86_64 ELF error = %q, want ash Exec format error", msg)
+	}
+}
+
+func TestOpenWrtRealRootfsVarSymlink(t *testing.T) {
+	// Official OpenWrt 24.10.1 rootfs symlinks /var -> tmp.
+	baseNodes := map[string]*vfs.Node{
+		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/tmp": {Mode: fs.ModeDir | 0o1777, Owner: "root", Group: "root"},
+		"/var": {Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", Target: "tmp"},
+	}
+	e, err := New(baseNodes, Config{})
+	if err != nil {
+		t.Fatalf("New() with /var -> tmp symlink failed: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	for _, p := range []string{"/var/run", "/var/log"} {
+		st, statErr := fsys.Stat(p)
+		if statErr != nil || !st.Mode.IsDir() {
+			t.Errorf("Stat(%q) = (%v, %v), want directory through /var -> tmp", p, st, statErr)
+		}
 	}
 }

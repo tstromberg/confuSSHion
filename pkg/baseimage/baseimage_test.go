@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ulikunitz/xz"
 )
@@ -262,5 +264,179 @@ func TestForDistAndConvertersNetBSDAndFedora(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(p9Out, "rootfs.iso")); err != nil {
 		t.Fatalf("plan9 rootfs.iso missing: %v", err)
+	}
+}
+
+type failAfterReader struct {
+	data []byte
+	pos  int
+	err  error
+}
+
+func (r *failAfterReader) Read(p []byte) (int, error) {
+	if r.pos >= len(r.data) {
+		return 0, r.err
+	}
+	n := copy(p, r.data[r.pos:])
+	r.pos += n
+	return n, nil
+}
+
+func (r *failAfterReader) Close() error { return nil }
+
+func TestDownloadISOResumesAfterUnexpectedEOF(t *testing.T) {
+	origDelay := downloadRetryBaseDelay
+	downloadRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { downloadRetryBaseDelay = origDelay })
+
+	payload := bytes.Repeat([]byte("netbsd-vax-chunk-0123456789abcdef"), 64)
+	sum := sha256.Sum256(payload)
+	wantSHA := hex.EncodeToString(sum[:])
+	split := len(payload) / 3
+
+	var attempts atomic.Int32
+	cli := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			n := attempts.Add(1)
+			switch n {
+			case 1:
+				if got := req.Header.Get("Range"); got != "" {
+					t.Errorf("attempt 1 unexpected Range header %q", got)
+				}
+				hdr := make(http.Header)
+				hdr.Set("ETag", `"v1"`)
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					Status:        "200 OK",
+					ContentLength: int64(len(payload)),
+					Header:        hdr,
+					Body:          &failAfterReader{data: payload[:split], err: io.ErrUnexpectedEOF},
+				}, nil
+			case 2:
+				wantRange := fmt.Sprintf("bytes=%d-", split)
+				if got := req.Header.Get("Range"); got != wantRange {
+					t.Errorf("attempt 2 Range = %q, want %q", got, wantRange)
+				}
+				if got := req.Header.Get("If-Range"); got != `"v1"` {
+					t.Errorf("attempt 2 If-Range = %q, want %q", got, `"v1"`)
+				}
+				rem := payload[split:]
+				hdr := make(http.Header)
+				hdr.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", split, len(payload)-1, len(payload)))
+				return &http.Response{
+					StatusCode:    http.StatusPartialContent,
+					Status:        "206 Partial Content",
+					ContentLength: int64(len(rem)),
+					Header:        hdr,
+					Body:          io.NopCloser(bytes.NewReader(rem)),
+				}, nil
+			default:
+				t.Fatalf("unexpected attempt %d", n)
+				return nil, fmt.Errorf("unexpected attempt %d", n)
+			}
+		}),
+	}
+
+	dest := filepath.Join(t.TempDir(), "base.tgz")
+	gotSHA, err := downloadISO(t.Context(), "https://mirror.example/base.tgz", dest, wantSHA, cli, func(string, ...any) {})
+	if err != nil {
+		t.Fatalf("downloadISO() error = %v", err)
+	}
+	if gotSHA != wantSHA {
+		t.Fatalf("sha256 = %s, want %s", gotSHA, wantSHA)
+	}
+	if attempts.Load() != 2 {
+		t.Errorf("attempts = %d, want 2", attempts.Load())
+	}
+	gotBytes, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, payload) {
+		t.Fatalf("downloaded bytes mismatch (got %d, want %d)", len(gotBytes), len(payload))
+	}
+}
+
+func TestDownloadISOFallsBackToFullRestartOn200AndRetries503(t *testing.T) {
+	origDelay := downloadRetryBaseDelay
+	downloadRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { downloadRetryBaseDelay = origDelay })
+
+	payload := []byte("full-payload-when-server-ignores-range-header")
+	sum := sha256.Sum256(payload)
+	wantSHA := hex.EncodeToString(sum[:])
+
+	var attempts atomic.Int32
+	cli := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			switch attempts.Add(1) {
+			case 1:
+				return &http.Response{
+					StatusCode: http.StatusServiceUnavailable,
+					Status:     "503 Service Unavailable",
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("busy")),
+				}, nil
+			case 2:
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					Status:        "200 OK",
+					ContentLength: int64(len(payload)),
+					Header:        make(http.Header),
+					Body:          &failAfterReader{data: payload[:10], err: io.ErrUnexpectedEOF},
+				}, nil
+			default:
+				// Server ignores Range and sends 200 OK with full body.
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					Status:        "200 OK",
+					ContentLength: int64(len(payload)),
+					Header:        make(http.Header),
+					Body:          io.NopCloser(bytes.NewReader(payload)),
+				}, nil
+			}
+		}),
+	}
+
+	dest := filepath.Join(t.TempDir(), "base.tgz")
+	if _, err := downloadISO(t.Context(), "https://mirror.example/base.tgz", dest, wantSHA, cli, func(string, ...any) {}); err != nil {
+		t.Fatalf("downloadISO() error = %v", err)
+	}
+	if attempts.Load() != 3 {
+		t.Errorf("attempts = %d, want 3", attempts.Load())
+	}
+	gotBytes, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBytes, payload) {
+		t.Fatalf("downloaded bytes = %q, want %q", gotBytes, payload)
+	}
+}
+
+func TestDownloadISOFailsFastOn404(t *testing.T) {
+	origDelay := downloadRetryBaseDelay
+	downloadRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { downloadRetryBaseDelay = origDelay })
+
+	var attempts atomic.Int32
+	cli := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			attempts.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Status:     "404 Not Found",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("nope")),
+			}, nil
+		}),
+	}
+
+	dest := filepath.Join(t.TempDir(), "missing.tgz")
+	if _, err := downloadISO(t.Context(), "https://mirror.example/missing.tgz", dest, "", cli, func(string, ...any) {}); err == nil {
+		t.Fatal("downloadISO() succeeded on 404, want error")
+	}
+	if attempts.Load() != 1 {
+		t.Errorf("attempts on 404 = %d, want 1", attempts.Load())
 	}
 }

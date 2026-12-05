@@ -187,10 +187,13 @@ type Holodeck struct {
 
 // New returns a new Holodeck instance.
 func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserves New(Config{...}) ergonomics
-	p := personality.New(cfg.NodeConfig)
 	persona := cfg.Env
 	if persona == nil && cfg.Solaris != nil {
 		persona = cfg.Solaris
+	}
+	var p personality.Personality
+	if persona == nil {
+		p = personality.New(cfg.NodeConfig)
 	}
 
 	behavior := cfg.AuthBehavior
