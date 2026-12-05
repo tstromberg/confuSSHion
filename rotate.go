@@ -21,7 +21,10 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 )
 
-const rotatedAtSyncKey = "rotated_at"
+const (
+	rotatedAtSyncKey      = "rotated_at"
+	configuredDistSyncKey = "configured_dist"
+)
 
 // allPersonas lists every supported OS personality eligible for random selection
 // and automatic rotation.
@@ -42,12 +45,14 @@ var allPersonas = []string{
 	"ultrix",
 }
 
-// sshPersonaState holds the active OS persona for dynamic per-connection SSH
-// banner and KEX/cipher selection in ServerConfigCallback, and tracks active
-// client connections so personality rotation can disconnect them cleanly.
+// sshPersonaState holds the active OS persona and host keys for atomic
+// per-connection SSH banner, KEX/cipher, and host-key selection in
+// ServerConfigCallback, and tracks active client connections so personality
+// rotation can disconnect them cleanly.
 type sshPersonaState struct {
-	persona env.Persona
 	conns   map[net.Conn]struct{}
+	persona env.Persona
+	signers []gossh.Signer
 	mu      sync.RWMutex
 	connWg  sync.WaitGroup
 }
@@ -115,13 +120,52 @@ func (s *sshPersonaState) current() env.Persona {
 	return p
 }
 
-func (s *sshPersonaState) set(p env.Persona) {
+func (s *sshPersonaState) snapshot() (env.Persona, []gossh.Signer) {
+	if s == nil {
+		return nil, nil
+	}
+	s.mu.RLock()
+	p := s.persona
+	signers := s.signers
+	s.mu.RUnlock()
+	return p, signers
+}
+
+func (s *sshPersonaState) set(p env.Persona, signers []gossh.Signer) {
 	if s == nil {
 		return
 	}
+	cp := make([]gossh.Signer, len(signers))
+	copy(cp, signers)
 	s.mu.Lock()
 	s.persona = p
+	if len(cp) > 0 {
+		s.signers = cp
+	}
 	s.mu.Unlock()
+}
+
+func (s *sshPersonaState) setSigners(signers []gossh.Signer) {
+	if s == nil {
+		return
+	}
+	cp := make([]gossh.Signer, len(signers))
+	copy(cp, signers)
+	s.mu.Lock()
+	s.signers = cp
+	s.mu.Unlock()
+}
+
+func rsaSignerFrom(signers []gossh.Signer) gossh.Signer {
+	for _, s := range signers {
+		if s.PublicKey().Type() == gossh.KeyAlgoRSA {
+			return s
+		}
+	}
+	if len(signers) > 0 {
+		return signers[0]
+	}
+	return nil
 }
 
 // canonicalPersona maps CLI aliases to their canonical persona name.
@@ -202,9 +246,19 @@ func writeRotatedAt(ctx context.Context, st *store.Store, at time.Time) {
 	}
 }
 
+func writeConfiguredDist(ctx context.Context, st *store.Store, dist string) {
+	if st == nil || dist == "" {
+		return
+	}
+	if err := st.SetSyncState(ctx, configuredDistSyncKey, dist); err != nil {
+		log.Printf("persist configured_dist: %v", err)
+	}
+}
+
 // resolveStartupPersona chooses the persona to boot with, honoring persisted
 // active_persona + rotated_at across reboots and triggering an immediate swap
-// if rotateInterval elapsed while the host was stopped.
+// if rotateInterval elapsed while the host was stopped or if the operator
+// explicitly deployed a different non-random --dist.
 func resolveStartupPersona(
 	ctx context.Context,
 	st *store.Store,
@@ -212,10 +266,14 @@ func resolveStartupPersona(
 	rotateInterval time.Duration,
 	now time.Time,
 ) (dist string, rotatedAt time.Time, err error) {
-	var prev string
+	var prev, prevConfigured string
 	if st != nil {
 		prev, _ = st.GetSyncState(ctx, "active_persona") //nolint:errcheck // best-effort startup lookup
 		prev = canonicalPersona(prev)
+		prevConfigured, _ = st.GetSyncState(ctx, configuredDistSyncKey) //nolint:errcheck // best-effort startup lookup
+		if prevConfigured != "" && prevConfigured != "random" {
+			prevConfigured = canonicalPersona(prevConfigured)
+		}
 		rotatedAt = readRotatedAt(ctx, st)
 	}
 
@@ -223,6 +281,18 @@ func resolveStartupPersona(
 	isRandom := req == "" || req == "random"
 	if !isRandom {
 		req = canonicalPersona(req)
+	}
+
+	// If the operator explicitly changed --dist to a different concrete persona
+	// (e.g. `make deploy-plan9` or `make deploy-random`), honor it immediately
+	// rather than staying pinned to the previously persisted persona.
+	effectiveConfigured := prevConfigured
+	if effectiveConfigured == "" {
+		effectiveConfigured = prev
+	}
+	if !isRandom && effectiveConfigured != "" && effectiveConfigured != "random" && req != effectiveConfigured {
+		log.Printf("Configured persona changed (%s -> %s); switching immediately", effectiveConfigured, req)
+		return req, time.Time{}, nil
 	}
 
 	// If rotation is enabled (or --dist=random) and we have a previously
@@ -352,6 +422,7 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 	}
 
 	info := nextPersona.Info()
+	var nextSigners []gossh.Signer
 	if r.baseKeyPath != "" && r.srv != nil {
 		hkPath := personaHostKeyPath(r.baseKeyPath, info.Name, true)
 		hostKeys, keyErr := loadOrCreateHostKeys(hkPath, info.UseLegacySunSSH)
@@ -361,8 +432,9 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 			}
 			return fmt.Errorf("load host keys for %s: %w", nextDist, keyErr)
 		}
+		nextSigners = make([]gossh.Signer, 0, len(hostKeys))
 		for _, hk := range hostKeys {
-			r.srv.AddHostKey(hk.Signer)
+			nextSigners = append(nextSigners, hk.Signer)
 			log.Printf("Rotated SSH host key %s (%s %s)",
 				hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
 		}
@@ -371,6 +443,12 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 	now := time.Now().UTC()
 	if r.now != nil {
 		now = r.now()
+	}
+
+	// Detach SQLite write callbacks from in-flight overlays BEFORE clearing
+	// persisted overlays so a dying session cannot write old-OS files back.
+	if r.deck != nil {
+		r.deck.DetachOverlays()
 	}
 
 	var cleared int64
@@ -382,7 +460,12 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 		writeRotatedAt(ctx, r.st, now)
 	}
 
-	r.sshState.set(nextPersona)
+	r.sshState.set(nextPersona, nextSigners)
+	if r.srv != nil {
+		if rsaSigner := rsaSignerFrom(nextSigners); rsaSigner != nil {
+			r.srv.AddHostKey(rsaSigner)
+		}
+	}
 	if r.deck != nil {
 		r.deck.SetEnv(nextPersona)
 	}
@@ -390,6 +473,9 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 		r.shipper.SetIdentity(info.Hostname, info.OSDisplayName, info.Arch)
 	}
 	disconnected := r.sshState.disconnectAll()
+	if r.deck != nil {
+		r.deck.WaitSessions(2 * time.Second)
+	}
 	if prevClose := r.swapCloser(closeBase); prevClose != nil {
 		if closeErr := prevClose(); closeErr != nil {
 			log.Printf("close previous base images: %v", closeErr)

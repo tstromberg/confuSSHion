@@ -4,6 +4,7 @@ Documentation=https://github.com/tstromberg/confuSSHion
 Requires=__SERVICE_NAME__.socket__PREPARE_UNIT_SUFFIX__
 After=network-online.target __SERVICE_NAME__.socket__PREPARE_UNIT_SUFFIX__
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
@@ -41,7 +42,7 @@ ExecStart=/usr/local/bin/confusshion \
     $CONFUSSHION_EXTRA_ARGS
 
 Restart=on-failure
-RestartSec=5s
+RestartSec=10s
 TimeoutStopSec=15s
 
 # Resource caps to prevent memory, CPU, FD, or fork exhaustion.

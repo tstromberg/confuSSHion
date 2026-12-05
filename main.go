@@ -181,13 +181,11 @@ func run() error {
 	}
 
 	sysHost := systemHostname()
-	displayHost := *hostnameFlag
-	if persona != nil && persona.Info().Hostname != "" {
-		displayHost = persona.Info().Hostname
-	} else if displayHost == "" {
-		displayHost = *distroFlag
+	sshState := newSSHPersonaState(persona)
+	displayHost := currentDisplayHost(sshState)
+	notifyHostFn := func() string {
+		return formatNotifyHost(sysHost, currentDisplayHost(sshState))
 	}
-	notifyHost := formatNotifyHost(sysHost, displayHost)
 
 	shipper, err := buildShipper(ctx, st, persona, hashHostID(sysHost), displayHost)
 	if err != nil {
@@ -197,7 +195,7 @@ func run() error {
 		defer shipper.Close()
 	}
 
-	uploader, err := buildUploader(ctx, st, notifier, shipper, notifyHost)
+	uploader, err := buildUploader(ctx, st, notifier, shipper, notifyHostFn)
 	if err != nil {
 		return err
 	}
@@ -245,7 +243,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve host key path: %w", err)
 	}
-	sshState := newSSHPersonaState(persona)
 	srv, err := buildSSHServerWithState(h, sshState, personaHostKeyPath(baseKeyPath, activePersona, *rotateFlag > 0))
 	if err != nil {
 		return err
@@ -329,12 +326,27 @@ func initStartupPersona(ctx context.Context, st *store.Store) (startupPersona, e
 		rotatedAt = now
 		writeRotatedAt(ctx, st, rotatedAt)
 	}
+	configuredDist := "random"
+	if *distroFlag != "" && *distroFlag != "random" {
+		configuredDist = canonicalPersona(*distroFlag)
+	}
+	writeConfiguredDist(ctx, st, configuredDist)
 	return startupPersona{
 		persona:   persona,
 		name:      activePersona,
 		rotatedAt: rotatedAt,
 		closeBase: closeBase,
 	}, nil
+}
+
+func currentDisplayHost(sshState *sshPersonaState) string {
+	if cur := sshState.current(); cur != nil && cur.Info().Hostname != "" {
+		return cur.Info().Hostname
+	}
+	if *hostnameFlag != "" {
+		return *hostnameFlag
+	}
+	return *distroFlag
 }
 
 func resolveAuthFlag() (holodeck.AuthBehavior, error) {
@@ -391,7 +403,7 @@ func buildUploader(
 	st *store.Store,
 	notifier *notify.Notifier,
 	shipper *ingest.Shipper,
-	notifyHost string,
+	notifyHost func() string,
 ) (*atomdrift.Uploader, error) {
 	if *atomdriftURLFlag == "" {
 		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
@@ -408,10 +420,10 @@ func buildUploader(
 		if shipper != nil {
 			shipper.SendVerdictAsync(digest, verdict.RawJSON)
 		}
-		notifyVerdict(notifier, notifyHost, digest, verdict)
+		notifyVerdict(notifier, notifyHost(), digest, verdict)
 	})
 	uploader.OnError = func(digest []byte, samplePath string, size int, upErr error) {
-		notifySampleError(notifier, notifyHost, samplePath, digest, size, upErr)
+		notifySampleError(notifier, notifyHost(), samplePath, digest, size, upErr)
 	}
 	uploader.Start(ctx)
 	log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
@@ -644,10 +656,13 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 			klog.V(1).Infof("conn failed from=%q local=%q err=%q", conn.RemoteAddr(), conn.LocalAddr(), err)
 		},
 		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
-			cur := sshState.current()
+			cur, signers := sshState.snapshot()
 			cfg := solarisSSHConfig(ctx, cur != nil && cur.Info().UseLegacySunSSH)
 			if cur != nil && cur.Info().SSHBanner != "" {
 				cfg.ServerVersion = cur.Info().SSHBanner
+			}
+			for _, s := range signers {
+				cfg.AddHostKey(s)
 			}
 			return cfg
 		},
@@ -691,10 +706,18 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 	if err != nil {
 		return nil, err
 	}
-	srv.HostSigners = make([]ssh.Signer, 0, len(hostKeys))
+	signers := make([]gossh.Signer, 0, len(hostKeys))
 	for _, hk := range hostKeys {
-		srv.HostSigners = append(srv.HostSigners, hk.Signer)
+		signers = append(signers, hk.Signer)
 		log.Printf("Using SSH host key %s (%s %s)", hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
+	}
+	sshState.setSigners(signers)
+	// Keep only the active RSA key in srv.HostSigners (so gliderlabs/ssh does
+	// not generate a random fallback key, while ServerConfigCallback supplies
+	// the exact per-persona key set without leaking stale Ed25519/ECDSA keys
+	// when rotating to Solaris 11).
+	if rsaSigner := rsaSignerFrom(signers); rsaSigner != nil {
+		srv.HostSigners = []ssh.Signer{rsaSigner}
 	}
 	if !*publicKeyAuthFlag {
 		srv.PasswordHandler = deck.PasswordHandler
@@ -768,11 +791,16 @@ func resolveBaseMountsForDist(ctx context.Context, dist, explicitBase string, pr
 	if explicitBase != "" {
 		outDir = filepath.Dir(explicitBase)
 	}
+	var isoPath, isoURL string
+	if canonicalPersona(*distroFlag) == dist {
+		isoPath = *isoPathFlag
+		isoURL = *isoURLFlag
+	}
 	return baseimage.Ensure(ctx, spec, baseimage.Options{
 		CacheDir: *cacheDirFlag,
 		OutDir:   outDir,
-		ISOPath:  *isoPathFlag,
-		ISOURL:   *isoURLFlag,
+		ISOPath:  isoPath,
+		ISOURL:   isoURL,
 	})
 }
 

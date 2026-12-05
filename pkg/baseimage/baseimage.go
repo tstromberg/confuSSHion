@@ -138,7 +138,7 @@ func Ensure(ctx context.Context, spec *Spec, opts Options) (string, error) {
 	}
 	if gotSHA != "" {
 		stampPath := filepath.Join(outDir, stampFileName)
-		if err := os.WriteFile(stampPath, []byte(gotSHA+"\n"), 0o644); err != nil { //nolint:gosec // world-readable checksum stamp
+		if err := writeAtomicFile(stampPath, []byte(gotSHA+"\n")); err != nil {
 			return "", fmt.Errorf("write conversion stamp: %w", err)
 		}
 	}

@@ -12,9 +12,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -71,6 +73,31 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 	}
 	if !rotAt3.IsZero() {
 		t.Errorf("expected zero rotatedAt on overdue rotation, got %v", rotAt3)
+	}
+
+	// 4. Concrete deploy (--dist=openwrt --rotate=80h), live rotation to plan9,
+	//    then reboot with SAME --dist=openwrt must preserve plan9; deploying a
+	//    DIFFERENT --dist=fedora must switch immediately to fedora.
+	if _, _, err := st.SyncPersonaState(ctx, "plan9"); err != nil {
+		t.Fatal(err)
+	}
+	writeConfiguredDist(ctx, st, "openwrt")
+	writeRotatedAt(ctx, st, t0)
+
+	kept, rotKept, err := resolveStartupPersona(ctx, st, "openwrt", interval, t0.Add(10*time.Hour))
+	if err != nil {
+		t.Fatalf("reboot with same configured dist: %v", err)
+	}
+	if kept != "plan9" || !rotKept.Equal(t0) {
+		t.Errorf("reboot with same configured dist got (%q, %v), want (plan9, %v)", kept, rotKept, t0)
+	}
+
+	switched, rotSwitched, err := resolveStartupPersona(ctx, st, "fedora", interval, t0.Add(10*time.Hour))
+	if err != nil {
+		t.Fatalf("explicit deploy to new dist: %v", err)
+	}
+	if switched != "fedora" || !rotSwitched.IsZero() {
+		t.Errorf("explicit deploy to fedora got (%q, %v), want (fedora, zero)", switched, rotSwitched)
 	}
 }
 
@@ -215,5 +242,85 @@ func TestNativeLivePersonaRotationE2E(t *testing.T) {
 	}
 	if !strings.Contains(err2.String(), "does not exist") {
 		t.Errorf("old /tmp/before_rotation leaked after rotation: out=%q err=%q", out2.String(), err2.String())
+	}
+}
+
+func TestLiveRotationToSolarisDropsStaleHostKeys(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	p9Env, err := plan9.New(nil, plan9.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	solNodes := map[string]*vfs.Node{
+		"/":    {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/etc": {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/var": {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/tmp": {Mode: os.ModeDir | 0o1777, Owner: "root", Group: "root"},
+		"/dev": {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr": {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/opt": {Mode: os.ModeDir | 0o755, Owner: "root", Group: "root"},
+	}
+	solEnv, err := solaris11.New(solNodes, solaris11.Config{})
+	if err != nil {
+		t.Fatalf("solaris11.New: %v", err)
+	}
+
+	deck := holodeck.New(holodeck.Config{
+		Env:          p9Env,
+		AuthBehavior: holodeck.AuthFirst,
+		AuthDelay:    false,
+		NodeConfig:   personality.NodeConfig{OS: "plan9"},
+	})
+	baseKeyPath := filepath.Join(tmpDir, "ssh_host_rsa_key")
+	sshState := newSSHPersonaState(p9Env)
+	srv, err := buildSSHServerWithState(deck, sshState, personaHostKeyPath(baseKeyPath, "plan9", true))
+	if err != nil {
+		t.Fatalf("buildSSHServerWithState: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	rotator := &personaRotator{
+		deck:        deck,
+		srv:         srv,
+		sshState:    sshState,
+		baseKeyPath: baseKeyPath,
+		current:     "plan9",
+		rotatedAt:   time.Now().UTC().Add(-80 * time.Hour),
+		interval:    80 * time.Hour,
+		loader: func(_ context.Context, _ string) (env.Persona, func() error, error) {
+			return solEnv, nil, nil
+		},
+	}
+	if err := rotator.rotateOnce(ctx); err != nil {
+		t.Fatalf("rotateOnce to solaris11: %v", err)
+	}
+
+	// Requesting ONLY ssh-ed25519 must fail because Solaris 11 only serves RSA/DSA.
+	if _, edErr := ln.dialSSH(&gossh.ClientConfig{
+		User:              "root",
+		Auth:              []gossh.AuthMethod{gossh.Password("pass")},
+		HostKeyAlgorithms: []string{gossh.KeyAlgoED25519},
+		HostKeyCallback:   gossh.InsecureIgnoreHostKey(),
+		Timeout:           3 * time.Second,
+	}); edErr == nil {
+		t.Errorf("solaris11 accepted ssh-ed25519 after rotating from plan9; stale host key leaked")
+	}
+	// Requesting ssh-rsa must succeed with Solaris 11 banner.
+	c, err := ln.dialSSH(&gossh.ClientConfig{
+		User:              "root",
+		Auth:              []gossh.AuthMethod{gossh.Password("pass")},
+		HostKeyAlgorithms: []string{gossh.KeyAlgoRSA},
+		HostKeyCallback:   gossh.InsecureIgnoreHostKey(),
+		Timeout:           5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("dial solaris11 with ssh-rsa after rotation: %v", err)
+	}
+	defer closeQuietly(c)
+	if got := string(c.ServerVersion()); got != solaris11.DefaultSSHBanner {
+		t.Errorf("solaris11 banner = %q, want %q", got, solaris11.DefaultSSHBanner)
 	}
 }

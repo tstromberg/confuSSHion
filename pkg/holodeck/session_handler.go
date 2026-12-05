@@ -175,6 +175,9 @@ func previewText(src string, maxBytes int) string {
 // Handler handles incoming SSH sessions (both interactive PTY shells and
 // single-command exec requests).
 func (h *Holodeck) Handler(session ssh.Session) error {
+	h.sessionWg.Add(1)
+	defer h.sessionWg.Done()
+
 	ctx := session.Context()
 	fullSID := session.Context().SessionID()
 	sid, authRec := h.claimAuthSession(fullSID)
@@ -187,7 +190,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 	curEnv := h.currentEnv()
 	sess := &store.Session{
 		SID:          sid,
-		Env:          h.currentOS(),
+		Env:          h.envNameFor(curEnv),
 		Hostname:     h.hostnameFor(curEnv),
 		OS:           h.osNameFor(curEnv),
 		Arch:         h.archFor(curEnv),
@@ -260,6 +263,13 @@ func hasCommandEvent(events []store.Event) bool {
 	return false
 }
 
+func (h *Holodeck) envNameFor(curEnv env.Persona) string {
+	if curEnv != nil && curEnv.Info().Name != "" {
+		return curEnv.Info().Name
+	}
+	return h.currentOS()
+}
+
 func (h *Holodeck) hostnameFor(curEnv env.Persona) string {
 	if curEnv != nil {
 		return curEnv.Info().Hostname
@@ -267,7 +277,10 @@ func (h *Holodeck) hostnameFor(curEnv env.Persona) string {
 	if h.p != nil {
 		return h.p.Hostname()
 	}
-	return h.nc.Hostname
+	h.mu.Lock()
+	host := h.nc.Hostname
+	h.mu.Unlock()
+	return host
 }
 
 func (h *Holodeck) osNameFor(curEnv env.Persona) string {
@@ -277,7 +290,10 @@ func (h *Holodeck) osNameFor(curEnv env.Persona) string {
 	if h.p != nil {
 		return h.p.Name()
 	}
-	return h.nc.OS
+	h.mu.Lock()
+	osName := h.nc.OS
+	h.mu.Unlock()
+	return osName
 }
 
 func (h *Holodeck) archFor(curEnv env.Persona) string {
@@ -287,7 +303,10 @@ func (h *Holodeck) archFor(curEnv env.Persona) string {
 	if h.p != nil {
 		return h.p.Arch()
 	}
-	return h.nc.Arch
+	h.mu.Lock()
+	arch := h.nc.Arch
+	h.mu.Unlock()
+	return arch
 }
 
 // handlePersona runs a deterministic shell session over the per-IP VFS for a
@@ -407,6 +426,9 @@ func (h *Holodeck) handlePersona(ctx context.Context, session ssh.Session, sess 
 // SFTPHandler serves the SFTP subsystem (used by `sftp` and OpenSSH 9+ `scp`)
 // against the same per-IP VFS overlay as shell sessions.
 func (h *Holodeck) SFTPHandler(session ssh.Session) {
+	h.sessionWg.Add(1)
+	defer h.sessionWg.Done()
+
 	curEnv := h.currentEnv()
 	if curEnv == nil {
 		_ = session.Exit(1) //nolint:errcheck // best-effort exit on unsupported persona
@@ -420,7 +442,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	cs := newCountingSession(session)
 	sess := &store.Session{
 		SID:          sid,
-		Env:          h.currentOS(),
+		Env:          h.envNameFor(curEnv),
 		Hostname:     h.hostnameFor(curEnv),
 		OS:           h.osNameFor(curEnv),
 		Arch:         h.archFor(curEnv),
@@ -505,8 +527,11 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 
 // handleLegacyLLM serves personalities that do not yet have a VFS base image.
 func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, sess *store.Session) error {
+	h.mu.Lock()
+	nc := h.nc
+	h.mu.Unlock()
 	if h.p == nil {
-		return fmt.Errorf("unknown personality: %q", h.nc.OS)
+		return fmt.Errorf("unknown personality: %q", nc.OS)
 	}
 	nodeIP := hostIP(sess.LocalAddr)
 	if len(nodeIP) < 7 {
@@ -521,7 +546,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 		LocalAddr:       sess.LocalAddr,
 		NodeIP:          nodeIP,
 		LoginCommand:    sess.LoginCommand,
-		RoleDescription: h.nc.RoleDescription,
+		RoleDescription: nc.RoleDescription,
 		PromptHints:     h.p.Hints(),
 		Environ:         session.Environ(),
 	}

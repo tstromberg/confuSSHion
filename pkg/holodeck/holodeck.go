@@ -179,6 +179,7 @@ type Holodeck struct {
 	nc              personality.NodeConfig
 	authBehavior    AuthBehavior
 	mu              sync.Mutex
+	sessionWg       sync.WaitGroup
 	authRejectFirst int
 	requirePubKey   bool
 	acceptAnyPubKey bool
@@ -256,12 +257,43 @@ func (h *Holodeck) AuthBehavior() AuthBehavior {
 	return h.authBehavior
 }
 
+// DetachOverlays disables SQLite persistence callbacks on all currently active
+// in-memory overlays so in-flight sessions from a previous persona cannot write
+// stale entries back to disk while rotation clears persisted overlays.
+func (h *Holodeck) DetachOverlays() {
+	h.mu.Lock()
+	for _, ov := range h.overlays {
+		ov.SetOnChange(nil)
+	}
+	h.mu.Unlock()
+}
+
+// WaitSessions blocks until all currently active SSH/SFTP session handlers exit
+// or timeout elapses, allowing safe base-image FD closure after disconnecting
+// clients during a persona swap.
+func (h *Holodeck) WaitSessions(timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		h.sessionWg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
 // SetEnv atomically swaps the active OS persona and clears in-memory per-IP
 // filesystem overlays, auth locks, and legacy command caches so subsequent
 // connections immediately see the new OS and a clean filesystem state.
 func (h *Holodeck) SetEnv(persona env.Persona) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	for _, ov := range h.overlays {
+		ov.SetOnChange(nil)
+	}
 	h.env = persona
 	if persona != nil {
 		info := persona.Info()
