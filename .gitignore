@@ -29,3 +29,4 @@ out/
 
 # locally imported OS base images
 /base/
+pkg/canary/assets/

@@ -82,6 +82,7 @@ func SeedBase(info env.Info) *vfs.Base {
 	}
 	extra := make(map[string]*vfs.Node)
 	addWebBugDocs(extra, info)
+	addWordCanary(extra, info)
 	addDNSDecoys(extra, info)
 	addMySQLDumps(extra, info)
 	addWireGuardConfigs(extra, info)
