@@ -75,13 +75,12 @@ func (i *Instance) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	f.MTime = i.Started
 	f.File(data("postmaster.pid"), owner, group, 0o600, strings.ReplaceAll(i.pidFile(), "\n", nl))
 	f.File(data("postmaster.opts"), owner, group, 0o600, strings.ReplaceAll(i.Postmaster()+"\n", "\n", nl))
-	if dir := i.SocketDir; dir != "" {
-		switch n, ok := f.Nodes[dir]; {
-		case !ok:
+	if i.SocketDir != "" {
+		// Through links such as /var/run -> ../run or Haiku's /tmp; an
+		// existing directory, such as /tmp, stays the system's.
+		dir := f.Resolve(i.SocketDir)
+		if _, ok := f.Nodes[dir]; !ok {
 			f.Dir(dir, owner, group, 0o2775)
-		case n.Mode&fs.ModeSymlink != 0 && strings.HasPrefix(n.Target, "/"): // Haiku's /tmp
-			dir = n.Target
-		default: // such as /tmp, which stays the system's
 		}
 		sock := join(dir, ".s.PGSQL."+strconv.Itoa(Port))
 		f.Nodes[sock] = &vfs.Node{Mode: fs.ModeSocket | 0o777, Owner: owner, Group: group, MTime: i.Started}

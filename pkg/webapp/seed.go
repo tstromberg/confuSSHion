@@ -136,6 +136,37 @@ func (f *Files) parents(p string) bool {
 	return true
 }
 
+// Resolve returns p with the symbolic links among its existing components
+// followed, as the kernel would, so that writes land in the real directory:
+// in a distribution's root filesystem /var/run links to ../run, and Files
+// will not write beneath a link. Missing components are kept as given.
+func (f *Files) Resolve(p string) string {
+	p = path.Clean("/" + p)
+restart:
+	for range 40 { // the kernel's MAXSYMLINKS
+		cur := "/"
+		names := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		for i, name := range names {
+			next := path.Join(cur, name)
+			n, ok := f.Nodes[next]
+			switch {
+			case !ok:
+				return path.Join(next, path.Join(names[i+1:]...))
+			case n.Mode&fs.ModeSymlink != 0:
+				p = path.Join(n.Target, path.Join(names[i+1:]...))
+				if !path.IsAbs(n.Target) {
+					p = path.Join(cur, p)
+				}
+				continue restart
+			default:
+				cur = next
+			}
+		}
+		return cur
+	}
+	return p
+}
+
 // Dir adds a directory.
 func (f *Files) Dir(p, owner, group string, mode fs.FileMode) {
 	if p == "" || !f.parents(p) {
