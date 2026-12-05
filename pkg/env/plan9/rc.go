@@ -262,7 +262,8 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		return s.cmdTail(args[1:], stdin, stdout)
 	case "ns":
 		wprint(stdout, "mount #s/cwfs /\nbind /amd64/bin /bin\nbind -a /rc/bin /bin\n"+
-			"bind #c /dev\nbind #I /net\nbind #p /proc\nbind #s /srv\n")
+			"bind -c #e /env\nbind #c /dev\nbind -a #S /dev\nbind -a #$ /dev\n"+
+			"bind #I /net\nbind -a #l /net\nbind #p /proc\nbind -c #s /srv\n")
 		return 0
 	case "bind", "mount":
 		return 0
@@ -272,6 +273,18 @@ func (s *rcSession) dispatch(ctx context.Context, args []string, stdin io.Reader
 		wprintf(stdout, "sysname: %s\ncputype: amd64\nos: Plan 9 (9front)\n"+
 			"kernel: /amd64/9pc64\nmemory: 4096M\nip: %s\n", s.env.Config.Hostname, s.env.Config.IPv4)
 		return 0
+	case "pci", "/bin/pci", "/rc/bin/pci":
+		return s.cmdPCI(args[1:], stdout)
+	case "disk/fdisk", "/bin/disk/fdisk", "/amd64/bin/disk/fdisk":
+		return s.cmdDiskFdisk(args[1:], stdout, stderr)
+	case "disk/prep", "/bin/disk/prep", "/amd64/bin/disk/prep":
+		return s.cmdDiskPrep(args[1:], stdout, stderr)
+	case "disk/parts", "/bin/disk/parts", "/rc/bin/disk/parts":
+		return s.cmdDiskParts(args[1:], stdout, stderr)
+	case "df", "/bin/df", "/rc/bin/df":
+		return s.cmdDF(stdout)
+	case "newuser":
+		return s.cmdNewuser(args[1:], stdout, stderr)
 	case "ip/ipconfig":
 		wprintf(stdout, "ip=%s ipmask=255.255.255.0 ipgw=%s\n", s.env.Config.IPv4, s.env.Config.Gateway)
 		return 0
@@ -641,6 +654,171 @@ func (s *rcSession) cmdTail(args []string, stdin io.Reader, stdout io.Writer) in
 	for _, l := range lines[start:] {
 		wprintf(stdout, "%s\n", l)
 	}
+	return 0
+}
+
+func (s *rcSession) cmdNewuser(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "" {
+		wprint(stderr, "usage: newuser username\n")
+		return 1
+	}
+	name := args[0]
+	raw, readErr := s.fsys.ReadFile("/adm/users")
+	if readErr != nil {
+		raw = nil
+	}
+	text := string(raw)
+	maxUID := 102
+	for line := range strings.Lines(text) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 2 {
+			continue
+		}
+		if f[1] == name {
+			wprintf(stderr, "newuser: user %s already exists\n", name)
+			return 1
+		}
+		if uid, err := strconv.Atoi(f[0]); err == nil && uid >= 100 && uid < 10000 && uid > maxUID {
+			maxUID = uid
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString(text)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		sb.WriteByte('\n')
+	}
+	fmt.Fprintf(&sb, "%d:%s:%s:\n", maxUID+1, name, name)
+	if err := s.fsys.WriteFile("/adm/users", []byte(sb.String()), 0o644, false); err != nil {
+		wprintf(stderr, "newuser: %v\n", err)
+		return 1
+	}
+	_ = mkdirAll(s.fsys, "/usr/"+name) //nolint:errcheck // best-effort home dir
+	wprintf(stdout, "added user %s (%d)\n", name, maxUID+1)
+	return 0
+}
+
+func (s *rcSession) cmdPCI(args []string, stdout io.Writer) int {
+	verbose := slices.Contains(args, "-v")
+	if !verbose {
+		if data, err := s.fsys.ReadFile("/dev/pci"); err == nil {
+			_, _ = stdout.Write(data) //nolint:errcheck // best-effort pci read
+			return 0
+		}
+	}
+	wprint(stdout, "0.0.0:\tbrg  06.00.00 8086/1237   0\n")
+	if verbose {
+		wprint(stdout, "\tIntel Corporation 440FX - 82441FX PMC\n")
+	}
+	wprint(stdout, "0.1.0:\tbrg  06.01.00 8086/7000   0\n")
+	if verbose {
+		wprint(stdout, "\tIntel Corporation 82371SB PIIX3 ISA\n")
+	}
+	wprint(stdout, "0.1.3:\tbrg  06.80.00 8086/7113   9\n")
+	if verbose {
+		wprint(stdout, "\tIntel Corporation 82371AB/EB/MB PIIX4 ACPI\n")
+	}
+	wprint(stdout, "0.2.0:\tvid  03.00.00 1234/1111   0 0:e0000008 16777216\n")
+	if verbose {
+		wprint(stdout, "\tBochs/VGA compatible display adapter\n")
+	}
+	wprint(stdout, "0.3.0:\tnet  02.00.00 1af4/1000  11 0:0000c001 32 1:febc0000 4096\n")
+	if verbose {
+		wprint(stdout, "\tRed Hat, Inc. Virtio network device\n")
+	}
+	wprint(stdout, "0.4.0:\tdisk 01.06.01 8086/2922  10 4:0000c041 32 5:febc1000 4096\n")
+	if verbose {
+		wprint(stdout, "\tIntel Corporation 82801IR/IO/IH (ICH9R/DO/DH) 6 port SATA Controller [AHCI mode]\n")
+	}
+	wprint(stdout, "0.5.0:\tusb  0c.03.30 1b36/000d  10 0:febc4000 16384\n")
+	if verbose {
+		wprint(stdout, "\tRed Hat, Inc. XHCI Host Controller\n")
+	}
+	return 0
+}
+
+func (s *rcSession) cmdDiskFdisk(args []string, stdout, stderr io.Writer) int {
+	printMode := false
+	target := "/dev/sdE0/data"
+	for _, a := range args {
+		if a == "-p" {
+			printMode = true
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			target = resolvePath(s.cwd, a)
+		}
+	}
+	if _, err := s.fsys.Stat(target); err != nil {
+		wprintf(stderr, "disk/fdisk: can't open %s: '%s' file does not exist\n", target, target)
+		return 1
+	}
+	if printMode {
+		wprint(stdout, "part plan9 2048 67108864\n")
+		return 0
+	}
+	wprint(stdout, "plan9                    2048  67108864 (67106816 sectors, 31.99 GB)\n")
+	return 0
+}
+
+func (s *rcSession) cmdDiskPrep(args []string, stdout, stderr io.Writer) int {
+	printMode := false
+	target := "/dev/sdE0/plan9"
+	for _, a := range args {
+		if a == "-p" {
+			printMode = true
+			continue
+		}
+		if !strings.HasPrefix(a, "-") {
+			target = resolvePath(s.cwd, a)
+		}
+	}
+	if _, err := s.fsys.Stat(target); err != nil {
+		wprintf(stderr, "disk/prep: can't open %s: '%s' file does not exist\n", target, target)
+		return 1
+	}
+	if printMode {
+		wprint(stdout, "part 9fat 0 204800\n"+
+			"part nvram 204800 204801\n"+
+			"part fscache 204801 8593409\n"+
+			"part fsworm 8593409 58925057\n"+
+			"part other 58925057 67106816\n")
+		return 0
+	}
+	wprint(stdout, "9fat                      0    204800 (204800 sectors, 100.00 MB)\n"+
+		"nvram                204800    204801 (1 sectors, 512 B)\n"+
+		"fscache              204801   8593409 (8388608 sectors, 4.00 GB)\n"+
+		"fsworm              8593409  58925057 (50331648 sectors, 24.00 GB)\n"+
+		"other              58925057  67106816 (8181759 sectors, 3.90 GB)\n")
+	return 0
+}
+
+func (s *rcSession) cmdDiskParts(args []string, stdout, stderr io.Writer) int {
+	target := "/dev/sdE0"
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			target = resolvePath(s.cwd, a)
+			break
+		}
+	}
+	if _, err := s.fsys.Stat(target); err != nil {
+		wprintf(stderr, "disk/parts: can't open %s: '%s' file does not exist\n", target, target)
+		return 1
+	}
+	wprintf(stdout, "%s/data 0 67108864\n"+
+		"%s/plan9 2048 67108864\n"+
+		"%s/9fat 2048 206848\n"+
+		"%s/nvram 206848 206849\n"+
+		"%s/fscache 206849 8595457\n"+
+		"%s/fsworm 8595457 58927105\n"+
+		"%s/other 58927105 67108864\n",
+		target, target, target, target, target, target, target)
+	return 0
+}
+
+func (*rcSession) cmdDF(stdout io.Writer) int {
+	wprint(stdout, "/dev/sdE0/fscache       4194304K total    1142848K used    3051456K free  27%\n"+
+		"/dev/sdE0/fsworm       25165824K total    4812800K used   20353024K free  19%\n"+
+		"/dev/sdE0/other         4090879K total     512000K used    3578879K free  12%\n")
 	return 0
 }
 

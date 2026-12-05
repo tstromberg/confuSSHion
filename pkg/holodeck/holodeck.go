@@ -26,6 +26,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/livedin"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -201,7 +202,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 	if persona == nil {
 		p = personality.New(cfg.NodeConfig)
 	} else {
-		seededBase = canary.SeedBase(persona.Info())
+		seededBase = seedPersonaBase(persona.Info())
 	}
 
 	behavior := cfg.AuthBehavior
@@ -309,7 +310,7 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 	h.env = persona
 	if persona != nil {
 		info := persona.Info()
-		h.base = canary.SeedBase(info)
+		h.base = seedPersonaBase(info)
 		if info.Name != "" {
 			h.nc.OS = info.Name
 		}
@@ -325,6 +326,14 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 	clear(h.ipPasswords)
 	clear(h.plantedKeys)
 	clear(h.globalCache)
+}
+
+func seedPersonaBase(info env.Info) *vfs.Base {
+	if info.Base == nil {
+		return nil
+	}
+	info.Base = livedin.SeedBase(info)
+	return canary.SeedBase(info)
 }
 
 func (h *Holodeck) currentEnv() env.Persona {

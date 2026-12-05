@@ -19,7 +19,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, dir := range []string{
 		"/bin", "/boot", "/dev", "/dev/pts", "/dev/shm",
 		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
-		"/home", "/home/debian", "/home/ops", "/home/ops/.ssh",
+		"/home", "/home/debian", "/home/ops", "/home/ops/.ssh", "/home/sbrooks", "/home/rgarcia",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/device-tree",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",
 		"/proc/sys/net", "/proc/sys/net/core", "/proc/sys/net/ipv4",
@@ -54,6 +54,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		case "/home/ops/.ssh":
 			mode = 0o700
 			owner, group = "ops", "ops"
+		case "/home/sbrooks":
+			owner, group = "sbrooks", "sbrooks"
+		case "/home/rgarcia":
+			owner, group = "rgarcia", "rgarcia"
 		case "/srv/build":
 			owner, group = "buildbot", "buildbot"
 		default:
@@ -335,70 +339,63 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 }
 
 func (*Env) ensureAccounts(nodes map[string]*vfs.Node, mtime time.Time) {
-	passwd := readNodeText(nodes["/etc/passwd"])
-	if passwd == "" {
-		passwd = "root:x:0:0:root:/root:/bin/bash\n" +
-			"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
-			"bin:x:2:2:bin:/bin:/usr/sbin/nologin\n" +
-			"sys:x:3:3:sys:/dev:/usr/sbin/nologin\n" +
-			"www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n" +
-			"_apt:x:42:65534::/nonexistent:/usr/sbin/nologin\n" +
-			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
-	}
-	extraPasswd := []struct {
-		name string
-		line string
-	}{
-		{"systemd-network", "systemd-network:x:101:102:systemd Network Management:/:/usr/sbin/nologin"},
-		{"systemd-resolve", "systemd-resolve:x:102:103:systemd Resolver:/:/usr/sbin/nologin"},
-		{"messagebus", "messagebus:x:103:104::/nonexistent:/usr/sbin/nologin"},
-		{"sshd", "sshd:x:104:65534::/run/sshd:/usr/sbin/nologin"},
-		{"debian", "debian:x:1000:1000:Debian User,,,:/home/debian:/bin/bash"},
-		{"ops", "ops:x:1001:1001:Operations,,,:/home/ops:/bin/bash"},
-		{"buildbot", "buildbot:x:1002:1002:RISC-V Build Worker,,,:/srv/build:/usr/sbin/nologin"},
-	}
-	for _, entry := range extraPasswd {
-		if !strings.Contains(passwd, "\n"+entry.name+":") && !strings.HasPrefix(passwd, entry.name+":") {
-			if !strings.HasSuffix(passwd, "\n") {
-				passwd += "\n"
-			}
-			passwd += entry.line + "\n"
-		}
-	}
+	const defaultPasswd = "root:x:0:0:root:/root:/bin/bash\n" +
+		"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
+		"bin:x:2:2:bin:/bin:/usr/sbin/nologin\n" +
+		"sys:x:3:3:sys:/dev:/usr/sbin/nologin\n" +
+		"sync:x:4:65534:sync:/bin:/bin/sync\n" +
+		"games:x:5:60:games:/usr/games:/usr/sbin/nologin\n" +
+		"man:x:6:12:man:/var/cache/man:/usr/sbin/nologin\n" +
+		"lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\n" +
+		"mail:x:8:8:mail:/var/mail:/usr/sbin/nologin\n" +
+		"news:x:9:9:news:/var/spool/news:/usr/sbin/nologin\n" +
+		"uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\n" +
+		"proxy:x:13:13:proxy:/bin:/usr/sbin/nologin\n" +
+		"www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n" +
+		"backup:x:34:34:backup:/var/backups:/usr/sbin/nologin\n" +
+		"list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\n" +
+		"irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\n" +
+		"_apt:x:42:65534::/nonexistent:/usr/sbin/nologin\n" +
+		"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"systemd-network:x:101:102:systemd Network Management:/:/usr/sbin/nologin",
+		"systemd-resolve:x:102:103:systemd Resolver:/:/usr/sbin/nologin",
+		"messagebus:x:103:104::/nonexistent:/usr/sbin/nologin",
+		"sshd:x:104:65534::/run/sshd:/usr/sbin/nologin",
+		"mysql:x:110:115:MySQL Server,,,:/nonexistent:/bin/false",
+		"debian:x:1000:1000:Debian User,,,:/home/debian:/bin/bash",
+		"ops:x:1001:1001:Operations,,,:/home/ops:/bin/bash",
+		"buildbot:x:1002:1002:RISC-V Build Worker,,,:/srv/build:/usr/sbin/nologin",
+		"sbrooks:x:1003:1003:Sam Brooks,,,:/home/sbrooks:/bin/bash",
+		"rgarcia:x:1004:1004:Rosa Garcia (former),,,:/home/rgarcia:/usr/sbin/nologin",
+	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "root", mtime)
 
-	group := readNodeText(nodes["/etc/group"])
-	if group == "" {
-		group = "root:x:0:\ndaemon:x:1:\ndisk:x:6:\nshadow:x:42:\nsudo:x:27:\nnogroup:x:65534:\n"
-	}
-	extraGroups := []struct {
-		name string
-		line string
-	}{
-		{"sudo", "sudo:x:27:debian,ops"},
-		{"systemd-network", "systemd-network:x:102:"},
-		{"systemd-resolve", "systemd-resolve:x:103:"},
-		{"messagebus", "messagebus:x:104:"},
-		{"debian", "debian:x:1000:"},
-		{"ops", "ops:x:1001:"},
-		{"buildbot", "buildbot:x:1002:"},
-	}
-	for _, g := range extraGroups {
-		if !strings.Contains(group, "\n"+g.name+":") && !strings.HasPrefix(group, g.name+":") {
-			if !strings.HasSuffix(group, "\n") {
-				group += "\n"
-			}
-			group += g.line + "\n"
-		}
-	}
+	const defaultGroup = "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:\ntty:x:5:\ndisk:x:6:\n" +
+		"mail:x:8:\nsudo:x:27:\nwww-data:x:33:\nbackup:x:34:\nshadow:x:42:\nstaff:x:50:\nusers:x:100:\nnogroup:x:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "adm", GID: 4, Members: []string{"debian", "ops", "sbrooks"}},
+		{Name: "sudo", GID: 27, Members: []string{"debian", "ops", "sbrooks"}},
+		{Name: "shadow", GID: 42},
+		{Name: "systemd-network", GID: 102},
+		{Name: "systemd-resolve", GID: 103},
+		{Name: "messagebus", GID: 104},
+		{Name: "mysql", GID: 115},
+		{Name: "debian", GID: 1000},
+		{Name: "ops", GID: 1001},
+		{Name: "buildbot", GID: 1002, Members: []string{"ops", "sbrooks"}},
+		{Name: "sbrooks", GID: 1003},
+		{Name: "rgarcia", GID: 1004},
+	})
 	setFile(nodes, "/etc/group", group, 0o644, "root", "root", mtime)
 
-	shadow := "root:$y$j9T$Q4a9xR7vN2mK8pL1sW5yB0$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0:20214:0:99999:7:::\n" +
-		"daemon:*:20110:0:99999:7:::\n" +
-		"sshd:*:20110:0:99999:7:::\n" +
-		"debian:$y$j9T$V7b2mN9kP4qR6tY8uW1zX3$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0:20214:0:99999:7:::\n" +
-		"ops:$y$j9T$K8n4pQ2rS6tV9wX1yZ3aB5$5dF7hJ9lN1pR3tV5xZ7bD9fH1jL3nP5rT7vX9zB1dF3:20220:0:99999:7:::\n" +
-		"buildbot:!:20214:0:99999:7:::\n"
+	shadow := env.EnsureShadowSync(env.ReadNodeText(nodes["/etc/shadow"]), passwd, map[string]string{
+		"root":    "$y$j9T$Q4a9xR7vN2mK8pL1sW5yB0$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0",
+		"debian":  "$y$j9T$V7b2mN9kP4qR6tY8uW1zX3$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0",
+		"ops":     "$y$j9T$K8n4pQ2rS6tV9wX1yZ3aB5$5dF7hJ9lN1pR3tV5xZ7bD9fH1jL3nP5rT7vX9zB1dF3",
+		"sbrooks": "$y$j9T$R2t6vX0zB4dF8hJ1lN5pR9$7pR1tV5xZ9bD3fH7jL1nP5rT9vX3zB7dF1hJ5lN9pR3",
+		"rgarcia": "!$y$j9T$T4v8xZ2bD6fH0jL3nP7rT1$1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5kM9oQ3sU7",
+	}, "*")
 	setFile(nodes, "/etc/shadow", shadow, 0o640, "root", "shadow", mtime)
 }
 
@@ -471,7 +468,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "chattr", "lsattr",
 		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache",
-		"passwd", "su", "sudo",
+		"passwd", "gpasswd", "su", "sudo",
 		"wget", "curl", "scp", "ssh", "telnet", "nc",
 	}
 	for _, name := range usrBinTools {
@@ -489,6 +486,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	}
 	usrSbinTools := []string{
 		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel", "delgroup",
 		"iptables", "ip6tables", "iptables-save", "ip6tables-save",
 		"iptables-restore", "ip6tables-restore", "nft", "ufw",
 		"shutdown", "reboot", "halt", "poweroff", "cron", "init",

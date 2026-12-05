@@ -194,43 +194,51 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 		}
 		target = arg
 	}
-	usr, ok := e.LookupUser(target)
-	if !ok && target != p.Sh.FS.User {
-		p.Errorf("id: invalid user name: %q", target)
-		return 1
+	var idInfo shell.IDInfo
+	if fsInfo, ok := shell.ResolveIDFromFS(p.Sh.FS, target); ok {
+		idInfo = fsInfo
+	} else {
+		usr, ok := e.LookupUser(target)
+		if !ok && target != p.Sh.FS.User {
+			p.Errorf("id: invalid user name: %q", target)
+			return 1
+		}
+		idInfo = shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+	}
+	if idInfo.UID == 0 && idInfo.ExtraGroups == "" {
+		idInfo.ExtraGroups = ",1(other),2(bin),3(sys),4(adm),5(uucp),6(mail),7(tty),8(lp),9(nuucp),12(daemon)"
+		idInfo.ExtraGIDs = "1 2 3 4 5 6 7 8 9 12"
+		idInfo.ExtraNames = "other bin sys adm uucp mail tty lp nuucp daemon"
 	}
 	switch {
 	case onlyUID:
 		if asName {
-			p.Printf("%s\n", usr.Name)
+			p.Printf("%s\n", idInfo.User)
 		} else {
-			p.Printf("%d\n", usr.UID)
+			p.Printf("%d\n", idInfo.UID)
 		}
 	case onlyGID:
 		if asName {
-			p.Printf("%s\n", usr.Group)
+			p.Printf("%s\n", idInfo.Group)
 		} else {
-			p.Printf("%d\n", usr.GID)
+			p.Printf("%d\n", idInfo.GID)
 		}
 	case onlyGroups:
 		switch {
-		case usr.UID == 0 && asName:
-			p.Printf("root other bin sys adm uucp mail tty lp nuucp daemon\n")
-		case usr.UID == 0:
-			p.Printf("0 1 2 3 4 5 6 7 8 9 12\n")
+		case asName && idInfo.ExtraNames != "":
+			p.Printf("%s %s\n", idInfo.Group, idInfo.ExtraNames)
 		case asName:
-			p.Printf("%s\n", usr.Group)
+			p.Printf("%s\n", idInfo.Group)
+		case idInfo.ExtraGIDs != "":
+			p.Printf("%d %s\n", idInfo.GID, idInfo.ExtraGIDs)
 		default:
-			p.Printf("%d\n", usr.GID)
+			p.Printf("%d\n", idInfo.GID)
 		}
 	case showAll:
-		if usr.UID == 0 {
-			p.Printf("uid=0(root) gid=0(root) groups=0(root),1(other),2(bin),3(sys),4(adm),5(uucp),6(mail),7(tty),8(lp),9(nuucp),12(daemon)\n")
-		} else {
-			p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
-		}
+		p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s\n",
+			idInfo.UID, idInfo.User, idInfo.GID, idInfo.Group, idInfo.GID, idInfo.Group, idInfo.ExtraGroups)
 	default:
-		p.Printf("uid=%d(%s) gid=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group)
+		p.Printf("uid=%d(%s) gid=%d(%s)\n", idInfo.UID, idInfo.User, idInfo.GID, idInfo.Group)
 	}
 	return 0
 }
@@ -241,12 +249,35 @@ func cmdWhoami(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdGroups(_ context.Context, p *shell.Proc) int {
-	grp := p.Sh.FS.Group
-	if grp == "" {
-		grp = p.Sh.FS.User
+	var users []string
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			users = append(users, arg)
+		}
 	}
-	p.Printf("%s\n", grp)
-	return 0
+	if len(users) == 0 {
+		if grps, ok := shell.UserGroupsFromFS(p.Sh.FS, p.Sh.FS.User); ok && len(grps) > 0 {
+			p.Printf("%s\n", strings.Join(grps, " "))
+			return 0
+		}
+		grp := p.Sh.FS.Group
+		if grp == "" {
+			grp = p.Sh.FS.User
+		}
+		p.Printf("%s\n", grp)
+		return 0
+	}
+	rc := 0
+	for _, u := range users {
+		grps, ok := shell.UserGroupsFromFS(p.Sh.FS, u)
+		if !ok {
+			p.Errorf("groups: '%s': no such user", u)
+			rc = 1
+			continue
+		}
+		p.Printf("%s : %s\n", u, strings.Join(grps, " "))
+	}
+	return rc
 }
 
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
@@ -646,9 +677,10 @@ func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
 			mount: ds.Mountpoint,
 		})
 	}
+	const swapAvailBytes uint64 = 28419200 * 1024
 	rows = append(rows,
-		dfRow{fs: "swap", size: 24 * gib, used: 18 * mib, avail: 24*gib - 18*mib, mount: "/system/volatile"},
-		dfRow{fs: "swap", size: 24 * gib, used: 64 * 1024, avail: 24 * gib, mount: "/tmp"},
+		dfRow{fs: "swap", size: swapAvailBytes + 18*mib, used: 18 * mib, avail: swapAvailBytes, mount: "/system/volatile"},
+		dfRow{fs: "swap", size: swapAvailBytes + 64*1024, used: 64 * 1024, avail: swapAvailBytes, mount: "/tmp"},
 	)
 
 	if human {
@@ -952,12 +984,15 @@ func (e *Env) cmdPrtconf(_ context.Context, p *shell.Proc) int {
 	p.Printf("    openprom (driver not attached)\n")
 	p.Printf("    virtual-devices, instance #0\n")
 	p.Printf("        console, instance #0\n")
-	p.Printf("    pci, instance #0\n")
-	p.Printf("        pci, instance #0\n")
-	p.Printf("            network, instance #0 (igb0)\n")
-	p.Printf("            network, instance #1 (igb1)\n")
-	p.Printf("            scsi, instance #0 (mpt_sas0)\n")
-	p.Printf("                disk, instance #0 (sd0)\n")
+	p.Printf("    pci@400, instance #0\n")
+	p.Printf("        pci@2, instance #0\n")
+	p.Printf("            pci@0, instance #0\n")
+	p.Printf("                pci@4, instance #1\n")
+	p.Printf("                    network, instance #0 (igb0)\n")
+	p.Printf("                    network, instance #1 (igb1)\n")
+	p.Printf("                    scsi@0, instance #0 (mpt_sas0)\n")
+	p.Printf("                        iport@f, instance #0\n")
+	p.Printf("                            disk@w5000cca0163b2d14,0, instance #0 (sd0)\n")
 	p.Printf("    pseudo, instance #0\n")
 	return 0
 }
@@ -1149,22 +1184,252 @@ func (e *Env) cmdZpool(_ context.Context, p *shell.Proc) int {
 		}
 		return 0
 	case "status":
-		for i := range e.ZPools {
-			pool := &e.ZPools[i]
-			p.Printf("  pool: %s\n", pool.Name)
-			p.Printf(" state: %s\n", pool.State)
-			p.Printf("  scan: %s\n", pool.Scan)
-			p.Printf("config:\n\n")
-			p.Printf("\tNAME                         STATE     READ WRITE CKSUM\n")
-			p.Printf("\t%-28s %-9s    0     0     0\n", pool.Name, pool.State)
-			p.Printf("\t  %-26s %-9s    0     0     0\n\n", pool.Device, pool.State)
-			p.Printf("errors: No known data errors\n")
-		}
-		return 0
+		return e.zpoolStatus(p)
+	case "iostat":
+		return e.zpoolIostat(p)
+	case "history":
+		return e.zpoolHistory(p)
+	case "get":
+		return e.zpoolGet(p)
+	case "scrub":
+		return e.zpoolScrub(p)
 	default:
 		p.Errorf("zpool: unrecognized command '%s'", p.Args[1])
 		return 2
 	}
+}
+
+func (e *Env) findZPool(name string) *ZPool {
+	for i := range e.ZPools {
+		if e.ZPools[i].Name == name {
+			return &e.ZPools[i]
+		}
+	}
+	return nil
+}
+
+func (e *Env) zpoolStatus(p *shell.Proc) int {
+	healthOnly := false
+	var targets []string
+	for _, arg := range p.Args[2:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "x") {
+				healthOnly = true
+			}
+			continue
+		}
+		targets = append(targets, arg)
+	}
+	for _, name := range targets {
+		if e.findZPool(name) == nil {
+			p.Errorf("cannot open '%s': no such pool", name)
+			return 1
+		}
+	}
+	if healthOnly {
+		p.Printf("all pools are healthy\n")
+		return 0
+	}
+	for i := range e.ZPools {
+		pool := &e.ZPools[i]
+		if len(targets) > 0 && !slices.Contains(targets, pool.Name) {
+			continue
+		}
+		p.Printf("  pool: %s\n", pool.Name)
+		p.Printf(" state: %s\n", pool.State)
+		p.Printf("  scan: %s\n", pool.Scan)
+		p.Printf("config:\n\n")
+		p.Printf("\tNAME                         STATE     READ WRITE CKSUM\n")
+		p.Printf("\t%-28s %-9s    0     0     0\n", pool.Name, pool.State)
+		p.Printf("\t  %-26s %-9s    0     0     0\n\n", pool.Device, pool.State)
+		p.Printf("errors: No known data errors\n")
+	}
+	return 0
+}
+
+func (e *Env) zpoolIostat(p *shell.Proc) int {
+	verbose := false
+	var poolFilter []string
+	var nums []int
+	for _, arg := range p.Args[2:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "v") {
+				verbose = true
+			}
+			continue
+		}
+		if n, err := strconv.Atoi(arg); err == nil && n > 0 {
+			nums = append(nums, n)
+			continue
+		}
+		poolFilter = append(poolFilter, arg)
+	}
+	for _, name := range poolFilter {
+		if e.findZPool(name) == nil {
+			p.Errorf("cannot open '%s': no such pool", name)
+			return 1
+		}
+	}
+	samples := 1
+	if len(nums) >= 2 {
+		samples = min(nums[1], 10)
+	}
+	for s := range samples {
+		rOps, wOps, rBW, wBW := 1, 4, "18.2K", "44.6K"
+		if s > 0 {
+			rOps, wOps, rBW, wBW = 0, 2, "0", "16.4K"
+		}
+		if verbose {
+			p.Printf("                                capacity     operations    bandwidth\n")
+			p.Printf("pool                         alloc   free   read  write   read  write\n")
+			p.Printf("---------------------------  -----  -----  -----  -----  -----  -----\n")
+		} else {
+			p.Printf("               capacity     operations    bandwidth\n")
+			p.Printf("pool        alloc   free   read  write   read  write\n")
+			p.Printf("----------  -----  -----  -----  -----  -----  -----\n")
+		}
+		for i := range e.ZPools {
+			pool := &e.ZPools[i]
+			if len(poolFilter) > 0 && !slices.Contains(poolFilter, pool.Name) {
+				continue
+			}
+			alloc := formatHumanBytes(pool.UsedBytes)
+			free := formatHumanBytes(pool.FreeBytes)
+			if verbose {
+				p.Printf("%-27s  %5s  %5s  %5d  %5d  %5s  %5s\n", pool.Name, alloc, free, rOps, wOps, rBW, wBW)
+				p.Printf("  %-25s  %5s  %5s  %5d  %5d  %5s  %5s\n", pool.Device, alloc, free, rOps, wOps, rBW, wBW)
+				p.Printf("---------------------------  -----  -----  -----  -----  -----  -----\n")
+			} else {
+				p.Printf("%-10s  %5s  %5s  %5d  %5d  %5s  %5s\n", pool.Name, alloc, free, rOps, wOps, rBW, wBW)
+				p.Printf("----------  -----  -----  -----  -----  -----  -----\n")
+			}
+		}
+	}
+	return 0
+}
+
+func (e *Env) zpoolHistory(p *shell.Proc) int {
+	var poolFilter []string
+	for _, arg := range p.Args[2:] {
+		if !strings.HasPrefix(arg, "-") {
+			poolFilter = append(poolFilter, arg)
+		}
+	}
+	for _, name := range poolFilter {
+		if e.findZPool(name) == nil {
+			p.Errorf("cannot open '%s': no such pool", name)
+			return 1
+		}
+	}
+	install := e.BootTime.Add(-120 * 24 * time.Hour)
+	ts := func(t time.Time) string { return t.Format("2006-01-02.15:04:05") }
+	for i := range e.ZPools {
+		pool := &e.ZPools[i]
+		if len(poolFilter) > 0 && !slices.Contains(poolFilter, pool.Name) {
+			continue
+		}
+		p.Printf("History for '%s':\n", pool.Name)
+		p.Printf("%s zpool create -f -B %s %s\n", ts(install), pool.Name, pool.Device)
+		p.Printf("%s zfs create -V 8g -b 8192 %s/swap\n", ts(install.Add(time.Minute)), pool.Name)
+		p.Printf("%s zfs create -V 4g %s/dump\n", ts(install.Add(time.Minute+12*time.Second)), pool.Name)
+		p.Printf("%s zfs create -o mountpoint=/var/share %s/VARSHARE\n", ts(install.Add(2*time.Minute)), pool.Name)
+		p.Printf("%s zfs create -o mountpoint=/export %s/export\n", ts(install.Add(3*time.Minute)), pool.Name)
+		p.Printf("%s zfs create -o mountpoint=/zones %s/zones\n", ts(install.Add(3*time.Minute+20*time.Second)), pool.Name)
+		p.Printf("%s zfs create %s/zones/app01\n", ts(install.Add(4*time.Minute)), pool.Name)
+		p.Printf("%s zpool scrub %s\n", ts(pool.ScrubTime), pool.Name)
+	}
+	return 0
+}
+
+func (e *Env) zpoolGet(p *shell.Proc) int {
+	scripted := false
+	var positional []string
+	for _, arg := range p.Args[2:] {
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "H") {
+				scripted = true
+			}
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	if len(positional) == 0 {
+		p.Errorf("missing property argument")
+		return 2
+	}
+	reqProps := strings.Split(positional[0], ",")
+	poolFilter := positional[1:]
+	for _, name := range poolFilter {
+		if e.findZPool(name) == nil {
+			p.Errorf("cannot open '%s': no such pool", name)
+			return 1
+		}
+	}
+	if !scripted {
+		p.Printf("NAME   PROPERTY       VALUE                SOURCE\n")
+	}
+	for i := range e.ZPools {
+		pool := &e.ZPools[i]
+		if len(poolFilter) > 0 && !slices.Contains(poolFilter, pool.Name) {
+			continue
+		}
+		allProps := [][3]string{
+			{"size", formatHumanBytes(pool.SizeBytes), "-"},
+			{"capacity", fmt.Sprintf("%d%%", pool.CapPct), "-"},
+			{"altroot", "-", "default"},
+			{"health", pool.State, "-"},
+			{"guid", "14829401728491028471", "-"},
+			{"version", "34", "default"},
+			{"bootfs", pool.Name + "/ROOT/solaris", "local"},
+			{"delegation", "on", "default"},
+			{"autoreplace", "off", "default"},
+			{"cachefile", "-", "default"},
+			{"failmode", "wait", "default"},
+			{"listsnapshots", "off", "default"},
+			{"autoexpand", "off", "default"},
+			{"dedupditto", "0", "default"},
+			{"dedupratio", fmt.Sprintf("%.2fx", pool.Dedup), "-"},
+			{"free", formatHumanBytes(pool.FreeBytes), "-"},
+			{"allocated", formatHumanBytes(pool.UsedBytes), "-"},
+			{"readonly", "off", "-"},
+			{"ashift", "9", "default"},
+		}
+		showAll := slices.Contains(reqProps, "all")
+		for _, prop := range allProps {
+			if !showAll && !slices.Contains(reqProps, prop[0]) {
+				continue
+			}
+			if scripted {
+				p.Printf("%s\t%s\t%s\t%s\n", pool.Name, prop[0], prop[1], prop[2])
+			} else {
+				p.Printf("%-6s %-14s %-20s %s\n", pool.Name, prop[0], prop[1], prop[2])
+			}
+		}
+	}
+	return 0
+}
+
+func (e *Env) zpoolScrub(p *shell.Proc) int {
+	var poolName string
+	for _, arg := range p.Args[2:] {
+		if !strings.HasPrefix(arg, "-") {
+			poolName = arg
+			break
+		}
+	}
+	if poolName == "" {
+		p.Errorf("missing pool name argument")
+		return 2
+	}
+	if e.findZPool(poolName) == nil {
+		p.Errorf("cannot open '%s': no such pool", poolName)
+		return 1
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("cannot scrub '%s': permission denied", poolName)
+		return 1
+	}
+	return 0
 }
 
 func zpoolColVal(pool *ZPool, col string) string {

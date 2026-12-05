@@ -22,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/auth"
 	"github.com/tstromberg/confuSSHion/pkg/baseimage"
+	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
@@ -97,6 +98,7 @@ var (
 	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
 	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
 	httpPortFlag        = flag.Int("http-port", 8080, "Port for the web UI (0 to disable)")
+	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
 )
 
 func main() {
@@ -112,6 +114,9 @@ func run() error {
 
 	if *rotateFlag < 0 {
 		return fmt.Errorf("--rotate must be >= 0 (got %s)", *rotateFlag)
+	}
+	if *canaryDirFlag != "" {
+		canary.SetAssetDir(*canaryDirFlag)
 	}
 
 	if *prepareOnlyFlag {

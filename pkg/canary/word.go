@@ -1,17 +1,13 @@
 package canary
 
 import (
-	_ "embed"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-// The original DOCX must be kept byte-for-byte, including its external image.
-//
-//go:embed assets/handover.docx
-var wordCanary []byte
+const wordCanaryFilename = "handover.docx"
 
 type wordTarget struct {
 	path, owner, group string
@@ -39,9 +35,13 @@ func addWordCanary(dst map[string]*vfs.Node, info env.Info) {
 	if !ok {
 		return
 	}
+	data := loadAsset(wordCanaryFilename)
+	if len(data) == 0 {
+		return
+	}
 	dst[target.path] = &vfs.Node{
 		Mode: 0o644, Owner: target.owner, Group: target.group,
 		MTime: time.Date(2026, 11, 18, 16, 42, 0, 0, time.UTC),
-		Data:  wordCanary, Size: int64(len(wordCanary)),
+		Data:  data, Size: int64(len(data)),
 	}
 }

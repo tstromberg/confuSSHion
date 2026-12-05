@@ -14,11 +14,8 @@ import (
 )
 
 const (
-	// WebBugURL is the Canarytokens web-bug endpoint embedded into confidential
-	// HTML documents placed in OS Documents folders.
-	WebBugURL = "http://canarytokens.com/traffic/3691x11d93aey89lhxwwnzzxm/contact.php" //nolint:revive // canarytokens.org web-bug URL uses HTTP
-
-	webBugFilename = "Internal-Access-Roster.html"
+	webBugAssetFilename = "webbug.url"
+	webBugFilename      = "Internal-Access-Roster.html"
 )
 
 var defaultDocMTime = time.Date(2026, 11, 18, 16, 42, 0, 0, time.UTC)
@@ -83,6 +80,7 @@ func SeedBase(info env.Info) *vfs.Base {
 	extra := make(map[string]*vfs.Node)
 	addWebBugDocs(extra, info)
 	addWordCanary(extra, info)
+	addPDFCanary(extra, info)
 	addDNSDecoys(extra, info)
 	addMySQLDumps(extra, info)
 	addWireGuardConfigs(extra, info)
@@ -104,7 +102,11 @@ func addWebBugDocs(dst map[string]*vfs.Node, info env.Info) {
 	if len(targets) == 0 {
 		return
 	}
-	body := renderConfidentialHTML(info)
+	webBugURL := loadTextLine(webBugAssetFilename)
+	if webBugURL == "" {
+		return
+	}
+	body := renderConfidentialHTML(info, webBugURL)
 	for _, t := range targets {
 		p := t.dir + "/" + webBugFilename
 		dst[p] = &vfs.Node{
@@ -118,7 +120,7 @@ func addWebBugDocs(dst map[string]*vfs.Node, info env.Info) {
 	}
 }
 
-func renderConfidentialHTML(info env.Info) []byte {
+func renderConfidentialHTML(info env.Info, webBugURL string) []byte {
 	host := info.Hostname
 	if host == "" {
 		host = "internal-host"
@@ -134,7 +136,7 @@ func renderConfidentialHTML(info env.Info) []byte {
 	escHost := html.EscapeString(host)
 	escOS := html.EscapeString(osName)
 	escIP := html.EscapeString(ip)
-	escBug := html.EscapeString(WebBugURL)
+	escBug := html.EscapeString(webBugURL)
 
 	doc := fmt.Sprintf(`<!DOCTYPE html>
 <html lang="en">

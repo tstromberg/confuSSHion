@@ -1,15 +1,13 @@
 package canary
 
 import (
-	_ "embed"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-//go:embed assets/kubeconfig
-var kubeconfigCanary []byte
+const kubeconfigCanaryFilename = "kubeconfig"
 
 var kubeconfigMTime = time.Date(2026, 11, 20, 14, 8, 0, 0, time.UTC)
 
@@ -43,6 +41,13 @@ var kubeconfigTargets = map[string][]docTarget{
 
 func addKubeconfigs(dst map[string]*vfs.Node, info env.Info) {
 	targets := kubeconfigTargets[info.Name]
+	if len(targets) == 0 {
+		return
+	}
+	data := loadAsset(kubeconfigCanaryFilename)
+	if len(data) == 0 {
+		return
+	}
 	for _, t := range targets {
 		p := t.dir + "/config"
 		dst[p] = &vfs.Node{
@@ -50,8 +55,8 @@ func addKubeconfigs(dst map[string]*vfs.Node, info env.Info) {
 			Owner: t.owner,
 			Group: t.group,
 			MTime: kubeconfigMTime,
-			Data:  kubeconfigCanary,
-			Size:  int64(len(kubeconfigCanary)),
+			Data:  data,
+			Size:  int64(len(data)),
 		}
 	}
 }

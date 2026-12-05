@@ -48,7 +48,7 @@ func TestHaikuPersonaAndCommands(t *testing.T) {
 		{"sysinfo", "sysinfo", "Haiku 1 (x86_64)"},
 		{"pkgman list", "pkgman list", "haiku_datatranslators"},
 		{"ps", "ps", "package_daemon"},
-		{"df", "df", "/dev/disk/ahci/0/master/0"},
+		{"df", "df", "/dev/disk/scsi/0/0/0/0"},
 		{"ifconfig", "ifconfig", "/dev/net/ipro1000/0"},
 		{"route", "route", "10.48.2.1"},
 		{"listdev", "listdev", "82540EM Gigabit Ethernet"},
@@ -86,6 +86,90 @@ func TestHaikuPersonaAndCommands(t *testing.T) {
 	arm64[18] = 183
 	if msg := e.CheckELF(arm64, "./app"); !strings.Contains(msg, "Exec format error") {
 		t.Errorf("CheckELF(arm64) = %q, want Exec format error", msg)
+	}
+}
+
+func TestHaikuDiskAndDeviceConsistency(t *testing.T) {
+	e := newTestEnv(t)
+
+	// Verify authentic Haiku device nodes exist in VFS.
+	for _, devPath := range []string{
+		"/dev/disk/scsi/0/0/0/raw",
+		"/dev/disk/scsi/0/0/0/0",
+		"/dev/net/ipro1000/0",
+		"/dev/bus/pci",
+		"/dev/bus/usb",
+		"/boot/system/bin/driveinfo",
+		"/boot/system/bin/listusb",
+		"/boot/system/bin/mountvolume",
+	} {
+		out, errOut, code := runShell(t, e, "stat "+devPath)
+		if code != 0 {
+			t.Errorf("stat %s failed: code=%d out=%q err=%q", devPath, code, out, errOut)
+		}
+	}
+
+	// Verify df and mount never leak non-existent /dev/disk/ahci paths.
+	for _, cmd := range []string{"df", "mount", "mountvolume"} {
+		out, errOut, code := runShell(t, e, cmd)
+		if code != 0 {
+			t.Fatalf("%s exit=%d err=%q", cmd, code, errOut)
+		}
+		if strings.Contains(out, "/dev/disk/ahci") {
+			t.Errorf("%s leaked non-existent /dev/disk/ahci path:\n%s", cmd, out)
+		}
+		if !strings.Contains(out, "/dev/disk/scsi/0/0/0/0") {
+			t.Errorf("%s missing /dev/disk/scsi/0/0/0/0:\n%s", cmd, out)
+		}
+	}
+
+	// Verify df -b and path filtering match driveinfo block count.
+	dfBoot, errOut, code := runShell(t, e, "df -b /boot")
+	if code != 0 {
+		t.Fatalf("df -b /boot exit=%d err=%q", code, errOut)
+	}
+	if !strings.Contains(dfBoot, "134217728") || !strings.Contains(dfBoot, "/dev/disk/scsi/0/0/0/0") {
+		t.Errorf("df -b /boot unexpected output:\n%s", dfBoot)
+	}
+	if strings.Contains(dfBoot, "packagefs") {
+		t.Errorf("df -b /boot should only display /boot mount:\n%s", dfBoot)
+	}
+
+	diOut, errOut, code := runShell(t, e, "driveinfo")
+	if code != 0 {
+		t.Fatalf("driveinfo exit=%d err=%q", code, errOut)
+	}
+	for _, want := range []string{"/dev/disk/scsi/0/0/0/raw", "Crucial", "M4-CT064M4SSD2", "512 bytes", "134217728", "64.00 GiB"} {
+		if !strings.Contains(diOut, want) {
+			t.Errorf("driveinfo missing %q:\n%s", want, diOut)
+		}
+	}
+
+	// Verify syslog contains matching AHCI/SCSI/BFS boot lines.
+	sysOut, _, code := runShell(t, e, "cat /boot/system/var/log/syslog")
+	if code != 0 {
+		t.Fatalf("cat syslog failed: code=%d", code)
+	}
+	for _, want := range []string{"/dev/disk/scsi/0/0/0/raw", "/dev/disk/scsi/0/0/0/0", "Crucial M4-CT064M4SSD2", "64.00 GiB"} {
+		if !strings.Contains(sysOut, want) {
+			t.Errorf("syslog missing %q:\n%s", want, sysOut)
+		}
+	}
+
+	// Verify listdev includes Host bridge, VGA/Display, USB xHCI, SATA/AHCI, Gigabit Ethernet, ISA bridge.
+	ldOut, _, code := runShell(t, e, "listdev")
+	if code != 0 {
+		t.Fatalf("listdev failed: code=%d", code)
+	}
+	for _, want := range []string{"Host bridge", "VGA", "XHCI", "AHCI", "82540EM Gigabit Ethernet", "ISA bridge"} {
+		if !strings.Contains(ldOut, want) {
+			t.Errorf("listdev missing %q:\n%s", want, ldOut)
+		}
+	}
+
+	usbOut, _, code := runShell(t, e, "listusb")
+	if code != 0 || !strings.Contains(usbOut, "/dev/bus/usb/0/hub") {
+		t.Errorf("listusb code=%d out=%q", code, usbOut)
 	}
 }
 

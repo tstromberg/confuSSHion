@@ -235,9 +235,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/adm", "/amd64", "/amd64/bin", "/amd64/bin/ip", "/bin", "/bin/ip", "/dev", "/env",
-		"/lib", "/lib/ndb", "/mnt", "/n", "/net", "/proc", "/proc/1", "/proc/14",
-		"/proc/28", "/proc/84", "/rc", "/rc/bin",
+		"/", "/adm", "/amd64", "/amd64/bin", "/amd64/bin/disk", "/amd64/bin/ip",
+		"/bin", "/bin/disk", "/bin/ip", "/dev", "/dev/sdE0", "/env",
+		"/lib", "/lib/ndb", "/mnt", "/n", "/net", "/net/ether0", "/proc", "/proc/1", "/proc/14",
+		"/proc/28", "/proc/84", "/rc", "/rc/bin", "/rc/bin/disk",
 		"/srv", "/sys", "/sys/log", "/tmp", "/usr", "/usr/glenda", "/usr/glenda/bin",
 		"/usr/glenda/lib", "/usr/bootes",
 	} {
@@ -284,12 +285,21 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	putBin("/amd64/bin/ip/ipconfig")
 	putBin("/bin/ip/ipconfig")
+	for _, name := range []string{"fdisk", "prep"} {
+		putBin("/amd64/bin/disk/" + name)
+		putBin("/bin/disk/" + name)
+	}
 
 	// Plan 9 rc scripts in /rc/bin (also union-bound into /bin).
 	rcScripts := map[string]string{
-		"lc":      "#!/bin/rc\nls -p $* | mc\n",
-		"sysinfo": "#!/bin/rc\necho sysname: $sysname\necho cputype: $cputype\n",
-		"uptime":  "#!/bin/rc\nsed 's/ .*//' /dev/cputime\n",
+		"lc": "#!/bin/rc\nls -p $* | mc\n",
+		"sysinfo": fmt.Sprintf("#!/bin/rc\necho sysname: $sysname\necho cputype: $cputype\n"+
+			"echo 'os: Plan 9 (9front)'\necho kernel: /amd64/9pc64\necho memory: 4096M\necho ip: %s\n",
+			e.Config.IPv4),
+		"uptime":     "#!/bin/rc\nsed 's/ .*//' /dev/cputime\n",
+		"pci":        "#!/bin/rc\ncat /dev/pci\n",
+		"df":         "#!/bin/rc\n# cwfs disk usage\n",
+		"disk/parts": "#!/bin/rc\n# sd partition layout\n",
 	}
 	for name, body := range rcScripts {
 		putScript("/rc/bin/"+name, body)
@@ -312,9 +322,55 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/dev/time", fmt.Sprintf("%11d %20d %20d %20d", now.Unix(), now.UnixNano(), 124000, 1000))
 	putFile("/dev/cputime", "1240 480 2692800000 0 0 0\n")
 	putFile("/dev/sysstat", "0 18420 94120 4210 1820 0 0 1 99 0\n")
-	putFile("/dev/drivers", "#/\troot\n#c\tcons\n#e\tenv\n#I\tip\n#p\tproc\n#s\tsrv\n#S\tsd\n#l\tether\n")
-	putFile("/dev/kprint", "Plan 9\n9front amd64\nether0: virtio: 1Gbps port 0xC000 irq 11\n")
-	putFile("/dev/swap", "4194304 memory\n4096 pagesize\n12840 kernel\n48210/1048576 user\n0/0 swap\n")
+	putFile("/dev/drivers", "#/\troot\n#c\tcons\n#e\tenv\n#I\tip\n#p\tproc\n#s\tsrv\n#S\tsd\n#l\tether\n#$\tpci\n#u\tusb\n")
+	putFile("/dev/kprint", "Plan 9\n9front amd64\n"+
+		"ether0: virtio: 1Gbps port 0xC000 irq 11\n"+
+		"ahci: ICH9/2922: 6 ports, 32 command slots\n"+
+		"sdE0: ahci port 0: Crucial M4-CT064M4SSD2, 67108864 sectors (32768 MB)\n")
+	putFile("/dev/swap", "4294967296 memory\n4096 pagesize\n12840 kernel\n48210/1035736 user\n0/0 swap\n")
+	putFile("/dev/pci", "0.0.0:\tbrg  06.00.00 8086/1237   0\n"+
+		"0.1.0:\tbrg  06.01.00 8086/7000   0\n"+
+		"0.1.3:\tbrg  06.80.00 8086/7113   9\n"+
+		"0.2.0:\tvid  03.00.00 1234/1111   0 0:e0000008 16777216\n"+
+		"0.3.0:\tnet  02.00.00 1af4/1000  11 0:0000c001 32 1:febc0000 4096\n"+
+		"0.4.0:\tdisk 01.06.01 8086/2922  10 4:0000c041 32 5:febc1000 4096\n"+
+		"0.5.0:\tusb  0c.03.30 1b36/000d  10 0:febc4000 16384\n")
+	putFile("/dev/sdctl", "sdE0: ahci port 0: SATA 3.0Gb/s\n")
+	putFile("/dev/sdE0/ctl", "inquiry Crucial M4-CT064M4SSD2          070H\n"+
+		"config 045A capabilities 2F00 dma 00550004 dmactl 00550004 rwm 16 rwmctl 0\n"+
+		"geometry 67108864 512\n"+
+		"part data 0 67108864\n"+
+		"part plan9 2048 67108864\n"+
+		"part 9fat 2048 206848\n"+
+		"part nvram 206848 206849\n"+
+		"part fscache 206849 8595457\n"+
+		"part fsworm 8595457 58927105\n"+
+		"part other 58927105 67108864\n")
+	sdParts := []struct {
+		name    string
+		sectors int64
+	}{
+		{"data", 67108864},
+		{"plan9", 67106816},
+		{"9fat", 204800},
+		{"nvram", 1},
+		{"fscache", 8388608},
+		{"fsworm", 50331648},
+		{"other", 8181759},
+	}
+	for _, sp := range sdParts {
+		nodes["/dev/sdE0/"+sp.name] = &vfs.Node{
+			Mode:  0o640,
+			Owner: "glenda",
+			Group: "sys",
+			MTime: now,
+			Size:  sp.sectors * 512,
+		}
+	}
+	putFile("/net/ether0/addr", "525400090909\n")
+	putFile("/net/ether0/stats", "in: 482190\nlink: 1\nout: 291402\ncrc errs: 0\noverflows: 0\n"+
+		"soft overflows: 0\nframing errs: 0\nbuffer errs: 0\noutput errs: 0\nprom: 0\nmbps: 1000\naddr: 525400090909\n")
+	putFile("/net/ether0/ifstats", "type: virtio\nspeed: 1000\nlink: up\n")
 	putFile("/env/sysname", e.Config.Hostname)
 	putFile("/env/user", "glenda")
 	putFile("/env/cputype", "amd64")
@@ -332,8 +388,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"127.0.0.1", e.Config.IPv4, e.Config.IPv4))
 	putFile("/net/iproute", fmt.Sprintf("0.0.0.0         /0    %s     4i  0   -\n10.9.9.0        /24   %s     4i  0   -\n",
 		e.Config.Gateway, e.Config.IPv4))
-	putFile("/lib/namespace", "mount -aC #s/boot /root $rootspec\nbind -a $rootdir / \n"+
-		"bind -c #e /env\nbind #p /proc\nbind -c #s /srv\nbind /$cputype/bin /bin\nbind -a /rc/bin /bin\n")
+	putFile("/lib/namespace", "mount -aC #s/boot /root $rootspec\nbind -a $rootdir /\n"+
+		"bind -c #e /env\nbind #c /dev\nbind -a #S /dev\nbind -a #$ /dev\n"+
+		"bind #I /net\nbind -a #l /net\nbind #p /proc\nbind -c #s /srv\n"+
+		"bind /$cputype/bin /bin\nbind -a /rc/bin /bin\n")
 	putFile("/lib/ndb/local", fmt.Sprintf("database=\n\tfile=/lib/ndb/local\n\n"+
 		"ipnet=9grid ip=10.9.9.0 ipmask=255.255.255.0\n\tipgw=%s\n\tdns=%s\n\tauth=%s\n\n"+
 		"ip=%s sys=%s dom=%s.%s\n",

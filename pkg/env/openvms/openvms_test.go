@@ -81,3 +81,74 @@ func TestOpenVMSDCL(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenVMSDiskDeviceAndMonitorConsistency(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// Pin BootTime to a non-default hour/minute to verify dynamic SHOW SYSTEM uptime.
+	e.BootTime = time.Now().UTC().Add(-(10*24*time.Hour + 5*time.Hour + 33*time.Minute + 12*time.Second))
+
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "SYSTEM", Group: "SYSTEM"}
+	run := func(cmd string) (code int, stdout, stderr string) {
+		var outBuf, errBuf bytes.Buffer
+		code = e.RunExec(context.Background(), env.ExecRequest{
+			FS: fsys, Home: "/SYS$SYSROOT/SYSMGR", Cmd: cmd,
+			Stdin: strings.NewReader(""), Stdout: &outBuf, Stderr: &errBuf,
+		})
+		return code, outBuf.String(), errBuf.String()
+	}
+
+	cases := []struct {
+		cmd   string
+		wants []string
+	}{
+		{"SHOW DEVICE", []string{"DSA0:", "Mounted", "VMS923SYS", "48124200", "$1$DKA0:", "ShadowSetMember", "OPA0:", "EWA0:", "TNA0:"}},
+		{"SHOW DEVICE DSA0:", []string{"DSA0:", "Mounted", "VMS923SYS", "48124200"}},
+		{"SHOW DEVICE DK", []string{"$1$DKA0:", "ShadowSetMember", "VMS923SYS"}},
+		{"SHOW DEVICE/MOUNTED", []string{"DSA0:", "$1$DKA0:"}},
+		{"SHOW DEVICE/FULL DSA0:", []string{"Total blocks            71132960", "Free blocks             48124200", "ODS-5", "Cluster size                  16", "$1$DKA0:"}},
+		{"SHOW DEVICE DSA0:/FULL", []string{"71132960", "48124200", "ODS-5"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","FREEBLOCKS")`, []string{"48124200"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","MAXBLOCK")`, []string{"71132960"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","VOLNAM")`, []string{"VMS923SYS"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","MNT")`, []string{"TRUE"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","DEVNAM")`, []string{"_DSA0:"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","CLUSTER")`, []string{"16"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("DSA0:","EXISTS")`, []string{"TRUE"}},
+		{`WRITE SYS$OUTPUT F$GETDVI("ZZZ9:","EXISTS")`, []string{"FALSE"}},
+		{`WRITE SYS$OUTPUT F$TRNLNM("SYS$SYSDEVICE")`, []string{"DSA0:"}},
+		{"MONITOR DISK", []string{"DISK I/O STATISTICS", "DSA0:", "$1$DKA0:", "VMS923SYS"}},
+		{"MONITOR IO", []string{"I/O SYSTEM STATISTICS", "Direct I/O Rate", "Buffered I/O Rate"}},
+		{"MONITOR SYSTEM", []string{"Free Memory (Pages)", "1642180"}},
+		{"SHOW MEMORY", []string{"1642180"}},
+		{"SHOW SYSTEM", []string{"Uptime  10 05:33:"}},
+		{"SHOW LOGICAL", []string{`"SYS$SYSDEVICE" = "DSA0:"`, `"SYS$DISK"`, `"SYS$SYSROOT"`}},
+	}
+	for _, tc := range cases {
+		code, stdout, stderr := run(tc.cmd)
+		if code != 0 {
+			t.Errorf("%q failed: code=%d stderr=%q stdout=%q", tc.cmd, code, stderr, stdout)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%q stdout missing %q:\n%s", tc.cmd, want, stdout)
+			}
+		}
+	}
+
+	// Verify /MOUNTED excludes non-mounted devices.
+	_, mntOut, _ := run("SHOW DEVICE/MOUNTED")
+	for _, unwanted := range []string{"OPA0:", "EWA0:", "TNA0:"} {
+		if strings.Contains(mntOut, unwanted) {
+			t.Errorf("SHOW DEVICE/MOUNTED unexpectedly included %s:\n%s", unwanted, mntOut)
+		}
+	}
+
+	// Verify unknown device filter fails authentically.
+	code, _, stderr := run("SHOW DEVICE ZZZ9:")
+	if code == 0 || !strings.Contains(stderr, "%SYSTEM-W-NOSUCHDEV") {
+		t.Errorf("SHOW DEVICE ZZZ9: code=%d stderr=%q", code, stderr)
+	}
+}

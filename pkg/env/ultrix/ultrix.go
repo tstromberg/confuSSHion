@@ -230,7 +230,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/bin", "/etc", "/dev", "/tmp",
 		"/usr", "/usr/bin", "/usr/ucb", "/usr/etc", "/usr/adm", "/usr/lib", "/usr/spool", "/usr/tmp",
 		"/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/local/etc",
-		"/usr/users", "/usr/users/ops", "/var", "/var/adm", "/var/spool",
+		"/usr/users", "/usr/users/ops", "/usr/users/dreed", "/var", "/var/adm", "/var/spool",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/usr/tmp" {
@@ -281,14 +281,27 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname, defaultMAC,
 		now.Format("Jan _2 15:04:05"), e.Config.Hostname))
-	putFile("/etc/passwd", "root:x:0:0:System PRIVILEGED Account:/:/bin/sh\n"+
+	// Authentic ULTRIX 4.5 stored 13-char DES crypt hashes directly in /etc/passwd (no /etc/shadow).
+	putFile("/etc/passwd", "root:k9mP2xQ7vL3wR:0:0:System PRIVILEGED Account:/:/bin/sh\n"+
 		"daemon:*:1:1:daemon:/:\n"+
+		"operator:*:2:28:System Operator:/etc/operator:/bin/sh\n"+
 		"bin:*:3:4:System Binaries:/bin:\n"+
 		"uucp:*:4:4:UNIX-to-UNIX Copy:/usr/spool/uucppublic:/usr/lib/uucp/uucico\n"+
+		"news:*:6:6:USENET News:/usr/spool/news:/bin/sh\n"+
+		"ingres:*:7:7:INGRES Manager:/usr/ingres:/bin/sh\n"+
+		"games:*:9:9:Games pseudo-user:/usr/games:\n"+
 		"ris:*:11:11:Remote Installation Services:/usr/adm/ris:\n"+
 		"nobody:*:32767:32767:anonymous:/:\n"+
-		"ops:x:101:15:DECstation Operator:/usr/users/ops:/bin/sh\n")
-	putFile("/etc/group", "system:*:0:root\ndaemon:*:1:daemon\nusers:*:15:ops\n")
+		"ops:Jw4nR8tV2yA5b:101:15:DECstation Operator:/usr/users/ops:/bin/sh\n"+
+		"dreed:Lp7qT3wZ9cF1k:102:15:Dave Reed:/usr/users/dreed:/bin/csh\n")
+	putFile("/etc/group", "system:*:0:root,ops\ndaemon:*:1:daemon\nuucp:*:4:uucp\nbin:*:4:root,bin\n"+
+		"news:*:6:news\nkmem:*:2:root\noperator:*:28:root,operator,ops\nusers:*:15:ops,dreed\nstaff:*:10:root,ops,dreed\n")
+	if n := nodes["/usr/users/ops"]; n != nil {
+		n.Owner, n.Group = "ops", "users"
+	}
+	if n := nodes["/usr/users/dreed"]; n != nil {
+		n.Owner, n.Group = "dreed", "users"
+	}
 
 	for _, name := range []string{
 		"sh", "sh5", "csh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "ln",
@@ -299,7 +312,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/bin/" + name)
 	}
-	for _, name := range []string{"ifconfig", "route", "mount", "umount", "setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat"} {
+	for _, name := range []string{
+		"ifconfig", "route", "mount", "umount", "setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat",
+		"adduser", "useradd", "usermod", "userdel", "groupadd",
+	} {
 		putExec("/etc/" + name)
 	}
 	for _, name := range []string{"uptime", "w", "whoami", "logname", "groups", "which", "vmstat", "netstat", "ftp", "telnet", "crontab"} {

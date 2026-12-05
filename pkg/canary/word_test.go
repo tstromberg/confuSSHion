@@ -3,15 +3,40 @@ package canary
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
-	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
+func makeSyntheticDOCX(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(`<w:document><w:body><w:p><w:r><w:t>Handover</w:t></w:r></w:p></w:body></w:document>`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestWordCanaryPlacements(t *testing.T) {
+	dir := t.TempDir()
+	docxBytes := makeSyntheticDOCX(t)
+	if err := os.WriteFile(filepath.Join(dir, wordCanaryFilename), docxBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetAssetDir(dir)
+	t.Cleanup(func() { SetAssetDir("") })
+
 	paths := map[string]string{
 		"solaris11":     "/export/home/jwalsh/Documents/SPARC-DR-Handover.docx",
 		"debian-riscv":  "/home/ops/Documents/Build-Infrastructure-Handover.docx",
@@ -28,23 +53,23 @@ func TestWordCanaryPlacements(t *testing.T) {
 		"openvms":       "/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx",
 		"ultrix":        "/usr/adm/ultrix-migration-notes.docx",
 	}
-	for persona, path := range paths {
+	for persona, targetPath := range paths {
 		t.Run(persona, func(t *testing.T) {
 			base := minimalBase(t)
 			seeded := SeedBase(env.Info{Base: base, Name: persona})
 			fsys := &vfs.FS{Base: seeded, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
-			data, err := fsys.ReadFile(path)
+			data, err := fsys.ReadFile(targetPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(data, wordCanary) {
+			if !bytes.Equal(data, docxBytes) {
 				t.Fatal("DOCX bytes changed")
 			}
 			if _, err := zip.NewReader(bytes.NewReader(data), int64(len(data))); err != nil {
 				t.Fatalf("invalid DOCX: %v", err)
 			}
 			orig := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
-			if _, err := orig.Stat(path); err == nil {
+			if _, err := orig.Stat(targetPath); err == nil {
 				t.Fatal("original base was modified")
 			}
 		})
@@ -54,9 +79,14 @@ func TestWordCanaryPlacements(t *testing.T) {
 	}
 }
 
-func TestWordCanaryOriginalBytes(t *testing.T) {
-	const want = "2cdaf00f0ad9c2dab5dd77b6ff3777881909ca50a4018a02827f859e26e755ed"
-	if got := fmt.Sprintf("%x", sha256.Sum256(wordCanary)); got != want {
-		t.Fatalf("DOCX checksum = %s, want %s", got, want)
+func TestWordCanarySkippedWhenMissing(t *testing.T) {
+	SetAssetDir(t.TempDir())
+	t.Cleanup(func() { SetAssetDir("") })
+
+	base := minimalBase(t)
+	seeded := SeedBase(env.Info{Base: base, Name: "ubuntu-amd64"})
+	fsys := &vfs.FS{Base: seeded, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	if _, err := fsys.Stat("/home/mlops/Documents/Model-Platform-Access.docx"); err == nil {
+		t.Fatal("expected missing handover.docx asset to be skipped cleanly")
 	}
 }

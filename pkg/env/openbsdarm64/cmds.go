@@ -51,6 +51,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
+	reg(cmdDisklabel, "/sbin/disklabel")
+	reg(cmdFdisk, "/sbin/fdisk")
+	reg(cmdSwapctl, "/sbin/swapctl")
+	reg(cmdBioctl, "/sbin/bioctl")
+	reg(cmdUsbdevs, "/usr/sbin/usbdevs")
 	reg(e.cmdUptime, "/usr/bin/uptime")
 	reg(cmdWho, "/usr/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
@@ -59,6 +64,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
 	reg(cmdPasswd, "/usr/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/ksh",
+		HashPrefix: "$2b$10$", GroupPasswd: "*", MinUID: 1000,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd", "/usr/sbin/adduser")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
+	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/sbin/shutdown", "/sbin/reboot", "/sbin/halt")
 	xferCfg := solaris11.TransferConfig{
@@ -162,6 +176,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.machine", "hw.model", "hw.vendor", "hw.product",
 		"hw.ncpu", "hw.ncpuonline", "hw.cpuspeed",
 		"hw.physmem", "hw.usermem", "hw.pagesize",
+		"hw.disknames", "hw.diskcount",
 		"vm.loadavg",
 		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
 	}
@@ -182,6 +197,8 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.physmem":               "4159500288",
 		"hw.usermem":               "4110213120",
 		"hw.pagesize":              "4096",
+		"hw.disknames":             "sd0:c4b81a92e0d412f1",
+		"hw.diskcount":             "1",
 		"vm.loadavg":               "0.05 0.07 0.04",
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
@@ -290,7 +307,7 @@ func cmdPcidump(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
+func dmesgText() string {
 	lines := []string{
 		"OpenBSD " + osRelease + " (GENERIC.MP) #0: Thu Oct  8 12:14:22 MDT 2026",
 		"    deraadt@arm64.openbsd.org:/usr/src/sys/arch/arm64/compile/GENERIC.MP",
@@ -306,6 +323,13 @@ func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
 		"simplebus0 at mainbus0: \"soc\"",
 		"bse0 at simplebus0: address " + defaultMAC,
 		"brgphy0 at bse0 phy 1: BCM54213PE 10/100/1000baseT PHY, rev. 2",
+		"brcmpcie0 at mainbus0",
+		"pci0 at brcmpcie0",
+		"ppb0 at pci0 dev 0 function 0 \"Broadcom BCM2711\" rev 0x20",
+		"pci1 at ppb0 bus 1",
+		"xhci0 at pci1 dev 0 function 0 \"VIA VL805 xHCI\" rev 0x01: msi, xHCI 1.0",
+		"usb0 at xhci0: USB revision 3.0",
+		"uhub0 at usb0 configuration 1 interface 0 \"Generic xHCI root hub\" rev 3.00/1.00 addr 1",
 		"sdhc0 at simplebus0",
 		"sdmmc0 at sdhc0: 4-bit, sd high-speed, mmc high-speed, dma",
 		"scsibus0 at sdmmc0: 2 targets, initiator 0",
@@ -315,9 +339,11 @@ func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
 		"softraid0 at root",
 		"root on sd0a (c4b81a92e0d412f1.a) swap on sd0b dump on sd0b",
 	}
-	for _, line := range lines {
-		p.Printf("%s\n", line)
-	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s", dmesgText())
 	return 0
 }
 
@@ -515,25 +541,6 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	p.Printf(" procs    memory       page                    disks    traps          cpu\n")
 	p.Printf(" r   s   avm     fre  flt  re  pi  po  fr  sr sd0  int   sys   cs us sy id\n")
 	p.Printf(" 1  23  214M   2912M   14   0   0   0   0   0   1   48   112   84  0  1 99\n")
-	return 0
-}
-
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	p.Printf("Filesystem     Size    Used   Avail Capacity  Mounted on\n")
-	p.Printf("/dev/sd0a     1005M    142M    813M    15%%    /\n")
-	p.Printf("/dev/sd0d      2.0G    128K    1.9G     1%%    /tmp\n")
-	p.Printf("/dev/sd0e      4.0G    218M    3.6G     6%%    /var\n")
-	p.Printf("/dev/sd0f     12.0G    1.8G    9.6G    16%%    /usr\n")
-	p.Printf("/dev/sd0g     38.0G    412M   35.7G     1%%    /home\n")
-	return 0
-}
-
-func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("/dev/sd0a on / type ffs (local)\n")
-	p.Printf("/dev/sd0d on /tmp type ffs (local, nodev, nosuid)\n")
-	p.Printf("/dev/sd0e on /var type ffs (local, nodev, nosuid)\n")
-	p.Printf("/dev/sd0f on /usr type ffs (local, nodev)\n")
-	p.Printf("/dev/sd0g on /home type ffs (local, nodev, nosuid)\n")
 	return 0
 }
 

@@ -254,6 +254,14 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdNet(args[1:], stdout, stderr)
 	case "wmic":
 		return s.cmdWmic(args[1:], stdout)
+	case "vol":
+		return s.cmdVol(args[1:], stdout, stderr)
+	case "fsutil":
+		return s.cmdFsutil(args[1:], stdout, stderr)
+	case "diskpart":
+		return s.cmdDiskpart(args[1:], stdin, stdout, stderr)
+	case "mountvol":
+		return s.cmdMountvol(stdout)
 	case "sc":
 		return s.cmdSC(args[1:], stdout, stderr)
 	case "schtasks":
@@ -479,8 +487,8 @@ func (s *cmdSession) cmdDir(args []string, stdout, stderr io.Writer) int {
 			wprintf(stdout, "%s    %14s %s\r\n", ts, formatCommas(ent.Size), name)
 		}
 	}
-	wprintf(stdout, "%16d File(s) %14s bytes\r\n%16d Dir(s)  189,637,140,480 bytes free\r\n",
-		files, formatCommas(totalBytes), dirs)
+	wprintf(stdout, "%16d File(s) %14s bytes\r\n%16d Dir(s)  %s bytes free\r\n",
+		files, formatCommas(totalBytes), dirs, formatCommas(cFreeBytes))
 	return 0
 }
 
@@ -738,47 +746,40 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	}
 	switch strings.ToLower(args[0]) {
 	case "use":
+		dav, hasDAV := canary.WebDAV()
 		if len(args) == 1 {
+			if !hasDAV {
+				wprint(stdout, "New connections will be remembered.\r\n\r\nThere are no entries in the list.\r\n\r\n")
+				return 0
+			}
 			wprintf(stdout, "New connections will be remembered.\r\n\r\n\r\n"+
 				"Status       Local     Remote                    Network\r\n\r\n"+
 				"-------------------------------------------------------------------------------\r\n"+
 				"OK           Z:        %s\r\n"+
 				"                                                 Web Client Network\r\n"+
-				"The command completed successfully.\r\n\r\n", canary.WebDAVWinUNC)
+				"The command completed successfully.\r\n\r\n", dav.WinUNC)
 			return 0
 		}
 		if len(args) == 2 && strings.EqualFold(args[1], "z:") {
+			if !hasDAV {
+				wprint(stderr, "The network connection could not be found.\r\n")
+				return 2
+			}
 			wprintf(stdout, "Local name        Z:\r\n"+
 				"Remote name       %s\r\n"+
 				"Resource type     Disk\r\n"+
 				"Status            OK\r\n"+
 				"# Opens           0\r\n"+
 				"# Connections     1\r\n"+
-				"The command completed successfully.\r\n", canary.WebDAVWinUNC)
+				"The command completed successfully.\r\n", dav.WinUNC)
 			return 0
 		}
 		wprint(stdout, "The command completed successfully.\r\n")
 		return 0
 	case "user":
-		if len(args) >= 3 {
-			if !strings.HasPrefix(args[1], "/") && !strings.HasPrefix(args[2], "/") && args[2] != "*" {
-				s.fsys.NotifyPasswordChange(args[1], args[2])
-			}
-			wprint(stdout, "The command completed successfully.\r\n")
-			return 0
-		}
-		wprintf(stdout, "\r\nUser accounts for \\\\%s\r\n\r\n"+
-			"-------------------------------------------------------------------------------\r\n"+
-			"Administrator            DefaultAccount           Guest                    \r\n"+
-			"ops                      WDAGUtilityAccount       \r\n"+
-			"The command completed successfully.\r\n\r\n", s.env.Config.Hostname)
-		return 0
+		return s.cmdNetUser(args[1:], stdout, stderr)
 	case "localgroup":
-		wprintf(stdout, "\r\nAliases for \\\\%s\r\n\r\n"+
-			"-------------------------------------------------------------------------------\r\n"+
-			"*Administrators\r\n*Guests\r\n*Remote Desktop Users\r\n*Users\r\n"+
-			"The command completed successfully.\r\n\r\n", s.env.Config.Hostname)
-		return 0
+		return s.cmdNetLocalgroup(args[1:], stdout, stderr)
 	case "share":
 		wprint(stdout, "\r\nShare name   Resource                        Remark\r\n"+
 			"-------------------------------------------------------------------------------\r\n"+
@@ -793,8 +794,78 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+type wmicRow struct {
+	fields map[string]string
+}
+
+func renderWmicTable(stdout io.Writer, defaultCols []string, requested []string, rows []wmicRow) {
+	cols := defaultCols
+	if len(requested) > 0 {
+		cols = requested
+	}
+	headers := make([]string, len(cols))
+	widths := make([]int, len(cols))
+	vals := make([][]string, len(rows))
+	for c, col := range cols {
+		headers[c] = col
+		widths[c] = len(col)
+	}
+	for r, row := range rows {
+		vals[r] = make([]string, len(cols))
+		for c, col := range cols {
+			v := lookupWmicField(row.fields, col)
+			vals[r][c] = v
+			if len(v) > widths[c] {
+				widths[c] = len(v)
+			}
+		}
+	}
+	for c, hdr := range headers {
+		wprintf(stdout, "%-*s  ", widths[c], hdr)
+	}
+	wprint(stdout, "\r\n")
+	for _, rowVals := range vals {
+		for c, v := range rowVals {
+			wprintf(stdout, "%-*s  ", widths[c], v)
+		}
+		wprint(stdout, "\r\n")
+	}
+}
+
+func lookupWmicField(fields map[string]string, col string) string {
+	for k, v := range fields {
+		if strings.EqualFold(k, col) {
+			return v
+		}
+	}
+	return ""
+}
+
+func parseWmicGetCols(args []string) []string {
+	for i := range args {
+		if !strings.EqualFold(args[i], "get") {
+			continue
+		}
+		var cols []string
+		for _, tok := range args[i+1:] {
+			if strings.HasPrefix(tok, "/") {
+				continue
+			}
+			for part := range strings.SplitSeq(tok, ",") {
+				p := strings.TrimSpace(part)
+				if p != "" {
+					cols = append(cols, p)
+				}
+			}
+		}
+		return cols
+	}
+	return nil
+}
+
 func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 	joined := strings.ToLower(strings.Join(args, " "))
+	getCols := parseWmicGetCols(args)
 	switch {
 	case strings.Contains(joined, "videocontroller"):
 		wprint(stdout, "Name                     \r\nNVIDIA GeForce RTX 4090  \r\n")
@@ -805,15 +876,395 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 		wprintf(stdout, "Caption                     Version         \r\n"+
 			"Microsoft Windows 11 Pro    %s  \r\n", winVersionFull)
 	case strings.Contains(joined, "netuse") || strings.Contains(joined, "mappedlogicaldisk"):
-		wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
-			"Z:         %s  %s      OK      \r\n", canary.WebDAVWinUNC, canary.WebDAVUser)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
+				"Z:         %s  %s      OK      \r\n", dav.WinUNC, dav.User)
+		} else {
+			wprint(stdout, "No Instance(s) Available.\r\n")
+		}
+	case strings.Contains(joined, "diskdrive"):
+		rows := []wmicRow{
+			{fields: map[string]string{
+				"Caption":       diskModel,
+				"DeviceID":      `\\.\PHYSICALDRIVE0`,
+				"InterfaceType": "SCSI",
+				"MediaType":     "Fixed hard disk media",
+				"Model":         diskModel,
+				"Name":          `\\.\PHYSICALDRIVE0`,
+				"Partitions":    "3",
+				"SerialNumber":  diskSerial,
+				"Size":          strconv.FormatInt(diskSizeBytes, 10),
+				"Status":        "OK",
+			}},
+		}
+		renderWmicTable(stdout,
+			[]string{"DeviceID", "InterfaceType", "Model", "Partitions", "Size", "Status"},
+			getCols, rows)
+	case strings.Contains(joined, "partition"):
+		rows := []wmicRow{
+			{fields: map[string]string{
+				"BootPartition":  "TRUE",
+				"Caption":        "Disk #0, Partition #0",
+				"DeviceID":       "Disk #0, Partition #0",
+				"DiskIndex":      "0",
+				"Index":          "0",
+				"Name":           "Disk #0, Partition #0",
+				"Size":           strconv.FormatInt(efiPartBytes, 10),
+				"StartingOffset": strconv.FormatInt(efiOffsetBytes, 10),
+				"Type":           "GPT: System",
+			}},
+			{fields: map[string]string{
+				"BootPartition":  "FALSE",
+				"Caption":        "Disk #0, Partition #1",
+				"DeviceID":       "Disk #0, Partition #1",
+				"DiskIndex":      "0",
+				"Index":          "1",
+				"Name":           "Disk #0, Partition #1",
+				"Size":           strconv.FormatInt(cPartSizeBytes, 10),
+				"StartingOffset": strconv.FormatInt(cOffsetBytes, 10),
+				"Type":           "GPT: Basic Data",
+			}},
+			{fields: map[string]string{
+				"BootPartition":  "FALSE",
+				"Caption":        "Disk #0, Partition #2",
+				"DeviceID":       "Disk #0, Partition #2",
+				"DiskIndex":      "0",
+				"Index":          "2",
+				"Name":           "Disk #0, Partition #2",
+				"Size":           strconv.FormatInt(recPartBytes, 10),
+				"StartingOffset": strconv.FormatInt(recOffsetBytes, 10),
+				"Type":           "GPT: Unknown",
+			}},
+		}
+		renderWmicTable(stdout,
+			[]string{"BootPartition", "DeviceID", "DiskIndex", "Index", "Size", "Type"},
+			getCols, rows)
+	case strings.Contains(joined, "volume"):
+		rows := []wmicRow{
+			{fields: map[string]string{
+				"Capacity":    strconv.FormatInt(cPartSizeBytes, 10),
+				"Caption":     `C:\`,
+				"DeviceID":    cVolumeGUID,
+				"DriveLetter": "C:",
+				"DriveType":   "3",
+				"FileSystem":  "NTFS",
+				"FreeSpace":   strconv.FormatInt(cFreeBytes, 10),
+				"Label":       "",
+				"Name":        `C:\`,
+			}},
+			{fields: map[string]string{
+				"Capacity":    strconv.FormatInt(efiPartBytes, 10),
+				"Caption":     efiVolumeGUID,
+				"DeviceID":    efiVolumeGUID,
+				"DriveLetter": "",
+				"DriveType":   "3",
+				"FileSystem":  "FAT32",
+				"FreeSpace":   strconv.FormatInt(efiFreeBytes, 10),
+				"Label":       "SYSTEM",
+				"Name":        efiVolumeGUID,
+			}},
+			{fields: map[string]string{
+				"Capacity":    strconv.FormatInt(recPartBytes, 10),
+				"Caption":     recVolumeGUID,
+				"DeviceID":    recVolumeGUID,
+				"DriveLetter": "",
+				"DriveType":   "3",
+				"FileSystem":  "NTFS",
+				"FreeSpace":   strconv.FormatInt(recFreeBytes, 10),
+				"Label":       "Recovery",
+				"Name":        recVolumeGUID,
+			}},
+		}
+		renderWmicTable(stdout,
+			[]string{"Capacity", "DriveLetter", "FileSystem", "FreeSpace", "Label", "DeviceID"},
+			getCols, rows)
 	case strings.Contains(joined, "logicaldisk"):
-		wprintf(stdout, "DeviceID  DriveType  ProviderName                                \r\n"+
-			"C:        3                                                      \r\n"+
-			"Z:        4          %s  \r\n", canary.WebDAVWinUNC)
+		rows := []wmicRow{
+			{fields: map[string]string{
+				"Caption":            "C:",
+				"Description":        "Local Fixed Disk",
+				"DeviceID":           "C:",
+				"DriveType":          "3",
+				"FileSystem":         "NTFS",
+				"FreeSpace":          strconv.FormatInt(cFreeBytes, 10),
+				"Name":               "C:",
+				"ProviderName":       "",
+				"Size":               strconv.FormatInt(cPartSizeBytes, 10),
+				"VolumeName":         "",
+				"VolumeSerialNumber": volSerialNoDash,
+			}},
+		}
+		if dav, ok := canary.WebDAV(); ok {
+			rows = append(rows, wmicRow{fields: map[string]string{
+				"Caption":            "Z:",
+				"Description":        "Network Connection",
+				"DeviceID":           "Z:",
+				"DriveType":          "4",
+				"FileSystem":         "WebClient",
+				"FreeSpace":          strconv.FormatInt(zFreeBytes, 10),
+				"Name":               "Z:",
+				"ProviderName":       dav.WinUNC,
+				"Size":               strconv.FormatInt(zTotalBytes, 10),
+				"VolumeName":         "DocVault Storage",
+				"VolumeSerialNumber": "7A2E9F04",
+			}})
+		}
+		renderWmicTable(stdout,
+			[]string{"DeviceID", "DriveType", "FileSystem", "FreeSpace", "ProviderName", "Size", "VolumeName"},
+			getCols, rows)
 	default:
 		wprintf(stdout, "Domain     Name            \r\n%s  %s  \r\n", s.env.Config.Domain, s.env.Config.Hostname)
 	}
+	return 0
+}
+
+func (*cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
+	drive := "C:"
+	if len(args) > 0 {
+		drive = strings.ToUpper(strings.TrimRight(args[0], `\/`))
+		if len(drive) == 1 {
+			drive += ":"
+		}
+	}
+	switch drive {
+	case "C:":
+		wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n", volSerial)
+		return 0
+	case "Z:":
+		if _, ok := canary.WebDAV(); ok {
+			wprint(stdout, " Volume in drive Z is DocVault Storage\r\n Volume Serial Number is 7A2E-9F04\r\n")
+			return 0
+		}
+	default:
+	}
+	wprint(stderr, "The system cannot find the drive specified.\r\n")
+	return 1
+}
+
+func (*cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 2 {
+		wprint(stdout, "---- Commands Supported ----\r\n\r\n"+
+			"8dot3name       8dot3name management\r\n"+
+			"behavior        Control file system behavior\r\n"+
+			"dirty           Manage volume dirty bit\r\n"+
+			"file            File specific commands\r\n"+
+			"fsinfo          File system information\r\n"+
+			"hardlink        Hardlink management\r\n"+
+			"reparsepoint    Reparse point management\r\n"+
+			"volume          Volume management\r\n")
+		return 0
+	}
+	cat := strings.ToLower(args[0])
+	sub := strings.ToLower(args[1])
+	_, hasDAV := canary.WebDAV()
+
+	switch cat {
+	case "fsinfo":
+		switch sub {
+		case "drives":
+			if hasDAV {
+				wprint(stdout, "\r\nDrives: C:\\ Z:\\ \r\n")
+			} else {
+				wprint(stdout, "\r\nDrives: C:\\ \r\n")
+			}
+			return 0
+		case "drivetype":
+			if len(args) < 3 {
+				wprint(stderr, "Usage : fsutil fsinfo drivetype <volume pathname>\r\n")
+				return 1
+			}
+			raw := args[2]
+			norm := strings.ToUpper(strings.TrimRight(raw, `\/`))
+			switch {
+			case norm == "C:":
+				wprintf(stdout, "%s - Fixed Drive\r\n", raw)
+			case norm == "Z:" && hasDAV:
+				wprintf(stdout, "%s - Remote/Network Drive\r\n", raw)
+			default:
+				wprintf(stdout, "%s - No such Root Directory\r\n", raw)
+			}
+			return 0
+		case "volumeinfo":
+			if len(args) < 3 {
+				wprint(stderr, "Usage : fsutil fsinfo volumeinfo <volume pathname>\r\n")
+				return 1
+			}
+			norm := strings.ToUpper(strings.TrimRight(args[2], `\/`))
+			switch {
+			case norm == "C:":
+				wprintf(stdout, "Volume Name : \r\n"+
+					"Volume Serial Number : %s\r\n"+
+					"Max Component Length : 255\r\n"+
+					"File System Name : NTFS\r\n"+
+					"Is ReadOnly : 0\r\n"+
+					"Supports Case-sensitive filenames\r\n"+
+					"Preserves Case of filenames\r\n"+
+					"Supports Unicode in filenames\r\n"+
+					"Preserves & Enforces ACL's\r\n"+
+					"Supports file-based Compression\r\n"+
+					"Supports Disk Quotas\r\n"+
+					"Supports Sparse files\r\n"+
+					"Supports Reparse Points\r\n"+
+					"Supports Object Identifiers\r\n"+
+					"Supports Encrypted File System\r\n"+
+					"Supports Named Streams\r\n"+
+					"Supports Transactions\r\n"+
+					"Supports Hard Links\r\n"+
+					"Supports Extended Attributes\r\n"+
+					"Supports Open By FileID\r\n"+
+					"Supports USN Journal\r\n", volSerialHex)
+				return 0
+			case norm == "Z:" && hasDAV:
+				wprint(stdout, "Volume Name : DocVault Storage\r\n"+
+					"Volume Serial Number : 0x7a2e9f04\r\n"+
+					"Max Component Length : 255\r\n"+
+					"File System Name : WebClient\r\n")
+				return 0
+			default:
+				wprint(stderr, "Error:  The system cannot find the path specified.\r\n")
+				return 1
+			}
+		default:
+			wprint(stderr, "The FSINFO utility requires a valid subcommand.\r\n")
+			return 1
+		}
+	case "volume":
+		if sub == "diskfree" {
+			if len(args) < 3 {
+				wprint(stderr, "Usage : fsutil volume diskfree <volume pathname>\r\n")
+				return 1
+			}
+			norm := strings.ToUpper(strings.TrimRight(args[2], `\/`))
+			switch {
+			case norm == "C:":
+				freeGB := float64(cFreeBytes) / float64(1<<30)
+				totalGB := float64(cPartSizeBytes) / float64(1<<30)
+				wprintf(stdout, "Total free bytes        : %s (%.1f GB)\r\n"+
+					"Total bytes             : %s (%.1f GB)\r\n"+
+					"Total quota free bytes  : %s (%.1f GB)\r\n",
+					formatCommas(cFreeBytes), freeGB,
+					formatCommas(cPartSizeBytes), totalGB,
+					formatCommas(cFreeBytes), freeGB)
+				return 0
+			case norm == "Z:" && hasDAV:
+				freeGB := float64(zFreeBytes) / float64(1<<30)
+				totalGB := float64(zTotalBytes) / float64(1<<30)
+				wprintf(stdout, "Total free bytes        : %s (%.1f GB)\r\n"+
+					"Total bytes             : %s (%.1f GB)\r\n"+
+					"Total quota free bytes  : %s (%.1f GB)\r\n",
+					formatCommas(zFreeBytes), freeGB,
+					formatCommas(zTotalBytes), totalGB,
+					formatCommas(zFreeBytes), freeGB)
+				return 0
+			default:
+				wprint(stderr, "Error:  The system cannot find the path specified.\r\n")
+				return 1
+			}
+		}
+		wprint(stderr, "The VOLUME utility requires a valid subcommand.\r\n")
+		return 1
+	default:
+		wprint(stderr, "Invalid parameters.\r\n")
+		return 1
+	}
+}
+
+func (s *cmdSession) cmdDiskpart(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var scriptBytes []byte
+	for i := range args {
+		if strings.EqualFold(args[i], "/s") && i+1 < len(args) {
+			data, err := s.fsys.ReadFile(winToVFS(s.fsys, s.cwd, args[i+1]))
+			if err != nil {
+				wprintf(stderr, "DiskPart was unable to open or read the script file.\r\n")
+				return 1
+			}
+			scriptBytes = data
+			break
+		}
+	}
+	if len(scriptBytes) == 0 && stdin != nil {
+		scriptBytes, _ = io.ReadAll(stdin) //nolint:errcheck // best-effort stdin read
+	}
+
+	wprintf(stdout, "\r\nMicrosoft DiskPart version 10.0.%s.1\r\n\r\n"+
+		"Copyright (C) Microsoft Corporation.\r\n"+
+		"On computer: %s\r\n\r\n", winBuildNumber, strings.ToUpper(s.env.Config.Hostname))
+
+	script := strings.TrimSpace(string(scriptBytes))
+	if script == "" {
+		wprint(stdout, "DISKPART> \r\n")
+		return 0
+	}
+
+	for raw := range strings.SplitSeq(script, "\n") {
+		line := strings.TrimSpace(strings.TrimRight(raw, "\r"))
+		if line == "" || strings.HasPrefix(strings.ToLower(line), "rem") {
+			continue
+		}
+		wprint(stdout, "DISKPART> ")
+		fields := strings.Fields(strings.ToLower(line))
+		if len(fields) == 0 {
+			continue
+		}
+		switch {
+		case fields[0] == "exit":
+			wprint(stdout, "\r\nLeaving DiskPart...\r\n")
+			return 0
+		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "dis"):
+			wprint(stdout, "\r\n  Disk ###  Status         Size     Free     Dyn  Gpt\r\n"+
+				"  --------  -------------  -------  -------  ---  ---\r\n"+
+				"  Disk 0    Online          931 GB      0 B        *\r\n\r\n")
+		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "vol"):
+			wprint(stdout, "\r\n  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
+				"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
+				"  Volume 0     C                NTFS   Partition    930 GB  Healthy    Boot\r\n"+
+				"  Volume 1         SYSTEM       FAT32  Partition    100 MB  Healthy    System\r\n"+
+				"  Volume 2         Recovery     NTFS   Partition    695 MB  Healthy    Hidden\r\n\r\n")
+		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "par"):
+			wprint(stdout, "\r\n  Partition ###  Type              Size     Offset\r\n"+
+				"  -------------  ----------------  -------  -------\r\n"+
+				"  Partition 1    System             100 MB  1024 KB\r\n"+
+				"  Partition 2    Primary            930 GB   101 MB\r\n"+
+				"  Partition 3    Recovery           695 MB   930 GB\r\n\r\n")
+		case strings.HasPrefix(fields[0], "sel") && len(fields) >= 3 && strings.HasPrefix(fields[1], "dis"):
+			wprintf(stdout, "\r\nDisk %s is now the selected disk.\r\n\r\n", fields[2])
+		case strings.HasPrefix(fields[0], "det") && len(fields) >= 2 && strings.HasPrefix(fields[1], "dis"):
+			wprintf(stdout, "\r\n%s\r\n"+
+				"Disk ID: {8B42C19A-5D3E-4F7A-9C21-6E0A8B420000}\r\n"+
+				"Type   : NVMe\r\n"+
+				"Status : Online\r\n"+
+				"Path   : 0\r\n"+
+				"Target : 0\r\n"+
+				"LUN ID : 0\r\n"+
+				"Location Path : PCIROOT(0)#PCI(0100)#PCI(0000)#NVME(P00T00L00)\r\n"+
+				"Current Read-only State : No\r\n"+
+				"Read-only  : No\r\n"+
+				"Boot Disk  : Yes\r\n"+
+				"Pagefile Disk  : Yes\r\n"+
+				"Hibernation File Disk  : No\r\n"+
+				"Crashdump Disk  : Yes\r\n"+
+				"Clustered Disk  : No\r\n\r\n"+
+				"  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
+				"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
+				"  Volume 0     C                NTFS   Partition    930 GB  Healthy    Boot\r\n\r\n", diskModel)
+		default:
+			wprint(stdout, "\r\nMicrosoft DiskPart commands: LIST DISK, LIST VOLUME, LIST PARTITION, SELECT DISK, DETAIL DISK, EXIT.\r\n\r\n")
+		}
+	}
+	wprint(stdout, "DISKPART> \r\nLeaving DiskPart...\r\n")
+	return 0
+}
+
+func (*cmdSession) cmdMountvol(stdout io.Writer) int {
+	wprintf(stdout, "Creates, deletes, or lists a volume mount point.\r\n\r\n"+
+		"Possible values for VolumeName along with current mount points are:\r\n\r\n"+
+		"    %s\r\n"+
+		"        C:\\\r\n\r\n"+
+		"    %s\r\n"+
+		"        *** NO MOUNT POINTS ***\r\n\r\n"+
+		"    %s\r\n"+
+		"        *** NO MOUNT POINTS ***\r\n\r\n",
+		cVolumeGUID, efiVolumeGUID, recVolumeGUID)
 	return 0
 }
 
@@ -892,16 +1343,20 @@ func (*cmdSession) cmdReg(args []string, stdout io.Writer) int {
 	joined := strings.ToLower(strings.Join(args, " "))
 	switch {
 	case strings.Contains(joined, `network`):
-		wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Network\\Z\r\n"+
-			"    RemotePath    REG_SZ    %s\r\n"+
-			"    UserName    REG_SZ    %s\r\n"+
-			"    ProviderName    REG_SZ    Web Client Network\r\n"+
-			"    ProviderType    REG_DWORD    0x2e0000\r\n"+
-			"    ConnectionType    REG_DWORD    0x1\r\n", canary.WebDAVWinUNC, canary.WebDAVUser)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Network\\Z\r\n"+
+				"    RemotePath    REG_SZ    %s\r\n"+
+				"    UserName    REG_SZ    %s\r\n"+
+				"    ProviderName    REG_SZ    Web Client Network\r\n"+
+				"    ProviderType    REG_DWORD    0x2e0000\r\n"+
+				"    ConnectionType    REG_DWORD    0x1\r\n", dav.WinUNC, dav.User)
+		}
 		return 0
 	case strings.Contains(joined, "mountpoints2"):
-		wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n"+
-			"    _LabelFromReg    REG_SZ    DocVault Storage\r\n", canary.WebDAVHost)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n"+
+				"    _LabelFromReg    REG_SZ    DocVault Storage\r\n", dav.Host)
+		}
 		return 0
 	case strings.Contains(joined, "webclient"):
 		wprint(stdout, "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters\r\n"+
@@ -933,14 +1388,18 @@ func (*cmdSession) cmdCmdkey(args []string, stdout io.Writer) int {
 		wprint(stdout, "\r\nCMDKEY: Credential deleted successfully.\r\n")
 		return 0
 	default:
-		wprintf(stdout, "\r\nCurrently stored credentials:\r\n\r\n"+
-			"    Target: Domain:target=%s\r\n"+
-			"    Type: Generic\r\n"+
-			"    User: %s\r\n\r\n"+
-			"    Target: LegacyGeneric:target=%s/\r\n"+
-			"    Type: Generic\r\n"+
-			"    User: %s\r\n\r\n",
-			canary.WebDAVHost, canary.WebDAVUser, canary.WebDAVURL, canary.WebDAVUser)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\nCurrently stored credentials:\r\n\r\n"+
+				"    Target: Domain:target=%s\r\n"+
+				"    Type: Generic\r\n"+
+				"    User: %s\r\n\r\n"+
+				"    Target: LegacyGeneric:target=%s/\r\n"+
+				"    Type: Generic\r\n"+
+				"    User: %s\r\n\r\n",
+				dav.Host, dav.User, dav.URL, dav.User)
+		} else {
+			wprint(stdout, "\r\nCurrently stored credentials:\r\n\r\n* NONE *\r\n\r\n")
+		}
 		return 0
 	}
 }
@@ -953,7 +1412,12 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
 	}
 	switch {
 	case strings.Contains(joined, "/listcreds"):
+		dav, hasDAV := canary.WebDAV()
 		if strings.Contains(joined, "windows") {
+			if !hasDAV {
+				wprint(stdout, "\r\nVault: Windows Credentials\r\n\r\n")
+				return 0
+			}
 			wprintf(stdout, "\r\nVault: Windows Credentials\r\n\r\n"+
 				"Credential:\r\n"+
 				"  Type: Generic Credential\r\n"+
@@ -961,7 +1425,11 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
 				"  Identity: %s\r\n"+
 				"  PackageSid: (null)\r\n"+
 				"  LastWritten: 11/21/2026 1:27:00 PM\r\n\r\n",
-				canary.WebDAVWinUNC, canary.WebDAVUser)
+				dav.WinUNC, dav.User)
+			return 0
+		}
+		if !hasDAV {
+			wprint(stdout, "\r\nVault: Web Credentials\r\n\r\n")
 			return 0
 		}
 		wprintf(stdout, "\r\nVault: Web Credentials\r\n\r\n"+
@@ -971,7 +1439,7 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
 			"  Identity: %s\r\n"+
 			"  PackageSid: (null)\r\n"+
 			"  LastWritten: 11/21/2026 1:27:00 PM\r\n\r\n",
-			canary.WebDAVURL, canary.WebDAVUser)
+			dav.URL, dav.User)
 		return 0
 	case strings.Contains(joined, "/listschema"):
 		wprint(stdout, "\r\nVault schema:\r\n"+
@@ -979,14 +1447,18 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
 			"  {e69d7838-91b5-4fc9-89d5-230d4d4cc2bc} Windows Domain Password Credential\r\n\r\n")
 		return 0
 	default:
+		credCount := 0
+		if _, ok := canary.WebDAV(); ok {
+			credCount = 1
+		}
 		wprintf(stdout, "\r\nCurrently available vaults:\r\n\r\n"+
 			"Vault: Web Credentials (4bf4c442-9b8a-41a0-b380-dd4a704ddb28)\r\n"+
 			"  Location: %s\\AppData\\Local\\Microsoft\\Vault\\4BF4C442-9B8A-41A0-B380-DD4A704DDB28\r\n"+
-			"  Credentials: 1\r\n\r\n"+
+			"  Credentials: %d\r\n\r\n"+
 			"Vault: Windows Credentials (df9d8cd0-1501-11d1-8c7a-00c04fc297eb)\r\n"+
 			"  Location: %s\\AppData\\Roaming\\Microsoft\\Vault\\DF9D8CD0-1501-11D1-8C7A-00C04FC297EB\r\n"+
-			"  Credentials: 1\r\n\r\n",
-			winHome, winHome)
+			"  Credentials: %d\r\n\r\n",
+			winHome, credCount, winHome, credCount)
 		return 0
 	}
 }

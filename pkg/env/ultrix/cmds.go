@@ -48,6 +48,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdRoute, "/etc/route")
 	reg(e.cmdNetstat, "/usr/ucb/netstat")
 	reg(cmdPasswd, "/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBClassicPasswd, DefaultHome: "/usr/users", DefaultShell: "/bin/sh",
+		DefaultGroup: "users", GroupPasswd: "*", MinUID: 101,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/etc/adduser", "/etc/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/etc/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/etc/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/etc/groupadd")
 	reg(cmdSu, "/bin/su")
 	reg(cmdPower, "/etc/reboot", "/etc/halt", "/etc/shutdown")
 

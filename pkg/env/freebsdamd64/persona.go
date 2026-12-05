@@ -17,11 +17,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
 	ensureDir(nodes, "/", 0o755, "root", "wheel", now)
 	for _, dir := range []string{
-		"/bin", "/boot", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh",
+		"/bin", "/boot", "/data", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/ahansen",
 		"/mnt", "/proc", "/root", "/root/.ssh", "/sbin", "/tmp",
 		"/usr", "/usr/bin", "/usr/home", "/usr/local", "/usr/local/bin", "/usr/local/etc",
 		"/usr/local/sbin", "/usr/sbin", "/usr/share",
-		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
+		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp", "/zroot",
 	} {
 		if existing := nodes[dir]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
 			continue
@@ -38,12 +38,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		case "/home/ops/.ssh":
 			mode = 0o700
 			owner, group = "ops", "ops"
+		case "/home/ahansen":
+			owner, group = "ahansen", "ahansen"
 		default:
 		}
 		ensureDir(nodes, dir, mode, owner, group, now)
 	}
 
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty", "/dev/console"} {
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
 		nodes[dev] = &vfs.Node{
 			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
 			Owner: "root",
@@ -51,6 +53,45 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			MTime: now,
 		}
 	}
+	nodes["/dev/console"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	for _, dev := range []string{
+		"/dev/nvd0", "/dev/nvd0p1", "/dev/nvd0p2", "/dev/nvd0p3",
+		"/dev/nvd1", "/dev/nvd1p1", "/dev/nvd1p2", "/dev/nvd1p3",
+		"/dev/nvme0", "/dev/nvme0ns1", "/dev/nvme1", "/dev/nvme1ns1",
+	} {
+		nodes[dev] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o640,
+			Owner: "root",
+			Group: "operator",
+			MTime: now,
+		}
+	}
+	nodes["/dev/zfs"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	nodes["/dev/pci"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	nodes["/dev/pf"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	setFile(nodes, "/boot/loader.conf",
+		"zfs_load=\"YES\"\nhw.nvme.use_nvd=\"1\"\n",
+		0o644, "root", "wheel", now)
 
 	if nodes["/etc/os-release"] == nil {
 		setFile(nodes, "/etc/os-release",
@@ -104,22 +145,53 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	setFile(nodes, "/var/run/motd", e.MOTD, 0o644, "root", "wheel", now)
 	setFile(nodes, "/etc/sysctl.conf", "security.bsd.see_other_uids=0\n", 0o644, "root", "wheel", now)
 
-	passwd := "root:*:0:0:Charlie &:/root:/bin/sh\n" +
+	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/sh\n" +
 		"toor:*:0:0:Bourne-again Superuser:/root:\n" +
 		"daemon:*:1:1:Owner of many system processes:/root:/usr/sbin/nologin\n" +
+		"operator:*:2:5:System &:/:/usr/sbin/nologin\n" +
+		"bin:*:3:7:Binaries Commands and Source:/:/usr/sbin/nologin\n" +
+		"tty:*:4:65533:Tty Sandbox:/:/usr/sbin/nologin\n" +
+		"kmem:*:5:65533:KMem Sandbox:/:/usr/sbin/nologin\n" +
+		"games:*:7:13:Games pseudo-user:/:/usr/sbin/nologin\n" +
+		"news:*:8:8:News Subsystem:/:/usr/sbin/nologin\n" +
+		"man:*:9:9:Mister Man Pages:/usr/share/man:/usr/sbin/nologin\n" +
 		"sshd:*:22:22:Secure Shell Daemon:/var/empty:/usr/sbin/nologin\n" +
-		"ntpd:*:123:123:NTP Daemon:/var/db/ntp:/usr/sbin/nologin\n" +
+		"smmsp:*:25:25:Sendmail Submission User:/var/spool/clientmqueue:/usr/sbin/nologin\n" +
+		"mailnull:*:26:26:Sendmail Default User:/var/spool/mqueue:/usr/sbin/nologin\n" +
+		"unbound:*:59:59:Unbound DNS Resolver:/var/unbound:/usr/sbin/nologin\n" +
+		"proxy:*:62:62:Packet Filter pseudo-user:/nonexistent:/usr/sbin/nologin\n" +
 		"www:*:80:80:World Wide Web Owner:/nonexistent:/usr/sbin/nologin\n" +
-		"ops:*:1001:1001:Operations:/home/ops:/bin/sh\n" +
+		"ntpd:*:123:123:NTP Daemon:/var/db/ntp:/usr/sbin/nologin\n" +
+		"_ypldap:*:160:160:YP LDAP unprivileged user:/var/empty:/usr/sbin/nologin\n" +
+		"auditdistd:*:78:77:Auditdistd unprivileged user:/var/empty:/usr/sbin/nologin\n" +
 		"nobody:*:65534:65534:Unprivileged user:/nonexistent:/usr/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"mysql:*:88:88:MySQL Daemon:/var/db/mysql:/usr/sbin/nologin",
+		"ops:*:1001:1001:Operations:/home/ops:/bin/sh",
+		"ahansen:*:1002:1002:Anders Hansen:/home/ahansen:/bin/sh",
+		"zfsbackup:*:1003:1003:ZFS Offsite Replication:/var/empty:/usr/sbin/nologin",
+	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "wheel", now)
-	setFile(nodes, "/etc/master.passwd",
-		"root:$6$Q4a9xR7vN2mK8pL1$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0::0:0::0:0:Charlie &:/root:/bin/sh\n"+
-			"ops:$6$V7b2mN9kP4qR6tY8$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0::0:0::0:0:Operations:/home/ops:/bin/sh\n",
-		0o600, "root", "wheel", now)
-	setFile(nodes, "/etc/group",
-		"wheel:*:0:root,ops\ndaemon:*:1:\noperator:*:5:root\nsshd:*:22:\nwww:*:80:\nntpd:*:123:\nops:*:1001:\nnobody:*:65534:\n",
-		0o644, "root", "wheel", now)
+
+	master := env.EnsureMasterPasswdSync(env.ReadNodeText(nodes["/etc/master.passwd"]), passwd, map[string]string{
+		"root":    "$6$Q4a9xR7vN2mK8pL1$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0",
+		"ops":     "$6$V7b2mN9kP4qR6tY8$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0",
+		"ahansen": "$6$W8c3nO0lQ5rS7uZ9$4bD6fH8jL0nP2rT4vX6zB8dF0hJ2lN4pR6tV8xZ0bD2",
+	})
+	setFile(nodes, "/etc/master.passwd", master, 0o600, "root", "wheel", now)
+
+	const defaultGroup = "wheel:*:0:root\ndaemon:*:1:\nkmem:*:2:\nsys:*:3:\ntty:*:4:\noperator:*:5:root\n" +
+		"mail:*:6:\nbin:*:7:\nnews:*:8:\nman:*:9:\nstaff:*:20:\nsshd:*:22:\nwww:*:80:\nntpd:*:123:\nnobody:*:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "ahansen"}},
+		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops"}},
+		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"ops", "ahansen"}},
+		{Name: "mysql", Passwd: "*", GID: 88},
+		{Name: "ops", Passwd: "*", GID: 1001},
+		{Name: "ahansen", Passwd: "*", GID: 1002},
+		{Name: "zfsbackup", Passwd: "*", GID: 1003},
+	})
+	setFile(nodes, "/etc/group", group, 0o644, "root", "wheel", now)
 
 	setFile(nodes, "/root/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "root", "wheel", now)
 	setFile(nodes, "/home/ops/.shrc", "PS1=\"\\u@\\h:\\w \\$ \"\n", 0o644, "ops", "ops", now)
@@ -163,8 +235,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "ls", "mkdir", "mv", "pgrep", "pkill", "ps", "pwd", "rm", "rmdir", "sleep", "test", "[",
 	})
 	installStubs("/sbin", []string{
-		"dmesg", "gpart", "halt", "ifconfig", "ipfw", "mount", "pfctl", "poweroff", "reboot",
-		"route", "shutdown", "sysctl", "zfs", "zpool",
+		"camcontrol", "dmesg", "fdisk", "geom", "gpart", "halt", "ifconfig", "ipfw", "mount", "nvmecontrol",
+		"pfctl", "poweroff", "reboot", "route", "shutdown", "sysctl", "zfs", "zpool",
 	})
 	installStubs("/usr/bin", []string{
 		"awk", "basename", "crontab", "cut", "dd", "dirname", "env", "false", "fetch", "file", "find",
@@ -176,7 +248,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"who", "whoami", "logname", "groups", "xargs",
 	})
 	installStubs("/usr/sbin", []string{
-		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd",
+		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd", "swapinfo",
+		"pw", "adduser", "rmuser",
 	})
 	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
 }

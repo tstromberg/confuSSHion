@@ -506,46 +506,10 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	name := p.Sh.FS.User
-	onlyU, onlyG, nameOnly := false, false, false
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "u") {
-				onlyU = true
-			}
-			if strings.Contains(arg, "g") {
-				onlyG = true
-			}
-			if strings.Contains(arg, "n") {
-				nameOnly = true
-			}
-			continue
-		}
-		name = arg
-	}
-	u, _ := e.LookupPersonaUser(name)
-	if onlyU {
-		if nameOnly {
-			p.Printf("%s\n", u.Name)
-		} else {
-			p.Printf("%d\n", u.UID)
-		}
-		return 0
-	}
-	if onlyG {
-		if nameOnly {
-			p.Printf("%s\n", u.Group)
-		} else {
-			p.Printf("%d\n", u.GID)
-		}
-		return 0
-	}
-	extra := ""
-	if u.Name == "ops" || u.Name == "debian" {
-		extra = ",27(sudo)"
-	}
-	p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)%s\n", u.UID, u.Name, u.GID, u.Group, u.GID, u.Group, extra)
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		u, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
+	})
 }
 
 func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {

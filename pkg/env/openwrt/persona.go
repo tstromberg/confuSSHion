@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -88,16 +89,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"OPENWRT_BOARD=\"ramips/mt7621\"\n"+
 		"OPENWRT_ARCH=\"mipsel_24kc\"\n", 0o644)
 	putFile("/etc/banner", e.MOTD, 0o644)
-
-	putFile("/etc/passwd", "root:x:0:0:root:/root:/bin/ash\n"+
-		"daemon:*:1:1:daemon:/var:/bin/false\n"+
-		"ftp:*:55:55:ftp:/home/ftp:/bin/false\n"+
-		"network:*:101:101:network:/var:/bin/false\n"+
-		"nobody:*:65534:65534:nobody:/var:/bin/false\n"+
-		"dnsmasq:x:453:453:dnsmasq:/var/run/dnsmasq:/bin/false\n"+
-		"ubus:x:81:81:ubus:/var/run/ubus:/bin/false\n", 0o644)
-	putFile("/etc/group", "root:x:0:\ndaemon:x:1:\nnetwork:x:101:\nftp:x:55:\nnobody:x:65534:\ndnsmasq:x:453:\nubus:x:81:\n", 0o644)
-	putFile("/etc/shadow", "root:$5$9a3b1f2c$placeholder:19900:0:99999:7:::\n", 0o600)
+	populateAccounts(nodes, now)
 
 	// Authentic UCI configuration files under /etc/config.
 	putFile("/etc/config/system", fmt.Sprintf(
@@ -213,7 +205,38 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, usrbin := range []string{"opkg", "iwinfo", "curl", "ssh", "dbclient", "scp", "crontab"} {
 		putExec("/usr/bin/" + usrbin)
 	}
-	for _, usrsbin := range []string{"iptables", "ip6tables", "nft", "dropbear"} {
+	for _, usrsbin := range []string{
+		"iptables", "ip6tables", "nft", "dropbear",
+		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel",
+	} {
 		putExec("/usr/sbin/" + usrsbin)
 	}
+}
+
+func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
+	put := func(p, body string, mode fs.FileMode) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
+	}
+	const defaultPasswd = "root:x:0:0:root:/root:/bin/ash\n" +
+		"daemon:*:1:1:daemon:/var:/bin/false\n" +
+		"ftp:*:55:55:ftp:/home/ftp:/bin/false\n" +
+		"network:*:101:101:network:/var:/bin/false\n" +
+		"nobody:*:65534:65534:nobody:/var:/bin/false\n" +
+		"dnsmasq:x:453:453:dnsmasq:/var/run/dnsmasq:/bin/false\n" +
+		"ubus:x:81:81:ubus:/var/run/ubus:/bin/false\n" +
+		"logd:x:514:514:logd:/var/run/logd:/bin/false\n" +
+		"ntp:x:123:123:ntp:/var/run/ntp:/bin/false\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, nil)
+	put("/etc/passwd", passwd, 0o644)
+
+	const defaultGroup = "root:x:0:\ndaemon:x:1:\nftp:x:55:\nubus:x:81:\nnetwork:x:101:\n" +
+		"ntp:x:123:\ndnsmasq:x:453:\nlogd:x:514:\nnobody:x:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, nil)
+	put("/etc/group", group, 0o644)
+
+	shadow := env.EnsureShadowSync(env.ReadNodeText(nodes["/etc/shadow"]), passwd, map[string]string{
+		"root": "$5$9a3b1f2c$kP7vM2xR8wQ4nL9tY1bE6dH3jF5cA0gS2uW8zN4pK1/",
+	}, "*")
+	put("/etc/shadow", shadow, 0o600)
 }

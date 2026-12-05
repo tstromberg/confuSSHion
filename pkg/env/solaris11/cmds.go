@@ -136,11 +136,24 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdZoneadm, "/usr/sbin/zoneadm")
 	reg(e.cmdZfs, "/usr/sbin/zfs")
 	reg(e.cmdZpool, "/usr/sbin/zpool")
+	reg(cmdFormat, "/usr/sbin/format")
+	reg(cmdIostat, "/usr/bin/iostat")
+	reg(cmdPrtvtoc, "/usr/sbin/prtvtoc")
+	reg(cmdCfgadm, "/usr/sbin/cfgadm")
+	reg(cmdDumpadm, "/usr/sbin/dumpadm")
 	reg(e.cmdBeadm, "/usr/sbin/beadm")
 	reg(e.cmdSvcs, "/usr/bin/svcs")
 	reg(e.cmdPkg, "/usr/bin/pkg")
 	reg(cmdCrontab, "/usr/bin/crontab")
 	reg(e.cmdPasswd, "/usr/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/export/home", DefaultShell: "/usr/bin/bash",
+		DefaultGroup: "staff", HashPrefix: "$5$", ShadowGroup: "sys", GroupPasswd: "", MinUID: 1001,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
 	reg(e.cmdSu, "/usr/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo", "/usr/bin/pfexec")
 	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")

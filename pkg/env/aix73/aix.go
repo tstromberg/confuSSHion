@@ -239,7 +239,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/ucb", "/usr/lpp", "/usr/lpp/bos",
 		"/usr/lib", "/usr/lib/boot", "/usr/opt", "/usr/opt/freeware", "/usr/opt/freeware/bin",
 		"/etc", "/etc/security", "/etc/ssh", "/etc/objrepos",
-		"/home", "/home/padmin", "/home/ops", "/root", "/root/.ssh",
+		"/home", "/home/padmin", "/home/ops", "/home/bkowalski", "/home/nimadm", "/root", "/root/.ssh",
 		"/proc", "/proc/1", "/proc/2621620", "/proc/3014880", "/proc/3408124",
 		"/tmp", "/var", "/var/adm", "/var/adm/ras", "/var/spool", "/var/spool/cron", "/var/tmp", "/dev",
 	} {
@@ -268,10 +268,18 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putDev("/dev/zero", fs.ModeDevice|fs.ModeCharDevice|0o666)
 	putDev("/dev/random", fs.ModeDevice|fs.ModeCharDevice|0o644)
 	putDev("/dev/urandom", fs.ModeDevice|fs.ModeCharDevice|0o644)
-	for _, blk := range []string{"/dev/hdisk0", "/dev/hd4", "/dev/hd2", "/dev/hd9var", "/dev/hd3", "/dev/hd6", "/dev/hd8"} {
+	for _, blk := range []string{
+		"/dev/hdisk0", "/dev/hd4", "/dev/hd2", "/dev/hd9var", "/dev/hd3",
+		"/dev/hd5", "/dev/hd6", "/dev/hd8", "/dev/ipldevice",
+	} {
 		putDev(blk, fs.ModeDevice|0o660)
 	}
-	putDev("/dev/rhdisk0", fs.ModeDevice|fs.ModeCharDevice|0o660)
+	for _, raw := range []string{
+		"/dev/rhdisk0", "/dev/rhd2", "/dev/rhd3", "/dev/rhd4",
+		"/dev/rhd5", "/dev/rhd6", "/dev/rhd8", "/dev/rhd9var",
+	} {
+		putDev(raw, fs.ModeDevice|fs.ModeCharDevice|0o660)
+	}
 
 	putFile("/etc/motd", e.MOTD)
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 loopback localhost\n%s %s.%s %s\n",
@@ -282,22 +290,58 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"srcmstr:23456789:respawn:/usr/sbin/srcmstr\n"+
 		"rctcpip:23456789:wait:/etc/rc.tcpip > /dev/console 2>&1\n"+
 		"cron:23456789:respawn:/usr/sbin/cron\n")
-	putFile("/etc/filesystems", "/:\n\tdev = /dev/hd4\n\tvfs = jfs2\n\tmount = automatic\n\n"+
-		"/usr:\n\tdev = /dev/hd2\n\tvfs = jfs2\n\tmount = automatic\n")
+	putFile("/etc/filesystems", "/:\n\tdev\t\t= /dev/hd4\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= root\n\tfree\t\t= true\n\n"+
+		"/usr:\n\tdev\t\t= /dev/hd2\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /usr\n\tfree\t\t= false\n\n"+
+		"/var:\n\tdev\t\t= /dev/hd9var\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\ttype\t\t= bootfs\n\tvol\t\t= /var\n\tfree\t\t= false\n\n"+
+		"/tmp:\n\tdev\t\t= /dev/hd3\n\tvfs\t\t= jfs2\n\tlog\t\t= /dev/hd8\n\tmount\t\t= automatic\n\tcheck\t\t= false\n\tvol\t\t= /tmp\n\tfree\t\t= false\n")
 	putFile("/etc/passwd", "root:!:0:0::/:/usr/bin/ksh\n"+
 		"daemon:!:1:1::/etc:\n"+
 		"bin:!:2:2::/bin:\n"+
 		"sys:!:3:3::/usr/sys:\n"+
+		"adm:!:4:4::/var/adm:\n"+
+		"uucp:!:5:5::/usr/lib/uucp:\n"+
+		"guest:!:100:100::/home/guest:\n"+
 		"nobody:!:4294967294:4294967294::/:\n"+
-		"padmin:!:201:1:Power Systems Admin:/home/padmin:/usr/bin/ksh\n"+
-		"ops:!:202:1:AIX Operations:/home/ops:/usr/bin/ksh\n")
-	putFile("/etc/group", "system:!:0:root\nstaff:!:1:padmin,ops\nbin:!:2:root,bin\nsys:!:3:root,bin,sys\nsecurity:!:7:root\n")
-	// Authentic AIX /etc/security/* stanza files (0600 on passwd).
-	secPasswd := []byte("root:\n\tpassword = {ssha512}06$8f4c1a9b2e3d5a7c$fakehashplaceholder9128401284\n\tlastupdate = 1742019200\n\n" +
-		"padmin:\n\tpassword = {ssha512}06$1a2b3c4d5e6f7081$fakehashplaceholder4910294810\n\tlastupdate = 1741001200\n\n" +
-		"ops:\n\tpassword = {ssha512}06$9a8b7c6d5e4f3021$fakehashplaceholder7819204120\n\tlastupdate = 1741504800\n")
+		"lpd:!:9:4294967294::/:\n"+
+		"lp:*:11:11::/var/spool/lp:/bin/false\n"+
+		"invscout:*:6:12::/var/adm/invscout:/usr/bin/ksh\n"+
+		"snapp:*:200:13:snapp login user:/usr/sbin/snapp:/usr/sbin/snappd\n"+
+		"ipsec:*:201:1::/etc/ipsec:/usr/bin/ksh\n"+
+		"nuucp:*:7:5:uucp login user:/var/spool/uucppublic:/usr/sbin/uucp/uucico\n"+
+		"sshd:*:202:202:sshd privsep:/var/empty:/usr/bin/false\n"+
+		"esaadmin:*:8:0::/var/esa:/usr/bin/ksh\n"+
+		"srvproxy:*:203:0:Service Proxy:/home/srvproxy:/usr/bin/false\n"+
+		"padmin:!:204:1:Power Systems Admin:/home/padmin:/usr/bin/ksh\n"+
+		"ops:!:205:1:AIX Operations:/home/ops:/usr/bin/ksh\n"+
+		"bkowalski:!:206:1:Barbara Kowalski:/home/bkowalski:/usr/bin/ksh\n"+
+		"nimadm:!:207:1:NIM Backup Operator:/home/nimadm:/usr/bin/ksh\n")
+	putFile("/etc/group", "system:!:0:root,padmin\nstaff:!:1:ipsec,padmin,ops,bkowalski,nimadm\n"+
+		"bin:!:2:root,bin\nsys:!:3:root,bin,sys\nadm:!:4:bin,adm,ops\nuucp:!:5:uucp,nuucp\n"+
+		"mail:!:6:\nsecurity:!:7:root\ncron:!:8:root\nprintq:!:9:lp\naudit:!:10:root\n"+
+		"ecs:!:28:\ninvscout:!:12:invscout\nsnapp:!:13:snapp\nusr:!:100:guest\nsshd:!:202:sshd\n")
+	// Authentic AIX /etc/security/passwd stanza file (0600, root:security).
+	secPasswd := []byte("root:\n\tpassword = {ssha512}06$8f4c1a9b2e3d5a7c$" +
+		"k9mN2pQ5rS8tV1wX4yZ7aB0cD3eF6gH9iJ2kL5mN8oP1qR4sT7uV0wX3yZ6aB9cD2eF5gH8iJ1kL4mN7oP0qR\n\tlastupdate = 1756204800\n\n" +
+		"padmin:\n\tpassword = {ssha512}06$1a2b3c4d5e6f7081$" +
+		"a3BcD6eF9gH2iJ5kL8mN1oP4qR7sT0uV3wX6yZ9aB2cD5eF8gH1iJ4kL7mN0oP3qR6sT9uV2wX5yZ8aB1cD4e\n\tlastupdate = 1752105600\n\n" +
+		"ops:\n\tpassword = {ssha512}06$9a8b7c6d5e4f3021$" +
+		"m4NpQ7rS0tU3vW6xY9zA2bC5dE8fG1hI4jK7lM0nO3pQ6rS9tU2vW5xY8zA1bC4dE7fG0hI3jK6lM9nO2pQ5r\n\tlastupdate = 1759449600\n\n" +
+		"bkowalski:\n\tpassword = {ssha512}06$4c5d6e7f8a9b0c1d$" +
+		"p7QrS0tU3vW6xY9zA2bC5dE8fG1hI4jK7lM0nO3pQ6rS9tU2vW5xY8zA1bC4dE7fG0hI3jK6lM9nO2pQ5rS8t\n\tlastupdate = 1757894400\n\n" +
+		"nimadm:\n\tpassword = {ssha512}06$7e8f9a0b1c2d3e4f$" +
+		"w2XyZ5aB8cD1eF4gH7iJ0kL3mN6oP9qR2sT5uV8wX1yZ4aB7cD0eF3gH6iJ9kL2mN5oP8qR1sT4uV7wX0yZ3a\n\tlastupdate = 1751328000\n")
 	nodes["/etc/security/passwd"] = &vfs.Node{
 		Mode: 0o600, Owner: "root", Group: "security", MTime: now, Data: secPasswd, Size: int64(len(secPasswd)),
+	}
+	for _, home := range []struct{ dir, owner, group string }{
+		{"/home/padmin", "padmin", "staff"},
+		{"/home/ops", "ops", "staff"},
+		{"/home/bkowalski", "bkowalski", "staff"},
+		{"/home/nimadm", "nimadm", "staff"},
+	} {
+		if n := nodes[home.dir]; n != nil {
+			n.Owner, n.Group = home.owner, home.group
+		}
 	}
 	putFile("/etc/security/user", "default:\n\tadmin = false\n\tlogin = true\n\tsu = true\n\trlogin = true\n\tmaxage = 0\n\n"+
 		"root:\n\tadmin = true\n\tSYSTEM = \"compat\"\n\tloginretries = 5\n\n"+
@@ -313,17 +357,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{
 		"ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "oslevel", "lparstat",
-		"vmstat", "svmon", "uptime", "w", "who", "id", "whoami", "logname", "groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",
+		"vmstat", "svmon", "iostat", "getconf", "uptime", "w", "who", "id", "whoami", "logname", "groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "nawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep", "nohup",
 		"true", "false", "base64", "crontab", "chpasswd", "lslpp", "lssrc", "startsrc", "stopsrc", "errpt",
 		"netstat", "passwd", "su", "ssh", "scp", "telnet", "ftp",
+		"mkuser", "chuser", "rmuser", "mkgroup", "lsuser", "lsgroup",
+		"useradd", "usermod", "userdel", "groupadd",
 	} {
 		putExec("/usr/bin/" + name)
 	}
 	for _, name := range []string{
-		"prtconf", "lsdev", "lsattr", "lscfg", "lsvg", "lspv", "lsfs", "lsuser", "lsgroup",
-		"bootinfo", "bindprocessor", "ifconfig", "route", "mount", "shutdown", "reboot", "halt", "chpasswd",
+		"prtconf", "lsdev", "lsattr", "lscfg", "lsvg", "lspv", "lslv", "lsps", "lspath", "lsfs", "lsuser", "lsgroup",
+		"mkuser", "chuser", "rmuser", "mkgroup", "useradd", "usermod", "userdel", "groupadd",
+		"bootinfo", "bootlist", "bindprocessor", "ifconfig", "route", "mount", "shutdown", "reboot", "halt", "chpasswd",
 	} {
 		putExec("/usr/sbin/" + name)
 	}

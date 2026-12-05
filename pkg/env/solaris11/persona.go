@@ -40,7 +40,38 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) error {
 	ensureParentDirs(nodes, "/etc/ipf/ipf.conf", 0o755, "root", "sys", e.BootTime)
 	setFile(nodes, "/etc/ipf/ipf.conf", "# Solaris IP Filter rules\n"+defaultSolarisIPFRules, 0o644, "root", "sys", e.BootTime)
 	ensureManBinary(nodes)
+	ensureDiskCommandStubs(nodes)
 	return nil
+}
+
+// ensureDiskCommandStubs installs SPARC ELF executable stubs for standard
+// Solaris 11.2 disk and device administration commands when absent from the
+// base image.
+func ensureDiskCommandStubs(nodes map[string]*vfs.Node) {
+	stub := make([]byte, 64)
+	copy(stub, "\x7fELF\x01\x02\x01") // 32-bit big-endian ELF
+	stub[17] = 2                      // ET_EXEC
+	stub[19] = 18                     // EM_SPARC32PLUS
+	mtime := time.Date(2014, 6, 24, 18, 0, 0, 0, time.UTC)
+	for _, p := range []string{
+		"/usr/bin/iostat",
+		"/usr/sbin/format",
+		"/usr/sbin/prtvtoc",
+		"/usr/sbin/cfgadm",
+		"/usr/sbin/dumpadm",
+	} {
+		if nodes[p] == nil {
+			ensureParentDirs(nodes, p, 0o755, "root", "bin", mtime)
+			nodes[p] = &vfs.Node{
+				Mode:   0o555,
+				Owner:  "root",
+				Group:  "bin",
+				MTime:  mtime,
+				Size:   48640,
+				Source: bytes.NewReader(stub),
+			}
+		}
+	}
 }
 
 // ensureManBinary installs /usr/bin/man, apropos, and whatis stubs backed by a
@@ -61,6 +92,8 @@ func ensureManBinary(nodes map[string]*vfs.Node) {
 		"/usr/bin/scanpci", "/usr/bin/setsid", "/usr/bin/nice",
 		"/usr/bin/timeout", "/usr/bin/screen", "/usr/bin/tmux", "/usr/bin/unzip",
 		"/usr/sbin/ipfstat", "/usr/sbin/ipf",
+		"/usr/sbin/useradd", "/usr/sbin/usermod", "/usr/sbin/userdel",
+		"/usr/sbin/groupadd", "/usr/sbin/groupdel",
 	} {
 		if nodes[p] == nil {
 			nodes[p] = &vfs.Node{
@@ -118,7 +151,12 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 	passwdLines = append(passwdLines,
 		"jwalsh:x:1001:10:Jim Walsh:/export/home/jwalsh:/usr/bin/bash",
 		"ops:x:1002:10:Operations:/export/home/ops:/usr/bin/bash",
+		"lchen:x:1003:10:Lin Chen:/export/home/lchen:/usr/bin/bash",
+		"rshaw:x:1004:10:Ray Shaw (offboarded):/export/home/rshaw:/usr/bin/false",
 	)
+	if !strings.Contains(passwdRaw, "\nmysql:") && !strings.HasPrefix(passwdRaw, "mysql:") {
+		passwdLines = append(passwdLines, "mysql:x:70:70:MySQL Reserved UID:/var/mysql:/usr/bin/false")
+	}
 	setFile(nodes, "/etc/passwd", strings.Join(passwdLines, "\n")+"\n", 0o644, "root", "sys", now)
 
 	shadowRaw, err := readBaseNode(nodes, "/etc/shadow")
@@ -131,9 +169,14 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 	shadowLines := filterColonLines(shadowRaw, "jack", "aiuser")
 	// Placeholder SHA-256 crypt-format hashes (never real passwords).
 	shadowLines = append(shadowLines,
-		"jwalsh:$5$Jw92kLmN$x7QpR4tV8wY2zA5bC9dE1fG3hJ6kL0mN2pQ4rS7tU9/:16245::::::",
-		"ops:$5$Op41mNrS$a3BcD6eF9gH2iJ5kL8mN1pQ4rS7tU0vW3xY6zA9bC2/:16245::::::",
+		"jwalsh:$5$Jw92kLmN$x7QpR4tV8wY2zA5bC9dE1fG3hJ6kL0mN2pQ4rS7tU9/:19912::::::",
+		"ops:$5$Op41mNrS$a3BcD6eF9gH2iJ5kL8mN1pQ4rS7tU0vW3xY6zA9bC2/:19984::::::",
+		"lchen:$5$Lc74pQrT$m9NpQ2rS5tU8vW1xY4zA7bC0dE3fG6hI9jK2lM5nO8/:20105::::::",
+		"rshaw:*LK*:19420::::::",
 	)
+	if !strings.Contains(shadowRaw, "\nmysql:") && !strings.HasPrefix(shadowRaw, "mysql:") {
+		shadowLines = append(shadowLines, "mysql:NP:::::::")
+	}
 	setFile(nodes, "/etc/shadow", strings.Join(shadowLines, "\n")+"\n", 0o400, "root", "sys", now)
 
 	groupRaw, err := readBaseNode(nodes, "/etc/group")
@@ -141,13 +184,28 @@ func (e *Env) patchAccounts(nodes map[string]*vfs.Node) error {
 		return err
 	}
 	if groupRaw == "" {
-		groupRaw = "root::0:\nother::1:root\nbin::2:root,daemon\nsys::3:root,bin,adm\nstaff::10:\n"
+		groupRaw = "root::0:\nother::1:root\nbin::2:root,daemon\nsys::3:root,bin,adm\nadm::4:root,adm,daemon\nstaff::10:\nsysadmin::14:\n"
 	}
 	groupLines := filterColonLines(groupRaw, "jack", "aiuser")
+	hasSysadmin := false
+	hasMySQLGrp := false
 	for i, line := range groupLines {
-		if strings.HasPrefix(line, "staff:") {
-			groupLines[i] = "staff::10:jwalsh,ops"
+		switch {
+		case strings.HasPrefix(line, "staff:"):
+			groupLines[i] = "staff::10:jwalsh,ops,lchen"
+		case strings.HasPrefix(line, "sysadmin:"):
+			groupLines[i] = "sysadmin::14:jwalsh,ops"
+			hasSysadmin = true
+		case strings.HasPrefix(line, "mysql:"):
+			hasMySQLGrp = true
+		default:
 		}
+	}
+	if !hasSysadmin {
+		groupLines = append(groupLines, "sysadmin::14:jwalsh,ops")
+	}
+	if !hasMySQLGrp {
+		groupLines = append(groupLines, "mysql::70:")
 	}
 	setFile(nodes, "/etc/group", strings.Join(groupLines, "\n")+"\n", 0o644, "root", "sys", now)
 
@@ -323,6 +381,38 @@ func (e *Env) populateDevices(nodes map[string]*vfs.Node) {
 		setSymlink(nodes, fmt.Sprintf("/dev/dsk/%ss%d", diskLinkBase, i), relBlk, boot)
 		setSymlink(nodes, fmt.Sprintf("/dev/rdsk/%ss%d", diskLinkBase, i), relRaw, boot)
 	}
+
+	// ZFS volume block and raw character device nodes for rpool/dump and rpool/swap.
+	ensureDir(nodes, "/dev/zvol/dsk/rpool", 0o755, "root", "sys", boot)
+	ensureDir(nodes, "/dev/zvol/rdsk/rpool", 0o755, "root", "sys", boot)
+	for _, zv := range []struct {
+		name  string
+		minor int
+	}{
+		{name: "dump", minor: 1},
+		{name: "swap", minor: 2},
+	} {
+		blkDev := fmt.Sprintf("/devices/pseudo/zfs@0:%d", zv.minor)
+		rawDev := blkDev + ",raw"
+		nodes[blkDev] = &vfs.Node{
+			Mode:  fs.ModeDevice | 0o600,
+			Owner: "root",
+			Group: "sys",
+			MTime: boot,
+			Major: 279,
+			Minor: zv.minor,
+		}
+		nodes[rawDev] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+			Owner: "root",
+			Group: "sys",
+			MTime: boot,
+			Major: 279,
+			Minor: zv.minor,
+		}
+		setSymlink(nodes, "/dev/zvol/dsk/rpool/"+zv.name, "../../../.."+blkDev, boot)
+		setSymlink(nodes, "/dev/zvol/rdsk/rpool/"+zv.name, "../../../.."+rawDev, boot)
+	}
 }
 
 // configureHostIdentity writes host-specific files (/etc/hosts, /etc/nodename,
@@ -388,31 +478,53 @@ func (e *Env) configureHostIdentity(nodes map[string]*vfs.Node) error {
 		"-----BEGIN DSA PRIVATE KEY-----\nMIIBuwIBAAKBgQDaekpO7tN1vX6yZ9aB2cD5eF8gH1iJ4kL7mN0oP3qR6sT9uV2w\n-----END DSA PRIVATE KEY-----\n",
 		0o600, "root", "sys", keyTime)
 
+	// Populate /etc/vfstab with system filesystems, swap zvol, and tmpfs /tmp.
+	vfstab := "#device\t\tdevice\t\tmount\t\tFS\tfsck\tmount\tmount\n" +
+		"#to mount\tto fsck\t\tpoint\t\ttype\tpass\tat boot\toptions\n" +
+		"#\n" +
+		"/devices\t-\t\t/devices\tdevfs\t-\tno\t-\n" +
+		"/proc\t\t-\t\t/proc\t\tproc\t-\tno\t-\n" +
+		"ctfs\t\t-\t\t/system/contract\tctfs\t-\tno\t-\n" +
+		"objfs\t\t-\t\t/system/object\tobjfs\t-\tno\t-\n" +
+		"sharefs\t\t-\t\t/etc/dfs/sharetab\tsharefs\t-\tno\t-\n" +
+		"fd\t\t-\t\t/dev/fd\t\tfd\t-\tno\t-\n" +
+		"swap\t\t-\t\t/tmp\t\ttmpfs\t-\tyes\t-\n" +
+		"/dev/zvol/dsk/rpool/swap\t-\t-\tswap\t-\tno\t-\n"
+	setFile(nodes, "/etc/vfstab", vfstab, 0o644, "root", "sys", boot)
+
 	// Populate /etc/mnttab to reflect ZFS root + system mounts.
-	bootSec := boot.Unix()
-	mnttab := fmt.Sprintf(
-		"rpool/ROOT/solaris\t/\tzfs\tdev=2d50002\t%d\n"+
-			"/devices\t/devices\tdevfs\tdev=8400000\t%d\n"+
-			"/dev\t/dev\tdev\tdev=8440000\t%d\n"+
-			"ctfs\t/system/contract\tctfs\tdev=8480001\t%d\n"+
-			"proc\t/proc\tproc\tdev=84c0000\t%d\n"+
-			"mnttab\t/etc/mnttab\tmntfs\tdev=8500001\t%d\n"+
-			"swap\t/system/volatile\ttmpfs\txattr,dev=8540001\t%d\n"+
-			"objfs\t/system/object\tobjfs\tdev=8580001\t%d\n"+
-			"sharefs\t/etc/dfs/sharetab\tsharefs\tdev=85c0001\t%d\n"+
-			"fd\t/dev/fd\tfd\trw,dev=8700001\t%d\n"+
-			"rpool/ROOT/solaris/var\t/var\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50003\t%d\n"+
-			"swap\t/tmp\ttmpfs\txattr,dev=8540002\t%d\n"+
-			"rpool/export\t/export\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50004\t%d\n"+
-			"rpool/export/home\t/export/home\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50005\t%d\n"+
-			"rpool/export/home/jwalsh\t/export/home/jwalsh\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50006\t%d\n"+
-			"rpool/export/home/ops\t/export/home/ops\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50007\t%d\n"+
-			"rpool/zones\t/zones\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50008\t%d\n"+
-			"rpool\t/rpool\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50009\t%d\n",
-		bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec,
-		bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec, bootSec,
-	)
-	setFile(nodes, "/etc/mnttab", mnttab, 0o444, "root", "root", boot)
+	bootSec := strconv.FormatInt(boot.Unix(), 10)
+	mntEntries := []string{
+		"rpool/ROOT/solaris\t/\tzfs\tdev=2d50002",
+		"/devices\t/devices\tdevfs\tdev=8400000",
+		"/dev\t/dev\tdev\tdev=8440000",
+		"ctfs\t/system/contract\tctfs\tdev=8480001",
+		"proc\t/proc\tproc\tdev=84c0000",
+		"mnttab\t/etc/mnttab\tmntfs\tdev=8500001",
+		"swap\t/system/volatile\ttmpfs\txattr,dev=8540001",
+		"objfs\t/system/object\tobjfs\tdev=8580001",
+		"sharefs\t/etc/dfs/sharetab\tsharefs\tdev=85c0001",
+		"fd\t/dev/fd\tfd\trw,dev=8700001",
+		"rpool/ROOT/solaris/var\t/var\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50003",
+		"rpool/VARSHARE\t/var/share\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50004",
+		"swap\t/tmp\ttmpfs\txattr,dev=8540002",
+		"rpool/export\t/export\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50005",
+		"rpool/export/home\t/export/home\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50006",
+		"rpool/export/home/jwalsh\t/export/home/jwalsh\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50007",
+		"rpool/export/home/ops\t/export/home/ops\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50008",
+		"rpool/zones\t/zones\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d50009",
+		"rpool/zones/app01\t/zones/app01\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d5000a",
+		"rpool\t/rpool\tzfs\trw,devices,setuid,nonbmand,exec,rstchown,xattr,atime,dev=2d5000b",
+	}
+	var mnttab strings.Builder
+	for _, entry := range mntEntries {
+		mnttab.WriteString(entry)
+		mnttab.WriteByte('\t')
+		mnttab.WriteString(bootSec)
+		mnttab.WriteByte('\n')
+	}
+	setFile(nodes, "/etc/mnttab", mnttab.String(), 0o444, "root", "root", boot)
+	ensureDir(nodes, "/var/share", 0o755, "root", "sys", boot)
 
 	// Populate /etc/zones/index and zone/pool mountpoints.
 	ensureDir(nodes, "/etc/zones", 0o755, "root", "sys", boot)
@@ -560,7 +672,6 @@ func (e *Env) buildMessagesLog() string {
 	lines := []string{
 		fmt.Sprintf("%s %s genunix: [ID 540533 kern.notice] ^MSunOS Release 5.11 Version 11.2 64-bit", ts(0), h),
 		fmt.Sprintf("%s %s genunix: [ID 139321 kern.notice] Copyright (c) 1983, 2014, Oracle and/or its affiliates. All rights reserved.", ts(0), h),
-		fmt.Sprintf("%s %s unix: [ID 223955 kern.info] x86_feature: none (sun4v SPARC-T4)", ts(1*time.Second), h),
 		fmt.Sprintf("%s %s genunix: [ID 408114 kern.info] /pci@400/pci@2/pci@0/pci@4/scsi@0 (mpt_sas0) online", ts(2*time.Second), h),
 		fmt.Sprintf("%s %s scsi: [ID 583861 kern.info] sd0 at mpt_sas0: target-port 5000cca0163b2d14", ts(3*time.Second), h),
 		fmt.Sprintf("%s %s zfs: [ID 249136 kern.info] imported version 34 pool rpool using 34", ts(4*time.Second), h),

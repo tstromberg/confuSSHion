@@ -12,7 +12,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -271,7 +270,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld",
-		"/home", "/home/fedora", "/home/ops", "/root", "/root/.ssh",
+		"/home", "/home/fedora", "/home/ops", "/home/knovak", "/home/tnguyen", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
@@ -314,14 +313,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname), 0o644)
 	putFile("/etc/resolv.conf", "nameserver 127.0.0.53\nsearch "+e.Config.Domain+"\n", 0o644)
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n", 0o644)
-	putFile("/etc/passwd", "root:x:0:0:root:/root:/bin/bash\n"+
-		"daemon:x:2:2:daemon:/sbin:/sbin/nologin\n"+
-		"nobody:x:65534:65534:Kernel Overflow User:/:/sbin/nologin\n"+
-		"sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/usr/sbin/nologin\n"+
-		"fedora:x:1000:1000:Fedora User:/home/fedora:/bin/bash\n"+
-		"ops:x:1001:1001:Operations:/home/ops:/bin/bash\n", 0o644)
-	putFile("/etc/group", "root:x:0:\nwheel:x:10:fedora,ops\nfedora:x:1000:\nops:x:1001:\n", 0o644)
-	putFile("/etc/shadow", "root:!:20200:0:99999:7:::\nfedora:!:20200:0:99999:7:::\nops:!:20200:0:99999:7:::\n", 0o600)
+	populateAccounts(nodes, now)
 
 	var cpu strings.Builder
 	const amdEpycFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
@@ -390,6 +382,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
 	} {
@@ -397,27 +390,75 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 }
 
+func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
+	put := func(p, body string, mode fs.FileMode) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
+	}
+	const defaultPasswd = "root:x:0:0:Super User:/root:/bin/bash\n" +
+		"bin:x:1:1:bin:/bin:/usr/sbin/nologin\n" +
+		"daemon:x:2:2:daemon:/sbin:/usr/sbin/nologin\n" +
+		"adm:x:3:4:adm:/var/adm:/usr/sbin/nologin\n" +
+		"lp:x:4:7:lp:/var/spool/lpd:/usr/sbin/nologin\n" +
+		"sync:x:5:0:sync:/sbin:/bin/sync\n" +
+		"shutdown:x:6:0:shutdown:/sbin:/sbin/shutdown\n" +
+		"halt:x:7:0:halt:/sbin:/sbin/halt\n" +
+		"mail:x:8:12:mail:/var/spool/mail:/usr/sbin/nologin\n" +
+		"operator:x:11:0:operator:/root:/usr/sbin/nologin\n" +
+		"games:x:12:100:games:/usr/games:/usr/sbin/nologin\n" +
+		"ftp:x:14:50:FTP User:/var/ftp:/usr/sbin/nologin\n" +
+		"nobody:x:65534:65534:Kernel Overflow User:/:/usr/sbin/nologin\n" +
+		"dbus:x:81:81:System message bus:/:/usr/sbin/nologin\n" +
+		"systemd-coredump:x:999:997:systemd Core Dumper:/:/usr/sbin/nologin\n" +
+		"systemd-oom:x:998:996:systemd Userspace OOM Killer:/:/usr/sbin/nologin\n" +
+		"systemd-resolve:x:193:193:systemd Resolver:/:/usr/sbin/nologin\n" +
+		"systemd-timesync:x:997:995:systemd Time Synchronization:/:/usr/sbin/nologin\n" +
+		"polkitd:x:996:994:User for polkitd:/:/usr/sbin/nologin\n" +
+		"tss:x:59:59:Account used for TPM access:/:/usr/sbin/nologin\n" +
+		"chrony:x:995:993:chrony system user:/var/lib/chrony:/usr/sbin/nologin\n" +
+		"cockpit-ws:x:994:992:User for cockpit web service:/nonexistent:/usr/sbin/nologin\n" +
+		"cockpit-wsinstance:x:993:991:User for cockpit-ws instances:/nonexistent:/usr/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"sshd:x:74:74:Privilege-separated SSH:/usr/share/empty.sshd:/usr/sbin/nologin",
+		"mysql:x:27:27:MySQL Server:/var/lib/mysql:/usr/sbin/nologin",
+		"fedora:x:1000:1000:Fedora User:/home/fedora:/bin/bash",
+		"ops:x:1001:1001:Operations:/home/ops:/bin/bash",
+		"knovak:x:1002:1002:Klara Novak:/home/knovak:/bin/bash",
+		"tnguyen:x:1003:1003:Tuan Nguyen (inactive):/home/tnguyen:/usr/sbin/nologin",
+	})
+	put("/etc/passwd", passwd, 0o644)
+
+	const defaultGroup = "root:x:0:\nbin:x:1:\ndaemon:x:2:\nsys:x:3:\nadm:x:4:\ntty:x:5:\ndisk:x:6:\nlp:x:7:\n" +
+		"wheel:x:10:\nmail:x:12:\nftp:x:50:\ntss:x:59:\nsshd:x:74:\ndbus:x:81:\nusers:x:100:\n" +
+		"systemd-journal:x:190:\nchrony:x:993:\npolkitd:x:994:\nnobody:x:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "adm", GID: 4, Members: []string{"ops"}},
+		{Name: "wheel", GID: 10, Members: []string{"fedora", "ops", "knovak"}},
+		{Name: "mysql", GID: 27},
+		{Name: "systemd-journal", GID: 190, Members: []string{"ops", "knovak"}},
+		{Name: "fedora", GID: 1000},
+		{Name: "ops", GID: 1001},
+		{Name: "knovak", GID: 1002},
+		{Name: "tnguyen", GID: 1003},
+	})
+	put("/etc/group", group, 0o644)
+
+	shadow := env.EnsureShadowSync(env.ReadNodeText(nodes["/etc/shadow"]), passwd, map[string]string{
+		"root":    "$y$j9T$B4d8fH2jL6nP0rT4vX8zB1$3aC7eG1iK5mO9qS3uW7yA1cE5gI9kM3oQ7sU1wY5aC9",
+		"fedora":  "$y$j9T$C5e9gI3kM7oQ1sU5wY9aC2$6dF0hJ4lN8pR2tV6xZ0bD4fH8jL2nP6rT0vX4zB8dF2",
+		"ops":     "$y$j9T$D6f0hJ4lN8pR2tV6xZ0bD3$9gI3kM7oQ1sU5wY9aC3eG7iK1mO5qS9uW3yA7cE1gI5",
+		"knovak":  "$y$j9T$E7g1iK5mO9qS3uW7yA1cE4$2jL6nP0rT4vX8zB2dF6hJ0lN4pR8tV2xZ6bD0fH4jL8",
+		"tnguyen": "!$y$j9T$F8h2jL6nP0rT4vX8zB2dF5$5mO9qS3uW7yA1cE5gI9kM3oQ7sU1wY5aC9eG3iK7mO1",
+	}, "!!")
+	put("/etc/shadow", shadow, 0o000)
+
+	for _, u := range []string{"fedora", "ops", "knovak", "tnguyen"} {
+		if n := nodes["/home/"+u]; n != nil {
+			n.Owner, n.Group = u, u
+		}
+	}
+}
+
 func parseUsers(nodes map[string]*vfs.Node) []env.User {
-	n := nodes["/etc/passwd"]
-	if n == nil {
-		return nil
-	}
-	var out []env.User
-	for line := range strings.SplitSeq(string(n.Data), "\n") {
-		f := strings.Split(strings.TrimSpace(line), ":")
-		if len(f) < 7 {
-			continue
-		}
-		uid, err1 := strconv.Atoi(f[2])
-		gid, err2 := strconv.Atoi(f[3])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		grp := f[0]
-		if uid == 0 {
-			grp = "root"
-		}
-		out = append(out, env.User{Name: f[0], Group: grp, Home: f[5], Shell: f[6], UID: uid, GID: gid})
-	}
-	return out
+	return env.ParsePasswdUsers(env.ReadNodeText(nodes["/etc/passwd"]), env.ReadNodeText(nodes["/etc/group"]))
 }

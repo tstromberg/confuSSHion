@@ -17,7 +17,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime.Add(5 * time.Minute)
 	ensureDir(nodes, "/", 0o755, "root", "wheel", now)
 	for _, dir := range []string{
-		"/bin", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh",
+		"/bin", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/mellis",
 		"/mnt", "/root", "/root/.ssh", "/sbin", "/tmp",
 		"/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/sbin", "/usr/share",
 		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
@@ -34,12 +34,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		case "/home/ops/.ssh":
 			mode = 0o700
 			owner, group = "ops", "ops"
+		case "/home/mellis":
+			owner, group = "mellis", "mellis"
 		default:
 		}
 		ensureDir(nodes, dir, mode, owner, group, now)
 	}
 
-	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty", "/dev/console"} {
+	for _, dev := range []string{"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty"} {
 		nodes[dev] = &vfs.Node{
 			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o666,
 			Owner: "root",
@@ -47,6 +49,39 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			MTime: now,
 		}
 	}
+	nodes["/dev/console"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	for _, part := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		nodes["/dev/sd0"+part] = &vfs.Node{
+			Mode:  fs.ModeDevice | 0o640,
+			Owner: "root",
+			Group: "operator",
+			MTime: now,
+		}
+		nodes["/dev/rsd0"+part] = &vfs.Node{
+			Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o640,
+			Owner: "root",
+			Group: "operator",
+			MTime: now,
+		}
+	}
+	nodes["/dev/pci0"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	nodes["/dev/pf"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+		Owner: "root",
+		Group: "wheel",
+		MTime: now,
+	}
+	setFile(nodes, "/var/run/dmesg.boot", dmesgText(), 0o644, "root", "wheel", now)
 
 	setFile(nodes, "/etc/myname", e.Config.Hostname+"."+e.Config.Domain+"\n", 0o644, "root", "wheel", now)
 	setFile(nodes, "/etc/mygate", e.Config.Gateway+"\n", 0o644, "root", "wheel", now)
@@ -80,22 +115,53 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	setFile(nodes, "/etc/motd", e.MOTD, 0o644, "root", "wheel", now)
 	setFile(nodes, "/etc/sysctl.conf", "#net.inet.ip.forwarding=1\n", 0o644, "root", "wheel", now)
 
-	passwd := "root:*:0:0:Charlie &:/root:/bin/ksh\n" +
+	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/ksh\n" +
 		"daemon:*:1:1:The devil himself:/root:/sbin/nologin\n" +
+		"operator:*:2:5:System &:/operator:/sbin/nologin\n" +
+		"bin:*:3:7:Binaries Commands and Source:/:/sbin/nologin\n" +
+		"build:*:21:21:Build user:/var/empty:/sbin/nologin\n" +
 		"_sshd:*:27:27:sshd privsep:/var/empty:/sbin/nologin\n" +
 		"_pflogd:*:64:64:pflogd privsep:/var/empty:/sbin/nologin\n" +
+		"_bgpd:*:75:75:BGP Daemon:/var/empty:/sbin/nologin\n" +
+		"_tcpdump:*:76:76:tcpdump:/var/empty:/sbin/nologin\n" +
+		"_dhcp:*:77:77:DHCP programs:/var/empty:/sbin/nologin\n" +
 		"_syslogd:*:73:73:Syslog Daemon:/var/empty:/sbin/nologin\n" +
 		"_ntp:*:83:83:NTP Daemon:/var/empty:/sbin/nologin\n" +
-		"ops:*:1000:1000:Operations:/home/ops:/bin/ksh\n" +
+		"_smtpd:*:95:95:SMTP Daemon:/var/empty:/sbin/nologin\n" +
+		"_smtpq:*:103:103:SMTPD Queue:/var/empty:/sbin/nologin\n" +
+		"_file:*:104:104:file(1) privsep:/var/empty:/sbin/nologin\n" +
+		"_pkgfetch:*:57:57:pkg_add(1) fetch:/var/empty:/sbin/nologin\n" +
+		"_syspatch:*:112:112:syspatch unprivileged user:/var/empty:/sbin/nologin\n" +
+		"_slaacd:*:115:115:SLAAC Daemon:/var/empty:/sbin/nologin\n" +
+		"_unwind:*:48:48:unwind Daemon:/var/empty:/sbin/nologin\n" +
+		"_acme:*:110:110:acme-client:/var/empty:/sbin/nologin\n" +
 		"nobody:*:32767:32767:Unprivileged user:/nonexistent:/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"ops:*:1000:1000:Operations:/home/ops:/bin/ksh",
+		"mellis:*:1001:1001:Mark Ellis:/home/mellis:/bin/ksh",
+		"backup:*:1002:1002:Offsite Backup:/var/empty:/sbin/nologin",
+	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "wheel", now)
-	setFile(nodes, "/etc/master.passwd",
-		"root:$2b$10$Qk8nP4rS6tV9wX1yZ3aB5cD7eF9gH1jK3lM5nP7qR9sT1uV3wX5yZ::0:0:daemon:0:0:Charlie &:/root:/bin/ksh\n"+
-			"ops:$2b$10$M2oQ4sU6wY8aC0eG2iK4mO6qS8uW0yA2cE4gI6kM8oQ0sU2wY4aC6::0:0:staff:0:0:Operations:/home/ops:/bin/ksh\n",
-		0o600, "root", "wheel", now)
-	setFile(nodes, "/etc/group",
-		"wheel:*:0:root,ops\ndaemon:*:1:daemon\nstaff:*:20:root,ops\n_sshd:*:27:\nops:*:1000:\nnobody:*:32767:\n",
-		0o644, "root", "wheel", now)
+
+	master := env.EnsureMasterPasswdSync(env.ReadNodeText(nodes["/etc/master.passwd"]), passwd, map[string]string{
+		"root":   "$2b$10$Qk8nP4rS6tV9wX1yZ3aB5cD7eF9gH1jK3lM5nP7qR9sT1uV3wX5yZ",
+		"ops":    "$2b$10$M2oQ4sU6wY8aC0eG2iK4mO6qS8uW0yA2cE4gI6kM8oQ0sU2wY4aC6",
+		"mellis": "$2b$10$N4qS6uW8yA0cE2gI4kM6oQ8sU0wY2aC4eG6iK8mO0qS2uW4yA6cE8",
+	})
+	setFile(nodes, "/etc/master.passwd", master, 0o600, "root", "wheel", now)
+
+	const defaultGroup = "wheel:*:0:root\ndaemon:*:1:daemon\nkmem:*:2:root\nsys:*:3:root\ntty:*:4:root\n" +
+		"operator:*:5:root\nbin:*:7:\nstaff:*:20:root\n_sshd:*:27:\n_pflogd:*:64:\n_syslogd:*:73:\n" +
+		"_ntp:*:83:\n_smtpd:*:95:\n_syspatch:*:112:\nnobody:*:32767:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "mellis"}},
+		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops"}},
+		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"root", "ops", "mellis"}},
+		{Name: "ops", Passwd: "*", GID: 1000},
+		{Name: "mellis", Passwd: "*", GID: 1001},
+		{Name: "backup", Passwd: "*", GID: 1002},
+	})
+	setFile(nodes, "/etc/group", group, 0o644, "root", "wheel", now)
 
 	setFile(nodes, "/root/.profile", "export PATH=/sbin:/usr/sbin:/bin:/usr/bin:/usr/local/sbin:/usr/local/bin\n", 0o644, "root", "wheel", now)
 	setFile(nodes, "/home/ops/.profile", "export PS1='\\h\\$ '\n", 0o644, "ops", "ops", now)
@@ -124,7 +190,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "ls", "mkdir", "mv", "ps", "pwd", "rm", "rmdir", "sleep", "tar", "test", "[",
 	}
 	sbinTools := []string{
-		"dmesg", "halt", "ifconfig", "mount", "pfctl", "reboot", "route", "shutdown", "sysctl",
+		"bioctl", "disklabel", "dmesg", "fdisk", "halt", "ifconfig", "mount", "pfctl",
+		"reboot", "route", "shutdown", "swapctl", "sysctl",
 	}
 	usrBinTools := []string{
 		"awk", "basename", "crontab", "cut", "dirname", "doas", "env", "false", "file", "find",
@@ -135,7 +202,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"uname", "uniq", "unzip", "uptime", "vmstat", "w", "wc", "which", "who", "whoami", "logname", "groups", "xargs", "arch",
 	}
 	usrSbinTools := []string{
-		"chown", "cron", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd",
+		"chown", "cron", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd", "usbdevs",
+		"useradd", "adduser", "usermod", "userdel", "userinfo", "user",
+		"groupadd", "groupdel", "groupinfo", "group",
 	}
 	usrLocalBin := []string{"bash", "curl", "screen", "tmux", "wget"}
 

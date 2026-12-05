@@ -39,10 +39,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdTop, "top")
 	reg(cmdDf, "df")
 	reg(cmdMount, "mount")
+	reg(cmdMountvolume, "mountvolume")
 	reg(e.cmdIfconfig, "ifconfig")
 	reg(e.cmdRoute, "route")
 	reg(e.cmdNetstat, "netstat")
 	reg(cmdListdev, "listdev")
+	reg(cmdListusb, "listusb")
+	reg(cmdDriveinfo, "driveinfo")
 	reg(cmdListarea, "listarea")
 	reg(cmdListsem, "listsem")
 	reg(cmdListattr, "listattr")
@@ -52,6 +55,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUptime, "uptime")
 	reg(e.cmdHostname, "hostname")
 	reg(cmdID, "id")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBPasswdOnly, DefaultHome: "/boot/home", DefaultShell: "/bin/bash",
+		DefaultGroup: "users", MinUID: 1000, AllowNonRoot: true,
+	}
+	reg(shell.NewUseraddCmd(uadm), "useradd")
+	reg(shell.NewUsermodCmd(uadm), "usermod")
+	reg(shell.NewUserdelCmd(uadm), "userdel")
+	reg(shell.NewGroupaddCmd(uadm), "groupadd")
 	reg(cmdWho, "who")
 	reg(cmdLs, "ls")
 	reg(cmdStat, "stat")
@@ -255,23 +266,106 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+type haikuMountEntry struct {
+	mount       string
+	fsType      string
+	totalHuman  string
+	freeHuman   string
+	totalBlocks int64
+	freeBlocks  int64
+	flags       string
+	device      string
+}
+
+var haikuMounts = []haikuMountEntry{
+	{mount: "/", fsType: "rootfs", totalHuman: "0 B", freeHuman: "0 B", totalBlocks: 0, freeBlocks: 0, flags: "-M--Q-W", device: ""},
+	{mount: "/dev", fsType: "devfs", totalHuman: "0 B", freeHuman: "0 B", totalBlocks: 0, freeBlocks: 0, flags: "-M--Q-W", device: ""},
+	{
+		mount: "/boot", fsType: "bfs", totalHuman: "64.00 GiB", freeHuman: "51.42 GiB",
+		totalBlocks: 134217728, freeBlocks: 107835560, flags: "AMIPQSW", device: "/dev/disk/scsi/0/0/0/0",
+	},
+	{
+		mount: "/boot/system", fsType: "packagefs", totalHuman: "1.20 GiB", freeHuman: "0 B",
+		totalBlocks: 2516582, freeBlocks: 0, flags: "AM--Q--", device: "",
+	},
+	{
+		mount: "/boot/home/config", fsType: "packagefs", totalHuman: "184.00 MiB", freeHuman: "0 B",
+		totalBlocks: 376832, freeBlocks: 0, flags: "AM--Q--", device: "",
+	},
+}
+
+func resolveHaikuMount(absPath string) haikuMountEntry {
+	best := haikuMounts[0]
+	for _, entry := range haikuMounts[1:] {
+		if absPath == entry.mount || strings.HasPrefix(absPath, entry.mount+"/") {
+			if len(entry.mount) > len(best.mount) {
+				best = entry
+			}
+		}
+	}
+	return best
+}
+
 func cmdDf(_ context.Context, p *shell.Proc) int {
+	blocksMode := false
+	var targets []string
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			if strings.Contains(arg[1:], "b") {
+				blocksMode = true
+			}
+			continue
+		}
+		targets = append(targets, arg)
+	}
+
+	var rows []haikuMountEntry
+	if len(targets) == 0 {
+		rows = haikuMounts
+	} else {
+		for _, tgt := range targets {
+			abs := p.Abs(tgt)
+			if _, err := p.Sh.FS.Stat(abs); err != nil {
+				p.Errorf("df: %s: No such file or directory", tgt)
+				return 1
+			}
+			rows = append(rows, resolveHaikuMount(abs))
+		}
+	}
+
+	if blocksMode {
+		p.Printf("Mount                   Type            Total Blocks  Free Blocks   Flags   Device\n")
+		p.Printf("----------------------- --------------- ------------- ------------- ------- ---------------------\n")
+		for _, r := range rows {
+			p.Printf("%-23s %-15s %13d %13d %-7s %s\n",
+				r.mount, r.fsType, r.totalBlocks, r.freeBlocks, r.flags, r.device)
+		}
+		return 0
+	}
+
 	p.Printf("Mount                   Type            Total     Free      Flags   Device\n")
 	p.Printf("----------------------- --------------- --------- --------- ------- ---------------------\n")
-	p.Printf("/                       rootfs              0 B       0 B   -M--Q-W \n")
-	p.Printf("/dev                    devfs               0 B       0 B   -M--Q-W \n")
-	p.Printf("/boot                   bfs          64.00 GiB 51.42 GiB   AMIPQSW /dev/disk/ahci/0/master/0\n")
-	p.Printf("/boot/system            packagefs     1.20 GiB       0 B   AM--Q-- \n")
-	p.Printf("/boot/home/config       packagefs   184.00 MiB       0 B   AM--Q-- \n")
+	for _, r := range rows {
+		p.Printf("%-23s %-15s %9s %9s %-7s %s\n",
+			r.mount, r.fsType, r.totalHuman, r.freeHuman, r.flags, r.device)
+	}
 	return 0
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
 	p.Printf("rootfs on / (rootfs)\n")
 	p.Printf("devfs on /dev (devfs)\n")
-	p.Printf("/dev/disk/ahci/0/master/0 on /boot (bfs, rw)\n")
+	p.Printf("/dev/disk/scsi/0/0/0/0 on /boot (bfs, rw)\n")
 	p.Printf("packagefs on /boot/system (packagefs, ro)\n")
 	p.Printf("packagefs on /boot/home/config (packagefs, ro)\n")
+	return 0
+}
+
+func cmdMountvolume(_ context.Context, p *shell.Proc) int {
+	p.Printf("Mounted volumes:\n")
+	p.Printf("  /boot                  bfs        64.00 GiB  (51.42 GiB free)  /dev/disk/scsi/0/0/0/0  \"Haiku\"\n")
+	p.Printf("  /boot/system           packagefs   1.20 GiB  (0 B free)        -                       \"system\"\n")
+	p.Printf("  /boot/home/config      packagefs 184.00 MiB  (0 B free)        -                       \"config\"\n")
 	return 0
 }
 
@@ -308,10 +402,46 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 func cmdListdev(_ context.Context, p *shell.Proc) int {
 	p.Printf("device Bridge (Host bridge) [6|0|0]\n  vendor 8086: Intel Corporation\n" +
 		"  device 5914: Xeon E3-1200 v6/7th Gen Core Processor Host Bridge\n\n")
+	p.Printf("device Display controller (VGA compatible controller, VGA controller) [3|0|0]\n  vendor 8086: Intel Corporation\n" +
+		"  device 5917: UHD Graphics 620\n\n")
+	p.Printf("device Serial bus controller (USB controller, XHCI) [12|3|48]\n  vendor 8086: Intel Corporation\n" +
+		"  device 9d2f: Sunrise Point-LP USB 3.0 xHCI Controller\n\n")
+	p.Printf("device Mass storage controller (SATA controller, AHCI 1.0) [1|6|1]\n  vendor 8086: Intel Corporation\n" +
+		"  device 2922: 82801IR/IO/IH (ICH9R/DO/DH) 6 port SATA Controller\n\n")
 	p.Printf("device Network controller (Ethernet controller) [2|0|0]\n  vendor 8086: Intel Corporation\n" +
 		"  device 100e: 82540EM Gigabit Ethernet Controller\n\n")
-	p.Printf("device Mass storage controller (SATA controller, AHCI 1.0) [1|6|1]\n  vendor 8086: Intel Corporation\n" +
-		"  device 2922: 82801IR/IO/IH (ICH9R/DO/DH) 6 port SATA Controller\n")
+	p.Printf("device Bridge (ISA bridge) [6|1|0]\n  vendor 8086: Intel Corporation\n" +
+		"  device 9d4e: Sunrise Point LPC Controller/eSPI Controller\n")
+	return 0
+}
+
+func cmdDriveinfo(_ context.Context, p *shell.Proc) int {
+	target := "/dev/disk/scsi/0/0/0/raw"
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			target = p.Abs(arg)
+			break
+		}
+	}
+	if _, err := p.Sh.FS.Stat(target); err != nil {
+		p.Errorf("driveinfo: cannot open %s: No such file or directory", target)
+		return 1
+	}
+	p.Printf("%s\n"+
+		"\tVendor:       Crucial\n"+
+		"\tProduct:      M4-CT064M4SSD2\n"+
+		"\tRevision:     070H\n"+
+		"\tBlock size:   512 bytes\n"+
+		"\tBlock count:  134217728\n"+
+		"\tCapacity:     64.00 GiB (68719476736 bytes)\n"+
+		"\tRemovable:    no\n"+
+		"\tRead-only:    no\n", target)
+	return 0
+}
+
+func cmdListusb(_ context.Context, p *shell.Proc) int {
+	p.Printf("0000:0000 /dev/bus/usb/0/hub \"Haiku, Inc.\" \"XHCI RootHub\" ver. 0300\n")
+	p.Printf("046d:c52b /dev/bus/usb/0/1 \"Logitech, Inc.\" \"Unifying Receiver\" ver. 0200\n")
 	return 0
 }
 

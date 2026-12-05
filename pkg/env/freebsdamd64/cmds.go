@@ -51,6 +51,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdZpool, "/sbin/zpool")
 	reg(cmdJls, "/usr/sbin/jls")
 	reg(cmdGpart, "/sbin/gpart")
+	reg(cmdGeom, "/sbin/geom")
+	reg(cmdNvmecontrol, "/sbin/nvmecontrol")
+	reg(cmdCamcontrol, "/sbin/camcontrol")
+	reg(cmdSwapinfo, "/usr/sbin/swapinfo")
+	reg(cmdFdisk, "/sbin/fdisk")
 	reg(cmdService, "/usr/sbin/service")
 	reg(cmdPkg, "/usr/sbin/pkg")
 	reg(cmdPfctl, "/sbin/pfctl")
@@ -70,6 +75,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdStat, "/usr/bin/stat")
 	reg(cmdSudo, "/usr/local/bin/sudo")
 	reg(cmdPasswd, "/usr/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
+		HashPrefix: "$6$", GroupPasswd: "*", MinUID: 1001,
+	}
+	reg(shell.NewFreeBSDPwCmd(uadm), "/usr/sbin/pw")
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/adduser")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/rmuser")
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
@@ -208,10 +220,10 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 	order := []string{
 		"kern.ostype", "kern.osrelease", "kern.osrevision", "kern.version",
 		"kern.hostname", "kern.boottime", "kern.vm_guest", "kern.maxfiles",
-		"kern.ipc.somaxconn",
+		"kern.disks", "kern.ipc.somaxconn",
 		"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu",
 		"hw.physmem", "hw.realmem", "hw.usermem", "hw.pagesize", "hw.hv_vendor",
-		"vm.loadavg", "security.jail.jailed", "vfs.zfs.arc.max",
+		"vm.loadavg", "vm.swap_total", "security.jail.jailed", "vfs.zfs.arc.max",
 		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
 	}
 	defaults := map[string]string{
@@ -223,6 +235,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"kern.boottime":            "{ sec = " + strconv.FormatInt(e.BootTime.Unix(), 10) + ", usec = 0 } " + e.BootTime.UTC().Format(time.ANSIC),
 		"kern.vm_guest":            "none",
 		"kern.maxfiles":            "1048576",
+		"kern.disks":               "nvd1 nvd0",
 		"kern.ipc.somaxconn":       "128",
 		"hw.machine":               "amd64",
 		"hw.machine_arch":          "amd64",
@@ -234,6 +247,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.pagesize":              "4096",
 		"hw.hv_vendor":             "",
 		"vm.loadavg":               "{ 0.12 0.15 0.11 }",
+		"vm.swap_total":            "17179869184",
 		"security.jail.jailed":     "0",
 		"vfs.zfs.arc.max":          "25769803776",
 		"net.inet.ip.forwarding":   "0",
@@ -355,7 +369,7 @@ func cmdPciconf(_ context.Context, proc *shell.Proc) int {
 			subclass: "HOST-PCI",
 		},
 		{
-			header:   "nvidia0@pci0:1:0:0:\tclass=0x030200 rev=0xa1 hdr=0x00 vendor=0x10de device=0x27b8 subvendor=0x10de subdevice=0x16da",
+			header:   "vgapci0@pci0:1:0:0:\tclass=0x030200 rev=0xa1 hdr=0x00 vendor=0x10de device=0x27b8 subvendor=0x10de subdevice=0x16da",
 			vendor:   "NVIDIA Corporation",
 			device:   "AD104GL [L4]",
 			class:    "display",
@@ -412,6 +426,7 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 		"nvme0: <Generic NVMe Device> mem 0xd2200000-0xd2203fff at device 0.0 on pci3",
 		"nvd0: <INTEL SSDPE2KX010T8> NVMe namespace",
 		"nvd0: 953869MB (1953525168 512 byte sectors)",
+		"nvme1: <Generic NVMe Device> mem 0xd2300000-0xd2303fff at device 0.0 on pci4",
 		"nvd1: <INTEL SSDPE2KX010T8> NVMe namespace",
 		"nvd1: 953869MB (1953525168 512 byte sectors)",
 		"ZFS filesystem version: 5",
@@ -470,45 +485,8 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdZfs(_ context.Context, p *shell.Proc) int {
-	p.Printf("NAME                 USED  AVAIL  REFER  MOUNTPOINT\n")
-	p.Printf("zroot               14.2G   882G    96K  /zroot\n")
-	p.Printf("zroot/ROOT          4.18G   882G    96K  none\n")
-	p.Printf("zroot/ROOT/default  4.18G   882G  4.18G  /\n")
-	p.Printf("zroot/home          1.24G   882G  1.24G  /home\n")
-	p.Printf("zroot/tmp            184K   882G   184K  /tmp\n")
-	p.Printf("zroot/usr           8.42G   882G    96K  /usr\n")
-	p.Printf("zroot/var            312M   882G    96K  /var\n")
-	p.Printf("zroot/var/log       48.2M   882G  48.2M  /var/log\n")
-	return 0
-}
-
-func cmdZpool(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) > 1 && p.Args[1] == "list" {
-		p.Printf("NAME    SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT\n")
-		p.Printf("zroot   920G  14.2G   906G        -         -     1%%     1%%  1.00x    ONLINE  -\n")
-		return 0
-	}
-	p.Printf("  pool: zroot\n state: ONLINE\n  scan: scrub repaired 0B in 00:01:42 with 0 errors\nconfig:\n\n")
-	p.Printf("\tNAME        STATE     READ WRITE CKSUM\n")
-	p.Printf("\tzroot       ONLINE       0     0     0\n")
-	p.Printf("\t  mirror-0  ONLINE       0     0     0\n")
-	p.Printf("\t    nvd0p3  ONLINE       0     0     0\n")
-	p.Printf("\t    nvd1p3  ONLINE       0     0     0\n\n")
-	p.Printf("errors: No known data errors\n")
-	return 0
-}
-
 func cmdJls(_ context.Context, p *shell.Proc) int {
 	p.Printf("   JID  IP Address      Hostname                      Path\n")
-	return 0
-}
-
-func cmdGpart(_ context.Context, p *shell.Proc) int {
-	p.Printf("=>        40  1953525088  nvd0  GPT  (932G)\n")
-	p.Printf("          40      532480     1  efi  (260M)\n")
-	p.Printf("      532520    16777216     2  freebsd-swap  (8.0G)\n")
-	p.Printf("    17309736  1936215392     3  freebsd-zfs  (923G)\n")
 	return 0
 }
 
@@ -692,7 +670,8 @@ func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("%d processes:  1 running, %d sleeping\n", total, total-1)
 	p.Printf("CPU:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
 	p.Printf("Mem: 842M Active, 2140M Inact, 4120M Wired, 24G Free\n")
-	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n\n")
+	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n")
+	p.Printf("Swap: 16G Total, 16G Free\n\n")
 	p.Printf("  PID USERNAME    THR PRI NICE   SIZE    RES STATE    C   TIME    WCPU COMMAND\n")
 	p.Printf("    1 root          1  20    0    13M  1240K wait     0   0:01   0.00%% init\n")
 	p.Printf("  512 root          1  20    0    14M  3180K select   1   0:04   0.00%% syslogd\n")
@@ -712,25 +691,6 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	p.Printf(" procs    memory    page                       disks     faults       cpu\n")
 	p.Printf(" r  b  w  avm  fre  flt  re  pi  po    fr   sr nv0 nv1   in    sy    cs us sy id\n")
 	p.Printf(" 1  0  0 842M  24G   18   0   0   0    12    0   1   1   64   182   112  0  1 99\n")
-	return 0
-}
-
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	p.Printf("Filesystem          Size    Used   Avail Capacity  Mounted on\n")
-	p.Printf("zroot/ROOT/default  886G    4.2G    882G     0%%    /\n")
-	p.Printf("devfs               1.0K      0B    1.0K     0%%    /dev\n")
-	p.Printf("zroot/tmp           882G    184K    882G     0%%    /tmp\n")
-	p.Printf("zroot/home          883G    1.2G    882G     0%%    /home\n")
-	p.Printf("zroot/var/log       882G     48M    882G     0%%    /var/log\n")
-	return 0
-}
-
-func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("zroot/ROOT/default on / (zfs, local, noatime, nfsv4acls)\n")
-	p.Printf("devfs on /dev (devfs)\n")
-	p.Printf("zroot/tmp on /tmp (zfs, local, noatime, nosuid, nfsv4acls)\n")
-	p.Printf("zroot/home on /home (zfs, local, noatime, nfsv4acls)\n")
-	p.Printf("zroot/var/log on /var/log (zfs, local, noatime, noexec, nosuid, nfsv4acls)\n")
 	return 0
 }
 

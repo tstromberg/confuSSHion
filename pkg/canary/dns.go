@@ -1,23 +1,23 @@
 package canary
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-// DNSTokenDomain is the Canarytokens DNS domain. Any arbitrary subdomain
-// prepended to this domain (e.g. "<role>.<persona>."+DNSTokenDomain) triggers
-// the alert and identifies which persona and decoy file was pivoted from.
-const DNSTokenDomain = "rom4i9sc6lgm7to0yrsojs6fx.canarytokens.com" //nolint:gosec // intentional honeypot DNS canary domain
+const dnsAssetFilename = "dns.domain"
 
 var dnsDecoyMTime = time.Date(2026, 11, 22, 9, 15, 0, 0, time.UTC)
 
-func dnsHost(role, personaTag string) string {
-	return role + "." + personaTag + "." + DNSTokenDomain
+func dnsHost(domain, role, personaTag string) string {
+	return role + "." + personaTag + "." + domain
 }
 
 func putText(dst map[string]*vfs.Node, p, owner, group string, mode fs.FileMode, content string) {
@@ -32,7 +32,78 @@ func putText(dst map[string]*vfs.Node, p, owner, group string, mode fs.FileMode,
 	}
 }
 
-func renderSSHConfig(alias, role, personaTag, user string, port int) string {
+func appendOrPutText(
+	dst map[string]*vfs.Node,
+	base *vfs.Base,
+	p, owner, group string,
+	mode fs.FileMode,
+	addition string,
+) {
+	var existing []byte
+	if cur, ok := dst[p]; ok && cur != nil {
+		existing = cur.Data
+	} else if base != nil {
+		fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+		if st, err := fsys.Stat(p); err == nil && !st.Mode.IsDir() {
+			if raw, readErr := fsys.ReadFile(p); readErr == nil {
+				existing = raw
+				owner = st.Owner
+				group = st.Group
+				mode = st.Mode.Perm()
+			}
+		}
+	}
+	if len(existing) == 0 {
+		putText(dst, p, owner, group, mode, addition)
+		return
+	}
+	if strings.Contains(string(existing), strings.TrimSpace(addition)) {
+		return
+	}
+	var sb strings.Builder
+	sb.Write(existing)
+	if existing[len(existing)-1] != '\n' {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(addition)
+	putText(dst, p, owner, group, mode, sb.String())
+}
+
+// renderAuthorizedKey formats an authentic OpenSSH (or Dropbear) public key
+// entry embedding the DNS canary hostname in both the OpenSSH from="..."
+// restriction (when supported) and the key comment.
+func renderAuthorizedKey(domain, role, personaTag, user string, withFrom, crlf bool) string {
+	host := dnsHost(domain, role, personaTag)
+	// Build a valid-structure wire-encoded ssh-ed25519 blob:
+	// uint32(11) + "ssh-ed25519" + uint32(32) + deterministic 32-byte key.
+	pub := sha256.Sum256([]byte("canary-authkey:" + personaTag + ":" + user + ":" + role))
+	wire := make([]byte, 0, 4+11+4+32)
+	wire = append(wire, 0, 0, 0, 11)
+	wire = append(wire, "ssh-ed25519"...)
+	wire = append(wire, 0, 0, 0, 32)
+	wire = append(wire, pub[:]...)
+	b64 := base64.StdEncoding.EncodeToString(wire)
+
+	nl := "\n"
+	if crlf {
+		nl = "\r\n"
+	}
+	if withFrom {
+		return fmt.Sprintf("from=%q ssh-ed25519 %s %s@%s%s", host, b64, user, host, nl)
+	}
+	return fmt.Sprintf("ssh-ed25519 %s %s@%s%s", b64, user, host, nl)
+}
+
+func renderDNSNetrc(domain, role, personaTag, login, password string, crlf bool) string {
+	nl := "\n"
+	if crlf {
+		nl = "\r\n"
+	}
+	return fmt.Sprintf("machine %s%s  login %s%s  password %s%s",
+		dnsHost(domain, role, personaTag), nl, login, nl, password, nl)
+}
+
+func renderSSHConfig(domain, alias, role, personaTag, user string, port int) string {
 	return fmt.Sprintf(`# Managed by ops — internal jump hosts
 Host %s
     HostName %s
@@ -40,13 +111,17 @@ Host %s
     Port %d
     ServerAliveInterval 60
     IdentityFile ~/.ssh/id_ed25519
-`, alias, dnsHost(role, personaTag), user, port)
+`, alias, dnsHost(domain, role, personaTag), user, port)
 }
 
 func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
+	domain := strings.Trim(loadTextLine(dnsAssetFilename), ".")
+	if domain == "" {
+		return
+	}
 	switch info.Name {
 	case "ubuntu-amd64":
-		cfg := renderSSHConfig("ml-bastion", "bastion", "ubuntu", "mlops", 2222)
+		cfg := renderSSHConfig(domain, "ml-bastion", "bastion", "ubuntu", "mlops", 2222)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/home/mlops/.ssh/config", "mlops", "mlops", 0o600, cfg)
 		putText(dst, "/srv/models/.env", "mlops", "mlops", 0o600, fmt.Sprintf(
@@ -54,37 +129,37 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"MLFLOW_TRACKING_URI=https://%s:8443\n"+
 				"DATABASE_URL=postgres://svc_mlops:M1Ops_Tr3asury_2026!@%s:5432/mlflow?sslmode=require\n"+
 				"MODEL_REGISTRY_HOST=%s\n",
-			dnsHost("mlflow", "ubuntu"),
-			dnsHost("pg-mlops", "ubuntu"),
-			dnsHost("registry", "ubuntu"),
+			dnsHost(domain, "mlflow", "ubuntu"),
+			dnsHost(domain, "pg-mlops", "ubuntu"),
+			dnsHost(domain, "registry", "ubuntu"),
 		))
 
 	case "fedora":
-		cfg := renderSSHConfig("prod-bastion", "bastion", "fedora", "ops", 2222)
+		cfg := renderSSHConfig(domain, "prod-bastion", "bastion", "fedora", "ops", 2222)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
 		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
 			"# Production database & Vault endpoints\n"+
 				"DATABASE_URL=postgres://svc_ledger:L3dger_Pr0d_2026!@%s:5432/ledger?sslmode=require\n"+
 				"VAULT_ADDR=https://%s:8200\n",
-			dnsHost("pg-prod", "fedora"),
-			dnsHost("vault", "fedora"),
+			dnsHost(domain, "pg-prod", "fedora"),
+			dnsHost(domain, "vault", "fedora"),
 		))
 
 	case "debian-riscv":
-		cfg := renderSSHConfig("ci-jump", "ci-jump", "debian", "ops", 22)
+		cfg := renderSSHConfig(domain, "ci-jump", "ci-jump", "debian", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
 		putText(dst, "/home/ops/.env", "ops", "ops", 0o600, fmt.Sprintf(
 			"# RISC-V build runner & staging DB\n"+
 				"DATABASE_URL=postgres://ci_runner:Rv64_Bu1ld_2026!@%s:5432/builds?sslmode=require\n"+
 				"ARTIFACT_UPLOAD_HOST=%s\n",
-			dnsHost("pg-stage", "debian"),
-			dnsHost("artifacts", "debian"),
+			dnsHost(domain, "pg-stage", "debian"),
+			dnsHost(domain, "artifacts", "debian"),
 		))
 
 	case "freebsd-amd64":
-		cfg := renderSSHConfig("dr-bastion", "bastion", "freebsd", "ops", 22)
+		cfg := renderSSHConfig(domain, "dr-bastion", "bastion", "freebsd", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "wheel", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
 		putText(dst, "/home/ops/zfs-replicate.sh", "ops", "ops", 0o755, fmt.Sprintf(
@@ -95,11 +170,11 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"SNAP=\"zroot/data@$(date -u +%%Y%%m%%d)\"\n"+
 				"zfs snapshot \"$SNAP\"\n"+
 				"zfs send -c \"$SNAP\" | ssh \"$TARGET\" zfs recv -F backup/beastie-01\n",
-			dnsHost("zfs-dr", "freebsd"),
+			dnsHost(domain, "zfs-dr", "freebsd"),
 		))
 
 	case "openbsd-arm64":
-		cfg := renderSSHConfig("fw-mgmt", "fw-jump", "openbsd", "ops", 22)
+		cfg := renderSSHConfig(domain, "fw-mgmt", "fw-jump", "openbsd", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "wheel", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
 		putText(dst, "/home/ops/pf-backup.sh", "ops", "ops", 0o755, fmt.Sprintf(
@@ -107,11 +182,11 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"# Archive pf.conf and WireGuard configs to secondary firewall\n"+
 				"set -e\n"+
 				"scp /etc/pf.conf /etc/hostname.* ops@%s:/var/backups/puffy-arm64/\n",
-			dnsHost("fw-backup", "openbsd"),
+			dnsHost(domain, "fw-backup", "openbsd"),
 		))
 
 	case "solaris11":
-		cfg := renderSSHConfig("sparc-jump", "sparc-jump", "solaris", "jwalsh", 22)
+		cfg := renderSSHConfig(domain, "sparc-jump", "sparc-jump", "solaris", "jwalsh", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/export/home/jwalsh/.ssh/config", "jwalsh", "staff", 0o600, cfg)
 		putText(dst, "/export/home/jwalsh/scripts/zfs-offsite.sh", "jwalsh", "staff", 0o755, fmt.Sprintf(
@@ -122,11 +197,11 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"SNAP=\"rpool/export/home@$(date +%%Y%%m%%d)\"\n"+
 				"zfs snapshot \"$SNAP\"\n"+
 				"zfs send \"$SNAP\" | ssh \"jwalsh@${DR_HOST}\" /usr/sbin/zfs recv -F drpool/sparky-t4\n",
-			dnsHost("zfs-dr", "solaris"),
+			dnsHost(domain, "zfs-dr", "solaris"),
 		))
 
 	case "aix":
-		cfg := renderSSHConfig("nim-master", "nim-master", "aix", "ops", 22)
+		cfg := renderSSHConfig(domain, "nim-master", "nim-master", "aix", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "system", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "staff", 0o600, cfg)
 		putText(dst, "/home/ops/mksysb-offsite.sh", "ops", "staff", 0o755, fmt.Sprintf(
@@ -135,11 +210,11 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"NIM_HOST=%s\n"+
 				"/usr/bin/mksysb -i /tmp/p9-lpar01.mksysb\n"+
 				"/usr/bin/scp /tmp/p9-lpar01.mksysb \"nimadm@${NIM_HOST}:/export/mksysb/\"\n",
-			dnsHost("nim-dr", "aix"),
+			dnsHost(domain, "nim-dr", "aix"),
 		))
 
 	case "windows11":
-		cfg := renderSSHConfig("corp-bastion", "win-jump", "windows11", "Administrator", 22)
+		cfg := renderSSHConfig(domain, "corp-bastion", "win-jump", "windows11", "Administrator", 22)
 		putText(dst, "/C/Users/Administrator/.ssh/config", "Administrator", "Administrators", 0o600, cfg)
 		putText(dst, "/C/Users/ops/Documents/db-sync.ps1", "ops", "Administrators", 0o644, fmt.Sprintf(
 			"# Nightly SQL Server ledger export\r\n"+
@@ -148,34 +223,34 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"Invoke-Sqlcmd -ServerInstance $SqlHost -Database Treasury "+
 				"-Query \"EXEC dbo.sp_ExportDaily\" | "+
 				"Export-Csv \"$BackupShare\\daily.csv\" -NoTypeInformation\r\n",
-			dnsHost("sql-prod", "windows11"),
-			dnsHost("smb-dr", "windows11"),
+			dnsHost(domain, "sql-prod", "windows11"),
+			dnsHost(domain, "smb-dr", "windows11"),
 		))
 
 	case "haiku":
-		cfg := renderSSHConfig("haiku-git", "git-mirror", "haiku", "user", 22)
+		cfg := renderSSHConfig(domain, "haiku-git", "git-mirror", "haiku", "user", 22)
 		putText(dst, "/boot/home/config/settings/ssh/config", "user", "root", 0o600, cfg)
 		putText(dst, "/boot/home/.ssh/config", "user", "root", 0o600, cfg)
 
 	case "openwrt":
-		cfg := renderSSHConfig("gw-mgmt", "gw-mgmt", "openwrt", "root", 22)
+		cfg := renderSSHConfig(domain, "gw-mgmt", "gw-mgmt", "openwrt", "root", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/root/backup-upload.sh", "root", "root", 0o755, fmt.Sprintf(
 			"#!/bin/sh\n"+
 				"# Weekly OpenWrt router configuration archive\n"+
 				"sysupgrade -b /tmp/openwrt-backup.tar.gz\n"+
 				"scp /tmp/openwrt-backup.tar.gz backup@%s:/backups/openwrt/\n",
-			dnsHost("cfg-backup", "openwrt"),
+			dnsHost(domain, "cfg-backup", "openwrt"),
 		))
 
 	case "netbsd-vax":
-		cfg := renderSSHConfig("vax-jump", "vax-jump", "netbsd", "root", 22)
+		cfg := renderSSHConfig(domain, "vax-jump", "vax-jump", "netbsd", "root", 22)
 		putText(dst, "/root/.ssh/config", "root", "wheel", 0o600, cfg)
 		putText(dst, "/root/archive-sync.sh", "root", "wheel", 0o755, fmt.Sprintf(
 			"#!/bin/sh\n"+
 				"# Offsite archive of /etc and /var/backups\n"+
 				"tar czf - /etc /var/backups | ssh archive@%s 'cat > /srv/vax/vaxstation-01.tgz'\n",
-			dnsHost("archive", "netbsd"),
+			dnsHost(domain, "archive", "netbsd"),
 		))
 
 	case "plan9":
@@ -183,14 +258,14 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			"# Local Plan 9 network database overrides\n"+
 				"auth=%s authdom=corp.internal\n"+
 				"sys=fs-replica dom=%s\n",
-			dnsHost("auth", "plan9"),
-			dnsHost("fs-replica", "plan9"),
+			dnsHost(domain, "auth", "plan9"),
+			dnsHost(domain, "fs-replica", "plan9"),
 		))
 		putText(dst, "/usr/glenda/bin/rc/sync-fossil", "glenda", "glenda", 0o755, fmt.Sprintf(
 			"#!/bin/rc\n"+
 				"# Sync Fossil/Venti score index to offsite replica\n"+
 				"hget http://%s/fossil/last-score\n",
-			dnsHost("venti", "plan9"),
+			dnsHost(domain, "venti", "plan9"),
 		))
 
 	case "openvms":
@@ -201,8 +276,8 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"$ BACKUP/IMAGE/IGNORE=INTERLOCK DKA0: SYS$SCRATCH:SYS_BACKUP.BCK/SAVE_SET\r\n"+
 				"$ SFTP \"backup@%s\" /BATCHFILE=SYS$MANAGER:PUT_BACKUP.SFTP\r\n"+
 				"$ EXIT\r\n",
-			dnsHost("vms-vault", "openvms"),
-			dnsHost("vms-vault", "openvms"),
+			dnsHost(domain, "vms-vault", "openvms"),
+			dnsHost(domain, "vms-vault", "openvms"),
 		))
 
 	case "ultrix":
@@ -211,9 +286,179 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"# Weekly level-0 dump to remote tape server\n"+
 				"TAPE_HOST=%s\n"+
 				"/etc/dump 0uf \"${TAPE_HOST}:/dev/nrmt0h\" /dev/rrz0a\n",
-			dnsHost("tape-srv", "ultrix"),
+			dnsHost(domain, "tape-srv", "ultrix"),
 		))
 
 	default:
+	}
+
+	addDNSAuthorizedKeys(dst, info, domain)
+	addDNSNetrc(dst, info, domain)
+}
+
+type dnsAuthKeyTarget struct {
+	path     string
+	owner    string
+	group    string
+	role     string
+	tag      string
+	user     string
+	withFrom bool
+	crlf     bool
+}
+
+var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
+	"ubuntu-amd64": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "ubuntu", user: "ops", withFrom: true},
+		{path: "/home/mlops/.ssh/authorized_keys", owner: "mlops", group: "mlops", role: "authkey", tag: "ubuntu", user: "mlops", withFrom: true},
+		{path: "/home/ubuntu/.ssh/authorized_keys", owner: "ubuntu", group: "ubuntu", role: "authkey", tag: "ubuntu", user: "ubuntu", withFrom: true},
+	},
+	"fedora": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "fedora", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "fedora", user: "ops", withFrom: true},
+		{path: "/home/fedora/.ssh/authorized_keys", owner: "fedora", group: "fedora", role: "authkey", tag: "fedora", user: "fedora", withFrom: true},
+	},
+	"debian-riscv": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "debian", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "debian", user: "ci-runner", withFrom: true},
+	},
+	"freebsd-amd64": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "wheel", role: "authkey", tag: "freebsd", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "freebsd", user: "ops", withFrom: true},
+	},
+	"openbsd-arm64": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "wheel", role: "authkey", tag: "openbsd", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "ops", role: "authkey", tag: "openbsd", user: "ops", withFrom: true},
+	},
+	"solaris11": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "solaris", user: "jwalsh", withFrom: true},
+		{
+			path: "/export/home/jwalsh/.ssh/authorized_keys", owner: "jwalsh", group: "staff",
+			role: "authkey", tag: "solaris", user: "jwalsh", withFrom: true,
+		},
+	},
+	"aix": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "system", role: "authkey", tag: "aix", user: "nimadm", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "staff", role: "authkey", tag: "aix", user: "ops", withFrom: true},
+	},
+	"windows11": {
+		{
+			path: "/C/ProgramData/ssh/administrators_authorized_keys", owner: "Administrator", group: "Administrators",
+			role: "authkey", tag: "windows11", user: "Administrator", withFrom: true, crlf: true,
+		},
+		{
+			path: "/C/Users/ops/.ssh/authorized_keys", owner: "ops", group: "Administrators",
+			role: "authkey", tag: "windows11", user: "ops", withFrom: true, crlf: true,
+		},
+	},
+	"haiku": {
+		{
+			path: "/boot/home/config/settings/ssh/authorized_keys", owner: "user", group: "root",
+			role: "authkey", tag: "haiku", user: "user", withFrom: true,
+		},
+		{path: "/boot/home/.ssh/authorized_keys", owner: "user", group: "root", role: "authkey", tag: "haiku", user: "user", withFrom: true},
+	},
+	"openwrt": {
+		// Dropbear uses /etc/dropbear/authorized_keys and does not support OpenSSH from="..." host patterns.
+		{path: "/etc/dropbear/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "openwrt", user: "root", withFrom: false},
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "root", role: "authkey", tag: "openwrt", user: "root", withFrom: false},
+	},
+	"netbsd-vax": {
+		{path: "/root/.ssh/authorized_keys", owner: "root", group: "wheel", role: "authkey", tag: "netbsd", user: "ops", withFrom: true},
+		{path: "/home/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "netbsd", user: "ops", withFrom: true},
+	},
+	"ultrix": {
+		{path: "/usr/users/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "ultrix", user: "ops", withFrom: true},
+	},
+}
+
+func addDNSAuthorizedKeys(dst map[string]*vfs.Node, info env.Info, domain string) {
+	for _, t := range dnsAuthKeyTargets[info.Name] {
+		entry := renderAuthorizedKey(domain, t.role, t.tag, t.user, t.withFrom, t.crlf)
+		appendOrPutText(dst, info.Base, t.path, t.owner, t.group, 0o600, entry)
+	}
+}
+
+type dnsNetrcTarget struct {
+	path     string
+	owner    string
+	group    string
+	role     string
+	tag      string
+	login    string
+	decoyVal string
+	crlf     bool
+}
+
+// dnsNetrcTargets seeds platform-appropriate .netrc / _netrc entries carrying
+// the DNS canary token. Plan 9 (factotum) and OpenVMS (SYS$LOGIN/TCPIP) are
+// omitted because .netrc is not native there; NetBSD/vax and ULTRIX place
+// operator FTP .netrc files in their non-root home directories.
+var dnsNetrcTargets = map[string][]dnsNetrcTarget{
+	"ubuntu-amd64": {
+		{path: "/root/.netrc", owner: "root", group: "root", role: "artifacts", tag: "ubuntu", login: "svc_mlops", decoyVal: "M1Ops_Art1fact_2026!"},
+		{
+			path: "/home/mlops/.netrc", owner: "mlops", group: "mlops",
+			role: "artifacts", tag: "ubuntu", login: "svc_mlops", decoyVal: "M1Ops_Art1fact_2026!",
+		},
+	},
+	"fedora": {
+		{path: "/root/.netrc", owner: "root", group: "root", role: "repo-sync", tag: "fedora", login: "svc_deploy", decoyVal: "F42_D3pl0y_2026!"},
+		{path: "/home/ops/.netrc", owner: "ops", group: "ops", role: "repo-sync", tag: "fedora", login: "svc_deploy", decoyVal: "F42_D3pl0y_2026!"},
+	},
+	"debian-riscv": {
+		{path: "/root/.netrc", owner: "root", group: "root", role: "artifacts", tag: "debian", login: "ci_upload", decoyVal: "Rv64_Upl0ad_2026!"},
+		{path: "/home/ops/.netrc", owner: "ops", group: "ops", role: "artifacts", tag: "debian", login: "ci_upload", decoyVal: "Rv64_Upl0ad_2026!"},
+	},
+	"freebsd-amd64": {
+		{path: "/root/.netrc", owner: "root", group: "wheel", role: "ftp-dr", tag: "freebsd", login: "zfsbackup", decoyVal: "Bsd_DrSync_2026!"},
+		{path: "/home/ops/.netrc", owner: "ops", group: "ops", role: "ftp-dr", tag: "freebsd", login: "zfsbackup", decoyVal: "Bsd_DrSync_2026!"},
+	},
+	"openbsd-arm64": {
+		{path: "/root/.netrc", owner: "root", group: "wheel", role: "ftp-cfg", tag: "openbsd", login: "fwbackup", decoyVal: "Pf_B4ckup_2026!"},
+		{path: "/home/ops/.netrc", owner: "ops", group: "ops", role: "ftp-cfg", tag: "openbsd", login: "fwbackup", decoyVal: "Pf_B4ckup_2026!"},
+	},
+	"solaris11": {
+		{path: "/root/.netrc", owner: "root", group: "root", role: "ftp-dr", tag: "solaris", login: "jwalsh", decoyVal: "Sp4rc_Dr_2026!"},
+		{
+			path: "/export/home/jwalsh/.netrc", owner: "jwalsh", group: "staff",
+			role: "ftp-dr", tag: "solaris", login: "jwalsh", decoyVal: "Sp4rc_Dr_2026!",
+		},
+	},
+	"aix": {
+		{path: "/root/.netrc", owner: "root", group: "system", role: "ftp-nim", tag: "aix", login: "nimadm", decoyVal: "Aix_N1m_2026!"},
+		{path: "/home/ops/.netrc", owner: "ops", group: "staff", role: "ftp-nim", tag: "aix", login: "nimadm", decoyVal: "Aix_N1m_2026!"},
+	},
+	"windows11": {
+		{
+			path: "/C/Users/Administrator/_netrc", owner: "Administrator", group: "Administrators",
+			role: "artifacts", tag: "windows11", login: "svc_render", decoyVal: "W1n_R3nder_2026!", crlf: true,
+		},
+		{
+			path: "/C/Users/ops/_netrc", owner: "ops", group: "Administrators",
+			role: "artifacts", tag: "windows11", login: "svc_render", decoyVal: "W1n_R3nder_2026!", crlf: true,
+		},
+	},
+	"haiku": {
+		{path: "/boot/home/.netrc", owner: "user", group: "root", role: "pkg-mirror", tag: "haiku", login: "hpkg_sync", decoyVal: "H4iku_Pkg_2026!"},
+	},
+	"openwrt": {
+		{path: "/root/.netrc", owner: "root", group: "root", role: "ftp-cfg", tag: "openwrt", login: "gwbackup", decoyVal: "Wrt_Cfg_2026!"},
+	},
+	"netbsd-vax": {
+		{path: "/home/ops/.netrc", owner: "ops", group: "users", role: "ftp-archive", tag: "netbsd", login: "vaxarch", decoyVal: "Vax_Arch_2026!"},
+	},
+	"ultrix": {
+		{
+			path: "/usr/users/ops/.netrc", owner: "ops", group: "users",
+			role: "ftp-archive", tag: "ultrix", login: "decops", decoyVal: "Ultrix_Tape_94!",
+		},
+	},
+}
+
+func addDNSNetrc(dst map[string]*vfs.Node, info env.Info, domain string) {
+	for _, t := range dnsNetrcTargets[info.Name] {
+		stanza := renderDNSNetrc(domain, t.role, t.tag, t.login, t.decoyVal, t.crlf)
+		appendOrPutText(dst, info.Base, t.path, t.owner, t.group, 0o600, stanza)
 	}
 }

@@ -88,6 +88,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
+		HashPrefix: "$y$j9T$", ShadowGroup: "root", MinUID: 1000,
+	}
+	reg(shell.NewUseraddCmd(uadm),
+		"/usr/bin/useradd", "/usr/sbin/useradd", "/sbin/useradd",
+		"/usr/bin/adduser", "/usr/sbin/adduser", "/sbin/adduser")
+	reg(shell.NewUsermodCmd(uadm), "/usr/bin/usermod", "/usr/sbin/usermod", "/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/bin/userdel", "/usr/sbin/userdel", "/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm),
+		"/usr/bin/groupadd", "/usr/sbin/groupadd", "/sbin/groupadd",
+		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
+	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd")
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo")
 	reg(cmdPower, "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",

@@ -35,6 +35,18 @@ func (e *Env) defaultInterfaces() []Interface {
 func defaultMounts() []MountInfo {
 	return []MountInfo{
 		{
+			Device:     "sysfs",
+			Mountpoint: "/sys",
+			FSType:     "sysfs",
+			Options:    "rw,nosuid,nodev,noexec,relatime",
+		},
+		{
+			Device:     "proc",
+			Mountpoint: "/proc",
+			FSType:     "proc",
+			Options:    "rw,nosuid,nodev,noexec,relatime",
+		},
+		{
 			Device:     "/dev/mmcblk0p2",
 			Mountpoint: "/",
 			FSType:     "ext4",
@@ -51,6 +63,12 @@ func defaultMounts() []MountInfo {
 			SizeKB:     4001200,
 			UsedKB:     0,
 			AvailKB:    4001200,
+		},
+		{
+			Device:     "devpts",
+			Mountpoint: "/dev/pts",
+			FSType:     "devpts",
+			Options:    "rw,nosuid,noexec,relatime,gid=5,mode=620,ptmxmode=000",
 		},
 		{
 			Device:     "tmpfs",
@@ -85,8 +103,8 @@ func defaultMounts() []MountInfo {
 			FSType:     "ext4",
 			Options:    "rw,noatime",
 			SizeKB:     245981184,
-			UsedKB:     64219008,
-			AvailKB:    169214020,
+			UsedKB:     59244544,
+			AvailKB:    168820736,
 		},
 		{
 			Device:     "tmpfs",
@@ -97,6 +115,110 @@ func defaultMounts() []MountInfo {
 			UsedKB:     128,
 			AvailKB:    4029076,
 		},
+	}
+}
+
+func defaultDisks() []DiskDevice {
+	return []DiskDevice{
+		{
+			Name:      "mmcblk0",
+			DevPath:   "/dev/mmcblk0",
+			Model:     "DA4064",
+			DiskID:    "10A2B3C4-5D6E-4F7A-8B9C-0D1E2F3A4B00",
+			Type:      "disk",
+			SizeHuman: "58.2G",
+			FdiskSize: "58.24 GiB",
+			SizeBytes: 62537072640,
+			Sectors:   122142720,
+			Major:     179,
+			Minor:     0,
+			IsDisk:    true,
+		},
+		{
+			Name:        "mmcblk0p1",
+			DevPath:     "/dev/mmcblk0p1",
+			Parent:      "mmcblk0",
+			FSType:      "ext4",
+			UUID:        "41e9a812-30f1-4c2b-9d1a-61e04b8c12a0",
+			PartUUID:    "10a2b3c4-5d6e-4f7a-8b9c-0d1e2f3a4b01",
+			Type:        "part",
+			PartType:    "Linux filesystem",
+			Mountpoint:  "/boot",
+			SizeHuman:   "512M",
+			FSAvail:     "369M",
+			FSUsePct:    "20%",
+			BlockSize:   "4096",
+			SizeBytes:   536870912,
+			StartSector: 2048,
+			EndSector:   1050623,
+			Sectors:     1048576,
+			Major:       179,
+			Minor:       1,
+		},
+		{
+			Name:        "mmcblk0p2",
+			DevPath:     "/dev/mmcblk0p2",
+			Parent:      "mmcblk0",
+			FSType:      "ext4",
+			UUID:        "8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204",
+			PartUUID:    "10a2b3c4-5d6e-4f7a-8b9c-0d1e2f3a4b02",
+			Type:        "part",
+			PartType:    "Linux filesystem",
+			Mountpoint:  "/",
+			SizeHuman:   "57.7G",
+			FSAvail:     "46G",
+			FSUsePct:    "16%",
+			BlockSize:   "4096",
+			SizeBytes:   61998104576,
+			StartSector: 1050624,
+			EndSector:   122140671,
+			Sectors:     121090048,
+			Major:       179,
+			Minor:       2,
+		},
+		{
+			Name:      "nvme0n1",
+			DevPath:   "/dev/nvme0n1",
+			Model:     "SAMSUNG MZVLB256HAHQ-00000",
+			DiskID:    "20B3C4D5-6E7F-4A8B-9C0D-1E2F3A4B5C00",
+			Type:      "disk",
+			SizeHuman: "238.5G",
+			FdiskSize: "238.47 GiB",
+			SizeBytes: 256060514304,
+			Sectors:   500118192,
+			Major:     259,
+			Minor:     0,
+			IsDisk:    true,
+		},
+		{
+			Name:        "nvme0n1p1",
+			DevPath:     "/dev/nvme0n1p1",
+			Parent:      "nvme0n1",
+			FSType:      "ext4",
+			UUID:        "c21b09e2-4a91-428d-8e5c-9410a28f0b17",
+			PartUUID:    "20b3c4d5-6e7f-4a8b-9c0d-1e2f3a4b5c01",
+			Type:        "part",
+			PartType:    "Linux filesystem",
+			Mountpoint:  "/srv/build",
+			SizeHuman:   "238.5G",
+			FSAvail:     "161G",
+			FSUsePct:    "26%",
+			BlockSize:   "4096",
+			SizeBytes:   256059113472,
+			StartSector: 2048,
+			EndSector:   500117503,
+			Sectors:     500115456,
+			Major:       259,
+			Minor:       1,
+		},
+	}
+}
+
+func defaultUSB() []string {
+	return []string{
+		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
+		"Bus 001 Device 002: ID 2109:3431 VIA Labs, Inc. Hub",
+		"Bus 002 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub",
 	}
 }
 

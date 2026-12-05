@@ -24,7 +24,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/boot/system/packages", "/boot/system/preferences", "/boot/system/servers",
 		"/boot/system/settings", "/boot/system/settings/etc", "/boot/system/settings/network",
 		"/boot/system/settings/ssh", "/boot/system/var", "/boot/system/var/empty",
-		"/boot/system/var/log", "/dev", "/dev/disk", "/dev/net",
+		"/boot/system/var/log", "/dev", "/dev/bus", "/dev/bus/pci", "/dev/bus/usb",
+		"/dev/bus/usb/0", "/dev/disk", "/dev/disk/scsi", "/dev/disk/scsi/0",
+		"/dev/disk/scsi/0/0", "/dev/disk/scsi/0/0/0", "/dev/net", "/dev/net/ipro1000",
 	} {
 		mode := fs.FileMode(0o755)
 		if dir == "/boot/system/cache/tmp" {
@@ -58,13 +60,34 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			MTime: now,
 		}
 	}
+	for _, dev := range []string{"/dev/disk/scsi/0/0/0/raw", "/dev/disk/scsi/0/0/0/0"} {
+		nodes[dev] = &vfs.Node{
+			Mode:  fs.ModeDevice | 0o600,
+			Owner: "user",
+			Group: "root",
+			MTime: now,
+		}
+	}
+	nodes["/dev/net/ipro1000/0"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o600,
+		Owner: "user",
+		Group: "root",
+		MTime: now,
+	}
+	nodes["/dev/bus/usb/0/hub"] = &vfs.Node{
+		Mode:  fs.ModeDevice | fs.ModeCharDevice | 0o644,
+		Owner: "user",
+		Group: "root",
+		MTime: now,
+	}
 
 	setFile(nodes, "/boot/system/settings/etc/passwd",
 		"user:x:0:0:Baron Arnold:/boot/home:/bin/bash\n"+
-			"sshd:x:27:27:sshd privilege separation:/boot/system/var/empty:/bin/false\n",
+			"sshd:x:27:27:sshd privilege separation:/boot/system/var/empty:/bin/false\n"+
+			"nobody:x:65534:65534:Nobody:/nonexistent:/bin/false\n",
 		0o644, now)
 	setFile(nodes, "/boot/system/settings/etc/group",
-		"root:x:0:user\nsshd:x:27:sshd\n", 0o644, now)
+		"root:x:0:user\nsshd:x:27:sshd\nusers:x:100:user\nnobody:x:65534:\n", 0o644, now)
 	setFile(nodes, "/boot/system/settings/etc/hosts",
 		fmt.Sprintf("127.0.0.1\tlocalhost\n%s\t%s %s.%s\n::1\t\tlocalhost\n",
 			e.Config.IPv4, e.Config.Hostname, e.Config.Hostname, e.Config.Domain),
@@ -88,6 +111,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		fmt.Sprintf("KERN: Welcome to kernel debugger output!\n"+
 			"KERN: Haiku revision: %s, debug level: 0\n"+
 			"KERN: CPU 0: type 0 family 6 extended_family 0 model 142 stepping 10, Intel(R) Core(TM) i5-8250U\n"+
+			"KERN: ahci: port 0: SATA device detected (3.0 Gbps)\n"+
+			"KERN: scsi_disk: /dev/disk/scsi/0/0/0/raw: Crucial M4-CT064M4SSD2, 64.00 GiB (134217728 blocks of 512 bytes)\n"+
+			"KERN: bfs: mounted \"Haiku\" (/dev/disk/scsi/0/0/0/0) at /boot (64.00 GiB, 2048 byte blocks)\n"+
 			"KERN: net_server: interface /dev/net/ipro1000/0 configured with %s/%s\n"+
 			"DAEMON 'sshd': Server listening on 0.0.0.0 port 22.\n",
 			kernelRevision, e.Config.IPv4, e.Config.Netmask),
@@ -110,10 +136,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq",
 		"cut", "tr", "sed", "awk", "date", "whoami", "logname", "groups", "crontab",
 		"man", "apropos", "whatis",
-		"uname", "sysinfo", "pkgman", "ps", "top", "df", "mount", "ifconfig", "route",
-		"netstat", "listdev", "listarea", "listsem", "listattr", "catattr",
+		"uname", "sysinfo", "pkgman", "ps", "top", "df", "mount", "mountvolume", "ifconfig", "route",
+		"netstat", "listdev", "listusb", "driveinfo", "listarea", "listsem", "listattr", "catattr",
 		"lsindex", "query", "uptime", "hostname", "id", "who", "ls", "stat",
 		"shutdown", "reboot", "wget", "curl", "scp", "ssh", "sshd", "telnet", "nc",
+		"useradd", "usermod", "userdel", "groupadd",
 	}
 	for _, name := range tools {
 		p := "/boot/system/bin/" + name

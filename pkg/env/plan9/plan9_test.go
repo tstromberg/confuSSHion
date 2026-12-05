@@ -94,3 +94,73 @@ func TestPlan9RCShell(t *testing.T) {
 		}
 	}
 }
+
+func TestPlan9DiskDeviceAndMemoryConsistency(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "glenda", Group: "sys"}
+	run := func(cmd string) (code int, stdout, stderr string) {
+		var outBuf, errBuf bytes.Buffer
+		code = e.RunExec(context.Background(), env.ExecRequest{
+			FS: fsys, Home: "/usr/glenda", Cmd: cmd,
+			Stdin: strings.NewReader(""), Stdout: &outBuf, Stderr: &errBuf,
+		})
+		return code, outBuf.String(), errBuf.String()
+	}
+
+	// Verify VFS disk, PCI, and network files exist.
+	for _, p := range []string{
+		"/dev/sdctl",
+		"/dev/sdE0/ctl", "/dev/sdE0/data", "/dev/sdE0/plan9",
+		"/dev/sdE0/9fat", "/dev/sdE0/nvram", "/dev/sdE0/fscache", "/dev/sdE0/fsworm", "/dev/sdE0/other",
+		"/net/ether0/addr", "/net/ether0/stats", "/net/ether0/ifstats",
+		"/dev/pci",
+	} {
+		if _, statErr := fsys.Stat(p); statErr != nil {
+			t.Errorf("missing expected Plan 9 file %s: %v", p, statErr)
+		}
+	}
+
+	// Verify /dev/swap memory math matches sysinfo (4096M = 4294967296 bytes, 12840 + 1035736 = 1048576 pages).
+	code, swapOut, _ := run("cat /dev/swap")
+	if code != 0 {
+		t.Fatalf("cat /dev/swap failed: code=%d", code)
+	}
+	for _, want := range []string{"4294967296 memory", "4096 pagesize", "12840 kernel", "48210/1035736 user"} {
+		if !strings.Contains(swapOut, want) {
+			t.Errorf("/dev/swap missing %q:\n%s", want, swapOut)
+		}
+	}
+
+	cases := []struct {
+		cmd   string
+		wants []string
+	}{
+		{"cat /dev/drivers", []string{"#$", "pci", "#u", "usb", "#S", "#l"}},
+		{"cat /dev/kprint", []string{"ether0: virtio", "sdE0: ahci"}},
+		{"cat /dev/sdE0/ctl", []string{"geometry 67108864 512", "part fscache 206849 8595457", "part fsworm 8595457 58927105"}},
+		{"cat /net/ether0/ifstats", []string{"type: virtio", "link: up"}},
+		{"cat /rc/bin/sysinfo", []string{"memory: 4096M", "/amd64/9pc64", "10.9.9.9"}},
+		{"ns", []string{"#e /env", "#S /dev", "#l /net"}},
+		{"cat /lib/namespace", []string{"#e /env", "#S /dev", "#l /net"}},
+		{"pci", []string{"1af4/1000", "8086/2922"}},
+		{"pci -v", []string{"Virtio network device", "AHCI mode"}},
+		{"disk/fdisk -p /dev/sdE0/data", []string{"part plan9 2048 67108864"}},
+		{"disk/prep -p /dev/sdE0/plan9", []string{"part 9fat 0 204800", "part nvram 204800 204801", "part fscache 204801 8593409", "part fsworm 8593409 58925057", "part other 58925057 67106816"}},
+		{"disk/parts", []string{"/dev/sdE0/data 0 67108864", "/dev/sdE0/fscache 206849 8595457"}},
+		{"df", []string{"/dev/sdE0/fscache", "4194304K total", "/dev/sdE0/fsworm", "25165824K total", "/dev/sdE0/other"}},
+	}
+	for _, tc := range cases {
+		c, out, errOut := run(tc.cmd)
+		if c != 0 {
+			t.Errorf("%q failed: code=%d err=%q out=%q", tc.cmd, c, errOut, out)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q stdout missing %q:\n%s", tc.cmd, want, out)
+			}
+		}
+	}
+}

@@ -81,6 +81,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Admin & transfers.
 	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/bin/chpasswd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/ash",
+		HashPrefix: "$5$", MinUID: 1000,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd", "/usr/sbin/adduser", "/bin/adduser")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel", "/usr/sbin/deluser", "/bin/deluser")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/addgroup", "/usr/sbin/groupdel")
 	reg(cmdPower, "/sbin/reboot", "/sbin/poweroff", "/sbin/halt")
 
 	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget", CurlUA: "curl/8.10.1"}

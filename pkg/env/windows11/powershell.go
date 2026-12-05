@@ -150,18 +150,21 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "get-service", "gsv":
 		return s.cmdSC(append([]string{"query"}, args[1:]...), stdout, stderr)
 	case "get-psdrive", "gdr":
-		wprintf(stdout, "\r\nName           Used (GB)     Free (GB) Provider      Root"+
-			"                                               CurrentLocation\r\n"+
-			"----           ---------     --------- --------      ----"+
-			"                                               ---------------\r\n"+
-			"C                  84.12        176.61 FileSystem    C:\\"+
-			"                                                Users\\Administrator\r\n"+
-			"Z                   1.42        248.58 FileSystem    %s\r\n\r\n", canary.WebDAVWinUNC)
-		return 0
+		return s.psGetPSDrive(args[1:], stdout)
+	case "get-disk":
+		return s.psGetDisk(stdout)
+	case "get-physicaldisk":
+		return s.psGetPhysicalDisk(stdout)
+	case "get-partition":
+		return s.psGetPartition(args[1:], stdout)
+	case "get-volume":
+		return s.psGetVolume(args[1:], stdout)
 	case "get-smbmapping":
-		wprintf(stdout, "\r\nStatus Local Path Remote Path\r\n"+
-			"------ ---------- -----------\r\n"+
-			"OK     Z:         %s\r\n\r\n", canary.WebDAVWinUNC)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\nStatus Local Path Remote Path\r\n"+
+				"------ ---------- -----------\r\n"+
+				"OK     Z:         %s\r\n\r\n", dav.WinUNC)
+		}
 		return 0
 	case "get-itemproperty", "gp":
 		return s.psGetItemProperty(args[1:], stdout)
@@ -171,6 +174,20 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 		return s.psInvokeWebRequest(ctx, args[1:], stdout, stderr)
 	case "start-process", "saps", "start":
 		return s.psStartProcess(args[1:])
+	case "new-localuser":
+		return s.psNewLocalUser(args[1:], stdout, stderr)
+	case "get-localuser":
+		return s.psGetLocalUser(args[1:], stdout, stderr)
+	case "remove-localuser":
+		return s.psRemoveLocalUser(args[1:], stderr)
+	case "add-localgroupmember":
+		return s.psModifyLocalGroupMember(true, args[1:], stderr)
+	case "remove-localgroupmember":
+		return s.psModifyLocalGroupMember(false, args[1:], stderr)
+	case "get-localgroupmember":
+		return s.psGetLocalGroupMember(args[1:], stdout)
+	case "get-localgroup":
+		return s.cmdNetLocalgroup(nil, stdout, stderr)
 	case "nvidia-smi":
 		return s.cmdNvidiaSMI(ctx, args, stdout, stderr)
 	default:
@@ -268,19 +285,181 @@ func (*cmdSession) psGetItemProperty(args []string, stdout io.Writer) int {
 			"PSPath               : Microsoft.PowerShell.Core\\Registry::HKEY_LOCAL_MACHINE\\"+
 			"SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters\r\n\r\n")
 	case strings.Contains(joined, "mountpoints2"):
-		wprintf(stdout, "\r\n_LabelFromReg : DocVault Storage\r\n"+
-			"PSPath        : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\"+
-			"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n\r\n",
-			canary.WebDAVHost)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\n_LabelFromReg : DocVault Storage\r\n"+
+				"PSPath        : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\"+
+				"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n\r\n",
+				dav.Host)
+		}
 	default:
-		wprintf(stdout, "\r\nRemotePath     : %s\r\n"+
-			"UserName       : %s\r\n"+
-			"ProviderName   : Web Client Network\r\n"+
-			"ProviderType   : 3014656\r\n"+
-			"ConnectionType : 1\r\n"+
-			"PSPath         : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\Network\\Z\r\n\r\n",
-			canary.WebDAVWinUNC, canary.WebDAVUser)
+		if dav, ok := canary.WebDAV(); ok {
+			wprintf(stdout, "\r\nRemotePath     : %s\r\n"+
+				"UserName       : %s\r\n"+
+				"ProviderName   : Web Client Network\r\n"+
+				"ProviderType   : 3014656\r\n"+
+				"ConnectionType : 1\r\n"+
+				"PSPath         : Microsoft.PowerShell.Core\\Registry::HKEY_CURRENT_USER\\Network\\Z\r\n\r\n",
+				dav.WinUNC, dav.User)
+		}
 	}
+	return 0
+}
+
+type psDriveEntry struct {
+	name     string
+	used     string
+	free     string
+	provider string
+	root     string
+	curLoc   string
+}
+
+func (s *cmdSession) psGetPSDrive(args []string, stdout io.Writer) int {
+	var filterProvider, filterName string
+	for i := 0; i < len(args); i++ {
+		low := strings.ToLower(args[i])
+		switch low {
+		case "-psprovider":
+			if i+1 < len(args) {
+				filterProvider = args[i+1]
+				i++
+			}
+		case "-name":
+			if i+1 < len(args) {
+				filterName = strings.TrimSuffix(args[i+1], ":")
+				i++
+			}
+		default:
+			if !strings.HasPrefix(low, "-") && filterName == "" {
+				filterName = strings.TrimSuffix(args[i], ":")
+			}
+		}
+	}
+
+	curLoc := strings.TrimPrefix(vfsToWin(s.cwd), `C:\`)
+	cUsedGB := fmt.Sprintf("%.2f", float64(cUsedBytes)/float64(1<<30))
+	cFreeGB := fmt.Sprintf("%.2f", float64(cFreeBytes)/float64(1<<30))
+
+	drives := []psDriveEntry{
+		{name: "Alias", provider: "Alias"},
+		{name: "C", used: cUsedGB, free: cFreeGB, provider: "FileSystem", root: `C:\`, curLoc: curLoc},
+		{name: "Cert", provider: "Certificate", root: `\`},
+		{name: "Env", provider: "Environment"},
+		{name: "Function", provider: "Function"},
+		{name: "HKCU", provider: "Registry", root: "HKEY_CURRENT_USER"},
+		{name: "HKLM", provider: "Registry", root: "HKEY_LOCAL_MACHINE"},
+		{name: "Variable", provider: "Variable"},
+		{name: "WSMan", provider: "WSMan"},
+	}
+	if dav, ok := canary.WebDAV(); ok {
+		zUsedGB := fmt.Sprintf("%.2f", float64(zUsedBytes)/float64(1<<30))
+		zFreeGB := fmt.Sprintf("%.2f", float64(zFreeBytes)/float64(1<<30))
+		drives = append(drives, psDriveEntry{
+			name: "Z", used: zUsedGB, free: zFreeGB, provider: "FileSystem", root: dav.WinUNC,
+		})
+	}
+
+	wprint(stdout, "\r\nName           Used (GB)     Free (GB) Provider      Root"+
+		"                                               CurrentLocation\r\n"+
+		"----           ---------     --------- --------      ----"+
+		"                                               ---------------\r\n")
+	for _, d := range drives {
+		if filterProvider != "" && !strings.EqualFold(d.provider, filterProvider) {
+			continue
+		}
+		if filterName != "" && !strings.EqualFold(d.name, filterName) {
+			continue
+		}
+		if d.curLoc != "" {
+			wprintf(stdout, "%-14s %9s %13s %-13s %-50s %s\r\n",
+				d.name, d.used, d.free, d.provider, d.root, d.curLoc)
+		} else {
+			wprintf(stdout, "%-14s %9s %13s %-13s %s\r\n",
+				d.name, d.used, d.free, d.provider, d.root)
+		}
+	}
+	wprint(stdout, "\r\n")
+	return 0
+}
+
+func (*cmdSession) psGetDisk(stdout io.Writer) int {
+	diskGB := float64(diskSizeBytes) / float64(1<<30)
+	wprintf(stdout, "\r\nNumber Friendly Name                            Serial Number                    "+
+		"HealthStatus         OperationalStatus      Total Size Partition\r\n"+
+		"                                                                                 "+
+		"                                                      Style\r\n"+
+		"------ -------------                            -------------                    "+
+		"------------         -----------------      ---------- ----------\r\n"+
+		"0      %-40s %-32s Healthy              Online                  %6.2f GB GPT\r\n\r\n",
+		diskModel, diskSerial, diskGB)
+	return 0
+}
+
+func (*cmdSession) psGetPhysicalDisk(stdout io.Writer) int {
+	diskGB := float64(diskSizeBytes) / float64(1<<30)
+	wprintf(stdout, "\r\nNumber FriendlyName            SerialNumber    MediaType CanPool "+
+		"OperationalStatus HealthStatus Usage            Size\r\n"+
+		"------ ------------            ------------    --------- ------- "+
+		"----------------- ------------ -----            ----\r\n"+
+		"0      %-23s %-15s SSD       False   OK                Healthy      Auto-Select %6.2f GB\r\n\r\n",
+		diskModel, diskSerial, diskGB)
+	return 0
+}
+
+func (*cmdSession) psGetPartition(args []string, stdout io.Writer) int {
+	var filterDrive string
+	for i := 0; i < len(args); i++ {
+		if strings.EqualFold(args[i], "-driveletter") && i+1 < len(args) {
+			filterDrive = strings.ToUpper(strings.TrimSuffix(args[i+1], ":"))
+			i++
+		}
+	}
+	cPartGB := float64(cPartSizeBytes) / float64(1<<30)
+	wprint(stdout, "\r\n\r\n   DiskPath: \\\\?\\scsi#disk&ven_nvme&prod_samsung_ssd_990"+
+		"#5&2a4c1b0e&0&000000#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}\r\n\r\n"+
+		"PartitionNumber  DriveLetter Offset                                        Size Type\r\n"+
+		"---------------  ----------- ------                                        ---- ----\r\n")
+	if filterDrive == "" {
+		wprintf(stdout, "%-16d %-11s %-35d %14s %s\r\n", 1, "", efiOffsetBytes, "100 MB", "System")
+	}
+	if filterDrive == "" || filterDrive == "C" {
+		wprintf(stdout, "%-16d %-11s %-35d %11.2f GB %s\r\n", 2, "C", cOffsetBytes, cPartGB, "Basic")
+	}
+	if filterDrive == "" {
+		wprintf(stdout, "%-16d %-11s %-35d %14s %s\r\n", 3, "", recOffsetBytes, "695 MB", "Recovery")
+	}
+	wprint(stdout, "\r\n")
+	return 0
+}
+
+func (*cmdSession) psGetVolume(args []string, stdout io.Writer) int {
+	var filterDrive string
+	for i := 0; i < len(args); i++ {
+		low := strings.ToLower(args[i])
+		if low == "-driveletter" && i+1 < len(args) {
+			filterDrive = strings.ToUpper(strings.TrimSuffix(args[i+1], ":"))
+			i++
+		} else if !strings.HasPrefix(low, "-") && filterDrive == "" {
+			filterDrive = strings.ToUpper(strings.TrimSuffix(args[i], ":"))
+		}
+	}
+	cFreeGB := float64(cFreeBytes) / float64(1<<30)
+	cPartGB := float64(cPartSizeBytes) / float64(1<<30)
+	wprint(stdout, "\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus "+
+		"OperationalStatus SizeRemaining      Size\r\n"+
+		"----------- ------------ -------------- --------- ------------ "+
+		"----------------- -------------      ----\r\n")
+	if filterDrive == "" || filterDrive == "C" {
+		wprintf(stdout, "%-11s %-12s %-14s %-9s %-12s %-17s %10.2f GB %6.2f GB\r\n",
+			"C", "", "NTFS", "Fixed", "Healthy", "OK", cFreeGB, cPartGB)
+	}
+	if filterDrive == "" {
+		wprintf(stdout, "%-11s %-12s %-14s %-9s %-12s %-17s %13s %9s\r\n",
+			"", "SYSTEM", "FAT32", "Fixed", "Healthy", "OK", "68.00 MB", "100 MB")
+		wprintf(stdout, "%-11s %-12s %-14s %-9s %-12s %-17s %13s %9s\r\n",
+			"", "Recovery", "NTFS", "Fixed", "Healthy", "OK", "108.00 MB", "695 MB")
+	}
+	wprint(stdout, "\r\n")
 	return 0
 }
 

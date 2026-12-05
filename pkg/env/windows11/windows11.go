@@ -32,6 +32,28 @@ const (
 	winVersionFull  = "10.0.26300.9974"
 	winBuildNumber  = "26300"
 	volSerial       = "4678-0133"
+	volSerialHex    = "0x46780133"
+	volSerialNoDash = "46780133"
+
+	diskModel      = "Samsung SSD 990 PRO 1TB"
+	diskSerial     = "S73WNJ0W418291A"
+	diskSizeBytes  = int64(1000204886016) // 931.51 GiB (1,953,525,168 x 512B sectors)
+	cPartSizeBytes = int64(999371177984)  // 930.74 GiB
+	cFreeBytes     = int64(799207464960)  // 744.32 GiB
+	cUsedBytes     = cPartSizeBytes - cFreeBytes
+	efiPartBytes   = int64(104857600) // 100 MB
+	efiFreeBytes   = int64(71303168)  // 68.00 MB
+	recPartBytes   = int64(728760320) // 695 MB
+	recFreeBytes   = int64(113246208) // 108.00 MB
+	efiOffsetBytes = int64(1048576)   // 1024 KB
+	cOffsetBytes   = efiOffsetBytes + efiPartBytes
+	recOffsetBytes = cOffsetBytes + cPartSizeBytes
+	cVolumeGUID    = `\\?\Volume{8b42c19a-5d3e-4f7a-9c21-6e0a8b421901}\`
+	efiVolumeGUID  = `\\?\Volume{8b42c19a-5d3e-4f7a-9c21-6e0a8b421900}\`
+	recVolumeGUID  = `\\?\Volume{8b42c19a-5d3e-4f7a-9c21-6e0a8b421902}\`
+	zTotalBytes    = int64(268435456000) // 250.00 GiB
+	zUsedBytes     = int64(1524713390)   // 1.42 GiB
+	zFreeBytes     = zTotalBytes - zUsedBytes
 )
 
 // Config controls Windows 11 host identity and runtime parameters.
@@ -81,11 +103,25 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		BootTime: boot,
 		Users: []env.User{
 			{
-				Name: "Administrator", Group: "Administrators",
+				Name: "Administrator", Group: "Administrators", GECOS: "Built-in account for administering the computer/domain",
 				Home: "/C/Users/Administrator", Shell: `C:\Windows\System32\cmd.exe`, UID: 500, GID: 544,
 			},
-			{Name: "ops", Group: "Administrators", Home: "/C/Users/ops", Shell: `C:\Windows\System32\cmd.exe`, UID: 1001, GID: 544},
-			{Name: "Guest", Group: "Guests", Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 501, GID: 546},
+			{
+				Name: "ops", Group: "Administrators", GECOS: "Workstation Operations",
+				Home: "/C/Users/ops", Shell: `C:\Windows\System32\cmd.exe`, UID: 1001, GID: 544,
+			},
+			{
+				Name: "mreed", Group: "Users", GECOS: "Morgan Reed",
+				Home: "/C/Users/mreed", Shell: `C:\Windows\System32\cmd.exe`, UID: 1002, GID: 545,
+			},
+			{
+				Name: "svc_render", Group: "Users", GECOS: "Blender Batch Render Service",
+				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 1003, GID: 545,
+			},
+			{
+				Name: "Guest", Group: "Guests", GECOS: "Built-in account for guest access",
+				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 501, GID: 546,
+			},
 		},
 	}
 

@@ -19,7 +19,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, dir := range []string{
 		"/bin", "/boot", "/dev", "/dev/pts", "/dev/shm",
 		"/etc", "/etc/apt", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
-		"/home", "/home/ubuntu", "/home/mlops", "/home/mlops/.ssh",
+		"/home", "/home/ubuntu", "/home/mlops", "/home/mlops/.ssh", "/home/mchen", "/home/dpatel",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",
 		"/proc/sys/net", "/proc/sys/net/core", "/proc/sys/net/ipv4",
@@ -54,6 +54,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		case "/home/mlops/.ssh":
 			mode = 0o700
 			owner, group = "mlops", "mlops"
+		case "/home/mchen":
+			owner, group = "mchen", "mchen"
+		case "/home/dpatel":
+			owner, group = "dpatel", "dpatel"
 		default:
 		}
 		ensureDir(nodes, dir, mode, owner, group, now)
@@ -213,33 +217,77 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 		"Port 22\nPermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n",
 		0o644, "root", "root", mtime)
 
-	passwd := readNodeText(nodes["/etc/passwd"])
-	if passwd == "" {
-		passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
-			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n"
-	}
-	for _, entry := range []struct{ name, line string }{
-		{"sshd", "sshd:x:104:65534::/run/sshd:/usr/sbin/nologin"},
-		{"ubuntu", "ubuntu:x:1000:1000:Ubuntu,,,:/home/ubuntu:/bin/bash"},
-		{"mlops", "mlops:x:1001:1001:ML Operations,,,:/home/mlops:/bin/bash"},
-	} {
-		if !strings.Contains(passwd, "\n"+entry.name+":") && !strings.HasPrefix(passwd, entry.name+":") {
-			if !strings.HasSuffix(passwd, "\n") {
-				passwd += "\n"
-			}
-			passwd += entry.line + "\n"
-		}
-	}
+	const defaultPasswd = "root:x:0:0:root:/root:/bin/bash\n" +
+		"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
+		"bin:x:2:2:bin:/bin:/usr/sbin/nologin\n" +
+		"sys:x:3:3:sys:/dev:/usr/sbin/nologin\n" +
+		"sync:x:4:65534:sync:/bin:/bin/sync\n" +
+		"games:x:5:60:games:/usr/games:/usr/sbin/nologin\n" +
+		"man:x:6:12:man:/var/cache/man:/usr/sbin/nologin\n" +
+		"lp:x:7:7:lp:/var/spool/lpd:/usr/sbin/nologin\n" +
+		"mail:x:8:8:mail:/var/mail:/usr/sbin/nologin\n" +
+		"news:x:9:9:news:/var/spool/news:/usr/sbin/nologin\n" +
+		"uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin\n" +
+		"proxy:x:13:13:proxy:/bin:/usr/sbin/nologin\n" +
+		"www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\n" +
+		"backup:x:34:34:backup:/var/backups:/usr/sbin/nologin\n" +
+		"list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin\n" +
+		"irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin\n" +
+		"_apt:x:42:65534::/nonexistent:/usr/sbin/nologin\n" +
+		"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n" +
+		"systemd-network:x:998:998:systemd Network Management:/:/usr/sbin/nologin\n" +
+		"systemd-timesync:x:997:997:systemd Time Synchronization:/:/usr/sbin/nologin\n" +
+		"systemd-resolve:x:991:991:systemd Resolver:/:/usr/sbin/nologin\n" +
+		"messagebus:x:100:101::/nonexistent:/usr/sbin/nologin\n" +
+		"syslog:x:101:102::/nonexistent:/usr/sbin/nologin\n" +
+		"polkitd:x:990:990:User for polkitd:/:/usr/sbin/nologin\n" +
+		"tcpdump:x:102:105::/nonexistent:/usr/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"sshd:x:104:65534::/run/sshd:/usr/sbin/nologin",
+		"nvidia-persistenced:x:112:118:NVIDIA Persistence Daemon,,,:/nonexistent:/usr/sbin/nologin",
+		"mysql:x:113:119:MySQL Server,,,:/nonexistent:/bin/false",
+		"node_exporter:x:996:996:Prometheus Node Exporter:/nonexistent:/usr/sbin/nologin",
+		"ubuntu:x:1000:1000:Ubuntu,,,:/home/ubuntu:/bin/bash",
+		"mlops:x:1001:1001:ML Operations,,,:/home/mlops:/bin/bash",
+		"mchen:x:1002:1002:Maya Chen,,,:/home/mchen:/bin/bash",
+		"dpatel:x:1003:1003:Dev Patel (offboarded),,,:/home/dpatel:/usr/sbin/nologin",
+	})
 	setFile(nodes, "/etc/passwd", passwd, 0o644, "root", "root", mtime)
 
-	group := readNodeText(nodes["/etc/group"])
-	if group == "" {
-		group = "root:x:0:\nsudo:x:27:ubuntu,mlops\ndocker:x:998:ubuntu,mlops\nubuntu:x:1000:\nmlops:x:1001:\n"
-	}
+	const defaultGroup = "root:x:0:\ndaemon:x:1:\nbin:x:2:\nsys:x:3:\nadm:x:4:syslog\ntty:x:5:\ndisk:x:6:\nlp:x:7:\n" +
+		"mail:x:8:\nnews:x:9:\nuucp:x:10:\nman:x:12:\nproxy:x:13:\nkmem:x:15:\ndialout:x:20:\n" +
+		"sudo:x:27:\nwww-data:x:33:\nbackup:x:34:\noperator:x:37:\nshadow:x:42:\nvideo:x:44:\n" +
+		"plugdev:x:46:\nstaff:x:50:\nusers:x:100:\nnogroup:x:65534:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "adm", GID: 4, Members: []string{"syslog", "ubuntu", "mlops"}},
+		{Name: "sudo", GID: 27, Members: []string{"ubuntu", "mlops"}},
+		{Name: "shadow", GID: 42},
+		{Name: "video", GID: 44, Members: []string{"mlops", "mchen"}},
+		{Name: "nvidia-persistenced", GID: 118},
+		{Name: "mysql", GID: 119},
+		{Name: "render", GID: 992, Members: []string{"mlops", "mchen"}},
+		{Name: "node_exporter", GID: 996},
+		{Name: "docker", GID: 998, Members: []string{"ubuntu", "mlops", "mchen"}},
+		{Name: "ubuntu", GID: 1000},
+		{Name: "mlops", GID: 1001},
+		{Name: "mchen", GID: 1002},
+		{Name: "dpatel", GID: 1003},
+	})
 	setFile(nodes, "/etc/group", group, 0o644, "root", "root", mtime)
-	setFile(nodes, "/etc/shadow",
-		"root:!:20214:0:99999:7:::\nubuntu:!:20214:0:99999:7:::\nmlops:!:20214:0:99999:7:::\n",
-		0o640, "root", "root", mtime)
+
+	shadow := env.EnsureShadowSync(env.ReadNodeText(nodes["/etc/shadow"]), passwd, map[string]string{
+		"root":   "$y$j9T$Q4a9xR7vN2mK8pL1sW5yB0$9xK3mP7qR2vT8wZ1aB4cD6eF8gH0jK2lM4nP6qR8sT0",
+		"ubuntu": "$y$j9T$V7b2mN9kP4qR6tY8uW1zX3$2aC4eG6iK8mO0qS2uW4yA6cE8gI0kM2oQ4sU6wY8aC0",
+		"mlops":  "$y$j9T$K8n4pQ2rS6tV9wX1yZ3aB5$5dF7hJ9lN1pR3tV5xZ7bD9fH1jL3nP5rT7vX9zB1dF3",
+		"mchen":  "$y$j9T$M3p7rT1vX5zB9dF2hJ6lN0$8gI2kM6oQ0sU4wY8aC1eG5iK9mO3qS7uW1yA5cE9gI2",
+		"dpatel": "!$y$j9T$P6r0tV4xZ8bD2fH5jL9nP3$4cE8gI2kM6oQ0sU3wY7aC1eG5iK9mO2qS6uW0yA4cE8gI1",
+	}, "*")
+	setFile(nodes, "/etc/shadow", shadow, 0o640, "root", "shadow", mtime)
+	ensureDir(nodes, "/etc/sudoers.d", 0o750, "root", "root", mtime)
+	setFile(nodes, "/etc/sudoers.d/90-mlops",
+		"mlops ALL=(ALL) NOPASSWD: /usr/bin/nvidia-smi, /usr/bin/docker\n"+
+			"# dpatel ALL=(ALL) NOPASSWD: /usr/bin/nvidia-smi  # offboarded 2026-08\n",
+		0o440, "root", "root", mtime)
 }
 
 func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -289,9 +337,11 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	install("/usr/local/cuda/bin", []string{"nvcc"})
 	install("/usr/sbin", []string{
 		"sshd", "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
+		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel", "delgroup",
 		"iptables", "ip6tables", "iptables-save", "ip6tables-save", "iptables-restore", "ip6tables-restore",
 		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init",
 	})
+	install("/usr/bin", []string{"gpasswd"})
 	for _, link := range [][2]string{{"/bin", "usr/bin"}, {"/sbin", "usr/sbin"}} {
 		if n := nodes[link[0]]; n != nil && n.Mode.IsDir() && !hasChildUnder(nodes, link[0]) {
 			nodes[link[0]] = &vfs.Node{

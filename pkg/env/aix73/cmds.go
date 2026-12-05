@@ -36,16 +36,34 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdHostname, "/usr/bin/hostname")
 	reg(cmdOslevel, "/usr/bin/oslevel")
-	reg(cmdLparstat, "/usr/bin/lparstat")
+	reg(e.cmdLparstat, "/usr/bin/lparstat")
 	reg(cmdPrtconf, "/usr/sbin/prtconf")
 	reg(cmdLsdev, "/usr/sbin/lsdev")
-	reg(cmdLsattr, "/usr/sbin/lsattr")
+	reg(e.cmdLsattr, "/usr/sbin/lsattr")
 	reg(cmdLscfg, "/usr/sbin/lscfg")
 	reg(cmdLsvg, "/usr/sbin/lsvg")
 	reg(cmdLspv, "/usr/sbin/lspv")
+	reg(cmdLslv, "/usr/sbin/lslv")
+	reg(cmdLsps, "/usr/sbin/lsps")
+	reg(cmdLspath, "/usr/sbin/lspath")
 	reg(cmdLsfs, "/usr/sbin/lsfs")
-	reg(cmdLsuser, "/usr/sbin/lsuser")
-	reg(cmdLsgroup, "/usr/sbin/lsgroup")
+	reg(cmdBootlist, "/usr/sbin/bootlist")
+	reg(cmdIostat, "/usr/bin/iostat")
+	reg(cmdGetconf, "/usr/bin/getconf")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBAIX, DefaultHome: "/home", DefaultShell: "/usr/bin/ksh",
+		DefaultGroup: "staff", HashPrefix: "{ssha512}06$", GroupPasswd: "!", MinUID: 204,
+	}
+	aixUserCmd := shell.NewAIXMkuserCmd(uadm)
+	reg(aixUserCmd,
+		"/usr/bin/mkuser", "/usr/sbin/mkuser", "/usr/bin/chuser", "/usr/sbin/chuser",
+		"/usr/bin/rmuser", "/usr/sbin/rmuser", "/usr/bin/mkgroup", "/usr/sbin/mkgroup",
+		"/usr/bin/lsuser", "/usr/sbin/lsuser")
+	reg(shell.NewUseraddCmd(uadm), "/usr/bin/useradd", "/usr/sbin/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/usr/bin/usermod", "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/bin/userdel", "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/bin/groupadd", "/usr/sbin/groupadd")
+	reg(cmdLsgroup, "/usr/sbin/lsgroup", "/usr/bin/lsgroup")
 	reg(cmdBootinfo, "/usr/sbin/bootinfo")
 	reg(cmdBindprocessor, "/usr/sbin/bindprocessor")
 	reg(cmdSvmon, "/usr/bin/svmon")
@@ -171,16 +189,16 @@ func cmdOslevel(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdLparstat(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdLparstat(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-i") {
-		p.Printf("Node Name                                  : %s\n", defaultHostname)
-		p.Printf("Partition Name                             : %s\n", defaultHostname)
-		p.Printf("Type                                       : Shared-SMT-8\n")
-		p.Printf("Online Virtual CPUs                        : 2\n")
+		p.Printf("Node Name                                  : %s\n", e.Config.Hostname)
+		p.Printf("Partition Name                             : %s\n", e.Config.Hostname)
+		p.Printf("Type                                       : Shared-SMT-4\n")
+		p.Printf("Online Virtual CPUs                        : 4\n")
 		p.Printf("Online Memory                              : 32768 MB\n")
 		return 0
 	}
-	p.Printf("System configuration: type=Shared mode=Uncapped smt=8 lcpu=16 mem=32768MB psize=16 ent=2.00\n\n")
+	p.Printf("System configuration: type=Shared mode=Uncapped smt=4 lcpu=16 mem=32768MB psize=16 ent=2.00\n\n")
 	p.Printf("%%user  %%sys  %%wait  %%idle physc %%entc  lbusy   app  vcsw phint\n")
 	p.Printf("----- ----- ------ ------ ----- ----- ------   --- ----- -----\n")
 	p.Printf("  1.4   0.6    0.0   98.0  0.04   2.0    0.3 14.82   218     0\n")
@@ -203,45 +221,35 @@ func cmdPrtconf(_ context.Context, p *shell.Proc) int {
 
 func cmdLsdev(_ context.Context, p *shell.Proc) int {
 	cls := ""
+	dev := ""
 	for i := 1; i < len(p.Args); i++ {
-		if p.Args[i] == "-c" && i+1 < len(p.Args) {
+		arg := p.Args[i]
+		switch {
+		case (arg == "-c" || (strings.HasPrefix(arg, "-C") && strings.Contains(arg, "c"))) && i+1 < len(p.Args):
 			cls = p.Args[i+1]
-			break
-		}
-		if strings.HasPrefix(p.Args[i], "-C") && strings.Contains(p.Args[i], "c") && i+1 < len(p.Args) {
-			cls = p.Args[i+1]
-			break
+			i++
+		case (arg == "-l" || (strings.HasPrefix(arg, "-C") && strings.Contains(arg, "l"))) && i+1 < len(p.Args):
+			dev = p.Args[i+1]
+			i++
+		default:
 		}
 	}
-	rows := []struct{ cls, line string }{
-		{"adapter", "ent0     Available  Virtual I/O Ethernet Adapter (l-lan)"},
-		{"if", "en0      Available  Standard Ethernet Network Interface"},
-		{"disk", "hdisk0   Available  Virtual SCSI Disk Drive"},
-		{"processor", "proc0    Available  Processor"},
-		{"sys", "sys0     Available  System Object"},
+	rows := []struct{ name, cls, line string }{
+		{"ent0", "adapter", "ent0     Available  Virtual I/O Ethernet Adapter (l-lan)"},
+		{"vscsi0", "adapter", "vscsi0   Available  Virtual SCSI Client Adapter"},
+		{"en0", "if", "en0      Available  Standard Ethernet Network Interface"},
+		{"hdisk0", "disk", "hdisk0   Available  Virtual SCSI Disk Drive"},
+		{"proc0", "processor", "proc0    Available  Processor"},
+		{"proc2", "processor", "proc2    Available  Processor"},
+		{"proc4", "processor", "proc4    Available  Processor"},
+		{"proc6", "processor", "proc6    Available  Processor"},
+		{"sys0", "sys", "sys0     Available  System Object"},
 	}
 	for _, r := range rows {
-		if cls == "" || cls == r.cls {
+		if (cls == "" || cls == r.cls) && (dev == "" || dev == r.name) {
 			p.Printf("%s\n", r.line)
 		}
 	}
-	return 0
-}
-
-func cmdLsattr(_ context.Context, p *shell.Proc) int {
-	p.Printf("frequency       3800000000     Processor Speed        False\n")
-	p.Printf("modelname       IBM,9009-42A   Machine name           False\n")
-	p.Printf("realmem         33554432       Amount of usable physical memory in Kbytes False\n")
-	p.Printf("systemid        IBM,0278A41C4  Hardware system identifier False\n")
-	return 0
-}
-
-func cmdBootinfo(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-r") {
-		p.Printf("33554432\n")
-		return 0
-	}
-	p.Printf("64\n")
 	return 0
 }
 
@@ -263,69 +271,35 @@ func cmdLscfg(_ context.Context, p *shell.Proc) int {
 	p.Printf("Model Implementation: Multiple Processor, PCI bus\n")
 	p.Printf("+ sys0             System Object\n")
 	p.Printf("+ ent0             Virtual I/O Ethernet Adapter (l-lan)\n")
+	p.Printf("+ vscsi0           Virtual SCSI Client Adapter\n")
 	p.Printf("+ hdisk0           Virtual SCSI Disk Drive\n")
 	return 0
 }
 
-func cmdLsvg(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-l") {
-		p.Printf("rootvg:\nLV NAME             TYPE       LPs     PPs     PVs  LV STATE      MOUNT POINT\n")
-		p.Printf("hd5                 boot       1       1       1    closed/syncd  N/A\n")
-		p.Printf("hd6                 paging     16      16      1    open/syncd    N/A\n")
-		p.Printf("hd8                 jfs2log    1       1       1    open/syncd    N/A\n")
-		p.Printf("hd4                 jfs2       40      40      1    open/syncd    /\n")
-		p.Printf("hd2                 jfs2       40      40      1    open/syncd    /usr\n")
-		p.Printf("hd9var              jfs2       20      20      1    open/syncd    /var\n")
-		p.Printf("hd3                 jfs2       20      20      1    open/syncd    /tmp\n")
-		return 0
-	}
-	if slices.Contains(p.Args[1:], "rootvg") {
-		p.Printf("VOLUME GROUP:       rootvg                   VG IDENTIFIER:  00f8a41c00004c000000018a\n")
-		p.Printf("VG STATE:           active                   PP SIZE:        256 megabyte(s)\n")
-		p.Printf("VG PERMISSION:      read/write               TOTAL PPs:      399 (102144 megabytes)\n")
-		p.Printf("FREE PPs:           261 (66816 megabytes)    USED PPs:       138 (35328 megabytes)\n")
-		return 0
-	}
-	p.Printf("rootvg\ndatavg\n")
-	return 0
-}
-
-func cmdLsuser(_ context.Context, p *shell.Proc) int {
+func cmdLsgroup(_ context.Context, p *shell.Proc) int {
 	want := "ALL"
 	if len(p.Args) > 1 {
 		want = p.Args[len(p.Args)-1]
 	}
-	rows := []struct{ name, line string }{
-		{"root", "root id=0 pgrp=system groups=system,bin,sys,security,cron,audit,lp home=/ shell=/usr/bin/ksh admin=true"},
-		{"padmin", "padmin id=201 pgrp=staff groups=staff home=/home/padmin shell=/usr/bin/ksh admin=false"},
-		{"ops", "ops id=202 pgrp=staff groups=staff home=/home/ops shell=/usr/bin/ksh admin=false"},
+	raw, err := p.Sh.FS.ReadFile("/etc/group")
+	if err != nil {
+		p.Printf("system id=0 admin=true users=root\nstaff id=1 admin=false users=padmin,ops\n")
+		return 0
 	}
-	for _, r := range rows {
-		if want == "ALL" || want == r.name {
-			p.Printf("%s\n", r.line)
+	for line := range strings.Lines(string(raw)) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 4 {
+			continue
 		}
+		if want != "ALL" && want != f[0] {
+			continue
+		}
+		admin := "false"
+		if f[0] == "system" || f[0] == "security" || f[0] == "audit" {
+			admin = "true"
+		}
+		p.Printf("%s id=%s admin=%s users=%s\n", f[0], f[2], admin, f[3])
 	}
-	return 0
-}
-
-func cmdLsgroup(_ context.Context, p *shell.Proc) int {
-	p.Printf("system id=0 admin=true users=root\n")
-	p.Printf("staff id=1 admin=false users=padmin,ops\n")
-	p.Printf("security id=7 admin=true users=root\n")
-	return 0
-}
-
-func cmdLspv(_ context.Context, p *shell.Proc) int {
-	p.Printf("hdisk0          00f8a41c4c00a1b2                    rootvg          active\n")
-	return 0
-}
-
-func cmdLsfs(_ context.Context, p *shell.Proc) int {
-	p.Printf("Name            Nodename   Mount Pt               VFS   Size    Options    Auto Accounting\n")
-	p.Printf("/dev/hd4        --         /                      jfs2  20971520 --         yes  no\n")
-	p.Printf("/dev/hd2        --         /usr                   jfs2  20971520 --         yes  no\n")
-	p.Printf("/dev/hd9var     --         /var                   jfs2  10485760 --         yes  no\n")
-	p.Printf("/dev/hd3        --         /tmp                   jfs2  10485760 --         yes  no\n")
 	return 0
 }
 
@@ -483,63 +457,6 @@ func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
 		p.Printf("%-11s %7d   0.1   2.0 %s\n", path.Base(vp.Cmd), vp.PID, vp.User)
 	}
 	p.Printf("%-11s %7d   0.1   1.4 %s\n", "ksh", p.Sh.PID, p.Sh.FS.User)
-	return 0
-}
-
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	var useGB, useMB, useKB bool
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			continue
-		}
-		for _, ch := range arg[1:] {
-			switch ch {
-			case 'g':
-				useGB = true
-			case 'm':
-				useMB = true
-			case 'k':
-				useKB = true
-			case 'P', 'I', 'M', 'i', 't', 'v', 's':
-			default:
-				// Authentic IBM AIX df rejects GNU -h!
-				p.Errorf("df: Not a recognized flag: %c\n"+
-					"Usage: df [-P] | [-I|-M|-i|-t|-v] [-k|-m|-g] [-s] [-F FileSystem] [filesystem ...]", ch)
-				return 1
-			}
-		}
-	}
-	if useGB {
-		p.Printf("Filesystem    GB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		p.Printf("/dev/hd4          10.00      7.42   26%%    14820     2%% /\n")
-		p.Printf("/dev/hd2          10.00      5.84   42%%    62140     5%% /usr\n")
-		p.Printf("/dev/hd9var        5.00      4.12   18%%     8420     1%% /var\n")
-		p.Printf("/dev/hd3           5.00      4.98    1%%       84     1%% /tmp\n")
-		return 0
-	}
-	if useMB {
-		p.Printf("Filesystem    MB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		p.Printf("/dev/hd4       10240.00   7598.08   26%%    14820     2%% /\n")
-		p.Printf("/dev/hd2       10240.00   5980.16   42%%    62140     5%% /usr\n")
-		return 0
-	}
-	if useKB {
-		p.Printf("Filesystem    1024-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		p.Printf("/dev/hd4         10485760   7780432   26%%    14820     2%% /\n")
-		p.Printf("/dev/hd2         10485760   6123683   42%%    62140     5%% /usr\n")
-		return 0
-	}
-	p.Printf("Filesystem    512-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-	p.Printf("/dev/hd4        20971520  15560864   26%%    14820     2%% /\n")
-	p.Printf("/dev/hd2        20971520  12247367   42%%    62140     5%% /usr\n")
-	return 0
-}
-
-func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("  node       mounted        mounted over    vfs       date        options\n")
-	p.Printf("-------- ---------------  ---------------  ------ ------------ ---------------\n")
-	p.Printf("         /dev/hd4         /                jfs2   Aug 08 04:12 rw,log=/dev/hd8\n")
-	p.Printf("         /dev/hd2         /usr             jfs2   Aug 08 04:12 rw,log=/dev/hd8\n")
 	return 0
 }
 

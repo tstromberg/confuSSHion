@@ -44,6 +44,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
+	reg(cmdUmount, "/sbin/umount")
+	reg(cmdDisklabel, "/sbin/disklabel")
+	reg(cmdDkctl, "/sbin/dkctl")
+	reg(cmdSwapctl, "/sbin/swapctl")
+	reg(cmdDrvctl, "/sbin/drvctl")
+	reg(cmdPstat, "/usr/sbin/pstat")
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
@@ -52,6 +58,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgin, "/usr/pkg/bin/pkgin")
 	reg(cmdService, "/usr/sbin/service")
 	reg(cmdPasswd, "/usr/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
+		DefaultGroup: "users", HashPrefix: "$sha1$24000$", GroupPasswd: "*", MinUID: 1000,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
+	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
 	reg(cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
 
@@ -138,6 +153,7 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 		"hw.usermem":      "54288384",
 		"hw.usermem64":    "54288384",
 		"hw.pagesize":     "4096",
+		"hw.disknames":    "sd0",
 	}
 	getVal := func(k string) (string, bool) {
 		if v, ok := p.Sh.FS.Meta("sysctl:" + k); ok {
@@ -149,7 +165,7 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-a") || len(p.Args) == 1 {
 		keys := []string{
 			"kern.ostype", "kern.osrelease", "kern.version", "kern.hostname",
-			"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu", "hw.physmem", "hw.usermem", "hw.pagesize",
+			"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu", "hw.physmem", "hw.usermem", "hw.pagesize", "hw.disknames",
 		}
 		for _, k := range keys {
 			v, _ := getVal(k)
@@ -221,41 +237,10 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	var optU, optG, optBigG, optN bool
-	target := p.Sh.FS.User
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			for _, ch := range arg[1:] {
-				switch ch {
-				case 'u':
-					optU = true
-				case 'g':
-					optG = true
-				case 'G':
-					optBigG = true
-				case 'n':
-					optN = true
-				default:
-				}
-			}
-			continue
-		}
-		target = arg
-	}
-	usr, _ := e.LookupPersonaUser(target)
-	switch {
-	case optU && optN:
-		p.Printf("%s\n", usr.Name)
-	case optU:
-		p.Printf("%d\n", usr.UID)
-	case optG && optN, optBigG && optN:
-		p.Printf("%s\n", usr.Group)
-	case optG, optBigG:
-		p.Printf("%d\n", usr.GID)
-	default:
-		p.Printf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\n", usr.UID, usr.Name, usr.GID, usr.Group, usr.GID, usr.Group)
-	}
-	return 0
+	return shell.RunID(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+	})
 }
 
 type procRow struct {
@@ -304,7 +289,8 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	secs := int((dur % time.Minute) / time.Second)
 	p.Printf("load averages:  0.12,  0.08,  0.05;               up %d+%02d:%02d:%02d\n", days, hours, mins, secs)
 	p.Printf("%d processes: 1 runnable, %d sleeping\n", len(rows), len(rows)-1)
-	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n\n")
+	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n")
+	p.Printf("Swap: 89M Total, 89M Free\n\n")
 	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE      TIME   WCPU    CPU COMMAND\n")
 	for _, r := range rows {
 		p.Printf("%5d %-8s  85    0 %5dK %4dK wait       0:00  0.00%%  0.00%% %s\n",
@@ -320,25 +306,6 @@ func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
 	}
 	return solaris11.RunPgrepPkill(p, procs)
-}
-
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-h") {
-		p.Printf("Filesystem         Size       Used      Avail %%Cap Mounted on\n")
-		p.Printf("/dev/sd0a          912M       418M       448M  48%% /\n")
-		p.Printf("tmpfs               16M        12K        16M   0%% /tmp\n")
-		return 0
-	}
-	p.Printf("Filesystem    1K-blocks       Used      Avail %%Cap Mounted on\n")
-	p.Printf("/dev/sd0a        933888     428032     459160  48%% /\n")
-	p.Printf("tmpfs             16384         12      16372   0%% /tmp\n")
-	return 0
-}
-
-func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("/dev/sd0a on / type ffs (local)\n")
-	p.Printf("tmpfs on /tmp type tmpfs (local)\n")
-	return 0
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {

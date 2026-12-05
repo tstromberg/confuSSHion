@@ -96,6 +96,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
+		HashPrefix: "$y$j9T$", ShadowGroup: "shadow", MinUID: 1000,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd", "/sbin/useradd", "/usr/sbin/adduser", "/sbin/adduser")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod", "/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel", "/sbin/userdel", "/usr/sbin/deluser", "/sbin/deluser")
+	reg(shell.NewGroupaddCmd(uadm),
+		"/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/addgroup", "/sbin/addgroup",
+		"/usr/sbin/groupdel", "/sbin/groupdel", "/usr/sbin/delgroup", "/sbin/delgroup")
+	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(cmdSu, "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo")
 	reg(cmdPower,

@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -149,34 +152,42 @@ func TestWindowsCheckELF(t *testing.T) {
 }
 
 func TestWindows11WebDAVStoredCredentialsAndDrives(t *testing.T) {
+	dir := t.TempDir()
+	const testHost = "webdav.example.invalid"
+	if err := os.WriteFile(filepath.Join(dir, "webdav.url"), []byte("https://testuser:testtoken@"+testHost+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	canary.SetAssetDir(dir)
+	t.Cleanup(func() { canary.SetAssetDir("") })
+
 	e, fsys := newTestFS(t)
 
 	cases := []struct {
 		cmd  string
 		want string
 	}{
-		{"cmdkey /list", "Target: Domain:target=docvaultstorage.com"},
-		{"cmdkey /list", "User: user"},
+		{"cmdkey /list", "Target: Domain:target=" + testHost},
+		{"cmdkey /list", "User: testuser"},
 		{"cmdkey /generic:test /user:u /pass:p", "Credential added successfully"},
 		{"cmdkey /delete:test", "Credential deleted successfully"},
 		{"vaultcmd /list", "Web Credentials"},
-		{`vaultcmd /listcreds:"Web Credentials"`, "https://docvaultstorage.com/"},
-		{`vaultcmd /listcreds:"Windows Credentials"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
-		{"net use", `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{`vaultcmd /listcreds:"Web Credentials"`, "https://" + testHost + "/"},
+		{`vaultcmd /listcreds:"Windows Credentials"`, `\\` + testHost + `@SSL\DavWWWRoot`},
+		{"net use", `\\` + testHost + `@SSL\DavWWWRoot`},
 		{"net use", "Web Client Network"},
 		{"net use Z:", "Local name        Z:"},
-		{`reg query HKCU\Network /s`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
-		{`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2`, "##docvaultstorage.com@SSL#DavWWWRoot"},
+		{`reg query HKCU\Network /s`, `\\` + testHost + `@SSL\DavWWWRoot`},
+		{`reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2`, "##" + testHost + "@SSL#DavWWWRoot"},
 		{`reg query HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters`, "BasicAuthLevel"},
 		{"sc query webclient", "SERVICE_NAME: WebClient"},
-		{"wmic netuse", `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{"wmic netuse", `\\` + testHost + `@SSL\DavWWWRoot`},
 		{"wmic logicaldisk", "Z:"},
 		{"echo %APPDATA%", `C:\Users\Administrator\AppData\Roaming`},
-		{`powershell -c "Get-PSDrive"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
-		{`powershell -c "Get-SmbMapping"`, `\\docvaultstorage.com@SSL\DavWWWRoot`},
+		{`powershell -c "Get-PSDrive"`, `\\` + testHost + `@SSL\DavWWWRoot`},
+		{`powershell -c "Get-SmbMapping"`, `\\` + testHost + `@SSL\DavWWWRoot`},
 		{`powershell -c "Get-ItemProperty HKCU:\Network\Z"`, "Web Client Network"},
 		{`powershell -c "Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\WebClient\Parameters"`, "BasicAuthLevel"},
-		{`powershell -c "cmdkey /list"`, "docvaultstorage.com"},
+		{`powershell -c "cmdkey /list"`, testHost},
 	}
 	for _, tc := range cases {
 		code, stdout, stderr := runWin(e, fsys, tc.cmd, nil)
@@ -185,6 +196,109 @@ func TestWindows11WebDAVStoredCredentialsAndDrives(t *testing.T) {
 		}
 		if !strings.Contains(stdout, tc.want) {
 			t.Errorf("%q stdout = %q, want substring %q", tc.cmd, stdout, tc.want)
+		}
+	}
+
+	// Without webdav.url configured, commands omit the mapped drive/credentials cleanly.
+	canary.SetAssetDir(t.TempDir())
+	code, stdout, _ := runWin(e, fsys, "net use", nil)
+	if code != 0 || !strings.Contains(stdout, "There are no entries in the list.") {
+		t.Errorf("net use without webdav.url: code=%d stdout=%q", code, stdout)
+	}
+	code, stdout, _ = runWin(e, fsys, "cmdkey /list", nil)
+	if code != 0 || !strings.Contains(stdout, "* NONE *") {
+		t.Errorf("cmdkey /list without webdav.url: code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestWindows11DiskAndStorageConsistency(t *testing.T) {
+	canary.SetAssetDir(t.TempDir())
+	t.Cleanup(func() { canary.SetAssetDir("") })
+
+	e, fsys := newTestFS(t)
+
+	// Verify seeded storage PE stubs exist in VFS.
+	for _, stub := range []string{
+		"/C/Windows/System32/Wbem/WMIC.exe",
+		"/C/Windows/System32/fsutil.exe",
+		"/C/Windows/System32/diskpart.exe",
+		"/C/Windows/System32/mountvol.exe",
+	} {
+		if _, err := fsys.Stat(stub); err != nil {
+			t.Errorf("missing expected stub %s: %v", stub, err)
+		}
+	}
+
+	cases := []struct {
+		cmd   string
+		wants []string
+	}{
+		{"dir C:\\", []string{"799,207,464,960 bytes free", volSerial}},
+		{"vol", []string{"Volume in drive C has no label.", volSerial}},
+		{"fsutil fsinfo drives", []string{"Drives: C:\\"}},
+		{"fsutil fsinfo drivetype C:", []string{"C: - Fixed Drive"}},
+		{"fsutil fsinfo volumeinfo C:", []string{"0x46780133", "File System Name : NTFS"}},
+		{"fsutil volume diskfree C:", []string{"799,207,464,960", "999,371,177,984", "744.3 GB", "930.7 GB"}},
+		{"mountvol", []string{cVolumeGUID, `C:\`, efiVolumeGUID, recVolumeGUID}},
+		{"diskpart", []string{"Microsoft DiskPart", "WORKSTATION-01", "DISKPART>"}},
+		{"wmic diskdrive", []string{diskModel, `\\.\PHYSICALDRIVE0`, "1000204886016", "SCSI"}},
+		{"wmic diskdrive get model,size", []string{"model", "size", diskModel, "1000204886016"}},
+		{"wmic partition", []string{"Disk #0, Partition #0", "104857600", "Disk #0, Partition #1", "999371177984", "Disk #0, Partition #2", "728760320"}},
+		{"wmic volume", []string{"C:", "NTFS", "999371177984", "799207464960", "FAT32", "Recovery"}},
+		{"wmic logicaldisk", []string{"C:", "NTFS", "799207464960", "999371177984"}},
+		{"wmic logicaldisk get deviceid,freespace,size", []string{"deviceid", "freespace", "size", "799207464960", "999371177984"}},
+		{`powershell -c "Get-Disk"`, []string{diskModel, diskSerial, "931.51 GB", "GPT"}},
+		{`powershell -c "Get-PhysicalDisk"`, []string{diskModel, diskSerial, "SSD", "931.51 GB"}},
+		{`powershell -c "Get-Partition"`, []string{"100 MB", "System", "930.74 GB", "Basic", "695 MB", "Recovery"}},
+		{`powershell -c "Get-Volume"`, []string{"NTFS", "744.32 GB", "930.74 GB", "FAT32", "Recovery"}},
+		{`powershell -c "Get-PSDrive"`, []string{"186.42", "744.32", `Users\Administrator`, "HKLM", "HKCU", "Env", "Alias"}},
+		{`powershell -c "Get-PSDrive -PSProvider FileSystem"`, []string{"FileSystem", "186.42", "744.32"}},
+		{`powershell -c "Get-PSDrive -Name C"`, []string{"186.42", "744.32"}},
+		{`cd C:\Temp && powershell -c "Get-PSDrive -Name C"`, []string{"Temp", "744.32"}},
+	}
+
+	for _, tc := range cases {
+		code, stdout, stderr := runWin(e, fsys, tc.cmd, nil)
+		if code != 0 {
+			t.Errorf("%q exit=%d stderr=%q stdout=%q", tc.cmd, code, stderr, stdout)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("%q stdout missing %q:\n%s", tc.cmd, want, stdout)
+			}
+		}
+	}
+
+	// Verify Get-PSDrive -PSProvider FileSystem excludes non-FileSystem drives.
+	_, psOut, _ := runWin(e, fsys, `powershell -c "Get-PSDrive -PSProvider FileSystem"`, nil)
+	if strings.Contains(psOut, "HKLM") {
+		t.Errorf("Get-PSDrive -PSProvider FileSystem unexpectedly included HKLM:\n%s", psOut)
+	}
+
+	// Verify diskpart reads multi-command stdin script.
+	var dpOut, dpErr bytes.Buffer
+	dpCode := e.RunExec(context.Background(), env.ExecRequest{
+		FS:     fsys,
+		Home:   "/C/Users/Administrator",
+		Cmd:    "diskpart",
+		Stdin:  strings.NewReader("list disk\nselect disk 0\nlist partition\nlist volume\ndetail disk\nexit\n"),
+		Stdout: &dpOut,
+		Stderr: &dpErr,
+	})
+	if dpCode != 0 {
+		t.Fatalf("diskpart stdin exit=%d stderr=%q", dpCode, dpErr.String())
+	}
+	for _, want := range []string{
+		"Disk 0    Online          931 GB",
+		"Partition 1    System             100 MB",
+		"Partition 2    Primary            930 GB",
+		"Partition 3    Recovery           695 MB",
+		"Volume 0     C                NTFS   Partition    930 GB",
+		diskModel,
+		"Type   : NVMe",
+	} {
+		if !strings.Contains(dpOut.String(), want) {
+			t.Errorf("diskpart stdin stdout missing %q:\n%s", want, dpOut.String())
 		}
 	}
 }

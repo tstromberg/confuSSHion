@@ -291,6 +291,22 @@ printf '==> Building static %s/%s binary...\n' "${TARGET_OS}" "${GOARCH_TARGET}"
 (umask 077 && printf '%s\n' "${LLM_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/llm.token")
 unset BOTS_TOKEN_VAL LLM_TOKEN_VAL
 
+CANARY_DIR="${CANARY_DIR:-${HOME:-}/.canaries}"
+EXPECTED_CANARY_FILES="webbug.url handover.docx Q4-Executive-Compensation.pdf dns.domain mysql.sql wireguard.conf kubeconfig webdav.url"
+if [ ! -d "${CANARY_DIR}" ]; then
+    printf 'warning: canary directory %s does not exist; skipping canary tokens (%s)\n' "${CANARY_DIR}" "${EXPECTED_CANARY_FILES}" >&2
+elif [ -z "$(ls -A "${CANARY_DIR}" 2>/dev/null || true)" ]; then
+    printf 'warning: canary directory %s is empty; skipping canary tokens (%s)\n' "${CANARY_DIR}" "${EXPECTED_CANARY_FILES}" >&2
+else
+    for canary_file in ${EXPECTED_CANARY_FILES}; do
+        if [ ! -s "${CANARY_DIR}/${canary_file}" ]; then
+            printf 'warning: %s/%s not found; skipping that canary token\n' "${CANARY_DIR}" "${canary_file}" >&2
+        fi
+    done
+    printf '==> Packaging canary token files from %s...\n' "${CANARY_DIR}"
+    (umask 077 && COPYFILE_DISABLE=1 tar -cf "${TMPDIR_DEPLOY}/canaries.tar" -C "${CANARY_DIR}" .)
+fi
+
 render_linux_units() {
     out_dir="$1"
     sed \
@@ -424,6 +440,15 @@ if [ -s "${STAGE}/llm.token" ]; then
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
 
+if [ -s "${STAGE}/canaries.tar" ]; then
+    rm -rf "/etc/${SERVICE_NAME}/canaries"
+    install -d -o root -g root -m 0755 "/etc/${SERVICE_NAME}/canaries"
+    tar -xf "${STAGE}/canaries.tar" -C "/etc/${SERVICE_NAME}/canaries"
+    chown -R root:root "/etc/${SERVICE_NAME}/canaries"
+    find "/etc/${SERVICE_NAME}/canaries" -type d -exec chmod 0755 {} +
+    find "/etc/${SERVICE_NAME}/canaries" -type f -exec chmod 0644 {} +
+fi
+
 if [ -n "${ISO_URL}" ]; then
     sed -i '/^CONFUSSHION_PREPARE_ARGS=/d' "/etc/${SERVICE_NAME}/env"
     printf 'CONFUSSHION_PREPARE_ARGS=--iso-url=%s\n' "${ISO_URL}" >> "/etc/${SERVICE_NAME}/env"
@@ -552,7 +577,8 @@ ${rc_name}_start()
         --db="\$${rc_name}_statedir/confusshion.db" \
         --host-key="\$${rc_name}_statedir/ssh_host_rsa_key" \
         --http-host="\$${rc_name}_http_host" \
-        --http-port="\$${rc_name}_http_port"
+        --http-port="\$${rc_name}_http_port" \
+        --canary-dir="/usr/local/etc/${SERVICE_NAME}/canaries"
 
     if [ -n "\$${rc_name}_listen" ]; then
         set -- "\$@" --listen="\$${rc_name}_listen"
@@ -767,6 +793,15 @@ if [ -s "${STAGE}/llm.token" ]; then
     chmod 0600 "${ENV_FILE}"
 fi
 
+if [ -s "${STAGE}/canaries.tar" ]; then
+    rm -rf "${ETC_DIR}/canaries"
+    install -d -o root -g "${SVC_USER}" -m 0750 "${ETC_DIR}/canaries"
+    tar -xf "${STAGE}/canaries.tar" -C "${ETC_DIR}/canaries"
+    chown -R "root:${SVC_USER}" "${ETC_DIR}/canaries"
+    find "${ETC_DIR}/canaries" -type d -exec chmod 0750 {} +
+    find "${ETC_DIR}/canaries" -type f -exec chmod 0640 {} +
+fi
+
 if [ "${HAS_BASE_IMAGE}" = "1" ]; then
     printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
     chown -R "${SVC_USER}:${SVC_USER}" "${REMOTE_BASE_DIR}"
@@ -820,6 +855,9 @@ if [ "${is_remote}" -eq 1 ]; then
     printf '==> Staging %s binary and service files to %s:%s...\n' "${TARGET_OS}" "${HOST}" "${REMOTE_STAGE}"
 
     set -- "${BIN_LOCAL}" "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}/bots.token" "${TMPDIR_DEPLOY}/llm.token"
+    if [ -s "${TMPDIR_DEPLOY}/canaries.tar" ]; then
+        set -- "$@" "${TMPDIR_DEPLOY}/canaries.tar"
+    fi
     if [ "${TARGET_OS}" = "Linux" ]; then
         set -- "$@" \
             "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \

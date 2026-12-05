@@ -194,6 +194,12 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		return 0
 	case matchVerb(verb, "TCPIP"):
 		return s.cmdTCPIP(tokens[1:], stdout)
+	case matchVerb(verb, "AUTHORIZE") || (verb == "MCR" && len(tokens) >= 2 && matchVerb(strings.ToUpper(tokens[1]), "AUTHORIZE")):
+		subArgs := tokens[1:]
+		if verb == "MCR" {
+			subArgs = tokens[2:]
+		}
+		return s.cmdAuthorize(subArgs, stdout, stderr)
 	case matchVerb(verb, "HELP"):
 		wprint(stdout, "\r\nInformation available:\r\n\r\n"+
 			"  COPY       CREATE     DEASSIGN   DEFINE     DELETE     DIRECTORY\r\n"+
@@ -258,6 +264,80 @@ func (s *dclSession) evalExpr(raw string) string {
 	return expr
 }
 
+const (
+	vmsDiskMaxBlocks  = 71132960
+	vmsDiskFreeBlocks = 48124200
+	vmsDiskCluster    = 16
+	vmsDiskVolLabel   = "VMS923SYS"
+)
+
+type vmsDevice struct {
+	name      string
+	shortName string // name without allocation class prefix (e.g. DKA0: for $1$DKA0:)
+	status    string
+	volLabel  string
+	freeBlks  int
+	maxBlks   int
+	transCnt  int
+	mntCnt    int
+	cluster   int
+	isDisk    bool
+	mounted   bool
+}
+
+func vmsDevices() []vmsDevice {
+	return []vmsDevice{
+		{
+			name: "DSA0:", shortName: "DSA0:", status: "Mounted", volLabel: vmsDiskVolLabel,
+			freeBlks: vmsDiskFreeBlocks, maxBlks: vmsDiskMaxBlocks, transCnt: 412, mntCnt: 1,
+			cluster: vmsDiskCluster, isDisk: true, mounted: true,
+		},
+		{
+			name: "$1$DKA0:", shortName: "DKA0:", status: "ShadowSetMember", volLabel: vmsDiskVolLabel,
+			freeBlks: vmsDiskFreeBlocks, maxBlks: vmsDiskMaxBlocks, transCnt: 1, mntCnt: 1,
+			cluster: vmsDiskCluster, isDisk: true, mounted: true,
+		},
+		{name: "OPA0:", shortName: "OPA0:", status: "Online"},
+		{name: "EWA0:", shortName: "EWA0:", status: "Online"},
+		{name: "TNA0:", shortName: "TNA0:", status: "Online"},
+	}
+}
+
+func (s *dclSession) currentSysDisk() string {
+	cleaned := strings.TrimPrefix(path.Clean(s.cwd), "/")
+	if dev, _, ok := strings.Cut(cleaned, "/"); ok && dev != "" {
+		return strings.ToUpper(dev) + ":"
+	}
+	return "DSA0:"
+}
+
+func (s *dclSession) lookupVMSDevice(raw string) (vmsDevice, bool) {
+	dev := strings.ToUpper(strings.TrimSpace(raw))
+	dev = strings.TrimPrefix(dev, "_")
+	devNoColon := strings.TrimSuffix(dev, ":")
+	switch devNoColon {
+	case "SYS$SYSDEVICE", "SYS$SYSROOT":
+		dev = "DSA0:"
+	case "SYS$DISK":
+		cur := strings.TrimSuffix(s.currentSysDisk(), ":")
+		if cur == "SYS$SYSROOT" {
+			dev = "DSA0:"
+		} else {
+			dev = cur + ":"
+		}
+	default:
+		if devNoColon != "" {
+			dev = devNoColon + ":"
+		}
+	}
+	for _, d := range vmsDevices() {
+		if d.name == dev || d.shortName == dev {
+			return d, true
+		}
+	}
+	return vmsDevice{}, false
+}
+
 func (s *dclSession) evalLexical(call string) string {
 	openIdx := strings.IndexByte(call, '(')
 	closeIdx := strings.LastIndexByte(call, ')')
@@ -265,7 +345,8 @@ func (s *dclSession) evalLexical(call string) string {
 		return call
 	}
 	fn := call[:openIdx]
-	arg := strings.Trim(strings.TrimSpace(call[openIdx+1:closeIdx]), `"`)
+	rawInner := call[openIdx+1 : closeIdx]
+	arg := strings.Trim(strings.TrimSpace(rawInner), `"`)
 	node := strings.ToUpper(s.env.Config.Hostname)
 
 	switch fn {
@@ -284,6 +365,52 @@ func (s *dclSession) evalLexical(call string) string {
 		default:
 			return ""
 		}
+	case "F$GETDVI":
+		devRaw, itemRaw, ok := strings.Cut(rawInner, ",")
+		if !ok {
+			return ""
+		}
+		devSpec := strings.Trim(strings.TrimSpace(devRaw), `"`)
+		item := strings.ToUpper(strings.Trim(strings.TrimSpace(itemRaw), `"`))
+		d, exists := s.lookupVMSDevice(devSpec)
+		if item == "EXISTS" {
+			if exists {
+				return "TRUE"
+			}
+			return "FALSE"
+		}
+		if !exists {
+			return ""
+		}
+		switch item {
+		case "FREEBLOCKS":
+			return fmt.Sprintf("%d", d.freeBlks)
+		case "MAXBLOCK":
+			return fmt.Sprintf("%d", d.maxBlks)
+		case "VOLNAM":
+			return d.volLabel
+		case "MNT":
+			if d.mounted {
+				return "TRUE"
+			}
+			return "FALSE"
+		case "DEVNAM":
+			return "_" + d.name
+		case "CLUSTER":
+			return fmt.Sprintf("%d", d.cluster)
+		case "SHDW_MASTER":
+			if d.name == "DSA0:" {
+				return "TRUE"
+			}
+			return "FALSE"
+		case "SHDW_MEMBER":
+			if d.name == "$1$DKA0:" {
+				return "TRUE"
+			}
+			return "FALSE"
+		default:
+			return ""
+		}
 	case "F$USER":
 		if strings.EqualFold(s.fsys.User, "SYSTEM") {
 			return "[000001,000004]"
@@ -299,8 +426,16 @@ func (s *dclSession) evalLexical(call string) string {
 		}
 		return "INTERACTIVE"
 	case "F$TRNLNM":
-		if arg == "SYS$NODE" {
+		switch arg {
+		case "SYS$NODE":
 			return node + "::"
+		case "SYS$SYSDEVICE":
+			return "DSA0:"
+		case "SYS$SYSROOT":
+			return "DSA0:[SYS0.]"
+		case "SYS$DISK":
+			return s.currentSysDisk()
+		default:
 		}
 		if v, ok := s.logicals[arg]; ok {
 			return vfsToVMS(v)
@@ -364,28 +499,53 @@ func (s *dclSession) cmdMonitor(args []string, stdout io.Writer) int {
 	topic := "SYSTEM"
 	if len(args) > 0 {
 		topic = strings.ToUpper(args[0])
+		if qIdx := strings.IndexByte(topic, '/'); qIdx > 0 {
+			topic = topic[:qIdx]
+		}
 	}
+	node := strings.ToUpper(s.env.Config.Hostname)
 	now := formatVMSTime(time.Now())
 	wprintf(stdout, "\r\n                                OpenVMS Monitor Utility\r\n")
-	if matchVerb(topic, "PROCESSES") {
+	switch {
+	case matchVerb(topic, "PROCESSES"):
 		wprintf(stdout, "                                 TOP CPU TIME PROCESSES\r\n")
-		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", s.env.Config.Hostname, now)
+		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", node, now)
 		wprintf(stdout, "  PID       Process Name    State  Pri      I/O       CPU       Page flts  Pages\r\n")
 		wprintf(stdout, "  00000101  SWAPPER         HIB     16        0   0 00:00:01.14        0       0\r\n")
 		wprintf(stdout, "  00000124  VSI$SSH_SSHD    HIB      6     1482   0 00:00:14.22      842    1240\r\n")
 		wprintf(stdout, "  00000142  %-14s  CUR      4      184   0 00:00:00.42      312     860\r\n\r\n",
 			strings.ToUpper(s.fsys.User))
 		return 0
+	case matchVerb(topic, "DISK"):
+		wprintf(stdout, "                                   DISK I/O STATISTICS\r\n")
+		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", node, now)
+		wprintf(stdout, "I/O Operation Rate                     CUR        AVE        MIN        MAX\r\n\r\n")
+		wprintf(stdout, "DSA0:              %-12s       4.20       3.80       0.00      18.40\r\n", vmsDiskVolLabel)
+		wprintf(stdout, "$1$DKA0:           %-12s       4.20       3.80       0.00      18.40\r\n\r\n", vmsDiskVolLabel)
+		return 0
+	case topic == "IO":
+		wprintf(stdout, "                                  I/O SYSTEM STATISTICS\r\n")
+		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", node, now)
+		wprintf(stdout, "                                       CUR        AVE        MIN        MAX\r\n\r\n")
+		wprintf(stdout, "  Direct I/O Rate                     4.20       3.80       0.00      18.40\r\n")
+		wprintf(stdout, "  Buffered I/O Rate                  12.60      10.40       1.20      42.00\r\n")
+		wprintf(stdout, "  Mailbox Write Rate                  0.40       0.35       0.00       2.10\r\n")
+		wprintf(stdout, "  Split Transfer Rate                 0.00       0.00       0.00       0.00\r\n")
+		wprintf(stdout, "  Log Name Translation Rate          18.40      15.20       4.00      62.00\r\n")
+		wprintf(stdout, "  File Open Rate                      1.20       0.95       0.00       8.40\r\n")
+		wprintf(stdout, "  Page Fault Rate                     2.10       1.80       0.00      14.20\r\n\r\n")
+		return 0
+	default:
+		wprintf(stdout, "                                   SYSTEM STATISTICS\r\n")
+		wprintf(stdout, "                                 on node %s  %s\r\n\r\n", node, now)
+		wprintf(stdout, "                                       CUR        AVE        MIN        MAX\r\n")
+		wprintf(stdout, "  CPU Busy (%%)                        2.40       1.80       0.20       6.10\r\n")
+		wprintf(stdout, "  Free Memory (Pages)              1642180    1642010    1639840    1644120\r\n")
+		wprintf(stdout, "  Direct I/O Rate                     4.20       3.80       0.00      18.40\r\n")
+		wprintf(stdout, "  Buffered I/O Rate                  12.60      10.40       1.20      42.00\r\n")
+		wprintf(stdout, "  Process Count                         14         14         14         15\r\n\r\n")
+		return 0
 	}
-	wprintf(stdout, "                                   SYSTEM STATISTICS\r\n")
-	wprintf(stdout, "                                 on node %s  %s\r\n\r\n", s.env.Config.Hostname, now)
-	wprintf(stdout, "                                       CUR        AVE        MIN        MAX\r\n")
-	wprintf(stdout, "  CPU Busy (%%)                        2.40       1.80       0.20       6.10\r\n")
-	wprintf(stdout, "  Free Memory (Pages)              1842100    1841920    1838400    1845200\r\n")
-	wprintf(stdout, "  Direct I/O Rate                     4.20       3.80       0.00      18.40\r\n")
-	wprintf(stdout, "  Buffered I/O Rate                  12.60      10.40       1.20      42.00\r\n")
-	wprintf(stdout, "  Process Count                         14         14         14         15\r\n\r\n")
-	return 0
 }
 
 func matchKeyword(got, full string) bool {
@@ -397,7 +557,13 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 		wprint(stderr, "%DCL-W-ABKEYW, ambiguous keyword\r\n")
 		return 1
 	}
-	item := strings.ToUpper(args[0])
+	rawItem := strings.ToUpper(args[0])
+	item := rawItem
+	var itemQuals string
+	if qIdx := strings.IndexByte(rawItem, '/'); qIdx > 0 {
+		item = rawItem[:qIdx]
+		itemQuals = rawItem[qIdx:]
+	}
 	if item == "S" || item == "C" || item == "L" {
 		wprintf(stderr, "%%DCL-W-ABKEYW, ambiguous keyword - supply more characters\r\n \\%s\\\r\n", item)
 		return 1
@@ -406,17 +572,20 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 	nowStr := formatVMSTime(time.Now())
 	dur := max(time.Since(s.env.BootTime), time.Minute)
 	upDays := int(dur / (24 * time.Hour))
+	upHours := int((dur % (24 * time.Hour)) / time.Hour)
+	upMins := int((dur % time.Hour) / time.Minute)
+	upSecs := int((dur % time.Minute) / time.Second)
 
 	switch {
 	case matchKeyword(item, "SYSTEM") && len(item) >= 3:
-		wprintf(stdout, "OpenVMS %s  on node %s   %s   Uptime  %d 11:14:22\r\n"+
+		wprintf(stdout, "OpenVMS %s  on node %s   %s   Uptime  %d %02d:%02d:%02d\r\n"+
 			"  Pid    Process Name    State  Pri      I/O       CPU       Page flts  Pages\r\n"+
 			"20200101 SWAPPER         HIB     16        0   0 00:00:04.12         0      4\r\n"+
 			"20200109 CONFIGURE       HIB     10       42   0 00:00:00.18       140    212\r\n"+
 			"20200112 JOB_CONTROL     HIB     10      842   0 00:00:02.41       420    618\r\n"+
 			"2020011A TCPIP$INETACP   HIB     10    14280   0 00:01:12.04      1240   1420\r\n"+
 			"20200122 VSI$SSH_SSHD    LEF      8     4120   0 00:00:18.42      1840   2120\r\n",
-			vmsVersion, node, nowStr, upDays)
+			vmsVersion, node, nowStr, upDays, upHours, upMins, upSecs)
 		for _, vp := range shell.ListProcs(s.fsys) {
 			wprintf(stdout, "2020%04X %-15s LEF      4       12   0 00:00:00.10       120    512\r\n", vp.PID, strings.ToUpper(vp.Cmd))
 		}
@@ -461,11 +630,7 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 			"  Main Memory (16.00GB)          2097152     1642180      441200       13772\r\n", nowStr)
 		return 0
 	case matchKeyword(item, "DEVICE") && len(item) >= 3:
-		wprintf(stdout, "\r\nDevice                  Device           Error    Volume         Free  Trans Mnt\r\n"+
-			" Name                   Status           Count     Label        Blocks Count Cnt\r\n"+
-			"DSA0:                   Mounted              0  VMS923SYS     48124200   412   1\r\n"+
-			"EWA0:                   Online               0\r\n")
-		return 0
+		return s.cmdShowDevice(itemQuals, args[1:], stdout, stderr)
 	case matchKeyword(item, "DEFAULT") && len(item) >= 3:
 		wprintf(stdout, "  %s\r\n", vfsToVMS(s.cwd))
 		return 0
@@ -482,20 +647,172 @@ func (s *dclSession) cmdShow(args []string, stdout, stderr io.Writer) int {
 			nowStr, strings.ToUpper(s.fsys.User), node, strings.ToUpper(s.fsys.User))
 		return 0
 	case matchKeyword(item, "LOGICAL") && len(item) >= 2:
-		wprintf(stdout, "  \"SYS$NODE\" = \"%s::\" (LNM$SYSTEM_TABLE)\r\n", node)
-		keys := make([]string, 0, len(s.logicals))
-		for k := range s.logicals {
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			wprintf(stdout, "  %q = %q (LNM$PROCESS_TABLE)\r\n", k, vfsToVMS(s.logicals[k]))
-		}
-		return 0
+		return s.cmdShowLogical(args[1:], node, stdout)
 	default:
 		wprintf(stderr, "%%DCL-W-IVKEYW, unrecognized keyword - check validity and spelling\r\n \\%s\\\r\n", item)
 		return 1
 	}
+}
+
+func (s *dclSession) cmdShowDevice(itemQuals string, args []string, stdout, stderr io.Writer) int {
+	full := false
+	mountedOnly := false
+	filter := ""
+
+	applyQuals := func(q string) {
+		for part := range strings.SplitSeq(strings.ToUpper(q), "/") {
+			switch {
+			case part == "":
+			case matchKeyword(part, "FULL"):
+				full = true
+			case matchKeyword(part, "MOUNTED"):
+				mountedOnly = true
+			default:
+			}
+		}
+	}
+	applyQuals(itemQuals)
+
+	for _, tok := range args {
+		upper := strings.ToUpper(tok)
+		if strings.HasPrefix(upper, "/") {
+			applyQuals(upper)
+			continue
+		}
+		if qIdx := strings.IndexByte(upper, '/'); qIdx > 0 {
+			applyQuals(upper[qIdx:])
+			upper = upper[:qIdx]
+		}
+		if filter == "" {
+			filter = strings.TrimPrefix(upper, "_")
+		}
+	}
+
+	var matched []vmsDevice
+	for _, dev := range vmsDevices() {
+		if mountedOnly && !dev.mounted {
+			continue
+		}
+		if filter != "" {
+			if !strings.HasPrefix(dev.name, filter) && !strings.HasPrefix(dev.shortName, filter) {
+				continue
+			}
+		}
+		matched = append(matched, dev)
+	}
+	if len(matched) == 0 {
+		wprint(stderr, "%SYSTEM-W-NOSUCHDEV, no such device available\r\n")
+		return 1
+	}
+
+	node := strings.ToUpper(s.env.Config.Hostname)
+	if full {
+		for _, dev := range matched {
+			s.printShowDeviceFull(dev, node, stdout)
+		}
+		return 0
+	}
+
+	wprint(stdout, "\r\nDevice                  Device           Error    Volume         Free  Trans Mnt\r\n"+
+		" Name                   Status           Count     Label        Blocks Count Cnt\r\n")
+	for _, dev := range matched {
+		switch {
+		case dev.name == "DSA0:":
+			wprintf(stdout, "%-23s %-16s %5d  %-12s %9d %5d %3d\r\n",
+				dev.name, dev.status, 0, dev.volLabel, dev.freeBlks, dev.transCnt, dev.mntCnt)
+		case dev.isDisk:
+			wprintf(stdout, "%-23s %-16s %5d  %s\r\n", dev.name, dev.status, 0, dev.volLabel)
+		default:
+			wprintf(stdout, "%-23s %-16s %5d\r\n", dev.name, dev.status, 0)
+		}
+	}
+	return 0
+}
+
+func (*dclSession) printShowDeviceFull(dev vmsDevice, node string, stdout io.Writer) {
+	switch dev.name {
+	case "DSA0:":
+		wprintf(stdout, "\r\nDisk DSA0:, device type Generic SCSI disk, is online, mounted, file-oriented\r\n"+
+			"    device, shareable, available to cluster, error logging is enabled, device\r\n"+
+			"    supports bitmaps (no bitmaps active).\r\n\r\n"+
+			"    Error count                    0    Operations completed            412890\r\n"+
+			"    Owner process                 \"\"    Owner UIC               [SYSTEM]\r\n"+
+			"    Owner process ID        00000000    Dev Prot    S:RWPL,O:RWPL,G:R,W\r\n"+
+			"    Reference count              412    Default buffer size                512\r\n"+
+			"    Current preferred CPU Id       0    Fastpath                             1\r\n"+
+			"    Total blocks            %8d    Sectors per track                   64\r\n"+
+			"    Total cylinders            17366    Tracks per cylinder                 64\r\n"+
+			"    Logical Volume Size     %8d    Expansion Size Limit          %8d\r\n\r\n"+
+			"    Volume label         %-11q    Relative volume number               0\r\n"+
+			"    Cluster size                  %2d    Transaction count                  %3d\r\n"+
+			"    Free blocks             %8d    Maximum files allowed          4445810\r\n"+
+			"    Extend quantity                5    Mount count                          %d\r\n"+
+			"    Mount status              System    Cache name          \"_DSA0:XQPCACHE\"\r\n"+
+			"    Volume owner UIC        [SYSTEM]    Vol Prot    S:RWCD,O:RWCD,G:RWCD,W:RWCD\r\n\r\n"+
+			"  Volume Status:  ODS-5, subject to mount verification, file high-water marking,\r\n"+
+			"      write-through caching enabled, access dates enabled.\r\n\r\n"+
+			"  Members of this shadow set are:\r\n"+
+			"    $1$DKA0:      (%s)   Master Member\r\n",
+			dev.maxBlks, dev.maxBlks, dev.maxBlks, dev.volLabel,
+			dev.cluster, dev.transCnt, dev.freeBlks, dev.mntCnt, node)
+	case "$1$DKA0:":
+		wprintf(stdout, "\r\nDisk $1$DKA0: (%s), device type HPE LOGICAL VOLUME, is online, member of\r\n"+
+			"    shadow set DSA0:, file-oriented device, shareable, available to cluster,\r\n"+
+			"    error logging is enabled.\r\n\r\n"+
+			"    Error count                    0    Operations completed            412890\r\n"+
+			"    Owner process                 \"\"    Owner UIC               [SYSTEM]\r\n"+
+			"    Total blocks            %8d    Sectors per track                   64\r\n"+
+			"    Total cylinders            17366    Tracks per cylinder                 64\r\n"+
+			"    Volume label         %-11q    Cluster size                        %2d\r\n"+
+			"    Free blocks             %8d    Volume Status                    ODS-5\r\n",
+			node, dev.maxBlks, dev.volLabel, dev.cluster, dev.freeBlks)
+	case "EWA0:":
+		wprintf(stdout, "\r\nDevice EWA0:, device type Intel 82540EM Gigabit Ethernet, is online,\r\n"+
+			"    network device, error logging is enabled.\r\n\r\n"+
+			"    Error count                    0    Operations completed            794598\r\n"+
+			"    Owner process                 \"\"    Owner UIC               [SYSTEM]\r\n")
+	case "OPA0:":
+		wprintf(stdout, "\r\nTerminal OPA0:, device type VT100, is online, interactive, record-oriented\r\n"+
+			"    device, carriage control, device is system console.\r\n\r\n"+
+			"    Error count                    0    Operations completed              1420\r\n")
+	default:
+		wprintf(stdout, "\r\nTerminal %s, device type unknown, is online, record-oriented device.\r\n\r\n"+
+			"    Error count                    0    Operations completed               184\r\n", dev.name)
+	}
+}
+
+func (s *dclSession) cmdShowLogical(args []string, node string, stdout io.Writer) int {
+	filter := ""
+	for _, a := range args {
+		if !strings.HasPrefix(a, "/") {
+			filter = strings.ToUpper(strings.TrimSuffix(a, ":"))
+			break
+		}
+	}
+	sysLogicals := []struct {
+		name, val, table string
+	}{
+		{"SYS$DISK", s.currentSysDisk(), "LNM$PROCESS_TABLE"},
+		{"SYS$NODE", node + "::", "LNM$SYSTEM_TABLE"},
+		{"SYS$SYSDEVICE", "DSA0:", "LNM$SYSTEM_TABLE"},
+		{"SYS$SYSROOT", "DSA0:[SYS0.]", "LNM$SYSTEM_TABLE"},
+	}
+	for _, sl := range sysLogicals {
+		if filter == "" || filter == sl.name || filter == "*" {
+			wprintf(stdout, "  %q = %q (%s)\r\n", sl.name, sl.val, sl.table)
+		}
+	}
+	keys := make([]string, 0, len(s.logicals))
+	for k := range s.logicals {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if filter == "" || filter == k || filter == "*" {
+			wprintf(stdout, "  %q = %q (LNM$PROCESS_TABLE)\r\n", k, vfsToVMS(s.logicals[k]))
+		}
+	}
+	return 0
 }
 
 func (s *dclSession) cmdShowSymbol(args []string, stdout io.Writer) int {
@@ -741,6 +1058,82 @@ func (s *dclSession) cmdCopy(args []string, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func (s *dclSession) cmdAuthorize(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		wprint(stdout, "UAF> \r\n")
+		return 0
+	}
+	sub := strings.ToUpper(args[0])
+	switch {
+	case matchKeyword(sub, "ADD"):
+		if len(args) < 2 {
+			wprint(stderr, "%UAF-E-MISSING, missing username\r\n")
+			return 1
+		}
+		user := strings.ToUpper(args[1])
+		raw, readErr := s.fsys.ReadFile("/SYS$SYSROOT/SYSEXE/SYSUAF.DAT")
+		if readErr != nil {
+			raw = nil
+		}
+		text := string(raw)
+		if strings.Contains(text, "USER="+user+"\r\n") || user == "SYSTEM" || user == "OPS" {
+			wprintf(stderr, "%%UAF-E-ADDERR, unable to add %s value\r\n-RMS-E-DUP, duplicate key detected\r\n", user)
+			return 1
+		}
+		var sb strings.Builder
+		sb.WriteString(text)
+		if text != "" && !strings.HasSuffix(text, "\n") {
+			sb.WriteString("\r\n")
+		}
+		fmt.Fprintf(&sb, "USER=%s\r\n", user)
+		if err := s.fsys.WriteFile("/SYS$SYSROOT/SYSEXE/SYSUAF.DAT", []byte(sb.String()), 0o600, false); err != nil {
+			wprintf(stderr, "%%UAF-E-WRITEERR, %v\r\n", err)
+			return 1
+		}
+		home := "/DSA0/USERS/" + user
+		_ = mkdirAll(s.fsys, home) //nolint:errcheck // best-effort home dir
+		if err := s.fsys.WriteFile(home+"/LOGIN.COM", []byte("$ SET PROMPT=\"$ \"\r\n$ EXIT\r\n"), 0o644, false); err != nil {
+			wprintf(stderr, "%%UAF-W-LOGINERR, %v\r\n", err)
+		}
+		wprintf(stdout, "%%UAF-I-ADDMSG, user record successfully added\r\n")
+		return 0
+	case matchKeyword(sub, "SHOW") || matchKeyword(sub, "LIST"):
+		want := "*"
+		if len(args) >= 2 && !strings.HasPrefix(args[1], "/") {
+			want = strings.ToUpper(args[1])
+		}
+		users := []string{"SYSTEM", "OPS"}
+		if raw, err := s.fsys.ReadFile("/SYS$SYSROOT/SYSEXE/SYSUAF.DAT"); err == nil {
+			for line := range strings.Lines(string(raw)) {
+				trimmed := strings.TrimSpace(line)
+				if u, ok := strings.CutPrefix(trimmed, "USER="); ok && u != "" && !slices.Contains(users, u) {
+					users = append(users, u)
+				}
+			}
+		}
+		found := false
+		for _, u := range users {
+			if want != "*" && want != u {
+				continue
+			}
+			found = true
+			dir := "DSA0:[USERS." + u + "]"
+			if u == "SYSTEM" {
+				dir = "SYS$SYSROOT:[SYSMGR]"
+			}
+			wprintf(stdout, "Username: %-16s Owner: %-16s Default: %s\r\n", u, u, dir)
+		}
+		if !found {
+			wprintf(stderr, "%%UAF-W-BADSPC, no user matches specification %s\r\n", want)
+			return 1
+		}
+		return 0
+	default:
+		wprintf(stderr, "%%UAF-E-IVVERB, unrecognized AUTHORIZE command %s\r\n", sub)
+		return 1
+	}
 }
 
 func (s *dclSession) cmdTCPIP(_ []string, stdout io.Writer) int {

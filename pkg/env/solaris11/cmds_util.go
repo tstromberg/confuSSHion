@@ -722,6 +722,8 @@ func cmdGetent(_ context.Context, p *shell.Proc) int {
 		return getentColonDB(p, "/etc/group", keys, []int{0, 2})
 	case "shadow":
 		return getentColonDB(p, "/etc/shadow", keys, []int{0})
+	case "gshadow":
+		return getentColonDB(p, "/etc/gshadow", keys, []int{0})
 	case "hosts":
 		return getentHosts(p, keys, false)
 	case "ahosts", "ahostsv4", "ahostsv6":

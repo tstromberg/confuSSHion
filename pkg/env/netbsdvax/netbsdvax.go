@@ -241,7 +241,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/pkg", "/usr/pkg/bin", "/usr/pkg/sbin",
-		"/usr/local", "/usr/local/bin", "/etc", "/etc/rc.d", "/etc/ssh", "/home", "/home/ops",
+		"/usr/local", "/usr/local/bin", "/etc", "/etc/rc.d", "/etc/ssh", "/home", "/home/ops", "/home/pberg",
 		"/root", "/root/.ssh", "/tmp", "/var", "/var/log", "/var/tmp", "/var/run", "/dev",
 	} {
 		mode := fs.FileMode(0o755)
@@ -255,6 +255,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	nodes["/home/ops"].Owner = "ops"
 	nodes["/home/ops"].Group = "users"
+	nodes["/home/pberg"].Owner = "pberg"
+	nodes["/home/pberg"].Group = "users"
 
 	// Booted NetBSD/vax kernel image and second-stage bootloader.
 	if _, ok := nodes["/netbsd"]; !ok {
@@ -275,10 +277,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes[dev] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: "wheel", MTime: now}
 	}
 	nodes["/dev/console"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o600, Owner: "root", Group: "wheel", MTime: now}
-	nodes["/dev/rsd0a"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
-	for _, blk := range []string{"/dev/sd0a", "/dev/sd0b"} {
+	for _, raw := range []string{"/dev/rsd0a", "/dev/rsd0b", "/dev/rsd0c"} {
+		nodes[raw] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
+	}
+	for _, blk := range []string{"/dev/sd0a", "/dev/sd0b", "/dev/sd0c"} {
 		nodes[blk] = &vfs.Node{Mode: fs.ModeDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
 	}
+	nodes["/dev/scsibus0"] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o644, Owner: "root", Group: "wheel", MTime: now}
 
 	putFile("/etc/release", "NetBSD 10.1/vax\n\nCopyright (c) 1996, 1997, 1998, 1999, 2000-2024\n"+
 		"    The NetBSD Foundation, Inc.  All rights reserved.\n")
@@ -292,18 +297,47 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/rc.conf", fmt.Sprintf("rc_configured=YES\nhostname=%s\nsshd=YES\nnpf=YES\ndhcpcd=NO\n", e.Config.Hostname))
 	putFile("/etc/npf.conf", "group \"external\" on le0 {\n\tpass stateful out final all\n"+
 		"\tpass in final proto tcp to any port 22\n\tblock in all\n}\n")
-	putFile("/etc/fstab", "/dev/sd0a\t/\tffs\trw\t1 1\n/dev/sd0b\tnone\tswap\tsw\t0 0\n")
-	putFile("/etc/passwd", "root:*:0:0:Charlie &:/root:/bin/sh\n"+
-		"toor:*:0:0:Bourne-again Superuser:/root:/bin/sh\n"+
-		"daemon:*:1:1:The devil himself:/:/sbin/nologin\n"+
-		"nobody:*:32767:39:Unprivileged user:/nonexistent:/sbin/nologin\n"+
-		"ops:*:1000:100:VAX Operator:/home/ops:/bin/sh\n")
-	putFileMode("/etc/master.passwd", "root:*:0:0::0:0:Charlie &:/root:/bin/sh\n"+
-		"toor:*:0:0::0:0:Bourne-again Superuser:/root:/bin/sh\n"+
-		"daemon:*:1:1::0:0:The devil himself:/:/sbin/nologin\n"+
-		"nobody:*:32767:39::0:0:Unprivileged user:/nonexistent:/sbin/nologin\n"+
-		"ops:*:1000:100::0:0:VAX Operator:/home/ops:/bin/sh\n", 0o600)
-	putFile("/etc/group", "wheel:*:0:root,ops\noperator:*:5:root\nusers:*:100:ops\n")
+	putFile("/etc/fstab", "/dev/sd0a\t/\tffs\trw\t1 1\n/dev/sd0b\tnone\tswap\tsw\t0 0\ntmpfs\t/tmp\ttmpfs\trw,-m=1777,-s=16M\n")
+	const defaultPasswd = "root:*:0:0:Charlie &:/root:/bin/sh\n" +
+		"toor:*:0:0:Bourne-again Superuser:/root:/bin/sh\n" +
+		"daemon:*:1:1:The devil himself:/:/sbin/nologin\n" +
+		"operator:*:2:5:System &:/usr/guest/operator:/sbin/nologin\n" +
+		"bin:*:3:7:Binaries Commands and Source:/:/sbin/nologin\n" +
+		"games:*:7:13:& pseudo-user:/usr/games:/sbin/nologin\n" +
+		"postfix:*:12:12:& pseudo-user:/var/spool/postfix:/sbin/nologin\n" +
+		"named:*:14:14:& pseudo-user:/var/chroot/named:/sbin/nologin\n" +
+		"ntpd:*:15:15:& pseudo-user:/var/chroot/ntpd:/sbin/nologin\n" +
+		"sshd:*:16:16:& pseudo-user:/var/chroot/sshd:/sbin/nologin\n" +
+		"_pflogd:*:18:18:& pseudo-user:/var/chroot/pflogd:/sbin/nologin\n" +
+		"_rwhod:*:19:19:& pseudo-user:/var/rwho:/sbin/nologin\n" +
+		"_proxy:*:21:21:Proxy Services:/nonexistent:/sbin/nologin\n" +
+		"_timedc:*:22:22:& pseudo-user:/nonexistent:/sbin/nologin\n" +
+		"_httpd:*:24:24:& pseudo-user:/var/www:/sbin/nologin\n" +
+		"_mdnsd:*:25:25:& pseudo-user:/nonexistent:/sbin/nologin\n" +
+		"uucp:*:66:1:UNIX-to-UNIX Copy:/nonexistent:/sbin/nologin\n" +
+		"nobody:*:32767:39:Unprivileged user:/nonexistent:/sbin/nologin\n"
+	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"ops:*:1000:100:VAX Operator:/home/ops:/bin/sh",
+		"pberg:*:1001:100:Paul Berg:/home/pberg:/bin/ksh",
+	})
+	putFile("/etc/passwd", passwd)
+
+	master := env.EnsureMasterPasswdSync(env.ReadNodeText(nodes["/etc/master.passwd"]), passwd, map[string]string{
+		"root":  "$sha1$24000$r8K3mN2pQ5vX$9aB3cD5eF7gH9iJ1kL3mN5oP7qR9sT1u",
+		"ops":   "$sha1$24000$w4L9pR1tV6zB$3cE5gI7kM9oQ1sU3wY5aC7eG9iK1mO3q",
+		"pberg": "$sha1$24000$m7N2qS4uW8yA$5eG7iK9mO1qS3uW5yA7cE9gI1kM3oQ5s",
+	})
+	putFileMode("/etc/master.passwd", master, 0o600)
+
+	const defaultGroup = "wheel:*:0:root\ndaemon:*:1:daemon\nkmem:*:2:root\nsys:*:3:root\ntty:*:4:root\n" +
+		"operator:*:5:root\nmail:*:6:\nbin:*:7:\nsshd:*:16:\nstaff:*:20:root\nnobody:*:39:\nusers:*:100:\n"
+	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
+		{Name: "wheel", Passwd: "*", GID: 0, Members: []string{"root", "ops", "pberg"}},
+		{Name: "operator", Passwd: "*", GID: 5, Members: []string{"root", "ops"}},
+		{Name: "staff", Passwd: "*", GID: 20, Members: []string{"root", "ops", "pberg"}},
+		{Name: "users", Passwd: "*", GID: 100, Members: []string{"ops", "pberg"}},
+	})
+	putFile("/etc/group", group)
 	putFile("/etc/services", "ssh\t\t22/tcp\nssh\t\t22/udp\ndomain\t\t53/tcp\ndomain\t\t53/udp\nhttp\t\t80/tcp\nhttps\t\t443/tcp\n")
 	putFile("/etc/protocols", "ip\t0\tIP\nicmp\t1\tICMP\ntcp\t6\tTCP\nudp\t17\tUDP\n")
 	putFile("/etc/ttys", "console\t\"/usr/libexec/getty std.9600\"\tvt100\ton secure\n")
@@ -323,6 +357,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{
 		"ifconfig", "route", "mount", "umount", "sysctl", "dmesg", "npfctl", "reboot", "halt", "shutdown", "chown",
+		"disklabel", "dkctl", "drvctl", "swapctl",
 	} {
 		putExec("/sbin/" + name)
 	}
@@ -335,7 +370,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/usr/bin/" + name)
 	}
-	for _, name := range []string{"service", "pkg_info", "pstat", "sshd"} {
+	for _, name := range []string{
+		"service", "pkg_info", "pstat", "sshd",
+		"useradd", "usermod", "userdel", "user", "groupadd", "groupdel", "group",
+	} {
 		putExec("/usr/sbin/" + name)
 	}
 	for _, name := range []string{"pkgin", "wget", "curl"} {
@@ -406,6 +444,7 @@ func dmesgText() string {
 		"[     1.000000] le0 at vsbus0 csr 0x200e0000 vec 770 ipl 14 maskbit 1 buf 0x00000000-0x0000ffff\n" +
 		"[     1.000000] le0: address " + defaultMAC + "\n" +
 		"[     1.000000] asc0 at vsbus0 csr 0x200c0080 vec 774 ipl 14 maskbit 0: NCR53C94, 25MHz, SCSI ID 6\n" +
+		"[     1.000000] scsibus0 at asc0: 8 targets, 8 luns per target\n" +
 		"[     1.000000] sd0 at scsibus0 target 0 lun 0: <DEC, RZ26     (C) DEC, 392A> disk fixed\n" +
 		"[     1.000000] sd0: 1001 MB, 2570 cyl, 14 head, 57 sec, 512 bytes/sect x 2050860 sectors\n" +
 		"[     1.000000] boot device: sd0\n" +
