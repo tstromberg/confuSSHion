@@ -272,9 +272,6 @@ func mergeIntoSupersessionTx(ctx context.Context, tx *sql.Tx, in *mergeLoginInpu
 			return false, fmt.Errorf("update supersession %s is_new_species: %w", target.id, err)
 		}
 	}
-	if err := maybeTriggerEvolutionTx(ctx, tx, newHash); err != nil {
-		return false, err
-	}
 	return isNewSpecies, nil
 }
 
@@ -882,12 +879,6 @@ func (s *Store) CompactSessions(ctx context.Context) (mergedCount int, err error
 		if _, rErr := reconcilePersonalityTx(ctx, tx, hash, seed.fp, seed.assess); rErr != nil {
 			err = rErr
 			return 0, err
-		}
-		if seed.fp != nil {
-			if eErr := maybeTriggerEvolutionTx(ctx, tx, hash); eErr != nil {
-				err = eErr
-				return 0, err
-			}
 		}
 	}
 

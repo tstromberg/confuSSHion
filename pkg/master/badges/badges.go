@@ -158,7 +158,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	}
 	res.ComedyScore = score
 
-	fillFallbackRoast(bundle, &res, cmdCount)
+	fillFallbackRoast(allIn, &res, cmdCount)
 	return res
 }
 
@@ -234,71 +234,56 @@ func BadgeDescription(badge string) string {
 	}
 }
 
-func fillFallbackRoast(bundle *ingest.SessionBundle, res *Assessment, cmdCount int) {
-	osLabel := bundle.OS
-	if osLabel == "" {
-		osLabel = bundle.Env
-	}
+// fillFallbackRoast synthesizes an instant, OS-agnostic species fallback from
+// the bot's own input commands only. Victim OS, hostname, architecture, and
+// honeypot responses are intentionally excluded because a personality row is
+// shared across every OS the species hits.
+func fillFallbackRoast(allIn string, res *Assessment, cmdCount int) {
 	has := func(b string) bool { return slices.Contains(res.Badges, b) }
+	linuxAssumptions := linuxOnlyCmdRe.MatchString(allIn)
 
 	switch {
 	case cmdCount == 0:
 		res.FallbackName = "The Doorbell Ditcher"
 		res.FallbackLatin = "Scannerus dingdongus"
 		res.FallbackArchetype = "Drive-By Checker"
-		res.FallbackRoast = fmt.Sprintf("Broke into %s (%s), realized it had no plan, and fled instantly.", bundle.Hostname, osLabel)
+		res.FallbackRoast = "Broke in, realized it had no plan, and fled without typing a single command."
 		res.FallbackDignity = "0/10 — forgot why it knocked"
-	case has("CHMOD-A-404"):
-		res.FallbackName = "The 404 Executor"
-		res.FallbackLatin = "Botulus optimisticus"
-		res.FallbackArchetype = "Blind Dropper"
-		res.FallbackRoast = fmt.Sprintf("Tried to download malware onto %s, failed, and boldly attempted to chmod +x the wreckage anyway.", osLabel)
-		res.FallbackDignity = "1/10 — defeated by HTTP"
-	case has("WRONG-ARCH") && has("CRYPTO-BRO"):
-		res.FallbackName = "The Architecture-Blind Crypto Tourist"
-		res.FallbackLatin = "Minerus sparc-blindus"
-		res.FallbackArchetype = "Crypto-Miner Scout"
-		res.FallbackRoast = fmt.Sprintf("Showed up on %s (%s) demanding Linux CPU stats and crypto-miner tools. Zero situational awareness.",
-			osLabel, bundle.Arch)
-		res.FallbackDignity = "1/10 — never read uname -a"
-	case has("WRONG-ARCH"):
-		res.FallbackName = "The Linux-Only Time Traveler"
-		res.FallbackLatin = "Botulus apt-getus"
-		res.FallbackArchetype = "Confused Linux Bot"
-		res.FallbackRoast = fmt.Sprintf("Mistook %s (%s) for an Ubuntu box and racked up %d errors refusing to take the hint.",
-			osLabel, bundle.Arch, res.ErrorCount)
-		res.FallbackDignity = fmt.Sprintf("2/10 — defeated by %s", osLabel)
 	case has("CISCO-LOST-IN-UNIX"):
 		res.FallbackName = "The Lost Router Goblin"
 		res.FallbackLatin = "Telnetus misplacedus"
 		res.FallbackArchetype = "Router Bot"
-		res.FallbackRoast = fmt.Sprintf("Typed router CLI commands into %s hoping a 2009 Linksys would answer.", osLabel)
+		res.FallbackRoast = "Typed router CLI commands hoping a 2009 Linksys would answer."
 		res.FallbackDignity = "1/10 — wrong decade, wrong protocol"
-	case has("BOT-VS-LLM"):
-		res.FallbackName = "The Hallucination Conversationalist"
-		res.FallbackLatin = "Botulus gullibilis"
-		res.FallbackArchetype = "Interactive Intruder"
-		res.FallbackRoast = fmt.Sprintf("Stayed on %s long enough to trigger %d LLM hallucinations and believed every word.",
-			bundle.Hostname, bundle.LLMCalls)
-		res.FallbackDignity = "3/10 — argued with a mirage"
-	case has("BLIND-SCRIPTER"):
-		res.FallbackName = "The Semicolon Firehose"
-		res.FallbackLatin = "Pipelinus blindus"
-		res.FallbackArchetype = "One-Liner Dropper"
-		res.FallbackRoast = fmt.Sprintf("Fired an entire semicolon-chained script into %s without reading a single line of stderr.", osLabel)
-		res.FallbackDignity = "2/10 — allergic to exit codes"
+	case has("CRYPTO-BRO") && linuxAssumptions:
+		res.FallbackName = "The Architecture-Blind Crypto Tourist"
+		res.FallbackLatin = "Minerus blindus"
+		res.FallbackArchetype = "Crypto-Miner Scout"
+		res.FallbackRoast = "Went straight for Linux CPU stats and crypto-miner tools without checking what kind of box answered."
+		res.FallbackDignity = "1/10 — never checks uname -a"
 	case has("CRYPTO-BRO"):
 		res.FallbackName = "The Coin-Hungry Opportunist"
 		res.FallbackLatin = "Minerus desperatus"
 		res.FallbackArchetype = "Crypto-Miner Scout"
-		res.FallbackRoast = fmt.Sprintf("Immediately counted CPUs on %s hoping for free hash rate on a fake machine.", osLabel)
+		res.FallbackRoast = "Immediately counted CPUs hoping for free hash rate on a stranger's shell."
 		res.FallbackDignity = "2/10 — mining pure imagination"
+	case has("BLIND-SCRIPTER"):
+		res.FallbackName = "The Semicolon Firehose"
+		res.FallbackLatin = "Pipelinus blindus"
+		res.FallbackArchetype = "One-Liner Dropper"
+		res.FallbackRoast = "Fired an entire semicolon-chained script in one breath without checking a single exit code."
+		res.FallbackDignity = "2/10 — allergic to exit codes"
+	case linuxAssumptions:
+		res.FallbackName = "The Linux-Only Time Traveler"
+		res.FallbackLatin = "Botulus apt-getus"
+		res.FallbackArchetype = "Confused Linux Bot"
+		res.FallbackRoast = "Assumed every open port on the internet runs Linux with apt-get and systemd."
+		res.FallbackDignity = "2/10 — never checks uname -a"
 	default:
 		res.FallbackName = "The Unsolicited Tourist"
 		res.FallbackLatin = "Botulus genericus"
 		res.FallbackArchetype = "SSH Opportunist"
-		res.FallbackRoast = fmt.Sprintf("Dropped %d command(s) onto %s (%s) and left empty-handed with %d error(s).",
-			cmdCount, bundle.Hostname, osLabel, res.ErrorCount)
+		res.FallbackRoast = fmt.Sprintf("Dropped a %d-command script straight into an open shell and left.", cmdCount)
 		res.FallbackDignity = "3/10 — mildly embarrassing"
 	}
 }

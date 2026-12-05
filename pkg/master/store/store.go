@@ -506,7 +506,6 @@ type StatsSummary struct {
 	TopPasswords       []StatRow
 	ArtisanalPasswords []StatRow
 	TopMissingCmds     []StatRow
-	VictimLeaderboard  []StatRow
 	TopSpecies         []StatRow
 	TopClients         []StatRow
 	TopIPs             []StatRow
@@ -606,6 +605,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, errors.Join(err, db.Close())
 	}
 	if err := st.backfillInteractions(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	if err := st.requeueOSPollutedPersonalities(ctx); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return st, nil

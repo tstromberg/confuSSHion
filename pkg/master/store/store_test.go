@@ -566,3 +566,105 @@ func TestProtoClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestRequeueOSPollutedPersonalitiesMigration(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Date(2026, 12, 5, 19, 0, 0, 0, time.UTC)
+	haikuSID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s1", SID: "mig-haiku", Env: "haiku", Hostname: "shredder",
+		OS: "Haiku R1/beta5", Arch: "x86_64", User: "user", RemoteIP: "198.51.100.20",
+		StartTime: now, EndTime: now.Add(time.Second),
+		Events: []ingest.Event{{TS: now, Kind: "cmd", Input: "systemctl status sshd", Output: "not found\n", ExitCode: 127}},
+	})
+	if err != nil {
+		t.Fatalf("ingest haiku: %v", err)
+	}
+	cleanSID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s2", SID: "mig-clean", Env: "debian-riscv", Hostname: "rv64-01",
+		OS: "Debian GNU/Linux 13", Arch: "riscv64", User: "root", RemoteIP: "198.51.100.21",
+		StartTime: now, EndTime: now.Add(time.Second),
+		Events: []ingest.Event{{TS: now, Kind: "cmd", Input: "uname -a", Output: "Linux\n"}},
+	})
+	if err != nil {
+		t.Fatalf("ingest clean: %v", err)
+	}
+
+	haikuSess, err := st.GetSession(ctx, haikuSID)
+	if err != nil {
+		t.Fatalf("get haiku session: %v", err)
+	}
+	cleanSess, err := st.GetSession(ctx, cleanSID)
+	if err != nil {
+		t.Fatalf("get clean session: %v", err)
+	}
+
+	// Simulate pre-fix DB state: one species tainted with "Haiku" + stale env roast, one clean OS-agnostic species.
+	if err := st.SaveRoast(ctx, &Personality{
+		Hash:          haikuSess.PersonalityHash,
+		Name:          "The Haiku Tourist",
+		LatinName:     "Botulus haikuus",
+		Archetype:     "Lost Bot",
+		Roast:         "Demanded systemd on Haiku R1/beta5.",
+		DignityScore:  "1/10 — Haiku said no",
+		SignatureMove: "Calling systemctl on shredder",
+		LLMOSCount:    1,
+	}); err != nil {
+		t.Fatalf("save polluted roast: %v", err)
+	}
+	if err := st.SaveEnvRoast(ctx, haikuSess.PersonalityHash, "debian-riscv", "The Haiku Tourist meets Debian", "Confused on Debian."); err != nil {
+		t.Fatalf("save stale env roast: %v", err)
+	}
+	if err := st.SaveRoast(ctx, &Personality{
+		Hash:          cleanSess.PersonalityHash,
+		Name:          "The Kernel Inspector",
+		LatinName:     "Unameus curiousus",
+		Archetype:     "Recon Scout",
+		Roast:         "Runs uname -a and vanishes.",
+		DignityScore:  "4/10 — polite reconnaissance",
+		SignatureMove: "uname -a",
+		LLMOSCount:    1,
+	}); err != nil {
+		t.Fatalf("save clean roast: %v", err)
+	}
+
+	// Clear the migration marker and run the migration as an upgrading DB would.
+	if _, err := st.db.ExecContext(ctx, `DELETE FROM master_meta WHERE key = ?`, osAgnosticSpeciesMigrationKey); err != nil {
+		t.Fatalf("clear migration key: %v", err)
+	}
+	if err := st.requeueOSPollutedPersonalities(ctx); err != nil {
+		t.Fatalf("requeue polluted personalities: %v", err)
+	}
+
+	polluted, err := st.GetPersonality(ctx, haikuSess.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get polluted personality: %v", err)
+	}
+	if polluted.LLMStatus != "pending" || polluted.Roast != "" || polluted.DignityScore != "" {
+		t.Fatalf("expected polluted personality to be requeued with cleared roast/dignity, got %+v", polluted)
+	}
+	var envCount int
+	if err := st.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM personality_env_roasts WHERE personality_hash = ?`, haikuSess.PersonalityHash).Scan(&envCount); err != nil {
+		t.Fatalf("count env roasts: %v", err)
+	}
+	if envCount != 0 {
+		t.Fatalf("expected stale env roasts cleared for polluted species, got %d", envCount)
+	}
+
+	clean, err := st.GetPersonality(ctx, cleanSess.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get clean personality: %v", err)
+	}
+	if clean.LLMStatus != "done" || clean.Name != "The Kernel Inspector" || clean.Roast != "Runs uname -a and vanishes." {
+		t.Fatalf("clean OS-agnostic personality was unexpectedly altered: %+v", clean)
+	}
+}

@@ -164,11 +164,6 @@ func (s *Store) IngestSession(ctx context.Context, bundle *ingest.SessionBundle)
 		}
 	}
 
-	if evoErr := maybeTriggerEvolutionTx(ctx, tx, fp.PersonalityHash); evoErr != nil {
-		err = evoErr
-		return "", false, err
-	}
-
 	if err = tx.Commit(); err != nil {
 		return "", false, fmt.Errorf("commit ingest session %s: %w", sessionID, err)
 	}
@@ -465,27 +460,6 @@ func linkPersonalitiesTx(ctx context.Context, tx *sql.Tx, hash1, hash2, reason, 
 	)
 	if err != nil {
 		return fmt.Errorf("link personalities %s<->%s: %w", hash1, hash2, err)
-	}
-	return nil
-}
-
-func maybeTriggerEvolutionTx(ctx context.Context, tx *sql.Tx, hash string) error {
-	var status string
-	var llmOSCount int
-	err := tx.QueryRowContext(ctx, `SELECT llm_status, llm_os_count FROM personalities WHERE hash = ?`, hash).Scan(&status, &llmOSCount)
-	if err != nil {
-		return nil //nolint:nilerr // non-fatal lookup
-	}
-	if status != "done" || llmOSCount >= 3 {
-		return nil
-	}
-	var distinctOS int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT env) FROM sessions WHERE personality_hash = ?`, hash).Scan(&distinctOS); err != nil {
-		return nil //nolint:nilerr // non-fatal count
-	}
-	if distinctOS >= 3 {
-		_, err := tx.ExecContext(ctx, `UPDATE personalities SET llm_status = 'pending', llm_attempts = 0, llm_next_retry = 0 WHERE hash = ?`, hash)
-		return err
 	}
 	return nil
 }

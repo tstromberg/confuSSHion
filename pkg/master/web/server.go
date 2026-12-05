@@ -69,6 +69,7 @@ type Server struct {
 	listenAddr          string
 	publicURL           string
 	siteTitle           string
+	intel               intelCache
 	headerSeq           atomic.Uint64
 	allowUnauthIngest   bool
 }

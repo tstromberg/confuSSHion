@@ -194,6 +194,9 @@ main { display: block; }
 .boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 40px; margin-top: 32px; }
 .boards h2 { padding-bottom: 4px; border-bottom: 2px solid var(--ink); }
 .boards .rows td { font-size: 13px; }
+.boards .rows code { overflow-wrap: anywhere; }
+.boards > section > p { margin: 4px 0; font-size: 12px; }
+.windows { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 0; font-size: 13px; }
 .shame { margin: 0; padding: 0; list-style: none; }
 .shame li { padding: 8px 0; border-bottom: 1px solid var(--rule); }
 .shame-title { display: inline-block; min-width: 26ch; font-weight: 700; }
@@ -282,8 +285,8 @@ main { display: block; }
 .tl-cmd { color: var(--cm); font-weight: 700; }
 .tl-cmd .tp { font-weight: 400; }
 .tl-err { color: var(--er); }
-.tl-sep, .tl-note { color: var(--out); font-style: italic; opacity: 0.8; }
-.tl-sep { margin: 6px 0; }
+.tl-note { color: var(--out); font-style: italic; opacity: 0.8; }
+.tl-sep { color: var(--out); opacity: 0.35; margin: 2px 0; }
 .tcur { display: inline-block; width: 0.6em; height: 1.05em; vertical-align: text-bottom; background: var(--cm); animation: blink 1.1s steps(1) infinite; }
 .term-scroll { display: none; flex: none; width: 11px; padding: 1px; background: var(--sbg); border-left: 1px solid var(--sbd); }
 .term-scroll span { display: block; height: 42%; background: var(--sth); border: 1px solid var(--sbd); }
@@ -291,12 +294,12 @@ main { display: block; }
 
 /* full transcript */
 .term-full .term-screen {
-  height: auto; min-height: 160px; max-height: 78vh; overflow: auto; padding: 12px 14px;
+  height: auto; min-height: 160px; overflow: auto; padding: 12px 14px;
   font-size: calc(14.5px * var(--fz)); line-height: 22px;
 }
 .term-full .tl { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; }
 .term-full .tl-cmd { margin-top: 2px; }
-.term-live .term-screen { height: 70vh; max-height: none; }
+.term-live .term-screen { height: 70vh; }
 
 /* --- family: cde (Motif/CDE: Solaris, AIX, HP-UX, IRIX, OpenBSD fvwm) --- */
 .term-cde { --fp: 4px; --tf: #fff; }

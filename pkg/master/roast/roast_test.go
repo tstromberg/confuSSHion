@@ -304,22 +304,22 @@ func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
 	}
 }
 
-func TestBuildPromptIncludesMechanismHeadersRetriesAndResponses(t *testing.T) {
+func TestBuildPromptIsInputOnlyAndOmitsVictimContext(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	p := &store.Personality{
 		Hash:          "abc123def456",
 		Sightings:     4,
 		UniqueIPs:     2,
-		Targets:       []string{"Oracle Solaris 11.2"},
+		Targets:       []string{"Haiku R1/beta5", "Oracle Solaris 11.2"},
 		CanonicalText: "apt-get update",
 	}
 	sess := &store.Session{
 		ID:            "s1",
-		Hostname:      "sparky-t4",
-		OS:            "Oracle Solaris 11.2",
-		Arch:          "sparc64",
+		Hostname:      "shredder",
+		OS:            "Haiku R1/beta5",
+		Arch:          "x86_64",
 		User:          "metabase",
-		Password:      "",
+		Password:      "hunter2secret",
 		AuthMethod:    "https/metabase-validate",
 		ClientVersion: "Go-http-client/1.1",
 		LocalAddr:     "10.0.0.1:443",
@@ -327,8 +327,9 @@ func TestBuildPromptIncludesMechanismHeadersRetriesAndResponses(t *testing.T) {
 		LoginCount:    2,
 		CommandCount:  3,
 		ErrorCount:    3,
+		Badges:        []string{"WRONG-ARCH"},
 		SSHRequests: []ingest.SSHRequest{
-			{TS: now, Type: "http-header", Value: "Host: sparky-t4.internal"},
+			{TS: now, Type: "http-header", Value: "Host: shredder.internal"},
 			{TS: now, Type: "http-header", Value: "X-Forwarded-For: 127.0.0.1"},
 			{TS: now, Type: "env", Value: "LANG=C"},
 		},
@@ -336,30 +337,48 @@ func TestBuildPromptIncludesMechanismHeadersRetriesAndResponses(t *testing.T) {
 			{Op: "write", Path: "/tmp/x86.elf", Size: 65536, FileType: "ELF 64-bit x86_64"},
 		},
 		Events: []ingest.Event{
-			{TS: now, Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
-			{TS: now.Add(time.Second), Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
-			{TS: now.Add(2 * time.Second), Kind: "cmd", LoginSID: "l2", Input: "apt-get update", Output: "bash: apt-get: command not found\n", ExitCode: 127},
+			{TS: now, Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
+			{TS: now.Add(time.Second), Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
+			{TS: now.Add(2 * time.Second), Kind: "cmd", LoginSID: "l2", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
 		},
 	}
 
+	// Species prompt must contain ONLY bot inputs and never leak past victim OS/host/responses.
 	got := buildPrompt(p, sess)
 	for _, want := range []string{
-		"Entry: https/metabase-validate (https) -> sparky-t4 (Oracle Solaris 11.2/sparc64) @ 10.0.0.1:443",
+		"Entry: https/metabase-validate (https)",
 		"Client: Go-http-client/1.1",
 		"Logins: 2",
-		"Headers: Host: sparky-t4.internal; X-Forwarded-For: 127.0.0.1",
+		"Headers: X-Forwarded-For: 127.0.0.1",
 		"SSH reqs: env=LANG=C",
 		"Files: write /tmp/x86.elf (65536B, ELF 64-bit x86_64)",
 		"$ apt-get update  (x3)",
-		"bash: apt-get: command not found",
-		"[exit 127]",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("buildPrompt() missing %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "reconnect #") {
-		t.Errorf("buildPrompt() should omit verbose reconnect banners:\n%s", got)
+	for _, forbidden := range []string{
+		"Haiku", "Solaris", "shredder", "10.0.0.1:443", "hunter2secret",
+		"Host:", "command not found", "[exit 127]", "WRONG-ARCH", "reconnect #",
+	} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("buildPrompt() leaked victim/interaction token %q:\n%s", forbidden, got)
+		}
+	}
+
+	// Per-OS encounter prompt must retain the specific victim OS, hostname, Host header, and replies.
+	envGot := buildEnvPrompt("The Package Optimist", sess)
+	for _, want := range []string{
+		"Species: The Package Optimist",
+		"Entry: https/metabase-validate (https) -> shredder (Haiku R1/beta5/x86_64) @ 10.0.0.1:443",
+		"Headers: Host: shredder.internal; X-Forwarded-For: 127.0.0.1",
+		"Haiku: apt-get: command not found",
+		"[exit 127]",
+	} {
+		if !strings.Contains(envGot, want) {
+			t.Errorf("buildEnvPrompt() missing %q:\n%s", want, envGot)
+		}
 	}
 }
 

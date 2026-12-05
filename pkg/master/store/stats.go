@@ -163,13 +163,6 @@ func (s *Store) GetStats(ctx context.Context) (*StatsSummary, error) {
 		st.TopMissingCmds = v
 		fillMaxPercents(st.TopMissingCmds)
 	}
-	const victimQ = `SELECT hostname, os || ' (' || arch || ')',
-		CAST(COALESCE(SUM(duration_ms)/1000, 0) AS TEXT) || 's wasted', COUNT(*)
-		FROM sessions GROUP BY hostname, os, arch ORDER BY COUNT(*) DESC LIMIT 15`
-	if v, err := s.queryStatRows(ctx, victimQ); err == nil {
-		st.VictimLeaderboard = v
-		fillMaxPercents(st.VictimLeaderboard)
-	}
 	const clientQ = `SELECT client_version, '', '', COUNT(*) FROM sessions
 		WHERE client_version != '' GROUP BY client_version ORDER BY COUNT(*) DESC LIMIT 12`
 	if v, err := s.queryStatRows(ctx, clientQ); err == nil {

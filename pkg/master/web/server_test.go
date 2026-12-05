@@ -448,7 +448,7 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 		t.Fatalf("GET /s/%s => %d", id1, rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"2 logins", "--- reconnect #2 ---", "Merged SSH Logins (2)", "ss-1", "ss-2"} {
+	for _, want := range []string{"2 logins", `title="reconnect #2, `, "Merged SSH Logins (2)", "ss-1", "ss-2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("session HTML missing %q", want)
 		}
@@ -804,6 +804,7 @@ func TestSessionEncounterTitleAndOtherSightings(t *testing.T) {
 		"The Unfortunate Tourist meets an open PowerShell",
 		"Tried piping lspci into grep inside Windows 11 PowerShell.",
 		"<h2>SEE ALSO</h2>",
+		"Same inputs, different session:",
 		"/s/" + vaxID,
 		"vaxstation-01",
 		"NetBSD 10.1/vax",

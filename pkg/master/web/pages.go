@@ -661,6 +661,13 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
 	}
+	window := windowNamed(r.URL.Query().Get("window"))
+	intel, err := s.intel.load(r.Context(), s.store, window)
+	if err != nil {
+		klog.Errorf("stats page: %v", err)
+		http.Error(w, "error loading stats", http.StatusInternalServerError)
+		return
+	}
 	awards, err := s.store.GetAwards(r.Context())
 	if err != nil {
 		klog.Warningf("stats awards: %v", err)
@@ -668,12 +675,18 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	type statsPage struct {
 		basePage
 
-		Stats  *store.StatsSummary
-		Awards []store.Award
+		Stats   *store.StatsSummary
+		Window  string
+		Windows []statsWindow
+		Boards  []statsBoard
+		Awards  []store.Award
 	}
 	s.render(w, http.StatusOK, "stats.html", statsPage{
 		basePage: s.base("Stats", "stats", ""),
 		Stats:    stats,
+		Window:   window.Name,
+		Windows:  statsWindows,
+		Boards:   statsBoards(intel, stats.TopMissingCmds),
 		Awards:   awards,
 	})
 }
@@ -684,26 +697,20 @@ func (s *Server) handleStatsText(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
 	}
+	window := windowNamed(r.URL.Query().Get("window"))
+	intel, err := s.intel.load(r.Context(), s.store, window)
+	if err != nil {
+		klog.Errorf("stats text: %v", err)
+		http.Error(w, "error loading stats", http.StatusInternalServerError)
+		return
+	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "=== %s :: BOT SHAME TELEMETRY ===\n", s.siteTitle)
-	fmt.Fprintf(&sb, "Sessions: %d | Auth Attempts: %d | Commands: %d | Errors: %d | Species: %d | Unique IPs: %d | Bot Time Wasted: %ds\n\n",
+	fmt.Fprintf(&sb, "Sessions: %d | Auth Attempts: %d | Commands: %d | Errors: %d | Species: %d | Unique IPs: %d | Bot Time Wasted: %ds\n",
 		stats.TotalSessions, stats.TotalAuthAttempts, stats.TotalCommands, stats.TotalErrors,
 		stats.TotalSpecies, stats.UniqueIPs, stats.TotalWastedSec)
-
-	sb.WriteString("--- MOST OPTIMISTIC CREDENTIALS (user:password) ---\n")
-	for _, row := range stats.TopCreds {
-		fmt.Fprintf(&sb, "%-26s  %s  %6d  (%4.1f%%)\n",
-			sanitizeOneLine(row.Label, 26), asciiBar(row.Percent, 20), row.Count, row.Percent)
-	}
-	sb.WriteString("\n--- COMMANDS THEY WISHED EXISTED (command not found) ---\n")
-	for _, row := range stats.TopMissingCmds {
-		fmt.Fprintf(&sb, "%-18s  %-22s  %s  %6d\n",
-			sanitizeOneLine(row.Label, 18), sanitizeOneLine(row.Sublabel, 22), asciiBar(row.Percent, 16), row.Count)
-	}
-	sb.WriteString("\n--- VICTIM EFFECTIVENESS ---\n")
-	for _, row := range stats.VictimLeaderboard {
-		fmt.Fprintf(&sb, "%-16s  %-26s  %6d sessions (%s)\n", row.Label, row.Sublabel, row.Count, row.Extra)
-	}
+	fmt.Fprintf(&sb, "Boards cover: %s (?window=24h|7d|30d|all)\n", window.Name)
+	sb.WriteString(statsText(statsBoards(intel, stats.TopMissingCmds)))
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(sb.String())) //nolint:errcheck // best-effort

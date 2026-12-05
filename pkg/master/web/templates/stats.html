@@ -14,19 +14,15 @@
   <div><dt>IPs</dt><dd>{{$s.UniqueIPs}}</dd></div>
 </dl>
 
+<p class="windows">{{range .Windows}}{{if eq .Name $.Window}}<b>{{.Name}}</b>{{else}}<a href="/stats?window={{.Name}}">{{.Name}}</a>{{end}} {{end}}<span class="muted">window for the boards below; totals above cover all time</span></p>
+
 <div class="boards">
-  <section>
-    <h2>MOST OPTIMISTIC CREDENTIALS</h2>
-    <table class="rows board"><tbody>{{range $s.TopCreds}}<tr><td><a href="/sessions?cred={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a></td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
+  {{range .Boards}}<section>
+    <h2>{{.Title}}</h2>
+    <p class="muted">{{.Note}}</p>
+    {{if .Rows}}<table class="rows board"><tbody>{{range .Rows}}<tr><td>{{if .Link}}<a href="{{.Link}}"><code>{{cleanLine .Label}}</code></a>{{else}}<code>{{cleanLine .Label}}</code>{{end}}{{if .Sublabel}} <span class="muted">{{.Sublabel}}</span>{{end}}</td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>{{else}}<p class="muted">nothing yet</p>{{end}}
   </section>
-  <section>
-    <h2>COMMANDS THEY WISHED EXISTED</h2>
-    <table class="rows board"><tbody>{{range $s.TopMissingCmds}}<tr><td><a href="/sessions?q={{qesc .Label}}"><code>{{cleanLine .Label}}</code></a> <span class="muted">{{.Sublabel}}</span></td><td class="bar">{{bar .Percent 10}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
-  </section>
-  <section>
-    <h2>FAVORITE VICTIMS</h2>
-    <table class="rows board"><tbody>{{range $s.VictimLeaderboard}}<tr><td><a href="/host/{{pesc .Label}}">{{.Label}}</a> <span class="muted">{{.Sublabel}}</span></td><td class="num">{{.Count}}</td><td class="num muted">{{.Extra}}</td></tr>{{end}}</tbody></table>
-  </section>
+  {{end}}
 </div>
 
 {{if .Awards}}

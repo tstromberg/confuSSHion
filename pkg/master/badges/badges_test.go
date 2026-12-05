@@ -2,6 +2,7 @@ package badges
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,5 +42,11 @@ func TestEvaluateSolarisWrongArchAndChmod404(t *testing.T) {
 	}
 	if got.ComedyScore < 30 {
 		t.Errorf("expected high comedy score, got %d", got.ComedyScore)
+	}
+	fallbackText := strings.ToLower(got.FallbackName + " " + got.FallbackLatin + " " + got.FallbackRoast + " " + got.FallbackDignity)
+	for _, forbidden := range []string{"solaris", "sparky-t4", "sparc"} {
+		if strings.Contains(fallbackText, forbidden) {
+			t.Errorf("fallback species text leaked victim token %q: %q", forbidden, fallbackText)
+		}
 	}
 }

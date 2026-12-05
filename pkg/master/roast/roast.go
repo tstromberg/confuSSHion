@@ -24,8 +24,9 @@ const (
 	maxRoastAttempts = 8
 	systemPrompt     = "Irreverent, deadpan nature-documentary narrator naming bot species caught in honeypots " +
 		"(SSH, Telnet, HTTP/HTTPS web exploits, Postgres, Docker).\n" +
-		"Focus ONLY on the bot's own habits: entry vector, commands, headers/client, and stubborn retries. " +
-		"NEVER name a specific victim OS, hostname, or login password in the species name or roast (the same species hits many OSes).\n" +
+		"You are shown ONLY what the bot itself sent (never the victim machine or its replies). " +
+		"Focus strictly on the bot's own habits: entry vector, commands, headers/client, and stubborn retries. " +
+		"NEVER invent or mention any victim OS, hostname, or login password in any field (name, roast, dignity_score, or signature_move).\n" +
 		"Avoid clichés (\"digital predator\", \"hapless intruder\", \"cybercriminal\").\n" +
 		"Reply ONLY with one JSON object (no markdown):\n" +
 		`{"name":"2-5 word OS-agnostic nickname","latin_name":"Two-word fake Latin","archetype":"2-4 word category",` +
@@ -365,48 +366,41 @@ func (w *Worker) nextBackoff(priorAttempts int) time.Duration {
 	return min(base<<uint(shift), maxRoastBackoff)
 }
 
+// buildPrompt constructs an OS-agnostic species-naming prompt from the bot's
+// own inputs only (protocol/entry vector, client banner, non-victim headers,
+// dropped file metadata, and commands sent). Victim OS, hostname, credentials,
+// and honeypot responses are intentionally excluded so the species name and
+// roast stay accurate across every OS the bot hits.
 func buildPrompt(p *store.Personality, best *store.Session) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Sightings: %d (%d IP)", p.Sightings, p.UniqueIPs)
-	if len(p.Targets) > 0 {
-		fmt.Fprintf(&sb, " | OSes: %s", strings.Join(p.Targets, ", "))
-	}
-	sb.WriteByte('\n')
+	fmt.Fprintf(&sb, "Sightings: %d (%d IP)\n", p.Sightings, p.UniqueIPs)
 
-	if best == nil {
-		fmt.Fprintf(&sb, "Commands:\n%s\n", trimBlock(p.CanonicalText, 800))
-		return sb.String()
-	}
-
-	proto := store.SessionProto(best.AuthMethod)
-	entry := best.AuthMethod
-	if entry == "" {
-		entry = "ssh"
-	}
-	fmt.Fprintf(&sb, "Entry: %s (%s) -> %s (%s/%s)", entry, proto, best.Hostname, best.OS, best.Arch)
-	if best.LocalAddr != "" {
-		fmt.Fprintf(&sb, " @ %s", best.LocalAddr)
-	}
-	sb.WriteByte('\n')
-	fmt.Fprintf(&sb, "Login: %s:%s", best.User, best.Password)
-	if best.ClientVersion != "" {
-		fmt.Fprintf(&sb, " | Client: %s", clampField(best.ClientVersion, 80))
-	}
-	if best.LoginCount > 1 {
-		fmt.Fprintf(&sb, " | Logins: %d", best.LoginCount)
-	}
-	fmt.Fprintf(&sb, " | Cmds: %d Errs: %d\n", best.CommandCount, best.ErrorCount)
-	if len(best.Badges) > 0 {
-		fmt.Fprintf(&sb, "Badges: %s\n", strings.Join(best.Badges, ", "))
+	if best != nil {
+		proto := store.SessionProto(best.AuthMethod)
+		entry := best.AuthMethod
+		if entry == "" {
+			entry = "ssh"
+		}
+		fmt.Fprintf(&sb, "Entry: %s (%s)", entry, proto)
+		if best.ClientVersion != "" {
+			fmt.Fprintf(&sb, " | Client: %s", clampField(best.ClientVersion, 80))
+		}
+		if best.LoginCount > 1 {
+			fmt.Fprintf(&sb, " | Logins: %d", best.LoginCount)
+		}
+		fmt.Fprintf(&sb, " | Cmds: %d\n", best.CommandCount)
+		writeConnectionDetails(&sb, best, false)
+		writeDroppedSamples(&sb, best)
+		if writeInputCommands(&sb, best) {
+			return sb.String()
+		}
 	}
 
-	writeConnectionDetails(&sb, best)
-	writeDroppedSamples(&sb, best)
-	writeTranscript(&sb, best)
+	fmt.Fprintf(&sb, "Commands:\n%s\n", trimBlock(p.CanonicalText, 1200))
 	return sb.String()
 }
 
-func writeConnectionDetails(sb *strings.Builder, best *store.Session) {
+func writeConnectionDetails(sb *strings.Builder, best *store.Session, includeHost bool) {
 	if len(best.SSHRequests) == 0 {
 		return
 	}
@@ -419,6 +413,9 @@ func writeConnectionDetails(sb *strings.Builder, best *store.Session) {
 			continue
 		}
 		if req.Type == "http-header" {
+			if !includeHost && strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.Value)), "host:") {
+				continue
+			}
 			h := clampField(req.Value, 100)
 			if len(httpHdrs) < 8 && !seen["h:"+h] {
 				seen["h:"+h] = true
@@ -441,6 +438,51 @@ func writeConnectionDetails(sb *strings.Builder, best *store.Session) {
 	if len(sshReqs) > 0 {
 		fmt.Fprintf(sb, "SSH reqs: %s\n", strings.Join(sshReqs, "; "))
 	}
+}
+
+// writeInputCommands writes only the bot's own ordered input commands
+// (collapsing consecutive identical commands into "(xN)"), omitting all
+// honeypot output and exit codes so victim OS identity never leaks into
+// species-level naming.
+func writeInputCommands(sb *strings.Builder, best *store.Session) bool {
+	type cmdTurn struct {
+		input string
+		count int
+	}
+	var turns []cmdTurn
+	for i := range best.Events {
+		ev := best.Events[i]
+		if ev.Kind == "login" {
+			continue
+		}
+		in := strings.TrimSpace(trimBlock(ev.Input, 200))
+		if in == "" {
+			continue
+		}
+		if n := len(turns); n > 0 && turns[n-1].input == in {
+			turns[n-1].count++
+			continue
+		}
+		turns = append(turns, cmdTurn{input: in, count: 1})
+	}
+	if len(turns) == 0 {
+		return false
+	}
+	sb.WriteString("Commands:\n")
+	var block strings.Builder
+	for _, t := range turns {
+		if t.count > 1 {
+			fmt.Fprintf(&block, "$ %s  (x%d)\n", t.input, t.count)
+		} else {
+			fmt.Fprintf(&block, "$ %s\n", t.input)
+		}
+		if block.Len() > 1200 {
+			block.WriteString("...\n")
+			break
+		}
+	}
+	sb.WriteString(block.String())
+	return true
 }
 
 func writeDroppedSamples(sb *strings.Builder, best *store.Session) {
@@ -538,7 +580,7 @@ func buildEnvPrompt(speciesName string, best *store.Session) string {
 	if len(best.Badges) > 0 {
 		fmt.Fprintf(&sb, "Badges: %s\n", strings.Join(best.Badges, ", "))
 	}
-	writeConnectionDetails(&sb, best)
+	writeConnectionDetails(&sb, best, true)
 	writeDroppedSamples(&sb, best)
 	writeTranscript(&sb, best)
 	return sb.String()
