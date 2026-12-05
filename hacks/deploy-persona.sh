@@ -1,12 +1,14 @@
-#!/usr/bin/env bash
-# Generic hardened socket-activated systemd deployment script for confuSSHion.
-# Installs a single unified systemd service (default: confusshion.service /
-# confusshion.socket / confusshion-prepare.service) so swapping OS personas
-# never leaves stale per-persona units behind.
-set -euo pipefail
+#!/bin/sh
+# Hardened deployment script for confuSSHion supporting both:
+#   - Linux (socket-activated systemd unit)
+#   - FreeBSD (locked-down rc.d service with dedicated user, limits(1),
+#     read-only base images, 0600 root-owned env, and mac_portacl for port < 1024)
+#
+# Written in pure POSIX sh so it runs natively on FreeBSD, macOS, and Linux.
+set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 PERSONA="${PERSONA:-}"
 SERVICE_NAME="${SERVICE_NAME:-confusshion}"
@@ -22,10 +24,16 @@ HTTP_PORT="${HTTP_PORT:-8080}"
 ISO_URL="${ISO_URL:-}"
 NTFY_TOPIC="${NTFY_TOPIC-confusshion}"
 SUDO="${SUDO:-}"
+ROTATE="${ROTATE:-1}"
+ROTATE_HOURS="${ROTATE_HOURS:-80}"
 
 die() {
     printf 'error: %s\n' "$*" >&2
     exit 1
+}
+
+sh_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
 case "${PERSONA}" in
@@ -119,19 +127,28 @@ case "${PERSONA}" in
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
 
-if [[ ! "${SERVICE_NAME}" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; then
-    die "SERVICE_NAME must match ^[a-z0-9][a-z0-9_-]{0,63}$, got '${SERVICE_NAME}'"
+case "${SERVICE_NAME}" in
+    ""|[!a-z0-9]*|*[!a-z0-9_-]*)
+        die "SERVICE_NAME must match ^[a-z0-9][a-z0-9_-]{0,63}$, got '${SERVICE_NAME}'"
+        ;;
+esac
+if [ "${#SERVICE_NAME}" -gt 64 ]; then
+    die "SERVICE_NAME too long (max 64 chars): '${SERVICE_NAME}'"
 fi
 
 validate_port() {
-    local val="$1" label="$2" allow_zero="$3"
-    if [[ ! "${val}" =~ ^[0-9]+$ ]]; then
-        die "${label} must be a numeric port, got '${val}'"
-    fi
-    if [[ "${allow_zero}" == "1" && "${val}" -eq 0 ]]; then
+    val="$1"
+    label="$2"
+    allow_zero="$3"
+    case "${val}" in
+        ""|*[!0-9]*)
+            die "${label} must be a numeric port, got '${val}'"
+            ;;
+    esac
+    if [ "${allow_zero}" = "1" ] && [ "${val}" -eq 0 ]; then
         return 0
     fi
-    if (( val < 1 || val > 65535 )); then
+    if [ "${val}" -lt 1 ] || [ "${val}" -gt 65535 ]; then
         die "${label} must be between 1 and 65535, got '${val}'"
     fi
 }
@@ -139,39 +156,81 @@ validate_port() {
 validate_port "${PORT}" "PORT" 0
 validate_port "${HTTP_PORT}" "HTTP_PORT" 1
 
-if [[ -n "${ISO_URL}" ]]; then
-    if [[ ! "${ISO_URL}" =~ ^https?://[^[:space:]\'\"\`\$\;\\]+$ ]]; then
-        die "ISO_URL must be an http(s) URL without whitespace or shell metacharacters"
+if [ -n "${ISO_URL}" ]; then
+    case "${ISO_URL}" in
+        http://*|https://*) ;;
+        *) die "ISO_URL must start with http:// or https://" ;;
+    esac
+    if printf '%s' "${ISO_URL}" | grep -Eq "[[:space:]'\"\`\$;\\\\]"; then
+        die "ISO_URL must not contain whitespace or shell metacharacters"
     fi
 fi
 
-if [[ -n "${NTFY_TOPIC}" ]]; then
-    if [[ ! "${NTFY_TOPIC}" =~ ^[A-Za-z0-9_-]{1,128}$ && ! "${NTFY_TOPIC}" =~ ^https?://[^[:space:]\'\"\`\$\;\\\|]+$ ]]; then
+if [ -n "${NTFY_TOPIC}" ]; then
+    if ! printf '%s\n' "${NTFY_TOPIC}" | grep -Eq '^[A-Za-z0-9_-]{1,128}$' \
+        && ! printf '%s\n' "${NTFY_TOPIC}" | grep -Eq "^https?://[^[:space:]'\"\`\$;\\\\|]+$"; then
         die "NTFY_TOPIC must be an alphanumeric/dash/underscore topic name or http(s) URL"
     fi
 fi
 
-if [[ -n "${SUDO}" && "${SUDO}" != "sudo" && "${SUDO}" != "doas" ]]; then
+if [ -n "${SUDO}" ] && [ "${SUDO}" != "sudo" ] && [ "${SUDO}" != "doas" ]; then
     die "SUDO must be 'sudo', 'doas', or empty (auto-detect), got '${SUDO}'"
 fi
 
-if [[ -n "${LISTEN}" ]]; then
-    if [[ "${LISTEN}" == *:* && "${LISTEN}" != \[*\] ]]; then
-        LISTEN_STREAM="[${LISTEN}]:${PORT}"
-    else
-        LISTEN_STREAM="${LISTEN}:${PORT}"
+if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "1" ]; then
+    die "ROTATE must be 0 or 1, got '${ROTATE}'"
+fi
+case "${ROTATE_HOURS}" in
+    ""|*[!0-9]*) die "ROTATE_HOURS must be between 1 and 8760, got '${ROTATE_HOURS}'" ;;
+esac
+if [ "${ROTATE_HOURS}" -lt 1 ] || [ "${ROTATE_HOURS}" -gt 8760 ]; then
+    die "ROTATE_HOURS must be between 1 and 8760, got '${ROTATE_HOURS}'"
+fi
+ROTATE_INTERVAL_SECS=$(( ROTATE_HOURS * 3600 ))
+
+# Fail fast before SSH or go build if either required token (bots or llm) is missing.
+read_token_file() {
+    if [ -s "$1" ]; then
+        awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "$1"
     fi
+}
+
+BOTS_TOKEN_FILE="${BOTS_TOKEN_FILE:-${HOME:-}/.tok/bots}"
+LLM_TOKEN_FILE="${LLM_TOKEN_FILE:-${HOME:-}/.tok/llm}"
+
+BOTS_TOKEN_VAL="${MASTER_TOKEN:-}"
+if [ -z "${BOTS_TOKEN_VAL}" ]; then
+    BOTS_TOKEN_VAL="$(read_token_file "${BOTS_TOKEN_FILE}")"
+fi
+if [ -z "${BOTS_TOKEN_VAL}" ]; then
+    die "missing bots master token (set MASTER_TOKEN or create ${BOTS_TOKEN_FILE})"
+fi
+
+LLM_TOKEN_VAL="${LLM_API_KEY:-${GEMINI_API_KEY:-}}"
+if [ -z "${LLM_TOKEN_VAL}" ]; then
+    LLM_TOKEN_VAL="$(read_token_file "${LLM_TOKEN_FILE}")"
+fi
+if [ -z "${LLM_TOKEN_VAL}" ]; then
+    die "missing LLM API token (set LLM_API_KEY/GEMINI_API_KEY or create ${LLM_TOKEN_FILE})"
+fi
+
+if [ -n "${LISTEN}" ]; then
+    case "${LISTEN}" in
+        \[*\]) LISTEN_STREAM="${LISTEN}:${PORT}" ;;
+        *:*)   LISTEN_STREAM="[${LISTEN}]:${PORT}" ;;
+        *)     LISTEN_STREAM="${LISTEN}:${PORT}" ;;
+    esac
 else
     LISTEN_STREAM="${PORT}"
 fi
 
-if [[ "${HTTP_PORT}" -gt 0 ]]; then
+if [ "${HTTP_PORT}" -gt 0 ]; then
     SOCKET_BIND_ALLOW="SocketBindAllow=tcp:${HTTP_PORT}"
 else
     SOCKET_BIND_ALLOW="# Web UI disabled (--http-port=0); no listening binds permitted."
 fi
 
-if [[ "${HAS_BASE_IMAGE}" == "1" ]]; then
+if [ "${HAS_BASE_IMAGE}" = "1" ]; then
     PREPARE_UNIT_SUFFIX=" ${PREPARE_NAME}.service"
     BASE_FLAG="--base=/usr/share/confusshion/${BASE_SUBDIR}/base.mounts"
     READ_ONLY_BASE_LINE="ReadOnlyPaths=/usr/share/confusshion/${BASE_SUBDIR}"
@@ -184,15 +243,59 @@ fi
 TMPDIR_DEPLOY="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR_DEPLOY}"' EXIT
 
-render_units() {
-    local out_dir="$1"
+map_goarch() {
+    case "$1" in
+        x86_64|amd64)  printf 'amd64' ;;
+        aarch64|arm64) printf 'arm64' ;;
+        riscv64)       printf 'riscv64' ;;
+        *) die "unsupported target architecture: $1" ;;
+    esac
+}
+
+is_remote=0
+if [ -n "${HOST}" ] && [ "${HOST}" != "localhost" ] && [ "${HOST}" != "127.0.0.1" ]; then
+    is_remote=1
+fi
+
+if [ "${is_remote}" -eq 1 ]; then
+    TARGET_UNAME="$(ssh "${HOST}" 'uname -s -m')"
+    TARGET_OS="${TARGET_UNAME%% *}"
+    TARGET_MACHINE="${TARGET_UNAME##* }"
+else
+    TARGET_OS="$(uname -s)"
+    TARGET_MACHINE="$(uname -m)"
+fi
+
+case "${TARGET_OS}" in
+    Linux)   GOOS_TARGET="linux" ;;
+    FreeBSD) GOOS_TARGET="freebsd" ;;
+    *)       die "deployment requires a Linux or FreeBSD target (got ${TARGET_OS}; pass HOST=<host>)" ;;
+esac
+
+GOARCH_TARGET="$(map_goarch "${TARGET_MACHINE}")"
+BIN_LOCAL="${TMPDIR_DEPLOY}/confusshion"
+
+printf '==> Building static %s/%s binary...\n' "${TARGET_OS}" "${GOARCH_TARGET}"
+(
+    cd "${REPO_ROOT}"
+    GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS="${GOOS_TARGET}" GOARCH="${GOARCH_TARGET}" \
+        go build -trimpath -ldflags='-s -w' -o "${BIN_LOCAL}" .
+)
+
+# Stage required bots and LLM tokens (0600) for the service env file.
+(umask 077 && printf '%s\n' "${BOTS_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/bots.token")
+(umask 077 && printf '%s\n' "${LLM_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/llm.token")
+unset BOTS_TOKEN_VAL LLM_TOKEN_VAL
+
+render_linux_units() {
+    out_dir="$1"
     sed \
         -e "s|__LISTEN_STREAM__|${LISTEN_STREAM}|g" \
         -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.socket" \
         > "${out_dir}/${SERVICE_NAME}.socket"
 
-    if [[ "${HAS_BASE_IMAGE}" == "1" ]]; then
+    if [ "${HAS_BASE_IMAGE}" = "1" ]; then
         sed \
             -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
             -e "s|__PERSONA__|${PERSONA}|g" \
@@ -217,50 +320,27 @@ render_units() {
         -e "s|__SOCKET_BIND_ALLOW__|${SOCKET_BIND_ALLOW}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.service" \
         > "${out_dir}/${SERVICE_NAME}.service"
+
+    sed \
+        -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
+        "${REPO_ROOT}/deploy/systemd/confusshion-rotate.service" \
+        > "${out_dir}/${SERVICE_NAME}-rotate.service"
+
+    sed \
+        -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
+        "${REPO_ROOT}/deploy/systemd/confusshion-rotate.timer" \
+        > "${out_dir}/${SERVICE_NAME}-rotate.timer"
+
+    cp "${REPO_ROOT}/deploy/systemd/confusshion.service" "${out_dir}/template-confusshion.service"
+    cp "${REPO_ROOT}/deploy/systemd/confusshion-prepare.service" "${out_dir}/template-confusshion-prepare.service"
+    cp "${REPO_ROOT}/hacks/confusshion-rotate.sh" "${out_dir}/confusshion-rotate"
+    chmod 0755 "${out_dir}/confusshion-rotate"
 }
 
-map_goarch() {
-    case "$1" in
-        x86_64|amd64) printf 'amd64' ;;
-        aarch64|arm64) printf 'arm64' ;;
-        riscv64) printf 'riscv64' ;;
-        *) die "unsupported target architecture: $1" ;;
-    esac
-}
-
-is_remote=0
-if [[ -n "${HOST}" && "${HOST}" != "localhost" && "${HOST}" != "127.0.0.1" ]]; then
-    is_remote=1
-fi
-
-if [[ "${is_remote}" -eq 1 ]]; then
-    TARGET_UNAME="$(ssh "${HOST}" 'uname -s -m')"
-    TARGET_OS="${TARGET_UNAME%% *}"
-    TARGET_MACHINE="${TARGET_UNAME##* }"
-else
-    TARGET_OS="$(uname -s)"
-    TARGET_MACHINE="$(uname -m)"
-fi
-
-if [[ "${TARGET_OS}" != "Linux" ]]; then
-    die "systemd deployment requires a Linux target (got ${TARGET_OS}; pass HOST=<linux-host>)"
-fi
-
-GOARCH_TARGET="$(map_goarch "${TARGET_MACHINE}")"
-BIN_LOCAL="${TMPDIR_DEPLOY}/confusshion"
-
-printf '==> Building static Linux/%s binary...\n' "${GOARCH_TARGET}"
-(
-    cd "${REPO_ROOT}"
-    GOTOOLCHAIN=auto CGO_ENABLED=0 GOOS=linux GOARCH="${GOARCH_TARGET}" \
-        go build -trimpath -ldflags='-s -w' -o "${BIN_LOCAL}" .
-)
-
-render_units "${TMPDIR_DEPLOY}"
-
-cat > "${TMPDIR_DEPLOY}/install.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
+write_linux_installer() {
+    cat > "${TMPDIR_DEPLOY}/install.sh" <<'EOF'
+#!/bin/sh
+set -eu
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
@@ -272,19 +352,25 @@ ELEVATE="${5:-}"
 SERVICE_NAME="$6"
 BASE_SUBDIR="$7"
 PERSONA_NAME="$8"
+HTTP_HOST="${10:-127.0.0.1}"
+HTTP_PORT="${11:-8080}"
+NTFY_TOPIC="${12:-confusshion}"
+ROTATE="${13:-1}"
+ROTATE_INTERVAL_SECS="${14:-288000}"
 PREPARE_NAME="${SERVICE_NAME}-prepare"
+ROTATE_NAME="${SERVICE_NAME}-rotate"
 
-if [[ "$(id -u)" -ne 0 ]]; then
-    if [[ -n "${ELEVATE}" ]]; then
-        if [[ "${ELEVATE}" != "sudo" && "${ELEVATE}" != "doas" ]]; then
-            printf 'error: unsupported privilege helper %q (expected sudo or doas)\n' "${ELEVATE}" >&2
+if [ "$(id -u)" -ne 0 ]; then
+    if [ -n "${ELEVATE}" ]; then
+        if [ "${ELEVATE}" != "sudo" ] && [ "${ELEVATE}" != "doas" ]; then
+            printf 'error: unsupported privilege helper "%s" (expected sudo or doas)\n' "${ELEVATE}" >&2
             exit 1
         fi
-        exec "${ELEVATE}" bash "$0" "$@"
+        exec "${ELEVATE}" sh "$0" "$@"
     elif command -v sudo >/dev/null 2>&1; then
-        exec sudo bash "$0" "$@"
+        exec sudo sh "$0" "$@"
     elif command -v doas >/dev/null 2>&1; then
-        exec doas bash "$0" "$@"
+        exec doas sh "$0" "$@"
     else
         printf 'error: root privileges required on %s (install sudo or doas, or pass SUDO=sudo|doas)\n' "$(hostname)" >&2
         exit 1
@@ -298,11 +384,11 @@ UNIT_DIR="/etc/systemd/system"
 
 # Cleanly retire any legacy per-persona confusshion-*.socket units (preserving
 # confusshion-master) when deploying the unified default confusshion service.
-if [[ "${SERVICE_NAME}" == "confusshion" ]]; then
+if [ "${SERVICE_NAME}" = "confusshion" ]; then
     for old_unit in "${UNIT_DIR}"/confusshion-*.socket; do
-        [[ -e "${old_unit}" ]] || continue
+        [ -e "${old_unit}" ] || continue
         base="$(basename "${old_unit}" .socket)"
-        if [[ "${base}" == "confusshion-master" || "${base}" == "${SERVICE_NAME}" ]]; then
+        if [ "${base}" = "confusshion-master" ] || [ "${base}" = "${SERVICE_NAME}" ]; then
             continue
         fi
         printf '==> Migrating legacy unit %s -> %s...\n' "${base}" "${SERVICE_NAME}"
@@ -312,12 +398,12 @@ fi
 
 if command -v ss >/dev/null 2>&1; then
     CONFLICTS="$(ss -H -tlnp "sport = :${PORT}" 2>/dev/null || true)"
-    if [[ -n "${CONFLICTS}" && -n "${LISTEN}" ]]; then
-        CONFLICTS="$(grep -E "(^|[[:space:]])(${LISTEN}|0\.0\.0\.0|\*|\[::\]):${PORT}([[:space:]]|$)" <<<"${CONFLICTS}" || true)"
+    if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
+        CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|0\.0\.0\.0|\*|\[::\]):${PORT}([[:space:]]|$)" || true)"
     fi
-    if [[ -n "${CONFLICTS}" ]]; then
+    if [ -n "${CONFLICTS}" ]; then
         OWN_ACTIVE="$(systemctl is-active "${SERVICE_NAME}.socket" 2>/dev/null || true)"
-        if [[ "${OWN_ACTIVE}" != "active" ]] || grep -qv '"systemd"' <<<"${CONFLICTS}"; then
+        if [ "${OWN_ACTIVE}" != "active" ] || printf '%s\n' "${CONFLICTS}" | grep -qv '"systemd"'; then
             printf 'error: port %s is already in use on %s:\n%s\n' "${PORT}" "$(hostname)" "${CONFLICTS}" >&2
             printf 'hint: pass PORT=2222 to test on an alternate port, or move sshd off port %s first.\n' "${PORT}" >&2
             exit 1
@@ -325,16 +411,19 @@ if command -v ss >/dev/null 2>&1; then
     fi
 fi
 
-install -d -m 0755 /usr/local/bin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" "/etc/${SERVICE_NAME}"
+install -d -m 0755 /usr/local/bin /usr/local/sbin "${REMOTE_BASE_DIR}" "${REMOTE_CACHE_DIR}" /usr/share/confusshion/templates "/etc/${SERVICE_NAME}"
 
 install -o root -g root -m 0755 "${STAGE}/confusshion" "${REMOTE_BIN}.new"
 mv -f "${REMOTE_BIN}.new" "${REMOTE_BIN}"
+install -o root -g root -m 0755 "${STAGE}/confusshion-rotate" /usr/local/sbin/confusshion-rotate
+install -o root -g root -m 0644 "${STAGE}/template-confusshion.service" /usr/share/confusshion/templates/confusshion.service
+install -o root -g root -m 0644 "${STAGE}/template-confusshion-prepare.service" /usr/share/confusshion/templates/confusshion-prepare.service
 
 # Migrate legacy /etc/confusshion-<persona>/env into /etc/confusshion/env on first unified deploy.
-if [[ ! -f "/etc/${SERVICE_NAME}/env" && "${SERVICE_NAME}" == "confusshion" ]]; then
+if [ ! -f "/etc/${SERVICE_NAME}/env" ] && [ "${SERVICE_NAME}" = "confusshion" ]; then
     for old_env in /etc/confusshion-*/env; do
-        [[ -f "${old_env}" ]] || continue
-        if [[ "${old_env}" == "/etc/confusshion-master/env" ]]; then
+        [ -f "${old_env}" ] || continue
+        if [ "${old_env}" = "/etc/confusshion-master/env" ]; then
             continue
         fi
         cp -p "${old_env}" "/etc/${SERVICE_NAME}/env"
@@ -344,7 +433,7 @@ if [[ ! -f "/etc/${SERVICE_NAME}/env" && "${SERVICE_NAME}" == "confusshion" ]]; 
     done
 fi
 
-if [[ ! -f "/etc/${SERVICE_NAME}/env" ]]; then
+if [ ! -f "/etc/${SERVICE_NAME}/env" ]; then
     cat > "/etc/${SERVICE_NAME}/env" <<'ENVEOF'
 # Optional environment overrides (0600 root:root).
 # Examples:
@@ -358,52 +447,71 @@ ENVEOF
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
 
-if [[ -s "${STAGE}/bots.token" ]]; then
+if [ -s "${STAGE}/bots.token" ]; then
     sed -i '/^MASTER_TOKEN=/d' "/etc/${SERVICE_NAME}/env"
     printf 'MASTER_TOKEN=%s\n' "$(head -n 1 "${STAGE}/bots.token")" >> "/etc/${SERVICE_NAME}/env"
     chown root:root "/etc/${SERVICE_NAME}/env"
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
 
-if [[ -n "${ISO_URL}" ]]; then
+if [ -s "${STAGE}/llm.token" ]; then
+    sed -i '/^LLM_API_KEY=/d' "/etc/${SERVICE_NAME}/env"
+    printf 'LLM_API_KEY=%s\n' "$(head -n 1 "${STAGE}/llm.token")" >> "/etc/${SERVICE_NAME}/env"
+    chown root:root "/etc/${SERVICE_NAME}/env"
+    chmod 0600 "/etc/${SERVICE_NAME}/env"
+fi
+
+if [ -n "${ISO_URL}" ]; then
     sed -i '/^CONFUSSHION_PREPARE_ARGS=/d' "/etc/${SERVICE_NAME}/env"
     printf 'CONFUSSHION_PREPARE_ARGS=--iso-url=%s\n' "${ISO_URL}" >> "/etc/${SERVICE_NAME}/env"
 fi
 
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.socket" "${UNIT_DIR}/${SERVICE_NAME}.socket"
-if [[ -f "${STAGE}/${PREPARE_NAME}.service" ]]; then
+if [ -f "${STAGE}/${PREPARE_NAME}.service" ]; then
     install -o root -g root -m 0644 "${STAGE}/${PREPARE_NAME}.service" "${UNIT_DIR}/${PREPARE_NAME}.service"
-elif [[ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]]; then
+elif [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
     systemctl disable --now "${PREPARE_NAME}.service" 2>/dev/null || true
     rm -f "${UNIT_DIR}/${PREPARE_NAME}.service"
 fi
 install -o root -g root -m 0644 "${STAGE}/${SERVICE_NAME}.service" "${UNIT_DIR}/${SERVICE_NAME}.service"
+install -o root -g root -m 0644 "${STAGE}/${ROTATE_NAME}.service" "${UNIT_DIR}/${ROTATE_NAME}.service"
+install -o root -g root -m 0644 "${STAGE}/${ROTATE_NAME}.timer" "${UNIT_DIR}/${ROTATE_NAME}.timer"
 
 if command -v restorecon >/dev/null 2>&1; then
     restorecon -F \
         "${REMOTE_BIN}" \
+        /usr/local/sbin/confusshion-rotate \
+        /usr/share/confusshion/templates \
+        /usr/share/confusshion/templates/confusshion.service \
+        /usr/share/confusshion/templates/confusshion-prepare.service \
         "/etc/${SERVICE_NAME}" \
         "/etc/${SERVICE_NAME}/env" \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service" 2>/dev/null || true
-    if [[ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]]; then
+        "${UNIT_DIR}/${SERVICE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.timer" 2>/dev/null || true
+    if [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
         restorecon -F "${UNIT_DIR}/${PREPARE_NAME}.service" 2>/dev/null || true
     fi
 fi
 
 systemctl daemon-reload
-if [[ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]]; then
+if [ -f "${UNIT_DIR}/${PREPARE_NAME}.service" ]; then
     systemd-analyze verify \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
         "${UNIT_DIR}/${PREPARE_NAME}.service" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service"
+        "${UNIT_DIR}/${SERVICE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.timer"
     systemctl enable "${PREPARE_NAME}.service" "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
     printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
     systemctl restart "${PREPARE_NAME}.service"
 else
     systemd-analyze verify \
         "${UNIT_DIR}/${SERVICE_NAME}.socket" \
-        "${UNIT_DIR}/${SERVICE_NAME}.service"
+        "${UNIT_DIR}/${SERVICE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.service" \
+        "${UNIT_DIR}/${ROTATE_NAME}.timer"
     systemctl enable "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service"
 fi
 
@@ -412,54 +520,419 @@ systemctl restart "${SERVICE_NAME}.socket"
 systemctl start "${SERVICE_NAME}.service"
 
 install -d -m 0755 /etc/confusshion
+PREV_PERSONA=""
+if [ -r /etc/confusshion/persona ]; then
+    PREV_PERSONA="$(head -n 1 /etc/confusshion/persona | tr -d '\r\n ')"
+fi
 printf '%s\n' "${PERSONA_NAME}" > /etc/confusshion/persona
 chmod 0644 /etc/confusshion/persona
+
+cat > /etc/confusshion/deploy.conf <<CONFEOF
+SERVICE_NAME=${SERVICE_NAME}
+HTTP_HOST=${HTTP_HOST}
+HTTP_PORT=${HTTP_PORT}
+NTFY_TOPIC=${NTFY_TOPIC}
+ROTATE_INTERVAL_SECS=${ROTATE_INTERVAL_SECS}
+CONFEOF
+chmod 0644 /etc/confusshion/deploy.conf
+
+if [ ! -s /etc/confusshion/rotated_at ] || [ "${PREV_PERSONA}" != "${PERSONA_NAME}" ]; then
+    date -u +%s > /etc/confusshion/rotated_at
+    chmod 0644 /etc/confusshion/rotated_at
+fi
+
+if [ "${ROTATE}" = "1" ]; then
+    systemctl enable --now "${ROTATE_NAME}.timer"
+else
+    systemctl disable --now "${ROTATE_NAME}.timer" 2>/dev/null || true
+fi
 
 systemctl --no-pager status "${SERVICE_NAME}.socket" "${SERVICE_NAME}.service" | head -n 40
 systemd-analyze security "${SERVICE_NAME}.service" | tail -n 15
 EOF
-chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
+    chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
+}
 
-BOTS_TOKEN_FILE="${BOTS_TOKEN_FILE:-${HOME:-}/.tok/bots}"
-if [[ -s "${BOTS_TOKEN_FILE}" ]]; then
-    BOTS_TOKEN_VAL="$(awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "${BOTS_TOKEN_FILE}")"
-    if [[ -n "${BOTS_TOKEN_VAL}" ]]; then
-        (umask 077 && printf '%s\n' "${BOTS_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/bots.token")
+write_freebsd_rc_script() {
+    # Note: FreeBSD rc.subr reserves ${name}_flags, so we name our custom
+    # argument variable ${name}_args and pass `--` before /usr/bin/env so
+    # daemon(8) getopt_long never consumes confusshion flags.
+    rc_name="$(printf '%s' "${SERVICE_NAME}" | tr '-' '_')"
+    fb_base_flag=""
+    if [ "${HAS_BASE_IMAGE}" = "1" ]; then
+        fb_base_flag="--base=/usr/local/share/confusshion/${BASE_SUBDIR}/base.mounts"
     fi
-    unset BOTS_TOKEN_VAL
+
+    cat > "${TMPDIR_DEPLOY}/${SERVICE_NAME}.rc" <<EOF
+#!/bin/sh
+# PROVIDE: ${rc_name}
+# REQUIRE: NETWORKING LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="${rc_name}"
+rcvar="${rc_name}_enable"
+
+load_rc_config "\$name"
+
+: "\${${rc_name}_enable:=NO}"
+: "\${${rc_name}_user:=confusshion}"
+: "\${${rc_name}_envfile:=/usr/local/etc/${SERVICE_NAME}/env}"
+: "\${${rc_name}_logfile:=/var/log/${SERVICE_NAME}.log}"
+: "\${${rc_name}_statedir:=/var/db/${SERVICE_NAME}}"
+: "\${${rc_name}_dist:=${PERSONA}}"
+: "\${${rc_name}_hostname:=${PERSONA_HOSTNAME}}"
+: "\${${rc_name}_listen:=${LISTEN}}"
+: "\${${rc_name}_port:=${PORT}}"
+: "\${${rc_name}_http_host:=${HTTP_HOST}}"
+: "\${${rc_name}_http_port:=${HTTP_PORT}}"
+: "\${${rc_name}_ntfy_topic:=${NTFY_TOPIC}}"
+: "\${${rc_name}_base_flag:=${fb_base_flag}}"
+: "\${${rc_name}_extra_args:=}"
+
+pidfile="/var/run/${SERVICE_NAME}.pid"
+child_pidfile="/var/run/${SERVICE_NAME}.child.pid"
+procname="/usr/local/bin/confusshion"
+start_cmd="${rc_name}_start"
+stop_cmd="${rc_name}_stop"
+status_cmd="${rc_name}_status"
+
+${rc_name}_start()
+{
+    umask 077
+    install -d -o "\$${rc_name}_user" -g "\$${rc_name}_user" -m 0700 "\$${rc_name}_statedir"
+    touch "\$${rc_name}_logfile"
+    chown "\$${rc_name}_user":wheel "\$${rc_name}_logfile"
+    chmod 0640 "\$${rc_name}_logfile"
+
+    # Load 0600 root-owned secrets into environment before daemon(8) drops privileges.
+    if [ -r "\$${rc_name}_envfile" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "\$${rc_name}_envfile"
+        set +a
+    fi
+
+    set -- \
+        --dist="\$${rc_name}_dist" \
+        --hostname="\$${rc_name}_hostname" \
+        --port="\$${rc_name}_port" \
+        --db="\$${rc_name}_statedir/confusshion.db" \
+        --host-key="\$${rc_name}_statedir/ssh_host_rsa_key" \
+        --http-host="\$${rc_name}_http_host" \
+        --http-port="\$${rc_name}_http_port"
+
+    if [ -n "\$${rc_name}_listen" ]; then
+        set -- "\$@" --listen="\$${rc_name}_listen"
+    fi
+    if [ -n "\$${rc_name}_base_flag" ]; then
+        set -- "\$@" "\$${rc_name}_base_flag"
+    fi
+    if [ -n "\$${rc_name}_ntfy_topic" ]; then
+        set -- "\$@" --ntfy-topic="\$${rc_name}_ntfy_topic"
+    fi
+    if [ -n "\${CONFUSSHION_EXTRA_ARGS:-}" ]; then
+        # shellcheck disable=SC2086
+        set -- "\$@" \$CONFUSSHION_EXTRA_ARGS
+    fi
+    if [ -n "\$${rc_name}_extra_args" ]; then
+        # shellcheck disable=SC2086
+        set -- "\$@" \$${rc_name}_extra_args
+    fi
+
+    /usr/bin/limits -c 0 -n 1024 -u 32 -- \
+        /usr/sbin/daemon -f -r -R 3 -P "\$pidfile" -p "\$child_pidfile" -u "\$${rc_name}_user" -o "\$${rc_name}_logfile" -- \
+        /usr/bin/env HOME="\$${rc_name}_statedir" PATH="/usr/local/bin:/usr/bin:/bin" \
+        "\$procname" "\$@"
+}
+
+${rc_name}_stop()
+{
+    if [ -f "\$pidfile" ]; then
+        rc_pid="\$(cat "\$pidfile" 2>/dev/null || true)"
+        if [ -n "\$rc_pid" ] && kill -0 "\$rc_pid" 2>/dev/null; then
+            echo "Stopping ${SERVICE_NAME}."
+            kill "\$rc_pid" 2>/dev/null || true
+            wait_for_pids "\$rc_pid"
+        fi
+        rm -f "\$pidfile" "\$child_pidfile"
+    fi
+}
+
+${rc_name}_status()
+{
+    if [ -f "\$pidfile" ]; then
+        sup_pid="\$(cat "\$pidfile" 2>/dev/null || true)"
+        child_pid="\$(cat "\$child_pidfile" 2>/dev/null || true)"
+        if [ -n "\$sup_pid" ] && kill -0 "\$sup_pid" 2>/dev/null; then
+            echo "${SERVICE_NAME} is running as pid \${child_pid:-\$sup_pid} (supervisor \$sup_pid)."
+            return 0
+        fi
+    fi
+    echo "${SERVICE_NAME} is not running."
+    return 1
+}
+
+run_rc_command "\$1"
+EOF
+    chmod 0755 "${TMPDIR_DEPLOY}/${SERVICE_NAME}.rc"
+}
+
+write_freebsd_installer() {
+    cat > "${TMPDIR_DEPLOY}/install.sh" <<'EOF'
+#!/bin/sh
+set -eu
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+
+STAGE="$1"
+PORT="$2"
+LISTEN="$3"
+ISO_URL="$4"
+ELEVATE="${5:-}"
+SERVICE_NAME="$6"
+BASE_SUBDIR="$7"
+PERSONA_NAME="$8"
+HAS_BASE_IMAGE="$9"
+
+if [ "$(id -u)" -ne 0 ]; then
+    if [ -n "${ELEVATE}" ]; then
+        if [ "${ELEVATE}" != "sudo" ] && [ "${ELEVATE}" != "doas" ]; then
+            printf 'error: unsupported privilege helper "%s" (expected sudo or doas)\n' "${ELEVATE}" >&2
+            exit 1
+        fi
+        exec "${ELEVATE}" sh "$0" "$@"
+    elif command -v doas >/dev/null 2>&1; then
+        exec doas sh "$0" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        exec sudo sh "$0" "$@"
+    else
+        printf 'error: root privileges required on %s (install doas or sudo, or pass SUDO=doas|sudo)\n' "$(hostname)" >&2
+        exit 1
+    fi
 fi
 
-if [[ "${is_remote}" -eq 1 ]]; then
-    REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
-    printf '==> Staging binary and systemd units to %s:%s...\n' "${HOST}" "${REMOTE_STAGE}"
-    STAGE_FILES=(
-        "${BIN_LOCAL}"
-        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket"
-        "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service"
-        "${TMPDIR_DEPLOY}/install.sh"
-    )
-    if [[ -f "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" ]]; then
-        STAGE_FILES+=("${TMPDIR_DEPLOY}/${PREPARE_NAME}.service")
+RC_NAME="$(printf '%s' "${SERVICE_NAME}" | tr '-' '_')"
+SVC_USER="confusshion"
+REMOTE_BIN="/usr/local/bin/confusshion"
+REMOTE_BASE_DIR="/usr/local/share/confusshion/${BASE_SUBDIR}"
+REMOTE_CACHE_DIR="/var/cache/confusshion"
+REMOTE_STATE_DIR="/var/db/${SERVICE_NAME}"
+ETC_DIR="/usr/local/etc/${SERVICE_NAME}"
+ENV_FILE="${ETC_DIR}/env"
+RC_FILE="/usr/local/etc/rc.d/${SERVICE_NAME}"
+PID_FILE="/var/run/${SERVICE_NAME}.pid"
+
+# Ensure dedicated unprivileged account exists (nologin shell, no login home).
+if ! pw usershow "${SVC_USER}" >/dev/null 2>&1; then
+    printf '==> Creating unprivileged user %s...\n' "${SVC_USER}"
+    pw useradd "${SVC_USER}" -d /nonexistent -s /usr/sbin/nologin -c "confuSSHion SSH honeypot"
+fi
+SVC_UID="$(id -u "${SVC_USER}")"
+
+# Stop existing service before port check so upgrades/persona swaps don't self-conflict.
+if [ -x "${RC_FILE}" ]; then
+    service "${SERVICE_NAME}" stop 2>/dev/null || true
+fi
+
+# Verify nothing else (like real sshd) is bound to the requested port.
+if command -v sockstat >/dev/null 2>&1; then
+    CONFLICTS="$(sockstat -46 -l -P tcp -p "${PORT}" 2>/dev/null | awk 'NR > 1' || true)"
+    if [ -n "${CONFLICTS}" ] && [ -n "${LISTEN}" ]; then
+        CONFLICTS="$(printf '%s\n' "${CONFLICTS}" | grep -E "(^|[[:space:]])(${LISTEN}|\*):${PORT}([[:space:]]|$)" || true)"
     fi
-    if [[ -f "${TMPDIR_DEPLOY}/bots.token" ]]; then
-        STAGE_FILES+=("${TMPDIR_DEPLOY}/bots.token")
+    if [ -n "${CONFLICTS}" ]; then
+        printf 'error: port %s is already in use on %s:\n%s\n' "${PORT}" "$(hostname)" "${CONFLICTS}" >&2
+        printf 'hint: pass PORT=2222 (gmake deploy DEPLOY_PORT=2222), or move sshd off port %s first.\n' "${PORT}" >&2
+        exit 1
     fi
-    if command -v rsync >/dev/null 2>&1 && ssh "${HOST}" 'command -v rsync >/dev/null 2>&1'; then
-        rsync -avz --progress "${STAGE_FILES[@]}" "${HOST}:${REMOTE_STAGE}/"
+fi
+
+# If binding a privileged port (<1024) as non-root, configure FreeBSD mac_portacl(4).
+if [ "${PORT}" -lt 1024 ]; then
+    if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
+        kldload mac_portacl 2>/dev/null || true
+    fi
+    if ! sysctl -n security.mac.portacl.enabled >/dev/null 2>&1; then
+        printf 'error: cannot bind port %s as unprivileged user "%s" because mac_portacl is unavailable.\n' "${PORT}" "${SVC_USER}" >&2
+        printf 'hint: either run with DEPLOY_PORT=2222, or load mac_portacl on the FreeBSD host (kldload mac_portacl).\n' >&2
+        exit 1
+    fi
+    printf '==> Granting %s (uid %s) non-root bind on tcp/%s via mac_portacl(4)...\n' "${SVC_USER}" "${SVC_UID}" "${PORT}"
+    RULE="uid:${SVC_UID}:tcp:${PORT}"
+    CUR_RULES="$(sysctl -n security.mac.portacl.rules 2>/dev/null || true)"
+    case ",${CUR_RULES}," in
+        *",${RULE},"*) NEW_RULES="${CUR_RULES}" ;;
+        ",,")          NEW_RULES="${RULE}" ;;
+        *)             NEW_RULES="${CUR_RULES},${RULE}" ;;
+    esac
+    sysctl security.mac.portacl.enabled=1 >/dev/null
+    sysctl security.mac.portacl.suser_exempt=1 >/dev/null
+    sysctl security.mac.portacl.port_high=1023 >/dev/null
+    sysctl net.inet.ip.portrange.reservedlow=0 >/dev/null
+    sysctl net.inet.ip.portrange.reservedhigh=0 >/dev/null
+    sysctl "security.mac.portacl.rules=${NEW_RULES}" >/dev/null
+
+    # Persist mac_portacl across reboots (host only; harmless if loader.conf exists).
+    if [ -w /boot/loader.conf ] || [ ! -e /boot/loader.conf ]; then
+        if ! grep -q '^mac_portacl_load=' /boot/loader.conf 2>/dev/null; then
+            printf 'mac_portacl_load="YES"\n' >> /boot/loader.conf
+        fi
+    fi
+    if [ -w /etc/sysctl.conf ] || [ ! -e /etc/sysctl.conf ]; then
+        for kv in \
+            "security.mac.portacl.enabled=1" \
+            "security.mac.portacl.suser_exempt=1" \
+            "security.mac.portacl.port_high=1023" \
+            "net.inet.ip.portrange.reservedlow=0" \
+            "net.inet.ip.portrange.reservedhigh=0" \
+            "security.mac.portacl.rules=${NEW_RULES}"
+        do
+            key="${kv%%=*}"
+            if grep -q "^${key}=" /etc/sysctl.conf 2>/dev/null; then
+                sed -i '' "s|^${key}=.*|${kv}|" /etc/sysctl.conf
+            else
+                printf '%s\n' "${kv}" >> /etc/sysctl.conf
+            fi
+        done
+    fi
+fi
+
+install -d -m 0755 /usr/local/bin /usr/local/etc/rc.d /usr/local/share/confusshion "${REMOTE_BASE_DIR}"
+install -d -o root -g wheel -m 0750 "${ETC_DIR}"
+install -d -o "${SVC_USER}" -g "${SVC_USER}" -m 0700 "${REMOTE_STATE_DIR}"
+install -d -o "${SVC_USER}" -g "${SVC_USER}" -m 0750 "${REMOTE_CACHE_DIR}"
+
+install -o root -g wheel -m 0755 "${STAGE}/confusshion" "${REMOTE_BIN}.new"
+mv -f "${REMOTE_BIN}.new" "${REMOTE_BIN}"
+
+if [ ! -f "${ENV_FILE}" ]; then
+    cat > "${ENV_FILE}" <<'ENVEOF'
+# Optional environment overrides (0600 root:wheel — sourced before privilege drop).
+# Examples:
+#   ATOMDRIFT_TOKEN=...
+#   MASTER_TOKEN=...
+#   LLM_API_KEY=...
+#   NTFY_TOKEN=...
+#   CONFUSSHION_EXTRA_ARGS="--llm-url=https://router.atomdrift.net/v1"
+ENVEOF
+    chown root:wheel "${ENV_FILE}"
+    chmod 0600 "${ENV_FILE}"
+fi
+
+if [ -s "${STAGE}/bots.token" ]; then
+    sed -i '' '/^MASTER_TOKEN=/d' "${ENV_FILE}"
+    printf 'MASTER_TOKEN=%s\n' "$(head -n 1 "${STAGE}/bots.token")" >> "${ENV_FILE}"
+    chown root:wheel "${ENV_FILE}"
+    chmod 0600 "${ENV_FILE}"
+fi
+
+if [ -s "${STAGE}/llm.token" ]; then
+    sed -i '' '/^LLM_API_KEY=/d' "${ENV_FILE}"
+    printf 'LLM_API_KEY=%s\n' "$(head -n 1 "${STAGE}/llm.token")" >> "${ENV_FILE}"
+    chown root:wheel "${ENV_FILE}"
+    chmod 0600 "${ENV_FILE}"
+fi
+
+if [ "${HAS_BASE_IMAGE}" = "1" ]; then
+    printf '==> Preparing %s base images (fetches/caches on first run)...\n' "${BASE_SUBDIR}"
+    chown -R "${SVC_USER}:${SVC_USER}" "${REMOTE_BASE_DIR}"
+    chmod -R u+w "${REMOTE_BASE_DIR}"
+    if [ -n "${ISO_URL}" ]; then
+        su -m "${SVC_USER}" -c "${REMOTE_BIN} --dist=${PERSONA_NAME} --base=${REMOTE_BASE_DIR}/base.mounts --cache-dir=${REMOTE_CACHE_DIR} --iso-url=${ISO_URL} --prepare-only"
     else
-        scp -p "${STAGE_FILES[@]}" "${HOST}:${REMOTE_STAGE}/"
+        su -m "${SVC_USER}" -c "${REMOTE_BIN} --dist=${PERSONA_NAME} --base=${REMOTE_BASE_DIR}/base.mounts --cache-dir=${REMOTE_CACHE_DIR} --prepare-only"
+    fi
+    # Lock base images read-only so the running honeypot cannot tamper with them.
+    chown -R root:wheel "${REMOTE_BASE_DIR}"
+    chmod -R a-w "${REMOTE_BASE_DIR}"
+fi
+
+install -o root -g wheel -m 0755 "${STAGE}/${SERVICE_NAME}.rc" "${RC_FILE}"
+
+sysrc "${RC_NAME}_enable=YES" >/dev/null
+sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
+sysrc "${RC_NAME}_port=${PORT}" >/dev/null
+if [ -n "${LISTEN}" ]; then
+    sysrc "${RC_NAME}_listen=${LISTEN}" >/dev/null
+else
+    sysrc -x "${RC_NAME}_listen" >/dev/null 2>&1 || true
+fi
+
+install -d -m 0755 /usr/local/etc/confusshion
+printf '%s\n' "${PERSONA_NAME}" > /usr/local/etc/confusshion/persona
+chmod 0644 /usr/local/etc/confusshion/persona
+
+service "${SERVICE_NAME}" start
+sleep 1
+service "${SERVICE_NAME}" status || true
+if [ -f "${PID_FILE}" ]; then
+    printf '==> Lockdown summary: user=%s, limits=-c 0 -n 1024 -u 32, umask=077, env=0600 root:wheel, state=0700 %s\n' "${SVC_USER}" "${SVC_USER}"
+fi
+EOF
+    chmod 0755 "${TMPDIR_DEPLOY}/install.sh"
+}
+
+if [ "${TARGET_OS}" = "Linux" ]; then
+    render_linux_units "${TMPDIR_DEPLOY}"
+    write_linux_installer
+else
+    write_freebsd_rc_script
+    write_freebsd_installer
+fi
+
+if [ "${is_remote}" -eq 1 ]; then
+    REMOTE_STAGE="$(ssh "${HOST}" 'mktemp -d /tmp/confusshion-deploy.XXXXXXXXXX')"
+    printf '==> Staging %s binary and service files to %s:%s...\n' "${TARGET_OS}" "${HOST}" "${REMOTE_STAGE}"
+
+    set -- "${BIN_LOCAL}" "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}/bots.token" "${TMPDIR_DEPLOY}/llm.token"
+    if [ "${TARGET_OS}" = "Linux" ]; then
+        set -- "$@" \
+            "${TMPDIR_DEPLOY}/${SERVICE_NAME}.socket" \
+            "${TMPDIR_DEPLOY}/${SERVICE_NAME}.service" \
+            "${TMPDIR_DEPLOY}/${SERVICE_NAME}-rotate.service" \
+            "${TMPDIR_DEPLOY}/${SERVICE_NAME}-rotate.timer" \
+            "${TMPDIR_DEPLOY}/template-confusshion.service" \
+            "${TMPDIR_DEPLOY}/template-confusshion-prepare.service" \
+            "${TMPDIR_DEPLOY}/confusshion-rotate"
+        if [ -f "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service" ]; then
+            set -- "$@" "${TMPDIR_DEPLOY}/${PREPARE_NAME}.service"
+        fi
+    else
+        set -- "$@" "${TMPDIR_DEPLOY}/${SERVICE_NAME}.rc"
+    fi
+
+    if command -v rsync >/dev/null 2>&1 && ssh "${HOST}" 'command -v rsync >/dev/null 2>&1'; then
+        rsync -avz --progress "$@" "${HOST}:${REMOTE_STAGE}/"
+    else
+        scp -p "$@" "${HOST}:${REMOTE_STAGE}/"
     fi
 
     printf '==> Installing and starting %s (%s) on %s (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${HOST}" "${PORT}"
-    # shellcheck disable=SC2016
-    printf -v REMOTE_CMD 'bash %q %q %q %q %q %q %q %q %q; rc=$?; rm -rf -- %q; exit $rc' \
-        "${REMOTE_STAGE}/install.sh" "${REMOTE_STAGE}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${REMOTE_STAGE}"
+    REMOTE_CMD="sh $(sh_quote "${REMOTE_STAGE}/install.sh") $(sh_quote "${REMOTE_STAGE}") $(sh_quote "${PORT}") $(sh_quote "${LISTEN}") $(sh_quote "${ISO_URL}") $(sh_quote "${SUDO}") $(sh_quote "${SERVICE_NAME}") $(sh_quote "${BASE_SUBDIR}") $(sh_quote "${PERSONA}") $(sh_quote "${HAS_BASE_IMAGE}") $(sh_quote "${HTTP_HOST}") $(sh_quote "${HTTP_PORT}") $(sh_quote "${NTFY_TOPIC}") $(sh_quote "${ROTATE}") $(sh_quote "${ROTATE_INTERVAL_SECS}"); rc=\$?; rm -rf -- $(sh_quote "${REMOTE_STAGE}"); exit \$rc"
     ssh -t "${HOST}" "${REMOTE_CMD}"
-    printf '\n==> Deployed %s (%s.service) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
-    printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
+    if [ "${TARGET_OS}" = "FreeBSD" ]; then
+        printf '\n==> Deployed %s (rc.d/%s) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+        printf '==> Logs: ssh %s '\''tail -f /var/log/%s.log'\''\n' "${HOST}" "${SERVICE_NAME}"
+    else
+        printf '\n==> Deployed %s (%s.service) on %s (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${PORT}"
+        if [ "${ROTATE}" = "1" ]; then
+            printf '==> Rotation: auto-swaps personality every %sh via %s-rotate.timer (persists across reboots)\n' "${ROTATE_HOURS}" "${SERVICE_NAME}"
+        fi
+        printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
+    fi
 else
     printf '==> Installing and starting %s (%s) locally (port %s)...\n' "${SERVICE_NAME}" "${PERSONA}" "${PORT}"
-    bash "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}"
-    printf '\n==> Deployed %s (%s.service) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
-    printf '==> Logs: journalctl -fu %s.service\n' "${SERVICE_NAME}"
+    sh "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}" "${PORT}" "${LISTEN}" "${ISO_URL}" "${SUDO}" "${SERVICE_NAME}" "${BASE_SUBDIR}" "${PERSONA}" "${HAS_BASE_IMAGE}" "${HTTP_HOST}" "${HTTP_PORT}" "${NTFY_TOPIC}" "${ROTATE}" "${ROTATE_INTERVAL_SECS}"
+    if [ "${TARGET_OS}" = "FreeBSD" ]; then
+        printf '\n==> Deployed %s (rc.d/%s) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+        printf '==> Logs: tail -f /var/log/%s.log\n' "${SERVICE_NAME}"
+    else
+        printf '\n==> Deployed %s (%s.service) locally (port %s)\n' "${PERSONA}" "${SERVICE_NAME}" "${PORT}"
+        if [ "${ROTATE}" = "1" ]; then
+            printf '==> Rotation: auto-swaps personality every %sh via %s-rotate.timer (persists across reboots)\n' "${ROTATE_HOURS}" "${SERVICE_NAME}"
+        fi
+        printf '==> Logs: journalctl -fu %s.service\n' "${SERVICE_NAME}"
+    fi
 fi

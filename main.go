@@ -141,6 +141,16 @@ func run() error {
 		}()
 	}
 
+	activePersona := *distroFlag
+	if persona != nil && persona.Info().Name != "" {
+		activePersona = persona.Info().Name
+	}
+	if changed, cleared, err := st.SyncPersonaState(ctx, activePersona); err != nil {
+		log.Printf("sync persona state: %v", err)
+	} else if changed {
+		log.Printf("Persona rotated to %s; cleared %d persisted filesystem overlays and reset auth locks", activePersona, cleared)
+	}
+
 	var authenticator auth.Authenticator
 	if *githubOrgFlag != "" {
 		authenticator = auth.NewGitHubAuthenticator(*githubOrgFlag, *refreshIntervalFlag)

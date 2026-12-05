@@ -95,6 +95,8 @@ fix:
 
 # END: lint-install .
 
+ROTATE ?= 1
+ROTATE_HOURS ?= 80
 DEPLOY_PORT = $(or $(PORT),22)
 RUN_PORT = $(or $(PORT),2222)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
@@ -341,6 +343,8 @@ deploy:
 	ISO_URL="$(ISO_URL)" \
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
+	ROTATE="$(ROTATE)" \
+	ROTATE_HOURS="$(ROTATE_HOURS)" \
 	RANDOM_DEPLOY=0 \
 	./hacks/deploy.sh
 
@@ -354,6 +358,8 @@ deploy-random:
 	ISO_URL="$(ISO_URL)" \
 	NTFY_TOPIC="$(DEPLOY_NTFY_TOPIC)" \
 	SUDO="$(SUDO)" \
+	ROTATE="$(ROTATE)" \
+	ROTATE_HOURS="$(ROTATE_HOURS)" \
 	RANDOM_DEPLOY=1 \
 	./hacks/deploy.sh
 

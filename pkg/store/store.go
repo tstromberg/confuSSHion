@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	_ "modernc.org/sqlite" // register pure-Go sqlite driver
@@ -568,14 +569,21 @@ type AcceptedCred struct {
 }
 
 // FirstAcceptedCred returns the first username, auth method, and secret
-// accepted from remoteIP, or a zero AcceptedCred if none has been accepted yet.
+// accepted from remoteIP since the last persona rotation, or a zero
+// AcceptedCred if none has been accepted yet.
 func (s *Store) FirstAcceptedCred(ctx context.Context, remoteIP string) (AcceptedCred, error) {
+	var minTS int64
+	if raw, err := s.GetSyncState(ctx, "auth_lock_since"); err == nil && raw != "" {
+		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			minTS = parsed
+		}
+	}
 	var cred AcceptedCred
 	err := s.db.QueryRowContext(ctx, `
 		SELECT user, method, secret FROM auth_attempts
-		WHERE remote_ip = ? AND accepted = 1 AND user != ''
+		WHERE remote_ip = ? AND accepted = 1 AND user != '' AND ts >= ?
 		ORDER BY id ASC
-		LIMIT 1`, remoteIP,
+		LIMIT 1`, remoteIP, minTS,
 	).Scan(&cred.User, &cred.Method, &cred.Secret)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AcceptedCred{}, nil
@@ -895,6 +903,52 @@ func (s *Store) ExpireOverlays(ctx context.Context, cutoff time.Time) (int64, er
 	}
 	n, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
 	return n, nil
+}
+
+// ClearOverlays removes all persisted per-IP filesystem overlays and nodes
+// while retaining blobs, sessions, events, and audit history.
+func (s *Store) ClearOverlays(ctx context.Context) (int64, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM nodes`); err != nil {
+		return 0, fmt.Errorf("clear overlay nodes: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM overlays`)
+	if err != nil {
+		return 0, fmt.Errorf("clear overlays: %w", err)
+	}
+	n, _ := res.RowsAffected() //nolint:errcheck // sqlite always supports RowsAffected
+	return n, nil
+}
+
+// SyncPersonaState records activePersona in sync_state and, when the persona
+// has changed from a previously recorded one, clears persisted filesystem
+// overlays and advances auth_lock_since so returning attackers see a clean
+// filesystem and fresh auth state for the new OS. Reboots under the same
+// persona preserve overlays and auth locks.
+func (s *Store) SyncPersonaState(ctx context.Context, activePersona string) (changed bool, cleared int64, err error) {
+	if activePersona == "" {
+		return false, 0, nil
+	}
+	prev, err := s.GetSyncState(ctx, "active_persona")
+	if err != nil {
+		return false, 0, err
+	}
+	if prev == activePersona {
+		return false, 0, nil
+	}
+	if prev != "" {
+		cleared, err = s.ClearOverlays(ctx)
+		if err != nil {
+			return false, 0, err
+		}
+		if err := s.SetSyncState(ctx, "auth_lock_since", strconv.FormatInt(time.Now().UTC().Unix(), 10)); err != nil {
+			return false, 0, err
+		}
+		changed = true
+	}
+	if err := s.SetSyncState(ctx, "active_persona", activePersona); err != nil {
+		return false, 0, err
+	}
+	return changed, cleared, nil
 }
 
 // GetCache retrieves a cached LLM response for key.

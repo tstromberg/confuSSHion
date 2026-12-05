@@ -166,3 +166,57 @@ func TestOpenInMemory(t *testing.T) {
 		t.Fatalf("SaveNode(nil Data) error = %v", err)
 	}
 }
+
+func TestSyncPersonaState(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	if changed, cleared, err := st.SyncPersonaState(ctx, "solaris11"); err != nil || changed || cleared != 0 {
+		t.Fatalf("initial SyncPersonaState = (%v, %d, %v), want (false, 0, nil)", changed, cleared, err)
+	}
+	if err := st.SaveNode(ctx, "solaris11", "192.0.2.1", &Node{
+		Path: "/tmp/bot.sh", Kind: KindFile, Mode: 0o755, Data: []byte("echo hi\n"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	oldTS := time.Now().UTC().Add(-time.Hour)
+	if err := st.RecordAuth(ctx, &AuthAttempt{
+		TS: oldTS, SID: "s1", RemoteIP: "192.0.2.1", User: "root", Method: "password", Secret: "pass", Accepted: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reboot with the same persona preserves overlays and auth lock.
+	if changed, cleared, err := st.SyncPersonaState(ctx, "solaris11"); err != nil || changed || cleared != 0 {
+		t.Fatalf("same-persona SyncPersonaState = (%v, %d, %v), want (false, 0, nil)", changed, cleared, err)
+	}
+	if nodes, err := st.LoadNodes(ctx, "solaris11", "192.0.2.1"); err != nil || len(nodes) != 1 {
+		t.Fatalf("LoadNodes after same-persona reboot = %v, %v", nodes, err)
+	}
+	if cred, err := st.FirstAcceptedCred(ctx, "192.0.2.1"); err != nil || cred.User != "root" {
+		t.Fatalf("FirstAcceptedCred after same-persona reboot = %+v, %v", cred, err)
+	}
+
+	// Rotating to a different persona clears overlays and resets auth locks.
+	if changed, cleared, err := st.SyncPersonaState(ctx, "plan9"); err != nil || !changed || cleared != 1 {
+		t.Fatalf("rotated SyncPersonaState = (%v, %d, %v), want (true, 1, nil)", changed, cleared, err)
+	}
+	if nodes, err := st.LoadNodes(ctx, "solaris11", "192.0.2.1"); err != nil || len(nodes) != 0 {
+		t.Fatalf("LoadNodes after rotation = %v, %v, want empty", nodes, err)
+	}
+	if cred, err := st.FirstAcceptedCred(ctx, "192.0.2.1"); err != nil || cred.User != "" {
+		t.Fatalf("FirstAcceptedCred after rotation = %+v, %v, want empty", cred, err)
+	}
+	// Historical audit records remain intact.
+	if attempts, err := st.ListAuthAttempts(ctx, "s1"); err != nil || len(attempts) != 1 {
+		t.Fatalf("ListAuthAttempts after rotation = %v, %v, want 1", attempts, err)
+	}
+}

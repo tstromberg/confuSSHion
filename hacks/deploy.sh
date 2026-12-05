@@ -1,41 +1,45 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Deploy a sticky random confuSSHion persona to HOST (or local machine).
+# Supports both Linux (systemd) and FreeBSD (rc.d) targets using pure POSIX sh.
 #
 # - `make deploy HOST=<host>`: remembers the persona previously installed on the
-#   host (via /etc/confusshion/persona or any active confusshion-*.socket unit).
-#   If none is installed yet, picks a random persona and remembers it.
+#   host (via /etc/confusshion/persona, /usr/local/etc/confusshion/persona, or
+#   an active service unit). If none is installed yet, picks a random persona
+#   and remembers it.
 # - `make deploy-random HOST=<host>` (RANDOM_DEPLOY=1): re-rolls to a new random
-#   persona (avoiding the current one when possible), stops the old persona's
-#   units, deploys the new one, and remembers it.
-set -euo pipefail
+#   persona (avoiding the current one when possible), deploys it, and remembers it.
+set -eu
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 HOST="${HOST:-}"
 PORT="${PORT:-22}"
 RANDOM_DEPLOY="${RANDOM_DEPLOY:-0}"
 
-ALL_PERSONAS=(
-    solaris11
-    debian-riscv
-    ubuntu-amd64
-    fedora
-    openwrt
-    windows11
-    freebsd-amd64
-    openbsd-arm64
-    netbsd-vax
-    haiku
-    aix
-    plan9
-    openvms
-    ultrix
-)
+read_token_file() {
+    tok_path="$1"
+    if [ -s "${tok_path}" ]; then
+        awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "${tok_path}"
+    fi
+}
+
+BOTS_TOKEN_FILE="${BOTS_TOKEN_FILE:-${HOME:-}/.tok/bots}"
+LLM_TOKEN_FILE="${LLM_TOKEN_FILE:-${HOME:-}/.tok/llm}"
+if [ -z "${MASTER_TOKEN:-}" ] && [ -z "$(read_token_file "${BOTS_TOKEN_FILE}")" ]; then
+    printf 'error: missing bots master token (set MASTER_TOKEN or create %s)\n' "${BOTS_TOKEN_FILE}" >&2
+    exit 1
+fi
+if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LLM_TOKEN_FILE}")" ]; then
+    printf 'error: missing LLM API token (set LLM_API_KEY/GEMINI_API_KEY or create %s)\n' "${LLM_TOKEN_FILE}" >&2
+    exit 1
+fi
+
+ALL_PERSONAS="solaris11 debian-riscv ubuntu-amd64 fedora openwrt windows11 freebsd-amd64 openbsd-arm64 netbsd-vax haiku aix plan9 openvms ultrix"
 
 is_valid_persona() {
-    local want="$1" p
-    for p in "${ALL_PERSONAS[@]}"; do
-        if [[ "${p}" == "${want}" ]]; then
+    want="$1"
+    for p in ${ALL_PERSONAS}; do
+        if [ "${p}" = "${want}" ]; then
             return 0
         fi
     done
@@ -44,9 +48,13 @@ is_valid_persona() {
 
 detect_existing_persona() {
     # shellcheck disable=SC2016
-    local probe_cmd='
+    probe_cmd='
 if [ -r /etc/confusshion/persona ]; then
     head -n 1 /etc/confusshion/persona
+    exit 0
+fi
+if [ -r /usr/local/etc/confusshion/persona ]; then
+    head -n 1 /usr/local/etc/confusshion/persona
     exit 0
 fi
 if [ -r /etc/systemd/system/confusshion.service ]; then
@@ -70,48 +78,67 @@ if command -v systemctl >/dev/null 2>&1; then
     esac
 fi
 '
-    if [[ -n "${HOST}" && "${HOST}" != "localhost" && "${HOST}" != "127.0.0.1" ]]; then
+    if [ -n "${HOST}" ] && [ "${HOST}" != "localhost" ] && [ "${HOST}" != "127.0.0.1" ]; then
         # shellcheck disable=SC2029
         ssh "${HOST}" "${probe_cmd}" 2>/dev/null | tr -d '\r\n ' || true
     else
-        bash -c "${probe_cmd}" 2>/dev/null | tr -d '\r\n ' || true
+        sh -c "${probe_cmd}" 2>/dev/null | tr -d '\r\n ' || true
     fi
 }
 
+rand_u16() {
+    if [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
+        od -An -tu2 -N2 /dev/urandom 2>/dev/null | tr -d ' \t\n'
+        return
+    fi
+    awk 'BEGIN { srand(); printf "%d\n", int(rand() * 65535) }'
+}
+
 pick_random_persona() {
-    local exclude="${1:-}"
-    local candidates=() p
-    for p in "${ALL_PERSONAS[@]}"; do
-        if [[ -n "${exclude}" && "${p}" == "${exclude}" ]]; then
+    exclude="${1:-}"
+    count=0
+    for p in ${ALL_PERSONAS}; do
+        if [ -n "${exclude}" ] && [ "${p}" = "${exclude}" ]; then
             continue
         fi
-        candidates+=("${p}")
+        count=$((count + 1))
     done
-    local idx
-    idx=$(( RANDOM % ${#candidates[@]} ))
-    printf '%s\n' "${candidates[${idx}]}"
+    r="$(rand_u16)"
+    r="${r:-$$}"
+    target=$(( (r % count) + 1 ))
+    i=0
+    for p in ${ALL_PERSONAS}; do
+        if [ -n "${exclude}" ] && [ "${p}" = "${exclude}" ]; then
+            continue
+        fi
+        i=$((i + 1))
+        if [ "${i}" -eq "${target}" ]; then
+            printf '%s\n' "${p}"
+            return 0
+        fi
+    done
 }
 
 TARGET_LABEL="${HOST:-localhost}"
 EXISTING="$(detect_existing_persona)"
-if [[ -n "${EXISTING}" ]] && ! is_valid_persona "${EXISTING}"; then
+if [ -n "${EXISTING}" ] && ! is_valid_persona "${EXISTING}"; then
     EXISTING=""
 fi
 
 CHOSEN=""
-if [[ "${RANDOM_DEPLOY}" == "1" ]]; then
+if [ "${RANDOM_DEPLOY}" = "1" ]; then
     CHOSEN="$(pick_random_persona "${EXISTING}")"
-    if [[ -n "${EXISTING}" ]]; then
+    if [ -n "${EXISTING}" ]; then
         printf '==> Re-rolling persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
     else
-        printf '==> Selected random persona %q for %s\n' "${CHOSEN}" "${TARGET_LABEL}"
+        printf '==> Selected random persona "%s" for %s\n' "${CHOSEN}" "${TARGET_LABEL}"
     fi
-elif [[ -n "${EXISTING}" ]]; then
+elif [ -n "${EXISTING}" ]; then
     CHOSEN="${EXISTING}"
-    printf '==> Keeping remembered persona %q on %s (use "make deploy-random" to re-roll)\n' "${CHOSEN}" "${TARGET_LABEL}"
+    printf '==> Keeping remembered persona "%s" on %s (use "make deploy-random" to re-roll)\n' "${CHOSEN}" "${TARGET_LABEL}"
 else
     CHOSEN="$(pick_random_persona "")"
-    printf '==> Selected random persona %q for %s (will be remembered for future deploys)\n' "${CHOSEN}" "${TARGET_LABEL}"
+    printf '==> Selected random persona "%s" for %s (will be remembered for future deploys)\n' "${CHOSEN}" "${TARGET_LABEL}"
 fi
 
 PERSONA="${CHOSEN}" PORT="${PORT}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"
