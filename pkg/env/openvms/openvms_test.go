@@ -67,6 +67,7 @@ func TestOpenVMSDCL(t *testing.T) {
 	errCases := []struct{ cmd, wantErr string }{
 		{"uname -a", "%DCL-W-IVVERB"},
 		{"cd ~; chattr -ia .ssh", "%DCL-W-IVVERB"},
+		{"echo; echo done", "\\ECHO\\"},
 		{"HISTFILE=/dev/null; set +o history", "%DCL-W-IVCHAR"},
 		{"set +o history", "%DCL-W-IVKEYW"},
 		{"sh -c id", "%DCL-W-IVKEYW"},

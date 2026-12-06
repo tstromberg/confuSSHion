@@ -220,3 +220,57 @@ func TestSyncPersonaState(t *testing.T) {
 		t.Fatalf("ListAuthAttempts after rotation = %v, %v, want 1", attempts, err)
 	}
 }
+
+func TestAppendRequestRecordNilBody(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		proto, method, target string
+		port                  int
+	}{
+		{"http", "GET", "/geoserver/wfs?service=WFS&request=GetCapabilities", 8080},
+		{"docker", "GET", "/version", 2375},
+	} {
+		rec := &RequestRecord{
+			TS:           now,
+			Protocol:     tc.proto,
+			Env:          "ubuntu-amd64",
+			Hostname:     "ml-node-01",
+			RemoteAddr:   "198.51.100.30:40000",
+			Port:         tc.port,
+			Method:       tc.method,
+			Target:       tc.target,
+			Body:         nil,
+			BodyComplete: true,
+			Status:       200,
+			Disposition:  "responded",
+		}
+		if err := st.AppendRequestRecord(ctx, rec); err != nil {
+			t.Fatalf("AppendRequestRecord(%s %s): %v", tc.proto, tc.target, err)
+		}
+		if rec.ID <= 0 {
+			t.Errorf("expected positive ID for %s %s, got %d", tc.proto, tc.target, rec.ID)
+		}
+	}
+
+	got, err := st.ListUnsyncedRequestRecords(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListUnsyncedRequestRecords: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d unsynced request records, want 2", len(got))
+	}
+	if got[0].Protocol != "http" || got[1].Protocol != "docker" {
+		t.Errorf("unexpected protocols: %q, %q", got[0].Protocol, got[1].Protocol)
+	}
+}

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"errors"
+	"html"
 	"io"
+	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -38,12 +41,32 @@ func exception(msg string) webapp.Response {
 <ows:ExceptionText>`+b.String()+`</ows:ExceptionText></ows:Exception></ows:ExceptionReport>`)
 }
 
+func jettyNotFound(reqPath string) webapp.Response {
+	escaped := html.EscapeString(reqPath)
+	body := "<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=utf-8\"/>\n" +
+		"<title>Error 404 Not Found</title>\n</head>\n<body><h2>HTTP ERROR 404 Not Found</h2>\n" +
+		"<table>\n<tr><th>URI:</th><td>" + escaped + "</td></tr>\n" +
+		"<tr><th>STATUS:</th><td>404</td></tr>\n" +
+		"<tr><th>MESSAGE:</th><td>Not Found</td></tr>\n" +
+		"<tr><th>SERVLET:</th><td>-</td></tr>\n</table>\n" +
+		"<hr/><a href=\"https://eclipse.org/jetty\">Powered by Jetty:// 9.4.54.v20240208</a><hr/>\n\n</body>\n</html>\n"
+	return webapp.Response{
+		Status: http.StatusNotFound,
+		Header: http.Header{
+			"Cache-Control": {"must-revalidate,no-cache,no-store"},
+			"Content-Type":  {"text/html;charset=iso-8859-1"},
+			"Server":        {"Jetty(9.4.54.v20240208)"},
+		},
+		Body: []byte(body),
+	}
+}
+
 // Respond serves global and workspace OGC endpoints, capability discovery,
 // and the map-preview page used by scanners to discover a feature type.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	p := path.Clean(r.URL.Path)
 	if p != "/geoserver" && !strings.HasPrefix(p, "/geoserver/") {
-		return response(404, "text/html", "<h1>Not Found</h1>")
+		return jettyNotFound(r.URL.Path)
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {
 		return response(405, "text/plain", "Method Not Allowed")
@@ -51,18 +74,17 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	if len(body) > webapp.MaxBody {
 		return exception("Request too large")
 	}
-	values := url.Values{}
-	for k, v := range r.URL.Query() {
-		values[strings.ToLower(k)] = v
+	values, err := parameters(r.URL.RawQuery)
+	if err != nil {
+		return exception("Could not parse request")
 	}
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-		form, err := url.ParseQuery(string(body))
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")) //nolint:errcheck // unmatched types use the query parameters
+	if mediaType == "application/x-www-form-urlencoded" {
+		form, err := parameters(string(body))
 		if err != nil {
 			return exception("Could not parse request")
 		}
-		for k, v := range form {
-			values[strings.ToLower(k)] = v
-		}
+		maps.Copy(values, form)
 	}
 	op := values.Get("request")
 	var expressions []string
@@ -97,7 +119,15 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			}
 		}
 	}
-	switch strings.ToLower(path.Base(p)) {
+	if strings.HasSuffix(p, "/org.geoserver.web.AboutGeoServerPage") {
+		return response(200, "text/html;charset=UTF-8", `<!DOCTYPE html><html><head><title>GeoServer: About</title></head>
+<body><h1>About GeoServer</h1><h2>GeoServer Version</h2><span id="version">`+Version+`</span></body></html>`)
+	}
+	endpoint := strings.ToLower(path.Base(p))
+	if op != "" && p == "/geoserver" {
+		endpoint = "ows"
+	}
+	switch endpoint {
 	case "wfs", "wms", "ows", "wps":
 	default:
 		if r.Method == http.MethodPost {
@@ -107,7 +137,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 <html><head><title>GeoServer: Welcome</title></head>
 <body><h1>GeoServer</h1><p>Version `+Version+`</p>
 <a href="/geoserver/wfs?service=WFS&amp;request=GetCapabilities">WFS capabilities</a>
-<a href="/geoserver/topp/wfs?service=WFS&amp;request=GetFeature&amp;typeName=topp:states">typeName=topp:states</a>
+<a href="/geoserver/topp/wfs?service=WFS&amp;request=GetFeature&amp;typeName=topp:states&amp;outputFormat=application/openlayers">OpenLayers</a>
 </body>
 </html>`)
 	}
@@ -129,6 +159,10 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
  numberMatched="0" numberReturned="0"/>`)
 		}
 		return exception("No such attribute: " + values.Get("valuereference"))
+	case "liststoredqueries":
+		return response(200, "application/xml", storedQueries)
+	case "describestoredqueries":
+		return response(200, "application/xml", describedQueries)
 	case "getcapabilities":
 		if run != nil {
 			run("geoserver-probe", a.User, "")
@@ -158,3 +192,41 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return exception("Could not determine geoserver request from http request")
 	}
 }
+
+// parameters follows servlet query parsing: semicolons inside an XPath
+// expression are data, and decoding happens exactly once.
+func parameters(raw string) (url.Values, error) {
+	values := url.Values{}
+	for pair := range strings.SplitSeq(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(key)
+		if err != nil {
+			return nil, err
+		}
+		value, err = url.QueryUnescape(value)
+		if err != nil {
+			return nil, err
+		}
+		values.Add(strings.ToLower(key), value)
+	}
+	return values, nil
+}
+
+const storedQueries = `<?xml version="1.0" encoding="UTF-8"?>
+<wfs:ListStoredQueriesResponse xmlns:wfs="http://www.opengis.net/wfs/2.0"
+ xmlns:topp="http://www.openplans.org/topp">
+<wfs:StoredQuery id="urn:ogc:def:query:OGC-WFS::GetFeatureById">
+<wfs:Title>Get feature by identifier</wfs:Title>
+<wfs:ReturnFeatureType>topp:states</wfs:ReturnFeatureType>
+</wfs:StoredQuery></wfs:ListStoredQueriesResponse>`
+
+const describedQueries = `<?xml version="1.0" encoding="UTF-8"?>
+<wfs:DescribeStoredQueriesResponse xmlns:wfs="http://www.opengis.net/wfs/2.0"
+ xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:topp="http://www.openplans.org/topp">
+<wfs:StoredQueryDescription id="urn:ogc:def:query:OGC-WFS::GetFeatureById">
+<wfs:Title>Get feature by identifier</wfs:Title><wfs:Parameter name="ID" type="xsd:string"/>
+<wfs:QueryExpressionText returnFeatureTypes="topp:states" language="urn:ogc:def:queryLanguage:OGC-WFS::WFS_QueryExpression"
+ isPrivate="true"/></wfs:StoredQueryDescription></wfs:DescribeStoredQueriesResponse>`

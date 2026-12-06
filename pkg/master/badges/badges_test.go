@@ -97,3 +97,27 @@ func TestLootDonorRequiresWriteOrHostileSample(t *testing.T) {
 		t.Errorf("write sample should award LOOT-DONOR: %v", gotWrite.Badges)
 	}
 }
+
+func TestUnameCheckedNotLabeledNeverChecksUname(t *testing.T) {
+	now := time.Now().UTC()
+	b := &ingest.SessionBundle{
+		Env:        "redstar",
+		Hostname:   "pyongyang-srv01",
+		OS:         "Red Star OS 3.0 Server (Pyongyang) x86_64",
+		Arch:       "x86_64",
+		AuthMethod: "telnet",
+		StartTime:  now,
+		EndTime:    now.Add(5 * time.Second),
+		Events: []ingest.Event{
+			{Kind: "cmd", Input: "uname -a 2>&1", Output: "Linux pyongyang-srv01 2.6.32\n"},
+			{Kind: "cmd", Input: "cat /proc/cpuinfo 2>/dev/null | head -30", Output: "processor : 0\n"},
+		},
+	}
+	got := Evaluate(b, 2)
+	if strings.Contains(strings.ToLower(got.FallbackDignity), "never checks uname") {
+		t.Errorf("session ran uname -a but got dignity %q", got.FallbackDignity)
+	}
+	if got.FallbackName == "The Architecture-Blind Crypto Tourist" {
+		t.Errorf("session ran uname -a but got name %q", got.FallbackName)
+	}
+}

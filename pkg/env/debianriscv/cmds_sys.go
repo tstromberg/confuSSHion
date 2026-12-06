@@ -1092,11 +1092,13 @@ type lsOpts struct {
 	almostAll bool
 	longFmt   bool
 	human     bool
-	dirOnly   bool
-	reverse   bool
-	byTime    bool
-	bySize    bool
-	classify  bool
+	dirOnly    bool
+	reverse    bool
+	byTime     bool
+	bySize     bool
+	classify   bool
+	onePerLine bool
+	columns    bool
 }
 
 func parseLsArgs(args []string) (opts lsOpts, targets []string) {
@@ -1133,6 +1135,16 @@ func parseLsArgs(args []string) (opts lsOpts, targets []string) {
 					opts.almostAll = true
 				case 'l':
 					opts.longFmt = true
+					opts.onePerLine = false
+					opts.columns = false
+				case '1':
+					opts.onePerLine = true
+					opts.longFmt = false
+					opts.columns = false
+				case 'C':
+					opts.columns = true
+					opts.longFmt = false
+					opts.onePerLine = false
 				case 'h':
 					opts.human = true
 				case 'd':
@@ -1213,7 +1225,7 @@ func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
 
 	if len(fileItems) > 0 {
 		sortLsItems(fileItems, opts)
-		printLsBatch(p, fileItems, opts.longFmt, opts.human, opts.classify)
+		printLsBatch(p, fileItems, opts)
 		if len(dirTargets) > 0 {
 			p.Printf("\n")
 		}
@@ -1273,7 +1285,7 @@ func listLsDir(p *shell.Proc, tgt string, opts lsOpts) int {
 		}
 		p.Printf("total %d\n", totalKB)
 	}
-	printLsBatch(p, items, opts.longFmt, opts.human, opts.classify)
+	printLsBatch(p, items, opts)
 	return 0
 }
 
@@ -1294,13 +1306,96 @@ func lsLinkCount(fsys *vfs.FS, abs string, node vfs.Node) int {
 	return links
 }
 
-func printLsBatch(p *shell.Proc, items []lsItem, longFmt, human, classify bool) {
-	if !longFmt {
-		for i := range items {
-			p.Printf("%s%s\n", items[i].name, lsClassifySuffix(items[i].node.Mode, classify))
+func lsTermWidth(p *shell.Proc) int {
+	if raw := p.Env["COLUMNS"]; raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	if p.Sh != nil && p.Sh.Cols > 0 {
+		return p.Sh.Cols
+	}
+	return 80
+}
+
+func printLsColumns(p *shell.Proc, names []string, width int) {
+	n := len(names)
+	if n == 0 {
+		return
+	}
+	const gutter = 2
+	bestRows := n
+	var bestWidths []int
+	for rows := 1; rows <= n; rows++ {
+		cols := (n + rows - 1) / rows
+		widths := make([]int, cols)
+		total := 0
+		for c := range cols {
+			maxW := 0
+			for r := range rows {
+				idx := c*rows + r
+				if idx >= n {
+					break
+				}
+				if l := len(names[idx]); l > maxW {
+					maxW = l
+				}
+			}
+			widths[c] = maxW
+			total += maxW
+		}
+		if cols > 1 {
+			total += (cols - 1) * gutter
+		}
+		if total <= width {
+			bestRows = rows
+			bestWidths = widths
+			break
+		}
+	}
+	if bestWidths == nil {
+		for _, name := range names {
+			p.Printf("%s\n", name)
 		}
 		return
 	}
+	cols := len(bestWidths)
+	for r := range bestRows {
+		var line strings.Builder
+		lastCol := -1
+		for c := range cols {
+			if c*bestRows+r < n {
+				lastCol = c
+			}
+		}
+		for c := 0; c <= lastCol; c++ {
+			name := names[c*bestRows+r]
+			line.WriteString(name)
+			if c < lastCol {
+				pad := bestWidths[c] - len(name) + gutter
+				line.WriteString(strings.Repeat(" ", pad))
+			}
+		}
+		p.Printf("%s\n", line.String())
+	}
+}
+
+func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
+	if !opts.longFmt {
+		if opts.columns || (!opts.onePerLine && p.Terminal()) {
+			names := make([]string, len(items))
+			for i := range items {
+				names[i] = items[i].name + lsClassifySuffix(items[i].node.Mode, opts.classify)
+			}
+			printLsColumns(p, names, lsTermWidth(p))
+			return
+		}
+		for i := range items {
+			p.Printf("%s%s\n", items[i].name, lsClassifySuffix(items[i].node.Mode, opts.classify))
+		}
+		return
+	}
+	human, classify := opts.human, opts.classify
 	type formattedRow struct {
 		mode, links, owner, group, size, mtime, disp string
 	}

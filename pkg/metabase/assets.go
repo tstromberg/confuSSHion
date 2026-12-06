@@ -35,10 +35,10 @@ var assets = map[string]struct{ contentType, body string }{
 }
 
 // asset serves a bundled frontend resource, or Metabase's 404.
-func asset(p string) webapp.Response {
+func asset(p string, tls bool) webapp.Response {
 	a, ok := assets[p]
 	if !ok {
-		return textResponse(http.StatusNotFound, "Not found.")
+		return textResponse(http.StatusNotFound, "Not found.", tls)
 	}
 	return webapp.Response{
 		Status: http.StatusOK,

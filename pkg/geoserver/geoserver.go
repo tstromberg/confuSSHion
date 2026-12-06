@@ -92,13 +92,19 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 // path. Both real decoy traffic and local curl use the same routing.
 func (a *App) WithSites(sites []webapp.Site) []webapp.Site {
 	out := append([]webapp.Site(nil), sites...)
+	found := false
 	for i := range out {
-		if out[i].Port == Port && !out[i].TLS {
+		// Common front-door ports expose the GeoServer context too, so HTTPS
+		// scanners can reach it without replacing the root application.
+		if out[i].Port == 80 || out[i].Port == 443 || out[i].Port == Port {
 			out[i].App = contextApp{geo: a, other: out[i].App}
-			return out
+			found = found || out[i].Port == Port
 		}
 	}
-	return append(out, a.Sites()...)
+	if !found {
+		out = append(out, a.Sites()...)
+	}
+	return out
 }
 
 type contextApp struct {

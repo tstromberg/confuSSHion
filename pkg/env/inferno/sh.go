@@ -234,7 +234,8 @@ func (s *session) runPipeline(ctx context.Context, pipe []*command, sio stdio) (
 		return s.runCommand(ctx, pipe[0], sio)
 	}
 	in := sio.in
-	status := ""
+	statuses := make([]string, len(pipe))
+	failed := false
 	for i, c := range pipe {
 		stage := stdio{in: in, out: sio.out, err: sio.err}
 		var buf *capWriter
@@ -242,15 +243,32 @@ func (s *session) runPipeline(ctx context.Context, pipe []*command, sio stdio) (
 			buf = &capWriter{max: maxCapture}
 			stage.out = buf
 		}
-		var err error
-		if status, err = s.runCommand(ctx, c, stage); err != nil {
-			return status, err
+		st, err := s.runCommand(ctx, c, stage)
+		var f failure
+		switch {
+		case errors.Is(err, errExit):
+			s.exited = false
+		case errors.As(err, &f):
+			if f.status == "killed" || f.status == "stack overflow" {
+				return f.status, err
+			}
+			st = f.status
+		case err != nil:
+			return st, err
+		default:
+		}
+		statuses[i] = st
+		if st != "" {
+			failed = true
 		}
 		if buf != nil {
 			in = bytes.NewReader(buf.Bytes())
 		}
 	}
-	return status, nil
+	if failed {
+		return strings.Join(statuses, "|"), nil
+	}
+	return "", nil
 }
 
 // capWriter keeps the first max bytes written to it and discards the rest.
@@ -459,18 +477,21 @@ func (s *session) evalOp(ctx context.Context, w *word, sio stdio) ([]string, err
 	operand := w.kids[0]
 	switch w.op {
 	case opSubst, opSubst1:
-		if operand.kind != wBlock {
-			return nil, fail(sio, "bad $ arg", "sh: bad command substitution")
+		args, err := s.glom(ctx, []*word{operand}, sio)
+		if err != nil {
+			return nil, err
 		}
 		var buf capWriter
 		buf.max = maxCapture
-		if _, err := s.runBlock(ctx, blockText(operand.body), nil, stdio{in: sio.in, out: &buf, err: sio.err}); err != nil {
-			return nil, err
+		if len(args) > 0 {
+			if _, err := s.dispatch(ctx, args, stdio{in: sio.in, out: &buf, err: sio.err}); err != nil {
+				return nil, err
+			}
 		}
 		if w.op == opSubst1 {
 			return []string{buf.String()}, nil
 		}
-		ifs := " \t\n"
+		ifs := " \t\n\r"
 		if v := s.get("ifs"); len(v) > 0 {
 			ifs = strings.Join(v, "")
 		}

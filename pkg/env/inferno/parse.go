@@ -542,7 +542,7 @@ func (p *parser) command() (*command, error) {
 				return nil, err
 			}
 			if !p.startsWord() {
-				return nil, p.unexpected()
+				return nil, parseError("syntax error")
 			}
 			w, err := p.word()
 			if err != nil {
@@ -654,7 +654,7 @@ func (p *parser) comword() (*word, error) {
 			return nil, err
 		}
 		if !p.startsWord() {
-			return nil, p.unexpected()
+			return nil, parseError("syntax error")
 		}
 		operand, err := p.comword()
 		if err != nil {

@@ -149,8 +149,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(readErr, &tooLarge) {
 			status = http.StatusRequestEntityTooLarge
 		}
-		resp = webapp.Response{Status: status, Header: http.Header{"Content-Type": {"text/plain; charset=utf-8"}},
-			Body: []byte(http.StatusText(status) + "\n")}
+		resp = webapp.Response{
+			Status: status,
+			Header: http.Header{
+				"Content-Type": {"text/plain; charset=utf-8"},
+				"Date":         {time.Now().UTC().Format(http.TimeFormat)},
+				"Connection":   {"close"},
+			},
+			Body: []byte(http.StatusText(status) + "\n"),
+		}
 	} else {
 		r = webapp.WithResultRunner(r, runResult)
 		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
@@ -188,7 +195,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			TS: time.Now().UTC(), Protocol: protocol, RemoteAddr: r.RemoteAddr,
 			LocalAddr: localAddrFromRequest(r), Port: s.Port, Method: r.Method,
 			Target: r.URL.RequestURI(), Host: r.Host, UserAgent: r.UserAgent(),
-			Headers: headers, Body: append([]byte(nil), body...), BodyBytes: int64(len(body)),
+			Headers: headers, Body: append([]byte{}, body...), BodyBytes: int64(len(body)),
 			BodyComplete: readErr == nil, Status: audit.status, ResponseBytes: int64(audit.bodyBytes),
 			ResponseHeaders: audit.headers, ResponsePreview: audit.preview,
 			Disposition: disposition, SessionSID: sessionSID,

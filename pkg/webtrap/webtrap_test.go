@@ -2,6 +2,8 @@ package webtrap
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -769,5 +771,65 @@ func TestGeoServerEndToEnd(t *testing.T) {
 	// The same listener still serves Kestra outside the GeoServer context.
 	if rec := do("/api/v1/health"); strings.Contains(rec.Body.String(), "GeoServer") {
 		t.Fatalf("Kestra routed to GeoServer: %s", rec.Body)
+	}
+}
+
+// Verify that a scanner's encoded shell wrapper reaches the simulated shell
+// and that the resulting file is preserved as evidence on every front door.
+func TestGeoServerEncodedStageCapture(t *testing.T) {
+	const fixture = "geoserver-stage-capture-fixture-0123456789"
+	for _, port := range []int{80, 443, 8080} {
+		t.Run(fmt.Sprint(port), func(t *testing.T) {
+			srv, st := newUbuntuServer(t, port)
+			script := "printf " + fixture + " >/tmp/geoserver-stage"
+			encoded := base64.StdEncoding.EncodeToString([]byte(script))
+			body := `<wfs:GetPropertyValue xmlns:wfs="http://www.opengis.net/wfs/2.0" service="WFS" version="2.0.0">
+<wfs:Query typeNames="topp:states"/><wfs:valueReference>exec(java.lang.Runtime.getRuntime(),
+"sh -c echo${IFS}` + encoded + `|base64${IFS}-d|sh")</wfs:valueReference></wfs:GetPropertyValue>`
+			req := httptest.NewRequest(http.MethodPost, "/geoserver/wfs", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/xml")
+			req.RemoteAddr = "198.51.100.31:40000"
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "ClassCastException") {
+				t.Fatalf("response %d %s", rec.Code, rec.Body)
+			}
+			method := "http/geoserver-exploit"
+			if port == 443 {
+				method = "https/geoserver-exploit"
+			}
+			if !sessionAs(t, st, method, "metabase") {
+				t.Fatal("missing exploit session")
+			}
+			hash := sha256.Sum256([]byte(fixture))
+			blob, err := st.GetBlob(t.Context(), hash[:])
+			if err != nil {
+				t.Fatalf("stage not captured: %v", err)
+			}
+			if string(blob.Data) != fixture {
+				t.Fatalf("captured stage %q", blob.Data)
+			}
+		})
+	}
+}
+
+func TestRequestAuditRecordsIncludeDateAndEmptyBodyGET(t *testing.T) {
+	srv, st := newUbuntuServer(t, 8080)
+	req := httptest.NewRequest(http.MethodGet, "/geoserver/wfs?service=WFS&request=GetCapabilities", http.NoBody)
+	req.RemoteAddr = "198.51.100.32:41000"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /geoserver/wfs => %d", rec.Code)
+	}
+	records, err := st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("ListUnsyncedRequestRecords: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("got %d request records, want 1", len(records))
+	}
+	if !strings.Contains(records[0].ResponseHeaders, "Date: ") || !strings.Contains(records[0].ResponseHeaders, "Content-Length: ") {
+		t.Errorf("audited ResponseHeaders missing Date or Content-Length: %q", records[0].ResponseHeaders)
 	}
 }

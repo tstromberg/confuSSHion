@@ -53,6 +53,10 @@ func (s *Store) AppendRequestRecord(ctx context.Context, rec *RequestRecord) err
 	if err != nil {
 		return fmt.Errorf("encode request headers: %w", err)
 	}
+	body := rec.Body
+	if body == nil {
+		body = []byte{}
+	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO request_records (
 			ts, protocol, env, hostname, os, arch, remote_addr, remote_ip,
@@ -62,7 +66,7 @@ func (s *Store) AppendRequestRecord(ctx context.Context, rec *RequestRecord) err
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.TS.UTC().UnixNano(), rec.Protocol, rec.Env, rec.Hostname, rec.OS, rec.Arch,
 		rec.RemoteAddr, rec.RemoteIP, rec.LocalAddr, rec.Port, rec.Method, rec.Target,
-		rec.Host, rec.UserAgent, string(headers), rec.Body, rec.BodyBytes, rec.BodyComplete,
+		rec.Host, rec.UserAgent, string(headers), body, rec.BodyBytes, rec.BodyComplete,
 		rec.Status, rec.ResponseBytes, rec.ResponseHeaders, rec.ResponsePreview, rec.Disposition, rec.SessionSID,
 	)
 	if err != nil {

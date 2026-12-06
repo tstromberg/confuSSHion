@@ -56,6 +56,15 @@ func TestRequests(t *testing.T) {
 	}
 	// Local requests return the same emulation with no runner.
 	a.Respond(httptest.NewRequest(http.MethodGet, "/geoserver/wfs?request=GetFeature&propertyName="+url.QueryEscape(expr), http.NoBody), nil, nil)
+
+	// Unmatched paths return Jetty 9.4's standard HTML 404 page.
+	nf := a.Respond(httptest.NewRequest(http.MethodPost, "/onvif/device_service", http.NoBody), nil, nil)
+	if nf.Status != http.StatusNotFound ||
+		nf.Header.Get("Cache-Control") != "must-revalidate,no-cache,no-store" ||
+		!strings.Contains(string(nf.Body), "HTTP ERROR 404 Not Found") ||
+		!strings.Contains(string(nf.Body), "Powered by Jetty:// 9.4.54.v20240208") {
+		t.Errorf("404 response = status %d headers=%v body=%q", nf.Status, nf.Header, nf.Body)
+	}
 }
 
 func TestCommand(t *testing.T) {

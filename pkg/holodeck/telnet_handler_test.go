@@ -424,3 +424,81 @@ func TestTelnetArcaOSCMDSession(t *testing.T) {
 		t.Fatalf("HandleTelnetConn: %v", err)
 	}
 }
+
+func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	rsEnv, err := redstar.New(nil, redstar.Config{})
+	if err != nil {
+		t.Fatalf("init redstar: %v", err)
+	}
+	h := New(Config{Store: st, Env: rsEnv, AuthBehavior: AuthFirst, AuthDelay: false})
+
+	srvConn, cliConn := newTelnetPipe("198.51.100.77")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	readUntil(t, cliConn, "login: ")
+	mustWriteStr(t, cliConn, "pi\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "raspberry\r\n")
+	welcome := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	lastIdx := strings.Index(welcome, "Last login:")
+	motdIdx := strings.Index(welcome, "조선콤퓨터쎈터")
+	if lastIdx < 0 || motdIdx < 0 || lastIdx > motdIdx {
+		t.Errorf("expected Last login before MOTD, got:\n%s", welcome)
+	}
+
+	mustWriteStr(t, cliConn, "/bin/busybox not_a_real_applet_xyz 2>&1\r\n")
+	busyOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	if !strings.Contains(busyOut, "-bash: /bin/busybox: No such file or directory") {
+		t.Errorf("expected -bash: prefix for /bin/busybox, got %q", busyOut)
+	}
+
+	mustWriteStr(t, cliConn, "./ 2>&1\r\n")
+	dotOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	if !strings.Contains(dotOut, "-bash: ./: Is a directory") {
+		t.Errorf("expected -bash: prefix for ./, got %q", dotOut)
+	}
+
+	mustWriteStr(t, cliConn, "uname -a 2>&1\r\n")
+	unameOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	if !strings.Contains(unameOut, "x86_64 x86_64 x86_64 GNU/Linux") {
+		t.Errorf("expected EL6 uname -a with triple x86_64, got %q", unameOut)
+	}
+
+	mustWriteStr(t, cliConn, "ls / 2>&1\r\n")
+	lsOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	for _, want := range []string{"lib", "lib64", "lost+found", "media", "mnt"} {
+		if !strings.Contains(lsOut, want) {
+			t.Errorf("ls / missing %q in %q", want, lsOut)
+		}
+	}
+	lsLines := strings.Split(strings.TrimSpace(lsOut), "\n")
+	if len(lsLines) > 10 {
+		t.Errorf("expected multi-column TTY ls / output, got %d lines:\n%s", len(lsLines), lsOut)
+	}
+
+	mustWriteStr(t, cliConn, "exit\r\n")
+	if _, err := io.ReadAll(cliConn); err != nil {
+		t.Fatalf("read Red Star output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
+	}
+
+	// Repeat login banner must format Last login in Red Star's local KST timezone, not UTC.
+	fsys := &vfs.FS{Base: rsEnv.Base, Over: vfs.NewOverlay(nil), User: "pi", Group: "pi"}
+	prevUTC := time.Date(2026, 12, 6, 12, 21, 44, 0, time.UTC)
+	fsys.SetMeta("last_login:pi", prevUTC.Format(time.RFC3339)+"|198.51.100.77")
+	repeatBanner := renderLoginBanner(rsEnv, fsys, "/home/pi", true, "198.51.100.78")
+	if !strings.Contains(repeatBanner, "Sun Dec  6 21:21:44 2026 from 198.51.100.77") {
+		t.Errorf("repeat login banner should use KST (21:21:44), got:\n%s", repeatBanner)
+	}
+}

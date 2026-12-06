@@ -26,7 +26,7 @@ var unixTools = []string{
 	"sha512sum", "openssl", "ssh", "scp", "ssh-keygen", "xargs", "expr", "seq", "yes", "diff",
 	"cmp", "kill", "less", "wget", "curl", "df", "nproc", "uptime", "who", "stat", "rpm", "yum", "nohup",
 	"setsid", "nice", "timeout", "test", "clear", "tty", "stty", "users", "hostid", "nl", "rev", "tac",
-	"strings", "readlink", "realpath", "mktemp", "sync", "renice", "more", "man", "getent", "crontab",
+	"strings", "readlink", "realpath", "mktemp", "sync", "renice", "more", "man", "getent",
 }
 
 // nativePrograms are the OS/2 programs bash can run besides the RPM tools.
@@ -83,11 +83,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
-// cmdUname is GNU coreutils uname over kLIBC. The release and version
-// fields kLIBC reports (here "2" and "45", from OS/2's internal 20.45) are
-// unverified.
+// cmdUname is GNU coreutils uname over kLIBC, which reports release "1" and
+// version "2.45" on OS/2 Warp 4.5 / ArcaOS.
 func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
-	fields := []string{"OS/2", e.Config.Hostname, "2", "45", "i386", "OS/2"}
+	fields := []string{"OS/2", e.Config.Hostname, "1", "2.45", "i386", "OS/2"}
 	var want []int
 	for _, arg := range p.Args[1:] {
 		switch arg {

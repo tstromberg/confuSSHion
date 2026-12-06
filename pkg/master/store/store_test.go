@@ -851,3 +851,59 @@ func TestTouchSensorFromSession(t *testing.T) {
 		t.Fatalf("stale session backfill should not mark fedora online: %+v", fed)
 	}
 }
+
+func TestIngestAndAuditRequestRecordsNilBody(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	// Nil Body mimics unmarshaling a shipped RequestBatch where empty body was omitted via omitempty.
+	batch := &ingest.RequestBatch{
+		Sensor: "sensor-req-1",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 1, TS: now.Add(-2 * time.Minute), Protocol: "http", Env: "ubuntu-amd64",
+				Hostname: "ml-node-01", RemoteAddr: "198.51.100.30:40000", RemoteIP: "198.51.100.30",
+				Port: 8080, Method: "GET", Target: "/geoserver/wfs", Body: nil, BodyComplete: true,
+				Status: 200, Disposition: "responded",
+			},
+			{
+				LocalID: 2, TS: now.Add(-time.Minute), Protocol: "docker", Env: "ubuntu-amd64",
+				Hostname: "ml-node-01", RemoteAddr: "198.51.100.31:40001", RemoteIP: "198.51.100.31",
+				Port: 2375, Method: "GET", Target: "/version", Body: nil, BodyComplete: true,
+				Status: 200, Disposition: "responded",
+			},
+		},
+	}
+	if err := st.IngestRequestBatch(ctx, batch); err != nil {
+		t.Fatalf("IngestRequestBatch: %v", err)
+	}
+
+	allRep, err := st.AuditRequests(ctx, RequestAuditFilter{
+		Since: now.Add(-time.Hour), Until: now.Add(time.Minute), Method: "GET",
+	})
+	if err != nil {
+		t.Fatalf("AuditRequests(GET): %v", err)
+	}
+	if allRep.Total != 2 || len(allRep.Requests) != 2 {
+		t.Fatalf("expected 2 GET request records, got total=%d len=%d", allRep.Total, len(allRep.Requests))
+	}
+
+	dockerRep, err := st.AuditRequests(ctx, RequestAuditFilter{
+		Since: now.Add(-time.Hour), Until: now.Add(time.Minute), Protocol: "docker",
+	})
+	if err != nil {
+		t.Fatalf("AuditRequests(docker): %v", err)
+	}
+	if dockerRep.Total != 1 || len(dockerRep.Requests) != 1 || dockerRep.Requests[0].Target != "/version" {
+		t.Fatalf("expected 1 docker /version record, got %+v", dockerRep)
+	}
+}

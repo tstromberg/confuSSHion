@@ -43,9 +43,11 @@ const (
 	kernelVersion   = "#1 SMP Thu Aug 15 11:20:04 KST 2013"
 	kernelBuildLine = "Linux version 2.6.32-358.18.1.el6.RSS3.x86_64 (root@kcc-build01.kcc.kp) " +
 		"(gcc version 4.4.7 20120313 (Red Star 4.4.7-3) (GCC) ) " + kernelVersion
-	cpuModelName = "Intel(R) Xeon(R) CPU E5-2420 v2 @ 2.20GHz"
-	cpuCores     = 8
-	memTotalKB   = 16334848
+	cpuModelName      = "Intel(R) Xeon(R) CPU E5-2420 v2 @ 2.20GHz"
+	cpuPhysicalCores  = 6
+	cpuThreadsPerCore = 2
+	cpuLogicalCPUs    = cpuPhysicalCores * cpuThreadsPerCore // 12
+	memTotalKB        = 16334848
 )
 
 // Config controls Red Star OS 3.0 Server host identity and runtime parameters.
@@ -76,6 +78,7 @@ type Env struct {
 var (
 	_ env.Persona             = (*Env)(nil)
 	_ env.LoginBannerProvider = (*Env)(nil)
+	_ env.TimeZoneProvider    = (*Env)(nil)
 )
 
 // New builds a Red Star OS 3.0 Server ("Pyongyang") x86_64 persona.
@@ -122,17 +125,23 @@ func jucheYear(t time.Time) int {
 	return t.Year() - 1911
 }
 
+// TimeZone implements env.TimeZoneProvider.
+func (*Env) TimeZone() *time.Location {
+	return pyongyangZone
+}
+
 // LoginBanner implements env.LoginBannerProvider.
 func (e *Env) LoginBanner(now time.Time) string {
 	kst := now.In(pyongyangZone)
+	last := e.BootTime.In(pyongyangZone).Add(-(3*time.Hour + 47*time.Minute + 19*time.Second))
 	return fmt.Sprintf(
-		"조선콤퓨터쎈터 (KCC) 평양 중앙봉사기 — 주체%d(%d)년 %d월 %d일\n"+
+		"Last login: %s from %s\n"+
+			"조선콤퓨터쎈터 (KCC) 평양 중앙봉사기 — 주체%d(%d)년 %d월 %d일\n"+
 			"《붉은별》봉사용체계 3.0판 (Pyongyang) | 광명망 내부전용\n"+
-			"허가된 관리자외 접속금지. 모든 조작은 실시간감시체계(rtscan)에 기록됩니다.\n\n"+
-			"Last login: %s from %s\n",
-		jucheYear(kst), kst.Year(), int(kst.Month()), kst.Day(),
-		kst.Add(-4*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
+			"허가된 관리자외 접속금지. 모든 조작은 실시간감시체계(rtscan)에 기록됩니다.\n",
+		last.Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"),
+		jucheYear(kst), kst.Year(), int(kst.Month()), kst.Day(),
 	)
 }
 
@@ -289,12 +298,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	stub := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00")
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: rhel6BinarySize(p)}
 		}
 	}
 
 	for _, d := range []string{
-		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
+		"/", "/bin", "/sbin", "/lib", "/lib/modules", "/lib/modules/" + kernelRelease, "/lib64",
+		"/lost+found", "/media", "/mnt",
+		"/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/etc", "/etc/init.d", "/etc/rc.d", "/etc/rc.d/init.d", "/etc/rsbav", "/etc/selinux",
 		"/etc/security", "/etc/ssh", "/etc/sudoers.d", "/etc/sysconfig", "/etc/sysconfig/network-scripts", "/etc/yum.repos.d",
 		"/home", "/home/kcc", "/home/ops", "/home/ckim", "/home/rpak", "/home/admin", "/root", "/root/.ssh",
@@ -314,10 +325,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		if d == "/tmp" || d == "/var/tmp" || d == "/dev/shm" {
 			mode = 0o1777
 		}
-		if d == "/root" || d == "/root/.ssh" {
+		if d == "/root" || d == "/root/.ssh" || d == "/lost+found" {
 			mode = 0o700
 		}
 		putDir(d, mode)
+	}
+	for _, lib := range []string{
+		"/lib64/ld-linux-x86-64.so.2",
+		"/lib64/libc.so.6",
+		"/lib64/libm.so.6",
+		"/lib64/libpthread.so.0",
+		"/lib64/libdl.so.2",
+		"/lib64/librt.so.1",
+	} {
+		putExec(lib)
 	}
 	populateDev(nodes, now)
 
@@ -531,15 +552,22 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	}
 	var cpu strings.Builder
 	const flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse " +
-		"sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good xtopology nonstop_tsc " +
-		"aperfmperf pni pclmulqdq vmx ssse3 cx16 pcid sse4_1 sse4_2 x2apic popcnt aes xsave avx f16c rdrand"
-	for i := range cpuCores {
+		"sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon pebs bts rep_good nopl xtopology " +
+		"nonstop_tsc aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 cx16 xtpr pdcm pcid dca " +
+		"sse4_1 sse4_2 x2apic popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm ida arat epb xsaveopt " +
+		"pln pts dtherm tpr_shadow vnmi flexpriority ept vpid"
+	for i := range cpuLogicalCPUs {
+		coreID := i % cpuPhysicalCores
+		apicID := coreID*cpuThreadsPerCore + (i / cpuPhysicalCores)
 		fmt.Fprintf(&cpu,
 			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 62\n"+
-				"model name\t: %s\nstepping\t: 4\ncpu MHz\t\t: 2200.000\ncache size\t: 15360 KB\n"+
+				"model name\t: %s\nstepping\t: 4\ncpu MHz\t\t: 2199.920\ncache size\t: 15360 KB\n"+
 				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
-				"flags\t\t: %s\nbogomips\t: 4400.00\n\n",
-			i, cpuModelName, cpuCores, i, cpuCores, flags)
+				"apicid\t\t: %d\ninitial apicid\t: %d\nfpu\t\t: yes\nfpu_exception\t: yes\n"+
+				"cpuid level\t: 13\nwp\t\t: yes\nflags\t\t: %s\nbogomips\t: 4399.84\n"+
+				"clflush size\t: 64\ncache_alignment\t: 64\n"+
+				"address sizes\t: 46 bits physical, 48 bits virtual\npower management:\n\n",
+			i, cpuModelName, cpuLogicalCPUs, coreID, cpuPhysicalCores, apicID, apicID, flags)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/1/cmdline", "/sbin/init\x00", 0o444)
@@ -572,13 +600,13 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x020000\n", 0o444)
 	putFile("/sys/class/net/eth0/address", defaultMAC+"\n", 0o444)
 	putFile("/sys/class/net/eth0/operstate", "up\n", 0o444)
-	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuCores-1), 0o444)
+	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuLogicalCPUs-1), 0o444)
 	putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %8d kB\nMemFree:        %8d kB\nBuffers:          184200 kB\nCached:          2640120 kB\n"+
 			"SwapTotal:       8388604 kB\nSwapFree:        8388604 kB\n",
 		memTotalKB, 11842600), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
-	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*7.6), 0o444)
+	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*11.4), 0o444)
 	putFile("/proc/loadavg", "0.06 0.08 0.07 1/134 1192\n", 0o444)
 	putFile("/proc/mounts", redstarProcMounts(), 0o444)
 	putFile("/proc/partitions", redstarProcPartitions(), 0o444)
@@ -658,4 +686,31 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {
 	return env.ParsePasswdUsers(env.ReadNodeText(nodes["/etc/passwd"]), env.ReadNodeText(nodes["/etc/group"]))
+}
+
+// rhel6BinarySize returns a realistic RHEL 6 / Red Star OS 3.0 x86_64 ELF size
+// so `ls -lh $(which ls)` doesn't expose a 20-byte stub.
+func rhel6BinarySize(p string) int64 {
+	sizes := map[string]int64{
+		"awk": 389312, "bash": 942200, "cat": 48568, "chmod": 52472, "chown": 57400,
+		"cp": 122928, "crontab": 51784, "curl": 133760, "date": 62264, "df": 96656,
+		"env": 23832, "find": 199304, "free": 13968, "gawk": 389312, "grep": 160992,
+		"head": 39920, "hostname": 16216, "id": 31832, "ip": 274288, "kill": 21168,
+		"ls": 117048, "lscpu": 31024, "mkdir": 49944, "mv": 115264, "netstat": 130192,
+		"passwd": 30768, "ps": 85304, "pwd": 31208, "python": 9032, "python2": 9032,
+		"python2.6": 9032, "rm": 57440, "rpm": 21096, "sed": 70456, "sh": 942200,
+		"sort": 99600, "ss": 82264, "ssh": 468408, "su": 34904, "sudo": 123832,
+		"tail": 58168, "tar": 305784, "top": 67720, "uname": 28072, "uptime": 7568,
+		"w": 14416, "wc": 36912, "wget": 367856, "which": 24728, "who": 46720,
+		"whoami": 25944, "yum": 801,
+	}
+	name := path.Base(p)
+	if sz, ok := sizes[name]; ok {
+		return sz
+	}
+	h := int64(0)
+	for i := range len(name) {
+		h = h*31 + int64(name[i])
+	}
+	return 24576 + (h&0xfff)*16
 }

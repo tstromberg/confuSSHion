@@ -145,6 +145,7 @@ type Shell struct {
 	OnUnsupported  func(kind, detail string)
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
+	PromptVersion  string              // enables Bash prompt escape decoding for runtimes that advertise a version
 	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
 	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Vars           map[string]string
@@ -164,6 +165,7 @@ type Shell struct {
 	PID            int
 	LastBG         int
 	Umask          int
+	Cols           int // terminal width in columns (0 defaults to 80)
 
 	steps  int
 	depth  int
@@ -233,6 +235,14 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		s.Vars["PWD"] = dir
 	}
 	return s
+}
+
+// SetLoginShell marks s as a login shell (argv[0] prefixed with "-", matching
+// login(1) and sshd), so interactive bash error messages and $0 report "-bash".
+func (s *Shell) SetLoginShell() {
+	if s.Dialect == DialectBash && len(s.Params) > 0 && s.Params[0] != "" && !strings.HasPrefix(s.Params[0], "-") {
+		s.Params[0] = "-" + s.Params[0]
+	}
 }
 
 // Jobs returns the programs started in the background that have not been
@@ -389,9 +399,9 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			} else if v := s.Vars["PS1"]; v != "" {
 				ps1 = v
 			}
-			s.TTY.SetPrompt(ps1)
+			s.TTY.SetPrompt(s.expandPrompt(ps1))
 		} else {
-			s.TTY.SetPrompt(ps2)
+			s.TTY.SetPrompt(s.expandPrompt(ps2))
 		}
 
 		line, err := s.TTY.ReadLine()

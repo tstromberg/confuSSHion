@@ -2,6 +2,7 @@ package redstar
 
 import (
 	"context"
+	"net"
 	"path"
 	"slices"
 	"strconv"
@@ -230,10 +231,10 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	if showM {
 		parts = append(parts, "x86_64")
 	}
-	if showP && !showM {
+	if showP {
 		parts = append(parts, "x86_64")
 	}
-	if showI && !showM && !showP {
+	if showI {
 		parts = append(parts, "x86_64")
 	}
 	if showO {
@@ -245,7 +246,7 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 
 func cmdArch(_ context.Context, p *shell.Proc) int   { p.Printf("x86_64\n"); return 0 }
 func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("030a0f4c\n"); return 0 }
-func cmdNproc(_ context.Context, p *shell.Proc) int  { p.Printf("%d\n", cpuCores); return 0 }
+func cmdNproc(_ context.Context, p *shell.Proc) int  { p.Printf("%d\n", cpuLogicalCPUs); return 0 }
 
 func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-f") {
@@ -286,15 +287,23 @@ func cmdLscpu(_ context.Context, p *shell.Proc) int {
 	p.Printf("Architecture:          x86_64\n")
 	p.Printf("CPU op-mode(s):        32-bit, 64-bit\n")
 	p.Printf("Byte Order:            Little Endian\n")
-	p.Printf("CPU(s):                %d\n", cpuCores)
-	p.Printf("On-line CPU(s) list:   0-%d\n", cpuCores-1)
-	p.Printf("Thread(s) per core:    1\n")
-	p.Printf("Core(s) per socket:    %d\n", cpuCores)
+	p.Printf("CPU(s):                %d\n", cpuLogicalCPUs)
+	p.Printf("On-line CPU(s) list:   0-%d\n", cpuLogicalCPUs-1)
+	p.Printf("Thread(s) per core:    %d\n", cpuThreadsPerCore)
+	p.Printf("Core(s) per socket:    %d\n", cpuPhysicalCores)
 	p.Printf("Socket(s):             1\n")
+	p.Printf("NUMA node(s):          1\n")
 	p.Printf("Vendor ID:             GenuineIntel\n")
 	p.Printf("CPU family:            6\n")
 	p.Printf("Model:                 62\n")
-	p.Printf("Model name:            %s\n", cpuModelName)
+	p.Printf("Stepping:              4\n")
+	p.Printf("CPU MHz:               2199.920\n")
+	p.Printf("BogoMIPS:              4399.84\n")
+	p.Printf("Virtualization:        VT-x\n")
+	p.Printf("L1d cache:             32K\n")
+	p.Printf("L1i cache:             32K\n")
+	p.Printf("L2 cache:              256K\n")
+	p.Printf("L3 cache:              15360K\n")
 	return 0
 }
 
@@ -492,6 +501,20 @@ func cmdFree(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+func (e *Env) printUptime(p *shell.Proc, users int) {
+	now := time.Now().In(pyongyangZone)
+	dur := max(time.Since(e.BootTime), time.Minute)
+	days := int(dur / (24 * time.Hour))
+	hours := int((dur % (24 * time.Hour)) / time.Hour)
+	mins := int((dur % time.Hour) / time.Minute)
+	unit := "users"
+	if users == 1 {
+		unit = "user"
+	}
+	p.Printf(" %s up %d days, %2d:%02d, %2d %s,  load average: 0.06, 0.08, 0.07\n",
+		now.Format("15:04:05"), days, hours, mins, users, unit)
+}
+
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
 		if arg == "-V" {
@@ -503,13 +526,11 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 			return 1
 		}
 	}
-	now := time.Now().In(pyongyangZone)
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.06, 0.08, 0.07\n",
-		now.Format("15:04:05"), days, hours, mins)
+	users := 0
+	if p.Sh.TTY != nil {
+		users = 1
+	}
+	e.printUptime(p, users)
 	return 0
 }
 
@@ -635,10 +656,23 @@ func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
+	if p.Sh.TTY == nil {
+		e.printUptime(p, 0)
+		p.Printf("USER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n")
+		return 0
+	}
+	e.printUptime(p, 1)
 	p.Printf("USER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n")
+	from := env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2")
+	if peer, ok := p.Sh.FS.Meta(env.MetaPeer); ok && peer != "" {
+		if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
+			from = host
+		} else {
+			from = peer
+		}
+	}
 	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.01s  0.00s w\n",
-		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"), time.Now().In(pyongyangZone).Format("15:04"))
+		p.Sh.FS.User, from, time.Now().In(pyongyangZone).Format("15:04"))
 	return 0
 }
 
@@ -921,7 +955,36 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: all authentication tokens updated successfully.")
+	target := p.Sh.FS.User
+	useStdin := false
+	for _, arg := range p.Args[1:] {
+		switch {
+		case arg == "--stdin":
+			useStdin = true
+		case strings.HasPrefix(arg, "-"):
+		default:
+			if target == p.Sh.FS.User {
+				target = arg
+			}
+		}
+	}
+	if target == "" {
+		target = "root"
+	}
+	if target != p.Sh.FS.User && p.Sh.FS.User != "root" {
+		p.Errorf("passwd: Only root can specify a user name.")
+		return 1
+	}
+	if useStdin && p.Sh.FS.User != "root" {
+		p.Errorf("Only root can do that.")
+		return 1
+	}
+	p.Printf("Changing password for user %s.\n", target)
+	if useStdin || (p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin) {
+		return shell.RunPasswd(p, "passwd: all authentication tokens updated successfully.")
+	}
+	p.Errorf("passwd: Have exhausted maximum number of retries for service")
+	return 1
 }
 
 func cmdSu(_ context.Context, p *shell.Proc) int {

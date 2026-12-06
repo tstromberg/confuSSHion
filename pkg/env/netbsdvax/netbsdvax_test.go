@@ -73,6 +73,21 @@ func TestNetBSDVaxCommandsLLMFree(t *testing.T) {
 		t.Errorf("ifconfig eth0: code=%d stderr=%q", code, errBuf.String())
 	}
 
+	// NetBSD 10 which(1) is silent when a command is missing and exits 3.
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "which apt"); code != 3 || outBuf.String() != "" || errBuf.String() != "" {
+		t.Errorf("which apt = %d out=%q err=%q, want 3 silent", code, outBuf.String(), errBuf.String())
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "top -b -n 1 | head -1"); code != 0 || strings.Count(outBuf.String(), ":") < 5 {
+		t.Errorf("top header missing trailing wall clock: %d %q", code, outBuf.String())
+	}
+	if banner := e.LoginBanner(time.Now()); !strings.Contains(banner, " on pts/0\n") {
+		t.Errorf("NetBSD LoginBanner missing tty suffix: %q", banner)
+	}
+
 	// Verify /netbsd has realistic kernel size and /bin/sh has realistic binary size (> 10 KB).
 	if st, err := fsys.Stat("/netbsd"); err != nil || st.Size < 1000000 {
 		t.Errorf("/netbsd stat = %v, %v", st, err)
@@ -204,7 +219,7 @@ func TestNetBSDVaxLoginBannerAndMOTD(t *testing.T) {
 		t.Errorf("/etc/motd = %q, %v", string(gotMOTD), err)
 	}
 	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
-	wantBanner := "Last login: Sat Dec  5 11:30:00 2026 from 10.99.4.2\n" + wantMOTD
+	wantBanner := "Last login: " + e.BootTime.UTC().Add(-(7*time.Hour + 23*time.Minute + 41*time.Second)).Format("Mon Jan _2 15:04:05 2006") + " from 10.99.4.2 on pts/0\n" + wantMOTD
 	if got := e.LoginBanner(now); got != wantBanner {
 		t.Errorf("LoginBanner = %q, want %q", got, wantBanner)
 	}

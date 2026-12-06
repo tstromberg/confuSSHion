@@ -461,7 +461,11 @@ func (h *Holodeck) handlePersona(
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
 	} else {
 		curEnv.LoginDelay(ctx, true)
-		_, _, hasPTY := session.Pty()
+		ptyReq, _, hasPTY := session.Pty()
+		if hasPTY && ptyReq.Window.Width > 0 {
+			sh.Cols = ptyReq.Window.Width
+		}
+		sh.SetLoginShell()
 		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 		if motd != "" {
 			_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
@@ -580,6 +584,8 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 // get a writable /home/<user> directory inside the per-IP overlay when /home
 // exists on the persona (falling back to /tmp otherwise), so commands like
 // `cd ~ && mkdir .ssh` succeed instead of hitting `/root: Permission denied`.
+var lastLoginMu sync.Mutex
+
 func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool, remoteIP string) string {
 	if curEnv == nil || !hasPTY {
 		return ""
@@ -600,15 +606,22 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 		return banner
 	}
 	metaKey := "last_login:" + fsys.User
-	if prev, ok := fsys.Meta(metaKey); ok && banner != "" {
-		if prevTS, prevIP, ok := strings.Cut(prev, "|"); ok {
-			if t, err := time.Parse(time.RFC3339, prevTS); err == nil && prevIP != "" {
-				banner = replaceLastLoginLine(banner, t.UTC(), prevIP)
-			}
-		}
-	}
+	lastLoginMu.Lock()
+	prev, hasPrev := fsys.Meta(metaKey)
 	if remoteIP != "" {
 		fsys.SetMeta(metaKey, now.Format(time.RFC3339)+"|"+remoteIP)
+	}
+	lastLoginMu.Unlock()
+	if hasPrev && banner != "" {
+		if prevTS, prevIP, ok := strings.Cut(prev, "|"); ok {
+			if t, err := time.Parse(time.RFC3339, prevTS); err == nil && prevIP != "" {
+				loc := time.UTC
+				if tz, ok := curEnv.(env.TimeZoneProvider); ok && tz.TimeZone() != nil {
+					loc = tz.TimeZone()
+				}
+				banner = replaceLastLoginLine(banner, t.In(loc), prevIP)
+			}
+		}
 	}
 	return banner
 }
@@ -618,7 +631,13 @@ func replaceLastLoginLine(banner string, lastTime time.Time, fromIP string) stri
 	replaced := false
 	for i, line := range lines {
 		if strings.HasPrefix(line, "Last login:") && strings.Contains(line, " from ") {
-			lines[i] = fmt.Sprintf("Last login: %s from %s", lastTime.Format("Mon Jan _2 15:04:05 2006"), fromIP)
+			suffix := ""
+			if _, after, ok := strings.Cut(line, " from "); ok {
+				if _, tail, hasTail := strings.Cut(after, " "); hasTail {
+					suffix = " " + tail
+				}
+			}
+			lines[i] = fmt.Sprintf("Last login: %s from %s%s", lastTime.Format("Mon Jan _2 15:04:05 2006"), fromIP, suffix)
 			replaced = true
 		}
 	}

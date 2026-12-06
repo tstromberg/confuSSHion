@@ -444,7 +444,9 @@ func (h *Holodeck) runTelnetSession(
 	tt := term.NewTerminal(rw, "")
 	if w, height := tconn.WindowSize(); w > 0 && height > 0 {
 		_ = tt.SetSize(w, height) //nolint:errcheck // best-effort window size
+		sh.Cols = w
 	}
+	sh.SetLoginShell()
 	sh.TTY = tt
 	sh.Stdout = tt
 	sh.Stderr = tt

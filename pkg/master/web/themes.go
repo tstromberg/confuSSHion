@@ -519,6 +519,8 @@ func osPromptFor(env, osName, user, host string) string {
 			return fmt.Sprintf("%s:~ # ", host)
 		}
 		return fmt.Sprintf("%s@%s:~> ", user, host)
+	case "redstar":
+		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
 	default:
 		return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
 	}

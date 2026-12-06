@@ -83,7 +83,9 @@ func TestShell(t *testing.T) {
 		{cmd: "load std; ls /nonexistent || echo or", want: "or\n"},
 		{cmd: "lc /dis/ndb", want: "cs.dis"},
 		{cmd: "date", want: " 20"},
-		{cmd: "echo hi > /tmp/f; cat /tmp/f; wc /tmp/f", want: "hi\n       1       1       3 /tmp/f\n"},
+		{cmd: "echo hi > /tmp/f; cat /tmp/f; wc /tmp/f", want: "hi\n      1       1       3 /tmp/f\n"},
+		{cmd: "wc -b /tmp/f; wc -e /tmp/f", want: "      3 /tmp/f\n      0 /tmp/f\n"},
+		{cmd: "cd /; run /lib/sh/profile; pwd", want: "/usr/inferno\n"},
 		{cmd: "mkdir /tmp/d; ls -l /tmp", want: "d-rwxrwxr-x U 0 inferno inferno 0 "},
 		{cmd: "ls -l /dev/sysname", want: "--rw-r--r-- c 0 inferno inferno 0 "},
 		{cmd: "grep styx /lib/ndb/services", want: "styx\t\t6666/tcp\t# Main file service\n"},
@@ -109,6 +111,9 @@ func TestErrors(t *testing.T) {
 		{"echo a=b", "sh: internal: parse error: syntax error\n"},
 		{"echo 'unterminated", "sh: internal: parse error: unterminated string literal\n"},
 		{"cat /etc/passwd", "cat: cannot open /etc/passwd: '/etc' file does not exist\n"},
+		{"cat /etc/passwd 2>/dev/null", "cat: cannot open /etc/passwd: '/etc' file does not exist\n"},
+		{"history | tail -5", "sh: history: './history' file does not exist\n"},
+		{"ss -tuln 2>/dev/null | wc -l", "sh: ss: './ss' file does not exist\n"},
 		{"ls /nope/x", "ls: /nope/x: '/nope' file does not exist\n"},
 		{"cd /nope", "cd: /nope: '/nope' file does not exist\n"},
 		{"if {} {}", "sh: if: './if' file does not exist\n"},
@@ -125,11 +130,20 @@ func TestErrors(t *testing.T) {
 			t.Errorf("%s = %d %q, want %q", tt.cmd, code, gotErr, tt.wantErr)
 		}
 	}
+	if out, gotErr, code := run(t, e, fsys, "ss -tuln 2>/dev/null | wc -l"); code == 0 || out != "      0\n" || gotErr != "sh: ss: './ss' file does not exist\n" {
+		t.Errorf("ss | wc -l = %d %q %q", code, out, gotErr)
+	}
+	if out, _, _ := run(t, e, fsys, "history | tail -5; echo $status"); out != "'./history' file does not exist|\n" {
+		t.Errorf("pipeline $status = %q, want %q", out, "'./history' file does not exist|\n")
+	}
+	if out, gotErr, code := run(t, e, fsys, `sh -c 'printf '"'"'x'"'"''`); code == 0 || strings.Contains(gotErr, "bad command substitution") || !strings.Contains(gotErr, `sh: ": './"' file does not exist`) {
+		t.Errorf("sh -c with \" operand = %d %q %q", code, out, gotErr)
+	}
 }
 
 func TestInteractive(t *testing.T) {
 	e, fsys := newTestEnv(t)
-	in := strings.NewReader("echo one\nfor i in a\nload std; for i in a b {\necho x$i\n}\nexit\necho never\n")
+	in := strings.NewReader("echo one\nfor i in a\nload std; for i in a b {\necho x$i\n}\necho 'm|'\n\"$((1+1))\"\necho after\nexit\necho never\n")
 	var out bytes.Buffer
 	rw := struct {
 		io.Reader
@@ -138,13 +152,24 @@ func TestInteractive(t *testing.T) {
 	var cmds []string
 	e.RunInteractive(t.Context(), fsys, "/usr/inferno", rw, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) })
 	got := out.String()
-	for _, want := range []string{"; one\n", "; sh: for: './for' file does not exist\n", "; xa\nxb\n"} {
+	for _, want := range []string{"; one\n", "; sh: for: './for' file does not exist\n", "; xa\nxb\n", "; after\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("transcript %q lacks %q", got, want)
 		}
 	}
-	if strings.Contains(got, "never") || len(cmds) != 4 {
+	if strings.Contains(got, "never") || len(cmds) != 7 {
 		t.Errorf("commands = %q, transcript %q", cmds, got)
+	}
+	// A dangling operator at EOL must fail immediately rather than swallowing the next line.
+	in2 := strings.NewReader("echo 'm|'\"$((1+1))\"\necho kept\nexit\n")
+	out.Reset()
+	cmds = nil
+	e.RunInteractive(t.Context(), fsys, "/usr/inferno", struct {
+		io.Reader
+		io.Writer
+	}{in2, &out}, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) })
+	if !strings.Contains(out.String(), "sh: stdin: parse error: syntax error\n") || !strings.Contains(out.String(), "kept\n") || len(cmds) != 3 {
+		t.Errorf("dangling op swallowed next line: cmds=%q out=%q", cmds, out.String())
 	}
 }
 

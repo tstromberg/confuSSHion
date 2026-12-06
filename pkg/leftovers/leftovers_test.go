@@ -23,6 +23,7 @@ func TestRespond(t *testing.T) {
 		{http.MethodGet, eval, "", "", nil},
 		{http.MethodPost, "/lib" + eval, `<?php echo(md5("Hello PHPUnit"));`, "6a9f35012f4290369bcf45fd7ccf29cf", []string{rec}},
 		{http.MethodPost, eval, `<?php system('id');`, "[out]", []string{rec + "id"}},
+		{http.MethodPost, eval, `<?php proc_open('/bin/sh -i', [], $p);`, "", []string{rec + "/bin/sh -i"}},
 		{http.MethodPost, eval, `<?php shell_exec(base64_decode("dG91Y2ggL3RtcC94"));`, "", []string{rec + "touch /tmp/x"}},
 		{http.MethodPost, eval, "<?php echo `uname -a`;", "[out]", []string{rec + "uname -a"}},
 		{http.MethodPost, eval, `<?php eval(base64_decode('ZWNobyAiaGkiOw=='));`, "hi", []string{rec}},

@@ -39,20 +39,21 @@ const (
 
 // session is one CMD.EXE process.
 type session struct {
-	env     *Env
-	fsys    *vfs.FS
-	vars    map[string]string // by upper-case name, as SET stores them
-	unix    *shell.Shell      // bash, for the RPM tools, made on first use
-	tty     *term.Terminal    // the terminal, in an interactive session
-	onStart func(string)
-	onCmd   func(string, string, int)
-	rw      io.ReadWriter
-	cwd     string
-	home    string
-	order   []string // names in the order they were set
-	depth   int
-	last    int
-	exited  bool
+	env          *Env
+	fsys         *vfs.FS
+	vars         map[string]string // by upper-case name, as SET stores them
+	unix         *shell.Shell      // bash, for the RPM tools, made on first use
+	tty          *term.Terminal    // the terminal, in an interactive session
+	onStart      func(string)
+	onCmd        func(string, string, int)
+	rw           io.ReadWriter
+	cwd          string
+	home         string
+	order        []string // names in the order they were set
+	depth        int
+	last         int
+	exited       bool
+	flushCommand func()
 }
 
 func wprint(w io.Writer, s string) {
@@ -166,9 +167,17 @@ func (e *Env) RunInteractive(
 		}
 		var capture bytes.Buffer
 		w := io.MultiWriter(out, &capture)
+		flushed := false
+		s.flushCommand = func() {
+			if !flushed && onCmd != nil {
+				flushed = true
+				onCmd(line, capture.String(), 0)
+			}
+		}
 		code := s.execLine(ctx, line, strings.NewReader(""), w, w)
+		s.flushCommand = nil
 		wprint(out, "\n")
-		if onCmd != nil {
+		if onCmd != nil && !flushed {
 			onCmd(line, capture.String(), code)
 		}
 	}
@@ -253,6 +262,10 @@ func (s *session) execSingle(ctx context.Context, text string, stdin io.Reader, 
 		return 0
 	}
 	if r.in != "" {
+		if strings.Contains(r.in, "/") {
+			wprint(stderr, msgNoPath+"\r\n")
+			return 1
+		}
 		p, ok := fromOS2(s.fsys, s.cwd, r.in)
 		data, err := s.fsys.ReadFile(p)
 		if !ok || err != nil {
@@ -264,18 +277,26 @@ func (s *session) execSingle(ctx context.Context, text string, stdin io.Reader, 
 	var outBuf, errBuf bytes.Buffer
 	out, errw := stdout, stderr
 	if r.out != "" {
-		out = &outBuf
 		if strings.EqualFold(r.out, "nul") {
 			out = io.Discard
+		} else {
+			if !s.canRedirect(r.out, stderr) {
+				return 1
+			}
+			out = &outBuf
 		}
 	}
 	switch {
 	case r.mergeErr:
 		errw = out
 	case r.err != "":
-		errw = &errBuf
 		if strings.EqualFold(r.err, "nul") {
 			errw = io.Discard
+		} else {
+			if !s.canRedirect(r.err, stderr) {
+				return 1
+			}
+			errw = &errBuf
 		}
 	default:
 	}
@@ -287,6 +308,25 @@ func (s *session) execSingle(ctx context.Context, text string, stdin io.Reader, 
 		s.redirect(r.err, errBuf.Bytes(), r.appendErr, stderr)
 	}
 	return code
+}
+
+// canRedirect validates that target is a legal OS/2 CMD.EXE redirection path
+// whose parent directory exists (CMD.EXE treats '/' as a switch, not a path separator).
+func (s *session) canRedirect(target string, stderr io.Writer) bool {
+	if strings.Contains(target, "/") {
+		wprint(stderr, msgNoPath+"\r\n")
+		return false
+	}
+	p, ok := fromOS2(s.fsys, s.cwd, target)
+	if !ok {
+		wprint(stderr, badDrive+"\r\n")
+		return false
+	}
+	if st, err := s.fsys.Stat(path.Dir(p)); err != nil || !st.Mode.IsDir() {
+		wprint(stderr, msgNoPath+"\r\n")
+		return false
+	}
+	return true
 }
 
 // redirect writes a command's redirected output to the file target names.
@@ -474,7 +514,7 @@ func (s *session) external(ctx context.Context, args []string, raw string, stdin
 	p, ok := s.lookPath(args[0])
 	if !ok {
 		wprintf(stderr, msgNotCommand+"\r\n", args[0])
-		return 1041
+		return 1
 	}
 	s.env.ExecDelay(ctx, p)
 	if code, ok := s.native(ctx, p, args, stdin, stdout, stderr); ok {
@@ -686,6 +726,7 @@ func (s *session) shell() *shell.Shell {
 	if s.unix == nil {
 		sh := shell.New(s.fsys, sessionPID, s.cwd, s.env.unixVars(s.fsys.User, s.home))
 		sh.Cmds = s.env.Commands()
+		sh.PromptVersion = bashVersion
 		sh.PathExt = []string{".exe"}
 		sh.Aliases = make(map[string]string)
 		sh.Unknown = s.env.unknownProgram
@@ -707,6 +748,9 @@ func (s *session) runUnix(ctx context.Context, p, argText string, stdin io.Reade
 	args := klibcArgs(argText)
 	if (prog == "bash" || prog == "sh") && len(args) == 0 {
 		if s.tty != nil && stdout != io.Discard {
+			if s.flushCommand != nil {
+				s.flushCommand()
+			}
 			return s.bash(ctx, false)
 		}
 		script, err := io.ReadAll(stdin)

@@ -162,6 +162,52 @@ func TestRespond(t *testing.T) {
 	}
 }
 
+func TestH2ValidationProbesAndHSTS(t *testing.T) {
+	a := testApp()
+
+	// Plaintext HTTP must not emit Strict-Transport-Security; HTTPS must.
+	httpResp, _ := get(t, a, http.MethodGet, "http://bi-prod-02/api/health", "")
+	if hsts := httpResp.Header.Get("Strict-Transport-Security"); hsts != "" {
+		t.Errorf("plaintext HTTP unexpectedly emitted HSTS %q", hsts)
+	}
+	httpsResp, _ := get(t, a, http.MethodGet, "https://bi-prod-02/api/health", "")
+	if hsts := httpsResp.Header.Get("Strict-Transport-Security"); hsts != "max-age=31536000" {
+		t.Errorf("HTTPS HSTS = %q, want max-age=31536000", hsts)
+	}
+
+	// Leftover PHP route served through Metabase keeps baseline security headers.
+	phpResp, _ := get(t, a, http.MethodPost, "http://bi-prod-02/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", `<?php echo md5('x'); ?>`)
+	if phpResp.Header.Get("X-Frame-Options") != "DENY" || phpResp.Header.Get("Strict-Transport-Security") != "" {
+		t.Errorf("leftover response headers = %v", phpResp.Header)
+	}
+
+	// H2 SQL probes against mem: and bundled sample-database.db return SQL errors, not 90146-214.
+	for _, tc := range []struct{ db, want string }{
+		{"mem:probe;INIT=SELECT * FROM METAPROBE_XYZ_7731", `Table "METAPROBE_XYZ_7731" not found`},
+		{"zip:/app/metabase.jar!/sample-database.db;MODE=MSSQLServer;INIT=SELECT 1/0", `Division by zero`},
+		{"zip:/app/metabase.jar!/sample-database.db;MODE=MSSQLServer;INIT=SELECT * FROM METAPROBE_XYZ_7731", `Table "METAPROBE_XYZ_7731" not found`},
+		{"zip:/missing/nope.jar!/other.db;INIT=SELECT 1/0", `[90146-214]`},
+	} {
+		body, err := json.Marshal(map[string]any{
+			"token":   a.SetupToken(),
+			"details": map[string]any{"engine": "h2", "details": map[string]any{"db": tc.db}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, _ := get(t, a, http.MethodPost, "/api/setup/validate", string(body))
+		var out struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(resp.Body, &out); err != nil {
+			t.Fatalf("db=%q invalid json %q: %v", tc.db, resp.Body, err)
+		}
+		if resp.Status != http.StatusBadRequest || !strings.Contains(out.Message, tc.want) {
+			t.Errorf("db=%q => status=%d message=%q, want substring %q", tc.db, resp.Status, out.Message, tc.want)
+		}
+	}
+}
+
 func TestTokenStable(t *testing.T) {
 	a, b := testApp(), testApp()
 	if a.SetupToken() != b.SetupToken() {

@@ -149,6 +149,9 @@ func (s *dclSession) execLine(ctx context.Context, raw string, stdin io.Reader, 
 		verb = rawVerb[:qIdx]
 		verbQual = rawVerb[qIdx:]
 	}
+	if dIdx := strings.IndexAny(verb, ";|&()<>,"); dIdx > 0 {
+		verb = verb[:dIdx]
+	}
 	s.env.ExecDelay(ctx, verb)
 
 	switch {

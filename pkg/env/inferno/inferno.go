@@ -389,7 +389,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		device(d+"/ns", 0o444, nsText(nil, "/usr/"+emuOwner))
 	}
 
-	file("/lib/sh/profile", "# emu sh initialisation here\nbind -a '#C' /\nndb/cs\n")
+	file("/lib/sh/profile", "# emu sh initialisation here\nbind -a '#C' /\nndb/cs\ncd /usr/`{cat /dev/user}\n")
 	nodes["/lib/sh/profile"].MTime = installed.Add(26 * time.Hour)
 	for i, u := range e.Users {
 		made := installed.Add(time.Duration(i*i*9*24+3) * time.Hour)

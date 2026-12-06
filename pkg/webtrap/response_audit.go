@@ -6,7 +6,9 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -36,10 +38,25 @@ func summarizeResponse(r *http.Request, resp webapp.Response) responseAudit {
 			body = resp.Raw
 		}
 	} else {
+		if r.Method == http.MethodHead || a.status < 200 ||
+			a.status == http.StatusNoContent || a.status == http.StatusNotModified {
+			body = nil
+		}
+		hdrs := resp.Header.Clone()
+		if hdrs == nil {
+			hdrs = make(http.Header)
+		}
+		if hdrs.Get("Date") == "" {
+			hdrs.Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		}
+		if !a.streamed && hdrs.Get("Content-Length") == "" &&
+			a.status >= 200 && a.status != http.StatusNoContent && a.status != http.StatusNotModified {
+			hdrs.Set("Content-Length", strconv.Itoa(len(body)))
+		}
 		var head strings.Builder
 	fields:
-		for _, k := range slices.Sorted(maps.Keys(resp.Header)) {
-			for _, val := range resp.Header[k] {
+		for _, k := range slices.Sorted(maps.Keys(hdrs)) {
+			for _, val := range hdrs[k] {
 				if head.Len()+len(k)+len(val)+4 > maxResponsePreview {
 					head.WriteString("...(truncated)")
 					break fields
@@ -48,10 +65,6 @@ func summarizeResponse(r *http.Request, resp webapp.Response) responseAudit {
 			}
 		}
 		a.headers = head.String()
-		if r.Method == http.MethodHead || a.status < 200 ||
-			a.status == http.StatusNoContent || a.status == http.StatusNotModified {
-			body = nil
-		}
 	}
 	a.bodyBytes = len(body)
 	a.preview = formatBodyPreview(body, maxResponsePreview)

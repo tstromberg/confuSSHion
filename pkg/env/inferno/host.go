@@ -202,6 +202,16 @@ const emushScript = `#!/bin/sh
 ROOT=` + emuRoot + `
 [ -d "$ROOT/usr/$USER" ] || cp -r "$ROOT/usr/inferno" "$ROOT/usr/$USER"
 cd "$ROOT/usr/$USER" || cd "$ROOT"
+if [ "$1" = "-c" ] && [ $# -ge 2 ]; then
+    shift
+    st=$(mktemp "$ROOT/tmp/emush.XXXXXX")
+    trap 'rm -f "$st"' EXIT
+    "$ROOT/Linux/386/bin/emu" -r"$ROOT" -c1 /dis/sh.dis -c \
+        'run /lib/sh/profile; /dis/sh.dis -c $1 >[2]/dev/hoststderr; echo -n $status > /tmp/'$(basename "$st") \
+        "$1"
+    [ ! -s "$st" ]
+    exit $?
+fi
 exec "$ROOT/Linux/386/bin/emu" -r"$ROOT" -c1 /dis/sh.dis -l "$@"
 `
 

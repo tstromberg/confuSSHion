@@ -335,7 +335,7 @@ register_service_port styx   --styx-port    STYX_PORT    "${STYX_PORT}"    "${DE
 RESOLVED_STYX_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
-# 3000, Apache with Movable Type on 8000, Kestra on 8080, and the Ubuntu,
+# 3000, Apache with Movable Type on 8000, GeoServer and Kestra sharing 8080 by path, and the Ubuntu,
 # Debian, and Fedora personas' Docker API on 2375 (all plain HTTP). By default
 # (on port 22) open the ones this persona runs — or all of them when rotation
 # is enabled so any rotated persona's web apps are reachable.
@@ -352,8 +352,8 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
                 freebsd-amd64|openbsd-arm64|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
-                haiku) WEB_EXTRA_PORTS="3000 8000" ;;
-                solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000" ;;
+                haiku) WEB_EXTRA_PORTS="3000 8000 8080" ;;
+                solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000 8080" ;;
                 *) ;;
             esac
         fi

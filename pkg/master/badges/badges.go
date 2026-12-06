@@ -27,6 +27,7 @@ type Assessment struct {
 
 var (
 	linuxOnlyCmdRe = regexp.MustCompile(`(?i)\b(apt|apt-get|yum|dnf|pacman|systemctl|service|lscpu|lsblk|ip\s+a|dpkg|rpm|apk)\b|/proc/cpuinfo`)
+	unameRe        = regexp.MustCompile(`(?i)\buname\b`)
 	cryptoRe       = regexp.MustCompile(`(?i)\b(xmrig|minerd|cpuminer|kdevtmpfsi|kinsing|nproc|lscpu)\b|stratum\+tcp|/proc/cpuinfo`)
 	ciscoRe        = regexp.MustCompile(`(?i)^\s*(enable|system|shell|sh|configure\s+terminal|show\s+version)\s*$`)
 	typoRe         = regexp.MustCompile(`(?i)\b(unmae|whami|whoam|cd/|ls-la|cat/etc|GET\s+/|POST\s+/|HTTP/1\.)`)
@@ -246,6 +247,7 @@ func BadgeDescription(badge string) string {
 func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) {
 	has := func(b string) bool { return slices.Contains(res.Badges, b) }
 	linuxAssumptions := linuxOnlyCmdRe.MatchString(allIn)
+	checkedUname := unameRe.MatchString(allIn)
 	proto, _, _ := strings.Cut(strings.ToLower(authMethod), "/")
 
 	switch {
@@ -273,7 +275,7 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 		res.FallbackArchetype = "Router Bot"
 		res.FallbackRoast = "Typed router CLI commands hoping a 2009 Linksys would answer."
 		res.FallbackDignity = "1/10 — wrong decade, wrong protocol"
-	case has("CRYPTO-BRO") && linuxAssumptions:
+	case has("CRYPTO-BRO") && linuxAssumptions && !checkedUname:
 		res.FallbackName = "The Architecture-Blind Crypto Tourist"
 		res.FallbackLatin = "Minerus blindus"
 		res.FallbackArchetype = "Crypto-Miner Scout"
@@ -291,7 +293,7 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 		res.FallbackArchetype = "One-Liner Dropper"
 		res.FallbackRoast = "Fired an entire semicolon-chained script in one breath without checking a single exit code."
 		res.FallbackDignity = "2/10 — allergic to exit codes"
-	case linuxAssumptions:
+	case linuxAssumptions && !checkedUname:
 		res.FallbackName = "The Linux-Only Time Traveler"
 		res.FallbackLatin = "Botulus apt-getus"
 		res.FallbackArchetype = "Confused Linux Bot"

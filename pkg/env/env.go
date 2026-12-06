@@ -87,6 +87,13 @@ type LoginBannerProvider interface {
 	LoginBanner(now time.Time) string
 }
 
+// TimeZoneProvider is optionally implemented by personas whose local system
+// timezone is not UTC, so repeated-login banners format Last login timestamps
+// in the persona's local time.
+type TimeZoneProvider interface {
+	TimeZone() *time.Location
+}
+
 // AccountProvisioner is optionally implemented by personas with non-POSIX user
 // databases (such as Windows 11, OpenVMS, Plan 9, and Haiku) to dynamically
 // register an authenticated unknown SSH user in the per-IP VFS overlay and

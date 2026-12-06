@@ -354,6 +354,9 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	if p := osPromptFor("inferno", "Inferno Fourth Edition", "inferno", "virgil"); p != "; " {
 		t.Errorf("inferno prompt = %q", p)
 	}
+	if p := osPromptFor("redstar", "Red Star OS 3.0 Server", "pi", "pyongyang-srv01"); p != "[pi@pyongyang-srv01 ~]$ " {
+		t.Errorf("redstar prompt = %q", p)
+	}
 
 	// Verify dedicated ArcaOS (OS/2 PM) and Inferno (wm/sh Tk) window families.
 	if fam := osTermFamily("os2"); fam != "os2" {

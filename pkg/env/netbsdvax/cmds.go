@@ -2,6 +2,7 @@ package netbsdvax
 
 import (
 	"context"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -40,6 +42,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 
 	reg(e.cmdUname, "/usr/bin/uname")
+	reg(cmdWhich, "/usr/bin/which", "/bin/which")
 	reg(e.cmdHostname, "/bin/hostname")
 	reg(e.cmdSysctl, "/sbin/sysctl")
 	reg(cmdDmesg, "/sbin/dmesg")
@@ -77,7 +80,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
 	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
-	reg(cmdSu, "/usr/bin/su")
+	reg(e.cmdSu, "/usr/bin/su")
 	reg(cmdPower, "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
 
 	xferCfg := solaris11.TransferConfig{
@@ -150,6 +153,74 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", e.Config.Hostname)
 	return 0
+}
+
+// cmdWhich implements NetBSD 10 which(1) (usr.bin/whereis/whereis.c): silent on
+// missing commands, returning 3 when none match, 2 on partial matches, 0 when all match.
+func cmdWhich(_ context.Context, p *shell.Proc) int {
+	all := false
+	args := p.Args[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
+		for _, c := range args[0][1:] {
+			switch c {
+			case 'a':
+				all = true
+			case 'p':
+			default:
+				p.Errorf("Usage: which [-ap] program [...]")
+				return 1
+			}
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		p.Errorf("Usage: which [-ap] program [...]")
+		return 1
+	}
+	pathEnv := p.Sh.Vars["PATH"]
+	if pathEnv == "" {
+		pathEnv = "/sbin:/usr/sbin:/bin:/usr/bin:/usr/pkg/sbin:/usr/pkg/bin:/usr/local/bin"
+	}
+	dirs := strings.Split(pathEnv, ":")
+	found := 0
+	for _, name := range args {
+		if strings.HasPrefix(name, "/") {
+			if st, err := p.Sh.FS.Stat(name); err == nil && !st.Mode.IsDir() && st.Mode&0o111 != 0 {
+				p.Printf("%s\n", name)
+				found++
+			}
+			continue
+		}
+		matched := false
+		for _, dir := range dirs {
+			if dir == "" {
+				dir = "."
+			}
+			cand := path.Join(dir, name)
+			if st, err := p.Sh.FS.Stat(cand); err == nil && !st.Mode.IsDir() && st.Mode&0o111 != 0 {
+				p.Printf("%s\n", cand)
+				if !matched {
+					found++
+					matched = true
+				}
+				if !all {
+					break
+				}
+			}
+		}
+	}
+	switch {
+	case found == 0:
+		return 3
+	case found >= len(args):
+		return 0
+	default:
+		return 2
+	}
 }
 
 func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
@@ -316,7 +387,8 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
 	secs := int((dur % time.Minute) / time.Second)
-	p.Printf("load averages:  0.12,  0.08,  0.05;               up %d+%02d:%02d:%02d\n", days, hours, mins, secs)
+	p.Printf("load averages:  0.12,  0.08,  0.05;               up %d+%02d:%02d:%02d        %s\n",
+		days, hours, mins, secs, time.Now().UTC().Format("15:04:05"))
 	p.Printf("%d processes: 1 runnable, %d sleeping\n", len(rows), len(rows)-1)
 	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n")
 	p.Printf("Swap: 89M Total, 89M Free\n\n")
@@ -488,9 +560,64 @@ func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
 }
 
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("su: Sorry")
-	return 1
+func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
+	args := p.Args[1:]
+	login, preserve, keepDir := false, false, false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "-", "-l":
+			login = true
+		case "-m":
+			preserve = true
+		case "-d":
+			login, keepDir = true, true
+		case "-f", "-K": // no csh startup or Kerberos state is simulated
+		default:
+			p.Errorf("usage: su [-dfKlm] [login [shell arguments]]")
+			return 1
+		}
+		args = args[1:]
+	}
+	target := "root"
+	if len(args) > 0 {
+		target = args[0]
+		args = args[1:]
+	}
+	usr, known := e.LookupPersonaUser(target)
+	if !known {
+		p.Errorf("su: unknown login %s", target)
+		return 1
+	}
+	caller, ok := shell.ResolveIDFromFS(p.Sh.FS, p.Sh.FS.User)
+	if !ok || caller.UID != 0 {
+		p.Errorf("su: Sorry")
+		return 1
+	}
+	vars := maps.Clone(p.Env)
+	dir := p.Sh.Dir
+	if login {
+		vars = e.InitialEnv(usr.Name)
+		if !keepDir {
+			dir = usr.Home
+		}
+	}
+	if !preserve {
+		vars["HOME"], vars["SHELL"] = usr.Home, usr.Shell
+		if usr.UID != 0 || login {
+			vars["USER"], vars["LOGNAME"] = usr.Name, usr.Name
+		}
+		delete(vars, "PS1")
+	}
+	vars["SU_FROM"] = p.Sh.FS.User
+	// Copy the shell context so nested execution retains the terminal and
+	// parent-command flush hook, while identity and cwd changes stay local.
+	parent := *p.Sh
+	parent.FS = &vfs.FS{Base: p.Sh.FS.Base, Over: p.Sh.FS.Over, User: usr.Name, Group: usr.Group}
+	parent.Dir = dir
+	child := *p
+	child.Sh, child.Env = &parent, vars
+	child.Args = append([]string{usr.Shell}, args...)
+	return shell.POSIXSh(ctx, &child)
 }
 
 func cmdPower(_ context.Context, p *shell.Proc) int {

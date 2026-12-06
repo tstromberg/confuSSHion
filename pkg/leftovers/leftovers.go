@@ -12,6 +12,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
@@ -28,7 +29,7 @@ const (
 var (
 	// phpCall matches a literal that is echoed or given to a function:
 	// echo or print, then the function, then base64_decode, then the literal.
-	phpCall = regexp.MustCompile(`(?:\b(echo|print)\b[\s(]*)?(?:\b(system|passthru|shell_exec|exec|popen|md5)\s*\(\s*)?` +
+	phpCall = regexp.MustCompile(`(?:\b(echo|print)\b[\s(]*)?(?:\b(system|passthru|shell_exec|exec|popen|proc_open|md5)\s*\(\s*)?` +
 		`(base64_decode\s*\(\s*)?` + literal)
 	// phpWrapped matches a whole payload hidden in eval(base64_decode(...)).
 	phpWrapped = regexp.MustCompile(`\beval\s*\(\s*base64_decode\s*\(\s*['"]([A-Za-z0-9+/=\s]+)['"]`)
@@ -114,6 +115,7 @@ func decode(s string) string {
 func page(body string) webapp.Response {
 	return webapp.Response{Status: http.StatusOK, Body: []byte(body), Header: http.Header{
 		"Content-Type": {"text/html; charset=UTF-8"},
+		"Date":         {time.Now().UTC().Format(http.TimeFormat)},
 	}}
 }
 

@@ -86,7 +86,7 @@ func TestCommands(t *testing.T) {
 		{"netstat -r", "default            10.42.8.1"},
 		{"hostname", "warpgw01\r\n"},
 		{"arp -a", "10.42.8.1"},
-		{"uname -a", "OS/2 warpgw01 2 45 i386 OS/2\n"},
+		{"uname -a", "OS/2 warpgw01 1 2.45 i386 OS/2\n"},
 		{"uname -s", "OS/2\n"},
 		{"id", "uid=0(root) gid=0(root)"},
 		{"whoami", "root\n"},
@@ -114,14 +114,16 @@ func TestErrors(t *testing.T) {
 		cmd, want string
 		code      int
 	}{
-		{"ipconfig", "SYS1041: The name ipconfig is not recognized as an internal or external command, operable program or batch file.\r\n", 1041},
+		{"ipconfig", "SYS1041: The name ipconfig is not recognized as an internal or external command, operable program or batch file.\r\n", 1},
+		{"crontab -l", "SYS1041: The name crontab is not recognized as an internal or external command, operable program or batch file.\r\n", 1},
+		{"rm -rf /tmp/secure.sh; echo > /etc/hosts.deny;", "SYS0003: The system cannot find the path specified.\r\n", 1},
 		{"cd \\nosuch", "SYS0003: The system cannot find the path specified.\r\n", 1},
 		{"type nosuch.txt", "SYS0002: The system cannot find the file specified.\r\n", 1},
 		{"dir \\nosuch.*", "SYS0002: The system cannot find the file specified.\r\n", 1},
 		{"d:", "SYS0015: The system cannot find the drive specified.\r\n", 1},
 		{"md \\OS2", "SYS0005: Access is denied.\r\n", 1},
 		{"rd \\OS2", "SYS0016: The directory cannot be removed.\r\n", 1},
-		{"nosuch && echo no", "SYS1041: The name nosuch", 1041},
+		{"nosuch && echo no", "SYS1041: The name nosuch", 1},
 		{"bash -c nosuch", "bash: nosuch: command not found\n", 127},
 	} {
 		_, stderr, code := run(t, e, fsys, tt.cmd)
@@ -223,4 +225,28 @@ func equalSet(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestNestedShellRequestOrderAndPrompts(t *testing.T) {
+	e, fsys := newTestEnv(t)
+	var out bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader("enable\rsh\rlinuxshell\rping ;sh\r/bin/busybox\rexit\rexit\rexit\r"), &out}
+	var started, completed []string
+	e.RunInteractive(t.Context(), fsys, "/root", rw,
+		func(cmd string) { started = append(started, cmd) },
+		func(cmd, _ string, _ int) { completed = append(completed, cmd) })
+	if strings.Join(started, "\n") != strings.Join(completed, "\n") {
+		t.Fatalf("command order differs: started=%q recorded=%q", started, completed)
+	}
+	if strings.Contains(out.String(), `\s-\v\$`) {
+		t.Fatalf("unexpanded prompt: %q", out.String())
+	}
+	for _, want := range []string{"bash-4.4# ", "sh-4.4# ", "sh: /bin/busybox: No such file or directory"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %q", want, out.String())
+		}
+	}
 }

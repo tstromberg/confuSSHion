@@ -60,6 +60,10 @@ func (s *Store) IngestRequestBatch(ctx context.Context, batch *ingest.RequestBat
 		if err != nil {
 			return fmt.Errorf("encode request record %d headers: %w", rec.LocalID, err)
 		}
+		body := rec.Body
+		if body == nil {
+			body = []byte{}
+		}
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO request_records (
 				sensor, local_id, ts, protocol, env, hostname, os, arch,
@@ -71,7 +75,7 @@ func (s *Store) IngestRequestBatch(ctx context.Context, batch *ingest.RequestBat
 			rec.Sensor, rec.LocalID, rec.TS.UTC().UnixNano(), rec.Protocol, rec.Env,
 			rec.Hostname, rec.OS, rec.Arch, rec.RemoteAddr, rec.RemoteIP, rec.LocalAddr,
 			rec.Port, rec.Method, rec.Target, rec.Host, rec.UserAgent, string(headers),
-			rec.Body, rec.BodyBytes, rec.BodyComplete, rec.Status, rec.ResponseBytes,
+			body, rec.BodyBytes, rec.BodyComplete, rec.Status, rec.ResponseBytes,
 			rec.ResponseHeaders, rec.ResponsePreview, rec.Disposition, rec.SessionSID,
 		)
 		if err != nil {

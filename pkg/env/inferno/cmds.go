@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // module runs a Dis module with its argv and returns its exit status.
@@ -482,7 +483,6 @@ func cmdCat(_ context.Context, s *session, args []string, sio stdio) string {
 		_, _ = io.Copy(sio.out, io.LimitReader(sio.in, maxCapture)) //nolint:errcheck // best-effort copy
 		return ""
 	}
-	status := ""
 	for _, f := range args[1:] {
 		if f == "-" {
 			_, _ = io.Copy(sio.out, io.LimitReader(sio.in, maxCapture)) //nolint:errcheck // best-effort copy
@@ -491,12 +491,11 @@ func cmdCat(_ context.Context, s *session, args []string, sio stdio) string {
 		data, err := s.readFile(s.abs(f))
 		if err != nil {
 			wprintf(sio.err, "cat: cannot open %s: %s\n", f, s.ioErr(f, err))
-			status = "errors"
-			continue
+			return "bad open"
 		}
 		_, _ = sio.out.Write(data) //nolint:errcheck // best-effort terminal output
 	}
-	return status
+	return ""
 }
 
 func cmdMkdir(_ context.Context, s *session, args []string, sio stdio) string {
@@ -652,7 +651,8 @@ func cmdWc(_ context.Context, s *session, args []string, sio stdio) string {
 	selected := cmp.Or(flags.String(), "lwc")
 	line := func(data []byte, name string) string {
 		var out strings.Builder
-		for _, f := range "lwcbe" {
+		chars, bad := countRunesAndBad(data)
+		for _, f := range "lwceb" {
 			if !strings.ContainsRune(selected, f) {
 				continue
 			}
@@ -663,10 +663,10 @@ func cmdWc(_ context.Context, s *session, args []string, sio stdio) string {
 			case 'w':
 				n = len(bytes.Fields(data))
 			case 'c':
-				n = len([]rune(string(data)))
-			case 'b':
-				n = 0
+				n = chars
 			case 'e':
+				n = bad
+			case 'b':
 				n = len(data)
 			default:
 			}
@@ -675,7 +675,7 @@ func cmdWc(_ context.Context, s *session, args []string, sio stdio) string {
 		if name != "" {
 			out.WriteString(" " + name)
 		}
-		return out.String() + "\n"
+		return strings.TrimPrefix(out.String(), " ") + "\n"
 	}
 	if len(files) == 0 {
 		data, _ := io.ReadAll(io.LimitReader(sio.in, maxCapture)) //nolint:errcheck // a short read is still input
@@ -698,6 +698,18 @@ func cmdWc(_ context.Context, s *session, args []string, sio stdio) string {
 		wprint(sio.out, line(all, "total"))
 	}
 	return status
+}
+
+func countRunesAndBad(data []byte) (chars, bad int) {
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if r == utf8.RuneError && size == 1 {
+			bad++
+		}
+		chars++
+		data = data[size:]
+	}
+	return chars, bad
 }
 
 func cmdGrep(_ context.Context, sess *session, args []string, sio stdio) string {

@@ -124,9 +124,9 @@ func (e *Env) Info() env.Info {
 
 // LoginBanner implements env.LoginBannerProvider with authentic NetBSD OpenSSH
 // login order (Last login before /etc/motd).
-func (e *Env) LoginBanner(now time.Time) string {
-	last := now.UTC().Add(-4 * time.Hour).Format("Mon Jan _2 15:04:05 2006")
-	return fmt.Sprintf("Last login: %s from %s\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")) + e.MOTD
+func (e *Env) LoginBanner(_ time.Time) string {
+	last := e.BootTime.UTC().Add(-(7*time.Hour + 23*time.Minute + 41*time.Second)).Format("Mon Jan _2 15:04:05 2006")
+	return fmt.Sprintf("Last login: %s from %s on pts/0\n", last, env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2")) + e.MOTD
 }
 
 // Prompt implements env.Persona.

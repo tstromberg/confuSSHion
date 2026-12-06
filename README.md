@@ -95,7 +95,8 @@ openEuler, openSUSE, Red Star, FreeBSD, OpenBSD, AIX, Haiku, Windows, and
 OpenVMS. Enable its default port with `--web-ports 8080`. Requests under
 `/geoserver` go to GeoServer; on personalities running Kestra, the same
 listener continues serving Kestra at its other paths. No alternate port is
-needed for either application.
+needed for either application. The `/geoserver` context is also available on
+configured port 80/443 listeners, alongside their existing root applications.
 
 The emulation provides WFS capabilities, a map-preview discovery page, and
 OGC exception responses for common Runtime.exec and ProcessBuilder injection
