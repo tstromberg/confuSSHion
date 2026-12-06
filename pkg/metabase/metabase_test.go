@@ -1,6 +1,7 @@
 package metabase
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -101,7 +102,7 @@ func TestRespond(t *testing.T) {
 
 	index, _ := get(t, a, http.MethodGet, "/auth/login", "")
 	unmatched, _ := get(t, a, http.MethodGet, "/unrelated/client-route", "")
-	if unmatched.Status != http.StatusOK || string(unmatched.Body) != string(index.Body) {
+	if unmatched.Status != http.StatusOK || !bytes.Equal(unmatched.Body, index.Body) {
 		t.Fatalf("unmatched GET should serve the same SPA as /auth/login, status = %d", unmatched.Status)
 	}
 	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), a.SetupToken()) ||

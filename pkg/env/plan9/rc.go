@@ -890,6 +890,7 @@ func hasUnquotedPOSIXOp(line string) bool {
 		case c == ';' && parenDepth > 0:
 			// POSIX subshell `(cmd1; cmd2)` is a syntax error in Plan 9 rc.
 			return true
+		default:
 		}
 		if i+1 < len(line) {
 			if (c == '&' && line[i+1] == '&') || (c == '|' && line[i+1] == '|') {

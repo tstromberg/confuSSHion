@@ -204,7 +204,10 @@ func (a *App) platform() string {
 var identifier = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 
 // Only reflect a digest derived from the simulated result of a known call.
-var outputDigest = regexp.MustCompile(`\bthrow\s+Object\.assign\([^;{}]*,\s*\{\s*digest\s*:\s*Buffer\.from\(\s*String\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)\.toString\(\s*['"]base64['"]\s*\)\s*\}`)
+var outputDigest = regexp.MustCompile(
+	`\bthrow\s+Object\.assign\([^;{}]*,\s*\{\s*digest\s*:\s*Buffer\.from\(\s*String\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)` +
+		`\.toString\(\s*['"]base64['"]\s*\)\s*\}`,
+)
 
 func (ev *evaluation) outputDigest() (string, bool) {
 	m := outputDigest.FindStringSubmatchIndex(ev.src)

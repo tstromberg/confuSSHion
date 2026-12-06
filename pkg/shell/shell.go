@@ -136,29 +136,29 @@ type Shell struct {
 	Stdin          io.Reader
 	Stdout         io.Writer
 	Stderr         io.Writer
-	TTY            TTY                // nil unless the shell is interactive
-	Cmds           map[string]Command // native programs by resolved path
-	Unknown        Command            // runs programs with no native implementation
+	TTY            TTY       // nil unless the shell is interactive
+	ttyOut         io.Writer // unwrapped terminal stdout saved by RunInteractive
+	ttyErr         io.Writer // unwrapped terminal stderr saved by RunInteractive
+	Cmds           map[string]Command
+	Unknown        Command // runs programs with no native implementation
 	ExecDelay      func(ctx context.Context, resolvedPath string)
 	OnUnsupported  func(kind, detail string)
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
+	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
+	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Vars           map[string]string
 	Arrays         map[string][]string
 	Export         map[string]bool
+	Aliases        map[string]string // if non-nil, the shell has alias and unalias
 	funcs          map[string]*syntax.Stmt
 	procs          *procs
-	localScopes    []map[string]savedVar
 	Dir            string
-	Params         []string          // $0 and the positional parameters
-	Aliases        map[string]string // if non-nil, the shell has alias and unalias
-	aliasing       []string          // aliases being expanded
+	localScopes    []map[string]savedVar
+	Params         []string // $0 and the positional parameters
+	aliasing       []string // aliases being expanded
 	History        []string
-	PathExt        []string            // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
-	ttyOut         io.Writer           // unwrapped terminal stdout saved by RunInteractive
-	ttyErr         io.Writer           // unwrapped terminal stderr saved by RunInteractive
-	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
-	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
+	PathExt        []string // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
 	Dialect        Dialect
 	Status         int
 	PID            int
@@ -194,6 +194,7 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 			case fsys != nil && !hasBash(fsys):
 				shellName = "sh"
 				dialect = DialectPOSIX
+			default:
 			}
 		} else if base != "" && base != "." && base != "/" {
 			shellName = base

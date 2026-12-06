@@ -416,9 +416,9 @@ func (s *session) source(from []token) (*table, *pgError) {
 	return cur, nil
 }
 
-func scanJoinOn(from []token, start int) ([]token, int) {
+func scanJoinOn(from []token, start int) (cond []token, next int) {
 	depth := 0
-	next := start
+	next = start
 	for next < len(from) {
 		tok := from[next]
 		switch {
@@ -1446,11 +1446,11 @@ func (s *session) call(name string, args []*string, argOIDs []uint32, pos int) (
 	if slices.Contains(fileFuncs, name) {
 		return s.fileCall(name, args)
 	}
-	if val, resOID, ok, perr := s.callMetadata(name, args, argOIDs); ok {
-		return val, resOID, perr
+	if val, ok, perr := s.callMetadata(name, args, argOIDs); ok {
+		return val.v, val.oid, perr
 	}
-	if val, resOID, ok, perr := s.callScalar(name, args, argOIDs); ok {
-		return val, resOID, perr
+	if val, ok, perr := s.callScalar(name, args, argOIDs); ok {
+		return val.v, val.oid, perr
 	}
 	s.c.mu.Lock()
 	sym, ok := s.c.functions[name]
@@ -1477,82 +1477,82 @@ func argString(args []*string, n int) string {
 	return ""
 }
 
-func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (*string, uint32, bool, *pgError) {
+func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (val value, handled bool, err *pgError) {
 	switch name {
 	case "version":
-		return new(s.in.Version), oidText, true, nil
+		return value{v: new(s.in.Version), oid: oidText}, true, nil
 	case "current_database":
-		return new(s.database), oidName, true, nil
+		return value{v: new(s.database), oid: oidName}, true, nil
 	case "current_schema":
-		return new("public"), oidName, true, nil
+		return value{v: new("public"), oid: oidName}, true, nil
 	case "current_user", "session_user", "user":
-		return new(s.user), oidName, true, nil
+		return value{v: new(s.user), oid: oidName}, true, nil
 	case "pg_backend_pid":
-		return new(strconv.Itoa(s.pid)), oidInt4, true, nil
+		return value{v: new(strconv.Itoa(s.pid)), oid: oidInt4}, true, nil
 	case "inet_server_addr", "inet_client_addr":
 		addr := s.localAddr
 		if name == "inet_client_addr" {
 			addr = s.remoteAddr
 		}
 		host, _ := splitAddr(addr)
-		return new(host), 869, true, nil
+		return value{v: new(host), oid: 869}, true, nil
 	case "inet_server_port":
-		return new(strconv.Itoa(Port)), oidInt4, true, nil
+		return value{v: new(strconv.Itoa(Port)), oid: oidInt4}, true, nil
 	case "inet_client_port":
 		_, port := splitAddr(s.remoteAddr)
-		return new(port), oidInt4, true, nil
+		return value{v: new(port), oid: oidInt4}, true, nil
 	case "now", "transaction_timestamp", "statement_timestamp", "clock_timestamp":
-		return new(pgTime(time.Now())), oidTstz, true, nil
+		return value{v: new(pgTime(time.Now())), oid: oidTstz}, true, nil
 	case "pg_postmaster_start_time":
-		return new(pgTime(s.in.Started)), oidTstz, true, nil
+		return value{v: new(pgTime(s.in.Started)), oid: oidTstz}, true, nil
 	case "pg_is_in_recovery":
-		return new("f"), oidBool, true, nil
+		return value{v: new("f"), oid: oidBool}, true, nil
 	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role",
 		"pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
 		"pg_table_is_visible", "pg_schema_is_visible", "pg_function_is_visible", "pg_type_is_visible":
-		return new("t"), oidBool, true, nil
+		return value{v: new("t"), oid: oidBool}, true, nil
 	case "current_schemas":
 		var first *string
 		if len(args) > 0 {
 			first = args[0]
 		}
 		if isTruthy(first) {
-			return new("{pg_catalog,public}"), oidText, true, nil
+			return value{v: new("{pg_catalog,public}"), oid: oidText}, true, nil
 		}
-		return new("{public}"), oidText, true, nil
+		return value{v: new("{public}"), oid: oidText}, true, nil
 	case "pg_database_size":
-		val, oid, perr := s.databaseSize(argString(args, 0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
-		return val, oid, true, perr
+		v, oid, perr := s.databaseSize(argString(args, 0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
+		return value{v: v, oid: oid}, true, perr
 	case "pg_relation_size", "pg_total_relation_size", "pg_table_size", "pg_indexes_size":
-		return new("16384"), oidInt8, true, nil
+		return value{v: new("16384"), oid: oidInt8}, true, nil
 	case "pg_size_pretty":
 		n, _ := strconv.ParseInt(argString(args, 0), 10, 64) //nolint:errcheck // non-numeric formats as 0 bytes
-		return new(formatSizePretty(n)), oidText, true, nil
+		return value{v: new(formatSizePretty(n)), oid: oidText}, true, nil
 	case "pg_encoding_to_char":
-		return new("UTF8"), oidName, true, nil
+		return value{v: new("UTF8"), oid: oidName}, true, nil
 	case "pg_get_userbyid":
-		return new(s.roleNameByOID(parseOID(argString(args, 0)))), oidName, true, nil
+		return value{v: new(s.roleNameByOID(parseOID(argString(args, 0)))), oid: oidName}, true, nil
 	case "shobj_description", "obj_description":
-		return nil, oidText, true, nil
+		return value{oid: oidText}, true, nil
 	case "current_setting":
 		if v, ok := s.settings()[strings.ToLower(argString(args, 0))]; ok {
-			return new(v), oidText, true, nil
+			return value{v: new(v), oid: oidText}, true, nil
 		}
-		return nil, oidText, true, sqlErr("42704", `unrecognized configuration parameter "`+argString(args, 0)+`"`)
+		return value{oid: oidText}, true, sqlErr("42704", `unrecognized configuration parameter "`+argString(args, 0)+`"`)
 	default:
-		return nil, 0, false, nil
+		return value{}, false, nil
 	}
 }
 
-func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (*string, uint32, bool, *pgError) {
+func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (val value, handled bool, err *pgError) {
 	switch name {
 	case "quote_ident":
-		return new(`"` + strings.ReplaceAll(argString(args, 0), `"`, `""`) + `"`), oidText, true, nil
+		return value{v: new(`"` + strings.ReplaceAll(argString(args, 0), `"`, `""`) + `"`), oid: oidText}, true, nil
 	case "quote_literal":
 		if len(args) == 0 || args[0] == nil {
-			return nil, oidText, true, nil
+			return value{oid: oidText}, true, nil
 		}
-		return new("'" + strings.ReplaceAll(argString(args, 0), "'", "''") + "'"), oidText, true, nil
+		return value{v: new("'" + strings.ReplaceAll(argString(args, 0), "'", "''") + "'"), oid: oidText}, true, nil
 	case "coalesce":
 		for k, a := range args {
 			if a != nil {
@@ -1560,50 +1560,50 @@ func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (*st
 				if k < len(argOIDs) {
 					oid = argOIDs[k]
 				}
-				return new(*a), oid, true, nil
+				return value{v: new(*a), oid: oid}, true, nil
 			}
 		}
-		return nil, oidText, true, nil
+		return value{oid: oidText}, true, nil
 	case "nullif":
 		if len(args) < 2 || args[0] == nil {
-			return nil, oidText, true, nil
+			return value{oid: oidText}, true, nil
 		}
 		if args[1] != nil && *args[0] == *args[1] {
-			return nil, oidText, true, nil
+			return value{oid: oidText}, true, nil
 		}
 		oid := uint32(oidText)
 		if len(argOIDs) > 0 {
 			oid = argOIDs[0]
 		}
-		return new(*args[0]), oid, true, nil
+		return value{v: new(*args[0]), oid: oid}, true, nil
 	case "array_to_string":
 		if len(args) == 0 || args[0] == nil {
-			return nil, oidText, true, nil
+			return value{oid: oidText}, true, nil
 		}
-		return new(*args[0]), oidText, true, nil
+		return value{v: new(*args[0]), oid: oidText}, true, nil
 	case "md5":
 		sum := md5.Sum([]byte(argString(args, 0))) //nolint:gosec // SQL md5()
-		return new(hex.EncodeToString(sum[:])), oidText, true, nil
+		return value{v: new(hex.EncodeToString(sum[:])), oid: oidText}, true, nil
 	case "upper", "lower", "length", "chr", "concat", "substr", "substring", "replace", "trim":
-		return strFunc(name, args), oidText, true, nil
+		return value{v: strFunc(name, args), oid: oidText}, true, nil
 	case "decode":
-		b, err := decode(argString(args, 0), argString(args, 1))
-		return new(string(b)), oidBytea, true, err
+		b, decErr := decode(argString(args, 0), argString(args, 1))
+		return value{v: new(string(b)), oid: oidBytea}, true, decErr
 	case "encode":
-		return new(encode([]byte(argString(args, 0)), argString(args, 1))), oidText, true, nil
+		return value{v: new(encode([]byte(argString(args, 0)), argString(args, 1))), oid: oidText}, true, nil
 	case "convert_from":
-		return new(argString(args, 0)), oidText, true, nil
+		return value{v: new(argString(args, 0)), oid: oidText}, true, nil
 	case "convert_to":
-		return new(argString(args, 0)), oidBytea, true, nil
+		return value{v: new(argString(args, 0)), oid: oidBytea}, true, nil
 	case "pg_sleep":
 		d, _ := strconv.ParseFloat(argString(args, 0), 64) //nolint:errcheck // a bad argument sleeps no time
 		select {
 		case <-time.After(min(time.Duration(d*float64(time.Second)), maxSleep)):
 		case <-s.ctx.Done():
 		}
-		return new(""), oidVoid, true, nil
+		return value{v: new(""), oid: oidVoid}, true, nil
 	default:
-		return nil, 0, false, nil
+		return value{}, false, nil
 	}
 }
 

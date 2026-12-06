@@ -986,7 +986,7 @@ func (s *session) insert(toks []token) (*result, *pgError) {
 	return &result{tag: "INSERT 0 " + strconv.Itoa(n)}, nil
 }
 
-func parseInsertCols(t *table, toks []token, start int) ([]int, int, *pgError) {
+func parseInsertCols(t *table, toks []token, start int) (cols []int, next int, err *pgError) {
 	end := matching(toks, start)
 	var targetCols []int
 	for _, part := range splitTop(toks[start+1:end], ",") {

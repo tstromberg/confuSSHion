@@ -28,21 +28,21 @@ type HTTPHeader struct {
 // HTTP RCE or webshell invocation) routed through the active OS persona and
 // per-IP VFS overlay.
 type ExecRequest struct {
-	RemoteAddr    string
-	LocalAddr     string
-	User          string
-	AuthMethod    string
-	ClientVersion string
-	LoginCommand  string
-	HTTPExchange  string // the request transcript, recorded as an event of kind ExchangeKind
-	ExchangeKind  string // defaults to "http"; "sql" for database decoys
-	Cmd           string
-	HTTPHeaders   []HTTPHeader
-	RXBytes       int64
 	// RegisterHTTPFinish defers publishing this session until the HTTP
 	// handler calls the supplied function with its response transcript.
 	// The handler must call it once, with an empty transcript if it aborts.
 	RegisterHTTPFinish func(func(string))
+	RemoteAddr         string
+	LocalAddr          string
+	User               string
+	AuthMethod         string
+	ClientVersion      string
+	LoginCommand       string
+	HTTPExchange       string // the request transcript, recorded as an event of kind ExchangeKind
+	ExchangeKind       string // defaults to "http"; "sql" for database decoys
+	Cmd                string
+	HTTPHeaders        []HTTPHeader
+	RXBytes            int64
 }
 
 // ExecResult holds the captured output and metadata from Holodeck.Exec.
