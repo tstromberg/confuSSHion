@@ -1,0 +1,131 @@
+package busybox
+
+import (
+	"bytes"
+	"context"
+	"debug/elf"
+	"io/fs"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func TestBusyBoxDispatchAndCommands(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	nodes := map[string]*vfs.Node{
+		"/":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/bin":  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/sbin": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/dev":  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/etc":  {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now},
+		"/root": {Mode: fs.ModeDir | 0o700, Owner: "root", Group: "root", MTime: now},
+		"/tmp":  {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "root", MTime: now},
+		"/etc/passwd": {
+			Mode: 0o644, Owner: "root", Group: "root", MTime: now,
+			Data: []byte("root:x:0:0:root:/root:/bin/sh\nadmin:x:0:0:Admin:/root:/bin/sh\n"),
+		},
+		"/bin/busybox": {
+			Mode: 0o755, Owner: "root", Group: "root", MTime: now,
+			Source: &PaddedReader{Header: ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM), Size: 4096},
+			Size:   4096,
+		},
+	}
+	SeedDevices(nodes, now, 3)
+	SeedSymlinks(nodes, now, []string{"sh", "uname", "hostname", "uptime", "free", "ps", "top", "pidof", "id"}, []string{"reboot"})
+
+	base, err := vfs.NewBase(nodes)
+	if err != nil {
+		t.Fatalf("NewBase: %v", err)
+	}
+	users := ParseUsers(nodes)
+	if len(users) != 2 || users[0].Name != "root" || users[1].Name != "admin" {
+		t.Fatalf("ParseUsers = %+v", users)
+	}
+
+	cfg := &Config{
+		Version:       "1.20.2",
+		BuildDate:     "2018-04-12 10:15:32 CST",
+		Hostname:      "hi3520d",
+		KernelRelease: "3.0.8",
+		KernelVersion: "#12 SMP Thu Apr 12 10:12:41 CST 2018",
+		Machine:       "armv7l",
+		IPv4:          "192.168.1.10",
+		Gateway:       "192.168.1.1",
+		BootTime:      time.Now().UTC().Add(-48 * time.Hour),
+		Load:          [3]float64{0.15, 0.12, 0.08},
+		Applets:       []string{"ash", "free", "id", "ps", "sh", "uname"},
+		Mem: Memory{
+			TotalKB: 65536, UsedKB: 42100, FreeKB: 23436, BuffersKB: 4096, CachedKB: 12000,
+		},
+		Processes: []Process{
+			{PID: 1, PPID: 0, User: "root", VSZ: 1200, Stat: "S", Cmd: "init", Args: "init"},
+			{PID: 200, PPID: 1, User: "root", VSZ: 18400, Stat: "S", Cmd: "Sofia", Args: "/usr/bin/Sofia"},
+		},
+		LookupUser: func(name string) (env.User, bool) {
+			for _, u := range users {
+				if u.Name == name {
+					return u, true
+				}
+			}
+			return env.User{}, false
+		},
+		DropbearVersion: "Dropbear v2015.67",
+	}
+
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var out, errBuf bytes.Buffer
+	sh := shell.New(fsys, 900, "/root", map[string]string{"PATH": "/sbin:/bin:/usr/bin:/usr/sbin"})
+	sh.Cmds = BaseCommands(cfg)
+	sh.Stdout = &out
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected unknown fallback for %q", p.Path)
+		return 127
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{"busybox", "BusyBox v1.20.2"},
+		{"busybox --list", "uname\n"},
+		{"busybox --list-full", "bin/uname\n"},
+		{"/bin/busybox uname -a", "Linux hi3520d 3.0.8 #12 SMP Thu Apr 12 10:12:41 CST 2018 armv7l"},
+		{"uname -m", "armv7l"},
+		{"hostname", "hi3520d"},
+		{"free", "65536"},
+		{"uptime", "load average: 0.15, 0.12, 0.08"},
+		{"ps", "/usr/bin/Sofia"},
+		{"top", "Load average: 0.15 0.12 0.08"},
+		{"pidof Sofia", "200"},
+		{"id", "uid=0(root)"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		code := sh.RunCommand(t.Context(), tc.cmd)
+		if code != 0 || errBuf.String() != "" || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out.String(), errBuf.String(), tc.want)
+		}
+	}
+
+	// Unknown applet returns 127 and authentic "<applet>: applet not found".
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "/bin/busybox HISILICON"); code != 127 || !strings.Contains(errBuf.String(), "HISILICON: applet not found") {
+		t.Errorf("/bin/busybox HISILICON => code=%d err=%q, want 127 + applet not found", code, errBuf.String())
+	}
+
+	// CheckELF validates 32-bit LE ARM and rejects x86_64.
+	armELF := ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM)
+	if msg := CheckELF(armELF, "./arm", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh"); msg != "" {
+		t.Errorf("valid ARM ELF rejected: %q", msg)
+	}
+	x86ELF := ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
+	if msg := CheckELF(x86ELF, "./x86", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh"); !strings.Contains(msg, "Exec format error") {
+		t.Errorf("x86 ELF error = %q, want Exec format error", msg)
+	}
+}

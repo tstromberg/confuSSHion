@@ -1,9 +1,27 @@
 package windows11
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
+
+func TestWindowsNodeUsesVirtualFiles(t *testing.T) {
+	e, fsys := newTestFS(t)
+	s := e.newCmdSession(fsys, "/C/Users/Administrator", nil)
+	const source = `require("node:fs").writeFileSync("C:/Users/Administrator/node-note.txt", "virtual note")`
+	var stdout, stderr bytes.Buffer
+	if code := s.cmdNode([]string{"-e", source}, &stdout, &stderr); code != 0 {
+		t.Fatalf("node write=%d stderr=%q", code, stderr.String())
+	}
+	code, result, errOut := runWin(e, fsys, `type C:\Users\Administrator\node-note.txt`, nil)
+	if code != 0 || !strings.Contains(result, "virtual note") {
+		t.Fatalf("cmd read=%d stdout=%q stderr=%q", code, result, errOut)
+	}
+	if code := s.cmdNode([]string{"-p", "process.platform"}, &stdout, &stderr); code != 0 || stdout.String() != "win32\n" {
+		t.Fatalf("node platform=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
 
 func TestWindows11WebApps(t *testing.T) {
 	e, fsys := newTestFS(t)

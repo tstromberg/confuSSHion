@@ -29,7 +29,7 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps -ef", []string{"metabase.jar", "next-server (v15.5.6)", "kestra server standalone", "/opt/freeware/sbin/httpd -k start"}},
+		{"ps -ef", []string{"metabase.jar", "next-server (v15.2.2)", "kestra server standalone", "/opt/freeware/sbin/httpd -k start"}},
 		{"ps aux", []string{"portal", "kestra", "apache"}},
 		{"netstat -an", []string{"*.443 ", "*.3000 ", "*.8000 ", "*.8080 ", "*.8081 "}},
 		{"topas", []string{"node", "httpd", "java"}},

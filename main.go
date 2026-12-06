@@ -30,9 +30,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/irix"
 	"github.com/tstromberg/confuSSHion/pkg/env/macos"
@@ -45,11 +47,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/rhapsody"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
@@ -79,9 +83,9 @@ var (
 	distroFlag   = flag.String(
 		"dist",
 		"solaris11",
-		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
-			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, "+
-			"netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
+		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
+			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, "+
+			"plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
@@ -115,15 +119,16 @@ var (
 		"",
 		"Public hostname or IP reported in master checkins (empty lets master infer from request IP)",
 	)
-	httpHostFlag   = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
-	httpPortFlag   = flag.Int("http-port", 18080, "Port for the web UI (0 to disable)")
-	webListenFlag  = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
-	webPortFlag    = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
-	pgPortFlag     = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
-	styxPortFlag   = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
-	webTLSPortFlag = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
-	webPortsFlag   = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
-	canaryDirFlag  = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
+	httpHostFlag          = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
+	httpPortFlag          = flag.Int("http-port", 18080, "Port for the web UI (0 to disable)")
+	webListenFlag         = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
+	webPortFlag           = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
+	pgPortFlag            = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
+	styxPortFlag          = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
+	webTLSPortFlag        = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
+	webPortsFlag          = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
+	webDeviceFixturesFlag = flag.Bool("web-device-fixtures", false, "Expose captive GPON and PTZ fixtures on shared web decoy listeners")
+	canaryDirFlag         = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
 )
 
 func main() {
@@ -280,7 +285,7 @@ func run() error {
 	// Atomdrift fetches public artifacts, such as pulled images, itself.
 	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
 	certDir := filepath.Dir(baseKeyPath)
-	webDecoy := startWebDecoy(ctx, deck, onPackage, *webListenFlag, webPorts, sockets.web, certDir)
+	webDecoy := startWebDecoy(ctx, deck, onPackage, *webListenFlag, webPorts, sockets.web, certDir, *webDeviceFixturesFlag)
 	defer webDecoy.close()
 	rotator.webDecoy = webDecoy
 	startPGDecoy(ctx, deck, *webListenFlag, *pgPortFlag, sockets.pg, personaTLSConfig(deck, certDir))
@@ -614,6 +619,38 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := astralinux.New(nil, astralinux.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init astra-linux persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "unixware", "unixware7", "uw7", "uw714", "sco", "sco-unixware":
+		e, err := unixware.New(nil, unixware.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init unixware persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
+		e, err := raspios.New(nil, raspios.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init raspios persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "dragonflybsd", "dragonfly", "dfly", "dflybsd", "dragonfly-bsd":
+		e, err := dragonflybsd.New(nil, dragonflybsd.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init dragonflybsd persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "hurd", "hurdos", "gnu-hurd", "gnu":
+		e, err := hurd.New(nil, hurd.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init hurd persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)

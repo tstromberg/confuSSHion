@@ -3,6 +3,7 @@ package solaris11
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -474,9 +475,11 @@ func TestSolaris11LoginBannerAndDynamicIdentity(t *testing.T) {
 		t.Fatalf("WriteFile note: %v", err)
 	}
 
+	var tty shell.TTY
 	runCmd := func(fsys *vfs.FS, cmdPath string, args ...string) (string, string, int) {
 		t.Helper()
 		sh := shell.New(fsys, 1400, "/", e.InitialEnv(fsys.User))
+		sh.TTY = tty
 		sh.Cmds = e.Commands()
 		fn := sh.Cmds[cmdPath]
 		if fn == nil {
@@ -531,17 +534,30 @@ func TestSolaris11LoginBannerAndDynamicIdentity(t *testing.T) {
 		t.Errorf("ls -n => rc=%d out=%q err=%q", rc, out, errOut)
 	}
 
-	// 5. who and last use SubnetJumpIP derived from Config.IPv4.
+	// 5. who and last use SubnetJumpIP derived from Config.IPv4. utmp
+	// records only pty sessions, so who sees an interactive login but not a
+	// non-interactive exec.
+	if out, _, rc = runCmd(claudeFS, "/usr/bin/who"); rc != 0 || out != "" {
+		t.Errorf("non-interactive who => rc=%d out=%q, want empty", rc, out)
+	}
 	for _, tc := range []struct {
+		tty  shell.TTY
 		path string
-		args []string
 	}{
-		{"/usr/bin/who", nil},
-		{"/usr/bin/last", nil},
+		{nopTTY{}, "/usr/bin/who"},
+		{nil, "/usr/bin/last"},
 	} {
-		out, errOut, rc = runCmd(claudeFS, tc.path, tc.args...)
+		tty = tc.tty
+		out, errOut, rc = runCmd(claudeFS, tc.path)
 		if rc != 0 || errOut != "" || !strings.Contains(out, "10.55.8.2") || !strings.Contains(out, "claude") {
 			t.Errorf("%s => rc=%d out=%q err=%q, want claude and 10.55.8.2", tc.path, rc, out, errOut)
 		}
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

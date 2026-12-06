@@ -1,10 +1,5 @@
-// Package metabase simulates a self-hosted Metabase v0.46.6 server, a release
-// affected by CVE-2023-38646, so honeypot personas can show it running on
-// ports 80 and 443 and record what visitors try against it.
-//
-// The package is shared by the real HTTP decoy listener and by the personas'
-// own commands (ps, netstat, curl to localhost, java), so every view of the
-// service agrees on its token, process, and files.
+// Package metabase simulates Metabase v0.40.4, including a fixture for the
+// legacy GeoJSON API. No Metabase server or JVM is launched.
 package metabase
 
 import (
@@ -18,7 +13,7 @@ import (
 )
 
 // Version is the emulated Metabase release.
-const Version = "v0.46.6"
+const Version = "v0.40.4"
 
 // Ports the JVM listens on: plain HTTP (MB_JETTY_PORT) and HTTPS
 // (MB_JETTY_SSL_PORT).
@@ -54,11 +49,13 @@ type Install struct {
 	Java        string // java launcher, created if missing
 	JavaLink    string // optional symlink to Java, such as /usr/bin/java, created if missing
 	JavaVersion string // what `java -version` prints, without the trailing newline
+	JavaMagic   []byte // optional virtual executable signature for native formats
 	ConfigFile  string // environment file read by the service (MB_* settings)
 	LogFile     string
 	UID         int
 	GID         int
 	PID         int
+	HTTPPort    int // defaults to 80; custom HTTP-only ports serve unprivileged processes
 	Init        Init
 }
 
@@ -73,15 +70,18 @@ func New(in *Install) *App {
 	if a.Group == "" {
 		a.Group = a.User
 	}
+	if a.HTTPPort == 0 {
+		a.HTTPPort = HTTPPort
+	}
 	return a
 }
 
-// SetupToken returns the setup token that /api/session/properties leaks
-// (CVE-2023-38646). Like the site UUID, it derives from the hostname, so it
-// stays stable across restarts but differs between deployments.
-func (a *App) SetupToken() string { return uuidFrom("setup-token|" + a.Hostname) }
-
 func (a *App) siteUUID() string { return uuidFrom("site-uuid|" + a.Hostname) }
+
+const releaseBranch = "release-x.40.x"
+const releaseLabel = Version + " (" + releaseBranch + ")"
+
+func (a *App) servesHTTPS() bool { return a.HTTPPort == HTTPPort }
 
 // Jar returns the path of metabase.jar.
 func (a *App) Jar() string { return a.join("metabase.jar") }
@@ -120,14 +120,18 @@ func uuidFrom(s string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", h[0:4], h[4:6], h[6:8], h[8:10], h[10:16])
 }
 
-// Daemon returns the JVM process, listening on ports 80 and 443.
+// Daemon returns the JVM process and its configured listeners.
 func (a *App) Daemon() webapp.Daemon {
+	ports := []int{a.HTTPPort}
+	if a.servesHTTPS() {
+		ports = append(ports, HTTPSPort)
+	}
 	return webapp.Daemon{
 		Started: a.Started,
 		User:    a.User,
 		Comm:    "java",
 		Args:    a.Cmdline(),
-		Ports:   []int{HTTPPort, HTTPSPort},
+		Ports:   ports,
 		CPU:     a.Uptime(time.Now()) / 330,
 		PID:     a.PID,
 		PPID:    1,
@@ -136,7 +140,11 @@ func (a *App) Daemon() webapp.Daemon {
 	}
 }
 
-// Sites returns Metabase's listeners: plain HTTP on 80 and HTTPS on 443.
+// Sites returns the configured Metabase listeners.
 func (a *App) Sites() []webapp.Site {
-	return []webapp.Site{{App: a, Port: HTTPPort}, {App: a, Port: HTTPSPort, TLS: true}}
+	sites := []webapp.Site{{App: a, Port: a.HTTPPort}}
+	if a.servesHTTPS() {
+		sites = append(sites, webapp.Site{App: a, Port: HTTPSPort, TLS: true})
+	}
+	return sites
 }

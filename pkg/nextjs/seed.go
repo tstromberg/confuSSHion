@@ -28,7 +28,9 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	}
 	if !f.Exists(webapp.VFSPath(a.Node)) {
 		magic := webapp.MagicELF
-		if a.windows() {
+		if len(a.NodeMagic) > 0 {
+			magic = a.NodeMagic
+		} else if a.windows() {
 			magic = webapp.MagicPE
 		}
 		f.Synthetic(webapp.VFSPath(a.Node), f.Owner, f.Group, 0o755, magic, 117_442_904)
@@ -115,49 +117,68 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	}.Write(&f)
 }
 
-// NodeCommand returns the node executable, which reports its version and
-// refuses to start a second server on the application's port.
+// NodeCommand returns the simulated node executable. It models a small set
+// of CLI operations and refuses to start a second server on the same port.
 func (a *App) NodeCommand() shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
-		args := p.Args[1:]
-		if len(args) == 0 {
-			p.Printf("Welcome to Node.js %s.\nType \".help\" for more information.\n> ", a.NodeVersion)
-			return 0
+		runtime := NodeRuntime{Stdout: p.Stdout, Stderr: p.Stderr, LookupEnv: func(key string) (string, bool) {
+			value, ok := p.Env[key]
+			return value, ok
+		}}
+		if p.Sh != nil {
+			runtime.FS, runtime.Resolve, runtime.CWD = p.Sh.FS, p.Abs, p.Sh.Dir
+			runtime.FileMode = 0o666 &^ fs.FileMode(p.Sh.Umask)
 		}
-		switch args[0] {
-		case "-v", "--version":
-			p.Printf("%s\n", a.NodeVersion)
-			return 0
-		case "-e", "--eval":
-			if len(args) == 1 {
-				p.Errorf("node: %s requires an argument", args[0])
-				return 9
-			}
-			return 0
-		case "-p", "--print":
-			p.Printf("undefined\n")
-			return 0
-		case "-h", "--help":
-			p.Printf("Usage: node [options] [ script.js ] [arguments]\n       node inspect [options] [ script.js | host:port ] [arguments]\n\n" +
-				"Options:\n  -                           script read from stdin (default if no file name is provided, interactive mode if a tty)\n" +
-				"  -e, --eval=...              evaluate script\n  -p, --print [...]           evaluate script and print result\n" +
-				"  -v, --version               print Node.js version\n")
-			return 0
-		default:
-		}
-		script := args[0]
-		if _, err := p.Sh.FS.Stat(p.Abs(script)); err != nil {
-			p.Errorf("node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '%s'\n"+
-				"    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n    at node:internal/main/run_main_module:28:49 {\n"+
-				"  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js %s", p.Abs(script), a.NodeVersion)
-			return 1
-		}
-		if strings.HasSuffix(script, "/next") && len(args) > 1 && args[1] == "start" {
-			p.Errorf(" ⨯ Failed to start server\nError: listen EADDRINUSE: address already in use :::%d\n"+
-				"    at Server.setupListenHandle [as _listen2] (node:net:1908:16) {\n  code: 'EADDRINUSE',\n  errno: -98,\n"+
-				"  syscall: 'listen',\n  address: '::',\n  port: %d\n}", Port, Port)
-			return 1
-		}
+		return a.RunNode(p.Args[1:], &runtime)
+	}
+}
+
+// RunNode runs the finite virtual Node CLI operations. It never runs Node.js.
+func (a *App) RunNode(args []string, p *NodeRuntime) int {
+	if len(args) == 0 {
+		p.Printf("Welcome to Node.js %s.\nType \".help\" for more information.\n> ", a.NodeVersion)
 		return 0
 	}
+	switch args[0] {
+	case "-v", "--version":
+		p.Printf("%s\n", a.NodeVersion)
+		return 0
+	case "-e", "--eval", "-p", "--print":
+		if len(args) == 1 {
+			p.Errorf("node: %s requires an argument", args[0])
+			return 9
+		}
+		return a.nodeEval(p, args[1], args[0] == "-p" || args[0] == "--print")
+	case "-h", "--help":
+		p.Printf("Usage: node [options] [ script.js ] [arguments]\n       node inspect [options] [ script.js | host:port ] [arguments]\n\n" +
+			"Options:\n  -                           script read from stdin (default if no file name is provided, interactive mode if a tty)\n" +
+			"  -e, --eval=...              evaluate script\n  -p, --print [...]           evaluate script and print result\n" +
+			"  -v, --version               print Node.js version\n")
+		return 0
+	default:
+	}
+	script := args[0]
+	if p.FS == nil || p.Resolve == nil {
+		p.Errorf("Error: Cannot find module '%s'", script)
+		return 1
+	}
+	abs := p.Resolve(script)
+	if _, err := p.FS.Stat(abs); err != nil {
+		p.Errorf("node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module '%s'\n"+
+			"    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n    at node:internal/main/run_main_module:28:49 {\n"+
+			"  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}\n\nNode.js %s", script, a.NodeVersion)
+		return 1
+	}
+	if strings.HasSuffix(strings.ToLower(abs), "/next") && len(args) > 1 && args[1] == "start" {
+		p.Errorf(" ⨯ Failed to start server\nError: listen EADDRINUSE: address already in use :::%d\n"+
+			"    at Server.setupListenHandle [as _listen2] (node:net:1908:16) {\n  code: 'EADDRINUSE',\n  errno: -98,\n"+
+			"  syscall: 'listen',\n  address: '::',\n  port: %d\n}", Port, Port)
+		return 1
+	}
+	source, err := nodeReadVirtual(p, script)
+	if err != nil {
+		p.Errorf("%s", err)
+		return 1
+	}
+	return a.nodeEval(p, source, false)
 }

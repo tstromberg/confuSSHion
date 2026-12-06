@@ -35,7 +35,7 @@ func TestOpenVMSWebApps(t *testing.T) {
 		{"AUTHORIZE SHOW METABASE", "DSA0:[METABASE]"},
 		{"HTTPD -v", "Apache/2.4.58 (OpenVMS)"},
 		{"CURL http://localhost:8000/cgi-bin/mt/mt-wizard.cgi", "Welcome to Movable Type"},
-		{"CURL http://localhost/api/session/properties", "setup-token"},
+		{"CURL http://localhost/api/session/properties", "v0.40.4"},
 		{"TYPE SYS$MANAGER:SYSTARTUP_VMS.COM", "APACHE$STARTUP.COM"},
 		{"DIRECTORY SYS$COMMON:[APACHE.CGI-BIN.MT]", "MT-WIZARD.CGI"},
 	}

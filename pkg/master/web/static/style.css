@@ -649,6 +649,11 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
   --bg: #f5f2ea; --pc: #000; --cm: #000; --out: #4f4a40; --er: #a00000;
   --ff: "Cousine", monospace; --fz: 0.96;
 }
+[data-os-term="unixware"] {
+  --fb: #3e7a94; --bv: inset 1px 1px 0 #95c4d8, inset -1px -1px 0 #1d4252; --mb: #a3beca;
+  --bg: #fff; --pc: #000; --cm: #000; --out: #4a5560; --er: #b00020;
+  --ff: "Cousine", monospace; --fz: 0.96;
+}
 [data-os-term="irix"] {
   --bg: #000040;
 }
@@ -661,6 +666,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 /* twm / xterm */
 [data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #fff; }
 [data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
+[data-os-term="dragonfly"] { --bc: #cc3344; --tb: #2a3440; --tf: #fff; }
 
 /* glass terminals */
 [data-os-term="ultrix"] { --bg: #140c00; --pc: #d99000; --cm: #ffd98a; --out: #e09a00; --er: #ff8a5c; --ts: 0 0 5px rgba(255, 176, 0, 0.4); }
@@ -690,6 +696,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 }
 [data-os-term="fedora"] { --bg: #1d1d20; --pc: #fff; --cm: #fff; --out: #a9a9b0; --er: #ff7b63; --tb: #2e2e32; --cb: #46464b; --fz: 1.02; }
 [data-os-term="debian"] { --bg: #fff; --pc: #000; --cm: #000; --out: #5e5c64; --er: #c01c28; --tb: #ebebeb; --tf: #2e3436; --cb: #d5d5d5; --fbd: 1px solid #c0bfbc; --fz: 1.02; }
+[data-os-term="raspios"] { --bg: #1e1e1e; --pc: #73d216; --cm: #f2f2f2; --out: #cccccc; --er: #ff6b7a; --tb: #363636; --tf: #f2f2f2; --cb: #525252; --mb: #e6e6e6; --mf: #222; --fz: 1.02; }
 [data-os-term="openeuler"] { --bg: #0b1a2b; --pc: #5ab0ff; --cm: #fff; --out: #b8c7d9; --er: #ff8a80; --tb: #13263d; --cb: #22395a; --fbd: 1px solid #0a1524; --fz: 1.02; }
 [data-os-term="almalinux"] { --bg: #101418; --pc: #ffcb45; --cm: #fff; --out: #b5bec8; --er: #ff7b63; --tb: #22272e; --cb: #39414c; --fz: 1.02; }
 [data-os-term="rhel"] { --bg: #151515; --pc: #ee0000; --cm: #fff; --out: #c7c7c7; --er: #ff8a80; --tb: #2b2b2b; --cb: #444; --mb: #f0f0f0; --fz: 1.02; }

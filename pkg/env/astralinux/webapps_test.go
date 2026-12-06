@@ -35,7 +35,7 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps aux", []string{"next-server (v15.5.6)", "kestra server standalone", "/usr/sbin/apache2 -k start", "metabase.jar", "/usr/bin/dockerd", "/usr/lib/postgresql/15/bin/postgres"}},
+		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "/usr/sbin/apache2 -k start", "metabase.jar", "/usr/bin/dockerd", "/usr/lib/postgresql/15/bin/postgres"}},
 		{"ss -tlnp", []string{"*:2375", "0.0.0.0:5432", "*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 "}},
 		{"curl -s http://localhost:2375/version", []string{`"Version":"24.0.9"`, `"Arch":"amd64"`}},
 		{"curl -s http://localhost:2375/containers/json", []string{`"/msk-cache"`, `"/astra-worker"`}},

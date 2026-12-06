@@ -97,7 +97,22 @@ type ProtocolNamer interface {
 type (
 	resultRunnerKey       struct{}
 	submissionRecorderKey struct{}
+	observedRunnerKey     struct{}
 )
+
+// WithObservedRunner attaches an execution recorder that can keep inert
+// evidence alongside the simulated command in a single request session.
+func WithObservedRunner(r *http.Request, run func(method, user, cmd, evidence string) Result) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), observedRunnerKey{}, run))
+}
+
+// RunObserved passes evidence only to the recorder, never to the shell.
+func RunObserved(r *http.Request, fallback Runner, method, user, cmd, evidence string) Result {
+	if run, ok := r.Context().Value(observedRunnerKey{}).(func(string, string, string, string) Result); ok {
+		return run(method, user, cmd, evidence)
+	}
+	return RunResult(r, fallback, method, user, cmd)
+}
 
 // WithResultRunner lets handlers that report exit status use the same
 // recording path as handlers that only consume stdout and stderr.

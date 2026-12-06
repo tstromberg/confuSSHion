@@ -17,9 +17,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
+	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
@@ -29,10 +32,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -69,11 +74,16 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(haiku.New(baseRoot(), haiku.Config{})),
 		must(openwrt.New(baseRoot(), openwrt.Config{})),
 		must(netlinkgpon.New(nil, netlinkgpon.Config{})),
+		must(hisilicon.New(nil, hisilicon.Config{})),
 		must(plan9.New(nil, plan9.Config{})),
 		must(inferno.New(nil, inferno.Config{})),
 		must(openvms.New(nil, openvms.Config{})),
 		must(netbsdvax.New(baseRoot(), netbsdvax.Config{})),
 		must(ultrix.New(baseRoot(), ultrix.Config{})),
+		must(unixware.New(nil, unixware.Config{})),
+		must(raspios.New(nil, raspios.Config{})),
+		must(dragonflybsd.New(nil, dragonflybsd.Config{})),
+		must(hurd.New(nil, hurd.Config{})),
 		must(arcaos.New(nil, arcaos.Config{})),
 	}
 }
@@ -258,6 +268,12 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/tmp/pon_status.txt",
 			"/var/log/boa_access.log",
 		},
+		"hisilicon-dvr": {
+			"/root/.ash_history",
+			"/mnt/mtd/Config/General.bak",
+			"/mnt/mtd/Log/motion.log",
+			"/var/log/uc-httpd.log",
+		},
 		"inferno": {
 			"/usr/inferno/notes",
 			"/usr/inferno/tmp/scan.sh",
@@ -296,6 +312,30 @@ func TestSeedBaseAll14PersonasWithCanaryComposition(t *testing.T) {
 			"/usr/users/ops/Makefile.old",
 			"/usr/adm/sulog",
 			"/usr/tmp/core",
+		},
+		"unixware": {
+			"/home/mhenderson/erp-notes.txt",
+			"/home/mhenderson/backup-ledger.sh",
+			"/etc/vfstab.bak",
+			"/var/adm/sulog",
+		},
+		"raspios": {
+			"/home/pi/scripts/read_bme280.py",
+			"/home/pi/docker-compose.yml",
+			"/home/pi/pi-notes.txt",
+			"/boot/firmware/config.txt.bak",
+		},
+		"dragonflybsd": {
+			"/home/dillon/hammer2-notes.txt",
+			"/etc/rc.conf.bak",
+			"/var/mail/root",
+			"/var/log/auth.log",
+		},
+		"hurd": {
+			"/home/gnu/hurd-notes.txt",
+			"/home/gnu/check-translators.sh",
+			"/etc/network/interfaces.orig",
+			"/var/log/auth.log",
 		},
 	}
 

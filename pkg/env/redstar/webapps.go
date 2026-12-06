@@ -21,7 +21,7 @@ const (
 )
 
 // addWebApps installs the historically authentic services for Red Star OS 3.0 Server:
-//   - PostgreSQL 9.2 database server (5432)
+//   - PostgreSQL 8.4 database server (5432)
 //   - Apache 2.2 httpd serving an unfinished Movable Type (8000)
 //   - Metabase on OpenJDK 11 (80, 443)
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
@@ -138,7 +138,7 @@ func seedSysVScripts(nodes map[string]*vfs.Node, mtime time.Time) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// PostgreSQL returns the PostgreSQL 9.2 server this persona runs on port 5432.
+// PostgreSQL returns the PostgreSQL 8.4 server this persona runs on port 5432.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 
 // baseWebSites returns the other applications.

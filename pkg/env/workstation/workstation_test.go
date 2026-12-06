@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -263,3 +265,53 @@ func TestHostOverridesAndInputIsolation(t *testing.T) {
 		}
 	}
 }
+
+// TestUtmpSessions checks that w(1) and who(1) list only a pty session, as
+// utmp does, and that each release prints its own w.c uptime line.
+func TestUtmpSessions(t *testing.T) {
+	lines := map[string]*regexp.Regexp{
+		"macos":    regexp.MustCompile(`^[ \d]\d:\d\d  up .*, 1 user, load averages: 0\.08 0\.06 0\.04\n`),
+		"rhapsody": regexp.MustCompile(`^[ \d]\d:\d\d[AP]M  up .*, 1 user, load averages: 0\.08, 0\.06, 0\.04\n`),
+		"nextstep": regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: 0\.08, 0\.06, 0\.04\n`),
+		"irix":     regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: 0\.08, 0\.06, 0\.04\n`),
+	}
+	ttys := map[string]string{"macos": "ttys000", "rhapsody": "ttyp0", "nextstep": "ttyp0", "irix": "ttyq0"}
+	for _, e := range profiles(t) {
+		t.Run(e.Info().Name, func(t *testing.T) {
+			name := e.Info().Name
+			if out, code := run(t, e, "root", "who"); code != 0 || out != "" {
+				t.Errorf("non-interactive who exit=%d output=%q, want empty", code, out)
+			}
+			if out, code := run(t, e, "root", "w"); code != 0 || strings.Contains(out, "root ") || !strings.Contains(out, " 0 users") {
+				t.Errorf("non-interactive w exit=%d output=%q, want 0 users and no session", code, out)
+			}
+			for _, cmd := range []string{"uptime", "w", "who"} {
+				fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: e.Profile.RootGroup}
+				sh := shell.New(fsys, 1200, e.Profile.RootHome, e.InitialEnv("root"))
+				sh.Cmds = e.Commands()
+				var out bytes.Buffer
+				sh.Stdin = strings.NewReader("")
+				sh.Stdout, sh.Stderr = &out, &out
+				sh.TTY = nopTTY{}
+				sh.Run(t.Context(), cmd)
+				got := out.String()
+				if sh.Status != 0 {
+					t.Errorf("interactive %s exit=%d output=%q", cmd, sh.Status, got)
+				}
+				if cmd != "who" && !lines[name].MatchString(got) {
+					t.Errorf("interactive %s output=%q, want first line matching %s", cmd, got, lines[name])
+				}
+				if cmd != "uptime" && !strings.Contains(got, strings.TrimPrefix(ttys[name], "tty")) {
+					t.Errorf("interactive %s output=%q, want session on %s", cmd, got, ttys[name])
+				}
+			}
+		})
+	}
+}
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -283,7 +284,6 @@ func cmdGroups(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
 	for _, arg := range p.Args[1:] {
 		switch arg {
 		case "-r":
@@ -300,42 +300,35 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 		default:
 		}
 	}
+	if unixcmd.Users(p) == 0 {
+		return 0
+	}
 	p.Printf("%-10s pts/0        %s\t(%s)\n",
-		p.Sh.FS.User, now.Add(-4*time.Minute).Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5"))
+		p.Sh.FS.User, time.Now().UTC().Add(-4*time.Minute).Format("Jan _2 15:04"), e.host().From(p))
 	return 0
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			p.Errorf("uptime: illegal option -- %c\nusage: uptime", arg[1])
-			return 1
-		}
-	}
-	p.Printf("%s\n", e.uptimeLine(time.Now().UTC()))
-	return 0
-}
-
-func (e *Env) uptimeLine(now time.Time) string {
-	up := max(now.Sub(e.BootTime), time.Minute)
-	days := int(up / (24 * time.Hour))
-	hours := int((up % (24 * time.Hour)) / time.Hour)
-	mins := int((up % time.Hour) / time.Minute)
-	clock := now.Format("3:04pm")
-	if days > 0 {
-		return fmt.Sprintf("  %s  up %d day(s), %2d:%02d,  1 user,  load average: 0.08, 0.11, 0.14",
-			clock, days, hours, mins)
-	}
-	return fmt.Sprintf("  %s  up %2d:%02d,  1 user,  load average: 0.08, 0.11, 0.14",
-		clock, hours, mins)
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	p.Printf("%s\n", e.uptimeLine(now))
+	users := unixcmd.Users(p)
+	p.Printf("%s\n", unixcmd.UptimeLine(e.host(), users))
 	p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
-	p.Printf("%-8s pts/0        %7s           0      0  w\n", p.Sh.FS.User, now.Add(-4*time.Minute).Format("3:04pm"))
+	if users == 0 {
+		return 0
+	}
+	p.Printf("%-8s pts/0        %7s           0      0  w\n", p.Sh.FS.User, time.Now().UTC().Add(-4*time.Minute).Format("3:04pm"))
 	return 0
+}
+
+// host describes this machine to the shared unixcmd commands.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.SysV,
+		Hostname: e.Config.Hostname,
+		Boot:     e.BootTime,
+		Load:     [3]float64{0.08, 0.11, 0.14},
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5"),
+		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
+	}
 }
 
 func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {

@@ -9,66 +9,103 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
-const busyboxBanner = "BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) multi-call binary.\n" +
-	"BusyBox is copyrighted by many authors between 1998-2015.\n" +
-	"Licensed under GPLv2. See source distribution for detailed copyright notices.\n\n" +
-	"Usage: busybox [function [arguments]...]\n" +
-	"   or: busybox --list\n" +
-	"   or: function [arguments]...\n\n" +
-	"Currently defined functions:\n" +
-	"\t[, [[, ash, awk, basename, base64, blkid, cat, chgrp, chmod, chown, chpasswd, chroot, clear, cmp, cp, crond,\n" +
-	"\tcrontab, cut, date, dd, df, dirname, dmesg, du, echo, egrep, env, expr, false, fdisk, fgrep, find, free,\n" +
-	"\tgrep, gunzip, gzip, halt, head, hexdump, hostname, id, ifconfig, ip, kill, killall, ln, logger, login, ls,\n" +
-	"\tlsmod, md5sum, mkdir, mkfifo, mknod, mktemp, mount, mv, nc, netstat, nice, nohup, nslookup, passwd, pgrep,\n" +
-	"\tpidof, ping, pkill, poweroff, printf, ps, pwd, readlink, reboot, rm, rmdir, route, sed, seq, sh, sha256sum,\n" +
-	"\tsleep, sort, strings, sync, sysctl, tail, tar, tee, telnet, test, tftp, time, top, touch, tr, true, umount,\n" +
-	"\tuname, uniq, uptime, vi, wc, wget, which, whoami, xargs, yes, zcat\n"
+var openwrtApplets = []string{
+	"[", "[[", "ash", "awk", "basename", "base64", "blkid", "cat", "chgrp", "chmod", "chown", "chpasswd",
+	"chroot", "clear", "cmp", "cp", "crond", "crontab", "cut", "date", "dd", "df", "dirname", "dmesg", "du",
+	"echo", "egrep", "env", "expr", "false", "fdisk", "fgrep", "find", "free", "grep", "gunzip", "gzip",
+	"halt", "head", "hexdump", "hostname", "id", "ifconfig", "ip", "kill", "killall", "ln", "logger", "login",
+	"ls", "lsmod", "md5sum", "mkdir", "mkfifo", "mknod", "mktemp", "mount", "mv", "nc", "netstat", "nice",
+	"nohup", "nslookup", "passwd", "pgrep", "pidof", "ping", "pkill", "poweroff", "printf", "ps", "pwd",
+	"readlink", "reboot", "rm", "rmdir", "route", "sed", "seq", "sh", "sha256sum", "sleep", "sort", "strings",
+	"sync", "sysctl", "tail", "tar", "tee", "telnet", "test", "tftp", "time", "top", "touch", "tr", "true",
+	"umount", "uname", "uniq", "uptime", "vi", "wc", "wget", "which", "whoami", "xargs", "yes", "zcat",
+}
+
+func (e *Env) busyboxConfig() *busybox.Config {
+	return &busybox.Config{
+		Version:          "1.36.1",
+		BuildDate:        "2025-04-21 12:59:19 UTC",
+		Copyright:        "BusyBox is copyrighted by many authors between 1998-2015.\nLicensed under GPLv2. See source distribution for detailed copyright notices.",
+		Hostname:         e.Config.Hostname,
+		KernelRelease:    kernelRelease,
+		KernelVersion:    kernelVersion,
+		Machine:          "mips",
+		OS:               "GNU/Linux",
+		StrictUname:      true,
+		CompactID:        true,
+		IPv4:             e.Config.IPv4,
+		Gateway:          e.Config.Gateway,
+		BootTime:         e.BootTime,
+		Load:             [3]float64{0.06, 0.04, 0.01},
+		ShellName:        "ash",
+		ShellPPID:        912,
+		TopShowCPUColumn: true,
+		TopAllProcs:      true,
+		TopCPUSummary:    "CPU:   0% usr   1% sys   0% nic  99% idle   0% io   0% irq   0% sirq",
+		Mem: busybox.Memory{
+			TotalKB:     memTotalKB,
+			UsedKB:      52880,
+			FreeKB:      148204,
+			SharedKB:    1240,
+			BuffersKB:   12480,
+			CachedKB:    41220,
+			AvailableKB: 186412,
+			ModernFree:  true,
+		},
+		Applets: openwrtApplets,
+		Processes: []busybox.Process{
+			{PID: 1, PPID: 0, User: "root", VSZ: 1844, Stat: "S", Cmd: "procd", Args: "/sbin/procd"},
+			{PID: 412, PPID: 1, User: "ubus", VSZ: 1320, Stat: "S", Cmd: "ubusd", Args: "/sbin/ubusd"},
+			{PID: 618, PPID: 1, User: "root", VSZ: 1524, Stat: "S", Cmd: "logd", Args: "/sbin/logd -S 64"},
+			{PID: 804, PPID: 1, User: "root", VSZ: 2140, Stat: "S", Cmd: "netifd", Args: "/sbin/netifd"},
+			{
+				PID: 912, PPID: 1, User: "root", VSZ: 1620, Stat: "S", Cmd: "dropbear",
+				Args: "/usr/sbin/dropbear -F -P /var/run/dropbear.1.pid -p 22 -K 300 -T 3",
+			},
+			{
+				PID: 1024, PPID: 1, User: "dnsmasq", VSZ: 2480, Stat: "S", Cmd: "dnsmasq",
+				Args: "/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid",
+			},
+			{
+				PID: 1108, PPID: 1, User: "root", VSZ: 1984, Stat: "S", Cmd: "uhttpd",
+				Args: "/usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.0.0:80",
+			},
+		},
+		LookupUser:        e.LookupPersonaUser,
+		Fetcher:           e.Fetcher,
+		OnOutbound:        e.OnOutbound,
+		WgetUA:            "Wget",
+		CurlUA:            "curl/8.10.1",
+		DropbearVersion:   "Dropbear v2024.85",
+		DropbearListenErr: "dropbear: Failed listening on '22': Error listening: Address in use",
+		PasswdTemplate:    "passwd: password for %s changed by root",
+		OutboundErrFormat: "%s: can't connect to remote host: Network is unreachable",
+	}
+}
 
 // Commands returns the map of native OpenWrt 24.10.1 mipsel commands.
 func (e *Env) Commands() map[string]shell.Command {
-	cmds := make(map[string]shell.Command, 160)
+	bbCfg := e.busyboxConfig()
+	cmds := busybox.BaseCommands(bbCfg)
 	reg := func(fn shell.Command, paths ...string) {
 		for _, p := range paths {
 			cmds[p] = fn
 		}
 	}
 
-	portable := solaris11.PortableCommands()
-	for name, fn := range portable {
-		reg(fn, "/bin/"+name, "/usr/bin/"+name)
-	}
-
-	reg(shell.BusyBoxSh, "/bin/ash", "/bin/sh", "/usr/bin/sh")
-	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
-	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")
-	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
-	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
-
-	reg(e.cmdUname, "/bin/uname", "/usr/bin/uname")
-	reg(e.cmdHostname, "/bin/hostname", "/usr/bin/hostname")
-	reg(cmdFree, "/bin/free", "/usr/bin/free")
-	reg(e.cmdUptime, "/bin/uptime", "/usr/bin/uptime")
 	reg(cmdDmesg, "/bin/dmesg", "/usr/bin/dmesg")
-	reg(cmdPs, "/bin/ps", "/usr/bin/ps")
-	reg(cmdTop, "/bin/top", "/usr/bin/top")
-	reg(cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof",
-		"/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
-	reg(e.cmdID, "/bin/id", "/usr/bin/id")
 	reg(cmdDf, "/bin/df", "/usr/bin/df")
 	reg(cmdDu, "/bin/du", "/usr/bin/du")
 	reg(cmdMount, "/bin/mount", "/usr/bin/mount")
 	reg(cmdUmount, "/bin/umount", "/usr/bin/umount", "/sbin/umount")
-	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
 	reg(cmdBlock, "/sbin/block", "/usr/sbin/block")
 	reg(cmdBlkid, "/sbin/blkid", "/usr/sbin/blkid")
 	reg(cmdFdisk, "/sbin/fdisk", "/usr/sbin/fdisk", "/bin/fdisk")
-	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
 
 	// OpenWrt-specific tools.
 	reg(e.cmdUci, "/sbin/uci", "/usr/bin/uci")
@@ -82,23 +119,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig", "/bin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route", "/bin/route")
 	reg(e.cmdNetstat, "/bin/netstat", "/usr/bin/netstat")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "busybox"), "/bin/ping", "/usr/bin/ping")
-	reg(func(_ context.Context, p *shell.Proc) int {
-		if slices.Contains(p.Args[1:], "-V") {
-			p.Errorf("Dropbear v2024.85")
-			return 0
-		}
-		p.Errorf("dropbear: Failed listening on '22': Error listening: Address in use")
-		return 1
-	}, "/usr/sbin/dropbear")
-	reg(debianriscv.CmdIptables, "/usr/sbin/iptables", "/sbin/iptables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
-	reg(debianriscv.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
 	reg(debianriscv.CmdNft, "/usr/sbin/nft", "/sbin/nft")
 
-	// Admin & transfers.
-	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/bin/chpasswd")
+	// Admin & extra outbound stubs.
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/ash",
 		HashPrefix: "$5$", MinUID: 1000,
@@ -107,143 +130,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel", "/usr/sbin/deluser", "/bin/deluser")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/addgroup", "/usr/sbin/groupdel")
-	reg(cmdPower, "/sbin/reboot", "/sbin/poweroff", "/sbin/halt")
-
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget", CurlUA: "curl/8.10.1"}
-	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
-	reg(e.cmdOutboundStub,
-		"/bin/tftp", "/usr/bin/tftp", "/bin/nc", "/usr/bin/nc",
-		"/bin/telnet", "/usr/bin/telnet", "/usr/bin/ssh", "/usr/bin/dbclient", "/usr/bin/scp")
-
-	// BusyBox multi-call binary dispatcher (commonly probed by Mirai/IoT bots).
-	reg(func(ctx context.Context, proc *shell.Proc) int {
-		return dispatchBusyBox(ctx, proc, cmds)
-	}, "/bin/busybox", "/usr/bin/busybox")
+	reg(busybox.OutboundStub(bbCfg), "/usr/bin/ssh", "/usr/bin/dbclient", "/usr/bin/scp")
 
 	return cmds
-}
-
-func dispatchBusyBox(ctx context.Context, proc *shell.Proc, cmds map[string]shell.Command) int {
-	// Real BusyBox multi-call dispatch: if invoked via an applet symlink
-	// (e.g. /bin/uname -> busybox), argv[0] selects the applet directly.
-	if len(proc.Args) > 0 {
-		arg0 := path.Base(proc.Args[0])
-		if arg0 != "busybox" {
-			for _, prefix := range []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"} {
-				if fn, ok := cmds[prefix+arg0]; ok {
-					sub := *proc
-					sub.Path = prefix + arg0
-					return fn(ctx, &sub)
-				}
-			}
-		}
-	}
-	if len(proc.Args) < 2 || proc.Args[1] == "--help" {
-		proc.Printf("%s", busyboxBanner)
-		return 0
-	}
-	if proc.Args[1] == "--list" || proc.Args[1] == "--list-full" {
-		proc.Printf("ash\nawk\nblkid\ncat\nchmod\nchown\ncp\ndf\ndmesg\ndu\necho\nfdisk\nfind\nfree\ngrep\nhostname\nid\n" +
-			"ifconfig\nip\nkill\nkillall\nls\nlsmod\nmkdir\nmount\nmv\nnc\nnetstat\npasswd\npgrep\nping\npkill\n" +
-			"ps\npwd\nrm\nroute\nsed\nsh\nsleep\nsysctl\ntar\ntelnet\ntftp\ntop\ntouch\numount\nuname\nuptime\n" +
-			"wc\nwget\nwhich\nwhoami\n")
-		return 0
-	}
-	applet := path.Base(proc.Args[1])
-	for _, prefix := range []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"} {
-		if fn, ok := cmds[prefix+applet]; ok {
-			sub := *proc
-			sub.Path = prefix + applet
-			sub.Args = proc.Args[1:]
-			return fn(ctx, &sub)
-		}
-	}
-	proc.Errorf("%s: applet not found", applet)
-	return 127
-}
-
-func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
-	var showS, showN, showR, showV, showM, showO bool
-	anyFlag := false
-	for _, arg := range proc.Args[1:] {
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			continue
-		}
-		for _, ch := range arg[1:] {
-			anyFlag = true
-			switch ch {
-			case 'a':
-				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
-			case 's':
-				showS = true
-			case 'n':
-				showN = true
-			case 'r':
-				showR = true
-			case 'v':
-				showV = true
-			case 'm', 'p':
-				showM = true
-			case 'o':
-				showO = true
-			default:
-				proc.Errorf("uname: unrecognized option: %c", ch)
-				return 1
-			}
-		}
-	}
-	if !anyFlag {
-		showS = true
-	}
-	var parts []string
-	if showS {
-		parts = append(parts, "Linux")
-	}
-	if showN {
-		parts = append(parts, e.Config.Hostname)
-	}
-	if showR {
-		parts = append(parts, kernelRelease)
-	}
-	if showV {
-		parts = append(parts, kernelVersion)
-	}
-	if showM {
-		parts = append(parts, "mips")
-	}
-	if showO {
-		parts = append(parts, "GNU/Linux")
-	}
-	proc.Printf("%s\n", strings.Join(parts, " "))
-	return 0
-}
-
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", e.Config.Hostname)
-	return 0
-}
-
-func cmdFree(_ context.Context, p *shell.Proc) int {
-	div := 1
-	if slices.Contains(p.Args[1:], "-m") {
-		div = 1024
-	}
-	p.Printf("              total        used        free      shared  buff/cache   available\n")
-	p.Printf("Mem:         %6d      %6d      %6d        %4d      %6d      %6d\n",
-		memTotalKB/div, 52880/div, 148204/div, 1240/div, 53700/div, 186412/div)
-	p.Printf("Swap:             0           0           0\n")
-	return 0
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	dur := max(now.Sub(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s up %d days, %2d:%02d,  load average: 0.06, 0.04, 0.01\n", now.Format("15:04:05"), days, hours, mins)
-	return 0
 }
 
 func cmdDmesg(_ context.Context, p *shell.Proc) int {
@@ -266,76 +155,6 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	p.Printf("[    1.412890] mt7530-mdio mdio-bus:1f: configuring for fixed/rgmii link mode\n")
 	p.Printf("[    5.108422] procd: - init complete -\n")
 	return 0
-}
-
-type procRow struct {
-	user, stat, cmd, args string
-	pid, ppid, vsz        int
-}
-
-func procList(p *shell.Proc) []procRow {
-	rows := []procRow{
-		{pid: 1, ppid: 0, user: "root", vsz: 1844, stat: "S", cmd: "procd", args: "/sbin/procd"},
-		{pid: 412, ppid: 1, user: "ubus", vsz: 1320, stat: "S", cmd: "ubusd", args: "/sbin/ubusd"},
-		{pid: 618, ppid: 1, user: "root", vsz: 1524, stat: "S", cmd: "logd", args: "/sbin/logd -S 64"},
-		{pid: 804, ppid: 1, user: "root", vsz: 2140, stat: "S", cmd: "netifd", args: "/sbin/netifd"},
-		{
-			pid: 912, ppid: 1, user: "root", vsz: 1620, stat: "S", cmd: "dropbear",
-			args: "/usr/sbin/dropbear -F -P /var/run/dropbear.1.pid -p 22 -K 300 -T 3",
-		},
-		{
-			pid: 1024, ppid: 1, user: "dnsmasq", vsz: 2480, stat: "S", cmd: "dnsmasq",
-			args: "/usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf.cfg01411c -k -x /var/run/dnsmasq/dnsmasq.cfg01411c.pid",
-		},
-		{
-			pid: 1108, ppid: 1, user: "root", vsz: 1984, stat: "S", cmd: "uhttpd",
-			args: "/usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.0.0:80",
-		},
-	}
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, procRow{pid: vp.PID, ppid: vp.PPID, user: vp.User, vsz: 4096, stat: "S", cmd: vp.Cmd, args: vp.Args})
-	}
-	rows = append(rows,
-		procRow{pid: p.Sh.PID, ppid: 912, user: p.Sh.FS.User, vsz: 1412, stat: "S", cmd: "ash", args: "-ash"},
-		procRow{pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, vsz: 1412, stat: "R", cmd: path.Base(p.Path), args: strings.Join(p.Args, " ")},
-	)
-	return rows
-}
-
-func cmdPs(_ context.Context, p *shell.Proc) int {
-	p.Printf("  PID USER       VSZ STAT COMMAND\n")
-	for _, r := range procList(p) {
-		p.Printf("%5d %-8s %5d %-4s %s\n", r.pid, r.user, r.vsz, r.stat, r.args)
-	}
-	return 0
-}
-
-func cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
-	p.Printf("Mem: 106580K used, 148204K free, 1240K shrd, 12480K buff, 41220K cached\n")
-	p.Printf("CPU:   0%% usr   1%% sys   0%% nic  99%% idle   0%% io   0%% irq   0%% sirq\n")
-	p.Printf("Load average: 0.06 0.04 0.01 1/%d %d\n", len(rows), p.PID)
-	p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ CPU %%CPU COMMAND\n")
-	for _, r := range rows {
-		p.Printf("%5d %5d %-8s %-4s %5d   1%%   0   0%% %s\n", r.pid, r.ppid, r.user, r.stat, r.vsz, r.args)
-	}
-	return 0
-}
-
-func cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := procList(p)
-	procs := make([]solaris11.ProcessInfo, len(rows))
-	for i, r := range rows {
-		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
-	}
-	return solaris11.RunPgrepPkill(p, procs)
-}
-
-func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	return shell.RunIDCompact(p, func(name string) shell.IDInfo {
-		usr, _ := e.LookupPersonaUser(name)
-		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
-	})
 }
 
 type openwrtDfRow struct {
@@ -872,21 +691,4 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      1108/uhttpd\n")
 	p.Printf("tcp        0      0 %-23s 10.48.0.2:49210         ESTABLISHED 912/dropbear\n", e.Config.WANIPv4+":22")
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: password for %s changed by root")
-}
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
-}
-
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	if e.OnOutbound != nil {
-		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
-	}
-	p.Errorf("%s: can't connect to remote host: Network is unreachable", path.Base(p.Args[0]))
-	return 1
 }

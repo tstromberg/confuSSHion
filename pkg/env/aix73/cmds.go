@@ -11,6 +11,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -91,8 +92,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/usr/bin/netstat")
 	reg(cmdPasswd, "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd")
-	reg(cmdSu, "/usr/bin/su")
-	reg(cmdPower, "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
+	reg(unixcmd.Su("3004-501 Cannot su to user."), "/usr/bin/su")
+	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
 
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/8.6.0",
@@ -377,13 +378,17 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) printUptime(p *shell.Proc) {
+func (e *Env) printUptime(p *shell.Proc, users int) {
 	dur := max(time.Since(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))
 	hours := int((dur % (24 * time.Hour)) / time.Hour)
 	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf("  %s   up %d days,  %2d:%02d,  1 user,  load average: 0.04, 0.06, 0.05\n",
-		time.Now().UTC().Format("03:04PM"), days, hours, mins)
+	noun := "users"
+	if users == 1 {
+		noun = "user"
+	}
+	p.Printf("  %s   up %d days,  %2d:%02d,  %d %s,  load average: 0.04, 0.06, 0.05\n",
+		time.Now().UTC().Format("03:04PM"), days, hours, mins, users, noun)
 }
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
@@ -393,19 +398,27 @@ func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 			return 1
 		}
 	}
-	e.printUptime(p)
+	e.printUptime(p, unixcmd.Users(p))
 	return 0
 }
 
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	e.printUptime(p)
+	users := unixcmd.Users(p)
+	e.printUptime(p, users)
 	p.Printf("User     tty           login@       idle      JCPU      PCPU what\n")
+	if users == 0 {
+		return 0
+	}
 	p.Printf("%-8s pts/0        %s          0         0         0 w\n", p.Sh.FS.User, time.Now().UTC().Format("03:04PM"))
 	return 0
 }
 
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0       %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2"))
+	if unixcmd.Users(p) == 0 {
+		return 0
+	}
+	h := unixcmd.Host{JumpIP: env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2")}
+	p.Printf("%-8s pts/0       %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"), h.From(p))
 	return 0
 }
 
@@ -555,16 +568,6 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
-}
-
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("3004-501 Cannot su to user.")
-	return 1
-}
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
 }
 
 func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {

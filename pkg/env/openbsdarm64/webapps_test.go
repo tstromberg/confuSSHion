@@ -11,7 +11,7 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps aux", []string{"metabase.jar", "node: next-server (v15.5.6) (node)", "kestra server standalone", "/usr/local/sbin/httpd2"}},
+		{"ps aux", []string{"metabase.jar", "node: next-server (v15.2.2) (node)", "kestra server standalone", "/usr/local/sbin/httpd2"}},
 		{"netstat -an", []string{"*.443 ", "*.3000 ", "*.8000 ", "*.8080 ", "*.8081 "}},
 		{"top", []string{"node", "httpd2", "java"}},
 		{"pgrep -l httpd2", []string{"httpd2"}},

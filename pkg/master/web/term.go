@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +25,9 @@ const (
 // whose decorations it borrows; static/style.css draws one chrome per family
 // and colors it per skin.
 var osTermFamilies = map[string]string{
-	"solaris": "cde", "aix": "cde", "hpux": "cde", "openbsd": "cde",
+	"solaris": "cde", "aix": "cde", "hpux": "cde", "unixware": "cde", "openbsd": "cde",
 	"irix":    "sgi",
-	"freebsd": "twm", "netbsd": "twm",
+	"freebsd": "twm", "netbsd": "twm", "dragonfly": "twm",
 	"inferno": "inferno",
 	"plan9":   "rio",
 	"ultrix":  "crt", "vms": "crt", "unicos": "crt", "hurd": "crt",
@@ -164,6 +165,10 @@ func transcriptTerm(sess *store.Session) termView {
 			}
 			continue
 		}
+		if sqlLines, ok := formatSQLTermLines(sess, ev, true); ok {
+			tv.Lines = append(tv.Lines, sqlLines...)
+			continue
+		}
 		if ev.Kind != "login" && ev.Input != "" {
 			tv.Lines = append(tv.Lines, termLine{
 				Kind:   "cmd",
@@ -204,6 +209,31 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 	prev := ""
 	for i := range events {
 		ev := &events[i]
+		if ev.Kind == "sql" {
+			entries := parseSQLTranscript(ev)
+			primary, _ := psqlPrompt(false)
+			for _, e := range entries {
+				stmt := sanitizeOneLine(strings.Join(e.stmtLines, " "), 0)
+				if stmt == "" {
+					continue
+				}
+				if stmt == prev {
+					repeats++
+					continue
+				}
+				flush()
+				prev = stmt
+				tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: primary, Text: stmt})
+				if e.outcome != "" {
+					kind := "out"
+					if e.isErr {
+						kind = "err"
+					}
+					tv.Lines = append(tv.Lines, termLine{Kind: kind, Text: e.outcome})
+				}
+			}
+			continue
+		}
 		prompt := tv.Prompt
 		in := sanitizeOneLine(ev.Input, 0)
 		isCurl := false
@@ -238,8 +268,8 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 	// Keep complete command/output groups from the end, so output from an
 	// older command cannot push the most recent command out of the thumbnail.
 	start, commands := len(tv.Lines), 0
-	for i := len(tv.Lines) - 1; i >= 0; i-- {
-		if tv.Lines[i].Kind != "cmd" {
+	for i, line := range slices.Backward(tv.Lines) {
+		if line.Kind != "cmd" {
 			continue
 		}
 		if commands >= thumbCommands || len(tv.Lines)-i > thumbLines {

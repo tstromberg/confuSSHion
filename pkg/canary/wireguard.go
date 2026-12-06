@@ -50,6 +50,13 @@ var wireGuardTargets = map[string][]wgTarget{
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/home/ops/corp-vpn.conf", owner: "ops", group: "ops"},
 	},
+	"raspios": {
+		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
+		{path: "/home/pi/homelab-vpn.conf", owner: "pi", group: "pi"},
+	},
+	"dragonflybsd": {
+		{path: "/usr/local/etc/wireguard/wg0.conf", owner: "root", group: "wheel"},
+	},
 	"openwrt": {
 		{path: "/etc/wireguard/wg0.conf", owner: "root", group: "root"},
 		{path: "/root/corp-wg0.conf", owner: "root", group: "root"},

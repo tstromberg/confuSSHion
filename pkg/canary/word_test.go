@@ -58,6 +58,10 @@ func TestWordCanaryPlacements(t *testing.T) {
 		"aix":                 "/home/ops/Documents/LPAR-Recovery-Handover.docx",
 		"openvms":             "/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx",
 		"ultrix":              "/usr/adm/ultrix-migration-notes.docx",
+		"unixware":            "/home/ops/Documents/UnixWare-ERP-Migration-Notes.docx",
+		"raspios":             "/home/pi/Documents/HomeLab-Network-Handover.docx",
+		"dragonflybsd":        "/home/ops/Documents/HAMMER2-Recovery-Runbook.docx",
+		"hurd":                "/home/gnu/Documents/Hurd-Buildd-Access-Notes.docx",
 		"arcaos":              "/home/operator/Documents/HOSTLINK-Gateway-Handover.docx",
 	}
 	for persona, targetPath := range paths {

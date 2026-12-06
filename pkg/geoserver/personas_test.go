@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
@@ -19,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -58,6 +60,8 @@ func TestPersonas(t *testing.T) {
 		{"astralinux", must(astralinux.New(root(), astralinux.Config{})), "root", "/root"},
 		{"redstar", must(redstar.New(root(), redstar.Config{})), "root", "/root"},
 		{"freebsd", must(freebsdamd64.New(root(), freebsdamd64.Config{})), "root", "/root"},
+		{"dragonflybsd", must(dragonflybsd.New(root(), dragonflybsd.Config{})), "root", "/root"},
+		{"raspios", must(raspios.New(root(), raspios.Config{})), "root", "/root"},
 		{"openbsd", must(openbsdarm64.New(root(), openbsdarm64.Config{})), "root", "/root"},
 		{"aix", must(aix73.New(root(), aix73.Config{})), "root", "/"},
 		{"haiku", must(haiku.New(root(), haiku.Config{})), "user", "/boot/home"},

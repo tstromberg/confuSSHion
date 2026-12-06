@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -25,6 +26,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = fn
 		}
 	}
+	h := e.host()
 
 	portable := solaris11.PortableCommands()
 	for name, fn := range portable {
@@ -43,17 +45,17 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(cmdWhich, "/usr/bin/which", "/bin/which")
-	reg(e.cmdHostname, "/bin/hostname")
+	reg(unixcmd.BSDHostname(h, false), "/bin/hostname")
 	reg(e.cmdSysctl, "/sbin/sysctl")
 	reg(cmdDmesg, "/sbin/dmesg")
 	reg(cmdVmstat, "/usr/bin/vmstat")
-	reg(e.cmdUptime, "/usr/bin/uptime")
-	reg(e.cmdW, "/usr/bin/w")
-	reg(e.cmdWho, "/usr/bin/who")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
+	reg(unixcmd.BSDW(h, "pts", 16, "0"), "/usr/bin/w")
+	reg(unixcmd.Who(h), "/usr/bin/who")
 	reg(e.cmdID, "/usr/bin/id")
-	reg(e.cmdPs, "/bin/ps")
+	reg(unixcmd.BSDPS(h, 64<<10, psTTY, e.procList), "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
 	reg(cmdUmount, "/sbin/umount")
@@ -81,7 +83,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
 	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
 	reg(e.cmdSu, "/usr/bin/su")
-	reg(cmdPower, "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
+	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
 
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "NetBSD-ftp/20240201", CurlUA: "curl/8.10.1",
@@ -90,7 +92,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/pkg/bin/wget", "/usr/bin/ftp")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/pkg/bin/curl")
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
-	reg(e.cmdOutboundStub, "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
+	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
 
@@ -147,11 +149,6 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 		parts = append(parts, "vax")
 	}
 	proc.Printf("%s\n", strings.Join(parts, " "))
-	return 0
-}
-
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", e.Config.Hostname)
 	return 0
 }
 
@@ -299,36 +296,17 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) printUptime(p *shell.Proc) {
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s  up %d days, %2d:%02d, 1 user, load averages: 0.12, 0.08, 0.05\n",
-		time.Now().UTC().Format("3:04PM"), days, hours, mins)
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			p.Errorf("uptime: unknown option -- %c\nusage: uptime", arg[1])
-			return 1
-		}
+// host describes this machine to the shared Unix commands.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.BSD,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		Boot:     e.BootTime,
+		Load:     [3]float64{0.12, 0.08, 0.05},
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2"),
+		BadFlag:  "uptime: unknown option -- %c\nusage: uptime",
 	}
-	e.printUptime(p)
-	return 0
-}
-
-func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	e.printUptime(p)
-	p.Printf("USER    TTY FROM             LOGIN@  IDLE WHAT\n")
-	p.Printf("%-7s pts %-16s %s     0 w\n", p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2"), time.Now().UTC().Format("3:04PM"))
-	return 0
-}
-
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0    %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.10.4.2"))
-	return 0
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
@@ -338,46 +316,39 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-type procRow struct {
-	user, tty, stat, cmd, args string
-	pid, vsz, rss              int
-}
+// psTTY is how NetBSD's ps names terminals.
+var psTTY = unixcmd.BSDTTY{Header: "TTY", None: "?", Session: "pts/0"}
 
-func (e *Env) procList(p *shell.Proc) []procRow {
-	rows := []procRow{
-		{pid: 1, user: "root", vsz: 1624, rss: 780, tty: "?", stat: "Is", cmd: "init", args: "/sbin/init"},
-		{pid: 184, user: "root", vsz: 2412, rss: 1120, tty: "?", stat: "Ss", cmd: "syslogd", args: "/usr/sbin/syslogd -s"},
+// procList is the process table ps, top, and pgrep share.
+func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	ms := time.Millisecond
+	rows := []unixcmd.Proc{
+		{PID: 1, User: "root", TTY: "?", Stat: "Is", VSZKB: 1624, RSSKB: 780, CPU: 1210 * ms, Cmd: "init", Args: "/sbin/init"},
 		{
-			pid: 312, user: "root", vsz: 4820, rss: 2340, tty: "?", stat: "Is",
-			cmd: "sshd", args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
+			PID: 184, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 2412, RSSKB: 1120, CPU: 3040 * ms,
+			Cmd: "syslogd", Args: "/usr/sbin/syslogd -s",
 		},
-		{pid: 388, user: "root", vsz: 1840, rss: 940, tty: "?", stat: "Is", cmd: "cron", args: "/usr/sbin/cron"},
+		{
+			PID: 312, PPID: 1, User: "root", TTY: "?", Stat: "Is", VSZKB: 4820, RSSKB: 2340, CPU: 2870 * ms,
+			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
+		},
+		{PID: 388, PPID: 1, User: "root", TTY: "?", Stat: "Is", VSZKB: 1840, RSSKB: 940, CPU: 640 * ms, Cmd: "cron", Args: "/usr/sbin/cron"},
 	}
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
-		rows = append(rows, procRow{pid: d.PID, user: d.User, vsz: d.VSZKB, rss: d.RSSKB, tty: "?", stat: "Is", cmd: d.Comm, args: d.Args})
+		rows = append(rows, unixcmd.Proc{
+			Start: d.Started, User: d.User, TTY: "?", Stat: "Is", Cmd: d.Comm, Args: d.Args,
+			CPU: d.CPU, PID: d.PID, PPID: d.PPID, VSZKB: d.VSZKB, RSSKB: d.RSSKB,
+		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, procRow{pid: vp.PID, user: vp.User, vsz: 4096, rss: 2048, tty: "?", stat: "S", cmd: vp.Cmd, args: vp.Args})
+		rows = append(rows, unixcmd.Proc{
+			Start: time.Unix(vp.Started, 0), User: vp.User, TTY: "?", Stat: "S", Cmd: vp.Cmd, Args: vp.Args,
+			PID: vp.PID, PPID: vp.PPID, VSZKB: 4096, RSSKB: 2048,
+		})
 	}
-	rows = append(rows,
-		procRow{pid: p.Sh.PID, user: p.Sh.FS.User, vsz: 2120, rss: 1180, tty: "pts/0", stat: "Ss", cmd: "sh", args: "-sh"},
-		procRow{
-			pid: p.PID, user: p.Sh.FS.User, vsz: 1940, rss: 920, tty: "pts/0", stat: "R+",
-			cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
-		},
-	)
-	return rows
-}
-
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	p.Printf("USER     PID %%CPU %%MEM   VSZ  RSS TTY   STAT STARTED    TIME COMMAND\n")
-	for _, r := range e.procList(p) {
-		p.Printf("%-8s %3d  0.0  1.5 %5d %4d %-5s %-4s 10:00AM 0:00.12 %s\n",
-			r.user, r.pid, r.vsz, r.rss, r.tty, r.stat, r.args)
-	}
-	return 0
+	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh", 2120, 1180)...)
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
@@ -393,20 +364,12 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n")
 	p.Printf("Swap: 89M Total, 89M Free\n\n")
 	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE      TIME   WCPU    CPU COMMAND\n")
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		p.Printf("%5d %-8s  85    0 %5dK %4dK wait       0:00  0.00%%  0.00%% %s\n",
-			r.pid, r.user, r.vsz, r.rss, r.cmd)
+			r.PID, r.User, r.VSZKB, r.RSSKB, r.Cmd)
 	}
 	return 0
-}
-
-func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := e.procList(p)
-	procs := make([]solaris11.ProcessInfo, len(rows))
-	for i, r := range rows {
-		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
-	}
-	return solaris11.RunPgrepPkill(p, procs)
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
@@ -618,17 +581,4 @@ func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {
 	child.Sh, child.Env = &parent, vars
 	child.Args = append([]string{usr.Shell}, args...)
 	return shell.POSIXSh(ctx, &child)
-}
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
-}
-
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	if e.OnOutbound != nil {
-		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
-	}
-	p.Errorf("%s: connect to host: Network is unreachable", path.Base(p.Args[0]))
-	return 1
 }

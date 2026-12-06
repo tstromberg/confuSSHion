@@ -9,9 +9,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -51,9 +52,11 @@ func (e *Env) Commands() map[string]shell.Command {
 		delete(cmds, "/sbin/ifconfig")
 		cmds["/usr/etc/mount"], cmds["/usr/etc/ifconfig"] = e.command, e.command
 	}
-	for _, name := range []string{"uptime", "w", "who", "netstat"} {
-		cmds["/usr/bin/"+name] = e.command
-	}
+	h := e.host()
+	cmds["/usr/bin/uptime"] = unixcmd.Uptime(h)
+	cmds["/usr/bin/w"] = e.w(h)
+	cmds["/usr/bin/who"] = unixcmd.Who(h)
+	cmds["/usr/bin/netstat"] = e.command
 	for p := range e.Profile.Native {
 		cmds[p] = e.command
 	}
@@ -107,22 +110,62 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 		return e.ifconfig(p)
 	case "netstat":
 		return e.netstat(p)
-	case "uptime", "w":
-		up := time.Since(e.BootTime)
-		p.Printf(" %s up %d days, %2d:%02d,  1 user, load averages: 0.08 0.06 0.04\n",
-			time.Now().UTC().Format("15:04"),
-			int(up.Hours())/24,
-			int(up.Hours())%24,
-			int(up.Minutes())%60)
-		if name == "w" {
-			p.Printf("USER     TTY      FROM              LOGIN@  IDLE WHAT\n%-8s ttyp0    %-17s 10:14      - sh\n", p.Sh.FS.User, peer(p))
-		}
-	case "who":
-		p.Printf("%-8s ttyp0    %s (%s)\n", p.Sh.FS.User, e.BootTime.Format("Jan _2 15:04"), peer(p))
 	default:
 		return e.native(ctx, p, name)
 	}
 	return 0
+}
+
+// host describes this machine to the shared Unix commands. Each release's
+// uptime(1) and w(1) descend from a different BSD w.c: NeXTSTEP and IRIX
+// keep 4.3BSD's, Rhapsody's 4.4BSD-Lite userland predates Darwin's 24-hour
+// clock, and macOS prints Darwin's.
+func (e *Env) host() *unixcmd.Host {
+	h := &unixcmd.Host{
+		Style:    unixcmd.BSD43,
+		Hostname: e.Config.Hostname,
+		Boot:     e.BootTime,
+		Load:     [3]float64{0.08, 0.06, 0.04},
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.0.0.2"),
+		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
+		TTY:      "ttyp0",
+	}
+	switch e.Profile.Name {
+	case "macos":
+		h.Style, h.TTY = unixcmd.Darwin, "ttys000"
+	case "rhapsody":
+		h.Style = unixcmd.BSD
+	case "irix":
+		h.TTY = "ttyq0" // IRIX names its pseudo-terminals /dev/ttyq*
+	default:
+	}
+	return h
+}
+
+// w prints w(1): the shared uptime line, then this lineage's columns with a
+// row only for a session utmp records.
+func (*Env) w(h *unixcmd.Host) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		users := unixcmd.Users(p)
+		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
+		if h.Style == unixcmd.BSD43 {
+			p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
+		} else {
+			p.Printf("USER     TTY      FROM              LOGIN@  IDLE WHAT\n")
+		}
+		if users == 0 {
+			return 0
+		}
+		switch h.Style {
+		case unixcmd.BSD43:
+			p.Printf("%-8s %-9s %7s         0      0      0  w\n", p.Sh.FS.User, h.TTY, h.Now().Format("3:04pm"))
+		case unixcmd.BSD:
+			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Now().Format("3:04PM"))
+		default:
+			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Now().Format("15:04"))
+		}
+		return 0
+	}
 }
 
 func (e *Env) uname(p *shell.Proc) int {
@@ -359,12 +402,13 @@ func (e *Env) ps(p *shell.Proc) int {
 		bsd = bsd || strings.Contains(a, "u")
 		full = full || strings.Contains(a, "f")
 	}
+	tty := e.host().TTY
 	rows := append([]Process(nil), e.Profile.Processes...)
-	rows = append(rows, Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: "ttyp0", Command: e.Profile.Shell})
+	rows = append(rows, Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: tty, Command: e.Profile.Shell})
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args})
 	}
-	rows = append(rows, Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "ttyp0", Command: strings.Join(p.Args, " ")})
+	rows = append(rows, Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: tty, Command: strings.Join(p.Args, " ")})
 	switch {
 	case bsd:
 		p.Printf("USER       PID  %%CPU %%MEM      VSZ    RSS TT  STAT STARTED      TIME COMMAND\n")
@@ -374,13 +418,13 @@ func (e *Env) ps(p *shell.Proc) int {
 		p.Printf("  PID TTY           TIME CMD\n")
 	}
 	for _, pr := range rows {
-		if !all && (pr.User != p.Sh.FS.User || pr.TTY != "ttyp0") {
+		if !all && (pr.User != p.Sh.FS.User || pr.TTY != tty) {
 			continue
 		}
 		switch {
 		case bsd:
 			p.Printf("%-8s %5d   0.0  0.1    16384   1024 %-3s S    %s   0:00.02 %s\n", pr.User,
-				pr.PID, pr.TTY, e.BootTime.Format("Jan02"), pr.Command)
+				pr.PID, strings.TrimPrefix(pr.TTY, "tty"), e.BootTime.Format("Jan02"), pr.Command) // BSD ps abbreviates TT
 		case full:
 			p.Printf("%-6s %5d %5d   0 %s %-8s   0:00.02 %s\n", pr.User, pr.PID, pr.PPID, e.BootTime.Format("Jan02"), pr.TTY, pr.Command)
 		default:
@@ -388,13 +432,6 @@ func (e *Env) ps(p *shell.Proc) int {
 		}
 	}
 	return 0
-}
-
-func peer(p *shell.Proc) string {
-	if value, ok := p.Sh.FS.Meta("session:peer"); ok {
-		return value
-	}
-	return "10.0.0.2"
 }
 
 func (e *Env) ifconfig(p *shell.Proc) int {

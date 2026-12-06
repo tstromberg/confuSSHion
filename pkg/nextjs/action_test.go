@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // shell answers the command lines runCalls sends as a shell would: each
@@ -120,6 +123,54 @@ func TestRedirectDigest(t *testing.T) {
 		if got, ok := ev.redirectDigest(); !ok || got != tt.want {
 			t.Errorf("redirectDigest(%q)\n = %q\nwant %q", tt.src, got, tt.want)
 		}
+	}
+}
+
+func TestCompressedRedirectAndInertEvidence(t *testing.T) {
+	a := testApp()
+	body := []byte("var out=cp.execSync('echo simulation'); cp.execSync(prefix + suffix); " +
+		"var packed=zlib.deflateRawSync(Buffer.from(out)).toString('base64url'); " +
+		"throw {digest:`NEXT_REDIRECT;push;/login?a=RCE_ZLIB:${packed};307;`}")
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.Header.Set("Next-Action", "test")
+	calls := 0
+	req = webapp.WithObservedRunner(req, func(method, user, cmd, evidence string) webapp.Result {
+		calls++
+		if method != "nextjs-action" || user != "portal" || cmd != "echo simulation" || evidence != "execSync(prefix + suffix)" {
+			t.Errorf("runner got %q %q %q %q", method, user, cmd, evidence)
+		}
+		return webapp.Result{Stdout: "line one\nline two\n"}
+	})
+	resp := a.Respond(req, body, nil)
+	const prefix = "/login?a=RCE_ZLIB:"
+	redirect := strings.Join(resp.Header["x-action-redirect"], "")
+	if resp.Status != http.StatusSeeOther || !strings.HasPrefix(redirect, prefix) || !strings.HasSuffix(redirect, ";push") || calls != 1 {
+		t.Fatalf("response = %d %q, calls = %d", resp.Status, redirect, calls)
+	}
+	value := strings.TrimSuffix(strings.TrimPrefix(redirect, prefix), ";push")
+	packed, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := flate.NewReader(bytes.NewReader(packed))
+	defer r.Close() //nolint:errcheck // reads a buffer
+	got, err := io.ReadAll(r)
+	if err != nil || string(got) != "line one\nline two\n" {
+		t.Fatalf("decoded result = %q, %v", got, err)
+	}
+	if !strings.Contains(string(resp.Body), "NEXT_REDIRECT;push;"+prefix+value+";307;") {
+		t.Errorf("Flight digest and redirect header disagree: %s", resp.Body)
+	}
+}
+
+func TestActionRedirectRejectsUnsafeTargets(t *testing.T) {
+	for _, target := range []string{"/login?x=line\nbreak", "//elsewhere.invalid/login", "/\\elsewhere.invalid/login"} {
+		if got := actionRedirect("NEXT_REDIRECT;push;" + target + ";307;"); got != "" {
+			t.Errorf("target %q emitted as %q", target, got)
+		}
+	}
+	if got := actionRedirect("NEXT_REDIRECT;replace;/login?a=x;y;307;"); got != "/login?a=x;y;replace" {
+		t.Errorf("redirect with semicolon = %q", got)
 	}
 }
 

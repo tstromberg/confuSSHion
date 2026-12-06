@@ -138,8 +138,8 @@ const osAgnosticSpeciesMigrationKey = "os_agnostic_species_v1"
 // an OS-agnostic species name, roast, dignity score, or signature move.
 var victimOSMentionRe = regexp.MustCompile(
 	`(?i)\b(` +
-		`solaris|sunos|haiku|beos|debian|ubuntu|fedora|openbsd|freebsd|netbsd|` +
-		`aix|irix|hp-ux|hpux|ultrix|unicos|cray|nextstep|openstep|plan\s*9|9front|` +
+		`solaris|sunos|haiku|beos|debian|ubuntu|raspios|raspbian|raspberry|fedora|openbsd|freebsd|netbsd|dragonfly|` +
+		`aix|irix|hp-ux|hpux|ultrix|unixware|unicos|cray|nextstep|openstep|plan\s*9|9front|` +
 		`inferno|openvms|vms|windows|powershell|winnt|arcaos|os/2|hurd|openwrt|` +
 		`openeuler|loongarch|opensuse|almalinux|astra|red\s*star|redstar|rhel|` +
 		`red\s*hat|gentoo|wolfi|sparc|sparc64|sun4v|riscv|riscv64|vaxstation|vax` +

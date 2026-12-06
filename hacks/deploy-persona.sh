@@ -195,6 +195,30 @@ case "${PERSONA}" in
         PERSONA_DESC="DEC ULTRIX V4.5 RISC"
         HAS_BASE_IMAGE=0
         ;;
+    unixware)
+        BASE_SUBDIR="${BASE_SUBDIR:-unixware}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-uw7-srv01}"
+        PERSONA_DESC="SCO UnixWare 7.1.4 i386"
+        HAS_BASE_IMAGE=0
+        ;;
+    raspios)
+        BASE_SUBDIR="${BASE_SUBDIR:-raspios}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-raspberrypi}"
+        PERSONA_DESC="Raspberry Pi OS 12 (Bookworm) aarch64"
+        HAS_BASE_IMAGE=0
+        ;;
+    dragonflybsd)
+        BASE_SUBDIR="${BASE_SUBDIR:-dragonflybsd}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-dfly-01}"
+        PERSONA_DESC="DragonFly BSD 6.4.0-RELEASE x86_64"
+        HAS_BASE_IMAGE=0
+        ;;
+    hurd)
+        BASE_SUBDIR="${BASE_SUBDIR:-hurd}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-wildebeest}"
+        PERSONA_DESC="Debian GNU/Hurd 0.9 i686-AT386"
+        HAS_BASE_IMAGE=0
+        ;;
     arcaos)
         BASE_SUBDIR="${BASE_SUBDIR:-arcaos}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-warpgw01}"
@@ -214,7 +238,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -342,7 +366,7 @@ RESOLVED_WEB_TLS_PORT="${LAST_REGISTERED_PORT}"
 # it, or on all of them when rotation is enabled. PG_PORT overrides (0 disables).
 DEFAULT_PG_PORT=0
 case "${PERSONA}" in
-    ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|openbsd-arm64|aix|solaris11|haiku|windows11|random)
+    ubuntu-amd64|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|windows11|random)
         DEFAULT_PG_PORT=5432 ;;
     *) ;;
 esac
@@ -376,9 +400,9 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
             WEB_EXTRA_PORTS="2375 3000 8000 8080"
         else
             case "${PERSONA}" in
-                ubuntu-amd64|debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|random)
+                ubuntu-amd64|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|random)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                freebsd-amd64|openbsd-arm64|aix|windows11)
+                freebsd-amd64|openbsd-arm64|dragonflybsd|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000 8080" ;;

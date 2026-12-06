@@ -16,7 +16,7 @@ func TestUbuntuWebApps(t *testing.T) {
 
 	_, ps, _ := exec("ps aux")
 	for _, want := range []string{
-		"next-server (v15.5.6)", "/opt/kestra/kestra server standalone", "/usr/sbin/apache2 -k start",
+		"next-server (v15.2.2)", "/opt/kestra/kestra server standalone", "/usr/sbin/apache2 -k start",
 		"metabase.jar", "www-data", "portal",
 	} {
 		if !strings.Contains(ps, want) {

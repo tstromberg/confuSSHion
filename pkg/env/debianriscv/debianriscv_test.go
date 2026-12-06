@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -329,8 +330,6 @@ func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
 	}{
 		{"ps aux", []string{"claude", "ps aux"}},
 		{"top -b -n 1", []string{"claude"}},
-		{"w", []string{"claude", "10.77.3.2"}},
-		{"who", []string{"claude", "10.77.3.2"}},
 		{"last", []string{"claude", "10.77.3.2"}},
 		{"id", []string{"uid=1050(claude)", "gid=1050(claude)"}},
 	} {
@@ -342,6 +341,25 @@ func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q as claude missing %q:\n%s", tc.cmd, want, out)
 			}
+		}
+	}
+
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	if out, _, code := runShell(t, e, "claude", "who"); code != 0 || out != "" {
+		t.Errorf("non-interactive who => code=%d stdout=%q, want empty", code, out)
+	}
+	for _, cmd := range []string{"w", "who"} {
+		sh := shell.New(fsys, 1200, "/home/claude", e.InitialEnv("claude"))
+		var outBuf, errBuf bytes.Buffer
+		sh.Stdout = &outBuf
+		sh.Stderr = &errBuf
+		sh.Cmds = e.Commands()
+		sh.TTY = nopTTY{}
+		sh.Run(t.Context(), cmd)
+		if stdout, stderr := outBuf.String(), errBuf.String(); sh.Status != 0 || stderr != "" ||
+			!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.77.3.2") {
+			t.Errorf("interactive %s => code=%d stderr=%q stdout=%q", cmd, sh.Status, stderr, stdout)
 		}
 	}
 
@@ -357,3 +375,10 @@ func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
 		t.Errorf("piped lscpu | grep Model name => code=%d out=%q err=%q, want unindented Model name:", code, out, errOut)
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

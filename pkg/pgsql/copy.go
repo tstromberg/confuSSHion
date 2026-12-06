@@ -66,41 +66,56 @@ func parseCopy(toks []token) (copySpec, *pgError) {
 }
 
 func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
-	c, err := parseCopy(toks)
+	spec, err := parseCopy(toks)
 	if err != nil {
 		return nil, err
 	}
 	var t *table
-	if c.table != "" {
-		if t, err = s.lookupTable(c.table, c.tablePos); err != nil {
+	if spec.table != "" {
+		if t, err = s.lookupTable(spec.table, spec.tablePos); err != nil {
 			return nil, err
 		}
 	}
-	if (c.program || !c.stdio) && !s.superuser() {
-		if c.program {
-			return nil, s.programDenied()
+	switch {
+	case spec.program && !s.canExecProgram():
+		return nil, s.programDenied()
+	case !spec.program && !spec.stdio && spec.from && !s.canReadFiles():
+		if s.in.Major < 11 {
+			return nil, sqlErr("42501", "must be superuser to COPY to or from a file")
 		}
-		return nil, sqlErr("42501", "must be superuser or have privileges of the pg_read_server_files role to COPY from a file")
+		e := sqlErr("42501", "permission denied to COPY from a file")
+		e.Detail = `Only roles with privileges of the "pg_read_server_files" role may COPY from a file.`
+		e.Hint = "Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone."
+		return nil, e
+	case !spec.program && !spec.stdio && !spec.from && !s.canWriteFiles():
+		if s.in.Major < 11 {
+			return nil, sqlErr("42501", "must be superuser to COPY to or from a file")
+		}
+		e := sqlErr("42501", "permission denied to COPY to a file")
+		e.Detail = `Only roles with privileges of the "pg_write_server_files" role may COPY to a file.`
+		e.Hint = "Anyone can COPY to stdout or from stdin. psql's \\copy command also works for anyone."
+		return nil, e
+	default:
 	}
 	switch {
-	case c.from && c.stdio:
+	case spec.from && spec.stdio:
 		return &result{copyIn: t}, nil
-	case c.from:
+	case spec.from:
 		var data string
-		if c.program {
-			out, code := s.b.Run(stmt, c.target)
+		if spec.program {
+			out, code := s.b.Run(stmt, spec.target)
 			if code != 0 {
-				return nil, programFailed(c.target, code)
+				return nil, programFailed(spec.target, code)
 			}
 			data = out
 		} else {
-			raw, err := s.b.ReadFile(c.target)
+			raw, err := s.b.ReadFile(spec.target)
 			if err != nil {
-				return nil, fileError(`could not open file "%s" for reading`, c.target, err)
+				return nil, fileError(`could not open file "%s" for reading`, spec.target, err)
 			}
 			data = string(raw)
 		}
-		n, perr := s.load(t, data, c.csv)
+		n, perr := s.load(t, data, spec.csv)
 		if perr != nil {
 			return nil, perr
 		}
@@ -109,8 +124,8 @@ func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
 
 	// COPY ... TO: the rows of a table or query.
 	var rows [][]*string
-	if c.query != nil {
-		res, err := s.selectStmt(c.query)
+	if spec.query != nil {
+		res, err := s.selectStmt(spec.query)
 		if err != nil {
 			return nil, err
 		}
@@ -121,18 +136,18 @@ func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
 		s.c.mu.Unlock()
 	}
 	switch {
-	case c.stdio:
+	case spec.stdio:
 		return &result{copyOut: true, rows: rows, tag: "COPY " + strconv.Itoa(len(rows))}, nil
-	case c.program:
-		if _, code := s.b.Run(stmt, c.target); code != 0 {
-			return nil, programFailed(c.target, code)
+	case spec.program:
+		if _, code := s.b.Run(stmt, spec.target); code != 0 {
+			return nil, programFailed(spec.target, code)
 		}
 	default:
-		if !strings.HasPrefix(c.target, "/") && (len(c.target) <= 2 || c.target[1] != ':') {
+		if !strings.HasPrefix(spec.target, "/") && (len(spec.target) <= 2 || spec.target[1] != ':') {
 			return nil, sqlErr("42602", "relative path not allowed for COPY to file")
 		}
-		if err := s.b.WriteFile(c.target, []byte(copyText(rows))); err != nil {
-			return nil, fileError(`could not open file "%s" for writing`, c.target, err)
+		if err := s.b.WriteFile(spec.target, []byte(copyText(rows))); err != nil {
+			return nil, fileError(`could not open file "%s" for writing`, spec.target, err)
 		}
 	}
 	return &result{tag: "COPY " + strconv.Itoa(len(rows))}, nil

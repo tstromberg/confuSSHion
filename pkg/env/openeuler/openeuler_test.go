@@ -3,6 +3,7 @@ package openeuler
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -239,3 +240,55 @@ func TestOpenEulerMOTDAndDynamicUser(t *testing.T) {
 		t.Errorf("Prompt(root, /root) = %q", got)
 	}
 }
+
+func TestOpenEulerSharedCommands(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.12.30"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	for _, tc := range []struct{ cmd, want string }{
+		{"uname -a", "loongarch64 loongarch64 loongarch64 GNU/Linux\n"},
+		{"uptime -V", "uptime from procps-ng 4.0.4\n"},
+		{"vmstat", " cs us sy id wa st gu\n"},
+	} {
+		outBuf.Reset()
+		errBuf.Reset()
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != 0 || !strings.Contains(outBuf.String(), tc.want) {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q, want %q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
+		}
+	}
+
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	outBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "who"); code != 0 || outBuf.String() != "" {
+		t.Errorf("non-interactive who => code=%d stdout=%q, want empty", code, outBuf.String())
+	}
+	outBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "w"); code != 0 || strings.Contains(outBuf.String(), "pts/0") {
+		t.Errorf("non-interactive w => code=%d stdout=%q, want no sessions", code, outBuf.String())
+	}
+	sh.TTY = nopTTY{}
+	for _, cmd := range []string{"w", "who"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		sh.Run(t.Context(), cmd)
+		if stdout := outBuf.String(); sh.Status != 0 || errBuf.String() != "" || !strings.Contains(stdout, "root     pts/0") ||
+			!strings.Contains(stdout, "10.88.12.2") {
+			t.Errorf("interactive %s => code=%d stderr=%q stdout=%q", cmd, sh.Status, errBuf.String(), stdout)
+		}
+	}
+}
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

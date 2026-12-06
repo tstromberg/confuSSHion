@@ -91,7 +91,7 @@ func (a *App) grafted(target string) (graft, bool) {
 // serveGraft answers a request to an installed backdoor: the code it
 // carries is decompressed, the commands it would start run, and the result
 // returned as the patched handler would, straight from node's http module.
-func (a *App) serveGraft(g graft, body []byte, run webapp.Runner) webapp.Response {
+func (a *App) serveGraft(r *http.Request, g graft, body []byte, run webapp.Runner) webapp.Response {
 	result := "undefined" // String() of a function that returns nothing
 	code, err := decompress(g.decode, body)
 	if err != nil {
@@ -100,7 +100,7 @@ func (a *App) serveGraft(g graft, body []byte, run webapp.Runner) webapp.Respons
 			run("nextjs-backdoor", a.Account.Name, "")
 		}
 	} else {
-		if outs := a.runCalls(run, "nextjs-backdoor", nodeCalls(unescapeJS(string(code)))); len(outs) > 0 {
+		if outs := a.runCalls(r, run, "nextjs-backdoor", nodeCalls(unescapeJS(string(code)))); len(outs) > 0 {
 			result = strings.TrimSpace(strings.Join(outs, "\n"))
 		}
 	}

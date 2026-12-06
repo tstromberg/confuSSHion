@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -29,6 +30,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = fn
 		}
 	}
+	h := e.host()
 
 	for name, fn := range solaris11.PortableCommands() {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
@@ -38,7 +40,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(cmdFreeBSDVersion, "/bin/freebsd-version")
-	reg(e.cmdHostname, "/bin/hostname")
+	reg(unixcmd.BSDHostname(h, true), "/bin/hostname")
 	reg(e.cmdNproc, "/usr/bin/nproc", "/bin/nproc")
 	reg(e.cmdSysctl, "/sbin/sysctl")
 	reg(cmdPciconf, "/usr/sbin/pciconf")
@@ -66,15 +68,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkg, "/usr/sbin/pkg")
 	reg(cmdPfctl, "/sbin/pfctl")
 	reg(cmdIpfw, "/sbin/ipfw")
-	reg(e.cmdPs, "/bin/ps")
-	reg(e.cmdPgrepPkill, "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
+	reg(unixcmd.BSDPS(h, 32<<20, psTTY, e.procList), "/bin/ps")
+	reg(solaris11.NewPgrepCommand(e.procList), "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
 	reg(e.cmdTop, "/usr/bin/top")
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
-	reg(e.cmdUptime, "/usr/bin/uptime")
-	reg(e.cmdWho, "/usr/bin/who")
-	reg(e.cmdW, "/usr/bin/w")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
+	reg(unixcmd.Who(h), "/usr/bin/who")
+	reg(unixcmd.BSDW(h, "pts", 16, "-"), "/usr/bin/w")
 	reg(e.cmdLast, "/usr/bin/last")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
@@ -93,8 +95,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewFreeBSDPwCmd(uadm), "/usr/sbin/pw")
 	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/adduser")
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/rmuser")
-	reg(cmdSu, "/usr/bin/su")
-	reg(cmdPower, "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
+	reg(unixcmd.Su("su: Sorry"), "/usr/bin/su")
+	reg(unixcmd.RootPower("%s: Operation not permitted", "Shutdown NOW!"), "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
 	// Native FreeBSD fetch(1) + shared curl/wget with Solaris.
 	xferCfg := e.transferConfig()
@@ -107,7 +109,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.next.NodeCommand(), e.next.Node)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	e.pgCommands(reg)
-	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
 }
@@ -252,15 +254,6 @@ func cmdFreeBSDVersion(_ context.Context, p *shell.Proc) int {
 	if showU {
 		p.Printf("%s\n", osPatchRelease)
 	}
-	return 0
-}
-
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-s") {
-		p.Printf("%s\n", e.Config.Hostname)
-		return 0
-	}
-	p.Printf("%s.%s\n", e.Config.Hostname, e.Config.Domain)
 	return 0
 }
 
@@ -727,26 +720,43 @@ func cmdIpfw(_ context.Context, proc *shell.Proc) int {
 	}
 }
 
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	p.Printf("USER     PID %%CPU %%MEM   VSZ  RSS TT  STAT STARTED       TIME COMMAND\n")
-	boot := e.BootTime.Format("Jan02")
-	p.Printf("root       1  0.0  0.0 12840 1240  -  ILs  %-6s     0:01.14 /sbin/init\n", boot)
-	p.Printf("root     512  0.0  0.0 14210 3180  -  Ss   %-6s     0:04.22 /usr/sbin/syslogd -s\n", boot)
-	p.Printf("ntpd     614  0.0  0.0 21840 5420  -  Ss   %-6s     0:12.40 /usr/sbin/ntpd -p /var/db/ntp/ntpd.pid\n", boot)
-	p.Printf("root     812  0.0  0.0 24180 8120  -  Is   %-6s     0:06.18 sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups\n", boot)
-	p.Printf("root     864  0.0  0.0 13840 2410  -  Is   %-6s     0:02.04 /usr/sbin/cron -s\n", boot)
+// psTTY is how FreeBSD's ps names terminals.
+var psTTY = unixcmd.BSDTTY{Header: "TT", None: "-", Session: "0"}
+
+// procList is the process table ps and pgrep share.
+func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	ms := time.Millisecond
+	rows := []unixcmd.Proc{
+		{PID: 1, User: "root", TTY: "-", Stat: "ILs", VSZKB: 12840, RSSKB: 1240, CPU: 1140 * ms, Cmd: "init", Args: "/sbin/init"},
+		{
+			PID: 512, PPID: 1, User: "root", TTY: "-", Stat: "Ss", VSZKB: 14210, RSSKB: 3180, CPU: 4220 * ms,
+			Cmd: "syslogd", Args: "/usr/sbin/syslogd -s",
+		},
+		{
+			PID: 614, PPID: 1, User: "ntpd", TTY: "-", Stat: "Ss", VSZKB: 21840, RSSKB: 5420, CPU: 12400 * ms,
+			Cmd: "ntpd", Args: "/usr/sbin/ntpd -p /var/db/ntp/ntpd.pid",
+		},
+		{
+			PID: 812, PPID: 1, User: "root", TTY: "-", Stat: "Is", VSZKB: 24180, RSSKB: 8120, CPU: 6180 * ms,
+			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
+		},
+		{PID: 864, PPID: 1, User: "root", TTY: "-", Stat: "Is", VSZKB: 13840, RSSKB: 2410, CPU: 2040 * ms, Cmd: "cron", Args: "/usr/sbin/cron -s"},
+	}
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
-		p.Printf("%-8s %d  0.0  %3.1f %d %d  -  %-4s %-6s %10s %s\n", d.User, d.PID, float64(d.RSSKB)*100/(32<<20),
-			d.VSZKB, d.RSSKB, psState(d), boot, cpuTime(d.CPU), d.Args)
+		rows = append(rows, unixcmd.Proc{
+			Start: d.Started, User: d.User, TTY: "-", Stat: psState(d), Cmd: d.Comm, Args: d.Args,
+			CPU: d.CPU, PID: d.PID, PPID: d.PPID, VSZKB: d.VSZKB, RSSKB: d.RSSKB,
+		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		p.Printf("%-8s %5d  0.0  0.1 24576 8192  -  Ss   %s     0:00.12 %s\n",
-			vp.User, vp.PID, time.Unix(vp.Started, 0).UTC().Format("15:04"), vp.Args)
+		rows = append(rows, unixcmd.Proc{
+			Start: time.Unix(vp.Started, 0), User: vp.User, TTY: "-", Stat: "Ss", Cmd: vp.Cmd, Args: vp.Args,
+			CPU: 120 * ms, PID: vp.PID, PPID: vp.PPID, VSZKB: 24576, RSSKB: 8192,
+		})
 	}
-	p.Printf("%-8s %3d  0.0  0.0 14120 3420  0  Ss   %s     0:00.03 -sh (sh)\n", p.Sh.FS.User, p.Sh.PID, time.Now().UTC().Format("15:04"))
-	return 0
+	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh (sh)", 14120, 3420)...)
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
@@ -787,36 +797,17 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) printUptime(p *shell.Proc) {
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s  up %d days, %2d:%02d, 1 user, load averages: 0.06, 0.09, 0.05\n",
-		time.Now().UTC().Format("3:04PM"), days, hours, mins)
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			p.Errorf("uptime: illegal option -- %c\nusage: uptime", arg[1])
-			return 1
-		}
+// host describes this machine to the shared Unix commands.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.BSD,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		Boot:     e.BootTime,
+		Load:     [3]float64{0.06, 0.09, 0.05},
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"),
+		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
 	}
-	e.printUptime(p)
-	return 0
-}
-
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0    %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"))
-	return 0
-}
-
-func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	e.printUptime(p)
-	p.Printf("USER    TTY FROM             LOGIN@  IDLE WHAT\n")
-	p.Printf("%-7s pts %-16s %s     - w\n", p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"), time.Now().UTC().Format("3:04PM"))
-	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
@@ -987,40 +978,8 @@ func cmdSudo(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "sudo")
 }
 
-func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	procs := []solaris11.ProcessInfo{
-		{PID: 1, Cmd: "init", Args: "/sbin/init"},
-		{PID: 512, Cmd: "syslogd", Args: "/usr/sbin/syslogd -s"},
-		{PID: 614, Cmd: "ntpd", Args: "/usr/sbin/ntpd -p /var/db/ntp/ntpd.pid"},
-		{PID: 812, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
-		{PID: 864, Cmd: "cron", Args: "/usr/sbin/cron -s"},
-	}
-	ds := e.webDaemons()
-	for i := range ds {
-		d := &ds[i]
-		procs = append(procs, solaris11.ProcessInfo{PID: d.PID, Cmd: d.Comm, Args: d.Args})
-	}
-	procs = append(procs, solaris11.ProcessInfo{PID: p.Sh.PID, Cmd: "sh", Args: "-sh (sh)"})
-	return solaris11.RunPgrepPkill(p, procs)
-}
-
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
-}
-
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("su: Sorry")
-	return 1
-}
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("%s: Operation not permitted", path.Base(p.Args[0]))
-		return 1
-	}
-	p.Sh.Exited = true
-	p.Printf("Shutdown NOW!\n")
-	return 0
 }
 
 // cmdFetch implements FreeBSD's native `fetch(1)` HTTP/HTTPS downloader.
@@ -1080,15 +1039,6 @@ func (e *Env) cmdFetch(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("%s                                           %d  B  3120 kBps    00s", outPath, len(resp.Body))
 	}
 	return 0
-}
-
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	tool := path.Base(p.Args[0])
-	if e.OnOutbound != nil {
-		e.OnOutbound(tool, p.Args[1:])
-	}
-	p.Errorf("%s: Connection timed out", tool)
-	return 1
 }
 
 func filenameFromURL(raw string) string {

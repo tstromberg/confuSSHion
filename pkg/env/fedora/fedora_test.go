@@ -3,6 +3,7 @@ package fedora
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,12 @@ func TestFedoraCommandsLLMFree(t *testing.T) {
 		if code != 0 || !strings.Contains(outBuf.String(), tc.want) {
 			t.Errorf("%q: code=%d stdout=%q stderr=%q want=%q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
 		}
+	}
+	// pgrep must not match its own command line, or a bot checking for a
+	// rival miner would find one.
+	outBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "pgrep -f xmrig"); code != 1 || outBuf.String() != "" {
+		t.Errorf("pgrep -f xmrig = %d %q, want 1 and no output", code, outBuf.String())
 	}
 }
 
@@ -366,13 +373,33 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 	if code, stdout, stderr = runCmd("top"); code != 1 || !strings.Contains(stderr, "failed tty get") {
 		t.Errorf("non-TTY top => code=%d stderr=%q stdout=%q, want code=1 and failed tty get", code, stderr, stdout)
 	}
-	for _, cmd := range []string{"w", "who", "last"} {
-		if code, stdout, stderr = runCmd(cmd); code != 0 || stderr != "" ||
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	if code, stdout, stderr = runCmd("last"); code != 0 || stderr != "" ||
+		!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.88.5.2") {
+		t.Errorf("last => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	if code, stdout, _ = runCmd("who"); code != 0 || stdout != "" {
+		t.Errorf("non-interactive who => code=%d stdout=%q, want empty", code, stdout)
+	}
+	for _, cmd := range []string{"w", "who"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		sh.TTY = nopTTY{}
+		sh.Run(t.Context(), cmd)
+		if stdout, stderr := outBuf.String(), errBuf.String(); sh.Status != 0 || stderr != "" ||
 			!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.88.5.2") {
-			t.Errorf("%s => code=%d stderr=%q stdout=%q", cmd, code, stderr, stdout)
+			t.Errorf("interactive %s => code=%d stderr=%q stdout=%q", cmd, sh.Status, stderr, stdout)
 		}
 	}
 	if code, stdout, stderr = runCmd("id"); code != 0 || stderr != "" || !strings.Contains(stdout, "uid=1002(claude)") {
 		t.Errorf("id => code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

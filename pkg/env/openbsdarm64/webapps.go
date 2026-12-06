@@ -139,11 +139,6 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons())
 }
 
-// psTime formats CPU time as OpenBSD ps(1) does, minutes:seconds.hundredths.
-func psTime(d time.Duration) string {
-	return fmt.Sprintf("%d:%05.2f", int(d.Minutes()), (d % time.Minute).Seconds())
-}
-
 // topSize formats kilobytes as top(1) does.
 func topSize(kb int) string {
 	if kb >= 10*1024 {

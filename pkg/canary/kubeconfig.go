@@ -46,6 +46,14 @@ var kubeconfigTargets = map[string][]docTarget{
 		{dir: "/root/.kube", owner: "root", group: "root"},
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
 	},
+	"raspios": {
+		{dir: "/root/.kube", owner: "root", group: "root"},
+		{dir: "/home/pi/.kube", owner: "pi", group: "pi"},
+	},
+	"dragonflybsd": {
+		{dir: "/root/.kube", owner: "root", group: "wheel"},
+		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},
+	},
 	"freebsd-amd64": {
 		{dir: "/root/.kube", owner: "root", group: "wheel"},
 		{dir: "/home/ops/.kube", owner: "ops", group: "ops"},

@@ -1507,7 +1507,16 @@ func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (v
 		return value{v: new(pgTime(s.in.Started)), oid: oidTstz}, true, nil
 	case "pg_is_in_recovery":
 		return value{v: new("f"), oid: oidBool}, true, nil
-	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role",
+	case "pg_has_role":
+		user, role := s.user, argString(args, 0)
+		if len(args) >= 3 {
+			user, role = argString(args, 0), argString(args, 1)
+		}
+		s.c.mu.Lock()
+		ok := s.roleHasRoleLocked(user, role)
+		s.c.mu.Unlock()
+		return value{v: new(boolText(ok)), oid: oidBool}, true, nil
+	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege",
 		"pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
 		"pg_table_is_visible", "pg_schema_is_visible", "pg_function_is_visible", "pg_type_is_visible":
 		return value{v: new("t"), oid: oidBool}, true, nil
@@ -1623,7 +1632,7 @@ func (s *session) fileCall(name string, args []*string) (v *string, oid uint32, 
 	}
 	switch name {
 	case "pg_read_file", "pg_read_binary_file":
-		if !s.superuser() {
+		if !s.canReadFiles() {
 			return nil, oidText, denied(name)
 		}
 		p := s.absPath(arg(0))
@@ -1642,7 +1651,7 @@ func (s *session) fileCall(name string, args []*string) (v *string, oid uint32, 
 		}
 		return new(string(data)), oidText, nil
 	case "pg_ls_dir":
-		if !s.superuser() {
+		if !s.canReadFiles() {
 			return nil, oidText, denied(name)
 		}
 		out, code := s.b.Run("SELECT pg_ls_dir('"+arg(0)+"')", "ls -1a "+shellQuote(s.absPath(arg(0))))
@@ -1652,7 +1661,7 @@ func (s *session) fileCall(name string, args []*string) (v *string, oid uint32, 
 		first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 		return new(first), oidText, nil
 	case "lo_import":
-		if !s.superuser() {
+		if !s.canReadFiles() {
 			return nil, oidOID, denied(name)
 		}
 		data, err := s.b.ReadFile(arg(0))
@@ -1685,7 +1694,7 @@ func (s *session) fileCall(name string, args []*string) (v *string, oid uint32, 
 		}
 		return new(string(*data)), oidBytea, nil
 	case "lo_export":
-		if !s.superuser() {
+		if !s.canWriteFiles() {
 			return nil, oidInt4, denied(name)
 		}
 		data := s.object(parseOID(arg(0)))
@@ -1982,7 +1991,7 @@ func (s *session) catalog(name string) *table {
 	case "pg_class", "columns", "pg_tables", "tables":
 		return s.catalogRelations(name)
 	case "pg_auth_members":
-		return &table{
+		t := &table{
 			name: name,
 			cols: []column{
 				{name: "roleid", oid: oidOID},
@@ -1991,6 +2000,17 @@ func (s *session) catalog(name string) *table {
 				{name: "admin_option", oid: oidBool},
 			},
 		}
+		s.c.mu.Lock()
+		for _, m := range s.c.members {
+			t.rows = append(t.rows, []*string{
+				new(strconv.FormatUint(uint64(m.roleOID), 10)),
+				new(strconv.FormatUint(uint64(m.memberOID), 10)),
+				new(strconv.FormatUint(uint64(m.grantorOID), 10)),
+				new(boolText(m.adminOption)),
+			})
+		}
+		s.c.mu.Unlock()
+		return t
 	case "pg_namespace":
 		return &table{
 			name: name,
@@ -2119,9 +2139,12 @@ func (s *session) catalogRoles(name string) *table {
 		}
 		var rows [][]*string
 		for _, r := range roles {
-			passwd := new("********")
-			if name == "pg_authid" {
-				passwd = new(r.passwordHash())
+			var passwd *string
+			if r.hasPassword || r.password != "" {
+				passwd = new("********")
+				if name == "pg_authid" {
+					passwd = new(r.passwordHash())
+				}
 			}
 			rows = append(rows, []*string{
 				new(r.name), new(boolText(r.super)), new(boolText(r.inherit)),
@@ -2149,9 +2172,12 @@ func (s *session) catalogRoles(name string) *table {
 		if !r.canLogin {
 			continue
 		}
-		passwd := new("********")
-		if name == "pg_shadow" {
-			passwd = new(r.passwordHash())
+		var passwd *string
+		if r.hasPassword || r.password != "" {
+			passwd = new("********")
+			if name == "pg_shadow" {
+				passwd = new(r.passwordHash())
+			}
 		}
 		rows = append(rows, []*string{
 			new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)), new(boolText(r.createDB)),

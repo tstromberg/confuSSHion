@@ -182,6 +182,9 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "artifacts", "debian"),
 		))
 
+	case "raspios", "dragonflybsd", "unixware", "hurd":
+		addExtraUnixDNSDecoys(dst, info.Name, domain)
+
 	case "freebsd-amd64":
 		cfg := renderSSHConfig(domain, "dr-bastion", "bastion", "freebsd", "ops", 22)
 		putText(dst, "/root/.ssh/config", "root", "wheel", 0o600, cfg)
@@ -320,6 +323,37 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 
 	addDNSAuthorizedKeys(dst, info, domain)
 	addDNSNetrc(dst, info, domain)
+}
+
+func addExtraUnixDNSDecoys(dst map[string]*vfs.Node, persona, domain string) {
+	switch persona {
+	case "raspios":
+		cfg := renderSSHConfig(domain, "lab-bastion", "bastion", "raspios", "pi", 22)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/pi/.ssh/config", "pi", "pi", 0o600, cfg)
+		putText(dst, "/home/pi/.env", "pi", "pi", 0o600, fmt.Sprintf(
+			"# Raspberry Pi telemetry & MQTT bridge\n"+
+				"MQTT_BROKER=mqtts://%s:8883\n"+
+				"DATABASE_URL=postgres://pi_sensors:P1_T3lem_2026!@%s:5432/sensors?sslmode=require\n",
+			dnsHost(domain, "mqtt", "raspios"),
+			dnsHost(domain, "pg-lab", "raspios"),
+		))
+	case "dragonflybsd":
+		cfg := renderSSHConfig(domain, "dfly-bastion", "bastion", "dragonfly", "ops", 22)
+		putText(dst, "/root/.ssh/config", "root", "wheel", 0o600, cfg)
+		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
+		putText(dst, "/home/ops/hammer2-sync.sh", "ops", "ops", 0o755, fmt.Sprintf(
+			"#!/bin/sh\n# Nightly HAMMER2 snapshot sync\nssh ops@%s hammer2 pfs-list\n",
+			dnsHost(domain, "hammer-dr", "dragonfly"),
+		))
+	case "unixware":
+		putText(dst, "/home/ops/.netrc", "ops", "other", 0o600,
+			renderDNSNetrc(domain, "erp-ftp", "unixware", "uw7batch", "Uw7_L3dger_99!", false))
+	case "hurd":
+		cfg := renderSSHConfig(domain, "hurd-buildd", "buildd", "hurd", "gnu", 22)
+		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
+		putText(dst, "/home/gnu/.ssh/config", "gnu", "gnu", 0o600, cfg)
+	}
 }
 
 func addRegionalLinuxDNSDecoys(dst map[string]*vfs.Node, persona, domain string) {

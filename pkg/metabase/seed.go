@@ -37,7 +37,9 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	default:
 	}
 	launcher := webapp.MagicELF
-	if a.windows() {
+	if len(a.JavaMagic) > 0 {
+		launcher = a.JavaMagic
+	} else if a.windows() {
 		launcher = webapp.MagicPE
 	}
 	if _, ok := nodes[webapp.VFSPath(a.Java)]; !ok {
@@ -49,7 +51,9 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	s.Dir(webapp.VFSPath(a.Dir), owner, group, 0o755)
 	s.Dir(webapp.VFSPath(a.join("plugins")), owner, group, 0o755)
 	s.Synthetic(webapp.VFSPath(a.Jar()), owner, group, 0o644, webapp.MagicJar, 291_843_617)
-	s.Synthetic(webapp.VFSPath(a.join("keystore.jks")), owner, group, 0o600, magicJKS, 2_718)
+	if a.servesHTTPS() {
+		s.Synthetic(webapp.VFSPath(a.join("keystore.jks")), owner, group, 0o600, magicJKS, 2_718)
+	}
 	s.MTime = a.Started.Add(-3 * time.Minute)
 	s.Synthetic(webapp.VFSPath(a.join("metabase.db.mv.db")), owner, group, 0o600, magicH2, 7_340_032)
 	s.File(webapp.VFSPath(a.ConfigFile), s.Owner, group, 0o640, a.config())
@@ -70,19 +74,25 @@ func (a *App) config() string {
 	lines := []string{
 		"# Metabase " + Version + " -- managed by ops, see runbook BI-114",
 		"MB_JETTY_HOST=0.0.0.0",
-		"MB_JETTY_PORT=" + strconv.Itoa(HTTPPort),
-		"MB_JETTY_SSL=true",
-		"MB_JETTY_SSL_PORT=" + strconv.Itoa(HTTPSPort),
-		"MB_JETTY_SSL_KEYSTORE=" + a.join("keystore.jks"),
-		"MB_JETTY_SSL_KEYSTORE_PASSWORD=changeit",
+		"MB_JETTY_PORT=" + strconv.Itoa(a.HTTPPort),
+	}
+	if !a.servesHTTPS() {
+		lines = append(lines, "MB_JETTY_SSL=false")
+	} else {
+		lines = append(lines, "MB_JETTY_SSL=true",
+			"MB_JETTY_SSL_PORT="+strconv.Itoa(HTTPSPort),
+			"MB_JETTY_SSL_KEYSTORE="+a.join("keystore.jks"),
+			"MB_JETTY_SSL_KEYSTORE_PASSWORD=changeit")
+	}
+	lines = append(lines,
 		"MB_DB_TYPE=h2",
-		"MB_DB_FILE=" + a.join("metabase.db"),
-		"MB_PLUGINS_DIR=" + a.join("plugins"),
-		"MB_SITE_URL=http://" + a.Hostname,
+		"MB_DB_FILE="+a.join("metabase.db"),
+		"MB_PLUGINS_DIR="+a.join("plugins"),
+		"MB_SITE_URL="+a.siteURL(),
 		"MB_ANON_TRACKING_ENABLED=false",
 		"MB_CHECK_FOR_UPDATES=false",
 		"JAVA_OPTS=-Xms512m -Xmx2g",
-	}
+	)
 	if a.vms() {
 		for i, l := range lines {
 			if c, ok := strings.CutPrefix(l, "# "); ok {
@@ -106,17 +116,16 @@ func (a *App) startupLog() string {
 	}
 	line(0, "metabase.util", "Maximum memory available to JVM: 2.0 GB")
 	line(2*time.Second, "util.encryption", "Saved credentials encryption is DISABLED for this Metabase instance. 🔓")
-	line(5*time.Second, "metabase.core", "\nMetabase "+Version+" (1bb88f5 release-x.46.x) \n\nCopyright © 2023 Metabase, Inc. \n\n"+
+	line(5*time.Second, "metabase.core", "\nMetabase "+releaseLabel+"\n\n"+
 		"Metabase Enterprise Edition extensions are NOT PRESENT.")
 	line(5*time.Second, "metabase.core", "Starting Metabase in STANDALONE mode")
-	line(5*time.Second, "metabase.server", fmt.Sprintf("Launching Embedded Jetty Webserver with config:\n"+
-		" {:port %d, :host \"0.0.0.0\", :ssl-port %d, :keystore %q}\n", HTTPPort, HTTPSPort, a.join("keystore.jks")))
-	line(6*time.Second, "metabase.core", "Starting Metabase version "+Version+" (1bb88f5 release-x.46.x) ...")
+	line(5*time.Second, "metabase.server", fmt.Sprintf("Launching Embedded Jetty Webserver on 0.0.0.0:%d", a.HTTPPort))
+	line(6*time.Second, "metabase.core", "Starting Metabase version "+releaseLabel+" ...")
 	line(6*time.Second, "metabase.core", "System info:\n {\"file.encoding\" \"UTF-8\",\n"+
 		" \"java.runtime.name\" \"OpenJDK Runtime Environment\",\n \"user.name\" \""+a.User+"\"}\n")
 	line(9*time.Second, "metabase.plugins", "Loading plugins in "+a.join("plugins")+"...")
 	line(14*time.Second, "db.setup", "Verifying h2 Database Connection ...")
-	line(15*time.Second, "db.setup", "Successfully verified H2 2.1.214 (2022-06-13) application database connection. ✅")
+	line(15*time.Second, "db.setup", "Successfully verified H2 application database connection. ✅")
 	line(15*time.Second, "db.setup", "Running Database Migrations...")
 	line(17*time.Second, "db.setup", "Database Migrations Current ... ✅")
 	line(21*time.Second, "metabase.task", "Initializing task SyncDatabases 📆")
@@ -134,9 +143,18 @@ func (a *App) seedService(files *webapp.Files) {
 		exec, args = "java", `-Xms512m -Xmx2g "-Dfile.encoding=UTF-8" -jar `+a.Jar()
 	default:
 	}
+	var launchEnv map[string]string
+	if a.Init == webapp.DarwinLaunchAgent {
+		launchEnv = make(map[string]string)
+		for line := range strings.SplitSeq(a.config(), "\n") {
+			if key, value, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(key, "#") {
+				launchEnv[key] = value
+			}
+		}
+	}
 	webapp.Service{
 		Name: "metabase", Description: "Metabase BI server", User: a.User, Group: a.Group, Dir: a.Dir,
 		Exec: exec, Args: args, EnvFile: a.ConfigFile, LogFile: a.LogFile, Match: "metabase.jar",
-		Privileged: true, Init: a.Init,
+		Privileged: a.servesHTTPS(), Init: a.Init, Env: launchEnv,
 	}.Write(files)
 }

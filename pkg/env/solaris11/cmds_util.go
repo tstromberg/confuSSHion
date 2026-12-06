@@ -12,19 +12,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
-
-// cmdNproc implements Solaris 11.2 /usr/bin/nproc (GNU coreutils).
-func (e *Env) cmdNproc(_ context.Context, p *shell.Proc) int {
-	strands := e.Hardware.Strands
-	if strands <= 0 {
-		strands = 8
-	}
-	p.Printf("%d\n", strands)
-	return 0
-}
 
 // cmdStat implements Solaris 11.2 /usr/bin/stat (GNU coreutils), supporting
 // `-c <format>` / `--format` as well as default multi-line output.
@@ -337,6 +328,19 @@ func parsePgrepShortCluster(flags string, opts *pgrepOpts) {
 	}
 }
 
+// NewPgrepCommand returns pgrep, pkill, killall, and pidof over a Linux
+// persona's process table.
+func NewPgrepCommand(procs unixcmd.Procs) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		rows := procs(p)
+		infos := make([]ProcessInfo, len(rows))
+		for i := range rows {
+			infos[i] = ProcessInfo{PID: rows[i].PID, Cmd: rows[i].Cmd, Args: rows[i].Args}
+		}
+		return RunPgrepPkill(p, infos)
+	}
+}
+
 // RunPgrepPkill implements loose POSIX/BSD/GNU pgrep, pkill, and killall
 // semantics against shell background jobs and persona processes without
 // requiring an LLM fallback.
@@ -363,7 +367,7 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 	}
 
 	matched := false
-	seenPID := make(map[int]bool)
+	seenPID := map[int]bool{proc.PID: true} // pgrep never matches itself
 	for _, vp := range shell.ListProcs(proc.Sh.FS) {
 		seenPID[vp.PID] = true
 		if matchPgrepTarget(vp.Cmd, vp.Args, patterns, res, opts) {

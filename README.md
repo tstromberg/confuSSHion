@@ -29,6 +29,10 @@ Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six
 - 🖥️ **OpenVMS V9.2-3** (`openvms`) — `DCL`, `SHOW SYSTEM`
 - 🌐 **DEC ULTRIX V4.5** (`ultrix`) — vintage MIPS RISC
 - 🧿 **ArcaOS 5.1.2** (`arcaos`) — OS/2 lives on: `CMD.EXE` at `[C:\]`, IBM TCP/IP telnetd, kLIBC `bash`
+- 🏢 **SCO UnixWare 7.1.4** (`unixware`) — SVR5 i386 on Compaq ProLiant DL360 G3, `ksh`, `uname -X`, `pkginfo`, `psrinfo`, `memsize`, Veritas VxFS
+- 🍓 **Raspberry Pi OS 12** (`raspios`) — 64-bit Bookworm on Raspberry Pi 5 (`aarch64`), `vcgencmd`, `raspi-config`, `pinctrl`, `i2cdetect`, Pi-hole Docker decoy
+- 🪰 **DragonFly BSD 6.4** (`dragonflybsd`) — `x86_64`, HAMMER2 (`hammer2 pfs-list`), DPorts `pkg`, `disklabel64`, `pf`
+- 🐃 **Debian GNU/Hurd 0.9** (`hurd`) — GNU Mach 1.8 microkernel (`i686-AT386`), Hurd translators (`showtrans`, `settrans`, `fsysopts`, `/servers/*`, `/hurd/*`), SysV init
 
 ## Shenanigans
 
@@ -83,11 +87,28 @@ make deploy-random HOST=my-box
 | `--db` | SQLite path (empty = in-memory) | `""` |
 | `--cache-dir` | Cached OS ISOs & converted base images | OS cache dir |
 | `--http-port` | Local web UI port (`0` disables) | `18080` |
+| `--web-ports` | Extra decoy listeners as `PORT` or `LISTEN:PERSONA` | none |
+| `--web-device-fixtures` | Add opt-in PTZ and GPON response fixtures on shared decoy listeners | off |
 | `--pg-port` | PostgreSQL decoy port (`0` disables) | `0` |
 | `--styx-port` | Styx (9P2000) export decoy port, answered by the `inferno` persona (`0` disables) | `0` |
 | `--auth` | Auth mode (`auto`, `first`, `second`, `third`, `canary`, `pubkey`) | `auto` |
 | `--llm-url` | OpenAI-compatible endpoint (empty disables) | Gemini |
 | `--master-url` | Showcase ingest URL (empty disables) | `bots.atomdrift.org` |
+
+The Next.js decoy advertises 15.2.2 with React 19.0.0 on persona port 3000.
+Monterey macOS includes that profile with Node 20, and Windows uses the
+same limited virtual Node operations. Only the Debian RISC-V and Ubuntu
+deployments model a cloud metadata service.
+
+Metabase emulates only 0.40.4, including the GeoJSON response fixture.
+Existing deployments serve it on persona ports 80/443. The macOS
+workstation serves the same release on its unprivileged persona port 3001.
+Use `--web-ports 3000,3001` on macOS to expose both web applications.
+
+The PTZ and legacy DZS GPON fixtures are available with
+`--web-device-fixtures` on eligible shared listeners. The PTZ fixture models
+the observed protocol without asserting an affected camera firmware version.
+All release banners, files, and process records described here are simulated.
 
 GeoServer 2.25.1 emulation (CVE-2024-36401) is available on all 15 JVM
 personalities: Solaris, Debian, Ubuntu, Fedora, AlmaLinux, Astra Linux,

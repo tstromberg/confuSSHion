@@ -319,6 +319,14 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 			}
 			continue
 		}
+		if sqlLines, ok := formatSQLTermLines(sess, &ev, true); ok {
+			for _, l := range sqlLines {
+				writeCastFrame(w, sec, l.Prompt+l.Text+"\r\n")
+				sec += 0.04
+				lastSec = sec
+			}
+			continue
+		}
 		if ev.Input != "" {
 			writeCastFrame(w, sec, prompt+sanitizeTerminal(ev.Input)+"\r\n")
 		}
@@ -355,6 +363,13 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 			firstPrompt = cPrompt
 			firstCmd = sanitizeOneLine(curlCmd, 76)
 			break
+		}
+		if ev.Kind == "sql" {
+			if entries := parseSQLTranscript(ev); len(entries) > 0 {
+				firstPrompt, _ = psqlPrompt(true)
+				firstCmd = sanitizeOneLine(strings.Join(entries[0].stmtLines, " "), 76)
+				break
+			}
 		}
 		if ev.Kind != "login" && strings.TrimSpace(ev.Input) != "" {
 			firstCmd = sanitizeOneLine(ev.Input, 76)
@@ -1019,6 +1034,12 @@ func formatRawDump(sess *store.Session) string {
 			fmt.Fprintf(&sb, "%s%s\n", cPrompt, curlCmd)
 			if ev.ExitCode != 0 {
 				fmt.Fprintf(&sb, "[exit %d]\n", ev.ExitCode)
+			}
+			continue
+		}
+		if sqlLines, ok := formatSQLTermLines(sess, &ev, true); ok {
+			for _, l := range sqlLines {
+				fmt.Fprintf(&sb, "%s%s\n", l.Prompt, l.Text)
 			}
 			continue
 		}

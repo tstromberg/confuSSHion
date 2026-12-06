@@ -273,36 +273,19 @@ func (s *cmdSession) cmdJava(name string, args []string, stdout, stderr io.Write
 
 // cmdNode is node.exe from the Node.js 22 LTS installer.
 func (s *cmdSession) cmdNode(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		wprintf(stdout, "Welcome to Node.js %s.\r\nType \".help\" for more information.\r\n> ", nodeVersion)
-		return 0
-	}
-	switch args[0] {
-	case "-v", "--version":
-		wprint(stdout, nodeVersion+"\r\n")
-		return 0
-	case "-e", "--eval":
-		return 0
-	case "-p", "--print":
-		wprint(stdout, "undefined\r\n")
-		return 0
-	}
-	vfsPath := winToVFS(s.fsys, s.cwd, args[0])
-	script := vfsToWin(vfsPath)
-	if _, err := s.fsys.Stat(vfsPath); err != nil {
-		wprintf(stderr, "node:internal/modules/cjs/loader:1386\r\n  throw err;\r\n  ^\r\n\r\nError: Cannot find module '%s'\r\n"+
-			"    at Function._resolveFilename (node:internal/modules/cjs/loader:1383:15)\r\n"+
-			"    at node:internal/main/run_main_module:36:49 {\r\n  code: 'MODULE_NOT_FOUND',\r\n  requireStack: []\r\n}\r\n\r\nNode.js %s\r\n",
-			script, nodeVersion)
-		return 1
-	}
-	if len(args) > 1 && args[1] == "start" && strings.HasSuffix(strings.ToLower(script), `\next`) {
-		wprintf(stderr, " ⨯ Failed to start server\r\nError: listen EADDRINUSE: address already in use :::%d\r\n"+
-			"    at Server.setupListenHandle [as _listen2] (node:net:1937:16) {\r\n  code: 'EADDRINUSE',\r\n"+
-			"  errno: -4091,\r\n  syscall: 'listen',\r\n  address: '::',\r\n  port: %d\r\n}\r\n", nextjs.Port, nextjs.Port)
-		return 1
-	}
-	return 0
+	return s.env.next.RunNode(args, &nextjs.NodeRuntime{
+		FS: s.fsys, CWD: vfsToWin(s.cwd), FileMode: 0o666,
+		Stdout: stdout, Stderr: stderr,
+		Resolve: func(p string) string { return winToVFS(s.fsys, s.cwd, p) },
+		LookupEnv: func(key string) (string, bool) {
+			for k, v := range s.envVars {
+				if strings.EqualFold(k, key) {
+					return v, true
+				}
+			}
+			return "", false
+		},
+	})
 }
 
 // cmdHttpd is Apache Lounge's httpd.exe, already running as a service.

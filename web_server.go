@@ -79,15 +79,16 @@ type activeWebPort struct {
 // bound directly by this process are only opened when the active persona
 // serves an application on them and closed when it rotates away.
 type webDecoy struct {
-	h         *holodeck.Holodeck
-	onPackage func(string)
-	tlsCfg    *tls.Config
-	ports     map[int]int           // listen port -> persona port
-	systemd   map[int]net.Listener  // pre-bound sockets (owned for lifetime)
-	active    map[int]activeWebPort // dynamically bound listeners
-	host      string
-	mu        sync.Mutex
-	closed    bool
+	h              *holodeck.Holodeck
+	onPackage      func(string)
+	tlsCfg         *tls.Config
+	ports          map[int]int           // listen port -> persona port
+	systemd        map[int]net.Listener  // pre-bound sockets (owned for lifetime)
+	active         map[int]activeWebPort // dynamically bound listeners
+	deviceFixtures bool
+	host           string
+	mu             sync.Mutex
+	closed         bool
 }
 
 // startWebDecoy serves, on each listen port in ports, whatever web
@@ -97,16 +98,17 @@ type webDecoy struct {
 // serves an application on the mapped persona port. The package URLs of what
 // requests fetch, such as pulled images, go to onPackage if it is set.
 func startWebDecoy(
-	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string, ports map[int]int, lns map[int]net.Listener, certDir string,
+	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string, ports map[int]int, lns map[int]net.Listener, certDir string, deviceFixtures bool,
 ) *webDecoy {
 	wd := &webDecoy{
-		h:         h,
-		onPackage: onPackage,
-		tlsCfg:    personaTLSConfig(h, certDir),
-		host:      host,
-		ports:     maps.Clone(ports),
-		systemd:   maps.Clone(lns),
-		active:    map[int]activeWebPort{},
+		h:              h,
+		onPackage:      onPackage,
+		tlsCfg:         personaTLSConfig(h, certDir),
+		host:           host,
+		ports:          maps.Clone(ports),
+		systemd:        maps.Clone(lns),
+		active:         map[int]activeWebPort{},
+		deviceFixtures: deviceFixtures,
 	}
 	for _, listen := range slices.Sorted(maps.Keys(wd.ports)) {
 		ln := wd.systemd[listen]
@@ -116,7 +118,7 @@ func startWebDecoy(
 		personaPort := wd.ports[listen]
 		go func() {
 			log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), personaPort)
-			srv := &webtrap.Server{Runner: h, OnPackage: onPackage, Port: personaPort}
+			srv := &webtrap.Server{Runner: h, OnPackage: onPackage, Port: personaPort, DeviceFixtures: wd.deviceFixtures}
 			if err := srv.Serve(ctx, ln, wd.tlsCfg); err != nil {
 				log.Printf("web decoy on %s: %v", ln.Addr(), err)
 			}
@@ -174,7 +176,7 @@ func (wd *webDecoy) syncPersona(ctx context.Context, persona env.Persona) {
 			go func() {
 				defer close(done)
 				log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), personaPort)
-				srv := &webtrap.Server{Runner: wd.h, OnPackage: wd.onPackage, Port: personaPort}
+				srv := &webtrap.Server{Runner: wd.h, OnPackage: wd.onPackage, Port: personaPort, DeviceFixtures: wd.deviceFixtures}
 				if err := srv.Serve(portCtx, ln, wd.tlsCfg); err != nil {
 					log.Printf("web decoy on %s: %v", ln.Addr(), err)
 				}

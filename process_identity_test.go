@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
@@ -25,10 +28,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -142,6 +147,22 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 			wantPsAFE: "PID", wantPsAux: "%CPU", checkWho: true,
 		},
 		{
+			name: "unixware", p: mustNew(unixware.New(nil, unixware.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "rtpm", wantTop: "Real-Time Performance Monitor", checkWho: true,
+		},
+		{
+			name: "raspios", p: mustNew(raspios.New(nil, raspios.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
+			name: "dragonflybsd", p: mustNew(dragonflybsd.New(nil, dragonflybsd.Config{})), wantUser: "deploy",
+			wantPsAFE: "PID", wantPsAux: "%CPU", topCmd: "top -b", wantTop: "USERNAME", checkWho: true,
+		},
+		{
+			name: "hurd", p: mustNew(hurd.New(nil, hurd.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
+		},
+		{
 			name: "haiku", p: mustNew(haiku.New(nil, haiku.Config{})), wantUser: "deploy",
 			wantPsAFE: "Team", wantPsAux: "Team", topCmd: "top", wantTop: "Total CPU:", checkWho: true,
 		},
@@ -193,8 +214,13 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 				t.Errorf("id = %q, want (%s)", got, c.wantUser)
 			}
 			if c.checkWho {
-				if got := run("who"); !strings.Contains(got, c.wantUser) {
-					t.Errorf("who = %q, want %q", got, c.wantUser)
+				// utmp records only pty logins, so who lists an interactive session.
+				outBuf.Reset()
+				errBuf.Reset()
+				sh.TTY = nopTTY{}
+				sh.Run(t.Context(), "who")
+				if got := outBuf.String(); sh.Status != 0 || !strings.Contains(got, c.wantUser) {
+					t.Errorf("interactive who = (%d, %q), want %q", sh.Status, got, c.wantUser)
 				}
 			}
 			if got := run("ps -afe"); !strings.Contains(got, c.wantPsAFE) {
@@ -374,3 +400,10 @@ func TestRenamedAndCopiedNativeToolsWorkAcrossRestarts(t *testing.T) {
 		t.Errorf("overwritten /tmp/dl: err=%v out=%q stderr=%q, want custom-ok", runErr, outScript, errScript)
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

@@ -74,11 +74,45 @@ type client struct {
 	objects   map[uint32][]byte
 	functions map[string]string // name to C symbol, or "program:" and a command
 	roles     map[string]*pgRole
+	members   []pgRoleMember
 	databases []*pgDB
 	used      int // bytes of rows and large objects, against maxClientState
 	nextOID   uint32
 	demoted   bool // ALTER ROLE postgres NOSUPERUSER
 	mu        sync.Mutex
+}
+
+type pgRoleMember struct {
+	roleOID     uint32
+	memberOID   uint32
+	grantorOID  uint32
+	adminOption bool
+}
+
+type predefinedRole struct {
+	name     string
+	oid      uint32
+	minMajor int
+}
+
+// predefinedRoles are PostgreSQL's built-in non-login system roles with their
+// catalog OIDs and the major version that introduced each.
+var predefinedRoles = []predefinedRole{
+	{"pg_monitor", 3373, 10},
+	{"pg_read_all_settings", 3374, 10},
+	{"pg_read_all_stats", 3375, 10},
+	{"pg_stat_scan_tables", 3377, 10},
+	{"pg_signal_backend", 4200, 10},
+	{"pg_checkpoint", 4544, 15},
+	{"pg_use_reserved_connections", 4550, 16},
+	{"pg_read_server_files", 4569, 11},
+	{"pg_write_server_files", 4570, 11},
+	{"pg_execute_server_program", 4571, 11},
+	{"pg_database_owner", 6171, 14},
+	{"pg_read_all_data", 6181, 14},
+	{"pg_write_all_data", 6182, 14},
+	{"pg_create_subscription", 6304, 16},
+	{"pg_maintain", 6337, 17},
 }
 
 type pgRole struct {
@@ -151,6 +185,18 @@ func (i *Instance) client(ip string) *client {
 				},
 			},
 			nextOID: 16_400,
+		}
+		for _, pr := range predefinedRoles {
+			if i.Major >= pr.minMajor {
+				c.roles[pr.name] = &pgRole{
+					name: pr.name, oid: pr.oid, connLimit: -1, inherit: true,
+				}
+			}
+		}
+		if i.Major >= 10 {
+			for _, roleOID := range []uint32{3374, 3375, 3377} {
+				c.members = append(c.members, pgRoleMember{roleOID: roleOID, memberOID: 3373, grantorOID: 10})
+			}
 		}
 		baseOIDs := []uint32{5, 1, 4, 16_384}
 		for n, db := range i.databases() {
@@ -364,6 +410,32 @@ func seedAppTables(db string) map[string]*table {
 				[][]string{
 					{"1", "1", "ops", "2026-11-28 14:20:00+00"},
 					{"2", "2", "ops", "2026-12-01 09:45:00+00"},
+				}),
+		}
+	case "kccdb":
+		return map[string]*table{
+			"nodes": makeSeedTable("nodes",
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "hostname", oid: oidText},
+					{name: "ip_addr", oid: oidText},
+					{name: "sector", oid: oidText},
+				},
+				[][]string{
+					{"1", "kcc-ntp01", "10.76.1.10", "KCC-1"},
+					{"2", "kcc-repo01", "10.76.1.20", "KCC-2"},
+					{"3", "kcc-mail01", "10.76.1.25", "KCC-2"},
+				}),
+			"sync_log": makeSeedTable("sync_log",
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "node_id", oid: oidInt4},
+					{name: "status", oid: oidText},
+					{name: "recorded_at", oid: oidTstz},
+				},
+				[][]string{
+					{"1", "2", "ok", "2026-12-01 03:00:14+09"},
+					{"2", "3", "ok", "2026-12-04 02:00:08+09"},
 				}),
 		}
 	default:

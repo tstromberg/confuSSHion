@@ -63,18 +63,19 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
-		Started:     e.BootTime.Add(44 * time.Second),
-		Account:     webapp.Account{Name: "portal", UID: 994, GID: 994, GECOS: "Model Registry Portal", Shell: "/usr/sbin/nologin"},
-		Hostname:    e.Config.Hostname,
-		Title:       "Model Registry Portal",
-		Name:        "portal",
-		Dir:         "/srv/portal",
-		Node:        "/usr/bin/node",
-		NodeVersion: "v22.21.1",
-		Comm:        "next-server (v1",
-		LogFile:     "/var/log/portal/next.log",
-		PID:         nextPID,
-		Init:        webapp.Systemd,
+		CloudMetadata: true,
+		Started:       e.BootTime.Add(44 * time.Second),
+		Account:       webapp.Account{Name: "portal", UID: 994, GID: 994, GECOS: "Model Registry Portal", Shell: "/usr/sbin/nologin"},
+		Hostname:      e.Config.Hostname,
+		Title:         "Model Registry Portal",
+		Name:          "portal",
+		Dir:           "/srv/portal",
+		Node:          "/usr/bin/node",
+		NodeVersion:   "v22.21.1",
+		Comm:          "next-server (v1",
+		LogFile:       "/var/log/portal/next.log",
+		PID:           nextPID,
+		Init:          webapp.Systemd,
 	})
 	e.next.Seed(nodes, e.BootTime.AddDate(0, 0, -61))
 

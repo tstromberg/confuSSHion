@@ -254,7 +254,9 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "astra"}, "/var/backups", true)
 	case "debian-riscv":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "debian"}, "/srv/build", false)
-	case "freebsd-amd64":
+	case "raspios":
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "pi", []string{"pi", "ops"}, "/home/pi/scripts", false)
+	case "dragonflybsd", "freebsd-amd64":
 		addFreeBSDWebDAVDecoys(dst, info.Base, cfg)
 	case "openbsd-arm64":
 		addOpenBSDWebDAVDecoys(dst, cfg)

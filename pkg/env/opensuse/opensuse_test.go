@@ -3,10 +3,12 @@ package opensuse
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -85,3 +87,55 @@ func TestOpenSUSECheckELFAndPrompt(t *testing.T) {
 		t.Errorf("unexpected banner:\n%s", banner)
 	}
 }
+
+func TestOpenSUSESharedCommands(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	jump := env.SubnetJumpIP(e.Config.IPv4, "10.52.14.2")
+
+	cases := []struct{ cmd, want string }{
+		{"uname -p", "x86_64\n"},
+		{"uptime -V", "uptime from procps-ng 3.3.17\n"},
+		{"w", " 0 users,  load average: 0.11, 0.14, 0.12\nUSER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n"},
+		{"who", ""},
+	}
+	for _, tc := range cases {
+		outBuf.Reset()
+		errBuf.Reset()
+		code := sh.RunCommand(context.Background(), tc.cmd)
+		if code != 0 || !strings.HasSuffix(outBuf.String(), tc.want) || (tc.want == "" && outBuf.Len() > 0) {
+			t.Errorf("%q: code=%d stdout=%q stderr=%q want suffix %q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
+		}
+	}
+	outBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "vmstat"); code != 0 || strings.Contains(outBuf.String(), " gu") {
+		t.Errorf("vmstat: code=%d stdout=%q, want procps-ng 3.3 columns", code, outBuf.String())
+	}
+
+	// utmp records only pty sessions: w and who see an interactive login.
+	sh.TTY = nopTTY{}
+	for _, cmd := range []string{"w", "who"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		sh.Run(t.Context(), cmd)
+		if stdout := outBuf.String(); sh.Status != 0 || errBuf.Len() > 0 ||
+			!strings.Contains(stdout, "root     pts/0") || !strings.Contains(stdout, jump) {
+			t.Errorf("interactive %s: code=%d stdout=%q stderr=%q", cmd, sh.Status, stdout, errBuf.String())
+		}
+	}
+}
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

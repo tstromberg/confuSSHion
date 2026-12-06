@@ -2,6 +2,7 @@ package openbsdarm64
 
 import (
 	"bytes"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -26,6 +27,17 @@ func newTestEnv(t *testing.T) *Env {
 
 func runShell(t *testing.T, e *Env, user, cmd string) (stdout, stderr string, code int) {
 	t.Helper()
+	return run(t, e, user, cmd, false)
+}
+
+// runInteractive runs cmd as if typed at a login shell's pty.
+func runInteractive(t *testing.T, e *Env, user, cmd string) (stdout, stderr string, code int) {
+	t.Helper()
+	return run(t, e, user, cmd, true)
+}
+
+func run(t *testing.T, e *Env, user, cmd string, interactive bool) (stdout, stderr string, code int) {
+	t.Helper()
 	usr, _ := e.LookupPersonaUser(user)
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
 	sh := shell.New(fsys, 1200, usr.Home, e.InitialEnv(usr.Name))
@@ -34,9 +46,21 @@ func runShell(t *testing.T, e *Env, user, cmd string) (stdout, stderr string, co
 	sh.Stdout = &outBuf
 	sh.Stderr = &errBuf
 	sh.Cmds = e.Commands()
-	exitCode := sh.RunCommand(t.Context(), cmd)
-	return outBuf.String(), errBuf.String(), exitCode
+	if !interactive {
+		code = sh.RunCommand(t.Context(), cmd)
+		return outBuf.String(), errBuf.String(), code
+	}
+	sh.TTY = nopTTY{}
+	sh.Run(t.Context(), cmd)
+	return outBuf.String(), errBuf.String(), sh.Status
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}
 
 func TestOpenBSDArm64PersonaAndCommands(t *testing.T) {
 	e := newTestEnv(t)
@@ -65,6 +89,9 @@ func TestOpenBSDArm64PersonaAndCommands(t *testing.T) {
 		{"df", "root", "df -h", "/dev/sd0a", "", 0},
 		{"doas nonroot", "ops", "doas id", "", "Authentication failed", 1},
 		{"file ksh", "root", "file /bin/ksh", "AArch64", "", 0},
+		{"uptime", "root", "uptime", " 0 users, load averages: 0.05, 0.07, 0.04\n", "", 0},
+		{"uptime bad flag", "root", "uptime -p", "", "uptime: unknown option -- p\nusage: uptime", 1},
+		{"su", "ops", "su", "", "Sorry", 1},
 	}
 
 	for _, tc := range tests {
@@ -275,10 +302,21 @@ func TestOpenBSDLoginBannerAndMOTD(t *testing.T) {
 	if banner != wantPrefix+e.MOTD {
 		t.Errorf("LoginBanner = %q, want %q", banner, wantPrefix+e.MOTD)
 	}
-	for _, cmd := range []string{"who", "w", "last"} {
-		out, _, code := runShell(t, e, "ops", cmd)
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	if out, _, code := runShell(t, e, "ops", "last"); code != 0 || !strings.Contains(out, "172.16.20.2") {
+		t.Errorf("last code=%d out=%q, want 172.16.20.2", code, out)
+	}
+	if out, _, code := runShell(t, e, "ops", "who"); code != 0 || out != "" {
+		t.Errorf("non-interactive who code=%d out=%q, want empty", code, out)
+	}
+	if out, _, code := runShell(t, e, "ops", "w"); code != 0 || strings.Contains(out, "172.16.20.2") || !strings.Contains(out, " 0 users,") {
+		t.Errorf("non-interactive w code=%d out=%q, want 0 users and no session", code, out)
+	}
+	for _, cmd := range []string{"who", "w"} {
+		out, _, code := runInteractive(t, e, "ops", cmd)
 		if code != 0 || !strings.Contains(out, "172.16.20.2") {
-			t.Errorf("%s code=%d out=%q, want 172.16.20.2", cmd, code, out)
+			t.Errorf("interactive %s code=%d out=%q, want 172.16.20.2", cmd, code, out)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -23,6 +24,12 @@ func (e *Env) Commands() map[string]shell.Command {
 		for _, p := range paths {
 			cmds[p] = fn
 		}
+	}
+
+	h := e.host()
+	mem := unixcmd.Memory{
+		TotalKB: memTotalKB, FreeKB: 54410200, SharedKB: 22528, BuffersKB: 284120, CachedKB: 6824400,
+		AvailableKB: 61518720, SwapTotalKB: 16777212, SwapFreeKB: 16777212,
 	}
 
 	portable := solaris11.PortableCommands()
@@ -42,14 +49,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
-	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
-	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
-	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
+	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
+	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
-	reg(cmdNproc, "/usr/bin/nproc", "/bin/nproc")
-	reg(cmdLscpu, "/usr/bin/lscpu", "/bin/lscpu")
+	reg(unixcmd.Nproc(cpuCores), "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
-	reg(cmdLspci, "/usr/bin/lspci", "/bin/lspci")
+	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
 	reg(cmdFdisk, "/usr/bin/fdisk", "/usr/sbin/fdisk", "/sbin/fdisk")
 	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
@@ -60,21 +67,22 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
-	reg(cmdDmidecode, "/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
+	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.2", Manufacturer: "Aquarius", Product: "Aquarius Server T50 D112CF"}),
+		"/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
 	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(cmdFree, "/usr/bin/free", "/bin/free")
-	reg(cmdVmstat, "/usr/bin/vmstat", "/bin/vmstat")
-	reg(e.cmdUptime, "/usr/bin/uptime", "/bin/uptime")
-	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
-	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
-	reg(e.cmdTop, "/usr/bin/top", "/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
+	reg(unixcmd.Dmesg(dmesgLines), "/usr/bin/dmesg", "/bin/dmesg")
+	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
+	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
+	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
-	reg(e.cmdW, "/usr/bin/w", "/bin/w")
-	reg(e.cmdWho, "/usr/bin/who", "/bin/who")
+	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
+	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
-	reg(e.cmdID, "/usr/bin/id", "/bin/id")
+	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
 
@@ -148,9 +156,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/bin/groupadd", "/usr/sbin/groupadd", "/sbin/groupadd",
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(cmdSu, "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
-	reg(cmdPower, "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
+	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
@@ -165,139 +173,27 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
 	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/sbin/httpd")
-	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
 
-func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
-	var showS, showN, showR, showV, showM, showP, showI, showO bool
-	anyFlag := false
-	endOpts := false
-	for _, arg := range proc.Args[1:] {
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
-			proc.Errorf("uname: extra operand '%s'\nTry 'uname --help' for more information.", arg)
-			return 1
-		}
-		if strings.HasPrefix(arg, "--") {
-			anyFlag = true
-			switch arg {
-			case "--all":
-				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
-			case "--kernel-name":
-				showS = true
-			case "--nodename":
-				showN = true
-			case "--kernel-release":
-				showR = true
-			case "--kernel-version":
-				showV = true
-			case "--machine":
-				showM = true
-			case "--processor":
-				showP = true
-			case "--hardware-platform":
-				showI = true
-			case "--operating-system":
-				showO = true
-			default:
-				proc.Errorf("uname: unrecognized option '%s'\nTry 'uname --help' for more information.", arg)
-				return 1
-			}
-			continue
-		}
-		for _, ch := range arg[1:] {
-			anyFlag = true
-			switch ch {
-			case 'a':
-				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
-			case 's':
-				showS = true
-			case 'n':
-				showN = true
-			case 'r':
-				showR = true
-			case 'v':
-				showV = true
-			case 'm':
-				showM = true
-			case 'p':
-				showP = true
-			case 'i':
-				showI = true
-			case 'o':
-				showO = true
-			default:
-				proc.Errorf("uname: invalid option -- '%c'\nTry 'uname --help' for more information.", ch)
-				return 1
-			}
-		}
-	}
-	if !anyFlag {
-		showS = true
-	}
-	var parts []string
-	if showS {
-		parts = append(parts, "Linux")
-	}
-	if showN {
-		parts = append(parts, e.Config.Hostname)
-	}
-	if showR {
-		parts = append(parts, kernelRelease)
-	}
-	if showV {
-		parts = append(parts, kernelVersion)
-	}
-	if showM {
-		parts = append(parts, "x86_64")
-	}
-	if showP && !showM {
-		parts = append(parts, "x86_64")
-	}
-	if showI && !showM && !showP {
-		parts = append(parts, "x86_64")
-	}
-	if showO {
-		parts = append(parts, "GNU/Linux")
-	}
-	proc.Printf("%s\n", strings.Join(parts, " "))
-	return 0
-}
-
-func cmdArch(_ context.Context, p *shell.Proc) int   { p.Printf("x86_64\n"); return 0 }
 func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("160a143e\n"); return 0 }
-func cmdNproc(_ context.Context, p *shell.Proc) int  { p.Printf("%d\n", cpuCores); return 0 }
 
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-f") {
-		p.Printf("%s.%s\n", e.Config.Hostname, e.Config.Domain)
-		return 0
-	}
-	p.Printf("%s\n", e.Config.Hostname)
-	return 0
-}
-
-func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	debianriscv.PrintLscpu(p, []string{
-		"Architecture:             x86_64",
-		"  CPU op-mode(s):         32-bit, 64-bit",
-		"  Byte Order:             Little Endian",
-		fmt.Sprintf("CPU(s):                   %d", cpuCores),
-		fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
-		"Vendor ID:                GenuineIntel",
-		fmt.Sprintf("  Model name:             %s", cpuModelName),
-		"    CPU family:           6",
-		"    Model:                106",
-		"    Thread(s) per core:   1",
-		fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
-		"    Socket(s):            1",
-		"    BogoMIPS:             4200.00",
-	})
-	return 0
+// lscpuLines is lscpu's output on this machine.
+var lscpuLines = []string{
+	"Architecture:             x86_64",
+	"  CPU op-mode(s):         32-bit, 64-bit",
+	"  Byte Order:             Little Endian",
+	fmt.Sprintf("CPU(s):                   %d", cpuCores),
+	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
+	"Vendor ID:                GenuineIntel",
+	fmt.Sprintf("  Model name:             %s", cpuModelName),
+	"    CPU family:           6",
+	"    Model:                106",
+	"    Thread(s) per core:   1",
+	fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
+	"    Socket(s):            1",
+	"    BogoMIPS:             4200.00",
 }
 
 func astraDisks() []debianriscv.DiskDevice {
@@ -438,56 +334,6 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdLspci(_ context.Context, proc *shell.Proc) int {
-	var numeric, both, verbose, kernel bool
-	for _, arg := range proc.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if strings.Contains(arg, "nn") {
-			both = true
-		} else if strings.Contains(arg, "n") {
-			numeric = true
-		}
-		if strings.Contains(arg, "v") {
-			verbose = true
-		}
-		if strings.Contains(arg, "k") {
-			kernel = true
-		}
-	}
-	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
-		{"00:00.0", "Host bridge", "0600", "Intel Corporation Ice Lake-SP Host Bridge", "8086:09a2", ""},
-		{"01:00.0", "Non-Volatile memory controller", "0108", "Samsung Electronics Co Ltd NVMe SSD Controller PM9A3", "144d:a80a", "nvme"},
-		{"02:00.0", "VGA compatible controller", "0300", "ASPEED Technology, Inc. ASPEED Graphics Family (rev 41)", "1a03:2000", "ast"},
-		{"03:00.0", "Ethernet controller", "0200", "Intel Corporation Ethernet Controller X710 for 10GbE SFP+", "8086:1572", "i40e"},
-	}
-	for _, dev := range devs {
-		switch {
-		case both:
-			proc.Printf("%s %s [%s]: %s [%s]\n", dev.slot, dev.cls, dev.clsID, dev.desc, dev.vid)
-		case numeric:
-			proc.Printf("%s %s: %s\n", dev.slot, dev.clsID, dev.vid)
-		default:
-			proc.Printf("%s %s: %s\n", dev.slot, dev.cls, dev.desc)
-		}
-		if (verbose || kernel) && dev.drv != "" {
-			proc.Printf("\tKernel driver in use: %s\n", dev.drv)
-			proc.Printf("\tKernel modules: %s\n", dev.drv)
-		}
-	}
-	return 0
-}
-
-func cmdDmidecode(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("/sys/firmware/dmi/tables/smbios_entry_point: Permission denied")
-		return 1
-	}
-	p.Printf("# dmidecode 3.2\nSystem Information\n\tManufacturer: Aquarius\n\tProduct Name: Aquarius Server T50 D112CF\n")
-	return 0
-}
-
 func cmdFree(_ context.Context, p *shell.Proc) int {
 	var human, bytes, mega, giga bool
 	for _, arg := range p.Args[1:] {
@@ -527,69 +373,29 @@ func cmdFree(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	dur := max(now.Sub(e.BootTime), time.Minute)
-	for _, arg := range p.Args[1:] {
-		if arg == "-p" || arg == "--pretty" {
-			p.Printf("%s\n", debianriscv.FormatPrettyUptime(dur))
-			return 0
-		}
-		if arg == "-s" || arg == "--since" {
-			p.Printf("%s\n", e.BootTime.Format("2006-01-02 15:04:05"))
-			return 0
-		}
-	}
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.10, 0.13, 0.11\n",
-		now.In(mskZone).Format("15:04:05"), days, hours, mins)
-	return 0
-}
-
-func cmdDmesg(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("dmesg: read kernel buffer failed: Operation not permitted")
-		return 1
-	}
-	p.Printf("[    0.000000] %s\n", kernelBuildLine)
-	p.Printf("[    0.000000] DMI: Aquarius Aquarius Server T50 D112CF/AQMB-T50-D112, BIOS AQ-T50-2.18.0 03/22/2024\n")
-	p.Printf("[    0.912400] parsec: PARSEC LSM initialized (MAC=1, MIC=63, Smolensk mode)\n")
-	p.Printf("[    1.451200] nvme0: pci function 0000:01:00.0\n")
-	p.Printf("[    1.464100]  nvme0n1: p1 p2 p3\n")
-	p.Printf("[    1.812400] i40e 0000:03:00.0 ens192: NIC Link is Up, 10 Gbps Full Duplex\n")
-	return 0
-}
-
-type procRow struct {
-	user, tty, stat, cmd, args string
-	pid, ppid, vsz, rss        int
-}
-
-func (e *Env) procList(p *shell.Proc) []procRow {
-	rows := []procRow{
+func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	rows := []unixcmd.Proc{
 		{
-			pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 24640, rss: 14280,
-			cmd: "systemd", args: "/lib/systemd/systemd --system --deserialize 24",
+			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 24640, RSSKB: 14280,
+			Cmd: "systemd", Args: "/lib/systemd/systemd --system --deserialize 24",
 		},
 		{
-			pid: 426, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 42810, rss: 11420,
-			cmd: "systemd-journald", args: "/lib/systemd/systemd-journald",
+			PID: 426, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 42810, RSSKB: 11420,
+			Cmd: "systemd-journald", Args: "/lib/systemd/systemd-journald",
 		},
 		{
-			pid: 742, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 38400, rss: 7120,
-			cmd: "parsec-audit", args: "/usr/sbin/parsec-audit --foreground",
+			PID: 742, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 38400, RSSKB: 7120,
+			Cmd: "parsec-audit", Args: "/usr/sbin/parsec-audit --foreground",
 		},
 		{
-			pid: 768, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 16420, rss: 2940,
-			cmd: "pcscd", args: "/usr/sbin/pcscd --foreground --auto-exit",
+			PID: 768, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 16420, RSSKB: 2940,
+			Cmd: "pcscd", Args: "/usr/sbin/pcscd --foreground --auto-exit",
 		},
-		{pid: 842, ppid: 1, user: "_chrony", tty: "?", stat: "S", vsz: 19240, rss: 3820, cmd: "chronyd", args: "/usr/sbin/chronyd -F -1"},
-		{pid: 886, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 7120, rss: 3040, cmd: "cron", args: "/usr/sbin/cron -f"},
+		{PID: 842, PPID: 1, User: "_chrony", TTY: "?", Stat: "S", VSZKB: 19240, RSSKB: 3820, Cmd: "chronyd", Args: "/usr/sbin/chronyd -F -1"},
+		{PID: 886, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7120, RSSKB: 3040, Cmd: "cron", Args: "/usr/sbin/cron -f"},
 		{
-			pid: 914, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 16840, rss: 8920,
-			cmd: "sshd", args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+			PID: 914, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 16840, RSSKB: 8920,
+			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
 	}
 	ds := e.webDaemons()
@@ -605,106 +411,27 @@ func (e *Env) procList(p *shell.Proc) []procRow {
 			stat = "Ss"
 		default:
 		}
-		rows = append(rows, procRow{
-			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: stat, vsz: d.VSZKB, rss: d.RSSKB, cmd: d.Comm, args: d.Args,
+		rows = append(rows, unixcmd.Proc{
+			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, VSZKB: d.VSZKB, RSSKB: d.RSSKB, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, procRow{
-			pid: vp.PID, ppid: vp.PPID, user: vp.User, tty: "?", stat: "Ssl",
-			vsz: 65536, rss: 24576, cmd: vp.Cmd, args: vp.Args,
+		rows = append(rows, unixcmd.Proc{
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
+			VSZKB: 65536, RSSKB: 24576, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
 	rows = append(rows,
-		procRow{pid: p.Sh.PID, ppid: 914, user: p.Sh.FS.User, tty: "pts/0", stat: "Ss", vsz: 8640, rss: 4210, cmd: "bash", args: "-bash"},
-		procRow{
-			pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, tty: "pts/0", stat: "R+",
-			vsz: 7340, rss: 3220, cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
+		unixcmd.Proc{
+			PID: p.Sh.PID, PPID: 914, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+			VSZKB: 8640, RSSKB: 4210, Cmd: "bash", Args: "-bash",
+		},
+		unixcmd.Proc{
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+",
+			VSZKB: 7340, RSSKB: 3220, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)
 	return rows
-}
-
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	boot := e.BootTime.Format("Jan02")
-	aux, full := false, false
-	for _, arg := range p.Args[1:] {
-		clean := strings.TrimPrefix(arg, "-")
-		if strings.Contains(clean, "u") {
-			aux = true
-		}
-		if strings.ContainsAny(clean, "feA") {
-			full = true
-		}
-	}
-	if aux {
-		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
-			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for _, pr := range e.procList(p) {
-			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:01 %s\n",
-				pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
-		}
-		return 0
-	}
-	if full || len(p.Args) > 1 {
-		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
-		for _, pr := range e.procList(p) {
-			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, pr.ppid, boot, pr.tty, pr.args)
-		}
-		return 0
-	}
-	p.Printf("%5s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
-	p.Printf("%5d %-8s 00:00:00 bash\n", p.Sh.PID, "pts/0")
-	p.Printf("%5d %-8s 00:00:00 ps\n", p.PID, "pts/0")
-	return 0
-}
-
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	if !debianriscv.CheckTopTTY(p) {
-		return 1
-	}
-	rows := e.procList(p)
-	p.Printf("top - %s up 34 days,  1 user,  load average: 0.10, 0.13, 0.11\n", time.Now().In(mskZone).Format("15:04:05"))
-	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
-	p.Printf("%%Cpu(s):  0.5 us,  0.2 sy,  0.0 ni, 99.3 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
-	p.Printf("MiB Mem :  64145.8 total,  53135.0 free,   4068.9 used,   6941.9 buff/cache\n")
-	p.Printf("MiB Swap:  16384.0 total,  16384.0 free,      0.0 used.  60076.9 avail Mem\n\n")
-	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
-	for _, pr := range rows {
-		p.Printf("%7d %-9s 20   0 %7d %6d %6d S   0.0  0.1   0:01.08 %s\n",
-			pr.pid, pr.user, pr.vsz, pr.rss, pr.rss/2, pr.cmd)
-	}
-	return 0
-}
-
-func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := e.procList(p)
-	procs := make([]solaris11.ProcessInfo, len(rows))
-	for i, r := range rows {
-		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
-	}
-	return solaris11.RunPgrepPkill(p, procs)
-}
-
-func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	_ = e.cmdUptime(context.Background(), p) //nolint:contextcheck // pure print helper
-	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.02s  0.00s w\n",
-		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2"), time.Now().In(mskZone).Format("15:04"))
-	return 0
-}
-
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0        %s (%s)\n",
-		p.Sh.FS.User, time.Now().In(mskZone).Format("2006-01-02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2"))
-	return 0
-}
-
-func cmdVmstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------\n")
-	p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu\n")
-	p.Printf(" 1  0      0 54410200 284120 6824400    0    0     1     2   41  109  0  0 99  0  0  0\n")
-	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
@@ -720,13 +447,6 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
 		kernelRelease, e.BootTime.In(mskZone).Format("Mon Jan _2 15:04"), e.BootTime.In(mskZone).Format("Mon Jan _2 15:04:05 2006"))
 	return 0
-}
-
-func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	return shell.RunID(p, func(name string) shell.IDInfo {
-		usr, _ := e.LookupPersonaUser(name)
-		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
-	})
 }
 
 func cmdApt(_ context.Context, p *shell.Proc) int {
@@ -972,22 +692,50 @@ func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "passwd: password updated successfully")
 }
 
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("su: Authentication failure")
-	return 1
-}
-
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
 
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
+var pciDevices = []unixcmd.PCIDevice{
+	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Intel Corporation Ice Lake-SP Host Bridge", ID: "8086:09a2"},
+	{
+		Slot: "01:00.0", Class: "Non-Volatile memory controller", ClassID: "0108",
+		Desc: "Samsung Electronics Co Ltd NVMe SSD Controller PM9A3", ID: "144d:a80a", Driver: "nvme",
+	},
+	{
+		Slot: "02:00.0", Class: "VGA compatible controller", ClassID: "0300",
+		Desc: "ASPEED Technology, Inc. ASPEED Graphics Family (rev 41)", ID: "1a03:2000", Driver: "ast",
+	},
+	{
+		Slot: "03:00.0", Class: "Ethernet controller", ClassID: "0200",
+		Desc: "Intel Corporation Ethernet Controller X710 for 10GbE SFP+", ID: "8086:1572", Driver: "i40e",
+	},
 }
 
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	if e.OnOutbound != nil {
-		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
+var dmesgLines = []string{
+	"[    0.000000] " + kernelBuildLine,
+	"[    0.000000] DMI: Aquarius Aquarius Server T50 D112CF/AQMB-T50-D112, BIOS AQ-T50-2.18.0 03/22/2024",
+	"[    0.912400] parsec: PARSEC LSM initialized (MAC=1, MIC=63, Smolensk mode)",
+	"[    1.451200] nvme0: pci function 0000:01:00.0",
+	"[    1.464100]  nvme0n1: p1 p2 p3",
+	"[    1.812400] i40e 0000:03:00.0 ens192: NIC Link is Up, 10 Gbps Full Duplex",
+}
+
+// host describes this machine to the shared Unix commands. Astra Linux SE
+// 1.7 is built on Debian 10, whose coreutils leave uname -p and -i unknown
+// and whose procps-ng is 3.3.15.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.Linux,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		Kernel: unixcmd.Kernel{
+			Name: "Linux", Release: kernelRelease, Version: kernelVersion, Machine: "x86_64", OS: "GNU/Linux",
+		},
+		Boot:      e.BootTime,
+		Zone:      mskZone,
+		Load:      [3]float64{0.10, 0.13, 0.11},
+		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2"),
+		Procps:    "3.3.15",
+		Coreutils: "8.30",
+		Addrs:     []string{e.Config.IPv4},
 	}
-	p.Errorf("%s: connect to host: Network is unreachable", path.Base(p.Args[0]))
-	return 1
 }

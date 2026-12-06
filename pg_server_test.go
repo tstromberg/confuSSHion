@@ -155,6 +155,7 @@ func TestPGDecoy(t *testing.T) {
 		t.Errorf("auth attempts = %+v", attempts)
 	}
 	var transcript string
+	var sqlSession *store.Session
 	for _, s := range sessions {
 		events, err := st.ListEvents(ctx, s.SID)
 		if err != nil {
@@ -163,11 +164,15 @@ func TestPGDecoy(t *testing.T) {
 		for _, ev := range events {
 			if ev.Kind == "sql" && strings.Contains(ev.Output, "-- COPY 1") {
 				transcript = ev.Output
+				sqlSession = s
 			}
 		}
 	}
 	if !strings.Contains(transcript, "COPY abroxu FROM PROGRAM 'id';") || !strings.Contains(transcript, "-- SELECT 1") {
 		t.Errorf("no SQL transcript among %d sessions; last = %q", len(sessions), transcript)
+	}
+	if sqlSession == nil || sqlSession.Password != "postgres" || sqlSession.RXBytes <= 0 || sqlSession.TXBytes <= 0 {
+		t.Errorf("sql session metadata = %+v, want password=postgres and non-zero rx/tx bytes", sqlSession)
 	}
 }
 

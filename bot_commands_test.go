@@ -1286,7 +1286,8 @@ func TestMinerGPUProbeSessionE5989733(t *testing.T) {
 			dist: "redstar",
 			steps: []step{
 				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
-				{cmd: `uptime -p`, wantErr: "invalid option -- 'p'", wantExit: 1},
+				// procps 3.2.8 uptime has no getopt; anything but -V prints its usage.
+				{cmd: `uptime -p`, wantErr: "usage: uptime [-V]\n    -V    display version\n", wantExit: 1},
 				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "ASPEED Technology, Inc. ASPEED Graphics Family", wantExit: 0},
 				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
 			},

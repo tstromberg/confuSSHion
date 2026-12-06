@@ -37,6 +37,8 @@ func New(nc NodeConfig) Personality {
 		return &AstraLinux{NodeConfig: nc}
 	case "beos", "haiku":
 		return &BeOS{NodeConfig: nc}
+	case "dragonflybsd", "dragonfly", "dfly", "dflybsd", "dragonfly-bsd":
+		return &DragonFlyBSD{NodeConfig: nc}
 	case "fedora":
 		return &Fedora{NodeConfig: nc}
 	case "freebsd", "freebsd-amd64":
@@ -45,7 +47,7 @@ func New(nc NodeConfig) Personality {
 		return &Gentoo{NodeConfig: nc}
 	case "hpux":
 		return &HPUX{NodeConfig: nc}
-	case "hurd":
+	case "hurd", "hurdos", "gnu-hurd", "gnu":
 		return &Hurd{NodeConfig: nc}
 	case "macos", "mac", "osx", "darwin":
 		return &Workstation{NodeConfig: nc, Kind: "macos"}
@@ -65,6 +67,8 @@ func New(nc NodeConfig) Personality {
 		return &OpenSUSE{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
+	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
+		return &Raspios{NodeConfig: nc}
 	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
 		return &RedStar{NodeConfig: nc}
 	case "rhel":
@@ -75,6 +79,8 @@ func New(nc NodeConfig) Personality {
 		return &Ubuntu{NodeConfig: nc}
 	case "ultrix":
 		return &Ultrix{NodeConfig: nc}
+	case "unixware", "unixware7", "uw7", "uw714", "sco", "sco-unixware":
+		return &UnixWare{NodeConfig: nc}
 	case "unicos":
 		return &UNICOS{NodeConfig: nc}
 	case "windows", "windows11":

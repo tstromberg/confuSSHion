@@ -17,9 +17,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
+	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
@@ -29,10 +32,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/telnet"
@@ -127,12 +132,17 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("redstar", func() (env.Persona, error) { return redstar.New(nil, redstar.Config{}) }),
 		mustNew("openwrt", func() (env.Persona, error) { return openwrt.New(emptyBase(), openwrt.Config{}) }),
 		mustNew("netlink-gpon", func() (env.Persona, error) { return netlinkgpon.New(nil, netlinkgpon.Config{}) }),
+		mustNew("hisilicon-dvr", func() (env.Persona, error) { return hisilicon.New(nil, hisilicon.Config{}) }),
 		mustNew("freebsd-amd64", func() (env.Persona, error) { return freebsdamd64.New(emptyBase(), freebsdamd64.Config{}) }),
 		mustNew("netbsd-vax", func() (env.Persona, error) { return netbsdvax.New(emptyBase(), netbsdvax.Config{}) }),
 		mustNew("haiku", func() (env.Persona, error) { return haiku.New(emptyBase(), haiku.Config{}) }),
 		mustNew("aix", func() (env.Persona, error) { return aix73.New(nil, aix73.Config{}) }),
 		mustNew("openvms", func() (env.Persona, error) { return openvms.New(nil, openvms.Config{}) }),
 		mustNew("ultrix", func() (env.Persona, error) { return ultrix.New(nil, ultrix.Config{}) }),
+		mustNew("unixware", func() (env.Persona, error) { return unixware.New(nil, unixware.Config{}) }),
+		mustNew("raspios", func() (env.Persona, error) { return raspios.New(nil, raspios.Config{}) }),
+		mustNew("dragonflybsd", func() (env.Persona, error) { return dragonflybsd.New(nil, dragonflybsd.Config{}) }),
+		mustNew("hurd", func() (env.Persona, error) { return hurd.New(nil, hurd.Config{}) }),
 		mustNew("arcaos", func() (env.Persona, error) { return arcaos.New(nil, arcaos.Config{}) }),
 	}
 	for _, p := range supported {
@@ -500,5 +510,86 @@ func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
 	repeatBanner := renderLoginBanner(rsEnv, fsys, "/home/pi", true, "198.51.100.78")
 	if !strings.Contains(repeatBanner, "Sun Dec  6 21:21:44 2026 from 198.51.100.77") {
 		t.Errorf("repeat login banner should use KST (21:21:44), got:\n%s", repeatBanner)
+	}
+}
+
+func TestTelnetHiSiliconDVRProbe(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	hiEnv, err := hisilicon.New(nil, hisilicon.Config{})
+	if err != nil {
+		t.Fatalf("hisilicon.New: %v", err)
+	}
+	h := New(Config{
+		Env:          hiEnv,
+		Store:        st,
+		AuthBehavior: AuthFirst,
+		AuthDelay:    false,
+	})
+
+	srvConn, cliConn := newTelnetPipe("36.233.107.197")
+	mustCloseCloser(t, cliConn)
+	_ = cliConn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = srvConn.Close() }()
+		done <- h.HandleTelnetConn(ctx, srvConn)
+	}()
+
+	banner := readUntil(t, cliConn, "hi3520d login: ")
+	if !strings.Contains(banner, "Welcome to HiLinux.") {
+		t.Errorf("telnet banner = %q, want Welcome to HiLinux.", banner)
+	}
+	mustWriteStr(t, cliConn, "admin\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "admin\r\n")
+	welcome := readUntil(t, cliConn, "~ # ")
+	if !strings.Contains(welcome, "BusyBox v1.20.2") {
+		t.Errorf("welcome = %q, want BusyBox v1.20.2", welcome)
+	}
+
+	// Replay the exact probe sequence from bots.atomdrift.org/s/fc9b6b0a0d4d-7689.
+	// Note: "sh" and "ping; sh" each enter a nested interactive BusyBox shell.
+	var pingOut string
+	for _, cmd := range []string{"sh", "shell", "enable", "system", "ping; sh"} {
+		mustWriteStr(t, cliConn, cmd+"\r\n")
+		out := readUntil(t, cliConn, "# ")
+		if cmd == "ping; sh" {
+			pingOut = out
+		}
+	}
+	if !strings.Contains(pingOut, "BusyBox v1.20.2") {
+		t.Errorf("ping; sh output = %q, want BusyBox v1.20.2 usage", pingOut)
+	}
+	mustWriteStr(t, cliConn, "/bin/busybox HISILICON\r\n")
+	probeOut := readUntil(t, cliConn, "# ")
+	if !strings.Contains(probeOut, "HISILICON: applet not found") {
+		t.Errorf("/bin/busybox HISILICON output = %q, want HISILICON: applet not found", probeOut)
+	}
+
+	// Stage 2 loader checks: /proc/mounts and writable /tmp test.
+	mustWriteStr(t, cliConn, "/bin/busybox cat /proc/mounts\r\n")
+	mountsOut := readUntil(t, cliConn, "# ")
+	if !strings.Contains(mountsOut, "tmpfs /tmp tmpfs rw") {
+		t.Errorf("/proc/mounts output = %q, want tmpfs /tmp tmpfs rw", mountsOut)
+	}
+
+	// Exit the two nested sh subshells and the top-level login shell.
+	mustWriteStr(t, cliConn, "exit\r\n")
+	readUntil(t, cliConn, "# ")
+	mustWriteStr(t, cliConn, "exit\r\n")
+	readUntil(t, cliConn, "~ # ")
+	mustWriteStr(t, cliConn, "exit\r\n")
+	if _, err := io.ReadAll(cliConn); err != nil {
+		t.Fatalf("read HiSilicon output: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
 	}
 }

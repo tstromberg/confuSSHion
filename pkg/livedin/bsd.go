@@ -175,3 +175,54 @@ func (s *seeder) seedNetBSDVax() {
 		"SIMH vs real KA49 benchmarks saved on /var/tmp.\n")
 	s.seedTmpDebris("wheel")
 }
+
+func (s *seeder) seedDragonFlyBSD() {
+	s.prependOrPut("/root/.sh_history", "root", "wheel", 0o600, epochToday, strings.Join([]string{
+		"hammer2 pfs-list",
+		"hammer2 stat /",
+		"pkg info | head -n 20",
+		"pfctl -sr",
+		"sockstat -4 -l",
+		"disklabel64 nvme0s1",
+		"tail -n 30 /var/log/auth.log",
+	}, "\n")+"\n")
+
+	s.prependOrPut("/home/ops/.sh_history", "ops", "ops", 0o600, epochToday, strings.Join([]string{
+		"hammer2 pfs-list",
+		"df -h",
+		"sysctl vfs.hammer2.dedup_enable",
+		"ls -la ~/Documents",
+		"exit",
+	}, "\n")+"\n")
+
+	s.prependOrPut("/home/dillon/.cshrc", "dillon", "dillon", 0o644, epochInstall,
+		"set prompt = '%n@%m:%~ %# '\nsetenv EDITOR vi\n")
+	s.putFile("/home/dillon/hammer2-notes.txt", "dillon", "dillon", 0o644, epochRecent,
+		"DragonFly BSD 6.4 ("+s.host+") HAMMER2 notes:\n"+
+			"- Nightly snapshot ROOT.YYYYMMDD pruned after 14 days by periodic daily\n"+
+			"- DPorts mirror pinned to Avalon LATEST; verify pkg audit before upgrades\n"+
+			"- Keep /build/usr.obj on separate null mount outside ROOT snapshots\n")
+
+	peers := []string{s.jumpIP, s.peerIP(1), s.peerIP(50), "mirror-dfly.corp.local"}
+	s.seedSSHKnownHosts("/root/.ssh", "root", "wheel", peers)
+	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "ops", peers)
+	s.seedUnixDotfiles("/root", "root", "wheel", "sh")
+	s.seedUnixDotfiles("/home/ops", "ops", "ops", "sh")
+
+	s.backupConfig("/etc/rc.conf", "/etc/rc.conf.bak", "#", "saved before enabling pf_enable")
+	s.backupConfig("/etc/pf.conf", "/etc/pf.conf.orig", "#", "pre-audit ruleset")
+	s.putFile("/var/mail/root", "root", "wheel", 0o600, epochToday, fmt.Sprintf(
+		"From root@%s %s\nSubject: %s daily run output\n\n"+
+			"HAMMER2 filesystem check:\nnvme0s1d@ROOT: healthy (dedup ratio 1.18x)\n\n"+
+			"Security check:\n    No changes to /etc/master.passwd\n",
+		s.host, s.now.Add(-8*time.Hour).Format(time.ANSIC), s.host,
+	))
+
+	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
+	s.seedBoringDocs("/root/Documents", "root", "wheel", false)
+	s.seedMySQLBackupSiblings("wheel")
+
+	s.prependOrPut("/var/log/auth.log", "root", "wheel", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "ops"))
+	s.putSynthetic("/var/log/auth.log.0.bz2", "root", "wheel", 0o640, epochRecent, []byte{'B', 'Z', 'h', '9'}, 5<<10, 19<<10)
+	s.seedTmpDebris("wheel")
+}

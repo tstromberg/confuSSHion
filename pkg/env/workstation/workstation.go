@@ -95,6 +95,12 @@ var _ env.Persona = (*Env)(nil)
 
 // New constructs an isolated tree; caller-supplied nodes are never modified.
 func New(nodes map[string]*vfs.Node, cfg Config, profile *Profile) (*Env, error) {
+	return NewWithSeed(nodes, cfg, profile, nil)
+}
+
+// NewWithSeed adds persona-specific files after the shared workstation tree
+// has been built, before it becomes the read-only VFS base.
+func NewWithSeed(nodes map[string]*vfs.Node, cfg Config, profile *Profile, extra func(*Env, map[string]*vfs.Node)) (*Env, error) {
 	p := *profile
 	if p.RootGroup == "" {
 		p.RootGroup = "wheel"
@@ -142,6 +148,9 @@ func New(nodes map[string]*vfs.Node, cfg Config, profile *Profile) (*Env, error)
 		tree = make(map[string]*vfs.Node)
 	}
 	e.seed(tree)
+	if extra != nil {
+		extra(e, tree)
+	}
 	base, err := vfs.NewBase(tree)
 	if err != nil {
 		return nil, fmt.Errorf("%s base: %w", p.Name, err)

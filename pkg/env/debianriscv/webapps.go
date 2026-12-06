@@ -63,19 +63,20 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
-		Started:     e.BootTime.Add(51 * time.Second),
-		Account:     webapp.Account{Name: "dashboard", UID: 112, GID: 117, GECOS: "Build Dashboard,,,", Shell: "/usr/sbin/nologin"},
-		Hostname:    e.Config.Hostname,
-		Title:       "RISC-V Build Dashboard",
-		Name:        "dashboard",
-		Dir:         "/srv/dashboard",
-		Node:        "/usr/bin/node",
-		NodeLink:    "/usr/bin/nodejs",
-		NodeVersion: "v20.19.2",
-		Comm:        "next-server (v1",
-		LogFile:     "/var/log/dashboard/next.log",
-		PID:         nextPID,
-		Init:        webapp.Systemd,
+		Started:       e.BootTime.Add(51 * time.Second),
+		Account:       webapp.Account{Name: "dashboard", UID: 112, GID: 117, GECOS: "Build Dashboard,,,", Shell: "/usr/sbin/nologin"},
+		Hostname:      e.Config.Hostname,
+		Title:         "RISC-V Build Dashboard",
+		Name:          "dashboard",
+		Dir:           "/srv/dashboard",
+		Node:          "/usr/bin/node",
+		NodeLink:      "/usr/bin/nodejs",
+		NodeVersion:   "v20.19.2",
+		Comm:          "next-server (v1",
+		LogFile:       "/var/log/dashboard/next.log",
+		PID:           nextPID,
+		Init:          webapp.Systemd,
+		CloudMetadata: true,
 	})
 	e.next.Seed(nodes, e.BootTime.AddDate(0, 0, -44))
 

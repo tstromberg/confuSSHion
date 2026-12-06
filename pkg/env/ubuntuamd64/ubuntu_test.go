@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -598,12 +599,20 @@ func TestUbuntuMOTDAndDynamicUser(t *testing.T) {
 	if code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "top -b -n 1"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {
 		t.Errorf("top -b -n 1 => code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
-	if code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "w -i"); code != 0 || stderr != "" ||
-		!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.99.7.2") {
-		t.Errorf("w -i => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	if code, stdout, _ = run(t, sh, &outBuf, &errBuf, "who"); code != 0 || stdout != "" {
+		t.Errorf("non-interactive who => code=%d stdout=%q, want empty", code, stdout)
 	}
-	if code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "who"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {
-		t.Errorf("who => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	for _, cmd := range []string{"w -i", "who"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		sh.TTY = &stubTTY{}
+		sh.Run(t.Context(), cmd)
+		if stdout, stderr := outBuf.String(), errBuf.String(); sh.Status != 0 || stderr != "" ||
+			!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.99.7.2") {
+			t.Errorf("interactive %s => code=%d stderr=%q stdout=%q", cmd, sh.Status, stderr, stdout)
+		}
 	}
 	if code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "last"); code != 0 || stderr != "" ||
 		!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "10.99.7.2") {
@@ -720,19 +729,30 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		t.Errorf("event 8 => code=%d stdout=%q", code, stdout)
 	}
 
-	// Event 10: w shows FROM column by default with SSH_CLIENT IP and OpenSSH 9.6 "sshd: deploy [priv]";
-	// w -f toggles FROM off.
+	// Event 10: w shows the FROM column by default; w -f toggles it off.
+	// utmp records only pty sessions, so this non-interactive exec lists no
+	// session, while an interactive login shows the peer address.
 	code, stdout, stderr = execCmd(`w`)
 	if code != 0 || stderr != "" {
 		t.Fatalf("event 10 w => code=%d stderr=%q", code, stderr)
 	}
-	for _, want := range []string{"USER     TTY      FROM", "4.193.104.104", "sshd: deploy [priv]"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("event 10 w missing %q:\n%s", want, stdout)
-		}
+	if !strings.Contains(stdout, "USER     TTY      FROM") || strings.Contains(stdout, "deploy") {
+		t.Errorf("event 10 non-interactive w want FROM header and no session:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "sshd-session:") {
 		t.Errorf("event 10 w leaked OpenSSH 9.8+ sshd-session on Ubuntu 24.04:\n%s", stdout)
+	}
+	fsys.SetMeta(env.MetaPeer, "4.193.104.104:51234")
+	var wOut, wErr bytes.Buffer
+	wSh := shell.New(fsys, 1200, "/home/deploy", e.InitialEnv("deploy"))
+	wSh.Cmds = e.Commands()
+	wSh.Stdout = &wOut
+	wSh.Stderr = &wErr
+	wSh.TTY = &stubTTY{}
+	wSh.Run(t.Context(), "w")
+	if wSh.Status != 0 || wErr.String() != "" || !strings.Contains(wOut.String(), "deploy") ||
+		!strings.Contains(wOut.String(), "4.193.104.104") || strings.Contains(wOut.String(), "sshd-session:") {
+		t.Errorf("event 10 interactive w => code=%d stderr=%q stdout=%q", wSh.Status, wErr.String(), wOut.String())
 	}
 	if code, stdout, _ = execCmd(`w -f`); code != 0 || strings.Contains(stdout, "FROM") {
 		t.Errorf("w -f should hide FROM column:\n%s", stdout)

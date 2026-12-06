@@ -77,6 +77,23 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
 		{dir: "/root/Documents", owner: "root", group: "root"},
 	},
+	"raspios": {
+		{dir: "/home/pi/Documents", owner: "pi", group: "pi"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
+	"dragonflybsd": {
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "wheel"},
+	},
+	"hurd": {
+		{dir: "/home/gnu/Documents", owner: "gnu", group: "gnu"},
+		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
+		{dir: "/root/Documents", owner: "root", group: "root"},
+	},
+	"unixware": {
+		{dir: "/home/ops/Documents", owner: "ops", group: "other"},
+	},
 	"freebsd-amd64": {
 		{dir: "/home/ops/Documents", owner: "ops", group: "ops"},
 		{dir: "/root/Documents", owner: "root", group: "wheel"},

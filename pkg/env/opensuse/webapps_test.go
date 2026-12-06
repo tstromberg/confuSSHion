@@ -35,7 +35,7 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps aux", []string{"next-server (v15.5.6)", "kestra server standalone", "httpd-prefork", "metabase.jar", "/usr/bin/dockerd", "/usr/lib/postgresql16/bin/postgres -D /var/lib/pgsql/data"}},
+		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "httpd-prefork", "metabase.jar", "/usr/bin/dockerd", "/usr/lib/postgresql16/bin/postgres -D /var/lib/pgsql/data"}},
 		{"ss -tlnp", []string{"*:2375", "0.0.0.0:5432", "*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 "}},
 		{"netstat -tlnp", []string{":::2375", "0.0.0.0:5432", ":::3000", "992/dockerd", "1020/postgres", "1035/httpd-prefork"}},
 		{"curl -s http://localhost:2375/version", []string{`"Version":"26.1.4-ce"`, `"Arch":"amd64"`}},

@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -49,9 +49,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdRzdisk, "/etc/rzdisk")
 	reg(cmdDmesg, "/etc/dmesg")
 	reg(cmdSwapon, "/etc/swapon")
-	reg(e.cmdUptime, "/usr/ucb/uptime")
+	reg(unixcmd.Uptime(e.host()), "/usr/ucb/uptime")
 	reg(e.cmdW, "/usr/ucb/w")
-	reg(e.cmdWho, "/bin/who")
+	reg(unixcmd.Who(e.host()), "/bin/who")
 	reg(e.cmdID, "/bin/id")
 	reg(cmdPs, "/bin/ps")
 	reg(cmdDf, "/bin/df")
@@ -69,8 +69,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUsermodCmd(uadm), "/etc/usermod")
 	reg(shell.NewUserdelCmd(uadm), "/etc/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/etc/groupadd")
-	reg(cmdSu, "/bin/su")
-	reg(cmdPower, "/etc/reboot", "/etc/halt", "/etc/shutdown")
+	reg(unixcmd.Su("Sorry"), "/bin/su")
+	reg(unixcmd.RootPower("%s: NOT super-user", ""), "/etc/reboot", "/etc/halt", "/etc/shutdown")
 
 	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1"}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
@@ -383,35 +383,15 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) printUptime(p *shell.Proc) {
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	p.Printf("  %s  up %d days, %2d:%02d,  1 user,  load average: 0.04, 0.03, 0.01\n",
-		time.Now().UTC().Format("3:04pm"), days, hours, mins)
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			p.Errorf("uptime: illegal option -- %c\nusage: uptime", arg[1])
-			return 1
-		}
-	}
-	e.printUptime(p)
-	return 0
-}
-
 func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	e.printUptime(p)
+	h := e.host()
+	users := unixcmd.Users(p)
+	p.Printf("%s\n", unixcmd.UptimeLine(h, users))
 	p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
-	p.Printf("%-8s ttyp0     %s         0      0      0  w\n", p.Sh.FS.User, time.Now().UTC().Format("3:04pm"))
-	return 0
-}
-
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s ttyp0    %s\t(%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.45.0.2"))
+	if users == 0 {
+		return 0
+	}
+	p.Printf("%-8s ttyp0     %s         0      0      0  w\n", p.Sh.FS.User, h.Now().Format("3:04pm"))
 	return 0
 }
 
@@ -522,20 +502,24 @@ func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
 }
 
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("Sorry")
-	return 1
-}
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
-}
-
 func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
 	if e.OnOutbound != nil {
 		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
 	}
 	p.Errorf("%s: connect: Network is unreachable", path.Base(p.Args[0]))
 	return 1
+}
+
+// host describes this machine to the shared Unix commands: ULTRIX's
+// uptime(1) and w(1) are 4.3BSD's.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.BSD43,
+		Hostname: e.Config.Hostname,
+		Boot:     e.BootTime,
+		Load:     [3]float64{0.04, 0.03, 0.01},
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.45.0.2"),
+		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
+		TTY:      "ttyp0",
+	}
 }

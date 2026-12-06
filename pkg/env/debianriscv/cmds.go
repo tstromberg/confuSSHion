@@ -1,7 +1,9 @@
 package debianriscv
 
 import (
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -13,6 +15,12 @@ func (e *Env) Commands() map[string]shell.Command {
 		for _, p := range paths {
 			cmds[p] = fn
 		}
+	}
+
+	h := e.host()
+	mem := unixcmd.Memory{
+		TotalKB: e.Hardware.MemoryKB, FreeKB: 4921340, SharedKB: 1428, BuffersKB: 184220, CachedKB: 1892412,
+		AvailableKB: 6814200, SwapTotalKB: 2097148, SwapFreeKB: 2097148,
 	}
 
 	// Register portable POSIX commands at Debian's usrmerge paths.
@@ -42,14 +50,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	// Linux & RISC-V system recon commands.
-	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
-	reg(e.cmdArch, "/usr/bin/arch", "/bin/arch")
-	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
+	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
+	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(e.cmdHostid, "/usr/bin/hostid")
-	reg(e.cmdNproc, "/usr/bin/nproc")
+	reg(unixcmd.Nproc(e.Hardware.Cores), "/usr/bin/nproc")
 	reg(e.cmdLscpu, "/usr/bin/lscpu")
 	reg(e.cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
-	reg(e.cmdLspci, "/usr/bin/lspci", "/bin/lspci")
+	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(e.cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
 	reg(e.cmdFdisk, "/usr/sbin/fdisk", "/sbin/fdisk")
 	reg(e.cmdBlkid, "/usr/sbin/blkid", "/sbin/blkid")
@@ -59,18 +67,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(e.cmdDmidecode, "/usr/sbin/dmidecode", "/sbin/dmidecode")
 	reg(e.cmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl")
-	reg(e.cmdFree, "/usr/bin/free")
-	reg(e.cmdVmstat, "/usr/bin/vmstat")
-	reg(e.cmdUptime, "/usr/bin/uptime")
-	reg(e.cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
-	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
-	reg(e.cmdTop, "/usr/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+	reg(unixcmd.Free(h, mem), "/usr/bin/free")
+	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
+	reg(unixcmd.Dmesg(e.dmesgLines()), "/usr/bin/dmesg", "/bin/dmesg")
+	reg(unixcmd.PS(h, mem, e.procs), "/usr/bin/ps", "/bin/ps")
+	reg(unixcmd.Top(h, mem, e.procs), "/usr/bin/top")
+	reg(solaris11.NewPgrepCommand(e.procs), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
 		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
-	reg(e.cmdWho, "/usr/bin/who")
-	reg(e.cmdW, "/usr/bin/w", "/usr/bin/w.procps")
+	reg(unixcmd.Who(h), "/usr/bin/who")
+	reg(unixcmd.W(h), "/usr/bin/w", "/usr/bin/w.procps")
 	reg(e.cmdLast, "/usr/bin/last")
-	reg(e.cmdID, "/usr/bin/id")
+	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id")
 	reg(e.cmdDf, "/usr/bin/df", "/bin/df")
 	reg(e.cmdMount, "/usr/bin/mount", "/bin/mount")
 
@@ -134,9 +142,11 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/addgroup", "/sbin/addgroup",
 		"/usr/sbin/groupdel", "/sbin/groupdel", "/usr/sbin/delgroup", "/sbin/delgroup")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(e.cmdSu, "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
 	reg(e.cmdSudo, "/usr/bin/sudo")
-	reg(e.cmdPower, "/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
+	reg(unixcmd.RootPower("%s: Operation not permitted",
+		"Broadcast message from root on pts/0:\nThe system is going down for reboot NOW!"),
+		"/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
 		"/usr/sbin/halt", "/sbin/halt", "/usr/sbin/poweroff", "/sbin/poweroff")
 
 	// Transfer and outbound commands (shared wget/curl with Solaris).
@@ -161,4 +171,32 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdRemoteStub, "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd", "/usr/bin/nc.traditional")
 
 	return cmds
+}
+
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.Linux,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		Kernel: unixcmd.Kernel{
+			Name: "Linux", Release: kernelRelease, Version: kernelVersion, Machine: e.Hardware.Arch, OS: "GNU/Linux",
+		},
+		Boot:      e.BootTime,
+		Load:      [3]float64{0.08, 0.12, 0.09},
+		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"),
+		Procps:    "4.0.4",
+		Coreutils: "9.7",
+		Addrs:     []string{e.Config.IPv4},
+	}
+}
+
+var pciDevices = []unixcmd.PCIDevice{
+	{
+		Slot: "0000:00:00.0", Class: "PCI bridge", ClassID: "0604",
+		Desc: "PLDA PCI Express Root Port (rev 02)", ID: "1556:1111", Driver: "pcieport",
+	},
+	{
+		Slot: "0000:01:00.0", Class: "Non-Volatile memory controller", ClassID: "0108",
+		Desc: "Samsung Electronics Co Ltd NVMe SSD Controller SM981/PM981/PM983", ID: "144d:a808", Driver: "nvme",
+	},
 }

@@ -648,3 +648,51 @@ run-irix:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
 deploy-irix:
 	$(DEPLOY_ENV) HOSTNAME_IRIX="$(HOSTNAME_IRIX)" ./hacks/deploy-irix.sh
+
+HOSTNAME_UNIXWARE ?= uw7-srv01
+UNIXWARE_DB ?= out/unixware.db
+.PHONY: run-unixware deploy-unixware
+run-unixware:
+	@mkdir -p "$(dir $(UNIXWARE_DB))"
+	GOTOOLCHAIN=auto go run . --dist=unixware --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_UNIXWARE)" --db="$(UNIXWARE_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-unixware:
+	$(DEPLOY_ENV) HOSTNAME_UNIXWARE="$(HOSTNAME_UNIXWARE)" ./hacks/deploy-unixware.sh
+
+HOSTNAME_RASPIOS ?= raspberrypi
+RASPIOS_DB ?= out/raspios.db
+.PHONY: run-raspios deploy-raspios
+run-raspios:
+	@mkdir -p "$(dir $(RASPIOS_DB))"
+	GOTOOLCHAIN=auto go run . --dist=raspios --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_RASPIOS)" --db="$(RASPIOS_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-raspios:
+	$(DEPLOY_ENV) HOSTNAME_RASPIOS="$(HOSTNAME_RASPIOS)" ./hacks/deploy-raspios.sh
+
+HOSTNAME_DRAGONFLYBSD ?= dfly-01
+DRAGONFLYBSD_DB ?= out/dragonflybsd.db
+.PHONY: run-dragonflybsd deploy-dragonflybsd
+run-dragonflybsd:
+	@mkdir -p "$(dir $(DRAGONFLYBSD_DB))"
+	GOTOOLCHAIN=auto go run . --dist=dragonflybsd --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_DRAGONFLYBSD)" --db="$(DRAGONFLYBSD_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-dragonflybsd:
+	$(DEPLOY_ENV) HOSTNAME_DRAGONFLYBSD="$(HOSTNAME_DRAGONFLYBSD)" ./hacks/deploy-dragonflybsd.sh
+
+HOSTNAME_HURD ?= wildebeest
+HURD_DB ?= out/hurd.db
+.PHONY: run-hurd deploy-hurd
+run-hurd:
+	@mkdir -p "$(dir $(HURD_DB))"
+	GOTOOLCHAIN=auto go run . --dist=hurd --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_HURD)" --db="$(HURD_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-hurd:
+	$(DEPLOY_ENV) HOSTNAME_HURD="$(HOSTNAME_HURD)" ./hacks/deploy-hurd.sh

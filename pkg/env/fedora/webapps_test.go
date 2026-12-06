@@ -35,7 +35,7 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps aux", []string{"next-server (v15.5.6)", "kestra server standalone", "/usr/sbin/httpd -DFOREGROUND", "metabase.jar"}},
+		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "/usr/sbin/httpd -DFOREGROUND", "metabase.jar"}},
 		{"ss -tlnp", []string{"*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1093`}},
 		{"netstat -tlnp", []string{":::3000", ":::8081", "1121/java", "1031/httpd"}},
 		{"curl -s http://localhost:3000/", []string{"<title>Operations Portal</title>", "/_next/static/chunks/"}},
@@ -51,7 +51,7 @@ func TestWebApps(t *testing.T) {
 		{"systemctl status kestra", []string{"active (running)"}},
 		{"systemctl status httpd", []string{"active (running)"}},
 		{"grep -E '^(apache|kestra|opsportal):' /etc/passwd", []string{"apache:x:48:48:", "kestra:x:983:", "opsportal:x:984:"}},
-		{"cat /srv/opsportal/node_modules/next/package.json", []string{`"version": "15.5.6"`}},
+		{"cat /srv/opsportal/node_modules/next/package.json", []string{`"version": "15.2.2"`}},
 	}
 	for _, tt := range tests {
 		got, code := run(tt.cmd)

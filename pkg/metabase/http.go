@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
-	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,9 +15,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// Respond answers r as Metabase, recording logins, setup attempts, probes of
-// the leaked setup token, and connection tests through run. Old PHP pages
-// that scanners look for answer beside it.
+// Respond serves the installed Metabase 0.40.4 profile. Old PHP pages that
+// scanners look for are modeled alongside it.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	tls := isHTTPS(r)
 	if resp, ok := leftovers.Respond(r, body, a.User, run); ok {
@@ -26,6 +26,8 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
+	case p == "/api/geojson" && get:
+		return a.geoJSON(r, run, tls)
 	case p == "/api/health" && get:
 		return jsonResponse(http.StatusOK, `{"status":"ok"}`, tls)
 	case p == "/api/session/properties" && get:
@@ -33,18 +35,37 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return jsonResponse(http.StatusOK, string(a.properties()), tls)
 	case p == "/api/session" && r.Method == http.MethodPost:
 		return login(body, run, tls)
-	case p == "/api/setup/validate" && r.Method == http.MethodPost:
-		return a.validate(body, run, tls)
-	case p == "/api/setup" && r.Method == http.MethodPost:
-		return setup(body, run, tls)
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return textResponse(http.StatusUnauthorized, "Unauthenticated", tls)
 	case strings.HasPrefix(p, "/app/") && get:
 		return asset(p, tls)
 	case !get:
 		return textResponse(http.StatusNotFound, "Not found.", tls)
-	default: // v0.46.6 serves the SPA for unmatched GETs. React handles unknown pages.
+	default: // Unmatched GETs serve the SPA.
 		return webapp.Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8", tls), Body: a.index()}
+	}
+}
+
+// geoJSON uses a closed set of canned responses. The URL is only a lookup
+// key, never opened as a file or handed to an HTTP client.
+func (a *App) geoJSON(r *http.Request, run webapp.Runner, tls bool) webapp.Response {
+	raw := r.URL.Query().Get("url")
+	if raw == "" {
+		return jsonResponse(http.StatusBadRequest, `{"message":"Missing required parameter: url"}`, tls)
+	}
+	webapp.RecordSubmission(r, run, "metabase-geojson", a.User, "url="+raw[:min(len(raw), 2048)])
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" || u.Host != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return jsonResponse(http.StatusBadRequest, `{"message":"Unable to load GeoJSON."}`, tls)
+	}
+	switch strings.TrimLeft(u.Path, "/") {
+	case "etc/passwd":
+		service := fmt.Sprintf("%s:x:%d:%d:%s:%s:%s\n", a.User, a.UID, a.GID, a.GECOS, a.Dir, a.Shell)
+		return textResponse(http.StatusOK, "root:x:0:0:root:/root:/bin/bash\n"+service, tls)
+	case "etc/hostname":
+		return textResponse(http.StatusOK, a.Hostname+"\n", tls)
+	default:
+		return jsonResponse(http.StatusNotFound, `{"message":"Unable to load GeoJSON."}`, tls)
 	}
 }
 
@@ -67,91 +88,12 @@ func login(body []byte, run webapp.Runner, tls bool) webapp.Response {
 	return jsonResponse(http.StatusUnauthorized, `{"errors":{"password":"did not match stored password"}}`, tls)
 }
 
-func setup(body []byte, run webapp.Runner, tls bool) webapp.Response {
-	var req struct {
-		User struct {
-			Email string `json:"email"`
-		} `json:"user"`
+func (a *App) siteURL() string {
+	site := "http://" + a.Hostname
+	if a.HTTPPort != HTTPPort {
+		site += ":" + strconv.Itoa(a.HTTPPort)
 	}
-	_ = json.Unmarshal(body, &req) //nolint:errcheck // the answer is the same either way
-	record(run, "metabase-setup", req.User.Email, "")
-	return textResponse(http.StatusForbidden,
-		"The /api/setup route can only be used to create the first user, however a user currently exists.", tls)
-}
-
-// validate emulates POST /api/setup/validate, which tests a database
-// connection. In v0.46.6 any caller holding the leaked setup token can make
-// it open an H2 connection string that runs code (CVE-2023-38646).
-func (a *App) validate(body []byte, run webapp.Runner, tls bool) webapp.Response {
-	var req struct {
-		Token   string `json:"token"`
-		Details struct {
-			Engine  string `json:"engine"`
-			Details struct {
-				DB string `json:"db"`
-			} `json:"details"`
-		} `json:"details"`
-	}
-	if json.Unmarshal(body, &req) != nil {
-		return jsonResponse(http.StatusBadRequest, `{"message":"Malformed JSON in request body."}`, tls)
-	}
-	db := req.Details.Details.DB
-	cmd := ""
-	var resp webapp.Response
-	switch {
-	case req.Token != a.SetupToken():
-		resp = jsonResponse(http.StatusBadRequest, `{"errors":{"token":"Token does not match the setup token."}}`, tls)
-	case !knownEngine(req.Details.Engine):
-		resp = jsonResponse(http.StatusBadRequest, `{"errors":{"engine":"value must be a valid database engine."}}`, tls)
-	case req.Details.Engine != "h2":
-		resp = jsonResponse(http.StatusBadRequest, `{"message":"Hmm, we couldn't connect to the database. `+
-			`Make sure your Host and Port settings are correct","errors":{"host":"check your host settings","port":"check your port settings"}}`, tls)
-	default:
-		cmd = Command(db)
-		msg := "Vector arg to map conj must be a pair"
-		if cmd == "" {
-			msg = h2ValidateMessage(db)
-		}
-		raw, _ := json.Marshal(map[string]string{"message": msg}) //nolint:errcheck,errchkjson // a string map always marshals
-		resp = jsonResponse(http.StatusBadRequest, string(raw), tls)
-	}
-	record(run, "metabase-validate", a.User, cmd)
-	return resp
-}
-
-var (
-	h2InitRe    = regexp.MustCompile(`(?i)(?:^|;)INIT=(.+)$`)
-	h2DivZeroRe = regexp.MustCompile(`(?i)\b\d+\s*/\s*0\b`)
-	h2FromTblRe = regexp.MustCompile(`(?i)\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)`)
-)
-
-func h2ValidateMessage(db string) string {
-	base, _, _ := strings.Cut(db, ";")
-	lowerBase := strings.ToLower(strings.TrimSpace(base))
-	accessible := strings.HasPrefix(lowerBase, "mem:") || strings.Contains(lowerBase, "sample-database.db")
-	if !accessible {
-		return fmt.Sprintf("Database %q not found, either pre-create it or allow remote database creation "+
-			"(please consult the documentation) [90146-214]", base)
-	}
-	if m := h2InitRe.FindStringSubmatch(db); m != nil {
-		sqlStmt := strings.TrimSpace(strings.ReplaceAll(m[1], `\;`, ";"))
-		if h2DivZeroRe.MatchString(sqlStmt) {
-			return fmt.Sprintf("Division by zero: \"1 / 0\"; SQL statement:\n%s [22012-214]", sqlStmt)
-		}
-		if tbl := h2FromTblRe.FindStringSubmatch(sqlStmt); tbl != nil {
-			return fmt.Sprintf("Table %q not found; SQL statement:\n%s [42102-214]", strings.ToUpper(tbl[1]), sqlStmt)
-		}
-	}
-	return "Vector arg to map conj must be a pair"
-}
-
-func knownEngine(e string) bool {
-	switch e {
-	case "h2", "postgres", "mysql", "sqlserver", "redshift", "bigquery-cloud-sdk", "snowflake",
-		"mongo", "oracle", "sqlite", "presto-jdbc", "sparksql", "athena", "druid", "vertica", "googleanalytics":
-		return true
-	}
-	return false
+	return site
 }
 
 func (a *App) properties() []byte {
@@ -159,14 +101,13 @@ func (a *App) properties() []byte {
 	seed := binary.BigEndian.Uint64([]byte(site[:8]))
 	created := a.Started.AddDate(0, 0, -int(30+seed%400)).Add(-time.Duration(seed%86400) * time.Second)
 	props := map[string]any{
-		"setup-token":                    a.SetupToken(),
 		"site-uuid":                      site,
 		"has-user-setup":                 true,
 		"site-name":                      siteName(a.Hostname),
-		"site-url":                       "http://" + a.Hostname,
+		"site-url":                       a.siteURL(),
 		"site-locale":                    "en",
 		"application-name":               "Metabase",
-		"version":                        map[string]string{"date": "2023-06-29", "tag": Version, "branch": "release-x.46.x", "hash": "1bb88f5"},
+		"version":                        map[string]string{"tag": Version, "branch": releaseBranch},
 		"instance-creation":              created.UTC().Format("2006-01-02T15:04:05.000Z"),
 		"startup-time-millis":            float64(18000 + seed%9000),
 		"anon-tracking-enabled":          false,
@@ -228,9 +169,9 @@ func (a *App) index() []byte {
   <script type="application/json" id="_metabaseBootstrap">` + string(a.properties()) + `</script>
   <script type="application/json" id="_metabaseUserLocalization">{"headers":{"language":"en"},"translations":{"":{}}}</script>
   <script type="application/json" id="_metabaseSiteLocalization">{"headers":{"language":"en"},"translations":{"":{}}}</script>
-  <script defer src="app/dist/vendor.bundle.js?1bb88f5"></script>
-  <script defer src="app/dist/app-main.bundle.js?1bb88f5"></script>
-  <link rel="stylesheet" href="app/dist/styles.bundle.css?1bb88f5" />
+  <script defer src="app/dist/vendor.bundle.js"></script>
+  <script defer src="app/dist/app-main.bundle.js"></script>
+  <link rel="stylesheet" href="app/dist/styles.bundle.css" />
 </head>
 <body>
   <div id="root"></div>

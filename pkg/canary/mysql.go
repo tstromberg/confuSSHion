@@ -47,6 +47,13 @@ var mysqlDumpTargets = map[string][]docTarget{
 	"debian-riscv": {
 		{dir: "/var/backups/mysql", owner: "root", group: "root"},
 	},
+	"raspios": {
+		{dir: "/var/backups/mysql", owner: "root", group: "root"},
+		{dir: "/home/pi", owner: "pi", group: "pi"},
+	},
+	"dragonflybsd": {
+		{dir: "/var/backups/mysql", owner: "root", group: "wheel"},
+	},
 	"freebsd-amd64": {
 		{dir: "/var/backups/mysql", owner: "root", group: "wheel"},
 	},

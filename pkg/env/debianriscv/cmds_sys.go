@@ -17,186 +17,21 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
-
-func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
-	var showS, showN, showR, showV, showM, showP, showI, showO bool
-	anyFlag := false
-	endOpts := false
-	for _, arg := range proc.Args[1:] {
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
-			proc.Errorf("uname: extra operand '%s'\nTry 'uname --help' for more information.", arg)
-			return 1
-		}
-		if strings.HasPrefix(arg, "--") {
-			anyFlag = true
-			switch arg {
-			case "--all":
-				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
-			case "--kernel-name":
-				showS = true
-			case "--nodename":
-				showN = true
-			case "--kernel-release":
-				showR = true
-			case "--kernel-version":
-				showV = true
-			case "--machine":
-				showM = true
-			case "--processor":
-				showP = true
-			case "--hardware-platform":
-				showI = true
-			case "--operating-system":
-				showO = true
-			case "--help":
-				proc.Printf("Usage: uname [OPTION]...\nPrint certain system information.  With no OPTION, same as -s.\n")
-				return 0
-			case "--version":
-				proc.Printf("uname (GNU coreutils) 9.7\n")
-				return 0
-			default:
-				proc.Errorf("uname: unrecognized option '%s'\nTry 'uname --help' for more information.", arg)
-				return 1
-			}
-			continue
-		}
-		anyFlag = true
-		for i := 1; i < len(arg); i++ {
-			switch arg[i] {
-			case 'a':
-				showS, showN, showR, showV, showM, showO = true, true, true, true, true, true
-			case 's':
-				showS = true
-			case 'n':
-				showN = true
-			case 'r':
-				showR = true
-			case 'v':
-				showV = true
-			case 'm':
-				showM = true
-			case 'p':
-				showP = true
-			case 'i':
-				showI = true
-			case 'o':
-				showO = true
-			default:
-				proc.Errorf("uname: invalid option -- '%c'\nTry 'uname --help' for more information.", arg[i])
-				return 1
-			}
-		}
-	}
-	if !anyFlag {
-		showS = true
-	}
-	var out []string
-	if showS {
-		out = append(out, "Linux")
-	}
-	if showN {
-		out = append(out, e.Config.Hostname)
-	}
-	if showR {
-		out = append(out, kernelRelease)
-	}
-	if showV {
-		out = append(out, kernelVersion)
-	}
-	if showM {
-		out = append(out, e.Hardware.Arch)
-	}
-	if showP {
-		out = append(out, "unknown")
-	}
-	if showI {
-		out = append(out, "unknown")
-	}
-	if showO {
-		out = append(out, "GNU/Linux")
-	}
-	proc.Printf("%s\n", strings.Join(out, " "))
-	return 0
-}
-
-func (e *Env) cmdArch(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", e.Hardware.Arch)
-	return 0
-}
-
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		switch arg {
-		case "-f", "--fqdn", "--long":
-			p.Printf("%s\n", e.FQDN())
-			return 0
-		case "-d", "--domain":
-			p.Printf("%s\n", e.Config.Domain)
-			return 0
-		case "-I", "--all-ip-addresses", "-i", "--ip-address":
-			p.Printf("%s\n", e.Config.IPv4)
-			return 0
-		default:
-		}
-	}
-	p.Printf("%s\n", e.Config.Hostname)
-	return 0
-}
 
 func (e *Env) cmdHostid(_ context.Context, p *shell.Proc) int {
 	p.Printf("%s\n", e.Hardware.HostID)
 	return 0
 }
 
-func (e *Env) cmdNproc(_ context.Context, p *shell.Proc) int {
-	p.Printf("%d\n", e.Hardware.Cores)
-	return 0
-}
+// CheckTopTTY reports whether top may run; see unixcmd.TopTTY.
+func CheckTopTTY(p *shell.Proc) bool { return unixcmd.TopTTY(p) }
 
-// CheckTopTTY enforces Linux procps-ng top's TTY requirement when -b/--batch
-// is not supplied, returning false after writing the authentic error message.
-func CheckTopTTY(p *shell.Proc) bool {
-	for _, arg := range p.Args[1:] {
-		if arg == "--batch" || (len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg[1:], 'b')) {
-			return true
-		}
-	}
-	if p.Terminal() {
-		return true
-	}
-	if strings.TrimSpace(p.Env["TERM"]) == "" {
-		p.Errorf("TERM environment variable not set.")
-	} else {
-		p.Errorf("top: failed tty get")
-	}
-	return false
-}
-
-// PrintLscpu prints util-linux lscpu output: indented tree on a TTY, flat
-// key-value columns when piped or redirected.
-func PrintLscpu(p *shell.Proc, lines []string) {
-	if p.Terminal() {
-		for _, l := range lines {
-			p.Printf("%s\n", l)
-		}
-		return
-	}
-	for _, l := range lines {
-		trimmed := strings.TrimLeft(l, " ")
-		if key, val, ok := strings.Cut(trimmed, ":"); ok && val != "" {
-			p.Printf("%-26s%s\n", key+":", strings.TrimLeft(val, " "))
-		} else {
-			p.Printf("%s\n", trimmed)
-		}
-	}
-}
+// PrintLscpu prints util-linux lscpu output; see unixcmd.PrintLscpu.
+func PrintLscpu(p *shell.Proc, lines []string) { unixcmd.PrintLscpu(p, lines) }
 
 func (e *Env) cmdLscpu(_ context.Context, p *shell.Proc) int {
 	PrintLscpu(p, []string{
@@ -245,148 +80,6 @@ func (*Env) cmdLsusb(_ context.Context, p *shell.Proc) int {
 	return RunLsusb(p, defaultUSB())
 }
 
-func (e *Env) cmdFree(_ context.Context, p *shell.Proc) int {
-	human := false
-	div := 1
-	for _, arg := range p.Args[1:] {
-		switch arg {
-		case "-h", "--human":
-			human = true
-		case "-m", "--mebi":
-			div = 1024
-		case "-g", "--gibi":
-			div = 1024 * 1024
-		default:
-		}
-	}
-	if human {
-		p.Printf("               total        used        free      shared  buff/cache   available\n")
-		p.Printf("Mem:           7.7Gi       1.0Gi       4.7Gi       1.4Mi       2.0Gi       6.5Gi\n")
-		p.Printf("Swap:          2.0Gi          0B       2.0Gi\n")
-		return 0
-	}
-	tot := e.Hardware.MemoryKB / div
-	used := 1060440 / div
-	free := 4921340 / div
-	shared := 1428 / div
-	cache := 2076632 / div
-	avail := 6814200 / div
-	swapTot := 2097148 / div
-	p.Printf("               total        used        free      shared  buff/cache   available\n")
-	p.Printf("Mem:     %11d %11d %11d %11d %11d %11d\n", tot, used, free, shared, cache, avail)
-	p.Printf("Swap:    %11d %11d %11d\n", swapTot, 0, swapTot)
-	return 0
-}
-
-func (*Env) cmdVmstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("procs -----------memory---------- ---swap-- -----io---- -system-- -------cpu-------\n")
-	p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st gu\n")
-	p.Printf(" 1  0      0 4921340 184220 1892412    0    0     2     8   42   89  1  1 98  0  0  0\n")
-	return 0
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	dur := max(now.Sub(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	for _, arg := range p.Args[1:] {
-		if arg == "-p" || arg == "--pretty" {
-			p.Printf("%s\n", formatPrettyUptime(dur))
-			return 0
-		}
-		if arg == "-s" || arg == "--since" {
-			p.Printf("%s\n", e.BootTime.Format("2006-01-02 15:04:05"))
-			return 0
-		}
-	}
-	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.08, 0.12, 0.09\n",
-		now.Format("15:04:05"), days, hours, mins)
-	return 0
-}
-
-func formatPrettyUptime(dur time.Duration) string {
-	dur = max(dur, time.Minute)
-	totalDays := int(dur / (24 * time.Hour))
-	weeks := totalDays / 7
-	days := totalDays % 7
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	var parts []string
-	plural := func(n int, unit string) string {
-		if n == 1 {
-			return "1 " + unit
-		}
-		return fmt.Sprintf("%d %ss", n, unit)
-	}
-	if weeks > 0 {
-		parts = append(parts, plural(weeks, "week"))
-	}
-	if days > 0 {
-		parts = append(parts, plural(days, "day"))
-	}
-	if hours > 0 {
-		parts = append(parts, plural(hours, "hour"))
-	}
-	if mins > 0 || len(parts) == 0 {
-		parts = append(parts, plural(mins, "minute"))
-	}
-	return "up " + strings.Join(parts, ", ")
-}
-
-func (e *Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("dmesg: read kernel buffer failed: Operation not permitted")
-		return 1
-	}
-	for _, line := range e.dmesgLines() {
-		p.Printf("%s\n", line)
-	}
-	return 0
-}
-
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	aux := false
-	full := false
-	for _, arg := range p.Args[1:] {
-		clean := strings.TrimPrefix(arg, "-")
-		if strings.Contains(clean, "u") {
-			aux = true
-		}
-		if strings.Contains(clean, "f") {
-			full = true
-		}
-	}
-	procs := e.allProcesses(p)
-	if aux {
-		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
-			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for i := range procs {
-			pr := &procs[i]
-			memPct := float64(pr.RSSKB) * 100.0 / float64(e.Hardware.MemoryKB)
-			p.Printf("%-10s %5d %4.1f %4.1f %7d %6d %-8s %-4s %-6s %2d:%02d %s\n",
-				pr.User, pr.PID, 0.0, memPct, pr.VSZKB, pr.RSSKB, pr.TTY, pr.Stat,
-				pr.Start.Format("Jan02"), int(pr.CPUTime/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Args)
-		}
-		return 0
-	}
-	if full {
-		p.Printf("%-10s %5s %5s %2s %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "C", "STIME", "TTY", "TIME", "CMD")
-		for i := range procs {
-			pr := &procs[i]
-			p.Printf("%-10s %5d %5d %2d %-6s %-8s %02d:%02d:%02d %s\n",
-				pr.User, pr.PID, pr.PPID, 0, pr.Start.Format("Jan02"), pr.TTY,
-				int(pr.CPUTime/time.Hour), int((pr.CPUTime%time.Hour)/time.Minute), int((pr.CPUTime%time.Minute)/time.Second), pr.Args)
-		}
-		return 0
-	}
-	p.Printf("    PID TTY          TIME CMD\n")
-	p.Printf("%7d pts/0    00:00:00 bash\n", p.Sh.PID)
-	p.Printf("%7d pts/0    00:00:00 ps\n", p.PID)
-	return 0
-}
-
 func (e *Env) allProcesses(p *shell.Proc) []Process {
 	now := time.Now().UTC()
 	out := slices.Clone(e.Processes)
@@ -402,7 +95,7 @@ func (e *Env) allProcesses(p *shell.Proc) []Process {
 		start := time.Unix(vp.Started, 0).UTC()
 		tty := "?"
 		if vp.Unit == "" {
-			tty = "pts/0"
+			tty = unixcmd.SessionTTY(p)
 		}
 		out = append(out, Process{
 			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: tty, Stat: "Ssl", Start: start,
@@ -415,57 +108,35 @@ func (e *Env) allProcesses(p *shell.Proc) []Process {
 		}
 		seenPID[job.PID] = true
 		out = append(out, Process{
-			PID: job.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "pts/0", Stat: "S", Start: job.Start,
+			PID: job.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "S", Start: job.Start,
 			VSZKB: 16384, RSSKB: 6144, Cmd: shell.ExtractCmdName(job.Cmd), Args: job.Cmd,
 		})
 	}
 	out = append(out,
 		Process{
-			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: "pts/0", Stat: "Ss", Start: now,
+			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: now,
 			VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash",
 		},
 		Process{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "pts/0", Stat: "R+", Start: now,
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: now,
 			VSZKB: 7210, RSSKB: 3180, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)
 	return out
 }
 
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	if !CheckTopTTY(p) {
-		return 1
-	}
-	now := time.Now().UTC()
-	dur := max(now.Sub(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	procs := e.allProcesses(p)
-	p.Printf("top - %s up %d days,  1 user,  load average: 0.08, 0.12, 0.09\n", now.Format("15:04:05"), days)
-	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(procs), len(procs)-1)
-	p.Printf("%%Cpu(s):  0.8 us,  0.4 sy,  0.0 ni, 98.8 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
-	p.Printf("MiB Mem :   7869.5 total,   4806.0 free,   1035.6 used,   2027.9 buff/cache\n")
-	p.Printf("MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.   6654.5 avail Mem\n\n")
-	p.Printf("    PID USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n")
-	for i := range procs {
-		pr := &procs[i]
-		memPct := float64(pr.RSSKB) * 100.0 / float64(e.Hardware.MemoryKB)
-		p.Printf("%7d %-9s 20   0 %7d %6d %6d %s   0.0  %4.1f   0:%05.2f %s\n",
-			pr.PID, pr.User, pr.VSZKB, pr.RSSKB, pr.RSSKB/2, pr.Stat[:1], memPct, pr.CPUTime.Seconds(), pr.Cmd)
-	}
-	return 0
-}
-
-func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
+// procs is allProcesses as the shared process commands take it.
+func (e *Env) procs(p *shell.Proc) []unixcmd.Proc {
 	raw := e.allProcesses(p)
-	procs := make([]solaris11.ProcessInfo, len(raw))
+	out := make([]unixcmd.Proc, len(raw))
 	for i := range raw {
-		procs[i] = solaris11.ProcessInfo{
-			PID:  raw[i].PID,
-			Cmd:  raw[i].Cmd,
-			Args: raw[i].Args,
+		r := &raw[i]
+		out[i] = unixcmd.Proc{
+			Start: r.Start, User: r.User, TTY: r.TTY, Stat: r.Stat, Cmd: r.Cmd, Args: r.Args,
+			CPU: r.CPUTime, PID: r.PID, PPID: r.PPID, VSZKB: r.VSZKB, RSSKB: r.RSSKB,
 		}
 	}
-	return solaris11.RunPgrepPkill(p, procs)
+	return out
 }
 
 func cmdSystemdDetectVirt(_ context.Context, p *shell.Proc) int {
@@ -611,22 +282,6 @@ func cmdLsattr(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	p.Printf("%-8s pts/0        %s (%s)\n",
-		p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"))
-	return 0
-}
-
-func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	days := int(max(now.Sub(e.BootTime), time.Minute) / (24 * time.Hour))
-	p.Printf(" %s up %d days,  1 user,  load average: 0.08, 0.12, 0.09\n", now.Format("15:04:05"), days)
-	p.Printf("USER     TTY      FROM             LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.04s  0.00s w\n",
-		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2"), now.Format("15:04"))
-	return 0
-}
-
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	t1 := time.Now().UTC().Add(-27 * time.Hour)
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2")
@@ -635,13 +290,6 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	p.Printf("reboot   system boot  %-16s %s   still running\n\n", kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"))
 	p.Printf("wtmp begins %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
 	return 0
-}
-
-func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	return shell.RunID(p, func(name string) shell.IDInfo {
-		u, _ := e.LookupPersonaUser(name)
-		return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
-	})
 }
 
 func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
@@ -1062,23 +710,8 @@ func (*Env) cmdChpasswd(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("su: Authentication failure")
-	return 1
-}
-
 func (*Env) cmdSudo(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "sudo")
-}
-
-func (*Env) cmdPower(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("%s: Operation not permitted", path.Base(p.Args[0]))
-		return 1
-	}
-	p.Sh.Exited = true
-	p.Printf("Broadcast message from %s on pts/0:\nThe system is going down for reboot NOW!\n", p.Sh.FS.User)
-	return 0
 }
 
 type lsItem struct {

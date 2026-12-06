@@ -13,9 +13,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
@@ -23,10 +25,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -264,6 +268,50 @@ func posixUseraddCases(t *testing.T) []posixUseraddCase {
 			verifyCmd: "id alice && groups alice",
 			wants:     []string{"(alice)", "users"},
 			wantAuth:  "/etc/passwd",
+		},
+		{
+			name:      "unixware",
+			persona:   must(unixware.New(nil, unixware.Config{})),
+			runUser:   "root",
+			runGroup:  "sys",
+			addCmds:   []string{"useradd -m alice"},
+			verifyCmd: "id alice && groups alice",
+			wants:     []string{"(alice)", "other"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "raspios",
+			persona:   must(raspios.New(nil, raspios.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G sudo,gpio alice"},
+			verifyCmd: "id alice && groups alice && getent passwd alice",
+			wants:     []string{"(alice)", "(sudo)", "(gpio)", "/home/alice:/bin/bash"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
+		},
+		{
+			name:      "dragonflybsd",
+			persona:   must(dragonflybsd.New(nil, dragonflybsd.Config{})),
+			runUser:   "root",
+			runGroup:  "wheel",
+			addCmds:   []string{"pw useradd alice -m -G wheel"},
+			verifyCmd: "id alice && groups alice",
+			wants:     []string{"(alice)", "(wheel)"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/master.passwd",
+		},
+		{
+			name:      "hurd",
+			persona:   must(hurd.New(nil, hurd.Config{})),
+			runUser:   "root",
+			runGroup:  "root",
+			addCmds:   []string{"useradd -m -G sudo alice"},
+			verifyCmd: "id alice && groups alice && getent passwd alice",
+			wants:     []string{"(alice)", "(sudo)", "/home/alice:/bin/bash"},
+			wantHome:  "/home/alice",
+			wantAuth:  "/etc/shadow",
 		},
 	}
 }

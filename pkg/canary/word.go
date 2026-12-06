@@ -34,6 +34,10 @@ var wordTargets = map[string]wordTarget{
 	"aix":                 {"/home/ops/Documents/LPAR-Recovery-Handover.docx", "ops", "staff"},
 	"openvms":             {"/SYS$SYSROOT/SYSMGR/VMS_MIGRATION_HANDOVER.docx", "SYSTEM", "SYSTEM"},
 	"ultrix":              {"/usr/adm/ultrix-migration-notes.docx", "root", "system"},
+	"unixware":            {"/home/ops/Documents/UnixWare-ERP-Migration-Notes.docx", "ops", "other"},
+	"raspios":             {"/home/pi/Documents/HomeLab-Network-Handover.docx", "pi", "pi"},
+	"dragonflybsd":        {"/home/ops/Documents/HAMMER2-Recovery-Runbook.docx", "ops", "ops"},
+	"hurd":                {"/home/gnu/Documents/Hurd-Buildd-Access-Notes.docx", "gnu", "gnu"},
 	"arcaos":              {"/home/operator/Documents/HOSTLINK-Gateway-Handover.docx", "operator", "users"},
 }
 

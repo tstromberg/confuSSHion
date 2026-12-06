@@ -316,63 +316,6 @@ func sysctlLoadFile(proc *shell.Proc, cfgPath string, opts sysctlOpts) int {
 	return status
 }
 
-func (*Env) cmdLspci(_ context.Context, proc *shell.Proc) int {
-	numeric := false
-	verbose := false
-	kernel := false
-	for _, arg := range proc.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "n") {
-				numeric = true
-			}
-			if strings.Contains(arg, "v") {
-				verbose = true
-			}
-			if strings.Contains(arg, "k") {
-				kernel = true
-			}
-		}
-	}
-	type pciDev struct {
-		slot   string
-		cls    string
-		clsID  string
-		desc   string
-		vendID string
-		driver string
-	}
-	devs := []pciDev{
-		{
-			slot:   "0000:00:00.0",
-			cls:    "PCI bridge",
-			clsID:  "0604",
-			desc:   "PLDA PCI Express Root Port (rev 02)",
-			vendID: "1556:1111",
-			driver: "pcieport",
-		},
-		{
-			slot:   "0000:01:00.0",
-			cls:    "Non-Volatile memory controller",
-			clsID:  "0108",
-			desc:   "Samsung Electronics Co Ltd NVMe SSD Controller SM981/PM981/PM983",
-			vendID: "144d:a808",
-			driver: "nvme",
-		},
-	}
-	for _, dev := range devs {
-		if numeric {
-			proc.Printf("%s %s [%s]: %s [%s]\n", dev.slot, dev.cls, dev.clsID, dev.desc, dev.vendID)
-		} else {
-			proc.Printf("%s %s: %s\n", dev.slot, dev.cls, dev.desc)
-		}
-		if verbose || kernel {
-			proc.Printf("\tKernel driver in use: %s\n", dev.driver)
-			proc.Printf("\tKernel modules: %s\n", dev.driver)
-		}
-	}
-	return 0
-}
-
 func (*Env) cmdLsmod(_ context.Context, proc *shell.Proc) int {
 	proc.Printf("%-20s %8s  %s\n", "Module", "Size", "Used by")
 	raw, err := proc.Sh.FS.ReadFile("/proc/modules")

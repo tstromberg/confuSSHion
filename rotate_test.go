@@ -329,7 +329,16 @@ func TestWorkstationStartupAliases(t *testing.T) {
 	for _, tc := range []struct {
 		name, alias string
 		telnet      bool
-	}{{"macos", "osx", false}, {"rhapsody", "rhapsodyos", true}, {"nextstep", "nextstep33", true}, {"irix", "sgi", true}} {
+	}{
+		{"macos", "osx", false},
+		{"rhapsody", "rhapsodyos", true},
+		{"nextstep", "nextstep33", true},
+		{"irix", "sgi", true},
+		{"unixware", "uw7", true},
+		{"raspios", "raspberry-pi-os", true},
+		{"dragonflybsd", "dfly", true},
+		{"hurd", "gnu-hurd", true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !isValidPersona(tc.name) || canonicalPersona(tc.alias) != tc.name {
 				t.Fatal("missing rotation registration")

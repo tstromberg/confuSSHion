@@ -1100,6 +1100,9 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 		if cmd == nil && node.Origin != "" {
 			cmd = s.Cmds[node.Origin]
 		}
+		if cmd == nil {
+			cmd = s.systemCmd(progPath)
+		}
 		if cmd != nil {
 			if s.ExecDelay != nil {
 				s.ExecDelay(ctx, progPath)
@@ -1175,6 +1178,28 @@ func shebang(data []byte) (string, bool) {
 // isText reports whether data looks like a text file.
 func isText(data []byte) bool {
 	return !slices.Contains(data[:min(len(data), 512)], 0)
+}
+
+// systemDirs are the directories whose stock programs are interchangeable:
+// a distribution may ship lspci in /sbin or /usr/bin, but it is the same lspci.
+var systemDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+
+// systemCmd returns the native program for a stock binary at p in a system
+// directory when the environment registered it under a sibling system
+// directory, so a handler need not enumerate every place a distribution might
+// install it. Paths outside systemDirs (/usr/xpg4/bin, /opt/...) are distinct
+// programs and must be registered explicitly.
+func (s *Shell) systemCmd(p string) Command {
+	dir, name := path.Split(p)
+	if !slices.Contains(systemDirs, path.Clean(dir)) {
+		return nil
+	}
+	for _, d := range systemDirs {
+		if cmd := s.Cmds[path.Join(d, name)]; cmd != nil {
+			return cmd
+		}
+	}
+	return nil
 }
 
 // lookPath resolves name to a program file, searching PATH if name has no

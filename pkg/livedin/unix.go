@@ -199,3 +199,108 @@ func (s *seeder) seedUltrix() {
 		"Old FORTRAN plots moved to tape archive.\n")
 	s.seedTmpDebris("system")
 }
+
+func (s *seeder) seedUnixWare() {
+	s.putFile("/.sh_history", "root", "sys", 0o600, epochToday, strings.Join([]string{
+		"uname -X",
+		"pkginfo | grep -i uw714",
+		"psrinfo -v",
+		"sdiconfig -l",
+		"df -k",
+		"tail -n 25 /var/adm/log/osmlog",
+		"idtune -g SHMMAX",
+	}, "\n")+"\n")
+
+	s.putFile("/home/ops/.sh_history", "ops", "other", 0o600, epochToday, strings.Join([]string{
+		"uptime",
+		"df -k",
+		"swap -l",
+		"sar -u 1 3",
+		"ls -la ~/Documents",
+		"exit",
+	}, "\n")+"\n")
+
+	s.putFile("/home/mhenderson/.sh_history", "mhenderson", "other", 0o600, epochRecent, strings.Join([]string{
+		"ps -ef | grep odbc",
+		"cat ~/erp-notes.txt",
+		"df -k /home /var",
+		"exit",
+	}, "\n")+"\n")
+
+	s.putFile("/home/mhenderson/erp-notes.txt", "mhenderson", "other", 0o644, epochRecent,
+		"Northbridge Manufacturing — UnixWare 7.1.4 ("+s.host+") notes:\n"+
+			"- Nightly general ledger batch runs 01:30 UTC via cron\n"+
+			"- Do NOT lower SHMMAX below 512MB in /etc/conf/cf.d/stune (ERP bridge fails to start)\n"+
+			"- Compaq Smart Array 5i battery replaced 2025-09; RAID-1 logical volume c0b0t0d0 healthy\n")
+	s.putFile("/home/mhenderson/backup-ledger.sh", "mhenderson", "other", 0o750, epochMaint,
+		"#!/usr/bin/ksh\n# Archive monthly ERP CSV exports before tape rotation\n"+
+			"STAMP=$(date +%Y%m%d)\ntar cf /var/tmp/ledger-${STAMP}.tar /home/mhenderson/erp-notes.txt\n")
+
+	peers := []string{s.jumpIP, s.peerIP(1), "erp-gw.corp.local", "backup-tape.corp.local"}
+	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "other", peers)
+	s.seedUnixDotfiles("/home/ops", "ops", "other", "ksh")
+	s.seedUnixDotfiles("/home/mhenderson", "mhenderson", "other", "ksh")
+	s.seedBoringDocs("/home/ops/Documents", "ops", "other", false)
+
+	s.backupConfig("/etc/vfstab", "/etc/vfstab.bak", "#", "saved before /home VxFS resize")
+	s.backupConfig("/etc/conf/cf.d/stune", "/etc/conf/cf.d/stune.orig", "#", "stock MP4 tunables")
+	s.putFile("/var/adm/sulog", "root", "sys", 0o600, epochRecent, fmt.Sprintf(
+		"SU %s + /dev/pts/0 ops-root\nSU %s + /dev/pts/0 mhenderson-root\n",
+		s.now.AddDate(0, 0, -6).Format("01/02 15:04"),
+		s.now.AddDate(0, 0, -2).Format("01/02 15:04"),
+	))
+	s.prependOrPut("/var/adm/syslog", "root", "sys", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "ops"))
+	s.seedTmpDebris("sys")
+}
+
+func (s *seeder) seedHurd() {
+	s.prependOrPut("/root/.bash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
+		"uname -a",
+		"showtrans /servers/socket/2",
+		"fsysopts /",
+		"ps aux | grep /hurd/",
+		"devprobe hd0 eth0",
+		"dpkg --print-architecture",
+		"tail -n 25 /var/log/auth.log",
+	}, "\n")+"\n")
+
+	s.prependOrPut("/home/gnu/.bash_history", "gnu", "gnu", 0o600, epochToday, strings.Join([]string{
+		"showtrans /dev/null /proc /mnt/ftp",
+		"portinfo 1",
+		"storeinfo /",
+		"cat ~/hurd-notes.txt",
+		"ls -la ~/Documents",
+		"exit",
+	}, "\n")+"\n")
+
+	s.putFile("/home/gnu/hurd-notes.txt", "gnu", "gnu", 0o644, epochRecent,
+		"Debian GNU/Hurd ("+s.host+") notes:\n"+
+			"- pfinet translator bound on /servers/socket/2 -> /dev/eth0 ("+s.ipv4+")\n"+
+			"- Passive ftpfs hostmux set on /mnt/ftp (check with showtrans /mnt/ftp)\n"+
+			"- Remember: 32-bit hurd-i386 Mach VM space caps at ~2GB; keep build jobs at -j1\n"+
+			"- SysV init only (no systemd on Hurd); use 'service <name> status'\n")
+	s.putFile("/home/gnu/check-translators.sh", "gnu", "gnu", 0o755, epochMaint,
+		"#!/bin/sh\nfor p in / /proc /tmp /servers/socket/2 /dev/null; do\n  echo \"$p -> $(showtrans \"$p\")\"\ndone\n")
+
+	peers := []string{s.jumpIP, s.peerIP(1), "buildd-hurd.gnu.local"}
+	s.seedSSHKnownHosts("/root/.ssh", "root", "root", peers)
+	s.seedSSHKnownHosts("/home/gnu/.ssh", "gnu", "gnu", peers)
+	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "ops", peers)
+	s.seedUnixDotfiles("/root", "root", "root", "bash")
+	s.seedUnixDotfiles("/home/gnu", "gnu", "gnu", "bash")
+	s.seedUnixDotfiles("/home/ops", "ops", "ops", "bash")
+
+	s.backupConfig("/etc/network/interfaces", "/etc/network/interfaces.orig", "#", "before static pfinet address")
+	s.seedBoringDocs("/home/gnu/Documents", "gnu", "gnu", false)
+	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
+	s.seedBoringDocs("/root/Documents", "root", "root", false)
+
+	s.prependOrPut("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "gnu"))
+	s.putFile("/var/log/syslog", "root", "adm", 0o640, epochToday, fmt.Sprintf(
+		"%s %s rsyslogd: [origin software=\"rsyslogd\"] start\n"+
+			"%s %s sshd[248]: Server listening on 0.0.0.0 port 22.\n",
+		s.now.Add(-5*time.Hour).Format(time.Stamp), s.host,
+		s.now.Add(-5*time.Hour).Format(time.Stamp), s.host,
+	))
+	s.seedTmpDebris("root")
+}

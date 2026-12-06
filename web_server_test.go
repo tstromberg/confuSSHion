@@ -42,12 +42,12 @@ func TestWebDecoyServesPersonaMetabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWebDecoy(ctx, h, nil, "127.0.0.1", map[int]int{1: 80, 2: 443, 3: 9}, map[int]net.Listener{1: httpLn, 2: httpsLn, 3: unusedLn}, t.TempDir())
+	startWebDecoy(ctx, h, nil, "127.0.0.1", map[int]int{1: 80, 2: 443, 3: 9}, map[int]net.Listener{1: httpLn, 2: httpsLn, 3: unusedLn}, t.TempDir(), false)
 
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // the decoy certificate is self-signed
 	}}
-	want := `"setup-token":"` + persona.Metabase().SetupToken() + `"`
+	want := `"tag":"v0.40.4"`
 	for _, u := range []string{"http://" + httpLn.Addr().String(), "https://" + httpsLn.Addr().String()} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"/api/session/properties", http.NoBody)
 		if err != nil {
@@ -112,7 +112,7 @@ func TestWebDecoyDynamicPortLifecycle(t *testing.T) {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort))
 
 	h := holodeck.New(holodeck.Config{Store: st, Env: p9})
-	wd := startWebDecoy(ctx, h, nil, "127.0.0.1", map[int]int{listenPort: 2375}, nil, t.TempDir())
+	wd := startWebDecoy(ctx, h, nil, "127.0.0.1", map[int]int{listenPort: 2375}, nil, t.TempDir(), false)
 	defer wd.close()
 
 	// Plan 9 runs no Docker API: port must NOT be bound at all.

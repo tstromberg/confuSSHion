@@ -3,6 +3,7 @@ package ultrix
 import (
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -204,7 +205,21 @@ func TestUltrixLoginBannerAndMOTD(t *testing.T) {
 	sh.Cmds = e.Commands()
 	sh.Stdout = &outBuf
 	sh.Stderr = &errBuf
-	if rc := sh.RunCommand(t.Context(), "who"); rc != 0 || !strings.Contains(outBuf.String(), "10.88.0.2") {
-		t.Errorf("who rc=%d out=%q err=%q, want 10.88.0.2", rc, outBuf.String(), errBuf.String())
+	// utmp records only pty sessions: who sees an interactive login, not a
+	// non-interactive exec.
+	if rc := sh.RunCommand(t.Context(), "who"); rc != 0 || outBuf.String() != "" {
+		t.Errorf("non-interactive who rc=%d out=%q, want empty", rc, outBuf.String())
+	}
+	sh.TTY = nopTTY{}
+	sh.Run(t.Context(), "who")
+	if sh.Status != 0 || !strings.Contains(outBuf.String(), "10.88.0.2") {
+		t.Errorf("who rc=%d out=%q err=%q, want 10.88.0.2", sh.Status, outBuf.String(), errBuf.String())
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

@@ -31,7 +31,7 @@ func TestWebApps(t *testing.T) {
 	}
 
 	cases := []struct{ cmd, want string }{
-		{"ps aux", "www      405"},
+		{"ps aux | grep '^www  *405 '", "405"}, // columns widen to fit, as in BSD ps
 		{"ps aux", "/usr/pkg/sbin/httpd -k start"},
 		{"netstat -an", "*.80 "},
 		{"sockstat -l", "root     httpd      402"},

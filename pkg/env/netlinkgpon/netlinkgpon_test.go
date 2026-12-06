@@ -34,6 +34,7 @@ func TestNetlinkGPONPersona(t *testing.T) {
 		{"uname -m", "mips"},
 		{"cat /proc/cpuinfo", "Realtek RTL9607C"},
 		{"cat /proc/mtd", "rootfs"},
+		{"cat /proc/mounts", "tmpfs /tmp tmpfs rw"},
 		{"cat /etc/version", "Netlink HG323RGW"},
 		{"ps", "/bin/boa"},
 		{"netstat -tlnp", "214/boa"},

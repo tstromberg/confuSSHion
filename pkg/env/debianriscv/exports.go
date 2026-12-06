@@ -3,7 +3,6 @@ package debianriscv
 import (
 	"context"
 	"io/fs"
-	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -106,12 +105,6 @@ func CmdGNUWhich(ctx context.Context, proc *shell.Proc) int {
 // string (using lowercase 'l' for symlinks rather than Go's 'L').
 func FormatPOSIXMode(mode fs.FileMode) string {
 	return formatPOSIXMode(mode)
-}
-
-// FormatPrettyUptime formats a duration in procps-ng `uptime -p` style
-// (e.g. "up 3 weeks, 6 days, 9 hours, 3 minutes").
-func FormatPrettyUptime(dur time.Duration) string {
-	return formatPrettyUptime(dur)
 }
 
 // RunSystemctl executes systemctl(1) against the provided host and unit list.

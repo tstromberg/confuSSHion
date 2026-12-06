@@ -288,12 +288,6 @@ func threads(d *webapp.Daemon) int {
 	}
 }
 
-// cpuTime formats CPU time as ps(1) does: minutes:seconds.hundredths.
-func cpuTime(d time.Duration) string {
-	cs := int(d / (10 * time.Millisecond))
-	return strconv.Itoa(cs/6000) + ":" + pad2(cs/100%60) + "." + pad2(cs%100)
-}
-
 // topTime formats CPU time as top(1) does: minutes:seconds.
 func topTime(d time.Duration) string {
 	s := int(d / time.Second)

@@ -711,3 +711,52 @@ func TestBashEnableBuiltin(t *testing.T) {
 		t.Errorf("POSIX enable => rc=%d out=%q err=%q, want 127 not found", rc, pOut.String(), pErr.String())
 	}
 }
+
+// TestSystemDirFallback checks that a stock binary found via PATH in one
+// system directory runs the native program registered under a sibling one,
+// while binaries elsewhere still go to Unknown.
+func TestSystemDirFallback(t *testing.T) {
+	dir := func() *vfs.Node { return &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", Size: 4096} }
+	bin := func() *vfs.Node {
+		return &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", Size: 100, Source: bytes.NewReader(make([]byte, 100))}
+	}
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":               dir(),
+		"/sbin":           dir(),
+		"/sbin/lspci":     bin(),
+		"/opt":            dir(),
+		"/opt/bin":        dir(),
+		"/opt/bin/lspci2": bin(),
+		"/usr":            dir(),
+		"/usr/bin":        dir(),
+		"/root":           dir(),
+	})
+	if err != nil {
+		t.Fatalf("NewBase() error = %v", err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	s := New(fsys, 100, "/root", map[string]string{"PATH": "/usr/bin:/sbin:/opt/bin", "HOME": "/root"})
+	var out strings.Builder
+	s.Stdin, s.Stdout, s.Stderr = strings.NewReader(""), &out, io.Discard
+	native := func(_ context.Context, p *Proc) int {
+		printf(p.Stdout, "native %s\n", p.Path)
+		return 0
+	}
+	s.Cmds = map[string]Command{"/usr/bin/lspci": native, "/usr/bin/lspci2": native}
+	s.Unknown = func(_ context.Context, p *Proc) int {
+		printf(p.Stdout, "unknown %s\n", p.Path)
+		return 0
+	}
+	tests := []struct{ cmd, want string }{
+		{"lspci", "native /sbin/lspci\n"},
+		{"/sbin/lspci", "native /sbin/lspci\n"},
+		{"lspci2", "unknown /opt/bin/lspci2\n"},
+	}
+	for _, tt := range tests {
+		out.Reset()
+		s.Run(context.Background(), tt.cmd)
+		if out.String() != tt.want {
+			t.Errorf("Run(%q) output = %q, want %q", tt.cmd, out.String(), tt.want)
+		}
+	}
+}

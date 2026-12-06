@@ -686,6 +686,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 			"ip_tables 14120 1 iptable_filter, Live 0xf8080000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
+	putFile("/proc/sys/kernel/dmesg_restrict", "0\n", 0o644) // EL6 lets anyone read the kernel log
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {

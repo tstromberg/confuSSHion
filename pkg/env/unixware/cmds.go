@@ -1,0 +1,579 @@
+package unixware
+
+import (
+	"context"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// Commands returns the map of native SCO UnixWare 7.1.4 (SVR5) commands.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 160)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	h := e.host()
+	portable := solaris11.PortableCommands()
+	for name, fn := range portable {
+		reg(fn, "/usr/bin/"+name, "/bin/"+name)
+	}
+	if fn := portable["awk"]; fn != nil {
+		reg(fn, "/usr/bin/nawk", "/bin/nawk")
+	}
+	if fn := portable["whoami"]; fn != nil {
+		reg(fn, "/usr/ucb/whoami")
+	}
+
+	reg(shell.POSIXSh, "/sbin/sh", "/usr/bin/sh", "/bin/sh", "/usr/bin/ksh", "/bin/ksh", "/usr/bin/csh", "/bin/csh")
+	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/etc/ping")
+
+	// Core SVR5 identity & hardware inspection.
+	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
+	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(cmdMemsize, "/sbin/memsize", "/usr/bin/memsize")
+	reg(cmdPsrinfo, "/usr/sbin/psrinfo", "/usr/bin/psrinfo")
+	reg(e.cmdHw, "/sbin/hw", "/usr/sbin/hw")
+	reg(cmdResmgr, "/sbin/resmgr")
+	reg(cmdSdiconfig, "/sbin/sdiconfig", "/etc/scsi/sdiconfig")
+	reg(cmdFstyp, "/sbin/fstyp", "/usr/sbin/fstyp")
+	reg(cmdVxdisk, "/sbin/vxdisk", "/usr/sbin/vxdisk")
+	reg(cmdVxprint, "/sbin/vxprint", "/usr/sbin/vxprint")
+	reg(cmdIdtune, "/etc/conf/bin/idtune")
+	reg(cmdPkginfo, "/usr/bin/pkginfo", "/bin/pkginfo")
+	reg(cmdPkgparam, "/usr/bin/pkgparam", "/bin/pkgparam")
+	reg(cmdPkgAdminStub, "/usr/sbin/pkgadd", "/usr/sbin/pkgrm", "/usr/sbin/swconfig", "/usr/sbin/custom", "/usr/sbin/scoadmin")
+
+	// Performance, memory, and process monitors.
+	reg(cmdSwap, "/usr/sbin/swap", "/sbin/swap")
+	reg(cmdSar, "/usr/bin/sar", "/bin/sar")
+	reg(cmdVmstat, "/usr/bin/vmstat", "/bin/vmstat")
+	reg(cmdIostat, "/usr/bin/iostat", "/bin/iostat")
+	reg(cmdMpstat, "/usr/bin/mpstat", "/bin/mpstat")
+	reg(e.cmdRtpm, "/usr/bin/rtpm", "/bin/rtpm")
+	reg(e.cmdTop, "/usr/local/bin/top", "/usr/bin/top")
+	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps", "/usr/ucb/ps")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime", "/usr/ucb/uptime")
+	reg(e.cmdW(h), "/usr/bin/w", "/bin/w", "/usr/ucb/w")
+	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who", "/usr/bin/whodo", "/bin/whodo")
+	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
+	reg(e.cmdID, "/usr/bin/id", "/bin/id")
+	reg(cmdDf, "/usr/bin/df", "/bin/df", "/usr/ucb/df")
+	reg(cmdMount, "/sbin/mount", "/usr/sbin/mount")
+	reg(cmdUmount, "/sbin/umount", "/usr/sbin/umount")
+
+	// Networking.
+	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
+	reg(e.cmdRoute, "/usr/sbin/route", "/sbin/route")
+	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
+	reg(e.cmdArp, "/usr/sbin/arp", "/usr/bin/arp", "/bin/arp")
+
+	// User & system administration.
+	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
+	uadm := shell.UserAdmConfig{
+		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/usr/bin/ksh",
+		DefaultGroup: "other", HashPrefix: "$1$uw714$", ShadowGroup: "sys", MinUID: 101,
+	}
+	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/useradd")
+	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
+	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
+	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
+	reg(unixcmd.Su("UX:su: ERROR: Sorry"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.RootPower("UX:%s: ERROR: Permission denied", ""),
+		"/sbin/shutdown", "/usr/sbin/shutdown", "/sbin/uadmin", "/sbin/init", "/usr/sbin/reboot", "/usr/sbin/halt")
+
+	// Transfers & outbound stubs.
+	xferCfg := solaris11.TransferConfig{
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound,
+		WgetUA: "Wget/1.11.4", CurlUA: "curl/7.19.7 (i386-pc-sysv5uw7.1.4)",
+	}
+	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
+	reg(unixcmd.Outbound(e.OnOutbound), "/usr/local/bin/ssh", "/usr/local/bin/scp", "/usr/bin/telnet", "/bin/telnet", "/usr/bin/ftp", "/bin/ftp")
+	return cmds
+}
+
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Boot:     e.BootTime,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.71.4.2"),
+		BadFlag:  "UX:uptime: ERROR: Illegal option -- %c\nUX:uptime: TO FIX: Usage: uptime",
+		TTY:      "pts/0",
+		Addrs:    []string{e.Config.IPv4},
+		Load:     [3]float64{0.08, 0.06, 0.04},
+		Style:    unixcmd.SysV,
+	}
+}
+
+func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
+	var showS, showN, showR, showV, showM, showP, showAll, showX bool
+	anyFlag := false
+	for _, arg := range proc.Args[1:] {
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		for _, ch := range arg[1:] {
+			anyFlag = true
+			switch ch {
+			case 'a':
+				showAll = true
+			case 's':
+				showS = true
+			case 'n':
+				showN = true
+			case 'r':
+				showR = true
+			case 'v':
+				showV = true
+			case 'm':
+				showM = true
+			case 'p':
+				showP = true
+			case 'X':
+				showX = true
+			default:
+				proc.Errorf("UX:uname: ERROR: Illegal option -- %c\nUX:uname: TO FIX: Usage:\n\tuname [-snrvmapX]", ch)
+				return 1
+			}
+		}
+	}
+	if showX {
+		proc.Printf("System = UnixWare\nNode = %s\nRelease = 5\nKernelID = 04/04/28\n"+
+			"Machine = Pentium III\nBusType = PCI\nSerial = 2FH014829\nUsers = 500-user\n"+
+			"OEM# = 0\nOrigin# = 1\nNumCPU = 2\n", e.Config.Hostname)
+		return 0
+	}
+	if showAll {
+		proc.Printf("UnixWare %s 5 7.1.4 i386 x86at SCO UNIX_SVR5\n", e.Config.Hostname)
+		return 0
+	}
+	if !anyFlag {
+		showS = true
+	}
+	var parts []string
+	if showS {
+		parts = append(parts, "UnixWare")
+	}
+	if showN {
+		parts = append(parts, e.Config.Hostname)
+	}
+	if showR {
+		parts = append(parts, "5")
+	}
+	if showV {
+		parts = append(parts, "7.1.4")
+	}
+	if showM {
+		parts = append(parts, "i386")
+	}
+	if showP {
+		parts = append(parts, "x86at")
+	}
+	proc.Printf("%s\n", strings.Join(parts, " "))
+	return 0
+}
+
+func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
+	p.Printf("%s\n", e.Config.Hostname)
+	return 0
+}
+
+func cmdMemsize(_ context.Context, p *shell.Proc) int {
+	p.Printf("2147483648\n")
+	return 0
+}
+
+func cmdPsrinfo(_ context.Context, p *shell.Proc) int {
+	verbose := slices.Contains(p.Args[1:], "-v")
+	bootStr := "05/28/2026 04:12:08"
+	if verbose {
+		for _, id := range []int{0, 1} {
+			p.Printf("Status of processor %d as of: %s\n", id, time.Now().UTC().Format("01/02/2006 15:04:05"))
+			p.Printf("  Processor has been on-line since %s.\n", bootStr)
+			p.Printf("  The i386 processor operates at 1400 MHz,\n")
+			p.Printf("        and has an i387 compatible floating point processor.\n")
+		}
+		return 0
+	}
+	p.Printf("0\ton-line   since %s\n", bootStr)
+	p.Printf("1\ton-line   since %s\n", bootStr)
+	return 0
+}
+
+func (e *Env) cmdHw(_ context.Context, p *shell.Proc) int {
+	p.Printf("SCO UnixWare 7.1.4 Hardware Configuration (%s)\n", e.Config.Hostname)
+	p.Printf("  CPU 0: Intel(R) Pentium(R) III-S 1400MHz (512KB L2) — online\n")
+	p.Printf("  CPU 1: Intel(R) Pentium(R) III-S 1400MHz (512KB L2) — online\n")
+	p.Printf("  Memory: 2048 MB (2147483648 bytes) ECC SDRAM\n")
+	p.Printf("  PCI 0:04.0 ciss0  Compaq Smart Array 5i Controller\n")
+	p.Printf("  PCI 0:06.0 net0   Intel PRO/1000 MT Server Adapter (%s)\n", defaultMAC)
+	p.Printf("  SCSI c0b0t0d0     COMPAQ LOGICAL VOLUME 36.4GB (sd01)\n")
+	return 0
+}
+
+func cmdResmgr(_ context.Context, p *shell.Proc) int {
+	p.Printf("KEY\tMODNAME\tUNIT\tIPL\tITYPE\tIRQ\tIOADDR\n")
+	p.Printf("1\tciss\t0\t5\t4\t11\t0x4000-0x40ff\n")
+	p.Printf("2\te1000g\t0\t6\t4\t10\t0x4400-0x443f\n")
+	p.Printf("3\tasyc\t0\t7\t1\t4\t0x3f8-0x3ff\n")
+	return 0
+}
+
+func cmdSdiconfig(_ context.Context, p *shell.Proc) int {
+	p.Printf("0:0,7,0: HBA     : (ciss,1) Compaq Smart Array 5i\n")
+	p.Printf("  0,0,0: DISK    : COMPAQ  LOGICAL VOLUME  2.66\n")
+	return 0
+}
+
+func cmdFstyp(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("UX:fstyp: ERROR: Usage: fstyp [-v] special")
+		return 1
+	}
+	target := p.Args[len(p.Args)-1]
+	if strings.Contains(target, "stand") {
+		p.Printf("bfs\n")
+		return 0
+	}
+	p.Printf("vxfs\n")
+	return 0
+}
+
+func cmdVxdisk(_ context.Context, p *shell.Proc) int {
+	p.Printf("DEVICE       TYPE      DISK         GROUP        STATUS\n")
+	p.Printf("c0b0t0d0s0   sliced    rootdisk     rootdg       online\n")
+	return 0
+}
+
+func cmdVxprint(_ context.Context, p *shell.Proc) int {
+	p.Printf("Disk group: rootdg\n\n")
+	p.Printf("TY NAME         ASSOC        KSTATE   LENGTH   PLOFFS   STATE    TUTIL0  PUTIL0\n")
+	p.Printf("dg rootdg       rootdg       -        -        -        -        -       -\n")
+	p.Printf("dm rootdisk     c0b0t0d0s0   -        71096640 -        -        -       -\n")
+	p.Printf("v  rootvol      root         ENABLED  16777216 -        ACTIVE   -       -\n")
+	p.Printf("v  swapvol      swap         ENABLED  4194304  -        ACTIVE   -       -\n")
+	p.Printf("v  varvol       fsgen        ENABLED  16777216 -        ACTIVE   -       -\n")
+	p.Printf("v  homevol      fsgen        ENABLED  33347904 -        ACTIVE   -       -\n")
+	return 0
+}
+
+func cmdIdtune(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) >= 3 && p.Args[1] == "-g" {
+		vals := map[string]string{
+			"SHMMAX":  "536870912\t536870912\t131072\t1073741824",
+			"SHMMNI":  "200\t100\t10\t1000",
+			"SEMMNI":  "128\t10\t10\t1000",
+			"NOFILES": "2048\t64\t64\t4096",
+			"MAXUP":   "256\t80\t15\t4096",
+			"NPROC":   "2048\t400\t50\t8192",
+		}
+		if v, ok := vals[p.Args[2]]; ok {
+			p.Printf("%s\n", v)
+			return 0
+		}
+		p.Errorf("UX:idtune: ERROR: Tunable parameter %s is not defined.", p.Args[2])
+		return 1
+	}
+	p.Errorf("UX:idtune: ERROR: Usage: idtune [-f] [-g | -m] name [value]")
+	return 1
+}
+
+func cmdPkginfo(_ context.Context, p *shell.Proc) int {
+	longFmt := slices.Contains(p.Args[1:], "-l")
+	var filter []string
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			filter = append(filter, arg)
+		}
+	}
+	matched := 0
+	for _, pkg := range installedPackages {
+		if len(filter) > 0 && !slices.Contains(filter, pkg.name) {
+			continue
+		}
+		matched++
+		if longFmt {
+			p.Printf("   PKGINST:  %s\n      NAME:  %s\n  CATEGORY:  %s\n      ARCH:  i386\n   VERSION:  %s\n"+
+				"    VENDOR:  The SCO Group, Inc.\n    STATUS:  completely installed\n\n",
+				pkg.name, pkg.desc, pkg.cat, pkg.version)
+		} else {
+			p.Printf("%-12s %-14s %s\n", pkg.cat, pkg.name, pkg.desc)
+		}
+	}
+	if len(filter) > 0 && matched == 0 {
+		p.Errorf("UX:pkginfo: ERROR: information for %q was not found", filter[0])
+		return 1
+	}
+	return 0
+}
+
+func cmdPkgparam(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("UX:pkgparam: ERROR: Usage: pkgparam pkginst [param ...]")
+		return 1
+	}
+	for _, pkg := range installedPackages {
+		if pkg.name == p.Args[1] {
+			p.Printf("PKG='%s'\nNAME='%s'\nARCH='i386'\nVERSION='%s'\nCATEGORY='%s'\n",
+				pkg.name, pkg.desc, pkg.version, pkg.cat)
+			return 0
+		}
+	}
+	p.Errorf("UX:pkgparam: ERROR: unable to locate parameter information for %q", p.Args[1])
+	return 1
+}
+
+func cmdPkgAdminStub(_ context.Context, p *shell.Proc) int {
+	name := path.Base(p.Args[0])
+	if p.Sh.FS.User != "root" {
+		p.Errorf("UX:%s: ERROR: You must be \"root\" for %s to execute properly.", name, name)
+		return 1
+	}
+	p.Errorf("UX:%s: ERROR: no installation media or package spool specified", name)
+	return 1
+}
+
+func cmdSwap(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-s") {
+		p.Printf("total: 312480k bytes allocated + 64120k reserved = 376600k used, 1720552k available\n")
+		return 0
+	}
+	p.Printf("path                 dev  swaplo   blocks     free\n")
+	p.Printf("/dev/swap            76,1      0  4194304  3441104\n")
+	return 0
+}
+
+func cmdSar(_ context.Context, p *shell.Proc) int {
+	now := time.Now().UTC()
+	p.Printf("\nUnixWare uw7-srv01 5 7.1.4 i386    %s\n\n", now.Format("01/02/2006"))
+	p.Printf("%s    %%usr    %%sys    %%wio   %%idle\n", now.Format("15:04:05"))
+	p.Printf("%s       2       3       1      94\n", now.Add(time.Second).Format("15:04:05"))
+	p.Printf("\nAverage        2       3       1      94\n")
+	return 0
+}
+
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf(" procs     memory              page            disk       faults      cpu\n")
+	p.Printf(" r b w   swap   free  re  mf pi po fr de sr s0 s1 -- --   in   sy  cs us sy id\n")
+	p.Printf(" 0 0 0 1720552 1412096  1   4  0  0  0  0  0  2  0  0  0  142  384 118  2  3 95\n")
+	return 0
+}
+
+func cmdIostat(_ context.Context, p *shell.Proc) int {
+	p.Printf("      tty           c0b0t0d0           cpu\n")
+	p.Printf(" tin tout  bps tps  serv  us sy wt id\n")
+	p.Printf("   0    8   24   3   2.1   2  3  1 94\n")
+	return 0
+}
+
+func cmdMpstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("CPU minf mjf xcal  intr ithr  csw icsw migr smtx  srw syscl  usr sys  wt idl\n")
+	p.Printf("  0    4   0   12   142   42   64    2    4    1    0   204    2   3   1  94\n")
+	p.Printf("  1    3   0    9    98   28   54    1    3    1    0   180    1   2   0  97\n")
+	return 0
+}
+
+func (e *Env) cmdRtpm(_ context.Context, p *shell.Proc) int {
+	p.Printf("SCO UnixWare 7.1.4 Real-Time Performance Monitor (%s)\n", e.Config.Hostname)
+	p.Printf("CPUs: 2 (Pentium III-S 1400MHz)  %%usr: 2  %%sys: 3  %%wio: 1  %%idle: 94\n")
+	p.Printf("Memory: 2048 MB total, 1379 MB free  Swap: 2048 MB total, 1680 MB free\n")
+	p.Printf("Procs: 14 total, 1 running, 13 sleeping  Load avg: 0.08, 0.06, 0.04\n")
+	return 0
+}
+
+func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	p.Printf("load averages:  0.08,  0.06,  0.04    %s\n", time.Now().UTC().Format("15:04:05"))
+	p.Printf("14 processes: 13 sleeping, 1 on cpu\n")
+	p.Printf("CPU states:  2.0%% user,  3.0%% kernel,  1.0%% iowait, 94.0%% idle\n")
+	p.Printf("Memory: 2048M real, 1379M free, 368M swap in use, 1680M swap free\n\n")
+	p.Printf("   PID USERNAME THR PRI NICE  SIZE   RES STATE   TIME    CPU COMMAND\n")
+	p.Printf("   248 root       1  59    0 4216K 2140K sleep   0:14  0.10%% sshd\n")
+	p.Printf("   164 root       1  59    0 8640K 4120K sleep   0:42  0.05%% vxconfigd\n")
+	p.Printf(" %5d %-8s   1  59    0 2480K 1420K cpu     0:00  0.08%% top\n", p.Sh.PID, p.Sh.FS.User)
+	return 0
+}
+
+func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
+	bsd := path.Base(p.Args[0]) == "ps" && len(p.Args) > 1 &&
+		(strings.Contains(p.Args[1], "u") || strings.Contains(p.Args[1], "x"))
+	type procRow struct {
+		user, stime, tty, timeStr, cmd string
+		pid, ppid, sz, rss             int
+	}
+	bootDate := e.BootTime.Format("Jan_02")
+	nowHHMM := time.Now().UTC().Format("15:04:05")
+	rows := []procRow{
+		{"root", bootDate, "?", "0:00", "sched", 0, 0, 0, 0},
+		{"root", bootDate, "?", "0:08", "/sbin/init", 1, 0, 1120, 540},
+		{"root", bootDate, "?", "0:03", "pageout", 2, 0, 0, 0},
+		{"root", bootDate, "?", "0:19", "fsflush", 3, 0, 0, 0},
+		{"root", bootDate, "?", "0:04", "kmdaemon", 4, 0, 0, 0},
+		{"root", bootDate, "?", "0:42", "/sbin/vxconfigd -m boot", 164, 1, 8640, 4120},
+		{"root", bootDate, "?", "0:05", "/usr/sbin/syslogd", 192, 1, 1840, 920},
+		{"root", bootDate, "?", "0:03", "/usr/sbin/rpcbind", 204, 1, 1620, 810},
+		{"root", bootDate, "?", "0:02", "/usr/sbin/inetd", 218, 1, 1480, 740},
+		{"root", bootDate, "?", "0:06", "/usr/sbin/cron", 231, 1, 1340, 680},
+		{"root", bootDate, "?", "0:14", "/usr/local/sbin/sshd", 248, 1, 4216, 2140},
+	}
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		rows = append(rows, procRow{vp.User, nowHHMM, "?", "0:00", vp.Args, vp.PID, 1, 2048, 1024})
+	}
+	rows = append(rows, procRow{p.Sh.FS.User, nowHHMM, "pts/0", "0:00", "-ksh", p.Sh.PID, 248, 2240, 1280})
+
+	if bsd {
+		p.Printf("USER       PID %%CPU %%MEM   SZ  RSS TT       S    START     TIME COMMAND\n")
+		for _, r := range rows {
+			p.Printf("%-8s %5d  0.0  0.1 %4d %4d %-8s S %8s %8s %s\n",
+				r.user, r.pid, r.sz, r.rss, r.tty, r.stime, r.timeStr, r.cmd)
+		}
+		return 0
+	}
+	p.Printf("     UID   PID  PPID  C    STIME TTY      TIME CMD\n")
+	for _, r := range rows {
+		p.Printf("%8s %5d %5d  0 %8s %-8s %4s %s\n",
+			r.user, r.pid, r.ppid, r.stime, r.tty, r.timeStr, r.cmd)
+	}
+	return 0
+}
+
+func (e *Env) cmdW(h *unixcmd.Host) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		users := unixcmd.Users(p)
+		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
+		p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
+		if users > 0 {
+			p.Printf("%-8s pts/0        %s         0      0      0  w\n", p.Sh.FS.User, h.Now().Format("3:04pm"))
+		}
+		return 0
+	}
+}
+
+func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
+	jump := env.SubnetJumpIP(e.Config.IPv4, "10.71.4.2")
+	now := time.Now().UTC()
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jump, now.Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s pts/0        %-16s %s - %s  (00:22)\n", "ops", jump,
+		now.Add(-7*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-7*time.Hour+22*time.Minute).Format("15:04"))
+	p.Printf("%-8s pts/1        %-16s %s - %s  (01:14)\n", "mhenderson", jump,
+		now.Add(-28*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-27*time.Hour+14*time.Minute).Format("15:04"))
+	return 0
+}
+
+func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
+	return shell.RunIDCompact(p, func(name string) shell.IDInfo {
+		usr, _ := e.LookupPersonaUser(name)
+		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
+	})
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	if slices.Contains(p.Args[1:], "-k") || slices.Contains(p.Args[1:], "-h") || path.Base(p.Args[0]) == "df" && slices.Contains(p.Args[1:], "-v") {
+		p.Printf("Filesystem            kbytes    used   avail capacity  Mounted on\n")
+		p.Printf("/dev/root            8388608 3124480 5264128    37%%    /\n")
+		p.Printf("/dev/stand             65536   18420   47116    28%%    /stand\n")
+		p.Printf("/dev/dsk/c0b0t0d0s3  8388608 2418920 5969688    29%%    /var\n")
+		p.Printf("/dev/dsk/c0b0t0d0s4 16673952 6814210 9859742    41%%    /home\n")
+		p.Printf("/tmp                  262144     412  261732     1%%    /tmp\n")
+		return 0
+	}
+	// Classic SVR5 df prints 512-byte blocks and free inodes.
+	p.Printf("/                  (/dev/root         ): 10528256 blocks   912440 files\n")
+	p.Printf("/stand             (/dev/stand        ):    94232 blocks     1980 files\n")
+	p.Printf("/var               (/dev/dsk/c0b0t0d0s3): 11939376 blocks   984120 files\n")
+	p.Printf("/home              (/dev/dsk/c0b0t0d0s4): 19719484 blocks  1842210 files\n")
+	p.Printf("/proc              (/proc             ):        0 blocks     2014 files\n")
+	p.Printf("/tmp               (/tmp              ):   523464 blocks    64120 files\n")
+	return 0
+}
+
+func cmdMount(_ context.Context, p *shell.Proc) int {
+	p.Printf("/ on /dev/root read/write/setuid/mincache=closesync on %s\n", time.Now().UTC().AddDate(0, -6, 0).Format("Mon Jan _2 15:04:05 2006"))
+	p.Printf("/stand on /dev/stand read/write/setuid\n")
+	p.Printf("/var on /dev/dsk/c0b0t0d0s3 read/write/setuid\n")
+	p.Printf("/home on /dev/dsk/c0b0t0d0s4 read/write/setuid\n")
+	p.Printf("/proc on /proc read/write\n")
+	p.Printf("/tmp on /tmp read/write/swapmax=268435456\n")
+	return 0
+}
+
+func cmdUmount(_ context.Context, p *shell.Proc) int {
+	if p.Sh.FS.User != "root" {
+		p.Errorf("UX:umount: ERROR: Permission denied")
+		return 1
+	}
+	if len(p.Args) < 2 {
+		p.Errorf("UX:umount: ERROR: Usage: umount special | mount-point")
+		return 1
+	}
+	p.Errorf("UX:umount: ERROR: %s busy", p.Args[1])
+	return 1
+}
+
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	target := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+			break
+		}
+	}
+	if target == "" || target == "lo0" {
+		p.Printf("lo0: flags=4049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n" +
+			"\tinet 127.0.0.1 netmask ff000000\n")
+	}
+	if target == "" || target == "net0" {
+		p.Printf("net0: flags=4043<UP,BROADCAST,RUNNING,MULTICAST> mtu 1500\n"+
+			"\tinet %s netmask ffffff00 broadcast 10.71.4.255\n"+
+			"\tether %s\n", e.Config.IPv4, defaultMAC)
+	}
+	return 0
+}
+
+func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	p.Printf("default %s UG net0\n", e.Config.Gateway)
+	return 0
+}
+
+func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
+	for _, a := range p.Args[1:] {
+		if strings.HasPrefix(a, "-") && strings.Contains(a, "r") {
+			p.Printf("Routing tables\nDestination      Gateway            Flags     Refs     Use  Interface\n")
+			p.Printf("default          %-18s UG           4    48210  net0\n", e.Config.Gateway)
+			p.Printf("10.71.4          %-18s U            6    12840  net0\n", e.Config.IPv4)
+			p.Printf("127.0.0.1        127.0.0.1          UH           2      820  lo0\n")
+			return 0
+		}
+	}
+	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.71.4.2")
+	p.Printf("Active Internet connections (including servers)\n")
+	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
+	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
+	p.Printf("tcp        0      0  *.23                   *.*                    LISTEN\n")
+	p.Printf("tcp        0      0  *.111                  *.*                    LISTEN\n")
+	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".51420")
+	return 0
+}
+
+func (e *Env) cmdArp(_ context.Context, p *shell.Proc) int {
+	p.Printf("gw.corp.local (%s) at 00:1b:21:71:04:01 [ether] on net0\n", e.Config.Gateway)
+	return 0
+}
+
+func cmdPasswd(_ context.Context, p *shell.Proc) int {
+	return shell.RunPasswd(p, "$1$uw714$")
+}

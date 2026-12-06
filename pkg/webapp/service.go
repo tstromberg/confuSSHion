@@ -1,6 +1,9 @@
 package webapp
 
 import (
+	"html"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -11,15 +14,16 @@ type Init int
 
 // Service managers.
 const (
-	Systemd        Init = iota
-	FreeBSDRC           // /usr/local/etc/rc.d script run through daemon(8)
-	OpenBSDRC           // /etc/rc.d script enabled in pkg_scripts
-	SMF                 // Solaris service manifest and method
-	AIXInittab          // /etc/rc.d/init.d script started from /etc/inittab
-	HaikuLaunch         // launch_daemon job
-	WindowsService      // WinSW wrapper
-	OpenVMSStartup      // detached process started from SYSTARTUP_VMS.COM
-	NetBSDRC            // /etc/rc.d script enabled in rc.conf
+	Systemd           Init = iota
+	FreeBSDRC              // /usr/local/etc/rc.d script run through daemon(8)
+	OpenBSDRC              // /etc/rc.d script enabled in pkg_scripts
+	SMF                    // Solaris service manifest and method
+	AIXInittab             // /etc/rc.d/init.d script started from /etc/inittab
+	HaikuLaunch            // launch_daemon job
+	WindowsService         // WinSW wrapper
+	OpenVMSStartup         // detached process started from SYSTARTUP_VMS.COM
+	NetBSDRC               // /etc/rc.d script enabled in rc.conf
+	DarwinLaunchAgent      // per-user macOS launchd property list
 )
 
 // Service describes how an init system starts a daemon.
@@ -33,8 +37,9 @@ type Service struct {
 	Args        string // its arguments
 	EnvFile     string // optional KEY=VALUE file (a DCL procedure on OpenVMS)
 	LogFile     string
-	Match       string // text identifying the process in ps, such as metabase.jar
-	Privileged  bool   // binds ports below 1024
+	Match       string            // text identifying the process in ps, such as metabase.jar
+	Env         map[string]string // launchd environment (does not source an env file)
+	Privileged  bool              // binds ports below 1024
 	Init        Init
 }
 
@@ -73,8 +78,36 @@ func (s Service) Write(f *Files) {
 		s.writeWinSW(f)
 	case OpenVMSStartup:
 		s.writeVMS(f)
+	case DarwinLaunchAgent:
+		s.writeLaunchAgent(f)
 	default:
 	}
+}
+
+func (s Service) writeLaunchAgent(f *Files) {
+	const plistHeader = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+`
+	field := func(key, value string) string {
+		return "<key>" + key + "</key><string>" + html.EscapeString(value) + "</string>\n"
+	}
+	label := "local." + s.Name
+	body := plistHeader + "<plist version=\"1.0\"><dict>\n" + field("Label", label) +
+		field("WorkingDirectory", s.Dir) + field("StandardOutPath", s.LogFile) + field("StandardErrorPath", s.LogFile) +
+		"<key>RunAtLoad</key><true/>\n<key>ProgramArguments</key><array>\n"
+	for _, arg := range append([]string{s.Exec}, strings.Fields(s.Args)...) {
+		body += "<string>" + html.EscapeString(arg) + "</string>\n"
+	}
+	body += "</array>\n"
+	if len(s.Env) > 0 {
+		body += "<key>EnvironmentVariables</key><dict>\n"
+		for _, key := range slices.Sorted(maps.Keys(s.Env)) {
+			body += field(html.EscapeString(key), s.Env[key])
+		}
+		body += "</dict>\n"
+	}
+	f.File("/Users/"+s.User+"/Library/LaunchAgents/"+label+".plist", s.User, s.Group, 0o644,
+		body+"</dict></plist>\n")
 }
 
 func (s Service) writeSystemd(f *Files) {

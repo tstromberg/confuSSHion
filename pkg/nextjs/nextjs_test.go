@@ -2,6 +2,7 @@ package nextjs
 
 import (
 	"bytes"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -52,6 +54,35 @@ func TestNodeEvalRequiresArgument(t *testing.T) {
 	}
 }
 
+func TestNodeProgramReadsOnlyVirtualFiles(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":           {Mode: fs.ModeDir | 0o755},
+		"/program.js": {Mode: 0o644, Data: []byte(`console.log("from virtual script")`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := testApp()
+	sh := shell.New(&vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root"}, 1, "/", nil)
+	for _, tc := range []struct {
+		args             []string
+		out, errContains string
+		status           int
+	}{
+		{[]string{"node", "/program.js"}, "from virtual script\n", "", 0},
+		{[]string{"node", "-p", `require("node:fs").readFileSync("/missing", "utf8")`}, "", "ENOENT", 1},
+		{[]string{"node", "-e", `unknownOperation()`}, "", "unsupported JavaScript operation", 1},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := a.NodeCommand()(t.Context(), &shell.Proc{Sh: sh, Args: tc.args, Stdout: &stdout, Stderr: &stderr})
+		if status != tc.status || stdout.String() != tc.out ||
+			(tc.errContains == "" && stderr.Len() != 0) ||
+			!strings.Contains(stderr.String(), tc.errContains) {
+			t.Errorf("%v -> status=%d stdout=%q stderr=%q", tc.args, status, &stdout, &stderr)
+		}
+	}
+}
+
 func TestDynamicCommandDoesNotRunLiteralPrefix(t *testing.T) {
 	a := testApp()
 	src := "cp.execSync('echo first'); cp.execSync('node -e ' + expression); cp.execSync('echo last')"
@@ -60,7 +91,7 @@ func TestDynamicCommandDoesNotRunLiteralPrefix(t *testing.T) {
 		t.Fatalf("calls = %+v, want a dynamic argument between two literals", calls)
 	}
 	var ran []string
-	out := a.runCalls(fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
+	out := a.runCalls(httptest.NewRequest(http.MethodPost, "/", nil), fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
 	if len(ran) != 1 || strings.Contains(ran[0], "node -e") ||
 		len(out) != 3 || out[0] != "first\n" || out[1] != "" || out[2] != "last\n" {
 		t.Fatalf("ran = %q, output = %q", ran, out)

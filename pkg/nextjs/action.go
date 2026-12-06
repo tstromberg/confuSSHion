@@ -1,7 +1,9 @@
 package nextjs
 
 import (
+	"bytes"
 	"cmp"
+	"compress/flate"
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
@@ -28,6 +30,7 @@ type nodeCall struct {
 	pos     int    // where the call is in the source
 	trim    bool   // whether its statement trims the result
 	dynamic bool   // the argument is an expression, not a complete literal
+	source  string // inert source evidence for a dynamic call
 }
 
 // assignment matches an assignment, "var res=" or "_out+=", but not a
@@ -47,7 +50,8 @@ func assignedVar(src string, pos int) string {
 }
 
 // nodeCalls returns, in source order, the commands the JavaScript in src
-// would start through child_process, up to maxCommands, each once.
+// would start through child_process, up to maxCommands. Repeated calls are
+// kept because they can have side effects or return different values.
 func nodeCalls(src string) []nodeCall {
 	var calls []nodeCall
 	for _, call := range []string{"execSync(", "exec(", "spawnSync(", "spawn(", "execFileSync(", "execFile("} {
@@ -60,7 +64,8 @@ func nodeCalls(src string) []nodeCall {
 			off = end
 			argv, dynamic := jsArgs(src[end:])
 			if dynamic {
-				calls = append(calls, nodeCall{pos: pos, v: assignedVar(src, pos), dynamic: true})
+				calls = append(calls, nodeCall{pos: pos, v: assignedVar(src, pos), dynamic: true,
+					source: callEvidence(src[pos:min(len(src), pos+2048)], len(call))})
 				continue
 			}
 			if len(argv) == 0 {
@@ -80,8 +85,35 @@ func nodeCalls(src string) []nodeCall {
 		}
 	}
 	slices.SortFunc(calls, func(a, b nodeCall) int { return cmp.Compare(a.pos, b.pos) })
-	calls = slices.CompactFunc(calls, func(a, b nodeCall) bool { return !a.dynamic && !b.dynamic && a.cmd == b.cmd })
 	return calls[:min(len(calls), maxCommands)]
+}
+
+func callEvidence(src string, firstArg int) string {
+	depth := 1
+	var quote byte
+	for i := firstArg; i < len(src); i++ {
+		c := src[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', 0x60:
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return src[:i+1]
+			}
+		}
+	}
+	return src
 }
 
 // nodeCommand returns the first command the JavaScript in src would start,
@@ -102,7 +134,7 @@ func jsArgs(s string) (argv []string, dynamic bool) {
 	s = strings.TrimLeft(s, " \t\n")
 	first, n, ok := jsString(s)
 	if !ok {
-		return nil, false
+		return nil, s != "" && s[0] != ')'
 	}
 	if s[0] == 0x60 && strings.Contains(first, "${") {
 		return nil, true
@@ -214,6 +246,8 @@ func (a *App) platform() string {
 		return "haiku"
 	case webapp.WindowsService:
 		return "win32"
+	case webapp.DarwinLaunchAgent:
+		return "darwin"
 	default:
 		return "linux"
 	}
@@ -252,6 +286,9 @@ func (ev *evaluation) outputDigest() (string, bool) {
 // node reports. Anything else is all the commands' output, so that a probe
 // echoing its result back always finds it.
 func (ev *evaluation) value(expr string, off int) string {
+	if input, ok := ev.compressedInput(strings.TrimSpace(expr), off); ok {
+		return rawDeflateBase64URL(input)
+	}
 	var parts []string
 	out := func(i int) string {
 		if ev.calls[i].trim {
@@ -290,6 +327,45 @@ func (ev *evaluation) value(expr string, off int) string {
 	default:
 	}
 	return v
+}
+
+// Match a named, recognized output transform. Only bytes from simulated
+// commands go into the encoder. The source expression itself is never run.
+var compressedBinding = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\.deflateRawSync\(\s*(?:globalThis\.)?Buffer\.from\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)\.toString\(\s*['"]base64url['"]\s*\)`)
+
+func (ev *evaluation) compressedInput(name string, off int) (string, bool) {
+	for _, m := range compressedBinding.FindAllStringSubmatchIndex(ev.src[:off], -1) {
+		if ev.src[m[2]:m[3]] != name {
+			continue
+		}
+		var out strings.Builder
+		for i, c := range ev.calls {
+			if !c.dynamic && c.pos < m[0] && c.v == ev.src[m[4]:m[5]] {
+				v := ev.outs[i]
+				if c.trim {
+					v = strings.TrimSpace(v)
+				}
+				out.WriteString(v)
+			}
+		}
+		return out.String(), true
+	}
+	return "", false
+}
+
+func rawDeflateBase64URL(s string) string {
+	var b bytes.Buffer
+	w, err := flate.NewWriter(&b, flate.DefaultCompression)
+	if err != nil {
+		return ""
+	}
+	if _, err := w.Write([]byte(s)); err != nil {
+		return ""
+	}
+	if err := w.Close(); err != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(b.Bytes())
 }
 
 // property returns the value of a property of process or os that expr

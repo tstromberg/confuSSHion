@@ -3,13 +3,13 @@ package nextjs
 import (
 	"html"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
-	"k8s.io/klog/v2"
 )
 
 // Header values next start sends.
@@ -28,15 +28,19 @@ const (
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	if r.Method == http.MethodPost {
 		if g, ok := a.grafted(r.URL.RequestURI()); ok {
-			return a.serveGraft(g, body, run)
+			return a.serveGraft(r, g, body, run)
 		}
 		if r.Header.Get("Next-Action") != "" {
-			return a.action(body, run)
+			return a.action(r, body, run)
 		}
 	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
+	case a.CloudMetadata && r.Method == http.MethodGet && isMetadataUpgrade(r, p):
+		return a.metadataFixture(r, p, run)
+	case get && isPortalFlight(r, p):
+		return a.portalFlight(p)
 	case get && strings.HasPrefix(p, "/_next/static/"):
 		return a.static(p)
 	case get && p == "/favicon.ico":
@@ -73,23 +77,24 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 }
 
-// action answers a server function call. Every command its JavaScript
-// would start runs; when the payload reports its result through a
+// action answers a server function call. Recognized literal commands run
+// in the persona; unresolved expressions are audit evidence. When the payload reports its result through a
 // NEXT_REDIRECT digest, as React2Shell scanners do to confirm the bug, the
 // answer carries it the same way, as a redirect. Recognized output digests
 // carry the simulated result; other errors use an opaque digest. A payload that grafts a handler
 // onto node's HTTP server leaves it in place for later requests.
-func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
+func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	src := unescapeJS(string(body))
 	ev := &evaluation{a: a, src: src, calls: nodeCalls(src)}
-	ev.outs = a.runCalls(run, "nextjs-action", ev.calls)
+	ev.outs = a.runCalls(r, run, "nextjs-action", ev.calls)
 	a.graft(src)
 	h := header("text/x-component", noStore, "")
 	if digest, ok := ev.redirectDigest(); ok {
-		// NEXT_REDIRECT;<type>;<url>;<status>;
-		if parts := strings.Split(digest, ";"); len(parts) >= 3 {
-			h["x-action-redirect"] = []string{parts[2] + ";" + parts[1]}
+		redirect := actionRedirect(digest)
+		if redirect == "" {
+			return actionError(h, a.buildID(), errorDigestID)
 		}
+		h["x-action-redirect"] = []string{redirect}
 		return webapp.Response{
 			Status: http.StatusSeeOther, Header: h,
 			Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
@@ -99,39 +104,67 @@ func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 	if !ok {
 		digest = errorDigestID
 	}
+	return actionError(h, a.buildID(), digest)
+}
+
+func actionError(h http.Header, id, digest string) webapp.Response {
 	return webapp.Response{
 		Status: http.StatusInternalServerError, Header: h,
-		Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
+		Body: []byte(`0:{"a":"$@1","f":"","b":"` + id + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
 	}
+}
+
+// actionRedirect validates the digest before emitting an HTTP header.
+// Split from both ends since the URL can itself contain semicolons.
+func actionRedirect(raw string) string {
+	rest, ok := strings.CutPrefix(raw, "NEXT_REDIRECT;")
+	if !ok || !strings.HasSuffix(rest, ";") {
+		return ""
+	}
+	kind, tail, ok := strings.Cut(strings.TrimSuffix(rest, ";"), ";")
+	if !ok || (kind != "push" && kind != "replace") {
+		return ""
+	}
+	at := strings.LastIndexByte(tail, ';')
+	if at < 0 {
+		return ""
+	}
+	target, status := tail[:at], tail[at+1:]
+	if status != "303" && status != "307" && status != "308" {
+		return ""
+	}
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") ||
+		strings.ContainsAny(target, "\\") || strings.IndexFunc(target, func(r rune) bool { return r <= ' ' || r == 127 }) >= 0 {
+		return ""
+	}
+	if _, err := url.ParseRequestURI(target); err != nil {
+		return ""
+	}
+	return target + ";" + kind
 }
 
 // runCalls runs the commands as node's account, as one command line so the
 // request is one session, and returns each one's output. With no commands
 // the request is still recorded.
-func (a *App) runCalls(run webapp.Runner, method string, calls []nodeCall) []string {
+func (a *App) runCalls(r *http.Request, run webapp.Runner, method string, calls []nodeCall) []string {
 	outs := make([]string, len(calls))
-	if run == nil {
-		return outs
-	}
 	var cmds []string
 	var positions []int
+	var evidence []string
 	for i, c := range calls {
 		if c.dynamic {
+			evidence = append(evidence, c.source)
 			continue
 		}
 		cmds = append(cmds, c.cmd)
 		positions = append(positions, i)
 	}
-	if skipped := len(calls) - len(cmds); skipped > 0 {
-		klog.Infof("nextjs %s host=%q: left %d dynamically composed command argument(s) inert", method, a.Hostname, skipped)
-	}
+	marker := "__next_" + a.hash("marker")[:12]
+	res := webapp.RunObserved(r, run, method, a.Account.Name, script(cmds, marker, a.Init == webapp.WindowsService), strings.Join(evidence, "\n"))
 	if len(cmds) == 0 {
-		run(method, a.Account.Name, "")
 		return outs
 	}
-	marker := "__next_" + a.hash("marker")[:12]
-	stdout, _ := run(method, a.Account.Name, script(cmds, marker, a.Init == webapp.WindowsService))
-	for i, out := range splitOutput(stdout, marker, len(cmds)) {
+	for i, out := range splitOutput(res.Stdout, marker, len(cmds)) {
 		outs[positions[i]] = out
 	}
 	return outs
@@ -256,11 +289,15 @@ func (a *App) html(route string) string {
 
 // flight renders a route's React Server Components payload.
 func (a *App) flight(route string) string {
+	return a.flightBody(route, "{}")
+}
+
+func (a *App) flightBody(route, bodyProps string) string {
 	return `1:"$Sreact.fragment"` + "\n" +
 		`2:I[7555,[],""]` + "\n" + `3:I[1295,[],""]` + "\n" +
 		`0:{"P":null,"b":"` + a.buildID() + `","p":"","c":["",` + jsonString(strings.TrimPrefix(route, "/")) + `],` +
 		`"i":false,"f":[[["",{"children":["__PAGE__",{}]},"$undefined","$undefined",true],` +
-		`["",["$","$1","c",{"children":[null,["$","html",null,{"lang":"en","children":["$","body",null,{}]}]]}],` +
+		`["",["$","$1","c",{"children":[null,["$","html",null,{"lang":"en","children":["$","body",null,` + bodyProps + `]}]]}],` +
 		`{},null,false],null]],"m":"$undefined","G":["$5",[]],"s":false,"S":true}` + "\n"
 }
 

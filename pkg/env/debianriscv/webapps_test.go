@@ -13,7 +13,8 @@ func TestDebianRISCVWebApps(t *testing.T) {
 	}
 
 	ps, _, _ := exec("ps aux")
-	for _, want := range []string{"next-server (v15.5.6)", "/opt/kestra/kestra server standalone", "/usr/sbin/apache2 -k start", "dashboard"} {
+	// procps-ng shortens user names over 8 characters, as in "systemd+".
+	for _, want := range []string{"next-server (v15.2.2)", "/opt/kestra/kestra server standalone", "/usr/sbin/apache2 -k start", "dashboa+"} {
 		if !strings.Contains(ps, want) {
 			t.Errorf("ps aux lacks %q:\n%s", want, ps)
 		}

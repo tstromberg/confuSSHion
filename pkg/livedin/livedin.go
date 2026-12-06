@@ -97,6 +97,8 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedOpenWrt()
 	case "netlink-gpon":
 		s.seedNetlinkGPON()
+	case "hisilicon-dvr":
+		s.seedHiSiliconDVR()
 	case "plan9":
 		s.seedPlan9()
 	case "inferno":
@@ -107,6 +109,14 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedNetBSDVax()
 	case "ultrix":
 		s.seedUltrix()
+	case "unixware":
+		s.seedUnixWare()
+	case "raspios":
+		s.seedRaspios()
+	case "dragonflybsd":
+		s.seedDragonFlyBSD()
+	case "hurd":
+		s.seedHurd()
 	case "arcaos":
 		s.seedArcaOS()
 	default:

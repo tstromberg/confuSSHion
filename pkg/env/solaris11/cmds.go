@@ -1,6 +1,7 @@
 package solaris11
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -52,7 +54,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdWhich, "/usr/bin/which")
 	reg(cmdBasename, "/usr/bin/basename", "/usr/gnu/bin/basename")
 	reg(cmdDirname, "/usr/bin/dirname", "/usr/gnu/bin/dirname")
-	reg(e.cmdNproc, "/usr/bin/nproc")
+	reg(unixcmd.Nproc(cmp.Or(e.Hardware.Strands, 8)), "/usr/bin/nproc")
 	reg(e.cmdStat, "/usr/bin/stat")
 	reg(cmdReadlink, "/usr/bin/readlink")
 	reg(cmdRealpath, "/usr/bin/realpath", "/usr/gnu/bin/realpath")
@@ -136,7 +138,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdPrstat, "/usr/bin/prstat")
 	reg(e.cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdSwap, "/usr/sbin/swap")
-	reg(e.cmdUptime, "/usr/bin/uptime", "/usr/gnu/bin/uptime")
+	reg(unixcmd.Uptime(e.host()), "/usr/bin/uptime", "/usr/gnu/bin/uptime")
 	reg(cmdDate, "/usr/bin/date", "/usr/gnu/bin/date")
 	reg(e.cmdHostname, "/usr/bin/hostname")
 	reg(e.cmdDf, "/usr/sbin/df", "/usr/gnu/bin/df")

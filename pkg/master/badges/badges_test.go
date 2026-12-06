@@ -121,3 +121,25 @@ func TestUnameCheckedNotLabeledNeverChecksUname(t *testing.T) {
 		t.Errorf("session ran uname -a but got name %q", got.FallbackName)
 	}
 }
+
+func TestSQLErrorsCountedInAssessment(t *testing.T) {
+	b := &ingest.SessionBundle{
+		AuthMethod: "pgsql/postgres",
+		Events: []ingest.Event{
+			{
+				Kind:   "sql",
+				Input:  "DROP DATABASE postgres",
+				Output: "DROP DATABASE postgres;\n-- ERROR:  cannot drop the currently open database (55006)\n",
+			},
+			{
+				Kind:   "sql",
+				Input:  "CHECKPOINT",
+				Output: "CHECKPOINT;\n-- CHECKPOINT\nVACUUM FULL;\n-- VACUUM\n",
+			},
+		},
+	}
+	got := Evaluate(b, 2)
+	if got.ErrorCount != 1 {
+		t.Errorf("sql ErrorCount = %d, want 1", got.ErrorCount)
+	}
+}

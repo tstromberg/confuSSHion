@@ -42,9 +42,11 @@ type ExecRequest struct {
 	// handler calls the supplied function with its response transcript.
 	// The handler must call it once, with an empty transcript if it aborts.
 	RegisterHTTPFinish func(func(string))
+	StartTime          time.Time
 	RemoteAddr         string
 	LocalAddr          string
 	User               string
+	Password           string
 	AuthMethod         string
 	ClientVersion      string
 	LoginCommand       string
@@ -55,6 +57,7 @@ type ExecRequest struct {
 	HTTPHeaders        []HTTPHeader
 	HTTPArtifacts      []HTTPArtifact
 	RXBytes            int64
+	TXBytes            int64
 }
 
 // ExecResult holds the captured output and metadata from Holodeck.Exec.
@@ -116,6 +119,10 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		user = "www-data"
 	}
 	sid := newNonSSHSID(req.AuthMethod)
+	startTime := req.StartTime.UTC()
+	if startTime.IsZero() {
+		startTime = time.Now().UTC()
+	}
 	sess := &store.Session{
 		SID:           sid,
 		Env:           h.envNameFor(curEnv),
@@ -124,14 +131,16 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		Arch:          h.archFor(curEnv),
 		User:          user,
 		AuthUser:      user,
+		Password:      req.Password,
 		AuthMethod:    req.AuthMethod,
 		ClientVersion: req.ClientVersion,
 		RemoteAddr:    req.RemoteAddr,
 		RemoteIP:      remoteIP,
 		LocalAddr:     req.LocalAddr,
 		LoginCommand:  req.LoginCommand,
-		StartTime:     time.Now().UTC(),
+		StartTime:     startTime,
 		RXBytes:       req.RXBytes,
+		TXBytes:       req.TXBytes,
 	}
 	if h.store != nil {
 		if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
@@ -148,7 +157,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 			h.recordEvent(ctx, sess, "http-response", "", transcript, 0)
 		}
 		sess.EndTime = time.Now().UTC()
-		sess.TXBytes = int64(len(res.Stdout) + len(res.Stderr))
+		sess.TXBytes = req.TXBytes + int64(len(res.Stdout)+len(res.Stderr))
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("session[%s] save end: %v", sid, err)

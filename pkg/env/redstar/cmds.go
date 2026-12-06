@@ -3,7 +3,6 @@ package redstar
 import (
 	"context"
 	"io"
-	"net"
 	"path"
 	"slices"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -24,6 +24,13 @@ func (e *Env) Commands() map[string]shell.Command {
 		for _, p := range paths {
 			cmds[p] = fn
 		}
+	}
+
+	h := e.host()
+	// procps 3.2.8 free and vmstat over /proc/meminfo.
+	mem := unixcmd.Memory{
+		TotalKB: memTotalKB, FreeKB: 11842600, BuffersKB: 184200, CachedKB: 2640120,
+		SwapTotalKB: 8388604, SwapFreeKB: 8388604,
 	}
 
 	portable := solaris11.PortableCommands()
@@ -43,14 +50,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 
-	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
-	reg(cmdArch, "/usr/bin/arch", "/bin/arch")
-	reg(e.cmdHostname, "/usr/bin/hostname", "/bin/hostname")
+	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
+	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
+	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
-	reg(cmdNproc, "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Nproc(cpuLogicalCPUs), "/usr/bin/nproc", "/bin/nproc")
 	reg(cmdLscpu, "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
-	reg(cmdLspci, "/usr/bin/lspci", "/bin/lspci")
+	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
 	reg(cmdFdisk, "/usr/bin/fdisk", "/usr/sbin/fdisk", "/sbin/fdisk")
 	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
@@ -60,22 +67,23 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
 	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
 	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
-	reg(cmdDmidecode, "/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
+	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "2.11", Manufacturer: "LENOVO", Product: "ThinkServer RD440"}),
+		"/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
 	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
-	reg(cmdFree, "/usr/bin/free", "/bin/free")
-	reg(cmdVmstat, "/usr/bin/vmstat", "/bin/vmstat")
-	reg(e.cmdUptime, "/usr/bin/uptime", "/bin/uptime")
+	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
+	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
+	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
 	reg(cmdDate, "/usr/bin/date", "/bin/date")
-	reg(cmdDmesg, "/usr/bin/dmesg", "/bin/dmesg")
-	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps")
-	reg(e.cmdTop, "/usr/bin/top", "/bin/top")
-	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(unixcmd.Dmesg(dmesgLines), "/usr/bin/dmesg", "/bin/dmesg")
+	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
+	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
+	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
-	reg(e.cmdW, "/usr/bin/w", "/bin/w")
-	reg(e.cmdWho, "/usr/bin/who", "/bin/who")
+	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
+	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
-	reg(e.cmdID, "/usr/bin/id", "/bin/id")
+	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
 
@@ -129,9 +137,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/bin/groupadd", "/usr/sbin/groupadd", "/sbin/groupadd",
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(cmdSu, "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su("su: incorrect password"), "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
-	reg(cmdPower, "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
+	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
@@ -143,121 +151,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/bin/httpd")
-	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	outbound := unixcmd.Outbound(e.OnOutbound)
+	reg(outbound, "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
+	reg(func(ctx context.Context, p *shell.Proc) int {
+		if slices.Contains(p.Args[1:], "-V") {
+			p.Errorf("OpenSSH_5.3p1, OpenSSL 1.0.0-fips 29 Mar 2010")
+			return 0
+		}
+		return outbound(ctx, p)
+	}, "/usr/bin/ssh")
 	return cmds
 }
 
-func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
-	var showS, showN, showR, showV, showM, showP, showI, showO bool
-	anyFlag := false
-	endOpts := false
-	for _, arg := range proc.Args[1:] {
-		if !endOpts && arg == "--" {
-			endOpts = true
-			continue
-		}
-		if endOpts || arg == "-" || !strings.HasPrefix(arg, "-") {
-			proc.Errorf("uname: extra operand `%s'\nTry `uname --help' for more information.", arg)
-			return 1
-		}
-		if strings.HasPrefix(arg, "--") {
-			anyFlag = true
-			switch arg {
-			case "--all":
-				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
-			case "--kernel-name":
-				showS = true
-			case "--nodename":
-				showN = true
-			case "--kernel-release":
-				showR = true
-			case "--kernel-version":
-				showV = true
-			case "--machine":
-				showM = true
-			case "--processor":
-				showP = true
-			case "--hardware-platform":
-				showI = true
-			case "--operating-system":
-				showO = true
-			default:
-				proc.Errorf("uname: unrecognized option `%s'\nTry `uname --help' for more information.", arg)
-				return 1
-			}
-			continue
-		}
-		for _, ch := range arg[1:] {
-			anyFlag = true
-			switch ch {
-			case 'a':
-				showS, showN, showR, showV, showM, showP, showI, showO = true, true, true, true, true, true, true, true
-			case 's':
-				showS = true
-			case 'n':
-				showN = true
-			case 'r':
-				showR = true
-			case 'v':
-				showV = true
-			case 'm':
-				showM = true
-			case 'p':
-				showP = true
-			case 'i':
-				showI = true
-			case 'o':
-				showO = true
-			default:
-				proc.Errorf("uname: invalid option -- '%c'\nTry `uname --help' for more information.", ch)
-				return 1
-			}
-		}
-	}
-	if !anyFlag {
-		showS = true
-	}
-	var parts []string
-	if showS {
-		parts = append(parts, "Linux")
-	}
-	if showN {
-		parts = append(parts, e.Config.Hostname)
-	}
-	if showR {
-		parts = append(parts, kernelRelease)
-	}
-	if showV {
-		parts = append(parts, kernelVersion)
-	}
-	if showM {
-		parts = append(parts, "i686")
-	}
-	if showP {
-		parts = append(parts, "i686")
-	}
-	if showI {
-		parts = append(parts, "i386")
-	}
-	if showO {
-		parts = append(parts, "GNU/Linux")
-	}
-	proc.Printf("%s\n", strings.Join(parts, " "))
-	return 0
-}
-
-func cmdArch(_ context.Context, p *shell.Proc) int   { p.Printf("i686\n"); return 0 }
 func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("030a0f4c\n"); return 0 }
-func cmdNproc(_ context.Context, p *shell.Proc) int  { p.Printf("%d\n", cpuLogicalCPUs); return 0 }
-
-func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-f") {
-		p.Printf("%s.%s\n", e.Config.Hostname, e.Config.Domain)
-		return 0
-	}
-	p.Printf("%s\n", e.Config.Hostname)
-	return 0
-}
 
 func cmdDate(_ context.Context, p *shell.Proc) int {
 	kst := time.Now().In(pyongyangZone)
@@ -423,147 +329,22 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func cmdLspci(_ context.Context, proc *shell.Proc) int {
-	var numeric, both, verbose, kernel bool
-	for _, arg := range proc.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if strings.Contains(arg, "nn") {
-			both = true
-		} else if strings.Contains(arg, "n") {
-			numeric = true
-		}
-		if strings.Contains(arg, "v") {
-			verbose = true
-		}
-		if strings.Contains(arg, "k") {
-			kernel = true
-		}
-	}
-	devs := []struct{ slot, cls, clsID, desc, vid, drv string }{
-		{"00:00.0", "Host bridge", "0600", "Intel Corporation Xeon E5 v2/Core i7 DMI2", "8086:0e00", ""},
-		{"00:1f.2", "SATA controller", "0106", "Intel Corporation C600/X79 series chipset 6-Port SATA AHCI", "8086:1d02", "ahci"},
-		{"02:00.0", "Ethernet controller", "0200", "Intel Corporation I350 Gigabit Network Connection", "8086:1521", "igb"},
-		{"05:00.0", "VGA compatible controller", "0300", "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)", "1a03:2000", "ast"},
-	}
-	for _, dev := range devs {
-		switch {
-		case both:
-			proc.Printf("%s %s [%s]: %s [%s]\n", dev.slot, dev.cls, dev.clsID, dev.desc, dev.vid)
-		case numeric:
-			proc.Printf("%s %s: %s\n", dev.slot, dev.clsID, dev.vid)
-		default:
-			proc.Printf("%s %s: %s\n", dev.slot, dev.cls, dev.desc)
-		}
-		if (verbose || kernel) && dev.drv != "" {
-			proc.Printf("\tKernel driver in use: %s\n", dev.drv)
-			proc.Printf("\tKernel modules: %s\n", dev.drv)
-		}
-	}
-	return 0
-}
-
-func cmdDmidecode(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
-		p.Errorf("/dev/mem: Permission denied")
-		return 1
-	}
-	p.Printf("# dmidecode 2.11\nSystem Information\n\tManufacturer: LENOVO\n\tProduct Name: ThinkServer RD440\n")
-	return 0
-}
-
-func cmdFree(_ context.Context, p *shell.Proc) int {
-	var mega, giga bool
-	for _, arg := range p.Args[1:] {
-		switch arg {
-		case "-m", "--mega":
-			mega = true
-		case "-g", "--giga":
-			giga = true
-		default:
-		}
-	}
-	scale := func(kb int) int {
-		switch {
-		case giga:
-			return kb / (1024 * 1024)
-		case mega:
-			return kb / 1024
-		default:
-			return kb
-		}
-	}
-	// Classic procps 3.2.8 (EL6) free output layout.
-	p.Printf("             total       used       free     shared    buffers     cached\n")
-	p.Printf("Mem:    %10d %10d %10d %10d %10d %10d\n",
-		scale(memTotalKB), scale(4492248), scale(11842600), 0, scale(184200), scale(2640120))
-	p.Printf("-/+ buffers/cache: %10d %10d\n", scale(1667928), scale(14666920))
-	p.Printf("Swap:   %10d %10d %10d\n", scale(8388604), 0, scale(8388604))
-	return 0
-}
-
-func (e *Env) printUptime(p *shell.Proc, users int) {
-	now := time.Now().In(pyongyangZone)
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	unit := "users"
-	if users == 1 {
-		unit = "user"
-	}
-	p.Printf(" %s up %d days, %2d:%02d, %2d %s,  load average: 0.06, 0.08, 0.07\n",
-		now.Format("15:04:05"), days, hours, mins, users, unit)
-}
-
-func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if arg == "-V" {
-			p.Printf("procps version 3.2.7\n")
-			return 0
-		}
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			p.Errorf("uptime: invalid option -- '%c'\nUsage: uptime [-V]", arg[1])
-			return 1
-		}
-	}
-	users := 0
-	if p.Sh.TTY != nil {
-		users = 1
-	}
-	e.printUptime(p, users)
-	return 0
-}
-
-func cmdDmesg(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", kernelBuildLine)
-	p.Printf("DMI: LENOVO ThinkServer RD440/ThinkServer RD440, BIOS A1TS44A 06/18/2013\n")
-	p.Printf("SELinux:  Initializing.\n")
-	p.Printf("rtscan: Red Star real-time file monitor registered (/dev/res, major 249)\n")
-	p.Printf("sda: sda1 sda2\n")
-	p.Printf("igb: eth0 NIC Link is Up 1000 Mbps Full Duplex, Flow Control: RX\n")
-	return 0
-}
-
-type procRow struct {
-	user, tty, stat, cmd, args string
-	pid, ppid, vsz, rss        int
-}
-
-func (e *Env) procList(p *shell.Proc) []procRow {
-	rows := []procRow{
-		{pid: 1, ppid: 0, user: "root", tty: "?", stat: "Ss", vsz: 19364, rss: 1520, cmd: "init", args: "/sbin/init"},
+func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	rows := []unixcmd.Proc{
+		{PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 19364, RSSKB: 1520, Cmd: "init", Args: "/sbin/init"},
 		{
-			pid: 612, ppid: 1, user: "root", tty: "?", stat: "Sl", vsz: 249120, rss: 4120,
-			cmd: "rsyslogd", args: "/sbin/rsyslogd -i /var/run/syslogd.pid -c 5",
+			PID: 612, PPID: 1, User: "root", TTY: "?", Stat: "Sl", VSZKB: 249120, RSSKB: 4120,
+			Cmd: "rsyslogd", Args: "/sbin/rsyslogd -i /var/run/syslogd.pid -c 5",
 		},
-		{pid: 824, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 112400, rss: 6820, cmd: "opprc", args: "/usr/sbin/opprc -d /dev/res"},
-		{pid: 848, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 96200, rss: 5410, cmd: "scnprc", args: "/usr/sbin/scnprc"},
-		{pid: 876, ppid: 1, user: "root", tty: "?", stat: "Ssl", vsz: 148900, rss: 19420, cmd: "rsbav", args: "/usr/sbin/rsbav --daemon"},
-		{pid: 932, ppid: 1, user: "ntp", tty: "?", stat: "Ss", vsz: 26120, rss: 1980, cmd: "ntpd", args: "ntpd -u ntp:ntp -p /var/run/ntpd.pid -g"},
-		{pid: 984, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 117324, rss: 1240, cmd: "crond", args: "crond"},
-		{pid: 1012, ppid: 1, user: "root", tty: "?", stat: "Ss", vsz: 66240, rss: 1204, cmd: "sshd", args: "/usr/sbin/sshd"},
+		{PID: 824, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 112400, RSSKB: 6820, Cmd: "opprc", Args: "/usr/sbin/opprc -d /dev/res"},
+		{PID: 848, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 96200, RSSKB: 5410, Cmd: "scnprc", Args: "/usr/sbin/scnprc"},
+		{PID: 876, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 148900, RSSKB: 19420, Cmd: "rsbav", Args: "/usr/sbin/rsbav --daemon"},
+		{
+			PID: 932, PPID: 1, User: "ntp", TTY: "?", Stat: "Ss",
+			VSZKB: 26120, RSSKB: 1980, Cmd: "ntpd", Args: "ntpd -u ntp:ntp -p /var/run/ntpd.pid -g",
+		},
+		{PID: 984, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 117324, RSSKB: 1240, Cmd: "crond", Args: "crond"},
+		{PID: 1012, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 66240, RSSKB: 1204, Cmd: "sshd", Args: "/usr/sbin/sshd"},
 	}
 	ds := e.webDaemons()
 	for i := range ds {
@@ -585,130 +366,27 @@ func (e *Env) procList(p *shell.Proc) []procRow {
 		if rss > vsz {
 			rss = vsz / 2
 		}
-		rows = append(rows, procRow{
-			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: stat, vsz: vsz, rss: rss, cmd: d.Comm, args: d.Args,
+		rows = append(rows, unixcmd.Proc{
+			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, VSZKB: vsz, RSSKB: rss, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, procRow{
-			pid: vp.PID, ppid: vp.PPID, user: vp.User, tty: "?", stat: "Ssl",
-			vsz: 65536, rss: 24576, cmd: vp.Cmd, args: vp.Args,
+		rows = append(rows, unixcmd.Proc{
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
+			VSZKB: 65536, RSSKB: 24576, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
 	rows = append(rows,
-		procRow{pid: p.Sh.PID, ppid: 1012, user: p.Sh.FS.User, tty: "pts/0", stat: "Ss", vsz: 108340, rss: 1840, cmd: "bash", args: "-bash"},
-		procRow{
-			pid: p.PID, ppid: p.Sh.PID, user: p.Sh.FS.User, tty: "pts/0", stat: "R+",
-			vsz: 110240, rss: 1120, cmd: path.Base(p.Path), args: strings.Join(p.Args, " "),
+		unixcmd.Proc{
+			PID: p.Sh.PID, PPID: 1012, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+			VSZKB: 108340, RSSKB: 1840, Cmd: "bash", Args: "-bash",
+		},
+		unixcmd.Proc{
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+",
+			VSZKB: 110240, RSSKB: 1120, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)
 	return rows
-}
-
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	boot := e.BootTime.Format("Jan02")
-	aux, full := false, false
-	for _, arg := range p.Args[1:] {
-		clean := strings.TrimPrefix(arg, "-")
-		if strings.Contains(clean, "u") {
-			aux = true
-		}
-		if strings.ContainsAny(clean, "feA") {
-			full = true
-		}
-	}
-	if aux {
-		p.Printf("%-10s %5s %4s %4s %7s %6s %-8s %-4s %-6s %5s %s\n",
-			"USER", "PID", "%CPU", "%MEM", "VSZ", "RSS", "TTY", "STAT", "START", "TIME", "COMMAND")
-		for _, pr := range e.procList(p) {
-			p.Printf("%-10s %5d  0.0  0.1 %7d %6d %-8s %-4s %-6s  0:01 %s\n",
-				pr.user, pr.pid, pr.vsz, pr.rss, pr.tty, pr.stat, boot, pr.args)
-		}
-		return 0
-	}
-	if full || len(p.Args) > 1 {
-		p.Printf("%-10s %5s %5s  C %-6s %-8s %8s %s\n", "UID", "PID", "PPID", "STIME", "TTY", "TIME", "CMD")
-		for _, pr := range e.procList(p) {
-			p.Printf("%-10s %5d %5d  0 %-6s %-8s 00:00:01 %s\n", pr.user, pr.pid, pr.ppid, boot, pr.tty, pr.args)
-		}
-		return 0
-	}
-	p.Printf("%5s %-8s %8s %s\n", "PID", "TTY", "TIME", "CMD")
-	p.Printf("%5d %-8s 00:00:00 bash\n", p.Sh.PID, "pts/0")
-	p.Printf("%5d %-8s 00:00:00 ps\n", p.PID, "pts/0")
-	return 0
-}
-
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	if !debianriscv.CheckTopTTY(p) {
-		return 1
-	}
-	rows := e.procList(p)
-	p.Printf("top - %s up 68 days, 11:04,  1 user,  load average: 0.06, 0.08, 0.07\n", time.Now().In(pyongyangZone).Format("15:04:05"))
-	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
-	p.Printf("Cpu(s):  0.3%%us,  0.1%%sy,  0.0%%ni, 99.6%%id,  0.0%%wa,  0.0%%hi,  0.0%%si,  0.0%%st\n")
-	p.Printf("Mem:  16334848k total,  4492248k used, 11842600k free,   184200k buffers\n")
-	p.Printf("Swap:  8388604k total,        0k used,  8388604k free,  2640120k cached\n\n")
-	p.Printf("  PID USER      PR  NI  VIRT  RES  SHR S %%CPU %%MEM    TIME+  COMMAND\n")
-	for _, pr := range rows {
-		p.Printf("%5d %-9s 20   0 %5d %4d %4d S  0.0  0.1   0:01.04 %s\n",
-			pr.pid, pr.user, pr.vsz, pr.rss, pr.rss/2, pr.cmd)
-	}
-	return 0
-}
-
-func (e *Env) cmdPgrepPkill(_ context.Context, p *shell.Proc) int {
-	rows := e.procList(p)
-	procs := make([]solaris11.ProcessInfo, len(rows))
-	for i, r := range rows {
-		procs[i] = solaris11.ProcessInfo{PID: r.pid, Cmd: r.cmd, Args: r.args}
-	}
-	return solaris11.RunPgrepPkill(p, procs)
-}
-
-func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
-	if p.Sh.TTY == nil {
-		e.printUptime(p, 0)
-		p.Printf("USER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-		return 0
-	}
-	e.printUptime(p, 1)
-	p.Printf("USER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n")
-	from := env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2")
-	if peer, ok := p.Sh.FS.Meta(env.MetaPeer); ok && peer != "" {
-		if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
-			from = host
-		} else {
-			from = peer
-		}
-	}
-	p.Printf("%-8s pts/0    %-16s %s    0.00s  0.01s  0.00s w\n",
-		p.Sh.FS.User, from, time.Now().In(pyongyangZone).Format("15:04"))
-	return 0
-}
-
-func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
-	if p.Sh.TTY == nil {
-		return 0
-	}
-	from := env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2")
-	if peer, ok := p.Sh.FS.Meta(env.MetaPeer); ok && peer != "" {
-		if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
-			from = host
-		} else {
-			from = peer
-		}
-	}
-	p.Printf("%-8s pts/0        %s (%s)\n",
-		p.Sh.FS.User, time.Now().In(pyongyangZone).Format("2006-01-02 15:04"), from)
-	return 0
-}
-
-func cmdVmstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("procs -----------memory---------- ---swap-- -----io---- --system-- -----cpu-----\n")
-	p.Printf(" r  b   swpd   free   buff  cache   si   so    bi    bo   in   cs us sy id wa st\n")
-	p.Printf(" 1  0      0 11842600 184200 2640120    0    0     1     1   24   68  0  0 99  0  0\n")
-	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
@@ -724,16 +402,6 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
 		kernelRelease, e.BootTime.In(pyongyangZone).Format("Mon Jan _2 15:04"), e.BootTime.In(pyongyangZone).Format("Mon Jan _2 15:04:05 2006"))
 	return 0
-}
-
-func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
-	return shell.RunID(p, func(name string) shell.IDInfo {
-		usr, _ := e.LookupPersonaUser(name)
-		return shell.IDInfo{
-			User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID,
-			Suffix: " context=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023",
-		}
-	})
 }
 
 func cmdYum(_ context.Context, p *shell.Proc) int {
@@ -1032,30 +700,7 @@ func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	p.Errorf("su: incorrect password")
-	return 1
-}
-
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
-
-func cmdPower(_ context.Context, p *shell.Proc) int {
-	p.Sh.Exited = true
-	return 0
-}
-
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	name := path.Base(p.Args[0])
-	if name == "ssh" && slices.Contains(p.Args[1:], "-V") {
-		p.Errorf("OpenSSH_5.3p1, OpenSSL 1.0.0-fips 29 Mar 2010")
-		return 0
-	}
-	if e.OnOutbound != nil {
-		e.OnOutbound(name, p.Args[1:])
-	}
-	p.Errorf("%s: connect to host: Network is unreachable", name)
-	return 1
-}
 
 func cmdSshd(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
@@ -1139,4 +784,51 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 		}
 		return 0
 	}
+}
+
+// pciDevices is what lspci(8) lists on the ThinkServer RD440.
+var pciDevices = []unixcmd.PCIDevice{
+	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Intel Corporation Xeon E5 v2/Core i7 DMI2", ID: "8086:0e00"},
+	{
+		Slot: "00:1f.2", Class: "SATA controller", ClassID: "0106",
+		Desc: "Intel Corporation C600/X79 series chipset 6-Port SATA AHCI", ID: "8086:1d02", Driver: "ahci",
+	},
+	{
+		Slot: "02:00.0", Class: "Ethernet controller", ClassID: "0200",
+		Desc: "Intel Corporation I350 Gigabit Network Connection", ID: "8086:1521", Driver: "igb",
+	},
+	{
+		Slot: "05:00.0", Class: "VGA compatible controller", ClassID: "0300",
+		Desc: "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)", ID: "1a03:2000", Driver: "ast",
+	},
+}
+
+// host describes this machine to the shared Unix commands.
+func (e *Env) host() *unixcmd.Host {
+	return &unixcmd.Host{
+		Style:    unixcmd.LinuxLegacy,
+		Hostname: e.Config.Hostname,
+		Domain:   e.Config.Domain,
+		// 32-bit EL6 coreutils reports the processor and platform.
+		Kernel: unixcmd.Kernel{
+			Name: "Linux", Release: kernelRelease, Version: kernelVersion,
+			Machine: "i686", Processor: "i686", Platform: "i386", OS: "GNU/Linux",
+		},
+		Boot:      e.BootTime,
+		Zone:      pyongyangZone,
+		Load:      [3]float64{0.06, 0.08, 0.07},
+		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"),
+		Procps:    "3.2.8",
+		Coreutils: "8.4",
+		Addrs:     []string{e.Config.IPv4},
+	}
+}
+
+var dmesgLines = []string{
+	kernelBuildLine,
+	"DMI: LENOVO ThinkServer RD440/ThinkServer RD440, BIOS A1TS44A 06/18/2013",
+	"SELinux:  Initializing.",
+	"rtscan: Red Star real-time file monitor registered (/dev/res, major 249)",
+	"sda: sda1 sda2",
+	"igb: eth0 NIC Link is Up 1000 Mbps Full Duplex, Flow Control: RX",
 }

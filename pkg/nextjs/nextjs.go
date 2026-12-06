@@ -1,6 +1,5 @@
-// Package nextjs simulates a self-hosted Next.js 15 application running
-// under `next start`, a release affected by React2Shell (CVE-2025-55182,
-// CVE-2025-66478), for honeypot personas that can run Node.js.
+// Package nextjs simulates a self-hosted legacy Next.js 15 App Router service
+// for honeypot personas that can run Node.js. It does not install Next.js.
 package nextjs
 
 import (
@@ -14,29 +13,31 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// Emulated releases. React2Shell was fixed in Next.js 15.5.7.
+// The 15.2.2 profile predates the middleware, Flight, and WebSocket fixes.
 const (
-	Version      = "15.5.6"
-	ReactVersion = "19.1.0"
+	Version      = "15.2.2"
+	ReactVersion = "19.0.0"
 	Port         = 3000
 )
 
 // Install describes how the application is deployed on one persona.
 type Install struct {
-	Started     time.Time
-	Hostname    string
-	Title       string // the site's name, such as "Northwind Customer Portal"
-	Name        string // package and service name, such as portal
-	Dir         string // application root holding package.json and .next
-	Node        string // node executable, created if missing
-	NodeLink    string // optional symlink to Node, such as /usr/bin/node
-	NodeVersion string // such as v22.11.0
-	Comm        string // process name: "next-server (v1" on Linux, which truncates the title; node elsewhere
-	Args        string // command line ps shows; defaults to the title next start sets
-	LogFile     string
-	Account     webapp.Account // the account node runs as; Home is ignored
-	PID         int
-	Init        webapp.Init
+	Started       time.Time
+	Hostname      string
+	Title         string // the site's name, such as "Northwind Customer Portal"
+	Name          string // package and service name, such as portal
+	Dir           string // application root holding package.json and .next
+	Node          string // node executable, created if missing
+	NodeLink      string // optional symlink to Node, such as /usr/bin/node
+	NodeVersion   string // such as v22.11.0
+	NodeMagic     []byte // optional virtual executable signature for native formats
+	Comm          string // process name: "next-server (v1" on Linux, which truncates the title; node elsewhere
+	Args          string // command line ps shows; defaults to the title next start sets
+	LogFile       string
+	Account       webapp.Account // the account node runs as; Home is ignored
+	PID           int
+	Init          webapp.Init
+	CloudMetadata bool // only cloud-hosted personas offer the synthetic metadata service
 }
 
 // App is one simulated Next.js application.

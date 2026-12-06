@@ -54,9 +54,11 @@ type Server struct {
 	Runner Runner
 	// OnPackage, if set, receives the package URL of each artifact a
 	// request fetched, such as a pulled container image.
-	OnPackage func(purl string)
-	visits    visits // requests that ran nothing, recorded by Serve
-	Port      int
+	OnPackage      func(purl string)
+	DeviceFixtures bool   // opt in to stand-in embedded routes on shared HTTP ports
+	visits         visits // requests that ran nothing, recorded by Serve
+	deviceReceipts deviceReceipts
+	Port           int
 }
 
 // site returns the active persona's application on s.Port.
@@ -71,6 +73,8 @@ func (s *Server) site() (webapp.Site, bool) {
 // commandDisposition says what became of the command a request carried.
 func commandDisposition(method, cmd, submitted string) string {
 	switch {
+	case submitted != "" && strings.TrimSpace(cmd) != "":
+		return "simulated-with-inert-evidence"
 	case submitted != "" || method == "docker-exec-create":
 		return "submitted"
 	case strings.TrimSpace(cmd) != "":
@@ -188,10 +192,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp = bodyErrorResponse(readErr)
 	} else {
 		r = webapp.WithResultRunner(r, runResult)
+		r = webapp.WithObservedRunner(r, record)
 		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
 			record(method, user, "", submitted)
 		})
-		resp = site.App.Respond(r, body, run)
+		if fixture, ok := s.deviceFixture(r, body, run); ok {
+			resp = fixture
+		} else {
+			resp = site.App.Respond(r, body, run)
+		}
 	}
 	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
 		runResult("request-evidence", "", "")
@@ -261,7 +270,8 @@ func recordWithoutCmd(method string) bool {
 		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence",
 		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
-		"dokploy-trpc", "boa-probe", "metabase-validate":
+		"dokploy-trpc", "boa-probe", "metabase-validate",
+		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe":
 		return true
 	default:
 		return false

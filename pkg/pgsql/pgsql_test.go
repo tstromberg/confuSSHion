@@ -962,3 +962,149 @@ ORDER BY 1, 2`
 		t.Errorf("pg_terminate_backend matched NULL datname workers: %q", term)
 	}
 }
+
+func TestGrantRevokeRoleAndPredefinedRoles(t *testing.T) {
+	in := testInstance()
+	b := newBackend()
+	c := dial(t, in, b, "198.51.100.55:40000")
+	c.login()
+
+	// Role membership GRANT/REVOKE return GRANT ROLE / REVOKE ROLE; object GRANT/REVOKE return GRANT / REVOKE.
+	if m, ok := find(c.query("GRANT pg_execute_server_program TO postgres"), 'C'); !ok || string(m.body) != "GRANT ROLE\x00" {
+		t.Fatalf("GRANT role tag = %q, want GRANT ROLE", m.body)
+	}
+	if m, ok := find(c.query("GRANT SELECT ON ALL TABLES IN SCHEMA public TO postgres"), 'C'); !ok || string(m.body) != "GRANT\x00" {
+		t.Fatalf("GRANT object tag = %q, want GRANT", m.body)
+	}
+	if m, ok := find(c.query("REVOKE pg_execute_server_program FROM postgres"), 'C'); !ok || string(m.body) != "REVOKE ROLE\x00" {
+		t.Fatalf("REVOKE role tag = %q, want REVOKE ROLE", m.body)
+	}
+	if m, ok := find(c.query("REVOKE SELECT ON ALL TABLES IN SCHEMA public FROM postgres"), 'C'); !ok || string(m.body) != "REVOKE\x00" {
+		t.Fatalf("REVOKE object tag = %q, want REVOKE", m.body)
+	}
+
+	// Unknown role, self-membership, and dropping a system role all fail with authentic SQLSTATEs.
+	if m, ok := find(c.query("GRANT nosuchrole TO postgres"), 'E'); !ok || m.field('C') != "42704" {
+		t.Errorf("GRANT unknown role = %v, want 42704", m)
+	}
+	if m, ok := find(c.query("GRANT postgres TO postgres"), 'E'); !ok || m.field('C') != "0LP01" {
+		t.Errorf("GRANT self = %v, want 0LP01", m)
+	}
+	if m, ok := find(c.query("DROP ROLE pg_execute_server_program"), 'E'); !ok || m.field('C') != "2BP01" {
+		t.Errorf("DROP system role = %v, want 2BP01", m)
+	}
+
+	// Predefined pg_* roles appear in pg_roles (with NULL password in pg_authid) but not pg_user.
+	if got := rows(c.query("SELECT rolname, rolcanlogin, rolpassword FROM pg_authid WHERE rolname = 'pg_execute_server_program'")); len(got) != 1 || got[0][1] != "f" || got[0][2] != "NULL" {
+		t.Errorf("pg_authid predefined role = %q", got)
+	}
+	if got := rows(c.query("SELECT usename FROM pg_user WHERE usename LIKE 'pg_%'")); len(got) != 0 {
+		t.Errorf("pg_user leaked non-login predefined roles: %q", got)
+	}
+
+	// Non-superuser role granted pg_execute_server_program and pg_checkpoint gains those exact privileges.
+	c.query("CREATE TABLE out_t(line text)")
+	c.query("CREATE USER worker WITH PASSWORD 'workerpw'")
+	c.query("GRANT pg_execute_server_program TO worker")
+	if got := rows(c.query("SELECT roleid, member FROM pg_auth_members WHERE roleid = 4571")); len(got) != 1 {
+		t.Errorf("pg_auth_members for pg_execute_server_program = %q, want 1 row", got)
+	}
+
+	cw := dial(t, in, b, "198.51.100.55:40001")
+	cw.startup("user", "worker", "database", "postgres")
+	cw.until('R')
+	cw.send('p', "workerpw\x00")
+	cw.until('Z')
+
+	if got := rows(cw.query("SELECT pg_has_role('worker', 'pg_execute_server_program', 'MEMBER'), pg_has_role('worker', 'pg_write_server_files', 'MEMBER')")); len(got) != 1 || got[0][0] != "t" || got[0][1] != "f" {
+		t.Errorf("pg_has_role = %q, want [[t f]]", got)
+	}
+	if m, ok := find(cw.query("COPY out_t FROM PROGRAM 'id'"), 'C'); !ok || string(m.body) != "COPY 1\x00" {
+		t.Errorf("worker COPY PROGRAM with role = %v", m)
+	}
+	if m, ok := find(cw.query("COPY out_t TO '/tmp/w.txt'"), 'E'); !ok || m.field('C') != "42501" || !strings.Contains(m.field('D'), "pg_write_server_files") {
+		t.Errorf("worker COPY TO file without role = %v", m)
+	}
+	if m, ok := find(cw.query("CHECKPOINT"), 'E'); !ok || m.field('C') != "42501" {
+		t.Errorf("worker CHECKPOINT without pg_checkpoint = %v", m)
+	}
+	c.query("GRANT pg_checkpoint TO worker")
+	if m, ok := find(cw.query("CHECKPOINT"), 'C'); !ok || string(m.body) != "CHECKPOINT\x00" {
+		t.Errorf("worker CHECKPOINT with pg_checkpoint = %v", m)
+	}
+	c.query("REVOKE pg_execute_server_program FROM worker")
+	if m, ok := find(cw.query("COPY out_t FROM PROGRAM 'id'"), 'E'); !ok || m.field('C') != "42501" {
+		t.Errorf("worker COPY PROGRAM after REVOKE = %v, want 42501", m)
+	}
+
+	// DISCARD / DEALLOCATE command tags.
+	for _, tc := range [][2]string{
+		{"DISCARD PLANS", "DISCARD PLANS\x00"},
+		{"DISCARD TEMP", "DISCARD TEMP\x00"},
+		{"DISCARD ALL", "DISCARD ALL\x00"},
+		{"DEALLOCATE ALL", "DEALLOCATE ALL\x00"},
+		{"DEALLOCATE stmt1", "DEALLOCATE\x00"},
+	} {
+		if m, ok := find(c.query(tc[0]), 'C'); !ok || string(m.body) != tc[1] {
+			t.Errorf("%s tag = %q, want %q", tc[0], m.body, tc[1])
+		}
+	}
+
+	// Older PostgreSQL (< 11) does not have pg_execute_server_program.
+	old := New(&Install{Major: 8, ServerVersion: "8.4.13", Password: "postgres", Account: webapp.Account{Name: "postgres"}})
+	cOld := dial(t, old, newBackend(), "198.51.100.56:40000")
+	cOld.login()
+	if m, ok := find(cOld.query("GRANT pg_execute_server_program TO postgres"), 'E'); !ok || m.field('C') != "42704" {
+		t.Errorf("PG 8.4 GRANT pg_execute_server_program = %v, want 42704", m)
+	}
+}
+
+func TestRedStarKccdbRansomwareTranscript(t *testing.T) {
+	in := New(&Install{
+		Started:       time.Now().Add(-time.Hour),
+		Hostname:      "pyongyang-srv01",
+		Version:       "PostgreSQL 8.4.13 on i686-redstar-linux-gnu",
+		ServerVersion: "8.4.13",
+		Major:         8,
+		Database:      "kccdb",
+		Password:      "postgres",
+		PID:           1060,
+		Account:       webapp.Account{Name: "postgres"},
+	})
+	b := newBackend()
+	c := dial(t, in, b, "64.89.163.137:40000")
+	c.startup("user", "postgres", "database", "kccdb")
+	c.until('R')
+	c.send('p', "postgres\x00")
+	c.until('Z')
+
+	c.query("BEGIN")
+	tbls := rows(c.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_catalog = 'kccdb'"))
+	if len(tbls) != 2 || tbls[0][0] != "nodes" || tbls[1][0] != "sync_log" {
+		t.Fatalf("kccdb tables = %q, want [nodes sync_log]", tbls)
+	}
+	if got := rows(c.query("SELECT * FROM nodes LIMIT 50")); len(got) != 3 { //nolint:unqueryvet // the attacker's query
+		t.Fatalf("kccdb nodes rows = %q, want 3", got)
+	}
+	c.query("DROP TABLE IF EXISTS nodes CASCADE")
+	c.query("DROP TABLE IF EXISTS sync_log CASCADE")
+	c.query("COMMIT")
+
+	c2 := dial(t, in, b, "64.89.163.137:40001")
+	c2.login()
+	if m, ok := find(c2.query("DROP DATABASE postgres"), 'E'); !ok || m.field('C') != "55006" {
+		t.Errorf("DROP DATABASE postgres = %v, want 55006", m)
+	}
+	if m, ok := find(c2.query("DROP DATABASE kccdb"), 'C'); !ok || string(m.body) != "DROP DATABASE\x00" {
+		t.Fatalf("DROP DATABASE kccdb = %v", m)
+	}
+	if m, ok := find(c2.query("CREATE DATABASE readme_to_recover TEMPLATE template0"), 'C'); !ok || string(m.body) != "CREATE DATABASE\x00" {
+		t.Fatalf("CREATE DATABASE = %v", m)
+	}
+	if m, ok := find(c2.query("CHECKPOINT"), 'C'); !ok || string(m.body) != "CHECKPOINT\x00" {
+		t.Errorf("CHECKPOINT = %v", m)
+	}
+	if m, ok := find(c2.query("VACUUM FULL"), 'C'); !ok || string(m.body) != "VACUUM\x00" {
+		t.Errorf("VACUUM FULL = %v", m)
+	}
+}

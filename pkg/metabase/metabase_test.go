@@ -87,8 +87,8 @@ func TestRespond(t *testing.T) {
 	if err := json.Unmarshal(resp.Body, &props); err != nil {
 		t.Fatalf("properties: %v", err)
 	}
-	if props["setup-token"] != a.SetupToken() || resp.Status != http.StatusOK {
-		t.Errorf("properties status=%d token=%v, want 200 %s", resp.Status, props["setup-token"], a.SetupToken())
+	if _, tokenPresent := props["setup-token"]; tokenPresent || resp.Status != http.StatusOK {
+		t.Errorf("properties status=%d tokenPresent=%t, want 200 without setup token", resp.Status, tokenPresent)
 	}
 	if v, ok := props["version"].(map[string]any); !ok || v["tag"] != Version {
 		t.Errorf("version = %v, want tag %s", props["version"], Version)
@@ -105,7 +105,7 @@ func TestRespond(t *testing.T) {
 	if unmatched.Status != http.StatusOK || !bytes.Equal(unmatched.Body, index.Body) {
 		t.Fatalf("unmatched GET should serve the same SPA as /auth/login, status = %d", unmatched.Status)
 	}
-	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), a.SetupToken()) ||
+	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), Version) ||
 		!strings.Contains(string(index.Body), "<title>Metabase</title>") {
 		t.Errorf("index status=%d body=%.200q", index.Status, index.Body)
 	}
@@ -115,7 +115,7 @@ func TestRespond(t *testing.T) {
 	if r, _ := get(t, a, http.MethodGet, "/api/health", ""); string(r.Body) != `{"status":"ok"}` {
 		t.Errorf("/api/health = %q", r.Body)
 	}
-	if r, _ := get(t, a, http.MethodGet, "/app/dist/app-main.bundle.js?1bb88f5", ""); r.Status != http.StatusOK ||
+	if r, _ := get(t, a, http.MethodGet, "/app/dist/app-main.bundle.js", ""); r.Status != http.StatusOK ||
 		r.Header.Get("Content-Type") != "application/javascript" {
 		t.Errorf("bundle = %d %v", r.Status, r.Header)
 	}
@@ -128,30 +128,8 @@ func TestRespond(t *testing.T) {
 		t.Errorf("login = %d %v", login.Status, calls)
 	}
 
-	trigger := `AS $$//javascript\njava.lang.Runtime.getRuntime().exec('id')\n$$`
-	validate := func(token, engine string) (webapp.Response, []call) {
-		body, err := json.Marshal(map[string]any{
-			"token":   token,
-			"details": map[string]any{"engine": engine, "details": map[string]any{"db": "zip:/x!/s.db;" + trigger}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return get(t, a, http.MethodPost, "/api/setup/validate", string(body))
-	}
-	noCmd := []call{{"metabase-validate", "metabase", ""}}
-	if r, calls := validate("wrong", "h2"); r.Status != http.StatusBadRequest || !slices.Equal(calls, noCmd) ||
-		!strings.Contains(string(r.Body), "Token does not match") {
-		t.Errorf("wrong token = %d %v %s", r.Status, calls, r.Body)
-	}
-	if _, calls := validate(a.SetupToken(), "postgres"); !slices.Equal(calls, noCmd) {
-		t.Errorf("postgres = %v", calls)
-	}
-	if r, calls := validate(a.SetupToken(), "h2"); r.Status != http.StatusBadRequest || !slices.Equal(calls, []call{{"metabase-validate", "metabase", "id"}}) {
-		t.Errorf("exploit = %d %v %s", r.Status, calls, r.Body)
-	}
-	if r, _ := get(t, a, http.MethodPost, "/api/setup/validate", "{"); r.Status != http.StatusBadRequest {
-		t.Errorf("malformed = %d", r.Status)
+	if resp, calls := get(t, a, http.MethodPost, "/api/setup/validate", `{"token":"example"}`); resp.Status != http.StatusUnauthorized || len(calls) != 0 {
+		t.Errorf("setup validation = %d, calls %v", resp.Status, calls)
 	}
 
 	// Requests from inside the persona get the same answers and record nothing.
@@ -162,7 +140,7 @@ func TestRespond(t *testing.T) {
 	}
 }
 
-func TestH2ValidationProbesAndHSTS(t *testing.T) {
+func TestHTTPSSecurityHeaders(t *testing.T) {
 	a := testApp()
 
 	// Plaintext HTTP must not emit Strict-Transport-Security; HTTPS must.
@@ -181,42 +159,6 @@ func TestH2ValidationProbesAndHSTS(t *testing.T) {
 		t.Errorf("leftover response headers = %v", phpResp.Header)
 	}
 
-	// H2 SQL probes against mem: and bundled sample-database.db return SQL errors, not 90146-214.
-	for _, tc := range []struct{ db, want string }{
-		{"mem:probe;INIT=SELECT * FROM METAPROBE_XYZ_7731", `Table "METAPROBE_XYZ_7731" not found`},
-		{"zip:/app/metabase.jar!/sample-database.db;MODE=MSSQLServer;INIT=SELECT 1/0", `Division by zero`},
-		{"zip:/app/metabase.jar!/sample-database.db;MODE=MSSQLServer;INIT=SELECT * FROM METAPROBE_XYZ_7731", `Table "METAPROBE_XYZ_7731" not found`},
-		{"zip:/missing/nope.jar!/other.db;INIT=SELECT 1/0", `[90146-214]`},
-	} {
-		body, err := json.Marshal(map[string]any{
-			"token":   a.SetupToken(),
-			"details": map[string]any{"engine": "h2", "details": map[string]any{"db": tc.db}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, _ := get(t, a, http.MethodPost, "/api/setup/validate", string(body))
-		var out struct {
-			Message string `json:"message"`
-		}
-		if err := json.Unmarshal(resp.Body, &out); err != nil {
-			t.Fatalf("db=%q invalid json %q: %v", tc.db, resp.Body, err)
-		}
-		if resp.Status != http.StatusBadRequest || !strings.Contains(out.Message, tc.want) {
-			t.Errorf("db=%q => status=%d message=%q, want substring %q", tc.db, resp.Status, out.Message, tc.want)
-		}
-	}
-}
-
-func TestTokenStable(t *testing.T) {
-	a, b := testApp(), testApp()
-	if a.SetupToken() != b.SetupToken() {
-		t.Error("setup token differs between restarts")
-	}
-	c := New(&Install{Hostname: "other"})
-	if c.SetupToken() == a.SetupToken() {
-		t.Error("setup token is the same for different hosts")
-	}
 }
 
 func baseNodes() map[string]*vfs.Node {
@@ -324,7 +266,7 @@ func TestJavaCommand(t *testing.T) {
 		status        int
 	}{
 		{"java -version", "", "openjdk version \"11.0.25\" 2024-10-15\n", 0},
-		{"java -jar /opt/metabase/metabase.jar version", "Metabase v0.46.6 (1bb88f5 release-x.46.x)\n", "", 0},
+		{"java -jar /opt/metabase/metabase.jar version", "Metabase v0.40.4 (release-x.40.x)\n", "", 0},
 		{"java -jar /tmp/nope.jar", "", "Error: Unable to access jarfile /tmp/nope.jar\n", 1},
 		{"java Main", "", "Error: Could not find or load main class Main\nCaused by: java.lang.ClassNotFoundException: Main\n", 1},
 	}

@@ -3,13 +3,9 @@ package metabase
 import (
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
-
-// buildTime is when the v0.46.6 jar was built; its bundled resources carry it.
-var buildTime = time.Date(2023, 6, 29, 21, 27, 41, 0, time.UTC)
 
 // assets are the frontend resources index.html references. Their bodies are
 // stand-ins of the right type: enough for scanners and crawlers that fetch
@@ -45,7 +41,6 @@ func asset(p string, tls bool) webapp.Response {
 		Header: http.Header{
 			"Content-Type":   {a.contentType},
 			"Content-Length": {strconv.Itoa(len(a.body))},
-			"Last-Modified":  {buildTime.Format(http.TimeFormat)},
 			"Cache-Control":  {"public, max-age=31536000"},
 		},
 		Body: []byte(a.body),

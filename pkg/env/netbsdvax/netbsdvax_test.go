@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -228,14 +229,38 @@ func TestNetBSDVaxLoginBannerAndMOTD(t *testing.T) {
 	sh.Cmds = e.Commands()
 	sh.Stdout = &outBuf
 	sh.Stderr = &errBuf
+	// utmp records only pty sessions: w and who see an interactive login,
+	// not a non-interactive exec.
+	if rc := sh.RunCommand(t.Context(), "who"); rc != 0 || outBuf.String() != "" {
+		t.Errorf("non-interactive who rc=%d out=%q, want empty", rc, outBuf.String())
+	}
+	outBuf.Reset()
+	if rc := sh.RunCommand(t.Context(), "w"); rc != 0 || strings.Contains(outBuf.String(), "10.99.4.2") ||
+		!strings.Contains(outBuf.String(), " 0 users, load averages: 0.12, 0.08, 0.05\n") {
+		t.Errorf("non-interactive w rc=%d out=%q, want 0 users and no session", rc, outBuf.String())
+	}
 	for _, cmd := range []string{"who", "w"} {
 		outBuf.Reset()
 		errBuf.Reset()
-		if rc := sh.RunCommand(t.Context(), cmd); rc != 0 || !strings.Contains(outBuf.String(), "10.99.4.2") {
-			t.Errorf("%s rc=%d out=%q err=%q, want 10.99.4.2", cmd, rc, outBuf.String(), errBuf.String())
+		sh.TTY = nopTTY{}
+		sh.Run(t.Context(), cmd)
+		if sh.Status != 0 || !strings.Contains(outBuf.String(), "10.99.4.2") {
+			t.Errorf("interactive %s rc=%d out=%q err=%q, want 10.99.4.2", cmd, sh.Status, outBuf.String(), errBuf.String())
 		}
 	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if rc := sh.RunCommand(t.Context(), "uptime -p"); rc != 1 || errBuf.String() != "uptime: unknown option -- p\nusage: uptime\n" {
+		t.Errorf("uptime -p rc=%d err=%q, want unknown option", rc, errBuf.String())
+	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}
 
 func TestNetBSDResolvesNumericTarballOwners(t *testing.T) {
 	base := map[string]*vfs.Node{

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -80,11 +82,39 @@ func servePG(ctx context.Context, h *holodeck.Holodeck, nc net.Conn, tlsCfg *tls
 		_ = nc.Close() //nolint:errcheck // nothing listens here on this persona
 		return
 	}
-	b := &pgBackend{ctx: ctx, h: h, user: inst.Account.Name, remote: nc.RemoteAddr().String(), local: nc.LocalAddr().String()}
+	cc := &countingConn{Conn: nc}
+	b := &pgBackend{
+		ctx: ctx, h: h, user: inst.Account.Name,
+		remote: nc.RemoteAddr().String(), local: nc.LocalAddr().String(),
+		started: time.Now().UTC(), cc: cc,
+	}
 	klog.Infof("pgsql connection from=%s local=%s", b.remote, b.local)
-	inst.ServeConnTLS(ctx, nc, tlsCfg, b)
+	inst.ServeConnTLS(ctx, cc, tlsCfg, b)
 	b.flush(ctx)
 	klog.Infof("pgsql connection from=%s closed role=%q statements=%d", b.remote, b.role, b.statements)
+}
+
+type countingConn struct {
+	net.Conn
+
+	rx atomic.Int64
+	tx atomic.Int64
+}
+
+func (c *countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.rx.Add(int64(n))
+	}
+	return n, err
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.tx.Add(int64(n))
+	}
+	return n, err
 }
 
 // pgBackend connects a PostgreSQL decoy connection to the holodeck: logins
@@ -94,11 +124,14 @@ func servePG(ctx context.Context, h *holodeck.Holodeck, nc net.Conn, tlsCfg *tls
 type pgBackend struct {
 	ctx        context.Context //nolint:containedctx // the connection's context
 	h          *holodeck.Holodeck
+	cc         *countingConn
+	started    time.Time
 	user       string // the server's OS account
 	remote     string
 	local      string
 	app        string
 	role       string
+	password   string
 	first      string // the first statement, the session's login command
 	transcript strings.Builder
 	statements int
@@ -109,7 +142,13 @@ func (b *pgBackend) Login(user, password, app string, known bool) bool {
 	b.mu.Lock()
 	b.role, b.app = user, app
 	b.mu.Unlock()
-	return b.h.CheckPasswordFirst(b.ctx, "pgsql/password", b.remote, app, user, password, known)
+	ok := b.h.CheckPasswordFirst(b.ctx, "pgsql/password", b.remote, app, user, password, known)
+	if ok {
+		b.mu.Lock()
+		b.password = password
+		b.mu.Unlock()
+	}
+	return ok
 }
 
 func (b *pgBackend) SetRolePassword(role, password string) {
@@ -120,8 +159,9 @@ func (b *pgBackend) request(stmt string) holodeck.ExecRequest {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return holodeck.ExecRequest{
-		RemoteAddr: b.remote, LocalAddr: b.local, User: b.user, AuthMethod: "pgsql/" + b.role,
-		ClientVersion: b.app, LoginCommand: truncateSQL(stmt), ExchangeKind: "sql",
+		RemoteAddr: b.remote, LocalAddr: b.local, User: b.user, Password: b.password,
+		AuthMethod: "pgsql/" + b.role, ClientVersion: b.app, LoginCommand: truncateSQL(stmt),
+		ExchangeKind: "sql",
 	}
 }
 
@@ -155,6 +195,11 @@ func (b *pgBackend) flush(ctx context.Context) {
 	}
 	req := b.request(first)
 	req.HTTPExchange = transcript
+	req.StartTime = b.started
+	if b.cc != nil {
+		req.RXBytes = b.cc.rx.Load()
+		req.TXBytes = b.cc.tx.Load()
+	}
 	b.h.Exec(context.WithoutCancel(ctx), &req)
 }
 

@@ -90,6 +90,8 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 		}
 		if ev.ExitCode != 0 {
 			res.ErrorCount++
+		} else if ev.Kind == "sql" {
+			res.ErrorCount += countSQLErrors(ev.Output)
 		}
 		for _, m := range notFoundRe.FindAllStringSubmatch(ev.Output, -1) {
 			if cmd := cleanMissingCmd(m[1]); cmd != "" {
@@ -308,11 +310,21 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 	}
 }
 
+func countSQLErrors(output string) int {
+	n := 0
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.HasPrefix(line, "-- ERROR:") || strings.HasPrefix(line, "-- FATAL:") {
+			n++
+		}
+	}
+	return n
+}
+
 func isNonLinuxOrExoticArch(osName, arch, env string) bool {
 	combined := strings.ToLower(osName + " " + env)
 	for _, token := range []string{
-		"solaris", "sunos", "haiku", "beos", "openbsd", "freebsd", "netbsd",
-		"aix", "irix", "hpux", "hp-ux", "ultrix", "unicos", "nextstep",
+		"solaris", "sunos", "haiku", "beos", "openbsd", "freebsd", "netbsd", "dragonfly",
+		"aix", "irix", "hpux", "hp-ux", "ultrix", "unixware", "unicos", "nextstep",
 		"plan9", "plan 9", "inferno", "openvms", "vms", "windows", "hurd", "arcaos", "os/2",
 	} {
 		if strings.Contains(combined, token) {

@@ -59,6 +59,15 @@ var (
 				fg: "#edf7f6", muted: "#a6cccc", cmdBG: "#081010", cmd: "#7de8d8", roast: "#ffd67a",
 			},
 		},
+		"unixware": {
+			label:     "SCO UnixWare 7 CDE dtterm",
+			menuLeft:  "Window   Edit   Options",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#0e161d", panel: "#18242e", border: "#338ba8", accent: "#5cd6ff",
+				fg: "#eff6fa", muted: "#a8c7d8", cmdBG: "#091016", cmd: "#5cd6ff", roast: "#ffd466",
+			},
+		},
 		"irix": {
 			label:     "SGI IRIX 6.5 4Dwm winterm (X11 fixed font)",
 			menuLeft:  "",
@@ -208,6 +217,15 @@ var (
 				fg: "#f8f4f0", muted: "#d4bfb2", cmdBG: "#080605", cmd: "#ff9b54", roast: "#ffd466",
 			},
 		},
+		"dragonfly": {
+			label:     "DragonFly BSD X11 xterm",
+			menuLeft:  "",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#0a0e12", panel: "#141d26", border: "#cc3344", accent: "#ff6b7a",
+				fg: "#f4f7fa", muted: "#b4c2d0", cmdBG: "#06090c", cmd: "#78e6d0", roast: "#ffd466",
+			},
+		},
 		"hurd": {
 			label:     "GNU/Hurd Mach Console",
 			menuLeft:  "GNU Mach",
@@ -224,6 +242,15 @@ var (
 			card: osCardPalette{
 				bg: "#101216", panel: "#1b141a", border: "#c70036", accent: "#ff7a9e",
 				fg: "#f4f6fa", muted: "#c6b8c0", cmdBG: "#0b0c10", cmd: "#80f5b5", roast: "#ffd466",
+			},
+		},
+		"raspios": {
+			label:     "Raspberry Pi OS LXTerminal",
+			menuLeft:  "File   Edit   Tabs",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#141016", panel: "#211622", border: "#c51a4a", accent: "#73d216",
+				fg: "#f4f6f8", muted: "#ccb8c4", cmdBG: "#0d0a0f", cmd: "#73d216", roast: "#ff7a9e",
 			},
 		},
 		"ubuntu": {
@@ -325,6 +352,15 @@ var (
 				fg: "#f0f9fc", muted: "#a6ccd8", cmdBG: "#050b0f", cmd: "#6ce5ff", roast: "#ffd466",
 			},
 		},
+		"hisilicon": {
+			label:     "HiLinux Hi3520D DVR UART/Telnet Console",
+			menuLeft:  "REC ● 8CH H.264",
+			menuRight: "115200 8N1",
+			card: osCardPalette{
+				bg: "#0a0d0b", panel: "#121814", border: "#d9534f", accent: "#ff7875",
+				fg: "#eef5f0", muted: "#9bb3a2", cmdBG: "#060807", cmd: "#7dffaa", roast: "#ffd466",
+			},
+		},
 		"linux": {
 			label:     "Linux Terminal",
 			menuLeft:  "",
@@ -356,6 +392,8 @@ func osTermTheme(env, osName string) string {
 		return "aix"
 	case strings.Contains(combined, "hpux") || strings.Contains(combined, "hp-ux"):
 		return "hpux"
+	case strings.Contains(combined, "unixware") || strings.Contains(combined, "uw7"):
+		return "unixware"
 	case strings.Contains(combined, "irix") || strings.Contains(combined, "sgi"):
 		return "irix"
 	case strings.Contains(combined, "ultrix") || strings.Contains(combined, "decstation"):
@@ -380,10 +418,14 @@ func osTermTheme(env, osName string) string {
 		return "openbsd"
 	case strings.Contains(combined, "netbsd"):
 		return "netbsd"
+	case strings.Contains(combined, "dragonfly") || strings.Contains(combined, "dfly"):
+		return "dragonfly"
 	case strings.Contains(combined, "openvms") || strings.Contains(combined, "vms"):
 		return "vms"
 	case strings.Contains(combined, "hurd"):
 		return "hurd"
+	case strings.Contains(combined, "hisilicon") || strings.Contains(combined, "hi3520") || strings.Contains(combined, "hilinux"):
+		return "hisilicon"
 	case strings.Contains(combined, "openwrt") || strings.Contains(combined, "busybox"):
 		return "openwrt"
 	case strings.Contains(combined, "ubuntu"):
@@ -407,6 +449,8 @@ func osTermTheme(env, osName string) string {
 		return "gentoo"
 	case strings.Contains(combined, "wolfi") || strings.Contains(combined, "chainguard"):
 		return "wolfi"
+	case strings.Contains(combined, "raspios") || strings.Contains(combined, "raspbian") || strings.Contains(combined, "raspberry"):
+		return "raspios"
 	case strings.Contains(combined, "debian"):
 		return "debian"
 	default:
@@ -439,6 +483,8 @@ func osTermTitle(env, osName, user, host string) string {
 		return "aixterm — " + host
 	case "hpux":
 		return "hpterm — " + host
+	case "unixware":
+		return "dtterm (UnixWare 7) — " + host
 	case "irix":
 		return "winterm"
 	case "ultrix":
@@ -474,10 +520,14 @@ func osTermTitle(env, osName, user, host string) string {
 			return "xterm (NetBSD/vax) — " + user + "@" + host
 		}
 		return "xterm (NetBSD) — " + user + "@" + host
+	case "dragonfly":
+		return "xterm (DragonFly BSD) — " + user + "@" + host
 	case "hurd":
 		return "GNU/Hurd Console — " + user + "@" + host
 	case "debian":
 		return user + "@" + host + ": ~ — Debian"
+	case "raspios":
+		return user + "@" + host + ": ~ — LXTerminal"
 	case "ubuntu":
 		return user + "@" + host + ": ~"
 	case "fedora":
@@ -500,6 +550,8 @@ func osTermTitle(env, osName, user, host string) string {
 		return "wolfi-base :: " + user + "@" + host
 	case "openwrt":
 		return "OpenWrt :: " + user + "@" + host
+	case "hisilicon":
+		return "HiLinux (Hi3520D) :: " + host + " :: ttyAMA0"
 	default:
 		if env != "" {
 			return user + "@" + host + " (" + env + ")"
@@ -543,8 +595,10 @@ func osPromptFor(env, osName, user, host string) string {
 		return "; "
 	case "haiku", "beos":
 		return "~> "
-	case "aix", "hpux", "ultrix", "unicos":
+	case "aix", "hpux", "ultrix", "unixware", "unicos":
 		return fmt.Sprintf("%s %s ", host, sigil)
+	case "raspios":
+		return fmt.Sprintf("%s@%s:~ %s ", user, host, sigil)
 	case "opensuse":
 		if user == "root" {
 			return fmt.Sprintf("%s:~ # ", host)
@@ -552,6 +606,8 @@ func osPromptFor(env, osName, user, host string) string {
 		return fmt.Sprintf("%s@%s:~> ", user, host)
 	case "redstar":
 		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
+	case "hisilicon":
+		return "~ " + sigil + " "
 	default:
 		return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
 	}

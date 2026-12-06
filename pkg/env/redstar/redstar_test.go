@@ -3,6 +3,7 @@ package redstar
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,33 @@ func TestRedStarCheckELFAndBaseTreePreservation(t *testing.T) {
 	if code := sh.RunCommand(context.Background(), "who"); code != 0 || outBuf.String() != "" {
 		t.Errorf("non-PTY who = %d %q, want empty", code, outBuf.String())
 	}
+	// utmp records pty sessions, so an interactive login sees itself.
+	for _, cmd := range []string{"w", "who"} {
+		outBuf.Reset()
+		errBuf.Reset()
+		sh.TTY = nopTTY{}
+		sh.Run(context.Background(), cmd)
+		if stdout := outBuf.String(); sh.Status != 0 || errBuf.String() != "" ||
+			!strings.Contains(stdout, "root     pts/0") || !strings.Contains(stdout, "10.76.3.2") {
+			t.Errorf("interactive %s = %d out=%q err=%q", cmd, sh.Status, stdout, errBuf.String())
+		}
+	}
+	sh.TTY = nil
+	outBuf.Reset()
+	errBuf.Reset()
+	// procps 3.2.8 uptime has no getopt: any option but -V prints usage.
+	if code := sh.RunCommand(context.Background(), "uptime -p"); code != 1 || outBuf.String() != "" ||
+		errBuf.String() != "usage: uptime [-V]\n    -V    display version\n" {
+		t.Errorf("uptime -p = %d out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+	// EL6 leaves kernel.dmesg_restrict at 0, so any user may read the kernel log.
+	outBuf.Reset()
+	errBuf.Reset()
+	fsys.User = "ntp"
+	if code := sh.RunCommand(context.Background(), "dmesg"); code != 0 || !strings.Contains(outBuf.String(), "rtscan") {
+		t.Errorf("non-root dmesg = %d out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+	fsys.User = "root"
 	outBuf.Reset()
 	if code := sh.RunCommand(context.Background(), "netstat -tlnp"); code != 0 || strings.Contains(outBuf.String(), "tcp6") {
 		t.Errorf("RHEL 6 netstat -tlnp should not print tcp6: %q", outBuf.String())
@@ -267,3 +295,10 @@ func TestRedStarCheckELFAndBaseTreePreservation(t *testing.T) {
 		t.Errorf("crontab -l = %d out=%q err=%q", code, outBuf.String(), errBuf.String())
 	}
 }
+
+// nopTTY is an interactive terminal with no input.
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}

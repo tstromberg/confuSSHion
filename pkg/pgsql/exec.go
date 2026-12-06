@@ -244,15 +244,54 @@ func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {
 			return nil, sqlErr("25001", "VACUUM cannot run inside a transaction block")
 		}
 		return &result{tag: "VACUUM"}, nil
-	case "grant", "revoke", "analyze", "checkpoint", "listen", "unlisten", "notify", "discard", "deallocate":
-		tag := strings.ToUpper(toks[0].text)
-		if tag == "DISCARD" {
-			tag = "DISCARD ALL"
-		}
-		return &result{tag: tag}, nil
+	case "grant":
+		return s.grant(toks)
+	case "revoke":
+		return s.revoke(toks)
+	case "checkpoint":
+		return s.checkpoint()
+	case "discard":
+		return &result{tag: discardTag(toks)}, nil
+	case "deallocate":
+		return &result{tag: deallocateTag(toks)}, nil
+	case "analyze", "listen", "unlisten", "notify":
+		return &result{tag: strings.ToUpper(toks[0].text)}, nil
 	default:
 		return nil, syntaxErr(toks[0])
 	}
+}
+
+func (s *session) checkpoint() (*result, *pgError) {
+	if !s.canCheckpoint() {
+		if s.in.Major >= 15 {
+			return nil, sqlErr("42501", "must be superuser or have privileges of pg_checkpoint to do CHECKPOINT")
+		}
+		return nil, sqlErr("42501", "must be superuser to do CHECKPOINT")
+	}
+	return &result{tag: "CHECKPOINT"}, nil
+}
+
+func discardTag(toks []token) string {
+	if len(toks) >= 2 && toks[1].kind == tokWord {
+		switch toks[1].text {
+		case "plans":
+			return "DISCARD PLANS"
+		case "sequences":
+			return "DISCARD SEQUENCES"
+		case "temp", "temporary":
+			return "DISCARD TEMP"
+		default:
+		}
+	}
+	return "DISCARD ALL"
+}
+
+func deallocateTag(toks []token) string {
+	if (len(toks) >= 2 && toks[1].kind == tokWord && toks[1].text == "all") ||
+		(len(toks) >= 3 && toks[1].kind == tokWord && toks[1].text == "prepare" && toks[2].kind == tokWord && toks[2].text == "all") {
+		return "DEALLOCATE ALL"
+	}
+	return "DEALLOCATE"
 }
 
 // tableAfter returns the client table named after the keyword kw.
@@ -305,10 +344,267 @@ func qualifiedName(toks []token, k int) (name string, catalog bool, next int) {
 func (s *session) superuser() bool {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
+	return s.superuserLocked()
+}
+
+func (s *session) superuserLocked() bool {
 	if r, ok := s.c.roles[s.user]; ok {
 		return r.super
 	}
 	return !s.c.demoted
+}
+
+// roleHasRole reports whether memberName has the privileges of roleName
+// (directly, transitively via inherit, or as a superuser). Call with c.mu held.
+func (s *session) roleHasRoleLocked(memberName, roleName string) bool {
+	member, ok := s.c.roles[memberName]
+	if !ok {
+		return memberName == s.user && !s.c.demoted
+	}
+	if member.super || member.name == roleName {
+		return true
+	}
+	target, ok := s.c.roles[roleName]
+	if !ok {
+		return false
+	}
+	visited := map[uint32]bool{member.oid: true}
+	queue := []uint32{member.oid}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, m := range s.c.members {
+			if m.memberOID != cur {
+				continue
+			}
+			if m.roleOID == target.oid {
+				return true
+			}
+			if !visited[m.roleOID] {
+				visited[m.roleOID] = true
+				queue = append(queue, m.roleOID)
+			}
+		}
+	}
+	return false
+}
+
+func (s *session) hasRole(roleName string) bool {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.roleHasRoleLocked(s.user, roleName)
+}
+
+func (s *session) canExecProgram() bool {
+	return s.superuser() || (s.in.Major >= 11 && s.hasRole("pg_execute_server_program"))
+}
+
+func (s *session) canReadFiles() bool {
+	return s.superuser() || (s.in.Major >= 11 && s.hasRole("pg_read_server_files"))
+}
+
+func (s *session) canWriteFiles() bool {
+	return s.superuser() || (s.in.Major >= 11 && s.hasRole("pg_write_server_files"))
+}
+
+func (s *session) canCheckpoint() bool {
+	return s.superuser() || (s.in.Major >= 15 && s.hasRole("pg_checkpoint"))
+}
+
+// grant handles GRANT <privileges> ON ... TO ... (tag "GRANT") and
+// GRANT <role> [, ...] TO <member> [, ...] (tag "GRANT ROLE").
+func (s *session) grant(toks []token) (*result, *pgError) {
+	if len(toks) < 4 {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	toIdx := -1
+	for k := 1; k < len(toks); k++ {
+		if toks[k].kind != tokWord {
+			continue
+		}
+		if toks[k].text == "on" {
+			return &result{tag: "GRANT"}, nil
+		}
+		if toks[k].text == "to" {
+			toIdx = k
+			break
+		}
+	}
+	if toIdx <= 1 || toIdx+1 >= len(toks) {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	roles := parseRoleList(toks[1:toIdx])
+	memberEnd := len(toks)
+	adminOpt := false
+	for k := toIdx + 1; k < len(toks); k++ {
+		if toks[k].kind == tokWord && (toks[k].text == "with" || toks[k].text == "granted") {
+			memberEnd = k
+			for j := k; j < len(toks); j++ {
+				if toks[j].kind == tokWord && toks[j].text == "admin" {
+					adminOpt = true
+				}
+			}
+			break
+		}
+	}
+	members := parseRoleList(toks[toIdx+1 : memberEnd])
+	if len(roles) == 0 || len(members) == 0 {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	grantorOID := uint32(10)
+	if gr, ok := s.c.roles[s.user]; ok {
+		grantorOID = gr.oid
+	}
+	var resolvedRoles []*pgRole
+	for _, rname := range roles {
+		r, ok := s.c.roles[s.resolveRoleName(rname)]
+		if !ok {
+			return nil, sqlErr("42704", `role "`+rname+`" does not exist`)
+		}
+		resolvedRoles = append(resolvedRoles, r)
+	}
+	var resolvedMembers []*pgRole
+	for _, mname := range members {
+		m, ok := s.c.roles[s.resolveRoleName(mname)]
+		if !ok {
+			return nil, sqlErr("42704", `role "`+mname+`" does not exist`)
+		}
+		resolvedMembers = append(resolvedMembers, m)
+	}
+	if !s.superuserLocked() {
+		return nil, sqlErr("42501", `permission denied to grant role "`+resolvedRoles[0].name+`"`)
+	}
+	for _, r := range resolvedRoles {
+		for _, m := range resolvedMembers {
+			if r.oid == m.oid {
+				return nil, sqlErr("0LP01", `role "`+m.name+`" cannot be a member of itself`)
+			}
+			updated := false
+			for idx := range s.c.members {
+				if s.c.members[idx].roleOID == r.oid && s.c.members[idx].memberOID == m.oid {
+					if adminOpt {
+						s.c.members[idx].adminOption = true
+					}
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				s.c.members = append(s.c.members, pgRoleMember{
+					roleOID:     r.oid,
+					memberOID:   m.oid,
+					grantorOID:  grantorOID,
+					adminOption: adminOpt,
+				})
+			}
+		}
+	}
+	return &result{tag: "GRANT ROLE"}, nil
+}
+
+// revoke handles REVOKE <privileges> ON ... FROM ... (tag "REVOKE") and
+// REVOKE [ADMIN OPTION FOR] <role> [, ...] FROM <member> [, ...] (tag "REVOKE ROLE").
+func (s *session) revoke(toks []token) (*result, *pgError) {
+	if len(toks) < 4 {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	start := 1
+	adminOnly := false
+	if start+2 < len(toks) && toks[start].kind == tokWord &&
+		(toks[start].text == "admin" || toks[start].text == "inherit" || toks[start].text == "set") &&
+		toks[start+1].text == "option" && toks[start+2].text == "for" {
+		adminOnly = toks[start].text == "admin"
+		start += 3
+	}
+	fromIdx := -1
+	for k := start; k < len(toks); k++ {
+		if toks[k].kind != tokWord {
+			continue
+		}
+		if toks[k].text == "on" {
+			return &result{tag: "REVOKE"}, nil
+		}
+		if toks[k].text == "from" {
+			fromIdx = k
+			break
+		}
+	}
+	if fromIdx <= start || fromIdx+1 >= len(toks) {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	roles := parseRoleList(toks[start:fromIdx])
+	memberEnd := len(toks)
+	for k := fromIdx + 1; k < len(toks); k++ {
+		if toks[k].kind == tokWord && (toks[k].text == "granted" || toks[k].text == "cascade" || toks[k].text == "restrict") {
+			memberEnd = k
+			break
+		}
+	}
+	members := parseRoleList(toks[fromIdx+1 : memberEnd])
+	if len(roles) == 0 || len(members) == 0 {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	var resolvedRoles []*pgRole
+	for _, rname := range roles {
+		r, ok := s.c.roles[s.resolveRoleName(rname)]
+		if !ok {
+			return nil, sqlErr("42704", `role "`+rname+`" does not exist`)
+		}
+		resolvedRoles = append(resolvedRoles, r)
+	}
+	var resolvedMembers []*pgRole
+	for _, mname := range members {
+		m, ok := s.c.roles[s.resolveRoleName(mname)]
+		if !ok {
+			return nil, sqlErr("42704", `role "`+mname+`" does not exist`)
+		}
+		resolvedMembers = append(resolvedMembers, m)
+	}
+	if !s.superuserLocked() {
+		return nil, sqlErr("42501", `permission denied to revoke role "`+resolvedRoles[0].name+`"`)
+	}
+	for _, r := range resolvedRoles {
+		for _, m := range resolvedMembers {
+			if adminOnly {
+				for idx := range s.c.members {
+					if s.c.members[idx].roleOID == r.oid && s.c.members[idx].memberOID == m.oid {
+						s.c.members[idx].adminOption = false
+					}
+				}
+				continue
+			}
+			s.c.members = slices.DeleteFunc(s.c.members, func(e pgRoleMember) bool {
+				return e.roleOID == r.oid && e.memberOID == m.oid
+			})
+		}
+	}
+	return &result{tag: "REVOKE ROLE"}, nil
+}
+
+func (s *session) resolveRoleName(name string) string {
+	switch name {
+	case "current_user", "session_user", "current_role":
+		return s.user
+	default:
+		return name
+	}
+}
+
+func parseRoleList(toks []token) []string {
+	var names []string
+	for _, part := range splitTop(toks, ",") {
+		if len(part) == 0 {
+			continue
+		}
+		if part[0].kind == tokWord || part[0].kind == tokIdent {
+			names = append(names, part[0].text)
+		}
+	}
+	return names
 }
 
 // denied is the error for a privileged function called without superuser.
@@ -639,11 +935,11 @@ func (s *session) createRole(toks []token, k int) (*result, *pgError) {
 		s.c.mu.Unlock()
 		return nil, sqlErr("42710", `role "`+name+`" already exists`)
 	}
-	if len(s.c.roles) >= 64 {
-		pg := s.c.roles["postgres"]
-		clear(s.c.roles)
-		if pg != nil {
-			s.c.roles["postgres"] = pg
+	if len(s.c.roles) >= 96 {
+		for k, existing := range s.c.roles {
+			if existing.oid >= 16_384 {
+				delete(s.c.roles, k)
+			}
 		}
 	}
 	r.oid = s.c.nextOID
@@ -677,9 +973,16 @@ func (s *session) dropRole(toks []token) (*result, *pgError) {
 			return nil, sqlErr("0A000", "current user cannot be dropped")
 		}
 		s.c.mu.Lock()
-		_, ok := s.c.roles[name]
+		r, ok := s.c.roles[name]
+		if ok && r.oid < 16_384 {
+			s.c.mu.Unlock()
+			return nil, sqlErr("2BP01", `cannot drop role "`+name+`" because it is required by the database system`)
+		}
 		if ok {
 			delete(s.c.roles, name)
+			s.c.members = slices.DeleteFunc(s.c.members, func(m pgRoleMember) bool {
+				return m.roleOID == r.oid || m.memberOID == r.oid
+			})
 		}
 		s.c.mu.Unlock()
 		switch {
@@ -1048,7 +1351,7 @@ func (s *session) insertRow(t *table, targetCols []int, vals []*string) *pgError
 // do runs the COPY ... PROGRAM commands an anonymous code block executes.
 func (s *session) do(stmt string, toks []token) (*result, *pgError) {
 	for _, cmd := range programs(stmt, 0) {
-		if !s.superuser() {
+		if !s.canExecProgram() {
 			return nil, s.programDenied()
 		}
 		if _, code := s.b.Run(stmt, cmd); code != 0 {

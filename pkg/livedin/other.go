@@ -203,6 +203,41 @@ func (s *seeder) seedNetlinkGPON() {
 		s.buildSSHNoiseLines(false, "dropbear", "admin"))
 }
 
+func (s *seeder) seedHiSiliconDVR() {
+	s.putFile("/root/.ash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
+		"cat /proc/umap/venc",
+		"cat /proc/media-mem",
+		"df -h",
+		"ps",
+		"netstat -tlnp",
+		"tail -n 20 /var/log/messages",
+	}, "\n")+"\n")
+	s.backupConfig("/mnt/mtd/Config/General", "/mnt/mtd/Config/General.bak", "//", "backup before PAL channel retune")
+	day := s.now.Format("2006-01-02")
+	for ch := 1; ch <= 4; ch++ {
+		p := fmt.Sprintf("/mnt/hdd0/record/%s/ch%02d/080000-090000.h264", day, ch)
+		s.putSynthetic(p, "root", "root", 0o644, epochToday, []byte{0x00, 0x00, 0x00, 0x01, 0x67, 0x4d, 0x00, 0x28}, 12<<20, 24<<20)
+	}
+	s.putFile("/mnt/mtd/Log/motion.log", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"%s CH01 MotionDetect start (area=front_gate)\n"+
+			"%s CH01 MotionDetect stop (duration=14s)\n"+
+			"%s CH03 MotionDetect start (area=loading_bay)\n"+
+			"%s CH03 MotionDetect stop (duration=22s)\n",
+		s.now.Add(-3*time.Hour).Format("2006-01-02 15:04:05"),
+		s.now.Add(-3*time.Hour+14*time.Second).Format("2006-01-02 15:04:05"),
+		s.now.Add(-42*time.Minute).Format("2006-01-02 15:04:05"),
+		s.now.Add(-42*time.Minute+22*time.Second).Format("2006-01-02 15:04:05"),
+	))
+	s.putFile("/var/log/uc-httpd.log", "root", "root", 0o644, epochToday, fmt.Sprintf(
+		"192.168.1.42 - - [%s] \"GET /Login.htm HTTP/1.1\" 200 612\n"+
+			"192.168.1.42 - - [%s] \"POST /login.rsp HTTP/1.1\" 200 47\n",
+		s.now.Add(-2*time.Hour).Format("02/Jan/2006:15:04:05 +0000"),
+		s.now.Add(-2*time.Hour+8*time.Second).Format("02/Jan/2006:15:04:05 +0000"),
+	))
+	s.prependOrPut("/var/log/messages", "root", "root", 0o644, epochToday,
+		s.buildSSHNoiseLines(false, "dropbear", "admin"))
+}
+
 func (s *seeder) seedPlan9() {
 	s.putFile("/usr/glenda/lib/profile.old", "glenda", "sys", 0o644, epochMaint,
 		"# old profile before rio font tweak\nbind -a $home/bin/rc /bin\nbind -a $home/bin/$cputype /bin\n")

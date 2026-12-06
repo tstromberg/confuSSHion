@@ -1,0 +1,552 @@
+// Package busybox implements a shared BusyBox multi-call userland and common
+// embedded Linux command suite for BusyBox-based personas (OpenWrt, Netlink
+// GPON, HiSilicon DVR, and future embedded Linux devices).
+package busybox
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// Process describes one static background daemon shown by BusyBox ps, top,
+// pgrep, pkill, killall, and pidof.
+type Process struct {
+	User string
+	Stat string
+	Cmd  string
+	Args string
+	PID  int
+	PPID int
+	VSZ  int
+}
+
+// Memory describes a BusyBox host's memory accounting in KiB.
+type Memory struct {
+	TotalKB     int
+	UsedKB      int
+	FreeKB      int
+	SharedKB    int
+	BuffersKB   int
+	CachedKB    int
+	AvailableKB int
+	SwapTotalKB int
+	SwapFreeKB  int
+	// ModernFree switches free(1) from classic BusyBox (Mem:/Swap:/Total:)
+	// to BusyBox 1.33+ (buff/cache + available).
+	ModernFree bool
+}
+
+// Config configures a shared BusyBox userland for one embedded Linux persona.
+type Config struct {
+	BootTime          time.Time
+	Fetcher           *fetch.Client
+	OnOutbound        func(tool string, args []string)
+	LookupUser        func(name string) (env.User, bool)
+	Version           string // e.g. "1.20.2", "1.22.1", "1.36.1"
+	BuildDate         string // e.g. "2018-04-12 10:15:32 CST"
+	Copyright         string // optional extra banner lines after the first line
+	Hostname          string
+	KernelRelease     string
+	KernelVersion     string
+	Machine           string // e.g. "armv7l", "mips"
+	OS                string // optional uname -o string, e.g. "GNU/Linux"
+	IPv4              string
+	Gateway           string
+	ShellName         string // e.g. "sh" or "ash" (used in ps / top)
+	ShellPPID         int    // PPID shown for the interactive shell in top
+	WgetUA            string
+	CurlUA            string
+	DropbearVersion   string // e.g. "Dropbear v2016.74"
+	DropbearListenErr string // optional custom error when running dropbear
+	PasswdTemplate    string // e.g. "Password for %s changed by root"
+	OutboundErrFormat string // optional printf format taking tool name
+	TopCPUSummary     string
+	Applets           []string
+	Processes         []Process
+	Load              [3]float64
+	Mem               Memory
+	StrictUname       bool // reject unknown uname flags with BusyBox error
+	CompactID         bool // use shell.RunIDCompact (OpenWrt) instead of shell.RunID
+	TopShowCPUColumn  bool // BusyBox 1.36+ top shows a CPU column before %CPU
+	TopAllProcs       bool // show full process table in top (vs top 3 daemons)
+}
+
+// BaseCommands returns the standard BusyBox + shared Linux command map for cfg.
+// Callers may add or override device-specific commands in the returned map;
+// the registered /bin/busybox dispatcher resolves applets dynamically through
+// that same map.
+func BaseCommands(cfg *Config) map[string]shell.Command {
+	cmds := make(map[string]shell.Command, 192)
+	reg := func(fn shell.Command, paths ...string) {
+		for _, p := range paths {
+			cmds[p] = fn
+		}
+	}
+
+	for name, fn := range solaris11.PortableCommands() {
+		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
+	}
+
+	reg(shell.BusyBoxSh, "/bin/sh", "/bin/ash", "/usr/bin/sh")
+	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
+	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")
+	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
+	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
+	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
+	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
+	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
+	reg(debianriscv.CmdIptables, "/sbin/iptables", "/usr/sbin/iptables", "/sbin/ip6tables", "/usr/sbin/ip6tables")
+	reg(debianriscv.CmdIptablesSave, "/sbin/iptables-save", "/usr/sbin/iptables-save")
+	reg(debianriscv.CmdIptablesRestore, "/sbin/iptables-restore", "/usr/sbin/iptables-restore")
+	reg(debianriscv.CmdChpasswd, "/sbin/chpasswd", "/usr/sbin/chpasswd", "/bin/chpasswd")
+
+	reg(Uname(cfg), "/bin/uname", "/usr/bin/uname")
+	reg(Hostname(cfg), "/bin/hostname", "/usr/bin/hostname")
+	reg(Uptime(cfg), "/bin/uptime", "/usr/bin/uptime")
+	reg(Free(cfg), "/bin/free", "/usr/bin/free")
+	reg(Ps(cfg), "/bin/ps", "/usr/bin/ps")
+	reg(Top(cfg), "/bin/top", "/usr/bin/top")
+	reg(PgrepPkill(cfg),
+		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof",
+		"/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
+	reg(ID(cfg), "/bin/id", "/usr/bin/id")
+	reg(Who(cfg), "/bin/who", "/bin/w", "/usr/bin/who", "/usr/bin/w")
+	reg(Passwd(cfg), "/bin/passwd", "/usr/bin/passwd")
+	reg(unixcmd.Power, "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
+	reg(Ping(cfg), "/bin/ping", "/usr/bin/ping")
+
+	wgetUA := cfg.WgetUA
+	if wgetUA == "" {
+		wgetUA = "Wget"
+	}
+	curlUA := cfg.CurlUA
+	if curlUA == "" {
+		curlUA = "curl/7.61.0"
+	}
+	xferCfg := solaris11.TransferConfig{
+		Fetcher:    cfg.Fetcher,
+		OnOutbound: cfg.OnOutbound,
+		WgetUA:     wgetUA,
+		CurlUA:     curlUA,
+	}
+	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
+	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")
+	reg(OutboundStub(cfg),
+		"/bin/nc", "/usr/bin/nc",
+		"/bin/tftp", "/usr/bin/tftp",
+		"/bin/telnet", "/usr/bin/telnet")
+
+	if cfg.DropbearVersion != "" {
+		reg(Dropbear(cfg), "/usr/sbin/dropbear")
+	}
+
+	bb := NewCommand(cfg, cmds)
+	reg(bb, "/bin/busybox", "/usr/bin/busybox")
+	return cmds
+}
+
+// NewCommand returns a BusyBox multi-call binary dispatcher. It supports
+// symlink invocation (argv[0] != "busybox"), banner/--help output, --list and
+// --list-full, applet dispatch through cmds (or p.Sh.Cmds), and authentic
+// "<applet>: applet not found" (exit 127) errors for unknown applets.
+func NewCommand(cfg *Config, cmds map[string]shell.Command) shell.Command {
+	banner := formatBanner(cfg)
+	applets := slices.Clone(cfg.Applets)
+	slices.Sort(applets)
+
+	resolve := func(p *shell.Proc, name string) (string, shell.Command) {
+		lookup := p.Sh.Cmds
+		if len(lookup) == 0 {
+			lookup = cmds
+		}
+		for _, dir := range []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"} {
+			if fn := lookup[dir+name]; fn != nil {
+				return dir + name, fn
+			}
+		}
+		return "", nil
+	}
+
+	return func(ctx context.Context, p *shell.Proc) int {
+		if len(p.Args) > 0 {
+			invoked := path.Base(p.Args[0])
+			if invoked != "busybox" {
+				if resolved, fn := resolve(p, invoked); fn != nil {
+					sub := *p
+					sub.Path = resolved
+					return fn(ctx, &sub)
+				}
+				p.Errorf("%s: applet not found", invoked)
+				return 127
+			}
+		}
+		if len(p.Args) <= 1 || p.Args[1] == "--help" {
+			p.Printf("%s", banner)
+			return 0
+		}
+		if p.Args[1] == "--list" || p.Args[1] == "--list-full" {
+			prefix := ""
+			if p.Args[1] == "--list-full" {
+				prefix = "bin/"
+			}
+			for _, a := range applets {
+				p.Printf("%s%s\n", prefix, a)
+			}
+			return 0
+		}
+		applet := path.Base(p.Args[1])
+		if resolved, fn := resolve(p, applet); fn != nil {
+			sub := *p
+			sub.Args = p.Args[1:]
+			sub.Path = resolved
+			return fn(ctx, &sub)
+		}
+		p.Errorf("%s: applet not found", applet)
+		return 127
+	}
+}
+
+func formatBanner(cfg *Config) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "BusyBox v%s (%s) multi-call binary.\n", cfg.Version, cfg.BuildDate)
+	if cfg.Copyright != "" {
+		b.WriteString(cfg.Copyright)
+		if !strings.HasSuffix(cfg.Copyright, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString("\nUsage: busybox [function [arguments]...]\n")
+	b.WriteString("   or: busybox --list[-full]\n")
+	b.WriteString("   or: function [arguments]...\n\n")
+	b.WriteString("Currently defined functions:\n")
+	applets := slices.Clone(cfg.Applets)
+	slices.Sort(applets)
+	line := "\t"
+	for i, a := range applets {
+		sep := ""
+		if i > 0 {
+			sep = ", "
+		}
+		if len(line)+len(sep)+len(a) > 84 {
+			b.WriteString(line)
+			b.WriteString(",\n")
+			line = "\t" + a
+		} else {
+			line += sep + a
+		}
+	}
+	if line != "\t" {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// Uname returns BusyBox uname(1) for cfg.
+func Uname(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		var showS, showN, showR, showV, showM, showO bool
+		anyFlag := false
+		for _, arg := range p.Args[1:] {
+			if !strings.HasPrefix(arg, "-") || arg == "-" {
+				continue
+			}
+			for _, ch := range arg[1:] {
+				anyFlag = true
+				switch ch {
+				case 'a':
+					showS, showN, showR, showV, showM = true, true, true, true, true
+					if cfg.OS != "" {
+						showO = true
+					}
+				case 's':
+					showS = true
+				case 'n':
+					showN = true
+				case 'r':
+					showR = true
+				case 'v':
+					showV = true
+				case 'm', 'p':
+					showM = true
+				case 'o':
+					showO = true
+				default:
+					if cfg.StrictUname {
+						p.Errorf("uname: unrecognized option: %c", ch)
+						return 1
+					}
+				}
+			}
+		}
+		if !anyFlag {
+			showS = true
+		}
+		var out []string
+		if showS {
+			out = append(out, "Linux")
+		}
+		if showN {
+			out = append(out, cfg.Hostname)
+		}
+		if showR {
+			out = append(out, cfg.KernelRelease)
+		}
+		if showV {
+			out = append(out, cfg.KernelVersion)
+		}
+		if showM {
+			out = append(out, cfg.Machine)
+		}
+		if showO {
+			osName := cfg.OS
+			if osName == "" {
+				osName = "GNU/Linux"
+			}
+			out = append(out, osName)
+		}
+		p.Printf("%s\n", strings.Join(out, " "))
+		return 0
+	}
+}
+
+// Hostname returns BusyBox hostname(1).
+func Hostname(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		p.Printf("%s\n", cfg.Hostname)
+		return 0
+	}
+}
+
+// Uptime returns BusyBox uptime(1).
+func Uptime(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		now := time.Now().UTC()
+		dur := max(now.Sub(cfg.BootTime), time.Minute)
+		days := int(dur / (24 * time.Hour))
+		hours := int((dur % (24 * time.Hour)) / time.Hour)
+		mins := int((dur % time.Hour) / time.Minute)
+		p.Printf(" %s up %d days, %2d:%02d,  load average: %.2f, %.2f, %.2f\n",
+			now.Format("15:04:05"), days, hours, mins, cfg.Load[0], cfg.Load[1], cfg.Load[2])
+		return 0
+	}
+}
+
+// Free returns BusyBox free(1).
+func Free(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		m := cfg.Mem
+		if m.ModernFree {
+			div := 1
+			if slices.Contains(p.Args[1:], "-m") {
+				div = 1024
+			}
+			buffCache := m.BuffersKB + m.CachedKB
+			p.Printf("              total        used        free      shared  buff/cache   available\n")
+			p.Printf("Mem:         %6d      %6d      %6d        %4d      %6d      %6d\n",
+				m.TotalKB/div, m.UsedKB/div, m.FreeKB/div, m.SharedKB/div, buffCache/div, m.AvailableKB/div)
+			swapUsed := m.SwapTotalKB - m.SwapFreeKB
+			p.Printf("Swap:        %6d      %6d      %6d\n", m.SwapTotalKB/div, swapUsed/div, m.SwapFreeKB/div)
+			return 0
+		}
+		swapUsed := m.SwapTotalKB - m.SwapFreeKB
+		p.Printf("              total         used         free       shared      buffers\n")
+		p.Printf("  Mem:        %5d        %5d        %5d        %5d        %5d\n",
+			m.TotalKB, m.UsedKB, m.FreeKB, m.SharedKB, m.BuffersKB)
+		p.Printf(" Swap:        %5d        %5d        %5d\n", m.SwapTotalKB, swapUsed, m.SwapFreeKB)
+		p.Printf("Total:        %5d        %5d        %5d\n",
+			m.TotalKB+m.SwapTotalKB, m.UsedKB+swapUsed, m.FreeKB+m.SwapFreeKB)
+		return 0
+	}
+}
+
+func procRows(cfg *Config, p *shell.Proc) []Process {
+	rows := make([]Process, 0, len(cfg.Processes)+4)
+	rows = append(rows, cfg.Processes...)
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		rows = append(rows, Process{
+			PID: vp.PID, PPID: vp.PPID, User: vp.User, VSZ: 2048, Stat: "S", Cmd: vp.Cmd, Args: vp.Args,
+		})
+	}
+	shName := cfg.ShellName
+	if shName == "" {
+		shName = "sh"
+	}
+	rows = append(rows,
+		Process{PID: p.Sh.PID, PPID: cfg.ShellPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: "-" + shName},
+		Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, VSZ: 1380, Stat: "R", Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " ")},
+	)
+	return rows
+}
+
+// Ps returns BusyBox ps(1).
+func Ps(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		p.Printf("  PID USER       VSZ STAT COMMAND\n")
+		for _, r := range procRows(cfg, p) {
+			p.Printf("%5d %-8s %5d %-4s %s\n", r.PID, r.User, r.VSZ, r.Stat, r.Args)
+		}
+		return 0
+	}
+}
+
+// Top returns BusyBox top(1).
+func Top(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		m := cfg.Mem
+		rows := procRows(cfg, p)
+		usedK := m.TotalKB - m.FreeKB
+		if !m.ModernFree {
+			usedK = m.UsedKB
+		}
+		p.Printf("Mem: %dK used, %dK free, %dK shrd, %dK buff, %dK cached\n",
+			usedK, m.FreeKB, m.SharedKB, m.BuffersKB, m.CachedKB)
+		cpuLine := cfg.TopCPUSummary
+		if cpuLine == "" {
+			cpuLine = "CPU:   2% usr   1% sys   0% nic  97% idle   0% io   0% irq   0% sirq"
+		}
+		p.Printf("%s\n", cpuLine)
+		p.Printf("Load average: %.2f %.2f %.2f 1/%d %d\n",
+			cfg.Load[0], cfg.Load[1], cfg.Load[2], len(rows), p.PID)
+		if cfg.TopShowCPUColumn {
+			p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ CPU %%CPU COMMAND\n")
+		} else {
+			p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ %%CPU COMMAND\n")
+		}
+		display := rows
+		if !cfg.TopAllProcs && len(cfg.Processes) > 0 {
+			display = cfg.Processes
+		}
+		for _, r := range display {
+			memPct := 1
+			if m.TotalKB > 0 {
+				memPct = max(r.VSZ*100/m.TotalKB, 1)
+			}
+			if cfg.TopShowCPUColumn {
+				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0   0%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.Args)
+			} else {
+				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.Args)
+			}
+		}
+		return 0
+	}
+}
+
+// PgrepPkill returns BusyBox pgrep, pkill, killall, and pidof.
+func PgrepPkill(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		rows := procRows(cfg, p)
+		procs := make([]solaris11.ProcessInfo, len(rows))
+		for i, r := range rows {
+			procs[i] = solaris11.ProcessInfo{PID: r.PID, Cmd: r.Cmd, Args: r.Args}
+		}
+		return solaris11.RunPgrepPkill(p, procs)
+	}
+}
+
+// ID returns BusyBox id(1).
+func ID(cfg *Config) shell.Command {
+	lookup := func(name string) shell.IDInfo {
+		if cfg.LookupUser != nil {
+			if u, ok := cfg.LookupUser(name); ok || u.Name != "" {
+				return shell.IDInfo{User: u.Name, Group: u.Group, UID: u.UID, GID: u.GID}
+			}
+		}
+		return shell.IDInfo{User: name, Group: "root", UID: 0, GID: 0}
+	}
+	return func(_ context.Context, p *shell.Proc) int {
+		if cfg.CompactID {
+			return shell.RunIDCompact(p, lookup)
+		}
+		return shell.RunID(p, lookup)
+	}
+}
+
+// Who returns BusyBox who(1) and w(1).
+func Who(cfg *Config) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		p.Printf("%-8s ttyp0 %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), cfg.Gateway)
+		return 0
+	}
+}
+
+// Passwd returns BusyBox passwd(1).
+func Passwd(cfg *Config) shell.Command {
+	tmpl := cfg.PasswdTemplate
+	if tmpl == "" {
+		tmpl = "Password for %s changed by root"
+	}
+	return func(_ context.Context, p *shell.Proc) int {
+		return shell.RunPasswd(p, tmpl)
+	}
+}
+
+// OutboundStub blocks outbound network clients (nc, tftp, telnet, ssh) while
+// reporting every attempt via cfg.OnOutbound.
+func OutboundStub(cfg *Config) shell.Command {
+	errFmt := cfg.OutboundErrFormat
+	if errFmt == "" {
+		errFmt = "%s: can't connect to remote host: Connection timed out"
+	}
+	return func(_ context.Context, p *shell.Proc) int {
+		tool := path.Base(p.Args[0])
+		if cfg.OnOutbound != nil {
+			cfg.OnOutbound(tool, p.Args[1:])
+		}
+		p.Errorf(errFmt, tool)
+		return 1
+	}
+}
+
+// Dropbear returns an embedded Dropbear SSH daemon stub.
+func Dropbear(cfg *Config) shell.Command {
+	listenErr := cfg.DropbearListenErr
+	if listenErr == "" {
+		listenErr = "dropbear: Address already in use"
+	}
+	return func(_ context.Context, p *shell.Proc) int {
+		if slices.Contains(p.Args[1:], "-V") {
+			p.Errorf("%s", cfg.DropbearVersion)
+			return 0
+		}
+		p.Errorf("%s", listenErr)
+		return 1
+	}
+}
+
+// Ping returns BusyBox ping(1) with a usage banner matching cfg.Version and
+// cfg.BuildDate, delegating actual pings to solaris11.NewPingCommand.
+func Ping(cfg *Config) shell.Command {
+	base := solaris11.NewPingCommand(cfg.IPv4, "busybox")
+	return func(ctx context.Context, p *shell.Proc) int {
+		hasTarget := false
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case (arg == "-c" || arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(p.Args):
+				i++
+			case strings.HasPrefix(arg, "-"):
+			default:
+				hasTarget = true
+			}
+		}
+		if !hasTarget {
+			p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: ping [OPTIONS] HOST", cfg.Version, cfg.BuildDate)
+			return 1
+		}
+		return base(ctx, p)
+	}
+}
