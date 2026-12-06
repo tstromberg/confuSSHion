@@ -11,8 +11,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
-// SessionPreviews returns up to perSession of the earliest command events
-// (events with input) for each session in ids, keyed by session ID. Gallery
+// SessionPreviews returns up to perSession of the latest command events
+// (events with input) for each session in ids, in execution order, keyed by session ID. Gallery
 // thumbnails use it to show what a bot typed without loading whole transcripts.
 func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession int) (map[string][]ingest.Event, error) {
 	out := make(map[string][]ingest.Event, len(ids))
@@ -28,11 +28,11 @@ func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession in
 	query := `
 		SELECT session_id, ts, kind, input, output, exit_code, login_sid FROM (
 			SELECT session_id, ts, kind, input, output, exit_code, login_sid,
-			       ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY ts ASC, id ASC) AS rn
+			       ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY ts DESC, id DESC) AS rn
 			FROM events
 			WHERE session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
 			  AND input != ''
-		) WHERE rn <= ? ORDER BY session_id, rn`
+		) WHERE rn <= ? ORDER BY session_id, rn DESC`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("session previews: %w", err)

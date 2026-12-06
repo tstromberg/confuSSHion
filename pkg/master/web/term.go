@@ -189,7 +189,7 @@ func transcriptTerm(sess *store.Session) termView {
 	return tv
 }
 
-// thumbTerm renders the first few commands of a session. Runs of the same
+// thumbTerm renders the latest commands of a session in execution order. Runs of the same
 // command collapse into one line plus a count, so a bot that retried 600
 // times still shows what it tried.
 func thumbTerm(sess *store.Session, events []ingest.Event) termView {
@@ -220,9 +220,6 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 			continue
 		}
 		flush()
-		if len(tv.Lines) >= thumbLines {
-			break
-		}
 		prev = in
 		tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: prompt, Text: in})
 		if isCurl {
@@ -238,7 +235,20 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 		}
 	}
 	flush()
-	tv.Lines = tv.Lines[:min(len(tv.Lines), thumbLines)]
+	// Keep complete command/output groups from the end, so output from an
+	// older command cannot push the most recent command out of the thumbnail.
+	start, commands := len(tv.Lines), 0
+	for i := len(tv.Lines) - 1; i >= 0; i-- {
+		if tv.Lines[i].Kind != "cmd" {
+			continue
+		}
+		if commands >= thumbCommands || len(tv.Lines)-i > thumbLines {
+			break
+		}
+		start = i
+		commands++
+	}
+	tv.Lines = tv.Lines[start:]
 	if len(events) == 0 {
 		tv.Cursor = true
 	}

