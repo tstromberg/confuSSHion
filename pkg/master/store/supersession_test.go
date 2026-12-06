@@ -358,3 +358,40 @@ func TestListPendingRoastsSettled(t *testing.T) {
 		t.Fatalf("expected 1 settled roast after quiet period, got %d err=%v", len(pending), err)
 	}
 }
+
+func TestSupersessionOverlappingDurationUsesUnion(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	base := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	// Login #1: [0s, 150s], Login #2: [50s, 200s] -> union is 200s (not 300s).
+	// Login #3: [300s, 450s] -> disjoint 150s -> total active duration = 350s (350000ms).
+	id1, _, err := st.IngestSession(ctx, makeSupersessionBundle("ov-1", base, 150*time.Second, "sh", ""))
+	if err != nil {
+		t.Fatalf("ingest ov-1: %v", err)
+	}
+	id2, _, err := st.IngestSession(ctx, makeSupersessionBundle("ov-2", base.Add(50*time.Second), 150*time.Second, "sh", ""))
+	if err != nil || id2 != id1 {
+		t.Fatalf("ingest ov-2: id=%s want=%s err=%v", id2, id1, err)
+	}
+	id3, _, err := st.IngestSession(ctx, makeSupersessionBundle("ov-3", base.Add(300*time.Second), 150*time.Second, "sh", ""))
+	if err != nil || id3 != id1 {
+		t.Fatalf("ingest ov-3: id=%s want=%s err=%v", id3, id1, err)
+	}
+
+	got, err := st.GetSession(ctx, id1)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.DurationMS != 350000 {
+		t.Fatalf("DurationMS = %d, want 350000 (union of overlapping intervals)", got.DurationMS)
+	}
+}

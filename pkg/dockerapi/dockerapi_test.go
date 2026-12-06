@@ -69,6 +69,9 @@ func do(a *App, rec *recorder, method, target, body string, hdr ...string) *http
 	resp := a.Respond(req, []byte(body), rec.run)
 	if resp.Raw != nil {
 		w.Body.Write(resp.Raw)
+		if resp.Stream != nil {
+			resp.Stream(w.Body)
+		}
 		return w
 	}
 	maps.Copy(w.Header(), resp.Header)

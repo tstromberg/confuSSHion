@@ -10,6 +10,7 @@ package pgsql
 import (
 	"crypto/md5" //nolint:gosec // PostgreSQL's md5 password hashes, shown in pg_shadow
 	"encoding/hex"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,19 +70,50 @@ type Instance struct { //nolint:govet // Install leads, as embedded fields shoul
 
 // client is what one remote address has done to the server.
 type client struct {
-	tables    map[string]*table
+	tables    map[string]map[string]*table // database -> table name -> table
 	objects   map[uint32][]byte
 	functions map[string]string // name to C symbol, or "program:" and a command
-	used      int               // bytes of rows and large objects, against maxClientState
+	roles     map[string]*pgRole
+	databases []*pgDB
+	used      int // bytes of rows and large objects, against maxClientState
 	nextOID   uint32
 	demoted   bool // ALTER ROLE postgres NOSUPERUSER
 	mu        sync.Mutex
 }
 
+type pgRole struct {
+	validUntil  *string
+	name        string
+	password    string
+	oid         uint32
+	connLimit   int
+	super       bool
+	inherit     bool
+	createRole  bool
+	createDB    bool
+	canLogin    bool
+	replication bool
+	bypassRLS   bool
+	hasPassword bool
+}
+
+func (r *pgRole) passwordHash() string {
+	sum := md5.Sum([]byte(r.password + r.name)) //nolint:gosec // PostgreSQL's format
+	return "md5" + hex.EncodeToString(sum[:])
+}
+
+type pgDB struct {
+	name       string
+	oid        uint32
+	isTemplate bool
+	allowConn  bool
+}
+
 type table struct {
-	name string
-	cols []column
-	rows [][]*string
+	name    string
+	cols    []column
+	rows    [][]*string
+	nextSeq int64
 }
 
 // New returns the server described by in.
@@ -108,10 +140,99 @@ func (i *Instance) client(ip string) *client {
 		if len(i.clients) >= maxClients {
 			clear(i.clients)
 		}
-		c = &client{tables: map[string]*table{}, objects: map[uint32][]byte{}, functions: map[string]string{}, nextOID: 16_400}
+		c = &client{
+			tables:    map[string]map[string]*table{},
+			objects:   map[uint32][]byte{},
+			functions: map[string]string{},
+			roles: map[string]*pgRole{
+				"postgres": {
+					name: "postgres", oid: 10, password: i.Password, connLimit: -1,
+					super: true, inherit: true, createRole: true, createDB: true, canLogin: true, replication: true, bypassRLS: true,
+				},
+			},
+			nextOID: 16_400,
+		}
+		baseOIDs := []uint32{5, 1, 4, 16_384}
+		for n, db := range i.databases() {
+			c.databases = append(c.databases, &pgDB{
+				name:       db,
+				oid:        baseOIDs[min(n, len(baseOIDs)-1)],
+				isTemplate: db == "template0" || db == "template1",
+				allowConn:  db != "template0",
+			})
+		}
+		if i.Database != "" {
+			c.tables[i.Database] = seedAppTables(i.Database)
+		}
 		i.clients[ip] = c
 	}
 	return c
+}
+
+// existingClient returns the state of the client at ip without creating one.
+func (i *Instance) existingClient(ip string) *client {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.clients[ip]
+}
+
+// hasClientRole reports whether ip has a role named user in its client state.
+func (i *Instance) hasClientRole(ip, user string) bool {
+	c := i.existingClient(ip)
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.roles[user]
+	return ok
+}
+
+// roleLoginDenied reports whether ip has a role named user with NOLOGIN.
+func (i *Instance) roleLoginDenied(ip, user string) bool {
+	c := i.existingClient(ip)
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.roles[user]
+	return ok && !r.canLogin
+}
+
+// clientRolePassword returns the password explicitly set for user in ip's
+// session via CREATE ROLE or ALTER ROLE, if any.
+func (i *Instance) clientRolePassword(ip, user string) (string, bool) {
+	c := i.existingClient(ip)
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.roles[user]
+	if !ok || !r.hasPassword {
+		return "", false
+	}
+	return r.password, true
+}
+
+// hasDatabase reports whether database exists for ip and whether it allows
+// connections.
+func (i *Instance) hasDatabase(ip, database string) (exists, allowConn bool) {
+	if c := i.existingClient(ip); c != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, db := range c.databases {
+			if db.name == database {
+				return true, db.allowConn
+			}
+		}
+		return false, false
+	}
+	if !slices.Contains(i.databases(), database) {
+		return false, false
+	}
+	return true, database != "template0"
 }
 
 // reserve takes n bytes of the client's budget, reporting false, taking
@@ -124,17 +245,114 @@ func (c *client) reserve(n int) bool {
 	return true
 }
 
+// dbTables returns the table map for db, creating it if needed.
+// Call it with c.mu held.
+func (c *client) dbTables(db string) map[string]*table {
+	m := c.tables[db]
+	if m == nil {
+		m = map[string]*table{}
+		c.tables[db] = m
+	}
+	return m
+}
+
 // recount recomputes the budget used after rows or objects are removed.
 // Call it with c.mu held.
 func (c *client) recount() {
 	c.used = 0
-	for _, t := range c.tables {
-		for _, r := range t.rows {
-			c.used += rowBytes(r)
+	for _, dbTbls := range c.tables {
+		for _, t := range dbTbls {
+			for _, r := range t.rows {
+				c.used += rowBytes(r)
+			}
 		}
 	}
 	for _, o := range c.objects {
 		c.used += objectOverhead + len(o)
+	}
+}
+
+func makeSeedTable(name string, cols []column, rows [][]string) *table {
+	t := &table{name: name, cols: cols, nextSeq: int64(len(rows))}
+	for _, r := range rows {
+		row := make([]*string, len(r))
+		for k, v := range r {
+			row[k] = new(v)
+		}
+		t.rows = append(t.rows, row)
+	}
+	return t
+}
+
+// seedAppTables populates a persona's application database with realistic decoy
+// tables so schema enumeration and dumps against the app DB look convincing.
+func seedAppTables(db string) map[string]*table {
+	switch db {
+	case "buildbot":
+		return map[string]*table{
+			"builders": makeSeedTable("builders",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "name", oid: oidText}, {name: "arch", oid: oidText}, {name: "active", oid: oidBool}},
+				[][]string{
+					{"1", "debian-riscv64-nightly", "riscv64", "t"},
+					{"2", "kernel-lts-build", "riscv64", "t"},
+					{"3", "pkg-staging-check", "riscv64", "f"},
+				}),
+			"builds": makeSeedTable("builds",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "builder_id", oid: oidInt4}, {name: "status", oid: oidText}, {name: "finished_at", oid: oidTstz}},
+				[][]string{
+					{"1041", "1", "success", "2026-12-04 03:14:22+00"},
+					{"1042", "2", "success", "2026-12-04 06:02:11+00"},
+					{"1043", "1", "failed", "2026-12-05 03:18:05+00"},
+				}),
+		}
+	case "mlflow":
+		return map[string]*table{
+			"experiments": makeSeedTable("experiments",
+				[]column{{name: "experiment_id", oid: oidInt4, isSerial: true}, {name: "name", oid: oidText}, {name: "lifecycle_stage", oid: oidText}},
+				[][]string{
+					{"0", "Default", "active"},
+					{"1", "fraud-scorer-v3", "active"},
+					{"2", "embeddings-eval", "active"},
+				}),
+			"runs": makeSeedTable("runs",
+				[]column{{name: "run_uuid", oid: oidText}, {name: "experiment_id", oid: oidInt4}, {name: "status", oid: oidText}, {name: "user_id", oid: oidText}},
+				[][]string{
+					{"9f3a81c2b4e14d80a1c7d3b9e2f0a112", "1", "FINISHED", "mlops"},
+					{"4b2e77d1c80a44129e3b5c1a8d4f9031", "2", "FINISHED", "mlops"},
+				}),
+		}
+	case "inventory":
+		return map[string]*table{
+			"assets": makeSeedTable("assets",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "asset_tag", oid: oidText}, {name: "hostname", oid: oidText}, {name: "rack", oid: oidText}},
+				[][]string{
+					{"1", "AST-0142", "core-sw-01", "R04-U12"},
+					{"2", "AST-0189", "app-node-03", "R04-U18"},
+					{"3", "AST-0204", "bak-nas-01", "R07-U04"},
+				}),
+			"audits": makeSeedTable("audits",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "asset_id", oid: oidInt4}, {name: "checked_by", oid: oidText}, {name: "checked_at", oid: oidTstz}},
+				[][]string{
+					{"1", "1", "ops", "2026-11-28 14:20:00+00"},
+					{"2", "2", "ops", "2026-12-01 09:45:00+00"},
+				}),
+		}
+	default:
+		return map[string]*table{
+			"accounts": makeSeedTable("accounts",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "username", oid: oidText}, {name: "role", oid: oidText}, {name: "active", oid: oidBool}},
+				[][]string{
+					{"1", "admin", "administrator", "t"},
+					{"2", "service_sync", "automation", "t"},
+					{"3", "reporting", "readonly", "t"},
+				}),
+			"audit_log": makeSeedTable("audit_log",
+				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "actor", oid: oidText}, {name: "action", oid: oidText}, {name: "created_at", oid: oidTstz}},
+				[][]string{
+					{"1", "admin", "login", "2026-12-04 08:15:12+00"},
+					{"2", "service_sync", "sync_batch", "2026-12-05 00:05:01+00"},
+				}),
+		}
 	}
 }
 

@@ -387,6 +387,14 @@ func (h *Holodeck) getActiveCmd(remoteIP string) activeCmd {
 	return h.activeCmds[remoteIP]
 }
 
+func (h *Holodeck) clearActiveCmd(remoteIP, sid string) {
+	h.mu.Lock()
+	if cur, ok := h.activeCmds[remoteIP]; ok && (sid == "" || cur.sid == sid) {
+		delete(h.activeCmds, remoteIP)
+	}
+	h.mu.Unlock()
+}
+
 // hostIP extracts the IP address from a host:port string, handling both IPv4
 // and IPv6 addresses cleanly.
 func hostIP(addr string) string {
@@ -558,17 +566,25 @@ func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, dat
 	if len(data) <= minSampleBytes {
 		return
 	}
+	act := h.getActiveCmd(remoteIP)
+	if act.sid == "" {
+		return
+	}
 	sum := sha256.Sum256(data)
 	digest := sum[:]
+	if h.store != nil {
+		// Only record reads of files that were previously captured as attacker
+		// samples (via handleSampleWrite); ignore reads of internal overlay
+		// state such as dynamically provisioned /etc/passwd or /etc/group.
+		hasWrite, err := h.store.HasSampleWrite(ctx, digest)
+		if err != nil || !hasWrite {
+			return
+		}
+	}
 	hexHash := hex.EncodeToString(digest)
-	act := h.getActiveCmd(remoteIP)
 	klog.Infof("session[%s] sample read from=%s path=%q size=%d sha256=%s cmd=%q%s https://sha256.is/%s",
 		act.sid, remoteIP, p, len(data), hexHash, act.cmd, h.formatCachedVerdict(ctx, digest), hexHash)
 	if h.store == nil {
-		return
-	}
-	if _, _, err := h.store.PutBlob(ctx, data, time.Now().UTC()); err != nil {
-		klog.Errorf("ensure blob on read %s: %v", p, err)
 		return
 	}
 	ref := &store.SampleRef{

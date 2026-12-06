@@ -1,6 +1,7 @@
 package webtrap
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -518,8 +519,119 @@ func TestDockerEndToEnd(t *testing.T) {
 		!strings.HasSuffix(string(raw), "\x01\x00\x00\x00\x00\x00\x00\x0adocker-42\n") {
 		t.Errorf("exec start = %q", raw)
 	}
+	if !sessionAs(t, st, "http/docker-pull", "root") {
+		t.Error("no http/docker-pull session as root")
+	}
 	if !sessionAs(t, st, "http/docker-exec", "root") {
 		t.Error("no http/docker-exec session as root")
+	}
+}
+
+// TestDockerRunAttachedEndToEnd replays Docker-Client/1.13.1's `docker run`
+// handshake (like the 220.181.1.163 attack on scan-dfw): POST /containers/create,
+// then POST /containers/{id}/attach waiting synchronously for 101 UPGRADED
+// BEFORE sending POST /containers/{id}/start, and verifies sessions are recorded.
+func TestDockerRunAttachedEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 2375)
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	// 1. Passive recon (GET /containers/json) must not spam sessions.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/containers/json", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close() //nolint:errcheck // test
+	if sessionAs(t, st, "http/docker-recon", "root") {
+		t.Error("passive docker-recon unexpectedly created a session")
+	}
+
+	// 2. POST /v1.26/containers/create records http/docker-create immediately.
+	createBody := `{"Image":"alpine","AttachStdout":true,"AttachStderr":true,"Tty":false,` +
+		`"HostConfig":{"Binds":["/:/mnt"]},"Cmd":["chroot","/mnt/","/bin/sh","-c","echo attach-$((6*7))"]}`
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1.26/containers/create", strings.NewReader(createBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Docker-Client/1.13.1 (linux)")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	resp.Body.Close() //nolint:errcheck // test
+	if resp.StatusCode != http.StatusCreated || created.ID == "" {
+		t.Fatalf("create => %d id=%q", resp.StatusCode, created.ID)
+	}
+	if !sessionAs(t, st, "http/docker-create", "root") {
+		t.Error("no http/docker-create session recorded")
+	}
+
+	// 3. POST /v1.26/containers/{id}/attach MUST flush 101 UPGRADED BEFORE /start is sent.
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()                                                                            //nolint:errcheck // test
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))                                         //nolint:errcheck // test bound
+	fmt.Fprintf(conn, "POST /v1.26/containers/%s/attach?stderr=1&stdout=1&stream=1 HTTP/1.1\r\n"+ //nolint:errcheck // checked by read
+		"Host: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nUser-Agent: Docker-Client/1.13.1 (linux)\r\n\r\n", created.ID)
+
+	br := bufio.NewReader(conn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("attach deadlocked before 101 UPGRADED: %v", err)
+	}
+	if !strings.HasPrefix(statusLine, "HTTP/1.1 101 UPGRADED") {
+		t.Fatalf("attach status = %q, want 101 UPGRADED", statusLine)
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read attach headers: %v", err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+
+	// 4. Only AFTER receiving 101 UPGRADED does the client send POST /start.
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1.26/containers/"+created.ID+"/start", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close() //nolint:errcheck // test
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("start => %d, want 204", resp.StatusCode)
+	}
+
+	// 5. Read the streamed Docker-framed output to EOF.
+	streamed, err := io.ReadAll(br)
+	if err != nil {
+		t.Fatalf("read attach stream: %v", err)
+	}
+	if want := "\x01\x00\x00\x00\x00\x00\x00\x0aattach-42\n"; string(streamed) != want {
+		t.Errorf("attach stream = %q, want %q", streamed, want)
+	}
+	if !sessionAs(t, st, "http/docker-start", "root") {
+		t.Error("no http/docker-start session recorded")
 	}
 }
 

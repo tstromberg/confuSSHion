@@ -144,7 +144,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"ln", "ls", "mkdir", "mv", "ps", "pwd", "rm", "rmdir", "sleep", "tar", "test", "[",
 	}
 	sbinTools := []string{
-		"bioctl", "disklabel", "dmesg", "fdisk", "halt", "ifconfig", "mount", "pfctl",
+		"bioctl", "disklabel", "dmesg", "fdisk", "halt", "ifconfig", "mount", "pfctl", "ping",
 		"reboot", "route", "shutdown", "swapctl", "sysctl",
 	}
 	usrBinTools := []string{
@@ -182,6 +182,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	installStubs("/usr/bin", usrBinTools)
 	installStubs("/usr/sbin", usrSbinTools)
 	installStubs("/usr/local/bin", usrLocalBin)
+	env.ResolveNumericOwners(nodes)
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {

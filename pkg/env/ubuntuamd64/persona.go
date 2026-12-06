@@ -193,6 +193,9 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/1/cmdline", "/sbin/init\x00", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/comm", "systemd\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/cgroup", "0::/init.scope\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/self/cmdline", "bash\x00", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/ostype", "Linux\n", 0o444, "root", "root", mtime)
@@ -390,9 +393,9 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
-		"ss", "netstat", "ping", "ping6", "systemctl", "journalctl", "systemd-detect-virt",
+		"ss", "netstat", "ping", "ping6", "lsof", "fuser", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",
-		"nvidia-smi", "docker", "python3", "wget", "curl", "scp", "ssh", "telnet", "nc",
+		"nvidia-smi", "docker", "python3", "perl", "wget", "curl", "scp", "ssh", "telnet", "nc",
 	})
 	install("/usr/local/cuda/bin", []string{"nvcc"})
 	install("/usr/sbin", []string{

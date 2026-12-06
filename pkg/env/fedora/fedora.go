@@ -373,7 +373,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot",
 		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
-		"ss", "netstat", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"ss", "netstat", "ping", "ping6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}
@@ -463,6 +463,8 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)
 	putFile("/proc/1/cmdline", "/usr/lib/systemd/systemd\x00--switched-root\x00--system\x00", 0o444)
 	putFile("/proc/1/comm", "systemd\n", 0o444)
+	putFile("/proc/self/cmdline", "bash\x00", 0o444)
+	putFile("/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "Dell Inc.\n", 0o444)
 	putFile("/sys/class/dmi/id/product_name", "PowerEdge R6515\n", 0o444)

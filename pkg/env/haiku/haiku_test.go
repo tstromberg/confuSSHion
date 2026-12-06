@@ -272,4 +272,10 @@ func TestHaikuDynamicUserAndProfile(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `echo "Welcome to the Haiku shell."`) {
 		t.Errorf("cat /etc/profile => code=%d out=%q err=%q", code, out, errOut)
 	}
+
+	// Haiku has no cron/crontab (uses launch_daemon).
+	out, errOut, code = runAs("crontab -l")
+	if code != 127 || !strings.Contains(errOut, "crontab: command not found") {
+		t.Errorf("crontab -l on Haiku => code=%d out=%q err=%q, want 127 command not found", code, out, errOut)
+	}
 }

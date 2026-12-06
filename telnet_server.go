@@ -133,6 +133,28 @@ func (s *telnetServer) syncPersona(ctx context.Context, persona env.Persona) err
 	return nil
 }
 
+func (s *telnetServer) activePort(persona env.Persona) int {
+	if s == nil || persona == nil || !persona.Info().SupportsTelnet() {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0
+	}
+	ln := s.systemdLn
+	if ln == nil {
+		ln = s.ln
+	}
+	if ln == nil {
+		return 0
+	}
+	if ta, ok := ln.Addr().(*net.TCPAddr); ok && ta.Port > 0 {
+		return ta.Port
+	}
+	return 0
+}
+
 func (s *telnetServer) close() {
 	if s == nil {
 		return

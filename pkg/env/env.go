@@ -3,6 +3,7 @@
 package env
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"time"
@@ -118,4 +119,57 @@ type ShellRunner interface {
 		rw io.ReadWriter,
 		onStart func(string), onCmd func(string, string, int),
 	) int
+}
+
+const maxInteractiveLineBytes = 64 << 10
+
+// LineReader reads interactive command lines terminated by CR (\r), LF (\n),
+// or CRLF (\r\n) so raw SSH PTY clients (which send \r for Enter) do not stall
+// or merge multiple commands into one line.
+type LineReader struct {
+	r      *bufio.Reader
+	skipLF bool
+}
+
+// NewLineReader wraps r in a CR/LF-aware line reader.
+func NewLineReader(r io.Reader) *LineReader {
+	return &LineReader{r: bufio.NewReader(r)}
+}
+
+// ReadLine returns the next line without its trailing CR/LF terminator.
+func (l *LineReader) ReadLine() (string, error) {
+	var buf []byte
+	for {
+		b, err := l.r.ReadByte()
+		if err != nil {
+			return string(buf), err
+		}
+		if l.skipLF {
+			l.skipLF = false
+			if b == '\n' {
+				continue
+			}
+		}
+		switch b {
+		case '\r':
+			l.skipLF = true
+			return string(buf), nil
+		case '\n':
+			return string(buf), nil
+		case 0x04: // Ctrl-D (EOF on empty line)
+			if len(buf) == 0 {
+				return "", io.EOF
+			}
+		case 0x03: // Ctrl-C cancels current input line
+			buf = buf[:0]
+		case 0x08, 0x7f: // BS / DEL
+			if len(buf) > 0 {
+				buf = buf[:len(buf)-1]
+			}
+		default:
+			if len(buf) < maxInteractiveLineBytes {
+				buf = append(buf, b)
+			}
+		}
+	}
 }

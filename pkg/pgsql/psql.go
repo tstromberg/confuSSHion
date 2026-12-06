@@ -215,13 +215,18 @@ func (i *Instance) connect(ctx context.Context, p *shell.Proc, o psqlOpts, hosts
 		}
 		return fail("Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?")
 	}
+	ip := "local"
+	if f := strings.Fields(p.Env["SSH_CLIENT"]); len(f) > 0 {
+		ip = f[0] // what this visitor did over the network is visible here
+	}
 	// Peer authentication names a missing role; password authentication
 	// asks first and refuses missing roles like wrong passwords.
+	roleKnown := o.user == "postgres" || i.hasClientRole(ip, o.user)
 	if o.host == "" || strings.HasPrefix(o.host, "/") {
 		if p.Sh.FS.User != o.user {
 			return fail(`FATAL:  Peer authentication failed for user "` + o.user + `"`)
 		}
-		if o.user != "postgres" {
+		if !roleKnown {
 			return fail(`FATAL:  role "` + o.user + `" does not exist`)
 		}
 	} else {
@@ -235,20 +240,27 @@ func (i *Instance) connect(ctx context.Context, p *shell.Proc, o psqlOpts, hosts
 				ok = false
 			}
 		}
-		if !ok || pw != i.Password || o.user != "postgres" {
+		wantPW := i.Password
+		if customPW, hasCustom := i.clientRolePassword(ip, o.user); hasCustom {
+			wantPW = customPW
+		}
+		if !ok || !roleKnown || pw != wantPW {
 			return fail(`FATAL:  password authentication failed for user "` + o.user + `"`)
 		}
 	}
-	if !slices.Contains(i.databases(), o.database) {
+	if i.roleLoginDenied(ip, o.user) {
+		return fail(`FATAL:  role "` + o.user + `" is not permitted to log in`)
+	}
+	exists, allowConn := i.hasDatabase(ip, o.database)
+	if !exists {
 		return fail(`FATAL:  database "` + o.database + `" does not exist`)
 	}
-	ip := "local"
-	if f := strings.Fields(p.Env["SSH_CLIENT"]); len(f) > 0 {
-		ip = f[0] // what this visitor did over the network is visible here
+	if !allowConn {
+		return fail(`FATAL:  database "` + o.database + `" is not currently accepting connections`)
 	}
 	fsys := &vfs.FS{Base: p.Sh.FS.Base, Over: p.Sh.FS.Over, User: i.Account.Name, Group: i.Account.Group}
 	b := &localBackend{ctx: ctx, p: p, fs: fsys, dir: i.DataDir}
-	return &session{ctx: ctx, in: i, c: i.client(ip), b: b, user: o.user, database: o.database, pid: p.PID + 1}, ""
+	return &session{ctx: ctx, in: i, c: i.client(ip), b: b, user: o.user, database: o.database, app: "psql", pid: p.PID + 1}, ""
 }
 
 // localBackend runs a local session's programs and file access in the
@@ -392,12 +404,28 @@ func (r *psqlRun) meta(cmd string) bool {
 			r.s.database, r.s.user, r.s.in.SocketDir, Port)
 	case `\c`, `\connect`:
 		db := strings.TrimSpace(arg)
-		if db != "" && !slices.Contains(r.s.in.databases(), db) {
-			r.p.Errorf("connection to server on socket \"%s/.s.PGSQL.%d\" failed: FATAL:  database \"%s\" does not exist\nPrevious connection kept",
-				r.s.in.SocketDir, Port, db)
-			return false
-		}
 		if db != "" {
+			r.s.c.mu.Lock()
+			found, allow := false, false
+			for _, d := range r.s.c.databases {
+				if d.name == db {
+					found, allow = true, d.allowConn
+					break
+				}
+			}
+			r.s.c.mu.Unlock()
+			if !found {
+				r.p.Errorf("connection to server on socket \"%s/.s.PGSQL.%d\" failed: "+
+					"FATAL:  database \"%s\" does not exist\nPrevious connection kept",
+					r.s.in.SocketDir, Port, db)
+				return false
+			}
+			if !allow {
+				r.p.Errorf("connection to server on socket \"%s/.s.PGSQL.%d\" failed: "+
+					"FATAL:  database \"%s\" is not currently accepting connections\nPrevious connection kept",
+					r.s.in.SocketDir, Port, db)
+				return false
+			}
 			r.s.database = db
 		}
 		r.p.Printf("You are now connected to database \"%s\" as user \"%s\".\n", r.s.database, r.s.user)
@@ -416,7 +444,7 @@ func (r *psqlRun) tables() []string {
 	r.s.c.mu.Lock()
 	defer r.s.c.mu.Unlock()
 	var names []string
-	for n := range r.s.c.tables {
+	for n := range r.s.c.dbTables(r.s.database) {
 		names = append(names, n)
 	}
 	return names

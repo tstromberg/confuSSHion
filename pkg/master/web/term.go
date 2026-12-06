@@ -140,10 +140,11 @@ func transcriptTerm(sess *store.Session) termView {
 		if ev.LoginSID != "" && ev.LoginSID != prevSID {
 			logins++
 			if prevSID != "" {
+				ts := ev.TS.UTC().Format("15:04:05 UTC")
 				tv.Lines = append(tv.Lines, termLine{
 					Kind:  "sep",
-					Text:  "…",
-					Title: fmt.Sprintf("reconnect #%d, %s", logins, ev.TS.UTC().Format("15:04:05 UTC")),
+					Text:  fmt.Sprintf("── reconnect #%d · %s ──", logins, ts),
+					Title: fmt.Sprintf("reconnect #%d, %s", logins, ts),
 				})
 			}
 			prevSID = ev.LoginSID

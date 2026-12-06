@@ -3,7 +3,7 @@
 <section class="man">
   <h2>NAME</h2>
   <div>
-    <h1>{{$d.Hostname}}</h1>
+    <div class="title-row"><h1>{{$d.Hostname}}</h1>{{if $d.Online}}<span class="online-badge" title="Online right now">online</span>{{end}}</div>
     <p class="muted">{{$d.OS}}{{if $d.Arch}} / {{$d.Arch}}{{end}} · {{osTermLabel $d.Env $d.OS}} · persona <code>{{$d.Env}}</code>{{if $d.Sensor}} · node #{{shortHash $d.Sensor}}{{end}}</p>
   </div>
 </section>
@@ -21,9 +21,25 @@
       <dt>errors</dt><dd>{{$d.TotalErrors}}</dd>
       <dt>wasted</dt><dd>{{wastedFmt $d.TotalWastedSec}}</dd>
       {{if not $d.LastSeen.IsZero}}<dt>last hit</dt><dd>{{localTime $d.LastSeen "datetime-short-tz"}}</dd>{{end}}
+      {{if $d.Online}}<dt>checked in</dt><dd>{{localTime $d.LastCheckin "datetime-short-tz"}}</dd>{{end}}
     </dl>
   </div>
 </section>
+
+{{if .Connect}}
+<section class="man">
+  <h2>CONNECT</h2>
+  <div class="stack">
+    {{range .Connect}}
+    <p class="connect-row">
+      {{if gt .SSHPort 0}}<a class="conn-btn" href="{{sshURL .PublicHost .SSHPort}}" title="{{sshCmd .PublicHost .SSHPort}}">SSH{{if ne .SSHPort 22}} :{{.SSHPort}}{{end}}</a> <code>{{sshCmd .PublicHost .SSHPort}}</code>{{end}}
+      {{if gt .TelnetPort 0}}<a class="conn-btn" href="{{telnetURL .PublicHost .TelnetPort}}" title="{{telnetCmd .PublicHost .TelnetPort}}">Telnet{{if ne .TelnetPort 23}} :{{.TelnetPort}}{{end}}</a> <code>{{telnetCmd .PublicHost .TelnetPort}}</code>{{end}}
+      <span class="muted">checked in {{age .LastCheckin}}</span>
+    </p>
+    {{end}}
+  </div>
+</section>
+{{end}}
 
 {{if $d.TopSpecies}}
 <section class="man">

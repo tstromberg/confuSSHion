@@ -112,6 +112,10 @@ func (b *pgBackend) Login(user, password, app string, known bool) bool {
 	return b.h.CheckPasswordFirst(b.ctx, "pgsql/password", b.remote, app, user, password, known)
 }
 
+func (b *pgBackend) SetRolePassword(role, password string) {
+	b.h.SetServicePassword(b.ctx, "pgsql/password", b.remote, role, password)
+}
+
 func (b *pgBackend) request(stmt string) holodeck.ExecRequest {
 	b.mu.Lock()
 	defer b.mu.Unlock()

@@ -1275,21 +1275,63 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 			}
 		}
 		if target == "" {
-			p.Errorf("ping: usage error: Destination address required")
-			return 2
+			switch style {
+			case "bsd":
+				p.Errorf("usage: ping [-AaDdfnoQqRrv] [-c count] [-i wait] [-s packetsize] host")
+				return 64
+			case "solaris":
+				p.Errorf("usage: ping host [timeout]")
+				return 1
+			case "busybox":
+				p.Errorf("BusyBox v1.36.1 multi-call binary.\n\nUsage: ping [OPTIONS] HOST")
+				return 1
+			default:
+				p.Errorf("ping: usage error: Destination address required")
+				return 2
+			}
 		}
 		isLocal := target == "127.0.0.1" || target == "localhost" || target == "::1" || (hostIPv4 != "" && target == hostIPv4)
 		resolvedIP := target
 		if target == "localhost" {
 			resolvedIP = "127.0.0.1"
 		}
-		if style == "solaris" {
+		switch style {
+		case "solaris":
 			if isLocal {
 				p.Printf("%s is alive\n", target)
 				return 0
 			}
 			p.Printf("no answer from %s\n", target)
 			return 1
+		case "bsd":
+			p.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
+			if isLocal {
+				for seq := range count {
+					p.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
+				}
+				p.Printf("\n--- %s ping statistics ---\n", target)
+				p.Printf("%d packets transmitted, %d packets received, 0.0%% packet loss\n", count, count)
+				p.Printf("round-trip min/avg/max/stddev = 0.041/0.043/0.045/0.002 ms\n")
+				return 0
+			}
+			p.Printf("\n--- %s ping statistics ---\n", target)
+			p.Printf("%d packets transmitted, 0 packets received, 100.0%% packet loss\n", count)
+			return 2
+		case "busybox":
+			p.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
+			if isLocal {
+				for seq := range count {
+					p.Printf("64 bytes from %s: seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
+				}
+				p.Printf("\n--- %s ping statistics ---\n", target)
+				p.Printf("%d packets transmitted, %d packets received, 0%% packet loss\n", count, count)
+				p.Printf("round-trip min/avg/max = 0.041/0.043/0.045 ms\n")
+				return 0
+			}
+			p.Printf("\n--- %s ping statistics ---\n", target)
+			p.Printf("%d packets transmitted, 0 packets received, 100%% packet loss\n", count)
+			return 1
+		default:
 		}
 		p.Printf("PING %s (%s) 56(84) bytes of data.\n", target, resolvedIP)
 		if isLocal {

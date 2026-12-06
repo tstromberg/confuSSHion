@@ -384,13 +384,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/bin/" + name)
 	}
 	for _, name := range []string{
-		"ifconfig", "route", "mount", "umount", "sysctl", "dmesg", "npfctl", "reboot", "halt", "shutdown", "chown",
+		"ifconfig", "route", "mount", "umount", "sysctl", "dmesg", "npfctl", "ping", "reboot", "halt", "shutdown", "chown",
 		"disklabel", "dkctl", "drvctl", "swapctl",
 	} {
 		putExec("/sbin/" + name)
 	}
 	for _, name := range []string{
-		"uname", "id", "whoami", "logname", "groups", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill",
+		"uname", "id", "whoami", "logname", "groups", "getent", "w", "who", "uptime", "top", "vmstat", "pgrep", "pkill",
 		"netstat", "sockstat", "ftp", "ssh", "scp", "telnet", "nc", "passwd", "su", "crontab",
 		"awk", "grep", "egrep", "fgrep", "sed", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "printf",
@@ -407,6 +407,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{"pkgin", "wget", "curl"} {
 		putExec("/usr/pkg/bin/" + name)
 	}
+	env.ResolveNumericOwners(nodes)
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {

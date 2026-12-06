@@ -83,11 +83,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	tripped := false
 	run := func(method, user, cmd string) (string, string) {
-		tripped = true
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
-		if strings.TrimSpace(cmd) == "" {
+		if strings.TrimSpace(cmd) == "" && !recordWithoutCmd(method) {
 			return "", ""
 		}
+		tripped = true
 		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
 		return res.Stdout, res.Stderr
 	}
@@ -121,6 +121,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.visits.note(r, scheme, resp.Status, body)
 	}
 	webapp.Write(w, r, resp)
+}
+
+// recordWithoutCmd reports whether method represents an active intrusion step
+// that should be recorded as a session even when no shell command runs (for
+// example, creating a Docker container or pulling a malicious image).
+func recordWithoutCmd(method string) bool {
+	switch method {
+	case "docker-create", "docker-pull", "docker-start", "docker-stop", "docker-kill", "docker-remove":
+		return true
+	default:
+		return false
+	}
 }
 
 // Serve accepts connections on ln until ctx ends. Each goes to the active

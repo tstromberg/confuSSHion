@@ -106,15 +106,20 @@ var (
 	masterURLFlag       = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
 	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
 	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
-	httpHostFlag        = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
-	httpPortFlag        = flag.Int("http-port", 18080, "Port for the web UI (0 to disable)")
-	webListenFlag       = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
-	webPortFlag         = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
-	pgPortFlag          = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
-	styxPortFlag        = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
-	webTLSPortFlag      = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
-	webPortsFlag        = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
-	canaryDirFlag       = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
+	publicHostFlag      = flag.String(
+		"public-host",
+		"",
+		"Public hostname or IP reported in master checkins (empty lets master infer from request IP)",
+	)
+	httpHostFlag   = flag.String("http-host", "127.0.0.1", "Host address for the web UI")
+	httpPortFlag   = flag.Int("http-port", 18080, "Port for the web UI (0 to disable)")
+	webListenFlag  = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
+	webPortFlag    = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
+	pgPortFlag     = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
+	styxPortFlag   = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
+	webTLSPortFlag = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
+	webPortsFlag   = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
+	canaryDirFlag  = flag.String("canary-dir", "", "Directory with canary token files (defaults to CONFUSSHION_CANARY_DIR or ~/.canaries)")
 )
 
 func main() {
@@ -173,7 +178,7 @@ func run() error {
 	sshState := newSSHPersonaState(persona)
 	displayHost := currentDisplayHost(sshState)
 
-	shipper, err := buildShipper(ctx, st, persona, hashHostID(sysHost), displayHost)
+	shipper, err := buildShipper(st, persona, activePersona, hashHostID(sysHost), displayHost)
 	if err != nil {
 		return err
 	}
@@ -195,7 +200,7 @@ func run() error {
 	}
 	log.Printf("SSH auth behavior: %s (configured: %s)", resolvedAuth, *authFlag)
 
-	h := holodeck.New(holodeck.Config{
+	deck := holodeck.New(holodeck.Config{
 		LLM:             llmClient,
 		Store:           st,
 		Env:             persona,
@@ -218,7 +223,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve host key path: %w", err)
 	}
-	srv, err := buildSSHServerWithState(h, sshState, personaHostKeyPath(baseKeyPath, activePersona, *rotateFlag > 0))
+	srv, err := buildSSHServerWithState(deck, sshState, personaHostKeyPath(baseKeyPath, activePersona, *rotateFlag > 0))
 	if err != nil {
 		return err
 	}
@@ -233,7 +238,7 @@ func run() error {
 	}
 	sshLn := sockets.ssh
 
-	telnetSrv, err := startTelnetServer(ctx, h, sshState, persona, sockets.telnet)
+	telnetSrv, err := startTelnetServer(ctx, deck, sshState, persona, sockets.telnet)
 	if err != nil {
 		return err
 	}
@@ -241,9 +246,20 @@ func run() error {
 		defer telnetSrv.close()
 	}
 
+	if shipper != nil {
+		sshPort := *portFlag
+		if sshLn != nil {
+			if ta, ok := sshLn.Addr().(*net.TCPAddr); ok && ta.Port > 0 {
+				sshPort = ta.Port
+			}
+		}
+		shipper.SetEndpoints(strings.TrimSpace(*publicHostFlag), sshPort, telnetSrv.activePort(persona))
+		shipper.Start(ctx)
+	}
+
 	rotator := &personaRotator{
 		st:          st,
-		deck:        h,
+		deck:        deck,
 		srv:         srv,
 		sshState:    sshState,
 		telnetSrv:   telnetSrv,
@@ -260,9 +276,11 @@ func run() error {
 	// Atomdrift fetches public artifacts, such as pulled images, itself.
 	onPackage := func(purl string) { uploader.EnqueuePURL(purl) }
 	certDir := filepath.Dir(baseKeyPath)
-	startWebDecoy(ctx, h, onPackage, *webListenFlag, webPorts, sockets.web, certDir)
-	startPGDecoy(ctx, h, *webListenFlag, *pgPortFlag, sockets.pg, personaTLSConfig(h, certDir))
-	startStyxDecoy(ctx, h, *webListenFlag, *styxPortFlag, sockets.styx)
+	webDecoy := startWebDecoy(ctx, deck, onPackage, *webListenFlag, webPorts, sockets.web, certDir)
+	defer webDecoy.close()
+	rotator.webDecoy = webDecoy
+	startPGDecoy(ctx, deck, *webListenFlag, *pgPortFlag, sockets.pg, personaTLSConfig(deck, certDir))
+	startStyxDecoy(ctx, deck, *webListenFlag, *styxPortFlag, sockets.styx)
 
 	if *rotateFlag > 0 {
 		go rotator.run(ctx)
@@ -445,7 +463,7 @@ func resolveAuthFlag() (holodeck.AuthBehavior, error) {
 	return holodeck.ResolveAuthBehavior(*authFlag)
 }
 
-func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, defaultSensor, displayHost string) (*ingest.Shipper, error) {
+func buildShipper(st *store.Store, persona env.Persona, activePersona, defaultSensor, displayHost string) (*ingest.Shipper, error) {
 	baseURL := strings.TrimSpace(*masterURLFlag)
 	if baseURL == "" {
 		return nil, nil //nolint:nilnil // empty --master-url disables master syncing
@@ -473,7 +491,7 @@ func buildShipper(ctx context.Context, st *store.Store, persona env.Persona, def
 	}
 	client := ingest.NewClient(baseURL, token)
 	shipper := ingest.NewShipper(st, client, sensor, displayHost, osName, arch)
-	shipper.Start(ctx)
+	shipper.SetPersona(activePersona, displayHost, osName, arch, 0)
 	log.Printf("Master uploads enabled -> %s (sensor=%s)", baseURL, sensor)
 	return shipper, nil
 }

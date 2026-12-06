@@ -57,6 +57,11 @@ func builtin(name string, dialect Dialect) Command {
 		return commandBuiltin
 	case "echo":
 		return Echo
+	case "enable":
+		if dialect == DialectBash {
+			return enableBuiltin
+		}
+		return nil
 	case "eval":
 		return eval
 	case "exec":
@@ -491,6 +496,7 @@ doneFlags:
 	for _, k := range args {
 		if !funcsOnly {
 			delete(p.Sh.Vars, k)
+			delete(p.Sh.Arrays, k)
 			delete(p.Sh.Export, k)
 		}
 		if !varsOnly {
@@ -1094,4 +1100,58 @@ func umask(_ context.Context, p *Proc) int {
 	}
 	p.Sh.Umask = int(val)
 	return 0
+}
+
+var bashBuiltinNames = []string{
+	".", ":", "[", "alias", "bg", "bind", "break", "builtin", "caller", "cd",
+	"command", "compgen", "complete", "compopt", "continue", "declare", "dirs",
+	"disown", "echo", "enable", "eval", "exec", "exit", "export", "false", "fc",
+	"fg", "getopts", "hash", "help", "history", "jobs", "kill", "let", "local",
+	"logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
+	"readonly", "return", "set", "shift", "shopt", "source", "suspend", "test",
+	"times", "trap", "true", "type", "typeset", "ulimit", "umask", "unalias",
+	"unset", "wait",
+}
+
+func enableBuiltin(_ context.Context, p *Proc) int {
+	showDisabled := false
+	names := make([]string, 0)
+	stopFlags := false
+	for _, arg := range p.Args[1:] {
+		if !stopFlags && arg == "--" {
+			stopFlags = true
+			continue
+		}
+		if !stopFlags && strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, ch := range arg[1:] {
+				switch ch {
+				case 'n':
+					showDisabled = true
+				case 'a', 'p', 's':
+				default:
+					p.Warnf("enable: -%c: invalid option", ch)
+					return 2
+				}
+			}
+			continue
+		}
+		names = append(names, arg)
+	}
+	if len(names) == 0 {
+		if showDisabled {
+			return 0
+		}
+		for _, name := range bashBuiltinNames {
+			printf(p.Stdout, "enable %s\n", name)
+		}
+		return 0
+	}
+	status := 0
+	for _, name := range names {
+		if !slices.Contains(bashBuiltinNames, name) {
+			p.Warnf("enable: %s: not a shell builtin", name)
+			status = 1
+		}
+	}
+	return status
 }

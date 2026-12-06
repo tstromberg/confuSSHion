@@ -188,3 +188,40 @@ func TestPortableCommandsAndOSHelpers(t *testing.T) {
 		t.Errorf("portable/OS helper commands unexpectedly delegated to LLM")
 	}
 }
+
+func TestPingStyles(t *testing.T) {
+	for _, tc := range []struct {
+		style      string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{"linux", nil, 2, "", "ping: usage error: Destination address required"},
+		{"bsd", nil, 64, "", "usage: ping"},
+		{"solaris", nil, 1, "", "usage: ping host [timeout]"},
+		{"busybox", nil, 1, "", "BusyBox"},
+		{"bsd", []string{"-c", "1", "127.0.0.1"}, 0, "icmp_seq=0", ""},
+		{"bsd", []string{"-c", "1", "127.0.0.1"}, 0, "0.0% packet loss", ""},
+		{"busybox", []string{"-c", "1", "127.0.0.1"}, 0, "seq=0", ""},
+		{"solaris", []string{"127.0.0.1"}, 0, "127.0.0.1 is alive", ""},
+	} {
+		cmd := NewPingCommand("10.0.0.5", tc.style)
+		var outBuf, errBuf bytes.Buffer
+		p := &shell.Proc{
+			Args:   append([]string{"ping"}, tc.args...),
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+		}
+		code := cmd(t.Context(), p)
+		if code != tc.wantCode {
+			t.Errorf("ping(%s %v) code=%d, want %d (out=%q err=%q)", tc.style, tc.args, code, tc.wantCode, outBuf.String(), errBuf.String())
+		}
+		if tc.wantStdout != "" && !strings.Contains(outBuf.String(), tc.wantStdout) {
+			t.Errorf("ping(%s %v) stdout=%q, want substring %q", tc.style, tc.args, outBuf.String(), tc.wantStdout)
+		}
+		if tc.wantStderr != "" && !strings.Contains(errBuf.String(), tc.wantStderr) {
+			t.Errorf("ping(%s %v) stderr=%q, want substring %q", tc.style, tc.args, errBuf.String(), tc.wantStderr)
+		}
+	}
+}

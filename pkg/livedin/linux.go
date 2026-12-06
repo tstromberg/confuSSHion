@@ -136,7 +136,7 @@ func (s *seeder) seedUbuntu() {
 		"[Time]\nNTP=ntp.ubuntu.com\nFallbackNTP=0.pool.ntp.org 1.pool.ntp.org\n")
 	s.putFile("/var/spool/cron/crontabs/root", "root", "crontab", 0o600, epochMaint,
 		"# m h  dom mon dow   command\n"+
-			"15 3 * * * /usr/bin/pg_dump -U postgres mlflow | gzip > /var/backups/mysql/mlflow_$(date +\\%F).sql.gz\n"+
+			"15 3 * * * /usr/bin/pg_dump -U postgres mlflow | gzip > /var/backups/postgresql/mlflow_$(date +\\%F).sql.gz\n"+
 			"0 4 * * 0 /usr/bin/docker system prune -f --filter until=168h >/dev/null 2>&1\n")
 	s.putFile("/var/spool/cron/crontabs/mlops", "mlops", "crontab", 0o600, epochMaint,
 		"# m h  dom mon dow   command\n"+

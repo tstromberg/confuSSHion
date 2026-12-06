@@ -149,5 +149,31 @@ func seedDemoData(ctx context.Context, st *store.Store) {
 			log.Printf("seed demo %s: %v", bundles[i].SID, err)
 		}
 	}
+	checkins := []ingest.Checkin{
+		{
+			Sensor:     "demo-solaris",
+			Env:        "solaris11",
+			Hostname:   "sparky-t4",
+			OS:         "Oracle Solaris 11.2",
+			Arch:       "sparc64",
+			PublicHost: "203.0.113.10",
+			SSHPort:    22,
+			TelnetPort: 23,
+		},
+		{
+			Sensor:     "demo-debian",
+			Env:        "debian-riscv",
+			Hostname:   "rv64-01",
+			OS:         "Debian GNU/Linux 13",
+			Arch:       "riscv64",
+			PublicHost: "203.0.113.11",
+			SSHPort:    22,
+		},
+	}
+	for i := range checkins {
+		if err := st.RecordCheckin(ctx, &checkins[i], time.Now().UTC()); err != nil {
+			log.Printf("seed demo checkin %s: %v", checkins[i].Sensor, err)
+		}
+	}
 	log.Printf("Seeded %d demo bot incidents for local preview", len(bundles))
 }

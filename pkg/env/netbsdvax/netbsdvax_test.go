@@ -221,3 +221,27 @@ func TestNetBSDVaxLoginBannerAndMOTD(t *testing.T) {
 		}
 	}
 }
+
+func TestNetBSDResolvesNumericTarballOwners(t *testing.T) {
+	base := map[string]*vfs.Node{
+		"/":       {Mode: fs.ModeDir | 0o755, Owner: "0", Group: "0"},
+		"/bin":    {Mode: fs.ModeDir | 0o755, Owner: "0", Group: "0"},
+		"/bin/ls": {Mode: 0o555, Owner: "0", Group: "0", Size: 24576},
+	}
+	e, err := New(base, Config{Hostname: "vaxstation-01"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	if rc := sh.RunCommand(t.Context(), "ls -lh /bin/ls"); rc != 0 {
+		t.Fatalf("ls -lh /bin/ls rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(outBuf.String(), "root") || !strings.Contains(outBuf.String(), "wheel") {
+		t.Errorf("ls -lh /bin/ls still shows numeric UID/GID: %q", outBuf.String())
+	}
+}

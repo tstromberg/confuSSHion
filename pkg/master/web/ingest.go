@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -85,6 +87,9 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ingest failed", http.StatusInternalServerError)
 		return
 	}
+	if err := s.store.TouchSensorFromSession(r.Context(), &bundle, requestClientIP(r), time.Now().UTC()); err != nil {
+		klog.Warningf("touch sensor %s from session: %v", bundle.Sensor, err)
+	}
 
 	if s.roaster != nil {
 		s.roaster.Trigger()
@@ -151,6 +156,9 @@ func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ingest auth failed", http.StatusInternalServerError)
 		return
 	}
+	if err := s.store.TouchSensorFromAuth(r.Context(), &batch, requestClientIP(r), time.Now().UTC()); err != nil {
+		klog.Warningf("touch sensor %s from auth: %v", batch.Sensor, err)
+	}
 
 	// Broadcast up to 5 recent attempts to the /live scanner so it stays readable.
 	startIdx := max(len(batch.Attempts)-5, 0)
@@ -207,4 +215,159 @@ func (s *Server) handleIngestVerdict(w http.ResponseWriter, r *http.Request) {
 		s.roaster.Trigger()
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) handleIngestCheckin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tokenSensor, ok := s.authenticateIngest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var checkin ingest.Checkin
+	if err := decodeIngestJSON(w, r, &checkin); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if checkin.Sensor == "" {
+		checkin.Sensor = tokenSensor
+	}
+	if checkin.Sensor == "" {
+		checkin.Sensor = "default"
+	}
+	if checkin.Env == "" && checkin.Hostname == "" {
+		http.Error(w, "missing env or hostname", http.StatusBadRequest)
+		return
+	}
+
+	checkin.PublicHost = sanitizePublicHost(checkin.PublicHost)
+	if checkin.PublicHost == "" {
+		checkin.PublicHost = requestClientIP(r)
+	}
+
+	if err := s.store.RecordCheckin(r.Context(), &checkin, time.Now().UTC()); err != nil {
+		klog.Errorf("ingest checkin %s: %v", checkin.Sensor, err)
+		http.Error(w, "checkin failed", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	type checkinResp struct {
+		PublicHost string `json:"public_host,omitempty"`
+		OK         bool   `json:"ok"`
+	}
+	if encErr := json.NewEncoder(w).Encode(checkinResp{OK: true, PublicHost: checkin.PublicHost}); encErr != nil {
+		klog.Warningf("encode ingest checkin response: %v", encErr)
+	}
+}
+
+// requestClientIP extracts the sensor's connecting IP address, honoring reverse
+// proxy headers only when the immediate TCP peer is loopback, private, or
+// link-local (such as a local nginx/caddy/haproxy frontend).
+func requestClientIP(r *http.Request) string {
+	peer, hasPeer := parseIPString(r.RemoteAddr)
+	if hasPeer && isPublicIP(peer) {
+		return peer.String()
+	}
+
+	var fallback netip.Addr
+	checkCandidate := func(raw string) (netip.Addr, bool) {
+		addr, ok := parseIPString(raw)
+		if !ok || addr.IsUnspecified() {
+			return netip.Addr{}, false
+		}
+		if isPublicIP(addr) {
+			return addr, true
+		}
+		if !fallback.IsValid() {
+			fallback = addr
+		}
+		return netip.Addr{}, false
+	}
+
+	for _, hdr := range []string{"CF-Connecting-IP", "X-Real-IP"} {
+		if val := strings.TrimSpace(r.Header.Get(hdr)); val != "" {
+			if addr, ok := checkCandidate(val); ok {
+				return addr.String()
+			}
+		}
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		for part := range strings.SplitSeq(xff, ",") {
+			if addr, ok := checkCandidate(part); ok {
+				return addr.String()
+			}
+		}
+	}
+	if fallback.IsValid() {
+		return fallback.String()
+	}
+	if hasPeer && !peer.IsUnspecified() {
+		return peer.String()
+	}
+	return ""
+}
+
+func parseIPString(raw string) (netip.Addr, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return netip.Addr{}, false
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	s = strings.TrimPrefix(strings.TrimSuffix(s, "]"), "[")
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
+func isPublicIP(addr netip.Addr) bool {
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLinkLocalUnicast() && !addr.IsLoopback()
+}
+
+// sanitizePublicHost validates an IP address or RFC 1123 DNS hostname suitable
+// for embedding in ssh:// and telnet:// URIs.
+func sanitizePublicHost(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 253 {
+		return ""
+	}
+	trimmed := strings.TrimPrefix(strings.TrimSuffix(s, "]"), "[")
+	if addr, err := netip.ParseAddr(trimmed); err == nil {
+		addr = addr.Unmap()
+		if addr.IsUnspecified() {
+			return ""
+		}
+		return addr.String()
+	}
+	if strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") {
+		return ""
+	}
+	hasAlpha := false
+	for label := range strings.SplitSeq(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return ""
+		}
+		for i := range len(label) {
+			c := label[i]
+			switch {
+			case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'):
+				hasAlpha = true
+			case (c >= '0' && c <= '9') || c == '-':
+			default:
+				return ""
+			}
+		}
+	}
+	if !hasAlpha {
+		return ""
+	}
+	return s
 }

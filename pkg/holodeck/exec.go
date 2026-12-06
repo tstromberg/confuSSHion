@@ -162,6 +162,7 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 	}
 
 	h.setActiveCmd(remoteIP, sid, req.Cmd)
+	defer h.clearActiveCmd(remoteIP, sid)
 	h.notifyCommand(sess, req.Cmd)
 
 	outBuf := &cappedBuffer{max: maxExecCapture}

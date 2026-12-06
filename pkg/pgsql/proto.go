@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,7 +89,7 @@ func (i *Instance) ServeConnTLS(ctx context.Context, nc net.Conn, tlsCfg *tls.Co
 }
 
 func isKnownPGRole(user string) bool {
-	switch strings.ToLower(strings.TrimSpace(user)) {
+	switch strings.ToLower(user) {
 	case "postgres", "admin", "root", "pgadmin", "dbadmin", "pgsql", "postgresql":
 		return true
 	default:
@@ -100,7 +99,7 @@ func isKnownPGRole(user string) bool {
 
 // login reads the startup packet, authenticates the client, and starts its
 // session, reporting whether it is logged in.
-func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, tlsCfg *tls.Config, b Backend) bool {
+func (c *conn) login(ctx context.Context, inst *Instance, nc net.Conn, tlsCfg *tls.Config, backend Backend) bool {
 	params, tlsUsed, err := c.startup(ctx, nc, tlsCfg)
 	if err != nil {
 		klog.Infof("pgsql handshake from=%s tls=%t failed: %v", nc.RemoteAddr(), tlsUsed, err)
@@ -130,37 +129,57 @@ func (c *conn) login(ctx context.Context, i *Instance, nc net.Conn, tlsCfg *tls.
 		return false // scanners often hang up at the password prompt
 	}
 	password, _, _ := strings.Cut(string(body), "\x00")
-	if !b.Login(user, password, app, isKnownPGRole(user)) {
+	remoteIP, _ := splitAddr(nc.RemoteAddr().String())
+	known := isKnownPGRole(user) || inst.hasClientRole(remoteIP, user)
+	var authed bool
+	if _, hasSetter := backend.(PasswordSetter); !hasSetter {
+		if wantPW, ok := inst.clientRolePassword(remoteIP, user); ok {
+			authed = password == wantPW
+		} else {
+			authed = backend.Login(user, password, app, known)
+		}
+	} else {
+		authed = backend.Login(user, password, app, known)
+	}
+	if !authed {
 		c.fatal(&pgError{
 			Code: "28P01", Message: `password authentication failed for user "` + user + `"`,
 			File: "auth.c", Line: 323, Routine: "auth_failed",
 		})
 		return false
 	}
-	switch {
-	case database == "template0":
-		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: template0 refused", nc.RemoteAddr(), tlsUsed, user, database)
+	if inst.roleLoginDenied(remoteIP, user) {
 		c.fatal(&pgError{
-			Code: "55000", Message: `database "template0" is not currently accepting connections`,
-			File: "postinit.c", Line: 334, Routine: "CheckMyDatabase",
+			Code: "28000", Message: `role "` + user + `" is not permitted to log in`,
+			File: "postinit.c", Line: 432, Routine: "InitializeSessionUserId",
 		})
 		return false
-	case !slices.Contains(i.databases(), database):
+	}
+	exists, allowConn := inst.hasDatabase(remoteIP, database)
+	switch {
+	case !exists:
 		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: unknown database", nc.RemoteAddr(), tlsUsed, user, database)
 		c.fatal(&pgError{
 			Code: "3D000", Message: `database "` + database + `" does not exist`,
 			File: "postinit.c", Line: 1032, Routine: "InitPostgres",
 		})
 		return false
+	case !allowConn:
+		klog.Infof("pgsql handshake from=%s tls=%t user=%q db=%q failed: connections refused",
+			nc.RemoteAddr(), tlsUsed, user, database)
+		c.fatal(&pgError{
+			Code: "55000", Message: `database "` + database + `" is not currently accepting connections`,
+			File: "postinit.c", Line: 334, Routine: "CheckMyDatabase",
+		})
+		return false
 	}
-	remoteIP, _ := splitAddr(nc.RemoteAddr().String())
-	pid := i.PID + 4000 + int(backendPIDs.Add(1)%20000)
+	pid := inst.PID + 4000 + int(backendPIDs.Add(1)%20000)
 	c.s = &session{
-		ctx: ctx, in: i, b: b, c: i.client(remoteIP), user: user, database: database,
-		localAddr: nc.LocalAddr().String(), remoteAddr: nc.RemoteAddr().String(), pid: pid,
+		ctx: ctx, in: inst, b: backend, c: inst.client(remoteIP), user: user, database: database, app: app,
+		localAddr: nc.LocalAddr().String(), remoteAddr: nc.RemoteAddr().String(), pid: pid, ssl: tlsCfg != nil,
 	}
 	c.auth(0)
-	for _, p := range i.ServerParams(user, app, c.s.superuser()) {
+	for _, p := range inst.ServerParams(user, app, c.s.superuser()) {
 		c.msg('S', cstr(p[0]), cstr(p[1]))
 	}
 	var key [4]byte
@@ -466,14 +485,24 @@ func (c *conn) describe(body []byte) {
 	q := c.portals[name]
 	if kind == 'S' {
 		q = c.statements[name]
-		c.msg('t', beInt16(strings.Count(q, "$")), make([]byte, 4*strings.Count(q, "$")))
+		nparams := maxParam(q)
+		c.msg('t', beInt16(nparams), make([]byte, 4*nparams))
 	}
 	if !returnsRows(q) {
 		c.msg('n')
 		return
 	}
 	if kind == 'S' {
-		q = strings.NewReplacer("$1", "NULL", "$2", "NULL", "$3", "NULL").Replace(q)
+		for k := maxParam(q); k > 0; k-- {
+			q = strings.ReplaceAll(q, "$"+strconv.Itoa(k), "NULL")
+		}
+		res, err := c.s.execMode(q, false)
+		if err != nil {
+			c.extendedError(err)
+			return
+		}
+		c.rowDescription(res.cols)
+		return
 	}
 	res, err := c.s.exec(q)
 	if err != nil {
@@ -484,6 +513,35 @@ func (c *conn) describe(body []byte) {
 		c.described[name] = res
 	}
 	c.rowDescription(res.cols)
+}
+
+// maxParam returns the highest $N parameter number in q outside quotes.
+func maxParam(q string) int {
+	hi := 0
+	for i := 0; i < len(q); {
+		switch q[i] {
+		case '\'', '"':
+			i = skipQuoted(q, i, q[i])
+		case '$':
+			if dollarTag(q, i) != "" {
+				i = skipDollar(q, i)
+				continue
+			}
+			j := i + 1
+			for j < len(q) && q[j] >= '0' && q[j] <= '9' {
+				j++
+			}
+			if j > i+1 {
+				if n, err := strconv.Atoi(q[i+1 : j]); err == nil && n > hi {
+					hi = n
+				}
+			}
+			i = j
+		default:
+			i++
+		}
+	}
+	return hi
 }
 
 func returnsRows(q string) bool {

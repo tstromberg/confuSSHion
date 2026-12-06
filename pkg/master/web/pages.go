@@ -293,10 +293,21 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 
 	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
 	var lastSec float64
+	var prevSID string
+	loginNum := 0
 	for i := range sess.Events {
 		ev := sess.Events[i]
 		sec := max(ev.TS.Sub(sess.StartTime).Seconds(), lastSec+0.05)
 		lastSec = sec
+		if ev.LoginSID != "" && ev.LoginSID != prevSID {
+			loginNum++
+			if prevSID != "" {
+				writeCastFrame(w, sec, fmt.Sprintf("\r\n--- reconnect #%d (%s UTC) ---\r\n", loginNum, ev.TS.UTC().Format("15:04:05")))
+				sec += 0.02
+				lastSec = sec
+			}
+			prevSID = ev.LoginSID
+		}
 		if ev.Kind == "login" {
 			writeCastFrame(w, sec, strings.ReplaceAll(sanitizeTerminal(ev.Output), "\n", "\r\n"))
 			continue
@@ -539,27 +550,61 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "error loading honeypots", http.StatusInternalServerError)
 		return
 	}
+	onlineOnly := r.URL.Query().Get("online") == "1"
 	type hostTile struct { //nolint:govet // embeddedstructfieldcheck requires StatsSummary first
 		store.StatsSummary
 
-		Term termView
+		Connect   *store.LiveEndpoint
+		Term      termView
+		ExtraLive int
 	}
+	onlineCount := 0
 	tiles := make([]hostTile, 0, len(honeypots))
 	for i := range honeypots {
 		hp := honeypots[i]
+		if hp.Online {
+			onlineCount++
+		}
+		if onlineOnly && !hp.Online {
+			continue
+		}
 		banner, bErr := s.store.HoneypotBanner(r.Context(), hp.Hostname, hp.Env)
 		if bErr != nil {
 			klog.Warningf("honeypot banner %s/%s: %v", hp.Hostname, hp.Env, bErr)
 		}
-		tiles = append(tiles, hostTile{StatsSummary: hp, Term: bannerTerm(hp.Env, hp.OS, hp.Hostname, banner)})
+		var primary *store.LiveEndpoint
+		reachable := 0
+		for j := range hp.Live {
+			ep := &hp.Live[j]
+			if sanitizePublicHost(ep.PublicHost) != "" && (ep.SSHPort > 0 || ep.TelnetPort > 0) {
+				if primary == nil {
+					cp := *ep
+					primary = &cp
+				}
+				reachable++
+			}
+		}
+		extra := max(reachable-1, 0)
+		tiles = append(tiles, hostTile{
+			StatsSummary: hp,
+			Connect:      primary,
+			Term:         bannerTerm(hp.Env, hp.OS, hp.Hostname, banner),
+			ExtraLive:    extra,
+		})
 	}
 	s.render(w, http.StatusOK, "hosts.html", struct {
 		basePage
 
-		Hosts []hostTile
+		Hosts       []hostTile
+		TotalCount  int
+		OnlineCount int
+		OnlineOnly  bool
 	}{
-		basePage: s.base("Honeypots", "hosts", ""),
-		Hosts:    tiles,
+		basePage:    s.base("Honeypots", "hosts", ""),
+		Hosts:       tiles,
+		TotalCount:  len(honeypots),
+		OnlineCount: onlineCount,
+		OnlineOnly:  onlineOnly,
 	})
 }
 
@@ -630,12 +675,20 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		klog.Warningf("honeypot banner %s/%s: %v", dossier.Hostname, dossier.Env, err)
 	}
+	var connect []store.LiveEndpoint
+	for i := range dossier.Live {
+		ep := dossier.Live[i]
+		if sanitizePublicHost(ep.PublicHost) != "" && (ep.SSHPort > 0 || ep.TelnetPort > 0) {
+			connect = append(connect, ep)
+		}
+	}
 	type hostPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 
 		Dossier *store.StatsSummary
 		Term    termView
 		Cards   []sessionCard
+		Connect []store.LiveEndpoint
 		PrevURL string
 		NextURL string
 		PageNum int
@@ -645,6 +698,7 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Dossier:  dossier,
 		Term:     bannerTerm(dossier.Env, dossier.OS, dossier.Hostname, banner),
 		Cards:    s.cards(r.Context(), sessions),
+		Connect:  connect,
 		PrevURL:  prevURL,
 		NextURL:  nextURL,
 		PageNum:  (filter.Offset / pageSize) + 1,

@@ -71,6 +71,9 @@ func TestDebianRISCVPersonaAndCommands(t *testing.T) {
 		{"file bash", "root", "file /usr/bin/bash", "UCB RISC-V", "", 0},
 		{"apt update root", "root", "apt update", "trixie InRelease", "", 0},
 		{"apt update nonroot", "ops", "apt update", "", "Permission denied", 100},
+		{"ping loopback", "root", "ping -c 1 127.0.0.1", "PING 127.0.0.1", "", 0},
+		{"perl version", "root", "perl -v", "This is perl 5, version 5.40.1", "", 0},
+		{"perl print", "root", `perl -e 'print "ok\n"'`, "ok\n", "", 0},
 	}
 
 	for _, tc := range tests {
@@ -325,7 +328,7 @@ func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
 		wants []string
 	}{
 		{"ps aux", []string{"claude", "ps aux"}},
-		{"top", []string{"claude"}},
+		{"top -b -n 1", []string{"claude"}},
 		{"w", []string{"claude", "10.77.3.2"}},
 		{"who", []string{"claude", "10.77.3.2"}},
 		{"last", []string{"claude", "10.77.3.2"}},
@@ -340,5 +343,17 @@ func TestDebianRISCVMOTDAndDynamicUser(t *testing.T) {
 				t.Errorf("%q as claude missing %q:\n%s", tc.cmd, want, out)
 			}
 		}
+	}
+
+	// Non-TTY bare top must fail with procps-ng's "top: failed tty get".
+	out, errOut, code := runShell(t, e, "claude", "top")
+	if code != 1 || !strings.Contains(errOut, "top: failed tty get") || out != "" {
+		t.Errorf("non-TTY top => code=%d out=%q err=%q, want code=1 failed tty get", code, out, errOut)
+	}
+
+	// Piped lscpu omits tree indentation (matching util-linux lscpu).
+	out, errOut, code = runShell(t, e, "claude", "lscpu | grep 'Model name'")
+	if code != 0 || errOut != "" || !strings.HasPrefix(out, "Model name:") {
+		t.Errorf("piped lscpu | grep Model name => code=%d out=%q err=%q, want unindented Model name:", code, out, errOut)
 	}
 }

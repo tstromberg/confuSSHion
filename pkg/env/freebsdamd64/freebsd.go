@@ -233,12 +233,16 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	if !ok {
 		home = "/tmp"
 	}
+	shellPath := usr.Shell
+	if shellPath == "" || !env.IsInteractiveUser(usr) {
+		shellPath = "/bin/sh"
+	}
 	return map[string]string{
 		"USER":    usr.Name,
 		"LOGNAME": usr.Name,
 		"HOME":    home,
 		"PWD":     home,
-		"SHELL":   usr.Shell,
+		"SHELL":   shellPath,
 		"PATH":    "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin",
 		"TERM":    "xterm-256color",
 		"PAGER":   "less",

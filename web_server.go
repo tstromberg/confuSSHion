@@ -5,14 +5,18 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/webtrap"
 )
 
@@ -63,30 +67,153 @@ func parseWebPorts(httpPort, httpsPort int, list string) (map[int]int, error) {
 	return ports, nil
 }
 
+type activeWebPort struct {
+	ln     net.Listener
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// webDecoy manages web decoy listeners across startup and live persona
+// rotations. Pre-bound systemd sockets stay armed across rotations (dropping
+// connections when the active persona has no app on that port), while ports
+// bound directly by this process are only opened when the active persona
+// serves an application on them and closed when it rotates away.
+type webDecoy struct {
+	h         *holodeck.Holodeck
+	onPackage func(string)
+	tlsCfg    *tls.Config
+	ports     map[int]int           // listen port -> persona port
+	systemd   map[int]net.Listener  // pre-bound sockets (owned for lifetime)
+	active    map[int]activeWebPort // dynamically bound listeners
+	host      string
+	mu        sync.Mutex
+	closed    bool
+}
+
 // startWebDecoy serves, on each listen port in ports, whatever web
 // application the active persona runs on the port it maps to, using the
-// systemd-passed listener for a port when there is one. The package URLs of
-// what requests fetch, such as pulled images, go to onPackage if it is set.
+// systemd-passed listener for a port when there is one. Ports without a
+// systemd-passed listener are only bound while the active persona actually
+// serves an application on the mapped persona port. The package URLs of what
+// requests fetch, such as pulled images, go to onPackage if it is set.
 func startWebDecoy(
 	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string, ports map[int]int, lns map[int]net.Listener, certDir string,
-) {
-	tlsCfg := personaTLSConfig(h, certDir)
-	for listen, persona := range ports {
+) *webDecoy {
+	wd := &webDecoy{
+		h:         h,
+		onPackage: onPackage,
+		tlsCfg:    personaTLSConfig(h, certDir),
+		host:      host,
+		ports:     maps.Clone(ports),
+		systemd:   maps.Clone(lns),
+		active:    map[int]activeWebPort{},
+	}
+	for _, listen := range slices.Sorted(maps.Keys(wd.ports)) {
+		ln := wd.systemd[listen]
+		if ln == nil {
+			continue
+		}
+		personaPort := wd.ports[listen]
 		go func() {
-			ln := lns[listen]
-			if ln == nil {
-				var err error
-				if ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(listen))); err != nil {
-					log.Printf("web decoy: %v", err)
-					return
-				}
-			}
-			log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), persona)
-			srv := &webtrap.Server{Runner: h, OnPackage: onPackage, Port: persona}
-			if err := srv.Serve(ctx, ln, tlsCfg); err != nil {
+			log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), personaPort)
+			srv := &webtrap.Server{Runner: h, OnPackage: onPackage, Port: personaPort}
+			if err := srv.Serve(ctx, ln, wd.tlsCfg); err != nil {
 				log.Printf("web decoy on %s: %v", ln.Addr(), err)
 			}
 		}()
+	}
+	wd.syncPersona(ctx, h.Persona())
+	return wd
+}
+
+func personaHasWebPort(persona env.Persona, port int) bool {
+	host, ok := persona.(webapp.Host)
+	if !ok {
+		return false
+	}
+	_, found := webapp.SiteAt(host, port)
+	return found
+}
+
+// syncPersona opens dynamically bound web decoy ports that persona serves and
+// closes those that persona does not serve.
+func (wd *webDecoy) syncPersona(ctx context.Context, persona env.Persona) {
+	if wd == nil {
+		return
+	}
+	personaName := ""
+	if persona != nil {
+		personaName = persona.Info().Name
+	}
+
+	var toStop []activeWebPort
+	wd.mu.Lock()
+	if wd.closed {
+		wd.mu.Unlock()
+		return
+	}
+	for _, listen := range slices.Sorted(maps.Keys(wd.ports)) {
+		if wd.systemd[listen] != nil {
+			continue
+		}
+		personaPort := wd.ports[listen]
+		want := personaHasWebPort(persona, personaPort)
+		cur, running := wd.active[listen]
+		switch {
+		case want && running:
+			continue
+		case want && !running:
+			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(wd.host, strconv.Itoa(listen)))
+			if err != nil {
+				log.Printf("web decoy port %d (persona port %d): %v", listen, personaPort, err)
+				continue
+			}
+			portCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			wd.active[listen] = activeWebPort{ln: ln, cancel: cancel, done: done}
+			go func() {
+				defer close(done)
+				log.Printf("Listening on %s for web decoy traffic (persona port %d)...", ln.Addr(), personaPort)
+				srv := &webtrap.Server{Runner: wd.h, OnPackage: wd.onPackage, Port: personaPort}
+				if err := srv.Serve(portCtx, ln, wd.tlsCfg); err != nil {
+					log.Printf("web decoy on %s: %v", ln.Addr(), err)
+				}
+			}()
+		case !want && running:
+			delete(wd.active, listen)
+			toStop = append(toStop, cur)
+			log.Printf("Stopping web decoy on %s (%s runs no service on port %d)", cur.ln.Addr(), personaName, personaPort)
+		default:
+			log.Printf("Web decoy port %d disabled for %s (runs no service on port %d)", listen, personaName, personaPort)
+		}
+	}
+	wd.mu.Unlock()
+
+	for _, ap := range toStop {
+		ap.cancel()
+		_ = ap.ln.Close() //nolint:errcheck // stopping unused port on persona swap
+		select {
+		case <-ap.done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func (wd *webDecoy) close() {
+	if wd == nil {
+		return
+	}
+	wd.mu.Lock()
+	wd.closed = true
+	var toStop []activeWebPort
+	for listen, ap := range wd.active {
+		delete(wd.active, listen)
+		toStop = append(toStop, ap)
+	}
+	wd.mu.Unlock()
+	for _, ap := range toStop {
+		ap.cancel()
+		_ = ap.ln.Close() //nolint:errcheck // best-effort shutdown
 	}
 }
 

@@ -2,6 +2,7 @@ package fedora
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -34,7 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.Sh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -97,7 +98,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	fedoraListeners = append(fedoraListeners, e.webListeners()...)
 	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
@@ -235,13 +236,15 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	p.Printf("Architecture:             x86_64\n")
-	p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
-	p.Printf("  Byte Order:             Little Endian\n")
-	p.Printf("CPU(s):                   %d\n", cpuCores)
-	p.Printf("Vendor ID:                AuthenticAMD\n")
-	p.Printf("  Model name:             %s\n", cpuModelName)
-	p.Printf("    Core(s) per socket:   %d\n", cpuCores)
+	debianriscv.PrintLscpu(p, []string{
+		"Architecture:             x86_64",
+		"  CPU op-mode(s):         32-bit, 64-bit",
+		"  Byte Order:             Little Endian",
+		fmt.Sprintf("CPU(s):                   %d", cpuCores),
+		"Vendor ID:                AuthenticAMD",
+		fmt.Sprintf("  Model name:             %s", cpuModelName),
+		fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
+	})
 	return 0
 }
 
@@ -670,6 +673,9 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	if !debianriscv.CheckTopTTY(p) {
+		return 1
+	}
 	rows := e.procList(p)
 	p.Printf("top - %s up 18 days,  1 user,  load average: 0.08, 0.11, 0.09\n", time.Now().UTC().Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)

@@ -84,6 +84,7 @@ func TestPlan9RCShell(t *testing.T) {
 		{"uname -a", "rc: uname: 'uname' does not exist"},
 		{"head -n 2 /lib/fortunes", "rc: head: 'head' does not exist"},
 		{"cd ~ && rm -rf .ssh && mkdir .ssh", "rc: syntax error"},
+		{"(uname; uname -m)", "rc: syntax error"},
 		{"cat /proc/cpuinfo", "file does not exist"},
 		{"ls -lh /dev", "usage: ls"},
 	}

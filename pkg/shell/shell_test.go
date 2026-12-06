@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
@@ -289,7 +290,7 @@ func TestUnsupportedLogging(t *testing.T) {
 	s.OnUnsupported = func(kind, _ string) {
 		kinds = append(kinds, kind)
 	}
-	s.RunCommand(t.Context(), `a=(one two); echo ${!a}`)
+	s.RunCommand(t.Context(), `echo ${!a}; echo ${!b*}`)
 	if len(kinds) < 2 {
 		t.Errorf("OnUnsupported recorded %v, want at least 2 entries", kinds)
 	}
@@ -579,5 +580,134 @@ func TestRunShadowPasswd(t *testing.T) {
 	rc, out, errOut, _, _ = runAs("deploy", `passwd root`)
 	if rc != 1 || out != "" || !strings.Contains(errOut, "You may not view or modify password information for root.") {
 		t.Errorf("non-root other user => rc=%d out=%q err=%q", rc, out, errOut)
+	}
+}
+
+func TestInteractiveSubshellAndPipedSh(t *testing.T) {
+	s, out, errBuf := newTestShell(t)
+	s.FS.User = "enable"
+	s.FS.Group = "enable"
+	s.Cmds["/usr/bin/sparcv7/ksh93"] = POSIXSh
+	s.Cmds["/usr/bin/sh"] = POSIXSh
+
+	tty := &scriptTTY{lines: []string{
+		"echo 'echo piped-ok' | sh",
+		"sh",
+		"nosuchcmd",
+		"exit",
+		"echo back-in-bash",
+	}}
+	s.TTY = tty
+
+	type rec struct {
+		cmd, output string
+		exitCode    int
+	}
+	var events []rec
+	s.OnCommand = func(cmd, output string, exitCode int) {
+		events = append(events, rec{cmd: cmd, output: output, exitCode: exitCode})
+	}
+
+	s.RunInteractive(t.Context(), nil, func(*Shell) string { return "enable@ml-node-01:~$ " })
+
+	// Piped sh must run its stdin script even in an interactive session.
+	if !strings.Contains(out.String(), "piped-ok\n") {
+		t.Errorf("piped sh did not run; stdout=%q", out.String())
+	}
+	// After `exit` inside child sh, parent bash stays alive and runs `echo back-in-bash`.
+	if !strings.Contains(out.String(), "back-in-bash\n") {
+		t.Errorf("exit inside child sh killed parent shell; stdout=%q", out.String())
+	}
+	// Error inside child sh uses POSIX `sh:` prefix, not `bash:`.
+	if !strings.Contains(errBuf.String(), "sh: nosuchcmd:") {
+		t.Errorf("expected sh: error prefix, got stderr=%q", errBuf.String())
+	}
+	// Prompts should switch from bash prompt to `$ ` inside sh, then back to bash prompt after exit.
+	wantPrompts := []string{
+		"enable@ml-node-01:~$ ",
+		"enable@ml-node-01:~$ ",
+		"$ ",
+		"$ ",
+		"enable@ml-node-01:~$ ",
+		"enable@ml-node-01:~$ ",
+	}
+	if !slices.Equal(tty.prompts, wantPrompts) {
+		t.Errorf("prompts = %q, want %q", tty.prompts, wantPrompts)
+	}
+	// OnCommand order: piped cmd, sh (flushed with empty output BEFORE child cmds), nosuchcmd, exit, back-in-bash.
+	wantCmds := []string{"echo 'echo piped-ok' | sh", "sh", "nosuchcmd", "exit", "echo back-in-bash"}
+	if len(events) != len(wantCmds) {
+		t.Fatalf("events = %+v, want %d cmds", events, len(wantCmds))
+	}
+	for i, w := range wantCmds {
+		if events[i].cmd != w {
+			t.Errorf("events[%d].cmd = %q, want %q", i, events[i].cmd, w)
+		}
+	}
+	if events[1].output != "" || events[1].exitCode != 0 {
+		t.Errorf("sh event = %+v, want empty output and exit 0", events[1])
+	}
+}
+
+func TestBashIndexedArraysAndNologinGuard(t *testing.T) {
+	s, out, errBuf := newTestShell(t)
+	var unsupported []string
+	s.OnUnsupported = func(kind, detail string) {
+		unsupported = append(unsupported, kind+":"+detail)
+	}
+	script := `
+MALWARE_DIRS=("/usr/.work" "/usr/bin/dpkgd" "/usr/bin/bsd-port")
+MALWARE_DIRS+=("/tmp/extra")
+echo "count=${#MALWARE_DIRS[@]} second=${MALWARE_DIRS[1]} last=${MALWARE_DIRS[-1]}"
+for d in "${MALWARE_DIRS[@]}"; do
+    echo "dir=$d"
+done
+unset MALWARE_DIRS
+echo "after=${#MALWARE_DIRS[@]}"
+`
+	s.Run(t.Context(), script)
+	if len(unsupported) != 0 {
+		t.Errorf("unexpected OnUnsupported calls: %v", unsupported)
+	}
+	if errBuf.Len() != 0 {
+		t.Errorf("unexpected stderr: %q", errBuf.String())
+	}
+	want := "count=4 second=/usr/bin/dpkgd last=/tmp/extra\ndir=/usr/.work\ndir=/usr/bin/dpkgd\ndir=/usr/bin/bsd-port\ndir=/tmp/extra\nafter=0\n"
+	if out.String() != want {
+		t.Errorf("stdout = %q, want %q", out.String(), want)
+	}
+
+	// Non-shell SHELL values such as /usr/sbin/nologin must never leak "nologin:" as $0.
+	var nlErr strings.Builder
+	nlSh := New(s.FS, 101, "/tmp", map[string]string{"PATH": "/usr/bin", "SHELL": "/usr/sbin/nologin"})
+	nlSh.Stdout = io.Discard
+	nlSh.Stderr = &nlErr
+	nlSh.Run(t.Context(), "nosuchcmd")
+	if strings.HasPrefix(nlErr.String(), "nologin:") {
+		t.Errorf("nologin shell leaked into error prefix: %q", nlErr.String())
+	}
+}
+
+func TestBashEnableBuiltin(t *testing.T) {
+	s, out, errBuf := newTestShell(t)
+	if rc := s.RunCommand(t.Context(), "enable"); rc != 0 || errBuf.Len() != 0 {
+		t.Fatalf("bash enable => rc=%d err=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "enable cd\n") || !strings.Contains(out.String(), "enable enable\n") {
+		t.Errorf("bash enable missing expected builtins:\n%s", out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if rc := s.RunCommand(t.Context(), "enable bogus"); rc != 1 || !strings.Contains(errBuf.String(), "not a shell builtin") {
+		t.Errorf("bash enable bogus => rc=%d err=%q", rc, errBuf.String())
+	}
+
+	// POSIX / BSD sh does not have an enable builtin.
+	posixSh := New(s.FS, 102, "/tmp", map[string]string{"PATH": "/usr/bin", "SHELL": "/bin/sh"})
+	var pOut, pErr strings.Builder
+	posixSh.Stdout = &pOut
+	posixSh.Stderr = &pErr
+	if rc := posixSh.RunCommand(t.Context(), "enable"); rc != 127 || !strings.Contains(pErr.String(), "not found") {
+		t.Errorf("POSIX enable => rc=%d out=%q err=%q, want 127 not found", rc, pOut.String(), pErr.String())
 	}
 }

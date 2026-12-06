@@ -31,7 +31,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Shells.
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.Sh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+	reg(shell.POSIXSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 
 	// GNU file & archive tools with Linux/GNU flags.
 	reg(e.cmdLs, "/usr/bin/ls", "/bin/ls")
@@ -94,9 +94,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	}, PortListeners(e.webSockets())...)
 	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 	reg(NewPython3Cmd("3.13.2"), "/usr/bin/python3", "/bin/python3")
+	reg(NewPerlCmd("5.40.1"), "/usr/bin/perl", "/bin/perl")
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
 	reg(NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
 	reg(NewHostnamectlCmd(HostIdentity{

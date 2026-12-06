@@ -360,8 +360,11 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 		t.Errorf("ps -ef missing real PPIDs for claude (bash=%v, ps=%v):\n%s", sawBashPPID912, sawPsPPID1200, stdout)
 	}
 
-	if code, stdout, stderr = runCmd("top"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {
-		t.Errorf("top => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	if code, stdout, stderr = runCmd("top -b -n 1"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {
+		t.Errorf("top -b -n 1 => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	if code, stdout, stderr = runCmd("top"); code != 1 || !strings.Contains(stderr, "failed tty get") {
+		t.Errorf("non-TTY top => code=%d stderr=%q stdout=%q, want code=1 and failed tty get", code, stderr, stdout)
 	}
 	for _, cmd := range []string{"w", "who", "last"} {
 		if code, stdout, stderr = runCmd(cmd); code != 0 || stderr != "" ||

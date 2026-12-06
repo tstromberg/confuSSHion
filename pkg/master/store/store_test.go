@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -666,5 +667,187 @@ func TestRequeueOSPollutedPersonalitiesMigration(t *testing.T) {
 	}
 	if clean.LLMStatus != "done" || clean.Name != "The Kernel Inspector" || clean.Roast != "Runs uname -a and vanishes." {
 		t.Fatalf("clean OS-agnostic personality was unexpectedly altered: %+v", clean)
+	}
+}
+
+func TestSensorCheckinsAndOnlineOrdering(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	// Seed an offline host with more sessions than the online ones.
+	for i := range 3 {
+		if _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:    "sensor-old",
+			SID:       fmt.Sprintf("old-%d", i),
+			Env:       "solaris11",
+			Hostname:  "sparky-t4",
+			OS:        "Oracle Solaris 11.2",
+			Arch:      "sparc64",
+			User:      "root",
+			RemoteIP:  "203.0.113.1",
+			LocalAddr: "10.0.0.1:22",
+			StartTime: now.Add(-2 * time.Hour),
+			EndTime:   now.Add(-2*time.Hour + time.Second),
+		}); err != nil {
+			t.Fatalf("ingest old session: %v", err)
+		}
+	}
+	// Stale checkin beyond OnlineWindow should NOT mark solaris11 online.
+	if err := st.RecordCheckin(ctx, &ingest.Checkin{
+		Sensor:     "sensor-old",
+		Env:        "solaris11",
+		Hostname:   "sparky-t4",
+		OS:         "Oracle Solaris 11.2",
+		Arch:       "sparc64",
+		PublicHost: "198.51.100.1",
+		SSHPort:    22,
+	}, now.Add(-OnlineWindow-time.Minute)); err != nil {
+		t.Fatalf("record stale checkin: %v", err)
+	}
+
+	// Online host with 1 session (SSH + Telnet).
+	if _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "sensor-live",
+		SID:       "live-1",
+		Env:       "ultrix",
+		Hostname:  "ds5000-01",
+		OS:        "DEC ULTRIX V4.5",
+		Arch:      "mips",
+		User:      "root",
+		RemoteIP:  "203.0.113.2",
+		LocalAddr: "10.0.0.2:22",
+		StartTime: now.Add(-30 * time.Minute),
+		EndTime:   now.Add(-30*time.Minute + time.Second),
+	}); err != nil {
+		t.Fatalf("ingest ultrix session: %v", err)
+	}
+	if err := st.RecordCheckin(ctx, &ingest.Checkin{
+		Sensor:     "sensor-live",
+		Env:        "ultrix",
+		Hostname:   "ds5000-01",
+		OS:         "DEC ULTRIX V4.5",
+		Arch:       "mips",
+		PublicHost: "198.51.100.20",
+		SSHPort:    22,
+		TelnetPort: 23,
+	}, now.Add(-30*time.Second)); err != nil {
+		t.Fatalf("record live checkin: %v", err)
+	}
+
+	// Brand-new online host with 0 sessions yet.
+	if err := st.RecordCheckin(ctx, &ingest.Checkin{
+		Sensor:     "sensor-fresh",
+		Env:        "arcaos",
+		Hostname:   "warpgw01",
+		OS:         "ArcaOS 5.1.2",
+		Arch:       "i386",
+		PublicHost: "198.51.100.21",
+		SSHPort:    2222,
+		TelnetPort: 23,
+	}, now.Add(-10*time.Second)); err != nil {
+		t.Fatalf("record fresh checkin: %v", err)
+	}
+
+	hps, err := st.ListHoneypots(ctx)
+	if err != nil {
+		t.Fatalf("list honeypots: %v", err)
+	}
+	if len(hps) != 3 {
+		t.Fatalf("expected 3 honeypots (2 online + 1 offline), got %d: %+v", len(hps), hps)
+	}
+	// Online hosts sort ahead of offline hosts even when offline has more sessions.
+	if hps[0].Hostname != "ds5000-01" || !hps[0].Online || len(hps[0].Live) != 1 || hps[0].Live[0].TelnetPort != 23 {
+		t.Fatalf("expected ds5000-01 first and online with telnet, got %+v", hps[0])
+	}
+	if hps[1].Hostname != "warpgw01" || !hps[1].Online || hps[1].TotalSessions != 0 || hps[1].Live[0].SSHPort != 2222 {
+		t.Fatalf("expected warpgw01 second and online with 0 sessions, got %+v", hps[1])
+	}
+	if hps[2].Hostname != "sparky-t4" || hps[2].Online {
+		t.Fatalf("expected sparky-t4 last and offline, got %+v", hps[2])
+	}
+
+	// Rotating sensor-live from ultrix to haiku takes ultrix offline immediately.
+	if err := st.RecordCheckin(ctx, &ingest.Checkin{
+		Sensor:     "sensor-live",
+		Env:        "haiku",
+		Hostname:   "shredder",
+		OS:         "Haiku R1/beta5",
+		Arch:       "x86_64",
+		PublicHost: "198.51.100.20",
+		SSHPort:    22,
+	}, now); err != nil {
+		t.Fatalf("record rotated checkin: %v", err)
+	}
+	dossier, err := st.GetHoneypotStats(ctx, "", "ds5000-01", "ultrix")
+	if err != nil {
+		t.Fatalf("get ultrix dossier: %v", err)
+	}
+	if dossier.Online || len(dossier.Live) != 0 {
+		t.Fatalf("expected ultrix offline after sensor rotated away, got %+v", dossier)
+	}
+	freshDossier, err := st.GetHoneypotStats(ctx, "", "warpgw01", "arcaos")
+	if err != nil {
+		t.Fatalf("get arcaos dossier: %v", err)
+	}
+	if !freshDossier.Online || freshDossier.OS != "ArcaOS 5.1.2" || len(freshDossier.Live) != 1 {
+		t.Fatalf("expected online 0-session dossier for arcaos, got %+v", freshDossier)
+	}
+}
+
+func TestTouchSensorFromSession(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	// Passive session touch merges SSH + Telnet ports for legacy sensors and ignores old backfills.
+	if err := st.TouchSensorFromSession(ctx, &ingest.SessionBundle{
+		Sensor: "legacy-1", Env: "openwrt", Hostname: "OpenWrt", OS: "OpenWrt 24.10", Arch: "mips",
+		AuthMethod: "password", LocalAddr: "10.0.0.9:22", StartTime: now.Add(-time.Minute), EndTime: now,
+	}, "198.51.100.90", now); err != nil {
+		t.Fatalf("touch ssh: %v", err)
+	}
+	if err := st.TouchSensorFromSession(ctx, &ingest.SessionBundle{
+		Sensor: "legacy-1", Env: "openwrt", Hostname: "OpenWrt", OS: "OpenWrt 24.10", Arch: "mips",
+		AuthMethod: "telnet", LocalAddr: "10.0.0.9:23", StartTime: now.Add(-30 * time.Second), EndTime: now,
+	}, "198.51.100.90", now); err != nil {
+		t.Fatalf("touch telnet: %v", err)
+	}
+	if err := st.TouchSensorFromSession(ctx, &ingest.SessionBundle{
+		Sensor: "legacy-old", Env: "fedora", Hostname: "fedora-srv-01", OS: "Fedora 42", Arch: "amd64",
+		AuthMethod: "password", LocalAddr: "10.0.0.8:22", StartTime: now.Add(-time.Hour), EndTime: now.Add(-time.Hour),
+	}, "198.51.100.91", now); err != nil {
+		t.Fatalf("touch stale backfill: %v", err)
+	}
+
+	owrt, err := st.GetHoneypotStats(ctx, "", "OpenWrt", "openwrt")
+	if err != nil {
+		t.Fatalf("get openwrt dossier: %v", err)
+	}
+	if !owrt.Online || len(owrt.Live) != 1 || owrt.Live[0].SSHPort != 22 || owrt.Live[0].TelnetPort != 23 || owrt.Live[0].PublicHost != "198.51.100.90" {
+		t.Fatalf("expected merged passive SSH+Telnet endpoint, got %+v", owrt.Live)
+	}
+	fed, err := st.GetHoneypotStats(ctx, "", "fedora-srv-01", "fedora")
+	if err != nil {
+		t.Fatalf("get fedora dossier: %v", err)
+	}
+	if fed.Online {
+		t.Fatalf("stale session backfill should not mark fedora online: %+v", fed)
 	}
 }

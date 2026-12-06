@@ -118,7 +118,7 @@ func (e *Env) RunInteractive(
 	onStart func(string), onCmd func(string, string, int),
 ) int {
 	s := e.newSession(fsys, home)
-	reader := bufio.NewReader(rw)
+	reader := env.NewLineReader(rw)
 	for !s.exited && ctx.Err() == nil {
 		wprint(rw, e.Prompt(fsys.User, s.cwd))
 		text, err := readCommand(reader)
@@ -146,10 +146,10 @@ func (e *Env) RunInteractive(
 
 // readCommand reads a line, and the lines continuing it while its braces,
 // lists, or quotes are open.
-func readCommand(r *bufio.Reader) (string, error) {
+func readCommand(r *env.LineReader) (string, error) {
 	var text string
 	for range maxContinued {
-		line, err := r.ReadString('\n')
+		line, err := r.ReadLine()
 		text += strings.TrimRight(line, "\r\n")
 		if err != nil {
 			return text, err

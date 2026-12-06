@@ -1,7 +1,6 @@
 package plan9
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -67,7 +66,7 @@ func (e *Env) RunInteractive(
 	onStart func(string), onCmd func(string, string, int),
 ) int {
 	sess := e.newRCSession(fsys, home)
-	reader := bufio.NewReader(rw)
+	reader := env.NewLineReader(rw)
 	for !sess.exited {
 		select {
 		case <-ctx.Done():
@@ -75,7 +74,7 @@ func (e *Env) RunInteractive(
 		default:
 		}
 		wprint(rw, e.Prompt(fsys.User, sess.cwd))
-		line, err := reader.ReadString('\n')
+		line, err := reader.ReadLine()
 		if err != nil && line == "" {
 			return sess.last
 		}
@@ -868,14 +867,31 @@ func (s *rcSession) cmdHget(ctx context.Context, args []string, stdout, stderr i
 }
 
 func hasUnquotedPOSIXOp(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "(") {
+		return true
+	}
 	inSingle := false
+	parenDepth := 0
 	for i := range len(line) {
-		if line[i] == '\'' {
+		c := line[i]
+		if c == '\'' {
 			inSingle = !inSingle
 			continue
 		}
-		if !inSingle && i+1 < len(line) {
-			if (line[i] == '&' && line[i+1] == '&') || (line[i] == '|' && line[i+1] == '|') {
+		if inSingle {
+			continue
+		}
+		if c == '(' {
+			parenDepth++
+		} else if c == ')' && parenDepth > 0 {
+			parenDepth--
+		} else if c == ';' && parenDepth > 0 {
+			// POSIX subshell `(cmd1; cmd2)` is a syntax error in Plan 9 rc.
+			return true
+		}
+		if i+1 < len(line) {
+			if (c == '&' && line[i+1] == '&') || (c == '|' && line[i+1] == '|') {
 				return true
 			}
 		}

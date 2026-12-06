@@ -235,7 +235,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		home = "/tmp"
 	}
 	shellPath := "/bin/bash"
-	if ok && usr.Shell != "" {
+	if ok && usr.Shell != "" && env.IsInteractiveUser(usr) {
 		shellPath = usr.Shell
 	}
 	pathVal := "/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

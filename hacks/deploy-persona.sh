@@ -418,11 +418,16 @@ format_listen_stream() {
     fi
 }
 
-if [ "${HTTP_PORT}" -gt 0 ]; then
-    SOCKET_BIND_ALLOW="SocketBindAllow=tcp:${HTTP_PORT}"
-else
-    SOCKET_BIND_ALLOW="# Web UI disabled (--http-port=0); no listening binds permitted."
-fi
+is_dynamic_web_port() {
+    cand="$1"
+    if [ "${cand}" -lt 1024 ]; then
+        return 1
+    fi
+    case " ${RESOLVED_WEB_EXTRA_PORTS} " in
+        *" ${cand} "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 if [ "${HAS_BASE_IMAGE}" = "1" ]; then
     PREPARE_UNIT_SUFFIX=" ${PREPARE_NAME}.service"
@@ -527,6 +532,9 @@ render_linux_units() {
     streams_file="${out_dir}/listen_streams.conf"
     : > "${streams_file}"
     for p in ${ACTIVE_PORTS}; do
+        if is_dynamic_web_port "${p}"; then
+            continue
+        fi
         printf 'ListenStream=%s\n' "$(format_listen_stream "${p}")" >> "${streams_file}"
     done
     awk -v sfile="${streams_file}" -v svc="${SERVICE_NAME}" '
@@ -549,6 +557,20 @@ render_linux_units() {
             > "${out_dir}/${PREPARE_NAME}.service"
     fi
 
+    bind_file="${out_dir}/socket_bind_allow.conf"
+    : > "${bind_file}"
+    if [ "${HTTP_PORT}" -gt 0 ]; then
+        printf 'SocketBindAllow=tcp:%s\n' "${HTTP_PORT}" >> "${bind_file}"
+    fi
+    for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
+        if [ "${ep}" -ge 1024 ]; then
+            printf 'SocketBindAllow=tcp:%s\n' "${ep}" >> "${bind_file}"
+        fi
+    done
+    if [ ! -s "${bind_file}" ]; then
+        printf '# No local listening binds permitted.\n' >> "${bind_file}"
+    fi
+
     sed \
         -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
         -e "s|__PERSONA__|${PERSONA}|g" \
@@ -562,9 +584,16 @@ render_linux_units() {
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
         -e "s|__HTTP_PORT__|${HTTP_PORT}|g" \
-        -e "s|__SOCKET_BIND_ALLOW__|${SOCKET_BIND_ALLOW}|g" \
         "${REPO_ROOT}/deploy/systemd/confusshion.service" \
-        > "${out_dir}/${SERVICE_NAME}.service"
+        | awk -v bfile="${bind_file}" '
+            /__SOCKET_BIND_ALLOW__/ {
+                while ((getline line < bfile) > 0) print line
+                close(bfile)
+                next
+            }
+            { print }
+        ' > "${out_dir}/${SERVICE_NAME}.service"
+    rm -f "${bind_file}"
 }
 
 write_linux_installer() {
@@ -618,6 +647,7 @@ format_listen_stream() {
     fi
 }
 
+ORIG_HTTP_PORT="${HTTP_PORT}"
 PORTS_CHANGED=0
 HTTP_PORT_CHANGED=0
 if command -v ss >/dev/null 2>&1; then
@@ -688,6 +718,12 @@ if [ "${PORTS_CHANGED}" = "1" ]; then
     STREAMS_FILE="${STAGE}/listen_streams.conf"
     : > "${STREAMS_FILE}"
     for p in ${ACTIVE_PORTS}; do
+        if [ "${p}" -ge 1024 ]; then
+            case " ${RESOLVED_WEB_EXTRA_PORTS} " in
+                *" ${p} "*) continue ;;
+                *) ;;
+            esac
+        fi
         printf 'ListenStream=%s\n' "$(format_listen_stream "${p}")" >> "${STREAMS_FILE}"
     done
     awk -v sfile="${STREAMS_FILE}" '
@@ -710,7 +746,7 @@ fi
 if [ "${HTTP_PORT_CHANGED}" = "1" ]; then
     sed -i \
         -e "s|--http-port=[0-9]*|--http-port=0|g" \
-        -e "s|^SocketBindAllow=tcp:[0-9]*$|# Web UI disabled (--http-port=0); no listening binds permitted.|" \
+        -e "s|^SocketBindAllow=tcp:${ORIG_HTTP_PORT}$|# Web UI disabled (--http-port=0).|" \
         "${STAGE}/${SERVICE_NAME}.service"
 fi
 
@@ -1160,6 +1196,7 @@ fi
 
 # Verify nothing else (like real sshd/inetd/nginx) is bound to the requested ports.
 # Skip busy auxiliary ports with a warning; fail only if the primary SSH port is taken.
+ORIG_HTTP_PORT="${HTTP_PORT}"
 PORTS_CHANGED=0
 HTTP_PORT_CHANGED=0
 if command -v sockstat >/dev/null 2>&1; then

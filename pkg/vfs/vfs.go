@@ -54,9 +54,10 @@ type Node struct {
 	Origin string // original base-image path if moved or copied from a native binary
 	Data   []byte // content, once written
 	Size   int64
-	Mode   fs.FileMode
-	Major  int // device numbers
-	Minor  int
+	Mode     fs.FileMode
+	Major    int // device numbers
+	Minor    int
+	Internal bool // written with SkipSampleHooks (e.g. account provisioning); do not trigger onRead
 }
 
 // Base is a read-only tree shared by every overlay.
@@ -287,10 +288,11 @@ func (o *Overlay) notify(events []changeEvent) {
 // FS is one user's view of a base tree through an overlay.
 // The user root bypasses permission checks.
 type FS struct {
-	Base  *Base
-	Over  *Overlay
-	User  string
-	Group string
+	Base            *Base
+	Over            *Overlay
+	User            string
+	Group           string
+	SkipSampleHooks bool // suppress overlay onRead/onWrite sample capture hooks (e.g. internal account provisioning)
 }
 
 // SetSourceURL records the provenance URL for a file written at p.
@@ -382,12 +384,13 @@ type readResult struct {
 	path        string
 	data        []byte
 	fromOverlay bool
+	internal    bool
 }
 
 // ReadFile returns the content of the file at p. The caller must not modify it.
 func (f *FS) ReadFile(p string) ([]byte, error) {
 	res, err := f.readFile(p)
-	if err == nil && res.fromOverlay && res.onRead != nil && len(res.data) > 0 {
+	if err == nil && !f.SkipSampleHooks && res.fromOverlay && !res.internal && res.onRead != nil && len(res.data) > 0 {
 		res.onRead(res.path, res.data)
 	}
 	return res.data, err
@@ -410,7 +413,7 @@ func (f *FS) readFile(p string) (readResult, error) {
 		return readResult{}, err
 	}
 	_, inOver := f.Over.nodes[rp]
-	return readResult{path: rp, data: data, fromOverlay: inOver, onRead: f.Over.onRead}, nil
+	return readResult{path: rp, data: data, fromOverlay: inOver, internal: n.Internal, onRead: f.Over.onRead}, nil
 }
 
 // ReadDir returns the sorted names in the directory at p.
@@ -437,7 +440,7 @@ func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error 
 	ev, err := f.write(p, data, mode, app)
 	if err == nil && ev.node != nil {
 		f.Over.notify([]changeEvent{ev})
-		if len(ev.node.Data) > 0 && f.Over.onWrite != nil {
+		if !f.SkipSampleHooks && len(ev.node.Data) > 0 && f.Over.onWrite != nil {
 			f.Over.onWrite(ev.path, ev.node.Data)
 		}
 	}
@@ -481,7 +484,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		c := *n
 		n = &c
 	}
-	n.Data, n.Source, n.Origin, n.Size, n.MTime = data, nil, "", int64(len(data)), time.Now().UTC()
+	n.Data, n.Source, n.Origin, n.Size, n.MTime, n.Internal = data, nil, "", int64(len(data)), time.Now().UTC(), f.SkipSampleHooks
 	if err := f.put(rp, n); err != nil {
 		return changeEvent{}, err
 	}

@@ -135,6 +135,17 @@ func (h *Holodeck) CheckPasswordFirst(ctx context.Context, method, remoteAddr, c
 	return h.checkServicePassword(ctx, method, remoteAddr, clientVersion, user, password, known, true)
 }
 
+// SetServicePassword records a password set or changed in-session for a
+// non-SSH service (such as PostgreSQL CREATE ROLE / ALTER USER) so subsequent
+// connections from remoteAddr authenticate against the new credential.
+func (h *Holodeck) SetServicePassword(ctx context.Context, method, remoteAddr, user, password string) {
+	remoteIP := hostIP(remoteAddr)
+	if remoteIP == "" || method == "" {
+		return
+	}
+	h.updateUserPassword(ctx, remoteIP+"|"+method, user, password)
+}
+
 func (h *Holodeck) checkServicePassword(ctx context.Context, method, remoteAddr, clientVersion, user, password string, known, acceptFirst bool) bool {
 	remoteIP := hostIP(remoteAddr)
 	accepted, reason := false, "no such account"
@@ -142,7 +153,13 @@ func (h *Holodeck) checkServicePassword(ctx context.Context, method, remoteAddr,
 		reason = "public key auth required"
 	} else if known {
 		key := remoteIP + "|" + method
-		if acceptFirst {
+		if pw, ok := h.lookupIPPassword(ctx, key, user); ok {
+			if password == pw {
+				accepted, reason = true, "matches password set in session"
+			} else {
+				accepted, reason = false, "does not match password set in session"
+			}
+		} else if acceptFirst {
 			if locked := h.lookupLockedCred(ctx, key); locked.user != "" {
 				accepted, reason = matchLockedCred(key, locked, user, "password", password)
 			} else {

@@ -158,12 +158,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	})
 	installStubs("/sbin", []string{
 		"camcontrol", "dmesg", "fdisk", "geom", "gpart", "halt", "ifconfig", "ipfw", "mount", "nvmecontrol",
-		"pfctl", "poweroff", "reboot", "route", "shutdown", "sysctl", "zfs", "zpool",
+		"pfctl", "ping", "poweroff", "reboot", "route", "shutdown", "sysctl", "zfs", "zpool",
 	})
 	installStubs("/usr/bin", []string{
 		"awk", "base64", "basename", "crontab", "cut", "dd", "dirname", "env", "false", "fetch", "file", "find",
 		"getent", "grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "killall", "last", "less", "man",
-		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "openssl", "passwd", "pgrep", "pkill",
+		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "nproc", "openssl", "passwd", "pgrep", "pkill",
 		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
 		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",
 		"timeout", "top", "touch", "tr", "true", "uname", "uniq", "unzip", "uptime", "vmstat", "w", "wc", "which",
@@ -174,6 +174,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"pw", "adduser", "rmuser",
 	})
 	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
+	env.ResolveNumericOwners(nodes)
 }
 
 func populateFreeBSDAccounts(nodes map[string]*vfs.Node, now time.Time) {

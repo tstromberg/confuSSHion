@@ -196,6 +196,37 @@ func NewPython3Cmd(version string) shell.Command {
 	}
 }
 
+// NewPerlCmd handles perl -v/-V and simple `perl -e 'print ...'` probes with
+// the distro's exact Perl version string so scripts probing perl do not fall
+// through to the LLM.
+func NewPerlCmd(version string) shell.Command {
+	return func(_ context.Context, p *shell.Proc) int {
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case arg == "-v" || arg == "--version":
+				p.Printf("\nThis is perl 5, version %s built for %s\n\nCopyright 1987-2024, Larry Wall\n", version, p.Sh.Vars["MACHTYPE"])
+				return 0
+			case arg == "-V":
+				p.Printf("Summary of my perl5 (revision 5 version %s) configuration:\n", version)
+				return 0
+			case (arg == "-e" || arg == "-E") && i+1 < len(p.Args):
+				code := strings.TrimSpace(p.Args[i+1])
+				if rest, ok := strings.CutPrefix(code, "print "); ok {
+					rest = strings.TrimSpace(strings.TrimSuffix(rest, ";"))
+					if len(rest) >= 2 && ((rest[0] == '"' && rest[len(rest)-1] == '"') || (rest[0] == '\'' && rest[len(rest)-1] == '\'')) {
+						out := strings.ReplaceAll(rest[1:len(rest)-1], `\n`, "\n")
+						p.Printf("%s", out)
+					}
+				}
+				return 0
+			default:
+			}
+		}
+		return 0
+	}
+}
+
 // CmdInitStub handles direct invocation of /sbin/init or /usr/sbin/init.
 func CmdInitStub(_ context.Context, p *shell.Proc) int {
 	if p.Sh.FS.User != "root" {

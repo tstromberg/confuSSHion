@@ -25,6 +25,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	delete(portable, "crontab")
 	for name, fn := range portable {
 		reg(fn, name)
 	}
@@ -32,7 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "gawk", "nawk", "mawk")
 	}
 	reg(shell.Bash, "bash")
-	reg(shell.Sh, "sh")
+	reg(shell.POSIXSh, "sh")
 
 	reg(e.cmdUname, "uname")
 	reg(e.cmdSysinfo, "sysinfo")

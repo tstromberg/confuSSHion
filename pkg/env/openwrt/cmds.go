@@ -82,7 +82,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig", "/bin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route", "/bin/route")
 	reg(e.cmdNetstat, "/bin/netstat", "/usr/bin/netstat")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/bin/ping", "/usr/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "busybox"), "/bin/ping", "/usr/bin/ping")
 	reg(func(_ context.Context, p *shell.Proc) int {
 		if slices.Contains(p.Args[1:], "-V") {
 			p.Errorf("Dropbear v2024.85")

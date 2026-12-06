@@ -14,44 +14,55 @@ import (
 )
 
 const (
-	defaultSyncInterval = 20 * time.Second
-	authBatchLimit      = 200
-	sessionBatchLimit   = 32
-	verdictQueueSize    = 128
-	authCursorKey       = "master_last_auth_id"
+	defaultSyncInterval    = 20 * time.Second
+	defaultCheckinInterval = 2 * time.Minute
+	authBatchLimit         = 200
+	sessionBatchLimit      = 32
+	verdictQueueSize       = 128
+	authCursorKey          = "master_last_auth_id"
 )
 
-// Shipper durably syncs completed sessions, raw auth attempts, and Beamline
-// verdicts from a honeypot's SQLite store to a cmd/master server.
+// Shipper durably syncs completed sessions, raw auth attempts, live checkins,
+// and Beamline verdicts from a honeypot's SQLite store to a cmd/master server.
 type Shipper struct {
-	store    *store.Store
-	client   *Client
-	wake     chan struct{}
-	verdicts chan VerdictUpdate
-	stop     chan struct{}
-	sensor   string
-	hostname string
-	osName   string
-	arch     string
-	interval time.Duration
-	metaMu   sync.RWMutex
-	wg       sync.WaitGroup
-	stopOnce sync.Once
+	lastCheckin     time.Time
+	store           *store.Store
+	client          *Client
+	wake            chan struct{}
+	verdicts        chan VerdictUpdate
+	stop            chan struct{}
+	sensor          string
+	envName         string
+	hostname        string
+	osName          string
+	arch            string
+	publicHost      string
+	interval        time.Duration
+	checkinInterval time.Duration
+	metaGen         uint64
+	syncedGen       uint64
+	sshPort         int
+	telnetPort      int
+	metaMu          sync.RWMutex
+	wg              sync.WaitGroup
+	stopOnce        sync.Once
 }
 
 // NewShipper creates a background shipper backed by st.
 func NewShipper(st *store.Store, client *Client, sensor, hostname, osName, arch string) *Shipper {
 	return &Shipper{
-		store:    st,
-		client:   client,
-		wake:     make(chan struct{}, 1),
-		verdicts: make(chan VerdictUpdate, verdictQueueSize),
-		stop:     make(chan struct{}),
-		sensor:   sensor,
-		hostname: hostname,
-		osName:   osName,
-		arch:     arch,
-		interval: defaultSyncInterval,
+		store:           st,
+		client:          client,
+		wake:            make(chan struct{}, 1),
+		verdicts:        make(chan VerdictUpdate, verdictQueueSize),
+		stop:            make(chan struct{}),
+		sensor:          sensor,
+		hostname:        hostname,
+		osName:          osName,
+		arch:            arch,
+		interval:        defaultSyncInterval,
+		checkinInterval: defaultCheckinInterval,
+		metaGen:         1,
 	}
 }
 
@@ -60,6 +71,48 @@ func (s *Shipper) SetInterval(d time.Duration) {
 	if d > 0 {
 		s.interval = d
 	}
+}
+
+// SetCheckinInterval overrides the periodic checkin heartbeat interval.
+func (s *Shipper) SetCheckinInterval(d time.Duration) {
+	if s == nil || d <= 0 {
+		return
+	}
+	s.metaMu.Lock()
+	s.checkinInterval = d
+	s.metaMu.Unlock()
+}
+
+// SetEndpoints configures the sensor's optional public hostname/IP override and
+// active SSH/Telnet listening ports reported in checkins.
+func (s *Shipper) SetEndpoints(publicHost string, sshPort, telnetPort int) {
+	if s == nil {
+		return
+	}
+	s.metaMu.Lock()
+	s.publicHost = publicHost
+	s.sshPort = sshPort
+	s.telnetPort = telnetPort
+	s.metaGen++
+	s.metaMu.Unlock()
+}
+
+// SetPersona updates the sensor's canonical persona env, hostname, OS display
+// name, arch, and active Telnet port (e.g. at startup or on OS rotation) and
+// triggers an immediate checkin.
+func (s *Shipper) SetPersona(envName, hostname, osName, arch string, telnetPort int) {
+	if s == nil {
+		return
+	}
+	s.metaMu.Lock()
+	s.envName = envName
+	s.hostname = hostname
+	s.osName = osName
+	s.arch = arch
+	s.telnetPort = telnetPort
+	s.metaGen++
+	s.metaMu.Unlock()
+	s.Trigger()
 }
 
 // SetIdentity updates the sensor's reported hostname, OS display name, and arch
@@ -72,7 +125,9 @@ func (s *Shipper) SetIdentity(hostname, osName, arch string) {
 	s.hostname = hostname
 	s.osName = osName
 	s.arch = arch
+	s.metaGen++
 	s.metaMu.Unlock()
+	s.Trigger()
 }
 
 func (s *Shipper) identity() (hostname, osName, arch string) {
@@ -130,14 +185,46 @@ func (s *Shipper) Close() {
 	s.wg.Wait()
 }
 
-// SyncOnce flushes pending verdicts, unsynced sessions, and auth batches once.
+// SyncOnce flushes pending verdicts, checkins, unsynced sessions, and auth batches once.
 func (s *Shipper) SyncOnce(ctx context.Context) {
 	if s == nil || s.store == nil || s.client == nil {
 		return
 	}
+	s.syncCheckin(ctx)
 	s.drainVerdicts(ctx)
 	s.syncSessions(ctx)
 	s.syncAuth(ctx)
+}
+
+func (s *Shipper) syncCheckin(ctx context.Context) {
+	now := time.Now()
+	s.metaMu.RLock()
+	need := s.metaGen != s.syncedGen || s.lastCheckin.IsZero() || now.Sub(s.lastCheckin) >= s.checkinInterval
+	gen := s.metaGen
+	payload := Checkin{
+		Sensor:     s.sensor,
+		Env:        s.envName,
+		Hostname:   s.hostname,
+		OS:         s.osName,
+		Arch:       s.arch,
+		PublicHost: s.publicHost,
+		SSHPort:    s.sshPort,
+		TelnetPort: s.telnetPort,
+	}
+	s.metaMu.RUnlock()
+	if !need || (payload.Env == "" && payload.Hostname == "") {
+		return
+	}
+	if err := s.client.SendCheckin(ctx, &payload); err != nil {
+		klog.Warningf("master checkin failed: %v", err)
+		return
+	}
+	s.metaMu.Lock()
+	s.lastCheckin = now
+	if s.metaGen == gen {
+		s.syncedGen = gen
+	}
+	s.metaMu.Unlock()
 }
 
 func (s *Shipper) loop(ctx context.Context) {

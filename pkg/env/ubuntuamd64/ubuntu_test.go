@@ -775,4 +775,11 @@ func checkLscpuLayout(t *testing.T, e *Env, fsys *vfs.FS, execCmd func(string) (
 	if !strings.Contains(ttyOut.String(), "  Model name:") || !strings.Contains(ttyOut.String(), "    Model:") {
 		t.Errorf("TTY lscpu missing tree indentation:\n%s", ttyOut.String())
 	}
+
+	if code, statusOut, statusErr := execCmd("cat /proc/self/status"); code != 0 || statusErr != "" || !strings.Contains(statusOut, "TracerPid:\t0") {
+		t.Errorf("cat /proc/self/status => code=%d out=%q err=%q", code, statusOut, statusErr)
+	}
+	if code, perlOut, perlErr := execCmd("perl -v"); code != 0 || perlErr != "" || !strings.Contains(perlOut, "5.38.2") {
+		t.Errorf("perl -v => code=%d out=%q err=%q", code, perlOut, perlErr)
+	}
 }

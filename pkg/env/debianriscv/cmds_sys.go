@@ -160,24 +160,64 @@ func (e *Env) cmdNproc(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// CheckTopTTY enforces Linux procps-ng top's TTY requirement when -b/--batch
+// is not supplied, returning false after writing the authentic error message.
+func CheckTopTTY(p *shell.Proc) bool {
+	for _, arg := range p.Args[1:] {
+		if arg == "--batch" || (len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsRune(arg[1:], 'b')) {
+			return true
+		}
+	}
+	if p.Terminal() {
+		return true
+	}
+	if strings.TrimSpace(p.Env["TERM"]) == "" {
+		p.Errorf("TERM environment variable not set.")
+	} else {
+		p.Errorf("top: failed tty get")
+	}
+	return false
+}
+
+// PrintLscpu prints util-linux lscpu output: indented tree on a TTY, flat
+// key-value columns when piped or redirected.
+func PrintLscpu(p *shell.Proc, lines []string) {
+	if p.Terminal() {
+		for _, l := range lines {
+			p.Printf("%s\n", l)
+		}
+		return
+	}
+	for _, l := range lines {
+		trimmed := strings.TrimLeft(l, " ")
+		if key, val, ok := strings.Cut(trimmed, ":"); ok && val != "" {
+			p.Printf("%-26s%s\n", key+":", strings.TrimLeft(val, " "))
+		} else {
+			p.Printf("%s\n", trimmed)
+		}
+	}
+}
+
 func (e *Env) cmdLscpu(_ context.Context, p *shell.Proc) int {
-	p.Printf("Architecture:            %s\n", e.Hardware.Arch)
-	p.Printf("  Byte Order:            Little Endian\n")
-	p.Printf("CPU(s):                  %d\n", e.Hardware.Cores)
-	p.Printf("  On-line CPU(s) list:   0-%d\n", e.Hardware.Cores-1)
-	p.Printf("Vendor ID:               0x489\n")
-	p.Printf("  Model name:            %s\n", e.Hardware.CPUModel)
-	p.Printf("    Thread(s) per core:  1\n")
-	p.Printf("    Core(s) per socket:  %d\n", e.Hardware.Cores)
-	p.Printf("    Socket(s):           1\n")
-	p.Printf("    CPU max MHz:         %d.0000\n", e.Hardware.ClockMHz)
-	p.Printf("    CPU min MHz:         375.0000\n")
-	p.Printf("  ISA:                   %s\n", e.Hardware.ISA)
-	p.Printf("  MMU:                   %s\n", e.Hardware.MMU)
-	p.Printf("Caches (sum of all):\n")
-	p.Printf("  L1d:                   128 KiB (4 instances)\n")
-	p.Printf("  L1i:                   128 KiB (4 instances)\n")
-	p.Printf("  L2:                    2 MiB (1 instance)\n")
+	PrintLscpu(p, []string{
+		fmt.Sprintf("Architecture:            %s", e.Hardware.Arch),
+		"  Byte Order:            Little Endian",
+		fmt.Sprintf("CPU(s):                  %d", e.Hardware.Cores),
+		fmt.Sprintf("  On-line CPU(s) list:   0-%d", e.Hardware.Cores-1),
+		"Vendor ID:               0x489",
+		fmt.Sprintf("  Model name:            %s", e.Hardware.CPUModel),
+		"    Thread(s) per core:  1",
+		fmt.Sprintf("    Core(s) per socket:  %d", e.Hardware.Cores),
+		"    Socket(s):           1",
+		fmt.Sprintf("    CPU max MHz:         %d.0000", e.Hardware.ClockMHz),
+		"    CPU min MHz:         375.0000",
+		fmt.Sprintf("  ISA:                   %s", e.Hardware.ISA),
+		fmt.Sprintf("  MMU:                   %s", e.Hardware.MMU),
+		"Caches (sum of all):",
+		"  L1d:                   128 KiB (4 instances)",
+		"  L1i:                   128 KiB (4 instances)",
+		"  L2:                    2 MiB (1 instance)",
+	})
 	return 0
 }
 
@@ -393,6 +433,9 @@ func (e *Env) allProcesses(p *shell.Proc) []Process {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	if !CheckTopTTY(p) {
+		return 1
+	}
 	now := time.Now().UTC()
 	dur := max(now.Sub(e.BootTime), time.Minute)
 	days := int(dur / (24 * time.Hour))

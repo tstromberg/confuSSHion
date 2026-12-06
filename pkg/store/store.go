@@ -886,6 +886,21 @@ func (s *Store) RecordSampleRef(ctx context.Context, ref *SampleRef) error {
 	return nil
 }
 
+// HasSampleWrite reports whether digest has been recorded as a written sample.
+func (s *Store) HasSampleWrite(ctx context.Context, digest []byte) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM sample_refs WHERE sha256 = ? AND op = 'write' LIMIT 1`, digest,
+	).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check sample write %x: %w", digest, err)
+	}
+	return true, nil
+}
+
 // ListSampleRefsByHash returns all recorded command/transfer references for a
 // blob digest in chronological order.
 func (s *Store) ListSampleRefsByHash(ctx context.Context, digest []byte) ([]SampleRef, error) {

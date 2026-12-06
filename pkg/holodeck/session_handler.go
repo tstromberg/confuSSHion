@@ -326,6 +326,8 @@ func (h *Holodeck) handlePersona(
 		Group: usr.Group,
 	}
 
+	defer h.clearActiveCmd(sess.RemoteIP, sess.SID)
+
 	// Legacy `scp -t` / `scp -f` over SSH exec shares the exact same per-IP VFS.
 	if scpArgs, isSCP := xfer.IsServerSCP(session.Command()); isSCP {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, sess.LoginCommand)
@@ -344,6 +346,7 @@ func (h *Holodeck) handlePersona(
 		h.notifyCommand(sess, cmd)
 	}
 	onCmd := func(cmd, output string, exitCode int) {
+		h.clearActiveCmd(sess.RemoteIP, sess.SID)
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
@@ -378,7 +381,7 @@ func (h *Holodeck) handlePersona(
 		} else {
 			curEnv.LoginDelay(ctx, true)
 			_, _, hasPTY := session.Pty()
-			motd := renderLoginBanner(curEnv, fsys, home, hasPTY)
+			motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 			if motd != "" {
 				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 			}
@@ -459,7 +462,7 @@ func (h *Holodeck) handlePersona(
 	} else {
 		curEnv.LoginDelay(ctx, true)
 		_, _, hasPTY := session.Pty()
-		motd := renderLoginBanner(curEnv, fsys, home, hasPTY)
+		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 		if motd != "" {
 			_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 		}
@@ -537,6 +540,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	}()
 
 	h.setActiveCmd(remoteIP, sid, "sftp")
+	defer h.clearActiveCmd(remoteIP, sid)
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
 	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, ok)
@@ -576,7 +580,7 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 // get a writable /home/<user> directory inside the per-IP overlay when /home
 // exists on the persona (falling back to /tmp otherwise), so commands like
 // `cd ~ && mkdir .ssh` succeed instead of hitting `/root: Permission denied`.
-func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool) string {
+func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool, remoteIP string) string {
 	if curEnv == nil || !hasPTY {
 		return ""
 	}
@@ -585,10 +589,43 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 			return ""
 		}
 	}
+	now := time.Now().UTC()
+	var banner string
 	if prov, ok := curEnv.(env.LoginBannerProvider); ok {
-		return prov.LoginBanner(time.Now().UTC())
+		banner = prov.LoginBanner(now)
+	} else {
+		banner = curEnv.Info().MOTD
 	}
-	return curEnv.Info().MOTD
+	if fsys == nil || fsys.User == "" {
+		return banner
+	}
+	metaKey := "last_login:" + fsys.User
+	if prev, ok := fsys.Meta(metaKey); ok && banner != "" {
+		if prevTS, prevIP, ok := strings.Cut(prev, "|"); ok {
+			if t, err := time.Parse(time.RFC3339, prevTS); err == nil && prevIP != "" {
+				banner = replaceLastLoginLine(banner, t.UTC(), prevIP)
+			}
+		}
+	}
+	if remoteIP != "" {
+		fsys.SetMeta(metaKey, now.Format(time.RFC3339)+"|"+remoteIP)
+	}
+	return banner
+}
+
+func replaceLastLoginLine(banner string, lastTime time.Time, fromIP string) string {
+	lines := strings.Split(banner, "\n")
+	replaced := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "Last login:") && strings.Contains(line, " from ") {
+			lines[i] = fmt.Sprintf("Last login: %s from %s", lastTime.Format("Mon Jan _2 15:04:05 2006"), fromIP)
+			replaced = true
+		}
+	}
+	if !replaced {
+		return banner
+	}
+	return strings.Join(lines, "\n")
 }
 
 func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {

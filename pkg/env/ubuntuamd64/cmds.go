@@ -34,7 +34,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which", "/usr/bin/which.debianutils")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.Sh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+	reg(shell.POSIXSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -87,6 +87,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdNvcc, "/usr/local/cuda/bin/nvcc", "/usr/bin/nvcc")
 	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	reg(debianriscv.NewPython3Cmd("3.12.3"), "/usr/bin/python3", "/bin/python3")
+	reg(debianriscv.NewPerlCmd("5.38.2"), "/usr/bin/perl", "/bin/perl")
 
 	// Networking & firewall.
 	ubuntuListeners := append([]solaris11.PortListener{

@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path"
 	"slices"
@@ -386,29 +387,44 @@ func (rq *request) wait(id string) webapp.Response {
 	return a.json(http.StatusOK, map[string]int{"StatusCode": code})
 }
 
-// attach streams the container's output once its command has run.
+// attach upgrades the connection immediately (as dockerd must before a
+// client will send POST /start), then streams the container's output once
+// its command has run.
 func (rq *request) attach(id string) webapp.Response {
 	a := rq.a
 	a.mu.Lock()
 	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
+	if ok {
+		c.attached = true
+	}
 	a.mu.Unlock()
 	if !ok {
 		return a.errorf(http.StatusNotFound, "No such container: %s", id)
 	}
-	if c.state != stateExited && !rq.await(c) {
-		panic(http.ErrAbortHandler)
-	}
 	q := rq.r.URL.Query()
-	a.mu.Lock()
-	stdout, stderr := c.stdout, c.stderr
-	a.mu.Unlock()
-	if !boolValue(q.Get("stdout")) {
-		stdout = ""
-	}
-	if !boolValue(q.Get("stderr")) {
-		stderr = ""
-	}
-	return rq.hijacked(c.cfg.Tty, frames(stdout, stderr, c.cfg.Tty))
+	wantStream := boolValue(q.Get("stream")) || !boolValue(q.Get("logs"))
+	wantOut := boolValue(q.Get("stdout"))
+	wantErr := boolValue(q.Get("stderr"))
+	return rq.hijackedStream(c.cfg.Tty, func(w io.Writer) {
+		a.mu.Lock()
+		exited := c.state == stateExited
+		a.mu.Unlock()
+		if wantStream && !exited && !rq.await(c) {
+			return
+		}
+		a.mu.Lock()
+		stdout, stderr := c.stdout, c.stderr
+		a.mu.Unlock()
+		if !wantOut {
+			stdout = ""
+		}
+		if !wantErr {
+			stderr = ""
+		}
+		if payload := frames(stdout, stderr, c.cfg.Tty); len(payload) > 0 {
+			_, _ = w.Write(payload) //nolint:errcheck // best-effort stream write
+		}
+	})
 }
 
 func (rq *request) logs(id string) webapp.Response {
@@ -658,12 +674,11 @@ func defaultCmd(repo string) []string {
 	}
 }
 
-// hijacked returns payload sent as dockerd sends a stream over a
-// connection it takes over: upgraded to a raw TCP stream if the client
-// asked, else as an HTTP response without a length.
-func (rq *request) hijacked(tty bool, payload []byte) webapp.Response {
+func (rq *request) hijackedHead(tty bool) (head []byte, status int) {
 	var b bytes.Buffer
+	status = http.StatusOK
 	if _, upgrade := rq.r.Header["Upgrade"]; upgrade {
+		status = http.StatusSwitchingProtocols
 		ct := rawStream
 		if !tty && compareVersions(rq.version, "1.42") >= 0 {
 			ct = multiplexedStream
@@ -674,8 +689,22 @@ func (rq *request) hijacked(tty bool, payload []byte) webapp.Response {
 	}
 	_ = rq.a.header("").WriteSubset(&b, nil) //nolint:errcheck // a bytes.Buffer does not fail
 	b.WriteString("\r\n")
-	b.Write(payload)
-	return webapp.Response{Raw: b.Bytes()}
+	return b.Bytes(), status
+}
+
+// hijacked returns payload sent as dockerd sends a stream over a
+// connection it takes over: upgraded to a raw TCP stream if the client
+// asked, else as an HTTP response without a length.
+func (rq *request) hijacked(tty bool, payload []byte) webapp.Response {
+	head, status := rq.hijackedHead(tty)
+	return webapp.Response{Status: status, Raw: append(head, payload...)}
+}
+
+// hijackedStream writes the upgrade headers immediately and invokes stream
+// against the hijacked connection to emit output once ready.
+func (rq *request) hijackedStream(tty bool, stream func(w io.Writer)) webapp.Response {
+	head, status := rq.hijackedHead(tty)
+	return webapp.Response{Status: status, Raw: head, Stream: stream}
 }
 
 // header returns the headers dockerd sets on every response.

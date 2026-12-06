@@ -351,7 +351,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/bin/netstat")
 	reg(debianriscv.CmdIptables, "/sbin/iptables")
 	reg(debianriscv.CmdSysctl, "/sbin/sysctl")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "busybox"), "/bin/ping")
 	reg(cmdFlash, "/bin/flash")
 	reg(cmdOmcicli, "/bin/omcicli")
 	reg(cmdBoaStub, "/bin/boa")

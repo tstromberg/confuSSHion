@@ -50,3 +50,41 @@ func TestEvaluateSolarisWrongArchAndChmod404(t *testing.T) {
 		}
 	}
 }
+
+func TestLootDonorRequiresWriteOrHostileSample(t *testing.T) {
+	now := time.Now().UTC()
+	benignRead := &ingest.SessionBundle{
+		Env:       "ubuntu-amd64",
+		Hostname:  "ml-node-01",
+		OS:        "Ubuntu 24.04.5 LTS x86_64",
+		Arch:      "x86_64",
+		StartTime: now,
+		EndTime:   now.Add(5 * time.Second),
+		Events:    []ingest.Event{{Kind: "cmd", Input: "sh"}},
+		Samples: []ingest.Sample{
+			{
+				SHA256:  "32a02d5d62e0c5668547ebbd2c13f58f462d59a848984f97c6f79938e40804e5",
+				Op:      "read",
+				Path:    "/etc/passwd",
+				Verdict: `{"severity":"benign","status":"analyzed"}`,
+			},
+		},
+	}
+	gotRead := Evaluate(benignRead, 1)
+	if slices.Contains(gotRead.Badges, "LOOT-DONOR") {
+		t.Errorf("benign read-only sample should not award LOOT-DONOR: %v", gotRead.Badges)
+	}
+
+	writeSample := *benignRead
+	writeSample.Samples = []ingest.Sample{
+		{
+			SHA256: "deadbeef",
+			Op:     "write",
+			Path:   "/tmp/drop.sh",
+		},
+	}
+	gotWrite := Evaluate(&writeSample, 1)
+	if !slices.Contains(gotWrite.Badges, "LOOT-DONOR") {
+		t.Errorf("write sample should award LOOT-DONOR: %v", gotWrite.Badges)
+	}
+}

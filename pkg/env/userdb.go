@@ -337,3 +337,35 @@ func shadowEpochDay(user string) int {
 	// Varied realistic dates between 2024 and late 2026 (epoch days 19850..20450).
 	return 19850 + int(binary.LittleEndian.Uint32(sum[:4])%600)
 }
+
+// ResolveNumericOwners replaces numeric Owner and Group IDs (such as "0" from
+// BSD base tarballs that omit /etc/passwd) with names from /etc/passwd and
+// /etc/group in nodes.
+func ResolveNumericOwners(nodes map[string]*vfs.Node) {
+	users := make(map[string]string)
+	for line := range strings.Lines(ReadNodeText(nodes["/etc/passwd"])) {
+		if f := strings.Split(strings.TrimSpace(line), ":"); len(f) >= 3 && users[f[2]] == "" {
+			users[f[2]] = f[0]
+		}
+	}
+	groups := make(map[string]string)
+	for line := range strings.Lines(ReadNodeText(nodes["/etc/group"])) {
+		if f := strings.Split(strings.TrimSpace(line), ":"); len(f) >= 3 && groups[f[2]] == "" {
+			groups[f[2]] = f[0]
+		}
+	}
+	if len(users) == 0 && len(groups) == 0 {
+		return
+	}
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		if name := users[n.Owner]; name != "" {
+			n.Owner = name
+		}
+		if name := groups[n.Group]; name != "" {
+			n.Group = name
+		}
+	}
+}

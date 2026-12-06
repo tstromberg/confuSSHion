@@ -6,6 +6,8 @@ import (
 	"crypto/md5" //nolint:gosec // SQL md5() is MD5
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,15 @@ import (
 
 // maxSleep bounds pg_sleep, which time-based injection probes call.
 const maxSleep = 10 * time.Second
+
+type selectClauses struct {
+	list    []token
+	from    []token
+	where   []token
+	orderBy []token
+	limit   []token
+	offset  []token
+}
 
 // selectStmt runs SELECT (or VALUES) against a client table, a system
 // catalog, or no table at all.
@@ -27,28 +38,20 @@ func (s *session) selectStmt(toks []token) (*result, *pgError) {
 				return nil, err
 			}
 			row = append(row, v.v)
-			cols = append(cols, column{"column" + strconv.Itoa(n+1), v.oid})
+			cols = append(cols, column{name: "column" + strconv.Itoa(n+1), oid: v.oid})
 		}
 		return &result{tag: "SELECT 1", cols: cols, rows: [][]*string{row}}, nil
 	}
-	list, from := splitSelect(toks)
-	if len(list) == 0 {
+	cl := parseSelect(toks)
+	if len(cl.list) == 0 {
 		return &result{tag: "SELECT 1", rows: [][]*string{{}}}, nil
 	}
 	var src *table
-	if from != nil {
+	if cl.from != nil {
 		var err *pgError
-		if src, err = s.source(from); err != nil {
+		if src, err = s.source(cl.from); err != nil {
 			return nil, err
 		}
-	}
-	items := splitTop(list, ",")
-	// Aggregates over a table collapse it to one row.
-	if src != nil && len(items) == 1 && len(items[0]) >= 3 && items[0][0].text == "count" && items[0][1].text == "(" {
-		return &result{tag: "SELECT 1", cols: []column{{"count", oidInt8}}, rows: [][]*string{{new(strconv.Itoa(len(src.rows)))}}}, nil
-	}
-	if src != nil && len(src.rows) == 0 {
-		return &result{tag: "SELECT 0", cols: emptyColumns(items, src)}, nil
 	}
 	rows := [][]*string{nil}
 	if src != nil {
@@ -56,12 +59,39 @@ func (s *session) selectStmt(toks []token) (*result, *pgError) {
 		rows = slices.Clone(src.rows)
 		s.c.mu.Unlock()
 	}
+	if len(cl.where) > 0 {
+		var filtered [][]*string
+		for _, row := range rows {
+			ok, err := s.evalBool(cl.where, src, row)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				filtered = append(filtered, row)
+			}
+		}
+		rows = filtered
+	}
+	items := splitTop(cl.list, ",")
+	// Aggregates over a table collapse it to one row.
+	if src != nil && len(items) == 1 {
+		aggExpr, aggAlias := splitAlias(items[0])
+		if len(aggExpr) >= 3 && aggExpr[0].text == "count" && aggExpr[1].text == "(" && matching(aggExpr, 1) == len(aggExpr)-1 {
+			return &result{
+				tag:  "SELECT 1",
+				cols: []column{{name: cmp.Or(aggAlias, "count"), oid: oidInt8}},
+				rows: [][]*string{{new(strconv.Itoa(len(rows)))}}}, nil
+		}
+	}
+	if len(rows) == 0 {
+		return &result{tag: "SELECT 0", cols: emptyColumns(items, src)}, nil
+	}
 	res := &result{}
 	for r, row := range rows {
 		var out []*string
 		for _, item := range items {
 			expr, alias := splitAlias(item)
-			if len(expr) == 1 && expr[0].text == "*" {
+			if isStarExpr(expr) {
 				if src == nil {
 					e := sqlErr("42601", "SELECT * with no tables specified is not valid")
 					e.Position = expr[0].pos
@@ -78,59 +108,396 @@ func (s *session) selectStmt(toks []token) (*result, *pgError) {
 				return nil, err
 			}
 			if r == 0 {
-				res.cols = append(res.cols, column{cmp.Or(alias, v.name), v.oid})
+				res.cols = append(res.cols, column{name: cmp.Or(alias, v.name), oid: v.oid})
 			}
 			out = append(out, v.v)
 		}
 		res.rows = append(res.rows, out)
 	}
+	if len(cl.orderBy) > 0 {
+		if err := s.sortResult(res, src, rows, cl.orderBy); err != nil {
+			return nil, err
+		}
+	}
+	applyLimitOffset(res, cl.limit, cl.offset)
 	res.tag = "SELECT " + strconv.Itoa(len(res.rows))
 	return res, nil
 }
 
-// splitSelect returns a SELECT's output list and what follows FROM.
-func splitSelect(toks []token) (list, from []token) {
-	list = toks[1:]
+func applyLimitOffset(res *result, limit, offset []token) {
+	if len(offset) > 0 {
+		if n, err := parseLimitCount(offset); err == nil && n > 0 {
+			if n >= len(res.rows) {
+				res.rows = nil
+			} else {
+				res.rows = res.rows[n:]
+			}
+		}
+	}
+	if len(limit) == 0 {
+		return
+	}
+	if len(limit) == 1 && limit[0].kind == tokWord && limit[0].text == "all" {
+		return
+	}
+	if n, err := parseLimitCount(limit); err == nil && n >= 0 && n < len(res.rows) {
+		res.rows = res.rows[:n]
+	}
+}
+
+func isStarExpr(expr []token) bool {
+	if len(expr) == 1 && expr[0].text == "*" {
+		return true
+	}
+	return len(expr) == 3 && expr[1].text == "." && expr[2].text == "*"
+}
+
+func parseLimitCount(toks []token) (int, error) {
+	if len(toks) == 0 {
+		return 0, strconv.ErrSyntax
+	}
+	return strconv.Atoi(toks[0].text)
+}
+
+// parseSelect splits a SELECT statement into its top-level clauses.
+func parseSelect(toks []token) selectClauses {
+	var cl selectClauses
+	type section struct {
+		name  string
+		start int
+	}
+	var sections []section
 	depth := 0
-scan:
-	for k, t := range toks[1:] {
+	for k := 1; k < len(toks); k++ {
+		t := toks[k]
 		switch {
 		case t.text == "(":
 			depth++
 		case t.text == ")":
 			depth--
 		case depth > 0 || t.kind != tokWord:
-		case t.text == "from":
-			list, from = toks[1:k+1], toks[k+2:]
-			break scan
-		case t.text == "where" || t.text == "limit" || t.text == "order":
-			list = toks[1 : k+1]
-			break scan
+		case t.text == "from" || t.text == "where" || t.text == "limit" || t.text == "offset" || t.text == "having":
+			sections = append(sections, section{name: t.text, start: k})
+		case (t.text == "order" || t.text == "group") && k+1 < len(toks) && toks[k+1].kind == tokWord && toks[k+1].text == "by":
+			sections = append(sections, section{name: t.text, start: k})
+			k++
 		default:
 		}
 	}
-	if len(list) > 0 && list[0].text == "distinct" {
-		list = list[1:]
+	listEnd := len(toks)
+	if len(sections) > 0 {
+		listEnd = sections[0].start
 	}
-	return list, from
+	cl.list = toks[1:listEnd]
+	if len(cl.list) > 0 && cl.list[0].kind == tokWord && cl.list[0].text == "distinct" {
+		cl.list = cl.list[1:]
+		if len(cl.list) > 1 && cl.list[0].kind == tokWord && cl.list[0].text == "on" && cl.list[1].text == "(" {
+			if closeIdx := matching(cl.list, 1); closeIdx < len(cl.list) {
+				cl.list = cl.list[closeIdx+1:]
+			}
+		}
+	}
+	for i, sec := range sections {
+		bodyStart := sec.start + 1
+		if sec.name == "order" || sec.name == "group" {
+			bodyStart = sec.start + 2
+		}
+		end := len(toks)
+		if i+1 < len(sections) {
+			end = sections[i+1].start
+		}
+		if bodyStart > end {
+			continue
+		}
+		body := toks[bodyStart:end]
+		switch sec.name {
+		case "from":
+			cl.from = body
+		case "where":
+			cl.where = body
+		case "order":
+			cl.orderBy = body
+		case "limit":
+			cl.limit = body
+		case "offset":
+			cl.offset = body
+		default:
+		}
+	}
+	return cl
 }
 
-// source returns the catalog or client table a FROM clause names.
+type sortKey struct {
+	expr       []token
+	colIdx     int // >= 0 for 1-based ordinal or matched output column
+	desc       bool
+	nullsFirst bool
+	hasNullDir bool
+}
+
+func parseSortKeys(orderBy []token, cols []column) ([]sortKey, *pgError) {
+	var keys []sortKey
+	for _, item := range splitTop(orderBy, ",") {
+		if len(item) == 0 {
+			continue
+		}
+		sk := sortKey{colIdx: -1}
+		end := len(item)
+		if end >= 2 && item[end-2].kind == tokWord && item[end-2].text == "nulls" && item[end-1].kind == tokWord {
+			switch item[end-1].text {
+			case "first":
+				sk.nullsFirst, sk.hasNullDir = true, true
+				end -= 2
+			case "last":
+				sk.nullsFirst, sk.hasNullDir = false, true
+				end -= 2
+			default:
+			}
+		}
+		if end >= 1 && item[end-1].kind == tokWord {
+			switch item[end-1].text {
+			case "desc":
+				sk.desc = true
+				end--
+			case "asc":
+				end--
+			default:
+			}
+		}
+		if !sk.hasNullDir {
+			sk.nullsFirst = sk.desc // PostgreSQL default: ASC -> NULLS LAST, DESC -> NULLS FIRST
+		}
+		expr := item[:end]
+		if len(expr) == 0 {
+			continue
+		}
+		if len(expr) == 1 && expr[0].kind == tokNumber {
+			ord, err := strconv.Atoi(expr[0].text)
+			if err != nil || ord < 1 || ord > len(cols) {
+				return nil, sqlErr("42P10", "ORDER BY position "+expr[0].text+" is not in select list")
+			}
+			sk.colIdx = ord - 1
+		} else {
+			sk.expr = expr
+			if len(expr) == 1 && (expr[0].kind == tokWord || expr[0].kind == tokIdent) {
+				for ci, col := range cols {
+					if col.name == expr[0].text {
+						sk.colIdx = ci
+						break
+					}
+				}
+			}
+		}
+		keys = append(keys, sk)
+	}
+	return keys, nil
+}
+
+// sortResult orders res.rows according to ORDER BY items.
+func (s *session) sortResult(res *result, src *table, srcRows [][]*string, orderBy []token) *pgError {
+	keys, err := parseSortKeys(orderBy, res.cols)
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 || len(res.rows) < 2 {
+		return nil
+	}
+	type indexedRow struct {
+		out  []*string
+		vals []*string
+		oids []uint32
+	}
+	indexed := make([]indexedRow, len(res.rows))
+	for i, outRow := range res.rows {
+		ir := indexedRow{
+			out:  outRow,
+			vals: make([]*string, len(keys)),
+			oids: make([]uint32, len(keys)),
+		}
+		for ki, k := range keys {
+			if k.colIdx >= 0 && k.colIdx < len(outRow) {
+				ir.vals[ki] = outRow[k.colIdx]
+				ir.oids[ki] = res.cols[k.colIdx].oid
+				continue
+			}
+			var srcRow []*string
+			if i < len(srcRows) {
+				srcRow = srcRows[i]
+			}
+			v, evalErr := s.eval(k.expr, src, srcRow)
+			if evalErr != nil {
+				return evalErr
+			}
+			ir.vals[ki] = v.v
+			ir.oids[ki] = v.oid
+		}
+		indexed[i] = ir
+	}
+	slices.SortStableFunc(indexed, func(a, b indexedRow) int {
+		for ki, k := range keys {
+			if c := compareOrderKey(a.vals[ki], a.oids[ki], b.vals[ki], b.oids[ki], k); c != 0 {
+				return c
+			}
+		}
+		return 0
+	})
+	for i, ir := range indexed {
+		res.rows[i] = ir.out
+	}
+	return nil
+}
+
+func compareOrderKey(av *string, aOID uint32, bv *string, bOID uint32, k sortKey) int {
+	if av == nil && bv == nil {
+		return 0
+	}
+	if av == nil {
+		if k.nullsFirst {
+			return -1
+		}
+		return 1
+	}
+	if bv == nil {
+		if k.nullsFirst {
+			return 1
+		}
+		return -1
+	}
+	c := compareValues(*av, aOID, *bv, bOID)
+	if k.desc {
+		return -c
+	}
+	return c
+}
+
+// source returns the catalog, client table, or joined relation a FROM clause names.
 func (s *session) source(from []token) (*table, *pgError) {
-	name, catalog, _ := qualifiedName(from, 0)
+	if len(from) == 0 {
+		return nil, sqlErr("42601", "syntax error at end of input")
+	}
+	base, next, err := s.loadSourceTable(from, 0)
+	if err != nil {
+		return nil, err
+	}
+	cur := base
+	for next < len(from) {
+		joinType := "inner"
+		if from[next].kind == tokWord {
+			switch from[next].text {
+			case "left", "right", "full", "inner", "cross":
+				joinType = from[next].text
+				next++
+				if next < len(from) && from[next].kind == tokWord && from[next].text == "outer" {
+					next++
+				}
+			default:
+			}
+		}
+		if next >= len(from) || from[next].kind != tokWord || from[next].text != "join" {
+			break
+		}
+		next++
+		right, afterRight, rErr := s.loadSourceTable(from, next)
+		if rErr != nil {
+			return nil, rErr
+		}
+		next = afterRight
+		var onCond []token
+		if next < len(from) && from[next].kind == tokWord && from[next].text == "on" {
+			next++
+			condStart := next
+			depth := 0
+			for next < len(from) {
+				if from[next].text == "(" {
+					depth++
+				} else if from[next].text == ")" && depth > 0 {
+					depth--
+				} else if depth == 0 && from[next].kind == tokWord &&
+					slices.Contains([]string{"join", "left", "right", "full", "inner", "cross"}, from[next].text) {
+					break
+				}
+				next++
+			}
+			onCond = from[condStart:next]
+		}
+		joined, jErr := s.joinTables(cur, right, joinType, onCond)
+		if jErr != nil {
+			return nil, jErr
+		}
+		cur = joined
+	}
+	return cur, nil
+}
+
+func (s *session) loadSourceTable(from []token, k int) (*table, int, *pgError) {
+	name, catalog, next := qualifiedName(from, k)
 	if name == "" {
-		return nil, syntaxErr(from[0])
+		return nil, k, syntaxErr(from[min(k, len(from)-1)])
+	}
+	alias := name
+	if next < len(from) && from[next].kind == tokWord && from[next].text == "as" && next+1 < len(from) {
+		alias = from[next+1].text
+		next += 2
+	} else if next < len(from) && (from[next].kind == tokWord || from[next].kind == tokIdent) &&
+		!slices.Contains([]string{"join", "left", "right", "full", "inner", "cross", "outer", "on", "using"}, from[next].text) {
+		alias = from[next].text
+		next++
 	}
 	src := s.catalog(name)
-	if src == nil && !catalog {
+	var rows [][]*string
+	if src != nil {
+		rows = slices.Clone(src.rows)
+	} else if !catalog {
 		s.c.mu.Lock()
-		src = s.c.tables[name]
+		if ct := s.c.dbTables(s.database)[name]; ct != nil {
+			src = ct
+			rows = slices.Clone(ct.rows)
+		}
 		s.c.mu.Unlock()
 	}
 	if src == nil {
-		return nil, relationMissing(name, from[0].pos)
+		return nil, k, relationMissing(name, from[min(k, len(from)-1)].pos)
 	}
-	return src, nil
+	cols := make([]column, len(src.cols))
+	for i, c := range src.cols {
+		c.table = alias
+		cols[i] = c
+	}
+	return &table{name: alias, cols: cols, rows: rows}, next, nil
+}
+
+func (s *session) joinTables(left, right *table, joinType string, onCond []token) (*table, *pgError) {
+	out := &table{
+		name: left.name,
+		cols: append(slices.Clone(left.cols), right.cols...),
+	}
+	nilRight := make([]*string, len(right.cols))
+	for _, lr := range left.rows {
+		matched := false
+		for _, rr := range right.rows {
+			combined := make([]*string, 0, len(lr)+len(rr))
+			combined = append(combined, lr...)
+			combined = append(combined, rr...)
+			ok := true
+			if len(onCond) > 0 {
+				var err *pgError
+				if ok, err = s.evalBool(onCond, out, combined); err != nil {
+					return nil, err
+				}
+			}
+			if ok {
+				matched = true
+				out.rows = append(out.rows, combined)
+			}
+		}
+		if !matched && (joinType == "left" || joinType == "full") {
+			combined := make([]*string, 0, len(lr)+len(nilRight))
+			combined = append(combined, lr...)
+			combined = append(combined, nilRight...)
+			out.rows = append(out.rows, combined)
+		}
+	}
+	return out, nil
 }
 
 // emptyColumns describes the columns a SELECT from an empty table returns.
@@ -138,12 +505,16 @@ func emptyColumns(items [][]token, src *table) []column {
 	var cols []column
 	for _, item := range items {
 		expr, alias := splitAlias(item)
-		if len(expr) == 1 && expr[0].text == "*" {
+		if isStarExpr(expr) && src != nil {
 			cols = append(cols, src.cols...)
 			continue
 		}
 		name := cmp.Or(alias, colName(expr))
-		cols = append(cols, column{name, columnOID(src, name)})
+		oid := uint32(oidText)
+		if src != nil {
+			oid = columnOID(src, name)
+		}
+		cols = append(cols, column{name: name, oid: oid})
 	}
 	return cols
 }
@@ -155,10 +526,22 @@ func splitAlias(item []token) (expr []token, alias string) {
 		return item[:n-2], item[n-1].text
 	}
 	if n >= 2 && (item[n-1].kind == tokWord || item[n-1].kind == tokIdent) && item[n-2].kind != tokPunct &&
-		!isKeywordValue(item[n-1].text) {
+		item[n-1].text != "end" && !isKeywordValue(item[n-1].text) && !isPrefixKeyword(item[n-2]) {
 		return item[:n-1], item[n-1].text
 	}
 	return item, ""
+}
+
+func isPrefixKeyword(t token) bool {
+	if t.kind != tokWord {
+		return false
+	}
+	switch t.text {
+	case "and", "or", "not", "is", "in", "like", "ilike", "between", "case", "when", "then", "else":
+		return true
+	default:
+		return false
+	}
 }
 
 func isKeywordValue(w string) bool {
@@ -207,19 +590,45 @@ func textValue(v string) value { return value{v: &v, name: "?column?", oid: oidT
 
 // eval evaluates an expression for one row of src (both may be nil).
 func (s *session) eval(expr []token, src *table, row []*string) (value, *pgError) {
-	// Casts change nothing here but the type a client sees.
+	// Casts at paren depth 0 change nothing here but the type a client sees.
 	var cast string
+	depth := 0
 	for k := 0; k < len(expr); k++ {
-		if expr[k].text != "::" || k+1 == len(expr) {
+		switch expr[k].text {
+		case "(":
+			depth++
+			continue
+		case ")":
+			if depth > 0 {
+				depth--
+			}
+			continue
+		default:
+		}
+		if depth > 0 || expr[k].text != "::" || k+1 == len(expr) {
 			continue
 		}
-		cast = expr[k+1].text
 		end := k + 2
+		cast = expr[k+1].text
+		// Schema-qualified type name, e.g. ::pg_catalog.regclass.
+		if end+1 < len(expr) && expr[end].text == "." && (expr[end+1].kind == tokWord || expr[end+1].kind == tokIdent) {
+			cast = expr[end+1].text
+			end += 2
+		}
+		// Multi-word SQL type names like "character varying", "double precision", "timestamp with time zone".
+		typeWords := []string{"varying", "precision", "with", "without", "time", "zone"}
+		for end < len(expr) && expr[end].kind == tokWord && slices.Contains(typeWords, expr[end].text) {
+			end++
+		}
 		if end < len(expr) && expr[end].text == "(" {
 			for end < len(expr) && expr[end].text != ")" {
 				end++
 			}
 			end++
+		}
+		// Array suffix [].
+		for end+1 < len(expr) && expr[end].text == "[" && expr[end+1].text == "]" {
+			end += 2
 		}
 		expr = append(expr[:k:k], expr[min(end, len(expr)):]...)
 		k--
@@ -235,44 +644,316 @@ func (s *session) evalExpr(expr []token, src *table, row []*string) (value, *pgE
 	if len(expr) == 0 {
 		return value{}, sqlErr("42601", "syntax error at end of input")
 	}
-	if parts := splitTop(expr, "||"); len(parts) > 1 {
-		var b strings.Builder
-		for _, p := range parts {
-			v, err := s.eval(p, src, row)
-			if err != nil {
-				return value{}, err
-			}
-			if v.v == nil {
-				return value{name: "?column?", oid: oidText}, nil
-			}
-			b.WriteString(*v.v)
+	if expr[0].text == "(" && matching(expr, 0) == len(expr)-1 {
+		return s.eval(expr[1:len(expr)-1], src, row)
+	}
+	if expr[0].kind == tokWord && expr[0].text == "case" && matchingCase(expr, 0) == len(expr)-1 {
+		return s.evalCase(expr[1:len(expr)-1], src, row)
+	}
+	if hasTopBoolOp(expr) {
+		ok, err := s.evalBool(expr, src, row)
+		if err != nil {
+			return value{}, err
 		}
-		return textValue(b.String()), nil
+		return value{v: new(boolText(ok)), name: "?column?", oid: oidBool}, nil
+	}
+	if parts := splitTop(expr, "||"); len(parts) > 1 {
+		return s.evalConcat(parts, src, row)
+	}
+	if v, handled, err := s.evalArith(expr, src, row); handled {
+		return v, err
 	}
 	t := expr[0]
 	if len(expr) == 1 {
-		switch t.kind {
-		case tokString:
-			return textValue(t.text), nil
-		case tokNumber:
-			v := textValue(t.text)
-			v.oid = oidInt4
-			if strings.Contains(t.text, ".") {
-				v.oid = 1700
-			}
-			return v, nil
-		case tokWord, tokIdent:
-			return s.word(t, src, row)
-		default:
-			return value{}, syntaxErr(t)
+		return s.evalSingle(t, src, row)
+	}
+	if (t.text == "-" || t.text == "+") && t.kind == tokPunct {
+		return s.evalUnarySign(t.text, expr[1:], src, row)
+	}
+	if t.kind == tokWord && t.text == "cast" && len(expr) >= 5 && expr[1].text == "(" && matching(expr, 1) == len(expr)-1 {
+		if v, handled, err := s.evalCast(expr[2:len(expr)-1], src, row); handled {
+			return v, err
 		}
 	}
-	if t.text == "(" && expr[len(expr)-1].text == ")" {
-		return s.eval(expr[1:len(expr)-1], src, row)
-	}
 	if len(expr) == 3 && expr[1].text == "." && src != nil { // table.column
-		return s.word(expr[2], src, row)
+		return s.qualifiedWord(expr[0].text, expr[2], src, row)
 	}
+	return s.evalCallExpr(expr, src, row)
+}
+
+func matchingCase(expr []token, start int) int {
+	depth := 0
+	for k := start; k < len(expr); k++ {
+		if expr[k].kind != tokWord {
+			continue
+		}
+		switch expr[k].text {
+		case "case":
+			depth++
+		case "end":
+			depth--
+			if depth == 0 {
+				return k
+			}
+		default:
+		}
+	}
+	return len(expr)
+}
+
+func (s *session) evalCase(inner []token, src *table, row []*string) (value, *pgError) {
+	// Split inner into optional base expr, WHEN/THEN pairs, and optional ELSE.
+	type branch struct {
+		when []token
+		then []token
+	}
+	var baseExpr, elseExpr []token
+	var branches []branch
+	depth, caseDepth := 0, 0
+	state := "base" // base, when, then, else
+	segStart := 0
+	var curWhen []token
+	flush := func(end int) {
+		seg := inner[segStart:end]
+		switch state {
+		case "base":
+			baseExpr = seg
+		case "when":
+			curWhen = seg
+		case "then":
+			branches = append(branches, branch{when: curWhen, then: seg})
+		case "else":
+			elseExpr = seg
+		default:
+		}
+	}
+	for k, tok := range inner {
+		switch {
+		case tok.text == "(":
+			depth++
+		case tok.text == ")":
+			if depth > 0 {
+				depth--
+			}
+		case tok.kind == tokWord && tok.text == "case":
+			caseDepth++
+		case tok.kind == tokWord && tok.text == "end":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+		case depth == 0 && caseDepth == 0 && tok.kind == tokWord && (tok.text == "when" || tok.text == "then" || tok.text == "else"):
+			flush(k)
+			state = tok.text
+			segStart = k + 1
+		default:
+		}
+	}
+	flush(len(inner))
+
+	var baseVal value
+	hasBase := len(baseExpr) > 0
+	if hasBase {
+		var err *pgError
+		if baseVal, err = s.eval(baseExpr, src, row); err != nil {
+			return value{}, err
+		}
+	}
+	for _, br := range branches {
+		var matched bool
+		if hasBase {
+			wv, err := s.eval(br.when, src, row)
+			if err != nil {
+				return value{}, err
+			}
+			matched = baseVal.v != nil && wv.v != nil && compareValues(*baseVal.v, baseVal.oid, *wv.v, wv.oid) == 0
+		} else {
+			var err *pgError
+			if matched, err = s.evalBool(br.when, src, row); err != nil {
+				return value{}, err
+			}
+		}
+		if matched {
+			v, err := s.eval(br.then, src, row)
+			if err != nil {
+				return value{}, err
+			}
+			v.name = "case"
+			return v, nil
+		}
+	}
+	if len(elseExpr) > 0 {
+		v, err := s.eval(elseExpr, src, row)
+		if err != nil {
+			return value{}, err
+		}
+		v.name = "case"
+		return v, nil
+	}
+	return value{name: "case", oid: oidText}, nil
+}
+
+func (s *session) evalArith(expr []token, src *table, row []*string) (value, bool, *pgError) {
+	// Scan right-to-left for lowest precedence (+, -), then (*, /), skipping
+	// unary signs and tokens inside parens or CASE...END.
+	for _, ops := range [][]string{{"+", "-"}, {"*", "/"}} {
+		depth, caseDepth := 0, 0
+		for k := len(expr) - 1; k >= 1; k-- {
+			tok := expr[k]
+			switch {
+			case tok.text == ")":
+				depth++
+				continue
+			case tok.text == "(":
+				if depth > 0 {
+					depth--
+				}
+				continue
+			case tok.kind == tokWord && tok.text == "end":
+				caseDepth++
+				continue
+			case tok.kind == tokWord && tok.text == "case":
+				if caseDepth > 0 {
+					caseDepth--
+				}
+				continue
+			case depth > 0 || caseDepth > 0 || tok.kind != tokPunct:
+				continue
+			case !slices.Contains(ops, tok.text):
+				continue
+			case expr[k-1].kind == tokPunct && expr[k-1].text != ")":
+				continue // unary sign after an operator
+			default:
+			}
+			lv, err := s.eval(expr[:k], src, row)
+			if err != nil {
+				return value{}, true, err
+			}
+			rv, err := s.eval(expr[k+1:], src, row)
+			if err != nil {
+				return value{}, true, err
+			}
+			if lv.v == nil || rv.v == nil {
+				return value{name: "?column?", oid: oidInt4}, true, nil
+			}
+			li, lIntErr := strconv.ParseInt(*lv.v, 10, 64)
+			ri, rIntErr := strconv.ParseInt(*rv.v, 10, 64)
+			if lIntErr == nil && rIntErr == nil {
+				if tok.text == "/" && ri == 0 {
+					return value{}, true, sqlErr("22012", "division by zero")
+				}
+				var out int64
+				switch tok.text {
+				case "+":
+					out = li + ri
+				case "-":
+					out = li - ri
+				case "*":
+					out = li * ri
+				case "/":
+					out = li / ri
+				}
+				oid := uint32(oidInt4)
+				if lv.oid == oidInt8 || rv.oid == oidInt8 {
+					oid = oidInt8
+				}
+				return value{v: new(strconv.FormatInt(out, 10)), name: "?column?", oid: oid}, true, nil
+			}
+			lf, lErr := strconv.ParseFloat(*lv.v, 64)
+			rf, rErr := strconv.ParseFloat(*rv.v, 64)
+			if lErr != nil || rErr != nil {
+				return value{}, true, sqlErr("22P02", "invalid input syntax for type numeric")
+			}
+			if tok.text == "/" && rf == 0 {
+				return value{}, true, sqlErr("22012", "division by zero")
+			}
+			var out float64
+			switch tok.text {
+			case "+":
+				out = lf + rf
+			case "-":
+				out = lf - rf
+			case "*":
+				out = lf * rf
+			case "/":
+				out = lf / rf
+			}
+			return value{v: new(strconv.FormatFloat(out, 'f', -1, 64)), name: "?column?", oid: 1700}, true, nil
+		}
+	}
+	return value{}, false, nil
+}
+
+func (s *session) evalConcat(parts [][]token, src *table, row []*string) (value, *pgError) {
+	var b strings.Builder
+	for _, p := range parts {
+		v, err := s.eval(p, src, row)
+		if err != nil {
+			return value{}, err
+		}
+		if v.v == nil {
+			return value{name: "?column?", oid: oidText}, nil
+		}
+		b.WriteString(*v.v)
+	}
+	return textValue(b.String()), nil
+}
+
+func (s *session) evalSingle(t token, src *table, row []*string) (value, *pgError) {
+	switch t.kind {
+	case tokString:
+		return textValue(t.text), nil
+	case tokNumber:
+		v := textValue(t.text)
+		v.oid = oidInt4
+		if strings.Contains(t.text, ".") {
+			v.oid = 1700
+		}
+		return v, nil
+	case tokWord, tokIdent:
+		return s.word(t, src, row)
+	default:
+		return value{}, syntaxErr(t)
+	}
+}
+
+func (s *session) evalUnarySign(op string, rest []token, src *table, row []*string) (value, *pgError) {
+	v, err := s.eval(rest, src, row)
+	if err != nil {
+		return value{}, err
+	}
+	if v.v != nil && op == "-" {
+		if after, ok := strings.CutPrefix(*v.v, "-"); ok {
+			v.v = new(after)
+		} else {
+			v.v = new("-" + *v.v)
+		}
+	}
+	return v, nil
+}
+
+func (s *session) evalCast(inner []token, src *table, row []*string) (value, bool, *pgError) {
+	depth := 0
+	for k, tok := range slices.Backward(inner) {
+		switch tok.text {
+		case ")":
+			depth++
+		case "(":
+			depth--
+		default:
+		}
+		if depth == 0 && tok.kind == tokWord && tok.text == "as" && k+1 < len(inner) {
+			v, err := s.eval(inner[:k], src, row)
+			if err != nil {
+				return value{}, true, err
+			}
+			v.oid = typeOID(inner[k+1].text)
+			return v, true, nil
+		}
+	}
+	return value{}, false, nil
+}
+
+func (s *session) evalCallExpr(expr []token, src *table, row []*string) (value, *pgError) {
 	name, _, k := qualifiedName(expr, 0)
 	if name == "" || k == len(expr) || expr[k].text != "(" {
 		return value{}, syntaxErr(expr[1])
@@ -294,6 +975,414 @@ func (s *session) evalExpr(expr []token, src *table, row []*string) (value, *pgE
 	}
 	v, oid, err := s.call(name, args, argOIDs, expr[0].pos)
 	return value{v: v, name: name, oid: oid}, err
+}
+
+// hasTopBoolOp reports whether expr contains a top-level boolean or comparison operator.
+func hasTopBoolOp(expr []token) bool {
+	if len(expr) > 1 && expr[0].kind == tokWord && expr[0].text == "not" {
+		return true
+	}
+	depth, caseDepth := 0, 0
+	for _, t := range expr {
+		switch {
+		case t.text == "(":
+			depth++
+		case t.text == ")":
+			if depth > 0 {
+				depth--
+			}
+		case t.kind == tokWord && t.text == "case":
+			caseDepth++
+		case t.kind == tokWord && t.text == "end":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+		case depth > 0 || caseDepth > 0:
+		case t.kind == tokPunct && slices.Contains([]string{"=", "<>", "!=", "<", "<=", ">", ">=", "~", "!~", "~*", "!~*"}, t.text):
+			return true
+		case t.kind == tokWord && slices.Contains([]string{"and", "or", "is", "in", "like", "ilike"}, t.text):
+			return true
+		default:
+		}
+	}
+	return false
+}
+
+// evalBool evaluates a SQL boolean expression (WHERE clause or predicate).
+func (s *session) evalBool(expr []token, src *table, row []*string) (bool, *pgError) {
+	for len(expr) >= 2 && expr[0].text == "(" && matching(expr, 0) == len(expr)-1 {
+		expr = expr[1 : len(expr)-1]
+	}
+	if len(expr) == 0 {
+		return false, sqlErr("42601", "syntax error at end of input")
+	}
+	if parts := splitTopWord(expr, "or"); len(parts) > 1 {
+		return s.evalBoolList(parts, false, src, row)
+	}
+	if parts := splitTopWord(expr, "and"); len(parts) > 1 {
+		return s.evalBoolList(parts, true, src, row)
+	}
+	if expr[0].kind == tokWord && expr[0].text == "not" && len(expr) > 1 {
+		ok, err := s.evalBool(expr[1:], src, row)
+		return !ok, err
+	}
+	if ok, handled, err := s.evalIsPredicate(expr, src, row); handled {
+		return ok, err
+	}
+	if ok, handled, err := s.evalBinaryPred(expr, src, row); handled {
+		return ok, err
+	}
+	v, err := s.eval(expr, src, row)
+	if err != nil {
+		return false, err
+	}
+	return isTruthy(v.v), nil
+}
+
+func (s *session) evalBoolList(parts [][]token, requireAll bool, src *table, row []*string) (bool, *pgError) {
+	for _, p := range parts {
+		ok, err := s.evalBool(p, src, row)
+		if err != nil {
+			return false, err
+		}
+		if requireAll && !ok {
+			return false, nil
+		}
+		if !requireAll && ok {
+			return true, nil
+		}
+	}
+	return requireAll, nil
+}
+
+func (s *session) evalIsPredicate(expr []token, src *table, row []*string) (ok, handled bool, err *pgError) {
+	n := len(expr)
+	if n < 3 {
+		return false, false, nil
+	}
+	neg, kwIdx := false, n-2
+	if n >= 4 && expr[n-2].kind == tokWord && expr[n-2].text == "not" && expr[n-3].kind == tokWord && expr[n-3].text == "is" {
+		neg, kwIdx = true, n-3
+	}
+	if expr[kwIdx].kind != tokWord || expr[kwIdx].text != "is" || expr[n-1].kind != tokWord {
+		return false, false, nil
+	}
+	v, evalErr := s.eval(expr[:kwIdx], src, row)
+	if evalErr != nil {
+		return false, true, evalErr
+	}
+	var match bool
+	switch expr[n-1].text {
+	case "null":
+		match = v.v == nil
+	case "true":
+		match = isTruthy(v.v)
+	case "false":
+		match = v.v != nil && !isTruthy(v.v)
+	default:
+		return false, true, syntaxErr(expr[n-1])
+	}
+	if neg {
+		return !match, true, nil
+	}
+	return match, true, nil
+}
+
+func (s *session) evalBinaryPred(expr []token, src *table, row []*string) (ok, handled bool, err *pgError) {
+	depth, caseDepth := 0, 0
+	for k, tok := range expr {
+		switch {
+		case tok.text == "(":
+			depth++
+			continue
+		case tok.text == ")":
+			if depth > 0 {
+				depth--
+			}
+			continue
+		case tok.kind == tokWord && tok.text == "case":
+			caseDepth++
+			continue
+		case tok.kind == tokWord && tok.text == "end":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+			continue
+		case depth > 0 || caseDepth > 0:
+			continue
+		default:
+		}
+		if tok.kind == tokWord && tok.text == "not" && k+1 < len(expr) && expr[k+1].kind == tokWord {
+			switch expr[k+1].text {
+			case "in":
+				res, predErr := s.evalIn(expr[:k], expr[k+2:], true, src, row)
+				return res, true, predErr
+			case "like":
+				res, predErr := s.evalLike(expr[:k], expr[k+2:], false, true, src, row)
+				return res, true, predErr
+			case "ilike":
+				res, predErr := s.evalLike(expr[:k], expr[k+2:], true, true, src, row)
+				return res, true, predErr
+			default:
+			}
+		}
+		if tok.kind == tokWord {
+			switch tok.text {
+			case "in":
+				res, predErr := s.evalIn(expr[:k], expr[k+1:], false, src, row)
+				return res, true, predErr
+			case "like":
+				res, predErr := s.evalLike(expr[:k], expr[k+1:], false, false, src, row)
+				return res, true, predErr
+			case "ilike":
+				res, predErr := s.evalLike(expr[:k], expr[k+1:], true, false, src, row)
+				return res, true, predErr
+			default:
+			}
+		}
+		if tok.kind == tokPunct {
+			switch tok.text {
+			case "=", "<>", "!=", "<", "<=", ">", ">=":
+				res, predErr := s.evalCompare(tok.text, expr[:k], expr[k+1:], src, row)
+				return res, true, predErr
+			case "~", "!~", "~*", "!~*":
+				res, predErr := s.evalRegex(tok.text, expr[:k], expr[k+1:], src, row)
+				return res, true, predErr
+			default:
+			}
+		}
+	}
+	return false, false, nil
+}
+
+func (s *session) evalCompare(op string, lhsExpr, rhsExpr []token, src *table, row []*string) (bool, *pgError) {
+	lhs, err := s.eval(lhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	rhs, err := s.eval(rhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	if lhs.v == nil || rhs.v == nil {
+		return false, nil
+	}
+	c := compareValues(*lhs.v, lhs.oid, *rhs.v, rhs.oid)
+	switch op {
+	case "=":
+		return c == 0, nil
+	case "<>", "!=":
+		return c != 0, nil
+	case "<":
+		return c < 0, nil
+	case "<=":
+		return c <= 0, nil
+	case ">":
+		return c > 0, nil
+	case ">=":
+		return c >= 0, nil
+	default:
+		return false, nil
+	}
+}
+
+func (s *session) evalRegex(op string, lhsExpr, rhsExpr []token, src *table, row []*string) (bool, *pgError) {
+	lhs, err := s.eval(lhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	rhs, err := s.eval(rhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	if lhs.v == nil || rhs.v == nil {
+		return false, nil
+	}
+	pat := *rhs.v
+	if op == "~*" || op == "!~*" {
+		pat = "(?i)" + pat
+	}
+	re, reErr := regexp.Compile(pat)
+	if reErr != nil {
+		return false, sqlErr("2201B", "invalid regular expression: "+reErr.Error())
+	}
+	matched := re.MatchString(*lhs.v)
+	if op == "!~" || op == "!~*" {
+		return !matched, nil
+	}
+	return matched, nil
+}
+
+func (s *session) evalIn(lhsExpr, rhsExpr []token, negate bool, src *table, row []*string) (bool, *pgError) {
+	lhs, err := s.eval(lhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	if len(rhsExpr) == 0 {
+		return false, sqlErr("42601", "syntax error at end of input")
+	}
+	if len(rhsExpr) < 2 || rhsExpr[0].text != "(" {
+		return false, syntaxErr(rhsExpr[0])
+	}
+	if lhs.v == nil {
+		return false, nil
+	}
+	matched, sawNull := false, false
+	for _, item := range splitTop(rhsExpr[1:], ",") {
+		if len(item) == 0 {
+			continue
+		}
+		v, err := s.eval(item, src, row)
+		if err != nil {
+			return false, err
+		}
+		if v.v == nil {
+			sawNull = true
+			continue
+		}
+		if compareValues(*lhs.v, lhs.oid, *v.v, v.oid) == 0 {
+			matched = true
+		}
+	}
+	if negate {
+		return !matched && !sawNull, nil
+	}
+	return matched, nil
+}
+
+func (s *session) evalLike(lhsExpr, rhsExpr []token, foldCase, negate bool, src *table, row []*string) (bool, *pgError) {
+	lhs, err := s.eval(lhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	rhs, err := s.eval(rhsExpr, src, row)
+	if err != nil {
+		return false, err
+	}
+	if lhs.v == nil || rhs.v == nil {
+		return false, nil
+	}
+	matched := matchLike(*lhs.v, *rhs.v, foldCase)
+	if negate {
+		return !matched, nil
+	}
+	return matched, nil
+}
+
+func matchLike(s, pat string, foldCase bool) bool {
+	var b strings.Builder
+	b.WriteString("(?s")
+	if foldCase {
+		b.WriteByte('i')
+	}
+	b.WriteString(")^")
+	for i := 0; i < len(pat); i++ {
+		switch pat[i] {
+		case '\\':
+			if i+1 < len(pat) {
+				i++
+				b.WriteString(regexp.QuoteMeta(pat[i : i+1]))
+			}
+		case '%':
+			b.WriteString(".*")
+		case '_':
+			b.WriteByte('.')
+		default:
+			b.WriteString(regexp.QuoteMeta(pat[i : i+1]))
+		}
+	}
+	b.WriteByte('$')
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return false
+	}
+	return re.MatchString(s)
+}
+
+func splitTopWord(toks []token, kw string) [][]token {
+	var out [][]token
+	depth, caseDepth, start := 0, 0, 0
+	between := false
+	for k, t := range toks {
+		switch {
+		case t.text == "(":
+			depth++
+		case t.text == ")":
+			if depth > 0 {
+				depth--
+			}
+		case t.kind == tokWord && t.text == "case":
+			caseDepth++
+		case t.kind == tokWord && t.text == "end":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+		case depth > 0 || caseDepth > 0 || t.kind != tokWord:
+		case kw == "and" && t.text == "between":
+			between = true
+		case kw == "and" && between && t.text == "and":
+			between = false
+		case t.text == kw:
+			out = append(out, toks[start:k])
+			start = k + 1
+		default:
+		}
+	}
+	return append(out, toks[start:])
+}
+
+func isTruthy(v *string) bool {
+	if v == nil {
+		return false
+	}
+	switch strings.ToLower(*v) {
+	case "t", "true", "1", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func isNumericOID(oid uint32) bool {
+	return oid == oidInt4 || oid == oidInt8 || oid == oidOID || oid == 1700
+}
+
+func compareValues(a string, aOID uint32, b string, bOID uint32) int {
+	if isNumericOID(aOID) || isNumericOID(bOID) {
+		af, aErr := strconv.ParseFloat(a, 64)
+		bf, bErr := strconv.ParseFloat(b, 64)
+		if aErr == nil && bErr == nil {
+			return cmp.Compare(af, bf)
+		}
+	}
+	if aOID == oidBool || bOID == oidBool {
+		ab, bb := isTruthy(&a), isTruthy(&b)
+		if ab == bb {
+			return 0
+		}
+		if !ab {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+// qualifiedWord resolves alias.column against src, preferring columns tagged
+// with alias when a JOIN combined multiple tables.
+func (s *session) qualifiedWord(alias string, t token, src *table, row []*string) (value, *pgError) {
+	if src != nil {
+		for c, col := range src.cols {
+			if col.table == alias && col.name == t.text {
+				v := value{name: col.name, oid: col.oid}
+				if c < len(row) {
+					v.v = row[c]
+				}
+				return v, nil
+			}
+		}
+	}
+	return s.word(t, src, row)
 }
 
 // word evaluates a lone keyword or column reference.
@@ -375,8 +1464,68 @@ func (s *session) call(name string, args []*string, argOIDs []uint32, pos int) (
 		return new(pgTime(s.in.Started)), oidTstz, nil
 	case "pg_is_in_recovery":
 		return new("f"), oidBool, nil
-	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role":
+	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role",
+		"pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
+		"pg_table_is_visible", "pg_schema_is_visible", "pg_function_is_visible", "pg_type_is_visible":
 		return new("t"), oidBool, nil
+	case "current_schemas":
+		if isTruthy(func() *string {
+			if len(args) > 0 {
+				return args[0]
+			}
+			return nil
+		}()) {
+			return new("{pg_catalog,public}"), oidText, nil
+		}
+		return new("{public}"), oidText, nil
+	case "quote_ident":
+		return new(`"` + strings.ReplaceAll(arg(0), `"`, `""`) + `"`), oidText, nil
+	case "quote_literal":
+		if len(args) == 0 || args[0] == nil {
+			return nil, oidText, nil
+		}
+		return new("'" + strings.ReplaceAll(arg(0), "'", "''") + "'"), oidText, nil
+	case "pg_database_size":
+		return s.databaseSize(arg(0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
+	case "pg_relation_size", "pg_total_relation_size", "pg_table_size", "pg_indexes_size":
+		return new("16384"), oidInt8, nil
+	case "pg_size_pretty":
+		n, _ := strconv.ParseInt(arg(0), 10, 64) //nolint:errcheck // non-numeric formats as 0 bytes
+		return new(formatSizePretty(n)), oidText, nil
+	case "pg_encoding_to_char":
+		return new("UTF8"), oidName, nil
+	case "pg_get_userbyid":
+		return new(s.roleNameByOID(parseOID(arg(0)))), oidName, nil
+	case "shobj_description", "obj_description":
+		return nil, oidText, nil
+	case "coalesce":
+		for k, a := range args {
+			if a != nil {
+				oid := uint32(oidText)
+				if k < len(argOIDs) {
+					oid = argOIDs[k]
+				}
+				return new(*a), oid, nil
+			}
+		}
+		return nil, oidText, nil
+	case "nullif":
+		if len(args) < 2 || args[0] == nil {
+			return nil, oidText, nil
+		}
+		if args[1] != nil && *args[0] == *args[1] {
+			return nil, oidText, nil
+		}
+		oid := uint32(oidText)
+		if len(argOIDs) > 0 {
+			oid = argOIDs[0]
+		}
+		return new(*args[0]), oid, nil
+	case "array_to_string":
+		if len(args) == 0 || args[0] == nil {
+			return nil, oidText, nil
+		}
+		return new(*args[0]), oidText, nil
 	case "current_setting":
 		if v, ok := s.settings()[strings.ToLower(arg(0))]; ok {
 			return new(v), oidText, nil
@@ -685,61 +1834,399 @@ func strFunc(name string, args []*string) *string {
 // shellQuote quotes s for a POSIX shell.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// databaseSize implements pg_database_size(name | oid).
+func (s *session) databaseSize(target string, byOID bool) (v *string, oid uint32, err *pgError) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	var matched *pgDB
+	for _, db := range s.c.databases {
+		if byOID {
+			if strconv.FormatUint(uint64(db.oid), 10) == target {
+				matched = db
+				break
+			}
+		} else if db.name == target {
+			matched = db
+			break
+		}
+	}
+	if matched == nil {
+		if byOID {
+			return nil, oidInt8, nil
+		}
+		return nil, oidInt8, sqlErr("3D000", `database "`+target+`" does not exist`)
+	}
+	var sz int64
+	switch {
+	case matched.isTemplate:
+		sz = 7_782_915
+	case matched.name == "postgres":
+		sz = 8_241_667 + int64(s.c.used)
+	case matched.name == s.in.Database:
+		sz = 18_456_576 + int64(s.c.used)
+	default:
+		sz = 7_913_987 + int64(s.c.used)
+	}
+	return new(strconv.FormatInt(sz, 10)), oidInt8, nil
+}
+
+func formatSizePretty(n int64) string {
+	switch {
+	case n < 10*1024:
+		return fmt.Sprintf("%d bytes", n)
+	case n < 10*1024*1024:
+		return fmt.Sprintf("%d kB", (n+512)/1024)
+	case n < 10*1024*1024*1024:
+		return fmt.Sprintf("%d MB", (n+512*1024)/(1024*1024))
+	default:
+		return fmt.Sprintf("%d GB", (n+512*1024*1024)/(1024*1024*1024))
+	}
+}
+
+func (s *session) roleNameByOID(oid uint32) string {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	for _, r := range s.c.roles {
+		if r.oid == oid {
+			return r.name
+		}
+	}
+	return "postgres"
+}
+
 // catalog returns the rows of a system catalog the server answers for.
 func (s *session) catalog(name string) *table {
-	f, t := new("f"), new("t")
 	switch name {
 	case "pg_user", "pg_roles", "pg_authid", "pg_shadow":
-		cols := []column{{"usename", oidName}, {"usesysid", oidOID}, {"usecreatedb", oidBool}, {"usesuper", oidBool}, {"passwd", oidText}}
+		s.c.mu.Lock()
+		roles := make([]*pgRole, 0, len(s.c.roles))
+		for _, r := range s.c.roles {
+			roles = append(roles, r)
+		}
+		slices.SortFunc(roles, func(a, b *pgRole) int { return cmp.Compare(a.oid, b.oid) })
 		if name == "pg_roles" || name == "pg_authid" {
-			cols = []column{{"rolname", oidName}, {"oid", oidOID}, {"rolcreatedb", oidBool}, {"rolsuper", oidBool}, {"rolpassword", oidText}}
+			cols := []column{
+				{name: "rolname", oid: oidName},
+				{name: "rolsuper", oid: oidBool},
+				{name: "rolinherit", oid: oidBool},
+				{name: "rolcreaterole", oid: oidBool},
+				{name: "rolcreatedb", oid: oidBool},
+				{name: "rolcanlogin", oid: oidBool},
+				{name: "rolreplication", oid: oidBool},
+				{name: "rolbypassrls", oid: oidBool},
+				{name: "rolconnlimit", oid: oidInt4},
+				{name: "rolpassword", oid: oidText},
+				{name: "rolvaliduntil", oid: oidTstz},
+				{name: "rolconfig", oid: oidText},
+				{name: "oid", oid: oidOID},
+			}
+			var rows [][]*string
+			for _, r := range roles {
+				passwd := new("********")
+				if name == "pg_authid" {
+					passwd = new(r.passwordHash())
+				}
+				rows = append(rows, []*string{
+					new(r.name), new(boolText(r.super)), new(boolText(r.inherit)),
+					new(boolText(r.createRole)), new(boolText(r.createDB)), new(boolText(r.canLogin)),
+					new(boolText(r.replication)), new(boolText(r.bypassRLS)), new(strconv.Itoa(r.connLimit)),
+					passwd, r.validUntil, nil,
+					new(strconv.FormatUint(uint64(r.oid), 10)),
+				})
+			}
+			s.c.mu.Unlock()
+			return &table{name: name, cols: cols, rows: rows}
 		}
-		super, passwd := t, new("********")
-		if !s.superuser() {
-			super = f
+		cols := []column{
+			{name: "usename", oid: oidName},
+			{name: "usesysid", oid: oidOID},
+			{name: "usecreatedb", oid: oidBool},
+			{name: "usesuper", oid: oidBool},
+			{name: "userepl", oid: oidBool},
+			{name: "usebypassrls", oid: oidBool},
+			{name: "passwd", oid: oidText},
+			{name: "valuntil", oid: oidTstz},
+			{name: "useconfig", oid: oidText},
 		}
-		if name == "pg_shadow" || name == "pg_authid" {
-			passwd = new(s.in.PasswordHash())
+		var rows [][]*string
+		for _, r := range roles {
+			if !r.canLogin {
+				continue
+			}
+			passwd := new("********")
+			if name == "pg_shadow" {
+				passwd = new(r.passwordHash())
+			}
+			rows = append(rows, []*string{
+				new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)), new(boolText(r.createDB)),
+				new(boolText(r.super)), new(boolText(r.replication)), new(boolText(r.bypassRLS)),
+				passwd, r.validUntil, nil,
+			})
 		}
-		return &table{name: name, cols: cols, rows: [][]*string{{new("postgres"), new("10"), t, super, passwd}}}
+		s.c.mu.Unlock()
+		return &table{name: name, cols: cols, rows: rows}
 	case "pg_database":
-		t := &table{name: name, cols: []column{{"datname", oidName}, {"oid", oidOID}, {"datallowconn", oidBool}}}
-		for n, db := range s.in.databases() {
-			t.rows = append(t.rows, []*string{new(db), new(strconv.Itoa([]int{5, 1, 4, 16_384}[min(n, 3)])), new(boolText(db != "template0"))})
-		}
-		return t
-	case "pg_tables", "tables":
-		t := &table{name: name, cols: []column{{"schemaname", oidName}, {"tablename", oidName}, {"tableowner", oidName}}}
-		if name == "tables" {
-			t.cols = []column{{"table_schema", oidName}, {"table_name", oidName}, {"table_type", oidText}}
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "oid", oid: oidOID},
+				{name: "datname", oid: oidName},
+				{name: "datdba", oid: oidOID},
+				{name: "encoding", oid: oidInt4},
+				{name: "datlocprovider", oid: oidText},
+				{name: "datistemplate", oid: oidBool},
+				{name: "datallowconn", oid: oidBool},
+				{name: "datconnlimit", oid: oidInt4},
+				{name: "datcollate", oid: oidText},
+				{name: "datctype", oid: oidText},
+				{name: "daticulocale", oid: oidText},
+				{name: "daticurules", oid: oidText},
+				{name: "dattablespace", oid: oidOID},
+				{name: "datacl", oid: oidText},
+			},
 		}
 		s.c.mu.Lock()
-		for tn := range s.c.tables {
-			third := "postgres"
-			if name == "tables" {
-				third = "BASE TABLE"
-			}
-			t.rows = append(t.rows, []*string{new("public"), new(tn), new(third)})
+		for _, db := range s.c.databases {
+			t.rows = append(t.rows, []*string{
+				new(strconv.FormatUint(uint64(db.oid), 10)), new(db.name), new("10"), new("6"),
+				new("c"), new(boolText(db.isTemplate)), new(boolText(db.allowConn)), new("-1"),
+				new("en_US.UTF-8"), new("en_US.UTF-8"), nil, nil, new("1663"), nil,
+			})
 		}
 		s.c.mu.Unlock()
 		return t
-	case "pg_stat_activity":
-		host, port := splitAddr(s.remoteAddr)
+	case "pg_tablespace":
 		return &table{
 			name: name,
 			cols: []column{
-				{"datname", oidName}, {"pid", oidInt4}, {"usename", oidName}, {"client_addr", 869}, {"client_port", oidInt4}, {"state", oidText},
+				{name: "oid", oid: oidOID},
+				{name: "spcname", oid: oidName},
+				{name: "spcowner", oid: oidOID},
+				{name: "spcacl", oid: oidText},
+				{name: "spcoptions", oid: oidText},
 			},
-			rows: [][]*string{{new(s.database), new(strconv.Itoa(s.pid)), new(s.user), new(host), new(port), new("active")}},
+			rows: [][]*string{
+				{new("1663"), new("pg_default"), new("10"), nil, nil},
+				{new("1664"), new("pg_global"), new("10"), nil, nil},
+			},
+		}
+	case "pg_class":
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "oid", oid: oidOID},
+				{name: "relname", oid: oidName},
+				{name: "relnamespace", oid: oidOID},
+				{name: "reltype", oid: oidOID},
+				{name: "relowner", oid: oidOID},
+				{name: "relkind", oid: oidText},
+				{name: "reltuples", oid: oidInt4},
+				{name: "relpages", oid: oidInt4},
+				{name: "relpersistence", oid: oidText},
+				{name: "reltablespace", oid: oidOID},
+			},
+		}
+		s.c.mu.Lock()
+		tbls := s.c.dbTables(s.database)
+		names := make([]string, 0, len(tbls))
+		for tn := range tbls {
+			names = append(names, tn)
+		}
+		slices.Sort(names)
+		for idx, tn := range names {
+			tbl := tbls[tn]
+			oid := strconv.Itoa(16500 + idx)
+			t.rows = append(t.rows, []*string{
+				new(oid), new(tn), new("2200"), new(strconv.Itoa(16501 + idx)), new("10"),
+				new("r"), new(strconv.Itoa(len(tbl.rows))), new("1"), new("p"), new("0"),
+			})
+		}
+		s.c.mu.Unlock()
+		return t
+	case "pg_auth_members":
+		return &table{
+			name: name,
+			cols: []column{
+				{name: "roleid", oid: oidOID},
+				{name: "member", oid: oidOID},
+				{name: "grantor", oid: oidOID},
+				{name: "admin_option", oid: oidBool},
+			},
+		}
+	case "columns":
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "table_catalog", oid: oidName},
+				{name: "table_schema", oid: oidName},
+				{name: "table_name", oid: oidName},
+				{name: "column_name", oid: oidName},
+				{name: "ordinal_position", oid: oidInt4},
+				{name: "is_nullable", oid: oidText},
+				{name: "data_type", oid: oidText},
+			},
+		}
+		s.c.mu.Lock()
+		tbls := s.c.dbTables(s.database)
+		names := make([]string, 0, len(tbls))
+		for tn := range tbls {
+			names = append(names, tn)
+		}
+		slices.Sort(names)
+		for _, tn := range names {
+			tbl := tbls[tn]
+			for ci, col := range tbl.cols {
+				t.rows = append(t.rows, []*string{
+					new(s.database), new("public"), new(tn), new(col.name),
+					new(strconv.Itoa(ci + 1)), new("YES"), new(sqlTypeName(col.oid)),
+				})
+			}
+		}
+		s.c.mu.Unlock()
+		return t
+	case "pg_tables", "tables":
+		t := &table{name: name, cols: []column{{name: "schemaname", oid: oidName}, {name: "tablename", oid: oidName}, {name: "tableowner", oid: oidName}}}
+		if name == "tables" {
+			t.cols = []column{{name: "table_catalog", oid: oidName}, {name: "table_schema", oid: oidName}, {name: "table_name", oid: oidName}, {name: "table_type", oid: oidText}}
+		}
+		s.c.mu.Lock()
+		tbls := s.c.dbTables(s.database)
+		names := make([]string, 0, len(tbls))
+		for tn := range tbls {
+			names = append(names, tn)
+		}
+		slices.Sort(names)
+		for _, tn := range names {
+			if name == "tables" {
+				t.rows = append(t.rows, []*string{new(s.database), new("public"), new(tn), new("BASE TABLE")})
+			} else {
+				t.rows = append(t.rows, []*string{new("public"), new(tn), new("postgres")})
+			}
+		}
+		s.c.mu.Unlock()
+		return t
+	case "pg_namespace":
+		return &table{
+			name: name,
+			cols: []column{{name: "oid", oid: oidOID}, {name: "nspname", oid: oidName}, {name: "nspowner", oid: oidOID}},
+			rows: [][]*string{
+				{new("2200"), new("public"), new("10")},
+				{new("11"), new("pg_catalog"), new("10")},
+				{new("13447"), new("information_schema"), new("10")},
+			},
+		}
+	case "schemata":
+		return &table{
+			name: name,
+			cols: []column{{name: "catalog_name", oid: oidName}, {name: "schema_name", oid: oidName}, {name: "schema_owner", oid: oidName}},
+			rows: [][]*string{
+				{new(s.database), new("public"), new("postgres")},
+				{new(s.database), new("pg_catalog"), new("postgres")},
+				{new(s.database), new("information_schema"), new("postgres")},
+			},
+		}
+	case "pg_stat_activity":
+		host, port := splitAddr(s.remoteAddr)
+		now := pgTime(time.Now())
+		datid := "5"
+		s.c.mu.Lock()
+		for _, db := range s.c.databases {
+			if db.name == s.database {
+				datid = strconv.FormatUint(uint64(db.oid), 10)
+				break
+			}
+		}
+		usesysid := "10"
+		if r, ok := s.c.roles[s.user]; ok {
+			usesysid = strconv.FormatUint(uint64(r.oid), 10)
+		}
+		s.c.mu.Unlock()
+		startStr := pgTime(s.in.Started)
+		actRows := [][]*string{{
+			new(datid), new(s.database), new(strconv.Itoa(s.pid)), new(usesysid), new(s.user),
+			new(s.app), new(host), new(port),
+			new(now), new(now), new(now),
+			new("active"), new(s.curStmt), new("client backend"),
+		}}
+		for n, w := range s.in.workers() {
+			actRows = append(actRows, []*string{
+				nil, nil, new(strconv.Itoa(s.in.PID + 2 + n)), nil, nil,
+				new(""), nil, nil,
+				new(startStr), nil, nil,
+				nil, new(""), new(w),
+			})
+		}
+		return &table{
+			name: name,
+			cols: []column{
+				{name: "datid", oid: oidOID},
+				{name: "datname", oid: oidName},
+				{name: "pid", oid: oidInt4},
+				{name: "usesysid", oid: oidOID},
+				{name: "usename", oid: oidName},
+				{name: "application_name", oid: oidText},
+				{name: "client_addr", oid: 869},
+				{name: "client_port", oid: oidInt4},
+				{name: "backend_start", oid: oidTstz},
+				{name: "query_start", oid: oidTstz},
+				{name: "state_change", oid: oidTstz},
+				{name: "state", oid: oidText},
+				{name: "query", oid: oidText},
+				{name: "backend_type", oid: oidText},
+			},
+			rows: actRows,
 		}
 	case "pg_settings":
-		t := &table{name: name, cols: []column{{"name", oidText}, {"setting", oidText}}}
-		for k, v := range s.settings() {
-			t.rows = append(t.rows, []*string{new(k), new(v)})
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "name", oid: oidText},
+				{name: "setting", oid: oidText},
+				{name: "unit", oid: oidText},
+				{name: "category", oid: oidText},
+				{name: "short_desc", oid: oidText},
+				{name: "context", oid: oidText},
+				{name: "vartype", oid: oidText},
+				{name: "source", oid: oidText},
+			},
+		}
+		settings := s.settings()
+		keys := make([]string, 0, len(settings))
+		for k := range settings {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			t.rows = append(t.rows, []*string{
+				new(k), new(settings[k]), nil, new("Preset Options"), new(""), new("postmaster"), new("string"), new("default"),
+			})
 		}
 		return t
 	default:
 		return nil
+	}
+}
+
+func sqlTypeName(oid uint32) string {
+	switch oid {
+	case oidInt4:
+		return "integer"
+	case oidInt8:
+		return "bigint"
+	case oidBool:
+		return "boolean"
+	case oidBytea:
+		return "bytea"
+	case oidOID:
+		return "oid"
+	case oidVarchar:
+		return "character varying"
+	case oidTstz:
+		return "timestamp with time zone"
+	case oidName:
+		return "name"
+	default:
+		return "text"
 	}
 }
 

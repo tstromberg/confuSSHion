@@ -324,11 +324,15 @@ func (e *expander) lit(text string, quoted bool) {
 }
 
 func (e *expander) param(ctx context.Context, pe *syntax.ParamExp, quoted bool) error {
-	if pe.Excl || pe.Width || pe.Index != nil || pe.Names != 0 || pe.Param == nil {
+	if pe.Excl || pe.Width || pe.Names != 0 || pe.Param == nil {
 		e.sh.unsupported("param_exp", source(pe))
 		return errBadSubst
 	}
 	name := pe.Param.Value
+
+	if pe.Index != nil {
+		return e.arrayParam(ctx, name, pe, quoted)
+	}
 
 	if pe.Length {
 		if name == "@" || name == "*" {
@@ -439,6 +443,65 @@ func (e *expander) paramOp(ctx context.Context, name, val string, set bool, exp 
 	default:
 		e.sh.unsupported("param_op", exp.Op.String())
 		return errBadSubst
+	}
+	e.expanded(val, quoted)
+	return nil
+}
+
+func (e *expander) arrayParam(ctx context.Context, name string, pe *syntax.ParamExp, quoted bool) error {
+	elems, hasArr := e.sh.Arrays[name]
+	if !hasArr {
+		if v, ok := e.sh.Vars[name]; ok {
+			elems = []string{v}
+		}
+	}
+	if w, ok := pe.Index.(*syntax.Word); ok {
+		lit := w.Lit()
+		if lit == "@" || lit == "*" {
+			if pe.Length {
+				e.expanded(strconv.Itoa(len(elems)), quoted)
+				return nil
+			}
+			if lit == "@" && quoted && e.split && pe.Exp == nil && pe.Slice == nil && pe.Repl == nil {
+				for i, v := range elems {
+					if i > 0 {
+						e.end()
+					}
+					e.add(v, true)
+				}
+				return nil
+			}
+			if !quoted && e.split && pe.Exp == nil && pe.Slice == nil && pe.Repl == nil {
+				for i, v := range elems {
+					if i > 0 {
+						e.end()
+					}
+					e.expanded(v, false)
+				}
+				return nil
+			}
+			sep := " "
+			if ifs := e.sh.Vars["IFS"]; ifs != "" {
+				sep = ifs[:1]
+			}
+			e.expanded(strings.Join(elems, sep), quoted)
+			return nil
+		}
+	}
+	idx, err := e.sh.arith(ctx, pe.Index)
+	if err != nil {
+		return err
+	}
+	if idx < 0 {
+		idx = int64(len(elems)) + idx
+	}
+	val := ""
+	if idx >= 0 && idx < int64(len(elems)) {
+		val = elems[idx]
+	}
+	if pe.Length {
+		e.expanded(strconv.Itoa(utf8.RuneCountInString(val)), quoted)
+		return nil
 	}
 	e.expanded(val, quoted)
 	return nil

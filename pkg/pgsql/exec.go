@@ -27,8 +27,10 @@ const (
 )
 
 type column struct {
-	name string
-	oid  uint32
+	name     string
+	table    string // optional table/alias qualifier for JOIN resolution
+	oid      uint32
+	isSerial bool
 }
 
 // pgError is an error or notice as PostgreSQL reports it.
@@ -91,6 +93,12 @@ type Backend interface {
 	WriteFile(name string, data []byte) error
 }
 
+// PasswordSetter is optionally implemented by a Backend that records
+// role passwords set via CREATE ROLE or ALTER ROLE so later logins match them.
+type PasswordSetter interface {
+	SetRolePassword(role, password string)
+}
+
 // session is one client connection's state.
 type session struct {
 	ctx        context.Context //nolint:containedctx // the connection's context, for pg_sleep
@@ -99,26 +107,37 @@ type session struct {
 	b          Backend
 	user       string
 	database   string
+	app        string
+	curStmt    string
 	localAddr  string
 	remoteAddr string
 	pid        int
+	ssl        bool
 	inTx       bool
 	failed     bool
 }
 
 // exec runs one statement.
 func (s *session) exec(stmt string) (*result, *pgError) {
+	return s.execMode(stmt, true)
+}
+
+func (s *session) execMode(stmt string, note bool) (*result, *pgError) {
 	toks := lex(stmt)
 	if len(toks) == 0 {
 		return &result{}, nil
 	}
 	var res *result
 	var err *pgError
+	s.curStmt = stmt
 	switch verb := toks[0].text; {
 	case s.failed && verb != "rollback" && verb != "abort" && verb != "commit" && verb != "end":
 		err = sqlErr("25P02", "current transaction is aborted, commands ignored until end of transaction block")
 	default:
 		res, err = s.dispatch(stmt, toks)
+	}
+	if !note {
+		return res, err
 	}
 	switch {
 	case err != nil:
@@ -161,6 +180,15 @@ func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {
 	case "do":
 		return s.do(stmt, toks)
 	case "set":
+		if len(toks) >= 3 && toks[1].kind == tokWord && toks[1].text == "application_name" {
+			valIdx := 2
+			if valIdx < len(toks) && (toks[valIdx].text == "=" || toks[valIdx].text == "to") {
+				valIdx++
+			}
+			if valIdx < len(toks) && (toks[valIdx].kind == tokString || toks[valIdx].kind == tokWord) {
+				s.app = toks[valIdx].text
+			}
+		}
 		return &result{tag: "SET"}, nil
 	case "reset":
 		return &result{tag: "RESET"}, nil
@@ -200,8 +228,23 @@ func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {
 		s.c.mu.Unlock()
 		return &result{tag: "TRUNCATE TABLE"}, nil
 	case "update":
+		if len(toks) < 2 {
+			return nil, syntaxErr(toks[0])
+		}
+		name, _, _ := qualifiedName(toks, 1)
+		if name == "" {
+			return nil, syntaxErr(toks[1])
+		}
+		if _, err := s.lookupTable(name, toks[1].pos); err != nil {
+			return nil, err
+		}
 		return &result{tag: "UPDATE 0"}, nil
-	case "grant", "revoke", "vacuum", "analyze", "checkpoint", "listen", "unlisten", "notify", "discard", "deallocate":
+	case "vacuum":
+		if s.inTx {
+			return nil, sqlErr("25001", "VACUUM cannot run inside a transaction block")
+		}
+		return &result{tag: "VACUUM"}, nil
+	case "grant", "revoke", "analyze", "checkpoint", "listen", "unlisten", "notify", "discard", "deallocate":
 		tag := strings.ToUpper(toks[0].text)
 		if tag == "DISCARD" {
 			tag = "DISCARD ALL"
@@ -229,7 +272,7 @@ func (s *session) tableAfter(toks []token, kw string) (*table, *pgError) {
 func (s *session) lookupTable(name string, pos int) (*table, *pgError) {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	if t, ok := s.c.tables[name]; ok {
+	if t, ok := s.c.dbTables(s.database)[name]; ok {
 		return t, nil
 	}
 	return nil, relationMissing(name, pos)
@@ -262,6 +305,9 @@ func qualifiedName(toks []token, k int) (name string, catalog bool, next int) {
 func (s *session) superuser() bool {
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
+	if r, ok := s.c.roles[s.user]; ok {
+		return r.super
+	}
 	return !s.c.demoted
 }
 
@@ -324,9 +370,9 @@ func (s *session) create(stmt string, toks []token) (*result, *pgError) {
 	case "extension":
 		return s.createExtension(toks, k+1)
 	case "role", "user", "group":
-		return &result{tag: "CREATE ROLE"}, nil
+		return s.createRole(toks, k)
 	case "database":
-		return &result{tag: "CREATE DATABASE"}, nil
+		return s.createDatabase(toks, k+1)
 	case "schema", "view", "index", "sequence", "trigger", "type", "language", "server", "rule":
 		return &result{tag: "CREATE " + strings.ToUpper(toks[k].text)}, nil
 	default:
@@ -356,23 +402,25 @@ func (s *session) createTable(toks []token, k int) (*result, *pgError) {
 			if len(def) > 1 {
 				typ = def[1].text
 			}
-			t.cols = append(t.cols, column{name: def[0].text, oid: typeOID(typ)})
+			isSerial := typ == "serial" || typ == "bigserial" || typ == "smallserial"
+			t.cols = append(t.cols, column{name: def[0].text, oid: typeOID(typ), isSerial: isSerial})
 		}
 	}
 	s.c.mu.Lock()
 	defer s.c.mu.Unlock()
-	if _, ok := s.c.tables[name]; ok {
+	tbls := s.c.dbTables(s.database)
+	if _, ok := tbls[name]; ok {
 		if ifNotExists {
 			n := &pgError{Severity: "NOTICE", Code: "42P07", Message: `relation "` + name + `" already exists, skipping`}
 			return &result{tag: "CREATE TABLE", notices: []*pgError{n}}, nil
 		}
 		return nil, sqlErr("42P07", `relation "`+name+`" already exists`)
 	}
-	if len(s.c.tables) >= 256 {
-		clear(s.c.tables)
+	if len(tbls) >= 256 {
+		clear(tbls)
 		s.c.recount()
 	}
-	s.c.tables[name] = t
+	tbls[name] = t
 	return &result{tag: "CREATE TABLE"}, nil
 }
 
@@ -531,7 +579,13 @@ func (s *session) drop(toks []token) (*result, *pgError) {
 		return nil, syntaxErr(toks[0])
 	}
 	kind := toks[1].text
-	if kind != "table" {
+	switch kind {
+	case "table":
+	case "role", "user", "group":
+		return s.dropRole(toks)
+	case "database":
+		return s.dropDatabase(toks)
+	default:
 		return &result{tag: "DROP " + strings.ToUpper(kind)}, nil
 	}
 	k, ifExists := 2, false
@@ -545,8 +599,9 @@ func (s *session) drop(toks []token) (*result, *pgError) {
 			continue
 		}
 		s.c.mu.Lock()
-		_, ok := s.c.tables[name]
-		delete(s.c.tables, name)
+		tbls := s.c.dbTables(s.database)
+		_, ok := tbls[name]
+		delete(tbls, name)
 		s.c.recount()
 		s.c.mu.Unlock()
 		switch {
@@ -562,33 +617,323 @@ func (s *session) drop(toks []token) (*result, *pgError) {
 	return res, nil
 }
 
+func (s *session) createRole(toks []token, k int) (*result, *pgError) {
+	kind := toks[k].text
+	k++
+	if k >= len(toks) || (toks[k].kind != tokWord && toks[k].kind != tokIdent) {
+		return nil, syntaxErr(toks[min(k, len(toks)-1)])
+	}
+	name := toks[k].text
+	r := &pgRole{
+		name:      name,
+		connLimit: -1,
+		inherit:   true,
+		canLogin:  kind == "user",
+	}
+	pwChanged, err := applyRoleOptions(r, toks[k+1:])
+	if err != nil {
+		return nil, err
+	}
+	s.c.mu.Lock()
+	if _, ok := s.c.roles[name]; ok {
+		s.c.mu.Unlock()
+		return nil, sqlErr("42710", `role "`+name+`" already exists`)
+	}
+	if len(s.c.roles) >= 64 {
+		pg := s.c.roles["postgres"]
+		clear(s.c.roles)
+		if pg != nil {
+			s.c.roles["postgres"] = pg
+		}
+	}
+	r.oid = s.c.nextOID
+	s.c.nextOID++
+	s.c.roles[name] = r
+	pw := r.password
+	s.c.mu.Unlock()
+	if pwChanged {
+		if ps, ok := s.b.(PasswordSetter); ok {
+			ps.SetRolePassword(name, pw)
+		}
+	}
+	return &result{tag: "CREATE ROLE"}, nil
+}
+
+func (s *session) dropRole(toks []token) (*result, *pgError) {
+	k, ifExists := 2, false
+	if k+1 < len(toks) && toks[k].text == "if" && toks[k+1].text == "exists" {
+		ifExists, k = true, k+2
+	}
+	if k >= len(toks) {
+		return nil, syntaxErr(toks[len(toks)-1])
+	}
+	res := &result{tag: "DROP ROLE"}
+	for _, part := range splitTop(toks[k:], ",") {
+		if len(part) == 0 || (part[0].kind != tokWord && part[0].kind != tokIdent) {
+			continue
+		}
+		name := part[0].text
+		if name == s.user {
+			return nil, sqlErr("0A000", "current user cannot be dropped")
+		}
+		s.c.mu.Lock()
+		_, ok := s.c.roles[name]
+		if ok {
+			delete(s.c.roles, name)
+		}
+		s.c.mu.Unlock()
+		switch {
+		case ok:
+		case ifExists:
+			res.notices = append(res.notices, &pgError{Severity: "NOTICE", Code: "00000", Message: `role "` + name + `" does not exist, skipping`})
+		default:
+			return nil, sqlErr("42704", `role "`+name+`" does not exist`)
+		}
+	}
+	return res, nil
+}
+
+func (s *session) createDatabase(toks []token, k int) (*result, *pgError) {
+	if s.inTx {
+		return nil, sqlErr("25001", "CREATE DATABASE cannot run inside a transaction block")
+	}
+	if k >= len(toks) || (toks[k].kind != tokWord && toks[k].kind != tokIdent) {
+		return nil, syntaxErr(toks[min(k, len(toks)-1)])
+	}
+	name := toks[k].text
+	isTemplate, allowConn := false, true
+	for j := k + 1; j < len(toks); j++ {
+		if toks[j].kind != tokWord {
+			continue
+		}
+		nextVal := func() string {
+			n := j + 1
+			if n < len(toks) && toks[n].text == "=" {
+				n++
+			}
+			if n < len(toks) {
+				j = n
+				return strings.ToLower(toks[n].text)
+			}
+			return ""
+		}
+		switch toks[j].text {
+		case "is_template":
+			v := nextVal()
+			isTemplate = v == "true" || v == "t" || v == "1"
+		case "allow_connections":
+			v := nextVal()
+			allowConn = v != "false" && v != "f" && v != "0"
+		default:
+		}
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	for _, db := range s.c.databases {
+		if db.name == name {
+			return nil, sqlErr("42P04", `database "`+name+`" already exists`)
+		}
+	}
+	if len(s.c.databases) >= 64 {
+		var keep []*pgDB
+		for _, db := range s.c.databases {
+			if db.name == "postgres" || db.isTemplate {
+				keep = append(keep, db)
+			}
+		}
+		s.c.databases = keep
+	}
+	s.c.databases = append(s.c.databases, &pgDB{
+		name:       name,
+		oid:        s.c.nextOID,
+		isTemplate: isTemplate,
+		allowConn:  allowConn,
+	})
+	s.c.nextOID++
+	return &result{tag: "CREATE DATABASE"}, nil
+}
+
+func (s *session) dropDatabase(toks []token) (*result, *pgError) {
+	if s.inTx {
+		return nil, sqlErr("25001", "DROP DATABASE cannot run inside a transaction block")
+	}
+	k, ifExists := 2, false
+	if k+1 < len(toks) && toks[k].text == "if" && toks[k+1].text == "exists" {
+		ifExists, k = true, k+2
+	}
+	if k >= len(toks) || (toks[k].kind != tokWord && toks[k].kind != tokIdent) {
+		return nil, syntaxErr(toks[min(k, len(toks)-1)])
+	}
+	name := toks[k].text
+	if name == s.database {
+		return nil, sqlErr("55006", "cannot drop the currently open database")
+	}
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	idx := -1
+	for i, db := range s.c.databases {
+		if db.name == name {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		if ifExists {
+			n := &pgError{Severity: "NOTICE", Code: "00000", Message: `database "` + name + `" does not exist, skipping`}
+			return &result{tag: "DROP DATABASE", notices: []*pgError{n}}, nil
+		}
+		return nil, sqlErr("3D000", `database "`+name+`" does not exist`)
+	}
+	if s.c.databases[idx].isTemplate {
+		return nil, sqlErr("55000", "cannot drop a template database")
+	}
+	s.c.databases = slices.Delete(s.c.databases, idx, idx+1)
+	delete(s.c.tables, name)
+	s.c.recount()
+	return &result{tag: "DROP DATABASE"}, nil
+}
+
+func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
+	for j := 0; j < len(opts); j++ {
+		if opts[j].kind != tokWord {
+			continue
+		}
+		switch opts[j].text {
+		case "superuser":
+			r.super = true
+		case "nosuperuser":
+			r.super = false
+		case "createdb":
+			r.createDB = true
+		case "nocreatedb":
+			r.createDB = false
+		case "createrole":
+			r.createRole = true
+		case "nocreaterole":
+			r.createRole = false
+		case "inherit":
+			r.inherit = true
+		case "noinherit":
+			r.inherit = false
+		case "login":
+			r.canLogin = true
+		case "nologin":
+			r.canLogin = false
+		case "replication":
+			r.replication = true
+		case "noreplication":
+			r.replication = false
+		case "bypassrls":
+			r.bypassRLS = true
+		case "nobypassrls":
+			r.bypassRLS = false
+		case "password":
+			if j+1 >= len(opts) {
+				return false, syntaxErr(opts[j])
+			}
+			j++
+			switch {
+			case opts[j].kind == tokWord && opts[j].text == "null":
+				r.password = ""
+				r.hasPassword = false
+			case opts[j].kind == tokString:
+				r.password = opts[j].text
+				r.hasPassword = true
+				pwChanged = true
+			default:
+				return false, syntaxErr(opts[j])
+			}
+		case "connection":
+			if j+2 < len(opts) && opts[j+1].text == "limit" {
+				j += 2
+				sign := 1
+				if opts[j].text == "-" && j+1 < len(opts) {
+					sign = -1
+					j++
+				}
+				if n, convErr := strconv.Atoi(opts[j].text); convErr == nil {
+					r.connLimit = sign * n
+				}
+			}
+		case "valid":
+			if j+2 < len(opts) && opts[j+1].text == "until" {
+				j += 2
+				if opts[j].kind == tokString {
+					v := opts[j].text
+					r.validUntil = &v
+				}
+			}
+		default:
+		}
+	}
+	return pwChanged, nil
+}
+
 func (s *session) alter(toks []token) (*result, *pgError) {
 	if len(toks) < 3 {
 		return nil, syntaxErr(toks[len(toks)-1])
 	}
 	switch toks[1].text {
-	case "user", "role":
+	case "user", "role", "group":
 	case "system":
 		return &result{tag: "ALTER SYSTEM"}, nil
 	default:
 		return &result{tag: "ALTER " + strings.ToUpper(toks[1].text)}, nil
 	}
 	role := toks[2].text
-	if slices.Contains([]string{"current_user", "session_user", "current_role"}, role) {
+	if toks[2].kind == tokWord && slices.Contains([]string{"current_user", "session_user", "current_role"}, role) {
 		role = s.user
 	}
-	if role != "postgres" {
+	s.c.mu.Lock()
+	r, ok := s.c.roles[role]
+	if !ok {
+		s.c.mu.Unlock()
 		return nil, sqlErr("42704", `role "`+role+`" does not exist`)
 	}
-	for _, t := range toks[3:] {
-		switch t.text {
-		case "nosuperuser":
-			s.c.mu.Lock()
-			s.c.demoted = true
+	if len(toks) >= 4 && toks[3].kind == tokWord && (toks[3].text == "set" || toks[3].text == "reset") {
+		s.c.mu.Unlock()
+		return &result{tag: "ALTER ROLE"}, nil
+	}
+	for j, t := range toks[3:] {
+		if t.kind != tokWord || t.text != "rename" {
+			continue
+		}
+		if role == s.user {
 			s.c.mu.Unlock()
-		case "rename":
 			return nil, sqlErr("0A000", "session user cannot be renamed")
-		default:
+		}
+		targetIdx := 3 + j + 1
+		if targetIdx < len(toks) && toks[targetIdx].text == "to" {
+			targetIdx++
+		}
+		if targetIdx >= len(toks) || (toks[targetIdx].kind != tokWord && toks[targetIdx].kind != tokIdent) {
+			s.c.mu.Unlock()
+			return nil, syntaxErr(toks[len(toks)-1])
+		}
+		newName := toks[targetIdx].text
+		if _, exists := s.c.roles[newName]; exists {
+			s.c.mu.Unlock()
+			return nil, sqlErr("42710", `role "`+newName+`" already exists`)
+		}
+		delete(s.c.roles, role)
+		r.name = newName
+		s.c.roles[newName] = r
+		s.c.mu.Unlock()
+		return &result{tag: "ALTER ROLE"}, nil
+	}
+	pwChanged, err := applyRoleOptions(r, toks[3:])
+	if err != nil {
+		s.c.mu.Unlock()
+		return nil, err
+	}
+	if role == "postgres" {
+		s.c.demoted = !r.super
+	}
+	pw := r.password
+	s.c.mu.Unlock()
+	if pwChanged {
+		if ps, ok := s.b.(PasswordSetter); ok {
+			ps.SetRolePassword(role, pw)
 		}
 	}
 	return &result{tag: "ALTER ROLE"}, nil
@@ -598,11 +943,36 @@ func (s *session) insert(toks []token) (*result, *pgError) {
 	if len(toks) < 3 || toks[1].text != "into" {
 		return nil, syntaxErr(toks[min(1, len(toks)-1)])
 	}
-	t, err := s.lookupTable(toks[2].text, toks[2].pos)
+	tname, _, k := qualifiedName(toks, 2)
+	if tname == "" {
+		return nil, syntaxErr(toks[2])
+	}
+	t, err := s.lookupTable(tname, toks[2].pos)
 	if err != nil {
 		return nil, err
 	}
-	k := 3
+	var targetCols []int
+	if k < len(toks) && toks[k].text == "(" {
+		end := matching(toks, k)
+		for _, part := range splitTop(toks[k+1:end], ",") {
+			if len(part) == 0 {
+				continue
+			}
+			cname := part[0].text
+			colIdx := -1
+			for ci, c := range t.cols {
+				if c.name == cname {
+					colIdx = ci
+					break
+				}
+			}
+			if colIdx < 0 {
+				return nil, sqlErr("42703", `column "`+cname+`" of relation "`+t.name+`" does not exist`)
+			}
+			targetCols = append(targetCols, colIdx)
+		}
+		k = min(end+1, len(toks))
+	}
 	for k < len(toks) && toks[k].text != "values" {
 		if toks[k].text == "select" {
 			return &result{tag: "INSERT 0 0"}, nil
@@ -614,21 +984,42 @@ func (s *session) insert(toks []token) (*result, *pgError) {
 		if toks[k].text != "(" {
 			continue
 		}
-		var row []*string
+		var vals []*string
 		for _, part := range splitTop(toks[k+1:], ",") {
 			v, err := s.eval(part, nil, nil)
 			if err != nil {
 				return nil, err
 			}
-			row = append(row, v.v)
+			vals = append(vals, v.v)
 		}
-		if len(row) > len(t.cols) {
+		limit := len(t.cols)
+		if len(targetCols) > 0 {
+			limit = len(targetCols)
+		}
+		if len(vals) > limit {
 			return nil, sqlErr("42601", "INSERT has more expressions than target columns")
 		}
-		for len(row) < len(t.cols) {
-			row = append(row, nil)
+		row := make([]*string, len(t.cols))
+		assigned := make([]bool, len(t.cols))
+		if len(targetCols) > 0 {
+			for vi, v := range vals {
+				ci := targetCols[vi]
+				row[ci] = v
+				assigned[ci] = true
+			}
+		} else {
+			for vi, v := range vals {
+				row[vi] = v
+				assigned[vi] = true
+			}
 		}
 		s.c.mu.Lock()
+		for ci, col := range t.cols {
+			if !assigned[ci] && col.isSerial {
+				t.nextSeq++
+				row[ci] = new(strconv.FormatInt(t.nextSeq, 10))
+			}
+		}
 		fits := s.c.reserve(rowBytes(row))
 		if fits {
 			t.rows = append(t.rows, row)
@@ -698,7 +1089,7 @@ func (s *session) show(toks []token) (*result, *pgError) {
 	name += nameSb672.String()
 	settings := s.settings()
 	if name == "all" {
-		res := &result{tag: "SHOW", cols: []column{{"name", oidText}, {"setting", oidText}, {"description", oidText}}}
+		res := &result{tag: "SHOW", cols: []column{{name: "name", oid: oidText}, {name: "setting", oid: oidText}, {name: "description", oid: oidText}}}
 		for _, k := range slices.Sorted(maps.Keys(settings)) {
 			res.rows = append(res.rows, []*string{new(k), new(settings[k]), new("")})
 		}
@@ -708,7 +1099,7 @@ func (s *session) show(toks []token) (*result, *pgError) {
 	if !ok {
 		return nil, sqlErr("42704", `unrecognized configuration parameter "`+name+`"`)
 	}
-	return &result{tag: "SHOW", cols: []column{{name, oidText}}, rows: [][]*string{{new(v)}}}, nil
+	return &result{tag: "SHOW", cols: []column{{name: name, oid: oidText}}, rows: [][]*string{{new(v)}}}, nil
 }
 
 // pgTime formats t as a timestamptz in the server's time zone (UTC).
@@ -717,6 +1108,9 @@ func pgTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000
 // settings are the server's settings as this session sees them.
 func (s *session) settings() map[string]string {
 	m := s.in.settings()
+	if s.ssl {
+		m["ssl"] = "on"
+	}
 	if !s.superuser() {
 		m["is_superuser"] = "off"
 	}

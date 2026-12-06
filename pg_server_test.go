@@ -170,3 +170,90 @@ func TestPGDecoy(t *testing.T) {
 		t.Errorf("no SQL transcript among %d sessions; last = %q", len(sessions), transcript)
 	}
 }
+
+func dialPGAs(t *testing.T, addr, user, database, password string) (c *pgConn, errs []string) {
+	t.Helper()
+	nc, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nc.Close() })                     //nolint:errcheck // test cleanup
+	_ = nc.SetDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck // a test bound
+	c = &pgConn{t: t, nc: nc, r: bufio.NewReader(nc)}
+	body := binary.BigEndian.AppendUint32(nil, 3<<16)
+	body = append(body, "user\x00"+user+"\x00database\x00"+database+"\x00application_name\x00psql\x00\x00"...)
+	if _, err := nc.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body)+4)), body...)); err != nil {
+		t.Fatal(err)
+	}
+	var hdr [9]byte
+	if _, err := io.ReadFull(c.r, hdr[:]); err != nil || hdr[0] != 'R' || binary.BigEndian.Uint32(hdr[5:]) != 3 {
+		t.Fatalf("auth request = %v, %v", hdr, err)
+	}
+	c.send('p', password+"\x00")
+	_, errs = c.reply()
+	return c, errs
+}
+
+// TestPGDecoyRolePasswordAndDatabase checks end-to-end persistence through
+// holodeck when a bot creates a backdoor role, rotates postgres's password,
+// and creates a new database to reconnect to.
+func TestPGDecoyRolePasswordAndDatabase(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	persona, err := ubuntuamd64.New(nil, ubuntuamd64.Config{Hostname: "ml-node-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := holodeck.New(holodeck.Config{Store: st, Env: persona, AuthBehavior: holodeck.AuthSecond})
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startPGDecoy(ctx, h, "", 0, ln, nil)
+	addr := ln.Addr().String()
+
+	c, errs := dialPGAs(t, addr, "postgres", "postgres", "initialpw")
+	if len(errs) > 0 {
+		t.Fatalf("initial login errors = %q", errs)
+	}
+	for _, q := range []string{
+		`CREATE ROLE "postgres " WITH SUPERUSER LOGIN PASSWORD 'backdoorpw'`,
+		`ALTER USER postgres WITH PASSWORD 'rotatedpw'`,
+		`CREATE DATABASE readme_to_recover TEMPLATE template0`,
+	} {
+		c.send('Q', q+"\x00")
+		if _, errs := c.reply(); len(errs) > 0 {
+			t.Fatalf("%s: %q", q, errs)
+		}
+	}
+	c.send('X', "")
+	_ = c.nc.Close() //nolint:errcheck // done
+
+	if _, errs := dialPGAs(t, addr, "postgres", "postgres", "initialpw"); len(errs) == 0 {
+		t.Fatal("old postgres password still accepted after ALTER USER")
+	}
+	if cNew, errs := dialPGAs(t, addr, "postgres", "postgres", "rotatedpw"); len(errs) > 0 {
+		t.Fatalf("rotated postgres password rejected: %q", errs)
+	} else {
+		cNew.send('X', "")
+	}
+	cBackdoor, errs := dialPGAs(t, addr, "postgres ", "readme_to_recover", "backdoorpw")
+	if len(errs) > 0 {
+		t.Fatalf("backdoor role login to created DB rejected: %q", errs)
+	}
+	cBackdoor.send('Q', "SELECT current_user, current_database()\x00")
+	if vals, errs := cBackdoor.reply(); len(errs) > 0 || len(vals) == 0 || vals[0] != "postgres " {
+		t.Errorf("backdoor query = %q errs=%q", vals, errs)
+	}
+	cBackdoor.send('X', "")
+	_ = cBackdoor.nc.Close() //nolint:errcheck // done
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if sessions, err := st.ListSessions(ctx, 10); err == nil && len(sessions) >= 2 {
+			break
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -493,5 +494,27 @@ func TestWindows11DynamicUserIdentity(t *testing.T) {
 			!strings.Contains(line, `WORKSTATION-01\claude`) {
 			t.Errorf("user proc not owned by WORKSTATION-01\\claude: %q", line)
 		}
+	}
+}
+
+func TestWindows11InteractiveCRSeparatedCommands(t *testing.T) {
+	e, fsys := newTestFS(t)
+	var outBuf bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{
+		Reader: strings.NewReader("hostname\rver\rexit\r"),
+		Writer: &outBuf,
+	}
+	var cmds []string
+	e.RunInteractive(context.Background(), fsys, "/C/Users/Administrator", rw, nil, func(cmd, _ string, _ int) {
+		cmds = append(cmds, cmd)
+	})
+	if len(cmds) != 3 || cmds[0] != "hostname" || cmds[1] != "ver" || cmds[2] != "exit" {
+		t.Errorf("CR-separated interactive commands = %q, want [hostname ver exit]", cmds)
+	}
+	if !strings.Contains(outBuf.String(), "Microsoft Windows [Version") {
+		t.Errorf("interactive CR session missing ver output:\n%s", outBuf.String())
 	}
 }

@@ -34,7 +34,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.Sh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -608,6 +608,9 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	if !debianriscv.CheckTopTTY(p) {
+		return 1
+	}
 	rows := e.procList(p)
 	p.Printf("top - %s up 68 days, 11:04,  1 user,  load average: 0.06, 0.08, 0.07\n", time.Now().In(pyongyangZone).Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)

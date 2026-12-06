@@ -310,4 +310,19 @@ func TestFreeBSDLoginBannerMOTDAndDynamicIdentity(t *testing.T) {
 			t.Errorf("%s code=%d out=%q, want claude and 192.168.50.2", cmd, code, out)
 		}
 	}
+
+	// nproc and ping run natively on FreeBSD 15.1 without falling through to LLM,
+	// and nologin system accounts do not leak SHELL=/usr/sbin/nologin.
+	if out, errOut, code := runShell(t, e, "root", "nproc"); code != 0 || out != "8\n" || errOut != "" {
+		t.Errorf("nproc => code=%d out=%q err=%q, want 8", code, out, errOut)
+	}
+	if out, errOut, code := runShell(t, e, "root", "nproc --ignore=2"); code != 0 || out != "6\n" || errOut != "" {
+		t.Errorf("nproc --ignore=2 => code=%d out=%q err=%q, want 6", code, out, errOut)
+	}
+	if out, errOut, code := runShell(t, e, "root", "ping -c 1 127.0.0.1"); code != 0 || !strings.Contains(out, "PING 127.0.0.1") {
+		t.Errorf("ping => code=%d out=%q err=%q", code, out, errOut)
+	}
+	if shEnv := e.InitialEnv("daemon")["SHELL"]; shEnv != "/bin/sh" {
+		t.Errorf("InitialEnv(daemon)[SHELL] = %q, want /bin/sh", shEnv)
+	}
 }

@@ -327,6 +327,7 @@ func (h *Holodeck) runTelnetSession(
 	}
 
 	defer func() {
+		h.clearActiveCmd(sess.RemoteIP, sess.SID)
 		sess.EndTime = time.Now().UTC()
 		rx := rw.rxBytes.Load()
 		tx := rw.txBytes.Load()
@@ -369,6 +370,7 @@ func (h *Holodeck) runTelnetSession(
 		h.notifyCommand(sess, cmd)
 	}
 	onCmd := func(cmd, output string, exitCode int) {
+		h.clearActiveCmd(sess.RemoteIP, sess.SID)
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
@@ -382,7 +384,7 @@ func (h *Holodeck) runTelnetSession(
 		_ = tconn.SetServerEcho(echoes) //nolint:errcheck // best-effort echo negotiation
 		fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 		fsys.SetMeta(env.MetaService, "telnet")
-		motd := renderLoginBanner(curEnv, fsys, home, true)
+		motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
 		if motd != "" {
 			_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 		}
@@ -433,7 +435,7 @@ func (h *Holodeck) runTelnetSession(
 	}
 
 	curEnv.LoginDelay(ctx, true)
-	motd := renderLoginBanner(curEnv, fsys, home, true)
+	motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
 	if motd != "" {
 		_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 	}

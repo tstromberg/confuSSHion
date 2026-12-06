@@ -495,10 +495,11 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
-		"ss", "netstat", "systemctl", "journalctl", "systemd-detect-virt",
+		"ss", "netstat", "ping", "ping6", "lsof", "fuser",
+		"systemctl", "journalctl", "hostnamectl", "timedatectl", "loginctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache",
 		"passwd", "gpasswd", "su", "sudo",
-		"wget", "curl", "scp", "ssh", "telnet", "nc",
+		"python3", "perl", "wget", "curl", "scp", "ssh", "telnet", "nc",
 	}
 	for _, name := range usrBinTools {
 		p := "/usr/bin/" + name

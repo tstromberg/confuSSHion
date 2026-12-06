@@ -365,6 +365,7 @@ type personaRotator struct {
 	srv          *ssh.Server
 	sshState     *sshPersonaState
 	telnetSrv    *telnetServer
+	webDecoy     *webDecoy
 	shipper      *ingest.Shipper
 	loader       personaLoaderFunc
 	now          func() time.Time
@@ -499,8 +500,11 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 			log.Printf("sync telnet listener on rotation to %s: %v", info.Name, syncErr)
 		}
 	}
+	if r.webDecoy != nil {
+		r.webDecoy.syncPersona(ctx, nextPersona)
+	}
 	if r.shipper != nil {
-		r.shipper.SetIdentity(info.Hostname, info.OSDisplayName, info.Arch)
+		r.shipper.SetPersona(info.Name, info.Hostname, info.OSDisplayName, info.Arch, r.telnetSrv.activePort(nextPersona))
 	}
 	disconnected := r.sshState.disconnectAll()
 	if r.deck != nil {

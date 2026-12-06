@@ -2,6 +2,7 @@ package astralinux
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -34,7 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.Sh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -281,19 +282,21 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	p.Printf("Architecture:             x86_64\n")
-	p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
-	p.Printf("  Byte Order:             Little Endian\n")
-	p.Printf("CPU(s):                   %d\n", cpuCores)
-	p.Printf("  On-line CPU(s) list:    0-%d\n", cpuCores-1)
-	p.Printf("Vendor ID:                GenuineIntel\n")
-	p.Printf("  Model name:             %s\n", cpuModelName)
-	p.Printf("    CPU family:           6\n")
-	p.Printf("    Model:                106\n")
-	p.Printf("    Thread(s) per core:   1\n")
-	p.Printf("    Core(s) per socket:   %d\n", cpuCores)
-	p.Printf("    Socket(s):            1\n")
-	p.Printf("    BogoMIPS:             4200.00\n")
+	debianriscv.PrintLscpu(p, []string{
+		"Architecture:             x86_64",
+		"  CPU op-mode(s):         32-bit, 64-bit",
+		"  Byte Order:             Little Endian",
+		fmt.Sprintf("CPU(s):                   %d", cpuCores),
+		fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
+		"Vendor ID:                GenuineIntel",
+		fmt.Sprintf("  Model name:             %s", cpuModelName),
+		"    CPU family:           6",
+		"    Model:                106",
+		"    Thread(s) per core:   1",
+		fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
+		"    Socket(s):            1",
+		"    BogoMIPS:             4200.00",
+	})
 	return 0
 }
 
@@ -657,6 +660,9 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	if !debianriscv.CheckTopTTY(p) {
+		return 1
+	}
 	rows := e.procList(p)
 	p.Printf("top - %s up 34 days,  1 user,  load average: 0.10, 0.13, 0.11\n", time.Now().In(mskZone).Format("15:04:05"))
 	p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)

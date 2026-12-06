@@ -448,7 +448,7 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 		t.Fatalf("GET /s/%s => %d", id1, rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"2 logins", `title="reconnect #2, `, "Merged SSH Logins (2)", "ss-1", "ss-2"} {
+	for _, want := range []string{"2 logins", `title="reconnect #2, `, "── reconnect #2 · ", "Merged SSH Logins (2)", "ss-1", "ss-2"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("session HTML missing %q", want)
 		}
@@ -459,6 +459,13 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 	h.ServeHTTP(recTxt, httptest.NewRequest(http.MethodGet, "/s/"+id1+".txt", http.NoBody))
 	if recTxt.Code != http.StatusOK || !strings.Contains(recTxt.Body.String(), "2 logins") || !strings.Contains(recTxt.Body.String(), "--- reconnect #2") {
 		t.Errorf("unexpected .txt dump: status=%d body=%s", recTxt.Code, recTxt.Body.String())
+	}
+
+	// Asciicast .cast export includes reconnect marker between merged logins.
+	recCast := httptest.NewRecorder()
+	h.ServeHTTP(recCast, httptest.NewRequest(http.MethodGet, "/s/"+id1+".cast", http.NoBody))
+	if recCast.Code != http.StatusOK || !strings.Contains(recCast.Body.String(), "--- reconnect #2 (") {
+		t.Errorf("unexpected .cast dump: status=%d body=%s", recCast.Code, recCast.Body.String())
 	}
 
 	// Visiting absorbed legacy child ID redirects to canonical supersession URL.
@@ -929,5 +936,162 @@ func TestFrontPageMoreShowsThumbnails(t *testing.T) {
 	}
 	if strings.Contains(wAll.Body.String(), `more &rarr;`) {
 		t.Errorf("GET / showed dead more link when all sessions fit on page 1")
+	}
+}
+
+func TestHostsOnlineCheckinsAndConnectButtons(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	// Seed an offline host so we can verify both online and offline rendering + ?online=1 filter.
+	oldTS := time.Now().UTC().Add(-2 * time.Hour)
+	if _, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "sensor-offline", SID: "off-1", Env: "haiku", Hostname: "shredder",
+		OS: "Haiku R1/beta5", Arch: "x86_64", User: "user", RemoteIP: "203.0.113.5",
+		LocalAddr: "10.0.0.5:22", StartTime: oldTS, EndTime: oldTS.Add(time.Second),
+	}); err != nil {
+		t.Fatalf("ingest offline session: %v", err)
+	}
+
+	srv, err := New(Config{
+		Store:  st,
+		Tokens: map[string]string{"tok-live": "sensor-live", "tok-v6": "sensor-v6"},
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	// Unauthenticated checkin must be rejected.
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/v1/ingest/checkin", strings.NewReader(`{"env":"ultrix","hostname":"ds5000-01"}`))
+	wUnauth := httptest.NewRecorder()
+	h.ServeHTTP(wUnauth, reqUnauth)
+	if wUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth checkin status = %d, want 401", wUnauth.Code)
+	}
+
+	// Authenticated checkin behind loopback reverse proxy infers IP from X-Forwarded-For.
+	postCheckin := func(tok string, payload ingest.Checkin, remoteAddr, xff string) {
+		t.Helper()
+		raw, mErr := json.Marshal(payload)
+		if mErr != nil {
+			t.Fatalf("marshal checkin: %v", mErr)
+		}
+		var gz bytes.Buffer
+		gzw := gzip.NewWriter(&gz)
+		if _, wErr := gzw.Write(raw); wErr != nil {
+			t.Fatalf("gzip checkin: %v", wErr)
+		}
+		if cErr := gzw.Close(); cErr != nil {
+			t.Fatalf("close gzip: %v", cErr)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ingest/checkin", &gz)
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Encoding", "gzip")
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("POST checkin => %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	postCheckin("tok-live", ingest.Checkin{
+		Env:        "ultrix",
+		Hostname:   "ds5000-01",
+		OS:         "DEC ULTRIX V4.5",
+		Arch:       "mips",
+		SSHPort:    22,
+		TelnetPort: 23,
+	}, "127.0.0.1:45678", "198.51.100.44, 10.0.0.1")
+
+	postCheckin("tok-v6", ingest.Checkin{
+		Env:        "arcaos",
+		Hostname:   "warpgw01",
+		OS:         "ArcaOS 5.1.2",
+		Arch:       "i386",
+		PublicHost: "2001:db8::9",
+		SSHPort:    2222,
+		TelnetPort: 2323,
+	}, "127.0.0.1:45679", "")
+
+	// GET /hosts shows online count, online badges, SSH & Telnet connect links, and offline host after online ones.
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/hosts", http.NoBody))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /hosts => %d", w.Code)
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		"2 online",
+		`class="online-badge"`,
+		`href="ssh://198.51.100.44"`,
+		`href="telnet://198.51.100.44"`,
+		`title="ssh 198.51.100.44"`,
+		`title="telnet 198.51.100.44"`,
+		`href="ssh://[2001:db8::9]:2222"`,
+		`href="telnet://[2001:db8::9]:2323"`,
+		`SSH :2222`,
+		`Telnet :2323`,
+		"shredder",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /hosts missing %q", want)
+		}
+	}
+	if strings.Index(body, "ds5000-01") > strings.Index(body, "shredder") {
+		t.Errorf("expected online host ds5000-01 to appear before offline host shredder")
+	}
+
+	// GET /hosts?online=1 hides offline hosts.
+	wOnline := httptest.NewRecorder()
+	h.ServeHTTP(wOnline, httptest.NewRequest(http.MethodGet, "/hosts?online=1", http.NoBody))
+	if wOnline.Code != http.StatusOK {
+		t.Fatalf("GET /hosts?online=1 => %d", wOnline.Code)
+	}
+	onlineBody := wOnline.Body.String()
+	if !strings.Contains(onlineBody, "ds5000-01") || strings.Contains(onlineBody, "shredder") {
+		t.Errorf("GET /hosts?online=1 should include ds5000-01 and exclude offline shredder")
+	}
+
+	// GET /host/ds5000-01/ultrix renders online badge and CONNECT section with SSH + Telnet links.
+	wHost := httptest.NewRecorder()
+	h.ServeHTTP(wHost, httptest.NewRequest(http.MethodGet, "/host/ds5000-01/ultrix", http.NoBody))
+	if wHost.Code != http.StatusOK {
+		t.Fatalf("GET /host/ds5000-01/ultrix => %d", wHost.Code)
+	}
+	hostBody := wHost.Body.String()
+	for _, want := range []string{
+		`class="online-badge"`,
+		`<h2>CONNECT</h2>`,
+		`href="ssh://198.51.100.44"`,
+		`href="telnet://198.51.100.44"`,
+		`<code>ssh 198.51.100.44</code>`,
+		`<code>telnet 198.51.100.44</code>`,
+	} {
+		if !strings.Contains(hostBody, want) {
+			t.Errorf("GET /host/ds5000-01/ultrix missing %q", want)
+		}
+	}
+
+	// Strict URI sanitization blocks injection attempts and invalid hosts.
+	for _, bad := range []string{"", "0.0.0.0", "javascript:alert(1)", "evil.com/path", "user@host", "bad host", "-leading.example"} {
+		if got := connectURI("ssh", bad, 22, 22); got != "" {
+			t.Errorf("connectURI(%q) = %q, want empty", bad, got)
+		}
+	}
+	if got := connectURI("ssh", "honeypot.atomdrift.org", 22, 22); got != "ssh://honeypot.atomdrift.org" {
+		t.Errorf("connectURI hostname = %q, want ssh://honeypot.atomdrift.org", got)
 	}
 }

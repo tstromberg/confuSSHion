@@ -1,7 +1,6 @@
 package windows11
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -75,7 +74,7 @@ func (e *Env) RunInteractive(
 	sess := e.newCmdSession(fsys, home, onStart)
 	wprintf(rw, "Microsoft Windows [Version %s]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\r\n", winVersionFull)
 
-	reader := bufio.NewReader(rw)
+	reader := env.NewLineReader(rw)
 	for !sess.exited {
 		select {
 		case <-ctx.Done():
@@ -83,7 +82,7 @@ func (e *Env) RunInteractive(
 		default:
 		}
 		_, _ = fmt.Fprintf(rw, "%s>", vfsToWin(sess.cwd)) //nolint:errcheck // best-effort prompt
-		line, err := reader.ReadString('\n')
+		line, err := reader.ReadLine()
 		if err != nil && line == "" {
 			return sess.last
 		}

@@ -144,6 +144,7 @@ type Shell struct {
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
 	Vars           map[string]string
+	Arrays         map[string][]string
 	Export         map[string]bool
 	funcs          map[string]*syntax.Stmt
 	procs          *procs
@@ -160,12 +161,16 @@ type Shell struct {
 	LastBG         int
 	Umask          int
 
-	steps  int
-	depth  int
-	brk    int // enclosing loops still to break out of
-	cont   int // enclosing loops still to continue
-	Exited bool
-	ret    bool
+	steps        int
+	depth        int
+	brk          int // enclosing loops still to break out of
+	cont         int // enclosing loops still to continue
+	Exited       bool
+	ret          bool
+	ttyOut       io.Writer           // unwrapped terminal stdout saved by RunInteractive
+	ttyErr       io.Writer           // unwrapped terminal stderr saved by RunInteractive
+	promptFn     func(*Shell) string // prompt function saved by RunInteractive for nested bash
+	flushCommand func()              // flushes parent OnCommand before entering a nested interactive shell
 }
 
 // New returns a bash shell with process ID pid, running in dir with env, which
@@ -179,7 +184,21 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 	dialect := DialectBash
 	if shPath := vars["SHELL"]; shPath != "" {
 		base := path.Base(shPath)
-		if base != "" && base != "." && base != "/" {
+		if base == "nologin" || base == "false" || base == "true" || base == "sync" {
+			// System accounts (e.g. daemon, www, nobody) have /usr/sbin/nologin
+			// or /bin/false in /etc/passwd; never leak "nologin:" as $0.
+			if hasBusyBox(fsys) {
+				shellName = "sh"
+				dialect = DialectBusyBox
+			} else if fsys != nil {
+				if _, err := fsys.Stat("/bin/bash"); err != nil {
+					if _, err2 := fsys.Stat("/usr/bin/bash"); err2 != nil {
+						shellName = "sh"
+						dialect = DialectPOSIX
+					}
+				}
+			}
+		} else if base != "" && base != "." && base != "/" {
 			shellName = base
 			switch {
 			case base == "bash":
@@ -197,6 +216,7 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		FS:      fsys,
 		Dir:     dir,
 		Vars:    vars,
+		Arrays:  make(map[string][]string),
 		Export:  make(map[string]bool),
 		funcs:   make(map[string]*syntax.Stmt),
 		procs:   &procs{next: pid + 1},
@@ -259,16 +279,22 @@ func (s *Shell) fork() int {
 func (s *Shell) sub(process bool) *Shell {
 	c := *s
 	c.Vars = maps.Clone(s.Vars)
+	c.Arrays = make(map[string][]string, len(s.Arrays))
+	for k, v := range s.Arrays {
+		c.Arrays[k] = slices.Clone(v)
+	}
 	c.Export = maps.Clone(s.Export)
 	c.funcs = maps.Clone(s.funcs)
 	c.Params = slices.Clone(s.Params)
 	c.localScopes = nil
 	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
+	c.flushCommand = nil
 	if process {
 		if c.Aliases != nil {
 			c.Aliases = make(map[string]string)
 		}
 		maps.DeleteFunc(c.Vars, func(k, _ string) bool { return !s.Export[k] && k != "IFS" })
+		clear(c.Arrays)
 		clear(c.funcs)
 		c.TTY = nil
 		c.PID = s.fork()
@@ -344,6 +370,8 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		s.Stdout = tt
 		s.Stderr = tt
 	}
+	s.ttyOut, s.ttyErr = s.Stdout, s.Stderr
+	s.promptFn = prompt
 	// Interactive commands reading stdin (e.g. `cat > file`, `wc`, `sha256sum`)
 	// must read through s.TTY so Ctrl-C / Ctrl-D return io.EOF instead of
 	// blocking forever on raw SSH channel bytes.
@@ -373,7 +401,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			if errors.Is(err, io.EOF) {
 				if pending.Len() > 0 {
 					s.Run(ctx, pending.String())
-				} else if s.Dialect == DialectBash {
+				} else if s.Dialect == DialectBash && s.depth == 0 {
 					printf(s.Stdout, "logout\n")
 				}
 			}
@@ -400,14 +428,22 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		}
 		origOut, origErr := s.Stdout, s.Stderr
 		var capBuf limitedBuffer
+		flushed := false
 		if s.OnCommand != nil {
 			capBuf.max = maxCaptureBytes
 			s.Stdout = io.MultiWriter(origOut, &capBuf)
 			s.Stderr = io.MultiWriter(origErr, &capBuf)
+			s.flushCommand = func() {
+				if !flushed {
+					flushed = true
+					s.OnCommand(trimmed, capBuf.String(), 0)
+				}
+			}
 		}
 		s.Run(ctx, full)
+		s.flushCommand = nil
 		s.Stdout, s.Stderr = origOut, origErr
-		if s.OnCommand != nil {
+		if s.OnCommand != nil && !flushed {
 			s.OnCommand(trimmed, capBuf.String(), s.Status)
 		}
 	}
@@ -422,7 +458,9 @@ func (s *Shell) loadHistory() {
 	if home == "" {
 		return
 	}
-	data, err := s.FS.ReadFile(path.Join(home, ".bash_history"))
+	quietFS := *s.FS
+	quietFS.SkipSampleHooks = true
+	data, err := quietFS.ReadFile(path.Join(home, ".bash_history"))
 	if err != nil {
 		return
 	}
@@ -723,7 +761,10 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 		hasArgs = true
 		name := assign.Name.Value
 		if assign.Array != nil {
-			s.unsupported("array_assign", source(assign))
+			if err := s.assignArray(ctx, name, assign.Array, assign.Append); err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
 			continue
 		}
 		var val string
@@ -945,8 +986,15 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 	}
 	vars := make(map[string]string, len(c.Assigns))
 	for _, assign := range c.Assigns {
-		if assign.Name == nil || assign.Array != nil {
+		if assign.Name == nil {
 			s.unsupported("array_assign", source(assign))
+			continue
+		}
+		if assign.Array != nil {
+			if err := s.assignArray(ctx, assign.Name.Value, assign.Array, assign.Append); err != nil {
+				s.errorf(f.err, "%v", err)
+				return 1
+			}
 			continue
 		}
 		v, err := s.literal(ctx, assign.Value)
@@ -1260,8 +1308,30 @@ func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
 		}
 		src = trimBinaryPayload(data)
 		c.Params = slices.Clone(args)
-	case p.Terminal():
-		return 0 // an interactive child shell is indistinguishable from this one
+	case p.Terminal() && p.Stdin == p.Sh.Stdin:
+		if p.Sh.flushCommand != nil {
+			p.Sh.flushCommand()
+		}
+		c.TTY = p.Sh.TTY
+		if p.Sh.ttyOut != nil {
+			c.Stdout = p.Sh.ttyOut
+		}
+		if p.Sh.ttyErr != nil {
+			c.Stderr = p.Sh.ttyErr
+		}
+		childPrompt := func(cur *Shell) string {
+			if v := cur.Vars["PS1"]; v != "" {
+				return v
+			}
+			if dialect == DialectBash && p.Sh.promptFn != nil {
+				return p.Sh.promptFn(cur)
+			}
+			if cur.FS != nil && cur.FS.User == "root" {
+				return "# "
+			}
+			return "$ "
+		}
+		return c.RunInteractive(ctx, nil, childPrompt)
 	default:
 		data, err := io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
 		if err != nil {
@@ -1296,6 +1366,51 @@ func (s *Shell) setVar(name, val string) {
 		val = val[:maxVarBytes]
 	}
 	s.Vars[name] = val
+}
+
+func (s *Shell) assignArray(ctx context.Context, name string, arr *syntax.ArrayExpr, appendElems bool) error {
+	if s.Arrays == nil {
+		s.Arrays = make(map[string][]string)
+	}
+	var elems []string
+	if appendElems {
+		elems = slices.Clone(s.Arrays[name])
+	}
+	for _, elem := range arr.Elems {
+		if elem.Value == nil {
+			continue
+		}
+		if elem.Index != nil {
+			idx, err := s.arith(ctx, elem.Index)
+			if err != nil {
+				return err
+			}
+			if idx < 0 || idx > 4096 {
+				continue
+			}
+			val, err := s.literal(ctx, elem.Value)
+			if err != nil {
+				return err
+			}
+			for int64(len(elems)) <= idx {
+				elems = append(elems, "")
+			}
+			elems[idx] = val
+			continue
+		}
+		fields, err := s.fields(ctx, []*syntax.Word{elem.Value})
+		if err != nil {
+			return err
+		}
+		elems = append(elems, fields...)
+	}
+	s.Arrays[name] = elems
+	if len(elems) > 0 {
+		s.setVar(name, elems[0])
+	} else {
+		delete(s.Vars, name)
+	}
+	return nil
 }
 
 func splitTimeUsage(elapsed time.Duration) (user, sys time.Duration) {

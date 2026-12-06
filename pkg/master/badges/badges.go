@@ -125,13 +125,18 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	}
 
 	hostileSamples := 0
+	writtenSamples := 0
 	for i := range bundle.Samples {
-		v := atomdrift.ParseVerdict(bundle.Samples[i].Verdict)
+		sm := bundle.Samples[i]
+		if sm.Op == "" || sm.Op == "write" {
+			writtenSamples++
+		}
+		v := atomdrift.ParseVerdict(sm.Verdict)
 		if v != nil && v.IsNotable() {
 			hostileSamples++
 		}
 	}
-	if hostileSamples > 0 || len(bundle.Samples) > 0 {
+	if hostileSamples > 0 || writtenSamples > 0 {
 		addBadge("LOOT-DONOR")
 	}
 
@@ -143,7 +148,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	score += res.ErrorCount * 6
 	score += len(res.MissingCommands) * 7
 	score += bundle.LLMCalls * 12
-	score += len(bundle.Samples) * 15
+	score += writtenSamples * 15
 	score += hostileSamples * 20
 	score += len(res.Badges) * 8
 	if nonLinux && cmdCount > 0 {

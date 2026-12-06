@@ -151,6 +151,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/ingest/session", s.handleIngestSession)
 	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
 	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
+	mux.HandleFunc("/api/v1/ingest/checkin", s.handleIngestCheckin)
 	mux.HandleFunc("/api/v1/audit/llm", s.handleAuditLLM)
 	mux.HandleFunc("/api/v1/audit/commands", s.handleAuditCommands)
 	mux.HandleFunc("/api/v1/audit/errors", s.handleAuditErrors)
@@ -340,7 +341,52 @@ func templateFuncs(assetVer string) template.FuncMap {
 			return "/host/" + url.PathEscape(hostname)
 		},
 		"osTermLabel": osTermLabel,
+		"sshURL": func(host string, port int) template.URL {
+			return connectURI("ssh", host, port, 22)
+		},
+		"telnetURL": func(host string, port int) template.URL {
+			return connectURI("telnet", host, port, 23)
+		},
+		"sshCmd":    formatSSHCmd,
+		"telnetCmd": formatTelnetCmd,
 	}
+}
+
+func connectURI(scheme, host string, port, defaultPort int) template.URL {
+	h := sanitizePublicHost(host)
+	if h == "" || port < 1 || port > 65535 {
+		return ""
+	}
+	uriHost := h
+	if strings.Contains(h, ":") {
+		uriHost = "[" + h + "]"
+	}
+	if port == defaultPort {
+		return template.URL(scheme + "://" + uriHost) //nolint:gosec // scheme is fixed; host validated by sanitizePublicHost
+	}
+	return template.URL(fmt.Sprintf("%s://%s:%d", scheme, uriHost, port)) //nolint:gosec // scheme/port/host strictly validated
+}
+
+func formatSSHCmd(host string, port int) string {
+	h := sanitizePublicHost(host)
+	if h == "" || port < 1 || port > 65535 {
+		return ""
+	}
+	if port == 22 {
+		return "ssh " + h
+	}
+	return fmt.Sprintf("ssh -p %d %s", port, h)
+}
+
+func formatTelnetCmd(host string, port int) string {
+	h := sanitizePublicHost(host)
+	if h == "" || port < 1 || port > 65535 {
+		return ""
+	}
+	if port == 23 {
+		return "telnet " + h
+	}
+	return fmt.Sprintf("telnet %s %d", h, port)
 }
 
 func formatLocalTimeHTML(t time.Time, fmtName string) template.HTML {

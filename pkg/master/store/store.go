@@ -22,6 +22,10 @@ import (
 // credentials to the same honeypot that are merged into one supersession.
 const SupersessionGap = 4 * time.Hour
 
+// OnlineWindow is how recently a sensor must have checked in (or reported live
+// traffic) to be shown as online right now on /hosts.
+const OnlineWindow = 10 * time.Minute
+
 const supersessionMigrationKey = "supersessions_v1"
 
 const schema = `
@@ -312,6 +316,21 @@ CREATE TABLE IF NOT EXISTS master_meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS sensor_checkins (
+	sensor      TEXT PRIMARY KEY,
+	env         TEXT NOT NULL DEFAULT '',
+	hostname    TEXT NOT NULL DEFAULT '',
+	os          TEXT NOT NULL DEFAULT '',
+	arch        TEXT NOT NULL DEFAULT '',
+	public_host TEXT NOT NULL DEFAULT '',
+	ssh_port    INTEGER NOT NULL DEFAULT 0,
+	telnet_port INTEGER NOT NULL DEFAULT 0,
+	explicit    INTEGER NOT NULL DEFAULT 0,
+	last_seen   INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_checkins_host_env ON sensor_checkins(hostname, env, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_checkins_seen ON sensor_checkins(last_seen DESC);
 `
 
 // Store wraps the cmd/master SQLite database.
@@ -496,6 +515,7 @@ type SuspectSummary struct {
 // as well as per-honeypot dossiers on /hosts and /host/<sensor>/<hostname>/<env>.
 type StatsSummary struct {
 	LastSeen           time.Time
+	LastCheckin        time.Time
 	Sensor             string
 	Hostname           string
 	Env                string
@@ -511,6 +531,7 @@ type StatsSummary struct {
 	TopIPs             []StatRow
 	TopBadges          []StatRow
 	Samples            []SampleView
+	Live               []LiveEndpoint
 	TotalWastedSec     int64
 	TotalSessions      int64
 	TotalAuthAttempts  int64
@@ -519,6 +540,7 @@ type StatsSummary struct {
 	TotalSamples       int64
 	TotalSpecies       int64
 	UniqueIPs          int64
+	Online             bool
 }
 
 // StatRow is a generic leaderboard row for credentials, victims, IPs, and tags.

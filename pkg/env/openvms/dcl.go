@@ -1,7 +1,6 @@
 package openvms
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -87,7 +86,7 @@ func (e *Env) RunInteractive(
 	onStart func(string), onCmd func(string, string, int),
 ) int {
 	sess := e.newDCLSession(fsys, home)
-	reader := bufio.NewReader(rw)
+	reader := env.NewLineReader(rw)
 	for !sess.exited {
 		select {
 		case <-ctx.Done():
@@ -95,7 +94,7 @@ func (e *Env) RunInteractive(
 		default:
 		}
 		wprint(rw, "$ ")
-		line, err := reader.ReadString('\n')
+		line, err := reader.ReadLine()
 		if err != nil && line == "" {
 			return sess.last
 		}

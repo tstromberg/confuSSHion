@@ -213,7 +213,13 @@ func mergeIntoSupersessionTx(ctx context.Context, tx *sql.Tx, in *mergeLoginInpu
 
 	newStart := min(target.startTime, in.startTS.Unix())
 	newEnd := max(target.endTime, in.endTS.Unix())
-	newDurMS := target.durationMS + in.durMS
+	newDurMS, err := mergedDurationMSTx(ctx, tx, target.id)
+	if err != nil {
+		return false, err
+	}
+	if newDurMS == 0 {
+		newDurMS = target.durationMS + in.durMS
+	}
 	newLLMCalls := target.llmCalls + bundle.LLMCalls
 	newRX := target.rxBytes + bundle.RXBytes
 	newTX := target.txBytes + bundle.TXBytes
@@ -1074,6 +1080,10 @@ func compactGroupTx(
 		return nil, nil, fmt.Errorf("rebuild events_fts %s: %w", lead.id, ftsErr)
 	}
 
+	if mergedDur, durErr := mergedDurationMSTx(ctx, tx, lead.id); durErr == nil && mergedDur > 0 {
+		newDurMS = mergedDur
+	}
+
 	_, err := tx.ExecContext(ctx, `
 		UPDATE sessions SET
 			start_time = ?,
@@ -1113,4 +1123,54 @@ func pruneOrphanPersonalitiesTx(ctx context.Context, tx *sql.Tx) error {
 		return fmt.Errorf("prune orphan personalities: %w", err)
 	}
 	return nil
+}
+
+// mergedDurationMSTx returns the union of [start_time, end_time] intervals
+// across all logins belonging to sessionID, so non-overlapping logins sum
+// cleanly while concurrent/overlapping connections never exceed wall time.
+func mergedDurationMSTx(ctx context.Context, tx *sql.Tx, sessionID string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT start_time, end_time, duration_ms
+		FROM session_logins
+		WHERE session_id = ?
+		ORDER BY start_time ASC, end_time ASC`, sessionID)
+	if err != nil {
+		return 0, fmt.Errorf("query session_logins duration %s: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var total int64
+	var curStart, curEnd int64
+	have := false
+	for rows.Next() {
+		var startSec, endSec, durMS int64
+		if err := rows.Scan(&startSec, &endSec, &durMS); err != nil {
+			return 0, fmt.Errorf("scan session_logins duration: %w", err)
+		}
+		sMS := startSec * 1000
+		eMS := endSec * 1000
+		if durMS > 0 {
+			eMS = max(eMS, sMS+durMS)
+		}
+		if eMS < sMS {
+			eMS = sMS
+		}
+		if !have {
+			curStart, curEnd, have = sMS, eMS, true
+			continue
+		}
+		if sMS <= curEnd {
+			curEnd = max(curEnd, eMS)
+		} else {
+			total += curEnd - curStart
+			curStart, curEnd = sMS, eMS
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if have {
+		total += curEnd - curStart
+	}
+	return total, nil
 }

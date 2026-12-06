@@ -9,6 +9,7 @@
 package webapp
 
 import (
+	"bytes"
 	"io"
 	"maps"
 	"net/http"
@@ -29,6 +30,10 @@ type Response struct {
 	// written to a connection the application takes over and then closes,
 	// as servers that hijack connections for streams do.
 	Raw []byte
+	// Stream, if set with Raw, runs after Raw has been written to the hijacked
+	// connection (or appended to Raw when hijacking is unavailable) so callers
+	// can flush upgrade headers immediately before streaming output.
+	Stream func(w io.Writer)
 	// Packages are the package URLs of artifacts the request fetched, such
 	// as a pulled container image, for Atomdrift to analyze.
 	Packages []string
@@ -93,12 +98,23 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) {
 	if resp.Raw != nil {
 		if hj, ok := w.(http.Hijacker); ok {
 			if conn, _, err := hj.Hijack(); err == nil {
-				_, _ = conn.Write(resp.Raw) //nolint:errcheck // best-effort response
-				_ = conn.Close()            //nolint:errcheck // best-effort close
+				_, writeErr := conn.Write(resp.Raw)
+				if writeErr == nil && resp.Stream != nil {
+					_ = conn.SetDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck // best-effort stream bound
+					resp.Stream(conn)
+				}
+				_ = conn.Close() //nolint:errcheck // best-effort close
 				return
 			}
 		}
-		resp.Body = resp.Raw
+		if resp.Stream != nil {
+			var buf bytes.Buffer
+			buf.Write(resp.Raw)
+			resp.Stream(&buf)
+			resp.Body = buf.Bytes()
+		} else {
+			resp.Body = resp.Raw
+		}
 	}
 	h := w.Header()
 	maps.Copy(h, resp.Header)

@@ -13,18 +13,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/store"
 )
 
-func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
-	ctx := context.Background()
-	st, err := store.Open(ctx, "")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := st.Close(); err != nil {
-			t.Errorf("close store: %v", err)
-		}
-	})
-
+func seedShipperTestSession(t *testing.T, ctx context.Context, st *store.Store) []byte {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	sess := &store.Session{
 		SID:           "sess-1",
@@ -60,29 +50,13 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append event: %v", err)
 	}
-	if err := st.RecordAuth(ctx, &store.AuthAttempt{
-		TS:            now,
-		SID:           "conn-1",
-		RemoteIP:      "203.0.113.42",
-		User:          "root",
-		Method:        "password",
-		Secret:        "wrongpass",
-		ClientVersion: "SSH-2.0-libssh2_1.8.0",
-		Accepted:      false,
-	}); err != nil {
-		t.Fatalf("record auth 1: %v", err)
-	}
-	if err := st.RecordAuth(ctx, &store.AuthAttempt{
-		TS:            now.Add(time.Second),
-		SID:           "conn-1",
-		RemoteIP:      "203.0.113.42",
-		User:          "root",
-		Method:        "password",
-		Secret:        "123456",
-		ClientVersion: "SSH-2.0-libssh2_1.8.0",
-		Accepted:      true,
-	}); err != nil {
-		t.Fatalf("record auth 2: %v", err)
+	for _, att := range []*store.AuthAttempt{
+		{TS: now, SID: "conn-1", RemoteIP: "203.0.113.42", User: "root", Method: "password", Secret: "wrongpass", ClientVersion: "SSH-2.0-libssh2_1.8.0"},
+		{TS: now.Add(time.Second), SID: "conn-1", RemoteIP: "203.0.113.42", User: "root", Method: "password", Secret: "123456", ClientVersion: "SSH-2.0-libssh2_1.8.0", Accepted: true},
+	} {
+		if err := st.RecordAuth(ctx, att); err != nil {
+			t.Fatalf("record auth: %v", err)
+		}
 	}
 	if err := st.RecordSSHRequest(ctx, "conn-1", "pty-req", "term=xterm", []byte{1, 2, 3}, true); err != nil {
 		t.Fatalf("record ssh req: %v", err)
@@ -101,6 +75,22 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record sample ref: %v", err)
 	}
+	return digest
+}
+
+func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	digest := seedShipperTestSession(t, ctx, st)
 
 	var (
 		mu       sync.Mutex
@@ -153,6 +143,8 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 				return
 			}
 			verdicts = append(verdicts, v)
+		case "/api/v1/ingest/checkin":
+			// Covered by TestShipperCheckinsAndRotation.
 		default:
 			http.NotFound(w, r)
 			return
@@ -166,7 +158,7 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 	shipper := NewShipper(st, client, "sensor-a", "sparky-t4", "Oracle Solaris 11.2", "sparc64")
 	shipper.SendVerdictAsync(digest, `{"status":"analyzed","severity":"hostile"}`)
 	shipper.SyncOnce(ctx)
-	// Second sync should be a no-op because session + auth cursor are already marked synced.
+	// Second sync should be a no-op because session + auth cursor + checkin are already synced.
 	shipper.SyncOnce(ctx)
 
 	mu.Lock()
@@ -186,6 +178,72 @@ func TestShipperSyncsSessionsAuthAndVerdicts(t *testing.T) {
 	}
 	if len(verdicts) != 1 || verdicts[0].Verdict == "" {
 		t.Fatalf("expected 1 verdict update, got %+v", verdicts)
+	}
+}
+
+func TestShipperCheckinsAndRotation(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	var (
+		mu       sync.Mutex
+		checkins []Checkin
+	)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/ingest/checkin" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		gzr, err := gzip.NewReader(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		defer func() {
+			if err := gzr.Close(); err != nil {
+				t.Errorf("close gzip: %v", err)
+			}
+		}()
+		var c Checkin
+		if err := json.NewDecoder(gzr).Decode(&c); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		checkins = append(checkins, c)
+		mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	client := NewClient("http://master.test", "secret-tok")
+	client.HTTP = &http.Client{Transport: handlerTransport{h: handler}}
+	client.BaseBackoff = time.Millisecond
+	shipper := NewShipper(st, client, "sensor-a", "sparky-t4", "Oracle Solaris 11.2", "sparc64")
+	shipper.SetEndpoints("203.0.113.10", 22, 0)
+	shipper.SetPersona("solaris11", "sparky-t4", "Oracle Solaris 11.2", "sparc64", 0)
+	shipper.SyncOnce(ctx)
+	shipper.SyncOnce(ctx)
+	shipper.SetPersona("ultrix", "ds5000-01", "DEC ULTRIX V4.5", "mips", 23)
+	shipper.SyncOnce(ctx)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(checkins) != 2 {
+		t.Fatalf("expected 2 checkins (startup + rotation), got %d: %+v", len(checkins), checkins)
+	}
+	if checkins[0].Env != "solaris11" || checkins[0].SSHPort != 22 || checkins[0].TelnetPort != 0 || checkins[0].PublicHost != "203.0.113.10" {
+		t.Errorf("unexpected initial checkin: %+v", checkins[0])
+	}
+	if checkins[1].Env != "ultrix" || checkins[1].Hostname != "ds5000-01" || checkins[1].SSHPort != 22 || checkins[1].TelnetPort != 23 {
+		t.Errorf("unexpected rotated checkin: %+v", checkins[1])
 	}
 }
 

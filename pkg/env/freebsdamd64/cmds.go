@@ -39,6 +39,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(cmdFreeBSDVersion, "/bin/freebsd-version")
 	reg(e.cmdHostname, "/bin/hostname")
+	reg(e.cmdNproc, "/usr/bin/nproc", "/bin/nproc")
 	reg(e.cmdSysctl, "/sbin/sysctl")
 	reg(cmdPciconf, "/usr/sbin/pciconf")
 	reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
@@ -109,6 +110,42 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdOutboundStub, "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 
 	return cmds
+}
+
+func (e *Env) cmdNproc(_ context.Context, p *shell.Proc) int {
+	cores := e.Cores
+	if cores <= 0 {
+		cores = 8
+	}
+	ignore := 0
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "--all":
+		case arg == "--version":
+			p.Printf("nproc (FreeBSD)\n")
+			return 0
+		case arg == "--help":
+			p.Printf("usage: nproc [--all] [--ignore=count]\n")
+			return 0
+		case strings.HasPrefix(arg, "--ignore="):
+			if n, err := strconv.Atoi(strings.TrimPrefix(arg, "--ignore=")); err == nil && n > 0 {
+				ignore = n
+			}
+		case arg == "--ignore" && i+1 < len(p.Args):
+			i++
+			if n, err := strconv.Atoi(p.Args[i]); err == nil && n > 0 {
+				ignore = n
+			}
+		case strings.HasPrefix(arg, "-"):
+			p.Errorf("nproc: invalid option -- %s", strings.TrimLeft(arg, "-"))
+			return 1
+		default:
+		}
+	}
+	n := max(cores-ignore, 1)
+	p.Printf("%d\n", n)
+	return 0
 }
 
 func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {

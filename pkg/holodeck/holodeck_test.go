@@ -597,3 +597,78 @@ func verifyPersonaLoginsAndDynamicUser(
 		t.Errorf("%s: second provision mismatch: (%+v, %q) vs (%+v, %q)", name, provUsr2, home2, provUsr, home)
 	}
 }
+
+func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	ubEnv, err := ubuntuamd64.New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+	}, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("init ubuntu: %v", err)
+	}
+
+	var sampleWrites []string
+	h := New(Config{
+		Store: st,
+		Env:   ubEnv,
+		OnSample: func(p, _ string, _, _ []byte) {
+			sampleWrites = append(sampleWrites, p)
+		},
+	})
+
+	const remoteIP = "72.167.49.132"
+	ov := h.overlayForEnv(ctx, remoteIP, ubEnv)
+	usr, known := ubEnv.LookupPersonaUser("enable")
+	if known {
+		t.Fatalf("expected enable not to be a built-in user")
+	}
+
+	// First login dynamically provisions /etc/passwd, /etc/group, /etc/shadow without triggering sample capture.
+	prov1, home1 := ensureSessionAccount(ubEnv.Base, ov, ubEnv, usr, known)
+	if len(sampleWrites) != 0 {
+		t.Fatalf("ensureSessionAccount triggered sample writes: %v", sampleWrites)
+	}
+
+	// Simulate login #1 running "sh" and completing (clearing activeCmd).
+	h.setActiveCmd(remoteIP, "sess-1", "sh")
+	h.clearActiveCmd(remoteIP, "sess-1")
+
+	// Login #2 re-runs ensureSessionAccount (reading /etc/passwd and /etc/group from overlay)
+	// and also reads /etc/passwd during an active command; neither should record sample refs.
+	prov2, home2 := ensureSessionAccount(ubEnv.Base, ov, ubEnv, usr, known)
+	if prov2.UID != prov1.UID || home2 != home1 {
+		t.Fatalf("re-provision mismatch: (%+v, %q) vs (%+v, %q)", prov2, home2, prov1, home1)
+	}
+	h.setActiveCmd(remoteIP, "sess-2", "id")
+	userFS := &vfs.FS{Base: ubEnv.Base, Over: ov, User: prov2.Name, Group: prov2.Group}
+	if _, err := userFS.ReadFile("/etc/passwd"); err != nil {
+		t.Fatalf("read /etc/passwd: %v", err)
+	}
+	h.clearActiveCmd(remoteIP, "sess-2")
+
+	for _, sid := range []string{"", "sess-1", "sess-2"} {
+		refs, err := st.ListSampleRefsBySession(ctx, sid)
+		if err != nil {
+			t.Fatalf("ListSampleRefsBySession(%q): %v", sid, err)
+		}
+		if len(refs) != 0 {
+			t.Errorf("unexpected sample refs for sid=%q: %+v", sid, refs)
+		}
+	}
+
+	// First login banner shows synthetic Last login; second login from same IP reflects the first login's IP.
+	b1 := renderLoginBanner(ubEnv, userFS, home1, true, remoteIP)
+	if !strings.Contains(b1, "from 10.32.4.2") {
+		t.Errorf("first banner missing synthetic jump IP:\n%s", b1)
+	}
+	b2 := renderLoginBanner(ubEnv, userFS, home2, true, remoteIP)
+	if !strings.Contains(b2, "from "+remoteIP) {
+		t.Errorf("second banner should show prior login IP %s:\n%s", remoteIP, b2)
+	}
+}

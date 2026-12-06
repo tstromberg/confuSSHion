@@ -149,9 +149,14 @@ func lex(s string) []token {
 			i = j
 		default:
 			n := 1
-			for _, op := range []string{"::", "||", "<=", ">=", "<>", "!="} {
-				if strings.HasPrefix(s[i:], op) {
-					n = 2
+			if strings.HasPrefix(s[i:], "!~*") {
+				n = 3
+			} else {
+				for _, op := range []string{"::", "||", "<=", ">=", "<>", "!=", "!~", "~*"} {
+					if strings.HasPrefix(s[i:], op) {
+						n = 2
+						break
+					}
 				}
 			}
 			toks = append(toks, token{kind: tokPunct, text: s[i : i+n], pos: i + 1})
