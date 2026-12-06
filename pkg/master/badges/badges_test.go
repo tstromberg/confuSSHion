@@ -9,6 +9,15 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
+func TestFallbackRoastUsesConnectionProtocol(t *testing.T) {
+	for _, method := range []string{"pgsql/postgres", "https/test", "docker/api", "styx/guest"} {
+		got := Evaluate(&ingest.SessionBundle{AuthMethod: method}, 12)
+		if strings.Contains(got.FallbackRoast, "shell") || strings.Contains(got.FallbackArchetype, "SSH") {
+			t.Errorf("%s got a shell-only fallback: %+v", method, got)
+		}
+	}
+}
+
 func TestEvaluateSolarisWrongArchAndChmod404(t *testing.T) {
 	now := time.Now().UTC()
 	b := &ingest.SessionBundle{

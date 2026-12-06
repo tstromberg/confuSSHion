@@ -76,6 +76,30 @@ type Event struct {
 	ExitCode int       `json:"exit_code,omitempty"`
 }
 
+// EventOutputEvidence identifies legacy event kinds that store client evidence
+// in Output instead of (or as well as) Input.
+type EventOutputEvidence uint8
+
+const (
+	OutputReply EventOutputEvidence = iota
+	OutputClientRequest
+	OutputMixedExchange
+	OutputCaptureDetail
+)
+
+func (e Event) OutputEvidence() EventOutputEvidence {
+	switch e.Kind {
+	case "http", "http-submission":
+		return OutputClientRequest
+	case "sql", "styx":
+		return OutputMixedExchange
+	case "http-upload":
+		return OutputCaptureDetail
+	default:
+		return OutputReply
+	}
+}
+
 // AuthAttempt describes a single authentication probe (accepted or rejected).
 type AuthAttempt struct {
 	TS            time.Time `json:"ts"`

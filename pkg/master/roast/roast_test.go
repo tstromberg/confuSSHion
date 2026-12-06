@@ -2,6 +2,7 @@ package roast
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -14,10 +15,14 @@ import (
 )
 
 type fakeLLMTransport struct {
-	body string
+	body    string
+	inspect func(*http.Request)
 }
 
-func (f fakeLLMTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+func (f fakeLLMTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if f.inspect != nil {
+		f.inspect(req)
+	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -52,6 +57,7 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 		EndTime:   now.Add(3 * time.Second),
 		Events: []ingest.Event{
 			{TS: now, Kind: "cmd", Input: "apt-get update", Output: "-bash: apt-get: command not found\n", ExitCode: 127},
+			{TS: now.Add(time.Second), Kind: "sql", Input: "BEGIN", Output: "BEGIN;\n-- BEGIN\n" + strings.Repeat(" ", 4000) + "SELECT 'late statement';\n-- SELECT 1\n"},
 		},
 	})
 	if err != nil {
@@ -65,7 +71,24 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 
 	replyJSON := `{"choices":[{"message":{"content":"{\"name\":\"The apt-get Amnesiac\",\"latin_name\":\"Botulus aptgetus\",\"archetype\":\"Confused Linux Bot\",\"roast\":\"Demanded apt-get from a 2014 SPARC Solaris server.\",\"dignity_score\":\"1/10 — defeated by SunOS 5.11\",\"signature_move\":\"Ignoring stderr\"}"}}]}`
 	llmClient := &llm.Client{
-		HTTP:  &http.Client{Transport: fakeLLMTransport{body: replyJSON}},
+		HTTP: &http.Client{Transport: fakeLLMTransport{body: replyJSON, inspect: func(req *http.Request) {
+			var request struct {
+				Messages []struct{ Role, Content string }
+			}
+			if err := json.NewDecoder(req.Body).Decode(&request); err != nil {
+				t.Errorf("decode provider request: %v", err)
+				return
+			}
+			for _, msg := range request.Messages {
+				if msg.Role == "user" {
+					if !strings.Contains(msg.Content, "late statement") || !strings.Contains(msg.Content, "apt-get update") {
+						t.Errorf("provider did not receive all input: %s", msg.Content)
+					}
+					return
+				}
+			}
+			t.Error("provider request has no user message")
+		}}},
 		URL:   "http://llm.test/v1",
 		Model: "test-model",
 	}
@@ -304,81 +327,87 @@ func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
 	}
 }
 
-func TestBuildPromptIsInputOnlyAndOmitsVictimContext(t *testing.T) {
+func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	p := &store.Personality{
-		Hash:          "abc123def456",
-		Sightings:     4,
-		UniqueIPs:     2,
-		Targets:       []string{"Haiku R1/beta5", "Oracle Solaris 11.2"},
-		CanonicalText: "apt-get update",
-	}
-	sess := &store.Session{
-		ID:            "s1",
-		Hostname:      "shredder",
-		OS:            "Haiku R1/beta5",
-		Arch:          "x86_64",
-		User:          "metabase",
-		Password:      "hunter2secret",
-		AuthMethod:    "https/metabase-validate",
-		ClientVersion: "Go-http-client/1.1",
-		LocalAddr:     "10.0.0.1:443",
-		LoginCommand:  "POST /api/setup/validate",
-		LoginCount:    2,
-		CommandCount:  3,
-		ErrorCount:    3,
-		Badges:        []string{"WRONG-ARCH"},
-		SSHRequests: []ingest.SSHRequest{
-			{TS: now, Type: "http-header", Value: "Host: shredder.internal"},
-			{TS: now, Type: "http-header", Value: "X-Forwarded-For: 127.0.0.1"},
-			{TS: now, Type: "env", Value: "LANG=C"},
-		},
-		Samples: []ingest.Sample{
-			{Op: "write", Path: "/tmp/x86.elf", Size: 65536, FileType: "ELF 64-bit x86_64"},
-		},
-		Events: []ingest.Event{
-			{TS: now, Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
-			{TS: now.Add(time.Second), Kind: "cmd", LoginSID: "l1", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
-			{TS: now.Add(2 * time.Second), Kind: "cmd", LoginSID: "l2", Input: "apt-get update", Output: "Haiku: apt-get: command not found\n", ExitCode: 127},
-		},
-	}
-
-	// Species prompt must contain ONLY bot inputs and never leak past victim OS/host/responses.
-	got := buildPrompt(p, sess)
-	for _, want := range []string{
-		"Entry: https/metabase-validate (https)",
-		"Client: Go-http-client/1.1",
-		"Logins: 2",
-		"Headers: X-Forwarded-For: 127.0.0.1",
-		"SSH reqs: env=LANG=C",
-		"Files: write /tmp/x86.elf (65536B, ELF 64-bit x86_64)",
-		"$ apt-get update  (x3)",
+	long := strings.Repeat("data ", 900)
+	for _, tc := range []struct {
+		method, proto, kind, input, output string
+	}{
+		{"password", "ssh", "login", "ssh login input " + long, "server MOTD"},
+		{"telnet/password", "telnet", "cmd", "telnet input " + long, "server terminal output"},
+		{"https/setup", "https", "http", "POST /setup?a=b", "POST /setup?a=b HTTP/1.1\nHost: target.example\n\n" + long + "end of web body"},
+		{"http/docker-exec", "docker", "http-submission", "", long + "command submitted but not run"},
+		{"pgsql/postgres", "postgres", "sql", "BEGIN", "BEGIN;\n-- BEGIN\n" + long + "SELECT 'late statement';\n-- SELECT 1\n"},
+		{"styx/guest", "styx", "styx", "Tattach guest", "Tattach tag 1 uname guest\nRattach tag 1 qid 0\n" + long + "Tread tag 5"},
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("buildPrompt() missing %q:\n%s", want, got)
-		}
-	}
-	for _, forbidden := range []string{
-		"Haiku", "Solaris", "shredder", "10.0.0.1:443", "hunter2secret",
-		"Host:", "command not found", "[exit 127]", "WRONG-ARCH", "reconnect #",
-	} {
-		if strings.Contains(got, forbidden) {
-			t.Errorf("buildPrompt() leaked victim/interaction token %q:\n%s", forbidden, got)
-		}
-	}
-
-	// Per-OS encounter prompt must retain the specific victim OS, hostname, Host header, and replies.
-	envGot := buildEnvPrompt("The Package Optimist", sess)
-	for _, want := range []string{
-		"Species: The Package Optimist",
-		"Entry: https/metabase-validate (https) -> shredder (Haiku R1/beta5/x86_64) @ 10.0.0.1:443",
-		"Headers: Host: shredder.internal; X-Forwarded-For: 127.0.0.1",
-		"Haiku: apt-get: command not found",
-		"[exit 127]",
-	} {
-		if !strings.Contains(envGot, want) {
-			t.Errorf("buildEnvPrompt() missing %q:\n%s", want, envGot)
-		}
+		t.Run(tc.proto, func(t *testing.T) {
+			sess := &store.Session{
+				Hostname: "victim-host", OS: "victim-os", LocalAddr: "10.0.0.1:443",
+				AuthMethod: tc.method, AuthUser: "client-user", Password: "client-guess",
+				PublicKey: "client-key", ClientVersion: "client-banner " + long,
+				RemoteAddr: "203.0.113.8:1234", RemoteIP: "203.0.113.8",
+				LoginCommand: "entry input", LoginCount: 2,
+				Logins:       []store.SessionLogin{{LoginID: "l2", ClientVersion: "second client", LoginCommand: "reconnect input"}},
+				AuthAttempts: []ingest.AuthAttempt{{User: "another-user", Secret: "another-guess"}},
+				SSHRequests: []ingest.SSHRequest{
+					{Type: "http-header", Value: "Host: target.example"},
+					{Type: "negotiated-algorithms", Value: "connection algorithms"},
+					{Type: "env", Value: "VAR=value", Payload: long + "payload end"},
+				},
+				Samples: []ingest.Sample{{Op: "http-upload", Path: "upload filename", Command: "sample command"}},
+				Events: []ingest.Event{
+					{TS: now, Kind: tc.kind, LoginSID: "l1", Input: tc.input, Output: tc.output},
+					{TS: now.Add(time.Second), Kind: "cmd", LoginSID: "l2", Input: "later input", Output: "server-only reply", ExitCode: 127},
+					{TS: now.Add(2 * time.Second), Kind: "http-response", LoginSID: "l2", Output: "server-only HTTP response"},
+				},
+			}
+			species := buildPrompt(&store.Personality{Sightings: 1}, sess)
+			encounter := buildEnvPrompt("The Regular", sess)
+			for _, prompt := range []string{species, encounter} {
+				_, data, ok := strings.Cut(prompt, "Captured client evidence (JSON):\n")
+				if !ok {
+					t.Fatal("missing captured evidence")
+				}
+				var got clientEvidence
+				if err := json.NewDecoder(strings.NewReader(data)).Decode(&got); err != nil {
+					t.Fatalf("decode evidence: %v", err)
+				}
+				if got.Protocol != tc.proto || got.AuthMethod != tc.method || got.LoginCount != 2 || len(got.Events) != 2 {
+					t.Fatalf("wrong protocol or event count: %s", data)
+				}
+				first := got.Events[0]
+				if first.Input != tc.input || first.LoginID != "l1" || got.Events[1].Input != "later input" {
+					t.Errorf("lost input, login association, or order for %s", tc.kind)
+				}
+				switch tc.kind {
+				case "http", "http-submission":
+					if first.Request != tc.output {
+						t.Error("HTTP request was not preserved verbatim")
+					}
+				case "sql", "styx":
+					if first.Exchange != tc.output {
+						t.Error("protocol exchange was not preserved verbatim")
+					}
+				}
+				if got.AuthUser != sess.AuthUser || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
+					got.Client != sess.ClientVersion || got.RemoteAddr != sess.RemoteAddr || got.LocalAddr != sess.LocalAddr || got.LoginCommand != sess.LoginCommand ||
+					len(got.Logins) != 1 || got.Logins[0].LoginCommand != "reconnect input" ||
+					len(got.AuthObservations) != 1 || got.AuthObservations[0].Secret != "another-guess" ||
+					len(got.Requests) != 3 || got.Requests[2].Payload != long+"payload end" || len(got.Samples) != 1 {
+					t.Error("connection metadata was not preserved")
+				}
+			}
+			for _, forbidden := range []string{"victim-host", "victim-os", "server-only", "server MOTD", "server terminal output"} {
+				if strings.Contains(species, forbidden) {
+					t.Errorf("species prompt includes separate victim context %q", forbidden)
+				}
+			}
+			for _, want := range []string{"Species: The Regular", "victim-host", "server-only reply", "server-only HTTP response", "[exit 127]"} {
+				if !strings.Contains(encounter, want) {
+					t.Errorf("encounter prompt is missing %q", want)
+				}
+			}
+		})
 	}
 }
 

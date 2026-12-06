@@ -486,10 +486,13 @@ func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP string, ov *v
 	if len(data) <= minSampleBytes {
 		return
 	}
+	h.recordSampleWrite(ctx, remoteIP, ov, p, data, h.getActiveCmd(remoteIP))
+}
+
+func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, act activeCmd) {
 	sum := sha256.Sum256(data)
 	digest := sum[:]
 	hexHash := hex.EncodeToString(digest)
-	act := h.getActiveCmd(remoteIP)
 	sourceURL := ov.SourceURL(p)
 	if sourceURL == "" {
 		sourceURL = deriveSourceURL(act.cmd, remoteIP, p)
@@ -566,7 +569,10 @@ func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, dat
 	if len(data) <= minSampleBytes {
 		return
 	}
-	act := h.getActiveCmd(remoteIP)
+	h.recordSampleRead(ctx, remoteIP, p, data, h.getActiveCmd(remoteIP))
+}
+
+func (h *Holodeck) recordSampleRead(ctx context.Context, remoteIP, p string, data []byte, act activeCmd) {
 	if act.sid == "" {
 		return
 	}

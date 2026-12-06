@@ -129,6 +129,10 @@ func (a *App) NodeCommand() shell.Command {
 			p.Printf("%s\n", a.NodeVersion)
 			return 0
 		case "-e", "--eval":
+			if len(args) == 1 {
+				p.Errorf("node: %s requires an argument", args[0])
+				return 9
+			}
 			return 0
 		case "-p", "--print":
 			p.Printf("undefined\n")

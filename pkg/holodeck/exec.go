@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -24,6 +26,13 @@ type HTTPHeader struct {
 	Value string
 }
 
+// HTTPArtifact is request evidence, never materialized in the persona.
+type HTTPArtifact struct {
+	Name    string
+	Data    []byte
+	Partial bool
+}
+
 // ExecRequest describes a non-SSH command execution or probe (for example, an
 // HTTP RCE or webshell invocation) routed through the active OS persona and
 // per-IP VFS overlay.
@@ -41,7 +50,9 @@ type ExecRequest struct {
 	HTTPExchange       string // the request transcript, recorded as an event of kind ExchangeKind
 	ExchangeKind       string // defaults to "http"; "sql" for database decoys
 	Cmd                string
+	SubmittedCommand   string // evidence only, never passed to the shell
 	HTTPHeaders        []HTTPHeader
+	HTTPArtifacts      []HTTPArtifact
 	RXBytes            int64
 }
 
@@ -96,7 +107,7 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		RXBytes:       req.RXBytes,
 	}
 	if h.store != nil {
-		if err := h.store.SaveSession(ctx, sess); err != nil {
+		if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 			klog.Errorf("session[%s] save start: %v", sid, err)
 		}
 		if len(req.HTTPHeaders) > 0 {
@@ -153,6 +164,12 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		}
 		h.recordEvent(ctx, sess, kind, req.LoginCommand, req.HTTPExchange, 0)
 	}
+	for _, file := range req.HTTPArtifacts {
+		h.recordHTTPArtifact(ctx, sess, file)
+	}
+	if req.SubmittedCommand != "" {
+		h.recordEvent(ctx, sess, "http-submission", "", req.SubmittedCommand, 0)
+	}
 	if strings.TrimSpace(req.Cmd) == "" {
 		return res
 	}
@@ -178,9 +195,22 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
+	if httpSession {
+		act := activeCmd{sid: sid, cmd: req.Cmd}
+		bg := context.WithoutCancel(ctx)
+		fsys.OnSampleWrite = func(p string, data []byte) {
+			h.recordSampleWrite(bg, remoteIP, overlay, p, data, act)
+		}
+		fsys.OnSampleRead = func(p string, data []byte) {
+			h.recordSampleRead(bg, remoteIP, p, data, act)
+		}
+	}
 
-	h.setActiveCmd(remoteIP, sid, req.Cmd)
-	defer h.clearActiveCmd(remoteIP, sid)
+	if !httpSession {
+		h.setActiveCmd(remoteIP, sid, req.Cmd)
+		defer h.clearActiveCmd(remoteIP, sid)
+	}
 	h.notifyCommand(sess, req.Cmd)
 
 	outBuf := &cappedBuffer{max: maxExecCapture}
@@ -235,6 +265,30 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(req.Cmd, maxLogPreview))
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, combined, res.ExitCode)
 	return res
+}
+
+func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) {
+	ctx = context.WithoutCancel(ctx)
+	sum := sha256.Sum256(file.Data)
+	recorded := false
+	op := "http-upload"
+	if file.Partial {
+		op += "-partial"
+	}
+	if h.store != nil {
+		digest, _, err := h.store.PutBlob(ctx, file.Data, time.Now().UTC())
+		if err == nil {
+			err = h.store.RecordSampleRef(ctx, &store.SampleRef{
+				SHA256: digest, SID: sess.SID, TS: time.Now().UTC(), Op: op, Path: file.Name,
+			})
+		}
+		if err != nil {
+			klog.Errorf("session[%s] record HTTP upload %q: %v", sess.SID, file.Name, err)
+		}
+		recorded = err == nil
+	}
+	h.recordEvent(ctx, sess, "http-upload", "",
+		fmt.Sprintf("filename=%q captured_bytes=%d sha256=%x partial=%t stored=%t", file.Name, len(file.Data), sum, file.Partial, recorded), 0)
 }
 
 // ReadOverlayFile reads vfsPath from remoteIP's per-IP VFS overlay as user.

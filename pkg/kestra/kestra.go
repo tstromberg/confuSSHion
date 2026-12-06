@@ -45,12 +45,10 @@ type Install struct {
 type App struct { //nolint:govet // Install leads, as embedded fields should
 	Install
 
-	flows map[string]flow
+	flows map[string]flowDef
 	execs map[string]execution
 	mu    sync.Mutex
 }
-
-type flow struct{ namespace, id, cmd string }
 
 type execution struct {
 	created   time.Time
@@ -58,11 +56,14 @@ type execution struct {
 	namespace string
 	flowID    string
 	output    string
+	taskID    string
+	outputs   map[string]any
+	exitCode  int
 }
 
 // New returns the server described by in.
 func New(in *Install) *App {
-	a := &App{Install: *in, flows: map[string]flow{}, execs: map[string]execution{}}
+	a := &App{Install: *in, flows: map[string]flowDef{}, execs: map[string]execution{}}
 	if a.Account.Group == "" {
 		a.Account.Group = a.Account.Name
 	}
@@ -128,9 +129,9 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	case isAPI && api == "configs" && get:
 		return jsonResponse(http.StatusOK, a.configs())
 	case isAPI && (api == "flows" || strings.HasPrefix(api, "flows/")) && (r.Method == http.MethodPost || r.Method == http.MethodPut):
-		return a.writeFlow(api, body, run)
+		return a.writeFlow(r, api, body, run)
 	case isAPI && strings.HasPrefix(api, "executions/") && r.Method == http.MethodPost:
-		return a.startExecution(api, body, run)
+		return a.startExecution(r, api, body, run)
 	case isAPI && (strings.HasPrefix(api, "executions/") || strings.HasPrefix(api, "logs/")) && get:
 		return a.readExecution(api)
 	case isAPI || p == "/api/v1":
@@ -166,7 +167,7 @@ func (a *App) configs() map[string]any {
 	}
 }
 
-func (a *App) writeFlow(api string, body []byte, run webapp.Runner) webapp.Response {
+func (a *App) writeFlow(r *http.Request, api string, body []byte, run webapp.Runner) webapp.Response {
 	ns, id := pathIDs(strings.TrimPrefix(api, "flows"))
 	def := parseFlow(body)
 	if def.Namespace != "" {
@@ -180,16 +181,18 @@ func (a *App) writeFlow(api string, body []byte, run webapp.Runner) webapp.Respo
 			"message": "Invalid entity: id: must not be null, namespace: must not be null",
 		})
 	}
-	a.saveFlow(flow{namespace: ns, id: id, cmd: def.Cmd})
-	cmd := ""
+	a.saveFlow(ns, id, def)
 	if def.HasTriggers {
-		cmd = def.Cmd
-	}
-	if run != nil {
-		stdout, stderr := run("kestra-flow", a.Account.Name, cmd)
-		if cmd != "" {
-			a.saveExec(execution{id: newID(), namespace: ns, flowID: id, output: stdout + stderr, created: time.Now().UTC()})
+		ex := a.simulateExecution(r, ns, id, "kestra-flow", def, run)
+		if def.Cmd != "" || def.Python != nil {
+			a.saveExec(ex)
 		}
+	} else if run != nil {
+		source := def.Cmd
+		if def.Python != nil {
+			source = def.Python.script
+		}
+		webapp.RecordSubmission(r, run, "kestra-flow", a.Account.Name, source)
 	}
 	return jsonResponse(http.StatusOK, map[string]any{
 		"id": id, "namespace": ns, "revision": 1, "disabled": false, "deleted": false,
@@ -197,23 +200,37 @@ func (a *App) writeFlow(api string, body []byte, run webapp.Runner) webapp.Respo
 	})
 }
 
-func (a *App) startExecution(api string, body []byte, run webapp.Runner) webapp.Response {
+func (a *App) startExecution(r *http.Request, api string, body []byte, run webapp.Runner) webapp.Response {
 	ns, id := pathIDs(strings.TrimPrefix(strings.TrimPrefix(api, "executions/"), "trigger/"))
-	cmd, ok := a.flowCmd(ns, id)
+	def, ok := a.lookupFlow(ns, id)
 	if !ok {
 		return jsonResponse(http.StatusNotFound, map[string]any{"message": "Flow '" + ns + "." + id + "' not found"})
 	}
-	if cmd == "" && len(body) > 0 {
-		cmd = parseFlow(body).Cmd
+	if def.Cmd == "" && def.Python == nil && len(body) > 0 {
+		def = parseFlow(body)
 	}
-	var out string
-	if run != nil {
-		stdout, stderr := run("kestra-execution", a.Account.Name, cmd)
-		out = stdout + stderr
-	}
-	ex := execution{id: newID(), namespace: ns, flowID: id, output: out, created: time.Now().UTC()}
+	ex := a.simulateExecution(r, ns, id, "kestra-execution", def, run)
 	a.saveExec(ex)
 	return jsonResponse(http.StatusOK, ex.json("CREATED"))
+}
+
+func (a *App) simulateExecution(r *http.Request, ns, id, method string, def flowDef, run webapp.Runner) execution {
+	ex := execution{id: newID(), namespace: ns, flowID: id, taskID: "commands", created: time.Now().UTC()}
+	if def.Python != nil {
+		if def.Python.id != "" {
+			ex.taskID = def.Python.id
+		}
+		ex.outputs = def.Python.mockOutputs()
+		if run != nil {
+			run(method, a.Account.Name, "") // record the HTTP request only
+		}
+		return ex
+	}
+	result := webapp.RunResult(r, run, method, a.Account.Name, def.Cmd)
+	ex.output = result.Stdout + result.Stderr
+	ex.exitCode = result.ExitCode
+	ex.outputs = map[string]any{"exitCode": ex.exitCode}
+	return ex
 }
 
 func (a *App) readExecution(api string) webapp.Response {
@@ -232,7 +249,7 @@ func (a *App) readExecution(api string) webapp.Response {
 		for line := range strings.SplitSeq(strings.TrimRight(ex.output, "\n"), "\n") {
 			if line != "" {
 				entries = append(entries, map[string]any{
-					"namespace": ex.namespace, "flowId": ex.flowID, "taskId": "commands", "executionId": ex.id,
+					"namespace": ex.namespace, "flowId": ex.flowID, "taskId": ex.taskID, "executionId": ex.id,
 					"taskRunId": ex.id[:21] + "1", "attemptNumber": 0, "timestamp": ex.created.Format(time.RFC3339Nano),
 					"level": "INFO", "thread": "WorkerThread", "message": line, "deleted": false, "executionKind": "NORMAL",
 				})
@@ -240,21 +257,24 @@ func (a *App) readExecution(api string) webapp.Response {
 		}
 		return jsonResponse(http.StatusOK, entries)
 	default:
+		if ex.exitCode != 0 {
+			return jsonResponse(http.StatusOK, ex.json("FAILED"))
+		}
 		return jsonResponse(http.StatusOK, ex.json("SUCCESS"))
 	}
 }
 
-// json renders the execution in state, with one finished shell task.
+// json renders the execution in state, with one finished task.
 func (ex execution) json(state string) map[string]any {
 	created := ex.created.Format(time.RFC3339Nano)
 	histories := []map[string]any{{"state": "CREATED", "date": created}}
 	taskRuns := []map[string]any{}
-	if state == "SUCCESS" {
+	if state == "SUCCESS" || state == "FAILED" {
 		end := ex.created.Add(1840 * time.Millisecond).Format(time.RFC3339Nano)
-		histories = append(histories, map[string]any{"state": "RUNNING", "date": created}, map[string]any{"state": "SUCCESS", "date": end})
+		histories = append(histories, map[string]any{"state": "RUNNING", "date": created}, map[string]any{"state": state, "date": end})
 		taskRuns = append(taskRuns, map[string]any{
-			"id": ex.id[:21] + "1", "executionId": ex.id, "namespace": ex.namespace, "flowId": ex.flowID, "taskId": "commands",
-			"outputs": map[string]any{"exitCode": 0}, "state": map[string]any{"current": "SUCCESS", "startDate": created, "endDate": end},
+			"id": ex.id[:21] + "1", "executionId": ex.id, "namespace": ex.namespace, "flowId": ex.flowID, "taskId": ex.taskID,
+			"outputs": ex.outputs, "state": map[string]any{"current": state, "startDate": created, "endDate": end},
 		})
 	}
 	return map[string]any{
@@ -266,21 +286,20 @@ func (ex execution) json(state string) map[string]any {
 	}
 }
 
-func (a *App) saveFlow(f flow) {
+func (a *App) saveFlow(ns, id string, f flowDef) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.flows) >= maxEntries {
 		clear(a.flows)
 	}
-	a.flows[f.namespace+"/"+f.id] = f
+	a.flows[ns+"/"+id] = f
 }
 
-// flowCmd returns the command of a submitted flow.
-func (a *App) flowCmd(ns, id string) (string, bool) {
+func (a *App) lookupFlow(ns, id string) (flowDef, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	f, ok := a.flows[ns+"/"+id]
-	return f.cmd, ok
+	return f, ok
 }
 
 func (a *App) saveExec(ex execution) {

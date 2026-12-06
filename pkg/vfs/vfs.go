@@ -293,6 +293,10 @@ type FS struct {
 	User            string
 	Group           string
 	SkipSampleHooks bool // suppress overlay onRead/onWrite sample capture hooks (e.g. internal account provisioning)
+	// Per-view hooks override the shared overlay hooks when the caller has
+	// an exact session identity.
+	OnSampleRead  func(string, []byte)
+	OnSampleWrite func(string, []byte)
 }
 
 // SetSourceURL records the provenance URL for a file written at p.
@@ -390,8 +394,12 @@ type readResult struct {
 // ReadFile returns the content of the file at p. The caller must not modify it.
 func (f *FS) ReadFile(p string) ([]byte, error) {
 	res, err := f.readFile(p)
-	if err == nil && !f.SkipSampleHooks && res.fromOverlay && !res.internal && res.onRead != nil && len(res.data) > 0 {
-		res.onRead(res.path, res.data)
+	hook := res.onRead
+	if f.OnSampleRead != nil {
+		hook = f.OnSampleRead
+	}
+	if err == nil && !f.SkipSampleHooks && res.fromOverlay && !res.internal && hook != nil && len(res.data) > 0 {
+		hook(res.path, res.data)
 	}
 	return res.data, err
 }
@@ -440,8 +448,12 @@ func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error 
 	ev, err := f.write(p, data, mode, app)
 	if err == nil && ev.node != nil {
 		f.Over.notify([]changeEvent{ev})
-		if !f.SkipSampleHooks && len(ev.node.Data) > 0 && f.Over.onWrite != nil {
-			f.Over.onWrite(ev.path, ev.node.Data)
+		hook := f.Over.onWrite
+		if f.OnSampleWrite != nil {
+			hook = f.OnSampleWrite
+		}
+		if !f.SkipSampleHooks && hook != nil && len(ev.node.Data) > 0 {
+			hook(ev.path, ev.node.Data)
 		}
 	}
 	return err

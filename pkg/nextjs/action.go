@@ -23,10 +23,11 @@ func unescapeJS(s string) string {
 
 // nodeCall is one command the JavaScript would start through child_process.
 type nodeCall struct {
-	cmd  string // as a shell command line
-	v    string // the variable its result is assigned to, if any
-	pos  int    // where the call is in the source
-	trim bool   // whether its statement trims the result
+	cmd     string // as a shell command line
+	v       string // the variable its result is assigned to, if any
+	pos     int    // where the call is in the source
+	trim    bool   // whether its statement trims the result
+	dynamic bool   // the argument is an expression, not a complete literal
 }
 
 // assignment matches an assignment, "var res=" or "_out+=", but not a
@@ -57,7 +58,11 @@ func nodeCalls(src string) []nodeCall {
 			}
 			pos, end := off+i, off+i+len(call)
 			off = end
-			argv := jsArgs(src[end:])
+			argv, dynamic := jsArgs(src[end:])
+			if dynamic {
+				calls = append(calls, nodeCall{pos: pos, v: assignedVar(src, pos), dynamic: true})
+				continue
+			}
 			if len(argv) == 0 {
 				continue
 			}
@@ -75,15 +80,17 @@ func nodeCalls(src string) []nodeCall {
 		}
 	}
 	slices.SortFunc(calls, func(a, b nodeCall) int { return cmp.Compare(a.pos, b.pos) })
-	calls = slices.CompactFunc(calls, func(a, b nodeCall) bool { return a.cmd == b.cmd })
+	calls = slices.CompactFunc(calls, func(a, b nodeCall) bool { return !a.dynamic && !b.dynamic && a.cmd == b.cmd })
 	return calls[:min(len(calls), maxCommands)]
 }
 
 // nodeCommand returns the first command the JavaScript in src would start,
 // or "".
 func nodeCommand(src string) string {
-	if calls := nodeCalls(src); len(calls) > 0 {
-		return calls[0].cmd
+	for _, c := range nodeCalls(src) {
+		if !c.dynamic {
+			return c.cmd
+		}
 	}
 	return ""
 }
@@ -91,29 +98,41 @@ func nodeCommand(src string) string {
 // jsArgs reads the leading string literals of a call's argument list: a
 // first string, then optionally an array of strings, as in
 // spawn("sh", ["-c", "id"]).
-func jsArgs(s string) []string {
+func jsArgs(s string) (argv []string, dynamic bool) {
 	s = strings.TrimLeft(s, " \t\n")
 	first, n, ok := jsString(s)
 	if !ok {
-		return nil
+		return nil, false
 	}
-	argv := []string{first}
+	if s[0] == 0x60 && strings.Contains(first, "${") {
+		return nil, true
+	}
+	argv = []string{first}
 	rest := strings.TrimLeft(s[n:], " \t\n")
+	if strings.HasPrefix(rest, ")") {
+		return argv, false
+	}
 	if rest, ok = strings.CutPrefix(rest, ","); !ok {
-		return argv
+		return nil, true
 	}
 	rest = strings.TrimLeft(rest, " \t\n")
 	if rest, ok = strings.CutPrefix(rest, "["); !ok {
-		return argv
+		return argv, false
 	}
 	for {
 		rest = strings.TrimLeft(rest, " \t\n,")
+		if strings.HasPrefix(rest, "]") {
+			return argv, false
+		}
 		arg, n, ok := jsString(rest)
-		if !ok {
-			return argv
+		if !ok || (rest[0] == 0x60 && strings.Contains(arg, "${")) {
+			return nil, true
 		}
 		argv = append(argv, arg)
-		rest = rest[n:]
+		rest = strings.TrimLeft(rest[n:], " \t\n")
+		if !strings.HasPrefix(rest, "]") && !strings.HasPrefix(rest, ",") {
+			return nil, true
+		}
 	}
 }
 
@@ -216,7 +235,7 @@ func (ev *evaluation) outputDigest() (string, bool) {
 	}
 	name := ev.src[m[2]:m[3]]
 	for i, c := range ev.calls {
-		if c.pos < m[0] && c.v == name {
+		if !c.dynamic && c.pos < m[0] && c.v == name {
 			out := ev.outs[i]
 			if c.trim {
 				out = strings.TrimSpace(out)

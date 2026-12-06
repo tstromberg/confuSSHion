@@ -99,3 +99,74 @@ func TestLowercaseHeadersSurviveWrite(t *testing.T) {
 		t.Errorf("headers = %v, want Micronaut's lowercase ones only", h)
 	}
 }
+
+func TestExecutionReadReportsSimulatedFailure(t *testing.T) {
+	a := New(&Install{Account: webapp.Account{Name: "kestra"}})
+	do := func(method, target, body string) webapp.Response {
+		r := httptest.NewRequest(method, target, strings.NewReader(body))
+		r = webapp.WithResultRunner(r, func(_, _, _ string) webapp.Result {
+			return webapp.Result{ExitCode: 7}
+		})
+		return a.Respond(r, []byte(body), nil)
+	}
+	w := do(http.MethodPost, "/api/v1/main/flows", strings.Split(flowYAML, "triggers:")[0])
+	if w.Status != http.StatusOK {
+		t.Fatalf("write = %d %s", w.Status, w.Body)
+	}
+	r := do(http.MethodPost, "/api/v1/main/executions/company.team/probe", "")
+	var exec struct{ ID string }
+	if err := json.Unmarshal(r.Body, &exec); err != nil || exec.ID == "" {
+		t.Fatalf("launch = %d %s", r.Status, r.Body)
+	}
+	r = do(http.MethodGet, "/api/v1/main/executions/"+exec.ID, "")
+	if r.Status != http.StatusOK || !strings.Contains(string(r.Body), "\"current\":\"FAILED\"") ||
+		!strings.Contains(string(r.Body), "\"exitCode\":7") {
+		t.Fatalf("read = %d %s", r.Status, r.Body)
+	}
+}
+
+func TestPythonTaskSimulatesOutputsWithoutRunningSource(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"yaml", `id: probe
+namespace: company.team
+tasks:
+  - id: report
+    script: |
+      from kestra import Kestra
+      Kestra.outputs({"summary": "hello"})
+    type: io.kestra.plugin.scripts.python.Script
+`},
+		{"json", `{"id":"probe","namespace":"company.team","tasks":[{"id":"report","type":"io.kestra.plugin.scripts.python.Script","script":"from kestra import Kestra\nKestra.outputs({'summary': 'hello'})"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(&Install{Account: webapp.Account{Name: "kestra"}})
+			var methods []string
+			do := func(method, target, body string) webapp.Response {
+				return a.Respond(httptest.NewRequest(method, target, strings.NewReader(body)), []byte(body),
+					func(method, _, cmd string) (string, string) {
+						if cmd != "" {
+							t.Fatalf("submitted Python reached the shell: %q", cmd)
+						}
+						methods = append(methods, method)
+						return "", ""
+					})
+			}
+			if r := do(http.MethodPost, "/api/v1/main/flows", tc.body); r.Status != http.StatusOK {
+				t.Fatalf("write: %d %s", r.Status, r.Body)
+			}
+			r := do(http.MethodPost, "/api/v1/main/executions/company.team/probe", "")
+			var created struct{ ID string }
+			if err := json.Unmarshal(r.Body, &created); err != nil || created.ID == "" {
+				t.Fatalf("start: %d %s", r.Status, r.Body)
+			}
+			r = do(http.MethodGet, "/api/v1/main/executions/"+created.ID, "")
+			if r.Status != http.StatusOK || !strings.Contains(string(r.Body), `"taskId":"report"`) ||
+				!strings.Contains(string(r.Body), `"vars":{"summary":"HOME=/root\nLANG=C.UTF-8\nPWD=/tmp/kestra-wd\n"}`) {
+				t.Fatalf("execution: %d %s", r.Status, r.Body)
+			}
+			if got := strings.Join(methods, ","); got != "kestra-flow,kestra-execution" {
+				t.Fatalf("audit calls = %q", got)
+			}
+		})
+	}
+}

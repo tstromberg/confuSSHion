@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
+	"k8s.io/klog/v2"
 )
 
 // Header values next start sends.
@@ -108,16 +109,32 @@ func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 // request is one session, and returns each one's output. With no commands
 // the request is still recorded.
 func (a *App) runCalls(run webapp.Runner, method string, calls []nodeCall) []string {
+	outs := make([]string, len(calls))
 	if run == nil {
-		return make([]string, len(calls))
+		return outs
 	}
-	cmds := make([]string, len(calls))
+	var cmds []string
+	var positions []int
 	for i, c := range calls {
-		cmds[i] = c.cmd
+		if c.dynamic {
+			continue
+		}
+		cmds = append(cmds, c.cmd)
+		positions = append(positions, i)
+	}
+	if skipped := len(calls) - len(cmds); skipped > 0 {
+		klog.Infof("nextjs %s host=%q: left %d dynamically composed command argument(s) inert", method, a.Hostname, skipped)
+	}
+	if len(cmds) == 0 {
+		run(method, a.Account.Name, "")
+		return outs
 	}
 	marker := "__next_" + a.hash("marker")[:12]
 	stdout, _ := run(method, a.Account.Name, script(cmds, marker, a.Init == webapp.WindowsService))
-	return splitOutput(stdout, marker, len(calls))
+	for i, out := range splitOutput(stdout, marker, len(cmds)) {
+		outs[positions[i]] = out
+	}
+	return outs
 }
 
 // header returns the headers next start sends with every response.

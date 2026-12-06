@@ -312,6 +312,13 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 			writeCastFrame(w, sec, strings.ReplaceAll(sanitizeTerminal(ev.Output), "\n", "\r\n"))
 			continue
 		}
+		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, &ev, true); ok {
+			writeCastFrame(w, sec, cPrompt+strings.ReplaceAll(curlCmd, "\n", "\r\n")+"\r\n")
+			if ev.ExitCode != 0 {
+				writeCastFrame(w, sec, fmt.Sprintf("[exit %d]\r\n", ev.ExitCode))
+			}
+			continue
+		}
 		if ev.Input != "" {
 			writeCastFrame(w, sec, prompt+sanitizeTerminal(ev.Input)+"\r\n")
 		}
@@ -340,10 +347,17 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 		http.NotFound(w, r)
 		return
 	}
+	firstPrompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
 	firstCmd := "<no commands sent>"
 	for i := range sess.Events {
-		if sess.Events[i].Kind != "login" && strings.TrimSpace(sess.Events[i].Input) != "" {
-			firstCmd = sanitizeOneLine(sess.Events[i].Input, 76)
+		ev := &sess.Events[i]
+		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, false); ok {
+			firstPrompt = cPrompt
+			firstCmd = sanitizeOneLine(curlCmd, 76)
+			break
+		}
+		if ev.Kind != "login" && strings.TrimSpace(ev.Input) != "" {
+			firstCmd = sanitizeOneLine(ev.Input, 76)
 			break
 		}
 	}
@@ -376,7 +390,7 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 		html.EscapeString(sess.Arch),
 		pal.muted, sess.CommandCount, sess.ErrorCount, sess.ComedyScore,
 		pal.cmdBG, pal.border,
-		pal.cmd, html.EscapeString(osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)), html.EscapeString(firstCmd),
+		pal.cmd, html.EscapeString(firstPrompt), html.EscapeString(firstCmd),
 		pal.roast, html.EscapeString(sanitizeOneLine(sess.PersonalityRoast, 92)),
 	)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
@@ -998,6 +1012,13 @@ func formatRawDump(sess *store.Session) string {
 			sb.WriteString(sanitizeTerminal(ev.Output))
 			if !strings.HasSuffix(ev.Output, "\n") {
 				sb.WriteByte('\n')
+			}
+			continue
+		}
+		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, &ev, true); ok {
+			fmt.Fprintf(&sb, "%s%s\n", cPrompt, curlCmd)
+			if ev.ExitCode != 0 {
+				fmt.Fprintf(&sb, "[exit %d]\n", ev.ExitCode)
 			}
 			continue
 		}

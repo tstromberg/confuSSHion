@@ -405,24 +405,7 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 		LLMCalls:      sess.LLMCalls,
 		RXBytes:       sess.RXBytes,
 		TXBytes:       sess.TXBytes,
-		Events:        make([]Event, 0, len(sess.Events)),
-	}
-
-	remainingBudget := MaxSessionOutputBytes
-	for i := range sess.Events {
-		ev := sess.Events[i]
-		out := truncateUTF8(ev.Output, min(MaxEventOutputBytes, remainingBudget))
-		remainingBudget -= len(out)
-		if remainingBudget < 0 {
-			remainingBudget = 0
-		}
-		bundle.Events = append(bundle.Events, Event{
-			TS:       ev.TS,
-			Kind:     ev.Kind,
-			Input:    truncateUTF8(ev.Input, MaxEventOutputBytes),
-			Output:   out,
-			ExitCode: ev.ExitCode,
-		})
+		Events:        uploadedEvents(sess.Events),
 	}
 
 	if connID != "" {
@@ -516,6 +499,27 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 	return bundle, nil
 }
 
+// uploadedEvents reserves the shared output budget for captured requests and
+// exchanges before spending any of it on server replies. Event order is unchanged.
+func uploadedEvents(events []store.Event) []Event {
+	out := make([]Event, len(events))
+	remaining := MaxSessionOutputBytes
+	for i, ev := range events {
+		out[i] = Event{TS: ev.TS, Kind: ev.Kind, Input: truncateUTF8(ev.Input, MaxEventOutputBytes), ExitCode: ev.ExitCode}
+		if out[i].OutputEvidence() != OutputReply {
+			out[i].Output = truncateUTF8(ev.Output, min(MaxEventOutputBytes, remaining))
+			remaining -= len(out[i].Output)
+		}
+	}
+	for i, ev := range events {
+		if out[i].OutputEvidence() == OutputReply {
+			out[i].Output = truncateUTF8(ev.Output, min(MaxEventOutputBytes, remaining))
+			remaining -= len(out[i].Output)
+		}
+	}
+	return out
+}
+
 func truncateUTF8(src string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -523,9 +527,13 @@ func truncateUTF8(src string, maxBytes int) string {
 	if len(src) <= maxBytes {
 		return src
 	}
-	cut := maxBytes
+	const marker = "\n...[truncated]..."
+	if maxBytes <= len(marker) {
+		return marker[:maxBytes]
+	}
+	cut := maxBytes - len(marker)
 	for cut > 0 && !utf8.RuneStart(src[cut]) {
 		cut--
 	}
-	return src[:cut] + "\n...[truncated]..."
+	return src[:cut] + marker
 }

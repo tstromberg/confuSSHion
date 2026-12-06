@@ -6,12 +6,44 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/store"
 )
+
+func TestUploadedEventsPrioritizeClientEvidenceOverServerOutput(t *testing.T) {
+	var events []store.Event
+	largeReply := strings.Repeat("x", MaxEventOutputBytes)
+	for range MaxSessionOutputBytes / MaxEventOutputBytes {
+		events = append(events, store.Event{Kind: "cmd", Input: "echo input", Output: largeReply})
+	}
+	requests := []store.Event{
+		{Kind: "sql", Input: "BEGIN", Output: "BEGIN;\n-- BEGIN\nSELECT 1;\n-- SELECT 1\n"},
+		{Kind: "http", Input: "POST /", Output: "POST / HTTP/1.1\n\nrequest body"},
+		{Kind: "http-submission", Output: "submitted command"},
+		{Kind: "http-upload", Output: "filename=upload.txt"},
+		{Kind: "styx", Output: "Tattach tag 1\nRattach tag 1"},
+	}
+	firstRequest := len(events)
+	events = append(events, requests...)
+	got := uploadedEvents(events)
+	var outputBytes int
+	for i, ev := range got {
+		outputBytes += len(ev.Output)
+		if ev.Kind != events[i].Kind || ev.Input != events[i].Input {
+			t.Fatalf("event %d was changed or reordered", i)
+		}
+		if i >= firstRequest && ev.Output != events[i].Output {
+			t.Errorf("event %d (%s) lost captured client evidence", i, ev.Kind)
+		}
+	}
+	if outputBytes > MaxSessionOutputBytes {
+		t.Errorf("output exceeds session budget: %d bytes", outputBytes)
+	}
+}
 
 func seedShipperTestSession(t *testing.T, ctx context.Context, st *store.Store) []byte {
 	t.Helper()

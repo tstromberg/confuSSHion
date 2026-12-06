@@ -84,7 +84,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "login" || ev.Kind == "http-response" {
+		if ev.Kind == "login" || ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" {
 			continue
 		}
 		if ev.ExitCode != 0 {
@@ -163,7 +163,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	}
 	res.ComedyScore = score
 
-	fillFallbackRoast(allIn, &res, cmdCount)
+	fillFallbackRoast(bundle.AuthMethod, allIn, &res, cmdCount)
 	return res
 }
 
@@ -243,11 +243,24 @@ func BadgeDescription(badge string) string {
 // the bot's own input commands only. Victim OS, hostname, architecture, and
 // honeypot responses are intentionally excluded because a personality row is
 // shared across every OS the species hits.
-func fillFallbackRoast(allIn string, res *Assessment, cmdCount int) {
+func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) {
 	has := func(b string) bool { return slices.Contains(res.Badges, b) }
 	linuxAssumptions := linuxOnlyCmdRe.MatchString(allIn)
+	proto, _, _ := strings.Cut(strings.ToLower(authMethod), "/")
 
 	switch {
+	case proto == "pgsql" || proto == "postgres" || proto == "postgresql":
+		res.FallbackName = "The Unsolicited Query"
+		res.FallbackLatin = "Botulus postgresus"
+		res.FallbackArchetype = "Database Bot"
+		res.FallbackRoast = "Opened a PostgreSQL connection nobody asked for."
+		res.FallbackDignity = "3/10 — uninvited connection"
+	case proto == "http" || proto == "https" || proto == "docker" || proto == "styx":
+		res.FallbackName = "The Unsolicited Request"
+		res.FallbackLatin = "Botulus requestus"
+		res.FallbackArchetype = "Service Probe"
+		res.FallbackRoast = "Sent requests to a service that wasn't expecting company."
+		res.FallbackDignity = "3/10 — uninvited connection"
 	case cmdCount == 0:
 		res.FallbackName = "The Doorbell Ditcher"
 		res.FallbackLatin = "Scannerus dingdongus"
@@ -321,7 +334,7 @@ func concatEvents(bundle *ingest.SessionBundle) (inputs, outputs string) {
 	}
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "http-response" {
+		if ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" {
 			continue
 		}
 		if ev.Input != "" {

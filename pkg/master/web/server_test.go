@@ -611,6 +611,10 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
+		"client@198.51.100.55:~$ ",
+		"curl -X POST &#39;http://ml-node-01/&#39;",
+		"-H &#39;Next-Action: act-42&#39;",
+		"-H &#39;X-Forwarded-For: 10.9.8.7&#39;",
 		"3 HTTP headers",
 		"<h4>Client HTTP Headers</h4>",
 		"<code>Next-Action</code>",
@@ -624,6 +628,20 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	if strings.Contains(body, "<h4>SSH Channel Requests</h4>") {
 		t.Errorf("GET /s/%s unexpectedly showed SSH Channel Requests for HTTP-only headers", id)
+	}
+
+	// Raw .txt export renders the HTTP request as a curl invocation from the client prompt.
+	trec := httptest.NewRecorder()
+	h.ServeHTTP(trec, httptest.NewRequest(http.MethodGet, "/s/"+id+".txt", http.NoBody))
+	if trec.Code != http.StatusOK {
+		t.Fatalf("GET /s/%s.txt => %d", id, trec.Code)
+	}
+	txtBody := trec.Body.String()
+	wantCurl := "client@198.51.100.55:~$ curl -X POST 'http://ml-node-01/' \\\n" +
+		"  -H 'Next-Action: act-42' \\\n" +
+		"  -H 'X-Forwarded-For: 10.9.8.7'\n"
+	if !strings.Contains(txtBody, wantCurl) {
+		t.Errorf("GET /s/%s.txt missing curl request:\ngot:\n%s\nwant substring:\n%s", id, txtBody, wantCurl)
 	}
 
 	// JSON session export exposes structured http_headers.

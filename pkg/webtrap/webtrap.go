@@ -6,6 +6,7 @@ package webtrap
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ const (
 	maxHeaderValueBytes = 2048
 	maxLogHeadersBytes  = 1024
 	maxLogBodyBytes     = 512
+	maxAuditHeaders     = 16 << 10
 	// maxBodyPreview bounds the request body kept in a session: enough for
 	// whole exploit payloads, which run to several kilobytes, within the
 	// master's 64 KiB per event.
@@ -72,9 +74,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		panic(http.ErrAbortHandler) // the persona rotated away: drop the connection as a closed port would
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webapp.MaxBody))
-	if err != nil {
-		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), err)
+	body, artifacts, captureNote, readErr := readRequest(w, r)
+	if readErr != nil {
+		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
 	}
 	ctx := r.Context()
 	scheme := "http"
@@ -84,23 +86,77 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tripped := false
 	var finish []func(string)
 	var transcript string
+	var requestID string
 	defer func() {
 		for _, publish := range finish {
 			publish(transcript)
 		}
 	}()
-	run := func(method, user, cmd string) (string, string) {
+	record := func(method, user, cmd, submitted string) webapp.Result {
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
 		if strings.TrimSpace(cmd) == "" && !recordWithoutCmd(method) {
-			return "", ""
+			return webapp.Result{}
 		}
+		if requestID == "" {
+			requestID = rand.Text()
+		}
+		preview := body
+		if len(artifacts) > 0 {
+			preview = nil // the binary bytes are attached as samples
+		}
+		req := buildExecRequest(r, preview, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
+		req.RXBytes = int64(len(body))
+		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
+			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)
+		switch {
+		case submitted != "" || method == "docker-exec-create":
+			req.HTTPExchange += "\n[command_disposition=submitted]"
+		case strings.TrimSpace(cmd) != "":
+			req.HTTPExchange += "\n[command_disposition=simulated]"
+		default:
+			req.HTTPExchange += "\n[command_disposition=not-run]"
+		}
+		if readErr != nil {
+			req.HTTPExchange += fmt.Sprintf("\n[body_read_error=%q]", readErr.Error())
+		}
+		if captureNote != "" {
+			req.HTTPExchange += fmt.Sprintf("\n[upload_capture_note=%q]", captureNote)
+		}
+		if !tripped {
+			req.HTTPArtifacts = artifacts
+		}
+		req.SubmittedCommand = submitted
 		tripped = true
-		req := buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
 		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
 		res := s.Runner.Exec(ctx, req)
+		return webapp.Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode}
+	}
+	runResult := func(method, user, cmd string) webapp.Result {
+		return record(method, user, cmd, "")
+	}
+	run := func(method, user, cmd string) (string, string) {
+		res := runResult(method, user, cmd)
 		return res.Stdout, res.Stderr
 	}
-	resp := site.App.Respond(r, body, run)
+	var resp webapp.Response
+	if readErr != nil {
+		status := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if errors.As(readErr, &tooLarge) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		resp = webapp.Response{Status: status, Header: http.Header{"Content-Type": {"text/plain; charset=utf-8"}},
+			Body: []byte(http.StatusText(status) + "\n")}
+	} else {
+		r = webapp.WithResultRunner(r, runResult)
+		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
+			record(method, user, "", submitted)
+		})
+		resp = site.App.Respond(r, body, run)
+	}
+	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
+		runResult("request-evidence", "", "")
+	}
 	audit := summarizeResponse(r, resp)
 	if tripped {
 		transcript = audit.transcript()
@@ -143,7 +199,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // example, creating a Docker container or pulling a malicious image).
 func recordWithoutCmd(method string) bool {
 	switch method {
-	case "docker-create", "docker-pull", "docker-start", "docker-stop", "docker-kill", "docker-remove":
+	case "docker-create", "docker-pull", "docker-start", "docker-stop", "docker-kill", "docker-remove",
+		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence",
+		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
+		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
+		"dokploy-trpc", "boa-probe", "metabase-validate":
 		return true
 	default:
 		return false
@@ -314,12 +374,17 @@ func buildExecRequest(r *http.Request, body []byte, user, authMethod, loginCmd, 
 	}
 }
 
-// formatHTTPExchange builds a request summary including all client headers and
-// a bounded body preview, stored in session events.
+// formatHTTPExchange builds a bounded request transcript for the master.
+// Individual captured headers are also stored separately.
 func formatHTTPExchange(r *http.Request, hdrs []holodeck.HTTPHeader, body []byte) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s %s\n", r.Method, r.URL.RequestURI(), r.Proto)
+	start := b.Len()
 	for _, h := range hdrs {
+		if b.Len()-start+len(h.Name)+len(h.Value)+3 > maxAuditHeaders {
+			b.WriteString("[header preview truncated]\n")
+			break
+		}
 		fmt.Fprintf(&b, "%s: %s\n", h.Name, h.Value)
 	}
 	if len(body) > 0 {

@@ -10,8 +10,11 @@ package webapp
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,6 +48,45 @@ type Response struct {
 // as that user, and returns its output. cmd may be empty to only record.
 // A nil Runner means the request came from inside the persona.
 type Runner func(method, user, cmd string) (stdout, stderr string)
+
+// Result includes the exit status of a command simulated by the sensor.
+type Result struct {
+	Stdout, Stderr string
+	ExitCode       int
+}
+
+type resultRunnerKey struct{}
+type submissionRecorderKey struct{}
+
+// WithResultRunner lets handlers that report exit status use the same
+// recording path as handlers that only consume stdout and stderr.
+func WithResultRunner(r *http.Request, run func(string, string, string) Result) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), resultRunnerKey{}, run))
+}
+
+func RunResult(r *http.Request, fallback Runner, method, user, cmd string) Result {
+	if run, ok := r.Context().Value(resultRunnerKey{}).(func(string, string, string) Result); ok {
+		return run(method, user, cmd)
+	}
+	if fallback == nil {
+		return Result{}
+	}
+	stdout, stderr := fallback(method, user, cmd)
+	return Result{Stdout: stdout, Stderr: stderr}
+}
+
+func WithSubmissionRecorder(r *http.Request, record func(string, string, string)) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), submissionRecorderKey{}, record))
+}
+
+// RecordSubmission records a staged command without starting the runner.
+func RecordSubmission(r *http.Request, fallback Runner, method, user, cmd string) {
+	if record, ok := r.Context().Value(submissionRecorderKey{}).(func(string, string, string)); ok {
+		record(method, user, cmd)
+	} else if fallback != nil {
+		fallback(method, user, "")
+	}
+}
 
 // App is a web application.
 type App interface {
@@ -170,6 +212,26 @@ type Listener struct {
 // alone, as CGI programs split them, so a value keeps any ";" in it, which
 // net/url's parser would drop along with the whole pair.
 func FormValue(r *http.Request, body []byte, keys ...string) string {
+	kind, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if kind == "multipart/form-data" {
+		values := map[string]string{}
+		reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+		for part, err := reader.NextPart(); err == nil; part, err = reader.NextPart() {
+			name := part.FormName()
+			if part.FileName() != "" || values[name] != "" {
+				continue
+			}
+			if data, readErr := io.ReadAll(io.LimitReader(part, MaxBody+1)); readErr == nil && len(data) <= MaxBody {
+				values[name] = strings.TrimSpace(string(data))
+			}
+		}
+		for _, key := range keys {
+			if values[key] != "" {
+				return values[key]
+			}
+		}
+		body = nil
+	}
 	for _, src := range []string{string(body), r.URL.RawQuery} {
 		for _, k := range keys {
 			for pair := range strings.SplitSeq(src, "&") {

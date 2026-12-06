@@ -1,12 +1,14 @@
 package nextjs
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -31,6 +33,37 @@ func TestNodeCommand(t *testing.T) {
 		if got := nodeCommand(unescapeJS(tt.src)); got != tt.want {
 			t.Errorf("nodeCommand(%q) = %q, want %q", tt.src, got, tt.want)
 		}
+	}
+}
+
+func TestNodeEvalRequiresArgument(t *testing.T) {
+	cmd := testApp().NodeCommand()
+	for _, flag := range []string{"-e", "--eval"} {
+		var stderr bytes.Buffer
+		p := &shell.Proc{Args: []string{"node", flag}, Stderr: &stderr}
+		if status := cmd(t.Context(), p); status != 9 || stderr.String() != "node: "+flag+" requires an argument\n" {
+			t.Errorf("node %s = %d, stderr %q", flag, status, stderr.String())
+		}
+		stderr.Reset()
+		p.Args = append(p.Args, "")
+		if status := cmd(t.Context(), p); status != 0 || stderr.Len() != 0 {
+			t.Errorf("node %s with an empty argument = %d, stderr %q", flag, status, stderr.String())
+		}
+	}
+}
+
+func TestDynamicCommandDoesNotRunLiteralPrefix(t *testing.T) {
+	a := testApp()
+	src := "cp.execSync('echo first'); cp.execSync('node -e ' + expression); cp.execSync('echo last')"
+	calls := nodeCalls(src)
+	if len(calls) != 3 || !calls[1].dynamic {
+		t.Fatalf("calls = %+v, want a dynamic argument between two literals", calls)
+	}
+	var ran []string
+	out := a.runCalls(fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
+	if len(ran) != 1 || strings.Contains(ran[0], "node -e") ||
+		len(out) != 3 || out[0] != "first\n" || out[1] != "" || out[2] != "last\n" {
+		t.Fatalf("ran = %q, output = %q", ran, out)
 	}
 }
 

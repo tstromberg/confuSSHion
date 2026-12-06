@@ -520,6 +520,31 @@ func TestDockerEndToEnd(t *testing.T) {
 		ID string `json:"Id"`
 	}
 	call(http.MethodPost, "/v1.41/containers/"+cs[0].ID[:12]+"/exec", `{"AttachStdout":true,"AttachStderr":true,"Cmd":["sh","-c","echo docker-$((6*7))"]}`, &ex)
+	sessions, err := st.ListSessions(t.Context(), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := false
+	for _, sess := range sessions {
+		if sess.AuthMethod != "http/docker-exec-create" {
+			continue
+		}
+		events, err := st.ListEvents(t.Context(), sess.SID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Kind == "cmd" {
+				t.Fatalf("exec creation ran an unstaged command: %+v", event)
+			}
+			if event.Kind == "http-submission" && strings.Contains(event.Output, "echo docker-$((6*7))") {
+				staged = true
+			}
+		}
+	}
+	if !staged {
+		t.Fatal("exec creation did not retain the submitted command")
+	}
 
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", ts.Listener.Addr().String())
 	if err != nil {
@@ -568,8 +593,8 @@ func TestDockerRunAttachedEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close() //nolint:errcheck // test
-	if sessionAs(t, st, "http/docker-recon", "root") {
-		t.Error("passive docker-recon unexpectedly created a session")
+	if !sessionAs(t, st, "http/docker-recon", "root") {
+		t.Error("Docker reconnaissance was not recorded")
 	}
 
 	// 2. POST /v1.26/containers/create records http/docker-create immediately.
@@ -679,12 +704,12 @@ func TestDokployEndToEnd(t *testing.T) {
 		t.Fatalf("GET settings.ai = %d %q", rec.Code, rec.Body.String())
 	}
 
-	// Stage 2 recon + Stage 3 sign-up must NOT create sessions until RCE is invoked.
+	// Record the tRPC probe without running a command. Sign-up stays out of the audit.
 	if rec := do(http.MethodPost, "/api/auth/sign-up/email", `{"email":"bot@example.com","password":"pw"}`); rec.Code != http.StatusOK {
 		t.Fatalf("sign-up = %d %q", rec.Code, rec.Body.String())
 	}
-	if sessions, err := st.ListSessions(t.Context(), 10); err != nil || len(sessions) != 0 {
-		t.Fatalf("sessions before RCE = %d, %v; want 0", len(sessions), err)
+	if sessions, err := st.ListSessions(t.Context(), 10); err != nil || len(sessions) != 1 || sessions[0].AuthMethod != "http/dokploy-trpc" {
+		t.Fatalf("sessions before RCE = %+v, %v; want one tRPC probe", sessions, err)
 	}
 
 	// Stage 3 RCE creates a session; compose image pull still reports OnPackage.

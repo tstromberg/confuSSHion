@@ -149,6 +149,18 @@ func transcriptTerm(sess *store.Session) termView {
 			}
 			prevSID = ev.LoginSID
 		}
+		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, true); ok {
+			tv.Lines = append(tv.Lines, termLine{
+				Kind:   "cmd",
+				Prompt: cPrompt,
+				Text:   curlCmd,
+				Title:  ev.TS.UTC().Format("15:04:05 UTC"),
+			})
+			if ev.ExitCode != 0 {
+				tv.Lines = append(tv.Lines, termLine{Kind: "err", Text: fmt.Sprintf("[exit %d]", ev.ExitCode)})
+			}
+			continue
+		}
 		if ev.Kind != "login" && ev.Input != "" {
 			tv.Lines = append(tv.Lines, termLine{
 				Kind:   "cmd",
@@ -189,7 +201,14 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 	prev := ""
 	for i := range events {
 		ev := &events[i]
+		prompt := tv.Prompt
 		in := sanitizeOneLine(ev.Input, 0)
+		isCurl := false
+		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, false); ok {
+			prompt = cPrompt
+			in = curlCmd
+			isCurl = true
+		}
 		if in == "" {
 			continue
 		}
@@ -202,7 +221,10 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 			break
 		}
 		prev = in
-		tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: tv.Prompt, Text: in})
+		tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: prompt, Text: in})
+		if isCurl {
+			continue
+		}
 		kind := "out"
 		if ev.ExitCode != 0 {
 			kind = "err"

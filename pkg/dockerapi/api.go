@@ -85,6 +85,8 @@ func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Resp
 		return rq.containerRead(parts[1], parts[2])
 	case len(parts) == 3 && parts[0] == "containers" && post:
 		return rq.containerAction(parts[1], parts[2])
+	case len(parts) == 3 && parts[0] == "containers" && parts[2] == "archive" && r.Method == http.MethodPut:
+		return rq.uploadArchive(parts[1])
 	case len(parts) == 2 && parts[0] == "containers" && r.Method == http.MethodDelete:
 		return rq.remove(parts[1])
 	case len(parts) == 3 && parts[0] == "exec" && parts[2] == "start" && post:
@@ -147,6 +149,23 @@ func (rq *request) record(method, cmd string) (stdout, stderr string) {
 		return "", ""
 	}
 	return rq.run(method, "root", cmd)
+}
+
+// uploadArchive acknowledges receipt. The listener stores an inert sample
+// of the original body without unpacking the archive into a container.
+func (rq *request) uploadArchive(id string) webapp.Response {
+	a := rq.a
+	a.mu.Lock()
+	_, ok := a.lookup(a.peek(rq.key), id)
+	a.mu.Unlock()
+	if !ok {
+		return a.errorf(http.StatusNotFound, "No such container: %s", id)
+	}
+	if rq.r.URL.Query().Get("path") == "" || len(rq.body) == 0 {
+		return a.errorf(http.StatusBadRequest, "A destination path and archive body are required")
+	}
+	rq.record("docker-archive", "")
+	return webapp.Response{Status: http.StatusOK, Header: a.header("")}
 }
 
 func (a *App) ping() webapp.Response {
@@ -232,7 +251,8 @@ func (rq *request) create() webapp.Response {
 
 	klog.Infof("dockerapi: create from=%s id=%.12s name=%s image=%q privileged=%v network=%s pid=%q binds=%q argv=%q",
 		rq.key, c.id, name, cfg.Image, cfg.HostConfig.Privileged, network, cfg.HostConfig.PidMode, cfg.HostConfig.Binds, argv)
-	rq.record("docker-create", "")
+	submitted, _ := json.Marshal(argv) //nolint:errcheck // argv contains only strings
+	webapp.RecordSubmission(rq.r, rq.run, "docker-create", "root", string(submitted))
 	return a.json(http.StatusCreated, map[string]any{"Id": c.id, "Warnings": []string{}})
 }
 
@@ -273,12 +293,15 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: start from=%s id=%.12s image=%q cmd=%q", rq.key, c.id, c.image, cmd)
-	stdout, stderr := rq.record("docker-start", cmd)
+	result := webapp.RunResult(rq.r, rq.run, "docker-start", "root", cmd)
 
 	a.mu.Lock()
-	c.stdout, c.stderr, c.finished = truncate(stdout), truncate(stderr), time.Now()
-	if c.state == stateRunning && c.attached {
-		c.state, c.exitCode = stateExited, 0
+	c.stdout, c.stderr, c.finished = truncate(result.Stdout), truncate(result.Stderr), time.Now()
+	if c.state == stateRunning {
+		c.exitCode = result.ExitCode
+		if c.attached {
+			c.state = stateExited
+		}
 	}
 	close(done)
 	a.mu.Unlock()
@@ -485,13 +508,19 @@ func (rq *request) execCreate(id string) webapp.Response {
 	cl.execs[ex.id] = ex
 	a.mu.Unlock()
 	klog.Infof("dockerapi: exec create from=%s container=%.12s exec=%.12s argv=%q", rq.key, c.id, ex.id, []string(cfg.Cmd))
+	submitted, _ := json.Marshal(cfg.Cmd) //nolint:errcheck // argv contains only strings
+	webapp.RecordSubmission(rq.r, rq.run, "docker-exec-create", "root", string(submitted))
 	return a.json(http.StatusCreated, map[string]string{"Id": ex.id})
 }
 
 func (rq *request) execStart(id string) webapp.Response {
 	a := rq.a
 	var opts struct{ Detach, Tty bool }
-	_ = json.Unmarshal(rq.body, &opts) //nolint:errcheck // an unreadable body starts attached, as an empty one does
+	if len(bytes.TrimSpace(rq.body)) != 0 {
+		if err := json.Unmarshal(rq.body, &opts); err != nil {
+			return a.errorf(http.StatusBadRequest, "%v", err)
+		}
+	}
 	a.mu.Lock()
 	cl := a.client(rq.key, time.Now())
 	ex, ok := cl.execs[id]
@@ -509,15 +538,15 @@ func (rq *request) execStart(id string) webapp.Response {
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: exec start from=%s container=%.12s exec=%.12s detach=%v cmd=%q", rq.key, ex.containerID, id, opts.Detach, cmd)
-	stdout, stderr := rq.record("docker-exec", cmd)
-	code := 0
+	result := webapp.RunResult(rq.r, rq.run, "docker-exec", "root", cmd)
+	code := result.ExitCode
 	a.mu.Lock()
 	ex.exitCode = &code
 	a.mu.Unlock()
 	if opts.Detach {
 		return webapp.Response{Status: http.StatusOK, Header: a.header("")}
 	}
-	return rq.hijacked(opts.Tty, frames(stdout, stderr, opts.Tty))
+	return rq.hijacked(opts.Tty, frames(result.Stdout, result.Stderr, opts.Tty))
 }
 
 func (rq *request) execInspect(id string) webapp.Response {

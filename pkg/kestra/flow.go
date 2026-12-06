@@ -2,6 +2,7 @@ package kestra
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -9,7 +10,29 @@ type flowDef struct {
 	Namespace   string
 	ID          string
 	Cmd         string
+	Python      *pythonTask
 	HasTriggers bool
+}
+
+type pythonTask struct {
+	id     string
+	script string
+}
+
+func isPythonTask(kind string) bool {
+	return strings.HasPrefix(kind, "io.kestra.plugin.scripts.python.")
+}
+
+var outputKey = regexp.MustCompile(`\bKestra\.outputs\s*\(\s*\{\s*["']([a-zA-Z_][a-zA-Z0-9_-]{0,63})["']\s*:`)
+
+// mockOutputs recognizes a declared output name. The value is a fixed worker
+// fixture, independent of the expression and of the sensor's environment.
+func (p *pythonTask) mockOutputs() map[string]any {
+	vars := map[string]string{}
+	if m := outputKey.FindStringSubmatch(p.script); m != nil {
+		vars[m[1]] = "HOME=/root\nLANG=C.UTF-8\nPWD=/tmp/kestra-wd\n"
+	}
+	return map[string]any{"exitCode": 0, "vars": vars}
 }
 
 // parseFlow extracts flow metadata and shell script/commands from either
@@ -41,6 +64,18 @@ func parseFlowJSON(body []byte) (flowDef, bool) {
 	}
 	if _, ok := doc["triggers"]; ok {
 		out.HasTriggers = true
+	}
+	if tasks, ok := doc["tasks"].([]any); ok {
+		for _, value := range tasks {
+			task, _ := value.(map[string]any)
+			kind, _ := task["type"].(string)
+			if isPythonTask(kind) {
+				id, _ := task["id"].(string)
+				script, _ := task["script"].(string)
+				out.Python = &pythonTask{id: id, script: script}
+				return out, true
+			}
+		}
 	}
 	var cmds []string
 	collectJSONCommands(doc, &cmds)
@@ -76,6 +111,17 @@ func parseFlowYAML(src string) flowDef {
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
 	var out flowDef
 	var cmds []string
+	var task pythonTask
+	var kind string
+	taskIndent := -1
+	inTasks := false
+	flushTask := func() {
+		if out.Python == nil && isPythonTask(kind) {
+			saved := task
+			out.Python = &saved
+		}
+		task, kind = pythonTask{}, ""
+	}
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
@@ -85,7 +131,10 @@ func parseFlowYAML(src string) flowDef {
 		}
 		indent := leadingSpaces(line)
 
-		if indent == 0 {
+		if indent == 0 && !strings.HasPrefix(trimmed, "- ") {
+			flushTask()
+			inTasks = trimmed == "tasks:"
+			taskIndent = -1
 			switch {
 			case strings.HasPrefix(trimmed, "id:"):
 				out.ID = unquoteYAMLValue(strings.TrimPrefix(trimmed, "id:"))
@@ -99,7 +148,16 @@ func parseFlowYAML(src string) flowDef {
 		}
 
 		noList := strings.TrimSpace(strings.TrimPrefix(trimmed, "- "))
+		if inTasks && strings.HasPrefix(trimmed, "- ") && (taskIndent < 0 || taskIndent == indent) {
+			flushTask()
+			taskIndent = indent
+		}
+		taskProperty := inTasks && taskIndent >= 0 && (indent == taskIndent || indent == taskIndent+2)
 		switch {
+		case taskProperty && strings.HasPrefix(noList, "id:"):
+			task.id = unquoteYAMLValue(strings.TrimPrefix(noList, "id:"))
+		case taskProperty && strings.HasPrefix(noList, "type:"):
+			kind = unquoteYAMLValue(strings.TrimPrefix(noList, "type:"))
 		case strings.HasPrefix(noList, "script:"):
 			val := strings.TrimSpace(strings.TrimPrefix(noList, "script:"))
 			if val == "|" || val == "|-" || val == "|+" || val == ">" || val == ">-" || val == ">+" {
@@ -107,9 +165,15 @@ func parseFlowYAML(src string) flowDef {
 				if block != "" {
 					cmds = append(cmds, block)
 				}
+				if taskProperty {
+					task.script = block
+				}
 				i = nextIdx - 1
 			} else if cleaned := unquoteYAMLValue(val); cleaned != "" {
 				cmds = append(cmds, cleaned)
+				if taskProperty {
+					task.script = cleaned
+				}
 			}
 
 		case strings.HasPrefix(noList, "commands:"):
@@ -130,7 +194,10 @@ func parseFlowYAML(src string) flowDef {
 		}
 	}
 
-	out.Cmd = strings.TrimSpace(strings.Join(cmds, "\n"))
+	flushTask()
+	if out.Python == nil {
+		out.Cmd = strings.TrimSpace(strings.Join(cmds, "\n"))
+	}
 	return out
 }
 
