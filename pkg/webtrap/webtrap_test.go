@@ -728,3 +728,46 @@ func TestDokployEndToEnd(t *testing.T) {
 		t.Error("no http/dokploy-trpc session as portal")
 	}
 }
+
+func TestGeoServerEndToEnd(t *testing.T) {
+	srv, st := newUbuntuServer(t, 8080)
+	do := func(target string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		req.RemoteAddr = "198.51.100.30:40000"
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("/geoserver/wfs?service=WFS&request=GetCapabilities"); rec.Code != 200 || !strings.Contains(rec.Body.String(), "topp:states") {
+		t.Fatalf("capabilities: %d %s", rec.Code, rec.Body)
+	}
+	// The PoC's three commands all pass through the listener's session runner.
+	for _, cmd := range []string{"touch /tmp/geoserver-poc", "chmod +x /tmp/geoserver-poc", "id"} {
+		expr := "exec(java.lang.Runtime.getRuntime(),'" + cmd + "')"
+		target := "/geoserver/topp/wfs?service=WFS&version=2.0.0&request=GetPropertyValue&typeNames=topp%3Astates&valueReference=" + url.QueryEscape(expr)
+		if rec := do(target); rec.Code != 400 || !strings.Contains(rec.Body.String(), "ClassCastException") {
+			t.Fatalf("exploit: %d %s", rec.Code, rec.Body)
+		}
+	}
+	sessions, err := st.ListSessions(t.Context(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, session := range sessions {
+		if session.AuthMethod == "http/geoserver-exploit" {
+			count++
+			if session.User != "metabase" {
+				t.Errorf("service account=%s", session.User)
+			}
+		}
+	}
+	if count != 3 {
+		t.Fatalf("GeoServer sessions=%d want 3", count)
+	}
+	// The same listener still serves Kestra outside the GeoServer context.
+	if rec := do("/api/v1/health"); strings.Contains(rec.Body.String(), "GeoServer") {
+		t.Fatalf("Kestra routed to GeoServer: %s", rec.Body)
+	}
+}

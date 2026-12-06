@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -67,6 +68,7 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	mb         *metabase.App
+	geo        *geoserver.App
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App

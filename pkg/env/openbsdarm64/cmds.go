@@ -480,7 +480,7 @@ func obsdPFStatus(enabled bool) string {
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "ls" {
-		p.Printf("apache2\ncron\nkestra\nmetabase\nntpd\npflogd\nportal\npostgresql\nslaacd\nsshd\nsyslogd\n")
+		p.Printf("apache2\ncron\ngeoserver\nkestra\nmetabase\nntpd\npflogd\nportal\npostgresql\nslaacd\nsshd\nsyslogd\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[1] == "check" {

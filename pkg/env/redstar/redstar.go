@@ -20,6 +20,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -64,6 +65,7 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	mb         *metabase.App
+	geo        *geoserver.App
 	mt         *movabletype.App
 	pg         *pgsql.Instance
 	Config     Config

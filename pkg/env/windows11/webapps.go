@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -65,6 +66,7 @@ func (e *Env) webServices() []winService {
 	return []winService{
 		{name: apacheServer, display: apacheServer},
 		{name: "kestra", display: "Kestra workflow orchestrator", wrapper: "kestra-service.exe", wrapperPID: 3688},
+		{name: "geoserver", display: "GeoServer", wrapper: "geoserver-service.exe", wrapperPID: 23316},
 		{name: "metabase", display: "Metabase", wrapper: "metabase-service.exe", wrapperPID: 3316},
 		{name: e.next.Name, display: e.next.Title + " (Next.js)", wrapper: e.next.Name + "-service.exe", wrapperPID: 3584},
 		{name: pgService, display: pgService + " - PostgreSQL Server 17", wrapper: "pg_ctl.exe", wrapperPID: pgCtlPID, user: pgAccount},
@@ -93,6 +95,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:       metabase.WindowsService,
 	})
 	e.mb.Seed(nodes, e.BootTime.AddDate(0, 0, -52))
+
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: `C:\geoserver`, Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
 		Started:     e.BootTime.Add(71 * time.Second),
@@ -172,8 +180,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site {
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site {
 	sites := e.mb.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
@@ -181,7 +189,7 @@ func (e *Env) WebSites() []webapp.Site {
 }
 
 // webDaemons returns the web applications' processes, and PostgreSQL's.
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds := []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
 	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)
 }
@@ -340,3 +348,10 @@ func (*cmdSession) cmdPerl(args []string, stdout io.Writer) int {
 	}
 	return 0
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

@@ -14,6 +14,8 @@ Breaking: `--history` and `--prompt` are gone, Gemini is gone, and the default p
 
 ### Features
 
+- GeoServer CVE-2024-36401 emulation across all 15 JVM personalities, sharing default port 8080 with Kestra by request path.
+
 - Commands now run in a native bash/ksh93 interpreter; the LLM only guesses at programs nobody implemented.
 - Five personas built from real OS images: Solaris 11.2 SPARC, Debian riscv64, Haiku, OpenBSD arm64, FreeBSD amd64.
 - Base ISOs are fetched, SHA-256 verified, and unpacked in pure Go with no external tools.

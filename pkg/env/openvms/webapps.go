@@ -13,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -71,6 +72,12 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 	installed := e.BootTime.AddDate(0, 0, -96)
 	e.mb.Seed(nodes, installed)
 
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: e.mb.Dir + "/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
+
 	setup := "$! VSI OpenJDK 17 for OpenVMS x86-64: define the java command\r\n" +
 		"$ DEFINE/NOLOG JAVA$JAVA_HOME SYS$COMMON:[OPENJDK$17]\r\n" +
 		"$ java :== $SYS$COMMON:[OPENJDK$17.BIN]JAVA$JAVA.EXE\r\n$ EXIT\r\n"
@@ -128,18 +135,18 @@ func (e *Env) addApache(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
 
 // webDaemons returns the web applications' processes.
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	return append([]webapp.Daemon{e.mb.Daemon()}, e.mt.Daemons()...)
 }
 
 // webProcesses names webDaemons as SHOW SYSTEM does: by process name, with
 // Apache's worker processes numbered after the parent's.
 func (e *Env) webProcesses() []vmsProcess {
-	procs := []vmsProcess{{name: "METABASE", d: e.mb.Daemon()}}
+	procs := []vmsProcess{{name: "METABASE", d: e.mb.Daemon()}, {name: "GEOSERVER", d: e.geo.Daemon()}}
 	ds := e.mt.Daemons()
 	for i := range ds {
 		name := apacheUser.Name
@@ -220,3 +227,10 @@ func (s *dclSession) cmdJava(args []string, stdout, stderr io.Writer) int {
 		"   or  java [options] -jar <jarfile> [args...]\r\n           (to execute a jar file)\r\n")
 	return 1
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

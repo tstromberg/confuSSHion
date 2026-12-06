@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -56,6 +57,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:       metabase.FreeBSDRC,
 	})
 	e.mb.Seed(nodes, installed)
+
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: "/usr/local/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
 		Started: e.BootTime.Add(47 * time.Second),
@@ -171,8 +178,8 @@ func seedApache24(nodes map[string]*vfs.Node, mtime time.Time) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site {
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site {
 	sites := e.mb.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
@@ -182,7 +189,7 @@ func (e *Env) WebSites() []webapp.Site {
 // webDaemons returns the processes of every web application, and of
 // PostgreSQL, in PID order.
 // The apache24 package runs the prefork MPM, whose processes are all small.
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds := e.mt.Daemons()
 	for i := range ds {
 		ds[i].VSZKB = 31_244 + min(i, 1)*132
@@ -196,7 +203,7 @@ func (e *Env) webDaemons() []webapp.Daemon {
 // webServices maps each web application's rc.d name to its main PID.
 func (e *Env) webServices() map[string]int {
 	return map[string]int{
-		"metabase": e.mb.PID, e.next.Name: e.next.PID, "kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
+		"metabase": e.mb.PID, "geoserver": e.geo.PID, e.next.Name: e.next.PID, "kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
 	}
 }
 
@@ -298,3 +305,10 @@ func pad2(n int) string {
 	}
 	return strconv.Itoa(n)
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

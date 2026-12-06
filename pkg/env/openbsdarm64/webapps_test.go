@@ -18,7 +18,7 @@ func TestWebApps(t *testing.T) {
 		{"rcctl ls on", []string{"apache2", "kestra", "portal"}},
 		{"pkg_info", []string{"apache-httpd-2.4.65", "jdk-21", "node-22"}},
 		{"grep -E '^(www|portal|kestra):' /etc/master.passwd", []string{"www:*:67:67:", "portal:*:1005:1005:", "kestra:*:1006:1006:"}},
-		{"cat /etc/rc.conf.local", []string{"pkg_scripts=metabase portal kestra apache2"}},
+		{"cat /etc/rc.conf.local", []string{"pkg_scripts=metabase geoserver portal kestra apache2"}},
 		{"node -v", []string{"v22.19.0"}},
 		{"/usr/local/jdk-21/bin/java -version 2>&1", []string{`openjdk version "21.0.8"`}},
 		{"/usr/local/kestra/kestra --version", []string{"1.3.18"}},

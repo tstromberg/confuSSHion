@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -47,6 +48,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:       metabase.AIXInittab,
 	})
 	e.mb.Seed(nodes, e.BootTime.AddDate(0, 0, -140))
+
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
 		Started:     e.BootTime.Add(81 * time.Second),
@@ -119,14 +126,14 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site {
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site {
 	return append(append(append(e.mb.Sites(), e.next.Sites()...), e.kestra.Sites()...), e.mt.Sites()...)
 }
 
 // webDaemons returns the web applications' processes, and PostgreSQL's, in
 // PID-table order.
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons())
 }
 
@@ -134,3 +141,10 @@ func (e *Env) webDaemons() []webapp.Daemon {
 func psTime(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

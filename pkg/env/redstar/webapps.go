@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -69,6 +70,22 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	})
 	e.mb.Seed(nodes, installed)
 
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
+	// This distribution uses SysV rather than systemd.
+	delete(nodes, "/etc/systemd/system/geoserver.service")
+	delete(nodes, "/etc/systemd/system/multi-user.target.wants/geoserver.service")
+	geoFiles := webapp.Files{Nodes: nodes, Owner: "root", Group: "root", MTime: installed}
+	geoFiles.File("/etc/init.d/geoserver", "root", "root", 0o755,
+		"#!/bin/sh\n# chkconfig: 2345 60 40\n# description: GeoServer\n"+
+			"case \"$1\" in\nstart) su -s /bin/sh -c 'exec "+e.geo.Daemon().Args+"' "+e.geo.User+
+			" >>/opt/geoserver/geoserver.log 2>&1 & echo $! >/var/run/geoserver.pid ;;\n"+
+			"stop) kill $(cat /var/run/geoserver.pid) ;;\nesac\n")
+	geoFiles.Link("/etc/rc.d/rc3.d/S60geoserver", "/etc/init.d/geoserver")
+
 	mtInstalled := installed.AddDate(0, 0, 12)
 	webapp.AddAccount(nodes, webapp.Account{
 		Name: "apache", GECOS: "Apache", Home: "/var/www", Shell: "/sbin/nologin", UID: 48, GID: 48,
@@ -124,12 +141,12 @@ func (e *Env) Metabase() *metabase.App { return e.mb }
 // PostgreSQL returns the PostgreSQL 9.2 server this persona runs on port 5432.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site {
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site {
 	return slices.Concat(e.mb.Sites(), e.mt.Sites())
 }
 
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds := e.mt.Daemons()
 	ds[0].VSZKB = 184_200
 	for i := range ds {
@@ -167,3 +184,10 @@ func backlog(d *webapp.Daemon, _ int) int {
 	}
 	return 128
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

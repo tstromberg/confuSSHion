@@ -21,7 +21,7 @@ func TestPostgres(t *testing.T) {
 		{"rcctl ls on", []string{"postgresql"}},
 		{"pkg_info", []string{"postgresql-server-17.6"}},
 		{"grep '^_postgresql:' /etc/passwd", []string{"_postgresql:*:503:503:PostgreSQL Manager:/var/postgresql:/bin/sh"}},
-		{"cat /etc/rc.conf.local", []string{"pkg_scripts=metabase portal kestra apache2 postgresql"}},
+		{"cat /etc/rc.conf.local", []string{"pkg_scripts=metabase geoserver portal kestra apache2 postgresql"}},
 		{"cat /etc/rc.d/postgresql", []string{`daemon="/usr/local/bin/pg_ctl"`, "daemon_user=\"_postgresql\""}},
 		{"cat /var/postgresql/data/pg_hba.conf", []string{"0.0.0.0/0               password", "scram-sha-256"}},
 		{"psql --version", []string{"psql (PostgreSQL) 17.6"}},

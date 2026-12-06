@@ -753,9 +753,10 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 		"postgresql": e.pg.PID,
 		"httpd":      e.mt.PIDs[0],
 		"metabase":   e.mb.PID,
+		"geoserver":  e.geo.PID,
 	}
 	if svc == "--status-all" {
-		for _, name := range []string{"crond", "httpd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd"} {
+		for _, name := range []string{"crond", "geoserver", "httpd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd"} {
 			p.Printf("%s (pid %d) is running...\n", name, pids[name])
 		}
 		return 0
@@ -770,7 +771,8 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdChkconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("crond          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+	p.Printf("geoserver      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+		"crond          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"httpd          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"iptables       \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"metabase       \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +

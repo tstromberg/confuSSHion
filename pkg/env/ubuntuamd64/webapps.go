@@ -8,6 +8,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -54,6 +55,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:       metabase.Systemd,
 	})
 	e.mb.Seed(nodes, e.BootTime.AddDate(0, 0, -96))
+
+	e.geo = geoserver.New(geoserver.Install{
+		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+	})
+	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
 	e.next = nextjs.New(&nextjs.Install{
 		Started:     e.BootTime.Add(44 * time.Second),
@@ -169,6 +176,10 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
 		},
 		debianriscv.Unit{
+			Name: "geoserver.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "GeoServer", MainPID: e.geo.PID, Since: e.geo.Started,
+		},
+		debianriscv.Unit{
 			Name: "portal.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Model Registry Portal (Next.js)", MainPID: nextPID, Since: e.next.Started,
 		},
@@ -176,7 +187,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 }
 
 // webDaemons returns every web application's processes, and PostgreSQL's.
-func (e *Env) webDaemons() []webapp.Daemon {
+func (e *Env) baseWebDaemons() []webapp.Daemon {
 	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons())
 }
 
@@ -210,11 +221,18 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
-// WebSites implements webapp.Host.
-func (e *Env) WebSites() []webapp.Site {
+// baseWebSites returns the other applications.
+func (e *Env) baseWebSites() []webapp.Site {
 	mt := e.mt.Sites()
 	for i := range mt {
 		mt[i].Addr = e.Config.IPv4 // docker-proxy holds 127.0.0.1:8000
 	}
 	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites())
 }
+
+// GeoServer returns the GeoServer instance using this persona's JVM.
+func (e *Env) GeoServer() *geoserver.App { return e.geo }
+
+// WebSites routes GeoServer by context path on the default HTTP port.
+func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

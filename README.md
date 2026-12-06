@@ -89,6 +89,23 @@ make deploy-random HOST=my-box
 | `--llm-url` | OpenAI-compatible endpoint (empty disables) | Gemini |
 | `--master-url` | Showcase ingest URL (empty disables) | `bots.atomdrift.org` |
 
+GeoServer 2.25.1 emulation (CVE-2024-36401) is available on all 15 JVM
+personalities: Solaris, Debian, Ubuntu, Fedora, AlmaLinux, Astra Linux,
+openEuler, openSUSE, Red Star, FreeBSD, OpenBSD, AIX, Haiku, Windows, and
+OpenVMS. Enable its default port with `--web-ports 8080`. Requests under
+`/geoserver` go to GeoServer; on personalities running Kestra, the same
+listener continues serving Kestra at its other paths. No alternate port is
+needed for either application.
+
+The emulation provides WFS capabilities, a map-preview discovery page, and
+OGC exception responses for common Runtime.exec and ProcessBuilder injection
+attempts in WFS, WMS, and WPS requests, including workspace endpoints such as
+`/geoserver/topp/wfs`. Extracted commands run as the installed JVM service
+account in the simulated shell and create `http/geoserver-exploit` sessions.
+Java/XPath expressions are never evaluated on the host. This is a focused
+honeypot model, not a complete GeoServer implementation: arbitrary Java or
+JavaScript expressions and geospatial rendering are not implemented.
+
 ## Contributing
 
 PRs welcome! Weird old operating systems doubly so.
