@@ -194,7 +194,9 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/1/comm", "systemd\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/1/cgroup", "0::/init.scope\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/self/cmdline", "bash\x00", 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/self/status",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/self/cgroup", "0::/user.slice/user-0.slice/session-14.scope\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, "root", "root", mtime)

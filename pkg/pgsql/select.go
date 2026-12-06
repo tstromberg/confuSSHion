@@ -80,7 +80,8 @@ func (s *session) selectStmt(toks []token) (*result, *pgError) {
 			return &result{
 				tag:  "SELECT 1",
 				cols: []column{{name: cmp.Or(aggAlias, "count"), oid: oidInt8}},
-				rows: [][]*string{{new(strconv.Itoa(len(rows)))}}}, nil
+				rows: [][]*string{{new(strconv.Itoa(len(rows)))}},
+			}, nil
 		}
 	}
 	if len(rows) == 0 {
@@ -404,21 +405,7 @@ func (s *session) source(from []token) (*table, *pgError) {
 		next = afterRight
 		var onCond []token
 		if next < len(from) && from[next].kind == tokWord && from[next].text == "on" {
-			next++
-			condStart := next
-			depth := 0
-			for next < len(from) {
-				if from[next].text == "(" {
-					depth++
-				} else if from[next].text == ")" && depth > 0 {
-					depth--
-				} else if depth == 0 && from[next].kind == tokWord &&
-					slices.Contains([]string{"join", "left", "right", "full", "inner", "cross"}, from[next].text) {
-					break
-				}
-				next++
-			}
-			onCond = from[condStart:next]
+			onCond, next = scanJoinOn(from, next+1)
 		}
 		joined, jErr := s.joinTables(cur, right, joinType, onCond)
 		if jErr != nil {
@@ -427,6 +414,26 @@ func (s *session) source(from []token) (*table, *pgError) {
 		cur = joined
 	}
 	return cur, nil
+}
+
+func scanJoinOn(from []token, start int) ([]token, int) {
+	depth := 0
+	next := start
+	for next < len(from) {
+		tok := from[next]
+		switch {
+		case tok.text == "(":
+			depth++
+		case tok.text == ")" && depth > 0:
+			depth--
+		case depth == 0 && tok.kind == tokWord &&
+			slices.Contains([]string{"join", "left", "right", "full", "inner", "cross"}, tok.text):
+			return from[start:next], next
+		default:
+		}
+		next++
+	}
+	return from[start:next], next
 }
 
 func (s *session) loadSourceTable(from []token, k int) (*table, int, *pgError) {
@@ -796,91 +803,101 @@ func (s *session) evalArith(expr []token, src *table, row []*string) (value, boo
 	// Scan right-to-left for lowest precedence (+, -), then (*, /), skipping
 	// unary signs and tokens inside parens or CASE...END.
 	for _, ops := range [][]string{{"+", "-"}, {"*", "/"}} {
-		depth, caseDepth := 0, 0
-		for k := len(expr) - 1; k >= 1; k-- {
-			tok := expr[k]
-			switch {
-			case tok.text == ")":
-				depth++
-				continue
-			case tok.text == "(":
-				if depth > 0 {
-					depth--
-				}
-				continue
-			case tok.kind == tokWord && tok.text == "end":
-				caseDepth++
-				continue
-			case tok.kind == tokWord && tok.text == "case":
-				if caseDepth > 0 {
-					caseDepth--
-				}
-				continue
-			case depth > 0 || caseDepth > 0 || tok.kind != tokPunct:
-				continue
-			case !slices.Contains(ops, tok.text):
-				continue
-			case expr[k-1].kind == tokPunct && expr[k-1].text != ")":
-				continue // unary sign after an operator
-			default:
-			}
-			lv, err := s.eval(expr[:k], src, row)
-			if err != nil {
-				return value{}, true, err
-			}
-			rv, err := s.eval(expr[k+1:], src, row)
-			if err != nil {
-				return value{}, true, err
-			}
-			if lv.v == nil || rv.v == nil {
-				return value{name: "?column?", oid: oidInt4}, true, nil
-			}
-			li, lIntErr := strconv.ParseInt(*lv.v, 10, 64)
-			ri, rIntErr := strconv.ParseInt(*rv.v, 10, 64)
-			if lIntErr == nil && rIntErr == nil {
-				if tok.text == "/" && ri == 0 {
-					return value{}, true, sqlErr("22012", "division by zero")
-				}
-				var out int64
-				switch tok.text {
-				case "+":
-					out = li + ri
-				case "-":
-					out = li - ri
-				case "*":
-					out = li * ri
-				case "/":
-					out = li / ri
-				}
-				oid := uint32(oidInt4)
-				if lv.oid == oidInt8 || rv.oid == oidInt8 {
-					oid = oidInt8
-				}
-				return value{v: new(strconv.FormatInt(out, 10)), name: "?column?", oid: oid}, true, nil
-			}
-			lf, lErr := strconv.ParseFloat(*lv.v, 64)
-			rf, rErr := strconv.ParseFloat(*rv.v, 64)
-			if lErr != nil || rErr != nil {
-				return value{}, true, sqlErr("22P02", "invalid input syntax for type numeric")
-			}
-			if tok.text == "/" && rf == 0 {
-				return value{}, true, sqlErr("22012", "division by zero")
-			}
-			var out float64
-			switch tok.text {
-			case "+":
-				out = lf + rf
-			case "-":
-				out = lf - rf
-			case "*":
-				out = lf * rf
-			case "/":
-				out = lf / rf
-			}
-			return value{v: new(strconv.FormatFloat(out, 'f', -1, 64)), name: "?column?", oid: 1700}, true, nil
+		idx := findArithOp(expr, ops)
+		if idx < 0 {
+			continue
 		}
+		lv, err := s.eval(expr[:idx], src, row)
+		if err != nil {
+			return value{}, true, err
+		}
+		rv, err := s.eval(expr[idx+1:], src, row)
+		if err != nil {
+			return value{}, true, err
+		}
+		val, err := applyArith(expr[idx].text, lv, rv)
+		return val, true, err
 	}
 	return value{}, false, nil
+}
+
+func findArithOp(expr []token, ops []string) int {
+	depth, caseDepth := 0, 0
+	for k := len(expr) - 1; k >= 1; k-- {
+		tok := expr[k]
+		switch {
+		case tok.text == ")":
+			depth++
+		case tok.text == "(":
+			if depth > 0 {
+				depth--
+			}
+		case tok.kind == tokWord && tok.text == "end":
+			caseDepth++
+		case tok.kind == tokWord && tok.text == "case":
+			if caseDepth > 0 {
+				caseDepth--
+			}
+		case depth > 0 || caseDepth > 0 || tok.kind != tokPunct:
+		case !slices.Contains(ops, tok.text):
+		case expr[k-1].kind == tokPunct && expr[k-1].text != ")":
+			// unary sign after an operator
+		default:
+			return k
+		}
+	}
+	return -1
+}
+
+func applyArith(op string, lv, rv value) (value, *pgError) {
+	if lv.v == nil || rv.v == nil {
+		return value{name: "?column?", oid: oidInt4}, nil
+	}
+	li, lIntErr := strconv.ParseInt(*lv.v, 10, 64)
+	ri, rIntErr := strconv.ParseInt(*rv.v, 10, 64)
+	if lIntErr == nil && rIntErr == nil {
+		if op == "/" && ri == 0 {
+			return value{}, sqlErr("22012", "division by zero")
+		}
+		var out int64
+		switch op {
+		case "+":
+			out = li + ri
+		case "-":
+			out = li - ri
+		case "*":
+			out = li * ri
+		case "/":
+			out = li / ri
+		default:
+		}
+		oid := uint32(oidInt4)
+		if lv.oid == oidInt8 || rv.oid == oidInt8 {
+			oid = oidInt8
+		}
+		return value{v: new(strconv.FormatInt(out, 10)), name: "?column?", oid: oid}, nil
+	}
+	lf, lErr := strconv.ParseFloat(*lv.v, 64)
+	rf, rErr := strconv.ParseFloat(*rv.v, 64)
+	if lErr != nil || rErr != nil {
+		return value{}, sqlErr("22P02", "invalid input syntax for type numeric")
+	}
+	if op == "/" && rf == 0 {
+		return value{}, sqlErr("22012", "division by zero")
+	}
+	var out float64
+	switch op {
+	case "+":
+		out = lf + rf
+	case "-":
+		out = lf - rf
+	case "*":
+		out = lf * rf
+	case "/":
+		out = lf / rf
+	default:
+	}
+	return value{v: new(strconv.FormatFloat(out, 'f', -1, 64)), name: "?column?", oid: 1700}, nil
 }
 
 func (s *session) evalConcat(parts [][]token, src *table, row []*string) (value, *pgError) {
@@ -1426,139 +1443,20 @@ func (s *session) word(t token, src *table, row []*string) (value, *pgError) {
 
 // call evaluates a function call.
 func (s *session) call(name string, args []*string, argOIDs []uint32, pos int) (v *string, oid uint32, err *pgError) {
-	arg := func(n int) string {
-		if n < len(args) && args[n] != nil {
-			return *args[n]
-		}
-		return ""
-	}
 	if slices.Contains(fileFuncs, name) {
 		return s.fileCall(name, args)
 	}
-	switch name {
-	case "version":
-		return new(s.in.Version), oidText, nil
-	case "current_database":
-		return new(s.database), oidName, nil
-	case "current_schema":
-		return new("public"), oidName, nil
-	case "current_user", "session_user", "user":
-		return new(s.user), oidName, nil
-	case "pg_backend_pid":
-		return new(strconv.Itoa(s.pid)), oidInt4, nil
-	case "inet_server_addr", "inet_client_addr":
-		addr := s.localAddr
-		if name == "inet_client_addr" {
-			addr = s.remoteAddr
-		}
-		host, _ := splitAddr(addr)
-		return new(host), 869, nil
-	case "inet_server_port":
-		return new(strconv.Itoa(Port)), oidInt4, nil
-	case "inet_client_port":
-		_, port := splitAddr(s.remoteAddr)
-		return new(port), oidInt4, nil
-	case "now", "transaction_timestamp", "statement_timestamp", "clock_timestamp":
-		return new(pgTime(time.Now())), oidTstz, nil
-	case "pg_postmaster_start_time":
-		return new(pgTime(s.in.Started)), oidTstz, nil
-	case "pg_is_in_recovery":
-		return new("f"), oidBool, nil
-	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role",
-		"pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
-		"pg_table_is_visible", "pg_schema_is_visible", "pg_function_is_visible", "pg_type_is_visible":
-		return new("t"), oidBool, nil
-	case "current_schemas":
-		if isTruthy(func() *string {
-			if len(args) > 0 {
-				return args[0]
-			}
-			return nil
-		}()) {
-			return new("{pg_catalog,public}"), oidText, nil
-		}
-		return new("{public}"), oidText, nil
-	case "quote_ident":
-		return new(`"` + strings.ReplaceAll(arg(0), `"`, `""`) + `"`), oidText, nil
-	case "quote_literal":
-		if len(args) == 0 || args[0] == nil {
-			return nil, oidText, nil
-		}
-		return new("'" + strings.ReplaceAll(arg(0), "'", "''") + "'"), oidText, nil
-	case "pg_database_size":
-		return s.databaseSize(arg(0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
-	case "pg_relation_size", "pg_total_relation_size", "pg_table_size", "pg_indexes_size":
-		return new("16384"), oidInt8, nil
-	case "pg_size_pretty":
-		n, _ := strconv.ParseInt(arg(0), 10, 64) //nolint:errcheck // non-numeric formats as 0 bytes
-		return new(formatSizePretty(n)), oidText, nil
-	case "pg_encoding_to_char":
-		return new("UTF8"), oidName, nil
-	case "pg_get_userbyid":
-		return new(s.roleNameByOID(parseOID(arg(0)))), oidName, nil
-	case "shobj_description", "obj_description":
-		return nil, oidText, nil
-	case "coalesce":
-		for k, a := range args {
-			if a != nil {
-				oid := uint32(oidText)
-				if k < len(argOIDs) {
-					oid = argOIDs[k]
-				}
-				return new(*a), oid, nil
-			}
-		}
-		return nil, oidText, nil
-	case "nullif":
-		if len(args) < 2 || args[0] == nil {
-			return nil, oidText, nil
-		}
-		if args[1] != nil && *args[0] == *args[1] {
-			return nil, oidText, nil
-		}
-		oid := uint32(oidText)
-		if len(argOIDs) > 0 {
-			oid = argOIDs[0]
-		}
-		return new(*args[0]), oid, nil
-	case "array_to_string":
-		if len(args) == 0 || args[0] == nil {
-			return nil, oidText, nil
-		}
-		return new(*args[0]), oidText, nil
-	case "current_setting":
-		if v, ok := s.settings()[strings.ToLower(arg(0))]; ok {
-			return new(v), oidText, nil
-		}
-		return nil, oidText, sqlErr("42704", `unrecognized configuration parameter "`+arg(0)+`"`)
-	case "md5":
-		sum := md5.Sum([]byte(arg(0))) //nolint:gosec // SQL md5()
-		return new(hex.EncodeToString(sum[:])), oidText, nil
-	case "upper", "lower", "length", "chr", "concat", "substr", "substring", "replace", "trim":
-		return strFunc(name, args), oidText, nil
-	case "decode":
-		b, err := decode(arg(0), arg(1))
-		return new(string(b)), oidBytea, err
-	case "encode":
-		return new(encode([]byte(arg(0)), arg(1))), oidText, nil
-	case "convert_from":
-		return new(arg(0)), oidText, nil
-	case "convert_to":
-		return new(arg(0)), oidBytea, nil
-	case "pg_sleep":
-		d, _ := strconv.ParseFloat(arg(0), 64) //nolint:errcheck // a bad argument sleeps no time
-		select {
-		case <-time.After(min(time.Duration(d*float64(time.Second)), maxSleep)):
-		case <-s.ctx.Done():
-		}
-		return new(""), oidVoid, nil
-	default:
+	if val, resOID, ok, perr := s.callMetadata(name, args, argOIDs); ok {
+		return val, resOID, perr
+	}
+	if val, resOID, ok, perr := s.callScalar(name, args, argOIDs); ok {
+		return val, resOID, perr
 	}
 	s.c.mu.Lock()
 	sym, ok := s.c.functions[name]
 	s.c.mu.Unlock()
 	if ok {
-		return s.callUser(name, sym, arg(0))
+		return s.callUser(name, sym, argString(args, 0))
 	}
 	types := make([]string, len(argOIDs))
 	for k, o := range argOIDs {
@@ -1570,6 +1468,143 @@ func (s *session) call(name string, args []*string, argOIDs []uint32, pos int) (
 		File: "parse_func.c", Line: 629, Routine: "ParseFuncOrColumn",
 	}
 	return nil, oidText, e
+}
+
+func argString(args []*string, n int) string {
+	if n < len(args) && args[n] != nil {
+		return *args[n]
+	}
+	return ""
+}
+
+func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (*string, uint32, bool, *pgError) {
+	switch name {
+	case "version":
+		return new(s.in.Version), oidText, true, nil
+	case "current_database":
+		return new(s.database), oidName, true, nil
+	case "current_schema":
+		return new("public"), oidName, true, nil
+	case "current_user", "session_user", "user":
+		return new(s.user), oidName, true, nil
+	case "pg_backend_pid":
+		return new(strconv.Itoa(s.pid)), oidInt4, true, nil
+	case "inet_server_addr", "inet_client_addr":
+		addr := s.localAddr
+		if name == "inet_client_addr" {
+			addr = s.remoteAddr
+		}
+		host, _ := splitAddr(addr)
+		return new(host), 869, true, nil
+	case "inet_server_port":
+		return new(strconv.Itoa(Port)), oidInt4, true, nil
+	case "inet_client_port":
+		_, port := splitAddr(s.remoteAddr)
+		return new(port), oidInt4, true, nil
+	case "now", "transaction_timestamp", "statement_timestamp", "clock_timestamp":
+		return new(pgTime(time.Now())), oidTstz, true, nil
+	case "pg_postmaster_start_time":
+		return new(pgTime(s.in.Started)), oidTstz, true, nil
+	case "pg_is_in_recovery":
+		return new("f"), oidBool, true, nil
+	case "has_database_privilege", "has_table_privilege", "has_schema_privilege", "has_function_privilege", "pg_has_role",
+		"pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
+		"pg_table_is_visible", "pg_schema_is_visible", "pg_function_is_visible", "pg_type_is_visible":
+		return new("t"), oidBool, true, nil
+	case "current_schemas":
+		var first *string
+		if len(args) > 0 {
+			first = args[0]
+		}
+		if isTruthy(first) {
+			return new("{pg_catalog,public}"), oidText, true, nil
+		}
+		return new("{public}"), oidText, true, nil
+	case "pg_database_size":
+		val, oid, perr := s.databaseSize(argString(args, 0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
+		return val, oid, true, perr
+	case "pg_relation_size", "pg_total_relation_size", "pg_table_size", "pg_indexes_size":
+		return new("16384"), oidInt8, true, nil
+	case "pg_size_pretty":
+		n, _ := strconv.ParseInt(argString(args, 0), 10, 64) //nolint:errcheck // non-numeric formats as 0 bytes
+		return new(formatSizePretty(n)), oidText, true, nil
+	case "pg_encoding_to_char":
+		return new("UTF8"), oidName, true, nil
+	case "pg_get_userbyid":
+		return new(s.roleNameByOID(parseOID(argString(args, 0)))), oidName, true, nil
+	case "shobj_description", "obj_description":
+		return nil, oidText, true, nil
+	case "current_setting":
+		if v, ok := s.settings()[strings.ToLower(argString(args, 0))]; ok {
+			return new(v), oidText, true, nil
+		}
+		return nil, oidText, true, sqlErr("42704", `unrecognized configuration parameter "`+argString(args, 0)+`"`)
+	default:
+		return nil, 0, false, nil
+	}
+}
+
+func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (*string, uint32, bool, *pgError) {
+	switch name {
+	case "quote_ident":
+		return new(`"` + strings.ReplaceAll(argString(args, 0), `"`, `""`) + `"`), oidText, true, nil
+	case "quote_literal":
+		if len(args) == 0 || args[0] == nil {
+			return nil, oidText, true, nil
+		}
+		return new("'" + strings.ReplaceAll(argString(args, 0), "'", "''") + "'"), oidText, true, nil
+	case "coalesce":
+		for k, a := range args {
+			if a != nil {
+				oid := uint32(oidText)
+				if k < len(argOIDs) {
+					oid = argOIDs[k]
+				}
+				return new(*a), oid, true, nil
+			}
+		}
+		return nil, oidText, true, nil
+	case "nullif":
+		if len(args) < 2 || args[0] == nil {
+			return nil, oidText, true, nil
+		}
+		if args[1] != nil && *args[0] == *args[1] {
+			return nil, oidText, true, nil
+		}
+		oid := uint32(oidText)
+		if len(argOIDs) > 0 {
+			oid = argOIDs[0]
+		}
+		return new(*args[0]), oid, true, nil
+	case "array_to_string":
+		if len(args) == 0 || args[0] == nil {
+			return nil, oidText, true, nil
+		}
+		return new(*args[0]), oidText, true, nil
+	case "md5":
+		sum := md5.Sum([]byte(argString(args, 0))) //nolint:gosec // SQL md5()
+		return new(hex.EncodeToString(sum[:])), oidText, true, nil
+	case "upper", "lower", "length", "chr", "concat", "substr", "substring", "replace", "trim":
+		return strFunc(name, args), oidText, true, nil
+	case "decode":
+		b, err := decode(argString(args, 0), argString(args, 1))
+		return new(string(b)), oidBytea, true, err
+	case "encode":
+		return new(encode([]byte(argString(args, 0)), argString(args, 1))), oidText, true, nil
+	case "convert_from":
+		return new(argString(args, 0)), oidText, true, nil
+	case "convert_to":
+		return new(argString(args, 0)), oidBytea, true, nil
+	case "pg_sleep":
+		d, _ := strconv.ParseFloat(argString(args, 0), 64) //nolint:errcheck // a bad argument sleeps no time
+		select {
+		case <-time.After(min(time.Duration(d*float64(time.Second)), maxSleep)):
+		case <-s.ctx.Done():
+		}
+		return new(""), oidVoid, true, nil
+	default:
+		return nil, 0, false, nil
+	}
 }
 
 // fileFuncs read and write server files, as superusers may.
@@ -1898,73 +1933,7 @@ func (s *session) roleNameByOID(oid uint32) string {
 func (s *session) catalog(name string) *table {
 	switch name {
 	case "pg_user", "pg_roles", "pg_authid", "pg_shadow":
-		s.c.mu.Lock()
-		roles := make([]*pgRole, 0, len(s.c.roles))
-		for _, r := range s.c.roles {
-			roles = append(roles, r)
-		}
-		slices.SortFunc(roles, func(a, b *pgRole) int { return cmp.Compare(a.oid, b.oid) })
-		if name == "pg_roles" || name == "pg_authid" {
-			cols := []column{
-				{name: "rolname", oid: oidName},
-				{name: "rolsuper", oid: oidBool},
-				{name: "rolinherit", oid: oidBool},
-				{name: "rolcreaterole", oid: oidBool},
-				{name: "rolcreatedb", oid: oidBool},
-				{name: "rolcanlogin", oid: oidBool},
-				{name: "rolreplication", oid: oidBool},
-				{name: "rolbypassrls", oid: oidBool},
-				{name: "rolconnlimit", oid: oidInt4},
-				{name: "rolpassword", oid: oidText},
-				{name: "rolvaliduntil", oid: oidTstz},
-				{name: "rolconfig", oid: oidText},
-				{name: "oid", oid: oidOID},
-			}
-			var rows [][]*string
-			for _, r := range roles {
-				passwd := new("********")
-				if name == "pg_authid" {
-					passwd = new(r.passwordHash())
-				}
-				rows = append(rows, []*string{
-					new(r.name), new(boolText(r.super)), new(boolText(r.inherit)),
-					new(boolText(r.createRole)), new(boolText(r.createDB)), new(boolText(r.canLogin)),
-					new(boolText(r.replication)), new(boolText(r.bypassRLS)), new(strconv.Itoa(r.connLimit)),
-					passwd, r.validUntil, nil,
-					new(strconv.FormatUint(uint64(r.oid), 10)),
-				})
-			}
-			s.c.mu.Unlock()
-			return &table{name: name, cols: cols, rows: rows}
-		}
-		cols := []column{
-			{name: "usename", oid: oidName},
-			{name: "usesysid", oid: oidOID},
-			{name: "usecreatedb", oid: oidBool},
-			{name: "usesuper", oid: oidBool},
-			{name: "userepl", oid: oidBool},
-			{name: "usebypassrls", oid: oidBool},
-			{name: "passwd", oid: oidText},
-			{name: "valuntil", oid: oidTstz},
-			{name: "useconfig", oid: oidText},
-		}
-		var rows [][]*string
-		for _, r := range roles {
-			if !r.canLogin {
-				continue
-			}
-			passwd := new("********")
-			if name == "pg_shadow" {
-				passwd = new(r.passwordHash())
-			}
-			rows = append(rows, []*string{
-				new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)), new(boolText(r.createDB)),
-				new(boolText(r.super)), new(boolText(r.replication)), new(boolText(r.bypassRLS)),
-				passwd, r.validUntil, nil,
-			})
-		}
-		s.c.mu.Unlock()
-		return &table{name: name, cols: cols, rows: rows}
+		return s.catalogRoles(name)
 	case "pg_database":
 		t := &table{
 			name: name,
@@ -2010,39 +1979,8 @@ func (s *session) catalog(name string) *table {
 				{new("1664"), new("pg_global"), new("10"), nil, nil},
 			},
 		}
-	case "pg_class":
-		t := &table{
-			name: name,
-			cols: []column{
-				{name: "oid", oid: oidOID},
-				{name: "relname", oid: oidName},
-				{name: "relnamespace", oid: oidOID},
-				{name: "reltype", oid: oidOID},
-				{name: "relowner", oid: oidOID},
-				{name: "relkind", oid: oidText},
-				{name: "reltuples", oid: oidInt4},
-				{name: "relpages", oid: oidInt4},
-				{name: "relpersistence", oid: oidText},
-				{name: "reltablespace", oid: oidOID},
-			},
-		}
-		s.c.mu.Lock()
-		tbls := s.c.dbTables(s.database)
-		names := make([]string, 0, len(tbls))
-		for tn := range tbls {
-			names = append(names, tn)
-		}
-		slices.Sort(names)
-		for idx, tn := range names {
-			tbl := tbls[tn]
-			oid := strconv.Itoa(16500 + idx)
-			t.rows = append(t.rows, []*string{
-				new(oid), new(tn), new("2200"), new(strconv.Itoa(16501 + idx)), new("10"),
-				new("r"), new(strconv.Itoa(len(tbl.rows))), new("1"), new("p"), new("0"),
-			})
-		}
-		s.c.mu.Unlock()
-		return t
+	case "pg_class", "columns", "pg_tables", "tables":
+		return s.catalogRelations(name)
 	case "pg_auth_members":
 		return &table{
 			name: name,
@@ -2053,58 +1991,6 @@ func (s *session) catalog(name string) *table {
 				{name: "admin_option", oid: oidBool},
 			},
 		}
-	case "columns":
-		t := &table{
-			name: name,
-			cols: []column{
-				{name: "table_catalog", oid: oidName},
-				{name: "table_schema", oid: oidName},
-				{name: "table_name", oid: oidName},
-				{name: "column_name", oid: oidName},
-				{name: "ordinal_position", oid: oidInt4},
-				{name: "is_nullable", oid: oidText},
-				{name: "data_type", oid: oidText},
-			},
-		}
-		s.c.mu.Lock()
-		tbls := s.c.dbTables(s.database)
-		names := make([]string, 0, len(tbls))
-		for tn := range tbls {
-			names = append(names, tn)
-		}
-		slices.Sort(names)
-		for _, tn := range names {
-			tbl := tbls[tn]
-			for ci, col := range tbl.cols {
-				t.rows = append(t.rows, []*string{
-					new(s.database), new("public"), new(tn), new(col.name),
-					new(strconv.Itoa(ci + 1)), new("YES"), new(sqlTypeName(col.oid)),
-				})
-			}
-		}
-		s.c.mu.Unlock()
-		return t
-	case "pg_tables", "tables":
-		t := &table{name: name, cols: []column{{name: "schemaname", oid: oidName}, {name: "tablename", oid: oidName}, {name: "tableowner", oid: oidName}}}
-		if name == "tables" {
-			t.cols = []column{{name: "table_catalog", oid: oidName}, {name: "table_schema", oid: oidName}, {name: "table_name", oid: oidName}, {name: "table_type", oid: oidText}}
-		}
-		s.c.mu.Lock()
-		tbls := s.c.dbTables(s.database)
-		names := make([]string, 0, len(tbls))
-		for tn := range tbls {
-			names = append(names, tn)
-		}
-		slices.Sort(names)
-		for _, tn := range names {
-			if name == "tables" {
-				t.rows = append(t.rows, []*string{new(s.database), new("public"), new(tn), new("BASE TABLE")})
-			} else {
-				t.rows = append(t.rows, []*string{new("public"), new(tn), new("postgres")})
-			}
-		}
-		s.c.mu.Unlock()
-		return t
 	case "pg_namespace":
 		return &table{
 			name: name,
@@ -2204,6 +2090,163 @@ func (s *session) catalog(name string) *table {
 		return t
 	default:
 		return nil
+	}
+}
+
+func (s *session) catalogRoles(name string) *table {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	roles := make([]*pgRole, 0, len(s.c.roles))
+	for _, r := range s.c.roles {
+		roles = append(roles, r)
+	}
+	slices.SortFunc(roles, func(a, b *pgRole) int { return cmp.Compare(a.oid, b.oid) })
+	if name == "pg_roles" || name == "pg_authid" {
+		cols := []column{
+			{name: "rolname", oid: oidName},
+			{name: "rolsuper", oid: oidBool},
+			{name: "rolinherit", oid: oidBool},
+			{name: "rolcreaterole", oid: oidBool},
+			{name: "rolcreatedb", oid: oidBool},
+			{name: "rolcanlogin", oid: oidBool},
+			{name: "rolreplication", oid: oidBool},
+			{name: "rolbypassrls", oid: oidBool},
+			{name: "rolconnlimit", oid: oidInt4},
+			{name: "rolpassword", oid: oidText},
+			{name: "rolvaliduntil", oid: oidTstz},
+			{name: "rolconfig", oid: oidText},
+			{name: "oid", oid: oidOID},
+		}
+		var rows [][]*string
+		for _, r := range roles {
+			passwd := new("********")
+			if name == "pg_authid" {
+				passwd = new(r.passwordHash())
+			}
+			rows = append(rows, []*string{
+				new(r.name), new(boolText(r.super)), new(boolText(r.inherit)),
+				new(boolText(r.createRole)), new(boolText(r.createDB)), new(boolText(r.canLogin)),
+				new(boolText(r.replication)), new(boolText(r.bypassRLS)), new(strconv.Itoa(r.connLimit)),
+				passwd, r.validUntil, nil,
+				new(strconv.FormatUint(uint64(r.oid), 10)),
+			})
+		}
+		return &table{name: name, cols: cols, rows: rows}
+	}
+	cols := []column{
+		{name: "usename", oid: oidName},
+		{name: "usesysid", oid: oidOID},
+		{name: "usecreatedb", oid: oidBool},
+		{name: "usesuper", oid: oidBool},
+		{name: "userepl", oid: oidBool},
+		{name: "usebypassrls", oid: oidBool},
+		{name: "passwd", oid: oidText},
+		{name: "valuntil", oid: oidTstz},
+		{name: "useconfig", oid: oidText},
+	}
+	var rows [][]*string
+	for _, r := range roles {
+		if !r.canLogin {
+			continue
+		}
+		passwd := new("********")
+		if name == "pg_shadow" {
+			passwd = new(r.passwordHash())
+		}
+		rows = append(rows, []*string{
+			new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)), new(boolText(r.createDB)),
+			new(boolText(r.super)), new(boolText(r.replication)), new(boolText(r.bypassRLS)),
+			passwd, r.validUntil, nil,
+		})
+	}
+	return &table{name: name, cols: cols, rows: rows}
+}
+
+func (s *session) catalogRelations(name string) *table {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	tbls := s.c.dbTables(s.database)
+	names := make([]string, 0, len(tbls))
+	for tn := range tbls {
+		names = append(names, tn)
+	}
+	slices.Sort(names)
+	switch name {
+	case "pg_class":
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "oid", oid: oidOID},
+				{name: "relname", oid: oidName},
+				{name: "relnamespace", oid: oidOID},
+				{name: "reltype", oid: oidOID},
+				{name: "relowner", oid: oidOID},
+				{name: "relkind", oid: oidText},
+				{name: "reltuples", oid: oidInt4},
+				{name: "relpages", oid: oidInt4},
+				{name: "relpersistence", oid: oidText},
+				{name: "reltablespace", oid: oidOID},
+			},
+		}
+		for idx, tn := range names {
+			tbl := tbls[tn]
+			oid := strconv.Itoa(16500 + idx)
+			t.rows = append(t.rows, []*string{
+				new(oid), new(tn), new("2200"), new(strconv.Itoa(16501 + idx)), new("10"),
+				new("r"), new(strconv.Itoa(len(tbl.rows))), new("1"), new("p"), new("0"),
+			})
+		}
+		return t
+	case "columns":
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "table_catalog", oid: oidName},
+				{name: "table_schema", oid: oidName},
+				{name: "table_name", oid: oidName},
+				{name: "column_name", oid: oidName},
+				{name: "ordinal_position", oid: oidInt4},
+				{name: "is_nullable", oid: oidText},
+				{name: "data_type", oid: oidText},
+			},
+		}
+		for _, tn := range names {
+			tbl := tbls[tn]
+			for ci, col := range tbl.cols {
+				t.rows = append(t.rows, []*string{
+					new(s.database), new("public"), new(tn), new(col.name),
+					new(strconv.Itoa(ci + 1)), new("YES"), new(sqlTypeName(col.oid)),
+				})
+			}
+		}
+		return t
+	case "tables":
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "table_catalog", oid: oidName},
+				{name: "table_schema", oid: oidName},
+				{name: "table_name", oid: oidName},
+				{name: "table_type", oid: oidText},
+			},
+		}
+		for _, tn := range names {
+			t.rows = append(t.rows, []*string{new(s.database), new("public"), new(tn), new("BASE TABLE")})
+		}
+		return t
+	default: // pg_tables
+		t := &table{
+			name: name,
+			cols: []column{
+				{name: "schemaname", oid: oidName},
+				{name: "tablename", oid: oidName},
+				{name: "tableowner", oid: oidName},
+			},
+		}
+		for _, tn := range names {
+			t.rows = append(t.rows, []*string{new("public"), new(tn), new("postgres")})
+		}
+		return t
 	}
 }
 

@@ -943,7 +943,7 @@ func (s *session) insert(toks []token) (*result, *pgError) {
 	if len(toks) < 3 || toks[1].text != "into" {
 		return nil, syntaxErr(toks[min(1, len(toks)-1)])
 	}
-	tname, _, k := qualifiedName(toks, 2)
+	tname, _, idx := qualifiedName(toks, 2)
 	if tname == "" {
 		return nil, syntaxErr(toks[2])
 	}
@@ -952,86 +952,97 @@ func (s *session) insert(toks []token) (*result, *pgError) {
 		return nil, err
 	}
 	var targetCols []int
-	if k < len(toks) && toks[k].text == "(" {
-		end := matching(toks, k)
-		for _, part := range splitTop(toks[k+1:end], ",") {
-			if len(part) == 0 {
-				continue
-			}
-			cname := part[0].text
-			colIdx := -1
-			for ci, c := range t.cols {
-				if c.name == cname {
-					colIdx = ci
-					break
-				}
-			}
-			if colIdx < 0 {
-				return nil, sqlErr("42703", `column "`+cname+`" of relation "`+t.name+`" does not exist`)
-			}
-			targetCols = append(targetCols, colIdx)
+	if idx < len(toks) && toks[idx].text == "(" {
+		targetCols, idx, err = parseInsertCols(t, toks, idx)
+		if err != nil {
+			return nil, err
 		}
-		k = min(end+1, len(toks))
 	}
-	for k < len(toks) && toks[k].text != "values" {
-		if toks[k].text == "select" {
+	for idx < len(toks) && toks[idx].text != "values" {
+		if toks[idx].text == "select" {
 			return &result{tag: "INSERT 0 0"}, nil
 		}
-		k++
+		idx++
 	}
 	n := 0
-	for k++; k < len(toks); k++ {
-		if toks[k].text != "(" {
+	for idx++; idx < len(toks); idx++ {
+		if toks[idx].text != "(" {
 			continue
 		}
 		var vals []*string
-		for _, part := range splitTop(toks[k+1:], ",") {
-			v, err := s.eval(part, nil, nil)
-			if err != nil {
-				return nil, err
+		for _, part := range splitTop(toks[idx+1:], ",") {
+			v, evalErr := s.eval(part, nil, nil)
+			if evalErr != nil {
+				return nil, evalErr
 			}
 			vals = append(vals, v.v)
 		}
-		limit := len(t.cols)
-		if len(targetCols) > 0 {
-			limit = len(targetCols)
-		}
-		if len(vals) > limit {
-			return nil, sqlErr("42601", "INSERT has more expressions than target columns")
-		}
-		row := make([]*string, len(t.cols))
-		assigned := make([]bool, len(t.cols))
-		if len(targetCols) > 0 {
-			for vi, v := range vals {
-				ci := targetCols[vi]
-				row[ci] = v
-				assigned[ci] = true
-			}
-		} else {
-			for vi, v := range vals {
-				row[vi] = v
-				assigned[vi] = true
-			}
-		}
-		s.c.mu.Lock()
-		for ci, col := range t.cols {
-			if !assigned[ci] && col.isSerial {
-				t.nextSeq++
-				row[ci] = new(strconv.FormatInt(t.nextSeq, 10))
-			}
-		}
-		fits := s.c.reserve(rowBytes(row))
-		if fits {
-			t.rows = append(t.rows, row)
-		}
-		s.c.mu.Unlock()
-		if !fits {
-			return nil, diskFull()
+		if rowErr := s.insertRow(t, targetCols, vals); rowErr != nil {
+			return nil, rowErr
 		}
 		n++
-		k = matching(toks, k)
+		idx = matching(toks, idx)
 	}
 	return &result{tag: "INSERT 0 " + strconv.Itoa(n)}, nil
+}
+
+func parseInsertCols(t *table, toks []token, start int) ([]int, int, *pgError) {
+	end := matching(toks, start)
+	var targetCols []int
+	for _, part := range splitTop(toks[start+1:end], ",") {
+		if len(part) == 0 {
+			continue
+		}
+		cname := part[0].text
+		colIdx := -1
+		for ci, c := range t.cols {
+			if c.name == cname {
+				colIdx = ci
+				break
+			}
+		}
+		if colIdx < 0 {
+			return nil, 0, sqlErr("42703", `column "`+cname+`" of relation "`+t.name+`" does not exist`)
+		}
+		targetCols = append(targetCols, colIdx)
+	}
+	return targetCols, min(end+1, len(toks)), nil
+}
+
+func (s *session) insertRow(t *table, targetCols []int, vals []*string) *pgError {
+	limit := len(t.cols)
+	if len(targetCols) > 0 {
+		limit = len(targetCols)
+	}
+	if len(vals) > limit {
+		return sqlErr("42601", "INSERT has more expressions than target columns")
+	}
+	row := make([]*string, len(t.cols))
+	assigned := make([]bool, len(t.cols))
+	for vi, v := range vals {
+		ci := vi
+		if len(targetCols) > 0 {
+			ci = targetCols[vi]
+		}
+		row[ci] = v
+		assigned[ci] = true
+	}
+	s.c.mu.Lock()
+	for ci, col := range t.cols {
+		if !assigned[ci] && col.isSerial {
+			t.nextSeq++
+			row[ci] = new(strconv.FormatInt(t.nextSeq, 10))
+		}
+	}
+	fits := s.c.reserve(rowBytes(row))
+	if fits {
+		t.rows = append(t.rows, row)
+	}
+	s.c.mu.Unlock()
+	if !fits {
+		return diskFull()
+	}
+	return nil
 }
 
 // do runs the COPY ... PROGRAM commands an anonymous code block executes.
@@ -1089,7 +1100,14 @@ func (s *session) show(toks []token) (*result, *pgError) {
 	name += nameSb672.String()
 	settings := s.settings()
 	if name == "all" {
-		res := &result{tag: "SHOW", cols: []column{{name: "name", oid: oidText}, {name: "setting", oid: oidText}, {name: "description", oid: oidText}}}
+		res := &result{
+			tag: "SHOW",
+			cols: []column{
+				{name: "name", oid: oidText},
+				{name: "setting", oid: oidText},
+				{name: "description", oid: oidText},
+			},
+		}
 		for _, k := range slices.Sorted(maps.Keys(settings)) {
 			res.rows = append(res.rows, []*string{new(k), new(settings[k]), new("")})
 		}

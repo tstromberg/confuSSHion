@@ -23,5 +23,5 @@ var Fedora42 = &Spec{
 }
 
 func convertFedora42Txz(srcPath, outDir string, logf func(string, ...any)) error {
-	return convertXzTar(srcPath, outDir, "Fedora 42 x86_64 rootfs", fedora42MountsTable, maxFreeBSDRootfsBytes, logf)
+	return convertXzTar(srcPath, outDir, "Fedora 42 x86_64 rootfs", fedora42MountsTable, logf)
 }

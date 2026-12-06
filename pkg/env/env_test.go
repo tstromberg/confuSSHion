@@ -1,6 +1,7 @@
 package env
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"strings"
@@ -26,7 +27,7 @@ func TestLineReaderCRLFAndControls(t *testing.T) {
 		}
 	}
 	got, err := lr.ReadLine()
-	if err != io.EOF || got != "" {
+	if !errors.Is(err, io.EOF) || got != "" {
 		t.Errorf("ReadLine after Ctrl-D = (%q, %v), want (\"\", io.EOF)", got, err)
 	}
 }

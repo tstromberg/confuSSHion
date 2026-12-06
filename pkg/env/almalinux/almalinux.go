@@ -478,7 +478,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/cmdline", "/usr/lib/systemd/systemd\x00--switched-root\x00--system\x00", 0o444)
 	putFile("/proc/1/comm", "systemd\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
-	putFile("/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444)
+	putFile("/proc/self/status",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t812\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		0o444)
 	putFile("/proc/self/cgroup", "0::/user.slice/user-0.slice/session-19.scope\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "Dell Inc.\n", 0o444)
 	putFile("/sys/class/dmi/id/product_name", "PowerEdge R650\n", 0o444)

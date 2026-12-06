@@ -75,8 +75,8 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 // action answers a server function call. Every command its JavaScript
 // would start runs; when the payload reports its result through a
 // NEXT_REDIRECT digest, as React2Shell scanners do to confirm the bug, the
-// answer carries it the same way, as a redirect; otherwise it is the opaque
-// error digest production builds return. A payload that grafts a handler
+// answer carries it the same way, as a redirect. Recognized output digests
+// carry the simulated result; other errors use an opaque digest. A payload that grafts a handler
 // onto node's HTTP server leaves it in place for later requests.
 func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 	src := unescapeJS(string(body))
@@ -94,9 +94,13 @@ func (a *App) action(body []byte, run webapp.Runner) webapp.Response {
 			Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
 		}
 	}
+	digest, ok := ev.outputDigest()
+	if !ok {
+		digest = errorDigestID
+	}
 	return webapp.Response{
 		Status: http.StatusInternalServerError, Header: h,
-		Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":"` + errorDigestID + `"}` + "\n"),
+		Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
 	}
 }
 

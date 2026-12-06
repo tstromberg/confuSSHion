@@ -203,6 +203,27 @@ func (a *App) platform() string {
 // identifier matches JavaScript identifiers.
 var identifier = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 
+// Only reflect a digest derived from the simulated result of a known call.
+var outputDigest = regexp.MustCompile(`\bthrow\s+Object\.assign\([^;{}]*,\s*\{\s*digest\s*:\s*Buffer\.from\(\s*String\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)\.toString\(\s*['"]base64['"]\s*\)\s*\}`)
+
+func (ev *evaluation) outputDigest() (string, bool) {
+	m := outputDigest.FindStringSubmatchIndex(ev.src)
+	if m == nil {
+		return "", false
+	}
+	name := ev.src[m[2]:m[3]]
+	for i, c := range ev.calls {
+		if c.pos < m[0] && c.v == name {
+			out := ev.outs[i]
+			if c.trim {
+				out = strings.TrimSpace(out)
+			}
+			return base64.StdEncoding.EncodeToString([]byte(out)), true
+		}
+	}
+	return "", false
+}
+
 // value returns what the JavaScript expression expr, found at off in the
 // source, evaluates to, as far as it can be told without running it: the
 // output of the commands it calls or reads the results of, or a property

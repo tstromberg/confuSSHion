@@ -456,35 +456,8 @@ func (e *expander) arrayParam(ctx context.Context, name string, pe *syntax.Param
 		}
 	}
 	if w, ok := pe.Index.(*syntax.Word); ok {
-		lit := w.Lit()
-		if lit == "@" || lit == "*" {
-			if pe.Length {
-				e.expanded(strconv.Itoa(len(elems)), quoted)
-				return nil
-			}
-			if lit == "@" && quoted && e.split && pe.Exp == nil && pe.Slice == nil && pe.Repl == nil {
-				for i, v := range elems {
-					if i > 0 {
-						e.end()
-					}
-					e.add(v, true)
-				}
-				return nil
-			}
-			if !quoted && e.split && pe.Exp == nil && pe.Slice == nil && pe.Repl == nil {
-				for i, v := range elems {
-					if i > 0 {
-						e.end()
-					}
-					e.expanded(v, false)
-				}
-				return nil
-			}
-			sep := " "
-			if ifs := e.sh.Vars["IFS"]; ifs != "" {
-				sep = ifs[:1]
-			}
-			e.expanded(strings.Join(elems, sep), quoted)
+		if lit := w.Lit(); lit == "@" || lit == "*" {
+			e.expandArrayAll(elems, lit, pe, quoted)
 			return nil
 		}
 	}
@@ -505,6 +478,37 @@ func (e *expander) arrayParam(ctx context.Context, name string, pe *syntax.Param
 	}
 	e.expanded(val, quoted)
 	return nil
+}
+
+func (e *expander) expandArrayAll(elems []string, lit string, pe *syntax.ParamExp, quoted bool) {
+	if pe.Length {
+		e.expanded(strconv.Itoa(len(elems)), quoted)
+		return
+	}
+	plain := e.split && pe.Exp == nil && pe.Slice == nil && pe.Repl == nil
+	if lit == "@" && quoted && plain {
+		for i, v := range elems {
+			if i > 0 {
+				e.end()
+			}
+			e.add(v, true)
+		}
+		return
+	}
+	if !quoted && plain {
+		for i, v := range elems {
+			if i > 0 {
+				e.end()
+			}
+			e.expanded(v, false)
+		}
+		return
+	}
+	sep := " "
+	if ifs := e.sh.Vars["IFS"]; ifs != "" {
+		sep = ifs[:1]
+	}
+	e.expanded(strings.Join(elems, sep), quoted)
 }
 
 func (e *expander) evalSlice(ctx context.Context, val string, sl *syntax.Slice) (string, error) {

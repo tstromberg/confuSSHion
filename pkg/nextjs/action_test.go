@@ -123,6 +123,24 @@ func TestRedirectDigest(t *testing.T) {
 	}
 }
 
+func TestActionUsesSimulatedOutputInErrorDigest(t *testing.T) {
+	a := testApp()
+	for _, tc := range []struct{ variable, digest string }{
+		{"result", base64.StdEncoding.EncodeToString([]byte("simulation\n"))},
+		{"unrelated", errorDigestID},
+	} {
+		body := []byte("var result; result=cp.execSync('echo simulation'); " +
+			"throw Object.assign(new Error('x'), {digest:Buffer.from(String(" + tc.variable + ")).toString('base64')});")
+		req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		req.Header.Set("Next-Action", "x")
+		var ran []string
+		resp := a.Respond(req, body, fakeShell(t, a, map[string]string{"echo simulation": "simulation\n"}, &ran))
+		if resp.Status != http.StatusInternalServerError || !strings.Contains(string(resp.Body), `"digest":"`+tc.digest+`"`) {
+			t.Fatalf("%s: got %d %q, want digest %q", tc.variable, resp.Status, resp.Body, tc.digest)
+		}
+	}
+}
+
 func TestSplitOutput(t *testing.T) {
 	for _, tt := range []struct {
 		out  string

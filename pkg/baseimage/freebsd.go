@@ -28,10 +28,10 @@ var FreeBSDAmd64 = &Spec{
 }
 
 func convertFreeBSDAmd64Txz(srcPath, outDir string, logf func(string, ...any)) error {
-	return convertXzTar(srcPath, outDir, "FreeBSD 15.1 amd64 base.txz", freeBSDAmd64MountsTable, maxFreeBSDRootfsBytes, logf)
+	return convertXzTar(srcPath, outDir, "FreeBSD 15.1 amd64 base.txz", freeBSDAmd64MountsTable, logf)
 }
 
-func convertXzTar(srcPath, outDir, label, mountsTable string, maxBytes int64, logf func(string, ...any)) error {
+func convertXzTar(srcPath, outDir, label, mountsTable string, logf func(string, ...any)) error {
 	srcFile, err := os.Open(filepath.Clean(srcPath))
 	if err != nil {
 		return fmt.Errorf("open %s: %w", srcPath, err)
@@ -57,14 +57,14 @@ func convertXzTar(srcPath, outDir, label, mountsTable string, maxBytes int64, lo
 	}()
 
 	logf("  decompressing %s -> rootfs.tar...", label)
-	n, err := io.Copy(out, io.LimitReader(xr, maxBytes+1))
+	n, err := io.Copy(out, io.LimitReader(xr, maxFreeBSDRootfsBytes+1))
 	if err != nil {
 		_ = out.Close() //nolint:errcheck // already returning copy error
 		return fmt.Errorf("decompress rootfs.tar: %w", err)
 	}
-	if n > maxBytes {
+	if n > maxFreeBSDRootfsBytes {
 		_ = out.Close() //nolint:errcheck // already returning limit error
-		return fmt.Errorf("decompressed rootfs.tar exceeds %d bytes", maxBytes)
+		return fmt.Errorf("decompressed rootfs.tar exceeds %d bytes", maxFreeBSDRootfsBytes)
 	}
 	if err := out.Close(); err != nil {
 		return err

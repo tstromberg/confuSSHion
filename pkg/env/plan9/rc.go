@@ -882,11 +882,12 @@ func hasUnquotedPOSIXOp(line string) bool {
 		if inSingle {
 			continue
 		}
-		if c == '(' {
+		switch {
+		case c == '(':
 			parenDepth++
-		} else if c == ')' && parenDepth > 0 {
+		case c == ')' && parenDepth > 0:
 			parenDepth--
-		} else if c == ';' && parenDepth > 0 {
+		case c == ';' && parenDepth > 0:
 			// POSIX subshell `(cmd1; cmd2)` is a syntax error in Plan 9 rc.
 			return true
 		}

@@ -47,7 +47,7 @@ type visits struct {
 }
 
 // note adds a request that ran nothing to its address's visit.
-func (vs *visits) note(r *http.Request, scheme string, status int, body []byte) {
+func (vs *visits) note(r *http.Request, scheme string, response responseAudit, body []byte) {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
@@ -78,7 +78,7 @@ func (vs *visits) note(r *http.Request, scheme string, status int, body []byte) 
 	v.requests++
 	v.rxBytes += int64(len(body))
 	if len(v.lines) < maxVisitLines {
-		line := fmt.Sprintf("%s %s %s %d", now.Format(time.TimeOnly), r.Method, target, status)
+		line := fmt.Sprintf("%s %s %s %d", now.Format(time.TimeOnly), r.Method, target, response.status)
 		if host := r.Host; host != "" {
 			line += " host=" + host
 		}
@@ -87,6 +87,10 @@ func (vs *visits) note(r *http.Request, scheme string, status int, body []byte) 
 		}
 		if len(body) > 0 {
 			line += fmt.Sprintf(" body=%q", formatBodyPreview(body, maxVisitBody))
+		}
+		line += fmt.Sprintf(" response_body_bytes=%d streamed=%t", response.bodyBytes, response.streamed)
+		if response.preview != "" {
+			line += fmt.Sprintf(" response_preview=%q", formatBodyPreview([]byte(response.preview), 256))
 		}
 		v.lines = append(v.lines, line)
 	}

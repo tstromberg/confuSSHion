@@ -84,7 +84,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "login" {
+		if ev.Kind == "login" || ev.Kind == "http-response" {
 			continue
 		}
 		if ev.ExitCode != 0 {
@@ -321,6 +321,9 @@ func concatEvents(bundle *ingest.SessionBundle) (inputs, outputs string) {
 	}
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
+		if ev.Kind == "http-response" {
+			continue
+		}
 		if ev.Input != "" {
 			inB.WriteString(ev.Input)
 			inB.WriteByte('\n')

@@ -68,14 +68,14 @@ func TestVisitsBounded(t *testing.T) {
 	for i := range maxVisitLines + 10 {
 		req := httptest.NewRequest(http.MethodGet, "/"+strconv.Itoa(i), http.NoBody)
 		req.RemoteAddr = "198.51.100.1:1"
-		vs.note(req, "http", 404, nil)
+		vs.note(req, "http", responseAudit{status: 404}, nil)
 	}
 	// One address is tracked; the rest fill the table, and the last six
 	// requests, from addresses beyond it, are counted as dropped.
 	for i := range maxVisitors + 5 {
 		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 		req.RemoteAddr = fmt.Sprintf("10.%d.%d.%d:1", i>>16&255, i>>8&255, i&255)
-		vs.note(req, "http", 404, nil)
+		vs.note(req, "http", responseAudit{status: 404}, nil)
 	}
 	done, dropped := vs.take(time.Now().UTC(), true)
 	if len(done) != maxVisitors || dropped != 6 {

@@ -1256,18 +1256,18 @@ func CmdCronStub(_ context.Context, p *shell.Proc) int {
 // host's own IPv4 succeed with realistic latency; external hosts time out
 // (100% packet loss) since the honeypot has no outbound ICMP.
 func NewPingCommand(hostIPv4, style string) shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
+	return func(_ context.Context, proc *shell.Proc) int {
 		count := 4
 		target := ""
-		for i := 1; i < len(p.Args); i++ {
-			arg := p.Args[i]
+		for i := 1; i < len(proc.Args); i++ {
+			arg := proc.Args[i]
 			switch {
-			case arg == "-c" && i+1 < len(p.Args):
+			case arg == "-c" && i+1 < len(proc.Args):
 				i++
-				if n, err := strconv.Atoi(p.Args[i]); err == nil && n > 0 {
+				if n, err := strconv.Atoi(proc.Args[i]); err == nil && n > 0 {
 					count = min(n, 5)
 				}
-			case (arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(p.Args):
+			case (arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(proc.Args):
 				i++
 			case strings.HasPrefix(arg, "-"):
 			default:
@@ -1277,16 +1277,16 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 		if target == "" {
 			switch style {
 			case "bsd":
-				p.Errorf("usage: ping [-AaDdfnoQqRrv] [-c count] [-i wait] [-s packetsize] host")
+				proc.Errorf("usage: ping [-AaDdfnoQqRrv] [-c count] [-i wait] [-s packetsize] host")
 				return 64
 			case "solaris":
-				p.Errorf("usage: ping host [timeout]")
+				proc.Errorf("usage: ping host [timeout]")
 				return 1
 			case "busybox":
-				p.Errorf("BusyBox v1.36.1 multi-call binary.\n\nUsage: ping [OPTIONS] HOST")
+				proc.Errorf("BusyBox v1.36.1 multi-call binary.\n\nUsage: ping [OPTIONS] HOST")
 				return 1
 			default:
-				p.Errorf("ping: usage error: Destination address required")
+				proc.Errorf("ping: usage error: Destination address required")
 				return 2
 			}
 		}
@@ -1298,53 +1298,53 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 		switch style {
 		case "solaris":
 			if isLocal {
-				p.Printf("%s is alive\n", target)
+				proc.Printf("%s is alive\n", target)
 				return 0
 			}
-			p.Printf("no answer from %s\n", target)
+			proc.Printf("no answer from %s\n", target)
 			return 1
 		case "bsd":
-			p.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
+			proc.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
 			if isLocal {
 				for seq := range count {
-					p.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
+					proc.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
 				}
-				p.Printf("\n--- %s ping statistics ---\n", target)
-				p.Printf("%d packets transmitted, %d packets received, 0.0%% packet loss\n", count, count)
-				p.Printf("round-trip min/avg/max/stddev = 0.041/0.043/0.045/0.002 ms\n")
+				proc.Printf("\n--- %s ping statistics ---\n", target)
+				proc.Printf("%d packets transmitted, %d packets received, 0.0%% packet loss\n", count, count)
+				proc.Printf("round-trip min/avg/max/stddev = 0.041/0.043/0.045/0.002 ms\n")
 				return 0
 			}
-			p.Printf("\n--- %s ping statistics ---\n", target)
-			p.Printf("%d packets transmitted, 0 packets received, 100.0%% packet loss\n", count)
+			proc.Printf("\n--- %s ping statistics ---\n", target)
+			proc.Printf("%d packets transmitted, 0 packets received, 100.0%% packet loss\n", count)
 			return 2
 		case "busybox":
-			p.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
+			proc.Printf("PING %s (%s): 56 data bytes\n", target, resolvedIP)
 			if isLocal {
 				for seq := range count {
-					p.Printf("64 bytes from %s: seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
+					proc.Printf("64 bytes from %s: seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq+1)
 				}
-				p.Printf("\n--- %s ping statistics ---\n", target)
-				p.Printf("%d packets transmitted, %d packets received, 0%% packet loss\n", count, count)
-				p.Printf("round-trip min/avg/max = 0.041/0.043/0.045 ms\n")
+				proc.Printf("\n--- %s ping statistics ---\n", target)
+				proc.Printf("%d packets transmitted, %d packets received, 0%% packet loss\n", count, count)
+				proc.Printf("round-trip min/avg/max = 0.041/0.043/0.045 ms\n")
 				return 0
 			}
-			p.Printf("\n--- %s ping statistics ---\n", target)
-			p.Printf("%d packets transmitted, 0 packets received, 100%% packet loss\n", count)
+			proc.Printf("\n--- %s ping statistics ---\n", target)
+			proc.Printf("%d packets transmitted, 0 packets received, 100%% packet loss\n", count)
 			return 1
 		default:
 		}
-		p.Printf("PING %s (%s) 56(84) bytes of data.\n", target, resolvedIP)
+		proc.Printf("PING %s (%s) 56(84) bytes of data.\n", target, resolvedIP)
 		if isLocal {
 			for seq := 1; seq <= count; seq++ {
-				p.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq)
+				proc.Printf("64 bytes from %s: icmp_seq=%d ttl=64 time=0.04%d ms\n", resolvedIP, seq, seq)
 			}
-			p.Printf("\n--- %s ping statistics ---\n", target)
-			p.Printf("%d packets transmitted, %d received, 0%% packet loss, time %dms\n", count, count, (count-1)*1000)
-			p.Printf("rtt min/avg/max/mdev = 0.041/0.043/0.045/0.002 ms\n")
+			proc.Printf("\n--- %s ping statistics ---\n", target)
+			proc.Printf("%d packets transmitted, %d received, 0%% packet loss, time %dms\n", count, count, (count-1)*1000)
+			proc.Printf("rtt min/avg/max/mdev = 0.041/0.043/0.045/0.002 ms\n")
 			return 0
 		}
-		p.Printf("\n--- %s ping statistics ---\n", target)
-		p.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, count*1000)
+		proc.Printf("\n--- %s ping statistics ---\n", target)
+		proc.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, count*1000)
 		return 1
 	}
 }

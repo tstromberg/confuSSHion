@@ -249,6 +249,25 @@ func TestNextJSEndToEnd(t *testing.T) {
 	if rec.Header().Get("X-Powered-By") != "Next.js" || rec.Header().Get("Server") != "" {
 		t.Errorf("headers = %v", rec.Header())
 	}
+	sessions, err := st.ListSessions(t.Context(), 10)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("recorded sessions = %d, err = %v", len(sessions), err)
+	}
+	events, err := st.ListEvents(t.Context(), sessions[0].SID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response string
+	for _, ev := range events {
+		if ev.Kind == "http-response" {
+			response = ev.Output
+		}
+	}
+	for _, want := range []string{"status=303", "x-action-redirect: /login?a=rsc-42;push", "NEXT_REDIRECT;push;/login?a=rsc-42;307;"} {
+		if !strings.Contains(response, want) {
+			t.Errorf("response audit missing %q: %q", want, response)
+		}
+	}
 
 	// The landing page is the prerendered app.
 	rec = httptest.NewRecorder()

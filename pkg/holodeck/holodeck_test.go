@@ -604,7 +604,11 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 
 	ubEnv, err := ubuntuamd64.New(map[string]*vfs.Node{
 		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},

@@ -46,17 +46,17 @@ var (
 
 // Node is one file, directory, symbolic link, or device.
 type Node struct {
-	MTime  time.Time
-	Source io.ReaderAt // the Size bytes of a file not held in Data
-	Owner  string
-	Group  string
-	Target string // where a symbolic link points
-	Origin string // original base-image path if moved or copied from a native binary
-	Data   []byte // content, once written
-	Size   int64
-	Mode     fs.FileMode
+	MTime    time.Time
+	Source   io.ReaderAt // the Size bytes of a file not held in Data
+	Owner    string
+	Group    string
+	Target   string // where a symbolic link points
+	Origin   string // original base-image path if moved or copied from a native binary
+	Data     []byte // content, once written
+	Size     int64
 	Major    int // device numbers
 	Minor    int
+	Mode     fs.FileMode
 	Internal bool // written with SkipSampleHooks (e.g. account provisioning); do not trigger onRead
 }
 

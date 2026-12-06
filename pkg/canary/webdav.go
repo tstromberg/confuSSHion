@@ -241,19 +241,19 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 	case "windows11":
 		addWindowsWebDAVDecoys(dst, info.Base, cfg)
 	case "ubuntu-amd64":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "mlops", 1001, []string{"mlops", "ubuntu"}, "/srv/models", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "mlops", []string{"mlops", "ubuntu"}, "/srv/models", true)
 	case "fedora":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "fedora"}, "/var/backups", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "fedora"}, "/var/backups", true)
 	case "openeuler-loongarch":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "openeuler"}, "/var/backups", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "openeuler"}, "/var/backups", true)
 	case "opensuse-leap":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "suse"}, "/var/backups", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "suse"}, "/var/backups", true)
 	case "almalinux-ua":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "alma"}, "/var/backups", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "alma"}, "/var/backups", true)
 	case "astra-linux":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "astra"}, "/var/backups", true)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "astra"}, "/var/backups", true)
 	case "debian-riscv":
-		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", 1001, []string{"ops", "debian"}, "/srv/build", false)
+		addLinuxWebDAVDecoys(dst, info.Base, cfg, "ops", []string{"ops", "debian"}, "/srv/build", false)
 	case "freebsd-amd64":
 		addFreeBSDWebDAVDecoys(dst, info.Base, cfg)
 	case "openbsd-arm64":
@@ -429,11 +429,11 @@ func addLinuxWebDAVDecoys(
 	base *vfs.Base,
 	cfg WebDAVConfig,
 	primaryUser string,
-	primaryUID int,
 	users []string,
 	backupSrc string,
 	desktopBookmarks bool,
 ) {
+	const primaryUID = 1001
 	netrc := renderNetrc(cfg, false)
 	rclone := renderRcloneConf(cfg, false)
 	davSecrets := renderDavfs2Secrets(cfg)

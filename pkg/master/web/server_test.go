@@ -585,6 +585,7 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		EndTime:       ts.Add(time.Second),
 		Events: []ingest.Event{
 			{TS: ts, Kind: "http", Input: "POST /", Output: "POST / HTTP/1.1\nHost: ml-node-01\nNext-Action: act-42\nX-Forwarded-For: 10.9.8.7\n"},
+			{TS: ts, Kind: "http-response", Output: "status=500 body_bytes=4 streamed=false\nContent-Type: text/x-component\nbody=\"test\""},
 		},
 		SSHRequests: []ingest.SSHRequest{
 			{TS: ts, Type: "http-header", Value: "Host: ml-node-01"},
@@ -640,6 +641,10 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	if len(rep.SSHRequests) != 0 {
 		t.Errorf("ssh_requests = %+v, want empty", rep.SSHRequests)
+	}
+	if len(rep.Events) != 2 || rep.Events[1].Kind != "http-response" ||
+		!strings.Contains(rep.Events[1].Output, "status=500") || rep.Events[1].LoginSID != "http-abcdef123456" {
+		t.Errorf("events = %+v, want response attached to its request login", rep.Events)
 	}
 }
 

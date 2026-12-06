@@ -154,23 +154,23 @@ type Shell struct {
 	Aliases        map[string]string // if non-nil, the shell has alias and unalias
 	aliasing       []string          // aliases being expanded
 	History        []string
-	PathExt        []string // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
+	PathExt        []string            // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
+	ttyOut         io.Writer           // unwrapped terminal stdout saved by RunInteractive
+	ttyErr         io.Writer           // unwrapped terminal stderr saved by RunInteractive
+	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
+	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Dialect        Dialect
 	Status         int
 	PID            int
 	LastBG         int
 	Umask          int
 
-	steps        int
-	depth        int
-	brk          int // enclosing loops still to break out of
-	cont         int // enclosing loops still to continue
-	Exited       bool
-	ret          bool
-	ttyOut       io.Writer           // unwrapped terminal stdout saved by RunInteractive
-	ttyErr       io.Writer           // unwrapped terminal stderr saved by RunInteractive
-	promptFn     func(*Shell) string // prompt function saved by RunInteractive for nested bash
-	flushCommand func()              // flushes parent OnCommand before entering a nested interactive shell
+	steps  int
+	depth  int
+	brk    int // enclosing loops still to break out of
+	cont   int // enclosing loops still to continue
+	Exited bool
+	ret    bool
 }
 
 // New returns a bash shell with process ID pid, running in dir with env, which
@@ -187,16 +187,13 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		if base == "nologin" || base == "false" || base == "true" || base == "sync" {
 			// System accounts (e.g. daemon, www, nobody) have /usr/sbin/nologin
 			// or /bin/false in /etc/passwd; never leak "nologin:" as $0.
-			if hasBusyBox(fsys) {
+			switch {
+			case hasBusyBox(fsys):
 				shellName = "sh"
 				dialect = DialectBusyBox
-			} else if fsys != nil {
-				if _, err := fsys.Stat("/bin/bash"); err != nil {
-					if _, err2 := fsys.Stat("/usr/bin/bash"); err2 != nil {
-						shellName = "sh"
-						dialect = DialectPOSIX
-					}
-				}
+			case fsys != nil && !hasBash(fsys):
+				shellName = "sh"
+				dialect = DialectPOSIX
 			}
 		} else if base != "" && base != "." && base != "/" {
 			shellName = base
@@ -1253,31 +1250,39 @@ func hasBusyBox(fsys *vfs.FS) bool {
 	return err == nil
 }
 
-func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
-	if p.Sh.depth >= maxDepth {
-		p.Errorf("%s: maximum recursion depth exceeded", path.Base(p.Args[0]))
+func hasBash(fsys *vfs.FS) bool {
+	if _, err := fsys.Stat("/bin/bash"); err == nil {
+		return true
+	}
+	_, err := fsys.Stat("/usr/bin/bash")
+	return err == nil
+}
+
+func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
+	if proc.Sh.depth >= maxDepth {
+		proc.Errorf("%s: maximum recursion depth exceeded", path.Base(proc.Args[0]))
 		return 1
 	}
-	c := p.Sh.sub(true)
-	c.Status = 0
-	c.Dialect = dialect
-	c.depth = p.Sh.depth + 1
-	c.Stdin, c.Stdout, c.Stderr = p.Stdin, p.Stdout, p.Stderr
-	c.Vars = maps.Clone(p.Env)
-	if c.Vars == nil {
-		c.Vars = make(map[string]string)
+	child := proc.Sh.sub(true)
+	child.Status = 0
+	child.Dialect = dialect
+	child.depth = proc.Sh.depth + 1
+	child.Stdin, child.Stdout, child.Stderr = proc.Stdin, proc.Stdout, proc.Stderr
+	child.Vars = maps.Clone(proc.Env)
+	if child.Vars == nil {
+		child.Vars = make(map[string]string)
 	}
-	c.Export = make(map[string]bool)
-	for k := range p.Env {
-		c.Export[k] = true
+	child.Export = make(map[string]bool)
+	for k := range proc.Env {
+		child.Export[k] = true
 	}
-	if c.Vars["IFS"] == "" {
-		c.Vars["IFS"] = " \t\n"
+	if child.Vars["IFS"] == "" {
+		child.Vars["IFS"] = " \t\n"
 	}
-	c.PID = p.PID
-	c.Params = []string{path.Base(p.Args[0])}
+	child.PID = proc.PID
+	child.Params = []string{path.Base(proc.Args[0])}
 
-	args := p.Args[1:]
+	args := proc.Args[1:]
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-c" {
 		if args[0] == "--" {
 			args = args[1:]
@@ -1289,60 +1294,60 @@ func runSubShell(ctx context.Context, p *Proc, dialect Dialect) int {
 	switch {
 	case len(args) > 0 && args[0] == "-c":
 		if len(args) < 2 {
-			p.Errorf("%s: -c: option requires an argument", c.Params[0])
+			proc.Errorf("%s: -c: option requires an argument", child.Params[0])
 			return 2
 		}
 		src = args[1]
 		if len(args) > 2 {
-			c.Params = slices.Clone(args[2:])
+			child.Params = slices.Clone(args[2:])
 		}
 	case len(args) > 0:
-		data, err := c.FS.ReadFile(p.Abs(args[0]))
+		data, err := child.FS.ReadFile(proc.Abs(args[0]))
 		if err != nil {
 			if dialect == DialectBash {
-				p.Errorf("%s: %s: No such file or directory", c.Params[0], args[0])
+				proc.Errorf("%s: %s: No such file or directory", child.Params[0], args[0])
 				return 127
 			}
-			p.Errorf("%s: %s: cannot open", c.Params[0], args[0])
+			proc.Errorf("%s: %s: cannot open", child.Params[0], args[0])
 			return 1
 		}
 		src = trimBinaryPayload(data)
-		c.Params = slices.Clone(args)
-	case p.Terminal() && p.Stdin == p.Sh.Stdin:
-		if p.Sh.flushCommand != nil {
-			p.Sh.flushCommand()
+		child.Params = slices.Clone(args)
+	case proc.Terminal() && proc.Stdin == proc.Sh.Stdin:
+		if proc.Sh.flushCommand != nil {
+			proc.Sh.flushCommand()
 		}
-		c.TTY = p.Sh.TTY
-		if p.Sh.ttyOut != nil {
-			c.Stdout = p.Sh.ttyOut
+		child.TTY = proc.Sh.TTY
+		if proc.Sh.ttyOut != nil {
+			child.Stdout = proc.Sh.ttyOut
 		}
-		if p.Sh.ttyErr != nil {
-			c.Stderr = p.Sh.ttyErr
+		if proc.Sh.ttyErr != nil {
+			child.Stderr = proc.Sh.ttyErr
 		}
 		childPrompt := func(cur *Shell) string {
 			if v := cur.Vars["PS1"]; v != "" {
 				return v
 			}
-			if dialect == DialectBash && p.Sh.promptFn != nil {
-				return p.Sh.promptFn(cur)
+			if dialect == DialectBash && proc.Sh.promptFn != nil {
+				return proc.Sh.promptFn(cur)
 			}
 			if cur.FS != nil && cur.FS.User == "root" {
 				return "# "
 			}
 			return "$ "
 		}
-		return c.RunInteractive(ctx, nil, childPrompt)
+		return child.RunInteractive(ctx, nil, childPrompt)
 	default:
-		data, err := io.ReadAll(io.LimitReader(p.Stdin, vfs.MaxBytes))
+		data, err := io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
 		if err != nil {
 			return 1
 		}
 		src = trimBinaryPayload(data)
 	}
-	c.steps = p.Sh.steps
-	c.eval(ctx, src, fds{in: c.Stdin, out: c.Stdout, err: c.Stderr})
-	p.Sh.steps = c.steps
-	return c.Status
+	child.steps = proc.Sh.steps
+	child.eval(ctx, src, fds{in: child.Stdin, out: child.Stdout, err: child.Stderr})
+	proc.Sh.steps = child.steps
+	return child.Status
 }
 
 // trimBinaryPayload strips any trailing binary archive (such as a Makeself or

@@ -40,7 +40,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return asset(p)
 	case !get:
 		return textResponse(http.StatusNotFound, "Not found.")
-	default: // frontend routes (/, /auth/login, /dashboard/1, ...) all serve the SPA
+	default: // v0.46.6 serves the SPA for unmatched GETs. React handles unknown pages.
 		return webapp.Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8"), Body: a.index()}
 	}
 }

@@ -17,5 +17,5 @@ var AlmaLinuxUA = &Spec{
 }
 
 func convertAlmaLinuxUATxz(srcPath, outDir string, logf func(string, ...any)) error {
-	return convertXzTar(srcPath, outDir, "AlmaLinux 9 x86_64 rootfs", almaLinuxUAMountsTable, maxFreeBSDRootfsBytes, logf)
+	return convertXzTar(srcPath, outDir, "AlmaLinux 9 x86_64 rootfs", almaLinuxUAMountsTable, logf)
 }

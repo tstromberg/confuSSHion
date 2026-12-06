@@ -291,14 +291,24 @@ func seedAppTables(db string) map[string]*table {
 	case "buildbot":
 		return map[string]*table{
 			"builders": makeSeedTable("builders",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "name", oid: oidText}, {name: "arch", oid: oidText}, {name: "active", oid: oidBool}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "name", oid: oidText},
+					{name: "arch", oid: oidText},
+					{name: "active", oid: oidBool},
+				},
 				[][]string{
 					{"1", "debian-riscv64-nightly", "riscv64", "t"},
 					{"2", "kernel-lts-build", "riscv64", "t"},
 					{"3", "pkg-staging-check", "riscv64", "f"},
 				}),
 			"builds": makeSeedTable("builds",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "builder_id", oid: oidInt4}, {name: "status", oid: oidText}, {name: "finished_at", oid: oidTstz}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "builder_id", oid: oidInt4},
+					{name: "status", oid: oidText},
+					{name: "finished_at", oid: oidTstz},
+				},
 				[][]string{
 					{"1041", "1", "success", "2026-12-04 03:14:22+00"},
 					{"1042", "2", "success", "2026-12-04 06:02:11+00"},
@@ -308,14 +318,23 @@ func seedAppTables(db string) map[string]*table {
 	case "mlflow":
 		return map[string]*table{
 			"experiments": makeSeedTable("experiments",
-				[]column{{name: "experiment_id", oid: oidInt4, isSerial: true}, {name: "name", oid: oidText}, {name: "lifecycle_stage", oid: oidText}},
+				[]column{
+					{name: "experiment_id", oid: oidInt4, isSerial: true},
+					{name: "name", oid: oidText},
+					{name: "lifecycle_stage", oid: oidText},
+				},
 				[][]string{
 					{"0", "Default", "active"},
 					{"1", "fraud-scorer-v3", "active"},
 					{"2", "embeddings-eval", "active"},
 				}),
 			"runs": makeSeedTable("runs",
-				[]column{{name: "run_uuid", oid: oidText}, {name: "experiment_id", oid: oidInt4}, {name: "status", oid: oidText}, {name: "user_id", oid: oidText}},
+				[]column{
+					{name: "run_uuid", oid: oidText},
+					{name: "experiment_id", oid: oidInt4},
+					{name: "status", oid: oidText},
+					{name: "user_id", oid: oidText},
+				},
 				[][]string{
 					{"9f3a81c2b4e14d80a1c7d3b9e2f0a112", "1", "FINISHED", "mlops"},
 					{"4b2e77d1c80a44129e3b5c1a8d4f9031", "2", "FINISHED", "mlops"},
@@ -324,14 +343,24 @@ func seedAppTables(db string) map[string]*table {
 	case "inventory":
 		return map[string]*table{
 			"assets": makeSeedTable("assets",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "asset_tag", oid: oidText}, {name: "hostname", oid: oidText}, {name: "rack", oid: oidText}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "asset_tag", oid: oidText},
+					{name: "hostname", oid: oidText},
+					{name: "rack", oid: oidText},
+				},
 				[][]string{
 					{"1", "AST-0142", "core-sw-01", "R04-U12"},
 					{"2", "AST-0189", "app-node-03", "R04-U18"},
 					{"3", "AST-0204", "bak-nas-01", "R07-U04"},
 				}),
 			"audits": makeSeedTable("audits",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "asset_id", oid: oidInt4}, {name: "checked_by", oid: oidText}, {name: "checked_at", oid: oidTstz}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "asset_id", oid: oidInt4},
+					{name: "checked_by", oid: oidText},
+					{name: "checked_at", oid: oidTstz},
+				},
 				[][]string{
 					{"1", "1", "ops", "2026-11-28 14:20:00+00"},
 					{"2", "2", "ops", "2026-12-01 09:45:00+00"},
@@ -340,14 +369,24 @@ func seedAppTables(db string) map[string]*table {
 	default:
 		return map[string]*table{
 			"accounts": makeSeedTable("accounts",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "username", oid: oidText}, {name: "role", oid: oidText}, {name: "active", oid: oidBool}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "username", oid: oidText},
+					{name: "role", oid: oidText},
+					{name: "active", oid: oidBool},
+				},
 				[][]string{
 					{"1", "admin", "administrator", "t"},
 					{"2", "service_sync", "automation", "t"},
 					{"3", "reporting", "readonly", "t"},
 				}),
 			"audit_log": makeSeedTable("audit_log",
-				[]column{{name: "id", oid: oidInt4, isSerial: true}, {name: "actor", oid: oidText}, {name: "action", oid: oidText}, {name: "created_at", oid: oidTstz}},
+				[]column{
+					{name: "id", oid: oidInt4, isSerial: true},
+					{name: "actor", oid: oidText},
+					{name: "action", oid: oidText},
+					{name: "created_at", oid: oidTstz},
+				},
 				[][]string{
 					{"1", "admin", "login", "2026-12-04 08:15:12+00"},
 					{"2", "service_sync", "sync_batch", "2026-12-05 00:05:01+00"},

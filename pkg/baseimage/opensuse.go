@@ -16,5 +16,5 @@ var OpenSUSELeap = &Spec{
 }
 
 func convertOpenSUSELeapTxz(srcPath, outDir string, logf func(string, ...any)) error {
-	return convertXzTar(srcPath, outDir, "openSUSE Leap 15.6 x86_64 rootfs", openSUSELeapMountsTable, maxFreeBSDRootfsBytes, logf)
+	return convertXzTar(srcPath, outDir, "openSUSE Leap 15.6 x86_64 rootfs", openSUSELeapMountsTable, logf)
 }

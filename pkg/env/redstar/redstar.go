@@ -543,7 +543,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/cmdline", "/sbin/init\x00", 0o444)
 	putFile("/proc/1/comm", "init\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
-	putFile("/proc/self/status", "Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t612\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n", 0o444)
+	putFile("/proc/self/status",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t612\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		0o444)
 	putFile("/proc/self/cgroup", "1:cpu:/\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "LENOVO\n", 0o444)
 	putFile("/sys/class/dmi/id/product_name", "ThinkServer RD440\n", 0o444)

@@ -39,6 +39,10 @@ type ExecRequest struct {
 	Cmd           string
 	HTTPHeaders   []HTTPHeader
 	RXBytes       int64
+	// RegisterHTTPFinish defers publishing this session until the HTTP
+	// handler calls the supplied function with its response transcript.
+	// The handler must call it once, with an empty transcript if it aborts.
+	RegisterHTTPFinish func(func(string))
 }
 
 // ExecResult holds the captured output and metadata from Holodeck.Exec.
@@ -115,7 +119,10 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 	var res ExecResult
 	res.SID = sid
 
-	defer func() {
+	finish := func(transcript string) {
+		if transcript != "" {
+			h.recordEvent(ctx, sess, "http-response", "", transcript, 0)
+		}
 		sess.EndTime = time.Now().UTC()
 		sess.TXBytes = int64(len(res.Stdout) + len(res.Stderr))
 		if h.store != nil {
@@ -125,6 +132,17 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		}
 		if h.onSessionEnd != nil {
 			h.onSessionEnd(sess)
+		}
+	}
+	defer func() {
+		if req.RegisterHTTPFinish != nil {
+			h.sessionWg.Add(1)
+			req.RegisterHTTPFinish(func(transcript string) {
+				defer h.sessionWg.Done()
+				finish(transcript)
+			})
+		} else {
+			finish("")
 		}
 	}()
 

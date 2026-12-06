@@ -82,16 +82,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	tripped := false
+	var finish []func(string)
+	var transcript string
+	defer func() {
+		for _, publish := range finish {
+			publish(transcript)
+		}
+	}()
 	run := func(method, user, cmd string) (string, string) {
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
 		if strings.TrimSpace(cmd) == "" && !recordWithoutCmd(method) {
 			return "", ""
 		}
 		tripped = true
-		res := s.Runner.Exec(ctx, buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd))
+		req := buildExecRequest(r, body, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
+		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
+		res := s.Runner.Exec(ctx, req)
 		return res.Stdout, res.Stderr
 	}
 	resp := site.App.Respond(r, body, run)
+	audit := summarizeResponse(r, resp)
+	if tripped {
+		transcript = audit.transcript()
+	}
 	for _, p := range resp.Packages {
 		klog.Infof("webtrap %s package from=%s port=%d purl=%q", scheme, r.RemoteAddr, s.Port, p)
 		if s.OnPackage != nil {
@@ -101,25 +114,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tripped {
 		if len(body) > 0 {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
-				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
 				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		} else {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
-				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
 				formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		}
 	} else {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || len(body) > 0 {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
-				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
 				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		} else {
 			klog.V(2).Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
-				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, resp.Status,
+				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
 				formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		}
-		s.visits.note(r, scheme, resp.Status, body)
+		s.visits.note(r, scheme, audit, body)
 	}
+	klog.V(2).Infof("webtrap %s response from=%s port=%d request=%q response=%q",
+		scheme, r.RemoteAddr, s.Port, r.Method+" "+r.URL.RequestURI(), audit.transcript())
 	webapp.Write(w, r, resp)
 }
 

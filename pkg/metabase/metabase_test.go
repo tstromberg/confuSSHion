@@ -100,6 +100,10 @@ func TestRespond(t *testing.T) {
 	}
 
 	index, _ := get(t, a, http.MethodGet, "/auth/login", "")
+	unmatched, _ := get(t, a, http.MethodGet, "/unrelated/client-route", "")
+	if unmatched.Status != http.StatusOK || string(unmatched.Body) != string(index.Body) {
+		t.Fatalf("unmatched GET should serve the same SPA as /auth/login, status = %d", unmatched.Status)
+	}
 	if index.Status != http.StatusOK || !strings.Contains(string(index.Body), a.SetupToken()) ||
 		!strings.Contains(string(index.Body), "<title>Metabase</title>") {
 		t.Errorf("index status=%d body=%.200q", index.Status, index.Body)
