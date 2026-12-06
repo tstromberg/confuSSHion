@@ -1,6 +1,6 @@
 // Package ingest defines the wire protocol and durable HTTP shipper used by
-// confuSSHion honeypots to upload sessions, authentication attempts, and
-// sample verdicts to the cmd/master collector (bots.atomdrift.org).
+// confuSSHion honeypots to upload sessions, independent request records,
+// authentication attempts, and sample verdicts to the cmd/master collector.
 package ingest
 
 import (
@@ -64,6 +64,43 @@ type SessionBundle struct {
 	RXBytes       int64              `json:"rx_bytes,omitempty"`
 	TXBytes       int64              `json:"tx_bytes,omitempty"`
 	LLMCalls      int                `json:"llm_calls,omitempty"`
+}
+
+// RequestRecord is one handled HTTP or Docker API request, whether or not it
+// created an intrusion session.
+type RequestRecord struct {
+	LocalID         int64               `json:"local_id"`
+	TS              time.Time           `json:"ts"`
+	Sensor          string              `json:"sensor"`
+	Protocol        string              `json:"protocol"`
+	Env             string              `json:"env,omitempty"`
+	Hostname        string              `json:"hostname,omitempty"`
+	OS              string              `json:"os,omitempty"`
+	Arch            string              `json:"arch,omitempty"`
+	RemoteAddr      string              `json:"remote_addr,omitempty"`
+	RemoteIP        string              `json:"remote_ip,omitempty"`
+	LocalAddr       string              `json:"local_addr,omitempty"`
+	Port            int                 `json:"port,omitempty"`
+	Method          string              `json:"method,omitempty"`
+	Target          string              `json:"target,omitempty"`
+	Host            string              `json:"host,omitempty"`
+	UserAgent       string              `json:"user_agent,omitempty"`
+	Headers         map[string][]string `json:"headers,omitempty"`
+	Body            []byte              `json:"body,omitempty"`
+	BodyBytes       int64               `json:"body_bytes,omitempty"`
+	BodyComplete    bool                `json:"body_complete"`
+	Status          int                 `json:"status"`
+	ResponseBytes   int64               `json:"response_bytes,omitempty"`
+	ResponseHeaders string              `json:"response_headers,omitempty"`
+	ResponsePreview string              `json:"response_preview,omitempty"`
+	Disposition     string              `json:"disposition,omitempty"`
+	SessionSID      string              `json:"session_sid,omitempty"`
+}
+
+// RequestBatch carries request records from one sensor.
+type RequestBatch struct {
+	Sensor  string          `json:"sensor"`
+	Records []RequestRecord `json:"records"`
 }
 
 // Event describes one recorded terminal interaction inside a session.
@@ -198,6 +235,11 @@ func NewClient(baseURL, token string) *Client {
 // SendSession uploads a single completed SessionBundle.
 func (c *Client) SendSession(ctx context.Context, bundle *SessionBundle) error {
 	return c.postJSON(ctx, "/api/v1/ingest/session", bundle)
+}
+
+// SendRequestBatch uploads handled requests independently of attack sessions.
+func (c *Client) SendRequestBatch(ctx context.Context, batch *RequestBatch) error {
+	return c.postJSON(ctx, "/api/v1/ingest/requests", batch)
 }
 
 // SendAuthBatch uploads a batch of authentication attempts.

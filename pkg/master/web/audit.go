@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	mstore "github.com/tstromberg/confuSSHion/pkg/master/store"
 	"k8s.io/klog/v2"
@@ -67,6 +68,73 @@ func requireReadOnlyMethod(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+func parseRequestAuditTime(raw string, fallback, now time.Time, relative bool) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback, nil
+	}
+	if relative {
+		if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
+			return now.Add(-d), nil
+		}
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.UTC(), nil
+}
+
+// handleAuditRequests serves GET /api/v1/audit/requests with request records
+// independent of attack sessions. since accepts a duration such as 45m or an
+// RFC3339 timestamp; until accepts an RFC3339 timestamp.
+func (s *Server) handleAuditRequests(w http.ResponseWriter, r *http.Request) {
+	if !requireReadOnlyMethod(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	now := time.Now().UTC()
+	since, err := parseRequestAuditTime(q.Get("since"), now.Add(-24*time.Hour), now, true)
+	if err != nil {
+		http.Error(w, "since must be a duration (for example 45m) or RFC3339 timestamp", http.StatusBadRequest)
+		return
+	}
+	until, err := parseRequestAuditTime(q.Get("until"), now, now, false)
+	if err != nil {
+		http.Error(w, "until must be an RFC3339 timestamp", http.StatusBadRequest)
+		return
+	}
+	if since.After(until) {
+		http.Error(w, "since must not be after until", http.StatusBadRequest)
+		return
+	}
+	filter := mstore.RequestAuditFilter{
+		Since: since, Until: until,
+		Protocol: strings.ToLower(strings.TrimSpace(q.Get("protocol"))),
+		Sensor:   strings.TrimSpace(q.Get("sensor")), RemoteIP: strings.TrimSpace(q.Get("remote_ip")),
+		Method:      strings.ToUpper(strings.TrimSpace(q.Get("method"))),
+		Disposition: strings.TrimSpace(q.Get("disposition")),
+		Query:       strings.TrimSpace(q.Get("q")),
+		Limit:       parseAuditIntDefault(q, "limit", 100, false),
+		Offset:      parseAuditIntDefault(q, "offset", 0, true),
+	}
+	if raw := strings.TrimSpace(q.Get("status")); raw != "" {
+		status, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || status < 100 || status > 599 {
+			http.Error(w, "status must be an HTTP status code", http.StatusBadRequest)
+			return
+		}
+		filter.Status = &status
+	}
+	report, err := s.store.AuditRequests(r.Context(), filter)
+	if err != nil {
+		klog.Errorf("audit requests: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeAuditJSON(w, r, report)
 }
 
 // handleAuditLLM serves GET /api/v1/audit/llm with a JSON report of commands

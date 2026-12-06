@@ -195,6 +195,36 @@ CREATE TABLE IF NOT EXISTS planted_keys (
 	PRIMARY KEY (remote_ip, path, pubkey)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_planted_keys_pubkey ON planted_keys(pubkey, user);
+
+CREATE TABLE IF NOT EXISTS request_records (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts               INTEGER NOT NULL,
+	protocol         TEXT NOT NULL,
+	env              TEXT NOT NULL DEFAULT '',
+	hostname         TEXT NOT NULL DEFAULT '',
+	os               TEXT NOT NULL DEFAULT '',
+	arch             TEXT NOT NULL DEFAULT '',
+	remote_addr      TEXT NOT NULL DEFAULT '',
+	remote_ip        TEXT NOT NULL DEFAULT '',
+	local_addr       TEXT NOT NULL DEFAULT '',
+	port             INTEGER NOT NULL DEFAULT 0,
+	method           TEXT NOT NULL DEFAULT '',
+	target           TEXT NOT NULL DEFAULT '',
+	host             TEXT NOT NULL DEFAULT '',
+	user_agent       TEXT NOT NULL DEFAULT '',
+	headers_json     TEXT NOT NULL DEFAULT '{}',
+	body              BLOB NOT NULL DEFAULT X'',
+	body_bytes       INTEGER NOT NULL DEFAULT 0,
+	body_complete    INTEGER NOT NULL DEFAULT 1,
+	status           INTEGER NOT NULL DEFAULT 0,
+	response_bytes   INTEGER NOT NULL DEFAULT 0,
+	response_headers TEXT NOT NULL DEFAULT '',
+	response_preview TEXT NOT NULL DEFAULT '',
+	disposition      TEXT NOT NULL DEFAULT '',
+	session_sid      TEXT NOT NULL DEFAULT '',
+	synced_at        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_request_records_sync ON request_records(synced_at, id);
 `
 
 // Store wraps a SQLite database holding honeypot state.

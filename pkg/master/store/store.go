@@ -331,6 +331,40 @@ CREATE TABLE IF NOT EXISTS sensor_checkins (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_checkins_host_env ON sensor_checkins(hostname, env, last_seen DESC);
 CREATE INDEX IF NOT EXISTS idx_checkins_seen ON sensor_checkins(last_seen DESC);
+
+CREATE TABLE IF NOT EXISTS request_records (
+	id               INTEGER PRIMARY KEY AUTOINCREMENT,
+	sensor           TEXT NOT NULL,
+	local_id         INTEGER NOT NULL,
+	ts               INTEGER NOT NULL,
+	protocol         TEXT NOT NULL,
+	env              TEXT NOT NULL DEFAULT '',
+	hostname         TEXT NOT NULL DEFAULT '',
+	os               TEXT NOT NULL DEFAULT '',
+	arch             TEXT NOT NULL DEFAULT '',
+	remote_addr      TEXT NOT NULL DEFAULT '',
+	remote_ip        TEXT NOT NULL DEFAULT '',
+	local_addr       TEXT NOT NULL DEFAULT '',
+	port             INTEGER NOT NULL DEFAULT 0,
+	method           TEXT NOT NULL DEFAULT '',
+	target           TEXT NOT NULL DEFAULT '',
+	host             TEXT NOT NULL DEFAULT '',
+	user_agent       TEXT NOT NULL DEFAULT '',
+	headers_json     TEXT NOT NULL DEFAULT '{}',
+	body             BLOB NOT NULL DEFAULT X'',
+	body_bytes       INTEGER NOT NULL DEFAULT 0,
+	body_complete    INTEGER NOT NULL DEFAULT 1,
+	status           INTEGER NOT NULL DEFAULT 0,
+	response_bytes   INTEGER NOT NULL DEFAULT 0,
+	response_headers TEXT NOT NULL DEFAULT '',
+	response_preview TEXT NOT NULL DEFAULT '',
+	disposition      TEXT NOT NULL DEFAULT '',
+	session_sid      TEXT NOT NULL DEFAULT '',
+	UNIQUE(sensor, local_id)
+);
+CREATE INDEX IF NOT EXISTS idx_request_records_ts ON request_records(ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_request_records_proto_ts ON request_records(protocol, ts DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_request_records_ip_ts ON request_records(remote_ip, ts DESC, id DESC);
 `
 
 // Store wraps the cmd/master SQLite database.

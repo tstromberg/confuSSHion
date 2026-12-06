@@ -22,7 +22,6 @@ import (
 
 const (
 	defaultInterval  = 30 * time.Second
-	roastTimeout     = 90 * time.Second
 	defaultBackoff   = 1 * time.Minute
 	maxRoastBackoff  = 6 * time.Hour
 	maxRoastAttempts = 8
@@ -62,6 +61,9 @@ dropped by a bot into an exotic honeypot. Mention what the file appears to be (f
 and cached Atomdrift Beamline findings) and mock any blunder (e.g. x86 ELF on SPARC/RISC-V or chmod+x on an HTML 404).
 Respond with ONLY 1-2 plain sentences (no markdown, no quotes, max 260 characters).`
 )
+
+// RequestTimeout bounds a model generation, including any hedged request.
+const RequestTimeout = 5 * time.Minute
 
 type llmRoastReply struct {
 	Name          string `json:"name"`
@@ -225,7 +227,7 @@ func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
 	}
 
 	prompt := buildPrompt(p, best)
-	reqCtx, cancel := context.WithTimeout(ctx, roastTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 
 	raw, err := w.llm.Generate(reqCtx, systemPrompt, prompt)
@@ -287,7 +289,7 @@ func (w *Worker) roastEnvOne(ctx context.Context, er *store.EnvRoast) bool {
 	}
 
 	prompt := buildEnvPrompt(er.PersonalityName, best)
-	reqCtx, cancel := context.WithTimeout(ctx, roastTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 
 	raw, err := w.llm.Generate(reqCtx, envRoastSystemPrompt, prompt)
@@ -348,7 +350,7 @@ func (w *Worker) describeSampleOne(ctx context.Context, sv *store.SampleView) bo
 		fmt.Fprintf(&sb, "Commands: %s\n", trimBlock(strings.Join(sv.Commands, " ; "), 400))
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, roastTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 
 	raw, err := w.llm.Generate(reqCtx, sampleSystemPrompt, sb.String())

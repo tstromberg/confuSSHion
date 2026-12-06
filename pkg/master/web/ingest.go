@@ -128,6 +128,46 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) handleIngestRequests(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	tokenSensor, ok := s.authenticateIngest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var batch ingest.RequestBatch
+	if err := decodeIngestJSON(w, r, &batch); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if batch.Sensor == "" {
+		batch.Sensor = tokenSensor
+	}
+	if batch.Sensor == "" {
+		batch.Sensor = "default"
+	}
+	if len(batch.Records) == 0 || len(batch.Records) > 100 {
+		http.Error(w, "records must contain between 1 and 100 requests", http.StatusBadRequest)
+		return
+	}
+	for i := range batch.Records {
+		if batch.Records[i].Sensor == "" {
+			batch.Records[i].Sensor = batch.Sensor
+		}
+	}
+	if err := s.store.IngestRequestBatch(r.Context(), &batch); err != nil {
+		klog.Errorf("ingest request batch sensor=%s count=%d: %v", batch.Sensor, len(batch.Records), err)
+		http.Error(w, "ingest failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write([]byte("{\"accepted\":true}\n")) //nolint:errcheck // best-effort response
+}
+
 func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

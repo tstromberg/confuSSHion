@@ -39,6 +39,9 @@ type request struct {
 	body    []byte
 }
 
+// RequestProtocol distinguishes Docker Engine API requests from generic HTTP.
+func (a *App) RequestProtocol() string { return "docker" }
+
 // Respond answers r as dockerd does, running the commands of containers
 // started and execs run through run.
 //

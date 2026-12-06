@@ -2,12 +2,14 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -46,6 +48,7 @@ type Client struct {
 	Model       string
 	Key         string // bearer token
 	HedgeAfter  time.Duration
+	Stream      bool // request SSE deltas while still returning the complete reply
 }
 
 type message struct {
@@ -60,7 +63,7 @@ type genResult struct {
 
 // Generate returns the model's reply to user, guided by system.
 // An empty system prompt is omitted. If FallbackURL is set and the primary URL
-// fails or does not answer within HedgeAfter (default 15s), a simultaneous
+// fails or does not answer within HedgeAfter (default 20s), a simultaneous
 // request is sent to FallbackURL and the first successful reply wins.
 func (c *Client) Generate(ctx context.Context, system, user string) (string, error) {
 	if c.FallbackURL == "" || c.FallbackURL == c.URL {
@@ -132,7 +135,8 @@ func (c *Client) generateAt(ctx context.Context, baseURL, system, user string) (
 	body, err := json.Marshal(struct {
 		Model    string    `json:"model"`
 		Messages []message `json:"messages"`
-	}{c.Model, msgs})
+		Stream   bool      `json:"stream,omitempty"`
+	}{c.Model, msgs, c.Stream})
 	if err != nil {
 		return "", fmt.Errorf("encode request: %w", err)
 	}
@@ -143,6 +147,9 @@ func (c *Client) generateAt(ctx context.Context, baseURL, system, user string) (
 		return "", fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.Stream {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	if c.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Key)
 	}
@@ -152,6 +159,10 @@ func (c *Client) generateAt(ctx context.Context, baseURL, system, user string) (
 		return "", fmt.Errorf("post %s: %w", url, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing useful to do with a close error on a read body
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if resp.StatusCode == http.StatusOK && mediaType == "text/event-stream" {
+		return readChatStream(resp.Body)
+	}
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
@@ -173,4 +184,69 @@ func (c *Client) generateAt(ctx context.Context, baseURL, system, user string) (
 		return "", errors.New("response has no choices")
 	}
 	return reply.Choices[0].Message.Content, nil
+}
+
+// readChatStream consumes complete SSE events and appends only choice zero's
+// public content, not reasoning deltas or provider heartbeats.
+func readChatStream(body io.Reader) (string, error) {
+	limited := &io.LimitedReader{R: body, N: maxBody + 1}
+	scanner := bufio.NewScanner(limited)
+	scanner.Buffer(make([]byte, 4096), maxBody)
+	var event, content strings.Builder
+	finished := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		if data, ok := strings.CutPrefix(line, "data:"); ok {
+			if event.Len() > 0 {
+				event.WriteByte('\n')
+			}
+			data, _ = strings.CutPrefix(data, " ")
+			event.WriteString(data)
+			continue
+		}
+		if line != "" || event.Len() == 0 {
+			continue
+		}
+		if strings.TrimSpace(event.String()) == "[DONE]" {
+			finished = true
+			break
+		}
+		var chunk struct {
+			Error   *struct{ Message string } `json:"error"`
+			Choices []struct {
+				Index        int     `json:"index"`
+				Delta        message `json:"delta"`
+				FinishReason string  `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal([]byte(event.String()), &chunk); err != nil {
+			return "", fmt.Errorf("decode chat stream event: %w", err)
+		}
+		event.Reset()
+		if chunk.Error != nil {
+			return "", fmt.Errorf("chat stream failed: %.200s", chunk.Error.Message)
+		}
+		for _, choice := range chunk.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			content.WriteString(choice.Delta.Content)
+			if choice.FinishReason != "" {
+				if choice.FinishReason != "stop" {
+					return "", fmt.Errorf("chat stream ended with finish reason %q", choice.FinishReason)
+				}
+				finished = true
+			}
+		}
+	}
+	if limited.N <= 0 {
+		return "", errors.New("chat stream exceeded response limit")
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("read chat stream: %w", err)
+	}
+	if !finished || content.Len() == 0 {
+		return "", errors.New("chat stream ended without a complete reply")
+	}
+	return content.String(), nil
 }

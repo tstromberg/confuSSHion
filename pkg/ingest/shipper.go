@@ -18,12 +18,13 @@ const (
 	defaultCheckinInterval = 2 * time.Minute
 	authBatchLimit         = 200
 	sessionBatchLimit      = 32
+	requestBatchLimit      = 16
 	verdictQueueSize       = 128
 	authCursorKey          = "master_last_auth_id"
 )
 
-// Shipper durably syncs completed sessions, raw auth attempts, live checkins,
-// and Beamline verdicts from a honeypot's SQLite store to a cmd/master server.
+// Shipper durably syncs sessions, request records, raw auth attempts, live
+// checkins, and Beamline verdicts from a honeypot's SQLite store to master.
 type Shipper struct {
 	lastCheckin     time.Time
 	store           *store.Store
@@ -193,6 +194,7 @@ func (s *Shipper) SyncOnce(ctx context.Context) {
 	s.syncCheckin(ctx)
 	s.drainVerdicts(ctx)
 	s.syncSessions(ctx)
+	s.syncRequests(ctx)
 	s.syncAuth(ctx)
 }
 
@@ -300,6 +302,50 @@ func (s *Shipper) syncSessions(ctx context.Context) {
 			}
 		}
 		if len(sids) < sessionBatchLimit {
+			return
+		}
+	}
+}
+
+func (s *Shipper) syncRequests(ctx context.Context) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		records, err := s.store.ListUnsyncedRequestRecords(ctx, requestBatchLimit)
+		if err != nil {
+			klog.Errorf("master shipper list request records: %v", err)
+			return
+		}
+		if len(records) == 0 {
+			return
+		}
+		batch := &RequestBatch{Sensor: s.sensor, Records: make([]RequestRecord, 0, len(records))}
+		for i := range records {
+			local := records[i]
+			batch.Records = append(batch.Records, RequestRecord{
+				LocalID: local.ID, TS: local.TS, Sensor: s.sensor, Protocol: local.Protocol,
+				Env: local.Env, Hostname: local.Hostname, OS: local.OS, Arch: local.Arch,
+				RemoteAddr: local.RemoteAddr, RemoteIP: local.RemoteIP, LocalAddr: local.LocalAddr,
+				Port: local.Port, Method: local.Method, Target: local.Target, Host: local.Host,
+				UserAgent: local.UserAgent, Headers: local.Headers, Body: local.Body,
+				BodyBytes: local.BodyBytes, BodyComplete: local.BodyComplete, Status: local.Status,
+				ResponseBytes: local.ResponseBytes, ResponseHeaders: local.ResponseHeaders,
+				ResponsePreview: local.ResponsePreview,
+				Disposition:     local.Disposition, SessionSID: local.SessionSID,
+			})
+		}
+		if err := s.client.SendRequestBatch(ctx, batch); err != nil {
+			klog.Warningf("master upload request batch (%d records) failed: %v", len(batch.Records), err)
+			return
+		}
+		for i := range records {
+			if err := s.store.MarkRequestRecordSynced(ctx, records[i].ID, time.Now().UTC()); err != nil {
+				klog.Errorf("master shipper mark request record %d synced: %v", records[i].ID, err)
+				return
+			}
+		}
+		if len(records) < requestBatchLimit {
 			return
 		}
 	}

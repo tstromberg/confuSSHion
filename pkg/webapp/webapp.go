@@ -53,6 +53,44 @@ type Runner func(method, user, cmd string) (stdout, stderr string)
 type Result struct {
 	Stdout, Stderr string
 	ExitCode       int
+	SID            string
+}
+
+// RequestRecord describes one HTTP or Docker API request independently of any
+// intrusion session. SessionSID is set only when handling the request created
+// an attack session.
+type RequestRecord struct {
+	TS              time.Time
+	Protocol        string
+	RemoteAddr      string
+	LocalAddr       string
+	Port            int
+	Method          string
+	Target          string
+	Host            string
+	UserAgent       string
+	Headers         http.Header
+	Body            []byte
+	BodyBytes       int64
+	BodyComplete    bool
+	Status          int
+	ResponseBytes   int64
+	ResponseHeaders string
+	ResponsePreview string
+	Disposition     string
+	SessionSID      string
+}
+
+// RequestRecorder persists all handled requests, including probes that do not
+// create attack sessions.
+type RequestRecorder interface {
+	RecordRequest(context.Context, RequestRecord)
+}
+
+// ProtocolNamer lets an application distinguish a protocol carried over HTTP,
+// such as the Docker Engine API, from ordinary HTTP traffic.
+type ProtocolNamer interface {
+	RequestProtocol() string
 }
 
 type resultRunnerKey struct{}

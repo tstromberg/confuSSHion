@@ -17,6 +17,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
 
@@ -69,6 +70,32 @@ type ExecResult struct {
 func (h *Holodeck) PersonaSummary() (hostname, osDisplay, arch string) {
 	curEnv := h.currentEnv()
 	return h.hostnameFor(curEnv), h.osNameFor(curEnv), h.archFor(curEnv)
+}
+
+// RecordRequest durably stores one handled HTTP or Docker request without
+// opening an intrusion session.
+func (h *Holodeck) RecordRequest(ctx context.Context, req webapp.RequestRecord) {
+	if h.store == nil {
+		return
+	}
+	curEnv := h.currentEnv()
+	if curEnv == nil {
+		return
+	}
+	rec := &store.RequestRecord{
+		TS: req.TS, Protocol: req.Protocol, Env: h.envNameFor(curEnv),
+		Hostname: h.hostnameFor(curEnv), OS: h.osNameFor(curEnv), Arch: h.archFor(curEnv),
+		RemoteAddr: req.RemoteAddr, RemoteIP: hostIP(req.RemoteAddr), LocalAddr: req.LocalAddr,
+		Port: req.Port, Method: req.Method, Target: req.Target, Host: req.Host,
+		UserAgent: req.UserAgent, Headers: map[string][]string(req.Headers), Body: req.Body,
+		BodyBytes: req.BodyBytes, BodyComplete: req.BodyComplete, Status: req.Status,
+		ResponseBytes: req.ResponseBytes, ResponseHeaders: req.ResponseHeaders,
+		ResponsePreview: req.ResponsePreview,
+		Disposition:     req.Disposition, SessionSID: req.SessionSID,
+	}
+	if err := h.store.AppendRequestRecord(context.WithoutCancel(ctx), rec); err != nil {
+		klog.Errorf("request record %s %s from=%s: %v", req.Protocol, req.Target, req.RemoteAddr, err)
+	}
 }
 
 // Exec runs req.Cmd (if non-empty) inside the active persona's per-IP VFS

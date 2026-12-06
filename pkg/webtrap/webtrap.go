@@ -87,6 +87,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var finish []func(string)
 	var transcript string
 	var requestID string
+	var sessionSID string
 	defer func() {
 		for _, publish := range finish {
 			publish(transcript)
@@ -129,7 +130,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tripped = true
 		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
 		res := s.Runner.Exec(ctx, req)
-		return webapp.Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode}
+		if sessionSID == "" {
+			sessionSID = res.SID
+		}
+		return webapp.Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode, SID: res.SID}
 	}
 	runResult := func(method, user, cmd string) webapp.Result {
 		return record(method, user, cmd, "")
@@ -158,6 +162,38 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		runResult("request-evidence", "", "")
 	}
 	audit := summarizeResponse(r, resp)
+	if recorder, ok := s.Runner.(webapp.RequestRecorder); ok {
+		protocol := scheme
+		if namer, ok := site.App.(webapp.ProtocolNamer); ok && namer.RequestProtocol() != "" {
+			protocol = namer.RequestProtocol()
+		}
+		headers := make(http.Header)
+		for _, hdr := range collectHTTPHeaders(r) {
+			headers.Add(hdr.Name, hdr.Value)
+		}
+		disposition := "responded"
+		switch {
+		case sessionSID != "":
+			disposition = "session-created"
+		case audit.status == http.StatusNotFound:
+			disposition = "not-found"
+		case audit.status == http.StatusMethodNotAllowed:
+			disposition = "method-not-allowed"
+		case audit.status >= http.StatusInternalServerError:
+			disposition = "server-error"
+		case readErr != nil:
+			disposition = "request-body-error"
+		}
+		recorder.RecordRequest(context.WithoutCancel(ctx), webapp.RequestRecord{
+			TS: time.Now().UTC(), Protocol: protocol, RemoteAddr: r.RemoteAddr,
+			LocalAddr: localAddrFromRequest(r), Port: s.Port, Method: r.Method,
+			Target: r.URL.RequestURI(), Host: r.Host, UserAgent: r.UserAgent(),
+			Headers: headers, Body: append([]byte(nil), body...), BodyBytes: int64(len(body)),
+			BodyComplete: readErr == nil, Status: audit.status, ResponseBytes: int64(audit.bodyBytes),
+			ResponseHeaders: audit.headers, ResponsePreview: audit.preview,
+			Disposition: disposition, SessionSID: sessionSID,
+		})
+	}
 	if tripped {
 		transcript = audit.transcript()
 	}

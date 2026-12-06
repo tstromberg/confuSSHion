@@ -149,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// Ingest API, Audit APIs & Webhooks
 	mux.HandleFunc("/api/v1/ingest/session", s.handleIngestSession)
+	mux.HandleFunc("/api/v1/ingest/requests", s.handleIngestRequests)
 	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
 	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
 	mux.HandleFunc("/api/v1/ingest/checkin", s.handleIngestCheckin)
@@ -157,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/audit/errors", s.handleAuditErrors)
 	mux.HandleFunc("/api/v1/audit/unsupported", s.handleAuditUnsupported)
 	mux.HandleFunc("/api/v1/audit/sessions/", s.handleAuditSessionRoute)
+	mux.HandleFunc("/api/v1/audit/requests", s.handleAuditRequests)
 	mux.HandleFunc(canaryWebhookPrefix, s.handleCanaryWebhook)
 	// Public assets & utilities
 	mux.Handle("/static/", s.staticHandler)

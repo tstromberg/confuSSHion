@@ -213,14 +213,15 @@ func buildLLMClient() (*llm.Client, error) {
 		baseURL = strings.TrimSpace(primary)
 		fallbackURL = strings.TrimSpace(secondary)
 	}
-	log.Printf("LLM bot roaster enabled -> %s (model=%s)", baseURL, *llmModelFlag)
+	log.Printf("LLM bot roaster enabled -> %s (model=%s, timeout=%s, stream=true)", baseURL, *llmModelFlag, roast.RequestTimeout)
 	return &llm.Client{
-		HTTP:        &http.Client{Timeout: 100 * time.Second},
+		HTTP:        &http.Client{Timeout: roast.RequestTimeout},
 		URL:         baseURL,
 		FallbackURL: fallbackURL,
 		HedgeAfter:  llm.DefaultHedgeAfter,
 		Model:       *llmModelFlag,
 		Key:         key,
+		Stream:      true,
 	}, nil
 }
 
