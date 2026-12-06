@@ -664,7 +664,11 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 }
 
 /* twm / xterm */
-[data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #fff; }
+/* FreeBSD: Xorg's stock system.twmrc (BorderColor slategrey, Title
+   rgb:2/a/9 on gray85) around a stock xterm: black on white, fixed font, no
+   bold input or colored stderr. */
+[data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #d9d9d9; --out: #000; --er: #000; --ff: "X11 Fixed 7x13", monospace; --fz: 1; }
+[data-os-term="freebsd"] .tl-cmd { font-weight: 400; }
 [data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
 [data-os-term="dragonfly"] { --bc: #cc3344; --tb: #2a3440; --tf: #fff; }
 
@@ -681,6 +685,12 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 
 /* Windows, OS/2 */
 [data-os-term="windows"] { --tb: #202020; }
+/* Netlink: telnet.exe in Windows Terminal's Command Prompt profile. Campbell
+   colors; telnet draws the router's bytes, so input is neither bold nor
+   PSReadLine yellow, and stderr is not red. */
+[data-os-term="netlink"] { --cm: #ccc; --er: #ccc; }
+[data-os-term="netlink"] .tl-cmd { font-weight: 400; }
+[data-os-term="netlink"] .term-title::before { background: #0c0c0c; border: 1px solid #8a8a8a; }
 [data-os-term="winnt"] { --tb: #000080; }
 [data-os-term="os2"] { --tb: linear-gradient(90deg, #0d3673 0%, #1c5aa6 55%, #4787cf 100%); --bg: #000; }
 
@@ -720,6 +730,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 /* the rest */
 [data-os-term="gentoo"] { --bg: #1c1c1c; --pc: #9b8fdb; --cm: #fff; --out: #c5c5c5; --er: #ff6e67; }
 [data-os-term="openwrt"] { --bg: #000; }
+[data-os-term="hisilicon"] { --bg: #000; }
 [data-os-term="astra"] { --bg: #000; }
 [data-os-term="nextstep"] { --bg: #fff; }
 [data-os-term="rhapsody"] { --bg: #fff; }

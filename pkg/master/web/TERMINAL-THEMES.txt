@@ -43,6 +43,28 @@ https://software.majix.org/irix/screenshots/screen.5.big.jpg
 https://guidebookgallery.org/pics/gui/system/utilities/commandprompt/irix53.png
 https://techpubs.jurassic.nl/manpages_0530/cat1/winterm.html
 
+FreeBSD: stock X11 session, as startx starts it with no user configuration:
+twm with Xorg's system.twmrc colors (BorderColor slategrey, TitleBackground
+rgb:2/a/9, TitleForeground gray85) around an xterm in its default colors,
+black on white. xterm draws input and stderr like any other text, so neither
+is bold or red. xterm's default "fixed" font is the 6x13 misc-fixed face; the
+bundled 7x13 face from the same Xorg family stands in for it.
+https://gitlab.freedesktop.org/xorg/app/twm/-/blob/master/src/system.twmrc
+https://invisible-island.net/xterm/manpage/xterm.html
+
+Netlink GPON ONT: a consumer router reached with the Windows telnet client in
+Windows Terminal. telnet.exe titles its console "Telnet <host>"; the Command
+Prompt profile uses the Campbell scheme (#0c0c0c / #cccccc). Unlike the
+PowerShell skin there is no PSReadLine highlighting, so input is not yellow.
+The prompt is the router's BusyBox ash prompt, its working directory: root's
+home is /root, which ash does not abbreviate to ~.
+https://learn.microsoft.com/en-us/windows/terminal/customize-settings/color-schemes
+
+HiSilicon DVR: the board's UART at 115200 8N1 in a PuTTY serial session,
+which PuTTY titles with the port ("COM3 - PuTTY"). PuTTY has no menu bar;
+the earlier recorder-status menu was invented and is removed.
+https://the.earth.li/~sgtatham/putty/0.83/htmldoc/Chapter3.html#using-serial
+
 Fallback choices and font source hashes/licenses are in static/fonts/LICENSES.txt.
 Rendering still depends on browser rasterization, device pixel ratio, available
 local fonts, and zoom. These are documented reference configurations, not a

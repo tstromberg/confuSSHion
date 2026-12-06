@@ -190,8 +190,15 @@ var (
 				fg: "#e8e8e8", muted: "#b8b8b8", cmdBG: "#000000", cmd: "#ffff66", roast: "#80d4ff",
 			},
 		},
+		"netlink": {
+			label: "Netlink GPON ONT via Windows telnet (Windows Terminal, Command Prompt profile)",
+			card: osCardPalette{
+				bg: "#0c0c0c", panel: "#1a1a1a", border: "#5a5a5a", accent: "#cccccc",
+				fg: "#f2f2f2", muted: "#b4b4b4", cmdBG: "#000000", cmd: "#cccccc", roast: "#ffd466",
+			},
+		},
 		"freebsd": {
-			label:     "FreeBSD X11 xterm",
+			label:     "FreeBSD stock twm + xterm (X11 fixed font)",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -353,9 +360,7 @@ var (
 			},
 		},
 		"hisilicon": {
-			label:     "HiLinux Hi3520D DVR UART/Telnet Console",
-			menuLeft:  "REC ● 8CH H.264",
-			menuRight: "115200 8N1",
+			label: "HiLinux Hi3520D DVR UART (PuTTY serial, 115200 8N1)",
 			card: osCardPalette{
 				bg: "#0a0d0b", panel: "#121814", border: "#d9534f", accent: "#ff7875",
 				fg: "#eef5f0", muted: "#9bb3a2", cmdBG: "#060807", cmd: "#7dffaa", roast: "#ffd466",
@@ -424,6 +429,8 @@ func osTermTheme(env, osName string) string {
 		return "vms"
 	case strings.Contains(combined, "hurd"):
 		return "hurd"
+	case strings.Contains(combined, "netlink") || strings.Contains(combined, "gpon"):
+		return "netlink"
 	case strings.Contains(combined, "hisilicon") || strings.Contains(combined, "hi3520") || strings.Contains(combined, "hilinux"):
 		return "hisilicon"
 	case strings.Contains(combined, "openwrt") || strings.Contains(combined, "busybox"):
@@ -551,7 +558,9 @@ func osTermTitle(env, osName, user, host string) string {
 	case "openwrt":
 		return "OpenWrt :: " + user + "@" + host
 	case "hisilicon":
-		return "HiLinux (Hi3520D) :: " + host + " :: ttyAMA0"
+		return "COM3 - PuTTY" // a serial session is titled by its port
+	case "netlink":
+		return "Telnet " + host // telnet.exe titles its console window
 	default:
 		if env != "" {
 			return user + "@" + host + " (" + env + ")"
@@ -608,6 +617,11 @@ func osPromptFor(env, osName, user, host string) string {
 		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
 	case "hisilicon":
 		return "~ " + sigil + " "
+	case "netlink":
+		if user == "admin" { // uid 0, like root
+			sigil = "#"
+		}
+		return "/root " + sigil + " " // BusyBox ash \w, no ~ for /root
 	default:
 		return fmt.Sprintf("%s@%s:~%s ", user, host, sigil)
 	}

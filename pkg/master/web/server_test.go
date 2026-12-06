@@ -307,6 +307,8 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"gentoo", "Gentoo Linux", "gentoo"},
 		{"wolfi", "Wolfi Linux", "wolfi"},
 		{"openwrt", "OpenWrt 24.10.1 mipsel (Dropbear + BusyBox)", "openwrt"},
+		{"hisilicon-dvr", "HiLinux (HiSilicon Hi3520D ARMv7 DVR)", "hisilicon"},
+		{"netlink-gpon", "Netlink GPON Router (Realtek MIPS Linux 3.18)", "netlink"},
 	}
 
 	seenSkins := make(map[string]bool, len(cases))
@@ -355,6 +357,10 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	}
 	if p := osPromptFor("inferno", "Inferno Fourth Edition", "inferno", "virgil"); p != "; " {
 		t.Errorf("inferno prompt = %q", p)
+	}
+	// The router's BusyBox ash prompt is its cwd; root's home is /root.
+	if p := osPromptFor("netlink-gpon", "Netlink GPON Router", "admin", "gpon"); p != "/root # " {
+		t.Errorf("netlink prompt = %q", p)
 	}
 	if p := osPromptFor("redstar", "Red Star OS 3.0 Server", "pi", "kaesong-srv01"); p != "[pi@kaesong-srv01 ~]$ " {
 		t.Errorf("redstar prompt = %q", p)
