@@ -790,7 +790,9 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 		"geoserver":  e.geo.PID,
 	}
 	if svc == "--status-all" {
-		for _, name := range []string{"crond", "geoserver", "httpd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd"} {
+		for _, name := range []string{
+			"crond", "geoserver", "httpd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd",
+		} {
 			p.Printf("%s (pid %d) is running...\n", name, pids[name])
 		}
 		return 0

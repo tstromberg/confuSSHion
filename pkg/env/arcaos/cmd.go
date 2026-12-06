@@ -46,6 +46,7 @@ type session struct {
 	tty          *term.Terminal    // the terminal, in an interactive session
 	onStart      func(string)
 	onCmd        func(string, string, int)
+	flushCommand func()
 	rw           io.ReadWriter
 	cwd          string
 	home         string
@@ -53,7 +54,6 @@ type session struct {
 	depth        int
 	last         int
 	exited       bool
-	flushCommand func()
 }
 
 func wprint(w io.Writer, s string) {

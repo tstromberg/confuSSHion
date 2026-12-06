@@ -1,8 +1,9 @@
 package shell
 
 import (
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 func TestConfiguredPromptEscapes(t *testing.T) {
