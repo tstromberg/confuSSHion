@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -329,16 +330,16 @@ func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
 
 func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	long := strings.Repeat("data ", 900)
+	long := strings.Repeat("data ", 64)
 	for _, tc := range []struct {
-		method, proto, kind, input, output string
+		method, proto, kind, username, input, output string
 	}{
-		{"password", "ssh", "login", "ssh login input " + long, "server MOTD"},
-		{"telnet/password", "telnet", "cmd", "telnet input " + long, "server terminal output"},
-		{"https/setup", "https", "http", "POST /setup?a=b", "POST /setup?a=b HTTP/1.1\nHost: target.example\n\n" + long + "end of web body"},
-		{"http/docker-exec", "docker", "http-submission", "", long + "command submitted but not run"},
-		{"pgsql/postgres", "postgres", "sql", "BEGIN", "BEGIN;\n-- BEGIN\n" + long + "SELECT 'late statement';\n-- SELECT 1\n"},
-		{"styx/guest", "styx", "styx", "Tattach guest", "Tattach tag 1 uname guest\nRattach tag 1 qid 0\n" + long + "Tread tag 5"},
+		{"password", "ssh", "login", "client-user", "ssh login input " + long, "server MOTD"},
+		{"telnet/password", "telnet", "cmd", "client-user", "telnet input " + long, "server terminal output"},
+		{"https/setup", "https", "http", "", "POST /setup?a=b", "POST /setup?a=b HTTP/1.1\nHost: target.example\n\n" + long + "end of web body"},
+		{"http/docker-exec", "docker", "http-submission", "", "", long + "command submitted but not run"},
+		{"pgsql/postgres", "postgres", "sql", "postgres", "BEGIN", "BEGIN;\n-- BEGIN\n" + long + "SELECT 'late statement';\n-- SELECT 1\n"},
+		{"styx/guest", "styx", "styx", "guest", "Tattach guest", "Tattach tag 1 uname guest\nRattach tag 1 qid 0\n" + long + "Tread tag 5"},
 	} {
 		t.Run(tc.proto, func(t *testing.T) {
 			sess := &store.Session{
@@ -389,8 +390,9 @@ func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T)
 						t.Error("protocol exchange was not preserved verbatim")
 					}
 				}
-				if got.AuthUser != sess.AuthUser || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
+				if got.AuthUser != tc.username || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
 					got.Client != sess.ClientVersion || got.RemoteAddr != sess.RemoteAddr || got.LocalAddr != sess.LocalAddr || got.LoginCommand != sess.LoginCommand ||
+					got.SourcePort != 1234 || got.DestinationPort != 443 ||
 					len(got.Logins) != 1 || got.Logins[0].LoginCommand != "reconnect input" ||
 					len(got.AuthObservations) != 1 || got.AuthObservations[0].Secret != "another-guess" ||
 					len(got.Requests) != 3 || got.Requests[2].Payload != long+"payload end" || len(got.Samples) != 1 {
@@ -408,6 +410,58 @@ func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+func TestPostgresSpeciesPromptSnapshot(t *testing.T) {
+	start := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	sess := &store.Session{
+		AuthMethod: "pgsql/reporting", AuthUser: "_postgresql", User: "_postgresql",
+		ClientVersion: "psql fixture", RemoteAddr: "[2001:db8::4]:51022", LocalAddr: "[2001:db8::8]:5432",
+		LoginCommand: "BEGIN", LoginCount: 1, CommandCount: 1, StartTime: start,
+		Events: []ingest.Event{{TS: start, Kind: "sql", Input: "BEGIN",
+			Output: "BEGIN;\n-- BEGIN\nSELECT 1 WHERE false;\n-- SELECT 0\n"}},
+	}
+	want, err := os.ReadFile("testdata/postgres-species-prompt.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := buildPrompt(&store.Personality{Sightings: 1, UniqueIPs: 1}, sess); got != string(want) {
+		t.Fatalf("Postgres prompt changed\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestPromptBudgetKeepsEndpointsAndLateClientEvidence(t *testing.T) {
+	sess := &store.Session{
+		AuthMethod: "pgsql/reporting", RemoteAddr: "203.0.113.9:51022", LocalAddr: "198.51.100.4:5432",
+		ClientVersion: strings.Repeat("🌾\"", 1000),
+		SSHRequests:   []ingest.SSHRequest{{Type: "env", Value: "CLIENT_VAR=set"}},
+	}
+	for range 50 {
+		sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Output: strings.Repeat("🌾\"", 2000)})
+	}
+	sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Output: "SELECT 'late evidence';\n-- SELECT 1\n"})
+	p := &store.Personality{CanonicalText: strings.Repeat("🌾", 3000)}
+	for _, pair := range [][2]string{
+		{systemPrompt, buildPrompt(p, sess)},
+		{envRoastSystemPrompt, buildEnvPrompt("Example", sess)},
+	} {
+		if got := len(pair[0]) + len(pair[1]); got > maxPromptBytes {
+			t.Errorf("prompt has %d bytes, limit is %d", got, maxPromptBytes)
+		}
+		_, data, _ := strings.Cut(pair[1], "Captured client evidence (JSON):\n")
+		var got clientEvidence
+		if err := json.NewDecoder(strings.NewReader(data)).Decode(&got); err != nil {
+			t.Fatalf("compacted prompt has invalid JSON: %v", err)
+		}
+		if !got.Truncated || got.OmittedEvents == 0 || got.SourcePort != 51022 || got.DestinationPort != 5432 ||
+			got.AuthUser != "reporting" || got.RemoteIP != "203.0.113.9" || !strings.Contains(got.Client, "omitted") ||
+			!strings.Contains(pair[1], "late evidence") || !strings.Contains(pair[1], "CLIENT_VAR=set") {
+			t.Errorf("compacted prompt lost important evidence: %s", pair[1])
+		}
+	}
+	if got := len(systemPrompt) + len(buildPrompt(p, nil)); got > maxPromptBytes {
+		t.Errorf("canonical fallback has %d bytes, limit is %d", got, maxPromptBytes)
 	}
 }
 

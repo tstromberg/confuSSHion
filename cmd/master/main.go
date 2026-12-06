@@ -95,6 +95,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if llmClient != nil {
+		species, encounters, queueErr := st.QueueIdentityBackfill(ctx)
+		if queueErr != nil {
+			return queueErr
+		}
+		if species+encounters > 0 {
+			log.Printf("identity backfill queued %d species and %d existing encounter descriptions", species, encounters)
+		}
+	}
 	roaster := roast.NewWorker(st, llmClient, nil, *publicURLFlag)
 	roaster.SetSettleDelay(2 * time.Minute)
 	roaster.Start(ctx)

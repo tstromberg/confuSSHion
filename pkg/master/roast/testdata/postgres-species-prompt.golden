@@ -1,0 +1,3 @@
+Sightings: 1 (1 IP)
+Captured client evidence (JSON):
+{"protocol":"postgres","auth_method":"pgsql/reporting","auth_user":"reporting","service_user":"_postgresql","client":"psql fixture","remote_addr":"[2001:db8::4]:51022","remote_ip":"2001:db8::4","source_port":51022,"local_addr":"[2001:db8::8]:5432","destination_port":5432,"login_command":"BEGIN","login_count":1,"command_count":1,"start":"2026-12-05T12:00:00Z","events":[{"time":"2026-12-05T12:00:00Z","kind":"sql","input":"BEGIN","exchange":"BEGIN;\n-- BEGIN\nSELECT 1 WHERE false;\n-- SELECT 0\n"}]}
