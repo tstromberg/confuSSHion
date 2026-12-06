@@ -379,7 +379,8 @@ func osTermTheme(env, osName string) string {
 		return "almalinux"
 	case strings.Contains(combined, "astra") || strings.Contains(combined, "smolensk"):
 		return "astra"
-	case strings.Contains(combined, "redstar") || strings.Contains(combined, "red star") || strings.Contains(combined, "pyongyang"):
+	case strings.Contains(combined, "redstar") || strings.Contains(combined, "red star") ||
+		strings.Contains(combined, "kaesong") || strings.Contains(combined, "pyongyang"):
 		return "redstar"
 	case strings.Contains(combined, "rhel") || strings.Contains(combined, "red hat") || strings.Contains(combined, "redhat"):
 		return "rhel"

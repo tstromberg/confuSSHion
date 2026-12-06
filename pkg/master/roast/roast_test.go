@@ -419,8 +419,10 @@ func TestPostgresSpeciesPromptSnapshot(t *testing.T) {
 		AuthMethod: "pgsql/reporting", AuthUser: "_postgresql", User: "_postgresql",
 		ClientVersion: "psql fixture", RemoteAddr: "[2001:db8::4]:51022", LocalAddr: "[2001:db8::8]:5432",
 		LoginCommand: "BEGIN", LoginCount: 1, CommandCount: 1, StartTime: start,
-		Events: []ingest.Event{{TS: start, Kind: "sql", Input: "BEGIN",
-			Output: "BEGIN;\n-- BEGIN\nSELECT 1 WHERE false;\n-- SELECT 0\n"}},
+		Events: []ingest.Event{{
+			TS: start, Kind: "sql", Input: "BEGIN",
+			Output: "BEGIN;\n-- BEGIN\nSELECT 1 WHERE false;\n-- SELECT 0\n",
+		}},
 	}
 	want, err := os.ReadFile("testdata/postgres-species-prompt.golden")
 	if err != nil {

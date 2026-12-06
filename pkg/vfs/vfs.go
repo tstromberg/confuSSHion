@@ -288,15 +288,17 @@ func (o *Overlay) notify(events []changeEvent) {
 // FS is one user's view of a base tree through an overlay.
 // The user root bypasses permission checks.
 type FS struct {
-	Base            *Base
-	Over            *Overlay
-	User            string
-	Group           string
-	SkipSampleHooks bool // suppress overlay onRead/onWrite sample capture hooks (e.g. internal account provisioning)
+	Base *Base
+	Over *Overlay
 	// Per-view hooks override the shared overlay hooks when the caller has
 	// an exact session identity.
 	OnSampleRead  func(string, []byte)
 	OnSampleWrite func(string, []byte)
+	User          string
+	Group         string
+	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
+	// (e.g. internal account provisioning).
+	SkipSampleHooks bool
 }
 
 // SetSourceURL records the provenance URL for a file written at p.

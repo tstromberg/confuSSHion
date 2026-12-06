@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Verify hacks/rollout.sh routing, ordering, and failure gates with fake SSH."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+HACKS = Path(__file__).resolve().parent
+REPO_ROOT = HACKS.parent
+
+MOCK = r'''#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys, time
+
+root = pathlib.Path(os.environ["ROLLOUT_TEST_ROOT"])
+cmd = pathlib.Path(sys.argv[0]).name
+args = sys.argv[1:]
+host = os.environ.get("REMOTE_HOST", "controller")
+
+if cmd == "ssh":
+    if "-O" in args:
+        sys.exit(0)
+    idx = args.index("--")
+    host = args[idx + 1]
+    remote = " ".join(args[idx + 2:])
+    if remote == "exit 0":
+        unreach = set(os.environ.get("ROLLOUT_TEST_UNREACHABLE", "").split())
+        sys.exit(1 if host in unreach else 0)
+    script = sys.stdin.read()
+    (root / f"{host}.remote").write_text(script)
+    with (root / "order.log").open("a") as f:
+        f.write(host + "\n")
+    hang_hosts = set(os.environ.get("ROLLOUT_TEST_HANG", "").split())
+    if host in hang_hosts:
+        time.sleep(30)
+        sys.exit(0)
+    env = {
+        **os.environ,
+        "HOME": str(root / "hosts" / host),
+        "REMOTE_HOST": host,
+    }
+    # Use a filtered PATH inside the remote shell if testing missing gmake.
+    no_gmake = set(os.environ.get("ROLLOUT_TEST_NO_GMAKE", "").split())
+    if host in no_gmake:
+        clean = [
+            d for d in os.environ["ORIG_PATH"].split(":")
+            if d and not (pathlib.Path(d) / "gmake").exists()
+        ]
+        env["PATH"] = str(root / "bin-no-gmake") + ":" + ":".join(clean)
+    run = subprocess.run(["/bin/sh", "-s"], input=script, text=True, env=env)
+    sys.exit(run.returncode)
+
+if cmd == "git":
+    with (root / f"{host}.git").open("a") as f:
+        f.write(" ".join(args) + "\n")
+    if args[:1] == ["rev-parse"]:
+        print("abc1234")
+        sys.exit(0)
+    if args[:1] == ["pull"]:
+        fail_git = set(os.environ.get("ROLLOUT_TEST_FAIL_GIT", "").split())
+        if host in fail_git:
+            print("fatal: Not possible to fast-forward, aborting.", file=sys.stderr)
+            sys.exit(128)
+        print("Already up to date.")
+        sys.exit(0)
+    sys.exit(0)
+
+if cmd == "uname":
+    freebsd_hosts = set(os.environ.get("ROLLOUT_TEST_FREEBSD", "").split())
+    print("FreeBSD" if host in freebsd_hosts else "Linux")
+    sys.exit(0)
+
+if cmd in ("make", "gmake"):
+    with (root / f"{host}.calls").open("a") as f:
+        f.write(json.dumps({"cwd": os.getcwd(), "make": cmd, "args": args}) + "\n")
+    fail_hosts = set(os.environ.get("ROLLOUT_TEST_FAIL", "").split())
+    if host in fail_hosts:
+        print(f"simulated {cmd} failure on {host}", file=sys.stderr)
+        sys.exit(1)
+    print(f"deployed {host} via {cmd} {' '.join(args)}")
+    sys.exit(0)
+
+raise AssertionError((cmd, args))
+'''
+
+
+class RolloutTests(unittest.TestCase):
+    def exercise(
+        self,
+        nodes_text="bilbo\nscan-lax\nscan-mci\nscan-dfw\n",
+        hosts_with_repo=("bilbo", "scan-lax", "scan-mci", "scan-dfw"),
+        use_make=False,
+        make_target="rollout",
+        **extra_env,
+    ):
+        with tempfile.TemporaryDirectory(prefix="confusshion-rollout-test-") as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_no_gmake = root / "bin-no-gmake"
+            bin_dir.mkdir()
+            bin_no_gmake.mkdir()
+            for name in ("ssh", "git", "uname", "make", "gmake"):
+                p = bin_dir / name
+                p.write_text(MOCK)
+                p.chmod(0o755)
+                if name != "gmake":
+                    p2 = bin_no_gmake / name
+                    p2.write_text(MOCK)
+                    p2.chmod(0o755)
+
+            for host in hosts_with_repo:
+                (root / "hosts" / host / "confuSSHion").mkdir(parents=True)
+
+            nodes_file = root / "confusion-nodes.txt"
+            nodes_file.write_text(nodes_text)
+
+            env = {
+                **os.environ,
+                "ORIG_PATH": os.environ["PATH"],
+                "PATH": str(bin_dir) + ":" + os.environ["PATH"],
+                "ROLLOUT_TEST_ROOT": str(root),
+                "NODES_FILE": str(nodes_file),
+                **extra_env,
+            }
+            if use_make:
+                # Invoke real system make for the outer target, keeping mock bin for ssh.
+                make_bin = "/usr/bin/make"
+                cmd = [make_bin, "-C", str(REPO_ROOT), make_target]
+            else:
+                cmd = ["/bin/sh", str(HACKS / "rollout.sh")]
+
+            result = subprocess.run(
+                cmd, env=env, text=True, capture_output=True, timeout=30
+            )
+            calls = {
+                p.stem: [json.loads(line) for line in p.read_text().splitlines()]
+                for p in root.glob("*.calls")
+            }
+            git_calls = {
+                p.stem: p.read_text().splitlines() for p in root.glob("*.git")
+            }
+            order = (
+                (root / "order.log").read_text().splitlines()
+                if (root / "order.log").exists()
+                else []
+            )
+            return result, calls, git_calls, order
+
+    def test_master_first_freebsd_gmake_and_linux_honeypots(self):
+        res, calls, git_calls, order = self.exercise(ROLLOUT_TEST_FREEBSD="bilbo")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(order[0], "bilbo")
+        self.assertEqual(set(order[1:]), {"scan-lax", "scan-mci", "scan-dfw"})
+        self.assertEqual(calls["bilbo"][0]["make"], "gmake")
+        self.assertEqual(calls["bilbo"][0]["args"], ["deploy-master"])
+        self.assertTrue(calls["bilbo"][0]["cwd"].endswith("/confuSSHion"))
+        for hp in ("scan-lax", "scan-mci", "scan-dfw"):
+            self.assertEqual(calls[hp][0]["make"], "make")
+            self.assertEqual(calls[hp][0]["args"], ["deploy"])
+            self.assertIn("pull --ff-only", git_calls[hp])
+
+    def test_master_failure_halts_before_honeypots(self):
+        res, calls, _, _ = self.exercise(ROLLOUT_TEST_FAIL="bilbo")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(set(calls), {"bilbo"})
+        self.assertIn("halting rollout", res.stderr)
+        self.assertIn("simulated make failure on bilbo", res.stderr)
+        self.assertIn("skipped", res.stdout)
+
+    def test_unreachable_master_halts_before_honeypots(self):
+        res, calls, _, _ = self.exercise(ROLLOUT_TEST_UNREACHABLE="bilbo")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(calls, {})
+        self.assertIn("UNREACHABLE", res.stdout)
+
+    def test_honeypot_failure_does_not_block_siblings(self):
+        res, calls, _, _ = self.exercise(ROLLOUT_TEST_FAIL="scan-mci")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-mci", "scan-dfw"})
+        self.assertIn("simulated make failure on scan-mci", res.stderr)
+
+    def test_missing_repo_reports_no_repo(self):
+        res, calls, _, _ = self.exercise(
+            hosts_with_repo=("bilbo", "scan-lax", "scan-dfw")
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-dfw"})
+        self.assertIn("no-repo", res.stdout)
+
+    def test_freebsd_without_gmake_reports_no_gmake(self):
+        res, calls, _, _ = self.exercise(
+            ROLLOUT_TEST_FREEBSD="bilbo", ROLLOUT_TEST_NO_GMAKE="bilbo"
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(calls, {})
+        self.assertIn("no-gmake", res.stdout)
+
+    def test_timeout_cuts_loose_wedged_host(self):
+        res, calls, _, _ = self.exercise(
+            ROLLOUT_TEST_HANG="scan-mci", TIMEOUT="1"
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("TIMEOUT", res.stdout)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-dfw"})
+
+    def test_dry_run_touches_nothing(self):
+        res, calls, _, order = self.exercise(DRY_RUN="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(calls, {})
+        self.assertEqual(order, [])
+        self.assertIn("master:    bilbo (deploy-master)", res.stdout)
+        self.assertIn("honeypots: scan-lax scan-mci scan-dfw (deploy)", res.stdout)
+
+    def test_hosts_filter_preserves_honeypot_role(self):
+        res, calls, _, _ = self.exercise(HOSTS="scan-lax")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"scan-lax"})
+        self.assertEqual(calls["scan-lax"][0]["args"], ["deploy"])
+
+    def test_hosts_filter_rejects_unknown_host(self):
+        res, calls, _, _ = self.exercise(HOSTS="typo-host")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("not listed in", res.stderr)
+        self.assertEqual(calls, {})
+
+    def test_skip_master_allows_honeypots(self):
+        res, calls, _, _ = self.exercise(SKIP="bilbo")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"scan-lax", "scan-mci", "scan-dfw"})
+
+    def test_phases_honeypots_only(self):
+        res, calls, _, _ = self.exercise(PHASES="honeypots")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"scan-lax", "scan-mci", "scan-dfw"})
+
+    def test_nodes_file_comments_crlf_duplicates_and_no_trailing_newline(self):
+        text = "# fleet\r\n\r\n  bilbo # master\r\nscan-lax\r\nbilbo\r\nscan-dfw"
+        res, calls, _, _ = self.exercise(
+            nodes_text=text, hosts_with_repo=("bilbo", "scan-lax", "scan-dfw")
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-dfw"})
+        self.assertIn("duplicate host", res.stderr)
+
+    def test_unsafe_host_rejected(self):
+        res, calls, _, _ = self.exercise(nodes_text="bilbo\n-oProxyCommand=id\n")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("unsafe host name", res.stderr)
+        self.assertEqual(calls, {})
+
+    def test_batching_and_make_target(self):
+        res, calls, _, _ = self.exercise(BATCH="2", use_make=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-mci", "scan-dfw"})
+
+    def test_random_rollout_rerolls_workers_only(self):
+        res, calls, git_calls, _ = self.exercise(
+            use_make=True, make_target="rollout-random",
+            ROLLOUT_TEST_FREEBSD="scan-mci", BATCH="2",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"scan-lax", "scan-mci", "scan-dfw"})
+        self.assertNotIn("bilbo", git_calls)
+        for worker in calls:
+            self.assertEqual(calls[worker][0]["args"], ["deploy-random"])
+            self.assertIn("pull --ff-only", git_calls[worker])
+        self.assertEqual(calls["scan-mci"][0]["make"], "gmake")
+
+    def test_random_rollout_dry_run_with_host_filter(self):
+        res, calls, _, order = self.exercise(
+            use_make=True, make_target="rollout-random",
+            DRY_RUN="1", HOSTS="bilbo scan-lax",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(calls, {})
+        self.assertEqual(order, [])
+        self.assertIn("honeypots: scan-lax (deploy-random)", res.stdout)
+        self.assertNotIn("master:    bilbo", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

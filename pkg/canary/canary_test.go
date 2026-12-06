@@ -107,7 +107,7 @@ func TestSeedBaseAddsConfidentialWebBugHTML(t *testing.T) {
 		{"opensuse-leap", "nbg-suse-01", "/home/suse/Documents/Internal-Access-Roster.html", "suse"},
 		{"almalinux-ua", "kyiv-alma-01", "/home/alma/Documents/Internal-Access-Roster.html", "alma"},
 		{"astra-linux", "msk-astra-01", "/home/astra/Documents/Internal-Access-Roster.html", "astra"},
-		{"redstar", "pyongyang-srv01", "/home/kcc/Documents/Internal-Access-Roster.html", "kcc"},
+		{"redstar", "kaesong-srv01", "/home/kcc/Documents/Internal-Access-Roster.html", "kcc"},
 		{"debian-riscv", "rv64-01", "/home/debian/Documents/Internal-Access-Roster.html", "debian"},
 		{"freebsd-amd64", "beastie-01", "/home/ops/Documents/Internal-Access-Roster.html", "ops"},
 		{"openbsd-arm64", "puffy-arm64", "/home/ops/Documents/Internal-Access-Roster.html", "ops"},

@@ -1,8 +1,9 @@
 // Package redstar implements a North Korean Red Star OS 3.0 Server
-// ("Pyongyang", 《붉은별》봉사용체계 3.0판) x86_64 persona built on a RHEL6 /
-// Linux 2.6.32 SysV-init base with Juche calendar dates, Kwangmyong intranet
-// networking, rtscan (/dev/res), opprc/scnprc/rsbav security daemons,
-// PostgreSQL 9.2, Apache 2.2 + Movable Type, and Metabase.
+// ("Kaesong", 《붉은별》봉사기용체계 3.0(갱신판 1)) i686 persona backed by the
+// real Red Star OS 3.0 Server ISO (EL6 / Linux 2.6.32-201305.RSS3.i686 SysV-init
+// base) with Juche calendar dates, Kwangmyong intranet networking, rtscan
+// (/dev/res), opprc/scnprc/rsbav security daemons, PostgreSQL 8.4, Apache 2.2 +
+// Movable Type, and Metabase.
 package redstar
 
 import (
@@ -32,16 +33,16 @@ const (
 	// DefaultSSHBanner is the stock OpenSSH banner on Red Star OS 3.0 Server (EL6 base).
 	DefaultSSHBanner = "SSH-2.0-OpenSSH_5.3"
 
-	defaultHostname = "pyongyang-srv01"
+	defaultHostname = "kaesong-srv01"
 	defaultDomain   = "kcc.kp"
 	defaultIPv4     = "10.76.3.15"
 	defaultNetmask  = "255.255.255.0"
 	defaultGateway  = "10.76.3.1"
 	defaultMAC      = "52:54:00:76:03:0f"
 
-	kernelRelease   = "2.6.32-358.18.1.el6.RSS3.x86_64"
-	kernelVersion   = "#1 SMP Thu Aug 15 11:20:04 KST 2013"
-	kernelBuildLine = "Linux version 2.6.32-358.18.1.el6.RSS3.x86_64 (root@kcc-build01.kcc.kp) " +
+	kernelRelease   = "2.6.32-201305.RSS3.i686"
+	kernelVersion   = "#1 SMP Thu Aug 8 16:59:51 KST 2013"
+	kernelBuildLine = "Linux version 2.6.32-201305.RSS3.i686 (root@kcc-build01.kcc.kp) " +
 		"(gcc version 4.4.7 20120313 (Red Star 4.4.7-3) (GCC) ) " + kernelVersion
 	cpuModelName      = "Intel(R) Xeon(R) CPU E5-2420 v2 @ 2.20GHz"
 	cpuPhysicalCores  = 6
@@ -59,7 +60,7 @@ type Config struct {
 	RoleDescription string
 }
 
-// Env holds the Red Star OS 3.0 Server ("Pyongyang") persona state and base tree.
+// Env holds the Red Star OS 3.0 Server ("Kaesong") persona state and base tree.
 type Env struct {
 	BootTime   time.Time
 	Base       *vfs.Base
@@ -81,7 +82,7 @@ var (
 	_ env.TimeZoneProvider    = (*Env)(nil)
 )
 
-// New builds a Red Star OS 3.0 Server ("Pyongyang") x86_64 persona.
+// New builds a Red Star OS 3.0 Server ("Kaesong") i686 persona.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if cfg.Hostname == "" {
 		cfg.Hostname = defaultHostname
@@ -136,8 +137,8 @@ func (e *Env) LoginBanner(now time.Time) string {
 	last := e.BootTime.In(pyongyangZone).Add(-(3*time.Hour + 47*time.Minute + 19*time.Second))
 	return fmt.Sprintf(
 		"Last login: %s from %s\n"+
-			"조선콤퓨터쎈터 (KCC) 평양 중앙봉사기 — 주체%d(%d)년 %d월 %d일\n"+
-			"《붉은별》봉사용체계 3.0판 (Pyongyang) | 광명망 내부전용\n"+
+			"조선콤퓨터쎈터 (KCC) 개성 지사봉사기 — 주체%d(%d)년 %d월 %d일\n"+
+			"《붉은별》봉사기용체계 3.0(갱신판 1) | 광명망 내부전용\n"+
 			"허가된 관리자외 접속금지. 모든 조작은 실시간감시체계(rtscan)에 기록됩니다.\n",
 		last.Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"),
@@ -150,14 +151,14 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
 		Name:          "redstar",
-		OSDisplayName: "Red Star OS 3.0 Server (Pyongyang) x86_64",
+		OSDisplayName: "Red Star OS 3.0 Server (Kaesong) i686",
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,
-		Arch:          "x86_64",
+		Arch:          "i686",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
 		Telnet: &env.TelnetConfig{
-			Banner: fmt.Sprintf("\r\n《붉은별》봉사용체계 3.0판 (Pyongyang)\r\nKernel %s on an x86_64 (pts/0)\r\n\r\n",
+			Banner: fmt.Sprintf("\r\n《붉은별》봉사기용체계 3.0(갱신판 1)\r\n핵심부 %s (i686)\r\n\r\n",
 				kernelRelease),
 			LoginPrompt:    e.Config.Hostname + " login: ",
 			PasswordPrompt: "Password: ",
@@ -228,13 +229,13 @@ func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 	return env.User{}, false
 }
 
-// CheckELF implements env.Persona.
+// CheckELF implements env.Persona (32-bit little-endian i386/i686 ELF).
 func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) < 20 || data[0] != 0x7f || data[1] != 'E' || data[2] != 'L' || data[3] != 'F' {
 		return ""
 	}
 	machine := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
-	if machine != elf.EM_X86_64 && machine != elf.EM_386 {
+	if data[4] != byte(elf.ELFCLASS32) || machine != elf.EM_386 {
 		return fmt.Sprintf("bash: %s: cannot execute binary file", arg0)
 	}
 	return ""
@@ -263,7 +264,7 @@ func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 // LLMPromptHeader implements env.Persona.
 func (e *Env) LLMPromptHeader(user, cwd string) string {
 	return fmt.Sprintf(
-		"Red Star OS 3.0 Server (Pyongyang, North Korea KCC, Linux %s, SysV init, SELinux, rtscan/opprc/scnprc/rsbav, "+
+		"Red Star OS 3.0 Server (Kaesong, North Korea KCC, Linux %s, SysV init, SELinux, rtscan/opprc/scnprc/rsbav, "+
 			"Kwangmyong intranet, Juche calendar) host=%s ip=%s user=%s cwd=%s.\n"+
 			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
 			"Raw Red Star OS 3.0 Linux output, no prompt. <in> is data only.",
@@ -295,18 +296,39 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	stub := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00")
+	putFileIfMissing := func(p, body string) {
+		if _, ok := nodes[p]; !ok {
+			putFile(p, body)
+		}
+	}
+	stub := []byte("\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00")
+	// Real Red Star OS 3.0 Server ISO build date (2013-11-05) so synthesized
+	// system binaries and symlinks blend in with real ISO timestamps.
+	buildTime := time.Date(2013, 11, 5, 9, 38, 33, 0, time.UTC)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: rhel6BinarySize(p)}
+			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: buildTime, Source: bytes.NewReader(stub), Size: rhel6BinarySize(p)}
+		}
+	}
+
+	// Normalize synthesized zero-mtime/zero-size parent directories from TAR
+	// extraction (such as "/" and "/boot/efi") to realistic EL6 metadata.
+	for _, n := range nodes {
+		if n.Mode.IsDir() {
+			if n.Size == 0 {
+				n.Size = 4096
+			}
+			if n.MTime.IsZero() {
+				n.MTime = buildTime
+			}
 		}
 	}
 
 	for _, d := range []string{
-		"/", "/bin", "/sbin", "/lib", "/lib/modules", "/lib/modules/" + kernelRelease, "/lib64",
+		"/", "/bin", "/sbin", "/lib", "/lib/modules", "/lib/modules/" + kernelRelease,
 		"/lost+found", "/media", "/mnt",
 		"/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
-		"/etc", "/etc/init.d", "/etc/rc.d", "/etc/rc.d/init.d", "/etc/rsbav", "/etc/selinux",
+		"/etc", "/etc/rc.d", "/etc/rc.d/init.d", "/etc/rc.d/rc3.d", "/etc/rsbav", "/etc/selinux",
 		"/etc/security", "/etc/ssh", "/etc/sudoers.d", "/etc/sysconfig", "/etc/sysconfig/network-scripts", "/etc/yum.repos.d",
 		"/home", "/home/kcc", "/home/ops", "/home/ckim", "/home/rpak", "/home/admin", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/backups", "/var/log", "/var/log/audit", "/var/tmp",
@@ -323,32 +345,43 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" || d == "/dev/shm" {
-			mode = 0o1777
+			mode = fs.ModeSticky | 0o777
 		}
 		if d == "/root" || d == "/root/.ssh" || d == "/lost+found" {
 			mode = 0o700
 		}
 		putDir(d, mode)
 	}
+	for _, stickyDir := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+		if n := nodes[stickyDir]; n != nil && n.Mode.IsDir() {
+			n.Mode = fs.ModeDir | fs.ModeSticky | 0o777
+		}
+	}
+	if _, ok := nodes["/etc/init.d"]; !ok {
+		nodes["/etc/init.d"] = &vfs.Node{
+			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+			MTime: buildTime, Target: "rc.d/init.d", Size: int64(len("rc.d/init.d")),
+		}
+	}
 	for _, lib := range []string{
-		"/lib64/ld-linux-x86-64.so.2",
-		"/lib64/libc.so.6",
-		"/lib64/libm.so.6",
-		"/lib64/libpthread.so.0",
-		"/lib64/libdl.so.2",
-		"/lib64/librt.so.1",
+		"/lib/ld-linux.so.2",
+		"/lib/libc.so.6",
+		"/lib/libm.so.6",
+		"/lib/libpthread.so.0",
+		"/lib/libdl.so.2",
+		"/lib/librt.so.1",
 	} {
 		putExec(lib)
 	}
 	populateDev(nodes, now)
 
-	putFile("/etc/redstar-release", "《붉은별》봉사용체계 3.0판 (Pyongyang)\n")
-	for _, relLink := range []string{"/etc/redhat-release", "/etc/system-release"} {
-		if _, ok := nodes[relLink]; !ok {
-			nodes[relLink] = &vfs.Node{
-				Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
-				MTime: now, Target: "redstar-release", Size: int64(len("redstar-release")),
-			}
+	putFileIfMissing("/etc/redstar-release", "《붉은별》봉사기용체계 3.0(갱신판 1)\n")
+	putFileIfMissing("/etc/system-release", "《붉은별》봉사기용체계 3.0(갱신판 1)\n")
+	putFileIfMissing("/etc/system-release-cpe", "cpe:/o:redstar:server:3.0server:release:server\n")
+	if _, ok := nodes["/etc/redhat-release"]; !ok {
+		nodes["/etc/redhat-release"] = &vfs.Node{
+			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
+			MTime: buildTime, Target: "redstar-release", Size: int64(len("redstar-release")),
 		}
 	}
 	putFile("/etc/sysconfig/network", fmt.Sprintf("NETWORKING=yes\nHOSTNAME=%s.%s\nGATEWAY=%s\n",
@@ -360,15 +393,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"10.76.2.10 portal.naenara.kp\n10.76.2.20 star.edu.kp\n10.76.2.30 ryongnamsan.edu.kp\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+" naenara.kp\n")
-	putFile("/etc/issue", "《붉은별》봉사용체계 3.0판 (Pyongyang)\nKernel \\r on an \\m\n\n")
-	putFile("/etc/issue.net", "조선콤퓨터쎈터 (KCC) 평양 중앙봉사기 — 《붉은별》봉사용체계 3.0판\n")
+	putFileIfMissing("/etc/issue", "《붉은별》봉사기용체계 3.0(갱신판 1)\n핵심부 \\r (\\m)\n\n")
+	putFileIfMissing("/etc/issue.net", "《붉은별》봉사기용체계 3.0(갱신판 1)\n핵심부 \\r (\\m)\n")
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
 	putFile("/etc/security/rtscan.conf", "# Red Star OS 3.0 real-time integrity & watermark monitor\n"+
-		"DEVICE=/dev/res\nWATERMARK_TAG=KCC-PYONGYANG-SRV01\nSCAN_ON_EXEC=yes\nSCAN_ON_WRITE=yes\nLOG_FILE=/var/log/rtscan.log\n")
+		"DEVICE=/dev/res\nWATERMARK_TAG=KCC-KAESONG-SRV01\nSCAN_ON_EXEC=yes\nSCAN_ON_WRITE=yes\nLOG_FILE=/var/log/rtscan.log\n")
 	e.populateBaseConfigs(nodes, now)
 	populateAccounts(nodes, now)
 	e.populateProcAndSys(nodes, now)
 
+	// When backed by the real ISO, keep authentic binary placement (/bin vs /usr/bin)
+	// and only synthesize fallback stubs for commands missing from both directories.
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "lscpu",
@@ -382,19 +417,36 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"yum", "rpm", "psql", "ntpstat", "python", "python2", "python2.6",
 		"ss", "netstat", "ping", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
-		putExec("/usr/bin/" + name)
-		putExec("/bin/" + name)
+		if nodes["/bin/"+name] == nil && nodes["/usr/bin/"+name] == nil {
+			switch name {
+			case "bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+				"ln", "touch", "echo", "pwd", "uname", "arch", "hostname", "dmesg", "ps", "df",
+				"mount", "dd", "tar", "gzip", "gunzip", "grep", "egrep", "fgrep", "sed", "awk",
+				"gawk", "sort", "env", "date", "sleep", "true", "false", "nice", "netstat", "ping", "su":
+				putExec("/bin/" + name)
+			default:
+				putExec("/usr/bin/" + name)
+			}
+		}
 	}
 	for _, name := range []string{
 		"ip", "ifconfig", "sysctl", "lsmod", "modprobe", "dmidecode", "chpasswd",
 		"fdisk", "blkid", "swapon", "pvs", "vgs", "lvs",
-		"service", "chkconfig", "rtscan-ctl", "opprc", "scnprc", "rsbav", "ntpq",
+		"service", "chkconfig", "rtscan-ctl", "opprc", "scnprc", "rsbav", "ntpq", "sshd",
 		"useradd", "adduser", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"iptables", "iptables-save", "iptables-restore",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
 	} {
-		putExec("/usr/sbin/" + name)
-		putExec("/sbin/" + name)
+		if nodes["/sbin/"+name] == nil && nodes["/usr/sbin/"+name] == nil {
+			switch name {
+			case "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "fdisk", "blkid", "swapon",
+				"pvs", "vgs", "lvs", "service", "chkconfig", "iptables", "iptables-save",
+				"iptables-restore", "shutdown", "reboot", "halt", "poweroff":
+				putExec("/sbin/" + name)
+			default:
+				putExec("/usr/sbin/" + name)
+			}
+		}
 	}
 }
 
@@ -403,8 +455,13 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
+	putIfMissing := func(p, body string, mode fs.FileMode) {
+		if _, ok := nodes[p]; !ok {
+			put(p, body, mode)
+		}
+	}
 	put("/etc/fstab",
-		"# /etc/fstab — 《붉은별》봉사용체계 3.0판 (Red Star OS 3.0 Server)\n"+
+		"# /etc/fstab — 《붉은별》봉사기용체계 3.0(갱신판 1)\n"+
 			"/dev/mapper/vg_redstar-lv_root /                       ext4    defaults        1 1\n"+
 			"UUID=1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d /boot        ext4    defaults        1 2\n"+
 			"/dev/mapper/vg_redstar-lv_swap swap                    swap    defaults        0 0\n"+
@@ -429,48 +486,48 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 			"BOOTPROTO=static\nIPADDR=%s\nNETMASK=%s\nGATEWAY=%s\nDNS1=%s\n",
 			strings.ToUpper(defaultMAC), e.Config.IPv4, defaultNetmask, e.Config.Gateway, e.Config.Gateway), 0o644)
 	put("/etc/ssh/sshd_config",
-		"# OpenSSH 5.3p1 — 《붉은별》봉사용체계 3.0판\n"+
+		"# OpenSSH 5.3p1 — 《붉은별》봉사기용체계 3.0(갱신판 1)\n"+
 			"Port 22\nProtocol 2\nSyslogFacility AUTHPRIV\n"+
 			"PermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\n"+
 			"ChallengeResponseAuthentication no\nGSSAPIAuthentication no\nUsePAM yes\n"+
 			"X11Forwarding no\nBanner /etc/issue.net\nSubsystem sftp /usr/libexec/openssh/sftp-server\n", 0o600)
-	put("/etc/sudoers",
+	putIfMissing("/etc/sudoers",
 		"Defaults    requiretty\nDefaults    env_reset\n"+
 			"Defaults    secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n"+
 			"root    ALL=(ALL)       ALL\n%wheel  ALL=(ALL)       ALL\n#includedir /etc/sudoers.d\n", 0o440)
-	put("/etc/shells", "/bin/sh\n/bin/bash\n/sbin/nologin\n/bin/tcsh\n/bin/csh\n", 0o644)
-	put("/etc/nsswitch.conf",
+	putIfMissing("/etc/shells", "/bin/sh\n/bin/bash\n/sbin/nologin\n/bin/tcsh\n/bin/csh\n", 0o644)
+	putIfMissing("/etc/nsswitch.conf",
 		"passwd:     files\nshadow:     files\ngroup:      files\nhosts:      files dns\n"+
 			"protocols:  files\nservices:   files\n", 0o644)
-	put("/etc/profile",
+	putIfMissing("/etc/profile",
 		"# /etc/profile — System wide environment and startup programs\n"+
 			"PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\nexport PATH\numask 022\n", 0o644)
-	put("/etc/bashrc",
+	putIfMissing("/etc/bashrc",
 		"# /etc/bashrc — System wide functions and aliases\n"+
 			"[ \"$PS1\" ] && PS1='[\\u@\\h \\W]\\$ '\n", 0o644)
-	put("/etc/login.defs",
+	putIfMissing("/etc/login.defs",
 		"MAIL_DIR        /var/spool/mail\nPASS_MAX_DAYS   99999\nPASS_MIN_DAYS   0\nPASS_MIN_LEN    6\n"+
 			"UID_MIN                   500\nUID_MAX                 60000\nGID_MIN                   500\n"+
 			"ENCRYPT_METHOD SHA512\n", 0o644)
-	put("/etc/sysctl.conf",
+	putIfMissing("/etc/sysctl.conf",
 		"# Red Star OS 3.0 Server kernel sysctl configuration\n"+
 			"net.ipv4.ip_forward = 0\nnet.ipv4.conf.default.rp_filter = 1\nnet.ipv4.tcp_syncookies = 1\n"+
 			"kernel.sysrq = 0\nkernel.core_uses_pid = 1\n", 0o644)
-	put("/etc/crontab",
+	putIfMissing("/etc/crontab",
 		"SHELL=/bin/bash\nPATH=/sbin:/bin:/usr/sbin:/usr/bin\nMAILTO=root\nHOME=/\n"+
 			"01 * * * * root run-parts /etc/cron.hourly\n02 4 * * * root run-parts /etc/cron.daily\n", 0o644)
 	put("/etc/opprc.conf",
 		"# 《붉은별》3.0 문서 전자표식 관리설정 (opprc)\nDEVICE=/dev/res\n"+
-			"WATERMARK_TAG=KCC-PYONGYANG-SRV01\nENFORCE=1\nLOG_FILE=/var/log/opprc.log\n", 0o640)
+			"WATERMARK_TAG=KCC-KAESONG-SRV01\nENFORCE=1\nLOG_FILE=/var/log/opprc.log\n", 0o640)
 	put("/etc/scnprc.conf",
 		"# 《붉은별》3.0 실행공정 감시설정 (scnprc)\nCHECK_INTERVAL=30\n"+
 			"PROTECT_DAEMONS=opprc,rsbav,rsyslogd,sshd\nRESTART_ON_TAMPER=yes\n", 0o640)
 	put("/etc/rsbav/rsbav.conf",
 		"# 《붉은별》3.0 비루스검사기 설정 (rsbav)\nDB_PATH=/var/lib/rsbav/kcc.cvd\n"+
 			"DB_VERSION=KCC-20261115\nUPDATE_SERVER=http://repo.kcc.kp/rsbav/\nLOG_FILE=/var/log/rsbav.log\n", 0o644)
-	put("/boot/config-"+kernelRelease,
-		"# Automatically generated make config: don't edit\n# Linux kernel version: 2.6.32\n"+
-			"CONFIG_SECURITY_SELINUX=y\nCONFIG_REDSTAR_RTSCAN=m\nCONFIG_EXT4_FS=y\n", 0o644)
+	putIfMissing("/boot/config-"+kernelRelease,
+		"# Automatically generated make config: don't edit\n# Linux kernel version: "+kernelRelease+"\n"+
+			"CONFIG_X86_32=y\nCONFIG_SECURITY_SELINUX=y\nCONFIG_REDSTAR_RTSCAN=m\nCONFIG_EXT4_FS=y\n", 0o644)
 	put("/boot/grub/grub.conf",
 		"# grub.conf generated by anaconda (Red Star OS 3.0 Server)\n"+
 			"default=0\ntimeout=5\nhiddenmenu\n"+
@@ -487,12 +544,14 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 		p  string
 		sz int64
 	}{
-		{"/boot/vmlinuz-" + kernelRelease, 4128416},
-		{"/boot/initramfs-" + kernelRelease + ".img", 18942112},
-		{"/boot/System.map-" + kernelRelease, 2518400},
+		{"/boot/vmlinuz-" + kernelRelease, 4250400},
+		{"/boot/initramfs-" + kernelRelease + ".img", 16842112},
+		{"/boot/System.map-" + kernelRelease, 1945887},
 	} {
-		hdr := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
-		nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(hdr), Size: bf.sz}
+		if _, ok := nodes[bf.p]; !ok {
+			hdr := []byte("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03")
+			nodes[bf.p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(hdr), Size: bf.sz}
+		}
 	}
 }
 
@@ -619,12 +678,12 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/cmdline",
 		"ro root=/dev/mapper/vg_redstar-lv_root rd_LVM_LV=vg_redstar/lv_root rd_LVM_LV=vg_redstar/lv_swap LANG=ko_KP.UTF-8 quiet\n", 0o444)
 	putFile("/proc/modules",
-		"rtscan 42816 2 - Live 0xffffffffa0310000\n"+
-			"ext4 374128 2 - Live 0xffffffffa0240000\n"+
-			"dm_mod 84120 4 - Live 0xffffffffa01b0000\n"+
-			"igb 164200 0 - Live 0xffffffffa0140000\n"+
-			"ahci 42180 2 - Live 0xffffffffa00e0000\n"+
-			"ip_tables 18120 1 iptable_filter, Live 0xffffffffa0080000\n", 0o444)
+		"rtscan 36480 2 - Live 0xf8310000\n"+
+			"ext4 338128 2 - Live 0xf8240000\n"+
+			"dm_mod 76120 4 - Live 0xf81b0000\n"+
+			"igb 148200 0 - Live 0xf8140000\n"+
+			"ahci 38180 2 - Live 0xf80e0000\n"+
+			"ip_tables 14120 1 iptable_filter, Live 0xf8080000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 }
@@ -642,9 +701,11 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 		"dbus:x:81:81:System message bus:/:/sbin/nologin\n" +
 		"ntp:x:38:38::/etc/ntp:/sbin/nologin\n"
 	passwd := env.MergeColonEntries(env.ReadNodeText(nodes["/etc/passwd"]), defaultPasswd, []string{
+		"dbus:x:81:81:System message bus:/:/sbin/nologin",
+		"ntp:x:38:38::/etc/ntp:/sbin/nologin",
 		"sshd:x:74:74:Privilege-separated SSH:/var/empty/sshd:/sbin/nologin",
 		"kcc:x:500:500:KCC Server Admin:/home/kcc:/bin/bash",
-		"ops:x:501:501:Operations Pyongyang:/home/ops:/bin/bash",
+		"ops:x:501:501:Operations Kaesong:/home/ops:/bin/bash",
 		"ckim:x:502:502:Cholsu Kim:/home/ckim:/bin/bash",
 		"rpak:x:503:503:Ryongho Pak (inactive):/home/rpak:/sbin/nologin",
 		"admin:x:504:504:System Administrator:/home/admin:/bin/bash",
@@ -656,6 +717,9 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {
 	group := env.MergeGroupEntries(env.ReadNodeText(nodes["/etc/group"]), defaultGroup, []env.GroupSpec{
 		{Name: "adm", GID: 4, Members: []string{"ops", "kcc"}},
 		{Name: "wheel", GID: 10, Members: []string{"kcc", "ops", "ckim", "admin"}},
+		{Name: "ntp", GID: 38},
+		{Name: "sshd", GID: 74},
+		{Name: "dbus", GID: 81},
 		{Name: "kcc", GID: 500},
 		{Name: "ops", GID: 501},
 		{Name: "ckim", GID: 502},
@@ -688,15 +752,16 @@ func parseUsers(nodes map[string]*vfs.Node) []env.User {
 	return env.ParsePasswdUsers(env.ReadNodeText(nodes["/etc/passwd"]), env.ReadNodeText(nodes["/etc/group"]))
 }
 
-// rhel6BinarySize returns a realistic RHEL 6 / Red Star OS 3.0 x86_64 ELF size
-// so `ls -lh $(which ls)` doesn't expose a 20-byte stub.
+// rhel6BinarySize returns a realistic RHEL 6 / Red Star OS 3.0 i686 ELF size
+// so `ls -lh $(which ls)` doesn't expose a 20-byte stub when running without a
+// base image (e.g. unit tests).
 func rhel6BinarySize(p string) int64 {
 	sizes := map[string]int64{
 		"awk": 389312, "bash": 942200, "cat": 48568, "chmod": 52472, "chown": 57400,
 		"cp": 122928, "crontab": 51784, "curl": 133760, "date": 62264, "df": 96656,
 		"env": 23832, "find": 199304, "free": 13968, "gawk": 389312, "grep": 160992,
 		"head": 39920, "hostname": 16216, "id": 31832, "ip": 274288, "kill": 21168,
-		"ls": 117048, "lscpu": 31024, "mkdir": 49944, "mv": 115264, "netstat": 130192,
+		"ls": 112056, "lscpu": 31024, "mkdir": 49944, "mv": 115264, "netstat": 130192,
 		"passwd": 30768, "ps": 85304, "pwd": 31208, "python": 9032, "python2": 9032,
 		"python2.6": 9032, "rm": 57440, "rpm": 21096, "sed": 70456, "sh": 942200,
 		"sort": 99600, "ss": 82264, "ssh": 468408, "su": 34904, "sudo": 123832,

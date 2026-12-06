@@ -68,7 +68,7 @@ func TestHTTPWritesUseTheirOwnSession(t *testing.T) {
 	results := make(chan holodeck.ExecResult, 2)
 	for _, target := range []string{"/tmp/first.txt", "/tmp/second.txt"} {
 		go func() {
-			results <- srv.Runner.Exec(t.Context(), holodeck.ExecRequest{
+			results <- srv.Runner.Exec(t.Context(), &holodeck.ExecRequest{
 				RemoteAddr: "203.0.113.1:4200", AuthMethod: "http/test", User: "root",
 				Cmd: "printf x > " + target,
 			})

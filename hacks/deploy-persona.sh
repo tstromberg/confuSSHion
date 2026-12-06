@@ -118,9 +118,9 @@ case "${PERSONA}" in
         ;;
     redstar)
         BASE_SUBDIR="${BASE_SUBDIR:-redstar}"
-        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-pyongyang-srv01}"
-        PERSONA_DESC="Red Star OS 3.0 Server x86_64"
-        HAS_BASE_IMAGE=0
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-kaesong-srv01}"
+        PERSONA_DESC="Red Star OS 3.0 Server i686"
+        HAS_BASE_IMAGE=1
         ;;
     netbsd-vax)
         BASE_SUBDIR="${BASE_SUBDIR:-netbsd-vax}"
@@ -161,6 +161,34 @@ case "${PERSONA}" in
         PERSONA_DESC="VSI OpenVMS V9.2-3"
         HAS_BASE_IMAGE=0
         ;;
+    macos)
+        BASE_SUBDIR="${BASE_SUBDIR:-macos}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-studio-mini}"
+        PERSONA_DESC="macOS Monterey 12.7.6 Intel Mac mini"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
+        ;;
+    rhapsody)
+        BASE_SUBDIR="${BASE_SUBDIR:-rhapsody}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-yellowbox}"
+        PERSONA_DESC="Rhapsody Developer Release 2 Intel"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
+    nextstep)
+        BASE_SUBDIR="${BASE_SUBDIR:-nextstep}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-slab}"
+        PERSONA_DESC="NeXTSTEP 3.3 NeXTstation Turbo"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
+    irix)
+        BASE_SUBDIR="${BASE_SUBDIR:-irix}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-o2-edit}"
+        PERSONA_DESC="IRIX 6.5.30f SGI O2"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
     ultrix)
         BASE_SUBDIR="${BASE_SUBDIR:-ultrix}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-ds5000-01}"
@@ -186,7 +214,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"

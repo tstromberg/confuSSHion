@@ -1,0 +1,265 @@
+package workstation_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"io/fs"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/irix"
+	"github.com/tstromberg/confuSSHion/pkg/env/macos"
+	"github.com/tstromberg/confuSSHion/pkg/env/nextstep"
+	"github.com/tstromberg/confuSSHion/pkg/env/rhapsody"
+	"github.com/tstromberg/confuSSHion/pkg/env/workstation"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+func profiles(t *testing.T) []*workstation.Env {
+	t.Helper()
+	m, err := macos.New(nil, macos.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := rhapsody.New(nil, rhapsody.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := nextstep.New(nil, nextstep.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := irix.New(nil, irix.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []*workstation.Env{m.Env, r.Env, n.Env, i.Env}
+}
+
+func run(t *testing.T, e *workstation.Env, user, cmd string) (output string, code int) {
+	t.Helper()
+	u, _ := e.LookupPersonaUser(user)
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: user, Group: u.Group}
+	sh := shell.New(fsys, 1200, u.Home, e.InitialEnv(user))
+	sh.Cmds = e.Commands()
+	var out bytes.Buffer
+	sh.Stdin = strings.NewReader("")
+	sh.Stdout, sh.Stderr = &out, &out
+	sh.Unknown = func(_ctx context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected fallback for %s in %s", p.Path, cmd)
+		return 127
+	}
+	returnCode := sh.RunCommand(t.Context(), cmd)
+	return out.String(), returnCode
+}
+
+func TestReleaseAndLivedInConsistency(t *testing.T) {
+	for _, e := range profiles(t) {
+		t.Run(e.Info().Name, func(t *testing.T) {
+			for _, tt := range []struct{ cmd, want string }{
+				{"uname -s", e.Profile.Sysname},
+				{"uname -r", e.Profile.Release},
+				{"hostname", e.Config.Hostname},
+				{"id -u", "0\n"},
+				{"file /bin/sh", map[bool]string{true: "ELF", false: "Mach-O"}[e.Profile.Name == "irix"]},
+				{"cat /etc/passwd", e.Profile.UserHome},
+				{"cat /etc/hosts", e.Config.IPv4},
+				{"ifconfig -a", e.Profile.Interface},
+				{"netstat -an", "22"},
+				{"ps -ef", e.Profile.Processes[0].Command},
+				{"df", strings.Split(e.Profile.DF, "\n")[1]},
+				{"ls -l /bin/sh", "root"},
+			} {
+				out, code := run(t, e, "root", tt.cmd)
+				if code != 0 || !strings.Contains(out, tt.want) {
+					t.Errorf("%s exit=%d output=%q want=%q", tt.cmd, code, out, tt.want)
+				}
+			}
+			fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel"}
+			if _, err := fsys.Stat("/proc"); err == nil {
+				t.Error("Linux procfs leaked into workstation")
+			}
+			for _, f := range e.Profile.Files {
+				f.Path = strings.ReplaceAll(f.Path, "@HOST@", e.Config.Hostname)
+				n, err := fsys.Stat(f.Path)
+				if err != nil {
+					t.Errorf("missing lived-in file %s: %v", f.Path, err)
+					continue
+				}
+				if n.MTime.After(time.Now()) {
+					t.Errorf("future mtime %s", f.Path)
+				}
+				data, err := fsys.ReadFile(f.Path)
+				if err != nil || strings.Contains(string(data), "@HOST@") {
+					t.Errorf("bad seeded file %s", f.Path)
+				}
+			}
+			if e.Profile.Name != "irix" {
+				out, code := run(t, e, "root", "ls -ld /etc")
+				if code != 0 || !strings.Contains(out, "/etc -> private/etc") {
+					t.Errorf("symlink listing: %d %q", code, out)
+				}
+			}
+			out, code := run(t, e, e.Profile.User, "id -un")
+			if code != 0 || out != e.Profile.User+"\n" {
+				t.Errorf("ordinary account identity: %d %q", code, out)
+			}
+			if e.Info().SupportsTelnet() != (e.Profile.Name != "macos") {
+				t.Error("incorrect Telnet availability")
+			}
+			if e.LoginBanner(time.Now()) != e.LoginBanner(time.Now().Add(time.Hour)) {
+				t.Error("moving last-login timestamp")
+			}
+		})
+	}
+}
+
+func TestNativeReleaseCommands(t *testing.T) {
+	cases := map[string][]struct{ cmd, want string }{
+		"macos": {
+			{
+				"sw_vers",
+				"21H1320",
+			},
+			{
+				"sw_vers -productVersion",
+				"12.7.6",
+			},
+			{
+				"sysctl -n hw.memsize",
+				"8589934592",
+			},
+			{
+				"system_profiler SPHardwareDataType",
+				"Macmini6,2",
+			},
+			{
+				"diskutil list",
+				"Apple_APFS",
+			},
+			{
+				"launchctl print system/local.studio.scanarchive",
+				"pid = 411",
+			},
+			{
+				"dscl . -read /Users/mara",
+				"UserShell: /bin/bash",
+			},
+			{
+				"plutil -lint /Library/LaunchDaemons/local.studio.scanarchive.plist",
+				"OK",
+			},
+		},
+
+		"rhapsody": {{"hostinfo", "kernel-105.6"}, {"niutil -read . /users/mara", "uid: 100"}, {"nidump passwd .", "/Users/mara"}},
+		"nextstep": {{"hostinfo", "33 MHz"}, {"arch", "m68k"}, {"which uname", "/usr/local/bin/uname"}, {"niutil -list . /users", "mara"}},
+		"irix": {
+			{
+				"hinv -c processor",
+				"R5000",
+			},
+			{
+				"hinv -c memory",
+				"256 Mbytes",
+			},
+			{
+				"uname -R",
+				"6.5.30f",
+			},
+			{
+				"versions -b eoe.sw.base",
+				"IRIX Base Execution Environment",
+			},
+			{
+				"/usr/gfx/gfxinfo",
+				"CRM",
+			},
+			{
+				"nvram netaddr",
+				"10.65.30.32",
+			},
+			{
+				"chkconfig",
+				"network",
+			},
+		},
+	}
+	for _, e := range profiles(t) {
+		for _, tc := range cases[e.Profile.Name] {
+			t.Run(e.Profile.Name+"/"+tc.cmd, func(t *testing.T) {
+				out, code := run(t, e, "root", tc.cmd)
+				if code != 0 || !strings.Contains(out, tc.want) {
+					t.Fatalf("exit %d output %q want %q", code, out, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestBinaryArchitectureValidation(t *testing.T) {
+	for _, e := range profiles(t) {
+		if msg := e.CheckELF(e.Profile.Header, "./native"); msg != "" {
+			t.Errorf("%s rejects native: %s", e.Profile.Name, msg)
+		}
+		linux := make([]byte, 64)
+		copy(linux, "\x7fELF\x02\x01\x01")
+		binary.LittleEndian.PutUint16(linux[18:], 62)
+		if e.CheckELF(linux, "./linux") == "" {
+			t.Errorf("%s accepted Linux x86-64 ELF", e.Profile.Name)
+		}
+		if e.CheckELF([]byte("#!/bin/sh\necho test\n"), "./script") != "" {
+			t.Errorf("%s rejected shell script", e.Profile.Name)
+		}
+	}
+}
+
+func TestSessionMutationsAndPrivateAliases(t *testing.T) {
+	for _, e := range profiles(t) {
+		t.Run(e.Info().Name, func(t *testing.T) {
+			user, _ := e.LookupPersonaUser(e.Profile.User)
+			fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: user.Name, Group: user.Group}
+			sh := shell.New(fsys, 1200, user.Home, e.InitialEnv(user.Name))
+			sh.Cmds = e.Commands()
+			var out bytes.Buffer
+			sh.Stdin = strings.NewReader("")
+			sh.Stdout, sh.Stderr = &out, &out
+			if code := sh.RunCommand(t.Context(), "printf session-marker > /tmp/stage; chmod 700 /tmp/stage; cat /tmp/stage"); code != 0 || out.String() != "session-marker" {
+				t.Fatalf("session write: exit %d %q", code, out.String())
+			}
+			if e.Profile.Name != "irix" {
+				data, err := fsys.ReadFile("/private/tmp/stage")
+				if err != nil || string(data) != "session-marker" {
+					t.Fatalf("private alias: %q %v", data, err)
+				}
+			}
+			if e.Profile.Name == "irix" {
+				out.Reset()
+				fsys.User, fsys.Group = "root", "sys"
+				code := sh.RunCommand(t.Context(), "chkconfig nfs off; cat /etc/config/nfs; chkconfig nfs")
+				if code != 1 || out.String() != "off\n" {
+					t.Fatalf("chkconfig did not persist state: %d %q", code, out.String())
+				}
+			}
+		})
+	}
+}
+
+func TestHostOverridesAndInputIsolation(t *testing.T) {
+	nodes := map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"}, "/Users": {Mode: fs.ModeDir | 0o755}, "/Users/Shared": {Mode: fs.ModeDir | 0o755}}
+	e, err := macos.New(nodes, macos.Config{Hostname: "archive-mac", Domain: "example.test", IPv4: "192.0.2.34", Gateway: "192.0.2.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 3 || nodes["/Users/Shared"].Mode.Perm() != 0o755 {
+		t.Fatal("constructor mutated caller's nodes")
+	}
+	for _, tc := range []struct{ cmd, want string }{{"hostname", "archive-mac"}, {"cat /etc/hosts", "192.0.2.34 archive-mac.example.test"}, {"ifconfig en0", "192.0.2.34"}, {"/bin/bash --version", "3.2.57"}} {
+		out, code := run(t, e.Env, "root", tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: %d %q", tc.cmd, code, out)
+		}
+	}
+}

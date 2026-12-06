@@ -16,7 +16,7 @@ Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six
 - 🦎 **openSUSE Leap 15.6** (`opensuse-leap`) — real x86_64 rootfs (Nuremberg RZ2), `zypper`, `snapper`, Btrfs, AppArmor
 - 🇺🇦 **AlmaLinux 9.9** (`almalinux-ua`) — real x86_64 rootfs (Kyiv DC / UA-IX), `dnf`, SELinux, NUT UPS (`upsc`)
 - 🛡️ **Astra Linux SE 1.7.5** (`astra-linux`) — Moscow M9 Smolensk edition, `apt`, PARSEC MAC/MIC (`pdp-id`, `astra-modeswitch`)
-- ⭐ **Red Star OS 3.0 Server** (`redstar`) — Pyongyang KCC, Linux 2.6.32, Juche calendar, `rtscan`/`opprc`/`rsbav`, Kwangmyong intranet
+- ⭐ **Red Star OS 3.0 Server** (`redstar`) — Kaesong KCC, Linux 2.6.32 i686, Juche calendar, `rtscan`/`opprc`/`rsbav`, Kwangmyong intranet
 - 📡 **OpenWrt 24.10** (`openwrt`) — real mipsel squashfs, `ash`
 - 😈 **FreeBSD 15.1** (`freebsd-amd64`) — real base sets, `sh`
 - 🐡 **OpenBSD 8.0** (`openbsd-arm64`) — real sets, `ksh`, `doas`
@@ -106,6 +106,33 @@ account in the simulated shell and create `http/geoserver-exploit` sessions.
 Java/XPath expressions are never evaluated on the host. This is a focused
 honeypot model, not a complete GeoServer implementation: arbitrary Java or
 JavaScript expressions and geospatial rendering are not implemented.
+
+## Apple, NeXT, and SGI workstations
+
+Select these VFS-backed personalities with `--dist=macos`, `rhapsody`,
+`nextstep`, or `irix`; all four also participate in random rotation.
+No OS installation media is required.
+
+| Personality | Installed release and hardware | Workload | Telnet |
+| --- | --- | --- | --- |
+| `macos` | Monterey 12.7.6 / 21H1320, Intel Mac mini (Late 2012) | Epson scan archiving, launchd jobs, NAS transfers | Disabled |
+| `rhapsody` | Developer Release 2 / 5.1, Intel | Yellow Box application port and NetInfo administration | Enabled |
+| `nextstep` | 3.3, 33 MHz MC68040 NeXTstation Turbo | Objective-C typesetting project and NeXT laser printer proofs | Enabled |
+| `irix` | 6.5.30f, 200 MHz R5000SC O2 / IP32 | SGI RGB frame recovery and 4Dwm workstation | Enabled |
+
+The simulations share VFS mechanics, with release-specific identity, native
+inspection commands, executable headers, users, network interfaces, process
+lists, disk layouts, project files, preferences, histories, and dated logs.
+Apple/NeXT private-directory links resolve to the same files in each session.
+IRIX `chkconfig` changes persist in the session's overlay. Remote maintenance
+accounts explicitly use Bash on the Mac and Bourne shell on the older systems;
+this does not claim full zsh/csh or graphical application emulation. OpenSSH
+and wget on the historical systems are documented local maintenance ports.
+
+Release evidence and scope are recorded in
+[`pkg/env/workstation/doc.go`](pkg/env/workstation/doc.go). Hostnames, people,
+serial numbers, project contents, and local operational history are fictional.
+These are honeypot simulations, not full operating-system virtual machines.
 
 ## Contributing
 

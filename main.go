@@ -34,8 +34,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
+	"github.com/tstromberg/confuSSHion/pkg/env/irix"
+	"github.com/tstromberg/confuSSHion/pkg/env/macos"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
+	"github.com/tstromberg/confuSSHion/pkg/env/nextstep"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
@@ -43,6 +46,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
+	"github.com/tstromberg/confuSSHion/pkg/env/rhapsody"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
@@ -77,7 +81,7 @@ var (
 		"solaris11",
 		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
 			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, haiku, aix, plan9, inferno, openvms, ultrix, "+
-			"netlink-gpon, arcaos, or random)",
+			"netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
@@ -526,6 +530,38 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 	fetcher := fetch.New(vfs.MaxBytes, 30*time.Second)
 	scpClient := xfer.NewClient(vfs.MaxBytes, 30*time.Second)
 	switch dist {
+	case "macos", "mac", "osx", "darwin":
+		e, err := macos.New(nil, macos.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init macos persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "rhapsody", "rhapsodyos", "rhapsody-dr2":
+		e, err := rhapsody.New(nil, rhapsody.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init rhapsody persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "nextstep", "next", "nextstep33":
+		e, err := nextstep.New(nil, nextstep.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init nextstep persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "irix", "irix65", "sgi":
+		e, err := irix.New(nil, irix.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init irix persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
 	case "windows11", "windows", "win11":
 		e, err := windows11.New(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -578,14 +614,6 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := astralinux.New(nil, astralinux.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init astra-linux persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
-	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
-		e, err := redstar.New(nil, redstar.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init redstar persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
@@ -708,6 +736,13 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 		return e, nil
 	case "inferno", "inferno-os", "lucent", "styx":
 		e, err := inferno.New(nodes, inferno.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
+		e, err := redstar.New(nodes, redstar.Config{Hostname: host, RoleDescription: role})
 		if err != nil {
 			return nil, err
 		}

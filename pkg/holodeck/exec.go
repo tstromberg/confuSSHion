@@ -74,7 +74,7 @@ func (h *Holodeck) PersonaSummary() (hostname, osDisplay, arch string) {
 
 // RecordRequest durably stores one handled HTTP or Docker request without
 // opening an intrusion session.
-func (h *Holodeck) RecordRequest(ctx context.Context, req webapp.RequestRecord) {
+func (h *Holodeck) RecordRequest(ctx context.Context, req *webapp.RequestRecord) {
 	if h.store == nil {
 		return
 	}
@@ -101,7 +101,7 @@ func (h *Holodeck) RecordRequest(ctx context.Context, req webapp.RequestRecord) 
 // Exec runs req.Cmd (if non-empty) inside the active persona's per-IP VFS
 // overlay and records the session, events, LLM fallbacks, and captured samples
 // through the same store and master-ingest pipeline used by SSH sessions.
-func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
+func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	h.sessionWg.Add(1)
 	defer h.sessionWg.Done()
 
@@ -137,22 +137,8 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 			klog.Errorf("session[%s] save start: %v", sid, err)
 		}
-		if len(req.HTTPHeaders) > 0 {
-			if err := h.store.LinkSessionConnection(ctx, sid, sid); err != nil {
-				klog.Errorf("session[%s] link connection: %v", sid, err)
-			}
-			for _, hdr := range req.HTTPHeaders {
-				klog.V(2).Infof("http[%s] header from=%s name=%q value=%q", sid, remoteIP, hdr.Name, previewText(hdr.Value, maxLogPreview))
-				if err := h.store.RecordSSHRequest(ctx, sid, "http-header", hdr.Name+": "+hdr.Value, nil, false); err != nil {
-					klog.Errorf("session[%s] record http header %q: %v", sid, hdr.Name, err)
-				}
-			}
-		}
-	} else {
-		for _, hdr := range req.HTTPHeaders {
-			klog.V(2).Infof("http[%s] header from=%s name=%q value=%q", sid, remoteIP, hdr.Name, previewText(hdr.Value, maxLogPreview))
-		}
 	}
+	h.recordHTTPHeaders(ctx, sid, remoteIP, req.HTTPHeaders)
 
 	var res ExecResult
 	res.SID = sid
@@ -292,6 +278,25 @@ func (h *Holodeck) Exec(ctx context.Context, req ExecRequest) ExecResult {
 		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(req.Cmd, maxLogPreview))
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, combined, res.ExitCode)
 	return res
+}
+
+// recordHTTPHeaders logs a request's headers and stores them against the
+// session when there is a store.
+func (h *Holodeck) recordHTTPHeaders(ctx context.Context, sid, remoteIP string, headers []HTTPHeader) {
+	if h.store != nil && len(headers) > 0 {
+		if err := h.store.LinkSessionConnection(ctx, sid, sid); err != nil {
+			klog.Errorf("session[%s] link connection: %v", sid, err)
+		}
+	}
+	for _, hdr := range headers {
+		klog.V(2).Infof("http[%s] header from=%s name=%q value=%q", sid, remoteIP, hdr.Name, previewText(hdr.Value, maxLogPreview))
+		if h.store == nil {
+			continue
+		}
+		if err := h.store.RecordSSHRequest(ctx, sid, "http-header", hdr.Name+": "+hdr.Value, nil, false); err != nil {
+			klog.Errorf("session[%s] record http header %q: %v", sid, hdr.Name, err)
+		}
+	}
 }
 
 func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) {

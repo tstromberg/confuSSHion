@@ -222,6 +222,36 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putDir(dir, mode)
 	}
 
+	// Device nodes: the standard character devices bots redirect through, and
+	// the flash partitions /proc/mtd, df, and mount name.
+	for _, dev := range []struct {
+		path         string
+		mode         fs.FileMode
+		major, minor int
+	}{
+		{"/dev/null", fs.ModeCharDevice | 0o666, 1, 3},
+		{"/dev/zero", fs.ModeCharDevice | 0o666, 1, 5},
+		{"/dev/random", fs.ModeCharDevice | 0o666, 1, 8},
+		{"/dev/urandom", fs.ModeCharDevice | 0o666, 1, 9},
+		{"/dev/tty", fs.ModeCharDevice | 0o666, 5, 0},
+		{"/dev/console", fs.ModeCharDevice | 0o600, 5, 1},
+		{"/dev/mtd0", fs.ModeCharDevice | 0o600, 90, 0},
+		{"/dev/mtd1", fs.ModeCharDevice | 0o600, 90, 2},
+		{"/dev/mtd2", fs.ModeCharDevice | 0o600, 90, 4},
+		{"/dev/mtd3", fs.ModeCharDevice | 0o600, 90, 6},
+		{"/dev/mtd4", fs.ModeCharDevice | 0o600, 90, 8},
+		{"/dev/mtdblock0", 0o600, 31, 0},
+		{"/dev/mtdblock1", 0o600, 31, 1},
+		{"/dev/mtdblock2", 0o600, 31, 2},
+		{"/dev/mtdblock3", 0o600, 31, 3},
+		{"/dev/mtdblock4", 0o600, 31, 4},
+	} {
+		nodes[dev.path] = &vfs.Node{
+			Mode: fs.ModeDevice | dev.mode, Owner: "root", Group: "root",
+			MTime: now, Major: dev.major, Minor: dev.minor,
+		}
+	}
+
 	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/etc/version", firmwareVersion+" ("+hardwareModel+")\n", 0o644)
 	putFile("/etc/passwd",

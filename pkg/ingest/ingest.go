@@ -1,7 +1,7 @@
 // Package ingest defines the wire protocol and durable HTTP shipper used by
 // confuSSHion honeypots to upload sessions, independent request records,
 // authentication attempts, and sample verdicts to the cmd/master collector.
-package ingest
+package ingest //nolint:revive // max-public-structs: a wire protocol exports one type per message
 
 import (
 	"bytes"
@@ -69,32 +69,32 @@ type SessionBundle struct {
 // RequestRecord is one handled HTTP or Docker API request, whether or not it
 // created an intrusion session.
 type RequestRecord struct {
-	LocalID         int64               `json:"local_id"`
 	TS              time.Time           `json:"ts"`
-	Sensor          string              `json:"sensor"`
-	Protocol        string              `json:"protocol"`
+	Headers         map[string][]string `json:"headers,omitempty"`
+	Method          string              `json:"method,omitempty"`
+	RemoteAddr      string              `json:"remote_addr,omitempty"`
 	Env             string              `json:"env,omitempty"`
 	Hostname        string              `json:"hostname,omitempty"`
 	OS              string              `json:"os,omitempty"`
 	Arch            string              `json:"arch,omitempty"`
-	RemoteAddr      string              `json:"remote_addr,omitempty"`
+	Target          string              `json:"target,omitempty"`
 	RemoteIP        string              `json:"remote_ip,omitempty"`
 	LocalAddr       string              `json:"local_addr,omitempty"`
-	Port            int                 `json:"port,omitempty"`
-	Method          string              `json:"method,omitempty"`
-	Target          string              `json:"target,omitempty"`
-	Host            string              `json:"host,omitempty"`
+	SessionSID      string              `json:"session_sid,omitempty"`
+	Protocol        string              `json:"protocol"`
+	Disposition     string              `json:"disposition,omitempty"`
+	ResponsePreview string              `json:"response_preview,omitempty"`
 	UserAgent       string              `json:"user_agent,omitempty"`
-	Headers         map[string][]string `json:"headers,omitempty"`
+	Sensor          string              `json:"sensor"`
+	ResponseHeaders string              `json:"response_headers,omitempty"`
+	Host            string              `json:"host,omitempty"`
 	Body            []byte              `json:"body,omitempty"`
-	BodyBytes       int64               `json:"body_bytes,omitempty"`
-	BodyComplete    bool                `json:"body_complete"`
 	Status          int                 `json:"status"`
 	ResponseBytes   int64               `json:"response_bytes,omitempty"`
-	ResponseHeaders string              `json:"response_headers,omitempty"`
-	ResponsePreview string              `json:"response_preview,omitempty"`
-	Disposition     string              `json:"disposition,omitempty"`
-	SessionSID      string              `json:"session_sid,omitempty"`
+	BodyBytes       int64               `json:"body_bytes,omitempty"`
+	LocalID         int64               `json:"local_id"`
+	Port            int                 `json:"port,omitempty"`
+	BodyComplete    bool                `json:"body_complete"`
 }
 
 // RequestBatch carries request records from one sensor.
@@ -117,13 +117,15 @@ type Event struct {
 // in Output instead of (or as well as) Input.
 type EventOutputEvidence uint8
 
+// Where an event's Output stands relative to the client's evidence.
 const (
-	OutputReply EventOutputEvidence = iota
-	OutputClientRequest
-	OutputMixedExchange
-	OutputCaptureDetail
+	OutputReply         EventOutputEvidence = iota // a server reply
+	OutputClientRequest                            // the client's request and its capture notes
+	OutputMixedExchange                            // client input interleaved with server replies
+	OutputCaptureDetail                            // details of a captured upload
 )
 
+// OutputEvidence reports what e.Output holds, from e.Kind.
 func (e Event) OutputEvidence() EventOutputEvidence {
 	switch e.Kind {
 	case "http", "http-submission":

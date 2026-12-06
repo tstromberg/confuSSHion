@@ -201,6 +201,8 @@ func buildTarEntry(r io.ReaderAt, hdr *tar.Header, name string, dataOff, inode i
 	e := &entry{
 		File: File{ //nolint:modernize // Go requires keyed embedded struct init alongside sibling fields
 			ModTime: hdr.ModTime.UTC(),
+			Owner:   hdr.Uname,
+			Group:   hdr.Gname,
 			UID:     hdr.Uid,
 			GID:     hdr.Gid,
 		},

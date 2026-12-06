@@ -1,0 +1,490 @@
+package workstation
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+)
+
+// Commands installs only tools available on the selected release or explicitly
+// documented as local ports; GNU/Linux-only utilities are not seeded.
+func (e *Env) Commands() map[string]shell.Command {
+	cmds := map[string]shell.Command{}
+	portable := solaris11.PortableCommands()
+	names := "cat echo printf pwd env printenv which basename dirname tee sync tty stty users hostid xargs nice renice " +
+		"cmp diff expr more rm mkdir rmdir cp mv touch chmod chown ln find strings dd head tail grep egrep fgrep " +
+		"wc sort uniq cut tr sed awk date whoami logname groups crontab true false test [ sleep nohup"
+	for name := range strings.FieldsSeq(names) {
+		if fn := portable[name]; fn != nil {
+			cmds["/usr/bin/"+name] = fn
+		}
+	}
+	for _, name := range []string{"cat", "echo", "pwd", "rm", "mkdir", "rmdir", "cp", "mv", "chmod", "ln", "date", "test", "[", "sleep", "dd"} {
+		if fn := portable[name]; fn != nil {
+			cmds["/bin/"+name] = fn
+		}
+	}
+	cmds["/bin/sh"] = shell.POSIXSh
+	if e.Profile.Name == "macos" {
+		cmds["/bin/bash"] = e.bash
+	}
+	for _, name := range []string{"uname", "hostname", "id", "file"} {
+		if name == "uname" && e.Profile.Name == "nextstep" {
+			continue
+		}
+		cmds["/usr/bin/"+name] = e.command
+	}
+	cmds["/bin/ls"], cmds["/bin/ps"], cmds["/bin/df"] = e.command, e.command, e.command
+	cmds["/sbin/mount"], cmds["/sbin/ifconfig"] = e.command, e.command
+	if e.Profile.Name == "nextstep" {
+		delete(cmds, "/sbin/mount")
+		delete(cmds, "/sbin/ifconfig")
+		cmds["/usr/etc/mount"], cmds["/usr/etc/ifconfig"] = e.command, e.command
+	}
+	for _, name := range []string{"uptime", "w", "who", "netstat"} {
+		cmds["/usr/bin/"+name] = e.command
+	}
+	for p := range e.Profile.Native {
+		cmds[p] = e.command
+	}
+	if e.Profile.Name == "macos" {
+		cmds["/sbin/md5"] = solaris11.CmdBSDChecksum
+		cmds["/usr/bin/base64"] = portable["base64"]
+		cmds["/usr/bin/curl"] = solaris11.NewCurlCommand(solaris11.TransferConfig{
+			Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, CurlUA: "curl/7.79.1",
+		})
+	} else {
+		// Locally built wget is deliberately visible under /usr/local, never
+		// presented as a factory-supplied program on the historical releases.
+		cmds["/usr/local/bin/wget"] = solaris11.NewWgetCommand(solaris11.TransferConfig{
+			Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1",
+		})
+	}
+	return cmds
+}
+
+func (e *Env) command(ctx context.Context, p *shell.Proc) int {
+	name := path.Base(p.Path)
+	if family := e.Profile.Native[p.Path]; family != "" {
+		name = family
+	}
+	switch name {
+	case "uname":
+		return e.uname(p)
+	case "hostname":
+		if len(p.Args) > 1 {
+			p.Errorf("hostname: operation not permitted")
+			return 1
+		}
+		p.Printf("%s\n", e.Config.Hostname)
+	case "id":
+		return e.id(ctx, p)
+	case "ls":
+		return e.ls(p)
+	case "file":
+		return e.file(ctx, p)
+	case "ps":
+		return e.ps(p)
+	case "mount":
+		if len(p.Args) > 1 {
+			p.Errorf("mount: operation not permitted")
+			return 1
+		}
+		p.Printf("%s", e.expand(e.Profile.Mounts))
+	case "df":
+		p.Printf("%s", e.expand(e.Profile.DF))
+	case "ifconfig":
+		return e.ifconfig(p)
+	case "netstat":
+		return e.netstat(p)
+	case "uptime", "w":
+		up := time.Since(e.BootTime)
+		p.Printf(" %s up %d days, %2d:%02d,  1 user, load averages: 0.08 0.06 0.04\n",
+			time.Now().UTC().Format("15:04"),
+			int(up.Hours())/24,
+			int(up.Hours())%24,
+			int(up.Minutes())%60)
+		if name == "w" {
+			p.Printf("USER     TTY      FROM              LOGIN@  IDLE WHAT\n%-8s ttyp0    %-17s 10:14      - sh\n", p.Sh.FS.User, peer(p))
+		}
+	case "who":
+		p.Printf("%-8s ttyp0    %s (%s)\n", p.Sh.FS.User, e.BootTime.Format("Jan _2 15:04"), peer(p))
+	default:
+		return e.native(ctx, p, name)
+	}
+	return 0
+}
+
+func (e *Env) uname(p *shell.Proc) int {
+	var flagText strings.Builder
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			p.Errorf("uname: extra operand: %s", arg)
+			return 1
+		}
+		flagText.WriteString(strings.TrimPrefix(arg, "-"))
+	}
+	flags := flagText.String()
+	if flags == "" {
+		flags = "s"
+	}
+	if e.Profile.Name == "irix" && strings.Contains(flags, "R") {
+		if flags == "R" {
+			p.Printf("6.5 6.5.30f\n")
+			return 0
+		}
+	}
+	machine := e.Profile.Machine
+	if machine == "" {
+		machine = e.Profile.Arch
+	}
+	fields := []struct {
+		value string
+		flag  byte
+	}{
+		{flag: 's', value: e.Profile.Sysname},
+		{flag: 'n', value: e.Config.Hostname},
+		{flag: 'r', value: e.Profile.Release},
+		{flag: 'v', value: e.Profile.Version},
+		{flag: 'm', value: machine},
+	}
+	var out []string
+	for _, f := range fields {
+		if strings.ContainsRune(flags, 'a') || strings.ContainsRune(flags, rune(f.flag)) {
+			out = append(out, f.value)
+			if f.flag == 'r' && e.Profile.Name == "irix" && strings.Contains(flags, "R") {
+				out = append(out, "6.5.30f")
+			}
+		}
+	}
+	for _, flag := range flags {
+		if !strings.ContainsRune("asnrvmpR", flag) || flag == 'R' && e.Profile.Name != "irix" {
+			p.Errorf("uname: illegal option -- %c", flag)
+			return 1
+		}
+	}
+	if strings.ContainsRune(flags, 'p') {
+		processor := e.Profile.Arch
+		if e.Profile.Name == "macos" {
+			processor = "i386"
+		}
+		out = append(out, processor)
+	}
+
+	p.Printf("%s\n", strings.Join(out, " "))
+	return 0
+}
+
+func (e *Env) id(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	var flagText strings.Builder
+	for _, arg := range p.Args[1:] {
+		if flag, ok := strings.CutPrefix(arg, "-"); ok {
+			flagText.WriteString(flag)
+		} else {
+			user = arg
+		}
+	}
+	flags := flagText.String()
+	id, ok := shell.ResolveIDFromFS(p.Sh.FS, user)
+	if !ok {
+		p.Errorf("id: %s: no such user", user)
+		return 1
+	}
+	switch {
+	case strings.Contains(flags, "u"):
+		if strings.Contains(flags, "n") {
+			p.Printf("%s\n", id.User)
+		} else {
+			p.Printf("%d\n", id.UID)
+		}
+	case strings.Contains(flags, "g"):
+		if strings.Contains(flags, "n") {
+			p.Printf("%s\n", id.Group)
+		} else {
+			p.Printf("%d\n", id.GID)
+		}
+	default:
+		p.Printf("uid=%d(%s) gid=%d(%s)", id.UID, id.User, id.GID, id.Group)
+		if e.Profile.Name != "irix" {
+			p.Printf(" groups=%d(%s)", id.GID, id.Group)
+		}
+		p.Printf("\n")
+	}
+	return 0
+}
+
+func (*Env) ls(p *shell.Proc) int {
+	var targets []string
+	var flagText strings.Builder
+	for _, arg := range p.Args[1:] {
+		if flag, ok := strings.CutPrefix(arg, "-"); ok {
+			flagText.WriteString(flag)
+		} else {
+			targets = append(targets, arg)
+		}
+	}
+	flags := flagText.String()
+	if len(targets) == 0 {
+		targets = []string{"."}
+	}
+	code := 0
+	stat := p.Sh.FS.Stat
+	if strings.Contains(flags, "l") && !strings.Contains(flags, "L") {
+		stat = p.Sh.FS.Lstat
+	}
+	for _, target := range targets {
+		abs := p.Abs(target)
+		node, err := stat(abs)
+		if strings.HasSuffix(target, "/") {
+			node, err = p.Sh.FS.Stat(abs)
+		}
+		if err != nil {
+			p.Errorf("ls: %s: No such file or directory", target)
+			code = 1
+			continue
+		}
+		paths := []string{abs}
+		if node.Mode.IsDir() && !strings.Contains(flags, "d") {
+			entries, err := p.Sh.FS.ReadDir(abs)
+			if err != nil {
+				p.Errorf("ls: %s: Permission denied", target)
+				code = 1
+				continue
+			}
+			paths = nil
+			for _, entry := range entries {
+				if strings.HasPrefix(entry, ".") && !strings.Contains(flags, "a") {
+					continue
+				}
+				paths = append(paths, path.Join(abs, entry))
+			}
+			slices.Sort(paths)
+			if strings.Contains(flags, "l") {
+				p.Printf("total %d\n", len(paths)*8)
+			}
+		}
+		for _, item := range paths {
+			n, err := stat(item)
+			if err != nil {
+				continue
+			}
+			label := path.Base(item)
+			if item == abs && !node.Mode.IsDir() {
+				label = target
+			}
+			listEntry(p, &n, label, flags)
+		}
+	}
+	return code
+}
+
+func (*Env) file(ctx context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		n, err := p.Sh.FS.Stat(p.Abs(arg))
+		if err != nil {
+			p.Printf("%s: cannot open (No such file or directory)\n", arg)
+			continue
+		}
+		desc := "ASCII text"
+		switch {
+		case n.Mode.IsDir():
+			desc = "directory"
+		case n.Mode&fs.ModeCharDevice != 0:
+			desc = "character special"
+		case n.Mode&fs.ModeDevice != 0:
+			desc = "block special"
+		default:
+			data, _ := p.Sh.FS.ReadFile(p.Abs(arg)) //nolint:errcheck // descriptive probe
+			if len(data) >= 4 && string(data[:4]) == "\x7fELF" {
+				sub := *p
+				sub.Args = []string{"file", arg}
+				solaris11.PortableCommands()["file"](ctx, &sub)
+				continue
+			}
+			if len(data) >= 8 {
+				magic := binary.BigEndian.Uint32(data[:4])
+				var cpu uint32
+				bits := ""
+				switch magic {
+				case 0xfeedface, 0xfeedfacf:
+					cpu = binary.BigEndian.Uint32(data[4:8])
+					bits = "32"
+					if magic == 0xfeedfacf {
+						bits = "64"
+					}
+				case 0xcefaedfe, 0xcffaedfe:
+					cpu = binary.LittleEndian.Uint32(data[4:8])
+					bits = "32"
+					if magic == 0xcffaedfe {
+						bits = "64"
+					}
+				default:
+				}
+				if bits != "" {
+					arch := map[uint32]string{6: "m68k", 7: "i386", 0x1000007: "x86_64", 0x100000c: "arm64"}[cpu]
+					if bits == "64" {
+						desc = "Mach-O 64-bit executable " + arch
+					} else {
+						desc = "Mach-O executable " + arch
+					}
+				}
+			}
+			if desc == "ASCII text" && slices.Contains(data, byte(0)) {
+				desc = "data"
+			}
+		}
+		p.Printf("%s: %s\n", arg, desc)
+	}
+	return 0
+}
+
+func (e *Env) ps(p *shell.Proc) int {
+	all, bsd, full := false, false, false
+	for _, a := range p.Args[1:] {
+		all = all || strings.ContainsAny(a, "aAe")
+		bsd = bsd || strings.Contains(a, "u")
+		full = full || strings.Contains(a, "f")
+	}
+	rows := append([]Process(nil), e.Profile.Processes...)
+	rows = append(rows, Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: "ttyp0", Command: e.Profile.Shell})
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		rows = append(rows, Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args})
+	}
+	rows = append(rows, Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: "ttyp0", Command: strings.Join(p.Args, " ")})
+	switch {
+	case bsd:
+		p.Printf("USER       PID  %%CPU %%MEM      VSZ    RSS TT  STAT STARTED      TIME COMMAND\n")
+	case full:
+		p.Printf("  UID   PID  PPID   C STIME   TTY           TIME CMD\n")
+	default:
+		p.Printf("  PID TTY           TIME CMD\n")
+	}
+	for _, pr := range rows {
+		if !all && (pr.User != p.Sh.FS.User || pr.TTY != "ttyp0") {
+			continue
+		}
+		switch {
+		case bsd:
+			p.Printf("%-8s %5d   0.0  0.1    16384   1024 %-3s S    %s   0:00.02 %s\n", pr.User,
+				pr.PID, pr.TTY, e.BootTime.Format("Jan02"), pr.Command)
+		case full:
+			p.Printf("%-6s %5d %5d   0 %s %-8s   0:00.02 %s\n", pr.User, pr.PID, pr.PPID, e.BootTime.Format("Jan02"), pr.TTY, pr.Command)
+		default:
+			p.Printf("%5d %-8s   0:00.02 %s\n", pr.PID, pr.TTY, pr.Command)
+		}
+	}
+	return 0
+}
+
+func peer(p *shell.Proc) string {
+	if value, ok := p.Sh.FS.Meta("session:peer"); ok {
+		return value
+	}
+	return "10.0.0.2"
+}
+
+func (e *Env) ifconfig(p *shell.Proc) int {
+	iface := e.Profile.Interface
+	if len(p.Args) > 1 && p.Args[1] != "-a" && p.Args[1] != iface && p.Args[1] != "lo0" {
+		p.Errorf("ifconfig: interface %s does not exist", p.Args[1])
+		return 1
+	}
+	if len(p.Args) > 2 {
+		p.Errorf("ifconfig: permission denied")
+		return 1
+	}
+	showLoop := len(p.Args) == 1 || p.Args[1] == "-a" || p.Args[1] == "lo0"
+	showEther := len(p.Args) == 1 || p.Args[1] != "lo0"
+	broadcast := e.Config.IPv4[:strings.LastIndex(e.Config.IPv4, ".")+1] + "255"
+	switch e.Profile.Name {
+	case "nextstep", "rhapsody":
+		if showLoop {
+			p.Printf("lo0: flags=69<UP,LOOPBACK,NOTRAILERS,RUNNING>\n\tinet 127.0.0.1 netmask ff000000\n")
+		}
+		if showEther {
+			p.Printf("%s: flags=63<UP,BROADCAST,NOTRAILERS,RUNNING>\n\tinet %s netmask ffffff00 broadcast %s\n",
+				iface, e.Config.IPv4, broadcast)
+		}
+	case "irix":
+		if showLoop {
+			p.Printf("lo0: flags=1849<UP,LOOPBACK,RUNNING,MULTICAST,CKSUM>\n\tinet 127.0.0.1 netmask 0xff000000\n")
+		}
+		if showEther {
+			p.Printf("%s: flags=c43<UP,BROADCAST,RUNNING,FILTMULTI,MULTICAST>\n\tinet %s netmask 0xffffff00 broadcast %s\n",
+				iface, e.Config.IPv4, broadcast)
+		}
+	default:
+		if showLoop {
+			p.Printf("lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\n")
+		}
+		if showEther {
+			p.Printf("%s: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n", iface)
+			p.Printf("\tether %s\n\tinet %s netmask 0xffffff00 broadcast %s\n", e.Profile.MAC, e.Config.IPv4, broadcast)
+		}
+	}
+
+	return 0
+}
+
+func (e *Env) netstat(p *shell.Proc) int {
+	if slices.ContainsFunc(p.Args[1:], func(a string) bool { return strings.Contains(a, "r") }) {
+		p.Printf(`Routing tables
+
+Internet:
+Destination        Gateway            Flags    Netif
+default            %-18s UGSc     %s
+`, e.Config.Gateway, e.Profile.Interface)
+		return 0
+	}
+	p.Printf(`Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+`)
+	for _, pr := range e.Profile.Processes {
+		for _, port := range pr.Ports {
+			p.Printf("tcp        0      0  *.%d                  *.*                    LISTEN\n", port)
+		}
+	}
+	return 0
+}
+
+func (*Env) bash(ctx context.Context, p *shell.Proc) int {
+	if len(p.Args) == 2 && p.Args[1] == "--version" {
+		p.Printf("GNU bash, version 3.2.57(1)-release (x86_64-apple-darwin21)\nCopyright (C) 2007 Free Software Foundation, Inc.\n")
+		return 0
+	}
+	return shell.Bash(ctx, p)
+}
+
+func listEntry(p *shell.Proc, n *vfs.Node, label, flags string) {
+	if strings.Contains(flags, "l") {
+		mode := n.Mode.String()
+		if n.Mode&fs.ModeSymlink != 0 {
+			mode = "l" + n.Mode.Perm().String()[1:]
+			label += " -> " + n.Target
+		}
+		size := strconv.FormatInt(n.Size, 10)
+		if strings.Contains(flags, "h") && n.Size >= 1024 {
+			size = fmt.Sprintf("%.0fK", float64(n.Size)/1024)
+		}
+		p.Printf("%s  1 %-8s %-8s %6s %s %s\n", mode, n.Owner, n.Group, size, n.MTime.Format("Jan _2 15:04"), label)
+	} else {
+		if strings.Contains(flags, "F") && n.Mode.IsDir() {
+			label += "/"
+		}
+		p.Printf("%s\n", label)
+	}
+}

@@ -132,7 +132,7 @@ HOSTNAME_OPENEULER_LOONGARCH ?= loong-srv-01
 HOSTNAME_OPENSUSE_LEAP ?= nbg-suse-01
 HOSTNAME_ALMALINUX_UA ?= kyiv-alma-01
 HOSTNAME_ASTRA_LINUX ?= msk-astra-01
-HOSTNAME_REDSTAR ?= pyongyang-srv01
+HOSTNAME_REDSTAR ?= kaesong-srv01
 HOSTNAME_NETBSD_VAX ?= vaxstation-01
 HOSTNAME_AIX ?= p9-lpar01
 HOSTNAME_PLAN9 ?= glenda
@@ -184,6 +184,7 @@ LOCAL_ALMALINUX_UA_BASE = $(if $(wildcard base-almalinux-ua/base.mounts),--base=
 LOCAL_NETBSD_VAX_BASE = $(if $(wildcard base-netbsd-vax/base.mounts),--base=base-netbsd-vax/base.mounts,)
 LOCAL_PLAN9_BASE = $(if $(wildcard base-plan9/base.mounts),--base=base-plan9/base.mounts,)
 LOCAL_INFERNO_BASE = $(if $(wildcard base-inferno/base.mounts),--base=base-inferno/base.mounts,)
+LOCAL_REDSTAR_BASE = $(if $(wildcard base-redstar/base.mounts),--base=base-redstar/base.mounts,)
 
 .PHONY: run
 run:
@@ -379,9 +380,9 @@ run-astra-linux:
 run-redstar:
 	@mkdir -p "$(dir $(REDSTAR_DB))"
 	GOTOOLCHAIN=auto go run . --dist=redstar --listen="$(LISTEN)" --port="$(RUN_PORT)" \
-		--hostname="$(HOSTNAME_REDSTAR)" --db="$(REDSTAR_DB)" \
+		--hostname="$(HOSTNAME_REDSTAR)" --db="$(REDSTAR_DB)" $(LOCAL_REDSTAR_BASE) \
 		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
-		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(if $(ISO_URL),--iso-url="$(ISO_URL)",) $(ARGS)
 
 .PHONY: run-netbsd-vax
 run-netbsd-vax:
@@ -574,3 +575,72 @@ deploy-master:
 		SUDO="$(SUDO)" \
 		./hacks/deploy-master.sh; \
 	fi
+
+.PHONY: rollout rollout-random
+# Re-roll only workers; the master keeps its current deployment.
+rollout-random: override PHASES := honeypots
+rollout-random: override DEPLOY_TARGET := deploy-random
+rollout-random: rollout
+
+rollout:
+	@NODES_FILE="$(NODES_FILE)" \
+	REPO="$(REPO)" \
+	HOSTS="$(HOSTS)" \
+	SKIP="$(SKIP)" \
+	PHASES="$(PHASES)" \
+	BATCH="$(BATCH)" \
+	TIMEOUT="$(TIMEOUT)" \
+	DEPLOY_TARGET="$(DEPLOY_TARGET)" \
+	DRY_RUN="$(DRY_RUN)" \
+	TRACE="$(TRACE)" \
+	./hacks/rollout.sh
+
+# Native Apple, NeXT, and SGI workstation personalities.
+
+HOSTNAME_MACOS ?= studio-mini
+MACOS_DB ?= out/macos.db
+.PHONY: run-macos deploy-macos
+run-macos:
+	@mkdir -p "$(dir $(MACOS_DB))"
+	GOTOOLCHAIN=auto go run . --dist=macos --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_MACOS)" --db="$(MACOS_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-macos:
+	$(DEPLOY_ENV) HOSTNAME_MACOS="$(HOSTNAME_MACOS)" ./hacks/deploy-macos.sh
+
+HOSTNAME_RHAPSODY ?= yellowbox
+RHAPSODY_DB ?= out/rhapsody.db
+.PHONY: run-rhapsody deploy-rhapsody
+run-rhapsody:
+	@mkdir -p "$(dir $(RHAPSODY_DB))"
+	GOTOOLCHAIN=auto go run . --dist=rhapsody --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_RHAPSODY)" --db="$(RHAPSODY_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-rhapsody:
+	$(DEPLOY_ENV) HOSTNAME_RHAPSODY="$(HOSTNAME_RHAPSODY)" ./hacks/deploy-rhapsody.sh
+
+HOSTNAME_NEXTSTEP ?= slab
+NEXTSTEP_DB ?= out/nextstep.db
+.PHONY: run-nextstep deploy-nextstep
+run-nextstep:
+	@mkdir -p "$(dir $(NEXTSTEP_DB))"
+	GOTOOLCHAIN=auto go run . --dist=nextstep --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_NEXTSTEP)" --db="$(NEXTSTEP_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-nextstep:
+	$(DEPLOY_ENV) HOSTNAME_NEXTSTEP="$(HOSTNAME_NEXTSTEP)" ./hacks/deploy-nextstep.sh
+
+HOSTNAME_IRIX ?= o2-edit
+IRIX_DB ?= out/irix.db
+.PHONY: run-irix deploy-irix
+run-irix:
+	@mkdir -p "$(dir $(IRIX_DB))"
+	GOTOOLCHAIN=auto go run . --dist=irix --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_IRIX)" --db="$(IRIX_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-irix:
+	$(DEPLOY_ENV) HOSTNAME_IRIX="$(HOSTNAME_IRIX)" ./hacks/deploy-irix.sh

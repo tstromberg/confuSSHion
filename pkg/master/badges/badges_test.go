@@ -102,14 +102,14 @@ func TestUnameCheckedNotLabeledNeverChecksUname(t *testing.T) {
 	now := time.Now().UTC()
 	b := &ingest.SessionBundle{
 		Env:        "redstar",
-		Hostname:   "pyongyang-srv01",
-		OS:         "Red Star OS 3.0 Server (Pyongyang) x86_64",
-		Arch:       "x86_64",
+		Hostname:   "kaesong-srv01",
+		OS:         "Red Star OS 3.0 Server (Kaesong) i686",
+		Arch:       "i686",
 		AuthMethod: "telnet",
 		StartTime:  now,
 		EndTime:    now.Add(5 * time.Second),
 		Events: []ingest.Event{
-			{Kind: "cmd", Input: "uname -a 2>&1", Output: "Linux pyongyang-srv01 2.6.32\n"},
+			{Kind: "cmd", Input: "uname -a 2>&1", Output: "Linux kaesong-srv01 2.6.32-201305.RSS3.i686\n"},
 			{Kind: "cmd", Input: "cat /proc/cpuinfo 2>/dev/null | head -30", Output: "processor : 0\n"},
 		},
 	}

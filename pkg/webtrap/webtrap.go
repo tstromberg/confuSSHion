@@ -43,7 +43,7 @@ const (
 // Runner records sessions and runs commands in Holodeck, and names the
 // persona being served. *holodeck.Holodeck implements it.
 type Runner interface {
-	Exec(ctx context.Context, req holodeck.ExecRequest) holodeck.ExecResult
+	Exec(ctx context.Context, req *holodeck.ExecRequest) holodeck.ExecResult
 	Persona() env.Persona
 }
 
@@ -68,13 +68,61 @@ func (s *Server) site() (webapp.Site, bool) {
 	return webapp.SiteAt(host, s.Port)
 }
 
+// commandDisposition says what became of the command a request carried.
+func commandDisposition(method, cmd, submitted string) string {
+	switch {
+	case submitted != "" || method == "docker-exec-create":
+		return "submitted"
+	case strings.TrimSpace(cmd) != "":
+		return "simulated"
+	default:
+		return "not-run"
+	}
+}
+
+// requestDisposition classifies a handled request for its request record.
+func requestDisposition(sessionSID string, status int, readErr error) string {
+	switch {
+	case sessionSID != "":
+		return "session-created"
+	case status == http.StatusNotFound:
+		return "not-found"
+	case status == http.StatusMethodNotAllowed:
+		return "method-not-allowed"
+	case status >= http.StatusInternalServerError:
+		return "server-error"
+	case readErr != nil:
+		return "request-body-error"
+	default:
+		return "responded"
+	}
+}
+
+// bodyErrorResponse is the reply to a request whose body could not be read.
+func bodyErrorResponse(readErr error) webapp.Response {
+	status := http.StatusBadRequest
+	if _, ok := errors.AsType[*http.MaxBytesError](readErr); ok {
+		status = http.StatusRequestEntityTooLarge
+	}
+	return webapp.Response{
+		Status: status,
+		Header: http.Header{
+			"Content-Type": {"text/plain; charset=utf-8"},
+			"Date":         {time.Now().UTC().Format(http.TimeFormat)},
+			"Connection":   {"close"},
+		},
+		Body: []byte(http.StatusText(status) + "\n"),
+	}
+}
+
 // ServeHTTP implements http.Handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	site, ok := s.site()
 	if !ok {
 		panic(http.ErrAbortHandler) // the persona rotated away: drop the connection as a closed port would
 	}
-	body, artifacts, captureNote, readErr := readRequest(w, r)
+	body, readErr := readRequest(w, r)
+	artifacts, captureNote := uploadArtifacts(r, body, readErr != nil)
 	if readErr != nil {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
 	}
@@ -109,14 +157,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.RXBytes = int64(len(body))
 		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
 			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)
-		switch {
-		case submitted != "" || method == "docker-exec-create":
-			req.HTTPExchange += "\n[command_disposition=submitted]"
-		case strings.TrimSpace(cmd) != "":
-			req.HTTPExchange += "\n[command_disposition=simulated]"
-		default:
-			req.HTTPExchange += "\n[command_disposition=not-run]"
-		}
+		req.HTTPExchange += "\n[command_disposition=" + commandDisposition(method, cmd, submitted) + "]"
 		if readErr != nil {
 			req.HTTPExchange += fmt.Sprintf("\n[body_read_error=%q]", readErr.Error())
 		}
@@ -129,7 +170,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.SubmittedCommand = submitted
 		tripped = true
 		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
-		res := s.Runner.Exec(ctx, req)
+		res := s.Runner.Exec(ctx, &req)
 		if sessionSID == "" {
 			sessionSID = res.SID
 		}
@@ -144,20 +185,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp webapp.Response
 	if readErr != nil {
-		status := http.StatusBadRequest
-		var tooLarge *http.MaxBytesError
-		if errors.As(readErr, &tooLarge) {
-			status = http.StatusRequestEntityTooLarge
-		}
-		resp = webapp.Response{
-			Status: status,
-			Header: http.Header{
-				"Content-Type": {"text/plain; charset=utf-8"},
-				"Date":         {time.Now().UTC().Format(http.TimeFormat)},
-				"Connection":   {"close"},
-			},
-			Body: []byte(http.StatusText(status) + "\n"),
-		}
+		resp = bodyErrorResponse(readErr)
 	} else {
 		r = webapp.WithResultRunner(r, runResult)
 		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
@@ -178,27 +206,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, hdr := range collectHTTPHeaders(r) {
 			headers.Add(hdr.Name, hdr.Value)
 		}
-		disposition := "responded"
-		switch {
-		case sessionSID != "":
-			disposition = "session-created"
-		case audit.status == http.StatusNotFound:
-			disposition = "not-found"
-		case audit.status == http.StatusMethodNotAllowed:
-			disposition = "method-not-allowed"
-		case audit.status >= http.StatusInternalServerError:
-			disposition = "server-error"
-		case readErr != nil:
-			disposition = "request-body-error"
-		}
-		recorder.RecordRequest(context.WithoutCancel(ctx), webapp.RequestRecord{
+		recorder.RecordRequest(context.WithoutCancel(ctx), &webapp.RequestRecord{
 			TS: time.Now().UTC(), Protocol: protocol, RemoteAddr: r.RemoteAddr,
 			LocalAddr: localAddrFromRequest(r), Port: s.Port, Method: r.Method,
 			Target: r.URL.RequestURI(), Host: r.Host, UserAgent: r.UserAgent(),
 			Headers: headers, Body: append([]byte{}, body...), BodyBytes: int64(len(body)),
 			BodyComplete: readErr == nil, Status: audit.status, ResponseBytes: int64(audit.bodyBytes),
 			ResponseHeaders: audit.headers, ResponsePreview: audit.preview,
-			Disposition: disposition, SessionSID: sessionSID,
+			Disposition: requestDisposition(sessionSID, audit.status, readErr), SessionSID: sessionSID,
 		})
 	}
 	if tripped {

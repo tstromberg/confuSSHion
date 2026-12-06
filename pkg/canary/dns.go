@@ -368,8 +368,8 @@ func addRegionalLinuxDNSDecoys(dst map[string]*vfs.Node, persona, domain string)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/home/ops/.ssh/config", "ops", "ops", 0o600, cfg)
 		putText(dst, "/home/ops/scripts/archive-sync.sh", "ops", "ops", 0o755, fmt.Sprintf(
-			"#!/bin/sh\n# 평양 중앙보관소 자료기지 동기화\n"+
-				"scp /var/backups/kccdb-*.sql.gz backup@%s:/srv/archive/pyongyang-srv01/\n",
+			"#!/bin/sh\n# 개성 지사보관소 자료기지 동기화\n"+
+				"scp /var/backups/kccdb-*.sql.gz backup@%s:/srv/archive/kaesong-srv01/\n",
 			dnsHost(domain, "kcc-archive", "redstar"),
 		))
 	default:

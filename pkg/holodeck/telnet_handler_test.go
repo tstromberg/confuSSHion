@@ -448,7 +448,7 @@ func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
 	mustWriteStr(t, cliConn, "pi\r\n")
 	readUntil(t, cliConn, "Password: ")
 	mustWriteStr(t, cliConn, "raspberry\r\n")
-	welcome := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	welcome := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
 	lastIdx := strings.Index(welcome, "Last login:")
 	motdIdx := strings.Index(welcome, "조선콤퓨터쎈터")
 	if lastIdx < 0 || motdIdx < 0 || lastIdx > motdIdx {
@@ -456,26 +456,26 @@ func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
 	}
 
 	mustWriteStr(t, cliConn, "/bin/busybox not_a_real_applet_xyz 2>&1\r\n")
-	busyOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	busyOut := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
 	if !strings.Contains(busyOut, "-bash: /bin/busybox: No such file or directory") {
 		t.Errorf("expected -bash: prefix for /bin/busybox, got %q", busyOut)
 	}
 
 	mustWriteStr(t, cliConn, "./ 2>&1\r\n")
-	dotOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
+	dotOut := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
 	if !strings.Contains(dotOut, "-bash: ./: Is a directory") {
 		t.Errorf("expected -bash: prefix for ./, got %q", dotOut)
 	}
 
 	mustWriteStr(t, cliConn, "uname -a 2>&1\r\n")
-	unameOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
-	if !strings.Contains(unameOut, "x86_64 x86_64 x86_64 GNU/Linux") {
-		t.Errorf("expected EL6 uname -a with triple x86_64, got %q", unameOut)
+	unameOut := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
+	if !strings.Contains(unameOut, "i686 i686 i386 GNU/Linux") {
+		t.Errorf("expected EL6 uname -a with i686 i686 i386, got %q", unameOut)
 	}
 
 	mustWriteStr(t, cliConn, "ls / 2>&1\r\n")
-	lsOut := readUntil(t, cliConn, "[pi@pyongyang-srv01 ~]$ ")
-	for _, want := range []string{"lib", "lib64", "lost+found", "media", "mnt"} {
+	lsOut := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
+	for _, want := range []string{"lib", "lost+found", "media", "mnt"} {
 		if !strings.Contains(lsOut, want) {
 			t.Errorf("ls / missing %q in %q", want, lsOut)
 		}

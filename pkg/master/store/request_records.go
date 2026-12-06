@@ -31,10 +31,10 @@ type RequestAuditReport struct {
 	GeneratedAt time.Time              `json:"generated_at"`
 	Since       time.Time              `json:"since"`
 	Until       time.Time              `json:"until"`
+	Requests    []ingest.RequestRecord `json:"requests"`
 	Total       int                    `json:"total"`
 	Limit       int                    `json:"limit"`
 	Offset      int                    `json:"offset"`
-	Requests    []ingest.RequestRecord `json:"requests"`
 }
 
 // IngestRequestBatch stores requests with sensor-local IDs for replay-safe
@@ -122,7 +122,8 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 	}
 	if v := strings.TrimSpace(filter.Query); v != "" {
 		like := "%" + v + "%"
-		add("(target LIKE ? OR host LIKE ? OR user_agent LIKE ? OR headers_json LIKE ? OR CAST(body AS TEXT) LIKE ? OR response_headers LIKE ? OR response_preview LIKE ?)", like)
+		add("(target LIKE ? OR host LIKE ? OR user_agent LIKE ? OR headers_json LIKE ? OR "+
+			"CAST(body AS TEXT) LIKE ? OR response_headers LIKE ? OR response_preview LIKE ?)", like)
 		args = append(args, like, like, like, like, like, like)
 	}
 	clause := strings.Join(where, " AND ")
@@ -131,12 +132,14 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 		return nil, fmt.Errorf("count request records: %w", err)
 	}
 	pageArgs := append(append([]any(nil), args...), filter.Limit, filter.Offset)
-	rows, err := s.db.QueryContext(ctx, `
+	//nolint:gosec // G202: clause joins fixed fragments; values are bound parameters
+	pageQ := `
 		SELECT local_id, ts, sensor, protocol, env, hostname, os, arch,
 		       remote_addr, remote_ip, local_addr, port, method, target, host,
 		       user_agent, headers_json, body, body_bytes, body_complete, status,
 		       response_bytes, response_headers, response_preview, disposition, session_sid
-		FROM request_records WHERE `+clause+` ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`, pageArgs...)
+		FROM request_records WHERE ` + clause + ` ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`
+	rows, err := s.db.QueryContext(ctx, pageQ, pageArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query request records: %w", err)
 	}
@@ -151,12 +154,13 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 		var ts int64
 		var headers string
 		var complete int
-		if err := rows.Scan(&rec.LocalID, &ts, &rec.Sensor, &rec.Protocol, &rec.Env,
+		err := rows.Scan(&rec.LocalID, &ts, &rec.Sensor, &rec.Protocol, &rec.Env,
 			&rec.Hostname, &rec.OS, &rec.Arch, &rec.RemoteAddr, &rec.RemoteIP,
 			&rec.LocalAddr, &rec.Port, &rec.Method, &rec.Target, &rec.Host,
 			&rec.UserAgent, &headers, &rec.Body, &rec.BodyBytes, &complete,
 			&rec.Status, &rec.ResponseBytes, &rec.ResponseHeaders, &rec.ResponsePreview, &rec.Disposition,
-			&rec.SessionSID); err != nil {
+			&rec.SessionSID)
+		if err != nil {
 			return nil, fmt.Errorf("scan request record: %w", err)
 		}
 		rec.TS = time.Unix(0, ts).UTC()

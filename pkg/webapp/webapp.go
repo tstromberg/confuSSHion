@@ -51,9 +51,10 @@ type Runner func(method, user, cmd string) (stdout, stderr string)
 
 // Result includes the exit status of a command simulated by the sensor.
 type Result struct {
-	Stdout, Stderr string
-	ExitCode       int
-	SID            string
+	Stdout   string
+	Stderr   string
+	SID      string
+	ExitCode int
 }
 
 // RequestRecord describes one HTTP or Docker API request independently of any
@@ -61,30 +62,30 @@ type Result struct {
 // an attack session.
 type RequestRecord struct {
 	TS              time.Time
-	Protocol        string
-	RemoteAddr      string
+	Headers         http.Header
 	LocalAddr       string
-	Port            int
+	ResponseHeaders string
+	RemoteAddr      string
 	Method          string
 	Target          string
 	Host            string
 	UserAgent       string
-	Headers         http.Header
+	Protocol        string
+	SessionSID      string
+	Disposition     string
+	ResponsePreview string
 	Body            []byte
+	Port            int
+	ResponseBytes   int64
+	Status          int
 	BodyBytes       int64
 	BodyComplete    bool
-	Status          int
-	ResponseBytes   int64
-	ResponseHeaders string
-	ResponsePreview string
-	Disposition     string
-	SessionSID      string
 }
 
 // RequestRecorder persists all handled requests, including probes that do not
 // create attack sessions.
 type RequestRecorder interface {
-	RecordRequest(context.Context, RequestRecord)
+	RecordRequest(ctx context.Context, rec *RequestRecord)
 }
 
 // ProtocolNamer lets an application distinguish a protocol carried over HTTP,
@@ -93,8 +94,10 @@ type ProtocolNamer interface {
 	RequestProtocol() string
 }
 
-type resultRunnerKey struct{}
-type submissionRecorderKey struct{}
+type (
+	resultRunnerKey       struct{}
+	submissionRecorderKey struct{}
+)
 
 // WithResultRunner lets handlers that report exit status use the same
 // recording path as handlers that only consume stdout and stderr.
@@ -102,6 +105,8 @@ func WithResultRunner(r *http.Request, run func(string, string, string) Result) 
 	return r.WithContext(context.WithValue(r.Context(), resultRunnerKey{}, run))
 }
 
+// RunResult runs cmd through the request's result runner, or through fallback
+// when the request carries none, which yields no exit status.
 func RunResult(r *http.Request, fallback Runner, method, user, cmd string) Result {
 	if run, ok := r.Context().Value(resultRunnerKey{}).(func(string, string, string) Result); ok {
 		return run(method, user, cmd)
@@ -113,6 +118,8 @@ func RunResult(r *http.Request, fallback Runner, method, user, cmd string) Resul
 	return Result{Stdout: stdout, Stderr: stderr}
 }
 
+// WithSubmissionRecorder lets handlers record a staged command without
+// running it; see RecordSubmission.
 func WithSubmissionRecorder(r *http.Request, record func(string, string, string)) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), submissionRecorderKey{}, record))
 }
@@ -250,7 +257,7 @@ type Listener struct {
 // alone, as CGI programs split them, so a value keeps any ";" in it, which
 // net/url's parser would drop along with the whole pair.
 func FormValue(r *http.Request, body []byte, keys ...string) string {
-	kind, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	kind, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type")) //nolint:errcheck // an unparsable type reads as URL-encoded
 	if kind == "multipart/form-data" {
 		values := map[string]string{}
 		reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])

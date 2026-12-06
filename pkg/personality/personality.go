@@ -47,9 +47,13 @@ func New(nc NodeConfig) Personality {
 		return &HPUX{NodeConfig: nc}
 	case "hurd":
 		return &Hurd{NodeConfig: nc}
-	case "irix":
+	case "macos", "mac", "osx", "darwin":
+		return &Workstation{NodeConfig: nc, Kind: "macos"}
+	case "rhapsody", "rhapsodyos", "rhapsody-dr2":
+		return &Workstation{NodeConfig: nc, Kind: "rhapsody"}
+	case "irix", "irix65", "sgi":
 		return &IRIX{NodeConfig: nc}
-	case "nextstep":
+	case "nextstep", "next", "nextstep33":
 		return &NeXTStep{NodeConfig: nc}
 	case "netbsd", "netbsd-vax":
 		return &NetBSD{NodeConfig: nc}
@@ -61,7 +65,7 @@ func New(nc NodeConfig) Personality {
 		return &OpenSUSE{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
-	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
 		return &RedStar{NodeConfig: nc}
 	case "rhel":
 		return &RHEL{NodeConfig: nc}

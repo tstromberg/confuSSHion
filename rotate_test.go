@@ -324,3 +324,27 @@ func TestLiveRotationToSolarisDropsStaleHostKeys(t *testing.T) {
 		t.Errorf("solaris11 banner = %q, want %q", got, solaris11.DefaultSSHBanner)
 	}
 }
+
+func TestWorkstationStartupAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name, alias string
+		telnet      bool
+	}{{"macos", "osx", false}, {"rhapsody", "rhapsodyos", true}, {"nextstep", "nextstep33", true}, {"irix", "sgi", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !isValidPersona(tc.name) || canonicalPersona(tc.alias) != tc.name {
+				t.Fatal("missing rotation registration")
+			}
+			p, err := loadSyntheticPersona(tc.alias, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p == nil || p.Info().Name != tc.name || p.Info().SupportsTelnet() != tc.telnet {
+				t.Fatalf("startup returned %#v", p)
+			}
+			legacy := personality.New(personality.NodeConfig{OS: tc.name})
+			if legacy == nil || legacy.Arch() != p.Info().Arch || legacy.Hostname() != p.Info().Hostname {
+				t.Fatalf("legacy metadata diverges for %s", tc.name)
+			}
+		})
+	}
+}

@@ -128,7 +128,7 @@ func (b *pgBackend) request(stmt string) holodeck.ExecRequest {
 func (b *pgBackend) Run(stmt, cmd string) (stdout string, code int) {
 	req := b.request(stmt)
 	req.HTTPExchange, req.Cmd = stmt, cmd
-	res := b.h.Exec(b.ctx, req)
+	res := b.h.Exec(b.ctx, &req)
 	return res.Stdout, res.ExitCode
 }
 
@@ -155,7 +155,7 @@ func (b *pgBackend) flush(ctx context.Context) {
 	}
 	req := b.request(first)
 	req.HTTPExchange = transcript
-	b.h.Exec(context.WithoutCancel(ctx), req)
+	b.h.Exec(context.WithoutCancel(ctx), &req)
 }
 
 func (b *pgBackend) ReadFile(p string) ([]byte, error) {

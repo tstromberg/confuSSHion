@@ -79,6 +79,8 @@ func ForDist(dist string) *Spec {
 		return Plan9
 	case "inferno", "inferno-os", "lucent", "styx":
 		return Inferno
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
+		return RedStar
 	default:
 		return nil
 	}

@@ -52,12 +52,12 @@ type App struct { //nolint:govet // Install leads, as embedded fields should
 
 type execution struct {
 	created   time.Time
+	outputs   map[string]any
 	id        string
 	namespace string
 	flowID    string
 	output    string
 	taskID    string
-	outputs   map[string]any
 	exitCode  int
 }
 

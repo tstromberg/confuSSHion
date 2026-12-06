@@ -126,7 +126,7 @@ var (
 )
 
 func h2ValidateMessage(db string) string {
-	base := strings.SplitN(db, ";", 2)[0]
+	base, _, _ := strings.Cut(db, ";")
 	lowerBase := strings.ToLower(strings.TrimSpace(base))
 	accessible := strings.HasPrefix(lowerBase, "mem:") || strings.Contains(lowerBase, "sample-database.db")
 	if !accessible {

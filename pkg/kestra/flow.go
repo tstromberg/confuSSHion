@@ -7,10 +7,10 @@ import (
 )
 
 type flowDef struct {
+	Python      *pythonTask
 	Namespace   string
 	ID          string
 	Cmd         string
-	Python      *pythonTask
 	HasTriggers bool
 }
 
@@ -67,12 +67,9 @@ func parseFlowJSON(body []byte) (flowDef, bool) {
 	}
 	if tasks, ok := doc["tasks"].([]any); ok {
 		for _, value := range tasks {
-			task, _ := value.(map[string]any)
-			kind, _ := task["type"].(string)
-			if isPythonTask(kind) {
-				id, _ := task["id"].(string)
-				script, _ := task["script"].(string)
-				out.Python = &pythonTask{id: id, script: script}
+			task, ok := value.(map[string]any)
+			if ok && isPythonTask(stringField(task, "type")) {
+				out.Python = &pythonTask{id: stringField(task, "id"), script: stringField(task, "script")}
 				return out, true
 			}
 		}
@@ -81,6 +78,14 @@ func parseFlowJSON(body []byte) (flowDef, bool) {
 	collectJSONCommands(doc, &cmds)
 	out.Cmd = strings.TrimSpace(strings.Join(cmds, "\n"))
 	return out, true
+}
+
+// stringField returns m[key] if it is a string, and "" otherwise.
+func stringField(m map[string]any, key string) string {
+	if s, ok := m[key].(string); ok {
+		return s
+	}
+	return ""
 }
 
 func collectJSONCommands(v any, cmds *[]string) {

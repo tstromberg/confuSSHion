@@ -44,6 +44,9 @@ func TestNetlinkGPONPersona(t *testing.T) {
 		{"id", "uid=0(root)"},
 		{"ping -c 1 127.0.0.1", "0% packet loss"},
 		{"which sh", "/bin/sh"},
+		// /dev/null must be a device: redirecting into it must not create a
+		// readable file in the session overlay.
+		{"true </dev/null; echo leak >/dev/null; cat /dev/null | wc -c; echo ok", "0\nok\n"},
 	}
 	for _, tc := range cases {
 		out.Reset()

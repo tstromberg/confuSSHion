@@ -1088,10 +1088,10 @@ type lsItem struct {
 }
 
 type lsOpts struct {
-	showAll   bool
-	almostAll bool
-	longFmt   bool
-	human     bool
+	showAll    bool
+	almostAll  bool
+	longFmt    bool
+	human      bool
 	dirOnly    bool
 	reverse    bool
 	byTime     bool

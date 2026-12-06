@@ -2,6 +2,7 @@ package redstar
 
 import (
 	"context"
+	"io"
 	"net"
 	"path"
 	"slices"
@@ -109,7 +110,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
 
 	// Admin & transfers.
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
+	reg(cmdSshd, "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
+	reg(cmdCrontab, "/usr/bin/crontab", "/bin/crontab")
 	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond")
 	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
@@ -229,13 +231,13 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 		parts = append(parts, kernelVersion)
 	}
 	if showM {
-		parts = append(parts, "x86_64")
+		parts = append(parts, "i686")
 	}
 	if showP {
-		parts = append(parts, "x86_64")
+		parts = append(parts, "i686")
 	}
 	if showI {
-		parts = append(parts, "x86_64")
+		parts = append(parts, "i386")
 	}
 	if showO {
 		parts = append(parts, "GNU/Linux")
@@ -244,7 +246,7 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func cmdArch(_ context.Context, p *shell.Proc) int   { p.Printf("x86_64\n"); return 0 }
+func cmdArch(_ context.Context, p *shell.Proc) int   { p.Printf("i686\n"); return 0 }
 func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("030a0f4c\n"); return 0 }
 func cmdNproc(_ context.Context, p *shell.Proc) int  { p.Printf("%d\n", cpuLogicalCPUs); return 0 }
 
@@ -284,7 +286,7 @@ func cmdDate(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	p.Printf("Architecture:          x86_64\n")
+	p.Printf("Architecture:          i686\n")
 	p.Printf("CPU op-mode(s):        32-bit, 64-bit\n")
 	p.Printf("Byte Order:            Little Endian\n")
 	p.Printf("CPU(s):                %d\n", cpuLogicalCPUs)
@@ -574,8 +576,17 @@ func (e *Env) procList(p *shell.Proc) []procRow {
 			stat = "S"
 		default:
 		}
+		vsz := d.VSZKB
+		// A 32-bit i686 Linux process has a 3 GiB user virtual address space limit.
+		if vsz > 2486272 {
+			vsz = 1984512
+		}
+		rss := d.RSSKB
+		if rss > vsz {
+			rss = vsz / 2
+		}
 		rows = append(rows, procRow{
-			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: stat, vsz: d.VSZKB, rss: d.RSSKB, cmd: d.Comm, args: d.Args,
+			pid: d.PID, ppid: d.PPID, user: d.User, tty: "?", stat: stat, vsz: vsz, rss: rss, cmd: d.Comm, args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
@@ -677,8 +688,19 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	if p.Sh.TTY == nil {
+		return 0
+	}
+	from := env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2")
+	if peer, ok := p.Sh.FS.Meta(env.MetaPeer); ok && peer != "" {
+		if host, _, err := net.SplitHostPort(peer); err == nil && host != "" {
+			from = host
+		} else {
+			from = peer
+		}
+	}
 	p.Printf("%-8s pts/0        %s (%s)\n",
-		p.Sh.FS.User, time.Now().In(pyongyangZone).Format("2006-01-02 15:04"), env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"))
+		p.Sh.FS.User, time.Now().In(pyongyangZone).Format("2006-01-02 15:04"), from)
 	return 0
 }
 
@@ -727,42 +749,58 @@ func cmdYum(_ context.Context, p *shell.Proc) int {
 
 func cmdRpm(_ context.Context, p *shell.Proc) int {
 	pkgs := []string{
-		"redstar-release-3.0-1.RSS3.x86_64",
-		"kernel-2.6.32-358.18.1.el6.RSS3.x86_64",
-		"openssh-server-5.3p1-84.1.el6.RSS3.x86_64",
-		"rs-rtscan-3.0.4-2.RSS3.x86_64",
-		"rs-opprc-3.0.2-1.RSS3.x86_64",
-		"rs-scnprc-3.0.2-1.RSS3.x86_64",
-		"rs-rsbav-3.0.1-4.RSS3.x86_64",
+		"redstar-release-server-1.0.0-0.RSS3.noarch",
+		"kernel-2.6.32-201305.RSS3.i686",
+		"glibc-2.12.1.107-20130521.RSS3.i686",
+		"bash-4.1.2-14.RSS3.i686",
+		"coreutils-8.4-19.RSS3.i686",
+		"openssh-server-5.3p1-84.1.RSS3.i686",
+		"intcheck-server-1.0-12.RSS3.i686",
+		"rssmon-0.1-5.RSS3.i686",
+		"sadm-1.0-1.RSS3.i686",
+		"cps-1.1-0.RSS3.i686",
+		"kcj2fsprogs-2.0.0-0.i686",
+		"kdnkit-1.0-1.RSS3.i686",
+		"klocale-1.0.0-kp.RSS3.noarch",
+		"selinux-policy-rss-3.7.19-195.RSS3.noarch",
+		"rs-rtscan-3.0.4-2.RSS3.i686",
+		"rs-opprc-3.0.2-1.RSS3.i686",
+		"rs-scnprc-3.0.2-1.RSS3.i686",
+		"rs-rsbav-3.0.1-4.RSS3.i686",
 		"rs-firewall-3.0.1-2.RSS3.noarch",
 		"naenara-cert-3.0-2.RSS3.noarch",
-		"sogwang-office-common-3.0-5.RSS3.x86_64",
-		"postgresql-server-9.2.24-1.el6.RSS3.x86_64",
-		"httpd-2.2.15-29.el6.RSS3.x86_64",
-		"ntp-4.2.6p5-1.el6.RSS3.x86_64",
-		"rsyslog-5.8.10-6.el6.RSS3.x86_64",
-		"yum-3.2.29-40.el6.RSS3.noarch",
+		"postgresql-server-8.4.13-1.RSS3.i686",
+		"httpd-2.2.15-26.RSS3.i686",
+		"ntp-4.2.4p8-3.RSS3.i686",
+		"rsyslog-5.8.10-6.RSS3.i686",
+		"yum-3.2.29-40.RSS3.noarch",
 	}
-	var query string
+	var queries []string
 	for i := 1; i < len(p.Args); i++ {
+		if p.Args[i] == "--version" {
+			p.Printf("RPM version 4.8.0\n")
+			return 0
+		}
 		if !strings.HasPrefix(p.Args[i], "-") {
-			query = p.Args[i]
-			break
+			queries = append(queries, p.Args[i])
 		}
 	}
-	if query != "" {
-		found := false
-		for _, pkg := range pkgs {
-			if strings.HasPrefix(pkg, query) {
-				p.Printf("%s\n", pkg)
-				found = true
+	if len(queries) > 0 {
+		exitCode := 0
+		for _, query := range queries {
+			found := false
+			for _, pkg := range pkgs {
+				if pkg == query || strings.HasPrefix(pkg, query+"-") {
+					p.Printf("%s\n", pkg)
+					found = true
+				}
+			}
+			if !found {
+				p.Printf("package %s is not installed\n", query)
+				exitCode = 1
 			}
 		}
-		if !found {
-			p.Printf("package %s is not installed\n", query)
-			return 1
-		}
-		return 0
+		return exitCode
 	}
 	for _, pkg := range pkgs {
 		p.Printf("%s\n", pkg)
@@ -777,6 +815,8 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	}
 	svc := p.Args[1]
 	pids := map[string]int{
+		"cps":        792,
+		"intcheckd":  810,
 		"sshd":       1012,
 		"crond":      984,
 		"rsyslog":    612,
@@ -791,7 +831,7 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	}
 	if svc == "--status-all" {
 		for _, name := range []string{
-			"crond", "geoserver", "httpd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd",
+			"cps", "crond", "geoserver", "httpd", "intcheckd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd",
 		} {
 			p.Printf("%s (pid %d) is running...\n", name, pids[name])
 		}
@@ -807,9 +847,11 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdChkconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("geoserver      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+	p.Printf("cps            \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"crond          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+		"geoserver      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"httpd          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+		"intcheckd      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"iptables       \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"metabase       \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"ntpd           \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
@@ -941,7 +983,8 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		if len(prog) > 18-len(strconv.Itoa(l.Daemon.PID)) {
 			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
 		}
-		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
+		// RHEL 6 net-tools 1.60 prints "tcp" for both IPv4 and IPv6 sockets.
+		p.Printf("tcp        0      0 %-23s %-23s LISTEN      %d/%s\n", addr, foreign, l.Daemon.PID, prog)
 	}
 	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED 1440/sshd\n",
 		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2")+":51420")
@@ -1002,9 +1045,98 @@ func cmdPower(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
-	if e.OnOutbound != nil {
-		e.OnOutbound(path.Base(p.Args[0]), p.Args[1:])
+	name := path.Base(p.Args[0])
+	if name == "ssh" && slices.Contains(p.Args[1:], "-V") {
+		p.Errorf("OpenSSH_5.3p1, OpenSSL 1.0.0-fips 29 Mar 2010")
+		return 0
 	}
-	p.Errorf("%s: connect to host: Network is unreachable", path.Base(p.Args[0]))
+	if e.OnOutbound != nil {
+		e.OnOutbound(name, p.Args[1:])
+	}
+	p.Errorf("%s: connect to host: Network is unreachable", name)
 	return 1
+}
+
+func cmdSshd(_ context.Context, p *shell.Proc) int {
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "-V":
+			p.Errorf("OpenSSH_5.3p1, OpenSSL 1.0.0-fips 29 Mar 2010")
+			return 0
+		case "-t":
+			return 0
+		case "-T":
+			p.Printf("port 22\naddressfamily any\nlistenaddress 0.0.0.0:22\n" +
+				"permitrootlogin yes\npasswordauthentication yes\npubkeyauthentication yes\n" +
+				"usepam yes\nx11forwarding no\nprintmotd yes\n")
+			return 0
+		}
+	}
+	if p.Sh.FS.User != "root" {
+		p.Errorf("sshd re-exec requires execution with an absolute path")
+		return 1
+	}
+	p.Errorf("sshd: no hostkeys available -- exiting.")
+	return 1
+}
+
+// cmdCrontab implements RHEL 6 / cronie crontab(1), which stores per-user
+// crontabs directly under /var/spool/cron/<user>.
+func cmdCrontab(_ context.Context, p *shell.Proc) int {
+	user := p.Sh.FS.User
+	args := p.Args[1:]
+	if len(args) >= 2 && args[0] == "-u" {
+		if p.Sh.FS.User != "root" && args[1] != p.Sh.FS.User {
+			p.Errorf("must be privileged to use -u")
+			return 1
+		}
+		user = args[1]
+		args = args[2:]
+	}
+	cronDir := "/var/spool/cron"
+	cronPath := cronDir + "/" + user
+	if len(args) == 0 {
+		if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
+			p.Errorf("usage:  crontab [-u user] file\n\tcrontab [-u user] [ -e | -l | -r ]")
+			return 1
+		}
+		args = []string{"-"}
+	}
+	switch args[0] {
+	case "-l":
+		data, err := p.Sh.FS.ReadFile(cronPath)
+		if err != nil {
+			p.Errorf("no crontab for %s", user)
+			return 1
+		}
+		_, _ = p.Stdout.Write(data) //nolint:errcheck // best-effort output
+		return 0
+	case "-r":
+		if err := p.Sh.FS.Remove(cronPath); err != nil {
+			p.Errorf("no crontab for %s", user)
+			return 1
+		}
+		return 0
+	case "-e":
+		p.Errorf("crontab: cannot invoke editor on non-interactive terminal")
+		return 1
+	default:
+		var data []byte
+		var err error
+		if args[0] == "-" {
+			data, err = io.ReadAll(io.LimitReader(p.Stdin, 64<<10))
+		} else {
+			data, err = p.Sh.FS.ReadFile(p.Abs(args[0]))
+		}
+		if err != nil {
+			p.Errorf("crontab: %s: %v", args[0], err)
+			return 1
+		}
+		_ = p.Sh.FS.Mkdir(cronDir, 0o700) //nolint:errcheck // it usually exists; WriteFile reports real failures
+		if err := p.Sh.FS.WriteFile(cronPath, data, 0o600, false); err != nil {
+			p.Errorf("crontab: %s: %v", cronPath, err)
+			return 1
+		}
+		return 0
+	}
 }

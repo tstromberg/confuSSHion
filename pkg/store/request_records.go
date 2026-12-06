@@ -11,31 +11,31 @@ import (
 // RequestRecord is one handled HTTP or Docker API request, stored outside the
 // intrusion-session tables so probes and ordinary enumeration remain visible.
 type RequestRecord struct {
-	ID              int64
 	TS              time.Time
-	Protocol        string
-	Env             string
+	Headers         map[string][]string
+	Target          string
+	Method          string
 	Hostname        string
 	OS              string
 	Arch            string
 	RemoteAddr      string
 	RemoteIP        string
-	LocalAddr       string
-	Port            int
-	Method          string
-	Target          string
-	Host            string
 	UserAgent       string
-	Headers         map[string][]string
-	Body            []byte
-	BodyBytes       int64
-	BodyComplete    bool
-	Status          int
-	ResponseBytes   int64
+	Host            string
 	ResponseHeaders string
+	Env             string
+	SessionSID      string
+	LocalAddr       string
+	Protocol        string
 	ResponsePreview string
 	Disposition     string
-	SessionSID      string
+	Body            []byte
+	Port            int
+	ResponseBytes   int64
+	Status          int
+	BodyBytes       int64
+	ID              int64
+	BodyComplete    bool
 }
 
 // AppendRequestRecord durably stores a request independently of session state.
@@ -99,11 +99,12 @@ func (s *Store) ListUnsyncedRequestRecords(ctx context.Context, limit int) ([]Re
 		var ts int64
 		var headers string
 		var complete int
-		if err := rows.Scan(&rec.ID, &ts, &rec.Protocol, &rec.Env, &rec.Hostname, &rec.OS,
+		err := rows.Scan(&rec.ID, &ts, &rec.Protocol, &rec.Env, &rec.Hostname, &rec.OS,
 			&rec.Arch, &rec.RemoteAddr, &rec.RemoteIP, &rec.LocalAddr, &rec.Port,
 			&rec.Method, &rec.Target, &rec.Host, &rec.UserAgent, &headers, &rec.Body,
 			&rec.BodyBytes, &complete, &rec.Status, &rec.ResponseBytes,
-			&rec.ResponseHeaders, &rec.ResponsePreview, &rec.Disposition, &rec.SessionSID); err != nil {
+			&rec.ResponseHeaders, &rec.ResponsePreview, &rec.Disposition, &rec.SessionSID)
+		if err != nil {
 			return nil, fmt.Errorf("scan request record: %w", err)
 		}
 		rec.TS = time.Unix(0, ts).UTC()

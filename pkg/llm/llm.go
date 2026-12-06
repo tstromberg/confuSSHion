@@ -214,9 +214,9 @@ func readChatStream(body io.Reader) (string, error) {
 		var chunk struct {
 			Error   *struct{ Message string } `json:"error"`
 			Choices []struct {
-				Index        int     `json:"index"`
 				Delta        message `json:"delta"`
 				FinishReason string  `json:"finish_reason"`
+				Index        int     `json:"index"`
 			} `json:"choices"`
 		}
 		if err := json.Unmarshal([]byte(event.String()), &chunk); err != nil {

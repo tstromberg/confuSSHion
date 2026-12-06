@@ -203,7 +203,8 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 // webServices maps each web application's rc.d name to its main PID.
 func (e *Env) webServices() map[string]int {
 	return map[string]int{
-		"metabase": e.mb.PID, "geoserver": e.geo.PID, e.next.Name: e.next.PID, "kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
+		"metabase": e.mb.PID, "geoserver": e.geo.PID, e.next.Name: e.next.PID,
+		"kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
 	}
 }
 

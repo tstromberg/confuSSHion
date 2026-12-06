@@ -40,7 +40,7 @@ type request struct {
 }
 
 // RequestProtocol distinguishes Docker Engine API requests from generic HTTP.
-func (a *App) RequestProtocol() string { return "docker" }
+func (*App) RequestProtocol() string { return "docker" }
 
 // Respond answers r as dockerd does, running the commands of containers
 // started and execs run through run.
@@ -77,10 +77,10 @@ func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Resp
 	case p == "/version" && get:
 		return a.json(http.StatusOK, a.version())
 	case p == "/info" && get:
-		rq.record("docker-recon", "")
+		rq.record("docker-recon")
 		return a.json(http.StatusOK, a.info(rq.key))
 	case p == "/containers/json" && get:
-		rq.record("docker-recon", "")
+		rq.record("docker-recon")
 		return rq.listContainers()
 	case p == "/containers/create" && post:
 		return rq.create()
@@ -97,7 +97,7 @@ func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Resp
 	case len(parts) == 3 && parts[0] == "exec" && parts[2] == "json" && get:
 		return rq.execInspect(parts[1])
 	case p == "/images/json" && get:
-		rq.record("docker-recon", "")
+		rq.record("docker-recon")
 		return rq.listImages()
 	case p == "/images/create" && post:
 		return rq.pull()
@@ -145,13 +145,11 @@ func (rq *request) containerAction(id, op string) webapp.Response {
 	}
 }
 
-// record records the request as an intrusion of the given kind, running cmd
-// as root, and returns its output.
-func (rq *request) record(method, cmd string) (stdout, stderr string) {
-	if rq.run == nil {
-		return "", ""
+// record records the request as an intrusion of the given kind.
+func (rq *request) record(method string) {
+	if rq.run != nil {
+		rq.run(method, "root", "")
 	}
-	return rq.run(method, "root", cmd)
 }
 
 // uploadArchive acknowledges receipt. The listener stores an inert sample
@@ -167,7 +165,7 @@ func (rq *request) uploadArchive(id string) webapp.Response {
 	if rq.r.URL.Query().Get("path") == "" || len(rq.body) == 0 {
 		return a.errorf(http.StatusBadRequest, "A destination path and archive body are required")
 	}
-	rq.record("docker-archive", "")
+	rq.record("docker-archive")
 	return webapp.Response{Status: http.StatusOK, Header: a.header("")}
 }
 
@@ -254,7 +252,7 @@ func (rq *request) create() webapp.Response {
 
 	klog.Infof("dockerapi: create from=%s id=%.12s name=%s image=%q privileged=%v network=%s pid=%q binds=%q argv=%q",
 		rq.key, c.id, name, cfg.Image, cfg.HostConfig.Privileged, network, cfg.HostConfig.PidMode, cfg.HostConfig.Binds, argv)
-	submitted, _ := json.Marshal(argv) //nolint:errcheck // argv contains only strings
+	submitted, _ := json.Marshal(argv) //nolint:errcheck,errchkjson // argv contains only strings
 	webapp.RecordSubmission(rq.r, rq.run, "docker-create", "root", string(submitted))
 	return a.json(http.StatusCreated, map[string]any{"Id": c.id, "Warnings": []string{}})
 }
@@ -278,7 +276,7 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 			return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
 		}
 		klog.Infof("dockerapi: start from=%s persona container %s", rq.key, c.name)
-		rq.record("docker-start", "")
+		rq.record("docker-start")
 		return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 	case c.state == stateRunning && !restart:
 		a.mu.Unlock()
@@ -335,7 +333,7 @@ func (rq *request) stop(id, op string) webapp.Response {
 	}
 	a.mu.Unlock()
 	klog.Infof("dockerapi: %s from=%s id=%.12s name=%s", op, rq.key, c.id, c.name)
-	rq.record("docker-"+op, "")
+	rq.record("docker-" + op)
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 }
 
@@ -361,7 +359,7 @@ func (rq *request) remove(id string) webapp.Response {
 	}
 	a.mu.Unlock()
 	klog.Infof("dockerapi: remove from=%s id=%.12s name=%s", rq.key, c.id, c.name)
-	rq.record("docker-remove", "")
+	rq.record("docker-remove")
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 }
 
@@ -511,7 +509,7 @@ func (rq *request) execCreate(id string) webapp.Response {
 	cl.execs[ex.id] = ex
 	a.mu.Unlock()
 	klog.Infof("dockerapi: exec create from=%s container=%.12s exec=%.12s argv=%q", rq.key, c.id, ex.id, []string(cfg.Cmd))
-	submitted, _ := json.Marshal(cfg.Cmd) //nolint:errcheck // argv contains only strings
+	submitted, _ := json.Marshal(cfg.Cmd) //nolint:errcheck,errchkjson // argv contains only strings
 	webapp.RecordSubmission(rq.r, rq.run, "docker-exec-create", "root", string(submitted))
 	return a.json(http.StatusCreated, map[string]string{"Id": ex.id})
 }
@@ -637,7 +635,7 @@ func (rq *request) pull() webapp.Response {
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: pull from=%s image=%q present=%v", rq.key, ref, have)
-	rq.record("docker-pull", "")
+	rq.record("docker-pull")
 	type progress struct {
 		Status         string    `json:"status"`
 		ProgressDetail *struct{} `json:"progressDetail,omitempty"`

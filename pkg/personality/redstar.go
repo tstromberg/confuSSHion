@@ -1,6 +1,6 @@
 package personality
 
-// RedStar represents a North Korean Red Star OS 3.0 Server ("Pyongyang") personality.
+// RedStar represents a North Korean Red Star OS 3.0 Server ("Kaesong") personality.
 type RedStar struct {
 	NodeConfig NodeConfig
 }
@@ -28,5 +28,5 @@ func (p RedStar) Hostname() string {
 	if p.NodeConfig.Hostname != "" {
 		return p.NodeConfig.Hostname
 	}
-	return "pyongyang-srv01"
+	return "kaesong-srv01"
 }

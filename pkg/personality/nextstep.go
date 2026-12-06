@@ -1,40 +1,13 @@
 package personality
 
-import "fmt"
+// NeXTStep describes the same NeXTstation as the native personality.
+type NeXTStep struct{ NodeConfig NodeConfig }
 
-type NeXTStep struct {
-	NodeConfig NodeConfig
+func (p NeXTStep) workstation() Workstation {
+	return Workstation{NodeConfig: p.NodeConfig, Kind: "nextstep"}
 }
-
-func (NeXTStep) Name() string {
-	return "NeXTStep"
-}
-
-func (NeXTStep) Hints() string {
-	return `This is a machine running the latest patch release of NeXTStep (3.3)
-- This machine is an NeXTStation Color
-- Use ksh shell conventions,
-- This system only has programs that are documented to come with NeXTStep. If it doesn't have an NeXTStep manpage, it doesn't exist on this system.
-- The curl command is not available on this system.
-- The perl command is preinstalled on this system. It understands perl 4 syntax only.
-- Make sure that "cd /etc" works and does not return an error message.
-`
-}
-
-func (p NeXTStep) ShellPrompt() string {
-	return fmt.Sprintf("%s $ ", p.Hostname())
-}
-
-func (p NeXTStep) Arch() string {
-	if p.NodeConfig.Arch != "" {
-		return p.NodeConfig.Arch
-	}
-	return "m68k"
-}
-
-func (p NeXTStep) Hostname() string {
-	if p.NodeConfig.Hostname != "" {
-		return p.NodeConfig.Hostname
-	}
-	return "slab"
-}
+func (p NeXTStep) Name() string        { return p.workstation().Name() }
+func (p NeXTStep) Hostname() string    { return p.workstation().Hostname() }
+func (p NeXTStep) Arch() string        { return p.workstation().Arch() }
+func (p NeXTStep) ShellPrompt() string { return p.workstation().ShellPrompt() }
+func (p NeXTStep) Hints() string       { return p.workstation().Hints() }

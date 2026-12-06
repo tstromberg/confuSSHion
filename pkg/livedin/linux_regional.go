@@ -328,13 +328,13 @@ func (s *seeder) seedAstraLogs() {
 
 func (s *seeder) seedRedStar() {
 	s.putFile("/etc/ntp.conf", "root", "root", 0o644, epochInstall,
-		"# 광명망 표준시간 봉사기 (조선콤퓨터쎈터 평양)\ndriftfile /var/lib/ntp/drift\n"+
+		"# 광명망 표준시간 봉사기 (조선콤퓨터쎈터 개성)\ndriftfile /var/lib/ntp/drift\n"+
 			"restrict default kod nomodify notrap nopeer noquery\nserver ntp.kcc.kp iburst\n")
 	s.putFile("/etc/yum.repos.d/redstar-kcc.repo", "root", "root", 0o644, epochInstall,
 		"[redstar-base]\nname=Red Star OS 3.0 Server - Base (KCC)\n"+
-			"baseurl=http://repo.kcc.kp/redstar/3.0/server/x86_64/\nenabled=1\ngpgcheck=1\n\n"+
+			"baseurl=http://repo.kcc.kp/redstar/3.0/server/i386/\nenabled=1\ngpgcheck=1\n\n"+
 			"[redstar-updates]\nname=Red Star OS 3.0 Server - Updates (KCC)\n"+
-			"baseurl=http://repo.kcc.kp/redstar/3.0/updates/x86_64/\nenabled=1\ngpgcheck=1\n")
+			"baseurl=http://repo.kcc.kp/redstar/3.0/updates/i386/\nenabled=1\ngpgcheck=1\n")
 	s.putFile("/etc/sysconfig/iptables", "root", "root", 0o600, epochInstall,
 		"*filter\n:INPUT DROP [0:0]\n:FORWARD DROP [0:0]\n:OUTPUT ACCEPT [0:0]\n"+
 			"-A INPUT -i lo -j ACCEPT\n"+
@@ -350,15 +350,17 @@ func (s *seeder) seedRedStar() {
 			"network --onboot yes --device eth0 --bootproto static --ip "+s.ipv4+" --netmask 255.255.255.0\n"+
 			"timezone --utc Asia/Pyongyang\nselinux --enforcing\nauthconfig --enableshadow --passalgo=sha512\n"+
 			"bootloader --location=mbr --driveorder=sda\n"+
-			"%packages\n@core\n@server-policy\nrs-rtscan\nrs-opprc\nrs-scnprc\nrs-rsbav\npostgresql-server\nhttpd\n%end\n")
+			"%packages\n@core\n@mac\n@web-server\n@postgresql\nintcheck-server\nrssmon\n"+
+			"rs-rtscan\nrs-opprc\nrs-scnprc\nrs-rsbav\npostgresql-server\nhttpd\n%end\n")
 	s.putFile("/root/install.log", "root", "root", 0o644, epochInstall,
-		"Installing redstar-release-3.0-1.RSS3.x86_64\nInstalling kernel-2.6.32-358.18.1.el6.RSS3.x86_64\n"+
-			"Installing rs-rtscan-3.0.4-2.RSS3.x86_64\nInstalling rs-opprc-3.0.2-1.RSS3.x86_64\n"+
-			"Installing rs-scnprc-3.0.2-1.RSS3.x86_64\nInstalling rs-rsbav-3.0.1-4.RSS3.x86_64\n"+
-			"Installing postgresql-server-9.2.24-1.el6.RSS3.x86_64\nInstalling httpd-2.2.15-29.el6.RSS3.x86_64\n"+
+		"Installing redstar-release-server-1.0.0-0.RSS3.noarch\nInstalling kernel-2.6.32-201305.RSS3.i686\n"+
+			"Installing intcheck-server-1.0-12.RSS3.i686\nInstalling rssmon-0.1-5.RSS3.i686\n"+
+			"Installing rs-rtscan-3.0.4-2.RSS3.i686\nInstalling rs-opprc-3.0.2-1.RSS3.i686\n"+
+			"Installing rs-scnprc-3.0.2-1.RSS3.i686\nInstalling rs-rsbav-3.0.1-4.RSS3.i686\n"+
+			"Installing postgresql-server-8.4.13-1.RSS3.i686\nInstalling httpd-2.2.15-26.RSS3.i686\n"+
 			"*** FINISHED INSTALLING PACKAGES ***\n")
 	s.putFile("/var/spool/cron/root", "root", "root", 0o600, epochMaint,
-		"# 평양 중앙봉사기 정기자동작업 ("+s.host+")\n"+
+		"# 개성 지사봉사기 정기자동작업 ("+s.host+")\n"+
 			"0 2 * * * /home/ops/scripts/pg-backup.sh >> /var/log/messages 2>&1\n"+
 			"30 3 * * * /home/ops/scripts/check-rtscan.sh >> /var/log/rtscan.log 2>&1\n")
 	s.putFile("/var/spool/mail/root", "root", "mail", 0o600, epochToday,
@@ -376,13 +378,13 @@ func (s *seeder) seedRedStar() {
 
 func (s *seeder) seedRedStarUsers() {
 	s.putFile("/home/ops/Documents/봉사기-점검일지.txt", "ops", "ops", 0o644, epochRecent,
-		fmt.Sprintf("평양 중앙봉사기 점검일지 (%s) — 주체115년 11월\n"+
+		fmt.Sprintf("개성 지사봉사기 점검일지 (%s) — 주체115년 11월\n"+
 			"- 《붉은별》 3.0 실시간감시(rtscan/opprc/scnprc/rsbav) 정상동작 확인.\n"+
-			"- PostgreSQL 9.2 자료기지(kccdb) 매일 02:00 자동보관 진행 (/var/backups).\n"+
+			"- PostgreSQL 8.4 자료기지(kccdb) 매일 02:00 자동보관 진행 (/var/backups).\n"+
 			"- 외부망 접속 차단 유지 (광명망 10.76.0.0/16 전용).\n", s.host))
 	s.putFile("/home/ops/Documents/광명망-방화벽규정.txt", "ops", "ops", 0o644, epochMaint,
 		"광명망 내부봉사기 보안규정 (조선콤퓨터쎈터)\n"+
-			"1. 모든 문서화일은 opprc 전자표식(KCC-PYONGYANG-SRV01) 정책을 유지할 것.\n"+
+			"1. 모든 문서화일은 opprc 전자표식(KCC-KAESONG-SRV01) 정책을 유지할 것.\n"+
 			"2. 꾸러미 갱신은 내부 저장소(repo.kcc.kp)만 사용할 것.\n"+
 			"3. rtscan 핵심모듈 비활성화 및 해제 엄금.\n"+
 			"4. 원격접속(SSH)은 광명망 관리대역 10.76.0.0/16에서만 허용.\n")
@@ -400,10 +402,10 @@ func (s *seeder) seedRedStarUsers() {
 			"[완료] 퇴직자 rpak 계정 잠금 처리 확인\n")
 	s.putFile("/home/ops/Documents/체계목록.csv", "ops", "ops", 0o644, epochInstall,
 		fmt.Sprintf("봉사기명,IP주소,위치,용도\n"+
-			"%s,%s,평양-KCC-1실,중앙자료봉사기\n"+
-			"kcc-ntp01,10.76.1.10,평양-KCC-1실,표준시간봉사기\n"+
-			"kcc-repo01,10.76.1.20,평양-KCC-2실,꾸러미저장소\n"+
-			"kcc-mail01,10.76.1.25,평양-KCC-2실,내부전자우편봉사기\n", s.host, s.ipv4))
+			"%s,%s,개성-KCC-1실,지사자료봉사기\n"+
+			"kcc-ntp01,10.76.1.10,개성-KCC-1실,표준시간봉사기\n"+
+			"kcc-repo01,10.76.1.20,개성-KCC-2실,꾸러미저장소\n"+
+			"kcc-mail01,10.76.1.25,개성-KCC-2실,내부전자우편봉사기\n", s.host, s.ipv4))
 	s.putFile("/home/ops/scripts/pg-backup.sh", "ops", "ops", 0o755, epochMaint,
 		"#!/bin/sh\n# 매일 자료기지(kccdb) 보관 지령문\nset -e\n"+
 			"pg_dump -U postgres kccdb | gzip > /var/backups/kccdb-$(date +%Y%m%d).sql.gz\n")
@@ -411,7 +413,7 @@ func (s *seeder) seedRedStarUsers() {
 		"#!/bin/sh\n# 《붉은별》3.0 감시체계 및 표준시간 점검 지령문\n"+
 			"/usr/sbin/rtscan-ctl\n/sbin/service opprc status\n/sbin/service rsbav status\n/usr/bin/ntpstat\n")
 
-	const rsBashrc = "# .bashrc — 《붉은별》봉사용체계 3.0판\nif [ -f /etc/bashrc ]; then\n\t. /etc/bashrc\nfi\n" +
+	const rsBashrc = "# .bashrc — 《붉은별》봉사기용체계 3.0(갱신판 1)\nif [ -f /etc/bashrc ]; then\n\t. /etc/bashrc\nfi\n" +
 		"export LANG=ko_KP.UTF-8\nalias ll='ls -l --color=auto'\n"
 	const rsProfile = "# .bash_profile\nif [ -f ~/.bashrc ]; then\n\t. ~/.bashrc\nfi\nPATH=$PATH:$HOME/bin\nexport PATH\n"
 	for _, u := range []struct{ home, user, group string }{
@@ -491,10 +493,10 @@ func (s *seeder) seedRedStarDotfiles(home, owner, group string) {
 func (s *seeder) seedRedStarLogs() {
 	ts := formatLogTime(s.mtime(epochToday), false)
 	s.putFile("/var/log/rtscan.log", "root", "root", 0o640, epochToday,
-		fmt.Sprintf("%s %s opprc[824]: watermark verified on /home/ops/Documents/봉사기-점검일지.txt tag=KCC-PYONGYANG-SRV01\n"+
+		fmt.Sprintf("%s %s opprc[824]: watermark verified on /home/ops/Documents/봉사기-점검일지.txt tag=KCC-KAESONG-SRV01\n"+
 			"%s %s rsbav[876]: daily scan complete (0 threats, db=KCC-20261115)\n", ts, s.host, ts, s.host))
 	s.putFile("/var/log/opprc.log", "root", "root", 0o640, epochToday,
-		fmt.Sprintf("%s %s opprc[824]: policy=ENFORCE device=/dev/res tag=KCC-PYONGYANG-SRV01 checked=142\n", ts, s.host))
+		fmt.Sprintf("%s %s opprc[824]: policy=ENFORCE device=/dev/res tag=KCC-KAESONG-SRV01 checked=142\n", ts, s.host))
 	s.putFile("/var/log/rsbav.log", "root", "root", 0o640, epochToday,
 		fmt.Sprintf("%s %s rsbav[876]: signature db KCC-20261115 verified via repo.kcc.kp; scanned 18420 files, 0 infected\n", ts, s.host))
 	s.putFile("/var/log/audit/audit.log", "root", "root", 0o600, epochToday,
@@ -508,7 +510,7 @@ func (s *seeder) seedRedStarLogs() {
 			"%s %s ntpd[932]: synchronized to 10.76.1.10, stratum 1\n", ts, s.host, ts, s.host))
 	s.putSynthetic("/var/log/messages-20261122.gz", "root", "root", 0o600, epochRecent, magicGzip, 22*1024, 54*1024)
 	s.putFile("/var/log/yum.log", "root", "root", 0o600, epochMaint,
-		"Nov 04 03:12:08 Updated: rs-rsbav-3.0.1-4.RSS3.x86_64\n"+
+		"Nov 04 03:12:08 Updated: rs-rsbav-3.0.1-4.RSS3.i686\n"+
 			"Nov 04 03:12:19 Updated: naenara-cert-3.0-2.RSS3.noarch\n")
 	s.putSynthetic("/var/backups/kccdb-20261128.sql.gz", "postgres", "postgres", 0o640, epochRecent, magicGzip, 96*1024, 240*1024)
 	s.putSynthetic("/var/backups/kccdb-20261204.sql.gz", "postgres", "postgres", 0o640, epochToday, magicGzip, 104*1024, 256*1024)

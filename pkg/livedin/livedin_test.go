@@ -711,7 +711,7 @@ func TestAstraAndRedStarRegionalAuthenticity(t *testing.T) {
 	rFS := &vfs.FS{Base: SeedBaseAt(rEnv.Info(), refNow), Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
 
 	rtLog, err := rFS.ReadFile("/var/log/rtscan.log")
-	if err != nil || !strings.Contains(string(rtLog), "kcc-node-07") || strings.Contains(string(rtLog), "pyongyang-srv01") {
+	if err != nil || !strings.Contains(string(rtLog), "kcc-node-07") || strings.Contains(string(rtLog), "kaesong-srv01") {
 		t.Errorf("redstar /var/log/rtscan.log err=%v content=%q, want hostname kcc-node-07", err, string(rtLog))
 	}
 	fwDoc, err := rFS.ReadFile("/home/ops/Documents/광명망-방화벽규정.txt")

@@ -31,10 +31,10 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.pg = pgsql.New(&pgsql.Install{
 		Started:  pgStarted,
 		Hostname: e.Config.Hostname,
-		Version: "PostgreSQL 9.2.24 on x86_64-redstar-linux-gnu, " +
-			"compiled by gcc (GCC) 4.4.7 20120313 (Red Star 4.4.7-3), 64-bit",
-		ServerVersion: "9.2.24",
-		Major:         9,
+		Version: "PostgreSQL 8.4.13 on i686-redstar-linux-gnu, " +
+			"compiled by GCC gcc (GCC) 4.4.7 20120313 (Red Star 4.4.7-3), 32-bit",
+		ServerVersion: "8.4.13",
+		Major:         8,
 		Bin:           "/usr/bin",
 		DataDir:       "/var/lib/pgsql/data",
 		SocketDir:     "/tmp",
@@ -63,7 +63,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		JavaLink: "/usr/bin/java",
 		JavaVersion: "openjdk version \"11.0.21\" 2023-10-17\n" +
 			"OpenJDK Runtime Environment (build 11.0.21+9)\n" +
-			"OpenJDK 64-Bit Server VM (build 11.0.21+9, mixed mode, sharing)",
+			"OpenJDK Server VM (build 11.0.21+9, mixed mode, sharing)",
 		ConfigFile: "/etc/sysconfig/metabase",
 		LogFile:    "/var/log/metabase.log",
 		PID:        1112,
@@ -79,12 +79,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	delete(nodes, "/etc/systemd/system/geoserver.service")
 	delete(nodes, "/etc/systemd/system/multi-user.target.wants/geoserver.service")
 	geoFiles := webapp.Files{Nodes: nodes, Owner: "root", Group: "root", MTime: installed}
-	geoFiles.File("/etc/init.d/geoserver", "root", "root", 0o755,
+	geoFiles.File("/etc/rc.d/init.d/geoserver", "root", "root", 0o755,
 		"#!/bin/sh\n# chkconfig: 2345 60 40\n# description: GeoServer\n"+
 			"case \"$1\" in\nstart) su -s /bin/sh -c 'exec "+e.geo.Daemon().Args+"' "+e.geo.User+
 			" >>/opt/geoserver/geoserver.log 2>&1 & echo $! >/var/run/geoserver.pid ;;\n"+
 			"stop) kill $(cat /var/run/geoserver.pid) ;;\nesac\n")
-	geoFiles.Link("/etc/rc.d/rc3.d/S60geoserver", "/etc/init.d/geoserver")
+	geoFiles.Link("/etc/rc.d/rc3.d/S60geoserver", "../init.d/geoserver")
 
 	mtInstalled := installed.AddDate(0, 0, 12)
 	webapp.AddAccount(nodes, webapp.Account{

@@ -29,6 +29,7 @@ const (
 // allPersonas lists every supported OS personality eligible for random selection
 // and automatic rotation.
 var allPersonas = []string{
+	"macos", "rhapsody", "nextstep", "irix",
 	"solaris11",
 	"debian-riscv",
 	"ubuntu-amd64",
@@ -179,6 +180,15 @@ func rsaSignerFrom(signers []gossh.Signer) gossh.Signer {
 // canonicalPersona maps CLI aliases to their canonical persona name.
 func canonicalPersona(dist string) string {
 	switch dist {
+	case "macos", "mac", "osx", "darwin":
+		return "macos"
+	case "rhapsody", "rhapsodyos", "rhapsody-dr2":
+		return "rhapsody"
+	case "nextstep", "next", "nextstep33":
+		return "nextstep"
+	case "irix", "irix65", "sgi":
+		return "irix"
+
 	case "solaris11", "solaris":
 		return "solaris11"
 	case "debian-riscv", "debian-riscv64", "debianriscv":
@@ -195,7 +205,7 @@ func canonicalPersona(dist string) string {
 		return "almalinux-ua"
 	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
 		return "astra-linux"
-	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "pyongyang":
+	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
 		return "redstar"
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
 		return "openwrt"

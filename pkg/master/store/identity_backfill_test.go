@@ -16,8 +16,11 @@ func TestIdentityBackfillQueuesOnceAndKeepsPublishedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if st != nil {
-			_ = st.Close()
+		if st == nil {
+			return
+		}
+		if err := st.Close(); err != nil {
+			t.Errorf("Close: %v", err)
 		}
 	})
 	now := time.Now().UTC()

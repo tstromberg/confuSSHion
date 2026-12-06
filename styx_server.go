@@ -92,7 +92,7 @@ func serveStyx(ctx context.Context, h *holodeck.Holodeck, nc net.Conn) {
 	if sess.Uname == "" {
 		login = "Tversion " + sess.Version
 	}
-	h.Exec(context.WithoutCancel(ctx), holodeck.ExecRequest{
+	h.Exec(context.WithoutCancel(ctx), &holodeck.ExecRequest{
 		RemoteAddr: remote, LocalAddr: local, User: exp.User, AuthMethod: "styx/" + sess.Uname,
 		ClientVersion: sess.Version, LoginCommand: login, HTTPExchange: sess.Transcript, ExchangeKind: "styx",
 	})
