@@ -43,7 +43,8 @@ const (
 	defaultMAC      = "0c:c4:7a:64:01:18" // Supermicro OUI
 
 	osRelease   = "6.4-RELEASE"
-	kernelIdent = "DragonFly v6.4.0-RELEASE #0: Thu Jan 19 10:14:22 EST 2023     root@www.shiningsilence.com:/usr/obj/home/justin/release/6_4/sys/X86_64_GENERIC"
+	kernelIdent = "DragonFly v6.4.0-RELEASE #0: Thu Jan 19 10:14:22 EST 2023" +
+		"     root@www.shiningsilence.com:/usr/obj/home/justin/release/6_4/sys/X86_64_GENERIC"
 	hwModel     = "Intel(R) Xeon(R) CPU E3-1240 v6 @ 3.70GHz"
 	cpuCores    = 8
 	memTotalMB  = 32768

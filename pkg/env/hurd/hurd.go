@@ -451,14 +451,16 @@ func (e *Env) populateProc(putFile func(string, string, fs.FileMode)) {
 	putFile("/proc/cpuinfo",
 		"processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 15\nmodel\t\t: 4\n"+
 			"model name\t: Intel(R) Pentium(R) 4 CPU 3.00GHz\nstepping\t: 1\ncpu MHz\t\t: 2992.500\n"+
-			"cache size\t: 1024 KB\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 sse3\n", 0o444)
+			"cache size\t: 1024 KB\n"+
+			"flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 sse3\n", 0o444)
 	putFile("/proc/version",
 		"Linux version 2.6.1 (hurd-procfs compat) ("+kernelVersion+")\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*0.94), 0o444)
 	putFile("/proc/loadavg", "0.09 0.07 0.05 1/42 384\n", 0o444)
 	putFile("/proc/meminfo",
 		fmt.Sprintf("MemTotal:        %d kB\nMemFree:         1482400 kB\nMemAvailable:    1684120 kB\n"+
-			"Buffers:           48120 kB\nCached:           246800 kB\nSwapTotal:        524284 kB\nSwapFree:         524284 kB\n", memTotalKB), 0o444)
+			"Buffers:           48120 kB\nCached:           246800 kB\n"+
+			"SwapTotal:        524284 kB\nSwapFree:         524284 kB\n", memTotalKB), 0o444)
 	putFile("/proc/mounts",
 		"/dev/hd0s1 / ext2fs rw 0 0\n"+
 			"none /proc procfs rw 0 0\n"+

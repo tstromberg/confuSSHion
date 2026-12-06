@@ -326,7 +326,8 @@ func cmdPfctl(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-e") {
-		p.Printf("/etc/rc.d/sshd\n/etc/rc.d/pf\n/etc/rc.d/dntpd\n/usr/local/etc/rc.d/postgresql\n/usr/local/etc/rc.d/metabase\n/usr/local/etc/rc.d/apache24\n")
+		p.Printf("/etc/rc.d/sshd\n/etc/rc.d/pf\n/etc/rc.d/dntpd\n" +
+			"/usr/local/etc/rc.d/postgresql\n/usr/local/etc/rc.d/metabase\n/usr/local/etc/rc.d/apache24\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[2] == "status" {
@@ -370,18 +371,20 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && strings.Contains(a, "r") {
-			p.Printf("Routing tables\nInternet:\nDestination        Gateway            Flags      Netif\n")
-			p.Printf("default            %-18s UGSc        igb0\n", e.Config.Gateway)
-			p.Printf("10.74.6.0/24       link#1             UC          igb0\n")
-			p.Printf("127.0.0.1          link#2             UH           lo0\n")
-			return 0
+		if !strings.HasPrefix(a, "-") || !strings.Contains(a, "r") {
+			continue
 		}
+		p.Printf("Routing tables\nInternet:\nDestination        Gateway            Flags      Netif\n")
+		p.Printf("default            %-18s UGSc        igb0\n", e.Config.Gateway)
+		p.Printf("10.74.6.0/24       link#1             UC          igb0\n")
+		p.Printf("127.0.0.1          link#2             UH           lo0\n")
+		return 0
 	}
 	p.Printf("Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
-	for _, l := range webapp.Listeners(e.webDaemons()) {
-		p.Printf("tcp4       0      0  *.%-20d *.*                    LISTEN\n", l.Port)
+	listeners := webapp.Listeners(e.webDaemons())
+	for i := range listeners {
+		p.Printf("tcp4       0      0  *.%-20d *.*                    LISTEN\n", listeners[i].Port)
 	}
 	return 0
 }
@@ -389,7 +392,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
 	p.Printf("root     sshd       712    3 tcp4   *:22                  *:*\n")
-	for _, l := range webapp.Listeners(e.webDaemons()) {
+	listeners := webapp.Listeners(e.webDaemons())
+	for i := range listeners {
+		l := &listeners[i]
 		p.Printf("%-8s %-10s %-5d  6 tcp4   *:%-19d *:*\n", l.Daemon.User, l.Daemon.Comm, l.Daemon.PID, l.Port)
 	}
 	return 0
@@ -408,7 +413,9 @@ func (e *Env) procList(p *shell.Proc) []dflyProc {
 		{"root", "?", "Ss", "cron", "/usr/sbin/cron -s", 640, 1, 8120, 1980},
 		{"root", "?", "Ss", "sshd", "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups", 712, 1, 18420, 6840},
 	}
-	for _, d := range e.webDaemons() {
+	daemons := e.webDaemons()
+	for i := range daemons {
+		d := &daemons[i]
 		rows = append(rows, dflyProc{d.User, "?", "Ss", d.Comm, d.Args, d.PID, d.PPID, d.VSZKB, d.RSSKB})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {

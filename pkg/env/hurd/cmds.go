@@ -57,7 +57,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
 	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
-	reg(unixcmd.Dmesg(e.dmesgLines()), "/usr/bin/dmesg", "/bin/dmesg")
+	reg(unixcmd.Dmesg(dmesgLines()), "/usr/bin/dmesg", "/bin/dmesg")
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
@@ -70,7 +70,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Authentic GNU/Hurd translator & Mach inspection tools.
 	reg(e.cmdShowtrans, "/usr/bin/showtrans", "/bin/showtrans")
-	reg(e.cmdSettrans, "/usr/bin/settrans", "/bin/settrans")
+	reg(cmdSettrans, "/usr/bin/settrans", "/bin/settrans")
 	reg(e.cmdFsysopts, "/usr/bin/fsysopts", "/bin/fsysopts")
 	reg(cmdPortinfo, "/usr/bin/portinfo", "/bin/portinfo")
 	reg(cmdVminfo, "/usr/bin/vminfo", "/bin/vminfo")
@@ -164,7 +164,7 @@ func (e *Env) defaultTranslators() map[string]string {
 	}
 }
 
-func (e *Env) dmesgLines() []string {
+func dmesgLines() []string {
 	return []string{
 		"GNU Mach 1.8+git20240714-up-486",
 		"CPU0: Intel(R) Pentium(R) 4 CPU 3.00GHz (family 15, model 4, stepping 1)",
@@ -180,18 +180,36 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	procs := []unixcmd.Proc{
 		{PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 4120, RSSKB: 1280, CPU: 2 * time.Second, Cmd: "init", Args: "/sbin/init"},
 		{PID: 2, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6840, RSSKB: 2420, CPU: 4 * time.Second, Cmd: "startup", Args: "/hurd/startup"},
-		{PID: 3, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14820, RSSKB: 6420, CPU: 11 * time.Second, Cmd: "ext2fs.static", Args: "/hurd/ext2fs.static --writable /dev/hd0s1"},
+		{
+			PID: 3, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14820, RSSKB: 6420,
+			CPU: 11 * time.Second, Cmd: "ext2fs.static", Args: "/hurd/ext2fs.static --writable /dev/hd0s1",
+		},
 		{PID: 4, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 8240, RSSKB: 2810, CPU: 3 * time.Second, Cmd: "proc", Args: "/hurd/proc"},
 		{PID: 5, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6120, RSSKB: 1840, CPU: time.Second, Cmd: "auth", Args: "/hurd/auth"},
 		{PID: 6, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7420, RSSKB: 2140, CPU: 2 * time.Second, Cmd: "exec", Args: "/hurd/exec"},
-		{PID: 18, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 9840, RSSKB: 3420, CPU: 5 * time.Second, Cmd: "mach-defpager", Args: "/hurd/mach-defpager"},
+		{
+			PID: 18, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 9840, RSSKB: 3420,
+			CPU: 5 * time.Second, Cmd: "mach-defpager", Args: "/hurd/mach-defpager",
+		},
 		{PID: 42, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 18420, RSSKB: 7210, CPU: 7 * time.Second, Cmd: "netdde", Args: "/hurd/netdde"},
-		{PID: 54, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14210, RSSKB: 5120, CPU: 6 * time.Second, Cmd: "pfinet", Args: "/hurd/pfinet --interface=/dev/eth0 --address=" + e.Config.IPv4},
+		{
+			PID: 54, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14210, RSSKB: 5120,
+			CPU: 6 * time.Second, Cmd: "pfinet", Args: "/hurd/pfinet --interface=/dev/eth0 --address=" + e.Config.IPv4,
+		},
 		{PID: 58, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6420, RSSKB: 1920, CPU: time.Second, Cmd: "pflocal", Args: "/hurd/pflocal"},
-		{PID: 64, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7820, RSSKB: 2480, CPU: 2 * time.Second, Cmd: "procfs", Args: "/hurd/procfs -c"},
-		{PID: 192, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 8120, RSSKB: 2640, CPU: time.Second, Cmd: "rsyslogd", Args: "/usr/sbin/rsyslogd"},
+		{
+			PID: 64, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7820, RSSKB: 2480,
+			CPU: 2 * time.Second, Cmd: "procfs", Args: "/hurd/procfs -c",
+		},
+		{
+			PID: 192, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 8120, RSSKB: 2640,
+			CPU: time.Second, Cmd: "rsyslogd", Args: "/usr/sbin/rsyslogd",
+		},
 		{PID: 214, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 5840, RSSKB: 1820, CPU: time.Second, Cmd: "cron", Args: "/usr/sbin/cron"},
-		{PID: 248, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 12480, RSSKB: 4820, CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups"},
+		{
+			PID: 248, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 12480, RSSKB: 4820,
+			CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
+		},
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		procs = append(procs, unixcmd.Proc{
@@ -247,7 +265,7 @@ func (e *Env) cmdShowtrans(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdSettrans(_ context.Context, p *shell.Proc) int {
+func cmdSettrans(_ context.Context, p *shell.Proc) int {
 	var rest []string
 	create := false
 	for _, arg := range p.Args[1:] {
@@ -435,8 +453,12 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("lo        Link encap:Local Loopback\n          inet addr:127.0.0.1  Mask:255.0.0.0\n          UP LOOPBACK RUNNING  MTU:3924  Metric:1\n\n")
-	p.Printf("/dev/eth0 Link encap:Ethernet  HWaddr %s\n          inet addr:%s  Bcast:10.88.0.255  Mask:%s\n          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n",
+	p.Printf("lo        Link encap:Local Loopback\n" +
+		"          inet addr:127.0.0.1  Mask:255.0.0.0\n" +
+		"          UP LOOPBACK RUNNING  MTU:3924  Metric:1\n\n")
+	p.Printf("/dev/eth0 Link encap:Ethernet  HWaddr %s\n"+
+		"          inet addr:%s  Bcast:10.88.0.255  Mask:%s\n"+
+		"          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n",
 		defaultMAC, e.Config.IPv4, defaultNetmask)
 	return 0
 }
