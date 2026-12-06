@@ -1,0 +1,49 @@
+Apple, NeXT, and SGI web terminal reference configurations
+========================================================
+
+These render the shared terminal template in both gallery thumbnails and full
+session transcripts. They are window reconstructions, not remote desktop
+captures. Recorded shell input/output is presented without invented bold command
+text, automatic red stderr, or programming ligatures. The transcript's wrapping,
+timestamps, and reconnect markers remain presentation aids. Window controls and
+scrollbar decorations are visual, not a window manager implementation.
+
+macOS: Monterey Terminal, Basic profile, light appearance. Rounded gray titlebar,
+left red/yellow/green controls, black text on white, no in-window application
+menu. Requests locally available SFMono-Regular/SF Mono, then Menlo. Bundled
+DejaVu Sans Mono is the non-Apple fallback (related to Menlo through Bitstream
+Vera, but not an exact SF Mono substitute). Full text is 11pt-equivalent CSS.
+The title and prompt use Bash because these maintenance accounts use Bash.
+https://support.apple.com/en-ie/103203
+https://support.apple.com/guide/terminal/change-profiles-text-settings-trmltxt/mac
+
+Rhapsody: DR2 Platinum appearance, striped title with left square close control
+and right zoom/shade controls. White terminal, right scrollbar and resize grip.
+No in-window menu: Rhapsody uses a desktop application menu. Courier is an
+explicitly chosen terminal font; we do not claim this is the default Ohlfs font.
+https://guidebookgallery.org/screenshots/rhapsodydr2/
+https://guidebookgallery.org/pics/gui/system/utilities/commandprompt/rhapsodydr2-1-1.png
+
+NeXTSTEP: 3.3 Terminal, black active titlebar, gray beveled controls, left
+scrollbar with paired bottom arrows, bottom resize bar. Courier configuration,
+which the native Terminal supports alongside Ohlfs. Local Courier is preferred;
+the bundled Adobe X11 Courier bitmap is a period-compatible fallback for both
+NeXT and Rhapsody. This is not a redistributed copy of NeXT's Courier or Ohlfs.
+https://www.nextop.de/NeXTstep_3.3_Developer_Documentation/DevTools/05_Terminal/Terminal.htmld/index.html
+https://www.bitsavers.org/pdf/next/Release_3_Nov93/NeXTSTEP_Development_Tools_and_Techniques_Nov93.pdf
+
+IRIX: 6.5 4Dwm winterm with gray stippled border, italic title, left window-menu
+control, right minimize/maximize controls, navy screen and left scrollbar.
+The old blue CDE recoloring and invented File/Edit menu have been removed.
+Uses the native-selectable X11 fixed 7x13 font, bundled from the public-domain
+Xorg BDF. This is a configured fixed-font winterm, not a claim to reproduce the
+proprietary SGI Screen default font. The old IRIX 5.3 screenshot is corroborating
+chrome evidence; the 6.5 screenshot determines the selected colors/layout.
+https://software.majix.org/irix/screenshots/screen.5.big.jpg
+https://guidebookgallery.org/pics/gui/system/utilities/commandprompt/irix53.png
+https://techpubs.jurassic.nl/manpages_0530/cat1/winterm.html
+
+Fallback choices and font source hashes/licenses are in static/fonts/LICENSES.txt.
+Rendering still depends on browser rasterization, device pixel ratio, available
+local fonts, and zoom. These are documented reference configurations, not a
+pixel-identical emulation of every possible font or desktop theme.

@@ -2,11 +2,16 @@ package web
 
 import (
 	"bytes"
+	"html/template"
 	"strings"
 	"testing"
 )
 
 func TestWorkstationTerminalRendering(t *testing.T) {
+	tmpl, err := template.New("parts.html").Funcs(templateFuncs("test")).ParseFS(assetsFS, "templates/parts.html")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		env, osName, family, title, prompt string
 	}{
@@ -31,6 +36,14 @@ func TestWorkstationTerminalRendering(t *testing.T) {
 				}
 				if tv.Prompt != wantPrompt {
 					t.Errorf("prompt = %q, want %q", tv.Prompt, wantPrompt)
+				}
+				var html bytes.Buffer
+				if err := tmpl.ExecuteTemplate(&html, "term", tv); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(html.String(), `data-os-term="`+tc.env+`"`) ||
+					!strings.Contains(html.String(), "term-"+tc.family) {
+					t.Errorf("rendered terminal lost its theme: %s", html.String())
 				}
 			}
 			// OS-only session metadata must select the same skin as worker metadata.

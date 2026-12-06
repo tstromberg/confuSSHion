@@ -9,3 +9,27 @@ ubuntu-sans-mono.woff2        Ubuntu Sans Mono        Ubuntu Font Licence 1.0   
 iosevka-charon-mono-*.woff2   Iosevka Charon Mono     SIL Open Font License 1.1  (GNOME Console, Adwaita Mono lineage)
 cascadia-mono.woff2           Cascadia Mono           SIL Open Font License 1.1  (Windows Terminal)
 pt-mono-400.woff2             PT Mono                 SIL Open Font License 1.1  (Astra Linux Fly-term)
+dejavu-sans-mono.woff2        DejaVu Sans Mono        Bitstream Vera license, public-domain DejaVu changes (see LICENSE-DejaVu.txt)
+x11-courier-12.woff2          X11 Adobe Courier 12    Adobe/DEC permissive license (see LICENSE-X11-Courier.txt)
+x11-fixed-7x13.woff2          X11 Misc Fixed 7x13     Public domain: "Share and enjoy."
+
+New workstation assets and regeneration:
+
+These are self-hosted; no font CDN is contacted. No proprietary Apple, NeXT,
+or SGI font is redistributed. Native fonts are requested locally when available.
+The bitmap fonts use rectangular outlines on the original pixel grid, not a
+smoothed/traced approximation. Conversion retains the source copyright in the
+WOFF2 name table. CSS uses their source pixel sizes (12 and 13) to avoid scaling.
+
+Source URLs (SHA-256 of downloaded input):
+https://raw.githubusercontent.com/freedesktop-unofficial-mirror/xorg__font__misc-misc/master/7x13.bdf
+c7e05ffe85a3d33744c642ac70f7ceb05b38b7457e3125d6b7d5aa82866de39d
+https://raw.githubusercontent.com/freedesktop-unofficial-mirror/xorg__font__adobe-75dpi/master/courR12.bdf
+cf6c7c253b3ab2ca20cabf374c49e597028d7924af4badec2c923a3004a294e2
+https://raw.githubusercontent.com/chrissimpkins/codeface/master/fonts/dejavu-sans-mono/DejaVuSansMono.ttf
+602ec86b8948cfcd956482fe64f94c36c867770149ef2f791d4613f443bcecb3
+
+With Python fonttools and brotli installed, from the repository root:
+python3 hacks/bdf-to-woff2.py 7x13.bdf pkg/master/web/static/fonts/x11-fixed-7x13.woff2 'X11 Fixed 7x13'
+python3 hacks/bdf-to-woff2.py courR12.bdf pkg/master/web/static/fonts/x11-courier-12.woff2 'X11 Courier 12'
+fonttools ttLib.woff2 compress DejaVuSansMono.ttf -o pkg/master/web/static/fonts/dejavu-sans-mono.woff2

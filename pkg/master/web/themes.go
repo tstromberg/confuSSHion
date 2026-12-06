@@ -343,7 +343,8 @@ func osTermTheme(env, osName string) string {
 	switch {
 	case strings.Contains(combined, "rhapsody"):
 		return "rhapsody"
-	case strings.Contains(combined, "macos") || strings.Contains(combined, "mac os") || strings.Contains(combined, "darwin") || strings.TrimSpace(env) == "osx":
+	case strings.Contains(combined, "macos") || strings.Contains(combined, "mac os") ||
+		strings.Contains(combined, "darwin") || strings.EqualFold(strings.TrimSpace(env), "osx"):
 		return "macos"
 	case strings.Contains(combined, "solaris") || strings.Contains(combined, "sunos"):
 		return "solaris"

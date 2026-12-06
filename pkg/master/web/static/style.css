@@ -499,6 +499,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .term-mac .tb-b { background: #febc2e; order: -2; }
 .term-mac .tb-c { background: #28c840; order: -1; }
 .term-mac.term-full .term-screen { font-size: 14.6667px; }
+.term-mac.term-full .term-screen { line-height: 17px; }
 
 /* IRIX 6.5 4Dwm winterm, navy screen, left scrollbar, stippled gray frame.
    X11 fixed is a native selectable font; this is not SGI's proprietary Screen. */
@@ -522,7 +523,10 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
    Input and stderr are ordinary terminal text, not invented syntax coloring. */
 .term-next .term-screen, .term-platinum .term-screen { font-size: 12px; font-synthesis: none; }
 .term-sgi .term-screen { font-size: 13px; font-synthesis: none; }
+.term-next.term-full .term-screen, .term-platinum.term-full .term-screen { line-height: 14px; }
+.term-sgi.term-full .term-screen { line-height: 15px; }
 :is(.term-next, .term-platinum, .term-mac, .term-sgi) .tl-cmd { font-weight: 400; }
+:is(.term-next, .term-platinum, .term-mac, .term-sgi).term-full .tl-cmd { margin-top: 0; }
 :is(.term-next, .term-platinum, .term-mac, .term-sgi) .term-screen { font-variant-ligatures: none; }
 
 /* --- family: rio (Plan 9: no title bar, just a fat border) --- */
