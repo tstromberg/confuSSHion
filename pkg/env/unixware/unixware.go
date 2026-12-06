@@ -111,7 +111,7 @@ func (e *Env) Info() env.Info {
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
 		Telnet: &env.TelnetConfig{
-			Banner: fmt.Sprintf("\r\nUnixWare 7.1.4 (%s) (pts/0)\r\n\r\n", e.Config.Hostname),
+			Banner:         fmt.Sprintf("\r\nUnixWare 7.1.4 (%s) (pts/0)\r\n\r\n", e.Config.Hostname),
 			LoginPrompt:    "login: ",
 			PasswordPrompt: "Password: ",
 			FailMessage:    "Login incorrect\r\n",

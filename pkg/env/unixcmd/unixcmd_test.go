@@ -366,3 +366,29 @@ func TestBSDWAndHostname(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintLscpuFlat(t *testing.T) {
+	lines := []string{
+		"Architecture:             x86_64",
+		"Vendor ID:                GenuineIntel",
+		"  Model name:             Xeon",
+		"    Thread(s) per core:   1",
+		"Caches (sum of all):",
+		"  L1d:                    192 KiB (4 instances)",
+		"Vulnerabilities:",
+		"  Spectre v1:             Mitigation; usercopy/swapgs barriers",
+	}
+	out, _, _ := run(t, Lscpu(lines), "lscpu", "lscpu", false)
+	want := "Architecture:              x86_64\n" +
+		"Vendor ID:                 GenuineIntel\n" +
+		"Model name:                Xeon\n" +
+		"Thread(s) per core:        1\n" +
+		"L1d cache:                 192 KiB (4 instances)\n" +
+		"Vulnerability Spectre v1:  Mitigation; usercopy/swapgs barriers\n"
+	if out != want {
+		t.Errorf("piped lscpu =\n%s\nwant\n%s", out, want)
+	}
+	if out, _, _ := run(t, Lscpu(lines), "lscpu", "lscpu", true); out != strings.Join(lines, "\n")+"\n" {
+		t.Errorf("lscpu on a terminal = %q, want the tree as given", out)
+	}
+}

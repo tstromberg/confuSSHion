@@ -54,9 +54,9 @@ func (s *seeder) seedRaspios() {
 			"    image: pihole/pihole:2024.07.0\n"+
 			"    container_name: pihole\n"+
 			"    restart: unless-stopped\n"+
-			"  mosquitto:\n"+
-			"    image: eclipse-mosquitto:2.0\n"+
-			"    container_name: mosquitto\n"+
+			"  mosquitto:\n"+ //nolint:misspell // Eclipse Mosquitto MQTT broker
+			"    image: eclipse-mosquitto:2.0\n"+ //nolint:misspell // Eclipse Mosquitto MQTT broker
+			"    container_name: mosquitto\n"+ //nolint:misspell // Eclipse Mosquitto MQTT broker
 			"    restart: unless-stopped\n")
 	s.putFile("/home/pi/pi-notes.txt", "pi", "pi", 0o644, epochRecent,
 		"Raspberry Pi 5 ("+s.host+") rack notes:\n"+

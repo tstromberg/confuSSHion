@@ -353,6 +353,7 @@ func addExtraUnixDNSDecoys(dst map[string]*vfs.Node, persona, domain string) {
 		cfg := renderSSHConfig(domain, "hurd-buildd", "buildd", "hurd", "gnu", 22)
 		putText(dst, "/root/.ssh/config", "root", "root", 0o600, cfg)
 		putText(dst, "/home/gnu/.ssh/config", "gnu", "gnu", 0o600, cfg)
+	default:
 	}
 }
 

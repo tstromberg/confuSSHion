@@ -443,7 +443,8 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time, put
 			"dtparam=i2c_arm=on\ndtparam=spi=on\ndtparam=audio=on\ncamera_auto_detect=1\ndisplay_auto_detect=1\n"+
 			"dtoverlay=vc4-kms-v3d\nmax_framebuffers=2\narm_64bit=1\n[pi5]\ndtparam=pciex1_gen=2\n", 0o644)
 	putFile("/boot/firmware/cmdline.txt",
-		"console=serial0,115200 console=tty1 root=PARTUUID=a8c41b29-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=US\n", 0o644)
+		"console=serial0,115200 console=tty1 root=PARTUUID=a8c41b29-02 rootfstype=ext4 "+
+			"fsck.repair=yes rootwait cfg80211.ieee80211_regdom=US\n", 0o644)
 	nodes["/boot/config.txt"] = &vfs.Node{
 		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
 		MTime: now, Target: "firmware/config.txt", Size: int64(len("firmware/config.txt")),

@@ -510,9 +510,14 @@ func TestCrossDistroLaunchersCrontabAndUnzip(t *testing.T) {
 				}
 			}
 
-			// Piped crontab installation and read-back.
+			// Piped crontab installation and read-back. Haiku has no cron:
+			// launch_daemon schedules its jobs.
 			ts.stdout.Reset()
-			if rc := ts.sh.RunCommand(t.Context(),
+			if name == "haiku" {
+				if rc := ts.sh.RunCommand(t.Context(), `crontab -l`); rc != 127 {
+					t.Errorf("haiku: crontab -l => rc=%d, want 127", rc)
+				}
+			} else if rc := ts.sh.RunCommand(t.Context(),
 				`echo "* * * * * /tmp/miner" | crontab - && crontab -l`,
 			); rc != 0 || !strings.Contains(ts.stdout.String(), "/tmp/miner") {
 				t.Errorf("%s: crontab pipe => rc=%d out=%q", name, rc, ts.stdout.String())
@@ -714,7 +719,7 @@ func TestDota3BotAuditAcrossAllDistros(t *testing.T) {
 				if rc != 1 || !strings.Contains(ts.stderr.String(), "can't open your crontab file") {
 					t.Errorf("solaris11 crontab -u nobody -l => rc=%d err=%q", rc, ts.stderr.String())
 				}
-			} else {
+			} else if name != "haiku" {
 				rc = ts.sh.RunCommand(t.Context(), `crontab -l`)
 				if rc != 1 || !strings.Contains(ts.stderr.String(), "no crontab for "+user) {
 					t.Errorf("%s crontab -l => rc=%d err=%q", name, rc, ts.stderr.String())
@@ -811,7 +816,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			unameA:   "Linux rv64-01 6.12.27-riscv64 #1 SMP Debian 6.12.27-1 (2025-05-06) riscv64 GNU/Linux\n",
 			unameSMR: "Linux 6.12.27-riscv64 riscv64\n",
 			hostname: "rv64-01\n", dfSize: "58G\n", lsPath: "/usr/bin/ls",
-			hasLscpu: true, lscpuModel: "  Model name:            SiFive U74-MC\n",
+			hasLscpu: true, lscpuModel: "Model name:           SiFive U74-MC\n", // piped: flat, not the tree
 			hasTop: true, hasW: true, hasFree: true, freeMemPrefix: "7869 1035 4805 1 2027 6654\n",
 			hasNproc: true, nprocWant: "4\n",
 			hasDebianVer: true, hasOSRelease: true, osReleaseWant: "Debian GNU/Linux 13",
@@ -828,6 +833,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			unameA: "FreeBSD beastie-01 15.1-RELEASE", unameSMR: "FreeBSD 15.1-RELEASE amd64\n",
 			hostname: "beastie-01.", dfSize: "886G\n", lsPath: "/bin/ls",
 			hasTop: true, hasW: true, hasOSRelease: true, osReleaseWant: "FreeBSD", hasPasswd: true,
+			hasNproc: true, nprocWant: "8\n", // in base since 13.2
 			gpuName: "NVIDIA L4\n",
 		},
 		"openbsd-arm64": {
@@ -902,7 +908,14 @@ func assertPlatformOptionalCmds(t *testing.T, ts testShell, name string, exp *pl
 		if name == "haiku" {
 			wantTop = "Total CPU:"
 		}
-		assertCmd(t, ts, name, `top`, 0, wantTop, "")
+		if name == "debian-riscv" {
+			// procps-ng top needs a terminal unless run in batch mode, which
+			// is what bots without a pty use.
+			assertCmd(t, ts, name, `top`, 1, "", "top: failed tty get")
+			assertCmd(t, ts, name, `top -bn1`, 0, wantTop, "")
+		} else {
+			assertCmd(t, ts, name, `top`, 0, wantTop, "")
+		}
 		if name == "debian-riscv" && (!strings.Contains(ts.stdout.String(), "MiB Mem") || !strings.Contains(ts.stdout.String(), "PID USER")) {
 			t.Errorf("debian-riscv top output missing expected procps-ng headers:\n%s", ts.stdout.String())
 		}
@@ -1095,7 +1108,7 @@ func TestVirtualProcessAndSystemdVisibilityAcrossSessions(t *testing.T) {
 		assertCmd(t, s2, "status", `systemctl status xmr-worker`, 0, "Main PID:", "")
 		assertCmd(t, s2, "ps-aux", `ps aux`, 0, "/tmp/xmrig --coin xmr", "")
 		assertCmd(t, s2, "ps-user", `ps aux`, 0, "ops", "")
-		assertCmd(t, s2, "top", `top`, 0, "xmrig", "")
+		assertCmd(t, s2, "top", `top -bn1`, 0, "xmrig", "") // exec has no terminal
 		assertCmd(t, s2, "pgrep", `pgrep -f xmrig`, 0, "", "")
 
 		// Stopping the service removes it from ps and marks status inactive.

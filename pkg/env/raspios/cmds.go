@@ -37,8 +37,14 @@ var (
 	}
 
 	pciDevices = []unixcmd.PCIDevice{
-		{Slot: "0001:00:00.0", Class: "PCI bridge", ClassID: "0604", Desc: "Broadcom Inc. and subsidiaries BCM2712 PCIe Bridge (rev 21)", ID: "14e4:2712", Driver: "pcieport"},
-		{Slot: "0001:01:00.0", Class: "Ethernet controller", ClassID: "0200", Desc: "Raspberry Pi Ltd RP1 PCIe 2.0 South Bridge", ID: "1de4:0001", Driver: "rp1"},
+		{
+			Slot: "0001:00:00.0", Class: "PCI bridge", ClassID: "0604",
+			Desc: "Broadcom Inc. and subsidiaries BCM2712 PCIe Bridge (rev 21)", ID: "14e4:2712", Driver: "pcieport",
+		},
+		{
+			Slot: "0001:01:00.0", Class: "Ethernet controller", ClassID: "0200",
+			Desc: "Raspberry Pi Ltd RP1 PCIe 2.0 South Bridge", ID: "1de4:0001", Driver: "rp1",
+		},
 	}
 
 	dmesgLines = []string{
@@ -127,8 +133,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdGpioinfo, "/usr/bin/gpioinfo", "/bin/gpioinfo")
 	reg(cmdRpiEepromUpdate, "/usr/bin/rpi-eeprom-update", "/bin/rpi-eeprom-update")
 	reg(cmdI2cdetect, "/usr/sbin/i2cdetect", "/sbin/i2cdetect", "/usr/bin/i2cdetect")
-	reg(e.cmdNmcli, "/usr/bin/nmcli", "/bin/nmcli")
-	reg(e.cmdIwconfig, "/usr/sbin/iwconfig", "/sbin/iwconfig", "/usr/sbin/iw", "/sbin/iw")
+	reg(cmdNmcli, "/usr/bin/nmcli", "/bin/nmcli")
+	reg(cmdIwconfig, "/usr/sbin/iwconfig", "/sbin/iwconfig", "/usr/sbin/iw", "/sbin/iw")
 
 	// APT / Debian / containers / DB / Python.
 	reg(cmdApt, "/usr/bin/apt", "/bin/apt", "/usr/bin/apt-get", "/bin/apt-get")
@@ -236,14 +242,31 @@ func (e *Env) host() *unixcmd.Host {
 func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	procs := []unixcmd.Proc{
 		{PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 168420, RSSKB: 12480, CPU: 8 * time.Second, Cmd: "systemd", Args: "/sbin/init"},
-		{PID: 342, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 74120, RSSKB: 9840, CPU: 4 * time.Second, Cmd: "systemd-journal", Args: "/lib/systemd/systemd-journald"},
-		{PID: 498, PPID: 1, User: "systemd-timesync", TTY: "?", Stat: "Ssl", VSZKB: 92400, RSSKB: 6120, CPU: time.Second, Cmd: "systemd-timesyn", Args: "/lib/systemd/systemd-timesyncd"},
-		{PID: 584, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 248120, RSSKB: 16420, CPU: 3 * time.Second, Cmd: "NetworkManager", Args: "/usr/sbin/NetworkManager --no-daemon"},
-		{PID: 602, PPID: 1, User: "avahi", TTY: "?", Stat: "Ss", VSZKB: 7480, RSSKB: 3240, CPU: time.Second, Cmd: "avahi-daemon", Args: "avahi-daemon: running [" + e.Config.Hostname + ".local]"},
+		{
+			PID: 342, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 74120, RSSKB: 9840,
+			CPU: 4 * time.Second, Cmd: "systemd-journal", Args: "/lib/systemd/systemd-journald",
+		},
+		{
+			PID: 498, PPID: 1, User: "systemd-timesync", TTY: "?", Stat: "Ssl", VSZKB: 92400, RSSKB: 6120,
+			CPU: time.Second, Cmd: "systemd-timesyn", Args: "/lib/systemd/systemd-timesyncd",
+		},
+		{
+			PID: 584, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 248120, RSSKB: 16420,
+			CPU: 3 * time.Second, Cmd: "NetworkManager", Args: "/usr/sbin/NetworkManager --no-daemon",
+		},
+		{
+			PID: 602, PPID: 1, User: "avahi", TTY: "?", Stat: "Ss", VSZKB: 7480, RSSKB: 3240,
+			CPU: time.Second, Cmd: "avahi-daemon", Args: "avahi-daemon: running [" + e.Config.Hostname + ".local]",
+		},
 		{PID: 688, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6120, RSSKB: 2480, CPU: time.Second, Cmd: "cron", Args: "/usr/sbin/cron -f"},
-		{PID: 712, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 15840, RSSKB: 6420, CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"},
+		{
+			PID: 712, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 15840, RSSKB: 6420,
+			CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+		},
 	}
-	for _, d := range e.webDaemons() {
+	daemons := e.webDaemons()
+	for i := range daemons {
+		d := &daemons[i]
 		procs = append(procs, unixcmd.Proc{
 			Start: d.Started, PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: "Ssl",
 			VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: 2 * time.Second, Cmd: d.Comm, Args: d.Args,
@@ -303,13 +326,12 @@ func cmdVcgencmd(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdRaspiConfig(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "nonint" {
 		switch p.Args[2] {
-		case "get_ssh", "get_i2c", "get_spi":
-			p.Printf("0\n")
 		case "get_hostname":
 			p.Printf("%s\n", e.Config.Hostname)
 		case "get_pi_type":
 			p.Printf("5\n")
 		default:
+			// get_ssh, get_i2c, get_spi, etc. all report 0 (enabled).
 			p.Printf("0\n")
 		}
 		return 0
@@ -372,7 +394,7 @@ func cmdI2cdetect(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdNmcli(_ context.Context, p *shell.Proc) int {
+func cmdNmcli(_ context.Context, p *shell.Proc) int {
 	p.Printf("DEVICE  TYPE      STATE                   CONNECTION\n")
 	p.Printf("eth0    ethernet  connected               Wired connection 1\n")
 	p.Printf("wlan0   wifi      connected               HomeLab-5G\n")
@@ -381,7 +403,7 @@ func (e *Env) cmdNmcli(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdIwconfig(_ context.Context, p *shell.Proc) int {
+func cmdIwconfig(_ context.Context, p *shell.Proc) int {
 	p.Printf("lo        no wireless extensions.\n\neth0      no wireless extensions.\n\n")
 	p.Printf("wlan0     IEEE 802.11  ESSID:\"HomeLab-5G\"\n")
 	p.Printf("          Mode:Managed  Frequency:5.18 GHz  Access Point: D4:6E:0E:19:42:A0\n")

@@ -192,7 +192,8 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 		ContainerdPID: 874,
 		PID:           892,
 		Files: map[string]string{
-			"/etc/docker/daemon.json": "{\n  \"log-driver\": \"json-file\",\n  \"log-opts\": {\n    \"max-size\": \"20m\",\n    \"max-file\": \"3\"\n  }\n}\n",
+			"/etc/docker/daemon.json": "{\n  \"log-driver\": \"json-file\",\n  \"log-opts\": {\n" +
+				"    \"max-size\": \"20m\",\n    \"max-file\": \"3\"\n  }\n}\n",
 			"/etc/systemd/system/docker.service.d/override.conf": "# Portainer agent / LAN remote docker -- pi\n" +
 				"[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock\n",
 		},
@@ -205,8 +206,8 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 			},
 			{
 				Created: installed.AddDate(0, 0, -10),
-				Ref:     "eclipse-mosquitto:2.0",
-				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"},
+				Ref:     "eclipse-mosquitto:2.0",                                                   //nolint:misspell // Eclipse Mosquitto MQTT broker
+				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"}, //nolint:misspell // Eclipse Mosquitto MQTT broker
 				Size:    12_940_288,
 			},
 		},
@@ -227,11 +228,11 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 			{
 				Created: installed.AddDate(0, 0, 4),
 				Started: e.BootTime.Add(30 * time.Second),
-				Name:    "mosquitto",
-				Image:   "eclipse-mosquitto:2.0",
-				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"},
+				Name:    "mosquitto",                                                               //nolint:misspell // Eclipse Mosquitto MQTT broker
+				Image:   "eclipse-mosquitto:2.0",                                                   //nolint:misspell // Eclipse Mosquitto MQTT broker
+				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"}, //nolint:misspell // Eclipse Mosquitto MQTT broker
 				IP:      "172.17.0.3",
-				Comm:    "mosquitto",
+				Comm:    "mosquitto", //nolint:misspell // Eclipse Mosquitto MQTT broker
 				ShimPID: 912,
 				PID:     916,
 				RSSKB:   6_420,

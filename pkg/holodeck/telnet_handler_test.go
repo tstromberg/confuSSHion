@@ -21,8 +21,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
-	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
+	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
@@ -534,11 +534,17 @@ func TestTelnetHiSiliconDVRProbe(t *testing.T) {
 
 	srvConn, cliConn := newTelnetPipe("36.233.107.197")
 	mustCloseCloser(t, cliConn)
-	_ = cliConn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := cliConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatalf("set deadline: %v", err)
+	}
 
 	done := make(chan error, 1)
 	go func() {
-		defer func() { _ = srvConn.Close() }()
+		defer func() {
+			if cerr := srvConn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+				t.Logf("close srvConn: %v", cerr)
+			}
+		}()
 		done <- h.HandleTelnetConn(ctx, srvConn)
 	}()
 

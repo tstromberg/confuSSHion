@@ -241,8 +241,10 @@ func Lscpu(lines []string) shell.Command {
 	}
 }
 
-// PrintLscpu prints util-linux lscpu output: the indented tree on a
-// terminal, flat key-value columns when piped or redirected.
+// PrintLscpu prints util-linux lscpu output from its tree form. Since
+// 2.38 lscpu draws the tree only on a terminal; piped or redirected, it
+// prints flat names, without section headings, and either way pads the
+// key column to two past its longest key.
 func PrintLscpu(p *shell.Proc, lines []string) {
 	if p.Terminal() {
 		for _, l := range lines {
@@ -250,12 +252,30 @@ func PrintLscpu(p *shell.Proc, lines []string) {
 		}
 		return
 	}
+	type pair struct{ key, val string }
+	var rows []pair
+	width, section := 0, ""
 	for _, l := range lines {
-		trimmed := strings.TrimLeft(l, " ")
-		if key, val, ok := strings.Cut(trimmed, ":"); ok && val != "" {
-			p.Printf("%-26s%s\n", key+":", strings.TrimLeft(val, " "))
-		} else {
-			p.Printf("%s\n", trimmed)
+		key, val, _ := strings.Cut(strings.TrimLeft(l, " "), ":")
+		val = strings.TrimLeft(val, " ")
+		if val == "" { // a heading, as "Caches (sum of all):"
+			section = key
+			continue
 		}
+		if l[0] != ' ' {
+			section = ""
+		}
+		switch section {
+		case "Caches (sum of all)":
+			key += " cache"
+		case "Vulnerabilities":
+			key = "Vulnerability " + key
+		default:
+		}
+		rows = append(rows, pair{key + ":", val})
+		width = max(width, len(key)+1)
+	}
+	for _, r := range rows {
+		p.Printf("%-*s %s\n", width+1, r.key, r.val)
 	}
 }

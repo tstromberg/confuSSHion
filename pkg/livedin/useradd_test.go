@@ -269,6 +269,19 @@ func posixUseraddCases(t *testing.T) []posixUseraddCase {
 			wants:     []string{"(alice)", "users"},
 			wantAuth:  "/etc/passwd",
 		},
+	}
+}
+
+func extraPOSIXUseraddCases(t *testing.T) []posixUseraddCase {
+	t.Helper()
+	must := func(p env.Persona, err error) env.Persona {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("new persona: %v", err)
+		}
+		return p
+	}
+	return []posixUseraddCase{
 		{
 			name:      "unixware",
 			persona:   must(unixware.New(nil, unixware.Config{})),
@@ -317,7 +330,8 @@ func posixUseraddCases(t *testing.T) []posixUseraddCase {
 }
 
 func TestAddUserReflectedAcrossAllPOSIXPersonas(t *testing.T) {
-	for _, tc := range posixUseraddCases(t) {
+	cases := append(posixUseraddCases(t), extraPOSIXUseraddCases(t)...)
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			allCmds := append(append([]string{}, tc.addCmds...), tc.verifyCmd)
 			fsys, out, errOut, rc := runPOSIXSession(t, tc.persona, tc.runUser, tc.runGroup, allCmds...)

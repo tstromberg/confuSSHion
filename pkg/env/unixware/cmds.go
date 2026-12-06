@@ -64,10 +64,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdIostat, "/usr/bin/iostat", "/bin/iostat")
 	reg(cmdMpstat, "/usr/bin/mpstat", "/bin/mpstat")
 	reg(e.cmdRtpm, "/usr/bin/rtpm", "/bin/rtpm")
-	reg(e.cmdTop, "/usr/local/bin/top", "/usr/bin/top")
+	reg(cmdTop, "/usr/local/bin/top", "/usr/bin/top")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps", "/usr/ucb/ps")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime", "/usr/ucb/uptime")
-	reg(e.cmdW(h), "/usr/bin/w", "/bin/w", "/usr/ucb/w")
+	reg(cmdW(h), "/usr/bin/w", "/bin/w", "/usr/ucb/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who", "/usr/bin/whodo", "/bin/whodo")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
 	reg(e.cmdID, "/usr/bin/id", "/bin/id")
@@ -396,7 +396,7 @@ func (e *Env) cmdRtpm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+func cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("load averages:  0.08,  0.06,  0.04    %s\n", time.Now().UTC().Format("15:04:05"))
 	p.Printf("14 processes: 13 sleeping, 1 on cpu\n")
 	p.Printf("CPU states:  2.0%% user,  3.0%% kernel,  1.0%% iowait, 94.0%% idle\n")
@@ -451,7 +451,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdW(h *unixcmd.Host) shell.Command {
+func cmdW(h *unixcmd.Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		users := unixcmd.Users(p)
 		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
@@ -551,13 +551,14 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && strings.Contains(a, "r") {
-			p.Printf("Routing tables\nDestination      Gateway            Flags     Refs     Use  Interface\n")
-			p.Printf("default          %-18s UG           4    48210  net0\n", e.Config.Gateway)
-			p.Printf("10.71.4          %-18s U            6    12840  net0\n", e.Config.IPv4)
-			p.Printf("127.0.0.1        127.0.0.1          UH           2      820  lo0\n")
-			return 0
+		if !strings.HasPrefix(a, "-") || !strings.Contains(a, "r") {
+			continue
 		}
+		p.Printf("Routing tables\nDestination      Gateway            Flags     Refs     Use  Interface\n")
+		p.Printf("default          %-18s UG           4    48210  net0\n", e.Config.Gateway)
+		p.Printf("10.71.4          %-18s U            6    12840  net0\n", e.Config.IPv4)
+		p.Printf("127.0.0.1        127.0.0.1          UH           2      820  lo0\n")
+		return 0
 	}
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.71.4.2")
 	p.Printf("Active Internet connections (including servers)\n")

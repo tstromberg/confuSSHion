@@ -45,9 +45,9 @@ const (
 	osRelease   = "6.4-RELEASE"
 	kernelIdent = "DragonFly v6.4.0-RELEASE #0: Thu Jan 19 10:14:22 EST 2023" +
 		"     root@www.shiningsilence.com:/usr/obj/home/justin/release/6_4/sys/X86_64_GENERIC"
-	hwModel     = "Intel(R) Xeon(R) CPU E3-1240 v6 @ 3.70GHz"
-	cpuCores    = 8
-	memTotalMB  = 32768
+	hwModel    = "Intel(R) Xeon(R) CPU E3-1240 v6 @ 3.70GHz"
+	cpuCores   = 8
+	memTotalMB = 32768
 )
 
 // Config controls DragonFly BSD 6.4 host identity and runtime parameters.
@@ -181,12 +181,12 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		shPath = usr.Shell
 	}
 	return map[string]string{
-		"HOME":    home,
-		"USER":    user,
-		"LOGNAME": user,
-		"PATH":    "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin",
-		"SHELL":   shPath,
-		"TERM":    "xterm-256color",
+		"HOME":      home,
+		"USER":      user,
+		"LOGNAME":   user,
+		"PATH":      "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin",
+		"SHELL":     shPath,
+		"TERM":      "xterm-256color",
 		"BLOCKSIZE": "K",
 	}
 }

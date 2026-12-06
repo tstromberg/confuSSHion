@@ -53,3 +53,31 @@ func TestThumbnailKeepsLatestRepeatSummary(t *testing.T) {
 		t.Errorf("idle thumbnail lost its cursor: %+v", idle)
 	}
 }
+
+func TestNewPersonaTerminalThemes(t *testing.T) {
+	cases := []struct {
+		env, osName, user, host, wantSkin, wantFamily string
+	}{
+		{"unixware", "SCO UnixWare 7.1.4 (SVR5 i386)", "ops", "uw7-srv01", "unixware", "cde"},
+		{"raspios", "Raspberry Pi OS 12 (Bookworm) aarch64", "pi", "raspberrypi", "raspios", "gnome"},
+		{"dragonflybsd", "DragonFly BSD 6.4.0-RELEASE x86_64", "ops", "dfly-01", "dragonflybsd", "xterm"},
+		{"hurd", "Debian GNU/Hurd 0.9 (GNU Mach 1.8 i686-AT386)", "gnu", "wildebeest", "hurd", "xterm"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env, func(t *testing.T) {
+			tv := newTerm(tc.env, tc.osName, tc.user, tc.host, true)
+			if tv.Skin != tc.wantSkin {
+				t.Errorf("skin = %q, want %q", tv.Skin, tc.wantSkin)
+			}
+			if tv.Family != tc.wantFamily {
+				t.Errorf("family = %q, want %q", tv.Family, tc.wantFamily)
+			}
+			if tv.Title == "" || tv.Label == "" || tv.Prompt == "" {
+				t.Errorf("incomplete terminal metadata: %+v", tv)
+			}
+			if got := osTermTheme("", tc.osName); got != tc.wantSkin {
+				t.Errorf("osTermTheme(%q) = %q, want %q", tc.osName, got, tc.wantSkin)
+			}
+		})
+	}
+}

@@ -684,7 +684,7 @@ func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
 		wantOut string
 		wantRC  int
 	}{
-		{`lscpu | grep Model`, "  Model name:            SiFive U74-MC\n", 0},
+		{`lscpu | grep Model`, "Model name:           SiFive U74-MC\n", 0}, // piped: flat
 		{`lscpu | grep moo`, "", 1},
 		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "58G\n", 0},
 		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1035 4805 1 2027 6654\n", 0},
