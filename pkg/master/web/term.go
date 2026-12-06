@@ -24,7 +24,8 @@ const (
 // whose decorations it borrows; static/style.css draws one chrome per family
 // and colors it per skin.
 var osTermFamilies = map[string]string{
-	"solaris": "cde", "aix": "cde", "hpux": "cde", "irix": "cde", "openbsd": "cde",
+	"solaris": "cde", "aix": "cde", "hpux": "cde", "openbsd": "cde",
+	"irix":    "sgi",
 	"freebsd": "twm", "netbsd": "twm",
 	"inferno": "inferno",
 	"plan9":   "rio",
@@ -36,6 +37,8 @@ var osTermFamilies = map[string]string{
 	"openwrt":  "putty",
 	"astra":    "fly",
 	"nextstep": "next",
+	"rhapsody": "platinum",
+	"macos":    "mac",
 	"gentoo":   "i3",
 	"opensuse": "kde",
 }

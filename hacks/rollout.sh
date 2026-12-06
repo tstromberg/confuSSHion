@@ -5,6 +5,7 @@
 # Usage:
 #   make rollout
 #   make rollout-random             # re-roll workers only via deploy-random
+#   make rollout-master             # redeploy only the master
 #   DRY_RUN=1 make rollout-random    # preview selected workers
 #   DRY_RUN=1 make rollout
 #   HOSTS="scan-lax scan-dfw" make rollout

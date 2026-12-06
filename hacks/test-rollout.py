@@ -278,6 +278,15 @@ class RolloutTests(unittest.TestCase):
         self.assertIn("honeypots: scan-lax (deploy-random)", res.stdout)
         self.assertNotIn("master:    bilbo", res.stdout)
 
+    def test_master_rollout_skips_workers(self):
+        res, calls, git_calls, _ = self.exercise(
+            use_make=True, make_target="rollout-master",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"bilbo"})
+        self.assertEqual(calls["bilbo"][0]["args"], ["deploy-master"])
+        self.assertIn("pull --ff-only", git_calls["bilbo"])
+
 
 if __name__ == "__main__":
     unittest.main()

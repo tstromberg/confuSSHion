@@ -576,11 +576,15 @@ deploy-master:
 		./hacks/deploy-master.sh; \
 	fi
 
-.PHONY: rollout rollout-random
+.PHONY: rollout rollout-random rollout-master
 # Re-roll only workers; the master keeps its current deployment.
 rollout-random: override PHASES := honeypots
 rollout-random: override DEPLOY_TARGET := deploy-random
 rollout-random: rollout
+
+# Redeploy only the master (first line of NODES_FILE); honeypots are untouched.
+rollout-master: override PHASES := master
+rollout-master: rollout
 
 rollout:
 	@NODES_FILE="$(NODES_FILE)" \

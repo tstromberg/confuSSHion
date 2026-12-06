@@ -60,8 +60,8 @@ var (
 			},
 		},
 		"irix": {
-			label:     "SGI IRIX Indigo Magic winterm",
-			menuLeft:  "File   Edit   Options   Help",
+			label:     "SGI IRIX 6.5 4Dwm winterm (X11 fixed font)",
+			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#0e0e1e", panel: "#1a1836", border: "#7a68b8", accent: "#66e6ff",
@@ -105,12 +105,26 @@ var (
 			},
 		},
 		"nextstep": {
-			label:     "NeXTSTEP Terminal.app",
+			label:     "NeXTSTEP 3.3 Terminal (Courier profile)",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#d8d8d8", panel: "#f2f2f2", border: "#000000", accent: "#000000",
 				fg: "#000000", muted: "#3a3a3a", cmdBG: "#e4e4e4", cmd: "#003875", roast: "#7a1414",
+			},
+		},
+		"rhapsody": {
+			label: "Rhapsody DR2 Terminal (Platinum, Courier profile)",
+			card: osCardPalette{
+				bg: "#cccccc", panel: "#eeeeee", border: "#555555", accent: "#000000",
+				fg: "#000000", muted: "#444444", cmdBG: "#ffffff", cmd: "#003875", roast: "#7a1414",
+			},
+		},
+		"macos": {
+			label: "macOS Monterey Terminal (Basic, light appearance)",
+			card: osCardPalette{
+				bg: "#ececec", panel: "#ffffff", border: "#767676", accent: "#333333",
+				fg: "#000000", muted: "#555555", cmdBG: "#f5f5f5", cmd: "#003875", roast: "#7a1414",
 			},
 		},
 		"inferno": {
@@ -327,6 +341,10 @@ var (
 func osTermTheme(env, osName string) string {
 	combined := strings.ToLower(env + " " + osName)
 	switch {
+	case strings.Contains(combined, "rhapsody"):
+		return "rhapsody"
+	case strings.Contains(combined, "macos") || strings.Contains(combined, "mac os") || strings.Contains(combined, "darwin") || strings.TrimSpace(env) == "osx":
+		return "macos"
 	case strings.Contains(combined, "solaris") || strings.Contains(combined, "sunos"):
 		return "solaris"
 	case strings.Contains(combined, "arcaos") || strings.Contains(combined, "os/2"):
@@ -421,7 +439,7 @@ func osTermTitle(env, osName, user, host string) string {
 	case "hpux":
 		return "hpterm — " + host
 	case "irix":
-		return "winterm — " + host
+		return "winterm"
 	case "ultrix":
 		return "VT320 :: " + strings.ToUpper(host) + " :: ULTRIX 4.5 :: 9600 8N1"
 	case "vms":
@@ -430,8 +448,10 @@ func osTermTitle(env, osName, user, host string) string {
 		return "OS/2 Window — " + host
 	case "unicos":
 		return "CRAY T3E :: UNICOS/mk :: " + strings.ToUpper(host)
-	case "nextstep":
-		return "Terminal — " + host
+	case "nextstep", "rhapsody":
+		return "/bin/sh (ttyp0)"
+	case "macos":
+		return user + " — -bash — 80×24"
 	case "plan9":
 		return "rio / rc — " + host
 	case "inferno":
@@ -499,6 +519,15 @@ func osPromptFor(env, osName, user, host string) string {
 		sigil = "#"
 	}
 	switch osTermTheme(env, osName) {
+	case "macos":
+		return fmt.Sprintf("%s:~ %s%s ", host, user, sigil)
+	case "nextstep", "rhapsody":
+		return host + " " + sigil + " "
+	case "irix":
+		if user == "root" {
+			return "# "
+		}
+		return host + " $ "
 	case "windows":
 		return fmt.Sprintf(`PS C:\Users\%s> `, user)
 	case "winnt":
@@ -513,7 +542,7 @@ func osPromptFor(env, osName, user, host string) string {
 		return "; "
 	case "haiku", "beos":
 		return "~> "
-	case "aix", "hpux", "irix", "ultrix", "unicos":
+	case "aix", "hpux", "ultrix", "unicos":
 		return fmt.Sprintf("%s %s ", host, sigil)
 	case "opensuse":
 		if user == "root" {

@@ -287,6 +287,8 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"openvms", "VSI OpenVMS V9.2 x86_64", "vms"},
 		{"unicos", "UNICOS/mk 10.0.0", "unicos"},
 		{"nextstep", "NeXTSTEP 3.3", "nextstep"},
+		{"rhapsody", "Rhapsody DR2 5.1 Intel", "rhapsody"},
+		{"macos", "macOS Monterey 12.7.6", "macos"},
 		{"plan9", "Plan 9 from Bell Labs (9front amd64)", "plan9"},
 		{"inferno", "Inferno Fourth Edition (hosted emu, Debian 13 amd64)", "inferno"},
 		{"haiku", "Haiku R1/beta5 x86_64", "haiku"},

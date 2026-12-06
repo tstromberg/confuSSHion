@@ -21,6 +21,9 @@
 @font-face { font-family: "Iosevka Charon Mono"; font-weight: 700; font-display: swap; src: url(fonts/iosevka-charon-mono-700.woff2) format("woff2"); }
 @font-face { font-family: "Cascadia Mono"; font-weight: 100 900; font-display: swap; src: url(fonts/cascadia-mono.woff2) format("woff2"); }
 @font-face { font-family: "PT Mono"; font-weight: 400; font-display: swap; src: url(fonts/pt-mono-400.woff2) format("woff2"); }
+@font-face { font-family: "DejaVu Sans Mono"; font-weight: 400; font-display: swap; src: url(fonts/dejavu-sans-mono.woff2) format("woff2"); }
+@font-face { font-family: "X11 Courier 12"; font-weight: 400; font-display: swap; src: url(fonts/x11-courier-12.woff2) format("woff2"); }
+@font-face { font-family: "X11 Fixed 7x13"; font-weight: 400; font-display: swap; src: url(fonts/x11-fixed-7x13.woff2) format("woff2"); }
 
 /* ---------- part 1: the page ---------- */
 
@@ -459,13 +462,68 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .term-fly .tb-d::before { content: "\00D7"; }
 
 /* --- family: next (NeXTSTEP) --- */
-.term-next { --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #7a0000; --ff: "Cousine", monospace; --fz: 0.96; --fbd: 1px solid #000; }
+.term-next { --bg: #fff; --pc: #000; --cm: #000; --out: #000; --er: #000; --ff: "Courier", "X11 Courier 12", monospace; --fz: 1; --fbd: 1px solid #000; --fb: #aaa; --fp: 2px; --sbg: #aaa; --sth: #c6c6c6; --sbd: #555; }
 .term-next .term-bar { gap: 4px; height: 19px; padding: 0 3px; background: #000; color: #fff; font: 700 11px/19px Helvetica, Arial, sans-serif; }
 .term-next .term-title { flex: 1; text-align: center; }
 .term-next .tb-a, .term-next .tb-d { display: block; width: 14px; height: 14px; background: #aaa; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #555; }
 .term-next .tb-a { order: -1; }
 .term-next .tb-d { display: flex; align-items: center; justify-content: center; color: #000; font: 700 10px/1 sans-serif; }
-.term-next .tb-d::before { content: "\00D7"; }
+.term-next .tb-d::before { content: ""; width: 9px; height: 9px; background: linear-gradient(45deg, transparent 44%, #000 45% 55%, transparent 56%), linear-gradient(-45deg, transparent 44%, #000 45% 55%, transparent 56%); }
+.term-next .tb-a::before { content: ""; display: block; width: 7px; height: 4px; margin: 6px 3px 0; border: 1px solid #000; }
+.term-next .term-view { border: 1px solid #000; }
+.term-next .term-scroll { display: block; order: -1; position: relative; width: 16px; padding: 0; border: 0; border-right: 1px solid #000; }
+.term-next .term-scroll span { margin: 1px; height: 65%; box-shadow: inset 1px 1px #fff, inset -1px -1px #555; }
+.term-next .term-scroll::after { content: "\25B2\A\25BC"; white-space: pre; position: absolute; bottom: 0; width: 100%; text-align: center; background: #aaa; color: #000; font: 10px/15px sans-serif; border-top: 1px solid #000; }
+.term-next .term-frame::after { content: ""; display: block; height: 7px; border-top: 1px solid #000; background: linear-gradient(90deg, transparent 25px, #555 25px 26px, #fff 26px 27px, transparent 27px calc(100% - 27px), #555 calc(100% - 27px) calc(100% - 26px), #fff calc(100% - 26px) calc(100% - 25px), transparent calc(100% - 25px)); }
+
+/* Rhapsody DR2: Platinum striped title, square close/zoom/shade controls.
+   The application menu belongs to the desktop, not the terminal window. */
+.term-platinum { --fb: #ccc; --fp: 3px; --fbd: 1px solid #000; --fs: inset 1px 1px #fff, inset -1px -1px #777; --bg: #fff; --pc: #000; --cm: #000; --out: #000; --er: #000; --ff: "Courier", "X11 Courier 12", monospace; --fz: 1; --sbg: #aaa; --sth: #ccc; --sbd: #555; }
+.term-platinum .term-bar { height: 16px; gap: 4px; padding-bottom: 3px; color: #000; font: 700 12px/16px Charcoal, Chicago, Helvetica, Arial, sans-serif; }
+.term-platinum .term-title { flex: 1; display: flex; align-items: center; gap: 4px; }
+.term-platinum .term-title::before, .term-platinum .term-title::after { content: ""; flex: 1; height: 12px; background: repeating-linear-gradient(#777 0 1px, #fff 1px 2px); }
+.term-platinum .tb-a, .term-platinum .tb-c, .term-platinum .tb-d { display: flex; align-items: center; justify-content: center; width: 11px; height: 11px; border: 1px solid #555; background: #ccc; box-shadow: inset 1px 1px #fff, 1px 1px #fff; }
+.term-platinum .tb-c::before { content: ""; width: 6px; height: 6px; border: 1px solid #555; box-shadow: inset 1px 1px #fff; }
+.term-platinum .tb-d::before { content: ""; width: 7px; height: 2px; border-top: 1px solid #555; border-bottom: 1px solid #555; }
+.term-platinum .term-view { border: 1px solid #000; }
+.term-platinum .term-scroll { display: block; width: 14px; padding: 1px; }
+.term-platinum .term-scroll span { height: 90%; box-shadow: inset 1px 1px #fff, inset -1px -1px #777; }
+.term-platinum .term-frame::after { content: ""; display: block; height: 9px; margin-left: auto; width: 13px; background: repeating-linear-gradient(135deg, #ccc 0 2px, #777 2px 3px, #fff 3px 4px); }
+
+/* Monterey Terminal, Basic profile in light appearance. No in-window menu. */
+.term-mac { --bg: #fff; --pc: #000; --cm: #000; --out: #000; --er: #000; --ff: "SFMono-Regular", "SF Mono", Menlo, "DejaVu Sans Mono", monospace; --fz: 1; --fbd: 1px solid #aaa; --fr: 9px; --fs: 0 5px 16px #0003; }
+.term-mac .term-bar { position: relative; height: 28px; gap: 8px; padding: 0 10px; background: #ececec; border-bottom: 1px solid #c8c8c8; color: #444; font: 500 12px/28px -apple-system, BlinkMacSystemFont, Helvetica, Arial, sans-serif; }
+.term-mac .term-title { flex: 1; text-align: center; padding-right: 60px; }
+.term-mac .tb-a, .term-mac .tb-b, .term-mac .tb-c { display: block; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1px #0002; }
+.term-mac .tb-a { background: #ff5f57; order: -3; }
+.term-mac .tb-b { background: #febc2e; order: -2; }
+.term-mac .tb-c { background: #28c840; order: -1; }
+.term-mac.term-full .term-screen { font-size: 14.6667px; }
+
+/* IRIX 6.5 4Dwm winterm, navy screen, left scrollbar, stippled gray frame.
+   X11 fixed is a native selectable font; this is not SGI's proprietary Screen. */
+.term-sgi { --fb: #aaa; --fp: 5px; --fbd: 1px solid #333; --fs: inset 1px 1px #fff, inset -1px -1px #555; --bg: #000040; --pc: #fffff0; --cm: #fffff0; --out: #fffff0; --er: #fffff0; --ff: "X11 Fixed 7x13", monospace; --fz: 1; --sbg: #999; --sth: #bbb; --sbd: #666; }
+.term-sgi .term-frame { background-image: repeating-conic-gradient(#aaa 0% 25%, #ccc 0% 50%); background-size: 2px 2px; }
+.term-sgi .term-bar { height: 22px; margin-bottom: 2px; background: #aaa; color: #000; box-shadow: inset 1px 1px #fff, inset -1px -1px #555; font: italic 700 14px/22px Helvetica, Arial, sans-serif; }
+.term-sgi .term-title { flex: 1; padding: 0 10px; box-shadow: inset 1px 1px #ddd, inset -1px -1px #777; }
+.term-sgi .tb-a, .term-sgi .tb-b, .term-sgi .tb-c { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; box-shadow: inset 1px 1px #ddd, inset -1px -1px #777; }
+.term-sgi .tb-a::before { content: ""; width: 14px; height: 3px; border: 1px solid #333; box-shadow: 1px 1px #ddd; }
+.term-sgi .tb-b::before { content: ""; width: 3px; height: 3px; border: 1px solid #333; }
+.term-sgi .tb-c::before { content: ""; width: 14px; height: 14px; border: 1px solid #333; box-shadow: 1px 1px #ddd; }
+.term-sgi .term-view { border: 1px solid #666; }
+.term-sgi .term-scroll { display: block; order: -1; position: relative; width: 15px; padding: 16px 0; border: 0; border-right: 1px solid #ccc; }
+.term-sgi .term-scroll span { height: 60%; margin: 1px; box-shadow: inset 1px 1px #ddd, inset -1px -1px #666; }
+.term-sgi .term-scroll::before, .term-sgi .term-scroll::after { position: absolute; left: 0; width: 15px; height: 15px; color: #666; background: #aaa; text-align: center; font: 12px/15px sans-serif; box-shadow: inset 1px 1px #ddd, inset -1px -1px #777; }
+.term-sgi .term-scroll::before { content: "\25B2"; top: 0; }
+.term-sgi .term-scroll::after { content: "\25BC"; bottom: 0; }
+.term-sgi .tcur { background: transparent; outline: 1px solid #00ff80; }
+
+/* Keep the bitmap fonts on their source grids, including full transcripts.
+   Input and stderr are ordinary terminal text, not invented syntax coloring. */
+.term-next .term-screen, .term-platinum .term-screen { font-size: 12px; font-synthesis: none; }
+.term-sgi .term-screen { font-size: 13px; font-synthesis: none; }
+:is(.term-next, .term-platinum, .term-mac, .term-sgi) .tl-cmd { font-weight: 400; }
+:is(.term-next, .term-platinum, .term-mac, .term-sgi) .term-screen { font-variant-ligatures: none; }
 
 /* --- family: rio (Plan 9: no title bar, just a fat border) --- */
 .term-rio { --bg: #fff; --pc: #000; --cm: #000; --out: #333; --er: #990000; --ff: "Go Mono", monospace; --fz: 0.94; --fbd: 4px solid #55aaaa; }
@@ -588,9 +646,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
   --ff: "Cousine", monospace; --fz: 0.96;
 }
 [data-os-term="irix"] {
-  --fb: #6f8ea8; --bv: inset 1px 1px 0 #b9cddd, inset -1px -1px 0 #34495c; --mb: #b4c2cf;
-  --bg: #e9e9e2; --pc: #000; --cm: #000; --out: #444; --er: #a00000;
-  --ff: "Cousine", monospace; --fz: 0.96;
+  --bg: #000040;
 }
 [data-os-term="openbsd"] {
   --fb: #c06077; --bv: inset 1px 1px 0 #e6a9b7, inset -1px -1px 0 #6b2f3c; --tf: #000;
@@ -655,5 +711,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="openwrt"] { --bg: #000; }
 [data-os-term="astra"] { --bg: #000; }
 [data-os-term="nextstep"] { --bg: #fff; }
+[data-os-term="rhapsody"] { --bg: #fff; }
+[data-os-term="macos"] { --bg: #fff; }
 [data-os-term="plan9"] { --bg: #fff; }
 [data-os-term="inferno"] { --tb: #2c3e8c; --bg: #fffff4; }
