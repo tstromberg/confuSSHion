@@ -1255,6 +1255,15 @@ func TestHostsOnlineCheckinsAndConnectButtons(t *testing.T) {
 	if strings.Index(body, "ds5000-01") > strings.Index(body, "shredder") {
 		t.Errorf("expected online host ds5000-01 to appear before offline host shredder")
 	}
+	for _, card := range strings.Split(body, `<article class="card`)[1:] {
+		card = strings.SplitN(card, "</article>", 2)[0]
+		if strings.Contains(card, "shredder") && (!strings.HasPrefix(card, ` card-offline"`) || strings.Contains(card, `class="tcur"`)) {
+			t.Error("offline host should be dimmed and have no cursor")
+		}
+		if strings.Contains(card, "ds5000-01") && (!strings.HasPrefix(card, ` card-online"`) || !strings.Contains(card, `class="tcur"`)) {
+			t.Error("online host should have a cursor and no dimming")
+		}
+	}
 
 	// GET /hosts?online=1 hides offline hosts.
 	wOnline := httptest.NewRecorder()

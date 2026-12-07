@@ -17,7 +17,7 @@
 <div class="gallery gallery-3">
   {{range .Hosts}}
   {{$tile := .}}
-  <article class="card{{if .Online}} card-online{{end}}">
+  <article class="card{{if .Online}} card-online{{else}} card-offline{{end}}">
     <a class="card-link" href="{{hostURL .Sensor .Hostname .Env}}">
       <div class="card-win">{{template "term" .Term}}</div>
       <div class="card-name"><b>{{.Hostname}}</b>{{if .Online}}<span class="online-badge" title="Online right now">online</span>{{end}}{{if not .LastSeen.IsZero}}{{age .LastSeen}}{{else if not .LastCheckin.IsZero}}{{age .LastCheckin}}{{end}}</div>

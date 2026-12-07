@@ -141,6 +141,7 @@ main { display: block; }
 .gallery-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .man .gallery { margin-top: 6px; }
 .card { display: block; min-width: 0; text-decoration: none; }
+.card-offline { opacity: 0.85; }
 .card-link { display: block; min-width: 0; text-decoration: none; color: inherit; }
 .card-win { min-height: 186px; display: flex; flex-direction: column; justify-content: flex-end; }
 .card-term { position: relative; }

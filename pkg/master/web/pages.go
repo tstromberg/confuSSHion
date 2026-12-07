@@ -647,10 +647,12 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		extra := max(reachable-1, 0)
+		term := bannerTerm(hp.Env, hp.OS, hp.Hostname, banner)
+		term.Cursor = hp.Online
 		tiles = append(tiles, hostTile{
 			StatsSummary: hp,
 			Connect:      primary,
-			Term:         bannerTerm(hp.Env, hp.OS, hp.Hostname, banner),
+			Term:         term,
 			ExtraLive:    extra,
 		})
 	}
