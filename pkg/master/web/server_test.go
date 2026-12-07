@@ -15,6 +15,61 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
 
+func TestBotsPaginationAndDroppedFiles(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Truncate(time.Second)
+	const sha = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	const readSHA = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	for i, cmd := range []string{"uname -a", "cat /proc/cpuinfo", "whoami"} {
+		bundle := &ingest.SessionBundle{
+			SID: []string{"page-a", "page-b", "page-c"}[i], Sensor: "page-test",
+			OS: "Example OS", Hostname: "example-host", AuthMethod: "password",
+			RemoteIP: []string{"203.0.113.1", "203.0.113.2", "203.0.113.3"}[i], StartTime: now.Add(time.Duration(i) * time.Minute),
+			EndTime: now.Add(time.Duration(i)*time.Minute + time.Second),
+			Events:  []ingest.Event{{Kind: "cmd", Input: cmd, TS: now}},
+		}
+		if i == 2 {
+			bundle.Samples = []ingest.Sample{
+				{SHA256: sha, Size: 100, Op: "write", Path: "/tmp/drop", TS: now},
+				{SHA256: sha, Size: 100, Op: "write", Path: "/tmp/drop", TS: now},
+				{SHA256: readSHA, Size: 100, Op: "read", Path: "/tmp/read", TS: now},
+			}
+		}
+		if _, _, err := st.IngestSession(ctx, bundle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		r := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, r.Code)
+		}
+		return r.Body.String()
+	}
+	first := get("/bots?sort=newest&limit=1")
+	if !strings.Contains(first, `/file/`+sha) || strings.Count(first, `/file/`+sha) != 1 || strings.Contains(first, `/file/`+readSHA) || strings.Contains(first, "Example OS") {
+		t.Errorf("first page has incorrect dropped files or OS list: %s", first)
+	}
+	if !strings.Contains(first, `limit=1&amp;offset=1&amp;sort=newest`) {
+		t.Errorf("next link does not preserve sort and limit: %s", first)
+	}
+	second := get("/bots?sort=newest&limit=1&offset=1")
+	if strings.Contains(second, `/file/`+sha) || !strings.Contains(second, "page 2") || !strings.Contains(second, `limit=1&amp;sort=newest`) || !strings.Contains(second, `offset=2`) {
+		t.Errorf("second page did not advance or provide navigation: %s", second)
+	}
+}
+
 func TestMasterWebEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, "")
@@ -170,6 +225,17 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		if strings.Contains(body, "\x1b]0;evil") {
 			t.Errorf("GET %s: raw ANSI OSC leaked into output", tc.path)
 		}
+	}
+
+	// /files lists only dropped files (hash + dropped path), not individual event rows.
+	filesW := httptest.NewRecorder()
+	h.ServeHTTP(filesW, httptest.NewRequest(http.MethodGet, "/files", http.NoBody))
+	filesBody := filesW.Body.String()
+	if !strings.Contains(filesBody, "<code>/tmp/.bot</code>") {
+		t.Errorf("GET /files missing dropped path /tmp/.bot")
+	}
+	if strings.Contains(filesBody, "write /tmp/.bot") || strings.Contains(filesBody, "· <a href=\"/s/") {
+		t.Errorf("GET /files should not render per-event ref rows:\n%s", filesBody)
 	}
 
 	// Retired URLs redirect permanently; OS Diff is gone.

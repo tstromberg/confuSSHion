@@ -312,6 +312,7 @@ func (h *Holodeck) recordHTTPHeaders(ctx context.Context, sid, remoteIP string, 
 func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) error {
 	ctx = context.WithoutCancel(ctx)
 	sum := sha256.Sum256(file.Data)
+	digest := sum[:]
 	recorded := false
 	op := "http-upload"
 	if file.Partial {
@@ -319,9 +320,10 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 	}
 	var err error
 	if h.store != nil {
-		var digest []byte
-		digest, _, err = h.store.PutBlob(ctx, file.Data, time.Now().UTC())
+		var storedDigest []byte
+		storedDigest, _, err = h.store.PutBlob(ctx, file.Data, time.Now().UTC())
 		if err == nil {
+			digest = storedDigest
 			err = h.store.RecordSampleRef(ctx, &store.SampleRef{
 				SHA256: digest, SID: sess.SID, TS: time.Now().UTC(), Op: op, Path: file.Name,
 			})
@@ -330,6 +332,9 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 			klog.Errorf("session[%s] record HTTP upload %q: %v", sess.SID, file.Name, err)
 		}
 		recorded = err == nil
+	}
+	if h.onSample != nil && len(file.Data) > minSampleBytes {
+		h.onSample(file.Name, "", digest, file.Data)
 	}
 	h.recordEvent(ctx, sess, "http-upload", "",
 		fmt.Sprintf("filename=%q captured_bytes=%d sha256=%x partial=%t stored=%t", file.Name, len(file.Data), sum, file.Partial, recorded), 0)

@@ -128,30 +128,6 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) passwd(_ context.Context, p *shell.Proc) int {
-	target := p.Sh.FS.User
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			target = arg
-			break
-		}
-	}
-	if target != "" && target != p.Sh.FS.User && p.Sh.FS.User == "root" {
-		if _, ok := shell.ResolveIDFromFS(p.Sh.FS, target); !ok {
-			switch e.Profile.Name {
-			case "macos":
-				p.Errorf("passwd: unknown user")
-			case "irix":
-				p.Errorf("passwd: User %s does not exist.", target)
-			default:
-				p.Errorf("passwd: unknown user %s", target)
-			}
-			return 1
-		}
-	}
-	return shell.RunPasswd(p, "")
-}
-
 // host describes this machine to the shared Unix commands. Each release's
 // uptime(1) and w(1) descend from a different BSD w.c: NeXTSTEP and IRIX
 // keep 4.3BSD's, Rhapsody's 4.4BSD-Lite userland predates Darwin's 24-hour

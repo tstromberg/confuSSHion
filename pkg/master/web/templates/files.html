@@ -19,9 +19,8 @@
 <ol class="files">
   {{range .Samples}}
   <li>
-    <p><a href="/file/{{.SHA256}}"><b>{{shortHash .SHA256}}</b></a> {{template "verdict" .Outcome}} <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · ×{{.RefCount}} · {{localTime .FirstSeen "datetime-short-tz"}}</span></p>
+    <p><a href="/file/{{.SHA256}}"><b>{{shortHash .SHA256}}</b></a> {{template "verdict" .Outcome}} <span class="muted">{{if .Paths}}<code>{{cleanLine (join .Paths ", ")}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · ×{{.RefCount}} · {{localTime .FirstSeen "datetime-short-tz"}}</span></p>
     {{if .LLMDesc}}<p>{{.LLMDesc}}</p>{{else if .Reason}}<p class="muted">{{cleanLine .Reason}}</p>{{end}}
-    {{range .Refs}}<p class="muted"><code>{{cleanLine .Label}}</code> · <a href="/s/{{.Sublabel}}">session</a></p>{{end}}
   </li>
   {{end}}
 </ol>

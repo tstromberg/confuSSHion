@@ -898,6 +898,50 @@ func (s *Store) ListBlobs(ctx context.Context, limit int) ([]Blob, error) {
 	return out, nil
 }
 
+// PendingBlob identifies a dropped blob that does not yet have a final
+// Atomdrift verdict in the local store.
+type PendingBlob struct {
+	SHA256 []byte
+	Path   string
+	Size   int64
+}
+
+// ListPendingVerdictBlobs returns dropped blobs larger than minSize bytes that
+// have no stored verdict (or a transient unanalyzed/unavailable verdict),
+// newest first, without loading their payload bytes.
+func (s *Store) ListPendingVerdictBlobs(ctx context.Context, minSize, limit int) ([]PendingBlob, error) {
+	if limit <= 0 {
+		limit = 128
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT b.sha256, b.size,
+		       COALESCE((SELECT r.path FROM sample_refs r
+		                 WHERE r.sha256 = b.sha256 AND r.op != 'read'
+		                 ORDER BY r.id DESC LIMIT 1), '')
+		FROM blobs b
+		WHERE b.size > ?
+		  AND (b.verdict IS NULL OR b.verdict = ''
+		       OR b.verdict LIKE '%"status":"unanalyzed"%'
+		       OR b.verdict LIKE '%"status":"unavailable"%')
+		  AND EXISTS (SELECT 1 FROM sample_refs r WHERE r.sha256 = b.sha256 AND r.op != 'read')
+		ORDER BY b.seen_at DESC
+		LIMIT ?`, minSize, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending verdict blobs: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []PendingBlob
+	for rows.Next() {
+		var pb PendingBlob
+		if err := rows.Scan(&pb.SHA256, &pb.Size, &pb.Path); err != nil {
+			return nil, fmt.Errorf("scan pending blob: %w", err)
+		}
+		out = append(out, pb)
+	}
+	return out, rows.Err()
+}
+
 // RecordSampleRef records an association between a blob digest and a command
 // or transfer that created or read it.
 func (s *Store) RecordSampleRef(ctx context.Context, ref *SampleRef) error {

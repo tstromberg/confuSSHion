@@ -507,6 +507,7 @@ type Personality struct {
 	Targets         []string
 	TopCreds        []StatRow
 	AlterEgos       []PersonalityLink
+	DroppedFiles    []PersonalityFile
 	TotalDurationMS int64
 	Sightings       int
 	UniqueIPs       int
@@ -515,6 +516,12 @@ type Personality struct {
 	BestScore       int
 	LLMOSCount      int
 	LLMAttempts     int
+}
+
+// PersonalityFile identifies a captured file dropped by a bot.
+type PersonalityFile struct {
+	SHA256 string
+	Path   string
 }
 
 // PersonalityLink connects two OS-specific behaviors of the same adaptive bot.

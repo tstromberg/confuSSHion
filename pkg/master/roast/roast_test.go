@@ -82,6 +82,9 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 			}
 			for _, msg := range request.Messages {
 				if msg.Role == "user" {
+					if strings.HasPrefix(msg.Content, "Species: ") {
+						return
+					}
 					if strings.Contains(msg.Content, "late statement") || !strings.Contains(msg.Content, "apt-get update") || !strings.Contains(msg.Content, "BEGIN") {
 						t.Errorf("provider did not receive all input: %s", msg.Content)
 					}
@@ -328,7 +331,24 @@ func TestWorkerSettleDelayHoldsFreshBurst(t *testing.T) {
 	}
 }
 
-func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T) {
+func TestSpeciesPromptDoesNotDependOnServerIdentityOrReplies(t *testing.T) {
+	personality := &store.Personality{Sightings: 1}
+	first := &store.Session{
+		AuthMethod: "pgsql/reporting", User: "service-a", Hostname: "host-a", OS: "Hurd", Arch: "i686",
+		Events: []ingest.Event{{Kind: "sql", Input: "SELECT version()", Output: "SELECT version();\n-- Hurd on host-a\n"}},
+	}
+	second := *first
+	second.User, second.Hostname, second.OS, second.Arch = "service-b", "host-b", "FreeBSD", "amd64"
+	second.Events = []ingest.Event{{Kind: "sql", Input: "SELECT version()", Output: "SELECT version();\n-- FreeBSD on host-b\n"}}
+	if a, b := buildPrompt(personality, first), buildPrompt(personality, &second); a != b {
+		t.Errorf("species prompt changed with server identity or reply:\n%s\n%s", a, b)
+	}
+	if a, b := buildEnvPrompt("Example", first), buildEnvPrompt("Example", &second); a == b {
+		t.Error("encounter prompt should retain server context")
+	}
+}
+
+func TestBuildPromptsIncludeCapturedInputsAndConnectionMetadata(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	long := strings.Repeat("data ", 64)
 	for _, tc := range []struct {
@@ -393,13 +413,16 @@ func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T)
 						t.Error("encounter protocol exchange was not preserved verbatim")
 					}
 				}
-				if got.AuthUser != tc.username || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
+				if prompt == encounter && (got.AuthUser != tc.username || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
 					got.Client != sess.ClientVersion || got.RemoteAddr != sess.RemoteAddr || got.LocalAddr != sess.LocalAddr || got.LoginCommand != sess.LoginCommand ||
 					got.SourcePort != 1234 || got.DestinationPort != 443 ||
 					len(got.Logins) != 1 || got.Logins[0].LoginCommand != "reconnect input" ||
 					len(got.AuthObservations) != 1 || got.AuthObservations[0].Secret != "another-guess" ||
-					len(got.Requests) != 3 || got.Requests[2].Payload != long+"payload end" || len(got.Samples) != 1 {
+					len(got.Requests) != 3 || got.Requests[2].Payload != long+"payload end" || len(got.Samples) != 1) {
 					t.Error("connection metadata was not preserved")
+				}
+				if prompt == species && (got.ServiceUser != "" || got.LocalAddr != "" || len(got.AuthObservations) != 0 || len(got.Samples) != 0 || len(got.Requests) != 2) {
+					t.Error("species evidence includes server or outcome metadata")
 				}
 			}
 			for _, forbidden := range []string{"victim-host", "victim-os", "server-only", "server MOTD", "server terminal output"} {
@@ -459,8 +482,8 @@ func TestPromptBudgetKeepsEndpointsAndLateClientEvidence(t *testing.T) {
 		if err := json.NewDecoder(strings.NewReader(data)).Decode(&got); err != nil {
 			t.Fatalf("compacted prompt has invalid JSON: %v", err)
 		}
-		if !got.Truncated || got.OmittedEvents == 0 || got.SourcePort != 51022 || got.DestinationPort != 5432 ||
-			got.AuthUser != "reporting" || got.RemoteIP != "203.0.113.9" || !strings.Contains(got.Client, "omitted") ||
+		if !got.Truncated || got.OmittedEvents == 0 ||
+			got.AuthUser != "reporting" || !strings.Contains(got.Client, "omitted") ||
 			!strings.Contains(pair[1], "late evidence") || !strings.Contains(pair[1], "CLIENT_VAR=set") {
 			t.Errorf("compacted prompt lost important evidence: %s", pair[1])
 		}

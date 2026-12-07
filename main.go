@@ -528,8 +528,39 @@ func buildUploader(
 		}
 	})
 	uploader.Start(ctx)
+	go backfillPendingBlobs(ctx, st, uploader)
 	log.Printf("Atomdrift uploads enabled -> %s", *atomdriftURLFlag)
 	return uploader, nil
+}
+
+// backfillPendingBlobs re-queues dropped blobs in the local store that never
+// received a final Atomdrift verdict (for example after an earlier transient
+// failure or restart).
+func backfillPendingBlobs(ctx context.Context, st *store.Store, uploader *atomdrift.Uploader) {
+	if st == nil || uploader == nil {
+		return
+	}
+	pending, err := st.ListPendingVerdictBlobs(ctx, 16, 128)
+	if err != nil {
+		klog.Warningf("atomdrift pending backfill list: %v", err)
+		return
+	}
+	queued := 0
+	for _, item := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		blob, err := st.GetBlob(ctx, item.SHA256)
+		if err != nil || len(blob.Data) == 0 {
+			continue
+		}
+		if uploader.EnqueueSample(item.Path, "", blob.SHA256, blob.Data) {
+			queued++
+		}
+	}
+	if queued > 0 {
+		log.Printf("Queued %d pending local samples for Atomdrift analysis", queued)
+	}
 }
 
 func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.Persona, error) {

@@ -75,8 +75,7 @@
     {{range $d.Samples}}
     <p>
       <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a> {{template "verdict" .Outcome}}
-      <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}</span>
-      {{range .Refs}}<br><code>{{cleanLine .Label}}</code> <a class="muted" href="/s/{{.Sublabel}}">session</a>{{end}}
+      <span class="muted">{{if .Paths}}<code>{{cleanLine (join .Paths ", ")}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}</span>
       {{if .LLMDesc}}<br><span class="muted">{{.LLMDesc}}</span>{{end}}
     </p>
     {{end}}

@@ -69,7 +69,7 @@ func (s *Store) DroppedFileCounts(ctx context.Context, ids []string) (map[string
 		SELECT r.session_id, COUNT(DISTINCT r.sha256) FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
 		WHERE r.session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
-		  AND r.op = 'write' AND sm.size >= ?
+		  AND r.op != 'read' AND sm.size >= ?
 		GROUP BY r.session_id`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

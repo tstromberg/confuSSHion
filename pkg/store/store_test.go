@@ -118,6 +118,23 @@ func TestStoreLifecycle(t *testing.T) {
 		t.Errorf("ListSampleRefsBySession() = %+v, %v", sessRefs, err)
 	}
 
+	// ListPendingVerdictBlobs skips already-analyzed blobs and returns pending dropped blobs.
+	pendingData := []byte("unverdicted dropped elf payload longer than sixteen bytes")
+	pendingDigest, _, err := st.PutBlob(ctx, pendingData, start.Add(2*time.Second))
+	if err != nil {
+		t.Fatalf("PutBlob(pending): %v", err)
+	}
+	if err := st.RecordSampleRef(ctx, &SampleRef{
+		SHA256: pendingDigest, SID: "sess-001", TS: start.Add(2 * time.Second),
+		Op: "write", Path: "/bin/dhpcd", Command: "scp -t /bin/dhpcd",
+	}); err != nil {
+		t.Fatalf("RecordSampleRef(pending): %v", err)
+	}
+	pendingBlobs, err := st.ListPendingVerdictBlobs(ctx, 16, 10)
+	if err != nil || len(pendingBlobs) != 1 || !bytes.Equal(pendingBlobs[0].SHA256, pendingDigest) || pendingBlobs[0].Path != "/bin/dhpcd" {
+		t.Errorf("ListPendingVerdictBlobs() = %+v, %v", pendingBlobs, err)
+	}
+
 	// Expire overlays with a future cutoff removes nodes/overlays but retains blobs.
 	expired, err := st.ExpireOverlays(ctx, time.Now().UTC().Add(time.Hour))
 	if err != nil || expired != 1 {

@@ -515,14 +515,30 @@ func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int, i
 	}
 	if !includeReplies {
 		evidence.ServiceUser = ""
+		evidence.RemoteAddr, evidence.RemoteIP, evidence.LocalAddr = "", "", ""
+		evidence.SourcePort, evidence.DestinationPort = 0, 0
+		evidence.ConnectionID, evidence.Start, evidence.End = "", "", ""
+		evidence.AuthObservations, evidence.Samples = nil, nil
+		// Negotiated algorithms describe a joint client/server outcome.
+		evidence.Requests = nil
+		for _, req := range best.SSHRequests {
+			if req.Type != "negotiated-algorithms" {
+				evidence.Requests = append(evidence.Requests, req)
+			}
+		}
 	}
 	for i := range best.Logins {
 		login := &best.Logins[i]
-		evidence.Logins = append(evidence.Logins, clientLogin{
+		entry := clientLogin{
 			LoginID: login.LoginID, ConnectionID: login.ConnectionID, RemoteAddr: login.RemoteAddr, SourcePort: endpointPort(login.RemoteAddr),
 			Client: login.ClientVersion, LoginCommand: login.LoginCommand,
 			Start: evidenceTime(login.StartTime), End: evidenceTime(login.EndTime),
-		})
+		}
+		if !includeReplies {
+			entry.ConnectionID, entry.RemoteAddr, entry.Start, entry.End = "", "", "", ""
+			entry.SourcePort = 0
+		}
+		evidence.Logins = append(evidence.Logins, entry)
 	}
 	for _, ev := range best.Events {
 		entry := clientEvent{Time: evidenceTime(ev.TS), Kind: ev.Kind, LoginID: ev.LoginSID, Input: ev.Input}
@@ -532,12 +548,14 @@ func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int, i
 			entry.Request = ev.Output
 		case ingest.OutputMixedExchange:
 			// The persisted format interleaves client input and server replies.
-			// Keep it intact so filtering cannot drop SQL comments or payload lines.
+			// Only encounter descriptions may see the interleaved server replies.
 			if includeReplies {
 				entry.Exchange = ev.Output
 			}
 		case ingest.OutputCaptureDetail:
-			entry.CaptureDetail = ev.Output
+			if includeReplies {
+				entry.CaptureDetail = ev.Output
+			}
 		default:
 			// Server replies are excerpted separately by buildEnvPrompt.
 		}

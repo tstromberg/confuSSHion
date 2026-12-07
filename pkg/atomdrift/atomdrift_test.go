@@ -278,17 +278,21 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 		t.Fatal("first EnqueueSample(scp) = false, want true")
 	}
 	if up.EnqueueSample("/tmp/drop.elf", "scp://182.44.4.202/tmp/drop.elf", sum[:], payload) {
-		t.Fatal("duplicate (sha, url) EnqueueSample() = true, want false")
+		t.Fatal("duplicate (sha, sanitized url) EnqueueSample() = true, want false")
 	}
-	if !up.EnqueueSample("/tmp/drop.elf", "http://198.51.100.2/drop.elf", sum[:], payload) {
-		t.Fatal("same sha at new URL EnqueueSample() = false, want true")
+	if !up.EnqueueSample("/tmp/drop.elf", "sftp://182.44.4.202/tmp/drop.elf", sum[:], payload) {
+		t.Fatal("same sha at new sftp URL EnqueueSample() = false, want true")
+	}
+	if !up.EnqueueSample("/tmp/drop.elf", "ftp://user:pass@198.51.100.2/drop.elf", sum[:], payload) {
+		t.Fatal("same sha at new ftp URL EnqueueSample() = false, want true")
 	}
 	up.Close()
 
 	wantURLs := []string{
 		"http://113.94.58.151:7431/i",
 		"scp://182.44.4.202/tmp/drop.elf",
-		"http://198.51.100.2/drop.elf",
+		"sftp://182.44.4.202/tmp/drop.elf",
+		"ftp://198.51.100.2/drop.elf",
 	}
 	if len(gotURLs) != len(wantURLs) {
 		t.Fatalf("gotURLs = %v, want %v", gotURLs, wantURLs)
@@ -298,14 +302,40 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 			t.Errorf("gotURLs[%d] = %q, want %q", i, gotURLs[i], want)
 		}
 	}
-	if len(gotFilenames) != 3 || gotFilenames[0] != "i" || gotFilenames[1] != "drop.elf" {
+	if len(gotFilenames) != 4 || gotFilenames[0] != "i" || gotFilenames[1] != "drop.elf" || gotFilenames[2] != "drop.elf" || gotFilenames[3] != "drop.elf" {
 		t.Errorf("gotFilenames = %v", gotFilenames)
 	}
-	if len(verdicts) != 2 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "http://198.51.100.2/drop.elf" {
+	if len(verdicts) != 3 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "sftp://182.44.4.202/tmp/drop.elf" || verdicts[2].URL != "ftp://198.51.100.2/drop.elf" {
 		t.Errorf("verdicts = %+v", verdicts)
 	}
-	if verdicts[0].NewToAtomdrift || verdicts[1].NewToAtomdrift {
+	if verdicts[0].NewToAtomdrift || verdicts[1].NewToAtomdrift || verdicts[2].NewToAtomdrift {
 		t.Errorf("backfilled verdicts should have NewToAtomdrift=false: %+v", verdicts)
+	}
+}
+
+func TestAnalyzeSampleRetriesWithoutURLOn400(t *testing.T) {
+	payload := []byte("new scp/http malware binary payload longer than thirty-two bytes")
+	var postURLs []string
+	cli := newMockClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodGet {
+			return makeResp(http.StatusOK, `{"status":"unanalyzed","severity":"unknown"}`, nil), nil
+		}
+		postURLs = append(postURLs, r.URL.Query().Get("url"))
+		if r.URL.Query().Get("url") != "" {
+			return makeResp(http.StatusBadRequest, `{"error":{"code":"invalid_url","message":"url rejected"}}`, nil), nil
+		}
+		return makeResp(http.StatusOK, `{"status":"analyzed","severity":"hostile","fires_at":5}`+"\n", nil), nil
+	})
+
+	v, err := cli.AnalyzeSample(t.Context(), "/bin/dhpcd", "http://192.0.2.1/dhpcd", payload)
+	if err != nil {
+		t.Fatalf("AnalyzeSample() error = %v", err)
+	}
+	if len(postURLs) != 2 || postURLs[0] != "http://192.0.2.1/dhpcd" || postURLs[1] != "" {
+		t.Errorf("postURLs = %v, want [http://192.0.2.1/dhpcd \"\"]", postURLs)
+	}
+	if v.Status != "analyzed" || v.Severity != "hostile" || !v.Uploaded || !v.NewToAtomdrift || v.URL != "" {
+		t.Errorf("verdict = %+v", v)
 	}
 }
 

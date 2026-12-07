@@ -284,6 +284,9 @@ func TestWorkstationSu(t *testing.T) {
 
 func TestWorkstationPasswd(t *testing.T) {
 	for _, e := range profiles(t) {
+		if e.Profile.Name == "macos" {
+			continue // TestMacOSPasswd covers Apple's passwd.
+		}
 		t.Run(e.Info().Name, func(t *testing.T) {
 			wantPath := "/usr/bin/passwd\n"
 			if e.Profile.Name == "nextstep" {

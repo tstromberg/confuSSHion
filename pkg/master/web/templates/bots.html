@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>bots</b> — {{len .Bots}} species, grouped by what they type.</p>
+  <p class="lede"><b>bots</b> — species grouped by what they type.</p>
 </section>
 
 <section class="man">
@@ -20,11 +20,12 @@
     <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
     <span class="species-meta"><b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
     <p>{{.Roast}}</p>
-    {{if .Targets}}<p class="muted">{{join .Targets " · "}}</p>{{end}}
+    {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
   </li>
   {{end}}
 </ol>
 {{else}}
-<p class="empty">No species catalogued. The internet is briefly well-behaved.</p>
+<p class="empty">{{if gt .PageNum 1}}No species on this page.{{else}}No species catalogued. The internet is briefly well-behaved.{{end}}</p>
 {{end}}
+{{template "pager" .}}
 {{end}}

@@ -526,17 +526,25 @@ func (s *Store) enrichPersonality(ctx context.Context, p *Personality, includeCr
 // ListPersonalities returns Field Guide entries ordered by sightings, newest,
 // or score.
 func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int) ([]*Personality, error) {
-	out, err := s.queryPersonalityRows(ctx, sortBy, limit)
+	return s.ListPersonalitiesPage(ctx, sortBy, limit, 0)
+}
+
+// ListPersonalitiesPage returns one ordered page of bots with their dropped files.
+func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit, offset int) ([]*Personality, error) {
+	out, err := s.queryPersonalityRows(ctx, sortBy, limit, max(offset, 0))
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range out {
 		s.enrichPersonality(ctx, p, false)
 	}
+	if err := s.loadPersonalityFiles(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
-func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit int) ([]*Personality, error) {
+func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, offset int) ([]*Personality, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
@@ -556,7 +564,7 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit i
 		       sightings, total_commands, total_errors, total_duration_ms,
 		       best_session_id, best_score
 		FROM personalities
-		ORDER BY `+order+` LIMIT ?`, limit)
+		ORDER BY `+order+`, hash ASC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list personalities: %w", err)
 	}
@@ -580,6 +588,42 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit i
 		out = append(out, &p)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) loadPersonalityFiles(ctx context.Context, bots []*Personality) error {
+	if len(bots) == 0 {
+		return nil
+	}
+	byHash := make(map[string]*Personality, len(bots))
+	args := make([]any, 0, len(bots)+1)
+	marks := make([]string, 0, len(bots))
+	for _, bot := range bots {
+		byHash[bot.Hash] = bot
+		args = append(args, bot.Hash)
+		marks = append(marks, "?")
+	}
+	args = append(args, minListedSampleSize)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.personality_hash, sm.sha256, MIN(r.path)
+		FROM sessions s JOIN sample_refs r ON r.session_id = s.id
+		JOIN samples sm ON sm.sha256 = r.sha256
+		WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
+		  AND r.op != 'read' AND sm.size >= ?
+		GROUP BY s.personality_hash, sm.sha256
+		ORDER BY MAX(r.ts) DESC, sm.sha256 ASC`, args...)
+	if err != nil {
+		return fmt.Errorf("list personality files: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var hash string
+		var file PersonalityFile
+		if err := rows.Scan(&hash, &file.SHA256, &file.Path); err != nil {
+			return fmt.Errorf("scan personality file: %w", err)
+		}
+		byHash[hash].DroppedFiles = append(byHash[hash].DroppedFiles, file)
+	}
+	return rows.Err()
 }
 
 // ListPendingRoasts returns up to limit personalities ready for an LLM roast

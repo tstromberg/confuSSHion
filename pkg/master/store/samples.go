@@ -58,7 +58,7 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
 		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.llm_desc LIKE ? OR sm.verdict LIKE ? OR EXISTS (
-			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND (r.path LIKE ? OR r.command LIKE ?)
+			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
 		))`)
 		args = append(args, like, like, like, like, like, like)
 	}
@@ -66,9 +66,9 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	var sb strings.Builder
 	sb.WriteString(`
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
 		FROM samples sm
-		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256`)
+		JOIN sample_refs r ON r.sha256 = sm.sha256 AND r.op != 'read'`)
 	if len(where) > 0 {
 		sb.WriteString(" WHERE ")
 		sb.WriteString(strings.Join(where, " AND "))
@@ -91,9 +91,9 @@ func (s *Store) GetSample(ctx context.Context, sha256Hex string) (*SampleView, e
 	var firstSec int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
 		FROM samples sm
-		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256
+		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256 AND r.op != 'read'
 		WHERE sm.sha256 = ?
 		GROUP BY sm.sha256`, sha).Scan(
 		&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.FileType,
@@ -126,13 +126,14 @@ func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env
 func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(r.id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
 		FROM sample_refs r
 		JOIN sessions s ON s.id = r.session_id
 		JOIN samples sm ON sm.sha256 = r.sha256
 		WHERE (? = '' OR s.sensor = ?)
 		  AND s.hostname = ?
 		  AND (? = '' OR s.env = ?)
+		  AND r.op != 'read'
 		  AND sm.size >= ?
 		GROUP BY sm.sha256
 		ORDER BY MAX(r.ts) DESC
@@ -144,8 +145,9 @@ func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, e
 	return scanSampleViews(rows)
 }
 
-// ListSamplesBySession returns enriched sample metadata (filetype, cached
-// Beamline findings, LLM description, path, op, command) for one session.
+// ListSamplesBySession returns enriched metadata for unique files dropped
+// during one session (excluding read-only accesses and deduplicating repeated
+// writes of the same SHA-256).
 func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]SampleView, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, r.ts, sm.verdict, sm.file_type,
@@ -153,7 +155,7 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 		       r.op, r.path, r.command
 		FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
-		WHERE r.session_id = ?
+		WHERE r.session_id = ? AND r.op != 'read'
 		ORDER BY r.id ASC`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list session sample views %s: %w", sessionID, err)
@@ -161,6 +163,9 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 	defer rows.Close() //nolint:errcheck // read-only query
 
 	var out []SampleView
+	bySHA := make(map[string]int)
+	seenPath := make(map[string]map[string]bool)
+	seenCmd := make(map[string]map[string]bool)
 	for rows.Next() {
 		var sv SampleView
 		var tsSec int64
@@ -173,17 +178,28 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 		if scanErr != nil {
 			return nil, scanErr
 		}
-		sv.FirstSeen = time.Unix(tsSec, 0).UTC()
-		sv.RefCount = 1
-		sv.Refs = []StatRow{{Label: op + " " + p, Sublabel: sessionID, Extra: cmd, Count: 1}}
-		if p != "" {
-			sv.Paths = []string{p}
+		idx, exists := bySHA[sv.SHA256]
+		if !exists {
+			sv.FirstSeen = time.Unix(tsSec, 0).UTC()
+			sv.RefCount = 1
+			populateVerdictFields(&sv)
+			idx = len(out)
+			bySHA[sv.SHA256] = idx
+			seenPath[sv.SHA256] = make(map[string]bool)
+			seenCmd[sv.SHA256] = make(map[string]bool)
+			out = append(out, sv)
+		} else {
+			out[idx].RefCount++
 		}
-		if cmd != "" {
-			sv.Commands = []string{cmd}
+		if p != "" && !seenPath[sv.SHA256][p] {
+			seenPath[sv.SHA256][p] = true
+			out[idx].Paths = append(out[idx].Paths, p)
+			out[idx].Refs = append(out[idx].Refs, StatRow{Label: p, Sublabel: sessionID, Extra: cmd, Count: 1})
 		}
-		populateVerdictFields(&sv)
-		out = append(out, sv)
+		if cmd != "" && !seenCmd[sv.SHA256][cmd] {
+			seenCmd[sv.SHA256][cmd] = true
+			out[idx].Commands = append(out[idx].Commands, cmd)
+		}
 	}
 	return out, rows.Err()
 }
@@ -244,26 +260,29 @@ func (s *Store) RecordSampleDescFailure(ctx context.Context, sha256Hex string, n
 
 func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs int) {
 	const refQ = `
-		SELECT r.op || ' ' || r.path, r.session_id,
-		       COALESCE(s.hostname || ' (' || s.os || ') · ' || s.remote_ip, ''), 1
+		SELECT COALESCE(NULLIF(r.path, ''), r.op), r.session_id,
+		       COALESCE(s.hostname || ' (' || s.os || ') · ' || s.remote_ip, ''), COUNT(*)
 		FROM sample_refs r
 		LEFT JOIN sessions s ON s.id = r.session_id
-		WHERE r.sha256 = ?
-		ORDER BY r.id DESC LIMIT ?`
+		WHERE r.sha256 = ? AND r.op != 'read'
+		GROUP BY r.session_id, r.path
+		ORDER BY MAX(r.id) DESC LIMIT ?`
 	if refs, err := s.queryStatRows(ctx, refQ, sv.SHA256, maxRefs); err == nil {
 		sv.Refs = refs
 	}
 	const hpQ = `
 		SELECT DISTINCT s.hostname || ' (' || s.os || ')'
 		FROM sample_refs r JOIN sessions s ON s.id = r.session_id
-		WHERE r.sha256 = ? ORDER BY s.hostname ASC LIMIT 12`
+		WHERE r.sha256 = ? AND r.op != 'read' ORDER BY s.hostname ASC LIMIT 12`
 	if hps, err := s.listDistinctStrings(ctx, hpQ, sv.SHA256); err == nil {
 		sv.Honeypots = hps
 	}
-	if paths, err := s.listDistinctStrings(ctx, `SELECT DISTINCT path FROM sample_refs WHERE sha256 = ? LIMIT 8`, sv.SHA256); err == nil {
+	if paths, err := s.listDistinctStrings(ctx,
+		`SELECT DISTINCT path FROM sample_refs WHERE sha256 = ? AND op != 'read' AND path != '' LIMIT 8`,
+		sv.SHA256); err == nil {
 		sv.Paths = paths
 	}
-	const cmdQ = `SELECT DISTINCT command FROM sample_refs WHERE sha256 = ? AND command != '' LIMIT 6`
+	const cmdQ = `SELECT DISTINCT command FROM sample_refs WHERE sha256 = ? AND op != 'read' AND command != '' LIMIT 6`
 	if cmds, err := s.listDistinctStrings(ctx, cmdQ, sv.SHA256); err == nil {
 		sv.Commands = cmds
 	}

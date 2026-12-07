@@ -41,7 +41,7 @@
   <div class="stack">
     {{range $s.SampleViews}}
     <p>
-      {{range .Refs}}<b>{{cleanLine .Label}}</b> {{end}}
+      {{if .Paths}}<b>{{cleanLine (join .Paths ", ")}}</b> {{end}}
       <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a>
       {{template "verdict" .Outcome}}
       <span class="muted">{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · <a href="https://sha256.is/{{.SHA256}}" rel="noopener noreferrer">sha256.is</a></span>

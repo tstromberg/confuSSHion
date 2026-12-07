@@ -194,8 +194,10 @@ func (c *Client) AnalyzeFile(ctx context.Context, filename string, data []byte) 
 }
 
 // AnalyzeSample is like AnalyzeFile, also attaching an observed provenance
-// sourceURL via Beamline's `?url=` query parameter so Hopper records where the
-// hash came from (e.g. an HTTP/FTP/SCP/SFTP URL from wget, curl, fetch, or scp).
+// sourceURL via Beamline's `?url=` query parameter when it is an allowed URL
+// scheme (http, https, ftp, scp, sftp) and fits in the buffered upload tier.
+// If the server rejects the provenance URL with a 4xx error, the upload is
+// retried without `?url=` so the sample is never dropped.
 func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, data []byte) (*Verdict, error) {
 	sum := sha256.Sum256(data)
 	hexHash := hex.EncodeToString(sum[:])
@@ -211,11 +213,11 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 		return nil, err
 	}
 	query := ""
-	if cleanURL != "" {
+	if cleanURL != "" && len(data) <= maxDirectUploadWithURLSize {
 		query = "url=" + url.QueryEscape(cleanURL)
 	}
 	if lookup.Status != "unanalyzed" {
-		if cleanURL != "" && len(data) <= maxDirectUploadWithURLSize {
+		if query != "" {
 			klog.Infof("atomdrift backfilling url for known sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
 				hexHash, cleanName, cleanURL, len(data), c.BaseURL)
 			if updated, upErr := c.analyzeWithRetry(ctx, query, cleanName, data); upErr == nil && updated != nil {
@@ -232,6 +234,12 @@ func (c *Client) AnalyzeSample(ctx context.Context, filename, sourceURL string, 
 	klog.Infof("atomdrift uploading new sample sha256=%s filename=%q url=%q size=%d -> %s/v1/analyze",
 		hexHash, cleanName, cleanURL, len(data), c.BaseURL)
 	uploaded, err := c.analyzeWithRetry(ctx, query, cleanName, data)
+	if err != nil && query != "" && isClientRejectedErr(err) {
+		// Never lose a sample because Beamline rejected an observed provenance URL.
+		klog.Warningf("atomdrift rejected url=%q for sha256=%s (%v); retrying upload without url", cleanURL, hexHash, err)
+		cleanURL = ""
+		uploaded, err = c.analyzeWithRetry(ctx, "", cleanName, data)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +374,10 @@ func (c *Client) analyzeOnce(ctx context.Context, query, filename string, data [
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // diagnostic body
 		return attemptResult{retryable: resp.StatusCode >= 500},
-			fmt.Errorf("beamline analyze %s: %s", resp.Status, strings.TrimSpace(string(body)))
+			&httpStatusError{
+				statusCode: resp.StatusCode,
+				msg:        fmt.Sprintf("beamline analyze %s: %s", resp.Status, strings.TrimSpace(string(body))),
+			}
 	}
 
 	verdict, err := readNDJSONVerdict(resp.Body)
@@ -436,6 +447,18 @@ func readNDJSONVerdict(r io.Reader) (*Verdict, error) {
 		return nil, fmt.Errorf("read beamline stream: %w", err)
 	}
 	return nil, nil //nolint:nilnil // nil verdict signals truncated stream without status
+}
+
+type httpStatusError struct {
+	msg        string
+	statusCode int
+}
+
+func (e *httpStatusError) Error() string { return e.msg }
+
+func isClientRejectedErr(err error) bool {
+	var he *httpStatusError
+	return errors.As(err, &he) && he.statusCode >= 400 && he.statusCode < 500
 }
 
 func shouldRetryUnavailable(cause string) bool {
@@ -511,9 +534,9 @@ func sanitizeFilename(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// sanitizeSourceURL validates and normalizes an observed provenance URL
-// (http, https, ftp, scp, or sftp) for Beamline's `?url=` upload parameter,
-// stripping any embedded credentials and control characters.
+// sanitizeSourceURL validates and normalizes an observed provenance URL for
+// Beamline's `?url=` upload parameter, matching Atomdrift's upload URL schemes
+// (http, https, ftp, scp, sftp) and stripping any embedded credentials.
 func sanitizeSourceURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxSourceURL {

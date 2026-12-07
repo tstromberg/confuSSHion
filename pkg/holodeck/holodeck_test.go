@@ -676,3 +676,36 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 		t.Errorf("second banner should show prior login IP %s:\n%s", remoteIP, b2)
 	}
 }
+
+func TestHTTPArtifactTriggersOnSample(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("ubuntuamd64.New: %v", err)
+	}
+	var gotPath string
+	var gotSize int
+	h := New(Config{
+		Store: st,
+		Env:   ubEnv,
+		OnSample: func(samplePath, _ string, _, data []byte) {
+			gotPath = samplePath
+			gotSize = len(data)
+		},
+	})
+	payload := []byte("0123456789abcdef0123456789abcdef-http-upload-payload")
+	h.Exec(ctx, &ExecRequest{
+		RemoteAddr:    "198.51.100.55:44444",
+		User:          "www-data",
+		AuthMethod:    "https/upload",
+		HTTPArtifacts: []HTTPArtifact{{Name: "upload", Data: payload}},
+	})
+	if gotPath != "upload" || gotSize != len(payload) {
+		t.Errorf("OnSample for HTTP artifact = (%q, %d), want (upload, %d)", gotPath, gotSize, len(payload))
+	}
+}

@@ -495,24 +495,44 @@ func cloneQueryWithOffset(orig url.Values, offset int) url.Values {
 }
 
 func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
-	sortBy := r.URL.Query().Get("sort")
+	q := r.URL.Query()
+	sortBy := q.Get("sort")
 	if sortBy == "" {
 		sortBy = "sightings"
 	}
-	bots, err := s.store.ListPersonalities(r.Context(), sortBy, 100)
+	offset, _ := strconv.Atoi(q.Get("offset")) //nolint:errcheck // defaults to zero
+	offset = max(offset, 0)
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 50
+	}
+	bots, err := s.store.ListPersonalitiesPage(r.Context(), sortBy, pageSize+1, offset)
 	if err != nil {
 		http.Error(w, "error loading field guide", http.StatusInternalServerError)
 		return
 	}
+	hasMore := len(bots) > pageSize
+	if hasMore {
+		bots = bots[:pageSize]
+	}
+	var prevURL, nextURL string
+	if offset > 0 {
+		prevURL = "/bots?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
+	}
+	if hasMore {
+		nextURL = "/bots?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
+	}
 	s.render(w, http.StatusOK, "bots.html", struct {
 		basePage
 
-		Sort string
-		Bots []*store.Personality
+		Sort    string
+		Bots    []*store.Personality
+		PrevURL string
+		NextURL string
+		PageNum int
 	}{
-		basePage: s.base("Bots", "bots", ""),
-		Sort:     sortBy,
-		Bots:     bots,
+		basePage: s.base("Bots", "bots", ""), Sort: sortBy, Bots: bots,
+		PrevURL: prevURL, NextURL: nextURL, PageNum: offset/pageSize + 1,
 	})
 }
 

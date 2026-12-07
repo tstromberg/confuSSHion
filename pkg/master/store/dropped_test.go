@@ -98,3 +98,67 @@ func TestListSamplesSkipsTinyFiles(t *testing.T) {
 		t.Errorf("ListSamplesByHoneypot = %d files, want only the 16-byte one", len(got))
 	}
 }
+
+// TestFilesIgnoreReadEventsAndDedupeDrops checks that /files, /file/<sha>,
+// per-host files, and per-session files only list dropped files (never read
+// events) and count distinct dropping sessions instead of raw events.
+func TestFilesIgnoreReadEventsAndDedupeDrops(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	now := time.Now().UTC().Truncate(time.Second)
+	dhpcd := "600593979730f6b74f0fca1dd37fdb24c404f6cc34df1c1a6922a24e60a44df7"
+	readOnly := "1111111111111111111111111111111111111111111111111111111111111111"
+	httpUp := "2222222222222222222222222222222222222222222222222222222222222222"
+
+	sid, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "s1", SID: "s-drop", Env: "macos", Hostname: "studio-mini", OS: "macOS", Arch: "x86_64",
+		User: "root", RemoteIP: "192.42.116.18", StartTime: now, EndTime: now.Add(5 * time.Second),
+		Samples: []ingest.Sample{
+			{TS: now, SHA256: dhpcd, Size: 987016, Op: "write", Path: "/bin/dhpcd", Command: "scp -t /bin/dhpcd"},
+			{TS: now.Add(time.Second), SHA256: dhpcd, Size: 987016, Op: "read", Path: "/bin/dhpcd", Command: "/bin/dhpcd"},
+			{TS: now.Add(2 * time.Second), SHA256: dhpcd, Size: 987016, Op: "read", Path: "/bin/dhpcd", Command: "/bin/dhpcd"},
+			{TS: now.Add(3 * time.Second), SHA256: readOnly, Size: 2048, Op: "read", Path: "/etc/hosts", Command: "cat /etc/hosts"},
+			{TS: now.Add(4 * time.Second), SHA256: httpUp, Size: 74, Op: "http-upload", Path: "upload"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+
+	listed, err := st.ListSamplesFiltered(ctx, "", "", 10, 0)
+	if err != nil {
+		t.Fatalf("ListSamplesFiltered: %v", err)
+	}
+	if len(listed) != 2 {
+		t.Fatalf("ListSamplesFiltered len=%d, want 2 (dhpcd + http-upload, excluding read-only)", len(listed))
+	}
+	for _, sv := range listed {
+		if sv.SHA256 == dhpcd && (sv.RefCount != 1 || len(sv.Refs) != 1 || sv.Refs[0].Label != "/bin/dhpcd") {
+			t.Errorf("dhpcd listed = %+v, want RefCount=1 and 1 drop ref /bin/dhpcd", sv)
+		}
+	}
+
+	sessViews, err := st.ListSamplesBySession(ctx, sid)
+	if err != nil {
+		t.Fatalf("ListSamplesBySession: %v", err)
+	}
+	if len(sessViews) != 2 {
+		t.Fatalf("ListSamplesBySession len=%d, want 2 deduplicated dropped files", len(sessViews))
+	}
+
+	counts, err := st.DroppedFileCounts(ctx, []string{sid})
+	if err != nil {
+		t.Fatalf("DroppedFileCounts: %v", err)
+	}
+	if counts[sid] != 2 {
+		t.Errorf("DroppedFileCounts = %v, want 2 (write + http-upload)", counts)
+	}
+}
