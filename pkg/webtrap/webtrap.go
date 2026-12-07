@@ -56,6 +56,7 @@ type Server struct {
 	// request fetched, such as a pulled container image.
 	OnPackage      func(purl string)
 	deviceReceipts deviceReceipts
+	shells         shells // web shells clients uploaded, run when requested
 	visits         visits // requests that ran nothing, recorded by Serve
 	Port           int
 	DeviceFixtures bool // opt in to stand-in embedded routes on shared HTTP ports
@@ -174,6 +175,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			req.HTTPArtifacts = artifacts
 		}
 		req.SubmittedCommand = submitted
+		if method == "unrouted-injection" {
+			req.Dir = injectedDir
+		}
 		tripped = true
 		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
 		res := s.Runner.Exec(ctx, &req)
@@ -209,11 +213,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !tripped && readErr == nil {
-		// The application did not take the request for anything it runs:
-		// record what the exploit plants anyway. Its answer stands.
-		for _, cmd := range injectedCommands(r, body) {
-			runResult("unrouted-injection", injectedUser, cmd)
-		}
+		s.injections(r, body, record) // the application's answer stands
 	}
 	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
 		runResult("request-evidence", "", "")
@@ -285,7 +285,7 @@ func recordWithoutCmd(method string) bool {
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
 		"dokploy-trpc", "boa-probe", "metabase-validate",
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
-		"openwrt-webapi", "vite-glob", "luci-login", "boa-login":
+		"openwrt-webapi", "vite-glob", "luci-login", "boa-login", "webshell-upload":
 		return true
 	default:
 		return false

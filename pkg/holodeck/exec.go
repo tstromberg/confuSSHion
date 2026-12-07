@@ -54,6 +54,7 @@ type ExecRequest struct {
 	HTTPExchange       string // the request transcript, recorded as an event of kind ExchangeKind
 	ExchangeKind       string // defaults to "http"; "sql" for database decoys
 	Cmd                string
+	Dir                string // where Cmd starts, if it exists there; the user's home otherwise
 	Stdin              []byte
 	SubmittedCommand   string // evidence only, never passed to the shell
 	HTTPHeaders        []HTTPHeader
@@ -200,7 +201,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	}
 
 	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
-	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Stdin, httpSession)
+	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
 	return res
@@ -211,7 +212,7 @@ func (h *Holodeck) runCmd(
 	curEnv env.Persona,
 	curBase *vfs.Base,
 	sess *store.Session,
-	remoteIP, user, authMethod, cmd string,
+	remoteIP, user, authMethod, cmd, dir string,
 	stdin []byte,
 	bindSampleHooks bool,
 ) ExecResult {
@@ -270,11 +271,18 @@ func (h *Holodeck) runCmd(
 		var llmCalls atomic.Int32
 		var unsupportedCount atomic.Int32
 		initEnv := curEnv.InitialEnv(usr.Name)
+		if dir == "" {
+			dir = home
+		} else if n, err := fsys.Stat(dir); err != nil || !n.Mode.IsDir() {
+			dir = home // as a CGI's directory missing on this persona
+		}
 		if home != "" {
 			initEnv["HOME"] = home
-			initEnv["PWD"] = home
 		}
-		sh := shell.New(fsys, 1400, home, initEnv)
+		if dir != "" {
+			initEnv["PWD"] = dir
+		}
+		sh := shell.New(fsys, 1400, dir, initEnv)
 		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
@@ -397,7 +405,7 @@ func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []by
 	if ss == nil {
 		return ExecResult{ExitCode: 1}
 	}
-	return ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, stdin, true)
+	return ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
 }
 
 // ReadFile reads vfsPath from the visitor's overlay with read sample hooks

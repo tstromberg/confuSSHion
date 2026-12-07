@@ -1,25 +1,159 @@
 package webtrap
 
 import (
+	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Exploits are sprayed at every listener, so many land on a persona whose
 // application has no such route: an OpenWrt webapi call on a Metabase port,
 // say. The application's answer stands, but the commands such a request
 // plants are still worth recording, and running them in the persona's
-// shell fetches the next stage the way the target device would.
+// shell fetches the next stage the way the target device would. A web shell
+// upload's commands wait, as the server would keep them, until the shell is
+// requested.
 
 const (
 	maxInjected      = 4    // commands taken from one request
 	maxInjectedBytes = 4096 // longest command taken
 	maxScanBytes     = 1 << 16
 	injectedUser     = "root" // the embedded devices these exploits target run their CGIs as root
+	injectedDir      = "/tmp" // where such CGIs commonly run, and their payloads expect to be
+	maxShells        = 256
+	shellTTL         = 10 * time.Minute
 )
+
+// recordFunc records a command, or evidence of one, in a session.
+type recordFunc func(method, user, cmd, submitted string, observed bool) webapp.Result
+
+// injections records the commands r plants when its application took it for
+// nothing it runs, running any web shell r requests that the same client
+// uploaded.
+func (s *Server) injections(r *http.Request, body []byte, record recordFunc) {
+	ip := clientIP(r)
+	for _, cmd := range s.shells.lookup(ip, path.Clean("/"+r.URL.Path)) {
+		record("webshell-exec", "", cmd, "", false)
+	}
+	cmds := injectedCommands(r, body)
+	if len(cmds) == 0 {
+		return
+	}
+	if p, ok := shellPath(r, body); ok {
+		s.shells.keep(ip, p, cmds)
+		record("webshell-upload", "", "", "web shell "+p+" runs:\n"+strings.Join(cmds, "\n"), false)
+		return
+	}
+	for _, cmd := range cmds {
+		record("unrouted-injection", injectedUser, cmd, "", false)
+	}
+}
+
+// shellExt are the extensions of the server pages a PUT plants as a shell.
+var shellExt = map[string]bool{".jsp": true, ".jspx": true, ".asp": true, ".aspx": true, ".php": true}
+
+// shellPath returns the path at which the web shell r uploads would be
+// served: the target of a PUT of a server page, as Tomcat's
+// CVE-2017-12617 takes ("/x.jsp/" serves "/x.jsp"), or the page a
+// Spring4Shell request writes, through a dirContext filter or the access
+// log.
+func shellPath(r *http.Request, body []byte) (string, bool) {
+	p := path.Clean("/" + r.URL.Path)
+	if r.Method == http.MethodPut && shellExt[strings.ToLower(path.Ext(p))] {
+		return p, true
+	}
+	if r.Method != http.MethodPost || !bytes.Contains(body, []byte("class.module.classLoader")) {
+		return "", false
+	}
+	var name, prefix, suffix string
+	for pair := range strings.SplitSeq(string(body[:min(len(body), maxScanBytes)]), "&") {
+		k, v, _ := strings.Cut(pair, "=")
+		if u, err := url.QueryUnescape(v); err == nil {
+			v = u
+		}
+		switch {
+		case strings.HasSuffix(k, ".test.name"):
+			name = v
+		case strings.HasSuffix(k, "pipeline.first.prefix"):
+			prefix = v
+		case strings.HasSuffix(k, "pipeline.first.suffix"):
+			suffix = v
+		default:
+		}
+	}
+	switch {
+	case name != "":
+		return path.Clean("/" + name + ".jsp"), true
+	case prefix != "":
+		return path.Clean("/" + prefix + suffix), true
+	default:
+		return "", false
+	}
+}
+
+func clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return ip
+}
+
+type shellKey struct{ ip, path string }
+
+type shell struct {
+	expires time.Time
+	cmds    []string
+}
+
+// shells are the web shells clients uploaded, by client and path, for a
+// while.
+type shells struct {
+	m  map[shellKey]shell
+	mu sync.Mutex
+}
+
+func (s *shells) keep(ip, p string, cmds []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = make(map[shellKey]shell)
+	}
+	if len(s.m) >= maxShells {
+		var oldest shellKey
+		var first time.Time
+		for k, sh := range s.m {
+			if first.IsZero() || sh.expires.Before(first) {
+				oldest, first = k, sh.expires
+			}
+		}
+		delete(s.m, oldest)
+	}
+	s.m[shellKey{ip, p}] = shell{expires: time.Now().Add(shellTTL), cmds: cmds}
+}
+
+// lookup returns the commands of the shell ip uploaded to p, if it is
+// still kept.
+func (s *shells) lookup(ip, p string) []string {
+	key := shellKey{ip, p}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sh, ok := s.m[key]
+	if ok && time.Now().After(sh.expires) {
+		delete(s.m, key)
+		return nil
+	}
+	return sh.cmds
+}
 
 // commandWord is a word that starts the commands exploits plant.
 const commandWord = `(?:cd|wget|curl|tftp|ftpget|busybox|sh|bash|echo|chmod|rm|nc|ncat|mkdir|perl|python3?)`
