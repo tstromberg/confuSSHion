@@ -714,6 +714,41 @@ func cmdMkdir(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
+// cmdMkfifo is GNU mkfifo(1), which reverse shells use to loop a socket
+// back into sh.
+func cmdMkfifo(_ context.Context, p *shell.Proc) int {
+	mode := fs.FileMode(0o644)
+	var names []string
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		switch {
+		case arg == "-m" && i+1 < len(p.Args):
+			i++
+			m, err := strconv.ParseUint(p.Args[i], 8, 12)
+			if err != nil {
+				p.Errorf("mkfifo: invalid mode '%s'", p.Args[i])
+				return 1
+			}
+			mode = fs.FileMode(m)
+		case strings.HasPrefix(arg, "-") && arg != "-":
+		default:
+			names = append(names, arg)
+		}
+	}
+	if len(names) == 0 {
+		p.Errorf("mkfifo: missing operand\nTry 'mkfifo --help' for more information.")
+		return 1
+	}
+	status := 0
+	for _, name := range names {
+		if err := p.Sh.FS.Mkfifo(p.Abs(name), mode); err != nil {
+			p.Errorf("mkfifo: cannot create fifo '%s': %s", name, vfsErrMsg(err))
+			status = 1
+		}
+	}
+	return status
+}
+
 func mkdirAll(fsys *vfs.FS, abs string, mode fs.FileMode) error {
 	abs = path.Clean("/" + abs)
 	if abs == "/" {

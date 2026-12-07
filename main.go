@@ -230,6 +230,7 @@ func run() error {
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
 		OnSample:        sampleHook(uploader),
+		Net:             fetch.New(vfs.MaxBytes, 30*time.Second),
 		OnSessionEnd:    sessionEndHook(shipper),
 		NodeConfig: personality.NodeConfig{
 			OS:              activePersona,

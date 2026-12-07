@@ -286,6 +286,9 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 	if !up.EnqueueSample("/tmp/drop.elf", "ftp://user:pass@198.51.100.2/drop.elf", sum[:], payload) {
 		t.Fatal("same sha at new ftp URL EnqueueSample() = false, want true")
 	}
+	if !up.EnqueueSample("/dev/tcp/185.221.64.112/4545", "tcp://185.221.64.112:4545", sum[:], payload) {
+		t.Fatal("same sha from a raw socket EnqueueSample() = false, want true")
+	}
 	up.Close()
 
 	wantURLs := []string{
@@ -293,6 +296,7 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 		"scp://182.44.4.202/tmp/drop.elf",
 		"sftp://182.44.4.202/tmp/drop.elf",
 		"ftp://198.51.100.2/drop.elf",
+		"tcp://185.221.64.112:4545",
 	}
 	if len(gotURLs) != len(wantURLs) {
 		t.Fatalf("gotURLs = %v, want %v", gotURLs, wantURLs)
@@ -302,10 +306,10 @@ func TestAnalyzeSampleSendsSourceURLAndStripsCredentials(t *testing.T) {
 			t.Errorf("gotURLs[%d] = %q, want %q", i, gotURLs[i], want)
 		}
 	}
-	if len(gotFilenames) != 4 || gotFilenames[0] != "i" || gotFilenames[1] != "drop.elf" || gotFilenames[2] != "drop.elf" || gotFilenames[3] != "drop.elf" {
+	if len(gotFilenames) != 5 || gotFilenames[0] != "i" || gotFilenames[1] != "drop.elf" || gotFilenames[2] != "drop.elf" || gotFilenames[3] != "drop.elf" {
 		t.Errorf("gotFilenames = %v", gotFilenames)
 	}
-	if len(verdicts) != 3 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "sftp://182.44.4.202/tmp/drop.elf" || verdicts[2].URL != "ftp://198.51.100.2/drop.elf" {
+	if len(verdicts) != 4 || verdicts[0].URL != "scp://182.44.4.202/tmp/drop.elf" || verdicts[1].URL != "sftp://182.44.4.202/tmp/drop.elf" || verdicts[2].URL != "ftp://198.51.100.2/drop.elf" {
 		t.Errorf("verdicts = %+v", verdicts)
 	}
 	if verdicts[0].NewToAtomdrift || verdicts[1].NewToAtomdrift || verdicts[2].NewToAtomdrift {

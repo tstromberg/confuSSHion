@@ -160,6 +160,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		}
 		sess.EndTime = time.Now().UTC()
 		sess.TXBytes = req.TXBytes + int64(len(res.Stdout)+len(res.Stderr))
+		h.flushAppends(context.WithoutCancel(ctx), sess.RemoteIP)
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("session[%s] save end: %v", sid, err)
@@ -241,17 +242,11 @@ func (h *Holodeck) runCmd(
 	if bindSampleHooks {
 		act := activeCmd{sid: sess.SID, cmd: cmd}
 		bg := context.WithoutCancel(ctx)
-		fsys.OnSampleWrite = func(p string, data []byte) {
-			if len(data) <= minSampleBytes {
-				return
-			}
-			h.recordSampleWrite(bg, remoteIP, overlay, p, data, act)
+		fsys.OnSampleWrite = func(p string, data []byte, appended bool) {
+			h.noteSampleWrite(bg, remoteIP, overlay, p, data, act, appended)
 		}
 		fsys.OnSampleRead = func(p string, data []byte) {
-			if len(data) <= minSampleBytes {
-				return
-			}
-			h.recordSampleRead(bg, remoteIP, p, data, act)
+			h.finishAppendRead(bg, remoteIP, p, data, act)
 		}
 	} else {
 		h.setActiveCmd(remoteIP, sess.SID, cmd)
@@ -300,6 +295,7 @@ func (h *Holodeck) runCmd(
 		sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 			return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 		}
+		h.wireNet(sh, sess)
 		res.ExitCode = sh.RunCommand(ctx, cmd)
 		sess.LLMCalls += int(llmCalls.Load())
 	}
@@ -415,10 +411,7 @@ func (ss *ServiceSession) ReadFile(ctx context.Context, vfsPath, cmd string) ([]
 	act := activeCmd{sid: ss.sess.SID, cmd: cmd}
 	bg := context.WithoutCancel(ctx)
 	fsys.OnSampleRead = func(p string, data []byte) {
-		if len(data) <= minSampleBytes {
-			return
-		}
-		ss.h.recordSampleRead(bg, ss.remoteIP, p, data, act)
+		ss.h.finishAppendRead(bg, ss.remoteIP, p, data, act)
 	}
 	return fsys.ReadFile(path.Clean("/" + vfsPath))
 }
@@ -433,11 +426,8 @@ func (ss *ServiceSession) WriteFile(ctx context.Context, vfsPath string, data []
 	overlay := ss.h.overlayForEnv(ctx, ss.remoteIP, ss.curEnv)
 	act := activeCmd{sid: ss.sess.SID, cmd: cmd}
 	bg := context.WithoutCancel(ctx)
-	onWrite := func(p string, d []byte) {
-		if len(d) <= minSampleBytes {
-			return
-		}
-		ss.h.recordSampleWrite(bg, ss.remoteIP, overlay, p, d, act)
+	onWrite := func(p string, d []byte, appended bool) {
+		ss.h.noteSampleWrite(bg, ss.remoteIP, overlay, p, d, act, appended)
 	}
 
 	rootFS := &vfs.FS{Base: ss.curBase, Over: overlay, User: "root", Group: "root", OnSampleWrite: onWrite}
@@ -471,6 +461,7 @@ func (ss *ServiceSession) Close(ctx context.Context, rxBytes, txBytes int64) {
 	ss.sess.EndTime = time.Now().UTC()
 	ss.sess.RXBytes = rxBytes
 	ss.sess.TXBytes = txBytes
+	ss.h.flushAppends(context.WithoutCancel(ctx), ss.remoteIP)
 	if ss.h.store != nil {
 		if err := ss.h.store.SaveSession(context.WithoutCancel(ctx), ss.sess); err != nil {
 			klog.Errorf("session[%s] save end: %v", ss.sess.SID, err)

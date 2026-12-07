@@ -909,6 +909,7 @@ func (e *Env) cmdFTP(ctx context.Context, p *shell.Proc) int {
 		return 1
 	}
 	if outPath == "-" {
+		p.Sh.FS.CaptureSample(path.Join("/dev/stdout", path.Base(targetURL)), targetURL, resp.Body)
 		_, _ = p.Stdout.Write(resp.Body) //nolint:errcheck // best-effort stdout
 		return 0
 	}

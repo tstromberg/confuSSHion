@@ -580,10 +580,13 @@ func cmdShutdown(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdOutboundStub(ctx context.Context, p *shell.Proc) int {
 	tool := path.Base(p.Args[0])
 	if e.OnOutbound != nil {
 		e.OnOutbound(tool, p.Args[1:])
+	}
+	if code, ok := p.Netcat(ctx); ok {
+		return code
 	}
 	p.Errorf("%s: Connection timed out", tool)
 	return 1

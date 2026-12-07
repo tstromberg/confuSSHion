@@ -88,17 +88,23 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 // carry the simulated result; other errors use an opaque digest. A payload that grafts a handler
 // onto node's HTTP server leaves it in place for later requests.
 func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	src := unescapeJS(string(body))
-	ev := &evaluation{a: a, src: src, calls: nodeCalls(src)}
+	src := actionSource(body)
 	target := graftTarget(src)
 	var observation string
 	if target != "" {
 		observation = "HTTP handler installation attempt observed. JavaScript was not evaluated."
 	}
-	ev.outs = a.runCalls(r, run, "nextjs-action", ev.calls, observation)
+	var digest, output string
+	var redirected, reported bool
+	a.evaluate(r, run, "nextjs-action", src, observation, func(ev *evaluation) {
+		digest, redirected = ev.redirectDigest()
+		if !redirected {
+			output, reported = ev.outputDigest()
+		}
+	})
 	a.graft(src, target)
 	h := header("text/x-component", noStore, "")
-	if digest, ok := ev.redirectDigest(); ok {
+	if redirected {
 		redirect := actionRedirect(digest)
 		if redirect == "" {
 			return actionError(h, a.buildID(), errorDigestID)
@@ -109,11 +115,10 @@ func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Res
 			Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
 		}
 	}
-	digest, ok := ev.outputDigest()
-	if !ok {
-		digest = errorDigestID
+	if !reported {
+		output = errorDigestID
 	}
-	return actionError(h, a.buildID(), digest)
+	return actionError(h, a.buildID(), output)
 }
 
 func actionError(h http.Header, id, digest string) webapp.Response {

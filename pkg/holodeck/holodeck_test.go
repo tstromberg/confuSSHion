@@ -133,6 +133,128 @@ func TestOverlayPersistenceAndSampleCapture(t *testing.T) {
 	}
 }
 
+// echo >> .k builds one script from several appends. Until something reads it,
+// replaces it, or the session ends, only the latest bytes are kept.
+func TestAppendWithoutReadStoresFinalPayload(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/tmp": {Mode: fs.ModeDir | fs.ModeSticky | 0o777, Owner: "root", Group: "sys", Size: 512},
+	}, solaris11.Config{Hostname: "t4-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const ip = "203.0.113.40"
+	var captured [][]byte
+	h := New(Config{
+		Store:   st,
+		Solaris: solEnv,
+		OnSample: func(_ string, _ string, _ []byte, data []byte) {
+			captured = append(captured, bytes.Clone(data))
+		},
+	})
+	ov := h.overlayFor(ctx, ip)
+	fsys := &vfs.FS{Base: solEnv.Base, Over: ov, User: "root", Group: "root"}
+	sh := shell.New(fsys, 80, "/tmp", nil)
+	var out, errBuf bytes.Buffer
+	sh.Stdout, sh.Stderr = &out, &errBuf
+
+	const (
+		first  = `echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one' > /tmp/.k`
+		second = `echo 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-two' >> /tmp/.k`
+	)
+	h.setActiveCmd(ip, "sess-asm", first)
+	if code := sh.RunCommand(ctx, first); code != 0 {
+		t.Fatalf("first append status %d stderr %q", code, errBuf.String())
+	}
+	h.setActiveCmd(ip, "sess-asm", second)
+	if code := sh.RunCommand(ctx, second); code != 0 {
+		t.Fatalf("second append status %d stderr %q", code, errBuf.String())
+	}
+	if len(captured) != 0 {
+		t.Fatalf("stored %d intermediary appends, want none", len(captured))
+	}
+
+	const readCmd = `sh /tmp/.k`
+	h.setActiveCmd(ip, "sess-asm", readCmd)
+	want, err := fsys.ReadFile("/tmp/.k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ReadFile above stored the assembly. A second read must not store it again.
+	if len(captured) != 1 || !bytes.Equal(captured[0], want) {
+		t.Fatalf("captured %#v, want the assembled file %q", captured, want)
+	}
+	if _, err := fsys.ReadFile("/tmp/.k"); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 1 {
+		t.Fatalf("second read stored another sample: %d", len(captured))
+	}
+	refs, err := st.ListSampleRefsBySession(ctx, "sess-asm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 || refs[0].Op != "write" || refs[0].Command != second ||
+		refs[1].Op != "read" || refs[1].Command != readCmd || refs[2].Op != "read" {
+		t.Fatalf("sample refs = %+v, want the final append as the write and two reads", refs)
+	}
+
+	// Nobody read this one. Session end keeps a single copy of the final bytes.
+	h.setActiveCmd(ip, "sess-flush", `echo leftover >> /tmp/.m`)
+	left := []byte("leftover payload that is longer than thirty-two bytes\n")
+	more := []byte("and the rest of the assembled script\n")
+	if err := fsys.WriteFile("/tmp/.m", left, 0o644, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := fsys.WriteFile("/tmp/.m", more, 0o644, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 1 {
+		t.Fatalf("flush target stored early: %d samples", len(captured))
+	}
+	h.flushAppends(ctx, ip)
+	final := append(append([]byte(nil), left...), more...)
+	if len(captured) != 2 || !bytes.Equal(captured[1], final) {
+		t.Fatalf("flushed %#v, want %q", captured, final)
+	}
+
+	// Truncating and writing a new body finishes the previous assembly.
+	h.setActiveCmd(ip, "sess-replace", `echo restart > /tmp/.n`)
+	body := bytes.Repeat([]byte("c"), 40)
+	if err := fsys.WriteFile("/tmp/.n", body, 0o644, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 2 {
+		t.Fatalf("fresh append stored early: %d samples", len(captured))
+	}
+	restart := []byte("a different script body, still past the sample minimum\n")
+	if err := fsys.WriteFile("/tmp/.n", nil, 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := fsys.WriteFile("/tmp/.n", restart, 0o644, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 3 || !bytes.Equal(captured[2], body) {
+		t.Fatalf("replaced assembly = %#v, want %q", captured, body)
+	}
+	h.flushAppends(ctx, ip)
+	if len(captured) != 4 || !bytes.Equal(captured[3], restart) {
+		t.Fatalf("new assembly = %#v, want %q", captured, restart)
+	}
+}
+
 func TestUnknownELFArchitectureRejection(t *testing.T) {
 	solEnv, err := solaris11.New(map[string]*vfs.Node{
 		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},

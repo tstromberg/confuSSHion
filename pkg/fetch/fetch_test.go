@@ -63,3 +63,20 @@ func TestGetRejectsSchemes(t *testing.T) {
 		}
 	}
 }
+
+// TestDialTCPRefusesInternal checks that nc's connections get the same
+// public-address guard as downloads.
+func TestDialTCPRefusesInternal(t *testing.T) {
+	c := New(1<<20, 5*time.Second)
+	for _, addr := range []string{"127.0.0.1:4545", "10.0.0.1:4545", "[::1]:4545", "169.254.169.254:80", "localhost:4545"} {
+		conn, err := c.DialTCP(t.Context(), addr)
+		if err == nil {
+			conn.Close() //nolint:errcheck // test cleanup
+			t.Errorf("DialTCP(%q) connected", addr)
+			continue
+		}
+		if !errors.Is(err, ErrForbidden) {
+			t.Errorf("DialTCP(%q) = %v, want ErrForbidden", addr, err)
+		}
+	}
+}

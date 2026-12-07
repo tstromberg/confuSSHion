@@ -108,9 +108,15 @@ func (a *App) serveGraft(r *http.Request, g graft, body []byte, run webapp.Runne
 			run("nextjs-backdoor", a.Account.Name, "")
 		}
 	} else {
-		if outs := a.runCalls(r, run, "nextjs-backdoor", nodeCalls(unescapeJS(string(code))), ""); len(outs) > 0 {
-			result = strings.TrimSpace(strings.Join(outs, "\n"))
-		}
+		// Function(code)() returns what its return statement does; without
+		// one, the commands' output stands in.
+		a.evaluate(r, run, "nextjs-backdoor", unescapeJS(string(code)), "", func(ev *evaluation) {
+			if v, ok := ev.returned(); ok {
+				result = v
+			} else if len(ev.outs) > 0 {
+				result = strings.TrimSpace(strings.Join(ev.outs, "\n"))
+			}
+		})
 	}
 	if g.b64 {
 		result = base64.StdEncoding.EncodeToString([]byte(result))

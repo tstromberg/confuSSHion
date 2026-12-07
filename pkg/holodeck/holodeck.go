@@ -118,13 +118,15 @@ const (
 
 // Config configures a Holodeck server.
 type Config struct {
-	LLM             *llm.Client
-	Store           *store.Store
-	Env             env.Persona
-	Solaris         *solaris11.Env
-	Auth            auth.Authenticator
-	OnCommand       func(sess *store.Session, cmd string)
-	OnSample        func(path, sourceURL string, sha256, data []byte)
+	LLM       *llm.Client
+	Store     *store.Store
+	Env       env.Persona
+	Solaris   *solaris11.Env
+	Auth      auth.Authenticator
+	OnCommand func(sess *store.Session, cmd string)
+	OnSample  func(path, sourceURL string, sha256, data []byte)
+	// Net opens the outbound connections nc makes; nil keeps nc offline.
+	Net             Dialer
 	OnSessionEnd    func(sess *store.Session)
 	NodeConfig      personality.NodeConfig
 	AuthBehavior    AuthBehavior
@@ -171,6 +173,7 @@ type Holodeck struct {
 	base            *vfs.Base
 	onCommand       func(sess *store.Session, cmd string)
 	onSample        func(path, sourceURL string, sha256, data []byte)
+	net             Dialer
 	onSessionEnd    func(sess *store.Session)
 	authRecords     map[string]*authRecord
 	sessionCounts   map[string]int
@@ -180,6 +183,8 @@ type Holodeck struct {
 	plantedKeys     map[string]plantedKeyEntry
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
+	appends         map[string]*pendingAppend
+	appendMu        sync.Mutex
 	ipBudgets       map[string]ipBudget
 	globalCache     map[string]*Response
 	nc              personality.NodeConfig
@@ -246,6 +251,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		base:            seededBase,
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
+		net:             cfg.Net,
 		onSessionEnd:    cfg.OnSessionEnd,
 		authBehavior:    behavior,
 		authRejectFirst: rejectFirst,
@@ -260,6 +266,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		plantedKeys:     make(map[string]plantedKeyEntry),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
+		appends:         make(map[string]*pendingAppend),
 		globalCache:     make(map[string]*Response),
 	}
 }
@@ -322,6 +329,9 @@ func (h *Holodeck) SetEnv(persona env.Persona) {
 		h.base = nil
 	}
 	clear(h.overlays)
+	h.appendMu.Lock()
+	clear(h.appends)
+	h.appendMu.Unlock()
 	clear(h.ipAuthAttempts)
 	clear(h.ipLockedCreds)
 	clear(h.ipPasswords)
@@ -433,8 +443,8 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 
 	bg := context.WithoutCancel(ctx)
 	var ov *vfs.Overlay
-	ov = vfs.NewOverlay(func(p string, data []byte) {
-		h.handleSampleWrite(bg, remoteIP, ov, p, data)
+	ov = vfs.NewOverlay(func(p string, data []byte, appended bool) {
+		h.handleSampleWrite(bg, remoteIP, ov, p, data, appended)
 	})
 	ov.SetOnRead(func(p string, data []byte) {
 		h.handleSampleRead(bg, remoteIP, p, data)
@@ -486,11 +496,8 @@ func (h *Holodeck) restoreOverlay(ctx context.Context, ov *vfs.Overlay, envName,
 	ov.Restore(restored)
 }
 
-func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte) {
-	if len(data) <= minSampleBytes {
-		return
-	}
-	h.recordSampleWrite(ctx, remoteIP, ov, p, data, h.getActiveCmd(remoteIP))
+func (h *Holodeck) handleSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, appended bool) {
+	h.noteSampleWrite(ctx, remoteIP, ov, p, data, h.getActiveCmd(remoteIP), appended)
 }
 
 func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *vfs.Overlay, p string, data []byte, act activeCmd) {
@@ -570,10 +577,7 @@ func formatPeerURL(scheme, remoteIP, vfsPath string) string {
 }
 
 func (h *Holodeck) handleSampleRead(ctx context.Context, remoteIP, p string, data []byte) {
-	if len(data) <= minSampleBytes {
-		return
-	}
-	h.recordSampleRead(ctx, remoteIP, p, data, h.getActiveCmd(remoteIP))
+	h.finishAppendRead(ctx, remoteIP, p, data, h.getActiveCmd(remoteIP))
 }
 
 func (h *Holodeck) recordSampleRead(ctx context.Context, remoteIP, p string, data []byte, act activeCmd) {

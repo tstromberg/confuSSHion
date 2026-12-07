@@ -52,6 +52,8 @@ func TestSwRPCPayload(t *testing.T) {
 				"id -un 2>/dev/null || echo unknown": "portal\n",
 				"id -u 2>/dev/null || echo 1000":     "990\n",
 				"uname -a":                           "Linux web-01 6.8.0-87-generic x86_64 GNU/Linux\n",
+				"nproc 2>/dev/null":                  "8\n",
+				"awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null": "32803152\n",
 			}, &ran)
 
 			r := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
@@ -60,7 +62,11 @@ func TestSwRPCPayload(t *testing.T) {
 			if len(ran) != 1 || !strings.Contains(ran[0], "id -un 2>/dev/null || echo unknown") || !strings.Contains(ran[0], "id -u 2>/dev/null || echo 1000") {
 				t.Fatalf("ran %q, want both commands in one session", ran)
 			}
-			if got := strings.Join(map[string][]string(resp.Header)["x-action-redirect"], ""); resp.Status != http.StatusSeeOther || got != "/login?a=portal%0A990;push" {
+			// The digest carries the whole report _out builds, as node would.
+			report := "Platform     : linux | Node: v22.21.1 | _swPostHooked=1\nCWD          : /srv/portal\n" +
+				"User         : portal (uid=990) | Spec: 8C/31GB\n"
+			if got := strings.Join(map[string][]string(resp.Header)["x-action-redirect"], ""); resp.Status != http.StatusSeeOther ||
+				got != "/login?a="+encodeURIComponent(report)+";push" {
 				t.Errorf("redirect = %d %q", resp.Status, got)
 			}
 
@@ -74,7 +80,8 @@ func TestSwRPCPayload(t *testing.T) {
 			_ = zw.Close()                                                                             //nolint:errcheck // a bytes.Buffer
 			r = httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(packed.Bytes()))
 			resp = a.Respond(r, packed.Bytes(), run)
-			want := "RCE_B64:" + base64.StdEncoding.EncodeToString([]byte("Linux web-01 6.8.0-87-generic x86_64 GNU/Linux"))
+			// execSync output keeps its newline through toString().
+			want := "RCE_B64:" + base64.StdEncoding.EncodeToString([]byte("Linux web-01 6.8.0-87-generic x86_64 GNU/Linux\n"))
 			if resp.Status != http.StatusOK || string(resp.Body) != want || resp.Header.Get("Content-Type") != "text/plain" || resp.Header.Get("X-Powered-By") != "" {
 				t.Errorf("/_sw_rpc = %d %v %q, want %q", resp.Status, resp.Header, resp.Body, want)
 			}

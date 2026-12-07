@@ -89,7 +89,14 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 			stdout, stderr := &cappedBuffer{max: maxExecCapture}, &cappedBuffer{max: maxExecCapture}
 			sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), stdout, stderr
 			var captureErr error
-			fsys.OnSampleWrite = func(path string, data []byte) {
+			act := activeCmd{sid: sess.SID, cmd: step.Command}
+			fsys.OnSampleWrite = func(path string, data []byte, appended bool) {
+				// Large appends are one assembled file. Small writes stay immediate
+				// so a short redirect is still evidence when the replay ends.
+				if appended && len(data) > minSampleBytes {
+					h.noteSampleWrite(bg, sess.RemoteIP, overlay, path, data, act, true)
+					return
+				}
 				ts := time.Now().UTC()
 				digest, _, err := h.store.PutBlob(bg, data, ts)
 				if err == nil {
@@ -99,6 +106,9 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 					})
 				}
 				captureErr = errors.Join(captureErr, err)
+			}
+			fsys.OnSampleRead = func(path string, data []byte) {
+				h.finishAppendRead(bg, sess.RemoteIP, path, data, act)
 			}
 			sess.RXBytes += int64(len(step.Command))
 			status := sh.RunCommand(ctx, step.Command)
@@ -113,6 +123,7 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 		}
 		return ctx.Err()
 	}()
+	h.flushAppends(bg, sess.RemoteIP)
 	sess.EndTime = time.Now().UTC()
 	return sess.SID, errors.Join(replayErr, h.store.SaveSession(bg, sess))
 }

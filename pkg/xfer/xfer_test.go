@@ -13,7 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
-func testFS(t *testing.T, onWrite func(string, []byte)) *vfs.FS {
+func testFS(t *testing.T, onWrite func(string, []byte, bool)) *vfs.FS {
 	t.Helper()
 	dir := func() *vfs.Node { return &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512} }
 	base, err := vfs.NewBase(map[string]*vfs.Node{
@@ -57,7 +57,7 @@ func TestSCPRoundTrip(t *testing.T) {
 	}
 
 	var captured []string
-	dstFS := testFS(t, func(p string, data []byte) {
+	dstFS := testFS(t, func(p string, data []byte, _ bool) {
 		if len(data) > 32 {
 			captured = append(captured, p)
 		}
@@ -89,7 +89,7 @@ func TestSCPRoundTrip(t *testing.T) {
 
 func TestSFTPRoundTrip(t *testing.T) {
 	var captured []string
-	fsys := testFS(t, func(p string, data []byte) {
+	fsys := testFS(t, func(p string, data []byte, _ bool) {
 		if len(data) > 32 {
 			captured = append(captured, p)
 		}

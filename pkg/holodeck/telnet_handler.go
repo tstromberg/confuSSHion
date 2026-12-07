@@ -348,6 +348,7 @@ func (h *Holodeck) runTelnetSession(
 				klog.Errorf("save telnet session end %s: %v", sid, err)
 			}
 		}
+		h.flushAppends(context.WithoutCancel(ctx), remoteIP)
 		if h.onSessionEnd != nil {
 			h.onSessionEnd(sess)
 		}
@@ -434,6 +435,7 @@ func (h *Holodeck) runTelnetSession(
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 		return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 	}
+	h.wireNet(sh, sess)
 
 	curEnv.LoginDelay(ctx, true)
 	motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)

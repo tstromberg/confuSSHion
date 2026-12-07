@@ -216,6 +216,8 @@ func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			continue
 		}
 		if opts.outFile == "-" {
+			// Kept as a sample: wget -O- | sh runs a script no file holds.
+			proc.Sh.FS.CaptureSample(path.Join("/dev/stdout", urlBaseName(parsed)), fullURL, resp.Body)
 			writeBytes(proc.Stdout, resp.Body)
 			continue
 		}
@@ -400,6 +402,8 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 				proc.Printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
 					resp.Status, resp.Type, len(resp.Body))
 			}
+			// Kept as a sample: curl | sh runs a script no file holds.
+			proc.Sh.FS.CaptureSample(path.Join("/dev/stdout", urlBaseName(parsed)), fullURL, resp.Body)
 			writeBytes(proc.Stdout, resp.Body)
 			continue
 		}

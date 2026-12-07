@@ -277,10 +277,13 @@ func Su(msg string) shell.Command {
 // Outbound returns a client such as ssh(1) or nc(1) whose network is
 // unreachable, reporting each attempt to record.
 func Outbound(record func(cmd string, args []string)) shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
+	return func(ctx context.Context, p *shell.Proc) int {
 		name := path.Base(p.Args[0])
 		if record != nil {
 			record(name, p.Args[1:])
+		}
+		if code, ok := p.Netcat(ctx); ok {
+			return code
 		}
 		p.Errorf("%s: connect to host: Network is unreachable", name)
 		return 1

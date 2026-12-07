@@ -70,9 +70,10 @@ type Response struct {
 	Code   int
 }
 
-// Client downloads URLs.
+// Client downloads URLs and opens TCP connections.
 type Client struct {
 	http *http.Client
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	max  int64
 }
 
@@ -100,7 +101,8 @@ func New(limit int64, timeout time.Duration) *Client {
 		DisableKeepAlives: true,
 	}
 	return &Client{
-		max: limit,
+		max:  limit,
+		dial: d.DialContext,
 		http: &http.Client{
 			Transport: t,
 			Timeout:   timeout,
@@ -172,4 +174,21 @@ func (c *Client) Get(ctx context.Context, url, userAgent string) (*Response, err
 	klog.Infof("outbound fetch url=%q ua=%q addr=%q status=%d bytes=%d type=%q duration=%s",
 		url, userAgent, addr, r.Code, len(body), r.Type, time.Since(start).Round(time.Millisecond))
 	return r, nil
+}
+
+// Limit returns the most bytes the client reads from one download.
+func (c *Client) Limit() int64 { return c.max }
+
+// DialTCP connects to address, host:port, for a program such as nc that an
+// intruder runs. As with Get, only public addresses are reached, checked
+// after name resolution.
+func (c *Client) DialTCP(ctx context.Context, address string) (net.Conn, error) {
+	start := time.Now()
+	conn, err := c.dial(ctx, "tcp", address)
+	if err != nil {
+		klog.Infof("outbound tcp address=%q duration=%s err=%q", address, time.Since(start).Round(time.Millisecond), err)
+		return nil, err
+	}
+	klog.Infof("outbound tcp address=%q remote=%s duration=%s", address, conn.RemoteAddr(), time.Since(start).Round(time.Millisecond))
+	return conn, nil
 }

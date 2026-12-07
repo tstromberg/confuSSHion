@@ -89,6 +89,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Dir: "/home/mchen/fleet-dash", Node: "/usr/bin/node",
 		Account: webapp.Account{Name: "mchen", UID: 1002, GID: 1002},
 		PID:     vitePID, PPID: 1, // reparented when her session ended
+		NPMAgent: "npm/10.9.4 node/v22.21.1 linux x64 workspaces/false",
 	})
 	e.vite.Seed(nodes, e.BootTime.AddDate(0, 0, -23))
 

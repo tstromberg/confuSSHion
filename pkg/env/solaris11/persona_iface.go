@@ -159,6 +159,7 @@ func PortableCommands() map[string]shell.Command {
 		"less":       cmdPager,
 		"rm":         cmdRm,
 		"mkdir":      cmdMkdir,
+		"mkfifo":     cmdMkfifo,
 		"rmdir":      cmdRmdir,
 		"cp":         cmdCp,
 		"mv":         cmdMv,

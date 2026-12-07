@@ -1185,3 +1185,29 @@ func TestBashReleaseQuirks(t *testing.T) {
 		})
 	}
 }
+
+// TestStdinScriptArgs checks that sh -s reads its script from stdin and
+// gives it the operands as arguments, as droppers run
+// `curl URL | sh -s -- x86_64 tag`, rather than opening the first as a file.
+func TestStdinScriptArgs(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	s.Cmds["/usr/bin/bash"] = Bash
+	s.RunCommand(t.Context(), `echo 'echo "$# $1 $2"' | bash -s -- x86_64 tag; echo 'echo "[$1]"' | bash -s amd64`)
+	if out.String() != "2 x86_64 tag\n[amd64]\n" || errs.String() != "" {
+		t.Errorf("stdout = %q, stderr = %q", out, errs)
+	}
+}
+
+// TestNestedSubshells checks bash's reading of a "((" that does not form an
+// arithmetic command as two subshells, as a miner dropper seen on
+// 2026-12-07 relies on. The expected output is bash 5.3's, while "((x=5))"
+// and "$((1+2))" stay arithmetic.
+func TestNestedSubshells(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	s.RunCommand(t.Context(), `((X=/nonexistent; [ -f $X ] && echo found) || ((echo a; false) || echo b) && echo c)
+((echo inner) )
+((x=5)); echo x=$x $((1+2))`)
+	if out.String() != "a\nb\nc\ninner\nx=5 3\n" || errs.String() != "" {
+		t.Errorf("stdout = %q, stderr = %q", out, errs)
+	}
+}

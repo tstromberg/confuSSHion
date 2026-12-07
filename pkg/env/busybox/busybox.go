@@ -737,10 +737,13 @@ func OutboundStub(cfg *Config) shell.Command {
 	if errFmt == "" {
 		errFmt = "%s: can't connect to remote host: Connection timed out"
 	}
-	return func(_ context.Context, p *shell.Proc) int {
+	return func(ctx context.Context, p *shell.Proc) int {
 		tool := path.Base(p.Args[0])
 		if cfg.OnOutbound != nil {
 			cfg.OnOutbound(tool, p.Args[1:])
+		}
+		if code, ok := p.Netcat(ctx); ok {
+			return code
 		}
 		p.Errorf(errFmt, tool)
 		return 1

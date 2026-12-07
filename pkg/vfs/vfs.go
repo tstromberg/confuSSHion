@@ -147,7 +147,7 @@ type Overlay struct {
 	nodes            map[string]*Node // a nil node marks a deleted base path
 	sourceURLs       map[string]string
 	meta             map[string]string
-	onWrite          func(p string, data []byte)
+	onWrite          func(p string, data []byte, appended bool)
 	onRead           func(p string, data []byte)
 	onChange         func(p string, n *Node, removed bool)
 	onPasswordChange func(user, password string)
@@ -157,7 +157,8 @@ type Overlay struct {
 
 // NewOverlay returns an overlay with no changes. If onWrite is not nil, it
 // is called with the full content of each regular file after it is written.
-func NewOverlay(onWrite func(p string, data []byte)) *Overlay {
+// appended is true when the write added bytes to existing content.
+func NewOverlay(onWrite func(p string, data []byte, appended bool)) *Overlay {
 	return &Overlay{
 		nodes:      make(map[string]*Node),
 		sourceURLs: make(map[string]string),
@@ -318,8 +319,10 @@ type FS struct {
 	Over *Overlay
 	// Per-view hooks override the shared overlay hooks when the caller has
 	// an exact session identity.
-	OnSampleRead  func(string, []byte)
-	OnSampleWrite func(string, []byte)
+	OnSampleRead func(string, []byte)
+	// OnSampleWrite, when set, is called with the full contents after a regular
+	// file write. appended is true when the write added to existing content.
+	OnSampleWrite func(path string, data []byte, appended bool)
 	User          string
 	Group         string
 	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
@@ -333,6 +336,23 @@ func (f *FS) SetSourceURL(p, rawURL string) {
 		return
 	}
 	f.Over.SetSourceURL(p, rawURL)
+}
+
+// CaptureSample hands data, received from sourceURL but never written to a
+// file, to the sample hooks as if it had been written at p, so a script
+// piped straight into a shell is kept like a download.
+func (f *FS) CaptureSample(p, sourceURL string, data []byte) {
+	if f == nil || f.Over == nil || f.SkipSampleHooks || len(data) == 0 {
+		return
+	}
+	f.SetSourceURL(p, sourceURL)
+	hook := f.Over.onWrite
+	if f.OnSampleWrite != nil {
+		hook = f.OnSampleWrite
+	}
+	if hook != nil {
+		hook(path.Clean(p), data, false)
+	}
 }
 
 // SourceURL returns the recorded provenance URL for p, or "".
@@ -490,7 +510,7 @@ func (f *FS) WriteFile(p string, data []byte, mode fs.FileMode, app bool) error 
 			hook = f.OnSampleWrite
 		}
 		if !f.SkipSampleHooks && hook != nil && len(ev.node.Data) > 0 {
-			hook(ev.path, ev.node.Data)
+			hook(ev.path, ev.node.Data, app)
 		}
 	}
 	return err
@@ -544,6 +564,12 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 // Mkdir creates the directory p.
 func (f *FS) Mkdir(p string, mode fs.FileMode) error {
 	return f.create(p, &Node{Mode: fs.ModeDir | mode.Perm(), Size: 512})
+}
+
+// Mkfifo creates the named pipe p. Reading it finds nothing and what is
+// written to it is discarded; the shell sees that a program writes into one.
+func (f *FS) Mkfifo(p string, mode fs.FileMode) error {
+	return f.create(p, &Node{Mode: fs.ModeNamedPipe | mode.Perm()})
 }
 
 // Symlink creates p as a symbolic link to target.

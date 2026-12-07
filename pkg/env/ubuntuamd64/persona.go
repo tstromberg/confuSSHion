@@ -428,7 +428,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"bash", "sh", "dash", "true", "false", "echo", "test", "[",
 		"sleep", "nohup", "setsid", "nice", "ionice", "timeout", "screen", "tmux",
 		"pwd", "env", "which", "basename", "dirname", "readlink", "seq", "xargs", "renice", "strip", "expr",
-		"cat", "more", "less", "rm", "mkdir", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",
+		"cat", "more", "less", "rm", "mkdir", "mkfifo", "rmdir", "cp", "mv", "touch", "chmod", "chown", "ln",
 		"find", "file", "strings", "dd", "tar", "gzip", "gunzip", "unzip",
 		"sha256sum", "sha512sum", "sha1sum", "md5sum", "cksum", "base64", "openssl",
 		"head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq", "cut", "tr", "sed", "awk",

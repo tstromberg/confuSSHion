@@ -208,6 +208,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			resp = site.App.Respond(r, body, run)
 		}
 	}
+	if !tripped && readErr == nil {
+		// The application did not take the request for anything it runs:
+		// record what the exploit plants anyway. Its answer stands.
+		for _, cmd := range injectedCommands(r, body) {
+			runResult("unrouted-injection", injectedUser, cmd)
+		}
+	}
 	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
 		runResult("request-evidence", "", "")
 	}
@@ -278,7 +285,7 @@ func recordWithoutCmd(method string) bool {
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
 		"dokploy-trpc", "boa-probe", "metabase-validate",
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
-		"openwrt-webapi", "vite-glob":
+		"openwrt-webapi", "vite-glob", "luci-login", "boa-login":
 		return true
 	default:
 		return false

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,10 +49,88 @@ func (w *fileWriter) close() error {
 	return w.fs.WriteFile(w.path, w.buf.Bytes(), 0o644, true)
 }
 
-// redirect applies redirs, in order, to f. Files opened for writing are
-// returned, to be closed when the command ends.
-func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) (fds, []*fileWriter, error) {
-	var files []*fileWriter
+// socket is a TCP connection a bash /dev/tcp/HOST/PORT redirection opened.
+type socket struct{ io.ReadWriteCloser }
+
+// isSocket reports whether r is a socket a redirection opened.
+func isSocket(r io.Reader) bool {
+	_, ok := r.(*socket)
+	return ok
+}
+
+// opened holds what one command's redirections opened.
+type opened struct {
+	fds   map[int]*socket // descriptors above 2, such as 5<>/dev/tcp/HOST/PORT
+	files []*fileWriter
+	socks []*socket
+}
+
+// closeSockets closes the sockets the command opened, except those kept,
+// which exec without a command keeps open for the rest of the shell.
+func (op *opened) closeSockets(kept map[int]*socket) {
+	keep := slices.Collect(maps.Values(kept))
+	for _, sk := range op.socks {
+		if !slices.Contains(keep, sk) {
+			_ = sk.Close() //nolint:errcheck // nothing to report on a simulated socket
+		}
+	}
+}
+
+// tcpTarget splits a /dev/tcp/HOST/PORT redirection target, which bash and
+// ksh93 connect to.
+func (s *Shell) tcpTarget(name string) (host, port string, ok bool) {
+	if s.OpenTCP == nil || (s.Dialect != DialectBash && s.Dialect != DialectKsh) {
+		return "", "", false
+	}
+	rest, ok := strings.CutPrefix(name, "/dev/tcp/")
+	if !ok {
+		return "", "", false
+	}
+	host, port, ok = strings.Cut(rest, "/")
+	return host, port, ok && host != "" && port != "" && !strings.Contains(port, "/")
+}
+
+// connect opens the socket a /dev/tcp redirection names.
+func (s *Shell) connect(ctx context.Context, op *opened, f fds, name, host, port string) (*socket, error) {
+	conn, err := s.OpenTCP(ctx, s.FS, host, port)
+	if err != nil {
+		// bash reports connect(2) failing, then the redirection.
+		s.errorf(f.err, "connect: %v", err)
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	sk := &socket{conn}
+	op.socks = append(op.socks, sk)
+	return sk, nil
+}
+
+// fdSocket returns the socket open on descriptor name, if any.
+func (s *Shell) fdSocket(op *opened, f fds, name string) *socket {
+	n, err := strconv.Atoi(name)
+	var v any
+	switch {
+	case err != nil:
+		return nil
+	case n == 0:
+		v = f.in
+	case n == 1:
+		v = f.out
+	case n == 2:
+		v = f.err
+	case op.fds[n] != nil:
+		return op.fds[n]
+	default:
+		return s.sockets[n]
+	}
+	if sk, ok := v.(*socket); ok {
+		return sk
+	}
+	return nil
+}
+
+// redirect applies redirs, in order, to f. What it opens is returned, to be
+// closed when the command ends.
+func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) (fds, *opened, error) {
+	op := &opened{}
 	for _, redir := range redirs {
 		fd := -1 // the operator's default
 		if redir.N != nil {
@@ -63,28 +143,43 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 		case syntax.Hdoc, syntax.DashHdoc:
 			body, err := s.heredoc(ctx, redir.Word, redir.Hdoc)
 			if err != nil {
-				return f, files, err
+				return f, op, err
 			}
 			f.in = strings.NewReader(body)
 			continue
 		case syntax.WordHdoc:
 			body, err := s.literal(ctx, redir.Word)
 			if err != nil {
-				return f, files, err
+				return f, op, err
 			}
 			f.in = strings.NewReader(body + "\n")
 			continue
-		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn:
-			if redir.Op == syntax.DplIn {
-				continue // duplicated input changes nothing a user can see
-			}
+		case syntax.DplIn:
+			// Only a socket changes what duplicated input reads.
 			name, err := s.literal(ctx, redir.Word)
 			if err != nil {
-				return f, files, err
+				return f, op, err
+			}
+			if sk := s.fdSocket(op, f, name); sk != nil && fd <= 0 {
+				f.in = sk
+			}
+			continue
+		case syntax.RdrIn, syntax.RdrInOut:
+			name, err := s.literal(ctx, redir.Word)
+			if err != nil {
+				return f, op, err
+			}
+			if host, port, ok := s.tcpTarget(name); ok {
+				sk, err := s.connect(ctx, op, f, name, host, port)
+				if err != nil {
+					return f, op, err
+				}
+				op.bindSocket(&f, fd, sk)
+				continue
 			}
 			data, err := s.FS.ReadFile(s.abs(name))
 			if err != nil {
-				return f, files, s.redirOpenError(name, err)
+				return f, op, s.redirOpenError(name, err)
 			}
 			f.in = bytes.NewReader(data)
 			continue
@@ -93,45 +188,20 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 
 		name, err := s.literal(ctx, redir.Word)
 		if err != nil {
-			return f, files, err
+			return f, op, err
 		}
-		var out io.Writer
-		both := false
-		switch redir.Op {
-		case syntax.DplOut:
-			switch name {
-			case "1":
-				out = f.out
-			case "2":
-				out = f.err
-			case "-":
-				out = io.Discard
-			default:
-				if s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh {
-					return f, files, fmt.Errorf("%s: Bad file descriptor", name)
-				}
-				return f, files, fmt.Errorf("%s: bad file unit number", name)
-			}
-		case syntax.RdrOut, syntax.RdrClob, syntax.AppOut, syntax.RdrAll, syntax.AppAll:
-			both = redir.Op == syntax.RdrAll || redir.Op == syntax.AppAll
-			appendMode := redir.Op == syntax.AppOut || redir.Op == syntax.AppAll
-			absPath := s.abs(name)
-			// The shell creates, or for ">" truncates, the file before the
-			// command runs.
-			if err := s.FS.WriteFile(absPath, nil, 0o644, appendMode); err != nil {
-				return f, files, s.redirCreateError(name, err)
-			}
-			fw := &fileWriter{fs: s.FS, name: name, path: absPath, buf: limitedBuffer{max: vfs.MaxBytes}}
-			files = append(files, fw)
-			out = fw
-		default:
-			s.unsupported("redirect", redir.Op.String())
-			return f, files, errors.New("syntax error")
+		out, both, err := s.output(ctx, op, f, redir.Op, fd, name)
+		if err != nil {
+			return f, op, err
 		}
 
 		if both {
 			f.out = out
 			f.err = out
+			continue
+		}
+		if sk, ok := out.(*socket); ok && (fd == 0 || fd >= 3) {
+			op.bindSocket(&f, fd, sk) // such as 0>&1 once 1 is a socket
 			continue
 		}
 		switch fd {
@@ -142,7 +212,80 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 		default: // programs here have no other descriptors
 		}
 	}
-	return f, files, nil
+	return f, op, nil
+}
+
+// output opens the target of an output redirection rop, of descriptor fd,
+// to name, reporting whether it takes both stdout and stderr.
+func (s *Shell) output(ctx context.Context, op *opened, f fds, rop syntax.RedirOperator, fd int, name string) (io.Writer, bool, error) {
+	var out io.Writer
+	both := false
+	switch rop {
+	case syntax.DplOut:
+		host, port, tcp := s.tcpTarget(name)
+		switch {
+		case name == "1":
+			out = f.out
+		case name == "2":
+			out = f.err
+		case name == "-":
+			out = io.Discard
+		case s.fdSocket(op, f, name) != nil:
+			out = s.fdSocket(op, f, name)
+		case tcp && fd == -1: // >& /dev/tcp/HOST/PORT: stdout and stderr
+			sk, err := s.connect(ctx, op, f, name, host, port)
+			if err != nil {
+				return nil, false, err
+			}
+			out, both = sk, true
+		case s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh:
+			return nil, false, fmt.Errorf("%s: Bad file descriptor", name)
+		default:
+			return nil, false, fmt.Errorf("%s: bad file unit number", name)
+		}
+	case syntax.RdrOut, syntax.RdrClob, syntax.AppOut, syntax.RdrAll, syntax.AppAll:
+		both = rop == syntax.RdrAll || rop == syntax.AppAll
+		if host, port, ok := s.tcpTarget(name); ok {
+			sk, err := s.connect(ctx, op, f, name, host, port)
+			if err != nil {
+				return nil, false, err
+			}
+			out = sk
+			break
+		}
+		appendMode := rop == syntax.AppOut || rop == syntax.AppAll
+		absPath := s.abs(name)
+		// The shell creates, or for ">" truncates, the file before the
+		// command runs.
+		if err := s.FS.WriteFile(absPath, nil, 0o644, appendMode); err != nil {
+			return nil, false, s.redirCreateError(name, err)
+		}
+		fw := &fileWriter{fs: s.FS, name: name, path: absPath, buf: limitedBuffer{max: vfs.MaxBytes}}
+		op.files = append(op.files, fw)
+		out = fw
+	default:
+		s.unsupported("redirect", rop.String())
+		return nil, false, errors.New("syntax error")
+	}
+	return out, both, nil
+}
+
+// bindSocket opens sk on descriptor fd, where -1 is the operator's default
+// of stdin. A socket reads and writes, so 0 through 2 all hold it.
+func (op *opened) bindSocket(f *fds, fd int, sk *socket) {
+	switch fd {
+	case -1, 0:
+		f.in = sk
+	case 1:
+		f.out = sk
+	case 2:
+		f.err = sk
+	default:
+		if op.fds == nil {
+			op.fds = make(map[int]*socket)
+		}
+		op.fds[fd] = sk
+	}
 }
 
 func (s *Shell) redirOpenError(name string, err error) error {

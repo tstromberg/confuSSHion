@@ -88,6 +88,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Dir: "/home/pi/greenhouse", Node: "/usr/bin/node-20",
 		Account: webapp.Account{Name: "pi", UID: 1000, GID: 1000},
 		PID:     21877, PPID: 1,
+		NPMAgent: "npm/10.8.2 node/" + nodeVersion + " linux arm64 workspaces/false",
 	})
 	e.vite.Seed(nodes, installed.AddDate(0, 0, 40))
 

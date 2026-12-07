@@ -1,6 +1,12 @@
 // Package boa simulates the Boa 0.94.14rc21 web server of a Netlink / V-SOL
 // GPON router, including the /boaform/admin/formPing command injection
-// (CVE-2020-8958).
+// (CVE-2020-8958), its siblings in the other diagnostic forms, and the
+// formSysCmd debug console.
+//
+// Boa dispatches /boaform/ requests on the form's name, the last path
+// element, while the login check passes any URL containing formLogout. A
+// request such as /boaform/adminformLogout//boaform/admin/formSysCmd thus
+// reaches the form without a session, as on the real firmware.
 package boa
 
 import (
@@ -24,22 +30,34 @@ func (a App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: 80}} }
 // Respond answers r as Boa, running the formPing target through ping in the
 // router's shell as root.
 func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	switch r.URL.Path {
-	case "/boaform/admin/formPing", "/boaform/formPing":
-		target := webapp.FormValue(r, body, "target_addr", "dest_ip", "ipAddr", "pingAddr", "ping_addr")
-		cmd := ""
-		if target != "" {
-			cmd = "ping -c 4 " + target
-		}
-		var out string
+	p := r.URL.Path
+	if strings.HasPrefix(p, "/boaform/") {
+		p = "/boaform/" + path.Base(p) // the form's name is all Boa reads
+	}
+	switch p {
+	case "/boaform/formPing":
+		return diag(r, body, run, "Ping", "ping -c 4 ", "target_addr", "dest_ip", "ipAddr", "pingAddr", "ping_addr")
+	case "/boaform/formPing6":
+		return diag(r, body, run, "Ping", "ping6 -c 4 ", "pingAddr", "target_addr")
+	case "/boaform/formTracert":
+		return diag(r, body, run, "Traceroute", "traceroute ", "target_addr", "traceAddr")
+	case "/boaform/formTracert6":
+		return diag(r, body, run, "Traceroute", "traceroute6 ", "traceAddr", "target_addr")
+	case "/boaform/formSysCmd":
+		// The debug console runs sysCmd as written, then returns to the
+		// page that submitted it.
+		cmd := webapp.FormValue(r, body, "sysCmd")
 		if run != nil {
-			stdout, stderr := run("netlink-gpon-rce", "root", cmd)
-			out = stdout + stderr
+			run("netlink-gpon-rce", "root", cmd)
 		}
-		return page(http.StatusOK, fmt.Sprintf("<html><head><title>Ping Result</title></head>\n<body>\n"+
-			"<h3>Ping Result</h3>\n<pre>%s</pre>\n"+
-			"<form><input type=\"button\" value=\"Back\" onclick=\"history.back()\"></form>\n</body></html>\n", html.EscapeString(out)))
-	case "/boaform/admin/formLogin", "/boaform/formLogin":
+		next := webapp.FormValue(r, body, "submit-url")
+		if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\r\n") {
+			next = "/syscmd.asp"
+		}
+		resp := page(http.StatusFound, "")
+		resp.Header["Location"] = []string{next}
+		return resp
+	case "/boaform/formLogin":
 		user := webapp.FormValue(r, body, "username", "user")
 		if user == "" {
 			user = "admin"
@@ -55,6 +73,8 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		return page(http.StatusOK, netlinkLoginHTML)
 	case "/admin/index.asp", "/admin/ping.asp", "/diag_ping.asp":
 		return page(http.StatusOK, netlinkPingHTML)
+	case "/syscmd.asp", "/admin/syscmd.asp":
+		return page(http.StatusOK, netlinkSysCmdHTML)
 	default:
 	}
 	// Only start a session when a visitor hits an actual Boa CGI endpoint,
@@ -64,6 +84,26 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 	}
 	return page(http.StatusNotFound, fmt.Sprintf("<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n"+
 		"The requested URL %s was not found on this server.\n</BODY></HTML>\n", html.EscapeString(r.URL.Path)))
+}
+
+// diag runs a diagnostic form: tool followed by the address field, the
+// first of keys present, through the router's shell as root, as the
+// firmware's system() call does, and shows the output.
+func diag(r *http.Request, body []byte, run webapp.Runner, title, tool string, keys ...string) webapp.Response {
+	target := webapp.FormValue(r, body, keys...)
+	cmd := ""
+	if target != "" {
+		cmd = tool + target
+	}
+	var out string
+	if run != nil {
+		stdout, stderr := run("netlink-gpon-rce", "root", cmd)
+		out = stdout + stderr
+	}
+	return page(http.StatusOK, fmt.Sprintf("<html><head><title>%s Result</title></head>\n<body>\n"+
+		"<h3>%s Result</h3>\n<pre>%s</pre>\n"+
+		"<form><input type=\"button\" value=\"Back\" onclick=\"history.back()\"></form>\n</body></html>\n",
+		title, title, html.EscapeString(out)))
 }
 
 func page(status int, body string) webapp.Response {
@@ -96,6 +136,20 @@ const netlinkPingHTML = `<!DOCTYPE html>
   <label>Host Address: <input type="text" name="target_addr" size="32"></label>
   <input type="hidden" name="waninf" value="255">
   <input type="submit" value="Go">
+</form>
+</body>
+</html>
+`
+
+const netlinkSysCmdHTML = `<!DOCTYPE html>
+<html>
+<head><title>GPON Home Gateway - System Command</title></head>
+<body>
+<h2>System Command</h2>
+<form action="/boaform/admin/formSysCmd" method="POST">
+  <label>Command: <input type="text" name="sysCmd" size="48"></label>
+  <input type="submit" name="save" value="Apply">
+  <input type="hidden" name="submit-url" value="/syscmd.asp">
 </form>
 </body>
 </html>

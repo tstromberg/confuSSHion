@@ -40,10 +40,13 @@ const (
 type Install struct {
 	Started  time.Time
 	Hostname string
-	Title    string         // the page title, such as "GPU Fleet Dashboard"
-	Name     string         // package name
-	Dir      string         // project root, in the developer's home
-	Node     string         // node executable
+	Title    string // the page title, such as "GPU Fleet Dashboard"
+	Name     string // package name
+	Dir      string // project root, in the developer's home
+	Node     string // node executable
+	// NPMAgent is npm's npm_config_user_agent, such as
+	// "npm/10.9.4 node/v22.21.1 linux x64 workspaces/false".
+	NPMAgent string
 	Account  webapp.Account // the developer's existing account
 	PID      int
 	PPID     int // the shell vite was started from
@@ -111,6 +114,10 @@ func (a *App) fs(r *http.Request, name string, run webapp.Runner) webapp.Respons
 	if !bypass && name != a.Dir && !strings.HasPrefix(name, a.Dir+"/") {
 		return a.reply(http.StatusForbidden, "text/plain", fmt.Sprintf("The request url %q is outside of Vite serving allow list.\n\n"+
 			"- %s\n\nRefer to docs https://vite.dev/config/server-options.html#server-fs-allow for configurations and more details.", name, a.Dir))
+	}
+	// To node, /proc/self is its own process, not the developer's shell.
+	if name == "/proc/self" || strings.HasPrefix(name, "/proc/self/") {
+		name = "/proc/" + strconv.Itoa(a.PID) + strings.TrimPrefix(name, "/proc/self")
 	}
 	res := webapp.RunResult(r, run, "vite-fs", a.Account.Name, "cat -- "+shellQuote(name))
 	if run == nil || res.ExitCode != 0 || res.Stderr != "" {
@@ -264,4 +271,43 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	file(fmt.Sprintf("{\n  \"name\": \"vite\",\n  \"version\": %q\n}\n", Version), "node_modules", "vite", "package.json")
 	f.Link(path.Join(a.Dir, "node_modules", ".bin", "vite"), "../vite/bin/vite.js")
 	f.File(path.Join(a.Dir, "node_modules", "vite", "bin", "vite.js"), u, g, 0o755, "#!/usr/bin/env node\nimport '../dist/node/cli.js'\n")
+	a.seedProc(&f)
+}
+
+// seedProc adds /proc/PID for the dev server: what /proc/self names to
+// code it runs or files it serves, such as a CVE-2025-30208 read of
+// /proc/self/environ. Its environment is the one npm run dev passed on.
+func (a *App) seedProc(f *webapp.Files) {
+	u, g := a.Account.Name, a.Account.Group
+	dir := "/proc/" + strconv.Itoa(a.PID)
+	home := path.Dir(a.Dir)
+	bin := path.Join(a.Dir, "node_modules", ".bin")
+	vars := []string{
+		"SHELL=/bin/bash", "PWD=" + a.Dir, "LOGNAME=" + u, "XDG_SESSION_TYPE=tty", "MOTD_SHOWN=pam", "HOME=" + home,
+		"LANG=C.UTF-8", "TERM=tmux-256color", "USER=" + u,
+		"TMUX=/tmp/tmux-" + strconv.Itoa(a.Account.UID) + "/default," + strconv.Itoa(a.PID-41) + ",0",
+		"SHLVL=2", "XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(a.Account.UID),
+		"GH_TOKEN=ghp_" + a.hash("gh")[:36],
+		"PATH=" + bin + ":" + home + "/node_modules/.bin:/home/node_modules/.bin:/node_modules/.bin:" +
+			"/usr/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin:" +
+			"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"_=/usr/bin/npm", "OLDPWD=" + home,
+		"npm_package_json=" + a.Dir + "/package.json", "npm_package_name=" + a.Name, "npm_package_version=0.3.0",
+		"npm_lifecycle_event=dev", "npm_lifecycle_script=vite --host", "npm_command=run-script",
+		"npm_execpath=/usr/lib/node_modules/npm/bin/npm-cli.js", "npm_node_execpath=" + a.Node,
+		"NODE=" + a.Node, "INIT_CWD=" + a.Dir, "EDITOR=vi", "COLOR=0",
+	}
+	if a.NPMAgent != "" {
+		vars = append(vars, "npm_config_user_agent="+a.NPMAgent)
+	}
+	f.Dir(dir, u, g, 0o555)
+	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.File(dir+"/cmdline", u, g, 0o444, a.Node+"\x00"+bin+"/vite\x00--host\x00")
+	f.File(dir+"/comm", u, g, 0o444, "node\n")
+	ids := func(n int) string { s := strconv.Itoa(n); return s + "\t" + s + "\t" + s + "\t" + s }
+	f.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\tnode\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+		"Pid:\t%d\nPPid:\t%d\nTracerPid:\t0\nUid:\t%s\nGid:\t%s\nThreads:\t11\n",
+		a.PID, a.PID, a.PPID, ids(a.Account.UID), ids(a.Account.GID)))
+	f.Link(dir+"/cwd", a.Dir)
+	f.Link(dir+"/exe", a.Node)
 }

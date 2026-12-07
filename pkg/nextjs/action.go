@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,6 +22,19 @@ const maxCommands = 8
 // in a Flight body, so quotes around a command can be found.
 func unescapeJS(s string) string {
 	return strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`, `'`, `'`, `"`, `"`, `\x27`, `'`).Replace(s)
+}
+
+// actionSource returns the JavaScript an action payload carries: the
+// _prefix string of a React2Shell Flight body, decoded as JSON, or else the
+// body with its escaping undone.
+func actionSource(body []byte) string {
+	if _, rest, ok := bytes.Cut(body, []byte(`"_prefix":`)); ok {
+		var js string
+		if err := json.NewDecoder(bytes.NewReader(rest)).Decode(&js); err == nil && js != "" {
+			return js
+		}
+	}
+	return unescapeJS(string(body))
 }
 
 // nodeCall is one command the JavaScript would start through child_process.
@@ -245,6 +259,30 @@ type evaluation struct {
 	src   string
 	calls []nodeCall
 	outs  []string
+	blks  []block
+	needs map[string]string // node's own reads, as shell commands, and their output
+	order []string          // needs, in the order first asked for
+	dry   bool              // listing needs rather than answering them
+}
+
+// evaluate runs what the JavaScript in src would start, and what node
+// would read for it, in one command line, then calls result to compute the
+// answer. A first, dry, call of result learns what node would read.
+func (a *App) evaluate(r *http.Request, run webapp.Runner, method, src, observation string, result func(*evaluation)) {
+	ev := &evaluation{a: a, src: src, calls: nodeCalls(src), needs: map[string]string{}, dry: true}
+	ev.outs = make([]string, len(ev.calls))
+	result(ev)
+	calls := slices.Clone(ev.calls)
+	for _, cmd := range ev.order {
+		calls = append(calls, nodeCall{cmd: cmd, pos: -1})
+	}
+	outs := a.runCalls(r, run, method, calls, observation)
+	ev.outs = outs[:len(ev.calls)]
+	for i, cmd := range ev.order {
+		ev.needs[cmd] = outs[len(ev.calls)+i]
+	}
+	ev.dry = false
+	result(ev)
 }
 
 // platform returns process.platform on the persona.
@@ -269,6 +307,13 @@ func (a *App) platform() string {
 	default:
 		return "linux"
 	}
+}
+
+// jsGlobals are the global names an expression may use that are never a
+// payload's own variable.
+var jsGlobals = map[string]bool{
+	"encodeURIComponent": true, "encodeURI": true, "Buffer": true, "String": true, "JSON": true,
+	"globalThis": true, "process": true, "require": true, "btoa": true, "toString": true,
 }
 
 // identifier matches JavaScript identifiers.
@@ -307,6 +352,14 @@ func (ev *evaluation) value(expr string, off int) string {
 	if input, ok := ev.compressedInput(strings.TrimSpace(expr), off); ok {
 		return rawDeflateBase64URL(input)
 	}
+	if name := strings.TrimSpace(expr); identifier.FindString(name) == name {
+		if v, items, ok := ev.built(name, off, bindings{}, 0); ok {
+			if items != nil {
+				return strings.Join(items, ",")
+			}
+			return v
+		}
+	}
 	var parts []string
 	out := func(i int) string {
 		if ev.calls[i].trim {
@@ -317,6 +370,18 @@ func (ev *evaluation) value(expr string, off int) string {
 	for i, c := range ev.calls {
 		if c.pos >= off && c.pos < off+len(expr) {
 			parts = append(parts, out(i))
+		}
+	}
+	if len(parts) == 0 {
+		// A report the payload built up, such as encodeURIComponent(_out).
+		for _, id := range identifier.FindAllString(expr, -1) {
+			if v, items, ok := ev.built(id, off, bindings{}, 0); ok && !jsGlobals[id] {
+				if items != nil {
+					v = strings.Join(items, ",")
+				}
+				parts = append(parts, v)
+				break
+			}
 		}
 	}
 	if len(parts) == 0 {
@@ -357,6 +422,12 @@ func (ev *evaluation) compressedInput(name string, off int) (string, bool) {
 		if ev.src[m[2]:m[3]] != name {
 			continue
 		}
+		if v, items, ok := ev.built(ev.src[m[4]:m[5]], m[0], bindings{}, 0); ok {
+			if items != nil {
+				return strings.Join(items, ","), true
+			}
+			return v, true
+		}
 		var out strings.Builder
 		for i, c := range ev.calls {
 			if !c.dynamic && c.pos < m[0] && c.v == ev.src[m[4]:m[5]] {
@@ -390,25 +461,53 @@ func rawDeflateBase64URL(s string) string {
 // property returns the value of a property of process or os that expr
 // reads, or, failing that, the commands' output.
 func (ev *evaluation) property(expr string) string {
+	if v, ok := ev.knownProperty(expr); ok {
+		return v
+	}
+	return strings.TrimSpace(strings.Join(ev.outs, "\n"))
+}
+
+// knownProperty returns the value of a property of process or os that
+// expr reads, if it is one node reports.
+func (ev *evaluation) knownProperty(expr string) (string, bool) {
 	a := ev.a
 	switch {
 	case strings.Contains(expr, "hostname"):
-		return a.Hostname
+		return a.Hostname, true
 	case strings.Contains(expr, "platform"):
-		return a.platform()
+		return a.platform(), true
 	case strings.Contains(expr, ".version"):
-		return a.NodeVersion
+		return a.NodeVersion, true
 	case strings.Contains(expr, "cwd("):
-		return a.Dir
+		return a.Dir, true
 	case strings.Contains(expr, ".pid"):
-		return strconv.Itoa(a.PID)
+		return strconv.Itoa(a.PID), true
 	case strings.Contains(expr, "username") || strings.Contains(expr, "USER"):
-		return a.Account.Name
+		return a.Account.Name, true
 	case strings.Contains(expr, ".uid") || strings.Contains(expr, "getuid("):
-		return strconv.Itoa(a.Account.UID)
+		return strconv.Itoa(a.Account.UID), true
 	default:
-		return strings.TrimSpace(strings.Join(ev.outs, "\n"))
+		return "", false
 	}
+}
+
+// known returns what expr, found at off, evaluates to when that can be
+// told: the output of the commands it calls, or a property node reports.
+func (ev *evaluation) known(expr string, off int) (string, bool) {
+	var parts []string
+	for i, c := range ev.calls {
+		if !c.dynamic && c.pos >= off && c.pos < off+len(expr) && i < len(ev.outs) {
+			parts = append(parts, ev.outs[i])
+		}
+	}
+	if len(parts) > 0 {
+		v := strings.Join(parts, "\n")
+		if strings.Contains(expr, ".trim()") {
+			v = strings.TrimSpace(v)
+		}
+		return v, true
+	}
+	return ev.knownProperty(expr)
 }
 
 // encodeURIComponent escapes s as JavaScript's encodeURIComponent does.

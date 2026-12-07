@@ -244,6 +244,7 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 				klog.Errorf("save session end %s: %v", sid, err)
 			}
 		}
+		h.flushAppends(context.WithoutCancel(ctx), remoteIP)
 		if h.onSessionEnd != nil {
 			h.onSessionEnd(sess)
 		}
@@ -441,6 +442,7 @@ func (h *Holodeck) handlePersona(
 	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 		return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 	}
+	h.wireNet(sh, sess)
 
 	var status int
 	if sess.LoginCommand != "" {
@@ -539,6 +541,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 				klog.Errorf("save sftp session end %s: %v", sid, err)
 			}
 		}
+		h.flushAppends(context.WithoutCancel(ctx), remoteIP)
 		if h.onSessionEnd != nil {
 			h.onSessionEnd(sess)
 		}

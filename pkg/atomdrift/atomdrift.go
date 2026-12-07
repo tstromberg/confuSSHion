@@ -536,7 +536,7 @@ func sanitizeFilename(raw string) string {
 
 // sanitizeSourceURL validates and normalizes an observed provenance URL for
 // Beamline's `?url=` upload parameter, matching Atomdrift's upload URL schemes
-// (http, https, ftp, scp, sftp) and stripping any embedded credentials.
+// (http, https, ftp, scp, sftp, tcp) and stripping any embedded credentials.
 func sanitizeSourceURL(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxSourceURL {
@@ -552,7 +552,7 @@ func sanitizeSourceURL(raw string) string {
 		return ""
 	}
 	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "ftp", "scp", "sftp":
+	case "http", "https", "ftp", "scp", "sftp", "tcp":
 	default:
 		return ""
 	}

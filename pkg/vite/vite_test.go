@@ -50,6 +50,7 @@ func TestFS(t *testing.T) {
 		rec.runs = nil
 		r := get(a, rec, target)
 		path := strings.TrimPrefix(target[:strings.IndexByte(target, '?')], "/@fs")
+		path = strings.Replace(path, "/proc/self/", "/proc/2211/", 1) // node's own process
 		if want := `export default "out<cat -- '` + path + `'>"`; r.Status != http.StatusOK || string(r.Body) != want ||
 			r.Header.Get("Content-Type") != "text/javascript" {
 			t.Errorf("%s = %d %q, want %q", target, r.Status, r.Body, want)
@@ -57,6 +58,11 @@ func TestFS(t *testing.T) {
 		if len(rec.runs) != 1 || !strings.HasPrefix(rec.runs[0], "vite-fs|mchen|cat -- ") {
 			t.Errorf("%s ran %q", target, rec.runs)
 		}
+	}
+	rec.runs = nil
+	get(a, rec, "/@fs/proc/self/environ?raw??")
+	if len(rec.runs) != 1 || rec.runs[0] != "vite-fs|mchen|cat -- '/proc/2211/environ'" {
+		t.Errorf("/proc/self read ran %q, want node's own /proc/2211", rec.runs)
 	}
 	if r := get(a, rec, "/@fs/missing?raw??"); r.Status != http.StatusNotFound {
 		t.Errorf("missing file = %d", r.Status)

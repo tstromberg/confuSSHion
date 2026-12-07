@@ -86,6 +86,9 @@ func (h *Holodeck) handleUnknownProgram(ctx context.Context, sess *store.Session
 func (h *Holodeck) handleUnknownProgramEnv(
 	ctx context.Context, sess *store.Session, proc *shell.Proc, llmCalls *atomic.Int32, curEnv env.Persona,
 ) int {
+	if code, ok := h.netcatHook(ctx, sess, proc); ok {
+		return code
+	}
 	data, err := proc.Sh.FS.ReadFile(proc.Path)
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
 		if curEnv != nil {
