@@ -12,7 +12,7 @@ import (
 	"k8s.io/klog/v2"
 )
 
-const personalityDedupeKey = "personality_dedupe_v1"
+const personalityDedupeKey = "personality_dedupe_v2"
 
 type personalitySnapshot struct {
 	hash          string
@@ -243,6 +243,30 @@ func applyPersonalityMergesTx(
 		WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE personality_hash = personalities.hash)`)
 	if err != nil {
 		return fmt.Errorf("prune orphan personalities: %w", err)
+	}
+	for oldHash, targets := range oldToNewCounts {
+		best, count := "", 0
+		for candidate, n := range targets {
+			if n > count || (n == count && (best == "" || candidate < best)) {
+				best, count = candidate, n
+			}
+		}
+		if best == "" || best == oldHash {
+			continue
+		}
+		var stillExists int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM personalities WHERE hash = ?)`, oldHash).Scan(&stillExists); err != nil {
+			return fmt.Errorf("check former personality %s: %w", oldHash, err)
+		}
+		if stillExists != 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE personality_aliases SET new_hash = ? WHERE new_hash = ?`, best, oldHash); err != nil {
+			return fmt.Errorf("retarget personality aliases: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO personality_aliases (old_hash, new_hash) VALUES (?, ?) ON CONFLICT(old_hash) DO UPDATE SET new_hash = excluded.new_hash`, oldHash, best); err != nil {
+			return fmt.Errorf("save personality alias: %w", err)
+		}
 	}
 	return nil
 }

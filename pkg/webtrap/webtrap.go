@@ -188,14 +188,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return res.Stdout, res.Stderr
 	}
 	var resp webapp.Response
-	if readErr != nil {
+	r = webapp.WithResultRunner(r, runResult)
+	r = webapp.WithObservedRunner(r, record)
+	r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
+		record(method, user, "", submitted)
+	})
+	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
+		resp = hnap
+	} else if readErr != nil {
 		resp = bodyErrorResponse(readErr)
 	} else {
-		r = webapp.WithResultRunner(r, runResult)
-		r = webapp.WithObservedRunner(r, record)
-		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
-			record(method, user, "", submitted)
-		})
 		if fixture, ok := s.deviceFixture(r, body, run); ok {
 			resp = fixture
 		} else {

@@ -8,9 +8,9 @@ import (
 )
 
 type sqlEntry struct {
-	outcome   string
-	stmtLines []string
-	isErr     bool
+	outcomeLines []string
+	stmtLines    []string
+	isErr        bool
 }
 
 func psqlPrompt(full bool) (primary, cont string) {
@@ -46,12 +46,12 @@ func formatSQLTermLines(_ *store.Session, ev *ingest.Event, full bool) ([]termLi
 			}
 			lines = append(lines, termLine{Kind: "cmd", Prompt: p, Text: l, Title: title})
 		}
-		if e.outcome != "" {
+		for _, out := range e.outcomeLines {
 			kind := "out"
 			if e.isErr {
 				kind = "err"
 			}
-			lines = append(lines, termLine{Kind: kind, Text: e.outcome})
+			lines = append(lines, termLine{Kind: kind, Text: out})
 		}
 	}
 	return lines, true
@@ -70,13 +70,23 @@ func parseSQLTranscript(ev *ingest.Event) []sqlEntry {
 	var entries []sqlEntry
 	var cur []string
 	for line := range strings.SplitSeq(raw, "\n") {
-		if len(cur) > 0 && strings.HasPrefix(line, "-- ") &&
-			strings.HasSuffix(strings.TrimRight(cur[len(cur)-1], " \t"), ";") {
-			outcome := strings.TrimPrefix(line, "-- ")
-			isErr := strings.HasPrefix(outcome, "ERROR:") || strings.HasPrefix(outcome, "FATAL:")
-			entries = append(entries, sqlEntry{stmtLines: cur, outcome: outcome, isErr: isErr})
-			cur = nil
-			continue
+		if strings.HasPrefix(line, "-- ") {
+			if len(cur) > 0 && strings.HasSuffix(strings.TrimRight(cur[len(cur)-1], " \t"), ";") {
+				outcome := strings.TrimPrefix(line, "-- ")
+				isErr := strings.HasPrefix(outcome, "ERROR:") || strings.HasPrefix(outcome, "FATAL:")
+				entries = append(entries, sqlEntry{stmtLines: cur, outcomeLines: []string{outcome}, isErr: isErr})
+				cur = nil
+				continue
+			}
+			if len(cur) == 0 && len(entries) > 0 && len(entries[len(entries)-1].outcomeLines) > 0 {
+				outcome := strings.TrimPrefix(line, "-- ")
+				last := &entries[len(entries)-1]
+				last.outcomeLines = append(last.outcomeLines, outcome)
+				if strings.HasPrefix(outcome, "ERROR:") || strings.HasPrefix(outcome, "FATAL:") {
+					last.isErr = true
+				}
+				continue
+			}
 		}
 		if len(cur) == 0 && strings.TrimSpace(line) == "" {
 			continue

@@ -350,6 +350,8 @@ func TestShellCommand(t *testing.T) {
 	}{
 		{[]string{"/bin/sh", "-c", "id; uname -a"}, nil, "id; uname -a"},
 		{[]string{"bash", "-ec", "id"}, nil, "id"},
+		{[]string{"sh", "-c", `echo "$0 $1"`, "label", "hello world"}, nil, `sh -c 'echo "$0 $1"' label 'hello world'`},
+		{[]string{"bash", "-ec", `echo "$1"`, "zero", "value"}, nil, `bash -e -c 'echo "$1"' zero value`},
 		{[]string{"chroot", "/host", "bash", "-c", "echo k >> /root/.ssh/authorized_keys"}, nil, "echo k >> /root/.ssh/authorized_keys"},
 		{[]string{"nsenter", "-t", "1", "-m", "-u", "-n", "-i", "--", "sh", "-c", "id"}, nil, "id"},
 		{[]string{"nsenter", "--target=1", "--mount", "chroot", "/mnt", "wget", "http://x/y z"}, nil, "wget 'http://x/y z'"},
@@ -361,6 +363,41 @@ func TestShellCommand(t *testing.T) {
 		if got := shellCommand(tt.argv, tt.env); got != tt.want {
 			t.Errorf("shellCommand(%q, %q) = %q, want %q", tt.argv, tt.env, got, tt.want)
 		}
+	}
+}
+
+func TestStoppedRunCannotOverwriteRestart(t *testing.T) {
+	a, rec := testApp(), &recorder{}
+	created := do(a, rec, http.MethodPost, "/containers/create", `{"Image":"alpine","Cmd":["echo","test"]}`)
+	var container struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &container); err != nil || container.ID == "" {
+		t.Fatalf("create: %d %s: %v", created.Code, created.Body.String(), err)
+	}
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		req := httptest.NewRequest(http.MethodPost, "/containers/"+container.ID+"/start", nil)
+		req.RemoteAddr = "203.0.113.9:40000"
+		a.Respond(req, nil, func(_, _, _ string) (string, string) {
+			close(entered)
+			<-release
+			return "old output\n", ""
+		})
+	}()
+	<-entered
+	if got := do(a, rec, http.MethodPost, "/containers/"+container.ID+"/stop", ""); got.Code != http.StatusNoContent {
+		t.Fatalf("stop = %d %s", got.Code, got.Body.String())
+	}
+	if got := do(a, rec, http.MethodPost, "/containers/"+container.ID+"/start", ""); got.Code != http.StatusNoContent {
+		t.Fatalf("restart = %d %s", got.Code, got.Body.String())
+	}
+	close(release)
+	<-finished
+	logs := do(a, rec, http.MethodGet, "/containers/"+container.ID+"/logs?stdout=1", "")
+	if !strings.Contains(logs.Body.String(), "ran: echo test") || strings.Contains(logs.Body.String(), "old output") {
+		t.Fatalf("logs after overlapping runs = %q", logs.Body.String())
 	}
 }
 

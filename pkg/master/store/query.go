@@ -473,6 +473,16 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 // to the target bot personality.
 var ErrSessionNotFound = errors.New("session not found for personality")
 
+// ResolvePersonalityAlias finds the current hash for a retired personality URL.
+func (s *Store) ResolvePersonalityAlias(ctx context.Context, hash string) (string, error) {
+	var current string
+	err := s.db.QueryRowContext(ctx, `SELECT a.new_hash FROM personality_aliases a JOIN personalities p ON p.hash = a.new_hash WHERE a.old_hash = ?`, hash).Scan(&current)
+	if err != nil {
+		return "", fmt.Errorf("resolve personality alias %s: %w", hash, err)
+	}
+	return current, nil
+}
+
 // GetPersonality loads a single bot Field Guide dossier including victim OSes,
 // top credentials, unique IP count, and cross-OS alter-egos.
 func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, error) {
@@ -539,6 +549,9 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 		s.enrichPersonality(ctx, p, false)
 	}
 	if err := s.loadPersonalityFiles(ctx, out); err != nil {
+		return nil, err
+	}
+	if err := s.loadPersonalityProtocols(ctx, out); err != nil {
 		return nil, err
 	}
 	if err := s.loadDistinctiveCommands(ctx, out); err != nil {

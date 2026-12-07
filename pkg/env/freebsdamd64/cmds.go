@@ -40,7 +40,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.Bash, "/usr/local/bin/bash")
 
 	reg(e.cmdUname, "/usr/bin/uname")
-	reg(cmdFreeBSDVersion, "/bin/freebsd-version")
+	reg(e.cmdFreeBSDVersion, "/bin/freebsd-version")
 	reg(unixcmd.BSDHostname(h, true), "/bin/hostname")
 	reg(e.cmdNproc, "/usr/bin/nproc", "/bin/nproc")
 	reg(e.cmdSysctl, "/sbin/sysctl")
@@ -204,16 +204,16 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 		out = append(out, e.Config.Hostname)
 	}
 	if showR {
-		out = append(out, osRelease)
+		out = append(out, e.identity.release)
 	}
 	if showV {
-		out = append(out, kernelIdent)
+		out = append(out, e.identity.kernel)
 	}
 	if showM {
-		out = append(out, "amd64")
+		out = append(out, e.identity.arch)
 	}
 	if showP {
-		out = append(out, "amd64")
+		out = append(out, e.identity.machineArch)
 	}
 	if showI {
 		out = append(out, "GENERIC")
@@ -228,32 +228,38 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func cmdFreeBSDVersion(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdFreeBSDVersion(_ context.Context, p *shell.Proc) int {
 	showK, showR, showU := false, false, false
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "k") {
-				showK = true
-			}
-			if strings.Contains(arg, "r") {
-				showR = true
-			}
-			if strings.Contains(arg, "u") {
-				showU = true
+		if arg == "--" { continue }
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			p.Errorf("usage: freebsd-version [-kru] [-j jail]")
+			return 1
+		}
+		for _, opt := range arg[1:] {
+			switch opt {
+			case 'k': showK = true
+			case 'r': showR = true
+			case 'u': showU = true
+			default:
+				p.Errorf("Illegal option -%c\nusage: freebsd-version [-kru] [-j jail]", opt)
+				return 1
 			}
 		}
 	}
+	release := osPatchRelease
+	if e.Config.ReferenceHost != "" { release = e.identity.release }
 	if !showK && !showR && !showU {
 		showU = true
 	}
 	if showK {
-		p.Printf("%s\n", osPatchRelease)
+		p.Printf("%s\n", release)
 	}
 	if showR {
-		p.Printf("%s\n", osPatchRelease)
+		p.Printf("%s\n", release)
 	}
 	if showU {
-		p.Printf("%s\n", osPatchRelease)
+		p.Printf("%s\n", release)
 	}
 	return 0
 }
@@ -269,12 +275,12 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"vm.loadavg", "vm.swap_total", "security.jail.jailed", "vfs.zfs.arc.max",
 		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
 	}
-	tun := shell.NewFreeBSDTunables(physMem)
+	tun := shell.NewFreeBSDTunables(e.identity.physmem)
 	defaults := map[string]string{
 		"kern.ostype":              "FreeBSD",
-		"kern.osrelease":           osRelease,
+		"kern.osrelease":           e.identity.release,
 		"kern.osrevision":          "199506",
-		"kern.version":             kernelIdent,
+		"kern.version":             e.identity.kernel,
 		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
 		"kern.boottime":            "{ sec = " + strconv.FormatInt(e.BootTime.Unix(), 10) + ", usec = 0 } " + e.BootTime.UTC().Format(time.ANSIC),
 		"kern.vm_guest":            "none",
@@ -284,11 +290,11 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"kern.maxprocperuid":       strconv.FormatInt(tun.MaxProcPerUID, 10),
 		"kern.disks":               "nvd1 nvd0",
 		"kern.ipc.somaxconn":       "128",
-		"hw.machine":               "amd64",
-		"hw.machine_arch":          "amd64",
-		"hw.model":                 hwModel,
+		"hw.machine":               e.identity.arch,
+		"hw.machine_arch":          e.identity.machineArch,
+		"hw.model":                 e.identity.model,
 		"hw.ncpu":                  strconv.Itoa(e.Cores),
-		"hw.physmem":               strconv.FormatInt(physMem, 10),
+		"hw.physmem":               strconv.FormatInt(e.identity.physmem, 10),
 		"hw.realmem":               "34359738368",
 		"hw.usermem":               "32914210816",
 		"hw.pagesize":              "4096",

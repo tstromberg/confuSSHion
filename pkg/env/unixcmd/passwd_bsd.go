@@ -73,14 +73,14 @@ func FreeBSDPasswd() shell.Command {
 		p.Errorf("Changing local password for %s", target)
 		r := NewPassReader(p, DevTTYStdout)
 		if !root {
-			if old, _ := r.Read("Old Password:"); old == "" { //nolint:errcheck // DevTTYStdout never fails
+			if old, _ := r.Read("Old Password:"); !IsCurrentPassword(p, target, old) { // DevTTYStdout never fails
 				p.Errorf("passwd: sorry")
 				return 1
 			}
 		}
 		for {
-			pw, _ := r.Read("New Password:")           //nolint:errcheck // as above
-			again, _ := r.Read("Retype New Password:") //nolint:errcheck // as above
+			pw, _ := r.Read("New Password:")           // as above
+			again, _ := r.Read("Retype New Password:") // as above
 			if pw == again {
 				p.Sh.FS.NotifyPasswordChange(target, pw)
 				return 0
@@ -117,14 +117,14 @@ func NetBSDPasswd() shell.Command {
 				return fail("permission denied")
 			}
 			// Another account's current password cannot be known here.
-			if old, _ := r.Read("Old Password:"); old == "" || target != p.Sh.FS.User { //nolint:errcheck // never fails
+			if old, _ := r.Read("Old Password:"); target != p.Sh.FS.User || !IsCurrentPassword(p, target, old) { // never fails
 				return fail("permission denied")
 			}
 		}
 		tries := 0
 		for {
-			pw, _ := r.Read("New Password:")           //nolint:errcheck // as above
-			again, _ := r.Read("Retype New Password:") //nolint:errcheck // as above
+			pw, _ := r.Read("New Password:")           // as above
+			again, _ := r.Read("Retype New Password:") // as above
 			switch {
 			case pw != again:
 				p.Errorf("Mismatch; try again, EOF to quit.")
@@ -140,6 +140,7 @@ func NetBSDPasswd() shell.Command {
 				tries++
 				p.Errorf("Please don't use an all-lower case password.\nUnusual capitalization, control characters or digits are suggested.")
 				continue
+			default:
 			}
 			p.Sh.FS.NotifyPasswordChange(target, pw)
 			return 0
@@ -152,11 +153,11 @@ var openBSDWeak = []struct {
 	re  *regexp.Regexp
 	msg string
 }{
-	{regexp.MustCompile(`^[0-9]*$`), "Please don't use all-digit passwords."},
+	{regexp.MustCompile(`^\d*$`), "Please don't use all-digit passwords."},
 	{regexp.MustCompile(`^[a-z]{1,9}$`), "Please don't use an all-lower case password."},
-	{regexp.MustCompile(`(?i)^[a-z]{1,6}[0-9]+$`), "Please use a more complicated password."},
-	{regexp.MustCompile(`(?i)^([a-z][0-9]){1,4}$`), "Please use a more complicated password."},
-	{regexp.MustCompile(`(?i)^([0-9][a-z]){1,4}$`), "Please use a more complicated password."},
+	{regexp.MustCompile(`(?i)^[a-z]{1,6}\d+$`), "Please use a more complicated password."},
+	{regexp.MustCompile(`(?i)^([a-z]\d){1,4}$`), "Please use a more complicated password."},
+	{regexp.MustCompile(`(?i)^(\d[a-z]){1,4}$`), "Please use a more complicated password."},
 }
 
 // OpenBSDPasswd is OpenBSD's local_passwd: readpassphrase(3), pwd_check's
@@ -182,13 +183,19 @@ func OpenBSDPasswd() shell.Command {
 		p.Errorf("Changing password for %s.", target)
 		r := NewPassReader(p, DevTTY)
 		if !root {
-			if old, _ := r.Read("Old password:"); old == "" { //nolint:errcheck // DevTTY never fails
+			old, _ := r.Read("Old password:") // DevTTY never fails
+			if old == "" {
 				p.Errorf("Password unchanged.")
 				return 0
 			}
+			if !IsCurrentPassword(p, target, old) {
+				p.Errorf("passwd: Permission denied")
+				p.Errorf("passwd: /etc/master.passwd: unchanged")
+				return 1
+			}
 		}
 		for tries := -1; ; {
-			pw, _ := r.Read("New password:") //nolint:errcheck // as above
+			pw, _ := r.Read("New password:") // as above
 			if pw == "" {
 				p.Errorf("Password unchanged.")
 				return 0
@@ -197,10 +204,11 @@ func OpenBSDPasswd() shell.Command {
 				p.Errorf("That password collides with a system feature. Choose another.")
 				continue
 			}
-			if tries++; tries < 3 && !openBSDCheck(p, pw) {
+			tries++
+			if tries < 3 && !openBSDCheck(p, pw) {
 				continue
 			}
-			if again, _ := r.Read("Retype new password:"); again == pw { //nolint:errcheck // as above
+			if again, _ := r.Read("Retype new password:"); again == pw { // as above
 				p.Sh.FS.NotifyPasswordChange(target, pw)
 				p.Errorf("passwd: password updated successfully")
 				return 0
@@ -251,13 +259,13 @@ func BSD43Passwd() shell.Command {
 		p.Printf("Changing password for %s.\n", target)
 		r := NewPassReader(p, DevTTY)
 		if !root {
-			if old, _ := r.Read("Old password:"); old == "" { //nolint:errcheck // DevTTY never fails
+			if old, _ := r.Read("Old password:"); !IsCurrentPassword(p, target, old) { // DevTTY never fails
 				p.Printf("Sorry.\n")
 				return 1
 			}
 		}
 		for insist := 0; ; insist++ {
-			pw, _ := r.Read("New password:") //nolint:errcheck // as above
+			pw, _ := r.Read("New password:") // as above
 			if pw == "" {
 				p.Printf("Password unchanged.\n")
 				return 1
@@ -266,7 +274,7 @@ func BSD43Passwd() shell.Command {
 				p.Printf("Please use %s.\n", why)
 				continue
 			}
-			if again, _ := r.Read("Retype new password:"); again != pw { //nolint:errcheck // as above
+			if again, _ := r.Read("Retype new password:"); again != pw { // as above
 				p.Printf("Mismatch - password unchanged.\n")
 				return 1
 			}
@@ -322,23 +330,23 @@ func RhapsodyPasswd() shell.Command {
 		p.Printf("Changing password for %s.\n", target)
 		r := NewPassReader(p, DevTTY)
 		if !root {
-			if old, _ := r.Read("Old password:"); old == "" { //nolint:errcheck // DevTTY never fails
+			if old, _ := r.Read("Old password:"); !IsCurrentPassword(p, target, old) { // DevTTY never fails
 				p.Errorf("Sorry")
 				return 1
 			}
 		}
 		for tries := 1; ; tries++ {
-			pw, _ := r.Read("New password:") //nolint:errcheck // as above
+			pw, _ := r.Read("New password:") // as above
 			if pw == "" {
 				p.Printf("Password unchanged.\n")
 				return 0
 			}
 			// An insistent root wins on the third try, anyone on the fifth.
-			if len(pw) < 5 && !(root && tries > 2) && tries <= 4 {
+			if len(pw) < 5 && (!root || tries <= 2) && tries <= 4 {
 				p.Printf("Password must be at least 5 characters long.\n")
 				continue
 			}
-			if again, _ := r.Read("Retype new password:"); again == pw { //nolint:errcheck // as above
+			if again, _ := r.Read("Retype new password:"); again == pw { // as above
 				p.Sh.FS.NotifyPasswordChange(target, pw)
 				return 0
 			}
@@ -421,7 +429,8 @@ func macPAM(p *shell.Proc, target string) int {
 	}
 	p.Printf("Changing password for %s.\n", target)
 	r := NewPassReader(p, StdinTTY)
-	if _, ok := r.Read("Old Password:"); !ok {
+	old, ok := r.Read("Old Password:")
+	if !ok {
 		p.Errorf("passwd: conversation failure")
 		return 0
 	}
@@ -443,7 +452,7 @@ func macPAM(p *shell.Proc, target string) int {
 	// user's old password cannot be known here, and root is disabled on a
 	// stock Mac, so changing anyone else's password fails as a wrong old
 	// password would: kODErrorCredentialsInvalid maps to PAM_AUTHTOK_ERR.
-	if pw == "" || target != p.Sh.FS.User {
+	if pw == "" || target != p.Sh.FS.User || !IsCurrentPassword(p, target, old) {
 		p.Errorf("passwd: authentication token failure")
 		return 0
 	}
@@ -465,15 +474,15 @@ func macOD(p *shell.Proc, target, authname string, secureToken bool) int {
 		if authname != "" && authname != target {
 			prompt = "Password for " + authname + ":"
 		}
-		r.Read(prompt) //nolint:errcheck,gosec // DevTTY never fails; the answer cannot be checked
+		r.Read(prompt) // DevTTY never fails; the answer cannot be checked
 	}
 	for {
-		pw, _ := r.Read("New password:") //nolint:errcheck // as above
+		pw, _ := r.Read("New password:") // as above
 		if pw == "" {
 			p.Printf("Password unchanged.\n")
 			return 0
 		}
-		if again, _ := r.Read("Retype new password:"); again == pw { //nolint:errcheck // as above
+		if again, _ := r.Read("Retype new password:"); again == pw { // as above
 			p.Sh.FS.NotifyPasswordChange(target, pw)
 			p.Printf("%s", macKeychainWarning)
 			return 0

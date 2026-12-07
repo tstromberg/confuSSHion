@@ -103,10 +103,24 @@ func passwdTarget(p *shell.Proc, operands []string) string {
 	return p.Sh.FS.User
 }
 
-// accountExists reports whether the passwd database knows name.
+// accountExists reports whether the passwd database knows name. The
+// caller's own account always exists, as getpwuid(getuid()) finds it.
 func accountExists(p *shell.Proc, name string) bool {
+	if name == p.Sh.FS.User {
+		return true
+	}
 	_, ok := shell.ResolveIDFromFS(p.Sh.FS, name)
 	return ok
+}
+
+// IsCurrentPassword reports whether pw would pass as user's current
+// password: it must match the one on record, or, with none on record (a
+// key login), merely be non-empty.
+func IsCurrentPassword(p *shell.Proc, user, pw string) bool {
+	if match, known := p.Sh.FS.CheckPassword(user, pw); known {
+		return match
+	}
+	return pw != ""
 }
 
 // isRoot reports whether the caller is the superuser.

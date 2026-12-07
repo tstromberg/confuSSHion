@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
@@ -147,7 +148,7 @@ func TestHexAndUUIDSequencesNormalizedAcrossUnderscores(t *testing.T) {
 	}
 }
 
-func TestRandomPasswordsNormalizedButBase64AndSSHKeysPreserved(t *testing.T) {
+func TestRandomPasswordsNormalizedButOtherBase64Preserved(t *testing.T) {
 	b1 := &ingest.SessionBundle{
 		User: "macuser",
 		Events: []ingest.Event{
@@ -175,7 +176,6 @@ func TestRandomPasswordsNormalizedButBase64AndSSHKeysPreserved(t *testing.T) {
 	}
 
 	preserved := []string{
-		`echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKey mdrfckr">>.ssh/authorized_keys`,
 		`echo "dW5hbWUgLWEK" | base64 -d`,
 		`echo "SGVsbG8gV29ybGQhIFRoaXMgaXMgYSBsb25nZXIgYmFzZTY0IHN0cmluZw=="`,
 		`echo Ubuntu24 FreeBSD15 PostgreSQL16 Solaris11 Windows11 Log4Shell Base64Enc`,
@@ -184,5 +184,29 @@ func TestRandomPasswordsNormalizedButBase64AndSSHKeysPreserved(t *testing.T) {
 		if got := CanonicalizeLine(line); got != line {
 			t.Errorf("CanonicalizeLine(%q) = %q, want unchanged", line, got)
 		}
+	}
+}
+
+func TestSSHKeyBodiesRedactedAndDeduplicated(t *testing.T) {
+	const a = `echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKeyOne mdrfckr">>.ssh/authorized_keys`
+	const b = `echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEAAnotherKey+/== mdrfckr">>.ssh/authorized_keys`
+	const want = `echo "ssh-rsa <key> mdrfckr">>.ssh/authorized_keys`
+	if got := CanonicalizeLine(a); got != want {
+		t.Fatalf("canonical key = %q, want %q", got, want)
+	}
+	for _, keyType := range []string{"ssh-ed25519", "ecdsa-sha2-nistp256", "sk-ssh-ed25519@openssh.com"} {
+		input := keyType + " AAAAC3NzaC1lZDI1NTE5AAAAKeyData+/== mdrfckr"
+		if got := CanonicalizeLine(input); got != keyType+" <key> mdrfckr" {
+			t.Errorf("canonical %s key = %q", keyType, got)
+		}
+	}
+	first := &ingest.SessionBundle{Events: []ingest.Event{{Kind: "cmd", Input: a}}}
+	second := &ingest.SessionBundle{Events: []ingest.Event{{Kind: "cmd", Input: b}}}
+	if Compute(first).PersonalityHash != Compute(second).PersonalityHash || Interaction(first) != Interaction(second) {
+		t.Fatal("key-body variations should have matching personality and interaction hashes")
+	}
+	differentComment := &ingest.SessionBundle{Events: []ingest.Event{{Kind: "cmd", Input: strings.Replace(b, "mdrfckr", "other-label", 1)}}}
+	if Compute(first).PersonalityHash == Compute(differentComment).PersonalityHash {
+		t.Fatal("different key comments must remain distinguishable")
 	}
 }

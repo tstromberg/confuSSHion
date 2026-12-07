@@ -128,11 +128,40 @@ func TestPGDecoy(t *testing.T) {
 	if values, errs := c.reply(); len(values) != 1 || !strings.Contains(values[0], "uid=114(postgres)") {
 		t.Errorf("command output = %q %q", values, errs)
 	}
-	c.send('Q', "SELECT lo_export(lo_from_bytea(0, 'touch /tmp/.x'), '/tmp/.pg_drop')\x00")
+	// COPY ... TO PROGRAM pipes the selected rows to the program's stdin (e.g. base64 -d > /tmp/.x/watch.sh).
+	const watchScript = "#!/bin/sh\necho watch_ran > /tmp/.x/watch.log\n"
+	c.send('Q', "CREATE TEMP TABLE _wf(t text)\x00")
+	if _, errs := c.reply(); len(errs) > 0 {
+		t.Fatalf("create _wf: %q", errs)
+	}
+	c.send('Q', "INSERT INTO _wf VALUES ('IyEvYmluL3NoCmVjaG8gd2F0Y2hfcmFuID4gL3RtcC8ueC93YXRjaC5sb2cK')\x00")
+	if _, errs := c.reply(); len(errs) > 0 {
+		t.Fatalf("insert _wf: %q", errs)
+	}
+	c.send('Q', "COPY _wf FROM PROGRAM 'mkdir -p /tmp/.x'\x00")
+	if _, errs := c.reply(); len(errs) > 0 {
+		t.Fatalf("mkdir /tmp/.x: %q", errs)
+	}
+	c.send('Q', "COPY (SELECT t FROM _wf) TO PROGRAM 'base64 -d > /tmp/.x/watch.sh'\x00")
+	if _, errs := c.reply(); len(errs) > 0 {
+		t.Fatalf("copy to program base64: %q", errs)
+	}
+	if data, err := h.ReadOverlayFile(ctx, "127.0.0.1:1", "root", "/tmp/.x/watch.sh"); err != nil || string(data) != watchScript {
+		t.Errorf("watch.sh = %q, %v; want %q", data, err, watchScript)
+	}
+	c.send('Q', "COPY _wf FROM PROGRAM 'sh /tmp/.x/watch.sh'\x00")
+	if _, errs := c.reply(); len(errs) > 0 {
+		t.Fatalf("run watch.sh: %q", errs)
+	}
+	if data, err := h.ReadOverlayFile(ctx, "127.0.0.1:1", "root", "/tmp/.x/watch.log"); err != nil || string(data) != "watch_ran\n" {
+		t.Errorf("watch.log = %q, %v; want %q", data, err, "watch_ran\n")
+	}
+	const loPayload = "#!/bin/sh\n# dropped via postgres large object export\necho lo_ok\n"
+	c.send('Q', "SELECT lo_export(lo_from_bytea(0, '"+loPayload+"'), '/tmp/.pg_drop')\x00")
 	if values, errs := c.reply(); len(values) != 1 || values[0] != "1" {
 		t.Errorf("lo_export = %q %q", values, errs)
 	}
-	if data, err := h.ReadOverlayFile(ctx, "127.0.0.1:1", "root", "/tmp/.pg_drop"); err != nil || string(data) != "touch /tmp/.x" {
+	if data, err := h.ReadOverlayFile(ctx, "127.0.0.1:1", "root", "/tmp/.pg_drop"); err != nil || string(data) != loPayload {
 		t.Errorf("dropped file = %q, %v", data, err)
 	}
 	c.send('X', "")
@@ -147,32 +176,54 @@ func TestPGDecoy(t *testing.T) {
 		if sessions, err = st.ListSessions(ctx, 10); err != nil {
 			t.Fatal(err)
 		}
-		if len(sessions) >= 2 { // the COPY command and the transcript
+		if len(sessions) == 1 && !sessions[0].EndTime.IsZero() {
 			break
 		}
 	}
 	if len(attempts) != 2 || attempts[0].Method != "pgsql/password" || !attempts[0].Accepted || attempts[0].Secret != "postgres" || attempts[1].Accepted {
 		t.Errorf("auth attempts = %+v", attempts)
 	}
-	var transcript string
-	var sqlSession *store.Session
-	for _, s := range sessions {
-		events, err := st.ListEvents(ctx, s.SID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, ev := range events {
-			if ev.Kind == "sql" && strings.Contains(ev.Output, "-- COPY 1") {
-				transcript = ev.Output
-				sqlSession = s
-			}
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 unified session for the PostgreSQL connection, got %d", len(sessions))
+	}
+	sqlSession := sessions[0]
+	events, err := st.ListEvents(ctx, sqlSession.SID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transcript strings.Builder
+	var cmdCount int
+	for _, ev := range events {
+		switch ev.Kind {
+		case "sql":
+			transcript.WriteString(ev.Output)
+		case "cmd":
+			cmdCount++
+		default:
 		}
 	}
-	if !strings.Contains(transcript, "COPY abroxu FROM PROGRAM 'id';") || !strings.Contains(transcript, "-- SELECT 1") {
-		t.Errorf("no SQL transcript among %d sessions; last = %q", len(sessions), transcript)
+	fullSQL := transcript.String()
+	if !strings.Contains(fullSQL, "COPY abroxu FROM PROGRAM 'id';") || !strings.Contains(fullSQL, "-- uid=114(postgres)") || !strings.Contains(fullSQL, "-- SELECT 1") {
+		t.Errorf("unexpected SQL transcript:\n%s", fullSQL)
 	}
-	if sqlSession == nil || sqlSession.Password != "postgres" || sqlSession.RXBytes <= 0 || sqlSession.TXBytes <= 0 {
+	if cmdCount != 4 {
+		t.Errorf("cmd events = %d, want 4", cmdCount)
+	}
+	if sqlSession.Password != "postgres" || sqlSession.RXBytes <= 0 || sqlSession.TXBytes <= 0 {
 		t.Errorf("sql session metadata = %+v, want password=postgres and non-zero rx/tx bytes", sqlSession)
+	}
+	refs, err := st.ListSampleRefsBySession(ctx, sqlSession.SID)
+	if err != nil {
+		t.Fatalf("ListSampleRefsBySession: %v", err)
+	}
+	gotPaths := map[string]bool{}
+	for _, ref := range refs {
+		gotPaths[ref.Path] = true
+	}
+	for _, wantPath := range []string{"/tmp/.x/watch.sh", "/tmp/.pg_drop"} {
+		if !gotPaths[wantPath] {
+			t.Errorf("session sample refs missing %q; got %+v", wantPath, refs)
+		}
 	}
 }
 

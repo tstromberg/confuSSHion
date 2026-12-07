@@ -210,9 +210,10 @@ func TestHaikuAuditFixes(t *testing.T) {
 	if code != 0 || strings.Contains(out, "Lrwx") || !strings.Contains(out, "lrwx") {
 		t.Errorf("ls -la / symlink mode wrong: %q", out)
 	}
-	// passwd must work natively without LLM fallback.
+	// passwd runs natively, without LLM fallback. Haiku's reads only
+	// /dev/tty, so with no terminal piped passwords never reach it.
 	out, errOut, code = runShell(t, e, `echo -e "old\nNewPass123\nNewPass123" | passwd`)
-	if code != 0 {
+	if code != 1 || errOut != "Error: Failed to open tty: Device not found\n" {
 		t.Errorf("passwd via pipe => code=%d out=%q err=%q", code, out, errOut)
 	}
 }

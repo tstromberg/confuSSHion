@@ -25,32 +25,45 @@ import (
 
 // fakeBackend accepts one password and runs commands from a table.
 type fakeBackend struct {
-	files    map[string][]byte
-	outputs  map[string]string
-	ran      []string
-	notes    []string
-	password string
-	mu       sync.Mutex
+	files        map[string][]byte
+	outputs      map[string]string
+	stdins       map[string]string
+	ran          []string
+	notes        []string
+	noteOutcomes []string
+	password     string
+	mu           sync.Mutex
 }
 
 func (b *fakeBackend) Login(user, password, _ string, known bool) bool {
 	return known && password == b.password
 }
 
-func (b *fakeBackend) Run(_, cmd string) (stdout string, code int) {
+func (b *fakeBackend) Run(stmt, cmd string) (stdout string, code int) {
+	return b.RunStdin(stmt, cmd, "")
+}
+
+func (b *fakeBackend) RunStdin(_, cmd, stdin string) (stdout string, code int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ran = append(b.ran, cmd)
+	if stdin != "" {
+		if b.stdins == nil {
+			b.stdins = map[string]string{}
+		}
+		b.stdins[cmd] = stdin
+	}
 	if out, ok := b.outputs[cmd]; ok {
 		return out, 0
 	}
 	return "", 127
 }
 
-func (b *fakeBackend) Note(stmt, _ string) {
+func (b *fakeBackend) Note(stmt, outcome string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.notes = append(b.notes, stmt)
+	b.noteOutcomes = append(b.noteOutcomes, outcome)
 }
 
 func (b *fakeBackend) ReadFile(p string) ([]byte, error) {
@@ -1106,5 +1119,43 @@ func TestRedStarKccdbRansomwareTranscript(t *testing.T) {
 	}
 	if m, ok := find(c2.query("VACUUM FULL"), 'C'); !ok || string(m.body) != "VACUUM\x00" {
 		t.Errorf("VACUUM FULL = %v", m)
+	}
+}
+
+func TestCopyToProgramPipesStdinDelimiterAndSelectOutcomes(t *testing.T) {
+	in := testInstance()
+	b := newBackend()
+	b.outputs["base64 -d > /tmp/.x/watch.sh"] = ""
+	b.outputs["printf 'col1\\tcol2\\n'"] = "col1\tcol2\n"
+	c := dial(t, in, b, "198.51.100.88:50000")
+	c.login()
+
+	c.query("CREATE TEMP TABLE _wf(t text)")
+	c.query("INSERT INTO _wf VALUES ('IyEvYmluL3NoCg==')")
+	if m, ok := find(c.query("COPY (SELECT t FROM _wf) TO PROGRAM 'base64 -d > /tmp/.x/watch.sh'"), 'C'); !ok || string(m.body) != "COPY 1\x00" {
+		t.Fatalf("COPY TO PROGRAM = %v", m)
+	}
+	b.mu.Lock()
+	gotStdin := b.stdins["base64 -d > /tmp/.x/watch.sh"]
+	b.mu.Unlock()
+	if gotStdin != "IyEvYmluL3NoCg==\n" {
+		t.Errorf("COPY TO PROGRAM stdin = %q, want %q", gotStdin, "IyEvYmluL3NoCg==\n")
+	}
+
+	// Custom DELIMITER prevents embedded tabs in program output from tripping extra-column errors.
+	c.query("CREATE TEMP TABLE _mc(x text)")
+	if m, ok := find(c.query(`COPY _mc FROM PROGRAM 'printf ''col1\tcol2\n''' WITH (FORMAT text, DELIMITER E'\x01')`), 'C'); !ok || string(m.body) != "COPY 1\x00" {
+		t.Fatalf("COPY FROM PROGRAM with custom DELIMITER = %v", m)
+	}
+	if got := rows(c.query("SELECT x FROM _mc")); len(got) != 1 || got[0][0] != "col1\tcol2" {
+		t.Errorf("SELECT x FROM _mc = %q, want [[col1\\tcol2]]", got)
+	}
+
+	// SELECT outcomes include the returned row values before the command tag.
+	b.mu.Lock()
+	lastOutcome := b.noteOutcomes[len(b.noteOutcomes)-1]
+	b.mu.Unlock()
+	if !strings.Contains(lastOutcome, "col1\tcol2") || !strings.HasSuffix(lastOutcome, "\nSELECT 1") {
+		t.Errorf("SELECT note outcome = %q, want row value + SELECT 1", lastOutcome)
 	}
 }

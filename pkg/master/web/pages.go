@@ -544,6 +544,10 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	bot, err := s.store.GetPersonality(r.Context(), hash)
 	if err != nil {
+		if current, aliasErr := s.store.ResolvePersonalityAlias(r.Context(), hash); aliasErr == nil {
+			http.Redirect(w, r, "/bot/"+current, http.StatusMovedPermanently)
+			return
+		}
 		s.renderNotFound(w, r)
 		return
 	}

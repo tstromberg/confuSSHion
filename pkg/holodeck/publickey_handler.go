@@ -545,6 +545,21 @@ func (h *Holodeck) hasPlantedKey(ctx context.Context, user, pubkey string) bool 
 	return found
 }
 
+// sessionPassword returns user's current password as seen from remoteIP:
+// one set in a session there, else the password they logged in with. It is
+// "" after a key login or for an account nobody has logged in to.
+func (h *Holodeck) sessionPassword(remoteIP, user string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if pw := h.ipPasswords[remoteIP][user]; pw != "" {
+		return pw
+	}
+	if c := h.ipLockedCreds[remoteIP]; c.user == user && c.kind == "password" {
+		return c.secret
+	}
+	return ""
+}
+
 func (h *Holodeck) updateUserPassword(ctx context.Context, remoteIP, user, password string) {
 	if remoteIP == "" || user == "" || password == "" {
 		return

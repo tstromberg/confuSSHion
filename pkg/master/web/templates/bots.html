@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>bots</b> — species grouped by what they type.</p>
+  <p class="lede"><b>bots</b> — grouped by input. Rare inputs shown in session order.</p>
 </section>
 
 <section class="man">
@@ -18,9 +18,9 @@
   {{range .Bots}}
   <li>
     <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
-    <span class="species-meta"><b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
-    <p>{{.Roast}}</p>
-    {{if .DistinctiveCommands}}<p class="muted">distinctive inputs (rarest across species, in session order):{{range .DistinctiveCommands}}<br><code>{{cleanTerm .}}</code>{{end}}</p>{{end}}
+    <span class="species-meta">{{if .Protocols}}{{join .Protocols ", "}} · {{end}}<b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
+    {{with .Roast}}<p>{{.}}</p>{{end}}
+    {{if .DistinctiveCommands}}<div class="species-inputs">{{range .DistinctiveCommands}}<code>{{cleanTerm .}}</code>{{end}}</div>{{end}}
     {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
   </li>
   {{end}}

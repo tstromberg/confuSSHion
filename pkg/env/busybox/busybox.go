@@ -629,6 +629,10 @@ func Passwd(cfg *Config) shell.Command {
 			if old, ok = r.Read("Old password: "); !ok {
 				return unchanged()
 			}
+			if !unixcmd.IsCurrentPassword(p, target, old) {
+				p.Printf("Incorrect password\n")
+				return unchanged()
+			}
 		}
 		pw, ok := r.Read("New password: ")
 		if !ok {

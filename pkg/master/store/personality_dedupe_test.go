@@ -1,11 +1,87 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
+
+func TestSSHKeyRedactionMigratesExistingPersonalitiesAndInteractions(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Truncate(time.Second)
+	commands := []string{
+		`echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKeyOne mdrfckr">>.ssh/authorized_keys`,
+		`echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKeyTwo mdrfckr">>.ssh/authorized_keys`,
+	}
+	var ids []string
+	var hash string
+	for i, cmd := range commands {
+		sid, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor: "key-test", SID: []string{"key-a", "key-b"}[i], Env: "test", Hostname: "test-host", User: "root", AuthMethod: "password",
+			RemoteIP: []string{"198.51.100.1", "198.51.100.2"}[i], StartTime: now.Add(time.Duration(i) * time.Minute), EndTime: now.Add(time.Duration(i)*time.Minute + time.Second),
+			Events: []ingest.Event{{Kind: "cmd", Input: cmd, TS: now}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sid)
+		sess, err := st.GetSession(ctx, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash = sess.PersonalityHash
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE personalities SET hash = 'old-key-a', canonical_text = ? WHERE hash = ?`, commands[0], hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO personalities (hash, canonical_text, name, first_seen, last_seen) SELECT 'old-key-b', ?, name, first_seen, last_seen FROM personalities WHERE hash = 'old-key-a'`, commands[1]); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		if _, err := st.db.ExecContext(ctx, `UPDATE sessions SET personality_hash = ?, interaction_hash = ? WHERE id = ?`, []string{"old-key-a", "old-key-b"}[i], []string{"old-interaction-a", "old-interaction-b"}[i], id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.ExecContext(ctx, `DELETE FROM master_meta WHERE key IN (?, ?)`, personalityDedupeKey, interactionHashVersionKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.backfillInteractions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.dedupePersonalities(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var firstHash, secondHash, firstInteraction, secondInteraction string
+	if err := st.db.QueryRowContext(ctx, `SELECT personality_hash, interaction_hash FROM sessions WHERE id = ?`, ids[0]).Scan(&firstHash, &firstInteraction); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.db.QueryRowContext(ctx, `SELECT personality_hash, interaction_hash FROM sessions WHERE id = ?`, ids[1]).Scan(&secondHash, &secondInteraction); err != nil {
+		t.Fatal(err)
+	}
+	if firstHash != secondHash || firstInteraction != secondInteraction {
+		t.Fatalf("migration did not merge: personalities %q %q, interactions %q %q", firstHash, secondHash, firstInteraction, secondInteraction)
+	}
+	for _, old := range []string{"old-key-a", "old-key-b"} {
+		current, err := st.ResolvePersonalityAlias(ctx, old)
+		if err != nil || current != firstHash {
+			t.Fatalf("alias %s = %q, %v; want %s", old, current, err, firstHash)
+		}
+	}
+	p, err := st.GetPersonality(ctx, firstHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.CanonicalText, "ssh-rsa <key> mdrfckr") || strings.Contains(p.CanonicalText, "AAAAB3") {
+		t.Fatalf("unexpected migrated playbook: %s", p.CanonicalText)
+	}
+}
 
 func TestDedupePersonalitiesOnStartup(t *testing.T) {
 	ctx := t.Context()

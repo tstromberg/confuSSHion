@@ -227,12 +227,12 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 				flush()
 				prev = stmt
 				tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: primary, Text: stmt})
-				if e.outcome != "" {
+				for _, out := range e.outcomeLines[:min(len(e.outcomeLines), thumbOutputLines)] {
 					kind := "out"
 					if e.isErr {
 						kind = "err"
 					}
-					tv.Lines = append(tv.Lines, termLine{Kind: kind, Text: e.outcome})
+					tv.Lines = append(tv.Lines, termLine{Kind: kind, Text: out})
 				}
 			}
 			continue

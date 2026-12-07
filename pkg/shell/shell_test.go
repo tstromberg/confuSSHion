@@ -130,6 +130,7 @@ func TestRunBash(t *testing.T) {
 		{"unknown program", `vi /etc/motd`, "unknown /usr/bin/vi [\"vi\" \"/etc/motd\"]\n", "", 0},
 		{"exit status", `echo a; exit 42; echo b`, "a\n", "", 42},
 		{"endless loop", `while true; do :; done; echo done`, "", "", 0},
+		{"daemon sleep loop", `sleep() { :; }; while true; do echo tick; sleep 30; done; echo after`, "tick\nafter\n", "", 0},
 		{"endless arith loop", `while ((1)); do ((1)); done`, "", "", 0},
 		{"recursive func", `f() { f; }; f`, "", "bash: line 1: f: maximum function nesting level exceeded\n", 1},
 		{"recursive arith", `a=b; b=a; echo $((a))`, "", "bash: line 1: expression recursion level exceeded\n", 1},

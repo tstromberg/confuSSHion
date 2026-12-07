@@ -19,11 +19,6 @@ type LinuxPAM struct {
 	// Quality is the strength module before pam_unix (pam_pwquality or
 	// pam_cracklib); nil means pam_unix alone, as Debian ships it.
 	Quality Quality
-	// Retries is the quality module's retry= (both modules default to 1).
-	Retries int
-	// Cracklib is pam_cracklib, which asks again rather than giving up
-	// when reading the new password fails.
-	Cracklib bool
 	// CurrentPrompt is pam_unix's prompt for the caller's password:
 	// "(current) UNIX password: " before Linux-PAM 1.4, and by default
 	// "Current password: ".
@@ -32,6 +27,11 @@ type LinuxPAM struct {
 	// says "Password change aborted.", and by default it is "Password
 	// change has been aborted.".
 	Aborted string
+	// Retries is the quality module's retry= (both modules default to 1).
+	Retries int
+	// Cracklib is pam_cracklib, which asks again rather than giving up
+	// when reading the new password fails.
+	Cracklib bool
 }
 
 // LegacyPAM is the prompt text of Linux-PAM before 1.4.
@@ -48,12 +48,14 @@ func (s LinuxPAM) chauthtok(p *shell.Proc, r *PassReader, target string, root bo
 		// pam_unix's preliminary round.
 		p.Printf("Changing password for %s.\n", target)
 		var ok bool
-		if old, ok = r.Read(current); !ok {
+		// pam_unix checks it at once; its failure, like any other, ends at
+		// pam_deny with PAM_AUTHTOK_ERR.
+		if old, ok = r.Read(current); !ok || !IsCurrentPassword(p, target, old) {
 			return "", pamAuthtokErr
 		}
 	}
 	if s.Quality == nil {
-		return s.pamUnix(p, r, old, root, aborted)
+		return pamUnix(p, r, old, root, aborted)
 	}
 	retries := max(s.Retries, 1)
 	for range retries {
@@ -92,7 +94,7 @@ func (s LinuxPAM) chauthtok(p *shell.Proc, r *PassReader, target string, root bo
 // pamUnix is pam_unix's own update round: up to three tries at a password
 // it approves, giving up at once on a mismatch (pam_get_authtok returns
 // PAM_TRY_AGAIN, and Debian's pam_deny then fails the stack).
-func (s LinuxPAM) pamUnix(p *shell.Proc, r *PassReader, old string, root bool, aborted string) (pass, failure string) {
+func pamUnix(p *shell.Proc, r *PassReader, old string, root bool, aborted string) (pass, failure string) {
 	for range 3 {
 		pw, ok := r.Read("New password: ")
 		if !ok {
@@ -177,6 +179,7 @@ func ShadowPasswd(stack LinuxPAM, stdin bool) shell.Command {
 					p.Errorf("passwd: unrecognized option '--stdin'")
 				}
 				return usage(6)
+			default:
 			}
 		}
 		if len(operands) > 1 {
@@ -255,7 +258,7 @@ func LibuserPasswd(stack LinuxPAM) shell.Command {
 		var pw, failure string
 		if useStdin {
 			r := NewPassReader(p, PAMConv)
-			pw, _ = r.Read("") //nolint:errcheck // end of input is an empty password
+			pw, _ = r.Read("") // end of input is an empty password
 			if stack.Quality != nil {
 				if msg := stack.Quality(pw, target); msg != "" {
 					p.Errorf("BAD PASSWORD: %s", msg)

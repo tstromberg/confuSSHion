@@ -297,8 +297,8 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	result := webapp.RunResult(rq.r, rq.run, "docker-start", "root", cmd)
 
 	a.mu.Lock()
-	c.stdout, c.stderr, c.finished = truncate(result.Stdout), truncate(result.Stderr), time.Now()
-	if c.state == stateRunning {
+	if c.done == done && c.state == stateRunning {
+		c.stdout, c.stderr, c.finished = truncate(result.Stdout), truncate(result.Stderr), time.Now()
 		c.exitCode = result.ExitCode
 		if c.attached {
 			c.state = stateExited
@@ -386,7 +386,7 @@ func (rq *request) await(c *container) bool {
 		}
 	}
 	a.mu.Lock()
-	if c.state == stateRunning {
+	if c.done == done && c.state == stateRunning {
 		c.state = stateExited
 	}
 	a.mu.Unlock()
@@ -398,11 +398,12 @@ func (rq *request) wait(id string) webapp.Response {
 	a := rq.a
 	a.mu.Lock()
 	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
+	exited := ok && c.state == stateExited
 	a.mu.Unlock()
 	if !ok {
 		return a.errorf(http.StatusNotFound, "No such container: %s", id)
 	}
-	if c.state != stateExited && !rq.await(c) {
+	if !exited && !rq.await(c) {
 		panic(http.ErrAbortHandler) // as a container still running when a proxy gives up
 	}
 	a.mu.Lock()

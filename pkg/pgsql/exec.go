@@ -99,6 +99,20 @@ type PasswordSetter interface {
 	SetRolePassword(role, password string)
 }
 
+// StdinRunner is optionally implemented by a Backend that can feed COPY TO
+// PROGRAM rows to the program's standard input.
+type StdinRunner interface {
+	RunStdin(stmt, cmd, stdin string) (stdout string, code int)
+}
+
+// runProgram runs cmd with optional stdin, using StdinRunner when available.
+func (s *session) runProgram(stmt, cmd, stdin string) (stdout string, code int) {
+	if sr, ok := s.b.(StdinRunner); ok {
+		return sr.RunStdin(stmt, cmd, stdin)
+	}
+	return s.b.Run(stmt, cmd)
+}
+
 // session is one client connection's state.
 type session struct {
 	ctx        context.Context //nolint:containedctx // the connection's context, for pg_sleep
@@ -148,9 +162,57 @@ func (s *session) execMode(stmt string, note bool) (*result, *pgError) {
 	case res.copyIn != nil:
 		s.b.Note(stmt, "COPY FROM STDIN")
 	default:
-		s.b.Note(stmt, res.tag)
+		s.b.Note(stmt, formatNoteOutcome(res))
 	}
 	return res, err
+}
+
+// formatNoteOutcome formats a statement's outcome for the SQL transcript,
+// including a concise preview of returned rows before the command tag so
+// SELECT/SHOW/VALUES responses remain visible alongside the query.
+func formatNoteOutcome(res *result) string {
+	if res == nil {
+		return ""
+	}
+	if res.cols == nil || len(res.rows) == 0 {
+		return res.tag
+	}
+	const (
+		maxNoteRows  = 8
+		maxNoteBytes = 512
+		maxCellBytes = 240
+	)
+	var lines []string
+	used := 0
+	shown := 0
+	for _, row := range res.rows {
+		if shown >= maxNoteRows || used >= maxNoteBytes {
+			break
+		}
+		cells := make([]string, len(row))
+		for k, v := range row {
+			if v == nil {
+				cells[k] = "NULL"
+				continue
+			}
+			val := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(*v)
+			cells[k] = truncate(val, maxCellBytes)
+		}
+		line := strings.Join(cells, " | ")
+		if used+len(line) > maxNoteBytes && shown > 0 {
+			break
+		}
+		lines = append(lines, line)
+		used += len(line)
+		shown++
+	}
+	if rem := len(res.rows) - shown; rem > 0 {
+		lines = append(lines, "... ("+strconv.Itoa(rem)+" more rows)")
+	}
+	if res.tag != "" {
+		lines = append(lines, res.tag)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {

@@ -623,14 +623,34 @@ func TestUbuntuMOTDAndDynamicUser(t *testing.T) {
 	}
 }
 
+// loginOverlay is an overlay for a session that logged in as user with
+// password, reporting each password change to changed.
+func loginOverlay(user, password string, changed func(user, pass string)) *vfs.Overlay {
+	ov := vfs.NewOverlay(nil)
+	ov.SetOnPasswordChange(func(u, pass string) {
+		if u == user {
+			password = pass
+		}
+		changed(u, pass)
+	})
+	ov.SetPasswordCheck(func(u, pass string) (match, known bool) {
+		if u != user {
+			return false, false
+		}
+		return pass == password, true
+	})
+	return ov
+}
+
 func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 	e, err := New(nil, Config{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	var updatedUser, updatedPass string
-	ov := vfs.NewOverlay(nil)
-	ov.SetOnPasswordChange(func(user, pass string) {
+	// deploy logged in with USER@1, which passwd checks as the current
+	// password, as pam_unix would.
+	ov := loginOverlay("deploy", "USER@1", func(user, pass string) {
 		updatedUser = user
 		updatedPass = pass
 	})

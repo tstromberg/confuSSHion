@@ -9,6 +9,7 @@ import (
 type copySpec struct {
 	table    string
 	target   string
+	delim    string
 	query    []token
 	tablePos int
 	from     bool
@@ -59,8 +60,21 @@ func parseCopy(toks []token) (copySpec, *pgError) {
 	default:
 		return c, syntaxErr(toks[min(k, len(toks)-1)])
 	}
-	for _, t := range toks[k:] {
-		c.csv = c.csv || (t.kind == tokWord && t.text == "csv")
+	for j := k; j < len(toks); j++ {
+		t := toks[j]
+		if t.kind != tokWord {
+			continue
+		}
+		switch t.text {
+		case "csv":
+			c.csv = true
+		case "delimiter":
+			if j+1 < len(toks) && toks[j+1].kind == tokString {
+				c.delim = toks[j+1].text
+				j++
+			}
+		default:
+		}
 	}
 	return c, nil
 }
@@ -115,7 +129,7 @@ func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
 			}
 			data = string(raw)
 		}
-		n, perr := s.load(t, data, spec.csv)
+		n, perr := s.load(t, data, spec.csv, spec.delim)
 		if perr != nil {
 			return nil, perr
 		}
@@ -135,18 +149,19 @@ func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
 		rows = append(rows, t.rows...)
 		s.c.mu.Unlock()
 	}
+	payload := copyData(rows, spec.csv, spec.delim)
 	switch {
 	case spec.stdio:
 		return &result{copyOut: true, rows: rows, tag: "COPY " + strconv.Itoa(len(rows))}, nil
 	case spec.program:
-		if _, code := s.b.Run(stmt, spec.target); code != 0 {
+		if _, code := s.runProgram(stmt, spec.target, payload); code != 0 {
 			return nil, programFailed(spec.target, code)
 		}
 	default:
 		if !strings.HasPrefix(spec.target, "/") && (len(spec.target) <= 2 || spec.target[1] != ':') {
 			return nil, sqlErr("42602", "relative path not allowed for COPY to file")
 		}
-		if err := s.b.WriteFile(spec.target, []byte(copyText(rows))); err != nil {
+		if err := s.b.WriteFile(spec.target, []byte(payload)); err != nil {
 			return nil, fileError(`could not open file "%s" for writing`, spec.target, err)
 		}
 	}
@@ -154,20 +169,23 @@ func (s *session) copy(stmt string, toks []token) (*result, *pgError) {
 }
 
 // load appends COPY text (or CSV) data to t, as COPY FROM parses it.
-func (s *session) load(t *table, data string, csv bool) (int, *pgError) {
+func (s *session) load(t *table, data string, csv bool, delim string) (int, *pgError) {
 	lines := strings.Split(strings.TrimSuffix(data, "\n"), "\n")
 	if data == "" {
 		lines = nil
+	}
+	sep := "\t"
+	if csv {
+		sep = ","
+	}
+	if delim != "" {
+		sep = delim
 	}
 	var rows [][]*string
 	for n, line := range lines {
 		line = strings.TrimSuffix(line, "\r")
 		if line == `\.` {
 			break
-		}
-		sep := "\t"
-		if csv {
-			sep = ","
 		}
 		fields := strings.Split(line, sep)
 		if len(fields) > len(t.cols) {
@@ -219,6 +237,56 @@ func unescapeCopy(f string) string {
 		return f
 	}
 	return strings.NewReplacer(`\\`, `\`, `\t`, "\t", `\n`, "\n", `\r`, "\r", `\b`, "\b", `\f`, "\f", `\v`, "\v").Replace(f)
+}
+
+// copyData renders rows in COPY text or CSV format with an optional delimiter.
+func copyData(rows [][]*string, csv bool, delim string) string {
+	if csv {
+		sep := ","
+		if delim != "" {
+			sep = delim
+		}
+		var b strings.Builder
+		for _, row := range rows {
+			for k, v := range row {
+				if k > 0 {
+					b.WriteString(sep)
+				}
+				if v == nil {
+					continue
+				}
+				val := *v
+				if strings.ContainsAny(val, sep+"\"\n\r") {
+					b.WriteByte('"')
+					b.WriteString(strings.ReplaceAll(val, `"`, `""`))
+					b.WriteByte('"')
+				} else {
+					b.WriteString(val)
+				}
+			}
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	if delim == "" || delim == "\t" {
+		return copyText(rows)
+	}
+	esc := strings.NewReplacer(`\`, `\\`, "\n", `\n`, "\r", `\r`, delim, `\`+delim)
+	var b strings.Builder
+	for _, row := range rows {
+		for k, v := range row {
+			if k > 0 {
+				b.WriteString(delim)
+			}
+			if v == nil {
+				b.WriteString(`\N`)
+				continue
+			}
+			b.WriteString(esc.Replace(*v))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 // copyText renders rows in COPY text format.

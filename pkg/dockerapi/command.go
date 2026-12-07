@@ -79,6 +79,18 @@ func shellCommand(argv, env []string) string {
 	}
 	var script string
 	switch base := path.Base(argv[0]); {
+	case isShell(base) && len(argv) > 3 && isDashC(argv[1]):
+		// The operands following the command string define $0, $1, etc.
+		// Run a simulated subshell so they are not lost during replay.
+		args := []string{quote(argv[0])}
+		if opts := strings.TrimSuffix(strings.TrimPrefix(argv[1], "-"), "c"); opts != "" {
+			args = append(args, "-"+opts)
+		}
+		args = append(args, "-c")
+		for _, arg := range argv[2:] {
+			args = append(args, quote(arg))
+		}
+		script = strings.Join(args, " ")
 	case isShell(base) && len(argv) >= 3 && isDashC(argv[1]):
 		script = argv[2]
 	case isShell(base) && len(argv) == 1:

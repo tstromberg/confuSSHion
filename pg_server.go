@@ -117,25 +117,37 @@ func (c *countingConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// pgPendingCmd holds a shell command executed by a SQL statement until Note
+// records the triggering SQL statement, keeping SQL and cmd events ordered.
+type pgPendingCmd struct {
+	cmd      string
+	output   string
+	exitCode int
+}
+
 // pgBackend connects a PostgreSQL decoy connection to the holodeck: logins
 // follow the SSH password policy, programs and files run in the remote
-// address's VFS overlay as the server's account, and the statements are
-// recorded as one session when the connection ends.
+// address's VFS overlay as the server's account, and the entire connection's
+// SQL statements, shell commands, and dropped files are recorded under one
+// unified session in chronological order.
 type pgBackend struct {
-	ctx        context.Context //nolint:containedctx // the connection's context
-	h          *holodeck.Holodeck
-	cc         *countingConn
-	started    time.Time
-	user       string // the server's OS account
-	remote     string
-	local      string
-	app        string
-	role       string
-	password   string
-	first      string // the first statement, the session's login command
-	transcript strings.Builder
-	statements int
-	mu         sync.Mutex
+	ctx             context.Context //nolint:containedctx // the connection's context
+	h               *holodeck.Holodeck
+	cc              *countingConn
+	ss              *holodeck.ServiceSession
+	started         time.Time
+	user            string // the server's OS account
+	remote          string
+	local           string
+	app             string
+	role            string
+	password        string
+	pendingSQLInput string
+	pendingSQL      strings.Builder
+	pendingCmds     []pgPendingCmd
+	sqlRecorded     int
+	statements      int
+	mu              sync.Mutex
 }
 
 func (b *pgBackend) Login(user, password, app string, known bool) bool {
@@ -155,60 +167,129 @@ func (b *pgBackend) SetRolePassword(role, password string) {
 	b.h.SetServicePassword(b.ctx, "pgsql/password", b.remote, role, password)
 }
 
-func (b *pgBackend) request(stmt string) holodeck.ExecRequest {
+func (b *pgBackend) ensureSession(firstStmt string) *holodeck.ServiceSession {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return holodeck.ExecRequest{
-		RemoteAddr: b.remote, LocalAddr: b.local, User: b.user, Password: b.password,
-		AuthMethod: "pgsql/" + b.role, ClientVersion: b.app, LoginCommand: truncateSQL(stmt),
-		ExchangeKind: "sql",
+	if b.ss != nil {
+		return b.ss
 	}
+	req := holodeck.ExecRequest{
+		StartTime:     b.started,
+		RemoteAddr:    b.remote,
+		LocalAddr:     b.local,
+		User:          b.user,
+		Password:      b.password,
+		AuthMethod:    "pgsql/" + b.role,
+		ClientVersion: b.app,
+		LoginCommand:  truncateSQL(firstStmt),
+		ExchangeKind:  "sql",
+	}
+	b.ss = b.h.StartServiceSession(b.ctx, &req)
+	return b.ss
 }
 
 func (b *pgBackend) Run(stmt, cmd string) (stdout string, code int) {
-	req := b.request(stmt)
-	req.HTTPExchange, req.Cmd = stmt, cmd
-	res := b.h.Exec(b.ctx, &req)
+	return b.RunStdin(stmt, cmd, "")
+}
+
+func (b *pgBackend) RunStdin(stmt, cmd, stdin string) (stdout string, code int) {
+	ss := b.ensureSession(stmt)
+	res := ss.RunCommand(b.ctx, cmd, []byte(stdin))
+	b.mu.Lock()
+	b.pendingCmds = append(b.pendingCmds, pgPendingCmd{
+		cmd:      cmd,
+		output:   res.Stdout + res.Stderr,
+		exitCode: res.ExitCode,
+	})
+	b.mu.Unlock()
 	return res.Stdout, res.ExitCode
 }
 
 func (b *pgBackend) Note(stmt, outcome string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.statements++
-	if b.first == "" {
-		b.first = stmt
+	ss := b.ensureSession(stmt)
+	var entry strings.Builder
+	entry.WriteString(stmt)
+	entry.WriteString(";\n")
+	if outcome != "" {
+		for line := range strings.SplitSeq(outcome, "\n") {
+			entry.WriteString("-- ")
+			entry.WriteString(line)
+			entry.WriteByte('\n')
+		}
 	}
-	klog.V(1).Infof("pgsql from=%s role=%q stmt=%q outcome=%q", b.remote, b.role, truncateSQL(stmt), outcome)
-	if b.transcript.Len() < maxPGTranscript {
-		b.transcript.WriteString(stmt + ";\n-- " + outcome + "\n")
+
+	b.mu.Lock()
+	b.statements++
+	klog.V(1).Infof("pgsql from=%s role=%q stmt=%q outcome=%q", b.remote, b.role, truncateSQL(stmt), truncateSQL(outcome))
+	if b.sqlRecorded < maxPGTranscript {
+		if b.pendingSQLInput == "" {
+			b.pendingSQLInput = truncateSQL(stmt)
+		}
+		b.pendingSQL.WriteString(entry.String())
+		b.sqlRecorded += entry.Len()
+	}
+	var flushSQL, flushInput string
+	var cmds []pgPendingCmd
+	if len(b.pendingCmds) > 0 {
+		flushSQL, flushInput = b.pendingSQL.String(), b.pendingSQLInput
+		b.pendingSQL.Reset()
+		b.pendingSQLInput = ""
+		cmds = b.pendingCmds
+		b.pendingCmds = nil
+	}
+	b.mu.Unlock()
+
+	if flushSQL != "" {
+		ss.RecordEvent(b.ctx, "sql", flushInput, flushSQL, 0)
+	}
+	for _, c := range cmds {
+		ss.RecordEvent(b.ctx, "cmd", c.cmd, c.output, c.exitCode)
 	}
 }
 
-// flush records the connection's statements, if it ran any.
+// flush records any remaining SQL statements and closes the connection's
+// unified session.
 func (b *pgBackend) flush(ctx context.Context) {
 	b.mu.Lock()
-	transcript, first := b.transcript.String(), b.first
+	ss := b.ss
+	sqlText, sqlInput := b.pendingSQL.String(), b.pendingSQLInput
+	b.pendingSQL.Reset()
+	b.pendingSQLInput = ""
+	cmds := b.pendingCmds
+	b.pendingCmds = nil
 	b.mu.Unlock()
-	if transcript == "" {
+
+	if ss == nil {
 		return
 	}
-	req := b.request(first)
-	req.HTTPExchange = transcript
-	req.StartTime = b.started
-	if b.cc != nil {
-		req.RXBytes = b.cc.rx.Load()
-		req.TXBytes = b.cc.tx.Load()
+	bg := context.WithoutCancel(ctx)
+	if sqlText != "" {
+		ss.RecordEvent(bg, "sql", sqlInput, sqlText, 0)
 	}
-	b.h.Exec(context.WithoutCancel(ctx), &req)
+	for _, c := range cmds {
+		ss.RecordEvent(bg, "cmd", c.cmd, c.output, c.exitCode)
+	}
+	var rx, tx int64
+	if b.cc != nil {
+		rx = b.cc.rx.Load()
+		tx = b.cc.tx.Load()
+	}
+	ss.Close(bg, rx, tx)
 }
 
 func (b *pgBackend) ReadFile(p string) ([]byte, error) {
+	b.mu.Lock()
+	ss := b.ss
+	b.mu.Unlock()
+	if ss != nil {
+		return ss.ReadFile(b.ctx, webapp.VFSPath(p), "pgsql-read "+p)
+	}
 	return b.h.ReadOverlayFile(b.ctx, b.remote, b.user, webapp.VFSPath(p))
 }
 
 func (b *pgBackend) WriteFile(p string, data []byte) error {
-	return b.h.WriteOverlayFile(b.ctx, b.remote, b.user, webapp.VFSPath(p), data, 0o644)
+	ss := b.ensureSession("WRITE " + p)
+	return ss.WriteFile(b.ctx, webapp.VFSPath(p), data, 0o644, "pgsql-write "+p)
 }
 
 // truncateSQL shortens a statement for logs and login commands.

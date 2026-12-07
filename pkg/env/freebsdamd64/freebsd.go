@@ -77,6 +77,28 @@ type Config struct {
 	IPv4            string
 	Gateway         string
 	RoleDescription string
+	// ReferenceHost selects the identity observed on a reference FreeBSD host.
+	// Empty retains the default synthetic persona.
+	ReferenceHost string
+}
+
+type hostIdentity struct {
+	arch, machineArch, release, kernel, model string
+	physmem int64
+	cores int
+}
+
+func referenceIdentity(name string) (hostIdentity, bool) {
+	switch name {
+	case "bilbo":
+		return hostIdentity{"amd64", "amd64", "15.1-RELEASE-p8", "FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC", "AMD Ryzen 7 4700U with Radeon Graphics         ", 68047937536, 8}, true
+	case "smaug":
+		return hostIdentity{"arm64", "aarch64", "15.1-RELEASE-p7", "FreeBSD 15.1-RELEASE-p7 releng/15.1-n283696-bb03631fe3b7 GENERIC", "ARM Neoverse-N1 r3p1", 274362892288, 128}, true
+	case "":
+		return hostIdentity{"amd64", "amd64", osRelease, kernelIdent, hwModel, physMem, 8}, true
+	default:
+		return hostIdentity{}, false
+	}
 }
 
 // Env holds the complete FreeBSD 15.1-RELEASE amd64 persona and read-only VFS.
@@ -98,10 +120,18 @@ type Env struct {
 	Users      []env.User
 	Cores      int
 	MemoryMB   int
+	identity   hostIdentity
 }
 
 // New applies the FreeBSD 15.1-RELEASE amd64 persona layer on top of rawNodes.
 func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
+	identity, ok := referenceIdentity(cfg.ReferenceHost)
+	if !ok {
+		return nil, fmt.Errorf("freebsdamd64: unknown reference host %q", cfg.ReferenceHost)
+	}
+	if cfg.Hostname == "" && cfg.ReferenceHost != "" {
+		cfg.Hostname = cfg.ReferenceHost
+	}
 	cfg = normalizeConfig(cfg)
 	nodes := maps.Clone(rawNodes)
 	if nodes == nil {
@@ -112,8 +142,12 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		BootTime:  cfg.BootTime,
 		SSHBanner: DefaultSSHBanner,
 		MOTD:      "FreeBSD " + osRelease + " (GENERIC) releng/15.1-n279124-8f3c2a1b9e0d\n\n" + motdTemplate,
-		Cores:     8,
-		MemoryMB:  32768,
+		Cores:     identity.cores,
+		MemoryMB:  int(identity.physmem / (1024 * 1024)),
+		identity:  identity,
+	}
+	if cfg.ReferenceHost == "" {
+		e.MemoryMB = 32768
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
@@ -129,8 +163,8 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 }
 
 // Bash names the GNU bash build the persona ships (the bash-5.2.37 package, built on the branch's oldest release).
-func (*Env) Bash() shell.BashInfo {
-	return shell.BashInfo{Version: "5.2.37", MachType: "amd64-portbld-freebsd15.0", PhysMem: physMem}
+func (e *Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.37", MachType: e.identity.arch + "-portbld-freebsd15.0", PhysMem: e.identity.physmem}
 }
 
 // Info implements env.Persona.
@@ -138,15 +172,15 @@ func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:            e.Base,
 		Name:            "freebsd-amd64",
-		OSDisplayName:   "FreeBSD 15.1-RELEASE amd64",
+		OSDisplayName:   "FreeBSD " + e.identity.release + " " + e.identity.arch,
 		Hostname:        e.Config.Hostname,
 		IPv4:            e.Config.IPv4,
-		Arch:            "amd64",
+		Arch:            e.identity.arch,
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
 		Telnet: &env.TelnetConfig{
-			Banner:         fmt.Sprintf("\r\nFreeBSD/amd64 (%s) (pts/0)\r\n\r\n", e.Config.Hostname),
+			Banner:         fmt.Sprintf("\r\nFreeBSD/%s (%s) (pts/0)\r\n\r\n", e.identity.arch, e.Config.Hostname),
 			LoginPrompt:    "login: ",
 			PasswordPrompt: "Password:",
 			FailMessage:    "Login incorrect\r\n",
@@ -189,8 +223,12 @@ func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 }
 
 // CheckELF accepts 64-bit little-endian x86_64 ELF binaries (EM_X86_64 = 62).
-func (*Env) CheckELF(data []byte, arg0 string) string {
-	if len(data) >= 20 && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == 62 {
+func (e *Env) CheckELF(data []byte, arg0 string) string {
+	machine := uint16(62)
+	if e.identity.arch == "arm64" {
+		machine = 183
+	}
+	if len(data) >= 20 && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == machine {
 		return ""
 	}
 	return fmt.Sprintf("/bin/sh: %s: Exec format error", arg0)

@@ -1035,6 +1035,11 @@ func (s *Shell) ifClause(ctx context.Context, c *syntax.IfClause, f fds) int {
 }
 
 func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) int {
+	// An unconditional watchdog loop (e.g. `while true; do ... sleep 30; done`)
+	// with no outer exit path would spin until maxSteps because simulated sleep
+	// returns immediately; run one full iteration so payloads and beacons execute
+	// without looping hundreds of times.
+	singleShot := isDaemonSleepLoop(c)
 	status := 0
 	for !s.halted(ctx) {
 		s.stmts(ctx, c.Cond, f)
@@ -1043,11 +1048,59 @@ func (s *Shell) whileClause(ctx context.Context, c *syntax.WhileClause, f fds) i
 		}
 		s.stmts(ctx, c.Do, f)
 		status = s.Status
-		if s.loopDone() {
+		if s.loopDone() || singleShot {
 			break
 		}
 	}
 	return status
+}
+
+func isDaemonSleepLoop(c *syntax.WhileClause) bool {
+	if len(c.Cond) != 1 || c.Cond[0].Negated || len(c.Cond[0].Redirs) > 0 {
+		return false
+	}
+	condCall, ok := c.Cond[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(condCall.Args) != 1 || len(condCall.Assigns) > 0 {
+		return false
+	}
+	condWord := condCall.Args[0].Lit()
+	if c.Until {
+		if condWord != "false" {
+			return false
+		}
+	} else if condWord != "true" && condWord != ":" {
+		return false
+	}
+	hasSleep := false
+	hasExitPath := false
+	for _, st := range c.Do {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if hasExitPath || n == nil {
+				return false
+			}
+			switch node := n.(type) {
+			case *syntax.FuncDecl, *syntax.Subshell:
+				return false
+			case *syntax.ForClause, *syntax.WhileClause:
+				// Inner loops can contain their own break without exiting the outer loop.
+				return false
+			case *syntax.CallExpr:
+				if len(node.Args) > 0 {
+					switch node.Args[0].Lit() {
+					case "break", "exit", "return":
+						hasExitPath = true
+						return false
+					case "sleep":
+						hasSleep = true
+					default:
+					}
+				}
+			default:
+			}
+			return true
+		})
+	}
+	return hasSleep && !hasExitPath
 }
 
 func (s *Shell) forClause(ctx context.Context, c *syntax.ForClause, f fds) int {

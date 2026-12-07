@@ -286,3 +286,26 @@ func TestNvidiaSMIQueryGPUNameHead(t *testing.T) {
 		}
 	}
 }
+
+func TestTrOctalEscapesPreserveZeros(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin/tr": {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+	})
+	if err != nil {
+		t.Fatalf("vfs.NewBase: %v", err)
+	}
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	sh := shell.New(fsys, 1200, "/", map[string]string{"PATH": "/usr/bin"})
+	var out, errs strings.Builder
+	in := "6.6.0-28.0.0.34.oe2403\x00loong-srv-01\x0015.235.234.220\n"
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(in), &out, &errs
+	sh.Cmds = map[string]shell.Command{"/usr/bin/tr": cmdTr}
+	code := sh.RunCommand(t.Context(), `tr -d '\000'`)
+	want := "6.6.0-28.0.0.34.oe2403loong-srv-0115.235.234.220\n"
+	if code != 0 || out.String() != want || errs.Len() != 0 {
+		t.Errorf("tr -d '\\000' => exit=%d stdout=%q stderr=%q, want exit=0 stdout=%q", code, out.String(), errs.String(), want)
+	}
+}

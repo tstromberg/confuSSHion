@@ -1084,32 +1084,55 @@ func expandTrSet(spec string) []rune {
 				continue
 			}
 		}
-		ch := rune(spec[i])
-		if ch == '\\' && i+1 < len(spec) {
-			i++
-			switch spec[i] {
-			case 'n':
-				ch = '\n'
-			case 't':
-				ch = '\t'
-			case 'r':
-				ch = '\r'
-			default:
-				ch = rune(spec[i])
-			}
-		}
-		if i+2 < len(spec) && spec[i+1] == '-' {
-			end := rune(spec[i+2])
-			for r := ch; r <= end; r++ {
+		ch, next := parseTrAtom(spec, i)
+		if next < len(spec) && spec[next] == '-' && next+1 < len(spec) {
+			endCh, afterEnd := parseTrAtom(spec, next+1)
+			for r := ch; r <= endCh; r++ {
 				out = append(out, r)
 			}
-			i += 3
+			i = afterEnd
 			continue
 		}
 		out = append(out, ch)
-		i++
+		i = next
 	}
 	return out
+}
+
+// parseTrAtom parses one character or backslash escape (including 1–3 digit
+// octal escapes such as \000 or \012) starting at spec[i].
+func parseTrAtom(spec string, i int) (rune, int) {
+	if spec[i] == '\\' && i+1 < len(spec) {
+		c := spec[i+1]
+		if c >= '0' && c <= '7' {
+			val := 0
+			j := i + 1
+			for count := 0; count < 3 && j < len(spec) && spec[j] >= '0' && spec[j] <= '7'; count++ {
+				val = val*8 + int(spec[j]-'0')
+				j++
+			}
+			return rune(val & 0xff), j
+		}
+		switch c {
+		case 'a':
+			return '\a', i + 2
+		case 'b':
+			return '\b', i + 2
+		case 'f':
+			return '\f', i + 2
+		case 'n':
+			return '\n', i + 2
+		case 'r':
+			return '\r', i + 2
+		case 't':
+			return '\t', i + 2
+		case 'v':
+			return '\v', i + 2
+		default:
+			return rune(c), i + 2
+		}
+	}
+	return rune(spec[i]), i + 1
 }
 
 func trCharClass(name string) []rune {

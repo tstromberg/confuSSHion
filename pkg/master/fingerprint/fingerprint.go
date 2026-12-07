@@ -23,6 +23,7 @@ var (
 	tmpFileRe  = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
 	chpasswdRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
 	passwdInRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)([^'"|\n]+)(['"]?\s*\|\s*(?:sudo\s+)?passwd)`)
+	sshKeyRe   = regexp.MustCompile(`\b(ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-(?:nistp256|nistp384|nistp521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+AAA[A-Za-z0-9+/=]{12,}`)
 	uuidRe     = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	spaceRe    = regexp.MustCompile(`\s+`)
 )
@@ -116,7 +117,7 @@ func Compute(bundle *ingest.SessionBundle) Result {
 }
 
 // CanonicalizeLine strips volatile literals (URLs, IPs, temp filenames, random
-// numeric/hex/password tokens, and chpasswd/passwd secrets) so identical bot
+// numeric/hex/password tokens, SSH key bodies, and chpasswd/passwd secrets) so identical bot
 // scripts hash identically across rotating C2s, accounts, and sessions.
 func CanonicalizeLine(line string) string {
 	return canonicalizeLineForUsers(line, nil)
@@ -127,6 +128,7 @@ func canonicalizeLineForUsers(line string, users []string) string {
 	if s == "" {
 		return ""
 	}
+	s = sshKeyRe.ReplaceAllString(s, "${1} <key>")
 	s = urlRe.ReplaceAllString(s, "<URL>")
 	s = chpasswdRe.ReplaceAllString(s, "${1}<USER>:<PASS>${3}")
 	s = passwdInRe.ReplaceAllString(s, "${1}<PASS>${3}")

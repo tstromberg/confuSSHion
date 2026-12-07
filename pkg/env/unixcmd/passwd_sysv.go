@@ -35,7 +35,7 @@ func SolarisPasswd(typed func(user, password string)) shell.Command {
 			p.Errorf("passwd: Changing password for %s", target)
 		}
 		if !root {
-			if old, ok := r.Read("Enter existing login password: "); !ok || old == "" {
+			if old, ok := r.Read("Enter existing login password: "); !ok || !IsCurrentPassword(p, target, old) {
 				p.Errorf("passwd: Sorry, wrong passwd")
 				return 1
 			}
@@ -54,6 +54,7 @@ func SolarisPasswd(typed func(user, password string)) shell.Command {
 				msg = "passwd: Sorry."
 			case !root:
 				msg = solarisWeak(pw, target)
+			default:
 			}
 			if msg == "" {
 				again, ok := r.Read("Re-enter new Password: ")
@@ -118,18 +119,18 @@ func AIXPasswd() shell.Command {
 		p.Printf("Changing password for \"%s\"\n", target)
 		r := NewPassReader(p, DevTTY)
 		if !root {
-			if old, _ := r.Read(target + "'s Old password: "); old == "" { //nolint:errcheck // DevTTY never fails
+			if old, _ := r.Read(target + "'s Old password: "); !IsCurrentPassword(p, target, old) { // DevTTY never fails
 				p.Errorf("3004-604 Your entry does not match the old password.")
 				return 1
 			}
 		}
 		for range 3 {
-			pw, _ := r.Read(target + "'s New password: ") //nolint:errcheck // as above
+			pw, _ := r.Read(target + "'s New password: ") // as above
 			if pw == "" {
 				p.Errorf("3004-709 Error changing password for \"%s\".", target)
 				return 1
 			}
-			if again, _ := r.Read("Enter the new password again:"); again == pw { //nolint:errcheck // as above
+			if again, _ := r.Read("Enter the new password again:"); again == pw { // as above
 				p.Sh.FS.NotifyPasswordChange(target, pw)
 				return 0
 			}
@@ -161,7 +162,7 @@ func SysVPasswd(unknown string) shell.Command {
 		}
 		r := NewPassReader(p, TTYOnly)
 		if !root {
-			if old, ok := r.Read("Old password:"); !ok || old == "" {
+			if old, ok := r.Read("Old password:"); !ok || !IsCurrentPassword(p, target, old) {
 				p.Errorf("passwd: Sorry.")
 				return 1
 			}
@@ -213,7 +214,7 @@ func HaikuPasswd() shell.Command {
 		if !root {
 			if old, ok := r.Read("old password: "); !ok {
 				return noTTY()
-			} else if old == "" {
+			} else if !IsCurrentPassword(p, target, old) {
 				p.Errorf("Incorrect password.")
 				return 1
 			}

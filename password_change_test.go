@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -373,7 +374,23 @@ func TestPlantedAuthorizedKeysAllowSubsequentPubKeyLogin(t *testing.T) {
 // TestAllUnixPersonasHavePasswd verifies that every UNIX/POSIX persona in
 // allPersonas (plus hisilicon) ships a working passwd(1) in PATH that handles
 // piped password changes and notifies the VFS overlay without returning 127.
+// typedTTY is a terminal at which passwords are typed.
+type typedTTY struct{ answers []string }
+
+func (*typedTTY) ReadLine() (string, error) { return "", io.EOF }
+func (*typedTTY) SetPrompt(string)          {}
+func (t *typedTTY) ReadPassword(string) (string, error) {
+	if len(t.answers) == 0 {
+		return "", io.EOF
+	}
+	s := t.answers[0]
+	t.answers = t.answers[1:]
+	return s, nil
+}
+
 func TestAllUnixPersonasHavePasswd(t *testing.T) {
+	// Their passwd reads only the terminal, so piped passwords never arrive.
+	ttyOnly := map[string]bool{"solaris11": true, "irix": true, "unixware": true, "haiku": true}
 	nonUnix := map[string]bool{
 		"windows11": true,
 		"openvms":   true,
@@ -424,7 +441,15 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 		} else if user != "root" {
 			cmd = `printf 'OldPass1\nNewPass99\nNewPass99\n' | passwd`
 		}
-		if rc := sh.RunCommand(t.Context(), cmd); rc != 0 {
+		if ttyOnly[dist] {
+			// These read passwords from /dev/tty alone, so they are typed.
+			// Haiku's "user" is UID 0 and is not asked for the old one.
+			sh.TTY = &typedTTY{answers: []string{"NewPass99", "NewPass99"}}
+			sh.Run(t.Context(), "passwd")
+			if sh.Status != 0 {
+				t.Fatalf("%s: passwd on a terminal => exit=%d stdout=%q stderr=%q", dist, sh.Status, outBuf.String(), errBuf.String())
+			}
+		} else if rc := sh.RunCommand(t.Context(), cmd); rc != 0 {
 			t.Fatalf("%s: %s => exit=%d stdout=%q stderr=%q", dist, cmd, rc, outBuf.String(), errBuf.String())
 		}
 		if changedUser != user || changedPass != "NewPass99" {

@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS personalities (
 	best_score        INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS personality_aliases (
+	old_hash TEXT PRIMARY KEY,
+	new_hash TEXT NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS personality_links (
 	hash_a     TEXT NOT NULL,
 	hash_b     TEXT NOT NULL,
@@ -509,6 +514,7 @@ type Personality struct {
 	AlterEgos           []PersonalityLink
 	DroppedFiles        []PersonalityFile
 	DistinctiveCommands []string
+	Protocols           []string
 	TotalDurationMS     int64
 	Sightings           int
 	UniqueIPs           int

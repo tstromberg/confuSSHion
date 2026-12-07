@@ -886,8 +886,10 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 	t.Run("debian-riscv-admin-nonroot", func(t *testing.T) {
 		ts := newTestShell(t, personas["debian-riscv"], "admin")
 		assertCmd(t, ts, "admin", chpasswdHeredoc, 0, "__RP_A__\n", "")
-		assertCmd(t, ts, "admin", `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, 1, "", "unchanged")
-		assertCmd(t, ts, "admin", `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, 0, "", "password updated successfully")
+		// shadow's passwd exits 10 on a PAM failure, and pam_unix's
+		// "Changing password for admin." goes to stdout, which |bash runs.
+		assertCmd(t, ts, "admin", `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, 10, "", "unchanged")
+		assertCmd(t, ts, "admin", `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, 127, "", "password updated successfully")
 		assertCmd(t, ts, "admin", combinedSSHDrop, 0, "", "")
 		data, err := ts.fsys.ReadFile("/tmp/.ssh/authorized_keys")
 		if err != nil || !strings.Contains(string(data), "mdrfckr") {
@@ -1005,8 +1007,8 @@ func assertPlatformCredAndPersistCmds(t *testing.T, ts testShell, name string, e
 	if exp.hasPasswd {
 		assertCmd(t, ts, name, `echo "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU\n"|passwd`, -1, "", "")
 		wantPipeRC := 0
-		if name == "solaris11" {
-			// Solaris passwd writes confirmation to stdout, which |bash attempts to execute.
+		if name == "freebsd-amd64" {
+			// With no terminal, OpenPAM prompts on stdout, which |bash runs.
 			wantPipeRC = 127
 		}
 		assertCmd(t, ts, name, `echo -e "P@$$w0rd@123\nA6mLumnnQnvU\nA6mLumnnQnvU"|passwd|bash`, wantPipeRC, "", "")

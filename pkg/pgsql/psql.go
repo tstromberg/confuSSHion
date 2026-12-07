@@ -275,14 +275,18 @@ type localBackend struct {
 func (*localBackend) Login(string, string, string, bool) bool { return true }
 func (*localBackend) Note(string, string)                     {}
 
-func (b *localBackend) Run(_, cmd string) (stdout string, code int) {
+func (b *localBackend) Run(stmt, cmd string) (stdout string, code int) {
+	return b.RunStdin(stmt, cmd, "")
+}
+
+func (b *localBackend) RunStdin(_, cmd, stdin string) (stdout string, code int) {
 	var out capped
 	sh := shell.New(b.fs, b.p.PID+2, webapp.VFSPath(b.dir), map[string]string{
 		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": webapp.VFSPath(b.dir), "USER": b.fs.User, "LOGNAME": b.fs.User,
 		"SHELL": "/bin/sh", "PGDATA": b.dir,
 	})
 	sh.Cmds, sh.Unknown = b.p.Sh.Cmds, b.p.Sh.Unknown
-	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, io.Discard
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(stdin), &out, io.Discard
 	code = sh.RunCommand(b.ctx, cmd)
 	return out.String(), code
 }
@@ -494,7 +498,7 @@ func (r *psqlRun) copyIn(t *table) bool {
 			break
 		}
 	}
-	n, err := r.s.load(t, data.String(), false)
+	n, err := r.s.load(t, data.String(), false, "")
 	if err != nil {
 		r.printError("", err)
 		return false

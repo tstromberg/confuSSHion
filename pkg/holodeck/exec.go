@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -53,6 +54,7 @@ type ExecRequest struct {
 	HTTPExchange       string // the request transcript, recorded as an event of kind ExchangeKind
 	ExchangeKind       string // defaults to "http"; "sql" for database decoys
 	Cmd                string
+	Stdin              []byte
 	SubmittedCommand   string // evidence only, never passed to the shell
 	HTTPHeaders        []HTTPHeader
 	HTTPArtifacts      []HTTPArtifact
@@ -196,6 +198,25 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		return res
 	}
 
+	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
+	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Stdin, httpSession)
+	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
+	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
+	return res
+}
+
+func (h *Holodeck) runCmd(
+	ctx context.Context,
+	curEnv env.Persona,
+	curBase *vfs.Base,
+	sess *store.Session,
+	remoteIP, user, authMethod, cmd string,
+	stdin []byte,
+	bindSampleHooks bool,
+) ExecResult {
+	var res ExecResult
+	res.SID = sess.SID
+
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, known := curEnv.LookupPersonaUser(user)
 	if usr.Name == "" {
@@ -217,23 +238,26 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		User:  usr.Name,
 		Group: usr.Group,
 	}
-	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
-	if httpSession {
-		act := activeCmd{sid: sid, cmd: req.Cmd}
+	if bindSampleHooks {
+		act := activeCmd{sid: sess.SID, cmd: cmd}
 		bg := context.WithoutCancel(ctx)
 		fsys.OnSampleWrite = func(p string, data []byte) {
+			if len(data) <= minSampleBytes {
+				return
+			}
 			h.recordSampleWrite(bg, remoteIP, overlay, p, data, act)
 		}
 		fsys.OnSampleRead = func(p string, data []byte) {
+			if len(data) <= minSampleBytes {
+				return
+			}
 			h.recordSampleRead(bg, remoteIP, p, data, act)
 		}
+	} else {
+		h.setActiveCmd(remoteIP, sess.SID, cmd)
+		defer h.clearActiveCmd(remoteIP, sess.SID)
 	}
-
-	if !httpSession {
-		h.setActiveCmd(remoteIP, sid, req.Cmd)
-		defer h.clearActiveCmd(remoteIP, sid)
-	}
-	h.notifyCommand(sess, req.Cmd)
+	h.notifyCommand(sess, cmd)
 
 	outBuf := &cappedBuffer{max: maxExecCapture}
 	errBuf := &cappedBuffer{max: maxExecCapture}
@@ -242,8 +266,8 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		res.ExitCode = runner.RunExec(ctx, env.ExecRequest{
 			FS:     fsys,
 			Home:   home,
-			Cmd:    req.Cmd,
-			Stdin:  bytes.NewReader(nil),
+			Cmd:    cmd,
+			Stdin:  bytes.NewReader(stdin),
 			Stdout: outBuf,
 			Stderr: errBuf,
 		})
@@ -256,7 +280,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 			initEnv["PWD"] = home
 		}
 		sh := shell.New(fsys, 1400, home, initEnv)
-		sh.Stdin = bytes.NewReader(nil)
+		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
 		sh.Cmds = curEnv.Commands()
@@ -267,27 +291,194 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 			}
 			_ = h.store.RecordShellUnsupported(context.WithoutCancel(ctx), &store.ShellUnsupported{ //nolint:errcheck // best-effort diagnostics
 				TS:      time.Now().UTC(),
-				SID:     sid,
+				SID:     sess.SID,
 				Kind:    previewText(kind, 128),
 				Detail:  previewText(detail, 512),
-				Command: previewText(req.Cmd, 1024),
+				Command: previewText(cmd, 1024),
 			})
 		}
 		sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
 			return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 		}
-		res.ExitCode = sh.RunCommand(ctx, req.Cmd)
-		sess.LLMCalls = int(llmCalls.Load())
+		res.ExitCode = sh.RunCommand(ctx, cmd)
+		sess.LLMCalls += int(llmCalls.Load())
 	}
 
 	res.Stdout = outBuf.String()
 	res.Stderr = errBuf.String()
-	combined := res.Stdout + res.Stderr
 	klog.Infof("session[%s] %s persona=%q host=%q user=%q from=%s exit=%d llm_calls=%d stdout=%dB stderr=%dB cmd=%q",
-		sid, req.AuthMethod, sess.Env, sess.Hostname, usr.Name, remoteIP,
-		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(req.Cmd, maxLogPreview))
-	h.recordEvent(ctx, sess, "cmd", req.Cmd, combined, res.ExitCode)
+		sess.SID, authMethod, sess.Env, sess.Hostname, usr.Name, remoteIP,
+		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(cmd, maxLogPreview))
 	return res
+}
+
+// ServiceSession tracks one persistent non-SSH service connection (such as a
+// PostgreSQL connection) so protocol exchanges, shell commands, and dropped
+// files are all recorded under a single session ID in chronological order.
+type ServiceSession struct {
+	h          *Holodeck
+	curEnv     env.Persona
+	curBase    *vfs.Base
+	sess       *store.Session
+	remoteIP   string
+	user       string
+	authMethod string
+	mu         sync.Mutex
+	closed     bool
+}
+
+// StartServiceSession opens a persistent non-SSH session and saves its start
+// record. Callers must call Close when the connection ends.
+func (h *Holodeck) StartServiceSession(ctx context.Context, req *ExecRequest) *ServiceSession {
+	curEnv, curBase := h.currentEnvAndBase()
+	if curEnv == nil {
+		return nil
+	}
+	h.sessionWg.Add(1)
+	remoteIP := hostIP(req.RemoteAddr)
+	user := strings.TrimSpace(req.User)
+	if user == "" {
+		user = "www-data"
+	}
+	sid := newNonSSHSID(req.AuthMethod)
+	startTime := req.StartTime.UTC()
+	if startTime.IsZero() {
+		startTime = time.Now().UTC()
+	}
+	sess := &store.Session{
+		SID:           sid,
+		Env:           h.envNameFor(curEnv),
+		Hostname:      h.hostnameFor(curEnv),
+		OS:            h.osNameFor(curEnv),
+		Arch:          h.archFor(curEnv),
+		User:          user,
+		AuthUser:      user,
+		Password:      req.Password,
+		AuthMethod:    req.AuthMethod,
+		ClientVersion: req.ClientVersion,
+		RemoteAddr:    req.RemoteAddr,
+		RemoteIP:      remoteIP,
+		LocalAddr:     req.LocalAddr,
+		LoginCommand:  req.LoginCommand,
+		StartTime:     startTime,
+	}
+	if h.store != nil {
+		if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
+			klog.Errorf("session[%s] save start: %v", sid, err)
+		}
+	}
+	return &ServiceSession{
+		h:          h,
+		curEnv:     curEnv,
+		curBase:    curBase,
+		sess:       sess,
+		remoteIP:   remoteIP,
+		user:       user,
+		authMethod: req.AuthMethod,
+	}
+}
+
+// SID returns the session identifier.
+func (ss *ServiceSession) SID() string {
+	if ss == nil {
+		return ""
+	}
+	return ss.sess.SID
+}
+
+// RecordEvent appends an event to this service session.
+func (ss *ServiceSession) RecordEvent(ctx context.Context, kind, input, output string, exitCode int) {
+	if ss == nil {
+		return
+	}
+	ss.h.recordEvent(ctx, ss.sess, kind, input, output, exitCode)
+}
+
+// RunCommand executes cmd with optional stdin in the visitor's overlay under
+// this session's SID so any files written by cmd are attributed to this
+// session. The caller records the resulting event in the desired order.
+func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []byte) ExecResult {
+	if ss == nil {
+		return ExecResult{ExitCode: 1}
+	}
+	return ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, stdin, true)
+}
+
+// ReadFile reads vfsPath from the visitor's overlay with read sample hooks
+// attributed to this session.
+func (ss *ServiceSession) ReadFile(ctx context.Context, vfsPath, cmd string) ([]byte, error) {
+	if ss == nil {
+		return nil, vfs.ErrNotExist
+	}
+	overlay := ss.h.overlayForEnv(ctx, ss.remoteIP, ss.curEnv)
+	fsys := &vfs.FS{Base: ss.curBase, Over: overlay, User: ss.user, Group: ss.user}
+	act := activeCmd{sid: ss.sess.SID, cmd: cmd}
+	bg := context.WithoutCancel(ctx)
+	fsys.OnSampleRead = func(p string, data []byte) {
+		if len(data) <= minSampleBytes {
+			return
+		}
+		ss.h.recordSampleRead(bg, ss.remoteIP, p, data, act)
+	}
+	return fsys.ReadFile(path.Clean("/" + vfsPath))
+}
+
+// WriteFile writes data to vfsPath in the visitor's overlay with write sample
+// hooks attributed to this session so dropped files appear on the session page.
+func (ss *ServiceSession) WriteFile(ctx context.Context, vfsPath string, data []byte, mode fs.FileMode, cmd string) error {
+	if ss == nil {
+		return vfs.ErrNotExist
+	}
+	cleanPath := path.Clean("/" + vfsPath)
+	overlay := ss.h.overlayForEnv(ctx, ss.remoteIP, ss.curEnv)
+	act := activeCmd{sid: ss.sess.SID, cmd: cmd}
+	bg := context.WithoutCancel(ctx)
+	onWrite := func(p string, d []byte) {
+		if len(d) <= minSampleBytes {
+			return
+		}
+		ss.h.recordSampleWrite(bg, ss.remoteIP, overlay, p, d, act)
+	}
+
+	rootFS := &vfs.FS{Base: ss.curBase, Over: overlay, User: "root", Group: "root", OnSampleWrite: onWrite}
+	ensureOverlayDir(rootFS, path.Dir(cleanPath), ss.user)
+
+	fsys := &vfs.FS{Base: ss.curBase, Over: overlay, User: ss.user, Group: ss.user, OnSampleWrite: onWrite}
+	if err := fsys.WriteFile(cleanPath, data, mode, false); err != nil {
+		if rootErr := rootFS.WriteFile(cleanPath, data, mode, false); rootErr != nil {
+			return err
+		}
+		_ = rootFS.Chown(cleanPath, ss.user, ss.user) //nolint:errcheck // ownership is cosmetic; the write succeeded
+	}
+	return nil
+}
+
+// Close finalizes the service session, saves its end record, and notifies
+// session-end listeners (master shipper). Safe to call more than once.
+func (ss *ServiceSession) Close(ctx context.Context, rxBytes, txBytes int64) {
+	if ss == nil {
+		return
+	}
+	ss.mu.Lock()
+	if ss.closed {
+		ss.mu.Unlock()
+		return
+	}
+	ss.closed = true
+	ss.mu.Unlock()
+
+	defer ss.h.sessionWg.Done()
+	ss.sess.EndTime = time.Now().UTC()
+	ss.sess.RXBytes = rxBytes
+	ss.sess.TXBytes = txBytes
+	if ss.h.store != nil {
+		if err := ss.h.store.SaveSession(context.WithoutCancel(ctx), ss.sess); err != nil {
+			klog.Errorf("session[%s] save end: %v", ss.sess.SID, err)
+		}
+	}
+	if ss.h.onSessionEnd != nil {
+		ss.h.onSessionEnd(ss.sess)
+	}
 }
 
 // recordHTTPHeaders logs a request's headers and stores them against the

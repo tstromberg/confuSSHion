@@ -605,10 +605,37 @@ func TestDockerEndToEnd(t *testing.T) {
 	}
 }
 
+func TestDockerExecPreservesShellArguments(t *testing.T) {
+	srv, _ := newUbuntuServer(t, 2375)
+	send := func(method, target, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.5:1234"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	var containers []struct {
+		ID string `json:"Id"`
+	}
+	list := send(http.MethodGet, "/containers/json", "")
+	if err := json.Unmarshal(list.Body.Bytes(), &containers); err != nil || len(containers) == 0 {
+		t.Fatalf("container list: %d %s (%v)", list.Code, list.Body.String(), err)
+	}
+	created := send(http.MethodPost, "/containers/"+containers[0].ID+"/exec", `{"AttachStdout":true,"Cmd":["sh","-c","echo $0:$1","marker","hello"]}`)
+	var exec struct {
+		ID string `json:"Id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &exec); err != nil || created.Code != http.StatusCreated || exec.ID == "" {
+		t.Fatalf("exec create: %d %s (%v)", created.Code, created.Body.String(), err)
+	}
+	started := send(http.MethodPost, "/exec/"+exec.ID+"/start", `{"Detach":false,"Tty":false}`)
+	if !strings.Contains(started.Body.String(), "marker:hello\n") {
+		t.Fatalf("exec stream = %q, want positional argument output", started.Body.String())
+	}
+}
+
 // TestDockerRunAttachedEndToEnd replays Docker-Client/1.13.1's `docker run`
-// handshake (like the 220.181.1.163 attack on scan-dfw): POST /containers/create,
-// then POST /containers/{id}/attach waiting synchronously for 101 UPGRADED
-// BEFORE sending POST /containers/{id}/start, and verifies sessions are recorded.
+// handshake, attaching before start and checking the recorded sessions.
 func TestDockerRunAttachedEndToEnd(t *testing.T) {
 	srv, st := newUbuntuServer(t, 2375)
 	ts := httptest.NewServer(srv)

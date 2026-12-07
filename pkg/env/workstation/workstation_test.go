@@ -282,10 +282,42 @@ func TestWorkstationSu(t *testing.T) {
 	}
 }
 
+// TestWorkstationPasswd checks each historical release's passwd(1) over a
+// session with no terminal, as bots run it; TestMacOSPasswd covers macOS.
 func TestWorkstationPasswd(t *testing.T) {
+	type check struct {
+		user, cmd, want string
+		code            int
+		changed         string // password the overlay should receive
+	}
+	cases := map[string][]check{
+		// Rhapsody's NetInfo getpasswd(): getpass reads stdin without a tty.
+		"rhapsody": {
+			{"root", "passwd", "Changing password for root.\nNew password:Password unchanged.\n", 0, ""},
+			{"root", "passwd admin", "passwd: Unknown user name 'admin'.\n", 1, ""},
+			{"mara", "passwd root", "passwd: you may only change your own password\n", 1, ""},
+			{"root", `printf 'NewPass99\nNewPass99\n' | passwd`, "Changing password for root.\nNew password:Retype new password:", 0, "NewPass99"},
+			{"root", `printf 'abc\n' | passwd`, "Changing password for root.\nNew password:Password must be at least 5 characters long.\nNew password:Password unchanged.\n", 0, ""},
+		},
+		// NeXTSTEP's 4.3BSD passwd.
+		"nextstep": {
+			{"root", "passwd", "Changing password for root.\nNew password:Password unchanged.\n", 1, ""},
+			{"root", "passwd admin", "passwd: admin: unknown user.\n", 1, ""},
+			{"mara", "passwd root", "Permission denied.\n", 1, ""},
+			{"root", `printf 'NewPass99\nNewPass99\n' | passwd mara`, "Changing password for mara.\nNew password:Retype new password:", 0, "NewPass99"},
+			{"root", `printf 'abc\nabc\nabc\nabcX\n' | passwd`, "Changing password for root.\nNew password:Please use a longer password.\nNew password:Please use a longer password.\nNew password:Retype new password:Mismatch - password unchanged.\n", 1, ""},
+		},
+		// IRIX's System V getpass(3) reads only /dev/tty.
+		"irix": {
+			{"root", `printf 'NewPass99\nNewPass99\n' | passwd`, "passwd: Permission denied\n", 1, ""},
+			{"root", "passwd admin", "passwd: User admin does not exist.\n", 1, ""},
+			{"mara", "passwd root", "passwd: Permission denied\n", 1, ""},
+		},
+	}
 	for _, e := range profiles(t) {
-		if e.Profile.Name == "macos" {
-			continue // TestMacOSPasswd covers Apple's passwd.
+		checks, ok := cases[e.Profile.Name]
+		if !ok {
+			continue
 		}
 		t.Run(e.Info().Name, func(t *testing.T) {
 			wantPath := "/usr/bin/passwd\n"
@@ -295,49 +327,24 @@ func TestWorkstationPasswd(t *testing.T) {
 			if out, code := run(t, e, "root", "which passwd"); code != 0 || out != wantPath {
 				t.Errorf("which passwd: code=%d out=%q, want code=0 %q", code, out, wantPath)
 			}
-
-			// Bare passwd with empty stdin fails with exit 1, not 127.
-			if out, code := run(t, e, "root", "passwd"); code != 1 || !strings.Contains(out, "unchanged") {
-				t.Errorf("passwd (empty stdin): code=%d out=%q, want code=1 unchanged", code, out)
-			}
-
-			// Unknown user is rejected with an OS-appropriate message.
-			wantUnknown := "unknown user"
-			if e.Profile.Name == "irix" {
-				wantUnknown = "does not exist"
-			}
-			if out, code := run(t, e, "root", "passwd admin"); code != 1 || !strings.Contains(out, wantUnknown) {
-				t.Errorf("passwd admin: code=%d out=%q, want code=1 containing %q", code, out, wantUnknown)
-			}
-
-			// Non-root cannot change root's password.
-			if out, code := run(t, e, e.Profile.User, "passwd root"); code != 1 || !strings.Contains(out, "You may not") {
-				t.Errorf("non-root passwd root: code=%d out=%q, want code=1 permission error", code, out)
-			}
-
-			// Piped passwd updates the password overlay callback for root and an existing user.
-			for _, tc := range []struct {
-				cmd, wantUser, wantPass string
-			}{
-				{`printf 'NewPass99\nNewPass99\n' | passwd`, "root", "NewPass99"},
-				{`printf 'UserPass42\nUserPass42\n' | passwd ` + e.Profile.User, e.Profile.User, "UserPass42"},
-			} {
-				var gotUser, gotPass string
+			for _, c := range checks {
+				u, _ := e.LookupPersonaUser(c.user)
+				var changed string
 				over := vfs.NewOverlay(nil)
-				over.SetOnPasswordChange(func(u, p string) { gotUser, gotPass = u, p })
-				fsys := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: e.Profile.RootGroup}
-				initEnv := e.InitialEnv("root")
-				sh := shell.New(fsys, 1200, e.Profile.RootHome, initEnv)
+				over.SetOnPasswordChange(func(_, p string) { changed = p })
+				fsys := &vfs.FS{Base: e.Base, Over: over, User: c.user, Group: u.Group}
+				initEnv := e.InitialEnv(c.user)
+				sh := shell.New(fsys, 1200, u.Home, initEnv)
 				sh.Cmds = e.Commands()
 				sh.SetBash(e.Bash(), initEnv["SHELL"])
 				var out bytes.Buffer
 				sh.Stdin = strings.NewReader("")
 				sh.Stdout, sh.Stderr = &out, &out
-				if code := sh.RunCommand(t.Context(), tc.cmd); code != 0 {
-					t.Errorf("%s: code=%d out=%q, want 0", tc.cmd, code, out.String())
+				if code := sh.RunCommand(t.Context(), c.cmd); code != c.code || out.String() != c.want {
+					t.Errorf("%s as %s: code=%d out=%q, want code=%d %q", c.cmd, c.user, code, out.String(), c.code, c.want)
 				}
-				if gotUser != tc.wantUser || gotPass != tc.wantPass {
-					t.Errorf("%s: NotifyPasswordChange=(%q, %q), want (%q, %q)", tc.cmd, gotUser, gotPass, tc.wantUser, tc.wantPass)
+				if changed != c.changed {
+					t.Errorf("%s as %s: password changed to %q, want %q", c.cmd, c.user, changed, c.changed)
 				}
 			}
 		})

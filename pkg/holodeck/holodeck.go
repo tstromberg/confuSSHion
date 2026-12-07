@@ -449,6 +449,10 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	ov.SetOnPasswordChange(func(user, password string) {
 		h.updateUserPassword(bg, remoteIP, user, password)
 	})
+	ov.SetPasswordCheck(func(user, password string) (match, known bool) {
+		current := h.sessionPassword(remoteIP, user)
+		return current != "" && current == password, current != ""
+	})
 
 	h.mu.Lock()
 	defer h.mu.Unlock()

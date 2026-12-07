@@ -151,6 +151,7 @@ type Overlay struct {
 	onRead           func(p string, data []byte)
 	onChange         func(p string, n *Node, removed bool)
 	onPasswordChange func(user, password string)
+	checkPassword    func(user, password string) (match, known bool)
 	mu               sync.RWMutex
 }
 
@@ -257,6 +258,30 @@ func (o *Overlay) NotifyPasswordChange(user, password string) {
 	}
 }
 
+// SetPasswordCheck registers fn, which reports whether password is user's
+// current one; known is false when no password is on record for user, as
+// after a key login.
+func (o *Overlay) SetPasswordCheck(fn func(user, password string) (match, known bool)) {
+	o.mu.Lock()
+	o.checkPassword = fn
+	o.mu.Unlock()
+}
+
+// CheckPassword asks the registered check whether password is user's
+// current one. Without a check, nothing is known.
+func (o *Overlay) CheckPassword(user, password string) (match, known bool) {
+	if o == nil {
+		return false, false
+	}
+	o.mu.RLock()
+	fn := o.checkPassword
+	o.mu.RUnlock()
+	if fn == nil {
+		return false, false
+	}
+	return fn(user, password)
+}
+
 // Restore loads previously persisted overlay entries without triggering hooks.
 // A nil node value marks a whiteout of a base path.
 func (o *Overlay) Restore(entries map[string]*Node) {
@@ -341,6 +366,15 @@ func (f *FS) NotifyPasswordChange(user, password string) {
 		return
 	}
 	f.Over.NotifyPasswordChange(user, password)
+}
+
+// CheckPassword reports whether password is user's current password, as
+// passwd(1) checks the old one; known is false when nobody can tell.
+func (f *FS) CheckPassword(user, password string) (match, known bool) {
+	if f == nil || f.Over == nil {
+		return false, false
+	}
+	return f.Over.CheckPassword(user, password)
 }
 
 // Lstat returns the node at p. A final symbolic link is not followed.

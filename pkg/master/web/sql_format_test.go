@@ -72,4 +72,25 @@ func TestSQLTranscriptFormatting(t *testing.T) {
 	if len(thumb.Lines) != 2 || thumb.Lines[0].Prompt != "=# " || thumb.Lines[1].Text != "GRANT ROLE" {
 		t.Errorf("thumbTerm = %+v", thumb.Lines)
 	}
+
+	// Multi-line SELECT outcomes (row values followed by command tag) render as output lines.
+	multiSess := &store.Session{
+		ID:         "pgsql-multi",
+		Env:        "openeuler-loongarch",
+		OS:         "openEuler 24.03 (LTS) loongarch64",
+		Hostname:   "loong-srv-01",
+		User:       "postgres",
+		AuthMethod: "pgsql/postgres",
+		StartTime:  now,
+		Events: []ingest.Event{{
+			TS:     now,
+			Kind:   "sql",
+			Input:  "SELECT version()",
+			Output: "SELECT version();\n-- PostgreSQL 16.4 on loongarch64\n-- SELECT 1\n",
+		}},
+	}
+	mtv := transcriptTerm(multiSess)
+	if len(mtv.Lines) != 3 || mtv.Lines[1].Text != "PostgreSQL 16.4 on loongarch64" || mtv.Lines[2].Text != "SELECT 1" {
+		t.Errorf("multi-line SQL outcome lines = %+v", mtv.Lines)
+	}
 }

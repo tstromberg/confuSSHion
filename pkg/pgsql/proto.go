@@ -412,7 +412,7 @@ func (c *conn) copyIn(t *table) bool {
 				data.Write(body)
 			}
 		case 'c':
-			n, perr := c.s.load(t, data.String(), false)
+			n, perr := c.s.load(t, data.String(), false, "")
 			if perr != nil {
 				c.sendError(perr)
 				return false
