@@ -614,8 +614,17 @@ func (e *Env) host() *unixcmd.Host {
 // cmdWho returns OpenBSD who(1), whose ptys are named ttyp0 rather than pts/0.
 func cmdWho(h *unixcmd.Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
+		for _, a := range p.Args[1:] {
+			if len(a) < 2 || a[0] != '-' || a == "--" {
+				continue
+			}
+			if i := strings.IndexFunc(a[1:], func(r rune) bool { return !strings.ContainsRune("HmqsTu", r) }); i >= 0 {
+				p.Errorf("who: unknown option -- %c\nusage: who [-HmqTu] [file]\n       who am i", a[1+i])
+				return 1
+			}
+		}
 		if unixcmd.Users(p) > 0 {
-			p.Printf("%-8s ttyp0    %s\t(%s)\n", p.Sh.FS.User, h.Now().Format("Jan _2 15:04"), h.From(p))
+			p.Printf("%-8s ttyp0    %s\t(%s)\n", p.Sh.FS.User, h.Login(p).Format("Jan _2 15:04"), h.From(p))
 		}
 		return 0
 	}
@@ -623,7 +632,7 @@ func cmdWho(h *unixcmd.Host) shell.Command {
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	p.Printf("%-8s ttyp0    %-16s %s   still logged in\n",
-		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2"), time.Now().UTC().Format("Mon Jan _2 15:04"))
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.64.4.2"), p.Sh.Login.UTC().Format("Mon Jan _2 15:04"))
 	p.Printf("reboot   ~                         %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	return 0
 }

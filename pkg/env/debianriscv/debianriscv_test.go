@@ -382,3 +382,46 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+// lineTTY is an interactive terminal that reads its lines from a script.
+type lineTTY struct{ lines []string }
+
+func (t *lineTTY) ReadLine() (string, error) {
+	if len(t.lines) == 0 {
+		return "", io.EOF
+	}
+	line := t.lines[0]
+	t.lines = t.lines[1:]
+	return line, nil
+}
+func (*lineTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (*lineTTY) SetPrompt(string)                    {}
+
+// TestTelnetBotShellProbe replays a Mirai-style telnet bot's honeypot check:
+// it escapes a router CLI with enable/shell/sh, lands in dash (whose echo has
+// no -e, -n flags or \x escapes), and looks for HELLOWORLD. Expected output
+// is from bash 5 and dash on a real Debian system.
+func TestTelnetBotShellProbe(t *testing.T) {
+	e := newTestEnv(t)
+	usr, _ := e.LookupPersonaUser("root")
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
+	sh := shell.New(fsys, 1200, usr.Home, e.InitialEnv(usr.Name))
+	sh.Cmds = e.Commands()
+	var out bytes.Buffer
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &out
+	sh.TTY = &lineTTY{lines: []string{
+		"ping;sh", "shell", "sh", "enable", "ping;sh", "shell", "sh",
+		`echo -en "\x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44"`,
+	}}
+	sh.RunInteractive(t.Context(), nil, func(*shell.Shell) string { return "" })
+
+	want := "ping: usage error: Destination address required\n" +
+		"sh: 1: shell: not found\n" +
+		"sh: 1: enable: not found\n" +
+		"ping: usage error: Destination address required\n" +
+		"sh: 1: shell: not found\n" +
+		`-en \x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44` + "\n"
+	if got := out.String(); !strings.HasPrefix(got, want) {
+		t.Errorf("probe transcript =\n%s\nwant prefix\n%s", got, want)
+	}
+}

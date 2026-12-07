@@ -275,7 +275,7 @@ func cmdWho(_ context.Context, p *shell.Proc) int {
 	if host != "" {
 		from = " (" + host + ")"
 	}
-	p.Printf("%-8s pts/0        %s%s\n", p.Sh.FS.User, time.Now().UTC().Format("2006-01-02 15:04"), from)
+	p.Printf("%-8s pts/0        %s%s\n", p.Sh.FS.User, p.Sh.Login.UTC().Format("2006-01-02 15:04"), from)
 	return 0
 }
 

@@ -42,7 +42,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -390,11 +390,11 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	}
 	rows = append(rows,
 		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+			PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
 			VSZKB: 8640, RSSKB: 4210, Cmd: "bash", Args: "-bash",
 		},
 		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+",
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
 			VSZKB: 7340, RSSKB: 3220, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)

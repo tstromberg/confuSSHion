@@ -27,6 +27,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -153,7 +154,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	return e, nil
 }
 
-var mskZone = time.FixedZone("MSK", 3*3600)
+var mskZone = env.Zone("Europe/Moscow")
 
 // LoginBanner implements env.LoginBannerProvider.
 func (e *Env) LoginBanner(now time.Time) string {
@@ -166,6 +167,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		msk.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.62.22.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (Astra Linux 1.7 (Debian 10) bash 5.0-4).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.0.3", MachType: "x86_64-pc-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -377,6 +383,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/parsec/mac_levels", "0:Несекретно\n1:ДСП\n2:Секретно\n3:Совершенно_секретно\n")
 	putFile("/etc/parsec/mac_categories", "0:Общие\n1:Бухгалтерия\n2:ИБ\n")
 	putFile("/etc/hostname", e.Config.Hostname+"\n")
+	nodes["/etc/localtime"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now,
+		Target: "../usr/share/zoneinfo/Europe/Moscow", Size: 35,
+	}
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+"\n")
@@ -618,6 +628,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		memTotalKB, 54410200, 61518720), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*15.1), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.1)
 	putFile("/proc/loadavg", "0.10 0.13 0.11 1/172 1534\n", 0o444)
 	putFile("/proc/mounts", astraProcMounts(), 0o444)
 	putFile("/proc/partitions", astraProcPartitions(), 0o444)

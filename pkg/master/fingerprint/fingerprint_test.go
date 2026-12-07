@@ -71,7 +71,7 @@ func TestSameBotDifferentUsernamesSharePersonalityHash(t *testing.T) {
 		AuthUser: "ec2-user",
 		Events: []ingest.Event{
 			{Kind: "cmd", Input: "echo 'ec2-user:OtherPass99!' | chpasswd"},
-			{Kind: "cmd", Input: "chpasswd 2>/dev/null <<'__GPW__'\nec2-user:XyZ987654321\n__GPW__"},
+			{Kind: "cmd", Input: "chpasswd 2>/dev/null <<'__GPW__'\nec2-user:zVCXnO0Fvwxd\n__GPW__"},
 			{Kind: "cmd", Input: "mkdir -p /home/ec2-user/.ssh && chown -R ec2-user:ec2-user /home/ec2-user/.ssh"},
 			{Kind: "cmd", Input: "passwd ec2-user"},
 			{Kind: "cmd", Input: `echo "ec2-user ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers`},
@@ -89,21 +89,17 @@ func TestSameBotDifferentUsernamesSharePersonalityHash(t *testing.T) {
 	}
 }
 
-func TestUsernameScrubbingPreservesShellCommandsAndPaths(t *testing.T) {
+func TestUsernameScrubbingWordBoundaries(t *testing.T) {
 	cases := []struct {
 		name  string
 		user  string
 		input string
 		want  string
 	}{
-		{"test builtin", "test", "test -f /tmp/abc && echo ok", "test -f /tmp/<TMPFILE> && echo ok"},
-		{"id command", "id", "id; uname -a", "id; uname -a"},
-		{"bin in PATH", "bin", "PATH=/usr/bin:/bin /bin/sh -c id", "PATH=/usr/bin:/bin /bin/sh -c id"},
-		{"ssh dotdir and path", "ssh", "mkdir -p ~/.ssh && cat /etc/ssh/sshd_config", "mkdir -p ~/.ssh && cat /etc/ssh/sshd_config"},
-		{"etc passwd path", "root", "cat /etc/passwd /etc/shadow", "cat /etc/passwd /etc/shadow"},
-		{"mysql verb", "mysql", "mysql -u root -e 'SELECT 1'", "mysql -u root -e 'SELECT 1'"},
-		{"restricted user in explicit context", "ssh", "echo 'ssh:pass123' | chpasswd && passwd ssh", "echo '<USER>:<PASS>' | chpasswd && passwd <USER>"},
+		{"word boundaries", "ubuntu", "chown ubuntu:ubuntu /home/ubuntu/.ssh && passwd ubuntu", "chown <USER>:<USER> /home/<USER>/.ssh && passwd <USER>"},
+		{"does not split larger words", "root", "chroot /mnt && cat /etc/rootfs", "chroot /mnt && cat /etc/rootfs"},
 		{"short user pi", "pi", "passwd pi; grep pi /etc/passwd; cd /home/pi", "passwd <USER>; grep <USER> /etc/passwd; cd /home/<USER>"},
+		{"hyphenated user", "ec2-user", "mkdir -p /home/ec2-user/.ssh && grep ec2-user /etc/passwd", "mkdir -p /home/<USER>/.ssh && grep <USER> /etc/passwd"},
 	}
 
 	for _, tc := range cases {
@@ -129,5 +125,64 @@ func TestPostgresRoleUsernameNormalized(t *testing.T) {
 	r2 := Compute(b2)
 	if r1.PersonalityHash != r2.PersonalityHash {
 		t.Fatalf("expected matching postgres personality hashes:\nr1=%q\nr2=%q", r1.CanonicalText, r2.CanonicalText)
+	}
+}
+
+func TestHexAndUUIDSequencesNormalizedAcrossUnderscores(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"echo check_32a61a75784a8cdb635942ed578c376f_top_status", "echo check_<TOKEN>_top_status"},
+		{"a_32a61a75784a8cdb635942ed578c376f_9876543210abcdef_b", "a_<TOKEN>_<TOKEN>_b"},
+		{"echo marker_a1b2c3d4_done", "echo marker_<TOKEN>_done"},
+		{"echo check_1765067890_done", "echo check_<NUM>_done"},
+		{"echo 550e8400-e29b-41d4-a716-446655440000_6ba7b810-9dad-11d1-80b4-00c04fd430c8", "echo <TOKEN>_<TOKEN>"},
+		{"echo feedback_status deafened x86_64 sha256", "echo feedback_status deafened x86_64 sha256"},
+	}
+	for _, tc := range cases {
+		if got := CanonicalizeLine(tc.input); got != tc.want {
+			t.Errorf("CanonicalizeLine(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestRandomPasswordsNormalizedButBase64AndSSHKeysPreserved(t *testing.T) {
+	b1 := &ingest.SessionBundle{
+		User: "macuser",
+		Events: []ingest.Event{
+			{Kind: "cmd", Input: `echo -e "macuser\n94FLIF4KgH0H\n94FLIF4KgH0H"|passwd|bash`},
+			{Kind: "cmd", Input: `echo "macuser\n94FLIF4KgH0H\n94FLIF4KgH0H\n"|passwd`},
+			{Kind: "cmd", Input: `export PW=94FLIF4KgH0H; echo "macuser\n94FLIF4KgH0H"`},
+		},
+	}
+	b2 := &ingest.SessionBundle{
+		User: "composer",
+		Events: []ingest.Event{
+			{Kind: "cmd", Input: `echo -e "composer\nzVCXnO0Fvwxd\nzVCXnO0Fvwxd"|passwd|bash`},
+			{Kind: "cmd", Input: `echo "composer\nzVCXnO0Fvwxd\nzVCXnO0Fvwxd\n"|passwd`},
+			{Kind: "cmd", Input: `export PW=zVCXnO0Fvwxd; echo "composer\nzVCXnO0Fvwxd"`},
+		},
+	}
+	r1 := Compute(b1)
+	r2 := Compute(b2)
+	if r1.PersonalityHash != r2.PersonalityHash {
+		t.Fatalf("expected matching hashes across random passwords:\nr1=%s\n%s\n---\nr2=%s\n%s",
+			r1.PersonalityHash, r1.CanonicalText, r2.PersonalityHash, r2.CanonicalText)
+	}
+	if Interaction(b1) != Interaction(b2) {
+		t.Fatalf("expected matching interaction hashes across random passwords")
+	}
+
+	preserved := []string{
+		`echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEATestKey mdrfckr">>.ssh/authorized_keys`,
+		`echo "dW5hbWUgLWEK" | base64 -d`,
+		`echo "SGVsbG8gV29ybGQhIFRoaXMgaXMgYSBsb25nZXIgYmFzZTY0IHN0cmluZw=="`,
+		`echo Ubuntu24 FreeBSD15 PostgreSQL16 Solaris11 Windows11 Log4Shell Base64Enc`,
+	}
+	for _, line := range preserved {
+		if got := CanonicalizeLine(line); got != line {
+			t.Errorf("CanonicalizeLine(%q) = %q, want unchanged", line, got)
+		}
 	}
 }

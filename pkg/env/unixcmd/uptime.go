@@ -260,7 +260,7 @@ func W(h *Host) shell.Command {
 			p.Printf("%s  0.00s w\n", line)
 			return 0
 		}
-		p.Printf("%s%s    0.00s  0.01s  0.00s w\n", line, h.Now().Format("15:04"))
+		p.Printf("%s%s    0.00s  0.01s  0.00s w\n", line, h.Login(p).Format("15:04"))
 		return 0
 	}
 }
@@ -268,16 +268,45 @@ func W(h *Host) shell.Command {
 // Who returns who(1) for h's lineage.
 func Who(h *Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
+		boot := false
+		for _, a := range p.Args[1:] {
+			boot = boot || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'b') || a == "--boot"
+		}
+		bsd := h.Style == BSD || h.Style == Darwin
+		if boot && bsd && h.Who == Who44BSD {
+			p.Errorf("who: illegal option -- b\nusage: who [file]\n       who am i")
+			return 1
+		}
+		if boot && h.Style != BSD43 { // 4.3BSD's who reads its argument as a utmp file
+			// The utmp boot record is written moments after the kernel starts.
+			t := h.Boot.Add(17 * time.Second).In(h.zone())
+			switch {
+			case bsd && h.Who == WhoFreeBSD:
+				p.Printf("%-16s %-12s %-12s \n", "", "system boot", t.Format("Jan _2 15:04"))
+			case bsd:
+				p.Printf("%-8s %-8s %s \n", "reboot", "~", t.Format("Jan _2 15:04"))
+			case h.Style == SysV:
+				p.Printf("   .       system boot  %s\n", t.Format("Jan _2 15:04"))
+			default:
+				p.Printf("         system boot  %s\n", t.Format("2006-01-02 15:04"))
+			}
+			return 0
+		}
 		if Users(p) == 0 {
 			return 0
 		}
-		switch h.Style {
-		case BSD43:
-			p.Printf("%-8s %-8s %s\t(%s)\n", p.Sh.FS.User, h.tty(), h.Now().Format("Jan _2 15:04"), h.From(p))
-		case BSD, Darwin:
-			p.Printf("%-8s %-8s %s (%s)\n", p.Sh.FS.User, h.tty(), h.Now().Format("Jan _2 15:04"), h.From(p))
+		login := h.Login(p)
+		switch {
+		case h.Style == BSD43:
+			p.Printf("%-8s %-8s %s\t(%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+		case bsd && h.Who == WhoFreeBSD:
+			p.Printf("%-16s %-12s %-12s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+		case bsd && h.Who == WhoNetBSD:
+			p.Printf("%-8s %-8s %s \t(%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+		case bsd:
+			p.Printf("%-8s %-8s %s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
 		default:
-			p.Printf("%-8s %-12s %s (%s)\n", p.Sh.FS.User, h.tty(), h.Now().Format("2006-01-02 15:04"), h.From(p))
+			p.Printf("%-8s %-12s %s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("2006-01-02 15:04"), h.From(p))
 		}
 		return 0
 	}

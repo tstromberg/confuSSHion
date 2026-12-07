@@ -27,7 +27,7 @@ func TestPostgres(t *testing.T) {
 	for _, tt := range []struct{ user, cmd, want string }{
 		{"root", "ps -ef", "postgres  4325462        1"},
 		{"root", "ps -ef", "/opt/freeware/bin/postgres -D /var/lib/pgsql/data"},
-		{"root", "ps -ef", "postgres  4456538  4325462   0   Aug 08"},
+		{"root", "ps -ef", "postgres  4456538  4325462   0 "},
 		{"root", "ps -ef", "postgres: checkpointer"},
 		{"root", "netstat -an", "*.5432 "},
 		{"root", "cat /etc/inittab", "postgres:2:once:/etc/rc.d/init.d/postgresql start"},

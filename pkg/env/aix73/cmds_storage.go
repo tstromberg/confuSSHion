@@ -502,12 +502,12 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdMount(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdMount(_ context.Context, p *shell.Proc) int {
 	p.Printf("  node       mounted        mounted over    vfs       date        options\n")
 	p.Printf("-------- ---------------  ---------------  ------ ------------ ---------------\n")
 	for i := range aixMounts {
 		mnt := &aixMounts[i]
-		p.Printf("         %-16s %-16s jfs2   Aug 08 04:12 rw,log=/dev/hd8\n", mnt.dev, mnt.mount)
+		p.Printf("         %-16s %-16s jfs2   %s rw,log=/dev/hd8\n", mnt.dev, mnt.mount, e.BootTime.UTC().Format("Jan 02 15:04"))
 	}
 	return 0
 }

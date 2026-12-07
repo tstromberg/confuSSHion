@@ -265,7 +265,7 @@ func TestFedoraAuditFixes(t *testing.T) {
 	}
 	// Fedora cpuinfo awk pipeline must return CPU model without LLM fallback.
 	cmd := `cat /proc/cpuinfo 2>/dev/null | grep -m 1 'model name' | awk '{$1=$2=$3=""; sub(/^ */, ""); print}'`
-	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, cmd); code != 0 || stderr != "" || stdout != "AMD EPYC 7313P 16-Core Processor\n" {
+	if code, stdout, stderr := runCmd(sh, &outBuf, &errBuf, cmd); code != 0 || stderr != "" || stdout != "AMD EPYC 72F3 8-Core Processor\n" {
 		t.Errorf("cpuinfo awk => code=%d out=%q err=%q", code, stdout, stderr)
 	}
 	// uptime -p and pidof sshd.
@@ -394,6 +394,53 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 	}
 	if code, stdout, stderr = runCmd("id"); code != 0 || stderr != "" || !strings.Contains(stdout, "uid=1002(claude)") {
 		t.Errorf("id => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+}
+
+func TestFedoraMntAndTildeKeyDrop(t *testing.T) {
+	e, err := New(nil, Config{IPv4: "10.88.5.30"})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	over := vfs.NewOverlay(nil)
+	rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	if err := rootFS.Mkdir("/home/claude", 0o750); err != nil {
+		t.Fatalf("Mkdir /home/claude: %v", err)
+	}
+	if err := rootFS.Chown("/home/claude", "claude", "claude"); err != nil {
+		t.Fatalf("Chown /home/claude: %v", err)
+	}
+	if pw, err := rootFS.ReadFile("/etc/passwd"); err == nil {
+		if err := rootFS.WriteFile("/etc/passwd", append(pw, []byte("claude:x:1002:1002:claude:/home/claude:/bin/bash\n")...), 0o644, false); err != nil {
+			t.Fatalf("update /etc/passwd: %v", err)
+		}
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: over, User: "claude", Group: "claude"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/home/claude", e.InitialEnv("claude"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	runCmd := func(cmd string) (int, string, string) {
+		outBuf.Reset()
+		errBuf.Reset()
+		code := sh.RunCommand(t.Context(), cmd)
+		return code, outBuf.String(), errBuf.String()
+	}
+
+	if code, _, stderr := runCmd(">/mnt/.x"); code != 1 || !strings.Contains(stderr, "Permission denied") {
+		t.Errorf(">/mnt/.x => code=%d stderr=%q, want Permission denied", code, stderr)
+	}
+	if code, stdout, stderr := runCmd("eval echo ~claude"); code != 0 || stderr != "" || stdout != "/home/claude\n" {
+		t.Errorf("eval echo ~claude => code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	keyDrop := `mkdir -p ~claude/.ssh && chmod 700 ~claude/.ssh && echo 'ssh-ed25519 AAAATEST' >> ~claude/.ssh/authorized_keys && chown claude:claude ~claude/.ssh/authorized_keys && chown claude:claude ~claude/.ssh`
+	if code, _, stderr := runCmd(keyDrop); code != 0 || stderr != "" {
+		t.Errorf("ssh key drop via ~claude => code=%d stderr=%q", code, stderr)
+	}
+	if data, readErr := fsys.ReadFile("/home/claude/.ssh/authorized_keys"); readErr != nil || !strings.Contains(string(data), "AAAATEST") {
+		t.Errorf("/home/claude/.ssh/authorized_keys => %q, err=%v", data, readErr)
 	}
 }
 

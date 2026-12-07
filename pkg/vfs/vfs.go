@@ -46,6 +46,7 @@ var (
 
 // Node is one file, directory, symbolic link, or device.
 type Node struct {
+	Gen      func() []byte // content computed at each read, as for /proc files; overrides Data and Source
 	MTime    time.Time
 	Source   io.ReaderAt // the Size bytes of a file not held in Data
 	Owner    string
@@ -498,7 +499,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		c := *n
 		n = &c
 	}
-	n.Data, n.Source, n.Origin, n.Size, n.MTime, n.Internal = data, nil, "", int64(len(data)), time.Now().UTC(), f.SkipSampleHooks
+	n.Data, n.Source, n.Gen, n.Origin, n.Size, n.MTime, n.Internal = data, nil, nil, "", int64(len(data)), time.Now().UTC(), f.SkipSampleHooks
 	if err := f.put(rp, n); err != nil {
 		return changeEvent{}, err
 	}
@@ -644,18 +645,29 @@ func (f *FS) SetOrigin(p, origin string) error {
 }
 
 // Chown sets the owner and group of p. An empty name leaves that half alone.
-// Only root may give files away.
+// Non-root users may only retain their own ownership (and group) on files they own.
 func (f *FS) Chown(p, owner, group string) error {
-	if f.User != "root" {
-		return ErrPerm
+	if f.User == "root" {
+		return f.edit(p, func(n *Node) {
+			if owner != "" {
+				n.Owner = owner
+			}
+			if group != "" {
+				n.Group = group
+			}
+		})
 	}
-	return f.edit(p, func(n *Node) {
-		if owner != "" {
-			n.Owner = owner
+	return f.editChecked(p, func(n *Node) error {
+		if owner != "" && owner != n.Owner {
+			return ErrPerm
+		}
+		if group != "" && group != n.Group && group != f.Group {
+			return ErrPerm
 		}
 		if group != "" {
 			n.Group = group
 		}
+		return nil
 	})
 }
 
@@ -666,6 +678,13 @@ func (f *FS) Chtimes(p string, t time.Time) error {
 
 // edit applies fn to a private copy of the node at p, which the user must own.
 func (f *FS) edit(p string, fn func(*Node)) error {
+	return f.editChecked(p, func(n *Node) error {
+		fn(n)
+		return nil
+	})
+}
+
+func (f *FS) editChecked(p string, fn func(*Node) error) error {
 	var ev *changeEvent
 	err := func() error {
 		f.Over.mu.Lock()
@@ -678,7 +697,9 @@ func (f *FS) edit(p string, fn func(*Node)) error {
 			return ErrPerm
 		}
 		c := *n
-		fn(&c)
+		if err := fn(&c); err != nil {
+			return err
+		}
 		if err := f.put(rp, &c); err != nil {
 			return err
 		}
@@ -783,6 +804,9 @@ func (f *FS) mayUnlink(p string, n *Node) bool {
 
 // content returns the bytes of the file n.
 func content(n *Node) ([]byte, error) {
+	if n.Gen != nil {
+		return n.Gen(), nil
+	}
 	if n.Source == nil || !n.Mode.IsRegular() {
 		return n.Data, nil
 	}

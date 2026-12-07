@@ -473,7 +473,7 @@ func TestTelnetRedStarSimulationAccuracy(t *testing.T) {
 
 	mustWriteStr(t, cliConn, "./ 2>&1\r\n")
 	dotOut := readUntil(t, cliConn, "[pi@kaesong-srv01 ~]$ ")
-	if !strings.Contains(dotOut, "-bash: ./: Is a directory") {
+	if !strings.Contains(dotOut, "-bash: ./: is a directory") { // bash before 5.3 says it in its own words
 		t.Errorf("expected -bash: prefix for ./, got %q", dotOut)
 	}
 

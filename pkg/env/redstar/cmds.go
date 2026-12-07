@@ -2,6 +2,7 @@ package redstar
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -43,7 +44,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -174,16 +175,8 @@ func cmdDate(_ context.Context, p *shell.Proc) int {
 			return 0
 		}
 		if fmtStr, ok := strings.CutPrefix(arg, "+"); ok {
-			switch fmtStr {
-			case "%s":
-				p.Printf("%d\n", kst.Unix())
-			case "%Y%m%d":
-				p.Printf("%s\n", kst.Format("20060102"))
-			case "%Y-%m-%d":
-				p.Printf("%s\n", kst.Format("2006-01-02"))
-			default:
-				p.Printf("주체%d. %02d. %02d. %s KST\n", jucheYear(kst), int(kst.Month()), kst.Day(), kst.Format("15:04:05"))
-			}
+			// coreutils expands +FORMAT itself; only the default output is localized.
+			p.Printf("%s\n", solaris11.FormatStrftime(fmtStr, kst))
 			return 0
 		}
 	}
@@ -379,11 +372,11 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	}
 	rows = append(rows,
 		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 1012, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+			PID: p.Sh.PID, PPID: 1012, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
 			VSZKB: 108340, RSSKB: 1840, Cmd: "bash", Args: "-bash",
 		},
 		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+",
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
 			VSZKB: 110240, RSSKB: 1120, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)
@@ -605,15 +598,38 @@ func cmdIptablesSave(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
-		p.Printf("10.76.3.0/24 dev eth0  proto kernel  scope link  src %s\ndefault via %s dev eth0\n",
+	obj := ""
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			obj = a
+			break
+		}
+	}
+	switch {
+	case strings.HasPrefix(obj, "r"):
+		// EL6 network scripts add the zeroconf route unless NOZEROCONF=yes.
+		p.Printf("10.76.3.0/24 dev eth0  proto kernel  scope link  src %s \n"+
+			"169.254.0.0/16 dev eth0  scope link  metric 1002 \ndefault via %s dev eth0 \n",
 			e.Config.IPv4, e.Config.Gateway)
 		return 0
+	case obj == "" || strings.HasPrefix(obj, "a") || strings.HasPrefix(obj, "l"):
+	default:
+		p.Errorf("Object \"%s\" is unknown, try \"ip help\".", obj)
+		return 255
 	}
-	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 16436 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 brd 10.76.3.255 scope global eth0\n",
-		defaultMAC, e.Config.IPv4)
+	addrs := !strings.HasPrefix(obj, "l")
+	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 16436 qdisc noqueue state UNKNOWN \n" +
+		"    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n")
+	if addrs {
+		p.Printf("    inet 127.0.0.1/8 scope host lo\n")
+	}
+	p.Printf("2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP qlen 1000\n"+
+		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n", defaultMAC)
+	if addrs {
+		p.Printf("    inet %s/24 brd 10.76.3.255 scope global eth0\n", e.Config.IPv4)
+	}
+	p.Printf("3: eth1: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN qlen 1000\n"+
+		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n", secondMAC)
 	return 0
 }
 
@@ -661,11 +677,51 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("eth0      Link encap:Ethernet  HWaddr %s\n"+
+	all := slices.Contains(p.Args[1:], "-a")
+	up := time.Since(e.BootTime).Hours()
+	rxPkts, txPkts := int(up*41870), int(up*12415)
+	rxBytes, txBytes := rxPkts*412, txPkts*1086
+	p.Printf("eth0      Link encap:Ethernet  HWaddr %s  \n"+
 		"          inet addr:%s  Bcast:10.76.3.255  Mask:%s\n"+
-		"          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n",
-		strings.ToUpper(defaultMAC), e.Config.IPv4, defaultNetmask)
+		"          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n"+
+		"          RX packets:%d errors:0 dropped:0 overruns:0 frame:0\n"+
+		"          TX packets:%d errors:0 dropped:0 overruns:0 carrier:0\n"+
+		"          collisions:0 txqueuelen:1000 \n"+
+		"          RX bytes:%d (%s)  TX bytes:%d (%s)\n"+
+		"          Memory:dfa20000-dfa40000 \n\n",
+		strings.ToUpper(defaultMAC), e.Config.IPv4, defaultNetmask,
+		rxPkts, txPkts, rxBytes, netToolsBytes(rxBytes), txBytes, netToolsBytes(txBytes))
+	if all {
+		p.Printf("eth1      Link encap:Ethernet  HWaddr %s  \n"+
+			"          BROADCAST MULTICAST  MTU:1500  Metric:1\n"+
+			"          RX packets:0 errors:0 dropped:0 overruns:0 frame:0\n"+
+			"          TX packets:0 errors:0 dropped:0 overruns:0 carrier:0\n"+
+			"          collisions:0 txqueuelen:1000 \n"+
+			"          RX bytes:0 (0.0 b)  TX bytes:0 (0.0 b)\n"+
+			"          Memory:dfa00000-dfa20000 \n\n", strings.ToUpper(secondMAC))
+	}
+	lo := int(up * 380)
+	p.Printf("lo        Link encap:Local Loopback  \n"+
+		"          inet addr:127.0.0.1  Mask:255.0.0.0\n"+
+		"          UP LOOPBACK RUNNING  MTU:16436  Metric:1\n"+
+		"          RX packets:%d errors:0 dropped:0 overruns:0 frame:0\n"+
+		"          TX packets:%d errors:0 dropped:0 overruns:0 carrier:0\n"+
+		"          collisions:0 txqueuelen:0 \n"+
+		"          RX bytes:%d (%s)  TX bytes:%d (%s)\n\n",
+		lo, lo, lo*190, netToolsBytes(lo*190), lo*190, netToolsBytes(lo*190))
 	return 0
+}
+
+// netToolsBytes formats a byte count as net-tools 1.60 ifconfig does.
+func netToolsBytes(n int) string {
+	v := float64(n)
+	for _, unit := range []string{"b", "KiB", "MiB", "GiB"} {
+		if v < 1024 || unit == "GiB" {
+			return fmt.Sprintf("%.1f %s", v, unit)
+		}
+		v /= 1024
+	}
+	return ""
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
@@ -787,21 +843,115 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-// pciDevices is what lspci(8) lists on the ThinkServer RD440.
+// pciDevices is what lspci(8) lists on the ThinkServer RD440 (one Xeon
+// E5-2420 v2, C602 PCH, two-port I350, Emulex Pilot BMC with its Matrox
+// G200e), named as the ISO's 2012-09-22 pci.ids names them: Ivy Bridge-EP
+// is still "Ivytown" there, and root port 1a (0e02) is not yet listed. The
+// kernel has no mgag200 driver, so the VGA function has none bound.
 var pciDevices = []unixcmd.PCIDevice{
-	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Intel Corporation Xeon E5 v2/Core i7 DMI2", ID: "8086:0e00"},
+	{Slot: "00:00.0", Class: "Host bridge", ClassID: "0600", Desc: "Intel Corporation Ivytown DMI2 (rev 04)", ID: "8086:0e00"},
+	{Slot: "00:01.0", Class: "PCI bridge", ClassID: "0604", Desc: "Intel Corporation Device 0e02 (rev 04)", ID: "8086:0e02", Driver: "pcieport"},
+	{
+		Slot: "00:02.0", Class: "PCI bridge", ClassID: "0604",
+		Desc: "Intel Corporation Ivytown PCI Express Root Port 2a (rev 04)", ID: "8086:0e04", Driver: "pcieport",
+	},
+	{
+		Slot: "00:03.0", Class: "PCI bridge", ClassID: "0604",
+		Desc: "Intel Corporation Ivytown PCI Express Root Port 3a (rev 04)", ID: "8086:0e08", Driver: "pcieport",
+	},
+	cbdma(0), cbdma(1), cbdma(2), cbdma(3), cbdma(4), cbdma(5), cbdma(6), cbdma(7),
+	{Slot: "00:05.0", Class: "System peripheral", ClassID: "0880", Desc: "Intel Corporation Ivytown VTd/Memory Map/Misc (rev 04)", ID: "8086:0e28"},
+	{Slot: "00:05.2", Class: "System peripheral", ClassID: "0880", Desc: "Intel Corporation Ivytown IIO RAS (rev 04)", ID: "8086:0e2a"},
+	{Slot: "00:05.4", Class: "PIC", ClassID: "0800", Desc: "Intel Corporation Ivytown IOAPIC (rev 04)", ID: "8086:0e2c"},
+	{
+		Slot: "00:11.0", Class: "PCI bridge", ClassID: "0604",
+		Desc: "Intel Corporation C600/X79 series chipset PCI Express Virtual Root Port (rev 05)", ID: "8086:1d3e", Driver: "pcieport",
+	},
+	{
+		Slot: "00:16.0", Class: "Communication controller", ClassID: "0780",
+		Desc: "Intel Corporation C600/X79 series chipset MEI Controller #1 (rev 05)", ID: "8086:1d3a",
+	},
+	{
+		Slot: "00:16.1", Class: "Communication controller", ClassID: "0780",
+		Desc: "Intel Corporation C600/X79 series chipset MEI Controller #2 (rev 05)", ID: "8086:1d3b",
+	},
+	{
+		Slot: "00:1a.0", Class: "USB controller", ClassID: "0c03",
+		Desc: "Intel Corporation C600/X79 series chipset USB2 Enhanced Host Controller #2 (rev 05)", ID: "8086:1d2d", Driver: "ehci_hcd",
+	},
+	{
+		Slot: "00:1c.0", Class: "PCI bridge", ClassID: "0604",
+		Desc: "Intel Corporation C600/X79 series chipset PCI Express Root Port 1 (rev b5)", ID: "8086:1d10", Driver: "pcieport",
+	},
+	{
+		Slot: "00:1c.7", Class: "PCI bridge", ClassID: "0604",
+		Desc: "Intel Corporation C600/X79 series chipset PCI Express Root Port 8 (rev b5)", ID: "8086:1d1e", Driver: "pcieport",
+	},
+	{
+		Slot: "00:1d.0", Class: "USB controller", ClassID: "0c03",
+		Desc: "Intel Corporation C600/X79 series chipset USB2 Enhanced Host Controller #1 (rev 05)", ID: "8086:1d26", Driver: "ehci_hcd",
+	},
+	{Slot: "00:1e.0", Class: "PCI bridge", ClassID: "0604", Desc: "Intel Corporation 82801 PCI Bridge (rev a5)", ID: "8086:244e"},
+	{
+		Slot: "00:1f.0", Class: "ISA bridge", ClassID: "0601",
+		Desc: "Intel Corporation C600/X79 series chipset LPC Controller (rev 05)", ID: "8086:1d41",
+	},
 	{
 		Slot: "00:1f.2", Class: "SATA controller", ClassID: "0106",
-		Desc: "Intel Corporation C600/X79 series chipset 6-Port SATA AHCI", ID: "8086:1d02", Driver: "ahci",
+		Desc: "Intel Corporation C600/X79 series chipset 6-Port SATA AHCI Controller (rev 05)", ID: "8086:1d02", Driver: "ahci",
+	},
+	{
+		Slot: "00:1f.3", Class: "SMBus", ClassID: "0c05",
+		Desc: "Intel Corporation C600/X79 series chipset SMBus Host Controller (rev 05)", ID: "8086:1d22", Driver: "i801_smbus",
 	},
 	{
 		Slot: "02:00.0", Class: "Ethernet controller", ClassID: "0200",
-		Desc: "Intel Corporation I350 Gigabit Network Connection", ID: "8086:1521", Driver: "igb",
+		Desc: "Intel Corporation I350 Gigabit Network Connection (rev 01)", ID: "8086:1521", Driver: "igb",
 	},
 	{
-		Slot: "05:00.0", Class: "VGA compatible controller", ClassID: "0300",
-		Desc: "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)", ID: "1a03:2000", Driver: "ast",
+		Slot: "02:00.1", Class: "Ethernet controller", ClassID: "0200",
+		Desc: "Intel Corporation I350 Gigabit Network Connection (rev 01)", ID: "8086:1521", Driver: "igb",
 	},
+	{
+		Slot: "06:00.0", Class: "VGA compatible controller", ClassID: "0300",
+		Desc: "Matrox Electronics Systems Ltd. MGA G200e [Pilot] ServerEngines (SEP1) (rev 02)", ID: "102b:0522",
+	},
+	uncore("08.0", "QPI Link 0", "0e80"),
+	uncore("09.0", "QPI Link 1", "0e90"),
+	uncore("0a.0", "Power Control Unit 0", "0ec0"),
+	uncore("0a.1", "Power Control Unit 1", "0ec1"),
+	uncore("0a.2", "Power Control Unit 2", "0ec2"),
+	uncore("0a.3", "Power Control Unit 3", "0ec3"),
+	uncore("0b.0", "Semaphore and Scratchpad Configuration Registers", "0e1e"),
+	uncore("0b.3", "Semaphore and Scratchpad Configuration Registers", "0e1f"),
+	uncore("0e.0", "Home Agent 0", "0ea0"),
+	uncore("0f.0", "Integrated Memory Controller 0 Target Address/Thermal Registers", "0ea8"),
+	uncore("0f.1", "Integrated Memory Controller 0 RAS Registers", "0e71"),
+	uncore("0f.2", "Integrated Memory Controller 0 Channel Target Address Decoder Registers", "0eaa"),
+	uncore("0f.3", "Integrated Memory Controller 0 Channel Target Address Decoder Registers", "0eab"),
+	uncore("0f.4", "Integrated Memory Controller 0 Channel Target Address Decoder Registers", "0eac"),
+	uncore("0f.5", "Integrated Memory Controller 0 Channel Target Address Decoder Registers", "0ead"),
+	uncore("13.0", "R2PCIe", "0e1d"),
+	uncore("16.0", "System Address Decoder", "0ec8"),
+	uncore("16.1", "Broadcast Registers", "0ec9"),
+	uncore("16.2", "Broadcast Registers", "0eca"),
+}
+
+// cbdma returns Crystal Beach DMA channel n, which ioatdma drives.
+func cbdma(n int) unixcmd.PCIDevice {
+	return unixcmd.PCIDevice{
+		Slot: fmt.Sprintf("00:04.%d", n), Class: "System peripheral", ClassID: "0880",
+		Desc: fmt.Sprintf("Intel Corporation Ivytown Crystal Beach DMA Channel %d (rev 04)", n),
+		ID:   fmt.Sprintf("8086:0e%02x", 0x20+n), Driver: "ioatdma",
+	}
+}
+
+// uncore returns one of the processor's uncore functions on bus 3f.
+func uncore(devfn, name, id string) unixcmd.PCIDevice {
+	return unixcmd.PCIDevice{
+		Slot: "3f:" + devfn, Class: "System peripheral", ClassID: "0880",
+		Desc: "Intel Corporation Ivytown " + name + " (rev 04)", ID: "8086:" + id,
+	}
 }
 
 // host describes this machine to the shared Unix commands.

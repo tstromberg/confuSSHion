@@ -26,6 +26,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -148,7 +149,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	return e, nil
 }
 
-var cstZone = time.FixedZone("CST", 8*3600)
+var cstZone = env.Zone("Asia/Shanghai")
 
 // LoginBanner implements env.LoginBannerProvider.
 //
@@ -174,6 +175,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		cst.Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (openEuler 24.03 LTS bash-5.2.15).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.15", MachType: "loongarch64-openEuler-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -381,6 +387,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/os-release", "NAME=\"openEuler\"\nVERSION=\"24.03 (LTS)\"\nID=\"openEuler\"\n"+
 		"VERSION_ID=\"24.03\"\nPRETTY_NAME=\"openEuler 24.03 (LTS)\"\nANSI_COLOR=\"0;31\"\n")
 	putFile("/etc/hostname", e.Config.Hostname+"\n")
+	nodes["/etc/localtime"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now,
+		Target: "../usr/share/zoneinfo/Asia/Shanghai", Size: 35,
+	}
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+"\n")
@@ -536,6 +546,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		memTotalKB, 55140200, 61600800), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*15.2), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.2)
 	putFile("/proc/loadavg", "0.09 0.12 0.10 1/168 1512\n", 0o444)
 	putFile("/proc/mounts", openEulerProcMounts(), 0o444)
 	putFile("/proc/partitions", openEulerProcPartitions(), 0o444)

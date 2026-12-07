@@ -25,6 +25,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -38,7 +39,8 @@ const (
 	defaultIPv4     = "10.76.3.15"
 	defaultNetmask  = "255.255.255.0"
 	defaultGateway  = "10.76.3.1"
-	defaultMAC      = "52:54:00:76:03:0f"
+	defaultMAC      = "a0:36:9f:3b:76:0e" // Intel OUI: the RD440's onboard I350, port 0
+	secondMAC       = "a0:36:9f:3b:76:0f" // I350 port 1, cabled but unconfigured
 
 	kernelRelease   = "2.6.32-201305.RSS3.i686"
 	kernelVersion   = "#1 SMP Thu Aug 8 16:59:51 KST 2013"
@@ -120,7 +122,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	return e, nil
 }
 
-var pyongyangZone = time.FixedZone("KST", 9*3600)
+var pyongyangZone = env.Zone("Asia/Pyongyang")
 
 func jucheYear(t time.Time) int {
 	return t.Year() - 1911
@@ -144,6 +146,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		env.SubnetJumpIP(e.Config.IPv4, "10.76.3.2"),
 		jucheYear(kst), kst.Year(), int(kst.Month()), kst.Day(),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (bash-4.1.2-14.RSS3, read from the RSS3 ISO).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "4.1.2", MachType: "i686-redstar-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -196,11 +203,17 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	if !ok || home == "" {
 		home = "/tmp"
 	}
+	// EL6 /etc/profile puts the sbin directories first for root and last
+	// for everyone else; the skeleton ~/.bash_profile appends ~/bin.
+	searchPath := "/usr/local/bin:/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/sbin:" + home + "/bin"
+	if user == "root" {
+		searchPath = "/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin:/root/bin"
+	}
 	return map[string]string{
 		"HOME":     home,
 		"USER":     user,
 		"LOGNAME":  user,
-		"PATH":     "/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin",
+		"PATH":     searchPath,
 		"SHELL":    "/bin/bash",
 		"TERM":     "xterm",
 		"LANG":     "ko_KP.UTF-8",
@@ -337,7 +350,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/sys", "/sys/block", "/sys/block/sda", "/sys/block/sda/device", "/sys/block/dm-0", "/sys/block/dm-1",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
 		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:00:1f.2", "/sys/bus/pci/devices/0000:02:00.0",
-		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eth0",
+		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eth0", "/sys/class/net/eth1",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/selinux",
 		"/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/mapper", "/dev/pts", "/dev/shm",
@@ -485,6 +498,9 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 		fmt.Sprintf("DEVICE=eth0\nHWADDR=%s\nTYPE=Ethernet\nONBOOT=yes\nNM_CONTROLLED=no\n"+
 			"BOOTPROTO=static\nIPADDR=%s\nNETMASK=%s\nGATEWAY=%s\nDNS1=%s\n",
 			strings.ToUpper(defaultMAC), e.Config.IPv4, defaultNetmask, e.Config.Gateway, e.Config.Gateway), 0o644)
+	put("/etc/sysconfig/network-scripts/ifcfg-eth1",
+		fmt.Sprintf("DEVICE=eth1\nHWADDR=%s\nTYPE=Ethernet\nONBOOT=no\nNM_CONTROLLED=no\nBOOTPROTO=none\n",
+			strings.ToUpper(secondMAC)), 0o644)
 	put("/etc/ssh/sshd_config",
 		"# OpenSSH 5.3p1 — 《붉은별》봉사기용체계 3.0(갱신판 1)\n"+
 			"Port 22\nProtocol 2\nSyslogFacility AUTHPRIV\n"+
@@ -501,7 +517,11 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 			"protocols:  files\nservices:   files\n", 0o644)
 	putIfMissing("/etc/profile",
 		"# /etc/profile — System wide environment and startup programs\n"+
-			"PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\nexport PATH\numask 022\n", 0o644)
+			"pathmunge () {\n    case \":${PATH}:\" in\n        *:\"$1\":*) ;;\n"+
+			"        *) if [ \"$2\" = \"after\" ] ; then PATH=$PATH:$1 ; else PATH=$1:$PATH ; fi\n    esac\n}\n"+
+			"if [ \"$EUID\" = \"0\" ]; then\n    pathmunge /sbin\n    pathmunge /usr/sbin\n    pathmunge /usr/local/sbin\n"+
+			"else\n    pathmunge /usr/local/sbin after\n    pathmunge /usr/sbin after\n    pathmunge /sbin after\nfi\n"+
+			"export PATH\nunset -f pathmunge\numask 022\n", 0o644)
 	putIfMissing("/etc/bashrc",
 		"# /etc/bashrc — System wide functions and aliases\n"+
 			"[ \"$PS1\" ] && PS1='[\\u@\\h \\W]\\$ '\n", 0o644)
@@ -659,6 +679,8 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x020000\n", 0o444)
 	putFile("/sys/class/net/eth0/address", defaultMAC+"\n", 0o444)
 	putFile("/sys/class/net/eth0/operstate", "up\n", 0o444)
+	putFile("/sys/class/net/eth1/address", secondMAC+"\n", 0o444)
+	putFile("/sys/class/net/eth1/operstate", "down\n", 0o444)
 	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuLogicalCPUs-1), 0o444)
 	putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %8d kB\nMemFree:        %8d kB\nBuffers:          184200 kB\nCached:          2640120 kB\n"+
@@ -666,6 +688,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		memTotalKB, 11842600), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*11.4), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 11.4)
 	putFile("/proc/loadavg", "0.06 0.08 0.07 1/134 1192\n", 0o444)
 	putFile("/proc/mounts", redstarProcMounts(), 0o444)
 	putFile("/proc/partitions", redstarProcPartitions(), 0o444)
@@ -677,13 +700,30 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 			"nodev\tdevtmpfs\nnodev\tdevpts\nnodev\tselinuxfs\n\text4\n\text3\n", 0o444)
 	putFile("/proc/cmdline",
 		"ro root=/dev/mapper/vg_redstar-lv_root rd_LVM_LV=vg_redstar/lv_root rd_LVM_LV=vg_redstar/lv_swap LANG=ko_KP.UTF-8 quiet\n", 0o444)
+	// Loaded modules and their users, as the ISO's kernel builds them: ahci,
+	// ehci_hcd, mbcache, and x_tables are built in; igb pulls in dca and ptp.
 	putFile("/proc/modules",
 		"rtscan 36480 2 - Live 0xf8310000\n"+
-			"ext4 338128 2 - Live 0xf8240000\n"+
-			"dm_mod 76120 4 - Live 0xf81b0000\n"+
-			"igb 148200 0 - Live 0xf8140000\n"+
-			"ahci 38180 2 - Live 0xf80e0000\n"+
-			"ip_tables 14120 1 iptable_filter, Live 0xf8080000\n", 0o444)
+			"xt_multiport 2212 1 - Live 0xf82fc000\n"+
+			"iptable_filter 2016 1 - Live 0xf82f6000\n"+
+			"ip_tables 13380 1 iptable_filter, Live 0xf82ec000\n"+
+			"nf_conntrack_ipv4 12176 2 - Live 0xf82e2000\n"+
+			"nf_defrag_ipv4 1188 1 nf_conntrack_ipv4, Live 0xf82dc000\n"+
+			"xt_state 1104 1 - Live 0xf82d6000\n"+
+			"nf_conntrack 66592 2 nf_conntrack_ipv4,xt_state, Live 0xf82b8000\n"+
+			"ioatdma 53260 0 - Live 0xf82a2000\n"+
+			"i2c_i801 9220 0 - Live 0xf8296000\n"+
+			"i2c_core 24328 1 i2c_i801, Live 0xf8288000\n"+
+			"igb 152404 0 - Live 0xf8248000\n"+
+			"dca 4772 2 ioatdma,igb, Live 0xf8240000\n"+
+			"ptp 7284 1 igb, Live 0xf8238000\n"+
+			"pps_core 7192 1 ptp, Live 0xf8230000\n"+
+			"ext4 307612 2 - Live 0xf81c8000\n"+
+			"jbd2 72760 1 ext4, Live 0xf81ac000\n"+
+			"dm_mirror 11916 0 - Live 0xf81a0000\n"+
+			"dm_region_hash 9152 1 dm_mirror, Live 0xf8196000\n"+
+			"dm_log 7808 2 dm_mirror,dm_region_hash, Live 0xf818c000\n"+
+			"dm_mod 66464 8 dm_mirror,dm_log, Live 0xf8168000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 	putFile("/proc/sys/kernel/dmesg_restrict", "0\n", 0o644) // EL6 lets anyone read the kernel log

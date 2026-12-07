@@ -26,6 +26,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -152,7 +153,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	return e, nil
 }
 
-var cetZone = time.FixedZone("CET", 1*3600)
+var cetZone = env.Zone("Europe/Berlin")
 
 // LoginBanner implements env.LoginBannerProvider.
 func (e *Env) LoginBanner(now time.Time) string {
@@ -165,6 +166,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		cet.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.52.14.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (openSUSE Leap 15.6 bash-4.4).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "4.4.23", MachType: "x86_64-suse-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -364,6 +370,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 	}
 	putFile("/etc/hostname", e.Config.Hostname+"\n")
+	nodes["/etc/localtime"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now,
+		Target: "../usr/share/zoneinfo/Europe/Berlin", Size: 35,
+	}
 	if _, ok := nodes["/etc/HOSTNAME"]; !ok {
 		nodes["/etc/HOSTNAME"] = &vfs.Node{
 			Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
@@ -517,6 +527,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		memTotalKB, 53920400, 61639320), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*15.4), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.4)
 	putFile("/proc/loadavg", "0.11 0.14 0.12 1/184 1620\n", 0o444)
 	putFile("/proc/mounts", openSUSEProcMounts(), 0o444)
 	putFile("/proc/partitions", openSUSEProcPartitions(), 0o444)

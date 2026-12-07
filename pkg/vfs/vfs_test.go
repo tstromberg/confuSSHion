@@ -278,3 +278,24 @@ func TestSymlinkAndAppendLimits(t *testing.T) {
 		t.Errorf("Symlink at MaxBytes error = %v, want ErrNoSpace", err)
 	}
 }
+
+func TestChownNonRootSelfAllowed(t *testing.T) {
+	b := testBase(t)
+	over := NewOverlay(nil)
+	user := &FS{Base: b, Over: over, User: "liqy", Group: "liqy"}
+	if err := user.WriteFile("/tmp/owned", []byte("hi"), 0o600, false); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := user.Chown("/tmp/owned", "liqy", "liqy"); err != nil {
+		t.Errorf("owner self-chown error = %v, want nil", err)
+	}
+	if err := user.Chown("/tmp/owned", "root", "liqy"); !errors.Is(err, ErrPerm) {
+		t.Errorf("chown to root error = %v, want ErrPerm", err)
+	}
+	if err := user.Chown("/tmp/owned", "liqy", "wheel"); !errors.Is(err, ErrPerm) {
+		t.Errorf("chown to foreign group error = %v, want ErrPerm", err)
+	}
+	if err := user.Chown("/etc/motd", "liqy", "liqy"); !errors.Is(err, ErrPerm) {
+		t.Errorf("chown on root-owned file error = %v, want ErrPerm", err)
+	}
+}

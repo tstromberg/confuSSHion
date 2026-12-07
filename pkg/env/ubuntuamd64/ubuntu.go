@@ -24,6 +24,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -188,6 +189,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		now.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (Ubuntu 24.04 bash 5.2.21-2ubuntu4).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.21", MachType: "x86_64-pc-linux-gnu"}
 }
 
 // Info implements env.Persona.

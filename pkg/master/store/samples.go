@@ -10,6 +10,11 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 )
 
+// minListedSampleSize is the smallest file, in bytes, that file listings and
+// dropped-file counts include. Smaller files are empty touches or one-line
+// echoes, not payloads.
+const minListedSampleSize = 16
+
 // ListSamples returns up to limit captured samples ordered newest first.
 func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error) {
 	return s.ListSamplesFiltered(ctx, "", "", limit, 0)
@@ -35,8 +40,8 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	}
 	offset = max(offset, 0)
 
-	var where []string
-	var args []any
+	where := []string{"sm.size >= ?"}
+	args := []any{minListedSampleSize}
 
 	switch strings.ToLower(strings.TrimSpace(outcomeFilter)) {
 	case "hostile":
@@ -128,9 +133,10 @@ func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, e
 		WHERE (? = '' OR s.sensor = ?)
 		  AND s.hostname = ?
 		  AND (? = '' OR s.env = ?)
+		  AND sm.size >= ?
 		GROUP BY sm.sha256
 		ORDER BY MAX(r.ts) DESC
-		LIMIT ?`, sensor, sensor, hostname, env, env, limit)
+		LIMIT ?`, sensor, sensor, hostname, env, env, minListedSampleSize, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list honeypot samples: %w", err)
 	}

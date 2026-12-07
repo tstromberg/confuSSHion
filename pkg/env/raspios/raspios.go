@@ -29,6 +29,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -173,6 +174,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		now.UTC().Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "192.168.1.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (Debian 12 bash 5.2.15-2).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.15", MachType: "aarch64-unknown-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -533,7 +539,7 @@ func populateAccounts(nodes map[string]*vfs.Node, now time.Time, putFile func(st
 	}
 }
 
-func (e *Env) populateProcAndSys(_ map[string]*vfs.Node, _ time.Time, putFile func(string, string, fs.FileMode)) {
+func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, _ time.Time, putFile func(string, string, fs.FileMode)) {
 	var cpu strings.Builder
 	for i := range cpuCores {
 		fmt.Fprintf(&cpu,
@@ -546,6 +552,7 @@ func (e *Env) populateProcAndSys(_ map[string]*vfs.Node, _ time.Time, putFile fu
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*3.8), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 3.8)
 	putFile("/proc/loadavg", "0.14 0.18 0.15 1/168 1204\n", 0o444)
 	putFile("/proc/meminfo",
 		fmt.Sprintf("MemTotal:        %d kB\nMemFree:         5142816 kB\nMemAvailable:    6721408 kB\n"+

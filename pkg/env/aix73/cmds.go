@@ -86,7 +86,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdPs, "/usr/bin/ps")
 	reg(e.cmdTopas, "/usr/bin/topas")
 	reg(cmdDf, "/usr/bin/df")
-	reg(cmdMount, "/usr/sbin/mount")
+	reg(e.cmdMount, "/usr/sbin/mount")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
 	reg(e.cmdRoute, "/usr/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
@@ -418,7 +418,7 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	h := unixcmd.Host{JumpIP: env.SubnetJumpIP(e.Config.IPv4, "10.60.12.2")}
-	p.Printf("%-8s pts/0       %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan 02 15:04"), h.From(p))
+	p.Printf("%-8s pts/0       %s (%s)\n", p.Sh.FS.User, p.Sh.Login.UTC().Format("Jan 02 15:04"), h.From(p))
 	return 0
 }
 
@@ -459,44 +459,57 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 			bsdAux = true
 		}
 	}
+	// STIME is the boot day for daemons and the clock time for anything
+	// started today, as AIX ps prints it.
+	now := time.Now()
+	boot, login := aixSTime(e.BootTime, now), aixSTime(p.Sh.Login, now)
 	if bsdAux {
 		p.Printf("USER         PID %%CPU %%MEM   SZ  RSS    TTY STAT    STIME  TIME COMMAND\n")
-		p.Printf("root           1  0.0  0.0 1024  980      - A      Aug 08  0:12 /etc/init\n")
-		p.Printf("root     2621620  0.0  0.0 1840 1620      - A      Aug 08  0:04 /usr/sbin/syslogd\n")
-		p.Printf("root     3408124  0.0  0.0 3420 2840      - A      Aug 08  0:08 /usr/sbin/sshd -D\n")
-		now := time.Now()
+		p.Printf("root           1  0.0  0.0 1024  980      - A    %8s  0:12 /etc/init\n", boot)
+		p.Printf("root     2621620  0.0  0.0 1840 1620      - A    %8s  0:04 /usr/sbin/syslogd\n", boot)
+		p.Printf("root     3408124  0.0  0.0 3420 2840      - A    %8s  0:08 /usr/sbin/sshd -D\n", boot)
 		ds := e.webDaemons()
 		for i := range ds {
 			d := &ds[i]
 			cpu := 100 * float64(d.CPU) / float64(max(now.Sub(d.Started), time.Second))
 			mem := 100 * float64(d.RSSKB) / (32768 * 1024)
-			p.Printf("%-8s %7d %4.1f %4.1f %d %d      - A      Aug 08 %s %s\n", d.User, d.PID, cpu, mem, d.VSZKB, d.RSSKB, psTime(d.CPU), d.Args)
+			p.Printf("%-8s %7d %4.1f %4.1f %d %d      - A    %8s %s %s\n",
+				d.User, d.PID, cpu, mem, d.VSZKB, d.RSSKB, aixSTime(d.Started, now), psTime(d.CPU), d.Args)
 		}
 		for _, vp := range shell.ListProcs(p.Sh.FS) {
-			p.Printf("%-8s %7d  0.0  0.1 4096 2048      - A      Aug 08  0:00 %s\n", vp.User, vp.PID, vp.Args)
+			p.Printf("%-8s %7d  0.0  0.1 4096 2048      - A    %8s  0:00 %s\n", vp.User, vp.PID, aixSTime(time.Unix(vp.Started, 0), now), vp.Args)
 		}
-		p.Printf("%-8s %7d  0.0  0.0 1420 1240  pts/0 A    12:00:00  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID)
+		p.Printf("%-8s %7d  0.0  0.0 1420 1240  pts/0 A    %8s  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID, login)
 		return 0
 	}
 	p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
-	p.Printf("    root        1        0   0   Aug 08      -  0:12 /etc/init\n")
-	p.Printf("    root  2621620        1   0   Aug 08      -  0:04 /usr/sbin/syslogd\n")
-	p.Printf("    root  3014880        1   0   Aug 08      -  0:02 /usr/sbin/cron\n")
-	p.Printf("    root  3408124        1   0   Aug 08      -  0:08 /usr/sbin/sshd -D\n")
+	p.Printf("    root        1        0   0 %8s      -  0:12 /etc/init\n", boot)
+	p.Printf("    root  2621620        1   0 %8s      -  0:04 /usr/sbin/syslogd\n", boot)
+	p.Printf("    root  3014880        1   0 %8s      -  0:02 /usr/sbin/cron\n", boot)
+	p.Printf("    root  3408124        1   0 %8s      -  0:08 /usr/sbin/sshd -D\n", boot)
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
-		p.Printf("%8s %8d %8d   0   Aug 08      - %s %s\n", d.User, d.PID, d.PPID, psTime(d.CPU), d.Args)
+		p.Printf("%8s %8d %8d   0 %8s      - %s %s\n", d.User, d.PID, d.PPID, aixSTime(d.Started, now), psTime(d.CPU), d.Args)
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		p.Printf("%8s %8d %8d   0   Aug 08      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, vp.Args)
+		p.Printf("%8s %8d %8d   0 %8s      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, aixSTime(time.Unix(vp.Started, 0), now), vp.Args)
 	}
-	p.Printf("%8s %8d  3408124   0 12:00:00  pts/0  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID)
+	p.Printf("%8s %8d  3408124   0 %8s  pts/0  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID, login)
 	return 0
 }
 
+// aixSTime formats a process start time as AIX ps's STIME column does: the
+// time of day within the last day, else the month and zero-padded day.
+func aixSTime(t, now time.Time) string {
+	if now.Sub(t) < 24*time.Hour {
+		return t.UTC().Format("15:04:05")
+	}
+	return t.UTC().Format("Jan 02")
+}
+
 func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
-	p.Printf("Topas Monitor for host:    %-20s %s\n", e.Config.Hostname, time.Now().UTC().Format("Mon Jan  2 15:04:05 2006"))
+	p.Printf("Topas Monitor for host:    %-20s %s\n", e.Config.Hostname, time.Now().UTC().Format("Mon Jan _2 15:04:05 2006"))
 	p.Printf("Interval:  2\n\n")
 	p.Printf("Kernel    0.4%%   |  MEMORY\n")
 	p.Printf("User      0.8%%   |  Real,MB    32768\n")

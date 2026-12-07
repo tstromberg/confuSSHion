@@ -41,7 +41,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which", "/usr/bin/which.debianutils")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+	reg(shell.DashSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -430,7 +430,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	rows = append(rows, []unixcmd.Proc{
 		{
 			PID: 1140, PPID: 812, User: p.Sh.FS.User, TTY: "?", Stat: "Ss", VSZKB: 17420, RSSKB: 9640,
-			Start: now, Cmd: "sshd", Args: sshdSessArgs,
+			Start: p.Sh.Login, Cmd: "sshd", Args: sshdSessArgs,
 		},
 	}...)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
@@ -442,7 +442,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	rows = append(rows,
 		unixcmd.Proc{
 			PID: p.Sh.PID, PPID: 1140, User: p.Sh.FS.User, TTY: sessTTY, Stat: sessStat,
-			VSZKB: 8420, RSSKB: 4120, Start: now, Cmd: "bash", Args: shellArgs,
+			VSZKB: 8420, RSSKB: 4120, Start: p.Sh.Login, Cmd: "bash", Args: shellArgs,
 		},
 		unixcmd.Proc{
 			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: sessTTY, Stat: psStat,

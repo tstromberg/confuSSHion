@@ -18,43 +18,13 @@ import (
 const hashHexLen = 12
 
 var (
-	urlRe       = regexp.MustCompile(`(?i)\b(?:https?|ftp|tftp)://[^\s'"` + "`" + `;|&<>()]+`)
-	ipv4Re      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
-	tmpFileRe   = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
-	homeDirRe   = regexp.MustCompile(`/(home|Users)/[A-Za-z0-9_.-]+`)
-	chpasswdRe  = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
-	passwdInRe  = regexp.MustCompile(`(?i)(printf\s+['"]?)([^'"|\n]+)(['"]?\s*\|\s*passwd)`)
-	passwdCmdRe = regexp.MustCompile(`((?:^|[;|&(\s])(?:(?:/usr)?/s?bin/)?passwd(?:\s+--?[A-Za-z0-9-]+)*\s+)[A-Za-z_][A-Za-z0-9_.-]*`)
-	chownRe     = regexp.MustCompile(`((?:^|[;|&(\s])(?:(?:/usr)?/s?bin/)?chown(?:\s+-[A-Za-z]+)*\s+)[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_.-]*)?`)
-	hexTokenRe  = regexp.MustCompile(`\b[0-9a-fA-F]{12,}\b`)
-	numCanaryRe = regexp.MustCompile(`\b\d{6,}\b`)
-	spaceRe     = regexp.MustCompile(`\s+`)
-
-	// reservedUserWords are short system path segments, shell keywords, or
-	// common utilities that should only be replaced in explicit user contexts
-	// (such as ~user, user:pass, user@host, /home/user, passwd, chown) rather
-	// than everywhere in a command line.
-	reservedUserWords = map[string]bool{
-		"all": true, "apt": true, "auto": true, "awk": true, "bash": true, "bin": true,
-		"boot": true, "case": true, "cat": true, "cd": true, "chmod": true, "chown": true,
-		"chpasswd": true, "cp": true, "curl": true, "dash": true, "dd": true, "default": true,
-		"dev": true, "df": true, "dir": true, "dns": true, "do": true, "done": true,
-		"du": true, "echo": true, "else": true, "env": true, "esac": true, "etc": true,
-		"exec": true, "exit": true, "export": true, "false": true, "fi": true, "find": true,
-		"for": true, "ftp": true, "gcc": true, "git": true, "grep": true, "home": true,
-		"host": true, "http": true, "https": true, "id": true, "if": true, "in": true,
-		"ip": true, "kill": true, "lib": true, "ln": true, "local": true, "localhost": true,
-		"log": true, "ls": true, "mail": true, "man": true, "mkdir": true, "mnt": true,
-		"mv": true, "nc": true, "none": true, "null": true, "opt": true, "passwd": true,
-		"php": true, "proc": true, "ps": true, "pwd": true, "rm": true, "run": true,
-		"sbin": true, "scp": true, "sed": true, "set": true, "sh": true, "srv": true,
-		"ss": true, "ssh": true, "ssl": true, "stderr": true, "stdin": true, "stdout": true,
-		"su": true, "sudo": true, "sys": true, "tar": true, "tcp": true, "tee": true,
-		"test": true, "then": true, "tls": true, "tmp": true, "top": true, "touch": true,
-		"tr": true, "true": true, "udp": true, "uname": true, "usr": true, "var": true,
-		"vi": true, "wc": true, "wget": true, "while": true, "who": true, "whoami": true,
-		"yum": true, "zero": true,
-	}
+	urlRe      = regexp.MustCompile(`(?i)\b(?:https?|ftp|tftp)://[^\s'"` + "`" + `;|&<>()]+`)
+	ipv4Re     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
+	tmpFileRe  = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
+	chpasswdRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
+	passwdInRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)([^'"|\n]+)(['"]?\s*\|\s*(?:sudo\s+)?passwd)`)
+	uuidRe     = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	spaceRe    = regexp.MustCompile(`\s+`)
 )
 
 // Result holds deterministic behavioral fingerprints extracted from a session.
@@ -143,10 +113,9 @@ func Compute(bundle *ingest.SessionBundle) Result {
 	}
 }
 
-// CanonicalizeLine strips volatile literals (URLs, IPs, temp filenames, home
-// directory/chpasswd/passwd/chown usernames, random numeric/hex canaries, and
-// chpasswd secrets) so identical bot scripts hash identically across rotating
-// C2s, accounts, and sessions.
+// CanonicalizeLine strips volatile literals (URLs, IPs, temp filenames, random
+// numeric/hex/password tokens, and chpasswd/passwd secrets) so identical bot
+// scripts hash identically across rotating C2s, accounts, and sessions.
 func CanonicalizeLine(line string) string {
 	return canonicalizeLineForUsers(line, nil)
 }
@@ -159,13 +128,10 @@ func canonicalizeLineForUsers(line string, users []string) string {
 	s = urlRe.ReplaceAllString(s, "<URL>")
 	s = chpasswdRe.ReplaceAllString(s, "${1}<USER>:<PASS>${3}")
 	s = passwdInRe.ReplaceAllString(s, "${1}<PASS>${3}")
-	s = passwdCmdRe.ReplaceAllString(s, "${1}<USER>")
-	s = chownRe.ReplaceAllString(s, "${1}<USER>")
-	s = homeDirRe.ReplaceAllString(s, "/${1}/<USER>")
 	s = tmpFileRe.ReplaceAllString(s, "/tmp/<TMPFILE>")
 	s = ipv4Re.ReplaceAllString(s, "<IP>")
-	s = hexTokenRe.ReplaceAllString(s, "<TOKEN>")
-	s = numCanaryRe.ReplaceAllString(s, "<NUM>")
+	s = replaceUUIDs(s)
+	s = replaceHexAndNumTokens(s)
 	for _, user := range users {
 		s = scrubSessionUser(s, user)
 	}
@@ -210,11 +176,6 @@ func scrubSessionUser(line, user string) string {
 	if user == "" || !strings.Contains(line, user) {
 		return line
 	}
-	// Standalone "user:secret" line (for example inside a chpasswd heredoc).
-	if strings.HasPrefix(line, user+":") && !strings.ContainsAny(line, " \t") && len(line) > len(user)+1 {
-		return "<USER>:<PASS>"
-	}
-	restricted := len(user) < 2 || reservedUserWords[strings.ToLower(user)]
 	var sb strings.Builder
 	sb.Grow(len(line))
 	pos := 0
@@ -226,7 +187,9 @@ func scrubSessionUser(line, user string) string {
 		}
 		start := pos + idx
 		end := start + len(user)
-		if shouldReplaceUserAt(line, start, end, restricted) {
+		leftOK := start == 0 || !isWordChar(line[start-1])
+		rightOK := end == len(line) || !isWordChar(line[end])
+		if leftOK && rightOK {
 			sb.WriteString(line[pos:start])
 			sb.WriteString("<USER>")
 			pos = end
@@ -238,46 +201,123 @@ func scrubSessionUser(line, user string) string {
 	return sb.String()
 }
 
-func shouldReplaceUserAt(line string, start, end int, restricted bool) bool {
-	if start > 0 && isIdentChar(line[start-1]) {
-		return false
-	}
-	if end < len(line) && isIdentChar(line[end]) {
-		return false
-	}
-	if start > 0 && line[start-1] == '.' {
-		return false
-	}
-	if start > 0 && line[start-1] == '~' {
-		return true
-	}
-	if end < len(line) && (line[end] == ':' || line[end] == '@') && (start == 0 || line[start-1] != '/') {
-		return true
-	}
-	if restricted {
-		return false
-	}
-	if isCommandVerbPos(line, start) {
-		return false
-	}
-	return true
+func isWordChar(ch byte) bool {
+	return isAlnum(ch) || ch == '_'
 }
 
-func isIdentChar(ch byte) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
+func isAlnum(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
 }
 
-func isCommandVerbPos(line string, start int) bool {
-	prefix := strings.TrimRight(line[:start], " \t")
-	if prefix == "" {
-		return true
+func replaceUUIDs(s string) string {
+	matches := uuidRe.FindAllStringIndex(s, -1)
+	if len(matches) == 0 {
+		return s
 	}
-	switch prefix[len(prefix)-1] {
-	case ';', '|', '&', '(', '`', '{':
-		return true
-	default:
-		return false
+	var sb strings.Builder
+	sb.Grow(len(s))
+	pos := 0
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if (start > 0 && isAlnum(s[start-1])) || (end < len(s) && isAlnum(s[end])) {
+			continue
+		}
+		sb.WriteString(s[pos:start])
+		sb.WriteString("<TOKEN>")
+		pos = end
 	}
+	if pos == 0 {
+		return s
+	}
+	sb.WriteString(s[pos:])
+	return sb.String()
+}
+
+// replaceHexAndNumTokens replaces alphanumeric runs (delimited by any
+// non-alphanumeric character, including '_', '-', and backslash escapes such as
+// \n/\r/\t) that look like random hex tokens/hashes, numeric canaries, or short
+// random mixed-alphanumeric passwords (8-20 chars, excluding longer blobs like
+// base64 payloads or SSH keys).
+func replaceHexAndNumTokens(line string) string {
+	skipRandomPass := strings.Contains(strings.ToLower(line), "base64")
+	var sb strings.Builder
+	pos := 0
+	for i := 0; i < len(line); {
+		if !isAlnum(line[i]) {
+			i++
+			continue
+		}
+		// Treat \n, \r, \t inside quoted shell strings (e.g. "user\nPass123")
+		// as delimiters rather than part of the following token.
+		if i > 0 && line[i-1] == '\\' && (line[i] == 'n' || line[i] == 'r' || line[i] == 't') && i+1 < len(line) && isAlnum(line[i+1]) {
+			i++
+			continue
+		}
+		start := i
+		allHex := true
+		hasDigit := false
+		hasLower := false
+		hasUpper := false
+		hasHexAlpha := false
+		transitions := 0
+		prevClass := 0
+		for i < len(line) && isAlnum(line[i]) {
+			ch := line[i]
+			var class int
+			switch {
+			case ch >= '0' && ch <= '9':
+				hasDigit = true
+				class = 1
+			case ch >= 'a' && ch <= 'z':
+				hasLower = true
+				if ch <= 'f' {
+					hasHexAlpha = true
+				} else {
+					allHex = false
+				}
+				class = 2
+			default:
+				hasUpper = true
+				if ch <= 'F' {
+					hasHexAlpha = true
+				} else {
+					allHex = false
+				}
+				class = 3
+			}
+			if prevClass != 0 && class != prevClass {
+				transitions++
+			}
+			prevClass = class
+			i++
+		}
+		tokLen := i - start
+		var repl string
+		switch {
+		case allHex && tokLen >= 12:
+			repl = "<TOKEN>"
+		case allHex && hasDigit && hasHexAlpha && tokLen >= 8:
+			repl = "<TOKEN>"
+		case allHex && hasDigit && !hasHexAlpha && tokLen >= 6:
+			repl = "<NUM>"
+		case !skipRandomPass && tokLen >= 8 && tokLen <= 20 && hasLower && hasUpper && hasDigit && transitions >= 5:
+			repl = "<TOKEN>"
+		default:
+		}
+		if repl != "" {
+			if sb.Len() == 0 {
+				sb.Grow(len(line))
+			}
+			sb.WriteString(line[pos:start])
+			sb.WriteString(repl)
+			pos = i
+		}
+	}
+	if pos == 0 {
+		return line
+	}
+	sb.WriteString(line[pos:])
+	return sb.String()
 }
 
 func collectCommands(bundle *ingest.SessionBundle) []string {

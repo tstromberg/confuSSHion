@@ -320,7 +320,7 @@ func TestBSDPS(t *testing.T) {
 		}
 	}
 	// Bare ps lists only the caller's processes on a terminal: none for an exec.
-	if out, _, _ := run(t, BSDPS(h, 32<<20, tt, procs), "ps", "ps", false); out != "PID TT STAT TIME COMMAND\n" {
+	if out, _, _ := run(t, BSDPS(h, 32<<20, tt, procs), "ps", "ps", false); out != "  PID TT STAT TIME COMMAND\n" {
 		t.Errorf("non-interactive ps = %q, want the header only", out)
 	}
 	if out, _, _ := run(t, BSDPS(h, 32<<20, tt, procs), "ps", "ps -ax", false); !strings.Contains(out, "    1 -  ILs  0:01.14 /sbin/init\n") {

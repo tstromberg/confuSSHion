@@ -22,6 +22,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -120,6 +121,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		now.UTC().Add(-5*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.88.0.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (Debian GNU/Hurd bash 5.2.32-1).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.32", MachType: "i686-pc-gnu"}
 }
 
 // Info implements env.Persona.
@@ -354,6 +360,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateConfigs(putFile)
 	populateAccounts(nodes, now, putFile)
 	e.populateProc(putFile)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.94)
 
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",

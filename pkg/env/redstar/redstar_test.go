@@ -340,9 +340,17 @@ func TestRedStarISOBinaryLayout(t *testing.T) {
 		return 127
 	}
 	for cmd, want := range map[string]string{
-		"lspci | grep VGA | cut -f5- -d ' '": "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)\n",
-		"/sbin/lspci -n":                     "1a03:2000",
-		"/usr/sbin/lsusb":                    "Bus 001",
+		"lspci | grep VGA | cut -f5- -d ' '": "Matrox Electronics Systems Ltd. MGA G200e [Pilot] ServerEngines (SEP1) (rev 02)\n",
+		"/sbin/lspci -n":                     "06:00.0 0300: 102b:0522 (rev 02)",
+		"lspci":                              "00:01.0 PCI bridge: Intel Corporation Device 0e02 (rev 04)",
+		"lspci | wc -l":                      "48\n",
+		"lspci -k | grep -c 'driver in use: ast\\|mgag200'; true": "0\n",
+		"lspci -k | grep -A1 I350 | head -n 2":                    "Kernel driver in use: igb",
+		"/usr/sbin/lsusb":                                         "Bus 001",
+		"echo $PATH":                                              "/usr/local/bin:/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/sbin:",
+		"cat /sys/class/net/eth0/address":                         "a0:36:9f:",
+		"cat /sys/class/net/eth1/operstate":                       "down\n",
+		"cat /proc/modules":                                       "dca 4772 2 ioatdma,igb, Live",
 	} {
 		out.Reset()
 		errBuf.Reset()

@@ -14,7 +14,8 @@
 
 {{/* card is one gallery tile. Takes a sessionCard. */}}
 {{define "card"}}<a class="card" href="/s/{{.ID}}">
-<div class="card-win">{{template "term" .Term}}</div>
+<div class="card-win"><div class="card-term">{{template "term" .Term}}
+{{- with .Dropped}}<span class="drop-badge {{if eq . 1}}drop-1{{else if eq . 2}}drop-2{{else}}drop-many{{end}}" title="{{.}} {{if eq . 1}}file{{else}}files{{end}} dropped">{{.}}</span>{{end}}</div></div>
 <div class="card-name"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b>{{if gt .Repeats 1}}<span class="muted">×{{.Repeats}}</span> {{end}}{{age .StartTime}}</div>
 <div class="card-line">{{with dignityQuip .PersonalityDignity}}{{.}}{{else}}{{cleanLine .PersonalityRoast}}{{end}}</div>
 <div class="card-line">{{with dignityScore .PersonalityDignity}}<b>{{.}}</b> dignity · {{end}}{{.CommandCount}} cmds · {{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</div>

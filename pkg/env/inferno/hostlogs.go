@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
 )
 
 // The host programs that look through its files: what an intruder reads to
@@ -220,8 +222,8 @@ func (h *hostProc) systemctl(args []string) int {
 			}
 			boot := h.s.env.BootTime
 			wprintf(h.out, "● %s - %s\n     Loaded: loaded (/etc/systemd/system/%s; enabled; preset: enabled)\n"+
-				"     Active: active (running) since %s; %dw %dd ago\n   Main PID: %d\n", u.name, u.desc, u.name,
-				boot.Format("Mon 2006-01-02 15:04:05 UTC"), int(time.Since(boot).Hours())/168, int(time.Since(boot).Hours())/24%7, u.pid)
+				"     Active: active (running) since %s\n   Main PID: %d\n", u.name, u.desc, u.name,
+				env.SystemdSince(boot, time.UTC), u.pid)
 			return 0
 		}
 		wprintf(h.err, "Unit %s could not be found.\n", want)

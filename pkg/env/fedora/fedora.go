@@ -25,6 +25,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -44,7 +45,7 @@ const (
 	kernelVersion   = "#1 SMP PREEMPT_DYNAMIC Fri Apr 25 14:12:08 UTC 2025"
 	kernelBuildLine = "Linux version 6.14.4-300.fc42.x86_64 (mockbuild@bkernel02.iad2.fedoraproject.org) " +
 		"(gcc (GCC) 15.0.1 20250418 (Red Hat 15.0.1-0), GNU ld version 2.44-3.fc42) " + kernelVersion
-	cpuModelName = "AMD EPYC 7313P 16-Core Processor"
+	cpuModelName = "AMD EPYC 72F3 8-Core Processor"
 	cpuCores     = 8
 	memTotalKB   = 32842640
 )
@@ -156,6 +157,11 @@ func (e *Env) LoginBanner(now time.Time) string {
 		now.Add(-3*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.42.8.2"),
 	)
+}
+
+// Bash names the GNU bash build the persona ships (Fedora 42 bash-5.2.37-1.fc42).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.37", MachType: "x86_64-redhat-linux-gnu"}
 }
 
 // Info implements env.Persona.
@@ -325,10 +331,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
 		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:02:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eno1",
-		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
+		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu", "/sys/devices/system/cpu/smt",
 		"/sys/fs", "/sys/fs/selinux",
 		"/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/mapper", "/dev/pts", "/dev/shm",
-		"/boot", "/boot/efi", "/srv",
+		"/boot", "/boot/efi", "/mnt", "/srv",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" || d == "/dev/shm" {
@@ -352,9 +358,35 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	putFile("/etc/fedora-release", "Fedora release 42 (Adams)\n")
 	putFile("/etc/redhat-release", "Fedora release 42 (Adams)\n")
-	putFile("/etc/os-release", "NAME=\"Fedora Linux\"\nVERSION=\"42 (Server Edition)\"\nID=fedora\n"+
-		"VERSION_ID=42\nPRETTY_NAME=\"Fedora Linux 42 (Server Edition)\"\n"+
-		"ANSI_COLOR=\"0;38;2;60;110;180\"\nCPE_NAME=\"cpe:/o:fedoraproject:fedora:42\"\n")
+	// Server Edition's /usr/lib/os-release, which /etc/os-release links to.
+	putFile("/usr/lib/os-release", `NAME="Fedora Linux"
+VERSION="42 (Server Edition)"
+RELEASE_TYPE=stable
+ID=fedora
+VERSION_ID=42
+VERSION_CODENAME=""
+PLATFORM_ID="platform:f42"
+PRETTY_NAME="Fedora Linux 42 (Server Edition)"
+ANSI_COLOR="0;38;2;60;110;180"
+LOGO=fedora-logo-icon
+CPE_NAME="cpe:/o:fedoraproject:fedora:42"
+DEFAULT_HOSTNAME="fedora"
+HOME_URL="https://fedoraproject.org/"
+DOCUMENTATION_URL="https://docs.fedoraproject.org/en-US/fedora/f42/system-administrators-guide/"
+SUPPORT_URL="https://ask.fedoraproject.org/"
+BUG_REPORT_URL="https://bugzilla.redhat.com/"
+REDHAT_BUGZILLA_PRODUCT="Fedora"
+REDHAT_BUGZILLA_PRODUCT_VERSION=42
+REDHAT_SUPPORT_PRODUCT="Fedora"
+REDHAT_SUPPORT_PRODUCT_VERSION=42
+SUPPORT_END=2026-05-13
+VARIANT="Server Edition"
+VARIANT_ID=server
+`)
+	nodes["/etc/os-release"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root", MTime: now,
+		Target: "../usr/lib/os-release", Size: int64(len("../usr/lib/os-release")),
+	}
 	putFile("/etc/hostname", e.Config.Hostname+"\n")
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
@@ -444,22 +476,31 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	var cpu strings.Builder
+	// An EPYC 72F3 (Milan: eight CCDs with one core each) booted with nosmt,
+	// as /proc/cpuinfo on 6.14 lays it out.
 	const amdEpycFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 " +
 		"clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc " +
-		"rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf pni pclmulqdq monitor ssse3 fma " +
-		"cx16 sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm " +
+		"rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma " +
+		"cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm " +
 		"extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext " +
 		"perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpb cat_l3 cdp_l3 hw_pstate ssbd mba " +
 		"ibrs ibpb stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a rdseed adx " +
-		"smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves clzero irperf xsaveerptr " +
-		"rdpru wbnoinvd amd_ppin arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid " +
-		"decodeassists pausefilter pfthreshold v_vmsave_vmload vgif umip pku ospke vaes vpclmulqdq rdpid"
+		"smap clflushopt clwb sha_ni xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc " +
+		"cqm_mbm_total cqm_mbm_local user_shstk clzero irperf xsaveerptr rdpru wbnoinvd amd_ppin " +
+		"brs arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists " +
+		"pausefilter pfthreshold v_vmsave_vmload vgif v_spec_ctrl umip pku ospke vaes vpclmulqdq " +
+		"rdpid overflow_recov succor smca fsrm debug_swap"
+	mhz := [cpuCores]string{"3700.000", "1796.311", "3992.540", "1500.000", "3700.000", "2193.877", "1500.000", "4011.204"}
+	var cpu strings.Builder
 	for i := range cpuCores {
 		fmt.Fprintf(&cpu, "processor\t: %d\nvendor_id\t: AuthenticAMD\ncpu family\t: 25\nmodel\t\t: 1\n"+
-			"model name\t: %s\ncpu MHz\t\t: 3000.000\ncache size\t: 512 KB\ncpu cores\t: %d\n"+
-			"flags\t\t: %s\n\n",
-			i, cpuModelName, cpuCores, amdEpycFlags)
+			"model name\t: %s\nstepping\t: 1\nmicrocode\t: 0xa0011d5\ncpu MHz\t\t: %s\ncache size\t: 512 KB\n"+
+			"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\napicid\t\t: %d\ninitial apicid\t: %d\n"+
+			"fpu\t\t: yes\nfpu_exception\t: yes\ncpuid level\t: 16\nwp\t\t: yes\nflags\t\t: %s\n"+
+			"bugs\t\t: sysret_ss_attrs spectre_v1 spectre_v2 spec_store_bypass srso\nbogomips\t: 7386.92\n"+
+			"TLB size\t: 2560 4K pages\nclflush size\t: 64\ncache_alignment\t: 64\n"+
+			"address sizes\t: 48 bits physical, 48 bits virtual\npower management: ts ttp tm hwpstate cpb eff_freq_ro [13] [14]\n\n",
+			i, cpuModelName, mhz[i], cpuCores, i*8, cpuCores, i*16, i*16, amdEpycFlags)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)
@@ -494,13 +535,72 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/class/net/eno1/address", defaultMAC+"\n", 0o444)
 	putFile("/sys/class/net/eno1/operstate", "up\n", 0o444)
 	putFile("/sys/devices/system/cpu/online", fmt.Sprintf("0-%d\n", cpuCores-1), 0o444)
-	putFile("/proc/meminfo", fmt.Sprintf(
-		"MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\n"+
-			"Buffers:          248120 kB\nCached:          4812400 kB\n"+
-			"SwapTotal:       8388604 kB\nSwapFree:        8388604 kB\n",
-		memTotalKB, 24120800, 29184200), 0o444)
+	putFile("/sys/devices/system/cpu/smt/control", "off\n", 0o644)
+	putFile("/sys/devices/system/cpu/smt/active", "0\n", 0o444)
+	// Field for field what 6.14 prints with Fedora's x86_64 config (CMA,
+	// ZSWAP, MEMORY_FAILURE, UNACCEPTED_MEMORY, THP). Cached plus
+	// SReclaimable is free(1)'s cache column; anon plus file LRUs add up.
+	putFile("/proc/meminfo", fmt.Sprintf(`MemTotal:       %8d kB
+MemFree:        24120800 kB
+MemAvailable:   29184200 kB
+Buffers:          248120 kB
+Cached:          4400040 kB
+SwapCached:            0 kB
+Active:          5247748 kB
+Inactive:        2540624 kB
+Active(anon):    2961408 kB
+Inactive(anon):   197224 kB
+Active(file):    2286340 kB
+Inactive(file):  2343400 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+SwapTotal:       8388604 kB
+SwapFree:        8388604 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:               412 kB
+Writeback:             0 kB
+AnonPages:       3140212 kB
+Mapped:           612384 kB
+Shmem:             18420 kB
+KReclaimable:     412360 kB
+Slab:             689104 kB
+SReclaimable:     412360 kB
+SUnreclaim:       276744 kB
+KernelStack:       14336 kB
+PageTables:        31244 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    24809924 kB
+Committed_AS:    6893120 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:       81236 kB
+VmallocChunk:          0 kB
+Percpu:            10752 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:    241664 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:         0 kB
+FilePmdMapped:         0 kB
+CmaTotal:              0 kB
+CmaFree:               0 kB
+Unaccepted:            0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      412516 kB
+DirectMap2M:     8853504 kB
+DirectMap1G:    24117248 kB
+`, memTotalKB), 0o444)
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*7.5), 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 7.5)
 	putFile("/proc/loadavg", "0.08 0.11 0.09 1/192 1428\n", 0o444)
 	putFile("/proc/mounts", fedoraProcMounts(), 0o444)
 	putFile("/proc/partitions", fedoraProcPartitions(), 0o444)
@@ -512,7 +612,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 			"nodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tdevpts\nnodev\tselinuxfs\nnodev\toverlay\n"+
 			"\txfs\n\text4\n\tvfat\n", 0o444)
 	putFile("/proc/cmdline",
-		"BOOT_IMAGE=(hd0,gpt2)/vmlinuz-"+kernelRelease+" root=/dev/mapper/fedora-root ro rd.lvm.lv=fedora/root rhgb quiet\n", 0o444)
+		"BOOT_IMAGE=(hd0,gpt2)/vmlinuz-"+kernelRelease+" root=/dev/mapper/fedora-root ro rd.lvm.lv=fedora/root rhgb quiet nosmt\n", 0o444)
 	putFile("/proc/modules",
 		"nvme 65536 3 - Live 0xffffffffc0420000\n"+
 			"nvme_core 225280 4 nvme, Live 0xffffffffc03d0000\n"+

@@ -168,9 +168,12 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 		switch p := part.(type) {
 		case *syntax.Lit:
 			val := p.Value
-			if i == 0 && !quoted && allowTilde && strings.HasPrefix(val, "~") {
-				if expanded, ok := e.expandTilde(val); ok {
-					e.add(expanded, true)
+			if i == 0 && !quoted && allowTilde && strings.HasPrefix(val, "~") && (strings.Contains(val, "/") || len(parts) == 1) {
+				if prefix, rest, ok := e.expandTilde(val); ok {
+					e.add(prefix, true)
+					if rest != "" {
+						e.lit(rest, false)
+					}
 					continue
 				}
 			}
@@ -228,16 +231,58 @@ func isBareAtDblQuote(parts []syntax.WordPart) bool {
 		!pe.Length && !pe.Excl && !pe.Width && pe.Index == nil && pe.Names == 0
 }
 
-func (e *expander) expandTilde(val string) (string, bool) {
+func (e *expander) expandTilde(val string) (prefix, rest string, ok bool) {
 	home := e.sh.Vars["HOME"]
-	if home == "" {
-		return "", false
-	}
 	if val == "~" {
-		return home, true
+		if home == "" {
+			return "", "", false
+		}
+		return home, "", true
 	}
-	if rest, ok := strings.CutPrefix(val, "~/"); ok {
-		return strings.TrimRight(home, "/") + "/" + rest, true
+	if after, hasSlash := strings.CutPrefix(val, "~/"); hasSlash {
+		if home == "" {
+			return "", "", false
+		}
+		return strings.TrimRight(home, "/"), "/" + after, true
+	}
+	if !strings.HasPrefix(val, "~") {
+		return "", "", false
+	}
+	user, after, hasSlash := strings.Cut(val[1:], "/")
+	if user == "" {
+		return "", "", false
+	}
+	userHome, found := e.sh.lookupUserHome(user)
+	if !found {
+		return "", "", false
+	}
+	if hasSlash {
+		return strings.TrimRight(userHome, "/"), "/" + after, true
+	}
+	return userHome, "", true
+}
+
+func (s *Shell) lookupUserHome(user string) (string, bool) {
+	if s.FS != nil {
+		for _, passwdPath := range []string{"/etc/passwd", "/boot/system/settings/etc/passwd"} {
+			raw, err := s.FS.ReadFile(passwdPath)
+			if err != nil {
+				continue
+			}
+			for line := range strings.Lines(string(raw)) {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+				fields := strings.Split(trimmed, ":")
+				if len(fields) >= 6 && fields[0] == user && fields[5] != "" {
+					return fields[5], true
+				}
+			}
+		}
+	}
+	if home := s.Vars["HOME"]; home != "" && (user == s.Vars["USER"] || (s.FS != nil && user == s.FS.User)) {
+		return home, true
 	}
 	return "", false
 }

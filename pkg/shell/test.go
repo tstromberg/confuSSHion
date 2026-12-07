@@ -21,9 +21,14 @@ func Test(_ context.Context, p *Proc) int {
 	cmdName := path.Base(p.Args[0])
 	if cmdName == "[" {
 		if len(args) == 0 || args[len(args)-1] != "]" {
-			if p.Sh.Dialect == DialectBash {
+			switch p.Sh.Dialect {
+			case DialectBash:
 				p.Warnf("[: missing `]'")
-			} else {
+			case DialectDash:
+				p.Warnf("[: missing ]")
+			case DialectAsh:
+				p.Warnf("[: missing ']'")
+			default:
 				p.Warnf("test: ] missing")
 			}
 			return 2
@@ -270,10 +275,20 @@ func (s *Shell) evalBinaryOp(lhs, op, rhs string) (bool, error) {
 	left, err1 := strconv.ParseInt(strings.TrimSpace(lhs), 10, 64)
 	right, err2 := strconv.ParseInt(strings.TrimSpace(rhs), 10, 64)
 	if err1 != nil || err2 != nil {
-		if s.Dialect == DialectBash {
-			return false, errors.New("integer expression expected")
+		bad := lhs
+		if err1 == nil {
+			bad = rhs
 		}
-		return false, errors.New("bad number")
+		switch s.Dialect {
+		case DialectBash:
+			return false, fmt.Errorf("%s: integer expression expected", bad)
+		case DialectDash:
+			return false, fmt.Errorf("Illegal number: %s", bad) //nolint:staticcheck // dash's wording
+		case DialectAsh:
+			return false, fmt.Errorf("%s: bad number", bad)
+		default:
+			return false, errors.New("bad number")
+		}
 	}
 	switch op {
 	case "-eq":

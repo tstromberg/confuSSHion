@@ -56,6 +56,7 @@ var allPersonas = []string{
 	"hurd",
 	"netlink-gpon",
 	"arcaos",
+	"wolfi",
 }
 
 // sshPersonaState holds the active OS persona and host keys for atomic
@@ -245,6 +246,8 @@ func canonicalPersona(dist string) string {
 		return "netlink-gpon"
 	case "arcaos", "os2", "os/2", "warp", "arcaos5":
 		return "arcaos"
+	case "wolfi", "wolfi-base", "chainguard":
+		return "wolfi"
 	default:
 		return dist
 	}

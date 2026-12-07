@@ -51,6 +51,42 @@ func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession in
 	return out, rows.Err()
 }
 
+// DroppedFileCounts returns, for each session in ids that wrote any, how
+// many distinct files (by SHA-256) it dropped. Files a session only read, and
+// files under minListedSampleSize bytes, are not counted.
+func (s *Store) DroppedFileCounts(ctx context.Context, ids []string) (map[string]int, error) {
+	out := make(map[string]int, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, minListedSampleSize)
+	//nolint:gosec // the IN list is built from "?" placeholders only
+	query := `
+		SELECT r.session_id, COUNT(DISTINCT r.sha256) FROM sample_refs r
+		JOIN samples sm ON sm.sha256 = r.sha256
+		WHERE r.session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
+		  AND r.op = 'write' AND sm.size >= ?
+		GROUP BY r.session_id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("dropped file counts: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("scan dropped file count: %w", err)
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 // HoneypotBanner returns the most recent login banner (MOTD) a honeypot
 // personality showed, searching its 20 most recent sessions. It returns ""
 // when none of them recorded one.

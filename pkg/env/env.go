@@ -5,8 +5,11 @@ package env
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"time"
+	_ "time/tzdata" // zones resolve the same on every host the honeypot runs on
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -94,6 +97,13 @@ type TimeZoneProvider interface {
 	TimeZone() *time.Location
 }
 
+// BashProvider is optionally implemented by personas that ship GNU bash, to
+// name the build so that bash --version, $BASH_VERSION, prompts, and error
+// formats match it.
+type BashProvider interface {
+	Bash() shell.BashInfo
+}
+
 // AccountProvisioner is optionally implemented by personas with non-POSIX user
 // databases (such as Windows 11, OpenVMS, Plan 9, and Haiku) to dynamically
 // register an authenticated unknown SSH user in the per-IP VFS overlay and
@@ -178,5 +188,97 @@ func (l *LineReader) ReadLine() (string, error) {
 				buf = append(buf, b)
 			}
 		}
+	}
+}
+
+// ProcUptime returns the content of /proc/uptime for a machine booted at boot
+// whose CPUs, all together, sit idle for idle seconds per second of uptime.
+// It is a vfs.Node Gen function, so the counters advance between reads.
+func ProcUptime(boot time.Time, idle float64) func() []byte {
+	return func() []byte {
+		up := time.Since(boot).Seconds()
+		return fmt.Appendf(nil, "%.2f %.2f\n", up, up*idle)
+	}
+}
+
+// Zone returns the IANA time zone name from the embedded tz database, or UTC
+// if there is no such zone.
+func Zone(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+// LocalZone returns the time zone p's clock is shown in, resolved as libc
+// does: $TZ, else the zone /etc/localtime links to. EL6-era systems copy
+// the zone file rather than link it, so /etc/sysconfig/clock and Debian's
+// /etc/timezone name it then. With none of these it is UTC.
+func LocalZone(p *shell.Proc) *time.Location {
+	if tz, ok := p.Env["TZ"]; ok {
+		return Zone(strings.TrimPrefix(tz, ":"))
+	}
+	fsys := p.Sh.FS
+	if n, err := fsys.Lstat("/etc/localtime"); err == nil && n.Target != "" {
+		if _, name, ok := strings.Cut(n.Target, "zoneinfo/"); ok {
+			return Zone(name)
+		}
+	}
+	if b, err := fsys.ReadFile("/etc/sysconfig/clock"); err == nil {
+		for line := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ZONE="); ok {
+				return Zone(strings.Trim(v, `"`))
+			}
+		}
+	}
+	if b, err := fsys.ReadFile("/etc/timezone"); err == nil {
+		return Zone(strings.TrimSpace(string(b)))
+	}
+	return time.UTC
+}
+
+// SystemdSince formats t as systemctl status does after "since": the local
+// timestamp, then how long ago it was as format_timestamp_relative words it.
+func SystemdSince(t time.Time, zone *time.Location) string {
+	return t.In(zone).Format("Mon 2006-01-02 15:04:05 MST") + "; " + systemdAgo(time.Since(t))
+}
+
+func systemdAgo(d time.Duration) string {
+	const (
+		day   = 24 * time.Hour
+		week  = 7 * day
+		month = 2629800 * time.Second  // 30.44 days
+		year  = 31557600 * time.Second // 365.25 days
+	)
+	unit := func(n int64, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	switch {
+	case d >= year:
+		return unit(int64(d/year), "year", "years") + " " + unit(int64(d%year/month), "month", "months") + " ago"
+	case d >= month:
+		return unit(int64(d/month), "month", "months") + " " + unit(int64(d%month/day), "day", "days") + " ago"
+	case d >= week:
+		return unit(int64(d/week), "week", "weeks") + " " + unit(int64(d%week/day), "day", "days") + " ago"
+	case d >= 2*day:
+		return fmt.Sprintf("%d days ago", d/day)
+	case d >= 25*time.Hour:
+		return fmt.Sprintf("1 day %dh ago", (d-day)/time.Hour)
+	case d >= 6*time.Hour:
+		return fmt.Sprintf("%dh ago", d/time.Hour)
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh %dmin ago", d/time.Hour, d%time.Hour/time.Minute)
+	case d >= 5*time.Minute:
+		return fmt.Sprintf("%dmin ago", d/time.Minute)
+	case d >= time.Minute:
+		return fmt.Sprintf("%dmin %ds ago", d/time.Minute, d%time.Minute/time.Second)
+	case d >= time.Second:
+		return fmt.Sprintf("%ds ago", d/time.Second)
+	default:
+		return "now"
 	}
 }

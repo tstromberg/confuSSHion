@@ -14,6 +14,11 @@ var (
 	_ env.LoginBannerProvider = (*Env)(nil)
 )
 
+// Bash names the GNU bash build the persona ships (Solaris 11.2 /usr/bin/bash, read from the installer ISO).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "4.1.11", MachType: "sparc-sun-solaris2.11", Build: "2"}
+}
+
 // Info returns immutable identity metadata and base filesystem for Solaris 11.2.
 func (e *Env) Info() env.Info {
 	return env.Info{

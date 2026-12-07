@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -60,11 +61,16 @@ func NewHostnamectlCmd(id HostIdentity) shell.Command {
 
 // CmdTimedatectl renders authentic systemd timedatectl(1) output.
 func CmdTimedatectl(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
-	p.Printf("               Local time: %s\n", now.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("           Universal time: %s\n", now.Format("Mon 2006-01-02 15:04:05 UTC"))
-	p.Printf("                 RTC time: %s\n", now.Format("Mon 2006-01-02 15:04:05"))
-	p.Printf("                Time zone: Etc/UTC (UTC, +0000)\n")
+	zone := env.LocalZone(p)
+	now := time.Now().In(zone)
+	name := zone.String()
+	if name == "UTC" {
+		name = "Etc/UTC"
+	}
+	p.Printf("               Local time: %s\n", now.Format("Mon 2006-01-02 15:04:05 MST"))
+	p.Printf("           Universal time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05 UTC"))
+	p.Printf("                 RTC time: %s\n", now.UTC().Format("Mon 2006-01-02 15:04:05"))
+	p.Printf("                Time zone: %s (%s)\n", name, now.Format("MST, -0700"))
 	p.Printf("System clock synchronized: yes\n")
 	p.Printf("              NTP service: active\n")
 	p.Printf("          RTC in local TZ: no\n")

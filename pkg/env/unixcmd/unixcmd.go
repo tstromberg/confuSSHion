@@ -71,6 +71,30 @@ type Host struct {
 	Addrs []string
 	Load  [3]float64
 	Style Style
+	Who   WhoLayout
+}
+
+// WhoLayout is which BSD who(1) a BSD or Darwin host ships.
+type WhoLayout int
+
+const (
+	// Who44BSD is 4.4BSD-Lite's who: 8-column names and no -b.
+	Who44BSD WhoLayout = iota
+	// WhoFreeBSD is FreeBSD's utmpx who, which macOS shares: 16-column
+	// names, 12-column lines and times, and a "system boot" record.
+	WhoFreeBSD
+	// WhoNetBSD is NetBSD's utmpentry who, which DragonFly shares: columns
+	// at least 8 wide, the host after a tab, and the boot record as
+	// reboot(8) writes it, user "reboot" on line "~".
+	WhoNetBSD
+)
+
+// Login returns when p's session began, in the host's zone.
+func (h *Host) Login(p *shell.Proc) time.Time {
+	if p.Sh.Login.IsZero() {
+		return h.Now()
+	}
+	return p.Sh.Login.In(h.zone())
 }
 
 // Now returns the current time in the host's zone.

@@ -25,13 +25,13 @@ const (
 // whose decorations it borrows; static/style.css draws one chrome per family
 // and colors it per skin.
 var osTermFamilies = map[string]string{
-	"solaris": "cde", "aix": "cde", "hpux": "cde", "unixware": "cde", "openbsd": "cde",
+	"solaris": "cde", "aix": "cde", "hpux": "cde", "unixware": "cde", "openbsd": "cde", "ultrix": "cde",
 	"irix":    "sgi",
 	"freebsd": "twm", "netbsd": "twm",
 	"dragonflybsd": "xterm", "hurd": "xterm",
 	"inferno": "inferno",
 	"plan9":   "rio",
-	"ultrix":  "crt", "vms": "crt", "unicos": "crt",
+	"vms":     "crt", "unicos": "crt",
 	"haiku": "tab", "beos": "tab",
 	"windows": "wt",
 	"winnt":   "win32",
@@ -73,7 +73,8 @@ type termView struct {
 type sessionCard struct {
 	*store.Session
 
-	Term termView
+	Term    termView
+	Dropped int // distinct files the session wrote
 }
 
 func osTermFamily(skin string) string {
@@ -315,9 +316,13 @@ func (s *Server) cards(ctx context.Context, sessions []*store.Session) []session
 	if err != nil {
 		klog.Warningf("session previews for %d sessions: %v", len(ids), err)
 	}
+	dropped, err := s.store.DroppedFileCounts(ctx, ids)
+	if err != nil {
+		klog.Warningf("dropped file counts for %d sessions: %v", len(ids), err)
+	}
 	out := make([]sessionCard, 0, len(sessions))
 	for _, sess := range sessions {
-		out = append(out, sessionCard{Session: sess, Term: thumbTerm(sess, previews[sess.ID])})
+		out = append(out, sessionCard{Session: sess, Term: thumbTerm(sess, previews[sess.ID]), Dropped: dropped[sess.ID]})
 	}
 	return out
 }

@@ -3,6 +3,8 @@ package workstation
 import (
 	"encoding/binary"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
 func macho(cpu uint32, big, wide bool) []byte {
@@ -40,6 +42,7 @@ func userFile(p, text string, age int) File {
 func MacOS() Profile {
 	return Profile{
 		Name:     "macos",
+		Bash:     shell.BashInfo{Version: "3.2.57", MachType: "x86_64-apple-darwin21"},
 		Display:  "macOS Monterey 12.7.6 (21H1320), Mac mini (Late 2012)",
 		Hostname: "studio-mini",
 		Domain:   "studio.lan",

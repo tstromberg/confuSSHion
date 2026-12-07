@@ -45,8 +45,10 @@ func run(t *testing.T, e *workstation.Env, user, cmd string) (output string, cod
 	t.Helper()
 	u, _ := e.LookupPersonaUser(user)
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: user, Group: u.Group}
-	sh := shell.New(fsys, 1200, u.Home, e.InitialEnv(user))
+	initEnv := e.InitialEnv(user)
+	sh := shell.New(fsys, 1200, u.Home, initEnv)
 	sh.Cmds = e.Commands()
+	sh.SetBash(e.Bash(), initEnv["SHELL"])
 	var out bytes.Buffer
 	sh.Stdin = strings.NewReader("")
 	sh.Stdout, sh.Stderr = &out, &out
@@ -263,6 +265,20 @@ func TestHostOverridesAndInputIsolation(t *testing.T) {
 		if code != 0 || !strings.Contains(out, tc.want) {
 			t.Errorf("%s: %d %q", tc.cmd, code, out)
 		}
+	}
+}
+
+func TestWorkstationSu(t *testing.T) {
+	for _, e := range profiles(t) {
+		t.Run(e.Info().Name, func(t *testing.T) {
+			want := "su: Sorry"
+			if e.Profile.Name == "macos" {
+				want = "su: Authentication failed"
+			}
+			if out, code := run(t, e, e.Profile.User, "su"); code != 1 || !strings.Contains(out, want) {
+				t.Errorf("su: code=%d out=%q, want code=1 and %q", code, out, want)
+			}
+		})
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -116,6 +117,11 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+// Bash names the GNU bash build the persona ships (the base-system bash of AIX 7.3).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.1.16", MachType: "powerpc-ibm-aix7.3.0.0"}
 }
 
 // Info implements env.Persona.

@@ -114,7 +114,7 @@ func (e *Env) allProcesses(p *shell.Proc) []Process {
 	}
 	out = append(out,
 		Process{
-			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: now,
+			PID: p.Sh.PID, PPID: 446, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
 			VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash",
 		},
 		Process{
@@ -197,6 +197,7 @@ func cmdChroot(ctx context.Context, p *shell.Proc) int {
 	}
 	sub := shell.New(p.Sh.FS, p.PID, "/", p.Env)
 	sub.Cmds, sub.Unknown, sub.OnUnsupported = p.Sh.Cmds, p.Sh.Unknown, p.Sh.OnUnsupported
+	sub.Bash = p.Sh.Bash
 	sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
 	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
@@ -285,7 +286,7 @@ func cmdLsattr(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	t1 := time.Now().UTC().Add(-27 * time.Hour)
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.24.6.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jumpIP, time.Now().UTC().Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jumpIP, p.Sh.Login.UTC().Format("Mon Jan _2 15:04"))
 	p.Printf("%-8s pts/0        %-16s %s - %s  (00:18)\n", "ops", jumpIP, t1.Format("Mon Jan _2 15:04"), t1.Add(18*time.Minute).Format("15:04"))
 	p.Printf("reboot   system boot  %-16s %s   still running\n\n", kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"))
 	p.Printf("wtmp begins %s\n", e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
@@ -473,7 +474,7 @@ func (e *Env) systemctlStatus(proc *shell.Proc, targets []string) int {
 		}
 		proc.Printf("● %s - %s\n", u.Name, u.Description)
 		proc.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
-		proc.Printf("     Active: active (%s) since %s UTC\n", u.Sub, u.Since.Format("Mon 2006-01-02 15:04:05"))
+		proc.Printf("     Active: active (%s) since %s\n", u.Sub, env.SystemdSince(u.Since, env.LocalZone(proc)))
 		if u.MainPID > 0 {
 			proc.Printf("   Main PID: %d\n", u.MainPID)
 		}
@@ -1032,7 +1033,8 @@ func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
 	type formattedRow struct {
 		mode, links, owner, group, size, mtime, disp string
 	}
-	now := time.Now().UTC()
+	zone := env.LocalZone(p)
+	now := time.Now().In(zone)
 	rows := make([]formattedRow, len(items))
 	var wLinks, wOwner, wGroup, wSize int
 	for i := range items {
@@ -1065,7 +1067,7 @@ func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
 			owner: owner,
 			group: group,
 			size:  sizeStr,
-			mtime: formatLsTime(it.node.MTime, now),
+			mtime: formatLsTime(it.node.MTime.In(zone), now),
 			disp:  disp,
 		}
 		wLinks = max(wLinks, len(linksStr))

@@ -143,6 +143,17 @@ main { display: block; }
 .card { display: block; min-width: 0; text-decoration: none; }
 .card-link { display: block; min-width: 0; text-decoration: none; color: inherit; }
 .card-win { min-height: 186px; display: flex; flex-direction: column; justify-content: flex-end; }
+.card-term { position: relative; }
+/* How many files the session dropped, on the window's upper right corner. */
+.drop-badge {
+  position: absolute; top: -9px; right: -9px; z-index: 2;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  font: 700 12px/22px system-ui, sans-serif; text-align: center; color: #fff;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.drop-1 { background: #1b6b34; }
+.drop-2 { background: #f2c200; color: #15171a; }
+.drop-many { background: #c62828; }
 .card-name { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .card-name > b { flex: 1; min-width: 0; font-size: 14px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: underline; }
@@ -330,7 +341,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .term-full .tl-cmd { margin-top: 2px; }
 .term-live .term-screen { height: 70vh; }
 
-/* --- family: cde (Motif/CDE: Solaris, AIX, HP-UX, IRIX, OpenBSD fvwm) --- */
+/* --- family: cde (Motif/CDE: Solaris, AIX, HP-UX, UnixWare, ULTRIX mwm, OpenBSD fvwm) --- */
 .term-cde { --fp: 4px; --tf: #fff; }
 .term-cde .term-bar { height: 18px; margin-bottom: 2px; font: 700 11px/18px Helvetica, Arial, sans-serif; color: var(--tf); }
 .term-cde .term-bar > span { box-shadow: var(--bv); height: 18px; }
@@ -667,11 +678,16 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="irix"] {
   --bg: #000040;
 }
+/* OpenBSD: xenodm with no ~/.xsession runs xterm and fvwm, whose system
+   .fvwmrc draws the focused window "HilightColor #bebebe blue" with a 7px
+   border and a Times Bold title; xterm keeps its defaults. */
 [data-os-term="openbsd"] {
-  --fb: #c06077; --bv: inset 1px 1px 0 #e6a9b7, inset -1px -1px 0 #6b2f3c; --tf: #000;
-  --bg: #fff; --pc: #000; --cm: #000; --out: #555; --er: #b00020;
-  --ff: "Cousine", monospace; --fz: 0.96;
+  --fb: #0000ff; --bv: inset 1px 1px 0 #6a6aff, inset -1px -1px 0 #000080; --tf: #bebebe; --fp: 7px;
+  --bg: #fff; --pc: #000; --cm: #000; --out: #000; --er: #000;
+  --ff: "X11 Fixed 7x13", monospace; --fz: 1;
 }
+[data-os-term="openbsd"] .term-bar { font-family: "Times New Roman", Times, serif; }
+[data-os-term="openbsd"] .tl-cmd { font-weight: 400; }
 
 /* twm / xterm */
 /* FreeBSD: Xorg's stock system.twmrc (BorderColor slategrey, Title
@@ -679,18 +695,34 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
    bold input or colored stderr. */
 [data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #d9d9d9; --out: #000; --er: #000; --ff: "X11 Fixed 7x13", monospace; --fz: 1; }
 [data-os-term="freebsd"] .tl-cmd { font-weight: 400; }
-[data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
+/* NetBSD: startx and xdm run uxterm under ctwm. system.ctwmrc: lavender
+   titles with black text, firebrick borders; the session's resources make
+   xterm grey90 on black in misc-fixed. */
+[data-os-term="netbsd"] {
+  --bc: #b22222; --tb: #e6e6fa; --tf: #000;
+  --bg: #000; --pc: #e5e5e5; --cm: #e5e5e5; --out: #e5e5e5; --er: #e5e5e5; --ff: "X11 Fixed 7x13", monospace; --fz: 1;
+}
+[data-os-term="netbsd"] .tl-cmd { font-weight: 400; }
 [data-os-term="dragonflybsd"] { --fz: 1; }
 
 /* glass terminals */
-[data-os-term="ultrix"] { --bg: #140c00; --pc: #d99000; --cm: #ffd98a; --out: #e09a00; --er: #ff8a5c; --ts: 0 0 5px rgba(255, 176, 0, 0.4); }
+/* ULTRIX 4.5: dxsession starts dxterm under mwm. dxterm defaults to light text
+   on dark (screenMode), the DEC Terminal 14 font (X11 Fixed stands in), no
+   status line or scroll bars. mwm's colors depend on the visual; grey here. */
+[data-os-term="ultrix"] {
+  --fb: #a8a8a8; --bv: inset 1px 1px 0 #e0e0e0, inset -1px -1px 0 #4a4a4a; --mb: #c4c4c4; --tf: #000;
+  --bg: #000; --pc: #fff; --cm: #fff; --out: #fff; --er: #fff;
+  --ff: "X11 Fixed 7x13", monospace; --fz: 1;
+}
+[data-os-term="ultrix"] .tl-cmd { font-weight: 400; }
 [data-os-term="vms"] { --bg: #001408; --pc: #22c55e; --cm: #b8ffcc; --out: #33dd66; --er: #ffd166; --ts: 0 0 5px rgba(51, 255, 102, 0.35); }
 [data-os-term="unicos"] { --bg: #0a0d14; --pc: #9fb4d8; --cm: #f2f6ff; --out: #c7d3ea; --er: #ff9b8a; --ts: 0 0 5px rgba(200, 220, 255, 0.3); --fb: #2d3036; --fs: inset 0 -3px 0 #1d1f23, inset 0 1px 0 #4a4e57; }
 [data-os-term="unicos"] .term-foot { color: #9aa3b2; }
 [data-os-term="hurd"] { --fz: 1; }
 
 /* tabs */
-[data-os-term="haiku"] { --sbg: #d0d0d0; --sth: #ececec; --sbd: #8a8a8a; }
+[data-os-term="haiku"] { --sbg: #d0d0d0; --sth: #ececec; --sbd: #8a8a8a; --out: #000; --er: #000; } /* Terminal's default: black on white */
+[data-os-term="haiku"] .tl-cmd { font-weight: 400; }
 [data-os-term="beos"] { --bg: #fff; --sbg: #c8c8c8; --sth: #e4e4e4; --sbd: #808080; }
 
 /* Windows, OS/2 */
@@ -702,7 +734,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 
 /* GNOME and friends */
 [data-os-term="ubuntu"] {
-  --bg: #300a24; --pc: #8ae234; --cm: #fff; --out: #d5c3d0; --er: #ff9a9a;
+  --bg: #300a24; --pc: #26a269; --cm: #fff; --out: #fff; --er: #fff; /* Yaru bg, GNOME palette, bold-is-bright off */
   --tb: #2c2c2c; --tf: #fff; --cb: #454545; --fbd: 1px solid #1b1b1b; --fr: 8px 8px 0 0;
   --ff: "Ubuntu Sans Mono", "Ubuntu Mono", monospace; --fz: 1.06; --uf: "Ubuntu", system-ui, sans-serif;
 }
@@ -710,11 +742,14 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
   display: flex; width: 16px; height: 16px; border-radius: 50%; background: var(--cb);
   align-items: center; justify-content: center; font: 400 11px/1 sans-serif;
 }
-[data-os-term="fedora"] { --bg: #1d1d20; --pc: #fff; --cm: #fff; --out: #a9a9b0; --er: #ff7b63; --tb: #2e2e32; --cb: #46464b; --fz: 1.02; }
+/* Ptyxis's GNOME palette (dark variant). */
+[data-os-term="fedora"] { --bg: #1d1d20; --pc: #cfcfcf; --cm: #cfcfcf; --out: #cfcfcf; --er: #cfcfcf; --tb: #2e2e32; --cb: #46464b; --fz: 1.02; }
 [data-os-term="debian"] { --bg: #fff; --pc: #000; --cm: #000; --out: #5e5c64; --er: #c01c28; --tb: #ebebeb; --tf: #2e3436; --cb: #d5d5d5; --fbd: 1px solid #c0bfbc; --fz: 1.02; }
-[data-os-term="raspios"] { --bg: #1e1e1e; --pc: #73d216; --cm: #f2f2f2; --out: #cccccc; --er: #ff6b7a; --tb: #363636; --tf: #f2f2f2; --cb: #525252; --mb: #e6e6e6; --mf: #222; --fz: 1.02; }
+/* Raspberry Pi LXTerminal: VGA palette, boldbright on, so the bold prompt is bright green. */
+[data-os-term="raspios"] { --bg: #000; --pc: #55ff55; --cm: #aaa; --out: #aaa; --er: #aaa; --tb: #363636; --tf: #f2f2f2; --cb: #525252; --mb: #e6e6e6; --mf: #222; --fz: 1.02; }
 [data-os-term="openeuler"] { --bg: #0b1a2b; --pc: #5ab0ff; --cm: #fff; --out: #b8c7d9; --er: #ff8a80; --tb: #13263d; --cb: #22395a; --fbd: 1px solid #0a1524; --fz: 1.02; }
-[data-os-term="almalinux"] { --bg: #101418; --pc: #ffcb45; --cm: #fff; --out: #b5bec8; --er: #ff7b63; --tb: #22272e; --cb: #39414c; --fz: 1.02; }
+/* RHEL 9 gnome-terminal: theme-variant dark with theme colors (Adwaita-dark, approximate). */
+[data-os-term="almalinux"] { --bg: #2d2d2d; --pc: #eeeeec; --cm: #eeeeec; --out: #eeeeec; --er: #eeeeec; --tb: #303030; --cb: #444; --fz: 1.02; }
 [data-os-term="rhel"] { --bg: #151515; --pc: #ee0000; --cm: #fff; --out: #c7c7c7; --er: #ff8a80; --tb: #2b2b2b; --cb: #444; --mb: #f0f0f0; --fz: 1.02; }
 [data-os-term="wolfi"] { --bg: #0d0b1f; --pc: #b49cff; --cm: #fff; --out: #bdb6d9; --er: #ff7b9c; --tb: #1a1733; --cb: #2d2950; --fz: 1.02; }
 [data-os-term="linux"] { --fz: 1.02; }
@@ -731,7 +766,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="redstar"] .tb-b { order: -2; background: #febc2e; }
 [data-os-term="redstar"] .tb-c { background: #28c840; }
 [data-os-term="redstar"] .tb::before { content: none; }
-[data-os-term="opensuse"] { --bg: #232627; --pc: #73ba25; --cm: #fcfcfc; --out: #c4c9cc; --er: #ed1515; --tb: #dee0e2; --tf: #232627; --cb: transparent; --mb: #eff0f1; --mf: #232627; --fbd: 1px solid #a7aaad; --ff: "Noto Sans Mono", monospace; --fz: 0.96; }
+[data-os-term="opensuse"] { --bg: #232627; --pc: #fcfcfc; --cm: #fcfcfc; --out: #fcfcfc; --er: #ed1515; --tb: #dee0e2; --tf: #232627; --cb: transparent; --mb: #eff0f1; --mf: #232627; --fbd: 1px solid #a7aaad; --ff: "Noto Sans Mono", monospace; --fz: 0.96; }
 
 /* the rest */
 [data-os-term="gentoo"] { --bg: #1c1c1c; --pc: #9b8fdb; --cm: #fff; --out: #c5c5c5; --er: #ff6e67; }
@@ -741,5 +776,8 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="nextstep"] { --bg: #fff; }
 [data-os-term="rhapsody"] { --bg: #fff; }
 [data-os-term="macos"] { --bg: #fff; }
-[data-os-term="plan9"] { --bg: #fff; }
-[data-os-term="inferno"] { --tb: #2c3e8c; --bg: #fffff4; }
+[data-os-term="plan9"] { --bg: #fff; --out: #000; --er: #000; } /* rio: black on white, 4px DGreygreen border */
+[data-os-term="plan9"] .tl-cmd { font-weight: 400; }
+/* Inferno: titlebar.b draws a white title on blue when focused; wm/sh's text
+   widget is white. */
+[data-os-term="inferno"] { --tb: #0000ff; --bg: #fff; }

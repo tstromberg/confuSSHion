@@ -236,6 +236,8 @@ type grepOpts struct {
 	fixed      bool
 	recursive  bool
 	maxCount   int
+	before     int // -B: lines of leading context
+	after      int // -A: lines of trailing context
 }
 
 func cmdGrep(ctx context.Context, p *shell.Proc) int  { return runGrep(ctx, p, false) }
@@ -370,6 +372,28 @@ func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, 
 				idx++
 				*patterns = append(*patterns, args[idx])
 			}
+		case 'A', 'B', 'C':
+			n := 0
+			if j+1 < len(flags) {
+				n, _ = strconv.Atoi(flags[j+1:]) //nolint:errcheck // GNU grep treats a bad count as 0 here
+			} else if idx+1 < len(args) {
+				idx++
+				n, _ = strconv.Atoi(args[idx]) //nolint:errcheck // as above
+			}
+			setGrepContext(opts, flags[j], n)
+			return idx
+		case '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+			// GNU grep: -NUM is -C NUM.
+			end := j
+			for end < len(flags) && flags[end] >= '0' && flags[end] <= '9' {
+				end++
+			}
+			n, _ := strconv.Atoi(flags[j:end]) //nolint:errcheck // digits only
+			setGrepContext(opts, 'C', n)
+			if end == len(flags) {
+				return idx
+			}
+			return parseGrepFlagCluster(flags[end:], args, idx, opts, patterns)
 		case 'm':
 			if j+1 < len(flags) {
 				if n, err := strconv.Atoi(flags[j+1:]); err == nil {
@@ -435,9 +459,31 @@ func parseGrepLongFlag(arg string, args []string, idx int, opts *grepOpts, patte
 		if n, err := strconv.Atoi(args[idx]); err == nil {
 			opts.maxCount = n
 		}
+	case strings.HasPrefix(arg, "--after-context"), strings.HasPrefix(arg, "--before-context"), strings.HasPrefix(arg, "--context"):
+		name, val, hasVal := strings.Cut(arg, "=")
+		if !hasVal && idx+1 < len(args) {
+			idx++
+			val = args[idx]
+		}
+		n, _ := strconv.Atoi(val) //nolint:errcheck // a bad count is 0
+		setGrepContext(opts, map[string]byte{"--after-context": 'A', "--before-context": 'B', "--context": 'C'}[name], n)
 	default:
 	}
 	return idx
+}
+
+// setGrepContext records an -A, -B, or -C count; a later flag overrides an
+// earlier one for the same side, as in GNU grep.
+func setGrepContext(opts *grepOpts, flag byte, n int) {
+	switch flag {
+	case 'A':
+		opts.after = n
+	case 'B':
+		opts.before = n
+	case 'C':
+		opts.after, opts.before = n, n
+	default:
+	}
 }
 
 func compileGrepRegex(patterns []string, opts grepOpts) (*regexp.Regexp, error) {
@@ -497,31 +543,51 @@ func grepFile(p *shell.Proc, name string, data []byte, re *regexp.Regexp, opts g
 	if len(data) == 0 {
 		lines = nil
 	}
+	showContext := (opts.before > 0 || opts.after > 0) && !opts.countOnly && !opts.filesNo && !opts.onlyMatch
 	count := 0
+	printed := -1  // index of the last line printed, for context
+	afterLeft := 0 // trailing context lines still owed
 	for idx, line := range lines {
 		ok := re.MatchString(line)
 		if opts.invert {
 			ok = !ok
 		}
-		if !ok {
-			continue
-		}
-		count++
-		if opts.quiet {
-			return true
-		}
-		if opts.filesMatch {
-			p.Printf("%s\n", name)
-			return true
-		}
-		if !opts.countOnly && !opts.filesNo {
+		if ok && (opts.maxCount <= 0 || count < opts.maxCount) {
+			count++
+			if opts.quiet {
+				return true
+			}
+			if opts.filesMatch {
+				p.Printf("%s\n", name)
+				return true
+			}
+			if opts.countOnly || opts.filesNo {
+				continue
+			}
+			if showContext {
+				first := max(idx-opts.before, printed+1)
+				if printed >= 0 && first > printed+1 {
+					p.Printf("--\n")
+				}
+				for c := first; c < idx; c++ {
+					printGrepLine(p, name, c+1, lines[c], showName, opts.lineNum, '-')
+				}
+			}
 			if opts.onlyMatch && !opts.invert {
 				for _, m := range re.FindAllString(line, -1) {
-					printGrepLine(p, name, idx+1, m, showName, opts.lineNum)
+					printGrepLine(p, name, idx+1, m, showName, opts.lineNum, ':')
 				}
 			} else {
-				printGrepLine(p, name, idx+1, line, showName, opts.lineNum)
+				printGrepLine(p, name, idx+1, line, showName, opts.lineNum, ':')
 			}
+			printed, afterLeft = idx, opts.after
+			continue
+		}
+		if showContext && afterLeft > 0 {
+			printGrepLine(p, name, idx+1, line, showName, opts.lineNum, '-')
+			printed = idx
+			afterLeft--
+			continue
 		}
 		if opts.maxCount > 0 && count >= opts.maxCount {
 			break
@@ -540,12 +606,14 @@ func grepFile(p *shell.Proc, name string, data []byte, re *regexp.Regexp, opts g
 	return count > 0
 }
 
-func printGrepLine(p *shell.Proc, name string, lineNum int, text string, showName, showNum bool) {
+// printGrepLine prints one output line: sep is ':' after a match and '-'
+// after a context line, as GNU grep separates the name and number.
+func printGrepLine(p *shell.Proc, name string, lineNum int, text string, showName, showNum bool, sep byte) {
 	if showName {
-		p.Printf("%s:", name)
+		p.Printf("%s%c", name, sep)
 	}
 	if showNum {
-		p.Printf("%d:", lineNum)
+		p.Printf("%d%c", lineNum, sep)
 	}
 	p.Printf("%s\n", text)
 }

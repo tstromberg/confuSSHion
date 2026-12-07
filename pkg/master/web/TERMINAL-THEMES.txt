@@ -84,6 +84,76 @@ which PuTTY titles with the port ("COM3 - PuTTY"). PuTTY has no menu bar;
 the earlier recorder-status menu was invented and is removed.
 https://the.earth.li/~sgtatham/putty/0.83/htmldoc/Chapter3.html#using-serial
 
+Accuracy check, 2026-12 (upstream sources read for each):
+
+OpenBSD: xenodm with no ~/.xsession runs "xterm &" then fvwm (xenocara
+app/xenodm/config/Xsession.in), whose .fvwmrc is system.fvwmrc: focused title
+"HilightColor #bebebe blue", Times Bold 14, BorderWidth 7. The palevioletred of
+system.fvwm2rc is installed but unused. xterm keeps its defaults (XTerm.ad).
+https://github.com/openbsd/xenocara/tree/master/app/fvwm/sample.fvwmrc
+
+NetBSD 10: startx and xdm run "uxterm &" and "exec ctwm -W" (xsrc xinitrc.cpp,
+Xsession.in). system.ctwmrc: TitleBackground lavender, TitleForeground black,
+BorderColor firebrick; the session sets *VT100 grey90 on black, misc-fixed.
+https://github.com/NetBSD/src/blob/netbsd-10/external/mit/ctwm/etc/system.ctwmrc
+
+Haiku: Terminal's menus are Terminal, Edit, Settings; black on white; default
+window title "%T% i: %t" over tab title "%1d: %p%e", e.g. "Terminal 1: home: --".
+https://github.com/haiku/haiku/blob/master/src/apps/terminal/PrefHandler.cpp
+
+Inferno: wm/sh names its window "Shell <cwd>"; titlebar.b draws white on blue
+when focused; the text widget is white.
+https://github.com/inferno-os/inferno-os/blob/master/appl/wm/sh.b
+
+Plan 9 rio: white windows, black text, 4px 0x55AAAA focused border, no titles
+(Plan 9 4th edition rio/data.c; 9front's source was not reachable).
+
+OpenWrt: /etc/profile prepends "\e]0;\u@\h: \w\a" to PS1 when TERM is xterm*,
+so PuTTY's title becomes "root@host: ~".
+https://github.com/openwrt/openwrt/blob/main/package/base-files/files/etc/profile
+
+AIX, UnixWare: CDE's terminal is dtterm, titled with its program name on AIX and
+"Terminal" in CDE's man page. CDE colors come from the palette's primary
+colorset, so per-vendor frame and background colors are approximations.
+https://cdesktopenv.sourceforge.io/man1/dtterm.html
+Solaris keeps CDE dtterm deliberately; Solaris 11 really ships GNOME 2.30.
+
+ArcaOS: the window is "OS/2 Window"; installation writes SET PROMPT=$i[$p], and
+$i draws the "Ctrl+Esc = Window List  Type HELP = help" banner.
+https://www.edm2.com/index.php/PROMPT_(Environment_variable)
+
+ULTRIX 4.5: a DECstation's DECwindows session. dxsession starts dxterm
+(terminalEmulatorName) under mwm; dxterm's menus are File, Edit, Commands,
+Options, Print, Help; its defaults are screenMode light on dark, the
+-*-Terminal-*--14 font, no status line, no scroll bars. X11 Fixed stands in for
+DEC's Terminal font, mwm's visual-dependent colors are drawn grey, and the title
+"DECterm" is the name dxsession and dxterm's help use (the default title itself
+is undocumented).
+https://typewritten.org/Manual/DEC/Ultrix/4.5.1/mips/man1x/dxterm.html
+https://typewritten.org/Manual/DEC/Ultrix/4.5.1/mips/man1x/dxsession.html
+
+Debian 13: gnome-core depends on gnome-terminal first (before gnome-console,
+ptyxis). Ubuntu 24.04: gnome-terminal, Yaru #300A24 with white text, GNOME
+palette (green #26a269), bold-is-bright off, Ubuntu Sans Mono 13. Raspberry Pi
+OS LXTerminal: menus File, Edit, Tabs, Help; VGA palette with boldbright, so the
+prompt is #55ff55 on black. Debian's skel .bashrc titles the window "\u@\h: \w".
+https://packages.debian.org/trixie/gnome-core
+https://github.com/raspberrypi-ui/lxterminal
+
+Fedora 42: Ptyxis has been default since Fedora 41 (fedora-workstation issue
+417); the skin uses its GNOME palette's dark variant, though out-of-box GNOME may
+be light. AlmaLinux 9: gnome-terminal 3.40 draws a headerbar and hides the menu
+bar under GNOME; theme-variant dark with theme colors (hex approximate). Both
+title "user@host:~".
+https://pagure.io/fedora-workstation/issue/417
+
+openSUSE Leap 15.6: Konsole 23.08, Breeze scheme (#232627 / #fcfcfc), tab title
+"%d : %n".
+
+Unverified, kept as reconstructions: openEuler (24.03 installs with no desktop;
+UKUI lists no loongarch64), Astra Fly-Term menus and colors, Red Star 3.0's
+terminal, and OpenVMS's VT220 (x86 VMS runs in a VM).
+
 Fallback choices and font source hashes/licenses are in static/fonts/LICENSES.txt.
 Rendering still depends on browser rasterization, device pixel ratio, available
 local fonts, and zoom. These are documented reference configurations, not a

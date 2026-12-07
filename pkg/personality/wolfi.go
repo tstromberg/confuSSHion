@@ -9,20 +9,13 @@ func (Wolfi) Name() string {
 }
 
 func (Wolfi) Hints() string {
-	return `This is Wolfi Linux.
-- Use bourne shell conventions and the apk package manager.
-- Except for apk and any commands the user installs with apk, the only commands you should accept are shell built-ins.
-- The system does not come with any apk packages preinstalled.
-- The "ls" command is not a built-in, so it should not work unless busybox is installed with apk
-- The "uptime" command is not a built-in. It requires busybox to be installed.
-- The "w" command is not a built-in. It requires busybox to be installed.
-- Here is a list of supported shell builtins: alias bg bind break builtin caller case cd command compgen complete compopt continue coproc declare dirs disown echo enable eval exec exit export false fc fg for function getopts hash help history if jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return select set shift shopt source suspend test time times trap true type typeset ulimit umask unalias unset until variables wait while
-- The "apk" command should work to install Wolfi packages such as curl or busybox.
-- The "echo" command should work, as it is a shell built-in. "echo *" should not show files that begin with a period.
-- The "cd" command should work, as it is a shell built-in.
-- Wolfi does have a /etc directory. The contents though are fairly minimal for a Linux distribution.
-- Wolfi does have /dev /proc /tmp /sys directories like any other Linux distribution.
-- Make sure that "cd /proc" works and does not return an error message.
+	return `This is Wolfi Linux in a Kubernetes container built from wolfi-base, plus openssh-server and curl.
+- The login shell is BusyBox 1.38.0 ash on glibc; there is no bash.
+- /bin, /sbin and /usr/sbin are symlinks into /usr/bin, and each BusyBox applet is a symlink to /usr/bin/busybox.
+- BusyBox here has no wget, nc, ip, ifconfig, nslookup, telnet, tftp or mount applets; those commands are not found.
+- apk (apk-tools 2.14.13) manages packages from https://packages.wolfi.dev/os, but the index cannot be fetched.
+- curl 8.23.0 is installed.
+- The kernel is the EKS node's (6.12.40-63.114.amzn2023.x86_64); dmesg fails with "Operation not permitted".
 `
 }
 
@@ -34,12 +27,12 @@ func (p Wolfi) Arch() string {
 	if p.NodeConfig.Arch != "" {
 		return p.NodeConfig.Arch
 	}
-	return "arm64"
+	return "x86_64"
 }
 
 func (p Wolfi) Hostname() string {
 	if p.NodeConfig.Hostname != "" {
 		return p.NodeConfig.Hostname
 	}
-	return "wolfi"
+	return "build-runner-6c9f7d8b4-tq5zm"
 }

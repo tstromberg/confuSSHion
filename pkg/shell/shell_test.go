@@ -92,7 +92,7 @@ func TestRunBash(t *testing.T) {
 		{"arith cmd", `x=0; (( x++ )); echo $?; (( x == 1 )) && echo ok`, "1\nok\n", "", 0},
 		{"c style for", `for ((i=0; i<4; i++)); do echo -n $i; done; echo`, "0123\n", "", 0},
 		{"negation", `! true; echo $?; ! false; echo $?`, "1\n0\n", "", 0},
-		{"status not found", `true; echo $?; nosuch; echo $?`, "0\n127\n", "bash: nosuch: command not found\n", 0},
+		{"status not found", `true; echo $?; nosuch; echo $?`, "0\n127\n", "bash: line 1: nosuch: command not found\n", 0},
 		{"and or", `true && echo y || echo n; nosuch 2>/dev/null || echo n`, "y\nn\n", "", 0},
 		{"if elif", `if [ a == b ]; then echo 1; elif test 1 -lt 2; then echo 2; else echo 3; fi`, "2\n", "", 0},
 		{"double bracket", `s="solaris-11.2"; [[ $s == sol* && -e /etc/motd && ! -z $s && $s =~ 11\.[0-9]+ ]] && echo ok`, "ok\n", "", 0},
@@ -104,35 +104,35 @@ func TestRunBash(t *testing.T) {
 		{"param ops", `s="/usr/bin/bash"; echo ${#s} ${s#*/} ${s##*/} ${s%/*} "[${s%%/*}]" ${s/bin/sbin} ${s:1:3}`, "13 usr/bin/bash bash /usr/bin [] /usr/sbin/bash usr\n", "", 0},
 		{"param case", `v=hello; echo ${v^} ${v^^}`, "Hello HELLO\n", "", 0},
 		{"default assign", `echo ${U:-dflt} ${U-unset} ${A:=set}; echo $A`, "dflt unset set\nset\n", "", 0},
-		{"error unset", `echo ${Q:?}; echo after`, "after\n", "bash: Q: parameter null or not set\n", 0},
+		{"error unset", `echo ${Q:?}; echo after`, "after\n", "bash: line 1: Q: parameter null or not set\n", 0},
 		{"tilde", `cd /tmp; cd ~; pwd; echo ~/sub`, "/root\n/root/sub\n", "", 0},
 		{"cd dash", `cd /tmp; cd -; pwd`, "/root\n/root\n", "", 0},
 		{"export assign", `export FOO=bar; bash -c 'echo $FOO'`, "bar\n", "", 0},
 		{"typeset ps1", `typeset +x PS1='\u@\h:\w\$ '; echo "$PS1"`, `\u@\h:\w\$ ` + "\n", "", 0},
 		{"test -e", `[ -e /etc/motd -a -L /bin -a -O /root ] && echo ok`, "ok\n", "", 0},
 		{"braces", `echo a{b,c}d {1..3} '{x,y}' {lone}; {echo,hi}|cat`, "abd acd 1 2 3 {x,y} {lone}\nhi\n", "", 0},
-		{"brace bomb", `echo {1..9999}{1..9999}{1..9999}; echo after`, "after\n", "bash: expansion would exceed 1048576 fields\n", 0},
+		{"brace bomb", `echo {1..9999}{1..9999}{1..9999}; echo after`, "after\n", "bash: line 1: expansion would exceed 1048576 fields\n", 0},
 		{"glob", `cd /etc; echo *; echo .h*; echo /usr/*/c?t; echo none*`, "hosts inet motd\n.hidden\n/usr/bin/cat\nnone*\n", "", 0},
 		{"at", `set -- 'a b' c; for i in "$@"; do echo "<$i>"; done; echo $#`, "<a b>\n<c>\n2\n", "", 0},
 		{"pipe and pipeall", `echo piped | cat; cat /nope |& cat`, "piped\ncat: cannot open /nope\n", "", 0},
 		{"redirect and herestring", `cat <<< "hello $HOME"; echo one > /tmp/f; echo two >> /tmp/f; cat < /tmp/f`, "hello /root\none\ntwo\n", "", 0},
 		{"redirect both", `cat /nope &> /tmp/both; cat /tmp/both`, "cat: cannot open /nope\n", "", 0},
-		{"cannot create", `echo x > /nodir/f`, "", "bash: /nodir/f: No such file or directory\n", 1},
+		{"cannot create", `echo x > /nodir/f`, "", "bash: line 1: /nodir/f: No such file or directory\n", 1},
 		{"heredoc", "x=v\ncat <<EOF\n$x\nEOF\ncat <<'EOF'\n$x\nEOF\n", "v\n$x\n", "", 0},
 		{"read", "read -r x y <<< 'a b c'; echo $y", "b c\n", "", 0},
 		{"subshell", `x=1; (x=2; cd /tmp); echo $x; pwd`, "1\n/root\n", "", 0},
 		{"command -v", `command -v cd cat nosuch; echo $?`, "cd\n/usr/bin/cat\n1\n", "", 0},
-		{"type", `type cd cat nosuch`, "cd is a shell builtin\ncat is /usr/bin/cat\n", "bash: type: nosuch: not found\n", 1},
+		{"type", `type cd cat nosuch`, "cd is a shell builtin\ncat is /usr/bin/cat\n", "bash: line 1: type: nosuch: not found\n", 1},
 		{"printf", `printf '%s=%02d\n' n 7`, "n=07\n", "", 0},
 		{"umask", `umask; umask 077; umask`, "0022\n0077\n", "", 0},
-		{"syntax error", `fi`, "", "bash: syntax error near unexpected token `fi'\n", 2},
-		{"unterminated", `if true; then`, "", "bash: syntax error: unexpected end of file\n", 2},
+		{"syntax error", `fi`, "", "bash: -c: line 1: syntax error near unexpected token `fi'\nbash: -c: line 1: `fi'\n", 2},
+		{"unterminated", `if true; then`, "", "bash: -c: line 2: syntax error: unexpected end of file\n", 2},
 		{"unknown program", `vi /etc/motd`, "unknown /usr/bin/vi [\"vi\" \"/etc/motd\"]\n", "", 0},
 		{"exit status", `echo a; exit 42; echo b`, "a\n", "", 42},
 		{"endless loop", `while true; do :; done; echo done`, "", "", 0},
 		{"endless arith loop", `while ((1)); do ((1)); done`, "", "", 0},
-		{"recursive func", `f() { f; }; f`, "", "bash: f: maximum function nesting level exceeded\n", 1},
-		{"recursive arith", `a=b; b=a; echo $((a))`, "", "bash: expression recursion level exceeded\n", 1},
+		{"recursive func", `f() { f; }; f`, "", "bash: line 1: f: maximum function nesting level exceeded\n", 1},
+		{"recursive arith", `a=b; b=a; echo $((a))`, "", "bash: line 1: expression recursion level exceeded\n", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -216,7 +216,7 @@ func TestScripts(t *testing.T) {
 	for _, src := range steps {
 		s.Run(t.Context(), src)
 	}
-	if want := "bash: /tmp/a: Permission denied\n"; errs.String() != want {
+	if want := "bash: line 1: /tmp/a: Permission denied\n"; errs.String() != want {
 		t.Errorf("stderr = %q, want %q", errs, want)
 	}
 	errs.Reset()
@@ -230,7 +230,7 @@ func TestScripts(t *testing.T) {
 	if want := "script x\nplain\n"; out.String() != want {
 		t.Errorf("stdout = %q, want %q", out, want)
 	}
-	if want := "bash: ./c: /usr/bin/nope: bad interpreter: No such file or directory\n"; errs.String() != want {
+	if want := "bash: line 1: ./c: /usr/bin/nope: bad interpreter: No such file or directory\n"; errs.String() != want {
 		t.Errorf("stderr = %q, want %q", errs, want)
 	}
 }
@@ -361,8 +361,8 @@ func TestRunInteractiveCallbacks(t *testing.T) {
 	if len(done) != 2 || done[0].output != "hello world\n" || done[0].exitCode != 0 || done[1].exitCode != 1 {
 		t.Errorf("OnCommand = %+v", done)
 	}
-	if out.String() != "hello world\nlogout\n" {
-		t.Errorf("stdout = %q, want %q", out.String(), "hello world\nlogout\n")
+	if out.String() != "hello world\nexit\n" {
+		t.Errorf("stdout = %q, want %q", out.String(), "hello world\nexit\n")
 	}
 }
 
@@ -758,5 +758,208 @@ func TestSystemDirFallback(t *testing.T) {
 		if out.String() != tt.want {
 			t.Errorf("Run(%q) output = %q, want %q", tt.cmd, out.String(), tt.want)
 		}
+	}
+}
+
+// TestDashDialect checks dash wording against dash 0.5 output.
+func TestDashDialect(t *testing.T) {
+	tests := []struct {
+		src, out, err string
+	}{
+		{"nope", "", "sh: 1: nope: not found\n"},
+		{"true\nnope", "", "sh: 2: nope: not found\n"},
+		{"/tmp", "", "sh: 1: /tmp: Permission denied\n"},
+		{"./nope", "", "sh: 1: ./nope: not found\n"},
+		{"cd /etc/motd", "", "sh: 1: cd: can't cd to /etc/motd\n"},
+		{"[ a", "", "sh: 1: [: missing ]\n"},
+		{"[ a -eq 1 ]", "", "sh: 1: [: Illegal number: a\n"},
+		{"exit x", "", "sh: 1: exit: Illegal number: x\n"},
+		{"cd /tmp b; pwd", "/tmp\n", ""},
+		{"shift 3", "", "sh: 1: shift: can't shift that many\n"},
+		{". ./nope", "", "sh: 1: .: cannot open ./nope: No such file\n"},
+		{"umask", "0022\n", ""},
+		{"echo )", "", "sh: 1: Syntax error: \")\" unexpected\n"},
+		{`echo -e "a\tb\x41\101\c"; echo z`, "-e a\tb\\x41Az\n", ""},
+		{`echo -n x; echo -n -e y; echo`, "x-e y\n", ""},
+		{`echo "[\e][\0101][\08]"`, "[\\e][A][\x008]\n", ""},
+		{`echo -en "\x48\x49"`, "-en \\x48\\x49\n", ""},
+	}
+	for _, tt := range tests {
+		s, out, errs := newTestShell(t)
+		s.Dialect = DialectDash
+		s.Params = []string{"sh"}
+		s.Run(t.Context(), tt.src)
+		if out.String() != tt.out || errs.String() != tt.err {
+			t.Errorf("dash %q: stdout = %q, stderr = %q; want %q, %q", tt.src, out, errs, tt.out, tt.err)
+		}
+	}
+}
+
+// TestBashVersionFormats checks how bash -c numbers its errors: from line 1
+// since bash 5.1, and from line 0 (which it omits) before.
+func TestBashVersionFormats(t *testing.T) {
+	tests := []struct {
+		version, src, err string
+	}{
+		{"5.2.37", "nope", "bash: line 1: nope: command not found\n"},
+		{"5.2.37", "true\nnope", "bash: line 2: nope: command not found\n"},
+		{"5.2.37", "echo )", "bash: -c: line 1: syntax error near unexpected token `)'\nbash: -c: line 1: `echo )'\n"},
+		{"5.2.37", "if true", "bash: -c: line 2: syntax error: unexpected end of file\n"},
+		{"4.1.2", "nope", "bash: nope: command not found\n"},
+		{"4.1.2", "true\nnope", "bash: line 1: nope: command not found\n"},
+		{"5.0.3", "echo )", "bash: -c: line 0: syntax error near unexpected token `)'\nbash: -c: line 0: `echo )'\n"},
+		{"4.4.23", "if true", "bash: -c: line 1: syntax error: unexpected end of file\n"},
+	}
+	for _, tt := range tests {
+		s, _, errs := newTestShell(t)
+		s.SetBash(BashInfo{Version: tt.version, MachType: "x86_64-pc-linux-gnu"}, "/bin/bash")
+		s.RunCommand(t.Context(), tt.src)
+		if errs.String() != tt.err {
+			t.Errorf("bash %s -c %q: stderr = %q, want %q", tt.version, tt.src, errs, tt.err)
+		}
+	}
+}
+
+func TestBashVersionText(t *testing.T) {
+	s, out, _ := newTestShell(t)
+	s.SetBash(BashInfo{Version: "4.1.2", MachType: "i686-redstar-linux-gnu"}, "/bin/bash")
+	s.Cmds["/usr/bin/bash"] = Bash
+	s.RunCommand(t.Context(), "bash --version")
+	want := "GNU bash, version 4.1.2(1)-release (i686-redstar-linux-gnu)\n" +
+		"Copyright (C) 2009 Free Software Foundation, Inc.\n" +
+		"License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\n\n" +
+		"This is free software; you are free to change and redistribute it.\n" +
+		"There is NO WARRANTY, to the extent permitted by law.\n"
+	if out.String() != want {
+		t.Errorf("bash --version = %q, want %q", out, want)
+	}
+}
+
+// TestBashExitWord checks that interactive bash announces its end as a login
+// shell does (logout) or as any other (exit), and that a subshell is silent.
+func TestBashExitWord(t *testing.T) {
+	for _, login := range []bool{false, true} {
+		s, out, errs := newTestShell(t)
+		if login {
+			s.SetLoginShell()
+		}
+		s.TTY = &scriptTTY{lines: []string{"(exit 3)", "exit"}}
+		s.RunInteractive(t.Context(), nil, func(*Shell) string { return "$ " })
+		want := "exit\n"
+		if login {
+			want = "logout\n"
+		}
+		if errs.String() != want || out.String() != "" {
+			t.Errorf("login=%v: stdout = %q, stderr = %q; want stderr %q", login, out, errs, want)
+		}
+	}
+}
+
+// TestLinuxUlimit checks ulimit's layout against bash 5.3, bash 4.4, and
+// dash on Linux, with limits derived from /proc/meminfo.
+func TestLinuxUlimit(t *testing.T) {
+	setup := func(t *testing.T, version string, d Dialect) (*Shell, *strings.Builder, *strings.Builder) {
+		t.Helper()
+		s, out, errs := newTestShell(t)
+		s.Dialect = d
+		s.SetBash(BashInfo{Version: version, MachType: "x86_64-pc-linux-gnu"}, "/bin/bash")
+		if err := s.FS.Mkdir("/proc", 0o555); err != nil {
+			t.Fatalf("Mkdir: %v", err)
+		}
+		if err := s.FS.WriteFile("/proc/meminfo", []byte("MemTotal:        8021504 kB\nMemFree:  100 kB\n"), 0o444, false); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		return s, out, errs
+	}
+
+	s, out, _ := setup(t, "5.2.37", DialectBash)
+	s.RunCommand(t.Context(), "ulimit -u; ulimit -n; ulimit -a")
+	want := "31334\n1024\n" +
+		"real-time non-blocking time  (microseconds, -R) unlimited\n" +
+		"core file size              (blocks, -c) 0\n" +
+		"data seg size               (kbytes, -d) unlimited\n"
+	if !strings.HasPrefix(out.String(), want) || strings.Count(out.String(), "\n") != 19 {
+		t.Errorf("bash 5.2 ulimit = %q, want %q", out, want)
+	}
+
+	s, out, _ = setup(t, "4.4.23", DialectBash)
+	s.RunCommand(t.Context(), "ulimit -a")
+	if want := "core file size          (blocks, -c) 0\ndata seg size           (kbytes, -d) unlimited\n"; !strings.HasPrefix(out.String(), want) || strings.Count(out.String(), "\n") != 16 {
+		t.Errorf("bash 4.4 ulimit = %q, want %q", out, want)
+	}
+
+	s, out, errs := setup(t, "5.2.37", DialectDash)
+	s.Params = []string{"sh"}
+	s.RunCommand(t.Context(), "ulimit -p; ulimit -z; ulimit -a")
+	if want := "31334\ntime(seconds)        unlimited\n"; !strings.HasPrefix(out.String(), want) || errs.String() != "sh: 1: ulimit: Illegal option -z\n" {
+		t.Errorf("dash ulimit = %q, stderr %q", out, errs)
+	}
+}
+
+func TestTildeUserExpansion(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	if err := s.FS.WriteFile("/etc/passwd", []byte("root:x:0:0:root:/root:/bin/bash\nliqy:x:1005:1005:liqy:/home/liqy:/bin/bash\n"), 0o644, false); err != nil {
+		t.Fatalf("WriteFile /etc/passwd: %v", err)
+	}
+	if err := s.FS.Mkdir("/home", 0o755); err != nil {
+		t.Fatalf("Mkdir /home: %v", err)
+	}
+	if err := s.FS.Mkdir("/home/liqy", 0o750); err != nil {
+		t.Fatalf("Mkdir /home/liqy: %v", err)
+	}
+	if err := s.FS.Mkdir("/home/liqy/.ssh", 0o700); err != nil {
+		t.Fatalf("Mkdir /home/liqy/.ssh: %v", err)
+	}
+
+	rc := s.RunCommand(t.Context(), `eval echo ~liqy; echo ~root/.ssh; echo ~nosuch/x; echo "ssh-ed25519 KEY" >> ~liqy/.ssh/authorized_keys; echo ~liqy/.ssh/*`)
+	if rc != 0 || errs.Len() != 0 {
+		t.Fatalf("rc=%d stderr=%q stdout=%q", rc, errs.String(), out.String())
+	}
+	want := "/home/liqy\n/root/.ssh\n~nosuch/x\n/home/liqy/.ssh/authorized_keys\n"
+	if out.String() != want {
+		t.Fatalf("stdout = %q, want %q", out.String(), want)
+	}
+	data, err := s.FS.ReadFile("/home/liqy/.ssh/authorized_keys")
+	if err != nil || string(data) != "ssh-ed25519 KEY\n" {
+		t.Fatalf("authorized_keys = %q, err = %v", data, err)
+	}
+}
+
+// TestBashReleaseQuirks checks behaviour that differs by bash release,
+// against Apple's bash 3.2.57 and bash 5.3 output.
+func TestBashReleaseQuirks(t *testing.T) {
+	tests := []struct {
+		name, version, machType, arg0, src, out, err string
+		status                                       int
+	}{
+		{"argv0 as invoked", "5.2.37", "x86_64-pc-linux-gnu", "/usr/bin/bash", "nope", "", "/usr/bin/bash: line 1: nope: command not found\n", 127},
+		{"builtin line 0", "3.2.57", "x86_64-apple-darwin21", "bash", "cd /nope", "", "bash: line 0: cd: /nope: No such file or directory\n", 1},
+		{"shell error omits line 0", "3.2.57", "x86_64-apple-darwin21", "bash", "nope", "", "bash: nope: command not found\n", 127},
+		{"exit status 255", "3.2.57", "x86_64-apple-darwin21", "bash", "exit x", "", "bash: line 0: exit: x: numeric argument required\n", 255},
+		{"is a directory", "5.2.37", "x86_64-pc-linux-gnu", "bash", "/tmp", "", "bash: line 1: /tmp: is a directory\n", 126},
+		{"Is a directory", "5.3.3", "x86_64-pc-linux-gnu", "bash", "/tmp", "", "bash: line 1: /tmp: Is a directory\n", 126},
+		{"bash 3 echo has no \\e", "3.2.57", "x86_64-apple-darwin21", "bash", `echo -e "[\e]"`, "[\\e]\n", "", 0},
+		{"Apple sh echo", "3.2.57", "x86_64-apple-darwin21", "/bin/sh", `echo -en "\x48\x49\101\0101"; echo -n x`, "-en HI\\101A\n-n x\n", "", 0},
+		{
+			"bash 3 version", "3.2.57", "x86_64-apple-darwin21", "bash", "bash --version",
+			"GNU bash, version 3.2.57(1)-release (x86_64-apple-darwin21)\nCopyright (C) 2007 Free Software Foundation, Inc.\n", "", 0,
+		},
+		{"build number", "4.1.11", "sparc-sun-solaris2.11", "bash", `echo $BASH_VERSION ${BASH_VERSINFO[3]}`, "4.1.11(2)-release 2\n", "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, out, errs := newTestShell(t)
+			s.Cmds["/usr/bin/bash"] = Bash
+			s.Params = []string{tt.arg0}
+			b := BashInfo{Version: tt.version, MachType: tt.machType}
+			if tt.machType == "sparc-sun-solaris2.11" {
+				b.Build = "2"
+			}
+			s.SetBash(b, "/usr/bin/bash")
+			status := s.RunCommand(t.Context(), tt.src)
+			if out.String() != tt.out || errs.String() != tt.err || status != tt.status {
+				t.Errorf("%q: stdout = %q, stderr = %q, status %d; want %q, %q, %d", tt.src, out, errs, status, tt.out, tt.err, tt.status)
+			}
+		})
 	}
 }

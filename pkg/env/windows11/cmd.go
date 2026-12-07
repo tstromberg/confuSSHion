@@ -22,6 +22,7 @@ import (
 )
 
 type cmdSession struct {
+	login   time.Time // when the session began, as quser reports the logon
 	env     *Env
 	fsys    *vfs.FS
 	envVars map[string]string
@@ -53,6 +54,7 @@ func (e *Env) newCmdSession(fsys *vfs.FS, home string, onStart func(string)) *cm
 		cwd:     home,
 		envVars: e.InitialEnv(fsys.User),
 		onStart: onStart,
+		login:   time.Now().UTC(),
 	}
 }
 
@@ -504,7 +506,7 @@ func (s *cmdSession) cmdQuser(stdout io.Writer) int {
 	if user == "" {
 		user = "Administrator"
 	}
-	logon := time.Now().UTC().Add(-12 * time.Minute).Format("1/2/2006 3:04 PM")
+	logon := s.login.Format("1/2/2006 3:04 PM")
 	wprintf(stdout, " USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME\r\n"+
 		">%-21s %-18s %2d  Active      none  %s\r\n", user, "console", 1, logon)
 	return 0

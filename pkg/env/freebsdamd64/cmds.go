@@ -816,6 +816,7 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Style:    unixcmd.BSD,
+		Who:      unixcmd.WhoFreeBSD,
 		Hostname: e.Config.Hostname,
 		Domain:   e.Config.Domain,
 		Boot:     e.BootTime,
@@ -827,7 +828,7 @@ func (e *Env) host() *unixcmd.Host {
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	p.Printf("%-8s pts/0    %-16s %s   still logged in\n",
-		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"), time.Now().UTC().Format("Mon Jan _2 15:04"))
+		p.Sh.FS.User, env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"), p.Sh.Login.UTC().Format("Mon Jan _2 15:04"))
 	p.Printf("boot time                         %s\n", e.BootTime.Format("Mon Jan _2 15:04"))
 	return 0
 }

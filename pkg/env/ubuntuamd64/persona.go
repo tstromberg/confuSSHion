@@ -166,6 +166,7 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/version", kernelBuildLine+"\n", 0o444, "root", "root", mtime)
 	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*15.4), 0o444, "root", "root", mtime)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.4)
 	setFile(nodes, "/proc/loadavg", "0.14 0.18 0.12 1/248 2014\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/cmdline",
 		"BOOT_IMAGE=/boot/vmlinuz-"+kernelRelease+

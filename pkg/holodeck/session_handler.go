@@ -413,6 +413,7 @@ func (h *Holodeck) handlePersona(
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
 	sh.Cmds = curEnv.Commands()
+	setBash(curEnv, sh, initEnv["SHELL"])
 	sh.ExecDelay = curEnv.ExecDelay
 	sh.OnCommandStart = onStart
 	sh.OnCommand = onCmd

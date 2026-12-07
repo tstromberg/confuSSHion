@@ -21,6 +21,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -124,6 +125,11 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+// Bash names the GNU bash build the persona ships (the bash-5.2.37 package, built on the branch's oldest release).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.37", MachType: "amd64-portbld-freebsd15.0"}
 }
 
 // Info implements env.Persona.

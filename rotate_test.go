@@ -338,6 +338,7 @@ func TestWorkstationStartupAliases(t *testing.T) {
 		{"raspios", "raspberry-pi-os", true},
 		{"dragonflybsd", "dfly", true},
 		{"hurd", "gnu-hurd", true},
+		{"wolfi", "chainguard", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !isValidPersona(tc.name) || canonicalPersona(tc.alias) != tc.name {

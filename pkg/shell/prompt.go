@@ -8,7 +8,7 @@ import (
 // expandPrompt decodes the Bash escapes used by an explicitly configured
 // runtime. It never evaluates substitutions or executes prompt contents.
 func (s *Shell) expandPrompt(src string) string {
-	if s.PromptVersion == "" {
+	if s.Bash.Version == "" {
 		return src
 	}
 	var out strings.Builder
@@ -26,10 +26,10 @@ func (s *Shell) expandPrompt(src string) string {
 			}
 			out.WriteString(name)
 		case 'v':
-			parts := strings.Split(s.PromptVersion, ".")
+			parts := strings.Split(s.Bash.Version, ".")
 			out.WriteString(strings.Join(parts[:min(2, len(parts))], "."))
 		case 'V':
-			out.WriteString(s.PromptVersion)
+			out.WriteString(s.Bash.Version)
 		case '$':
 			if s.FS != nil && s.FS.User == "root" {
 				out.WriteByte('#')

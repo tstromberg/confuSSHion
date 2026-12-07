@@ -42,7 +42,7 @@ var (
 			},
 		},
 		"aix": {
-			label:     "IBM AIX CDE aixterm",
+			label:     "IBM AIX CDE dtterm",
 			menuLeft:  "Window   Edit   Options",
 			menuRight: "Help",
 			card: osCardPalette{
@@ -78,12 +78,12 @@ var (
 			},
 		},
 		"ultrix": {
-			label:     "DEC ULTRIX VT320 Amber CRT",
-			menuLeft:  "VT320",
-			menuRight: "",
+			label:     "DEC ULTRIX DECwindows: dxterm under mwm",
+			menuLeft:  "File   Edit   Commands   Options   Print",
+			menuRight: "Help",
 			card: osCardPalette{
-				bg: "#0b0703", panel: "#171007", border: "#b87a24", accent: "#ffbe4f",
-				fg: "#ffe9c2", muted: "#d9a95b", cmdBG: "#070401", cmd: "#ffbe4f", roast: "#ffd98a",
+				bg: "#0a0a0a", panel: "#1c1c1c", border: "#9a9a9a", accent: "#e8e8e8",
+				fg: "#f2f2f2", muted: "#b4b4b4", cmdBG: "#000000", cmd: "#ffffff", roast: "#c8c8c8",
 			},
 		},
 		"vms": {
@@ -97,7 +97,7 @@ var (
 		},
 		"os2": {
 			label:     "ArcaOS OS/2 Window",
-			menuLeft:  "Ctrl+Esc = Window List",
+			menuLeft:  "Ctrl+Esc = Window List", // the $i banner of the installed PROMPT=$i[$p]
 			menuRight: "Type HELP = help",
 			card: osCardPalette{
 				bg: "#000000", panel: "#0c1a2e", border: "#5a7fbf", accent: "#7fb3ff",
@@ -207,7 +207,7 @@ var (
 			},
 		},
 		"openbsd": {
-			label:     "OpenBSD cwm / fvwm xterm",
+			label:     "OpenBSD xenodm default session: fvwm + xterm",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -216,7 +216,7 @@ var (
 			},
 		},
 		"netbsd": {
-			label:     "NetBSD X11 xterm",
+			label:     "NetBSD ctwm + uxterm (default X session)",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -243,7 +243,7 @@ var (
 			},
 		},
 		"debian": {
-			label:     "Debian GNU/Linux Terminal",
+			label:     "Debian GNOME Terminal",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -270,7 +270,7 @@ var (
 			},
 		},
 		"fedora": {
-			label:     "Fedora GNOME Console",
+			label:     "Fedora Ptyxis",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -297,9 +297,9 @@ var (
 			},
 		},
 		"almalinux": {
-			label:     "AlmaLinux 9 Terminal",
-			menuLeft:  "File   Edit   View   Search   Terminal",
-			menuRight: "Help",
+			label:     "AlmaLinux 9 GNOME Terminal",
+			menuLeft:  "",
+			menuRight: "",
 			card: osCardPalette{
 				bg: "#0a1520", panel: "#102436", border: "#0069da", accent: "#ffd500",
 				fg: "#f4f8fc", muted: "#b2cadf", cmdBG: "#071018", cmd: "#72d6ff", roast: "#ffd500",
@@ -342,7 +342,7 @@ var (
 			},
 		},
 		"wolfi": {
-			label:     "Wolfi Minimal Container Shell",
+			label:     "Wolfi container (wolfi-base) over SSH",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -351,7 +351,7 @@ var (
 			},
 		},
 		"openwrt": {
-			label:     "OpenWrt BusyBox Serial Console",
+			label:     "OpenWrt over SSH in PuTTY",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -433,6 +433,8 @@ func osTermTheme(env, osName string) string {
 		return "netlink"
 	case strings.Contains(combined, "hisilicon") || strings.Contains(combined, "hi3520") || strings.Contains(combined, "hilinux"):
 		return "hisilicon"
+	case strings.Contains(combined, "wolfi") || strings.Contains(combined, "chainguard"): // before "busybox"
+		return "wolfi"
 	case strings.Contains(combined, "openwrt") || strings.Contains(combined, "busybox"):
 		return "openwrt"
 	case strings.Contains(combined, "ubuntu"):
@@ -454,8 +456,6 @@ func osTermTheme(env, osName string) string {
 		return "rhel"
 	case strings.Contains(combined, "gentoo"):
 		return "gentoo"
-	case strings.Contains(combined, "wolfi") || strings.Contains(combined, "chainguard"):
-		return "wolfi"
 	case strings.Contains(combined, "raspios") || strings.Contains(combined, "raspbian") || strings.Contains(combined, "raspberry"):
 		return "raspios"
 	case strings.Contains(combined, "debian"):
@@ -487,19 +487,19 @@ func osTermTitle(env, osName, user, host string) string {
 	case "solaris":
 		return "dtterm — " + host
 	case "aix":
-		return "aixterm — " + host
+		return "dtterm" // dtterm titles itself with its program name
 	case "hpux":
 		return "hpterm — " + host
 	case "unixware":
-		return "dtterm (UnixWare 7) — " + host
+		return "Terminal" // CDE dtterm's default title
 	case "irix":
 		return "winterm"
 	case "ultrix":
-		return "VT320 :: " + strings.ToUpper(host) + " :: ULTRIX 4.5 :: 9600 8N1"
+		return "DECterm" // the name dxsession and dxterm's help give it
 	case "vms":
 		return "VT220 :: " + strings.ToUpper(host) + " :: 9600 8N1"
 	case "os2":
-		return "OS/2 Window — " + host
+		return "OS/2 Window"
 	case "unicos":
 		return "CRAY T3E :: UNICOS/mk :: " + strings.ToUpper(host)
 	case "nextstep", "rhapsody":
@@ -509,52 +509,35 @@ func osTermTitle(env, osName, user, host string) string {
 	case "plan9":
 		return "rio / rc — " + host
 	case "inferno":
-		return "Shell — " + host
+		return "Shell /usr/" + user // wm/sh: its name and working directory
 	case "haiku":
-		return "Terminal — " + user + "@" + host
+		return "Terminal 1: home: --" // "%T% i: %t" over tab "%1d: %p%e", shell in front
 	case "beos":
 		return "Terminal (BeOS 5) — " + host
 	case "windows":
 		return `C:\WINDOWS\system32\cmd.exe` // the title cmd.exe gives its console
 	case "winnt":
 		return `C:\WINNT\system32\cmd.exe — ` + host
-	case "freebsd":
-		return "xterm (FreeBSD) — " + user + "@" + host
-	case "openbsd":
-		return "xterm (OpenBSD) — " + user + "@" + host
 	case "netbsd":
-		if strings.Contains(strings.ToLower(env+" "+osName), "vax") {
-			return "xterm (NetBSD/vax) — " + user + "@" + host
-		}
-		return "xterm (NetBSD) — " + user + "@" + host
-	case "dragonflybsd", "hurd":
-		return "xterm" // xterm's default title; no window manager draws it
-	case "debian":
-		return user + "@" + host + ": ~ — Debian"
-	case "raspios":
-		return user + "@" + host + ": ~ — LXTerminal"
-	case "ubuntu":
+		return "uxterm" // the uxterm script titles the window with its name
+	case "freebsd", "openbsd", "dragonflybsd", "hurd":
+		return "xterm" // xterm's default title
+	case "debian", "raspios", "ubuntu", "openwrt": // Debian's skel .bashrc and OpenWrt's /etc/profile: "\u@\h: \w"
 		return user + "@" + host + ": ~"
-	case "fedora":
-		return user + "@" + host + ": ~ — Fedora"
+	case "fedora", "almalinux", "rhel": // vte.sh / Red Hat's bashrc: "user@host:~"
+		return user + "@" + host + ":~"
 	case "openeuler":
 		return user + "@" + host + ": ~ — openEuler"
 	case "opensuse":
-		return user + "@" + host + ": ~ — openSUSE Konsole"
-	case "almalinux":
-		return user + "@" + host + ": ~ — AlmaLinux"
+		return "~ : bash — Konsole" // Konsole's default tab title "%d : %n"
 	case "astra":
 		return user + "@" + host + ": ~ — Astra Linux Fly-Term"
 	case "redstar":
 		return "★ " + user + "@" + host + " — Red Star OS 3.0"
-	case "rhel":
-		return user + "@" + host + ": ~ — RHEL"
 	case "gentoo":
 		return "[1:term] urxvt — " + user + "@" + host
-	case "wolfi":
-		return "wolfi-base :: " + user + "@" + host
-	case "openwrt":
-		return "OpenWrt :: " + user + "@" + host
+	case "wolfi": // /etc/profile sets no title, so the client's stays
+		return user + "@" + host
 	case "hisilicon":
 		return "COM3 - PuTTY" // a serial session is titled by its port
 	case "netlink":
@@ -630,6 +613,8 @@ func osPromptFor(env, osName, user, host string) string {
 		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
 	case "hisilicon":
 		return "~ " + sigil + " "
+	case "wolfi": // wolfi-baselayout's /etc/profile: PS1='\h:\w\$ '
+		return host + ":~" + sigil + " "
 	case "netlink":
 		if user == "admin" { // uid 0, like root
 			sigil = "#"

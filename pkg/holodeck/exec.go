@@ -187,7 +187,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		h.recordEvent(ctx, sess, kind, req.LoginCommand, req.HTTPExchange, 0)
 	}
 	for _, file := range req.HTTPArtifacts {
-		h.recordHTTPArtifact(ctx, sess, file)
+		_ = h.recordHTTPArtifact(ctx, sess, file) // already logged
 	}
 	if req.SubmittedCommand != "" {
 		h.recordEvent(ctx, sess, "http-submission", "", req.SubmittedCommand, 0)
@@ -260,6 +260,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
 		sh.Cmds = curEnv.Commands()
+		setBash(curEnv, sh, initEnv["SHELL"])
 		sh.OnUnsupported = func(kind, detail string) {
 			if h.store == nil || unsupportedCount.Add(1) > 64 {
 				return
@@ -308,7 +309,7 @@ func (h *Holodeck) recordHTTPHeaders(ctx context.Context, sid, remoteIP string, 
 	}
 }
 
-func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) {
+func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) error {
 	ctx = context.WithoutCancel(ctx)
 	sum := sha256.Sum256(file.Data)
 	recorded := false
@@ -316,8 +317,10 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 	if file.Partial {
 		op += "-partial"
 	}
+	var err error
 	if h.store != nil {
-		digest, _, err := h.store.PutBlob(ctx, file.Data, time.Now().UTC())
+		var digest []byte
+		digest, _, err = h.store.PutBlob(ctx, file.Data, time.Now().UTC())
 		if err == nil {
 			err = h.store.RecordSampleRef(ctx, &store.SampleRef{
 				SHA256: digest, SID: sess.SID, TS: time.Now().UTC(), Op: op, Path: file.Name,
@@ -330,6 +333,7 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 	}
 	h.recordEvent(ctx, sess, "http-upload", "",
 		fmt.Sprintf("filename=%q captured_bytes=%d sha256=%x partial=%t stored=%t", file.Name, len(file.Data), sum, file.Partial, recorded), 0)
+	return err
 }
 
 // ReadOverlayFile reads vfsPath from remoteIP's per-IP VFS overlay as user.
@@ -408,4 +412,12 @@ func (h *Holodeck) OverlayFS(ctx context.Context, remoteAddr, user string) *vfs.
 		return nil
 	}
 	return &vfs.FS{Base: curBase, Over: h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv), User: user, Group: user}
+}
+
+// setBash gives sh the bash build curEnv ships, when the persona names one.
+// shellPath is the login shell, which bash reports as $BASH.
+func setBash(curEnv env.Persona, sh *shell.Shell, shellPath string) {
+	if bp, ok := curEnv.(env.BashProvider); ok {
+		sh.SetBash(bp.Bash(), shellPath)
+	}
 }

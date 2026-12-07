@@ -39,7 +39,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Shells.
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
+	reg(shell.DashSh, "/usr/bin/dash", "/bin/dash", "/usr/bin/sh", "/bin/sh")
 
 	// GNU file & archive tools with Linux/GNU flags.
 	reg(e.cmdLs, "/usr/bin/ls", "/bin/ls")

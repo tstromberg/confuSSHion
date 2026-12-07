@@ -9,7 +9,7 @@ import (
 func TestConfiguredPromptEscapes(t *testing.T) {
 	for _, user := range []string{"root", "operator"} {
 		sh := New(&vfs.FS{User: user}, 1200, "/home/operator/work", map[string]string{"HOME": "/home/operator", "SHELL": "/bin/bash"})
-		sh.PromptVersion = "4.4.23"
+		sh.Bash.Version = "4.4.23"
 		sh.Params = []string{"sh"}
 		sign := "$"
 		if user == "root" {

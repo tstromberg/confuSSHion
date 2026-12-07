@@ -80,6 +80,11 @@ type Config struct {
 	CompactID         bool // use shell.RunIDCompact (OpenWrt) instead of shell.RunID
 	TopShowCPUColumn  bool // BusyBox 1.36+ top shows a CPU column before %CPU
 	TopAllProcs       bool // show full process table in top (vs top 3 daemons)
+	// The options below follow the BusyBox build configuration.
+	PsTime      bool // CONFIG_DESKTOP + FEATURE_PS_TIME: ps prints PID USER TIME COMMAND
+	TopDecimals bool // FEATURE_TOP_DECIMALS: top prints %VSZ and %CPU as N.N
+	UptimeUsers bool // FEATURE_UPTIME_UTMP_SUPPORT: uptime counts utmp users
+	Users       int  // logged-in users in utmp, for UptimeUsers
 }
 
 // BaseCommands returns the standard BusyBox + shared Linux command map for cfg.
@@ -164,6 +169,15 @@ func NewCommand(cfg *Config, cmds map[string]shell.Command) shell.Command {
 	banner := formatBanner(cfg)
 	applets := slices.Clone(cfg.Applets)
 	slices.Sort(applets)
+	// missing answers an applet with no handler: one this build has goes to
+	// the shell's fallback, any other is not compiled in.
+	missing := func(ctx context.Context, p *shell.Proc, name string) int {
+		if _, ok := slices.BinarySearch(applets, name); ok && p.Sh.Unknown != nil {
+			return p.Delegate(ctx)
+		}
+		p.Errorf("%s: applet not found", name)
+		return 127
+	}
 
 	resolve := func(p *shell.Proc, name string) (string, shell.Command) {
 		lookup := p.Sh.Cmds
@@ -187,8 +201,7 @@ func NewCommand(cfg *Config, cmds map[string]shell.Command) shell.Command {
 					sub.Path = resolved
 					return fn(ctx, &sub)
 				}
-				p.Errorf("%s: applet not found", invoked)
-				return 127
+				return missing(ctx, p, invoked)
 			}
 		}
 		if len(p.Args) <= 1 || p.Args[1] == "--help" {
@@ -212,8 +225,9 @@ func NewCommand(cfg *Config, cmds map[string]shell.Command) shell.Command {
 			sub.Path = resolved
 			return fn(ctx, &sub)
 		}
-		p.Errorf("%s: applet not found", applet)
-		return 127
+		sub := *p
+		sub.Args = p.Args[1:]
+		return missing(ctx, &sub, applet)
 	}
 }
 
@@ -329,7 +343,7 @@ func Hostname(cfg *Config) shell.Command {
 	}
 }
 
-// Uptime returns BusyBox uptime(1).
+// Uptime returns BusyBox uptime(1), formatted as procps/uptime.c does.
 func Uptime(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		now := time.Now().UTC()
@@ -337,8 +351,25 @@ func Uptime(cfg *Config) shell.Command {
 		days := int(dur / (24 * time.Hour))
 		hours := int((dur % (24 * time.Hour)) / time.Hour)
 		mins := int((dur % time.Hour) / time.Minute)
-		p.Printf(" %s up %d days, %2d:%02d,  load average: %.2f, %.2f, %.2f\n",
-			now.Format("15:04:05"), days, hours, mins, cfg.Load[0], cfg.Load[1], cfg.Load[2])
+		var b strings.Builder
+		fmt.Fprintf(&b, " %s up ", now.Format("15:04:05"))
+		switch {
+		case days == 1:
+			b.WriteString("1 day, ")
+		case days > 1:
+			fmt.Fprintf(&b, "%d days, ", days)
+		default:
+		}
+		if hours != 0 {
+			fmt.Fprintf(&b, "%2d:%02d", hours, mins)
+		} else {
+			fmt.Fprintf(&b, "%d min", mins)
+		}
+		if cfg.UptimeUsers {
+			fmt.Fprintf(&b, ",  %d users", cfg.Users)
+		}
+		fmt.Fprintf(&b, ",  load average: %.2f, %.2f, %.2f\n", cfg.Load[0], cfg.Load[1], cfg.Load[2])
+		p.Printf("%s", b.String())
 		return 0
 	}
 }
@@ -393,6 +424,13 @@ func procRows(cfg *Config, p *shell.Proc) []Process {
 // Ps returns BusyBox ps(1).
 func Ps(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
+		if cfg.PsTime { // procps/ps.c DEFAULT_O_STR "pid,user,time,args"
+			p.Printf("PID   USER     TIME  COMMAND\n")
+			for _, r := range procRows(cfg, p) {
+				p.Printf("%5d %-8.8s  0:00 %s\n", r.PID, r.User, r.Args)
+			}
+			return 0
+		}
 		p.Printf("  PID USER       VSZ STAT COMMAND\n")
 		for _, r := range procRows(cfg, p) {
 			p.Printf("%5d %-8s %5d %-4s %s\n", r.PID, r.User, r.VSZ, r.Stat, r.Args)
@@ -429,6 +467,15 @@ func Top(cfg *Config) shell.Command {
 			display = cfg.Processes
 		}
 		for _, r := range display {
+			if cfg.TopDecimals { // procps/top.c: "%5u %5u %-8.8s %s  %.5s" FMT " %3d" FMT
+				tenths := 0
+				if m.TotalKB > 0 {
+					tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
+				}
+				p.Printf("%5d %5d %-8.8s %-3s  %5d %3d.%d   0   0.0 %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, tenths/10, tenths%10, r.Args)
+				continue
+			}
 			memPct := 1
 			if m.TotalKB > 0 {
 				memPct = max(r.VSZ*100/m.TotalKB, 1)
@@ -478,7 +525,18 @@ func ID(cfg *Config) shell.Command {
 // Who returns BusyBox who(1) and w(1).
 func Who(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
-		p.Printf("%-8s ttyp0 %s (%s)\n", p.Sh.FS.User, time.Now().UTC().Format("Jan _2 15:04"), cfg.Gateway)
+		for _, a := range p.Args[1:] {
+			if len(a) < 2 || a[0] != '-' {
+				continue
+			}
+			if i := strings.IndexFunc(a[1:], func(r rune) bool { return r != 'a' && r != 'H' }); i >= 0 {
+				p.Errorf("%s: invalid option -- '%c'", path.Base(p.Args[0]), a[1+i])
+				p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: who [-a]\n\nShow who is logged on\n\n"+
+					"\t-a\tShow all\n\t-H\tPrint column headers\n", cfg.Version, cfg.BuildDate)
+				return 1
+			}
+		}
+		p.Printf("%-8s ttyp0 %s (%s)\n", p.Sh.FS.User, p.Sh.Login.UTC().Format("Jan _2 15:04"), cfg.Gateway)
 		return 0
 	}
 }

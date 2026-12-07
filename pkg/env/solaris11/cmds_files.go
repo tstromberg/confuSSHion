@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -257,7 +258,8 @@ func (e *Env) printLsItems(p *shell.Proc, items []lsItem, opts lsOpts) {
 		}
 		return
 	}
-	now := time.Now().UTC()
+	zone := env.LocalZone(p)
+	now := time.Now().In(zone)
 	for i := range items {
 		it := &items[i]
 		owner, group := it.node.Owner, it.node.Group
@@ -287,7 +289,7 @@ func (e *Env) printLsItems(p *shell.Proc, items []lsItem, opts lsOpts) {
 			links = 2
 		}
 		sizeStr := formatLsSize(it.node, opts.human)
-		dateStr := formatLsTime(it.node.MTime, now)
+		dateStr := formatLsTime(it.node.MTime.In(zone), now)
 		name := it.name + classifySuffix(it.node.Mode, opts.classify)
 		if it.node.Mode&fs.ModeSymlink != 0 && it.node.Target != "" {
 			name += " -> " + it.node.Target

@@ -22,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -111,6 +112,11 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+// Bash names the GNU bash build the persona ships (HaikuPorts bash 5.2.037-1, also /bin/sh).
+func (*Env) Bash() shell.BashInfo {
+	return shell.BashInfo{Version: "5.2.37", MachType: "x86_64-unknown-haiku"}
 }
 
 // Info implements env.Persona.

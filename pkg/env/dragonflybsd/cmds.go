@@ -133,6 +133,7 @@ func (e *Env) host() *unixcmd.Host {
 		Addrs:    []string{e.Config.IPv4},
 		Load:     [3]float64{0.11, 0.09, 0.08},
 		Style:    unixcmd.BSD,
+		Who:      unixcmd.WhoNetBSD,
 	}
 }
 

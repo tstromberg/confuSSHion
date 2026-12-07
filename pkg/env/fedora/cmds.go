@@ -42,7 +42,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -179,11 +179,36 @@ func (e *Env) Commands() map[string]shell.Command {
 var lscpuLines = []string{
 	"Architecture:             x86_64",
 	"  CPU op-mode(s):         32-bit, 64-bit",
+	"  Address sizes:          48 bits physical, 48 bits virtual",
 	"  Byte Order:             Little Endian",
 	fmt.Sprintf("CPU(s):                   %d", cpuCores),
+	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
 	"Vendor ID:                AuthenticAMD",
+	"  BIOS Vendor ID:         Advanced Micro Devices, Inc.",
 	fmt.Sprintf("  Model name:             %s", cpuModelName),
+	"    BIOS Model name:      AMD EPYC 72F3 8-Core Processor                  Unknown CPU @ 3.7GHz",
+	"    BIOS CPU family:      107",
+	"    CPU family:           25",
+	"    Model:                1",
+	"    Thread(s) per core:   1",
 	fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
+	"    Socket(s):            1",
+	"    Stepping:             1",
+	"    Frequency boost:      enabled",
+	"    CPU(s) scaling MHz:   71%",
+	"    CPU max MHz:          4136.7178",
+	"    CPU min MHz:          1500.0000",
+	"    BogoMIPS:             7386.92",
+	"Virtualization features:  ",
+	"  Virtualization:         AMD-V",
+	"Caches (sum of all):      ",
+	"  L1d:                    256 KiB (8 instances)",
+	"  L1i:                    256 KiB (8 instances)",
+	"  L2:                     4 MiB (8 instances)",
+	"  L3:                     256 MiB (8 instances)",
+	"NUMA:                     ",
+	"  NUMA node(s):           1",
+	fmt.Sprintf("  NUMA node0 CPU(s):      0-%d", cpuCores-1),
 }
 
 func fedoraDisks() []debianriscv.DiskDevice {
@@ -463,11 +488,11 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	}
 	rows = append(rows,
 		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+			PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
 			VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash",
 		},
 		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+",
+			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
 			VSZKB: 7210, RSSKB: 3180, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
 		},
 	)
@@ -651,7 +676,9 @@ func (e *Env) host() *unixcmd.Host {
 		Domain:   e.Config.Domain,
 		Kernel: unixcmd.Kernel{
 			Name: "Linux", Release: kernelRelease, Version: kernelVersion,
-			Machine: "x86_64", Processor: "x86_64", Platform: "x86_64", OS: "GNU/Linux",
+			// Fedora dropped the uname -p/-i patch in coreutils 9.1-7, so they
+			// print "unknown" and drop out of -a.
+			Machine: "x86_64", OS: "GNU/Linux",
 		},
 		Boot:      e.BootTime,
 		Load:      [3]float64{0.08, 0.11, 0.09},

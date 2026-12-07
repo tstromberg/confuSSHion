@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -48,6 +49,7 @@ var errExit = errors.New("exit")
 // session is one Inferno sh process: its variables, functions, loaded
 // builtin modules, and the namespace changes its commands made.
 type session struct {
+	login   time.Time // when the session began, as the host's utmp records it
 	env     *Env
 	fsys    *vfs.FS
 	fns     map[string]string
@@ -88,7 +90,8 @@ func (e *Env) newSession(fsys *vfs.FS, home string) *session {
 		global[k] = []string{v}
 	}
 	return &session{
-		env: e, fsys: fsys, user: fsys.User, cwd: home,
+		login: time.Now().UTC(),
+		env:   e, fsys: fsys, user: fsys.User, cwd: home,
 		vars: []map[string][]string{global}, fns: make(map[string]string), blocks: make(map[string][]*stmt),
 		pid: shellPID, nextPID: firstCommandPID,
 	}

@@ -59,78 +59,169 @@ func psUser(u string) string {
 	return u
 }
 
-// PS returns procps ps(1) over procs. It handles the forms bots use: the
-// default, UNIX -e/-A/-f, and BSD a/x/u.
+// psOpts is a parsed procps ps(1) command line.
+type psOpts struct {
+	pids, ppids map[int]bool
+	cmds, users map[string]bool
+	bad         string // an option procps rejects
+	format      []string
+	sel         bool // a -p, -C, --ppid, or -u selection was given
+	all, bsd    bool
+	user, full  bool
+	noHeader    bool
+}
+
+func (o *psOpts) addList(set string, list string) {
+	o.sel = true
+	for _, v := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' }) {
+		switch set {
+		case "p", "ppid":
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				o.bad = "process ID list syntax error"
+				return
+			}
+			if set == "p" {
+				o.pids[n] = true
+			} else {
+				o.ppids[n] = true
+			}
+		case "C":
+			o.cmds[v] = true
+		default:
+			o.users[v] = true
+		}
+	}
+}
+
+// psLongArgs maps the GNU long options that take an argument to the
+// selection list they add to: "o" is a format and "" changes nothing shown.
+var psLongArgs = map[string]string{
+	"pid": "p", "ppid": "ppid", "user": "u", "User": "u", "format": "o",
+	"sort": "", "cols": "", "columns": "", "width": "",
+}
+
+// parsePS reads UNIX (-), BSD (bare), and GNU (--) options as procps does.
+func parsePS(args []string) *psOpts {
+	o := &psOpts{pids: map[int]bool{}, ppids: map[int]bool{}, cmds: map[string]bool{}, users: map[string]bool{}}
+	next := func(i *int) string {
+		if *i+1 < len(args) {
+			*i++
+			return args[*i]
+		}
+		return ""
+	}
+	for i := 0; i < len(args); i++ { //nolint:intrange // next advances i past an option's argument
+		arg := args[i]
+		if long, ok := strings.CutPrefix(arg, "--"); ok {
+			name, val, hasVal := strings.Cut(long, "=")
+			set, known := psLongArgs[name]
+			switch {
+			case name == "no-headers" || name == "no-heading":
+				o.noHeader = true
+			case known:
+				if !hasVal {
+					val = next(&i)
+				}
+				switch set {
+				case "o":
+					o.format = append(o.format, val)
+				case "":
+				default:
+					o.addList(set, val)
+				}
+			case name == "forest" || name == "headers":
+			default:
+				o.bad = "unknown gnu long option"
+			}
+			continue
+		}
+		opts, dashed := strings.CutPrefix(arg, "-")
+		bsd := !dashed
+		if u := strings.IndexByte(opts, 'u'); dashed && u >= 0 && u < len(opts)-1 && !strings.ContainsAny(opts[:u], "opCgGtU") {
+			bsd = true // "-aux": the user list "x" names no one, so procps reads it as BSD
+		}
+		o.bsd = o.bsd || bsd
+		for k := 0; k < len(opts); k++ {
+			c := opts[k]
+			rest := func() string { // the option's argument: the rest of the word, else the next
+				v := opts[k+1:]
+				k = len(opts)
+				if v == "" {
+					v = next(&i)
+				}
+				return v
+			}
+			switch {
+			case c == 'e' || c == 'A' || bsd && (c == 'a' || c == 'x'):
+				o.all = true
+			case c == 'u' && bsd:
+				o.user = true
+			case c == 'u' || c == 'U':
+				o.addList("u", rest())
+			case c == 'f' && !bsd:
+				o.full = true
+			case c == 'o':
+				o.format = append(o.format, rest())
+			case c == 'p' || c == 'q':
+				o.addList("p", rest())
+			case c == 'C' && !bsd:
+				o.addList("C", rest())
+			case c == 'h' && bsd:
+				o.noHeader = true
+			case c == 'g' || c == 'G' || c == 't' || c == 's' && !bsd:
+				_ = rest()
+			default:
+			}
+		}
+	}
+	return o
+}
+
+// PS returns procps ps(1) over procs: the default, UNIX -e/-A/-f, BSD
+// a/x/u, selection by -p, -C, --ppid, and -u, and -o custom formats.
 func PS(h *Host, mem Memory, procs Procs) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
-		var all, bsd, user, full bool
-		var only string // -u USER
-		args := p.Args[1:]
-		for i, arg := range args {
-			if i > 0 && args[i-1] == "-u" {
-				continue // the user list
-			}
-			opts, isBSD := strings.CutPrefix(arg, "-")
-			isBSD = !isBSD
-			if u := strings.IndexByte(opts, 'u'); !isBSD && u >= 0 {
-				if u < len(opts)-1 {
-					// "-aux": the user list "x" names no one, so procps
-					// reads the whole word as BSD options.
-					isBSD = true
-				} else if i+1 < len(args) {
-					only = args[i+1]
-				}
-			}
-			bsd = bsd || isBSD
-			for _, c := range opts {
-				switch {
-				case c == 'e' || c == 'A' || isBSD && (c == 'a' || c == 'x'):
-					all = true
-				case c == 'u' && isBSD:
-					user = true
-				case c == 'f' && !isBSD:
-					full = true
-				default:
-				}
+		o := parsePS(p.Args[1:])
+		if o.bad != "" {
+			p.Errorf("error: %s\n%s", o.bad, procpsUsage)
+			return 1
+		}
+		w := pidWidth(h, p)
+		var cols []psColumn
+		if len(o.format) > 0 {
+			var bad string
+			if cols, bad = parsePSFormat(o.format, w); bad != "" {
+				p.Errorf("error: unknown user-defined format specifier \"%s\"\n%s", bad, procpsUsage)
+				return 1
 			}
 		}
 		tty := SessionTTY(p)
 		var rows []Proc
 		for _, r := range procs(p) { //nolint:gocritic // rows are copied into the selection anyway
-			if only != "" && r.User == only || only == "" && (all || r.User == p.Sh.FS.User && r.TTY == tty) {
+			picked := o.pids[r.PID] || o.ppids[r.PPID] || o.cmds[r.Cmd] || o.users[r.User]
+			if o.all || picked || !o.sel && r.User == p.Sh.FS.User && r.TTY == tty {
 				rows = append(rows, r)
 			}
 		}
-		w := pidWidth(h, p)
-		switch {
-		case user:
-			p.Printf("%-8s %*s %%CPU %%MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n", "USER", w, "PID")
-			for i := range rows {
-				r := &rows[i]
-				p.Printf("%-8s %*d  0.0 %4.1f %6d %5d %-8s %-4s %-5s %6s %s\n", psUser(r.User), w, r.PID,
-					float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), r.VSZKB, r.RSSKB, r.TTY, r.Stat,
-					h.psStart(r.Start), fmt.Sprintf("%d:%02d", int(r.CPU/time.Minute), int(r.CPU%time.Minute/time.Second)), r.Args)
+		if cols == nil {
+			// procps's own formats, as its format names define them.
+			var specs []string
+			switch {
+			case o.user:
+				specs = []string{"user,pid,%cpu,%mem,vsz,rss,tname,stat,start_time,bsdtime", "args=COMMAND"}
+			case o.bsd:
+				specs = []string{"pid,tname,stat,bsdtime", "args=COMMAND"}
+			case o.full:
+				specs = []string{"user=UID", "pid,ppid,c,stime,tname,time", "args=CMD"}
+			default:
+				specs = []string{"pid,tname,time", "ucmd=CMD"}
 			}
-		case bsd:
-			p.Printf("%*s TTY      STAT   TIME COMMAND\n", w, "PID")
-			for i := range rows {
-				r := &rows[i]
-				p.Printf("%*d %-8s %-4s %6s %s\n", w, r.PID, r.TTY, r.Stat,
-					fmt.Sprintf("%d:%02d", int(r.CPU/time.Minute), int(r.CPU%time.Minute/time.Second)), r.Args)
-			}
-		case full:
-			p.Printf("%-8s %*s %*s  C STIME TTY          TIME CMD\n", "UID", w, "PID", w, "PPID")
-			for i := range rows {
-				r := &rows[i]
-				p.Printf("%-8s %*d %*d  0 %-5s %-8s %s %s\n", psUser(r.User), w, r.PID, w, r.PPID,
-					h.psStart(r.Start), r.TTY, hms(r.CPU), r.Args)
-			}
-		default:
-			p.Printf("%*s TTY          TIME CMD\n", w, "PID")
-			for i := range rows {
-				r := &rows[i]
-				p.Printf("%*d %-8s %s %s\n", w, r.PID, r.TTY, hms(r.CPU), r.Cmd)
-			}
+			cols, _ = parsePSFormat(specs, w)
+		}
+		printPSFormat(p, &psCtx{h: h, now: time.Now(), mem: mem, users: psUsers(p)}, cols, rows, !o.noHeader)
+		if o.sel && len(rows) == 0 {
+			return 1
 		}
 		return 0
 	}

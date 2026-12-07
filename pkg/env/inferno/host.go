@@ -402,7 +402,7 @@ func (h *hostProc) run(ctx context.Context, argv []string) (code int, ok bool) {
 			"standard input or configure an askpass helper\nsudo: a password is required\n")
 		return 1, true
 	case "w", "who":
-		wprintf(h.out, "%-8s pts/0        %s (%s)\n", h.user, time.Now().UTC().Format("2006-01-02 15:04"), h.s.env.jumpIP())
+		wprintf(h.out, "%-8s pts/0        %s (%s)\n", h.user, h.s.login.Format("2006-01-02 15:04"), h.s.env.jumpIP())
 	case "env":
 		wprintf(h.out, "USER=%s\nLOGNAME=%s\nHOME=/home/%s\nPATH=/usr/local/bin:/usr/bin:/bin:/usr/games\n"+
 			"SHELL=%s\nPWD=%s\nLANG=C.UTF-8\n", h.user, h.user, h.user, emuShell, h.dir)

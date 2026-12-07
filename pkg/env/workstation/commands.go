@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -37,7 +38,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	cmds["/bin/sh"] = shell.POSIXSh
 	if e.Profile.Name == "macos" {
-		cmds["/bin/bash"] = e.bash
+		// /bin/sh runs bash in POSIX mode unless sh has been pointed elsewhere.
+		cmds["/bin/sh"], cmds["/bin/bash"] = shell.Bash, shell.Bash
 	}
 	for _, name := range []string{"uname", "hostname", "id", "file"} {
 		if name == "uname" && e.Profile.Name == "nextstep" {
@@ -57,6 +59,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	cmds["/usr/bin/w"] = e.w(h)
 	cmds["/usr/bin/who"] = unixcmd.Who(h)
 	cmds["/usr/bin/netstat"] = e.command
+	if e.Profile.Name == "macos" {
+		cmds["/usr/bin/su"] = unixcmd.Su("su: Authentication failed")
+	} else {
+		cmds["/usr/bin/su"] = unixcmd.Su("su: Sorry")
+	}
 	for p := range e.Profile.Native {
 		cmds[p] = e.command
 	}
@@ -97,7 +104,7 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 	case "file":
 		return e.file(ctx, p)
 	case "ps":
-		return e.ps(p)
+		return e.ps(ctx, p)
 	case "mount":
 		if len(p.Args) > 1 {
 			p.Errorf("mount: operation not permitted")
@@ -132,7 +139,7 @@ func (e *Env) host() *unixcmd.Host {
 	}
 	switch e.Profile.Name {
 	case "macos":
-		h.Style, h.TTY = unixcmd.Darwin, "ttys000"
+		h.Style, h.TTY, h.Who = unixcmd.Darwin, "ttys000", unixcmd.WhoFreeBSD
 	case "rhapsody":
 		h.Style = unixcmd.BSD
 	case "irix":
@@ -158,11 +165,11 @@ func (*Env) w(h *unixcmd.Host) shell.Command {
 		}
 		switch h.Style {
 		case unixcmd.BSD43:
-			p.Printf("%-8s %-9s %7s         0      0      0  w\n", p.Sh.FS.User, h.TTY, h.Now().Format("3:04pm"))
+			p.Printf("%-8s %-9s %7s         0      0      0  w\n", p.Sh.FS.User, h.TTY, h.Login(p).Format("3:04pm"))
 		case unixcmd.BSD:
-			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Now().Format("3:04PM"))
+			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Login(p).Format("3:04PM"))
 		default:
-			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Now().Format("15:04"))
+			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Login(p).Format("15:04"))
 		}
 		return 0
 	}
@@ -395,7 +402,16 @@ func (*Env) file(ctx context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) ps(p *shell.Proc) int {
+// ps prints ps(1). macOS ps is FreeBSD's, which the shared BSD ps serves;
+// Rhapsody's takes 4.4BSD's -o, -O, and -p there too, while the forms bots
+// run without them keep each release's fixed layout.
+func (e *Env) ps(ctx context.Context, p *shell.Proc) int {
+	if h := e.host(); h.Style == unixcmd.Darwin || h.Style != unixcmd.BSD43 && slices.ContainsFunc(p.Args[1:], func(a string) bool {
+		return strings.HasPrefix(a, "-") && strings.ContainsAny(a, "oOp")
+	}) {
+		tt := unixcmd.BSDTTY{Header: "TT", None: "??", Session: h.TTY}
+		return unixcmd.BSDPS(h, e.Profile.MemoryMB<<10, tt, e.procList)(ctx, p)
+	}
 	all, bsd, full := false, false, false
 	for _, a := range p.Args[1:] {
 		all = all || strings.ContainsAny(a, "aAe")
@@ -432,6 +448,29 @@ func (e *Env) ps(p *shell.Proc) int {
 		}
 	}
 	return 0
+}
+
+// procList is the process table as the shared BSD ps reads it: the
+// profile's daemons since boot, then this session's shell and command.
+func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	tty := e.host().TTY
+	var rows []unixcmd.Proc
+	add := func(pr Process, stat string, start time.Time) {
+		name, _, _ := strings.Cut(pr.Command, " ")
+		rows = append(rows, unixcmd.Proc{
+			Start: start, User: pr.User, TTY: pr.TTY, Stat: stat, Cmd: strings.TrimPrefix(path.Base(name), "-"), Args: pr.Command,
+			CPU: 20 * time.Millisecond, PID: pr.PID, PPID: pr.PPID, VSZKB: 16384, RSSKB: 1024,
+		})
+	}
+	for _, pr := range e.Profile.Processes {
+		add(pr, "Ss", time.Time{})
+	}
+	add(Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: tty, Command: "-" + path.Base(e.Profile.Shell)}, "Ss", p.Sh.Login)
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		add(Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args}, "S", time.Now())
+	}
+	add(Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: tty, Command: strings.Join(p.Args, " ")}, "R+", time.Now())
+	return rows
 }
 
 func (e *Env) ifconfig(p *shell.Proc) int {
@@ -496,14 +535,6 @@ Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
 		}
 	}
 	return 0
-}
-
-func (*Env) bash(ctx context.Context, p *shell.Proc) int {
-	if len(p.Args) == 2 && p.Args[1] == "--version" {
-		p.Printf("GNU bash, version 3.2.57(1)-release (x86_64-apple-darwin21)\nCopyright (C) 2007 Free Software Foundation, Inc.\n")
-		return 0
-	}
-	return shell.Bash(ctx, p)
 }
 
 func listEntry(p *shell.Proc, n *vfs.Node, label, flags string) {

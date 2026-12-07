@@ -300,6 +300,7 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Style:    unixcmd.BSD,
+		Who:      unixcmd.WhoNetBSD,
 		Hostname: e.Config.Hostname,
 		Domain:   e.Config.Domain,
 		Boot:     e.BootTime,

@@ -118,6 +118,7 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		contain string
 	}{
 		{"/", "text/html", "sparky-t4"},
+		{"/", "text/html", `<span class="drop-badge drop-1" title="1 file dropped">1</span>`},
 		{"/s/" + resp.ID, "text/html", `data-os-term="solaris"`},
 		{"/s/" + resp.ID, "text/html", "dtterm — sparky-t4"},
 		{"/s/" + resp.ID, "text/html", "apt-get update"},
@@ -364,6 +365,7 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"ultrix", "DEC ULTRIX V4.5 RISC (DECstation 5000/240)", "bsd1# "},
 		{"unixware", "SCO UnixWare 7.1.4 (SVR5 i386)", "bsd1# "},
 		{"arcaos", "ArcaOS 5.1.2", `[C:\root]`},
+		{"wolfi", "Wolfi (glibc 2.44, BusyBox 1.38.0) x86_64", "bsd1:~# "},
 		{"freebsd-amd64", "FreeBSD 15.1-RELEASE amd64", "root@bsd1:~ # "},
 		{"dragonflybsd", "DragonFly BSD 6.4.0-RELEASE x86_64", "root@bsd1:~ # "},
 		{"openbsd-arm64", "OpenBSD 8.0 arm64", "bsd1# "},

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
@@ -625,7 +624,7 @@ func cmdIwinfo(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdLogread(_ context.Context, p *shell.Proc) int {
-	ts := time.Now().UTC().Add(-4 * time.Minute).Format("Mon Jan  2 15:04:05 2006")
+	ts := p.Sh.Login.UTC().Format("Mon Jan _2 15:04:05 2006") // this session's own login
 	p.Printf("%s daemon.info dropbear[912]: Child connection from 10.48.0.2:49210\n", ts)
 	p.Printf("%s authpriv.notice dropbear[912]: Password auth succeeded for '%s' from 10.48.0.2:49210\n", ts, p.Sh.FS.User)
 	p.Printf("%s daemon.info dnsmasq-dhcp[1024]: DHCPACK(br-lan) %s %s %s\n", ts, e.Config.IPv4, defaultLANMAC, e.Config.Hostname)

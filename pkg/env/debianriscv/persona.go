@@ -179,6 +179,7 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 
 	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*3.82), 0o444, "root", "root", mtime)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 3.82)
 	setFile(nodes, "/proc/loadavg", "0.08 0.12 0.09 1/138 1421\n", 0o444, "root", "root", mtime)
 	setFile(nodes, "/proc/cmdline",
 		"root=UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro console=ttyS0,115200 earlycon=sbi quiet\n",
@@ -454,20 +455,25 @@ func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) 
 		0o644, "buildbot", "buildbot", mtime,
 	)
 
-	ts := time.Now().UTC().Add(-2 * time.Hour).Format("2006-01-02T15:04:05.000000+00:00")
+	// Daemons log from boot; only the operator's login is recent.
+	const rfc3339Micro = "2006-01-02T15:04:05.000000-07:00"
+	at := func(d time.Duration) string { return e.BootTime.Add(d).Format(rfc3339Micro) }
+	login := time.Now().UTC().Add(-2 * time.Hour).Format(rfc3339Micro)
 	setFile(nodes, "/var/log/auth.log",
 		fmt.Sprintf("%s %s sshd[446]: Server listening on 0.0.0.0 port 22.\n"+
 			"%s %s sshd[446]: Server listening on :: port 22.\n"+
 			"%s %s sshd[1108]: Accepted publickey for ops from 10.24.6.2 port 51942 ssh2: "+
 			"ED25519 SHA256:k8vQ2xM1nP4rS6tU9wX0yZ2aB4cD6eF8gH0jK2lM4nP\n",
-			ts, e.Config.Hostname, ts, e.Config.Hostname, ts, e.Config.Hostname),
+			at(19*time.Second+412*time.Millisecond), e.Config.Hostname, at(19*time.Second+413*time.Millisecond), e.Config.Hostname,
+			login, e.Config.Hostname),
 		0o640, "root", "adm", mtime,
 	)
 	setFile(nodes, "/var/log/syslog",
 		fmt.Sprintf("%s %s systemd[1]: Started ssh.service - OpenBSD Secure Shell server.\n"+
 			"%s %s systemd[1]: Started rv-worker.service - RISC-V Package Build Worker.\n"+
 			"%s %s rv-worker[518]: worker online arch=riscv64 cores=4 mem=8058MB\n",
-			ts, e.Config.Hostname, ts, e.Config.Hostname, ts, e.Config.Hostname),
+			at(19*time.Second+425*time.Millisecond), e.Config.Hostname, at(22*time.Second+108*time.Millisecond), e.Config.Hostname,
+			at(24*time.Second+761*time.Millisecond), e.Config.Hostname),
 		0o640, "root", "adm", mtime,
 	)
 }

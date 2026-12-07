@@ -121,15 +121,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		0o600, "ops", "ops", now)
 
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2")
-	ts := time.Now().UTC().Add(-75 * time.Minute).Format("Jan _2 15:04:05")
+	// Daemons log from boot; only the operator's login is recent.
+	at := func(d time.Duration) string { return e.BootTime.Add(d).Format(time.Stamp) }
+	login := time.Now().UTC().Add(-75 * time.Minute).Format(time.Stamp)
 	setFile(nodes, "/var/log/auth.log",
 		fmt.Sprintf("%s %s sshd[812]: Server listening on 0.0.0.0 port 22.\n"+
 			"%s %s sshd[1428]: Accepted publickey for ops from %s port 52418 ssh2\n",
-			ts, e.Config.Hostname, ts, e.Config.Hostname, jumpIP),
+			at(17*time.Second), e.Config.Hostname, login, e.Config.Hostname, jumpIP),
 		0o640, "root", "wheel", now)
 	setFile(nodes, "/var/log/messages",
 		fmt.Sprintf("%s %s kernel: FreeBSD %s (GENERIC)\n%s %s ntpd[614]: leapsecond file loaded\n",
-			ts, e.Config.Hostname, osRelease, ts, e.Config.Hostname),
+			at(9*time.Second), e.Config.Hostname, osRelease, at(14*time.Second), e.Config.Hostname),
 		0o644, "root", "wheel", now)
 
 	amd64Stub := make([]byte, 64)

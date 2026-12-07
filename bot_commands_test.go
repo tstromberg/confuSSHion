@@ -1175,7 +1175,7 @@ func TestMinerLspciVGAAnd3DAcrossPersonas(t *testing.T) {
 		},
 		{
 			dist:       "redstar",
-			wantStdout: "VGA compatible controller: ASPEED Technology, Inc. ASPEED Graphics Family",
+			wantStdout: "VGA compatible controller: Matrox Electronics Systems Ltd. MGA G200e [Pilot] ServerEngines (SEP1)",
 			forbidErr:  "obsolescent",
 			wantExit:   1,
 		},
@@ -1301,7 +1301,7 @@ func TestMinerGPUProbeSessionE5989733(t *testing.T) {
 				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
 				// procps 3.2.8 uptime has no getopt; anything but -V prints its usage.
 				{cmd: `uptime -p`, wantErr: "usage: uptime [-V]\n    -V    display version\n", wantExit: 1},
-				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "ASPEED Technology, Inc. ASPEED Graphics Family", wantExit: 0},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "Matrox Electronics Systems Ltd. MGA G200e [Pilot] ServerEngines (SEP1) (rev 02)\n", wantExit: 0},
 				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
 			},
 		},

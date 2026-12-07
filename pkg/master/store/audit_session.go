@@ -31,8 +31,10 @@ type SessionAuditMeta struct {
 	TXBytes       int64     `json:"tx_bytes"`
 	LoginCount    int       `json:"login_count"`
 	CommandCount  int       `json:"command_count"`
-	ErrorCount    int       `json:"error_count"`
-	LLMCalls      int       `json:"llm_calls"`
+	// CommandEventCount excludes request and login inputs counted by the fingerprint.
+	CommandEventCount int `json:"command_event_count"`
+	ErrorCount        int `json:"error_count"`
+	LLMCalls          int `json:"llm_calls"`
 }
 
 // SessionAuditLogin describes one SSH login/reconnect inside a session JSON export.
@@ -99,6 +101,12 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 	if events == nil {
 		events = []ingest.Event{}
 	}
+	var commandEventCount int
+	for _, ev := range events {
+		if ev.Kind == "cmd" {
+			commandEventCount++
+		}
+	}
 	samples := sess.Samples
 	if samples == nil {
 		samples = []ingest.Sample{}
@@ -132,28 +140,29 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 	return &SessionAuditReport{
 		GeneratedAt: time.Now().UTC(),
 		Session: SessionAuditMeta{
-			StartTime:     sess.StartTime,
-			EndTime:       sess.EndTime,
-			ID:            sess.ID,
-			URL:           sessionURL(sess.ID),
-			Sensor:        sess.Sensor,
-			Env:           sess.Env,
-			OS:            sess.OS,
-			Arch:          sess.Arch,
-			Hostname:      sess.Hostname,
-			User:          sess.User,
-			AuthMethod:    sess.AuthMethod,
-			RemoteIP:      sess.RemoteIP,
-			ClientVersion: sess.ClientVersion,
-			LoginCommand:  sess.LoginCommand,
-			Badges:        sess.Badges,
-			DurationMS:    sess.DurationMS,
-			RXBytes:       sess.RXBytes,
-			TXBytes:       sess.TXBytes,
-			LoginCount:    sess.LoginCount,
-			CommandCount:  sess.CommandCount,
-			ErrorCount:    sess.ErrorCount,
-			LLMCalls:      sess.LLMCalls,
+			StartTime:         sess.StartTime,
+			EndTime:           sess.EndTime,
+			ID:                sess.ID,
+			URL:               sessionURL(sess.ID),
+			Sensor:            sess.Sensor,
+			Env:               sess.Env,
+			OS:                sess.OS,
+			Arch:              sess.Arch,
+			Hostname:          sess.Hostname,
+			User:              sess.User,
+			AuthMethod:        sess.AuthMethod,
+			RemoteIP:          sess.RemoteIP,
+			ClientVersion:     sess.ClientVersion,
+			LoginCommand:      sess.LoginCommand,
+			Badges:            sess.Badges,
+			DurationMS:        sess.DurationMS,
+			RXBytes:           sess.RXBytes,
+			TXBytes:           sess.TXBytes,
+			LoginCount:        sess.LoginCount,
+			CommandCount:      sess.CommandCount,
+			CommandEventCount: commandEventCount,
+			ErrorCount:        sess.ErrorCount,
+			LLMCalls:          sess.LLMCalls,
 		},
 		Logins:                logins,
 		Events:                events,

@@ -726,7 +726,7 @@ func (s *session) shell() *shell.Shell {
 	if s.unix == nil {
 		sh := shell.New(s.fsys, sessionPID, s.cwd, s.env.unixVars(s.fsys.User, s.home))
 		sh.Cmds = s.env.Commands()
-		sh.PromptVersion = bashVersion
+		sh.Bash.Version = bashVersion
 		sh.PathExt = []string{".exe"}
 		sh.Aliases = make(map[string]string)
 		sh.Unknown = s.env.unknownProgram

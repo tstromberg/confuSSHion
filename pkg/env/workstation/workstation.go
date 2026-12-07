@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -43,6 +44,7 @@ type Process struct {
 
 // Profile is the evidence-backed description of one installed workstation.
 type Profile struct {
+	Bash      shell.BashInfo // the release's GNU bash, if it ships one
 	Native    map[string]string
 	MAC       string
 	SSHBanner string
@@ -182,11 +184,25 @@ func (e *Env) Info() env.Info {
 	return info
 }
 
-// LoginBanner uses a stable pre-boot last login until a real per-IP login exists.
+// Bash names the release's GNU bash build; it is zero for releases without
+// bash.
+func (e *Env) Bash() shell.BashInfo {
+	return e.Profile.Bash
+}
+
+// LoginBanner uses a stable pre-boot last login until a real per-IP login
+// exists. Since Catalina, Apple's bash follows it with a notice that zsh is
+// the default shell.
 func (e *Env) LoginBanner(time.Time) string {
 	last := e.BootTime.Add(-17*time.Hour - 23*time.Minute - 41*time.Second)
 	peer := env.SubnetJumpIP(e.Config.IPv4, "10.0.0.2")
-	return fmt.Sprintf("Last login: %s from %s\n", last.Format("Mon Jan _2 15:04:05 2006"), peer)
+	banner := fmt.Sprintf("Last login: %s from %s\n", last.Format("Mon Jan _2 15:04:05 2006"), peer)
+	if e.Profile.Name == "macos" {
+		banner += "\nThe default interactive shell is now zsh.\n" +
+			"To update your account to use zsh, please run `chsh -s /bin/zsh`.\n" +
+			"For more details, please visit https://support.apple.com/kb/HT208050.\n"
+	}
+	return banner
 }
 
 // Prompt matches the explicitly configured remote Bourne/Bash account.

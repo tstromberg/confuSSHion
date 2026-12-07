@@ -123,7 +123,7 @@ func times(_ context.Context, p *Proc) int {
 
 // Warnf reports an error the way the active shell dialect does.
 func (p *Proc) Warnf(format string, args ...any) {
-	printf(p.Stderr, p.Sh.prefix()+format+"\n", args...)
+	printf(p.Stderr, p.Sh.prefix(true)+format+"\n", args...)
 }
 
 // number parses the optional count argument of break, exit, and the like.
@@ -133,9 +133,12 @@ func (p *Proc) number(def int) (int, bool) {
 	}
 	n, err := strconv.Atoi(p.Args[1])
 	if err != nil {
-		if p.Sh.Dialect == DialectBash {
+		switch p.Sh.Dialect {
+		case DialectBash:
 			p.Warnf("%s: %s: numeric argument required", p.Args[0], p.Args[1])
-		} else {
+		case DialectDash, DialectAsh:
+			p.Warnf("%s: Illegal number: %s", p.Args[0], p.Args[1])
+		default:
 			p.Warnf("%s: bad number", p.Args[0])
 		}
 		return 0, false
@@ -155,8 +158,8 @@ func cd(_ context.Context, p *Proc) int {
 	}
 	var dir string
 	printDir := false
-	switch len(args) {
-	case 0:
+	switch {
+	case len(args) == 0:
 		dir = s.Vars["HOME"]
 		if dir == "" {
 			if s.Dialect == DialectBash {
@@ -166,7 +169,7 @@ func cd(_ context.Context, p *Proc) int {
 			}
 			return 1
 		}
-	case 1:
+	case len(args) == 1 || s.Dialect == DialectDash: // dash ignores extra operands
 		dir = args[0]
 		if dir == "-" {
 			dir = s.Vars["OLDPWD"]
@@ -177,12 +180,17 @@ func cd(_ context.Context, p *Proc) int {
 			printDir = true
 		}
 	default:
-		if s.Dialect == DialectBash {
+		switch s.Dialect {
+		case DialectBash:
 			p.Warnf("cd: too many arguments")
-		} else {
+			return 1
+		case DialectAsh:
+			p.Warnf("cd: too many arguments")
+			return 2
+		default:
 			p.Warnf("cd: bad argument count")
+			return 1
 		}
-		return 1
 	}
 
 	rp, err := s.FS.Real(p.Abs(dir))
@@ -197,17 +205,21 @@ func cd(_ context.Context, p *Proc) int {
 		err = s.FS.Access(rp, 1)
 	}
 	if err != nil {
-		if s.Dialect == DialectBash {
+		switch {
+		case s.Dialect == DialectBash:
 			p.Warnf("cd: %s: %s", dir, fsErrText(err))
-		} else {
-			switch {
-			case errors.Is(err, vfs.ErrNotDir):
-				p.Warnf("cd: %s: not a directory", dir)
-			case errors.Is(err, vfs.ErrPerm):
-				p.Warnf("cd: %s: permission denied", dir)
-			default:
-				p.Warnf("cd: %s: [No such file or directory]", dir)
-			}
+		case s.Dialect == DialectDash:
+			p.Warnf("cd: can't cd to %s", dir)
+			return 2
+		case s.Dialect == DialectAsh:
+			p.Warnf("cd: %s: %s", dir, fsErrText(err))
+			return 2
+		case errors.Is(err, vfs.ErrNotDir):
+			p.Warnf("cd: %s: not a directory", dir)
+		case errors.Is(err, vfs.ErrPerm):
+			p.Warnf("cd: %s: permission denied", dir)
+		default:
+			p.Warnf("cd: %s: [No such file or directory]", dir)
 		}
 		return 1
 	}
@@ -223,17 +235,24 @@ func cd(_ context.Context, p *Proc) int {
 
 // Echo writes its arguments to stdout, matching the shell's active dialect:
 // bash/BusyBox (combined -neE flags + \xHH), ksh93 (escapes on by default,
-// standalone -n), or BSD/POSIX sh (standalone -n/-e, escapes off by default,
-// no \xHH).
+// standalone -n), BSD/POSIX sh (standalone -n/-e, escapes off by default,
+// no \xHH), dash (a leading -n only, escapes always on, no \xHH or \e), or
+// Apple's bash as sh (no options, escapes always on).
 func Echo(_ context.Context, p *Proc) int {
 	args := p.Args[1:]
 	noNewline := false
-	escapes := p.Sh.Dialect == DialectKsh
-	allowHex := p.Sh.Dialect != DialectPOSIX
+	d := p.Sh.Dialect
+	apple := p.Sh.posixMode() && p.Sh.Bash.apple()
+	escapes := d == DialectKsh || d == DialectDash || apple
+	style := echoStyle{
+		hex:       d != DialectPOSIX && d != DialectDash && d != DialectAsh,
+		esc:       d != DialectDash && (d != DialectBash || p.Sh.Bash.atLeast(4, 0)),
+		bareOctal: d == DialectDash,
+	}
 
-	switch p.Sh.Dialect {
+	switch d {
 	case DialectBash, DialectBusyBox:
-		for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+		for !apple && len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
 			flag := args[0][1:]
 			valid := true
 			for i := range len(flag) {
@@ -258,7 +277,7 @@ func Echo(_ context.Context, p *Proc) int {
 			}
 			args = args[1:]
 		}
-	case DialectPOSIX:
+	case DialectPOSIX, DialectAsh:
 		for len(args) > 0 && (args[0] == "-n" || args[0] == "-e") {
 			if args[0] == "-n" {
 				noNewline = true
@@ -267,7 +286,7 @@ func Echo(_ context.Context, p *Proc) int {
 			}
 			args = args[1:]
 		}
-	case DialectKsh:
+	case DialectKsh, DialectDash:
 		if len(args) > 0 && args[0] == "-n" {
 			noNewline = true
 			args = args[1:]
@@ -284,7 +303,7 @@ func Echo(_ context.Context, p *Proc) int {
 			b.WriteString(arg)
 			continue
 		}
-		if stop := writeEchoEscapes(&b, arg, allowHex); stop {
+		if stop := writeEchoEscapes(&b, arg, style); stop {
 			p.Printf("%s", b.String())
 			return 0
 		}
@@ -297,7 +316,17 @@ func Echo(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func writeEchoEscapes(b *strings.Builder, arg string, allowHex bool) (stop bool) {
+// echoStyle says which backslash escapes an echo understands beyond the
+// common ones.
+type echoStyle struct {
+	hex       bool // \xHH
+	esc       bool // \e and \E, for ESC
+	bareOctal bool // \nnn without a leading 0, as in dash
+}
+
+// writeEchoEscapes writes arg to b with its backslash escapes interpreted in
+// style. It reports whether \c ended the output.
+func writeEchoEscapes(b *strings.Builder, arg string, style echoStyle) (stop bool) {
 	for j := 0; j < len(arg); j++ {
 		if arg[j] != '\\' || j+1 == len(arg) {
 			b.WriteByte(arg[j])
@@ -310,6 +339,11 @@ func writeEchoEscapes(b *strings.Builder, arg string, allowHex bool) (stop bool)
 		case 'b':
 			b.WriteByte('\b')
 		case 'e', 'E':
+			if !style.esc {
+				b.WriteByte('\\')
+				b.WriteByte(c)
+				continue
+			}
 			b.WriteByte(0x1b)
 		case 'f':
 			b.WriteByte('\f')
@@ -333,8 +367,21 @@ func writeEchoEscapes(b *strings.Builder, arg string, allowHex bool) (stop bool)
 			n, _ := strconv.ParseUint("0"+arg[j+1:k], 8, 8) //nolint:errcheck // digits checked above
 			b.WriteByte(byte(n))
 			j = k - 1
+		case '1', '2', '3', '4', '5', '6', '7':
+			if !style.bareOctal {
+				b.WriteByte('\\')
+				b.WriteByte(c)
+				continue
+			}
+			k := j + 1
+			for k < len(arg) && k < j+3 && arg[k] >= '0' && arg[k] <= '7' {
+				k++
+			}
+			n, _ := strconv.ParseUint(arg[j:k], 8, 8) //nolint:errcheck // digits checked above
+			b.WriteByte(byte(n))
+			j = k - 1
 		case 'x':
-			if !allowHex {
+			if !style.hex {
 				b.WriteString(`\x`)
 				continue
 			}
@@ -380,9 +427,16 @@ func dot(ctx context.Context, p *Proc) int {
 			return s.Status
 		}
 	}
-	if s.Dialect == DialectBash {
+	switch s.Dialect {
+	case DialectBash:
 		p.Warnf("%s: %s: No such file or directory", p.Args[0], name)
-	} else {
+	case DialectDash:
+		p.Warnf("%s: cannot open %s: No such file", p.Args[0], name)
+		return 2
+	case DialectAsh:
+		p.Warnf("%s: cannot open %s: No such file or directory", p.Args[0], name)
+		return 127
+	default:
 		p.Warnf("%s: not found", name)
 	}
 	return 1
@@ -409,13 +463,20 @@ func execBuiltin(ctx context.Context, p *Proc) int {
 }
 
 func exit(_ context.Context, p *Proc) int {
+	if p.Sh.atPrompt && p.Sh.Dialect == DialectBash {
+		printf(p.Stderr, "%s\n", p.Sh.exitWord())
+	}
 	n, ok := p.number(p.Sh.Status)
 	p.Sh.Exited = true
 	if !ok {
-		if p.Sh.Dialect == DialectBash {
+		switch {
+		case p.Sh.Dialect == DialectBash && !p.Sh.Bash.atLeast(4, 0):
+			return 255
+		case p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh:
 			return 2
+		default:
+			return 1
 		}
-		return 1
 	}
 	return n & 0xff
 }
@@ -446,17 +507,13 @@ func loopControl(_ context.Context, p *Proc) int {
 func export(_ context.Context, p *Proc) int {
 	s := p.Sh
 	if len(p.Args) == 1 {
-		for _, k := range slices.Sorted(maps.Keys(s.Export)) {
-			printf(p.Stdout, "declare -x %s=%q\n", k, s.Vars[k])
-		}
+		s.printVars(p.Stdout, p.Args[0])
 		return 0
 	}
 	status := 0
 	for _, arg := range p.Args[1:] {
 		if arg == "-p" {
-			for _, k := range slices.Sorted(maps.Keys(s.Export)) {
-				printf(p.Stdout, "declare -x %s=%q\n", k, s.Vars[k])
-			}
+			s.printVars(p.Stdout, p.Args[0])
 			continue
 		}
 		name, val, hasEq := strings.Cut(arg, "=")
@@ -465,11 +522,16 @@ func export(_ context.Context, p *Proc) int {
 			status = 1
 			continue
 		}
+		if hasEq && s.readonly[name] {
+			return s.assignReadonly(p.Stderr, p.Args[0], name, false)
+		}
 		if hasEq {
 			s.Vars[name] = val
 		}
 		if p.Args[0] == "export" {
 			s.Export[name] = true
+		} else {
+			s.markReadonly(name)
 		}
 	}
 	return status
@@ -493,7 +555,19 @@ func unset(_ context.Context, p *Proc) int {
 		args = args[1:]
 	}
 doneFlags:
+	s := p.Sh
 	for _, k := range args {
+		if !funcsOnly && s.readonly[k] {
+			switch s.Dialect {
+			case DialectBash:
+				p.Warnf("unset: %s: cannot unset: readonly variable", k)
+				return 1
+			case DialectAsh: // FreeBSD's sh fails silently
+				return 1
+			default:
+				return s.assignReadonly(p.Stderr, "unset", k, false)
+			}
+		}
 		if !funcsOnly {
 			delete(p.Sh.Vars, k)
 			delete(p.Sh.Arrays, k)
@@ -522,10 +596,29 @@ func set(_ context.Context, p *Proc) int {
 			args = args[1:]
 			break
 		}
+		on := args[0][0] == '-'
 		if args[0] == "-o" || args[0] == "+o" {
-			if len(args) >= 2 {
-				args = args[2:]
-				continue
+			if len(args) < 2 {
+				if on {
+					s.printOptions(p.Stdout)
+				} else if s.Dialect == DialectBash {
+					for _, o := range bashOptions {
+						sign := "+"
+						if s.option(o.name, o.on) {
+							sign = "-"
+						}
+						printf(p.Stdout, "set %so %s\n", sign, o.name)
+					}
+				}
+				return 0
+			}
+			s.setOption(args[1], on)
+			args = args[2:]
+			continue
+		}
+		for _, c := range []byte(args[0][1:]) {
+			if name := optionLetters[c]; name != "" {
+				s.setOption(name, on)
 			}
 		}
 		args = args[1:]
@@ -543,8 +636,15 @@ func shift(_ context.Context, p *Proc) int {
 	}
 	s := p.Sh
 	if n > len(s.Params)-1 {
-		if s.Dialect == DialectBash {
+		switch s.Dialect {
+		case DialectBash:
 			return 1
+		case DialectDash:
+			p.Warnf("shift: can't shift that many")
+			return 2
+		case DialectAsh:
+			return 1
+		default:
 		}
 		p.Warnf("cannot shift")
 		return 1
@@ -628,12 +728,17 @@ func typ(_ context.Context, p *Proc) int {
 		case err == nil:
 			printf(p.Stdout, "%s is %s\n", name, file)
 		default:
-			if p.Sh.Dialect == DialectBash {
+			switch p.Sh.Dialect {
+			case DialectBash:
 				p.Warnf("type: %s: not found", name)
-			} else {
+				status = 1
+			case DialectDash, DialectAsh:
+				printf(p.Stdout, "%s: not found\n", name)
+				status = 127
+			default:
 				printf(p.Stdout, "%s not found\n", name)
+				status = 1
 			}
-			status = 1
 		}
 	}
 	return status
@@ -695,6 +800,9 @@ runCmd:
 					p.Warnf("command: %s: not found", name)
 				}
 				status = 1
+				if p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
+					status = 127
+				}
 			}
 		}
 		return status
@@ -757,8 +865,16 @@ func historyBuiltin(_ context.Context, p *Proc) int {
 }
 
 func jobsBuiltin(_ context.Context, p *Proc) int {
-	for i, job := range p.Sh.Jobs() {
-		printf(p.Stdout, "[%d]+  Running                 %s &\n", i+1, job.Cmd)
+	jobs := p.Sh.Jobs()
+	for i, job := range jobs {
+		mark := " " // the current job is +, the one before it -
+		switch i {
+		case len(jobs) - 1:
+			mark = "+"
+		case len(jobs) - 2:
+			mark = "-"
+		}
+		printf(p.Stdout, "[%d]%s  Running                 %s &\n", i+1, mark, job.Cmd)
 	}
 	return 0
 }
@@ -770,8 +886,7 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		return 2
 	}
 	if args[0] == "-l" {
-		p.Printf(" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP\n" +
-			" 6) SIGABRT\t 9) SIGKILL\t15) SIGTERM\n")
+		p.Printf("%s", p.Sh.signalList())
 		return 0
 	}
 	if strings.HasPrefix(args[0], "-") {
@@ -827,24 +942,44 @@ parsedOpts:
 		}
 		return ""
 	}
+	var bad []string // arguments that are not the numbers their conversions need
+	num := func() int64 {
+		v := nextVal()
+		n, ok := parsePrintfInt(v)
+		if !ok {
+			bad = append(bad, v)
+		}
+		return n
+	}
 	var out strings.Builder
 	// POSIX printf repeats the format string until all arguments are consumed.
 	for range 1024 {
 		startIdx := valIdx
-		stopped := runPrintfFormat(&out, format, nextVal)
+		stopped := runPrintfFormat(&out, format, nextVal, num)
 		if stopped || valIdx >= len(vals) || valIdx == startIdx {
 			break
 		}
 	}
+	status := 0
+	for _, v := range bad {
+		if proc.Sh.Dialect == DialectBash {
+			proc.Warnf("printf: %s: invalid number", v)
+		} else {
+			proc.Warnf("printf: %s: expected numeric value", v)
+		}
+		status = 1
+	}
 	if targetVar != "" {
 		proc.Sh.Vars[targetVar] = out.String()
-		return 0
+		return status
 	}
 	proc.Printf("%s", out.String())
-	return 0
+	return status
 }
 
-func runPrintfFormat(out *strings.Builder, format string, nextVal func() string) bool {
+// runPrintfFormat writes format once to out, taking string arguments from
+// nextVal and numeric ones from num.
+func runPrintfFormat(out *strings.Builder, format string, nextVal func() string, num func() int64) bool {
 	for idx := 0; idx < len(format); idx++ {
 		switch format[idx] {
 		case '\\':
@@ -864,7 +999,7 @@ func runPrintfFormat(out *strings.Builder, format string, nextVal func() string)
 				continue
 			}
 			var stopped bool
-			idx, stopped = writePrintfSpec(out, format, idx, nextVal)
+			idx, stopped = writePrintfSpec(out, format, idx, nextVal, num)
 			if stopped {
 				return true
 			}
@@ -934,13 +1069,13 @@ func writePrintfEscape(out *strings.Builder, format string, idx int) (nextIdx in
 	return idx, false
 }
 
-func writePrintfSpec(out *strings.Builder, format string, start int, nextVal func() string) (nextIdx int, stopped bool) {
+func writePrintfSpec(out *strings.Builder, format string, start int, nextVal func() string, num func() int64) (nextIdx int, stopped bool) {
 	idx := start + 1
 	var specBuf strings.Builder
 	specBuf.WriteByte('%')
 	for idx < len(format) && strings.ContainsRune("-+ #0123456789.*", rune(format[idx])) {
 		if format[idx] == '*' {
-			w := parsePrintfInt(nextVal())
+			w := num()
 			w = max(-4096, min(4096, w))
 			specBuf.WriteString(strconv.FormatInt(w, 10))
 		} else {
@@ -978,12 +1113,12 @@ func writePrintfSpec(out *strings.Builder, format string, start int, nextVal fun
 		out.WriteString(shellQuote(nextVal()))
 	case 'd', 'i':
 		goSpec := spec[:len(spec)-1] + "d"
-		fmt.Fprintf(out, goSpec, parsePrintfInt(nextVal()))
+		fmt.Fprintf(out, goSpec, num())
 	case 'u':
 		goSpec := spec[:len(spec)-1] + "d"
-		fmt.Fprintf(out, goSpec, uint64(parsePrintfInt(nextVal()))) //nolint:gosec // POSIX %u formats two's-complement unsigned
+		fmt.Fprintf(out, goSpec, uint64(num())) //nolint:gosec // POSIX %u formats two's-complement unsigned
 	case 'x', 'X', 'o':
-		fmt.Fprintf(out, spec, uint64(parsePrintfInt(nextVal()))) //nolint:gosec // POSIX hex/octal formats unsigned
+		fmt.Fprintf(out, spec, uint64(num())) //nolint:gosec // POSIX hex/octal formats unsigned
 	case 'f', 'F', 'e', 'E', 'g', 'G':
 		f, _ := strconv.ParseFloat(strings.TrimSpace(nextVal()), 64) //nolint:errcheck // non-numeric formats as 0 in shell printf
 		fmt.Fprintf(out, spec, f)
@@ -998,20 +1133,25 @@ func writePrintfSpec(out *strings.Builder, format string, start int, nextVal fun
 	return idx, false
 }
 
-func parsePrintfInt(raw string) int64 {
+// parsePrintfInt reads a printf numeric argument, reporting whether it was
+// one. A missing argument counts as 0.
+func parsePrintfInt(raw string) (int64, bool) {
 	// POSIX printf: leading ' or " evaluates to the ASCII/Unicode code point of the following char.
 	if len(raw) >= 2 && (raw[0] == '\'' || raw[0] == '"') {
 		r, _ := utf8.DecodeRuneInString(raw[1:])
-		return int64(r)
+		return int64(r), true
 	}
 	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, true
+	}
 	if n, err := strconv.ParseInt(s, 0, 64); err == nil {
-		return n
+		return n, true
 	}
 	if u, err := strconv.ParseUint(s, 0, 64); err == nil {
-		return int64(u) //nolint:gosec // POSIX wraps large unsigned constants into 64-bit int
+		return int64(u), true //nolint:gosec // POSIX wraps large unsigned constants into 64-bit int
 	}
-	return 0
+	return 0, false
 }
 
 func isShellSafeRune(r rune) bool {
@@ -1051,42 +1191,9 @@ func sanitizePrintfSpec(spec string) string {
 	return spec
 }
 
-func ulimit(_ context.Context, p *Proc) int {
-	switch {
-	case len(p.Args) == 1 || p.Args[1] == "-f":
-		printf(p.Stdout, "%s\n", "unlimited")
-	case p.Args[1] == "-a":
-		if p.Sh.Dialect == DialectBash {
-			printf(p.Stdout, "%s", `core file size          (blocks, -c) unlimited
-data seg size           (kbytes, -d) unlimited
-file size               (blocks, -f) unlimited
-open files                      (-n) 256
-pipe size            (512 bytes, -p) 10
-stack size              (kbytes, -s) 8192
-cpu time               (seconds, -t) unlimited
-max user processes              (-u) 29995
-virtual memory          (kbytes, -v) unlimited
-`)
-		} else {
-			printf(p.Stdout, "%s", `time(seconds)        unlimited
-file(blocks)         unlimited
-data(kbytes)         unlimited
-stack(kbytes)        8192
-coredump(blocks)     unlimited
-nofiles(descriptors) 256
-vmemory(kbytes)      unlimited
-`)
-		}
-	case p.Args[1] == "-n":
-		printf(p.Stdout, "%s\n", "256")
-	default: // the other limits are not reported singly
-	}
-	return 0
-}
-
 func umask(_ context.Context, p *Proc) int {
 	if len(p.Args) == 1 {
-		if p.Sh.Dialect == DialectBash {
+		if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
 			printf(p.Stdout, "%04o\n", p.Sh.Umask)
 		} else {
 			printf(p.Stdout, "%03o\n", p.Sh.Umask)

@@ -85,7 +85,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which")
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.POSIXSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
@@ -279,7 +279,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		})
 	}
 	procs = append(procs, unixcmd.Proc{
-		Start: time.Now(), PID: p.Sh.PID, PPID: 712, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
+		PID: p.Sh.PID, PPID: 712, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
 		VSZKB: 9840, RSSKB: 4820, Cmd: "bash", Args: "-bash",
 	})
 	return procs

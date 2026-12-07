@@ -304,7 +304,7 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	p.Printf("%-10s pts/0        %s\t(%s)\n",
-		p.Sh.FS.User, time.Now().UTC().Add(-4*time.Minute).Format("Jan _2 15:04"), e.host().From(p))
+		p.Sh.FS.User, e.host().Login(p).Format("Jan _2 15:04"), e.host().From(p))
 	return 0
 }
 
@@ -315,7 +315,7 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	if users == 0 {
 		return 0
 	}
-	p.Printf("%-8s pts/0        %7s           0      0  w\n", p.Sh.FS.User, time.Now().UTC().Add(-4*time.Minute).Format("3:04pm"))
+	p.Printf("%-8s pts/0        %7s           0      0  w\n", p.Sh.FS.User, e.host().Login(p).Format("3:04pm"))
 	return 0
 }
 
@@ -371,7 +371,7 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 	list = append(list,
 		Process{
 			PID: proc.Sh.PID, PPID: 519, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
-			Start: now.Add(-4 * time.Minute), VSZKB: 6144, RSSKB: 3840, Cmd: "bash", Args: "-bash",
+			Start: proc.Sh.Login, VSZKB: 6144, RSSKB: 3840, Cmd: "bash", Args: "-bash",
 		},
 		Process{
 			PID: proc.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "O", Zone: "global",
@@ -648,7 +648,7 @@ func cmdSwap(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDate(_ context.Context, p *shell.Proc) int {
-	now := time.Now().UTC()
+	now := time.Now().In(env.LocalZone(p))
 	var format string
 	for _, arg := range p.Args[1:] {
 		if rest, ok := strings.CutPrefix(arg, "+"); ok {
@@ -656,14 +656,15 @@ func cmdDate(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	if format == "" {
-		p.Printf("%s\n", now.Format("Mon Jan _2 15:04:05 UTC 2006"))
+		p.Printf("%s\n", now.Format("Mon Jan _2 15:04:05 MST 2006"))
 		return 0
 	}
-	p.Printf("%s\n", formatStrftime(format, now))
+	p.Printf("%s\n", FormatStrftime(format, now))
 	return 0
 }
 
-func formatStrftime(spec string, t time.Time) string {
+// FormatStrftime expands the strftime(3) conversions date(1) +FORMAT uses.
+func FormatStrftime(spec string, t time.Time) string {
 	repl := strings.NewReplacer(
 		"%%", "%",
 		"%Y", t.Format("2006"),
@@ -675,8 +676,8 @@ func formatStrftime(spec string, t time.Time) string {
 		"%I", t.Format("03"),
 		"%M", t.Format("04"),
 		"%S", t.Format("05"),
-		"%Z", "UTC",
-		"%z", "+0000",
+		"%Z", t.Format("MST"),
+		"%z", t.Format("-0700"),
 		"%a", t.Format("Mon"),
 		"%A", t.Format("Monday"),
 		"%b", t.Format("Jan"),

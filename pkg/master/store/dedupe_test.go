@@ -54,4 +54,16 @@ func TestListSessionsDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+
+	// Simulate an upgrade from an older DB whose interaction_hash values were computed before hex normalization.
+	if _, err := st.db.ExecContext(ctx, `UPDATE sessions SET interaction_hash = 'stale-' || id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `DELETE FROM master_meta WHERE key = ?`, interactionHashVersionKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.backfillInteractions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

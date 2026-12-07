@@ -3,6 +3,7 @@ package haiku
 import (
 	"context"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,8 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "gawk", "nawk", "mawk")
 	}
-	reg(shell.Bash, "bash")
-	reg(shell.POSIXSh, "sh")
+	reg(shell.Bash, "bash", "sh") // Haiku's sh is bash
 
 	reg(e.cmdUname, "uname")
 	reg(e.cmdSysinfo, "sysinfo")
@@ -561,12 +561,15 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
+	if slices.ContainsFunc(p.Args[1:], func(a string) bool { return a == "--boot" || len(a) > 1 && a[0] == '-' && strings.ContainsRune(a, 'b') }) {
+		return 0 // Haiku keeps no utmp boot record
+	}
 	user := p.Sh.FS.User
 	if user == "" {
 		user = "user"
 	}
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")
-	p.Printf("%-8s ttyp0        %s (%s)\n", user, time.Now().UTC().Format("2006-01-02 15:04"), jumpIP)
+	p.Printf("%-8s ttyp0        %s (%s)\n", user, p.Sh.Login.UTC().Format("2006-01-02 15:04"), jumpIP)
 	return 0
 }
 

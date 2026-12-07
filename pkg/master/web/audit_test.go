@@ -284,6 +284,9 @@ func TestAuditCommandsErrorsUnsupportedAndSessionJSON(t *testing.T) {
 		{"/api/v1/audit/sessions/" + sess1ID, nil},
 	} {
 		sRep := fetchJSON[mstore.SessionAuditReport](t, handler, tc.url, tc.headers)
+		if sRep.Session.CommandEventCount != 3 {
+			t.Errorf("%s => command events = %d, want 3", tc.url, sRep.Session.CommandEventCount)
+		}
 		if sRep.Session.ID != sess1ID || len(sRep.Logins) != 2 || len(sRep.LLMFallbacks) != 3 || len(sRep.UnsupportedConstructs) != 1 {
 			t.Errorf("%s => id=%s logins=%d llm=%d unsup=%d",
 				tc.url, sRep.Session.ID, len(sRep.Logins), len(sRep.LLMFallbacks), len(sRep.UnsupportedConstructs))

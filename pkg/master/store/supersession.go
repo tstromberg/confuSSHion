@@ -661,8 +661,11 @@ func recomputeSessionTx(
 	return &fp, &assess, nil
 }
 
-// backfillInteractions hashes the sessions recorded before interaction
-// hashes were.
+const interactionHashVersionKey = "interaction_hash_v3"
+
+// backfillInteractions hashes sessions recorded before interaction hashes were
+// introduced and rehashes existing sessions once when the interaction
+// canonicalization version advances.
 func (s *Store) backfillInteractions(ctx context.Context) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -673,20 +676,21 @@ func (s *Store) backfillInteractions(ctx context.Context) (err error) {
 			_ = tx.Rollback() //nolint:errcheck // best-effort rollback on error
 		}
 	}()
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE interaction_hash = ''`)
+
+	var marker string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM master_meta WHERE key = ?`, interactionHashVersionKey).Scan(&marker)
+	rehashAll := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !rehashAll {
+		return fmt.Errorf("check interaction backfill marker: %w", err)
+	}
+	err = nil
+
+	query := `SELECT id FROM sessions WHERE interaction_hash = ''`
+	if rehashAll {
+		query = `SELECT id FROM sessions`
+	}
+	ids, err := listSessionIDsTx(ctx, tx, query)
 	if err != nil {
-		return fmt.Errorf("find unhashed sessions: %w", err)
-	}
-	defer rows.Close() //nolint:errcheck // read-only query
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return fmt.Errorf("scan unhashed session: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err = rows.Err(); err != nil {
 		return fmt.Errorf("find unhashed sessions: %w", err)
 	}
 	for _, id := range ids {
@@ -698,6 +702,11 @@ func (s *Store) backfillInteractions(ctx context.Context) (err error) {
 			return fmt.Errorf("hash session %s: %w", id, err)
 		}
 	}
+	if rehashAll {
+		if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO master_meta (key, value) VALUES (?, 'done')`, interactionHashVersionKey); err != nil {
+			return fmt.Errorf("mark interaction backfill done: %w", err)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("commit interaction backfill: %w", err)
 	}
@@ -705,6 +714,23 @@ func (s *Store) backfillInteractions(ctx context.Context) (err error) {
 		klog.Infof("hashed the interactions of %d earlier sessions", len(ids))
 	}
 	return nil
+}
+
+func listSessionIDsTx(ctx context.Context, tx *sql.Tx, query string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	var ids []string
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return nil, scanErr
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // reconcilePersonalityTx recalculates aggregate counters for hash from sessions,

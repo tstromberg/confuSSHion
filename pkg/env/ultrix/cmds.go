@@ -391,7 +391,7 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 	if users == 0 {
 		return 0
 	}
-	p.Printf("%-8s ttyp0     %s         0      0      0  w\n", p.Sh.FS.User, h.Now().Format("3:04pm"))
+	p.Printf("%-8s ttyp0     %s         0      0      0  w\n", p.Sh.FS.User, h.Login(p).Format("3:04pm"))
 	return 0
 }
 

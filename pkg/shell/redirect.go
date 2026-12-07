@@ -107,7 +107,7 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 			case "-":
 				out = io.Discard
 			default:
-				if s.Dialect == DialectBash {
+				if s.Dialect == DialectBash || s.Dialect == DialectDash {
 					return f, files, fmt.Errorf("%s: Bad file descriptor", name)
 				}
 				return f, files, fmt.Errorf("%s: bad file unit number", name)

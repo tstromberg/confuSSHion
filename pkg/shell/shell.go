@@ -15,6 +15,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +56,12 @@ const (
 	DialectPOSIX
 	// DialectBusyBox matches BusyBox ash (OpenWrt, embedded Linux routers).
 	DialectBusyBox
+	// DialectDash matches the Debian Almquist shell, /bin/sh on Debian and
+	// Ubuntu, which numbers its error messages by input line.
+	DialectDash
+	// DialectAsh matches the FreeBSD Almquist shell, /bin/sh on FreeBSD and
+	// DragonFly, whose builtins report errors without the shell's name.
+	DialectAsh
 )
 
 // A Command is a program. It returns the exit status.
@@ -137,6 +144,7 @@ type Shell struct {
 	Stdout         io.Writer
 	Stderr         io.Writer
 	TTY            TTY       // nil unless the shell is interactive
+	Login          time.Time // when the session began, as utmp records the login
 	ttyOut         io.Writer // unwrapped terminal stdout saved by RunInteractive
 	ttyErr         io.Writer // unwrapped terminal stderr saved by RunInteractive
 	Cmds           map[string]Command
@@ -145,7 +153,7 @@ type Shell struct {
 	OnUnsupported  func(kind, detail string)
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
-	PromptVersion  string              // enables Bash prompt escape decoding for runtimes that advertise a version
+	Bash           BashInfo            // the GNU bash build; a known version also enables prompt escape decoding
 	promptFn       func(*Shell) string // prompt function saved by RunInteractive for nested bash
 	flushCommand   func()              // flushes parent OnCommand before entering a nested interactive shell
 	Vars           map[string]string
@@ -167,12 +175,21 @@ type Shell struct {
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
 
-	steps  int
-	depth  int
-	brk    int // enclosing loops still to break out of
-	cont   int // enclosing loops still to continue
-	Exited bool
-	ret    bool
+	readonly map[string]bool // variables that may not be assigned or unset
+	opts     map[string]bool // set -o options changed from their defaults
+
+	lineBase int // input lines read before the source now running
+	lineno   int // line of the running command, for error messages
+	steps    int
+	depth    int
+	brk      int // enclosing loops still to break out of
+	cont     int // enclosing loops still to continue
+
+	interactive bool // reading commands from a terminal, so bash omits line numbers
+	cmdString   bool // running a -c command string
+	atPrompt    bool // the interactive shell itself, not a subshell of it
+	Exited      bool
+	ret         bool
 }
 
 // New returns a bash shell with process ID pid, running in dir with env, which
@@ -205,6 +222,10 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 				dialect = DialectBash
 			case base == "ash" || hasBusyBox(fsys):
 				dialect = DialectBusyBox
+			case base == "dash" || base == "sh" && hasDash(fsys):
+				dialect = DialectDash
+			case base == "sh" && freeBSDFamily(fsys):
+				dialect = DialectAsh
 			case strings.HasPrefix(shPath, "/usr/bin/") && (base == "sh" || strings.HasPrefix(base, "ksh")):
 				dialect = DialectKsh
 			default:
@@ -224,6 +245,7 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Dialect: dialect,
 		PID:     pid,
 		Umask:   0o022,
+		Login:   time.Now().UTC(),
 	}
 	for k := range env {
 		s.Export[k] = true
@@ -293,10 +315,13 @@ func (s *Shell) sub(process bool) *Shell {
 	}
 	c.Export = maps.Clone(s.Export)
 	c.funcs = maps.Clone(s.funcs)
+	c.readonly = maps.Clone(s.readonly)
+	c.opts = maps.Clone(s.opts)
 	c.Params = slices.Clone(s.Params)
 	c.localScopes = nil
 	c.steps, c.brk, c.cont, c.ret, c.Exited = 0, 0, 0, false, false
 	c.flushCommand = nil
+	c.atPrompt = false
 	if process {
 		if c.Aliases != nil {
 			c.Aliases = make(map[string]string)
@@ -321,17 +346,27 @@ func (s *Shell) env() map[string]string {
 	return env
 }
 
-// prefix starts an error message.
-func (s *Shell) prefix() string {
-	if s.Dialect == DialectKsh && s.TTY != nil {
+// prefix starts an error message from the shell or, if builtin is set, from
+// one of its builtins. Non-interactive bash numbers both by line, but before
+// 5.1 a -c string starts at line 0, which only builtin errors still print.
+func (s *Shell) prefix(builtin bool) string {
+	switch {
+	case s.Dialect == DialectKsh && s.TTY != nil:
 		return ""
+	case s.Dialect == DialectDash:
+		return s.Params[0] + ": " + strconv.Itoa(max(s.lineno, 1)) + ": "
+	case s.Dialect == DialectAsh && builtin:
+		return ""
+	case s.Dialect == DialectBash && !s.interactive && (s.lineno > 0 || builtin && s.lineno == 0):
+		return s.Params[0] + ": line " + strconv.Itoa(s.lineno) + ": "
+	default:
+		return s.Params[0] + ": "
 	}
-	return s.Params[0] + ": "
 }
 
 // errorf reports a shell error.
 func (s *Shell) errorf(w io.Writer, format string, args ...any) {
-	printf(w, s.prefix()+format+"\n", args...)
+	printf(w, s.prefix(false)+format+"\n", args...)
 }
 
 // Incomplete reports whether src ends partway through a command, so that a
@@ -361,6 +396,8 @@ func (s *Shell) Run(ctx context.Context, src string) {
 // and returns its exit status.
 func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 	s.TTY = nil
+	s.interactive = false
+	s.startCmdString()
 	if s.OnCommandStart != nil {
 		s.OnCommandStart(cmd)
 	}
@@ -380,6 +417,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 	}
 	s.ttyOut, s.ttyErr = s.Stdout, s.Stderr
 	s.promptFn = prompt
+	s.interactive, s.atPrompt = true, true
 	// Interactive commands reading stdin (e.g. `cat > file`, `wc`, `sha256sum`)
 	// must read through s.TTY so Ctrl-C / Ctrl-D return io.EOF instead of
 	// blocking forever on raw SSH channel bytes.
@@ -391,6 +429,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		ps2 = "> "
 	}
 	var pending strings.Builder
+	lines := 0 // input lines read, which dash numbers its errors by
 	for !s.Exited && ctx.Err() == nil {
 		if pending.Len() == 0 {
 			ps1 := "$ "
@@ -409,12 +448,13 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			if errors.Is(err, io.EOF) {
 				if pending.Len() > 0 {
 					s.Run(ctx, pending.String())
-				} else if s.Dialect == DialectBash && s.depth == 0 {
-					printf(s.Stdout, "logout\n")
+				} else if s.Dialect == DialectBash {
+					printf(s.Stdout, "%s\n", s.exitWord())
 				}
 			}
 			break
 		}
+		lines++
 
 		if pending.Len() > 0 {
 			pending.WriteByte('\n')
@@ -448,6 +488,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 				}
 			}
 		}
+		s.lineBase = lines - strings.Count(full, "\n") - 1
 		s.Run(ctx, full)
 		s.flushCommand = nil
 		s.Stdout, s.Stderr = origOut, origErr
@@ -538,6 +579,34 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 		tok = token(src, int(pos.Offset()))
 	}
 	s.Status = 2
+	if s.Dialect == DialectBash && !s.interactive {
+		s.lineno = s.lineBase + int(pos.Line())
+		name := s.Params[0]
+		if s.cmdString {
+			name += ": -c"
+		}
+		if syntax.IsIncomplete(err) {
+			s.lineno = s.lineBase + strings.Count(src, "\n") + 2
+			printf(f.err, "%s: line %d: syntax error: unexpected end of file\n", name, s.lineno)
+			return
+		}
+		line := strings.Split(src, "\n")[max(pos.Line(), 1)-1]
+		printf(f.err, "%s: line %d: syntax error near unexpected token `%s'\n", name, s.lineno, tok)
+		printf(f.err, "%s: line %d: `%s'\n", name, s.lineno, line)
+		return
+	}
+	if s.Dialect == DialectDash {
+		s.lineno = s.lineBase + int(pos.Line())
+		switch {
+		case syntax.IsIncomplete(err):
+			tok = "end of file"
+		case tok != "newline":
+			tok = `"` + tok + `"`
+		default:
+		}
+		printf(f.err, "%sSyntax error: %s unexpected\n", s.prefix(false), tok)
+		return
+	}
 	if s.Dialect == DialectBash {
 		if syntax.IsIncomplete(err) {
 			printf(f.err, "%s: syntax error: unexpected end of file\n", s.Params[0])
@@ -596,6 +665,7 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		return
 	}
 	s.steps++
+	s.lineno = s.lineBase + int(st.Pos().Line())
 	if st.Background {
 		cmdLine := source(st.Cmd)
 		pid := s.fork()
@@ -608,9 +678,12 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 			})
 			pid = vp.PID
 		}
-		if s.Dialect == DialectBash {
+		// Only an interactive shell announces the job it started.
+		switch {
+		case !s.atPrompt:
+		case s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh:
 			printf(f.out, "[%d] %d\n", len(s.procs.jobs)+1, pid)
-		} else {
+		default:
 			printf(f.out, "%d\n", pid)
 		}
 		s.LastBG = pid
@@ -732,8 +805,24 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 	markExport := variant == "export"
 	unExport := false
 	isLocal := variant == "local"
+	markRO := variant == "readonly"
 	printMode := false
 	hasArgs := false
+	if isLocal && len(s.localScopes) == 0 {
+		return s.localOutsideFunction(f.err)
+	}
+	// declare applies its arguments one at a time and stops at the first
+	// readonly variable it cannot assign.
+	apply := func(name, val string, hasVal, appendVal bool) int {
+		if s.readonly[name] && (hasVal || isLocal) {
+			return s.assignReadonly(f.err, variant, name, false)
+		}
+		s.applyDecl(name, val, hasVal, appendVal, isLocal, markExport, unExport)
+		if markRO {
+			s.markReadonly(name)
+		}
+		return -1
+	}
 
 	for _, assign := range c.Args {
 		if assign.Naked && assign.Name == nil && assign.Value != nil {
@@ -748,8 +837,9 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 			case flag == "+x":
 				unExport = true
 				markExport = false
-			case strings.HasPrefix(flag, "-") && strings.Contains(flag, "x"):
-				markExport = true
+			case strings.HasPrefix(flag, "-") && strings.ContainsAny(flag, "xr"):
+				markExport = markExport || strings.Contains(flag, "x")
+				markRO = markRO || strings.Contains(flag, "r")
 			case strings.HasPrefix(flag, "-") || strings.HasPrefix(flag, "+"):
 				// Flags such as -r, -i, -g are accepted.
 			default:
@@ -759,7 +849,9 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 					return 1
 				}
 				hasArgs = true
-				s.applyDecl(name, val, hasEq, false, isLocal, markExport, unExport)
+				if st := apply(name, val, hasEq, false); st >= 0 {
+					return st
+				}
 			}
 			continue
 		}
@@ -783,12 +875,17 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 				return 1
 			}
 		}
-		s.applyDecl(name, val, !assign.Naked, assign.Append, isLocal, markExport, unExport)
+		if st := apply(name, val, !assign.Naked, assign.Append); st >= 0 {
+			return st
+		}
 	}
 
-	if (!hasArgs || printMode) && (variant == "export" || variant == "declare" || variant == "typeset") {
-		for _, k := range slices.Sorted(maps.Keys(s.Export)) {
-			printf(f.out, "declare -x %s=%q\n", k, s.Vars[k])
+	if !hasArgs || printMode {
+		switch {
+		case variant == "readonly" || markRO && variant != "local":
+			s.printVars(f.out, "readonly")
+		case variant == "export" || variant == "declare" || variant == "typeset":
+			s.printVars(f.out, "export")
 		}
 	}
 	return 0
@@ -1010,6 +1107,9 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 			s.errorf(f.err, "%v", err)
 			return 1
 		}
+		if s.readonly[assign.Name.Value] {
+			return s.assignReadonly(f.err, "", assign.Name.Value, len(args) > 0)
+		}
 		if assign.Append {
 			vars[assign.Name.Value] = s.Vars[assign.Name.Value] + v
 		} else {
@@ -1069,7 +1169,11 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	if err != nil {
 		if strings.Contains(name, "/") {
 			if errors.Is(err, vfs.ErrIsDir) {
-				s.errorf(f.err, "%s: Is a directory", name)
+				if s.Dialect == DialectDash {
+					s.errorf(f.err, "%s: Permission denied", name)
+				} else {
+					s.errorf(f.err, "%s: %s", name, s.isDirText())
+				}
 				return 126
 			}
 			if s.Dialect == DialectBash {
@@ -1112,7 +1216,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	}
 	data, err := s.FS.ReadFile(progPath)
 	if err != nil || node.Mode&0o111 == 0 {
-		if s.Dialect == DialectBash {
+		if s.Dialect == DialectBash || s.Dialect == DialectDash {
 			s.errorf(f.err, "%s: Permission denied", name)
 		} else {
 			s.errorf(f.err, "%s: cannot execute", name)
@@ -1273,6 +1377,57 @@ func POSIXSh(ctx context.Context, p *Proc) int {
 	return runSubShell(ctx, p, DialectPOSIX)
 }
 
+// isDirText is how the shell reports running a directory: bash before 5.3
+// says "is a directory" in its own words, later releases use strerror.
+func (s *Shell) isDirText() string {
+	if s.Dialect == DialectBash && !s.Bash.atLeast(5, 3) {
+		return "is a directory"
+	}
+	return "Is a directory"
+}
+
+// startCmdString prepares s to run a -c command string. Bash before 5.1
+// numbers such a string from line 0 and so omits the first line's number.
+func (s *Shell) startCmdString() {
+	s.cmdString = true
+	if s.Dialect == DialectBash && !s.Bash.atLeast(5, 1) {
+		s.lineBase = -1
+	}
+}
+
+// exitWord is what interactive bash prints as it ends: logout for a login
+// shell, exit otherwise.
+func (s *Shell) exitWord() string {
+	if strings.HasPrefix(s.Params[0], "-") {
+		return "logout"
+	}
+	return "exit"
+}
+
+// programPath is the path a program named name runs from, as bash reports
+// itself in $BASH: name itself if it holds a slash, else its place on PATH.
+func (s *Shell) programPath(name string) string {
+	if strings.Contains(name, "/") {
+		return name
+	}
+	if orig, _, err := s.lookPathResolved(name); err == nil {
+		return orig
+	}
+	return name
+}
+
+// DashSh is the Debian Almquist shell, /bin/sh on Debian and Ubuntu, as a
+// program.
+func DashSh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectDash)
+}
+
+// AshSh is the FreeBSD Almquist shell, /bin/sh on FreeBSD and DragonFly, as
+// a program.
+func AshSh(ctx context.Context, p *Proc) int {
+	return runSubShell(ctx, p, DialectAsh)
+}
+
 // BusyBoxSh is BusyBox ash/sh as a program.
 func BusyBoxSh(ctx context.Context, p *Proc) int {
 	return runSubShell(ctx, p, DialectBusyBox)
@@ -1283,6 +1438,31 @@ func hasBusyBox(fsys *vfs.FS) bool {
 		return false
 	}
 	_, err := fsys.Stat("/bin/busybox")
+	return err == nil
+}
+
+// freeBSDFamily reports whether fsys is FreeBSD or DragonFly, whose /bin/sh
+// is the FreeBSD Almquist shell.
+func freeBSDFamily(fsys *vfs.FS) bool {
+	if fsys == nil {
+		return false
+	}
+	for _, p := range []string{"/bin/freebsd-version", "/sbin/hammer2"} {
+		if _, err := fsys.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDash(fsys *vfs.FS) bool {
+	if fsys == nil {
+		return false
+	}
+	if _, err := fsys.Stat("/bin/dash"); err == nil {
+		return true
+	}
+	_, err := fsys.Stat("/usr/bin/dash")
 	return err == nil
 }
 
@@ -1316,13 +1496,19 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 		child.Vars["IFS"] = " \t\n"
 	}
 	child.PID = proc.PID
-	child.Params = []string{path.Base(proc.Args[0])}
+	child.Params = []string{proc.Args[0]} // as invoked: sh, or /bin/sh
+	child.lineBase, child.lineno, child.interactive, child.cmdString = 0, 0, false, false
+	child.SetBash(proc.Sh.Bash, proc.Sh.programPath(proc.Args[0]))
 
 	args := proc.Args[1:]
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-c" {
 		if args[0] == "--" {
 			args = args[1:]
 			break
+		}
+		if args[0] == "--version" && dialect == DialectBash && child.Bash.Version != "" {
+			printf(proc.Stdout, "%s", child.Bash.versionText())
+			return 0
 		}
 		args = args[1:]
 	}
@@ -1337,6 +1523,7 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 		if len(args) > 2 {
 			child.Params = slices.Clone(args[2:])
 		}
+		child.startCmdString()
 	case len(args) > 0:
 		data, err := child.FS.ReadFile(proc.Abs(args[0]))
 		if err != nil {
@@ -1363,6 +1550,9 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 		childPrompt := func(cur *Shell) string {
 			if v := cur.Vars["PS1"]; v != "" {
 				return v
+			}
+			if cur.posixMode() {
+				return `\s-\v\$ ` // bash as sh reads no rc file, so keeps its default
 			}
 			if dialect == DialectBash && proc.Sh.promptFn != nil {
 				return proc.Sh.promptFn(cur)

@@ -457,7 +457,7 @@ func cmdW(h *unixcmd.Host) shell.Command {
 		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
 		p.Printf("User     tty           login@  idle   JCPU   PCPU  what\n")
 		if users > 0 {
-			p.Printf("%-8s pts/0        %s         0      0      0  w\n", p.Sh.FS.User, h.Now().Format("3:04pm"))
+			p.Printf("%-8s pts/0        %s         0      0      0  w\n", p.Sh.FS.User, h.Login(p).Format("3:04pm"))
 		}
 		return 0
 	}

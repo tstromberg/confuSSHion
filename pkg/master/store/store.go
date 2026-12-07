@@ -667,6 +667,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := st.backfillInteractions(ctx); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	if err := st.dedupePersonalities(ctx); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	if err := st.requeueOSPollutedPersonalities(ctx); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
