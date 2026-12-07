@@ -22,10 +22,11 @@ func Interaction(bundle *ingest.SessionBundle) string {
 	default: // password, publickey, and the rest are SSH
 		proto = "ssh"
 	}
+	users := sessionUsernames(bundle)
 	var lines []string
 	seen := map[string]bool{}
 	add := func(s string) {
-		if s = CanonicalizeLine(s); s != "" && !seen[s] {
+		if s = canonicalizeLineForUsers(s, users); s != "" && !seen[s] {
 			seen[s] = true
 			lines = append(lines, s)
 		}

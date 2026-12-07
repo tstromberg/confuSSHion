@@ -121,6 +121,11 @@ func (w *Worker) SetSettleDelay(d time.Duration) {
 	w.settleDelay = max(d, 0)
 }
 
+// Enabled reports whether the worker has an active LLM client configured.
+func (w *Worker) Enabled() bool {
+	return w != nil && w.llm != nil
+}
+
 // Start runs the background roaster loop until ctx cancels or Close is called.
 func (w *Worker) Start(ctx context.Context) {
 	if w == nil || w.store == nil || w.llm == nil {
@@ -220,9 +225,13 @@ func (w *Worker) loop(ctx context.Context) {
 }
 
 func (w *Worker) roastOne(ctx context.Context, p *store.Personality) bool {
+	sessionID := p.LLMSessionID
+	if sessionID == "" {
+		sessionID = p.BestSessionID
+	}
 	var best *store.Session
-	if p.BestSessionID != "" {
-		if s, err := w.store.GetSession(ctx, p.BestSessionID); err == nil {
+	if sessionID != "" {
+		if s, err := w.store.GetSession(ctx, sessionID); err == nil {
 			best = s
 		}
 	}
@@ -390,6 +399,9 @@ func (w *Worker) nextBackoff(priorAttempts int) time.Duration {
 func buildPrompt(p *store.Personality, best *store.Session) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Sightings: %d (%d IP)\n", p.Sightings, p.UniqueIPs)
+	if hint := strings.TrimSpace(p.LLMHint); hint != "" {
+		fmt.Fprintf(&sb, "Operator hint: %s\n", previewEvidence(hint, 300))
+	}
 	if best == nil {
 		sb.WriteString("Canonical inputs:\n")
 		sb.WriteString(previewEvidence(p.CanonicalText, maxPromptBytes-len(systemPrompt)-sb.Len()))

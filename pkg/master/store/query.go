@@ -469,6 +469,10 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	return out, rows.Err()
 }
 
+// ErrSessionNotFound indicates an explicitly requested session does not belong
+// to the target bot personality.
+var ErrSessionNotFound = errors.New("session not found for personality")
+
 // GetPersonality loads a single bot Field Guide dossier including victim OSes,
 // top credentials, unique IP count, and cross-OS alter-egos.
 func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, error) {
@@ -476,12 +480,14 @@ func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, 
 	var firstSec, lastSec int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
-		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
+		       signature_move, llm_status, llm_os_count, llm_attempts, llm_hint, llm_session_id,
+		       first_seen, last_seen,
 		       sightings, total_commands, total_errors, total_duration_ms,
 		       best_session_id, best_score
 		FROM personalities WHERE hash = ?`, hash).Scan(
 		&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
-		&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &p.LLMAttempts, &firstSec, &lastSec,
+		&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &p.LLMAttempts, &p.LLMHint, &p.LLMSessionID,
+		&firstSec, &lastSec,
 		&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
 		&p.BestSessionID, &p.BestScore,
 	)
@@ -597,16 +603,21 @@ func (s *Store) ListPendingRoastsSettled(ctx context.Context, limit int, settleD
 		hashes, err = s.listDistinctStrings(ctx, `
 			SELECT p.hash FROM personalities p
 			WHERE p.llm_status = 'pending' AND p.llm_next_retry <= ?
-			  AND NOT EXISTS (
-				SELECT 1 FROM sessions s
-				WHERE s.personality_hash = p.hash AND s.ingested_at > ?
+			  AND (
+				p.llm_session_id != '' OR p.llm_hint != '' OR
+				NOT EXISTS (
+					SELECT 1 FROM sessions s
+					WHERE s.personality_hash = p.hash AND s.ingested_at > ?
+				)
 			  )
-			ORDER BY p.llm_next_retry ASC, p.first_seen ASC LIMIT ?`, nowSec, cutoff, limit)
+			ORDER BY CASE WHEN p.llm_session_id != '' OR p.llm_hint != '' THEN 0 ELSE 1 END,
+			         p.llm_next_retry ASC, p.first_seen ASC LIMIT ?`, nowSec, cutoff, limit)
 	} else {
 		hashes, err = s.listDistinctStrings(ctx, `
 			SELECT hash FROM personalities
 			WHERE llm_status = 'pending' AND llm_next_retry <= ?
-			ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
+			ORDER BY CASE WHEN llm_session_id != '' OR llm_hint != '' THEN 0 ELSE 1 END,
+			         llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list pending roasts: %w", err)
@@ -629,7 +640,8 @@ func (s *Store) SaveRoast(ctx context.Context, p *Personality) error {
 		UPDATE personalities SET
 			name = ?, latin_name = ?, archetype = ?, roast = ?,
 			dignity_score = ?, signature_move = ?, llm_status = 'done',
-			llm_os_count = ?, llm_attempts = 0, llm_next_retry = 0
+			llm_os_count = ?, llm_attempts = 0, llm_next_retry = 0,
+			llm_hint = '', llm_session_id = ''
 		WHERE hash = ?`,
 		p.Name, p.LatinName, p.Archetype, p.Roast, p.DignityScore, p.SignatureMove, p.LLMOSCount, p.Hash,
 	)
@@ -669,7 +681,9 @@ func (s *Store) RenamePersonality(ctx context.Context, hash, name string) (strin
 			name = ?,
 			llm_status = CASE WHEN llm_status = 'static' THEN 'static' ELSE 'done' END,
 			llm_attempts = 0,
-			llm_next_retry = 0
+			llm_next_retry = 0,
+			llm_hint = '',
+			llm_session_id = ''
 		WHERE hash = ?`,
 		name, hash,
 	)
@@ -747,6 +761,85 @@ func rewriteEncounterTitle(title, oldName, newName string) string {
 		return newName + rest
 	}
 	return title
+}
+
+// RequeueRoast schedules a bot species to be re-named and re-roasted by the
+// LLM worker using its most recent session (or sessionID when explicitly
+// provided) and an optional operator hint. Existing public fields remain
+// visible until the LLM writes the new roast.
+func (s *Store) RequeueRoast(ctx context.Context, hash, hint, sessionID string) (string, error) {
+	hash = strings.TrimSpace(hash)
+	hint = strings.TrimSpace(hint)
+	sessionID = strings.TrimSpace(sessionID)
+	if hash == "" {
+		return "", errors.New("requeue roast: empty hash")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("begin requeue roast %s: %w", hash, err)
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after commit
+
+	var exists string
+	err = tx.QueryRowContext(ctx, `SELECT hash FROM personalities WHERE hash = ?`, hash).Scan(&exists)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", sql.ErrNoRows
+		}
+		return "", fmt.Errorf("lookup personality %s: %w", hash, err)
+	}
+
+	if sessionID != "" {
+		var matched string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM sessions WHERE id = ? AND personality_hash = ?`, sessionID, hash).Scan(&matched)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrSessionNotFound
+		}
+		if err != nil {
+			return "", fmt.Errorf("verify session %s for %s: %w", sessionID, hash, err)
+		}
+	} else {
+		var latest string
+		err = tx.QueryRowContext(ctx, `
+			SELECT id FROM sessions
+			WHERE personality_hash = ?
+			ORDER BY start_time DESC, ingested_at DESC
+			LIMIT 1`, hash).Scan(&latest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("find latest session for %s: %w", hash, err)
+		}
+		sessionID = latest
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE personalities SET
+			llm_status = 'pending',
+			llm_attempts = 0,
+			llm_next_retry = 0,
+			llm_hint = ?,
+			llm_session_id = ?
+		WHERE hash = ?`,
+		hint, sessionID, hash,
+	)
+	if err != nil {
+		return "", fmt.Errorf("requeue personality %s: %w", hash, err)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE personality_env_roasts SET
+			llm_status = 'pending',
+			llm_attempts = 0,
+			llm_next_retry = 0
+		WHERE personality_hash = ?`, hash)
+	if err != nil {
+		return "", fmt.Errorf("requeue env roasts for %s: %w", hash, err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit requeue roast %s: %w", hash, err)
+	}
+	return sessionID, nil
 }
 
 // RecordRoastFailure increments llm_attempts and schedules nextRetry, flipping

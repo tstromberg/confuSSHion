@@ -173,12 +173,12 @@ var (
 			},
 		},
 		"windows": {
-			label:     "Windows 11 PowerShell",
+			label:     "Windows 11 OpenSSH cmd.exe (Windows Terminal, Command Prompt profile)",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
-				bg: "#011b40", panel: "#012456", border: "#4f6f9e", accent: "#ffe66d",
-				fg: "#ffffff", muted: "#b8dcff", cmdBG: "#011635", cmd: "#ffe66d", roast: "#94d4ff",
+				bg: "#0c0c0c", panel: "#1f1f1f", border: "#0078d4", accent: "#3a96dd",
+				fg: "#f2f2f2", muted: "#bdbdbd", cmdBG: "#000000", cmd: "#cccccc", roast: "#f9f1a5",
 			},
 		},
 		"winnt": {
@@ -515,7 +515,7 @@ func osTermTitle(env, osName, user, host string) string {
 	case "beos":
 		return "Terminal (BeOS 5) — " + host
 	case "windows":
-		return "Windows PowerShell — " + host
+		return `C:\WINDOWS\system32\cmd.exe` // the title cmd.exe gives its console
 	case "winnt":
 		return `C:\WINNT\system32\cmd.exe — ` + host
 	case "freebsd":
@@ -589,31 +589,44 @@ func osPromptFor(env, osName, user, host string) string {
 		}
 		return host + " $ "
 	case "windows":
-		return fmt.Sprintf(`PS C:\Users\%s> `, user)
+		return fmt.Sprintf(`C:\Users\%s>`, user) // OpenSSH's default shell is cmd.exe
 	case "winnt":
 		return `C:\WINNT\system32> `
 	case "vms":
 		return "$ "
 	case "os2":
-		return `[C:\]`
+		if user == "root" {
+			return `[C:\root]`
+		}
+		return `[C:\home\` + user + `]`
 	case "plan9":
 		return host + "% "
 	case "inferno":
 		return "; "
 	case "haiku", "beos":
 		return "~> "
-	case "aix", "hpux", "ultrix", "unixware", "unicos":
+	case "aix": // ksh PS1 with the full working directory; root's home is /
+		if user == "root" {
+			return fmt.Sprintf("[root@%s]:/# ", host)
+		}
+		return fmt.Sprintf("[%s@%s]:/home/%s$ ", user, host, user)
+	case "ultrix": // csh
+		if user == "root" {
+			return host + "# "
+		}
+		return host + "% "
+	case "hpux", "unicos":
 		return fmt.Sprintf("%s %s ", host, sigil)
 	case "raspios", "freebsd", "dragonflybsd":
 		return fmt.Sprintf("%s@%s:~ %s ", user, host, sigil)
-	case "openbsd", "netbsd":
+	case "openbsd", "netbsd", "unixware":
 		return host + sigil + " "
 	case "opensuse":
 		if user == "root" {
 			return fmt.Sprintf("%s:~ # ", host)
 		}
 		return fmt.Sprintf("%s@%s:~> ", user, host)
-	case "redstar":
+	case "redstar", "almalinux", "fedora", "openeuler", "rhel": // Red Hat's bashrc PS1
 		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
 	case "hisilicon":
 		return "~ " + sigil + " "

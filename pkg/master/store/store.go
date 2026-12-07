@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS personalities (
 	llm_os_count      INTEGER NOT NULL DEFAULT 0,
 	llm_attempts      INTEGER NOT NULL DEFAULT 0,
 	llm_next_retry    INTEGER NOT NULL DEFAULT 0,
+	llm_hint          TEXT NOT NULL DEFAULT '',
+	llm_session_id    TEXT NOT NULL DEFAULT '',
 	first_seen        INTEGER NOT NULL,
 	last_seen         INTEGER NOT NULL,
 	sightings         INTEGER NOT NULL DEFAULT 0,
@@ -499,6 +501,8 @@ type Personality struct {
 	DignityScore    string
 	SignatureMove   string
 	LLMStatus       string
+	LLMHint         string
+	LLMSessionID    string
 	BestSessionID   string
 	Targets         []string
 	TopCreds        []StatRow
@@ -731,6 +735,8 @@ func ensurePersonalityColumns(ctx context.Context, db *sql.DB) error {
 	}{
 		{"llm_attempts", `ALTER TABLE personalities ADD COLUMN llm_attempts INTEGER NOT NULL DEFAULT 0`},
 		{"llm_next_retry", `ALTER TABLE personalities ADD COLUMN llm_next_retry INTEGER NOT NULL DEFAULT 0`},
+		{"llm_hint", `ALTER TABLE personalities ADD COLUMN llm_hint TEXT NOT NULL DEFAULT ''`},
+		{"llm_session_id", `ALTER TABLE personalities ADD COLUMN llm_session_id TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !cols[col.name] {
 			if _, err := db.ExecContext(ctx, col.ddl); err != nil {

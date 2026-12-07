@@ -417,11 +417,14 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .term-i3 { --fbd: 2px solid #4c7899; --ff: "Cousine", monospace; --fz: 0.96; }
 .term-i3 .term-bar { height: 16px; padding: 0 5px; background: #285577; color: #fff; border-bottom: 1px solid #4c7899; font: 400 10.5px/16px "Cousine", monospace; }
 
-/* --- family: wt (Windows Terminal) --- */
-.term-wt { --bg: #0c0c0c; --pc: #ccc; --cm: #f9f1a5; --out: #ccc; --er: #f14c4c; --ff: "Cascadia Mono", Consolas, monospace; --fz: 0.95; --fbd: 1px solid #3b3b3b; --fr: 7px; }
+/* --- family: wt (Windows Terminal, Command Prompt profile) ---
+   Campbell colors; cmd.exe and telnet.exe draw input and stderr like any
+   other text, so neither is bold, highlighted, or red. */
+.term-wt { --bg: #0c0c0c; --pc: #ccc; --cm: #ccc; --out: #ccc; --er: #ccc; --ff: "Cascadia Mono", Consolas, monospace; --fz: 0.95; --fbd: 1px solid #3b3b3b; --fr: 7px; }
 .term-wt .term-bar { align-items: flex-end; height: 26px; padding-left: 6px; background: #202020; color: #fff; font: 400 10.5px/1 "Segoe UI", system-ui, sans-serif; }
 .term-wt .term-title { display: flex; align-items: center; gap: 6px; height: 21px; max-width: 62%; padding: 0 8px; background: #0c0c0c; border-radius: 5px 5px 0 0; }
-.term-wt .term-title::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: #2671be; }
+.term-wt .term-title::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: #0c0c0c; border: 1px solid #8a8a8a; }
+.term-wt .tl-cmd { font-weight: 400; }
 .term-wt .tb-b { display: block; align-self: center; margin-left: 10px; color: #bdbdbd; white-space: pre; }
 .term-wt .tb-b::before { content: "+   \2304"; }
 .term-wt .tb-c { display: flex; align-self: stretch; align-items: center; margin-left: auto; padding: 0 10px; font-size: 10px; white-space: pre; }
@@ -692,12 +695,8 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 
 /* Windows, OS/2 */
 [data-os-term="windows"] { --tb: #202020; }
-/* Netlink: telnet.exe in Windows Terminal's Command Prompt profile. Campbell
-   colors; telnet draws the router's bytes, so input is neither bold nor
-   PSReadLine yellow, and stderr is not red. */
-[data-os-term="netlink"] { --cm: #ccc; --er: #ccc; }
-[data-os-term="netlink"] .tl-cmd { font-weight: 400; }
-[data-os-term="netlink"] .term-title::before { background: #0c0c0c; border: 1px solid #8a8a8a; }
+/* Netlink: telnet.exe, started from the same Command Prompt profile. */
+[data-os-term="netlink"] { --tb: #202020; }
 [data-os-term="winnt"] { --tb: #000080; }
 [data-os-term="os2"] { --tb: linear-gradient(90deg, #0d3673 0%, #1c5aa6 55%, #4787cf 100%); --bg: #000; }
 

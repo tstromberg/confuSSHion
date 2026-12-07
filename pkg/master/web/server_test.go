@@ -337,7 +337,7 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	}
 
 	// Verify authentic OS-specific prompts.
-	if p := osPromptFor("windows11", "Windows 11", "ops", "winbox"); p != `PS C:\Users\ops> ` {
+	if p := osPromptFor("windows11", "Windows 11", "ops", "winbox"); p != `C:\Users\ops>` { // cmd.exe, as the persona
 		t.Errorf("windows11 prompt = %q", p)
 	}
 	if p := osPromptFor("windows", "Microsoft Windows NT", "Administrator", "nt4"); p != `C:\WINNT\system32> ` {
@@ -352,15 +352,18 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	if p := osPromptFor("haiku", "Haiku", "user", "shredder"); p != "~> " {
 		t.Errorf("haiku prompt = %q", p)
 	}
-	if p := osPromptFor("arcaos", "ArcaOS 5.1.2", "root", "warpgw01"); p != `[C:\]` {
-		t.Errorf("arcaos prompt = %q", p)
-	}
 	if p := osPromptFor("inferno", "Inferno Fourth Edition", "inferno", "virgil"); p != "; " {
 		t.Errorf("inferno prompt = %q", p)
 	}
-	// BSD prompts match the personas: FreeBSD and DragonFly put a space
-	// before the sigil; OpenBSD and NetBSD show only the host name.
+	// Prompts match what each persona's shell prints in the home directory.
 	for _, tc := range []struct{ env, osName, want string }{
+		{"almalinux-ua", "AlmaLinux 9.9 (Chartreuse Bobcat) x86_64", "[root@bsd1 ~]# "},
+		{"fedora", "Fedora Linux 42 (Server Edition) x86_64", "[root@bsd1 ~]# "},
+		{"openeuler-loongarch", "openEuler 24.03 (LTS) loongarch64", "[root@bsd1 ~]# "},
+		{"aix", "IBM AIX 7.3 TL2 (POWER9 LPAR)", "[root@bsd1]:/# "},
+		{"ultrix", "DEC ULTRIX V4.5 RISC (DECstation 5000/240)", "bsd1# "},
+		{"unixware", "SCO UnixWare 7.1.4 (SVR5 i386)", "bsd1# "},
+		{"arcaos", "ArcaOS 5.1.2", `[C:\root]`},
 		{"freebsd-amd64", "FreeBSD 15.1-RELEASE amd64", "root@bsd1:~ # "},
 		{"dragonflybsd", "DragonFly BSD 6.4.0-RELEASE x86_64", "root@bsd1:~ # "},
 		{"openbsd-arm64", "OpenBSD 8.0 arm64", "bsd1# "},
@@ -1295,5 +1298,147 @@ func TestRenameBotAPI(t *testing.T) {
 	unauthSrv.Handler().ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "/api/v1/bots/"+hash, strings.NewReader(`{"name":"Nope"}`)))
 	if unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when no tokens configured even with AllowUnauthIngest, got %d", unauthRec.Code)
+	}
+}
+
+func TestRegenerateBotAPI(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	olderID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:     "sensor-1",
+		SID:        "regen-old",
+		Env:        "solaris11",
+		Hostname:   "sparky-t4",
+		OS:         "Oracle Solaris 11.2",
+		Arch:       "sparc64",
+		User:       "root",
+		AuthMethod: "password",
+		Password:   "123456",
+		RemoteIP:   "203.0.113.60",
+		StartTime:  now.Add(-time.Hour),
+		EndTime:    now.Add(-time.Hour + time.Second),
+		Events:     []ingest.Event{{TS: now.Add(-time.Hour), Kind: "cmd", Input: "uname -a", Output: "not found\n", ExitCode: 127}},
+	})
+	if err != nil {
+		t.Fatalf("ingest older session: %v", err)
+	}
+	newerID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:     "sensor-1",
+		SID:        "regen-new",
+		Env:        "freebsd-amd64",
+		Hostname:   "beastie-01",
+		OS:         "FreeBSD 15.1",
+		Arch:       "amd64",
+		User:       "admin",
+		AuthMethod: "password",
+		Password:   "unique-pass-1",
+		RemoteIP:   "203.0.113.61",
+		StartTime:  now.Add(-5 * time.Second),
+		EndTime:    now,
+		Events:     []ingest.Event{{TS: now, Kind: "cmd", Input: "uname -a", Output: "FreeBSD\n", ExitCode: 0}},
+	})
+	if err != nil {
+		t.Fatalf("ingest newer session: %v", err)
+	}
+
+	sess, err := st.GetSession(ctx, olderID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	hash := sess.PersonalityHash
+	if err := st.SaveRoast(ctx, &store.Personality{Hash: hash, Name: "Old Bot", Roast: "Old roast.", LLMOSCount: 2}); err != nil {
+		t.Fatalf("save roast: %v", err)
+	}
+
+	srv, err := New(Config{
+		Store:     st,
+		Tokens:    map[string]string{"bots-secret-token": "sensor-1"},
+		PublicURL: "https://bots.atomdrift.org",
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	doReq := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Auth and method guards.
+	if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/regenerate", "", `{}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %d, want 401", rec.Code)
+	}
+	if rec := doReq(http.MethodGet, "/api/v1/bots/"+hash+"/regenerate", "bots-secret-token", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/bots/doesnotexist/regenerate", "bots-secret-token", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown bot status = %d, want 404", rec.Code)
+	}
+
+	// Bad body / hint / session_id validation.
+	for _, badBody := range []string{
+		`not json`,
+		`{"hint":"bad\nnewline"}`,
+		`{"hint":"` + strings.Repeat("h", maxBotHintRunes+1) + `"}`,
+		`{"session_id":"not-a-real-session"}`,
+	} {
+		if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/regenerate", "bots-secret-token", badBody); rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad body %q status = %d, want 400", badBody, rec.Code)
+		}
+	}
+
+	// Empty body works and selects the most recent session.
+	recEmpty := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/regenerate", "bots-secret-token", "")
+	if recEmpty.Code != http.StatusAccepted {
+		t.Fatalf("empty body regenerate status = %d: %s", recEmpty.Code, recEmpty.Body.String())
+	}
+	var resp struct {
+		Hash       string `json:"hash"`
+		SessionID  string `json:"session_id"`
+		Hint       string `json:"hint"`
+		Status     string `json:"status"`
+		LLMEnabled bool   `json:"llm_enabled"`
+	}
+	if err := json.Unmarshal(recEmpty.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode empty regenerate response: %v", err)
+	}
+	if resp.Hash != hash || resp.SessionID != newerID || resp.Status != "pending" || resp.Hint != "" {
+		t.Fatalf("unexpected empty regenerate response: %+v", resp)
+	}
+
+	// Alias /roast with hint persists hint and latest session.
+	recHint := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/roast", "bots-secret-token", `{"hint":"  call out the uname habit  "}`)
+	if recHint.Code != http.StatusAccepted {
+		t.Fatalf("POST /roast status = %d: %s", recHint.Code, recHint.Body.String())
+	}
+	if err := json.Unmarshal(recHint.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode /roast response: %v", err)
+	}
+	if resp.SessionID != newerID || resp.Hint != "call out the uname habit" || resp.Status != "pending" {
+		t.Fatalf("unexpected /roast response: %+v", resp)
+	}
+	p, err := st.GetPersonality(ctx, hash)
+	if err != nil {
+		t.Fatalf("get personality: %v", err)
+	}
+	if p.LLMStatus != "pending" || p.LLMSessionID != newerID || p.LLMHint != "call out the uname habit" {
+		t.Fatalf("unexpected stored personality state: %+v", p)
 	}
 }

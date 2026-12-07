@@ -21,11 +21,40 @@ var (
 	urlRe       = regexp.MustCompile(`(?i)\b(?:https?|ftp|tftp)://[^\s'"` + "`" + `;|&<>()]+`)
 	ipv4Re      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b`)
 	tmpFileRe   = regexp.MustCompile(`/(?:tmp|var/tmp|dev/shm)/[A-Za-z0-9._-]{3,}`)
-	chpasswdRe  = regexp.MustCompile(`(?i)(echo\s+['"]?[A-Za-z0-9_.-]+:)([^'"|\s]+)(['"]?\s*\|\s*chpasswd)`)
+	homeDirRe   = regexp.MustCompile(`/(home|Users)/[A-Za-z0-9_.-]+`)
+	chpasswdRe  = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
 	passwdInRe  = regexp.MustCompile(`(?i)(printf\s+['"]?)([^'"|\n]+)(['"]?\s*\|\s*passwd)`)
+	passwdCmdRe = regexp.MustCompile(`((?:^|[;|&(\s])(?:(?:/usr)?/s?bin/)?passwd(?:\s+--?[A-Za-z0-9-]+)*\s+)[A-Za-z_][A-Za-z0-9_.-]*`)
+	chownRe     = regexp.MustCompile(`((?:^|[;|&(\s])(?:(?:/usr)?/s?bin/)?chown(?:\s+-[A-Za-z]+)*\s+)[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z0-9_.-]*)?`)
 	hexTokenRe  = regexp.MustCompile(`\b[0-9a-fA-F]{12,}\b`)
 	numCanaryRe = regexp.MustCompile(`\b\d{6,}\b`)
 	spaceRe     = regexp.MustCompile(`\s+`)
+
+	// reservedUserWords are short system path segments, shell keywords, or
+	// common utilities that should only be replaced in explicit user contexts
+	// (such as ~user, user:pass, user@host, /home/user, passwd, chown) rather
+	// than everywhere in a command line.
+	reservedUserWords = map[string]bool{
+		"all": true, "apt": true, "auto": true, "awk": true, "bash": true, "bin": true,
+		"boot": true, "case": true, "cat": true, "cd": true, "chmod": true, "chown": true,
+		"chpasswd": true, "cp": true, "curl": true, "dash": true, "dd": true, "default": true,
+		"dev": true, "df": true, "dir": true, "dns": true, "do": true, "done": true,
+		"du": true, "echo": true, "else": true, "env": true, "esac": true, "etc": true,
+		"exec": true, "exit": true, "export": true, "false": true, "fi": true, "find": true,
+		"for": true, "ftp": true, "gcc": true, "git": true, "grep": true, "home": true,
+		"host": true, "http": true, "https": true, "id": true, "if": true, "in": true,
+		"ip": true, "kill": true, "lib": true, "ln": true, "local": true, "localhost": true,
+		"log": true, "ls": true, "mail": true, "man": true, "mkdir": true, "mnt": true,
+		"mv": true, "nc": true, "none": true, "null": true, "opt": true, "passwd": true,
+		"php": true, "proc": true, "ps": true, "pwd": true, "rm": true, "run": true,
+		"sbin": true, "scp": true, "sed": true, "set": true, "sh": true, "srv": true,
+		"ss": true, "ssh": true, "ssl": true, "stderr": true, "stdin": true, "stdout": true,
+		"su": true, "sudo": true, "sys": true, "tar": true, "tcp": true, "tee": true,
+		"test": true, "then": true, "tls": true, "tmp": true, "top": true, "touch": true,
+		"tr": true, "true": true, "udp": true, "uname": true, "usr": true, "var": true,
+		"vi": true, "wc": true, "wget": true, "while": true, "who": true, "whoami": true,
+		"yum": true, "zero": true,
+	}
 )
 
 // Result holds deterministic behavioral fingerprints extracted from a session.
@@ -55,6 +84,7 @@ func Compute(bundle *ingest.SessionBundle) Result {
 
 	c2Set := make(map[string]bool)
 	canonSet := make(map[string]bool)
+	users := sessionUsernames(bundle)
 	var orderedCanon []string
 	var rawSorted []string
 
@@ -67,7 +97,7 @@ func Compute(bundle *ingest.SessionBundle) Result {
 		extractC2Hosts(trimmed, c2Set)
 
 		for part := range strings.SplitSeq(trimmed, "\n") {
-			norm := CanonicalizeLine(part)
+			norm := canonicalizeLineForUsers(part, users)
 			if norm == "" {
 				continue
 			}
@@ -113,23 +143,141 @@ func Compute(bundle *ingest.SessionBundle) Result {
 	}
 }
 
-// CanonicalizeLine strips volatile literals (URLs, IPs, temp filenames, random
-// numeric/hex canaries, and chpasswd secrets) so identical bot scripts hash
-// identically across rotating C2s and sessions.
+// CanonicalizeLine strips volatile literals (URLs, IPs, temp filenames, home
+// directory/chpasswd/passwd/chown usernames, random numeric/hex canaries, and
+// chpasswd secrets) so identical bot scripts hash identically across rotating
+// C2s, accounts, and sessions.
 func CanonicalizeLine(line string) string {
+	return canonicalizeLineForUsers(line, nil)
+}
+
+func canonicalizeLineForUsers(line string, users []string) string {
 	s := strings.TrimSpace(line)
 	if s == "" {
 		return ""
 	}
 	s = urlRe.ReplaceAllString(s, "<URL>")
-	s = chpasswdRe.ReplaceAllString(s, "${1}<PASS>${3}")
+	s = chpasswdRe.ReplaceAllString(s, "${1}<USER>:<PASS>${3}")
 	s = passwdInRe.ReplaceAllString(s, "${1}<PASS>${3}")
+	s = passwdCmdRe.ReplaceAllString(s, "${1}<USER>")
+	s = chownRe.ReplaceAllString(s, "${1}<USER>")
+	s = homeDirRe.ReplaceAllString(s, "/${1}/<USER>")
 	s = tmpFileRe.ReplaceAllString(s, "/tmp/<TMPFILE>")
 	s = ipv4Re.ReplaceAllString(s, "<IP>")
 	s = hexTokenRe.ReplaceAllString(s, "<TOKEN>")
 	s = numCanaryRe.ReplaceAllString(s, "<NUM>")
+	for _, user := range users {
+		s = scrubSessionUser(s, user)
+	}
 	s = spaceRe.ReplaceAllString(s, " ")
 	return strings.TrimSpace(s)
+}
+
+func sessionUsernames(bundle *ingest.SessionBundle) []string {
+	if bundle == nil {
+		return nil
+	}
+	var raw []string
+	add := func(val string) {
+		val = strings.TrimSpace(val)
+		if val == "" || slices.Contains(raw, val) {
+			return
+		}
+		raw = append(raw, val)
+	}
+	add(bundle.AuthUser)
+	add(bundle.User)
+	if proto, role, ok := strings.Cut(strings.ToLower(strings.TrimSpace(bundle.AuthMethod)), "/"); ok {
+		switch proto {
+		case "postgres", "postgresql", "pgsql", "styx":
+			_, origRole, _ := strings.Cut(strings.TrimSpace(bundle.AuthMethod), "/")
+			if role != "" {
+				add(origRole)
+			}
+		default:
+		}
+	}
+	slices.SortFunc(raw, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	return raw
+}
+
+func scrubSessionUser(line, user string) string {
+	if user == "" || !strings.Contains(line, user) {
+		return line
+	}
+	// Standalone "user:secret" line (for example inside a chpasswd heredoc).
+	if strings.HasPrefix(line, user+":") && !strings.ContainsAny(line, " \t") && len(line) > len(user)+1 {
+		return "<USER>:<PASS>"
+	}
+	restricted := len(user) < 2 || reservedUserWords[strings.ToLower(user)]
+	var sb strings.Builder
+	sb.Grow(len(line))
+	pos := 0
+	for {
+		idx := strings.Index(line[pos:], user)
+		if idx < 0 {
+			sb.WriteString(line[pos:])
+			break
+		}
+		start := pos + idx
+		end := start + len(user)
+		if shouldReplaceUserAt(line, start, end, restricted) {
+			sb.WriteString(line[pos:start])
+			sb.WriteString("<USER>")
+			pos = end
+			continue
+		}
+		sb.WriteString(line[pos:end])
+		pos = end
+	}
+	return sb.String()
+}
+
+func shouldReplaceUserAt(line string, start, end int, restricted bool) bool {
+	if start > 0 && isIdentChar(line[start-1]) {
+		return false
+	}
+	if end < len(line) && isIdentChar(line[end]) {
+		return false
+	}
+	if start > 0 && line[start-1] == '.' {
+		return false
+	}
+	if start > 0 && line[start-1] == '~' {
+		return true
+	}
+	if end < len(line) && (line[end] == ':' || line[end] == '@') && (start == 0 || line[start-1] != '/') {
+		return true
+	}
+	if restricted {
+		return false
+	}
+	if isCommandVerbPos(line, start) {
+		return false
+	}
+	return true
+}
+
+func isIdentChar(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-'
+}
+
+func isCommandVerbPos(line string, start int) bool {
+	prefix := strings.TrimRight(line[:start], " \t")
+	if prefix == "" {
+		return true
+	}
+	switch prefix[len(prefix)-1] {
+	case ';', '|', '&', '(', '`', '{':
+		return true
+	default:
+		return false
+	}
 }
 
 func collectCommands(bundle *ingest.SessionBundle) []string {

@@ -60,13 +60,21 @@ Debian builds xterm without changing its visible defaults (XTerm.ad, rules).
 https://manpages.debian.org/bookworm/xinit/xinit.1.en.html
 https://sources.debian.org/src/xterm/
 
-Prompts follow each persona's shell: FreeBSD and DragonFly "user@host:~ # ",
-OpenBSD and NetBSD "host# ".
+Windows 11: Windows OpenSSH's default shell is cmd.exe, which the persona
+emulates, so the window is Windows Terminal's Command Prompt profile: Campbell
+colors, the tab titled with cmd.exe's console title, and no PSReadLine
+highlighting, which only PowerShell has.
+https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-server-configuration
+
+Prompts follow each persona's shell in its home directory: FreeBSD and
+DragonFly "user@host:~ # "; OpenBSD, NetBSD, UnixWare, ULTRIX "host# ";
+AlmaLinux, Fedora, openEuler, Red Star "[user@host ~]# "; AIX
+"[root@host]:/# "; ArcaOS "[C:\root]"; Windows "C:\Users\name>".
 
 Netlink GPON ONT: a consumer router reached with the Windows telnet client in
 Windows Terminal. telnet.exe titles its console "Telnet <host>"; the Command
-Prompt profile uses the Campbell scheme (#0c0c0c / #cccccc). Unlike the
-PowerShell skin there is no PSReadLine highlighting, so input is not yellow.
+Prompt profile uses the Campbell scheme (#0c0c0c / #cccccc), and telnet
+draws input like any other text.
 The prompt is the router's BusyBox ash prompt, its working directory: root's
 home is /root, which ash does not abbreviate to ~.
 https://learn.microsoft.com/en-us/windows/terminal/customize-settings/color-schemes

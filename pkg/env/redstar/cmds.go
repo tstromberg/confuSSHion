@@ -38,7 +38,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
 	if fn := portable["awk"]; fn != nil {
-		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
+		reg(fn, "/bin/gawk", "/usr/bin/gawk", "/usr/bin/nawk")
 	}
 	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
@@ -57,8 +57,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Nproc(cpuLogicalCPUs), "/usr/bin/nproc", "/bin/nproc")
 	reg(cmdLscpu, "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
-	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
-	reg(cmdLsusb, "/usr/bin/lsusb", "/bin/lsusb")
+	// EL6 pciutils and usbutils install lspci in /sbin and lsusb in /usr/sbin.
+	reg(unixcmd.Lspci(pciDevices), "/sbin/lspci", "/usr/bin/lspci", "/bin/lspci")
+	reg(cmdLsusb, "/usr/sbin/lsusb", "/usr/bin/lsusb", "/bin/lsusb")
 	reg(cmdFdisk, "/usr/bin/fdisk", "/usr/sbin/fdisk", "/sbin/fdisk")
 	reg(cmdBlkid, "/usr/bin/blkid", "/usr/sbin/blkid", "/sbin/blkid")
 	reg(cmdSwapon, "/usr/bin/swapon", "/usr/sbin/swapon", "/sbin/swapon")
@@ -107,7 +108,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	listeners = append(listeners, e.webListeners()...)
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
-	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
+	reg(solaris11.NewFuserCommand(listeners), "/sbin/fuser", "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")

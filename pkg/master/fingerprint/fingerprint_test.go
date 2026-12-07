@@ -51,3 +51,83 @@ func TestZeroCommandSessionGetsStaticDoorbellDitcher(t *testing.T) {
 		t.Fatalf("unexpected static name %q", res.StaticName)
 	}
 }
+
+func TestSameBotDifferentUsernamesSharePersonalityHash(t *testing.T) {
+	b1 := &ingest.SessionBundle{
+		User:     "ubuntu",
+		AuthUser: "ubuntu",
+		Events: []ingest.Event{
+			{Kind: "cmd", Input: "echo 'ubuntu:Sup3rS3cret!' | chpasswd"},
+			{Kind: "cmd", Input: "chpasswd 2>/dev/null <<'__GPW__'\nubuntu:KvV8R93brLec\n__GPW__"},
+			{Kind: "cmd", Input: "mkdir -p /home/ubuntu/.ssh && chown -R ubuntu:ubuntu /home/ubuntu/.ssh"},
+			{Kind: "cmd", Input: "passwd ubuntu"},
+			{Kind: "cmd", Input: `echo "ubuntu ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers`},
+			{Kind: "cmd", Input: "pkill -u ubuntu; grep ubuntu /etc/passwd"},
+			{Kind: "cmd", Input: "cat ~ubuntu/.ssh/authorized_keys"},
+		},
+	}
+	b2 := &ingest.SessionBundle{
+		User:     "ec2-user",
+		AuthUser: "ec2-user",
+		Events: []ingest.Event{
+			{Kind: "cmd", Input: "echo 'ec2-user:OtherPass99!' | chpasswd"},
+			{Kind: "cmd", Input: "chpasswd 2>/dev/null <<'__GPW__'\nec2-user:XyZ987654321\n__GPW__"},
+			{Kind: "cmd", Input: "mkdir -p /home/ec2-user/.ssh && chown -R ec2-user:ec2-user /home/ec2-user/.ssh"},
+			{Kind: "cmd", Input: "passwd ec2-user"},
+			{Kind: "cmd", Input: `echo "ec2-user ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers`},
+			{Kind: "cmd", Input: "pkill -u ec2-user; grep ec2-user /etc/passwd"},
+			{Kind: "cmd", Input: "cat ~ec2-user/.ssh/authorized_keys"},
+		},
+	}
+
+	r1 := Compute(b1)
+	r2 := Compute(b2)
+
+	if r1.PersonalityHash != r2.PersonalityHash {
+		t.Fatalf("expected matching personality hashes across usernames:\nr1=%s\n%s\n---\nr2=%s\n%s",
+			r1.PersonalityHash, r1.CanonicalText, r2.PersonalityHash, r2.CanonicalText)
+	}
+}
+
+func TestUsernameScrubbingPreservesShellCommandsAndPaths(t *testing.T) {
+	cases := []struct {
+		name  string
+		user  string
+		input string
+		want  string
+	}{
+		{"test builtin", "test", "test -f /tmp/abc && echo ok", "test -f /tmp/<TMPFILE> && echo ok"},
+		{"id command", "id", "id; uname -a", "id; uname -a"},
+		{"bin in PATH", "bin", "PATH=/usr/bin:/bin /bin/sh -c id", "PATH=/usr/bin:/bin /bin/sh -c id"},
+		{"ssh dotdir and path", "ssh", "mkdir -p ~/.ssh && cat /etc/ssh/sshd_config", "mkdir -p ~/.ssh && cat /etc/ssh/sshd_config"},
+		{"etc passwd path", "root", "cat /etc/passwd /etc/shadow", "cat /etc/passwd /etc/shadow"},
+		{"mysql verb", "mysql", "mysql -u root -e 'SELECT 1'", "mysql -u root -e 'SELECT 1'"},
+		{"restricted user in explicit context", "ssh", "echo 'ssh:pass123' | chpasswd && passwd ssh", "echo '<USER>:<PASS>' | chpasswd && passwd <USER>"},
+		{"short user pi", "pi", "passwd pi; grep pi /etc/passwd; cd /home/pi", "passwd <USER>; grep <USER> /etc/passwd; cd /home/<USER>"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := canonicalizeLineForUsers(tc.input, []string{tc.user})
+			if got != tc.want {
+				t.Fatalf("canonicalizeLineForUsers(%q, [%q]) = %q, want %q", tc.input, tc.user, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostgresRoleUsernameNormalized(t *testing.T) {
+	b1 := &ingest.SessionBundle{
+		AuthMethod: "postgres/postgres",
+		Events:     []ingest.Event{{Kind: "sql", Input: "ALTER USER postgres WITH PASSWORD 'abc';"}},
+	}
+	b2 := &ingest.SessionBundle{
+		AuthMethod: "postgres/pgadmin",
+		Events:     []ingest.Event{{Kind: "sql", Input: "ALTER USER pgadmin WITH PASSWORD 'abc';"}},
+	}
+	r1 := Compute(b1)
+	r2 := Compute(b2)
+	if r1.PersonalityHash != r2.PersonalityHash {
+		t.Fatalf("expected matching postgres personality hashes:\nr1=%q\nr2=%q", r1.CanonicalText, r2.CanonicalText)
+	}
+}

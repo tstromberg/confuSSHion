@@ -554,3 +554,113 @@ func TestWorkerMintsPerOSEncounterRoasts(t *testing.T) {
 		t.Errorf("win session roast leaked NetBSD: %q", winSess.PersonalityRoast)
 	}
 }
+
+func TestRoastUsesRequeuedLatestSessionAndHint(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	olderID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s1",
+		SID:           "req-old",
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "root",
+		Password:      "123456",
+		ClientVersion: "SSH-2.0-OlderClientBanner",
+		RemoteIP:      "203.0.113.20",
+		StartTime:     now.Add(-time.Hour),
+		EndTime:       now.Add(-time.Hour + 5*time.Second),
+		Events:        []ingest.Event{{TS: now.Add(-time.Hour), Kind: "cmd", Input: "uname -m", Output: "command not found\n", ExitCode: 127}},
+	})
+	if err != nil {
+		t.Fatalf("ingest older: %v", err)
+	}
+	newerID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "s1",
+		SID:           "req-new",
+		Env:           "freebsd-amd64",
+		Hostname:      "beastie-01",
+		OS:            "FreeBSD 15.1",
+		Arch:          "amd64",
+		User:          "admin",
+		Password:      "custom-secret-99",
+		ClientVersion: "SSH-2.0-LatestClientBanner",
+		RemoteIP:      "203.0.113.21",
+		StartTime:     now.Add(-5 * time.Second),
+		EndTime:       now,
+		Events:        []ingest.Event{{TS: now, Kind: "cmd", Input: "uname -m", Output: "amd64\n", ExitCode: 0}},
+	})
+	if err != nil {
+		t.Fatalf("ingest newer: %v", err)
+	}
+
+	sess, err := st.GetSession(ctx, olderID)
+	if err != nil {
+		t.Fatalf("get older session: %v", err)
+	}
+	hash := sess.PersonalityHash
+	if err := st.SaveRoast(ctx, &store.Personality{Hash: hash, Name: "Old Name", Roast: "Old roast.", LLMOSCount: 2}); err != nil {
+		t.Fatalf("save initial roast: %v", err)
+	}
+
+	pickedID, err := st.RequeueRoast(ctx, hash, "describe it as an architecture checker", "")
+	if err != nil {
+		t.Fatalf("requeue roast: %v", err)
+	}
+	if pickedID != newerID {
+		t.Fatalf("picked session = %q, want %q", pickedID, newerID)
+	}
+
+	var capturedPrompt string
+	replyJSON := `{"choices":[{"message":{"content":"{\"name\":\"The Arch Checker\",\"latin_name\":\"Unamus latestus\",\"archetype\":\"Arch Scout\",\"roast\":\"Checks uname -m and leaves.\",\"dignity_score\":\"3/10\",\"signature_move\":\"uname -m\"}"}}]}`
+	llmClient := &llm.Client{
+		HTTP: &http.Client{Transport: fakeLLMTransport{
+			body: replyJSON,
+			inspect: func(req *http.Request) {
+				raw, readErr := io.ReadAll(req.Body)
+				if readErr != nil {
+					t.Errorf("read llm request body: %v", readErr)
+					return
+				}
+				req.Body = io.NopCloser(strings.NewReader(string(raw)))
+				if capturedPrompt == "" {
+					capturedPrompt = string(raw)
+				}
+			},
+		}},
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+	}
+
+	worker := NewWorker(st, llmClient, nil, "https://bots.atomdrift.org")
+	worker.SetSettleDelay(2 * time.Minute)
+	if got := worker.ProcessPending(ctx, 5); got < 1 {
+		t.Fatalf("expected at least 1 regenerated roast, got %d", got)
+	}
+
+	if !strings.Contains(capturedPrompt, "Operator hint: describe it as an architecture checker") {
+		t.Fatalf("prompt missing operator hint: %s", capturedPrompt)
+	}
+	if !strings.Contains(capturedPrompt, "SSH-2.0-LatestClientBanner") || strings.Contains(capturedPrompt, "SSH-2.0-OlderClientBanner") {
+		t.Fatalf("expected prompt to use latest session evidence, got: %s", capturedPrompt)
+	}
+
+	p, err := st.GetPersonality(ctx, hash)
+	if err != nil {
+		t.Fatalf("get updated personality: %v", err)
+	}
+	if p.Name != "The Arch Checker" || p.LLMStatus != "done" || p.LLMHint != "" || p.LLMSessionID != "" {
+		t.Fatalf("unexpected regenerated personality: %+v", p)
+	}
+}

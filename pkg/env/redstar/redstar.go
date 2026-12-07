@@ -417,7 +417,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"yum", "rpm", "psql", "ntpstat", "python", "python2", "python2.6",
 		"ss", "netstat", "ping", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
-		if nodes["/bin/"+name] == nil && nodes["/usr/bin/"+name] == nil {
+		if !hasBinary(nodes, name) {
 			switch name {
 			case "bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 				"ln", "touch", "echo", "pwd", "uname", "arch", "hostname", "dmesg", "ps", "df",
@@ -437,7 +437,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"iptables", "iptables-save", "iptables-restore",
 		"getenforce", "setenforce", "sestatus", "shutdown", "reboot", "halt", "poweroff",
 	} {
-		if nodes["/sbin/"+name] == nil && nodes["/usr/sbin/"+name] == nil {
+		if !hasBinary(nodes, name) {
 			switch name {
 			case "ip", "ifconfig", "sysctl", "lsmod", "modprobe", "fdisk", "blkid", "swapon",
 				"pvs", "vgs", "lvs", "service", "chkconfig", "iptables", "iptables-save",
@@ -779,4 +779,15 @@ func rhel6BinarySize(p string) int64 {
 		h = h*31 + int64(name[i])
 	}
 	return 24576 + (h&0xfff)*16
+}
+
+// hasBinary reports whether the image already ships name in any of the
+// standard bin directories, as EL6 puts lspci in /sbin and lsusb in /usr/sbin.
+func hasBinary(nodes map[string]*vfs.Node, name string) bool {
+	for _, dir := range []string{"/bin/", "/usr/bin/", "/sbin/", "/usr/sbin/"} {
+		if nodes[dir+name] != nil {
+			return true
+		}
+	}
+	return false
 }

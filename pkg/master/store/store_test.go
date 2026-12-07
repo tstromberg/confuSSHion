@@ -1031,3 +1031,122 @@ func TestRenamePersonality(t *testing.T) {
 		t.Fatalf("expected sql.ErrNoRows for unknown hash, got %v", err)
 	}
 }
+
+func TestRequeueRoastUsesMostRecentSessionAndHint(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	// Older session with higher comedy score (password crime + error) becomes BestSessionID.
+	olderID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "sensor-1",
+		SID:           "older-high-score",
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "root",
+		AuthMethod:    "password",
+		Password:      "123456",
+		ClientVersion: "SSH-2.0-OldClient",
+		RemoteIP:      "203.0.113.10",
+		StartTime:     now.Add(-2 * time.Hour),
+		EndTime:       now.Add(-2*time.Hour + 5*time.Second),
+		Events:        []ingest.Event{{TS: now.Add(-2 * time.Hour), Kind: "cmd", Input: "uname -a", Output: "command not found\n", ExitCode: 127}},
+	})
+	if err != nil {
+		t.Fatalf("ingest older session: %v", err)
+	}
+	// Newer session with lower comedy score should be picked by RequeueRoast.
+	newerID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "sensor-1",
+		SID:           "newer-recent",
+		Env:           "freebsd-amd64",
+		Hostname:      "beastie-01",
+		OS:            "FreeBSD 15.1",
+		Arch:          "amd64",
+		User:          "admin",
+		AuthMethod:    "password",
+		Password:      "artisanal-pass-99",
+		ClientVersion: "SSH-2.0-NewClient",
+		RemoteIP:      "203.0.113.11",
+		StartTime:     now.Add(-10 * time.Second),
+		EndTime:       now,
+		Events:        []ingest.Event{{TS: now, Kind: "cmd", Input: "uname -a", Output: "FreeBSD\n", ExitCode: 0}},
+	})
+	if err != nil {
+		t.Fatalf("ingest newer session: %v", err)
+	}
+
+	olderSess, err := st.GetSession(ctx, olderID)
+	if err != nil {
+		t.Fatalf("get older session: %v", err)
+	}
+	hash := olderSess.PersonalityHash
+	if err := st.SaveRoast(ctx, &Personality{Hash: hash, Name: "Old Bot Name", Roast: "Old roast.", LLMOSCount: 2}); err != nil {
+		t.Fatalf("save roast: %v", err)
+	}
+	if err := st.SaveEnvRoast(ctx, hash, "solaris11", "Old Bot Name meets Solaris 11", "Old env roast."); err != nil {
+		t.Fatalf("save env roast: %v", err)
+	}
+
+	gotSessionID, err := st.RequeueRoast(ctx, hash, "focus on uname flags", "")
+	if err != nil {
+		t.Fatalf("RequeueRoast: %v", err)
+	}
+	if gotSessionID != newerID {
+		t.Fatalf("RequeueRoast picked session %q, want latest %q (older=%q)", gotSessionID, newerID, olderID)
+	}
+
+	p, err := st.GetPersonality(ctx, hash)
+	if err != nil {
+		t.Fatalf("get personality: %v", err)
+	}
+	if p.LLMStatus != "pending" || p.LLMHint != "focus on uname flags" || p.LLMSessionID != newerID || p.Name != "Old Bot Name" {
+		t.Fatalf("unexpected requeued personality: %+v", p)
+	}
+
+	// Explicit requeue bypasses settleDelay so regeneration can start immediately.
+	pending, err := st.ListPendingRoastsSettled(ctx, 10, 2*time.Minute)
+	if err != nil {
+		t.Fatalf("list pending settled: %v", err)
+	}
+	if len(pending) != 1 || pending[0].Hash != hash || pending[0].LLMSessionID != newerID || pending[0].LLMHint != "focus on uname flags" {
+		t.Fatalf("expected requeued personality immediately ready, got %+v", pending)
+	}
+
+	// Saving the new roast clears llm_hint and llm_session_id and frees env roasts to regenerate.
+	if err := st.SaveRoast(ctx, &Personality{Hash: hash, Name: "Uname Flag Specialist", Roast: "New roast.", LLMOSCount: 2}); err != nil {
+		t.Fatalf("save regenerated roast: %v", err)
+	}
+	after, err := st.GetPersonality(ctx, hash)
+	if err != nil {
+		t.Fatalf("get personality after save: %v", err)
+	}
+	if after.LLMHint != "" || after.LLMSessionID != "" || after.LLMStatus != "done" {
+		t.Fatalf("expected hint and session override cleared after SaveRoast, got %+v", after)
+	}
+	envPending, err := st.ListPendingEnvRoastsSettled(ctx, 10, 0)
+	if err != nil {
+		t.Fatalf("list pending env roasts: %v", err)
+	}
+	if len(envPending) == 0 {
+		t.Fatalf("expected encounter roasts to be requeued after RequeueRoast")
+	}
+
+	// Unknown bot and mismatched session ID return expected errors.
+	if _, err := st.RequeueRoast(ctx, "deadbeef0000", "hint", ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for unknown hash, got %v", err)
+	}
+	if _, err := st.RequeueRoast(ctx, hash, "hint", "nonexistent-session"); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound for bad session_id, got %v", err)
+	}
+}

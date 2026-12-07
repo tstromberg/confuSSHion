@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -302,3 +303,52 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+// TestRedStarISOBinaryLayout boots the persona on the EL6 layout the real
+// ISO has, where lspci and fuser live in /sbin and lsusb in /usr/sbin, and
+// checks those paths run natively without a stray /usr/bin stub.
+func TestRedStarISOBinaryLayout(t *testing.T) {
+	elf := []byte{0x7f, 'E', 'L', 'F', 0x01, 0x01, 0x01, 0x00}
+	bin := func() *vfs.Node {
+		return &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", Source: bytes.NewReader(elf), Size: int64(len(elf))}
+	}
+	base := map[string]*vfs.Node{
+		"/":               {Mode: 0o755 | fs.ModeDir},
+		"/sbin":           {Mode: 0o755 | fs.ModeDir},
+		"/usr":            {Mode: 0o755 | fs.ModeDir},
+		"/usr/sbin":       {Mode: 0o755 | fs.ModeDir},
+		"/sbin/lspci":     bin(),
+		"/sbin/fuser":     bin(),
+		"/usr/sbin/lsusb": bin(),
+	}
+	e, err := New(base, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "oracle", Group: "oinstall"}
+	for _, stub := range []string{"/usr/bin/lspci", "/usr/bin/lsusb", "/usr/bin/fuser"} {
+		if _, err := fsys.Stat(stub); err == nil {
+			t.Errorf("%s exists, but EL6 ships it only under sbin", stub)
+		}
+	}
+	var out, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/tmp", e.InitialEnv("oracle"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &out, &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	for cmd, want := range map[string]string{
+		"lspci | grep VGA | cut -f5- -d ' '": "ASPEED Technology, Inc. ASPEED Graphics Family (rev 30)\n",
+		"/sbin/lspci -n":                     "1a03:2000",
+		"/usr/sbin/lsusb":                    "Bus 001",
+	} {
+		out.Reset()
+		errBuf.Reset()
+		sh.RunCommand(t.Context(), cmd)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%s = %q (stderr %q), want %q", cmd, out.String(), errBuf.String(), want)
+		}
+	}
+}
