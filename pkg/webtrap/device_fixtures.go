@@ -66,8 +66,8 @@ type deviceReceiptKey struct {
 }
 
 type deviceReceipts struct {
-	mu      sync.Mutex
 	expires map[deviceReceiptKey]time.Time
+	mu      sync.Mutex
 }
 
 func receiptKey(r *http.Request, task uint64) deviceReceiptKey {
@@ -128,7 +128,8 @@ func cameraUpload(r *http.Request, body []byte) (string, bool) {
 }
 
 func cameraReply(code int, message, data string) string {
-	return fmt.Sprintf(`{"Response":{"ResponseURL":"/LAPI/V1.0/PTZ/CustomProtocal/Configuration","ResponseCode":%d,"ResponseString":%q,"StatusCode":%d,"StatusString":%q,"Data":%s}}`,
+	return fmt.Sprintf(`{"Response":{"ResponseURL":"/LAPI/V1.0/PTZ/CustomProtocal/Configuration",`+
+		`"ResponseCode":%d,"ResponseString":%q,"StatusCode":%d,"StatusString":%q,"Data":%s}}`,
 		code, message, code, message, data)
 }
 

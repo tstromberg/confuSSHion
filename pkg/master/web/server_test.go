@@ -358,6 +358,18 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	if p := osPromptFor("inferno", "Inferno Fourth Edition", "inferno", "virgil"); p != "; " {
 		t.Errorf("inferno prompt = %q", p)
 	}
+	// BSD prompts match the personas: FreeBSD and DragonFly put a space
+	// before the sigil; OpenBSD and NetBSD show only the host name.
+	for _, tc := range []struct{ env, osName, want string }{
+		{"freebsd-amd64", "FreeBSD 15.1-RELEASE amd64", "root@bsd1:~ # "},
+		{"dragonflybsd", "DragonFly BSD 6.4.0-RELEASE x86_64", "root@bsd1:~ # "},
+		{"openbsd-arm64", "OpenBSD 8.0 arm64", "bsd1# "},
+		{"netbsd-vax", "NetBSD 10.1/vax (VAXstation 4000/90)", "bsd1# "},
+	} {
+		if p := osPromptFor(tc.env, tc.osName, "root", "bsd1"); p != tc.want {
+			t.Errorf("%s prompt = %q, want %q", tc.env, p, tc.want)
+		}
+	}
 	// The router's BusyBox ash prompt is its cwd; root's home is /root.
 	if p := osPromptFor("netlink-gpon", "Netlink GPON Router", "admin", "gpon"); p != "/root # " {
 		t.Errorf("netlink prompt = %q", p)
@@ -1127,5 +1139,161 @@ func TestHostsOnlineCheckinsAndConnectButtons(t *testing.T) {
 	}
 	if got := connectURI("ssh", "honeypot.atomdrift.org", 22, 22); got != "ssh://honeypot.atomdrift.org" {
 		t.Errorf("connectURI hostname = %q, want ssh://honeypot.atomdrift.org", got)
+	}
+}
+
+func TestRenameBotAPI(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	sessID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:     "sensor-1",
+		SID:        "bot-rename-1",
+		Env:        "solaris11",
+		Hostname:   "sparky-t4",
+		OS:         "Oracle Solaris 11.2",
+		Arch:       "sparc64",
+		User:       "root",
+		AuthMethod: "password",
+		RemoteIP:   "203.0.113.55",
+		StartTime:  now,
+		EndTime:    now.Add(2 * time.Second),
+		Events:     []ingest.Event{{TS: now, Kind: "cmd", Input: "id; uname -a", Output: "uid=0\nSunOS\n"}},
+	})
+	if err != nil {
+		t.Fatalf("ingest session: %v", err)
+	}
+	sess, err := st.GetSession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	hash := sess.PersonalityHash
+	if err := st.SaveRoast(ctx, &store.Personality{
+		Hash:       hash,
+		Name:       "The Identity Seeker",
+		LatinName:  "Whoamius vulgaris",
+		Roast:      "Runs id and uname.",
+		LLMOSCount: 1,
+	}); err != nil {
+		t.Fatalf("save roast: %v", err)
+	}
+	if err := st.SaveEnvRoast(ctx, hash, "solaris11", "The Identity Seeker meets Solaris 11", "Found SunOS."); err != nil {
+		t.Fatalf("save env roast: %v", err)
+	}
+
+	srv, err := New(Config{
+		Store:     st,
+		Tokens:    map[string]string{"bots-secret-token": "sensor-1"},
+		PublicURL: "https://bots.atomdrift.org",
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	h := srv.Handler()
+
+	doReq := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Auth failures.
+	if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash, "", `{"name":"Renamed"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token status = %d, want 401", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash, "wrong-token", `{"name":"Renamed"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token status = %d, want 401", rec.Code)
+	}
+
+	// Method / path / validation failures.
+	if rec := doReq(http.MethodGet, "/api/v1/bots/"+hash, "bots-secret-token", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET status = %d, want 405", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/other", "bots-secret-token", `{"name":"Renamed"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("bad subpath status = %d, want 404", rec.Code)
+	}
+	if rec := doReq(http.MethodPost, "/api/v1/bots/doesnotexist", "bots-secret-token", `{"name":"Renamed"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown hash status = %d, want 404", rec.Code)
+	}
+	for _, badBody := range []string{
+		`{}`,
+		`{"name":"   "}`,
+		`{"name":"line1\nline2"}`,
+		`{"name":"` + strings.Repeat("a", maxBotNameRunes+1) + `"}`,
+		`not json`,
+	} {
+		if rec := doReq(http.MethodPost, "/api/v1/bots/"+hash, "bots-secret-token", badBody); rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad body %q status = %d, want 400", badBody, rec.Code)
+		}
+	}
+
+	// Valid PATCH /api/v1/bots/{hash}.
+	rec := doReq(http.MethodPatch, "/api/v1/bots/"+hash, "bots-secret-token", `{"name":"  The SunOS Skeptic  "}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH rename status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Hash         string `json:"hash"`
+		PreviousName string `json:"previous_name"`
+		Name         string `json:"name"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode rename response: %v", err)
+	}
+	if resp.Hash != hash || resp.PreviousName != "The Identity Seeker" || resp.Name != "The SunOS Skeptic" {
+		t.Fatalf("unexpected rename response: %+v", resp)
+	}
+
+	// Bot page and session page immediately show the renamed bot.
+	botPage := httptest.NewRecorder()
+	h.ServeHTTP(botPage, httptest.NewRequest(http.MethodGet, "/bot/"+hash, http.NoBody))
+	if botPage.Code != http.StatusOK || !strings.Contains(botPage.Body.String(), "The SunOS Skeptic") {
+		t.Fatalf("GET /bot/%s missing new name (status=%d)", hash, botPage.Code)
+	}
+	sessPage := httptest.NewRecorder()
+	h.ServeHTTP(sessPage, httptest.NewRequest(http.MethodGet, "/s/"+sessID, http.NoBody))
+	if sessPage.Code != http.StatusOK || !strings.Contains(sessPage.Body.String(), "The SunOS Skeptic meets Solaris 11") {
+		t.Fatalf("GET /s/%s missing updated encounter title (status=%d)", sessID, sessPage.Code)
+	}
+
+	// POST /api/v1/bots/{hash}/rename also works.
+	rec2 := doReq(http.MethodPost, "/api/v1/bots/"+hash+"/rename", "bots-secret-token", `{"name":"The SPARC Surprised"}`)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("POST /rename status = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode second rename response: %v", err)
+	}
+	if resp.PreviousName != "The SunOS Skeptic" || resp.Name != "The SPARC Surprised" {
+		t.Fatalf("unexpected second rename response: %+v", resp)
+	}
+
+	// Even with AllowUnauthIngest enabled, renaming must reject requests when no API token is configured.
+	unauthSrv, err := New(Config{
+		Store:             st,
+		AllowUnauthIngest: true,
+		PublicURL:         "https://bots.atomdrift.org",
+	})
+	if err != nil {
+		t.Fatalf("new unauth server: %v", err)
+	}
+	unauthRec := httptest.NewRecorder()
+	unauthSrv.Handler().ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "/api/v1/bots/"+hash, strings.NewReader(`{"name":"Nope"}`)))
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when no tokens configured even with AllowUnauthIngest, got %d", unauthRec.Code)
 	}
 }

@@ -127,7 +127,7 @@ func (a *App) NodeCommand() shell.Command {
 		}}
 		if p.Sh != nil {
 			runtime.FS, runtime.Resolve, runtime.CWD = p.Sh.FS, p.Abs, p.Sh.Dir
-			runtime.FileMode = 0o666 &^ fs.FileMode(p.Sh.Umask)
+			runtime.FileMode = 0o666 &^ fs.FileMode(p.Sh.Umask&0o777)
 		}
 		return a.RunNode(p.Args[1:], &runtime)
 	}

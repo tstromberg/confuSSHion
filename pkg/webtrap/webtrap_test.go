@@ -279,7 +279,7 @@ func TestNextJSSyntheticProgramSharesOnlyItsVirtualOverlay(t *testing.T) {
 	const first = "198.51.100.44:41000"
 	post(write, first)
 	rec := post(read, "198.51.100.44:41001")
-	if got := strings.Join(rec.Header()["x-action-redirect"], ""); rec.Code != http.StatusSeeOther || got != "/login?v=decoy%20note;push" {
+	if got := strings.Join(map[string][]string(rec.Header())["x-action-redirect"], ""); rec.Code != http.StatusSeeOther || got != "/login?v=decoy%20note;push" {
 		t.Fatalf("read after write = %d %q (%s)", rec.Code, got, rec.Body)
 	}
 	if rec := post(read, "198.51.100.45:41001"); strings.Contains(rec.Body.String(), "decoy%20note") {

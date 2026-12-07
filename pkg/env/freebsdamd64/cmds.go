@@ -66,7 +66,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdFdisk, "/sbin/fdisk")
 	reg(e.cmdService, "/usr/sbin/service")
 	reg(cmdPkg, "/usr/sbin/pkg")
-	reg(cmdPfctl, "/sbin/pfctl")
+	reg(NewPfctlCommand("igb0", e.BootTime), "/sbin/pfctl")
 	reg(cmdIpfw, "/sbin/ipfw")
 	reg(unixcmd.BSDPS(h, 32<<20, psTTY, e.procList), "/bin/ps")
 	reg(solaris11.NewPgrepCommand(e.procList), "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
@@ -100,7 +100,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Native FreeBSD fetch(1) + shared curl/wget with Solaris.
 	xferCfg := e.transferConfig()
-	reg(e.cmdFetch, "/usr/bin/fetch")
+	reg(NewFetchCommand(xferCfg), "/usr/bin/fetch")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
 	reg(e.mb.JavaCommand(), e.mb.Java)
@@ -294,6 +294,12 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
 	}
+	return RunSysctl(proc, order, defaults)
+}
+
+// RunSysctl runs BSD sysctl(8) over the oids in order, whose values are
+// defaults until root writes one; writes persist in the session metadata.
+func RunSysctl(proc *shell.Proc, order []string, defaults map[string]string) int {
 	lookup := func(key string) (string, bool) {
 		if val, ok := proc.Sh.FS.Meta("sysctl:" + key); ok {
 			return val, true
@@ -604,7 +610,15 @@ func cmdPkg(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func cmdPfctl(_ context.Context, proc *shell.Proc) int {
+// NewPfctlCommand returns pfctl(8) for a host whose pf has been enabled
+// since boot, with a default ruleset passing ssh in on iface.
+func NewPfctlCommand(iface string, since time.Time) shell.Command {
+	return func(ctx context.Context, proc *shell.Proc) int {
+		return runPfctl(ctx, proc, iface, since)
+	}
+}
+
+func runPfctl(_ context.Context, proc *shell.Proc, iface string, since time.Time) int {
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("pfctl: /dev/pf: Permission denied")
 		return 1
@@ -614,7 +628,7 @@ func cmdPfctl(_ context.Context, proc *shell.Proc) int {
 		enabled = st == "1"
 	}
 	defaultRules := "block drop in all\npass out all flags S/SA keep state\n" +
-		"pass in on igb0 proto tcp from any to any port = ssh flags S/SA keep state\n"
+		"pass in on " + iface + " proto tcp from any to any port = ssh flags S/SA keep state\n"
 	rules, ok := proc.Sh.FS.Meta("fw:pf:rules")
 	if !ok {
 		rules = defaultRules
@@ -654,22 +668,23 @@ func cmdPfctl(_ context.Context, proc *shell.Proc) int {
 			return 0
 		case arg == "-sa":
 			proc.Printf("FILTER RULES:\n%s\n", rules)
-			proc.Printf("INFO:\nStatus: %s\n", pfStatusLine(enabled))
+			proc.Printf("INFO:\nStatus: %s\n", pfStatusLine(enabled, since))
 			return 0
 		default:
 		}
 	}
-	proc.Printf("Status: %s           Debug: Urgent\n", pfStatusLine(enabled))
+	proc.Printf("Status: %s           Debug: Urgent\n", pfStatusLine(enabled, since))
 	proc.Printf("State Table                          Total             Rate\n")
 	proc.Printf("  current entries                        6\n")
 	return 0
 }
 
-func pfStatusLine(enabled bool) string {
-	if enabled {
-		return "Enabled for 42 days 14:28:12"
+func pfStatusLine(enabled bool, since time.Time) string {
+	if !enabled {
+		return "Disabled"
 	}
-	return "Disabled"
+	up := int(time.Since(since) / time.Second)
+	return fmt.Sprintf("Enabled for %d days %02d:%02d:%02d", up/86400, up%86400/3600, up%3600/60, up%60)
 }
 
 func cmdIpfw(_ context.Context, proc *shell.Proc) int {
@@ -982,8 +997,15 @@ func cmdPasswd(_ context.Context, p *shell.Proc) int {
 	return shell.RunPasswd(p, "")
 }
 
-// cmdFetch implements FreeBSD's native `fetch(1)` HTTP/HTTPS downloader.
-func (e *Env) cmdFetch(ctx context.Context, p *shell.Proc) int {
+// NewFetchCommand returns FreeBSD's native fetch(1) HTTP/HTTPS downloader,
+// which DragonFly BSD ships too.
+func NewFetchCommand(cfg solaris11.TransferConfig) shell.Command {
+	return func(ctx context.Context, p *shell.Proc) int {
+		return runFetch(ctx, p, &cfg)
+	}
+}
+
+func runFetch(ctx context.Context, p *shell.Proc, cfg *solaris11.TransferConfig) int {
 	outPath, targetURL := "", ""
 	quiet := false
 	for i := 1; i < len(p.Args); i++ {
@@ -1013,11 +1035,11 @@ func (e *Env) cmdFetch(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("fetch: %s: Invalid URL", targetURL)
 		return 1
 	}
-	if e.Fetcher == nil && !e.transferConfig().IsLocal(u.Hostname()) {
+	if cfg.Fetcher == nil && !cfg.IsLocal(u.Hostname()) {
 		p.Errorf("fetch: %s: No address record", targetURL)
 		return 1
 	}
-	resp, err := e.transferConfig().Get(ctx, targetURL, u, "fetch libfetch/2.0")
+	resp, err := cfg.Get(ctx, targetURL, u, "fetch libfetch/2.0")
 	if err != nil {
 		p.Errorf("fetch: %s: %v", targetURL, err)
 		return 1

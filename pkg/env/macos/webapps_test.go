@@ -52,13 +52,13 @@ func TestLegacyWebApps(t *testing.T) {
 		if !ok {
 			t.Fatalf("no listener on %d", site.port)
 		}
-		req := httptest.NewRequest(http.MethodGet, site.path, nil)
+		req := httptest.NewRequest(http.MethodGet, site.path, http.NoBody)
 		resp := svc.App.Respond(req, nil, nil)
 		if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), site.want) {
 			t.Errorf("%s = %d %q", site.path, resp.Status, resp.Body)
 		}
 	}
-	req := httptest.NewRequest(http.MethodGet, "/latest/meta-data/iam/security-credentials/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/latest/meta-data/iam/security-credentials/", http.NoBody)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	if resp := e.next.Respond(req, nil, nil); resp.Status != http.StatusNotFound {

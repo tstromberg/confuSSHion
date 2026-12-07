@@ -64,7 +64,6 @@ type Config struct {
 	IPv4              string
 	Gateway           string
 	ShellName         string // e.g. "sh" or "ash" (used in ps / top)
-	ShellPPID         int    // PPID shown for the interactive shell in top
 	WgetUA            string
 	CurlUA            string
 	DropbearVersion   string // e.g. "Dropbear v2016.74"
@@ -74,6 +73,7 @@ type Config struct {
 	TopCPUSummary     string
 	Applets           []string
 	Processes         []Process
+	ShellPPID         int // PPID shown for the interactive shell in top
 	Load              [3]float64
 	Mem               Memory
 	StrictUname       bool // reject unknown uname flags with BusyBox error

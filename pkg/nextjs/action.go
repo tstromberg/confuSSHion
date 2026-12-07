@@ -27,10 +27,10 @@ func unescapeJS(s string) string {
 type nodeCall struct {
 	cmd     string // as a shell command line
 	v       string // the variable its result is assigned to, if any
+	source  string // inert source evidence for a dynamic call
 	pos     int    // where the call is in the source
 	trim    bool   // whether its statement trims the result
 	dynamic bool   // the argument is an expression, not a complete literal
-	source  string // inert source evidence for a dynamic call
 }
 
 // assignment matches an assignment, "var res=" or "_out+=", but not a
@@ -64,8 +64,10 @@ func nodeCalls(src string) []nodeCall {
 			off = end
 			argv, dynamic := jsArgs(src[end:])
 			if dynamic {
-				calls = append(calls, nodeCall{pos: pos, v: assignedVar(src, pos), dynamic: true,
-					source: callEvidence(src[pos:min(len(src), pos+2048)], len(call))})
+				calls = append(calls, nodeCall{
+					pos: pos, v: assignedVar(src, pos), dynamic: true,
+					source: callEvidence(src[pos:min(len(src), pos+2048)], len(call)),
+				})
 				continue
 			}
 			if len(argv) == 0 {
@@ -94,10 +96,12 @@ func callEvidence(src string, firstArg int) string {
 	for i := firstArg; i < len(src); i++ {
 		c := src[i]
 		if quote != 0 {
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
+			default:
 			}
 			continue
 		}
@@ -111,6 +115,7 @@ func callEvidence(src string, firstArg int) string {
 			if depth == 0 {
 				return src[:i+1]
 			}
+		default:
 		}
 	}
 	return src
@@ -331,7 +336,8 @@ func (ev *evaluation) value(expr string, off int) string {
 
 // Match a named, recognized output transform. Only bytes from simulated
 // commands go into the encoder. The source expression itself is never run.
-var compressedBinding = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\.deflateRawSync\(\s*(?:globalThis\.)?Buffer\.from\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)\.toString\(\s*['"]base64url['"]\s*\)`)
+var compressedBinding = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*=\s*[A-Za-z_$][\w$]*\.deflateRawSync\(` +
+	`\s*(?:globalThis\.)?Buffer\.from\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\)\.toString\(\s*['"]base64url['"]\s*\)`)
 
 func (ev *evaluation) compressedInput(name string, off int) (string, bool) {
 	for _, m := range compressedBinding.FindAllStringSubmatchIndex(ev.src[:off], -1) {

@@ -28,7 +28,8 @@ const (
 
 // Service describes how an init system starts a daemon.
 type Service struct {
-	Name        string // service name, such as kestra
+	Env         map[string]string // launchd environment (does not source an env file)
+	Name        string            // service name, such as kestra
 	Description string
 	User        string
 	Group       string
@@ -37,9 +38,8 @@ type Service struct {
 	Args        string // its arguments
 	EnvFile     string // optional KEY=VALUE file (a DCL procedure on OpenVMS)
 	LogFile     string
-	Match       string            // text identifying the process in ps, such as metabase.jar
-	Env         map[string]string // launchd environment (does not source an env file)
-	Privileged  bool              // binds ports below 1024
+	Match       string // text identifying the process in ps, such as metabase.jar
+	Privileged  bool   // binds ports below 1024
 	Init        Init
 }
 
@@ -92,22 +92,23 @@ func (s Service) writeLaunchAgent(f *Files) {
 		return "<key>" + key + "</key><string>" + html.EscapeString(value) + "</string>\n"
 	}
 	label := "local." + s.Name
-	body := plistHeader + "<plist version=\"1.0\"><dict>\n" + field("Label", label) +
+	var b strings.Builder
+	b.WriteString(plistHeader + "<plist version=\"1.0\"><dict>\n" + field("Label", label) +
 		field("WorkingDirectory", s.Dir) + field("StandardOutPath", s.LogFile) + field("StandardErrorPath", s.LogFile) +
-		"<key>RunAtLoad</key><true/>\n<key>ProgramArguments</key><array>\n"
+		"<key>RunAtLoad</key><true/>\n<key>ProgramArguments</key><array>\n")
 	for _, arg := range append([]string{s.Exec}, strings.Fields(s.Args)...) {
-		body += "<string>" + html.EscapeString(arg) + "</string>\n"
+		b.WriteString("<string>" + html.EscapeString(arg) + "</string>\n")
 	}
-	body += "</array>\n"
+	b.WriteString("</array>\n")
 	if len(s.Env) > 0 {
-		body += "<key>EnvironmentVariables</key><dict>\n"
+		b.WriteString("<key>EnvironmentVariables</key><dict>\n")
 		for _, key := range slices.Sorted(maps.Keys(s.Env)) {
-			body += field(html.EscapeString(key), s.Env[key])
+			b.WriteString(field(html.EscapeString(key), s.Env[key]))
 		}
-		body += "</dict>\n"
+		b.WriteString("</dict>\n")
 	}
-	f.File("/Users/"+s.User+"/Library/LaunchAgents/"+label+".plist", s.User, s.Group, 0o644,
-		body+"</dict></plist>\n")
+	b.WriteString("</dict></plist>\n")
+	f.File("/Users/"+s.User+"/Library/LaunchAgents/"+label+".plist", s.User, s.Group, 0o644, b.String())
 }
 
 func (s Service) writeSystemd(f *Files) {

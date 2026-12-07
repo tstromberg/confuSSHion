@@ -639,6 +639,116 @@ func (s *Store) SaveRoast(ctx context.Context, p *Personality) error {
 	return nil
 }
 
+// RenamePersonality updates a bot species' display name, marks non-static
+// species as done so the background roaster does not overwrite the manual name,
+// and refreshes per-OS encounter titles for that species.
+func (s *Store) RenamePersonality(ctx context.Context, hash, name string) (string, error) {
+	hash = strings.TrimSpace(hash)
+	name = strings.TrimSpace(name)
+	if hash == "" || name == "" {
+		return "", errors.New("rename personality: empty hash or name")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("begin rename personality %s: %w", hash, err)
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after commit
+
+	var oldName string
+	err = tx.QueryRowContext(ctx, `SELECT name FROM personalities WHERE hash = ?`, hash).Scan(&oldName)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", sql.ErrNoRows
+		}
+		return "", fmt.Errorf("lookup personality %s: %w", hash, err)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		UPDATE personalities SET
+			name = ?,
+			llm_status = CASE WHEN llm_status = 'static' THEN 'static' ELSE 'done' END,
+			llm_attempts = 0,
+			llm_next_retry = 0
+		WHERE hash = ?`,
+		name, hash,
+	)
+	if err != nil {
+		return "", fmt.Errorf("rename personality %s: %w", hash, err)
+	}
+
+	if oldName != name {
+		if err := refreshEnvRoastTitlesTx(ctx, tx, hash, oldName, name); err != nil {
+			return "", err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit rename personality %s: %w", hash, err)
+	}
+	return oldName, nil
+}
+
+type envRoastTitle struct {
+	env   string
+	title string
+}
+
+func refreshEnvRoastTitlesTx(ctx context.Context, tx *sql.Tx, hash, oldName, newName string) error {
+	existing, err := listEnvRoastTitlesTx(ctx, tx, hash)
+	if err != nil {
+		return err
+	}
+	for _, row := range existing {
+		updatedTitle := rewriteEncounterTitle(row.title, oldName, newName)
+		_, err := tx.ExecContext(ctx, `
+			UPDATE personality_env_roasts SET
+				title = ?,
+				llm_status = 'pending',
+				llm_attempts = 0,
+				llm_next_retry = 0
+			WHERE personality_hash = ? AND env = ?`,
+			updatedTitle, hash, row.env,
+		)
+		if err != nil {
+			return fmt.Errorf("refresh env roast %s/%s: %w", hash, row.env, err)
+		}
+	}
+	return nil
+}
+
+func listEnvRoastTitlesTx(ctx context.Context, tx *sql.Tx, hash string) ([]envRoastTitle, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT env, title FROM personality_env_roasts WHERE personality_hash = ?`, hash)
+	if err != nil {
+		return nil, fmt.Errorf("list env roasts for %s: %w", hash, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var existing []envRoastTitle
+	for rows.Next() {
+		var row envRoastTitle
+		if scanErr := rows.Scan(&row.env, &row.title); scanErr != nil {
+			return nil, fmt.Errorf("scan env roast for %s: %w", hash, scanErr)
+		}
+		existing = append(existing, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate env roasts for %s: %w", hash, err)
+	}
+	return existing, nil
+}
+
+func rewriteEncounterTitle(title, oldName, newName string) string {
+	if oldName == "" || !strings.HasPrefix(title, oldName) {
+		return title
+	}
+	rest := title[len(oldName):]
+	if rest == "" || rest[0] == ' ' {
+		return newName + rest
+	}
+	return title
+}
+
 // RecordRoastFailure increments llm_attempts and schedules nextRetry, flipping
 // llm_status to 'failed' once maxAttempts is reached.
 func (s *Store) RecordRoastFailure(ctx context.Context, hash string, nextRetry time.Time, maxAttempts int) error {

@@ -46,6 +46,8 @@ const (
 	kernelIdent = "DragonFly v6.4.0-RELEASE #0: Thu Jan 19 10:14:22 EST 2023" +
 		"     root@www.shiningsilence.com:/usr/obj/home/justin/release/6_4/sys/X86_64_GENERIC"
 	hwModel    = "Intel(R) Xeon(R) CPU E3-1240 v6 @ 3.70GHz"
+	diskSerno  = "S4P2NF0M318417"
+	rootDev    = "/dev/serno/" + diskSerno + ".s1d"
 	cpuCores   = 8
 	memTotalMB = 32768
 )
@@ -290,12 +292,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/boot", "/boot/kernel", "/dev", "/dev/pts",
-		"/etc", "/etc/defaults", "/etc/rc.d", "/etc/ssh", "/etc/periodic", "/etc/periodic/daily",
+		"/etc", "/etc/defaults", "/etc/rc.d", "/etc/ssh", "/etc/periodic", "/etc/periodic/daily", "/dev/serno", "/etc/dma",
 		"/root", "/root/.ssh", "/home", "/home/ops", "/home/dillon", "/home/deploy", "/home/admin",
 		"/tmp", "/var", "/var/log", "/var/run", "/var/db", "/var/db/pkg", "/var/cron", "/var/cron/tabs", "/var/tmp",
 		"/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/dports",
 		"/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/local/etc", "/usr/local/etc/rc.d", "/usr/local/etc/pkg", "/usr/local/etc/pkg/repos",
-		"/build",
+		"/build", "/build/usr.obj", "/build/var.crash", "/build/var.cache", "/build/var.spool", "/build/var.log", "/build/var.tmp",
+		"/usr/obj", "/var/crash", "/var/cache", "/var/spool", "/var/mail", "/root/bin", "/usr/libexec",
+		"/var/db/postgres", "/var/backups",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" {
@@ -323,6 +327,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		{"/dev/nvme0s1b", fs.ModeDevice | 0o640},
 		{"/dev/nvme0s1d", fs.ModeDevice | 0o640},
 		{"/dev/pts/0", fs.ModeDevice | fs.ModeCharDevice | 0o620},
+		{"/dev/ttyv0", fs.ModeDevice | fs.ModeCharDevice | 0o600},
+		{"/dev/pf", fs.ModeDevice | fs.ModeCharDevice | 0o600},
+		{"/dev/serno/" + diskSerno, fs.ModeDevice | 0o640},
+		{"/dev/serno/" + diskSerno + ".s1", fs.ModeDevice | 0o640},
+		{"/dev/serno/" + diskSerno + ".s1a", fs.ModeDevice | 0o640},
+		{"/dev/serno/" + diskSerno + ".s1b", fs.ModeDevice | 0o640},
+		{"/dev/serno/" + diskSerno + ".s1d", fs.ModeDevice | 0o640},
 	} {
 		nodes[dev.p] = &vfs.Node{Mode: dev.mode, Owner: "root", Group: "wheel", MTime: now}
 	}
@@ -333,35 +344,37 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{
 		"sh", "csh", "tcsh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "ln",
 		"echo", "pwd", "hostname", "ps", "df", "dd", "date", "sleep", "kill", "pgrep", "pkill",
-		"ed", "stty", "sync", "test",
+		"ed", "stty", "sync", "test", "cpdup", "chflags", "realpath",
 	} {
 		putExec("/bin/" + name)
 	}
 	for _, name := range []string{
 		"sysctl", "dmesg", "ifconfig", "route", "mount", "umount", "hammer2", "pfctl",
 		"disklabel64", "camcontrol", "nvmectl", "kldstat", "ping", "md5", "sha1", "sha256", "sha512",
-		"shutdown", "reboot", "halt", "poweroff", "rcorder", "init",
+		"shutdown", "reboot", "halt", "poweroff", "rcorder", "init", "devd", "udevd", "swapon", "newfs_hammer2",
 	} {
 		putExec("/sbin/" + name)
 	}
 	for _, name := range []string{
-		"uname", "nproc", "netstat", "sockstat", "top", "vmstat", "uptime", "who", "w", "last",
+		"uname", "netstat", "sockstat", "top", "vmstat", "uptime", "who", "w", "last",
 		"id", "whoami", "logname", "groups", "stat", "tar", "gzip", "gunzip", "grep", "egrep", "fgrep",
 		"sed", "awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs", "which",
 		"env", "printenv", "touch", "du", "nohup", "true", "false", "passwd", "su", "fetch", "crontab",
-		"ssh", "scp", "telnet", "nc", "killall", "base64", "printf", "expr",
+		"ssh", "scp", "telnet", "nc", "killall", "base64", "printf", "expr", "dsynth", "fstat", "less", "vi",
 	} {
 		putExec("/usr/bin/" + name)
 	}
 	for _, name := range []string{
 		"pciconf", "swapinfo", "service", "sshd", "cron", "pw", "adduser", "rmuser", "chown", "pkg",
+		"jls", "syslogd", "dntpd", "periodic", "dma",
 	} {
 		putExec("/usr/sbin/" + name)
 	}
-	for _, name := range []string{"bash", "sudo", "curl", "wget", "pkg", "lsof", "fuser", "psql"} {
+	for _, name := range []string{"bash", "sudo", "curl", "wget", "lsof", "psql", "git", "rsync", "tmux", "vim"} {
 		putExec("/usr/local/bin/" + name)
 	}
 	putExec("/usr/local/sbin/pkg")
+	putExec("/usr/libexec/getty")
 }
 
 func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {
@@ -376,18 +389,35 @@ func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {
 			"defaultrouter=\"%s\"\n"+
 			"sshd_enable=\"YES\"\n"+
 			"pf_enable=\"YES\"\n"+
+			"pflog_enable=\"YES\"\n"+
 			"dntpd_enable=\"YES\"\n"+
-			"dumpdev=\"/dev/nvme0s1b\"\n",
-		e.Config.Hostname, e.Config.Domain, e.Config.IPv4, e.Config.Gateway,
+			"dumpdev=\"/dev/serno/%s.s1b\"\n"+
+			"\n# DPorts services\n"+
+			"postgresql_enable=\"YES\"\n"+
+			"apache24_enable=\"YES\"\n"+
+			"metabase_enable=\"YES\"\n"+
+			"geoserver_enable=\"YES\"\n"+
+			"opsportal_enable=\"YES\"\n"+
+			"kestra_enable=\"YES\"\n"+
+			"# igb1 reserved for the backup VLAN (ops, 2026-09)\n"+
+			"#ifconfig_igb1=\"inet 10.74.9.18 netmask 255.255.255.0\"\n",
+		e.Config.Hostname, e.Config.Domain, e.Config.IPv4, e.Config.Gateway, diskSerno,
 	), 0o644)
+	serno := "/dev/serno/" + diskSerno
 	putFile("/etc/fstab",
-		"# Device\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n"+
-			"/dev/nvme0s1a\t\t/boot\t\tufs\trw\t\t1\t1\n"+
-			"/dev/nvme0s1b\t\tnone\t\tswap\tsw\t\t0\t0\n"+
-			"/dev/nvme0s1d@ROOT\t/\t\thammer2\trw\t\t1\t1\n"+
-			"/build/usr.obj\t\t/usr/obj\tnull\trw\t\t0\t0\n"+
-			"tmpfs\t\t\t/tmp\t\ttmpfs\trw\t\t0\t0\n"+
-			"proc\t\t\t/proc\t\tprocfs\trw\t\t0\t0\n", 0o644)
+		"# Device\t\t\t\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n"+
+			serno+".s1a\t\t/boot\t\tufs\trw\t\t1\t1\n"+
+			serno+".s1b\t\tnone\t\tswap\tsw\t\t0\t0\n"+
+			serno+".s1d\t\t/\t\thammer2\trw\t\t1\t1\n"+
+			serno+".s1d@BUILD\t/build\t\thammer2\trw\t\t2\t2\n"+
+			"/build/usr.obj\t\t\t\t/usr/obj\tnull\trw\t\t0\t0\n"+
+			"/build/var.crash\t\t\t/var/crash\tnull\trw\t\t0\t0\n"+
+			"/build/var.cache\t\t\t/var/cache\tnull\trw\t\t0\t0\n"+
+			"/build/var.spool\t\t\t/var/spool\tnull\trw\t\t0\t0\n"+
+			"/build/var.log\t\t\t\t/var/log\tnull\trw\t\t0\t0\n"+
+			"/build/var.tmp\t\t\t\t/var/tmp\tnull\trw\t\t0\t0\n"+
+			"tmpfs\t\t\t\t\t/tmp\t\ttmpfs\trw,size=8g\t0\t0\n"+
+			"proc\t\t\t\t\t/proc\t\tprocfs\trw\t\t0\t0\n", 0o644)
 	putFile("/etc/hosts", fmt.Sprintf(
 		"::1\t\t\tlocalhost localhost.%s\n127.0.0.1\t\tlocalhost localhost.%s\n%s\t\t%s.%s %s\n",
 		e.Config.Domain, e.Config.Domain, e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname,
@@ -403,7 +433,46 @@ func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {
 	putFile("/etc/sysctl.conf",
 		"# DragonFly BSD kernel tunables\nkern.ipc.shm_use_phys=1\nvfs.hammer2.dedup_enable=1\n", 0o644)
 	putFile("/boot/loader.conf",
-		"vfs.root.mountfrom=\"hammer2:nvme0s1d@ROOT\"\nehci_load=\"YES\"\n", 0o644)
+		"vfs.root.mountfrom=\"hammer2:serno/"+diskSerno+".s1d\"\n"+
+			"hammer2_load=\"YES\"\ncoretemp_load=\"YES\"\nichsmb_load=\"YES\"\n"+
+			"autoboot_delay=\"3\"\n", 0o644)
+	putFile("/var/run/dmesg.boot", strings.Join(dmesgLines(), "\n")+"\n", 0o644)
+	putFile("/etc/crontab",
+		"# /etc/crontab - root's crontab for DragonFly\n#\n"+
+			"SHELL=/bin/sh\nPATH=/etc:/bin:/sbin:/usr/bin:/usr/sbin\nHOME=/var/log\n#\n"+
+			"#minute\thour\tmday\tmonth\twday\twho\tcommand\n#\n"+
+			"*/5\t*\t*\t*\t*\troot\t/usr/libexec/atrun\n#\n"+
+			"# rotate log files every hour, if necessary\n"+
+			"0\t*\t*\t*\t*\troot\tnewsyslog\n#\n"+
+			"# do daily/weekly/monthly maintenance\n"+
+			"1\t3\t*\t*\t*\troot\tperiodic daily\n"+
+			"15\t4\t*\t*\t6\troot\tperiodic weekly\n"+
+			"30\t5\t1\t*\t*\troot\tperiodic monthly\n", 0o644)
+	putFile("/var/cron/tabs/root",
+		"# DO NOT EDIT THIS FILE - edit the master and reinstall.\n"+
+			"# (/tmp/crontab.Xk3Pq1 installed on Mon Oct 12 14:02:41 2026)\n"+
+			"# nightly ROOT snapshot; hammer2 cleanup prunes > 14 days (dillon)\n"+
+			"10\t3\t*\t*\t*\t/root/bin/h2snap.sh >/dev/null 2>&1\n"+
+			"30\t2\t*\t*\t*\t/usr/local/bin/pg_dump -U postgres hammer_meta | gzip > /var/backups/hammer_meta.sql.gz\n", 0o600)
+	putFile("/root/bin/h2snap.sh",
+		"#!/bin/sh\n# Nightly HAMMER2 snapshot of ROOT, keep two weeks.\n"+
+			"label=ROOT.$(date +%Y%m%d.%H%M%S)\n"+
+			"hammer2 snapshot / \"$label\" || logger -t h2snap \"snapshot $label failed\"\n"+
+			"hammer2 cleanup / >/dev/null\n", 0o755)
+	putFile("/etc/periodic.conf",
+		"# local periodic(8) overrides\n"+
+			"daily_clean_hoststat_enable=\"NO\"\n"+
+			"daily_status_security_inline=\"YES\"\n"+
+			"daily_output=\"ops@"+e.Config.Domain+"\"\n"+
+			"weekly_locate_enable=\"YES\"\n", 0o644)
+	putFile("/etc/dma/dma.conf", "SMARTHOST mail."+e.Config.Domain+"\nPORT 25\nMASQUERADE "+e.Config.Domain+"\n", 0o644)
+	putFile("/etc/syslog.conf",
+		"*.err;kern.warning;auth.notice;mail.crit\t\t/dev/console\n"+
+			"*.notice;authpriv.none;kern.debug;lpr.info;mail.crit;news.err\t/var/log/messages\n"+
+			"security.*\t\t\t\t\t/var/log/security\n"+
+			"auth.info;authpriv.info\t\t\t\t/var/log/auth.log\n"+
+			"mail.info\t\t\t\t\t/var/log/maillog\n"+
+			"cron.*\t\t\t\t\t\t/var/log/cron\n", 0o644)
 	putFile("/etc/shells", "/bin/sh\n/bin/csh\n/bin/tcsh\n/usr/local/bin/bash\n", 0o644)
 	putFile("/usr/local/etc/pkg/repos/df-latest.conf",
 		"Avalon: {\n  url: https://mirror-master.dragonflybsd.org/dports/${ABI}/LATEST,\n  enabled: yes\n}\n", 0o644)

@@ -253,14 +253,22 @@ func (s *seeder) seedUnixWare() {
 	s.seedTmpDebris("sys")
 }
 
+// The Hurd node is a porter's box: gnu builds the Hurd and chases hurd-i386
+// FTBFS bugs, ops keeps it patched, and it moved from gnumach's in-kernel
+// IDE driver to rumpdisk in the summer.
 func (s *seeder) seedHurd() {
+	stamp := func(ago time.Duration) string { return s.now.Add(-ago).Format(time.Stamp) }
+	day := func(ago time.Duration) string { return s.now.Add(-ago).Format("2006-01-02 15:04:05") }
+
 	s.prependOrPut("/root/.bash_history", "root", "root", 0o600, epochToday, strings.Join([]string{
 		"uname -a",
 		"showtrans /servers/socket/2",
 		"fsysopts /",
-		"ps aux | grep /hurd/",
-		"devprobe hd0 eth0",
+		"ps -ef | grep /hurd/",
+		"showtrans /dev/wd0s1",
+		"apt update && apt upgrade",
 		"dpkg --print-architecture",
+		"vmstat",
 		"tail -n 25 /var/log/auth.log",
 	}, "\n")+"\n")
 
@@ -268,21 +276,55 @@ func (s *seeder) seedHurd() {
 		"showtrans /dev/null /proc /mnt/ftp",
 		"portinfo 1",
 		"storeinfo /",
+		"cd ~/src/hurd && git log --oneline | head",
+		"make -j1 2>&1 | tail -n 40",
+		"rpctrace ls /servers 2>&1 | head",
+		"settrans -ac ~/ftp /hurd/hostmux /hurd/ftpfs /",
+		"ls ~/ftp/ftp.gnu.org/gnu/hurd",
 		"cat ~/hurd-notes.txt",
-		"ls -la ~/Documents",
 		"exit",
 	}, "\n")+"\n")
+	s.prependOrPut("/home/ops/.bash_history", "ops", "ops", 0o600, epochRecent, strings.Join([]string{
+		"sudo apt update",
+		"apt list --upgradable",
+		"sudo service ssh status",
+		"df -h",
+		"free -m",
+		"exit",
+	}, "\n")+"\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochMaint, "ls\nuname -a\nexit\n")
 
 	s.putFile("/home/gnu/hurd-notes.txt", "gnu", "gnu", 0o644, epochRecent,
 		"Debian GNU/Hurd ("+s.host+") notes:\n"+
-			"- pfinet translator bound on /servers/socket/2 -> /dev/eth0 ("+s.ipv4+")\n"+
+			"- pfinet translator bound on /servers/socket/2 -> /dev/eth0 ("+s.ipv4+"); /dev/eth0 is devnode on netdde\n"+
+			"- Disk is rumpdisk (wd0) since Aug; grub passes noide. Old hd0 lines left commented in fstab.\n"+
 			"- Passive ftpfs hostmux set on /mnt/ftp (check with showtrans /mnt/ftp)\n"+
-			"- Remember: 32-bit hurd-i386 Mach VM space caps at ~2GB; keep build jobs at -j1\n"+
-			"- SysV init only (no systemd on Hurd); use 'service <name> status'\n")
+			"- 32-bit hurd-i386 Mach VM space caps at ~2GB; keep build jobs at -j1\n"+
+			"- SysV init only (no systemd on Hurd); use 'service <name> status'\n"+
+			"- No netstat/ss/lsof here; use 'fuser -n tcp 22' or portinfo\n"+
+			"- If ext2fs comes up read-only after a crash: fsysopts / --writable\n")
 	s.putFile("/home/gnu/check-translators.sh", "gnu", "gnu", 0o755, epochMaint,
-		"#!/bin/sh\nfor p in / /proc /tmp /servers/socket/2 /dev/null; do\n  echo \"$p -> $(showtrans \"$p\")\"\ndone\n")
+		"#!/bin/sh\nfor p in / /proc /tmp /servers/socket/2 /dev/null /dev/eth0; do\n  echo \"$p -> $(showtrans \"$p\")\"\ndone\n")
+	s.putFile("/home/gnu/.gitconfig", "gnu", "gnu", 0o644, epochInstall,
+		"[user]\n\tname = GNU Hurd Hacker\n\temail = gnu@"+s.host+"\n[sendemail]\n\tto = bug-hurd@gnu.org\n")
+	s.putFile("/home/gnu/src/hurd/.git/config", "gnu", "gnu", 0o644, epochInstall,
+		"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"+
+			"[remote \"origin\"]\n\turl = https://git.savannah.gnu.org/git/hurd/hurd.git\n"+
+			"\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"master\"]\n\tremote = origin\n\tmerge = refs/heads/master\n")
+	s.putFile("/home/gnu/src/hurd/.git/HEAD", "gnu", "gnu", 0o644, epochRecent, "ref: refs/heads/master\n")
+	s.putFile("/home/gnu/build.log", "gnu", "gnu", 0o644, epochToday,
+		"make[1]: Entering directory '/home/gnu/src/hurd/build/ext2fs'\n"+
+			"gcc -std=gnu99 -O2 -g -Wall -D_GNU_SOURCE -c ../../ext2fs/pager.c -o pager.o\n"+
+			"../../ext2fs/pager.c:1410:7: warning: unused variable 'err' [-Wunused-variable]\n"+
+			"make[1]: Leaving directory '/home/gnu/src/hurd/build/ext2fs'\n"+
+			"make[1]: Entering directory '/home/gnu/src/hurd/build/pfinet'\n"+
+			"make[1]: Nothing to be done for 'all'.\n")
+	s.putFile("/home/gnu/patches/0001-pfinet-fix-SIOCGIFHWADDR-on-devnode.patch", "gnu", "gnu", 0o644, epochRecent,
+		"From 3f2c9a1e Mon Sep 17 00:00:00 2001\nFrom: GNU Hurd Hacker <gnu@"+s.host+">\n"+
+			"Subject: [PATCH] pfinet: fix SIOCGIFHWADDR on devnode interfaces\n\n---\n"+
+			" pfinet/iioctl-ops.c | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)\n")
 
-	peers := []string{s.jumpIP, s.peerIP(1), "buildd-hurd.gnu.local"}
+	peers := []string{s.jumpIP, s.peerIP(1), "buildd-hurd.gnu.local", "git.savannah.gnu.org"}
 	s.seedSSHKnownHosts("/root/.ssh", "root", "root", peers)
 	s.seedSSHKnownHosts("/home/gnu/.ssh", "gnu", "gnu", peers)
 	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "ops", peers)
@@ -291,16 +333,48 @@ func (s *seeder) seedHurd() {
 	s.seedUnixDotfiles("/home/ops", "ops", "ops", "bash")
 
 	s.backupConfig("/etc/network/interfaces", "/etc/network/interfaces.orig", "#", "before static pfinet address")
+	s.backupConfig("/etc/fstab", "/etc/fstab.hd0", "#", "pre-rumpdisk fstab")
 	s.seedBoringDocs("/home/gnu/Documents", "gnu", "gnu", false)
 	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
 	s.seedBoringDocs("/root/Documents", "root", "root", false)
 
 	s.prependOrPut("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "gnu"))
 	s.putFile("/var/log/syslog", "root", "adm", 0o640, epochToday, fmt.Sprintf(
-		"%s %s rsyslogd: [origin software=\"rsyslogd\"] start\n"+
-			"%s %s sshd[248]: Server listening on 0.0.0.0 port 22.\n",
-		s.now.Add(-5*time.Hour).Format(time.Stamp), s.host,
-		s.now.Add(-5*time.Hour).Format(time.Stamp), s.host,
+		"%s %s rsyslogd: [origin software=\"rsyslogd\" swVersion=\"8.2408.0\"] rsyslogd was HUPed\n"+
+			"%s %s CRON[3121]: (gnu) CMD (cd $HOME/src/hurd && git pull -q && make -j1 >$HOME/build.log 2>&1)\n"+
+			"%s %s CRON[3410]: (root) CMD (cd / && run-parts --report /etc/cron.hourly)\n"+
+			"%s %s sshd[%d]: Server listening on 0.0.0.0 port 22.\n"+
+			"%s %s CRON[3802]: (gnu) CMD ($HOME/check-translators.sh >/dev/null 2>&1)\n",
+		stamp(20*time.Hour), s.host, stamp(18*time.Hour), s.host, stamp(5*time.Hour+43*time.Minute), s.host,
+		stamp(5*time.Hour), s.host, 248, stamp(14*time.Minute), s.host,
+	))
+	s.putSynthetic("/var/log/syslog.1.gz", "root", "adm", 0o640, epochRecent, magicGzip, 6<<10, 21<<10)
+	s.putFile("/var/log/dmesg", "root", "adm", 0o640, epochToday,
+		"GNU Mach 1.8+git20240714-486\nAT386 boot: physical memory from 0x0 to 0x7ffdf000\n"+
+			"module 2: rumpdisk --next-task=${fs-task}\nrumpdisk: wd0 at atabus0 drive 0\n"+
+			"Hurd server bootstrap: pci-arbiter acpi rumpdisk ext2fs exec startup proc auth.\n")
+	s.putFile("/var/log/apt/history.log", "root", "adm", 0o640, epochRecent, fmt.Sprintf(
+		"\nStart-Date: %s\nCommandline: apt upgrade\nRequested-By: ops (1001)\n"+
+			"Upgrade: hurd:hurd-i386 (1:0.9.git20240620-1, 1:0.9.git20240714-4), "+
+			"hurd-libs0.3:hurd-i386 (1:0.9.git20240620-1, 1:0.9.git20240714-4), "+
+			"gnumach-image-1.8-486:hurd-i386 (2:1.8+git20240615-1, 2:1.8+git20240714-2)\nEnd-Date: %s\n"+
+			"\nStart-Date: %s\nCommandline: apt install git build-essential mig\nRequested-By: gnu (1000)\n"+
+			"Install: git:hurd-i386 (1:2.45.2-1), mig:hurd-i386 (1.8+git20231217-2)\nEnd-Date: %s\n",
+		day(9*24*time.Hour), day(9*24*time.Hour-14*time.Minute),
+		day(40*24*time.Hour), day(40*24*time.Hour-6*time.Minute),
+	))
+	s.putFile("/var/log/dpkg.log", "root", "adm", 0o644, epochRecent, fmt.Sprintf(
+		"%s upgrade hurd:hurd-i386 1:0.9.git20240620-1 1:0.9.git20240714-4\n"+
+			"%s status installed hurd:hurd-i386 1:0.9.git20240714-4\n"+
+			"%s upgrade gnumach-image-1.8-486:hurd-i386 2:1.8+git20240615-1 2:1.8+git20240714-2\n"+
+			"%s status installed gnumach-image-1.8-486:hurd-i386 2:1.8+git20240714-2\n",
+		day(9*24*time.Hour), day(9*24*time.Hour-3*time.Minute), day(9*24*time.Hour-5*time.Minute), day(9*24*time.Hour-9*time.Minute),
+	))
+	s.putFile("/var/mail/root", "root", "mail", 0o600, epochToday, fmt.Sprintf(
+		"From root@%s %s\nSubject: Cron <root@%s> test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }\n\n"+
+			"/etc/cron.daily/apt-compat:\nW: Failed to fetch http://deb.debian.org/debian-ports/dists/unreleased/InRelease  "+
+			"Temporary failure resolving 'deb.debian.org'\n",
+		s.host, s.now.Add(-17*time.Hour).Format(time.ANSIC), s.host,
 	))
 	s.seedTmpDebris("root")
 }

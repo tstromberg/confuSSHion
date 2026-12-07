@@ -28,9 +28,10 @@ var openwrtApplets = []string{
 
 func (e *Env) busyboxConfig() *busybox.Config {
 	return &busybox.Config{
-		Version:          "1.36.1",
-		BuildDate:        "2025-04-21 12:59:19 UTC",
-		Copyright:        "BusyBox is copyrighted by many authors between 1998-2015.\nLicensed under GPLv2. See source distribution for detailed copyright notices.",
+		Version:   "1.36.1",
+		BuildDate: "2025-04-21 12:59:19 UTC",
+		Copyright: "BusyBox is copyrighted by many authors between 1998-2015.\n" +
+			"Licensed under GPLv2. See source distribution for detailed copyright notices.",
 		Hostname:         e.Config.Hostname,
 		KernelRelease:    kernelRelease,
 		KernelVersion:    kernelVersion,

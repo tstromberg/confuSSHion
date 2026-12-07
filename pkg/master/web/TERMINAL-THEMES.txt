@@ -52,6 +52,17 @@ bundled 7x13 face from the same Xorg family stands in for it.
 https://gitlab.freedesktop.org/xorg/app/twm/-/blob/master/src/system.twmrc
 https://invisible-island.net/xterm/manpage/xterm.html
 
+DragonFly BSD, Debian GNU/Hurd: a bare xterm, as xinit starts one when there
+is no .xinitrc and so no window manager: default colors and fixed font, the X
+server's 2px black window border, and no title bar. Both personas set
+TERM=xterm-256color, which rules out the Hurd's Mach console (mach-gnu-color).
+Debian builds xterm without changing its visible defaults (XTerm.ad, rules).
+https://manpages.debian.org/bookworm/xinit/xinit.1.en.html
+https://sources.debian.org/src/xterm/
+
+Prompts follow each persona's shell: FreeBSD and DragonFly "user@host:~ # ",
+OpenBSD and NetBSD "host# ".
+
 Netlink GPON ONT: a consumer router reached with the Windows telnet client in
 Windows Terminal. telnet.exe titles its console "Telnet <host>"; the Command
 Prompt profile uses the Campbell scheme (#0c0c0c / #cccccc). Unlike the

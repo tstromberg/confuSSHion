@@ -355,7 +355,14 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .term-twm .tb-c { align-items: flex-end; }
 .term-twm .tb-c::before { content: ""; width: 6px; height: 6px; border-top: 1px solid var(--tf); border-right: 1px solid var(--tf); }
 
-/* --- family: crt (glass terminals: ULTRIX, VMS, UNICOS, Hurd console) --- */
+/* --- family: xterm (bare xterm, no window manager: DragonFly, Hurd) ---
+   What xinit starts without an .xinitrc: one xterm in its default colors,
+   inside the X server's 2px black window border, with no title bar. */
+.term-xterm { --bg: #fff; --pc: #000; --cm: #000; --out: #000; --er: #000; --ff: "X11 Fixed 7x13", monospace; --fz: 1; --fbd: 2px solid #000; }
+.term-xterm .term-bar, .term-xterm .term-menu { display: none; }
+.term-xterm .tl-cmd { font-weight: 400; }
+
+/* --- family: crt (glass terminals: ULTRIX, VMS, UNICOS) --- */
 .term-crt {
   --ff: "VT323", monospace; --fz: 1.36;
   --fb: #d9d3c3; --fp: 10px 10px 0; --fr: 10px; --fs: inset 0 -3px 0 #b9b2a0, inset 0 1px 0 #f4f0e4;
@@ -670,14 +677,14 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="freebsd"] { --bc: #708090; --tb: #22aa99; --tf: #d9d9d9; --out: #000; --er: #000; --ff: "X11 Fixed 7x13", monospace; --fz: 1; }
 [data-os-term="freebsd"] .tl-cmd { font-weight: 400; }
 [data-os-term="netbsd"] { --bc: #f26711; --tb: #3c3c3c; --tf: #fff; }
-[data-os-term="dragonfly"] { --bc: #cc3344; --tb: #2a3440; --tf: #fff; }
+[data-os-term="dragonflybsd"] { --fz: 1; }
 
 /* glass terminals */
 [data-os-term="ultrix"] { --bg: #140c00; --pc: #d99000; --cm: #ffd98a; --out: #e09a00; --er: #ff8a5c; --ts: 0 0 5px rgba(255, 176, 0, 0.4); }
 [data-os-term="vms"] { --bg: #001408; --pc: #22c55e; --cm: #b8ffcc; --out: #33dd66; --er: #ffd166; --ts: 0 0 5px rgba(51, 255, 102, 0.35); }
 [data-os-term="unicos"] { --bg: #0a0d14; --pc: #9fb4d8; --cm: #f2f6ff; --out: #c7d3ea; --er: #ff9b8a; --ts: 0 0 5px rgba(200, 220, 255, 0.3); --fb: #2d3036; --fs: inset 0 -3px 0 #1d1f23, inset 0 1px 0 #4a4e57; }
 [data-os-term="unicos"] .term-foot { color: #9aa3b2; }
-[data-os-term="hurd"] { --bg: #000; --pc: #aaa; --cm: #fff; --out: #aaa; --er: #ff5555; --fb: #e8e6df; --br: 6px; --bs: inset 0 0 8px #000; }
+[data-os-term="hurd"] { --fz: 1; }
 
 /* tabs */
 [data-os-term="haiku"] { --sbg: #d0d0d0; --sth: #ececec; --sbd: #8a8a8a; }

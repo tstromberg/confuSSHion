@@ -49,9 +49,9 @@ type Install struct {
 	Java        string // java launcher, created if missing
 	JavaLink    string // optional symlink to Java, such as /usr/bin/java, created if missing
 	JavaVersion string // what `java -version` prints, without the trailing newline
-	JavaMagic   []byte // optional virtual executable signature for native formats
 	ConfigFile  string // environment file read by the service (MB_* settings)
 	LogFile     string
+	JavaMagic   []byte // optional virtual executable signature for native formats
 	UID         int
 	GID         int
 	PID         int
@@ -78,8 +78,10 @@ func New(in *Install) *App {
 
 func (a *App) siteUUID() string { return uuidFrom("site-uuid|" + a.Hostname) }
 
-const releaseBranch = "release-x.40.x"
-const releaseLabel = Version + " (" + releaseBranch + ")"
+const (
+	releaseBranch = "release-x.40.x"
+	releaseLabel  = Version + " (" + releaseBranch + ")"
+)
 
 func (a *App) servesHTTPS() bool { return a.HTTPPort == HTTPPort }
 

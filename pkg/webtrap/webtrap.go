@@ -55,10 +55,10 @@ type Server struct {
 	// OnPackage, if set, receives the package URL of each artifact a
 	// request fetched, such as a pulled container image.
 	OnPackage      func(purl string)
-	DeviceFixtures bool   // opt in to stand-in embedded routes on shared HTTP ports
-	visits         visits // requests that ran nothing, recorded by Serve
 	deviceReceipts deviceReceipts
+	visits         visits // requests that ran nothing, recorded by Serve
 	Port           int
+	DeviceFixtures bool // opt in to stand-in embedded routes on shared HTTP ports
 }
 
 // site returns the active persona's application on s.Port.

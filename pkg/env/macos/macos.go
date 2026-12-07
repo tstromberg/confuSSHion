@@ -21,6 +21,7 @@ const metabasePort = 3001
 // Env exposes the release-specific workstation and its VFS.
 type Env struct {
 	*workstation.Env
+
 	next *nextjs.App
 	maps *metabase.App
 }
@@ -60,15 +61,17 @@ func (m *Env) seedWeb(e *workstation.Env, nodes map[string]*vfs.Node) {
 	m.maps.Seed(nodes, started.AddDate(0, 0, -48))
 	p.Processes = slices.Clone(p.Processes)
 	n, j := m.next.Daemon(), m.maps.Daemon()
-	for _, d := range []webapp.Daemon{n, j} {
+	for _, d := range []*webapp.Daemon{&n, &j} {
 		p.Processes = append(p.Processes, workstation.Process{
 			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "??", Command: d.Args, Ports: d.Ports,
 		})
 	}
 }
 
+// WebSites returns the sites the web decoys serve.
 func (m *Env) WebSites() []webapp.Site { return append(m.next.Sites(), m.maps.Sites()...) }
 
+// Commands returns the workstation's commands plus the decoys' runtimes.
 func (m *Env) Commands() map[string]shell.Command {
 	cmds := m.Env.Commands()
 	cmds[m.next.Node] = m.next.NodeCommand()

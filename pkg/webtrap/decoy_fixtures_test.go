@@ -24,7 +24,11 @@ func TestAuditFixturesOnObservedListeners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	deck := holodeck.New(holodeck.Config{Env: persona, Store: st})
 	servers := map[int]*Server{
 		80:   {Runner: deck, Port: 80, DeviceFixtures: true},
@@ -89,7 +93,7 @@ func TestAuditFixturesOnObservedListeners(t *testing.T) {
 		if rec.Header().Get("Content-Type") != "text/x-component" {
 			t.Fatalf("Flight Content-Type is %q", rec.Header().Get("Content-Type"))
 		}
-		for _, line := range strings.Split(strings.TrimSpace(rec.Body.String()), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(rec.Body.String()), "\n") {
 			if _, chunk, ok := strings.Cut(line, ":"); !ok || !json.Valid([]byte(strings.TrimPrefix(chunk, "I"))) {
 				t.Fatalf("invalid Flight chunk %q", line)
 			}

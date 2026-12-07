@@ -91,7 +91,7 @@ func TestDynamicCommandDoesNotRunLiteralPrefix(t *testing.T) {
 		t.Fatalf("calls = %+v, want a dynamic argument between two literals", calls)
 	}
 	var ran []string
-	out := a.runCalls(httptest.NewRequest(http.MethodPost, "/", nil), fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
+	out := a.runCalls(httptest.NewRequest(http.MethodPost, "/", http.NoBody), fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
 	if len(ran) != 1 || strings.Contains(ran[0], "node -e") ||
 		len(out) != 3 || out[0] != "first\n" || out[1] != "" || out[2] != "last\n" {
 		t.Fatalf("ran = %q, output = %q", ran, out)

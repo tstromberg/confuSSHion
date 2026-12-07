@@ -40,12 +40,14 @@ type NodeRuntime struct {
 	FileMode  fs.FileMode
 }
 
+// Printf writes to the runtime's stdout, if any.
 func (p *NodeRuntime) Printf(format string, args ...any) {
 	if p.Stdout != nil {
 		_, _ = fmt.Fprintf(p.Stdout, format, args...) //nolint:errcheck // best-effort CLI output
 	}
 }
 
+// Errorf writes a line to the runtime's stderr, if any.
 func (p *NodeRuntime) Errorf(format string, args ...any) {
 	if p.Stderr != nil {
 		_, _ = fmt.Fprintf(p.Stderr, format+"\n", args...) //nolint:errcheck // best-effort CLI output
@@ -109,7 +111,7 @@ func (a *App) nodeEval(p *NodeRuntime, src string, printResult bool) int {
 	return 1
 }
 
-func (a *App) nodeValue(p *NodeRuntime, src string) (string, bool, error) {
+func (a *App) nodeValue(p *NodeRuntime, src string) (value string, ok bool, err error) {
 	switch src {
 	case "process.version":
 		return a.NodeVersion, true, nil
@@ -120,22 +122,23 @@ func (a *App) nodeValue(p *NodeRuntime, src string) (string, bool, error) {
 			return p.CWD, true, nil
 		}
 		return a.Dir, true, nil
+	default:
 	}
 	if m := nodeEnvKey.FindStringSubmatch(src); m != nil {
 		if p.LookupEnv != nil {
-			if value, ok := p.LookupEnv(m[1]); ok {
-				return value, true, nil
+			if v, found := p.LookupEnv(m[1]); found {
+				return v, true, nil
 			}
 		}
 		return "undefined", true, nil
 	}
 	if m := nodeRead.FindStringSubmatch(src); m != nil && p.FS != nil && p.Resolve != nil {
-		if name, ok := nodeLiteral(m[1]); ok {
-			data, err := nodeReadVirtual(p, name)
-			return data, true, err
+		if name, lit := nodeLiteral(m[1]); lit {
+			value, err = nodeReadVirtual(p, name)
+			return value, true, err
 		}
 	}
-	value, ok := nodeLiteral(src)
+	value, ok = nodeLiteral(src)
 	return value, ok, nil
 }
 
@@ -175,6 +178,7 @@ func nodeFileError(err error, op, name string) error {
 		code = "EACCES"
 	case errors.Is(err, vfs.ErrIsDir):
 		code = "EISDIR"
+	default:
 	}
 	return errors.New("Error: " + code + ": " + err.Error() + ", " + op + " " + strconv.Quote(name))
 }

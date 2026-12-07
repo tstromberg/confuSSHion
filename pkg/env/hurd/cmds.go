@@ -55,14 +55,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(unixcmd.Nproc(cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
-	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
+	reg(cmdVmstat, "/usr/bin/vmstat", "/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
 	reg(unixcmd.Dmesg(dmesgLines()), "/usr/bin/dmesg", "/bin/dmesg")
-	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
+	reg(hurdPS(unixcmd.BSDPS(h, memTotalKB, psTTY, e.procList), unixcmd.PS(h, mem, e.procList)), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof")
-	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
+	reg(unixcmd.BSDW(h, "p0", 16, "-"), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
@@ -86,13 +86,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
-	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
 	reg(debianriscv.NewPython3Cmd("3.12.6"), "/usr/bin/python3", "/usr/bin/python3.12", "/bin/python3")
 
-	listeners := []solaris11.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 248}}
-	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/bin/lsof")
+	// net-tools, iproute2, and lsof are Linux-only; Debian GNU/Hurd has
+	// inetutils' BSD-style ping and ifconfig, and psmisc's fuser.
+	listeners := []solaris11.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/bin/ping", "/bin/ping")
 	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
 
@@ -145,34 +145,104 @@ func (e *Env) host() *unixcmd.Host {
 	}
 }
 
+// psTTY is how the Hurd's ps, a 4.4BSD-style ps of its own, names
+// terminals: ssh logins get /dev/ttyp0.
+var psTTY = unixcmd.BSDTTY{Header: "TT", None: "?", Session: "p0"}
+
+// hurdPS adapts BSD ps to the Hurd's: -e (as in ps -ef) lists every
+// process rather than adding the environment, and -f selects the POSIX
+// full format, which full renders.
+func hurdPS(bsd, full shell.Command) shell.Command {
+	return func(ctx context.Context, p *shell.Proc) int {
+		for i, a := range p.Args[1:] {
+			if !strings.HasPrefix(a, "-") || strings.HasPrefix(a, "--") {
+				continue
+			}
+			if strings.Contains(a, "f") {
+				return full(ctx, p)
+			}
+			if strings.Contains(a, "e") {
+				p.Args[i+1] = a + "A"
+			}
+		}
+		return bsd(ctx, p)
+	}
+}
+
+const (
+	sshdPID   = 248
+	rootStore = "--store-type=typed part:1:device:wd0"
+)
+
 func (e *Env) defaultTranslators() map[string]string {
 	return map[string]string{
-		"/":                 "/hurd/ext2fs.static --writable /dev/hd0s1",
-		"/proc":             "/hurd/procfs -c",
-		"/tmp":              "/hurd/tmpfs 512M",
-		"/mnt/ftp":          "/hurd/hostmux /hurd/ftpfs /",
-		"/dev/null":         "/hurd/null",
-		"/dev/zero":         "/hurd/storeio -Tzero",
-		"/dev/random":       "/hurd/random --seed-file /var/spool/random-seed",
-		"/dev/urandom":      "/hurd/random --seed-file /var/spool/random-seed",
-		"/servers/socket/1": "/hurd/pflocal",
-		"/servers/socket/2": fmt.Sprintf("/hurd/pfinet --interface=/dev/eth0 --address=%s --gateway=%s --netmask=%s",
-			e.Config.IPv4, e.Config.Gateway, defaultNetmask),
-		"/servers/exec":     "/hurd/exec",
-		"/servers/password": "/hurd/password",
-		"/servers/crash":    "/hurd/crash",
+		"/":                     "/hurd/ext2fs.static --writable --no-inherit-dir-group " + rootStore,
+		"/proc":                 "/hurd/procfs --stat-mode=444",
+		"/tmp":                  "/hurd/tmpfs --mode=1777 512M",
+		"/mnt/ftp":              "/hurd/hostmux /hurd/ftpfs /",
+		"/dev/null":             "/hurd/null",
+		"/dev/zero":             "/bin/nice -19 /hurd/storeio -Tzero",
+		"/dev/full":             "/hurd/null --full",
+		"/dev/random":           "/hurd/random --seed-file /var/spool/random-seed --secure",
+		"/dev/urandom":          "/hurd/random --seed-file /var/spool/random-seed --fast",
+		"/dev/console":          "/hurd/term /dev/console device console",
+		"/dev/tty":              "/hurd/magic tty",
+		"/dev/tty1":             "/hurd/term /dev/tty1 hurdio /dev/vcs/1/console",
+		"/dev/tty2":             "/hurd/term /dev/tty2 hurdio /dev/vcs/2/console",
+		"/dev/ttyp0":            "/hurd/term /dev/ttyp0 pty-master /dev/ptyp0",
+		"/dev/ptyp0":            "/hurd/term /dev/ttyp0 pty-slave /dev/ttyp0",
+		"/dev/vcs":              "/hurd/console",
+		"/dev/fd":               "/hurd/magic --directory fd",
+		"/dev/shm":              "/hurd/tmpfs --mode=1777 50%",
+		"/dev/klog":             "/hurd/streamio kmsg",
+		"/dev/rumpdisk":         "/hurd/rumpdisk",
+		"/dev/wd0":              "/hurd/storeio -T typed @/dev/rumpdisk:wd0",
+		"/dev/wd0s1":            "/hurd/storeio -T typed part:1:@/dev/rumpdisk:wd0",
+		"/dev/wd0s2":            "/hurd/storeio -T typed part:2:@/dev/rumpdisk:wd0",
+		"/dev/wd0s5":            "/hurd/storeio -T typed part:5:@/dev/rumpdisk:wd0",
+		"/dev/netdde":           "/hurd/netdde",
+		"/dev/eth0":             "/hurd/devnode -M /dev/netdde eth0",
+		"/servers/socket/1":     "/hurd/pflocal",
+		"/servers/socket/local": "/hurd/pflocal",
+		"/servers/socket/2": fmt.Sprintf("/hurd/pfinet -6 /servers/socket/26 --interface=/dev/eth0 --address=%s --netmask=%s --gateway=%s",
+			e.Config.IPv4, defaultNetmask, e.Config.Gateway),
+		"/servers/socket/26":     "/hurd/pfinet -4 /servers/socket/2",
+		"/servers/exec":          "/hurd/exec",
+		"/servers/password":      "/hurd/password",
+		"/servers/crash":         "/hurd/crash --dump-core",
+		"/servers/startup":       "/hurd/startup",
+		"/servers/proc":          "/hurd/proc",
+		"/servers/acpi":          "/hurd/acpi",
+		"/servers/bus/pci":       "/hurd/pci-arbiter",
+		"/servers/default-pager": "/hurd/proxy-defpager",
+		"/servers/socket/inet":   "/hurd/symlink 2",
+		"/servers/socket/inet6":  "/hurd/symlink 26",
 	}
 }
 
 func dmesgLines() []string {
 	return []string{
-		"GNU Mach 1.8+git20240714-up-486",
+		"GNU Mach 1.8+git20240714-486",
+		"AT386 boot: physical memory from 0x0 to 0x7ffdf000",
 		"CPU0: Intel(R) Pentium(R) 4 CPU 3.00GHz (family 15, model 4, stepping 1)",
-		"AT386 boot: physical memory from 0x0 to 0x7ff00000 (2047MB)",
-		"hd0: WDC WD400BB-00DEA0, 38166MB w/2048kB Cache, CHS=4865/255/63",
-		"Partition check: hd0: hd0s1 hd0s5",
-		"eth0: Intel PRO/1000 MT via NetDDE (" + defaultMAC + ")",
-		"Hurd server bootstrap: ext2fs[part:1:device:hd0] exec startup proc auth",
+		"kmem_init: initialised 1 cache",
+		"vm_page: page table size: 524255 entries (24576k)",
+		"module 0: pci-arbiter --host-priv-port=${host-port} --device-master-port=${device-port}",
+		"module 1: acpi --next-task=${disk-task}",
+		"module 2: rumpdisk --next-task=${fs-task}",
+		"module 3: ext2fs --multiboot-command-line=${kernel-command-line} -T typed ${root}",
+		"module 4: exec /hurd/exec",
+		"5 bootstrap modules",
+		"pci-arbiter: PCI machdep driver x86 initialized",
+		"acpi: ACPI tables found, 6 parsed",
+		"rumpdisk: wd0 at atabus0 drive 0",
+		"rumpdisk: wd0: <WDC WD400BB-00DEA0>",
+		"rumpdisk: wd0: 38166 MB, 77545 cyl, 16 head, 63 sec, 512 bytes/sect x 78165360 sectors",
+		"ext2fs: part:1:device:wd0: warning: FILESYSTEM NOT UNMOUNTED CLEANLY; PLEASE fsck",
+		"ext2fs: part:1:device:wd0: warning: MOUNTED READ-ONLY; MUST USE `fsysopts --writable'",
+		"Hurd server bootstrap: pci-arbiter acpi rumpdisk ext2fs exec startup proc auth.",
+		"netdde: eth0: Intel PRO/1000 MT, " + defaultMAC,
+		"netdde: eth0: link up, 1000Mbps, full-duplex",
 	}
 }
 
@@ -182,11 +252,27 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 2, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6840, RSSKB: 2420, CPU: 4 * time.Second, Cmd: "startup", Args: "/hurd/startup"},
 		{
 			PID: 3, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14820, RSSKB: 6420,
-			CPU: 11 * time.Second, Cmd: "ext2fs.static", Args: "/hurd/ext2fs.static --writable /dev/hd0s1",
+			CPU: 11 * time.Second, Cmd: "ext2fs.static", Args: "/hurd/ext2fs.static --writable --no-inherit-dir-group " + rootStore,
 		},
 		{PID: 4, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 8240, RSSKB: 2810, CPU: 3 * time.Second, Cmd: "proc", Args: "/hurd/proc"},
 		{PID: 5, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6120, RSSKB: 1840, CPU: time.Second, Cmd: "auth", Args: "/hurd/auth"},
 		{PID: 6, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7420, RSSKB: 2140, CPU: 2 * time.Second, Cmd: "exec", Args: "/hurd/exec"},
+		{
+			PID: 7, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 9120, RSSKB: 2840,
+			CPU: time.Second, Cmd: "pci-arbiter.static", Args: "/hurd/pci-arbiter.static",
+		},
+		{
+			PID: 8, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 11240, RSSKB: 3120,
+			CPU: time.Second, Cmd: "acpi.static", Args: "/hurd/acpi.static",
+		},
+		{
+			PID: 9, PPID: 2, User: "root", TTY: "?", Stat: "Ss", VSZKB: 42810, RSSKB: 18420,
+			CPU: 38 * time.Second, Cmd: "rumpdisk.static", Args: "/hurd/rumpdisk.static",
+		},
+		{
+			PID: 12, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6210, RSSKB: 1640,
+			CPU: time.Second, Cmd: "term", Args: "/hurd/term /dev/console device console",
+		},
 		{
 			PID: 18, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 9840, RSSKB: 3420,
 			CPU: 5 * time.Second, Cmd: "mach-defpager", Args: "/hurd/mach-defpager",
@@ -194,20 +280,33 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 42, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 18420, RSSKB: 7210, CPU: 7 * time.Second, Cmd: "netdde", Args: "/hurd/netdde"},
 		{
 			PID: 54, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14210, RSSKB: 5120,
-			CPU: 6 * time.Second, Cmd: "pfinet", Args: "/hurd/pfinet --interface=/dev/eth0 --address=" + e.Config.IPv4,
+			CPU: 6 * time.Second, Cmd: "pfinet", Args: "/hurd/pfinet -6 /servers/socket/26 --interface=/dev/eth0 --address=" + e.Config.IPv4,
 		},
 		{PID: 58, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6420, RSSKB: 1920, CPU: time.Second, Cmd: "pflocal", Args: "/hurd/pflocal"},
 		{
 			PID: 64, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7820, RSSKB: 2480,
-			CPU: 2 * time.Second, Cmd: "procfs", Args: "/hurd/procfs -c",
+			CPU: 2 * time.Second, Cmd: "procfs", Args: "/hurd/procfs --stat-mode=444",
 		},
 		{
 			PID: 192, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 8120, RSSKB: 2640,
 			CPU: time.Second, Cmd: "rsyslogd", Args: "/usr/sbin/rsyslogd",
 		},
+		{
+			PID: 66, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7120, RSSKB: 2210,
+			CPU: time.Second, Cmd: "tmpfs", Args: "/hurd/tmpfs --mode=1777 512M",
+		},
+		{
+			PID: 71, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6920, RSSKB: 2010,
+			CPU: time.Second, Cmd: "random", Args: "/hurd/random --seed-file /var/spool/random-seed --fast",
+		},
 		{PID: 214, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 5840, RSSKB: 1820, CPU: time.Second, Cmd: "cron", Args: "/usr/sbin/cron"},
 		{
-			PID: 248, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 12480, RSSKB: 4820,
+			PID: 231, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 9820, RSSKB: 3120,
+			CPU: time.Second, Cmd: "exim4", Args: "/usr/sbin/exim4 -bd -q30m",
+		},
+		{PID: 262, PPID: 1, User: "root", TTY: "tty1", Stat: "Ss+", VSZKB: 4210, RSSKB: 1420, CPU: 0, Cmd: "getty", Args: "/sbin/getty 38400 tty1"},
+		{
+			PID: sshdPID, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 12480, RSSKB: 4820,
 			CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd [listener] 0 of 10-100 startups",
 		},
 	}
@@ -217,11 +316,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			VSZKB: 8420, RSSKB: 2480, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
-	procs = append(procs, unixcmd.Proc{
-		Start: time.Now(), PID: p.Sh.PID, PPID: 248, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
-		VSZKB: 8940, RSSKB: 3820, Cmd: "bash", Args: "-bash",
-	})
-	return procs
+	return append(procs, unixcmd.LoginProcs(p, psTTY, "bash", "-bash", 8940, 3820)...)
 }
 
 func (e *Env) lookupTranslator(p *shell.Proc, target string) (string, bool) {
@@ -341,7 +436,23 @@ func cmdVminfo(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdStoreinfo(_ context.Context, p *shell.Proc) int {
-	p.Printf("device (hd0s1): 512: 33554432: 17179869184\n")
+	target := "/"
+	for _, a := range p.Args[1:] {
+		if !strings.HasPrefix(a, "-") {
+			target = a
+		}
+	}
+	switch target {
+	case "/", "/dev/wd0s1":
+		p.Printf("part:1:device:wd0 (wd0s1): 512: 33554432: 17179869184\n")
+	case "/dev/wd0":
+		p.Printf("device (wd0): 512: 78165360: 40020664320\n")
+	case "/dev/wd0s5":
+		p.Printf("part:5:device:wd0 (wd0s5): 512: 1048568: 536866816\n")
+	default:
+		p.Errorf("storeinfo: %s: Operation not supported by translator", target)
+		return 1
+	}
 	return 0
 }
 
@@ -356,7 +467,8 @@ func cmdRpctrace(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDevprobe(_ context.Context, p *shell.Proc) int {
-	known := []string{"hd0", "eth0", "console", "time"}
+	// Booted with noide: disks are rumpdisk's wd*, not Mach devices.
+	known := []string{"eth0", "console", "time", "kmsg", "com0"}
 	if len(p.Args) < 2 {
 		for _, d := range known {
 			p.Printf("%s\n", d)
@@ -414,6 +526,8 @@ func cmdDpkg(_ context.Context, p *shell.Proc) int {
 		"ii  libc0.3                  2.39-6                  hurd-i386    GNU C Library: Shared libraries\n" +
 		"ii  mig                      1.8+git20231217-2       hurd-i386    GNU Mach Interface Generator\n" +
 		"ii  netdde                   0.0.20200330-9          hurd-i386    Linux network drivers glued by the DDE layer\n" +
+		"ii  python3                  3.12.6-1                hurd-i386    " +
+		"interactive high-level object-oriented language (default python3 version)\n" +
 		"ii  openssh-server           1:9.7p1-7               hurd-i386    secure shell (SSH) server\n" +
 		"ii  sysvinit-core            3.09-2                  hurd-i386    System-V-like init\n")
 	return 0
@@ -435,20 +549,21 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	if slices.Contains(p.Args[1:], "-h") {
 		p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
-		p.Printf("/dev/hd0s1       16G  3.4G   12G  23%% /\n")
+		p.Printf("/dev/wd0s1       16G  3.4G   12G  23%% /\n")
 		p.Printf("none            512M  1.2M  511M   1%% /tmp\n")
 		return 0
 	}
 	p.Printf("Filesystem     1K-blocks    Used Available Use%% Mounted on\n")
-	p.Printf("/dev/hd0s1      16448212 3564120  12041920  23%% /\n")
+	p.Printf("/dev/wd0s1      16448212 3564120  12041920  23%% /\n")
 	p.Printf("none              524288    1228    523060   1%% /tmp\n")
 	return 0
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	p.Printf("/dev/hd0s1 on / type ext2fs (rw)\n")
-	p.Printf("none on /proc type procfs (rw)\n")
-	p.Printf("none on /tmp type tmpfs (rw)\n")
+	p.Printf("/dev/wd0s1 on / type ext2fs (writable,no-inherit-dir-group,store-type=typed)\n")
+	p.Printf("none on /proc type procfs (rw,stat-mode=444)\n")
+	p.Printf("none on /tmp type tmpfs (rw,mode=1777,size=512M)\n")
+	p.Printf("none on /dev/shm type tmpfs (rw,mode=1777)\n")
 	return 0
 }
 
@@ -463,21 +578,36 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	p.Printf("Active Internet connections (servers and established)\n")
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State\n")
-	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN\n")
-	p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED\n",
-		e.Config.IPv4+":22", env.SubnetJumpIP(e.Config.IPv4, "10.88.0.2")+":50412")
+// cmdVmstat is the Hurd's own vmstat, which reports GNU Mach's VM
+// statistics rather than procps columns.
+func cmdVmstat(_ context.Context, p *shell.Proc) int {
+	p.Printf("pagesize:            4K\nsize:              2.00G\nfree:              1.41G\n" +
+		"active:            96.5M\ninactive:           140M\nwired:             71.5M\n" +
+		"zero filled:       2.62G\nreactivated:       9.10M\npageins:            301M\n" +
+		"pageouts:              0\npage faults:     1146478\ncow faults:        89123\n" +
+		"memobj hit ratio:    96%%\nswap size:          512M\nswap free:          512M\n")
 	return 0
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	jump := env.SubnetJumpIP(e.Config.IPv4, "10.88.0.2")
 	now := time.Now().UTC()
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", p.Sh.FS.User, jump, now.Format("Mon Jan _2 15:04"))
-	p.Printf("gnu      pts/1        %-16s %s - %s  (00:26)\n",
-		jump, now.Add(-5*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-5*time.Hour+26*time.Minute).Format("15:04"))
+	p.Printf("%-8s ttyp0        %-16s %s   still logged in\n", p.Sh.FS.User, jump, now.Format("Mon Jan _2 15:04"))
+	for _, s := range []struct {
+		user     string
+		ago, dur time.Duration
+	}{
+		{"gnu", 5 * time.Hour, 26 * time.Minute},
+		{"ops", 29 * time.Hour, 12 * time.Minute},
+		{"gnu", 53 * time.Hour, 2*time.Hour + 4*time.Minute},
+	} {
+		start := now.Add(-s.ago)
+		end := start.Add(s.dur)
+		p.Printf("%-8s ttyp1        %-16s %s - %s  (%02d:%02d)\n", s.user, jump,
+			start.Format("Mon Jan _2 15:04"), end.Format("15:04"), int(s.dur.Hours()), int(s.dur.Minutes())%60)
+	}
+	p.Printf("reboot   system boot  %-16s %s   still running\n", kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"))
+	p.Printf("\nwtmp begins %s\n", e.BootTime.AddDate(0, -2, 0).Format("Mon Jan _2 15:04:05 2006"))
 	return 0
 }
 

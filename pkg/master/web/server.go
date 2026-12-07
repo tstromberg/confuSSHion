@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/ingest/auth", s.handleIngestAuth)
 	mux.HandleFunc("/api/v1/ingest/verdict", s.handleIngestVerdict)
 	mux.HandleFunc("/api/v1/ingest/checkin", s.handleIngestCheckin)
+	mux.HandleFunc("/api/v1/bots/", s.handleBotAPI)
 	mux.HandleFunc("/api/v1/audit/llm", s.handleAuditLLM)
 	mux.HandleFunc("/api/v1/audit/commands", s.handleAuditCommands)
 	mux.HandleFunc("/api/v1/audit/errors", s.handleAuditErrors)

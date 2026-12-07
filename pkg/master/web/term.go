@@ -27,10 +27,11 @@ const (
 var osTermFamilies = map[string]string{
 	"solaris": "cde", "aix": "cde", "hpux": "cde", "unixware": "cde", "openbsd": "cde",
 	"irix":    "sgi",
-	"freebsd": "twm", "netbsd": "twm", "dragonfly": "twm",
+	"freebsd": "twm", "netbsd": "twm",
+	"dragonflybsd": "xterm", "hurd": "xterm",
 	"inferno": "inferno",
 	"plan9":   "rio",
-	"ultrix":  "crt", "vms": "crt", "unicos": "crt", "hurd": "crt",
+	"ultrix":  "crt", "vms": "crt", "unicos": "crt",
 	"haiku": "tab", "beos": "tab",
 	"windows": "wt",
 	"winnt":   "win32",

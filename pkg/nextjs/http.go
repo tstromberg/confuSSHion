@@ -94,7 +94,7 @@ func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Res
 		if redirect == "" {
 			return actionError(h, a.buildID(), errorDigestID)
 		}
-		h["x-action-redirect"] = []string{redirect}
+		h["x-action-redirect"] = []string{redirect} // lower case, as Next.js sends it
 		return webapp.Response{
 			Status: http.StatusSeeOther, Header: h,
 			Body: []byte(`0:{"a":"$@1","f":"","b":"` + a.buildID() + `"}` + "\n" + `1:E{"digest":` + jsonString(digest) + "}\n"),
@@ -125,11 +125,10 @@ func actionRedirect(raw string) string {
 	if !ok || (kind != "push" && kind != "replace") {
 		return ""
 	}
-	at := strings.LastIndexByte(tail, ';')
-	if at < 0 {
+	target, status, ok := strings.CutLast(tail, ";")
+	if !ok {
 		return ""
 	}
-	target, status := tail[:at], tail[at+1:]
 	if status != "303" && status != "307" && status != "308" {
 		return ""
 	}

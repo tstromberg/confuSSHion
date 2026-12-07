@@ -158,7 +158,6 @@ func TestHTTPSSecurityHeaders(t *testing.T) {
 	if phpResp.Header.Get("X-Frame-Options") != "DENY" || phpResp.Header.Get("Strict-Transport-Security") != "" {
 		t.Errorf("leftover response headers = %v", phpResp.Header)
 	}
-
 }
 
 func baseNodes() map[string]*vfs.Node {

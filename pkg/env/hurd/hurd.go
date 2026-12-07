@@ -38,7 +38,7 @@ const (
 	defaultMAC      = "52:54:00:88:00:0e"
 
 	kernelRelease = "0.9"
-	kernelVersion = "GNU-Mach 1.8+git20240714-up-486/Hurd-0.9"
+	kernelVersion = "GNU-Mach 1.8+git20240714-486/Hurd-0.9"
 	cpuCores      = 1
 	memTotalKB    = 2097152
 )
@@ -284,15 +284,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/bin", "/sbin", "/boot", "/boot/grub", "/hurd",
+		"/", "/bin", "/sbin", "/boot", "/boot/grub", "/hurd", "/lib", "/lib/i386-gnu",
 		"/servers", "/servers/socket", "/servers/bus", "/servers/bus/pci",
-		"/dev", "/dev/pts", "/mnt", "/mnt/ftp",
+		"/dev", "/dev/pts", "/dev/vcs", "/dev/fd", "/dev/shm", "/mnt", "/mnt/ftp",
 		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/default", "/etc/hurd",
-		"/etc/init.d", "/etc/network", "/etc/ssh", "/etc/sudoers.d",
+		"/etc/init.d", "/etc/network", "/etc/ssh", "/etc/sudoers.d", "/etc/cron.d", "/etc/cron.daily",
 		"/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/home", "/home/gnu", "/home/ops", "/home/deploy", "/home/admin",
 		"/root", "/root/.ssh", "/tmp", "/run",
 		"/var", "/var/log", "/var/log/apt", "/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/tmp",
+		"/var/mail", "/var/backups", "/var/lib", "/var/lib/dpkg",
 		"/proc", "/proc/1", "/proc/self", "/proc/sys", "/proc/sys/kernel",
 	} {
 		mode := fs.FileMode(0o755)
@@ -309,13 +310,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, srv := range []string{
 		"/servers/exec", "/servers/crash", "/servers/password", "/servers/startup",
 		"/servers/proc", "/servers/acpi", "/servers/socket/1", "/servers/socket/2", "/servers/socket/26",
+		"/servers/socket/local", "/servers/socket/inet", "/servers/socket/inet6", "/servers/default-pager",
 	} {
 		putFile(srv, "", 0o644)
 	}
 	for _, tr := range []string{
-		"auth", "crash", "exec", "ext2fs", "ext2fs.static", "ftpfs", "hostmux", "init",
-		"mach-defpager", "netdde", "null", "password", "pfinet", "pflocal", "proc",
-		"procfs", "random", "startup", "storeio", "symlink", "term", "tmpfs", "usermux",
+		"acpi", "acpi.static", "auth", "console", "crash", "devnode", "exec", "ext2fs", "ext2fs.static",
+		"fakeroot", "fifo", "firmlink", "ftpfs", "fwd", "hello", "hostmux", "ifsock", "init", "iso9660fs",
+		"mach-defpager", "magic", "netdde", "new-fifo", "nfs", "null", "password", "pci-arbiter",
+		"pci-arbiter.static", "pfinet", "pflocal", "proc", "procfs", "random", "remap", "rumpdisk",
+		"rumpdisk.static", "shutdown", "startup", "storeio", "streamio", "symlink", "term", "tmpfs", "usermux",
 	} {
 		putExec("/hurd/" + tr)
 	}
@@ -332,9 +336,15 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		{"/dev/console", fs.ModeDevice | fs.ModeCharDevice | 0o600},
 		{"/dev/klog", fs.ModeDevice | fs.ModeCharDevice | 0o640},
 		{"/dev/eth0", fs.ModeDevice | fs.ModeCharDevice | 0o600},
-		{"/dev/hd0", fs.ModeDevice | 0o660},
-		{"/dev/hd0s1", fs.ModeDevice | 0o660},
-		{"/dev/hd0s5", fs.ModeDevice | 0o660},
+		{"/dev/rumpdisk", fs.ModeDevice | 0o660},
+		{"/dev/netdde", fs.ModeDevice | fs.ModeCharDevice | 0o600},
+		{"/dev/wd0", fs.ModeDevice | 0o660},
+		{"/dev/wd0s1", fs.ModeDevice | 0o660},
+		{"/dev/wd0s2", fs.ModeDevice | 0o660},
+		{"/dev/wd0s5", fs.ModeDevice | 0o660},
+		{"/dev/tty1", fs.ModeDevice | fs.ModeCharDevice | 0o620},
+		{"/dev/tty2", fs.ModeDevice | fs.ModeCharDevice | 0o620},
+		{"/dev/ptyp0", fs.ModeDevice | fs.ModeCharDevice | 0o666},
 		{"/dev/ttyp0", fs.ModeDevice | fs.ModeCharDevice | 0o620},
 		{"/dev/pts/0", fs.ModeDevice | fs.ModeCharDevice | 0o620},
 	} {
@@ -355,8 +365,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup",
 		"showtrans", "settrans", "fsysopts", "portinfo", "vminfo", "storeinfo", "rpctrace",
-		"apt", "apt-get", "apt-cache", "dpkg", "python3", "python3.12",
-		"netstat", "ping", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"apt", "apt-get", "apt-cache", "dpkg", "dpkg-query", "python3", "python3.12", "git", "make", "gcc", "mig", "vi", "less",
+		"ping", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"msgport", "addauth", "rmauth", "setauth", "unsu", "login", "syncfs", "umount",
 	} {
 		putExec("/usr/bin/" + name)
 		putExec("/bin/" + name)
@@ -391,10 +402,28 @@ func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {
 			"Debian GNU/Hurd comes with ABSOLUTELY NO WARRANTY, to the extent\n"+
 			"permitted by applicable law.\n", 0o644)
 	putFile("/etc/fstab",
-		"# /etc/fstab: static file system information (Debian GNU/Hurd)\n"+
-			"/dev/hd0s1\t/\text2\tdefaults\t0\t1\n"+
-			"/dev/hd0s5\tnone\tswap\tsw\t\t0\t0\n"+
-			"proc\t\t/proc\tproc\tdefaults\t0\t0\n", 0o644)
+		"# /etc/fstab: static file system information.\n#\n"+
+			"# <file system> <mount point>   <type>  <options>       <dump>  <pass>\n"+
+			"# switched from gnumach's in-kernel IDE (hd0) to rumpdisk (wd0) -- gnu, 2024-08\n"+
+			"#/dev/hd0s1\t/\text2\tdefaults\t0\t1\n"+
+			"/dev/wd0s1\t/\t\text2\tdefaults\t0\t1\n"+
+			"/dev/wd0s5\tnone\t\tswap\tsw\t\t0\t0\n"+
+			"/dev/cd0\t/media/cdrom0\tiso9660\tnoauto\t\t0\t0\n", 0o644)
+	putFile("/etc/crontab",
+		"# /etc/crontab: system-wide crontab\nSHELL=/bin/sh\n"+
+			"PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n\n"+
+			"# Example of job definition:\n# m h dom mon dow user\tcommand\n"+
+			"17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly\n"+
+			"25 6\t* * *\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }\n"+
+			"47 6\t* * 7\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }\n"+
+			"52 6\t1 * *\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }\n", 0o644)
+	putFile("/var/spool/cron/crontabs/gnu",
+		"# DO NOT EDIT THIS FILE - edit the master and reinstall.\n"+
+			"# (/tmp/crontab.4bC9aE/crontab installed on Sat Oct 10 21:14:03 2026)\n"+
+			"# m h  dom mon dow   command\n"+
+			"30 2 * * * cd $HOME/src/hurd && git pull -q && make -j1 >$HOME/build.log 2>&1\n"+
+			"*/15 * * * * $HOME/check-translators.sh >/dev/null 2>&1\n", 0o600)
+	putFile("/etc/hurd/console", "ENABLE=true\nDISPLAY='-d vga'\nKBD='-d pc_kbd'\nKBD_REPEAT='--repeat=kbd'\n", 0o644)
 	putFile("/etc/hurd/runsystem.sysv", "#!/bin/sh\n# GNU/Hurd SysV init launcher\nexec /sbin/init \"$@\"\n", 0o755)
 	putFile("/etc/network/interfaces", fmt.Sprintf(
 		"auto lo\niface lo inet loopback\n\nauto /dev/eth0\niface /dev/eth0 inet static\n"+
@@ -412,10 +441,18 @@ func (e *Env) populateConfigs(putFile func(string, string, fs.FileMode)) {
 	putFile("/etc/shells", "/bin/sh\n/bin/dash\n/bin/bash\n/usr/bin/bash\n", 0o644)
 	putFile("/boot/gnumach-1.8-486.gz", "GNUMACH_1.8_IMAGE", 0o644)
 	putFile("/boot/grub/grub.cfg",
-		"menuentry 'Debian GNU/Hurd' {\n"+
-			"  multiboot /boot/gnumach-1.8-486.gz root=part:1:device:hd0\n"+
-			"  module /hurd/ext2fs.static ext2fs --multiboot-command-line='${kernel-command-line}'\n"+
-			"  module /lib/ld.so.1 exec /hurd/exec '$(exec-task=task-create)'\n}\n", 0o644)
+		"menuentry 'Debian GNU/Hurd, with Hurd 0.9 and GNU Mach 1.8+git20240714-486' {\n"+
+			"\tinsmod part_msdos\n\tinsmod ext2\n"+
+			"\techo 'Loading GNU Mach ...'\n"+
+			"\tmultiboot /boot/gnumach-1.8-486.gz root=part:1:device:wd0 noide\n"+
+			"\techo 'Loading the Hurd ...'\n"+
+			"\tmodule /hurd/pci-arbiter.static pci-arbiter --host-priv-port='${host-port}' --device-master-port='${device-port}'"+
+			" --next-task='${acpi-task}' '$(pci-task=task-create)' '$(task-resume)'\n"+
+			"\tmodule /hurd/acpi.static acpi --next-task='${disk-task}' '$(acpi-task=task-create)'\n"+
+			"\tmodule /hurd/rumpdisk.static rumpdisk --next-task='${fs-task}' '$(disk-task=task-create)'\n"+
+			"\tmodule /hurd/ext2fs.static ext2fs --multiboot-command-line='${kernel-command-line}'"+
+			" --exec-server-task='${exec-task}' -T typed '${root}' '$(fs-task=task-create)'\n"+
+			"\tmodule /lib/ld.so.1 exec /hurd/exec '$(exec-task=task-create)'\n}\n", 0o644)
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time, putFile func(string, string, fs.FileMode)) {
@@ -454,7 +491,7 @@ func (e *Env) populateProc(putFile func(string, string, fs.FileMode)) {
 			"cache size\t: 1024 KB\n"+
 			"flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 sse3\n", 0o444)
 	putFile("/proc/version",
-		"Linux version 2.6.1 (hurd-procfs compat) ("+kernelVersion+")\n", 0o444)
+		"Linux version 2.6.32 (GNU 0.9 "+kernelVersion+") #1 SMP\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*0.94), 0o444)
 	putFile("/proc/loadavg", "0.09 0.07 0.05 1/42 384\n", 0o444)
 	putFile("/proc/meminfo",
@@ -462,7 +499,7 @@ func (e *Env) populateProc(putFile func(string, string, fs.FileMode)) {
 			"Buffers:           48120 kB\nCached:           246800 kB\n"+
 			"SwapTotal:        524284 kB\nSwapFree:         524284 kB\n", memTotalKB), 0o444)
 	putFile("/proc/mounts",
-		"/dev/hd0s1 / ext2fs rw 0 0\n"+
+		"/dev/wd0s1 / ext2fs writable,no-inherit-dir-group,store-type=typed 0 0\n"+
 			"none /proc procfs rw 0 0\n"+
 			"none /tmp tmpfs rw 0 0\n", 0o444)
 	putFile("/proc/1/cmdline", "/sbin/init\x00", 0o444)

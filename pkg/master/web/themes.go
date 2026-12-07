@@ -224,8 +224,8 @@ var (
 				fg: "#f8f4f0", muted: "#d4bfb2", cmdBG: "#080605", cmd: "#ff9b54", roast: "#ffd466",
 			},
 		},
-		"dragonfly": {
-			label:     "DragonFly BSD X11 xterm",
+		"dragonflybsd": {
+			label:     "DragonFly BSD xterm (xinit, no window manager)",
 			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
@@ -234,8 +234,8 @@ var (
 			},
 		},
 		"hurd": {
-			label:     "GNU/Hurd Mach Console",
-			menuLeft:  "GNU Mach",
+			label:     "Debian GNU/Hurd xterm (xinit, no window manager)",
+			menuLeft:  "",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#0a0c0f", panel: "#151a22", border: "#5e81ac", accent: "#7ce8ff",
@@ -424,7 +424,7 @@ func osTermTheme(env, osName string) string {
 	case strings.Contains(combined, "netbsd"):
 		return "netbsd"
 	case strings.Contains(combined, "dragonfly") || strings.Contains(combined, "dfly"):
-		return "dragonfly"
+		return "dragonflybsd"
 	case strings.Contains(combined, "openvms") || strings.Contains(combined, "vms"):
 		return "vms"
 	case strings.Contains(combined, "hurd"):
@@ -527,10 +527,8 @@ func osTermTitle(env, osName, user, host string) string {
 			return "xterm (NetBSD/vax) — " + user + "@" + host
 		}
 		return "xterm (NetBSD) — " + user + "@" + host
-	case "dragonfly":
-		return "xterm (DragonFly BSD) — " + user + "@" + host
-	case "hurd":
-		return "GNU/Hurd Console — " + user + "@" + host
+	case "dragonflybsd", "hurd":
+		return "xterm" // xterm's default title; no window manager draws it
 	case "debian":
 		return user + "@" + host + ": ~ — Debian"
 	case "raspios":
@@ -606,8 +604,10 @@ func osPromptFor(env, osName, user, host string) string {
 		return "~> "
 	case "aix", "hpux", "ultrix", "unixware", "unicos":
 		return fmt.Sprintf("%s %s ", host, sigil)
-	case "raspios":
+	case "raspios", "freebsd", "dragonflybsd":
 		return fmt.Sprintf("%s@%s:~ %s ", user, host, sigil)
+	case "openbsd", "netbsd":
+		return host + sigil + " "
 	case "opensuse":
 		if user == "root" {
 			return fmt.Sprintf("%s:~ # ", host)

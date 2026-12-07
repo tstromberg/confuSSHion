@@ -131,7 +131,7 @@ func TestCompressedRedirectAndInertEvidence(t *testing.T) {
 	body := []byte("var out=cp.execSync('echo simulation'); cp.execSync(prefix + suffix); " +
 		"var packed=zlib.deflateRawSync(Buffer.from(out)).toString('base64url'); " +
 		"throw {digest:`NEXT_REDIRECT;push;/login?a=RCE_ZLIB:${packed};307;`}")
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
 	req.Header.Set("Next-Action", "test")
 	calls := 0
 	req = webapp.WithObservedRunner(req, func(method, user, cmd, evidence string) webapp.Result {
@@ -143,7 +143,7 @@ func TestCompressedRedirectAndInertEvidence(t *testing.T) {
 	})
 	resp := a.Respond(req, body, nil)
 	const prefix = "/login?a=RCE_ZLIB:"
-	redirect := strings.Join(resp.Header["x-action-redirect"], "")
+	redirect := strings.Join(map[string][]string(resp.Header)["x-action-redirect"], "")
 	if resp.Status != http.StatusSeeOther || !strings.HasPrefix(redirect, prefix) || !strings.HasSuffix(redirect, ";push") || calls != 1 {
 		t.Fatalf("response = %d %q, calls = %d", resp.Status, redirect, calls)
 	}

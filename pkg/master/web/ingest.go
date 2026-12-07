@@ -17,9 +17,9 @@ import (
 	"k8s.io/klog/v2"
 )
 
-func (s *Server) authenticateIngest(r *http.Request) (sensorOverride string, ok bool) {
+func (s *Server) authenticateToken(r *http.Request) (sensorOverride string, ok bool) {
 	if len(s.tokens) == 0 {
-		return "", s.allowUnauthIngest
+		return "", false
 	}
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(authz, "Bearer ") {
@@ -35,6 +35,13 @@ func (s *Server) authenticateIngest(r *http.Request) (sensorOverride string, ok 
 		}
 	}
 	return "", false
+}
+
+func (s *Server) authenticateIngest(r *http.Request) (sensorOverride string, ok bool) {
+	if len(s.tokens) == 0 {
+		return "", s.allowUnauthIngest
+	}
+	return s.authenticateToken(r)
 }
 
 func decodeIngestJSON(w http.ResponseWriter, r *http.Request, dst any) error {

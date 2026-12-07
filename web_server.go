@@ -85,9 +85,9 @@ type webDecoy struct {
 	ports          map[int]int           // listen port -> persona port
 	systemd        map[int]net.Listener  // pre-bound sockets (owned for lifetime)
 	active         map[int]activeWebPort // dynamically bound listeners
-	deviceFixtures bool
 	host           string
 	mu             sync.Mutex
+	deviceFixtures bool
 	closed         bool
 }
 
@@ -98,7 +98,8 @@ type webDecoy struct {
 // serves an application on the mapped persona port. The package URLs of what
 // requests fetch, such as pulled images, go to onPackage if it is set.
 func startWebDecoy(
-	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string, ports map[int]int, lns map[int]net.Listener, certDir string, deviceFixtures bool,
+	ctx context.Context, h *holodeck.Holodeck, onPackage func(string), host string,
+	ports map[int]int, lns map[int]net.Listener, certDir string, deviceFixtures bool,
 ) *webDecoy {
 	wd := &webDecoy{
 		h:              h,

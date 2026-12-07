@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -906,5 +908,126 @@ func TestIngestAndAuditRequestRecordsNilBody(t *testing.T) {
 	}
 	if dockerRep.Total != 1 || len(dockerRep.Requests) != 1 || dockerRep.Requests[0].Target != "/version" {
 		t.Fatalf("expected 1 docker /version record, got %+v", dockerRep)
+	}
+}
+
+func TestRenamePersonality(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	sessID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:     "sensor-1",
+		SID:        "ren-1",
+		Env:        "solaris11",
+		Hostname:   "sparky-t4",
+		OS:         "Oracle Solaris 11.2",
+		Arch:       "sparc64",
+		User:       "root",
+		AuthMethod: "password",
+		RemoteIP:   "203.0.113.7",
+		StartTime:  now,
+		EndTime:    now.Add(time.Second),
+		Events:     []ingest.Event{{TS: now, Kind: "cmd", Input: "uname -a", Output: "SunOS\n"}},
+	})
+	if err != nil {
+		t.Fatalf("ingest session: %v", err)
+	}
+	sess, err := st.GetSession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	hash := sess.PersonalityHash
+
+	if err := st.SaveRoast(ctx, &Personality{
+		Hash:          hash,
+		Name:          "The Kernel Inspector",
+		LatinName:     "Unameus curiousus",
+		Archetype:     "Recon Scout",
+		Roast:         "Checks uname and leaves.",
+		DignityScore:  "4/10",
+		SignatureMove: "uname -a",
+		LLMOSCount:    1,
+	}); err != nil {
+		t.Fatalf("save roast: %v", err)
+	}
+	if err := st.SaveEnvRoast(ctx, hash, "solaris11", "The Kernel Inspector meets Solaris 11", "Expected Linux, found SPARC."); err != nil {
+		t.Fatalf("save env roast: %v", err)
+	}
+
+	// Rename updates personality name, keeps llm_status='done', rewrites the encounter title prefix, and requeues the env roast.
+	oldName, err := st.RenamePersonality(ctx, hash, "Captain Uname")
+	if err != nil {
+		t.Fatalf("RenamePersonality: %v", err)
+	}
+	if oldName != "The Kernel Inspector" {
+		t.Fatalf("oldName = %q, want %q", oldName, "The Kernel Inspector")
+	}
+	got, err := st.GetPersonality(ctx, hash)
+	if err != nil {
+		t.Fatalf("get personality: %v", err)
+	}
+	if got.Name != "Captain Uname" || got.LLMStatus != "done" || got.LatinName != "Unameus curiousus" {
+		t.Fatalf("unexpected personality after rename: %+v", got)
+	}
+	updatedSess, err := st.GetSession(ctx, sessID)
+	if err != nil {
+		t.Fatalf("get updated session: %v", err)
+	}
+	if updatedSess.PersonalityName != "Captain Uname" || updatedSess.SessionTitle != "Captain Uname meets Solaris 11" {
+		t.Fatalf("unexpected session after rename: name=%q title=%q", updatedSess.PersonalityName, updatedSess.SessionTitle)
+	}
+	pendingEnv, err := st.ListPendingEnvRoastsSettled(ctx, 10, 0)
+	if err != nil {
+		t.Fatalf("list pending env roasts: %v", err)
+	}
+	if len(pendingEnv) != 1 || pendingEnv[0].PersonalityHash != hash || pendingEnv[0].PersonalityName != "Captain Uname" {
+		t.Fatalf("expected renamed species env roast to be pending, got %+v", pendingEnv)
+	}
+
+	// Zero-command static personality retains llm_status='static' on rename.
+	staticSessID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:        "sensor-1",
+		SID:           "ren-static",
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "root",
+		AuthMethod:    "password",
+		ClientVersion: "SSH-2.0-Scanner",
+		RemoteIP:      "203.0.113.8",
+		StartTime:     now,
+		EndTime:       now.Add(time.Second),
+	})
+	if err != nil {
+		t.Fatalf("ingest static session: %v", err)
+	}
+	staticSess, err := st.GetSession(ctx, staticSessID)
+	if err != nil {
+		t.Fatalf("get static session: %v", err)
+	}
+	if _, err := st.RenamePersonality(ctx, staticSess.PersonalityHash, "Silent Knocker"); err != nil {
+		t.Fatalf("rename static personality: %v", err)
+	}
+	staticBot, err := st.GetPersonality(ctx, staticSess.PersonalityHash)
+	if err != nil {
+		t.Fatalf("get static personality: %v", err)
+	}
+	if staticBot.Name != "Silent Knocker" || staticBot.LLMStatus != "static" {
+		t.Fatalf("expected static personality to keep llm_status=static, got %+v", staticBot)
+	}
+
+	// Unknown hash returns sql.ErrNoRows.
+	if _, err := st.RenamePersonality(ctx, "deadbeef0000", "Nobody"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected sql.ErrNoRows for unknown hash, got %v", err)
 	}
 }
