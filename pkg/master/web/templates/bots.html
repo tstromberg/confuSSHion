@@ -20,6 +20,7 @@
     <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
     <span class="species-meta"><b>{{.Sightings}}</b> seen · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}{{with dignityScore .DignityScore}} · {{.}}{{end}}</span>
     <p>{{.Roast}}</p>
+    {{if .DistinctiveCommands}}<p class="muted">distinctive inputs (rarest across species, in session order):{{range .DistinctiveCommands}}<br><code>{{cleanTerm .}}</code>{{end}}</p>{{end}}
     {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
   </li>
   {{end}}

@@ -88,7 +88,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 	reg(cmdSudo, "/usr/local/bin/sudo")
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.FreeBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
 		HashPrefix: "$6$", GroupPasswd: "*", MinUID: 1001,
@@ -998,10 +998,6 @@ func cmdStat(_ context.Context, p *shell.Proc) int {
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "sudo")
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 // NewFetchCommand returns FreeBSD's native fetch(1) HTTP/HTTPS downloader,

@@ -143,7 +143,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(cmdDpkg, "/usr/bin/dpkg")
 	reg(cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
@@ -652,10 +652,6 @@ func cmdApt(_ context.Context, p *shell.Proc) int {
 	p.Printf("Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n" +
 		"Hit:2 http://security.ubuntu.com/ubuntu noble-security InRelease\nAll packages are up to date.\n")
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunShadowPasswd(p)
 }
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int {

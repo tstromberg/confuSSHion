@@ -4,9 +4,9 @@
 package busybox
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"io"
 	"path"
 	"slices"
 	"strings"
@@ -69,7 +69,6 @@ type Config struct {
 	CurlUA            string
 	DropbearVersion   string // e.g. "Dropbear v2016.74"
 	DropbearListenErr string // optional custom error when running dropbear
-	PasswdTemplate    string // e.g. "Password for %s changed by %s"
 	OutboundErrFormat string // optional printf format taking tool name
 	TopCPUSummary     string
 	Applets           []string
@@ -587,25 +586,20 @@ func Who(cfg *Config) shell.Command {
 	}
 }
 
-// Passwd returns BusyBox passwd(1), matching loginutils/passwd.c: prompts and
-// status ("Changing password for <user>", "Old/New/Retype password:", and
-// "Password for <user> changed by <caller>") go to stdout, while error
-// diagnostics ("passwd: password for <user> is unchanged") go to stderr.
+// Passwd returns BusyBox passwd(1), matching loginutils/passwd.c. Prompts
+// go to stdout and answers come from stdin, piped or not, a line each;
+// obscure() vets the new password, and root is only warned. From 1.26 on
+// bb_info_msg reports success on stderr; older releases printed it on stdout.
 func Passwd(cfg *Config) shell.Command {
-	tmpl := cfg.PasswdTemplate
-	if tmpl == "" {
-		tmpl = "Password for %s changed by %s"
-	}
+	var major, minor int
+	fmt.Sscanf(cfg.Version, "%d.%d", &major, &minor) //nolint:errcheck,gosec // an unknown version reads as old
+	modern := major > 1 || (major == 1 && minor >= 26)
 	return func(_ context.Context, p *shell.Proc) int {
-		caller := p.Sh.FS.User
-		if caller == "" {
-			caller = "root"
-		}
+		caller := cmp.Or(p.Sh.FS.User, "root")
 		isRoot := caller == "root"
 		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, caller); ok {
 			isRoot = info.UID == 0
 		}
-
 		target := caller
 		for i := 1; i < len(p.Args); i++ {
 			arg := p.Args[i]
@@ -623,88 +617,113 @@ func Passwd(cfg *Config) shell.Command {
 			p.Errorf("passwd: %s can't change password for %s", caller, target)
 			return 1
 		}
-
 		p.Printf("Changing password for %s\n", target)
-
-		var newPass string
-		if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
-			if !isRoot {
-				if _, err := p.Sh.TTY.ReadPassword("Old password: "); err != nil {
-					p.Errorf("passwd: password for %s is unchanged", target)
-					return 1
-				}
-			}
-			pw1, err := p.Sh.TTY.ReadPassword("New password: ")
-			if err != nil {
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			pw2, err := p.Sh.TTY.ReadPassword("Retype password: ")
-			if err != nil {
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			if pw1 != pw2 {
-				p.Printf("Passwords don't match\n")
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			newPass = pw1
-		} else {
-			var lines []string
-			if p.Stdin != nil {
-				if raw, err := io.ReadAll(io.LimitReader(p.Stdin, 4<<10)); err == nil {
-					for line := range strings.SplitSeq(string(raw), "\n") {
-						line = strings.TrimSuffix(line, "\r")
-						if line != "" {
-							lines = append(lines, line)
-						}
-					}
-				}
-			}
-			idx := 0
-			if !isRoot {
-				p.Printf("Old password: \n")
-				if idx >= len(lines) {
-					p.Errorf("passwd: password for %s is unchanged", target)
-					return 1
-				}
-				idx++
-			}
-			p.Printf("New password: \n")
-			if idx >= len(lines) {
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			pw1 := lines[idx]
-			idx++
-			p.Printf("Retype password: \n")
-			if idx >= len(lines) {
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			pw2 := lines[idx]
-			if pw1 != pw2 {
-				p.Printf("Passwords don't match\n")
-				p.Errorf("passwd: password for %s is unchanged", target)
-				return 1
-			}
-			newPass = pw1
+		unchanged := func() int {
+			p.Errorf("passwd: password for %s is unchanged", target)
+			return 1
 		}
-
-		p.Sh.FS.NotifyPasswordChange(target, newPass)
-		switch strings.Count(tmpl, "%s") {
-		case 2:
-			p.Printf(tmpl+"\n", target, caller)
-		case 1:
-			p.Printf(tmpl+"\n", target)
-		default:
-			if tmpl != "" {
-				p.Printf("%s\n", tmpl)
+		r := unixcmd.NewPassReader(p, unixcmd.BusyBoxStdin)
+		var old string
+		if !isRoot {
+			var ok bool
+			if old, ok = r.Read("Old password: "); !ok {
+				return unchanged()
 			}
+		}
+		pw, ok := r.Read("New password: ")
+		if !ok {
+			return unchanged()
+		}
+		var gecos string
+		if cfg.LookupUser != nil {
+			if u, found := cfg.LookupUser(target); found {
+				gecos = u.GECOS
+			}
+		}
+		if msg := obscure(old, pw, target, gecos, cfg.Hostname); msg != "" {
+			// Root is told, then allowed the weak password anyway.
+			p.Printf("Bad password: %s\n", msg)
+			if !isRoot {
+				return unchanged()
+			}
+		}
+		again, ok := r.Read("Retype password: ")
+		if !ok {
+			return unchanged()
+		}
+		if again != pw {
+			p.Printf("Passwords don't match\n")
+			return unchanged()
+		}
+		p.Sh.FS.NotifyPasswordChange(target, pw)
+		if modern {
+			p.Errorf("passwd: password for %s changed by %s", target, caller)
+		} else {
+			p.Printf("Password for %s changed by %s\n", target, caller)
 		}
 		return 0
 	}
+}
+
+// obscure is libbb's obscure_msg with CONFIG_PASSWORD_MINLEN=6: why pw is
+// too weak, or "".
+func obscure(old, pw, user, gecos, hostname string) string {
+	similar := func(a, b string) bool {
+		if b == "" {
+			return false
+		}
+		la, lb := strings.ToLower(a), strings.ToLower(b)
+		rev := []byte(la)
+		slices.Reverse(rev)
+		for _, s := range []string{la, string(rev)} {
+			if strings.Contains(lb, s) || strings.Contains(s, lb) {
+				return true
+			}
+		}
+		return false
+	}
+	const minLen = 6
+	n := len(pw)
+	switch {
+	case n < minLen:
+		return "too short"
+	case similar(pw, user):
+		return "similar to username"
+	case gecos != "" && similar(pw, gecos):
+		return "similar to gecos"
+	case similar(pw, hostname):
+		return "similar to hostname"
+	}
+	var mixed int
+	for i := range n {
+		c := pw[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			mixed |= 1
+		case c >= 'A' && c <= 'Z':
+			mixed |= 2
+		case c >= '0' && c <= '9':
+			mixed |= 4
+		default:
+			mixed |= 8
+		}
+		if strings.Count(pw, string(c))*2 >= n {
+			return "too many similar characters"
+		}
+	}
+	size := minLen + 2*4
+	for bit := 1; bit <= 8; bit <<= 1 {
+		if mixed&bit != 0 {
+			size -= 2
+		}
+	}
+	if n < size {
+		return "too weak"
+	}
+	if old != "" && similar(pw, old) {
+		return "similar to old password"
+	}
+	return ""
 }
 
 // OutboundStub blocks outbound network clients (nc, tftp, telnet, ssh) while

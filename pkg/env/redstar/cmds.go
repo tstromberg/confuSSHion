@@ -126,7 +126,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
-	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
+	reg(unixcmd.LibuserPasswd(unixcmd.LinuxPAM{Quality: unixcmd.PAMCracklib, Retries: 3, Cracklib: true, CurrentPrompt: unixcmd.LegacyPAM, Aborted: "Password change aborted."}), "/usr/bin/passwd", "/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
@@ -722,39 +722,6 @@ func netToolsBytes(n int) string {
 		v /= 1024
 	}
 	return ""
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	target := p.Sh.FS.User
-	useStdin := false
-	for _, arg := range p.Args[1:] {
-		switch {
-		case arg == "--stdin":
-			useStdin = true
-		case strings.HasPrefix(arg, "-"):
-		default:
-			if target == p.Sh.FS.User {
-				target = arg
-			}
-		}
-	}
-	if target == "" {
-		target = "root"
-	}
-	if target != p.Sh.FS.User && p.Sh.FS.User != "root" {
-		p.Errorf("passwd: Only root can specify a user name.")
-		return 1
-	}
-	if useStdin && p.Sh.FS.User != "root" {
-		p.Errorf("Only root can do that.")
-		return 1
-	}
-	p.Printf("Changing password for user %s.\n", target)
-	if useStdin || (p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin) {
-		return shell.RunPasswd(p, "passwd: all authentication tokens updated successfully.")
-	}
-	p.Errorf("passwd: Have exhausted maximum number of retries for service")
-	return 1
 }
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

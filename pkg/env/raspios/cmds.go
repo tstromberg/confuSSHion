@@ -186,7 +186,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
-	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
+	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "/usr/bin/passwd", "/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd", "/usr/bin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
@@ -632,10 +632,6 @@ func cmdTimedatectl(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
 	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: password updated successfully")
 }
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

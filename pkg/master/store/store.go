@@ -490,32 +490,33 @@ func SessionProto(authMethod string) string {
 
 // Personality is a Field Guide entry for one canonical bot behavior strain.
 type Personality struct {
-	FirstSeen       time.Time
-	LastSeen        time.Time
-	Hash            string
-	CanonicalText   string
-	Name            string
-	LatinName       string
-	Archetype       string
-	Roast           string
-	DignityScore    string
-	SignatureMove   string
-	LLMStatus       string
-	LLMHint         string
-	LLMSessionID    string
-	BestSessionID   string
-	Targets         []string
-	TopCreds        []StatRow
-	AlterEgos       []PersonalityLink
-	DroppedFiles    []PersonalityFile
-	TotalDurationMS int64
-	Sightings       int
-	UniqueIPs       int
-	TotalCommands   int
-	TotalErrors     int
-	BestScore       int
-	LLMOSCount      int
-	LLMAttempts     int
+	FirstSeen           time.Time
+	LastSeen            time.Time
+	Hash                string
+	CanonicalText       string
+	Name                string
+	LatinName           string
+	Archetype           string
+	Roast               string
+	DignityScore        string
+	SignatureMove       string
+	LLMStatus           string
+	LLMHint             string
+	LLMSessionID        string
+	BestSessionID       string
+	Targets             []string
+	TopCreds            []StatRow
+	AlterEgos           []PersonalityLink
+	DroppedFiles        []PersonalityFile
+	DistinctiveCommands []string
+	TotalDurationMS     int64
+	Sightings           int
+	UniqueIPs           int
+	TotalCommands       int
+	TotalErrors         int
+	BestScore           int
+	LLMOSCount          int
+	LLMAttempts         int
 }
 
 // PersonalityFile identifies a captured file dropped by a bot.

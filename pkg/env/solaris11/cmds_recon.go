@@ -1658,31 +1658,11 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func (e *Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
-	target := p.Sh.FS.User
-	if len(p.Args) > 1 && !strings.HasPrefix(p.Args[1], "-") {
-		target = p.Args[1]
+// typedPasswd reports each new password typed at passwd(1).
+func (e *Env) typedPasswd(user, password string) {
+	if e.OnOutbound != nil {
+		e.OnOutbound("passwd", []string{user, password})
 	}
-	if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
-		pw, err := p.Sh.TTY.ReadPassword("New Password: ")
-		if err != nil {
-			return 1
-		}
-		pw2, _ := p.Sh.TTY.ReadPassword("Re-enter new Password: ") //nolint:errcheck // honeypot prompt
-		if e.OnOutbound != nil {
-			e.OnOutbound("passwd", []string{target, pw})
-		}
-		if pw != "" && (pw2 == "" || pw == pw2) {
-			p.Sh.FS.NotifyPasswordChange(target, pw)
-		}
-		p.Printf("passwd: password successfully changed for %s\n", target)
-		return 0
-	}
-	rc := shell.RunPasswd(p, "")
-	if rc == 0 {
-		p.Printf("passwd: password successfully changed for %s\n", target)
-	}
-	return rc
 }
 
 func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {

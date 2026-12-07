@@ -97,7 +97,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
 
 	// User admin, privilege, and transfers.
-	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
+	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, true), "/usr/bin/passwd", "/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
@@ -616,10 +616,6 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 		usr, _ := e.LookupPersonaUser(name)
 		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
 	})
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: password updated successfully")
 }
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

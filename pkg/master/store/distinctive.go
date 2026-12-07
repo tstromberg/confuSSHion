@@ -1,0 +1,105 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+)
+
+// loadDistinctiveCommands ranks normalized input lines by the number of
+// personalities containing them, then restores their latest session order.
+func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality) error {
+	if len(bots) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT canonical_text FROM personalities`)
+	if err != nil {
+		return fmt.Errorf("list personality commands: %w", err)
+	}
+	frequency := make(map[string]int)
+	for rows.Next() {
+		var canonical string
+		if err := rows.Scan(&canonical); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		seen := make(map[string]bool)
+		for line := range strings.SplitSeq(canonical, "\n") {
+			if line != "" && line != "<no commands sent>" && !seen[line] {
+				frequency[line]++
+				seen[line] = true
+			}
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	marks, args := make([]string, 0, len(bots)), make([]any, 0, len(bots))
+	byHash := make(map[string]*Personality, len(bots))
+	for _, bot := range bots {
+		marks, args = append(marks, "?"), append(args, bot.Hash)
+		byHash[bot.Hash] = bot
+	}
+	rows, err = s.db.QueryContext(ctx, `
+		SELECT s.personality_hash, s.user, s.auth_user, s.auth_method, s.login_command,
+		       COALESCE(e.kind, ''), COALESCE(e.input, '')
+		FROM sessions s LEFT JOIN events e ON e.session_id = s.id
+		WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
+		  AND s.id = (SELECT x.id FROM sessions x WHERE x.personality_hash = s.personality_hash
+		              ORDER BY x.start_time DESC, x.ingested_at DESC, x.id DESC LIMIT 1)
+		ORDER BY s.personality_hash, e.ts, e.id`, args...)
+	if err != nil {
+		return fmt.Errorf("list latest personality inputs: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	bundles := make(map[string]*ingest.SessionBundle, len(bots))
+	for rows.Next() {
+		var hash, user, authUser, method, login, kind, input string
+		if err := rows.Scan(&hash, &user, &authUser, &method, &login, &kind, &input); err != nil {
+			return err
+		}
+		b := bundles[hash]
+		if b == nil {
+			b = &ingest.SessionBundle{User: user, AuthUser: authUser, AuthMethod: method, LoginCommand: login}
+			bundles[hash] = b
+		}
+		if kind != "" {
+			b.Events = append(b.Events, ingest.Event{Kind: kind, Input: input})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for hash, bundle := range bundles {
+		ordered := fingerprint.Compute(bundle).OrderedLines
+		canonical := make(map[string]bool)
+		for line := range strings.SplitSeq(byHash[hash].CanonicalText, "\n") {
+			canonical[line] = true
+		}
+		seen := make(map[string]bool)
+		type command struct {
+			line         string
+			index, count int
+		}
+		var commands []command
+		for i, line := range ordered {
+			if canonical[line] && !seen[line] {
+				seen[line] = true
+				commands = append(commands, command{line, i, frequency[line]})
+			}
+		}
+		slices.SortStableFunc(commands, func(a, b command) int { return a.count - b.count })
+		commands = commands[:min(3, len(commands))]
+		slices.SortFunc(commands, func(a, b command) int { return a.index - b.index })
+		for _, cmd := range commands {
+			byHash[hash].DistinctiveCommands = append(byHash[hash].DistinctiveCommands, cmd.line)
+		}
+	}
+	return nil
+}

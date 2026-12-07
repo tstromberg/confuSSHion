@@ -541,6 +541,9 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 	if err := s.loadPersonalityFiles(ctx, out); err != nil {
 		return nil, err
 	}
+	if err := s.loadDistinctiveCommands(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

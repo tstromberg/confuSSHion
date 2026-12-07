@@ -65,9 +65,9 @@ func (e *Env) Commands() map[string]shell.Command {
 		cmds["/usr/bin/su"] = unixcmd.Su("su: Sorry")
 	}
 	if e.Profile.Name == "nextstep" {
-		cmds["/bin/passwd"] = e.passwd
+		cmds["/bin/passwd"] = e.passwd()
 	} else {
-		cmds["/usr/bin/passwd"] = e.passwd
+		cmds["/usr/bin/passwd"] = e.passwd()
 	}
 	for p := range e.Profile.Native {
 		cmds[p] = e.command

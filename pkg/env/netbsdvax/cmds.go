@@ -72,7 +72,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgInfo, "/usr/sbin/pkg_info")
 	reg(cmdPkgin, "/usr/pkg/bin/pkgin")
 	reg(e.cmdService, "/usr/sbin/service")
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.NetBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
 		DefaultGroup: "users", HashPrefix: "$sha1$24000$", GroupPasswd: "*", MinUID: 1000,
@@ -518,10 +518,6 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	}
 	row("root", "sshd", 312, 3, "*.22", "*.*")
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func (e *Env) cmdSu(ctx context.Context, p *shell.Proc) int {

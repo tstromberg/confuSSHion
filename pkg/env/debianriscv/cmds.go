@@ -129,7 +129,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(e.cmdDpkg, "/usr/bin/dpkg")
 	reg(e.cmdApt, "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/apt-cache")
-	reg(e.cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, true), "/usr/bin/passwd")
 	reg(e.cmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",

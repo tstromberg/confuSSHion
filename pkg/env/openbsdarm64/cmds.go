@@ -77,7 +77,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 	reg(cmdUserinfo, "/usr/sbin/userinfo")
 	reg(cmdGroupinfo, "/usr/sbin/groupinfo")
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.OpenBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/ksh",
 		HashPrefix: "$2b$10$", GroupPasswd: "*", MinUID: 1000,
@@ -794,10 +794,6 @@ func cmdStat(_ context.Context, p *shell.Proc) int {
 			modeStr, owner, group, node.Size, node.MTime.Format("Jan _2 15:04:05 2006"), arg)
 	}
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func cmdUserinfo(_ context.Context, p *shell.Proc) int {

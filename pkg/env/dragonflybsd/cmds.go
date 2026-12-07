@@ -92,7 +92,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdUmount, "/sbin/umount")
 
 	// User administration & privilege.
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.FreeBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
 		HashPrefix: "$6$", GroupPasswd: "*", MinUID: 1001,
@@ -760,10 +760,6 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 		}
 		return info
 	})
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

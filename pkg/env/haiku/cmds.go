@@ -11,6 +11,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -72,7 +73,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "tar")
 	reg(solaris11.NewSshdCommand(e.SSHBanner), "sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping")
-	reg(cmdPasswd, "passwd")
+	reg(unixcmd.HaikuPasswd(), "passwd")
 	reg(cmdShutdown, "shutdown", "reboot")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,
@@ -571,10 +572,6 @@ func (e *Env) cmdWho(_ context.Context, p *shell.Proc) int {
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.2.2")
 	p.Printf("%-8s ttyp0        %s (%s)\n", user, p.Sh.Login.UTC().Format("2006-01-02 15:04"), jumpIP)
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func cmdShutdown(_ context.Context, p *shell.Proc) int {

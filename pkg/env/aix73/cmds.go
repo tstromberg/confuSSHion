@@ -90,7 +90,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
 	reg(e.cmdRoute, "/usr/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
-	reg(cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.AIXPasswd(), "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd")
 	reg(unixcmd.Su("3004-501 Cannot su to user."), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
@@ -577,10 +577,6 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	}
 	p.Printf("tcp4       0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".50114")
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {

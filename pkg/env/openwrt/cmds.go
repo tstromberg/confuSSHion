@@ -83,7 +83,6 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		CurlUA:            "curl/8.10.1",
 		DropbearVersion:   "Dropbear v2024.85",
 		DropbearListenErr: "dropbear: Failed listening on '22': Error listening: Address in use",
-		PasswdTemplate:    "passwd: password for %s changed by %s",
 		OutboundErrFormat: "%s: can't connect to remote host: Network is unreachable",
 	}
 }

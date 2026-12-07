@@ -40,6 +40,7 @@ type Result struct {
 	StaticDignity   string
 	RawCommands     []string
 	CanonicalLines  []string
+	OrderedLines    []string
 	C2Hosts         []string
 	CommandCount    int
 	NeedsLLMRoast   bool
@@ -107,6 +108,7 @@ func Compute(bundle *ingest.SessionBundle) Result {
 		CanonicalText:   canonText,
 		RawCommands:     rawCmds,
 		CanonicalLines:  canonLines,
+		OrderedLines:    orderedCanon,
 		C2Hosts:         c2Hosts,
 		CommandCount:    len(rawCmds),
 		NeedsLLMRoast:   true,

@@ -58,6 +58,9 @@ func TestBotsPaginationAndDroppedFiles(t *testing.T) {
 		return r.Body.String()
 	}
 	first := get("/bots?sort=newest&limit=1")
+	if !strings.Contains(first, "<code>whoami</code>") {
+		t.Error("first page is missing the bot's distinctive input")
+	}
 	if !strings.Contains(first, `/file/`+sha) || strings.Count(first, `/file/`+sha) != 1 || strings.Contains(first, `/file/`+readSHA) || strings.Contains(first, "Example OS") {
 		t.Errorf("first page has incorrect dropped files or OS list: %s", first)
 	}

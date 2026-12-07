@@ -82,7 +82,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdArp, "/usr/sbin/arp", "/usr/bin/arp", "/bin/arp")
 
 	// User & system administration.
-	reg(cmdPasswd, "/usr/bin/passwd", "/bin/passwd")
+	reg(unixcmd.SysVPasswd("passwd: User unknown: %s"), "/usr/bin/passwd", "/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/usr/bin/ksh",
 		DefaultGroup: "other", HashPrefix: "$1$uw714$", ShadowGroup: "sys", MinUID: 101,
@@ -573,8 +573,4 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdArp(_ context.Context, p *shell.Proc) int {
 	p.Printf("gw.corp.local (%s) at 00:1b:21:71:04:01 [ether] on net0\n", e.Config.Gateway)
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }

@@ -678,10 +678,6 @@ func (*Env) cmdApt(_ context.Context, p *shell.Proc) int {
 	}
 }
 
-func (*Env) cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "passwd: password updated successfully")
-}
-
 func (*Env) cmdChpasswd(_ context.Context, proc *shell.Proc) int {
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("chpasswd: Permission denied.")

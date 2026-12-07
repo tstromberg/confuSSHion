@@ -60,7 +60,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/etc/ifconfig")
 	reg(e.cmdRoute, "/etc/route")
 	reg(e.cmdNetstat, "/usr/ucb/netstat")
-	reg(cmdPasswd, "/bin/passwd")
+	reg(unixcmd.BSD43Passwd(), "/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBClassicPasswd, DefaultHome: "/usr/users", DefaultShell: "/bin/sh",
 		DefaultGroup: "users", GroupPasswd: "*", MinUID: 101,
@@ -496,10 +496,6 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp        0      0  *.22                   *.*                    LISTEN\n")
 	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", jumpIP+".48210")
 	return 0
-}
-
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "")
 }
 
 func (e *Env) cmdOutboundStub(_ context.Context, p *shell.Proc) int {

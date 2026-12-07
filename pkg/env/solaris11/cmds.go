@@ -194,7 +194,7 @@ func (e *Env) Commands() map[string]shell.Command {
 // registerAccountCommands registers the account and privilege commands:
 // passwd, the user and group administration tools, su, sudo, and man.
 func (e *Env) registerAccountCommands(reg func(shell.Command, ...string)) {
-	reg(e.cmdPasswd, "/usr/bin/passwd")
+	reg(unixcmd.SolarisPasswd(e.typedPasswd), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/export/home", DefaultShell: "/usr/bin/bash",
 		DefaultGroup: "staff", HashPrefix: "$5$", ShadowGroup: "sys", GroupPasswd: "", MinUID: 1001,
