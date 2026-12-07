@@ -5,12 +5,28 @@
   <div>
     <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
     <p class="muted">
-      {{with dignityScore $s.PersonalityDignity}}<b>{{.}}</b> dignity{{end}}{{with dignityQuip $s.PersonalityDignity}} — {{.}}{{end}}
-      {{if $s.SessionTitle}} · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a>{{end}}
-      · <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
+      {{if $s.SessionTitle}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a> · {{end}}
+      <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
     </p>
   </div>
 </section>
+
+{{with .Progress}}
+<section class="man" id="progress">
+  <h2>PROGRESS</h2>
+  <div>
+    <p><b>≥{{.Score}}/10</b> observed in the simulated honeypot</p>
+    <p class="muted">Lower bound based on recorded evidence. Other outcomes may be unconfirmed. Simulated results are not a real-world compromise.</p>
+    <details class="fold"><summary>How scoring works</summary><p class="muted">Login alone is 0. The first two distinct commands reported successful earn 1 point each. A verified SSH key write, another account's disabled interactive shell, a change to root, and a verified file removal each earn 1 point. A service verified as newly enabled earns 4 points. Points require recorded evidence; an attempted action alone does not earn points. Possible ransomware and environment checks are shown separately and do not add points.</p></details>
+    {{if .Awards}}<ul class="notes">{{range .Awards}}<li>+{{.Points}} {{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}{{range .Samples}} · <a href="/file/{{.}}">file {{shortHash .}}</a>{{end}}</li>{{end}}</ul>{{end}}
+    {{if .Flags}}<p class="muted">Possible behaviors (model-assisted; not confirmed and may be incomplete):</p><ul class="notes">{{range .Flags}}<li>{{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}</li>{{end}}</ul>{{else if .FlagsAssessed}}<p class="muted">No behavior flags identified; the model review may be incomplete.</p>{{else}}<p class="muted">Behavior flags not assessed.</p>{{end}}
+    {{if .Unknown}}<p class="muted">Unconfirmed: {{join .Unknown ", "}}.</p>{{end}}
+    {{if .Evidence}}<details class="fold" open><summary>Supporting events</summary><ul class="notes">{{range .Evidence}}<li id="progress-evidence-{{.Number}}">event {{.Number}}: <code>{{cleanLine .Input}}</code>{{if .Status}} <span class="muted">({{.Status}})</span>{{end}}</li>{{end}}</ul></details>{{end}}
+  </div>
+</section>
+{{else}}
+<section class="man" id="progress"><h2>PROGRESS</h2><p class="muted">Not assessed.</p></section>
+{{end}}
 
 {{if $s.PersonalityRoast}}
 <section class="man">

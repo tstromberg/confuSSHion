@@ -1,0 +1,3 @@
+NAME    SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT
+tank   74.5T  56.7T  17.9T        -         -    14%    76%  1.00x    ONLINE  -
+zroot  3.62T  3.11T   525G        -         -    60%    85%  1.00x    ONLINE  -

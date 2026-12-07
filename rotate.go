@@ -31,8 +31,11 @@ const (
 var allPersonas = []string{
 	"macos", "rhapsody", "nextstep", "irix",
 	"solaris11",
+	"debian-amd64",
 	"debian-riscv",
 	"ubuntu-amd64",
+	"endeavouros",
+	"nixos",
 	"fedora",
 	"openeuler-loongarch",
 	"opensuse-leap",
@@ -42,6 +45,7 @@ var allPersonas = []string{
 	"openwrt",
 	"windows11",
 	"freebsd-amd64",
+	"freebsd-arm64",
 	"openbsd-arm64",
 	"netbsd-vax",
 	"haiku",
@@ -55,8 +59,46 @@ var allPersonas = []string{
 	"dragonflybsd",
 	"hurd",
 	"netlink-gpon",
+	"hisilicon-dvr",
 	"arcaos",
 	"wolfi",
+}
+
+// linuxPersonas is the Linux subset of allPersonas. GNU Hurd is omitted.
+// make rollout-linux deploys one of the distros that have a deploy target, then
+// --persona-pool=linux keeps later rotation inside this list.
+var linuxPersonas = []string{
+	"debian-amd64",
+	"debian-riscv",
+	"ubuntu-amd64",
+	"endeavouros",
+	"nixos",
+	"raspios",
+	"fedora",
+	"openeuler-loongarch",
+	"opensuse-leap",
+	"almalinux-ua",
+	"astra-linux",
+	"redstar",
+	"openwrt",
+	"netlink-gpon",
+	"hisilicon-dvr",
+	"wolfi",
+}
+
+func personasInPool(pool string) ([]string, error) {
+	switch pool {
+	case "", "all":
+		return allPersonas, nil
+	case "linux":
+		return linuxPersonas, nil
+	default:
+		return nil, fmt.Errorf("unknown persona pool %q (want all or linux)", pool)
+	}
+}
+
+func isLinuxPersona(name string) bool {
+	return slices.Contains(linuxPersonas, name)
 }
 
 // sshPersonaState holds the active OS persona and host keys for atomic
@@ -196,10 +238,16 @@ func canonicalPersona(dist string) string {
 
 	case "solaris11", "solaris":
 		return "solaris11"
+	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
+		return "debian-amd64"
 	case "debian-riscv", "debian-riscv64", "debianriscv":
 		return "debian-riscv"
 	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
 		return "ubuntu-amd64"
+	case "endeavouros", "endeavour", "eos", "galadriel", "arch", "archlinux":
+		return "endeavouros"
+	case "nixos", "nix", "minas-tirith", "minastirith":
+		return "nixos"
 	case "fedora", "fedora-amd64", "fedora42":
 		return "fedora"
 	case "openeuler-loongarch", "openeuler", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
@@ -216,8 +264,10 @@ func canonicalPersona(dist string) string {
 		return "openwrt"
 	case "windows11", "windows", "win11":
 		return "windows11"
-	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd", "freebsd-bilbo":
 		return "freebsd-amd64"
+	case "freebsd-arm64", "freebsd-smaug":
+		return "freebsd-arm64"
 	case "openbsd-arm64", "openbsd":
 		return "openbsd-arm64"
 	case "netbsd-vax", "netbsd", "vax":
@@ -244,6 +294,8 @@ func canonicalPersona(dist string) string {
 		return "hurd"
 	case "netlink-gpon", "netlink", "gpon":
 		return "netlink-gpon"
+	case "hisilicon-dvr", "hisilicon", "hilinux", "hi3520d", "dvr":
+		return "hisilicon-dvr"
 	case "arcaos", "os2", "os/2", "warp", "arcaos5":
 		return "arcaos"
 	case "wolfi", "wolfi-base", "chainguard":
@@ -257,12 +309,19 @@ func isValidPersona(name string) bool {
 	return slices.Contains(allPersonas, name)
 }
 
-func pickRandomPersona(exclude string) (string, error) {
-	candidates := make([]string, 0, len(allPersonas))
-	for _, p := range allPersonas {
+func pickRandomPersona(exclude, pool string) (string, error) {
+	source, err := personasInPool(pool)
+	if err != nil {
+		return "", err
+	}
+	candidates := make([]string, 0, len(source))
+	for _, p := range source {
 		if p != exclude {
 			candidates = append(candidates, p)
 		}
+	}
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("no personas available in pool %q", pool)
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(candidates))))
 	if err != nil {
@@ -312,9 +371,13 @@ func resolveStartupPersona(
 	ctx context.Context,
 	st *store.Store,
 	requestedDist string,
+	pool string,
 	rotateInterval time.Duration,
 	now time.Time,
 ) (dist string, rotatedAt time.Time, err error) {
+	if _, err = personasInPool(pool); err != nil {
+		return "", time.Time{}, err
+	}
 	var prev, prevConfigured string
 	if st != nil {
 		prev, _ = st.GetSyncState(ctx, "active_persona") //nolint:errcheck // best-effort startup lookup
@@ -348,7 +411,7 @@ func resolveStartupPersona(
 	// persisted persona, preserve it across reboots until rotateInterval elapses.
 	if prev != "" && isValidPersona(prev) && (rotateInterval > 0 || isRandom) {
 		if rotateInterval > 0 && !rotatedAt.IsZero() && now.Sub(rotatedAt) >= rotateInterval {
-			next, pickErr := pickRandomPersona(prev)
+			next, pickErr := pickRandomPersona(prev, pool)
 			if pickErr != nil {
 				return "", time.Time{}, pickErr
 			}
@@ -362,7 +425,7 @@ func resolveStartupPersona(
 	}
 
 	if isRandom {
-		chosen, pickErr := pickRandomPersona("")
+		chosen, pickErr := pickRandomPersona("", pool)
 		if pickErr != nil {
 			return "", time.Time{}, pickErr
 		}
@@ -397,6 +460,7 @@ type personaRotator struct {
 	closeCurrent func() error
 	baseKeyPath  string
 	current      string
+	pool         string
 	interval     time.Duration
 	closersMu    sync.Mutex
 }
@@ -434,8 +498,12 @@ func (r *personaRotator) run(ctx context.Context) {
 		if wait < 0 {
 			wait = 0
 		}
-		log.Printf("Native personality rotation active (current=%s, interval=%s, next in %s)",
-			r.current, r.interval, wait.Round(time.Second))
+		poolName := r.pool
+		if poolName == "" {
+			poolName = "all"
+		}
+		log.Printf("Native personality rotation active (current=%s, interval=%s, pool=%s, next in %s)",
+			r.current, r.interval, poolName, wait.Round(time.Second))
 
 		timer := time.NewTimer(wait)
 		select {
@@ -459,7 +527,7 @@ func (r *personaRotator) run(ctx context.Context) {
 }
 
 func (r *personaRotator) rotateOnce(ctx context.Context) error {
-	nextDist, err := pickRandomPersona(r.current)
+	nextDist, err := pickRandomPersona(r.current, r.pool)
 	if err != nil {
 		return err
 	}

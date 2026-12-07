@@ -69,3 +69,49 @@ func TestDistinctiveCommandsUseGlobalFrequencyAndLatestOrder(t *testing.T) {
 		t.Fatalf("ranking changed on a one-item page: %v, %v", limited, err)
 	}
 }
+
+func TestDistinctiveCommandsIncludeActionEvenWhenCommon(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Truncate(time.Second)
+	var firstID string
+	for i, commands := range [][]string{
+		{"uname -a", "echo key >> ~/.ssh/authorized_keys", "pwd", "whoami"},
+		{"echo key >> ~/.ssh/authorized_keys", "hostname"},
+	} {
+		id := []string{"action-a", "action-b"}[i]
+		bundle := &ingest.SessionBundle{SID: id, Sensor: id, User: "root", AuthMethod: "password", RemoteIP: id, StartTime: now.Add(time.Duration(i) * time.Minute), EndTime: now.Add(time.Duration(i)*time.Minute + time.Second)}
+		for j, command := range commands {
+			bundle.Events = append(bundle.Events, ingest.Event{Kind: "cmd", Input: command, TS: now.Add(time.Duration(j) * time.Millisecond)})
+		}
+		sid, _, err := st.IngestSession(ctx, bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			firstID = sid
+		}
+	}
+	session, err := st.GetSession(ctx, firstID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bots, err := st.ListPersonalitiesPage(ctx, "newest", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bot := range bots {
+		if bot.Hash == session.PersonalityHash {
+			want := []string{"uname -a", "echo key >> ~/.ssh/authorized_keys", "pwd"}
+			if !slices.Equal(bot.DistinctiveCommands, want) {
+				t.Fatalf("selected %v, want %v", bot.DistinctiveCommands, want)
+			}
+			return
+		}
+	}
+	t.Fatal("personality missing")
+}

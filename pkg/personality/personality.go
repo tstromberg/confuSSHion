@@ -37,18 +37,28 @@ func New(nc NodeConfig) Personality {
 		return &AstraLinux{NodeConfig: nc}
 	case "beos", "haiku":
 		return &BeOS{NodeConfig: nc}
+	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
+		return &Debian{NodeConfig: nc}
+	case "debian-riscv", "debian-riscv64", "debianriscv":
+		return &DebianRISCV{NodeConfig: nc}
 	case "dragonflybsd", "dragonfly", "dfly", "dflybsd", "dragonfly-bsd":
 		return &DragonFlyBSD{NodeConfig: nc}
+	case "endeavouros", "endeavour", "eos", "galadriel", "arch", "archlinux":
+		return &EndeavourOS{NodeConfig: nc}
 	case "fedora":
 		return &Fedora{NodeConfig: nc}
-	case "freebsd", "freebsd-amd64":
+	case "freebsd", "freebsd-amd64", "freebsd-bilbo", "freebsd-arm64", "freebsd-smaug":
 		return &FreeBSD{NodeConfig: nc}
 	case "gentoo":
 		return &Gentoo{NodeConfig: nc}
 	case "hpux":
 		return &HPUX{NodeConfig: nc}
+	case "hisilicon-dvr", "hisilicon", "hilinux", "hi3520d", "dvr":
+		return &HiSiliconDVR{NodeConfig: nc}
 	case "hurd", "hurdos", "gnu-hurd", "gnu":
 		return &Hurd{NodeConfig: nc}
+	case "inferno", "inferno-os", "lucent", "styx":
+		return &Inferno{NodeConfig: nc}
 	case "macos", "mac", "osx", "darwin":
 		return &Workstation{NodeConfig: nc, Kind: "macos"}
 	case "rhapsody", "rhapsodyos", "rhapsody-dr2":
@@ -59,6 +69,10 @@ func New(nc NodeConfig) Personality {
 		return &NeXTStep{NodeConfig: nc}
 	case "netbsd", "netbsd-vax":
 		return &NetBSD{NodeConfig: nc}
+	case "netlink-gpon", "netlink", "gpon":
+		return &NetlinkGPON{NodeConfig: nc}
+	case "nixos", "nix", "minas-tirith", "minastirith":
+		return &NixOS{NodeConfig: nc}
 	case "openbsd", "openbsd-arm64":
 		return &OpenBSD{NodeConfig: nc}
 	case "openeuler", "openeuler-loongarch", "openeuler-loongarch64", "openeuler-loong64", "loongson", "loongarch", "loongarch64", "euler":
@@ -67,6 +81,10 @@ func New(nc NodeConfig) Personality {
 		return &OpenSUSE{NodeConfig: nc}
 	case "openvms":
 		return &OpenVMS{NodeConfig: nc}
+	case "openwrt", "openwrt-mipsel", "openwrt-mips":
+		return &OpenWrt{NodeConfig: nc}
+	case "plan9", "9front":
+		return &Plan9{NodeConfig: nc}
 	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
 		return &Raspios{NodeConfig: nc}
 	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":

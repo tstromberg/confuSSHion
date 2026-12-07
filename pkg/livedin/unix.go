@@ -378,3 +378,53 @@ func (s *seeder) seedHurd() {
 	))
 	s.seedTmpDebris("root")
 }
+
+func (s *seeder) seedMacOS() {
+	s.prependOrPut("/private/var/root/.zsh_history", "root", "wheel", 0o600, epochToday, strings.Join([]string{
+		"sw_vers",
+		"launchctl list | grep ssh",
+		"df -h",
+		"pmset -g",
+	}, "\n")+"\n")
+	s.prependOrPut("/Users/mara/.zsh_history", "mara", "staff", 0o600, epochRecent, strings.Join([]string{
+		"ls -la ~/bin",
+		"tail -n 20 /tmp/archive-scan.log",
+		"diskutil list",
+		"exit",
+	}, "\n")+"\n")
+	s.putFile("/Users/mara/Desktop/studio-checklist.txt", "mara", "staff", 0o644, epochMaint,
+		"1. Check Time Machine snapshot on studio-nas\n2. Verify archive-scan.sh completed cleanly\n")
+	s.putFile("/private/var/log/system.log", "root", "wheel", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "mara"))
+	s.putFile("/private/tmp/archive-scan.log", "mara", "staff", 0o644, epochRecent,
+		"archive-scan: verified 412 reels (0 checksum mismatches)\n")
+}
+
+func (s *seeder) seedRhapsody() {
+	s.putFile("/private/var/root/.cshrc", "root", "wheel", 0o644, epochInstall,
+		"set path = (/sbin /usr/sbin /bin /usr/bin /usr/local/bin)\n")
+	s.prependOrPut("/Users/mara/.history", "mara", "wheel", 0o600, epochRecent,
+		"uname -a\nnidump passwd .\nps aux\n")
+	s.putFile("/Users/mara/Documents/yellowbox-notes.txt", "mara", "wheel", 0o644, epochMaint,
+		"Rhapsody DR2 build checklist: check NetInfo local domain and OpenSSH 2.x host key.\n")
+	s.putFile("/private/var/log/system.log", "root", "wheel", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "mara"))
+}
+
+func (s *seeder) seedNeXTStep() {
+	s.prependOrPut("/Users/mara/.history", "mara", "wheel", 0o600, epochRecent,
+		"hostinfo\nnidump hosts .\nps aux\n")
+	s.putFile("/Users/mara/README.txt", "mara", "wheel", 0o644, epochMaint,
+		"NeXTstation Turbo (MC68040): NetInfo backup stored on optical cartridge #3.\n")
+	s.putFile("/usr/adm/messages", "root", "wheel", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "mara"))
+	s.putFile("/private/tmp/npd.log", "root", "wheel", 0o644, epochRecent,
+		"npd: LaserPrinter queue idle\n")
+}
+
+func (s *seeder) seedIRIX() {
+	s.putFile("/usr/people/mara/.cshrc", "mara", "users", 0o644, epochInstall,
+		"setenv PATH /usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:/usr/freeware/bin\n")
+	s.putFile("/usr/people/mara/render-notes.txt", "mara", "users", 0o644, epochMaint,
+		"O2 R5000SC (IP32): /shots XFS partition checked; Maya batch queue paused overnight.\n")
+	s.putFile("/var/adm/SYSLOG", "root", "sys", 0o640, epochToday, s.buildSSHNoiseLines(false, "sshd", "mara"))
+	s.putFile("/usr/tmp/xfs_check.log", "root", "sys", 0o644, epochRecent,
+		"xfs_check: /dev/dsk/dks0d2s0 clean\n")
+}

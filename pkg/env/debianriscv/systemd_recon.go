@@ -16,13 +16,18 @@ import (
 
 // HostIdentity holds distro-accurate metadata rendered by systemd's hostnamectl(1).
 type HostIdentity struct {
-	Hostname     string
-	OSPrettyName string
-	Kernel       string
-	Arch         string
-	Chassis      string
-	Vendor       string
-	Model        string
+	Hostname        string
+	OSPrettyName    string
+	Kernel          string
+	Arch            string
+	Chassis         string
+	Vendor          string
+	Model           string
+	HardwareSKU     string
+	HardwareVersion string
+	FirmwareVersion string
+	FirmwareDate    string
+	FirmwareAge     string
 }
 
 // NewHostnamectlCmd returns a systemd hostnamectl(1) handler tailored to id.
@@ -54,6 +59,21 @@ func NewHostnamectlCmd(id HostIdentity) shell.Command {
 		}
 		if id.Model != "" {
 			p.Printf("  Hardware Model: %s\n", id.Model)
+		}
+		if id.HardwareSKU != "" {
+			p.Printf("    Hardware SKU: %s\n", id.HardwareSKU)
+		}
+		if id.HardwareVersion != "" {
+			p.Printf("Hardware Version: %s\n", id.HardwareVersion)
+		}
+		if id.FirmwareVersion != "" {
+			p.Printf("Firmware Version: %s\n", id.FirmwareVersion)
+		}
+		if id.FirmwareDate != "" {
+			p.Printf("   Firmware Date: %s\n", id.FirmwareDate)
+		}
+		if id.FirmwareAge != "" {
+			p.Printf("    Firmware Age: %s\n", id.FirmwareAge)
 		}
 		return 0
 	}
@@ -87,9 +107,26 @@ func CmdLoginctl(_ context.Context, p *shell.Proc) int {
 	if user != "root" {
 		uid = 1000
 	}
-	if slices.Contains(p.Args[1:], "list-users") {
-		p.Printf(" UID USER   LINGER STATE\n%4d %-6s no     active\n\n1 users listed.\n", uid, user)
-		return 0
+	for _, arg := range p.Args[1:] {
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		switch arg {
+		case "list-users":
+			p.Printf(" UID USER   LINGER STATE\n%4d %-6s no     active\n\n1 users listed.\n", uid, user)
+			return 0
+		case "enable-linger", "disable-linger":
+			if user != "root" {
+				p.Errorf("Could not enable linger: Interactive authentication required.")
+				return 1
+			}
+			return 0
+		case "show-user":
+			p.Printf("UID=%d\nGID=%d\nName=%s\nState=active\nLinger=no\n", uid, uid, user)
+			return 0
+		default:
+		}
+		break
 	}
 	p.Printf("SESSION  UID USER   SEAT TTY   STATE  IDLE SINCE\n")
 	p.Printf("      1 %4d %-6s -    pts/0 active no   -\n\n1 sessions listed.\n", uid, user)

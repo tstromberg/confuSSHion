@@ -14,6 +14,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/uchttpd"
@@ -402,6 +403,74 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putExec("/usr/bin/himm", 32768)
 
 	busybox.SeedSymlinks(nodes, now, hiSiliconBinApplets, hiSiliconSbinApplets)
+	e.populateLinuxFS(nodes, now, armELF)
+}
+
+func (e *Env) populateLinuxFS(nodes map[string]*vfs.Node, now time.Time, armELF []byte) {
+	// Linux 3.0.8 used 16436 MTU on loopback (bumped to 65536 in 3.7).
+	for _, d := range []string{"/sys/class", "/sys/class/net", "/sys/class/net/lo"} {
+		if nodes[d] == nil {
+			nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now, Size: 512}
+		}
+	}
+	nodes["/sys/class/net/lo/mtu"] = &vfs.Node{Mode: 0o444, Owner: "root", Group: "root", MTime: now, Data: []byte("16436\n"), Size: 6}
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		CPUCores:      1,
+		ELFHeader:     armELF,
+		InitComm:      "init",
+		InitCmdline:   "init\x00",
+		InitExe:       "/bin/busybox",
+		SelfComm:      "sh",
+		SelfCmdline:   "-sh\x00",
+		SelfExe:       "/bin/busybox",
+		SelfPID:       1200,
+		SelfPPID:      218,
+		LibcPath:      "/lib/libuClibc-0.9.33.2.so",
+		Bits:          32,
+		DmesgRestrict: "0",
+		IPForward:     "0",
+		PIDMax:        "32768",
+		Somaxconn:     "128",
+		FileMax:       "6553",
+		Filesystems: "nodev\tsysfs\nnodev\trootfs\nnodev\tbdev\nnodev\tproc\nnodev\ttmpfs\n" +
+			"nodev\tdevpts\n\text3\n\tsquashfs\n\tjffs2\n",
+		Partitions: "major minor  #blocks  name\n\n" +
+			"  31        0        256 mtdblock0\n" +
+			"  31        1       2560 mtdblock1\n" +
+			"  31        2       4096 mtdblock2\n" +
+			"  31        3       5120 mtdblock3\n" +
+			"  31        4       3072 mtdblock4\n" +
+			"  31        5       1280 mtdblock5\n" +
+			"   8        0  976762584 sda\n" +
+			"   8        1  976760832 sda1\n",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "eth0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: "255.255.255.0",
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 100,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+			{Port: 23, UID: 0},
+			{Port: 80, UID: 0},
+			{Port: 554, UID: 0},
+			{Port: 34567, UID: 0},
+		},
+		BlockDevices: []linuxfs.BlockDevice{
+			{Name: "mtdblock0", Size: 512, Rotational: 0},
+			{Name: "mtdblock1", Size: 5120, Rotational: 0},
+			{Name: "mtdblock2", Size: 8192, Rotational: 0},
+			{Name: "mtdblock3", Size: 10240, Rotational: 0},
+			{Name: "mtdblock4", Size: 6144, Rotational: 0},
+			{Name: "mtdblock5", Size: 2560, Rotational: 0},
+			{Name: "sda", Size: 1953525168, Rotational: 1, Model: "WDC WD10PURX-64E"},
+		},
+	})
 }
 
 func (e *Env) busyboxConfig() *busybox.Config {

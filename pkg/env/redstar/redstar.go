@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -314,13 +315,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			putFile(p, body)
 		}
 	}
-	stub := []byte("\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00")
+	stub := linuxfs.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.ET_EXEC, elf.EM_386)
 	// Real Red Star OS 3.0 Server ISO build date (2013-11-05) so synthesized
 	// system binaries and symlinks blend in with real ISO timestamps.
 	buildTime := time.Date(2013, 11, 5, 9, 38, 33, 0, time.UTC)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: buildTime, Source: bytes.NewReader(stub), Size: rhel6BinarySize(p)}
+			sz := rhel6BinarySize(p)
+			nodes[p] = &vfs.Node{
+				Mode: 0o755, Owner: "root", Group: "root", MTime: buildTime,
+				Source: &linuxfs.PaddedReader{Header: stub, Size: sz}, Size: sz,
+			}
 		}
 	}
 
@@ -425,7 +430,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"df", "du", "mount", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
+		"readlink", "basename", "dirname", "seq", "file", "strings",
+		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "unzip", "chattr", "lsattr",
 		"yum", "rpm", "psql", "ntpstat", "python", "python2", "python2.6",
 		"ss", "netstat", "ping", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
@@ -727,6 +733,46 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 	putFile("/proc/sys/kernel/dmesg_restrict", "0\n", 0o644) // EL6 lets anyone read the kernel log
+
+	// Linux 2.6.32 used 16436 MTU on loopback.
+	nodes["/sys/class/net/lo"] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: now, Size: 4096}
+	putFile("/sys/class/net/lo/mtu", "16436\n", 0o444)
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		CPUCores:      cpuLogicalCPUs,
+		ELFHeader:     linuxfs.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.ET_EXEC, elf.EM_386),
+		InitComm:      "init",
+		InitCmdline:   "/sbin/init\x00",
+		InitExe:       "/sbin/init",
+		InitCgroup:    "1:cpu:/",
+		SelfComm:      "bash",
+		SelfCmdline:   "bash\x00",
+		SelfExe:       "/bin/bash",
+		SelfPID:       1200,
+		SelfPPID:      612,
+		SelfCgroup:    "1:cpu:/",
+		LibcPath:      "/lib/libc-2.12.so",
+		Bits:          32,
+		DmesgRestrict: "0",
+		IPForward:     "0",
+		PIDMax:        "32768",
+		Somaxconn:     "128",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "eth0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask,
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 1000,
+			},
+			{Name: "eth1", MAC: secondMAC, OperState: "down", MTU: 1500},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+		},
+		CgroupV2: false,
+	})
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {

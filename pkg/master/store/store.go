@@ -126,6 +126,15 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_pass ON sessions(password, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(personality_hash, start_time DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_score ON sessions(comedy_score DESC, start_time DESC);
+CREATE TABLE IF NOT EXISTS session_progress (
+	session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+	revision TEXT NOT NULL,
+	status TEXT NOT NULL,
+	score INTEGER,
+	report TEXT NOT NULL DEFAULT '',
+	attempts INTEGER NOT NULL DEFAULT 0,
+	next_retry INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_sessions_super ON sessions(
 	sensor, env, hostname, remote_ip, user, auth_user, auth_method, password, public_key, end_time DESC
 );
@@ -515,8 +524,11 @@ type Personality struct {
 	DroppedFiles        []PersonalityFile
 	DistinctiveCommands []string
 	Protocols           []string
+	ProgressScore       *int
+	ProgressSessionID   string
 	TotalDurationMS     int64
 	Sightings           int
+	RecentSightings     int
 	UniqueIPs           int
 	TotalCommands       int
 	TotalErrors         int

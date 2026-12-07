@@ -69,6 +69,10 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedUbuntu()
 	case "fedora":
 		s.seedFedora()
+	case "endeavouros":
+		s.seedEndeavourOS()
+	case "nixos":
+		s.seedNixOS()
 	case "openeuler-loongarch":
 		s.seedOpenEuler()
 	case "opensuse-leap":
@@ -79,9 +83,11 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedAstraLinux()
 	case "redstar":
 		s.seedRedStar()
+	case "debian-amd64":
+		s.seedDebianAmd64()
 	case "debian-riscv":
 		s.seedDebianRISCV()
-	case "freebsd-amd64":
+	case "freebsd-amd64", "freebsd-arm64":
 		s.seedFreeBSD()
 	case "openbsd-arm64":
 		s.seedOpenBSD()
@@ -119,6 +125,16 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedHurd()
 	case "arcaos":
 		s.seedArcaOS()
+	case "wolfi":
+		s.seedWolfi()
+	case "macos":
+		s.seedMacOS()
+	case "rhapsody":
+		s.seedRhapsody()
+	case "nextstep":
+		s.seedNeXTStep()
+	case "irix":
+		s.seedIRIX()
 	default:
 		return info.Base
 	}

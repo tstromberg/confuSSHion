@@ -32,6 +32,7 @@ ISO_URL="${ISO_URL:-}"
 NTFY_TOPIC="${NTFY_TOPIC:-}"
 SUDO="${SUDO:-}"
 ROTATE="${ROTATE:-0}"
+PERSONA_POOL="${PERSONA_POOL:-}"
 
 die() {
     printf 'error: %s\n' "$*" >&2
@@ -51,8 +52,14 @@ case "${PERSONA}" in
         ;;
     freebsd-amd64)
         BASE_SUBDIR="${BASE_SUBDIR:-freebsd-amd64}"
-        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-beastie-01}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-bilbo}"
         PERSONA_DESC="FreeBSD 15.1 amd64"
+        HAS_BASE_IMAGE=1
+        ;;
+    freebsd-arm64)
+        BASE_SUBDIR="${BASE_SUBDIR:-freebsd-arm64}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-smaug}"
+        PERSONA_DESC="FreeBSD 15.1 arm64"
         HAS_BASE_IMAGE=1
         ;;
     openbsd-arm64)
@@ -61,6 +68,12 @@ case "${PERSONA}" in
         PERSONA_DESC="OpenBSD 8.0 arm64"
         HAS_BASE_IMAGE=1
         SUPPORTS_TELNET=0
+        ;;
+    debian-amd64)
+        BASE_SUBDIR="${BASE_SUBDIR:-debian-amd64}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-gandalf}"
+        PERSONA_DESC="Debian GNU/Linux forky/sid x86_64"
+        HAS_BASE_IMAGE=0
         ;;
     debian-riscv)
         BASE_SUBDIR="${BASE_SUBDIR:-debian-riscv}"
@@ -79,6 +92,12 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-ml-node-01}"
         PERSONA_DESC="Ubuntu 24.04.5 LTS amd64"
         HAS_BASE_IMAGE=1
+        ;;
+    endeavouros)
+        BASE_SUBDIR="${BASE_SUBDIR:-endeavouros}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-galadriel}"
+        PERSONA_DESC="EndeavourOS Linux x86_64 (RTX PRO 6000)"
+        HAS_BASE_IMAGE=0
         ;;
     openwrt)
         BASE_SUBDIR="${BASE_SUBDIR:-openwrt}"
@@ -227,9 +246,22 @@ case "${PERSONA}" in
         ;;
     netlink-gpon)
         BASE_SUBDIR="${BASE_SUBDIR:-netlink-gpon}"
-        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-GPON}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-GPON-ONU}"
         PERSONA_DESC="Netlink GPON Router"
         HAS_BASE_IMAGE=0
+        ;;
+    hisilicon-dvr)
+        BASE_SUBDIR="${BASE_SUBDIR:-hisilicon-dvr}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-hi3520d}"
+        PERSONA_DESC="HiLinux (HiSilicon Hi3520D ARMv7 DVR)"
+        HAS_BASE_IMAGE=0
+        ;;
+    wolfi)
+        BASE_SUBDIR="${BASE_SUBDIR:-wolfi}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-runner}"
+        PERSONA_DESC="Wolfi x86_64"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
         ;;
     random)
         BASE_SUBDIR="${BASE_SUBDIR:-random}"
@@ -238,7 +270,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-riscv, ubuntu-amd64, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, windows11, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -303,6 +335,15 @@ if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] 
     # Let each rotated persona use its authentic OS default hostname unless overridden.
     PERSONA_HOSTNAME=""
 fi
+case "${PERSONA_POOL}" in
+    ""|all) PERSONA_POOL="" ;;
+    linux) ;;
+    *) die "PERSONA_POOL must be empty, all, or linux (got '${PERSONA_POOL}')" ;;
+esac
+ROTATE_SCOPE=""
+if [ "${PERSONA_POOL}" = "linux" ]; then
+    ROTATE_SCOPE=" (Linux distros only)"
+fi
 
 # Declarative honeypot service-port registry.
 # Adding a new honeypot service port (e.g. FTP 21, SMTP 25, MySQL 3306) only
@@ -366,7 +407,7 @@ RESOLVED_WEB_TLS_PORT="${LAST_REGISTERED_PORT}"
 # it, or on all of them when rotation is enabled. PG_PORT overrides (0 disables).
 DEFAULT_PG_PORT=0
 case "${PERSONA}" in
-    ubuntu-amd64|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|windows11|random)
+    ubuntu-amd64|endeavouros|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|windows11|random)
         DEFAULT_PG_PORT=5432 ;;
     *) ;;
 esac
@@ -380,7 +421,10 @@ RESOLVED_PG_PORT="${LAST_REGISTERED_PORT}"
 # it, and is open on every persona when rotation is enabled. STYX_PORT
 # overrides (0 disables).
 DEFAULT_STYX_PORT=0
-if [ "${PERSONA}" = "inferno" ] || [ "${PERSONA}" = "random" ] || [ "${ROTATE_ENABLED}" = "1" ]; then
+# Inferno is the only Styx persona. A Linux-only rotation pool never reaches it.
+if [ "${PERSONA}" = "inferno" ] || [ "${PERSONA}" = "random" ]; then
+    DEFAULT_STYX_PORT=6666
+elif [ "${ROTATE_ENABLED}" = "1" ] && [ "${PERSONA_POOL}" != "linux" ]; then
     DEFAULT_STYX_PORT=6666
 fi
 register_service_port styx   --styx-port    STYX_PORT    "${STYX_PORT}"    "${DEFAULT_STYX_PORT}" 0
@@ -402,7 +446,7 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
             case "${PERSONA}" in
                 ubuntu-amd64|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|random)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                freebsd-amd64|openbsd-arm64|dragonflybsd|aix|windows11)
+                freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000 8080" ;;
@@ -576,6 +620,7 @@ BASE_SUBDIR=$(sh_quote "${BASE_SUBDIR}")
 PERSONA_NAME=$(sh_quote "${PERSONA}")
 HAS_BASE_IMAGE=$(sh_quote "${HAS_BASE_IMAGE}")
 ROTATE_VAL=$(sh_quote "${ROTATE}")
+PERSONA_POOL_VAL=$(sh_quote "${PERSONA_POOL}")
 EOF
 }
 
@@ -623,6 +668,10 @@ render_linux_units() {
         printf '# No local listening binds permitted.\n' >> "${bind_file}"
     fi
 
+    persona_pool_flag=""
+    if [ -n "${PERSONA_POOL}" ]; then
+        persona_pool_flag="--persona-pool=${PERSONA_POOL}"
+    fi
     sed \
         -e "s|__SERVICE_NAME__|${SERVICE_NAME}|g" \
         -e "s|__PERSONA__|${PERSONA}|g" \
@@ -632,6 +681,7 @@ render_linux_units() {
         -e "s|__BASE_FLAG__|${BASE_FLAG}|g" \
         -e "s|__READ_ONLY_BASE_LINE__|${READ_ONLY_BASE_LINE}|g" \
         -e "s|__ROTATE__|${ROTATE}|g" \
+        -e "s|__PERSONA_POOL_FLAG__|${persona_pool_flag}|g" \
         -e "s|__PORT_FLAGS__|${SERVICE_PORT_FLAGS}|g" \
         -e "s|__HOSTNAME__|${PERSONA_HOSTNAME}|g" \
         -e "s|__HTTP_HOST__|${HTTP_HOST}|g" \
@@ -1092,6 +1142,7 @@ load_rc_config "\$name"
 : "\${${rc_name}_cachedir:=/var/cache/confusshion}"
 : "\${${rc_name}_dist:=${PERSONA}}"
 : "\${${rc_name}_rotate:=${ROTATE}}"
+: "\${${rc_name}_persona_pool:=${PERSONA_POOL}}"
 : "\${${rc_name}_hostname:=${PERSONA_HOSTNAME}}"
 : "\${${rc_name}_listen:=${LISTEN}}"
 : "\${${rc_name}_port_flags:=${SERVICE_PORT_FLAGS}}"
@@ -1135,6 +1186,9 @@ ${rc_name}_start()
         --http-port="\$${rc_name}_http_port" \
         --canary-dir="/usr/local/etc/${SERVICE_NAME}/canaries"
 
+    if [ -n "\$${rc_name}_persona_pool" ]; then
+        set -- "\$@" --persona-pool="\$${rc_name}_persona_pool"
+    fi
     if [ -n "\$${rc_name}_port_flags" ]; then
         # shellcheck disable=SC2086
         set -- "\$@" \$${rc_name}_port_flags
@@ -1443,6 +1497,11 @@ install -o root -g wheel -m 0755 "${STAGE}/${SERVICE_NAME}.rc" "${RC_FILE}"
 sysrc "${RC_NAME}_enable=YES" >/dev/null
 sysrc "${RC_NAME}_dist=${PERSONA_NAME}" >/dev/null
 sysrc "${RC_NAME}_rotate=${ROTATE_VAL}" >/dev/null
+if [ -n "${PERSONA_POOL_VAL}" ]; then
+    sysrc "${RC_NAME}_persona_pool=${PERSONA_POOL_VAL}" >/dev/null
+else
+    sysrc -x "${RC_NAME}_persona_pool" >/dev/null 2>&1 || true
+fi
 sysrc "${RC_NAME}_port_flags=${SERVICE_PORT_FLAGS}" >/dev/null
 if [ "${HTTP_PORT_CHANGED}" = "1" ]; then
     sysrc "${RC_NAME}_http_port=0" >/dev/null
@@ -1543,13 +1602,13 @@ if [ "${is_remote}" -eq 1 ]; then
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) on %s (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+            printf '==> Rotation: native --rotate=%s%s (persists across reboots)\n' "${ROTATE}" "${ROTATE_SCOPE}"
         fi
         printf '==> Logs: ssh %s '\''tail -f /var/log/%s.log'\''\n' "${HOST}" "${SERVICE_NAME}"
     else
         printf '\n==> Deployed %s (%s.service) on %s (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${HOST}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+            printf '==> Rotation: native --rotate=%s%s (persists across reboots)\n' "${ROTATE}" "${ROTATE_SCOPE}"
         fi
         printf '==> Logs: ssh %s '\''journalctl -fu %s.service'\''\n' "${HOST}" "${SERVICE_NAME}"
     fi
@@ -1559,13 +1618,13 @@ else
     if [ "${TARGET_OS}" = "FreeBSD" ]; then
         printf '\n==> Deployed %s (rc.d/%s) locally (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+            printf '==> Rotation: native --rotate=%s%s (persists across reboots)\n' "${ROTATE}" "${ROTATE_SCOPE}"
         fi
         printf '==> Logs: tail -f /var/log/%s.log\n' "${SERVICE_NAME}"
     else
         printf '\n==> Deployed %s (%s.service) locally (%s)\n' "${PERSONA}" "${SERVICE_NAME}" "${ACTIVE_PORT_SPECS}"
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            printf '==> Rotation: native --rotate=%s (persists across reboots)\n' "${ROTATE}"
+            printf '==> Rotation: native --rotate=%s%s (persists across reboots)\n' "${ROTATE}" "${ROTATE_SCOPE}"
         fi
         printf '==> Logs: journalctl -fu %s.service\n' "${SERVICE_NAME}"
     fi

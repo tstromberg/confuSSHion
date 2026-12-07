@@ -214,6 +214,10 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
+	assessment, progressErr := s.store.GetSessionProgress(r.Context(), sess.ID)
+	if progressErr != nil {
+		klog.Warningf("session %s progress: %v", sess.ID, progressErr)
+	}
 
 	var others []*store.Session
 	if sess.PersonalityHash != "" {
@@ -234,6 +238,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		Others       []sessionCard
 		Term         termView
 		RejectedAuth int
+		Progress     *progressView
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:     bp,
@@ -243,6 +248,7 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		SSHRequests:  sshReqs,
 		Others:       s.cards(r.Context(), others),
 		RejectedAuth: rejectedAuth,
+		Progress:     makeProgressView(assessment, sess),
 	})
 }
 
@@ -498,7 +504,7 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sortBy := q.Get("sort")
 	if sortBy == "" {
-		sortBy = "sightings"
+		sortBy = "newest"
 	}
 	offset, _ := strconv.Atoi(q.Get("offset")) //nolint:errcheck // defaults to zero
 	offset = max(offset, 0)
@@ -550,6 +556,9 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		s.renderNotFound(w, r)
 		return
+	}
+	if err := s.store.PopulatePersonalityProgress(r.Context(), bot); err != nil {
+		klog.Warningf("bot %s progress: %v", hash, err)
 	}
 	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{PersonalityHash: hash, Dedupe: true, Limit: 40})
 	if err != nil {

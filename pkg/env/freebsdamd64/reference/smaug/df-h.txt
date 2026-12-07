@@ -1,0 +1,24 @@
+Filesystem                         Size    Used   Avail Capacity  Mounted on
+zroot/ROOT/default                 441G     31G    410G     7%    /
+devfs                              1.0K      0B    1.0K     0%    /dev
+tank                                15T    435G     14T     3%    /data
+zroot/home                         459G     49G    410G    11%    /home
+zroot/usr/src                      410G     96K    410G     0%    /usr/src
+zroot                              410G     96K    410G     0%    /zroot
+zroot/usr/ports                    410G     96K    410G     0%    /usr/ports
+zroot/var/mail                     410G    516K    410G     0%    /var/mail
+zroot/var/log                      417G    6.6G    410G     2%    /var/log
+zroot/var/audit                    410G     96K    410G     0%    /var/audit
+tank/samples/bad                    18T    3.3T     14T    18%    /data/samples/bad
+zroot/var/tmp                      414G    3.9G    410G     1%    /var/tmp
+tank/samples/inconclusive           15T     19G     14T     0%    /data/samples/inconclusive
+zroot/var/crash                    410G     96K    410G     0%    /var/crash
+zroot/tmp                          411G    915M    410G     0%    /tmp
+tank/samples/dual-use               15T     17G     14T     0%    /data/samples/dual-use
+tank/samples/review                 15T    729G     14T     5%    /data/samples/review
+tank/samples/good                   21T    6.6T     14T    31%    /data/samples/good
+tank/samples/other                  16T    1.4T     14T     9%    /data/samples/other
+zroot/home/t                       433G     23G    410G     5%    /home/t
+tank/samples/pending                59T     44T     14T    75%    /data/samples/pending
+zroot/hot                          3.2T    2.8T    361G    89%    /data/samples/incoming
+/dev/diskid/DISK-25278B800706p1    256M    1.6M    254M     1%    /boot/efi

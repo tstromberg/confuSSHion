@@ -1,0 +1,36 @@
+  pool: tank
+ state: ONLINE
+  scan: scrub repaired 0B in 6 days 05:57:36 with 0 errors on Sun Nov 29 20:50:15 2026
+  scan: resilvered (mirror-0) 22.7T in 2 days 00:43:29 with 0 errors on Mon Nov 23 14:52:39 2026
+  scan: resilvered (mirror-1) 22.7T in 2 days 00:40:51 with 0 errors on Mon Nov 23 14:50:29 2026
+config:
+
+	NAME                      STATE     READ WRITE CKSUM
+	tank                      ONLINE       0     0     0
+	  mirror-0                ONLINE       0     0     0
+	    diskid/DISK-ZAG2WJDT  ONLINE       0     0     0
+	    diskid/DISK-TEG4TPNZ  ONLINE       0     0     0
+	  mirror-1                ONLINE       0     0     0
+	    diskid/DISK-ZAG36LHT  ONLINE       0     0     0
+	    diskid/DISK-TEG4MB3Z  ONLINE       0     0     0
+	  mirror-3                ONLINE       0     0     0
+	    diskid/DISK-ZAG8SV3T  ONLINE       0     0     0
+	    diskid/DISK-ZAG2U1ET  ONLINE       0     0     0
+	special	
+	  mirror-2                ONLINE       0     0     0
+	    nda1                  ONLINE       0     0     0
+	    nda0                  ONLINE       0     0     0
+
+errors: No known data errors
+
+  pool: zroot
+ state: ONLINE
+config:
+
+	NAME                            STATE     READ WRITE CKSUM
+	zroot                           ONLINE       0     0     0
+	  mirror-0                      ONLINE       0     0     0
+	    diskid/DISK-25278B800706p3  ONLINE       0     0     0
+	    diskid/DISK-25390T801450p3  ONLINE       0     0     0
+
+errors: No known data errors

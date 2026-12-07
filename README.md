@@ -4,13 +4,16 @@ An SSH honeypot having an identity crisis.
 
 Watch live bots get lost in the sauce at **[bots.atomdrift.org](https://bots.atomdrift.org)**.
 
-## 19 Personalities, One Binary
+## 34+ Personalities, One Binary
 
-Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six are shameless, lovingly hand-crafted fabrications (patches welcome!):
+Many are parsed straight out of real upstream OS disk images in pure Go; the rest are lovingly hand-crafted fabrications (patches welcome!):
 
 - ☀️ **Solaris 11.2** (`solaris11`) — real SPARC ISO, `ksh93`
+- 🌀 **Debian forky/sid** (`debian-amd64`, `gandalf`) — x86_64 Threadripper 1950X, 125 GiB RAM, GeForce GTX 970 (`nouveau`), 25.5 TB OpenZFS `backup` pool, `zrepl`, `apt`/`dpkg`, `sudo`/`doas`
 - 🌀 **Debian 13** (`debian-riscv`) — real RISC-V rootfs, `bash`
 - 🐧 **Ubuntu 24.04** (`ubuntu-amd64`) — real rootfs + fake RTX 4090 bait
+- 🚀 **EndeavourOS** (`endeavouros`, `galadriel`) — Arch rolling x86_64 Threadripper 9980X (64C/128T), 251 GiB RAM, RTX PRO 6000 Blackwell (96 GiB) + vLLM, OpenZFS, PostgreSQL 18.7, `pacman`/`yay`, `opendoas`
+- ❄️ **NixOS 26.05 (Yarara)** (`nixos`, `minas-tirith`) — x86_64 Ryzen 9 9950X3D2 (16C/32T, 192 MiB L3), 249 GiB RAM, OpenZFS 14 TB KIOXIA NVMe + Optane pool, PostgreSQL 18.7, `nix`/`nixos-rebuild`, `zrepl`, `sudo`/`doas`
 - 🦊 **Fedora 42** (`fedora`) — real rootfs, `dnf`
 - 🐉 **openEuler 24.03 LTS** (`openeuler-loongarch`) — real LoongArch64 rootfs (Loongson-3C5000), `dnf`, `isula`
 - 🦎 **openSUSE Leap 15.6** (`opensuse-leap`) — real x86_64 rootfs (Nuremberg RZ2), `zypper`, `snapper`, Btrfs, AppArmor
@@ -18,7 +21,10 @@ Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six
 - 🛡️ **Astra Linux SE 1.7.5** (`astra-linux`) — Moscow M9 Smolensk edition, `apt`, PARSEC MAC/MIC (`pdp-id`, `astra-modeswitch`)
 - ⭐ **Red Star OS 3.0 Server** (`redstar`) — Kaesong KCC, Linux 2.6.32 i686, Juche calendar, `rtscan`/`opprc`/`rsbav`, Kwangmyong intranet
 - 📡 **OpenWrt 24.10** (`openwrt`) — real mipsel squashfs, `ash`
-- 😈 **FreeBSD 15.1** (`freebsd-amd64`) — real base sets, `sh`
+- 🐺 **Wolfi** (`wolfi`) — Chainguard glibc + BusyBox container runner (`apk`)
+- 📶 **Netlink GPON Router** (`netlink-gpon`) — Realtek MIPS Linux 3.18 ONU appliance
+- 📹 **HiSilicon Hi3520D DVR** (`hisilicon-dvr`) — HiLinux ARMv7 Linux 3.0.8 BusyBox + `uc-httpd` DVR appliance
+- 😈 **FreeBSD 15.1** (`freebsd-amd64`, `freebsd-arm64`) — AMD64 and ARM64 profiles based on bilbo and smaug, with simulated HTTP and PostgreSQL services
 - 🐡 **OpenBSD 8.0** (`openbsd-arm64`) — real sets, `ksh`, `doas`
 - 🔷 **NetBSD 10.1/vax** (`netbsd-vax`) — real VAX sets, `/netbsd`
 - 🍃 **Haiku R1/beta5** (`haiku`) — real BFS disk image, `bash`
@@ -33,6 +39,10 @@ Thirteen are parsed straight out of real upstream OS disk images in pure Go. Six
 - 🍓 **Raspberry Pi OS 12** (`raspios`) — 64-bit Bookworm on Raspberry Pi 5 (`aarch64`), `vcgencmd`, `raspi-config`, `pinctrl`, `i2cdetect`, Pi-hole Docker decoy
 - 🪰 **DragonFly BSD 6.4** (`dragonflybsd`) — `x86_64`, HAMMER2 (`hammer2 pfs-list`), DPorts `pkg`, `disklabel64`, `pf`
 - 🐃 **Debian GNU/Hurd 0.9** (`hurd`) — GNU Mach 1.8 microkernel (`i686-AT386`), Hurd translators (`showtrans`, `settrans`, `fsysopts`, `/servers/*`, `/hurd/*`), SysV init
+- 🍏 **macOS Monterey 12.7.6** (`macos`) — Intel Mac mini, `zsh`, `sw_vers`, `launchctl`, `diskutil`
+- 🟡 **Apple Rhapsody DR2** (`rhapsody`) — Yellow Box Intel workstation, `nidump`, `mach_init`
+- ⬛ **NeXTSTEP 3.3** (`nextstep`) — NeXTstation Turbo (MC68040), `hostinfo`, NetInfo
+- 🟣 **SGI IRIX 6.5.30f** (`irix`) — O2 R5000SC (IP32), `hinv`, `versions`, XFS
 
 ## Shenanigans
 
@@ -74,6 +84,11 @@ make deploy-plan9 HOST=my-box ROTATE=0
 
 # Re-roll immediately
 make deploy-random HOST=my-box
+
+# Re-roll one host, or the honeypot fleet, onto a Linux distro
+# (later rotation stays on Linux)
+make deploy-linux HOST=my-box
+make rollout-linux
 ```
 
 ## Flags

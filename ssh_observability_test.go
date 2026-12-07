@@ -687,7 +687,7 @@ func TestSSHExecBotCommandsEndToEnd(t *testing.T) {
 		{`lscpu | grep Model`, "Model name:           SiFive U74-MC\n", 0}, // piped: flat
 		{`lscpu | grep moo`, "", 1},
 		{`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`, "58G\n", 0},
-		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1035 4805 1 2027 6654\n", 0},
+		{`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, "7869 1215 4805 1 2027 6654\n", 0},
 		{`ls -lh $(which ls)`, "/usr/bin/ls", 0},
 		{`cat /proc/cpuinfo | grep model | grep name | wc -l`, "0\n", 0},
 		{"HISTFILE=/dev/null; set +o history 2>/dev/null; chpasswd 2>/dev/null <<'__GPW__'\nroot:NewPass123\n__GPW__\necho __RP_A__", "__RP_A__\n", 0},

@@ -745,6 +745,8 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
   display: flex; width: 16px; height: 16px; border-radius: 50%; background: var(--cb);
   align-items: center; justify-content: center; font: 400 11px/1 sans-serif;
 }
+[data-os-term="endeavouros"] { --bg: #131124; --pc: #6bc5ff; --cm: #f4f5fc; --out: #d5d2eb; --er: #ff7b9c; --tb: #1b1833; --cb: #322c57; --fbd: 1px solid #2a2448; --fz: 1.02; }
+[data-os-term="nixos"] { --bg: #0e1522; --pc: #7ebae4; --cm: #e8f1fa; --out: #cad8e8; --er: #ff7b9c; --tb: #162133; --cb: #2a3e5e; --fbd: 1px solid #243652; --fz: 1.02; }
 /* Ptyxis's GNOME palette (dark variant). */
 [data-os-term="fedora"] { --bg: #1d1d20; --pc: #cfcfcf; --cm: #cfcfcf; --out: #cfcfcf; --er: #cfcfcf; --tb: #2e2e32; --cb: #46464b; --fz: 1.02; }
 [data-os-term="debian"] { --bg: #fff; --pc: #000; --cm: #000; --out: #5e5c64; --er: #c01c28; --tb: #ebebeb; --tf: #2e3436; --cb: #d5d5d5; --fbd: 1px solid #c0bfbc; --fz: 1.02; }

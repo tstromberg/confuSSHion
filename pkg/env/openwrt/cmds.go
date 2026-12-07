@@ -111,7 +111,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdOpkg, "/bin/opkg", "/usr/bin/opkg")
 	reg(cmdIwinfo, "/usr/bin/iwinfo")
 	reg(e.cmdLogread, "/sbin/logread", "/usr/bin/logread")
-	reg(cmdUbus, "/bin/ubus", "/sbin/ubus")
+	reg(e.cmdUbus, "/bin/ubus", "/sbin/ubus")
 
 	// Networking & firewall.
 	reg(e.cmdIP, "/sbin/ip", "/usr/sbin/ip", "/bin/ip")
@@ -630,7 +630,7 @@ func (e *Env) cmdLogread(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdUbus(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdUbus(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 2 && p.Args[1] == "list" {
 		p.Printf("dhcp\ndhcp.ipv4leases\nfile\nlog\nluci\nnetwork\nnetwork.device\n" +
 			"network.interface\nnetwork.interface.lan\nnetwork.interface.wan\nservice\nsystem\nuci\n")
@@ -638,7 +638,7 @@ func cmdUbus(_ context.Context, p *shell.Proc) int {
 	}
 	p.Printf("{\n\t\"kernel\": \"%s\",\n\t\"hostname\": \"%s\",\n\t\"system\": \"%s\",\n"+
 		"\t\"release\": {\n\t\t\"distribution\": \"OpenWrt\",\n\t\t\"version\": \"%s\"\n\t}\n}\n",
-		kernelRelease, defaultHostname, cpuModelName, openwrtVersion)
+		kernelRelease, e.Config.Hostname, cpuModelName, openwrtVersion)
 	return 0
 }
 

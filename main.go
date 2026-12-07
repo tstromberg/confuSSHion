@@ -29,11 +29,14 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
+	"github.com/tstromberg/confuSSHion/pkg/env/endeavouros"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/irix"
@@ -41,6 +44,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/nextstep"
+	"github.com/tstromberg/confuSSHion/pkg/env/nixos"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
@@ -84,14 +88,20 @@ var (
 	distroFlag   = flag.String(
 		"dist",
 		"solaris11",
-		"Target distribution (solaris11, debian-riscv, ubuntu-amd64, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, "+
-			"astra-linux, redstar, openwrt, windows11, freebsd-amd64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, "+
-			"plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
+		"Target distribution (solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, nixos, raspios, fedora, "+
+			"openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, "+
+			"windows11, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
+			"hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",
 		0,
 		"Automatically rotate to a random OS personality on this interval, e.g. 80h (persisted across reboots; 0 disables)",
+	)
+	personaPoolFlag = flag.String(
+		"persona-pool",
+		"",
+		"Limit automatic rotation to a persona subset (all or linux; empty is all)",
 	)
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
@@ -276,6 +286,7 @@ func run() error {
 		shipper:     shipper,
 		baseKeyPath: baseKeyPath,
 		current:     activePersona,
+		pool:        *personaPoolFlag,
 		rotatedAt:   rotatedAt,
 		interval:    *rotateFlag,
 		loader:      loadRotationPersona,
@@ -401,7 +412,7 @@ type startupPersona struct {
 
 func initStartupPersona(ctx context.Context, st *store.Store) (startupPersona, error) {
 	now := time.Now().UTC()
-	activeDist, rotatedAt, err := resolveStartupPersona(ctx, st, *distroFlag, *rotateFlag, now)
+	activeDist, rotatedAt, err := resolveStartupPersona(ctx, st, *distroFlag, *personaPoolFlag, *rotateFlag, now)
 	if err != nil {
 		return startupPersona{}, err
 	}
@@ -655,6 +666,14 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
+	case "hisilicon-dvr", "hisilicon", "hilinux", "hi3520d", "dvr":
+		e, err := hisilicon.New(nil, hisilicon.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init hisilicon-dvr persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
 	case "astra-linux", "astra", "astralinux", "smolensk", "russia", "ru":
 		e, err := astralinux.New(nil, astralinux.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -691,6 +710,30 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := hurd.New(nil, hurd.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init hurd persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "endeavouros", "endeavour", "eos", "galadriel", "arch", "archlinux":
+		e, err := endeavouros.New(nil, endeavouros.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init endeavouros persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
+		e, err := debianamd64.New(nil, debianamd64.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init debian-amd64 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "nixos", "nix", "minas-tirith", "minastirith":
+		e, err := nixos.New(nil, nixos.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init nixos persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
@@ -755,8 +798,12 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		return e, nil
-	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
-		e, err := freebsdamd64.New(nodes, freebsdamd64.Config{Hostname: host, RoleDescription: role})
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd", "freebsd-bilbo", "freebsd-arm64", "freebsd-smaug":
+		reference := "bilbo"
+		if dist == "freebsd-arm64" || dist == "freebsd-smaug" {
+			reference = "smaug"
+		}
+		e, err := freebsdamd64.New(nodes, freebsdamd64.Config{Hostname: host, RoleDescription: role, ReferenceHost: reference})
 		if err != nil {
 			return nil, err
 		}

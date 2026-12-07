@@ -15,6 +15,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/macos"
+	"github.com/tstromberg/confuSSHion/pkg/env/nixos"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
 	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
@@ -68,6 +69,7 @@ func TestLinuxShellIdentity(t *testing.T) {
 		{"raspios", "GNU bash, version 5.2.15(1)-release (aarch64-unknown-linux-gnu)", "dash", must(raspios.New(nil, raspios.Config{}))},
 		{"hurd", "GNU bash, version 5.2.32(1)-release (i686-pc-gnu)", "dash", must(hurd.New(nil, hurd.Config{}))},
 		{"astralinux", "GNU bash, version 5.0.3(1)-release (x86_64-pc-linux-gnu)", "dash", must(astralinux.New(nil, astralinux.Config{}))},
+		{"nixos", "GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)", "bash", must(nixos.New(nil, nixos.Config{}))},
 	}
 	for _, tc := range personas {
 		t.Run(tc.name, func(t *testing.T) {

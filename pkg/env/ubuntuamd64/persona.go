@@ -2,6 +2,7 @@ package ubuntuamd64
 
 import (
 	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -71,6 +73,47 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateEtc(nodes, now)
 	e.populateUsersAndLogs(nodes, now)
 	e.populateCommandStubs(nodes, now)
+
+	amd64ELF := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		CPUCores:      cpuCores,
+		ELFHeader:     amd64ELF,
+		InitComm:      "systemd",
+		InitCmdline:   "/sbin/init\x00",
+		InitExe:       "/usr/lib/systemd/systemd",
+		InitCgroup:    "0::/init.scope",
+		SelfComm:      "bash",
+		SelfCmdline:   "bash\x00",
+		SelfExe:       "/usr/bin/bash",
+		SelfPID:       1200,
+		SelfPPID:      812,
+		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
+		LibcPath:      "/usr/lib/x86_64-linux-gnu/libc.so.6",
+		Bits:          64,
+		DmesgRestrict: "1",
+		IPForward:     "1",
+		MaxMapCount:   "262144",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask,
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 2500,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+			{Addr: "127.0.0.53", Port: 53, UID: 101},
+		},
+		CgroupV2: true,
+		DMI: map[string]string{
+			"bios_version":   "3.4",
+			"board_name":     "X12DPG-QT6",
+			"chassis_vendor": "Supermicro",
+		},
+	})
 }
 
 func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -368,10 +411,7 @@ func (e *Env) populateUsersAndLogs(nodes map[string]*vfs.Node, mtime time.Time) 
 }
 
 func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
-	amd64Stub := make([]byte, 64)
-	copy(amd64Stub, "\x7fELF\x02\x01\x01\x00")
-	amd64Stub[16] = 3  // ET_DYN
-	amd64Stub[18] = 62 // EM_X86_64
+	amd64Stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 
 	install := func(dir string, names []string) {
 		for _, name := range names {

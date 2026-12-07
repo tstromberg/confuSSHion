@@ -1,0 +1,6 @@
+   JID  IP Address      Hostname                      Path
+     1                  bots                          /usr/local/bastille/jails/bots/root
+     2                  build                         /usr/local/bastille/jails/build/root
+     3                  gauntlet                      /usr/local/bastille/jails/gauntlet/root
+     4                  prism                         /usr/local/bastille/jails/prism/root
+     5                  scan                          /usr/local/bastille/jails/scan/root

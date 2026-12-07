@@ -404,6 +404,10 @@ func (e *Env) cmdSystemctl(_ context.Context, proc *shell.Proc) int {
 	nowFlag := false
 	var pos []string
 	for _, arg := range proc.Args[1:] {
+		if arg == "--version" {
+			proc.Printf("systemd 257 (257.5-2)\n+PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK +BTF -XKBCOMMON +UTMP +SYSVINIT +LIBARCHIVE\n")
+			return 0
+		}
 		if arg == "--now" {
 			nowFlag = true
 			continue
@@ -438,6 +442,34 @@ func (e *Env) cmdSystemctl(_ context.Context, proc *shell.Proc) int {
 		return e.systemctlStatus(proc, pos[1:])
 	case "is-active":
 		return e.systemctlIsActive(proc, pos[1:])
+	case "is-enabled":
+		if len(pos) < 2 {
+			return 1
+		}
+		target := normalizeSystemdUnit(pos[1])
+		for _, u := range e.Units {
+			if u.Name == target {
+				proc.Printf("enabled\n")
+				return 0
+			}
+		}
+		if en, ok := proc.Sh.FS.Meta("systemctl:enabled:" + target); ok && en == "1" {
+			proc.Printf("enabled\n")
+			return 0
+		}
+		proc.Printf("disabled\n")
+		return 1
+	case "list-timers":
+		now := time.Now().In(env.LocalZone(proc))
+		proc.Printf("NEXT                         LEFT          LAST                         PASSED     UNIT                         ACTIVATES\n")
+		proc.Printf("%s  3h 12min left %s  20h ago   systemd-tmpfiles-clean.timer systemd-tmpfiles-clean.service\n",
+			now.Add(3*time.Hour+12*time.Minute).Format("Mon 2006-01-02 15:04:05 MST"),
+			now.Add(-20*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"))
+		proc.Printf("%s  8h left       %s  15h ago   logrotate.timer              logrotate.service\n",
+			now.Add(8*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"),
+			now.Add(-15*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"))
+		proc.Printf("\n2 timers listed.\nPass --all to see loaded but inactive timers, too.\n")
+		return 0
 	case "daemon-reload":
 		if proc.Sh.FS.User != "root" {
 			proc.Errorf("Failed to daemon-reload: Interactive authentication required.")
@@ -606,9 +638,17 @@ func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag 
 }
 
 func (e *Env) cmdDpkg(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--print-architecture") {
-		p.Printf("%s\n", e.Hardware.Arch)
-		return 0
+	for _, arg := range p.Args[1:] {
+		switch arg {
+		case "--print-architecture":
+			p.Printf("%s\n", e.Hardware.Arch)
+			return 0
+		case "--version":
+			p.Printf("Debian 'dpkg' package management program version 1.22.18 (%s).\n", e.Hardware.Arch)
+			p.Printf("This is free software; see the GNU General Public License version 2 or\nlater for copying conditions. There is NO warranty.\n")
+			return 0
+		default:
+		}
 	}
 	raw, err := p.Sh.FS.ReadFile("/var/lib/dpkg/status")
 	if err != nil {
@@ -647,13 +687,25 @@ func (e *Env) cmdDpkg(_ context.Context, p *shell.Proc) int {
 
 func (*Env) cmdApt(_ context.Context, p *shell.Proc) int {
 	sub := ""
+	simulate := false
 	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
+		switch arg {
+		case "-v", "--version":
+			p.Printf("apt 3.0.4 (riscv64)\n")
+			return 0
+		case "-s", "--simulate", "--just-print", "--dry-run":
+			simulate = true
+			continue
+		default:
+		}
+		if !strings.HasPrefix(arg, "-") && sub == "" {
 			sub = arg
-			break
 		}
 	}
 	switch sub {
+	case "list":
+		p.Printf("Listing...\nbase-files/testing,now 13.8+deb13u8 riscv64 [installed]\nbash/testing,now 5.2.37-2+b10 riscv64 [installed]\ncoreutils/testing,now 9.7-3 riscv64 [installed]\n")
+		return 0
 	case "update":
 		if p.Sh.FS.User != "root" {
 			p.Errorf("E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)")
@@ -665,6 +717,10 @@ func (*Env) cmdApt(_ context.Context, p *shell.Proc) int {
 		p.Printf("All packages are up to date.\n")
 		return 0
 	case "install", "upgrade", "dist-upgrade", "remove":
+		if simulate {
+			p.Printf("NOTE: This is only a simulation!\nReading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
+			return 0
+		}
 		if p.Sh.FS.User != "root" {
 			p.Errorf("E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)")
 			return 100

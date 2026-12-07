@@ -557,6 +557,9 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 	if err := s.loadDistinctiveCommands(ctx, out); err != nil {
 		return nil, err
 	}
+	if err := s.loadPersonalityProgress(ctx, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -572,15 +575,20 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, 
 		order = "best_score DESC, sightings DESC"
 	case "duration":
 		order = "total_duration_ms DESC"
+	case "recent":
+		order = "recent_sightings DESC, first_seen DESC"
 	default:
 	}
+	now := time.Now().UTC()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
 		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
 		       sightings, total_commands, total_errors, total_duration_ms,
-		       best_session_id, best_score
-		FROM personalities
-		ORDER BY `+order+`, hash ASC LIMIT ? OFFSET ?`, limit, offset)
+		       best_session_id, best_score,
+		       (SELECT COUNT(*) FROM sessions s WHERE s.personality_hash = p.hash
+		          AND s.start_time >= ? AND s.start_time <= ?) AS recent_sightings
+		FROM personalities p
+		ORDER BY `+order+`, hash ASC LIMIT ? OFFSET ?`, now.Add(-24*time.Hour).Unix(), now.Unix(), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list personalities: %w", err)
 	}
@@ -594,7 +602,7 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, 
 			&p.Hash, &p.CanonicalText, &p.Name, &p.LatinName, &p.Archetype, &p.Roast, &p.DignityScore,
 			&p.SignatureMove, &p.LLMStatus, &p.LLMOSCount, &p.LLMAttempts, &firstSec, &lastSec,
 			&p.Sightings, &p.TotalCommands, &p.TotalErrors, &p.TotalDurationMS,
-			&p.BestSessionID, &p.BestScore,
+			&p.BestSessionID, &p.BestScore, &p.RecentSightings,
 		)
 		if scanErr != nil {
 			return nil, scanErr

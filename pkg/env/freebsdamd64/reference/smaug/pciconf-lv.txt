@@ -1,0 +1,175 @@
+hostb0@pci2:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib1@pci2:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib2@pci2:0:3:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe103 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a2'
+    class      = bridge
+    subclass   = PCI-PCI
+igb0@pci2:1:0:0:	class=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1521 subvendor=0xffff subdevice=0x0000
+    vendor     = 'Intel Corporation'
+    device     = 'I350 Gigabit Network Connection'
+    class      = network
+    subclass   = ethernet
+igb1@pci2:1:0:1:	class=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1521 subvendor=0xffff subdevice=0x0000
+    vendor     = 'Intel Corporation'
+    device     = 'I350 Gigabit Network Connection'
+    class      = network
+    subclass   = ethernet
+nvme0@pci2:3:0:0:	class=0x010802 rev=0x00 hdr=0x00 vendor=0x15b7 device=0x5050 subvendor=0x15b7 subdevice=0x5050
+    vendor     = 'Sandisk Corp'
+    device     = 'WD PC SN8050S / WD_BLACK SN8100 NVMe SSD'
+    class      = mass storage
+    subclass   = NVM
+hostb1@pci3:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib4@pci3:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib5@pci3:0:3:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe103 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a2'
+    class      = bridge
+    subclass   = PCI-PCI
+mpr0@pci3:1:0:0:	class=0x010700 rev=0x02 hdr=0x00 vendor=0x1000 device=0x0097 subvendor=0x1000 subdevice=0x30e0
+    vendor     = 'Broadcom / LSI'
+    device     = 'SAS3008 PCI-Express Fusion-MPT SAS-3'
+    class      = mass storage
+    subclass   = SAS
+nvme1@pci3:2:0:0:	class=0x010802 rev=0x00 hdr=0x00 vendor=0x15b7 device=0x5050 subvendor=0x15b7 subdevice=0x5050
+    vendor     = 'Sandisk Corp'
+    device     = 'WD PC SN8050S / WD_BLACK SN8100 NVMe SSD'
+    class      = mass storage
+    subclass   = NVM
+hostb2@pci0:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib7@pci0:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+hostb3@pci1:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib9@pci1:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+hostb4@pci12:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib11@pci12:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+mpr1@pci12:1:0:0:	class=0x010700 rev=0x02 hdr=0x00 vendor=0x1000 device=0x0097 subvendor=0x1000 subdevice=0x30a0
+    vendor     = 'Broadcom / LSI'
+    device     = 'SAS3008 PCI-Express Fusion-MPT SAS-3'
+    class      = mass storage
+    subclass   = SAS
+hostb5@pci13:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib13@pci13:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+hostb6@pci4:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib15@pci4:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib17@pci4:0:2:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe102 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a1'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib18@pci4:0:3:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe103 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a2'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib19@pci4:0:4:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe104 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a3'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib16@pci4:1:0:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1a03 device=0x1150 subvendor=0x1a03 subdevice=0x1150
+    vendor     = 'ASPEED Technology, Inc.'
+    device     = 'AST1150 PCI-to-PCI Bridge'
+    class      = bridge
+    subclass   = PCI-PCI
+vgapci0@pci4:2:0:0:	class=0x030000 rev=0x41 hdr=0x00 vendor=0x1a03 device=0x2000 subvendor=0x1a03 subdevice=0x2000
+    vendor     = 'ASPEED Technology, Inc.'
+    device     = 'ASPEED Graphics Family'
+    class      = display
+    subclass   = VGA
+xhci0@pci4:3:0:0:	class=0x0c0330 rev=0x03 hdr=0x00 vendor=0x1912 device=0x0014 subvendor=0xffff subdevice=0xffff
+    vendor     = 'Renesas Electronics Corp.'
+    device     = 'uPD720201 USB 3.0 Host Controller'
+    class      = serial bus
+    subclass   = USB
+nvme2@pci4:4:0:0:	class=0x010802 rev=0x01 hdr=0x00 vendor=0x15b7 device=0x5030 subvendor=0x15b7 subdevice=0x5030
+    vendor     = 'Sandisk Corp'
+    device     = 'WD Black SN850X NVMe SSD'
+    class      = mass storage
+    subclass   = NVM
+nvme3@pci4:5:0:0:	class=0x010802 rev=0x01 hdr=0x00 vendor=0x15b7 device=0x5030 subvendor=0x15b7 subdevice=0x5030
+    vendor     = 'Sandisk Corp'
+    device     = 'WD Black SN850X NVMe SSD'
+    class      = mass storage
+    subclass   = NVM
+hostb7@pci5:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1def device=0xe100 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Complex A'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib21@pci5:0:1:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe101 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a0'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib22@pci5:0:3:0:	class=0x060400 rev=0x04 hdr=0x01 vendor=0x1def device=0xe103 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Ampere Computing, LLC'
+    device     = 'Altra PCI Express Root Port a2'
+    class      = bridge
+    subclass   = PCI-PCI
+ix0@pci5:2:0:0:	class=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1563 subvendor=0x8086 subdevice=0x0001
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller X550'
+    class      = network
+    subclass   = ethernet
+ix1@pci5:2:0:1:	class=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1563 subvendor=0x8086 subdevice=0x0001
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller X550'
+    class      = network
+    subclass   = ethernet

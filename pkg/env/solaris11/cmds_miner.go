@@ -15,15 +15,38 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
+// GPUProcess describes a resident GPU compute process shown in nvidia-smi.
+type GPUProcess struct {
+	Name   string
+	PID    int
+	MemMiB int
+}
+
 // GPUConfig describes a simulated NVIDIA GPU exposed by NewNvidiaSMICommand.
 type GPUConfig struct {
-	Name          string // e.g. "NVIDIA L4" or "NVIDIA GeForce RTX 4090"
-	UUID          string // e.g. "GPU-8a2c4f1e-9b0a-4d1c-9e42-3a6b5f81d204"
-	PCIID         string // e.g. "00000000:01:00.0"
-	DriverVersion string // e.g. "570.124.06"
-	CUDAVersion   string // e.g. "12.8"
-	MemoryMiB     int    // e.g. 24576
-	PowerCapW     int    // e.g. 72
+	Name           string // e.g. "NVIDIA L4" or "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+	UUID           string // e.g. "GPU-8a2c4f1e-9b0a-4d1c-9e42-3a6b5f81d204"
+	PCIID          string // e.g. "00000000:01:00.0"
+	PCIDeviceID    string // e.g. "0x2BB110DE"
+	DriverVersion  string // e.g. "570.124.06" or "620.73.04"
+	CUDAVersion    string // e.g. "12.8" or "13.5"
+	Architecture   string // e.g. "Blackwell", "Ada Lovelace"
+	VBIOSVersion   string // e.g. "98.02.81.00.07"
+	ComputeCap     string // e.g. "12.0", "8.9"
+	Serial         string // e.g. "1794725110078"
+	PState         string // e.g. "P1" (defaults to "P0")
+	MemoryMiB      int    // e.g. 97887
+	PowerCapW      int    // e.g. 500
+	FanPct         int    // >=0 shows "64%", <0 shows "N/A"
+	IdleTempC      int    // defaults to 34
+	IdlePowerW     int    // defaults to 14
+	IdleMemUsedMiB int    // defaults to 12
+	IdleUtilPct    int    // defaults to 0
+	IdleMemUtilPct int    // defaults to utilPct/2
+	IdleProcesses  []GPUProcess
+	PersistenceOn  bool
+	DisplayActive  bool
+	HasFan         bool
 }
 
 // NewNvidiaSMICommand returns a native nvidia-smi command handler that renders
@@ -50,6 +73,9 @@ func NewNvidiaSMICommand(cfg GPUConfig) shell.Command {
 	}
 	if cfg.PowerCapW <= 0 {
 		cfg.PowerCapW = 72
+	}
+	if cfg.PState == "" {
+		cfg.PState = "P0"
 	}
 	return func(_ context.Context, p *shell.Proc) int {
 		return runNvidiaSMI(p, cfg)
@@ -85,30 +111,53 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	jobs := proc.Sh.Jobs()
 	vprocs := shell.ListProcs(proc.Sh.FS)
 	type gpuProc struct {
-		cmd string
-		pid int
+		cmd    string
+		pid    int
+		memMiB int
 	}
 	seenPID := make(map[int]bool)
 	var active []gpuProc
+	for _, ip := range cfg.IdleProcesses {
+		seenPID[ip.PID] = true
+		active = append(active, gpuProc{pid: ip.PID, cmd: ip.Name, memMiB: ip.MemMiB})
+	}
+	var userJobs int
 	for _, vp := range vprocs {
-		seenPID[vp.PID] = true
-		active = append(active, gpuProc{pid: vp.PID, cmd: vp.Args})
+		if !seenPID[vp.PID] {
+			seenPID[vp.PID] = true
+			active = append(active, gpuProc{pid: vp.PID, cmd: vp.Args})
+			userJobs++
+		}
 	}
 	for _, job := range jobs {
 		if !seenPID[job.PID] {
+			seenPID[job.PID] = true
 			active = append(active, gpuProc{pid: job.PID, cmd: job.Cmd})
+			userJobs++
 		}
 	}
-	busy := len(active) > 0
-	utilPct := 0
-	memUsed := 12
-	tempC := 34
-	powerW := 14
-	if busy {
-		utilPct = 97
-		memUsed = max(cfg.MemoryMiB*3/4, 4096)
-		tempC = 68
-		powerW = max(cfg.PowerCapW-4, 40)
+	utilPct := cfg.IdleUtilPct
+	memUtilPct := cfg.IdleMemUtilPct
+	memUsed := cfg.IdleMemUsedMiB
+	if memUsed == 0 {
+		memUsed = 12
+	}
+	tempC := cfg.IdleTempC
+	if tempC == 0 {
+		tempC = 34
+	}
+	powerW := cfg.IdlePowerW
+	if powerW == 0 {
+		powerW = 14
+	}
+	if userJobs > 0 {
+		utilPct = max(utilPct, 97)
+		memUsed = max(memUsed, max(cfg.MemoryMiB*3/4, 4096))
+		tempC = max(tempC, 68)
+		powerW = max(powerW, max(cfg.PowerCapW-4, 40))
+	}
+	if memUtilPct == 0 && utilPct > 0 {
+		memUtilPct = utilPct / 2
 	}
 
 	if listOnly {
@@ -116,58 +165,116 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 		return 0
 	}
 	if queryFields != "" {
-		return printNvidiaQuery(proc, cfg, queryFields, formatSpec, utilPct, memUsed, tempC, powerW)
+		return printNvidiaQuery(proc, cfg, queryFields, formatSpec, utilPct, memUtilPct, memUsed, tempC, powerW)
 	}
+	isDriver600Plus := len(cfg.DriverVersion) > 0 && cfg.DriverVersion[0] >= '6'
 	if detailed {
-		proc.Printf("==============NVSMI LOG==============\n\n")
+		proc.Printf("\n==============NVSMI LOG==============\n\n")
 		proc.Printf("Timestamp                                 : %s\n", time.Now().UTC().Format(time.ANSIC))
 		proc.Printf("Driver Version                            : %s\n", cfg.DriverVersion)
-		proc.Printf("CUDA Version                              : %s\n\n", cfg.CUDAVersion)
-		proc.Printf("Attached GPUs                             : 1\n")
+		proc.Printf("CUDA Version                              : %s\n", cfg.CUDAVersion)
+		if isDriver600Plus {
+			proc.Printf("KMD Version                               : %s\n", cfg.DriverVersion)
+			proc.Printf("CUDA UMD Version                          : %s\n", cfg.CUDAVersion)
+		}
+		proc.Printf("\nAttached GPUs                             : 1\n")
 		proc.Printf("GPU %s\n", cfg.PCIID)
 		proc.Printf("    Product Name                          : %s\n", cfg.Name)
+		if cfg.Architecture != "" {
+			proc.Printf("    Product Architecture                  : %s\n", cfg.Architecture)
+		}
+		if cfg.PersistenceOn {
+			proc.Printf("    Persistence Mode                      : Enabled\n")
+		} else {
+			proc.Printf("    Persistence Mode                      : Disabled\n")
+		}
+		if cfg.Serial != "" {
+			proc.Printf("    Serial Number                         : %s\n", cfg.Serial)
+		}
 		proc.Printf("    GPU UUID                              : %s\n", cfg.UUID)
+		if cfg.VBIOSVersion != "" {
+			proc.Printf("    VBIOS Version                         : %s\n", cfg.VBIOSVersion)
+		}
+		if cfg.PCIDeviceID != "" {
+			proc.Printf("    PCI\n")
+			proc.Printf("        Device Id                         : %s\n", cfg.PCIDeviceID)
+			proc.Printf("        Bus Id                            : %s\n", cfg.PCIID)
+		}
 		proc.Printf("    FB Memory Usage\n")
 		proc.Printf("        Total                             : %d MiB\n", cfg.MemoryMiB)
 		proc.Printf("        Used                              : %d MiB\n", memUsed)
-		proc.Printf("        Free                              : %d MiB\n", cfg.MemoryMiB-memUsed)
+		proc.Printf("        Free                              : %d MiB\n", max(cfg.MemoryMiB-memUsed, 0))
 		proc.Printf("    Utilization\n")
 		proc.Printf("        Gpu                               : %d %%\n", utilPct)
+		proc.Printf("        Memory                            : %d %%\n", memUtilPct)
 		return 0
+	}
+
+	displayName := cfg.Name
+	if len(displayName) > 27 {
+		displayName = displayName[:24] + "..."
+	}
+	persist := "Off"
+	if cfg.PersistenceOn {
+		persist = "On "
+	}
+	dispA := "Off"
+	if cfg.DisplayActive {
+		dispA = " On"
+	}
+	fanStr := "N/A"
+	if cfg.HasFan {
+		fanStr = strconv.Itoa(cfg.FanPct) + "%"
+	}
+	eccVal := "0"
+	if isDriver600Plus {
+		eccVal = "Off"
 	}
 
 	proc.Printf("%s\n", time.Now().UTC().Format(time.ANSIC))
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
-	proc.Printf("| NVIDIA-SMI %-14s Driver Version: %-14s CUDA Version: %-14s |\n",
-		cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
-	proc.Printf("|-----------------------------------------+------------------------+----------------------+\n")
+	if isDriver600Plus {
+		proc.Printf("| NVIDIA-SMI %-14s         KMD Version: %-13s CUDA UMD Version: %-8s |\n",
+			cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
+	} else {
+		proc.Printf("| NVIDIA-SMI %-14s Driver Version: %-14s CUDA Version: %-14s |\n",
+			cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
+	}
+	proc.Printf("+-----------------------------------------+------------------------+----------------------+\n")
 	proc.Printf("| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n")
 	proc.Printf("| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n")
+	proc.Printf("|                                         |                        |               MIG M. |\n")
 	proc.Printf("|=========================================+========================+======================|\n")
-	proc.Printf("|   0  %-28s   Off | %s Off |                    0 |\n", cfg.Name, cfg.PCIID)
-	proc.Printf("| N/A   %2dC    P0             %3dW / %3dW |  %6dMiB / %6dMiB |     %3d%%      Default |\n",
-		tempC, powerW, cfg.PowerCapW, memUsed, cfg.MemoryMiB, utilPct)
+	proc.Printf("|   0  %-27s    %s |   %s %s |                  %3s |\n", displayName, persist, cfg.PCIID, dispA, eccVal)
+	proc.Printf("| %3s   %2dC    %-2s            %3dW /  %3dW | %7dMiB / %6dMiB |    %3d%%      Default |\n",
+		fanStr, tempC, cfg.PState, powerW, cfg.PowerCapW, memUsed, cfg.MemoryMiB, utilPct)
+	proc.Printf("|                                         |                        |                  N/A |\n")
 	proc.Printf("+-----------------------------------------+------------------------+----------------------+\n\n")
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
 	proc.Printf("| Processes:                                                                              |\n")
 	proc.Printf("|  GPU   GI   CI        PID   Type   Process name                              GPU Memory |\n")
+	proc.Printf("|        ID   ID                                                               Usage      |\n")
 	proc.Printf("|=========================================================================================|\n")
 	if len(active) == 0 {
 		proc.Printf("|  No running processes found                                                             |\n")
 	} else {
 		for _, job := range active {
 			name := job.cmd
-			if len(name) > 40 {
-				name = name[:40]
+			if len(name) > 41 {
+				name = name[:41]
 			}
-			proc.Printf("|    0   N/A  N/A   %7d      C   %-40s  %6dMiB |\n", job.pid, name, memUsed)
+			pmem := job.memMiB
+			if pmem <= 0 {
+				pmem = memUsed
+			}
+			proc.Printf("|    0   N/A  N/A   %7d      C   %-41s  %6dMiB |\n", job.pid, name, pmem)
 		}
 	}
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
 	return 0
 }
 
-func printNvidiaQuery(p *shell.Proc, cfg GPUConfig, fields, formatSpec string, utilPct, memUsed, tempC, powerW int) int {
+func printNvidiaQuery(p *shell.Proc, cfg GPUConfig, fields, formatSpec string, utilPct, memUtilPct, memUsed, tempC, powerW int) int {
 	noHeader := strings.Contains(formatSpec, "noheader")
 	noUnits := strings.Contains(formatSpec, "nounits")
 	var cols []string
@@ -196,18 +303,56 @@ func printNvidiaQuery(p *shell.Proc, cfg GPUConfig, fields, formatSpec string, u
 			vals = append(vals, cfg.UUID)
 		case "pci.bus_id":
 			vals = append(vals, cfg.PCIID)
+		case "pci.device_id":
+			if cfg.PCIDeviceID != "" {
+				vals = append(vals, cfg.PCIDeviceID)
+			} else {
+				vals = append(vals, "[N/A]")
+			}
 		case "driver_version":
 			vals = append(vals, cfg.DriverVersion)
+		case "vbios_version":
+			if cfg.VBIOSVersion != "" {
+				vals = append(vals, cfg.VBIOSVersion)
+			} else {
+				vals = append(vals, "[N/A]")
+			}
+		case "compute_cap":
+			if cfg.ComputeCap != "" {
+				vals = append(vals, cfg.ComputeCap)
+			} else {
+				vals = append(vals, "[N/A]")
+			}
+		case "serial":
+			if cfg.Serial != "" {
+				vals = append(vals, cfg.Serial)
+			} else {
+				vals = append(vals, "[N/A]")
+			}
+		case "pstate":
+			vals = append(vals, cfg.PState)
+		case "persistence_mode":
+			if cfg.PersistenceOn {
+				vals = append(vals, "Enabled")
+			} else {
+				vals = append(vals, "Disabled")
+			}
+		case "fan.speed":
+			if cfg.HasFan {
+				vals = append(vals, unit(cfg.FanPct, "%"))
+			} else {
+				vals = append(vals, "[N/A]")
+			}
 		case "memory.total":
 			vals = append(vals, unit(cfg.MemoryMiB, "MiB"))
 		case "memory.used":
 			vals = append(vals, unit(memUsed, "MiB"))
 		case "memory.free":
-			vals = append(vals, unit(cfg.MemoryMiB-memUsed, "MiB"))
+			vals = append(vals, unit(max(cfg.MemoryMiB-memUsed, 0), "MiB"))
 		case "utilization.gpu":
 			vals = append(vals, unit(utilPct, "%"))
 		case "utilization.memory":
-			vals = append(vals, unit(utilPct/2, "%"))
+			vals = append(vals, unit(memUtilPct, "%"))
 		case "temperature.gpu":
 			vals = append(vals, strconv.Itoa(tempC))
 		case "power.draw":

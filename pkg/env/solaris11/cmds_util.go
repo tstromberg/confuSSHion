@@ -572,6 +572,8 @@ func isSignalFlag(s string) bool {
 	}
 }
 
+const doasUsage = "usage: doas [-Lns] [-C config] [-u user] command [args]"
+
 // RunSudo implements sudo/doas/pfexec command dispatch for root sessions and
 // realistic auth denial for non-root sessions, preserving argument quoting.
 func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
@@ -581,7 +583,11 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	isRoot := p.Sh.FS.User == "root"
 	var cmdArgs []string
 	listPrivs := false
+	showVersion := false
 	runAs := ""
+	if progName == "doas" {
+		return runDoas(ctx, p)
+	}
 	for i := 1; i < len(p.Args); i++ {
 		arg := p.Args[i]
 		if len(cmdArgs) > 0 {
@@ -591,6 +597,10 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 		if arg == "--" {
 			cmdArgs = append(cmdArgs, p.Args[i+1:]...)
 			break
+		}
+		if arg == "-V" || arg == "--version" {
+			showVersion = true
+			continue
 		}
 		if arg == "-l" || arg == "--list" {
 			listPrivs = true
@@ -608,12 +618,12 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 		}
 		cmdArgs = append(cmdArgs, arg)
 	}
+	if showVersion {
+		p.Printf("Sudo version 1.9.17p2\nSudoers policy plugin version 1.9.17p2\n")
+		return 0
+	}
 	if !isRoot {
-		if progName == "doas" {
-			p.Errorf("doas: Authentication failed")
-		} else {
-			p.Errorf("%s: a password is required", progName)
-		}
+		p.Errorf("%s: a password is required", progName)
 		return 1
 	}
 	if listPrivs {
@@ -623,6 +633,122 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	if len(cmdArgs) == 0 {
 		return 0
 	}
+	return execAsUser(ctx, p, runAs, cmdArgs)
+}
+
+func runDoas(ctx context.Context, p *shell.Proc) int {
+	var cmdArgs []string
+	runAs := "root"
+	nonInteractive := false
+	for i := 1; i < len(p.Args); i++ {
+		arg := p.Args[i]
+		if len(cmdArgs) > 0 {
+			cmdArgs = append(cmdArgs, arg)
+			continue
+		}
+		if arg == "--" {
+			cmdArgs = append(cmdArgs, p.Args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			cmdArgs = append(cmdArgs, arg)
+			continue
+		}
+		for j := 1; j < len(arg); j++ {
+			switch arg[j] {
+			case 'L':
+				return 0
+			case 'n':
+				nonInteractive = true
+			case 's':
+				shPath := p.Env["SHELL"]
+				if shPath == "" {
+					shPath = "/bin/sh"
+				}
+				cmdArgs = append(cmdArgs, shPath)
+			case 'C':
+				if j+1 < len(arg) {
+					j = len(arg)
+				} else if i+1 < len(p.Args) {
+					i++
+				} else {
+					p.Errorf("doas: option requires an argument -- 'C'\n%s", doasUsage)
+					return 1
+				}
+			case 'u':
+				if j+1 < len(arg) {
+					runAs = arg[j+1:]
+					j = len(arg)
+				} else if i+1 < len(p.Args) {
+					i++
+					runAs = p.Args[i]
+				} else {
+					p.Errorf("doas: option requires an argument -- 'u'\n%s", doasUsage)
+					return 1
+				}
+			default:
+				p.Errorf("doas: invalid option -- '%c'\n%s", arg[j], doasUsage)
+				return 1
+			}
+		}
+	}
+	if len(cmdArgs) == 0 {
+		p.Errorf("%s", doasUsage)
+		return 1
+	}
+	if p.Sh.FS.User != "root" && !doasPermitted(p.Sh.FS, p.Sh.FS.User, runAs) {
+		if nonInteractive {
+			p.Errorf("doas: Authorization required")
+		} else {
+			p.Errorf("doas: Authentication failed")
+		}
+		return 1
+	}
+	return execAsUser(ctx, p, runAs, cmdArgs)
+}
+
+func doasPermitted(fsys *vfs.FS, caller, target string) bool {
+	if fsys == nil {
+		return false
+	}
+	rootFS := &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: "root", Group: "root"}
+	data, err := rootFS.ReadFile("/etc/doas.conf")
+	if err != nil {
+		return false
+	}
+	for raw := range strings.Lines(string(data)) {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "permit" {
+			continue
+		}
+		nopass := false
+		idx := 1
+		for idx < len(fields) && (fields[idx] == "nopass" || fields[idx] == "persist" || fields[idx] == "keepenv") {
+			if fields[idx] == "nopass" {
+				nopass = true
+			}
+			idx++
+		}
+		if !nopass || idx >= len(fields) {
+			continue
+		}
+		who := fields[idx]
+		asTarget := "root"
+		if idx+2 < len(fields) && fields[idx+1] == "as" {
+			asTarget = fields[idx+2]
+		}
+		if who == caller && asTarget == target {
+			return true
+		}
+	}
+	return false
+}
+
+func execAsUser(ctx context.Context, p *shell.Proc, runAs string, cmdArgs []string) int {
 	quoted := make([]string, 0, len(cmdArgs))
 	for _, a := range cmdArgs {
 		quoted = append(quoted, shellQuote(a))

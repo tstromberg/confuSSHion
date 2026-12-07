@@ -128,6 +128,7 @@ or available locally via: info '(coreutils) uname invocation'
 var coreutilsYears = map[string]string{
 	"8.4": "2010", "8.22": "2013", "8.30": "2018", "8.32": "2020",
 	"9.1": "2022", "9.4": "2023", "9.5": "2024", "9.6": "2025", "9.7": "2025",
+	"9.8": "2025", "9.9": "2025", "9.10": "2026", "9.11": "2026", "9.12": "2026",
 }
 
 // coreutilsVersion returns a coreutils program's --version text.

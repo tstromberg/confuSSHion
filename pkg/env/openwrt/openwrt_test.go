@@ -322,3 +322,44 @@ func TestOpenWrtMOTDAndDynamicUser(t *testing.T) {
 		t.Errorf("id => code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
 }
+
+func TestOpenWrtProcSelfExeAndCustomHostname(t *testing.T) {
+	e, err := New(nil, Config{Hostname: "gw-edge-01"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &outBuf, &errBuf
+
+	// Replay incident 5abf0b610ee3-3ea7 probe: /bin/busybox cat /proc/self/exe || cat /proc/self/exe
+	code, stdout, stderr := run(t, sh, &outBuf, &errBuf, "/bin/busybox cat /proc/self/exe || cat /proc/self/exe")
+	if code != 0 || stderr != "" {
+		t.Fatalf("cat /proc/self/exe => code=%d stderr=%q", code, stderr)
+	}
+	raw := []byte(stdout)
+	if len(raw) < 52 || string(raw[:4]) != "\x7fELF" {
+		t.Fatalf("cat /proc/self/exe invalid ELF: len=%d", len(raw))
+	}
+	if msg := e.CheckELF(raw, "./probe"); msg != "" {
+		t.Errorf("CheckELF rejected /proc/self/exe: %s", msg)
+	}
+
+	// Verify dd + readlink applets exist on VFS and return authentic ELF/symlink info.
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "readlink /proc/self/exe")
+	if code != 0 || stderr != "" || strings.TrimSpace(stdout) != "/bin/busybox" {
+		t.Errorf("readlink /proc/self/exe => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "dd bs=52 count=1 if=/proc/self/exe 2>/dev/null")
+	if code != 0 || len(stdout) != 52 || !strings.HasPrefix(stdout, "\x7fELF") {
+		t.Errorf("dd /proc/self/exe => code=%d len=%d stderr=%q", code, len(stdout), stderr)
+	}
+
+	// Verify ubus call system board honors custom hostname.
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "ubus call system board")
+	if code != 0 || stderr != "" || !strings.Contains(stdout, `"hostname": "gw-edge-01"`) {
+		t.Errorf("ubus call system board => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+}

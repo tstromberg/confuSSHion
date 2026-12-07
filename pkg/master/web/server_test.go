@@ -12,8 +12,83 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/master/progress"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
+
+func TestSessionAndBotProgressEvidence(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor: "progress-ui", SID: "progress-ui", AuthMethod: "password", RemoteIP: "198.51.100.1", User: "root", StartTime: now, EndTime: now.Add(time.Second),
+		Events: []ingest.Event{{Kind: "cmd", Input: "systemd-detect-virt", TS: now, ExitCode: 0}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.ListPendingProgress(ctx, 1, 0)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending: %+v, %v", pending, err)
+	}
+	claims := progress.Claims{Flags: []progress.Flag{{Label: "environment_checks", Evidence: []progress.Evidence{{Kind: "event", Index: 0}}}}}
+	if ok, err := st.SaveSessionProgress(ctx, id, pending[0].Revision, claims); err != nil || !ok {
+		t.Fatalf("save progress: %v, %v", ok, err)
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, wants := range map[string][]string{
+		"/bots":    {"observed progress", "/s/" + id + "#progress", "1/10"},
+		"/s/" + id: {"PROGRESS", "simulated honeypot", "Possible environment checks", "#progress-evidence-1", "systemd-detect-virt"},
+	} {
+		r := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, r.Code)
+		}
+		for _, want := range wants {
+			if !strings.Contains(r.Body.String(), want) {
+				t.Errorf("GET %s missing %q", path, want)
+			}
+		}
+	}
+}
+
+func TestLoginOnlyProgressZeroIsVisible(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC().Add(-time.Minute)
+	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{Sensor: "zero", SID: "zero", User: "root", AuthMethod: "password", StartTime: now, EndTime: now.Add(time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.ListPendingProgress(ctx, 1, 0)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if ok, err := st.SaveSessionProgress(ctx, id, pending[0].Revision, progress.Claims{}); err != nil || !ok {
+		t.Fatalf("save = %v, %v", ok, err)
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/bots", http.NoBody))
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), ">0/10</a>") {
+		t.Fatalf("login-only assessment was hidden: %d %s", r.Code, r.Body.String())
+	}
+}
 
 func TestBotsPaginationAndDroppedFiles(t *testing.T) {
 	ctx := context.Background()
@@ -58,6 +133,10 @@ func TestBotsPaginationAndDroppedFiles(t *testing.T) {
 		return r.Body.String()
 	}
 	first := get("/bots?sort=newest&limit=1")
+	defaultPage := get("/bots?limit=1")
+	if !strings.Contains(defaultPage, "<code>whoami</code>") || !strings.Contains(defaultPage, `href="/bots?sort=newest" aria-current="true"`) {
+		t.Error("default bots page should show the newest personality and select newest")
+	}
 	if !strings.Contains(first, "<code>whoami</code>") {
 		t.Error("first page is missing the bot's distinctive input")
 	}

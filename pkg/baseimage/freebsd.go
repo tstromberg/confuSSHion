@@ -27,6 +27,17 @@ var FreeBSDAmd64 = &Spec{
 	Convert:  convertFreeBSDAmd64Txz,
 }
 
+// FreeBSDArm64 is the official arm64 distribution set.
+var FreeBSDArm64 = &Spec{
+	Name: "freebsd-arm64", Filename: "freebsd-15.1-arm64-base.txz",
+	URL:     "https://download.freebsd.org/releases/arm64/15.1-RELEASE/base.txz",
+	SHA256:  "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98",
+	Outputs: []string{"base.mounts", "rootfs.tar"},
+	Convert: func(src, out string, logf func(string, ...any)) error {
+		return convertXzTar(src, out, "FreeBSD 15.1 arm64 base.txz", freeBSDAmd64MountsTable, logf)
+	},
+}
+
 func convertFreeBSDAmd64Txz(srcPath, outDir string, logf func(string, ...any)) error {
 	return convertXzTar(srcPath, outDir, "FreeBSD 15.1 amd64 base.txz", freeBSDAmd64MountsTable, logf)
 }

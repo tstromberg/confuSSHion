@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -345,6 +346,60 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			putLink(p, "/usr/bin/busybox")
 		}
 	}
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      host,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		Cmdline: "BOOT_IMAGE=(hd0,gpt1)/boot/vmlinuz-" + kernelRelease +
+			" root=UUID=a1b2c3d4-e5f6-7890-abcd-ef1234567890 ro console=tty0 console=ttyS0,115200n8 nvme_core.io_timeout=4294967295",
+		CPUCores:      cpuCount,
+		ELFHeader:     x86,
+		InitComm:      "sshd",
+		InitCmdline:   "/usr/bin/sshd\x00-D\x00-e\x00",
+		InitExe:       "/usr/bin/sshd",
+		InitCgroup:    "0::/",
+		SelfComm:      "ash",
+		SelfCmdline:   "-ash\x00",
+		SelfExe:       "/usr/bin/busybox",
+		SelfPID:       58,
+		SelfPPID:      sshdSessionPID,
+		SelfCgroup:    "0::/",
+		LibcPath:      "/usr/lib/libc.so.6",
+		Bits:          64,
+		DmesgRestrict: "1",
+		IPForward:     "1",
+		PIDMax:        "4194304",
+		MaxMapCount:   "65530",
+		Filesystems: "nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup2\n" +
+			"nodev\tdevpts\nnodev\toverlay\n\txfs\n\text4\n",
+		Partitions: "major minor  #blocks  name\n\n" +
+			" 259        0   83886080 nvme0n1\n" +
+			" 259        1   83873772 nvme0n1p1\n",
+		Modules: "overlay 208896 12 - Live 0xffffffffc0840000\n" +
+			"nf_tables 356352 184 - Live 0xffffffffc06e0000\n" +
+			"ena 167936 0 - Live 0xffffffffc0420000\n" +
+			"nvme 65536 2 - Live 0xffffffffc0310000\n",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "eth0", MAC: "0a:58:0a:00:03:1b", IPv4: e.Config.IPv4, Netmask: "255.255.255.255",
+				Gateway: "169.254.1.1", OperState: "up", MTU: 9001, Speed: 10000,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+		},
+		BlockDevices: []linuxfs.BlockDevice{
+			{Name: "nvme0n1", Size: 167772160, Rotational: 0, Model: "Amazon Elastic Block Store"},
+		},
+		CgroupV2: true,
+		DMI: map[string]string{
+			"sys_vendor":   "Amazon EC2",
+			"product_name": "c6i.xlarge",
+			"bios_vendor":  "Amazon EC2",
+		},
+	})
 }
 
 func cpuinfo() string {

@@ -732,7 +732,7 @@ func TestUbuntuSimLog8b1c64531aaf(t *testing.T) {
 		{"3", `cat /proc/cpuinfo | grep name | wc -l`, 0, "16\n", ""},
 		{"12", `cat /proc/cpuinfo | grep model | grep name | wc -l`, 0, "16\n", ""},
 		{"6", `cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`, 0, "Intel(R) Xeon(R) Silver 4314 CPU @\n", unchecked},
-		{"7", `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, 0, "64270 3671 52947 24 7651 60041\n", unchecked},
+		{"7", `free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`, 0, "64270 4228 52947 24 7651 60041\n", unchecked},
 		{"9", `crontab -l`, 1, unchecked, "no crontab for deploy\n"},
 		{"11", `uname -m`, 0, "x86_64\n", unchecked},
 		{"13", `top`, 1, unchecked, "top: failed tty get\n"},

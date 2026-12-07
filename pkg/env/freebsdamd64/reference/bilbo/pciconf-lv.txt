@@ -1,0 +1,191 @@
+hostb0@pci0:0:0:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1630 subvendor=0x1022 subdevice=0x1630
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne Root Complex'
+    class      = bridge
+    subclass   = HOST-PCI
+none0@pci0:0:0:2:	class=0x080600 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1631 subvendor=0x1022 subdevice=0x1631
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne IOMMU'
+    class      = base peripheral
+    subclass   = IOMMU
+hostb1@pci0:0:1:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1632 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir PCIe Dummy Host Bridge'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib1@pci0:0:1:2:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1634 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne PCIe GPP Bridge'
+    class      = bridge
+    subclass   = PCI-PCI
+hostb2@pci0:0:2:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1632 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir PCIe Dummy Host Bridge'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib2@pci0:0:2:1:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1634 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne PCIe GPP Bridge'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib3@pci0:0:2:2:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1634 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne PCIe GPP Bridge'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib4@pci0:0:2:3:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1634 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne PCIe GPP Bridge'
+    class      = bridge
+    subclass   = PCI-PCI
+hostb3@pci0:0:8:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1632 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir PCIe Dummy Host Bridge'
+    class      = bridge
+    subclass   = HOST-PCI
+pcib5@pci0:0:8:1:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1635 subvendor=0x1022 subdevice=0x1635
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Internal PCIe GPP Bridge to Bus'
+    class      = bridge
+    subclass   = PCI-PCI
+pcib6@pci0:0:8:2:	class=0x060400 rev=0x00 hdr=0x01 vendor=0x1022 device=0x1635 subvendor=0x1022 subdevice=0x1635
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Internal PCIe GPP Bridge to Bus'
+    class      = bridge
+    subclass   = PCI-PCI
+intsmb0@pci0:0:20:0:	class=0x0c0500 rev=0x51 hdr=0x00 vendor=0x1022 device=0x790b subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'FCH SMBus Controller'
+    class      = serial bus
+    subclass   = SMBus
+isab0@pci0:0:20:3:	class=0x060100 rev=0x51 hdr=0x00 vendor=0x1022 device=0x790e subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'FCH LPC Bridge'
+    class      = bridge
+    subclass   = PCI-ISA
+hostb4@pci0:0:24:0:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1448 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 0'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb5@pci0:0:24:1:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1449 subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 1'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb6@pci0:0:24:2:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144a subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 2'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb7@pci0:0:24:3:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144b subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 3'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb8@pci0:0:24:4:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144c subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 4'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb9@pci0:0:24:5:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144d subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 5'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb10@pci0:0:24:6:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144e subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 6'
+    class      = bridge
+    subclass   = HOST-PCI
+hostb11@pci0:0:24:7:	class=0x060000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x144f subvendor=0x0000 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir Device 24: Function 7'
+    class      = bridge
+    subclass   = HOST-PCI
+xhci0@pci0:1:0:0:	class=0x0c0330 rev=0x00 hdr=0x00 vendor=0x1b21 device=0x1142 subvendor=0x1043 subdevice=0x85bf
+    vendor     = 'ASMedia Technology Inc.'
+    device     = 'ASM1042A USB 3.0 Host Controller'
+    class      = serial bus
+    subclass   = USB
+re0@pci0:2:0:0:	class=0x020000 rev=0x0e hdr=0x00 vendor=0x10ec device=0x8168 subvendor=0x1043 subdevice=0x85b5
+    vendor     = 'Realtek Semiconductor Co., Ltd.'
+    device     = 'RTL8111/8168/8211/8411 PCI Express Gigabit Ethernet Controller'
+    class      = network
+    subclass   = ethernet
+none1@pci0:2:0:1:	class=0x070002 rev=0x0e hdr=0x00 vendor=0x10ec device=0x816a subvendor=0x1043 subdevice=0x85b5
+    vendor     = 'Realtek Semiconductor Co., Ltd.'
+    device     = 'RTL8111xP UART'
+    class      = simple comms
+    subclass   = UART
+none2@pci0:2:0:2:	class=0x070002 rev=0x0e hdr=0x00 vendor=0x10ec device=0x816b subvendor=0x1043 subdevice=0x85b5
+    vendor     = 'Realtek Semiconductor Co., Ltd.'
+    device     = 'RTL8111xP UART'
+    class      = simple comms
+    subclass   = UART
+none3@pci0:2:0:3:	class=0x0c0701 rev=0x0e hdr=0x00 vendor=0x10ec device=0x816c subvendor=0x1043 subdevice=0x85b5
+    vendor     = 'Realtek Semiconductor Co., Ltd.'
+    device     = 'RTL8111xP IPMI interface'
+    class      = serial bus
+    subclass   = IPMI
+ehci0@pci0:2:0:4:	class=0x0c0320 rev=0x0e hdr=0x00 vendor=0x10ec device=0x816d subvendor=0x1043 subdevice=0x85b5
+    vendor     = 'Realtek Semiconductor Co., Ltd.'
+    device     = 'RTL811x EHCI host controller'
+    class      = serial bus
+    subclass   = USB
+iwlwifi0@pci0:3:0:0:	class=0x028000 rev=0x1a hdr=0x00 vendor=0x8086 device=0x2723 subvendor=0x8086 subdevice=0x0084
+    vendor     = 'Intel Corporation'
+    device     = 'Wi-Fi 6 AX200'
+    class      = network
+nvme0@pci0:4:0:0:	class=0x010802 rev=0x01 hdr=0x00 vendor=0x1d97 device=0x1602 subvendor=0x1d97 subdevice=0x1602
+    vendor     = 'Shenzhen Longsys Electronics Co., Ltd.'
+    device     = 'Lexar NM790 / Patriot Viper VP4300 Lite NVMe SSD (DRAM-less)'
+    class      = mass storage
+    subclass   = NVM
+vgapci0@pci0:5:0:0:	class=0x030000 rev=0xc2 hdr=0x00 vendor=0x1002 device=0x1636 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD/ATI]'
+    device     = 'Renoir [Radeon Vega Series / Radeon Vega Mobile Series]'
+    class      = display
+    subclass   = VGA
+hdac0@pci0:5:0:1:	class=0x040300 rev=0x00 hdr=0x00 vendor=0x1002 device=0x1637 subvendor=0x1002 subdevice=0x1637
+    vendor     = 'Advanced Micro Devices, Inc. [AMD/ATI]'
+    device     = 'Renoir/Cezanne HDMI/DP Audio Controller'
+    class      = multimedia
+    subclass   = HDA
+none4@pci0:5:0:2:	class=0x108000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x15df subvendor=0x1022 subdevice=0x15df
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Raven/Raven2/FireFlight/Renoir/Cezanne Platform Security Processor'
+    class      = encrypt/decrypt
+xhci1@pci0:5:0:3:	class=0x0c0330 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1639 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne USB 3.1'
+    class      = serial bus
+    subclass   = USB
+xhci2@pci0:5:0:4:	class=0x0c0330 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1639 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Renoir/Cezanne USB 3.1'
+    class      = serial bus
+    subclass   = USB
+none5@pci0:5:0:5:	class=0x048000 rev=0x01 hdr=0x00 vendor=0x1022 device=0x15e2 subvendor=0x1022 subdevice=0x15e2
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Audio Coprocessor'
+    class      = multimedia
+hdac1@pci0:5:0:6:	class=0x040300 rev=0x00 hdr=0x00 vendor=0x1022 device=0x15e3 subvendor=0x1043 subdevice=0x87bc
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Ryzen HD Audio Controller'
+    class      = multimedia
+    subclass   = HDA
+none6@pci0:5:0:7:	class=0x118000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x15e4 subvendor=0x1022 subdevice=0x15e4
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'Sensor Fusion Hub'
+    class      = dasp
+ahci0@pci0:6:0:0:	class=0x010601 rev=0x81 hdr=0x00 vendor=0x1022 device=0x7901 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'FCH SATA Controller [AHCI mode]'
+    class      = mass storage
+    subclass   = SATA
+ahci1@pci0:6:0:1:	class=0x010601 rev=0x81 hdr=0x00 vendor=0x1022 device=0x7901 subvendor=0x1043 subdevice=0x87e7
+    vendor     = 'Advanced Micro Devices, Inc. [AMD]'
+    device     = 'FCH SATA Controller [AHCI mode]'
+    class      = mass storage
+    subclass   = SATA

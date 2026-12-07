@@ -4,7 +4,8 @@
   <h2>NAME</h2>
   <div>
     <h1>{{$b.Name}}</h1>
-    <p class="muted">{{if $b.LatinName}}<i>{{$b.LatinName}}</i> · {{end}}{{if $b.Archetype}}{{$b.Archetype}} · {{end}}{{with dignityScore $b.DignityScore}}<b>{{.}}</b> dignity{{end}}{{with dignityQuip $b.DignityScore}} — {{.}}{{end}}</p>
+    <p class="muted">{{if $b.LatinName}}<i>{{$b.LatinName}}</i>{{end}}{{if and $b.LatinName $b.Archetype}} · {{end}}{{if $b.Archetype}}{{$b.Archetype}}{{end}}</p>
+    <p class="muted">{{if $b.ProgressScore}}highest observed progress ≥<a href="/s/{{$b.ProgressSessionID}}#progress">{{$b.ProgressScore}}/10</a> · simulated{{else}}progress not assessed{{end}}</p>
   </div>
 </section>
 

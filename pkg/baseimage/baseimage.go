@@ -59,8 +59,10 @@ func ForDist(dist string) *Spec {
 		return Haiku
 	case "openbsd-arm64", "openbsd":
 		return OpenBSDArm64
-	case "freebsd-amd64", "freebsd-x86_64", "freebsd":
+	case "freebsd-amd64", "freebsd-x86_64", "freebsd", "freebsd-bilbo":
 		return FreeBSDAmd64
+	case "freebsd-arm64", "freebsd-smaug":
+		return FreeBSDArm64
 	case "ubuntu-amd64", "ubuntu-gpu", "ubuntu":
 		return UbuntuAmd64
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":

@@ -22,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
+	"github.com/tstromberg/confuSSHion/pkg/env/nixos"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
@@ -165,6 +166,10 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 		{
 			name: "haiku", p: mustNew(haiku.New(nil, haiku.Config{})), wantUser: "deploy",
 			wantPsAFE: "Team", wantPsAux: "Team", topCmd: "top", wantTop: "Total CPU:", checkWho: true,
+		},
+		{
+			name: "nixos", p: mustNew(nixos.New(nil, nixos.Config{})), wantUser: "deploy",
+			wantPsAFE: "PPID", wantPsAux: "%CPU", topCmd: "top -bn1", wantTop: "%Cpu(s):", checkWho: true,
 		},
 	}
 

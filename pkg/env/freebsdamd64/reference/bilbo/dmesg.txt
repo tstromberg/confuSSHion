@@ -1,0 +1,372 @@
+---<<BOOT>>---
+Copyright (c) 1992-2025 The FreeBSD Project.
+Copyright (c) 1979, 1980, 1983, 1986, 1988, 1989, 1991, 1992, 1993, 1994
+	The Regents of the University of California. All rights reserved.
+FreeBSD is a registered trademark of The FreeBSD Foundation.
+FreeBSD 15.1-RELEASE-p8 releng/15.1-n283714-3eb35a58c777 GENERIC amd64
+FreeBSD clang version 19.1.7 (https://github.com/llvm/llvm-project.git llvmorg-19.1.7-0-gcd708029e0b2)
+VT(efifb): resolution 1920x1080
+CPU: AMD Ryzen 7 4700U with Radeon Graphics          (1996.35-MHz K8-class CPU)
+  Origin="AuthenticAMD"  Id=0x860f01  Family=0x17  Model=0x60  Stepping=1
+  Features=0x178bfbff<FPU,VME,DE,PSE,TSC,MSR,PAE,MCE,CX8,APIC,SEP,MTRR,PGE,MCA,CMOV,PAT,PSE36,CLFLUSH,MMX,FXSR,SSE,SSE2,HTT>
+  Features2=0x7ed8320b<SSE3,PCLMULQDQ,MON,SSSE3,FMA,CX16,SSE4.1,SSE4.2,MOVBE,POPCNT,AESNI,XSAVE,OSXSAVE,AVX,F16C,RDRAND>
+  AMD Features=0x2e500800<SYSCALL,NX,MMX+,FFXSR,Page1GB,RDTSCP,LM>
+  AMD Features2=0x75c237ff<LAHF,CMP,SVM,ExtAPIC,CR8,ABM,SSE4A,MAS,Prefetch,OSVW,IBS,SKINIT,WDT,TCE,Topology,PCXC,PNXC,DBE,PL2I,MWAITX,ADMSKX>
+  Structured Extended Features=0x219c91a9<FSGSBASE,BMI1,AVX2,SMEP,BMI2,PQM,PQE,RDSEED,ADX,SMAP,CLFLUSHOPT,CLWB,SHA>
+  Structured Extended Features2=0x400004<UMIP,RDPID>
+  XSAVE Features=0xf<XSAVEOPT,XSAVEC,XINUSE,XSAVES>
+  AMD Extended Feature Extensions ID EBX=0x90cf757<CLZERO,IRPerf,XSaveErPtr,RDPRU,BE,MCOMMIT,WBNOINVD,IBPB,INT_WBINVD,IBRS,STIBP,PREFER_IBRS,SAMEMODE_IBRS,SSBD,CPPC>
+  SVM: NP,NRIP,VClean,AFlush,DAssist,NAsids=32768
+  TSC: P-state invariant, performance statistics
+real memory  = 68717379584 (65534 MB)
+avail memory = 66495037440 (63414 MB)
+Event timer "LAPIC" quality 600
+ACPI APIC Table: <_ASUS_ VivoPC>
+FreeBSD/SMP: Multiprocessor System Detected: 8 CPUs
+FreeBSD/SMP: 1 package(s) x 2 cache groups x 4 core(s)
+random: registering fast source Intel Secure Key Seed
+random: fast provider: "Intel Secure Key Seed"
+random: unblocking device.
+ioapic0 <Version 2.1> irqs 0-23
+ioapic1 <Version 2.1> irqs 24-55
+Launching APs: 4 5 6 7 1 2 3
+random: entropy device external interface
+kbd0 at kbdmux0
+efirtc0: <EFI Realtime Clock>
+efirtc0: registered as a time-of-day clock, resolution 1.000000s
+smbios0: <System Management BIOS> at iomem 0xcd005000-0xcd005017
+smbios0: Entry point: v3 (64-bit), Version: 3.2
+aesni0: <AES-CBC,AES-CCM,AES-GCM,AES-ICM,AES-XTS,SHA1,SHA256>
+acpi0: <_ASUS_ VivoPC>
+Firmware Error (ACPI): Failure creating named object [\134SMIB], AE_ALREADY_EXISTS (20250807/dsfield-820)
+ACPI Warning: NsLookup: Type mismatch on SMIB (Integer), searching for (RegionField) (20250807/nsaccess-876)
+Firmware Error (ACPI): Could not resolve symbol [\134_SB.PCI0.M291.WLAN], AE_NOT_FOUND (20250807/dswload2-315)
+ACPI Error: AE_NOT_FOUND, During name lookup/catalog (20250807/psobject-372)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.VER1], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CCI0], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CCI1], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CCI2], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CCI3], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL0], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL1], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL2], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL3], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL4], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL5], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL6], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.CTL7], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI0], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI1], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI2], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI3], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI4], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI5], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI6], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI7], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI8], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGI9], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGIA], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGIB], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGIC], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGID], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGIE], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGIF], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO0], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO1], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO2], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO3], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO4], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO5], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO6], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO7], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO8], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGO9], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOA], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOB], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOC], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOD], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOE], AE_ALREADY_EXISTS (20250807/dsfield-820)
+Firmware Error (ACPI): Failure creating named object [\134_SB.PCI0.SBRG.EC0.MGOF], AE_ALREADY_EXISTS (20250807/dsfield-820)
+acpi0: Power Button (fixed)
+attimer0: <AT timer> port 0x40-0x43 irq 0 on acpi0
+Timecounter "i8254" frequency 1193182 Hz quality 0
+Event timer "i8254" frequency 1193182 Hz quality 100
+atrtc0: <AT realtime clock> port 0x70-0x71 on acpi0
+atrtc0: registered as a time-of-day clock, resolution 1.000000s
+Event timer "RTC" frequency 32768 Hz quality 0
+hpet0: <High Precision Event Timer> iomem 0xfed00000-0xfed003ff irq 0,8 on acpi0
+Timecounter "HPET" frequency 14318180 Hz quality 950
+Event timer "HPET" frequency 14318180 Hz quality 350
+Event timer "HPET1" frequency 14318180 Hz quality 350
+Event timer "HPET2" frequency 14318180 Hz quality 350
+Timecounter "ACPI-fast" frequency 3579545 Hz quality 900
+acpi_timer0: <32-bit timer at 3.579545MHz> port 0x808-0x80b on acpi0
+acpi_ec0: <Embedded Controller: GPE 0x3> port 0x62,0x66 on acpi0
+pcib0: <ACPI Host-PCI bridge> port 0xcf8-0xcff on acpi0
+pci0: <ACPI PCI bus> on pcib0
+pci0: <base peripheral, IOMMU> at device 0.2 (no driver attached)
+pcib1: <ACPI PCI-PCI bridge> at device 1.2 on pci0
+pci1: <ACPI PCI bus> on pcib1
+xhci0: <ASMedia ASM1042A USB 3.0 controller> mem 0xfea00000-0xfea07fff at device 0.0 on pci1
+xhci0: 32 bytes context size, 64-bit DMA
+xhci0: xECP capabilities <LEGACY,PROTO,PROTO,DEBUG>
+usbus0 on xhci0
+usbus0: 5.0Gbps Super Speed USB v3.0
+pcib2: <ACPI PCI-PCI bridge> at device 2.1 on pci0
+pci2: <ACPI PCI bus> on pcib2
+re0: <Realtek PCIe GbE Family Controller> port 0xf400-0xf4ff mem 0xfe909000-0xfe909fff,0xfe904000-0xfe907fff at device 0.0 on pci2
+re0: Using Memory Mapping!
+re0: Using 1 MSI-X message
+re0: ASPM disabled
+re0: version:1.102.01
+re0: Ethernet address: 24:4b:fe:c8:0d:05
+re0: DASH status: disabled
+
+This product is covered by one or more of the following patents:            
+US6,570,884, US6,115,776, and US6,327,625.
+re0: Ethernet address: 24:4b:fe:c8:0d:05
+pci2: <simple comms, UART> at device 0.1 (no driver attached)
+pci2: <simple comms, UART> at device 0.2 (no driver attached)
+pci2: <serial bus> at device 0.3 (no driver attached)
+ehci0: <EHCI (generic) USB 2.0 controller> mem 0xfe90a000-0xfe90afff at device 0.4 on pci2
+ehci0: pre-2.0 USB revision (ignored)
+usbus1: EHCI version 1.0
+usbus1 on ehci0
+usbus1: 480Mbps High Speed USB v2.0
+pcib3: <ACPI PCI-PCI bridge> at device 2.2 on pci0
+pci3: <ACPI PCI bus> on pcib3
+pci3: <network> at device 0.0 (no driver attached)
+pcib4: <ACPI PCI-PCI bridge> at device 2.3 on pci0
+pci4: <ACPI PCI bus> on pcib4
+nvme0: <Generic NVMe Device> mem 0xfe700000-0xfe703fff at device 0.0 on pci4
+pcib5: <ACPI PCI-PCI bridge> at device 8.1 on pci0
+pci5: <ACPI PCI bus> on pcib5
+vgapci0: <VGA-compatible display> port 0xe000-0xe0ff mem 0xd0000000-0xdfffffff,0xe0000000-0xe01fffff,0xfe500000-0xfe57ffff at device 0.0 on pci5
+hdac0: <ATI (0x1637) HDA Controller> mem 0xfe5c8000-0xfe5cbfff at device 0.1 on pci5
+pci5: <encrypt/decrypt> at device 0.2 (no driver attached)
+xhci1: <XHCI (generic) USB 3.0 controller> mem 0xfe300000-0xfe3fffff at device 0.3 on pci5
+xhci1: 64 bytes context size, 64-bit DMA
+xhci1: xECP capabilities <LEGACY,PROTO,PROTO,PROTO,DEBUG>
+usbus2 on xhci1
+usbus2: 5.0Gbps Super Speed USB v3.0
+xhci2: <XHCI (generic) USB 3.0 controller> mem 0xfe200000-0xfe2fffff at device 0.4 on pci5
+xhci2: 64 bytes context size, 64-bit DMA
+xhci2: xECP capabilities <LEGACY,PROTO,PROTO,PROTO,DEBUG>
+usbus3 on xhci2
+usbus3: 5.0Gbps Super Speed USB v3.0
+pci5: <multimedia> at device 0.5 (no driver attached)
+hdac1: <AMD Raven HDA Controller> mem 0xfe5c0000-0xfe5c7fff at device 0.6 on pci5
+pcib6: <ACPI PCI-PCI bridge> at device 8.2 on pci0
+pci6: <ACPI PCI bus> on pcib6
+ahci0: <AMD KERNCZ AHCI SATA controller> mem 0xfe601000-0xfe6017ff at device 0.0 on pci6
+ahci0: AHCI v1.31 with 1 6Gbps ports, Port Multiplier supported with FBS
+ahcich0: <AHCI channel> at channel 0 on ahci0
+ahci1: <AMD KERNCZ AHCI SATA controller> mem 0xfe600000-0xfe6007ff at device 0.1 on pci6
+ahci1: AHCI v1.31 with 1 6Gbps ports, Port Multiplier supported with FBS
+ahcich1: <AHCI channel> at channel 0 on ahci1
+isab0: <PCI-ISA bridge> at device 20.3 on pci0
+isa0: <ISA bus> on isab0
+acpi_button0: <Power Button> on acpi0
+acpi_button1: <Sleep Button> on acpi0
+acpi_syscontainer0: <System Container> on acpi0
+cpu0: <ACPI CPU> on acpi0
+hwpstate0: <Cool`n'Quiet 2.0> on cpu0
+cpufreq0: <CPU frequency control> on cpu0
+Timecounter "TSC" frequency 1996247663 Hz quality 1000
+Timecounters tick every 1.000 msec
+ugen0.1: <(0x1b21) XHCI root HUB> at usbus0
+ugen3.1: <AMD XHCI root HUB> at usbus3
+ugen1.1: <(0x10ec) EHCI root HUB> at usbus1
+ugen2.1: <AMD XHCI root HUB> at usbus2
+uhub0 on usbus0
+uhub0: <(0x1b21) XHCI root HUB, class 9/0, rev 3.00/1.00, addr 1> on usbus0
+ZFS filesystem version: 5
+ZFS storage pool version: features support (5000)
+uhub1 on usbus2
+uhub1: <AMD XHCI root HUB, class 9/0, rev 3.00/1.00, addr 1> on usbus2
+uhub2 on usbus3
+uhub2: <AMD XHCI root HUB, class 9/0, rev 3.00/1.00, addr 1> on usbus3
+uhub3 on usbus1
+uhub3: <(0x10ec) EHCI root HUB, class 9/0, rev 2.00/1.00, addr 1> on usbus1
+nvme0: Allocated 40MB host memory buffer
+hdacc0: <ATI R6xx HDA CODEC> at cad 0 on hdac0
+hdaa0: <ATI R6xx Audio Function Group> at nid 1 on hdacc0
+pcm0: <ATI R6xx (HDMI)> at nid 3 on hdaa0
+pcm1: <ATI R6xx (HDMI)> at nid 5 on hdaa0
+pcm2: <ATI R6xx (HDMI)> at nid 7 on hdaa0
+pcm3: <ATI R6xx (HDMI)> at nid 9 on hdaa0
+hdacc1: <Realtek ALC255 HDA CODEC> at cad 0 on hdac1
+hdaa1: <Realtek ALC255 Audio Function Group> at nid 1 on hdacc1
+pcm4: <Realtek ALC255 (Analog)> at nid 33 and 18 on hdaa1
+pcm5: <Realtek ALC255 (Rear Analog Mic)> at nid 25 on hdaa1
+nda0 at nvme0 bus 0 scbus2 target 0 lun 1
+nda0: <Lexar SSD NM790 4TB V4.0.4 QD8786W100011P220J>
+nda0: Serial Number QD8786W100011P220J
+nda0: nvme version 2.0
+nda0: 3907018MB (8001573552 512 byte sectors)
+Trying to mount root from zfs:zroot/ROOT/default []...
+uhub0: 4 ports with 4 removable, self powered
+uhub1: 6 ports with 6 removable, self powered
+uhub2: 6 ports with 6 removable, self powered
+uhub3: 1 port with 1 removable, self powered
+ugen2.2: <Generic USB2.0-CRW> at usbus2
+ugen3.2: <JetKVM USB Emulation Device> at usbus3
+usbhid0 on uhub2
+usbhid0: <JetKVM USB Emulation Device, class 0/0, rev 2.00/1.00, addr 1> on usbus3
+hidbus0: <HID bus> on usbhid0
+hkbd0: <JetKVM USB Emulation Device Keyboard> on hidbus0
+kbd1 at hkbd0
+usbhid1 on uhub2
+usbhid1: <JetKVM USB Emulation Device, class 0/0, rev 2.00/1.00, addr 1> on usbus3
+hidbus1: <HID bus> on usbhid1
+ugen3.3: <vendor 0x8087 product 0x0029> at usbus3
+intsmb0: <AMD FCH SMBus Controller> at device 20.0 on pci0
+smbus0: <System Management Bus> on intsmb0
+iwlwifi0: <iwlwifi> mem 0xfe800000-0xfe803fff at device 0.0 on pci3
+iwlwifi0: Detected crf-id 0x3617, cnv-id 0x100530 wfpm id 0x80000000
+iwlwifi0: PCI dev 2723/0084, rev=0x340, rfid=0x10a100
+iwlwifi0: Detected Intel(R) Wi-Fi 6 AX200 160MHz
+iwlwifi0: successfully loaded firmware image 'iwlwifi-cc-a0-77.ucode'
+iwlwifi0: loaded firmware version 77.f39cc7f9.0 cc-a0-77.ucode op_mode iwlmvm
+iwlwifi0: Detected RF HR B3, rfid=0x10a100
+iwlwifi0: base HW address: c8:b2:9b:37:9b:96
+acpi_wmi0: <ACPI-WMI mapping> on acpi0
+acpi_wmi0: Embedded MOF found
+acpi_wmi1: <ACPI-WMI mapping> on acpi0
+acpi_wmi1: Embedded MOF found
+ig4iic0: <Designware I2C Controller> iomem 0xfedc3000-0xfedc3fff irq 11 on acpi0
+iicbus0: <Philips I2C bus (ACPI-hinted)> on ig4iic0
+iicbus0: <unknown card> at addr 0x38
+lo1: changing name to 'bastille0'
+lo0: link state changed to UP
+re0: link state changed to UP
+Security policy loaded: MAC/ntpd (mac_ntpd)
+bridge0: Ethernet address: 58:9c:fc:10:e8:7c
+bridge0: WARNING: Adding member interface re0 which has an IP address assigned is deprecated and will be unsupported in a future release.
+bridge0: link state changed to UP
+re0: promiscuous mode enabled
+bridge0: changing name to 're0bridge'
+epair0a: Ethernet address: 58:9c:fc:10:8d:44
+epair0b: Ethernet address: 58:9c:fc:10:fd:20
+epair0a: link state changed to UP
+epair0b: link state changed to UP
+epair0a: promiscuous mode enabled
+epair0a: changing name to 'e0a_bots'
+epair0b: changing name to 'e0b_bots'
+e0b_bots: changing name to 'vnet0'
+lo0: link state changed to UP
+epair1a: Ethernet address: 58:9c:fc:10:a0:61
+epair1b: Ethernet address: 58:9c:fc:10:71:ca
+epair1a: link state changed to UP
+epair1b: link state changed to UP
+epair1a: promiscuous mode enabled
+epair1a: changing name to 'e0a_build'
+epair1b: changing name to 'e0b_build'
+e0b_build: changing name to 'vnet0'
+lo0: link state changed to UP
+epair2a: Ethernet address: 58:9c:fc:10:c6:19
+epair2b: Ethernet address: 58:9c:fc:10:5b:c2
+epair2a: link state changed to UP
+epair2b: link state changed to UP
+epair2a: promiscuous mode enabled
+epair2a: changing name to 'e0a_gauntlet'
+epair2b: changing name to 'e0b_gauntlet'
+e0b_gauntlet: changing name to 'vnet0'
+lo0: link state changed to UP
+epair3a: Ethernet address: 58:9c:fc:10:c4:f3
+epair3b: Ethernet address: 58:9c:fc:10:95:9b
+epair3a: link state changed to UP
+epair3b: link state changed to UP
+epair3a: promiscuous mode enabled
+epair3a: changing name to 'e0a_prism'
+epair3b: changing name to 'e0b_prism'
+e0b_prism: changing name to 'vnet0'
+lo0: link state changed to UP
+epair4a: Ethernet address: 58:9c:fc:10:11:ff
+epair4b: Ethernet address: 58:9c:fc:10:02:d1
+epair4a: link state changed to UP
+epair4b: link state changed to UP
+epair4a: promiscuous mode enabled
+epair4a: changing name to 'e0a_scan'
+epair4b: changing name to 'e0b_scan'
+e0b_scan: changing name to 'vnet0'
+lo0: link state changed to UP
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 24:4b:fe:c8:0d:05 to 02:00:d6:c8:0d:05 on vnet0
+arp: 10.9.8.6 moved from 02:00:d6:c8:0d:05 to 24:4b:fe:c8:0d:05 on vnet0

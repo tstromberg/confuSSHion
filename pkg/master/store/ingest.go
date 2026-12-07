@@ -512,5 +512,9 @@ func isLinuxEnv(env, osName string) bool {
 		strings.Contains(combined, "opensuse") || strings.Contains(combined, "suse") ||
 		strings.Contains(combined, "almalinux") || strings.Contains(combined, "astra") ||
 		strings.Contains(combined, "redstar") || strings.Contains(combined, "loongarch") ||
-		strings.Contains(combined, "gentoo") || strings.Contains(combined, "wolfi")
+		strings.Contains(combined, "gentoo") || strings.Contains(combined, "wolfi") ||
+		strings.Contains(combined, "endeavour") || strings.Contains(combined, "archlinux") ||
+		strings.Contains(combined, "nixos") || strings.Contains(combined, "raspios") ||
+		strings.Contains(combined, "raspberry") || strings.Contains(combined, "openwrt") ||
+		strings.Contains(combined, "netlink") || strings.Contains(combined, "hisilicon")
 }

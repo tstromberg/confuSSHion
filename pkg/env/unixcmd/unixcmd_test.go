@@ -183,12 +183,15 @@ func TestFree(t *testing.T) {
 }
 
 func TestLspci(t *testing.T) {
-	devs := []PCIDevice{{Slot: "01:00.0", Class: "Ethernet controller", ClassID: "0200", Desc: "Intel Corporation I350 (rev 01)", ID: "8086:1521", Driver: "igb"}}
+	devs := []PCIDevice{
+		{Slot: "01:00.0", Class: "Ethernet controller", ClassID: "0200", Desc: "Intel Corporation I350 (rev 01)", ID: "8086:1521", Driver: "igb"},
+		{Slot: "02:00.0", Class: "VGA compatible controller", ClassID: "0300", Desc: "NVIDIA Corporation GB202GL (rev a1)", ID: "10de:2bb1", Driver: "nvidia"},
+	}
 	tests := []struct{ cmd, out string }{
-		{"lspci", "01:00.0 Ethernet controller: Intel Corporation I350 (rev 01)\n"},
-		{"lspci -n", "01:00.0 0200: 8086:1521 (rev 01)\n"},
-		{"lspci -nn", "01:00.0 Ethernet controller [0200]: Intel Corporation I350 [8086:1521] (rev 01)\n"},
-		{"lspci -k", "01:00.0 Ethernet controller: Intel Corporation I350 (rev 01)\n\tKernel driver in use: igb\n\tKernel modules: igb\n"},
+		{"lspci -s 01:00.0", "01:00.0 Ethernet controller: Intel Corporation I350 (rev 01)\n"},
+		{"lspci -n -s 01:00.0", "01:00.0 0200: 8086:1521 (rev 01)\n"},
+		{"lspci -nn -d 10de:", "02:00.0 VGA compatible controller [0300]: NVIDIA Corporation GB202GL [10de:2bb1] (rev a1)\n"},
+		{"lspci -k -s 01:00.0", "01:00.0 Ethernet controller: Intel Corporation I350 (rev 01)\n\tKernel driver in use: igb\n\tKernel modules: igb\n"},
 	}
 	for _, tt := range tests {
 		if out, _, _ := run(t, Lspci(devs), "lspci", tt.cmd, false); out != tt.out {
@@ -390,5 +393,72 @@ func TestPrintLscpuFlat(t *testing.T) {
 	}
 	if out, _, _ := run(t, Lscpu(lines), "lscpu", "lscpu", true); out != strings.Join(lines, "\n")+"\n" {
 		t.Errorf("lscpu on a terminal = %q, want the tree as given", out)
+	}
+}
+
+func TestFreeVersionAndSReclaimable(t *testing.T) {
+	h := host(Linux)
+	h.Procps = "4.0.7"
+	mem := Memory{
+		TotalKB:        131773716,
+		FreeKB:         40141028,
+		SharedKB:       3289848,
+		BuffersKB:      132772,
+		CachedKB:       7900276,
+		SReclaimableKB: 13163864,
+		AvailableKB:    64230292,
+		SwapTotalKB:    1000444,
+		SwapFreeKB:     944548,
+	}
+	if out, _, rc := run(t, Free(h, mem), "free", "free -V", false); rc != 0 || out != "free from procps-ng 4.0.7\n" {
+		t.Errorf("free -V = (%d, %q), want (0, %q)", rc, out, "free from procps-ng 4.0.7\n")
+	}
+	out, _, rc := run(t, Free(h, mem), "free", "free -m", false)
+	if rc != 0 || !strings.Contains(out, "128685") || !strings.Contains(out, "65960") || !strings.Contains(out, "20700") {
+		t.Errorf("free -m = (%d, %q), want total=128685 used=65960 buff/cache=20700", rc, out)
+	}
+	legacy := host(LinuxLegacy)
+	legacy.Procps = "3.2.8"
+	if out, _, rc := run(t, Free(legacy, mem), "free", "free -V", false); rc != 0 || out != "procps version 3.2.8\n" {
+		t.Errorf("legacy free -V = (%d, %q), want (0, %q)", rc, out, "procps version 3.2.8\n")
+	}
+}
+
+func TestDmidecodeMultiType(t *testing.T) {
+	dmi := DMI{
+		Version:          "3.7",
+		SMBIOSVersion:    "3.0.0",
+		Manufacturer:     "System manufacturer",
+		Product:          "System Product Name",
+		Extra:            []string{"Version: System Version", "UUID: 317348c0-79fe-11e7-82cc-107b4491394e"},
+		BIOSVendor:       "American Megatrends Inc.",
+		BIOSVersion:      "1901",
+		BIOSDate:         "05/10/2019",
+		BaseboardVendor:  "ASUSTeK COMPUTER INC.",
+		BaseboardProduct: "ROG ZENITH EXTREME",
+		BaseboardExtra:   []string{"Version: Rev 1.xx"},
+	}
+	out, _, rc := run(t, Dmidecode(dmi), "dmidecode", "dmidecode -t bios -t system -t baseboard", false)
+	if rc != 0 {
+		t.Fatalf("dmidecode multi-type rc=%d", rc)
+	}
+	for _, want := range []string{
+		"# dmidecode 3.7",
+		"SMBIOS 3.0.0 present.",
+		"Platform Firmware Information",
+		"Vendor: American Megatrends Inc.",
+		"Version: 1901",
+		"System Information",
+		"Product Name: System Product Name",
+		"Base Board Information",
+		"Manufacturer: ASUSTeK COMPUTER INC.",
+		"Product Name: ROG ZENITH EXTREME",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dmidecode output missing %q:\n%s", want, out)
+		}
+	}
+	if out, _, rc := run(t, Dmidecode(dmi), "dmidecode", "dmidecode -s system-uuid", false); rc != 0 || out != "317348c0-79fe-11e7-82cc-107b4491394e\n" {
+		t.Errorf("dmidecode -s system-uuid = (%d, %q)", rc, out)
 	}
 }

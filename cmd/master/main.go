@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/llm"
+	"github.com/tstromberg/confuSSHion/pkg/master/progressworker"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 	"github.com/tstromberg/confuSSHion/pkg/master/web"
@@ -108,6 +109,9 @@ func run() error {
 	roaster.SetSettleDelay(2 * time.Minute)
 	roaster.Start(ctx)
 	defer roaster.Close()
+	progressWorker := progressworker.New(st, llmClient, 2*time.Minute)
+	progressWorker.Start(ctx)
+	defer progressWorker.Close()
 
 	srv, err := web.New(web.Config{
 		Store:               st,

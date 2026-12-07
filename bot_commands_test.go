@@ -817,7 +817,7 @@ func TestObservedBotSessionOutputsPerPlatform(t *testing.T) {
 			unameSMR: "Linux 6.12.27-riscv64 riscv64\n",
 			hostname: "rv64-01\n", dfSize: "58G\n", lsPath: "/usr/bin/ls",
 			hasLscpu: true, lscpuModel: "Model name:           SiFive U74-MC\n", // piped: flat, not the tree
-			hasTop: true, hasW: true, hasFree: true, freeMemPrefix: "7869 1035 4805 1 2027 6654\n",
+			hasTop: true, hasW: true, hasFree: true, freeMemPrefix: "7869 1215 4805 1 2027 6654\n",
 			hasNproc: true, nprocWant: "4\n",
 			hasDebianVer: true, hasOSRelease: true, osReleaseWant: "Debian GNU/Linux 13",
 			hasLinuxProc: true, hasPasswd: true, hasChpasswd: true,
@@ -1272,6 +1272,18 @@ func TestMinerGPUProbeSessionE5989733(t *testing.T) {
 			},
 		},
 		{
+			dist: "endeavouros",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux galadriel 6.18.64-1-lts", wantExit: 0},
+				{cmd: `uptime -p`, wantOut: "up ", wantExit: 0},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "NVIDIA Corporation GB202GL [RTX PRO 6000 Blackwell Workstation Edition]", wantExit: 0},
+				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | head -n 1 | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, wantOut: "NVIDIA RTX PRO 6000 Blackwell Workstation Edition", wantExit: 0},
+				{cmd: `lspci | grep "3D controller" | cut -f5- -d ' '`, wantOut: "", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "1\n", wantExit: 0},
+			},
+		},
+		{
 			dist: "fedora",
 			steps: []step{
 				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux", wantExit: 0},
@@ -1282,11 +1294,20 @@ func TestMinerGPUProbeSessionE5989733(t *testing.T) {
 			},
 		},
 		{
+			dist: "debian-amd64",
+			steps: []step{
+				{cmd: `/bin/./uname -s -v -n -r -m`, wantOut: "Linux gandalf 7.2.12+deb14-amd64", wantExit: 0},
+				{cmd: `uptime -p`, wantOut: "up ", wantExit: 0},
+				{cmd: `lspci | grep VGA | cut -f5- -d ' '`, wantOut: "NVIDIA Corporation GM204 [GeForce GTX 970]", wantExit: 0},
+				{cmd: `lspci | grep VGA -c`, wantOut: "1\n", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "0\n", wantErr: "nvidia-smi", wantExit: 1},
+			},
+		},
+		{
 			dist: "freebsd-amd64",
 			steps: []step{
 				{cmd: `uptime -p`, wantErr: "illegal option -- p", wantExit: 1},
-				{cmd: `nvidia-smi -q | grep "Product Name" | head -n 1 | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, wantOut: "NVIDIA L4", wantExit: 0},
-				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "1\n", wantExit: 0},
+				{cmd: `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}' | grep . -c `, wantOut: "0\n", wantErr: "nvidia-smi", wantExit: 1},
 			},
 		},
 		{

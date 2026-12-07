@@ -1,13 +1,14 @@
 package openwrt
 
 import (
-	"bytes"
+	"debug/elf"
 	"fmt"
 	"io/fs"
 	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -30,12 +31,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 		}
 	}
-	putExec := func(p string) {
+	mipselELF := linuxfs.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.ET_EXEC, elf.EM_MIPS)
+	putExecSized := func(p string, sz int64) {
 		if _, ok := nodes[p]; !ok {
-			stub := []byte("\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08\x00")
-			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
+			nodes[p] = &vfs.Node{
+				Mode: 0o755, Owner: "root", Group: "root", MTime: now,
+				Source: &linuxfs.PaddedReader{Header: mipselELF, Size: sz}, Size: sz,
+			}
 		}
 	}
+	putExec := func(p string) { putExecSized(p, 65536) }
 
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",
@@ -131,23 +136,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"\toption auto_swap '1'\n\toption auto_mount '1'\n"+
 			"\toption delay_root '5'\n\toption check_fs '0'\n", 0o644)
 
-	e.populateProcAndSys(nodes, now)
-
 	// BusyBox binary and applet symlinks so synthetic tests and real rootfs both work seamlessly.
-	putExec("/bin/busybox")
-	for _, bin := range []string{
-		"ash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
-		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "ps", "top", "kill",
-		"killall", "pgrep", "pkill", "pidof", "df", "du", "free", "mount", "umount", "dmesg",
-		"uptime", "date", "sleep", "true", "false", "grep", "egrep", "fgrep", "sed",
-		"awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs",
-		"tar", "gzip", "gunzip", "zcat", "md5sum", "sha256sum", "base64", "which", "id",
-		"whoami", "logname", "groups", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
-		"vi", "passwd", "chpasswd",
-	} {
-		putSymlink("/bin/"+bin, "busybox")
-	}
+	putExecSized("/bin/busybox", 516096)
 	for _, sbin := range []string{
+		"procd", "ubusd", "logd", "netifd",
 		"ip", "ifconfig", "route", "sysctl", "reboot", "poweroff", "halt",
 		"uci", "logread", "ubus", "dropbear", "block", "blkid", "lsmod", "fdisk",
 	} {
@@ -157,11 +149,28 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/usr/bin/" + usrbin)
 	}
 	for _, usrsbin := range []string{
-		"iptables", "ip6tables", "nft", "dropbear",
+		"iptables", "ip6tables", "nft", "dropbear", "dnsmasq", "uhttpd",
 		"useradd", "adduser", "usermod", "userdel", "deluser", "groupadd", "addgroup", "groupdel",
 	} {
 		putExec("/usr/sbin/" + usrsbin)
 	}
+	for _, bin := range append([]string{
+		"ash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "ps", "top", "kill",
+		"killall", "pgrep", "pkill", "pidof", "df", "du", "free", "mount", "umount", "dmesg",
+		"uptime", "date", "sleep", "true", "false", "grep", "egrep", "fgrep", "sed",
+		"awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee", "find", "xargs",
+		"tar", "gzip", "gunzip", "zcat", "md5sum", "sha256sum", "base64", "which", "id",
+		"whoami", "logname", "groups", "env", "printenv", "netstat", "ping", "wget", "tftp", "nc", "telnet",
+		"vi", "passwd", "chpasswd", "stat",
+	}, openwrtApplets...) {
+		if nodes["/sbin/"+bin] != nil || nodes["/usr/bin/"+bin] != nil || nodes["/usr/sbin/"+bin] != nil {
+			continue
+		}
+		putSymlink("/bin/"+bin, "busybox")
+	}
+
+	e.populateProcAndSys(nodes, now, mipselELF)
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {
@@ -208,7 +217,7 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}
 }
 
-func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
+func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time, mipselELF []byte) {
 	putFile := func(p, body string, mode fs.FileMode) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
@@ -279,6 +288,56 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
 	putFile("/proc/sys/net/ipv4/ip_forward", "1\n", 0o644)
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		Cmdline:       "console=ttyS0,57600 rootfstype=squashfs,jffs2",
+		CPUCores:      cpuCores,
+		ELFHeader:     mipselELF,
+		InitComm:      "procd",
+		InitCmdline:   "/sbin/procd\x00",
+		InitExe:       "/sbin/procd",
+		InitCgroup:    "0::/",
+		SelfComm:      "ash",
+		SelfCmdline:   "-ash\x00",
+		SelfExe:       "/bin/busybox",
+		SelfPID:       1200,
+		SelfPPID:      912,
+		SelfCgroup:    "0::/",
+		LibcPath:      "/lib/ld-musl-mipsel-sf.so.1",
+		Bits:          32,
+		DmesgRestrict: "0",
+		IPForward:     "1",
+		IPv6Forward:   "1",
+		PIDMax:        "32768",
+		Somaxconn:     "128",
+		FileMax:       "25478",
+		Interfaces: []linuxfs.NetInterface{
+			{Name: "br-lan", MAC: defaultLANMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, OperState: "up", MTU: 1500},
+			{
+				Name: "wan", MAC: defaultWANMAC, IPv4: e.Config.WANIPv4, Netmask: defaultNetmask,
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 1000,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+			{Port: 53, UID: 453},
+			{Port: 80, UID: 0},
+		},
+		BlockDevices: []linuxfs.BlockDevice{
+			{Name: "mtdblock0", Size: 1024, Rotational: 0},
+			{Name: "mtdblock1", Size: 768, Rotational: 0},
+			{Name: "mtdblock2", Size: 768, Rotational: 0},
+			{Name: "mtdblock3", Size: 6144, Rotational: 0},
+			{Name: "mtdblock4", Size: 514048, Rotational: 0},
+		},
+		CgroupV2:     true,
+		DTModel:      "Ubiquiti EdgeRouter X",
+		DTCompatible: "ubnt,edgerouter-x\x00mediatek,mt7621-soc",
+	})
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {

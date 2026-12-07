@@ -36,7 +36,7 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 	const interval = 80 * time.Hour
 
 	// 1. First boot with --dist=random --rotate=80h picks a valid persona.
-	first, rotAt, err := resolveStartupPersona(ctx, st, "random", interval, t0)
+	first, rotAt, err := resolveStartupPersona(ctx, st, "random", "", interval, t0)
 	if err != nil {
 		t.Fatalf("first resolveStartupPersona: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 	writeRotatedAt(ctx, st, t0)
 
 	// 2. Reboot at 40h keeps the exact same persona and preserves rotatedAt.
-	second, rotAt2, err := resolveStartupPersona(ctx, st, "random", interval, t0.Add(40*time.Hour))
+	second, rotAt2, err := resolveStartupPersona(ctx, st, "random", "", interval, t0.Add(40*time.Hour))
 	if err != nil {
 		t.Fatalf("reboot resolveStartupPersona: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 	}
 
 	// 3. Boot after 81h triggers rotation to a different persona.
-	third, rotAt3, err := resolveStartupPersona(ctx, st, "random", interval, t0.Add(81*time.Hour))
+	third, rotAt3, err := resolveStartupPersona(ctx, st, "random", "", interval, t0.Add(81*time.Hour))
 	if err != nil {
 		t.Fatalf("overdue resolveStartupPersona: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 	writeConfiguredDist(ctx, st, "openwrt")
 	writeRotatedAt(ctx, st, t0)
 
-	kept, rotKept, err := resolveStartupPersona(ctx, st, "openwrt", interval, t0.Add(10*time.Hour))
+	kept, rotKept, err := resolveStartupPersona(ctx, st, "openwrt", "", interval, t0.Add(10*time.Hour))
 	if err != nil {
 		t.Fatalf("reboot with same configured dist: %v", err)
 	}
@@ -92,12 +92,55 @@ func TestResolveStartupPersonaPersistenceAndRotation(t *testing.T) {
 		t.Errorf("reboot with same configured dist got (%q, %v), want (plan9, %v)", kept, rotKept, t0)
 	}
 
-	switched, rotSwitched, err := resolveStartupPersona(ctx, st, "fedora", interval, t0.Add(10*time.Hour))
+	switched, rotSwitched, err := resolveStartupPersona(ctx, st, "fedora", "", interval, t0.Add(10*time.Hour))
 	if err != nil {
 		t.Fatalf("explicit deploy to new dist: %v", err)
 	}
 	if switched != "fedora" || !rotSwitched.IsZero() {
 		t.Errorf("explicit deploy to fedora got (%q, %v), want (fedora, zero)", switched, rotSwitched)
+	}
+}
+
+func TestLinuxPoolRotationStaysOnLinux(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	first, _, err := resolveStartupPersona(ctx, st, "random", "linux", time.Hour, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("resolveStartupPersona: %v", err)
+	}
+	if !isLinuxPersona(first) {
+		t.Fatalf("random linux startup picked %q", first)
+	}
+
+	for _, name := range linuxPersonas {
+		if !isValidPersona(name) {
+			t.Errorf("linux persona %q is not in allPersonas", name)
+		}
+	}
+	seen := map[string]int{}
+	for range 200 {
+		got, err := pickRandomPersona("ubuntu-amd64", "linux")
+		if err != nil {
+			t.Fatalf("pickRandomPersona: %v", err)
+		}
+		if got == "ubuntu-amd64" || !isLinuxPersona(got) {
+			t.Fatalf("linux pool returned %q", got)
+		}
+		seen[got]++
+	}
+	if len(seen) < 3 {
+		t.Fatalf("linux pool collapsed to %v", seen)
+	}
+	if _, err := pickRandomPersona("", "beos"); err == nil {
+		t.Fatal("expected unknown persona pool to fail")
 	}
 }
 
@@ -339,6 +382,11 @@ func TestWorkstationStartupAliases(t *testing.T) {
 		{"dragonflybsd", "dfly", true},
 		{"hurd", "gnu-hurd", true},
 		{"wolfi", "chainguard", false},
+		{"endeavouros", "galadriel", true},
+		{"nixos", "minas-tirith", true},
+		{"debian-amd64", "gandalf", true},
+		{"netlink-gpon", "gpon", true},
+		{"hisilicon-dvr", "hisilicon", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !isValidPersona(tc.name) || canonicalPersona(tc.alias) != tc.name {

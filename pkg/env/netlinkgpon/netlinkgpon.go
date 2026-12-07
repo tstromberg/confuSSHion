@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/boa"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -317,6 +318,65 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putExec("/usr/sbin/dropbear", 229376)
 
 	busybox.SeedSymlinks(nodes, buildTime, netlinkBinApplets, netlinkSbinApplets)
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		Cmdline: "console=ttyS0,115200 root=/dev/mtdblock3 rootfstype=squashfs " +
+			"mtdparts=spi_nand:256k(boot),128k(env),2048k(linux),5760k(rootfs),256k(config)",
+		CPUCores:      2,
+		BigEndian:     true,
+		ELFHeader:     mipsELF,
+		InitComm:      "init",
+		InitCmdline:   "init\x00",
+		InitExe:       "/bin/busybox",
+		SelfComm:      "sh",
+		SelfCmdline:   "-sh\x00",
+		SelfExe:       "/bin/busybox",
+		SelfPID:       1200,
+		SelfPPID:      248,
+		LibcPath:      "/lib/libuClibc-0.9.33.2.so",
+		Bits:          32,
+		DmesgRestrict: "0",
+		IPForward:     "1",
+		PIDMax:        "32768",
+		Somaxconn:     "128",
+		FileMax:       "6144",
+		Filesystems: "nodev\tsysfs\nnodev\trootfs\nnodev\tbdev\nnodev\tproc\nnodev\ttmpfs\n" +
+			"nodev\tdevpts\n\tsquashfs\n\tjffs2\n",
+		Partitions: "major minor  #blocks  name\n\n" +
+			"  31        0        256 mtdblock0\n" +
+			"  31        1        128 mtdblock1\n" +
+			"  31        2       2048 mtdblock2\n" +
+			"  31        3       5760 mtdblock3\n" +
+			"  31        4        256 mtdblock4\n",
+		Modules: "rtl8192cd 647168 0 - Live 0xc0180000 (O)\n" +
+			"rtk_gpon 188416 1 - Live 0xc0120000 (O)\n" +
+			"nf_nat_ipv4 8192 1 - Live 0xc0040000\n",
+		Interfaces: []linuxfs.NetInterface{
+			{Name: "br0", MAC: defaultLANMAC, IPv4: e.Config.IPv4, Netmask: "255.255.255.0", OperState: "up", MTU: 1500},
+			{
+				Name: "nas0_0", MAC: defaultWANMAC, IPv4: e.Config.WANIPv4, Netmask: "255.255.255.0",
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 1000,
+			},
+			{Name: "eth0", MAC: defaultLANMAC, OperState: "up", MTU: 1500, Speed: 1000},
+			{Name: "pon0", MAC: defaultWANMAC, OperState: "up", MTU: 1500},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+			{Port: 53, UID: 0},
+			{Port: 80, UID: 0},
+		},
+		BlockDevices: []linuxfs.BlockDevice{
+			{Name: "mtdblock0", Size: 512, Rotational: 0},
+			{Name: "mtdblock1", Size: 256, Rotational: 0},
+			{Name: "mtdblock2", Size: 4096, Rotational: 0},
+			{Name: "mtdblock3", Size: 11520, Rotational: 0},
+			{Name: "mtdblock4", Size: 512, Rotational: 0},
+		},
+	})
 }
 
 func (e *Env) busyboxConfig() *busybox.Config {
@@ -380,7 +440,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
 	reg(e.cmdNetstat, "/bin/netstat")
-	reg(cmdFlash, "/bin/flash")
+	reg(e.cmdFlash, "/bin/flash")
 	reg(cmdOmcicli, "/bin/omcicli")
 	reg(cmdBoaStub, "/bin/boa")
 
@@ -534,7 +594,7 @@ func (*Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdFlash(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdFlash(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "get" {
 		switch strings.ToUpper(p.Args[2]) {
 		case "HW_MODEL":
@@ -542,7 +602,7 @@ func cmdFlash(_ context.Context, p *shell.Proc) int {
 		case "FW_VER":
 			p.Printf("FW_VER=%s\n", firmwareVersion)
 		case "LAN_IP":
-			p.Printf("LAN_IP=%s\n", defaultIPv4)
+			p.Printf("LAN_IP=%s\n", e.Config.IPv4)
 		default:
 			p.Printf("%s=\n", p.Args[2])
 		}

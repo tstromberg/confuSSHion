@@ -1,0 +1,2 @@
+NAME    SIZE  ALLOC   FREE  CKPOINT  EXPANDSZ   FRAG    CAP  DEDUP    HEALTH  ALTROOT
+zroot  3.72T   508G  3.22T        -         -    71%    13%  1.00x    ONLINE  -

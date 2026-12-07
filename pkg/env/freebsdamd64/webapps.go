@@ -202,6 +202,9 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 
 // webServices maps each web application's rc.d name to its main PID.
 func (e *Env) webServices() map[string]int {
+	if e.mb == nil {
+		return map[string]int{}
+	}
 	return map[string]int{
 		"metabase": e.mb.PID, "geoserver": e.geo.PID, e.next.Name: e.next.PID,
 		"kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
@@ -305,5 +308,15 @@ func pad2(n int) string {
 func (e *Env) GeoServer() *geoserver.App { return e.geo }
 
 // WebSites routes GeoServer by context path on the default HTTP port.
-func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
-func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }
+func (e *Env) WebSites() []webapp.Site {
+	if e.geo == nil {
+		return nil
+	}
+	return e.geo.WithSites(e.baseWebSites())
+}
+func (e *Env) webDaemons() []webapp.Daemon {
+	if e.geo == nil {
+		return nil
+	}
+	return append(e.baseWebDaemons(), e.geo.Daemon())
+}

@@ -10,8 +10,25 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
 )
 
-// loadDistinctiveCommands ranks normalized input lines by the number of
-// personalities containing them, then restores their latest session order.
+// inputBehaviorPriority identifies client inputs that can explain a concrete
+// action. It does not imply that the action succeeded.
+func inputBehaviorPriority(line string) int {
+	s := strings.ToLower(line)
+	for _, marker := range []string{"authorized_keys", "chpasswd", "passwd", "crontab", "systemctl enable", "rc.local", "drop database", "drop table", "create role", "create user", "grant "} {
+		if strings.Contains(s, marker) {
+			return 2
+		}
+	}
+	for _, marker := range []string{"wget ", "curl ", "tftp ", "chmod ", "nohup ", "base64 -d", "base64,-d", " /api/", " /cgi-bin/", " /actuator/"} {
+		if strings.Contains(s, marker) {
+			return 1
+		}
+	}
+	return 0
+}
+
+// loadDistinctiveCommands selects one action-oriented input when available,
+// fills remaining slots by rarity across personalities, and restores order.
 func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality) error {
 	if len(bots) == 0 {
 		return nil
@@ -95,9 +112,26 @@ func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality
 			}
 		}
 		slices.SortStableFunc(commands, func(a, b command) int { return a.count - b.count })
-		commands = commands[:min(3, len(commands))]
-		slices.SortFunc(commands, func(a, b command) int { return a.index - b.index })
-		for _, cmd := range commands {
+		var selected []command
+		bestAction := -1
+		for i, cmd := range commands {
+			if inputBehaviorPriority(cmd.line) > 0 && (bestAction < 0 || inputBehaviorPriority(cmd.line) > inputBehaviorPriority(commands[bestAction].line)) {
+				bestAction = i
+			}
+		}
+		if bestAction >= 0 {
+			selected = append(selected, commands[bestAction])
+		}
+		for i, cmd := range commands {
+			if len(selected) == 3 {
+				break
+			}
+			if i != bestAction {
+				selected = append(selected, cmd)
+			}
+		}
+		slices.SortFunc(selected, func(a, b command) int { return a.index - b.index })
+		for _, cmd := range selected {
 			byHash[hash].DistinctiveCommands = append(byHash[hash].DistinctiveCommands, cmd.line)
 		}
 	}

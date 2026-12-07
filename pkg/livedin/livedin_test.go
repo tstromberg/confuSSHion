@@ -16,16 +16,22 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/almalinux"
 	"github.com/tstromberg/confuSSHion/pkg/env/arcaos"
 	"github.com/tstromberg/confuSSHion/pkg/env/astralinux"
+	"github.com/tstromberg/confuSSHion/pkg/env/debianamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/dragonflybsd"
+	"github.com/tstromberg/confuSSHion/pkg/env/endeavouros"
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
+	"github.com/tstromberg/confuSSHion/pkg/env/irix"
+	"github.com/tstromberg/confuSSHion/pkg/env/macos"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
+	"github.com/tstromberg/confuSSHion/pkg/env/nextstep"
+	"github.com/tstromberg/confuSSHion/pkg/env/nixos"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
 	"github.com/tstromberg/confuSSHion/pkg/env/openeuler"
 	"github.com/tstromberg/confuSSHion/pkg/env/opensuse"
@@ -34,11 +40,13 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
 	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
+	"github.com/tstromberg/confuSSHion/pkg/env/rhapsody"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixware"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
+	"github.com/tstromberg/confuSSHion/pkg/env/wolfi"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -59,14 +67,18 @@ func allRealPersonas(t *testing.T) []env.Persona {
 	}
 	return []env.Persona{
 		must(ubuntuamd64.New(baseRoot(), ubuntuamd64.Config{})),
+		must(endeavouros.New(baseRoot(), endeavouros.Config{})),
+		must(nixos.New(baseRoot(), nixos.Config{})),
 		must(fedora.New(baseRoot(), fedora.Config{})),
 		must(openeuler.New(baseRoot(), openeuler.Config{})),
 		must(opensuse.New(baseRoot(), opensuse.Config{})),
 		must(almalinux.New(baseRoot(), almalinux.Config{})),
 		must(astralinux.New(nil, astralinux.Config{})),
 		must(redstar.New(nil, redstar.Config{})),
+		must(debianamd64.New(baseRoot(), debianamd64.Config{})),
 		must(debianriscv.New(baseRoot(), debianriscv.Config{})),
 		must(freebsdamd64.New(baseRoot(), freebsdamd64.Config{})),
+		must(freebsdamd64.New(baseRoot(), freebsdamd64.Config{ReferenceHost: "smaug"})),
 		must(openbsdarm64.New(baseRoot(), openbsdarm64.Config{})),
 		must(solaris11.New(baseRoot(), solaris11.Config{})),
 		must(aix73.New(baseRoot(), aix73.Config{})),
@@ -85,6 +97,11 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(dragonflybsd.New(nil, dragonflybsd.Config{})),
 		must(hurd.New(nil, hurd.Config{})),
 		must(arcaos.New(nil, arcaos.Config{})),
+		must(wolfi.New(nil, wolfi.Config{})),
+		must(macos.New(nil, macos.Config{})),
+		must(rhapsody.New(nil, rhapsody.Config{})),
+		must(nextstep.New(nil, nextstep.Config{})),
+		must(irix.New(nil, irix.Config{})),
 	}
 }
 
@@ -101,6 +118,17 @@ var expectedSeedPaths = map[string][]string{
 		"/var/log/apt/history.log",
 		"/var/backups/mysql/backup.log",
 		"/etc/ssh/sshd_config.bak",
+	},
+	"endeavouros": {
+		"/home/alex/.bash_history",
+		"/home/alex/.config/fish/config.fish",
+		"/home/alex/notes/zfs-tuning.md",
+		"/home/deploy/.bash_history",
+		"/etc/pacman.d/endeavouros-mirrorlist.pacnew",
+		"/var/spool/cron/root",
+		"/var/log/auth.log",
+		"/tmp/nvidia-smi-check.log",
+		"/data/vllm/bench-qwen38.json",
 	},
 	"fedora": {
 		"/home/ops/deploy-notes.txt",
@@ -199,6 +227,27 @@ var expectedSeedPaths = map[string][]string{
 		"/var/log/audit/audit.log",
 		"/var/log/messages",
 		"/var/log/messages-20261122.gz",
+	},
+	"debian-amd64": {
+		"/home/ops/.bash_history",
+		"/home/ops/notes/zfs-scrub.md",
+		"/home/deploy/.bash_history",
+		"/var/spool/cron/crontabs/root",
+		"/var/log/auth.log",
+		"/var/log/apt/history.log",
+		"/tmp/zpool-status.txt",
+	},
+	"nixos": {
+		"/root/.bash_history",
+		"/home/ops/.bash_history",
+		"/home/ops/notes/pg18-hugepages.md",
+		"/home/ops/notes/zrepl-gandalf.md",
+		"/home/deploy/.bash_history",
+		"/tmp/zpool-status.txt",
+		"/tmp/pg-bloat-check.sql",
+		"/tmp/nixos-gen32-diff.txt",
+		"/var/log/zrepl.log",
+		"/var/log/auth.log",
 	},
 	"debian-riscv": {
 		"/srv/build/last-build.log",
@@ -333,6 +382,39 @@ var expectedSeedPaths = map[string][]string{
 		"/home/gnu/check-translators.sh",
 		"/etc/network/interfaces.orig",
 		"/var/log/auth.log",
+	},
+	"freebsd-arm64": {
+		"/etc/rc.conf.bak",
+		"/var/log/auth.log",
+		"/home/ops/.sh_history",
+	},
+	"wolfi": {
+		"/root/.ash_history",
+		"/home/nonroot/build-notes.txt",
+		"/var/log/apk.log",
+		"/tmp/apko-sbom.json",
+	},
+	"macos": {
+		"/var/root/.zsh_history",
+		"/Users/mara/Desktop/studio-checklist.txt",
+		"/var/log/system.log",
+		"/tmp/archive-scan.log",
+	},
+	"rhapsody": {
+		"/var/root/.cshrc",
+		"/Users/mara/Documents/yellowbox-notes.txt",
+		"/var/log/system.log",
+	},
+	"nextstep": {
+		"/Users/mara/README.txt",
+		"/usr/adm/messages",
+		"/tmp/npd.log",
+	},
+	"irix": {
+		"/usr/people/mara/.cshrc",
+		"/usr/people/mara/render-notes.txt",
+		"/var/adm/SYSLOG",
+		"/usr/tmp/xfs_check.log",
 	},
 }
 

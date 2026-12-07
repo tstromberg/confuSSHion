@@ -1,0 +1,2 @@
+Filesystem            Size    Used   Avail Capacity  Mounted on
+zroot/ROOT/default    3.1T    4.8G    3.1T     0%    /

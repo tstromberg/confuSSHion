@@ -41,16 +41,18 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdFreeBSDVersion, "/bin/freebsd-version")
-	reg(unixcmd.BSDHostname(h, true), "/bin/hostname")
+	reg(unixcmd.BSDHostname(h, e.Config.ReferenceHost == ""), "/bin/hostname")
 	reg(e.cmdNproc, "/usr/bin/nproc", "/bin/nproc")
 	reg(e.cmdSysctl, "/sbin/sysctl")
 	reg(cmdPciconf, "/usr/sbin/pciconf")
-	reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
-		Name:      "NVIDIA L4",
-		PCIID:     "00000000:01:00.0",
-		MemoryMiB: 24576,
-		PowerCapW: 72,
-	}), "/usr/local/bin/nvidia-smi", "/usr/bin/nvidia-smi")
+	if e.Config.ReferenceHost == "" {
+		reg(solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
+			Name:      "NVIDIA L4",
+			PCIID:     "00000000:01:00.0",
+			MemoryMiB: 24576,
+			PowerCapW: 72,
+		}), "/usr/local/bin/nvidia-smi", "/usr/bin/nvidia-smi")
+	}
 	reg(cmdDmesg, "/sbin/dmesg")
 	reg(e.cmdIfconfig, "/sbin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route")
@@ -82,12 +84,29 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
+	if e.Config.ReferenceHost != "" {
+		fallback := solaris11.PortableCommands()["file"]
+		reg(func(ctx context.Context, p *shell.Proc) int {
+			if len(p.Args) == 2 && p.Abs(p.Args[1]) == "/bin/sh" {
+				machine := "x86-64"
+				if e.identity.arch == "arm64" {
+					machine = "ARM aarch64"
+				}
+				p.Printf("%s: ELF 64-bit LSB pie executable, %s, version 1 (FreeBSD), dynamically linked, interpreter /libexec/ld-elf.so.1, for FreeBSD 15.1, FreeBSD-style, stripped\n", p.Args[1], machine)
+				return 0
+			}
+			return fallback(ctx, p)
+		}, "/usr/bin/file")
+	}
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
 	reg(solaris11.CmdBSDChecksum, "/sbin/md5", "/sbin/sha1", "/sbin/sha256", "/sbin/sha512")
 	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 	reg(cmdSudo, "/usr/local/bin/sudo")
+	if e.Config.ReferenceHost != "" {
+		reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "/usr/local/bin/doas")
+	}
 	reg(unixcmd.FreeBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBMasterPasswd, DefaultHome: "/home", DefaultShell: "/bin/sh",
@@ -104,13 +123,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(NewFetchCommand(xferCfg), "/usr/bin/fetch")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
-	reg(e.mb.JavaCommand(), e.mb.Java)
-	reg(e.kestra.JavaCommand(), e.kestra.Java)
-	reg(e.kestra.Command(), "/usr/local/kestra/kestra")
-	reg(e.next.NodeCommand(), e.next.Node)
-	reg(e.mt.HttpdCommand(), e.mt.Httpd)
-	e.pgCommands(reg)
+	if e.mb != nil {
+		reg(e.mb.JavaCommand(), e.mb.Java)
+		reg(e.kestra.JavaCommand(), e.kestra.Java)
+		reg(e.kestra.Command(), "/usr/local/kestra/kestra")
+		reg(e.next.NodeCommand(), e.next.Node)
+		reg(e.mt.HttpdCommand(), e.mt.Httpd)
+		e.pgCommands(reg)
+	}
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	if e.Config.ReferenceHost != "" {
+		e.registerReferenceCommands(reg)
+	}
 
 	return cmds
 }
@@ -230,25 +254,74 @@ func (e *Env) cmdUname(_ context.Context, proc *shell.Proc) int {
 
 func (e *Env) cmdFreeBSDVersion(_ context.Context, p *shell.Proc) int {
 	showK, showR, showU := false, false, false
-	for _, arg := range p.Args[1:] {
-		if arg == "--" { continue }
+	jail := ""
+	args := p.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			continue
+		}
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			p.Errorf("usage: freebsd-version [-kru] [-j jail]")
 			return 1
 		}
-		for _, opt := range arg[1:] {
+		for pos, opt := range arg[1:] {
 			switch opt {
-			case 'k': showK = true
-			case 'r': showR = true
-			case 'u': showU = true
+			case 'k':
+				showK = true
+			case 'r':
+				showR = true
+			case 'u':
+				showU = true
+			case 'j':
+				if pos+2 < len(arg) {
+					jail = arg[pos+2:]
+				} else if i+1 < len(args) {
+					i++
+					jail = args[i]
+				} else {
+					p.Errorf("No arg for -j option\nusage: freebsd-version [-kru] [-j jail]")
+					return 1
+				}
+				goto nextArg
 			default:
 				p.Errorf("Illegal option -%c\nusage: freebsd-version [-kru] [-j jail]", opt)
 				return 1
 			}
 		}
+	nextArg:
+	}
+	if jail != "" {
+		jails := []string{"bots", "build", "gauntlet", "prism", "scan"}
+		if e.Config.ReferenceHost == "bilbo" {
+			for i, name := range jails {
+				if jail != name && jail != strconv.Itoa(i+1) {
+					continue
+				}
+				if p.Sh.FS.User != "root" {
+					p.Errorf("jexec: jail_attach(%d): Operation not permitted", i+1)
+					return 1
+				}
+				if showK {
+					p.Printf("%s\n", e.identity.release)
+				}
+				if showR {
+					p.Printf("%s\n", e.identity.release)
+				}
+				if showU {
+					p.Printf("%s\n", e.identity.release)
+				}
+				p.Printf("15.1-RELEASE\n")
+				return 0
+			}
+		}
+		p.Errorf("jexec: jail %q not found", jail)
+		return 1
 	}
 	release := osPatchRelease
-	if e.Config.ReferenceHost != "" { release = e.identity.release }
+	if e.Config.ReferenceHost != "" {
+		release = e.identity.release
+	}
 	if !showK && !showR && !showU {
 		showU = true
 	}
@@ -276,12 +349,16 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
 	}
 	tun := shell.NewFreeBSDTunables(e.identity.physmem)
+	hostname := e.Config.Hostname + "." + e.Config.Domain
+	if e.Config.ReferenceHost != "" {
+		hostname = e.Config.Hostname
+	}
 	defaults := map[string]string{
 		"kern.ostype":              "FreeBSD",
 		"kern.osrelease":           e.identity.release,
 		"kern.osrevision":          "199506",
 		"kern.version":             e.identity.kernel,
-		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
+		"kern.hostname":            hostname,
 		"kern.boottime":            "{ sec = " + strconv.FormatInt(e.BootTime.Unix(), 10) + ", usec = 0 } " + e.BootTime.UTC().Format(time.ANSIC),
 		"kern.vm_guest":            "none",
 		"kern.maxfiles":            strconv.FormatInt(tun.MaxFiles, 10),
@@ -305,6 +382,18 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"vfs.zfs.arc.max":          "25769803776",
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
+	}
+	switch e.Config.ReferenceHost {
+	case "bilbo":
+		defaults["kern.disks"] = "nda0"
+		defaults["hw.realmem"], defaults["hw.usermem"] = "68717379584", "30356631552"
+		defaults["vm.swap_total"], defaults["vfs.zfs.arc.max"] = "2147483648", "38654705664"
+		defaults["kern.maxfiles"], defaults["kern.maxproc"] = "2076658", "70276"
+	case "smaug":
+		defaults["kern.disks"] = "da5 da4 da3 da2 da0 da1 nda3 nda2 nda1 nda0"
+		defaults["hw.realmem"], defaults["hw.usermem"] = "274607804416", "223635058688"
+		defaults["vm.swap_total"], defaults["vfs.zfs.arc.max"] = "4294967296", "0"
+		defaults["kern.maxfiles"], defaults["kern.maxproc"] = "8372891", "99999"
 	}
 	return RunSysctl(proc, order, defaults)
 }
@@ -511,6 +600,18 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
+	if e.Config.ReferenceHost != "" {
+		iface, ip, link := "re0", "10.9.8.6", "2"
+		if e.Config.ReferenceHost == "smaug" {
+			iface, ip, link = "ix0", "10.9.8.10", "4"
+		}
+		if slices.Equal(p.Args[1:], []string{"-n", "get", "default"}) {
+			p.Printf("   route to: 0.0.0.0\ndestination: 0.0.0.0\n       mask: 0.0.0.0\n    gateway: 10.9.8.1\n        fib: 0\n  interface: %s\n      flags: <UP,GATEWAY,DONE,STATIC>\n recvpipe  sendpipe  ssthresh  rtt,msec    mtu        weight    expire\n       0         0         0         0      1500         1         0 \n", iface)
+			return 0
+		}
+		p.Printf("Routing tables\n\nInternet:\nDestination        Gateway            Flags         Netif Expire\ndefault            10.9.8.1           UGS             %s\n10.9.8.0/24        link#%s             U               %s\n%-18s link#%s             UHS             lo0\n127.0.0.1          link#%s             UH              lo0\n", iface, map[bool]string{true: "1", false: "3"}[e.Config.ReferenceHost == "bilbo"], iface, ip, link, link)
+		return 0
+	}
 	p.Printf("Routing tables\n\nInternet:\n")
 	p.Printf("Destination        Gateway            Flags     Netif Expire\n")
 	p.Printf("default            %-18s UGS        igb0\n", e.Config.Gateway)
@@ -826,7 +927,7 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 
 // host describes this machine to the shared Unix commands.
 func (e *Env) host() *unixcmd.Host {
-	return &unixcmd.Host{
+	h := &unixcmd.Host{
 		Style:    unixcmd.BSD,
 		Who:      unixcmd.WhoFreeBSD,
 		Hostname: e.Config.Hostname,
@@ -836,6 +937,15 @@ func (e *Env) host() *unixcmd.Host {
 		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.72.8.2"),
 		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
 	}
+	if e.Config.ReferenceHost != "" {
+		h.Zone, _ = time.LoadLocation("America/New_York")
+		if e.Config.ReferenceHost == "bilbo" {
+			h.Load = [3]float64{0.30, 0.29, 0.30}
+		} else {
+			h.Load = [3]float64{46.46, 31.48, 32.07}
+		}
+	}
+	return h
 }
 
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {

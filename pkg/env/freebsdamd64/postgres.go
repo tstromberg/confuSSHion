@@ -26,7 +26,7 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	e.pg = pgsql.New(&pgsql.Install{
 		Started:  e.BootTime.Add(31 * time.Second),
 		Hostname: e.Config.Hostname,
-		Version: "PostgreSQL 17.6 on amd64-portbld-freebsd15.0, compiled by FreeBSD clang version 19.1.7 " +
+		Version: "PostgreSQL 17.6 on " + e.identity.arch + "-portbld-freebsd15.0, compiled by FreeBSD clang version 19.1.7 " +
 			"(https://github.com/llvm/llvm-project.git llvmorg-19.1.7-0-gcd708029e0b2), 64-bit",
 		ServerVersion: "17.6",
 		Major:         17,

@@ -139,10 +139,10 @@ const osAgnosticSpeciesMigrationKey = "os_agnostic_species_v1"
 var victimOSMentionRe = regexp.MustCompile(
 	`(?i)\b(` +
 		`solaris|sunos|haiku|beos|debian|ubuntu|raspios|raspbian|raspberry|fedora|openbsd|freebsd|netbsd|dragonfly|` +
-		`aix|irix|hp-ux|hpux|ultrix|unixware|unicos|cray|nextstep|openstep|plan\s*9|9front|` +
-		`inferno|openvms|vms|windows|powershell|winnt|arcaos|os/2|hurd|openwrt|` +
+		`aix|irix|hp-ux|hpux|ultrix|unixware|unicos|cray|macos|darwin|rhapsody|nextstep|openstep|plan\s*9|9front|` +
+		`inferno|openvms|vms|windows|powershell|winnt|arcaos|os/2|hurd|openwrt|netlink|gpon|hisilicon|hilinux|` +
 		`openeuler|loongarch|opensuse|almalinux|astra|red\s*star|redstar|rhel|` +
-		`red\s*hat|gentoo|wolfi|sparc|sparc64|sun4v|riscv|riscv64|vaxstation|vax` +
+		`red\s*hat|gentoo|wolfi|endeavouros|endeavour|archlinux|nixos|sparc|sparc64|sun4v|riscv|riscv64|vaxstation|vax` +
 		`)\b`,
 )
 

@@ -11,8 +11,8 @@ import (
 
 // Memory is a Linux host's /proc/meminfo, in KiB.
 type Memory struct {
-	TotalKB, FreeKB, SharedKB, BuffersKB, CachedKB, AvailableKB int
-	SwapTotalKB, SwapFreeKB                                     int
+	TotalKB, FreeKB, SharedKB, BuffersKB, CachedKB, SReclaimableKB, AvailableKB int
+	SwapTotalKB, SwapFreeKB                                                     int
 }
 
 const procps3FreeUsage = `usage: free [-b|-k|-m|-g] [-l] [-o] [-t] [-s delay] [-c count] [-V]
@@ -52,6 +52,13 @@ func Free(h *Host, mem Memory) shell.Command {
 				mul, div = 1, 1024*1024
 			case "-h", "--human":
 				human = h.Style == Linux
+			case "-V", "--version":
+				if h.Style == LinuxLegacy {
+					p.Printf("procps version %s\n", h.Procps)
+				} else {
+					p.Printf("free from procps-ng %s\n", h.Procps)
+				}
+				return 0
 			default:
 			}
 		}
@@ -72,9 +79,15 @@ func Free(h *Host, mem Memory) shell.Command {
 			p.Printf("Swap:   %10s %10s %10s\n", scale(mem.SwapTotalKB), scale(swapUsed), scale(mem.SwapFreeKB))
 			return 0
 		}
-		cache := mem.BuffersKB + mem.CachedKB
+		cache := mem.BuffersKB + mem.CachedKB + mem.SReclaimableKB
+		used := max(mem.TotalKB-mem.FreeKB-cache, 0)
+		if !strings.HasPrefix(h.Procps, "3.") && mem.AvailableKB > 0 {
+			// procps-ng 4 computes used as total - available so large shmem does
+			// not double-subtract from used.
+			used = max(mem.TotalKB-mem.AvailableKB, 0)
+		}
 		p.Printf("               total        used        free      shared  buff/cache   available\n")
-		p.Printf("Mem:    %12s%12s%12s%12s%12s%12s\n", scale(mem.TotalKB), scale(mem.TotalKB-mem.FreeKB-cache),
+		p.Printf("Mem:    %12s%12s%12s%12s%12s%12s\n", scale(mem.TotalKB), scale(used),
 			scale(mem.FreeKB), scale(mem.SharedKB), scale(cache), scale(mem.AvailableKB))
 		p.Printf("Swap:   %12s%12s%12s\n", scale(mem.SwapTotalKB), scale(swapUsed), scale(mem.SwapFreeKB))
 		return 0

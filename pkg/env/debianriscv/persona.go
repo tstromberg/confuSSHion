@@ -2,6 +2,7 @@ package debianriscv
 
 import (
 	"bytes"
+	"debug/elf"
 	"fmt"
 	"io"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -72,6 +74,43 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateEtc(nodes, now)
 	e.populateUsersAndLogs(nodes, now)
 	e.populateCommandStubs(nodes, now)
+
+	rv64ELF := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_RISCV)
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		CPUCores:      e.Hardware.Cores,
+		ELFHeader:     rv64ELF,
+		InitComm:      "systemd",
+		InitCmdline:   "/sbin/init\x00",
+		InitExe:       "/usr/lib/systemd/systemd",
+		InitCgroup:    "0::/init.scope",
+		SelfComm:      "bash",
+		SelfCmdline:   "bash\x00",
+		SelfExe:       "/usr/bin/bash",
+		SelfPID:       1200,
+		SelfPPID:      446,
+		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
+		LibcPath:      "/usr/lib/riscv64-linux-gnu/libc.so.6",
+		Bits:          64,
+		DmesgRestrict: "1",
+		IPForward:     "0",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "end0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: "255.255.255.0",
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 1000,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+			{Addr: "127.0.0.53", Port: 53, UID: 102},
+		},
+		CgroupV2:     true,
+		DTModel:      e.Hardware.Model,
+		DTCompatible: "starfive,visionfive-2-v1.3b\x00starfive,jh7110",
+	})
 }
 
 func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -482,10 +521,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 	// Real riscv64 ELF header stub for admin tools not bundled in the minimal
 	// Debian base tarball so `which`, `command -v`, and `file` behave like a
 	// full Debian 13 RISC-V server.
-	rv64Stub := make([]byte, 64)
-	copy(rv64Stub, "\x7fELF\x02\x01\x01\x00")
-	rv64Stub[16] = 3   // ET_DYN (PIE executable)
-	rv64Stub[18] = 243 // EM_RISCV (243)
+	rv64Stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_RISCV)
 
 	usrBinTools := []string{
 		"bash", "sh", "dash", "true", "false", "echo", "test", "[",

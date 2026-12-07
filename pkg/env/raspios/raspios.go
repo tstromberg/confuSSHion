@@ -22,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -333,11 +334,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	// 64-bit little-endian AArch64 ELF stub (EM_AARCH64 = 0x00b7).
-	stub := []byte{
-		0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00,
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x03, 0x00, 0xb7, 0x00,
-	}
+	stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_AARCH64)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
 			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
@@ -393,7 +390,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
+		"readlink", "basename", "dirname", "seq", "file", "strings",
+		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"apt", "apt-get", "apt-cache", "dpkg",
@@ -588,6 +586,55 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, _ time.Time, putFil
 	putFile("/sys/class/net/wlan0/address", defaultWlanMAC+"\n", 0o444)
 	putFile("/sys/class/net/wlan0/operstate", "up\n", 0o444)
 	putFile("/sys/block/mmcblk0/device/name", "SN64G\n", 0o444)
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		Cmdline: "coherent_pool=1M 8250.nr_uarts=1 pci=pcie_bus_safe cgroup_disable=memory numa_policy=interleave " +
+			"smsc95xx.macaddr=" + strings.ToUpper(defaultMAC) + " vc_mem.mem_base=0x3fc00000 vc_mem.mem_size=0x40000000 " +
+			"console=ttyAMA10,115200 console=tty1 root=PARTUUID=a8c41b29-02 rootfstype=ext4 fsck.repair=yes rootwait",
+		CPUCores:      cpuCores,
+		ELFHeader:     linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_AARCH64),
+		InitComm:      "systemd",
+		InitCmdline:   "/sbin/init\x00",
+		InitExe:       "/usr/lib/systemd/systemd",
+		InitCgroup:    "0::/init.scope",
+		SelfComm:      "bash",
+		SelfCmdline:   "bash\x00",
+		SelfExe:       "/usr/bin/bash",
+		SelfPID:       1200,
+		SelfPPID:      712,
+		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
+		LibcPath:      "/usr/lib/aarch64-linux-gnu/libc.so.6",
+		Bits:          64,
+		DmesgRestrict: "1",
+		IPForward:     "1",
+		Filesystems:   "nodev\tsysfs\nnodev\ttmpfs\nnodev\tbdev\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevpts\nnodev\toverlay\n\text4\n\tvfat\n",
+		Partitions: "major minor  #blocks  name\n\n" +
+			" 179        0   62367744 mmcblk0\n" +
+			" 179        1     524288 mmcblk0p1\n" +
+			" 179        2   61839360 mmcblk0p2\n",
+		Swaps: "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n" +
+			"/var/swap                               file\t\t524284\t\t0\t\t-2\n",
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "eth0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: "255.255.255.0",
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 1000,
+			},
+			{Name: "wlan0", MAC: defaultWlanMAC, OperState: "up", MTU: 1500},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+		},
+		BlockDevices: []linuxfs.BlockDevice{
+			{Name: "mmcblk0", Size: 124735488, Rotational: 0},
+		},
+		CgroupV2:     true,
+		DTModel:      hwModel,
+		DTCompatible: "raspberrypi,5-model-b\x00brcm,bcm2712",
+	})
 }
 
 func parseUsers(nodes map[string]*vfs.Node) []env.User {

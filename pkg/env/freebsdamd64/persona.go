@@ -46,11 +46,34 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	seedFreeBSDDevices(nodes, now)
+	if e.Config.ReferenceHost != "" {
+		setFile(nodes, "/etc/timezone", "America/New_York\n", 0o644, "root", "wheel", now)
+	}
+	if e.Config.ReferenceHost != "" {
+		for _, name := range []string{"nvd0", "nvd0p1", "nvd0p2", "nvd0p3", "nvd1", "nvd1p1", "nvd1p2", "nvd1p3", "nvme0", "nvme0ns1", "nvme1", "nvme1ns1"} {
+			delete(nodes, "/dev/"+name)
+		}
+		devices := []string{"nda0", "nda0p1", "nda0p2", "nda0p3", "nda0p4"}
+		if e.Config.ReferenceHost == "smaug" {
+			devices = []string{"nda0", "nda1", "nda2", "nda3", "da0", "da1", "da2", "da3", "da4", "da5"}
+			ensureDir(nodes, "/dev/diskid", 0o755, "root", "wheel", now)
+			for _, id := range []string{"DISK-25278B800706", "DISK-25390T801450"} {
+				for _, suffix := range []string{"", "p1", "p2", "p3"} {
+					devices = append(devices, "diskid/"+id+suffix)
+				}
+			}
+		}
+		for _, name := range devices {
+			nodes["/dev/"+name] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o640, Owner: "root", Group: "operator", MTime: now}
+		}
+	}
 	setFile(nodes, "/boot/loader.conf",
 		"zfs_load=\"YES\"\nhw.nvme.use_nvd=\"1\"\n",
 		0o644, "root", "wheel", now)
 
-	if nodes["/etc/os-release"] == nil {
+	if e.Config.ReferenceHost != "" {
+		setFile(nodes, "/etc/os-release", fmt.Sprintf("NAME=FreeBSD\nVERSION=\"%s\"\nVERSION_ID=\"15.1\"\nID=freebsd\nANSI_COLOR=\"0;31\"\nPRETTY_NAME=\"FreeBSD %s\"\nCPE_NAME=\"cpe:/o:freebsd:freebsd:15.1\"\nHOME_URL=\"https://FreeBSD.org/\"\nBUG_REPORT_URL=\"https://bugs.FreeBSD.org/\"\n", e.identity.release, e.identity.release), 0o644, "root", "wheel", now)
+	} else if nodes["/etc/os-release"] == nil {
 		setFile(nodes, "/etc/os-release",
 			"NAME=FreeBSD\n"+
 				"VERSION=\"15.1-RELEASE-p2\"\n"+
@@ -89,6 +112,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"/dev/nvd0p2\t\tnone\t\tswap\tsw\t\t0\t0\n"+
 			"/dev/nvd1p2\t\tnone\t\tswap\tsw\t\t0\t0\n",
 		0o644, "root", "wheel", now)
+	switch e.Config.ReferenceHost {
+	case "bilbo":
+		setFile(nodes, "/etc/fstab", "# Device\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n/dev/gpt/efiboot0\t\t/boot/efi\tmsdosfs\trw\t\t2\t2\n/dev/nda0p3\t\tnone\tswap\tsw\t\t0\t0\n", 0o644, "root", "wheel", now)
+	case "smaug":
+		setFile(nodes, "/etc/fstab", "# Device\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n#/dev/gpt/efiboot0\t\t/boot/efi\tmsdosfs\trw\t\t2\t2\n#/dev/nda1p2\t\tnone\tswap\tsw\t\t0\t0\n#/dev/nda2p2\t\tnone\tswap\tsw\t\t0\t0\n/dev/diskid/DISK-25278B800706p1 /boot/efi msdosfs rw,late,failok 2 2\n/dev/diskid/DISK-25278B800706p2 none swap sw 0 0\n/dev/diskid/DISK-25390T801450p2 none swap sw 0 0\n", 0o644, "root", "wheel", now)
+	}
 	setFile(nodes, "/etc/pf.conf",
 		"ext_if=\"igb0\"\n"+
 			"set skip on lo0\n"+
@@ -138,6 +167,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	copy(amd64Stub, "\x7fELF\x02\x01\x01\x09") // FreeBSD OSABI (9)
 	amd64Stub[16] = 3                          // ET_DYN
 	amd64Stub[18] = 62                         // EM_X86_64
+	if e.identity.arch == "arm64" {
+		amd64Stub[18] = 183
+	}
 
 	installStubs := func(dir string, names []string) {
 		for _, name := range names {
@@ -175,7 +207,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd", "swapinfo",
 		"pw", "adduser", "rmuser",
 	})
-	installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
+	if e.Config.ReferenceHost == "" {
+		installStubs("/usr/local/bin", []string{"bash", "curl", "nvidia-smi", "screen", "sudo", "tmux", "wget"})
+	} else {
+		installStubs("/usr/local/bin", []string{"doas", "curl", "tmux"})
+		if e.Config.ReferenceHost == "smaug" {
+			installStubs("/usr/local/bin", []string{"wget"})
+		}
+	}
 	env.ResolveNumericOwners(nodes)
 }
 

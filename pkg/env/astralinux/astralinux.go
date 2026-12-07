@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -326,7 +327,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	stub := []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x3e\x00")
+	stub := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 	putExec := func(p string) {
 		if _, ok := nodes[p]; !ok {
 			nodes[p] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "root", MTime: now, Source: bytes.NewReader(stub), Size: int64(len(stub))}
@@ -404,7 +405,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
-		"true", "false", "base64", "md5sum", "sha256sum", "crontab", "nohup", "setsid",
+		"readlink", "basename", "dirname", "seq", "file", "strings",
+		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"apt", "apt-get", "apt-cache", "dpkg", "pdp-id", "pdp-ls", "csptest",
@@ -651,6 +653,43 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 			"i40e 450560 0 - Live 0xffffffffc01e0000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
+
+	linuxfs.Apply(nodes, &linuxfs.Spec{
+		BootTime:      e.BootTime,
+		Hostname:      e.Config.Hostname,
+		KernelRelease: kernelRelease,
+		KernelVersion: kernelVersion,
+		CPUCores:      cpuCores,
+		ELFHeader:     linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64),
+		InitComm:      "systemd",
+		InitCmdline:   "/lib/systemd/systemd\x00--system\x00--deserialize\x0024\x00",
+		InitExe:       "/usr/lib/systemd/systemd",
+		InitCgroup:    "0::/init.scope",
+		SelfComm:      "bash",
+		SelfCmdline:   "bash\x00",
+		SelfExe:       "/usr/bin/bash",
+		SelfPID:       1200,
+		SelfPPID:      905,
+		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
+		LibcPath:      "/usr/lib/x86_64-linux-gnu/libc.so.6",
+		Bits:          64,
+		DmesgRestrict: "1",
+		IPForward:     "0",
+		ExtraSysctls: map[string]string{
+			"kernel/kptr_restrict":     "2",
+			"kernel/yama/ptrace_scope": "2",
+		},
+		Interfaces: []linuxfs.NetInterface{
+			{
+				Name: "ens192", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask,
+				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 10000,
+			},
+		},
+		ListenTCP: []linuxfs.ListenSocket{
+			{Port: 22, UID: 0},
+		},
+		CgroupV2: true,
+	})
 }
 
 func populateAccounts(nodes map[string]*vfs.Node, now time.Time) {

@@ -269,6 +269,24 @@ var (
 				fg: "#ffffff", muted: "#e0c2d6", cmdBG: "#1a0011", cmd: "#9fffa8", roast: "#ffd466",
 			},
 		},
+		"endeavouros": {
+			label:     "EndeavourOS Konsole",
+			menuLeft:  "File   Edit   View   Bookmarks   Settings",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#131124", panel: "#1b1833", border: "#7f3fbf", accent: "#6bc5ff",
+				fg: "#f4f5fc", muted: "#b7b4d4", cmdBG: "#0d0b1a", cmd: "#6bc5ff", roast: "#ffd466",
+			},
+		},
+		"nixos": {
+			label:     "NixOS Terminal",
+			menuLeft:  "File   Edit   View   Search   Terminal",
+			menuRight: "Help",
+			card: osCardPalette{
+				bg: "#0e1522", panel: "#162133", border: "#5277c3", accent: "#7ebae4",
+				fg: "#e8f1fa", muted: "#9bb3cf", cmdBG: "#090f19", cmd: "#7ebae4", roast: "#ffd466",
+			},
+		},
 		"fedora": {
 			label:     "Fedora Ptyxis",
 			menuLeft:  "",
@@ -439,6 +457,10 @@ func osTermTheme(env, osName string) string {
 		return "openwrt"
 	case strings.Contains(combined, "ubuntu"):
 		return "ubuntu"
+	case strings.Contains(combined, "endeavour") || strings.Contains(combined, "galadriel") || strings.Contains(combined, "archlinux"):
+		return "endeavouros"
+	case strings.Contains(combined, "nixos") || strings.Contains(combined, "minas-tirith"):
+		return "nixos"
 	case strings.Contains(combined, "fedora"):
 		return "fedora"
 	case strings.Contains(combined, "openeuler") || strings.Contains(combined, "loongarch") || strings.Contains(combined, "loongson"):
@@ -458,7 +480,7 @@ func osTermTheme(env, osName string) string {
 		return "gentoo"
 	case strings.Contains(combined, "raspios") || strings.Contains(combined, "raspbian") || strings.Contains(combined, "raspberry"):
 		return "raspios"
-	case strings.Contains(combined, "debian"):
+	case strings.Contains(combined, "debian") || strings.Contains(combined, "gandalf"):
 		return "debian"
 	default:
 		return "linux"
@@ -609,8 +631,10 @@ func osPromptFor(env, osName, user, host string) string {
 			return fmt.Sprintf("%s:~ # ", host)
 		}
 		return fmt.Sprintf("%s@%s:~> ", user, host)
-	case "redstar", "almalinux", "fedora", "openeuler", "rhel": // Red Hat's bashrc PS1
+	case "redstar", "almalinux", "fedora", "openeuler", "rhel", "endeavouros": // Red Hat / Arch bashrc PS1
 		return fmt.Sprintf("[%s@%s ~]%s ", user, host, sigil)
+	case "nixos": // NixOS bashrc PS1
+		return fmt.Sprintf("[%s@%s:~]%s ", user, host, sigil)
 	case "hisilicon":
 		return "~ " + sigil + " "
 	case "wolfi": // wolfi-baselayout's /etc/profile: PS1='\h:\w\$ '

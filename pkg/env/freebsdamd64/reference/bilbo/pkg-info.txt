@@ -1,0 +1,432 @@
+FreeBSD-acct-15.1p4            System resource accounting
+FreeBSD-acpi-15.1              Advanced Configuration and Power Interface (ACPI) utilities
+FreeBSD-apm-15.1               Intel / Microsoft APM BIOS utility
+FreeBSD-at-15.1                Scheduled and batch command utilities
+FreeBSD-atf-15.1               Automated Testing Framework
+FreeBSD-atf-dev-15.1           Automated Testing Framework (development files)
+FreeBSD-atf-lib-15.1           Automated Testing Framework (libraries)
+FreeBSD-audit-15.1p4           OpenBSM auditing utilities
+FreeBSD-audit-dev-15.1         OpenBSM auditing utilities (development files)
+FreeBSD-audit-dev-lib32-15.1   OpenBSM auditing utilities (32-bit development files)
+FreeBSD-audit-lib-15.1         OpenBSM auditing utilities (libraries)
+FreeBSD-audit-lib32-15.1       OpenBSM auditing utilities (32-bit libraries)
+FreeBSD-autofs-15.1p2          File system automounter
+FreeBSD-bhyve-15.1p5           bhyve virtual machine hypervisor
+FreeBSD-blocklist-15.1         Network blocklist daemon
+FreeBSD-blocklist-dev-15.1     Network blocklist daemon (development files)
+FreeBSD-blocklist-dev-lib32-15.1 Network blocklist daemon (32-bit development files)
+FreeBSD-blocklist-lib32-15.1   Network blocklist daemon (32-bit libraries)
+FreeBSD-bluetooth-15.1         Bluetooth support
+FreeBSD-bluetooth-dev-15.1     Bluetooth support (development files)
+FreeBSD-bluetooth-dev-lib32-15.1 Bluetooth support (32-bit development files)
+FreeBSD-bluetooth-lib-15.1     Bluetooth support (libraries)
+FreeBSD-bluetooth-lib32-15.1   Bluetooth support (32-bit libraries)
+FreeBSD-bmake-15.1             Program maintenance utility
+FreeBSD-bootloader-15.1        System boot loader
+FreeBSD-bootloader-dev-15.1    System boot loader (development files)
+FreeBSD-bsdconfig-15.1         System configuration utility
+FreeBSD-bsdinstall-15.1        System installer
+FreeBSD-bsnmp-15.1p8           Simple and extensible SNMP daemon
+FreeBSD-bsnmp-dev-15.1p8       Simple and extensible SNMP daemon (development files)
+FreeBSD-bsnmp-dev-lib32-15.1p8 Simple and extensible SNMP daemon (32-bit development files)
+FreeBSD-bsnmp-lib32-15.1p8     Simple and extensible SNMP daemon (32-bit libraries)
+FreeBSD-bzip2-15.1             A block-sorting data compressor
+FreeBSD-bzip2-dev-15.1         A block-sorting data compressor (development files)
+FreeBSD-bzip2-dev-lib32-15.1   A block-sorting data compressor (32-bit development files)
+FreeBSD-bzip2-lib-15.1         A block-sorting data compressor (libraries)
+FreeBSD-bzip2-lib32-15.1       A block-sorting data compressor (32-bit libraries)
+FreeBSD-caroot-15.1p6          Mozilla Root Store trusted TLS certificates
+FreeBSD-ccdconfig-15.1         Concatenated disk driver (ccd) configuration utility
+FreeBSD-certctl-15.1           Tool for managing trusted and untrusted TLS certificates
+FreeBSD-clang-15.1p8           The Clang C, C++, and Objective-C compiler
+FreeBSD-clang-dev-15.1p8       The Clang C, C++, and Objective-C compiler (development files)
+FreeBSD-clibs-15.1p4           Core runtime libraries
+FreeBSD-clibs-dev-15.1p8       Core runtime libraries (development files)
+FreeBSD-clibs-dev-lib32-15.1p4 Core runtime libraries (32-bit development files)
+FreeBSD-clibs-lib32-15.1p4     Core runtime libraries (32-bit libraries)
+FreeBSD-console-tools-15.1p2   Video console utilities
+FreeBSD-cron-15.1              Command scheduling facility
+FreeBSD-csh-15.1               C shell with file name completion and command line editing
+FreeBSD-ctf-15.1               Compact C Type Format (CTF)
+FreeBSD-ctf-dev-15.1           Compact C Type Format (CTF) (development files)
+FreeBSD-ctf-dev-lib32-15.1     Compact C Type Format (CTF) (32-bit development files)
+FreeBSD-ctf-lib-15.1           Compact C Type Format (CTF) (libraries)
+FreeBSD-ctf-lib32-15.1         Compact C Type Format (CTF) (32-bit libraries)
+FreeBSD-ctl-15.1p4             CAM Target Layer / iSCSI target daemon
+FreeBSD-cxgbe-tools-15.1       Configuration utility for Chelsio cxbge(4) network interfaces
+FreeBSD-devd-15.1              Kernel event handling daemon
+FreeBSD-devmatch-15.1          Automatically load kernel drivers for attached hardware
+FreeBSD-devmatch-dev-15.1      Automatically load kernel drivers for attached hardware (development files)
+FreeBSD-devmatch-dev-lib32-15.1 Automatically load kernel drivers for attached hardware (32-bit development files)
+FreeBSD-devmatch-lib32-15.1    Automatically load kernel drivers for attached hardware (32-bit libraries)
+FreeBSD-dhclient-15.1p4        Dynamic Host Configuration Protocol (DHCP) client
+FreeBSD-diff3-15.1             GNU 3-way file comparison and merge utility
+FreeBSD-dma-15.1p7             DragonFly Mail Agent
+FreeBSD-dtrace-15.1            DTrace dynamic tracing framework
+FreeBSD-dtrace-dev-15.1        DTrace dynamic tracing framework (development files)
+FreeBSD-dtrace-dev-lib32-15.1  DTrace dynamic tracing framework (32-bit development files)
+FreeBSD-dtrace-lib32-15.1      DTrace dynamic tracing framework (32-bit libraries)
+FreeBSD-dwatch-15.1            Watch processes as they trigger a particular DTrace probe
+FreeBSD-ee-15.1                Easy Editor
+FreeBSD-efi-tools-15.1         Utilities for the Unified Extensible Firmware Interface (UEFI)
+FreeBSD-efi-tools-dev-15.1     Utilities for the Unified Extensible Firmware Interface (UEFI) (development files)
+FreeBSD-examples-15.1          System interface examples
+FreeBSD-fd-15.1                Floppy disk utilities
+FreeBSD-fetch-15.1             Retrieve a file from a remote URL
+FreeBSD-fetch-dev-15.1         Retrieve a file from a remote URL (development files)
+FreeBSD-fetch-dev-lib32-15.1   Retrieve a file from a remote URL (32-bit development files)
+FreeBSD-fetch-lib32-15.1       Retrieve a file from a remote URL (32-bit libraries)
+FreeBSD-firmware-iwm-15.1      Firmware for iwm(4) Intel 802.11ac network interfaces
+FreeBSD-flua-15.1              Private Lua implementation
+FreeBSD-flua-dev-15.1          Private Lua implementation (development files)
+FreeBSD-ftp-15.1               File Transfer Protocol (FTP) client
+FreeBSD-fwget-15.1             Install firmware packages for the running system
+FreeBSD-games-15.1p4           Games
+FreeBSD-geom-15.1              GEOM configuration utilities
+FreeBSD-geom-lib32-15.1        GEOM configuration utilities (32-bit libraries)
+FreeBSD-ggate-15.1             GEOM Gate client and server
+FreeBSD-gssd-15.1p7            gssd(8) daemon for kernel GSS-API
+FreeBSD-hast-15.1p5            Highly Available Storage daemon
+FreeBSD-hostapd-15.1p7         IEEE Std 802.11 Access Point authentication daemon
+FreeBSD-hyperv-tools-15.1      Microsoft Hyper-V utilities
+FreeBSD-inetd-15.1             Internet super-server
+FreeBSD-ipf-15.1               IP Filter (ipf) packet filter management tools
+FreeBSD-ipfw-15.1              ipfw (IP firewall) management utilities
+FreeBSD-iscsi-15.1p4           iSCSI initiator
+FreeBSD-jail-15.1p8            Jail management tools
+FreeBSD-kerberos-15.1p8        Kerberos client
+FreeBSD-kerberos-dev-15.1p8    Kerberos client (development files)
+FreeBSD-kerberos-dev-lib32-15.1p8 Kerberos client (32-bit development files)
+FreeBSD-kerberos-kdc-15.1p8    Kerberos key distribution center
+FreeBSD-kerberos-lib-15.1p8    Kerberos client (libraries)
+FreeBSD-kerberos-lib32-15.1p8  Kerberos client (32-bit libraries)
+FreeBSD-kernel-generic-15.1p8  FreeBSD GENERIC Kernel 
+FreeBSD-kernel-generic-dbg-15.1p8 FreeBSD GENERIC Kernel -dbg (debugging symbols)
+FreeBSD-kernel-man-15.1p4      Kernel manual pages
+FreeBSD-kyua-15.1              Testing framework for infrastructure software
+FreeBSD-lib9p-15.1p2           9P network protocol library
+FreeBSD-lib9p-dev-15.1p2       9P network protocol library (development files)
+FreeBSD-lib9p-dev-lib32-15.1p2 9P network protocol library (32-bit development files)
+FreeBSD-lib9p-lib32-15.1p2     9P network protocol library (32-bit libraries)
+FreeBSD-libarchive-15.1p7      Library for reading and writing streaming archives
+FreeBSD-libarchive-dev-15.1p7  Library for reading and writing streaming archives (development files)
+FreeBSD-libarchive-dev-lib32-15.1p7 Library for reading and writing streaming archives (32-bit development files)
+FreeBSD-libarchive-lib32-15.1p7 Library for reading and writing streaming archives (32-bit libraries)
+FreeBSD-libbegemot-15.1        rpoll(3) interface for event-driven I/O
+FreeBSD-libbegemot-dev-15.1    rpoll(3) interface for event-driven I/O (development files)
+FreeBSD-libbegemot-dev-lib32-15.1 rpoll(3) interface for event-driven I/O (32-bit development files)
+FreeBSD-libbegemot-lib32-15.1  rpoll(3) interface for event-driven I/O (32-bit libraries)
+FreeBSD-libblocksruntime-15.1  LLVM BlocksRuntime library
+FreeBSD-libblocksruntime-dev-15.1 LLVM BlocksRuntime library (development files)
+FreeBSD-libblocksruntime-dev-lib32-15.1 LLVM BlocksRuntime library (32-bit development files)
+FreeBSD-libblocksruntime-lib32-15.1 LLVM BlocksRuntime library (32-bit libraries)
+FreeBSD-libbsdstat-15.1        Periodic statistics library
+FreeBSD-libbsdstat-dev-15.1    Periodic statistics library (development files)
+FreeBSD-libbsdstat-dev-lib32-15.1 Periodic statistics library (32-bit development files)
+FreeBSD-libbsdstat-lib32-15.1  Periodic statistics library (32-bit libraries)
+FreeBSD-libcasper-15.1p4       Casper library
+FreeBSD-libcasper-dev-15.1     Casper library (development files)
+FreeBSD-libcasper-dev-lib32-15.1 Casper library (32-bit development files)
+FreeBSD-libcasper-lib32-15.1p4 Casper library (32-bit libraries)
+FreeBSD-libcompat-dev-15.1     Compatibility library (development files)
+FreeBSD-libcompat-dev-lib32-15.1 Compatibility library (32-bit development files)
+FreeBSD-libcompiler_rt-dev-15.1 LLVM compiler_rt library (development files)
+FreeBSD-libcompiler_rt-dev-lib32-15.1 LLVM compiler_rt library (32-bit development files)
+FreeBSD-libcuse-15.1           Userland character device library
+FreeBSD-libcuse-dev-15.1       Userland character device library (development files)
+FreeBSD-libcuse-dev-lib32-15.1 Userland character device library (32-bit development files)
+FreeBSD-libcuse-lib32-15.1     Userland character device library (32-bit libraries)
+FreeBSD-libdwarf-15.1          DWARF access library
+FreeBSD-libdwarf-dev-15.1      DWARF access library (development files)
+FreeBSD-libdwarf-dev-lib32-15.1 DWARF access library (32-bit development files)
+FreeBSD-libdwarf-lib32-15.1    DWARF access library (32-bit libraries)
+FreeBSD-libevent1-15.1p2       Private libevent1 library
+FreeBSD-libevent1-dev-15.1p2   Private libevent1 library (development files)
+FreeBSD-libevent1-dev-lib32-15.1p2 Private libevent1 library (32-bit development files)
+FreeBSD-libevent1-lib32-15.1p2 Private libevent1 library (32-bit libraries)
+FreeBSD-libexecinfo-15.1       NetBSD stack backtrace library
+FreeBSD-libexecinfo-dev-15.1   NetBSD stack backtrace library (development files)
+FreeBSD-libexecinfo-dev-lib32-15.1 NetBSD stack backtrace library (32-bit development files)
+FreeBSD-libexecinfo-lib32-15.1 NetBSD stack backtrace library (32-bit libraries)
+FreeBSD-libipt-15.1            Intel(R) Processor Trace decoder library
+FreeBSD-libipt-dev-15.1        Intel(R) Processor Trace decoder library (development files)
+FreeBSD-libldns-15.1p7         Private LDNS library
+FreeBSD-libldns-dev-15.1p7     Private LDNS library (development files)
+FreeBSD-libldns-dev-lib32-15.1p7 Private LDNS library (32-bit development files)
+FreeBSD-libldns-lib32-15.1p7   Private LDNS library (32-bit libraries)
+FreeBSD-libmagic-15.1          Magic number recognition library
+FreeBSD-libmagic-dev-15.1      Magic number recognition library (development files)
+FreeBSD-libmagic-dev-lib32-15.1 Magic number recognition library (32-bit development files)
+FreeBSD-libmagic-lib32-15.1    Magic number recognition library (32-bit libraries)
+FreeBSD-libmilter-15.1         sendmail Mail Filter API library
+FreeBSD-libmilter-dev-15.1     sendmail Mail Filter API library (development files)
+FreeBSD-libmilter-dev-lib32-15.1 sendmail Mail Filter API library (32-bit development files)
+FreeBSD-libmilter-lib32-15.1   sendmail Mail Filter API library (32-bit libraries)
+FreeBSD-libpathconv-15.1       Library for handling relative and absolute pathnames
+FreeBSD-libpathconv-dev-15.1   Library for handling relative and absolute pathnames (development files)
+FreeBSD-libpathconv-dev-lib32-15.1 Library for handling relative and absolute pathnames (32-bit development files)
+FreeBSD-libpathconv-lib32-15.1 Library for handling relative and absolute pathnames (32-bit libraries)
+FreeBSD-librpcsec_gss-15.1     RPCSEC_GSS library
+FreeBSD-librpcsec_gss-dev-15.1 RPCSEC_GSS library (development files)
+FreeBSD-librpcsec_gss-dev-lib32-15.1 RPCSEC_GSS library (32-bit development files)
+FreeBSD-librpcsec_gss-lib32-15.1 RPCSEC_GSS library (32-bit libraries)
+FreeBSD-librss-15.1            Receive-side scaling library
+FreeBSD-librss-dev-15.1        Receive-side scaling library (development files)
+FreeBSD-librss-dev-lib32-15.1  Receive-side scaling library (32-bit development files)
+FreeBSD-librss-lib32-15.1      Receive-side scaling library (32-bit libraries)
+FreeBSD-libsqlite3-15.1        Private SQLite library
+FreeBSD-libsqlite3-dev-15.1    Private SQLite library (development files)
+FreeBSD-libsqlite3-dev-lib32-15.1 Private SQLite library (32-bit development files)
+FreeBSD-libsqlite3-lib32-15.1  Private SQLite library (32-bit libraries)
+FreeBSD-libthread_db-15.1      Library for interacting with threaded processes
+FreeBSD-libthread_db-dev-15.1  Library for interacting with threaded processes (development files)
+FreeBSD-libthread_db-dev-lib32-15.1 Library for interacting with threaded processes (32-bit development files)
+FreeBSD-libthread_db-lib32-15.1 Library for interacting with threaded processes (32-bit libraries)
+FreeBSD-libucl-15.1            Private Universal Configuration Library (UCL) library
+FreeBSD-libucl-dev-15.1        Private Universal Configuration Library (UCL) library (development files)
+FreeBSD-libucl-dev-lib32-15.1  Private Universal Configuration Library (UCL) library (32-bit development files)
+FreeBSD-libucl-lib32-15.1      Private Universal Configuration Library (UCL) library (32-bit libraries)
+FreeBSD-libvgl-15.1            Video Graphics Library
+FreeBSD-libvgl-dev-15.1        Video Graphics Library (development files)
+FreeBSD-libvgl-dev-lib32-15.1  Video Graphics Library (32-bit development files)
+FreeBSD-libvgl-lib32-15.1      Video Graphics Library (32-bit libraries)
+FreeBSD-libvmmapi-15.1p4       Front-end library for the vmm(4) virtualization driver
+FreeBSD-libvmmapi-dev-15.1p4   Front-end library for the vmm(4) virtualization driver (development files)
+FreeBSD-libyaml-15.1           Private YAML library
+FreeBSD-libyaml-dev-15.1       Private YAML library (development files)
+FreeBSD-libyaml-dev-lib32-15.1 Private YAML library (32-bit development files)
+FreeBSD-libyaml-lib32-15.1     Private YAML library (32-bit libraries)
+FreeBSD-lld-15.1               LLVM ELF link loader
+FreeBSD-lldb-15.1              LLVM debugger
+FreeBSD-local-unbound-15.1p7   NLnet Labs Unbound DNS resolver
+FreeBSD-local-unbound-dev-15.1p7 NLnet Labs Unbound DNS resolver (development files)
+FreeBSD-local-unbound-dev-lib32-15.1p7 NLnet Labs Unbound DNS resolver (32-bit development files)
+FreeBSD-local-unbound-lib32-15.1p7 NLnet Labs Unbound DNS resolver (32-bit libraries)
+FreeBSD-locales-15.1           Locale definitions
+FreeBSD-lp-15.1                Print spooler
+FreeBSD-mandoc-15.1            Online manual page reader
+FreeBSD-mlx-tools-15.1         Utility for managing Connect-X 4/5/6 Mellanox network adapters
+FreeBSD-mtree-15.1p2           Filesystem hierarchy management tool
+FreeBSD-natd-15.1p1            Userland Network Address Translation (NAT) for ipfw
+FreeBSD-natd-dev-15.1p1        Userland Network Address Translation (NAT) for ipfw (development files)
+FreeBSD-natd-dev-lib32-15.1p1  Userland Network Address Translation (NAT) for ipfw (32-bit development files)
+FreeBSD-natd-lib32-15.1p1      Userland Network Address Translation (NAT) for ipfw (32-bit libraries)
+FreeBSD-ncurses-15.1           ncurses terminal control library
+FreeBSD-ncurses-dev-15.1       ncurses terminal control library (development files)
+FreeBSD-ncurses-dev-lib32-15.1 ncurses terminal control library (32-bit development files)
+FreeBSD-ncurses-lib-15.1       ncurses terminal control library (libraries)
+FreeBSD-ncurses-lib32-15.1     ncurses terminal control library (32-bit libraries)
+FreeBSD-netmap-15.1            Userland netmap support
+FreeBSD-netmap-dev-15.1        Userland netmap support (development files)
+FreeBSD-netmap-dev-lib32-15.1  Userland netmap support (32-bit development files)
+FreeBSD-netmap-lib32-15.1      Userland netmap support (32-bit libraries)
+FreeBSD-newsyslog-15.1         Create and rotate system log files
+FreeBSD-nfs-15.1               NFS client and server utilities
+FreeBSD-ntp-15.1p7             Network Time Protocol (NTP) daemon
+FreeBSD-nuageinit-15.1         cloud-init configuration support
+FreeBSD-nvme-tools-15.1        NVMe utilities
+FreeBSD-openssl-15.1p7         OpenSSL Transport Layer Security (TLS) library
+FreeBSD-openssl-dev-15.1p7     OpenSSL Transport Layer Security (TLS) library (development files)
+FreeBSD-openssl-dev-lib32-15.1p7 OpenSSL Transport Layer Security (TLS) library (32-bit development files)
+FreeBSD-openssl-lib-15.1p7     OpenSSL Transport Layer Security (TLS) library (libraries)
+FreeBSD-openssl-lib32-15.1p7   OpenSSL Transport Layer Security (TLS) library (32-bit libraries)
+FreeBSD-pam-15.1p8             Modular user authentication facility
+FreeBSD-pam-dev-15.1p8         Modular user authentication facility (development files)
+FreeBSD-pam-dev-lib32-15.1p8   Modular user authentication facility (32-bit development files)
+FreeBSD-pam-lib-15.1           Modular user authentication facility (libraries)
+FreeBSD-pam-lib32-15.1p8       Modular user authentication facility (32-bit libraries)
+FreeBSD-periodic-15.1          Run periodic system functions
+FreeBSD-pf-15.1                OpenBSD packet filter
+FreeBSD-pf-dev-15.1            OpenBSD packet filter (development files)
+FreeBSD-pkg-bootstrap-15.1p7   pkg(7) bootstrap utility
+FreeBSD-pmc-15.1p8             Support for hardware performance counters
+FreeBSD-pmc-dev-15.1           Support for hardware performance counters (development files)
+FreeBSD-pmc-dev-lib32-15.1     Support for hardware performance counters (32-bit development files)
+FreeBSD-pmc-lib32-15.1         Support for hardware performance counters (32-bit libraries)
+FreeBSD-powerd-15.1            System power control utility
+FreeBSD-ppp-15.1p3             Point-to-Point Protocol (PPP) utilities
+FreeBSD-quotacheck-15.1        Filesystem quota consistency checker
+FreeBSD-rc-15.1                rc(8) subsystem
+FreeBSD-rcmds-15.1p4           BSD/SunOS remote status commands
+FreeBSD-rdma-15.1              Remote Direct Memory Access (RDMA) and InfiniBand utilities
+FreeBSD-rescue-15.1p7          Rescue system
+FreeBSD-resolvconf-15.1        A framework for managing multiple DNS configurations
+FreeBSD-rip-15.1               RIP routing protocol
+FreeBSD-runtime-15.1p8         Core system
+FreeBSD-runtime-dev-15.1p8     Core system (development files)
+FreeBSD-runtime-dev-lib32-15.1p8 Core system (32-bit development files)
+FreeBSD-runtime-lib32-15.1p8   Core system (32-bit libraries)
+FreeBSD-sendmail-15.1p7        sendmail mail transport agent
+FreeBSD-set-base-15.1          Base system (metapackage)
+FreeBSD-set-devel-15.1         Development tools (metapackage)
+FreeBSD-set-lib32-15.1         32-bit compatibility libraries (metapackage)
+FreeBSD-set-minimal-15.1       Basic multi-user system (metapackage)
+FreeBSD-set-optional-15.1      Optional base system software (metapackage)
+FreeBSD-smbutils-15.1          SMB network filesystem utilities
+FreeBSD-smbutils-dev-15.1      SMB network filesystem utilities (development files)
+FreeBSD-smbutils-dev-lib32-15.1 SMB network filesystem utilities (32-bit development files)
+FreeBSD-smbutils-lib32-15.1    SMB network filesystem utilities (32-bit libraries)
+FreeBSD-sound-15.1p4           Audio utilities
+FreeBSD-sound-dev-15.1         Audio utilities (development files)
+FreeBSD-sound-dev-lib32-15.1   Audio utilities (32-bit development files)
+FreeBSD-sound-lib32-15.1       Audio utilities (32-bit libraries)
+FreeBSD-ssh-15.1p7             OpenSSH Secure Shell client and server
+FreeBSD-ssh-dev-15.1p7         OpenSSH Secure Shell client and server (development files)
+FreeBSD-ssh-dev-lib32-15.1p7   OpenSSH Secure Shell client and server (32-bit development files)
+FreeBSD-ssh-lib32-15.1p7       OpenSSH Secure Shell client and server (32-bit libraries)
+FreeBSD-syscons-data-15.1      syscons(4) fonts and keymaps
+FreeBSD-syslogd-15.1p4         System logging daemon
+FreeBSD-tcpd-15.1              TCP Wrappers access control facility
+FreeBSD-tcpd-dev-15.1          TCP Wrappers access control facility (development files)
+FreeBSD-tcpd-dev-lib32-15.1    TCP Wrappers access control facility (32-bit development files)
+FreeBSD-tcpd-lib32-15.1        TCP Wrappers access control facility (32-bit libraries)
+FreeBSD-telnet-15.1            TELNET client
+FreeBSD-toolchain-15.1p4       Utilities for program development
+FreeBSD-toolchain-dev-15.1     Utilities for program development (development files)
+FreeBSD-toolchain-dev-lib32-15.1 Utilities for program development (32-bit development files)
+FreeBSD-ufs-15.1               UFS filesystem support
+FreeBSD-ufs-dev-15.1           UFS filesystem support (development files)
+FreeBSD-ufs-dev-lib32-15.1     UFS filesystem support (32-bit development files)
+FreeBSD-ufs-lib-15.1           UFS filesystem support (libraries)
+FreeBSD-ufs-lib32-15.1         UFS filesystem support (32-bit libraries)
+FreeBSD-utilities-15.1p8       Non-vital programs and libraries
+FreeBSD-utilities-dev-15.1p8   Non-vital programs and libraries (development files)
+FreeBSD-utilities-dev-lib32-15.1p8 Non-vital programs and libraries (32-bit development files)
+FreeBSD-utilities-lib32-15.1p8 Non-vital programs and libraries (32-bit libraries)
+FreeBSD-vi-15.1                Text editor
+FreeBSD-vt-data-15.1           vt(4) fonts and keymaps
+FreeBSD-wpa-15.1p7             IEEE Std 802.11 WPA Supplicant
+FreeBSD-xz-15.1p4              LZMA2 data compression
+FreeBSD-xz-dev-15.1            LZMA2 data compression (development files)
+FreeBSD-xz-dev-lib32-15.1      LZMA2 data compression (32-bit development files)
+FreeBSD-xz-lib-15.1            LZMA2 data compression (libraries)
+FreeBSD-xz-lib32-15.1          LZMA2 data compression (32-bit libraries)
+FreeBSD-yp-15.1                Yellow Pages (YP) / Network Information Service (NIS)
+FreeBSD-zfs-15.1p7             ZFS filesystem support
+FreeBSD-zfs-dev-15.1p7         ZFS filesystem support (development files)
+FreeBSD-zfs-dev-lib32-15.1p7   ZFS filesystem support (32-bit development files)
+FreeBSD-zfs-lib-15.1p7         ZFS filesystem support (libraries)
+FreeBSD-zfs-lib32-15.1p7       ZFS filesystem support (32-bit libraries)
+FreeBSD-zlib-15.1              DEFLATE (gzip) data compression library
+FreeBSD-zlib-dev-15.1          DEFLATE (gzip) data compression library (development files)
+FreeBSD-zlib-dev-lib32-15.1    DEFLATE (gzip) data compression library (32-bit development files)
+FreeBSD-zlib-lib32-15.1        DEFLATE (gzip) data compression library (32-bit libraries)
+FreeBSD-zoneinfo-15.1p7        Timezone database
+FreeBSD-zstd-15.1              Fast, lossless compression algorithm
+FreeBSD-zstd-dev-15.1          Fast, lossless compression algorithm (development files)
+FreeBSD-zstd-dev-lib32-15.1    Fast, lossless compression algorithm (32-bit development files)
+FreeBSD-zstd-lib-15.1          Fast, lossless compression algorithm (libraries)
+FreeBSD-zstd-lib32-15.1        Fast, lossless compression algorithm (32-bit libraries)
+alloy-1.16.1_8                 OpenTelemetry Collector distribution with programmable pipelines
+argp-standalone-1.5.0_1        Standalone version of arguments parsing functions from GLIBC
+autoconf-2.73                  Generate configure scripts and related files
+autoconf-switch-20220527       Wrapper script to switch between autoconf versions
+automake-1.19_1                GNU Standards-compliant Makefile generator
+bastille-1.4.4                 Jail automation framework
+bhyve-firmware-1.0_2           Collection of Firmware for bhyve
+brotli-1.2.1_1,1               Generic-purpose lossless compression algorithm
+curl-8.23.0_1                  Command line tool and library for transferring data with URLs
+cyrus-sasl-2.1.28_7            RFC 2222 SASL (Simple Authentication and Security Layer)
+doas-6.4_2                     Simple sudo alternative to run commands as another user
+dtc-1.7.1_1                    Device Tree Compiler
+e2fsprogs-core-1.47.4_1        Utilities & library to manipulate ext2/3/4 filesystems
+edk2-bhyve-g202508_4           EDK2 Firmware for bhyve
+elfutils-0.187_4               Library for manipulating ELF files and partial implementation of binutils
+expat-2.10.0_1                 XML 1.0 parser written in C
+expect-5.45.4_6,1              Sophisticated scripter based on Tcl/Tk
+fusefs-libs-2.9.9_3            FUSE allows filesystem implementation in userspace
+fusefs-libs3-3.18.3_1          FUSE library version 3 for filesystems implemented in userspace
+gdk-pixbuf2-2.44.1_1           Graphic library for GTK
+gettext-runtime-1.0_2          GNU gettext runtime libraries and programs
+git-2.56.1_1                   Distributed source code management tool 
+glib-2.88.3_1,2                Some useful routines of C programming (current stable version)
+gmake-4.4.1_1                  GNU version of 'make' utility
+gmp-6.3.0_1                    Free library for arbitrary precision arithmetic
+gnutls-3.8.13_1                GNU Transport Layer Security library
+go-1.26_21,2                   Meta-port for the default version of the Go programming language
+go125-1.25.14                  Go programming language
+go126-1.26.11                  Go programming language
+gobject-introspection-1.86.0,1 Generate interface introspection data for GObject libraries
+gpu-firmware-amd-kmod-renoir-20260519.1501000 Firmware modules for renoir AMD GPUs
+indexinfo-0.3.1_1              Utility to regenerate the GNU info page index
+jbigkit-2.1_3                  Lossless compression for bi-level images such as scanned pages, faxes
+jpeg-turbo-3.2.1               SIMD-accelerated JPEG codec which replaces libjpeg
+json-glib-1.10.8               JSON (RFC 4627) interface for Glib
+lerc-4.2.0                     C++ library for Limited Error Raster Compression
+libICE-1.1.2_1,1               Inter Client Exchange library for X11
+libSM-1.2.6,1                  Session Management library for X11
+libX11-1.8.14_1,1              Core X11 protocol client library
+libXau-1.0.12                  Authentication Protocol library for X11
+libXdmcp-1.1.5_1               X Display Manager Control Protocol library
+libblkid-2.42.2                Library to identify block devices (disks) as to their content
+libdeflate-1.26                Fast, whole-buffer DEFLATE-based compression library
+libevent-2.1.13_1              API for executing callback functions on events or timeouts
+libffi-3.8.0_1                 Foreign Function Interface
+libgsf-1.14.58_1               Structured file library from GNOME
+libiconv-1.18_1                Character set conversion library
+libidn2-2.3.8                  Implementation of IDNA2008 internationalized domain names
+libinotify-20240724_3          Kevent based inotify compatible library
+liblz4-1.10.0_3,1              LZ4 compression library, lossless and very fast
+libnghttp2-1.70.0_1            HTTP/2 C Library
+libpsl-0.23.3                  C library to handle the Public Suffix List
+libslirp-4.9.7_1               General purpose TCP-IP emulator library
+libssh2-1.11.1_2,3             Library implementing the SSH2 protocol
+libtasn1-4.21.0_1              ASN.1 structure parser library
+libtool-2.6.2                  Generic shared library support script
+libtpms-0.10.2                 This library provides emulation of a Trusted Platform Module
+libunistring-1.4.2_1           Unicode string library
+libuuid-2.42.4                 Library to generate or parse 128-bit Universally Unique IDs (UUIDs)
+libxcb-1.17.0_1                The X protocol C-language Binding (XCB) library
+libxml2-2.15.4_1               XML parser library for GNOME
+libyaml-0.2.7                  YAML 1.1 parser and emitter written in C
+lzo2-2.10_3                    Portable speedy, lossless data compression library
+m4-1.4.21_1,1                  GNU M4
+mpdecimal-4.0.1                C/C++ arbitrary precision decimal floating point libraries
+mtools-4.0.49                  Tools for manipulating MS-DOS disks and images
+nettle-3.10.2_1                Low-level cryptographic library
+osslsigncode-2.14              OpenSSL-based signcode utility
+p11-kit-0.26.5_2               Library for loading and enumerating of PKCS#11 modules
+p5-Authen-SASL-2.2100          Perl5 module for SASL authentication
+p5-Crypt-URandom-0.55          Perl extension to provide non blocking randomness
+p5-Digest-HMAC-1.05            Perl5 interface to HMAC Message-Digest Algorithms
+p5-Error-0.17030               Error/exception handling in object-oriented programming style
+p5-IO-Socket-SSL-2.099         Perl5 interface to SSL sockets
+p5-MIME-Base32-1.303           Perl5 module for Base32 encodings
+p5-MIME-Base64-3.16            Perl5 module for Base64 and Quoted-Printable encodings
+p5-Mozilla-CA-20261105         Perl extension for Mozilla CA cert bundle in PEM format
+p5-Net-SSLeay-1.94             Perl5 interface to SSL
+p5-URI-5.34                    Perl5 interface to Uniform Resource Identifier (URI) references
+pcre2-10.49_1                  Perl Compatible Regular Expressions library, version 2
+perl5-5.42.3_1                 Practical Extraction and Report Language
+pixman-0.46.4_1                Low-level pixel manipulation library
+pkg-2.9.2                      Package manager
+pkgconf-3.0.7_1,1              Utility to help to configure compiler and linker flags
+png-1.6.58_1                   Library for manipulating PNG images
+py312-cffi-2.1.1               Foreign Function Interface for Python calling C code
+py312-cryptography-50.0.1_1,1  Cryptographic recipes and primitives for Python developers
+py312-packaging-26.3           Core utilities for Python packages
+py312-pefile-2024.8.26_1       Python module to read and work with PE files
+py312-pycparser-3.0            C parser in Python
+py312-pyyaml-6.0.3_2           Python YAML parser
+py312-setuptools-63.1.0_4      Python packages installer
+python3-3_4                    Meta-port for the Python interpreter 3.x
+python311-3.11.18_1            Interpreted object-oriented programming language
+python312-3.12.16_1            Interpreted object-oriented programming language
+qemu-nox11-11.1.2_2            QEMU CPU Emulator (without X11)
+readline-8.3.6_1               Library for editing command lines as they are typed
+realtek-re-kmod-1102.01.1501000_2 Kernel driver for Realtek PCIe Ethernet Controllers
+rsync-3.5.1_2                  Network file distribution/synchronization utility
+shared-mime-info-2.4_2         MIME types database from the freedesktop.org project
+smartmontools-7.5_3            S.M.A.R.T. disk monitoring tools
+swtpm-0.10.2                   Libtpms-based TPM emulator
+tcl-wrapper-1.1_3              Shell wrapper for tclsh (Tcl)
+tcl86-8.6.18_2                 Tool Command Language
+tiff-4.7.2_1                   Tools and library routines for working with TIFF images
+tmux-3.7c_1                    Terminal Multiplexer
+vde2-2.3.3.86                  User-mode virtual ethernet infrastructure
+virt-firmware-26.5.4           Collection of tools for edk2 firmware images
+wifi-firmware-iwlwifi-kmod-22000-20260410 Firmware modules for the iwlwifi (22000) WiFi NIC driver
+xorgproto-2025.1               X Window System unified protocol definitions
+xxhash-0.8.4                   Extremely fast non-cryptographic hash algorithm
+zrepl-0.7.0_11                 ZFS dataset replication tool
+zstd-1.5.7_3                   Fast real-time compression algorithm

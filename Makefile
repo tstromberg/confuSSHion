@@ -449,6 +449,10 @@ deploy:
 deploy-random:
 	$(DEPLOY_ENV) ROTATE="$(ROTATE)" RANDOM_DEPLOY=1 ./hacks/deploy.sh
 
+.PHONY: deploy-linux
+deploy-linux:
+	$(DEPLOY_ENV) ROTATE="$(ROTATE)" LINUX_DEPLOY=1 ./hacks/deploy.sh
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	$(DEPLOY_ENV) HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" ./hacks/deploy-solaris.sh
@@ -576,11 +580,16 @@ deploy-master:
 		./hacks/deploy-master.sh; \
 	fi
 
-.PHONY: rollout rollout-random rollout-master
+.PHONY: rollout rollout-random rollout-linux rollout-master
 # Re-roll only workers; the master keeps its current deployment.
 rollout-random: override PHASES := honeypots
 rollout-random: override DEPLOY_TARGET := deploy-random
 rollout-random: rollout
+
+# Re-roll workers onto a Linux distro. Later rotation stays in that set.
+rollout-linux: override PHASES := honeypots
+rollout-linux: override DEPLOY_TARGET := deploy-linux
+rollout-linux: rollout
 
 # Redeploy only the master (first line of NODES_FILE); honeypots are untouched.
 rollout-master: override PHASES := master
@@ -696,3 +705,75 @@ run-hurd:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
 deploy-hurd:
 	$(DEPLOY_ENV) HOSTNAME_HURD="$(HOSTNAME_HURD)" ./hacks/deploy-hurd.sh
+
+HOSTNAME_DEBIAN_AMD64 ?= gandalf
+DEBIAN_AMD64_DB ?= out/debian-amd64.db
+.PHONY: run-debian-amd64 deploy-debian-amd64
+run-debian-amd64:
+	@mkdir -p "$(dir $(DEBIAN_AMD64_DB))"
+	GOTOOLCHAIN=auto go run . --dist=debian-amd64 --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_DEBIAN_AMD64)" --db="$(DEBIAN_AMD64_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-debian-amd64:
+	$(DEPLOY_ENV) PERSONA=debian-amd64 PERSONA_HOSTNAME="$(HOSTNAME_DEBIAN_AMD64)" ./hacks/deploy-persona.sh
+
+HOSTNAME_ENDEAVOUROS ?= galadriel
+ENDEAVOUROS_DB ?= out/endeavouros.db
+.PHONY: run-endeavouros deploy-endeavouros
+run-endeavouros:
+	@mkdir -p "$(dir $(ENDEAVOUROS_DB))"
+	GOTOOLCHAIN=auto go run . --dist=endeavouros --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_ENDEAVOUROS)" --db="$(ENDEAVOUROS_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-endeavouros:
+	$(DEPLOY_ENV) PERSONA=endeavouros PERSONA_HOSTNAME="$(HOSTNAME_ENDEAVOUROS)" ./hacks/deploy-persona.sh
+
+HOSTNAME_FREEBSD_ARM64 ?= smaug
+FREEBSD_ARM64_DB ?= out/freebsd-arm64.db
+.PHONY: run-freebsd-arm64 deploy-freebsd-arm64
+run-freebsd-arm64:
+	@mkdir -p "$(dir $(FREEBSD_ARM64_DB))"
+	GOTOOLCHAIN=auto go run . --dist=freebsd-arm64 --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_FREEBSD_ARM64)" --db="$(FREEBSD_ARM64_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-freebsd-arm64:
+	$(DEPLOY_ENV) PERSONA=freebsd-arm64 PERSONA_HOSTNAME="$(HOSTNAME_FREEBSD_ARM64)" ./hacks/deploy-persona.sh
+
+HOSTNAME_WOLFI ?= runner
+WOLFI_DB ?= out/wolfi.db
+.PHONY: run-wolfi deploy-wolfi
+run-wolfi:
+	@mkdir -p "$(dir $(WOLFI_DB))"
+	GOTOOLCHAIN=auto go run . --dist=wolfi --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WOLFI)" --db="$(WOLFI_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-wolfi:
+	$(DEPLOY_ENV) PERSONA=wolfi PERSONA_HOSTNAME="$(HOSTNAME_WOLFI)" ./hacks/deploy-persona.sh
+
+HOSTNAME_NETLINK_GPON ?= GPON-ONU
+NETLINK_GPON_DB ?= out/netlink-gpon.db
+.PHONY: run-netlink-gpon deploy-netlink-gpon
+run-netlink-gpon:
+	@mkdir -p "$(dir $(NETLINK_GPON_DB))"
+	GOTOOLCHAIN=auto go run . --dist=netlink-gpon --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_NETLINK_GPON)" --db="$(NETLINK_GPON_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-netlink-gpon:
+	$(DEPLOY_ENV) PERSONA=netlink-gpon PERSONA_HOSTNAME="$(HOSTNAME_NETLINK_GPON)" ./hacks/deploy-persona.sh
+
+HOSTNAME_HISILICON_DVR ?= hi3520d
+HISILICON_DVR_DB ?= out/hisilicon-dvr.db
+.PHONY: run-hisilicon-dvr deploy-hisilicon-dvr
+run-hisilicon-dvr:
+	@mkdir -p "$(dir $(HISILICON_DVR_DB))"
+	GOTOOLCHAIN=auto go run . --dist=hisilicon-dvr --listen="$(LISTEN)" --port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_HISILICON_DVR)" --db="$(HISILICON_DVR_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) --http-host="$(HTTP_HOST)" --http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) $(ARGS)
+deploy-hisilicon-dvr:
+	$(DEPLOY_ENV) PERSONA=hisilicon-dvr PERSONA_HOSTNAME="$(HOSTNAME_HISILICON_DVR)" ./hacks/deploy-persona.sh

@@ -8,6 +8,8 @@
 #   and remembers it.
 # - `make deploy-random HOST=<host>` (RANDOM_DEPLOY=1): re-rolls to a new random
 #   persona (avoiding the current one when possible), deploys it, and remembers it.
+# - `make deploy-linux HOST=<host>` (LINUX_DEPLOY=1): same re-roll, but only among
+#   Linux distros. The service keeps rotating inside that Linux set.
 set -eu
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
@@ -15,6 +17,10 @@ SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 HOST="${HOST:-}"
 PORT="${PORT:-22}"
 RANDOM_DEPLOY="${RANDOM_DEPLOY:-0}"
+LINUX_DEPLOY="${LINUX_DEPLOY:-0}"
+# Cleared unless this deploy is Linux-only, so a later deploy-random does not
+# inherit a pool from the environment.
+PERSONA_POOL=""
 
 read_token_file() {
     tok_path="$1"
@@ -34,7 +40,9 @@ if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LL
     exit 1
 fi
 
-ALL_PERSONAS="solaris11 debian-riscv ubuntu-amd64 raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt windows11 freebsd-amd64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
+ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
+# Deployable Linux distros (matches linuxPersonas in rotate.go).
+LINUX_PERSONAS="debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt netlink-gpon hisilicon-dvr wolfi"
 
 is_valid_persona() {
     want="$1"
@@ -81,20 +89,24 @@ rand_u16() {
     awk 'BEGIN { srand(); printf "%d\n", int(rand() * 65535) }'
 }
 
-pick_random_persona() {
+pick_from_pool() {
     exclude="${1:-}"
+    pool="${2:-${ALL_PERSONAS}}"
     count=0
-    for p in ${ALL_PERSONAS}; do
+    for p in ${pool}; do
         if [ -n "${exclude}" ] && [ "${p}" = "${exclude}" ]; then
             continue
         fi
         count=$((count + 1))
     done
+    if [ "${count}" -eq 0 ]; then
+        return 1
+    fi
     r="$(rand_u16)"
     r="${r:-$$}"
-    target=$(( (r % count) + 1 ))
+    target=$(((r % count) + 1))
     i=0
-    for p in ${ALL_PERSONAS}; do
+    for p in ${pool}; do
         if [ -n "${exclude}" ] && [ "${p}" = "${exclude}" ]; then
             continue
         fi
@@ -104,6 +116,15 @@ pick_random_persona() {
             return 0
         fi
     done
+    return 1
+}
+
+pick_random_persona() {
+    exclude="${1:-}"
+    pool="${2:-${ALL_PERSONAS}}"
+    if ! pick_from_pool "${exclude}" "${pool}"; then
+        pick_from_pool "" "${pool}"
+    fi
 }
 
 TARGET_LABEL="${HOST:-localhost}"
@@ -113,7 +134,15 @@ if [ -n "${EXISTING}" ] && ! is_valid_persona "${EXISTING}"; then
 fi
 
 CHOSEN=""
-if [ "${RANDOM_DEPLOY}" = "1" ]; then
+if [ "${LINUX_DEPLOY}" = "1" ]; then
+    PERSONA_POOL="linux"
+    CHOSEN="$(pick_random_persona "${EXISTING}" "${LINUX_PERSONAS}")"
+    if [ -n "${EXISTING}" ]; then
+        printf '==> Re-rolling Linux persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
+    else
+        printf '==> Selected Linux persona "%s" for %s\n' "${CHOSEN}" "${TARGET_LABEL}"
+    fi
+elif [ "${RANDOM_DEPLOY}" = "1" ]; then
     CHOSEN="$(pick_random_persona "${EXISTING}")"
     if [ -n "${EXISTING}" ]; then
         printf '==> Re-rolling persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
@@ -128,4 +157,4 @@ else
     printf '==> Selected random persona "%s" for %s (will be remembered for future deploys)\n' "${CHOSEN}" "${TARGET_LABEL}"
 fi
 
-PERSONA="${CHOSEN}" PORT="${PORT}" ROTATE="${ROTATE:-80h}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"
+PERSONA="${CHOSEN}" PERSONA_POOL="${PERSONA_POOL}" PORT="${PORT}" ROTATE="${ROTATE:-80h}" exec "${SCRIPT_DIR}/deploy-persona.sh" "$@"
