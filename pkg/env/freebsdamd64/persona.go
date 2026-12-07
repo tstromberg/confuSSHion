@@ -155,7 +155,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 	}
 	installStubs("/bin", []string{
-		"sh", "freebsd-version", "cat", "chmod", "cp", "date", "dd", "df", "echo", "hostname",
+		"sh", "csh", "tcsh", "freebsd-version", "cat", "chmod", "cp", "date", "dd", "df", "echo", "hostname",
 		"ln", "ls", "mkdir", "mv", "pgrep", "pkill", "ps", "pwd", "rm", "rmdir", "sleep", "test", "[",
 	})
 	installStubs("/sbin", []string{

@@ -82,7 +82,7 @@ func TestWorkerRoastsPendingPersonality(t *testing.T) {
 			}
 			for _, msg := range request.Messages {
 				if msg.Role == "user" {
-					if !strings.Contains(msg.Content, "late statement") || !strings.Contains(msg.Content, "apt-get update") {
+					if strings.Contains(msg.Content, "late statement") || !strings.Contains(msg.Content, "apt-get update") || !strings.Contains(msg.Content, "BEGIN") {
 						t.Errorf("provider did not receive all input: %s", msg.Content)
 					}
 					return
@@ -386,8 +386,11 @@ func TestBuildPromptsIncludeAllCapturedInputsAndConnectionMetadata(t *testing.T)
 						t.Error("HTTP request was not preserved verbatim")
 					}
 				case "sql", "styx":
-					if first.Exchange != tc.output {
-						t.Error("protocol exchange was not preserved verbatim")
+					if prompt == species && first.Exchange != "" {
+						t.Error("species evidence includes server replies")
+					}
+					if prompt == encounter && first.Exchange != tc.output {
+						t.Error("encounter protocol exchange was not preserved verbatim")
 					}
 				}
 				if got.AuthUser != tc.username || got.Password != sess.Password || got.PublicKey != sess.PublicKey ||
@@ -440,9 +443,9 @@ func TestPromptBudgetKeepsEndpointsAndLateClientEvidence(t *testing.T) {
 		SSHRequests:   []ingest.SSHRequest{{Type: "env", Value: "CLIENT_VAR=set"}},
 	}
 	for range 50 {
-		sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Output: strings.Repeat("🌾\"", 2000)})
+		sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Input: strings.Repeat("🌾\"", 2000)})
 	}
-	sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Output: "SELECT 'late evidence';\n-- SELECT 1\n"})
+	sess.Events = append(sess.Events, ingest.Event{Kind: "sql", Input: "SELECT 'late evidence';", Output: "SELECT 'late evidence';\n-- SELECT 1\n"})
 	p := &store.Personality{CanonicalText: strings.Repeat("🌾", 3000)}
 	for _, pair := range [][2]string{
 		{systemPrompt, buildPrompt(p, sess)},

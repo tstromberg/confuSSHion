@@ -12,15 +12,16 @@ import (
 // non-interactive shell exits, except that bash goes on when the variable
 // was only being set for a command or by a builtin.
 func (s *Shell) assignReadonly(w io.Writer, cmd, name string, prefixOnly bool) int {
-	if cmd != "" {
+	builtin := cmd != ""
+	if builtin {
 		cmd += ": "
 	}
 	if s.Dialect == DialectBash {
 		if cmd == "readonly: " || cmd == "export: " {
 			cmd = "" // bash names only the variable
 		}
-		printf(w, "%s%s%s: readonly variable\n", s.prefix(cmd != ""), cmd, name)
-		if cmd != "" || prefixOnly || s.interactive {
+		printf(w, "%s%s%s: readonly variable\n", s.prefix(builtin), cmd, name)
+		if builtin || prefixOnly || s.interactive {
 			return 1
 		}
 		s.Exited = true
@@ -29,7 +30,7 @@ func (s *Shell) assignReadonly(w io.Writer, cmd, name string, prefixOnly bool) i
 		}
 		return 1
 	}
-	printf(w, "%s%s%s: is read only\n", s.prefix(cmd != ""), cmd, name)
+	printf(w, "%s%s%s: is read only\n", s.prefix(builtin), cmd, name)
 	if !s.interactive {
 		s.Exited = true
 	}
@@ -142,19 +143,41 @@ var bashOptions = []struct {
 	name string
 	on   bool
 }{
-	{"allexport", false}, {"braceexpand", true}, {"emacs", false}, {"errexit", false},
-	{"errtrace", false}, {"functrace", false}, {"hashall", true}, {"histexpand", false},
-	{"history", false}, {"ignoreeof", false}, {"interactive-comments", true},
-	{"keyword", false}, {"monitor", false}, {"noclobber", false}, {"noexec", false},
-	{"noglob", false}, {"nolog", false}, {"notify", false}, {"nounset", false},
-	{"onecmd", false}, {"physical", false}, {"pipefail", false}, {"posix", false},
-	{"privileged", false}, {"verbose", false}, {"vi", false}, {"xtrace", false},
+	{"allexport", false},
+	{"braceexpand", true},
+	{"emacs", false},
+	{"errexit", false},
+	{"errtrace", false},
+	{"functrace", false},
+	{"hashall", true},
+	{"histexpand", false},
+	{"history", false},
+	{"ignoreeof", false},
+	{"interactive-comments", true},
+	{"keyword", false},
+	{"monitor", false},
+	{"noclobber", false},
+	{"noexec", false},
+	{"noglob", false},
+	{"nolog", false},
+	{"notify", false},
+	{"nounset", false},
+	{"onecmd", false},
+	{"physical", false},
+	{"pipefail", false},
+	{"posix", false},
+	{"privileged", false},
+	{"verbose", false},
+	{"vi", false},
+	{"xtrace", false},
 }
 
 // Almquist shell options, in the order set -o lists them.
 const (
-	dashOptions = "errexit noglob ignoreeof interactive monitor noexec stdin xtrace verbose vi emacs noclobber allexport notify nounset nolog debug"
-	ashOptions  = "errexit noglob ignoreeof interactive monitor noexec stdin xtrace verbose vi emacs noclobber allexport notify nounset privileged trapsasync physical trackall nolog pipefail verify"
+	dashOptions = "errexit noglob ignoreeof interactive monitor noexec stdin xtrace verbose vi emacs " +
+		"noclobber allexport notify nounset nolog debug"
+	ashOptions = "errexit noglob ignoreeof interactive monitor noexec stdin xtrace verbose vi emacs " +
+		"noclobber allexport notify nounset privileged trapsasync physical trackall nolog pipefail verify"
 )
 
 // optionLetters maps set's single-letter flags to their option names.
@@ -188,8 +211,8 @@ func (s *Shell) option(name string, on bool) bool {
 	}
 }
 
-// printOptions is set -o's output.
-func (s *Shell) printOptions(w io.Writer) {
+// printOptions is set -o's output, or set +o's (as commands) if on is false.
+func (s *Shell) printOptions(w io.Writer, on bool) {
 	onOff := func(on bool) string {
 		if on {
 			return "on"
@@ -198,8 +221,18 @@ func (s *Shell) printOptions(w io.Writer) {
 	}
 	if s.Dialect == DialectBash {
 		for _, o := range bashOptions {
-			printf(w, "%-15s\t%s\n", o.name, onOff(s.option(o.name, o.on)))
+			switch {
+			case on:
+				printf(w, "%-15s\t%s\n", o.name, onOff(s.option(o.name, o.on)))
+			case s.option(o.name, o.on):
+				printf(w, "set -o %s\n", o.name)
+			default:
+				printf(w, "set +o %s\n", o.name)
+			}
 		}
+		return
+	}
+	if !on {
 		return
 	}
 	names := dashOptions

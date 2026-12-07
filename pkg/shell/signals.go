@@ -55,8 +55,10 @@ func (s *Shell) signalNames() []string {
 	case s.Bash.apple(), strings.Contains(mt, "bsd"), strings.Contains(mt, "dragonfly"):
 		return append(names, bsdSignals...)
 	default: // the signals every system numbers alike
-		return []string{"", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "", "", "KILL",
-			"", "", "", "", "", "TERM"}
+		return []string{
+			"", "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "", "", "KILL",
+			"", "", "", "", "", "TERM",
+		}
 	}
 }
 
@@ -66,20 +68,15 @@ func (s *Shell) signalList() string {
 	var b strings.Builder
 	switch {
 	case s.Dialect == DialectAsh:
-		// The FreeBSD shell wraps the names before column 72.
-		width := 0
-		for _, name := range names[1:] {
-			switch {
-			case width+len(name) >= 72:
+		// kill(1)'s printsignals: two lines, split at NSIG/2.
+		for n := 1; n < len(names); n++ {
+			b.WriteString(names[n])
+			if n == len(names)/2 || n == len(names)-1 {
 				b.WriteByte('\n')
-				width = 0
-			case width > 0:
+			} else {
 				b.WriteByte(' ')
 			}
-			b.WriteString(name)
-			width += len(name) + 1
 		}
-		b.WriteByte('\n')
 	case s.Dialect == DialectDash:
 		// dash lists signal 0 and numbers the signals it has no name for,
 		// including Linux's STKFLT.

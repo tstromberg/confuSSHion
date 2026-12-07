@@ -303,8 +303,11 @@ func TestJobs(t *testing.T) {
 	if len(jobs) != 2 || jobs[0].Cmd != "true" {
 		t.Fatalf("Jobs() = %+v, want two jobs running true", jobs)
 	}
-	if !strings.Contains(out.String(), "[1] ") || !strings.Contains(out.String(), "Running") {
-		t.Errorf("jobs output = %q", out.String())
+	// A non-interactive bash does not announce background jobs, and marks
+	// the current job + and the previous one -.
+	want := "[1]-  Running                    true &\n[2]+  Running                    true &\n"
+	if out.String() != want {
+		t.Errorf("jobs output = %q, want %q", out.String(), want)
 	}
 	pid := jobs[0].PID
 	if !s.Kill(pid) || s.Kill(pid) {
@@ -791,6 +794,289 @@ func TestDashDialect(t *testing.T) {
 		s.Run(t.Context(), tt.src)
 		if out.String() != tt.out || errs.String() != tt.err {
 			t.Errorf("dash %q: stdout = %q, stderr = %q; want %q, %q", tt.src, out, errs, tt.out, tt.err)
+		}
+	}
+}
+
+// TestDashBuiltins checks dash's builtin and redirection errors, as dash
+// 0.5 prints them.
+func TestDashBuiltins(t *testing.T) {
+	tests := []struct {
+		src, out, err string
+	}{
+		{"readonly x=1; x=2; echo after", "", "sh: 1: x: is read only\n"},
+		{"readonly x=1; unset x; echo after", "", "sh: 1: unset: x: is read only\n"},
+		{"readonly x=1; readonly x=3; echo after", "", "sh: 1: readonly: x: is read only\n"},
+		{"local x", "", "sh: 1: local: not in a function\n"},
+		{`printf "%d|\n" abc 12`, "0|\n12|\n", "sh: 1: printf: abc: expected numeric value\n"},
+		{"echo x >&5; echo $?", "2\n", "sh: 1: 5: Bad file descriptor\n"},
+		{"cat </nonexist; echo $?", "2\n", "sh: 1: cannot open /nonexist: No such file\n"},
+		{"echo y >/nonexist/f; echo $?", "2\n", "sh: 1: cannot create /nonexist/f: Directory nonexistent\n"},
+		{"true & echo done", "done\n", ""},
+		{"if true", "", "sh: 1: Syntax error: end of file unexpected (expecting \"then\")\n"},
+		{"while true; do", "", "sh: 1: Syntax error: end of file unexpected (expecting \"done\")\n"},
+		{"case x in", "", "sh: 1: Syntax error: end of file unexpected (expecting word)\n"},
+		{"echo ${x", "", "sh: 1: Syntax error: Missing '}'\n"},
+		{`echo "abc`, "", "sh: 1: Syntax error: Unterminated quoted string\n"},
+		{"echo ;;", "", "sh: 1: Syntax error: \";;\" unexpected\n"},
+		{"if true; then fi", "", "sh: 1: Syntax error: \"fi\" unexpected\n"},
+		{"echo $((1/0)); echo after", "", "sh: 1: arithmetic expression: division error: \"1/0\"\n"},
+		{"export A='a b' B=\"it's\"; export -p", "export A='a b'\nexport B='it'\"'\"'s'\n", ""},
+		{"readonly R Q=1; readonly -p", "readonly Q='1'\nreadonly R\n", ""},
+		{"set -o", "Current option settings\nerrexit         off\nnoglob          off\nignoreeof       off\n" +
+			"interactive     off\nmonitor         off\nnoexec          off\nstdin           off\nxtrace          off\n" +
+			"verbose         off\nvi              off\nemacs           off\nnoclobber       off\nallexport       off\n" +
+			"notify          off\nnounset         off\nnolog           off\ndebug           off\n", ""},
+		{"command -v nope; echo $?", "127\n", ""},
+	}
+	for _, tt := range tests {
+		s, out, errs := newTestShell(t)
+		s.Dialect = DialectDash
+		s.Params = []string{"sh"}
+		s.Export = map[string]bool{}
+		s.Bash = BashInfo{MachType: "x86_64-pc-linux-gnu"}
+		s.Run(t.Context(), tt.src)
+		if out.String() != tt.out || errs.String() != tt.err {
+			t.Errorf("dash %q: stdout = %q, stderr = %q; want %q, %q", tt.src, out, errs, tt.out, tt.err)
+		}
+	}
+	// dash numbers the signals it cannot name, Linux's STKFLT among them.
+	s, out, _ := newTestShell(t)
+	s.Dialect = DialectDash
+	s.Bash = BashInfo{MachType: "x86_64-pc-linux-gnu"}
+	s.Run(t.Context(), "kill -l")
+	if got := out.String(); !strings.HasPrefix(got, "0\nHUP\nINT\n") ||
+		!strings.Contains(got, "\nTERM\n16\nCHLD\n") || !strings.Contains(got, "\nSYS\n32\n33\nRTMIN\n") ||
+		!strings.HasSuffix(got, "\nRTMAX-1\nRTMAX\n") {
+		t.Errorf("dash kill -l = %q", got)
+	}
+}
+
+// TestAshDialect checks the FreeBSD shell against FreeBSD 15.1's /bin/sh,
+// whose builtins report errors without the shell's name.
+func TestAshDialect(t *testing.T) {
+	tests := []struct {
+		src, out, err string
+	}{
+		{"nope", "", "/bin/sh: nope: not found\n"},
+		{"/tmp", "", "/bin/sh: /tmp: Permission denied\n"},
+		{"cd /etc/motd", "", "cd: /etc/motd: Not a directory\n"},
+		{"cd /nonexist", "", "cd: /nonexist: No such file or directory\n"},
+		{"cd a b", "", "cd: too many arguments\n"},
+		{"[ a -eq 1 ]", "", "[: a: bad number\n"},
+		{"[ a", "", "[: missing ']'\n"},
+		{"exit x", "", "exit: Illegal number: x\n"},
+		{"ulimit -z", "", "ulimit: Illegal option -z\n"},
+		{". ./nope", "", ".: cannot open ./nope: No such file or directory\n"},
+		{"local x", "", "local: Not in a function\n"},
+		{`printf "%d\n" abc`, "0\n", "printf: abc: expected numeric value\n"},
+		{"shift 3; echo $?", "1\n", ""},
+		{"umask", "0022\n", ""},
+		{"type nope; echo $?", "nope: not found\n127\n", ""},
+		{"readonly x=1; x=2; echo after", "", "/bin/sh: x: is read only\n"},
+		{"readonly x=1; unset x; echo $?", "1\n", ""},
+		{"echo x >&5", "", "/bin/sh: 5: Bad file descriptor\n"},
+		{"echo )", "", "/bin/sh: Syntax error: \")\" unexpected\n"},
+		{"if true", "", "/bin/sh: Syntax error: end of file unexpected (expecting \"then\")\n"},
+		{"case x in", "", "/bin/sh: Syntax error: end of file unexpected (expecting \")\")\n"},
+		{"echo ${x", "", "/bin/sh: Syntax error: Unexpected end of line in substitution\n"},
+		{"echo `ls", "", "/bin/sh: Syntax error: EOF in backquote substitution\n/bin/sh: Syntax error: Error in command substitution\n"},
+		{"echo $((1/0))", "", "/bin/sh: arithmetic expression: division by zero: \"1/0\"\n"},
+		{`echo -e "a\tb\x41\101"; echo "a\tb"; echo -en x`, "a\tb\\x41\\101\na\\tb\n-en x\n", ""},
+		{
+			"export A='a b' B=\"it's\" C=plain D='$x'; export -p",
+			"export A='a b'\nexport B=$'it\\'s'\nexport C=plain\nexport D='$x'\n", "",
+		},
+		{"kill -l", "HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG\n" +
+			"STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2\n", ""},
+	}
+	for _, tt := range tests {
+		s, out, errs := newTestShell(t)
+		s.Dialect = DialectAsh
+		s.Params = []string{"/bin/sh"}
+		s.Export = map[string]bool{}
+		s.Bash = BashInfo{MachType: "amd64-portbld-freebsd15.0", PhysMem: 68047937536}
+		s.Run(t.Context(), tt.src)
+		if out.String() != tt.out || errs.String() != tt.err {
+			t.Errorf("ash %q: stdout = %q, stderr = %q; want %q, %q", tt.src, out, errs, tt.out, tt.err)
+		}
+	}
+}
+
+// TestFreeBSDLimits checks the limits against a FreeBSD 15.1 host with
+// 64 GiB, whose sysctls and sh's ulimit -a they reproduce.
+func TestFreeBSDLimits(t *testing.T) {
+	got := NewFreeBSDTunables(68047937536)
+	want := FreeBSDTunables{MaxProc: 70276, MaxProcPerUID: 63248, MaxFiles: 2076658, MaxFilesPerProc: 1868985}
+	if got != want {
+		t.Errorf("NewFreeBSDTunables = %+v, want %+v", got, want)
+	}
+	s, out, _ := newTestShell(t)
+	s.Dialect = DialectAsh
+	s.Bash = BashInfo{MachType: "amd64-portbld-freebsd15.1", PhysMem: 68047937536}
+	s.Run(t.Context(), "ulimit -a")
+	const table = `cpu time               (seconds, -t)  unlimited
+file size           (512-blocks, -f)  unlimited
+data seg size           (kbytes, -d)  33554432
+stack size              (kbytes, -s)  524288
+core file size      (512-blocks, -c)  unlimited
+max memory size         (kbytes, -m)  unlimited
+locked memory           (kbytes, -l)  64
+max user processes              (-u)  63248
+open files                      (-n)  1868985
+virtual mem size        (kbytes, -v)  unlimited
+swap limit              (kbytes, -w)  unlimited
+socket buffer size       (bytes, -b)  unlimited
+pseudo-terminals                (-p)  unlimited
+kqueues                         (-k)  unlimited
+umtx shared locks               (-o)  unlimited
+pipebuf                         (-y)  unlimited
+`
+	if out.String() != table {
+		t.Errorf("ulimit -a = %q, want %q", out, table)
+	}
+	s, out, errs := newTestShell(t)
+	s.Dialect = DialectCsh
+	s.Bash = BashInfo{MachType: "amd64-portbld-freebsd15.1", PhysMem: 68047937536}
+	s.Run(t.Context(), "limit des; limit nosuch; limit datasize; limit pseudoterminals")
+	const limits = "descriptors  1868985 \ndatasize     33554432 kbytes\npseudoterminaunlimited\n"
+	if out.String() != limits || errs.String() != "limit: No such limit.\n" {
+		t.Errorf("tcsh limit: stdout = %q, stderr = %q; want %q", out, errs, limits)
+	}
+}
+
+// TestBashReadonly checks bash's handling of readonly variables against bash
+// 5.3: a plain assignment ends a non-interactive shell (with 127 in POSIX
+// mode), while builtins and command prefixes only fail.
+func TestBashReadonly(t *testing.T) {
+	tests := []struct {
+		arg0, src, out, err string
+		status              int
+	}{
+		{"bash", "readonly R=1; R=2; echo after", "", "bash: line 1: R: readonly variable\n", 1},
+		{"sh", "readonly R=1; R=2; echo after", "", "sh: line 1: R: readonly variable\n", 127},
+		{"bash", "readonly R=1; R=2 true; echo after", "after\n", "bash: line 1: R: readonly variable\n", 0},
+		{"bash", "readonly R=1; readonly R=3; echo after", "after\n", "bash: line 1: R: readonly variable\n", 0},
+		{"bash", "readonly R=1; f() { local R=2; }; f; echo after $?", "after 1\n", "bash: line 1: local: R: readonly variable\n", 0},
+		{"bash", "readonly R=1; unset R", "", "bash: line 1: unset: R: cannot unset: readonly variable\n", 1},
+		{"bash", "readonly R Q=1; readonly -p", "declare -r Q=\"1\"\ndeclare -r R\n", "", 0},
+		{"bash", "local x", "", "bash: line 1: local: can only be used in a function\n", 1},
+		{"bash", `printf "%d|\n" abc 12`, "0|\n12|\n", "bash: line 1: printf: abc: invalid number\n", 1},
+		{"bash", `export D='$x' B="it's"; export -p`, "declare -x B=\"it's\"\ndeclare -x D=\"\\$x\"\n", "", 0},
+		{"sh", `export E; readonly R=1; export -p; readonly -p`, "export E\nreadonly R=\"1\"\n", "", 0},
+	}
+	for _, tt := range tests {
+		s, out, errs := newTestShell(t)
+		s.Params = []string{tt.arg0}
+		s.Export = map[string]bool{}
+		s.Run(t.Context(), tt.src)
+		if out.String() != tt.out || errs.String() != tt.err || s.Status != tt.status {
+			t.Errorf("%s %q: stdout = %q, stderr = %q, status %d; want %q, %q, %d",
+				tt.arg0, tt.src, out, errs, s.Status, tt.out, tt.err, tt.status)
+		}
+	}
+}
+
+// TestKillList checks kill -l against bash on Linux (5.3) and macOS (3.2),
+// in and out of POSIX mode, and Solaris 11.2's bash signal table.
+func TestKillList(t *testing.T) {
+	tests := []struct {
+		bash      BashInfo
+		arg0      string
+		first     string // the first line of kill -l
+		lines     int
+		lastField string
+	}{
+		{
+			BashInfo{Version: "5.3.0", MachType: "x86_64-pc-linux-gnu"},
+			"bash",
+			" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP", 13, "64) SIGRTMAX",
+		},
+		{
+			BashInfo{Version: "3.2.57", MachType: "x86_64-apple-darwin21"},
+			"bash",
+			" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL", 8, "31) SIGUSR2",
+		},
+		{
+			BashInfo{Version: "3.2.57", MachType: "x86_64-apple-darwin21"},
+			"sh",
+			"HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD " +
+				"TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2", 1, "USR2",
+		},
+		{
+			BashInfo{Version: "4.1.11", MachType: "sparc-sun-solaris2.11"},
+			"bash",
+			" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 4) SIGILL\t 5) SIGTRAP", 15, "72) SIGRTMAX",
+		},
+	}
+	for _, tt := range tests {
+		s, out, _ := newTestShell(t)
+		s.Params = []string{tt.arg0}
+		s.Bash = tt.bash
+		s.Run(t.Context(), "kill -l")
+		lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		fields := strings.Fields(out.String())
+		last := fields[len(fields)-1]
+		if tt.lastField != "USR2" {
+			last = strings.Join(fields[len(fields)-2:], " ")
+		}
+		if strings.TrimRight(lines[0], "\t") != tt.first || len(lines) != tt.lines || last != tt.lastField {
+			t.Errorf("%s %s kill -l = %q", tt.bash.MachType, tt.arg0, out)
+		}
+	}
+}
+
+// TestCshDialect checks the csh layer against tcsh 6.22.04 on FreeBSD 15.1.
+func TestCshDialect(t *testing.T) {
+	tests := []struct {
+		src, out, err string
+	}{
+		{"nope", "", "nope: Command not found.\n"},
+		{"echo hi 2>&1; cat 1", "hi 2\n", ""},
+		{"echo a >/dev/null 2>&1", "", "Ambiguous output redirect.\n"},
+		{"echo hi >& /tmp/zz; cat /tmp/zz", "hi\n", ""},
+		{"echo -n x; echo", "x\n", ""},
+		{`echo "a\tb" -e`, "a\\tb -e\n", ""},
+		{"export FOO=bar", "", "export: Command not found.\n"},
+		{"setenv FOO bar; echo $FOO", "bar\n", ""},
+		{"set x = 5; echo $x", "5\n", ""},
+		{"set y = (a b); echo $y", "a b\n", ""},
+		{"x=5", "", "x=5: Command not found.\n"},
+		{"echo $nosuch", "", "nosuch: Undefined variable.\n"},
+		{"cd /nonexist", "", "/nonexist: No such file or directory.\n"},
+		{"cd /etc/motd", "", "/etc/motd: Not a directory.\n"},
+		{"cd a b", "", "cd: Too many arguments.\n"},
+		{"true && echo yes || echo no", "yes\n", ""},
+		{"false; echo $?", "1\n", ""},
+		{"echo *.nomatch", "", "echo: No match.\n"},
+		{"echo `echo inner`", "inner\n", ""},
+		{"echo $(echo inner)", "", "Illegal variable name.\n"},
+		{"if (1) echo yes", "yes\n", ""},
+		{"if [ 1 ]; then echo y; fi", "", "if: Expression Syntax.\nthen: Command not found.\nfi: Command not found.\n"},
+		{"for i in 1 2; do echo $i; done", "", "for: Command not found.\ni: Undefined variable.\n"},
+		{"while true", "", "while: Expression Syntax.\n"},
+		{"exit x", "", "exit: Expression Syntax.\n"},
+		{"/tmp", "", "/tmp: Permission denied.\n"},
+		{"./nope", "", "./nope: Command not found.\n"},
+		{"echo a | nope", "", "nope: Command not found.\n"},
+		{"umask", "22\n", ""},
+		{"source /nonexist", "", "/nonexist: No such file or directory.\n"},
+		{"alias ll ls -l; alias x pwd; alias; alias ll", "ll\t(ls -l)\nx\tpwd\nls -l\n", ""},
+		{"which cd nope", "cd: shell built-in command.\nnope: Command not found.\n", ""},
+		{"echo a; nope; echo b", "a\nb\n", "nope: Command not found.\n"},
+		{"echo hi!", "hi!\n", ""},
+		{"echo $shell $tcsh $echo_style", "/bin/csh 6.22.04 bsd\n", ""},
+		{"echo $version", "tcsh 6.22.04 (Astron) 2021-04-26 (x86_64-amd-FreeBSD) options wide,nls,dl,al,kan,sm,rh,color,filec\n", ""},
+		{"set y=1 z = 2; echo $y$z", "12\n", ""},
+	}
+	for _, tt := range tests {
+		s, out, errs := newTestShell(t)
+		s.Dialect = DialectCsh
+		s.Params = []string{"/bin/tcsh"}
+		s.Bash = BashInfo{MachType: "amd64-portbld-freebsd15.0"}
+		s.Run(t.Context(), tt.src)
+		if out.String() != tt.out || errs.String() != tt.err {
+			t.Errorf("tcsh %q: stdout = %q, stderr = %q; want %q, %q", tt.src, out, errs, tt.out, tt.err)
 		}
 	}
 }

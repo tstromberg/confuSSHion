@@ -64,6 +64,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	} else {
 		cmds["/usr/bin/su"] = unixcmd.Su("su: Sorry")
 	}
+	if e.Profile.Name == "nextstep" {
+		cmds["/bin/passwd"] = e.passwd
+	} else {
+		cmds["/usr/bin/passwd"] = e.passwd
+	}
 	for p := range e.Profile.Native {
 		cmds[p] = e.command
 	}
@@ -121,6 +126,30 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 		return e.native(ctx, p, name)
 	}
 	return 0
+}
+
+func (e *Env) passwd(_ context.Context, p *shell.Proc) int {
+	target := p.Sh.FS.User
+	for _, arg := range p.Args[1:] {
+		if !strings.HasPrefix(arg, "-") {
+			target = arg
+			break
+		}
+	}
+	if target != "" && target != p.Sh.FS.User && p.Sh.FS.User == "root" {
+		if _, ok := shell.ResolveIDFromFS(p.Sh.FS, target); !ok {
+			switch e.Profile.Name {
+			case "macos":
+				p.Errorf("passwd: unknown user")
+			case "irix":
+				p.Errorf("passwd: User %s does not exist.", target)
+			default:
+				p.Errorf("passwd: unknown user %s", target)
+			}
+			return 1
+		}
+	}
+	return shell.RunPasswd(p, "")
 }
 
 // host describes this machine to the shared Unix commands. Each release's

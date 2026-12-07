@@ -38,6 +38,7 @@ const (
 	defaultIPv6     = "fe80::3efd:feff:fe9a:2c10%igb0"
 	defaultMAC      = "3c:fd:fe:9a:2c:10" // Intel Corp OUI
 	defaultUptime   = 42*24*time.Hour + 14*time.Hour + 28*time.Minute
+	physMem         = 34284126208 // hw.physmem of 32 GiB, less what firmware keeps
 	osRelease       = "15.1-RELEASE"
 	osPatchRelease  = "15.1-RELEASE-p2"
 	kernelIdent     = "FreeBSD 15.1-RELEASE releng/15.1-n279124-8f3c2a1b9e0d GENERIC"
@@ -129,7 +130,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 
 // Bash names the GNU bash build the persona ships (the bash-5.2.37 package, built on the branch's oldest release).
 func (*Env) Bash() shell.BashInfo {
-	return shell.BashInfo{Version: "5.2.37", MachType: "amd64-portbld-freebsd15.0"}
+	return shell.BashInfo{Version: "5.2.37", MachType: "amd64-portbld-freebsd15.0", PhysMem: physMem}
 }
 
 // Info implements env.Persona.

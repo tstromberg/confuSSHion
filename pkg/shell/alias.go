@@ -11,13 +11,14 @@ import (
 
 // aliasCall runs c if the shell keeps aliases and c is the alias or unalias
 // builtin or, at a terminal, begins with an alias's name. Like bash, it
-// leaves aliases unexpanded in scripts and command strings.
+// leaves aliases unexpanded in scripts and command strings; csh expands them
+// everywhere and has its own alias builtin.
 func (s *Shell) aliasCall(ctx context.Context, c *syntax.CallExpr, f fds) bool {
 	if s.Aliases == nil || len(c.Args) == 0 {
 		return false
 	}
 	name := c.Args[0].Lit()
-	if value, ok := s.Aliases[name]; ok && s.TTY != nil && len(c.Assigns) == 0 &&
+	if value, ok := s.Aliases[name]; ok && (s.TTY != nil || s.Dialect == DialectCsh) && len(c.Assigns) == 0 &&
 		!slices.Contains(s.aliasing, name) && s.depth < maxDepth {
 		words := []string{value}
 		for _, w := range c.Args[1:] {
@@ -30,7 +31,7 @@ func (s *Shell) aliasCall(ctx context.Context, c *syntax.CallExpr, f fds) bool {
 		s.aliasing = s.aliasing[:len(s.aliasing)-1]
 		return true
 	}
-	if name != "alias" && name != "unalias" {
+	if s.Dialect == DialectCsh || name != "alias" && name != "unalias" {
 		return false
 	}
 	args, err := s.fields(ctx, c.Args[1:])

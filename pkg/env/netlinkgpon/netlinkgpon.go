@@ -40,6 +40,25 @@ const (
 	memTotalKB      = 61440
 )
 
+var (
+	firmwareBuildTime = time.Date(2020, 3, 19, 14, 18, 2, 0, time.FixedZone("CST", 8*3600))
+
+	netlinkBinApplets = []string{
+		"sh", "ash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "ln",
+		"echo", "pwd", "hostname", "uname", "ps", "top", "df", "du", "dd", "tar", "gzip", "gunzip",
+		"date", "sleep", "kill", "killall", "pidof", "ping", "mount", "umount", "dmesg", "free",
+		"grep", "egrep", "fgrep", "sed", "awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
+		"tee", "find", "xargs", "which", "env", "printenv", "printf", "touch", "stat", "readlink",
+		"realpath", "mktemp", "md5sum", "sha256sum", "base64", "true", "false", "test", "[",
+		"id", "whoami", "uptime", "who", "passwd", "netstat", "wget", "nc", "tftp",
+		"telnet", "sync", "stty", "tty", "clear", "expr", "diff", "cmp", "rev", "yes", "nohup",
+	}
+
+	netlinkSbinApplets = []string{
+		"init", "syslogd", "ifconfig", "route", "iptables", "reboot", "halt", "poweroff", "sysctl",
+	}
+)
+
 // Config controls Netlink GPON router identity and network settings.
 type Config struct {
 	Hostname        string
@@ -118,8 +137,9 @@ func (e *Env) Info() env.Info {
 
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
-	home := "/root"
-	if user != "" && user != "root" {
+	usr, ok := e.LookupPersonaUser(user)
+	home := usr.Home
+	if !ok || home == "" {
 		home = "/tmp"
 	}
 	return map[string]string{
@@ -136,12 +156,15 @@ func (e *Env) InitialEnv(user string) map[string]string {
 
 // LookupPersonaUser implements env.Persona.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
+	if name == "" {
+		return env.User{Name: "root", Group: "root", Home: "/root", Shell: "/bin/sh", UID: 0, GID: 0}, false
+	}
 	for _, u := range e.Users {
 		if u.Name == name {
 			return u, true
 		}
 	}
-	return env.User{Name: name, Group: "root", Home: "/tmp", Shell: "/bin/sh", UID: 0, GID: 0}, false
+	return env.User{Name: name, Group: name, Home: "/home/" + name, Shell: "/bin/sh", UID: 1500, GID: 1500}, false
 }
 
 // LookupPersonaUID implements env.Persona.
@@ -185,62 +208,66 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
-	now := e.BootTime.Add(3 * time.Minute)
-	putDir := func(p string, mode fs.FileMode) {
+	bootNow := e.BootTime.Add(3 * time.Minute)
+	buildTime := firmwareBuildTime
+	putDir := func(p string, mode fs.FileMode, mtime time.Time) {
 		if nodes[p] == nil {
-			nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", MTime: now, Size: 512}
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", MTime: mtime, Size: 512}
 		}
 	}
-	putFile := func(p, body string, mode fs.FileMode) {
-		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: []byte(body), Size: int64(len(body))}
+	putFile := func(p, body string, mode fs.FileMode, mtime time.Time) {
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: mtime, Data: []byte(body), Size: int64(len(body))}
 	}
 
 	for _, dir := range []string{
-		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/config",
+		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/etc", "/etc/boa", "/etc/config",
 		"/home", "/home/httpd", "/home/httpd/web", "/home/httpd/web/admin",
-		"/root", "/tmp", "/var", "/var/config", "/var/log", "/var/run",
-		"/dev", "/proc", "/proc/sys", "/proc/sys/kernel", "/sys",
+		"/root", "/var", "/var/config", "/sys",
+	} {
+		putDir(dir, 0o755, buildTime)
+	}
+	for _, dir := range []string{
+		"/tmp", "/var/log", "/var/run", "/dev", "/proc", "/proc/sys", "/proc/sys/kernel",
 	} {
 		mode := fs.FileMode(0o755)
 		if dir == "/tmp" {
 			mode = 0o777 | fs.ModeSticky
 		}
-		putDir(dir, mode)
+		putDir(dir, mode, bootNow)
 	}
 
 	// Device nodes: standard character devices and the 5 SPI NAND flash MTD partitions.
-	busybox.SeedDevices(nodes, now, 5)
+	busybox.SeedDevices(nodes, bootNow, 5)
 
-	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
-	putFile("/etc/version", firmwareVersion+" ("+hardwareModel+")\n", 0o644)
+	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644, buildTime)
+	putFile("/etc/version", firmwareVersion+" ("+hardwareModel+")\n", 0o644, buildTime)
 	putFile("/etc/passwd",
 		"root:$1$netlink$9s7xK2mN8pQ1rT4vW6yZ0.:0:0:root:/root:/bin/sh\n"+
 			"admin:$1$netlink$3a4b5c6d7e8f9g0h1i2j3/:0:0:Administrator:/root:/bin/sh\n"+
-			"nobody:x:65534:65534:nobody:/tmp:/bin/false\n", 0o644)
-	putFile("/etc/group", "root:x:0:root,admin\nnobody:x:65534:\n", 0o644)
-	putFile("/etc/hosts", "127.0.0.1 localhost\n"+e.Config.IPv4+" "+e.Config.Hostname+"\n", 0o644)
-	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\n", 0o644)
-	putFile("/etc/boa/boa.conf", "Port 80\nUser 0\nGroup 0\nDocumentRoot /home/httpd/web\n", 0o644)
-	putDir("/etc/boa", 0o755)
+			"nobody:x:65534:65534:nobody:/tmp:/bin/false\n", 0o644, buildTime)
+	putFile("/etc/group", "root:x:0:root,admin\nnobody:x:65534:\n", 0o644, buildTime)
+	putFile("/etc/hosts", "127.0.0.1 localhost\n"+e.Config.IPv4+" "+e.Config.Hostname+"\n", 0o644, buildTime)
+	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\n", 0o644, bootNow)
+	putFile("/etc/boa/boa.conf", "Port 80\nUser 0\nGroup 0\nDocumentRoot /home/httpd/web\n", 0o644, buildTime)
 	putFile("/var/config/lastgood.xml",
 		"<Config Name=\"ROOT\">\n"+
 			"  <Value Name=\"HW_MODEL\" Value=\""+hardwareModel+"\"/>\n"+
 			"  <Value Name=\"FW_VER\" Value=\""+firmwareVersion+"\"/>\n"+
-			"  <Value Name=\"LAN_IP\" Value=\""+e.Config.IPv4+"\"/>\n</Config>\n", 0o600)
+			"  <Value Name=\"LAN_IP\" Value=\""+e.Config.IPv4+"\"/>\n</Config>\n", 0o600, bootNow)
 	putFile("/var/log/messages", fmt.Sprintf("%s %s syslog.info syslogd started: BusyBox v1.22.1\n"+
 		"%s %s daemon.info boa[214]: boa: starting server pid=214, port 80\n"+
 		"%s %s authpriv.info dropbear[248]: Running in background\n",
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname), 0o644)
-	putFile("/home/httpd/web/index.html", "<html><head><meta http-equiv=\"refresh\" content=\"0;url=/admin/login.asp\"></head></html>\n", 0o644)
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname), 0o644, bootNow)
+	putFile("/home/httpd/web/index.html", "<html><head><meta http-equiv=\"refresh\" content=\"0;url=/admin/login.asp\"></head></html>\n", 0o644, buildTime)
 
-	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
-	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o444)
-	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
-	putFile("/proc/uptime", "1231200.00 2384110.00\n", 0o444)
+	putFile("/proc/version", kernelBuildLine+"\n", 0o444, bootNow)
+	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o444, bootNow)
+	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, bootNow)
+	putFile("/proc/uptime", "1231200.00 2384110.00\n", 0o444, bootNow)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 1.94)
-	putFile("/proc/loadavg", "0.08 0.05 0.02 1/42 412\n", 0o444)
+	putFile("/proc/loadavg", "0.08 0.05 0.02 1/42 412\n", 0o444, bootNow)
 	putFile("/proc/cpuinfo",
 		"system type\t\t: Realtek RTL9607C\n"+
 			"machine\t\t\t: "+hardwareModel+"\n"+
@@ -249,24 +276,24 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"BogoMIPS\t\t: 598.01\n"+
 			"processor\t\t: 1\n"+
 			"cpu model\t\t: MIPS interAptiv (multi) V2.0\n"+
-			"BogoMIPS\t\t: 598.01\n", 0o444)
+			"BogoMIPS\t\t: 598.01\n", 0o444, bootNow)
 	putFile("/proc/meminfo",
 		fmt.Sprintf("MemTotal:          %d kB\nMemFree:           24820 kB\nMemAvailable:      38120 kB\n"+
 			"Buffers:            3420 kB\nCached:            11240 kB\n"+
-			"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444)
+			"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444, bootNow)
 	putFile("/proc/mtd",
 		"dev:    size   erasesize  name\n"+
 			"mtd0: 00040000 00010000 \"boot\"\n"+
 			"mtd1: 00020000 00010000 \"env\"\n"+
 			"mtd2: 00200000 00010000 \"linux\"\n"+
 			"mtd3: 005a0000 00010000 \"rootfs\"\n"+
-			"mtd4: 00040000 00010000 \"config\"\n", 0o444)
+			"mtd4: 00040000 00010000 \"config\"\n", 0o444, bootNow)
 	putFile("/proc/mounts",
 		"rootfs / rootfs rw 0 0\n"+
 			"/dev/root / squashfs ro,relatime 0 0\n"+
 			"proc /proc proc rw,relatime 0 0\n"+
 			"tmpfs /tmp tmpfs rw,nosuid,nodev 0 0\n"+
-			"/dev/mtdblock4 /var/config jffs2 rw,relatime 0 0\n", 0o444)
+			"/dev/mtdblock4 /var/config jffs2 rw,relatime 0 0\n", 0o444, bootNow)
 
 	// Authentic 32-bit big-endian MIPS ELF stub for BusyBox & router binaries.
 	mipsELF := busybox.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2MSB, elf.EM_MIPS)
@@ -276,30 +303,26 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			Mode:   0o755,
 			Owner:  "root",
 			Group:  "root",
-			MTime:  now,
+			MTime:  buildTime,
 			Source: &busybox.PaddedReader{Header: mipsELF, Size: sz},
 			Size:   sz,
 		}
 	}
 	putExec("/bin/busybox", 542720)
 	putExec("/bin/boa", 184320)
+	putExec("/bin/dnsmasq", 163840)
 	putExec("/bin/flash", 98304)
+	putExec("/bin/omci_app", 262144)
 	putExec("/bin/omcicli", 131072)
 	putExec("/usr/sbin/dropbear", 229376)
 
-	busybox.SeedSymlinks(nodes, now, []string{
-		"sh", "ash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "ln",
-		"echo", "pwd", "hostname", "uname", "ps", "top", "df", "du", "dd", "tar", "gzip", "gunzip",
-		"date", "sleep", "kill", "killall", "pidof", "ping", "mount", "umount", "dmesg", "free",
-		"grep", "egrep", "fgrep", "sed", "awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
-		"tee", "find", "xargs", "which", "env", "printenv", "printf", "touch", "stat", "readlink",
-		"realpath", "mktemp", "md5sum", "sha256sum", "base64", "true", "false", "test", "[",
-		"id", "whoami", "uptime", "w", "who", "passwd", "netstat", "wget", "curl", "nc", "tftp",
-		"telnet", "sync", "stty", "tty", "clear", "expr", "diff", "cmp", "rev", "yes", "nohup",
-	}, []string{"ifconfig", "route", "iptables", "reboot", "halt", "poweroff", "sysctl"})
+	busybox.SeedSymlinks(nodes, buildTime, netlinkBinApplets, netlinkSbinApplets)
 }
 
 func (e *Env) busyboxConfig() *busybox.Config {
+	applets := make([]string, 0, len(netlinkBinApplets)+len(netlinkSbinApplets))
+	applets = append(applets, netlinkBinApplets...)
+	applets = append(applets, netlinkSbinApplets...)
 	return &busybox.Config{
 		Version:       "1.22.1",
 		BuildDate:     "2020-03-19 14:18:02 CST",
@@ -307,12 +330,15 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		KernelRelease: kernelRelease,
 		KernelVersion: kernelVersion,
 		Machine:       "mips",
+		OS:            "GNU/Linux",
+		StrictUname:   true,
 		IPv4:          e.Config.IPv4,
 		Gateway:       e.Config.Gateway,
 		BootTime:      e.BootTime,
 		Load:          [3]float64{0.08, 0.05, 0.02},
 		ShellName:     "sh",
 		ShellPPID:     248,
+		TopAllProcs:   true,
 		Mem: busybox.Memory{
 			TotalKB:   memTotalKB,
 			UsedKB:    36620,
@@ -320,13 +346,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 			BuffersKB: 3420,
 			CachedKB:  11240,
 		},
-		Applets: []string{
-			"[", "ash", "awk", "base64", "cat", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dmesg", "du", "echo",
-			"env", "find", "free", "grep", "gunzip", "gzip", "head", "hostname", "id", "ifconfig", "kill", "killall",
-			"ln", "ls", "md5sum", "mkdir", "mount", "mv", "nc", "netstat", "passwd", "pidof", "ping", "ps", "pwd", "rm",
-			"route", "sed", "sh", "sleep", "sort", "tail", "tar", "tee", "telnet", "test", "tftp", "top", "touch", "tr",
-			"true", "umount", "uname", "uniq", "uptime", "wc", "wget", "which", "whoami", "xargs",
-		},
+		Applets: applets,
 		Processes: []busybox.Process{
 			{PID: 1, PPID: 0, User: "root", VSZ: 1420, Stat: "S", Cmd: "init", Args: "init"},
 			{PID: 108, PPID: 1, User: "root", VSZ: 1384, Stat: "S", Cmd: "syslogd", Args: "/sbin/syslogd -n"},
@@ -345,6 +365,8 @@ func (e *Env) busyboxConfig() *busybox.Config {
 // Commands implements env.Persona.
 func (e *Env) Commands() map[string]shell.Command {
 	cmds := busybox.BaseCommands(e.busyboxConfig())
+	delete(cmds, "/bin/curl")
+	delete(cmds, "/usr/bin/curl")
 	reg := func(fn shell.Command, paths ...string) {
 		for _, p := range paths {
 			cmds[p] = fn
@@ -374,12 +396,101 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+type netlinkDfRow struct {
+	fs, hSize, hUsed, hAvail, pct, mount string
+	sizeKB, usedKB, availKB              uint64
+}
+
+func netlinkDfRows() []netlinkDfRow {
+	return []netlinkDfRow{
+		{"/dev/root", "5.6M", "5.6M", "0", "100%", "/", 5760, 5760, 0},
+		{"tmpfs", "30.0M", "412.0K", "29.6M", "1%", "/tmp", 30720, 412, 30308},
+		{"/dev/mtdblock4", "256.0K", "68.0K", "188.0K", "27%", "/var/config", 256, 68, 188},
+	}
+}
+
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	p.Printf("Filesystem           1K-blocks      Used Available Use%% Mounted on\n")
-	p.Printf("/dev/root                 5760      5760         0 100%% /\n")
-	p.Printf("tmpfs                    30720       412     30308   1%% /tmp\n")
-	p.Printf("/dev/mtdblock4             256        68       188  27%% /var/config\n")
-	return 0
+	var human, mega, posix bool
+	var operands []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+					mega = false
+				case 'm':
+					mega = true
+					human = false
+				case 'k':
+					human = false
+					mega = false
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+
+	allRows := netlinkDfRows()
+	var selected []netlinkDfRow
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range allRows {
+				mp := allRows[idx].mount
+				matched := absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/")
+				if matched && len(mp) > bestLen {
+					bestIdx = idx
+					bestLen = len(mp)
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, allRows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = allRows
+	}
+
+	useHdr := "Use%"
+	if posix {
+		useHdr = "Capacity"
+	}
+	switch {
+	case human:
+		p.Printf("Filesystem                Size      Used Available %s Mounted on\n", useHdr)
+	case mega:
+		p.Printf("Filesystem           1M-blocks      Used Available %s Mounted on\n", useHdr)
+	default:
+		p.Printf("Filesystem           1K-blocks      Used Available %s Mounted on\n", useHdr)
+	}
+	for i := range selected {
+		r := &selected[i]
+		switch {
+		case human:
+			p.Printf("%-20s %9s %9s %9s %4s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
+		case mega:
+			p.Printf("%-20s %9d %9d %9d %4s %s\n", r.fs, (r.sizeKB+512)/1024, (r.usedKB+512)/1024, (r.availKB+512)/1024, r.pct, r.mount)
+		default:
+			p.Printf("%-20s %9d %9d %9d %4s %s\n", r.fs, r.sizeKB, r.usedKB, r.availKB, r.pct, r.mount)
+		}
+	}
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

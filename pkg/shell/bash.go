@@ -13,6 +13,9 @@ type BashInfo struct {
 	Version  string // release, such as "5.2.37"
 	MachType string // configure host triplet, such as "x86_64-redhat-linux-gnu"
 	Build    string // build number in "5.2.37(1)-release"; empty means 1
+	// PhysMem is the host's physical memory in bytes, which FreeBSD's
+	// process and file limits scale with.
+	PhysMem int64
 }
 
 // build is the build number bash reports in its version.

@@ -282,6 +282,65 @@ func TestWorkstationSu(t *testing.T) {
 	}
 }
 
+func TestWorkstationPasswd(t *testing.T) {
+	for _, e := range profiles(t) {
+		t.Run(e.Info().Name, func(t *testing.T) {
+			wantPath := "/usr/bin/passwd\n"
+			if e.Profile.Name == "nextstep" {
+				wantPath = "/bin/passwd\n"
+			}
+			if out, code := run(t, e, "root", "which passwd"); code != 0 || out != wantPath {
+				t.Errorf("which passwd: code=%d out=%q, want code=0 %q", code, out, wantPath)
+			}
+
+			// Bare passwd with empty stdin fails with exit 1, not 127.
+			if out, code := run(t, e, "root", "passwd"); code != 1 || !strings.Contains(out, "unchanged") {
+				t.Errorf("passwd (empty stdin): code=%d out=%q, want code=1 unchanged", code, out)
+			}
+
+			// Unknown user is rejected with an OS-appropriate message.
+			wantUnknown := "unknown user"
+			if e.Profile.Name == "irix" {
+				wantUnknown = "does not exist"
+			}
+			if out, code := run(t, e, "root", "passwd admin"); code != 1 || !strings.Contains(out, wantUnknown) {
+				t.Errorf("passwd admin: code=%d out=%q, want code=1 containing %q", code, out, wantUnknown)
+			}
+
+			// Non-root cannot change root's password.
+			if out, code := run(t, e, e.Profile.User, "passwd root"); code != 1 || !strings.Contains(out, "You may not") {
+				t.Errorf("non-root passwd root: code=%d out=%q, want code=1 permission error", code, out)
+			}
+
+			// Piped passwd updates the password overlay callback for root and an existing user.
+			for _, tc := range []struct {
+				cmd, wantUser, wantPass string
+			}{
+				{`printf 'NewPass99\nNewPass99\n' | passwd`, "root", "NewPass99"},
+				{`printf 'UserPass42\nUserPass42\n' | passwd ` + e.Profile.User, e.Profile.User, "UserPass42"},
+			} {
+				var gotUser, gotPass string
+				over := vfs.NewOverlay(nil)
+				over.SetOnPasswordChange(func(u, p string) { gotUser, gotPass = u, p })
+				fsys := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: e.Profile.RootGroup}
+				initEnv := e.InitialEnv("root")
+				sh := shell.New(fsys, 1200, e.Profile.RootHome, initEnv)
+				sh.Cmds = e.Commands()
+				sh.SetBash(e.Bash(), initEnv["SHELL"])
+				var out bytes.Buffer
+				sh.Stdin = strings.NewReader("")
+				sh.Stdout, sh.Stderr = &out, &out
+				if code := sh.RunCommand(t.Context(), tc.cmd); code != 0 {
+					t.Errorf("%s: code=%d out=%q, want 0", tc.cmd, code, out.String())
+				}
+				if gotUser != tc.wantUser || gotPass != tc.wantPass {
+					t.Errorf("%s: NotifyPasswordChange=(%q, %q), want (%q, %q)", tc.cmd, gotUser, gotPass, tc.wantUser, tc.wantPass)
+				}
+			}
+		})
+	}
+}
+
 // TestUtmpSessions checks that w(1) and who(1) list only a pty session, as
 // utmp does, and that each release prints its own w.c uptime line.
 func TestUtmpSessions(t *testing.T) {

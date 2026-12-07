@@ -2,17 +2,23 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -362,4 +368,102 @@ func TestPlantedAuthorizedKeysAllowSubsequentPubKeyLogin(t *testing.T) {
 		closeQuietly(cAfterRot)
 		t.Fatal("planted key1 still accepted after persona rotation")
 	}
+}
+
+// TestAllUnixPersonasHavePasswd verifies that every UNIX/POSIX persona in
+// allPersonas (plus hisilicon) ships a working passwd(1) in PATH that handles
+// piped password changes and notifies the VFS overlay without returning 127.
+func TestAllUnixPersonasHavePasswd(t *testing.T) {
+	nonUnix := map[string]bool{
+		"windows11": true,
+		"openvms":   true,
+		"arcaos":    true,
+		"plan9":     true,
+		"inferno":   true,
+	}
+	root := map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+	}
+	solPersonas := testPersonas(t)
+
+	check := func(t *testing.T, dist string, p env.Persona) {
+		t.Helper()
+		user := "root"
+		if dist == "haiku" {
+			user = "user"
+		}
+		usr, _ := p.LookupPersonaUser(user)
+		var changedUser, changedPass string
+		over := vfs.NewOverlay(nil)
+		over.SetOnPasswordChange(func(u, pw string) { changedUser, changedPass = u, pw })
+		fsys := &vfs.FS{Base: p.Info().Base, Over: over, User: usr.Name, Group: usr.Group}
+		initEnv := p.InitialEnv(usr.Name)
+		sh := shell.New(fsys, 1200, usr.Home, initEnv)
+		sh.Cmds = p.Commands()
+		if bp, ok := p.(env.BashProvider); ok {
+			sh.SetBash(bp.Bash(), initEnv["SHELL"])
+		}
+		var outBuf, errBuf bytes.Buffer
+		sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &outBuf, &errBuf
+		sh.Unknown = func(_ context.Context, proc *shell.Proc) int {
+			t.Errorf("%s: unexpected LLM fallback for %q", dist, proc.Path)
+			return 127
+		}
+
+		// 1. Bare passwd with empty stdin must exist (never exit 127 / command not found).
+		if rc := sh.RunCommand(t.Context(), "passwd"); rc == 127 {
+			t.Fatalf("%s: passwd returned 127 (stdout=%q stderr=%q)", dist, outBuf.String(), errBuf.String())
+		}
+
+		// 2. Piped password change must succeed and notify the overlay.
+		outBuf.Reset()
+		errBuf.Reset()
+		cmd := `printf 'NewPass99\nNewPass99\n' | passwd`
+		if dist == "redstar" {
+			cmd = `echo NewPass99 | passwd --stdin`
+		} else if user != "root" {
+			cmd = `printf 'OldPass1\nNewPass99\nNewPass99\n' | passwd`
+		}
+		if rc := sh.RunCommand(t.Context(), cmd); rc != 0 {
+			t.Fatalf("%s: %s => exit=%d stdout=%q stderr=%q", dist, cmd, rc, outBuf.String(), errBuf.String())
+		}
+		if changedUser != user || changedPass != "NewPass99" {
+			t.Errorf("%s: password change hook = (%q, %q), want (%q, %q)", dist, changedUser, changedPass, user, "NewPass99")
+		}
+		if strings.Contains(errBuf.String(), "$1$") {
+			t.Errorf("%s: passwd leaked hash prefix in stderr: %q", dist, errBuf.String())
+		}
+	}
+
+	for _, dist := range allPersonas {
+		if nonUnix[dist] {
+			continue
+		}
+		t.Run(dist, func(t *testing.T) {
+			var (
+				p   env.Persona
+				err error
+			)
+			if dist == "solaris11" {
+				p = solPersonas["solaris11"]
+			} else {
+				p, err = loadSyntheticPersona(dist, nil)
+				if p == nil && err == nil {
+					p, err = buildTreePersona(dist, root, nil)
+				}
+			}
+			if err != nil || p == nil {
+				t.Fatalf("load persona %s: %v", dist, err)
+			}
+			check(t, dist, p)
+		})
+	}
+
+	t.Run("hisilicon", func(t *testing.T) {
+		p, err := hisilicon.New(nil, hisilicon.Config{})
+		if err != nil {
+			t.Fatalf("hisilicon.New: %v", err)
+		}
+		check(t, "hisilicon", p)
+	})
 }

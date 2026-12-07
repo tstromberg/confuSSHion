@@ -40,7 +40,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	for name, fn := range solaris11.PortableCommands() {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
-	reg(shell.POSIXSh, "/bin/sh", "/bin/csh", "/bin/tcsh")
+	reg(shell.AshSh, "/bin/sh")
+	reg(shell.CshSh, "/bin/csh", "/bin/tcsh")
 	reg(shell.Bash, "/usr/local/bin/bash")
 
 	// Shared with FreeBSD, from which DragonFly forked its userland.

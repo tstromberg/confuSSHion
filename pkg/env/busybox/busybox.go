@@ -6,6 +6,7 @@ package busybox
 import (
 	"context"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -68,7 +69,7 @@ type Config struct {
 	CurlUA            string
 	DropbearVersion   string // e.g. "Dropbear v2016.74"
 	DropbearListenErr string // optional custom error when running dropbear
-	PasswdTemplate    string // e.g. "Password for %s changed by root"
+	PasswdTemplate    string // e.g. "Password for %s changed by %s"
 	OutboundErrFormat string // optional printf format taking tool name
 	TopCPUSummary     string
 	Applets           []string
@@ -126,7 +127,10 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof",
 		"/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
 	reg(ID(cfg), "/bin/id", "/usr/bin/id")
-	reg(Who(cfg), "/bin/who", "/bin/w", "/usr/bin/who", "/usr/bin/w")
+	reg(Who(cfg), "/bin/who", "/usr/bin/who")
+	if slices.Contains(cfg.Applets, "w") {
+		reg(Who(cfg), "/bin/w", "/usr/bin/w")
+	}
 	reg(Passwd(cfg), "/bin/passwd", "/usr/bin/passwd")
 	reg(unixcmd.Power, "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 	reg(Ping(cfg), "/bin/ping", "/usr/bin/ping")
@@ -374,30 +378,57 @@ func Uptime(cfg *Config) shell.Command {
 	}
 }
 
-// Free returns BusyBox free(1).
+func scaleMemKB(kb int, unit byte) int64 {
+	switch unit {
+	case 'b':
+		return int64(kb) * 1024
+	case 'm':
+		return int64(kb) / 1024
+	case 'g':
+		return int64(kb) / (1024 * 1024)
+	default:
+		return int64(kb)
+	}
+}
+
+// Free returns BusyBox free(1) matching procps/free.c.
 func Free(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
-		m := cfg.Mem
-		if m.ModernFree {
-			div := 1
-			if slices.Contains(p.Args[1:], "-m") {
-				div = 1024
+		unit := byte('k')
+		for _, arg := range p.Args[1:] {
+			if !strings.HasPrefix(arg, "-") || len(arg) < 2 {
+				continue
 			}
+			switch arg[1] {
+			case 'b', 'k', 'm', 'g':
+				unit = arg[1]
+			default:
+				p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: free [-b/k/m/g]", cfg.Version, cfg.BuildDate)
+				return 1
+			}
+		}
+		m := cfg.Mem
+		swapUsed := m.SwapTotalKB - m.SwapFreeKB
+		if m.ModernFree {
 			buffCache := m.BuffersKB + m.CachedKB
 			p.Printf("              total        used        free      shared  buff/cache   available\n")
 			p.Printf("Mem:         %6d      %6d      %6d        %4d      %6d      %6d\n",
-				m.TotalKB/div, m.UsedKB/div, m.FreeKB/div, m.SharedKB/div, buffCache/div, m.AvailableKB/div)
-			swapUsed := m.SwapTotalKB - m.SwapFreeKB
-			p.Printf("Swap:        %6d      %6d      %6d\n", m.SwapTotalKB/div, swapUsed/div, m.SwapFreeKB/div)
+				scaleMemKB(m.TotalKB, unit), scaleMemKB(m.UsedKB, unit), scaleMemKB(m.FreeKB, unit),
+				scaleMemKB(m.SharedKB, unit), scaleMemKB(buffCache, unit), scaleMemKB(m.AvailableKB, unit))
+			p.Printf("Swap:        %6d      %6d      %6d\n",
+				scaleMemKB(m.SwapTotalKB, unit), scaleMemKB(swapUsed, unit), scaleMemKB(m.SwapFreeKB, unit))
 			return 0
 		}
-		swapUsed := m.SwapTotalKB - m.SwapFreeKB
-		p.Printf("              total         used         free       shared      buffers\n")
-		p.Printf("  Mem:        %5d        %5d        %5d        %5d        %5d\n",
-			m.TotalKB, m.UsedKB, m.FreeKB, m.SharedKB, m.BuffersKB)
-		p.Printf(" Swap:        %5d        %5d        %5d\n", m.SwapTotalKB, swapUsed, m.SwapFreeKB)
-		p.Printf("Total:        %5d        %5d        %5d\n",
-			m.TotalKB+m.SwapTotalKB, m.UsedKB+swapUsed, m.FreeKB+m.SwapFreeKB)
+		bufUsed := max(m.UsedKB-m.BuffersKB, 0)
+		bufFree := m.FreeKB + m.BuffersKB
+		p.Printf("     %13s%13s%13s%13s%13s\n", "total", "used", "free", "shared", "buffers")
+		p.Printf("Mem: %13d%13d%13d%13d%13d\n",
+			scaleMemKB(m.TotalKB, unit), scaleMemKB(m.UsedKB, unit), scaleMemKB(m.FreeKB, unit),
+			scaleMemKB(m.SharedKB, unit), scaleMemKB(m.BuffersKB, unit))
+		p.Printf("-/+ buffers:      %13d%13d\n",
+			scaleMemKB(bufUsed, unit), scaleMemKB(bufFree, unit))
+		p.Printf("Swap:%13d%13d%13d\n",
+			scaleMemKB(m.SwapTotalKB, unit), scaleMemKB(swapUsed, unit), scaleMemKB(m.SwapFreeKB, unit))
 		return 0
 	}
 }
@@ -478,7 +509,7 @@ func Top(cfg *Config) shell.Command {
 			}
 			memPct := 1
 			if m.TotalKB > 0 {
-				memPct = max(r.VSZ*100/m.TotalKB, 1)
+				memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
 			}
 			if cfg.TopShowCPUColumn {
 				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0   0%% %s\n",
@@ -522,33 +553,157 @@ func ID(cfg *Config) shell.Command {
 	}
 }
 
-// Who returns BusyBox who(1) and w(1).
+// Who returns BusyBox who(1) (and w(1) when enabled), formatted as coreutils/who.c.
 func Who(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
+		showHeader := len(p.Args) > 0 && path.Base(p.Args[0]) == "w"
 		for _, a := range p.Args[1:] {
 			if len(a) < 2 || a[0] != '-' {
 				continue
 			}
-			if i := strings.IndexFunc(a[1:], func(r rune) bool { return r != 'a' && r != 'H' }); i >= 0 {
-				p.Errorf("%s: invalid option -- '%c'", path.Base(p.Args[0]), a[1+i])
-				p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: who [-a]\n\nShow who is logged on\n\n"+
-					"\t-a\tShow all\n\t-H\tPrint column headers\n", cfg.Version, cfg.BuildDate)
-				return 1
+			for _, r := range a[1:] {
+				switch r {
+				case 'a':
+				case 'H':
+					showHeader = true
+				default:
+					p.Errorf("%s: invalid option -- '%c'", path.Base(p.Args[0]), r)
+					p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: who [-a]\n\nShow who is logged on\n\n"+
+						"\t-a\tShow all\n\t-H\tPrint column headers\n", cfg.Version, cfg.BuildDate)
+					return 1
+				}
 			}
 		}
-		p.Printf("%-8s ttyp0 %s (%s)\n", p.Sh.FS.User, p.Sh.Login.UTC().Format("Jan _2 15:04"), cfg.Gateway)
+		if showHeader {
+			p.Printf("USER\t\tTTY\t\tIDLE\tTIME\t\t HOST\n")
+		}
+		host := cfg.Gateway
+		if clientFields := strings.Fields(p.Env["SSH_CLIENT"]); len(clientFields) > 0 {
+			host = clientFields[0]
+		}
+		p.Printf("%-15s %-15s %-7s %-16s %s\n",
+			p.Sh.FS.User, "pts/0", "00:00", p.Sh.Login.UTC().Format("Jan _2 15:04:05"), host)
 		return 0
 	}
 }
 
-// Passwd returns BusyBox passwd(1).
+// Passwd returns BusyBox passwd(1), matching loginutils/passwd.c: prompts and
+// status ("Changing password for <user>", "Old/New/Retype password:", and
+// "Password for <user> changed by <caller>") go to stdout, while error
+// diagnostics ("passwd: password for <user> is unchanged") go to stderr.
 func Passwd(cfg *Config) shell.Command {
 	tmpl := cfg.PasswdTemplate
 	if tmpl == "" {
-		tmpl = "Password for %s changed by root"
+		tmpl = "Password for %s changed by %s"
 	}
 	return func(_ context.Context, p *shell.Proc) int {
-		return shell.RunPasswd(p, tmpl)
+		caller := p.Sh.FS.User
+		if caller == "" {
+			caller = "root"
+		}
+		isRoot := caller == "root"
+		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, caller); ok {
+			isRoot = info.UID == 0
+		}
+
+		target := caller
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case arg == "-a" && i+1 < len(p.Args):
+				i++
+			case strings.HasPrefix(arg, "-"):
+			default:
+				if target == caller {
+					target = arg
+				}
+			}
+		}
+		if !isRoot && target != caller {
+			p.Errorf("passwd: %s can't change password for %s", caller, target)
+			return 1
+		}
+
+		p.Printf("Changing password for %s\n", target)
+
+		var newPass string
+		if p.Sh.TTY != nil && p.Stdin == p.Sh.Stdin {
+			if !isRoot {
+				if _, err := p.Sh.TTY.ReadPassword("Old password: "); err != nil {
+					p.Errorf("passwd: password for %s is unchanged", target)
+					return 1
+				}
+			}
+			pw1, err := p.Sh.TTY.ReadPassword("New password: ")
+			if err != nil {
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			pw2, err := p.Sh.TTY.ReadPassword("Retype password: ")
+			if err != nil {
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			if pw1 != pw2 {
+				p.Printf("Passwords don't match\n")
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			newPass = pw1
+		} else {
+			var lines []string
+			if p.Stdin != nil {
+				if raw, err := io.ReadAll(io.LimitReader(p.Stdin, 4<<10)); err == nil {
+					for line := range strings.SplitSeq(string(raw), "\n") {
+						line = strings.TrimSuffix(line, "\r")
+						if line != "" {
+							lines = append(lines, line)
+						}
+					}
+				}
+			}
+			idx := 0
+			if !isRoot {
+				p.Printf("Old password: \n")
+				if idx >= len(lines) {
+					p.Errorf("passwd: password for %s is unchanged", target)
+					return 1
+				}
+				idx++
+			}
+			p.Printf("New password: \n")
+			if idx >= len(lines) {
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			pw1 := lines[idx]
+			idx++
+			p.Printf("Retype password: \n")
+			if idx >= len(lines) {
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			pw2 := lines[idx]
+			if pw1 != pw2 {
+				p.Printf("Passwords don't match\n")
+				p.Errorf("passwd: password for %s is unchanged", target)
+				return 1
+			}
+			newPass = pw1
+		}
+
+		p.Sh.FS.NotifyPasswordChange(target, newPass)
+		switch strings.Count(tmpl, "%s") {
+		case 2:
+			p.Printf(tmpl+"\n", target, caller)
+		case 1:
+			p.Printf(tmpl+"\n", target)
+		default:
+			if tmpl != "" {
+				p.Printf("%s\n", tmpl)
+			}
+		}
+		return 0
 	}
 }
 

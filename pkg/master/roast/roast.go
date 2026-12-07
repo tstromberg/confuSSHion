@@ -29,9 +29,9 @@ const (
 	systemPrompt     = "Irreverent, deadpan nature-documentary narrator naming bot species caught in honeypots " +
 		"(SSH, Telnet, HTTP/HTTPS, Postgres, Docker, or Styx/9P).\n" +
 		"Identify the most distinctive action or objective supported by the client evidence. Use the actual protocol, not a shell by default. " +
-		"Connection metadata is context. The exchange field interleaves client inputs and server replies. " +
+		"Base the species identity solely on client-supplied inputs and requests. " +
+		"Do not infer or name the honeypot's OS, architecture, hostname, or other server-side characteristics. " +
 		"Related auth observations are not necessarily from this session. " +
-		outcomeRules +
 		"NEVER invent or mention any victim OS or hostname in any field.\n" +
 		evidenceRules +
 		"Avoid clichés (\"digital predator\", \"hapless intruder\", \"cybercriminal\").\n" +
@@ -406,7 +406,7 @@ func buildPrompt(p *store.Personality, best *store.Session) string {
 		sb.WriteString("Canonical inputs:\n")
 		sb.WriteString(previewEvidence(p.CanonicalText, maxPromptBytes-len(systemPrompt)-sb.Len()))
 	} else {
-		writeEvidence(&sb, best, maxPromptBytes-len(systemPrompt))
+		writeEvidence(&sb, best, maxPromptBytes-len(systemPrompt), false)
 	}
 	return sb.String()
 }
@@ -498,7 +498,7 @@ func clientUsername(sess *store.Session, protocol string) string {
 }
 
 // writeEvidence keeps multiline payloads separate from the prompt instructions.
-func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int) {
+func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int, includeReplies bool) {
 	protocol := store.SessionProto(best.AuthMethod)
 	remoteIP := best.RemoteIP
 	if remoteIP == "" {
@@ -512,6 +512,9 @@ func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int) {
 		LoginCommand: best.LoginCommand, LoginCount: best.LoginCount, CommandCount: best.CommandCount,
 		ConnectionID: best.ConnectionID, Start: evidenceTime(best.StartTime), End: evidenceTime(best.EndTime),
 		AuthObservations: best.AuthAttempts, Requests: best.SSHRequests, Samples: best.Samples,
+	}
+	if !includeReplies {
+		evidence.ServiceUser = ""
 	}
 	for i := range best.Logins {
 		login := &best.Logins[i]
@@ -530,7 +533,9 @@ func writeEvidence(sb *strings.Builder, best *store.Session, maxUserBytes int) {
 		case ingest.OutputMixedExchange:
 			// The persisted format interleaves client input and server replies.
 			// Keep it intact so filtering cannot drop SQL comments or payload lines.
-			entry.Exchange = ev.Output
+			if includeReplies {
+				entry.Exchange = ev.Output
+			}
 		case ingest.OutputCaptureDetail:
 			entry.CaptureDetail = ev.Output
 		default:
@@ -703,7 +708,7 @@ func buildEnvPrompt(speciesName string, best *store.Session) string {
 	fmt.Fprintf(&sb, "Species: %s\nVictim: %s (%s/%s)\n", previewEvidence(speciesName, 80),
 		previewEvidence(best.Hostname, 80), previewEvidence(best.OS, 80), previewEvidence(best.Arch, 40))
 	maxUserBytes := maxPromptBytes - len(envRoastSystemPrompt)
-	writeEvidence(&sb, best, maxUserBytes)
+	writeEvidence(&sb, best, maxUserBytes, true)
 	// Replies are supplemental. Bound their size separately so they cannot
 	// displace any attacker inputs in the evidence section.
 	const replyHeader = "Server reply excerpts:\n"

@@ -62,6 +62,8 @@ const (
 	// DialectAsh matches the FreeBSD Almquist shell, /bin/sh on FreeBSD and
 	// DragonFly, whose builtins report errors without the shell's name.
 	DialectAsh
+	// DialectCsh matches tcsh, /bin/csh on FreeBSD and DragonFly.
+	DialectCsh
 )
 
 // A Command is a program. It returns the exit status.
@@ -160,6 +162,8 @@ type Shell struct {
 	Arrays         map[string][]string
 	Export         map[string]bool
 	Aliases        map[string]string // if non-nil, the shell has alias and unalias
+	readonly       map[string]bool   // variables that may not be assigned or unset
+	opts           map[string]bool   // set -o options changed from their defaults
 	funcs          map[string]*syntax.Stmt
 	procs          *procs
 	Dir            string
@@ -174,9 +178,6 @@ type Shell struct {
 	LastBG         int
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
-
-	readonly map[string]bool // variables that may not be assigned or unset
-	opts     map[string]bool // set -o options changed from their defaults
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -220,6 +221,8 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 			switch {
 			case base == "bash":
 				dialect = DialectBash
+			case base == "csh" || base == "tcsh":
+				dialect = DialectCsh
 			case base == "ash" || hasBusyBox(fsys):
 				dialect = DialectBusyBox
 			case base == "dash" || base == "sh" && hasDash(fsys):
@@ -355,7 +358,7 @@ func (s *Shell) prefix(builtin bool) string {
 		return ""
 	case s.Dialect == DialectDash:
 		return s.Params[0] + ": " + strconv.Itoa(max(s.lineno, 1)) + ": "
-	case s.Dialect == DialectAsh && builtin:
+	case s.Dialect == DialectAsh && builtin, s.Dialect == DialectCsh:
 		return ""
 	case s.Dialect == DialectBash && !s.interactive && (s.lineno > 0 || builtin && s.lineno == 0):
 		return s.Params[0] + ": line " + strconv.Itoa(s.lineno) + ": "
@@ -552,6 +555,10 @@ func (r *ttyStdinReader) Read(p []byte) (int, error) {
 
 // eval parses and runs src in this shell.
 func (s *Shell) eval(ctx context.Context, src string, f fds) {
+	if s.Dialect == DialectCsh {
+		s.evalCsh(ctx, src, f)
+		return
+	}
 	file, err := parse(src)
 	if err != nil {
 		s.syntaxError(f, src, err)
@@ -595,16 +602,11 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 		printf(f.err, "%s: line %d: `%s'\n", name, s.lineno, line)
 		return
 	}
-	if s.Dialect == DialectDash {
+	if s.Dialect == DialectDash || s.Dialect == DialectAsh {
 		s.lineno = s.lineBase + int(pos.Line())
-		switch {
-		case syntax.IsIncomplete(err):
-			tok = "end of file"
-		case tok != "newline":
-			tok = `"` + tok + `"`
-		default:
+		for _, msg := range almquistSyntax(s.Dialect, src, int(pos.Offset()), err) {
+			printf(f.err, "%s%s\n", s.prefix(false), msg)
 		}
-		printf(f.err, "%sSyntax error: %s unexpected\n", s.prefix(false), tok)
 		return
 	}
 	if s.Dialect == DialectBash {
@@ -622,12 +624,85 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 	printf(f.err, "%s: syntax error at line %d: `%s' unexpected\n", s.Params[0], max(pos.Line(), 1), tok)
 }
 
+// almquistSyntax returns the messages dash or the FreeBSD shell gives for
+// the parse error err at offset off in src.
+func almquistSyntax(d Dialect, src string, off int, err error) []string {
+	msg := err.Error()
+	expect := func(what string) []string {
+		return []string{"Syntax error: end of file unexpected (expecting " + what + ")"}
+	}
+	substErr := func(first string) []string {
+		if d == DialectAsh {
+			return []string{first, "Syntax error: Error in command substitution"}
+		}
+		return []string{first}
+	}
+	if !syntax.IsIncomplete(err) {
+		if strings.Contains(msg, "must be followed by an expression") {
+			// Arithmetic is checked when it is expanded, so name the whole
+			// expression as the shell sees it.
+			expr := src[strings.LastIndex(src[:off], "$((")+3:]
+			if end := strings.Index(expr, "))"); end >= 0 {
+				expr = expr[:end]
+			}
+			return []string{`arithmetic expression: expecting primary: "` + expr + `"`}
+		}
+		if strings.Contains(msg, "must be followed by a statement list") {
+			// The complaint is about the keyword after the empty list.
+			rest := strings.TrimLeft(src[off:], "abcdefghijklmnopqrstuvwxyz{")
+			off = len(src) - len(strings.TrimLeft(rest, " \t"))
+		}
+		tok := token(src, off)
+		if tok != "newline" {
+			tok = `"` + tok + `"`
+		}
+		return []string{"Syntax error: " + tok + " unexpected"}
+	}
+	switch {
+	case strings.Contains(msg, "must be followed by `then`"):
+		return expect(`"then"`)
+	case strings.HasPrefix(msg[strings.Index(msg, " ")+1:], "`then`"), strings.Contains(msg, "`else`"):
+		return expect(`"fi"`)
+	case strings.Contains(msg, "must be followed by `do`") && !strings.Contains(msg, "`for"):
+		return expect(`"do"`)
+	case strings.Contains(msg, "`do` must be followed"):
+		return expect(`"done"`)
+	case strings.Contains(msg, "must end with `esac`"):
+		if d == DialectAsh {
+			return expect(`")"`)
+		}
+		return expect("word")
+	case strings.Contains(msg, "`$(` with `)`"):
+		return substErr(expect(`")"`)[0])
+	case strings.Contains(msg, "`(` with `)`"):
+		return expect(`")"`)
+	case strings.Contains(msg, "`${` with `}`"):
+		if d == DialectAsh {
+			return []string{"Syntax error: Unexpected end of line in substitution"}
+		}
+		return []string{"Syntax error: Missing '}'"}
+	case strings.Contains(msg, "`{`"):
+		return expect(`"}"`)
+	case strings.Contains(msg, "closing quote \"`\""):
+		return substErr("Syntax error: EOF in backquote substitution")
+	case strings.Contains(msg, "closing quote"):
+		return []string{"Syntax error: Unterminated quoted string"}
+	default:
+		return []string{"Syntax error: end of file unexpected"}
+	}
+}
+
 // token returns the shell token starting at offset off in src.
 func token(src string, off int) string {
 	if off >= len(src) {
 		return "newline"
 	}
 	rest := src[off:]
+	for _, op := range []string{";;", "&&", "||", ">>", "<<"} {
+		if strings.HasPrefix(rest, op) {
+			return op
+		}
+	}
 	if strings.ContainsRune("()|&;<>", rune(rest[0])) {
 		return rest[:1]
 	}
@@ -695,6 +770,9 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	if err != nil {
 		s.errorf(f.err, "%v", err)
 		s.Status = 1
+		if s.Dialect == DialectDash || s.Dialect == DialectAsh {
+			s.Status = 2
+		}
 		return
 	}
 	status := s.cmd(ctx, st.Cmd, f)
@@ -886,6 +964,7 @@ func (s *Shell) declClause(ctx context.Context, c *syntax.DeclClause, f fds) int
 			s.printVars(f.out, "readonly")
 		case variant == "export" || variant == "declare" || variant == "typeset":
 			s.printVars(f.out, "export")
+		default:
 		}
 	}
 	return 0
@@ -1167,28 +1246,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	name := args[0]
 	origPath, progPath, err := s.lookPathResolved(name)
 	if err != nil {
-		if strings.Contains(name, "/") {
-			if errors.Is(err, vfs.ErrIsDir) {
-				if s.Dialect == DialectDash {
-					s.errorf(f.err, "%s: Permission denied", name)
-				} else {
-					s.errorf(f.err, "%s: %s", name, s.isDirText())
-				}
-				return 126
-			}
-			if s.Dialect == DialectBash {
-				s.errorf(f.err, "%s: No such file or directory", name)
-			} else {
-				s.errorf(f.err, "%s: not found", name)
-			}
-			return 127
-		}
-		if s.Dialect == DialectBash {
-			s.errorf(f.err, "%s: command not found", name)
-		} else {
-			s.errorf(f.err, "%s: not found", name)
-		}
-		return 127
+		return s.notFound(f, name, err)
 	}
 	node, err := s.FS.Stat(progPath)
 	if err != nil {
@@ -1216,7 +1274,11 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	}
 	data, err := s.FS.ReadFile(progPath)
 	if err != nil || node.Mode&0o111 == 0 {
-		if s.Dialect == DialectBash || s.Dialect == DialectDash {
+		if s.Dialect == DialectCsh {
+			printf(f.err, "%s: Permission denied.\n", name)
+			return 1
+		}
+		if s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh {
 			s.errorf(f.err, "%s: Permission denied", name)
 		} else {
 			s.errorf(f.err, "%s: cannot execute", name)
@@ -1439,6 +1501,30 @@ func hasBusyBox(fsys *vfs.FS) bool {
 	}
 	_, err := fsys.Stat("/bin/busybox")
 	return err == nil
+}
+
+// notFound reports that the program name could not be found or run, as the
+// shell words it, and returns the resulting status.
+func (s *Shell) notFound(f fds, name string, err error) int {
+	switch {
+	case s.Dialect == DialectCsh:
+		printf(f.err, "%s: %s\n", name, cshExecError(err))
+		return 1
+	case strings.Contains(name, "/") && errors.Is(err, vfs.ErrIsDir):
+		if s.Dialect == DialectDash || s.Dialect == DialectAsh {
+			s.errorf(f.err, "%s: Permission denied", name)
+		} else {
+			s.errorf(f.err, "%s: %s", name, s.isDirText())
+		}
+		return 126
+	case s.Dialect != DialectBash:
+		s.errorf(f.err, "%s: not found", name)
+	case strings.Contains(name, "/"):
+		s.errorf(f.err, "%s: No such file or directory", name)
+	default:
+		s.errorf(f.err, "%s: command not found", name)
+	}
+	return 127
 }
 
 // freeBSDFamily reports whether fsys is FreeBSD or DragonFly, whose /bin/sh

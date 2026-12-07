@@ -10,33 +10,36 @@ import (
 // A limit is one resource limit as ulimit reports it.
 type limit struct {
 	desc, units        string // bash's description and units
-	dashDesc           string // dash's label, with its units
+	dashDesc           string // dash's label, with its units; the FreeBSD shell's label
+	ashUnits           string // the FreeBSD shell's units
 	value              string
-	bashFlag, dashFlag byte // option letter, 0 if the shell lacks it
+	bashFlag, dashFlag byte // option letter, 0 if the shell lacks it; dashFlag is also the FreeBSD shell's
 }
 
 // limits returns the resource limits of a login session on the persona, in
 // bash's order, or nil if the persona's system is not one modelled here
-// (GNU/Linux, GNU/Hurd, or macOS).
+// (GNU/Linux, GNU/Hurd, FreeBSD, or macOS).
 func (s *Shell) limits() []limit {
 	switch {
 	case s.Bash.apple():
 		// Monterey on Intel: launchd's soft file limit and kern.maxprocperuid.
 		return []limit{
-			{"core file size", "blocks", "", "0", 'c', 0},
-			{"data seg size", "kbytes", "", "unlimited", 'd', 0},
-			{"file size", "blocks", "", "unlimited", 'f', 0},
-			{"max locked memory", "kbytes", "", "unlimited", 'l', 0},
-			{"max memory size", "kbytes", "", "unlimited", 'm', 0},
-			{"open files", "", "", "256", 'n', 0},
-			{"pipe size", "512 bytes", "", "1", 'p', 0},
-			{"stack size", "kbytes", "", "8192", 's', 0},
-			{"cpu time", "seconds", "", "unlimited", 't', 0},
-			{"max user processes", "", "", "2784", 'u', 0},
-			{"virtual memory", "kbytes", "", "unlimited", 'v', 0},
+			{"core file size", "blocks", "", "", "0", 'c', 0},
+			{"data seg size", "kbytes", "", "", "unlimited", 'd', 0},
+			{"file size", "blocks", "", "", "unlimited", 'f', 0},
+			{"max locked memory", "kbytes", "", "", "unlimited", 'l', 0},
+			{"max memory size", "kbytes", "", "", "unlimited", 'm', 0},
+			{"open files", "", "", "", "256", 'n', 0},
+			{"pipe size", "512 bytes", "", "", "1", 'p', 0},
+			{"stack size", "kbytes", "", "", "8192", 's', 0},
+			{"cpu time", "seconds", "", "", "unlimited", 't', 0},
+			{"max user processes", "", "", "", "2784", 'u', 0},
+			{"virtual memory", "kbytes", "", "", "unlimited", 'v', 0},
 		}
 	case strings.HasSuffix(s.Bash.MachType, "-gnu"):
 		return s.gnuLimits()
+	case strings.Contains(s.Bash.MachType, "-freebsd") && s.Bash.PhysMem > 0:
+		return freeBSDLimits(s.Bash.PhysMem)
 	default:
 		return nil
 	}
@@ -67,23 +70,23 @@ func (s *Shell) gnuLimits() []limit {
 		memlock = "64"
 	}
 	limits := []limit{
-		{"real-time non-blocking time", "microseconds", "", "unlimited", 'R', 0},
-		{"core file size", "blocks", "coredump(blocks)", "0", 'c', 'c'},
-		{"data seg size", "kbytes", "data(kbytes)", "unlimited", 'd', 'd'},
-		{"scheduling priority", "", "", "0", 'e', 0},
-		{"file size", "blocks", "file(blocks)", "unlimited", 'f', 'f'},
-		{"pending signals", "", "", nproc, 'i', 0},
-		{"max locked memory", "kbytes", "locked memory(kbytes)", memlock, 'l', 'l'},
-		{"max memory size", "kbytes", "memory(kbytes)", "unlimited", 'm', 'm'},
-		{"open files", "", "nofiles", "1024", 'n', 'n'},
-		{"pipe size", "512 bytes", "", "8", 'p', 0},
-		{"POSIX message queues", "bytes", "", "819200", 'q', 0},
-		{"real-time priority", "", "rtprio", "0", 'r', 'r'},
-		{"stack size", "kbytes", "stack(kbytes)", "8192", 's', 's'},
-		{"cpu time", "seconds", "time(seconds)", "unlimited", 't', 't'},
-		{"max user processes", "", "process", nproc, 'u', 'p'},
-		{"virtual memory", "kbytes", "vmemory(kbytes)", "unlimited", 'v', 'v'},
-		{"file locks", "", "locks", "unlimited", 'x', 'w'},
+		{"real-time non-blocking time", "microseconds", "", "", "unlimited", 'R', 0},
+		{"core file size", "blocks", "coredump(blocks)", "", "0", 'c', 'c'},
+		{"data seg size", "kbytes", "data(kbytes)", "", "unlimited", 'd', 'd'},
+		{"scheduling priority", "", "", "", "0", 'e', 0},
+		{"file size", "blocks", "file(blocks)", "", "unlimited", 'f', 'f'},
+		{"pending signals", "", "", "", nproc, 'i', 0},
+		{"max locked memory", "kbytes", "locked memory(kbytes)", "", memlock, 'l', 'l'},
+		{"max memory size", "kbytes", "memory(kbytes)", "", "unlimited", 'm', 'm'},
+		{"open files", "", "nofiles", "", "1024", 'n', 'n'},
+		{"pipe size", "512 bytes", "", "", "8", 'p', 0},
+		{"POSIX message queues", "bytes", "", "", "819200", 'q', 0},
+		{"real-time priority", "", "rtprio", "", "0", 'r', 'r'},
+		{"stack size", "kbytes", "stack(kbytes)", "", "8192", 's', 's'},
+		{"cpu time", "seconds", "time(seconds)", "", "unlimited", 't', 't'},
+		{"max user processes", "", "process", "", nproc, 'u', 'p'},
+		{"virtual memory", "kbytes", "vmemory(kbytes)", "", "unlimited", 'v', 'v'},
+		{"file locks", "", "locks", "", "unlimited", 'x', 'w'},
 	}
 	if strings.Contains(s.Bash.MachType, "-linux") {
 		return limits
@@ -103,6 +106,58 @@ func (s *Shell) gnuLimits() []limit {
 	}
 	return hurd
 }
+
+// FreeBSDTunables are the process and open file limits a FreeBSD kernel
+// sizes from its memory, named for their sysctls.
+type FreeBSDTunables struct {
+	MaxProc, MaxProcPerUID, MaxFiles, MaxFilesPerProc int64
+}
+
+// NewFreeBSDTunables returns the limits a FreeBSD/amd64 kernel sets with
+// physmem bytes of memory and no loader tunables.
+func NewFreeBSDTunables(physmem int64) FreeBSDTunables {
+	const pageSize = 4096
+	pages := physmem / pageSize
+	maxusers := pages / (2 << 20 / pageSize)
+	if maxusers > 384 {
+		maxusers = 384 + (maxusers-384)/8
+	}
+	t := FreeBSDTunables{MaxProc: 20 + 16*maxusers, MaxFiles: pages / 8}
+	t.MaxProcPerUID = t.MaxProc * 9 / 10
+	t.MaxFilesPerProc = t.MaxFiles / 10 * 9
+	return t
+}
+
+// freeBSDLimits returns the limits of a FreeBSD/amd64 login session in the
+// default login class: the kernel's maximum data and stack sizes, 64 KiB of
+// locked memory, and the per-user process and file limits. The rows carry
+// bash 5.3's labels in its order and the FreeBSD shell's labels and flags.
+func freeBSDLimits(physmem int64) []limit {
+	t := NewFreeBSDTunables(physmem)
+	const unl = "unlimited"
+	return []limit{
+		{"number of pseudoterminals", "", "pseudo-terminals", "", unl, 'P', 'p'},
+		{"socket buffer size", "bytes", "socket buffer size", "bytes", unl, 'b', 'b'},
+		{"core file size", "blocks", "core file size", "512-blocks", unl, 'c', 'c'},
+		{"data seg size", "kbytes", "data seg size", "kbytes", "33554432", 'd', 'd'},
+		{"file size", "blocks", "file size", "512-blocks", unl, 'f', 'f'},
+		{"max kqueues", "", "kqueues", "", unl, 'k', 'k'},
+		{"max locked memory", "kbytes", "locked memory", "kbytes", "64", 'l', 'l'},
+		{"max memory size", "kbytes", "max memory size", "kbytes", unl, 'm', 'm'},
+		{"open files", "", "open files", "", strconv.FormatInt(t.MaxFilesPerProc, 10), 'n', 'n'},
+		{"pipe size", "512 bytes", "", "", "1", 'p', 0},
+		{"stack size", "kbytes", "stack size", "kbytes", "524288", 's', 's'},
+		{"cpu time", "seconds", "cpu time", "seconds", unl, 't', 't'},
+		{"max user processes", "", "max user processes", "", strconv.FormatInt(t.MaxProcPerUID, 10), 'u', 'u'},
+		{"virtual memory", "kbytes", "virtual mem size", "kbytes", unl, 'v', 'v'},
+		{"swap size", "kbytes", "swap limit", "kbytes", unl, 'w', 'w'},
+		{"", "", "umtx shared locks", "", unl, 0, 'o'},
+		{"", "", "pipebuf", "", unl, 0, 'y'},
+	}
+}
+
+// ashLimitOrder is the order the FreeBSD shell's ulimit -a lists its limits in.
+const ashLimitOrder = "tfdscmlunvwbpkoy"
 
 // dashLimitOrder is the order dash's ulimit -a lists its limits in.
 const dashLimitOrder = "tfdscmlpnvwr"
@@ -125,7 +180,7 @@ func (b BashInfo) ulimitUsage() string {
 // modelledUlimit is ulimit on a system whose limits are modelled, as bash or
 // dash reports them.
 func modelledUlimit(p *Proc, limits []limit) int {
-	dash := p.Sh.Dialect == DialectDash
+	dash := p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh
 	flag := func(l limit) byte {
 		if dash {
 			return l.dashFlag
@@ -151,6 +206,21 @@ func modelledUlimit(p *Proc, limits []limit) int {
 		printf(p.Stderr, "ulimit: usage: %s\n", p.Sh.Bash.ulimitUsage())
 		return 2
 	}
+	if p.Sh.Dialect == DialectAsh {
+		for _, c := range []byte(ashLimitOrder) {
+			for _, l := range limits {
+				if l.dashFlag != c {
+					continue
+				}
+				unit := fmt.Sprintf("(-%c)", c)
+				if l.ashUnits != "" {
+					unit = fmt.Sprintf("(%s, -%c)", l.ashUnits, c)
+				}
+				p.Printf("%-18s %17s  %s\n", l.dashDesc, unit, l.value)
+			}
+		}
+		return 0
+	}
 	if dash {
 		for _, c := range []byte(dashLimitOrder) {
 			for _, l := range limits {
@@ -167,7 +237,7 @@ func modelledUlimit(p *Proc, limits []limit) int {
 		width = 20
 	}
 	for _, l := range limits {
-		if l.bashFlag == 'R' && !modern {
+		if l.bashFlag == 0 || l.bashFlag == 'R' && !modern {
 			continue
 		}
 		unit := fmt.Sprintf("(-%c) ", l.bashFlag)
@@ -180,7 +250,7 @@ func modelledUlimit(p *Proc, limits []limit) int {
 }
 
 func ulimit(_ context.Context, p *Proc) int {
-	if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash {
+	if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
 		if limits := p.Sh.limits(); limits != nil {
 			return modelledUlimit(p, limits)
 		}

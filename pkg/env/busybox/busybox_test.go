@@ -98,6 +98,8 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 		{"uname -m", "armv7l"},
 		{"hostname", "hi3520d"},
 		{"free", "65536"},
+		{"free -m", "64"},
+		{"free -b", "67108864"},
 		{"uptime", "load average: 0.15, 0.12, 0.08"},
 		{"ps", "/usr/bin/Sofia"},
 		{"top", "Load average: 0.15 0.12 0.08"},

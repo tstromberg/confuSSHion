@@ -35,7 +35,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	for name, fn := range solaris11.PortableCommands() {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
-	reg(shell.POSIXSh, "/bin/sh")
+	reg(shell.AshSh, "/bin/sh")
+	reg(shell.CshSh, "/bin/csh", "/bin/tcsh")
 	reg(shell.Bash, "/usr/local/bin/bash")
 
 	reg(e.cmdUname, "/usr/bin/uname")
@@ -261,12 +262,14 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 	order := []string{
 		"kern.ostype", "kern.osrelease", "kern.osrevision", "kern.version",
 		"kern.hostname", "kern.boottime", "kern.vm_guest", "kern.maxfiles",
+		"kern.maxfilesperproc", "kern.maxproc", "kern.maxprocperuid",
 		"kern.disks", "kern.ipc.somaxconn",
 		"hw.machine", "hw.machine_arch", "hw.model", "hw.ncpu",
 		"hw.physmem", "hw.realmem", "hw.usermem", "hw.pagesize", "hw.hv_vendor",
 		"vm.loadavg", "vm.swap_total", "security.jail.jailed", "vfs.zfs.arc.max",
 		"net.inet.ip.forwarding", "net.inet6.ip6.forwarding",
 	}
+	tun := shell.NewFreeBSDTunables(physMem)
 	defaults := map[string]string{
 		"kern.ostype":              "FreeBSD",
 		"kern.osrelease":           osRelease,
@@ -275,14 +278,17 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"kern.hostname":            e.Config.Hostname + "." + e.Config.Domain,
 		"kern.boottime":            "{ sec = " + strconv.FormatInt(e.BootTime.Unix(), 10) + ", usec = 0 } " + e.BootTime.UTC().Format(time.ANSIC),
 		"kern.vm_guest":            "none",
-		"kern.maxfiles":            "1048576",
+		"kern.maxfiles":            strconv.FormatInt(tun.MaxFiles, 10),
+		"kern.maxfilesperproc":     strconv.FormatInt(tun.MaxFilesPerProc, 10),
+		"kern.maxproc":             strconv.FormatInt(tun.MaxProc, 10),
+		"kern.maxprocperuid":       strconv.FormatInt(tun.MaxProcPerUID, 10),
 		"kern.disks":               "nvd1 nvd0",
 		"kern.ipc.somaxconn":       "128",
 		"hw.machine":               "amd64",
 		"hw.machine_arch":          "amd64",
 		"hw.model":                 hwModel,
 		"hw.ncpu":                  strconv.Itoa(e.Cores),
-		"hw.physmem":               "34284126208",
+		"hw.physmem":               strconv.FormatInt(physMem, 10),
 		"hw.realmem":               "34359738368",
 		"hw.usermem":               "32914210816",
 		"hw.pagesize":              "4096",

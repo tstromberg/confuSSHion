@@ -25,6 +25,14 @@ func KillCmd(ctx context.Context, p *Proc) int { return killBuiltin(ctx, p) }
 // name, or nil. It is not a map because some builtins run commands, which
 // looks builtins up again.
 func builtin(name string, dialect Dialect) Command {
+	if dialect == DialectCsh {
+		if c := cshBuiltin(name); c != nil {
+			return c
+		}
+		if cshNotBuiltin[name] {
+			return nil
+		}
+	}
 	switch name {
 	case ":", "hash", "trap", "wait", "true":
 		return func(context.Context, *Proc) int { return 0 }
@@ -146,9 +154,9 @@ func (p *Proc) number(def int) (int, bool) {
 	return n, true
 }
 
-func cd(_ context.Context, p *Proc) int {
-	s := p.Sh
-	args := p.Args[1:]
+func cd(_ context.Context, proc *Proc) int {
+	sh := proc.Sh
+	args := proc.Args[1:]
 	for len(args) > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "--") {
 		if args[0] == "--" {
 			args = args[1:]
@@ -160,75 +168,75 @@ func cd(_ context.Context, p *Proc) int {
 	printDir := false
 	switch {
 	case len(args) == 0:
-		dir = s.Vars["HOME"]
+		dir = sh.Vars["HOME"]
 		if dir == "" {
-			if s.Dialect == DialectBash {
-				p.Warnf("cd: HOME not set")
+			if sh.Dialect == DialectBash {
+				proc.Warnf("cd: HOME not set")
 			} else {
-				p.Warnf("cd: bad directory")
+				proc.Warnf("cd: bad directory")
 			}
 			return 1
 		}
-	case len(args) == 1 || s.Dialect == DialectDash: // dash ignores extra operands
+	case len(args) == 1 || sh.Dialect == DialectDash: // dash ignores extra operands
 		dir = args[0]
 		if dir == "-" {
-			dir = s.Vars["OLDPWD"]
+			dir = sh.Vars["OLDPWD"]
 			if dir == "" {
-				p.Warnf("cd: OLDPWD not set")
+				proc.Warnf("cd: OLDPWD not set")
 				return 1
 			}
 			printDir = true
 		}
 	default:
-		switch s.Dialect {
+		switch sh.Dialect {
 		case DialectBash:
-			p.Warnf("cd: too many arguments")
+			proc.Warnf("cd: too many arguments")
 			return 1
 		case DialectAsh:
-			p.Warnf("cd: too many arguments")
+			proc.Warnf("cd: too many arguments")
 			return 2
 		default:
-			p.Warnf("cd: bad argument count")
+			proc.Warnf("cd: bad argument count")
 			return 1
 		}
 	}
 
-	rp, err := s.FS.Real(p.Abs(dir))
+	rp, err := sh.FS.Real(proc.Abs(dir))
 	var node vfs.Node
 	if err == nil {
-		node, err = s.FS.Stat(rp)
+		node, err = sh.FS.Stat(rp)
 	}
 	if err == nil && !node.Mode.IsDir() {
 		err = vfs.ErrNotDir
 	}
 	if err == nil {
-		err = s.FS.Access(rp, 1)
+		err = sh.FS.Access(rp, 1)
 	}
 	if err != nil {
 		switch {
-		case s.Dialect == DialectBash:
-			p.Warnf("cd: %s: %s", dir, fsErrText(err))
-		case s.Dialect == DialectDash:
-			p.Warnf("cd: can't cd to %s", dir)
+		case sh.Dialect == DialectBash:
+			proc.Warnf("cd: %s: %s", dir, fsErrText(err))
+		case sh.Dialect == DialectDash:
+			proc.Warnf("cd: can't cd to %s", dir)
 			return 2
-		case s.Dialect == DialectAsh:
-			p.Warnf("cd: %s: %s", dir, fsErrText(err))
+		case sh.Dialect == DialectAsh:
+			proc.Warnf("cd: %s: %s", dir, fsErrText(err))
 			return 2
 		case errors.Is(err, vfs.ErrNotDir):
-			p.Warnf("cd: %s: not a directory", dir)
+			proc.Warnf("cd: %s: not a directory", dir)
 		case errors.Is(err, vfs.ErrPerm):
-			p.Warnf("cd: %s: permission denied", dir)
+			proc.Warnf("cd: %s: permission denied", dir)
 		default:
-			p.Warnf("cd: %s: [No such file or directory]", dir)
+			proc.Warnf("cd: %s: [No such file or directory]", dir)
 		}
 		return 1
 	}
 
-	s.Vars["OLDPWD"] = s.Dir
-	s.Dir = rp
-	s.Vars["PWD"] = rp
+	sh.Vars["OLDPWD"] = sh.Dir
+	sh.Dir = rp
+	sh.Vars["PWD"] = rp
 	if printDir {
-		p.Printf("%s\n", rp)
+		proc.Printf("%s\n", rp)
 	}
 	return 0
 }
@@ -286,7 +294,7 @@ func Echo(_ context.Context, p *Proc) int {
 			}
 			args = args[1:]
 		}
-	case DialectKsh, DialectDash:
+	case DialectKsh, DialectDash, DialectCsh:
 		if len(args) > 0 && args[0] == "-n" {
 			noNewline = true
 			args = args[1:]
@@ -555,17 +563,17 @@ func unset(_ context.Context, p *Proc) int {
 		args = args[1:]
 	}
 doneFlags:
-	s := p.Sh
+	sh := p.Sh
 	for _, k := range args {
-		if !funcsOnly && s.readonly[k] {
-			switch s.Dialect {
+		if !funcsOnly && sh.readonly[k] {
+			switch sh.Dialect {
 			case DialectBash:
 				p.Warnf("unset: %s: cannot unset: readonly variable", k)
 				return 1
 			case DialectAsh: // FreeBSD's sh fails silently
 				return 1
 			default:
-				return s.assignReadonly(p.Stderr, "unset", k, false)
+				return sh.assignReadonly(p.Stderr, "unset", k, false)
 			}
 		}
 		if !funcsOnly {
@@ -599,17 +607,7 @@ func set(_ context.Context, p *Proc) int {
 		on := args[0][0] == '-'
 		if args[0] == "-o" || args[0] == "+o" {
 			if len(args) < 2 {
-				if on {
-					s.printOptions(p.Stdout)
-				} else if s.Dialect == DialectBash {
-					for _, o := range bashOptions {
-						sign := "+"
-						if s.option(o.name, o.on) {
-							sign = "-"
-						}
-						printf(p.Stdout, "set %so %s\n", sign, o.name)
-					}
-				}
+				s.printOptions(p.Stdout, on)
 				return 0
 			}
 			s.setOption(args[1], on)
@@ -637,13 +635,11 @@ func shift(_ context.Context, p *Proc) int {
 	s := p.Sh
 	if n > len(s.Params)-1 {
 		switch s.Dialect {
-		case DialectBash:
+		case DialectBash, DialectAsh:
 			return 1
 		case DialectDash:
 			p.Warnf("shift: can't shift that many")
 			return 2
-		case DialectAsh:
-			return 1
 		default:
 		}
 		p.Warnf("cannot shift")
@@ -873,8 +869,13 @@ func jobsBuiltin(_ context.Context, p *Proc) int {
 			mark = "+"
 		case len(jobs) - 2:
 			mark = "-"
+		default:
 		}
-		printf(p.Stdout, "[%d]%s  Running                 %s &\n", i+1, mark, job.Cmd)
+		width := 24 // bash 5.3 widened the state column
+		if p.Sh.Bash.atLeast(5, 3) {
+			width = 27
+		}
+		printf(p.Stdout, "[%d]%s  %-*s%s &\n", i+1, mark, width, "Running", job.Cmd)
 	}
 	return 0
 }

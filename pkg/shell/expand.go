@@ -209,6 +209,18 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 			e.expanded(strings.TrimRight(out.String(), "\n"), quoted)
 		case *syntax.ArithmExp:
 			val, err := e.sh.arith(ctx, p.X)
+			if err != nil && (e.sh.Dialect == DialectDash || e.sh.Dialect == DialectAsh) && errors.Is(err, errDivZero) {
+				// The Almquist shells quote the expression and give up on
+				// the script.
+				what := "division error"
+				if e.sh.Dialect == DialectAsh {
+					what = "division by zero"
+				}
+				e.sh.Exited = !e.sh.interactive
+				expr := source(&syntax.Word{Parts: []syntax.WordPart{p}})
+				expr = strings.TrimSuffix(strings.TrimPrefix(expr, "$(("), "))")
+				return fmt.Errorf("arithmetic expression: %s: \"%s\"", what, expr)
+			}
 			if err != nil {
 				return err
 			}

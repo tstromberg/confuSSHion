@@ -171,10 +171,15 @@ func (e *Env) Prompt(user, cwd string) string {
 		dir = "~" + strings.TrimPrefix(cwd, home)
 	default:
 	}
-	if user == "root" {
-		return fmt.Sprintf("root@%s:%s # ", e.Config.Hostname, dir)
+	mark := "$"
+	switch {
+	case user == "root":
+		mark = "#"
+	case strings.HasSuffix(usr.Shell, "csh"):
+		mark = ">" // tcsh's %# for an ordinary user
+	default:
 	}
-	return fmt.Sprintf("%s@%s:%s $ ", user, e.Config.Hostname, dir)
+	return fmt.Sprintf("%s@%s:%s %s ", user, e.Config.Hostname, dir, mark)
 }
 
 // InitialEnv implements env.Persona.

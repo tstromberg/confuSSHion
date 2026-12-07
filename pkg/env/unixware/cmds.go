@@ -576,5 +576,5 @@ func (e *Env) cmdArp(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	return shell.RunPasswd(p, "$1$uw714$")
+	return shell.RunPasswd(p, "")
 }

@@ -107,7 +107,7 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 			case "-":
 				out = io.Discard
 			default:
-				if s.Dialect == DialectBash || s.Dialect == DialectDash {
+				if s.Dialect == DialectBash || s.Dialect == DialectDash || s.Dialect == DialectAsh {
 					return f, files, fmt.Errorf("%s: Bad file descriptor", name)
 				}
 				return f, files, fmt.Errorf("%s: bad file unit number", name)
@@ -146,17 +146,29 @@ func (s *Shell) redirect(ctx context.Context, redirs []*syntax.Redirect, f fds) 
 }
 
 func (s *Shell) redirOpenError(name string, err error) error {
-	if s.Dialect == DialectKsh {
+	switch {
+	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot open", name)
+	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
+		return fmt.Errorf("cannot open %s: No such file", name)
+	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
+		return fmt.Errorf("cannot open %s: %s", name, fsErrText(err))
+	default:
+		return fmt.Errorf("%s: %s", name, fsErrText(err))
 	}
-	return fmt.Errorf("%s: %s", name, fsErrText(err))
 }
 
 func (s *Shell) redirCreateError(name string, err error) error {
-	if s.Dialect == DialectKsh {
+	switch {
+	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot create", name)
+	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
+		return fmt.Errorf("cannot create %s: Directory nonexistent", name)
+	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
+		return fmt.Errorf("cannot create %s: %s", name, fsErrText(err))
+	default:
+		return fmt.Errorf("%s: %s", name, fsErrText(err))
 	}
-	return fmt.Errorf("%s: %s", name, fsErrText(err))
 }
 
 func fsErrText(err error) string {
