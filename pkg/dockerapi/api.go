@@ -216,12 +216,15 @@ func (rq *request) create() webapp.Response {
 		return a.errorf(http.StatusConflict, "Conflict. The container name \"/%s\" is already in use by container \"%s\". "+
 			"You have to remove (or rename) that container to be able to reuse that name.", name, id)
 	}
+	argv := slices.Concat(cfg.Entrypoint, cfg.Cmd) // an Entrypoint drops the image's Cmd
 	im, ok := a.hasImage(cl, cfg.Image)
 	if !ok {
 		a.mu.Unlock()
+		// Keep the command a client meant to run, though it never starts.
+		submitted, _ := json.Marshal(argv) //nolint:errcheck,errchkjson // argv contains only strings
+		webapp.RecordSubmission(rq.r, rq.run, "docker-create", "root", string(submitted))
 		return a.errorf(http.StatusNotFound, "No such image: %s", normalizeRef(cfg.Image))
 	}
-	argv := slices.Concat(cfg.Entrypoint, cfg.Cmd) // an Entrypoint drops the image's Cmd
 	if len(argv) == 0 {
 		argv = im.Cmd
 	}
@@ -278,6 +281,14 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 		klog.Infof("dockerapi: start from=%s persona container %s", rq.key, c.name)
 		rq.record("docker-start")
 		return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+	case a.deviceError(c.cfg.HostConfig.DeviceRequests) != "":
+		// Without the NVIDIA container toolkit, dockerd refuses to start a
+		// container that asks for GPUs, and it stays created.
+		msg, cmd := a.deviceError(c.cfg.HostConfig.DeviceRequests), shellCommand(c.argv, c.cfg.Env)
+		a.mu.Unlock()
+		klog.Infof("dockerapi: start from=%s id=%.12s refused: %s cmd=%q", rq.key, c.id, msg, cmd)
+		webapp.RecordSubmission(rq.r, rq.run, "docker-start", "root", cmd)
+		return a.errorf(http.StatusInternalServerError, "%s", msg)
 	case c.state == stateRunning && !restart:
 		a.mu.Unlock()
 		return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
@@ -622,12 +633,21 @@ func (rq *request) pull() webapp.Response {
 		return a.errorf(http.StatusBadRequest, "invalid reference format")
 	}
 	remote, tagOrDigest := splitRemote(ref)
+	type progress struct {
+		ErrorDetail    *errorDetail `json:"errorDetail,omitempty"`
+		Status         string       `json:"status,omitempty"`
+		ProgressDetail *struct{}    `json:"progressDetail,omitempty"`
+		ID             string       `json:"id,omitempty"`
+		Error          string       `json:"error,omitempty"`
+	}
+	msgs := []progress{{Status: "Pulling from " + remote, ID: tagOrDigest}}
 
 	now := time.Now()
 	a.mu.Lock()
 	cl := a.client(rq.key, now)
 	_, have := a.hasImage(cl, ref)
-	if !have {
+	pullable := have || a.pullable(ref)
+	if !have && pullable {
 		h := sha256.Sum256([]byte("pull|" + ref + "|" + a.Hostname))
 		age := time.Duration(binary.BigEndian.Uint16(h[:2])%400+3) * 24 * time.Hour
 		size := 3_000_000 + int64(binary.BigEndian.Uint32(h[2:6])%200_000_000)
@@ -635,24 +655,25 @@ func (rq *request) pull() webapp.Response {
 	}
 	a.mu.Unlock()
 
-	klog.Infof("dockerapi: pull from=%s image=%q present=%v", rq.key, ref, have)
+	klog.Infof("dockerapi: pull from=%s image=%q present=%v platform=%s pullable=%v", rq.key, ref, have, a.platform(), pullable)
 	rq.record("docker-pull")
-	type progress struct {
-		Status         string    `json:"status"`
-		ProgressDetail *struct{} `json:"progressDetail,omitempty"`
-		ID             string    `json:"id,omitempty"`
-	}
-	msgs := []progress{{Status: "Pulling from " + remote, ID: tagOrDigest}}
-	status := "Status: Image is up to date for " + ref
-	if !have {
+	switch {
+	case !pullable:
+		// dockerd reports a missing platform after it has begun streaming.
+		msg := a.noManifest()
+		msgs = append(msgs, progress{ErrorDetail: &errorDetail{Message: msg}, Error: msg})
+	case have:
+		msgs = append(msgs, progress{Status: "Digest: sha256:" + a.hash("digest|"+ref)},
+			progress{Status: "Status: Image is up to date for " + ref})
+	default:
 		for i := range a.layers(ref) {
 			for _, s := range []string{"Pulling fs layer", "Verifying Checksum", "Download complete", "Pull complete"} {
 				msgs = append(msgs, progress{Status: s, ProgressDetail: &struct{}{}, ID: a.layerID(ref, i)})
 			}
 		}
-		status = "Status: Downloaded newer image for " + ref
+		msgs = append(msgs, progress{Status: "Digest: sha256:" + a.hash("digest|"+ref)},
+			progress{Status: "Status: Downloaded newer image for " + ref})
 	}
-	msgs = append(msgs, progress{Status: "Digest: sha256:" + a.hash("digest|"+ref)}, progress{Status: status})
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)

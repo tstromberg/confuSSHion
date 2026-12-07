@@ -71,10 +71,12 @@ func (s *Server) site() (webapp.Site, bool) {
 }
 
 // commandDisposition says what became of the command a request carried.
-func commandDisposition(method, cmd, submitted string) string {
+func commandDisposition(method, cmd, submitted string, observed bool) string {
 	switch {
 	case submitted != "" && strings.TrimSpace(cmd) != "":
 		return "simulated-with-inert-evidence"
+	case submitted != "" && observed:
+		return "observed-not-run"
 	case submitted != "" || method == "docker-exec-create":
 		return "submitted"
 	case strings.TrimSpace(cmd) != "":
@@ -145,7 +147,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			publish(transcript)
 		}
 	}()
-	record := func(method, user, cmd, submitted string) webapp.Result {
+	record := func(method, user, cmd, submitted string, observed bool) webapp.Result {
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
 		if strings.TrimSpace(cmd) == "" && !recordWithoutCmd(method) {
 			return webapp.Result{}
@@ -161,7 +163,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req.RXBytes = int64(len(body))
 		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
 			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)
-		req.HTTPExchange += "\n[command_disposition=" + commandDisposition(method, cmd, submitted) + "]"
+		req.HTTPExchange += "\n[command_disposition=" + commandDisposition(method, cmd, submitted, observed) + "]"
 		if readErr != nil {
 			req.HTTPExchange += fmt.Sprintf("\n[body_read_error=%q]", readErr.Error())
 		}
@@ -181,7 +183,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return webapp.Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode, SID: res.SID}
 	}
 	runResult := func(method, user, cmd string) webapp.Result {
-		return record(method, user, cmd, "")
+		return record(method, user, cmd, "", false)
 	}
 	run := func(method, user, cmd string) (string, string) {
 		res := runResult(method, user, cmd)
@@ -189,9 +191,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp webapp.Response
 	r = webapp.WithResultRunner(r, runResult)
-	r = webapp.WithObservedRunner(r, record)
+	r = webapp.WithObservedRunner(r, func(method, user, cmd, evidence string) webapp.Result {
+		return record(method, user, cmd, evidence, true)
+	})
 	r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
-		record(method, user, "", submitted)
+		record(method, user, "", submitted, false)
 	})
 	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
 		resp = hnap
@@ -273,7 +277,8 @@ func recordWithoutCmd(method string) bool {
 		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
 		"dokploy-trpc", "boa-probe", "metabase-validate",
-		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe":
+		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
+		"openwrt-webapi", "vite-glob":
 		return true
 	default:
 		return false

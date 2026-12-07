@@ -156,18 +156,6 @@ func transcriptTerm(sess *store.Session) termView {
 			}
 			prevSID = ev.LoginSID
 		}
-		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, true); ok {
-			tv.Lines = append(tv.Lines, termLine{
-				Kind:   "cmd",
-				Prompt: cPrompt,
-				Text:   curlCmd,
-				Title:  ev.TS.UTC().Format("15:04:05 UTC"),
-			})
-			if ev.ExitCode != 0 {
-				tv.Lines = append(tv.Lines, termLine{Kind: "err", Text: fmt.Sprintf("[exit %d]", ev.ExitCode)})
-			}
-			continue
-		}
 		if sqlLines, ok := formatSQLTermLines(sess, ev, true); ok {
 			tv.Lines = append(tv.Lines, sqlLines...)
 			continue
@@ -239,11 +227,13 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 		}
 		prompt := tv.Prompt
 		in := sanitizeOneLine(ev.Input, 0)
-		isCurl := false
-		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, false); ok {
-			prompt = cPrompt
-			in = curlCmd
-			isCurl = true
+		req, isRequest := summarizeHTTPEndpoint(sess, ev)
+		if isRequest {
+			prompt = "HTTP "
+			in = req.Method + " " + req.Path
+			if req.CVE != "" {
+				in += " · " + req.CVE
+			}
 		}
 		if in == "" {
 			continue
@@ -255,7 +245,7 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 		flush()
 		prev = in
 		tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: prompt, Text: in})
-		if isCurl {
+		if isRequest {
 			continue
 		}
 		kind := "out"

@@ -15,6 +15,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -23,6 +24,7 @@ const (
 	apachePID = 1052
 	nextPID   = 1071
 	kestraPID = 1120
+	vitePID   = 48113
 )
 
 // addWebApps installs the persona's web applications as systemd services,
@@ -34,6 +36,8 @@ const (
 //     address because the inference worker's docker-proxy holds 127.0.0.1:8000
 //   - Docker CE from Docker's apt repository, its API opened on 2375 by a
 //     systemd drop-in so the training notebooks could reach it
+//   - a Vite dev server Maya Chen started with --host for her GPU fleet
+//     dashboard and left running after logging out (5173)
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mb = metabase.New(&metabase.Install{
 		Started:  e.BootTime.Add(41 * time.Second),
@@ -78,6 +82,15 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:          webapp.Systemd,
 	})
 	e.next.Seed(nodes, e.BootTime.AddDate(0, 0, -61))
+
+	e.vite = vite.New(&vite.Install{
+		Started:  e.BootTime.Add(9*24*time.Hour + 5*time.Hour + 12*time.Minute),
+		Hostname: e.Config.Hostname, Title: "GPU Fleet Dashboard", Name: "fleet-dash",
+		Dir: "/home/mchen/fleet-dash", Node: "/usr/bin/node",
+		Account: webapp.Account{Name: "mchen", UID: 1002, GID: 1002},
+		PID:     vitePID, PPID: 1, // reparented when her session ended
+	})
+	e.vite.Seed(nodes, e.BootTime.AddDate(0, 0, -23))
 
 	e.kestra = kestra.New(&kestra.Install{
 		Started:  e.BootTime.Add(49 * time.Second),
@@ -189,7 +202,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 // webDaemons returns every web application's processes, and PostgreSQL's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons())
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.vite.Daemon()},
+		e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -228,7 +242,7 @@ func (e *Env) baseWebSites() []webapp.Site {
 	for i := range mt {
 		mt[i].Addr = e.Config.IPv4 // docker-proxy holds 127.0.0.1:8000
 	}
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites())
+	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites(), e.vite.Sites())
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

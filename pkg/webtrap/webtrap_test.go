@@ -314,6 +314,36 @@ func TestNextJSSyntheticProgramSharesOnlyItsVirtualOverlay(t *testing.T) {
 	}
 }
 
+func TestNextJSHandlerAttemptRecordsEvidenceWithoutCommand(t *testing.T) {
+	srv, st := newUbuntuServer(t, 3000)
+	const body = "inert fixture: prototype.emit; req.url == '/__fixture_note'"
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	req.Header.Set("Next-Action", "test")
+	req.RemoteAddr = "198.51.100.44:41000"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+
+	records, err := st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("request records = %d, err = %v", len(records), err)
+	}
+	r := records[0]
+	if r.SessionSID == "" || !r.BodyComplete || string(r.Body) != body {
+		t.Fatalf("request not fully captured and linked: %+v", r)
+	}
+	events, err := st.ListEvents(t.Context(), r.SessionSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 || events[0].Kind != "http" ||
+		!strings.Contains(events[0].Output, "[command_disposition=observed-not-run]") ||
+		events[1].Kind != "http-submission" ||
+		events[1].Output != "HTTP handler installation attempt observed. JavaScript was not evaluated." ||
+		events[2].Kind != "http-response" {
+		t.Fatalf("want request, inert evidence, and response only; got %+v", events)
+	}
+}
+
 func TestMovableTypeEndToEnd(t *testing.T) {
 	srv, st := newUbuntuServer(t, 8000)
 	rec := httptest.NewRecorder()

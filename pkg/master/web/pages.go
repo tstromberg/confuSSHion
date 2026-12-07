@@ -214,6 +214,15 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
+	isNextAction := sess.AuthMethod == "http/nextjs-action" || sess.AuthMethod == "https/nextjs-action"
+	shellCommands := 0
+	if isNextAction {
+		for _, ev := range sess.Events {
+			if ev.Kind == "cmd" {
+				shellCommands++
+			}
+		}
+	}
 	assessment, progressErr := s.store.GetSessionProgress(r.Context(), sess.ID)
 	if progressErr != nil {
 		klog.Warningf("session %s progress: %v", sess.ID, progressErr)
@@ -232,23 +241,27 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	type sessionPage struct {
 		basePage
 
-		Session      *store.Session
-		HTTPHeaders  []httpHeaderView
-		SSHRequests  []ingest.SSHRequest
-		Others       []sessionCard
-		Term         termView
-		RejectedAuth int
-		Progress     *progressView
+		Session       *store.Session
+		HTTPHeaders   []httpHeaderView
+		SSHRequests   []ingest.SSHRequest
+		Others        []sessionCard
+		Transcript    []transcriptBlock
+		RejectedAuth  int
+		Progress      *progressView
+		IsNextAction  bool
+		ShellCommands int
 	}
 	s.render(w, http.StatusOK, "session.html", sessionPage{
-		basePage:     bp,
-		Session:      sess,
-		Term:         transcriptTerm(sess),
-		HTTPHeaders:  httpHeaders,
-		SSHRequests:  sshReqs,
-		Others:       s.cards(r.Context(), others),
-		RejectedAuth: rejectedAuth,
-		Progress:     makeProgressView(assessment, sess),
+		basePage:      bp,
+		Session:       sess,
+		Transcript:    transcriptBlocks(sess),
+		HTTPHeaders:   httpHeaders,
+		SSHRequests:   sshReqs,
+		Others:        s.cards(r.Context(), others),
+		RejectedAuth:  rejectedAuth,
+		Progress:      makeProgressView(assessment, sess),
+		IsNextAction:  isNextAction,
+		ShellCommands: shellCommands,
 	})
 }
 
@@ -365,9 +378,9 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 	firstCmd := "<no commands sent>"
 	for i := range sess.Events {
 		ev := &sess.Events[i]
-		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, ev, false); ok {
-			firstPrompt = cPrompt
-			firstCmd = sanitizeOneLine(curlCmd, 76)
+		if req, ok := summarizeHTTPEndpoint(sess, ev); ok {
+			firstPrompt = "HTTP "
+			firstCmd = sanitizeOneLine(req.Method+" "+req.Path, 76)
 			break
 		}
 		if ev.Kind == "sql" {

@@ -91,7 +91,7 @@ func TestDynamicCommandDoesNotRunLiteralPrefix(t *testing.T) {
 		t.Fatalf("calls = %+v, want a dynamic argument between two literals", calls)
 	}
 	var ran []string
-	out := a.runCalls(httptest.NewRequest(http.MethodPost, "/", http.NoBody), fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls)
+	out := a.runCalls(httptest.NewRequest(http.MethodPost, "/", http.NoBody), fakeShell(t, a, map[string]string{"echo first": "first\n", "echo last": "last\n"}, &ran), "nextjs-action", calls, "")
 	if len(ran) != 1 || strings.Contains(ran[0], "node -e") ||
 		len(out) != 3 || out[0] != "first\n" || out[1] != "" || out[2] != "last\n" {
 		t.Fatalf("ran = %q, output = %q", ran, out)
@@ -147,6 +147,14 @@ func TestRespond(t *testing.T) {
 	}
 	if r := do(http.MethodPut, "/", "", nil); r.Status != http.StatusMethodNotAllowed {
 		t.Errorf("PUT = %d", r.Status)
+	}
+	// Unknown paths are not found whatever the method; a 405 would claim
+	// they exist.
+	for _, p := range []string{"/_next/mcp", "/xmlrpc.php", "/api/v1/auths/signin"} {
+		r := do(http.MethodPost, p, `{"jsonrpc":"2.0","id":1,"method":"tools/call"}`, nil)
+		if r.Status != http.StatusNotFound || r.Header.Get("Allow") != "" || !strings.Contains(string(r.Body), "This page could not be found.") {
+			t.Errorf("POST %s = %d %v", p, r.Status, r.Header)
+		}
 	}
 	if len(ran) != 2 {
 		t.Errorf("page requests recorded sessions: %q", ran)

@@ -86,7 +86,10 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 			p.Errorf("\"docker pull\" requires exactly 1 argument.\nSee 'docker pull --help'.")
 			return 1
 		}
-		a.printPull(p.Stdout, rest[len(rest)-1], true)
+		if !a.printPull(p.Stdout, rest[len(rest)-1], true) {
+			p.Errorf("%s", a.noManifest())
+			return 1
+		}
 	case "run":
 		return a.cliRun(ctx, p, rest)
 	case "exec":
@@ -291,14 +294,19 @@ func (a *App) printImages(p *shell.Proc, args []string) {
 	_ = tw.Flush() //nolint:errcheck // shell output
 }
 
-// printPull writes the client's progress for pulling ref to w.
-func (a *App) printPull(w io.Writer, ref string, final bool) {
+// printPull writes the client's progress for pulling ref to w. It reports
+// false, having written only the first line, when ref has no image for the
+// daemon's platform.
+func (a *App) printPull(w io.Writer, ref string, final bool) bool {
 	norm := normalizeRef(ref)
 	if norm == ref+":latest" {
 		fmt.Fprint(w, "Using default tag: latest\n") //nolint:errcheck // shell output
 	}
 	remote, tag := splitRemote(norm)
 	fmt.Fprintf(w, "%s: Pulling from %s\n", tag, remote) //nolint:errcheck // shell output
+	if !a.pullable(norm) {
+		return false
+	}
 	if _, have := a.image(norm); have {
 		fmt.Fprintf(w, "Digest: sha256:%s\nStatus: Image is up to date for %s\n", a.hash("digest|"+norm), norm) //nolint:errcheck // shell output
 	} else {
@@ -314,6 +322,7 @@ func (a *App) printPull(w io.Writer, ref string, final bool) {
 		}
 		fmt.Fprintf(w, "%s\n", full) //nolint:errcheck // shell output
 	}
+	return true
 }
 
 // subshell runs cmd as root, as a container started by the daemon would,
@@ -331,7 +340,7 @@ func subshell(ctx context.Context, p *shell.Proc, cmd string, stdout, stderr io.
 }
 
 func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
-	detach := false
+	detach, gpus := false, false
 	var env, entrypoint []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		opt := args[0]
@@ -344,6 +353,8 @@ func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
 				env = append(env, args[0])
 			case "--entrypoint":
 				entrypoint = []string{args[0]}
+			case "--gpus":
+				gpus = true
 			default:
 			}
 			args = args[1:]
@@ -361,12 +372,21 @@ func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
 	im, ok := a.image(ref)
 	if !ok {
 		p.Errorf("Unable to find image '%s' locally", normalizeRef(ref))
-		a.printPull(p.Stderr, ref, false)
+		if !a.printPull(p.Stderr, ref, false) {
+			p.Errorf("docker: %s.\n\nRun 'docker run --help' for more information", a.noManifest())
+			return 125
+		}
 		remote, _ := splitRemote(normalizeRef(ref))
 		im = Image{Cmd: defaultCmd(remote)}
 	}
 	if argv = slices.Concat(entrypoint, argv); len(argv) == 0 {
 		argv = im.Cmd
+	}
+	if gpus {
+		if msg := a.deviceError([]deviceRequest{{Count: -1, Capabilities: [][]string{{"gpu"}}}}); msg != "" {
+			p.Errorf("docker: Error response from daemon: %s.\n\nRun 'docker run --help' for more information", msg)
+			return 125
+		}
 	}
 	cmd := shellCommand(argv, env)
 	if detach {

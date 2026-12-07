@@ -38,17 +38,25 @@ var (
 	graftPrefix = regexp.MustCompile(`\.end\(\s*['"]([^'"]{0,64})['"]\s*\+`)
 )
 
-// graft records the backdoor the payload src installs, if it patches the
-// server's request handling.
-func (a *App) graft(src string) {
+// graftTarget recognizes the request handler pattern shared by observation
+// and the existing simulation.
+func graftTarget(src string) string {
 	if !strings.Contains(src, "prototype.emit") {
-		return
+		return ""
 	}
 	m := graftPath.FindStringSubmatch(src)
 	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// graft records the simulated handler for subsequent requests.
+func (a *App) graft(src, target string) {
+	if target == "" {
 		return
 	}
-	g := graft{path: m[1]}
+	g := graft{path: target}
 	if p := graftPrefix.FindStringSubmatch(src); p != nil {
 		g.prefix = p[1]
 	}
@@ -100,7 +108,7 @@ func (a *App) serveGraft(r *http.Request, g graft, body []byte, run webapp.Runne
 			run("nextjs-backdoor", a.Account.Name, "")
 		}
 	} else {
-		if outs := a.runCalls(r, run, "nextjs-backdoor", nodeCalls(unescapeJS(string(code)))); len(outs) > 0 {
+		if outs := a.runCalls(r, run, "nextjs-backdoor", nodeCalls(unescapeJS(string(code))), ""); len(outs) > 0 {
 			result = strings.TrimSpace(strings.Join(outs, "\n"))
 		}
 	}

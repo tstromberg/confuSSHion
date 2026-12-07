@@ -121,6 +121,19 @@ func callEvidence(src string, firstArg int) string {
 	return src
 }
 
+// ChildProcessCommands returns, in source order, the shell commands the
+// JavaScript in src would start through child_process with literal
+// arguments, for other Node.js decoys. src is read, never run.
+func ChildProcessCommands(src string) []string {
+	var cmds []string
+	for _, c := range nodeCalls(src) {
+		if !c.dynamic {
+			cmds = append(cmds, c.cmd)
+		}
+	}
+	return cmds
+}
+
 // nodeCommand returns the first command the JavaScript in src would start,
 // or "".
 func nodeCommand(src string) string {

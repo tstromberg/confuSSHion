@@ -38,9 +38,10 @@ func TestWebApps(t *testing.T) {
 		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "/usr/sbin/httpd -DFOREGROUND", "metabase.jar", "/usr/bin/isulad", "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/postmaster -D /var/lib/pgsql/data"}},
 		{"ss -tlnp", []string{"*:2375", "0.0.0.0:5432", "*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1097`}},
 		{"netstat -tlnp", []string{":::2375", "0.0.0.0:5432", ":::3000", ":::8081", "992/dockerd", "1020/postmaster", "1125/java", "1035/httpd"}},
-		{"curl -s http://localhost:2375/version", []string{`"Version":"24.0.9"`, `"Arch":"loongarch64"`, `"Os":"linux"`}},
+		// dockerd reports Go's architecture name; docker info keeps the kernel's.
+		{"curl -s http://localhost:2375/version", []string{`"Version":"24.0.9"`, `"Arch":"loong64"`, `"Os":"linux"`}},
 		{"curl -s http://localhost:2375/containers/json", []string{`"/loong-cache"`, `"/euler-worker"`}},
-		{"docker version", []string{"24.0.9", "linux/loongarch64"}},
+		{"docker version", []string{"24.0.9", "linux/loong64"}},
 		{"docker ps", []string{"loong-cache", "euler-worker"}},
 		{"docker images", []string{"hub.oepkgs.net/openeuler/openeuler", "redis"}},
 		{"docker info", []string{"openEuler 24.03 (LTS)", "loongarch64"}},

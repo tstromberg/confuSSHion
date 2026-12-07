@@ -41,6 +41,10 @@ func TestUbuntuWebApps(t *testing.T) {
 
 	for _, tt := range []struct{ cmd, want string }{
 		{"curl -s http://localhost:3000/", "Model Registry Portal"},
+		{"curl -s http://localhost:5173/", "<title>GPU Fleet Dashboard</title>"},
+		{"ps aux", "/usr/bin/node /home/mchen/fleet-dash/node_modules/.bin/vite --host"},
+		{"ss -tlnp", ":5173"},
+		{"cat /home/mchen/fleet-dash/node_modules/vite/package.json", `"version": "6.2.2"`},
 		{"curl -s http://127.0.0.1:8080/api/v1/configs", `"edition":"OSS"`},
 		{"curl -s http://" + e.Config.IPv4 + ":8000/cgi-bin/mt/mt-wizard.cgi", "Welcome to Movable Type"},
 		{"curl -s http://localhost/api/health", `{"status":"ok"}`},

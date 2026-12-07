@@ -754,7 +754,7 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		OS:            "Ubuntu 24.04.5 LTS",
 		Arch:          "x86_64",
 		User:          "www-data",
-		AuthMethod:    "http/nextjs-rsc",
+		AuthMethod:    "http/nextjs-action",
 		ClientVersion: "CustomProbe/9.1",
 		RemoteAddr:    "198.51.100.55:42000",
 		RemoteIP:      "198.51.100.55",
@@ -790,10 +790,11 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"client@198.51.100.55:~$ ",
-		"curl -X POST &#39;http://ml-node-01/&#39;",
-		"-H &#39;Next-Action: act-42&#39;",
-		"-H &#39;X-Forwarded-For: 10.9.8.7&#39;",
+		"0 shell cmds",
+		"No shell commands were recorded.",
+		"<span class=\"http-method\">POST</span> <code>/</code>",
+		"HTTP 500",
+		"No CVE attributed",
 		"3 HTTP headers",
 		"<h4>Client HTTP Headers</h4>",
 		"<code>Next-Action</code>",
@@ -804,6 +805,9 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /s/%s missing %q", id, want)
 		}
+	}
+	if strings.Contains(body, "curl -X POST") {
+		t.Errorf("GET /s/%s reconstructed the request as curl", id)
 	}
 	if strings.Contains(body, "<h4>SSH Channel Requests</h4>") {
 		t.Errorf("GET /s/%s unexpectedly showed SSH Channel Requests for HTTP-only headers", id)

@@ -65,15 +65,19 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return a.dokployTRPC(r, p, body, run)
 	case isDokployREST(p):
 		return a.dokployREST(r, p, body, run)
-	case get:
+	case p == "/" || p == "/login" || p == "/register" || p == "/favicon.ico":
+		// Only the prerendered routes refuse other methods. Advertising
+		// GET for paths that do not exist would mark this as a decoy.
+		return webapp.Response{Status: http.StatusMethodNotAllowed, Header: header("text/plain; charset=utf-8", noStore, "GET, HEAD")}
+	default:
+		// next start renders its not-found page whatever the method, so a
+		// POST to /_next/mcp or /xmlrpc.php meets the same 404 as a GET.
 		resp := a.page(http.StatusNotFound, "text/html; charset=utf-8", a.notFound())
 		resp.Header["Cache-Control"] = []string{noStore}
 		delete(resp.Header, "x-nextjs-cache")
 		delete(resp.Header, "x-nextjs-prerender")
 		delete(resp.Header, "ETag")
 		return resp
-	default:
-		return webapp.Response{Status: http.StatusMethodNotAllowed, Header: header("text/plain; charset=utf-8", noStore, "GET, HEAD")}
 	}
 }
 
@@ -86,8 +90,13 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	src := unescapeJS(string(body))
 	ev := &evaluation{a: a, src: src, calls: nodeCalls(src)}
-	ev.outs = a.runCalls(r, run, "nextjs-action", ev.calls)
-	a.graft(src)
+	target := graftTarget(src)
+	var observation string
+	if target != "" {
+		observation = "HTTP handler installation attempt observed. JavaScript was not evaluated."
+	}
+	ev.outs = a.runCalls(r, run, "nextjs-action", ev.calls, observation)
+	a.graft(src, target)
 	h := header("text/x-component", noStore, "")
 	if digest, ok := ev.redirectDigest(); ok {
 		redirect := actionRedirect(digest)
@@ -145,11 +154,14 @@ func actionRedirect(raw string) string {
 // runCalls runs the commands as node's account, as one command line so the
 // request is one session, and returns each one's output. With no commands
 // the request is still recorded.
-func (a *App) runCalls(r *http.Request, run webapp.Runner, method string, calls []nodeCall) []string {
+func (a *App) runCalls(r *http.Request, run webapp.Runner, method string, calls []nodeCall, observation string) []string {
 	outs := make([]string, len(calls))
 	var cmds []string
 	var positions []int
 	var evidence []string
+	if observation != "" {
+		evidence = append(evidence, observation)
+	}
 	for i, c := range calls {
 		if c.dynamic {
 			evidence = append(evidence, c.source)

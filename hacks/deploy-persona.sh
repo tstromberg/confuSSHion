@@ -432,7 +432,8 @@ RESOLVED_STYX_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
 # 3000, Apache with Movable Type on 8000, GeoServer and Kestra sharing 8080 by path, and the Ubuntu,
-# Debian, and Fedora personas' Docker API on 2375 (all plain HTTP). By default
+# Debian, and Fedora personas' Docker API on 2375, and the Ubuntu and
+# Raspberry Pi personas' Vite dev server on 5173 (all plain HTTP). By default
 # (on port 22) open the ones this persona runs — or all of them when rotation
 # is enabled so any rotated persona's web apps are reachable.
 # WEB_EXTRA_PORTS overrides the list (space-separated; empty disables).
@@ -441,10 +442,12 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     WEB_EXTRA_PORTS=""
     if [ "${PORT}" -eq 22 ]; then
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            WEB_EXTRA_PORTS="2375 3000 8000 8080"
+            WEB_EXTRA_PORTS="2375 3000 5173 8000 8080"
         else
             case "${PERSONA}" in
-                ubuntu-amd64|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|random)
+                ubuntu-amd64|raspios|random)
+                    WEB_EXTRA_PORTS="2375 3000 5173 8000 8080" ;;
+                debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
                 freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|windows11)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;

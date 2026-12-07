@@ -254,6 +254,28 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 /* session */
 .transcript { margin-top: 24px; }
 .toolbar { display: flex; justify-content: flex-end; gap: 16px; margin: 0 0 8px; font-size: 12px; }
+.http-evidence {
+  padding: 16px 18px; margin: 0 0 10px; border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent); border-radius: 5px; background: #fff;
+}
+.http-evidence-head, .http-evidence-head h3, .http-evidence-meta, .http-attempt {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+}
+.http-evidence-head { justify-content: space-between; }
+.http-evidence-head h3 { min-width: 0; font-size: 16px; }
+.http-method, .http-status {
+  border-radius: 3px; padding: 1px 6px; font-size: 12px; white-space: nowrap;
+}
+.http-method { background: #e9f3ee; color: var(--accent); }
+.http-status { background: #f0f0eb; }
+.http-evidence-meta { color: var(--muted); font-size: 12px; }
+.http-attempt { margin: 10px 0; font-size: 13px; }
+.http-actions { display: grid; gap: 7px; border-top: 1px solid var(--rule); margin: 0; padding-top: 10px; }
+.http-actions > div { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.http-actions dt { flex: 0 0 155px; font-size: 12px; font-weight: 700; }
+.http-actions dd { flex: 1 1 240px; min-width: 0; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.http-actions code { white-space: pre-wrap; background: #f4f4ef; }
+.transcript > .term + .http-evidence { margin-top: 18px; }
 .fold summary { cursor: pointer; }
 .fold[open] summary { margin-bottom: 8px; }
 .forensics { margin-top: 40px; padding-top: 12px; border-top: 1px dashed var(--faint); font-size: 13px; }

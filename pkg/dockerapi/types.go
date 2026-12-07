@@ -231,6 +231,8 @@ func goArch(machine string) string {
 		return "amd64"
 	case "aarch64":
 		return "arm64"
+	case "loongarch64":
+		return "loong64"
 	default:
 		return machine
 	}

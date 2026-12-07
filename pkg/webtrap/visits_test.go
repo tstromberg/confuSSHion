@@ -47,7 +47,7 @@ func TestVisitsDoNotCreateSessions(t *testing.T) {
 			"GET / 200",
 			"GET /.env 404",
 			`GET /wp-login.php 404 host=example.com ua="Mozilla/5.0"`,
-			`POST /boaform/admin/formPing 405 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
+			`POST /boaform/admin/formPing 404 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("visit summary missing %q:\n%s", want, out)

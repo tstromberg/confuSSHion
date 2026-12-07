@@ -42,13 +42,36 @@
     <span>{{if $s.Password}}<a href="/sessions?cred={{qesc (printf "%s:%s" $s.User $s.Password)}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{qesc $s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
     <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if $s.ClientVersion}} · <a href="/sessions?client={{qesc $s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
     <span>onto <a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{$s.Hostname}}</a> · {{$s.OS}}</span>
-    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
+    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{if .IsNextAction}}{{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{else}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}}{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
   </p>
 </section>
 
 <div class="transcript">
   <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
-  {{template "term" .Term}}
+  {{range .Transcript}}
+    {{with .Request}}
+    <article class="http-evidence">
+      <header class="http-evidence-head">
+        <h3><span class="http-method">{{.Method}}</span> <code>{{.Path}}</code></h3>
+        <div class="http-evidence-meta">
+          {{if .Status}}<span class="http-status">HTTP {{.Status}}</span>{{end}}
+          <time datetime="{{.Time.UTC.Format "2006-01-02T15:04:05Z"}}">{{localTime .Time "time"}}</time>
+        </div>
+      </header>
+      {{if .CVE}}
+      <p class="http-attempt"><span class="tag">Suspected {{.CVE}}</span> {{.Name}}</p>
+      {{else}}
+      <p class="http-attempt muted">No CVE attributed</p>
+      {{end}}
+      <dl class="http-actions">
+        {{range .Actions}}
+        <div><dt>{{.Label}}</dt><dd>{{.Detail}}{{if .Code}} <code>{{.Code}}</code>{{end}}</dd></div>
+        {{end}}
+      </dl>
+    </article>
+    {{end}}
+    {{with .Term}}{{template "term" .}}{{end}}
+  {{end}}
 </div>
 
 {{if $s.SampleViews}}

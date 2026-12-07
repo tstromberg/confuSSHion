@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -78,6 +79,17 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Init:        webapp.Systemd,
 	})
 	e.next.Seed(nodes, installed.AddDate(0, 0, 6))
+
+	// The pi user's sensor dashboard, still on the dev server it was
+	// started with over SSH.
+	e.vite = vite.New(&vite.Install{
+		Started:  e.BootTime.Add(2*24*time.Hour + 19*time.Hour + 47*time.Minute),
+		Hostname: e.Config.Hostname, Title: "Greenhouse Sensors", Name: "greenhouse",
+		Dir: "/home/pi/greenhouse", Node: "/usr/bin/node-20",
+		Account: webapp.Account{Name: "pi", UID: 1000, GID: 1000},
+		PID:     21877, PPID: 1,
+	})
+	e.vite.Seed(nodes, installed.AddDate(0, 0, 40))
 
 	e.kestra = kestra.New(&kestra.Install{
 		Started: e.BootTime.Add(41 * time.Second),
@@ -303,7 +315,7 @@ func (e *Env) GeoServer() *geoserver.App { return e.geo }
 
 // WebSites routes GeoServer by context path on the default HTTP port.
 func (e *Env) WebSites() []webapp.Site {
-	return e.geo.WithSites(slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites()))
+	return e.geo.WithSites(slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), e.mt.Sites(), e.docker.Sites(), e.vite.Sites()))
 }
 
 func (e *Env) webDaemons() []webapp.Daemon {
@@ -312,7 +324,8 @@ func (e *Env) webDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/apache2 -k start"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon()})
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(),
+		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon(), e.vite.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }

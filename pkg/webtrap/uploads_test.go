@@ -33,7 +33,7 @@ func TestCaptureUploadsEvenWhenHandlerRejects(t *testing.T) {
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	resp := httptest.NewRecorder()
 	srv.ServeHTTP(resp, req)
-	if resp.Code != http.StatusMethodNotAllowed {
+	if resp.Code != http.StatusNotFound {
 		t.Fatalf("upload changed the route response: %d", resp.Code)
 	}
 	sessions, err := st.ListSessions(t.Context(), 10)

@@ -73,4 +73,21 @@ func TestDebianRISCVDocker(t *testing.T) {
 			t.Errorf("%s = %d %.600q %q, want %q", tt.cmd, code, got, stderr, tt.want)
 		}
 	}
+	// Images not published for riscv64 fail to pull, and there is no GPU.
+	const noManifest = "no matching manifest for linux/riscv64 in the manifest list entries"
+	for _, tt := range []struct {
+		cmd, want string
+		code      int
+	}{
+		{"docker pull nvidia/cuda:12.2.0-runtime-ubuntu22.04", noManifest, 1},
+		{"docker run --rm nvidia/cuda:12.2.0-runtime-ubuntu22.04 nvidia-smi", "docker: " + noManifest, 125},
+		{"docker run --rm --gpus all busybox nvidia-smi -L", `could not select device driver "" with capabilities: [[gpu]]`, 125},
+	} {
+		if _, stderr, code := runShell(t, e, "root", tt.cmd); code != tt.code || !strings.Contains(stderr, tt.want) {
+			t.Errorf("%s = %d %q, want %d %q", tt.cmd, code, stderr, tt.code, tt.want)
+		}
+	}
+	if out, stderr, code := runShell(t, e, "root", "docker pull busybox"); code != 0 || !strings.Contains(out, "Downloaded newer image") {
+		t.Errorf("docker pull busybox = %d %q %q", code, out, stderr)
+	}
 }

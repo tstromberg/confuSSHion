@@ -32,6 +32,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -77,6 +78,7 @@ type Env struct {
 	mb         *metabase.App
 	geo        *geoserver.App
 	next       *nextjs.App
+	vite       *vite.App
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App

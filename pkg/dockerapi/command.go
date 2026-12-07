@@ -42,12 +42,13 @@ type createConfig struct {
 }
 
 type hostConfig struct {
-	NetworkMode string
-	PidMode     string
-	Binds       []string
-	Mounts      []struct{ Type, Source, Target string }
-	CapAdd      []string
-	Privileged  bool
+	NetworkMode    string
+	PidMode        string
+	Binds          []string
+	Mounts         []struct{ Type, Source, Target string }
+	CapAdd         []string
+	DeviceRequests []deviceRequest
+	Privileged     bool
 }
 
 // execConfig is an exec create request.
