@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>honeypots</b> — {{.TotalCount}} machines that do not exist{{if gt .OnlineCount 0}}, <b class="online-count">{{.OnlineCount}} online</b> right now{{end}}, and the login screens bots see.</p>
+  <p class="lede"><b>honeypots</b> — {{.TotalCount}} hosts{{if gt .OnlineCount 0}}, <b class="online-count">{{.OnlineCount}} online</b>{{end}}.</p>
 </section>
 
 {{if or (gt .OnlineCount 0) .OnlineOnly}}
@@ -20,7 +20,7 @@
   <article class="card{{if .Online}} card-online{{else}} card-offline{{end}}">
     <a class="card-link" href="{{hostURL .Sensor .Hostname .Env}}">
       <div class="card-win">{{template "term" .Term}}</div>
-      <div class="card-name"><b>{{.Hostname}}</b>{{if .Online}}<span class="online-badge" title="Online right now">online</span>{{end}}{{if not .LastSeen.IsZero}}{{age .LastSeen}}{{else if not .LastCheckin.IsZero}}{{age .LastCheckin}}{{end}}</div>
+      <div class="card-name"><b>{{.Hostname}}</b>{{if .Online}}<span class="online-badge" title="Online">online</span>{{end}}{{if not .LastSeen.IsZero}}{{age .LastSeen}}{{else if not .LastCheckin.IsZero}}{{age .LastCheckin}}{{end}}</div>
       <div class="card-line">{{.OS}} · {{osTermLabel .Env .OS}}</div>
       <div class="card-line"><b>{{.TotalSessions}}</b> sessions · {{.UniqueIPs}} IPs · {{wastedFmt .TotalWastedSec}} wasted</div>
     </a>
@@ -35,8 +35,8 @@
   {{end}}
 </div>
 {{else if .OnlineOnly}}
-<p class="empty">No honeypots have checked in recently.</p>
+<p class="empty">No honeypots online.</p>
 {{else}}
-<p class="empty">No honeypots have reported in. They may be shy.</p>
+<p class="empty">No honeypots.</p>
 {{end}}
 {{end}}

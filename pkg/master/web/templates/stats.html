@@ -2,7 +2,7 @@
 {{$s := .Stats}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>stats</b> — everything the bots tried, counted.</p>
+  <p class="lede"><b>stats</b> — all time.</p>
 </section>
 
 <dl class="totals">
@@ -14,13 +14,13 @@
   <div><dt>IPs</dt><dd>{{$s.UniqueIPs}}</dd></div>
 </dl>
 
-<p class="windows">{{range .Windows}}{{if eq .Name $.Window}}<b>{{.Name}}</b>{{else}}<a href="/stats?window={{.Name}}">{{.Name}}</a>{{end}} {{end}}<span class="muted">window for the boards below; totals above cover all time</span></p>
+<p class="windows">{{range .Windows}}{{if eq .Name $.Window}}<b>{{.Name}}</b>{{else}}<a href="/stats?window={{.Name}}">{{.Name}}</a>{{end}} {{end}}<span class="muted">boards</span></p>
 
 <div class="boards">
   {{range .Boards}}<section>
     <h2>{{.Title}}</h2>
-    <p class="muted">{{.Note}}</p>
-    {{if .Rows}}<table class="rows board"><tbody>{{range .Rows}}<tr><td>{{if .Link}}<a href="{{.Link}}"><code>{{cleanLine .Label}}</code></a>{{else}}<code>{{cleanLine .Label}}</code>{{end}}{{if .Sublabel}} <span class="muted">{{.Sublabel}}</span>{{end}}</td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>{{else}}<p class="muted">nothing yet</p>{{end}}
+    {{if .Note}}<p class="muted">{{.Note}}</p>{{end}}
+    {{if .Rows}}<table class="rows board"><tbody>{{range .Rows}}<tr><td>{{if .Link}}<a href="{{.Link}}"><code>{{cleanLine .Label}}</code></a>{{else}}<code>{{cleanLine .Label}}</code>{{end}}{{if .Sublabel}} <span class="muted">{{.Sublabel}}</span>{{end}}</td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>{{else}}<p class="muted">none</p>{{end}}
   </section>
   {{end}}
 </div>
@@ -30,7 +30,7 @@
   <h2>HALL OF SHAME</h2>
   <ul class="shame">
     {{range .Awards}}
-    <li><span class="shame-title">{{.Title}}</span> <a href="{{.Link}}"><b>{{.Winner}}</b></a> <span class="muted">{{.Metric}}{{if .Personality}} · {{.Personality}}{{end}}</span><br><span class="muted">{{.Subtitle}}</span></li>
+    <li><span class="shame-title">{{.Title}}</span> <a href="{{.Link}}"><b>{{.Winner}}</b></a> <span class="muted">{{.Metric}}{{if .Personality}} · {{.Personality}}{{end}}</span></li>
     {{end}}
   </ul>
 </section>

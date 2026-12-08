@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>bots</b> — grouped by input. Selected inputs show what was sent, not outcomes.</p>
+  <p class="lede"><b>bots</b> — grouped by input.</p>
 </section>
 
 <section class="man">
@@ -18,8 +18,8 @@
   {{range .Bots}}
   <li>
     <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
-    <span class="species-meta">{{if .Protocols}}{{join .Protocols ", "}} · {{end}}<b>{{.RecentSightings}}</b> session{{if ne .RecentSightings 1}}s{{end}} started in 24h · {{.Sightings}} total · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}</span>
-    <p class="species-progress muted">{{if .ProgressScore}}observed progress ≥<a href="/s/{{.ProgressSessionID}}#progress">{{.ProgressScore}}/10</a> · simulated{{else}}progress not assessed{{end}}</p>
+    <span class="species-meta">{{if .Protocols}}{{join .Protocols ", "}} · {{end}}<b>{{.RecentSightings}}</b> in 24h · {{.Sightings}} total · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}</span>
+    {{if .ProgressScore}}<p class="species-progress muted">progress ≥<a href="/s/{{.ProgressSessionID}}#progress">{{.ProgressScore}}/10</a></p>{{end}}
     <p class="species-dates muted">first {{localTime .FirstSeen "datetime-short-tz"}} · last {{localTime .LastSeen "datetime-short-tz"}}</p>
     {{if .DistinctiveCommands}}<div class="species-inputs">{{range .DistinctiveCommands}}<code>{{cleanTerm .}}</code>{{end}}</div>{{end}}
     {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
@@ -27,7 +27,7 @@
   {{end}}
 </ol>
 {{else}}
-<p class="empty">{{if gt .PageNum 1}}No species on this page.{{else}}No species catalogued. The internet is briefly well-behaved.{{end}}</p>
+<p class="empty">{{if gt .PageNum 1}}No species on this page.{{else}}No bots yet.{{end}}</p>
 {{end}}
 {{template "pager" .}}
 {{end}}

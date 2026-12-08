@@ -103,7 +103,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 	bp := s.base("Bots Behaving Badly", "home", "")
 	bp.OGTitle = s.siteTitle
-	bp.OGDesc = "Honeypot terminal transcripts of bots attacking Solaris, Haiku, ULTRIX, RISC-V and other machines that do not exist."
+	bp.OGDesc = "Terminal transcripts of bots attacking Solaris, Haiku, ULTRIX, RISC-V and other honeypots."
 
 	s.render(w, http.StatusOK, "index.html", struct {
 		basePage
@@ -1058,8 +1058,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	hello := fmt.Sprintf("data: %s  TUNED IN to %s police scanner — waiting for bad decisions...\n\n",
-		time.Now().UTC().Format(time.RFC3339), s.siteTitle)
+	hello := fmt.Sprintf("data: %s  connected — waiting for bad decisions...\n\n",
+		time.Now().UTC().Format(time.RFC3339))
 	_, _ = w.Write([]byte(hello)) //nolint:errcheck // best-effort initial SSE banner
 	flusher.Flush()
 

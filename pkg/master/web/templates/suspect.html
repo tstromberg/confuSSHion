@@ -11,12 +11,9 @@
 {{if $x.MoodSwings}}
 <section class="man">
   <h2>PERSONAS</h2>
-  <div>
-    <p class="muted">Same IP, different bot depending on which machine it found.</p>
-    <table class="rows">
-      <tbody>{{range $x.MoodSwings}}<tr><td>{{.Label}}</td><td><a href="/bot/{{.Extra}}">{{.Sublabel}}</a></td><td class="num">{{.Count}}×</td></tr>{{end}}</tbody>
-    </table>
-  </div>
+  <table class="rows">
+    <tbody>{{range $x.MoodSwings}}<tr><td>{{.Label}}</td><td><a href="/bot/{{.Extra}}">{{.Sublabel}}</a></td><td class="num">{{.Count}}×</td></tr>{{end}}</tbody>
+  </table>
 </section>
 {{end}}
 

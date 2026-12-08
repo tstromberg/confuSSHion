@@ -128,28 +128,21 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 			case handler == "nextjs-action" && strings.HasPrefix(ev.Output, "HTTP handler installation attempt observed."):
 				card.NextStage = true
 			case handler == "nextjs-action" || handler == "nextjs-backdoor":
-				card.Actions = append(card.Actions, httpAction{Label: "Unresolved command expression", Detail: "The simulator could not determine a literal shell command from this expression."})
+				card.Actions = append(card.Actions, httpAction{Label: "Command expression", Detail: "Dynamic expression; not resolved."})
 			case handler == "docker-create" || handler == "docker-exec-create":
-				card.Actions = append(card.Actions, httpAction{Label: "Staged command", Detail: "Arguments recorded. Not run by this request.", Code: sanitizeTerminal(ev.Output)})
+				card.Actions = append(card.Actions, httpAction{Label: "Staged command", Detail: "Not executed.", Code: sanitizeTerminal(ev.Output)})
 			case handler == "kestra-flow":
-				card.Actions = append(card.Actions, httpAction{Label: "Stage workflow", Detail: "A workflow definition was submitted. No task execution is established by the submission."})
+				card.Actions = append(card.Actions, httpAction{Label: "Workflow", Detail: "Submitted; not executed."})
 			default:
-				card.Actions = append(card.Actions, httpAction{Label: "Submitted input", Detail: "Recorded as evidence, not executed."})
+				card.Actions = append(card.Actions, httpAction{Label: "Input", Detail: "Not executed."})
 			}
 		}
 	}
 	if card.NextStage {
-		card.Actions = append(card.Actions, httpAction{Label: "Prepare next stage", Detail: "Attempted to register an HTTP handler for later requests. This does not show that a follow-up ran."})
+		card.Actions = append(card.Actions, httpAction{Label: "Next stage", Detail: "Attempted to register HTTP handler."})
 	}
 	block := transcriptBlock{Request: card}
-	if len(shell) == 0 {
-		card.Actions = append(card.Actions, httpAction{Label: "Shell", Detail: "No shell commands were recorded."})
-	} else {
-		detail := "Recorded command and output below."
-		if len(shell) > 1 {
-			detail = fmt.Sprintf("%d recorded commands and their output below.", len(shell))
-		}
-		card.Actions = append(card.Actions, httpAction{Label: "Simulated shell", Detail: detail})
+	if len(shell) > 0 {
 		block.Term = eventTerminal(sess, shell)
 	}
 	return block
@@ -166,7 +159,7 @@ func eventTerminal(sess *store.Session, events []ingest.Event) *termView {
 }
 
 func summarizeHTTPUpload(raw string) httpAction {
-	a := httpAction{Label: "File upload", Detail: "Upload evidence recorded."}
+	a := httpAction{Label: "File upload", Detail: "Captured."}
 	rest, ok := strings.CutPrefix(raw, "filename=")
 	if !ok {
 		return a

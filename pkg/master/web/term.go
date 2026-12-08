@@ -180,7 +180,7 @@ func transcriptTerm(sess *store.Session) termView {
 		}
 	}
 	if len(tv.Lines) == 0 {
-		tv.Lines = []termLine{{Kind: "note", Text: "<no terminal output — logged in, stared into the abyss, left>"}}
+		tv.Lines = []termLine{{Kind: "note", Text: "<logged in, stared into the abyss, left>"}}
 	}
 	return tv
 }

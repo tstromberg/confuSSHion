@@ -47,8 +47,8 @@ func TestSessionAndBotProgressEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, wants := range map[string][]string{
-		"/bots":    {"observed progress", "/s/" + id + "#progress", "1/10"},
-		"/s/" + id: {"PROGRESS", "simulated honeypot", "Possible environment checks", "#progress-evidence-1", "systemd-detect-virt"},
+		"/bots":    {"progress ≥", "/s/" + id + "#progress", "1/10"},
+		"/s/" + id: {"PROGRESS", "≥1/10", "Environment checks", "#progress-evidence-1", "systemd-detect-virt"},
 	} {
 		r := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, http.NoBody))
@@ -266,7 +266,7 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", "https://sha256.is/" + sampleSHA},
 		{"/s/" + resp.ID, "text/html", "Mirai variant"},
 		{"/s/" + resp.ID, "text/html", "dropped 1×"},
-		{"/s/" + resp.ID, "text/html", "tried on sparky-t4"},
+		{"/s/" + resp.ID, "text/html", "credential tried"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
 		{"/s/" + resp.ID + ".cast", "application/x-asciicast", `"version":2`},
 		{"/s/" + resp.ID + "/card.svg", "image/svg+xml", "<svg"},
@@ -275,13 +275,13 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/ip/203.0.113.42", "text/html", "<h2>PERSONAS</h2>"},
 		{"/hosts", "text/html", "/host/sparky-t4/solaris11"},
 		{"/host/sparky-t4", "text/html", "<h2>DOSSIER</h2>"},
-		{"/host/sparky-t4/solaris11", "text/html", "Files dropped on sparky-t4"},
+		{"/host/sparky-t4/solaris11", "text/html", "<h2>FILES</h2>"},
 		{"/host/sensor-sol/sparky-t4/solaris11", "text/html", "/file/" + sampleSHA},
 		{"/sessions?password=123456&q=apt-get", "text/html", "203.0.113.42"},
 		{"/stats", "text/html", "MOST OPTIMISTIC CREDENTIALS"},
 		{"/stats.txt", "text/plain", "BOT SHAME TELEMETRY"},
 		{"/stats", "text/html", `id="shame"`},
-		{"/files", "text/html", "what bots left behind"},
+		{"/files", "text/html", "dropped by bots"},
 		{"/files?verdict=hostile&q=x86_64", "text/html", "/file/" + sampleSHA},
 		{"/file/" + sampleSHA, "text/html", "net/raw-socket"},
 		{"/file/" + sampleSHA, "text/html", "Mirai variant"},
@@ -792,10 +792,8 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"0 shell cmds",
-		"No shell commands were recorded.",
 		"<span class=\"http-method\">POST</span> <code>/</code>",
 		"HTTP 500",
-		"No CVE attributed",
 		"3 HTTP headers",
 		"<h4>Client HTTP Headers</h4>",
 		"<code>Next-Action</code>",
@@ -805,6 +803,11 @@ func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("GET /s/%s missing %q", id, want)
+		}
+	}
+	for _, unwanted := range []string{"No shell commands were recorded.", "No CVE attributed"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("GET /s/%s unexpectedly contained %q", id, unwanted)
 		}
 	}
 	if strings.Contains(body, "curl -X POST") {
@@ -1017,8 +1020,7 @@ func TestSessionEncounterTitleAndOtherSightings(t *testing.T) {
 	for _, want := range []string{
 		"The Unfortunate Tourist meets an open PowerShell",
 		"Tried piping lspci into grep inside Windows 11 PowerShell.",
-		"<h2>SEE ALSO</h2>",
-		"Same inputs, different session:",
+		"<h2>OTHER OSES</h2>",
 		"/s/" + vaxID,
 		"vaxstation-01",
 		"NetBSD 10.1/vax",

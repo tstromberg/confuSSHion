@@ -15,17 +15,14 @@
 <section class="man" id="progress">
   <h2>PROGRESS</h2>
   <div>
-    <p><b>≥{{.Score}}/10</b> observed in the simulated honeypot</p>
-    <p class="muted">Lower bound based on recorded evidence. Other outcomes may be unconfirmed. Simulated results are not a real-world compromise.</p>
-    <details class="fold"><summary>How scoring works</summary><p class="muted">Login alone is 0. The first two distinct commands reported successful earn 1 point each. A verified SSH key write, another account's disabled interactive shell, a change to root, and a verified file removal each earn 1 point. A service verified as newly enabled earns 4 points. Points require recorded evidence; an attempted action alone does not earn points. Possible ransomware and environment checks are shown separately and do not add points.</p></details>
+    <p><b>≥{{.Score}}/10</b></p>
+    <details class="fold"><summary>Scoring</summary><p class="muted">+1 each for the first two distinct commands, SSH key write, account lockout, root escalation, and file removal; +4 for enabling a service.</p></details>
     {{if .Awards}}<ul class="notes">{{range .Awards}}<li>+{{.Points}} {{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}{{range .Samples}} · <a href="/file/{{.}}">file {{shortHash .}}</a>{{end}}</li>{{end}}</ul>{{end}}
-    {{if .Flags}}<p class="muted">Possible behaviors (model-assisted; not confirmed and may be incomplete):</p><ul class="notes">{{range .Flags}}<li>{{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}</li>{{end}}</ul>{{else if .FlagsAssessed}}<p class="muted">No behavior flags identified; the model review may be incomplete.</p>{{else}}<p class="muted">Behavior flags not assessed.</p>{{end}}
+    {{if .Flags}}<p class="muted">Flags:</p><ul class="notes">{{range .Flags}}<li>{{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}</li>{{end}}</ul>{{end}}
     {{if .Unknown}}<p class="muted">Unconfirmed: {{join .Unknown ", "}}.</p>{{end}}
     {{if .Evidence}}<details class="fold" open><summary>Supporting events</summary><ul class="notes">{{range .Evidence}}<li id="progress-evidence-{{.Number}}">event {{.Number}}: <code>{{cleanLine .Input}}</code>{{if .Status}} <span class="muted">({{.Status}})</span>{{end}}</li>{{end}}</ul></details>{{end}}
   </div>
 </section>
-{{else}}
-<section class="man" id="progress"><h2>PROGRESS</h2><p class="muted">Not assessed.</p></section>
 {{end}}
 
 {{if $s.PersonalityRoast}}
@@ -60,14 +57,14 @@
       </header>
       {{if .CVE}}
       <p class="http-attempt"><span class="tag">Suspected {{.CVE}}</span> {{.Name}}</p>
-      {{else}}
-      <p class="http-attempt muted">No CVE attributed</p>
       {{end}}
+      {{if .Actions}}
       <dl class="http-actions">
         {{range .Actions}}
         <div><dt>{{.Label}}</dt><dd>{{.Detail}}{{if .Code}} <code>{{.Code}}</code>{{end}}</dd></div>
         {{end}}
       </dl>
+      {{end}}
     </article>
     {{end}}
     {{with .Term}}{{template "term" .}}{{end}}
@@ -97,7 +94,7 @@
 <section class="man">
   <h2>TRIED</h2>
   <details class="fold">
-    <summary>{{len $s.AuthAttempts}} credential{{if ne (len $s.AuthAttempts) 1}}s{{end}} tried on {{$s.Hostname}}{{if gt .RejectedAuth 0}}, {{.RejectedAuth}} rejected{{end}}</summary>
+    <summary>{{len $s.AuthAttempts}} credential{{if ne (len $s.AuthAttempts) 1}}s{{end}} tried{{if gt .RejectedAuth 0}}, {{.RejectedAuth}} rejected{{end}}</summary>
     <div class="table-scroll">
     <table class="rows">
       <thead><tr><th>time</th><th>user</th><th>password / key</th><th>method</th><th>result</th></tr></thead>
@@ -120,9 +117,8 @@
 
 {{if .Others}}
 <section class="man">
-  <h2>SEE ALSO</h2>
+  <h2>OTHER OSES</h2>
   <div>
-    <p class="muted">Same inputs, different session:</p>
     <div class="gallery gallery-3">
       {{range .Others}}
       <a class="card" href="/s/{{.ID}}">

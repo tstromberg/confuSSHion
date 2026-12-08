@@ -3,7 +3,7 @@
 <section class="man">
   <h2>NAME</h2>
   <div>
-    <div class="title-row"><h1>{{$d.Hostname}}</h1>{{if $d.Online}}<span class="online-badge" title="Online right now">online</span>{{end}}</div>
+    <div class="title-row"><h1>{{$d.Hostname}}</h1>{{if $d.Online}}<span class="online-badge" title="Online">online</span>{{end}}</div>
     <p class="muted">{{$d.OS}}{{if $d.Arch}} / {{$d.Arch}}{{end}} · {{osTermLabel $d.Env $d.OS}} · persona <code>{{$d.Env}}</code>{{if $d.Sensor}} · node #{{shortHash $d.Sensor}}{{end}}</p>
   </div>
 </section>
@@ -59,11 +59,8 @@
 
 {{if $d.TopMissingCmds}}
 <section class="man">
-  <h2>EXPECTED</h2>
-  <div>
-    <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
-    <p class="muted">Commands bots assumed {{$d.OS}} would have. It did not.</p>
-  </div>
+  <h2>NOT FOUND</h2>
+  <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
 </section>
 {{end}}
 
@@ -71,7 +68,6 @@
 <section class="man">
   <h2>FILES</h2>
   <div class="stack">
-    <p class="muted">Files dropped on {{$d.Hostname}}: {{len $d.Samples}} unique.</p>
     {{range $d.Samples}}
     <p>
       <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a> {{template "verdict" .Outcome}}

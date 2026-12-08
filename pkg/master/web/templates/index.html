@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>bots</b>{{with .Stats}} — {{.TotalSessions}} sessions. {{.TotalSpecies}} species. {{wastedFmt .TotalWastedSec}} of their time, wasted.{{else}} — behaving badly.{{end}}</p>
+  <p class="lede"><b>bots</b>{{with .Stats}} — {{.TotalSessions}} sessions · {{.TotalSpecies}} species · {{wastedFmt .TotalWastedSec}} wasted{{else}} — behaving badly{{end}}</p>
 </section>
 
 <section class="man">
@@ -9,7 +9,6 @@
   <p class="synopsis">
     <b>bots</b> [
     <a href="/?view=latest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "latest"}}aria-current="true"{{end}}>latest</a>
-    <a href="/?view=funny{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "funny"}}aria-current="true"{{end}}>funniest</a>
     <a href="/?view=longest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .View "longest"}}aria-current="true"{{end}}>longest</a>
     ] [ --proto
     <a href="/?view={{.View}}" {{if eq .Proto ""}}aria-current="true"{{end}}>all</a>

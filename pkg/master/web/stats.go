@@ -111,17 +111,17 @@ func statsBoards(in *store.Intel, missing []store.StatRow) []statsBoard {
 	return []statsBoard{
 		{"TARGETED USERNAMES", "login attempts", in.Users},
 		{"TOP SOURCE IPS", "sessions and logins", in.IPs},
-		{"TOP COMMANDS", "sessions running each program", in.Programs},
+		{"TOP COMMANDS", "sessions", in.Programs},
 		{"TOP COMMANDS WITH FLAGS", "sessions", in.Invocations},
 		{"TOP INCOMING PORTS", "sessions", in.Ports},
-		{"EXPLOITS AND TECHNIQUES", "web, database and file service sessions", in.Exploits},
+		{"EXPLOITS AND TECHNIQUES", "non-shell sessions", in.Exploits},
 		{"REQUESTS THAT RAN COMMANDS", "sessions", in.Paths},
-		{"OUTBOUND HOSTS", "sessions reaching for payloads or C2", in.C2},
+		{"OUTBOUND HOSTS", "payload and C2", in.C2},
 		{"TOP SSH CLIENTS", "login attempts", in.SSHClients},
-		{"TOP USER AGENTS", "web sessions", in.UserAgents},
+		{"TOP USER AGENTS", "", in.UserAgents},
 		{"MOST OPTIMISTIC CREDENTIALS", "login attempts", in.Creds},
 		{"TOP PASSWORDS", "login attempts", in.Passwords},
-		{"COMMANDS THEY WISHED EXISTED", "command not found, all time", missing},
+		{"COMMANDS THEY WISHED EXISTED", "all time", missing},
 	}
 }
 
@@ -129,7 +129,11 @@ func statsBoards(in *store.Intel, missing []store.StatRow) []statsBoard {
 func statsText(boards []statsBoard) string {
 	var sb strings.Builder
 	for _, b := range boards {
-		fmt.Fprintf(&sb, "\n--- %s (%s) ---\n", b.Title, b.Note)
+		if b.Note != "" {
+			fmt.Fprintf(&sb, "\n--- %s (%s) ---\n", b.Title, b.Note)
+		} else {
+			fmt.Fprintf(&sb, "\n--- %s ---\n", b.Title)
+		}
 		for _, r := range b.Rows {
 			fmt.Fprintf(&sb, "%-48s  %s  %6d\n", sanitizeOneLine(strings.TrimSpace(r.Label+" "+r.Sublabel), 48), asciiBar(r.Percent, 20), r.Count)
 		}

@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>canaries</b> — {{.TotalCount}} fake secrets bots stole and then tried to use. Manage URLs stripped.</p>
+  <p class="lede"><b>canaries</b> — {{.TotalCount}} tripped.</p>
 </section>
 
 {{if .Hits}}
@@ -20,6 +20,6 @@
 </ol>
 {{template "pager" .}}
 {{else}}
-<p class="empty">No canaries tripped. The bait sits uneaten.</p>
+<p class="empty">No canaries tripped.</p>
 {{end}}
 {{end}}

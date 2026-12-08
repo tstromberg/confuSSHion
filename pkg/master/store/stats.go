@@ -230,7 +230,7 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 			metricFn: func(ms int64) string { return (time.Duration(ms) * time.Millisecond).Round(time.Second).String() },
 		},
 		{
-			title:    "Most `command not found`s in One Sitting",
+			title:    `Most "command not found"s in One Sitting`,
 			subtitle: "Refused to read stderr and kept swinging",
 			query:    awardSelect + `s.error_count` + awardFrom + `WHERE s.error_count > 0 ORDER BY s.error_count DESC, s.start_time DESC LIMIT 1`,
 			metricFn: func(n int64) string { return fmt.Sprintf("%d failed cmds", n) },
@@ -240,13 +240,6 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 			subtitle: "Argued with our hallucination engine and lost",
 			query:    awardSelect + `s.llm_calls` + awardFrom + `WHERE s.llm_calls > 0 ORDER BY s.llm_calls DESC, s.start_time DESC LIMIT 1`,
 			metricFn: func(n int64) string { return fmt.Sprintf("%d LLM hallucinations", n) },
-		},
-		{
-			title:    "Peak Comedy Achievement",
-			subtitle: "Highest overall embarrassment score",
-			query: awardSelect + `s.comedy_score` + awardFrom +
-				`WHERE s.command_count > 0 ORDER BY s.comedy_score DESC, s.start_time DESC LIMIT 1`,
-			metricFn: func(n int64) string { return fmt.Sprintf("score %d", n) },
 		},
 	}
 

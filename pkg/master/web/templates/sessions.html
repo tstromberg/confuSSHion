@@ -16,7 +16,6 @@
       </select></label>
       <label>--sort <select name="sort" aria-label="Sort">
         <option value="" {{if eq $f.Sort ""}}selected{{end}}>newest</option>
-        <option value="funny" {{if eq $f.Sort "funny"}}selected{{end}}>funniest</option>
         <option value="duration" {{if eq $f.Sort "duration"}}selected{{end}}>longest</option>
         <option value="errors" {{if eq $f.Sort "errors"}}selected{{end}}>most errors</option>
       </select></label>
@@ -62,7 +61,7 @@
   </div>
   {{template "pager" .}}
   {{else}}
-  <p class="empty">grep: no matches. The bots are innocent of this one.</p>
+  <p class="empty">grep: no matches.</p>
   {{end}}
   </div>
 </section>

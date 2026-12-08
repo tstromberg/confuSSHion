@@ -22,27 +22,26 @@ type progressEventView struct {
 }
 
 type progressView struct {
-	Score         int
-	Awards        []progressItemView
-	Flags         []progressItemView
-	Unknown       []string
-	Evidence      []progressEventView
-	FlagsAssessed bool
+	Score    int
+	Awards   []progressItemView
+	Flags    []progressItemView
+	Unknown  []string
+	Evidence []progressEventView
 }
 
 func makeProgressView(a *progress.Assessment, sess *store.Session) *progressView {
 	if a == nil {
 		return nil
 	}
-	v := &progressView{Score: a.Score, FlagsAssessed: a.FlagsAssessed}
+	v := &progressView{Score: a.Score}
 	labels := map[string]string{
-		"first_command": "First command reported successful", "second_command": "Second distinct command reported successful",
-		"suspected_ransomware": "Possible ransomware behavior", "environment_checks": "Possible environment checks",
+		"first_command": "First command", "second_command": "Second distinct command",
+		"suspected_ransomware": "Possible ransomware", "environment_checks": "Environment checks",
 		"suspected_ssh_key_persistence": "Possible SSH key persistence", "suspected_account_lockout": "Possible account lockout",
 		"suspected_privilege_escalation": "Possible privilege escalation", "suspected_data_destruction": "Possible data destruction",
 		"suspected_other_persistence": "Possible other persistence", "ssh_key_persistence": "SSH key persistence",
 		"account_lockout": "Account lockout", "privilege_escalation": "Privilege escalation", "data_destruction": "Data destruction",
-		"other_persistence": "Other persistence", "action_outcomes": "Action outcomes", "detailed_outcomes": "Detailed outcome checks skipped for large session",
+		"other_persistence": "Other persistence", "action_outcomes": "Action outcomes", "detailed_outcomes": "Detailed checks skipped",
 	}
 	evidence := make(map[int]bool)
 	refs := func(in []progress.Evidence) ([]int, []string) {
@@ -60,12 +59,13 @@ func makeProgressView(a *progress.Assessment, sess *store.Session) *progressView
 		return out, samples
 	}
 	awardLabels := map[string]string{
-		"first_command": "First command reported successful", "second_command": "Second distinct command reported successful",
-		"ssh_key_persistence":  "Written SSH key verified in file (login not tested)",
-		"account_lockout":      "Another account's interactive shell disabled",
-		"privilege_escalation": "Effective user changed to root",
-		"data_destruction":     "Previously readable file removed",
-		"other_persistence":    "Service changed from disabled to enabled (reboot not tested)",
+		"first_command":        "First command",
+		"second_command":       "Second distinct command",
+		"ssh_key_persistence":  "SSH key written",
+		"account_lockout":      "Account shell disabled",
+		"privilege_escalation": "Changed to root",
+		"data_destruction":     "File removed",
+		"other_persistence":    "Service enabled",
 	}
 	for _, award := range a.Awards {
 		events, samples := refs(award.Evidence)
@@ -90,7 +90,7 @@ func makeProgressView(a *progress.Assessment, sess *store.Session) *progressView
 		status := ""
 		proto := store.SessionProto(sess.AuthMethod)
 		if ev.Kind == "cmd" && !slices.Contains(a.Unknown, "action_outcomes") && (proto == "ssh" || proto == "telnet") {
-			status = fmt.Sprintf("recorded exit %d", ev.ExitCode)
+			status = fmt.Sprintf("exit %d", ev.ExitCode)
 		}
 		v.Evidence = append(v.Evidence, progressEventView{Number: number, Input: ev.Input, Status: status})
 	}

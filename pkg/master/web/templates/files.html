@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>files</b> — what bots left behind. Hashes and verdicts only; the files themselves stay in jail.</p>
+  <p class="lede"><b>files</b> — dropped by bots.</p>
 </section>
 
 <section class="man">
@@ -31,6 +31,6 @@
 </ol>
 {{template "pager" .}}
 {{else}}
-<p class="empty">No files matched. The bots travelled light.</p>
+<p class="empty">No matching files.</p>
 {{end}}
 {{end}}

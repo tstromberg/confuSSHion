@@ -25,11 +25,11 @@ func TestHTTPRequestEvidenceSeparatesNextStageUploadAndShell(t *testing.T) {
 	}
 	first, second := blocks[0], blocks[1]
 	if first.Request == nil || first.Request.CVE != "CVE-2025-55182" || first.Request.Path != "/login" ||
-		first.Request.Status != 303 || first.Term != nil || len(first.Request.Actions) != 3 {
+		first.Request.Status != 303 || first.Term != nil || len(first.Request.Actions) != 2 {
 		t.Fatalf("first block = %+v / %+v", first.Request, first.Term)
 	}
 	if upload, stage := first.Request.Actions[0], first.Request.Actions[1]; upload.Code != "fixture.bin" ||
-		upload.Detail != "154 bytes captured (partial upload)" || stage.Label != "Prepare next stage" {
+		upload.Detail != "154 bytes captured (partial upload)" || stage.Label != "Next stage" {
 		t.Fatalf("actions = %+v", first.Request.Actions)
 	}
 	if second.Request == nil || second.Request.CVE != "" || second.Term == nil || len(second.Term.Lines) != 2 ||
