@@ -138,6 +138,9 @@ func (a *App) external(r *http.Request, id string, run webapp.Runner) webapp.Res
 	if !strings.Contains(id, "import.meta.glob(") {
 		return a.reply(http.StatusOK, "text/javascript", module)
 	}
+	if len(id) >= webapp.MinScriptBytes {
+		webapp.RecordScript(r, "vite-glob.js", []byte(id))
+	}
 	key := literalReturn(id)
 	if cmds := nextjs.ChildProcessCommands("`" + id + "`"); len(cmds) > 0 {
 		res := webapp.RunObserved(r, run, "vite-glob", a.Account.Name, strings.Join(cmds, "\n"), id)

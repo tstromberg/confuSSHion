@@ -2,6 +2,7 @@ package webtrap
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -70,32 +71,77 @@ func uploadArtifacts(r *http.Request, body []byte, partial bool) (files []holode
 		if name == "" {
 			name = path.Base(r.URL.Path)
 		}
-		return []holodeck.HTTPArtifact{{Name: uploadName(name), Data: body, Partial: partial}}, ""
+		return expandUploadArtifacts([]holodeck.HTTPArtifact{{Name: uploadName(name), Data: body, Partial: partial}}), ""
 	case "multipart":
 		reader := multipart.NewReader(bytes.NewReader(body), boundary)
 		for {
 			part, err := reader.NextPart()
 			if errors.Is(err, io.EOF) {
-				return files, ""
+				return expandUploadArtifacts(files), ""
 			}
 			if err != nil {
-				return files, fmt.Sprintf("multipart read: %v", err)
+				return expandUploadArtifacts(files), fmt.Sprintf("multipart read: %v", err)
 			}
 			if part.FileName() == "" {
 				continue
 			}
 			if len(files) == maxUploadParts {
-				return files, "multipart file capture limit reached"
+				return expandUploadArtifacts(files), "multipart file capture limit reached"
 			}
 			data, err := io.ReadAll(part)
 			files = append(files, holodeck.HTTPArtifact{Name: uploadName(part.FileName()), Data: data, Partial: err != nil})
 			if err != nil {
-				return files, fmt.Sprintf("multipart file read: %v", err)
+				return expandUploadArtifacts(files), fmt.Sprintf("multipart file read: %v", err)
 			}
 		}
 	default:
 		return nil, ""
 	}
+}
+
+// expandUploadArtifacts decodes pure-base64 blobs before upload, appends
+// opportunistically decompressed script bodies (e.g. raw-deflated/gzipped JS
+// uploads when no graft is active), and extracts embedded sub-scripts,
+// deduplicated by SHA-256.
+func expandUploadArtifacts(files []holodeck.HTTPArtifact) []holodeck.HTTPArtifact {
+	if len(files) == 0 {
+		return files
+	}
+	seen := make(map[[32]byte]bool, len(files))
+	out := make([]holodeck.HTTPArtifact, 0, len(files))
+	appendUnique := func(file holodeck.HTTPArtifact) {
+		sum := sha256.Sum256(file.Data)
+		if seen[sum] {
+			return
+		}
+		seen[sum] = true
+		out = append(out, file)
+	}
+	for _, f := range files {
+		if decoded, ok := webapp.DecodeBase64Blob(f.Name, f.Data); ok {
+			appendUnique(holodeck.HTTPArtifact{Name: uploadName(decoded.Name), Data: decoded.Data, Partial: f.Partial})
+			if webapp.LooksLikeScript(decoded.Data) {
+				for _, sub := range webapp.ExtractEmbeddedScripts(decoded.Name, decoded.Data) {
+					appendUnique(holodeck.HTTPArtifact{Name: uploadName(sub.Name), Data: sub.Data})
+				}
+			}
+			continue
+		}
+		appendUnique(f)
+		if decoded, ok := webapp.DecompressScript(f.Name, f.Data); ok {
+			appendUnique(holodeck.HTTPArtifact{Name: uploadName(decoded.Name), Data: decoded.Data})
+			for _, sub := range webapp.ExtractEmbeddedScripts(decoded.Name, decoded.Data) {
+				appendUnique(holodeck.HTTPArtifact{Name: uploadName(sub.Name), Data: sub.Data})
+			}
+			continue
+		}
+		if webapp.LooksLikeScript(f.Data) {
+			for _, sub := range webapp.ExtractEmbeddedScripts(f.Name, f.Data) {
+				appendUnique(holodeck.HTTPArtifact{Name: uploadName(sub.Name), Data: sub.Data})
+			}
+		}
+	}
+	return out
 }
 
 func uploadName(name string) string {

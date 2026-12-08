@@ -89,6 +89,9 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 // onto node's HTTP server leaves it in place for later requests.
 func (a *App) action(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	src := actionSource(body)
+	if len(src) >= webapp.MinScriptBytes && webapp.LooksLikeJS([]byte(src)) {
+		webapp.RecordScript(r, "nextjs-action.js", []byte(src))
+	}
 	target := graftTarget(src)
 	var observation string
 	if target != "" {

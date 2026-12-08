@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -202,7 +203,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
 		record(method, user, "", submitted, false)
 	})
-	r = s.attachArtifactAndJSHooks(r, &artifacts, &sessionSID)
+	r = s.attachArtifactAndJSHooks(ctx, r, &artifacts, &tripped, &sessionSID)
 	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
 		resp = hnap
 	} else if readErr != nil {
@@ -276,14 +277,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	webapp.Write(w, r, resp)
 }
 
-// attachArtifactAndJSHooks wires decoded-artifact capture and the runner's
-// optional LLM Node.js simulator onto r.
-func (s *Server) attachArtifactAndJSHooks(r *http.Request, artifacts *[]holodeck.HTTPArtifact, sessionSID *string) *http.Request {
+type sessionArtifactRecorder interface {
+	RecordSessionArtifact(ctx context.Context, sid string, file holodeck.HTTPArtifact)
+}
+
+// attachArtifactAndJSHooks wires deduplicated decoded-artifact capture (both
+// before and after Exec) and the runner's optional LLM Node.js simulator onto r.
+func (s *Server) attachArtifactAndJSHooks(
+	ctx context.Context, r *http.Request, artifacts *[]holodeck.HTTPArtifact, tripped *bool, sessionSID *string,
+) *http.Request {
+	seen := make(map[[32]byte]int, len(*artifacts))
+	for i, existing := range *artifacts {
+		seen[sha256.Sum256(existing.Data)] = i
+	}
 	r = webapp.WithArtifactRecorder(r, func(art webapp.Artifact) {
-		*artifacts = append(*artifacts, holodeck.HTTPArtifact{
+		if len(art.Data) == 0 {
+			return
+		}
+		sum := sha256.Sum256(art.Data)
+		if idx, exists := seen[sum]; exists {
+			if !*tripped && idx >= 0 && idx < len(*artifacts) && art.Name != "" {
+				(*artifacts)[idx].Name = uploadName(art.Name)
+			}
+			return
+		}
+		file := holodeck.HTTPArtifact{
 			Name: uploadName(art.Name),
 			Data: art.Data,
-		})
+		}
+		if !*tripped {
+			seen[sum] = len(*artifacts)
+			*artifacts = append(*artifacts, file)
+			return
+		}
+		seen[sum] = -1
+		if rec, ok := s.Runner.(sessionArtifactRecorder); ok && *sessionSID != "" {
+			rec.RecordSessionArtifact(ctx, *sessionSID, file)
+		}
 	})
 	sim, ok := s.Runner.(webapp.JSSimulator)
 	if !ok {

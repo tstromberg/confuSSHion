@@ -509,6 +509,70 @@ func (h *Holodeck) recordHTTPHeaders(ctx context.Context, sid, remoteIP string, 
 	}
 }
 
+// recordInlineScripts extracts inline script bodies from shell command lines
+// (such as python3 -c, node -e, perl -e, php -r, bash -c, or base64-piped
+// scripts), persists them in the blob store, and dispatches them to OnSample.
+func (h *Holodeck) recordInlineScripts(sess *store.Session, cmd string) {
+	if h == nil || sess == nil || (h.store == nil && h.onSample == nil) {
+		return
+	}
+	arts := webapp.ExtractInlineShellScripts(cmd)
+	if len(arts) == 0 {
+		return
+	}
+	ctx := context.Background()
+	for _, art := range arts {
+		if len(art.Data) <= minSampleBytes {
+			continue
+		}
+		sum := sha256.Sum256(art.Data)
+		digest := sum[:]
+		hexHash := hex.EncodeToString(digest)
+		sourceURL := deriveSourceURL(cmd, sess.RemoteIP, art.Name)
+		if h.store != nil {
+			storedDigest, _, err := h.store.PutBlob(ctx, art.Data, time.Now().UTC())
+			if err != nil {
+				klog.Errorf("session[%s] store inline script %s: %v", sess.SID, art.Name, err)
+			} else {
+				digest = storedDigest
+				ref := &store.SampleRef{
+					SHA256:  digest,
+					SID:     sess.SID,
+					TS:      time.Now().UTC(),
+					Op:      "inline-script",
+					Path:    art.Name,
+					Command: cmd,
+				}
+				if refErr := h.store.RecordSampleRef(ctx, ref); refErr != nil {
+					klog.Errorf("session[%s] record inline script ref %s: %v", sess.SID, art.Name, refErr)
+				}
+			}
+		}
+		klog.Infof("session[%s] inline script from=%s path=%q size=%d sha256=%s cmd=%q%s https://sha256.is/%s",
+			sess.SID, sess.RemoteIP, art.Name, len(art.Data), hexHash, previewText(cmd, maxLogPreview),
+			h.formatCachedVerdict(ctx, digest), hexHash)
+		if h.onSample != nil {
+			h.onSample(art.Name, sourceURL, digest, art.Data)
+		}
+	}
+}
+
+// RecordSessionArtifact records a decoded HTTP artifact against an active
+// session after Exec has already started, storing its blob, SampleRef, event,
+// and dispatching it to OnSample (Atomdrift).
+func (h *Holodeck) RecordSessionArtifact(ctx context.Context, sid string, file HTTPArtifact) {
+	if h == nil || sid == "" || len(file.Data) == 0 {
+		return
+	}
+	h.mu.Lock()
+	sess := h.activeSessions[sid]
+	h.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	_ = h.recordHTTPArtifact(ctx, sess, file) //nolint:errcheck // already logged
+}
+
 func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) error {
 	ctx = context.WithoutCancel(ctx)
 	sum := sha256.Sum256(file.Data)
@@ -534,7 +598,12 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 		recorded = err == nil
 	}
 	if h.onSample != nil && len(file.Data) > minSampleBytes {
-		h.onSample(file.Name, "", digest, file.Data)
+		uploadName, uploadDigest, uploadData := file.Name, digest, file.Data
+		if decoded, ok := webapp.DecodeBase64Blob(file.Name, file.Data); ok {
+			dsum := sha256.Sum256(decoded.Data)
+			uploadName, uploadDigest, uploadData = decoded.Name, dsum[:], decoded.Data
+		}
+		h.onSample(uploadName, "", uploadDigest, uploadData)
 	}
 	h.recordEvent(ctx, sess, "http-upload", "",
 		fmt.Sprintf("filename=%q captured_bytes=%d sha256=%x partial=%t stored=%t", file.Name, len(file.Data), sum, file.Partial, recorded), 0)

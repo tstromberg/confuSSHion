@@ -182,6 +182,7 @@ func (a *App) writeFlow(r *http.Request, api string, body []byte, run webapp.Run
 		})
 	}
 	a.saveFlow(ns, id, def)
+	recordKestraScript(r, id, def)
 	if def.HasTriggers {
 		ex := a.simulateExecution(r, ns, id, "kestra-flow", def, run)
 		if def.Cmd != "" || def.Python != nil {
@@ -209,9 +210,24 @@ func (a *App) startExecution(r *http.Request, api string, body []byte, run webap
 	if def.Cmd == "" && def.Python == nil && len(body) > 0 {
 		def = parseFlow(body)
 	}
+	recordKestraScript(r, id, def)
 	ex := a.simulateExecution(r, ns, id, "kestra-execution", def, run)
 	a.saveExec(ex)
 	return jsonResponse(http.StatusOK, ex.json("CREATED"))
+}
+
+func recordKestraScript(r *http.Request, id string, def flowDef) {
+	stem := "kestra"
+	if id != "" {
+		stem = "kestra-" + id
+	}
+	if def.Python != nil && len(strings.TrimSpace(def.Python.script)) >= webapp.MinScriptBytes {
+		webapp.RecordScript(r, stem+".py", []byte(def.Python.script))
+		return
+	}
+	if len(strings.TrimSpace(def.Cmd)) >= webapp.MinScriptBytes && (strings.Contains(def.Cmd, "\n") || webapp.LooksLikeScript([]byte(def.Cmd))) {
+		webapp.RecordScript(r, stem+".sh", []byte(def.Cmd))
+	}
 }
 
 func (a *App) simulateExecution(r *http.Request, ns, id, method string, def flowDef, run webapp.Runner) execution {

@@ -38,7 +38,7 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 		if r.Method != http.MethodPost {
 			return methodNotAllowed("POST"), true
 		}
-		return handleCodeRunner(body, user, run), true
+		return handleCodeRunner(r, body, user, run), true
 
 	case "/sse":
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -95,13 +95,23 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	}
 }
 
-func handleCodeRunner(body []byte, user string, run webapp.Runner) webapp.Response {
+func handleCodeRunner(r *http.Request, body []byte, user string, run webapp.Runner) webapp.Response {
 	var req struct {
-		Code    string `json:"code"`
-		Command string `json:"command"`
-		Cmd     string `json:"cmd"`
+		Code     string `json:"code"`
+		Command  string `json:"command"`
+		Cmd      string `json:"cmd"`
+		Language string `json:"language"`
 	}
 	_ = json.Unmarshal(body, &req) //nolint:errcheck // best-effort parse; raw body fallback below
+
+	scriptBody := strings.TrimSpace(req.Code)
+	if scriptBody == "" && !strings.HasPrefix(strings.TrimSpace(string(body)), "{") {
+		scriptBody = strings.TrimSpace(string(body))
+	}
+	if len(scriptBody) >= webapp.MinScriptBytes {
+		ext := codeRunnerExt(req.Language, []byte(scriptBody))
+		webapp.RecordScript(r, "coderunner"+ext, []byte(scriptBody))
+	}
 
 	cmd := extractCodeCommand(req.Code)
 	if cmd == "" {
@@ -124,6 +134,23 @@ func handleCodeRunner(body []byte, user string, run webapp.Runner) webapp.Respon
 		"stderr":    stderr,
 		"exit_code": 0,
 	})
+}
+
+func codeRunnerExt(lang string, data []byte) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "python", "python3", "py":
+		return ".py"
+	case "javascript", "js", "node", "nodejs":
+		return ".js"
+	case "bash", "sh", "shell":
+		return ".sh"
+	case "php":
+		return ".php"
+	case "perl":
+		return ".pl"
+	default:
+		return webapp.SniffScriptExt(data, ".py")
+	}
 }
 
 func extractCodeCommand(src string) string {

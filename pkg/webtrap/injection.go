@@ -50,12 +50,34 @@ func (s *Server) injections(r *http.Request, body []byte, record recordFunc) {
 	}
 	if p, ok := shellPath(r, body); ok {
 		s.shells.keep(ip, p, cmds)
+		if shellBody := extractShellUploadBody(body); len(shellBody) >= webapp.MinScriptBytes {
+			webapp.RecordScript(r, path.Base(p), shellBody)
+		}
 		record("webshell-upload", "", "", "web shell "+p+" runs:\n"+strings.Join(cmds, "\n"), false)
 		return
 	}
 	for _, cmd := range cmds {
 		record("unrouted-injection", injectedUser, cmd, "", false)
 	}
+}
+
+// extractShellUploadBody returns the uploaded server page body, unwrapping
+// URL-encoded form fields (such as Spring4Shell's testClass) when present.
+func extractShellUploadBody(body []byte) []byte {
+	if bytes.Contains(body, []byte("class.module.classLoader")) {
+		for pair := range strings.SplitSeq(string(body[:min(len(body), maxScanBytes)]), "&") {
+			k, v, _ := strings.Cut(pair, "=")
+			if strings.HasSuffix(k, ".testClass") || strings.HasSuffix(k, ".pattern") {
+				if u, err := url.QueryUnescape(v); err == nil {
+					v = u
+				}
+				if len(strings.TrimSpace(v)) >= webapp.MinScriptBytes {
+					return []byte(v)
+				}
+			}
+		}
+	}
+	return body
 }
 
 // shellExt are the extensions of the server pages a PUT plants as a shell.

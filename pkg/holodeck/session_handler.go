@@ -799,7 +799,11 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 }
 
 func (h *Holodeck) notifyCommand(sess *store.Session, cmd string) {
-	if h.onCommand != nil && strings.TrimSpace(cmd) != "" {
+	if strings.TrimSpace(cmd) == "" {
+		return
+	}
+	h.recordInlineScripts(sess, cmd)
+	if h.onCommand != nil {
 		h.onCommand(sess, cmd)
 	}
 }

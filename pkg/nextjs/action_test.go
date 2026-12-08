@@ -348,7 +348,8 @@ return (async () => {
 	if capturedReq == nil || capturedReq.Code != complexJS || capturedReq.Hostname != "web-01" || capturedReq.User != "portal" || capturedReq.UID != 990 {
 		t.Fatalf("captured JSEvalRequest = %+v", capturedReq)
 	}
-	if len(artifacts) != 1 || artifacts[0].Name != "_sw_rpc.js" || string(artifacts[0].Data) != complexJS {
+	if len(artifacts) != 2 || artifacts[0].Name != "_sw_rpc.js" || string(artifacts[0].Data) != complexJS ||
+		artifacts[1].Name != "_sw_rpc-embedded.py" || !strings.Contains(string(artifacts[1].Data), "import os,urllib.request") {
 		t.Errorf("artifacts = %+v", artifacts)
 	}
 	got, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))

@@ -354,6 +354,7 @@ func (a *App) evalDokployProcs(r *http.Request, procs []string, inputs []map[str
 
 	for i, proc := range procs {
 		in := inputs[i]
+		recordDokployScripts(r, in)
 		if cmd := extractDokployCmd(proc, in); cmd != "" {
 			cmds[i] = cmd
 			activeCmds = append(activeCmds, cmd)
@@ -500,6 +501,24 @@ func (a *App) projectJSON(projID, orgID, appID, cmpID, created string) map[strin
 			"appName":   a.Name + "-stack",
 			"projectId": projID,
 		}},
+	}
+}
+
+func recordDokployScripts(r *http.Request, in map[string]any) {
+	if len(in) == 0 {
+		return
+	}
+	if cf := strings.TrimSpace(mapString(in, "composeFile")); len(cf) >= webapp.MinScriptBytes {
+		webapp.RecordScript(r, "dokploy-compose.yml", []byte(cf))
+	}
+	if df := strings.TrimSpace(mapString(in, "dockerfile")); len(df) >= webapp.MinScriptBytes {
+		webapp.RecordScript(r, "dokploy-Dockerfile", []byte(df))
+	}
+	for _, key := range []string{"script", "customCommand", "buildCommand", "startCommand", "preCommand", "postCommand"} {
+		val := strings.TrimSpace(mapString(in, key))
+		if len(val) >= webapp.MinScriptBytes && (strings.Contains(val, "\n") || webapp.LooksLikeScript([]byte(val))) {
+			webapp.RecordScript(r, "dokploy-"+key+webapp.SniffScriptExt([]byte(val), ".sh"), []byte(val))
+		}
 	}
 }
 

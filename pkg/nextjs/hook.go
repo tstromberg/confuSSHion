@@ -135,7 +135,9 @@ func (a *App) evalGraftBody(r *http.Request, g graft, body []byte, run webapp.Ru
 		return "ERR:Error: " + err.Error()
 	}
 	if len(code) > 0 {
-		webapp.RecordArtifact(r, graftArtifactName(g.path), code)
+		name := graftArtifactName(g.path)
+		webapp.RecordArtifact(r, name, code)
+		webapp.RecordEmbeddedScripts(r, name, code)
 	}
 	// Function(code)() returns what its return statement does; without one,
 	// non-empty command output stands in. Raw/decompressed bodies are already

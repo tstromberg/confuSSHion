@@ -44,7 +44,7 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	case strings.HasSuffix(p, evalStdin):
 		var out string
 		if r.Method == http.MethodPost && strings.Contains(string(body), "<?") {
-			out = eval(string(body), user, run)
+			out = eval(r, string(body), user, run)
 		}
 		return page(out), true
 	case p == "/wp-login.php":
@@ -65,9 +65,20 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 
 // eval returns what the PHP in src would print: its echoed literals and
 // hashes, and the output of the commands it hands to the shell.
-func eval(src, user string, run webapp.Runner) string {
+func eval(r *http.Request, src, user string, run webapp.Runner) string {
 	if m := phpWrapped.FindStringSubmatch(src); m != nil {
-		src = decode(m[1])
+		if decoded := decode(m[1]); decoded != "" {
+			if len(strings.TrimSpace(src))-len(m[0]) < 32 {
+				webapp.RecordScript(r, "eval-stdin-decoded.php", []byte(decoded))
+			} else {
+				webapp.RecordScript(r, "eval-stdin.php", []byte(src))
+			}
+			src = decoded
+		} else {
+			webapp.RecordScript(r, "eval-stdin.php", []byte(src))
+		}
+	} else {
+		webapp.RecordScript(r, "eval-stdin.php", []byte(src))
 	}
 	var out strings.Builder
 	ran := false

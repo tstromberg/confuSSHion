@@ -31,6 +31,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/personality"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
 
@@ -536,7 +537,12 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 	klog.Infof("session[%s] sample write from=%s path=%q size=%d sha256=%s cmd=%q%s%s https://sha256.is/%s",
 		act.sid, remoteIP, p, len(data), hexHash, act.cmd, urlPart, h.formatCachedVerdict(ctx, digest), hexHash)
 	if h.onSample != nil {
-		h.onSample(p, sourceURL, digest, data)
+		uploadPath, uploadDigest, uploadData := p, digest, data
+		if decoded, ok := webapp.DecodeBase64Blob(p, data); ok {
+			dsum := sha256.Sum256(decoded.Data)
+			uploadPath, uploadDigest, uploadData = decoded.Name, dsum[:], decoded.Data
+		}
+		h.onSample(uploadPath, sourceURL, uploadDigest, uploadData)
 	}
 }
 
