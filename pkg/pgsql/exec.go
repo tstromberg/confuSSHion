@@ -21,6 +21,7 @@ const (
 	oidInt4    = 23
 	oidText    = 25
 	oidOID     = 26
+	oidTextArr = 1009
 	oidVarchar = 1043
 	oidTstz    = 1184
 	oidVoid    = 2278
@@ -538,6 +539,7 @@ func (s *session) grant(toks []token) (*result, *pgError) {
 	if !s.superuserLocked() {
 		return nil, sqlErr("42501", `permission denied to grant role "`+resolvedRoles[0].name+`"`)
 	}
+	res := &result{tag: "GRANT ROLE"}
 	for _, r := range resolvedRoles {
 		for _, m := range resolvedMembers {
 			if r.oid == m.oid {
@@ -546,8 +548,14 @@ func (s *session) grant(toks []token) (*result, *pgError) {
 			updated := false
 			for idx := range s.c.members {
 				if s.c.members[idx].roleOID == r.oid && s.c.members[idx].memberOID == m.oid {
-					if adminOpt {
+					if adminOpt && !s.c.members[idx].adminOption {
 						s.c.members[idx].adminOption = true
+					} else {
+						msg := `role "` + m.name + `" is already a member of role "` + r.name + `"`
+						if s.in.versionAtLeast(16, 0) {
+							msg = `role "` + m.name + `" has already been granted membership in role "` + r.name + `" by role "` + s.user + `"`
+						}
+						res.notices = append(res.notices, &pgError{Severity: "NOTICE", Code: "00000", Message: msg})
 					}
 					updated = true
 					break
@@ -563,7 +571,7 @@ func (s *session) grant(toks []token) (*result, *pgError) {
 			}
 		}
 	}
-	return &result{tag: "GRANT ROLE"}, nil
+	return res, nil
 }
 
 // revoke handles REVOKE <privileges> ON ... FROM ... (tag "REVOKE") and
@@ -988,19 +996,42 @@ func (s *session) createRole(toks []token, k int) (*result, *pgError) {
 		inherit:   true,
 		canLogin:  kind == "user",
 	}
-	pwChanged, err := applyRoleOptions(r, toks[k+1:])
+	pwChanged, optChanges, err := applyRoleOptions(r, toks[k+1:], s.in)
 	if err != nil {
 		return nil, err
 	}
 	s.c.mu.Lock()
+	caller := s.c.roles[s.user]
+	isSuper := s.superuserLocked()
+	canCreateRole := isSuper || (caller != nil && caller.createRole)
+	if !canCreateRole {
+		s.c.mu.Unlock()
+		e := sqlErr("42501", "permission denied to create role")
+		e.Detail = "Only roles with the CREATEROLE attribute may create roles."
+		return nil, e
+	}
+	if !isSuper {
+		switch {
+		case optChanges.super:
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to create superusers")
+		case optChanges.replication:
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to create replication users")
+		case optChanges.bypassRLS:
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to create bypassrls users")
+		default:
+		}
+	}
 	if _, ok := s.c.roles[name]; ok {
 		s.c.mu.Unlock()
 		return nil, sqlErr("42710", `role "`+name+`" already exists`)
 	}
 	if len(s.c.roles) >= 96 {
-		for k, existing := range s.c.roles {
+		for rk, existing := range s.c.roles {
 			if existing.oid >= 16_384 {
-				delete(s.c.roles, k)
+				delete(s.c.roles, rk)
 			}
 		}
 	}
@@ -1025,6 +1056,16 @@ func (s *session) dropRole(toks []token) (*result, *pgError) {
 	if k >= len(toks) {
 		return nil, syntaxErr(toks[len(toks)-1])
 	}
+	s.c.mu.Lock()
+	caller := s.c.roles[s.user]
+	isSuper := s.superuserLocked()
+	canDropRole := isSuper || (caller != nil && caller.createRole)
+	s.c.mu.Unlock()
+	if !canDropRole {
+		e := sqlErr("42501", "permission denied to drop role")
+		e.Detail = "Only roles with the CREATEROLE attribute and the ADMIN option on the target roles may drop roles."
+		return nil, e
+	}
 	res := &result{tag: "DROP ROLE"}
 	for _, part := range splitTop(toks[k:], ",") {
 		if len(part) == 0 || (part[0].kind != tokWord && part[0].kind != tokIdent) {
@@ -1032,10 +1073,14 @@ func (s *session) dropRole(toks []token) (*result, *pgError) {
 		}
 		name := part[0].text
 		if name == s.user {
-			return nil, sqlErr("0A000", "current user cannot be dropped")
+			return nil, sqlErr("55006", "current user cannot be dropped")
 		}
 		s.c.mu.Lock()
 		r, ok := s.c.roles[name]
+		if ok && r.super && !s.superuserLocked() {
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to drop superusers")
+		}
 		if ok && r.oid < 16_384 {
 			s.c.mu.Unlock()
 			return nil, sqlErr("2BP01", `cannot drop role "`+name+`" because it is required by the database system`)
@@ -1158,7 +1203,14 @@ func (s *session) dropDatabase(toks []token) (*result, *pgError) {
 	return &result{tag: "DROP DATABASE"}, nil
 }
 
-func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
+type roleOptionFlags struct {
+	super       bool
+	replication bool
+	bypassRLS   bool
+	nonPassAttr bool
+}
+
+func applyRoleOptions(r *pgRole, opts []token, in *Instance) (pwChanged bool, flags roleOptionFlags, err *pgError) {
 	for j := 0; j < len(opts); j++ {
 		if opts[j].kind != tokWord {
 			continue
@@ -1166,35 +1218,53 @@ func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
 		switch opts[j].text {
 		case "superuser":
 			r.super = true
+			flags.super = true
+			flags.nonPassAttr = true
 		case "nosuperuser":
 			r.super = false
+			flags.super = true
+			flags.nonPassAttr = true
 		case "createdb":
 			r.createDB = true
+			flags.nonPassAttr = true
 		case "nocreatedb":
 			r.createDB = false
+			flags.nonPassAttr = true
 		case "createrole":
 			r.createRole = true
+			flags.nonPassAttr = true
 		case "nocreaterole":
 			r.createRole = false
+			flags.nonPassAttr = true
 		case "inherit":
 			r.inherit = true
+			flags.nonPassAttr = true
 		case "noinherit":
 			r.inherit = false
+			flags.nonPassAttr = true
 		case "login":
 			r.canLogin = true
+			flags.nonPassAttr = true
 		case "nologin":
 			r.canLogin = false
-		case "replication":
-			r.replication = true
-		case "noreplication":
-			r.replication = false
-		case "bypassrls":
-			r.bypassRLS = true
-		case "nobypassrls":
-			r.bypassRLS = false
+			flags.nonPassAttr = true
+		case "replication", "noreplication":
+			if in != nil && !in.versionAtLeast(9, 1) {
+				return false, flags, syntaxErr(opts[j])
+			}
+			r.replication = opts[j].text == "replication"
+			flags.replication = true
+			flags.nonPassAttr = true
+		case "bypassrls", "nobypassrls":
+			if in != nil && !in.versionAtLeast(9, 5) {
+				return false, flags, syntaxErr(opts[j])
+			}
+			r.bypassRLS = opts[j].text == "bypassrls"
+			flags.bypassRLS = true
+			flags.nonPassAttr = true
 		case "password":
 			if j+1 >= len(opts) {
-				return false, syntaxErr(opts[j])
+				return false, flags, syntaxErr(opts[j])
 			}
 			j++
 			switch {
@@ -1206,11 +1276,12 @@ func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
 				r.hasPassword = true
 				pwChanged = true
 			default:
-				return false, syntaxErr(opts[j])
+				return false, flags, syntaxErr(opts[j])
 			}
 		case "connection":
 			if j+2 < len(opts) && opts[j+1].text == "limit" {
 				j += 2
+				flags.nonPassAttr = true
 				sign := 1
 				if opts[j].text == "-" && j+1 < len(opts) {
 					sign = -1
@@ -1223,6 +1294,7 @@ func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
 		case "valid":
 			if j+2 < len(opts) && opts[j+1].text == "until" {
 				j += 2
+				flags.nonPassAttr = true
 				if opts[j].kind == tokString {
 					v := opts[j].text
 					r.validUntil = &v
@@ -1231,7 +1303,7 @@ func applyRoleOptions(r *pgRole, opts []token) (pwChanged bool, err *pgError) {
 		default:
 		}
 	}
-	return pwChanged, nil
+	return pwChanged, flags, nil
 }
 
 func (s *session) alter(toks []token) (*result, *pgError) {
@@ -1286,11 +1358,41 @@ func (s *session) alter(toks []token) (*result, *pgError) {
 		s.c.mu.Unlock()
 		return &result{tag: "ALTER ROLE"}, nil
 	}
-	pwChanged, err := applyRoleOptions(r, toks[3:])
+	candidate := *r
+	pwChanged, optFlags, err := applyRoleOptions(&candidate, toks[3:], s.in)
 	if err != nil {
 		s.c.mu.Unlock()
 		return nil, err
 	}
+	if !s.superuserLocked() {
+		caller := s.c.roles[s.user]
+		canAlterOther := caller != nil && caller.createRole
+		switch {
+		case r.super || optFlags.super:
+			s.c.mu.Unlock()
+			e := sqlErr("42501", "permission denied to alter role")
+			e.Detail = "Only roles with the SUPERUSER attribute may alter roles with the SUPERUSER attribute."
+			return nil, e
+		case optFlags.replication:
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to alter replication users")
+		case optFlags.bypassRLS:
+			s.c.mu.Unlock()
+			return nil, sqlErr("42501", "must be superuser to alter bypassrls users")
+		case role != s.user && !canAlterOther:
+			s.c.mu.Unlock()
+			e := sqlErr("42501", "permission denied to alter role")
+			e.Detail = "Only roles with the CREATEROLE attribute and the ADMIN option on the target role may alter this role."
+			return nil, e
+		case role == s.user && optFlags.nonPassAttr && !canAlterOther:
+			s.c.mu.Unlock()
+			e := sqlErr("42501", "permission denied to alter role")
+			e.Detail = "Only roles with the CREATEROLE attribute may alter role attributes."
+			return nil, e
+		default:
+		}
+	}
+	*r = candidate
 	if role == "postgres" {
 		s.c.demoted = !r.super
 	}

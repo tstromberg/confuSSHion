@@ -1505,6 +1505,12 @@ func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (v
 		return value{v: new(pgTime(time.Now())), oid: oidTstz}, true, nil
 	case "pg_postmaster_start_time":
 		return value{v: new(pgTime(s.in.Started)), oid: oidTstz}, true, nil
+	case "pg_typeof":
+		var oid uint32 = oidText
+		if len(argOIDs) > 0 && argOIDs[0] != 0 {
+			oid = argOIDs[0]
+		}
+		return value{v: new(sqlTypeName(oid)), oid: 2206}, true, nil // regtype
 	case "pg_is_in_recovery":
 		return value{v: new("f"), oid: oidBool}, true, nil
 	case "pg_has_role":
@@ -2121,6 +2127,9 @@ func (s *session) catalogRoles(name string) *table {
 		roles = append(roles, r)
 	}
 	slices.SortFunc(roles, func(a, b *pgRole) int { return cmp.Compare(a.oid, b.oid) })
+	hasRepl := s.in.versionAtLeast(9, 1)
+	hasBypassRLS := s.in.versionAtLeast(9, 5)
+	hasCatUpdate := !hasBypassRLS
 	if name == "pg_roles" || name == "pg_authid" {
 		cols := []column{
 			{name: "rolname", oid: oidName},
@@ -2128,31 +2137,52 @@ func (s *session) catalogRoles(name string) *table {
 			{name: "rolinherit", oid: oidBool},
 			{name: "rolcreaterole", oid: oidBool},
 			{name: "rolcreatedb", oid: oidBool},
-			{name: "rolcanlogin", oid: oidBool},
-			{name: "rolreplication", oid: oidBool},
-			{name: "rolbypassrls", oid: oidBool},
-			{name: "rolconnlimit", oid: oidInt4},
-			{name: "rolpassword", oid: oidText},
-			{name: "rolvaliduntil", oid: oidTstz},
-			{name: "rolconfig", oid: oidText},
-			{name: "oid", oid: oidOID},
 		}
+		if hasCatUpdate {
+			cols = append(cols, column{name: "rolcatupdate", oid: oidBool})
+		}
+		cols = append(cols, column{name: "rolcanlogin", oid: oidBool})
+		if hasRepl {
+			cols = append(cols, column{name: "rolreplication", oid: oidBool})
+		}
+		cols = append(cols,
+			column{name: "rolconnlimit", oid: oidInt4},
+			column{name: "rolpassword", oid: oidText},
+			column{name: "rolvaliduntil", oid: oidTstz},
+		)
+		if hasBypassRLS {
+			cols = append(cols, column{name: "rolbypassrls", oid: oidBool})
+		}
+		cols = append(cols,
+			column{name: "rolconfig", oid: oidTextArr},
+			column{name: "oid", oid: oidOID},
+		)
 		var rows [][]*string
 		for _, r := range roles {
 			var passwd *string
-			if r.hasPassword || r.password != "" {
+			if name == "pg_roles" {
+				// PostgreSQL's pg_roles view unconditionally masks rolpassword as '********'.
 				passwd = new("********")
-				if name == "pg_authid" {
-					passwd = new(r.passwordHash())
-				}
+			} else if r.hasPassword || r.password != "" {
+				passwd = new(r.passwordHash())
 			}
-			rows = append(rows, []*string{
+			row := []*string{
 				new(r.name), new(boolText(r.super)), new(boolText(r.inherit)),
-				new(boolText(r.createRole)), new(boolText(r.createDB)), new(boolText(r.canLogin)),
-				new(boolText(r.replication)), new(boolText(r.bypassRLS)), new(strconv.Itoa(r.connLimit)),
-				passwd, r.validUntil, nil,
-				new(strconv.FormatUint(uint64(r.oid), 10)),
-			})
+				new(boolText(r.createRole)), new(boolText(r.createDB)),
+			}
+			if hasCatUpdate {
+				row = append(row, new(boolText(r.super)))
+			}
+			row = append(row, new(boolText(r.canLogin)))
+			if hasRepl {
+				row = append(row, new(boolText(r.replication)))
+			}
+			row = append(row, new(strconv.Itoa(r.connLimit)), passwd, r.validUntil)
+			if hasBypassRLS {
+				row = append(row, new(boolText(r.bypassRLS)))
+			}
+			row = append(row, nil, new(strconv.FormatUint(uint64(r.oid), 10)))
+			rows = append(rows, row)
 		}
 		return &table{name: name, cols: cols, rows: rows}
 	}
@@ -2161,29 +2191,47 @@ func (s *session) catalogRoles(name string) *table {
 		{name: "usesysid", oid: oidOID},
 		{name: "usecreatedb", oid: oidBool},
 		{name: "usesuper", oid: oidBool},
-		{name: "userepl", oid: oidBool},
-		{name: "usebypassrls", oid: oidBool},
-		{name: "passwd", oid: oidText},
-		{name: "valuntil", oid: oidTstz},
-		{name: "useconfig", oid: oidText},
 	}
+	if hasCatUpdate {
+		cols = append(cols, column{name: "usecatupd", oid: oidBool})
+	}
+	if hasRepl {
+		cols = append(cols, column{name: "userepl", oid: oidBool})
+	}
+	if hasBypassRLS {
+		cols = append(cols, column{name: "usebypassrls", oid: oidBool})
+	}
+	cols = append(cols,
+		column{name: "passwd", oid: oidText},
+		column{name: "valuntil", oid: oidTstz},
+		column{name: "useconfig", oid: oidTextArr},
+	)
 	var rows [][]*string
 	for _, r := range roles {
 		if !r.canLogin {
 			continue
 		}
 		var passwd *string
-		if r.hasPassword || r.password != "" {
+		if name == "pg_user" {
 			passwd = new("********")
-			if name == "pg_shadow" {
-				passwd = new(r.passwordHash())
-			}
+		} else if r.hasPassword || r.password != "" {
+			passwd = new(r.passwordHash())
 		}
-		rows = append(rows, []*string{
-			new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)), new(boolText(r.createDB)),
-			new(boolText(r.super)), new(boolText(r.replication)), new(boolText(r.bypassRLS)),
-			passwd, r.validUntil, nil,
-		})
+		row := []*string{
+			new(r.name), new(strconv.FormatUint(uint64(r.oid), 10)),
+			new(boolText(r.createDB)), new(boolText(r.super)),
+		}
+		if hasCatUpdate {
+			row = append(row, new(boolText(r.super)))
+		}
+		if hasRepl {
+			row = append(row, new(boolText(r.replication)))
+		}
+		if hasBypassRLS {
+			row = append(row, new(boolText(r.bypassRLS)))
+		}
+		row = append(row, passwd, r.validUntil, nil)
+		rows = append(rows, row)
 	}
 	return &table{name: name, cols: cols, rows: rows}
 }
@@ -2290,6 +2338,8 @@ func sqlTypeName(oid uint32) string {
 		return "oid"
 	case oidVarchar:
 		return "character varying"
+	case oidTextArr:
+		return "text[]"
 	case oidTstz:
 		return "timestamp with time zone"
 	case oidName:

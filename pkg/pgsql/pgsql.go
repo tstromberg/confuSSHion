@@ -628,8 +628,26 @@ func (i *Instance) versionNum() int {
 	for k := 0; k < len(parts) && k < 3; k++ {
 		n[k], _ = strconv.Atoi(parts[k]) //nolint:errcheck // a bad part counts as 0
 	}
+	if n[0] == 0 && i.Major > 0 {
+		return i.Major * 10000
+	}
 	if n[0] >= 10 {
 		return n[0]*10000 + n[1]
 	}
 	return n[0]*10000 + n[1]*100 + n[2]
+}
+
+// versionAtLeast reports whether the simulated PostgreSQL server is at least
+// major.minor (e.g. versionAtLeast(9, 1) for REPLICATION or (9, 5) for BYPASSRLS).
+func (i *Instance) versionAtLeast(major, minor int) bool {
+	if i == nil {
+		return true
+	}
+	want := major * 10000
+	if major < 10 {
+		want += minor * 100
+	} else {
+		want += minor
+	}
+	return i.versionNum() >= want
 }

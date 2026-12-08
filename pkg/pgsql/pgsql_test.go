@@ -1159,3 +1159,87 @@ func TestCopyToProgramPipesStdinDelimiterAndSelectOutcomes(t *testing.T) {
 		t.Errorf("SELECT note outcome = %q, want row value + SELECT 1", lastOutcome)
 	}
 }
+
+func TestRoleVersionAndPermissionParity(t *testing.T) {
+	// 1. PostgreSQL 8.4: no REPLICATION (9.1), no BYPASSRLS (9.5), no pg_execute_server_program (11), has rolcatupdate.
+	pg84 := New(&Install{Major: 8, ServerVersion: "8.4.13", Password: "postgres", Account: webapp.Account{Name: "postgres"}})
+	c84 := dial(t, pg84, newBackend(), "198.51.100.91:40000")
+	c84.login()
+	if m, ok := find(c84.query(`CREATE ROLE "postgres " WITH SUPERUSER REPLICATION LOGIN`), 'E'); !ok || m.field('C') != "42601" {
+		t.Errorf("PG 8.4 CREATE ROLE REPLICATION = %v, want 42601", m)
+	}
+	if m, ok := find(c84.query(`CREATE ROLE r1 WITH BYPASSRLS LOGIN`), 'E'); !ok || m.field('C') != "42601" {
+		t.Errorf("PG 8.4 CREATE ROLE BYPASSRLS = %v, want 42601", m)
+	}
+	if m, ok := find(c84.query(`SELECT rolreplication FROM pg_catalog.pg_roles`), 'E'); !ok || m.field('C') != "42703" {
+		t.Errorf("PG 8.4 pg_roles.rolreplication = %v, want 42703", m)
+	}
+	if got := rows(c84.query(`SELECT rolname, rolcatupdate FROM pg_catalog.pg_roles`)); len(got) != 1 || got[0][1] != "t" {
+		t.Errorf("PG 8.4 pg_roles.rolcatupdate = %q, want [[postgres t]]", got)
+	}
+
+	// 2. PostgreSQL 9.3: has REPLICATION + rolreplication + rolcatupdate, but no BYPASSRLS / rolbypassrls.
+	pg93 := New(&Install{Major: 9, ServerVersion: "9.3.4", Password: "postgres", Account: webapp.Account{Name: "postgres"}})
+	c93 := dial(t, pg93, newBackend(), "198.51.100.92:40000")
+	c93.login()
+	if m, ok := find(c93.query(`CREATE ROLE repl_user WITH REPLICATION LOGIN`), 'C'); !ok || string(m.body) != "CREATE ROLE\x00" {
+		t.Errorf("PG 9.3 CREATE ROLE REPLICATION = %v, want CREATE ROLE", m)
+	}
+	if m, ok := find(c93.query(`CREATE ROLE rls_user WITH BYPASSRLS LOGIN`), 'E'); !ok || m.field('C') != "42601" {
+		t.Errorf("PG 9.3 CREATE ROLE BYPASSRLS = %v, want 42601", m)
+	}
+	if got := rows(c93.query(`SELECT rolname, rolreplication FROM pg_catalog.pg_roles WHERE rolname = 'repl_user'`)); len(got) != 1 || got[0][1] != "t" {
+		t.Errorf("PG 9.3 pg_roles.rolreplication = %q, want [[repl_user t]]", got)
+	}
+	if m, ok := find(c93.query(`SELECT rolbypassrls FROM pg_catalog.pg_roles`), 'E'); !ok || m.field('C') != "42703" {
+		t.Errorf("PG 9.3 pg_roles.rolbypassrls = %v, want 42703", m)
+	}
+
+	// 3. PostgreSQL 15: duplicate GRANT emits pre-16 NOTICE phrasing.
+	pg15 := New(&Install{Major: 15, ServerVersion: "15.10", Password: "postgres", Account: webapp.Account{Name: "postgres"}})
+	c15 := dial(t, pg15, newBackend(), "198.51.100.93:40000")
+	c15.login()
+	c15.query("GRANT pg_execute_server_program TO postgres")
+	dup15 := c15.query("GRANT pg_execute_server_program TO postgres")
+	if n, ok := find(dup15, 'N'); !ok || !strings.Contains(n.field('M'), `is already a member of role "pg_execute_server_program"`) {
+		t.Errorf("PG 15 duplicate GRANT notice = %v", n)
+	}
+
+	// 4. PostgreSQL 16+: duplicate GRANT NOTICE, DROP USER current SQLSTATE 55006, pg_roles schema & password masking, non-superuser 42501.
+	in := testInstance()
+	b := newBackend()
+	c := dial(t, in, b, "198.51.100.94:40000")
+	c.login()
+	c.query("GRANT pg_execute_server_program TO postgres")
+	dup16 := c.query("GRANT pg_execute_server_program TO postgres")
+	if n, ok := find(dup16, 'N'); !ok || !strings.Contains(n.field('M'), `has already been granted membership in role "pg_execute_server_program" by role "postgres"`) {
+		t.Errorf("PG 16 duplicate GRANT notice = %v", n)
+	}
+	if m, ok := find(c.query("DROP USER postgres"), 'E'); !ok || m.field('C') != "55006" {
+		t.Errorf("DROP USER current_user = %v, want SQLSTATE 55006", m)
+	}
+	if got := rows(c.query("SELECT rolname, rolpassword, pg_typeof(rolconfig) FROM pg_catalog.pg_roles WHERE rolname = 'pg_execute_server_program'")); len(got) != 1 || got[0][1] != "********" || got[0][2] != "text[]" {
+		t.Errorf("pg_roles predefined role = %q, want [[pg_execute_server_program ******** text[]]]", got)
+	}
+
+	// Non-superuser role cannot CREATE/ALTER/DROP other roles, but can change its own password.
+	c.query("CREATE ROLE lowpriv LOGIN PASSWORD 'lowpw'")
+	cl := dial(t, in, b, "198.51.100.94:40001")
+	cl.startup("user", "lowpriv", "database", "postgres")
+	cl.until('R')
+	cl.send('p', "lowpw\x00")
+	cl.until('Z')
+
+	if m, ok := find(cl.query("CREATE ROLE evil SUPERUSER LOGIN"), 'E'); !ok || m.field('C') != "42501" {
+		t.Errorf("lowpriv CREATE ROLE = %v, want 42501", m)
+	}
+	if m, ok := find(cl.query("ALTER USER postgres WITH PASSWORD 'hacked'"), 'E'); !ok || m.field('C') != "42501" {
+		t.Errorf("lowpriv ALTER USER postgres = %v, want 42501", m)
+	}
+	if m, ok := find(cl.query("DROP USER pgg_superadmins"), 'E'); !ok || m.field('C') != "42501" {
+		t.Errorf("lowpriv DROP USER = %v, want 42501", m)
+	}
+	if m, ok := find(cl.query("ALTER USER lowpriv WITH PASSWORD 'newpw'"), 'C'); !ok || string(m.body) != "ALTER ROLE\x00" {
+		t.Errorf("lowpriv self password change = %v, want ALTER ROLE", m)
+	}
+}
