@@ -34,6 +34,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/openvms"
 	"github.com/tstromberg/confuSSHion/pkg/env/openwrt"
 	"github.com/tstromberg/confuSSHion/pkg/env/plan9"
+	"github.com/tstromberg/confuSSHion/pkg/env/raspios"
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
@@ -1101,6 +1102,7 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 	}{
 		{name: "solaris11", user: "root", persona: mustPersona(solaris11.New(solNodes, solaris11.Config{}))},
 		{name: "debian-riscv", user: "root", persona: mustPersona(debianriscv.New(nil, debianriscv.Config{}))},
+		{name: "raspios", user: "pi", persona: mustPersona(raspios.New(nil, raspios.Config{}))},
 		{name: "ubuntu-amd64", user: "root", persona: mustPersona(ubuntuamd64.New(nil, ubuntuamd64.Config{}))},
 		{name: "fedora", user: "root", persona: mustPersona(fedora.New(nil, fedora.Config{}))},
 		{name: "openeuler-loongarch", user: "root", persona: mustPersona(openeuler.New(nil, openeuler.Config{}))},
@@ -1127,5 +1129,77 @@ func TestSSHExecAntiHoneypotProbeAllPOSIXPersonas(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			verifySSHExecPersona(t, tc.name, tc.persona, tc.user, tc.persona.Info().SSHBanner, checks)
 		})
+	}
+}
+
+func TestSSHExecChronologicalStdStreams(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmpDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	rpiEnv, err := raspios.New(nil, raspios.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          rpiEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		NodeConfig:   personality.NodeConfig{OS: "raspios"},
+	})
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, rpiEnv)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	client, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "user",
+		Auth:            []gossh.AuthMethod{gossh.Password("secret")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // test loopback server
+	})
+	if err != nil {
+		t.Fatalf("dialSSH: %v", err)
+	}
+	defer client.Close() //nolint:errcheck // test cleanup
+
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	sess.Stdout = &stdout
+	sess.Stderr = &stderr
+	cmd := `nvidia-smi -q | grep "Product Name" | awk '{print $4}' | grep . -c `
+	if err := sess.Run(cmd); err == nil {
+		t.Fatalf("expected non-zero exit for %q", cmd)
+	}
+	_ = sess.Close()
+	deck.WaitSessions(5 * time.Second)
+
+	if stdout.String() != "0\n" || stderr.String() != "bash: line 1: nvidia-smi: command not found\n" {
+		t.Fatalf("wire streams mismatch: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	sessions, err := st.ListSessions(ctx, 10)
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("ListSessions: %+v, %v", sessions, err)
+	}
+	events, err := st.ListEvents(ctx, sessions[0].SID)
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	want := "bash: line 1: nvidia-smi: command not found\n0\n"
+	if len(events) != 1 || events[0].ExitCode != 1 || events[0].Output != want {
+		t.Fatalf("recorded event mismatch: %+v, want exit=1 output=%q", events, want)
 	}
 }

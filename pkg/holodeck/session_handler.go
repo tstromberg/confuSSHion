@@ -51,11 +51,14 @@ type promptEntry struct {
 }
 
 type cappedBuffer struct {
+	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if rem := b.max - b.buf.Len(); rem > 0 {
 		if len(p) > rem {
 			b.buf.Write(p[:rem])
@@ -66,7 +69,11 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (b *cappedBuffer) String() string { return b.buf.String() }
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 // countingSession wraps an ssh.Session to track total bytes sent by the client
 // (rx) and sent by the server (tx, including stderr) plus bounded previews for
@@ -361,13 +368,14 @@ func (h *Holodeck) handlePersona(
 			curEnv.LoginDelay(ctx, false)
 			outBuf := &cappedBuffer{max: maxExecCapture}
 			errBuf := &cappedBuffer{max: maxExecCapture}
+			combinedBuf := &cappedBuffer{max: maxExecCapture}
 			status = runner.RunExec(ctx, env.ExecRequest{
 				FS:      fsys,
 				Home:    home,
 				Cmd:     sess.LoginCommand,
 				Stdin:   session,
-				Stdout:  io.MultiWriter(session, outBuf),
-				Stderr:  io.MultiWriter(session.Stderr(), errBuf),
+				Stdout:  io.MultiWriter(session, outBuf, combinedBuf),
+				Stderr:  io.MultiWriter(session.Stderr(), errBuf, combinedBuf),
 				OnStart: onStart,
 				OnCmd:   onCmd,
 			})
@@ -378,7 +386,7 @@ func (h *Holodeck) handlePersona(
 					"stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
 				sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
-			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, outStr+errStr, status)
+			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combinedBuf.String(), status)
 		} else {
 			curEnv.LoginDelay(ctx, true)
 			_, _, hasPTY := session.Pty()
@@ -449,12 +457,13 @@ func (h *Holodeck) handlePersona(
 		curEnv.LoginDelay(ctx, false)
 		outBuf := &cappedBuffer{max: maxExecCapture}
 		errBuf := &cappedBuffer{max: maxExecCapture}
-		sh.Stdout = io.MultiWriter(session, outBuf)
-		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf)
+		combinedBuf := &cappedBuffer{max: maxExecCapture}
+		sh.Stdout = io.MultiWriter(session, outBuf, combinedBuf)
+		sh.Stderr = io.MultiWriter(session.Stderr(), errBuf, combinedBuf)
 		status = sh.RunCommand(ctx, sess.LoginCommand)
 		outStr := outBuf.String()
 		errStr := errBuf.String()
-		combined := outStr + errStr
+		combined := combinedBuf.String()
 		klog.Infof(
 			"session[%s] exec persona=%q host=%q user=%q from=%s exit=%d duration=%s llm_calls=%d "+
 				"stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",

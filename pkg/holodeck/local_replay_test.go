@@ -58,3 +58,32 @@ func TestReplayLocal(t *testing.T) {
 		delete(want, ref.Op)
 	}
 }
+
+func TestReplayLocalChronologicalStdStreams(t *testing.T) {
+	ctx := t.Context()
+	persona, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(t.TempDir(), "capture.db")
+	cmd := `nosuchcmd | printf '0\n'`
+	sid, err := holodeck.ReplayLocal(ctx, persona, db, "ssh", []holodeck.LocalReplayStep{
+		{Command: cmd},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	events, err := st.ListEvents(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "sh: 1: nosuchcmd: not found\n0\n"
+	if len(events) != 1 || events[0].ExitCode != 0 || events[0].Output != want {
+		t.Fatalf("got events=%+v, want single event exit=0 output=%q", events, want)
+	}
+}

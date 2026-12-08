@@ -86,8 +86,8 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 				}
 				continue
 			}
-			stdout, stderr := &cappedBuffer{max: maxExecCapture}, &cappedBuffer{max: maxExecCapture}
-			sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), stdout, stderr
+			combined := &cappedBuffer{max: maxExecCapture}
+			sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), combined, combined
 			var captureErr error
 			act := activeCmd{sid: sess.SID, cmd: step.Command}
 			fsys.OnSampleWrite = func(path string, data []byte, appended bool) {
@@ -112,7 +112,7 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 			}
 			sess.RXBytes += int64(len(step.Command))
 			status := sh.RunCommand(ctx, step.Command)
-			output := stdout.String() + stderr.String()
+			output := combined.String()
 			sess.TXBytes += int64(len(output))
 			if err := errors.Join(captureErr, h.store.AppendEvent(bg, &store.Event{
 				SID: sess.SID, TS: time.Now().UTC(), Kind: "cmd",

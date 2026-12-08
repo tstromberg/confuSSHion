@@ -38,11 +38,11 @@ var (
 
 	pciDevices = []unixcmd.PCIDevice{
 		{
-			Slot: "0001:00:00.0", Class: "PCI bridge", ClassID: "0604",
+			Slot: "0002:00:00.0", Class: "PCI bridge", ClassID: "0604",
 			Desc: "Broadcom Inc. and subsidiaries BCM2712 PCIe Bridge (rev 21)", ID: "14e4:2712", Driver: "pcieport",
 		},
 		{
-			Slot: "0001:01:00.0", Class: "Ethernet controller", ClassID: "0200",
+			Slot: "0002:01:00.0", Class: "Ethernet controller", ClassID: "0200",
 			Desc: "Raspberry Pi Ltd RP1 PCIe 2.0 South Bridge", ID: "1de4:0001", Driver: "rp1",
 		},
 	}
@@ -51,7 +51,7 @@ var (
 		"[    0.000000] Booting Linux on physical CPU 0x0000000000 [0x414fd0b1]",
 		"[    0.000000] " + kernelBuildLine,
 		"[    0.000000] Machine model: " + hwModel,
-		"[    0.842110] rp1 0001:01:00.0: enabling device (0000 -> 0002)",
+		"[    0.842110] rp1 0002:01:00.0: enabling device (0000 -> 0002)",
 		"[    1.124810] macb 1f00100000.ethernet eth0: Cadence GEM rev 0x00070109 at 0x1f00100000 irq 107 (" + defaultMAC + ")",
 		"[    1.512040] mmc0: new ultra high speed DDR50 SDXC card at address aaaa",
 		"[    1.519210] mmcblk0: mmc0:aaaa SN64G 59.5 GiB",
@@ -519,7 +519,7 @@ func cmdApt(_ context.Context, p *shell.Proc) int {
 			"openssh-server/stable-security,now 1:10.0p1-7+deb13u4 arm64 [installed]\n" +
 			"postgresql-17/stable,now 17.7-0+deb13u1 arm64 [installed]\n" +
 			"raspi-config/stable,now 20261026+2 all [installed]\n" +
-			"raspi-firmware/stable,now 1:1.20260915-1 all [installed]\n" +
+			"raspi-firmware/stable,now 1:1.20261202-1 all [installed]\n" +
 			"raspi-utils/stable,now 20261202-1 arm64 [installed]\n" +
 			"rpi-eeprom/stable,now 28.41-1 all [installed]\n")
 		return 0
@@ -554,6 +554,7 @@ func cmdDpkg(_ context.Context, p *shell.Proc) int {
 		"ii  postgresql-17              17.7-0+deb13u1                arm64        The World's Most Advanced Open Source Relational Database\n" +
 		"ii  python3                    3.13.5-1                      arm64        interactive high-level object-oriented language\n" +
 		"ii  raspi-config               20261026+2                    all          Raspberry Pi configuration tool\n" +
+		"ii  raspi-firmware             1:1.20261202-1                all          Raspberry Pi family GPU firmware and bootloaders\n" +
 		"ii  raspi-utils                20261202-1                    arm64        Raspberry Pi hardware utilities (vcgencmd, pinctrl)\n" +
 		"ii  rpi-eeprom                 28.41-1                       all          Raspberry Pi 4/5 boot EEPROM updater\n")
 	return 0

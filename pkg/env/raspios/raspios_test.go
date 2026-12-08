@@ -60,6 +60,8 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		{"uname -m", "aarch64", 0},
 		{"nproc", "4", 0},
 		{"lscpu", "Cortex-A76", 0},
+		{"lspci", "0002:01:00.0 Ethernet controller: Raspberry Pi Ltd RP1 PCIe 2.0 South Bridge", 0},
+		{"lspci | grep VGA -c", "0\n", 1},
 		{"vcgencmd measure_temp", "temp=46.2'C", 0},
 		{"vcgencmd get_throttled", "throttled=0x0", 0},
 		{"raspi-config nonint get_pi_type", "5", 0},
@@ -68,6 +70,8 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		{"rpi-eeprom-update", "BOOTLOADER: up to date", 0},
 		{"i2cdetect -y 1", "76", 0},
 		{"dpkg --print-architecture", "arm64", 0},
+		{"dpkg -l", "raspi-firmware             1:1.20261202-1", 0},
+		{"apt list", "raspi-firmware/stable,now 1:1.20261202-1 all [installed]", 0},
 		{"cat /proc/device-tree/model", "Raspberry Pi 5 Model B Rev 1.0", 0},
 		{"cat /etc/rpi-issue", "2026-12-05", 0},
 		{"cat /etc/debian_version", "13.8", 0},
@@ -87,6 +91,13 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		if tc.wantOut != "" && !strings.Contains(out.String(), tc.wantOut) {
 			t.Errorf("%q: out=%q, want substring %q", tc.cmd, out.String(), tc.wantOut)
 		}
+	}
+
+	fsys.User, fsys.Group = "root", "root"
+	out.Reset()
+	errBuf.Reset()
+	if rc := sh.RunCommand(t.Context(), "dmesg"); rc != 0 || !strings.Contains(out.String(), "rp1 0002:01:00.0: enabling device") {
+		t.Errorf("root dmesg: rc=%d out=%q err=%q", rc, out.String(), errBuf.String())
 	}
 }
 
