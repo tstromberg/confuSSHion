@@ -285,7 +285,9 @@ func recordWithoutCmd(method string) bool {
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
 		"dokploy-trpc", "boa-probe", "metabase-validate",
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
-		"openwrt-webapi", "vite-glob", "luci-login", "boa-login", "webshell-upload":
+		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
+		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
+		"vite-glob", "luci-login", "boa-login", "webshell-upload":
 		return true
 	default:
 		return false

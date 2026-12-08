@@ -122,6 +122,24 @@ func TestRespond(t *testing.T) {
 	if r, _ := get(t, a, http.MethodGet, "/app/dist/nope.js", ""); r.Status != http.StatusNotFound {
 		t.Errorf("missing asset = %d, want 404", r.Status)
 	}
+	if r, _ := get(t, a, http.MethodGet, "/favicon.ico", ""); r.Status != http.StatusOK || r.Header.Get("Content-Type") != "image/x-icon" {
+		t.Errorf("/favicon.ico = %d %v, want 200 image/x-icon", r.Status, r.Header)
+	}
+	if r, _ := get(t, a, http.MethodOptions, "/", ""); r.Status != http.StatusOK || !strings.Contains(r.Header.Get("Allow"), "OPTIONS") {
+		t.Errorf("OPTIONS / = %d %v, want 200 with Allow", r.Status, r.Header)
+	}
+	for _, probe := range []string{
+		"/.git/config",
+		"/admin/config.php",
+		"/nice%20ports%2C/Tri%6Eity.txt%2ebak",
+		"/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest",
+		"/foo.jsp",
+		"/owa/auth/logon.aspx",
+	} {
+		if r, _ := get(t, a, http.MethodGet, probe, ""); r.Status != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", probe, r.Status)
+		}
+	}
 
 	login, calls := get(t, a, http.MethodPost, "/api/session", `{"username":"admin@example.com","password":"x"}`)
 	if want := []call{{"metabase-login", "admin@example.com", ""}}; login.Status != http.StatusUnauthorized || !slices.Equal(calls, want) {

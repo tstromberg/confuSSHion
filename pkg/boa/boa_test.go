@@ -45,4 +45,12 @@ func TestFormsBehindLogoutBypass(t *testing.T) {
 	if loc := (App{}).Respond(r, []byte(body), nil).Header.Get("Location"); loc != "/syscmd.asp" {
 		t.Errorf("Location = %q", loc)
 	}
+
+	// Auth-bypass probes for login.asp and /index.htm return the login page.
+	for _, target := range []string{"/boaform/adminformLogout//boaform/admin/login.asp", "/index.htm"} {
+		resp := (App{}).Respond(httptest.NewRequest(http.MethodGet, target, http.NoBody), nil, nil)
+		if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "Netlink GPON Home Gateway") {
+			t.Errorf("GET %s = %d %.120q, want 200 login page", target, resp.Status, resp.Body)
+		}
+	}
 }

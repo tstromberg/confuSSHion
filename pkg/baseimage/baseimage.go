@@ -53,6 +53,8 @@ func ForDist(dist string) *Spec {
 	switch dist {
 	case "solaris11":
 		return Solaris11
+	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
+		return DebianAmd64
 	case "debian-riscv", "debian-riscv64", "debianriscv":
 		return DebianRISCV
 	case "haiku", "haiku-x86_64", "haikuos":

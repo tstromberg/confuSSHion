@@ -27,6 +27,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 			return
 		}
+		// Preserve merged-/usr symlinks (e.g. /bin -> usr/bin) from a real Debian rootfs.
+		if existing := nodes[p]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
+			return
+		}
 		var missing []string
 		for cur := p; cur != "/" && nodes[cur] == nil; cur = path.Dir(cur) {
 			missing = append(missing, cur)
@@ -47,6 +51,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			}
 			nodes[d] = &vfs.Node{Mode: fs.ModeDir | m, Owner: o, Group: g, MTime: now, Size: 4096}
 		}
+		if existing := nodes[p]; existing != nil && existing.Mode.IsDir() {
+			if mode != 0 {
+				existing.Mode = fs.ModeDir | mode
+			}
+			if owner != "" {
+				existing.Owner = owner
+			}
+			if group != "" {
+				existing.Group = group
+			}
+		}
 	}
 
 	putFile := func(p, body string, mode fs.FileMode, owner, group string) {
@@ -56,6 +71,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	putSymlink := func(p, target string) {
+		if existing := nodes[p]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
+			return
+		}
 		ensureDir(path.Dir(p), 0o755, "root", "root")
 		nodes[p] = &vfs.Node{
 			Mode:   fs.ModeSymlink | fs.ModePerm,
@@ -79,7 +97,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		}
 	}
 
+	// putBin seeds a synthetic ELF stub only when the binary is not already
+	// present in the mounted official Debian rootfs tarball.
 	putBin := func(p string, size int64) {
+		if nodes[p] != nil {
+			return
+		}
 		ensureDir(path.Dir(p), 0o755, "root", "root")
 		nodes[p] = &vfs.Node{
 			Mode:   0o755,
@@ -200,6 +223,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putBin("/usr/sbin/"+name, 118400)
 	}
 
+	// Populate server package files (GRUB, headers, systemd units, AppArmor, tzdata,
+	// man pages, bash completions, shared libraries) when absent from the base rootfs.
+	seedServerPackages(nodes, elfHdr, now, ensureDir)
+
 	// Device nodes.
 	putDev("/dev/null", fs.ModeDevice|fs.ModeCharDevice|0o666, 1, 3, "root")
 	putDev("/dev/zero", fs.ModeDevice|fs.ModeCharDevice|0o666, 1, 5, "root")
@@ -281,11 +308,18 @@ uucp:x:10:10:uucp:/var/spool/uucp:/usr/sbin/nologin
 proxy:x:13:13:proxy:/bin:/usr/sbin/nologin
 www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
 backup:x:34:34:backup:/var/backups:/usr/sbin/nologin
-messagebus:x:100:106::/nonexistent:/usr/sbin/nologin
-systemd-timesync:x:996:996:systemd Time Synchronization:/:/usr/sbin/nologin
+list:x:38:38:Mailing List Manager:/var/list:/usr/sbin/nologin
+irc:x:39:39:ircd:/run/ircd:/usr/sbin/nologin
 _apt:x:42:65534::/nonexistent:/usr/sbin/nologin
-sshd:x:104:65534::/run/sshd:/usr/sbin/nologin
 nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin
+systemd-network:x:997:997:systemd Network Management:/:/usr/sbin/nologin
+_dhcpcd:x:995:995:DHCP Client Daemon:/var/lib/dhcpcd:/usr/sbin/nologin
+systemd-timesync:x:988:988:systemd Time Synchronization:/:/usr/sbin/nologin
+messagebus:x:987:987::/nonexistent:/usr/sbin/nologin
+sshd:x:985:65534:sshd Privilege Separation:/run/sshd:/usr/sbin/nologin
+polkitd:x:984:984:User for polkitd:/:/usr/sbin/nologin
+_chrony:x:983:983:Chrony daemon:/var/lib/chrony:/usr/sbin/nologin
+alloy:x:981:980:Grafana Alloy:/var/lib/alloy:/usr/sbin/nologin
 ops:x:1000:1000:Operations:/home/ops:/bin/bash
 deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
 `, 0o644, "root", "root")
@@ -297,15 +331,30 @@ sys:x:3:
 adm:x:4:ops
 tty:x:5:
 disk:x:6:
+lp:x:7:
+mail:x:8:
+news:x:9:
+uucp:x:10:
+man:x:12:
+proxy:x:13:
 sudo:x:27:ops
 www-data:x:33:
 backup:x:34:
+list:x:38:
+irc:x:39:
 shadow:x:42:
-crontab:x:102:
-messagebus:x:106:
 video:x:44:ops
-render:x:992:ops
+games:x:60:
+crontab:x:102:
+alloy:x:980:
+_chrony:x:983:
+polkitd:x:984:
+messagebus:x:987:
+systemd-timesync:x:988:
 kvm:x:991:ops
+render:x:992:ops
+_dhcpcd:x:995:
+systemd-network:x:997:
 systemd-journal:x:999:ops
 nogroup:x:65534:
 ops:x:1000:
@@ -532,7 +581,8 @@ df -h / /var /srv /backup/rsync
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444, "root", "root")
 	putFile("/proc/cmdline", "BOOT_IMAGE=/boot/vmlinuz-7.2.12+deb14-amd64 root=UUID=588e5ae2-3579-4a0b-911b-11440187dcf3 ro quiet\n", 0o444, "root", "root")
 	upSec := max(time.Since(e.BootTime).Seconds(), 120.0)
-	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSec, upSec*float64(cpuThreads)*0.68), 0o444, "root", "root")
+	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSec, upSec*float64(cpuThreads)*0.45), 0o444, "root", "root")
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, float64(cpuThreads)*0.45)
 	putFile("/proc/loadavg", "12.33 13.36 14.32 13/778 1631291\n", 0o444, "root", "root")
 	putFile("/proc/mounts", `sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
 proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
@@ -601,8 +651,146 @@ backup/rsync/galadriel /backup/rsync/galadriel zfs rw,noatime,xattr,noacl,casese
 		ListenTCP: []linuxfs.ListenSocket{
 			{Addr: "0.0.0.0", Port: 22, UID: 0},
 			{Addr: "127.0.0.1", Port: 9811, UID: 0},
-			{Addr: "127.0.0.1", Port: 12346, UID: 0},
+			{Addr: "127.0.0.1", Port: 12346, UID: 981},
 			{Addr: "0.0.0.0", Port: 9633, UID: 0},
+		},
+		TCPConns: []linuxfs.TCPConn{
+			{LocalAddr: e.Config.IPv4, LocalPort: 22, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.5"), RemotePort: 52418, UID: 0},
+			{LocalAddr: e.Config.IPv4, LocalPort: 8888, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.2"), RemotePort: 41892, UID: 0},
+			{LocalAddr: e.Config.IPv4, LocalPort: 37702, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.2"), RemotePort: 9090, UID: 981},
+			{LocalAddr: e.Config.IPv4, LocalPort: 38342, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.10"), RemotePort: 8081, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 50760, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.10"), RemotePort: 8081, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 50762, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.10"), RemotePort: 8081, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 56620, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.10"), RemotePort: 8081, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 60696, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.10"), RemotePort: 8081, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 35058, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.149"), RemotePort: 9000, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 35628, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.149"), RemotePort: 9000, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 54014, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.149"), RemotePort: 9000, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 47974, RemoteAddr: env.SubnetJumpIP(e.Config.IPv4, "10.9.8.149"), RemotePort: 22, UID: 1000},
+			{LocalAddr: "127.0.0.1", LocalPort: 51890, RemoteAddr: "127.0.0.1", RemotePort: 9633, UID: 981},
+			{LocalAddr: "127.0.0.1", LocalPort: 9633, RemoteAddr: "127.0.0.1", RemotePort: 51890, UID: 0},
+			{LocalAddr: "127.0.0.1", LocalPort: 44120, RemoteAddr: "127.0.0.1", RemotePort: 9811, UID: 981},
+			{LocalAddr: "127.0.0.1", LocalPort: 9811, RemoteAddr: "127.0.0.1", RemotePort: 44120, UID: 0},
+			{LocalAddr: e.Config.IPv4, LocalPort: 53450, RemoteAddr: "140.82.113.10", RemotePort: 443, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 53462, RemoteAddr: "140.82.113.10", RemotePort: 443, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 41274, RemoteAddr: "185.199.108.133", RemotePort: 443, UID: 1000},
+			{LocalAddr: e.Config.IPv4, LocalPort: 35574, RemoteAddr: "151.101.66.132", RemotePort: 443, UID: 0},
+		},
+		Procs: []linuxfs.ProcEntry{
+			{
+				PID: 598, PPID: 1, Comm: "systemd-journal",
+				Cmdline: "/usr/lib/systemd/systemd-journald\x00",
+				Exe:     "/usr/lib/systemd/systemd-journald",
+				Cgroup:  "0::/system.slice/systemd-journald.service",
+				VMSize:  414452, VMRSS: 300304,
+			},
+			{
+				PID: 618, PPID: 1, Comm: "systemd-udevd",
+				Cmdline: "/usr/lib/systemd/systemd-udevd\x00",
+				Exe:     "/usr/lib/systemd/systemd-udevd",
+				Cgroup:  "0::/system.slice/systemd-udevd.service",
+				VMSize:  39224, VMRSS: 8356,
+			},
+			{
+				PID: 620, PPID: 1, Comm: "systemd-userdbd",
+				Cmdline: "/usr/lib/systemd/systemd-userdbd\x00",
+				Exe:     "/usr/lib/systemd/systemd-userdbd",
+				Cgroup:  "0::/system.slice/systemd-userdbd.service",
+				VMSize:  9848, VMRSS: 5576,
+			},
+			{
+				PID: 742, PPID: 1, UID: 988, GID: 988, Comm: "systemd-timesyn",
+				Cmdline: "/usr/lib/systemd/systemd-timesyncd\x00",
+				Exe:     "/usr/lib/systemd/systemd-timesyncd",
+				Cgroup:  "0::/system.slice/systemd-timesyncd.service",
+				VMSize:  91240, VMRSS: 6420,
+			},
+			{
+				PID: 1089, PPID: 1, Comm: "cron",
+				Cmdline: "/usr/sbin/cron\x00-f\x00",
+				Exe:     "/usr/sbin/cron",
+				Cgroup:  "0::/system.slice/cron.service",
+				VMSize:  6920, VMRSS: 4200,
+			},
+			{
+				PID: 1090, PPID: 1, UID: 987, GID: 987, Comm: "dbus-daemon",
+				Cmdline: "/usr/bin/dbus-daemon\x00--system\x00--address=systemd:\x00--nofork\x00" +
+					"--nopidfile\x00--systemd-activation\x00--syslog-only\x00",
+				Exe:    "/usr/bin/dbus-daemon",
+				Cgroup: "0::/system.slice/dbus.service",
+				VMSize: 8956, VMRSS: 3856,
+			},
+			{
+				PID: 1095, PPID: 1, Comm: "systemd-logind",
+				Cmdline: "/usr/lib/systemd/systemd-logind\x00",
+				Exe:     "/usr/lib/systemd/systemd-logind",
+				Cgroup:  "0::/system.slice/systemd-logind.service",
+				VMSize:  11768, VMRSS: 7156,
+			},
+			{
+				PID: 1104, PPID: 1, Comm: "zed",
+				Cmdline: "/usr/sbin/zed\x00-F\x00",
+				Exe:     "/usr/sbin/zed",
+				Cgroup:  "0::/system.slice/zfs-zed.service",
+				VMSize:  244092, VMRSS: 3540,
+			},
+			{
+				PID: 1122, PPID: 1, Comm: "smartd",
+				Cmdline: "/usr/sbin/smartd\x00-n\x00-q\x00never\x00",
+				Exe:     "/usr/sbin/smartd",
+				Cgroup:  "0::/system.slice/smartmontools.service",
+				VMSize:  14220, VMRSS: 4880,
+			},
+			{
+				PID: 1276, PPID: 1, Comm: "sshd",
+				Cmdline: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups\x00",
+				Exe:     "/usr/sbin/sshd",
+				Cgroup:  "0::/system.slice/ssh.service",
+				VMSize:  18420, VMRSS: 9640,
+			},
+			{
+				PID: 1301, PPID: 1, Comm: "agetty",
+				Cmdline: "/sbin/agetty\x00-o\x00-- \\u\x00--noreset\x00--noclear\x00-\x00linux\x00",
+				Exe:     "/usr/sbin/agetty",
+				Cgroup:  "0::/system.slice/system-getty.slice/getty@tty1.service",
+				VMSize:  5820, VMRSS: 2140,
+			},
+			{
+				PID: 1320, PPID: 1, Comm: "systemd-hostnam",
+				Cmdline: "/usr/lib/systemd/systemd-hostnamed\x00",
+				Exe:     "/usr/lib/systemd/systemd-hostnamed",
+				Cgroup:  "0::/system.slice/systemd-hostnamed.service",
+				VMSize:  9420, VMRSS: 4820,
+			},
+			{
+				PID: 1487, PPID: 1, UID: 995, GID: 995, Comm: "dhcpcd",
+				Cmdline: "dhcpcd: enp8s0 [ip4] [ip6]\x00",
+				Exe:     "/usr/sbin/dhcpcd",
+				Cgroup:  "0::/system.slice/dhcpcd.service",
+				VMSize:  5120, VMRSS: 2640,
+			},
+			{
+				PID: 8350, PPID: 1, Comm: "zrepl",
+				Cmdline: "/usr/sbin/zrepl\x00daemon\x00",
+				Exe:     "/usr/sbin/zrepl",
+				Cgroup:  "0::/system.slice/zrepl.service",
+				VMSize:  1298420, VMRSS: 64820,
+			},
+			{
+				PID: 17967, PPID: 1, Comm: "smartctl_export",
+				Cmdline: "/usr/local/bin/smartctl_exporter\x00--web.listen-address=:9633\x00",
+				Exe:     "/usr/local/bin/smartctl_exporter",
+				Cgroup:  "0::/system.slice/smartctl_exporter.service",
+				VMSize:  1244800, VMRSS: 28410,
+			},
+			{
+				PID: 18494, PPID: 1, UID: 981, GID: 980, Comm: "alloy",
+				Cmdline: "/usr/bin/alloy\x00run\x00--server.http.listen-addr=127.0.0.1:12346\x00" +
+					"/etc/alloy/config.alloy\x00",
+				Exe:    "/usr/bin/alloy",
+				Cgroup: "0::/system.slice/host-alloy.service",
+				VMSize: 2148200, VMRSS: 182440,
+			},
 		},
 		BlockDevices: []linuxfs.BlockDevice{
 			{Name: "nvme0n1", Model: "WD_BLACK SN850X 4000GB", Size: 7814037168, Rotational: 0},

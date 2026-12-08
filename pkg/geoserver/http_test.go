@@ -57,6 +57,12 @@ func TestRequests(t *testing.T) {
 	// Local requests return the same emulation with no runner.
 	a.Respond(httptest.NewRequest(http.MethodGet, "/geoserver/wfs?request=GetFeature&propertyName="+url.QueryEscape(expr), http.NoBody), nil, nil)
 
+	// Standalone root redirects scanners to /geoserver/web/.
+	root := a.Respond(httptest.NewRequest(http.MethodGet, "/", http.NoBody), nil, nil)
+	if root.Status != http.StatusFound || root.Header.Get("Location") != "/geoserver/web/" {
+		t.Errorf("GET / = status %d Location=%q, want 302 -> /geoserver/web/", root.Status, root.Header.Get("Location"))
+	}
+
 	// Unmatched paths return Jetty 9.4's standard HTML 404 page.
 	nf := a.Respond(httptest.NewRequest(http.MethodPost, "/onvif/device_service", http.NoBody), nil, nil)
 	if nf.Status != http.StatusNotFound ||

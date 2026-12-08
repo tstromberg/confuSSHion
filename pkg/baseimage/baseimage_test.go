@@ -347,6 +347,11 @@ func TestForDistAndConverterOpenEulerLoongArch(t *testing.T) {
 }
 
 func TestForDistAndConvertersOpenSUSEAndAlmaLinux(t *testing.T) {
+	for _, alias := range []string{"debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf"} {
+		if got := ForDist(alias); got != DebianAmd64 {
+			t.Fatalf("ForDist(%q) = %v, want DebianAmd64", alias, got)
+		}
+	}
 	for _, alias := range []string{"opensuse-leap", "opensuse", "suse", "leap"} {
 		if got := ForDist(alias); got != OpenSUSELeap {
 			t.Fatalf("ForDist(%q) = %v, want OpenSUSELeap", alias, got)

@@ -2,10 +2,15 @@ package debianamd64_test
 
 import (
 	"bytes"
+	"context"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/debianamd64"
+	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -258,4 +263,107 @@ func TestGandalfAuditCommands(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGandalfAntiHoneypotProbeSuite(t *testing.T) {
+	e, err := debianamd64.New(nil, debianamd64.Config{})
+	if err != nil {
+		t.Fatalf("debianamd64.New: %v", err)
+	}
+
+	runStrict := func(cmd string) (string, int) {
+		t.Helper()
+		over := vfs.NewOverlay(nil)
+		fsys := &vfs.FS{Base: e.Base, Over: over, User: "ops", Group: "ops"}
+		var outBuf, errBuf bytes.Buffer
+		sh := shell.New(fsys, 1200, "/home/ops", e.InitialEnv("ops"))
+		sh.Cmds = e.Commands()
+		sh.Stdout = &outBuf
+		sh.Stderr = &errBuf
+		sh.Bash = e.Bash()
+		sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+			t.Errorf("unexpected LLM delegation for %q (args=%v)", p.Path, p.Args)
+			return 127
+		}
+		code := sh.RunCommand(t.Context(), cmd)
+		return strings.TrimSpace(outBuf.String()), code
+	}
+
+	mustInt := func(cmd string, minVal int) int {
+		t.Helper()
+		out, code := runStrict(cmd)
+		if code != 0 {
+			t.Fatalf("%q: exit=%d out=%q", cmd, code, out)
+		}
+		n, convErr := strconv.Atoi(out)
+		if convErr != nil {
+			t.Fatalf("%q: non-integer output %q: %v", cmd, out, convErr)
+		}
+		if n < minVal {
+			t.Errorf("%q = %d, want >= %d", cmd, n, minVal)
+		}
+		return n
+	}
+
+	mustInt(`ls /proc | wc -l`, 450)
+	mustInt(`ls /proc 2>/dev/null | grep -E '^[0-9]+$' | wc -l`, 400)
+	mustInt(`wc -l /proc/net/tcp 2>/dev/null | awk '{print $1}'`, 20)
+	if n := mustInt(`cat /etc/passwd 2>/dev/null | wc -l`, 28); n != 28 {
+		t.Errorf("/etc/passwd lines = %d, want 28", n)
+	}
+
+	if out, code := runStrict(`awk 'NR>2 {c++} END {print c+0}' /proc/net/dev 2>/dev/null`); code != 0 || out != "3" {
+		t.Errorf("awk /proc/net/dev = (%q, exit=%d), want (\"3\", 0)", out, code)
+	}
+
+	out1, code1 := runStrict(`cat /proc/uptime 2>/dev/null`)
+	time.Sleep(25 * time.Millisecond)
+	out2, code2 := runStrict(`cat /proc/uptime 2>/dev/null`)
+	if code1 != 0 || code2 != 0 || out1 == out2 {
+		t.Errorf("/proc/uptime did not advance across reads: first=%q (%d) second=%q (%d)", out1, code1, out2, code2)
+	}
+	if fields := strings.Fields(out2); len(fields) != 2 {
+		t.Errorf("/proc/uptime malformed: %q", out2)
+	} else {
+		upFloat, err := strconv.ParseFloat(fields[0], 64)
+		wantDays := int(upFloat) / 86400
+		if err != nil || wantDays < 9 {
+			t.Errorf("/proc/uptime seconds = %q (err=%v)", fields[0], err)
+		}
+		if upCmd, code := runStrict(`uptime`); code != 0 || !strings.Contains(upCmd, strconv.Itoa(wantDays)+" days") {
+			t.Errorf("uptime %q disagrees with /proc/uptime %q (code=%d)", upCmd, out2, code)
+		}
+	}
+
+	// Verify find -xdev stays on / and does not descend into /proc or /sys.
+	if out, code := runStrict(`find / -maxdepth 3 -xdev -type f 2>/dev/null | grep -c '^/proc/'`); code != 1 || out != "0" {
+		t.Errorf("find -xdev descended into /proc: out=%q code=%d", out, code)
+	}
+}
+
+func TestRealDebianAmd64BaseImage(t *testing.T) {
+	mountsPath := os.Getenv("CONFUSSHION_DEBIAN_AMD64_BASE")
+	if mountsPath == "" {
+		t.Skip("set CONFUSSHION_DEBIAN_AMD64_BASE to test against real Debian 14 forky amd64 base.mounts")
+	}
+	tree, err := mount.Load(mountsPath)
+	if err != nil {
+		t.Fatalf("mount.Load(%s): %v", mountsPath, err)
+	}
+	defer tree.Close() //nolint:errcheck // test cleanup
+
+	e, err := debianamd64.New(tree.Nodes, debianamd64.Config{})
+	if err != nil {
+		t.Fatalf("debianamd64.New: %v", err)
+	}
+
+	out, errOut, code := runAs(t, e, "ops", `find / -maxdepth 4 -xdev -type f 2>/dev/null | wc -l`)
+	if code != 0 {
+		t.Fatalf("find -xdev failed: code=%d stderr=%q", code, errOut)
+	}
+	n, convErr := strconv.Atoi(strings.TrimSpace(out))
+	if convErr != nil || n < 2000 {
+		t.Fatalf("real Debian 14 find -maxdepth 4 -xdev file count = %q (err=%v), want >= 2000", out, convErr)
+	}
+	t.Logf("real Debian 14 forky amd64 find / -maxdepth 4 -xdev -type f = %d", n)
 }

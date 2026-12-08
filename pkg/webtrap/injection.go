@@ -171,6 +171,11 @@ var (
 	// Java's Runtime.exec, Python's subprocess, or a JSON Cmd spells it.
 	shellArgs = regexp.MustCompile(`"(?:/bin/)?(?:ba)?sh"\s*,\s*"-c"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 
+	// winShellArgs matches Windows cmd /c invocations in JSP/ASPX/C# shells,
+	// both two-argument Process.Start("cmd.exe", "/c ...") and three-argument
+	// Runtime.exec(new String[]{"cmd", "/c", "..."}).
+	winShellArgs = regexp.MustCompile(`(?i)"cmd(?:\.exe)?"\s*,\s*"(?:/c"\s*,\s*"|/c\s+)((?:[^"\\]|\\.)*)"`)
+
 	// unquote decodes the escapes of the string literals above that matter
 	// to a command.
 	unquote = strings.NewReplacer(`\"`, `"`, `\\`, `\`)
@@ -233,7 +238,31 @@ func requestValues(r *http.Request, body []byte) []string {
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 		return append(vals, formValues(string(body))...)
 	}
-	return append(vals, string(body))
+	s := string(body)
+	if r.Header.Get("Content-Type") == "" && looksLikeFormBody(s) {
+		vals = append(vals, formValues(s)...)
+	}
+	return append(vals, s)
+}
+
+// looksLikeFormBody reports whether a body sent without Content-Type looks
+// like key=value&... form pairs (as Mozi's GPON exploit sends).
+func looksLikeFormBody(s string) bool {
+	if s == "" || strings.HasPrefix(strings.TrimSpace(s), "<") || strings.ContainsAny(s, "\r\n") {
+		return false
+	}
+	k, v, ok := strings.Cut(s, "=")
+	if !ok || k == "" || v == "" || len(k) > 64 {
+		return false
+	}
+	for i := range len(k) {
+		ch := k[i]
+		isWord := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !isWord && ch != '_' && ch != '-' && ch != '.' && ch != '[' && ch != ']' {
+			return false
+		}
+	}
+	return true
 }
 
 // formValues returns the values of a query string or form body. Unlike
@@ -291,6 +320,14 @@ func commandsIn(v string) []string {
 	var cmds []string
 	for _, c := range found {
 		if c = strings.TrimSpace(c); dropper.MatchString(c) {
+			cmds = append(cmds, c)
+		}
+	}
+	if len(cmds) > 0 {
+		return cmds
+	}
+	for _, m := range winShellArgs.FindAllStringSubmatch(v, -1) {
+		if c := strings.TrimSpace(unquote.Replace(m[1])); dropper.MatchString(c) {
 			cmds = append(cmds, c)
 		}
 	}

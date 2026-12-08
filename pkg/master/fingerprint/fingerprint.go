@@ -24,8 +24,9 @@ var (
 	chpasswdRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)[A-Za-z0-9_.-]+:([^'"|\s]+)(['"]?\s*\|\s*(?:sudo\s+)?chpasswd)`)
 	passwdInRe = regexp.MustCompile(`(?i)((?:echo|printf)\s+(?:-[en]+\s+)?['"]?)([^'"|\n]+)(['"]?\s*\|\s*(?:sudo\s+)?passwd)`)
 	sshKeyRe   = regexp.MustCompile(`\b(ssh-(?:rsa|dss|ed25519)|ecdsa-sha2-(?:nistp256|nistp384|nistp521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+AAA[A-Za-z0-9+/=]{12,}`)
-	uuidRe     = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-	spaceRe    = regexp.MustCompile(`\s+`)
+	uuidRe         = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	hexEscapeRunRe = regexp.MustCompile(`(?:\\x[0-9a-fA-F]{2}){3,}`)
+	spaceRe        = regexp.MustCompile(`\s+`)
 )
 
 // Result holds deterministic behavioral fingerprints extracted from a session.
@@ -144,6 +145,7 @@ func canonicalizeLineForUsers(line string, users []string) string {
 	s = tmpFileRe.ReplaceAllString(s, "/tmp/<TMPFILE>")
 	s = ipv4Re.ReplaceAllString(s, "<IP>")
 	s = replaceUUIDs(s)
+	s = hexEscapeRunRe.ReplaceAllString(s, "<HEX>")
 	s = replaceHexAndNumTokens(s)
 	for _, user := range users {
 		s = scrubSessionUser(s, user)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/leftovers"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -23,9 +24,17 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		mergeBaselineHeaders(&resp, tls)
 		return resp
 	}
+	if resp, ok := aiapi.Respond(r, body, a.User, run); ok {
+		mergeBaselineHeaders(&resp, tls)
+		return resp
+	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
+	case r.Method == http.MethodOptions:
+		resp := webapp.Response{Status: http.StatusOK, Header: headers("text/plain;charset=utf-8", tls)}
+		resp.Header.Set("Allow", "GET, HEAD, POST, OPTIONS")
+		return resp
 	case p == "/api/geojson" && get:
 		return a.geoJSON(r, run, tls)
 	case p == "/api/health" && get:
@@ -37,13 +46,36 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return login(body, run, tls)
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return textResponse(http.StatusUnauthorized, "Unauthenticated", tls)
+	case p == "/favicon.ico" && get:
+		return asset("/app/assets/img/favicon.ico", tls)
 	case strings.HasPrefix(p, "/app/") && get:
 		return asset(p, tls)
-	case !get:
+	case !get || isNonSPARoute(p):
 		return textResponse(http.StatusNotFound, "Not found.", tls)
 	default: // Unmatched GETs serve the SPA.
 		return webapp.Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8", tls), Body: a.index()}
 	}
+}
+
+// nonSPAExtensions are static or server-side file extensions that Metabase's
+// SPA router should not answer with 200 index.html.
+var nonSPAExtensions = map[string]bool{
+	".7z": true, ".asp": true, ".aspx": true, ".bak": true, ".cfg": true,
+	".cgi": true, ".conf": true, ".css": true, ".dat": true, ".env": true,
+	".exe": true, ".gz": true, ".htm": true, ".html": true, ".ico": true,
+	".ini": true, ".js": true, ".json": true, ".jsp": true, ".jspx": true,
+	".key": true, ".log": true, ".map": true, ".msi": true, ".old": true,
+	".pem": true, ".php": true, ".pl": true, ".py": true, ".rar": true,
+	".rb": true, ".sh": true, ".sql": true, ".tar": true, ".txt": true,
+	".xml": true, ".zip": true,
+}
+
+func isNonSPARoute(p string) bool {
+	if strings.Contains(p, "/.") {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(path.Base(p)))
+	return ext != "" && nonSPAExtensions[ext]
 }
 
 // geoJSON uses a closed set of canned responses. The URL is only a lookup

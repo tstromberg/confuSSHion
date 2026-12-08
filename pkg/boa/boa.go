@@ -69,11 +69,11 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		resp.Header["Location"] = []string{"/admin/index.asp"}
 		resp.Header["Set-Cookie"] = []string{"SESSIONID=gpon_8a3f19c20e4d; Path=/"}
 		return resp
-	case "/", "/index.html", "/index.asp", "/admin/login.asp":
+	case "/", "/index.html", "/index.htm", "/index.asp", "/admin/login.asp", "/boaform/login.asp":
 		return page(http.StatusOK, netlinkLoginHTML)
-	case "/admin/index.asp", "/admin/ping.asp", "/diag_ping.asp":
+	case "/admin/index.asp", "/admin/ping.asp", "/diag_ping.asp", "/boaform/index.asp", "/boaform/ping.asp":
 		return page(http.StatusOK, netlinkPingHTML)
-	case "/syscmd.asp", "/admin/syscmd.asp":
+	case "/syscmd.asp", "/admin/syscmd.asp", "/boaform/syscmd.asp":
 		return page(http.StatusOK, netlinkSysCmdHTML)
 	default:
 	}

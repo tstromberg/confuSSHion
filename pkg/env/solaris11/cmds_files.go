@@ -1292,15 +1292,17 @@ func cmdLn(_ context.Context, p *shell.Proc) int {
 }
 
 type findOpts struct {
-	nameRe   *regexp.Regexp
-	fileType byte
-	maxDepth int
-	minDepth int
-	permMode fs.FileMode
-	permAny  bool
-	permSet  bool
-	empty    bool
-	print0   bool
+	nameRe      *regexp.Regexp
+	mountPoints map[string]bool
+	fileType    byte
+	maxDepth    int
+	minDepth    int
+	permMode    fs.FileMode
+	permAny     bool
+	permSet     bool
+	empty       bool
+	print0      bool
+	xdev        bool
 }
 
 func cmdFind(_ context.Context, p *shell.Proc) int {
@@ -1364,8 +1366,13 @@ func cmdFind(_ context.Context, p *shell.Proc) int {
 			opts.empty = true
 		case "-print0":
 			opts.print0 = true
+		case "-xdev", "-mount":
+			opts.xdev = true
 		default: // -print and unsupported predicates
 		}
+	}
+	if opts.xdev {
+		opts.mountPoints = readFindMountPoints(p.Sh.FS)
 	}
 
 	status := 0
@@ -1381,6 +1388,24 @@ func cmdFind(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
+func readFindMountPoints(fsys *vfs.FS) map[string]bool {
+	mounts := make(map[string]bool)
+	if raw, err := fsys.ReadFile("/proc/mounts"); err == nil {
+		for line := range strings.Lines(string(raw)) {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && strings.HasPrefix(fields[1], "/") {
+				mounts[path.Clean(fields[1])] = true
+			}
+		}
+	}
+	if len(mounts) == 0 {
+		for _, m := range []string{"/proc", "/sys", "/dev", "/run"} {
+			mounts[m] = true
+		}
+	}
+	return mounts
+}
+
 func walkFind(p *shell.Proc, display, abs string, depth int, opts *findOpts) {
 	node, err := p.Sh.FS.Lstat(abs)
 	if err != nil {
@@ -1394,6 +1419,11 @@ func walkFind(p *shell.Proc, display, abs string, depth int, opts *findOpts) {
 		}
 	}
 	if !node.Mode.IsDir() || (opts.maxDepth >= 0 && depth >= opts.maxDepth) {
+		return
+	}
+	// GNU find -xdev outputs the mountpoint directory itself (if matching),
+	// then does not descend into a different filesystem.
+	if opts.xdev && depth > 0 && opts.mountPoints[abs] {
 		return
 	}
 	names, err := p.Sh.FS.ReadDir(abs)

@@ -74,9 +74,43 @@ func TestCmdAwkAuditPatterns(t *testing.T) {
 			wantOut: "up 27\n",
 		},
 		{
-			name:      "BEGIN block still delegates",
-			args:      []string{"awk", `BEGIN {print "hi"}`},
-			stdin:     "",
+			name:    "BEGIN block executes natively",
+			args:    []string{"awk", `BEGIN {print "hi"}`},
+			stdin:   "",
+			wantOut: "hi\n",
+		},
+		{
+			name: "proc net dev interface counter with END",
+			args: []string{"awk", `NR>2 {c++} END {print c+0}`},
+			stdin: "Inter-|   Receive |  Transmit\n" +
+				" face |bytes packets|bytes packets\n" +
+				"    lo: 482910 4120 482910 4120\n" +
+				"enp3s0: 0 0 0 0\n" +
+				"enp8s0: 54732057379494 60013220810 411746898766 490174879\n",
+			wantOut: "3\n",
+		},
+		{
+			name:    "empty input counter prints 0 via c+0",
+			args:    []string{"awk", `NR>2 {c++} END {print c+0}`},
+			stdin:   "",
+			wantOut: "0\n",
+		},
+		{
+			name:    "sum accumulator with += and END",
+			args:    []string{"awk", `{s+=$1} END {print s+0}`},
+			stdin:   "10\n20\n12\n",
+			wantOut: "42\n",
+		},
+		{
+			name:    "BEGIN sets FS",
+			args:    []string{"awk", `BEGIN {FS=":"} {print $1}`},
+			stdin:   "root:x:0:0\nops:x:1000:1000\n",
+			wantOut: "root\nops\n",
+		},
+		{
+			name:      "unsupported for-loop still delegates",
+			args:      []string{"awk", `{for (i=1; i<=NF; i++) print $i}`},
+			stdin:     "a b\n",
 			wantDeleg: true,
 		},
 	}

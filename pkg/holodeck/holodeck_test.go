@@ -755,10 +755,14 @@ func TestAccountProvisioningDoesNotCaptureSamplesAndUpdatesLastLogin(t *testing.
 		t.Fatalf("expected enable not to be a built-in user")
 	}
 
-	// First login dynamically provisions /etc/passwd, /etc/group, /etc/shadow without triggering sample capture.
+	// First login dynamically provisions /etc/passwd, /etc/group, /etc/shadow, and home dotfiles without triggering sample capture.
 	prov1, home1 := ensureSessionAccount(ubEnv.Base, ov, ubEnv, usr, known)
 	if len(sampleWrites) != 0 {
 		t.Fatalf("ensureSessionAccount triggered sample writes: %v", sampleWrites)
+	}
+	histFS := &vfs.FS{Base: ubEnv.Base, Over: ov, User: prov1.Name, Group: prov1.Group}
+	if hist, err := histFS.ReadFile(home1 + "/.bash_history"); err != nil || strings.Count(string(hist), "\n") < 20 {
+		t.Fatalf("expected lived-in ~/.bash_history for %s: err=%v lines=%d", prov1.Name, err, strings.Count(string(hist), "\n"))
 	}
 
 	// Simulate login #1 running "sh" and completing (clearing activeCmd).

@@ -100,7 +100,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		cfg.Gateway = defaultGateway
 	}
 
-	boot := time.Now().UTC().Add(-(9*24*time.Hour + 20*time.Hour + 47*time.Minute))
+	boot := time.Now().UTC().Add(-(9*24*time.Hour + 20*time.Hour + 47*time.Minute + 17*time.Second + 370*time.Millisecond))
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,

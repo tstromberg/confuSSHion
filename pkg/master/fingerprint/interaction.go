@@ -9,12 +9,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
-// Interaction returns the SHA-256 of what a session did: its protocol and,
-// in order of first appearance, each distinct thing it sent, with volatile
-// literals removed as CanonicalizeLine does. Credentials, source address,
-// client banner, timing, and the honeypot's replies play no part, so the same
-// attack replayed hashes the same. A line repeated, as when one login's
-// script is retried by the next, counts once.
+// Interaction returns the SHA-256 of what a session did: its protocol and the
+// sorted set of distinct canonicalized inputs it sent, with volatile literals
+// removed as CanonicalizeLine does. Credentials, source address, client banner,
+// timing, concurrent exec arrival order, and the honeypot's replies play no
+// part, so the same attack replayed hashes the same. A line repeated, as when
+// one login's script is retried by the next, counts once.
 func Interaction(bundle *ingest.SessionBundle) string {
 	proto, _, _ := strings.Cut(bundle.AuthMethod, "/")
 	switch proto {
@@ -68,9 +68,9 @@ func Interaction(bundle *ingest.SessionBundle) string {
 		for i := range bundle.Samples {
 			lines = append(lines, strings.ToLower(bundle.Samples[i].SHA256))
 		}
-		slices.Sort(lines)
-		lines = slices.Compact(lines)
 	}
+	slices.Sort(lines)
+	lines = slices.Compact(lines)
 	sum := sha256.Sum256([]byte(proto + "\n" + strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])
 }

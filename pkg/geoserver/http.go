@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -65,7 +66,15 @@ func jettyNotFound(reqPath string) webapp.Response {
 // and the map-preview page used by scanners to discover a feature type.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	p := path.Clean(r.URL.Path)
+	if p == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		resp := response(http.StatusFound, "text/plain", "")
+		resp.Header.Set("Location", "/geoserver/web/")
+		return resp
+	}
 	if p != "/geoserver" && !strings.HasPrefix(p, "/geoserver/") {
+		if resp, ok := aiapi.Respond(r, body, a.User, run); ok {
+			return resp
+		}
 		return jettyNotFound(r.URL.Path)
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost {

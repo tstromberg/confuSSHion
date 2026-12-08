@@ -72,6 +72,10 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 				"var softVersion=\"V4.02.R11.00000117.12001.130600\";\n"+
 				"var hardVersion=\"HI3520DV300\";\n"+
 				"var webVersion=\"2.1.7.14\";\n")
+	case "/SDK/webLanguage":
+		if r.Method == http.MethodPut || r.Method == http.MethodPost {
+			return sdkWebLanguage(body, run)
+		}
 	default:
 	}
 
@@ -104,6 +108,61 @@ func textPage(status int, body string) webapp.Response {
 		"Server":       {serverHeader},
 		"Content-Type": {"text/plain; charset=utf-8"},
 	}}
+}
+
+// sdkWebLanguage simulates Hikvision's PUT /SDK/webLanguage (CVE-2021-36260),
+// running any shell substitution embedded in <language>...</language> as root.
+func sdkWebLanguage(body []byte, run webapp.Runner) webapp.Response {
+	cmd := extractLanguageCommand(string(body))
+	if run != nil {
+		run("hikvision-weblanguage", "root", cmd)
+	}
+	return webapp.Response{
+		Status: http.StatusOK,
+		Body: []byte(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+			`<ResponseStatus version="2.0" xmlns="http://www.hikvision.com/ver20/XMLSchema">` + "\n" +
+			`<requestURL>/SDK/webLanguage</requestURL>` + "\n" +
+			`<statusCode>1</statusCode>` + "\n" +
+			`<statusString>OK</statusString>` + "\n" +
+			`<subStatusCode>ok</subStatusCode>` + "\n" +
+			`</ResponseStatus>` + "\n"),
+		Header: http.Header{
+			"Server":       {serverHeader},
+			"Content-Type": {"application/xml; charset=utf-8"},
+		},
+	}
+}
+
+func extractLanguageCommand(s string) string {
+	lower := strings.ToLower(s)
+	start := strings.Index(lower, "<language>")
+	if start >= 0 {
+		s = s[start+len("<language>"):]
+		if end := strings.Index(strings.ToLower(s), "</language>"); end >= 0 {
+			s = s[:end]
+		}
+	}
+	if i := strings.Index(s, "$("); i >= 0 {
+		depth := 0
+		for j := i + 1; j < len(s); j++ {
+			switch s[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return strings.TrimSpace(s[i+2 : j])
+				}
+			default:
+			}
+		}
+	}
+	if _, after, ok := strings.Cut(s, "`"); ok {
+		if inner, _, closed := strings.Cut(after, "`"); closed {
+			return strings.TrimSpace(inner)
+		}
+	}
+	return ""
 }
 
 func jsonPage(status int, body string) webapp.Response {

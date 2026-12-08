@@ -28,6 +28,12 @@ func TestInteraction(t *testing.T) {
 			ssh("root", "1.2.3.4", "echo check_32a61a75784a8cdb635942ed578c376f_top_status"),
 			ssh("root", "5.6.7.8", "echo check_9f10b8e4c2a177630d15fe9a01234567_top_status"),
 		},
+		{
+			"escaped hex echo canaries",
+			ssh("admin", "1.2.3.4", `>/tmp/.x&&cd /tmp;/bin/busybox echo -e '\x4c\x4f\x4b\x43\x44\x5a'`),
+			ssh("root", "5.6.7.8", `>/tmp/.x&&cd /tmp;/bin/busybox echo -e '\x59\x4f\x51\x4d\x44\x45'`),
+		},
+		{"concurrent exec reorder", ssh("root", "1.2.3.4", "uname -a", "cat /proc/uptime", "free -m"), ssh("db", "5.6.7.8", "free -m", "uname -a", "cat /proc/uptime")},
 		{"retried script", ssh("root", "", "id", "uname -a"), ssh("root", "", "id", "uname -a", "id", "uname -a")},
 		{"empty logins", ssh("root", "1.1.1.1"), ssh("pi", "2.2.2.2")},
 		{
@@ -46,7 +52,6 @@ func TestInteraction(t *testing.T) {
 		a, b *ingest.SessionBundle
 	}{
 		{"commands", ssh("root", "", "id"), ssh("root", "", "whoami")},
-		{"order", ssh("root", "", "id", "w"), ssh("root", "", "w", "id")},
 		{"protocol", ssh("root", ""), &ingest.SessionBundle{AuthMethod: "telnet"}},
 		{
 			"visit paths",

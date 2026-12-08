@@ -71,6 +71,10 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 		e.CVE, e.Name = "CVE-2017-9841", "PHPUnit eval-stdin"
 	case "netlink-gpon-rce":
 		e.CVE, e.Name = "CVE-2020-8958", "GPON diagnostics injection"
+	case "hikvision-weblanguage":
+		e.CVE, e.Name = "CVE-2021-36260", "Hikvision webLanguage command injection"
+	case "openwrt-luci-locale":
+		e.CVE, e.Name = "CVE-2023-1389", "LuCI locale command injection"
 	}
 	return e, true
 }

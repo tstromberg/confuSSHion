@@ -114,6 +114,31 @@ type ListenSocket struct {
 	Port uint16
 }
 
+// TCPConn describes an established or active IPv4 TCP socket for /proc/net/tcp.
+type TCPConn struct {
+	LocalAddr  string
+	RemoteAddr string
+	LocalPort  uint16
+	RemotePort uint16
+	State      uint8 // default 0x01 (ESTABLISHED)
+	UID        int
+}
+
+// ProcEntry describes a running process exposed under /proc/<PID>/.
+type ProcEntry struct {
+	Comm    string // e.g. "sshd", "zrepl", "kthreadd"
+	Cmdline string // NUL-separated; empty for kernel threads
+	Exe     string // optional symlink target for /proc/<PID>/exe
+	Cgroup  string // optional /proc/<PID>/cgroup
+	State   string // default "S (sleeping)"
+	PID     int
+	PPID    int
+	UID     int
+	GID     int
+	VMSize  int // KiB; 0 for kernel threads
+	VMRSS   int // KiB; 0 for kernel threads
+}
+
 // BlockDevice describes a block device for /sys/block/<Name>/.
 type BlockDevice struct {
 	Name       string // e.g. "nvme0n1", "mmcblk0", "mtdblock0", "sda"
@@ -171,7 +196,9 @@ type Spec struct {
 	ELFHeader    []byte // fallback ELF header if InitExe or SelfExe does not exist yet
 	Interfaces   []NetInterface
 	ListenTCP    []ListenSocket
+	TCPConns     []TCPConn
 	BlockDevices []BlockDevice
+	Procs        []ProcEntry
 
 	CPUCores int
 	SelfPID  int // default 1200
@@ -355,6 +382,178 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 			b.putSymlink("/proc/self/fd/"+fd, "/dev/pts/0")
 		}
 	}
+
+	// Populate /proc/<pid> entries for kernel threads, persona daemons, and self
+	// so `ls /proc | grep -E '^[0-9]+$' | wc -l` matches a real Linux system.
+	usedPIDs := map[int]bool{1: true}
+	for i := range spec.Procs {
+		p := &spec.Procs[i]
+		if p.PID <= 1 {
+			continue
+		}
+		usedPIDs[p.PID] = true
+		b.putProcEntry(p, spec)
+	}
+	if !usedPIDs[selfPID] {
+		usedPIDs[selfPID] = true
+		b.putProcEntry(&ProcEntry{
+			PID:     selfPID,
+			PPID:    selfPPID,
+			Comm:    selfComm,
+			Cmdline: selfCmd,
+			Exe:     spec.SelfExe,
+			Cgroup:  spec.SelfCgroup,
+			State:   "R (running)",
+		}, spec)
+	}
+	if selfPPID > 1 && !usedPIDs[selfPPID] {
+		usedPIDs[selfPPID] = true
+		b.putProcEntry(&ProcEntry{
+			PID:     selfPPID,
+			PPID:    1,
+			Comm:    "sshd",
+			Cmdline: "/usr/sbin/sshd\x00-D\x00",
+			State:   "S (sleeping)",
+		}, spec)
+	}
+	b.populateKernelThreads(spec, usedPIDs)
+}
+
+func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
+	dir := fmt.Sprintf("/proc/%d", p.PID)
+	b.ensureDir(dir, 0o555)
+	comm := p.Comm
+	if comm == "" {
+		comm = "kworker/0:0"
+	}
+	state := p.State
+	if state == "" {
+		state = "S (sleeping)"
+	}
+	vmSize, vmRSS := p.VMSize, p.VMRSS
+	isKernel := p.PID == 2 || p.PPID == 2
+	if !isKernel && vmSize == 0 {
+		vmSize, vmRSS = 8420, 3120
+		if spec.Bits == 32 {
+			vmSize, vmRSS = 2140, 740
+		}
+	}
+	b.putIfMissing(dir+"/cmdline", p.Cmdline, 0o444)
+	b.putIfMissing(dir+"/comm", comm+"\n", 0o444)
+	b.putIfMissing(dir+"/status", formatProcStatusFull(comm, state, p.PID, p.PPID, p.UID, p.GID, vmSize, vmRSS), 0o444)
+	b.putIfMissing(dir+"/stat", formatProcStat(p.PID, comm, p.PPID), 0o444)
+	if p.Cgroup != "" {
+		b.putIfMissing(dir+"/cgroup", ensureNL(p.Cgroup), 0o444)
+	}
+	if p.Exe != "" {
+		b.putSymlink(dir+"/exe", p.Exe)
+	}
+}
+
+func (b *builder) populateKernelThreads(spec *Spec, usedPIDs map[int]bool) {
+	addKT := func(pid, ppid int, comm string) {
+		if usedPIDs[pid] {
+			return
+		}
+		usedPIDs[pid] = true
+		b.putProcEntry(&ProcEntry{
+			PID:   pid,
+			PPID:  ppid,
+			Comm:  comm,
+			State: "I (idle)",
+		}, spec)
+	}
+
+	addKT(2, 0, "kthreadd")
+	baseThreads := []string{
+		"pool_workqueue_release", "kworker/R-rcu_gp", "kworker/R-sync_wq",
+		"kworker/R-kvfree_rcu_reclaim", "kworker/R-slub_flushwq", "kworker/R-netns",
+		"kworker/R-mm_percpu_wq", "rcu_preempt", "rcu_exp_par_gp_kthread_worker/1",
+		"rcu_exp_gp_kthread_worker", "kprobe-optimizer", "kdevtmpfs",
+		"kworker/R-inet_frag_wq", "kauditd", "khungtaskd", "oom_reaper",
+		"kworker/R-writeback", "kcompactd0", "ksmd", "khugepaged",
+		"kworker/R-kintegrityd", "kworker/R-kblockd", "kworker/R-blkcg_punt_bio",
+		"kworker/R-tpm_dev_wq", "kworker/R-ata_sff", "kworker/R-edac-poller",
+		"kworker/R-devfreq_wq", "watchdogd", "kswapd0", "ecryptfs-kthread",
+		"kworker/R-kthrotld", "kworker/R-acpi_thermal_pm", "kworker/R-mld",
+		"kworker/R-ipv6_addrconf", "kworker/R-kstrp", "kworker/R-charger_manager",
+		"scsi_eh_0", "scsi_tmf_0", "kworker/u64:0", "kworker/u64:1",
+		"jbd2/root-8", "ext4-rsv-conver",
+	}
+	nextPID := 3
+	allocPID := func() int {
+		for usedPIDs[nextPID] {
+			nextPID++
+		}
+		p := nextPID
+		nextPID++
+		return p
+	}
+	for _, comm := range baseThreads {
+		addKT(allocPID(), 2, comm)
+	}
+
+	cores := max(spec.CPUCores, 1)
+	perCPU := []string{
+		"cpuhp/%d",
+		"idle_inject/%d",
+		"migration/%d",
+		"ksoftirqd/%d",
+		"kworker/%d:0H-kblockd",
+		"kworker/%d:1-events",
+		"kworker/%d:0-mm_percpu_wq",
+	}
+	for cpu := range cores {
+		for _, tmpl := range perCPU {
+			addKT(allocPID(), 2, fmt.Sprintf(tmpl, cpu))
+		}
+	}
+
+	// ZFS hosts spawn SPL/ZFS taskq kernel threads (~150+ threads on multi-core hosts).
+	if strings.Contains(spec.Modules, "zfs") || strings.Contains(spec.Filesystems, "zfs") {
+		zfsGroups := []struct {
+			name  string
+			count int
+		}{
+			{"spl_system_task", 1},
+			{"spl_delay_taskq", 1},
+			{"spl_dynamic_tas", 1},
+			{"spl_kmem_cache", 1},
+			{"zvol", 1},
+			{"arc_evict", 1},
+			{"arc_reap", 1},
+			{"arc_prune", 1},
+			{"dbu_evict", 1},
+			{"dbuf_evict", 1},
+			{"l2arc_feed", 1},
+			{"txg_quiesce", 1},
+			{"txg_sync", 1},
+			{"z_null_iss", 2},
+			{"z_null_int", 2},
+			{"z_rd_iss", min(cores, 8)},
+			{"z_rd_int", min(cores, 16)},
+			{"z_wr_iss", min(cores, 16)},
+			{"z_wr_iss_h", min(cores, 8)},
+			{"z_wr_int", min(cores, 16)},
+			{"z_wr_int_h", min(cores, 8)},
+			{"z_fr_iss", min(cores, 8)},
+			{"z_fr_int", min(cores, 8)},
+			{"z_cl_iss", min(cores, 8)},
+			{"z_cl_int", min(cores, 8)},
+			{"z_ioctl_iss", min(cores, 8)},
+			{"z_ioctl_int", min(cores, 8)},
+			{"z_trim_iss", 2},
+			{"z_trim_int", 2},
+			{"dp_sync_taskq", min(cores, 16)},
+			{"dp_zil_clean_ta", min(cores, 8)},
+			{"mmp", 1},
+		}
+		for _, g := range zfsGroups {
+			for range g.count {
+				addKT(allocPID(), 2, g.name)
+			}
+		}
+	}
 }
 
 func (b *builder) applyProcCore(spec *Spec) {
@@ -382,8 +581,65 @@ func (b *builder) applyProcCore(spec *Spec) {
 		b.putIfMissing("/proc/net/route", formatProcNetRoute(spec.Interfaces, spec.BigEndian), 0o444)
 		b.putIfMissing("/proc/net/arp", formatProcNetARP(spec.Interfaces), 0o444)
 	}
-	if len(spec.ListenTCP) > 0 {
-		b.putIfMissing("/proc/net/tcp", formatProcNetTCP(spec.ListenTCP, spec.BigEndian), 0o444)
+	if len(spec.ListenTCP) > 0 || len(spec.TCPConns) > 0 {
+		b.putIfMissing("/proc/net/tcp", formatProcNetTCP(spec.ListenTCP, spec.TCPConns, spec.BigEndian), 0o444)
+	}
+
+	// Populate standard Linux /proc pseudo-directories and core read-only files
+	// so `ls /proc` matches a real kernel (~58 non-PID entries).
+	for _, d := range []string{
+		"/proc/acpi", "/proc/bus", "/proc/driver", "/proc/fs",
+		"/proc/irq", "/proc/pressure", "/proc/scsi", "/proc/sysvipc", "/proc/tty",
+	} {
+		b.ensureDir(d, 0o555)
+	}
+	if b.nodes["/proc/thread-self"] == nil {
+		b.putSymlink("/proc/thread-self", "self")
+	}
+	for _, f := range []struct {
+		path string
+		body string
+		mode fs.FileMode
+	}{
+		{"/proc/buddyinfo", "Node 0, zone   Normal   1420   1108    842    412    218    114     52     24     12      6      4\n", 0o444},
+		{"/proc/cgroups", "#subsys_name\thierarchy\tnum_cgroups\tenabled\n" +
+			"cpuset\t0\t128\t1\ncpu\t0\t128\t1\nio\t0\t128\t1\nmemory\t0\t128\t1\npids\t0\t128\t1\n", 0o444},
+		{"/proc/consoles", "tty0                 -WU (EC p  )    4:1\n", 0o444},
+		{"/proc/crypto", "name         : sha256\ndriver       : sha256-generic\nmodule       : kernel\npriority     : 100\n", 0o444},
+		{"/proc/devices", "Character devices:\n  1 mem\n  4 /dev/vc/0\n  4 tty\n  5 /dev/tty\n" +
+			"  5 /dev/console\n 10 misc\n136 pts\n\nBlock devices:\n  8 sd\n259 blkext\n", 0o444},
+		{"/proc/diskstats", " 259       0 nvme0n1 184210 1420 12840120 42180 942100 112400 84210440 284120 0 184210 326300\n", 0o444},
+		{"/proc/dma", " 4: cascade\n", 0o444},
+		{"/proc/execdomains", "0-0\tLinux           \t[kernel]\n", 0o444},
+		{"/proc/fb", "0 nouveaudrmfb\n", 0o444},
+		{"/proc/interrupts", "           CPU0\n  0:         42   IO-APIC   2-edge      timer\n" +
+			"  1:          9   IO-APIC   1-edge      i8042\n" +
+			"NMI:          0   Non-maskable interrupts\nLOC:   18421094   Local timer interrupts\n", 0o444},
+		{"/proc/iomem", "00000000-00000fff : Reserved\n", 0o444},
+		{"/proc/ioports", "0000-0cf7 : PCI Bus 0000:00\n", 0o444},
+		{"/proc/kallsyms", "0000000000000000 T _stext\n", 0o444},
+		{"/proc/kcore", "", 0o400},
+		{"/proc/keys", "", 0o444},
+		{"/proc/key-users", "    0:     4 3/3 2/20000 16/2000000\n", 0o444},
+		{"/proc/kmsg", "", 0o400},
+		{"/proc/kpagecgroup", "", 0o400},
+		{"/proc/kpagecount", "", 0o400},
+		{"/proc/kpageflags", "", 0o400},
+		{"/proc/locks", "1: POSIX  ADVISORY  WRITE 1276 00:1a:1420 0 EOF\n", 0o444},
+		{"/proc/mdstat", "Personalities : \nunused devices: <none>\n", 0o444},
+		{"/proc/misc", "232 kvm\n229 fuse\n235 autofs\n", 0o444},
+		{"/proc/mtrr", "reg00: base=0x000000000 (    0MB), size= 2048MB, count=1: write-back\n", 0o444},
+		{"/proc/pagetypeinfo", "Page block order: 9\nPages per block:  512\n", 0o444},
+		{"/proc/schedstat", "version 15\ntimestamp 4294912345\n", 0o444},
+		{"/proc/slabinfo", "slabinfo - version: 2.1\n", 0o400},
+		{"/proc/softirqs", "                    CPU0\n      TIMER:   14210482\n     NET_RX:    8421042\n        RCU:    6210482\n", 0o444},
+		{"/proc/sysrq-trigger", "", 0o200},
+		{"/proc/timer_list", "Timer List Version: v0.9\n", 0o400},
+		{"/proc/vmallocinfo", "", 0o400},
+		{"/proc/vmstat", "nr_free_pages 9421042\nnr_zone_inactive_anon 128420\nnr_zone_active_anon 842100\npgfault 482104820\n", 0o444},
+		{"/proc/zoneinfo", "Node 0, zone   Normal\n  pages free     9421042\n", 0o444},
+	} {
+		b.putIfMissing(f.path, f.body, f.mode)
 	}
 }
 
@@ -505,21 +761,28 @@ func formatProcStatus(name string, pid, ppid, bits int) string {
 	if bits == 32 {
 		vmSize, vmRSS = 2140, 740
 	}
-	return fmt.Sprintf(
+	return formatProcStatusFull(name, "R (running)", pid, ppid, 0, 0, vmSize, vmRSS)
+}
+
+func formatProcStatusFull(name, state string, pid, ppid, uid, gid, vmSize, vmRSS int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b,
 		"Name:\t%s\n"+
 			"Umask:\t0022\n"+
-			"State:\tR (running)\n"+
+			"State:\t%s\n"+
 			"Tgid:\t%d\n"+
 			"Pid:\t%d\n"+
 			"PPid:\t%d\n"+
 			"TracerPid:\t0\n"+
-			"Uid:\t0\t0\t0\t0\n"+
-			"Gid:\t0\t0\t0\t0\n"+
-			"VmSize:\t%8d kB\n"+
-			"VmRSS:\t%8d kB\n"+
-			"Threads:\t1\n",
-		name, pid, pid, ppid, vmSize, vmRSS,
+			"Uid:\t%d\t%d\t%d\t%d\n"+
+			"Gid:\t%d\t%d\t%d\t%d\n",
+		name, state, pid, pid, ppid, uid, uid, uid, uid, gid, gid, gid, gid,
 	)
+	if vmSize > 0 {
+		fmt.Fprintf(&b, "VmSize:\t%8d kB\nVmRSS:\t%8d kB\n", vmSize, vmRSS)
+	}
+	b.WriteString("Threads:\t1\n")
+	return b.String()
 }
 
 func formatProcStat(pid int, comm string, ppid int) string {
@@ -683,10 +946,11 @@ func formatProcNetARP(ifaces []NetInterface) string {
 	return b.String()
 }
 
-func formatProcNetTCP(socks []ListenSocket, bigEndian bool) string {
+func formatProcNetTCP(socks []ListenSocket, conns []TCPConn, bigEndian bool) string {
 	var b strings.Builder
 	b.WriteString("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n")
-	for i, s := range socks {
+	slot := 0
+	for _, s := range socks {
 		addrHex := "00000000"
 		if s.Addr != "" && s.Addr != "0.0.0.0" {
 			if h, ok := ipv4Hex(s.Addr, bigEndian); ok {
@@ -694,7 +958,29 @@ func formatProcNetTCP(socks []ListenSocket, bigEndian bool) string {
 			}
 		}
 		fmt.Fprintf(&b, "%4d: %s:%04X 00000000:0000 0A 00000000:00000000 00:00000000 00000000 %5d        0 %d 1 0000000000000000 100 0 0 10 0\n",
-			i, addrHex, s.Port, s.UID, 14200+i*121)
+			slot, addrHex, s.Port, s.UID, 14200+slot*121)
+		slot++
+	}
+	for _, c := range conns {
+		localHex := "00000000"
+		if c.LocalAddr != "" {
+			if h, ok := ipv4Hex(c.LocalAddr, bigEndian); ok {
+				localHex = h
+			}
+		}
+		remHex := "00000000"
+		if c.RemoteAddr != "" {
+			if h, ok := ipv4Hex(c.RemoteAddr, bigEndian); ok {
+				remHex = h
+			}
+		}
+		state := c.State
+		if state == 0 {
+			state = 0x01 // TCP_ESTABLISHED
+		}
+		fmt.Fprintf(&b, "%4d: %s:%04X %s:%04X %02X 00000000:00000000 02:000A1B2C 00000000 %5d        0 %d 2 0000000000000000 20 4 30 10 -1\n",
+			slot, localHex, c.LocalPort, remHex, c.RemotePort, state, c.UID, 14200+slot*121)
+		slot++
 	}
 	return b.String()
 }

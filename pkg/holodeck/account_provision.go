@@ -70,6 +70,133 @@ func ensureDirOwned(rootFS *vfs.FS, dir, owner, group string) {
 	}
 }
 
+// seedDynamicUnixHome populates standard dotfiles (from /etc/skel when present)
+// and a realistic shell history for newly provisioned Unix accounts so probes
+// checking ~/.bash_history or home directory contents see a lived-in account.
+func seedDynamicUnixHome(rootFS *vfs.FS, home, owner, group, shellPath string) {
+	if home == "" || home == "/" || home == "/tmp" {
+		return
+	}
+	grp := group
+	if grp == "" {
+		grp = owner
+	}
+	putIfMissing := func(rel, body string, mode fs.FileMode) {
+		p := path.Join(home, rel)
+		if _, err := rootFS.Stat(p); err == nil {
+			return
+		}
+		_ = rootFS.WriteFile(p, []byte(body), mode, false) //nolint:errcheck // best-effort home seeding
+		_ = rootFS.Chown(p, owner, grp)                    //nolint:errcheck // best-effort home ownership
+	}
+
+	// Copy /etc/skel dotfiles if present in the base image.
+	skelCopied := false
+	if entries, err := rootFS.ReadDir("/etc/skel"); err == nil {
+		for _, name := range entries {
+			src := path.Join("/etc/skel", name)
+			st, statErr := rootFS.Stat(src)
+			if statErr != nil || st.Mode.IsDir() {
+				continue
+			}
+			if data, readErr := rootFS.ReadFile(src); readErr == nil {
+				mode := st.Mode.Perm()
+				if mode == 0 {
+					mode = 0o644
+				}
+				putIfMissing(name, string(data), mode)
+				skelCopied = true
+			}
+		}
+	}
+	if !skelCopied {
+		putIfMissing(".profile", "# ~/.profile: executed by the command interpreter for login shells.\n"+
+			"if [ -n \"$BASH_VERSION\" ] && [ -f \"$HOME/.bashrc\" ]; then\n"+
+			"    . \"$HOME/.bashrc\"\n"+
+			"fi\n"+
+			"PATH=\"$HOME/bin:$HOME/.local/bin:$PATH\"\n", 0o644)
+		if strings.HasSuffix(shellPath, "bash") {
+			putIfMissing(".bashrc", "# ~/.bashrc: executed by bash(1) for non-login shells.\n"+
+				"PS1='\\u@\\h:\\w\\$ '\n"+
+				"alias ll='ls -alF'\n"+
+				"alias la='ls -A'\n", 0o644)
+		}
+	}
+
+	histName := ".bash_history"
+	switch {
+	case strings.HasSuffix(shellPath, "/ash") || shellPath == "ash":
+		histName = ".ash_history"
+	case strings.HasSuffix(shellPath, "/csh") || strings.HasSuffix(shellPath, "/tcsh"):
+		histName = ".history"
+	case strings.HasSuffix(shellPath, "/sh") || strings.HasSuffix(shellPath, "/dash") || strings.HasSuffix(shellPath, "/ksh"):
+		histName = ".sh_history"
+	default:
+	}
+	putIfMissing(histName, buildDynamicHistory(owner), 0o600)
+}
+
+func buildDynamicHistory(owner string) string {
+	pool := []string{
+		"ls -la",
+		"pwd",
+		"uptime",
+		"df -h",
+		"free -h",
+		"ps aux | head -n 20",
+		"who",
+		"last -n 10",
+		"cat /etc/os-release",
+		"uname -a",
+		"ip -br a",
+		"ss -tuln",
+		"du -sh ~/*",
+		"ls -lh /var/log",
+		"tail -n 30 ~/.bashrc",
+		"env | sort",
+		"date",
+		"id",
+		"crontab -l",
+		"find ~ -maxdepth 2 -ls",
+		"top -b -n 1 | head -n 20",
+		"cat /proc/loadavg",
+		"lsblk",
+		"mount | column -t",
+		"grep -i error /var/log/syslog 2>/dev/null | tail -n 10",
+		"ps -ef | grep sshd",
+		"cat /etc/hosts",
+		"cat /etc/resolv.conf",
+		"w",
+		"df -i",
+		"free -m",
+		"dmesg | tail -n 20",
+		"systemctl list-units --failed",
+		"systemctl list-timers --no-pager",
+		"ls -la /tmp",
+		"history | tail -n 20",
+		"screen -ls",
+		"tmux ls",
+		"tar -tzf backup.tar.gz 2>/dev/null | head",
+		"scp -V",
+		"ssh -V",
+		"which python3 git curl",
+		"python3 --version",
+		"clear",
+		"exit",
+	}
+	sum := sha256.Sum256([]byte("dynamic-history:" + owner))
+	// Deterministically select 34-44 lines per username so accounts look lived-in
+	// and varied rather than uniform.
+	count := 34 + int(sum[0]%11)
+	offset := int(sum[1]) % len(pool)
+	lines := make([]string, 0, count)
+	for i := range count - 1 {
+		lines = append(lines, pool[(offset+i)%len(pool)])
+	}
+	lines = append(lines, "exit")
+	return strings.Join(lines, "\n") + "\n"
+}
+
 func provisionUnixAccount(rootFS *vfs.FS, usr env.User, name string) (resolved env.User, home string) {
 	homeParent := detectHomeParent(rootFS)
 	home = "/tmp"
@@ -111,6 +238,7 @@ func provisionUnixAccount(rootFS *vfs.FS, usr env.User, name string) (resolved e
 	usr.Shell = shellPath
 
 	ensureDirOwned(rootFS, home, name, grpName)
+	seedDynamicUnixHome(rootFS, home, name, grpName, shellPath)
 
 	passwdEntry := fmt.Sprintf("%s:%s:%d:%d:%s:%s:%s", name, pwField, uid, gid, name, home, shellPath)
 	updatedPasswd := env.MergeColonEntries(rawPasswd, "", []string{passwdEntry})

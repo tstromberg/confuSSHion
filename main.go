@@ -723,14 +723,6 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
-	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
-		e, err := debianamd64.New(nil, debianamd64.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init debian-amd64 persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
 	case "nixos", "nix", "minas-tirith", "minastirith":
 		e, err := nixos.New(nil, nixos.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -780,6 +772,13 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 		return e, nil
 	case "openwrt", "openwrt-mipsel", "openwrt-mips":
 		e, err := openwrt.New(nodes, openwrt.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "debian-amd64", "debian", "debian14", "debian-forky", "debian-x86_64", "gandalf":
+		e, err := debianamd64.New(nodes, debianamd64.Config{Hostname: host, RoleDescription: role})
 		if err != nil {
 			return nil, err
 		}

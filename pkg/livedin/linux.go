@@ -249,31 +249,127 @@ func (s *seeder) seedDebianAmd64() {
 		"apt update && apt list --upgradable",
 		"zpool status",
 		"zpool list",
-		"zfs list",
+		"zfs list -t snapshot | tail -n 20",
 		"systemctl status zrepl zfs-zed smartctl_exporter host-alloy",
 		"journalctl -u zrepl -n 40",
+		"journalctl -u host-alloy -n 25",
 		"swapon --show",
+		"blkid",
 		"dmidecode -t bios -t system -t baseboard",
+		"smartctl -H /dev/sda",
+		"smartctl -a /dev/nvme0n1 | grep -E 'Percentage|Temperature|Media'",
+		"ss -tulnp",
+		"ip -br a",
+		"nft list ruleset",
+		"df -hT",
+		"free -h",
+		"dpkg -l | grep linux-image",
+		"cat /etc/zrepl/zrepl.yml",
+		"tail -n 30 /var/log/zrepl-check.log",
+		"crontab -l",
+		"exit",
 	}, "\n")+"\n")
 	s.prependOrPut("/home/ops/.bash_history", "ops", "ops", 0o600, epochToday, strings.Join([]string{
 		"zpool status -x",
+		"zpool list -o name,size,alloc,free,frag,cap,health",
+		"zfs list -t filesystem -o name,used,avail,refer,mountpoint",
 		"df -h",
 		"free -h",
+		"uptime",
+		"lscpu | head -n 20",
+		"lsblk -f",
 		"systemctl list-timers --no-pager",
+		"systemctl status zrepl host-alloy smartctl_exporter",
+		"journalctl -u rsync-pull@galadriel.service -n 20",
+		"journalctl -u rsync-pull@sauron.service -n 20",
 		"doas /usr/sbin/blkid",
+		"doas /usr/sbin/smartctl -H /dev/sda",
 		"apt-cache policy linux-image-amd64 zfsutils-linux",
 		"ls -lh /backup/rsync/",
+		"ls -lh /backup/rsync/sauron /backup/rsync/galadriel",
+		"du -sh /srv/data/* /backup/rsync/*",
+		"cat ~/notes/zfs-scrub.md",
+		"~/scripts/check-pools.sh",
+		"curl -s http://127.0.0.1:9811/metrics | grep zrepl_ | head -n 15",
+		"curl -s http://127.0.0.1:9633/metrics | grep smartctl_device_temperature",
+		"ss -tuln",
+		"ip -br a",
+		"ps -ef | grep -E 'zrepl|alloy|smartctl'",
+		"top -b -n 1 | head -n 20",
+		"git -C ~/scripts status",
 		"exit",
 	}, "\n")+"\n")
+
+	peers := []string{
+		s.peerIP(2), "bilbo.lan", "galadriel.lan", "minas-tirith.lan", "sauron.lan",
+	}
+	s.seedSSHKnownHosts("/home/ops/.ssh", "ops", "ops", peers)
+	s.seedSSHKnownHosts("/root/.ssh", "root", "root", peers)
+	s.seedUnixDotfiles("/home/ops", "ops", "ops", "bash")
+	s.seedUnixDotfiles("/home/deploy", "deploy", "deploy", "bash")
+	s.seedUnixDotfiles("/root", "root", "root", "bash")
+	s.seedBoringDocs("/home/ops/Documents", "ops", "ops", false)
+
+	s.putFile("/home/ops/.ssh/config", "ops", "ops", 0o600, epochMaint, strings.Join([]string{
+		"Host bilbo",
+		"  HostName " + s.peerIP(2),
+		"  User ops",
+		"",
+		"Host minas-tirith",
+		"  HostName " + s.peerIP(10),
+		"  User ops",
+		"",
+		"Host galadriel",
+		"  HostName " + s.peerIP(149),
+		"  User ops",
+	}, "\n")+"\n")
 	s.putFile("/home/ops/notes/zfs-scrub.md", "ops", "ops", 0o644, epochMaint,
-		"# ZFS Scrub & Replication Log (gandalf)\n- backup pool: 25.5T ST28000NM001C, last scrub 0 errors\n- zrepl sink active on 10.9.8.3:8888 (metrics on 127.0.0.1:9811)\n")
-	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent,
-		"ls -la /srv/data\nsystemctl status zrepl\ndf -h /srv /backup/rsync\nexit\n")
+		"# ZFS Scrub & Replication Log (gandalf)\n"+
+			"- backup pool: 25.5T ST28000NM001C, last scrub 0 errors\n"+
+			"- zrepl sink active on 10.9.8.3:8888 (metrics on 127.0.0.1:9811)\n")
+	s.putFile("/home/deploy/.bash_history", "deploy", "deploy", 0o600, epochRecent, strings.Join([]string{
+		"ls -la /srv/data",
+		"ls -lh /srv/data/archive",
+		"systemctl status zrepl",
+		"df -h /srv /backup/rsync",
+		"zpool status -x",
+		"uptime",
+		"free -h",
+		"ps -ef | grep zrepl",
+		"tail -n 20 /var/log/zrepl-check.log",
+		"exit",
+	}, "\n")+"\n")
+	s.putFile("/etc/alloy/config.alloy", "root", "alloy", 0o640, epochMaint, strings.Join([]string{
+		"prometheus.exporter.unix \"host\" {}",
+		"prometheus.scrape \"smartctl\" {",
+		"  targets = [{\"__address__\" = \"127.0.0.1:9633\"}]",
+		"  forward_to = [prometheus.remote_write.lan.receiver]",
+		"}",
+		"prometheus.scrape \"zrepl\" {",
+		"  targets = [{\"__address__\" = \"127.0.0.1:9811\"}]",
+		"  forward_to = [prometheus.remote_write.lan.receiver]",
+		"}",
+		"prometheus.remote_write \"lan\" {",
+		"  endpoint { url = \"http://" + s.peerIP(2) + ":9090/api/v1/write\" }",
+		"}",
+	}, "\n")+"\n")
+	s.putFile("/usr/local/bin/check-zrepl-lag.sh", "root", "root", 0o755, epochMaint, strings.Join([]string{
+		"#!/bin/sh",
+		"set -eu",
+		"date -u '+%Y-%m-%dT%H:%M:%SZ zrepl-check'",
+		"zpool status -x",
+		"zfs list -t snapshot -o name,creation -S creation backup | head -n 5",
+	}, "\n")+"\n")
+	s.putFile("/var/log/zrepl-check.log", "root", "adm", 0o644, epochToday,
+		"2026-12-08T04:15:01Z zrepl-check\npool 'backup' is healthy\nbackup/minas-tirith/tank/pgdata@zrepl_20261208_0400  Tue Dec  8  4:00 2026\n")
+	s.putDir("/var/log/journal/588e5ae235794a0b911b11440187dcf3", "root", "systemd-journal", 0o2755, epochToday)
 	s.putFile("/var/spool/cron/crontabs/root", "root", "crontab", 0o600, epochMaint,
 		"# DO NOT EDIT THIS FILE - edit the master and reinstall.\n15 4 * * * /usr/local/bin/check-zrepl-lag.sh >> /var/log/zrepl-check.log 2>&1\n")
 	s.putFile("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(true, "sshd", "ops"))
 	s.putFile("/var/log/apt/history.log", "root", "adm", 0o644, epochRecent,
-		"Start-Date: 2026-12-04  06:14:11\nCommandline: apt-get upgrade -y\nUpgrade: linux-image-amd64:amd64 (7.2.12-1, 7.3.5-1), curl:amd64 (8.23.0-1, 8.23.0-2)\nEnd-Date: 2026-12-04  06:14:49\n")
+		"Start-Date: 2026-12-04  06:14:11\nCommandline: apt-get upgrade -y\n"+
+			"Upgrade: linux-image-amd64:amd64 (7.2.12-1, 7.3.5-1), curl:amd64 (8.23.0-1, 8.23.0-2)\n"+
+			"End-Date: 2026-12-04  06:14:49\n")
 	s.putFile("/tmp/zpool-status.txt", "root", "root", 0o644, epochRecent,
 		"pool: backup\nstate: ONLINE\nerrors: No known data errors\n")
 	s.seedTmpDebris("root")

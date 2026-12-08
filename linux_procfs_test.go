@@ -200,6 +200,36 @@ func verifyLinuxProcAndSys(t *testing.T, tc *linuxProcfsCase) {
 		}
 	}
 
+	if upNode, err := fsys.Stat("/proc/uptime"); err != nil || upNode.Gen == nil {
+		t.Errorf("/proc/uptime must use a dynamic Gen function so uptime ticks across reads (err=%v)", err)
+	}
+
+	procEntries, err := fsys.ReadDir("/proc")
+	if err != nil {
+		t.Fatalf("ReadDir(/proc): %v", err)
+	}
+	pidDirs, nonPIDs := 0, 0
+	for _, name := range procEntries {
+		allDigits := name != ""
+		for i := range len(name) {
+			if name[i] < '0' || name[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			pidDirs++
+		} else {
+			nonPIDs++
+		}
+	}
+	if pidDirs < 30 {
+		t.Errorf("/proc numeric PID dirs = %d, want >= 30", pidDirs)
+	}
+	if nonPIDs < 45 {
+		t.Errorf("/proc non-PID entries = %d, want >= 45", nonPIDs)
+	}
+
 	verifyLinuxProcSelfExe(t, fsys, tc)
 	verifyLinuxSysfs(t, fsys, tc)
 }

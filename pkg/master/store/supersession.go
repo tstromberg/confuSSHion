@@ -661,7 +661,7 @@ func recomputeSessionTx(
 	return &fp, &assess, nil
 }
 
-const interactionHashVersionKey = "interaction_hash_v4"
+const interactionHashVersionKey = "interaction_hash_v5"
 
 // backfillInteractions hashes sessions recorded before interaction hashes were
 // introduced and rehashes existing sessions once when the interaction

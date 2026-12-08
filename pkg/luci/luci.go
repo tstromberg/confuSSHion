@@ -30,6 +30,17 @@ func (a App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Res
 		return respond(http.StatusOK, `<?xml version="1.0" encoding="utf-8"?>`+"\n"+
 			`<!DOCTYPE html>`+"\n"+`<html><head><meta http-equiv="refresh" content="0; URL=cgi-bin/luci/" /></head>`+
 			`<body><a href="cgi-bin/luci/">LuCI - Lua Configuration Interface</a></body></html>`+"\n")
+	case p == "/luci-static/bootstrap/cascade.css" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return webapp.Response{
+			Status: http.StatusOK,
+			Body:   []byte(bootstrapCSS),
+			Header: http.Header{
+				"Content-Type":  {"text/css; charset=utf-8"},
+				"Cache-Control": {"public, max-age=3600"},
+			},
+		}
+	case p == "/cgi-bin/luci/;stok=/locale":
+		return luciLocale(r, body, run)
 	case p == "/cgi-bin/luci" || strings.HasPrefix(p, "/cgi-bin/luci/"):
 		user, msg := "root", ""
 		if r.Method == http.MethodPost {
@@ -127,4 +138,45 @@ func webAPIResponse(prefix, result string) webapp.Response {
 		"Content-Type":  {"application/json"},
 		"Cache-Control": {"no-cache"},
 	}}
+}
+
+const bootstrapCSS = `body{font-family:Helvetica,Arial,sans-serif;font-size:13px;color:#404040;background:#fff;margin:0}` +
+	`.container{width:940px;margin:20px auto}.cbi-map h2{font-size:18px;border-bottom:1px solid #ddd;padding-bottom:6px}` +
+	`.cbi-value{margin:10px 0}.cbi-value-title{display:inline-block;width:140px;font-weight:700}` +
+	`.btn{padding:5px 12px;border:1px solid #ccc;border-radius:3px;background:#f5f5f5;cursor:pointer}` + "\n"
+
+// luciLocale handles CVE-2023-1389 probes and command injection on
+// /cgi-bin/luci/;stok=/locale?form=country&operation=write&country=$(...).
+func luciLocale(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	country := webapp.FormValue(r, body, "country")
+	cmd := extractSubst(country)
+	if run != nil {
+		run("openwrt-luci-locale", "root", cmd)
+	}
+	return webAPIResponse("", `{"result":true,"errorcode":"0"}`)
+}
+
+// extractSubst extracts the shell command inside $(...) or backticks.
+func extractSubst(s string) string {
+	if i := strings.Index(s, "$("); i >= 0 {
+		depth := 0
+		for j := i + 1; j < len(s); j++ {
+			switch s[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return strings.TrimSpace(s[i+2 : j])
+				}
+			default:
+			}
+		}
+	}
+	if _, after, ok := strings.Cut(s, "`"); ok {
+		if inner, _, closed := strings.Cut(after, "`"); closed {
+			return strings.TrimSpace(inner)
+		}
+	}
+	return ""
 }

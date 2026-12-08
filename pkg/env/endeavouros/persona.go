@@ -342,6 +342,7 @@ Hugepagesize:       2048 kB
 	put("/proc/cmdline", "initrd=\\d4684d304a154317a8cf2ee713d263b1\\"+kernelRelease+"\\initrd nvme_load=YES nowatchdog rw root=UUID=45ae3972-aa2f-46fc-b86a-69c5aa908a9c systemd.machine_id=d4684d304a154317a8cf2ee713d263b1\n")
 	upSec := max(time.Since(e.BootTime).Seconds(), 120.0)
 	put("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSec, upSec*float64(cpuThreads)*0.72))
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, float64(cpuThreads)*0.72)
 	put("/proc/loadavg", "3.20 3.86 3.85 3/3412 2911321\n")
 	put("/proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n")
 	put("/proc/stat", "cpu  2480340572 294378342 378223498 8172587352 233117315 24326894 10512212 0 0 0\n"+
