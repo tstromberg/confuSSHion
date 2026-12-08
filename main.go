@@ -691,14 +691,6 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
-	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
-		e, err := raspios.New(nil, raspios.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
-		if err != nil {
-			return nil, fmt.Errorf("init raspios persona: %w", err)
-		}
-		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
-		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
-		return e, nil
 	case "dragonflybsd", "dragonfly", "dfly", "dflybsd", "dragonfly-bsd":
 		e, err := dragonflybsd.New(nil, dragonflybsd.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -867,6 +859,13 @@ func buildTreePersona(dist string, nodes map[string]*vfs.Node, onOutbound func(s
 		return e, nil
 	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
 		e, err := redstar.New(nodes, redstar.Config{Hostname: host, RoleDescription: role})
+		if err != nil {
+			return nil, err
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		return e, nil
+	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
+		e, err := raspios.New(nodes, raspios.Config{Hostname: host, RoleDescription: role})
 		if err != nil {
 			return nil, err
 		}

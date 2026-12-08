@@ -73,7 +73,7 @@ case "${PERSONA}" in
         BASE_SUBDIR="${BASE_SUBDIR:-debian-amd64}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-gandalf}"
         PERSONA_DESC="Debian GNU/Linux forky/sid x86_64"
-        HAS_BASE_IMAGE=0
+        HAS_BASE_IMAGE=1
         ;;
     debian-riscv)
         BASE_SUBDIR="${BASE_SUBDIR:-debian-riscv}"
@@ -223,8 +223,8 @@ case "${PERSONA}" in
     raspios)
         BASE_SUBDIR="${BASE_SUBDIR:-raspios}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-raspberrypi}"
-        PERSONA_DESC="Raspberry Pi OS 12 (Bookworm) aarch64"
-        HAS_BASE_IMAGE=0
+        PERSONA_DESC="Raspberry Pi OS 13 (Trixie) aarch64"
+        HAS_BASE_IMAGE=1
         ;;
     dragonflybsd)
         BASE_SUBDIR="${BASE_SUBDIR:-dragonflybsd}"

@@ -60,7 +60,7 @@ var (
 	}
 )
 
-// Commands returns the map of native Raspberry Pi OS 12 (Bookworm) commands,
+// Commands returns the map of native Raspberry Pi OS 13 (Trixie) commands,
 // sharing standard Linux/POSIX implementations via unixcmd, debianriscv, and solaris11.
 func (e *Env) Commands() map[string]shell.Command {
 	cmds := make(map[string]shell.Command, 175)
@@ -144,7 +144,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4),
 		"/usr/bin/psql", "/bin/psql", "/usr/share/postgresql-common/pg_wrapper", e.pg.Bin+"/psql")
 	reg(e.pg.LsclustersCommand(), "/usr/bin/pg_lsclusters", "/bin/pg_lsclusters")
-	reg(debianriscv.NewPython3Cmd("3.11.2"), "/usr/bin/python3", "/usr/bin/python3.11", "/bin/python3")
+	reg(debianriscv.NewPython3Cmd("3.13.5"), "/usr/bin/python3", "/usr/bin/python3.13", "/bin/python3")
 
 	// Networking & firewall.
 	listeners := []solaris11.PortListener{
@@ -171,7 +171,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
 	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
 		Hostname:     e.Config.Hostname,
-		OSPrettyName: "Debian GNU/Linux 12 (bookworm)",
+		OSPrettyName: "Debian GNU/Linux 13 (trixie)",
 		Kernel:       kernelRelease,
 		Arch:         "arm64",
 		Chassis:      "embedded",
@@ -204,7 +204,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
 	xferCfg := solaris11.TransferConfig{
-		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/7.88.1",
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.14.1",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
@@ -224,8 +224,8 @@ func (e *Env) host() *unixcmd.Host {
 		Hostname:  e.Config.Hostname,
 		Domain:    e.Config.Domain,
 		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "192.168.1.2"),
-		Procps:    "4.0.2",
-		Coreutils: "9.1",
+		Procps:    "4.0.4",
+		Coreutils: "9.7",
 		Addrs:     []string{e.Config.IPv4},
 		Load:      [3]float64{0.14, 0.18, 0.15},
 		Style:     unixcmd.Linux,
@@ -311,9 +311,9 @@ func cmdVcgencmd(_ context.Context, p *shell.Proc) int {
 			p.Printf("arm=8192M\n")
 		}
 	case "version":
-		p.Printf("2024/11/05 16:41:28 \nCopyright (c) 2012 Broadcom\nversion 2b8c3f1a (release) (embedded)\n")
+		p.Printf("2026/12/02 14:22:18 \nCopyright (c) 2012 Broadcom\nversion 5eafcb4f (release) (embedded)\n")
 	case "bootloader_version":
-		p.Printf("2024/11/05 16:41:28\nversion 2b8c3f1a9d4e2018 (release)\ntimestamp 1730824888\nupdate-time 1732512000\ncapabilities 0x0000007f\n")
+		p.Printf("2026/12/02 14:22:18\nversion 5eafcb4f9d4e2026 (release)\ntimestamp 1796221338\nupdate-time 1796472000\ncapabilities 0x0000007f\n")
 	case "commands":
 		p.Printf("commands=\"commands, get_throttled, measure_clock, measure_volts, measure_temp, get_mem, version, bootloader_version\"\n")
 	default:
@@ -375,9 +375,9 @@ func cmdGpioinfo(_ context.Context, p *shell.Proc) int {
 
 func cmdRpiEepromUpdate(_ context.Context, p *shell.Proc) int {
 	p.Printf("BOOTLOADER: up to date\n")
-	p.Printf("   CURRENT: Tue  5 Nov 16:41:28 UTC 2024 (1730824888)\n")
-	p.Printf("    LATEST: Tue  5 Nov 16:41:28 UTC 2024 (1730824888)\n")
-	p.Printf("   RELEASE: default (/lib/firmware/raspberrypi/bootloader-2712/default)\n")
+	p.Printf("   CURRENT: Wed  2 Dec 14:22:18 UTC 2026 (1796221338)\n")
+	p.Printf("    LATEST: Wed  2 Dec 14:22:18 UTC 2026 (1796221338)\n")
+	p.Printf("   RELEASE: default (/usr/lib/firmware/raspberrypi/bootloader-2712/default)\n")
 	return 0
 }
 
@@ -505,27 +505,26 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 
 func cmdApt(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 2 && p.Args[1] == "update" {
-		p.Printf("Hit:1 http://deb.debian.org/debian bookworm InRelease\n" +
-			"Hit:2 http://deb.debian.org/debian-security bookworm-security InRelease\n" +
-			"Hit:3 http://archive.raspberrypi.com/debian bookworm InRelease\n" +
-			"Reading package lists... Done\nBuilding dependency tree... Done\n" +
-			"Reading state information... Done\nAll packages are up to date.\n")
+		p.Printf("Hit:1 http://deb.debian.org/debian trixie InRelease\n" +
+			"Hit:2 http://deb.debian.org/debian-security trixie-security InRelease\n" +
+			"Hit:3 http://archive.raspberrypi.com/debian trixie InRelease\n" +
+			"All packages are up to date.\n")
 		return 0
 	}
 	if len(p.Args) >= 2 && p.Args[1] == "list" {
-		p.Printf("Listing... Done\n" +
-			"apache2/stable,now 2.4.62-1~deb12u2 arm64 [installed]\n" +
-			"docker-ce/bookworm,now 5:27.3.1-1~debian.12~bookworm arm64 [installed]\n" +
-			"i2c-tools/stable,now 4.3-2+b3 arm64 [installed]\n" +
-			"openssh-server/stable-security,now 1:9.2p1-2+deb12u3 arm64 [installed]\n" +
-			"postgresql-15/stable,now 15.8-0+deb12u1 arm64 [installed]\n" +
-			"raspi-config/stable,now 20241114 all [installed]\n" +
-			"raspi-firmware/stable,now 1:1.20241105-1 all [installed]\n" +
-			"rpi-eeprom/stable,now 26.2-1 all [installed]\n")
+		p.Printf("apache2/stable,now 2.4.65-2+deb13u1 arm64 [installed]\n" +
+			"docker-ce/trixie,now 5:28.5.1-1~debian.13~trixie arm64 [installed]\n" +
+			"gpiod/stable,now 2.2.1-2+deb13u1 arm64 [installed]\n" +
+			"i2c-tools/stable,now 4.4-2 arm64 [installed]\n" +
+			"openssh-server/stable-security,now 1:10.0p1-7+deb13u4 arm64 [installed]\n" +
+			"postgresql-17/stable,now 17.7-0+deb13u1 arm64 [installed]\n" +
+			"raspi-config/stable,now 20261026+2 all [installed]\n" +
+			"raspi-firmware/stable,now 1:1.20260915-1 all [installed]\n" +
+			"raspi-utils/stable,now 20261202-1 arm64 [installed]\n" +
+			"rpi-eeprom/stable,now 28.41-1 all [installed]\n")
 		return 0
 	}
-	p.Printf("Reading package lists... Done\nBuilding dependency tree... Done\n" +
-		"Reading state information... Done\n0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n")
+	p.Printf("Summary:\n  Upgrading: 0, Installing: 0, Removing: 0, Not Upgrading: 0\n")
 	return 0
 }
 
@@ -534,8 +533,8 @@ func cmdAptCache(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "policy" {
 		pkg = p.Args[2]
 	}
-	p.Printf("%s:\n  Installed: 20241114\n  Candidate: 20241114\n  Version table:\n"+
-		" *** 20241114 500\n        500 http://archive.raspberrypi.com/debian bookworm/main arm64 Packages\n"+
+	p.Printf("%s:\n  Installed: 20261026+2\n  Candidate: 20261026+2\n  Version table:\n"+
+		" *** 20261026+2 500\n        500 http://archive.raspberrypi.com/debian trixie/main arm64 Packages\n"+
 		"        100 /var/lib/dpkg/status\n", pkg)
 	return 0
 }
@@ -546,17 +545,17 @@ func cmdDpkg(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	p.Printf("Desired=Unknown/Install/Remove/Purge/Hold\n| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n" +
-		"+++-==========================-===========================-============-===========================================\n" +
-		"ii  apache2                    2.4.62-1~deb12u2            arm64        Apache HTTP Server\n" +
-		"ii  docker-ce                  5:27.3.1-1~debian.12~bookworm arm64      Docker: the open-source application container engine\n" +
-		"ii  gpiod                      1.6.3-1+b3                  arm64        Tools for interacting with Linux GPIO character device\n" +
-		"ii  i2c-tools                  4.3-2+b3                    arm64        heterogeneous set of I2C tools for Linux\n" +
-		"ii  openssh-server             1:9.2p1-2+deb12u3           arm64        secure shell (SSH) server, for secure access\n" +
-		"ii  postgresql-15              15.8-0+deb12u1              arm64        The World's Most Advanced Open Source Relational Database\n" +
-		"ii  python3                    3.11.2-1+b1                 arm64        interactive high-level object-oriented language\n" +
-		"ii  raspi-config               20241114                    all          Raspberry Pi configuration tool\n" +
-		"ii  raspi-utils                20241105-1                  arm64        Raspberry Pi hardware utilities (vcgencmd, pinctrl)\n" +
-		"ii  rpi-eeprom                 26.2-1                      all          Raspberry Pi 4/5 boot EEPROM updater\n")
+		"+++-==========================-=============================-============-===========================================\n" +
+		"ii  apache2                    2.4.65-2+deb13u1              arm64        Apache HTTP Server\n" +
+		"ii  docker-ce                  5:28.5.1-1~debian.13~trixie   arm64        Docker: the open-source application container engine\n" +
+		"ii  gpiod                      2.2.1-2+deb13u1               arm64        Tools for interacting with Linux GPIO character device\n" +
+		"ii  i2c-tools                  4.4-2                         arm64        heterogeneous set of I2C tools for Linux\n" +
+		"ii  openssh-server             1:10.0p1-7+deb13u4            arm64        secure shell (SSH) server, for secure access\n" +
+		"ii  postgresql-17              17.7-0+deb13u1                arm64        The World's Most Advanced Open Source Relational Database\n" +
+		"ii  python3                    3.13.5-1                      arm64        interactive high-level object-oriented language\n" +
+		"ii  raspi-config               20261026+2                    all          Raspberry Pi configuration tool\n" +
+		"ii  raspi-utils                20261202-1                    arm64        Raspberry Pi hardware utilities (vcgencmd, pinctrl)\n" +
+		"ii  rpi-eeprom                 28.41-1                       all          Raspberry Pi 4/5 boot EEPROM updater\n")
 	return 0
 }
 

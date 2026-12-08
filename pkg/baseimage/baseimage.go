@@ -85,6 +85,8 @@ func ForDist(dist string) *Spec {
 		return Inferno
 	case "redstar", "redstar3", "redstar-os", "dprk", "nk", "kaesong", "pyongyang":
 		return RedStar
+	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":
+		return Raspios
 	default:
 		return nil
 	}

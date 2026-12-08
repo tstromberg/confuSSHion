@@ -3,9 +3,12 @@ package raspios
 import (
 	"bytes"
 	"context"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -53,7 +56,7 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		wantOut string
 		wantRC  int
 	}{
-		{"uname -a", "6.6.62+rpt-rpi-2712", 0},
+		{"uname -a", "6.18.65+rpt-rpi-2712", 0},
 		{"uname -m", "aarch64", 0},
 		{"nproc", "4", 0},
 		{"lscpu", "Cortex-A76", 0},
@@ -66,7 +69,9 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		{"i2cdetect -y 1", "76", 0},
 		{"dpkg --print-architecture", "arm64", 0},
 		{"cat /proc/device-tree/model", "Raspberry Pi 5 Model B Rev 1.0", 0},
-		{"cat /etc/rpi-issue", "pi-gen", 0},
+		{"cat /etc/rpi-issue", "2026-12-05", 0},
+		{"cat /etc/debian_version", "13.8", 0},
+		{"cat /etc/os-release", "Debian GNU/Linux 13 (trixie)", 0},
 		{"cat /boot/firmware/config.txt", "dtparam=i2c_arm=on", 0},
 		{"cat /sys/class/thermal/thermal_zone0/temp", "46200", 0},
 		{"docker ps", "pihole", 0},
@@ -83,4 +88,70 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 			t.Errorf("%q: out=%q, want substring %q", tc.cmd, out.String(), tc.wantOut)
 		}
 	}
+}
+
+func TestRealRaspiosBaseImage(t *testing.T) {
+	mountsPath := os.Getenv("CONFUSSHION_RASPIOS_BASE")
+	if mountsPath == "" {
+		t.Skip("set CONFUSSHION_RASPIOS_BASE to test against a converted Raspberry Pi OS rootfs.ext4")
+	}
+	tree, err := mount.Load(mountsPath)
+	if err != nil {
+		t.Fatalf("mount.Load(%s): %v", mountsPath, err)
+	}
+	defer tree.Close() //nolint:errcheck // test cleanup
+
+	e, err := New(tree.Nodes, Config{})
+	if err != nil {
+		t.Fatalf("New(real base): %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "pi", Group: "pi"}
+
+	// Real aarch64 ELF binary from rootfs.ext4 must be preserved intact (>1 MiB).
+	bashBytes, err := fsys.ReadFile("/usr/bin/bash")
+	if err != nil {
+		t.Fatalf("ReadFile(/usr/bin/bash): %v", err)
+	}
+	if len(bashBytes) < 100_000 || !bytes.HasPrefix(bashBytes, []byte("\x7fELF")) {
+		t.Fatalf("/usr/bin/bash looks synthetic: len=%d", len(bashBytes))
+	}
+	if msg := e.CheckELF(bashBytes, "/usr/bin/bash"); msg != "" {
+		t.Fatalf("CheckELF rejected real /usr/bin/bash: %s", msg)
+	}
+
+	var out, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/home/pi", e.InitialEnv("pi"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &out, &errBuf
+
+	for _, tc := range []struct {
+		cmd     string
+		wantSub string
+	}{
+		{"cat /etc/os-release", "DEBIAN_VERSION_FULL=13.8"},
+		{"cat /etc/rpi-issue", "Raspberry Pi reference 2026-12-05"},
+		{"cat /etc/apt/sources.list.d/raspi.sources", "Suites: trixie"},
+		{"vcgencmd measure_temp", "temp=46.2'C"},
+		{"uname -r", "6.18.65+rpt-rpi-2712"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if rc := sh.RunCommand(t.Context(), tc.cmd); rc != 0 {
+			t.Errorf("%q rc=%d err=%q", tc.cmd, rc, errBuf.String())
+		}
+		if !strings.Contains(out.String(), tc.wantSub) {
+			t.Errorf("%q out=%q want %q", tc.cmd, out.String(), tc.wantSub)
+		}
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := sh.RunCommand(t.Context(), "find / -maxdepth 4 -xdev -type f | wc -l"); rc != 0 {
+		t.Fatalf("find rc=%d err=%q", rc, errBuf.String())
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(out.String()))
+	if err != nil || count < 1000 {
+		t.Fatalf("find / -maxdepth 4 -xdev -type f = %q (err=%v), want >= 1000 real files", out.String(), err)
+	}
+	t.Logf("mounted raspios rootfs.ext4: %d base nodes, find -maxdepth 4 = %d files", len(tree.Nodes), count)
 }

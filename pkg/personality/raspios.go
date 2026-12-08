@@ -1,6 +1,6 @@
 package personality
 
-// Raspios represents a Raspberry Pi OS 12 (Bookworm) 64-bit aarch64 personality.
+// Raspios represents a Raspberry Pi OS 13 (Trixie) 64-bit aarch64 personality.
 type Raspios struct {
 	NodeConfig NodeConfig
 }
@@ -10,7 +10,7 @@ func (Raspios) Name() string {
 }
 
 func (Raspios) Hints() string {
-	return `Use Raspberry Pi OS 12 (Bookworm, 64-bit aarch64) on Raspberry Pi 5 Model B conventions: bash, apt/dpkg, vcgencmd, raspi-config, pinctrl, gpiodetect, rpi-eeprom-update, i2cdetect, /boot/firmware/config.txt, /etc/rpi-issue, and /proc/device-tree/model.`
+	return `Use Raspberry Pi OS 13 (Trixie, 64-bit aarch64) on Raspberry Pi 5 Model B conventions: bash, apt/dpkg, vcgencmd, raspi-config, pinctrl, gpiodetect, rpi-eeprom-update, i2cdetect, /boot/firmware/config.txt, /etc/rpi-issue, and /proc/device-tree/model.`
 }
 
 func (Raspios) ShellPrompt() string {

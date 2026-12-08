@@ -66,7 +66,7 @@ func TestLinuxShellIdentity(t *testing.T) {
 		{"redstar", "GNU bash, version 4.1.2(1)-release (i686-redstar-linux-gnu)", "bash", must(redstar.New(nil, redstar.Config{}))},
 		{"debianriscv", "GNU bash, version 5.2.37(1)-release (riscv64-unknown-linux-gnu)", "dash", must(debianriscv.New(root, debianriscv.Config{}))},
 		{"ubuntu", "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)", "dash", must(ubuntuamd64.New(nil, ubuntuamd64.Config{}))},
-		{"raspios", "GNU bash, version 5.2.15(1)-release (aarch64-unknown-linux-gnu)", "dash", must(raspios.New(nil, raspios.Config{}))},
+		{"raspios", "GNU bash, version 5.2.37(1)-release (aarch64-unknown-linux-gnu)", "dash", must(raspios.New(nil, raspios.Config{}))},
 		{"hurd", "GNU bash, version 5.2.32(1)-release (i686-pc-gnu)", "dash", must(hurd.New(nil, hurd.Config{}))},
 		{"astralinux", "GNU bash, version 5.0.3(1)-release (x86_64-pc-linux-gnu)", "dash", must(astralinux.New(nil, astralinux.Config{}))},
 		{"nixos", "GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)", "bash", must(nixos.New(nil, nixos.Config{}))},

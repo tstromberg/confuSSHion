@@ -21,13 +21,13 @@ import (
 )
 
 const (
-	httpdServer  = "Apache/2.4.62 (Debian)"
-	httpdBuilt   = "Oct 04 2024 00:00:00"
-	nodeVersion  = "v20.18.0"
+	httpdServer  = "Apache/2.4.65 (Debian)"
+	httpdBuilt   = "Oct 14 2026 00:00:00"
+	nodeVersion  = "v22.20.0"
 	java21       = "/usr/lib/jvm/java-21-openjdk-arm64/bin/java"
-	java21String = "openjdk version \"21.0.5\" 2024-10-15\n" +
-		"OpenJDK Runtime Environment (build 21.0.5+11-Debian-1deb12u1)\n" +
-		"OpenJDK 64-Bit Server VM (build 21.0.5+11-Debian-1deb12u1, mixed mode, sharing)"
+	java21String = "openjdk version \"21.0.9\" 2026-10-20\n" +
+		"OpenJDK Runtime Environment (build 21.0.9+10-Debian-1deb13u1)\n" +
+		"OpenJDK 64-Bit Server VM (build 21.0.9+10-Debian-1deb13u1, mixed mode, sharing)"
 )
 
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
@@ -45,9 +45,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		Dir:      "/opt/metabase",
 		Java:     "/usr/lib/jvm/java-17-openjdk-arm64/bin/java",
 		JavaLink: "/usr/bin/java",
-		JavaVersion: "openjdk version \"17.0.13\" 2024-10-15\n" +
-			"OpenJDK Runtime Environment (build 17.0.13+11-Debian-2deb12u1)\n" +
-			"OpenJDK 64-Bit Server VM (build 17.0.13+11-Debian-2deb12u1, mixed mode, sharing)",
+		JavaVersion: "openjdk version \"17.0.17\" 2026-10-20\n" +
+			"OpenJDK Runtime Environment (build 17.0.17+10-Debian-1deb13u1)\n" +
+			"OpenJDK 64-Bit Server VM (build 17.0.17+10-Debian-1deb13u1, mixed mode, sharing)",
 		ConfigFile: "/etc/default/metabase",
 		LogFile:    "/var/log/metabase.log",
 		PID:        952,
@@ -146,8 +146,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 			Description: "PostgreSQL RDBMS", Since: e.pg.Started,
 		},
 		debianriscv.Unit{
-			Name: "postgresql@15-main.service", Load: "loaded", Active: "active", Sub: "running",
-			Description: "PostgreSQL Cluster 15-main", MainPID: e.pg.PID, Since: e.pg.Started,
+			Name: "postgresql@17-main.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "PostgreSQL Cluster 17-main", MainPID: e.pg.PID, Since: e.pg.Started,
 		},
 		debianriscv.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
@@ -176,23 +176,23 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 	e.docker = dockerapi.New(&dockerapi.Install{
 		Started: e.BootTime.Add(25 * time.Second),
 		Engine: dockerapi.Engine{
-			BuildTime:        time.Date(2024, 10, 12, 11, 14, 0, 0, time.UTC),
-			Version:          "27.3.1",
-			APIVersion:       "1.47",
+			BuildTime:        time.Date(2026, 10, 18, 11, 14, 0, 0, time.UTC),
+			Version:          "28.5.1",
+			APIVersion:       "1.51",
 			MinAPIVersion:    "1.24",
-			GitCommit:        "ce12230",
-			ClientCommit:     "ce12230",
-			GoVersion:        "go1.22.7",
-			Containerd:       "1.7.22",
-			ContainerdCommit: "7f7fdf5fed64eb6a7caf99b3e12efcf9d60e311c",
-			Runc:             "1.1.14",
-			RuncCommit:       "v1.1.14-0-g2c9f560",
+			GitCommit:        "e180ab8",
+			ClientCommit:     "e180ab8",
+			GoVersion:        "go1.24.8",
+			Containerd:       "1.7.28",
+			ContainerdCommit: "b98a3aace656320842a23f4a392a33f46af97866",
+			Runc:             "1.3.2",
+			RuncCommit:       "v1.3.2-0-g5d81e56",
 			Init:             "0.19.0",
 			InitCommit:       "de40ad0",
 		},
 		Hostname:      e.Config.Hostname,
-		OS:            "Debian GNU/Linux 12 (bookworm)",
-		OSVersion:     "12",
+		OS:            "Debian GNU/Linux 13 (trixie)",
+		OSVersion:     "13",
 		Kernel:        kernelRelease,
 		Arch:          "aarch64",
 		Dockerd:       "/usr/bin/dockerd",
@@ -259,16 +259,16 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 	e.pg = pgsql.New(&pgsql.Install{
 		Started:  pgStarted,
 		Hostname: e.Config.Hostname,
-		Version: "PostgreSQL 15.8 (Debian 15.8-0+deb12u1) on aarch64-unknown-linux-gnu, " +
-			"compiled by gcc (Debian 12.2.0-14) 12.2.0, 64-bit",
-		ServerVersion: "15.8 (Debian 15.8-0+deb12u1)",
-		Cluster:       "15/main",
-		Major:         15,
-		Bin:           "/usr/lib/postgresql/15/bin",
-		DataDir:       "/var/lib/postgresql/15/main",
-		ConfigDir:     "/etc/postgresql/15/main",
+		Version: "PostgreSQL 17.7 (Debian 17.7-0+deb13u1) on aarch64-unknown-linux-gnu, " +
+			"compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+		ServerVersion: "17.7 (Debian 17.7-0+deb13u1)",
+		Cluster:       "17/main",
+		Major:         17,
+		Bin:           "/usr/lib/postgresql/17/bin",
+		DataDir:       "/var/lib/postgresql/17/main",
+		ConfigDir:     "/etc/postgresql/17/main",
 		SocketDir:     "/var/run/postgresql",
-		LogFile:       "/var/log/postgresql/postgresql-15-main.log",
+		LogFile:       "/var/log/postgresql/postgresql-17-main.log",
 		TimeZone:      "UTC",
 		Database:      "sensors",
 		Password:      "postgres",
@@ -294,7 +294,7 @@ func seedApache2(nodes map[string]*vfs.Node, mtime time.Time) {
 		}, "\n"))
 	}
 	f.Link("/etc/apache2/sites-enabled/mt.conf", "../sites-available/mt.conf")
-	const unit = "/lib/systemd/system/apache2.service"
+	const unit = "/usr/lib/systemd/system/apache2.service"
 	if !f.Exists(unit) {
 		f.File(unit, "root", "root", 0o644, "[Unit]\nDescription=The Apache HTTP Server\nAfter=network.target\n\n"+
 			"[Service]\nType=forking\nExecStart=/usr/sbin/apachectl start\n\n[Install]\nWantedBy=multi-user.target\n")
@@ -308,7 +308,7 @@ func (e *Env) Metabase() *metabase.App { return e.mb }
 // Docker returns the Docker Engine API decoy this persona runs on port 2375.
 func (e *Env) Docker() *dockerapi.App { return e.docker }
 
-// PostgreSQL returns the PostgreSQL 15 server this persona runs on port 5432.
+// PostgreSQL returns the PostgreSQL 17 server this persona runs on port 5432.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

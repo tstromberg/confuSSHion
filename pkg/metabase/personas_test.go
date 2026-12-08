@@ -143,7 +143,7 @@ func TestPersonas(t *testing.T) {
 			"ss -tlnp":      ":443",
 			"id metabase":   "uid=985(metabase)",
 			props:           "RELEASE",
-			"java -version": "17.0.13",
+			"java -version": "17.0.17",
 		}},
 		{"openbsd", must(openbsdarm64.New(root(), openbsdarm64.Config{})), "root", "/root", map[string]string{
 			"ps aux":                              "metabase.jar",

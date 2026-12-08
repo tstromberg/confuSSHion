@@ -334,7 +334,9 @@ func verifyLinuxSysfs(t *testing.T, fsys *vfs.FS, tc *linuxProcfsCase) {
 
 	assertOptionalPath(t, fsys, "/sys/fs/cgroup/cgroup.controllers", tc.wantCgroupV2, "cgroup v2")
 	assertOptionalPath(t, fsys, "/sys/firmware/devicetree/base/model", tc.wantDT, "devicetree")
-	assertOptionalPath(t, fsys, "/sys/class/dmi/id/sys_vendor", tc.wantDMI, "DMI")
+	for _, dmiKey := range []string{"sys_vendor", "product_name", "bios_vendor", "board_vendor"} {
+		assertOptionalPath(t, fsys, "/sys/class/dmi/id/"+dmiKey, tc.wantDMI, "DMI")
+	}
 }
 
 func assertOptionalPath(t *testing.T, fsys *vfs.FS, path string, want bool, label string) {

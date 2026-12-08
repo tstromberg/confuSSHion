@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -585,5 +586,80 @@ func TestDownloadISOFailsFastOn404(t *testing.T) {
 	}
 	if attempts.Load() != 1 {
 		t.Errorf("attempts on 404 = %d, want 1", attempts.Load())
+	}
+}
+
+func TestForDistAndConverterRaspios(t *testing.T) {
+	for _, alias := range []string{"raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi"} {
+		if got := ForDist(alias); got != Raspios {
+			t.Fatalf("ForDist(%q) = %v, want Raspios", alias, got)
+		}
+	}
+
+	// Build a minimal MBR image: sector 0 = MBR, sectors 1..3 = boot gap,
+	// sectors 4..11 = 4KiB Linux ext4 partition with superblock magic.
+	const (
+		startLBA   = 4
+		numSectors = 8
+	)
+	rawImg := make([]byte, (startLBA+numSectors)*mbrSectorSize)
+	rawImg[510], rawImg[511] = 0x55, 0xaa
+	// Partition 1: FAT32 boot partition.
+	p1 := rawImg[446 : 446+16]
+	p1[4] = 0x0c
+	binary.LittleEndian.PutUint32(p1[8:12], 1)
+	binary.LittleEndian.PutUint32(p1[12:16], 3)
+	// Partition 2: Linux ext4 rootfs.
+	p2 := rawImg[462 : 462+16]
+	p2[4] = mbrLinuxPartType
+	binary.LittleEndian.PutUint32(p2[8:12], startLBA)
+	binary.LittleEndian.PutUint32(p2[12:16], numSectors)
+
+	partOff := startLBA * mbrSectorSize
+	rawImg[partOff+ext4SuperMagicOff] = 0x53
+	rawImg[partOff+ext4SuperMagicOff+1] = 0xef
+	copy(rawImg[partOff+3000:], "RASPIOS_EXT4_MARKER")
+
+	var xzBuf bytes.Buffer
+	xw, err := xz.NewWriter(&xzBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := xw.Write(rawImg); err != nil {
+		t.Fatal(err)
+	}
+	if err := xw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	srcPath := filepath.Join(tmp, "raspios.img.xz")
+	if err := os.WriteFile(srcPath, xzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(tmp, "out")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Raspios.Convert(srcPath, outDir, func(string, ...any) {}); err != nil {
+		t.Fatalf("Raspios.Convert() error = %v", err)
+	}
+
+	ext4Bytes, err := os.ReadFile(filepath.Join(outDir, "rootfs.ext4"))
+	if err != nil {
+		t.Fatalf("read rootfs.ext4: %v", err)
+	}
+	if len(ext4Bytes) != numSectors*mbrSectorSize {
+		t.Fatalf("rootfs.ext4 size = %d, want %d", len(ext4Bytes), numSectors*mbrSectorSize)
+	}
+	if !bytes.Contains(ext4Bytes, []byte("RASPIOS_EXT4_MARKER")) {
+		t.Errorf("rootfs.ext4 missing expected payload marker")
+	}
+	mountsRaw, err := os.ReadFile(filepath.Join(outDir, "base.mounts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mountsRaw), "rootfs.ext4") {
+		t.Errorf("base.mounts = %q, want rootfs.ext4", string(mountsRaw))
 	}
 }

@@ -80,8 +80,8 @@ func (s *seeder) seedRaspios() {
 		s.now.Add(-6*time.Hour).Format(time.RFC3339), s.host, s.host,
 	))
 	s.putFile("/var/log/apt/history.log", "root", "root", 0o644, epochMaint,
-		"Start-Date: 2026-11-12  04:18:11\nCommandline: apt-get upgrade -y\n"+
-			"Upgrade: raspi-firmware:arm64 (1:1.20241008-1, 1:1.20241105-1), rpi-eeprom:all (25.0-1, 26.2-1)\n"+
-			"End-Date: 2026-11-12  04:19:02\n")
+		"Start-Date: 2026-12-06  04:18:11\nCommandline: apt-get upgrade -y\n"+
+			"Upgrade: raspi-firmware:arm64 (1:1.20261114-1, 1:1.20261202-1), rpi-eeprom:all (28.39-1, 28.41-1)\n"+
+			"End-Date: 2026-12-06  04:19:02\n")
 	s.seedTmpDebris("root")
 }

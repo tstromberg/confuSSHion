@@ -398,6 +398,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"sys_vendor":   "Amazon EC2",
 			"product_name": "c6i.xlarge",
 			"bios_vendor":  "Amazon EC2",
+			"board_vendor": "Amazon EC2",
 		},
 	})
 }

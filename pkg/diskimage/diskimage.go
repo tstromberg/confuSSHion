@@ -113,10 +113,12 @@ func open(r io.ReaderAt) (volume, *entry, error) {
 		return openISO(r)
 	case has(ufsMagicOffset, ufsMagic):
 		return openUFS(r)
+	case has(ext4MagicOffset, ext4Magic):
+		return openExt4(r)
 	case has(tarMagicOffset, tarMagic):
 		return openTAR(r)
 	default:
-		return nil, nil, errors.New("neither an ISO 9660, big-endian UFS, nor TAR image")
+		return nil, nil, errors.New("neither an ISO 9660, big-endian UFS, ext4, nor TAR image")
 	}
 }
 
