@@ -93,14 +93,16 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 		} else if ev.Kind == "sql" {
 			res.ErrorCount += countSQLErrors(ev.Output)
 		}
-		for _, m := range notFoundRe.FindAllStringSubmatch(ev.Output, -1) {
-			if cmd := cleanMissingCmd(m[1]); cmd != "" {
-				missingSet[cmd] = true
+		if strings.Contains(ev.Output, "not found") {
+			for _, m := range notFoundRe.FindAllStringSubmatch(ev.Output, -1) {
+				if cmd := cleanMissingCmd(m[1]); cmd != "" {
+					missingSet[cmd] = true
+				}
 			}
-		}
-		for _, m := range notFound2Re.FindAllStringSubmatch(ev.Output, -1) {
-			if cmd := cleanMissingCmd(m[1]); cmd != "" {
-				missingSet[cmd] = true
+			for _, m := range notFound2Re.FindAllStringSubmatch(ev.Output, -1) {
+				if cmd := cleanMissingCmd(m[1]); cmd != "" {
+					missingSet[cmd] = true
+				}
 			}
 		}
 		if strings.Count(ev.Input, ";")+strings.Count(ev.Input, "&&") >= 4 {

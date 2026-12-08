@@ -101,7 +101,7 @@ func (s *Store) Intel(ctx context.Context, since time.Time) (*Intel, error) {
 
 // portRows counts sessions by the port they arrived on.
 func (s *Store) portRows(ctx context.Context, from int64) ([]StatRow, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := s.rdb.QueryContext(ctx,
 		`SELECT local_addr, auth_method, COUNT(*) FROM sessions WHERE start_time >= ? GROUP BY local_addr, auth_method`, from)
 	if err != nil {
 		return nil, fmt.Errorf("intel ports: %w", err)
@@ -128,7 +128,7 @@ func (s *Store) portRows(ctx context.Context, from int64) ([]StatRow, error) {
 // with its flags. Counting sessions keeps one looping bot from filling the
 // board.
 func (s *Store) commandRows(ctx context.Context, from int64) (programs, invocations []StatRow, err error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT session_id, '', input FROM events WHERE ts >= ? AND kind IN ('cmd', 'exec')
 		UNION ALL
 		SELECT id, auth_method, login_command FROM sessions WHERE start_time >= ? AND login_command != ''

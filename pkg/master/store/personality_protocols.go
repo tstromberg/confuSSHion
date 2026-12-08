@@ -36,7 +36,8 @@ func (s *Store) loadPersonalityProtocols(ctx context.Context, bots []*Personalit
 		marks = append(marks, "?")
 		args = append(args, bot.Hash)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT personality_hash, auth_method, local_addr
+	//nolint:gosec // marks contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `SELECT DISTINCT personality_hash, auth_method, local_addr
 		FROM sessions WHERE personality_hash IN (`+strings.Join(marks, ",")+`)`, args...)
 	if err != nil {
 		return fmt.Errorf("list personality protocols: %w", err)

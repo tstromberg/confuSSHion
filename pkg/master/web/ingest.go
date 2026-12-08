@@ -103,7 +103,7 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hash := ""
-	if sess, err := s.store.GetSession(r.Context(), id); err == nil {
+	if sess, err := s.store.GetSessionSummary(r.Context(), id); err == nil {
 		hash = sess.PersonalityHash
 		tag := "CLOSED"
 		if isNew {

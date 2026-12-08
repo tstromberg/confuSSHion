@@ -33,7 +33,7 @@ func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality
 	if len(bots) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT canonical_text FROM personalities`)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT canonical_text FROM personalities`)
 	if err != nil {
 		return fmt.Errorf("list personality commands: %w", err)
 	}
@@ -57,20 +57,30 @@ func (s *Store) loadDistinctiveCommands(ctx context.Context, bots []*Personality
 	if err != nil {
 		return err
 	}
-	marks, args := make([]string, 0, len(bots)), make([]any, 0, len(bots))
 	byHash := make(map[string]*Personality, len(bots))
+	sessionMarks := make([]string, 0, len(bots))
+	sessionArgs := make([]any, 0, len(bots))
 	for _, bot := range bots {
-		marks, args = append(marks, "?"), append(args, bot.Hash)
 		byHash[bot.Hash] = bot
+		var latestID string
+		qErr := s.rdb.QueryRowContext(ctx, `
+			SELECT id FROM sessions WHERE personality_hash = ?
+			ORDER BY start_time DESC, ingested_at DESC, id DESC LIMIT 1`, bot.Hash).Scan(&latestID)
+		if qErr == nil && latestID != "" {
+			sessionMarks = append(sessionMarks, "?")
+			sessionArgs = append(sessionArgs, latestID)
+		}
 	}
-	rows, err = s.db.QueryContext(ctx, `
+	if len(sessionArgs) == 0 {
+		return nil
+	}
+	//nolint:gosec // sessionMarks contains only "?" placeholders
+	rows, err = s.rdb.QueryContext(ctx, `
 		SELECT s.personality_hash, s.user, s.auth_user, s.auth_method, s.login_command,
 		       COALESCE(e.kind, ''), COALESCE(e.input, '')
 		FROM sessions s LEFT JOIN events e ON e.session_id = s.id
-		WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
-		  AND s.id = (SELECT x.id FROM sessions x WHERE x.personality_hash = s.personality_hash
-		              ORDER BY x.start_time DESC, x.ingested_at DESC, x.id DESC LIMIT 1)
-		ORDER BY s.personality_hash, e.ts, e.id`, args...)
+		WHERE s.id IN (`+strings.Join(sessionMarks, ",")+`)
+		ORDER BY s.personality_hash, e.ts, e.id`, sessionArgs...)
 	if err != nil {
 		return fmt.Errorf("list latest personality inputs: %w", err)
 	}

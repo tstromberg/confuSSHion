@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -383,9 +385,12 @@ CREATE INDEX IF NOT EXISTS idx_request_records_proto_ts ON request_records(proto
 CREATE INDEX IF NOT EXISTS idx_request_records_ip_ts ON request_records(remote_ip, ts DESC, id DESC);
 `
 
-// Store wraps the cmd/master SQLite database.
+// Store wraps the cmd/master SQLite database. For file-backed databases in WAL
+// mode, db handles serialized writes and transactions while rdb serves
+// concurrent read-only queries without blocking on in-flight writes.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	rdb *sql.DB
 }
 
 // Session represents one ingested honeypot session with enrichment metadata.
@@ -664,7 +669,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 
 	pragmas := []string{
 		"PRAGMA foreign_keys = ON;",
-		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA busy_timeout = 10000;",
+		"PRAGMA temp_store = MEMORY;",
+		"PRAGMA cache_size = -32000;",
 	}
 	if !inMem {
 		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;")
@@ -686,20 +693,66 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := ensureSupersessionColumns(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	st := &Store{db: db}
-	if err := st.maybeCompactSessions(ctx); err != nil {
+	if err := ensurePerformanceIndexes(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
+	}
+	rdb := db
+	if !inMem {
+		rdb, err = openReadPool(ctx, dbPath)
+		if err != nil {
+			return nil, errors.Join(err, db.Close())
+		}
+	}
+	st := &Store{db: db, rdb: rdb}
+	if err := st.maybeCompactSessions(ctx); err != nil {
+		return nil, errors.Join(err, st.Close())
 	}
 	if err := st.backfillInteractions(ctx); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(err, st.Close())
 	}
 	if err := st.dedupePersonalities(ctx); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(err, st.Close())
 	}
 	if err := st.requeueOSPollutedPersonalities(ctx); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(err, st.Close())
 	}
 	return st, nil
+}
+
+func openReadPool(ctx context.Context, dbPath string) (*sql.DB, error) {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(filepath.ToSlash(dbPath))
+	readDSN := "file:" + escaped +
+		"?_pragma=query_only(1)&_pragma=busy_timeout(5000)" +
+		"&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_pragma=foreign_keys(1)"
+	rdb, err := sql.Open("sqlite", readDSN)
+	if err != nil {
+		return nil, fmt.Errorf("open master sqlite reader %q: %w", dbPath, err)
+	}
+	conns := max(4, runtime.NumCPU())
+	rdb.SetMaxOpenConns(conns)
+	rdb.SetMaxIdleConns(conns)
+	if err := rdb.PingContext(ctx); err != nil {
+		return nil, errors.Join(fmt.Errorf("ping master sqlite reader %q: %w", dbPath, err), rdb.Close())
+	}
+	return rdb, nil
+}
+
+func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
+	indexes := []string{
+		`CREATE INDEX IF NOT EXISTS idx_sref_sha_sess ON sample_refs(sha256, session_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_auth_sensor_host_sid ON auth_attempts(sensor, hostname, sid)`,
+		`CREATE INDEX IF NOT EXISTS idx_auth_host_os ON auth_attempts(hostname, os)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_dedupe ON sessions(hostname, env, interaction_hash, start_time DESC, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_host_env_start ON sessions(hostname, env, start_time DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_ingested ON sessions(ingested_at ASC, id ASC)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_bot_env_score ON sessions(personality_hash, env, comedy_score DESC, start_time DESC)`,
+	}
+	for _, ddl := range indexes {
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("create performance index: %w", err)
+		}
+	}
+	return nil
 }
 
 func ensureSupersessionColumns(ctx context.Context, db *sql.DB) error {
@@ -797,9 +850,16 @@ func listTableColumns(ctx context.Context, db *sql.DB, table string) (map[string
 	return cols, rows.Err()
 }
 
-// Close closes the database handle.
+// Close closes the database handles.
 func (s *Store) Close() error {
-	return s.db.Close()
+	var errs []error
+	if s.rdb != nil && s.rdb != s.db {
+		errs = append(errs, s.rdb.Close())
+	}
+	if s.db != nil {
+		errs = append(errs, s.db.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // MakeSessionID derives a deterministic URL-safe primary key for (sensor, sid).

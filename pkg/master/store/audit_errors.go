@@ -120,7 +120,7 @@ func (s *Store) AuditErrors(ctx context.Context, filter ErrorAuditFilter, public
 		UnsupportedConstructs: []AuditUnsupportedStat{},
 	}
 
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*), COUNT(DISTINCT s.env || char(0) || e.input || char(0) || e.exit_code)
 		FROM events e
 		JOIN sessions s ON s.id = e.session_id
@@ -161,7 +161,7 @@ func (s *Store) AuditErrors(ctx context.Context, filter ErrorAuditFilter, public
 
 func (s *Store) queryAuditMissingCommands(ctx context.Context, env string, limit int) ([]AuditMissingCommandStat, int, error) {
 	var total int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM missing_cmd_stats m
 		WHERE (? = '' OR m.os = ? OR EXISTS (SELECT 1 FROM sessions s WHERE s.env = ? AND s.os = m.os))`,
@@ -171,7 +171,7 @@ func (s *Store) queryAuditMissingCommands(ctx context.Context, env string, limit
 		return nil, 0, fmt.Errorf("count missing commands: %w", err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT m.os, m.command, m.count
 		FROM missing_cmd_stats m
 		WHERE (? = '' OR m.os = ? OR EXISTS (SELECT 1 FROM sessions s WHERE s.env = ? AND s.os = m.os))
@@ -198,7 +198,7 @@ func (s *Store) queryAuditMissingCommands(ctx context.Context, env string, limit
 func (s *Store) queryAuditFailedCommands(
 	ctx context.Context, env string, cutoff int64, hasExit, exitVal, limit int, sessionURL func(string) string,
 ) ([]AuditFailedCommandStat, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		WITH grouped AS (
 			SELECT s.env AS env, e.input AS input, e.exit_code AS exit_code,
 			       COUNT(*) AS cnt,
@@ -256,7 +256,7 @@ func (s *Store) queryAuditFailedCommands(
 func (s *Store) queryFailedCommandSessions(
 	ctx context.Context, env, input string, exitCode int, sessionURL func(string) string,
 ) ([]LLMAuditSessionRef, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT DISTINCT e.session_id
 		FROM events e
 		JOIN sessions s ON s.id = e.session_id
@@ -296,7 +296,7 @@ func (s *Store) AuditUnsupported(ctx context.Context, filter UnsupportedAuditFil
 		Recent:      []AuditUnsupportedEvent{},
 	}
 
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*), COUNT(DISTINCT env || char(0) || kind)
 		FROM shell_unsupported
 		WHERE (? = '' OR env = ?)
@@ -326,7 +326,7 @@ func (s *Store) queryAuditUnsupportedStats(
 	ctx context.Context, env, kind string, cutoff int64, limit int, sessionURL func(string) string,
 ) ([]AuditUnsupportedStat, int, error) {
 	var total int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM shell_unsupported
 		WHERE (? = '' OR env = ?)
@@ -338,7 +338,7 @@ func (s *Store) queryAuditUnsupportedStats(
 		return nil, 0, fmt.Errorf("count shell unsupported: %w", err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		WITH grouped AS (
 			SELECT env, kind, COUNT(*) AS cnt, MAX(ts) AS last_ts, MAX(id) AS latest_id
 			FROM shell_unsupported
@@ -387,7 +387,7 @@ func (s *Store) queryAuditUnsupportedStats(
 func (s *Store) queryUnsupportedExampleSessions(
 	ctx context.Context, env, kind string, sessionURL func(string) string,
 ) ([]LLMAuditSessionRef, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT DISTINCT session_id
 		FROM shell_unsupported
 		WHERE env = ? AND kind = ?
@@ -414,7 +414,7 @@ func (s *Store) queryUnsupportedExampleSessions(
 func (s *Store) queryAuditUnsupportedRecent(
 	ctx context.Context, env, kind string, cutoff int64, limit int, sessionURL func(string) string,
 ) ([]AuditUnsupportedEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, session_id, env, os, kind, detail, command
 		FROM shell_unsupported
 		WHERE (? = '' OR env = ?)

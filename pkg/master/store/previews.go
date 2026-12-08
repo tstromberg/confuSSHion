@@ -33,7 +33,7 @@ func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession in
 			WHERE session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
 			  AND input != ''
 		) WHERE rn <= ? ORDER BY session_id, rn DESC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.rdb.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("session previews: %w", err)
 	}
@@ -71,7 +71,7 @@ func (s *Store) DroppedFileCounts(ctx context.Context, ids []string) (map[string
 		WHERE r.session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
 		  AND r.op != 'read' AND sm.size >= ?
 		GROUP BY r.session_id`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.rdb.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("dropped file counts: %w", err)
 	}
@@ -92,7 +92,7 @@ func (s *Store) DroppedFileCounts(ctx context.Context, ids []string) (map[string
 // when none of them recorded one.
 func (s *Store) HoneypotBanner(ctx context.Context, hostname, env string) (string, error) {
 	var banner string
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT output FROM events
 		WHERE kind = 'login' AND output != '' AND session_id IN (
 			SELECT id FROM sessions WHERE hostname = ? AND env = ?

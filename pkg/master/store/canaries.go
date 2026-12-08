@@ -67,7 +67,7 @@ func (s *Store) ListCanaryHits(ctx context.Context, limit, offset int) ([]Canary
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT
 			c.id, c.received_at, c.event_time, c.channel, c.token_type, c.token,
 			c.memo, c.src_ip, c.user_agent, c.geo_summary, c.additional_json,
@@ -106,7 +106,7 @@ func (s *Store) ListCanaryHits(ctx context.Context, limit, offset int) ([]Canary
 // CountCanaryHits returns the total number of stored Canarytoken hits.
 func (s *Store) CountCanaryHits(ctx context.Context) (int, error) {
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM canary_hits`).Scan(&n); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM canary_hits`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count canary hits: %w", err)
 	}
 	return n, nil

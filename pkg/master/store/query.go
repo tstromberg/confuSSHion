@@ -11,21 +11,31 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
-// GetSession returns one session with all events, auth attempts, requests,
-// samples, badges, merged SSH logins, and personality metadata. If id belongs
-// to a login that was absorbed into a supersession, it resolves and returns the
-// canonical supersession.
-func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+// GetSessionSummary returns the top-level session row and personality metadata
+// without loading events, auth attempts, requests, samples, or badges.
+func (s *Store) GetSessionSummary(ctx context.Context, id string) (*Session, error) {
 	sess, err := s.getSessionByID(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		var canonicalID string
-		lookupErr := s.db.QueryRowContext(ctx, `SELECT session_id FROM session_logins WHERE login_id = ? LIMIT 1`, id).Scan(&canonicalID)
+		lookupErr := s.rdb.QueryRowContext(ctx, `SELECT session_id FROM session_logins WHERE login_id = ? LIMIT 1`, id).Scan(&canonicalID)
 		if lookupErr == nil && canonicalID != "" && canonicalID != id {
 			sess, err = s.getSessionByID(ctx, canonicalID)
 		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get session %s: %w", id, err)
+	}
+	return sess, nil
+}
+
+// GetSession returns one session with all events, auth attempts, requests,
+// samples, badges, merged SSH logins, and personality metadata. If id belongs
+// to a login that was absorbed into a supersession, it resolves and returns the
+// canonical supersession.
+func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+	sess, err := s.GetSessionSummary(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.loadSessionDetails(ctx, sess); err != nil {
 		return nil, err
@@ -37,7 +47,7 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 	var sess Session
 	var startSec, endSec int64
 	var isNew int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT s.id, s.sensor, s.sid, s.connection_id, s.env, s.hostname, s.os, s.arch,
 		       s.user, s.auth_user, s.auth_method, s.password, s.public_key, s.client_version,
 		       s.remote_addr, s.remote_ip, s.local_addr, s.login_command,
@@ -102,7 +112,7 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 }
 
 func (s *Store) listSessionLogins(ctx context.Context, sessionID string) ([]SessionLogin, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sensor, sid, login_id, connection_id, remote_addr, client_version,
 		       login_command, start_time, end_time, duration_ms, rx_bytes, tx_bytes, llm_calls
 		FROM session_logins
@@ -134,7 +144,7 @@ func (s *Store) listSessionLogins(ctx context.Context, sessionID string) ([]Sess
 }
 
 func (s *Store) listSessionEvents(ctx context.Context, sessionID string) ([]ingest.Event, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, kind, input, output, exit_code, login_sid
 		FROM events WHERE session_id = ? ORDER BY ts ASC, id ASC`, sessionID)
 	if err != nil {
@@ -155,7 +165,7 @@ func (s *Store) listSessionEvents(ctx context.Context, sessionID string) ([]inge
 }
 
 func (s *Store) listSessionBadges(ctx context.Context, sessionID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT badge FROM session_badges WHERE session_id = ? ORDER BY badge ASC`, sessionID)
+	rows, err := s.rdb.QueryContext(ctx, `SELECT badge FROM session_badges WHERE session_id = ? ORDER BY badge ASC`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list badges %s: %w", sessionID, err)
 	}
@@ -179,17 +189,26 @@ func (s *Store) listSessionAuth(ctx context.Context, sess *Session) ([]ingest.Au
 	winStart := sess.StartTime.Unix() - 15*60
 	winEnd := endSec + 15*60
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
-		FROM auth_attempts
-		WHERE session_id = ?
-		   OR (? != '' AND sensor = ? AND hostname = ? AND sid = ?)
-		   OR (? != '' AND hostname = ? AND remote_ip = ? AND ts BETWEEN ? AND ?)
+		FROM (
+			SELECT id, local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+			FROM auth_attempts
+			WHERE session_id = ?
+			UNION
+			SELECT id, local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+			FROM auth_attempts
+			WHERE ? != '' AND sensor = ? AND hostname = ? AND sid = ?
+			UNION
+			SELECT id, local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
+			FROM auth_attempts
+			WHERE ? != '' AND remote_ip = ? AND ts BETWEEN ? AND ? AND hostname = ?
+		)
 		ORDER BY ts ASC, id ASC
 		LIMIT 100`,
 		sess.ID,
 		sess.ConnectionID, sess.Sensor, sess.Hostname, sess.ConnectionID,
-		sess.RemoteIP, sess.Hostname, sess.RemoteIP, winStart, winEnd,
+		sess.RemoteIP, sess.RemoteIP, winStart, winEnd, sess.Hostname,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list session auth %s: %w", sess.ID, err)
@@ -234,7 +253,7 @@ func (s *Store) listSessionAuth(ctx context.Context, sess *Session) ([]ingest.Au
 }
 
 func (s *Store) listSessionRequests(ctx context.Context, sessionID string) ([]ingest.SSHRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, type, value, payload, want_reply
 		FROM ssh_requests WHERE session_id = ? ORDER BY id ASC`, sessionID)
 	if err != nil {
@@ -257,7 +276,7 @@ func (s *Store) listSessionRequests(ctx context.Context, sessionID string) ([]in
 }
 
 func (s *Store) listSessionSamples(ctx context.Context, sessionID string) ([]ingest.Sample, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT r.ts, r.sha256, sm.size, r.op, r.path, r.command, sm.file_type, sm.verdict
 		FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
@@ -290,12 +309,43 @@ func (s *Store) ListSessions(ctx context.Context, filter *SessionFilter) ([]*Ses
 	if err != nil {
 		return nil, err
 	}
-	for _, sess := range out {
-		if b, bErr := s.listSessionBadges(ctx, sess.ID); bErr == nil {
-			sess.Badges = b
-		}
+	if err := s.loadSessionBadgesBatch(ctx, out); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Store) loadSessionBadgesBatch(ctx context.Context, sessions []*Session) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	byID := make(map[string]*Session, len(sessions))
+	marks := make([]string, 0, len(sessions))
+	args := make([]any, 0, len(sessions))
+	for _, sess := range sessions {
+		byID[sess.ID] = sess
+		marks = append(marks, "?")
+		args = append(args, sess.ID)
+	}
+	//nolint:gosec // marks contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT session_id, badge FROM session_badges
+		WHERE session_id IN (`+strings.Join(marks, ",")+`)
+		ORDER BY session_id ASC, badge ASC`, args...)
+	if err != nil {
+		return fmt.Errorf("list session badges batch: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var sid, badge string
+		if err := rows.Scan(&sid, &badge); err != nil {
+			return err
+		}
+		if sess := byID[sid]; sess != nil {
+			sess.Badges = append(sess.Badges, badge)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]*Session, error) {
@@ -396,16 +446,22 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	if len(where) > 0 {
 		cond = " WHERE " + strings.Join(where, " AND ")
 	}
+	if filter.Dedupe && filter.Sort != "funny" && filter.Sort != "score" && filter.Sort != "duration" && filter.Sort != "errors" {
+		return s.querySessionRowsDedupeLatest(ctx, where, args, filter.UniqueSpecies, limit, offset)
+	}
 	var sb strings.Builder
 	repeats, dedupe := "1", ""
 	if filter.Dedupe {
+		pJoin := ""
+		if filter.UniqueSpecies {
+			pJoin = "\n\t\t\tLEFT JOIN personalities p ON p.hash = s.personality_hash"
+		}
 		sb.WriteString(`
 		WITH matched AS (
 			SELECT s.id AS id,
 			       ROW_NUMBER() OVER (PARTITION BY s.hostname, s.env, s.interaction_hash ORDER BY s.start_time DESC, s.id) AS rn,
 			       COUNT(*) OVER (PARTITION BY s.hostname, s.env, s.interaction_hash) AS repeats
-			FROM sessions s
-			LEFT JOIN personalities p ON p.hash = s.personality_hash` + cond + `
+			FROM sessions s` + pJoin + cond + `
 		)`)
 		repeats, dedupe, cond = "matched.repeats", " JOIN matched ON matched.id = s.id AND matched.rn = 1", ""
 	}
@@ -433,18 +489,150 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	sb.WriteString(" LIMIT ? OFFSET ?")
 	args = append(args, limit, offset)
 
-	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	rows, err := s.rdb.QueryContext(ctx, sb.String(), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
+	return scanSessionListRows(rows)
+}
 
+type sessionDedupeKey struct {
+	hostname        string
+	env             string
+	interactionHash string
+}
+
+type dedupeWinner struct {
+	id  string
+	key sessionDedupeKey
+}
+
+func (s *Store) collectDedupeWinners(
+	ctx context.Context,
+	scanSQL string,
+	args []any,
+	limit, offset int,
+) ([]dedupeWinner, error) {
+	rows, err := s.rdb.QueryContext(ctx, scanSQL, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list deduped sessions: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	seen := make(map[sessionDedupeKey]struct{}, offset+limit)
+	winners := make([]dedupeWinner, 0, limit)
+	for rows.Next() {
+		var id string
+		var key sessionDedupeKey
+		if scanErr := rows.Scan(&id, &key.hostname, &key.env, &key.interactionHash); scanErr != nil {
+			return nil, fmt.Errorf("scan dedupe key: %w", scanErr)
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if len(seen) <= offset {
+			continue
+		}
+		winners = append(winners, dedupeWinner{id: id, key: key})
+		if len(winners) >= limit {
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate deduped sessions: %w", err)
+	}
+	return winners, nil
+}
+
+// querySessionRowsDedupeLatest streams matching sessions in start_time DESC
+// order and stops as soon as offset+limit distinct (hostname, env,
+// interaction_hash) buckets are collected, avoiding a full-table window sort.
+func (s *Store) querySessionRowsDedupeLatest(
+	ctx context.Context,
+	where []string,
+	args []any,
+	uniqueSpecies bool,
+	limit, offset int,
+) ([]*Session, error) {
+	pJoin := ""
+	if uniqueSpecies {
+		pJoin = " LEFT JOIN personalities p ON p.hash = s.personality_hash"
+	}
+	cond := ""
+	if len(where) > 0 {
+		cond = " WHERE " + strings.Join(where, " AND ")
+	}
+	scanSQL := `SELECT s.id, s.hostname, s.env, s.interaction_hash FROM sessions s` + pJoin + cond + ` ORDER BY s.start_time DESC, s.id ASC`
+	winners, err := s.collectDedupeWinners(ctx, scanSQL, args, limit, offset)
+	if err != nil || len(winners) == 0 {
+		return nil, err
+	}
+
+	marks := make([]string, len(winners))
+	idArgs := make([]any, len(winners))
+	for i, w := range winners {
+		marks[i] = "?"
+		idArgs[i] = w.id
+	}
+	//nolint:gosec // marks contains only "?" placeholders
+	detailRows, err := s.rdb.QueryContext(ctx, `
+		SELECT s.id, s.sensor, s.sid, s.env, s.hostname, s.os, s.arch,
+		       s.user, s.auth_method, s.password, s.client_version,
+		       s.remote_ip, s.login_command, s.start_time, s.end_time,
+		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
+		       s.comedy_score, s.personality_hash, s.is_new_species,
+		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
+		       COALESCE(p.sightings, 0), COALESCE(er.title, ''), 1
+		FROM sessions s
+		LEFT JOIN personalities p ON p.hash = s.personality_hash
+		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env
+		WHERE s.id IN (`+strings.Join(marks, ",")+`)`, idArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("load deduped session details: %w", err)
+	}
+	defer detailRows.Close() //nolint:errcheck // read-only query
+
+	loaded, err := scanSessionListRows(detailRows)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*Session, len(loaded))
+	for _, sess := range loaded {
+		byID[sess.ID] = sess
+	}
+
+	repeatSQL := `SELECT COUNT(*) FROM sessions s` + pJoin + ` WHERE s.hostname = ? AND s.env = ? AND s.interaction_hash = ?`
+	if len(where) > 0 {
+		repeatSQL += " AND " + strings.Join(where, " AND ")
+	}
+	repeatArgs := make([]any, 3+len(args))
+	copy(repeatArgs[3:], args)
+
+	out := make([]*Session, 0, len(winners))
+	for _, w := range winners {
+		sess := byID[w.id]
+		if sess == nil {
+			continue
+		}
+		repeatArgs[0], repeatArgs[1], repeatArgs[2] = w.key.hostname, w.key.env, w.key.interactionHash
+		var rep int
+		if err := s.rdb.QueryRowContext(ctx, repeatSQL, repeatArgs...).Scan(&rep); err == nil && rep > 0 {
+			sess.Repeats = rep
+		}
+		out = append(out, sess)
+	}
+	return out, nil
+}
+
+func scanSessionListRows(rows *sql.Rows) ([]*Session, error) {
 	var out []*Session
 	for rows.Next() {
 		var sess Session
 		var startSec, endSec int64
 		var isNew int
-		err = rows.Scan(
+		err := rows.Scan(
 			&sess.ID, &sess.Sensor, &sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
 			&sess.User, &sess.AuthMethod, &sess.Password, &sess.ClientVersion,
 			&sess.RemoteIP, &sess.LoginCommand, &startSec, &endSec,
@@ -476,7 +664,11 @@ var ErrSessionNotFound = errors.New("session not found for personality")
 // ResolvePersonalityAlias finds the current hash for a retired personality URL.
 func (s *Store) ResolvePersonalityAlias(ctx context.Context, hash string) (string, error) {
 	var current string
-	err := s.db.QueryRowContext(ctx, `SELECT a.new_hash FROM personality_aliases a JOIN personalities p ON p.hash = a.new_hash WHERE a.old_hash = ?`, hash).Scan(&current)
+	err := s.rdb.QueryRowContext(
+		ctx,
+		`SELECT a.new_hash FROM personality_aliases a JOIN personalities p ON p.hash = a.new_hash WHERE a.old_hash = ?`,
+		hash,
+	).Scan(&current)
 	if err != nil {
 		return "", fmt.Errorf("resolve personality alias %s: %w", hash, err)
 	}
@@ -488,7 +680,7 @@ func (s *Store) ResolvePersonalityAlias(ctx context.Context, hash string) (strin
 func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, error) {
 	var p Personality
 	var firstSec, lastSec int64
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
 		       signature_move, llm_status, llm_os_count, llm_attempts, llm_hint, llm_session_id,
 		       first_seen, last_seen,
@@ -513,7 +705,7 @@ func (s *Store) GetPersonality(ctx context.Context, hash string) (*Personality, 
 
 func (s *Store) enrichPersonality(ctx context.Context, p *Personality, includeCreds bool) {
 	var ips int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, p.Hash).Scan(&ips); err == nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(DISTINCT remote_ip) FROM sessions WHERE personality_hash = ?`, p.Hash).Scan(&ips); err == nil {
 		p.UniqueIPs = ips
 	}
 	if targets, err := s.listDistinctStrings(ctx, `SELECT DISTINCT os FROM sessions WHERE personality_hash = ? ORDER BY os ASC`, p.Hash); err == nil {
@@ -545,8 +737,8 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range out {
-		s.enrichPersonality(ctx, p, false)
+	if err := s.enrichPersonalitiesBatch(ctx, out); err != nil {
+		return nil, err
 	}
 	if err := s.loadPersonalityFiles(ctx, out); err != nil {
 		return nil, err
@@ -561,6 +753,73 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Store) enrichPersonalitiesBatch(ctx context.Context, bots []*Personality) error {
+	if len(bots) == 0 {
+		return nil
+	}
+	byHash := make(map[string]*Personality, len(bots))
+	marks := make([]string, 0, len(bots))
+	args := make([]any, 0, len(bots))
+	for _, bot := range bots {
+		byHash[bot.Hash] = bot
+		marks = append(marks, "?")
+		args = append(args, bot.Hash)
+	}
+	inList := strings.Join(marks, ",")
+
+	if err := s.loadPersonalityUniqueIPs(ctx, byHash, inList, args); err != nil {
+		return err
+	}
+	return s.loadPersonalityTargets(ctx, byHash, inList, args)
+}
+
+func (s *Store) loadPersonalityUniqueIPs(ctx context.Context, byHash map[string]*Personality, inList string, args []any) error {
+	//nolint:gosec // inList contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT personality_hash, COUNT(DISTINCT remote_ip)
+		FROM sessions
+		WHERE personality_hash IN (`+inList+`)
+		GROUP BY personality_hash`, args...)
+	if err != nil {
+		return fmt.Errorf("count personality unique ips: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var hash string
+		var ips int
+		if scanErr := rows.Scan(&hash, &ips); scanErr != nil {
+			return scanErr
+		}
+		if bot := byHash[hash]; bot != nil {
+			bot.UniqueIPs = ips
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) loadPersonalityTargets(ctx context.Context, byHash map[string]*Personality, inList string, args []any) error {
+	//nolint:gosec // inList contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT DISTINCT personality_hash, os
+		FROM sessions
+		WHERE personality_hash IN (`+inList+`) AND os != ''
+		ORDER BY personality_hash ASC, os ASC`, args...)
+	if err != nil {
+		return fmt.Errorf("list personality targets: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var hash, osName string
+		if scanErr := rows.Scan(&hash, &osName); scanErr != nil {
+			return scanErr
+		}
+		if bot := byHash[hash]; bot != nil {
+			bot.Targets = append(bot.Targets, osName)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, offset int) ([]*Personality, error) {
@@ -580,7 +839,7 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, 
 	default:
 	}
 	now := time.Now().UTC()
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
 		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
 		       sightings, total_commands, total_errors, total_duration_ms,
@@ -627,7 +886,8 @@ func (s *Store) loadPersonalityFiles(ctx context.Context, bots []*Personality) e
 		marks = append(marks, "?")
 	}
 	args = append(args, minListedSampleSize)
-	rows, err := s.db.QueryContext(ctx, `
+	//nolint:gosec // marks contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT s.personality_hash, sm.sha256, MIN(r.path)
 		FROM sessions s JOIN sample_refs r ON r.session_id = s.id
 		JOIN samples sm ON sm.sha256 = r.sha256
@@ -948,7 +1208,7 @@ func (s *Store) listAlterEgos(ctx context.Context, hash string) ([]PersonalityLi
 }
 
 func (s *Store) queryAlterEgoRows(ctx context.Context, hash string) ([]PersonalityLink, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT CASE WHEN l.hash_a = ? THEN l.hash_b ELSE l.hash_a END AS other_hash,
 		       COALESCE(p.name, ''), COALESCE(p.archetype, ''),
 		       l.reason, l.evidence, l.first_seen, l.last_seen, l.count
@@ -981,7 +1241,7 @@ func (s *Store) queryAlterEgoRows(ctx context.Context, hash string) ([]Personali
 }
 
 func (s *Store) listDistinctStrings(ctx context.Context, query string, args ...any) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.rdb.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1000,7 +1260,7 @@ func (s *Store) listDistinctStrings(ctx context.Context, query string, args ...a
 }
 
 func (s *Store) queryStatRows(ctx context.Context, query string, args ...any) ([]StatRow, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.rdb.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

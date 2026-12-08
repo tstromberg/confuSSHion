@@ -128,7 +128,7 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 	}
 	clause := strings.Join(where, " AND ")
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM request_records WHERE `+clause, args...).Scan(&total); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM request_records WHERE `+clause, args...).Scan(&total); err != nil {
 		return nil, fmt.Errorf("count request records: %w", err)
 	}
 	pageArgs := append(append([]any(nil), args...), filter.Limit, filter.Offset)
@@ -139,7 +139,7 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 		       user_agent, headers_json, body, body_bytes, body_complete, status,
 		       response_bytes, response_headers, response_preview, disposition, session_sid
 		FROM request_records WHERE ` + clause + ` ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`
-	rows, err := s.db.QueryContext(ctx, pageQ, pageArgs...)
+	rows, err := s.rdb.QueryContext(ctx, pageQ, pageArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("query request records: %w", err)
 	}

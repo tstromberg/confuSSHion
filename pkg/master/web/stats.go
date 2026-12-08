@@ -14,6 +14,39 @@ import (
 // intelTTL is how long leaderboards are served before being gathered again.
 const intelTTL = 5 * time.Minute
 
+// statsTTL is how long global counters and awards on /stats are cached.
+const statsTTL = 30 * time.Second
+
+// statsCache holds global counters and Hall of Shame awards for /stats.
+type statsCache struct {
+	at       time.Time
+	counters *store.StatsSummary
+	awards   []store.Award
+	mu       sync.Mutex
+}
+
+func (c *statsCache) load(ctx context.Context, st *store.Store) (*store.StatsSummary, []store.Award, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now().UTC()
+	if c.counters != nil && now.Sub(c.at) < statsTTL {
+		return c.counters, c.awards, nil
+	}
+	bgCtx := context.WithoutCancel(ctx)
+	counters, err := st.GetGlobalCounters(bgCtx)
+	if err != nil {
+		return nil, nil, err
+	}
+	awards, aErr := st.GetAwards(bgCtx)
+	if aErr != nil {
+		klog.Warningf("stats awards: %v", aErr)
+	}
+	c.at = now
+	c.counters = counters
+	c.awards = awards
+	return counters, awards, nil
+}
+
 // statsWindow is a span the stats page can cover.
 type statsWindow struct {
 	Name string

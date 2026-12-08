@@ -56,6 +56,8 @@ func Compute(bundle *ingest.SessionBundle) Result {
 
 	c2Set := make(map[string]bool)
 	canonSet := make(map[string]bool)
+	canonCache := make(map[string]string)
+	c2Seen := make(map[string]bool)
 	users := sessionUsernames(bundle)
 	var orderedCanon []string
 	var rawSorted []string
@@ -66,10 +68,17 @@ func Compute(bundle *ingest.SessionBundle) Result {
 			continue
 		}
 		rawSorted = append(rawSorted, trimmed)
-		extractC2Hosts(trimmed, c2Set)
+		if !c2Seen[trimmed] {
+			c2Seen[trimmed] = true
+			extractC2Hosts(trimmed, c2Set)
+		}
 
 		for part := range strings.SplitSeq(trimmed, "\n") {
-			norm := canonicalizeLineForUsers(part, users)
+			norm, ok := canonCache[part]
+			if !ok {
+				norm = canonicalizeLineForUsers(part, users)
+				canonCache[part] = norm
+			}
 			if norm == "" {
 				continue
 			}

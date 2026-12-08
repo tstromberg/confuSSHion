@@ -19,7 +19,7 @@ func (s *Store) GetSuspect(ctx context.Context, ip string) (*SuspectSummary, err
 	const sessQ = `SELECT MIN(start_time), MAX(start_time), COUNT(*),
 		COALESCE(SUM(command_count), 0), COALESCE(SUM(error_count), 0)
 		FROM sessions WHERE remote_ip = ?`
-	err := s.db.QueryRowContext(ctx, sessQ, ip).Scan(
+	err := s.rdb.QueryRowContext(ctx, sessQ, ip).Scan(
 		&firstSec, &lastSec, &sum.TotalSessions, &sum.TotalCommands, &sum.TotalErrors,
 	)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -30,7 +30,7 @@ func (s *Store) GetSuspect(ctx context.Context, ip string) (*SuspectSummary, err
 	const authQ = `SELECT MIN(ts), MAX(ts), COUNT(*),
 		COALESCE(SUM(CASE WHEN accepted = 0 THEN 1 ELSE 0 END), 0)
 		FROM auth_attempts WHERE remote_ip = ?`
-	err = s.db.QueryRowContext(ctx, authQ, ip).Scan(
+	err = s.rdb.QueryRowContext(ctx, authQ, ip).Scan(
 		&authFirst, &authLast, &sum.TotalAuthTries, &sum.RejectedAuth,
 	)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -89,7 +89,7 @@ func (s *Store) GetSuspect(ctx context.Context, ip string) (*SuspectSummary, err
 }
 
 func (s *Store) listIPAuthAttempts(ctx context.Context, ip string, limit int) ([]ingest.AuthAttempt, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT local_id, ts, sid, remote_ip, user, method, secret, client_version, accepted
 		FROM auth_attempts
 		WHERE remote_ip = ?
@@ -114,24 +114,55 @@ func (s *Store) listIPAuthAttempts(ctx context.Context, ip string, limit int) ([
 	return out, rows.Err()
 }
 
-// GetStats returns global comedy counters and leaderboards for /stats.
-func (s *Store) GetStats(ctx context.Context) (*StatsSummary, error) {
+// GetFrontPageStats returns only the headline totals displayed on / without
+// scanning auth_attempts or leaderboard tables.
+func (s *Store) GetFrontPageStats(ctx context.Context) (*StatsSummary, error) {
+	st := &StatsSummary{}
+	var totalMS int64
+	const q = `SELECT COUNT(*), COALESCE(SUM(duration_ms), 0) FROM sessions`
+	if err := s.rdb.QueryRowContext(ctx, q).Scan(&st.TotalSessions, &totalMS); err != nil {
+		return nil, fmt.Errorf("front page session stats: %w", err)
+	}
+	st.TotalWastedSec = totalMS / 1000
+	_ = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM personalities`).Scan(&st.TotalSpecies) //nolint:errcheck // zero default ok
+	return st, nil
+}
+
+// GetGlobalCounters returns the headline counters and all-time missing commands
+// shown on /stats and /stats.txt without recomputing unused leaderboards that
+// Intel already provides.
+func (s *Store) GetGlobalCounters(ctx context.Context) (*StatsSummary, error) {
 	st := &StatsSummary{}
 
 	var totalMS int64
 	const sessStatsQ = `SELECT COUNT(*), COALESCE(SUM(duration_ms), 0),
 		COALESCE(SUM(command_count), 0), COALESCE(SUM(error_count), 0) FROM sessions`
-	if err := s.db.QueryRowContext(ctx, sessStatsQ).Scan(&st.TotalSessions, &totalMS, &st.TotalCommands, &st.TotalErrors); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, sessStatsQ).Scan(&st.TotalSessions, &totalMS, &st.TotalCommands, &st.TotalErrors); err != nil {
 		return nil, fmt.Errorf("stats sessions: %w", err)
 	}
 	st.TotalWastedSec = totalMS / 1000
 
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_attempts`).Scan(&st.TotalAuthAttempts) //nolint:errcheck // zero default ok
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM samples`).Scan(&st.TotalSamples)            //nolint:errcheck // zero default ok
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM personalities`).Scan(&st.TotalSpecies)      //nolint:errcheck // zero default ok
+	_ = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM auth_attempts`).Scan(&st.TotalAuthAttempts) //nolint:errcheck // zero default ok
+	_ = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM samples`).Scan(&st.TotalSamples)            //nolint:errcheck // zero default ok
+	_ = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM personalities`).Scan(&st.TotalSpecies)      //nolint:errcheck // zero default ok
 	const uniqueIPsQ = `SELECT COUNT(*) FROM (SELECT remote_ip FROM sessions UNION SELECT remote_ip FROM auth_attempts)`
-	if err := s.db.QueryRowContext(ctx, uniqueIPsQ).Scan(&st.UniqueIPs); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, uniqueIPsQ).Scan(&st.UniqueIPs); err != nil {
 		return nil, fmt.Errorf("stats unique ips: %w", err)
+	}
+
+	const missingQ = `SELECT command, os, '', count FROM missing_cmd_stats ORDER BY count DESC LIMIT 15`
+	if v, err := s.queryStatRows(ctx, missingQ); err == nil {
+		st.TopMissingCmds = v
+		fillMaxPercents(st.TopMissingCmds)
+	}
+	return st, nil
+}
+
+// GetStats returns global comedy counters and leaderboards for /stats.
+func (s *Store) GetStats(ctx context.Context) (*StatsSummary, error) {
+	st, err := s.GetGlobalCounters(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	const topPairsQ = `SELECT user || ':' || password, user, password, (accepted_count + rejected_count) AS total
@@ -157,11 +188,6 @@ func (s *Store) GetStats(ctx context.Context) (*StatsSummary, error) {
 		ORDER BY last_seen DESC LIMIT 15`
 	if v, err := s.queryStatRows(ctx, artisanalQ); err == nil {
 		st.ArtisanalPasswords = v
-	}
-	const missingQ = `SELECT command, os, '', count FROM missing_cmd_stats ORDER BY count DESC LIMIT 15`
-	if v, err := s.queryStatRows(ctx, missingQ); err == nil {
-		st.TopMissingCmds = v
-		fillMaxPercents(st.TopMissingCmds)
 	}
 	const clientQ = `SELECT client_version, '', '', COUNT(*) FROM sessions
 		WHERE client_version != '' GROUP BY client_version ORDER BY COUNT(*) DESC LIMIT 12`
@@ -227,7 +253,7 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 	for _, sp := range specs {
 		var sid, pname, winner string
 		var metric int64
-		err := s.db.QueryRowContext(ctx, sp.query).Scan(&sid, &pname, &winner, &metric)
+		err := s.rdb.QueryRowContext(ctx, sp.query).Scan(&sid, &pname, &winner, &metric)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
@@ -247,7 +273,7 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 
 	var stubIP string
 	var stubCount int64
-	stubErr := s.db.QueryRowContext(ctx, `
+	stubErr := s.rdb.QueryRowContext(ctx, `
 		SELECT remote_ip, COUNT(*) FROM auth_attempts
 		WHERE accepted = 0 AND remote_ip != ''
 		GROUP BY remote_ip ORDER BY COUNT(*) DESC LIMIT 1`).Scan(&stubIP, &stubCount)
@@ -263,7 +289,7 @@ func (s *Store) GetAwards(ctx context.Context) ([]Award, error) {
 
 	var pHash, pName string
 	var pSight int64
-	pErr := s.db.QueryRowContext(ctx, `
+	pErr := s.rdb.QueryRowContext(ctx, `
 		SELECT hash, name, sightings FROM personalities
 		WHERE total_commands > 0
 		ORDER BY sightings DESC LIMIT 1`).Scan(&pHash, &pName, &pSight)

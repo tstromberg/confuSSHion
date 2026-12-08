@@ -76,7 +76,7 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	sb.WriteString(" GROUP BY sm.sha256 ORDER BY sm.first_seen DESC LIMIT ? OFFSET ?")
 	args = append(args, limit, offset)
 
-	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	rows, err := s.rdb.QueryContext(ctx, sb.String(), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list samples: %w", err)
 	}
@@ -89,7 +89,7 @@ func (s *Store) GetSample(ctx context.Context, sha256Hex string) (*SampleView, e
 	sha := strings.ToLower(strings.TrimSpace(sha256Hex))
 	var sv SampleView
 	var firstSec int64
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
 		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
 		FROM samples sm
@@ -124,7 +124,7 @@ func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env
 }
 
 func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
 		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
 		FROM sample_refs r
@@ -149,7 +149,7 @@ func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, e
 // during one session (excluding read-only accesses and deduplicating repeated
 // writes of the same SHA-256).
 func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]SampleView, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, r.ts, sm.verdict, sm.file_type,
 		       sm.llm_desc, sm.llm_status, sm.llm_attempts,
 		       r.op, r.path, r.command

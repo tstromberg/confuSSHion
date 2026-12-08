@@ -144,7 +144,7 @@ func (s *Store) AuditLLMFallbacks(ctx context.Context, filter LLMAuditFilter, pu
 		LegacyInteractiveSessions: []LegacyLLMInteractiveRow{},
 	}
 
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN cached = 0 THEN 1 ELSE 0 END), 0),
 		       COALESCE(SUM(CASE WHEN cached = 1 THEN 1 ELSE 0 END), 0),
@@ -200,7 +200,7 @@ func (s *Store) AuditLLMFallbacks(ctx context.Context, filter LLMAuditFilter, pu
 func (s *Store) queryLLMPrograms(
 	ctx context.Context, env string, cutoff int64, baseOnly, limit int, sessionURL func(string) string,
 ) ([]LLMFallbackProgramStat, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT env, os, path, is_base_binary,
 		       COUNT(*) AS cnt,
 		       SUM(CASE WHEN cached = 0 THEN 1 ELSE 0 END) AS live_calls,
@@ -247,7 +247,7 @@ func (s *Store) queryLLMPrograms(
 		if out[i].IsBaseBinary {
 			isBase = 1
 		}
-		sampleErr := s.db.QueryRowContext(ctx, `
+		sampleErr := s.rdb.QueryRowContext(ctx, `
 			SELECT args, command
 			FROM llm_fallbacks
 			WHERE env = ? AND path = ? AND is_base_binary = ?
@@ -269,7 +269,7 @@ func (s *Store) queryLLMPrograms(
 func (s *Store) queryProgramExampleSessions(
 	ctx context.Context, env, binPath string, isBase int, sessionURL func(string) string,
 ) ([]LLMAuditSessionRef, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT DISTINCT session_id
 		FROM llm_fallbacks
 		WHERE env = ? AND path = ? AND is_base_binary = ?
@@ -296,7 +296,7 @@ func (s *Store) queryProgramExampleSessions(
 func (s *Store) queryLLMRecent(
 	ctx context.Context, env string, cutoff int64, baseOnly, limit int, sessionURL func(string) string,
 ) ([]LLMFallbackEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, session_id, env, os, path, args, command,
 		       is_base_binary, cached, elapsed_ms, exit_code, stdout, stderr, error
 		FROM llm_fallbacks
@@ -337,7 +337,7 @@ func (s *Store) queryLegacyLLMExec(
 	ctx context.Context, env string, cutoff int64, limit int, sessionURL func(string) string,
 ) ([]LegacyLLMExecStat, int, error) {
 	var totalLogins int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM session_logins sl
 		JOIN sessions s ON s.id = sl.session_id
@@ -352,7 +352,7 @@ func (s *Store) queryLegacyLLMExec(
 		return nil, 0, fmt.Errorf("count legacy llm exec logins: %w", err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT s.env, s.os, sl.login_command,
 		       COUNT(*) AS cnt,
 		       SUM(sl.llm_calls) AS total_llm,
@@ -401,7 +401,7 @@ func (s *Store) queryLegacyLLMExec(
 func (s *Store) queryLegacyExecExampleSessions(
 	ctx context.Context, env, cmd string, sessionURL func(string) string,
 ) ([]LLMAuditSessionRef, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT DISTINCT sl.session_id
 		FROM session_logins sl
 		JOIN sessions s ON s.id = sl.session_id
@@ -430,7 +430,7 @@ func (s *Store) queryLegacyLLMInteractive(
 	ctx context.Context, env string, cutoff int64, limit int, sessionURL func(string) string,
 ) ([]LegacyLLMInteractiveRow, int, error) {
 	var total int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM sessions s
 		WHERE s.llm_calls > 0
@@ -445,7 +445,7 @@ func (s *Store) queryLegacyLLMInteractive(
 		return nil, 0, fmt.Errorf("count legacy interactive llm sessions: %w", err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT s.id, s.env, s.os, s.llm_calls, s.command_count, s.start_time
 		FROM sessions s
 		WHERE s.llm_calls > 0

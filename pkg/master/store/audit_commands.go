@@ -129,7 +129,7 @@ func (s *Store) AuditCommands(ctx context.Context, filter CommandAuditFilter, pu
 		Commands:    []AuditCommandRow{},
 	}
 
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT COUNT(*),
 		       COALESCE(SUM(CASE WHEN e.exit_code != 0 THEN 1 ELSE 0 END), 0),
 		       COUNT(DISTINCT s.env || char(0) || e.input)
@@ -161,7 +161,7 @@ func (s *Store) AuditCommands(ctx context.Context, filter CommandAuditFilter, pu
 		return report, nil
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT e.ts, e.session_id, s.env, s.os, s.arch, s.hostname, e.input, e.output, e.exit_code
 		FROM events e
 		JOIN sessions s ON s.id = e.session_id
@@ -208,7 +208,7 @@ func (s *Store) AuditCommands(ctx context.Context, filter CommandAuditFilter, pu
 func (s *Store) queryAuditCommandsDeduped(
 	ctx context.Context, params *cmdQueryParams, sessionURL func(string) string,
 ) ([]AuditCommandRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		WITH grouped AS (
 			SELECT s.env AS env, e.input AS input,
 			       COUNT(*) AS cnt,

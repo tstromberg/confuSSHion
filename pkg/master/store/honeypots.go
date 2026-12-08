@@ -221,7 +221,7 @@ func (s *Store) TouchSensorFromAuth(ctx context.Context, batch *ingest.AuthBatch
 
 	// Infer env and terminal port from the sensor's most recent session on this hostname.
 	var envName, localAddr, authMethod string
-	scanErr := s.db.QueryRowContext(ctx, `
+	scanErr := s.rdb.QueryRowContext(ctx, `
 		SELECT env, local_addr, auth_method
 		FROM sessions
 		WHERE hostname = ? AND (sensor = ? OR ? = '')
@@ -232,7 +232,7 @@ func (s *Store) TouchSensorFromAuth(ctx context.Context, batch *ingest.AuthBatch
 		envName = ""
 	}
 	if envName == "" {
-		scanErr = s.db.QueryRowContext(ctx, `
+		scanErr = s.rdb.QueryRowContext(ctx, `
 			SELECT env, local_addr, auth_method
 			FROM sessions
 			WHERE hostname = ?
@@ -290,7 +290,7 @@ func (s *Store) TouchSensorFromAuth(ctx context.Context, batch *ingest.AuthBatch
 
 func (s *Store) getSensorCheckin(ctx context.Context, sensor string) (sensorCheckinRow, bool, error) {
 	var row sensorCheckinRow
-	err := s.db.QueryRowContext(ctx, `
+	err := s.rdb.QueryRowContext(ctx, `
 		SELECT sensor, env, hostname, os, arch, public_host, ssh_port, telnet_port, explicit, last_seen
 		FROM sensor_checkins
 		WHERE sensor = ?`, sensor,
@@ -308,7 +308,7 @@ func (s *Store) getSensorCheckin(ctx context.Context, sensor string) (sensorChec
 }
 
 func (s *Store) listActiveCheckins(ctx context.Context, cutoff time.Time) ([]sensorCheckinRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sensor, env, hostname, os, arch, public_host, ssh_port, telnet_port, explicit, last_seen
 		FROM sensor_checkins
 		WHERE last_seen >= ?
@@ -359,7 +359,7 @@ func parseAddrPort(addr string) int {
 // recency. Physical nodes can rotate personalities without splitting a
 // personality's virtual hostname into duplicate entries.
 func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT hostname, env,
 		       MAX(os), MAX(arch),
 		       COUNT(*),
@@ -399,9 +399,8 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i := range out {
-		const authCountQ = `SELECT COUNT(*) FROM auth_attempts WHERE hostname = ? AND (? = '' OR os = '' OR os = ?)`
-		_ = s.db.QueryRowContext(ctx, authCountQ, out[i].Hostname, out[i].OS, out[i].OS).Scan(&out[i].TotalAuthAttempts) //nolint:errcheck // zero ok
+	if err := s.populateHoneypotAuthCounts(ctx, out); err != nil {
+		return nil, err
 	}
 
 	active, err := s.listActiveCheckins(ctx, time.Now().UTC().Add(-OnlineWindow))
@@ -411,6 +410,45 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 	out = mergeActiveCheckins(out, active)
 	slices.SortFunc(out, compareHoneypots)
 	return out, nil
+}
+
+func (s *Store) populateHoneypotAuthCounts(ctx context.Context, hosts []StatsSummary) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	rows, err := s.rdb.QueryContext(ctx, `SELECT hostname, os, COUNT(*) FROM auth_attempts GROUP BY hostname, os`)
+	if err != nil {
+		return fmt.Errorf("count honeypot auth attempts: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	byHostOS := make(map[string]map[string]int64, len(hosts))
+	byHostTotal := make(map[string]int64, len(hosts))
+	for rows.Next() {
+		var host, osName string
+		var n int64
+		if scanErr := rows.Scan(&host, &osName, &n); scanErr != nil {
+			return fmt.Errorf("scan honeypot auth count: %w", scanErr)
+		}
+		if byHostOS[host] == nil {
+			byHostOS[host] = make(map[string]int64)
+		}
+		byHostOS[host][osName] += n
+		byHostTotal[host] += n
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range hosts {
+		h := hosts[i].Hostname
+		if hosts[i].OS == "" {
+			hosts[i].TotalAuthAttempts = byHostTotal[h]
+			continue
+		}
+		m := byHostOS[h]
+		hosts[i].TotalAuthAttempts = m[""] + m[hosts[i].OS]
+	}
+	return nil
 }
 
 func mergeActiveCheckins(hosts []StatsSummary, active []sensorCheckinRow) []StatsSummary {
@@ -520,7 +558,7 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 		COALESCE(SUM(s.command_count), 0), COALESCE(SUM(s.error_count), 0),
 		COALESCE(SUM(s.duration_ms), 0), COALESCE(MAX(s.start_time), 0)
 		FROM sessions s WHERE ` + whereSQL
-	err := s.db.QueryRowContext(ctx, summaryQ, args...).Scan(
+	err := s.rdb.QueryRowContext(ctx, summaryQ, args...).Scan(
 		&osVal, &archVal, &envVal,
 		&hp.TotalSessions, &hp.UniqueIPs, &hp.TotalSpecies,
 		&hp.TotalCommands, &hp.TotalErrors, &totalMS, &lastSec,
@@ -541,7 +579,7 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 	// Auth attempts targeting this honeypot.
 	authWhere, authArgs := buildAuthWhere(sensor, hostname, hp.OS)
 	authCntQ := `SELECT COUNT(*) FROM auth_attempts WHERE ` + authWhere
-	_ = s.db.QueryRowContext(ctx, authCntQ, authArgs...).Scan(&hp.TotalAuthAttempts) //nolint:errcheck // zero ok
+	_ = s.rdb.QueryRowContext(ctx, authCntQ, authArgs...).Scan(&hp.TotalAuthAttempts) //nolint:errcheck // zero ok
 
 	// Top bot species that hit this honeypot.
 	speciesQ := `SELECT COALESCE(p.name, s.personality_hash), COALESCE(p.archetype, ''), s.personality_hash, COUNT(*)
@@ -602,7 +640,7 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 
 func (s *Store) populateHoneypotLive(ctx context.Context, hp *StatsSummary, sensor, hostname, env string) {
 	cutoff := time.Now().UTC().Add(-OnlineWindow).Unix()
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sensor, env, hostname, os, arch, public_host, ssh_port, telnet_port, last_seen
 		FROM sensor_checkins
 		WHERE (? = '' OR sensor = ?)

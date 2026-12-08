@@ -175,7 +175,7 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 }
 
 func (s *Store) listSessionLLMFallbacks(ctx context.Context, sessionID string, sessionURL func(string) string) ([]LLMFallbackEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, session_id, env, os, path, args, command,
 		       is_base_binary, cached, elapsed_ms, exit_code, stdout, stderr, error
 		FROM llm_fallbacks
@@ -208,7 +208,7 @@ func (s *Store) listSessionLLMFallbacks(ctx context.Context, sessionID string, s
 }
 
 func (s *Store) listSessionUnsupported(ctx context.Context, sessionID string, sessionURL func(string) string) ([]AuditUnsupportedEvent, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT ts, session_id, env, os, kind, detail, command
 		FROM shell_unsupported
 		WHERE session_id = ?

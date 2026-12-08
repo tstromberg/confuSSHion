@@ -25,7 +25,12 @@ func Interaction(bundle *ingest.SessionBundle) string {
 	users := sessionUsernames(bundle)
 	var lines []string
 	seen := map[string]bool{}
+	seenRaw := map[string]bool{}
 	add := func(s string) {
+		if seenRaw[s] {
+			return
+		}
+		seenRaw[s] = true
 		if s = canonicalizeLineForUsers(s, users); s != "" && !seen[s] {
 			seen[s] = true
 			lines = append(lines, s)

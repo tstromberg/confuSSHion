@@ -49,7 +49,7 @@ func (s *Store) ListPendingEnvRoastsSettled(ctx context.Context, limit int, sett
 	if settleDelay > 0 {
 		settleFlag = 1
 	}
-	rows, err := s.db.QueryContext(ctx, q, nowSec, settleFlag, cutoff, limit)
+	rows, err := s.rdb.QueryContext(ctx, q, nowSec, settleFlag, cutoff, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending env roasts: %w", err)
 	}
@@ -69,7 +69,7 @@ func (s *Store) ListPendingEnvRoastsSettled(ctx context.Context, limit int, sett
 
 	for i := range out {
 		var bestID string
-		err := s.db.QueryRowContext(ctx, `
+		err := s.rdb.QueryRowContext(ctx, `
 			SELECT id FROM sessions
 			WHERE personality_hash = ? AND env = ?
 			ORDER BY comedy_score DESC, start_time DESC

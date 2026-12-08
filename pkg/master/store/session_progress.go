@@ -31,7 +31,7 @@ func (s *Store) ListPendingProgress(ctx context.Context, limit int, settle time.
 		limit = 1
 	}
 	now := time.Now().UTC()
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id, `+progressRevisionSQL+`, 0
+	rows, err := s.rdb.QueryContext(ctx, `SELECT s.id, `+progressRevisionSQL+`, 0
 		FROM sessions s LEFT JOIN session_progress p ON p.session_id = s.id
 		WHERE s.ingested_at <= ? AND (p.session_id IS NULL OR p.revision != `+progressRevisionSQL+`)
 		ORDER BY s.ingested_at ASC, s.id ASC LIMIT ?`, now.Add(-settle).Unix(), limit)
@@ -56,7 +56,7 @@ func (s *Store) ListPendingProgressFlags(ctx context.Context, limit int, settle 
 		limit = 1
 	}
 	now := time.Now().UTC()
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id, p.revision, p.attempts
+	rows, err := s.rdb.QueryContext(ctx, `SELECT s.id, p.revision, p.attempts
 		FROM session_progress p JOIN sessions s ON s.id = p.session_id
 		WHERE s.ingested_at <= ? AND p.revision = `+progressRevisionSQL+`
 		 AND (p.status = 'local' OR (p.status = 'pending' AND p.next_retry <= ?))
@@ -88,15 +88,21 @@ func (s *Store) SaveLocalSessionProgress(ctx context.Context, id, revision strin
 }
 
 func (s *Store) saveSessionProgress(ctx context.Context, id, revision string, claims progress.Claims, flagsAssessed bool) (bool, error) {
-	sess, err := s.GetSession(ctx, id)
+	sess, err := s.GetSessionSummary(ctx, id)
 	if err != nil {
+		return false, err
+	}
+	if sess.Events, err = s.listSessionEvents(ctx, sess.ID); err != nil {
+		return false, err
+	}
+	if sess.Samples, err = s.listSessionSamples(ctx, sess.ID); err != nil {
 		return false, err
 	}
 	proto := SessionProto(sess.AuthMethod)
 	// Legacy LLM shell sessions record a zero exit code regardless of the
 	// generated response. Cached fallbacks can occur with zero live LLM calls.
 	var hasFallback bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM llm_fallbacks WHERE session_id = ?)`, id).Scan(&hasFallback); err != nil {
+	if err := s.rdb.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM llm_fallbacks WHERE session_id = ?)`, id).Scan(&hasFallback); err != nil {
 		return false, fmt.Errorf("check session fallbacks %s: %w", id, err)
 	}
 	reliable := sess.LLMCalls == 0 && !hasFallback && (proto == "ssh" || proto == "telnet")
@@ -144,7 +150,7 @@ func (s *Store) RecordProgressFailure(ctx context.Context, item PendingProgress,
 // GetSessionProgress returns only an assessment matching current evidence.
 func (s *Store) GetSessionProgress(ctx context.Context, id string) (*progress.Assessment, error) {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT p.report FROM session_progress p JOIN sessions s ON s.id = p.session_id
+	err := s.rdb.QueryRowContext(ctx, `SELECT p.report FROM session_progress p JOIN sessions s ON s.id = p.session_id
 		WHERE s.id = ? AND p.score IS NOT NULL AND p.report != '' AND p.revision = `+progressRevisionSQL, id).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -169,7 +175,8 @@ func (s *Store) loadPersonalityProgress(ctx context.Context, bots []*Personality
 		byHash[bot.Hash] = bot
 		marks, args = append(marks, "?"), append(args, bot.Hash)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT s.personality_hash, s.id, p.score
+	//nolint:gosec // marks contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `SELECT s.personality_hash, s.id, p.score
 		FROM sessions s JOIN session_progress p ON p.session_id = s.id
 		WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
 		 AND p.score IS NOT NULL AND p.revision = `+progressRevisionSQL+`

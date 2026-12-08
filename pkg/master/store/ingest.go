@@ -346,16 +346,18 @@ func detectAlterEgosAndTouristsTx(
 		}
 	}
 
+	seenSHA := make(map[string]bool)
 	for i := range bundle.Samples {
 		sha := strings.ToLower(strings.TrimSpace(bundle.Samples[i].SHA256))
-		if sha == "" {
+		if sha == "" || seenSHA[sha] {
 			continue
 		}
+		seenSHA[sha] = true
 		peers, sErr := queryDistinctPeersTx(ctx, tx, `
 			SELECT DISTINCT s.personality_hash
-			FROM sample_refs r
+			FROM (SELECT DISTINCT session_id FROM sample_refs WHERE sha256 = ?) r
 			JOIN sessions s ON s.id = r.session_id
-			WHERE r.sha256 = ? AND s.personality_hash != ? LIMIT 10`,
+			WHERE s.personality_hash != ? LIMIT 10`,
 			sha, fp.PersonalityHash,
 		)
 		if sErr != nil {

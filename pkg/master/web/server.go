@@ -70,6 +70,7 @@ type Server struct {
 	publicURL           string
 	siteTitle           string
 	intel               intelCache
+	stats               statsCache
 	headerSeq           atomic.Uint64
 	allowUnauthIngest   bool
 }

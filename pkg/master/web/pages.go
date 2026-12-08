@@ -81,7 +81,7 @@ func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
 		sessions = sessions[:pageSize]
 	}
 
-	stats, err := s.store.GetStats(r.Context())
+	stats, err := s.store.GetFrontPageStats(r.Context())
 	if err != nil {
 		klog.Warningf("front page stats: %v", err)
 	}
@@ -787,7 +787,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		s.handleStatsText(w, r)
 		return
 	}
-	stats, err := s.store.GetStats(r.Context())
+	stats, awards, err := s.stats.load(r.Context(), s.store)
 	if err != nil {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
@@ -798,10 +798,6 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		klog.Errorf("stats page: %v", err)
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
-	}
-	awards, err := s.store.GetAwards(r.Context())
-	if err != nil {
-		klog.Warningf("stats awards: %v", err)
 	}
 	type statsPage struct {
 		basePage
@@ -823,7 +819,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatsText(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.GetStats(r.Context())
+	stats, _, err := s.stats.load(r.Context(), s.store)
 	if err != nil {
 		http.Error(w, "error loading stats", http.StatusInternalServerError)
 		return
