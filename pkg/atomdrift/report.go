@@ -236,6 +236,41 @@ func ParseReportSummary(rawJSON string) *ReportSummary {
 	return &sum
 }
 
+// RankTraits deduplicates traits by ID (keeping the highest-ranked entry),
+// sorts them by criticality, namespace priority, and confidence, and returns
+// at most limit items (all when limit <= 0).
+func RankTraits(traits []Trait, limit int) []Trait {
+	if len(traits) == 0 {
+		return nil
+	}
+	byID := make(map[string]Trait, len(traits))
+	for _, tr := range traits {
+		id := strings.TrimSpace(tr.ID)
+		if id == "" {
+			continue
+		}
+		tr.ID = id
+		tr.Desc = strings.TrimSpace(tr.Desc)
+		tr.ATK = strings.TrimSpace(tr.ATK)
+		tr.MBC = strings.TrimSpace(tr.MBC)
+		if prev, ok := byID[id]; !ok || compareTraits(tr, prev) < 0 {
+			byID[id] = tr
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	all := make([]Trait, 0, len(byID))
+	for _, tr := range byID {
+		all = append(all, tr)
+	}
+	slices.SortFunc(all, compareTraits)
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+	}
+	return all
+}
+
 func compareTraits(a, b Trait) int {
 	if c := cmp.Compare(b.Crit, a.Crit); c != 0 {
 		return c

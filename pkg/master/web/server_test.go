@@ -1876,3 +1876,128 @@ func TestFileDetailFetchesAndCachesAtomdriftReport(t *testing.T) {
 		t.Errorf("report fetches = %d, want 1 (second request should use SQLite cache)", fetches)
 	}
 }
+
+func TestFilesPageShowsReasonOrTopThreeTraits(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	})
+
+	const (
+		shaReason = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		shaTraits = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	)
+	now := time.Now().UTC().Truncate(time.Second)
+	_, _, err = st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "s1",
+		SID:       "files-list-1",
+		Env:       "redstar",
+		Hostname:  "kaesong-srv01",
+		OS:        "Red Star OS 3.0",
+		User:      "root",
+		RemoteIP:  "192.0.2.60",
+		StartTime: now,
+		EndTime:   now.Add(2 * time.Second),
+		Samples: []ingest.Sample{
+			{
+				TS:       now.Add(time.Second),
+				SHA256:   shaReason,
+				Size:     1024,
+				FileType: "ELF 64-bit x86_64",
+				Op:       "write",
+				Path:     "/tmp/loader",
+				Verdict:  `{"status":"analyzed","severity":"hostile"}`,
+			},
+			{
+				TS:       now.Add(2 * time.Second),
+				SHA256:   shaTraits,
+				Size:     512,
+				FileType: "ELF 64-bit x86_64",
+				Op:       "write",
+				Path:     "/bin/probe",
+				Verdict:  `{"status":"analyzed","severity":"benign","findings":[{"id":"intel/feed/malicious","crit":4,"desc":"Cited by one threat feed"}]}`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+
+	reports := map[string]string{
+		"/" + shaReason + ".json": `{
+			"llm": {"interpretation": "Packed loader with encryption", "grade": "hostile", "conf": 0.99},
+			"raw": {"files": [{"depth": 0, "risk": 100, "traits": [
+				{"id": "objectives/anti-static/pack::pack-v3", "crit": 5, "conf": 0.99, "desc": "Should not replace reason"}
+			]}]}
+		}`,
+		"/" + shaTraits + ".json": `{
+			"ml": {"prob": 0.19, "version": "v18.18"},
+			"raw": {"files": [{"depth": 0, "risk": 9, "traits": [
+				{"id": "micro-behaviors/process/fd/stdio::stdout-write-syscall", "crit": 3, "conf": 0.95, "desc": "Writes stdout via syscall"},
+				{"id": "micro-behaviors/os/syscall/raw::nolibc", "crit": 3, "conf": 0.90, "desc": "Small syscall binary"},
+				{"id": "metadata/binary/layout/size::micro-elf", "crit": 3, "conf": 1.00, "desc": "Fourth trait should be omitted"}
+			]}]}
+		}`,
+	}
+	reportClient := &atomdrift.ReportClient{
+		BaseURL: "https://sha256.is",
+		HTTP: &http.Client{Transport: testRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body, ok := reports[r.URL.Path]
+			if !ok {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("not found")),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		})},
+	}
+
+	srv, err := New(Config{
+		Store:        st,
+		PublicURL:    "https://bots.atomdrift.org",
+		ReportClient: reportClient,
+	})
+	if err != nil {
+		t.Fatalf("new web server: %v", err)
+	}
+	if got := srv.RefreshPendingReports(ctx, 10); got != 2 {
+		t.Fatalf("RefreshPendingReports = %d, want 2", got)
+	}
+
+	w := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/files", http.NoBody))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /files: status=%d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, want := range []string{
+		"Packed loader with encryption",
+		"Cited by one threat feed",
+		"Writes stdout via syscall",
+		"Small syscall binary",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /files missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"Should not replace reason",
+		"Fourth trait should be omitted",
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("GET /files should not contain %q", unwanted)
+		}
+	}
+}

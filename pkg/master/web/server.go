@@ -64,6 +64,7 @@ type Server struct {
 	roaster             *roast.Worker
 	notifier            *notify.Notifier
 	reportClient        *atomdrift.ReportClient
+	reportWake          chan struct{}
 	hub                 *liveHub
 	pages               map[string]*template.Template
 	staticHandler       http.Handler
@@ -138,6 +139,7 @@ func New(cfg Config) (*Server, error) {
 		roaster:             cfg.Roaster,
 		notifier:            cfg.Notifier,
 		reportClient:        cfg.ReportClient,
+		reportWake:          make(chan struct{}, 1),
 		hub:                 newLiveHub(),
 		pages:               pages,
 		staticHandler:       http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
@@ -220,6 +222,9 @@ func (s *Server) Handler() http.Handler {
 // in-flight requests cleanly before returning.
 func (s *Server) Start(ctx context.Context) error {
 	klog.Infof("Starting master showcase server (%s) on http://%s", s.siteTitle, s.listenAddr)
+	if s.reportClient != nil {
+		go s.runReportBackfill(ctx)
+	}
 	srv := &http.Server{
 		Addr:              s.listenAddr,
 		Handler:           s.Handler(),

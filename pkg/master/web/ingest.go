@@ -101,6 +101,9 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 	if s.roaster != nil {
 		s.roaster.Trigger()
 	}
+	if len(bundle.Samples) > 0 {
+		s.triggerReportBackfill()
+	}
 
 	hash := ""
 	if sess, err := s.store.GetSessionSummary(r.Context(), id); err == nil {
@@ -258,9 +261,8 @@ func (s *Server) handleIngestVerdict(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "update verdict failed", http.StatusInternalServerError)
 		return
 	}
-	if s.roaster != nil {
-		s.roaster.Trigger()
-	}
+	s.triggerReportBackfill()
+	s.pageCache.flush()
 	w.WriteHeader(http.StatusAccepted)
 }
 

@@ -864,6 +864,12 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	if hasMore {
 		samples = samples[:pageSize]
 	}
+	for i := range samples {
+		if samples[i].ReportFetchedAt.IsZero() {
+			s.triggerReportBackfill()
+			break
+		}
+	}
 
 	var prevURL, nextURL string
 	if offset > 0 {
@@ -897,10 +903,73 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	sampleReportTTL      = 6 * time.Hour
-	sampleReportMissTTL  = 15 * time.Minute
-	sampleReportFetchMax = 3 * time.Second
+	sampleReportTTL        = 6 * time.Hour
+	sampleReportMissTTL    = 15 * time.Minute
+	sampleReportFetchMax   = 3 * time.Second
+	sampleReportPollPeriod = 20 * time.Second
 )
+
+func (s *Server) triggerReportBackfill() {
+	if s == nil || s.reportClient == nil || s.reportWake == nil {
+		return
+	}
+	select {
+	case s.reportWake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) runReportBackfill(ctx context.Context) {
+	ticker := time.NewTicker(sampleReportPollPeriod)
+	defer ticker.Stop()
+
+	s.RefreshPendingReports(ctx, 5)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.reportWake:
+			s.RefreshPendingReports(ctx, 5)
+		case <-ticker.C:
+			s.RefreshPendingReports(ctx, 5)
+		}
+	}
+}
+
+// RefreshPendingReports fetches and caches up to limit missing or stale
+// Atomdrift reports from sha256.is.
+func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
+	if s == nil || s.reportClient == nil {
+		return 0
+	}
+	hashes, err := s.store.ListSamplesNeedingReport(ctx, sampleReportTTL, sampleReportMissTTL, limit)
+	if err != nil {
+		klog.Warningf("list samples needing report: %v", err)
+		return 0
+	}
+	fetched := 0
+	for _, sha := range hashes {
+		if ctx.Err() != nil {
+			break
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, sampleReportFetchMax)
+		report, fetchErr := s.reportClient.FetchReport(fetchCtx, sha)
+		cancel()
+		if fetchErr != nil {
+			klog.Warningf("backfill atomdrift report %s: %v", sha[:min(12, len(sha))], fetchErr)
+			continue
+		}
+		if saveErr := s.store.SaveSampleReport(ctx, sha, report, time.Now().UTC()); saveErr != nil {
+			klog.Warningf("save backfilled atomdrift report %s: %v", sha[:min(12, len(sha))], saveErr)
+			continue
+		}
+		fetched++
+	}
+	if fetched > 0 {
+		s.pageCache.flush()
+	}
+	return fetched
+}
 
 func (s *Server) maybeRefreshSampleReport(ctx context.Context, sv *store.SampleView) {
 	if s.reportClient == nil || sv == nil {

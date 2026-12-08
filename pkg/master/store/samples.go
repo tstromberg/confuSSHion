@@ -67,16 +67,17 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
-		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR EXISTS (
+		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR sm.report_json LIKE ? OR EXISTS (
 			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
 		))`)
-		args = append(args, like, like, like, like, like)
+		args = append(args, like, like, like, like, like, like)
 	}
 
 	var sb strings.Builder
 	sb.WriteString(`
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id),
+		       sm.report_json, sm.report_fetched_at
 		FROM samples sm
 		JOIN sample_refs r ON r.sha256 = sm.sha256 AND r.op != 'read'`)
 	if len(where) > 0 {
@@ -152,6 +153,29 @@ func (s *Store) SaveSampleReport(ctx context.Context, sha256Hex string, report *
 	return nil
 }
 
+// ListSamplesNeedingReport returns SHA-256 digests of listed samples whose
+// cached Atomdrift report is missing or older than reportTTL (or missTTL for
+// prior 404 misses), prioritizing never-fetched samples newest first.
+func (s *Store) ListSamplesNeedingReport(ctx context.Context, reportTTL, missTTL time.Duration, limit int) ([]string, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 5
+	}
+	now := time.Now().UTC()
+	hitCutoff := now.Add(-reportTTL).Unix()
+	missCutoff := now.Add(-missTTL).Unix()
+	return s.listDistinctStrings(ctx, `
+		SELECT sm.sha256
+		FROM samples sm
+		WHERE sm.size >= ?
+		  AND (
+		    sm.report_fetched_at = 0
+		    OR (sm.report_json != '' AND sm.report_fetched_at <= ?)
+		    OR (sm.report_json = '' AND sm.report_fetched_at <= ?)
+		  )
+		ORDER BY sm.report_fetched_at ASC, sm.first_seen DESC
+		LIMIT ?`, minListedSampleSize, hitCutoff, missCutoff, limit)
+}
+
 // ListSamplesByHoneypot returns unique files dropped on a specific honeypot.
 func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
 	if limit <= 0 || limit > 100 {
@@ -170,7 +194,8 @@ func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env
 func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id),
+		       sm.report_json, sm.report_fetched_at
 		FROM sample_refs r
 		JOIN sessions s ON s.id = r.session_id
 		JOIN samples sm ON sm.sha256 = r.sha256
@@ -196,6 +221,7 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, r.ts, sm.verdict, sm.file_type,
 		       sm.llm_desc, sm.llm_status, sm.llm_attempts,
+		       sm.report_json, sm.report_fetched_at,
 		       r.op, r.path, r.command
 		FROM sample_refs r
 		JOIN samples sm ON sm.sha256 = r.sha256
@@ -212,11 +238,12 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 	seenCmd := make(map[string]map[string]bool)
 	for rows.Next() {
 		var sv SampleView
-		var tsSec int64
-		var op, p, cmd string
+		var tsSec, reportSec int64
+		var reportJSON, op, p, cmd string
 		scanErr := rows.Scan(
 			&sv.SHA256, &sv.Size, &tsSec, &sv.Verdict, &sv.FileType,
 			&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts,
+			&reportJSON, &reportSec,
 			&op, &p, &cmd,
 		)
 		if scanErr != nil {
@@ -225,6 +252,10 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 		idx, exists := bySHA[sv.SHA256]
 		if !exists {
 			sv.FirstSeen = time.Unix(tsSec, 0).UTC()
+			if reportSec > 0 {
+				sv.ReportFetchedAt = time.Unix(reportSec, 0).UTC()
+			}
+			sv.Report = atomdrift.ParseReportSummary(reportJSON)
 			sv.RefCount = 1
 			populateVerdictFields(&sv)
 			idx = len(out)
@@ -320,15 +351,21 @@ func scanSampleViews(rows *sql.Rows) ([]SampleView, error) {
 	var out []SampleView
 	for rows.Next() {
 		var sv SampleView
-		var firstSec int64
+		var firstSec, reportSec int64
+		var reportJSON string
 		scanErr := rows.Scan(
 			&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.FileType,
 			&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts, &sv.RefCount,
+			&reportJSON, &reportSec,
 		)
 		if scanErr != nil {
 			return nil, scanErr
 		}
 		sv.FirstSeen = time.Unix(firstSec, 0).UTC()
+		if reportSec > 0 {
+			sv.ReportFetchedAt = time.Unix(reportSec, 0).UTC()
+		}
+		sv.Report = atomdrift.ParseReportSummary(reportJSON)
 		populateVerdictFields(&sv)
 		out = append(out, sv)
 	}
@@ -343,8 +380,28 @@ func populateVerdictFields(sv *SampleView) {
 		sv.Outcome = v.Outcome()
 		sv.Reason = v.Description()
 		sv.Findings = v.Findings
+		if d := strings.TrimSpace(v.Desc); d != "" {
+			sv.AtomdriftReason = d
+		} else if r := strings.TrimSpace(v.Reason); r != "" {
+			sv.AtomdriftReason = r
+		}
 	}
-	if sv.Report != nil && sv.Report.LLMReason != "" && (v == nil || strings.TrimSpace(v.Reason) == "") {
-		sv.Reason = sv.Report.LLMReason
+	if sv.Report != nil && strings.TrimSpace(sv.Report.LLMReason) != "" {
+		sv.AtomdriftReason = strings.TrimSpace(sv.Report.LLMReason)
+		if v == nil || strings.TrimSpace(v.Reason) == "" {
+			sv.Reason = sv.AtomdriftReason
+		}
 	}
+	var combined []atomdrift.Trait
+	if sv.Report != nil && len(sv.Report.TopTraits) > 0 {
+		combined = append(combined, sv.Report.TopTraits...)
+	}
+	for _, f := range sv.Findings {
+		combined = append(combined, atomdrift.Trait{
+			ID:   f.ID,
+			Desc: f.Desc,
+			Crit: f.Crit,
+		})
+	}
+	sv.SummaryTraits = atomdrift.RankTraits(combined, 3)
 }

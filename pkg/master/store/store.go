@@ -646,9 +646,11 @@ type SampleView struct {
 	Verdict         string
 	Outcome         string
 	Reason          string
+	AtomdriftReason string
 	LLMDesc         string
 	LLMStatus       string
 	Findings        []atomdrift.Finding
+	SummaryTraits   []atomdrift.Trait
 	Refs            []StatRow
 	Honeypots       []string
 	HoneypotCounts  []SampleHoneypot

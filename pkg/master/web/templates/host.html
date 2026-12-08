@@ -76,7 +76,7 @@
     <p>
       <a href="/file/{{.SHA256}}">{{shortHash .SHA256}}</a> {{template "verdict" .Outcome}}
       <span class="muted">{{if .Paths}}<code>{{cleanLine (join .Paths ", ")}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}}{{if gt .TotalDrops 0}} · dropped {{.TotalDrops}}×{{end}}</span>
-      {{if .Reason}}<br><span class="muted">{{cleanLine .Reason}}</span>{{end}}
+      {{if .AtomdriftReason}}<br><span class="muted">{{cleanLine .AtomdriftReason}}</span>{{else if .SummaryTraits}}<br><span class="muted">{{range $i, $t := .SummaryTraits}}{{if $i}} · {{end}}<span class="verdict {{verdictClass $t.CritLabel}}">{{$t.CritLabel}}</span> {{if $t.Desc}}{{cleanLine $t.Desc}}{{else}}<code>{{cleanLine $t.ID}}</code>{{end}}{{end}}</span>{{end}}
       {{$others := otherHoneypots .HoneypotCounts $d.Hostname $d.Env}}
       {{if $others}}<br><span class="muted">Also uploaded to {{range $i, $hp := $others}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</span>{{end}}
     </p>
