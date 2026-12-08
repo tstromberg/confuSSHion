@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
@@ -48,6 +49,7 @@ type Config struct {
 	Store               *store.Store
 	Roaster             *roast.Worker
 	Notifier            *notify.Notifier
+	ReportClient        *atomdrift.ReportClient
 	Tokens              map[string]string // bearer token -> default sensor name
 	CanaryWebhookSecret string
 	ListenAddr          string
@@ -61,6 +63,7 @@ type Server struct {
 	store               *store.Store
 	roaster             *roast.Worker
 	notifier            *notify.Notifier
+	reportClient        *atomdrift.ReportClient
 	hub                 *liveHub
 	pages               map[string]*template.Template
 	staticHandler       http.Handler
@@ -134,6 +137,7 @@ func New(cfg Config) (*Server, error) {
 		store:               cfg.Store,
 		roaster:             cfg.Roaster,
 		notifier:            cfg.Notifier,
+		reportClient:        cfg.ReportClient,
 		hub:                 newLiveHub(),
 		pages:               pages,
 		staticHandler:       http.StripPrefix("/static/", http.FileServer(http.FS(staticSub))),
@@ -348,6 +352,18 @@ func templateFuncs(assetVer string) template.FuncMap {
 			}
 			return "/host/" + url.PathEscape(hostname)
 		},
+		"otherHoneypots": func(hps []store.SampleHoneypot, hostname, env string) []store.SampleHoneypot {
+			var out []store.SampleHoneypot
+			for _, hp := range hps {
+				if hp.Hostname == hostname && hp.Env == env {
+					continue
+				}
+				out = append(out, hp)
+			}
+			return out
+		},
+		"pctFmt":      func(v float64) string { return fmt.Sprintf("%.1f%%", v*100) },
+		"confFmt":     func(v float64) string { return fmt.Sprintf("%.0f%%", v*100) },
 		"osTermLabel": osTermLabel,
 		"sshURL": func(host string, port int) template.URL {
 			return connectURI("ssh", host, port, 22)

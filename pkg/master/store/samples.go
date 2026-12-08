@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,15 @@ import (
 // echoes, not payloads.
 const minListedSampleSize = 16
 
+// SampleHoneypot records how many distinct sessions dropped a sample on one
+// virtual honeypot.
+type SampleHoneypot struct {
+	Hostname string
+	Env      string
+	OS       string
+	Count    int
+}
+
 // ListSamples returns up to limit captured samples ordered newest first.
 func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error) {
 	return s.ListSamplesFiltered(ctx, "", "", limit, 0)
@@ -22,7 +32,7 @@ func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error
 
 // ListSamplesFiltered lists unique captured files filtered by verdict outcome
 // ("hostile", "suspicious", "benign", "pending") and optional search query
-// matching hash, file type, LLM description, path, or verdict text.
+// matching hash, file type, path, or Beamline verdict text.
 func (s *Store) ListSamplesFiltered(ctx context.Context, outcomeFilter, query string, limit, offset int) ([]SampleView, error) {
 	out, err := s.queryFilteredSampleRows(ctx, outcomeFilter, query, limit, offset)
 	if err != nil {
@@ -57,10 +67,10 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
-		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.llm_desc LIKE ? OR sm.verdict LIKE ? OR EXISTS (
+		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR EXISTS (
 			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
 		))`)
-		args = append(args, like, like, like, like, like, like)
+		args = append(args, like, like, like, like, like)
 	}
 
 	var sb strings.Builder
@@ -88,24 +98,58 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 func (s *Store) GetSample(ctx context.Context, sha256Hex string) (*SampleView, error) {
 	sha := strings.ToLower(strings.TrimSpace(sha256Hex))
 	var sv SampleView
-	var firstSec int64
+	var firstSec, reportSec int64
+	var reportJSON string
 	err := s.rdb.QueryRowContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id)
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id),
+		       sm.report_json, sm.report_fetched_at
 		FROM samples sm
 		LEFT JOIN sample_refs r ON r.sha256 = sm.sha256 AND r.op != 'read'
 		WHERE sm.sha256 = ?
 		GROUP BY sm.sha256`, sha).Scan(
 		&sv.SHA256, &sv.Size, &firstSec, &sv.Verdict, &sv.FileType,
 		&sv.LLMDesc, &sv.LLMStatus, &sv.LLMAttempts, &sv.RefCount,
+		&reportJSON, &reportSec,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get sample %s: %w", sha, err)
 	}
 	sv.FirstSeen = time.Unix(firstSec, 0).UTC()
+	if reportSec > 0 {
+		sv.ReportFetchedAt = time.Unix(reportSec, 0).UTC()
+	}
+	sv.Report = atomdrift.ParseReportSummary(reportJSON)
 	populateVerdictFields(&sv)
 	s.enrichSampleView(ctx, &sv, 100)
 	return &sv, nil
+}
+
+// SaveSampleReport caches a distilled Atomdrift report (or records a checked
+// timestamp when report is nil) for sha256Hex.
+func (s *Store) SaveSampleReport(ctx context.Context, sha256Hex string, report *atomdrift.ReportSummary, fetchedAt time.Time) error {
+	sha := strings.ToLower(strings.TrimSpace(sha256Hex))
+	if sha == "" {
+		return nil
+	}
+	raw := ""
+	if report != nil {
+		b, err := json.Marshal(report)
+		if err != nil {
+			return fmt.Errorf("marshal sample report %s: %w", sha, err)
+		}
+		raw = string(b)
+	}
+	if fetchedAt.IsZero() {
+		fetchedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE samples SET report_json = ?, report_fetched_at = ?
+		WHERE sha256 = ?`, raw, fetchedAt.UTC().Unix(), sha)
+	if err != nil {
+		return fmt.Errorf("save sample report %s: %w", sha, err)
+	}
+	return nil
 }
 
 // ListSamplesByHoneypot returns unique files dropped on a specific honeypot.
@@ -201,61 +245,51 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 			out[idx].Commands = append(out[idx].Commands, cmd)
 		}
 	}
-	return out, rows.Err()
-}
-
-// ListPendingSampleDescs returns samples awaiting an LLM description whose
-// retry backoff window has elapsed.
-func (s *Store) ListPendingSampleDescs(ctx context.Context, limit int) ([]*SampleView, error) {
-	if limit <= 0 {
-		limit = 5
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	nowSec := time.Now().UTC().Unix()
-	hashes, err := s.listDistinctStrings(ctx, `
-		SELECT sha256 FROM samples
-		WHERE llm_status = 'pending' AND llm_next_retry <= ?
-		ORDER BY llm_next_retry ASC, first_seen ASC LIMIT ?`, nowSec, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list pending sample descs: %w", err)
-	}
-	out := make([]*SampleView, 0, len(hashes))
-	for _, h := range hashes {
-		if sv, svErr := s.GetSample(ctx, h); svErr == nil {
-			out = append(out, sv)
-		}
+	for i := range out {
+		s.loadSampleHoneypots(ctx, &out[i])
 	}
 	return out, nil
 }
 
-// SaveSampleDesc persists an LLM-generated description for sha256Hex.
-func (s *Store) SaveSampleDesc(ctx context.Context, sha256Hex, desc string) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE samples SET llm_desc = ?, llm_status = 'done', llm_attempts = 0, llm_next_retry = 0
-		WHERE sha256 = ?`, desc, sha256Hex)
+func (s *Store) loadSampleHoneypots(ctx context.Context, sv *SampleView) {
+	const hpQ = `
+		SELECT s.hostname, s.env, MAX(s.os), COUNT(DISTINCT r.session_id)
+		FROM sample_refs r
+		JOIN sessions s ON s.id = r.session_id
+		WHERE r.sha256 = ? AND r.op != 'read'
+		GROUP BY s.hostname, s.env
+		ORDER BY COUNT(DISTINCT r.session_id) DESC, s.hostname ASC`
+	rows, err := s.rdb.QueryContext(ctx, hpQ, sv.SHA256)
 	if err != nil {
-		return fmt.Errorf("save sample desc %s: %w", sha256Hex, err)
+		return
 	}
-	return nil
-}
+	defer rows.Close() //nolint:errcheck // read-only query
 
-// RecordSampleDescFailure increments retry attempts and schedules exponential
-// backoff for a failed sample description call.
-func (s *Store) RecordSampleDescFailure(ctx context.Context, sha256Hex string, nextRetry time.Time, maxAttempts int) error {
-	if maxAttempts <= 0 {
-		maxAttempts = 8
+	var counts []SampleHoneypot
+	var labels []string
+	total := 0
+	for rows.Next() {
+		var hp SampleHoneypot
+		if scanErr := rows.Scan(&hp.Hostname, &hp.Env, &hp.OS, &hp.Count); scanErr != nil {
+			continue
+		}
+		total += hp.Count
+		counts = append(counts, hp)
+		label := hp.Hostname
+		if hp.OS != "" {
+			label = hp.Hostname + " (" + hp.OS + ")"
+		}
+		labels = append(labels, label)
 	}
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE samples SET
-			llm_attempts = llm_attempts + 1,
-			llm_next_retry = ?,
-			llm_status = CASE WHEN llm_attempts + 1 >= ? THEN 'failed' ELSE 'pending' END
-		WHERE sha256 = ?`,
-		nextRetry.UTC().Unix(), maxAttempts, sha256Hex,
-	)
-	if err != nil {
-		return fmt.Errorf("record sample desc failure %s: %w", sha256Hex, err)
+	if err := rows.Err(); err != nil {
+		return
 	}
-	return nil
+	sv.HoneypotCounts = counts
+	sv.Honeypots = labels
+	sv.TotalDrops = total
 }
 
 func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs int) {
@@ -270,13 +304,7 @@ func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs in
 	if refs, err := s.queryStatRows(ctx, refQ, sv.SHA256, maxRefs); err == nil {
 		sv.Refs = refs
 	}
-	const hpQ = `
-		SELECT DISTINCT s.hostname || ' (' || s.os || ')'
-		FROM sample_refs r JOIN sessions s ON s.id = r.session_id
-		WHERE r.sha256 = ? AND r.op != 'read' ORDER BY s.hostname ASC LIMIT 12`
-	if hps, err := s.listDistinctStrings(ctx, hpQ, sv.SHA256); err == nil {
-		sv.Honeypots = hps
-	}
+	s.loadSampleHoneypots(ctx, sv)
 	if paths, err := s.listDistinctStrings(ctx,
 		`SELECT DISTINCT path FROM sample_refs WHERE sha256 = ? AND op != 'read' AND path != '' LIMIT 8`,
 		sv.SHA256); err == nil {
@@ -311,9 +339,12 @@ func populateVerdictFields(sv *SampleView) {
 	v := atomdrift.ParseVerdict(sv.Verdict)
 	if v == nil {
 		sv.Outcome = "pending"
-		return
+	} else {
+		sv.Outcome = v.Outcome()
+		sv.Reason = v.Description()
+		sv.Findings = v.Findings
 	}
-	sv.Outcome = v.Outcome()
-	sv.Reason = v.ReasonText()
-	sv.Findings = v.Findings
+	if sv.Report != nil && sv.Report.LLMReason != "" && (v == nil || strings.TrimSpace(v.Reason) == "") {
+		sv.Reason = sv.Report.LLMReason
+	}
 }

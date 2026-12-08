@@ -71,6 +71,7 @@ type Verdict struct {
 	Severity       string    `json:"severity,omitempty"`
 	Cause          string    `json:"cause,omitempty"`
 	Reason         string    `json:"reason,omitempty"`
+	Desc           string    `json:"description,omitempty"`
 	Label          string    `json:"label,omitempty"`
 	RawJSON        string    `json:"-"`
 	Filename       string    `json:"-"`
@@ -129,6 +130,39 @@ func (v *Verdict) ReasonText() string {
 		return v.Cause
 	}
 	return v.FormatFindings()
+}
+
+// Description returns the human-readable Beamline description for UI display:
+// Desc or Reason when present, otherwise unique finding descriptions (falling
+// back to finding IDs), or Cause when unavailable.
+func (v *Verdict) Description() string {
+	if v == nil {
+		return ""
+	}
+	if d := strings.TrimSpace(v.Desc); d != "" {
+		return d
+	}
+	if r := strings.TrimSpace(v.Reason); r != "" {
+		return r
+	}
+	if len(v.Findings) > 0 {
+		seen := make(map[string]bool, len(v.Findings))
+		parts := make([]string, 0, len(v.Findings))
+		for _, f := range v.Findings {
+			d := strings.TrimSpace(f.Desc)
+			if d == "" {
+				d = strings.TrimSpace(f.ID)
+			}
+			if d != "" && !seen[d] {
+				seen[d] = true
+				parts = append(parts, d)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "; ")
+		}
+	}
+	return strings.TrimSpace(v.Cause)
 }
 
 // IsNotable reports whether the verdict indicates anything suspicious, hostile,

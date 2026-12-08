@@ -382,7 +382,7 @@ func appendBundleChildrenTx(
 		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO samples (sha256, size, first_seen, verdict, file_type, llm_status)
-			VALUES (?, ?, ?, ?, ?, 'pending')
+			VALUES (?, ?, ?, ?, ?, 'done')
 			ON CONFLICT(sha256) DO UPDATE SET
 				size = CASE WHEN excluded.size > samples.size THEN excluded.size ELSE samples.size END,
 				file_type = CASE WHEN excluded.file_type != '' THEN excluded.file_type ELSE samples.file_type END,

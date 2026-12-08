@@ -212,12 +212,9 @@ func (s *Store) UpdateVerdict(ctx context.Context, sha256Hex, verdict string) er
 	}
 	now := time.Now().UTC().Unix()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO samples (sha256, size, first_seen, verdict, llm_status) VALUES (?, 0, ?, ?, 'pending')
+		INSERT INTO samples (sha256, size, first_seen, verdict, llm_status) VALUES (?, 0, ?, ?, 'done')
 		ON CONFLICT(sha256) DO UPDATE SET
-			verdict = excluded.verdict,
-			llm_status = 'pending',
-			llm_attempts = 0,
-			llm_next_retry = 0`,
+			verdict = excluded.verdict`,
 		sha256Hex, now, verdict,
 	)
 	if err != nil {

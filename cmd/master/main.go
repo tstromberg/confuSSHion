@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/master/progressworker"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
@@ -117,6 +118,7 @@ func run() error {
 		Store:               st,
 		Roaster:             roaster,
 		Notifier:            notifier,
+		ReportClient:        atomdrift.NewReportClient(atomdrift.DefaultReportURL),
 		Tokens:              tokens,
 		CanaryWebhookSecret: canarySecret,
 		ListenAddr:          *listenFlag,

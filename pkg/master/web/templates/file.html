@@ -8,14 +8,32 @@
   </div>
 </section>
 
-{{if or $f.LLMDesc $f.Reason}}
+{{if or $f.Reason (and $f.Report $f.Report.LLMReason)}}
 <section class="man">
   <h2>DESCRIPTION</h2>
   <div class="prose">
-    {{if $f.LLMDesc}}<p>{{$f.LLMDesc}}</p>{{end}}
-    {{if $f.Reason}}<p class="muted">{{cleanLine $f.Reason}}</p>{{end}}
+    {{if and $f.Report $f.Report.LLMReason}}
+    <p>{{cleanLine $f.Report.LLMReason}}</p>
+    <p class="muted">Atomdrift LLM{{if $f.Report.LLMGrade}}: {{$f.Report.LLMGrade}}{{end}}{{if gt $f.Report.LLMConf 0.0}} ({{pctFmt $f.Report.LLMConf}}){{end}}{{if $f.Report.LLMModel}} · <code>{{cleanLine $f.Report.LLMModel}}</code>{{end}}</p>
+    {{else}}
+    <p>{{cleanLine $f.Reason}}</p>
+    {{end}}
   </div>
 </section>
+{{end}}
+
+{{with $f.Report}}
+{{if or .HasML .Molecule (gt .Risk 0)}}
+<section class="man">
+  <h2>ATOMDRIFT</h2>
+  <p class="facts">
+    {{if .HasML}}<span>ML score <b>{{pctFmt .MLProb}}</b>{{if .MLVersion}} <span class="muted">({{cleanLine .MLVersion}})</span>{{end}}</span>{{end}}
+    {{if gt .Risk 0}}<span>risk <b>{{.Risk}}</b></span>{{end}}
+    {{if .Molecule}}<span>malecule <a href="https://sha256.is/firehose?m={{qesc .Molecule}}" rel="noopener noreferrer"><code>{{cleanLine .Molecule}}</code></a></span>{{end}}
+    {{if .AnalyzedAt}}<span class="muted">analyzed {{cleanLine .AnalyzedAt}}</span>{{end}}
+  </p>
+</section>
+{{end}}
 {{end}}
 
 <section class="man">
@@ -40,6 +58,31 @@
 </section>
 {{end}}
 
+{{with $f.Report}}
+{{if .TopTraits}}
+<section class="man">
+  <h2>TOP TRAITS</h2>
+  <div>
+    <p class="muted">Top {{len .TopTraits}}{{if gt .TotalTraits (len .TopTraits)}} of {{.TotalTraits}}{{end}} traits detected by Atomdrift · <a href="https://sha256.is/{{$f.SHA256}}" rel="noopener noreferrer">full report on sha256.is &rarr;</a></p>
+    <div class="table-scroll">
+    <table class="rows">
+      <tbody>
+        {{range .TopTraits}}
+        <tr>
+          <td><code>{{cleanLine .ID}}</code></td>
+          <td><span class="verdict {{verdictClass .CritLabel}}">{{.CritLabel}}</span></td>
+          <td class="muted">{{if gt .Conf 0.0}}{{confFmt .Conf}}{{end}}</td>
+          <td>{{cleanLine .Desc}}{{if .ATK}} <span class="tag">{{cleanLine .ATK}}</span>{{end}}{{if .MBC}} <span class="tag">{{cleanLine .MBC}}</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+{{end}}
+{{end}}
+
 <section class="man">
   <h2>DROPPED</h2>
   <div>
@@ -48,7 +91,7 @@
     <tbody>{{range $f.Refs}}<tr><td><code>{{cleanLine .Label}}</code></td><td class="muted">{{cleanLine .Extra}}</td><td><a href="/s/{{.Sublabel}}">session &rarr;</a></td></tr>{{end}}</tbody>
   </table>
   {{else}}<p class="muted">No sightings recorded.</p>{{end}}
-  {{if $f.Honeypots}}<p class="muted">on {{join $f.Honeypots ", "}}</p>{{end}}
+  {{if $f.HoneypotCounts}}<p class="muted">Uploaded to {{range $i, $hp := $f.HoneypotCounts}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</p>{{else if $f.Honeypots}}<p class="muted">on {{join $f.Honeypots ", "}}</p>{{end}}
   </div>
 </section>
 {{end}}

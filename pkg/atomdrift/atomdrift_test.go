@@ -410,3 +410,49 @@ func TestUploaderPURL(t *testing.T) {
 		t.Errorf("lookups = %d, want 1", lookups)
 	}
 }
+
+func TestVerdictDescription(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "description field wins over reason",
+			raw:  `{"status":"analyzed","severity":"hostile","description":"Custom Beamline description","reason":"Packed loader"}`,
+			want: "Custom Beamline description",
+		},
+		{
+			name: "reason preferred over findings",
+			raw:  `{"status":"analyzed","severity":"hostile","reason":"Packed loader with encryption","findings":[{"id":"pack/v3","crit":5,"desc":"Pack-v3 loader"}]}`,
+			want: "Packed loader with encryption",
+		},
+		{
+			name: "findings desc fallback deduplicated",
+			raw:  `{"status":"analyzed","severity":"benign","findings":[{"id":"intel/feed/malicious","crit":4,"desc":"Cited as malicious by one threat intelligence feed."},{"id":"dup","crit":3,"desc":"Cited as malicious by one threat intelligence feed."},{"id":"id/only","crit":3}]}`,
+			want: "Cited as malicious by one threat intelligence feed.; id/only",
+		},
+		{
+			name: "cause fallback when unavailable",
+			raw:  `{"status":"unavailable","cause":"saturated"}`,
+			want: "saturated",
+		},
+		{
+			name: "empty when clean benign",
+			raw:  `{"status":"analyzed","severity":"benign","findings":[]}`,
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			v := ParseVerdict(tc.raw)
+			if got := v.Description(); got != tc.want {
+				t.Errorf("Description() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	var nilVerdict *Verdict
+	if got := nilVerdict.Description(); got != "" {
+		t.Errorf("nil Description() = %q, want empty", got)
+	}
+}

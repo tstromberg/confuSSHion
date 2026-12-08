@@ -20,7 +20,8 @@
   {{range .Samples}}
   <li>
     <p><a href="/file/{{.SHA256}}"><b>{{shortHash .SHA256}}</b></a> {{template "verdict" .Outcome}} <span class="muted">{{if .Paths}}<code>{{cleanLine (join .Paths ", ")}}</code> · {{end}}{{if .FileType}}{{cleanLine .FileType}} · {{end}}{{bytesFmt .Size}} · ×{{.RefCount}} · {{localTime .FirstSeen "datetime-short-tz"}}</span></p>
-    {{if .LLMDesc}}<p>{{.LLMDesc}}</p>{{else if .Reason}}<p class="muted">{{cleanLine .Reason}}</p>{{end}}
+    {{if .Reason}}<p class="muted">{{cleanLine .Reason}}</p>{{end}}
+    {{if .HoneypotCounts}}<p class="muted">Uploaded to {{range $i, $hp := .HoneypotCounts}}{{if $i}}, {{end}}<a href="{{hostURL "" $hp.Hostname $hp.Env}}" title="{{$hp.OS}}">{{$hp.Hostname}}</a> ({{$hp.Count}}×){{end}}</p>{{end}}
   </li>
   {{end}}
 </ol>

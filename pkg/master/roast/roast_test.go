@@ -210,7 +210,7 @@ func TestWorkerRetriesWithBackoffAndRecovers(t *testing.T) {
 	}
 }
 
-func TestWorkerDescribesPendingSample(t *testing.T) {
+func TestWorkerSkipsLLMForSamples(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, "")
 	if err != nil {
@@ -255,29 +255,31 @@ func TestWorkerDescribesPendingSample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
-	// Mark personality already roasted so ProcessPending only runs the sample describer.
+	// Mark personality and encounter already roasted so ProcessPending has no LLM work left.
 	if err := st.SaveRoast(ctx, &store.Personality{Hash: sess.PersonalityHash, Name: "Already Roasted"}); err != nil {
 		t.Fatalf("mark personality done: %v", err)
 	}
+	if err := st.SaveEnvRoast(ctx, sess.PersonalityHash, "solaris11", "Already Roasted meets Solaris", "Done."); err != nil {
+		t.Fatalf("mark encounter done: %v", err)
+	}
 
-	replyJSON := `{"choices":[{"message":{"content":"{\"description\":\"An x86_64 ELF XMRig Monero cryptominer dropped to /tmp/.miner on a SPARC Solaris honeypot where it cannot even execute.\"}"}}]}`
 	llmClient := &llm.Client{
-		HTTP:  &http.Client{Transport: fakeLLMTransport{body: replyJSON}},
+		HTTP:  &http.Client{Transport: fakeLLMTransport{inspect: func(*http.Request) { t.Error("unexpected LLM call for sample") }}},
 		URL:   "http://llm.test/v1",
 		Model: "test-model",
 	}
 
 	worker := NewWorker(st, llmClient, nil, "https://bots.atomdrift.org")
-	if got := worker.ProcessPending(ctx, 5); got != 1 {
-		t.Fatalf("expected 1 described sample, got %d", got)
+	if got := worker.ProcessPending(ctx, 5); got != 0 {
+		t.Fatalf("expected 0 LLM calls for sample-only pending work, got %d", got)
 	}
 
 	sv, err := st.GetSample(ctx, sha)
 	if err != nil {
 		t.Fatalf("get sample: %v", err)
 	}
-	if sv.LLMStatus != "done" || !strings.Contains(sv.LLMDesc, "XMRig") {
-		t.Fatalf("unexpected described sample: %+v", sv)
+	if sv.Reason != "XMRig miner" || sv.LLMDesc != "" {
+		t.Fatalf("expected Beamline description with empty LLMDesc, got %+v", sv)
 	}
 }
 

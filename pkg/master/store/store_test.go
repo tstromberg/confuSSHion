@@ -406,11 +406,11 @@ func TestSamplesBrowseFilterAndVerdictRequeue(t *testing.T) {
 	if err != nil || len(sess.SampleViews) != 2 {
 		t.Fatalf("expected 2 enriched session sample views, got %d err=%v", len(sess.SampleViews), err)
 	}
-
-	// Mark pending sample described, then verify a retroactive Beamline verdict re-queues it.
-	if err := st.SaveSampleDesc(ctx, pendingSHA, "Initial placeholder description."); err != nil {
-		t.Fatalf("save sample desc: %v", err)
+	if sess.SampleViews[0].Reason != "Monero cryptominer" || sess.SampleViews[0].TotalDrops != 1 || len(sess.SampleViews[0].HoneypotCounts) != 1 {
+		t.Fatalf("unexpected session sample view enrichment: %+v", sess.SampleViews[0])
 	}
+
+	// Verify retroactive Beamline verdicts update Outcome and Reason directly.
 	if err := st.UpdateVerdict(ctx, pendingSHA, `{"status":"analyzed","severity":"suspicious","reason":"Dropper shell script"}`); err != nil {
 		t.Fatalf("update verdict: %v", err)
 	}
@@ -418,8 +418,42 @@ func TestSamplesBrowseFilterAndVerdictRequeue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get updated sample: %v", err)
 	}
-	if updated.Outcome != "suspicious" || updated.LLMStatus != "pending" {
-		t.Fatalf("expected UpdateVerdict to set suspicious + requeue llm_status=pending, got outcome=%s status=%s", updated.Outcome, updated.LLMStatus)
+	if updated.Outcome != "suspicious" || updated.Reason != "Dropper shell script" {
+		t.Fatalf("expected UpdateVerdict to set suspicious + Beamline reason, got outcome=%s reason=%q", updated.Outcome, updated.Reason)
+	}
+
+	// Upload the same hostile sample onto another honeypot and verify cross-honeypot counts.
+	_, _, err = st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "sensor-aix",
+		SID:       "sample-aix-1",
+		Env:       "aix73",
+		Hostname:  "p9-lpar01",
+		OS:        "IBM AIX 7.3",
+		Arch:      "ppc64",
+		User:      "root",
+		RemoteIP:  "198.51.100.77",
+		StartTime: now.Add(time.Minute),
+		EndTime:   now.Add(time.Minute + 2*time.Second),
+		Samples: []ingest.Sample{
+			{
+				TS:       now.Add(time.Minute + time.Second),
+				SHA256:   hostileSHA,
+				Size:     65536,
+				FileType: "ELF 64-bit x86_64",
+				Op:       "write",
+				Path:     "/tmp/.xmrig",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest second honeypot session: %v", err)
+	}
+	sessAfter, err := st.GetSession(ctx, sid)
+	if err != nil || len(sessAfter.SampleViews) != 2 {
+		t.Fatalf("re-fetch session: len=%d err=%v", len(sessAfter.SampleViews), err)
+	}
+	if sessAfter.SampleViews[0].TotalDrops != 2 || len(sessAfter.SampleViews[0].HoneypotCounts) != 2 {
+		t.Fatalf("expected TotalDrops=2 across 2 honeypots, got %+v", sessAfter.SampleViews[0])
 	}
 }
 

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -895,6 +896,43 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const (
+	sampleReportTTL      = 6 * time.Hour
+	sampleReportMissTTL  = 15 * time.Minute
+	sampleReportFetchMax = 3 * time.Second
+)
+
+func (s *Server) maybeRefreshSampleReport(ctx context.Context, sv *store.SampleView) {
+	if s.reportClient == nil || sv == nil {
+		return
+	}
+	now := time.Now().UTC()
+	if !sv.ReportFetchedAt.IsZero() {
+		ttl := sampleReportMissTTL
+		if sv.Report != nil {
+			ttl = sampleReportTTL
+		}
+		if now.Sub(sv.ReportFetchedAt) < ttl {
+			return
+		}
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, sampleReportFetchMax)
+	defer cancel()
+	report, err := s.reportClient.FetchReport(fetchCtx, sv.SHA256)
+	if err != nil {
+		klog.Warningf("fetch atomdrift report %s: %v", sv.SHA256[:min(12, len(sv.SHA256))], err)
+		return
+	}
+	if saveErr := s.store.SaveSampleReport(ctx, sv.SHA256, report, now); saveErr != nil {
+		klog.Warningf("cache atomdrift report %s: %v", sv.SHA256[:min(12, len(sv.SHA256))], saveErr)
+	}
+	sv.Report = report
+	sv.ReportFetchedAt = now
+	if report != nil && report.LLMReason != "" && sv.Reason == "" {
+		sv.Reason = report.LLMReason
+	}
+}
+
 func (s *Server) handleFileDetail(w http.ResponseWriter, r *http.Request) {
 	sha := strings.Trim(strings.TrimPrefix(r.URL.Path, "/file/"), "/")
 	if sha == "" {
@@ -906,6 +944,7 @@ func (s *Server) handleFileDetail(w http.ResponseWriter, r *http.Request) {
 		s.renderNotFound(w, r)
 		return
 	}
+	s.maybeRefreshSampleReport(r.Context(), sv)
 	type samplePage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
 		basePage
 

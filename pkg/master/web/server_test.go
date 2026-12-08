@@ -5,12 +5,15 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/progress"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
@@ -247,9 +250,6 @@ func TestMasterWebEndToEnd(t *testing.T) {
 	if resp.ID == "" || resp.PersonalityHash == "" || !resp.NewSpecies {
 		t.Fatalf("unexpected ingest response: %+v", resp)
 	}
-	if err := st.SaveSampleDesc(ctx, sampleSHA, "An x86_64 Mirai DDoS implant dropped onto a SPARC Solaris host."); err != nil {
-		t.Fatalf("save sample desc: %v", err)
-	}
 
 	// Verify all showcase routes render cleanly.
 	routes := []struct {
@@ -264,7 +264,8 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/s/" + resp.ID, "text/html", "apt-get update"},
 		{"/s/" + resp.ID, "text/html", "ELF 64-bit x86_64"},
 		{"/s/" + resp.ID, "text/html", "https://sha256.is/" + sampleSHA},
-		{"/s/" + resp.ID, "text/html", "Mirai DDoS implant"},
+		{"/s/" + resp.ID, "text/html", "Mirai variant"},
+		{"/s/" + resp.ID, "text/html", "dropped 1×"},
 		{"/s/" + resp.ID, "text/html", "tried on sparky-t4"},
 		{"/s/" + resp.ID + ".txt", "text/plain", "ATOMDRIFT BOT BLOTTER"},
 		{"/s/" + resp.ID + ".cast", "application/x-asciicast", `"version":2`},
@@ -283,7 +284,7 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		{"/files", "text/html", "what bots left behind"},
 		{"/files?verdict=hostile&q=x86_64", "text/html", "/file/" + sampleSHA},
 		{"/file/" + sampleSHA, "text/html", "net/raw-socket"},
-		{"/file/" + sampleSHA, "text/html", "Mirai DDoS implant"},
+		{"/file/" + sampleSHA, "text/html", "Mirai variant"},
 		{"/file/" + sampleSHA, "text/html", "https://sha256.is/" + sampleSHA},
 		{"/live", "text/html", `id="live-scanner"`},
 		{"/robots.txt", "text/plain", "cousins"},
@@ -1606,5 +1607,272 @@ func TestRegenerateBotAPI(t *testing.T) {
 	}
 	if p.LLMStatus != "pending" || p.LLMSessionID != newerID || p.LLMHint != "call out the uname habit" {
 		t.Fatalf("unexpected stored personality state: %+v", p)
+	}
+}
+
+func TestSessionAndFileBeamlineDescriptionsAndHoneypots(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	})
+
+	srv, err := New(Config{Store: st, PublicURL: "https://bots.atomdrift.org"})
+	if err != nil {
+		t.Fatalf("new web server: %v", err)
+	}
+	h := srv.Handler()
+
+	const (
+		shaReason   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		shaFindings = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	sessID, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "s-redstar",
+		SID:       "kaesong-1",
+		Env:       "redstar",
+		Hostname:  "kaesong-srv01",
+		OS:        "Red Star OS 3.0 Server (Kaesong) i686",
+		Arch:      "i686",
+		User:      "root",
+		RemoteIP:  "192.0.2.10",
+		StartTime: now,
+		EndTime:   now.Add(5 * time.Second),
+		Samples: []ingest.Sample{
+			{
+				TS:       now.Add(time.Second),
+				SHA256:   shaReason,
+				Size:     512,
+				FileType: "ELF 64-bit x86_64",
+				Op:       "write",
+				Path:     "/bin/probe",
+				Verdict:  `{"status":"analyzed","severity":"hostile","reason":"Packed loader with encryption"}`,
+			},
+			{
+				TS:       now.Add(2 * time.Second),
+				SHA256:   shaFindings,
+				Size:     348,
+				FileType: "ELF 32-bit x86",
+				Op:       "write",
+				Path:     "/bin/probe32",
+				Verdict:  `{"status":"analyzed","severity":"benign","findings":[{"id":"intel/feed/malicious","crit":4,"desc":"Cited as malicious by one threat intelligence feed."}]}`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest kaesong session: %v", err)
+	}
+
+	otherDrops := []struct {
+		sid, sensor, env, host, osName, ip string
+	}{
+		{"aix-1", "s-aix", "aix73", "p9-lpar01", "IBM AIX 7.3", "192.0.2.11"},
+		{"aix-2", "s-aix", "aix73", "p9-lpar01", "IBM AIX 7.3", "192.0.2.12"},
+		{"py-1", "s-py", "redstar", "pyongyang-srv01", "Red Star OS 3.0 Server (Pyongyang) x86_64", "192.0.2.13"},
+	}
+	for i, d := range otherDrops {
+		_, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
+			Sensor:    d.sensor,
+			SID:       d.sid,
+			Env:       d.env,
+			Hostname:  d.host,
+			OS:        d.osName,
+			User:      "root",
+			RemoteIP:  d.ip,
+			StartTime: now.Add(time.Duration(i+1) * time.Minute),
+			EndTime:   now.Add(time.Duration(i+1)*time.Minute + 2*time.Second),
+			Samples: []ingest.Sample{
+				{
+					TS:       now.Add(time.Duration(i+1)*time.Minute + time.Second),
+					SHA256:   shaReason,
+					Size:     512,
+					FileType: "ELF 64-bit x86_64",
+					Op:       "write",
+					Path:     fmt.Sprintf("/tmp/drop-%d", i),
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("ingest other drop %s: %v", d.sid, err)
+		}
+	}
+
+	get := func(path string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d body=%s", path, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	sessHTML := get("/s/" + sessID)
+	for _, want := range []string{
+		"Packed loader with encryption",
+		"Cited as malicious by one threat intelligence feed.",
+		"dropped 4×",
+		`Also uploaded to <a href="/host/p9-lpar01/aix73" title="IBM AIX 7.3">p9-lpar01</a> (2×), <a href="/host/pyongyang-srv01/redstar" title="Red Star OS 3.0 Server (Pyongyang) x86_64">pyongyang-srv01</a> (1×)`,
+	} {
+		if !strings.Contains(sessHTML, want) {
+			t.Errorf("GET /s/%s missing %q", sessID, want)
+		}
+	}
+	if strings.Contains(sessHTML, "Also uploaded to") && strings.Contains(sessHTML, `Also uploaded to <a href="/host/kaesong-srv01`) {
+		t.Errorf("GET /s/%s listed current honeypot under Also uploaded to", sessID)
+	}
+
+	hostHTML := get("/host/kaesong-srv01/redstar")
+	for _, want := range []string{
+		"Packed loader with encryption",
+		"Cited as malicious by one threat intelligence feed.",
+		"dropped 4×",
+		`p9-lpar01</a> (2×)`,
+		`pyongyang-srv01</a> (1×)`,
+	} {
+		if !strings.Contains(hostHTML, want) {
+			t.Errorf("GET /host/kaesong-srv01/redstar missing %q", want)
+		}
+	}
+
+	filesHTML := get("/files")
+	for _, want := range []string{
+		"Packed loader with encryption",
+		"Cited as malicious by one threat intelligence feed.",
+		`Uploaded to <a href="/host/p9-lpar01/aix73"`,
+		`kaesong-srv01</a> (1×)`,
+	} {
+		if !strings.Contains(filesHTML, want) {
+			t.Errorf("GET /files missing %q", want)
+		}
+	}
+
+	fileHTML := get("/file/" + shaReason)
+	for _, want := range []string{
+		"Packed loader with encryption",
+		`p9-lpar01</a> (2×)`,
+		`kaesong-srv01</a> (1×)`,
+		`pyongyang-srv01</a> (1×)`,
+	} {
+		if !strings.Contains(fileHTML, want) {
+			t.Errorf("GET /file/%s missing %q", shaReason, want)
+		}
+	}
+}
+
+type testRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestFileDetailFetchesAndCachesAtomdriftReport(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() {
+		if closeErr := st.Close(); closeErr != nil {
+			t.Errorf("close store: %v", closeErr)
+		}
+	})
+
+	const sha = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	now := time.Now().UTC().Truncate(time.Second)
+	_, _, err = st.IngestSession(ctx, &ingest.SessionBundle{
+		Sensor:    "s1",
+		SID:       "report-1",
+		Env:       "redstar",
+		Hostname:  "kaesong-srv01",
+		OS:        "Red Star OS 3.0",
+		User:      "root",
+		RemoteIP:  "192.0.2.50",
+		StartTime: now,
+		EndTime:   now.Add(2 * time.Second),
+		Samples: []ingest.Sample{
+			{
+				TS:       now.Add(time.Second),
+				SHA256:   sha,
+				Size:     512,
+				FileType: "ELF 64-bit x86_64",
+				Op:       "write",
+				Path:     "/bin/probe",
+				Verdict:  `{"status":"analyzed","severity":"hostile","findings":[{"id":"intel/feed/malicious","crit":4,"desc":"Cited by threat feed"}]}`,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+
+	var fetches int
+	const reportBody = `{
+		"llm": {"interpretation": "SSH credential-stealing botnet malware", "grade": "hostile", "conf": 0.999, "model": "Qwen/Qwen4-35B-A3B-FP8"},
+		"ml": {"prob": 0.998, "version": "v20.20", "analyzed_at": "2026-12-08T05:31:30Z"},
+		"raw": {"files": [{"depth": 0, "mol": "O(As)H6", "risk": 491, "traits": [
+			{"id": "objectives/credential-access/cracking/password/remote-service::iot-ssh-bruteforce-wordlist", "crit": 5, "conf": 0.95, "desc": "SSH password list with credential reporting", "atk": "T1110.001"},
+			{"id": "micro-behaviors/process/fd/stdio::stdout-write-syscall", "crit": 3, "conf": 0.95, "desc": "Writes standard output via direct syscall"}
+		]}]}
+	}`
+	reportClient := &atomdrift.ReportClient{
+		BaseURL: "https://sha256.is",
+		HTTP: &http.Client{Transport: testRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			fetches++
+			if r.URL.Path != "/"+sha+".json" {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("not found")),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(reportBody)),
+			}, nil
+		})},
+	}
+
+	srv, err := New(Config{
+		Store:        st,
+		PublicURL:    "https://bots.atomdrift.org",
+		ReportClient: reportClient,
+	})
+	if err != nil {
+		t.Fatalf("new web server: %v", err)
+	}
+	h := srv.Handler()
+
+	for range 2 {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/file/"+sha, http.NoBody))
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /file/%s: status=%d body=%s", sha, w.Code, w.Body.String())
+		}
+		body := w.Body.String()
+		for _, want := range []string{
+			"SSH credential-stealing botnet malware",
+			"Qwen/Qwen4-35B-A3B-FP8",
+			"99.8%",
+			"O(As)H6",
+			"491",
+			"<h2>TOP TRAITS</h2>",
+			"SSH password list with credential reporting",
+			"T1110.001",
+			"Writes standard output via direct syscall",
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("GET /file/%s missing %q", sha, want)
+			}
+		}
+	}
+	if fetches != 1 {
+		t.Errorf("report fetches = %d, want 1 (second request should use SQLite cache)", fetches)
 	}
 }
