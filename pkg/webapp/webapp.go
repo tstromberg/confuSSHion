@@ -98,7 +98,77 @@ type (
 	resultRunnerKey       struct{}
 	submissionRecorderKey struct{}
 	observedRunnerKey     struct{}
+	artifactRecorderKey   struct{}
+	jsSimulatorKey        struct{}
 )
+
+// Artifact is decoded request evidence (such as a decompressed backdoor
+// script) stored alongside raw HTTP uploads for session logging and analysis.
+type Artifact struct {
+	Name string
+	Data []byte
+}
+
+// WithArtifactRecorder attaches a hook so an application can contribute
+// decoded artifacts to the request's recorded uploads before running commands.
+func WithArtifactRecorder(r *http.Request, add func(Artifact)) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), artifactRecorderKey{}, add))
+}
+
+// RecordArtifact attaches a decoded artifact to r's session, if a recorder is present.
+func RecordArtifact(r *http.Request, name string, data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	if add, ok := r.Context().Value(artifactRecorderKey{}).(func(Artifact)); ok {
+		add(Artifact{Name: name, Data: data})
+	}
+}
+
+// JSEvalRequest describes a Node.js snippet (such as Function(code)() in a
+// grafted backdoor) whose return value could not be resolved statically and
+// should be simulated by the sensor's LLM in the persona's context. Code is
+// treated strictly as untrusted data and never executed.
+type JSEvalRequest struct {
+	SessionSID  string
+	RemoteAddr  string
+	Method      string
+	User        string
+	Hostname    string
+	Platform    string
+	Arch        string
+	NodeVersion string
+	Dir         string
+	Code        string
+	Env         []string
+	UID         int
+}
+
+// JSEvalResult is the simulated return value of Function(code)().
+type JSEvalResult struct {
+	Output string
+	OK     bool
+}
+
+// JSSimulator is an optional capability implemented by runners (such as
+// *holodeck.Holodeck) that simulate complex Node.js payloads via an LLM
+// without executing them.
+type JSSimulator interface {
+	SimulateJS(ctx context.Context, req *JSEvalRequest) JSEvalResult
+}
+
+// WithJSSimulator attaches a Node.js LLM fallback simulator to r.
+func WithJSSimulator(r *http.Request, sim func(context.Context, *JSEvalRequest) JSEvalResult) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), jsSimulatorKey{}, sim))
+}
+
+// SimulateJS invokes the request's Node.js LLM simulator if one is attached.
+func SimulateJS(r *http.Request, req *JSEvalRequest) JSEvalResult {
+	if sim, ok := r.Context().Value(jsSimulatorKey{}).(func(context.Context, *JSEvalRequest) JSEvalResult); ok {
+		return sim(r.Context(), req)
+	}
+	return JSEvalResult{}
+}
 
 // WithObservedRunner attaches an execution recorder that can keep inert
 // evidence alongside the simulated command in a single request session.

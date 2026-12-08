@@ -130,6 +130,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, readErr := readRequest(w, r)
 	artifacts, captureNote := uploadArtifacts(r, body, readErr != nil)
+	rawUpload := len(artifacts) > 0
 	if readErr != nil {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
 	}
@@ -157,7 +158,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			requestID = rand.Text()
 		}
 		preview := body
-		if len(artifacts) > 0 {
+		if rawUpload {
 			preview = nil // the binary bytes are attached as samples
 		}
 		req := buildExecRequest(r, preview, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
@@ -201,6 +202,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
 		record(method, user, "", submitted, false)
 	})
+	r = s.attachArtifactAndJSHooks(r, &artifacts, &sessionSID)
 	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
 		resp = hnap
 	} else if readErr != nil {
@@ -272,6 +274,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	klog.V(2).Infof("webtrap %s response from=%s port=%d request=%q response=%q",
 		scheme, r.RemoteAddr, s.Port, r.Method+" "+r.URL.RequestURI(), audit.transcript())
 	webapp.Write(w, r, resp)
+}
+
+// attachArtifactAndJSHooks wires decoded-artifact capture and the runner's
+// optional LLM Node.js simulator onto r.
+func (s *Server) attachArtifactAndJSHooks(r *http.Request, artifacts *[]holodeck.HTTPArtifact, sessionSID *string) *http.Request {
+	r = webapp.WithArtifactRecorder(r, func(art webapp.Artifact) {
+		*artifacts = append(*artifacts, holodeck.HTTPArtifact{
+			Name: uploadName(art.Name),
+			Data: art.Data,
+		})
+	})
+	sim, ok := s.Runner.(webapp.JSSimulator)
+	if !ok {
+		return r
+	}
+	return webapp.WithJSSimulator(r, func(simCtx context.Context, req *webapp.JSEvalRequest) webapp.JSEvalResult {
+		if req.SessionSID == "" {
+			req.SessionSID = *sessionSID
+		}
+		if req.RemoteAddr == "" {
+			req.RemoteAddr = r.RemoteAddr
+		}
+		return sim.SimulateJS(simCtx, req)
+	})
 }
 
 // recordWithoutCmd reports whether method represents an active intrusion step

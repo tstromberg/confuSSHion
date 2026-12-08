@@ -67,37 +67,364 @@ func assignedVar(src string, pos int) string {
 // would start through child_process, up to maxCommands. Repeated calls are
 // kept because they can have side effects or return different values.
 func nodeCalls(src string) []nodeCall {
+	toks, _ := lexJS(src)
+	return nodeCallsFromTokens(src, toks)
+}
+
+var cpMethodNames = map[string]bool{
+	"execSync":     true,
+	"exec":         true,
+	"spawnSync":    true,
+	"spawn":        true,
+	"execFileSync": true,
+	"execFile":     true,
+}
+
+func isConventionalCPName(name string) bool {
+	switch name {
+	case "cp", "_cp", "child_process", "childProcess", "childProc":
+		return true
+	default:
+		return false
+	}
+}
+
+func isChildProcessModule(src string, tok jsTok) bool {
+	if tok.kind != tokString {
+		return false
+	}
+	v, _, ok := jsString(src[tok.start:tok.end])
+	if !ok {
+		return false
+	}
+	v = jsUnescape(v)
+	return v == "child_process" || v == "node:child_process"
+}
+
+func matchingClose(src string, toks []jsTok, openIdx int, openStr, closeStr string) int {
+	depth := 0
+	for i := openIdx; i < len(toks); i++ {
+		if toks[i].kind != tokPunct {
+			continue
+		}
+		switch src[toks[i].start:toks[i].end] {
+		case openStr:
+			depth++
+		case closeStr:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		default:
+		}
+	}
+	return -1
+}
+
+func matchingOpen(src string, toks []jsTok, closeIdx int, openStr, closeStr string) int {
+	depth := 0
+	for i := closeIdx; i >= 0; i-- {
+		if toks[i].kind != tokPunct {
+			continue
+		}
+		switch src[toks[i].start:toks[i].end] {
+		case closeStr:
+			depth++
+		case openStr:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		default:
+		}
+	}
+	return -1
+}
+
+func callArgsContainCP(src string, toks []jsTok, openParenIdx int) bool {
+	closeIdx := matchingClose(src, toks, openParenIdx, "(", ")")
+	if closeIdx < 0 {
+		return false
+	}
+	for i := openParenIdx + 1; i < closeIdx; i++ {
+		if isChildProcessModule(src, toks[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDotPunct(src string, tok jsTok) bool {
+	if tok.kind != tokPunct {
+		return false
+	}
+	t := src[tok.start:tok.end]
+	return t == "." || t == "?."
+}
+
+func parseDestructuredCP(src string, toks []jsTok, openBrace, closeBrace int, isImport bool, cpFuncs map[string]string) {
+	sepKind := tokPunct
+	sepText := ":"
+	if isImport {
+		sepKind = tokIdent
+		sepText = "as"
+	}
+	for idx := openBrace + 1; idx < closeBrace; idx++ {
+		if toks[idx].kind != tokIdent {
+			continue
+		}
+		orig := src[toks[idx].start:toks[idx].end]
+		alias := orig
+		if idx+2 < closeBrace && toks[idx+1].kind == sepKind &&
+			src[toks[idx+1].start:toks[idx+1].end] == sepText && toks[idx+2].kind == tokIdent {
+			alias = src[toks[idx+2].start:toks[idx+2].end]
+			idx += 2
+		}
+		if cpMethodNames[orig] {
+			cpFuncs[alias] = orig
+		}
+	}
+}
+
+func collectImportCP(src string, toks []jsTok, idx int, cpModules map[string]bool, cpFuncs map[string]string) {
+	for end := idx + 1; end < len(toks) && end < idx+32; end++ {
+		if toks[end].kind != tokIdent || src[toks[end].start:toks[end].end] != "from" ||
+			end+1 >= len(toks) || !isChildProcessModule(src, toks[end+1]) {
+			continue
+		}
+		if idx+1 >= end {
+			return
+		}
+		switch {
+		case toks[idx+1].kind == tokIdent:
+			cpModules[src[toks[idx+1].start:toks[idx+1].end]] = true
+		case idx+3 < end && toks[idx+1].kind == tokPunct && src[toks[idx+1].start:toks[idx+1].end] == "*" &&
+			toks[idx+2].kind == tokIdent && src[toks[idx+2].start:toks[idx+2].end] == "as" && toks[idx+3].kind == tokIdent:
+			cpModules[src[toks[idx+3].start:toks[idx+3].end]] = true
+		case toks[idx+1].kind == tokPunct && src[toks[idx+1].start:toks[idx+1].end] == "{":
+			if closeB := matchingClose(src, toks, idx+1, "{", "}"); closeB > 0 && closeB < end {
+				parseDestructuredCP(src, toks, idx+1, closeB, true, cpFuncs)
+			}
+		default:
+		}
+		return
+	}
+}
+
+func walkBackCallee(src string, toks []jsTok, start int) int {
+	pos := start
+	for pos >= 0 {
+		if toks[pos].kind == tokIdent {
+			pos--
+			continue
+		}
+		if toks[pos].kind != tokPunct {
+			break
+		}
+		switch src[toks[pos].start:toks[pos].end] {
+		case ".", "?.":
+			pos--
+		case "]":
+			openB := matchingOpen(src, toks, pos, "[", "]")
+			if openB < 0 {
+				return pos
+			}
+			pos = openB - 1
+		case ")":
+			openP := matchingOpen(src, toks, pos, "(", ")")
+			if openP < 0 {
+				return pos
+			}
+			pos = openP - 1
+		default:
+			return pos
+		}
+	}
+	return pos
+}
+
+func collectRequireCP(src string, toks []jsTok, openParen int, cpModules map[string]bool, cpFuncs map[string]string) {
+	eqIdx := walkBackCallee(src, toks, openParen-1)
+	if eqIdx <= 0 || toks[eqIdx].kind != tokPunct || src[toks[eqIdx].start:toks[eqIdx].end] != "=" {
+		return
+	}
+	// Handle chained property assignment such as require('child_process').execSync.
+	closeP := matchingClose(src, toks, openParen, "(", ")")
+	if closeP > 0 && closeP+2 < len(toks) && isDotPunct(src, toks[closeP+1]) && toks[closeP+2].kind == tokIdent {
+		method := src[toks[closeP+2].start:toks[closeP+2].end]
+		notCalled := closeP+3 >= len(toks) || toks[closeP+3].kind != tokPunct || src[toks[closeP+3].start:toks[closeP+3].end] != "("
+		if cpMethodNames[method] && toks[eqIdx-1].kind == tokIdent && notCalled {
+			cpFuncs[src[toks[eqIdx-1].start:toks[eqIdx-1].end]] = method
+			return
+		}
+	}
+	lhs := toks[eqIdx-1]
+	if lhs.kind == tokIdent {
+		cpModules[src[lhs.start:lhs.end]] = true
+	} else if lhs.kind == tokPunct && src[lhs.start:lhs.end] == "}" {
+		if openB := matchingOpen(src, toks, eqIdx-1, "{", "}"); openB >= 0 {
+			parseDestructuredCP(src, toks, openB, eqIdx-1, false, cpFuncs)
+		}
+	}
+}
+
+// collectCPBindings finds variables bound to the child_process module
+// (cpModules) and functions destructured/aliased from it (cpFuncs).
+func collectCPBindings(src string, toks []jsTok) (cpModules map[string]bool, cpFuncs map[string]string) {
+	cpModules = map[string]bool{}
+	cpFuncs = map[string]string{}
+
+	for idx := range toks {
+		if toks[idx].kind == tokIdent && src[toks[idx].start:toks[idx].end] == "import" {
+			collectImportCP(src, toks, idx, cpModules, cpFuncs)
+			continue
+		}
+		if toks[idx].kind == tokPunct && src[toks[idx].start:toks[idx].end] == "(" && callArgsContainCP(src, toks, idx) {
+			collectRequireCP(src, toks, idx, cpModules, cpFuncs)
+		}
+	}
+
+	// Second pass: destructuring or method aliasing from a known child_process binding.
+	for idx := 1; idx+1 < len(toks); idx++ {
+		if toks[idx].kind != tokPunct || src[toks[idx].start:toks[idx].end] != "=" || toks[idx+1].kind != tokIdent {
+			continue
+		}
+		rname := src[toks[idx+1].start:toks[idx+1].end]
+		if !cpModules[rname] && !isConventionalCPName(rname) {
+			continue
+		}
+		if toks[idx-1].kind == tokPunct && src[toks[idx-1].start:toks[idx-1].end] == "}" {
+			if openB := matchingOpen(src, toks, idx-1, "{", "}"); openB >= 0 {
+				parseDestructuredCP(src, toks, openB, idx-1, false, cpFuncs)
+			}
+			continue
+		}
+		if toks[idx-1].kind == tokIdent && idx+3 < len(toks) && isDotPunct(src, toks[idx+2]) && toks[idx+3].kind == tokIdent {
+			method := src[toks[idx+3].start:toks[idx+3].end]
+			notCalled := idx+4 >= len(toks) || toks[idx+4].kind != tokPunct || src[toks[idx+4].start:toks[idx+4].end] != "("
+			if cpMethodNames[method] && notCalled {
+				cpFuncs[src[toks[idx-1].start:toks[idx-1].end]] = method
+			}
+		}
+	}
+	return cpModules, cpFuncs
+}
+
+func bracketContainsCP(src string, toks []jsTok, closeBracket int) bool {
+	openB := matchingOpen(src, toks, closeBracket, "[", "]")
+	if openB < 0 {
+		return false
+	}
+	for k := openB + 1; k < closeBracket; k++ {
+		if isChildProcessModule(src, toks[k]) {
+			return true
+		}
+	}
+	return false
+}
+
+func cpDotReceiverAccepted(src string, toks []jsTok, recvIdx int, method string, cpModules map[string]bool) bool {
+	recv := toks[recvIdx]
+	unambiguous := method != "exec" && method != "spawn"
+	switch recv.kind {
+	case tokPunct:
+		switch src[recv.start:recv.end] {
+		case ")":
+			openP := matchingOpen(src, toks, recvIdx, "(", ")")
+			return openP >= 0 && callArgsContainCP(src, toks, openP)
+		case "]":
+			return bracketContainsCP(src, toks, recvIdx) || unambiguous
+		default:
+			return false
+		}
+	case tokIdent:
+		rname := src[recv.start:recv.end]
+		return cpModules[rname] || isConventionalCPName(rname) || unambiguous
+	default:
+		return false
+	}
+}
+
+func resolveCPCall(src string, toks []jsTok, idx int, cpModules map[string]bool, cpFuncs map[string]string) string {
+	// Skip function declarations and method definitions.
+	if idx > 0 && toks[idx-1].kind == tokIdent && src[toks[idx-1].start:toks[idx-1].end] == "function" {
+		return ""
+	}
+	if closeP := matchingClose(src, toks, idx+1, "(", ")"); closeP > 0 && closeP+1 < len(toks) &&
+		toks[closeP+1].kind == tokPunct && src[toks[closeP+1].start:toks[closeP+1].end] == "{" {
+		return ""
+	}
+	name := src[toks[idx].start:toks[idx].end]
+	if idx >= 2 && isDotPunct(src, toks[idx-1]) {
+		if !cpMethodNames[name] || !cpDotReceiverAccepted(src, toks, idx-2, name, cpModules) {
+			return ""
+		}
+		return name
+	}
+	if canon, ok := cpFuncs[name]; ok {
+		return canon
+	}
+	if cpMethodNames[name] && name != "exec" {
+		return name
+	}
+	return ""
+}
+
+func nodeCallsFromTokens(src string, toks []jsTok) []nodeCall {
+	return nodeCallsFromTokensDepth(src, toks, 0)
+}
+
+func nodeCallsFromTokensDepth(src string, toks []jsTok, depth int) []nodeCall {
+	cpModules, cpFuncs := collectCPBindings(src, toks)
 	var calls []nodeCall
-	for _, call := range []string{"execSync(", "exec(", "spawnSync(", "spawn(", "execFileSync(", "execFile("} {
-		for off := 0; ; {
-			i := strings.Index(src[off:], call)
-			if i < 0 {
-				break
-			}
-			pos, end := off+i, off+i+len(call)
-			off = end
-			argv, dynamic := jsArgs(src[end:])
-			if dynamic {
-				calls = append(calls, nodeCall{
-					pos: pos, v: assignedVar(src, pos), dynamic: true,
-					source: callEvidence(src[pos:min(len(src), pos+2048)], len(call)),
-				})
+	for idx := 0; idx+1 < len(toks); idx++ {
+		// Recurse into Function`...` tagged template literals (e.g. Vite glob
+		// exploits) when they carry literal JavaScript code.
+		if depth < 2 && toks[idx].kind == tokIdent && src[toks[idx].start:toks[idx].end] == "Function" && toks[idx+1].kind == tokString {
+			raw := src[toks[idx+1].start:toks[idx+1].end]
+			if len(raw) >= 2 && raw[0] == '`' && raw[len(raw)-1] == '`' {
+				inner := jsUnescape(raw[1 : len(raw)-1])
+				innerToks, _ := lexJS(inner)
+				for _, c := range nodeCallsFromTokensDepth(inner, innerToks, depth+1) {
+					c.pos += toks[idx+1].start + 1
+					calls = append(calls, c)
+				}
 				continue
 			}
-			if len(argv) == 0 {
-				continue
-			}
-			c := nodeCall{cmd: argv[0], pos: pos} // exec and execSync run a shell
-			if call != "exec(" && call != "execSync(" {
-				c.cmd = argvCommand(argv)
-			}
-			c.v = assignedVar(src, pos)
-			stmt := src[end:]
-			if j := strings.IndexAny(stmt, ";\n"); j >= 0 {
-				stmt = stmt[:j]
-			}
-			c.trim = strings.Contains(stmt, ".trim()")
-			calls = append(calls, c)
+		}
+		if toks[idx].kind != tokIdent || toks[idx+1].kind != tokPunct || src[toks[idx+1].start:toks[idx+1].end] != "(" {
+			continue
+		}
+		canon := resolveCPCall(src, toks, idx, cpModules, cpFuncs)
+		if canon == "" {
+			continue
+		}
+
+		pos, end := toks[idx].start, toks[idx+1].end
+		argv, dynamic := jsArgs(src[end:])
+		if dynamic {
+			calls = append(calls, nodeCall{
+				pos: pos, v: assignedVar(src, pos), dynamic: true,
+				source: callEvidence(src[pos:min(len(src), pos+2048)], end-pos),
+			})
+			continue
+		}
+		if len(argv) == 0 {
+			continue
+		}
+		call := nodeCall{cmd: argv[0], pos: pos} // exec and execSync run a shell
+		if canon != "exec" && canon != "execSync" {
+			call.cmd = argvCommand(argv)
+		}
+		call.v = assignedVar(src, pos)
+		stmt := src[end:]
+		if j := strings.IndexAny(stmt, ";\n"); j >= 0 {
+			stmt = stmt[:j]
+		}
+		call.trim = strings.Contains(stmt, ".trim()")
+		calls = append(calls, call)
+		if len(calls) >= maxCommands {
+			break
 		}
 	}
 	slices.SortFunc(calls, func(a, b nodeCall) int { return cmp.Compare(a.pos, b.pos) })
@@ -171,7 +498,7 @@ func jsArgs(s string) (argv []string, dynamic bool) {
 	if s[0] == 0x60 && strings.Contains(first, "${") {
 		return nil, true
 	}
-	argv = []string{first}
+	argv = []string{jsUnescape(first)}
 	rest := strings.TrimLeft(s[n:], " \t\n")
 	if strings.HasPrefix(rest, ")") {
 		return argv, false
@@ -192,7 +519,7 @@ func jsArgs(s string) (argv []string, dynamic bool) {
 		if !ok || (rest[0] == 0x60 && strings.Contains(arg, "${")) {
 			return nil, true
 		}
-		argv = append(argv, arg)
+		argv = append(argv, jsUnescape(arg))
 		rest = strings.TrimLeft(rest[n:], " \t\n")
 		if !strings.HasPrefix(rest, "]") && !strings.HasPrefix(rest, ",") {
 			return nil, true
@@ -206,11 +533,11 @@ func jsString(s string) (val string, n int, ok bool) {
 	if s == "" || !strings.ContainsRune(`'"`+"`", rune(s[0])) {
 		return "", 0, false
 	}
-	end := strings.IndexByte(s[1:], s[0])
-	if end < 0 {
+	end := stringEnd(s, 0)
+	if end >= len(s) {
 		return "", 0, false
 	}
-	return s[1 : end+1], end + 2, true
+	return s[1:end], end + 1, true
 }
 
 // argvCommand turns an argv into a command line, unwrapping "sh -c SCRIPT".
@@ -255,29 +582,41 @@ func splitOutput(out, marker string, n int) []string {
 // evaluation is what an action's JavaScript would compute: the outputs of
 // the commands it started, and the values node reports about itself.
 type evaluation struct {
-	a     *App
-	src   string
-	calls []nodeCall
-	outs  []string
-	blks  []block
-	needs map[string]string // node's own reads, as shell commands, and their output
-	order []string          // needs, in the order first asked for
-	dry   bool              // listing needs rather than answering them
+	a        *App
+	needs    map[string]string // node's own reads, as shell commands, and their output
+	src      string
+	stderr   string // stderr from the simulated command batch
+	sid      string // session ID returned by the runner, if any
+	calls    []nodeCall
+	outs     []string
+	blks     []block
+	nonCode  []jsSpan // sorted non-code spans (strings, comments, regexes)
+	order    []string // needs, in the order first asked for
+	exitCode int      // exit code from the simulated command batch
+	lexed    bool
+	dry      bool // listing needs rather than answering them
 }
 
 // evaluate runs what the JavaScript in src would start, and what node
 // would read for it, in one command line, then calls result to compute the
 // answer. A first, dry, call of result learns what node would read.
 func (a *App) evaluate(r *http.Request, run webapp.Runner, method, src, observation string, result func(*evaluation)) {
-	ev := &evaluation{a: a, src: src, calls: nodeCalls(src), needs: map[string]string{}, dry: true}
+	toks, nonCode := lexJS(src)
+	ev := &evaluation{
+		a: a, src: src, calls: nodeCallsFromTokens(src, toks),
+		nonCode: nonCode, lexed: true, needs: map[string]string{}, dry: true,
+	}
 	ev.outs = make([]string, len(ev.calls))
 	result(ev)
 	calls := slices.Clone(ev.calls)
 	for _, cmd := range ev.order {
 		calls = append(calls, nodeCall{cmd: cmd, pos: -1})
 	}
-	outs := a.runCalls(r, run, method, calls, observation)
+	outs, res := a.runCallsResult(r, run, method, calls, observation)
 	ev.outs = outs[:len(ev.calls)]
+	ev.exitCode = res.ExitCode
+	ev.stderr = res.Stderr
+	ev.sid = res.SID
 	for i, cmd := range ev.order {
 		ev.needs[cmd] = outs[len(ev.calls)+i]
 	}
@@ -470,6 +809,9 @@ func (ev *evaluation) property(expr string) string {
 // knownProperty returns the value of a property of process or os that
 // expr reads, if it is one node reports.
 func (ev *evaluation) knownProperty(expr string) (string, bool) {
+	if strings.ContainsAny(expr, "{};\n") || strings.Contains(expr, "=>") {
+		return "", false
+	}
 	a := ev.a
 	switch {
 	case strings.Contains(expr, "hostname"):
@@ -494,6 +836,9 @@ func (ev *evaluation) knownProperty(expr string) (string, bool) {
 // known returns what expr, found at off, evaluates to when that can be
 // told: the output of the commands it calls, or a property node reports.
 func (ev *evaluation) known(expr string, off int) (string, bool) {
+	if strings.Contains(expr, "=>") || strings.Contains(expr, "function") {
+		return "", false
+	}
 	var parts []string
 	for i, c := range ev.calls {
 		if !c.dynamic && c.pos >= off && c.pos < off+len(expr) && i < len(ev.outs) {
@@ -544,16 +889,16 @@ func (ev *evaluation) redirectDigest() (string, bool) {
 			break
 		}
 		if q := src[p]; q == '\'' || q == '"' || q == '`' {
-			end := strings.IndexByte(src[p+1:], q)
-			if end < 0 {
+			end := stringEnd(src, p)
+			if end >= len(src) {
 				break
 			}
-			lit := src[p+1 : p+1+end]
+			lit := src[p+1 : end]
 			if q == '`' {
 				lit = ev.template(lit, p+1)
 			}
 			b.WriteString(lit)
-			p += end + 2
+			p = end + 1
 		} else {
 			end := operandEnd(src, p)
 			b.WriteString(ev.value(src[p:end], p))
@@ -613,9 +958,7 @@ func operandEnd(s string, p int) int {
 				return p
 			}
 		case '\'', '"', '`':
-			if end := strings.IndexByte(s[p+1:], c); end >= 0 {
-				p += end + 1
-			}
+			p = stringEnd(s, p)
 		default:
 		}
 	}

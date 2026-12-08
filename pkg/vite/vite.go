@@ -139,7 +139,7 @@ func (a *App) external(r *http.Request, id string, run webapp.Runner) webapp.Res
 		return a.reply(http.StatusOK, "text/javascript", module)
 	}
 	key := literalReturn(id)
-	if cmds := nextjs.ChildProcessCommands(id); len(cmds) > 0 {
+	if cmds := nextjs.ChildProcessCommands("`" + id + "`"); len(cmds) > 0 {
 		res := webapp.RunObserved(r, run, "vite-glob", a.Account.Name, strings.Join(cmds, "\n"), id)
 		key = res.Stdout
 	} else {

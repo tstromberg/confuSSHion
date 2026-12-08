@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,28 +97,23 @@ func (a *App) grafted(target string) (graft, bool) {
 	return graft{}, false
 }
 
+// graftArtifactName derives the .js upload filename for a grafted handler path.
+func graftArtifactName(target string) string {
+	name := path.Base(strings.TrimRight(target, "/"))
+	if name == "" || name == "." || name == "/" {
+		return "graft.js"
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".js") {
+		name += ".js"
+	}
+	return name
+}
+
 // serveGraft answers a request to an installed backdoor: the code it
 // carries is decompressed, the commands it would start run, and the result
 // returned as the patched handler would, straight from node's http module.
 func (a *App) serveGraft(r *http.Request, g graft, body []byte, run webapp.Runner) webapp.Response {
-	result := "undefined" // String() of a function that returns nothing
-	code, err := decompress(g.decode, body)
-	if err != nil {
-		result = "ERR:Error: " + err.Error()
-		if run != nil {
-			run("nextjs-backdoor", a.Account.Name, "")
-		}
-	} else {
-		// Function(code)() returns what its return statement does; without
-		// one, the commands' output stands in.
-		a.evaluate(r, run, "nextjs-backdoor", unescapeJS(string(code)), "", func(ev *evaluation) {
-			if v, ok := ev.returned(); ok {
-				result = v
-			} else if len(ev.outs) > 0 {
-				result = strings.TrimSpace(strings.Join(ev.outs, "\n"))
-			}
-		})
-	}
+	result := a.evalGraftBody(r, g, body, run)
 	if g.b64 {
 		result = base64.StdEncoding.EncodeToString([]byte(result))
 	}
@@ -128,6 +124,83 @@ func (a *App) serveGraft(r *http.Request, g graft, body []byte, run webapp.Runne
 		"Connection":     {"keep-alive"},
 		"Keep-Alive":     {"timeout=5"},
 	}}
+}
+
+func (a *App) evalGraftBody(r *http.Request, g graft, body []byte, run webapp.Runner) string {
+	code, err := decompress(g.decode, body)
+	if err != nil {
+		if run != nil {
+			run("nextjs-backdoor", a.Account.Name, "")
+		}
+		return "ERR:Error: " + err.Error()
+	}
+	if len(code) > 0 {
+		webapp.RecordArtifact(r, graftArtifactName(g.path), code)
+	}
+	// Function(code)() returns what its return statement does; without one,
+	// non-empty command output stands in. Raw/decompressed bodies are already
+	// UTF-8 JS (not JSON-escaped), so never run unescapeJS.
+	result := "undefined" // String() of a function that returns nothing
+	var resolved, sawReturn bool
+	var lastEv *evaluation
+	src := string(code)
+	a.evaluate(r, run, "nextjs-backdoor", src, "", func(ev *evaluation) {
+		v, ok, hasRet := ev.returned()
+		if ev.dry {
+			return
+		}
+		lastEv = ev
+		sawReturn = hasRet
+		if val, done := graftEvalResult(ev, v, ok, hasRet); done {
+			result = val
+			resolved = true
+		}
+	})
+	if !resolved && sawReturn && strings.TrimSpace(src) != "" {
+		req := &webapp.JSEvalRequest{
+			Method:      "nextjs-backdoor",
+			User:        a.Account.Name,
+			UID:         a.Account.UID,
+			Hostname:    a.Hostname,
+			Platform:    a.platform(),
+			NodeVersion: a.NodeVersion,
+			Dir:         a.Dir,
+			Code:        src,
+		}
+		if lastEv != nil {
+			req.SessionSID = lastEv.sid
+			req.Env = lastEv.env()
+		}
+		if sim := webapp.SimulateJS(r, req); sim.OK && sim.Output != "" {
+			result = sim.Output
+		}
+	}
+	return result
+}
+
+func graftEvalResult(ev *evaluation, retVal string, retOK, hasRet bool) (string, bool) {
+	if retOK {
+		if retVal == "" && ev.exitCode != 0 && strings.TrimSpace(ev.stderr) != "" {
+			return "ERR:Error: Command failed: " + strings.TrimSpace(ev.stderr), true
+		}
+		return retVal, true
+	}
+	if hasRet {
+		return "", false
+	}
+	var nonEmpty []string
+	for i, c := range ev.calls {
+		if !c.dynamic && i < len(ev.outs) && strings.TrimSpace(ev.outs[i]) != "" {
+			nonEmpty = append(nonEmpty, ev.outs[i])
+		}
+	}
+	if len(nonEmpty) > 0 {
+		return strings.TrimSpace(strings.Join(nonEmpty, "\n")), true
+	}
+	if ev.exitCode != 0 && strings.TrimSpace(ev.stderr) != "" {
+		return "ERR:Error: Command failed: " + strings.TrimSpace(ev.stderr), true
+	}
+	return "", false
 }
 
 // decompress undoes how the backdoor's client packed its code, with

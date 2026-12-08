@@ -3,6 +3,7 @@ package nextjs
 import (
 	"bytes"
 	"compress/flate"
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -215,5 +216,162 @@ func TestSplitOutput(t *testing.T) {
 	}
 	if got := script([]string{"id", "whoami"}, "M", true); got != "id & echo M & whoami" {
 		t.Errorf("windows script = %q", got)
+	}
+}
+
+func TestNodeCallsSkipsStringsCommentsAndRegexExec(t *testing.T) {
+	// None of these are real Node.js child_process calls.
+	inert := []struct {
+		name string
+		src  string
+	}{
+		{"python_in_single_string", `const py = 'exec("import os,urllib.request;print(1)")';`},
+		{"python_in_double_string", `const py = "exec('import os,sys')";`},
+		{"python_in_template", "const py = `exec(\"import os\")`;"},
+		{"line_comment", "// cp.execSync('id')\nconst x = 1;"},
+		{"block_comment", "/* require('child_process').exec('id') */\nconst x = 1;"},
+		{"regex_literal_exec", `const m = /^host:\s*(\S+)/i.exec(line);`},
+		{"regex_var_exec", `const re = /foo/g; while ((m = re.exec(text)) !== null) {}`},
+		{"new_regexp_exec", `new RegExp("a+").exec("aaa");`},
+		{"bare_exec_without_import", `exec("import os,urllib.request");`},
+		{"db_exec", `stmt.exec("SELECT 1");`},
+		{"identifier_prefix", `myexecSync("id"); reexec("id");`},
+		{"function_decl", `function exec(cmd) { return cmd; } function execSync(c) { return c; }`},
+		{"method_def", `const obj = { exec(c) { return c; }, execSync(c) { return c; } };`},
+	}
+	for _, tc := range inert {
+		t.Run(tc.name, func(t *testing.T) {
+			if calls := nodeCalls(tc.src); len(calls) != 0 {
+				t.Errorf("nodeCalls(%s) = %+v, want none", tc.name, calls)
+			}
+		})
+	}
+
+	// Real child_process call sites must still be extracted cleanly.
+	valid := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"aliased_module_exec", `const _cp = _bm('child_process'); _cp.exec('uname -a');`, "uname -a"},
+		{"node_prefixed_require", `const c = require('node:child_process'); c.exec('id -un');`, "id -un"},
+		{"destructured_exec", `const { exec } = require('child_process'); exec('whoami');`, "whoami"},
+		{"destructured_alias", `const { execSync: runCmd } = require('node:child_process'); runCmd('hostname');`, "hostname"},
+		{"esm_import_exec", `import { exec } from 'child_process'; exec('uptime');`, "uptime"},
+		{"escaped_quotes_raw_js", `require('child_process').execSync("echo \"hello world\"");`, `echo "hello world"`},
+		{"template_interpolation", "const out = `u=${cp.execSync('id -un')}`;", "id -un"},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nodeCommand(tc.src); got != tc.want {
+				t.Errorf("nodeCommand(%s) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func deflateRaw(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw, err := flate.NewWriter(&buf, flate.BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := zw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestServeGraftPreservesRawJSRecordsArtifactAndSimulatesComplexIIFE(t *testing.T) {
+	a := testApp()
+	a.graft(`http.Server.prototype.emit=function(ev,req,res){if(req.url==='/_sw_rpc'){var _code=_z.inflateRawSync(buf).toString('utf8');res.end('RCE_B64:'+Buffer.from(String(o)).toString('base64'));}}`, "/_sw_rpc")
+
+	// 1. Raw JS string escaping must NOT be mangled by unescapeJS.
+	rawJS := `return "line1\\n\"quoted\"\\t'ok'";`
+	packed := deflateRaw(t, []byte(rawJS))
+	var artifacts []webapp.Artifact
+	simCalls := 0
+	req := httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(packed))
+	req = webapp.WithArtifactRecorder(req, func(art webapp.Artifact) {
+		artifacts = append(artifacts, art)
+	})
+	req = webapp.WithJSSimulator(req, func(_ context.Context, _ *webapp.JSEvalRequest) webapp.JSEvalResult {
+		simCalls++
+		return webapp.JSEvalResult{Output: "should-not-run", OK: true}
+	})
+	var ran []string
+	resp := a.Respond(req, packed, fakeShell(t, a, nil, &ran))
+	got, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))
+	if err != nil {
+		t.Fatalf("decode %q: %v", resp.Body, err)
+	}
+	if want := "line1\\n\"quoted\"\\t'ok'"; string(got) != want {
+		t.Errorf("raw JS return = %q, want %q", got, want)
+	}
+	if simCalls != 0 {
+		t.Errorf("simple return invoked LLM simulator %d times, want 0", simCalls)
+	}
+	if len(artifacts) != 1 || artifacts[0].Name != "_sw_rpc.js" || string(artifacts[0].Data) != rawJS {
+		t.Errorf("artifacts = %+v, want _sw_rpc.js with exact decompressed JS", artifacts)
+	}
+
+	// 2. Complex async IIFE containing embedded Python exec("...") and /regex/.exec():
+	//    - must NOT match Python exec() or RegExp.exec() as shell commands
+	//    - must NOT return empty RCE_B64:
+	//    - must invoke JSSimulator and encode its output into RCE_B64:<...>
+	complexJS := `const py = 'exec("import os,urllib.request;print(1)")';
+const m = /^host:(\S+)/.exec("host:web-01");
+return (async () => {
+  const res = { host: require('os').hostname(), found: [] };
+  return JSON.stringify(res);
+})();`
+	packedComplex := deflateRaw(t, []byte(complexJS))
+	var capturedReq *webapp.JSEvalRequest
+	artifacts = nil
+	ran = nil
+	req = httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(packedComplex))
+	req = webapp.WithArtifactRecorder(req, func(art webapp.Artifact) {
+		artifacts = append(artifacts, art)
+	})
+	req = webapp.WithJSSimulator(req, func(_ context.Context, jreq *webapp.JSEvalRequest) webapp.JSEvalResult {
+		capturedReq = jreq
+		return webapp.JSEvalResult{Output: `{"host":"web-01","found":["10.0.0.1:22"]}`, OK: true}
+	})
+	resp = a.Respond(req, packedComplex, fakeShell(t, a, nil, &ran))
+	if len(ran) != 1 || ran[0] != "nextjs-backdoor|portal|" {
+		t.Errorf("complex IIFE ran shell commands %q, want empty command record only", ran)
+	}
+	if capturedReq == nil || capturedReq.Code != complexJS || capturedReq.Hostname != "web-01" || capturedReq.User != "portal" || capturedReq.UID != 990 {
+		t.Fatalf("captured JSEvalRequest = %+v", capturedReq)
+	}
+	if len(artifacts) != 1 || artifacts[0].Name != "_sw_rpc.js" || string(artifacts[0].Data) != complexJS {
+		t.Errorf("artifacts = %+v", artifacts)
+	}
+	got, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))
+	if err != nil || string(got) != `{"host":"web-01","found":["10.0.0.1:22"]}` {
+		t.Errorf("complex response = %q (decoded %q, err %v)", resp.Body, got, err)
+	}
+
+	// 3. Without a simulator attached, complex async IIFE returns "undefined" (never empty RCE_B64:).
+	req = httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(packedComplex))
+	resp = a.Respond(req, packedComplex, fakeShell(t, a, nil, &ran))
+	if want := "RCE_B64:" + base64.StdEncoding.EncodeToString([]byte("undefined")); string(resp.Body) != want {
+		t.Errorf("no-simulator complex response = %q, want %q", resp.Body, want)
+	}
+
+	// 4. Failed command with empty stdout and stderr must NOT produce empty RCE_B64:.
+	failedJS := `cp.execSync('nonexistent_cmd')`
+	req = httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(deflateRaw(t, []byte(failedJS))))
+	req = webapp.WithObservedRunner(req, func(_, _, _, _ string) webapp.Result {
+		return webapp.Result{Stdout: "", Stderr: "sh: 1: nonexistent_cmd: not found\n", ExitCode: 127}
+	})
+	resp = a.Respond(req, deflateRaw(t, []byte(failedJS)), nil)
+	got, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))
+	if err != nil || !strings.HasPrefix(string(got), "ERR:Error: Command failed:") {
+		t.Errorf("failed command response = %q (decoded %q, err %v)", resp.Body, got, err)
 	}
 }

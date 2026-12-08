@@ -160,6 +160,11 @@ func actionRedirect(raw string) string {
 // request is one session, and returns each one's output. With no commands
 // the request is still recorded.
 func (a *App) runCalls(r *http.Request, run webapp.Runner, method string, calls []nodeCall, observation string) []string {
+	outs, _ := a.runCallsResult(r, run, method, calls, observation)
+	return outs
+}
+
+func (a *App) runCallsResult(r *http.Request, run webapp.Runner, method string, calls []nodeCall, observation string) ([]string, webapp.Result) {
 	outs := make([]string, len(calls))
 	var cmds []string
 	var positions []int
@@ -178,12 +183,12 @@ func (a *App) runCalls(r *http.Request, run webapp.Runner, method string, calls 
 	marker := "__next_" + a.hash("marker")[:12]
 	res := webapp.RunObserved(r, run, method, a.Account.Name, script(cmds, marker, a.Init == webapp.WindowsService), strings.Join(evidence, "\n"))
 	if len(cmds) == 0 {
-		return outs
+		return outs, res
 	}
 	for i, out := range splitOutput(res.Stdout, marker, len(cmds)) {
 		outs[positions[i]] = out
 	}
-	return outs
+	return outs, res
 }
 
 // header returns the headers next start sends with every response.

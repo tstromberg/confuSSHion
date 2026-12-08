@@ -33,13 +33,23 @@ func (ev *evaluation) blocks() []block {
 	if ev.blks != nil {
 		return ev.blks
 	}
+	if !ev.lexed {
+		_, ev.nonCode = lexJS(ev.src)
+		ev.lexed = true
+	}
 	src := ev.src
 	var stack []int
 	ev.blks = []block{}
+	si := 0
 	for p := 0; p < len(src); p++ {
-		switch c := src[p]; c {
-		case '\'', '"', '`':
-			p = stringEnd(src, p)
+		for si < len(ev.nonCode) && ev.nonCode[si].end <= p {
+			si++
+		}
+		if si < len(ev.nonCode) && ev.nonCode[si].start <= p {
+			p = ev.nonCode[si].end - 1
+			continue
+		}
+		switch src[p] {
 		case '{':
 			stack = append(stack, len(ev.blks))
 			start := strings.LastIndexAny(src[:p], ";{}") + 1
@@ -70,18 +80,13 @@ func stringEnd(s string, p int) int {
 	return len(s)
 }
 
-// inString reports whether p falls inside a string literal.
+// inString reports whether p falls inside a string literal, comment, or regex literal.
 func (ev *evaluation) inString(p int) bool {
-	for i := 0; i < p && i < len(ev.src); i++ {
-		if c := ev.src[i]; c == '\'' || c == '"' || c == '`' {
-			end := stringEnd(ev.src, i)
-			if p <= end {
-				return true
-			}
-			i = end
-		}
+	if !ev.lexed {
+		_, ev.nonCode = lexJS(ev.src)
+		ev.lexed = true
 	}
-	return false
+	return spanContains(ev.nonCode, p)
 }
 
 // bindings are the loop variables in scope.
@@ -253,6 +258,7 @@ func (ev *evaluation) built(name string, off int, b bindings, depth int) (val st
 	}
 	re := regexp.MustCompile(`(?:^|[^\w$.])` + regexp.QuoteMeta(name) + `\s*(\+=|\.push\(|=)`)
 	array := false
+	skipped := false
 	for _, m := range re.FindAllStringSubmatchIndex(ev.src[:off], -1) {
 		op, rhs := ev.src[m[2]:m[3]], m[3]
 		if op == "=" && rhs < len(ev.src) && (ev.src[rhs] == '=' || ev.src[rhs] == '>') {
@@ -267,6 +273,10 @@ func (ev *evaluation) built(name string, off int, b bindings, depth int) (val st
 		runs := ev.runs(m[2], b, depth)
 		for _, h := range loops { // for(...)name.push(...), without braces
 			runs = ev.loop(h, runs)
+		}
+		if len(runs) == 0 {
+			skipped = true
+			continue
 		}
 		for _, run := range runs {
 			if !ev.allow(guards, start, run, depth) {
@@ -296,6 +306,9 @@ func (ev *evaluation) built(name string, off int, b bindings, depth int) (val st
 				val, items, array = ev.expr(e, rhs, run, depth+1), nil, false
 			}
 		}
+	}
+	if skipped && val == "" && len(items) == 0 {
+		return "", nil, false
 	}
 	if array {
 		return strings.Join(items, ","), items, ok
@@ -383,7 +396,7 @@ func (ev *evaluation) definition(name string, off int) (expr string, pos int, ok
 }
 
 // exprEnd returns where the expression starting at p ends: at a ; or , or
-// a closing bracket outside brackets and strings.
+// a closing bracket outside brackets, strings, and comments.
 func exprEnd(s string, p int) int {
 	depth := 0
 	for ; p < len(s); p++ {
@@ -401,6 +414,20 @@ func exprEnd(s string, p int) int {
 			}
 		case '\'', '"', '`':
 			p = stringEnd(s, p)
+		case '/':
+			if p+1 < len(s) && s[p+1] == '/' {
+				nl := strings.IndexByte(s[p+2:], '\n')
+				if nl < 0 {
+					return len(s)
+				}
+				p = p + 2 + nl
+			} else if p+1 < len(s) && s[p+1] == '*' {
+				end := strings.Index(s[p+2:], "*/")
+				if end < 0 {
+					return len(s)
+				}
+				p = p + 2 + end + 1
+			}
 		default:
 		}
 	}
@@ -486,44 +513,62 @@ var (
 // expr evaluates a JavaScript expression in a report: terms joined by +,
 // with || taking the first non-empty and ?: taking the first branch.
 func (ev *evaluation) expr(e string, at int, b bindings, depth int) string {
+	v, _ := ev.evalExpr(e, at, b, depth)
+	return v
+}
+
+// evalExpr evaluates e and reports whether every term could be resolved
+// statically without leaving out unknown expressions.
+func (ev *evaluation) evalExpr(e string, at int, b bindings, depth int) (string, bool) {
 	e = strings.TrimSpace(e)
 	if depth > maxBuildDepth || e == "" {
-		return ""
+		return "", false
 	}
 	if parts := splitTop(e, '+'); len(parts) > 1 {
 		var s strings.Builder
+		allOK := true
 		for _, p := range parts {
-			s.WriteString(ev.expr(p, at, b, depth))
+			v, ok := ev.evalExpr(p, at, b, depth)
+			if !ok {
+				allOK = false
+			}
+			s.WriteString(v)
 		}
-		return s.String()
+		return s.String(), allOK
 	}
 	e = trimParens(e)
 	if alts := splitOp(e, "||"); len(alts) > 1 {
+		anyOK := false
 		for _, alt := range alts {
-			if v := ev.expr(alt, at, b, depth); v != "" {
-				return v
+			v, ok := ev.evalExpr(alt, at, b, depth)
+			if ok {
+				anyOK = true
+			}
+			if v != "" {
+				return v, ok
 			}
 		}
-		return ""
+		return "", anyOK
 	}
 	if q := splitTop(e, '?'); len(q) > 1 {
 		if branches := splitTop(strings.Join(q[1:], "?"), ':'); len(branches) > 1 {
-			return ev.expr(branches[0], at, b, depth)
+			return ev.evalExpr(branches[0], at, b, depth)
 		}
 	}
-	return ev.term(e, at, b, depth)
+	return ev.evalTerm(e, at, b, depth)
 }
 
-// term evaluates one operand of a report expression.
-func (ev *evaluation) term(text string, at int, b bindings, depth int) string {
+// evalTerm evaluates one operand of a report expression, reporting whether it
+// matched a construct the static evaluator understands.
+func (ev *evaluation) evalTerm(text string, at int, b bindings, depth int) (string, bool) {
 	if v, n, ok := jsString(text); ok && n == len(text) {
 		if text[0] == '`' {
-			return ev.template(v, strings.Index(ev.src, v))
+			return ev.template(v, strings.Index(ev.src, v)), true
 		}
-		return jsUnescape(v)
+		return jsUnescape(v), true
 	}
 	if v, ok := b[text]; ok {
-		return v
+		return v, true
 	}
 	if m := fromCharCode.FindStringSubmatch(text); m != nil {
 		var s strings.Builder
@@ -532,75 +577,100 @@ func (ev *evaluation) term(text string, at int, b bindings, depth int) string {
 				s.WriteRune(rune(n))
 			}
 		}
-		return s.String()
+		return s.String(), true
 	}
 	if m := joinCall.FindStringSubmatch(text); m != nil {
 		if _, items, ok := ev.built(m[1], len(ev.src), b, depth+1); ok && items != nil {
-			return strings.Join(items, ev.expr(m[2], at, b, depth+1))
+			sep := ","
+			if strings.TrimSpace(m[2]) != "" {
+				var sepOK bool
+				sep, sepOK = ev.evalExpr(m[2], at, b, depth+1)
+				if !sepOK {
+					return "", false
+				}
+			}
+			return strings.Join(items, sep), true
 		}
 	}
 	for _, enc := range []string{"base64url", "base64", "hex"} {
 		if strings.HasSuffix(text, ".toString('"+enc+"')") || strings.HasSuffix(text, `.toString("`+enc+`")`) {
-			return encode(enc, ev.term(text[:strings.LastIndex(text, ".toString(")], at, b, depth))
+			inner, ok := ev.evalTerm(text[:strings.LastIndex(text, ".toString(")], at, b, depth)
+			if !ok {
+				return "", false
+			}
+			return encode(enc, inner), true
 		}
 	}
 	for _, wrap := range []string{"globalThis.Buffer.from(", "Buffer.from(", "String("} {
 		if strings.HasPrefix(text, wrap) && closing(text, len(wrap)) == len(text)-1 {
-			return ev.expr(text[len(wrap):len(text)-1], at, b, depth)
+			return ev.evalExpr(text[len(wrap):len(text)-1], at, b, depth)
 		}
 	}
+	if v, ok := ev.evalNodeBuiltin(text, at, b, depth); ok {
+		return v, true
+	}
+	if identifier.FindString(text) == text {
+		if v, items, ok := ev.built(text, len(ev.src), b, depth+1); ok {
+			if items != nil {
+				return strings.Join(items, ","), true
+			}
+			return v, true
+		}
+	}
+	at = max(0, min(at, len(ev.src)))
+	off := strings.Index(ev.src[at:], text)
+	if off < 0 {
+		return "", false
+	}
+	if v, ok := ev.known(text, at+off); ok {
+		return v, true
+	}
+	return "", false
+}
+
+func (ev *evaluation) evalNodeBuiltin(text string, at int, b bindings, depth int) (string, bool) {
 	if m := readFile.FindStringSubmatch(text); m != nil {
-		v := ev.read(ev.expr(m[1], at, b, depth+1))
+		p, ok := ev.evalExpr(m[1], at, b, depth+1)
+		if !ok {
+			return "", false
+		}
+		v := ev.read(p)
 		if s := sliceCall.FindStringSubmatch(text); s != nil {
 			if n, err := strconv.Atoi(s[1]); err == nil && n < len(v) {
 				v = v[:n]
 			}
 		}
-		return v
+		return v, true
 	}
 	if strings.HasPrefix(text, "Object.entries(") && strings.Contains(text, "env") {
 		sep := ","
 		if i := strings.LastIndex(text, ".join("); i >= 0 {
 			sep = ev.expr(text[i+len(".join("):closing(text, i+len(".join("))], at, b, depth+1)
 		}
-		return strings.Join(ev.env(), sep)
+		return strings.Join(ev.env(), sep), true
 	}
 	if m := envName.FindStringSubmatch(text); m != nil && envName.FindString(text) == text {
 		for _, kv := range ev.env() {
 			if k, v, _ := strings.Cut(kv, "="); k == m[1] {
-				return v
+				return v, true
 			}
 		}
-		return ""
+		return "", true
 	}
-	switch {
-	case strings.Contains(text, "cpus()"):
-		return strconv.Itoa(ev.cpus())
-	case strings.Contains(text, "totalmem()") && strings.Contains(text, "1073741824"):
-		return strconv.Itoa(int((ev.memBytes() + 1<<29) >> 30))
-	case strings.Contains(text, "totalmem()"):
-		return strconv.FormatInt(ev.memBytes(), 10)
-	case strings.HasSuffix(text, ".arch") || strings.HasSuffix(text, "arch()"):
-		return ev.arch()
-	default:
-	}
-	if identifier.FindString(text) == text {
-		if v, items, ok := ev.built(text, len(ev.src), b, depth+1); ok {
-			if items != nil {
-				return strings.Join(items, ",")
-			}
-			return v
+	if !strings.ContainsAny(text, "{};\n") && !strings.Contains(text, "=>") {
+		switch {
+		case strings.Contains(text, "cpus()"):
+			return strconv.Itoa(ev.cpus()), true
+		case strings.Contains(text, "totalmem()") && strings.Contains(text, "1073741824"):
+			return strconv.Itoa(int((ev.memBytes() + 1<<29) >> 30)), true
+		case strings.Contains(text, "totalmem()"):
+			return strconv.FormatInt(ev.memBytes(), 10), true
+		case strings.HasSuffix(text, ".arch") || strings.HasSuffix(text, "arch()"):
+			return ev.arch(), true
+		default:
 		}
 	}
-	at = max(0, min(at, len(ev.src)))
-	off := strings.Index(ev.src[at:], text)
-	if off < 0 {
-		return ""
-	}
-	if v, ok := ev.known(text, at+off); ok {
-		return v
-	}
-	return ""
+	return "", false
 }
 
 func encode(how, s string) string {
@@ -707,12 +777,14 @@ func shellQuote(s string) string {
 }
 
 // returned returns what code run by Function would return, from its last
-// return statement outside callbacks.
-func (ev *evaluation) returned() (string, bool) {
+// return statement outside callbacks. ok is false when there is no return
+// statement or its expression cannot be statically evaluated; sawReturn
+// distinguishes an unevaluated return from a script with no top-level return.
+func (ev *evaluation) returned() (val string, ok, sawReturn bool) {
 	for off := len(ev.src); ; {
 		i := strings.LastIndex(ev.src[:off], "return")
 		if i < 0 {
-			return "", false
+			return "", false, false
 		}
 		off = i
 		if i > 0 && isIdent(ev.src[i-1]) || i+6 < len(ev.src) && isIdent(ev.src[i+6]) || ev.inString(i) {
@@ -721,7 +793,12 @@ func (ev *evaluation) returned() (string, bool) {
 		if runs := ev.runs(i, bindings{}, 0); len(runs) == 0 {
 			continue
 		}
-		return ev.expr(ev.src[i+6:exprEnd(ev.src, i+6)], i+6, bindings{}, 0), true
+		expr := strings.TrimSpace(ev.src[i+6 : exprEnd(ev.src, i+6)])
+		if expr == "" {
+			return "undefined", true, true
+		}
+		v, evaluated := ev.evalExpr(expr, i+6, bindings{}, 0)
+		return v, evaluated, true
 	}
 }
 

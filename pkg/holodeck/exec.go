@@ -152,10 +152,20 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	}
 	h.recordHTTPHeaders(ctx, sid, remoteIP, req.HTTPHeaders)
 
+	h.mu.Lock()
+	if h.activeSessions == nil {
+		h.activeSessions = make(map[string]*store.Session)
+	}
+	h.activeSessions[sid] = sess
+	h.mu.Unlock()
+
 	var res ExecResult
 	res.SID = sid
 
 	finish := func(transcript string) {
+		h.mu.Lock()
+		delete(h.activeSessions, sid)
+		h.mu.Unlock()
 		if transcript != "" {
 			h.recordEvent(ctx, sess, "http-response", "", transcript, 0)
 		}

@@ -183,12 +183,13 @@ type Holodeck struct {
 	plantedKeys     map[string]plantedKeyEntry
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
+	activeSessions  map[string]*store.Session
 	appends         map[string]*pendingAppend
-	appendMu        sync.Mutex
 	ipBudgets       map[string]ipBudget
 	globalCache     map[string]*Response
 	nc              personality.NodeConfig
 	authBehavior    AuthBehavior
+	appendMu        sync.Mutex
 	mu              sync.Mutex
 	sessionWg       sync.WaitGroup
 	authRejectFirst int
@@ -266,6 +267,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		plantedKeys:     make(map[string]plantedKeyEntry),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
+		activeSessions:  make(map[string]*store.Session),
 		appends:         make(map[string]*pendingAppend),
 		globalCache:     make(map[string]*Response),
 	}
