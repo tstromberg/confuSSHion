@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/codeGROOVE-dev/fido"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 	"k8s.io/klog/v2"
 )
@@ -17,34 +17,40 @@ const intelTTL = 5 * time.Minute
 // statsTTL is how long global counters and awards on /stats are cached.
 const statsTTL = 30 * time.Second
 
-// statsCache holds global counters and Hall of Shame awards for /stats.
-type statsCache struct {
-	at       time.Time
+type cachedStats struct {
 	counters *store.StatsSummary
 	awards   []store.Award
-	mu       sync.Mutex
+}
+
+// statsCache holds global counters and Hall of Shame awards for /stats with
+// singleflight deduplication via fido.
+type statsCache struct {
+	cache *fido.Cache[string, *cachedStats]
+}
+
+func newStatsCache() *statsCache {
+	return &statsCache{
+		cache: fido.New[string, *cachedStats](fido.Size(4), fido.TTL(statsTTL)),
+	}
 }
 
 func (c *statsCache) load(ctx context.Context, st *store.Store) (*store.StatsSummary, []store.Award, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now().UTC()
-	if c.counters != nil && now.Sub(c.at) < statsTTL {
-		return c.counters, c.awards, nil
-	}
-	bgCtx := context.WithoutCancel(ctx)
-	counters, err := st.GetGlobalCounters(bgCtx)
+	entry, err := c.cache.Fetch("global", func() (*cachedStats, error) {
+		bgCtx := context.WithoutCancel(ctx)
+		counters, err := st.GetGlobalCounters(bgCtx)
+		if err != nil {
+			return nil, err
+		}
+		awards, aErr := st.GetAwards(bgCtx)
+		if aErr != nil {
+			klog.Warningf("stats awards: %v", aErr)
+		}
+		return &cachedStats{counters: counters, awards: awards}, nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	awards, aErr := st.GetAwards(bgCtx)
-	if aErr != nil {
-		klog.Warningf("stats awards: %v", aErr)
-	}
-	c.at = now
-	c.counters = counters
-	c.awards = awards
-	return counters, awards, nil
+	return entry.counters, entry.awards, nil
 }
 
 // statsWindow is a span the stats page can cover.
@@ -65,39 +71,33 @@ func windowNamed(name string) statsWindow {
 	return statsWindows[1]
 }
 
-// intelCache holds each window's leaderboards. The zero value is ready.
+// intelCache holds each window's leaderboards with per-window singleflight
+// deduplication via fido.
 type intelCache struct {
-	byWindow map[string]cachedIntel
-	mu       sync.Mutex // held while gathering, so requests do not pile up
+	cache *fido.Cache[string, *store.Intel]
 }
 
-type cachedIntel struct {
-	at    time.Time
-	intel *store.Intel
+func newIntelCache() *intelCache {
+	return &intelCache{
+		cache: fido.New[string, *store.Intel](fido.Size(len(statsWindows)*2), fido.TTL(intelTTL)),
+	}
 }
 
 func (c *intelCache) load(ctx context.Context, st *store.Store, w statsWindow) (*store.Intel, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now().UTC()
-	if hit, ok := c.byWindow[w.Name]; ok && now.Sub(hit.at) < intelTTL {
-		return hit.intel, nil
-	}
-	var since time.Time
-	if w.Span > 0 {
-		since = now.Add(-w.Span)
-	}
-	// A visitor leaving must not abandon the work others are waiting for.
-	in, err := st.Intel(context.WithoutCancel(ctx), since)
-	if err != nil {
-		return nil, fmt.Errorf("gather %s stats: %w", w.Name, err)
-	}
-	klog.Infof("gathered %s stats in %s", w.Name, time.Since(now).Round(time.Millisecond))
-	if c.byWindow == nil {
-		c.byWindow = map[string]cachedIntel{}
-	}
-	c.byWindow[w.Name] = cachedIntel{at: now, intel: in}
-	return in, nil
+	return c.cache.Fetch(w.Name, func() (*store.Intel, error) {
+		started := time.Now().UTC()
+		var since time.Time
+		if w.Span > 0 {
+			since = started.Add(-w.Span)
+		}
+		// A visitor leaving must not abandon the work others are waiting for.
+		in, err := st.Intel(context.WithoutCancel(ctx), since)
+		if err != nil {
+			return nil, fmt.Errorf("gather %s stats: %w", w.Name, err)
+		}
+		klog.Infof("gathered %s stats in %s", w.Name, time.Since(started).Round(time.Millisecond))
+		return in, nil
+	})
 }
 
 // statsBoard is one titled leaderboard.

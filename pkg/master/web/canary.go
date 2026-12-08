@@ -163,6 +163,7 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hit.ID = id
+	s.pageCache.flush()
 
 	klog.Warningf("canarytoken TRIPPED id=%d type=%q channel=%q src_ip=%q memo=%q token=%q",
 		id, hit.TokenType, hit.Channel, hit.SrcIP, hit.Memo, hit.Token)

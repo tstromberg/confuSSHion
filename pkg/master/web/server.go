@@ -69,8 +69,9 @@ type Server struct {
 	listenAddr          string
 	publicURL           string
 	siteTitle           string
-	intel               intelCache
-	stats               statsCache
+	intel               *intelCache
+	stats               *statsCache
+	pageCache           *pageCache
 	headerSeq           atomic.Uint64
 	allowUnauthIngest   bool
 }
@@ -141,6 +142,9 @@ func New(cfg Config) (*Server, error) {
 		listenAddr:          cfg.ListenAddr,
 		publicURL:           strings.TrimRight(cfg.PublicURL, "/"),
 		siteTitle:           cfg.SiteTitle,
+		intel:               newIntelCache(),
+		stats:               newStatsCache(),
+		pageCache:           newPageCache(),
 		allowUnauthIngest:   cfg.AllowUnauthIngest,
 	}, nil
 }
@@ -204,7 +208,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		s.pageCache.serve(r.Context(), w, r, mux)
 	})
 }
 

@@ -77,6 +77,7 @@ func (s *Server) handleRenameBot(w http.ResponseWriter, r *http.Request, hash st
 	if s.roaster != nil && oldName != name {
 		s.roaster.Trigger()
 	}
+	s.pageCache.flush()
 	klog.Infof("bot[%s] renamed %q -> %q", hash, oldName, name)
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -137,6 +138,7 @@ func (s *Server) handleRegenerateBot(w http.ResponseWriter, r *http.Request, has
 	if s.roaster != nil {
 		s.roaster.Trigger()
 	}
+	s.pageCache.flush()
 	klog.Infof("bot[%s] requeued for LLM roast (session=%q hint=%q)", hash, sessionID, hint)
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
