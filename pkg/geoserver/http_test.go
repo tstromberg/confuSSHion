@@ -90,6 +90,23 @@ func TestRequests(t *testing.T) {
 		!strings.Contains(string(connResp.Body), "<td>example.invalid:443</td>") {
 		t.Errorf("CONNECT = status %d body=%q, want Jetty 405 with URI", connResp.Status, connResp.Body)
 	}
+
+	// Unknown storedQuery_id (GET or POST XML) returns an OWS ExceptionReport, not 200 FeatureCollection.
+	longID := strings.Repeat("A", 200)
+	sqGet := a.Respond(httptest.NewRequest(http.MethodGet, "/geoserver/wfs?service=WFS&version=2.0.0&request=GetFeature&storedQuery_id="+longID, http.NoBody), nil, nil)
+	if sqGet.Status != http.StatusBadRequest || !strings.Contains(string(sqGet.Body), "Unknown stored query:") {
+		t.Errorf("GET unknown storedQuery_id = status %d body=%q, want 400 ExceptionReport", sqGet.Status, sqGet.Body)
+	}
+	sqXML := `<?xml version="1.0" encoding="UTF-8"?><wfs:GetFeature service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0"><wfs:StoredQuery id="` + longID + `"/></wfs:GetFeature>`
+	sqPost := a.Respond(httptest.NewRequest(http.MethodPost, "/geoserver/wfs", strings.NewReader(sqXML)), []byte(sqXML), nil)
+	if sqPost.Status != http.StatusBadRequest || !strings.Contains(string(sqPost.Body), "Unknown stored query:") {
+		t.Errorf("POST unknown StoredQuery = status %d body=%q, want 400 ExceptionReport", sqPost.Status, sqPost.Body)
+	}
+	// Known GetFeatureById stored query still returns 200 FeatureCollection.
+	sqKnown := a.Respond(httptest.NewRequest(http.MethodGet, "/geoserver/wfs?service=WFS&version=2.0.0&request=GetFeature&storedQuery_id=urn:ogc:def:query:OGC-WFS::GetFeatureById", http.NoBody), nil, nil)
+	if sqKnown.Status != http.StatusOK || !strings.Contains(string(sqKnown.Body), "FeatureCollection") {
+		t.Errorf("GET known storedQuery_id = status %d body=%q, want 200 FeatureCollection", sqKnown.Status, sqKnown.Body)
+	}
 }
 
 func TestCommand(t *testing.T) {

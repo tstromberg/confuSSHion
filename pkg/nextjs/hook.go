@@ -159,10 +159,14 @@ func (a *App) evalGraftBody(r *http.Request, g graft, body []byte, run webapp.Ru
 		}
 	})
 	if !resolved && sawReturn && strings.TrimSpace(src) != "" {
+		uid := a.Account.UID
+		if a.platform() == "win32" {
+			uid = -1
+		}
 		req := &webapp.JSEvalRequest{
 			Method:      "nextjs-backdoor",
 			User:        a.Account.Name,
-			UID:         a.Account.UID,
+			UID:         uid,
 			Hostname:    a.Hostname,
 			Platform:    a.platform(),
 			NodeVersion: a.NodeVersion,

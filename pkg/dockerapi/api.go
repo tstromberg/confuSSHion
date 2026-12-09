@@ -79,6 +79,8 @@ func (a *App) route(r *http.Request, body []byte, run webapp.Runner) webapp.Resp
 	case p == "/info" && get:
 		rq.record("docker-recon")
 		return a.json(http.StatusOK, a.info(rq.key))
+	case p == "/events" && get:
+		return rq.events()
 	case p == "/containers/json" && get:
 		rq.record("docker-recon")
 		return rq.listContainers()
@@ -461,6 +463,116 @@ func (rq *request) attach(id string) webapp.Response {
 			_, _ = w.Write(payload) //nolint:errcheck // best-effort stream write
 		}
 	})
+}
+
+func (rq *request) events() webapp.Response {
+	a := rq.a
+	if rq.r.Method == http.MethodHead {
+		return webapp.Response{Status: http.StatusOK, Header: a.header("application/json")}
+	}
+	targetID := eventContainerFilter(rq.r.URL.Query().Get("filters"))
+	if targetID == "" {
+		return webapp.Response{Status: http.StatusOK, Header: a.header("application/json")}
+	}
+	a.mu.Lock()
+	c, ok := a.lookup(a.client(rq.key, time.Now()), targetID)
+	a.mu.Unlock()
+	if !ok {
+		return webapp.Response{Status: http.StatusOK, Header: a.header("application/json")}
+	}
+
+	var head bytes.Buffer
+	head.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n")
+	_ = a.header("").WriteSubset(&head, nil) //nolint:errcheck // a bytes.Buffer does not fail
+	head.WriteString("\r\n")
+
+	return webapp.Response{
+		Status: http.StatusOK,
+		Header: a.header("application/json"),
+		Raw:    head.Bytes(),
+		Stream: func(w io.Writer) {
+			a.mu.Lock()
+			exited := c.state == stateExited
+			a.mu.Unlock()
+			if !exited && !rq.await(c) {
+				_, _ = io.WriteString(w, "0\r\n\r\n") //nolint:errcheck // best-effort chunk end
+				return
+			}
+			a.mu.Lock()
+			id, img, name := c.id, c.image, strings.TrimPrefix(c.name, "/")
+			code := c.exitCode
+			started, finished := c.started, c.finished
+			a.mu.Unlock()
+			if started.IsZero() {
+				started = time.Now().UTC()
+			}
+			if finished.IsZero() {
+				finished = time.Now().UTC()
+			}
+			writeChunkedEvent(w, dockerEvent("start", id, img, name, -1, started))
+			writeChunkedEvent(w, dockerEvent("die", id, img, name, code, finished))
+			_, _ = io.WriteString(w, "0\r\n\r\n") //nolint:errcheck // best-effort chunk end
+		},
+	}
+}
+
+func eventContainerFilter(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return ""
+	}
+	field, ok := obj["container"]
+	if !ok {
+		return ""
+	}
+	var set map[string]bool
+	if err := json.Unmarshal(field, &set); err == nil {
+		for id, enabled := range set {
+			if enabled && id != "" {
+				return id
+			}
+		}
+	}
+	var list []string
+	if err := json.Unmarshal(field, &list); err == nil && len(list) > 0 {
+		return list[0]
+	}
+	return ""
+}
+
+func dockerEvent(action, id, image, name string, exitCode int, ts time.Time) map[string]any {
+	attrs := map[string]string{"image": image, "name": name}
+	if exitCode >= 0 {
+		attrs["exitCode"] = strconv.Itoa(exitCode)
+	}
+	return map[string]any{
+		"status": action,
+		"id":     id,
+		"from":   image,
+		"Type":   "container",
+		"Action": action,
+		"Actor": map[string]any{
+			"ID":         id,
+			"Attributes": attrs,
+		},
+		"scope":    "local",
+		"time":     ts.Unix(),
+		"timeNano": ts.UnixNano(),
+	}
+}
+
+func writeChunkedEvent(w io.Writer, ev map[string]any) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(ev); err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "%x\r\n%s\r\n", b.Len(), b.Bytes()) //nolint:errcheck // best-effort stream write
 }
 
 func (rq *request) logs(id string) webapp.Response {

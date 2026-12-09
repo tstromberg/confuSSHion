@@ -582,3 +582,47 @@ func TestPullPlatform(t *testing.T) {
 		}
 	}
 }
+
+func TestEventsEndpoint(t *testing.T) {
+	a := testApp()
+	rec := &recorder{}
+
+	// Unfiltered /events returns 200 application/json instead of 404.
+	r := do(a, rec, http.MethodGet, "/v1.26/events", "")
+	if r.Code != http.StatusOK || r.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("GET /v1.26/events = %d ct=%q", r.Code, r.Header().Get("Content-Type"))
+	}
+
+	// Filtered /events for a container watches it start and die (Docker-Client/1.13.1 run flow).
+	cr := do(a, rec, http.MethodPost, "/v1.26/containers/create", `{"Image":"alpine:latest","Cmd":["sh","-c","echo ok"]}`)
+	if cr.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", cr.Code, cr.Body.String())
+	}
+	var created struct{ ID string }
+	if err := json.Unmarshal(cr.Body.Bytes(), &created); err != nil || created.ID == "" {
+		t.Fatalf("decode create: %v %s", err, cr.Body.String())
+	}
+
+	// Start the container so events can emit start + die immediately.
+	sr := do(a, rec, http.MethodPost, "/v1.26/containers/"+created.ID+"/start", "")
+	if sr.Code != http.StatusNoContent {
+		t.Fatalf("start = %d %s", sr.Code, sr.Body.String())
+	}
+	// Mark exited via wait so events streams immediately on non-hijacked ResponseRecorder.
+	wr := do(a, rec, http.MethodPost, "/v1.26/containers/"+created.ID+"/wait", "")
+	if wr.Code != http.StatusOK {
+		t.Fatalf("wait = %d %s", wr.Code, wr.Body.String())
+	}
+
+	filters := url.QueryEscape(`{"container":{"` + created.ID + `":true},"type":{"container":true}}`)
+	ev := do(a, rec, http.MethodGet, "/v1.26/events?filters="+filters, "")
+	if ev.Code != http.StatusOK {
+		t.Fatalf("GET /v1.26/events?filters=... = %d %s", ev.Code, ev.Body.String())
+	}
+	body := ev.Body.String()
+	for _, want := range []string{`"status":"start"`, `"status":"die"`, `"exitCode":"0"`, created.ID} {
+		if !strings.Contains(body, want) {
+			t.Errorf("events body missing %q:\n%s", want, body)
+		}
+	}
+}

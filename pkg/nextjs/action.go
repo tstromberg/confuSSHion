@@ -828,6 +828,9 @@ func (ev *evaluation) knownProperty(expr string) (string, bool) {
 	case strings.Contains(expr, "username") || strings.Contains(expr, "USER"):
 		return a.Account.Name, true
 	case strings.Contains(expr, ".uid") || strings.Contains(expr, "getuid("):
+		if a.platform() == "win32" {
+			return "-1", true
+		}
 		return strconv.Itoa(a.Account.UID), true
 	default:
 		return "", false

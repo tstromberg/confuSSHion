@@ -982,15 +982,28 @@ func cmdTouch(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdChmod(ctx context.Context, p *shell.Proc) int {
-	return runChmod(ctx, p, false)
+	return runChmod(ctx, p, chmodSolaris)
 }
 
 // CmdGNUChmod implements GNU coreutils chmod(1) with Linux error wording.
 func CmdGNUChmod(ctx context.Context, p *shell.Proc) int {
-	return runChmod(ctx, p, true)
+	return runChmod(ctx, p, chmodGNU)
 }
 
-func runChmod(_ context.Context, p *shell.Proc, gnu bool) int {
+// CmdBusyBoxChmod implements BusyBox chmod with concise "chmod: <path>: <err>" diagnostics.
+func CmdBusyBoxChmod(ctx context.Context, p *shell.Proc) int {
+	return runChmod(ctx, p, chmodBusyBox)
+}
+
+type chmodFlavor int
+
+const (
+	chmodSolaris chmodFlavor = iota
+	chmodGNU
+	chmodBusyBox
+)
+
+func runChmod(_ context.Context, p *shell.Proc, flavor chmodFlavor) int {
 	recursive := false
 	endOpts := false
 	var args []string
@@ -1008,20 +1021,25 @@ func runChmod(_ context.Context, p *shell.Proc, gnu bool) int {
 		args = append(args, arg)
 	}
 	if len(args) < 2 {
-		if gnu {
+		switch flavor {
+		case chmodGNU, chmodBusyBox:
 			p.Errorf("chmod: missing operand")
 			return 1
+		default:
+			p.Errorf("Usage: chmod [-fR] <absolute-mode> file ...")
+			return 2
 		}
-		p.Errorf("Usage: chmod [-fR] <absolute-mode> file ...")
-		return 2
 	}
 	spec := args[0]
 	status := 0
 	for _, target := range args[1:] {
 		if err := chmodPath(p.Sh.FS, p.Abs(target), spec, recursive); err != nil {
-			if gnu {
+			switch flavor {
+			case chmodGNU:
 				p.Errorf("chmod: cannot access '%s': %s", target, vfsErrMsg(err))
-			} else {
+			case chmodBusyBox:
+				p.Errorf("chmod: %s: %s", target, vfsErrMsg(err))
+			default:
 				p.Errorf("chmod: WARNING: can't change %s: %s", target, vfsErrMsg(err))
 			}
 			status = 1

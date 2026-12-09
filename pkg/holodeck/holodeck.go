@@ -188,6 +188,8 @@ type Holodeck struct {
 	appends         map[string]*pendingAppend
 	ipBudgets       map[string]ipBudget
 	globalCache     map[string]*Response
+	jsGlobals       map[string]map[string]time.Time
+	jsInflight      map[string]*jsInflightCall
 	nc              personality.NodeConfig
 	authBehavior    AuthBehavior
 	appendMu        sync.Mutex

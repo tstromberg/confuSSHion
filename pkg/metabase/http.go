@@ -30,6 +30,10 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
+	case r.Method == http.MethodConnect:
+		resp := textResponse(http.StatusMethodNotAllowed, "Method Not Allowed", tls)
+		resp.Header.Set("Allow", "GET, HEAD, POST, OPTIONS")
+		return resp
 	case r.Method == http.MethodOptions:
 		resp := webapp.Response{Status: http.StatusOK, Header: headers("text/plain;charset=utf-8", tls)}
 		resp.Header.Set("Allow", "GET, HEAD, POST, OPTIONS")
@@ -51,7 +55,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return asset("/app/assets/img/favicon.ico", tls)
 	case strings.HasPrefix(p, "/app/") && get:
 		return asset(p, tls)
-	case !get || isNonSPARoute(p):
+	case !get || isNonSPARoute(r, p):
 		return textResponse(http.StatusNotFound, "Not found.", tls)
 	default: // Unmatched GETs serve the SPA.
 		return webapp.Response{Status: http.StatusOK, Header: headers("text/html;charset=utf-8", tls), Body: a.index()}
@@ -61,22 +65,35 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 // nonSPAExtensions are static or server-side file extensions that Metabase's
 // SPA router should not answer with 200 index.html.
 var nonSPAExtensions = map[string]bool{
-	".7z": true, ".asp": true, ".aspx": true, ".bak": true, ".bz2": true,
-	".cfg": true, ".cgi": true, ".cjs": true, ".conf": true, ".css": true,
-	".dat": true, ".env": true, ".eot": true, ".exe": true, ".gif": true,
-	".gz": true, ".htm": true, ".html": true, ".ico": true, ".ini": true,
-	".jpeg": true, ".jpg": true, ".js": true, ".json": true, ".jsp": true,
-	".jspx": true, ".key": true, ".log": true, ".map": true, ".mjs": true,
-	".msi": true, ".old": true, ".otf": true, ".pem": true, ".php": true,
-	".pl": true, ".png": true, ".properties": true, ".py": true, ".rar": true,
-	".rb": true, ".sh": true, ".sql": true, ".svg": true, ".tar": true,
-	".tfvars": true, ".tgz": true, ".toml": true, ".ttf": true, ".txt": true,
-	".webp": true, ".woff": true, ".woff2": true, ".xml": true, ".xz": true,
-	".yaml": true, ".yml": true, ".zip": true,
+	".7z": true, ".action": true, ".ashx": true, ".asmx": true, ".asp": true,
+	".aspx": true, ".axd": true, ".bak": true, ".bz2": true, ".cfg": true,
+	".cfm": true, ".cgi": true, ".cjs": true, ".conf": true, ".css": true,
+	".dat": true, ".do": true, ".env": true, ".eot": true, ".exe": true,
+	".gif": true, ".gz": true, ".htm": true, ".html": true, ".ico": true,
+	".ini": true, ".jpeg": true, ".jpg": true, ".js": true, ".json": true,
+	".jsp": true, ".jspx": true, ".key": true, ".log": true, ".map": true,
+	".mjs": true, ".msi": true, ".old": true, ".otf": true, ".pem": true,
+	".php": true, ".pl": true, ".png": true, ".properties": true, ".py": true,
+	".rar": true, ".rb": true, ".sh": true, ".sql": true, ".svc": true,
+	".svg": true, ".tar": true, ".tfvars": true, ".tgz": true, ".toml": true,
+	".ttf": true, ".txt": true, ".webp": true, ".woff": true, ".woff2": true,
+	".xml": true, ".xz": true, ".yaml": true, ".yml": true, ".zip": true,
 }
 
-func isNonSPARoute(p string) bool {
-	if strings.Contains(p, "/.") {
+func isNonSPARoute(r *http.Request, p string) bool {
+	if r != nil && r.URL != nil {
+		raw := r.URL.Path
+		if r.URL.RawPath != "" {
+			raw = r.URL.RawPath
+		}
+		lowerRaw := strings.ToLower(raw)
+		if strings.Contains(raw, "..") || strings.Contains(lowerRaw, "%2e") ||
+			strings.Contains(lowerRaw, "%2f") || strings.Contains(lowerRaw, "%5c") {
+			return true
+		}
+	}
+	if strings.Contains(p, "/.") || p == "/shell" ||
+		strings.HasPrefix(p, "/@") || strings.HasPrefix(p, "/cgi-bin/") || strings.HasPrefix(p, "/ews/") {
 		return true
 	}
 	ext := strings.ToLower(path.Ext(path.Base(p)))

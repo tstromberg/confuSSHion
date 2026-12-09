@@ -213,6 +213,26 @@ func TestHTTPSSecurityHeaders(t *testing.T) {
 	if mcpResp.Header.Get("Expires") != "" {
 		t.Errorf("/mcp response leaked Metabase Expires %q", mcpResp.Header.Get("Expires"))
 	}
+
+	// CONNECT returns 405; Exchange, Vite, shell, and traversal probes return 404 (not SPA 200 HTML).
+	connReq := httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody)
+	connResp := a.Respond(connReq, nil, nil)
+	if connResp.Status != http.StatusMethodNotAllowed {
+		t.Errorf("CONNECT status = %d, want 405", connResp.Status)
+	}
+	for _, target := range []string{
+		"/ews/exchange.asmx",
+		"/@fs/etc/passwd",
+		"/@fs/..%2F..%2F..%2Fetc%2Fpasswd",
+		"/..%2F..%2F..%2Fetc%2Fpasswd",
+		"/shell?id",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		resp := a.Respond(req, nil, nil)
+		if resp.Status != http.StatusNotFound {
+			t.Errorf("GET %s status = %d, want 404 (body=%q)", target, resp.Status, string(resp.Body[:min(len(resp.Body), 80)]))
+		}
+	}
 }
 
 func baseNodes() map[string]*vfs.Node {

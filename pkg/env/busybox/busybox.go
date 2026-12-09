@@ -109,6 +109,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
 	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
+	reg(solaris11.CmdBusyBoxChmod, "/bin/chmod", "/usr/bin/chmod")
 	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
 	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
 	reg(debianriscv.CmdIptables, "/sbin/iptables", "/usr/sbin/iptables", "/sbin/ip6tables", "/usr/sbin/ip6tables")
@@ -143,10 +144,11 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		curlUA = "curl/7.61.0"
 	}
 	xferCfg := solaris11.TransferConfig{
-		Fetcher:    cfg.Fetcher,
-		OnOutbound: cfg.OnOutbound,
-		WgetUA:     wgetUA,
-		CurlUA:     curlUA,
+		Fetcher:     cfg.Fetcher,
+		OnOutbound:  cfg.OnOutbound,
+		WgetUA:      wgetUA,
+		CurlUA:      curlUA,
+		BusyBoxWget: true,
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")

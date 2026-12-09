@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -374,5 +375,58 @@ return (async () => {
 	got, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))
 	if err != nil || !strings.HasPrefix(string(got), "ERR:Error: Command failed:") {
 		t.Errorf("failed command response = %q (decoded %q, err %v)", resp.Body, got, err)
+	}
+
+	// 5. Variable assigned an unevaluated JSON.stringify(...) must fall back to
+	//    JSSimulator rather than returning empty RCE_B64:.
+	pollJS := `const s = globalThis._lh;
+if (!s) return "LH_NONE";
+const out = JSON.stringify({ status: "DONE", n8nLoot: s.n8nLoot || [] });
+delete globalThis._lh;
+return out;`
+	packedPoll := deflateRaw(t, []byte(pollJS))
+	simCalled := false
+	req = httptest.NewRequest(http.MethodPost, "/_sw_rpc", bytes.NewReader(packedPoll))
+	req = webapp.WithJSSimulator(req, func(_ context.Context, _ *webapp.JSEvalRequest) webapp.JSEvalResult {
+		simCalled = true
+		return webapp.JSEvalResult{Output: `{"status":"DONE","n8nLoot":[]}`, OK: true}
+	})
+	resp = a.Respond(req, packedPoll, fakeShell(t, a, nil, &ran))
+	if !simCalled {
+		t.Fatal("JSON.stringify assigned variable did not fall back to JSSimulator")
+	}
+	got, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(string(resp.Body), "RCE_B64:"))
+	if err != nil || string(got) != `{"status":"DONE","n8nLoot":[]}` {
+		t.Errorf("poll response = %q (decoded %q, err %v)", resp.Body, got, err)
+	}
+}
+
+func TestWindowsEnvAndUID(t *testing.T) {
+	a := New(&Install{
+		Started:     time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC),
+		Account:     webapp.Account{Name: "SYSTEM", Group: "Administrators"},
+		Hostname:    "WORKSTATION-01",
+		Title:       "Field Service Portal",
+		Name:        "portal",
+		Dir:         `C:\inetpub\portal`,
+		Node:        `C:\Program Files\nodejs\node.exe`,
+		NodeVersion: "v22.20.0",
+		PID:         3620,
+		Init:        webapp.WindowsService,
+	})
+	ev := &evaluation{a: a, src: ""}
+	envText := strings.Join(ev.env(), "\n")
+	for _, want := range []string{`SystemRoot=C:\Windows`, `OS=Windows_NT`, "USERNAME=SYSTEM", `Path=C:\Windows\system32`} {
+		if !strings.Contains(envText, want) {
+			t.Errorf("win32 env missing %q:\n%s", want, envText)
+		}
+	}
+	for _, bad := range []string{"/usr/local/sbin", "LOGNAME=", "HOME="} {
+		if strings.Contains(envText, bad) {
+			t.Errorf("win32 env leaked POSIX entry %q:\n%s", bad, envText)
+		}
+	}
+	if uid, ok := ev.knownProperty("_ui.uid"); !ok || uid != "-1" {
+		t.Errorf("win32 knownProperty(_ui.uid) = (%q, %v), want (\"-1\", true)", uid, ok)
 	}
 }

@@ -38,6 +38,8 @@ type TransferConfig struct {
 	// LocalHosts are names and addresses, besides localhost and 127/8, that
 	// refer to this machine, such as its hostname and IPv4 address.
 	LocalHosts []string
+	// BusyBoxWget formats wget diagnostics in BusyBox style rather than GNU wget.
+	BusyBoxWget bool
 }
 
 // NewWgetCommand returns a shared wget command handler using cfg.
@@ -183,72 +185,126 @@ func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 
 	status := 0
 	for _, rawURL := range opts.urls {
-		fullURL := normalizeURL(rawURL)
-		parsed, err := url.Parse(fullURL)
-		if err != nil || parsed.Host == "" {
-			proc.Errorf("wget: unable to resolve host address '%s'", rawURL)
-			status = 4
-			continue
+		if code := wgetOne(ctx, proc, cfg, opts, rawURL); code != 0 {
+			status = code
 		}
-		if !opts.quiet {
-			proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
-			proc.Errorf("Resolving %s...", parsed.Hostname())
+	}
+	return status
+}
+
+func wgetOne(ctx context.Context, proc *shell.Proc, cfg TransferConfig, opts wgetOpts, rawURL string) int {
+	fullURL := normalizeURL(rawURL)
+	parsed, err := url.Parse(fullURL)
+	if err != nil || parsed.Host == "" {
+		if cfg.BusyBoxWget {
+			proc.Errorf("wget: bad address '%s'", rawURL)
+			return 1
 		}
-		if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
-			if !opts.quiet {
-				proc.Errorf("Connecting to %s... failed: Connection timed out.", parsed.Hostname())
-			}
-			status = 4
-			continue
-		}
-		start := time.Now()
-		resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
-		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
-			if !opts.quiet {
-				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
-			}
-			status = 4
-			continue
-		}
-		paceTransfer(ctx, len(resp.Body), time.Since(start))
-		if !opts.quiet {
+		proc.Errorf("wget: unable to resolve host address '%s'", rawURL)
+		return 4
+	}
+	if !opts.quiet && !cfg.BusyBoxWget {
+		proc.Errorf("--%s--  %s", time.Now().UTC().Format("2006-01-02 15:04:05"), fullURL)
+		proc.Errorf("Resolving %s...", parsed.Hostname())
+	}
+	if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
+		return wgetConnectError(proc, cfg, opts.quiet, parsed, "Connection timed out")
+	}
+	start := time.Now()
+	resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
+	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+		return wgetConnectError(proc, cfg, opts.quiet, parsed, "Connection refused")
+	}
+	paceTransfer(ctx, len(resp.Body), time.Since(start))
+	if !opts.quiet {
+		if cfg.BusyBoxWget {
+			proc.Errorf("Connecting to %s (%s:%s)", parsed.Host, resp.Addr, wgetPort(parsed))
+		} else {
 			proc.Errorf("Connecting to %s|%s|... connected.", parsed.Hostname(), resp.Addr)
 			proc.Errorf("HTTP request sent, awaiting response... %s", resp.Status)
 		}
-		if resp.Code >= 400 {
-			if !opts.quiet {
-				proc.Errorf("%s ERROR %s.", time.Now().UTC().Format("2006-01-02 15:04:05"), resp.Status)
-			}
-			status = 8
-			continue
-		}
-		if opts.outFile == "-" {
-			// Kept as a sample: wget -O- | sh runs a script no file holds.
-			proc.Sh.FS.CaptureSample(path.Join("/dev/stdout", urlBaseName(parsed)), fullURL, resp.Body)
-			writeBytes(proc.Stdout, resp.Body)
-			continue
-		}
-		destName := opts.outFile
-		if destName == "" {
-			destName = urlBaseName(parsed)
-			if opts.prefixDir != "" {
-				destName = path.Join(opts.prefixDir, destName)
-			}
-		}
-		destAbs := proc.Abs(destName)
-		proc.Sh.FS.SetSourceURL(destAbs, fullURL)
-		if err := proc.Sh.FS.WriteFile(destAbs, resp.Body, 0o644, false); err != nil {
-			proc.Errorf("%s: %s", destName, vfsErrMsg(err))
-			status = 3
-			continue
-		}
-		if !opts.quiet {
+	}
+	if resp.Code >= 400 {
+		return wgetHTTPError(proc, cfg, opts.quiet, resp.Status)
+	}
+	if opts.outFile == "-" {
+		// Kept as a sample: wget -O- | sh runs a script no file holds.
+		proc.Sh.FS.CaptureSample(path.Join("/dev/stdout", urlBaseName(parsed)), fullURL, resp.Body)
+		writeBytes(proc.Stdout, resp.Body)
+		return 0
+	}
+	destName := wgetDestName(opts, parsed)
+	destAbs := proc.Abs(destName)
+	proc.Sh.FS.SetSourceURL(destAbs, fullURL)
+	if err := proc.Sh.FS.WriteFile(destAbs, resp.Body, 0o644, false); err != nil {
+		proc.Errorf("%s: %s", destName, vfsErrMsg(err))
+		return 3
+	}
+	if !opts.quiet {
+		if cfg.BusyBoxWget {
+			proc.Errorf("saving to '%s'", destName)
+			proc.Errorf("'%s' saved", destName)
+		} else {
 			proc.Errorf("Length: %d [%s]", len(resp.Body), resp.Type)
 			proc.Errorf("Saving to: '%s'\n", destName)
 			proc.Errorf("'%s' saved [%d/%d]", destName, len(resp.Body), len(resp.Body))
 		}
 	}
-	return status
+	return 0
+}
+
+func wgetConnectError(proc *shell.Proc, cfg TransferConfig, quiet bool, parsed *url.URL, reason string) int {
+	if !quiet {
+		if cfg.BusyBoxWget {
+			proc.Errorf("Connecting to %s (%s)", parsed.Host, wgetHostPort(parsed))
+			proc.Errorf("wget: can't connect to remote host (%s): %s", parsed.Hostname(), reason)
+		} else {
+			proc.Errorf("Connecting to %s... failed: %s.", parsed.Hostname(), reason)
+		}
+	}
+	if cfg.BusyBoxWget {
+		return 1
+	}
+	return 4
+}
+
+func wgetHTTPError(proc *shell.Proc, cfg TransferConfig, quiet bool, statusText string) int {
+	if !quiet {
+		if cfg.BusyBoxWget {
+			proc.Errorf("wget: server returned error: HTTP/1.1 %s", statusText)
+		} else {
+			proc.Errorf("%s ERROR %s.", time.Now().UTC().Format("2006-01-02 15:04:05"), statusText)
+		}
+	}
+	if cfg.BusyBoxWget {
+		return 1
+	}
+	return 8
+}
+
+func wgetDestName(opts wgetOpts, parsed *url.URL) string {
+	if opts.outFile != "" {
+		return opts.outFile
+	}
+	destName := urlBaseName(parsed)
+	if opts.prefixDir != "" {
+		destName = path.Join(opts.prefixDir, destName)
+	}
+	return destName
+}
+
+func wgetPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func wgetHostPort(u *url.URL) string {
+	return net.JoinHostPort(u.Hostname(), wgetPort(u))
 }
 
 type curlOpts struct {

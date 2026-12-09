@@ -284,19 +284,21 @@ func (ev *evaluation) built(name string, off int, b bindings, depth int) (val st
 			if !ev.allow(guards, start, run, depth) {
 				continue
 			}
-			ok = true
 			switch op {
 			case ".push(":
+				ok = true
 				end := closing(ev.src, rhs)
 				for _, arg := range splitTop(ev.src[rhs:end], ',') {
 					items = append(items, ev.expr(arg, rhs, run, depth+1))
 				}
 				array = true
 			case "+=":
+				ok = true
 				val += ev.expr(ev.src[rhs:exprEnd(ev.src, rhs)], rhs, run, depth+1)
 			default:
 				e := strings.TrimSpace(ev.src[rhs:exprEnd(ev.src, rhs)])
 				if strings.HasPrefix(e, "[") {
+					ok = true
 					items, array = nil, true
 					for _, it := range splitTop(e[1:len(e)-1], ',') {
 						if strings.TrimSpace(it) != "" {
@@ -305,7 +307,9 @@ func (ev *evaluation) built(name string, off int, b bindings, depth int) (val st
 					}
 					continue
 				}
-				val, items, array = ev.expr(e, rhs, run, depth+1), nil, false
+				v, evalOK := ev.evalExpr(e, rhs, run, depth+1)
+				val, items, array = v, nil, false
+				ok = evalOK
 			}
 		}
 	}
@@ -753,14 +757,31 @@ func (ev *evaluation) memBytes() int64 {
 // loads again.
 func (ev *evaluation) env() []string {
 	a := ev.a
-	vars := []string{
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + a.Dir,
-		"LOGNAME=" + a.Account.Name, "USER=" + a.Account.Name,
-	}
-	if a.platform() == "linux" {
-		vars = append([]string{"LANG=C.UTF-8"}, vars...)
-		vars = append(vars, "SHELL=/usr/sbin/nologin", "INVOCATION_ID="+a.hash("invocation")[:32],
-			"SYSTEMD_EXEC_PID="+strconv.Itoa(a.PID))
+	var vars []string
+	if a.platform() == "win32" {
+		userProfile := `C:\Windows\System32\config\systemprofile`
+		if !strings.EqualFold(a.Account.Name, "SYSTEM") {
+			userProfile = `C:\Users\` + a.Account.Name
+		}
+		vars = []string{
+			"COMPUTERNAME=" + strings.ToUpper(a.Hostname),
+			`ComSpec=C:\Windows\system32\cmd.exe`,
+			"OS=Windows_NT",
+			`Path=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Program Files\nodejs\`,
+			`SystemRoot=C:\Windows`,
+			"USERNAME=" + a.Account.Name,
+			"USERPROFILE=" + userProfile,
+		}
+	} else {
+		vars = []string{
+			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + a.Dir,
+			"LOGNAME=" + a.Account.Name, "USER=" + a.Account.Name,
+		}
+		if a.platform() == "linux" {
+			vars = append([]string{"LANG=C.UTF-8"}, vars...)
+			vars = append(vars, "SHELL=/usr/sbin/nologin", "INVOCATION_ID="+a.hash("invocation")[:32],
+				"SYSTEMD_EXEC_PID="+strconv.Itoa(a.PID))
+		}
 	}
 	for line := range strings.SplitSeq(ev.read(a.join(".env.production")), "\n") {
 		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))

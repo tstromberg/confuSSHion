@@ -131,17 +131,21 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		maps.Copy(values, form)
 	}
 	op := values.Get("request")
+	storedQueryID := values.Get("storedquery_id")
 	var expressions []string
 	for _, k := range []string{"valuereference", "propertyname", "filter", "cql_filter", "sld_body"} {
 		expressions = append(expressions, values.Get(k))
 	}
 	if len(bytes.TrimSpace(body)) > 0 && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
-		xmlOp, xmlExprs, xmlErr := parseXMLRequest(body, op)
+		xmlReq, xmlErr := parseXMLRequest(body, op)
 		if xmlErr != nil {
 			return exception("Could not parse XML request")
 		}
-		op = xmlOp
-		expressions = append(expressions, xmlExprs...)
+		op = xmlReq.op
+		if storedQueryID == "" && xmlReq.storedQueryID != "" {
+			storedQueryID = xmlReq.storedQueryID
+		}
+		expressions = append(expressions, xmlReq.expressions...)
 	}
 	if strings.HasSuffix(cleanPath, "/org.geoserver.web.AboutGeoServerPage") {
 		return response(200, "text/html;charset=UTF-8", `<!DOCTYPE html><html><head><title>GeoServer: About</title></head>
@@ -168,6 +172,10 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 </body>
 </html>`)
 	}
+	return a.handleOGCRequest(op, storedQueryID, values, expressions, run)
+}
+
+func (a *App) handleOGCRequest(op, storedQueryID string, values url.Values, expressions []string, run webapp.Runner) webapp.Response {
 	switch strings.ToLower(op) {
 	case "getpropertyvalue", "getfeature", "getmap", "getfeatureinfo", "getlegendgraphic", "execute":
 		for _, expr := range expressions {
@@ -182,6 +190,13 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			run("geoserver-probe", a.User, "")
 		}
 		if strings.EqualFold(op, "GetFeature") {
+			if storedQueryID != "" && storedQueryID != knownStoredQueryID {
+				label := storedQueryID
+				if len(label) > 128 {
+					label = label[:128] + "..."
+				}
+				return exception("Unknown stored query: " + label)
+			}
 			return response(200, "application/xml", `<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0"
  numberMatched="0" numberReturned="0"/>`)
 		}
@@ -220,32 +235,44 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 }
 
-// parseXMLRequest extracts the OGC operation name and candidate expressions
-// from an XML request body.
-func parseXMLRequest(body []byte, op string) (parsedOp string, expressions []string, err error) {
+const knownStoredQueryID = "urn:ogc:def:query:OGC-WFS::GetFeatureById"
+
+type xmlRequestInfo struct {
+	op            string
+	storedQueryID string
+	expressions   []string
+}
+
+// parseXMLRequest extracts the OGC operation name, optional StoredQuery ID,
+// and candidate expressions from an XML request body.
+func parseXMLRequest(body []byte, op string) (xmlRequestInfo, error) {
 	dec := xml.NewDecoder(bytes.NewReader(body))
-	parsedOp = op
+	info := xmlRequestInfo{op: op}
 	var text strings.Builder
 	for {
 		tok, tokErr := dec.Token()
 		if errors.Is(tokErr, io.EOF) {
-			return parsedOp, expressions, nil
+			return info, nil
 		}
 		if tokErr != nil {
-			return parsedOp, nil, tokErr
+			return info, tokErr
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if parsedOp == "" {
-				parsedOp = t.Name.Local
+			if info.op == "" {
+				info.op = t.Name.Local
 			}
+			isStoredQuery := strings.EqualFold(t.Name.Local, "StoredQuery")
 			for _, attr := range t.Attr {
-				expressions = append(expressions, attr.Value)
+				info.expressions = append(info.expressions, attr.Value)
+				if isStoredQuery && strings.EqualFold(attr.Name.Local, "id") && info.storedQueryID == "" {
+					info.storedQueryID = attr.Value
+				}
 			}
 		case xml.CharData:
 			text.Write(t)
 		case xml.EndElement:
-			expressions = append(expressions, text.String())
+			info.expressions = append(info.expressions, text.String())
 			text.Reset()
 		default:
 		}

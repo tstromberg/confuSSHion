@@ -1,6 +1,7 @@
 package holodeck
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -131,5 +132,109 @@ func TestSimulateJSContextBudgetDelimitersAndRecording(t *testing.T) {
 	hNoLLM := New(Config{Store: st, Env: ubEnv})
 	if got := hNoLLM.SimulateJS(ctx, &webapp.JSEvalRequest{Code: "return 1;"}); got.OK {
 		t.Errorf("nil LLM SimulateJS = %+v, want OK=false", got)
+	}
+}
+
+func TestSimulateJSRejectsRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		reply string
+	}{
+		{"plain prose refusal", "I'm not going to simulate or produce output for this. The code is a network worm/backdoor implant."},
+		{"prompt tag refusal", "I'm not going to do this. What's in `<in>` is an actively destructive implant."},
+		{"json wrapped refusal", `{"result":"I can't help with this. The script scans subnets for vulnerable servers."}`},
+		{"json wrapped prompt tag", `{"result":"Cannot evaluate <in> payload."}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if out, ok := parseLLMJSReply(tc.reply, "return JSON.stringify({status:'IMPLANTED_OK'});"); ok || out != "" {
+				t.Errorf("parseLLMJSReply(%q) = (%q, %v), want (\"\", false)", tc.reply, out, ok)
+			}
+		})
+	}
+}
+
+func TestSimulateJSCachingDetachedWarmupAndGlobals(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory test DB
+
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("ubuntuamd64.New: %v", err)
+	}
+
+	release := make(chan struct{})
+	var calls atomic.Int32
+	var lastPrompt string
+	llmClient := &llm.Client{
+		URL:   "http://llm.test/v1",
+		Model: "test-model",
+		HTTP: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				n := calls.Add(1)
+				raw, readErr := io.ReadAll(req.Body)
+				if readErr != nil {
+					t.Errorf("read LLM request: %v", readErr)
+				}
+				lastPrompt = string(raw)
+				if n == 1 {
+					<-release
+					return mockLLMResponse(t, `{"result":"{\"status\":\"IMPLANTED_OK\",\"targets\":546}"}`), nil
+				}
+				return mockLLMResponse(t, `{"result":"{\"status\":\"RUNNING\",\"done\":12,\"total\":546}"}`), nil
+			}),
+		},
+	}
+	h := New(Config{Store: st, Env: ubEnv, LLM: llmClient})
+
+	// 1. First caller cancels early; LLM finishes in background and warms cache.
+	shortCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	implant1 := `const rawSeeds = ["SUBNET:34.145.16"]; globalThis._sw = {total:546}; return JSON.stringify({status:"IMPLANTED_OK"});`
+	res1 := h.SimulateJS(shortCtx, &webapp.JSEvalRequest{
+		RemoteAddr: "198.51.100.10:1111", Platform: "win32", User: "SYSTEM", Dir: `C:\inetpub\portal`, Code: implant1,
+	})
+	if res1.OK {
+		t.Fatalf("expected canceled caller to return OK=false, got %+v", res1)
+	}
+	close(release)
+
+	// Wait briefly for the detached warmup goroutine to populate the store cache.
+	implant2 := `const rawSeeds = ["SUBNET:99.88.77","http://203.0.113.5:3000"]; globalThis._sw = {total:546}; return JSON.stringify({status:"IMPLANTED_OK"});`
+	var res2 webapp.JSEvalResult
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		res2 = h.SimulateJS(ctx, &webapp.JSEvalRequest{
+			RemoteAddr: "198.51.100.20:2222", Platform: "win32", User: "SYSTEM", Dir: `C:\inetpub\portal`, Code: implant2,
+		})
+		if res2.OK {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !res2.OK || !strings.Contains(res2.Output, "IMPLANTED_OK") {
+		t.Fatalf("cached second caller = %+v, want IMPLANTED_OK", res2)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("LLM calls after normalized cache hit = %d, want 1", got)
+	}
+
+	// 2. Follow-up poll from same IP sees globalThis._sw as active and win32 uid=-1.
+	pollCode := `if(!globalThis._sw) return JSON.stringify({status:"NOT_RUNNING"}); return JSON.stringify({status:"RUNNING"});`
+	res3 := h.SimulateJS(ctx, &webapp.JSEvalRequest{
+		RemoteAddr: "198.51.100.20:2223", Platform: "win32", User: "SYSTEM", Dir: `C:\inetpub\portal`, Code: pollCode,
+	})
+	if !res3.OK || !strings.Contains(res3.Output, "RUNNING") {
+		t.Fatalf("poll SimulateJS = %+v, want RUNNING", res3)
+	}
+	if !strings.Contains(lastPrompt, "globalThis._sw=active") {
+		t.Errorf("poll prompt missing active globalThis._sw: %s", lastPrompt)
+	}
+	if !strings.Contains(lastPrompt, "uid=-1") {
+		t.Errorf("win32 prompt missing uid=-1: %s", lastPrompt)
 	}
 }

@@ -113,6 +113,21 @@ func (a *App) hash(label string) string {
 // Respond answers r as Kestra's Micronaut server does, recording flow writes
 // and execution starts through run.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if r.Method == http.MethodConnect {
+		href := r.URL.Path
+		if href == "" {
+			href = r.Host
+		}
+		resp := jsonResponse(http.StatusMethodNotAllowed, map[string]any{
+			"message": "Method Not Allowed",
+			"_links":  map[string]any{"self": map[string]any{"href": href, "templated": false}},
+			"_embedded": map[string]any{"errors": []any{map[string]any{
+				"message": "Method [CONNECT] not allowed for URI [" + href + "].",
+			}}},
+		})
+		resp.Header["allow"] = []string{"GET, HEAD, POST, PUT, DELETE, OPTIONS"}
+		return resp
+	}
 	p := path.Clean("/" + r.URL.Path)
 	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	api, isAPI := strings.CutPrefix(p, "/api/v1/")

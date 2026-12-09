@@ -25,6 +25,15 @@ func (a App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: 80}} }
 // endpoints commonly probed on HiSilicon DVR hardware.
 func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	rawPath := r.URL.Path
+	if target, ok := traversalTarget(rawPath); ok {
+		webapp.RecordSubmission(r, run, "uchttpd-traversal", "root", target)
+		if target != "/" {
+			if data, err, hasFS := webapp.ReadFile(r, "root", target); hasFS && err == nil {
+				return textPage(string(data))
+			}
+		}
+		return notFoundPage(rawPath)
+	}
 	cleanPath := path.Clean("/" + rawPath)
 
 	switch cleanPath {
@@ -50,7 +59,7 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 				stdout, stderr := run("uchttpd-device-rce", "root", mdc)
 				out = stdout + stderr
 			}
-			return textPage(http.StatusOK, out)
+			return textPage(out)
 		}
 		if run != nil {
 			run("uchttpd-device-info", "admin", "")
@@ -70,15 +79,15 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 			stdout, stderr := run("hisilicon-dvr-shell", "root", cmd)
 			out = stdout + stderr
 		}
-		return textPage(http.StatusOK, out)
+		return textPage(out)
 	case "/cgi-bin/hi3510/param.cgi", "/cgi-bin/nobody/Machine.cgi":
 		if run != nil {
 			run("uchttpd-cgi-probe", "admin", "")
 		}
-		return textPage(http.StatusOK,
-			"var model=\"HI3520D-8CH\";\n"+
-				"var softVersion=\"V4.02.R11.00000117.12001.130600\";\n"+
-				"var hardVersion=\"HI3520DV300\";\n"+
+		return textPage(
+			"var model=\"HI3520D-8CH\";\n" +
+				"var softVersion=\"V4.02.R11.00000117.12001.130600\";\n" +
+				"var hardVersion=\"HI3520DV300\";\n" +
 				"var webVersion=\"2.1.7.14\";\n")
 	case "/SDK/webLanguage":
 		if r.Method == http.MethodPut || r.Method == http.MethodPost {
@@ -87,20 +96,31 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 	default:
 	}
 
-	if strings.Contains(rawPath, "..") {
-		target := path.Clean("/" + strings.TrimLeft(rawPath, "./"))
-		if run != nil {
-			stdout, stderr := run("uchttpd-traversal", "root", "cat "+target)
-			return textPage(http.StatusOK, stdout+stderr)
-		}
-		if data, err, ok := webapp.ReadFile(r, "root", target); ok && err == nil {
-			return textPage(http.StatusOK, string(data))
-		}
-	}
-
 	if run != nil && (strings.HasPrefix(cleanPath, "/cgi-bin/") || strings.HasSuffix(cleanPath, ".rsp")) {
 		run("uchttpd-probe", "admin", "")
 	}
+	return notFoundPage(rawPath)
+}
+
+// traversalTarget extracts the cleaned absolute target path when rawPath
+// contains an actual ".." path segment (CVE-2017-16725). Paths with ".."
+// embedded inside a filename or malformed encoding (such as /static../boot.ini
+// or /..;/etc/passwd) do not match.
+func traversalTarget(rawPath string) (string, bool) {
+	hasDotDot := false
+	for seg := range strings.SplitSeq(rawPath, "/") {
+		if seg == ".." {
+			hasDotDot = true
+			break
+		}
+	}
+	if !hasDotDot {
+		return "", false
+	}
+	return path.Clean("/" + rawPath), true
+}
+
+func notFoundPage(rawPath string) webapp.Response {
 	return htmlPage(http.StatusNotFound, fmt.Sprintf(
 		"<html><head><title>404 Not Found</title></head>\n<body><h1>404 Not Found</h1>\n"+
 			"The requested URL %s was not found on this server.\n</body></html>\n",
@@ -114,8 +134,8 @@ func htmlPage(status int, body string) webapp.Response {
 	}}
 }
 
-func textPage(status int, body string) webapp.Response {
-	return webapp.Response{Status: status, Body: []byte(body), Header: http.Header{
+func textPage(body string) webapp.Response {
+	return webapp.Response{Status: http.StatusOK, Body: []byte(body), Header: http.Header{
 		"Server":       {serverHeader},
 		"Content-Type": {"text/plain; charset=utf-8"},
 	}}

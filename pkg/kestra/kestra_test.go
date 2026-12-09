@@ -170,3 +170,17 @@ tasks:
 		})
 	}
 }
+
+func TestConnectReturnsMethodNotAllowed(t *testing.T) {
+	a := New(&Install{Account: webapp.Account{Name: "kestra"}})
+	req := httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody)
+	req.URL.Path = ""
+	req.Host = "example.invalid:443"
+	resp := a.Respond(req, nil, nil)
+	if resp.Status != http.StatusMethodNotAllowed {
+		t.Fatalf("CONNECT status = %d, want 405", resp.Status)
+	}
+	if !strings.Contains(string(resp.Body), `"href":"example.invalid:443"`) {
+		t.Errorf("CONNECT body = %s, want non-empty href", resp.Body)
+	}
+}
