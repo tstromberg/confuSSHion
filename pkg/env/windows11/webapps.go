@@ -13,8 +13,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
-	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -23,8 +23,12 @@ import (
 
 // Installed runtimes and servers.
 const (
-	nodeExe      = `C:\Program Files\nodejs\node.exe`
-	nodeVersion  = "v22.20.0"
+	nodeExe     = `C:\Program Files\nodejs\node.exe`
+	nodeVersion = "v22.20.0"
+	java17Exe   = `C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot\bin\java.exe`
+	java17Ver   = "openjdk version \"17.0.13\" 2024-10-15\n" +
+		"OpenJDK Runtime Environment Temurin-17.0.13+11 (build 17.0.13+11)\n" +
+		"OpenJDK 64-Bit Server VM Temurin-17.0.13+11 (build 17.0.13+11, mixed mode, sharing)"
 	kestraJava   = `C:\Program Files\Eclipse Adoptium\jdk-21.0.8.9-hotspot\bin\java.exe`
 	httpdExe     = `C:\Apache24\bin\httpd.exe`
 	httpdBuilt   = "Jul 23 2025 11:38:41"
@@ -33,7 +37,7 @@ const (
 )
 
 // httpdConf is Apache Lounge's httpd.conf, trimmed of comments, with its
-// default Listen 80 dropped for Metabase and Movable Type's site included.
+// default Listen 80 dropped for IIS and Movable Type's site included.
 const httpdConf = "Define SRVROOT \"C:/Apache24\"\r\nServerRoot \"${SRVROOT}\"\r\n" +
 	"LoadModule actions_module modules/mod_actions.so\r\nLoadModule alias_module modules/mod_alias.so\r\n" +
 	"LoadModule authz_core_module modules/mod_authz_core.so\r\nLoadModule cgi_module modules/mod_cgi.so\r\n" +
@@ -45,12 +49,22 @@ const httpdConf = "Define SRVROOT \"C:/Apache24\"\r\nServerRoot \"${SRVROOT}\"\r
 	"DirectoryIndex index.html\r\nErrorLog \"logs/error.log\"\r\nLogLevel warn\r\n" +
 	"ScriptInterpreterSource Registry-Strict\r\nInclude conf/extra/httpd-mt.conf\r\n"
 
-// systemUser is the LocalSystem account services run as. It is a built-in
-// principal rather than a local account, so `net user` does not list it.
-var systemUser = env.User{
-	Name: "SYSTEM", Group: "Administrators", GECOS: "Local System",
-	Home: "/C/Windows/System32/config/systemprofile", Shell: `C:\Windows\System32\cmd.exe`, UID: 18, GID: 544,
-}
+// systemUser, iisAppPoolUser, and networkServiceUser are built-in Windows
+// service principals rather than local accounts, so `net user` does not list them.
+var (
+	systemUser = env.User{
+		Name: "SYSTEM", Group: "Administrators", GECOS: "Local System",
+		Home: "/C/Windows/System32/config/systemprofile", Shell: `C:\Windows\System32\cmd.exe`, UID: 18, GID: 544,
+	}
+	iisAppPoolUser = env.User{
+		Name: iis.DefaultUser, Group: "IIS_IUSRS", GECOS: "IIS AppPool DefaultAppPool",
+		Home: "/C/Windows/System32/inetsrv", Shell: `C:\Windows\System32\cmd.exe`, UID: 82, GID: 568,
+	}
+	networkServiceUser = env.User{
+		Name: pgAccount, Group: pgAccount, GECOS: "Network Service",
+		Home: "/C/Windows/ServiceProfiles/NetworkService", Shell: `C:\Windows\System32\cmd.exe`, UID: 20, GID: 20,
+	}
+)
 
 // winService is a Windows service running one of the web applications,
 // with the WinSW wrapper process that hosts it, if any.
@@ -64,41 +78,34 @@ type winService struct {
 // webServices lists the services behind webDaemons, PostgreSQL's included.
 func (e *Env) webServices() []winService {
 	return []winService{
+		{name: "W3SVC", display: "World Wide Web Publishing Service"},
+		{name: "WAS", display: "Windows Process Activation Service"},
 		{name: apacheServer, display: apacheServer},
 		{name: "kestra", display: "Kestra workflow orchestrator", wrapper: "kestra-service.exe", wrapperPID: 3688},
 		{name: "geoserver", display: "GeoServer", wrapper: "geoserver-service.exe", wrapperPID: 23316},
-		{name: "metabase", display: "Metabase", wrapper: "metabase-service.exe", wrapperPID: 3316},
 		{name: e.next.Name, display: e.next.Title + " (Next.js)", wrapper: e.next.Name + "-service.exe", wrapperPID: 3584},
 		{name: pgService, display: pgService + " - PostgreSQL Server 17", wrapper: "pg_ctl.exe", wrapperPID: pgCtlPID, user: pgAccount},
 	}
 }
 
-// addWebApps installs the web applications this workstation serves, all as
-// services running as LocalSystem: Metabase (WinSW, Temurin 17) on 80 and
-// 443, a Next.js portal (WinSW, Node.js 22) on 3000, Kestra (WinSW, Temurin
-// 21) on 8080, and Apache Lounge with an unfinished Movable Type on 8000.
+// addWebApps installs the web applications this workstation serves: IIS 10.0
+// (w3wp.exe, ASP.NET 4.0) on 80 and 443, a Next.js portal (WinSW, Node.js 22)
+// on 3000, Kestra (WinSW, Temurin 21) and GeoServer (Temurin 17) on 8080, and
+// Apache Lounge with an unfinished Movable Type on 8000.
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	sys := webapp.Account{Name: systemUser.Name, Group: systemUser.Group}
-	e.mb = metabase.New(&metabase.Install{
-		Started:  e.BootTime.Add(63 * time.Second),
+	e.iis = iis.New(&iis.Install{
+		Started:  e.BootTime.Add(42 * time.Second),
 		Hostname: e.Config.Hostname,
-		User:     systemUser.Name,
-		Group:    systemUser.Group,
-		Dir:      `C:\metabase`,
-		Java:     `C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot\bin\java.exe`,
-		JavaVersion: "openjdk version \"17.0.13\" 2024-10-15\n" +
-			"OpenJDK Runtime Environment Temurin-17.0.13+11 (build 17.0.13+11)\n" +
-			"OpenJDK 64-Bit Server VM Temurin-17.0.13+11 (build 17.0.13+11, mixed mode, sharing)",
-		ConfigFile: `C:\metabase\metabase.env`,
-		LogFile:    `C:\metabase\logs\metabase.log`,
-		PID:        3348,
-		Init:       metabase.WindowsService,
+		User:     iisAppPoolUser.Name,
+		Group:    iisAppPoolUser.Group,
+		PID:      3348,
 	})
-	e.mb.Seed(nodes, e.BootTime.AddDate(0, 0, -52))
+	e.iis.Seed(nodes, e.BootTime.AddDate(0, 0, -52))
 
 	e.geo = geoserver.New(geoserver.Install{
-		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: `C:\geoserver`, Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Started: e.BootTime.Add(68 * time.Second), User: systemUser.Name, Group: systemUser.Group,
+		Dir: `C:\geoserver`, Java: java17Exe, PID: 23348, Init: webapp.WindowsService,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
@@ -170,19 +177,19 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 			nodes[p] = &c
 		}
 	}
-	for _, d := range []string{"/C/Windows/System32/config", systemUser.Home} {
+	for _, d := range []string{"/C/Windows/System32/config", systemUser.Home, "/C/Windows/ServiceProfiles", networkServiceUser.Home} {
 		if _, ok := nodes[d]; !ok {
 			nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o700, Owner: "SYSTEM", Group: "Administrators", MTime: e.BootTime, Size: 0}
 		}
 	}
 }
 
-// Metabase returns the Metabase server this persona runs on ports 80 and 443.
-func (e *Env) Metabase() *metabase.App { return e.mb }
+// IIS returns the IIS 10.0 server this persona runs on ports 80 and 443.
+func (e *Env) IIS() *iis.App { return e.iis }
 
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
-	sites := e.mb.Sites()
+	sites := e.iis.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
 	return append(sites, e.mt.Sites()...)
@@ -190,7 +197,7 @@ func (e *Env) baseWebSites() []webapp.Site {
 
 // webDaemons returns the web applications' processes, and PostgreSQL's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	ds := []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
+	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
 	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)
 }
 
@@ -242,7 +249,7 @@ func (e *Env) offline(rawURL string) bool {
 // cmdJava is java.exe: the Temurin 17 JDK on PATH, or Temurin 21 when
 // Kestra's is run by its full path.
 func (s *cmdSession) cmdJava(name string, args []string, stdout, stderr io.Writer) int {
-	version, port := s.env.mb.JavaVersion, metabase.HTTPPort
+	version, port := java17Ver, kestra.Port
 	if strings.Contains(strings.ToLower(name), "jdk-21") {
 		version, port = s.env.kestra.JavaVersion, kestra.Port
 	}
@@ -257,9 +264,6 @@ func (s *cmdSession) cmdJava(name string, args []string, stdout, stderr io.Write
 		case "-jar":
 			if i+1 < len(args) && strings.HasSuffix(strings.ToLower(args[i+1]), "kestra") {
 				port = kestra.Port
-			}
-			if port == metabase.HTTPPort {
-				wprint(stderr, "ERROR metabase.server :: Failed to start embedded Jetty webserver\r\n")
 			}
 			wprintf(stderr, "java.io.IOException: Failed to bind to 0.0.0.0/0.0.0.0:%d\r\n"+
 				"Caused by: java.net.BindException: Address already in use: bind\r\n", port)

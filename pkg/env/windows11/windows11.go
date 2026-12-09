@@ -15,8 +15,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
-	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -78,7 +78,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
-	mb         *metabase.App
+	iis        *iis.App
 	geo        *geoserver.App
 	next       *nextjs.App
 	kestra     *kestra.App
@@ -228,6 +228,12 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	}
 	if strings.EqualFold(name, systemUser.Name) {
 		return systemUser, true
+	}
+	if strings.EqualFold(name, iisAppPoolUser.Name) || strings.EqualFold(name, `IIS APPPOOL\`+iisAppPoolUser.Name) {
+		return iisAppPoolUser, true
+	}
+	if strings.EqualFold(name, networkServiceUser.Name) || strings.EqualFold(name, `NT AUTHORITY\`+networkServiceUser.Name) {
+		return networkServiceUser, true
 	}
 	if name == "" {
 		name = "Administrator"

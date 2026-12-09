@@ -392,7 +392,8 @@ func recordWithoutCmd(method string) bool {
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
 		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
-		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe":
+		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
+		"iis-nemesiis", "iis-webshell":
 		return true
 	default:
 		return false
@@ -456,6 +457,7 @@ func (s *Server) route(c net.Conn, q *connQueue, tlsCfg *tls.Config) {
 	if site.TLS {
 		conn = tls.Server(conn, tlsCfg)
 	}
+	conn = wrapRequestLine(conn)
 	select {
 	case q.ch <- conn:
 	case <-q.done:

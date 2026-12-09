@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -72,10 +73,14 @@ func (e *Env) pgDaemons() []webapp.Daemon {
 
 // ntAccount names a service account as tasklist /v shows it.
 func ntAccount(user string) string {
-	if user == pgAccount {
+	switch {
+	case strings.EqualFold(user, pgAccount):
 		return `NT AUTHORITY\NETWORK SERVICE`
+	case strings.EqualFold(user, iis.DefaultUser):
+		return `IIS APPPOOL\DefaultAppPool`
+	default:
+		return `NT AUTHORITY\SYSTEM`
 	}
-	return `NT AUTHORITY\SYSTEM`
 }
 
 // netstatV6 lists the IPv6 wildcard listeners netstat -ano shows after the

@@ -56,3 +56,20 @@ func TestHTTPRequestEvidenceDoesNotAttachAnUnmatchedShellEvent(t *testing.T) {
 		t.Fatalf("standalone terminal = %+v", lines)
 	}
 }
+
+func TestHTTPRequestEvidenceLabelsNemesIIS(t *testing.T) {
+	sess := &store.Session{
+		AuthMethod: "http/iis-nemesiis",
+		Events: []ingest.Event{
+			{Kind: "http", LoginSID: "one", Input: "GET /(X(A))/test/default.aspx"},
+			{Kind: "cmd", LoginSID: "one", Input: "whoami", Output: `iis apppool\defaultapppool`},
+		},
+	}
+	blocks := transcriptBlocks(sess)
+	if len(blocks) != 1 || blocks[0].Request == nil {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	if blocks[0].Request.CVE != "CVE-2026-142748" || blocks[0].Request.Name != "NemesIIS ASP.NET code injection" {
+		t.Errorf("request = %+v", blocks[0].Request)
+	}
+}

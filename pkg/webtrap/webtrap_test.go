@@ -20,6 +20,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
+	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -1083,5 +1084,98 @@ return (async () => {
 	blob, err := st.GetBlob(ctx, jsSum[:])
 	if err != nil || string(blob.Data) != jsPayload {
 		t.Errorf("stored _sw_rpc.js blob = %+v, err=%v", blob, err)
+	}
+}
+
+type testPipeListener struct {
+	ch   chan net.Conn
+	done chan struct{}
+}
+
+func (l *testPipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *testPipeListener) Close() error   { close(l.done); return nil }
+func (l *testPipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 80} }
+
+func TestWindows11IISAndRequestLineSanitizerEndToEnd(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+
+	winEnv, err := windows11.New(nil, windows11.Config{})
+	if err != nil {
+		t.Fatalf("windows11.New: %v", err)
+	}
+	deck := holodeck.New(holodeck.Config{Store: st, Env: winEnv})
+	srv := &Server{Runner: deck, Port: 80}
+
+	// Verify sanitizeHTTP1RequestLine leaves valid lines and HTTP/2 alone while encoding raw spaces & stray %.
+	if got := string(sanitizeHTTP1RequestLine([]byte("PRI * HTTP/2.0\r\n"))); got != "PRI * HTTP/2.0\r\n" {
+		t.Errorf("HTTP/2 preface mutated: %q", got)
+	}
+	if got := string(sanitizeHTTP1RequestLine([]byte("GET /a b/%TEMP%/c HTTP/1.1\r\n"))); got != "GET /a%20b/%25TEMP%25/c HTTP/1.1\r\n" {
+		t.Errorf("sanitized = %q", got)
+	}
+
+	// Serve over an in-memory net.Pipe listener to verify raw-wire requests with spaces and stray % reach IIS.
+	ln := &testPipeListener{ch: make(chan net.Conn, 4), done: make(chan struct{})}
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = srv.Serve(ctx, ln, nil) //nolint:errcheck // stops on ctx cancellation
+	}()
+
+	sendRaw := func(rawReq string) string {
+		t.Helper()
+		client, server := net.Pipe()
+		ln.ch <- server
+		go func() {
+			_, _ = client.Write([]byte(rawReq)) //nolint:errcheck // test pipe writer
+		}()
+		_ = client.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck // test deadline
+		resp, _ := io.ReadAll(client)                               //nolint:errcheck // test response read
+		_ = client.Close()                                          //nolint:errcheck // test cleanup
+		return string(resp)
+	}
+
+	// 1. Default root returns Microsoft-IIS/10.0.
+	rootResp := sendRaw("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+	if !strings.Contains(rootResp, "Server: Microsoft-IIS/10.0") || !strings.Contains(rootResp, "<title>IIS Windows</title>") {
+		t.Fatalf("GET / unexpected response:\n%s", rootResp)
+	}
+
+	// 2. Raw-wire request containing unencoded spaces and %TEMP% in target (would 400 in raw net/http)
+	// reaches IIS, executes in windows11's emulated cmd.exe, and returns output + custom header.
+	rawTarget := "/(X(A))/:\u201d,1)\u2028Shared Sub New\u2028" +
+		`Dim p=New System.Diagnostics.ProcessStartInfo("cmd.exe","/c echo %TEMP% && whoami")` + "\u2028" +
+		`Dim r=HttpContext.Current.Response` + "\u2028" +
+		`r.Headers("X-Test-Marker")="ok"` + "\u2028" +
+		`r.Write(p.StandardOutput.ReadToEnd())` + "\u2028End Sub'/.../Windows/WinSxS/default.aspx"
+	rawResp := sendRaw("GET " + rawTarget + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+	if !strings.Contains(rawResp, "HTTP/1.1 200 OK") {
+		t.Fatalf("expected 200 OK for raw-space/%%TEMP%% request, got:\n%s", rawResp)
+	}
+	if !strings.Contains(rawResp, "X-Test-Marker: ok") {
+		t.Errorf("missing simulated custom header in:\n%s", rawResp)
+	}
+	if !strings.Contains(rawResp, `iis apppool\defaultapppool`) {
+		t.Errorf("missing simulated whoami output in:\n%s", rawResp)
+	}
+	if !sessionAs(t, st, "http/iis-nemesiis", "DefaultAppPool") {
+		t.Errorf("expected recorded http/iis-nemesiis session as DefaultAppPool")
+	}
+	recs, err := st.ListUnsyncedRequestRecords(ctx, 20)
+	if err != nil || len(recs) < 2 {
+		t.Fatalf("request records = %d, err=%v", len(recs), err)
 	}
 }

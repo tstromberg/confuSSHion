@@ -20,6 +20,8 @@ import (
 var (
 	reDownloadFile   = regexp.MustCompile(`(?i)DownloadFile\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)`)
 	reDownloadString = regexp.MustCompile(`(?i)DownloadString\s*\(\s*['"]([^'"]+)['"]\s*\)`)
+	rePSWebURL       = regexp.MustCompile(`(?i)\b(?:irm|invoke-restmethod|iwr|invoke-webrequest)\b[^|;]*?(?:https?://[^\s'"\)\];|]+)`)
+	reHTTPURL        = regexp.MustCompile(`(?i)https?://[^\s'"\)\];|]+`)
 )
 
 func (s *cmdSession) cmdPowerShell(ctx context.Context, args []string, rawLine string, stdout, stderr io.Writer) int {
@@ -113,6 +115,15 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 		execBody := strings.Contains(lowStmt, "iex") || strings.Contains(lowStmt, "invoke-expression")
 		return s.psDownloadString(ctx, m[1], execBody, stdout, stderr, depth)
 	}
+	// Handle PowerShell IEX + IRM/IWR cradles (e.g. "irm http://.../s.ps1 | iex" or "iex (irm 'http://...')").
+	if rePSWebURL.MatchString(stmt) {
+		lowStmt := strings.ToLower(stmt)
+		if strings.Contains(lowStmt, "iex") || strings.Contains(lowStmt, "invoke-expression") {
+			if rawURL := reHTTPURL.FindString(stmt); rawURL != "" {
+				return s.psDownloadString(ctx, rawURL, true, stdout, stderr, depth)
+			}
+		}
+	}
 
 	args := splitPSArgs(stmt)
 	if len(args) == 0 {
@@ -171,6 +182,11 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	case "get-ciminstance", "get-wmiobject", "gwmi":
 		return s.cmdWmic(args[1:], stdout)
 	case "invoke-webrequest", "iwr", "wget", "curl":
+		return s.psInvokeWebRequest(ctx, args[1:], stdout, stderr)
+	case "invoke-restmethod", "irm":
+		if rawURL := reHTTPURL.FindString(stmt); rawURL != "" {
+			return s.psDownloadString(ctx, rawURL, false, stdout, stderr, depth)
+		}
 		return s.psInvokeWebRequest(ctx, args[1:], stdout, stderr)
 	case "start-process", "saps", "start":
 		return s.psStartProcess(args[1:])

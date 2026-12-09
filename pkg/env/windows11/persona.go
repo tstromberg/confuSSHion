@@ -86,6 +86,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/C/Windows/System32/systeminfo.exe",
 		"/C/Windows/System32/ipconfig.exe",
 		"/C/Windows/System32/netstat.exe",
+		"/C/Windows/System32/ROUTE.EXE",
 		"/C/Windows/System32/tasklist.exe",
 		"/C/Windows/System32/taskkill.exe",
 		"/C/Windows/System32/net.exe",

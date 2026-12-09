@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -68,6 +69,15 @@ func (s *cmdSession) currentUserToken() (sid string, groups []string, isAdmin bo
 	user := strings.TrimSpace(s.fsys.User)
 	if user == "" {
 		user = "Administrator"
+	}
+	switch {
+	case strings.EqualFold(user, "SYSTEM"):
+		return "S-1-5-18", []string{"Administrators"}, true
+	case strings.EqualFold(user, pgAccount):
+		return "S-1-5-20", []string{"NETWORK SERVICE"}, false
+	case strings.EqualFold(user, iis.DefaultUser):
+		return "S-1-5-82-3006700770-424185619-1745488364-794895919-4004696415", []string{"IIS_IUSRS"}, false
+	default:
 	}
 	accts := s.loadWinAccounts()
 	idx := findWinAccount(accts, user)

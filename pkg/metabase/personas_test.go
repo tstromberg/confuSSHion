@@ -24,7 +24,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
-	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -165,14 +164,6 @@ func TestPersonas(t *testing.T) {
 			props:                    "RELEASE",
 			"java -version":          "17.0",
 			"ls /boot/home/metabase": "metabase.jar",
-		}},
-		{"windows11", must(windows11.New(root(), windows11.Config{})), "Administrator", "/C/Users/Administrator", map[string]string{
-			"tasklist":          "java.exe",
-			"netstat -ano":      "0.0.0.0:443",
-			"sc query metabase": "RUNNING",
-			props:               "RELEASE",
-			"java -version":     "Temurin-17",
-			`dir C:\metabase`:   "metabase.jar",
 		}},
 		{"openvms", must(openvms.New(root(), openvms.Config{})), "SYSTEM", "/SYS$SYSROOT/SYSMGR", map[string]string{
 			"SHOW SYSTEM":                                  "METABASE",

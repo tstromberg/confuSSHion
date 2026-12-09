@@ -41,6 +41,7 @@ Each persona runs only services it plausibly would. Injected commands land in th
 | PostgreSQL | 8.4 to 18.7, per persona | `COPY ... FROM PROGRAM`, lo_export, UDFs (PGMiner) |
 | Docker Engine API (2375) | 24.0.9 to 28.3.3 | unauthenticated container create/exec |
 | Metabase | 0.40.4 | GeoJSON API |
+| IIS / ASP.NET (Windows 11) | 10.0 / .NET 4.0 | CVE-2026-142748 (NemesIIS) |
 | Next.js / React | 15.2.2 / 19.0.0 | React2Shell (Next-Action) |
 | GeoServer | 2.25.1 | CVE-2024-36401 |
 | Kestra | 1.3.18 | CVE-2026-49869 |

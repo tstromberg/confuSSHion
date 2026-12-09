@@ -75,6 +75,8 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 		e.CVE, e.Name = "CVE-2021-36260", "Hikvision webLanguage command injection"
 	case "openwrt-luci-locale":
 		e.CVE, e.Name = "CVE-2023-1389", "LuCI locale command injection"
+	case "iis-nemesiis":
+		e.CVE, e.Name = "CVE-2026-142748", "NemesIIS ASP.NET code injection"
 	}
 	return e, true
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -310,6 +311,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdIpconfig(args[1:], stdout)
 	case "netstat":
 		return s.cmdNetstat(stdout)
+	case "route":
+		return s.cmdRoute(args[1:], stdout)
+	case "cmd":
+		return s.cmdCmd(ctx, args[1:], rawLine, stdin, stdout, stderr)
 	case "tasklist":
 		return s.cmdTasklist(args[1:], stdout)
 	case "taskkill":
@@ -420,15 +425,26 @@ func (s *cmdSession) cmdWhoami(args []string, stdout io.Writer) int {
 	if user == "" {
 		user = "Administrator"
 	}
-	hostUser := strings.ToLower(s.env.Config.Hostname) + `\` + strings.ToLower(user)
+	var hostUser string
+	switch {
+	case strings.EqualFold(user, "SYSTEM"):
+		hostUser = `nt authority\system`
+	case strings.EqualFold(user, pgAccount):
+		hostUser = `nt authority\network service`
+	case strings.EqualFold(user, iis.DefaultUser):
+		hostUser = `iis apppool\defaultapppool`
+	default:
+		hostUser = strings.ToLower(s.env.Config.Hostname) + `\` + strings.ToLower(user)
+	}
 	sid, groups, isAdmin := s.currentUserToken()
+	isService := strings.EqualFold(user, iis.DefaultUser) || strings.EqualFold(user, pgAccount)
 	for _, arg := range args {
 		switch strings.ToLower(arg) {
 		case "/user":
 			writeWhoamiUser(stdout, hostUser, sid)
 			return 0
 		case "/priv":
-			writeWhoamiPrivs(stdout, isAdmin)
+			writeWhoamiPrivs(stdout, isAdmin, isService)
 			return 0
 		case "/groups":
 			writeWhoamiGroups(stdout, groups, isAdmin)
@@ -436,7 +452,7 @@ func (s *cmdSession) cmdWhoami(args []string, stdout io.Writer) int {
 		case "/all":
 			writeWhoamiUser(stdout, hostUser, sid)
 			writeWhoamiGroups(stdout, groups, isAdmin)
-			writeWhoamiPrivs(stdout, isAdmin)
+			writeWhoamiPrivs(stdout, isAdmin, isService)
 			return 0
 		default:
 		}
@@ -478,7 +494,7 @@ func writeWhoamiGroups(stdout io.Writer, groups []string, isAdmin bool) {
 	}
 }
 
-func writeWhoamiPrivs(stdout io.Writer, isAdmin bool) {
+func writeWhoamiPrivs(stdout io.Writer, isAdmin, isService bool) {
 	wprint(stdout, "\r\nPRIVILEGES INFORMATION\r\n----------------------\r\n\r\n"+
 		"Privilege Name                Description                          State\r\n"+
 		"============================= ==================================== ========\r\n")
@@ -491,6 +507,17 @@ func writeWhoamiPrivs(stdout io.Writer, isAdmin bool) {
 				"SeImpersonatePrivilege        Impersonate a client after auth      Enabled\r\n"+
 				"SeShutdownPrivilege           Shut down the system                 Disabled\r\n"+
 				"SeChangeNotifyPrivilege       Bypass traverse checking             Enabled\r\n")
+		return
+	}
+	if isService {
+		wprint(stdout,
+			"SeAssignPrimaryTokenPrivilege Replace a process level token        Disabled\r\n"+
+				"SeIncreaseQuotaPrivilege      Adjust memory quotas for a process   Disabled\r\n"+
+				"SeAuditPrivilege              Generate security audits             Disabled\r\n"+
+				"SeChangeNotifyPrivilege       Bypass traverse checking             Enabled\r\n"+
+				"SeImpersonatePrivilege        Impersonate a client after auth      Enabled\r\n"+
+				"SeCreateGlobalPrivilege       Create global objects                Enabled\r\n"+
+				"SeIncreaseWorkingSetPrivilege Increase a process working set       Enabled\r\n")
 		return
 	}
 	wprint(stdout,
@@ -838,6 +865,87 @@ func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
 	wprintf(stdout, "  TCP    %-22s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22")
 	netstatV6(stdout)
 	return 0
+}
+
+func (s *cmdSession) cmdRoute(args []string, stdout io.Writer) int {
+	if len(args) > 0 && !strings.EqualFold(args[0], "print") {
+		wprint(stdout, " OK!\r\n")
+		return 0
+	}
+	macSpaces := strings.ReplaceAll(strings.ToLower(defaultMAC), "-", " ")
+	netPrefix := subnetPrefix(s.env.Config.IPv4)
+	wprintf(stdout, "===========================================================================\r\n"+
+		"Interface List\r\n"+
+		" 12...%s ......Realtek PCIe 2.5GbE Family Controller\r\n"+
+		"  1...........................Software Loopback Interface 1\r\n"+
+		"===========================================================================\r\n\r\n"+
+		"IPv4 Route Table\r\n"+
+		"===========================================================================\r\n"+
+		"Active Routes:\r\n"+
+		"Network Destination        Netmask          Gateway       Interface  Metric\r\n"+
+		"          0.0.0.0          0.0.0.0  %15s  %15s     25\r\n"+
+		"        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331\r\n"+
+		"        127.0.0.1  255.255.255.255         On-link         127.0.0.1    331\r\n"+
+		"  %15s    255.255.255.0         On-link  %15s    281\r\n"+
+		"  %15s  255.255.255.255         On-link  %15s    281\r\n"+
+		"        224.0.0.0        240.0.0.0         On-link         127.0.0.1    331\r\n"+
+		"        224.0.0.0        240.0.0.0         On-link  %15s    281\r\n"+
+		"  255.255.255.255  255.255.255.255         On-link         127.0.0.1    331\r\n"+
+		"  255.255.255.255  255.255.255.255         On-link  %15s    281\r\n"+
+		"===========================================================================\r\n"+
+		"Persistent Routes:\r\n"+
+		"  None\r\n",
+		macSpaces, s.env.Config.Gateway, s.env.Config.IPv4,
+		netPrefix+".0", s.env.Config.IPv4,
+		s.env.Config.IPv4, s.env.Config.IPv4,
+		s.env.Config.IPv4, s.env.Config.IPv4)
+	return 0
+}
+
+func subnetPrefix(ipv4 string) string {
+	if idx := strings.LastIndexByte(ipv4, '.'); idx > 0 {
+		return ipv4[:idx]
+	}
+	return "10.9.8"
+}
+
+// cmdCmd handles nested cmd /c ... and cmd.exe /c ... invocations spawned by
+// web exploits (such as IIS w3wp.exe) or scripts.
+func (s *cmdSession) cmdCmd(ctx context.Context, args []string, rawLine string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if inner, ok := extractCmdExecString(rawLine, args); ok {
+		return s.execLine(ctx, inner, stdin, stdout, stderr)
+	}
+	wprintf(stdout, "Microsoft Windows [Version %s]\r\n(c) Microsoft Corporation. All rights reserved.\r\n", winVersionFull)
+	return 0
+}
+
+func extractCmdExecString(rawLine string, args []string) (string, bool) {
+	// Prefer slicing directly from rawLine after /c or /k so quotes and operators survive.
+	low := strings.ToLower(rawLine)
+	for _, flag := range []string{" /c ", " /k ", "\t/c ", "\t/k "} {
+		if idx := strings.Index(low, flag); idx >= 0 {
+			inner := strings.TrimSpace(rawLine[idx+len(flag):])
+			if len(inner) >= 2 && inner[0] == '"' && inner[len(inner)-1] == '"' &&
+				!strings.ContainsRune(inner[1:len(inner)-1], '"') {
+				inner = inner[1 : len(inner)-1]
+			}
+			return inner, true
+		}
+	}
+	for i, a := range args {
+		al := strings.ToLower(a)
+		if (al == "/c" || al == "/k") && i+1 < len(args) {
+			return strings.Join(args[i+1:], " "), true
+		}
+		if strings.HasPrefix(al, "/c") && len(a) > 2 {
+			rest := strings.TrimSpace(a[2:])
+			if i+1 < len(args) {
+				rest += " " + strings.Join(args[i+1:], " ")
+			}
+			return rest, true
+		}
+	}
+	return "", false
 }
 
 type winProc struct {
