@@ -61,6 +61,48 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	s.File(webapp.VFSPath(a.LogFile), owner, group, 0o644, a.startupLog())
 	s.MTime = installed
 	a.seedService(&s)
+	a.seedProc(&s)
+}
+
+// seedProc populates /proc/<PID> on Linux personas so both shell inspections
+// and /api/geojson?url=file:///proc/self/environ see Metabase's JVM process.
+func (a *App) seedProc(s *webapp.Files) {
+	if a.windows() || a.vms() || a.PID <= 0 {
+		return
+	}
+	if !s.Exists("/proc/1") && !s.Exists("/proc/version") {
+		return
+	}
+	u, g := a.User, a.Group
+	dir := "/proc/" + strconv.Itoa(a.PID)
+	vars := []string{
+		"USER=" + u,
+		"LOGNAME=" + u,
+		"HOME=" + a.Dir,
+		"PWD=" + a.Dir,
+		"SHELL=" + a.Shell,
+		"LANG=en_US.UTF-8",
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+	for line := range strings.SplitSeq(a.config(), "\n") {
+		if line = strings.TrimSpace(line); line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.Contains(line, "=") {
+			vars = append(vars, line)
+		}
+	}
+	s.MTime = a.Started
+	s.Dir(dir, u, g, 0o555)
+	s.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	s.File(dir+"/cmdline", u, g, 0o444, strings.Join(strings.Fields(a.Cmdline()), "\x00")+"\x00")
+	s.File(dir+"/comm", u, g, 0o444, "java\n")
+	ids := func(n int) string { v := strconv.Itoa(n); return v + "\t" + v + "\t" + v + "\t" + v }
+	s.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\tjava\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+		"Pid:\t%d\nPPid:\t1\nTracerPid:\t0\nUid:\t%s\nGid:\t%s\nThreads:\t42\n",
+		a.PID, a.PID, ids(a.UID), ids(a.GID)))
+	s.Link(dir+"/cwd", a.Dir)
+	s.Link(dir+"/exe", a.Java)
 }
 
 // config returns the environment file the service reads. On OpenVMS it is

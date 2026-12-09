@@ -88,10 +88,13 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 	}
 
 	if strings.Contains(rawPath, "..") {
+		target := path.Clean("/" + strings.TrimLeft(rawPath, "./"))
 		if run != nil {
-			target := path.Clean("/" + strings.TrimLeft(rawPath, "./"))
 			stdout, stderr := run("uchttpd-traversal", "root", "cat "+target)
 			return textPage(http.StatusOK, stdout+stderr)
+		}
+		if data, err, ok := webapp.ReadFile(r, "root", target); ok && err == nil {
+			return textPage(http.StatusOK, string(data))
 		}
 	}
 

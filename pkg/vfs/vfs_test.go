@@ -299,3 +299,38 @@ func TestChownNonRootSelfAllowed(t *testing.T) {
 		t.Errorf("chown on root-owned file error = %v, want ErrPerm", err)
 	}
 }
+
+type zeroSource struct{ header []byte }
+
+func (z zeroSource) ReadAt(p []byte, off int64) (int, error) {
+	n := 0
+	if off < int64(len(z.header)) {
+		n = copy(p, z.header[off:])
+	}
+	clear(p[n:])
+	return len(p), nil
+}
+
+func TestReadFileLimit(t *testing.T) {
+	b, err := NewBase(map[string]*Node{
+		"/":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/big": {Mode: 0o644, Owner: "root", Group: "root", Source: zeroSource{header: []byte("HDR!")}, Size: 512 << 20},
+		"/txt": {Mode: 0o644, Owner: "root", Group: "root", Data: []byte("abcdef"), Size: 6},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &FS{Base: b, Over: NewOverlay(nil), User: "root", Group: "root"}
+	got, err := fsys.ReadFileLimit("/big", 16)
+	if err != nil || len(got) != 16 || string(got[:4]) != "HDR!" {
+		t.Fatalf("ReadFileLimit(/big, 16) = %q, %v", got, err)
+	}
+	got, err = fsys.ReadFileLimit("/txt", 3)
+	if err != nil || string(got) != "abc" {
+		t.Fatalf("ReadFileLimit(/txt, 3) = %q, %v", got, err)
+	}
+	got, err = fsys.ReadFileLimit("/txt", 0)
+	if err != nil || string(got) != "abcdef" {
+		t.Fatalf("ReadFileLimit(/txt, 0) = %q, %v", got, err)
+	}
+}

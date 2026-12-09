@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/gliderlabs/ssh"
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	gossh "golang.org/x/crypto/ssh"
 	"k8s.io/klog/v2"
 )
@@ -169,10 +171,96 @@ func shortSID(sid string) string {
 	return sid
 }
 
+type sshCryptoProfile int
+
+const (
+	// sshProfileModern uses Go's modern defaults (OpenSSH >= 9.9: mlkem768, ed25519, chacha20).
+	sshProfileModern sshCryptoProfile = iota
+	// sshProfilePrePQ matches OpenSSH 6.5–9.8 and modern Dropbear (curve25519/ed25519/chacha20, no mlkem768).
+	sshProfilePrePQ
+	// sshProfileLegacyDH matches Sun_SSH_2.2 and pre-5.7 OpenSSH (e.g. Red Star OpenSSH 5.3,
+	// UnixWare 5.2p1, ULTRIX 3.8.1p1): DH-only KEX, CTR/CBC ciphers, non-ETM HMACs, RSA+DSA host keys only.
+	sshProfileLegacyDH
+)
+
+// parseOpenSSHVersion parses major.minor from an SSH-2.0-OpenSSH_* banner.
+func parseOpenSSHVersion(banner string) (major, minor int, ok bool) {
+	s := strings.TrimPrefix(banner, "SSH-2.0-")
+	var rest string
+	switch {
+	case strings.HasPrefix(s, "OpenSSH_for_Windows_"):
+		rest = strings.TrimPrefix(s, "OpenSSH_for_Windows_")
+	case strings.HasPrefix(s, "OpenSSH_"):
+		rest = strings.TrimPrefix(s, "OpenSSH_")
+	default:
+		return 0, 0, false
+	}
+	majStr, rem, found := strings.Cut(rest, ".")
+	if !found || majStr == "" {
+		return 0, 0, false
+	}
+	maj, err := strconv.Atoi(majStr)
+	if err != nil {
+		return 0, 0, false
+	}
+	end := 0
+	for end < len(rem) && rem[end] >= '0' && rem[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, 0, false
+	}
+	minVer, err := strconv.Atoi(rem[:end])
+	if err != nil {
+		return 0, 0, false
+	}
+	return maj, minVer, true
+}
+
+// sshProfileFor chooses an authentic SSH algorithm/host-key tier for info.
+func sshProfileFor(info env.Info) sshCryptoProfile {
+	if info.UseLegacySunSSH {
+		return sshProfileLegacyDH
+	}
+	if maj, minVer, ok := parseOpenSSHVersion(info.SSHBanner); ok {
+		switch {
+		case maj < 5 || (maj == 5 && minVer < 7):
+			return sshProfileLegacyDH
+		case maj < 9 || (maj == 9 && minVer < 9):
+			return sshProfilePrePQ
+		default:
+			return sshProfileModern
+		}
+	}
+	if _, rest, ok := strings.Cut(info.SSHBanner, "dropbear_"); ok {
+		yrStr, _, _ := strings.Cut(rest, ".")
+		if yr, err := strconv.Atoi(yrStr); err == nil && yr < 2020 {
+			return sshProfileLegacyDH
+		}
+		return sshProfilePrePQ
+	}
+	if strings.Contains(info.SSHBanner, "9front") {
+		return sshProfilePrePQ
+	}
+	return sshProfileModern
+}
+
+// useLegacyHostKeys reports whether a persona's SSH server predates ECDSA/Ed25519
+// host keys and should only expose RSA and DSA host keys.
+func useLegacyHostKeys(info env.Info) bool {
+	return sshProfileFor(info) == sshProfileLegacyDH
+}
+
 // solarisSSHConfig returns a gossh.ServerConfig tuned to resemble Solaris 11.2
 // Sun_SSH_2.2 (DH-only KEX, CTR/CBC ciphers, non-ETM HMACs) while remaining
 // compatible with modern OpenSSH, Go SSH clients, and legacy scanners.
 func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
+	return personaSSHConfig(ctx, env.Info{UseLegacySunSSH: isSolaris})
+}
+
+// personaSSHConfig returns a gossh.ServerConfig whose KEX, ciphers, and MACs
+// match the persona's advertised SSH implementation and era.
+func personaSSHConfig(ctx ssh.Context, info env.Info) *gossh.ServerConfig {
 	cfg := &gossh.ServerConfig{
 		MaxAuthTries: 6,
 		AuthLogCallback: func(conn gossh.ConnMetadata, method string, err error) {
@@ -203,7 +291,8 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 			}
 		},
 	}
-	if isSolaris {
+	switch sshProfileFor(info) {
+	case sshProfileLegacyDH:
 		cfg.KeyExchanges = []string{
 			gossh.KeyExchangeDHGEXSHA256,
 			gossh.KeyExchangeDH14SHA256,
@@ -224,6 +313,16 @@ func solarisSSHConfig(ctx ssh.Context, isSolaris bool) *gossh.ServerConfig {
 			gossh.HMACSHA1,
 			gossh.InsecureHMACSHA196,
 		}
+	case sshProfilePrePQ:
+		cfg.KeyExchanges = []string{
+			gossh.KeyExchangeCurve25519,
+			gossh.KeyExchangeECDHP256,
+			gossh.KeyExchangeECDHP384,
+			gossh.KeyExchangeECDHP521,
+			gossh.KeyExchangeDHGEXSHA256,
+			gossh.KeyExchangeDH14SHA256,
+		}
+	case sshProfileModern:
 	}
 	return cfg
 }

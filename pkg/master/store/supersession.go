@@ -351,22 +351,57 @@ func appendBundleChildrenTx(
 		}
 	}
 
-	for i := range bundle.SSHRequests {
-		req := bundle.SSHRequests[i]
-		want := 0
-		if req.WantReply {
-			want = 1
+	if len(bundle.SSHRequests) > 0 {
+		type reqKey struct {
+			ts        int64
+			typ       string
+			val       string
+			payload   string
+			wantReply int
 		}
-		ts := req.TS.UTC()
-		if ts.IsZero() {
-			ts = now
+		existing := make(map[reqKey]int)
+		rows, qErr := tx.QueryContext(ctx,
+			`SELECT ts, type, value, payload, want_reply FROM ssh_requests WHERE session_id = ?`, sessionID)
+		if qErr != nil {
+			return fmt.Errorf("load existing ssh requests: %w", qErr)
 		}
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO ssh_requests (session_id, ts, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`,
-			sessionID, ts.Unix(), req.Type, req.Value, req.Payload, want,
-		)
-		if err != nil {
-			return fmt.Errorf("insert ssh request: %w", err)
+		for rows.Next() {
+			var k reqKey
+			if err := rows.Scan(&k.ts, &k.typ, &k.val, &k.payload, &k.wantReply); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan existing ssh request: %w", err)
+			}
+			existing[k]++
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close existing ssh requests: %w", err)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("iterate existing ssh requests: %w", err)
+		}
+		seen := make(map[reqKey]int, len(bundle.SSHRequests))
+		for i := range bundle.SSHRequests {
+			req := bundle.SSHRequests[i]
+			want := 0
+			if req.WantReply {
+				want = 1
+			}
+			ts := req.TS.UTC()
+			if ts.IsZero() {
+				ts = now
+			}
+			k := reqKey{ts: ts.Unix(), typ: req.Type, val: req.Value, payload: req.Payload, wantReply: want}
+			seen[k]++
+			if seen[k] <= existing[k] {
+				continue
+			}
+			_, err := tx.ExecContext(ctx,
+				`INSERT INTO ssh_requests (session_id, ts, type, value, payload, want_reply) VALUES (?, ?, ?, ?, ?, ?)`,
+				sessionID, k.ts, k.typ, k.val, k.payload, k.wantReply,
+			)
+			if err != nil {
+				return fmt.Errorf("insert ssh request: %w", err)
+			}
 		}
 	}
 

@@ -1158,7 +1158,7 @@ func runFetch(ctx context.Context, p *shell.Proc, cfg *solaris11.TransferConfig)
 		p.Errorf("fetch: %s: No address record", targetURL)
 		return 1
 	}
-	resp, err := cfg.Get(ctx, targetURL, u, "fetch libfetch/2.0")
+	resp, err := cfg.GetWithFS(ctx, p.Sh.FS, targetURL, u, "fetch libfetch/2.0")
 	if err != nil {
 		p.Errorf("fetch: %s: %v", targetURL, err)
 		return 1

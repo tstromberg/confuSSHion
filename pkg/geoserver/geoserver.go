@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,6 +87,34 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 		Name: "geoserver", Description: "GeoServer", User: a.User, Group: a.Group,
 		Dir: a.Dir, Exec: a.Java, Args: a.args(), Match: "GEOSERVER_DATA_DIR", Init: a.Init,
 	}.Write(&f)
+	a.seedProc(&f)
+}
+
+func (a *App) seedProc(f *webapp.Files) {
+	if a.Init == webapp.WindowsService || a.Init == webapp.OpenVMSStartup || a.PID <= 0 {
+		return
+	}
+	if !f.Exists("/proc/1") && !f.Exists("/proc/version") {
+		return
+	}
+	dir := "/proc/" + strconv.Itoa(a.PID)
+	vars := []string{
+		"USER=" + a.User,
+		"HOME=" + a.Dir,
+		"PWD=" + a.Dir,
+		"GEOSERVER_HOME=" + a.Dir,
+		"GEOSERVER_DATA_DIR=" + a.join("data_dir"),
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+	f.MTime = a.Started
+	f.Dir(dir, a.User, a.Group, 0o555)
+	f.File(dir+"/environ", a.User, a.Group, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.File(dir+"/cmdline", a.User, a.Group, 0o444, strings.Join(strings.Fields(a.Java+" "+a.args()), "\x00")+"\x00")
+	f.File(dir+"/comm", a.User, a.Group, 0o444, "java\n")
+	f.File(dir+"/status", a.User, a.Group, 0o444, fmt.Sprintf("Name:\tjava\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+		"Pid:\t%d\nPPid:\t1\nTracerPid:\t0\nThreads:\t36\n", a.PID, a.PID))
+	f.Link(dir+"/cwd", a.Dir)
+	f.Link(dir+"/exe", a.Java)
 }
 
 // WithSites shares the default listener with another application by context

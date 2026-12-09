@@ -3,7 +3,6 @@ package fedora
 import (
 	"context"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -444,25 +443,37 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	up := max(time.Since(e.BootTime), time.Minute)
 	rows := []unixcmd.Proc{
 		{
-			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 24180, RSSKB: 14120,
+			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 24180, RSSKB: 14120, SHRKB: 9420, CPU: unixcmd.DaemonCPU(up, 24000, 3*time.Second),
 			Cmd: "systemd", Args: "/usr/lib/systemd/systemd --switched-root --system",
 		},
-		{
-			PID: 420, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 42180, RSSKB: 11240,
+	}
+	rows = append(rows, unixcmd.LinuxKernelThreads(cpuCores, false, up)...)
+	rows = append(rows,
+		unixcmd.Proc{
+			PID: 420, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 42180, RSSKB: 11240, SHRKB: 7840, CPU: unixcmd.DaemonCPU(up, 19000, 4*time.Second),
 			Cmd: "systemd-journald", Args: "/usr/lib/systemd/systemd-journald",
 		},
-		{
-			PID: 780, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 312400, RSSKB: 44820,
+		unixcmd.Proc{
+			PID: 780, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 312400, RSSKB: 44820, SHRKB: 12400, CPU: unixcmd.DaemonCPU(up, 42000, 2*time.Second),
 			Cmd: "firewalld", Args: "/usr/bin/python3 -sP /usr/sbin/firewalld --nofork --nopid",
 		},
-		{PID: 884, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7120, RSSKB: 3140, Cmd: "crond", Args: "/usr/sbin/crond -n"},
-		{
-			PID: 912, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 16420, RSSKB: 8840,
+		unixcmd.Proc{
+			PID: 884, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 7120, RSSKB: 3140, SHRKB: 2180, CPU: unixcmd.DaemonCPU(up, 95000, time.Second),
+			Cmd: "crond", Args: "/usr/sbin/crond -n",
+		},
+		unixcmd.Proc{
+			PID: 912, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 16420, RSSKB: 8840, SHRKB: 6120, CPU: unixcmd.DaemonCPU(up, 110000, 800*time.Millisecond),
 			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
-	}
+	)
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
@@ -476,26 +487,22 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			stat = "Ss"
 		default:
 		}
+		cpu := d.CPU
+		if cpu <= 0 {
+			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2000, 2*time.Second)
+		}
 		rows = append(rows, unixcmd.Proc{
-			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, VSZKB: d.VSZKB, RSSKB: d.RSSKB, Cmd: d.Comm, Args: d.Args,
+			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, Start: d.Started,
+			VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: cpu, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, unixcmd.Proc{
 			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
-			VSZKB: 65536, RSSKB: 24576, Cmd: vp.Cmd, Args: vp.Args,
+			VSZKB: 65536, RSSKB: 24576, SHRKB: 4200, CPU: 120 * time.Millisecond, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
-	rows = append(rows,
-		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
-			VSZKB: 8420, RSSKB: 4120, Cmd: "bash", Args: "-bash",
-		},
-		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
-			VSZKB: 7210, RSSKB: 3180, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
-		},
-	)
+	rows = append(rows, unixcmd.SessionProcs(p, 912, "sshd-session", 8420, 4120, 7210, 3180)...)
 	return rows
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -324,22 +323,52 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	up := max(time.Since(e.BootTime), time.Minute)
 	rows := []unixcmd.Proc{
-		{PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 19364, RSSKB: 1520, Cmd: "init", Args: "/sbin/init"},
 		{
-			PID: 612, PPID: 1, User: "root", TTY: "?", Stat: "Sl", VSZKB: 249120, RSSKB: 4120,
+			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 19364, RSSKB: 1520, SHRKB: 1216, CPU: unixcmd.DaemonCPU(up, 52000, 2*time.Second),
+			Cmd: "init", Args: "/sbin/init",
+		},
+	}
+	rows = append(rows, unixcmd.LinuxKernelThreads(cpuLogicalCPUs, true, up)...)
+	rows = append(rows,
+		unixcmd.Proc{
+			PID: 612, PPID: 1, User: "root", TTY: "?", Stat: "Sl",
+			VSZKB: 249120, RSSKB: 4120, SHRKB: 1840, CPU: unixcmd.DaemonCPU(up, 18000, 14*time.Second),
 			Cmd: "rsyslogd", Args: "/sbin/rsyslogd -i /var/run/syslogd.pid -c 5",
 		},
-		{PID: 824, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 112400, RSSKB: 6820, Cmd: "opprc", Args: "/usr/sbin/opprc -d /dev/res"},
-		{PID: 848, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 96200, RSSKB: 5410, Cmd: "scnprc", Args: "/usr/sbin/scnprc"},
-		{PID: 876, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 148900, RSSKB: 19420, Cmd: "rsbav", Args: "/usr/sbin/rsbav --daemon"},
-		{
-			PID: 932, PPID: 1, User: "ntp", TTY: "?", Stat: "Ss",
-			VSZKB: 26120, RSSKB: 1980, Cmd: "ntpd", Args: "ntpd -u ntp:ntp -p /var/run/ntpd.pid -g",
+		unixcmd.Proc{
+			PID: 824, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 112400, RSSKB: 6820, SHRKB: 2640, CPU: unixcmd.DaemonCPU(up, 14000, 22*time.Second),
+			Cmd: "opprc", Args: "/usr/sbin/opprc -d /dev/res",
 		},
-		{PID: 984, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 117324, RSSKB: 1240, Cmd: "crond", Args: "crond"},
-		{PID: 1012, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 66240, RSSKB: 1204, Cmd: "sshd", Args: "/usr/sbin/sshd"},
-	}
+		unixcmd.Proc{
+			PID: 848, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 96200, RSSKB: 5410, SHRKB: 2120, CPU: unixcmd.DaemonCPU(up, 21000, 11*time.Second),
+			Cmd: "scnprc", Args: "/usr/sbin/scnprc",
+		},
+		unixcmd.Proc{
+			PID: 876, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 148900, RSSKB: 19420, SHRKB: 4820, CPU: unixcmd.DaemonCPU(up, 6500, 48*time.Second),
+			Cmd: "rsbav", Args: "/usr/sbin/rsbav --daemon",
+		},
+		unixcmd.Proc{
+			PID: 932, PPID: 1, User: "ntp", TTY: "?", Stat: "Ss",
+			VSZKB: 26120, RSSKB: 1980, SHRKB: 1412, CPU: unixcmd.DaemonCPU(up, 95000, time.Second),
+			Cmd: "ntpd", Args: "ntpd -u ntp:ntp -p /var/run/ntpd.pid -g",
+		},
+		unixcmd.Proc{
+			PID: 984, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 117324, RSSKB: 1240, SHRKB: 896, CPU: unixcmd.DaemonCPU(up, 80000, time.Second),
+			Cmd: "crond", Args: "crond",
+		},
+		unixcmd.Proc{
+			PID: 1012, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 66240, RSSKB: 1204, SHRKB: 840, CPU: unixcmd.DaemonCPU(up, 120000, 800*time.Millisecond),
+			Cmd: "sshd", Args: "/usr/sbin/sshd",
+		},
+	)
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
@@ -360,26 +389,43 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		if rss > vsz {
 			rss = vsz / 2
 		}
+		shr := min(rss/3, 4800)
+		switch d.Comm {
+		case "java":
+			shr = 22480
+			if d.PID > 10000 {
+				shr = 19840
+			}
+		case "postmaster":
+			if d.PPID == 1 {
+				shr = 11240
+			} else {
+				shr = min(rss*2/3, 4960)
+			}
+		case "httpd":
+			if d.PPID == 1 {
+				shr = 3620
+			} else {
+				shr = 4840
+			}
+		default:
+		}
+		cpu := d.CPU
+		if cpu <= 0 {
+			cpu = unixcmd.DaemonCPU(up, 15000+int64(i)*2000, 2*time.Second)
+		}
 		rows = append(rows, unixcmd.Proc{
-			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, VSZKB: vsz, RSSKB: rss, Cmd: d.Comm, Args: d.Args,
+			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, Start: d.Started,
+			VSZKB: vsz, RSSKB: rss, SHRKB: shr, CPU: cpu, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, unixcmd.Proc{
 			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
-			VSZKB: 65536, RSSKB: 24576, Cmd: vp.Cmd, Args: vp.Args,
+			VSZKB: 65536, RSSKB: 24576, SHRKB: 4200, CPU: 120 * time.Millisecond, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
-	rows = append(rows,
-		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 1012, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
-			VSZKB: 108340, RSSKB: 1840, Cmd: "bash", Args: "-bash",
-		},
-		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
-			VSZKB: 110240, RSSKB: 1120, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
-		},
-	)
+	rows = append(rows, unixcmd.SessionProcs(p, 1012, "sshd", 108340, 1840, 110240, 1120)...)
 	return rows
 }
 

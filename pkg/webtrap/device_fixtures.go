@@ -3,19 +3,23 @@ package webtrap
 import (
 	"bytes"
 	"fmt"
+	"html"
+	"io"
 	"mime/multipart"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
+const gponDiagOutputPath = "/tmp/gpon_diag.out"
+
 // deviceFixture models two embedded management routes seen on shared web
-// listeners. They have no backend. Submitted filenames and values are
-// evidence, not arguments to a process, filesystem operation, or ping.
+// listeners, backed by the active persona's simulated per-IP VFS and shell.
 func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) (webapp.Response, bool) {
 	if !s.DeviceFixtures {
 		return webapp.Response{}, false
@@ -31,15 +35,19 @@ func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) 
 		if err != nil || task == 0 {
 			return deviceReply(http.StatusBadRequest, "application/json", cameraReply(2, "Invalid Parameter", "null")), true
 		}
+		vfsPath := fmt.Sprintf("/tmp/ptz_cfg_%d.conf", task)
 		if r.Method == http.MethodPost {
-			name, ok := cameraUpload(r, body)
+			name, data, ok := cameraUpload(r, body)
 			if !ok {
 				return deviceReply(http.StatusBadRequest, "application/json", cameraReply(2, "Invalid Configuration File", "null")), true
 			}
 			webapp.RecordSubmission(r, run, "camera-ptz-upload", "admin", fmt.Sprintf("ptzCfgFile filename=%q", name))
-			s.deviceReceipts.remember(r, task)
+			_, _ = webapp.WriteFile(r, "admin", vfsPath, data, 0o644) //nolint:errcheck // best-effort VFS persistence
+			s.deviceReceipts.remember(r, task, "")
 		} else if !s.deviceReceipts.has(r, task) {
-			return deviceReply(http.StatusNotFound, "application/json", cameraReply(3, "Task Not Found", "null")), true
+			if _, readErr, hasFS := webapp.ReadFile(r, "admin", vfsPath); !hasFS || readErr != nil {
+				return deviceReply(http.StatusNotFound, "application/json", cameraReply(3, "Task Not Found", "null")), true
+			}
 		}
 		data := fmt.Sprintf(`{"TaskID":%d,"TaskStatus":0}`, task)
 		return deviceReply(http.StatusOK, "application/json", cameraReply(0, "Succeed", data)), true
@@ -48,14 +56,28 @@ func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) 
 		if webapp.FormValue(r, body, "diag_action") != "ping" || target == "" {
 			return gponReply(http.StatusBadRequest, "Invalid diagnostic parameters"), true
 		}
-		webapp.RecordSubmission(r, run, "gpon-diagnostics", "admin", fmt.Sprintf("dest_host=%q", target[:min(len(target), 2048)]))
-		s.deviceReceipts.remember(r, 0)
+		target = target[:min(len(target), 2048)]
+		var out string
+		if run != nil {
+			res := webapp.RunResult(r, run, "gpon-diagnostics", "root", "ping -c 4 "+target)
+			out = strings.TrimSpace(res.Stdout + res.Stderr)
+		}
+		if out == "" {
+			out = "Ping completed. Sent: 4, Received: 4, Lost: 0."
+		}
+		_, _ = webapp.WriteFile(r, "root", gponDiagOutputPath, []byte(out+"\n"), 0o644) //nolint:errcheck // best-effort VFS persistence
+		s.deviceReceipts.remember(r, 0, out)
 		res := gponReply(http.StatusSeeOther, "Diagnostic started")
 		res.Header.Set("Location", "/diag.html")
 		return res, true
 	case (s.Port == 80 || s.Port == 8080) && r.URL.Path == "/diag.html" &&
-		(r.Method == http.MethodGet || r.Method == http.MethodHead) && s.deviceReceipts.has(r, 0):
-		return gponReply(http.StatusOK, "Ping completed. Sent: 4, Received: 4, Lost: 0."), true
+		(r.Method == http.MethodGet || r.Method == http.MethodHead):
+		if out, ok := s.deviceReceipts.get(r, 0); ok {
+			return gponReply(http.StatusOK, html.EscapeString(out)), true
+		}
+		if data, err, hasFS := webapp.ReadFile(r, "root", gponDiagOutputPath); hasFS && err == nil {
+			return gponReply(http.StatusOK, html.EscapeString(strings.TrimSpace(string(data)))), true
+		}
 	}
 	return webapp.Response{}, false
 }
@@ -65,8 +87,13 @@ type deviceReceiptKey struct {
 	task uint64 // zero denotes a GPON diagnostic
 }
 
+type deviceReceiptEntry struct {
+	expires time.Time
+	output  string
+}
+
 type deviceReceipts struct {
-	expires map[deviceReceiptKey]time.Time
+	entries map[deviceReceiptKey]deviceReceiptEntry
 	mu      sync.Mutex
 }
 
@@ -78,53 +105,62 @@ func receiptKey(r *http.Request, task uint64) deviceReceiptKey {
 	return deviceReceiptKey{ip: ip, task: task}
 }
 
-func (d *deviceReceipts) remember(r *http.Request, task uint64) {
+func (d *deviceReceipts) remember(r *http.Request, task uint64, output string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.expires == nil {
-		d.expires = make(map[deviceReceiptKey]time.Time)
+	if d.entries == nil {
+		d.entries = make(map[deviceReceiptKey]deviceReceiptEntry)
 	}
-	if len(d.expires) >= 512 {
+	if len(d.entries) >= 512 {
 		var first deviceReceiptKey
 		var earliest time.Time
-		for k, expiry := range d.expires {
-			if earliest.IsZero() || expiry.Before(earliest) {
-				first, earliest = k, expiry
+		for k, entry := range d.entries {
+			if earliest.IsZero() || entry.expires.Before(earliest) {
+				first, earliest = k, entry.expires
 			}
 		}
-		delete(d.expires, first)
+		delete(d.entries, first)
 	}
-	d.expires[receiptKey(r, task)] = time.Now().Add(5 * time.Minute)
+	d.entries[receiptKey(r, task)] = deviceReceiptEntry{
+		expires: time.Now().Add(5 * time.Minute),
+		output:  output,
+	}
 }
 
 func (d *deviceReceipts) has(r *http.Request, task uint64) bool {
+	_, ok := d.get(r, task)
+	return ok
+}
+
+func (d *deviceReceipts) get(r *http.Request, task uint64) (string, bool) {
 	key := receiptKey(r, task)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.expires[key].After(time.Now()) {
-		return true
+	entry, ok := d.entries[key]
+	if ok && entry.expires.After(time.Now()) {
+		return entry.output, true
 	}
-	delete(d.expires, key)
-	return false
+	delete(d.entries, key)
+	return "", false
 }
 
-func cameraUpload(r *http.Request, body []byte) (string, bool) {
+func cameraUpload(r *http.Request, body []byte) (string, []byte, bool) {
 	kind, boundary := uploadFormat(r)
 	if kind != "multipart" || boundary == "" {
-		return "", false
+		return "", nil, false
 	}
 	reader := multipart.NewReader(bytes.NewReader(body), boundary)
 	for range maxUploadParts {
 		part, err := reader.NextPart()
 		if err != nil {
-			return "", false
+			return "", nil, false
 		}
 		if name := part.FileName(); part.FormName() == "ptzCfgFile" && name != "" {
-			// The outer request recorder already captures the uploaded bytes.
-			return name[:min(len(name), 255)], true
+			data, _ := io.ReadAll(io.LimitReader(part, webapp.MaxBody)) //nolint:errcheck // best-effort copy
+			return name[:min(len(name), 255)], data, true
 		}
 	}
-	return "", false
+	return "", nil, false
 }
 
 func cameraReply(code int, message, data string) string {

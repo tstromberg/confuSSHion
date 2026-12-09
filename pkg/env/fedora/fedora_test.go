@@ -350,21 +350,45 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("ps -ef => code=%d stderr=%q", code, stderr)
 	}
-	var sawBashPPID912, sawPsPPID1200 bool
+	var sawSSHD, sawPsUnderSSHD, sawBash bool
 	for line := range strings.Lines(stdout) {
 		fields := strings.Fields(line)
 		if len(fields) < 8 {
 			continue
 		}
-		if fields[0] == "claude" && fields[1] == "1200" && fields[2] == "912" && fields[7] == "-bash" {
-			sawBashPPID912 = true
+		if fields[0] == "claude" && fields[1] == "1199" && fields[2] == "912" && strings.HasPrefix(fields[7], "sshd-session:") {
+			sawSSHD = true
+		}
+		if fields[0] == "claude" && fields[2] == "1199" && fields[7] == "ps" {
+			sawPsUnderSSHD = true
+		}
+		if fields[0] == "claude" && strings.Contains(fields[7], "bash") {
+			sawBash = true
+		}
+	}
+	if !sawSSHD || !sawPsUnderSSHD || sawBash {
+		t.Errorf("single-cmd ps -ef want sshd-session(912)->ps(1199) and no bash (sshd=%v, ps=%v, bash=%v):\n%s",
+			sawSSHD, sawPsUnderSSHD, sawBash, stdout)
+	}
+	code, stdout, stderr = runCmd("ps -ef; true")
+	if code != 0 || stderr != "" {
+		t.Fatalf("ps -ef; true => code=%d stderr=%q", code, stderr)
+	}
+	var sawBashPPID1199, sawPsPPID1200 bool
+	for line := range strings.Lines(stdout) {
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		if fields[0] == "claude" && fields[1] == "1200" && fields[2] == "1199" && fields[7] == "bash" {
+			sawBashPPID1199 = true
 		}
 		if fields[0] == "claude" && fields[2] == "1200" && fields[7] == "ps" {
 			sawPsPPID1200 = true
 		}
 	}
-	if !sawBashPPID912 || !sawPsPPID1200 {
-		t.Errorf("ps -ef missing real PPIDs for claude (bash=%v, ps=%v):\n%s", sawBashPPID912, sawPsPPID1200, stdout)
+	if !sawBashPPID1199 || !sawPsPPID1200 {
+		t.Errorf("compound ps -ef missing real PPIDs for claude (bash=%v, ps=%v):\n%s", sawBashPPID1199, sawPsPPID1200, stdout)
 	}
 
 	if code, stdout, stderr = runCmd("top -b -n 1"); code != 0 || stderr != "" || !strings.Contains(stdout, "claude") {

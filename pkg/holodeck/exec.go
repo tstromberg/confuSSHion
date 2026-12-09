@@ -624,45 +624,75 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 	return err
 }
 
+// lookupOverlayIdentity resolves user's name and primary group against curEnv
+// so direct VFS reads and writes apply the same Unix permissions as runCmd.
+func lookupOverlayIdentity(curEnv env.Persona, user string) (name, group string) {
+	if user == "" {
+		user = "www-data"
+	}
+	usr, _ := curEnv.LookupPersonaUser(user)
+	name, group = usr.Name, usr.Group
+	if name == "" {
+		name = user
+	}
+	if group == "" {
+		group = name
+	}
+	return name, group
+}
+
 // ReadOverlayFile reads vfsPath from remoteIP's per-IP VFS overlay as user.
 func (h *Holodeck) ReadOverlayFile(ctx context.Context, remoteAddr, user, vfsPath string) ([]byte, error) {
+	return h.ReadOverlayFileLimit(ctx, remoteAddr, user, vfsPath, 0)
+}
+
+// ReadOverlayFileLimit reads up to maxBytes of vfsPath from remoteIP's per-IP
+// VFS overlay as user (or the whole file when maxBytes <= 0).
+func (h *Holodeck) ReadOverlayFileLimit(ctx context.Context, remoteAddr, user, vfsPath string, maxBytes int64) ([]byte, error) {
 	curEnv, curBase := h.currentEnvAndBase()
 	if curEnv == nil {
 		return nil, vfs.ErrNotExist
 	}
-	if user == "" {
-		user = "www-data"
-	}
+	name, group := lookupOverlayIdentity(curEnv, user)
 	overlay := h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv)
-	fsys := &vfs.FS{Base: curBase, Over: overlay, User: user, Group: user}
-	return fsys.ReadFile(path.Clean("/" + vfsPath))
+	fsys := &vfs.FS{Base: curBase, Over: overlay, User: name, Group: group}
+	return fsys.ReadFileLimit(path.Clean("/"+webapp.VFSPath(vfsPath)), maxBytes)
 }
 
 // WriteOverlayFile writes data to vfsPath inside remoteIP's per-IP VFS overlay,
 // creating missing parent directories as needed so dropped files persist across
 // HTTP and SSH sessions and trigger sample capture.
 func (h *Holodeck) WriteOverlayFile(ctx context.Context, remoteAddr, user, vfsPath string, data []byte, mode fs.FileMode) error {
+	return h.writeOverlayFile(ctx, remoteAddr, user, vfsPath, data, mode, false)
+}
+
+// WriteOverlayFileInternal writes data to vfsPath inside remoteIP's per-IP VFS
+// overlay without triggering sample capture hooks, for simulated service state
+// (such as diagnostic output or uploads already recorded as HTTP artifacts).
+func (h *Holodeck) WriteOverlayFileInternal(ctx context.Context, remoteAddr, user, vfsPath string, data []byte, mode fs.FileMode) error {
+	return h.writeOverlayFile(ctx, remoteAddr, user, vfsPath, data, mode, true)
+}
+
+func (h *Holodeck) writeOverlayFile(ctx context.Context, remoteAddr, user, vfsPath string, data []byte, mode fs.FileMode, skipSampleHooks bool) error {
 	curEnv, curBase := h.currentEnvAndBase()
 	if curEnv == nil {
 		return vfs.ErrNotExist
 	}
-	if user == "" {
-		user = "www-data"
-	}
-	cleanPath := path.Clean("/" + vfsPath)
+	name, group := lookupOverlayIdentity(curEnv, user)
+	cleanPath := path.Clean("/" + webapp.VFSPath(vfsPath))
 	overlay := h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv)
 
 	// Ensure parent directory exists inside the overlay.
-	rootFS := &vfs.FS{Base: curBase, Over: overlay, User: "root", Group: "root"}
-	ensureOverlayDir(rootFS, path.Dir(cleanPath), user)
+	rootFS := &vfs.FS{Base: curBase, Over: overlay, User: "root", Group: "root", SkipSampleHooks: skipSampleHooks}
+	ensureOverlayDir(rootFS, path.Dir(cleanPath), name)
 
-	fsys := &vfs.FS{Base: curBase, Over: overlay, User: user, Group: user}
+	fsys := &vfs.FS{Base: curBase, Over: overlay, User: name, Group: group, SkipSampleHooks: skipSampleHooks}
 	if err := fsys.WriteFile(cleanPath, data, mode, false); err != nil {
 		// Fall back to root write if parent was root-owned in the base image.
 		if rootErr := rootFS.WriteFile(cleanPath, data, mode, false); rootErr != nil {
 			return err
 		}
-		_ = rootFS.Chown(cleanPath, user, user) //nolint:errcheck // ownership is cosmetic; the write succeeded
+		_ = rootFS.Chown(cleanPath, name, group) //nolint:errcheck // ownership is cosmetic; the write succeeded
 	}
 	return nil
 }

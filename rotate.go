@@ -544,7 +544,7 @@ func (r *personaRotator) rotateOnce(ctx context.Context) error {
 	var nextSigners []gossh.Signer
 	if r.baseKeyPath != "" && r.srv != nil {
 		hkPath := personaHostKeyPath(r.baseKeyPath, info.Name, true)
-		hostKeys, keyErr := loadOrCreateHostKeys(hkPath, info.UseLegacySunSSH)
+		hostKeys, keyErr := loadOrCreateHostKeys(hkPath, useLegacyHostKeys(info))
 		if keyErr != nil {
 			if closeBase != nil {
 				_ = closeBase() //nolint:errcheck // best-effort cleanup on failed swap

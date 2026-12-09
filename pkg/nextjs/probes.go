@@ -1,15 +1,22 @@
 package nextjs
 
 import (
+	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// These fixtures expose only public decoy data. Flight responses do not
-// invoke an authorization path, and metadata-shaped upgrades never relay
-// traffic or open a WebSocket connection.
+const (
+	cloudUserDataPath = "/var/lib/cloud/instance/user-data.txt"
+	cloudIAMRolePath  = "/var/lib/cloud/instance/iam-role"
+)
+
+// These fixtures expose only public decoy data sourced from the persona's VFS
+// when available. Flight responses do not invoke an authorization path, and
+// metadata-shaped upgrades never relay traffic or open a WebSocket connection.
 func isPortalFlight(r *http.Request, p string) bool {
 	switch p {
 	case "/admin.rsc", "/dashboard.rsc",
@@ -23,10 +30,10 @@ func isPortalFlight(r *http.Request, p string) bool {
 	}
 }
 
-func (a *App) portalFlight(p string) webapp.Response {
+func (a *App) portalFlight(r *http.Request, p string) webapp.Response {
 	switch p {
 	case "/api/env":
-		return portalConfig(`{"NODE_ENV":"production","PORT":"3000"}`)
+		return portalConfig(a.publicEnvJSON(r))
 	case "/api/settings":
 		return portalConfig(`{"siteName":` + jsonString(a.Title) + `,"registrationEnabled":false}`)
 	case "/api/config":
@@ -43,6 +50,39 @@ func (a *App) portalFlight(p string) webapp.Response {
 		Status: http.StatusOK, Header: header("text/x-component", noStore, ""),
 		Body: []byte(a.flightBody(route, props)),
 	}
+}
+
+// publicEnvJSON projects the public NODE_ENV and PORT keys from the persona's
+// VFS .env.production file so /api/env stays consistent with disk edits.
+func (a *App) publicEnvJSON(r *http.Request) string {
+	nodeEnv, port := "production", strconv.Itoa(Port)
+	if data, err, ok := webapp.ReadFile(r, a.Account.Name, webapp.VFSPath(a.join(".env.production"))); ok && err == nil {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			k, v, found := strings.Cut(strings.TrimSpace(line), "=")
+			if !found {
+				continue
+			}
+			switch strings.TrimSpace(k) {
+			case "NODE_ENV":
+				if v = strings.TrimSpace(v); v != "" {
+					nodeEnv = v
+				}
+			case "PORT":
+				if v = strings.TrimSpace(v); v != "" {
+					port = v
+				}
+			default:
+			}
+		}
+	}
+	raw, err := json.Marshal(struct {
+		NodeEnv string `json:"NODE_ENV"`
+		Port    string `json:"PORT"`
+	}{NodeEnv: nodeEnv, Port: port})
+	if err != nil {
+		return `{"NODE_ENV":"production","PORT":"3000"}`
+	}
+	return string(raw)
 }
 
 func portalConfig(body string) webapp.Response {
@@ -76,12 +116,22 @@ func (a *App) metadataFixture(r *http.Request, p string, run webapp.Runner) weba
 	resp := webapp.Response{Status: http.StatusOK, Header: http.Header{
 		"Content-Type": {"text/plain"}, "Cache-Control": {"no-store"}, "Connection": {"close"},
 	}}
+	role := metadataRole
+	if data, err, ok := webapp.ReadFile(r, a.Account.Name, cloudIAMRolePath); ok && err == nil {
+		if trimmed := strings.TrimSpace(string(data)); trimmed != "" {
+			role = trimmed
+		}
+	}
 	switch p {
 	case metadataRolePath:
-		resp.Body = []byte(metadataRole + "\n")
+		resp.Body = []byte(role + "\n")
 	case "/latest/user-data":
-		resp.Body = []byte("#cloud-config\npreserve_hostname: true\n")
-	case metadataRolePath + "/" + metadataRole:
+		if data, err, ok := webapp.ReadFile(r, a.Account.Name, cloudUserDataPath); ok && err == nil && len(data) > 0 {
+			resp.Body = data
+		} else {
+			resp.Body = []byte("#cloud-config\npreserve_hostname: true\n")
+		}
+	case metadataRolePath + "/" + role:
 		resp.Status = http.StatusServiceUnavailable
 		resp.Body = []byte("Service Unavailable\n")
 	default:

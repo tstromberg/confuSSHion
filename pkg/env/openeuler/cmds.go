@@ -3,7 +3,6 @@ package openeuler
 import (
 	"context"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -425,33 +424,47 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
+	up := max(time.Since(e.BootTime), time.Minute)
 	rows := []unixcmd.Proc{
 		{
-			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 24640, RSSKB: 14280,
+			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 24640, RSSKB: 14280, SHRKB: 9510, CPU: unixcmd.DaemonCPU(up, 24000, 3*time.Second),
 			Cmd: "systemd", Args: "/usr/lib/systemd/systemd --switched-root --system",
 		},
-		{
-			PID: 432, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 42810, RSSKB: 11420,
+	}
+	rows = append(rows, unixcmd.LinuxKernelThreads(cpuCores, false, up)...)
+	rows = append(rows,
+		unixcmd.Proc{
+			PID: 432, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 42810, RSSKB: 11420, SHRKB: 7920, CPU: unixcmd.DaemonCPU(up, 19000, 4*time.Second),
 			Cmd: "systemd-journald", Args: "/usr/lib/systemd/systemd-journald",
 		},
-		{
-			PID: 786, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 318200, RSSKB: 45120,
+		unixcmd.Proc{
+			PID: 786, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 318200, RSSKB: 45120, SHRKB: 12600, CPU: unixcmd.DaemonCPU(up, 42000, 2*time.Second),
 			Cmd: "firewalld", Args: "/usr/bin/python3 -s /usr/sbin/firewalld --nofork --nopid",
 		},
-		{PID: 892, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 7240, RSSKB: 3190, Cmd: "crond", Args: "/usr/sbin/crond -n"},
-		{
-			PID: 918, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 16840, RSSKB: 8920,
+		unixcmd.Proc{
+			PID: 892, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 7240, RSSKB: 3190, SHRKB: 2210, CPU: unixcmd.DaemonCPU(up, 95000, time.Second),
+			Cmd: "crond", Args: "/usr/sbin/crond -n",
+		},
+		unixcmd.Proc{
+			PID: 918, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 16840, RSSKB: 8920, SHRKB: 6180, CPU: unixcmd.DaemonCPU(up, 110000, 800*time.Millisecond),
 			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
-		{
-			PID: 940, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 148200, RSSKB: 22480,
+		unixcmd.Proc{
+			PID: 940, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 148200, RSSKB: 22480, SHRKB: 9420, CPU: unixcmd.DaemonCPU(up, 32000, 2*time.Second),
 			Cmd: "atuned", Args: "/usr/bin/atuned",
 		},
-		{
-			PID: 964, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 412800, RSSKB: 28460,
+		unixcmd.Proc{
+			PID: 964, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
+			VSZKB: 412800, RSSKB: 28460, SHRKB: 14200, CPU: unixcmd.DaemonCPU(up, 16000, 5*time.Second),
 			Cmd: "isulad", Args: "/usr/bin/isulad",
 		},
-	}
+	)
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
@@ -465,26 +478,22 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			stat = "Ss"
 		default:
 		}
+		cpu := d.CPU
+		if cpu <= 0 {
+			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2000, 2*time.Second)
+		}
 		rows = append(rows, unixcmd.Proc{
-			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, VSZKB: d.VSZKB, RSSKB: d.RSSKB, Cmd: d.Comm, Args: d.Args,
+			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, Start: d.Started,
+			VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: cpu, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, unixcmd.Proc{
 			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
-			VSZKB: 65536, RSSKB: 24576, Cmd: vp.Cmd, Args: vp.Args,
+			VSZKB: 65536, RSSKB: 24576, SHRKB: 4200, CPU: 120 * time.Millisecond, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
-	rows = append(rows,
-		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 918, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
-			VSZKB: 8640, RSSKB: 4210, Cmd: "bash", Args: "-bash",
-		},
-		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "R+", Start: time.Now(),
-			VSZKB: 7340, RSSKB: 3220, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
-		},
-	)
+	rows = append(rows, unixcmd.SessionProcs(p, 918, "sshd", 8640, 4210, 7340, 3220)...)
 	return rows
 }
 

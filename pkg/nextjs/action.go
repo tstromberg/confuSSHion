@@ -583,6 +583,7 @@ func splitOutput(out, marker string, n int) []string {
 // the commands it started, and the values node reports about itself.
 type evaluation struct {
 	a        *App
+	r        *http.Request
 	needs    map[string]string // node's own reads, as shell commands, and their output
 	src      string
 	stderr   string // stderr from the simulated command batch
@@ -603,7 +604,7 @@ type evaluation struct {
 func (a *App) evaluate(r *http.Request, run webapp.Runner, method, src, observation string, result func(*evaluation)) {
 	toks, nonCode := lexJS(src)
 	ev := &evaluation{
-		a: a, src: src, calls: nodeCallsFromTokens(src, toks),
+		a: a, r: r, src: src, calls: nodeCallsFromTokens(src, toks),
 		nonCode: nonCode, lexed: true, needs: map[string]string{}, dry: true,
 	}
 	ev.outs = make([]string, len(ev.calls))

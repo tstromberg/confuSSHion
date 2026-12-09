@@ -383,6 +383,21 @@ func (a *App) evalDokployProcs(r *http.Request, procs []string, inputs []map[str
 				outs[activeIdx[j]] = out
 			}
 		}
+	} else {
+		for i, proc := range procs {
+			switch proc {
+			case "settings.getConfigInPath", "settings.readTraefikFile", "settings.readTraefikConfig", "patch.readRepoFile":
+				for _, k := range []string{"path", "filePath", "traefikPath"} {
+					if v := strings.TrimSpace(mapString(inputs[i], k)); v != "" {
+						if data, err, ok := webapp.ReadFile(r, a.Account.Name, v); ok && err == nil {
+							outs[i] = string(data)
+						}
+						break
+					}
+				}
+			default:
+			}
+		}
 	}
 
 	user := a.defaultUser()

@@ -1216,7 +1216,7 @@ func (s *dclSession) cmdFetch(ctx context.Context, args []string, stdout, stderr
 		wprint(stderr, "%TCPIP-E-CONNECT, network unreachable\r\n")
 		return 1
 	}
-	resp, err := s.env.download(ctx, rawURL, "curl/8.4.0 (OpenVMS)")
+	resp, err := s.env.download(ctx, s.fsys, rawURL, "curl/8.4.0 (OpenVMS)")
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		wprintf(stderr, "%%TCPIP-E-CONNECT, %v\r\n", err)
 		return 1

@@ -2,8 +2,10 @@ package kestra
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -141,6 +143,37 @@ endpoints:
 		Name: "kestra", Description: "Kestra workflow orchestrator", User: owner, Group: group, Dir: a.Dir,
 		Exec: a.Java, Args: a.args(), LogFile: a.LogFile, Match: "kestra server", Init: a.Init,
 	}.Write(&f)
+	a.seedProc(&f)
+}
+
+func (a *App) seedProc(f *webapp.Files) {
+	if a.windows() || a.PID <= 0 {
+		return
+	}
+	if !f.Exists("/proc/1") && !f.Exists("/proc/version") {
+		return
+	}
+	u, g := a.Account.Name, a.Account.Group
+	dir := "/proc/" + strconv.Itoa(a.PID)
+	vars := []string{
+		"USER=" + u,
+		"LOGNAME=" + u,
+		"HOME=" + a.Dir,
+		"PWD=" + a.Dir,
+		"KESTRA_CONFIGURATION_PATH=" + a.join("application.yaml"),
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+	f.MTime = a.Started
+	f.Dir(dir, u, g, 0o555)
+	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.File(dir+"/cmdline", u, g, 0o444, strings.Join(strings.Fields(a.Java+" "+a.args()), "\x00")+"\x00")
+	f.File(dir+"/comm", u, g, 0o444, "java\n")
+	ids := func(n int) string { v := strconv.Itoa(n); return v + "\t" + v + "\t" + v + "\t" + v }
+	f.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\tjava\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+		"Pid:\t%d\nPPid:\t1\nTracerPid:\t0\nUid:\t%s\nGid:\t%s\nThreads:\t48\n",
+		a.PID, a.PID, ids(a.Account.UID), ids(a.Account.GID)))
+	f.Link(dir+"/cwd", a.Dir)
+	f.Link(dir+"/exe", a.Java)
 }
 
 // JavaCommand returns the persona's Java 21 launcher, which refuses to start

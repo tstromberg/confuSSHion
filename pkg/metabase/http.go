@@ -3,7 +3,6 @@ package metabase
 import (
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"path"
@@ -78,8 +77,10 @@ func isNonSPARoute(p string) bool {
 	return ext != "" && nonSPAExtensions[ext]
 }
 
-// geoJSON uses a closed set of canned responses. The URL is only a lookup
-// key, never opened as a file or handed to an HTTP client.
+// geoJSON models CVE-2021-41277 against the simulated OS VFS. file:// URLs
+// read from the active persona's base image and the visitor's per-IP overlay
+// under the Metabase service account's permissions; nothing touches the host
+// filesystem or makes outbound HTTP requests.
 func (a *App) geoJSON(r *http.Request, run webapp.Runner, tls bool) webapp.Response {
 	raw := r.URL.Query().Get("url")
 	if raw == "" {
@@ -87,18 +88,37 @@ func (a *App) geoJSON(r *http.Request, run webapp.Runner, tls bool) webapp.Respo
 	}
 	webapp.RecordSubmission(r, run, "metabase-geojson", a.User, "url="+raw[:min(len(raw), 2048)])
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "file" || u.Host != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "file" || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path == "" {
 		return jsonResponse(http.StatusBadRequest, `{"message":"Unable to load GeoJSON."}`, tls)
 	}
-	switch strings.TrimLeft(u.Path, "/") {
-	case "etc/passwd":
-		service := fmt.Sprintf("%s:x:%d:%d:%s:%s:%s\n", a.User, a.UID, a.GID, a.GECOS, a.Dir, a.Shell)
-		return textResponse(http.StatusOK, "root:x:0:0:root:/root:/bin/bash\n"+service, tls)
-	case "etc/hostname":
-		return textResponse(http.StatusOK, a.Hostname+"\n", tls)
-	default:
+	target := a.geoJSONPath(u.Path)
+	if target == "" {
+		return jsonResponse(http.StatusBadRequest, `{"message":"Unable to load GeoJSON."}`, tls)
+	}
+	data, readErr, ok := webapp.ReadFile(r, a.User, target)
+	if !ok || readErr != nil {
 		return jsonResponse(http.StatusNotFound, `{"message":"Unable to load GeoJSON."}`, tls)
 	}
+	return textResponse(http.StatusOK, string(data), tls)
+}
+
+// geoJSONPath resolves a file:// URL path to a simulated VFS path, remapping
+// /proc/self to Metabase's own PID on Unix personas and Windows drive paths
+// such as /C:/Windows/win.ini via webapp.VFSPath.
+func (a *App) geoJSONPath(rawPath string) string {
+	trimmed := strings.TrimLeft(rawPath, "/")
+	if trimmed == "" {
+		return ""
+	}
+	if a.windows() && len(trimmed) >= 2 && trimmed[1] == ':' {
+		return path.Clean("/" + webapp.VFSPath(trimmed))
+	}
+	p := path.Clean("/" + trimmed)
+	if !a.windows() && !a.vms() && a.PID > 0 && (p == "/proc/self" || strings.HasPrefix(p, "/proc/self/")) {
+		p = "/proc/" + strconv.Itoa(a.PID) + strings.TrimPrefix(p, "/proc/self")
+	}
+	return p
 }
 
 // record runs cmd through run, if the request came from outside.

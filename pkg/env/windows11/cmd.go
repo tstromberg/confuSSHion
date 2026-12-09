@@ -1800,7 +1800,7 @@ func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAge
 	if s.env.offline(rawURL) {
 		return errors.New("network unavailable")
 	}
-	resp, err := s.env.download(ctx, rawURL, userAgent)
+	resp, err := s.env.download(ctx, s.fsys, rawURL, userAgent)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		return err
 	}
@@ -1884,7 +1884,7 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 		wprint(stderr, "curl: (7) Failed to connect\r\n")
 		return 7
 	}
-	resp, err := s.env.download(ctx, rawURL, "curl/8.9.1")
+	resp, err := s.env.download(ctx, s.fsys, rawURL, "curl/8.9.1")
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		wprintf(stderr, "curl: (7) %v\r\n", err)
 		return 7

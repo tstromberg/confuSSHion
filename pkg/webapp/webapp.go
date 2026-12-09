@@ -12,17 +12,26 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // MaxBody is the most request body bytes an application is shown.
 const MaxBody = 64 << 10
+
+// MaxReadBytes caps how many bytes a web application reads from a simulated
+// VFS file in one HTTP response so large synthetic binaries cannot exhaust memory.
+const MaxReadBytes = 256 << 10
 
 // Response is an application's answer to one request. Header keys are sent
 // as written, so an application can match its real server's casing.
@@ -100,7 +109,72 @@ type (
 	observedRunnerKey     struct{}
 	artifactRecorderKey   struct{}
 	jsSimulatorKey        struct{}
+	fileReaderKey         struct{}
+	fileWriterKey         struct{}
 )
+
+// FileReader is an optional capability implemented by runners (such as
+// *holodeck.Holodeck) that read files from the visitor's simulated OS VFS
+// overlay as user. It never touches the host filesystem.
+type FileReader interface {
+	ReadOverlayFile(ctx context.Context, remoteAddr, user, vfsPath string) ([]byte, error)
+}
+
+// LimitedFileReader is an optional bounded variant of FileReader.
+type LimitedFileReader interface {
+	ReadOverlayFileLimit(ctx context.Context, remoteAddr, user, vfsPath string, maxBytes int64) ([]byte, error)
+}
+
+// FileWriter is an optional capability implemented by runners (such as
+// *holodeck.Holodeck) that write files into the visitor's simulated OS VFS
+// overlay as user. It never touches the host filesystem.
+type FileWriter interface {
+	WriteOverlayFile(ctx context.Context, remoteAddr, user, vfsPath string, data []byte, mode fs.FileMode) error
+}
+
+// InternalFileWriter writes simulated service state into the visitor's VFS
+// overlay without emitting duplicate malware sample captures.
+type InternalFileWriter interface {
+	WriteOverlayFileInternal(ctx context.Context, remoteAddr, user, vfsPath string, data []byte, mode fs.FileMode) error
+}
+
+// WithFileReader attaches a simulated-VFS file reader to r.
+func WithFileReader(r *http.Request, read func(user, p string) ([]byte, error)) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), fileReaderKey{}, read))
+}
+
+// ReadFile reads p from the simulated OS VFS as user, respecting the active
+// persona's base tree, the visitor's per-IP overlay, and Unix permissions.
+// The final return value is false when no VFS reader is attached to r.
+func ReadFile(r *http.Request, user, p string) ([]byte, error, bool) {
+	if r == nil {
+		return nil, nil, false
+	}
+	read, ok := r.Context().Value(fileReaderKey{}).(func(string, string) ([]byte, error))
+	if !ok || read == nil {
+		return nil, nil, false
+	}
+	data, err := read(user, p)
+	return data, err, true
+}
+
+// WithFileWriter attaches a simulated-VFS file writer to r.
+func WithFileWriter(r *http.Request, write func(user, p string, data []byte, mode fs.FileMode) error) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), fileWriterKey{}, write))
+}
+
+// WriteFile writes data to p inside the visitor's simulated OS VFS overlay as
+// user. The second return value is false when no VFS writer is attached to r.
+func WriteFile(r *http.Request, user, p string, data []byte, mode fs.FileMode) (error, bool) {
+	if r == nil {
+		return nil, false
+	}
+	write, ok := r.Context().Value(fileWriterKey{}).(func(string, string, []byte, fs.FileMode) error)
+	if !ok || write == nil {
+		return nil, false
+	}
+	return write(user, p, data, mode), true
+}
 
 // Artifact is decoded request evidence (such as a decompressed backdoor
 // script) stored alongside raw HTTP uploads for session logging and analysis.
@@ -250,13 +324,60 @@ func SiteAt(host Host, port int) (Site, bool) {
 // Local adapts app to requests made from inside the persona: nothing is
 // recorded or run.
 func Local(app App) http.Handler {
+	return LocalFS(app, nil)
+}
+
+// LocalFS adapts app to requests made from inside the persona against fsys:
+// nothing is recorded as an external intrusion, and simulated VFS reads and
+// writes see the caller's per-IP overlay under the web service's identity.
+func LocalFS(app App, fsys *vfs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		if r.Body != nil {
 			body, _ = io.ReadAll(io.LimitReader(r.Body, MaxBody)) //nolint:errcheck // a short body is answered as sent
 		}
+		if fsys != nil {
+			r = WithFileReader(r, func(user, p string) ([]byte, error) {
+				u, g := localIdentity(fsys, user)
+				view := &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: u, Group: g}
+				return view.ReadFileLimit(path.Clean("/"+VFSPath(p)), MaxReadBytes)
+			})
+			r = WithFileWriter(r, func(user, p string, data []byte, mode fs.FileMode) error {
+				u, g := localIdentity(fsys, user)
+				view := &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: u, Group: g, SkipSampleHooks: true}
+				return view.WriteFile(path.Clean("/"+VFSPath(p)), data, mode, false)
+			})
+		}
 		Write(w, r, app.Respond(r, body, nil))
 	})
+}
+
+// localIdentity resolves user's primary group from fsys's /etc/passwd and
+// /etc/group when available so local web requests enforce the same Unix
+// permissions as external Holodeck requests.
+func localIdentity(fsys *vfs.FS, user string) (name, group string) {
+	if user == "" {
+		user = fsys.User
+	}
+	if user == "" {
+		user = "www-data"
+	}
+	if user == fsys.User && fsys.Group != "" {
+		return user, fsys.Group
+	}
+	root := &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: "root", Group: "root", SkipSampleHooks: true}
+	if passwd, err := root.ReadFile("/etc/passwd"); err == nil {
+		grp, _ := root.ReadFile("/etc/group") //nolint:errcheck // group file is optional
+		for _, u := range env.ParsePasswdUsers(string(passwd), string(grp)) {
+			if u.Name == user {
+				if u.Group != "" {
+					return u.Name, u.Group
+				}
+				return u.Name, u.Name
+			}
+		}
+	}
+	return user, user
 }
 
 // Write sends resp, keeping its header keys as written. A key the

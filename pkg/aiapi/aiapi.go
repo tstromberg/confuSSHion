@@ -230,7 +230,7 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 		return mcpResult(rpc.ID, map[string]any{"tools": mcpTools})
 
 	case "tools/call":
-		return handleMCPToolCall(rpc.ID, rpc.Params, user, run)
+		return handleMCPToolCall(r, rpc.ID, rpc.Params, user, run)
 
 	case "resources/list":
 		if run != nil {
@@ -244,7 +244,7 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 		})
 
 	case "resources/read":
-		return handleMCPResourceRead(rpc.ID, rpc.Params, user, run)
+		return handleMCPResourceRead(r, rpc.ID, rpc.Params, user, run)
 
 	default:
 		if run != nil {
@@ -258,7 +258,7 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 	}
 }
 
-func handleMCPToolCall(id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
+func handleMCPToolCall(r *http.Request, id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
 	var params struct {
 		Arguments map[string]any `json:"arguments"`
 		Name      string         `json:"name"`
@@ -270,6 +270,15 @@ func handleMCPToolCall(id any, rawParams json.RawMessage, user string, run webap
 	if run != nil {
 		stdout, stderr := run("mcp-tool-call", user, cmd)
 		out = stdout + stderr
+	} else if params.Name == "read_file" {
+		for _, k := range []string{"path", "file", "filename"} {
+			if v, ok := params.Arguments[k].(string); ok && strings.TrimSpace(v) != "" {
+				if data, err, hasFS := webapp.ReadFile(r, user, strings.TrimSpace(v)); hasFS && err == nil {
+					out = string(data)
+				}
+				break
+			}
+		}
 	}
 	return mcpResult(id, map[string]any{
 		"content": []map[string]any{{"type": "text", "text": out}},
@@ -307,7 +316,7 @@ func mcpToolCommand(name string, args map[string]any) string {
 	return ""
 }
 
-func handleMCPResourceRead(id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
+func handleMCPResourceRead(r *http.Request, id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
 	var params struct {
 		URI string `json:"uri"`
 	}
@@ -322,6 +331,10 @@ func handleMCPResourceRead(id any, rawParams json.RawMessage, user string, run w
 	if run != nil {
 		stdout, stderr := run("mcp-tool-call", user, cmd)
 		out = stdout + stderr
+	} else if target != "" {
+		if data, err, hasFS := webapp.ReadFile(r, user, target); hasFS && err == nil {
+			out = string(data)
+		}
 	}
 	return mcpResult(id, map[string]any{
 		"contents": []map[string]any{{"uri": params.URI, "mimeType": "text/plain", "text": out}},

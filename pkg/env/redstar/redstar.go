@@ -512,7 +512,7 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 			"Port 22\nProtocol 2\nSyslogFacility AUTHPRIV\n"+
 			"PermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\n"+
 			"ChallengeResponseAuthentication no\nGSSAPIAuthentication no\nUsePAM yes\n"+
-			"X11Forwarding no\nBanner /etc/issue.net\nSubsystem sftp /usr/libexec/openssh/sftp-server\n", 0o600)
+			"X11Forwarding no\n#Banner none\nSubsystem sftp /usr/libexec/openssh/sftp-server\n", 0o600)
 	putIfMissing("/etc/sudoers",
 		"Defaults    requiretty\nDefaults    env_reset\n"+
 			"Defaults    secure_path = /sbin:/bin:/usr/sbin:/usr/bin\n"+
@@ -659,7 +659,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/1/comm", "init\n", 0o444)
 	putFile("/proc/self/cmdline", "bash\x00", 0o444)
 	putFile("/proc/self/status",
-		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t612\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
+		"Name:\tbash\nState:\tR (running)\nPid:\t1200\nPPid:\t1199\nTracerPid:\t0\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nThreads:\t1\n",
 		0o444)
 	putFile("/proc/self/cgroup", "1:cpu:/\n", 0o444)
 	putFile("/sys/class/dmi/id/sys_vendor", "LENOVO\n", 0o444)
@@ -695,7 +695,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*11.4), 0o444)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 11.4)
-	putFile("/proc/loadavg", "0.06 0.08 0.07 1/134 1192\n", 0o444)
+	putFile("/proc/loadavg", "0.06 0.08 0.07 1/97 1201\n", 0o444)
 	putFile("/proc/mounts", redstarProcMounts(), 0o444)
 	putFile("/proc/partitions", redstarProcPartitions(), 0o444)
 	putFile("/proc/swaps",
@@ -753,7 +753,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/bin/bash",
 		SelfPID:       1200,
-		SelfPPID:      612,
+		SelfPPID:      1199,
 		SelfCgroup:    "1:cpu:/",
 		LibcPath:      "/lib/libc-2.12.so",
 		Bits:          32,

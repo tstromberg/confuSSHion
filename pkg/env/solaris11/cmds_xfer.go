@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -62,6 +63,12 @@ func NewCurlCommand(cfg TransferConfig) shell.Command {
 // Get downloads rawURL, parsed as u, answering requests for this machine
 // itself through cfg.Sites rather than the network.
 func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua string) (*fetch.Response, error) {
+	return cfg.GetWithFS(ctx, nil, rawURL, u, ua)
+}
+
+// GetWithFS downloads rawURL, parsed as u, answering requests for this machine
+// through cfg.Sites with simulated VFS access backed by fsys.
+func (cfg TransferConfig) GetWithFS(ctx context.Context, fsys *vfs.FS, rawURL string, u *url.URL, ua string) (*fetch.Response, error) {
 	if !cfg.IsLocal(u.Hostname()) {
 		if cfg.Fetcher == nil {
 			return nil, fetch.ErrForbidden
@@ -90,7 +97,7 @@ func (cfg TransferConfig) Get(ctx context.Context, rawURL string, u *url.URL, ua
 	}
 	req.Header.Set("User-Agent", ua)
 	rec := httptest.NewRecorder()
-	webapp.Local(cfg.Sites[i].App).ServeHTTP(rec, req)
+	webapp.LocalFS(cfg.Sites[i].App, fsys).ServeHTTP(rec, req)
 	return &fetch.Response{
 		URL:    rawURL,
 		Status: strconv.Itoa(rec.Code) + " " + http.StatusText(rec.Code),
@@ -195,7 +202,7 @@ func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			continue
 		}
 		start := time.Now()
-		resp, err := cfg.Get(ctx, fullURL, parsed, opts.userAgent)
+		resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.quiet {
 				proc.Errorf("Connecting to %s... failed: Connection refused.", parsed.Hostname())
@@ -371,7 +378,7 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			continue
 		}
 		start := time.Now()
-		resp, err := cfg.Get(ctx, fullURL, parsed, opts.userAgent)
+		resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())

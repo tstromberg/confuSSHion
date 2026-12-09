@@ -1,8 +1,10 @@
 package unixcmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,17 +14,21 @@ import (
 
 // Proc is one row of a Linux process table.
 type Proc struct {
-	Start time.Time // zero means at boot
-	User  string
-	TTY   string // "?" for daemons
-	Stat  string // "Ss", "R+", ...
-	Cmd   string // comm, as top shows it
-	Args  string // full command line
-	CPU   time.Duration
-	PID   int
-	PPID  int
-	VSZKB int
-	RSSKB int
+	Start  time.Time // zero means at boot
+	User   string
+	TTY    string // "?" for daemons
+	Stat   string // "Ss", "R+", ...
+	PR     string // top priority ("20", "rt", "15", "0"); empty defaults to "20"
+	Cmd    string // comm, as top shows it
+	Args   string // full command line
+	CPU    time.Duration
+	CPUPct float64 // instantaneous %CPU for top; 0 defaults to a small value for R-state procs
+	PID    int
+	PPID   int
+	NI     int
+	VSZKB  int
+	RSSKB  int
+	SHRKB  int // shared memory in KiB; 0 falls back to a bounded default
 }
 
 // Procs lists the processes a session sees, its own shell included.
@@ -204,6 +210,7 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 				rows = append(rows, r)
 			}
 		}
+		slices.SortStableFunc(rows, func(a, b Proc) int { return cmp.Compare(a.PID, b.PID) })
 		if cols == nil {
 			// procps's own formats, as its format names define them.
 			var specs []string
@@ -269,11 +276,41 @@ func Top(h *Host, mem Memory, procs Procs) shell.Command {
 		if !TopTTY(p) {
 			return 1
 		}
-		rows := procs(p)
+		rows := slices.Clone(procs(p))
+		running, sleeping, stopped, zombie := 0, 0, 0, 0
+		for i := range rows {
+			st := "S"
+			if rows[i].Stat != "" {
+				st = rows[i].Stat[:1]
+			}
+			switch st {
+			case "R":
+				running++
+			case "T":
+				stopped++
+			case "Z":
+				zombie++
+			default:
+				sleeping++
+			}
+		}
+		if running == 0 && len(rows) > 0 {
+			running = 1
+			if sleeping > 0 {
+				sleeping--
+			}
+		}
+		slices.SortStableFunc(rows, func(a, b Proc) int {
+			if c := cmp.Compare(topCPUPct(h, &b), topCPUPct(h, &a)); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.PID, b.PID)
+		})
 		cache := mem.BuffersKB + mem.CachedKB
 		used := mem.TotalKB - mem.FreeKB - cache
 		p.Printf("top -%s\n", UptimeLine(h, Users(p)))
-		p.Printf("Tasks: %3d total,   1 running, %3d sleeping,   0 stopped,   0 zombie\n", len(rows), len(rows)-1)
+		p.Printf("Tasks: %3d total, %3d running, %3d sleeping, %3d stopped, %3d zombie\n",
+			len(rows), running, sleeping, stopped, zombie)
 		w := pidWidth(h, p)
 		if h.Style == LinuxLegacy {
 			p.Printf("Cpu(s):  0.3%%us,  0.1%%sy,  0.0%%ni, 99.6%%id,  0.0%%wa,  0.0%%hi,  0.0%%si,  0.0%%st\n")
@@ -284,10 +321,15 @@ func Top(h *Host, mem Memory, procs Procs) shell.Command {
 			p.Printf("%*s USER      PR  NI  VIRT  RES  SHR S %%CPU %%MEM    TIME+  COMMAND\n", w, "PID")
 			for i := range rows {
 				r := &rows[i]
-				p.Printf("%*d %-9s 20   0 %5s %4s %4s %s %4.1f %4.1f %9s %s\n", w, r.PID, psUser(r.User),
-					topKB(r.VSZKB, 5), topKB(r.RSSKB, 4), topKB(r.RSSKB/2, 4), r.Stat[:1],
-					0.0, float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
+				st := "S"
+				if r.Stat != "" {
+					st = r.Stat[:1]
+				}
+				p.Printf("%*d %-8s %3s %3d %5s %4s %4s %s %4.1f %4.1f %9s %s\n", w, r.PID, psUser(r.User),
+					topPR(r), r.NI, topKB(r.VSZKB, 5), topKB(r.RSSKB, 4), topKB(topSHR(r), 4), st,
+					topCPUPct(h, r), float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
 			}
+			p.Printf("\n")
 			return 0
 		}
 		mib := func(kb int) float64 { return float64(kb) / 1024 }
@@ -299,11 +341,208 @@ func Top(h *Host, mem Memory, procs Procs) shell.Command {
 		p.Printf("%*s USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n", w, "PID")
 		for i := range rows {
 			r := &rows[i]
-			p.Printf("%*d %-9s 20   0 %7d %6d %6d %s   0.0 %5.1f %9s %s\n", w, r.PID, psUser(r.User),
-				r.VSZKB, r.RSSKB, r.RSSKB/2, r.Stat[:1], float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
+			st := "S"
+			if r.Stat != "" {
+				st = r.Stat[:1]
+			}
+			p.Printf("%*d %-8s %3s %3d %7d %6d %6d %s %5.1f %5.1f %9s %s\n", w, r.PID, psUser(r.User),
+				topPR(r), r.NI, r.VSZKB, r.RSSKB, topSHR(r), st,
+				topCPUPct(h, r), float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
 		}
+		p.Printf("\n")
 		return 0
 	}
+}
+
+func topPR(r *Proc) string {
+	if r.PR != "" {
+		return r.PR
+	}
+	if r.NI != 0 {
+		return strconv.Itoa(20 + r.NI)
+	}
+	return "20"
+}
+
+func topSHR(r *Proc) int {
+	if r.RSSKB <= 0 {
+		return 0
+	}
+	if r.SHRKB > 0 {
+		return min(r.SHRKB, r.RSSKB)
+	}
+	shr := r.RSSKB / 2
+	if r.RSSKB > 16384 && shr > 24576 {
+		return 24576
+	}
+	return shr
+}
+
+func topCPUPct(h *Host, r *Proc) float64 {
+	if r.CPUPct > 0 {
+		return r.CPUPct
+	}
+	if len(r.Stat) > 0 && r.Stat[0] == 'R' {
+		if h.Style == LinuxLegacy {
+			return 0.3
+		}
+		return 0.6
+	}
+	return 0.0
+}
+
+// SessionProcs returns the active SSH session's sshd child, its shell (omitted
+// when bash -c exec-replaces itself for a single simple command), and the
+// running command p.
+func SessionProcs(p *shell.Proc, sshdPID int, sshdComm string, bashVSZ, bashRSS, cmdVSZ, cmdRSS int) []Proc {
+	if sshdComm == "" {
+		sshdComm = "sshd"
+	}
+	user := p.Sh.FS.User
+	tty := SessionTTY(p)
+	sessPID := max(p.Sh.PID-1, sshdPID+1)
+	sshdArg := fmt.Sprintf("%s: %s@notty", sshdComm, user)
+	if tty != "?" {
+		sshdArg = fmt.Sprintf("%s: %s@%s", sshdComm, user, tty)
+	}
+	sshdRow := Proc{
+		PID: sessPID, PPID: sshdPID, User: user, TTY: "?", Stat: "Ss", Start: p.Sh.Login,
+		VSZKB: max(bashVSZ+4200, 18400), RSSKB: max(bashRSS+1400, 3200), SHRKB: 2480,
+		CPU: 20 * time.Millisecond, Cmd: sshdComm, Args: sshdArg,
+	}
+	cmdName := "sh"
+	if p.Path != "" {
+		if base := p.Path[strings.LastIndexByte(p.Path, '/')+1:]; base != "" {
+			cmdName = base
+		}
+	}
+	cmdArgs := strings.Join(p.Args, " ")
+	if p.ExecReplaced() {
+		return []Proc{
+			sshdRow,
+			{
+				PID: p.PID, PPID: sessPID, User: user, TTY: tty, Stat: "R+", Start: time.Now(),
+				VSZKB: cmdVSZ, RSSKB: cmdRSS, SHRKB: min(cmdRSS*3/4, 2100),
+				CPU: 20 * time.Millisecond, Cmd: cmdName, Args: cmdArgs,
+			},
+		}
+	}
+	bashArgs := "-bash"
+	if tty == "?" {
+		if raw := p.CommandString(); raw != "" {
+			bashArgs = "bash -c " + raw
+		}
+	}
+	return []Proc{
+		sshdRow,
+		{
+			PID: p.Sh.PID, PPID: sessPID, User: user, TTY: tty, Stat: "Ss", Start: p.Sh.Login,
+			VSZKB: bashVSZ, RSSKB: bashRSS, SHRKB: min(bashRSS*3/4, 1520),
+			CPU: 10 * time.Millisecond, Cmd: "bash", Args: bashArgs,
+		},
+		{
+			PID: p.PID, PPID: p.Sh.PID, User: user, TTY: tty, Stat: "R+", Start: time.Now(),
+			VSZKB: cmdVSZ, RSSKB: cmdRSS, SHRKB: min(cmdRSS*3/4, 2100),
+			CPU: 20 * time.Millisecond, Cmd: cmdName, Args: cmdArgs,
+		},
+	}
+}
+
+// DaemonCPU computes a realistic cumulative CPU time for a daemon running
+// since boot (uptime up), scaling down by div with a minimum floor.
+func DaemonCPU(up time.Duration, div int64, floor time.Duration) time.Duration {
+	if up <= 0 || div <= 0 {
+		return floor
+	}
+	return max(up/time.Duration(div), floor)
+}
+
+// LinuxKernelThreads returns authentic Linux kernel threads (PID 2..N,
+// VIRT/RES/SHR = 0, bracketed argv) for the host's CPU count and kernel era.
+func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
+	cpus = clamp(cpus, 1, 16)
+	var rows []Proc
+	pid := 2
+	add := func(ppid int, pr string, ni int, stat, name string, cpu time.Duration) {
+		rows = append(rows, Proc{
+			PID: pid, PPID: ppid, User: "root", TTY: "?", Stat: stat, PR: pr, NI: ni,
+			Cmd: name, Args: "[" + name + "]", CPU: cpu,
+		})
+		pid++
+	}
+	add(0, "20", 0, "S", "kthreadd", DaemonCPU(up, 250000, 40*time.Millisecond))
+	if legacy {
+		// Linux 2.6.32 / EL6 kernel thread layout.
+		for i := range cpus {
+			add(2, "rt", 0, "S", fmt.Sprintf("migration/%d", i), DaemonCPU(up, 300000+int64(i)*12000, 30*time.Millisecond))
+			add(2, "20", 0, "S", fmt.Sprintf("ksoftirqd/%d", i), DaemonCPU(up, 42000+int64(i)*3500, 400*time.Millisecond))
+			add(2, "rt", 0, "S", fmt.Sprintf("watchdog/%d", i), DaemonCPU(up, 190000+int64(i)*8000, 120*time.Millisecond))
+			add(2, "20", 0, "S", fmt.Sprintf("events/%d", i), DaemonCPU(up, 55000+int64(i)*4000, 300*time.Millisecond))
+		}
+		for _, kt := range []struct {
+			pr, stat, name string
+			ni             int
+			div            int64
+		}{
+			{"20", "S", "khelper", 0, 900000},
+			{"20", "S", "netns", 0, 950000},
+			{"20", "S", "async/mgr", 0, 950000},
+			{"20", "S", "pm", 0, 950000},
+			{"20", "S", "sync_supers", 0, 180000},
+			{"20", "S", "bdi-default", 0, 220000},
+			{"15", "S<", "kintegrityd/0", -5, 950000},
+			{"15", "S<", "kblockd/0", -5, 160000},
+			{"20", "S", "kacpid", 0, 950000},
+			{"20", "S", "kacpi_notify", 0, 950000},
+			{"20", "S", "ata_aux", 0, 950000},
+			{"20", "S", "ksuspend_usbd", 0, 950000},
+			{"20", "S", "khubd", 0, 600000},
+			{"20", "S", "kseriod", 0, 950000},
+			{"20", "S", "kswapd0", 0, 95000},
+			{"20", "S", "ksmd", 0, 320000},
+			{"20", "S", "aio/0", 0, 850000},
+			{"20", "S", "crypto/0", 0, 850000},
+			{"15", "S<", "kdmflush", -5, 240000},
+			{"20", "S", "jbd2/dm-0-8", 0, 48000},
+			{"20", "S", "ext4-dio-unwrit", 0, 720000},
+			{"20", "S", "jbd2/sda1-8", 0, 520000},
+			{"20", "S", "kauditd", 0, 110000},
+			{"20", "S", "flush-253:0", 0, 74000},
+		} {
+			add(2, kt.pr, kt.ni, kt.stat, kt.name, DaemonCPU(up, kt.div, 10*time.Millisecond))
+		}
+		return rows
+	}
+	// Modern Linux (5.x/6.x/7.x) kernel thread layout.
+	add(2, "0", -20, "I<", "rcu_gp", 0)
+	add(2, "0", -20, "I<", "rcu_par_gp", 0)
+	add(2, "0", -20, "I<", "slub_flushwq", 0)
+	add(2, "0", -20, "I<", "netns", 0)
+	add(2, "0", -20, "I<", "kworker/0:0H", DaemonCPU(up, 280000, 20*time.Millisecond))
+	add(2, "0", -20, "I<", "mm_percpu_wq", 0)
+	add(2, "20", 0, "I", "rcu_preempt", DaemonCPU(up, 19000, 2*time.Second))
+	for i := range min(cpus, 8) {
+		add(2, "rt", 0, "S", fmt.Sprintf("migration/%d", i), DaemonCPU(up, 180000+int64(i)*9000, 60*time.Millisecond))
+		add(2, "20", 0, "S", fmt.Sprintf("ksoftirqd/%d", i), DaemonCPU(up, 42000+int64(i)*3000, 400*time.Millisecond))
+		add(2, "20", 0, "S", fmt.Sprintf("cpuhp/%d", i), 0)
+	}
+	add(2, "20", 0, "S", "kdevtmpfs", DaemonCPU(up, 600000, 10*time.Millisecond))
+	add(2, "20", 0, "S", "kauditd", DaemonCPU(up, 140000, 80*time.Millisecond))
+	add(2, "20", 0, "S", "khungtaskd", DaemonCPU(up, 320000, 30*time.Millisecond))
+	add(2, "20", 0, "S", "kswapd0", DaemonCPU(up, 95000, 180*time.Millisecond))
+	add(2, "20", 0, "S", "jbd2/sda2-8", DaemonCPU(up, 62000, 220*time.Millisecond))
+	add(2, "20", 0, "I", "kworker/u16:2", DaemonCPU(up, 88000, 140*time.Millisecond))
+	return rows
+}
+
+func clamp(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
 }
 
 // topTime formats CPU time as top's TIME+ column: minutes:seconds.hundredths.
@@ -319,6 +558,10 @@ func topKB(kb, width int) string {
 		return s
 	}
 	if s = strconv.Itoa(kb/1024) + "m"; len(s) <= width {
+		return s
+	}
+	gb := float64(kb) / (1024 * 1024)
+	if s = fmt.Sprintf("%.1fg", gb); len(s) <= width {
 		return s
 	}
 	return strconv.Itoa(kb/(1024*1024)) + "g"

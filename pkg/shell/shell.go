@@ -103,6 +103,22 @@ func (p *Proc) Terminal() bool {
 	return p.Sh.TTY != nil && p.Stdout == p.Sh.Stdout
 }
 
+// ExecReplaced reports whether a non-interactive shell (-c) exec-optimized
+// itself away to run this single simple command directly, as bash does for
+// `ssh host 'LC_ALL=C top -bn1'`.
+func (p *Proc) ExecReplaced() bool {
+	return p.Sh != nil && p.Sh.execReplaced && p.Sh.depth == 0
+}
+
+// CommandString returns the raw command string passed to RunCommand, or "" for
+// interactive sessions.
+func (p *Proc) CommandString() string {
+	if p.Sh == nil {
+		return ""
+	}
+	return p.Sh.cmdLine
+}
+
 // Subshell returns a new shell process started by the program, reading
 // stdin and writing stdout and stderr, as nc -e starts one. Commands run
 // in it keep their state, such as the directory, between calls.
@@ -225,9 +241,11 @@ type Shell struct {
 	brk      int // enclosing loops still to break out of
 	cont     int // enclosing loops still to continue
 
-	interactive bool // reading commands from a terminal, so bash omits line numbers
-	cmdString   bool // running a -c command string
-	atPrompt    bool // the interactive shell itself, not a subshell of it
+	interactive  bool   // reading commands from a terminal, so bash omits line numbers
+	cmdString    bool   // running a -c command string
+	cmdLine      string // raw command string passed to RunCommand
+	execReplaced bool   // single simple command under -c; bash exec-replaces itself
+	atPrompt     bool   // the interactive shell itself, not a subshell of it
 	Exited      bool
 	ret         bool
 }
@@ -483,11 +501,14 @@ func (s *Shell) RunStream(ctx context.Context, r io.Reader, prompt func(*Shell) 
 func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 	s.TTY = nil
 	s.interactive = false
+	s.cmdLine = cmd
+	s.execReplaced = false
 	s.startCmdString()
 	if s.OnCommandStart != nil {
 		s.OnCommandStart(cmd)
 	}
 	s.Run(ctx, cmd)
+	s.execReplaced = false
 	return s.Status
 }
 
@@ -647,7 +668,29 @@ func (s *Shell) eval(ctx context.Context, src string, f fds) {
 		s.syntaxError(f, src, err)
 		return
 	}
+	prevExec := s.execReplaced
+	if s.cmdString && !s.interactive && s.depth == 0 && isSimpleExecStmt(file.Stmts) {
+		s.execReplaced = true
+	} else {
+		s.execReplaced = false
+	}
 	s.stmts(ctx, file.Stmts, f)
+	s.execReplaced = prevExec
+}
+
+// isSimpleExecStmt reports whether stmts is a single simple command with no
+// redirections or backgrounding, which bash -c runs via direct exec(2) rather
+// than forking a child while keeping bash alive.
+func isSimpleExecStmt(stmts []*syntax.Stmt) bool {
+	if len(stmts) != 1 {
+		return false
+	}
+	st := stmts[0]
+	if st.Background || st.Negated || len(st.Redirs) > 0 {
+		return false
+	}
+	call, ok := st.Cmd.(*syntax.CallExpr)
+	return ok && len(call.Args) > 0
 }
 
 // parse parses src as a bash script (which also covers ksh93 / POSIX syntax).

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // This file reads the report a payload assembles in a variable, as
@@ -685,17 +687,34 @@ func encode(how, s string) string {
 }
 
 // read returns the contents of the file node would read at p, relative to
-// its working directory, or "" when there is none. The shell reads it, in
-// the request's one command line, so a first, dry, evaluation lists what
-// is needed.
+// its working directory, or "" when there is none. On Unix external requests
+// the shell reads it in the request's one command line; on Windows or local
+// requests it reads directly from the simulated VFS.
 func (ev *evaluation) read(p string) string {
-	if p == "" || ev.a.windows() || strings.ContainsAny(p, "\x00\n") {
+	if p == "" || strings.ContainsAny(p, "\x00\n") {
+		return ""
+	}
+	if ev.a.windows() {
+		target := p
+		if len(target) < 2 || target[1] != ':' {
+			target = ev.a.join(target)
+		}
+		if data, err, ok := webapp.ReadFile(ev.r, ev.a.Account.Name, webapp.VFSPath(target)); ok && err == nil {
+			return string(data)
+		}
 		return ""
 	}
 	if !path.IsAbs(p) {
 		p = path.Join(ev.a.Dir, p)
 	}
-	return ev.need("cat -- " + shellQuote(path.Clean(p)) + " 2>/dev/null")
+	cleaned := path.Clean(p)
+	out := ev.need("cat -- " + shellQuote(cleaned) + " 2>/dev/null")
+	if out == "" && !ev.dry {
+		if data, err, ok := webapp.ReadFile(ev.r, ev.a.Account.Name, cleaned); ok && err == nil {
+			return string(data)
+		}
+	}
+	return out
 }
 
 // need returns the output of a command node's own work stands for, such

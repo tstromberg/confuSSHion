@@ -40,7 +40,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	case a.CloudMetadata && r.Method == http.MethodGet && isMetadataUpgrade(r, p):
 		return a.metadataFixture(r, p, run)
 	case get && isPortalFlight(r, p):
-		return a.portalFlight(p)
+		return a.portalFlight(r, p)
 	case get && strings.HasPrefix(p, "/_next/static/"):
 		return a.static(p)
 	case get && p == "/favicon.ico":

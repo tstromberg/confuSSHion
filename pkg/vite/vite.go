@@ -119,8 +119,14 @@ func (a *App) fs(r *http.Request, name string, run webapp.Runner) webapp.Respons
 	if name == "/proc/self" || strings.HasPrefix(name, "/proc/self/") {
 		name = "/proc/" + strconv.Itoa(a.PID) + strings.TrimPrefix(name, "/proc/self")
 	}
+	if run == nil {
+		if data, err, ok := webapp.ReadFile(r, a.Account.Name, name); ok && err == nil {
+			return a.reply(http.StatusOK, "text/javascript", "export default "+jsString(string(data)))
+		}
+		return a.reply(http.StatusNotFound, "", "")
+	}
 	res := webapp.RunResult(r, run, "vite-fs", a.Account.Name, "cat -- "+shellQuote(name))
-	if run == nil || res.ExitCode != 0 || res.Stderr != "" {
+	if res.ExitCode != 0 || res.Stderr != "" {
 		return a.reply(http.StatusNotFound, "", "")
 	}
 	return a.reply(http.StatusOK, "text/javascript", "export default "+jsString(res.Stdout))

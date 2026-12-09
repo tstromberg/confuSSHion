@@ -919,9 +919,13 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 		},
 		ServerConfigCallback: func(ctx ssh.Context) *gossh.ServerConfig {
 			cur, signers := sshState.snapshot()
-			cfg := solarisSSHConfig(ctx, cur != nil && cur.Info().UseLegacySunSSH)
-			if cur != nil && cur.Info().SSHBanner != "" {
-				cfg.ServerVersion = cur.Info().SSHBanner
+			var info env.Info
+			if cur != nil {
+				info = cur.Info()
+			}
+			cfg := personaSSHConfig(ctx, info)
+			if info.SSHBanner != "" {
+				cfg.ServerVersion = info.SSHBanner
 			}
 			for _, s := range signers {
 				cfg.AddHostKey(s)
@@ -963,8 +967,8 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 		},
 	}
 	persona := sshState.current()
-	legacySunSSH := persona != nil && persona.Info().UseLegacySunSSH
-	hostKeys, err := loadOrCreateHostKeys(hostKeyPath, legacySunSSH)
+	legacyKeys := persona != nil && useLegacyHostKeys(persona.Info())
+	hostKeys, err := loadOrCreateHostKeys(hostKeyPath, legacyKeys)
 	if err != nil {
 		return nil, err
 	}

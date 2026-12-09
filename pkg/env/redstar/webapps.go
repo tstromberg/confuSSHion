@@ -151,6 +151,12 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds[0].VSZKB = 184_200
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/httpd"
+		// 32-bit i686 EL6 prefork httpd workers inherit the parent's ~184 MB
+		// address space rather than a 64-bit 2 GiB worker MPM arena.
+		if i > 0 {
+			ds[i].VSZKB = 188_400 + i*1024
+			ds[i].RSSKB = 9_240 + i*312
+		}
 	}
 	ds = slices.Concat(ds, e.pg.RPMDaemons(), []webapp.Daemon{e.mb.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })

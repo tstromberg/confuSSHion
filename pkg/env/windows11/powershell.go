@@ -200,7 +200,7 @@ func (s *cmdSession) psDownloadString(ctx context.Context, rawURL string, execBo
 		_, _ = io.WriteString(stderr, "Exception calling \"DownloadString\": network unavailable\r\n") //nolint:errcheck // best-effort
 		return 1
 	}
-	resp, err := s.env.download(ctx, rawURL, "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26300")
+	resp, err := s.env.download(ctx, s.fsys, rawURL, "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26300")
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		_, _ = fmt.Fprintf(stderr, "Exception calling \"DownloadString\": %v\r\n", err) //nolint:errcheck // best-effort
 		return 1
@@ -264,7 +264,7 @@ func (s *cmdSession) psInvokeWebRequest(ctx context.Context, args []string, stdo
 		_, _ = io.WriteString(stderr, "Invoke-WebRequest : Unable to connect to the remote server\r\n") //nolint:errcheck // best-effort
 		return 1
 	}
-	resp, err := s.env.download(ctx, rawURL, ua)
+	resp, err := s.env.download(ctx, s.fsys, rawURL, ua)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		_, _ = fmt.Fprintf(stderr, "Invoke-WebRequest : %v\r\n", err) //nolint:errcheck // best-effort
 		return 1

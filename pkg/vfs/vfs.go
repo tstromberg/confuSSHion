@@ -450,7 +450,14 @@ type readResult struct {
 
 // ReadFile returns the content of the file at p. The caller must not modify it.
 func (f *FS) ReadFile(p string) ([]byte, error) {
-	res, err := f.readFile(p)
+	return f.ReadFileLimit(p, 0)
+}
+
+// ReadFileLimit returns at most maxBytes of the file at p (or the entire file
+// when maxBytes <= 0). Synthetic large files read only up to maxBytes so
+// callers such as web handlers cannot trigger oversized allocations.
+func (f *FS) ReadFileLimit(p string, maxBytes int64) ([]byte, error) {
+	res, err := f.readFile(p, maxBytes)
 	hook := res.onRead
 	if f.OnSampleRead != nil {
 		hook = f.OnSampleRead
@@ -461,7 +468,7 @@ func (f *FS) ReadFile(p string) ([]byte, error) {
 	return res.data, err
 }
 
-func (f *FS) readFile(p string) (readResult, error) {
+func (f *FS) readFile(p string, maxBytes int64) (readResult, error) {
 	f.Over.mu.RLock()
 	defer f.Over.mu.RUnlock()
 	rp, n, err := f.walk(p, true)
@@ -473,7 +480,7 @@ func (f *FS) readFile(p string) (readResult, error) {
 	case !f.can(n, 4):
 		return readResult{}, ErrPerm
 	}
-	data, err := content(n)
+	data, err := contentLimit(n, maxBytes)
 	if err != nil {
 		return readResult{}, err
 	}
@@ -864,13 +871,29 @@ func (f *FS) mayUnlink(p string, n *Node) bool {
 
 // content returns the bytes of the file n.
 func content(n *Node) ([]byte, error) {
+	return contentLimit(n, 0)
+}
+
+// contentLimit returns up to maxBytes of n (or all bytes when maxBytes <= 0).
+func contentLimit(n *Node, maxBytes int64) ([]byte, error) {
 	if n.Gen != nil {
-		return n.Gen(), nil
+		data := n.Gen()
+		if maxBytes > 0 && int64(len(data)) > maxBytes {
+			return data[:maxBytes], nil
+		}
+		return data, nil
 	}
 	if n.Source == nil || !n.Mode.IsRegular() {
+		if maxBytes > 0 && int64(len(n.Data)) > maxBytes {
+			return n.Data[:maxBytes], nil
+		}
 		return n.Data, nil
 	}
-	data := make([]byte, n.Size)
+	size := n.Size
+	if maxBytes > 0 && size > maxBytes {
+		size = maxBytes
+	}
+	data := make([]byte, size)
 	if _, err := n.Source.ReadAt(data, 0); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("read base file: %w", err)
 	}

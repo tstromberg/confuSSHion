@@ -115,6 +115,59 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 		Exec: exec, Args: args, EnvFile: a.join(".env.production"), LogFile: a.LogFile, Match: "next-server",
 		Init: a.Init,
 	}.Write(&f)
+	a.seedCloudMetadata(&f)
+	a.seedProc(&f)
+}
+
+func (a *App) seedCloudMetadata(f *webapp.Files) {
+	if !a.CloudMetadata || a.windows() {
+		return
+	}
+	if !f.Exists(cloudUserDataPath) {
+		userData := "#cloud-config\npreserve_hostname: true\n"
+		if a.Hostname != "" {
+			userData += "hostname: " + a.Hostname + "\n"
+		}
+		f.File(cloudUserDataPath, f.Owner, f.Group, 0o644, userData)
+	}
+	if !f.Exists(cloudIAMRolePath) {
+		f.File(cloudIAMRolePath, f.Owner, f.Group, 0o644, metadataRole+"\n")
+	}
+}
+
+func (a *App) seedProc(f *webapp.Files) {
+	if a.windows() || a.PID <= 0 {
+		return
+	}
+	if !f.Exists("/proc/1") && !f.Exists("/proc/version") {
+		return
+	}
+	u, g := a.Account.Name, a.Account.Group
+	dir := "/proc/" + strconv.Itoa(a.PID)
+	vars := []string{
+		"USER=" + u,
+		"LOGNAME=" + u,
+		"HOME=" + a.Dir,
+		"PWD=" + a.Dir,
+		"NODE_ENV=production",
+		"PORT=" + strconv.Itoa(Port),
+		"DATABASE_URL=postgresql://" + a.Name + ":" + a.hash("db")[:20] + "@127.0.0.1:5432/" + a.Name,
+		"SESSION_SECRET=" + a.hash("session")[:48],
+		"SMTP_HOST=127.0.0.1",
+		"SMTP_PORT=25",
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	}
+	f.MTime = a.Started
+	f.Dir(dir, u, g, 0o555)
+	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
+	f.File(dir+"/cmdline", u, g, 0o444, a.Node+"\x00"+a.join("node_modules", "next", "dist", "bin", "next")+"\x00start\x00-p\x00"+strconv.Itoa(Port)+"\x00")
+	f.File(dir+"/comm", u, g, 0o444, "next-server\n")
+	ids := func(n int) string { v := strconv.Itoa(n); return v + "\t" + v + "\t" + v + "\t" + v }
+	f.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\tnext-server\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+		"Pid:\t%d\nPPid:\t1\nTracerPid:\t0\nUid:\t%s\nGid:\t%s\nThreads:\t11\n",
+		a.PID, a.PID, ids(a.Account.UID), ids(a.Account.GID)))
+	f.Link(dir+"/cwd", a.Dir)
+	f.Link(dir+"/exe", a.Node)
 }
 
 // NodeCommand returns the simulated node executable. It models a small set

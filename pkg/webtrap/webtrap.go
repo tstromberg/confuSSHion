@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"net"
@@ -214,6 +215,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		record(method, user, "", submitted, false)
 	})
 	r = s.attachArtifactAndJSHooks(ctx, r, &artifacts, &tripped, &sessionSID)
+	r = s.attachVFSHooks(ctx, r)
 	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
 		resp = hnap
 	} else if readErr != nil {
@@ -351,6 +353,30 @@ func (s *Server) attachArtifactAndJSHooks(
 		}
 		return sim.SimulateJS(simCtx, req)
 	})
+}
+
+// attachVFSHooks wires simulated per-IP VFS read and write access onto r so
+// every web application sees the active persona's base tree and visitor overlay.
+func (s *Server) attachVFSHooks(ctx context.Context, r *http.Request) *http.Request {
+	if lim, ok := s.Runner.(webapp.LimitedFileReader); ok {
+		r = webapp.WithFileReader(r, func(user, p string) ([]byte, error) {
+			return lim.ReadOverlayFileLimit(ctx, r.RemoteAddr, user, p, webapp.MaxReadBytes)
+		})
+	} else if reader, ok := s.Runner.(webapp.FileReader); ok {
+		r = webapp.WithFileReader(r, func(user, p string) ([]byte, error) {
+			return reader.ReadOverlayFile(ctx, r.RemoteAddr, user, p)
+		})
+	}
+	if writer, ok := s.Runner.(webapp.InternalFileWriter); ok {
+		r = webapp.WithFileWriter(r, func(user, p string, data []byte, mode fs.FileMode) error {
+			return writer.WriteOverlayFileInternal(ctx, r.RemoteAddr, user, p, data, mode)
+		})
+	} else if writer, ok := s.Runner.(webapp.FileWriter); ok {
+		r = webapp.WithFileWriter(r, func(user, p string, data []byte, mode fs.FileMode) error {
+			return writer.WriteOverlayFile(ctx, r.RemoteAddr, user, p, data, mode)
+		})
+	}
+	return r
 }
 
 // recordWithoutCmd reports whether method represents an active intrusion step

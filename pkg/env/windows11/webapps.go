@@ -220,13 +220,13 @@ func (e *Env) transfer() solaris11.TransferConfig {
 }
 
 // download fetches rawURL, answering requests for this machine from its
-// own web applications rather than the network.
-func (e *Env) download(ctx context.Context, rawURL, userAgent string) (*fetch.Response, error) {
+// own web applications (against fsys) rather than the network.
+func (e *Env) download(ctx context.Context, fsys *vfs.FS, rawURL, userAgent string) (*fetch.Response, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	return e.transfer().Get(ctx, rawURL, u, userAgent)
+	return e.transfer().GetWithFS(ctx, fsys, rawURL, u, userAgent)
 }
 
 // offline reports whether rawURL cannot be fetched: there is no network and
