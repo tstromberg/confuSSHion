@@ -158,6 +158,21 @@ func TestRespond(t *testing.T) {
 		t.Errorf("setup validation = %d, calls %v", resp.Status, calls)
 	}
 
+	for _, tc := range []struct {
+		name, body, wantBody string
+	}{
+		{"invalid token with extra field", `{"token":"x","password":"Password@123","user-id":{"select":{"raw":"1"}}}`, `"Invalid reset token"`},
+		{"missing token", `{"password":"Password@123"}`, `"token"`},
+		{"missing password", `{"token":"x"}`, `"password"`},
+		{"malformed json", `{bad`, `Malformed JSON`},
+	} {
+		resp, calls := get(t, a, http.MethodPost, "/api/session/reset_password", tc.body)
+		want := []call{{"metabase-reset-password", "metabase", ""}}
+		if resp.Status != http.StatusBadRequest || !strings.Contains(string(resp.Body), tc.wantBody) || !slices.Equal(calls, want) {
+			t.Errorf("reset_password(%s) = %d %q calls=%v", tc.name, resp.Status, resp.Body, calls)
+		}
+	}
+
 	// Requests from inside the persona get the same answers and record nothing.
 	rec := httptest.NewRecorder()
 	webapp.Local(a).ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/", http.NoBody))

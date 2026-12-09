@@ -31,6 +31,9 @@ func TestRespond(t *testing.T) {
 		{http.MethodPost, eval, `<?php eval(base64_decode('ZWNobyAiaGkiOw=='));`, "hi", []string{rec}},
 		{http.MethodGet, "/wp-login.php", "", `name="pwd"`, nil},
 		{http.MethodPost, "/wp-login.php", "log=<admin>&pwd=x", "&lt;admin&gt;", []string{"wordpress-login <admin> "}},
+		{http.MethodPost, "/hello.world?%ADd+allow_url_include%3d1+%ADd+auto_prepend_file%3dphp://input", `<?php shell_exec(base64_decode("dG91Y2ggL3RtcC94")); echo(md5("Hello CVE-2024-4577")); ?>`, "d5c6a2deb8ac3d4e74d79d582b9f3898", []string{"php-cgi-inject www touch /tmp/x"}},
+		{http.MethodPost, "/index.php?%25ADd+allow_url_include%3D1+%25ADd+auto_prepend_file%3Dphp://input", `<?php echo(md5("Hello CVE-2024-4577")); ?>`, "d5c6a2deb8ac3d4e74d79d582b9f3898", []string{"php-cgi-inject www "}},
+		{http.MethodPost, "/index.php?-d+allow_url_include%3don+-d+auto_prepend_file%3dphp%3a//input", `<?php system('id'); ?>`, "[out]", []string{"php-cgi-inject www id"}},
 	} {
 		ran = nil
 		r := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
@@ -39,7 +42,13 @@ func TestRespond(t *testing.T) {
 			t.Errorf("%s %s %q = %v %.200q, ran %q", tt.method, tt.path, tt.body, ok, w.Body, ran)
 		}
 	}
-	if _, ok := Respond(httptest.NewRequest(http.MethodGet, "/.env", http.NoBody), nil, "www", run); ok {
-		t.Error("answered /.env")
+	for _, miss := range []struct{ method, target, body string }{
+		{http.MethodGet, "/.env", ""},
+		{http.MethodPost, "/index.php?%ADd+allow_url_include%3d1+%ADd+auto_prepend_file%3dphp://input", "not php"},
+		{http.MethodPost, "/index.php?foo=bar", `<?php system('id'); ?>`},
+	} {
+		if _, ok := Respond(httptest.NewRequest(miss.method, miss.target, strings.NewReader(miss.body)), []byte(miss.body), "www", run); ok {
+			t.Errorf("unexpectedly answered %s %s", miss.method, miss.target)
+		}
 	}
 }

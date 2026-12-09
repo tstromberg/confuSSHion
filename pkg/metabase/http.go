@@ -43,6 +43,8 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return jsonResponse(http.StatusOK, string(a.properties()), tls)
 	case p == "/api/session" && r.Method == http.MethodPost:
 		return login(body, run, tls)
+	case p == "/api/session/reset_password" && r.Method == http.MethodPost:
+		return a.resetPassword(r, body, run, tls)
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return textResponse(http.StatusUnauthorized, "Unauthenticated", tls)
 	case p == "/favicon.ico" && get:
@@ -142,6 +144,24 @@ func login(body []byte, run webapp.Runner, tls bool) webapp.Response {
 	}
 	record(run, "metabase-login", req.Username, "")
 	return jsonResponse(http.StatusUnauthorized, `{"errors":{"password":"did not match stored password"}}`, tls)
+}
+
+func (a *App) resetPassword(r *http.Request, body []byte, run webapp.Runner, tls bool) webapp.Response {
+	webapp.RecordSubmission(r, run, "metabase-reset-password", a.User, string(body[:min(len(body), 2048)]))
+	var req struct {
+		Token    string `json:"token"`
+		Password string `json:"password"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return jsonResponse(http.StatusBadRequest, `{"message":"Malformed JSON in request body."}`, tls)
+	}
+	if strings.TrimSpace(req.Token) == "" {
+		return jsonResponse(http.StatusBadRequest, `{"errors":{"token":"value must be a non-blank string."}}`, tls)
+	}
+	if strings.TrimSpace(req.Password) == "" {
+		return jsonResponse(http.StatusBadRequest, `{"errors":{"password":"value must be a non-blank string."}}`, tls)
+	}
+	return jsonResponse(http.StatusBadRequest, `{"errors":{"token":"Invalid reset token"}}`, tls)
 }
 
 func (a *App) siteURL() string {

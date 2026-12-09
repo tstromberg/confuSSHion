@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/netip"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -205,8 +208,9 @@ type Spec struct {
 	SelfPPID int // default 1
 	Bits     int // 32 or 64 (default 64)
 
-	BigEndian bool // true on big-endian MIPS (/proc/net/* hex byte order)
-	CgroupV2  bool // populate /sys/fs/cgroup/cgroup.controllers
+	BigEndian      bool // true on big-endian MIPS (/proc/net/* hex byte order)
+	CgroupV2       bool // populate /sys/fs/cgroup/cgroup.controllers
+	ContainerPIDNS bool // omit host kernel threads from /proc (isolated container PID namespace)
 }
 
 type builder struct {
@@ -416,7 +420,9 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 			State:   "S (sleeping)",
 		}, spec)
 	}
-	b.populateKernelThreads(spec, usedPIDs)
+	if !spec.ContainerPIDNS {
+		b.populateKernelThreads(spec, usedPIDs)
+	}
 }
 
 func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
@@ -582,7 +588,18 @@ func (b *builder) applyProcCore(spec *Spec) {
 		b.putIfMissing("/proc/net/arp", formatProcNetARP(spec.Interfaces), 0o444)
 	}
 	if len(spec.ListenTCP) > 0 || len(spec.TCPConns) > 0 {
-		b.putIfMissing("/proc/net/tcp", formatProcNetTCP(spec.ListenTCP, spec.TCPConns, spec.BigEndian), 0o444)
+		if b.nodes["/proc/net/tcp"] == nil {
+			baseTCP := formatProcNetTCP(spec.ListenTCP, spec.TCPConns, spec.BigEndian)
+			b.putFile("/proc/net/tcp", baseTCP, 0o444)
+			b.nodes["/proc/net/tcp"].GenMeta = procNetTCPGen(
+				primaryIPv4(spec.Interfaces), spec.ListenTCP, spec.TCPConns, spec.BigEndian, baseTCP,
+			)
+		}
+		if b.nodes["/proc/net/tcp6"] == nil {
+			baseTCP6 := formatProcNetTCP6(spec.ListenTCP, nil)
+			b.putFile("/proc/net/tcp6", baseTCP6, 0o444)
+			b.nodes["/proc/net/tcp6"].GenMeta = procNetTCP6Gen(spec.ListenTCP, baseTCP6)
+		}
 	}
 
 	// Populate standard Linux /proc pseudo-directories and core read-only files
@@ -983,4 +1000,143 @@ func formatProcNetTCP(socks []ListenSocket, conns []TCPConn, bigEndian bool) str
 		slot++
 	}
 	return b.String()
+}
+
+func primaryIPv4(ifaces []NetInterface) string {
+	for i := range ifaces {
+		if ifaces[i].Name != "" && ifaces[i].Name != "lo" && ifaces[i].OperState != "down" && ifaces[i].IPv4 != "" {
+			return ifaces[i].IPv4
+		}
+	}
+	return "127.0.0.1"
+}
+
+func sessionListenPort(socks []ListenSocket, service string) uint16 {
+	want := uint16(22)
+	if service == "telnet" {
+		want = 23
+	}
+	for _, s := range socks {
+		if s.Port == want {
+			return want
+		}
+	}
+	return 0
+}
+
+func parsePeerAddr(peer string) (netip.Addr, uint16, bool) {
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(peer))
+	if err != nil {
+		host = strings.TrimSpace(peer)
+		portStr = ""
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, 0, false
+	}
+	addr = addr.Unmap()
+	port := uint16(54321)
+	if portStr != "" {
+		if p, pErr := strconv.ParseUint(portStr, 10, 16); pErr == nil && p > 0 {
+			port = uint16(p)
+		}
+	}
+	return addr, port, true
+}
+
+func procNetTCPGen(localIP string, listen []ListenSocket, baseConns []TCPConn, bigEndian bool, baseTCP string) func(func(string) (string, bool)) []byte {
+	socks := slices.Clone(listen)
+	conns := slices.Clone(baseConns)
+	return func(meta func(string) (string, bool)) []byte {
+		peer, ok := meta(env.MetaPeer)
+		if !ok || peer == "" {
+			return []byte(baseTCP)
+		}
+		svc, _ := meta(env.MetaService)
+		port := sessionListenPort(socks, svc)
+		if port == 0 {
+			return []byte(baseTCP)
+		}
+		addr, peerPort, ok := parsePeerAddr(peer)
+		if !ok || !addr.Is4() {
+			return []byte(baseTCP)
+		}
+		live := make([]TCPConn, len(conns), len(conns)+1)
+		copy(live, conns)
+		live = append(live, TCPConn{
+			LocalAddr:  localIP,
+			LocalPort:  port,
+			RemoteAddr: addr.String(),
+			RemotePort: peerPort,
+			State:      0x01,
+			UID:        0,
+		})
+		return []byte(formatProcNetTCP(socks, live, bigEndian))
+	}
+}
+
+func ipv6Hex(addr netip.Addr) string {
+	a := addr.As16()
+	return fmt.Sprintf(
+		"%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X",
+		a[3], a[2], a[1], a[0],
+		a[7], a[6], a[5], a[4],
+		a[11], a[10], a[9], a[8],
+		a[15], a[14], a[13], a[12],
+	)
+}
+
+type tcp6Conn struct {
+	localAddr  netip.Addr
+	remoteAddr netip.Addr
+	localPort  uint16
+	remotePort uint16
+	uid        int
+}
+
+func formatProcNetTCP6(socks []ListenSocket, conns []tcp6Conn) string {
+	var b strings.Builder
+	b.WriteString("  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n")
+	slot := 0
+	for _, s := range socks {
+		if s.Addr != "" && s.Addr != "0.0.0.0" {
+			continue
+		}
+		fmt.Fprintf(&b, "%4d: 00000000000000000000000000000000:%04X 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 %5d        0 %d 1 0000000000000000 100 0 0 10 0\n",
+			slot, s.Port, s.UID, 15200+slot*121)
+		slot++
+	}
+	for _, c := range conns {
+		fmt.Fprintf(&b, "%4d: %s:%04X %s:%04X 01 00000000:00000000 02:000A1B2C 00000000 %5d        0 %d 2 0000000000000000 20 4 30 10 -1\n",
+			slot, ipv6Hex(c.localAddr), c.localPort, ipv6Hex(c.remoteAddr), c.remotePort, c.uid, 15200+slot*121)
+		slot++
+	}
+	return b.String()
+}
+
+func procNetTCP6Gen(listen []ListenSocket, baseTCP6 string) func(func(string) (string, bool)) []byte {
+	socks := slices.Clone(listen)
+	localLoop := netip.MustParseAddr("::1")
+	return func(meta func(string) (string, bool)) []byte {
+		peer, ok := meta(env.MetaPeer)
+		if !ok || peer == "" {
+			return []byte(baseTCP6)
+		}
+		svc, _ := meta(env.MetaService)
+		port := sessionListenPort(socks, svc)
+		if port == 0 {
+			return []byte(baseTCP6)
+		}
+		addr, peerPort, ok := parsePeerAddr(peer)
+		if !ok || !addr.Is6() {
+			return []byte(baseTCP6)
+		}
+		return []byte(formatProcNetTCP6(socks, []tcp6Conn{{
+			localAddr:  localLoop,
+			localPort:  port,
+			remoteAddr: addr,
+			remotePort: peerPort,
+			uid:        0,
+		}}))
+	}
 }

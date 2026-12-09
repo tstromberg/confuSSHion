@@ -46,7 +46,8 @@ var (
 
 // Node is one file, directory, symbolic link, or device.
 type Node struct {
-	Gen      func() []byte // content computed at each read, as for /proc files; overrides Data and Source
+	Gen      func() []byte                           // content computed at each read, as for /proc files; overrides Data and Source
+	GenMeta  func(func(string) (string, bool)) []byte // like Gen, with read-only access to per-session overlay metadata
 	MTime    time.Time
 	Source   io.ReaderAt // the Size bytes of a file not held in Data
 	Owner    string
@@ -480,7 +481,7 @@ func (f *FS) readFile(p string, maxBytes int64) (readResult, error) {
 	case !f.can(n, 4):
 		return readResult{}, ErrPerm
 	}
-	data, err := contentLimit(n, maxBytes)
+	data, err := f.contentLimit(n, maxBytes)
 	if err != nil {
 		return readResult{}, err
 	}
@@ -551,7 +552,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 			if n.Size > MaxBytes || int64(len(data)) > MaxBytes-n.Size {
 				return changeEvent{}, ErrNoSpace
 			}
-			old, err := content(n)
+			old, err := f.content(n)
 			if err != nil {
 				return changeEvent{}, err
 			}
@@ -560,7 +561,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		c := *n
 		n = &c
 	}
-	n.Data, n.Source, n.Gen, n.Origin, n.Size, n.MTime, n.Internal = data, nil, nil, "", int64(len(data)), time.Now().UTC(), f.SkipSampleHooks
+	n.Data, n.Source, n.Gen, n.GenMeta, n.Origin, n.Size, n.MTime, n.Internal = data, nil, nil, nil, "", int64(len(data)), time.Now().UTC(), f.SkipSampleHooks
 	if err := f.put(rp, n); err != nil {
 		return changeEvent{}, err
 	}
@@ -869,13 +870,27 @@ func (f *FS) mayUnlink(p string, n *Node) bool {
 	return dir.Mode&fs.ModeSticky == 0 || f.User == "root" || f.User == n.Owner || f.User == dir.Owner
 }
 
-// content returns the bytes of the file n.
-func content(n *Node) ([]byte, error) {
-	return contentLimit(n, 0)
+// content returns the bytes of the file n (caller holds f.Over.mu).
+func (f *FS) content(n *Node) ([]byte, error) {
+	return f.contentLimit(n, 0)
 }
 
 // contentLimit returns up to maxBytes of n (or all bytes when maxBytes <= 0).
-func contentLimit(n *Node, maxBytes int64) ([]byte, error) {
+// Caller must hold f.Over.mu (RLock or Lock) when f.Over != nil.
+func (f *FS) contentLimit(n *Node, maxBytes int64) ([]byte, error) {
+	if n.GenMeta != nil {
+		data := n.GenMeta(func(key string) (string, bool) {
+			if f == nil || f.Over == nil || key == "" {
+				return "", false
+			}
+			val, ok := f.Over.meta[key]
+			return val, ok
+		})
+		if maxBytes > 0 && int64(len(data)) > maxBytes {
+			return data[:maxBytes], nil
+		}
+		return data, nil
+	}
 	if n.Gen != nil {
 		data := n.Gen()
 		if maxBytes > 0 && int64(len(data)) > maxBytes {

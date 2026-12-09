@@ -333,6 +333,8 @@ func (h *Holodeck) handlePersona(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
+	fsys.SetMeta(env.MetaService, "ssh")
 
 	defer h.clearActiveCmd(sess.RemoteIP, sess.SID)
 
@@ -361,8 +363,6 @@ func (h *Holodeck) handlePersona(
 	}
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {
-		fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
-		fsys.SetMeta(env.MetaService, "ssh")
 		var status int
 		if sess.LoginCommand != "" {
 			curEnv.LoginDelay(ctx, false)
@@ -567,6 +567,8 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
+	fsys.SetMeta(env.MetaService, "ssh")
 	if err := xfer.ServeSFTP(fsys, home, cs); err != nil {
 		klog.Errorf("session[%s] sftp error from=%s: %v", sid, remoteIP, err)
 		h.recordEvent(ctx, sess, "sftp", "sftp", err.Error(), 1)

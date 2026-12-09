@@ -387,12 +387,12 @@ func recordWithoutCmd(method string) bool {
 	case "docker-create", "docker-pull", "docker-start", "docker-stop", "docker-kill", "docker-remove",
 		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence",
 		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
-		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin",
-		"dokploy-trpc", "boa-probe", "metabase-validate",
+		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin", "php-cgi-inject",
+		"dokploy-trpc", "boa-probe", "metabase-validate", "metabase-reset-password",
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
 		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
-		"vite-glob", "luci-login", "boa-login", "webshell-upload":
+		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe":
 		return true
 	default:
 		return false

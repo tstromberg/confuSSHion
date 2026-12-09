@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"html"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -44,9 +45,12 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	case strings.HasSuffix(p, evalStdin):
 		var out string
 		if (r.Method == http.MethodPost || r.Method == http.MethodGet) && strings.Contains(string(body), "<?") {
-			out = eval(r, string(body), user, run)
+			out = eval(r, "phpunit-eval-stdin", "eval-stdin", string(body), user, run)
 		}
 		return page(out), true
+	case (r.Method == http.MethodPost || r.Method == http.MethodGet) &&
+		isPHPCGIInput(r.URL.RawQuery) && strings.Contains(string(body), "<?"):
+		return page(eval(r, "php-cgi-inject", "php-cgi", string(body), user, run)), true
 	case p == "/wp-login.php":
 		var msg string
 		if r.Method == http.MethodPost {
@@ -63,22 +67,38 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	}
 }
 
+// isPHPCGIInput reports whether rawQuery carries PHP-CGI argument injection
+// flags (CVE-2024-4577 / CVE-2012-1823) prepending php://input.
+func isPHPCGIInput(rawQuery string) bool {
+	if rawQuery == "" {
+		return false
+	}
+	q := strings.ToLower(rawQuery)
+	for range 2 {
+		if u, err := url.QueryUnescape(q); err == nil {
+			q = u
+		}
+	}
+	return strings.Contains(q, "auto_prepend_file") && strings.Contains(q, "php://input") &&
+		(strings.Contains(q, "-d") || strings.Contains(q, "\xadd") || strings.Contains(q, "allow_url_include"))
+}
+
 // eval returns what the PHP in src would print: its echoed literals and
 // hashes, and the output of the commands it hands to the shell.
-func eval(r *http.Request, src, user string, run webapp.Runner) string {
+func eval(r *http.Request, method, stem, src, user string, run webapp.Runner) string {
 	if m := phpWrapped.FindStringSubmatch(src); m != nil {
 		if decoded := decode(m[1]); decoded != "" {
 			if len(strings.TrimSpace(src))-len(m[0]) < 32 {
-				webapp.RecordScript(r, "eval-stdin-decoded.php", []byte(decoded))
+				webapp.RecordScript(r, stem+"-decoded.php", []byte(decoded))
 			} else {
-				webapp.RecordScript(r, "eval-stdin.php", []byte(src))
+				webapp.RecordScript(r, stem+".php", []byte(src))
 			}
 			src = decoded
 		} else {
-			webapp.RecordScript(r, "eval-stdin.php", []byte(src))
+			webapp.RecordScript(r, stem+".php", []byte(src))
 		}
 	} else {
-		webapp.RecordScript(r, "eval-stdin.php", []byte(src))
+		webapp.RecordScript(r, stem+".php", []byte(src))
 	}
 	var out strings.Builder
 	ran := false
@@ -102,7 +122,7 @@ func eval(r *http.Request, src, user string, run webapp.Runner) string {
 			}
 		case run != nil:
 			ran = true
-			stdout, _ := run("phpunit-eval-stdin", user, arg)
+			stdout, _ := run(method, user, arg)
 			if echoed || fn == "system" || fn == "passthru" {
 				out.WriteString(stdout)
 			}
@@ -110,13 +130,17 @@ func eval(r *http.Request, src, user string, run webapp.Runner) string {
 		}
 	}
 	if !ran && run != nil { // record the payload even if nothing in it runs
-		run("phpunit-eval-stdin", user, "")
+		run(method, user, "")
 	}
 	return out.String()
 }
 
 func decode(s string) string {
-	dec, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(s), ""))
+	clean := strings.Join(strings.Fields(s), "")
+	dec, err := base64.StdEncoding.DecodeString(clean)
+	if err != nil {
+		dec, err = base64.RawStdEncoding.DecodeString(clean)
+	}
 	if err != nil {
 		klog.Infof("leftovers: undecodable base64 in PHP payload: %v", err)
 	}

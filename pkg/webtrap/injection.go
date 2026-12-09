@@ -48,6 +48,9 @@ func (s *Server) injections(r *http.Request, body []byte, record recordFunc) {
 	}
 	cmds := injectedCommands(r, body)
 	if len(cmds) == 0 {
+		if lookups := jndiLookups(r, body); len(lookups) > 0 {
+			record("jndi-probe", "", "", strings.Join(lookups, "\n"), true)
+		}
 		return
 	}
 	if p, ok := shellPath(r, body); ok {
@@ -229,6 +232,12 @@ var (
 
 	// comment ends a spliced command at a shell comment: "# " or a trailing "#".
 	comment = regexp.MustCompile(`\s#(?:\s.*)?$|;\s*#.*$`)
+
+	// log4jDefault and log4jPrefix simplify inner Log4j lookup wrappers
+	// such as ${::-j}, ${env:X:-j}, and ${lower:j} when checking for
+	// obfuscated JNDI probes.
+	log4jDefault = regexp.MustCompile(`\$\{[^{}]*:-([^{}]+)\}`)
+	log4jPrefix  = regexp.MustCompile(`\$\{[^{}:]+:([^{}]+)\}`)
 )
 
 // injectedCommands returns the shell commands r plants in its target,
@@ -554,4 +563,79 @@ func decodeBase64Arg(s string) string {
 		return string(dec)
 	}
 	return ""
+}
+
+const maxJNDIExprBytes = 512
+
+// jndiLookups returns deduplicated Log4j/JNDI lookup expressions carried in
+// request paths, queries, headers, or bodies. Lookups are never contacted.
+func jndiLookups(r *http.Request, body []byte) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range requestValues(r, body) {
+		for _, expr := range dollarBraces(v) {
+			if len(expr) > maxJNDIExprBytes || seen[expr] || !isJNDILookup(expr) {
+				continue
+			}
+			seen[expr] = true
+			out = append(out, expr)
+			if len(out) == maxInjected {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func dollarBraces(v string) []string {
+	var exprs []string
+	for i := 0; i < len(v); {
+		idx := strings.Index(v[i:], "${")
+		if idx < 0 {
+			break
+		}
+		start := i + idx
+		depth, end := 0, -1
+		for j := start + 1; j < len(v) && j-start <= maxJNDIExprBytes; j++ {
+			switch v[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = j + 1
+				}
+			default:
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			i = start + 2
+			continue
+		}
+		exprs = append(exprs, v[start:end])
+		i = end
+	}
+	return exprs
+}
+
+func isJNDILookup(expr string) bool {
+	s := expr
+	for range 6 {
+		if strings.Contains(strings.ToLower(s), "${jndi:") {
+			return true
+		}
+		if next := log4jDefault.ReplaceAllString(s, "$1"); next != s {
+			s = next
+			continue
+		}
+		if next := log4jPrefix.ReplaceAllString(s, "$1"); next != s {
+			s = next
+			continue
+		}
+		break
+	}
+	return false
 }

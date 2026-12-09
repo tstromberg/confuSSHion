@@ -363,6 +363,8 @@ func (h *Holodeck) runTelnetSession(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
+	fsys.SetMeta(env.MetaService, "telnet")
 
 	onStart := func(cmd string) {
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
@@ -383,8 +385,6 @@ func (h *Holodeck) runTelnetSession(
 		// line editing/echo rather than term.Terminal.
 		_, echoes := curEnv.(env.InputEchoer)
 		_ = tconn.SetServerEcho(echoes) //nolint:errcheck // best-effort echo negotiation
-		fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
-		fsys.SetMeta(env.MetaService, "telnet")
 		motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
 		if motd != "" {
 			_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd

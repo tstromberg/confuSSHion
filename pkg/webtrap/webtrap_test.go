@@ -176,8 +176,14 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	if rec := do(http.MethodPost, "/api/setup/validate", `{"token":"test"}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("validate => %d %q", rec.Code, rec.Body.String())
 	}
+	if rec := do(http.MethodPost, "/api/session/reset_password", `{"token":"x","password":"Password@123","user-id":{"select":{"raw":"1"}}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Invalid reset token") {
+		t.Fatalf("reset_password => %d %q", rec.Code, rec.Body.String())
+	}
 	if !sessionAs(t, st, "https/metabase-geojson", persona.Metabase().User) {
 		t.Error("GeoJSON fixture did not create an HTTPS audit session")
+	}
+	if !sessionAs(t, st, "https/metabase-reset-password", persona.Metabase().User) {
+		t.Error("reset_password did not create an HTTPS audit session")
 	}
 }
 
