@@ -509,14 +509,28 @@ func (h *Holodeck) recordHTTPHeaders(ctx context.Context, sid, remoteIP string, 
 	}
 }
 
+// isShellSession reports whether authMethod belongs to a shell transport (SSH
+// or Telnet) rather than an application protocol (HTTP, PostgreSQL, Styx).
+func isShellSession(authMethod string) bool {
+	if authMethod == "" || authMethod == "telnet" ||
+		strings.HasPrefix(authMethod, "telnet/") ||
+		strings.HasPrefix(authMethod, "ssh/") {
+		return true
+	}
+	// Bare SSH auth methods ("password", "publickey", "keyboard-interactive",
+	// "none") carry no protocol prefix.
+	return !strings.Contains(authMethod, "/")
+}
+
 // recordInlineScripts extracts inline script bodies from shell command lines
-// (such as python3 -c, node -e, perl -e, php -r, bash -c, or base64-piped
-// scripts), persists them in the blob store, and dispatches them to OnSample.
+// (such as python3 -c, node -e, perl -e, php -r, ruby -e, base64-piped
+// scripts, and — for non-shell transports such as HTTP — sh/bash -c scripts),
+// persists them in the blob store, and dispatches them to OnSample.
 func (h *Holodeck) recordInlineScripts(sess *store.Session, cmd string) {
 	if h == nil || sess == nil || (h.store == nil && h.onSample == nil) {
 		return
 	}
-	arts := webapp.ExtractInlineShellScripts(cmd)
+	arts := webapp.ExtractInlineShellScripts(cmd, !isShellSession(sess.AuthMethod))
 	if len(arts) == 0 {
 		return
 	}

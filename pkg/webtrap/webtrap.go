@@ -36,9 +36,10 @@ const (
 	// maxBodyPreview bounds the request body kept in a session: enough for
 	// whole exploit payloads, which run to several kilobytes, within the
 	// master's 64 KiB per event.
-	maxBodyPreview     = 32 << 10
-	sniffTimeout       = 10 * time.Second
-	tlsHandshakeRecord = 0x16 // first byte of a TLS ClientHello
+	maxBodyPreview           = 32 << 10
+	sniffTimeout             = 10 * time.Second
+	unroutedInjectionTimeout = 30 * time.Second
+	tlsHandshakeRecord       = 0x16 // first byte of a TLS ClientHello
 )
 
 // Runner records sessions and runs commands in Holodeck, and names the
@@ -177,12 +178,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			req.HTTPArtifacts = artifacts
 		}
 		req.SubmittedCommand = submitted
-		if method == "unrouted-injection" {
-			req.Dir = injectedDir
+		execCtx := ctx
+		if method == "unrouted-injection" || method == "webshell-exec" {
+			if method == "unrouted-injection" {
+				req.Dir = injectedDir
+			}
+			// The HTTP response does not depend on unrouted injection output,
+			// so do not let a fast-disconnecting scanner cancel outbound fetches
+			// or payload simulation mid-flight.
+			var cancel context.CancelFunc
+			execCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), unroutedInjectionTimeout)
+			defer cancel()
 		}
 		tripped = true
 		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
-		res := s.Runner.Exec(ctx, &req)
+		res := s.Runner.Exec(execCtx, &req)
 		if sessionSID == "" {
 			sessionSID = res.SID
 		}
@@ -215,7 +225,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			resp = site.App.Respond(r, body, run)
 		}
 	}
+	wroteResp := false
 	if !tripped && readErr == nil {
+		// The application's answer stands regardless of any unrouted injection,
+		// so send it immediately rather than blocking the client on outbound
+		// payload fetches.
+		if resp.Raw == nil {
+			webapp.Write(w, r, resp)
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			wroteResp = true
+		}
 		s.injections(r, body, record) // the application's answer stands
 	}
 	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
@@ -274,7 +295,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	klog.V(2).Infof("webtrap %s response from=%s port=%d request=%q response=%q",
 		scheme, r.RemoteAddr, s.Port, r.Method+" "+r.URL.RequestURI(), audit.transcript())
-	webapp.Write(w, r, resp)
+	if !wroteResp {
+		webapp.Write(w, r, resp)
+	}
 }
 
 type sessionArtifactRecorder interface {

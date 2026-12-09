@@ -26,6 +26,9 @@ const (
 
 	// maxSubArtifacts bounds nested sub-scripts extracted from a single body.
 	maxSubArtifacts = 8
+
+	// maxInlineDepth bounds recursion when unwrapping nested shell -c wrappers.
+	maxInlineDepth = 4
 )
 
 var (
@@ -258,9 +261,14 @@ func DecompressScript(name string, data []byte) (Artifact, bool) {
 }
 
 // ExtractInlineShellScripts extracts inline script bodies from a shell command
-// line (such as python3 -c, node -e, perl -e, php -r, bash -c, or piped
-// base64-decoded scripts) without executing anything.
-func ExtractInlineShellScripts(cmd string) []Artifact {
+// line (such as python3 -c, node -e, perl -e, php -r, ruby -e, or piped
+// base64-decoded scripts) without executing anything. When includeShell is
+// true, non-trivial sh/bash/dash/ash/zsh -c arguments are also extracted as
+// inline.sh artifacts (appropriate when the command arrived via a non-shell
+// transport such as HTTP); when false, shell-within-shell one-liners are
+// skipped as standalone artifacts while still inspecting their bodies for
+// nested non-shell interpreters or base64-piped payloads.
+func ExtractInlineShellScripts(cmd string, includeShell bool) []Artifact {
 	trimmed := strings.TrimSpace(cmd)
 	if len(trimmed) < MinScriptBytes {
 		return nil
@@ -302,30 +310,45 @@ func ExtractInlineShellScripts(cmd string) []Artifact {
 		}
 	}
 
-	// 1. Base64-encoded scripts piped through base64 -d / openssl.
-	for _, decoded := range extractBase64PipeScripts(trimmed) {
-		add("inline-b64", SniffScriptExt(decoded, ".sh"), decoded)
+	var scan func(src string, depth int)
+	scan = func(src string, depth int) {
+		if depth >= maxInlineDepth || len(out) >= maxSubArtifacts {
+			return
+		}
+		trimmedSrc := strings.TrimSpace(src)
+		if len(trimmedSrc) < MinScriptBytes {
+			return
+		}
+
+		// 1. Base64-encoded scripts piped through base64 -d / openssl.
+		for _, decoded := range extractBase64PipeScripts(trimmedSrc) {
+			add("inline-b64", SniffScriptExt(decoded, ".sh"), decoded)
+		}
+
+		// 2. Interpreter inline flags (python -c, node -e, perl -e, php -r, ruby -e, and optionally sh -c).
+		toks := splitShellTokens(trimmedSrc)
+		for idx := range toks {
+			prog := path.Base(toks[idx])
+			ext, flagOK := inlineInterpreter(prog)
+			if !flagOK {
+				continue
+			}
+			body, found := findInlineFlagArg(toks[idx+1:], prog)
+			if !found {
+				continue
+			}
+			data := []byte(body)
+			if ext == ".sh" {
+				if !includeShell || !isNonTrivialShellScript(data) {
+					scan(body, depth+1)
+					continue
+				}
+			}
+			add("inline", ext, data)
+		}
 	}
 
-	// 2. Interpreter inline flags (python -c, node -e, perl -e, php -r, ruby -e, sh -c).
-	toks := splitShellTokens(trimmed)
-	for idx := range toks {
-		prog := path.Base(toks[idx])
-		ext, flagOK := inlineInterpreter(prog)
-		if !flagOK {
-			continue
-		}
-		body, found := findInlineFlagArg(toks[idx+1:], prog)
-		if !found {
-			continue
-		}
-		data := []byte(body)
-		if ext == ".sh" && !isNonTrivialShellScript(data) {
-			continue
-		}
-		add("inline", ext, data)
-	}
-
+	scan(trimmed, 0)
 	return out
 }
 

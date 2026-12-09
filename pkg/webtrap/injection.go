@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Exploits are sprayed at every listener, so many land on a persona whose
@@ -356,6 +357,9 @@ func commandsIn(v string) []string {
 	if len(cmds) > 0 {
 		return cmds
 	}
+	if isShellScript(v) {
+		return []string{strings.TrimSpace(v)}
+	}
 	c := v
 	if !commandLine.MatchString(v) {
 		m := separated.FindStringSubmatch(v)
@@ -369,6 +373,92 @@ func commandsIn(v string) []string {
 		return nil
 	}
 	return []string{c}
+}
+
+// isShellScript reports whether v is a complete shell script starting with a
+// shell prologue (variable assignment, control-flow clause, declaration, or
+// function definition) that parses cleanly and invokes a payload-fetching or
+// staging command. Preserving the whole value keeps leading setup such as
+// `A=$(uname -m); case "$A" in ... esac;` from being chopped off by separated.
+func isShellScript(v string) bool {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" || !dropper.MatchString(trimmed) {
+		return false
+	}
+	f, err := syntax.NewParser().Parse(strings.NewReader(trimmed), "")
+	if err != nil || len(f.Stmts) == 0 {
+		return false
+	}
+	if !startsWithShellPrologue(f.Stmts[0], len(f.Stmts)) {
+		return false
+	}
+	return astInvokesDropper(f)
+}
+
+func startsWithShellPrologue(st *syntax.Stmt, stmtCount int) bool {
+	if st == nil || st.Background {
+		return false
+	}
+	chained := stmtCount > 1
+	for {
+		bin, ok := st.Cmd.(*syntax.BinaryCmd)
+		if !ok || (bin.Op != syntax.AndStmt && bin.Op != syntax.OrStmt) {
+			break
+		}
+		if bin.X == nil || bin.X.Background {
+			return false
+		}
+		chained = true
+		st = bin.X
+	}
+	switch c := st.Cmd.(type) {
+	case *syntax.CaseClause, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.FuncDecl, *syntax.DeclClause:
+		return true
+	case *syntax.CallExpr:
+		return len(c.Args) == 0 && len(c.Assigns) > 0 && chained
+	default:
+		return false
+	}
+}
+
+var dropperCommands = map[string]bool{
+	"wget": true, "curl": true, "tftp": true, "ftpget": true,
+	"busybox": true, "nc": true, "ncat": true, "base64": true, "chmod": true,
+}
+
+func astInvokesDropper(f *syntax.File) bool {
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found || n == nil {
+			return false
+		}
+		switch node := n.(type) {
+		case *syntax.CallExpr:
+			if len(node.Args) > 0 {
+				if name := path.Base(node.Args[0].Lit()); dropperCommands[name] {
+					found = true
+					return false
+				}
+			}
+		case *syntax.BinaryCmd:
+			if (node.Op == syntax.Pipe || node.Op == syntax.PipeAll) && node.Y != nil {
+				if call, ok := node.Y.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+					if name := path.Base(call.Args[0].Lit()); name == "sh" || name == "bash" {
+						found = true
+						return false
+					}
+				}
+			}
+		case *syntax.Redirect:
+			if node.Word != nil && strings.Contains(node.Word.Lit(), "/dev/tcp/") {
+				found = true
+				return false
+			}
+		default:
+		}
+		return true
+	})
+	return found
 }
 
 // substitutions returns the commands in v's $( ) and backquote

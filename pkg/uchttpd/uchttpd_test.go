@@ -3,6 +3,7 @@ package uchttpd
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,24 @@ func TestUcHttpdResponses(t *testing.T) {
 	devResp := app.Respond(devReq, nil, run)
 	if devResp.Status != http.StatusOK || !strings.Contains(string(devResp.Body), `"uid":"admin"`) {
 		t.Errorf("GET /device.rsp => status=%d body=%q", devResp.Status, string(devResp.Body))
+	}
+
+	rceCmd := `A=$(uname -m);case "$A" in i?86) F=i586;;esac;echo RUPYOK`
+	rceReq := httptest.NewRequest(http.MethodGet, "/device.rsp?opt=sys&cmd=___S_O_S_T_R_E_A_MAX___&mdb=sos&mdc="+url.QueryEscape(rceCmd), http.NoBody)
+	rceResp := app.Respond(rceReq, nil, run)
+	if rceResp.Status != http.StatusOK || !strings.Contains(string(rceResp.Body), "uid=0(root)") {
+		t.Errorf("GET /device.rsp mdc => status=%d body=%q", rceResp.Status, string(rceResp.Body))
+	}
+	if gotMethod != "uchttpd-device-rce" || gotUser != "root" || gotCmd != rceCmd {
+		t.Errorf("device.rsp rce runner got (%q, %q, %q), want (%q, %q, %q)", gotMethod, gotUser, gotCmd, "uchttpd-device-rce", "root", rceCmd)
+	}
+
+	// Raw semicolons in the query string must also survive (url.ParseQuery would drop them).
+	rawCmd := "cd+/tmp;echo+RUPYOK"
+	rawReq := httptest.NewRequest(http.MethodGet, "/device.rsp?opt=sys&cmd=___S_O_S_T_R_E_A_MAX___&mdb=sos&mdc="+rawCmd, http.NoBody)
+	app.Respond(rawReq, nil, run)
+	if gotMethod != "uchttpd-device-rce" || gotUser != "root" || gotCmd != "cd /tmp;echo RUPYOK" {
+		t.Errorf("device.rsp raw semicolon runner got (%q, %q, %q)", gotMethod, gotUser, gotCmd)
 	}
 
 	cgiReq := httptest.NewRequest(http.MethodGet, "/cgi-bin/hi3510/param.cgi", http.NoBody)

@@ -862,6 +862,8 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 	}
 	s.steps++
 	s.lineno = s.lineBase + int(st.Pos().Line())
+	var bgPID int
+	var bgRegistered bool
 	if st.Background {
 		cmdLine := source(st.Cmd)
 		pid := s.fork()
@@ -873,7 +875,9 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 				Args: trailingCommandClause(cmdLine),
 			})
 			pid = vp.PID
+			bgRegistered = true
 		}
+		bgPID = pid
 		// Only an interactive shell announces the job it started.
 		switch {
 		case !s.atPrompt:
@@ -886,9 +890,19 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		s.procs.jobs = append(s.procs.jobs, Job{PID: pid, Cmd: cmdLine, Start: time.Now().UTC()})
 		f.in = strings.NewReader("")
 	}
+	dropBG := func() {
+		if !st.Background {
+			return
+		}
+		s.Kill(bgPID)
+		if bgRegistered {
+			KillProcs(s.FS, func(vp VirtualProc) bool { return vp.PID == bgPID })
+		}
+	}
 
 	f, op, err := s.redirect(ctx, st.Redirs, f)
 	if err != nil {
+		dropBG()
 		op.closeSockets(nil)
 		s.errorf(f.err, "%v", err)
 		s.Status = 1
@@ -918,6 +932,12 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 	}
 	if st.Background {
+		if status != 0 {
+			// A background command that failed to exec (missing file, wrong ELF
+			// arch, syntax error, etc.) is not running; remove its job and
+			// virtual process so ps/pgrep probes see it fail and try fallbacks.
+			dropBG()
+		}
 		status = 0
 	}
 	if st.Negated {

@@ -44,6 +44,14 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		resp.Header["Set-Cookie"] = []string{"uid=" + user + "; Path=/"}
 		return resp
 	case "/device.rsp":
+		if mdc := webapp.FormValue(r, body, "mdc"); mdc != "" {
+			var out string
+			if run != nil {
+				stdout, stderr := run("uchttpd-device-rce", "root", mdc)
+				out = stdout + stderr
+			}
+			return textPage(http.StatusOK, out)
+		}
 		if run != nil {
 			run("uchttpd-device-info", "admin", "")
 		}

@@ -32,6 +32,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 		"/usr/sbin":    {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
 		"/usr/gnu":     {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
 		"/usr/gnu/bin": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "bin", Size: 512},
+		"/usr/bin/sh":  {Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", Target: "ksh93"},
 	}
 	// Populate minimal Solaris bin stubs matching the real ISO for unit tests.
 	for _, bin := range []string{
@@ -45,7 +46,7 @@ func testPersonas(t *testing.T) map[string]env.Persona {
 		"/usr/sbin/ipfstat", "/usr/sbin/ipf",
 		"/usr/bin/which", "/usr/bin/base64", "/usr/sbin/tar", "/usr/sbin/df",
 		"/usr/bin/mv", "/usr/bin/sleep", "/usr/bin/nohup", "/usr/bin/w",
-		"/usr/bin/whoami", "/usr/bin/bash", "/usr/bin/uptime", "/usr/bin/nproc",
+		"/usr/bin/whoami", "/usr/bin/bash", "/usr/bin/ksh93", "/usr/bin/uptime", "/usr/bin/nproc",
 		"/usr/bin/passwd", "/usr/bin/ps",
 	} {
 		solNodes[bin] = &vfs.Node{Mode: 0o755, Owner: "root", Group: "bin", Size: 64, Source: bytes.NewReader(make([]byte, 64))}

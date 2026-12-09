@@ -319,6 +319,41 @@ func TestJobs(t *testing.T) {
 	}
 }
 
+func TestBackgroundFailedExecNotRegistered(t *testing.T) {
+	s, _, _ := newTestShell(t)
+	s.Dir = "/tmp"
+
+	// Missing binary: background command still sets $? = 0, but must not
+	// leave a ghost job or virtual process for pgrep/ps to match.
+	s.Run(t.Context(), `./missing >/dev/null 2>&1 &`)
+	if s.Status != 0 {
+		t.Fatalf("background missing status = %d, want 0", s.Status)
+	}
+	if jobs := s.Jobs(); len(jobs) != 0 {
+		t.Errorf("Jobs() after missing bg = %+v, want empty", jobs)
+	}
+	if procs := ListProcs(s.FS); len(procs) != 0 {
+		t.Errorf("ListProcs() after missing bg = %+v, want empty", procs)
+	}
+
+	// Executable whose handler rejects it (e.g. wrong ELF arch -> exit 126).
+	if err := s.FS.WriteFile("/tmp/.sysd", []byte("\x7fELF\x02\x01\x01\x00"), 0o755, false); err != nil {
+		t.Fatal(err)
+	}
+	s.Unknown = func(_ context.Context, _ *Proc) int { return 126 }
+	s.Run(t.Context(), `./.sysd >/dev/null 2>&1 &`)
+	if len(s.Jobs()) != 0 || len(ListProcs(s.FS)) != 0 {
+		t.Errorf("failed ELF bg left jobs=%+v procs=%+v", s.Jobs(), ListProcs(s.FS))
+	}
+
+	// Succeeding background binary stays registered.
+	s.Unknown = func(_ context.Context, _ *Proc) int { return 0 }
+	s.Run(t.Context(), `./.sysd >/dev/null 2>&1 &`)
+	if len(s.Jobs()) != 1 || len(ListProcs(s.FS)) != 1 {
+		t.Errorf("running ELF bg got jobs=%+v procs=%+v, want 1 each", s.Jobs(), ListProcs(s.FS))
+	}
+}
+
 type scriptTTY struct {
 	lines   []string
 	prompts []string
