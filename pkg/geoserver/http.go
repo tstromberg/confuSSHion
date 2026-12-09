@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
@@ -42,17 +43,21 @@ func exception(msg string) webapp.Response {
 <ows:ExceptionText>`+b.String()+`</ows:ExceptionText></ows:Exception></ows:ExceptionReport>`)
 }
 
-func jettyNotFound(reqPath string) webapp.Response {
+func jettyError(status int, message, reqPath string) webapp.Response {
+	if reqPath == "" {
+		reqPath = "/"
+	}
 	escaped := html.EscapeString(reqPath)
+	code := strconv.Itoa(status)
 	body := "<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=utf-8\"/>\n" +
-		"<title>Error 404 Not Found</title>\n</head>\n<body><h2>HTTP ERROR 404 Not Found</h2>\n" +
+		"<title>Error " + code + " " + message + "</title>\n</head>\n<body><h2>HTTP ERROR " + code + " " + message + "</h2>\n" +
 		"<table>\n<tr><th>URI:</th><td>" + escaped + "</td></tr>\n" +
-		"<tr><th>STATUS:</th><td>404</td></tr>\n" +
-		"<tr><th>MESSAGE:</th><td>Not Found</td></tr>\n" +
+		"<tr><th>STATUS:</th><td>" + code + "</td></tr>\n" +
+		"<tr><th>MESSAGE:</th><td>" + message + "</td></tr>\n" +
 		"<tr><th>SERVLET:</th><td>-</td></tr>\n</table>\n" +
 		"<hr/><a href=\"https://eclipse.org/jetty\">Powered by Jetty:// 9.4.54.v20240208</a><hr/>\n\n</body>\n</html>\n"
 	return webapp.Response{
-		Status: http.StatusNotFound,
+		Status: status,
 		Header: http.Header{
 			"Cache-Control": {"must-revalidate,no-cache,no-store"},
 			"Content-Type":  {"text/html;charset=iso-8859-1"},
@@ -62,16 +67,46 @@ func jettyNotFound(reqPath string) webapp.Response {
 	}
 }
 
+func jettyNotFound(reqPath string) webapp.Response {
+	return jettyError(http.StatusNotFound, "Not Found", reqPath)
+}
+
+// nonPageExtensions are asset, config, or script extensions under /geoserver/
+// that should return Jetty 404 rather than the GeoServer welcome HTML page.
+var nonPageExtensions = map[string]bool{
+	".bak": true, ".cfg": true, ".conf": true, ".css": true, ".env": true,
+	".gif": true, ".ico": true, ".ini": true, ".jpeg": true, ".jpg": true,
+	".js": true, ".json": true, ".jsp": true, ".log": true, ".map": true,
+	".mjs": true, ".php": true, ".png": true, ".svg": true, ".txt": true,
+	".woff": true, ".woff2": true, ".xml": true, ".yaml": true, ".yml": true,
+	".zip": true,
+}
+
+func isStaticOrHiddenPath(p string) bool {
+	if strings.Contains(p, "/.") {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(path.Base(p)))
+	return ext != "" && nonPageExtensions[ext]
+}
+
 // Respond serves global and workspace OGC endpoints, capability discovery,
 // and the map-preview page used by scanners to discover a feature type.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	p := path.Clean(r.URL.Path)
-	if p == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if r.Method == http.MethodConnect {
+		uri := r.URL.Path
+		if uri == "" {
+			uri = r.Host
+		}
+		return jettyError(http.StatusMethodNotAllowed, "Method Not Allowed", uri)
+	}
+	cleanPath := path.Clean(r.URL.Path)
+	if cleanPath == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		resp := response(http.StatusFound, "text/plain", "")
 		resp.Header.Set("Location", "/geoserver/web/")
 		return resp
 	}
-	if p != "/geoserver" && !strings.HasPrefix(p, "/geoserver/") {
+	if cleanPath != "/geoserver" && !strings.HasPrefix(cleanPath, "/geoserver/") {
 		if resp, ok := aiapi.Respond(r, body, a.User, run); ok {
 			return resp
 		}
@@ -101,39 +136,19 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		expressions = append(expressions, values.Get(k))
 	}
 	if len(bytes.TrimSpace(body)) > 0 && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<")) {
-		dec := xml.NewDecoder(bytes.NewReader(body))
-		var text strings.Builder
-		for {
-			tok, err := dec.Token()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return exception("Could not parse XML request")
-			}
-			switch t := tok.(type) {
-			case xml.StartElement:
-				if op == "" {
-					op = t.Name.Local
-				}
-				for _, attr := range t.Attr {
-					expressions = append(expressions, attr.Value)
-				}
-			case xml.CharData:
-				text.Write(t)
-			case xml.EndElement:
-				expressions = append(expressions, text.String())
-				text.Reset()
-			default:
-			}
+		xmlOp, xmlExprs, xmlErr := parseXMLRequest(body, op)
+		if xmlErr != nil {
+			return exception("Could not parse XML request")
 		}
+		op = xmlOp
+		expressions = append(expressions, xmlExprs...)
 	}
-	if strings.HasSuffix(p, "/org.geoserver.web.AboutGeoServerPage") {
+	if strings.HasSuffix(cleanPath, "/org.geoserver.web.AboutGeoServerPage") {
 		return response(200, "text/html;charset=UTF-8", `<!DOCTYPE html><html><head><title>GeoServer: About</title></head>
 <body><h1>About GeoServer</h1><h2>GeoServer Version</h2><span id="version">`+Version+`</span></body></html>`)
 	}
-	endpoint := strings.ToLower(path.Base(p))
-	if op != "" && p == "/geoserver" {
+	endpoint := strings.ToLower(path.Base(cleanPath))
+	if op != "" && cleanPath == "/geoserver" {
 		endpoint = "ows"
 	}
 	switch endpoint {
@@ -141,6 +156,9 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	default:
 		if r.Method == http.MethodPost {
 			return response(404, "text/plain", "Not Found")
+		}
+		if isStaticOrHiddenPath(cleanPath) {
+			return jettyNotFound(r.URL.Path)
 		}
 		return response(200, "text/html;charset=UTF-8", `<!DOCTYPE html>
 <html><head><title>GeoServer: Welcome</title></head>
@@ -199,6 +217,38 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 </xsd:schema>`)
 	default:
 		return exception("Could not determine geoserver request from http request")
+	}
+}
+
+// parseXMLRequest extracts the OGC operation name and candidate expressions
+// from an XML request body.
+func parseXMLRequest(body []byte, op string) (parsedOp string, expressions []string, err error) {
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	parsedOp = op
+	var text strings.Builder
+	for {
+		tok, tokErr := dec.Token()
+		if errors.Is(tokErr, io.EOF) {
+			return parsedOp, expressions, nil
+		}
+		if tokErr != nil {
+			return parsedOp, nil, tokErr
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if parsedOp == "" {
+				parsedOp = t.Name.Local
+			}
+			for _, attr := range t.Attr {
+				expressions = append(expressions, attr.Value)
+			}
+		case xml.CharData:
+			text.Write(t)
+		case xml.EndElement:
+			expressions = append(expressions, text.String())
+			text.Reset()
+		default:
+		}
 	}
 }
 

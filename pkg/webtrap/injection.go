@@ -2,6 +2,7 @@ package webtrap
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -190,6 +191,19 @@ var (
 	// Python's os module spell it.
 	systemCall = regexp.MustCompile(`system\(\s*"((?:[^"\\]|\\.)*)"\s*\)`)
 
+	// phpExecCall matches PHP/script command-execution calls with single- or
+	// double-quoted literals, optionally wrapped in base64_decode(...).
+	phpExecCall = regexp.MustCompile(
+		`\b(?:shell_exec|passthru|system|exec|popen|proc_open)\s*\(\s*` +
+			`(base64_decode\s*\(\s*)?(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")`,
+	)
+
+	// phpEvalBase64 matches eval(base64_decode(...)) wrappers carrying PHP code.
+	phpEvalBase64 = regexp.MustCompile(`\beval\s*\(\s*base64_decode\s*\(\s*(?:'([A-Za-z0-9+/=\s]+)'|"([A-Za-z0-9+/=\s]+)")`)
+
+	// phpUnquote decodes string escapes in single- and double-quoted literals.
+	phpUnquote = strings.NewReplacer(`\"`, `"`, `\'`, `'`, `\\`, `\`)
+
 	// shellArgs matches the argument array of a shell run with -c, as
 	// Java's Runtime.exec, Python's subprocess, or a JSON Cmd spells it.
 	shellArgs = regexp.MustCompile(`"(?:/bin/)?(?:ba)?sh"\s*,\s*"-c"\s*,\s*"((?:[^"\\]|\\.)*)"`)
@@ -258,10 +272,14 @@ func requestValues(r *http.Request, body []byte) []string {
 	if json.Unmarshal(body, &doc) == nil {
 		return jsonStrings(doc, vals)
 	}
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-		return append(vals, formValues(string(body))...)
-	}
 	s := string(body)
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		vals = append(vals, formValues(s)...)
+		if !looksLikeFormBody(s) {
+			vals = append(vals, s)
+		}
+		return vals
+	}
 	if r.Header.Get("Content-Type") == "" && looksLikeFormBody(s) {
 		vals = append(vals, formValues(s)...)
 	}
@@ -336,6 +354,7 @@ func commandsIn(v string) []string {
 			found = append(found, unquote.Replace(m[1]))
 		}
 	}
+	found = append(found, phpCommandsIn(v)...)
 	if m := shellshock.FindStringSubmatch(v); m != nil {
 		found = append(found, m[1])
 	}
@@ -499,4 +518,40 @@ func substitutions(v string) []string {
 		rest = tail
 	}
 	return cmds
+}
+
+// phpCommandsIn extracts command arguments from PHP exec wrappers (including
+// base64_decode and eval(base64_decode(...)) payloads).
+func phpCommandsIn(v string) []string {
+	var out []string
+	scan := func(src string) {
+		for _, m := range phpExecCall.FindAllStringSubmatch(src, -1) {
+			arg := phpUnquote.Replace(m[2] + m[3])
+			if m[1] != "" {
+				arg = decodeBase64Arg(arg)
+			}
+			if arg != "" {
+				out = append(out, arg)
+			}
+		}
+	}
+	scan(v)
+	for _, m := range phpEvalBase64.FindAllStringSubmatch(v, -1) {
+		if decoded := decodeBase64Arg(m[1] + m[2]); decoded != "" {
+			scan(decoded)
+			out = append(out, substitutions(decoded)...)
+		}
+	}
+	return out
+}
+
+func decodeBase64Arg(s string) string {
+	clean := strings.Join(strings.Fields(s), "")
+	if dec, err := base64.StdEncoding.DecodeString(clean); err == nil {
+		return string(dec)
+	}
+	if dec, err := base64.RawStdEncoding.DecodeString(clean); err == nil {
+		return string(dec)
+	}
+	return ""
 }

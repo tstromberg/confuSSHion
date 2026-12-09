@@ -135,6 +135,14 @@ func TestRespond(t *testing.T) {
 		"/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest",
 		"/foo.jsp",
 		"/owa/auth/logon.aspx",
+		"/config.yaml",
+		"/application.yml",
+		"/docker-compose.yml",
+		"/docker-compose.yaml",
+		"/terraform.tfvars",
+		"/assets/index.mjs",
+		"/fonts/ftnt-icons.woff",
+		"/fonts/icon.woff2",
 	} {
 		if r, _ := get(t, a, http.MethodGet, probe, ""); r.Status != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", probe, r.Status)
@@ -171,10 +179,24 @@ func TestHTTPSSecurityHeaders(t *testing.T) {
 		t.Errorf("HTTPS HSTS = %q, want max-age=31536000", hsts)
 	}
 
-	// Leftover PHP route served through Metabase keeps baseline security headers.
+	// Leftover PHP and AI/MCP routes served alongside Metabase keep generic
+	// baseline security headers without leaking Metabase's CSP.
 	phpResp, _ := get(t, a, http.MethodPost, "http://bi-prod-02/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", `<?php echo md5('x'); ?>`)
 	if phpResp.Header.Get("X-Frame-Options") != "DENY" || phpResp.Header.Get("Strict-Transport-Security") != "" {
 		t.Errorf("leftover response headers = %v", phpResp.Header)
+	}
+	if csp := phpResp.Header.Get("Content-Security-Policy"); csp != "" {
+		t.Errorf("leftover response leaked Metabase CSP %q", csp)
+	}
+	mcpResp, _ := get(t, a, http.MethodGet, "https://bi-prod-02/mcp", "")
+	if mcpResp.Header.Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Errorf("HTTPS /mcp HSTS = %q, want max-age=31536000", mcpResp.Header.Get("Strict-Transport-Security"))
+	}
+	if csp := mcpResp.Header.Get("Content-Security-Policy"); csp != "" {
+		t.Errorf("/mcp response leaked Metabase CSP %q", csp)
+	}
+	if mcpResp.Header.Get("Expires") != "" {
+		t.Errorf("/mcp response leaked Metabase Expires %q", mcpResp.Header.Get("Expires"))
 	}
 }
 

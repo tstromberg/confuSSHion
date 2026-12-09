@@ -71,6 +71,25 @@ func TestRequests(t *testing.T) {
 		!strings.Contains(string(nf.Body), "Powered by Jetty:// 9.4.54.v20240208") {
 		t.Errorf("404 response = status %d headers=%v body=%q", nf.Status, nf.Header, nf.Body)
 	}
+
+	// Missing static assets and hidden files under /geoserver/ return Jetty 404, not the welcome HTML.
+	for _, target := range []string{"/geoserver/web/favicon.ico", "/geoserver/web/app.js", "/geoserver/.env"} {
+		resp := a.Respond(httptest.NewRequest(http.MethodGet, target, http.NoBody), nil, nil)
+		if resp.Status != http.StatusNotFound || !strings.Contains(string(resp.Body), "HTTP ERROR 404 Not Found") {
+			t.Errorf("GET %s = status %d body=%q, want Jetty 404", target, resp.Status, resp.Body)
+		}
+	}
+
+	// CONNECT proxy probes return Jetty 405 with a non-empty URI cell.
+	connReq := httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody)
+	connReq.URL.Path = ""
+	connReq.Host = "example.invalid:443"
+	connResp := a.Respond(connReq, nil, nil)
+	if connResp.Status != http.StatusMethodNotAllowed ||
+		!strings.Contains(string(connResp.Body), "HTTP ERROR 405 Method Not Allowed") ||
+		!strings.Contains(string(connResp.Body), "<td>example.invalid:443</td>") {
+		t.Errorf("CONNECT = status %d body=%q, want Jetty 405 with URI", connResp.Status, connResp.Body)
+	}
 }
 
 func TestCommand(t *testing.T) {

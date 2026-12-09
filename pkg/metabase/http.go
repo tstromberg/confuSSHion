@@ -59,14 +59,18 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 // nonSPAExtensions are static or server-side file extensions that Metabase's
 // SPA router should not answer with 200 index.html.
 var nonSPAExtensions = map[string]bool{
-	".7z": true, ".asp": true, ".aspx": true, ".bak": true, ".cfg": true,
-	".cgi": true, ".conf": true, ".css": true, ".dat": true, ".env": true,
-	".exe": true, ".gz": true, ".htm": true, ".html": true, ".ico": true,
-	".ini": true, ".js": true, ".json": true, ".jsp": true, ".jspx": true,
-	".key": true, ".log": true, ".map": true, ".msi": true, ".old": true,
-	".pem": true, ".php": true, ".pl": true, ".py": true, ".rar": true,
-	".rb": true, ".sh": true, ".sql": true, ".tar": true, ".txt": true,
-	".xml": true, ".zip": true,
+	".7z": true, ".asp": true, ".aspx": true, ".bak": true, ".bz2": true,
+	".cfg": true, ".cgi": true, ".cjs": true, ".conf": true, ".css": true,
+	".dat": true, ".env": true, ".eot": true, ".exe": true, ".gif": true,
+	".gz": true, ".htm": true, ".html": true, ".ico": true, ".ini": true,
+	".jpeg": true, ".jpg": true, ".js": true, ".json": true, ".jsp": true,
+	".jspx": true, ".key": true, ".log": true, ".map": true, ".mjs": true,
+	".msi": true, ".old": true, ".otf": true, ".pem": true, ".php": true,
+	".pl": true, ".png": true, ".properties": true, ".py": true, ".rar": true,
+	".rb": true, ".sh": true, ".sql": true, ".svg": true, ".tar": true,
+	".tfvars": true, ".tgz": true, ".toml": true, ".ttf": true, ".txt": true,
+	".webp": true, ".woff": true, ".woff2": true, ".xml": true, ".xz": true,
+	".yaml": true, ".yml": true, ".zip": true,
 }
 
 func isNonSPARoute(p string) bool {
@@ -236,12 +240,24 @@ func isHTTPS(r *http.Request) bool {
 	return r != nil && (r.TLS != nil || (r.URL != nil && strings.EqualFold(r.URL.Scheme, "https")))
 }
 
+// mergeBaselineHeaders adds generic reverse-proxy security headers to co-hosted
+// routes (leftovers, aiapi) without leaking Metabase-specific headers such as
+// its Content-Security-Policy.
 func mergeBaselineHeaders(resp *webapp.Response, tls bool) {
 	if resp.Header == nil {
 		resp.Header = make(http.Header)
 	}
-	for k, vals := range headers("", tls) {
-		if k == "Content-Type" || resp.Header.Get(k) != "" {
+	base := http.Header{
+		"Date":                   {time.Now().UTC().Format(http.TimeFormat)},
+		"X-Content-Type-Options": {"nosniff"},
+		"X-Frame-Options":        {"DENY"},
+		"X-XSS-Protection":       {"1; mode=block"},
+	}
+	if tls {
+		base.Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	for k, vals := range base {
+		if resp.Header.Get(k) != "" {
 			continue
 		}
 		resp.Header[k] = vals

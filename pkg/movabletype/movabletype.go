@@ -119,6 +119,15 @@ func (a *App) HttpdCommand() shell.Command {
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	p := path.Clean("/" + r.URL.Path)
 	switch {
+	case r.Method == http.MethodOptions:
+		return webapp.Response{
+			Status: http.StatusOK,
+			Header: http.Header{
+				"Server":         {a.ServerHeader},
+				"Allow":          {"GET,POST,OPTIONS,HEAD"},
+				"Content-Length": {"0"},
+			},
+		}
 	case path.Base(p) == "mt-wizard.cgi" && strings.HasPrefix(p, "/cgi-bin/"):
 		return a.wizard(r, body, run)
 	case p == "/cgi-bin/mt/mt-xmlrpc.cgi":

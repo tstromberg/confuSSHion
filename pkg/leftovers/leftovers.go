@@ -43,7 +43,7 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	switch {
 	case strings.HasSuffix(p, evalStdin):
 		var out string
-		if r.Method == http.MethodPost && strings.Contains(string(body), "<?") {
+		if (r.Method == http.MethodPost || r.Method == http.MethodGet) && strings.Contains(string(body), "<?") {
 			out = eval(r, string(body), user, run)
 		}
 		return page(out), true

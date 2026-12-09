@@ -53,6 +53,13 @@ func TestRespond(t *testing.T) {
 	if nf.Status != http.StatusNotFound || !strings.Contains(string(nf.Body), "<address>Apache/2.4.62 (Debian) Server at blog-01 Port 8000</address>") {
 		t.Errorf("404 = %d %s", nf.Status, nf.Body)
 	}
+	opt := do(http.MethodOptions, "/", "")
+	if opt.Status != http.StatusOK || opt.Header.Get("Allow") != "GET,POST,OPTIONS,HEAD" || opt.Header.Get("Server") != "Apache/2.4.62 (Debian)" || len(opt.Body) != 0 {
+		t.Errorf("OPTIONS / = %d headers=%v body=%q", opt.Status, opt.Header, opt.Body)
+	}
+	if bad := do("MMUP", "/", ""); bad.Status != http.StatusMethodNotAllowed || bad.Header.Get("Allow") != "GET,POST,OPTIONS,HEAD" {
+		t.Errorf("MMUP / = %d headers=%v", bad.Status, bad.Header)
+	}
 	if len(ran) != 0 {
 		t.Errorf("page views recorded %q", ran)
 	}

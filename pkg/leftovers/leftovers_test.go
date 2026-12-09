@@ -21,6 +21,8 @@ func TestRespond(t *testing.T) {
 		ran                      []string
 	}{
 		{http.MethodGet, eval, "", "", nil},
+		{http.MethodGet, eval, `<?php echo(md5("Hello PHPUnit"));`, "6a9f35012f4290369bcf45fd7ccf29cf", []string{rec}},
+		{http.MethodGet, eval, `<?php system('id');`, "[out]", []string{rec + "id"}},
 		{http.MethodPost, "/lib" + eval, `<?php echo(md5("Hello PHPUnit"));`, "6a9f35012f4290369bcf45fd7ccf29cf", []string{rec}},
 		{http.MethodPost, eval, `<?php system('id');`, "[out]", []string{rec + "id"}},
 		{http.MethodPost, eval, `<?php proc_open('/bin/sh -i', [], $p);`, "", []string{rec + "/bin/sh -i"}},
