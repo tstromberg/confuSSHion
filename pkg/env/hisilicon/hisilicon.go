@@ -33,9 +33,9 @@ const (
 	defaultMAC      = "00:12:16:8a:44:2c"
 
 	kernelRelease   = "3.0.8"
-	kernelVersion   = "#12 SMP Thu Apr 12 10:12:41 CST 2018"
+	kernelVersion   = "#12 Thu Apr 12 10:12:41 CST 2018"
 	kernelBuildLine = "Linux version 3.0.8 (root@xm-build02) " +
-		"(gcc version 4.4.1 (Hisilicon_v100(gcc4.4-290+uclibc_0.9.32.1+eabi+linuxpthread)) ) #12 SMP Thu Apr 12 10:12:41 CST 2018"
+		"(gcc version 4.4.1 (Hisilicon_v100(gcc4.4-290+uclibc_0.9.32.1+eabi+linuxpthread)) ) #12 Thu Apr 12 10:12:41 CST 2018"
 	firmwareVersion = "V4.02.R11.00000117.12001.130600"
 	hardwareModel   = "HI3520D-8CH"
 	memTotalKB      = 65536
@@ -302,8 +302,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"mtdparts=hi_sfc:256K(boot),2560K(kernel),4096K(rootfs),5120K(app),3072K(custom),1280K(mtd)\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o444)
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
-	putFile("/proc/uptime", "3229200.00 6184420.00\n", 0o444)
-	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 1.92)
+	putFile("/proc/uptime", "3229200.00 2551068.00\n", 0o444)
+	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.79)
 	putFile("/proc/loadavg", "0.34 0.28 0.22 1/54 318\n", 0o444)
 	putFile("/proc/mounts",
 		"rootfs / rootfs rw 0 0\n"+
@@ -430,7 +430,7 @@ func (e *Env) populateLinuxFS(nodes map[string]*vfs.Node, now time.Time, armELF 
 		SelfExe:       "/bin/busybox",
 		SelfPID:       1200,
 		SelfPPID:      218,
-		LibcPath:      "/lib/libuClibc-0.9.33.2.so",
+		LibcPath:      "/lib/libuClibc-0.9.32.1.so",
 		Bits:          32,
 		DmesgRestrict: "0",
 		IPForward:     "0",
@@ -468,7 +468,7 @@ func (e *Env) populateLinuxFS(nodes map[string]*vfs.Node, now time.Time, armELF 
 			{Name: "mtdblock3", Size: 10240, Rotational: 0},
 			{Name: "mtdblock4", Size: 6144, Rotational: 0},
 			{Name: "mtdblock5", Size: 2560, Rotational: 0},
-			{Name: "sda", Size: 1953525168, Rotational: 1, Model: "WDC WD10PURX-64E"},
+			{Name: "sda", Size: 1953525168, Rotational: 1, Model: "ST1000VX005-2EZ1"},
 		},
 	})
 }
@@ -484,6 +484,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		KernelRelease: kernelRelease,
 		KernelVersion: kernelVersion,
 		Machine:       "armv7l",
+		OS:            "GNU/Linux",
 		IPv4:          e.Config.IPv4,
 		Gateway:       e.Config.Gateway,
 		BootTime:      e.BootTime,

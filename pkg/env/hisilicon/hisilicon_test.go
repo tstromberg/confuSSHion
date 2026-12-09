@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,9 +42,11 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 		cmd  string
 		want string
 	}{
-		{"uname -a", "Linux hi3520d 3.0.8"},
+		{"uname -a", "Linux hi3520d 3.0.8 #12 Thu Apr 12 10:12:41 CST 2018 armv7l GNU/Linux"},
 		{"uname -m", "armv7l"},
 		{"cat /proc/cpuinfo", "hi3520d"},
+		{"cat /proc/self/maps", "libuClibc-0.9.32.1.so"},
+		{"cat /sys/block/sda/device/model", "ST1000VX005-2EZ1"},
 		{"cat /proc/media-mem", "VI_VB_POOL"},
 		{"cat /proc/umap/sys", "Hi3520D_MPP_V1.0.5.0"},
 		{"cat /proc/umap/venc", "H264"},
@@ -112,6 +115,27 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 	stageCmd := `cd /tmp && /bin/busybox echo -ne '\x6b\x61\x6d\x69/dev' > .probe && /bin/busybox cat .probe && /bin/busybox rm .probe && /bin/busybox cp /bin/echo /tmp/stage && /bin/busybox chmod 777 /tmp/stage`
 	if stCode := sh.RunCommand(t.Context(), stageCmd); stCode != 0 || errBuf.String() != "" || out.String() != "kami/dev" {
 		t.Errorf("stage probe => code=%d out=%q err=%q, want 0 + %q", stCode, out.String(), errBuf.String(), "kami/dev")
+	}
+
+	// Single-core UP kernel must not advertise SMP and idle time must not exceed uptime.
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "cat /proc/version"); code != 0 || strings.Contains(out.String(), "SMP") {
+		t.Errorf("cat /proc/version => code=%d out=%q, want UP kernel without SMP", code, out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "cat /proc/uptime"); code != 0 {
+		t.Fatalf("cat /proc/uptime => code=%d err=%q", code, errBuf.String())
+	}
+	if fields := strings.Fields(out.String()); len(fields) != 2 {
+		t.Fatalf("cat /proc/uptime => %q, want 2 fields", out.String())
+	} else {
+		up, err1 := strconv.ParseFloat(fields[0], 64)
+		idle, err2 := strconv.ParseFloat(fields[1], 64)
+		if err1 != nil || err2 != nil || idle <= 0 || idle > up {
+			t.Errorf("/proc/uptime = %q (up=%v idle=%v), want 0 < idle <= up for 1-core CPU", out.String(), up, idle)
+		}
 	}
 
 	// Verify 32-bit little-endian ARM ELF passes CheckELF while MIPS and x86_64 fail.
