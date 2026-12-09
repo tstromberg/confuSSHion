@@ -3,9 +3,11 @@ package wolfi
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -195,5 +197,78 @@ func TestPromptAndUsers(t *testing.T) {
 	}
 	if got := e.Info().SSHBanner; got != "SSH-2.0-OpenSSH_10.6p2" {
 		t.Errorf("SSHBanner = %q", got)
+	}
+}
+
+func TestContainerProcAndRootfsAccuracy(t *testing.T) {
+	sh, out, errOut := newShell(t, "root")
+
+	run := func(cmd string) string {
+		t.Helper()
+		out.Reset()
+		errOut.Reset()
+		if code := sh.RunCommand(t.Context(), cmd); code != 0 || errOut.Len() != 0 {
+			t.Fatalf("%q => code=%d out=%q err=%q", cmd, code, out.String(), errOut.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+
+	// Container PID namespace: only init sshd, sshd-session monitor/session, and ash.
+	if got := run(`ls /proc 2>/dev/null | grep -E '^[0-9]+$' | wc -l`); got != "4" {
+		t.Errorf("container /proc PID count = %q, want 4", got)
+	}
+	if _, err := sh.FS.Stat("/proc/2"); err == nil {
+		t.Errorf("container /proc should not expose host kthreadd (/proc/2)")
+	}
+	if got := run(`cat /proc/41/comm`); got != "sshd-session" {
+		t.Errorf("/proc/41/comm = %q, want sshd-session", got)
+	}
+
+	// Without MetaPeer, /proc/net/tcp has header + sshd LISTEN (2 lines).
+	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "2" {
+		t.Errorf("static /proc/net/tcp lines = %q, want 2", got)
+	}
+
+	// With an IPv4 SSH peer, /proc/net/tcp dynamically includes the ESTABLISHED socket (3 lines)
+	// and agrees with netstat -tan.
+	sh.FS.SetMeta(env.MetaPeer, "77.239.124.80:51234")
+	sh.FS.SetMeta(env.MetaService, "ssh")
+	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "3" {
+		t.Errorf("live IPv4 /proc/net/tcp lines = %q, want 3", got)
+	}
+	tcpBody := run(`cat /proc/net/tcp`)
+	// 10.0.3.27 = 1B03000A, 77.239.124.80 = 507CEF4D, port 22 = 0016, port 51234 = C822, ESTABLISHED = 01
+	if !strings.Contains(tcpBody, "1B03000A:0016 507CEF4D:C822 01") {
+		t.Errorf("/proc/net/tcp missing live SSH socket:\n%s", tcpBody)
+	}
+	netstatOut := run(`netstat -tan`)
+	if !strings.Contains(netstatOut, "10.0.3.27:22") || !strings.Contains(netstatOut, "77.239.124.80:51234") {
+		t.Errorf("netstat -tan missing live SSH socket:\n%s", netstatOut)
+	}
+
+	// With an IPv6 SSH peer, /proc/net/tcp6 dynamically includes the ESTABLISHED socket.
+	sh.FS.SetMeta(env.MetaPeer, "[2001:db8::1]:54321")
+	if got := run(`wc -l /proc/net/tcp6 | awk '{print $1}'`); got != "3" {
+		t.Errorf("live IPv6 /proc/net/tcp6 lines = %q, want 3", got)
+	}
+
+	// Realistic Wolfi container rootfs file count (wolfi-base + openssh-server + curl).
+	nStr := run(`find / -maxdepth 4 -xdev -type f 2>/dev/null | wc -l`)
+	n, err := strconv.Atoi(nStr)
+	if err != nil || n < 150 {
+		t.Errorf("find / -maxdepth 4 -xdev -type f = %q (err=%v), want >= 150", nStr, err)
+	}
+	for _, p := range []string{
+		"/etc/apko.json",
+		"/etc/ssl/certs/ca-certificates.crt",
+		"/etc/protocols",
+		"/etc/services",
+		"/usr/lib/libcrypto.so.4",
+		"/usr/lib/security/pam_unix.so",
+		"/var/lib/db/sbom/wolfi-base-1-r8.spdx.json",
+	} {
+		if _, statErr := sh.FS.Stat(p); statErr != nil {
+			t.Errorf("missing expected Wolfi file %s: %v", p, statErr)
+		}
 	}
 }

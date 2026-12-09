@@ -89,7 +89,11 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	if code, ok := h.netcatHook(ctx, sess, proc); ok {
 		return code
 	}
-	data, err := proc.Sh.FS.ReadFile(proc.Path)
+	// Read the target without firing overlay sample hooks again; shell.go
+	// already read proc.Path before delegating to handleUnknownProgramEnv.
+	quietFS := *proc.Sh.FS
+	quietFS.SkipSampleHooks = true
+	data, err := quietFS.ReadFile(proc.Path)
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
 		if curEnv != nil {
 			if msg := curEnv.CheckELF(data, proc.Args[0]); msg != "" {

@@ -835,3 +835,50 @@ func TestHTTPArtifactTriggersOnSample(t *testing.T) {
 		t.Errorf("OnSample for HTTP artifact = (%q, %d), want (upload, %d)", gotPath, gotSize, len(payload))
 	}
 }
+
+func TestExecUploadedELFRecordsSingleSampleRead(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() }) //nolint:errcheck // in-memory store
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("ubuntuamd64.New: %v", err)
+	}
+	h := New(Config{Store: st, Env: ubEnv})
+
+	// Minimal 64-byte x86_64 ELF header so CheckELF accepts it on ubuntu-amd64.
+	elf := make([]byte, 64)
+	copy(elf[:4], "\x7fELF")
+	elf[4] = 2   // ELFCLASS64
+	elf[5] = 1   // ELFDATA2LSB
+	elf[6] = 1   // EV_CURRENT
+	elf[16] = 2  // ET_EXEC
+	elf[18] = 62 // EM_X86_64
+
+	const addr = "198.51.100.56:44444"
+	if err := h.WriteOverlayFile(ctx, addr, "root", "/tmp/.drop", elf, 0o755); err != nil {
+		t.Fatalf("WriteOverlayFile: %v", err)
+	}
+	res := h.Exec(ctx, &ExecRequest{
+		RemoteAddr: addr,
+		User:       "root",
+		AuthMethod: "http/unrouted-injection",
+		Cmd:        "/tmp/.drop",
+	})
+	refs, err := st.ListSampleRefsBySession(ctx, res.SID)
+	if err != nil {
+		t.Fatalf("ListSampleRefsBySession: %v", err)
+	}
+	var reads int
+	for _, ref := range refs {
+		if ref.Op == "read" && ref.Path == "/tmp/.drop" {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("read sample refs for /tmp/.drop = %d, want 1 (all refs: %+v)", reads, refs)
+	}
+}

@@ -46,6 +46,7 @@ type linuxProcfsCase struct {
 	wantDT       bool
 	wantDMI      bool
 	isBusyBox    bool
+	isContainer  bool
 }
 
 func TestLinuxProcAndSysConsistency(t *testing.T) {
@@ -80,7 +81,7 @@ func TestLinuxProcAndSysConsistency(t *testing.T) {
 			name: "wolfi", p: must(wolfi.New(nil, wolfi.Config{})),
 			wantClass: elf.ELFCLASS64, wantEndian: elf.ELFDATA2LSB, wantMachine: elf.EM_X86_64,
 			wantSelfExe: "/usr/bin/busybox", wantNIC: "eth0", wantLoMTU: "65536", wantDmesg: "1",
-			wantCgroupV2: true, wantDMI: true, isBusyBox: true,
+			wantCgroupV2: true, wantDMI: true, isBusyBox: true, isContainer: true,
 		},
 		{
 			name: "ubuntu-amd64", p: must(ubuntuamd64.New(nil, ubuntuamd64.Config{})),
@@ -223,7 +224,14 @@ func verifyLinuxProcAndSys(t *testing.T, tc *linuxProcfsCase) {
 			nonPIDs++
 		}
 	}
-	if pidDirs < 30 {
+	if tc.isContainer {
+		if pidDirs < 3 || pidDirs > 12 {
+			t.Errorf("/proc numeric PID dirs = %d, want 3..12 for isolated container PID namespace", pidDirs)
+		}
+		if _, statErr := fsys.Stat("/proc/2"); statErr == nil {
+			t.Errorf("container /proc should not expose host kthreadd (/proc/2)")
+		}
+	} else if pidDirs < 30 {
 		t.Errorf("/proc numeric PID dirs = %d, want >= 30", pidDirs)
 	}
 	if nonPIDs < 45 {

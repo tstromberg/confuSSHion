@@ -46,7 +46,7 @@ var (
 
 // Node is one file, directory, symbolic link, or device.
 type Node struct {
-	Gen      func() []byte                           // content computed at each read, as for /proc files; overrides Data and Source
+	Gen      func() []byte                            // content computed at each read, as for /proc files; overrides Data and Source
 	GenMeta  func(func(string) (string, bool)) []byte // like Gen, with read-only access to per-session overlay metadata
 	MTime    time.Time
 	Source   io.ReaderAt // the Size bytes of a file not held in Data

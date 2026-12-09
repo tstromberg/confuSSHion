@@ -227,13 +227,21 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 
 	for _, d := range []string{
-		"/", "/dev", "/dev/pts", "/dev/shm", "/etc", "/etc/apk", "/etc/apk/keys", "/etc/apk/protected_paths.d",
-		"/etc/ld.so.conf.d", "/etc/profile.d", "/etc/secfixes.d", "/etc/ssh", "/etc/ssh/sshd_config.d",
+		"/", "/dev", "/dev/pts", "/dev/shm", "/etc", "/etc/apk", "/etc/apk/commit_hooks.d", "/etc/apk/keys",
+		"/etc/apk/protected_paths.d", "/etc/busybox-paths.d", "/etc/ld.so.conf.d", "/etc/pam.d",
+		"/etc/pki", "/etc/pki/tls", "/etc/pki/tls/certs", "/etc/profile.d", "/etc/secfixes.d",
+		"/etc/ssh", "/etc/ssh/sshd_config.d", "/etc/ssl", "/etc/ssl/certs",
 		"/home", "/opt", "/proc", "/proc/1", "/proc/sys", "/proc/sys/kernel", "/root", "/root/.ssh",
 		"/run", "/run/lock", "/run/secrets", "/run/secrets/kubernetes.io", "/run/secrets/kubernetes.io/serviceaccount",
-		"/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/lib/apk", "/usr/lib/apk/db", "/usr/lib/ssh",
+		"/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib", "/usr/lib/apk", "/usr/lib/apk/db",
+		"/usr/lib/locale", "/usr/lib/locale/C.utf8", "/usr/lib/locale/C.utf8/LC_MESSAGES",
+		"/usr/lib/ossl-modules", "/usr/lib/ossl-modules-3", "/usr/lib/ossl-modules-4",
+		"/usr/lib/sasl2", "/usr/lib/security", "/usr/lib/ssh",
 		"/usr/local", "/usr/local/bin", "/usr/local/lib", "/usr/share", "/usr/share/apk", "/usr/share/apk/keys",
-		"/usr/share/apk/keys/x86_64", "/var", "/var/cache", "/var/cache/apk", "/var/empty", "/var/lib", "/var/lib/db",
+		"/usr/share/apk/keys/aarch64", "/usr/share/apk/keys/x86_64", "/usr/share/doc", "/usr/share/doc/apk",
+		"/usr/share/terminfo", "/usr/share/terminfo/a", "/usr/share/terminfo/d", "/usr/share/terminfo/l",
+		"/usr/share/terminfo/s", "/usr/share/terminfo/v", "/usr/share/terminfo/x",
+		"/var", "/var/cache", "/var/cache/apk", "/var/empty", "/var/lib", "/var/lib/db",
 		"/var/lib/db/sbom", "/var/log", "/var/mail", "/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/tmp",
 	} {
 		mode := fs.FileMode(0o755)
@@ -260,6 +268,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putLink("/var/spool/mail", "/var/mail")
 	putLink("/usr/tmp", "../var/tmp")
 	putLink("/var/lock", "../run/lock")
+	putLink("/etc/ssl/cert.pem", "certs/ca-certificates.crt")
+	putLink("/etc/ssl/certs/ca-bundle.crt", "ca-certificates.crt")
+	putLink("/etc/pki/tls/certs/ca-bundle.crt", "../../../ssl/certs/ca-certificates.crt")
 
 	busybox.SeedDevices(nodes, now, 0)
 	putFile("/dev/termination-log", "", 0o666)
@@ -279,6 +290,22 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/securetty", "console\ntty1\ntty2\ntty3\ntty4\ntty5\ntty6\nttyS0\nttyAMA0\n", 0o644)
 	putFile("/etc/ld.so.conf", "include /etc/ld.so.conf.d/*.conf\n", 0o644)
 	putFile("/etc/ld.so.conf.d/libc.conf", "/usr/local/lib\n", 0o644)
+	putFile("/etc/ld.so.cache", "glibc-ld.so.cache1.1\x00\x00\x00\x00", 0o644)
+	putFile("/etc/protocols", etcProtocols, 0o644)
+	putFile("/etc/rpc", etcRPC, 0o644)
+	putFile("/etc/services", etcServices, 0o644)
+	putFile("/etc/secfixes.d/wolfi", "https://packages.wolfi.dev/os/security.json\n", 0o644)
+	putFile("/etc/busybox-paths.d/busybox", busyboxPathsFile(), 0o644)
+	putFile("/etc/apko.json", apkoJSON(), 0o444)
+	putFile("/etc/krb5.conf", etcKrb5Conf, 0o644)
+	putFile("/etc/ssl/openssl.cnf", etcOpenSSLConf, 0o644)
+	putFile("/etc/ssl/ca.cnf", etcCAConf, 0o644)
+	putFile("/etc/ssl/certs/ca-certificates.crt", clusterCA, 0o644)
+	putFile("/etc/ssl/certs/.ca-certificates.crt.sha256",
+		"156a69a7e43e6196526c2df75a46163eae8dc97e94f0d19ee28a9ddffc221e3e  ca-certificates.crt\n", 0o444)
+	for name, body := range pamFiles {
+		putFile("/etc/pam.d/"+name, body, 0o644)
+	}
 
 	// The kubelet writes these into every container.
 	putFile("/etc/hostname", host+"\n", 0o644)
@@ -294,11 +321,31 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/apk/repositories", repository+"\n", 0o644)
 	putFile("/etc/apk/world", "curl\nopenssh-server\nwolfi-base\n", 0o644)
 	putFile("/etc/apk/arch", "x86_64\n", 0o644)
+	putFile("/etc/apk/commit_hooks.d/ldconfig-commit.sh",
+		"#!/bin/sh\n# Post-commit apk-tools hook, which is executed after busybox trigger\n"+
+			"# has completed installing /bin/sh symlink.\nif [ \"$1\" = \"post-commit\" ]; then\n    /usr/bin/ldconfig\nfi\n", 0o755)
 	putFile("/etc/apk/keys/wolfi-signing.rsa.pub", wolfiSigningKey, 0o644)
 	putFile("/usr/share/apk/keys/x86_64/wolfi-signing.rsa.pub", wolfiSigningKey, 0o644)
+	putFile("/usr/share/apk/keys/aarch64/wolfi-signing.rsa.pub", wolfiSigningKey, 0o644)
+	putFile("/usr/share/doc/apk/README.md",
+		"# Alpine Package Keeper\n\nAlpine Package Keeper (apk) is a package manager developed for Alpine Linux.\n", 0o644)
 	putFile("/usr/lib/apk/db/installed", installedDB(), 0o644)
+	putFile("/usr/lib/apk/db/lock", "", 0o600)
+	putFile("/usr/lib/apk/db/scripts.tar", "", 0o644)
+	putFile("/usr/lib/apk/db/triggers", "Q1jhIRCvcJEWA3sI2roAiWE4IeUIE= /bin /sbin /usr/bin /usr/sbin\n", 0o644)
+	for _, pkg := range installed {
+		putFile("/var/lib/db/sbom/"+pkg.name+"-"+pkg.version+".spdx.json", packageSBOM(pkg), 0o644)
+	}
+	for _, loc := range localeFiles {
+		putFile("/usr/lib/locale/C.utf8/"+loc.name, loc.stub, 0o644)
+	}
+	for _, term := range terminfoEntries {
+		putFile("/usr/share/terminfo/"+term, "\x1a\x01\x1a\x00\x00\x00", 0o644)
+	}
 
 	putFile("/etc/ssh/sshd_config", sshdConfig, 0o644)
+	putFile("/etc/ssh/moduli", sshModuli, 0o644)
+	putFile("/etc/ssh/ssh_host_ed25519_key", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n-----END OPENSSH PRIVATE KEY-----\n", 0o600)
 	putFile("/etc/ssh/ssh_host_ed25519_key.pub", hostKeyPub+" root@"+host+"\n", 0o644)
 	putFile("/root/.ssh/authorized_keys", authorizedKey, 0o600)
 
@@ -323,7 +370,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			Source: &busybox.PaddedReader{Header: x86, Size: size}, Size: size,
 		}
 	}
-	// File sizes are those in the x86_64 packages.
+	// File sizes are those in the x86_64 packages (verified against wolfi-base).
 	putExec("/usr/bin/busybox", 694880)
 	putExec("/usr/bin/apk", 101376)
 	putExec("/usr/bin/curl", 378456)
@@ -332,12 +379,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putExec("/usr/bin/ldconfig", 1275176)
 	putExec("/usr/lib/ssh/sshd-session", 1202496)
 	putExec("/usr/lib/ssh/sshd-auth", 1156960)
-	putExec("/usr/lib/libc.so.6", 2428904)
-	putExec("/usr/lib/ld-linux-x86-64.so.2", 272272)
-	putExec("/usr/lib/libcurl.so.4.8.0", 1241968)
-	putExec("/usr/lib/libapk.so.2.14.10", 275832)
+	putExec("/usr/lib/ssh/sftp-server", 158432)
+	putExec("/usr/lib/ssh/ssh-keysign", 482912)
+	for _, lib := range sharedLibs {
+		putExec(lib.path, lib.size)
+	}
+	for _, sl := range libSymlinks {
+		putLink(sl.path, sl.target)
+	}
+	putFile("/usr/lib/libgcc_s_asneeded.so", "/* GNU ld script */\nGROUP ( libgcc_s.so.1 -lgcc )\n", 0o755)
 	putLink("/usr/bin/ld.so", "../../lib64/ld-linux-x86-64.so.2")
-	putLink("/usr/lib/libcurl.so.4", "libcurl.so.4.8.0")
 
 	// busybox's trigger runs "busybox --install -s", which links each
 	// applet to the absolute path of the binary.
@@ -390,10 +441,29 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
 		},
+		Procs: []linuxfs.ProcEntry{
+			{
+				PID: sshdMonitorPID, PPID: 1, Comm: "sshd-session",
+				Cmdline: "sshd-session: root [priv]\x00",
+				Exe:     "/usr/lib/ssh/sshd-session",
+				Cgroup:  "0::/",
+				State:   "S (sleeping)",
+				VMSize:  9732, VMRSS: 3840,
+			},
+			{
+				PID: sshdSessionPID, PPID: sshdMonitorPID, Comm: "sshd-session",
+				Cmdline: "sshd-session: root@pts/0\x00",
+				Exe:     "/usr/lib/ssh/sshd-session",
+				Cgroup:  "0::/",
+				State:   "S (sleeping)",
+				VMSize:  9864, VMRSS: 3912,
+			},
+		},
 		BlockDevices: []linuxfs.BlockDevice{
 			{Name: "nvme0n1", Size: 167772160, Rotational: 0, Model: "Amazon Elastic Block Store"},
 		},
-		CgroupV2: true,
+		CgroupV2:       true,
+		ContainerPIDNS: true,
 		DMI: map[string]string{
 			"sys_vendor":   "Amazon EC2",
 			"product_name": "c6i.xlarge",

@@ -133,10 +133,10 @@ func seedDynamicUnixHome(rootFS *vfs.FS, home, owner, group, shellPath string) {
 		histName = ".sh_history"
 	default:
 	}
-	putIfMissing(histName, buildDynamicHistory(owner), 0o600)
+	putIfMissing(histName, buildDynamicHistory(owner, histName), 0o600)
 }
 
-func buildDynamicHistory(owner string) string {
+func buildDynamicHistory(owner, histName string) string {
 	pool := []string{
 		"ls -la",
 		"pwd",
@@ -183,6 +183,52 @@ func buildDynamicHistory(owner string) string {
 		"python3 --version",
 		"clear",
 		"exit",
+	}
+	if histName == ".ash_history" {
+		pool = []string{
+			"ls -la",
+			"pwd",
+			"uptime",
+			"df -h",
+			"free -m",
+			"ps",
+			"cat /etc/os-release",
+			"uname -a",
+			"netstat -tln",
+			"netstat -tan",
+			"du -sh ~/*",
+			"ls -lh /var/log",
+			"cat /etc/profile",
+			"env | sort",
+			"date",
+			"id",
+			"find ~ -maxdepth 2",
+			"top -bn1 | head -n 20",
+			"cat /proc/loadavg",
+			"cat /proc/meminfo | head -n 10",
+			"cat /proc/net/dev",
+			"cat /etc/hosts",
+			"cat /etc/resolv.conf",
+			"hostname -i",
+			"nproc",
+			"apk info | wc -l",
+			"apk info -v | head -n 20",
+			"curl -V",
+			"which curl apk sshd",
+			"ls -la /tmp",
+			"ls -la /var/lib/db/sbom",
+			"cat /etc/apk/repositories",
+			"cat /etc/apk/world",
+			"busybox --list | wc -l",
+			"wc -l /etc/passwd",
+			"stat /etc/os-release",
+			"sha256sum /etc/os-release",
+			"ls -la /usr/lib | head -n 20",
+			"cat /proc/mounts",
+			"ls -la /run/secrets/kubernetes.io/serviceaccount",
+			"clear",
+			"exit",
+		}
 	}
 	sum := sha256.Sum256([]byte("dynamic-history:" + owner))
 	// Deterministically select 34-44 lines per username so accounts look lived-in

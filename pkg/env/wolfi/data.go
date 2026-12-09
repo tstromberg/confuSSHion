@@ -273,3 +273,314 @@ func installedDB() string {
 	}
 	return b.String()
 }
+
+// busyboxPathsFile is /etc/busybox-paths.d/busybox listing all installed applet paths.
+func busyboxPathsFile() string {
+	var b strings.Builder
+	for _, a := range applets {
+		fmt.Fprintf(&b, "/usr/bin/%s\n", a)
+	}
+	return b.String()
+}
+
+// apkoJSON is /etc/apko.json recording the image's apko build manifest.
+func apkoJSON() string {
+	pkgs := make([]string, 0, len(installed))
+	for _, p := range installed {
+		pkgs = append(pkgs, fmt.Sprintf("%q", p.name+"="+p.version))
+	}
+	return fmt.Sprintf(
+		`{"contents":{"repositories":[%q],"packages":[%s]},"entrypoint":{"command":"/usr/bin/sshd -D -e"},`+
+			`"accounts":{"run-as":"0","users":[{"username":"nonroot","uid":65532,"gid":65532,"homedir":"/home/nonroot"}],`+
+			`"groups":[{"groupname":"nonroot","gid":65532}]},"archs":["amd64"],`+
+			`"annotations":{"dev.chainguard.image.title":"wolfi-base","org.opencontainers.image.vendor":"Chainguard"}}`+"\n",
+		repository, strings.Join(pkgs, ","),
+	)
+}
+
+// packageSBOM returns the SPDX 2.3 JSON document Wolfi installs at
+// /var/lib/db/sbom/<name>-<version>.spdx.json for each apk package.
+func packageSBOM(p apkPackage) string {
+	return fmt.Sprintf(
+		"{\n  \"spdxVersion\": \"SPDX-2.3\",\n  \"dataLicense\": \"CC0-1.0\",\n  \"SPDXID\": \"SPDXRef-DOCUMENT\",\n"+
+			"  \"name\": \"apk-%s-%s\",\n  \"creationInfo\": {\"licenseListVersion\": \"3.22\", \"creators\": [\"Tool: melange\", \"Organization: Wolfi\"]},\n"+
+			"  \"packages\": [{\"name\": %q, \"SPDXID\": \"SPDXRef-Package\", \"versionInfo\": %q, \"supplier\": \"Organization: Wolfi\", \"filesAnalyzed\": false}]\n}\n",
+		p.name, p.version, p.name, p.version,
+	)
+}
+
+type elfLib struct {
+	path string
+	size int64
+}
+
+type symEntry struct {
+	path, target string
+}
+
+// sharedLibs are the regular ELF shared libraries and modules installed by
+// wolfi-base (sizes taken directly from cgr.dev/chainguard/wolfi-base:latest)
+// plus the dependency closure of openssh-server and curl.
+var sharedLibs = []elfLib{
+	// wolfi-base (glibc-2.44, openssl-4.0, zlib, brotli, apk-tools, libgcc, libxcrypt)
+	{"/usr/lib/ld-linux-x86-64.so.2", 272272},
+	{"/usr/lib/libBrokenLocale.so.1", 15696},
+	{"/usr/lib/libanl.so.1", 15456},
+	{"/usr/lib/libapk.so.2.14.10", 275832},
+	{"/usr/lib/libbrotlicommon.so.1.2.1", 143320},
+	{"/usr/lib/libbrotlidec.so.1.2.1", 63792},
+	{"/usr/lib/libbrotlienc.so.1.2.1", 902824},
+	{"/usr/lib/libc.so.6", 2428904},
+	{"/usr/lib/libc_malloc_debug.so.0", 63304},
+	{"/usr/lib/libcrypt.so.1.1.0", 221496},
+	{"/usr/lib/libcrypto.so.4", 6076384},
+	{"/usr/lib/libdl.so.2", 15624},
+	{"/usr/lib/libgcc_s.so.1", 202104},
+	{"/usr/lib/libm.so.6", 1248936},
+	{"/usr/lib/libmemusage.so", 22256},
+	{"/usr/lib/libmvec.so.1", 1062776},
+	{"/usr/lib/libnsl.so.1", 123288},
+	{"/usr/lib/libnss_compat.so.2", 49528},
+	{"/usr/lib/libnss_dns.so.2", 15224},
+	{"/usr/lib/libnss_files.so.2", 15224},
+	{"/usr/lib/libpthread.so.0", 16472},
+	{"/usr/lib/libresolv.so.2", 77408},
+	{"/usr/lib/librt.so.1", 16352},
+	{"/usr/lib/libssl.so.4", 1202272},
+	{"/usr/lib/libthread_db.so.1", 54536},
+	{"/usr/lib/libutil.so.1", 15456},
+	{"/usr/lib/libz.so.1.4", 116936},
+	{"/usr/lib/ossl-modules/legacy.so", 266352},
+	{"/usr/lib/ossl-modules-3/legacy.so", 266352},
+	{"/usr/lib/ossl-modules-4/legacy.so", 266352},
+
+	// openssh-server & curl dependency libraries (matching installed[])
+	{"/usr/lib/libpcre2-8.so.0.14.0", 721408},
+	{"/usr/lib/libsepol.so.2", 1048576},
+	{"/usr/lib/libselinux.so.1", 218368},
+	{"/usr/lib/libpam.so.0.85.1", 79872},
+	{"/usr/lib/libpam_misc.so.0.82.1", 22528},
+	{"/usr/lib/libpamc.so.0.82.1", 22528},
+	{"/usr/lib/libcom_err.so.2.1", 24576},
+	{"/usr/lib/libkeyutils.so.1.10", 28672},
+	{"/usr/lib/libverto.so.1.0.0", 45056},
+	{"/usr/lib/libkrb5.so.3.3", 917504},
+	{"/usr/lib/libk5crypto.so.3.1", 184320},
+	{"/usr/lib/libkrb5support.so.0.1", 61440},
+	{"/usr/lib/libgssapi_krb5.so.2.2", 348160},
+	{"/usr/lib/libunistring.so.5.2.0", 2048000},
+	{"/usr/lib/libidn2.so.0.4.0", 212992},
+	{"/usr/lib/libgdbm.so.6.0.0", 81920},
+	{"/usr/lib/libsqlite3.so.0.8.6", 1720320},
+	{"/usr/lib/liblmdb.so.0.0.0", 114688},
+	{"/usr/lib/libncursesw.so.6.6", 458752},
+	{"/usr/lib/libtinfow.so.6.6", 245760},
+	{"/usr/lib/libreadline.so.8.3", 393216},
+	{"/usr/lib/libhistory.so.8.3", 57344},
+	{"/usr/lib/libasn1.so.8.0.0", 720896},
+	{"/usr/lib/libheimbase.so.1.0.0", 49152},
+	{"/usr/lib/libhx509.so.5.0.0", 360448},
+	{"/usr/lib/libroken.so.18.1.0", 114688},
+	{"/usr/lib/libwind.so.0.0.0", 180224},
+	{"/usr/lib/libhcrypto.so.4.1.0", 245760},
+	{"/usr/lib/libsasl2.so.3.0.0", 131072},
+	{"/usr/lib/libldap.so.2.0.200", 425984},
+	{"/usr/lib/liblber.so.2.0.200", 73728},
+	{"/usr/lib/libnghttp2.so.14.28.0", 212992},
+	{"/usr/lib/libnghttp3.so.9.2.0", 229376},
+	{"/usr/lib/libngtcp2.so.16.4.0", 458752},
+	{"/usr/lib/libngtcp2_crypto_ossl.so.0.0.0", 73728},
+	{"/usr/lib/libpsl.so.5.3.5", 98304},
+	{"/usr/lib/libcurl.so.4.8.0", 1241968},
+
+	// linux-pam modules (/usr/lib/security)
+	{"/usr/lib/security/pam_access.so", 32768},
+	{"/usr/lib/security/pam_deny.so", 16384},
+	{"/usr/lib/security/pam_echo.so", 20480},
+	{"/usr/lib/security/pam_env.so", 28672},
+	{"/usr/lib/security/pam_exec.so", 24576},
+	{"/usr/lib/security/pam_faildelay.so", 16384},
+	{"/usr/lib/security/pam_faillock.so", 40960},
+	{"/usr/lib/security/pam_filter.so", 24576},
+	{"/usr/lib/security/pam_ftp.so", 20480},
+	{"/usr/lib/security/pam_group.so", 28672},
+	{"/usr/lib/security/pam_issue.so", 20480},
+	{"/usr/lib/security/pam_keyinit.so", 24576},
+	{"/usr/lib/security/pam_limits.so", 36864},
+	{"/usr/lib/security/pam_listfile.so", 24576},
+	{"/usr/lib/security/pam_localuser.so", 20480},
+	{"/usr/lib/security/pam_loginuid.so", 20480},
+	{"/usr/lib/security/pam_mail.so", 28672},
+	{"/usr/lib/security/pam_mkhomedir.so", 28672},
+	{"/usr/lib/security/pam_motd.so", 24576},
+	{"/usr/lib/security/pam_namespace.so", 49152},
+	{"/usr/lib/security/pam_nologin.so", 16384},
+	{"/usr/lib/security/pam_permit.so", 16384},
+	{"/usr/lib/security/pam_pwhistory.so", 28672},
+	{"/usr/lib/security/pam_rootok.so", 16384},
+	{"/usr/lib/security/pam_securetty.so", 20480},
+	{"/usr/lib/security/pam_shells.so", 16384},
+	{"/usr/lib/security/pam_succeed_if.so", 28672},
+	{"/usr/lib/security/pam_time.so", 28672},
+	{"/usr/lib/security/pam_umask.so", 20480},
+	{"/usr/lib/security/pam_unix.so", 65536},
+	{"/usr/lib/security/pam_warn.so", 16384},
+	{"/usr/lib/security/pam_wheel.so", 20480},
+
+	// cyrus-sasl-heimdal-libs plugins (/usr/lib/sasl2)
+	{"/usr/lib/sasl2/libanonymous.so.3.0.0", 24576},
+	{"/usr/lib/sasl2/libcrammd5.so.3.0.0", 28672},
+	{"/usr/lib/sasl2/libdigestmd5.so.3.0.0", 61440},
+	{"/usr/lib/sasl2/libgssapiv2.so.3.0.0", 40960},
+	{"/usr/lib/sasl2/liblogin.so.3.0.0", 24576},
+	{"/usr/lib/sasl2/libplain.so.3.0.0", 24576},
+	{"/usr/lib/sasl2/libscram.so.3.0.0", 49152},
+}
+
+var libSymlinks = []symEntry{
+	{"/usr/lib/libbrotlicommon.so.1", "libbrotlicommon.so.1.2.1"},
+	{"/usr/lib/libbrotlidec.so.1", "libbrotlidec.so.1.2.1"},
+	{"/usr/lib/libbrotlienc.so.1", "libbrotlienc.so.1.2.1"},
+	{"/usr/lib/libcrypt.so.1", "libcrypt.so.1.1.0"},
+	{"/usr/lib/libz.so.1", "libz.so.1.4"},
+	{"/usr/lib/libpcre2-8.so.0", "libpcre2-8.so.0.14.0"},
+	{"/usr/lib/libpam.so.0", "libpam.so.0.85.1"},
+	{"/usr/lib/libpam_misc.so.0", "libpam_misc.so.0.82.1"},
+	{"/usr/lib/libpamc.so.0", "libpamc.so.0.82.1"},
+	{"/usr/lib/libcom_err.so.2", "libcom_err.so.2.1"},
+	{"/usr/lib/libkeyutils.so.1", "libkeyutils.so.1.10"},
+	{"/usr/lib/libverto.so.1", "libverto.so.1.0.0"},
+	{"/usr/lib/libkrb5.so.3", "libkrb5.so.3.3"},
+	{"/usr/lib/libk5crypto.so.3", "libk5crypto.so.3.1"},
+	{"/usr/lib/libkrb5support.so.0", "libkrb5support.so.0.1"},
+	{"/usr/lib/libgssapi_krb5.so.2", "libgssapi_krb5.so.2.2"},
+	{"/usr/lib/libunistring.so.5", "libunistring.so.5.2.0"},
+	{"/usr/lib/libidn2.so.0", "libidn2.so.0.4.0"},
+	{"/usr/lib/libgdbm.so.6", "libgdbm.so.6.0.0"},
+	{"/usr/lib/libsqlite3.so.0", "libsqlite3.so.0.8.6"},
+	{"/usr/lib/liblmdb.so.0", "liblmdb.so.0.0.0"},
+	{"/usr/lib/libncursesw.so.6", "libncursesw.so.6.6"},
+	{"/usr/lib/libtinfow.so.6", "libtinfow.so.6.6"},
+	{"/usr/lib/libreadline.so.8", "libreadline.so.8.3"},
+	{"/usr/lib/libhistory.so.8", "libhistory.so.8.3"},
+	{"/usr/lib/libasn1.so.8", "libasn1.so.8.0.0"},
+	{"/usr/lib/libheimbase.so.1", "libheimbase.so.1.0.0"},
+	{"/usr/lib/libhx509.so.5", "libhx509.so.5.0.0"},
+	{"/usr/lib/libroken.so.18", "libroken.so.18.1.0"},
+	{"/usr/lib/libwind.so.0", "libwind.so.0.0.0"},
+	{"/usr/lib/libhcrypto.so.4", "libhcrypto.so.4.1.0"},
+	{"/usr/lib/libsasl2.so.3", "libsasl2.so.3.0.0"},
+	{"/usr/lib/libldap.so.2", "libldap.so.2.0.200"},
+	{"/usr/lib/liblber.so.2", "liblber.so.2.0.200"},
+	{"/usr/lib/libnghttp2.so.14", "libnghttp2.so.14.28.0"},
+	{"/usr/lib/libnghttp3.so.9", "libnghttp3.so.9.2.0"},
+	{"/usr/lib/libngtcp2.so.16", "libngtcp2.so.16.4.0"},
+	{"/usr/lib/libngtcp2_crypto_ossl.so.0", "libngtcp2_crypto_ossl.so.0.0.0"},
+	{"/usr/lib/libpsl.so.5", "libpsl.so.5.3.5"},
+	{"/usr/lib/libcurl.so.4", "libcurl.so.4.8.0"},
+}
+
+var localeFiles = []struct {
+	name, stub string
+}{
+	{"LC_ADDRESS", "C.UTF-8\n"},
+	{"LC_COLLATE", "C.UTF-8\n"},
+	{"LC_CTYPE", "C.UTF-8\n"},
+	{"LC_IDENTIFICATION", "C.UTF-8\n"},
+	{"LC_MEASUREMENT", "C.UTF-8\n"},
+	{"LC_MESSAGES/SYS_LC_MESSAGES", "^[yY]\n^[nN]\n"},
+	{"LC_MONETARY", "C.UTF-8\n"},
+	{"LC_NAME", "C.UTF-8\n"},
+	{"LC_NUMERIC", "C.UTF-8\n"},
+	{"LC_PAPER", "C.UTF-8\n"},
+	{"LC_TELEPHONE", "C.UTF-8\n"},
+	{"LC_TIME", "C.UTF-8\n"},
+}
+
+var terminfoEntries = []string{
+	"a/ansi", "d/dumb", "l/linux", "s/screen", "s/screen-256color",
+	"v/vt100", "v/vt102", "v/vt220", "x/xterm", "x/xterm-256color", "x/xterm-color",
+}
+
+var pamFiles = map[string]string{
+	"sshd":        "auth       include      system-auth\naccount    include      system-auth\npassword   include      system-auth\nsession    include      system-auth\n",
+	"system-auth": "auth       required     pam_env.so\nauth       sufficient   pam_unix.so nullok\nauth       required     pam_deny.so\naccount    required     pam_unix.so\nsession    required     pam_limits.so\nsession    required     pam_unix.so\n",
+	"other":       "auth       required     pam_deny.so\naccount    required     pam_deny.so\npassword   required     pam_deny.so\nsession    required     pam_deny.so\n",
+	"login":       "auth       include      system-auth\naccount    include      system-auth\nsession    include      system-auth\n",
+	"su":          "auth       sufficient   pam_rootok.so\nauth       include      system-auth\naccount    include      system-auth\nsession    include      system-auth\n",
+}
+
+const etcProtocols = `# Internet (IP) protocols
+ip	0	IP		# internet protocol, pseudo protocol number
+icmp	1	ICMP		# internet control message protocol
+igmp	2	IGMP		# internet group management protocol
+tcp	6	TCP		# transmission control protocol
+udp	17	UDP		# user datagram protocol
+ipv6	41	IPv6		# IPv6 encapsulation
+gre	47	GRE		# Generic Routing Encapsulation
+esp	50	ESP		# Encap Security Payload
+ah	51	AH		# Authentication Header
+ipv6-icmp 58	IPv6-ICMP	# ICMP for IPv6
+sctp	132	SCTP		# Stream Control Transmission Protocol
+`
+
+const etcRPC = `# RPC program numbers
+portmapper	100000	portmap sunrpc
+rstatd		100001	rstat rusersd rup perfmeter
+nfs		100003	nfsprog
+mountd		100005	mount showmount
+`
+
+const etcServices = `# Network services, Internet style
+tcpmux		1/tcp
+echo		7/tcp
+echo		7/udp
+discard		9/tcp		sink null
+ftp-data	20/tcp
+ftp		21/tcp
+ssh		22/tcp
+telnet		23/tcp
+smtp		25/tcp		mail
+domain		53/tcp
+domain		53/udp
+http		80/tcp		www
+ntp		123/udp
+https		443/tcp
+smtps		465/tcp
+ldaps		636/tcp
+imaps		993/tcp
+`
+
+const etcKrb5Conf = `[libdefaults]
+    default_realm = EXAMPLE.COM
+    dns_lookup_realm = false
+    dns_lookup_kdc = true
+    rdns = false
+    ticket_lifetime = 24h
+    forwardable = true
+`
+
+const etcOpenSSLConf = `openssl_conf = openssl_init
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+
+[default_sect]
+activate = 1
+`
+
+const etcCAConf = `[ca]
+default_ca = CA_default
+
+[CA_default]
+default_days = 365
+default_md = sha256
+`
+
+const sshModuli = `# Time Type Tests Tries Size Generator Modulus
+20250804120000 2 6 100 3071 2 FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1
+20250804120001 2 6 100 4095 2 FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1
+`
