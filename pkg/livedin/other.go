@@ -84,6 +84,75 @@ func (s *seeder) seedWindows11() {
 		"Render farm share: \\\\nas-01\\renders\r\n")
 }
 
+func (s *seeder) seedWindowsXP() {
+	s.putFile("/C/Documents and Settings/Administrator/Desktop/TODO.txt", "Administrator", "Administrators", 0o644, epochRecent,
+		"- Renew self-signed Apache SSL cert before next quarter\r\n"+
+			"- Archive old Apache access.log monthly\r\n"+
+			"- Do not upgrade PHP beyond 5.3 (legacy payroll forms break)\r\n")
+	s.putFile("/C/Documents and Settings/ops/Desktop/apache-notes.txt", "ops", "Administrators", 0o644, epochToday,
+		"Apache2.2 service running on 80/443 (httpd.conf backed up).\r\n")
+	s.seedBoringDocs("/C/Documents and Settings/Administrator/My Documents", "Administrator", "Administrators", true)
+	s.seedBoringDocs("/C/Documents and Settings/ops/My Documents", "ops", "Administrators", true)
+
+	peers := []string{s.jumpIP, s.peerIP(1), s.peerIP(50)}
+	s.seedSSHKnownHosts("/C/Documents and Settings/Administrator/.ssh", "Administrator", "Administrators", peers)
+	s.seedSSHKnownHosts("/C/Documents and Settings/ops/.ssh", "ops", "Administrators", peers)
+	s.backupConfig("/C/cygwin/etc/sshd_config", "/C/cygwin/etc/sshd_config.bak", "#", "before enabling key auth")
+
+	s.putFile("/C/Temp/netcheck.log", "Administrator", "Administrators", 0o644, epochRecent,
+		fmt.Sprintf("Pinging %s with 32 bytes of data:\r\nReply from %s: bytes=32 time<1ms TTL=128\r\n", s.peerIP(1), s.peerIP(1)))
+	s.putFile("/C/Documents and Settings/jcarter/Desktop/intranet.url", "jcarter", "Users", 0o644, epochMaint,
+		"[InternetShortcut]\r\nURL=http://localhost/\r\n")
+}
+
+func (s *seeder) seedWindowsServer(is2025 bool) {
+	psHistory := []string{
+		"Get-Service W3SVC,sshd",
+		"Get-NetIPAddress -AddressFamily IPv4",
+		"dir C:\\inetpub\\wwwroot",
+		"Get-EventLog -LogName System -Newest 20",
+		"ipconfig /all",
+		"systeminfo | findstr /B /C:\"OS Name\" /C:\"System Boot\"",
+	}
+	if is2025 {
+		psHistory = append([]string{"nvidia-smi"}, psHistory...)
+	}
+	s.putFile(
+		"/C/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+		"Administrator", "Administrators", 0o600, epochToday,
+		strings.Join(psHistory, "\r\n")+"\r\n",
+	)
+	s.putFile(
+		"/C/Users/ops/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+		"ops", "Administrators", 0o600, epochToday,
+		strings.Join([]string{
+			"sc query W3SVC",
+			"cd C:\\inetpub\\wwwroot",
+			"dir",
+			"Get-Process | Sort-Object CPU -Descending | Select-Object -First 10",
+		}, "\r\n")+"\r\n",
+	)
+
+	s.putSynthetic("/C/Users/Administrator/Downloads/npp.8.7.Installer.x64.exe",
+		"Administrator", "Administrators", 0o644, epochMaint, magicPE, 4<<20, 6<<20)
+	s.putSynthetic("/C/Users/Administrator/Downloads/7z2408-x64.msi",
+		"Administrator", "Administrators", 0o644, epochInstall, magicMSI, 1800<<10, 2400<<10)
+	s.putFile("/C/Users/Administrator/Desktop/TODO.txt", "Administrator", "Administrators", 0o644, epochRecent,
+		"- Review IIS W3SVC1 logs before monthly archive\r\n"+
+			"- Verify PostgreSQL nightly pg_dump job\r\n"+
+			"- Coordinate Patch Tuesday reboot window\r\n")
+	s.seedBoringDocs("/C/Users/Administrator/Documents", "Administrator", "Administrators", true)
+	s.seedBoringDocs("/C/Users/ops/Documents", "ops", "Administrators", true)
+
+	peers := []string{s.jumpIP, s.peerIP(1), s.peerIP(50)}
+	s.seedSSHKnownHosts("/C/Users/Administrator/.ssh", "Administrator", "Administrators", peers)
+	s.seedSSHKnownHosts("/C/Users/ops/.ssh", "ops", "Administrators", peers)
+	s.backupConfig("/C/ProgramData/ssh/sshd_config", "/C/ProgramData/ssh/sshd_config.bak", "#", "before enabling key auth")
+
+	s.putFile("/C/Temp/netcheck.log", "Administrator", "Administrators", 0o644, epochRecent,
+		fmt.Sprintf("Pinging %s with 32 bytes of data:\r\nReply from %s: bytes=32 time<1ms TTL=128\r\n", s.peerIP(1), s.peerIP(1)))
+}
+
 func (s *seeder) seedHaiku() {
 	// Note: on Haiku, /etc, /var, /tmp, /bin are symlinks to /boot/system/...
 	// Always place files under real /boot/home and /boot/system paths!

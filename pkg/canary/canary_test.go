@@ -100,6 +100,9 @@ func TestSeedBaseAddsConfidentialWebBugHTML(t *testing.T) {
 		wantUser string
 	}{
 		{"windows11", "WORKSTATION-01", "/C/Users/Administrator/Documents/Internal-Access-Roster.html", "Administrator"},
+		{"windows-xp", "OFFICE-XP01", "/C/Documents and Settings/Administrator/My Documents/Internal-Access-Roster.html", "Administrator"},
+		{"windows-server-2022", "APP-SRV01", "/C/Users/Administrator/Documents/Internal-Access-Roster.html", "Administrator"},
+		{"windows-server-2025", "WEB-DC02", "/C/Users/Administrator/Documents/Internal-Access-Roster.html", "Administrator"},
 		{"haiku", "shredder", "/boot/home/Documents/Internal-Access-Roster.html", "user"},
 		{"ubuntu-amd64", "ml-node-01", "/home/ubuntu/Documents/Internal-Access-Roster.html", "ubuntu"},
 		{"fedora", "fedora-srv-01", "/home/fedora/Documents/Internal-Access-Roster.html", "fedora"},
@@ -180,6 +183,9 @@ func TestSeedBaseAddsPDFCanary(t *testing.T) {
 		wantUser string
 	}{
 		{"windows11", "/C/Users/Administrator/Documents/" + pdfCanaryFilename, "Administrator"},
+		{"windows-xp", "/C/Documents and Settings/Administrator/My Documents/" + pdfCanaryFilename, "Administrator"},
+		{"windows-server-2022", "/C/Users/Administrator/Documents/" + pdfCanaryFilename, "Administrator"},
+		{"windows-server-2025", "/C/Users/Administrator/Documents/" + pdfCanaryFilename, "Administrator"},
 		{"haiku", "/boot/home/Documents/" + pdfCanaryFilename, "user"},
 		{"ubuntu-amd64", "/home/mlops/Documents/" + pdfCanaryFilename, "mlops"},
 		{"fedora", "/home/ops/Documents/" + pdfCanaryFilename, "ops"},
@@ -240,6 +246,9 @@ func TestSeedBaseAddsDNSDecoysAll14Personas(t *testing.T) {
 		{"solaris11", "/export/home/jwalsh/scripts/zfs-offsite.sh", "zfs-dr.solaris." + testDNSDomain},
 		{"aix", "/home/ops/mksysb-offsite.sh", "nim-dr.aix." + testDNSDomain},
 		{"windows11", "/C/Users/ops/Documents/db-sync.ps1", "sql-prod.windows11." + testDNSDomain},
+		{"windows-xp", "/C/Documents and Settings/ops/My Documents/backup-htdocs.bat", "smb-dr.windows-xp." + testDNSDomain},
+		{"windows-server-2022", "/C/Users/ops/Documents/db-sync.ps1", "sql-prod.windows-server-2022." + testDNSDomain},
+		{"windows-server-2025", "/C/Users/ops/Documents/db-sync.ps1", "sql-prod.windows-server-2025." + testDNSDomain},
 		{"haiku", "/boot/home/config/settings/ssh/config", "git-mirror.haiku." + testDNSDomain},
 		{"openwrt", "/root/backup-upload.sh", "cfg-backup.openwrt." + testDNSDomain},
 		{"netbsd-vax", "/root/archive-sync.sh", "archive.netbsd." + testDNSDomain},
@@ -282,6 +291,9 @@ func TestSeedBaseAddsMySQLDumps(t *testing.T) {
 		{"solaris11", "/export/home/jwalsh/" + mysqlDumpFilename},
 		{"aix", "/var/backups/mysql/" + mysqlDumpFilename},
 		{"windows11", "/C/Users/Administrator/Documents/" + mysqlDumpFilename},
+		{"windows-xp", "/C/Documents and Settings/Administrator/My Documents/" + mysqlDumpFilename},
+		{"windows-server-2022", "/C/Users/Administrator/Documents/" + mysqlDumpFilename},
+		{"windows-server-2025", "/C/Users/Administrator/Documents/" + mysqlDumpFilename},
 	}
 
 	for _, tc := range tests {
@@ -329,6 +341,8 @@ func TestSeedBaseAddsWireGuardConfigs(t *testing.T) {
 		{"freebsd-amd64", "/usr/local/etc/wireguard/wg0.conf", testWGEndpoint},
 		{"openbsd-arm64", "/etc/hostname.wg0", "wgendpoint 198.51.100.20 51820 wgaip 192.0.2.0/24 wgpka 60"},
 		{"windows11", "/C/Users/Administrator/Documents/corp-vpn.conf", testWGEndpoint},
+		{"windows-server-2022", "/C/Users/Administrator/Documents/corp-vpn.conf", testWGEndpoint},
+		{"windows-server-2025", "/C/Users/Administrator/Documents/corp-vpn.conf", testWGEndpoint},
 	}
 
 	for _, tc := range tests {
@@ -369,6 +383,8 @@ func TestSeedBaseAddsKubeconfigs(t *testing.T) {
 		{"freebsd-amd64", "/home/ops/.kube/config"},
 		{"openbsd-arm64", "/home/ops/.kube/config"},
 		{"windows11", "/C/Users/Administrator/.kube/config"},
+		{"windows-server-2022", "/C/Users/Administrator/.kube/config"},
+		{"windows-server-2025", "/C/Users/Administrator/.kube/config"},
 	}
 
 	for _, tc := range tests {
@@ -416,6 +432,8 @@ func TestSeedBaseAddsWebDAVDecoys(t *testing.T) {
 		{"windows11", "/C/Users/Administrator/AppData/Roaming/Cyberduck/Bookmarks/DocVault-Storage.duck", testWebDAVIdentURL},
 		{"windows11", "/C/Users/ops/Documents/sync-docvault.ps1", testWebDAVIdentURL},
 		{"windows11", "/C/Users/Administrator/Documents/docvault-webdav.reg", "BasicAuthLevel"},
+		{"windows-server-2022", "/C/Users/ops/Documents/sync-docvault.ps1", testWebDAVIdentURL},
+		{"windows-server-2025", "/C/Users/ops/Documents/sync-docvault.ps1", testWebDAVIdentURL},
 		{"ubuntu-amd64", "/etc/davfs2/secrets", testWebDAVPassword},
 		{"ubuntu-amd64", "/etc/systemd/system/mnt-docvault.mount", "Type=davfs"},
 		{"ubuntu-amd64", "/home/mlops/.davfs2/secrets", testWebDAVPassword},

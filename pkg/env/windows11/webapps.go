@@ -77,6 +77,12 @@ type winService struct {
 
 // webServices lists the services behind webDaemons, PostgreSQL's included.
 func (e *Env) webServices() []winService {
+	if e.flavor.UseXPApache {
+		return []winService{
+			{name: xpApacheService, display: "Apache2.2"},
+		}
+	}
+	pgSvc := e.flavor.pgService()
 	return []winService{
 		{name: "W3SVC", display: "World Wide Web Publishing Service"},
 		{name: "WAS", display: "Windows Process Activation Service"},
@@ -84,19 +90,37 @@ func (e *Env) webServices() []winService {
 		{name: "kestra", display: "Kestra workflow orchestrator", wrapper: "kestra-service.exe", wrapperPID: 3688},
 		{name: "geoserver", display: "GeoServer", wrapper: "geoserver-service.exe", wrapperPID: 23316},
 		{name: e.next.Name, display: e.next.Title + " (Next.js)", wrapper: e.next.Name + "-service.exe", wrapperPID: 3584},
-		{name: pgService, display: pgService + " - PostgreSQL Server 17", wrapper: "pg_ctl.exe", wrapperPID: pgCtlPID, user: pgAccount},
+		{
+			name:       pgSvc,
+			display:    pgSvc + " - PostgreSQL Server " + strconv.Itoa(e.flavor.PGMajor),
+			wrapper:    "pg_ctl.exe",
+			wrapperPID: pgCtlPID,
+			user:       pgAccount,
+		},
 	}
 }
 
-// addWebApps installs the web applications this workstation serves: IIS 10.0
-// (w3wp.exe, ASP.NET 4.0) on 80 and 443, a Next.js portal (WinSW, Node.js 22)
-// on 3000, Kestra (WinSW, Temurin 21) and GeoServer (Temurin 17) on 8080, and
-// Apache Lounge with an unfinished Movable Type on 8000.
+// addWebApps installs the web applications this host serves. Windows XP serves
+// Apache 2.2.25 (Win32) + PHP 5.3.28 on ports 80 and 443; Windows 11 and
+// Windows Server serve IIS 10.0 on 80/443 plus Next.js, Kestra, GeoServer, and
+// Apache Lounge + Movable Type.
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
+	if e.flavor.UseXPApache {
+		e.xpApache = newApacheXP(e.BootTime.Add(34*time.Second), e.Config.Hostname, e.Config.IPv4)
+		e.xpApache.Seed(nodes, e.BootTime.AddDate(0, 0, -140))
+		for _, d := range []string{"/C/Windows/System32/config", systemUser.Home} {
+			if _, ok := nodes[d]; !ok {
+				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o700, Owner: "SYSTEM", Group: "Administrators", MTime: e.BootTime, Size: 0}
+			}
+		}
+		return
+	}
+
 	sys := webapp.Account{Name: systemUser.Name, Group: systemUser.Group}
 	e.iis = iis.New(&iis.Install{
 		Started:  e.BootTime.Add(42 * time.Second),
 		Hostname: e.Config.Hostname,
+		Title:    e.flavor.IISTitle,
 		User:     iisAppPoolUser.Name,
 		Group:    iisAppPoolUser.Group,
 		PID:      3348,
@@ -109,19 +133,20 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
+	nextDir := `C:\inetpub\` + e.flavor.NextName
 	e.next = nextjs.New(&nextjs.Install{
 		Started:     e.BootTime.Add(71 * time.Second),
 		Account:     sys,
 		Hostname:    e.Config.Hostname,
-		Title:       "Field Service Portal",
-		Name:        "portal",
-		Dir:         `C:\inetpub\portal`,
+		Title:       e.flavor.NextTitle,
+		Name:        e.flavor.NextName,
+		Dir:         nextDir,
 		Node:        nodeExe,
 		NodeVersion: nodeVersion,
 		Comm:        "node.exe",
 		// next start sets the console title, which tasklist and wmic do not show.
-		Args:    `"` + nodeExe + `" C:\inetpub\portal\node_modules\next\dist\bin\next start -p 3000`,
-		LogFile: `C:\inetpub\portal\portal-service.out.log`,
+		Args:    `"` + nodeExe + `" ` + nextDir + `\node_modules\next\dist\bin\next start -p 3000`,
+		LogFile: nextDir + `\` + e.flavor.NextName + `-service.out.log`,
 		PID:     3620,
 		Init:    webapp.WindowsService,
 	})
@@ -189,6 +214,9 @@ func (e *Env) IIS() *iis.App { return e.iis }
 
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
+	if e.flavor.UseXPApache {
+		return e.xpApache.Sites()
+	}
 	sites := e.iis.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
@@ -197,6 +225,9 @@ func (e *Env) baseWebSites() []webapp.Site {
 
 // webDaemons returns the web applications' processes, and PostgreSQL's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
+	if e.flavor.UseXPApache {
+		return e.xpApache.Daemons()
+	}
 	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
 	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)
 }
@@ -249,6 +280,10 @@ func (e *Env) offline(rawURL string) bool {
 // cmdJava is java.exe: the Temurin 17 JDK on PATH, or Temurin 21 when
 // Kestra's is run by its full path.
 func (s *cmdSession) cmdJava(name string, args []string, stdout, stderr io.Writer) int {
+	if s.env.kestra == nil {
+		wprintf(stderr, "'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", name)
+		return 1
+	}
 	version, port := java17Ver, kestra.Port
 	if strings.Contains(strings.ToLower(name), "jdk-21") {
 		version, port = s.env.kestra.JavaVersion, kestra.Port
@@ -277,6 +312,10 @@ func (s *cmdSession) cmdJava(name string, args []string, stdout, stderr io.Write
 
 // cmdNode is node.exe from the Node.js 22 LTS installer.
 func (s *cmdSession) cmdNode(args []string, stdout, stderr io.Writer) int {
+	if s.env.next == nil {
+		wprint(stderr, "'node' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
 	return s.env.next.RunNode(args, &nextjs.NodeRuntime{
 		FS: s.fsys, CWD: vfsToWin(s.cwd), FileMode: 0o666,
 		Stdout: stdout, Stderr: stderr,
@@ -292,8 +331,34 @@ func (s *cmdSession) cmdNode(args []string, stdout, stderr io.Writer) int {
 	})
 }
 
-// cmdHttpd is Apache Lounge's httpd.exe, already running as a service.
+// cmdHttpd is Apache httpd.exe, already running as a service.
 func (s *cmdSession) cmdHttpd(args []string, stdout, stderr io.Writer) int {
+	if s.env.flavor.UseXPApache {
+		for i, a := range args {
+			switch {
+			case a == "-v" || a == "-V":
+				wprintf(stdout, "Server version: %s\r\nServer built:   %s\r\n", xpApacheShortVer, xpApacheBuilt)
+				return 0
+			case a == "-t":
+				wprint(stderr, "Syntax OK\r\n")
+				return 0
+			case a == "-k" && i+1 < len(args):
+				switch strings.ToLower(args[i+1]) {
+				case "install":
+					wprintf(stderr, "Installing the %s service\r\n(OS 1073)The specified service already exists.\r\n", xpApacheService)
+				case "start":
+					wprintf(stderr, "(OS 1056)An instance of the service is already running.  : Failed to start the %s service\r\n", xpApacheService)
+				default:
+					wprintf(stderr, "The %s service is running.\r\n", xpApacheService)
+				}
+				return 1
+			}
+		}
+		wprint(stderr, "(OS 10048)Only one usage of each socket address (protocol/network address/port) "+
+			"is normally permitted.  : make_sock: could not bind to address 0.0.0.0:80\r\n"+
+			"no listening sockets available, shutting down\r\nUnable to open logs\r\n")
+		return 1
+	}
 	for i, a := range args {
 		switch {
 		case a == "-v" || a == "-V":
@@ -322,8 +387,27 @@ func (s *cmdSession) cmdHttpd(args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
+// cmdPHP is PHP 5.3 CLI on Windows XP + Apache.
+func (s *cmdSession) cmdPHP(args []string, stdout, stderr io.Writer) int {
+	if !s.env.flavor.UseXPApache {
+		wprint(stderr, "'php' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
+	if len(args) > 0 && (args[0] == "-v" || args[0] == "--version") {
+		wprintf(stdout, "PHP %s (cli) (built: Dec 10 2013 22:09:42)\r\n"+
+			"Copyright (c) 1997-2013 The PHP Group\r\n"+
+			"Zend Engine v2.3.0, Copyright (c) 1998-2013 Zend Technologies\r\n", xpPHPVersion)
+		return 0
+	}
+	return 0
+}
+
 // cmdPerl is Strawberry Perl, which Apache runs Movable Type's CGI with.
-func (*cmdSession) cmdPerl(args []string, stdout io.Writer) int {
+func (s *cmdSession) cmdPerl(args []string, stdout, stderr io.Writer) int {
+	if s.env.flavor.UseXPApache {
+		wprint(stderr, "'perl' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
 	if len(args) > 0 && (args[0] == "-v" || args[0] == "--version") {
 		wprint(stdout, "\r\nThis is perl 5, version 40, subversion 2 (v5.40.2) built for MSWin32-x64-multi-thread\r\n\r\n"+
 			"Copyright 1987-2025, Larry Wall\r\n\r\nPerl may be copied only under the terms of either the Artistic License or the\r\n"+
@@ -340,5 +424,16 @@ func (*cmdSession) cmdPerl(args []string, stdout io.Writer) int {
 func (e *Env) GeoServer() *geoserver.App { return e.geo }
 
 // WebSites routes GeoServer by context path on the default HTTP port.
-func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
-func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }
+func (e *Env) WebSites() []webapp.Site {
+	if e.geo == nil {
+		return e.baseWebSites()
+	}
+	return e.geo.WithSites(e.baseWebSites())
+}
+
+func (e *Env) webDaemons() []webapp.Daemon {
+	if e.geo == nil {
+		return e.baseWebDaemons()
+	}
+	return append(e.baseWebDaemons(), e.geo.Daemon())
+}

@@ -446,7 +446,13 @@ func cmdPager(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdCat(_ context.Context, p *shell.Proc) int {
+func cmdCat(_ context.Context, p *shell.Proc) int { return runCat(p, false) }
+
+// CmdBusyBoxCat implements BusyBox cat(1), which formats missing-file errors
+// with BusyBox's bb_simple_perror_msg phrasing ("cat: can't open '...': ...").
+func CmdBusyBoxCat(_ context.Context, p *shell.Proc) int { return runCat(p, true) }
+
+func runCat(p *shell.Proc, busyboxErr bool) int {
 	numberAll := false
 	numberNonBlank := false
 	showEnds := false
@@ -487,10 +493,14 @@ func cmdCat(_ context.Context, p *shell.Proc) int {
 			data, err = p.Sh.FS.ReadFile(p.Abs(name))
 		}
 		if err != nil {
-			if _, devErr := p.Sh.FS.Stat("/devices/pseudo"); devErr == nil {
+			switch {
+			case busyboxErr:
+				p.Errorf("cat: can't open '%s': %s", name, vfsErrMsg(err))
+				status = 1
+			case func() bool { _, devErr := p.Sh.FS.Stat("/devices/pseudo"); return devErr == nil }():
 				p.Errorf("cat: cannot open %s: %s", name, vfsErrMsg(err))
 				status = 2
-			} else {
+			default:
 				p.Errorf("cat: %s: %s", name, vfsErrMsg(err))
 				status = 1
 			}

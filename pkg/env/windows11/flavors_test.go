@@ -1,0 +1,227 @@
+package windows11
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
+)
+
+func TestWindowsXPFlavor(t *testing.T) {
+	e, err := NewXP(nil, Config{})
+	if err != nil {
+		t.Fatalf("NewXP: %v", err)
+	}
+	info := e.Info()
+	if info.Name != "windows-xp" || info.Arch != "i386" || info.Hostname != "OFFICE-XP01" {
+		t.Fatalf("unexpected Info: %+v", info)
+	}
+	if e.IIS() != nil || e.PostgreSQL() != nil || e.GeoServer() != nil {
+		t.Fatalf("windows-xp should only serve Apache 2.2, not IIS/PG/GeoServer")
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	run := func(cmd string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		s := e.newCmdSession(fsys, "/C/Documents and Settings/Administrator", nil)
+		code := s.execLine(t.Context(), cmd, strings.NewReader(""), &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{"ver", "Microsoft Windows XP [Version 5.1.2600]"},
+		{"hostname", "OFFICE-XP01"},
+		{`systeminfo | findstr /i /c:"OS Name"`, "Microsoft Windows XP Professional"},
+		{`systeminfo | findstr /i /c:"System Type"`, "X86-based PC"},
+		{`dir "C:\Documents and Settings"`, "Administrator"},
+		{"ipconfig /all", "Local Area Connection"},
+		{"route print", "Broadcom NetXtreme 57xx Gigabit Controller"},
+		{"netstat -ano", "192.168.10.2:52814"},
+		{"net share", `C:\WINDOWS`},
+		{"netsh firewall show state", "Standard profile configuration"},
+		{"bitsadmin", "BITSADMIN version 2.0"},
+		{"httpd -v", "Apache/2.2.25 (Win32)"},
+		{"php -v", "PHP 5.3.28"},
+		{"sc query", "SERVICE_NAME: Apache2.2"},
+		{"tasklist", "httpd.exe"},
+		{"wmic diskdrive", "WDC WD800JD-75MSA3"},
+		{"wmic diskdrive get InterfaceType", "IDE"},
+		{"reg query HKLM", "Microsoft Windows XP Professional"},
+	} {
+		code, out, errOut := run(tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+
+	// PowerShell, curl, vaultcmd, and nvidia-smi are not installed on stock Windows XP SP3.
+	for _, missing := range []string{"powershell -c whoami", "nvidia-smi", "curl http://example.com", "vaultcmd /list"} {
+		code, _, errOut := run(missing)
+		if code == 0 || !strings.Contains(errOut, "is not recognized") {
+			t.Errorf("%q => code=%d err=%q, want unrecognized command", missing, code, errOut)
+		}
+	}
+
+	// DiskPart detail disk reflects MBR SATA disk on XP.
+	var dpOut, dpErr bytes.Buffer
+	s := e.newCmdSession(fsys, "/C/Documents and Settings/Administrator", nil)
+	code := s.execLine(t.Context(), "diskpart", strings.NewReader("detail disk\nexit\n"), &dpOut, &dpErr)
+	if code != 0 || !strings.Contains(dpOut.String(), "Disk ID: 9C3AE412") || !strings.Contains(dpOut.String(), "ATA(C00T00L00)") {
+		t.Errorf("XP diskpart detail disk => code=%d out=%q err=%q", code, dpOut.String(), dpErr.String())
+	}
+
+	// Apache 2.2 listens on 80 and 443 and serves It works!, phpinfo.php, and PHP webshells.
+	sites := e.WebSites()
+	if len(sites) != 2 || sites[0].Port != 80 || sites[1].Port != 443 || !sites[1].TLS {
+		t.Fatalf("windows-xp sites = %+v, want 80 + 443 TLS", sites)
+	}
+	app := sites[0].App
+	resp := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/", http.NoBody), nil, nil)
+	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "It works!") ||
+		!strings.Contains(resp.Header.Get("Server"), "Apache/2.2.25 (Win32)") {
+		t.Errorf("GET / => status=%d server=%q body=%q", resp.Status, resp.Header.Get("Server"), resp.Body)
+	}
+	infoResp := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/phpinfo.php", http.NoBody), nil, nil)
+	if infoResp.Status != http.StatusOK || !strings.Contains(string(infoResp.Body), "Windows XP Professional Service Pack 3") {
+		t.Errorf("GET /phpinfo.php => status=%d body=%q", infoResp.Status, infoResp.Body)
+	}
+	// Drop a PHP webshell into htdocs and invoke it.
+	shellPath := webapp.VFSPath(xpApacheDocRoot + `\cmd.php`)
+	if err := fsys.WriteFile(shellPath, []byte(`<?php system($_GET['c']); ?>`), 0o644, false); err != nil {
+		t.Fatalf("write webshell: %v", err)
+	}
+	req := webapp.WithFileReader(httptest.NewRequest(http.MethodGet, "http://office-xp01/cmd.php?c=hostname", http.NoBody), func(_, p string) ([]byte, error) {
+		return fsys.ReadFile(p)
+	})
+	var ranCmd string
+	shResp := app.Respond(req, nil, func(_, _, cmd string) (string, string) {
+		ranCmd = cmd
+		_, out, errOut := run(cmd)
+		return out, errOut
+	})
+	if ranCmd != "hostname" || !strings.Contains(string(shResp.Body), "OFFICE-XP01") {
+		t.Errorf("webshell => cmd=%q body=%q", ranCmd, shResp.Body)
+	}
+	// URL-encoded POST webshell parameter and CVE-2012-1823 PHP-CGI probe.
+	postReq := webapp.WithFileReader(httptest.NewRequest(http.MethodPost, "http://office-xp01/cmd.php", http.NoBody), func(_, p string) ([]byte, error) {
+		return fsys.ReadFile(p)
+	})
+	postResp := app.Respond(postReq, []byte("c=echo%20xp-post-ok"), func(_, _, cmd string) (string, string) {
+		_, out, errOut := run(cmd)
+		return out, errOut
+	})
+	if !strings.Contains(string(postResp.Body), "xp-post-ok") {
+		t.Errorf("POST webshell => body=%q, want xp-post-ok", postResp.Body)
+	}
+	cgiReq := httptest.NewRequest(http.MethodPost, "http://office-xp01/index.php?-d+allow_url_include%3d1+-d+auto_prepend_file%3dphp://input", http.NoBody)
+	cgiResp := app.Respond(cgiReq, []byte(`<?php system("ver"); ?>`), func(_, _, cmd string) (string, string) {
+		_, out, errOut := run(cmd)
+		return out, errOut
+	})
+	if !strings.Contains(string(cgiResp.Body), "Windows XP [Version 5.1.2600]") {
+		t.Errorf("PHP-CGI probe => body=%q", cgiResp.Body)
+	}
+}
+
+func TestWindowsServer2022Flavor(t *testing.T) {
+	e, err := NewServer2022(nil, Config{})
+	if err != nil {
+		t.Fatalf("NewServer2022: %v", err)
+	}
+	info := e.Info()
+	if info.Name != "windows-server-2022" || info.Arch != "amd64" || info.Hostname != "APP-SRV01" {
+		t.Fatalf("unexpected Info: %+v", info)
+	}
+	if e.IIS() == nil || e.PostgreSQL() == nil || e.PostgreSQL().Major != 16 {
+		t.Fatalf("expected IIS 10 + PostgreSQL 16 on Server 2022")
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	run := func(cmd string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		s := e.newCmdSession(fsys, "/C/Users/Administrator", nil)
+		code := s.execLine(t.Context(), cmd, strings.NewReader(""), &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{"ver", "Microsoft Windows [Version 10.0.20348.2849]"},
+		{`systeminfo | findstr /i /c:"OS Name"`, "Microsoft Windows Server 2022 Standard"},
+		{`systeminfo | findstr /i /c:"System Model"`, "PowerEdge R650"},
+		{"route print", "Broadcom NetXtreme Gigabit Ethernet"},
+		{"ipconfig /all", "fe80::d28e:79ff:fea4:126c%8"},
+		{"netstat -ano", "10.20.4.2:52814"},
+		{`powershell -c "$PSVersionTable"`, "5.1.20348.2849"},
+		{`powershell -c "Get-Partition"`, "prod_perc_h755_front"},
+		{"curl http://localhost/", "<title>IIS Windows Server</title>"},
+		{"sc query", "SERVICE_NAME: W3SVC"},
+		{"sc query", "SERVICE_NAME: postgresql-x64-16"},
+		{"wmic path win32_videocontroller get name", "Matrox G200eW3"},
+		{"reg query HKLM", "Microsoft Windows Server 2022 Standard"},
+	} {
+		code, out, errOut := run(tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+	// No NVIDIA GPU on Server 2022 PowerEdge R650.
+	if code, _, errOut := run("nvidia-smi"); code == 0 || !strings.Contains(errOut, "is not recognized") {
+		t.Errorf("nvidia-smi on Server 2022 => code=%d err=%q, want unrecognized", code, errOut)
+	}
+}
+
+func TestWindowsServer2025Flavor(t *testing.T) {
+	e, err := NewServer2025(nil, Config{})
+	if err != nil {
+		t.Fatalf("NewServer2025: %v", err)
+	}
+	info := e.Info()
+	if info.Name != "windows-server-2025" || info.Arch != "amd64" || info.Hostname != "WEB-DC02" {
+		t.Fatalf("unexpected Info: %+v", info)
+	}
+	if e.IIS() == nil || e.PostgreSQL() == nil || e.PostgreSQL().Major != 17 {
+		t.Fatalf("expected IIS 10 + PostgreSQL 17 on Server 2025")
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	run := func(cmd string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		s := e.newCmdSession(fsys, "/C/Users/Administrator", nil)
+		code := s.execLine(t.Context(), cmd, strings.NewReader(""), &out, &errBuf)
+		return code, out.String(), errBuf.String()
+	}
+
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{"ver", "Microsoft Windows [Version 10.0.26100.2894]"},
+		{`systeminfo | findstr /i /c:"OS Name"`, "Microsoft Windows Server 2025 Datacenter"},
+		{`systeminfo | findstr /i /c:"System Model"`, "ProLiant DL380 Gen11"},
+		{"route print", "Intel(R) Ethernet Network Adapter E810-XXV-2"},
+		{"ipconfig /all", "fe80::9edc:71ff:fe54:8830%8"},
+		{"netstat -ano", "10.30.8.2:52814"},
+		{`powershell -c "$PSVersionTable"`, "5.1.26100.2894"},
+		{`powershell -c "Get-Partition"`, "prod_mr416i-o_gen11"},
+		{"curl http://localhost/", "<title>IIS Windows Server</title>"},
+		{"nvidia-smi --query-gpu=name --format=csv,noheader", "NVIDIA L40S"},
+		{"sc query", "SERVICE_NAME: W3SVC"},
+		{"sc query", "SERVICE_NAME: postgresql-x64-17"},
+		{"wmic diskdrive", "HPE MR416i-o Gen11"},
+	} {
+		code, out, errOut := run(tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+}

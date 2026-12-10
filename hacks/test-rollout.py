@@ -278,6 +278,30 @@ class RolloutTests(unittest.TestCase):
         self.assertIn("honeypots: scan-lax (deploy-random)", res.stdout)
         self.assertNotIn("master:    bilbo", res.stdout)
 
+    def test_windows_rollout_rerolls_workers_only(self):
+        res, calls, git_calls, _ = self.exercise(
+            use_make=True, make_target="rollout-windows",
+            ROLLOUT_TEST_FREEBSD="scan-mci", BATCH="2",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"scan-lax", "scan-mci", "scan-dfw"})
+        self.assertNotIn("bilbo", git_calls)
+        for worker in calls:
+            self.assertEqual(calls[worker][0]["args"], ["deploy-windows"])
+            self.assertIn("pull --ff-only", git_calls[worker])
+        self.assertEqual(calls["scan-mci"][0]["make"], "gmake")
+
+    def test_windows_rollout_dry_run_with_host_filter(self):
+        res, calls, _, order = self.exercise(
+            use_make=True, make_target="rollout-windows",
+            DRY_RUN="1", HOSTS="bilbo scan-lax",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(calls, {})
+        self.assertEqual(order, [])
+        self.assertIn("honeypots: scan-lax (deploy-windows)", res.stdout)
+        self.assertNotIn("master:    bilbo", res.stdout)
+
     def test_master_rollout_skips_workers(self):
         res, calls, git_calls, _ = self.exercise(
             use_make=True, make_target="rollout-master",

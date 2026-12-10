@@ -65,6 +65,14 @@ var kubeconfigTargets = map[string][]docTarget{
 		{dir: "/C/Users/Administrator/.kube", owner: "Administrator", group: "Administrators"},
 		{dir: "/C/Users/ops/.kube", owner: "ops", group: "Administrators"},
 	},
+	"windows-server-2022": {
+		{dir: "/C/Users/Administrator/.kube", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Users/ops/.kube", owner: "ops", group: "Administrators"},
+	},
+	"windows-server-2025": {
+		{dir: "/C/Users/Administrator/.kube", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Users/ops/.kube", owner: "ops", group: "Administrators"},
+	},
 }
 
 func addKubeconfigs(dst map[string]*vfs.Node, info env.Info) {

@@ -34,6 +34,18 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
 		{dir: "/C/Users/ops/Documents", owner: "ops", group: "Administrators"},
 	},
+	"windows-xp": {
+		{dir: "/C/Documents and Settings/Administrator/My Documents", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Documents and Settings/ops/My Documents", owner: "ops", group: "Administrators"},
+	},
+	"windows-server-2022": {
+		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Users/ops/Documents", owner: "ops", group: "Administrators"},
+	},
+	"windows-server-2025": {
+		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
+		{dir: "/C/Users/ops/Documents", owner: "ops", group: "Administrators"},
+	},
 	"haiku": {
 		{dir: "/boot/home/Documents", owner: "user", group: "root"},
 	},

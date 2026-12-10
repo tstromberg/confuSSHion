@@ -127,6 +127,9 @@ HOSTNAME_FREEBSD_AMD64 ?= beastie-01
 HOSTNAME_UBUNTU_AMD64 ?= ml-node-01
 HOSTNAME_OPENWRT ?= OpenWrt
 HOSTNAME_WINDOWS11 ?= WORKSTATION-01
+HOSTNAME_WINDOWS_XP ?= OFFICE-XP01
+HOSTNAME_WINDOWS_SERVER_2022 ?= APP-SRV01
+HOSTNAME_WINDOWS_SERVER_2025 ?= WEB-DC02
 HOSTNAME_FEDORA ?= fedora-srv-01
 HOSTNAME_OPENEULER_LOONGARCH ?= loong-srv-01
 HOSTNAME_OPENSUSE_LEAP ?= nbg-suse-01
@@ -149,6 +152,9 @@ FREEBSD_AMD64_DB ?= out/freebsd-amd64.db
 UBUNTU_AMD64_DB ?= out/ubuntu-amd64.db
 OPENWRT_DB ?= out/openwrt.db
 WINDOWS11_DB ?= out/windows11.db
+WINDOWS_XP_DB ?= out/windows-xp.db
+WINDOWS_SERVER_2022_DB ?= out/windows-server-2022.db
+WINDOWS_SERVER_2025_DB ?= out/windows-server-2025.db
 FEDORA_DB ?= out/fedora.db
 OPENEULER_LOONGARCH_DB ?= out/openeuler-loongarch.db
 OPENSUSE_LEAP_DB ?= out/opensuse-leap.db
@@ -336,6 +342,51 @@ run-windows11:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-windows-xp
+run-windows-xp:
+	@mkdir -p "$(dir $(WINDOWS_XP_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-xp \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_XP)" \
+		--db="$(WINDOWS_XP_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows-server-2022
+run-windows-server-2022:
+	@mkdir -p "$(dir $(WINDOWS_SERVER_2022_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-server-2022 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_SERVER_2022)" \
+		--db="$(WINDOWS_SERVER_2022_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows-server-2025
+run-windows-server-2025:
+	@mkdir -p "$(dir $(WINDOWS_SERVER_2025_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-server-2025 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_SERVER_2025)" \
+		--db="$(WINDOWS_SERVER_2025_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: run-fedora
 run-fedora:
 	@mkdir -p "$(dir $(FEDORA_DB))"
@@ -453,6 +504,10 @@ deploy-random:
 deploy-linux:
 	$(DEPLOY_ENV) ROTATE="$(ROTATE)" LINUX_DEPLOY=1 ./hacks/deploy.sh
 
+.PHONY: deploy-windows
+deploy-windows:
+	$(DEPLOY_ENV) ROTATE="$(ROTATE)" WINDOWS_DEPLOY=1 ./hacks/deploy.sh
+
 .PHONY: deploy-solaris
 deploy-solaris:
 	$(DEPLOY_ENV) HOSTNAME_SOLARIS="$(HOSTNAME_SOLARIS)" ./hacks/deploy-solaris.sh
@@ -484,6 +539,18 @@ deploy-openwrt:
 .PHONY: deploy-windows11
 deploy-windows11:
 	$(DEPLOY_ENV) HOSTNAME_WINDOWS11="$(HOSTNAME_WINDOWS11)" ./hacks/deploy-windows11.sh
+
+.PHONY: deploy-windows-xp
+deploy-windows-xp:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_XP="$(HOSTNAME_WINDOWS_XP)" ./hacks/deploy-windows-xp.sh
+
+.PHONY: deploy-windows-server-2022
+deploy-windows-server-2022:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_SERVER_2022="$(HOSTNAME_WINDOWS_SERVER_2022)" ./hacks/deploy-windows-server-2022.sh
+
+.PHONY: deploy-windows-server-2025
+deploy-windows-server-2025:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_SERVER_2025="$(HOSTNAME_WINDOWS_SERVER_2025)" ./hacks/deploy-windows-server-2025.sh
 
 .PHONY: deploy-fedora
 deploy-fedora:
@@ -580,7 +647,7 @@ deploy-master:
 		./hacks/deploy-master.sh; \
 	fi
 
-.PHONY: rollout rollout-random rollout-linux rollout-master
+.PHONY: rollout rollout-random rollout-linux rollout-windows rollout-master
 # Re-roll only workers; the master keeps its current deployment.
 rollout-random: override PHASES := honeypots
 rollout-random: override DEPLOY_TARGET := deploy-random
@@ -590,6 +657,11 @@ rollout-random: rollout
 rollout-linux: override PHASES := honeypots
 rollout-linux: override DEPLOY_TARGET := deploy-linux
 rollout-linux: rollout
+
+# Re-roll workers onto a Windows flavor. Later rotation stays in that set.
+rollout-windows: override PHASES := honeypots
+rollout-windows: override DEPLOY_TARGET := deploy-windows
+rollout-windows: rollout
 
 # Redeploy only the master (first line of NODES_FILE); honeypots are untouched.
 rollout-master: override PHASES := master

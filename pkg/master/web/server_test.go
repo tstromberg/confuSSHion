@@ -447,6 +447,7 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"haiku", "Haiku R1/beta5 x86_64", "haiku"},
 		{"beos", "BeOS 5.0.3", "beos"},
 		{"windows11", "Microsoft Windows 11 Pro (x64, RTX 4090)", "windows"},
+		{"windows-xp", "Microsoft Windows XP Professional SP3 (x86, Apache 2.2)", "winxp"},
 		{"windows", "Microsoft Windows NT", "winnt"},
 		{"freebsd-amd64", "FreeBSD 15.1-RELEASE amd64", "freebsd"},
 		{"openbsd-arm64", "OpenBSD 8.0 arm64", "openbsd"},
@@ -492,6 +493,15 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	// Verify authentic OS-specific prompts.
 	if p := osPromptFor("windows11", "Windows 11", "ops", "winbox"); p != `C:\Users\ops>` { // cmd.exe, as the persona
 		t.Errorf("windows11 prompt = %q", p)
+	}
+	if p := osPromptFor("windows-server-2022", "Microsoft Windows Server 2022 Standard (x64, IIS 10.0)", "Administrator", "APP-SRV01"); p != `C:\Users\Administrator>` {
+		t.Errorf("windows-server-2022 prompt = %q", p)
+	}
+	if p := osPromptFor("windows-server-2025", "Microsoft Windows Server 2025 Datacenter (x64, IIS 10.0, L40S)", "Administrator", "WEB-DC02"); p != `C:\Users\Administrator>` {
+		t.Errorf("windows-server-2025 prompt = %q", p)
+	}
+	if p := osPromptFor("windows-xp", "Microsoft Windows XP Professional SP3 (x86, Apache 2.2)", "Administrator", "OFFICE-XP01"); p != `C:\Documents and Settings\Administrator>` {
+		t.Errorf("winxp prompt = %q", p)
 	}
 	if p := osPromptFor("windows", "Microsoft Windows NT", "Administrator", "nt4"); p != `C:\WINNT\system32> ` {
 		t.Errorf("winnt prompt = %q", p)

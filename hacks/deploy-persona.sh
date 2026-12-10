@@ -154,6 +154,27 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         SUPPORTS_TELNET=0
         ;;
+    windows-xp)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-xp}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-OFFICE-XP01}"
+        PERSONA_DESC="Windows XP Professional SP3 (Apache 2.2)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
+        ;;
+    windows-server-2022)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-server-2022}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-APP-SRV01}"
+        PERSONA_DESC="Windows Server 2022 Standard (IIS 10.0)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
+        ;;
+    windows-server-2025)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-server-2025}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WEB-DC02}"
+        PERSONA_DESC="Windows Server 2025 Datacenter (IIS 10.0)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=0
+        ;;
     aix)
         BASE_SUBDIR="${BASE_SUBDIR:-aix}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-p9-lpar01}"
@@ -270,7 +291,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, windows11, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, windows11, windows-xp, windows-server-2022, windows-server-2025, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -328,21 +349,25 @@ fi
 if ! printf '%s\n' "${ROTATE}" | grep -Eq '^(0|([0-9]+(ns|us|ms|s|m|h))+)$'; then
     die "ROTATE must be 0 or a Go duration like 80h, 24h, 30m (got '${ROTATE}')"
 fi
+case "${PERSONA_POOL}" in
+    ""|all) PERSONA_POOL="" ;;
+    linux|windows) ;;
+    *) die "PERSONA_POOL must be empty, all, linux, or windows (got '${PERSONA_POOL}')" ;;
+esac
 ROTATE_ENABLED=0
 if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] && [ "${ROTATE}" != "0h" ]; then
     ROTATE_ENABLED=1
-    SUPPORTS_TELNET=1
+    if [ "${PERSONA_POOL}" != "windows" ]; then
+        SUPPORTS_TELNET=1
+    fi
     # Let each rotated persona use its authentic OS default hostname unless overridden.
     PERSONA_HOSTNAME=""
 fi
-case "${PERSONA_POOL}" in
-    ""|all) PERSONA_POOL="" ;;
-    linux) ;;
-    *) die "PERSONA_POOL must be empty, all, or linux (got '${PERSONA_POOL}')" ;;
-esac
 ROTATE_SCOPE=""
 if [ "${PERSONA_POOL}" = "linux" ]; then
     ROTATE_SCOPE=" (Linux distros only)"
+elif [ "${PERSONA_POOL}" = "windows" ]; then
+    ROTATE_SCOPE=" (Windows flavors only)"
 fi
 
 # Declarative honeypot service-port registry.
@@ -407,7 +432,7 @@ RESOLVED_WEB_TLS_PORT="${LAST_REGISTERED_PORT}"
 # it, or on all of them when rotation is enabled. PG_PORT overrides (0 disables).
 DEFAULT_PG_PORT=0
 case "${PERSONA}" in
-    ubuntu-amd64|endeavouros|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|windows11|random)
+    ubuntu-amd64|endeavouros|debian-riscv|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|windows11|windows-server-2022|windows-server-2025|random)
         DEFAULT_PG_PORT=5432 ;;
     *) ;;
 esac
@@ -421,10 +446,10 @@ RESOLVED_PG_PORT="${LAST_REGISTERED_PORT}"
 # it, and is open on every persona when rotation is enabled. STYX_PORT
 # overrides (0 disables).
 DEFAULT_STYX_PORT=0
-# Inferno is the only Styx persona. A Linux-only rotation pool never reaches it.
+# Inferno is the only Styx persona. Linux-only and Windows-only pools never reach it.
 if [ "${PERSONA}" = "inferno" ] || [ "${PERSONA}" = "random" ]; then
     DEFAULT_STYX_PORT=6666
-elif [ "${ROTATE_ENABLED}" = "1" ] && [ "${PERSONA_POOL}" != "linux" ]; then
+elif [ "${ROTATE_ENABLED}" = "1" ] && [ "${PERSONA_POOL}" != "linux" ] && [ "${PERSONA_POOL}" != "windows" ]; then
     DEFAULT_STYX_PORT=6666
 fi
 register_service_port styx   --styx-port    STYX_PORT    "${STYX_PORT}"    "${DEFAULT_STYX_PORT}" 0
@@ -442,14 +467,18 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     WEB_EXTRA_PORTS=""
     if [ "${PORT}" -eq 22 ]; then
         if [ "${ROTATE_ENABLED}" = "1" ]; then
-            WEB_EXTRA_PORTS="2375 3000 5173 8000 8080"
+            if [ "${PERSONA_POOL}" = "windows" ]; then
+                WEB_EXTRA_PORTS="3000 8000 8080"
+            else
+                WEB_EXTRA_PORTS="2375 3000 5173 8000 8080"
+            fi
         else
             case "${PERSONA}" in
                 ubuntu-amd64|raspios|random)
                     WEB_EXTRA_PORTS="2375 3000 5173 8000 8080" ;;
                 debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|windows11)
+                freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|windows11|windows-server-2022|windows-server-2025)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000 8080" ;;

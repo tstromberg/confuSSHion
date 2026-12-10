@@ -43,11 +43,11 @@ func wprintf(w io.Writer, format string, args ...any) {
 
 func (e *Env) newCmdSession(fsys *vfs.FS, home string, onStart func(string)) *cmdSession {
 	if home == "" || !strings.HasPrefix(home, "/C") {
-		home = "/C/Users/Administrator"
+		home = e.flavor.userHome("Administrator")
 	}
 	// Ensure profile directories exist for arbitrary attacker usernames.
 	if err := mkdirAll(fsys, home); err == nil {
-		_ = mkdirAll(fsys, home+"/AppData/Local/Temp") //nolint:errcheck // best-effort profile temp dir
+		_ = mkdirAll(fsys, home+"/"+e.flavor.tempVFSRel()) //nolint:errcheck // best-effort profile temp dir
 	}
 	return &cmdSession{
 		env:     e,
@@ -75,7 +75,7 @@ func (e *Env) RunInteractive(
 	onStart func(string), onCmd func(string, string, int),
 ) int {
 	sess := e.newCmdSession(fsys, home, onStart)
-	wprintf(rw, "Microsoft Windows [Version %s]\r\n(c) Microsoft Corporation. All rights reserved.\r\n\r\n", winVersionFull)
+	wprintf(rw, "%s\r\n%s\r\n\r\n", e.flavor.VerBanner, e.flavor.Copyright)
 
 	reader := env.NewLineReader(rw)
 	for !sess.exited {
@@ -276,7 +276,7 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		_, _ = io.WriteString(stdout, "\x1b[2J\x1b[H") //nolint:errcheck // best-effort cls
 		return 0
 	case "ver":
-		_, _ = fmt.Fprintf(stdout, "\r\nMicrosoft Windows [Version %s]\r\n", winVersionFull) //nolint:errcheck // best-effort
+		_, _ = fmt.Fprintf(stdout, "\r\n%s\r\n", s.env.flavor.VerBanner) //nolint:errcheck // best-effort
 		return 0
 	case "hostname":
 		_, _ = fmt.Fprintf(stdout, "%s\r\n", s.env.Config.Hostname) //nolint:errcheck // best-effort
@@ -340,7 +340,7 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "cmdkey":
 		return s.cmdCmdkey(args[1:], stdout)
 	case "vaultcmd":
-		return s.cmdVaultcmd(args[1:], stdout)
+		return s.cmdVaultcmd(args[1:], stdout, stderr)
 	case "netsh":
 		return s.cmdNetsh(args[1:], stdout)
 	case "findstr":
@@ -350,6 +350,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "certutil":
 		return s.cmdCertutil(ctx, args[1:], stdout, stderr)
 	case "curl":
+		if !s.env.flavor.HasCurl {
+			wprintf(stderr, "'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", rawName)
+			return 1
+		}
 		return s.cmdCurl(ctx, args[1:], stdout, stderr)
 	case "java":
 		return s.cmdJava(rawName, args[1:], stdout, stderr)
@@ -357,8 +361,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdNode(args[1:], stdout, stderr)
 	case "httpd":
 		return s.cmdHttpd(args[1:], stdout, stderr)
+	case "php":
+		return s.cmdPHP(args[1:], stdout, stderr)
 	case "perl":
-		return s.cmdPerl(args[1:], stdout)
+		return s.cmdPerl(args[1:], stdout, stderr)
 	case "psql":
 		return s.cmdPsql(ctx, rawName, args[1:], stdin, stdout, stderr)
 	case "bitsadmin":
@@ -655,7 +661,7 @@ func (s *cmdSession) cmdDir(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n\r\n Directory of %s\r\n\r\n",
-		volSerial, vfsToWin(target))
+		s.env.flavor.VolSerial, vfsToWin(target))
 	var files, dirs int
 	var totalBytes int64
 	for _, name := range entries {
@@ -674,7 +680,7 @@ func (s *cmdSession) cmdDir(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	wprintf(stdout, "%16d File(s) %14s bytes\r\n%16d Dir(s)  %s bytes free\r\n",
-		files, formatCommas(totalBytes), dirs, formatCommas(cFreeBytes))
+		files, formatCommas(totalBytes), dirs, formatCommas(s.env.flavor.CFreeBytes))
 	return 0
 }
 
@@ -791,40 +797,45 @@ func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.W
 }
 
 func (s *cmdSession) cmdSysteminfo(stdout io.Writer) int {
+	fl := s.env.flavor
 	boot := s.env.BootTime.Format("1/2/2006, 3:04:05 PM")
 	wprintf(stdout,
 		"\r\nHost Name:                 %s\r\n"+
-			"OS Name:                   Microsoft Windows 11 Pro\r\n"+
-			"OS Version:                10.0.%s N/A Build %s\r\n"+
+			"OS Name:                   %s\r\n"+
+			"OS Version:                %s.%s %s Build %s\r\n"+
 			"OS Manufacturer:           Microsoft Corporation\r\n"+
-			"OS Configuration:          Standalone Workstation\r\n"+
+			"OS Configuration:          %s\r\n"+
 			"OS Build Type:             Multiprocessor Free\r\n"+
 			"Registered Owner:          Administrator\r\n"+
 			"Registered Organization:   N/A\r\n"+
-			"Product ID:                00330-80000-00000-AA518\r\n"+
-			"Original Install Date:     9/14/2025, 11:22:18 AM\r\n"+
+			"Product ID:                %s\r\n"+
+			"Original Install Date:     %s\r\n"+
 			"System Boot Time:          %s\r\n"+
-			"System Manufacturer:       Micro-Star International Co., Ltd.\r\n"+
-			"System Model:              MS-7E49\r\n"+
-			"System Type:               x64-based PC\r\n"+
+			"System Manufacturer:       %s\r\n"+
+			"System Model:              %s\r\n"+
+			"System Type:               %s\r\n"+
 			"Processor(s):              1 Processor(s) Installed.\r\n"+
-			"                           [01]: Intel64 Family 6 Model 183 Stepping 1 GenuineIntel ~3200 Mhz\r\n"+
-			"BIOS Version:              American Megatrends International, LLC. 1.A0, 11/12/2024\r\n"+
-			"Windows Directory:         C:\\Windows\r\n"+
-			"System Directory:          C:\\Windows\\system32\r\n"+
+			"                           [01]: %s\r\n"+
+			"BIOS Version:              %s\r\n"+
+			"Windows Directory:         %s\r\n"+
+			"System Directory:          %s\\system32\r\n"+
 			"Boot Device:               \\Device\\HarddiskVolume1\r\n"+
 			"System Locale:             en-us;English (United States)\r\n"+
 			"Input Locale:              en-us;English (United States)\r\n"+
 			"Time Zone:                 (UTC-08:00) Pacific Time (US & Canada)\r\n"+
-			"Total Physical Memory:     32,592 MB\r\n"+
-			"Available Physical Memory: 24,180 MB\r\n"+
+			"Total Physical Memory:     %s\r\n"+
+			"Available Physical Memory: %s\r\n"+
 			"Domain:                    %s\r\n"+
 			"Logon Server:              \\\\%s\r\n",
-		s.env.Config.Hostname, winBuildNumber, winBuildNumber, boot, s.env.Config.Domain, s.env.Config.Hostname)
+		s.env.Config.Hostname, fl.OSName, fl.VersionMajorMinor, fl.BuildNumber, fl.ServicePack, fl.BuildNumber,
+		fl.OSConfig, fl.ProductID, fl.InstallDate, boot,
+		fl.Manufacturer, fl.Model, fl.SystemType, fl.CPUDesc, fl.BIOSVersion,
+		fl.WinDir, fl.WinDir, fl.TotalMemMB, fl.AvailMemMB, s.env.Config.Domain, s.env.Config.Hostname)
 	return 0
 }
 
 func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
+	fl := s.env.flavor
 	all := slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/all") })
 	wprint(stdout, "\r\nWindows IP Configuration\r\n\r\n")
 	if all {
@@ -833,19 +844,29 @@ func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
 			"   Node Type . . . . . . . . . . . . : Hybrid\r\n"+
 			"   IP Routing Enabled. . . . . . . . : No\r\n\r\n", s.env.Config.Hostname)
 	}
-	wprint(stdout, "Ethernet adapter Ethernet:\r\n\r\n")
+	adapterName := "Ethernet"
+	if fl.UseXPApache {
+		adapterName = "Local Area Connection"
+	}
+	wprintf(stdout, "Ethernet adapter %s:\r\n\r\n", adapterName)
 	wprint(stdout, "   Connection-specific DNS Suffix  . : lan\r\n")
 	if all {
-		wprintf(stdout, "   Description . . . . . . . . . . . : Realtek PCIe 2.5GbE Family Controller\r\n"+
+		wprintf(stdout, "   Description . . . . . . . . . . . : %s\r\n"+
 			"   Physical Address. . . . . . . . . : %s\r\n"+
-			"   DHCP Enabled. . . . . . . . . . . : Yes\r\n", defaultMAC)
+			"   DHCP Enabled. . . . . . . . . . . : Yes\r\n", fl.NICDesc, fl.MAC)
+	}
+	if fl.HasIPv6 {
+		wprintf(stdout, "   Link-local IPv6 Address . . . . . : %s\r\n", linkLocalIPv6(fl.MAC))
+	}
+	ipLabel := "IPv4 Address"
+	if fl.UseXPApache {
+		ipLabel = "IP Address. "
 	}
 	wprintf(stdout,
-		"   Link-local IPv6 Address . . . . . : fe80::67c:16ff:fe8b:4219%%8\r\n"+
-			"   IPv4 Address. . . . . . . . . . . : %s\r\n"+
+		"   %s. . . . . . . . . . . : %s\r\n"+
 			"   Subnet Mask . . . . . . . . . . . : %s\r\n"+
 			"   Default Gateway . . . . . . . . . : %s\r\n",
-		s.env.Config.IPv4, defaultNetmask, s.env.Config.Gateway)
+		ipLabel, s.env.Config.IPv4, defaultNetmask, s.env.Config.Gateway)
 	return 0
 }
 
@@ -862,8 +883,11 @@ func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
 	for _, l := range ls {
 		wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", "0.0.0.0:"+strconv.Itoa(l.port), l.pid)
 	}
-	wprintf(stdout, "  TCP    %-22s 10.9.8.2:52814         ESTABLISHED     2812\r\n", s.env.Config.IPv4+":22")
-	netstatV6(stdout)
+	wprintf(stdout, "  TCP    %-22s %-22s ESTABLISHED     2812\r\n",
+		s.env.Config.IPv4+":22", subnetPrefix(s.env.Config.IPv4)+".2:52814")
+	if s.env.flavor.HasIPv6 {
+		netstatV6(stdout)
+	}
 	return 0
 }
 
@@ -872,11 +896,11 @@ func (s *cmdSession) cmdRoute(args []string, stdout io.Writer) int {
 		wprint(stdout, " OK!\r\n")
 		return 0
 	}
-	macSpaces := strings.ReplaceAll(strings.ToLower(defaultMAC), "-", " ")
+	macSpaces := strings.ReplaceAll(strings.ToLower(s.env.flavor.MAC), "-", " ")
 	netPrefix := subnetPrefix(s.env.Config.IPv4)
 	wprintf(stdout, "===========================================================================\r\n"+
 		"Interface List\r\n"+
-		" 12...%s ......Realtek PCIe 2.5GbE Family Controller\r\n"+
+		" 12...%s ......%s\r\n"+
 		"  1...........................Software Loopback Interface 1\r\n"+
 		"===========================================================================\r\n\r\n"+
 		"IPv4 Route Table\r\n"+
@@ -895,7 +919,7 @@ func (s *cmdSession) cmdRoute(args []string, stdout io.Writer) int {
 		"===========================================================================\r\n"+
 		"Persistent Routes:\r\n"+
 		"  None\r\n",
-		macSpaces, s.env.Config.Gateway, s.env.Config.IPv4,
+		macSpaces, s.env.flavor.NICDesc, s.env.Config.Gateway, s.env.Config.IPv4,
 		netPrefix+".0", s.env.Config.IPv4,
 		s.env.Config.IPv4, s.env.Config.IPv4,
 		s.env.Config.IPv4, s.env.Config.IPv4)
@@ -915,7 +939,7 @@ func (s *cmdSession) cmdCmd(ctx context.Context, args []string, rawLine string, 
 	if inner, ok := extractCmdExecString(rawLine, args); ok {
 		return s.execLine(ctx, inner, stdin, stdout, stderr)
 	}
-	wprintf(stdout, "Microsoft Windows [Version %s]\r\n(c) Microsoft Corporation. All rights reserved.\r\n", winVersionFull)
+	wprintf(stdout, "%s\r\n%s\r\n", s.env.flavor.VerBanner, s.env.flavor.Copyright)
 	return 0
 }
 
@@ -972,9 +996,11 @@ func (s *cmdSession) winProcs() []winProc {
 		{name: "services.exe", pid: 880, session: "Services", mem: "11,420 K", user: sysUser},
 		{name: "lsass.exe", pid: 904, session: "Services", mem: "24,812 K", user: sysUser},
 		{name: "svchost.exe", pid: 1024, session: "Services", mem: "34,120 K", user: sysUser},
-		{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser},
-		{name: "sshd.exe", pid: 2812, session: "Services", mem: "12,480 K", user: sysUser},
 	}
+	if s.env.flavor.GPU != nil {
+		rows = append(rows, winProc{name: "NVDisplay.Container.exe", pid: 1620, session: "Services", mem: "42,880 K", user: sysUser})
+	}
+	rows = append(rows, winProc{name: s.env.flavor.SSHProcName, pid: 2812, session: "Services", mem: "12,480 K", user: sysUser})
 	for _, svc := range s.env.webServices() {
 		if svc.wrapper != "" {
 			rows = append(rows, winProc{name: svc.wrapper, pid: svc.wrapperPID, session: "Services", mem: "21,904 K", user: ntAccount(svc.user)})
@@ -1121,12 +1147,12 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	case "localgroup":
 		return s.cmdNetLocalgroup(args[1:], stdout, stderr)
 	case "share":
-		wprint(stdout, "\r\nShare name   Resource                        Remark\r\n"+
+		wprintf(stdout, "\r\nShare name   Resource                        Remark\r\n"+
 			"-------------------------------------------------------------------------------\r\n"+
 			"C$           C:\\                             Default share\r\n"+
 			"IPC$                                         Remote IPC\r\n"+
-			"ADMIN$       C:\\Windows                      Remote Admin\r\n"+
-			"The command completed successfully.\r\n")
+			"ADMIN$       %-31s Remote Admin\r\n"+
+			"The command completed successfully.\r\n", s.env.flavor.WinDir)
 		return 0
 	default:
 		wprint(stderr, "The command completed successfully.\r\n")
@@ -1204,17 +1230,18 @@ func parseWmicGetCols(args []string) []string {
 }
 
 func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
+	fl := s.env.flavor
 	joined := strings.ToLower(strings.Join(args, " "))
 	getCols := parseWmicGetCols(args)
 	switch {
 	case strings.Contains(joined, "videocontroller"):
-		wprint(stdout, "Name                     \r\nNVIDIA GeForce RTX 4090  \r\n")
+		wprintf(stdout, "Name                     \r\n%s  \r\n", fl.VideoController)
 	case strings.Contains(joined, "cpu") || strings.Contains(joined, "processor"):
-		wprint(stdout, "Name                                   NumberOfCores  \r\n"+
-			"Intel(R) Core(TM) i9-14900K            24             \r\n")
+		wprintf(stdout, "Name                                   NumberOfCores  \r\n"+
+			"%-38s %-14d \r\n", fl.CPUName, fl.CPUCores)
 	case strings.Contains(joined, "operatingsystem") || strings.Contains(joined, " os") || joined == "os":
 		wprintf(stdout, "Caption                     Version         \r\n"+
-			"Microsoft Windows 11 Pro    %s  \r\n", winVersionFull)
+			"%-27s %s  \r\n", fl.OSName, fl.VersionFull)
 	case strings.Contains(joined, "netuse") || strings.Contains(joined, "mappedlogicaldisk"):
 		if dav, ok := canary.WebDAV(); ok {
 			wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
@@ -1223,17 +1250,25 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 			wprint(stdout, "No Instance(s) Available.\r\n")
 		}
 	case strings.Contains(joined, "diskdrive"):
+		partCount := "3"
+		if fl.PartitionStyle == "MBR" {
+			partCount = "1"
+		}
+		ifaceType := "SCSI"
+		if fl.DiskType == "SATA" {
+			ifaceType = "IDE"
+		}
 		rows := []wmicRow{
 			{fields: map[string]string{
-				"Caption":       diskModel,
+				"Caption":       fl.DiskModel,
 				"DeviceID":      `\\.\PHYSICALDRIVE0`,
-				"InterfaceType": "SCSI",
+				"InterfaceType": ifaceType,
 				"MediaType":     "Fixed hard disk media",
-				"Model":         diskModel,
+				"Model":         fl.DiskModel,
 				"Name":          `\\.\PHYSICALDRIVE0`,
-				"Partitions":    "3",
-				"SerialNumber":  diskSerial,
-				"Size":          strconv.FormatInt(diskSizeBytes, 10),
+				"Partitions":    partCount,
+				"SerialNumber":  fl.DiskSerial,
+				"Size":          strconv.FormatInt(fl.DiskSizeBytes, 10),
 				"Status":        "OK",
 			}},
 		}
@@ -1241,6 +1276,7 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 			[]string{"DeviceID", "InterfaceType", "Model", "Partitions", "Size", "Status"},
 			getCols, rows)
 	case strings.Contains(joined, "partition"):
+		recOff := cOffsetBytes + fl.CPartSizeBytes
 		rows := []wmicRow{
 			{fields: map[string]string{
 				"BootPartition":  "TRUE",
@@ -1260,7 +1296,7 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 				"DiskIndex":      "0",
 				"Index":          "1",
 				"Name":           "Disk #0, Partition #1",
-				"Size":           strconv.FormatInt(cPartSizeBytes, 10),
+				"Size":           strconv.FormatInt(fl.CPartSizeBytes, 10),
 				"StartingOffset": strconv.FormatInt(cOffsetBytes, 10),
 				"Type":           "GPT: Basic Data",
 			}},
@@ -1272,9 +1308,24 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 				"Index":          "2",
 				"Name":           "Disk #0, Partition #2",
 				"Size":           strconv.FormatInt(recPartBytes, 10),
-				"StartingOffset": strconv.FormatInt(recOffsetBytes, 10),
+				"StartingOffset": strconv.FormatInt(recOff, 10),
 				"Type":           "GPT: Unknown",
 			}},
+		}
+		if fl.PartitionStyle == "MBR" {
+			rows = []wmicRow{
+				{fields: map[string]string{
+					"BootPartition":  "TRUE",
+					"Caption":        "Disk #0, Partition #0",
+					"DeviceID":       "Disk #0, Partition #0",
+					"DiskIndex":      "0",
+					"Index":          "0",
+					"Name":           "Disk #0, Partition #0",
+					"Size":           strconv.FormatInt(fl.CPartSizeBytes, 10),
+					"StartingOffset": "32256",
+					"Type":           "Installable File System",
+				}},
+			}
 		}
 		renderWmicTable(stdout,
 			[]string{"BootPartition", "DeviceID", "DiskIndex", "Index", "Size", "Type"},
@@ -1282,38 +1333,42 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 	case strings.Contains(joined, "volume"):
 		rows := []wmicRow{
 			{fields: map[string]string{
-				"Capacity":    strconv.FormatInt(cPartSizeBytes, 10),
+				"Capacity":    strconv.FormatInt(fl.CPartSizeBytes, 10),
 				"Caption":     `C:\`,
-				"DeviceID":    cVolumeGUID,
+				"DeviceID":    fl.CVolumeGUID,
 				"DriveLetter": "C:",
 				"DriveType":   "3",
 				"FileSystem":  "NTFS",
-				"FreeSpace":   strconv.FormatInt(cFreeBytes, 10),
+				"FreeSpace":   strconv.FormatInt(fl.CFreeBytes, 10),
 				"Label":       "",
 				"Name":        `C:\`,
 			}},
-			{fields: map[string]string{
-				"Capacity":    strconv.FormatInt(efiPartBytes, 10),
-				"Caption":     efiVolumeGUID,
-				"DeviceID":    efiVolumeGUID,
-				"DriveLetter": "",
-				"DriveType":   "3",
-				"FileSystem":  "FAT32",
-				"FreeSpace":   strconv.FormatInt(efiFreeBytes, 10),
-				"Label":       "SYSTEM",
-				"Name":        efiVolumeGUID,
-			}},
-			{fields: map[string]string{
-				"Capacity":    strconv.FormatInt(recPartBytes, 10),
-				"Caption":     recVolumeGUID,
-				"DeviceID":    recVolumeGUID,
-				"DriveLetter": "",
-				"DriveType":   "3",
-				"FileSystem":  "NTFS",
-				"FreeSpace":   strconv.FormatInt(recFreeBytes, 10),
-				"Label":       "Recovery",
-				"Name":        recVolumeGUID,
-			}},
+		}
+		if fl.PartitionStyle == "GPT" {
+			rows = append(rows,
+				wmicRow{fields: map[string]string{
+					"Capacity":    strconv.FormatInt(efiPartBytes, 10),
+					"Caption":     efiVolumeGUID,
+					"DeviceID":    efiVolumeGUID,
+					"DriveLetter": "",
+					"DriveType":   "3",
+					"FileSystem":  "FAT32",
+					"FreeSpace":   strconv.FormatInt(efiFreeBytes, 10),
+					"Label":       "SYSTEM",
+					"Name":        efiVolumeGUID,
+				}},
+				wmicRow{fields: map[string]string{
+					"Capacity":    strconv.FormatInt(recPartBytes, 10),
+					"Caption":     recVolumeGUID,
+					"DeviceID":    recVolumeGUID,
+					"DriveLetter": "",
+					"DriveType":   "3",
+					"FileSystem":  "NTFS",
+					"FreeSpace":   strconv.FormatInt(recFreeBytes, 10),
+					"Label":       "Recovery",
+					"Name":        recVolumeGUID,
+				}},
+			)
 		}
 		renderWmicTable(stdout,
 			[]string{"Capacity", "DriveLetter", "FileSystem", "FreeSpace", "Label", "DeviceID"},
@@ -1326,12 +1381,12 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 				"DeviceID":           "C:",
 				"DriveType":          "3",
 				"FileSystem":         "NTFS",
-				"FreeSpace":          strconv.FormatInt(cFreeBytes, 10),
+				"FreeSpace":          strconv.FormatInt(fl.CFreeBytes, 10),
 				"Name":               "C:",
 				"ProviderName":       "",
-				"Size":               strconv.FormatInt(cPartSizeBytes, 10),
+				"Size":               strconv.FormatInt(fl.CPartSizeBytes, 10),
 				"VolumeName":         "",
-				"VolumeSerialNumber": volSerialNoDash,
+				"VolumeSerialNumber": fl.VolSerialNoDash,
 			}},
 		}
 		if dav, ok := canary.WebDAV(); ok {
@@ -1358,7 +1413,7 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 	return 0
 }
 
-func (*cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
+func (s *cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
 	drive := "C:"
 	if len(args) > 0 {
 		drive = strings.ToUpper(strings.TrimRight(args[0], `\/`))
@@ -1368,7 +1423,7 @@ func (*cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
 	}
 	switch drive {
 	case "C:":
-		wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n", volSerial)
+		wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n", s.env.flavor.VolSerial)
 		return 0
 	case "Z:":
 		if _, ok := canary.WebDAV(); ok {
@@ -1381,7 +1436,7 @@ func (*cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-func (*cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
+func (s *cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
 		wprint(stdout, "---- Commands Supported ----\r\n\r\n"+
 			"8dot3name       8dot3name management\r\n"+
@@ -1452,7 +1507,7 @@ func (*cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
 					"Supports Hard Links\r\n"+
 					"Supports Extended Attributes\r\n"+
 					"Supports Open By FileID\r\n"+
-					"Supports USN Journal\r\n", volSerialHex)
+					"Supports USN Journal\r\n", s.env.flavor.VolSerialHex)
 				return 0
 			case norm == "Z:" && hasDAV:
 				wprint(stdout, "Volume Name : DocVault Storage\r\n"+
@@ -1477,14 +1532,15 @@ func (*cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
 			norm := strings.ToUpper(strings.TrimRight(args[2], `\/`))
 			switch {
 			case norm == "C:":
-				freeGB := float64(cFreeBytes) / float64(1<<30)
-				totalGB := float64(cPartSizeBytes) / float64(1<<30)
+				fl := s.env.flavor
+				freeGB := float64(fl.CFreeBytes) / float64(1<<30)
+				totalGB := float64(fl.CPartSizeBytes) / float64(1<<30)
 				wprintf(stdout, "Total free bytes        : %s (%.1f GB)\r\n"+
 					"Total bytes             : %s (%.1f GB)\r\n"+
 					"Total quota free bytes  : %s (%.1f GB)\r\n",
-					formatCommas(cFreeBytes), freeGB,
-					formatCommas(cPartSizeBytes), totalGB,
-					formatCommas(cFreeBytes), freeGB)
+					formatCommas(fl.CFreeBytes), freeGB,
+					formatCommas(fl.CPartSizeBytes), totalGB,
+					formatCommas(fl.CFreeBytes), freeGB)
 				return 0
 			case norm == "Z:" && hasDAV:
 				freeGB := float64(zFreeBytes) / float64(1<<30)
@@ -1526,9 +1582,10 @@ func (s *cmdSession) cmdDiskpart(args []string, stdin io.Reader, stdout, stderr 
 		scriptBytes, _ = io.ReadAll(stdin) //nolint:errcheck // best-effort stdin read
 	}
 
-	wprintf(stdout, "\r\nMicrosoft DiskPart version 10.0.%s.1\r\n\r\n"+
+	fl := s.env.flavor
+	wprintf(stdout, "\r\nMicrosoft DiskPart version %s.%s.1\r\n\r\n"+
 		"Copyright (C) Microsoft Corporation.\r\n"+
-		"On computer: %s\r\n\r\n", winBuildNumber, strings.ToUpper(s.env.Config.Hostname))
+		"On computer: %s\r\n\r\n", fl.VersionMajorMinor, fl.BuildNumber, strings.ToUpper(s.env.Config.Hostname))
 
 	script := strings.TrimSpace(string(scriptBytes))
 	if script == "" {
@@ -1551,32 +1608,55 @@ func (s *cmdSession) cmdDiskpart(args []string, stdin io.Reader, stdout, stderr 
 			wprint(stdout, "\r\nLeaving DiskPart...\r\n")
 			return 0
 		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "dis"):
-			wprint(stdout, "\r\n  Disk ###  Status         Size     Free     Dyn  Gpt\r\n"+
+			gptMark := "*"
+			if fl.PartitionStyle == "MBR" {
+				gptMark = " "
+			}
+			wprintf(stdout, "\r\n  Disk ###  Status         Size     Free     Dyn  Gpt\r\n"+
 				"  --------  -------------  -------  -------  ---  ---\r\n"+
-				"  Disk 0    Online          931 GB      0 B        *\r\n\r\n")
+				"  Disk 0    Online         %4d GB      0 B        %s\r\n\r\n", fl.DiskSizeBytes/(1<<30), gptMark)
 		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "vol"):
-			wprint(stdout, "\r\n  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
-				"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
-				"  Volume 0     C                NTFS   Partition    930 GB  Healthy    Boot\r\n"+
-				"  Volume 1         SYSTEM       FAT32  Partition    100 MB  Healthy    System\r\n"+
-				"  Volume 2         Recovery     NTFS   Partition    695 MB  Healthy    Hidden\r\n\r\n")
+			cGB := fl.CPartSizeBytes / (1 << 30)
+			if fl.PartitionStyle == "MBR" {
+				wprintf(stdout, "\r\n  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
+					"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
+					"  Volume 0     C                NTFS   Partition   %4d GB  Healthy    System\r\n\r\n", cGB)
+			} else {
+				wprintf(stdout, "\r\n  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
+					"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
+					"  Volume 0     C                NTFS   Partition   %4d GB  Healthy    Boot\r\n"+
+					"  Volume 1         SYSTEM       FAT32  Partition    100 MB  Healthy    System\r\n"+
+					"  Volume 2         Recovery     NTFS   Partition    695 MB  Healthy    Hidden\r\n\r\n", cGB)
+			}
 		case strings.HasPrefix(fields[0], "lis") && len(fields) >= 2 && strings.HasPrefix(fields[1], "par"):
-			wprint(stdout, "\r\n  Partition ###  Type              Size     Offset\r\n"+
-				"  -------------  ----------------  -------  -------\r\n"+
-				"  Partition 1    System             100 MB  1024 KB\r\n"+
-				"  Partition 2    Primary            930 GB   101 MB\r\n"+
-				"  Partition 3    Recovery           695 MB   930 GB\r\n\r\n")
+			cGB := fl.CPartSizeBytes / (1 << 30)
+			if fl.PartitionStyle == "MBR" {
+				wprintf(stdout, "\r\n  Partition ###  Type              Size     Offset\r\n"+
+					"  -------------  ----------------  -------  -------\r\n"+
+					"  Partition 1    Primary           %4d GB    31 KB\r\n\r\n", cGB)
+			} else {
+				wprintf(stdout, "\r\n  Partition ###  Type              Size     Offset\r\n"+
+					"  -------------  ----------------  -------  -------\r\n"+
+					"  Partition 1    System             100 MB  1024 KB\r\n"+
+					"  Partition 2    Primary           %4d GB   101 MB\r\n"+
+					"  Partition 3    Recovery           695 MB  %4d GB\r\n\r\n", cGB, cGB)
+			}
 		case strings.HasPrefix(fields[0], "sel") && len(fields) >= 3 && strings.HasPrefix(fields[1], "dis"):
 			wprintf(stdout, "\r\nDisk %s is now the selected disk.\r\n\r\n", fields[2])
 		case strings.HasPrefix(fields[0], "det") && len(fields) >= 2 && strings.HasPrefix(fields[1], "dis"):
+			cGB := fl.CPartSizeBytes / (1 << 30)
+			volInfo := "Boot"
+			if fl.PartitionStyle == "MBR" {
+				volInfo = "System"
+			}
 			wprintf(stdout, "\r\n%s\r\n"+
-				"Disk ID: {8B42C19A-5D3E-4F7A-9C21-6E0A8B420000}\r\n"+
-				"Type   : NVMe\r\n"+
+				"Disk ID: %s\r\n"+
+				"Type   : %s\r\n"+
 				"Status : Online\r\n"+
 				"Path   : 0\r\n"+
 				"Target : 0\r\n"+
 				"LUN ID : 0\r\n"+
-				"Location Path : PCIROOT(0)#PCI(0100)#PCI(0000)#NVME(P00T00L00)\r\n"+
+				"Location Path : %s\r\n"+
 				"Current Read-only State : No\r\n"+
 				"Read-only  : No\r\n"+
 				"Boot Disk  : Yes\r\n"+
@@ -1586,7 +1666,8 @@ func (s *cmdSession) cmdDiskpart(args []string, stdin io.Reader, stdout, stderr 
 				"Clustered Disk  : No\r\n\r\n"+
 				"  Volume ###  Ltr  Label        Fs     Type        Size     Status     Info\r\n"+
 				"  ----------  ---  -----------  -----  ----------  -------  ---------  --------\r\n"+
-				"  Volume 0     C                NTFS   Partition    930 GB  Healthy    Boot\r\n\r\n", diskModel)
+				"  Volume 0     C                NTFS   Partition   %4d GB  Healthy    %s\r\n\r\n",
+				fl.DiskModel, fl.DiskID, fl.DiskType, fl.DiskLocPath, cGB, volInfo)
 		default:
 			wprint(stdout, "\r\nMicrosoft DiskPart commands: LIST DISK, LIST VOLUME, LIST PARTITION, SELECT DISK, DETAIL DISK, EXIT.\r\n\r\n")
 		}
@@ -1595,7 +1676,15 @@ func (s *cmdSession) cmdDiskpart(args []string, stdin io.Reader, stdout, stderr 
 	return 0
 }
 
-func (*cmdSession) cmdMountvol(stdout io.Writer) int {
+func (s *cmdSession) cmdMountvol(stdout io.Writer) int {
+	fl := s.env.flavor
+	if fl.PartitionStyle == "MBR" {
+		wprintf(stdout, "Creates, deletes, or lists a volume mount point.\r\n\r\n"+
+			"Possible values for VolumeName along with current mount points are:\r\n\r\n"+
+			"    %s\r\n"+
+			"        C:\\\r\n\r\n", fl.CVolumeGUID)
+		return 0
+	}
 	wprintf(stdout, "Creates, deletes, or lists a volume mount point.\r\n\r\n"+
 		"Possible values for VolumeName along with current mount points are:\r\n\r\n"+
 		"    %s\r\n"+
@@ -1604,7 +1693,7 @@ func (*cmdSession) cmdMountvol(stdout io.Writer) int {
 		"        *** NO MOUNT POINTS ***\r\n\r\n"+
 		"    %s\r\n"+
 		"        *** NO MOUNT POINTS ***\r\n\r\n",
-		cVolumeGUID, efiVolumeGUID, recVolumeGUID)
+		fl.CVolumeGUID, efiVolumeGUID, recVolumeGUID)
 	return 0
 }
 
@@ -1634,12 +1723,13 @@ func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
 			}
 			web.WriteString(entry)
 		}
-		wprint(stdout, web.String()+"\r\nSERVICE_NAME: sshd\r\nDISPLAY_NAME: OpenSSH SSH Server\r\n"+
+		wprintf(stdout, "%s\r\nSERVICE_NAME: %s\r\nDISPLAY_NAME: %s\r\n"+
 			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
 			"        STATE              : 4  RUNNING\r\n\r\n"+
 			"SERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
 			"        TYPE               : 30  WIN32\r\n"+
-			"        STATE              : 4  RUNNING\r\n")
+			"        STATE              : 4  RUNNING\r\n",
+			web.String(), s.env.flavor.SSHServiceName, s.env.flavor.SSHServiceDisplay)
 		for _, vp := range shell.ListProcs(s.fsys) {
 			if vp.Unit != "" {
 				wprintf(stdout, "\r\nSERVICE_NAME: %s\r\n        STATE              : 4  RUNNING\r\n", vp.Unit)
@@ -1670,7 +1760,7 @@ func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-func (*cmdSession) cmdSchtasks(args []string, stdout io.Writer) int {
+func (s *cmdSession) cmdSchtasks(args []string, stdout io.Writer) int {
 	if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/create") }) {
 		wprint(stdout, "SUCCESS: The scheduled task has successfully been created.\r\n")
 		return 0
@@ -1679,14 +1769,14 @@ func (*cmdSession) cmdSchtasks(args []string, stdout io.Writer) int {
 		wprint(stdout, "SUCCESS: The scheduled task was successfully deleted.\r\n")
 		return 0
 	}
-	wprint(stdout, "\r\nFolder: \\\r\n"+
+	wprintf(stdout, "\r\nFolder: \\\r\n"+
 		"TaskName                                 Next Run Time          Status\r\n"+
 		"======================================== ====================== ===============\r\n"+
-		"OneDrive Reporting Task                  N/A                    Ready\r\n")
+		"%-40s N/A                    Ready\r\n", s.env.flavor.SchedTask)
 	return 0
 }
 
-func (*cmdSession) cmdReg(args []string, stdout io.Writer) int {
+func (s *cmdSession) cmdReg(args []string, stdout io.Writer) int {
 	if len(args) > 0 && strings.EqualFold(args[0], "add") {
 		wprint(stdout, "The operation completed successfully.\r\n")
 		return 0
@@ -1717,8 +1807,8 @@ func (*cmdSession) cmdReg(args []string, stdout io.Writer) int {
 	default:
 	}
 	wprintf(stdout, "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n"+
-		"    ProductName    REG_SZ    Microsoft Windows 11 Pro\r\n"+
-		"    CurrentBuild   REG_SZ    %s\r\n", winBuildNumber)
+		"    ProductName    REG_SZ    %s\r\n"+
+		"    CurrentBuild   REG_SZ    %s\r\n", s.env.flavor.OSName, s.env.flavor.BuildNumber)
 	return 0
 }
 
@@ -1755,7 +1845,11 @@ func (*cmdSession) cmdCmdkey(args []string, stdout io.Writer) int {
 	}
 }
 
-func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
+func (s *cmdSession) cmdVaultcmd(args []string, stdout, stderr io.Writer) int {
+	if s.env.flavor.UseXPApache {
+		wprint(stderr, "'vaultcmd' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
 	joined := strings.ToLower(strings.Join(args, " "))
 	winHome := vfsToWin(s.cwd)
 	if home, ok := s.lookupEnv("USERPROFILE"); ok && home != "" {
@@ -1814,9 +1908,20 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout io.Writer) int {
 	}
 }
 
-func (*cmdSession) cmdNetsh(args []string, stdout io.Writer) int {
+func (s *cmdSession) cmdNetsh(args []string, stdout io.Writer) int {
 	if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "set") || strings.EqualFold(a, "add") }) {
 		wprint(stdout, "Ok.\r\n\r\n")
+		return 0
+	}
+	if s.env.flavor.UseXPApache {
+		wprint(stdout, "\r\nDomain profile configuration:\r\n"+
+			"-------------------------------------------------------------------\r\n"+
+			"Operational mode                  = Enable\r\n"+
+			"Exception mode                    = Enable\r\n\r\n"+
+			"Standard profile configuration (current):\r\n"+
+			"-------------------------------------------------------------------\r\n"+
+			"Operational mode                  = Enable\r\n"+
+			"Exception mode                    = Enable\r\n")
 		return 0
 	}
 	wprint(stdout, "\r\nDomain Profile Settings:\r\nState                                 ON\r\n\r\n"+
@@ -1884,14 +1989,11 @@ func (s *cmdSession) cmdFindstr(args []string, stdin io.Reader, stdout io.Writer
 }
 
 func (s *cmdSession) cmdNvidiaSMI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fn := solaris11.NewNvidiaSMICommand(solaris11.GPUConfig{
-		Name:          "NVIDIA GeForce RTX 4090",
-		PCIID:         "00000000:01:00.0",
-		DriverVersion: "552.22",
-		CUDAVersion:   "12.4",
-		MemoryMiB:     24576,
-		PowerCapW:     450,
-	})
+	if s.env.flavor.GPU == nil {
+		wprint(stderr, "'nvidia-smi' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
+	fn := solaris11.NewNvidiaSMICommand(*s.env.flavor.GPU)
 	sh := shell.New(s.fsys, 5120, s.cwd, s.envVars)
 	proc := &shell.Proc{
 		Sh:     sh,
@@ -1948,7 +2050,7 @@ func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, std
 	if outFile == "" {
 		outFile = path.Base(rawURL)
 	}
-	if err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft-CryptoAPI/10.0"); err != nil {
+	if err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft-CryptoAPI/"+s.env.flavor.VersionMajorMinor); err != nil {
 		wprintf(stderr, "CertUtil: -URLCache command FAILED: %v\r\n", err)
 		return 1
 	}
@@ -2014,15 +2116,21 @@ func (s *cmdSession) cmdBitsadmin(ctx context.Context, args []string, stdout, st
 			outFile = a
 		}
 	}
+	bitsUA := "Microsoft BITS/7.8"
+	bitsVer := "BITSADMIN version 3.0\r\n"
+	if s.env.flavor.UseXPApache {
+		bitsUA = "Microsoft BITS/6.6"
+		bitsVer = "BITSADMIN version 2.0\r\n"
+	}
 	if rawURL != "" && outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft BITS/7.8"); err != nil {
+		if err := s.downloadToVFS(ctx, rawURL, outFile, bitsUA); err != nil {
 			wprintf(stderr, "BITSADMIN: Unable to complete transfer: %v\r\n", err)
 			return 1
 		}
 		wprint(stdout, "Transfer complete.\r\n")
 		return 0
 	}
-	wprint(stdout, "BITSADMIN version 3.0\r\n")
+	wprint(stdout, bitsVer)
 	return 0
 }
 

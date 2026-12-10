@@ -238,8 +238,8 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 		return
 	}
 	switch info.Name {
-	case "windows11":
-		addWindowsWebDAVDecoys(dst, info.Base, cfg)
+	case "windows11", "windows-server-2022", "windows-server-2025":
+		addWindowsWebDAVDecoys(dst, info.Base, info.Hostname, cfg)
 	case "ubuntu-amd64":
 		addLinuxWebDAVDecoys(dst, info.Base, cfg, "mlops", []string{"mlops", "ubuntu"}, "/srv/models", true)
 	case "fedora":
@@ -283,7 +283,7 @@ func addWebDAVDecoys(dst map[string]*vfs.Node, info env.Info) {
 	}
 }
 
-func addWindowsWebDAVDecoys(dst map[string]*vfs.Node, base *vfs.Base, cfg WebDAVConfig) {
+func addWindowsWebDAVDecoys(dst map[string]*vfs.Node, base *vfs.Base, hostname string, cfg WebDAVConfig) {
 	netrc := renderNetrc(cfg, true)
 	rclone := renderRcloneConf(cfg, true)
 
@@ -396,13 +396,17 @@ func addWindowsWebDAVDecoys(dst map[string]*vfs.Node, base *vfs.Base, cfg WebDAV
 		"Administrator", "Administrators", 0o644, duckBookmark)
 
 	// PowerShell document sync script in ops\Documents.
+	hostSlug := strings.ToLower(strings.TrimSpace(hostname))
+	if hostSlug == "" {
+		hostSlug = "workstation-01"
+	}
 	syncPS1 := fmt.Sprintf(
 		"# Nightly archive push to Corporate DocVault WebDAV\r\n"+
 			"$WebDavUri = \"%s\"\r\n"+
-			"$Archive = \"$env:TEMP\\workstation-exports.zip\"\r\n"+
+			"$Archive = \"$env:TEMP\\%s-exports.zip\"\r\n"+
 			"Compress-Archive -Path \"C:\\Users\\ops\\Documents\\*\" -DestinationPath $Archive -Force\r\n"+
-			"curl.exe -fsS -T $Archive \"$WebDavUri/workstation-01/exports.zip\"\r\n",
-		cfg.IdentityURL,
+			"curl.exe -fsS -T $Archive \"$WebDavUri/%s/exports.zip\"\r\n",
+		cfg.IdentityURL, hostSlug, hostSlug,
 	)
 	putWebDAVFile(dst, "/C/Users/ops/Documents/sync-docvault.ps1", "ops", "Administrators", 0o644, syncPS1)
 

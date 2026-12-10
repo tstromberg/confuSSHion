@@ -43,10 +43,12 @@ func (s *cmdSession) loadWinAccounts() []winAccount {
 			Active:      !strings.EqualFold(u.Name, "Guest"),
 		})
 	}
-	out = append(out,
-		winAccount{Name: "DefaultAccount", Description: "System managed account", Groups: []string{"Users"}, Active: false},
-		winAccount{Name: "WDAGUtilityAccount", Description: "Windows Defender Application Guard", Groups: []string{"Users"}, Active: false},
-	)
+	if !s.env.flavor.UseXPApache {
+		out = append(out,
+			winAccount{Name: "DefaultAccount", Description: "System managed account", Groups: []string{"Users"}, Active: false},
+			winAccount{Name: "WDAGUtilityAccount", Description: "Windows Defender Application Guard", Groups: []string{"Users"}, Active: false},
+		)
+	}
 	return out
 }
 
@@ -111,22 +113,35 @@ func (s *cmdSession) currentUserToken() (sid string, groups []string, isAdmin bo
 // directory tree and registering the authenticated user in win:accounts so
 // net user, net localgroup, and Get-LocalUser reflect the dynamic account.
 func (e *Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	fl := e.flavor
 	name := strings.TrimSpace(usr.Name)
 	if name == "" {
-		return "/C/Users/Administrator"
+		return fl.userHome("Administrator")
 	}
-	home := "/C/Users/" + name
+	home := fl.userHome(name)
 	if fsys != nil {
-		for _, sub := range []string{
+		subDirs := []string{
 			home,
 			home + "/Desktop",
-			home + "/Documents",
-			home + "/Downloads",
-			home + "/AppData",
-			home + "/AppData/Local",
-			home + "/AppData/Local/Temp",
-			home + "/AppData/Roaming",
-		} {
+			home + "/" + fl.DocsDirName,
+		}
+		if fl.UseXPApache {
+			subDirs = append(subDirs,
+				home+"/Application Data",
+				home+"/Local Settings",
+				home+"/Local Settings/Application Data",
+				home+"/Local Settings/Temp",
+			)
+		} else {
+			subDirs = append(subDirs,
+				home+"/Downloads",
+				home+"/AppData",
+				home+"/AppData/Local",
+				home+"/AppData/Local/Temp",
+				home+"/AppData/Roaming",
+			)
+		}
+		for _, sub := range subDirs {
 			if _, err := fsys.Stat(sub); err != nil {
 				_ = fsys.Mkdir(sub, 0o750) //nolint:errcheck // best-effort profile dir
 			}
@@ -208,7 +223,7 @@ func (s *cmdSession) cmdNetUser(args []string, stdout, stderr io.Writer) int {
 			Active:      active,
 		})
 		s.saveWinAccounts(accts)
-		if mkErr := s.fsys.Mkdir("/C/Users/"+name, 0o755); mkErr != nil {
+		if mkErr := s.fsys.Mkdir(s.env.flavor.userHome(name), 0o755); mkErr != nil {
 			_ = mkErr // directory may already exist
 		}
 		wprint(stdout, "The command completed successfully.\r\n")
@@ -403,7 +418,7 @@ func (s *cmdSession) psNewLocalUser(args []string, stdout, stderr io.Writer) int
 		Name: name, FullName: fullName, Description: desc, Groups: []string{"Users"}, Active: true,
 	})
 	s.saveWinAccounts(accts)
-	if mkErr := s.fsys.Mkdir("/C/Users/"+name, 0o755); mkErr != nil {
+	if mkErr := s.fsys.Mkdir(s.env.flavor.userHome(name), 0o755); mkErr != nil {
 		_ = mkErr // directory may already exist
 	}
 	wprintf(stdout, "\r\nName       Enabled Description\r\n----       ------- -----------\r\n%-10s True    %s\r\n\r\n", name, desc)

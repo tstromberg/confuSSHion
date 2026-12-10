@@ -491,6 +491,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		Load:          [3]float64{0.34, 0.28, 0.22},
 		ShellName:     "sh",
 		ShellPPID:     218,
+		StrictFree:    true,
 		TopCPUSummary: "CPU:  14% usr   6% sys   0% nic  79% idle   1% io   0% irq   0% sirq",
 		Mem: busybox.Memory{
 			TotalKB:   memTotalKB,

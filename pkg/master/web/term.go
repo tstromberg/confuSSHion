@@ -34,6 +34,7 @@ var osTermFamilies = map[string]string{
 	"vms":     "crt", "unicos": "crt",
 	"haiku": "tab", "beos": "tab",
 	"windows": "wt",
+	"winxp":   "win32",
 	"winnt":   "win32",
 	"os2":     "os2",
 	"openwrt": "putty", "hisilicon": "putty",
@@ -282,7 +283,7 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 // waiting prompt.
 func bannerTerm(env, osName, host, banner string) termView {
 	user := "root"
-	if osTermTheme(env, osName) == "windows" {
+	if t := osTermTheme(env, osName); t == "windows" || t == "winxp" {
 		user = "Administrator"
 	}
 	tv := newTerm(env, osName, user, host, false)

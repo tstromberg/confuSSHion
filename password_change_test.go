@@ -392,11 +392,14 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 	// Their passwd reads only the terminal, so piped passwords never arrive.
 	ttyOnly := map[string]bool{"solaris11": true, "irix": true, "unixware": true, "haiku": true}
 	nonUnix := map[string]bool{
-		"windows11": true,
-		"openvms":   true,
-		"arcaos":    true,
-		"plan9":     true,
-		"inferno":   true,
+		"windows11":           true,
+		"windows-xp":          true,
+		"windows-server-2022": true,
+		"windows-server-2025": true,
+		"openvms":             true,
+		"arcaos":              true,
+		"plan9":               true,
+		"inferno":             true,
 	}
 	root := map[string]*vfs.Node{
 		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},

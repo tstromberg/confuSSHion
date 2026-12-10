@@ -181,6 +181,15 @@ var (
 				fg: "#f2f2f2", muted: "#bdbdbd", cmdBG: "#000000", cmd: "#cccccc", roast: "#f9f1a5",
 			},
 		},
+		"winxp": {
+			label:     "Windows XP Professional Command Prompt",
+			menuLeft:  "",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#000000", panel: "#0a1020", border: "#0054e3", accent: "#3c8cf8",
+				fg: "#ececec", muted: "#b8c4d8", cmdBG: "#000000", cmd: "#cccccc", roast: "#ffd866",
+			},
+		},
 		"winnt": {
 			label:     "Windows NT 4.0 Command Prompt",
 			menuLeft:  "",
@@ -431,6 +440,8 @@ func osTermTheme(env, osName string) string {
 		return "haiku"
 	case strings.Contains(combined, "beos"):
 		return "beos"
+	case strings.Contains(combined, "windows xp") || strings.Contains(combined, "winxp") || strings.Contains(combined, "windows-xp"):
+		return "winxp"
 	case strings.Contains(combined, "windows nt") || strings.Contains(combined, "winnt") || strings.Contains(combined, "nt 4"):
 		return "winnt"
 	case strings.Contains(combined, "windows"):
@@ -536,7 +547,7 @@ func osTermTitle(env, osName, user, host string) string {
 		return "Terminal 1: home: --" // "%T% i: %t" over tab "%1d: %p%e", shell in front
 	case "beos":
 		return "Terminal (BeOS 5) — " + host
-	case "windows":
+	case "windows", "winxp":
 		return `C:\WINDOWS\system32\cmd.exe` // the title cmd.exe gives its console
 	case "winnt":
 		return `C:\WINNT\system32\cmd.exe — ` + host
@@ -595,6 +606,8 @@ func osPromptFor(env, osName, user, host string) string {
 		return host + " $ "
 	case "windows":
 		return fmt.Sprintf(`C:\Users\%s>`, user) // OpenSSH's default shell is cmd.exe
+	case "winxp":
+		return fmt.Sprintf(`C:\Documents and Settings\%s>`, user)
 	case "winnt":
 		return `C:\WINNT\system32> `
 	case "vms":

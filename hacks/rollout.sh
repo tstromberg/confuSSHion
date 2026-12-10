@@ -6,6 +6,7 @@
 #   make rollout
 #   make rollout-random             # re-roll workers only via deploy-random
 #   make rollout-linux              # re-roll workers onto a Linux distro
+#   make rollout-windows            # re-roll workers onto a Windows flavor
 #   make rollout-master             # redeploy only the master
 #   DRY_RUN=1 make rollout-random    # preview selected workers
 #   DRY_RUN=1 make rollout

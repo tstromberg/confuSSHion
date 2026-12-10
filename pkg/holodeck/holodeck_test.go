@@ -596,6 +596,24 @@ func TestAllPersonasHaveGuessableAndDynamicLogins(t *testing.T) {
 			wantDynHome:  "/C/Users/claude",
 			verifyWinNet: true,
 		},
+		"windows-xp": {
+			build:        func() (env.Persona, error) { return windows11.NewXP(nil, windows11.Config{}) },
+			builtinUsers: []string{"Administrator", "admin", "ops"},
+			wantDynHome:  "/C/Documents and Settings/claude",
+			verifyWinNet: true,
+		},
+		"windows-server-2022": {
+			build:        func() (env.Persona, error) { return windows11.NewServer2022(nil, windows11.Config{}) },
+			builtinUsers: []string{"Administrator", "admin", "ops"},
+			wantDynHome:  "/C/Users/claude",
+			verifyWinNet: true,
+		},
+		"windows-server-2025": {
+			build:        func() (env.Persona, error) { return windows11.NewServer2025(nil, windows11.Config{}) },
+			builtinUsers: []string{"Administrator", "admin", "ops"},
+			wantDynHome:  "/C/Users/claude",
+			verifyWinNet: true,
+		},
 		"haiku": {
 			build:         func() (env.Persona, error) { return haiku.New(nil, haiku.Config{}) },
 			builtinUsers:  []string{"user", "admin", "root"},

@@ -10,6 +10,8 @@
 #   persona (avoiding the current one when possible), deploys it, and remembers it.
 # - `make deploy-linux HOST=<host>` (LINUX_DEPLOY=1): same re-roll, but only among
 #   Linux distros. The service keeps rotating inside that Linux set.
+# - `make deploy-windows HOST=<host>` (WINDOWS_DEPLOY=1): same re-roll, but only
+#   among Windows flavors. The service keeps rotating inside that Windows set.
 set -eu
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
@@ -18,8 +20,9 @@ HOST="${HOST:-}"
 PORT="${PORT:-22}"
 RANDOM_DEPLOY="${RANDOM_DEPLOY:-0}"
 LINUX_DEPLOY="${LINUX_DEPLOY:-0}"
-# Cleared unless this deploy is Linux-only, so a later deploy-random does not
-# inherit a pool from the environment.
+WINDOWS_DEPLOY="${WINDOWS_DEPLOY:-0}"
+# Cleared unless this deploy targets a subset pool, so a later deploy-random
+# does not inherit a pool from the environment.
 PERSONA_POOL=""
 
 read_token_file() {
@@ -40,9 +43,11 @@ if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LL
     exit 1
 fi
 
-ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
+ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 windows-xp windows-server-2022 windows-server-2025 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
 # Deployable Linux distros (matches linuxPersonas in rotate.go).
 LINUX_PERSONAS="debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt netlink-gpon hisilicon-dvr wolfi"
+# Deployable Windows flavors (matches windowsPersonas in rotate.go).
+WINDOWS_PERSONAS="windows11 windows-xp windows-server-2022 windows-server-2025"
 
 is_valid_persona() {
     want="$1"
@@ -134,7 +139,15 @@ if [ -n "${EXISTING}" ] && ! is_valid_persona "${EXISTING}"; then
 fi
 
 CHOSEN=""
-if [ "${LINUX_DEPLOY}" = "1" ]; then
+if [ "${WINDOWS_DEPLOY}" = "1" ]; then
+    PERSONA_POOL="windows"
+    CHOSEN="$(pick_random_persona "${EXISTING}" "${WINDOWS_PERSONAS}")"
+    if [ -n "${EXISTING}" ]; then
+        printf '==> Re-rolling Windows persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
+    else
+        printf '==> Selected Windows persona "%s" for %s\n' "${CHOSEN}" "${TARGET_LABEL}"
+    fi
+elif [ "${LINUX_DEPLOY}" = "1" ]; then
     PERSONA_POOL="linux"
     CHOSEN="$(pick_random_persona "${EXISTING}" "${LINUX_PERSONAS}")"
     if [ -n "${EXISTING}" ]; then

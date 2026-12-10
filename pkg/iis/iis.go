@@ -46,6 +46,7 @@ const (
 type Install struct {
 	Started  time.Time
 	Hostname string
+	Title    string
 	User     string
 	Group    string
 	DocRoot  string
@@ -64,6 +65,9 @@ func New(cfg *Install) *App {
 	inst := *cfg
 	if inst.Hostname == "" {
 		inst.Hostname = "WORKSTATION-01"
+	}
+	if inst.Title == "" {
+		inst.Title = "IIS Windows"
 	}
 	if inst.User == "" {
 		inst.User = DefaultUser
@@ -131,9 +135,9 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 
 	switch lower {
 	case "/", "/iisstart.htm", "/index.html", "/index.htm", "/default.htm", "/default.html":
-		return a.htmlResp(http.StatusOK, defaultPageHTML, false)
+		return a.htmlResp(http.StatusOK, a.defaultPage(), false)
 	case "/default.aspx":
-		return a.htmlResp(http.StatusOK, defaultPageHTML, true)
+		return a.htmlResp(http.StatusOK, a.defaultPage(), true)
 	case "/iisstart.png":
 		return webapp.Response{
 			Status: http.StatusOK,
@@ -270,6 +274,11 @@ func (a *App) errorPage(status int, subcode, title, detail string, r *http.Reque
 	aspnet := strings.HasSuffix(lower, ".aspx") || strings.HasSuffix(lower, ".ashx") ||
 		strings.HasSuffix(lower, ".asmx") || strings.HasSuffix(lower, ".axd")
 	return a.htmlResp(status, body, aspnet)
+}
+
+func (a *App) defaultPage() string {
+	return strings.Replace(defaultPageHTML, "<title>IIS Windows</title>",
+		"<title>"+html.EscapeString(a.Title)+"</title>", 1)
 }
 
 const defaultPageHTML = `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">

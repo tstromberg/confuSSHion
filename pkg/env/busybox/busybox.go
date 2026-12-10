@@ -77,6 +77,7 @@ type Config struct {
 	Load              [3]float64
 	Mem               Memory
 	StrictUname       bool // reject unknown uname flags with BusyBox error
+	StrictFree        bool // BusyBox < 1.24 free(1) takes no unit flags (-b/-k/-m/-g)
 	CompactID         bool // use shell.RunIDCompact (OpenWrt) instead of shell.RunID
 	TopShowCPUColumn  bool // BusyBox 1.36+ top shows a CPU column before %CPU
 	TopAllProcs       bool // show full process table in top (vs top 3 daemons)
@@ -109,6 +110,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
 	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
+	reg(solaris11.CmdBusyBoxCat, "/bin/cat", "/usr/bin/cat")
 	reg(solaris11.CmdBusyBoxChmod, "/bin/chmod", "/usr/bin/chmod")
 	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
 	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
@@ -399,6 +401,11 @@ func Free(cfg *Config) shell.Command {
 		for _, arg := range p.Args[1:] {
 			if !strings.HasPrefix(arg, "-") || len(arg) < 2 {
 				continue
+			}
+			if cfg.StrictFree {
+				p.Errorf("free: unrecognized option: %c\nBusyBox v%s (%s) multi-call binary.\n\nUsage: free",
+					arg[1], cfg.Version, cfg.BuildDate)
+				return 1
 			}
 			switch arg[1] {
 			case 'b', 'k', 'm', 'g':

@@ -72,6 +72,14 @@ var wireGuardTargets = map[string][]wgTarget{
 		{path: "/C/Users/Administrator/Documents/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
 		{path: "/C/Program Files/WireGuard/Data/Configurations/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
 	},
+	"windows-server-2022": {
+		{path: "/C/Users/Administrator/Documents/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
+		{path: "/C/Program Files/WireGuard/Data/Configurations/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
+	},
+	"windows-server-2025": {
+		{path: "/C/Users/Administrator/Documents/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
+		{path: "/C/Program Files/WireGuard/Data/Configurations/corp-vpn.conf", owner: "Administrator", group: "Administrators"},
+	},
 }
 
 func addWireGuardConfigs(dst map[string]*vfs.Node, info env.Info) {

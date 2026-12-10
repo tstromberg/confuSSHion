@@ -90,7 +90,7 @@ var (
 		"solaris11",
 		"Target distribution (solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, nixos, raspios, fedora, "+
 			"openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, "+
-			"windows11, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
+			"windows11, windows-xp, windows-server-2022, windows-server-2025, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
 			"hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
 	)
 	rotateFlag = flag.Duration(
@@ -101,7 +101,7 @@ var (
 	personaPoolFlag = flag.String(
 		"persona-pool",
 		"",
-		"Limit automatic rotation to a persona subset (all or linux; empty is all)",
+		"Limit automatic rotation to a persona subset (all, linux, or windows; empty is all)",
 	)
 	archFlag            = flag.String("arch", "", "Target architecture (sparc64, amd64, arm64, etc)")
 	githubOrgFlag       = flag.String("github-org", "", "GitHub organization to require users to be part of")
@@ -615,6 +615,30 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e, err := windows11.New(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
 			return nil, fmt.Errorf("init windows11 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-xp", "winxp", "xp", "windowsxp", "windows-xp-apache":
+		e, err := windows11.NewXP(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-xp persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-server-2022", "win2022", "winserver2022", "ws2022", "server2022":
+		e, err := windows11.NewServer2022(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-server-2022 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025":
+		e, err := windows11.NewServer2025(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-server-2025 persona: %w", err)
 		}
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)

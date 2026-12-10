@@ -2,7 +2,7 @@
 
 An SSH honeypot having an identity crisis. Watch live bots at **[bots.atomdrift.org](https://bots.atomdrift.org)**.
 
-One Go binary, 35 operating systems. Attacker commands never touch the host: they run in an emulated shell over a per-IP copy-on-write filesystem.
+One Go binary, 38 operating systems. Attacker commands never touch the host: they run in an emulated shell over a per-IP copy-on-write filesystem.
 
 **The odd design choice:** where possible, filesystems come from the vendor's real install media. confuSSHion downloads and verifies the ISO, rootfs, or install sets, then parses them in pure Go (ISO 9660, Solaris UFS, tar, RPM, Haiku packages). Binaries, man pages, and package databases are genuine, so poking around looks like the real OS.
 
@@ -29,7 +29,8 @@ One Go binary, 35 operating systems. Attacker commands never touch the host: the
 | 🟡 Rhapsody DR2 (i386) | ☀️ Solaris 11.2 (SPARC) 💿 |
 | 🐧 Ubuntu 24.04 (amd64) 💿 | 🌐 ULTRIX V4.5 (MIPS) |
 | 🏢 UnixWare 7.1.4 (i386) | 🪟 Windows 11 Pro (amd64) |
-| 🐺 Wolfi (amd64) | |
+| 🪟 Windows Server 2022 (amd64) | 🪟 Windows Server 2025 (amd64) |
+| 🪟 Windows XP SP3 (i386) | 🐺 Wolfi (amd64) |
 
 ## Simulated Services
 
@@ -41,7 +42,8 @@ Each persona runs only services it plausibly would. Injected commands land in th
 | PostgreSQL | 8.4 to 18.7, per persona | `COPY ... FROM PROGRAM`, lo_export, UDFs (PGMiner) |
 | Docker Engine API (2375) | 24.0.9 to 28.3.3 | unauthenticated container create/exec |
 | Metabase | 0.40.4 | GeoJSON API |
-| IIS / ASP.NET (Windows 11) | 10.0 / .NET 4.0 | CVE-2026-142748 (NemesIIS) |
+| IIS / ASP.NET (Windows 11 / Server) | 10.0 / .NET 4.0 | CVE-2026-142748 (NemesIIS) |
+| Apache / PHP (Windows XP) | 2.2.25 / PHP 5.3.28 | CVE-2012-1823 (PHP-CGI), PHP webshells |
 | Next.js / React | 15.2.2 / 19.0.0 | React2Shell (Next-Action) |
 | GeoServer | 2.25.1 | CVE-2024-36401 |
 | Kestra | 1.3.18 | CVE-2026-49869 |

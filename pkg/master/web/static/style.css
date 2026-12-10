@@ -755,6 +755,7 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 [data-os-term="windows"] { --tb: #202020; }
 /* Netlink: telnet.exe, started from the same Command Prompt profile. */
 [data-os-term="netlink"] { --tb: #202020; }
+[data-os-term="winxp"] { --tb: linear-gradient(180deg, #0997ff 0%, #0053ee 8%, #0050ee 40%, #0066ff 88%, #003dd7 100%); }
 [data-os-term="winnt"] { --tb: #000080; }
 [data-os-term="os2"] { --tb: linear-gradient(90deg, #0d3673 0%, #1c5aa6 55%, #4787cf 100%); --bg: #000; }
 

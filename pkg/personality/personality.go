@@ -101,7 +101,10 @@ func New(nc NodeConfig) Personality {
 		return &UnixWare{NodeConfig: nc}
 	case "unicos":
 		return &UNICOS{NodeConfig: nc}
-	case "windows", "windows11":
+	case "windows", "windows11", "win11",
+		"windows-xp", "winxp", "xp", "windowsxp", "windows-xp-apache",
+		"windows-server-2022", "win2022", "winserver2022", "ws2022", "server2022",
+		"windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025":
 		return &Windows{NodeConfig: nc}
 	case "wolfi":
 		return &Wolfi{NodeConfig: nc}

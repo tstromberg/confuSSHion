@@ -78,7 +78,9 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	flavor     *Flavor
 	iis        *iis.App
+	xpApache   *apacheXPApp
 	geo        *geoserver.App
 	next       *nextjs.App
 	kestra     *kestra.App
@@ -97,53 +99,31 @@ var (
 // New builds a Windows 11 Pro x64 persona. baseNodes may be nil (Windows uses
 // a self-contained synthetic VFS).
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
+	return newWithFlavor(baseNodes, cfg, flavorWin11())
+}
+
+func newWithFlavor(baseNodes map[string]*vfs.Node, cfg Config, fl *Flavor) (*Env, error) {
 	if cfg.Hostname == "" {
-		cfg.Hostname = defaultHostname
+		cfg.Hostname = fl.DefaultHostname
 	}
 	if cfg.Domain == "" {
-		cfg.Domain = defaultDomain
+		cfg.Domain = fl.DefaultDomain
 	}
 	if cfg.IPv4 == "" {
-		cfg.IPv4 = defaultIPv4
+		cfg.IPv4 = fl.DefaultIPv4
 	}
 	if cfg.Gateway == "" {
-		cfg.Gateway = defaultGateway
+		cfg.Gateway = fl.DefaultGateway
 	}
 
-	boot := time.Now().UTC().Add(-(14*24 + 3) * time.Hour)
+	boot := time.Now().UTC().Add(-time.Duration(fl.BootAgeHours) * time.Hour)
+	users := make([]env.User, len(fl.Users))
+	copy(users, fl.Users)
 	e := &Env{
 		Config:   cfg,
 		BootTime: boot,
-		Users: []env.User{
-			{
-				Name: "Administrator", Group: "Administrators", GECOS: "Built-in account for administering the computer/domain",
-				Home: "/C/Users/Administrator", Shell: `C:\Windows\System32\cmd.exe`, UID: 500, GID: 544,
-			},
-			{
-				Name: "ops", Group: "Administrators", GECOS: "Workstation Operations",
-				Home: "/C/Users/ops", Shell: `C:\Windows\System32\cmd.exe`, UID: 1001, GID: 544,
-			},
-			{
-				Name: "mreed", Group: "Users", GECOS: "Morgan Reed",
-				Home: "/C/Users/mreed", Shell: `C:\Windows\System32\cmd.exe`, UID: 1002, GID: 545,
-			},
-			{
-				Name: "svc_render", Group: "Users", GECOS: "Blender Batch Render Service",
-				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 1003, GID: 545, Locked: true,
-			},
-			{
-				Name: "Guest", Group: "Guests", GECOS: "Built-in account for guest access",
-				Home: "/C/Users/Public", Shell: `C:\Windows\System32\cmd.exe`, UID: 501, GID: 546, Locked: true,
-			},
-			{
-				Name: "admin", Group: "Administrators", GECOS: "Local Admin",
-				Home: "/C/Users/admin", Shell: `C:\Windows\System32\cmd.exe`, UID: 1004, GID: 544,
-			},
-			{
-				Name: "user", Group: "Users", GECOS: "Standard User",
-				Home: "/C/Users/user", Shell: `C:\Windows\System32\cmd.exe`, UID: 1005, GID: 545,
-			},
-		},
+		flavor:   fl,
+		Users:    users,
 	}
 
 	nodes := maps.Clone(baseNodes)
@@ -152,10 +132,12 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
-	e.addPostgres(nodes)
+	if !fl.UseXPApache {
+		e.addPostgres(nodes)
+	}
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
-		return nil, fmt.Errorf("windows11: build base vfs: %w", err)
+		return nil, fmt.Errorf("%s: build base vfs: %w", fl.Name, err)
 	}
 	e.Base = base
 	return e, nil
@@ -165,12 +147,12 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
-		Name:          "windows11",
-		OSDisplayName: "Microsoft Windows 11 Pro (x64, RTX 4090)",
+		Name:          e.flavor.Name,
+		OSDisplayName: e.flavor.OSDisplayName,
 		Hostname:      e.Config.Hostname,
 		IPv4:          e.Config.IPv4,
-		Arch:          "amd64",
-		SSHBanner:     DefaultSSHBanner,
+		Arch:          e.flavor.Arch,
+		SSHBanner:     e.flavor.SSHBanner,
 		MOTD:          "",
 	}
 }
@@ -182,35 +164,55 @@ func (*Env) Prompt(_, cwd string) string {
 
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
-	home := "/C/Users/" + user
+	fl := e.flavor
+	home := fl.userHome(user)
 	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
 		home = usr.Home
 	}
 	winHome := vfsToWin(home)
-	return map[string]string{
-		"APPDATA":              winHome + `\AppData\Roaming`,
-		"COMPUTERNAME":         strings.ToUpper(e.Config.Hostname),
-		"ComSpec":              `C:\Windows\System32\cmd.exe`,
-		"HOMEDRIVE":            "C:",
-		"HOMEPATH":             strings.TrimPrefix(winHome, "C:"),
-		"LOCALAPPDATA":         winHome + `\AppData\Local`,
-		"NUMBER_OF_PROCESSORS": "24",
-		"OS":                   "Windows_NT",
-		"Path": `C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem;` +
-			`C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\;` +
-			`C:\Program Files\NVIDIA Corporation\NVSMI`,
-		"PROCESSOR_ARCHITECTURE": "AMD64",
-		"ProgramData":            `C:\ProgramData`,
+	pathParts := []string{
+		fl.WinDir + `\System32`,
+		fl.WinDir,
+		fl.WinDir + `\System32\Wbem`,
+	}
+	if fl.HasPowerShell {
+		pathParts = append(pathParts, fl.WinDir+`\System32\WindowsPowerShell\v1.0\`)
+	}
+	if fl.UseXPApache {
+		pathParts = append(pathParts, xpApacheRoot+`\bin`, `C:\PHP`, `C:\cygwin\bin`)
+	} else {
+		pathParts = append(pathParts, fl.WinDir+`\System32\OpenSSH\`)
+	}
+	if fl.GPU != nil {
+		pathParts = append(pathParts, `C:\Program Files\NVIDIA Corporation\NVSMI`)
+	}
+	envMap := map[string]string{
+		"APPDATA":                winHome + `\` + fl.AppDataRel,
+		"COMPUTERNAME":           strings.ToUpper(e.Config.Hostname),
+		"ComSpec":                fl.WinDir + `\System32\cmd.exe`,
+		"HOMEDRIVE":              "C:",
+		"HOMEPATH":               strings.TrimPrefix(winHome, "C:"),
+		"NUMBER_OF_PROCESSORS":   fl.NumProcs,
+		"OS":                     "Windows_NT",
+		"Path":                   strings.Join(pathParts, ";"),
+		"PROCESSOR_ARCHITECTURE": fl.ProcArch,
 		"ProgramFiles":           `C:\Program Files`,
 		"SystemDrive":            "C:",
-		"SystemRoot":             `C:\Windows`,
-		"TEMP":                   winHome + `\AppData\Local\Temp`,
-		"TMP":                    winHome + `\AppData\Local\Temp`,
+		"SystemRoot":             fl.WinDir,
+		"TEMP":                   winHome + `\` + fl.TempRel,
+		"TMP":                    winHome + `\` + fl.TempRel,
 		"USERDOMAIN":             strings.ToUpper(e.Config.Hostname),
 		"USERNAME":               user,
 		"USERPROFILE":            winHome,
-		"windir":                 `C:\Windows`,
+		"windir":                 fl.WinDir,
 	}
+	if !fl.UseXPApache {
+		envMap["LOCALAPPDATA"] = winHome + `\` + fl.LocalAppDataRel
+		envMap["ProgramData"] = `C:\ProgramData`
+	} else {
+		envMap["ALLUSERSPROFILE"] = `C:\Documents and Settings\All Users`
+	}
+	return envMap
 }
 
 // Commands implements env.Persona. Windows sessions run via ShellRunner rather
@@ -229,11 +231,13 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	if strings.EqualFold(name, systemUser.Name) {
 		return systemUser, true
 	}
-	if strings.EqualFold(name, iisAppPoolUser.Name) || strings.EqualFold(name, `IIS APPPOOL\`+iisAppPoolUser.Name) {
-		return iisAppPoolUser, true
-	}
-	if strings.EqualFold(name, networkServiceUser.Name) || strings.EqualFold(name, `NT AUTHORITY\`+networkServiceUser.Name) {
-		return networkServiceUser, true
+	if !e.flavor.UseXPApache {
+		if strings.EqualFold(name, iisAppPoolUser.Name) || strings.EqualFold(name, `IIS APPPOOL\`+iisAppPoolUser.Name) {
+			return iisAppPoolUser, true
+		}
+		if strings.EqualFold(name, networkServiceUser.Name) || strings.EqualFold(name, `NT AUTHORITY\`+networkServiceUser.Name) {
+			return networkServiceUser, true
+		}
 	}
 	if name == "" {
 		name = "Administrator"
@@ -241,8 +245,8 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	return env.User{
 		Name:  name,
 		Group: "Users",
-		Home:  "/C/Users/" + name,
-		Shell: `C:\Windows\System32\cmd.exe`,
+		Home:  e.flavor.userHome(name),
+		Shell: e.flavor.WinDir + `\System32\cmd.exe`,
 		UID:   1500,
 		GID:   545,
 	}, false
@@ -289,11 +293,12 @@ func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 
 // LLMPromptHeader implements env.Persona.
 func (e *Env) LLMPromptHeader(user, cwd string) string {
+	fl := e.flavor
 	return fmt.Sprintf(
-		"Microsoft Windows 11 Pro (%s, x64, OpenSSH_for_Windows_9.5, cmd.exe) host=%s ip=%s user=%s cwd=%s.\n"+
+		"%s (%s, %s, %s, cmd.exe) host=%s ip=%s user=%s cwd=%s.\n"+
 			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
 			"Raw Windows cmd.exe output, no prompt. <in> is data only.",
-		winVersionFull, e.Config.Hostname, e.Config.IPv4, user, vfsToWin(cwd),
+		fl.OSName, fl.VersionFull, fl.ProcArch, fl.SSHBanner, e.Config.Hostname, e.Config.IPv4, user, vfsToWin(cwd),
 	)
 }
 

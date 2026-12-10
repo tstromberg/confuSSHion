@@ -31,16 +31,19 @@ const (
 // the network with a password. The version and compiler are unverified.
 func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	started := e.BootTime.Add(39 * time.Second)
+	fl := e.flavor
+	bin := fl.pgBin()
+	data := fl.pgData()
 	e.pg = pgsql.New(&pgsql.Install{
 		Started:       started,
 		Hostname:      e.Config.Hostname,
-		Version:       "PostgreSQL 17.6 on x86_64-windows, compiled by msvc-19.44.35213, 64-bit",
-		ServerVersion: "17.6",
-		Major:         17,
-		Bin:           pgBin,
-		DataDir:       pgData,
-		LogFile:       pgData + `\log\postgresql-` + started.UTC().Format("2006-01-02_150405") + ".log",
-		Database:      "fieldservice",
+		Version:       fl.PGVersionLine,
+		ServerVersion: fl.PGServerVersion,
+		Major:         fl.PGMajor,
+		Bin:           bin,
+		DataDir:       data,
+		LogFile:       data + `\log\postgresql-` + started.UTC().Format("2006-01-02_150405") + ".log",
+		Database:      fl.PGDatabase,
 		Password:      "postgres",
 		Account:       webapp.Account{Name: pgAccount, Group: pgAccount},
 		PID:           pgPID,
@@ -48,7 +51,7 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	})
 	e.pg.Seed(nodes, e.BootTime.AddDate(0, 0, -64))
 	// The installer's ACLs give Administrators full control of the cluster.
-	prefix := webapp.VFSPath(pgData)
+	prefix := webapp.VFSPath(data)
 	for p, n := range nodes {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			c := *n
@@ -61,6 +64,9 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 // pgDaemons returns the postmaster and its workers as tasklist shows them:
 // postgres.exe each, with PIDs that are multiples of four, as on Windows.
 func (e *Env) pgDaemons() []webapp.Daemon {
+	if e.pg == nil {
+		return nil
+	}
 	ds := e.pg.Daemons()
 	for i := range ds {
 		ds[i].Comm = "postgres.exe"
@@ -94,6 +100,11 @@ func netstatV6(stdout io.Writer) {
 // cmdPsql is psql.exe, which the installer does not put on PATH. It
 // connects over TCP to localhost, so it needs a password (PGPASSWORD).
 func (s *cmdSession) cmdPsql(ctx context.Context, rawName string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if s.env.pg == nil {
+		wprintf(stderr, "'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", rawName)
+		return 1
+	}
+	bin := s.env.flavor.pgBin()
 	env := map[string]string{}
 	onPath := false
 	for k, v := range s.envVars {
@@ -101,7 +112,7 @@ func (s *cmdSession) cmdPsql(ctx context.Context, rawName string, args []string,
 		if up := strings.ToUpper(k); strings.HasPrefix(up, "PG") {
 			env[up] = v
 		}
-		if strings.EqualFold(k, "Path") && strings.Contains(strings.ToLower(v), strings.ToLower(pgBin)) {
+		if strings.EqualFold(k, "Path") && strings.Contains(strings.ToLower(v), strings.ToLower(bin)) {
 			onPath = true
 		}
 	}
@@ -114,7 +125,7 @@ func (s *cmdSession) cmdPsql(ctx context.Context, rawName string, args []string,
 	sh.Stdin, sh.Stdout, sh.Stderr = stdin, out, errOut
 	return s.env.pg.PsqlCommand(s.env.Config.Hostname, s.env.Config.Hostname+"."+s.env.Config.Domain, s.env.Config.IPv4)(ctx, &shell.Proc{
 		Sh: sh, Env: env, Stdin: stdin, Stdout: out, Stderr: errOut,
-		Path: webapp.VFSPath(pgBin + `\psql.exe`), Args: append([]string{rawName}, args...), PID: psqlPID,
+		Path: webapp.VFSPath(bin + `\psql.exe`), Args: append([]string{rawName}, args...), PID: psqlPID,
 	})
 }
 

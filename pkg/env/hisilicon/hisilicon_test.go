@@ -166,4 +166,25 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 	if strings.Contains(errBuf.String(), "Resolving ") || !strings.Contains(errBuf.String(), "wget: can't connect to remote host") {
 		t.Errorf("wget stderr = %q, want BusyBox format", errBuf.String())
 	}
+
+	// BusyBox 1.20.2 cat and free fidelity:
+	// - cat missing file uses "cat: can't open '<path>': No such file or directory"
+	// - free rejects -m with BusyBox usage error (unit flags arrived in later BusyBox).
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "cat /etc/os-release"); code != 1 {
+		t.Errorf("cat /etc/os-release => code=%d, want 1", code)
+	}
+	if got := errBuf.String(); !strings.Contains(got, "cat: can't open '/etc/os-release': No such file or directory") {
+		t.Errorf("cat stderr = %q, want BusyBox can't open format", got)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "free -m"); code != 1 {
+		t.Errorf("free -m => code=%d, want 1", code)
+	}
+	if got := errBuf.String(); !strings.Contains(got, "unrecognized option: m") || !strings.Contains(got, "Usage: free") {
+		t.Errorf("free -m stderr = %q, want BusyBox 1.20.2 usage error", got)
+	}
 }

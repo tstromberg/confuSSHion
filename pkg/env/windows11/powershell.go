@@ -24,7 +24,15 @@ var (
 	reHTTPURL        = regexp.MustCompile(`(?i)https?://[^\s'"\)\];|]+`)
 )
 
+func (s *cmdSession) psUserAgent() string {
+	return "Mozilla/5.0 (Windows NT; Windows NT " + s.env.flavor.VersionMajorMinor + "; en-US) WindowsPowerShell/5.1." + s.env.flavor.BuildNumber
+}
+
 func (s *cmdSession) cmdPowerShell(ctx context.Context, args []string, rawLine string, stdout, stderr io.Writer) int {
+	if !s.env.flavor.HasPowerShell {
+		wprint(stderr, "'powershell' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+		return 1
+	}
 	script, err := extractPowerShellScript(args, rawLine)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "powershell: %v\r\n", err) //nolint:errcheck // best-effort
@@ -103,7 +111,7 @@ func (s *cmdSession) evalPowerShell(ctx context.Context, script string, stdout, 
 func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout, stderr io.Writer, depth int) int {
 	// Handle .NET WebClient DownloadFile(url, dest) cradle.
 	if m := reDownloadFile.FindStringSubmatch(stmt); len(m) == 3 {
-		if err := s.downloadToVFS(ctx, m[1], m[2], "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26300"); err != nil {
+		if err := s.downloadToVFS(ctx, m[1], m[2], s.psUserAgent()); err != nil {
 			wprintf(stderr, "Exception calling \"DownloadFile\": %v\r\n", err)
 			return 1
 		}
@@ -132,10 +140,10 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	cmd := strings.ToLower(args[0])
 	switch cmd {
 	case "$psversiontable", "get-host":
-		wprint(stdout, "\r\nName                           Value\r\n----                           -----\r\n"+
-			"PSVersion                      5.1.26300.9974\r\n"+
+		wprintf(stdout, "\r\nName                           Value\r\n----                           -----\r\n"+
+			"PSVersion                      %s\r\n"+
 			"PSEdition                      Desktop\r\n"+
-			"CLRVersion                     4.0.30319.42000\r\n")
+			"CLRVersion                     4.0.30319.42000\r\n", s.env.flavor.PSVersion)
 		return 0
 	case "write-output", "write-host", "echo":
 		_, _ = fmt.Fprintf(stdout, "%s\r\n", strings.Join(args[1:], " ")) //nolint:errcheck // best-effort
@@ -216,7 +224,7 @@ func (s *cmdSession) psDownloadString(ctx context.Context, rawURL string, execBo
 		_, _ = io.WriteString(stderr, "Exception calling \"DownloadString\": network unavailable\r\n") //nolint:errcheck // best-effort
 		return 1
 	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26300")
+	resp, err := s.env.download(ctx, s.fsys, rawURL, s.psUserAgent())
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		_, _ = fmt.Fprintf(stderr, "Exception calling \"DownloadString\": %v\r\n", err) //nolint:errcheck // best-effort
 		return 1
@@ -268,7 +276,7 @@ func (s *cmdSession) psInvokeWebRequest(ctx context.Context, args []string, stdo
 		_, _ = io.WriteString(stderr, "Invoke-WebRequest : Missing -Uri parameter.\r\n") //nolint:errcheck // best-effort
 		return 1
 	}
-	ua := "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26300"
+	ua := s.psUserAgent()
 	if outFile != "" {
 		if err := s.downloadToVFS(ctx, rawURL, outFile, ua); err != nil {
 			wprintf(stderr, "Invoke-WebRequest : %v\r\n", err)
@@ -352,9 +360,10 @@ func (s *cmdSession) psGetPSDrive(args []string, stdout io.Writer) int {
 		}
 	}
 
+	fl := s.env.flavor
 	curLoc := strings.TrimPrefix(vfsToWin(s.cwd), `C:\`)
-	cUsedGB := fmt.Sprintf("%.2f", float64(cUsedBytes)/float64(1<<30))
-	cFreeGB := fmt.Sprintf("%.2f", float64(cFreeBytes)/float64(1<<30))
+	cUsedGB := fmt.Sprintf("%.2f", float64(fl.cUsedBytes())/float64(1<<30))
+	cFreeGB := fmt.Sprintf("%.2f", float64(fl.CFreeBytes)/float64(1<<30))
 
 	drives := []psDriveEntry{
 		{name: "Alias", provider: "Alias"},
@@ -398,31 +407,34 @@ func (s *cmdSession) psGetPSDrive(args []string, stdout io.Writer) int {
 	return 0
 }
 
-func (*cmdSession) psGetDisk(stdout io.Writer) int {
-	diskGB := float64(diskSizeBytes) / float64(1<<30)
+func (s *cmdSession) psGetDisk(stdout io.Writer) int {
+	fl := s.env.flavor
+	diskGB := float64(fl.DiskSizeBytes) / float64(1<<30)
 	wprintf(stdout, "\r\nNumber Friendly Name                            Serial Number                    "+
 		"HealthStatus         OperationalStatus      Total Size Partition\r\n"+
 		"                                                                                 "+
 		"                                                      Style\r\n"+
 		"------ -------------                            -------------                    "+
 		"------------         -----------------      ---------- ----------\r\n"+
-		"0      %-40s %-32s Healthy              Online                  %6.2f GB GPT\r\n\r\n",
-		diskModel, diskSerial, diskGB)
+		"0      %-40s %-32s Healthy              Online                  %6.2f GB %s\r\n\r\n",
+		fl.DiskModel, fl.DiskSerial, diskGB, fl.PartitionStyle)
 	return 0
 }
 
-func (*cmdSession) psGetPhysicalDisk(stdout io.Writer) int {
-	diskGB := float64(diskSizeBytes) / float64(1<<30)
+func (s *cmdSession) psGetPhysicalDisk(stdout io.Writer) int {
+	fl := s.env.flavor
+	diskGB := float64(fl.DiskSizeBytes) / float64(1<<30)
 	wprintf(stdout, "\r\nNumber FriendlyName            SerialNumber    MediaType CanPool "+
 		"OperationalStatus HealthStatus Usage            Size\r\n"+
 		"------ ------------            ------------    --------- ------- "+
 		"----------------- ------------ -----            ----\r\n"+
-		"0      %-23s %-15s SSD       False   OK                Healthy      Auto-Select %6.2f GB\r\n\r\n",
-		diskModel, diskSerial, diskGB)
+		"0      %-23s %-15s %-9s False   OK                Healthy      Auto-Select %6.2f GB\r\n\r\n",
+		fl.DiskModel, fl.DiskSerial, fl.MediaType, diskGB)
 	return 0
 }
 
-func (*cmdSession) psGetPartition(args []string, stdout io.Writer) int {
+func (s *cmdSession) psGetPartition(args []string, stdout io.Writer) int {
+	fl := s.env.flavor
 	var filterDrive string
 	for i := 0; i < len(args); i++ {
 		if strings.EqualFold(args[i], "-driveletter") && i+1 < len(args) {
@@ -430,11 +442,11 @@ func (*cmdSession) psGetPartition(args []string, stdout io.Writer) int {
 			i++
 		}
 	}
-	cPartGB := float64(cPartSizeBytes) / float64(1<<30)
-	wprint(stdout, "\r\n\r\n   DiskPath: \\\\?\\scsi#disk&ven_nvme&prod_samsung_ssd_990"+
-		"#5&2a4c1b0e&0&000000#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}\r\n\r\n"+
+	cPartGB := float64(fl.CPartSizeBytes) / float64(1<<30)
+	recOff := cOffsetBytes + fl.CPartSizeBytes
+	wprintf(stdout, "\r\n\r\n   DiskPath: %s\r\n\r\n"+
 		"PartitionNumber  DriveLetter Offset                                        Size Type\r\n"+
-		"---------------  ----------- ------                                        ---- ----\r\n")
+		"---------------  ----------- ------                                        ---- ----\r\n", fl.DiskPath)
 	if filterDrive == "" {
 		wprintf(stdout, "%-16d %-11s %-35d %14s %s\r\n", 1, "", efiOffsetBytes, "100 MB", "System")
 	}
@@ -442,13 +454,14 @@ func (*cmdSession) psGetPartition(args []string, stdout io.Writer) int {
 		wprintf(stdout, "%-16d %-11s %-35d %11.2f GB %s\r\n", 2, "C", cOffsetBytes, cPartGB, "Basic")
 	}
 	if filterDrive == "" {
-		wprintf(stdout, "%-16d %-11s %-35d %14s %s\r\n", 3, "", recOffsetBytes, "695 MB", "Recovery")
+		wprintf(stdout, "%-16d %-11s %-35d %14s %s\r\n", 3, "", recOff, "695 MB", "Recovery")
 	}
 	wprint(stdout, "\r\n")
 	return 0
 }
 
-func (*cmdSession) psGetVolume(args []string, stdout io.Writer) int {
+func (s *cmdSession) psGetVolume(args []string, stdout io.Writer) int {
+	fl := s.env.flavor
 	var filterDrive string
 	for i := 0; i < len(args); i++ {
 		low := strings.ToLower(args[i])
@@ -459,8 +472,8 @@ func (*cmdSession) psGetVolume(args []string, stdout io.Writer) int {
 			filterDrive = strings.ToUpper(strings.TrimSuffix(args[i], ":"))
 		}
 	}
-	cFreeGB := float64(cFreeBytes) / float64(1<<30)
-	cPartGB := float64(cPartSizeBytes) / float64(1<<30)
+	cFreeGB := float64(fl.CFreeBytes) / float64(1<<30)
+	cPartGB := float64(fl.CPartSizeBytes) / float64(1<<30)
 	wprint(stdout, "\r\nDriveLetter FriendlyName FileSystemType DriveType HealthStatus "+
 		"OperationalStatus SizeRemaining      Size\r\n"+
 		"----------- ------------ -------------- --------- ------------ "+

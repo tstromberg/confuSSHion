@@ -67,6 +67,15 @@ var mysqlDumpTargets = map[string][]docTarget{
 	"windows11": {
 		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
 	},
+	"windows-xp": {
+		{dir: "/C/Documents and Settings/Administrator/My Documents", owner: "Administrator", group: "Administrators"},
+	},
+	"windows-server-2022": {
+		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
+	},
+	"windows-server-2025": {
+		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
+	},
 }
 
 func addMySQLDumps(dst map[string]*vfs.Node, info env.Info) {

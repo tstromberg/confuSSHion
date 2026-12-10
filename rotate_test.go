@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,33 @@ func TestLinuxPoolRotationStaysOnLinux(t *testing.T) {
 	}
 	if len(seen) < 3 {
 		t.Fatalf("linux pool collapsed to %v", seen)
+	}
+
+	winFirst, _, err := resolveStartupPersona(ctx, st, "random", "windows", time.Hour, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("resolveStartupPersona(windows): %v", err)
+	}
+	if !slices.Contains(windowsPersonas, winFirst) {
+		t.Fatalf("random windows startup picked %q", winFirst)
+	}
+	for _, name := range windowsPersonas {
+		if !isValidPersona(name) {
+			t.Errorf("windows persona %q is not in allPersonas", name)
+		}
+	}
+	seenWin := map[string]int{}
+	for range 200 {
+		got, err := pickRandomPersona("windows11", "windows")
+		if err != nil {
+			t.Fatalf("pickRandomPersona(windows): %v", err)
+		}
+		if got == "windows11" || !slices.Contains(windowsPersonas, got) {
+			t.Fatalf("windows pool returned %q", got)
+		}
+		seenWin[got]++
+	}
+	if len(seenWin) != len(windowsPersonas)-1 {
+		t.Fatalf("windows pool collapsed to %v", seenWin)
 	}
 	if _, err := pickRandomPersona("", "beos"); err == nil {
 		t.Fatal("expected unknown persona pool to fail")

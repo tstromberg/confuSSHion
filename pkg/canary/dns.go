@@ -240,8 +240,9 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "nim-dr", "aix"),
 		))
 
-	case "windows11":
-		cfg := renderSSHConfig(domain, "corp-bastion", "win-jump", "windows11", "Administrator", 22)
+	case "windows11", "windows-server-2022", "windows-server-2025":
+		tag := info.Name
+		cfg := renderSSHConfig(domain, "corp-bastion", "win-jump", tag, "Administrator", 22)
 		putText(dst, "/C/Users/Administrator/.ssh/config", "Administrator", "Administrators", 0o600, cfg)
 		putText(dst, "/C/Users/ops/Documents/db-sync.ps1", "ops", "Administrators", 0o644, fmt.Sprintf(
 			"# Nightly SQL Server ledger export\r\n"+
@@ -250,8 +251,19 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 				"Invoke-Sqlcmd -ServerInstance $SqlHost -Database Treasury "+
 				"-Query \"EXEC dbo.sp_ExportDaily\" | "+
 				"Export-Csv \"$BackupShare\\daily.csv\" -NoTypeInformation\r\n",
-			dnsHost(domain, "sql-prod", "windows11"),
-			dnsHost(domain, "smb-dr", "windows11"),
+			dnsHost(domain, "sql-prod", tag),
+			dnsHost(domain, "smb-dr", tag),
+		))
+
+	case "windows-xp":
+		cfg := renderSSHConfig(domain, "corp-bastion", "win-jump", "windows-xp", "Administrator", 22)
+		putText(dst, "/C/Documents and Settings/Administrator/.ssh/config", "Administrator", "Administrators", 0o600, cfg)
+		putText(dst, "/C/Documents and Settings/ops/My Documents/backup-htdocs.bat", "ops", "Administrators", 0o644, fmt.Sprintf(
+			"@echo off\r\n"+
+				"REM Nightly intranet backup\r\n"+
+				"net use X: \\\\%s\\backups\r\n"+
+				"xcopy /E /Y \"C:\\Program Files\\Apache Software Foundation\\Apache2.2\\htdocs\" X:\\office-xp01\\\r\n",
+			dnsHost(domain, "smb-dr", "windows-xp"),
 		))
 
 	case "haiku":
@@ -499,6 +511,36 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 			role: "authkey", tag: "windows11", user: "ops", withFrom: true, crlf: true,
 		},
 	},
+	"windows-xp": {
+		{
+			path: "/C/Documents and Settings/Administrator/.ssh/authorized_keys", owner: "Administrator", group: "Administrators",
+			role: "authkey", tag: "windows-xp", user: "Administrator", withFrom: true, crlf: true,
+		},
+		{
+			path: "/C/Documents and Settings/ops/.ssh/authorized_keys", owner: "ops", group: "Administrators",
+			role: "authkey", tag: "windows-xp", user: "ops", withFrom: true, crlf: true,
+		},
+	},
+	"windows-server-2022": {
+		{
+			path: "/C/ProgramData/ssh/administrators_authorized_keys", owner: "Administrator", group: "Administrators",
+			role: "authkey", tag: "windows-server-2022", user: "Administrator", withFrom: true, crlf: true,
+		},
+		{
+			path: "/C/Users/ops/.ssh/authorized_keys", owner: "ops", group: "Administrators",
+			role: "authkey", tag: "windows-server-2022", user: "ops", withFrom: true, crlf: true,
+		},
+	},
+	"windows-server-2025": {
+		{
+			path: "/C/ProgramData/ssh/administrators_authorized_keys", owner: "Administrator", group: "Administrators",
+			role: "authkey", tag: "windows-server-2025", user: "Administrator", withFrom: true, crlf: true,
+		},
+		{
+			path: "/C/Users/ops/.ssh/authorized_keys", owner: "ops", group: "Administrators",
+			role: "authkey", tag: "windows-server-2025", user: "ops", withFrom: true, crlf: true,
+		},
+	},
 	"haiku": {
 		{
 			path: "/boot/home/config/settings/ssh/authorized_keys", owner: "user", group: "root",
@@ -648,6 +690,24 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 		{
 			path: "/C/Users/ops/_netrc", owner: "ops", group: "Administrators",
 			role: "artifacts", tag: "windows11", login: "svc_render", decoyVal: "W1n_R3nder_2026!", crlf: true,
+		},
+	},
+	"windows-xp": {
+		{
+			path: "/C/Documents and Settings/Administrator/_netrc", owner: "Administrator", group: "Administrators",
+			role: "artifacts", tag: "windows-xp", login: "intranet_bk", decoyVal: "Xp_Ap4che_2008!", crlf: true,
+		},
+	},
+	"windows-server-2022": {
+		{
+			path: "/C/Users/Administrator/_netrc", owner: "Administrator", group: "Administrators",
+			role: "artifacts", tag: "windows-server-2022", login: "svc_backup", decoyVal: "W22_IisBkp_2026!", crlf: true,
+		},
+	},
+	"windows-server-2025": {
+		{
+			path: "/C/Users/Administrator/_netrc", owner: "Administrator", group: "Administrators",
+			role: "artifacts", tag: "windows-server-2025", login: "svc_ml", decoyVal: "W25_L40s_2026!", crlf: true,
 		},
 	},
 	"haiku": {

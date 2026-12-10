@@ -44,6 +44,9 @@ var allPersonas = []string{
 	"redstar",
 	"openwrt",
 	"windows11",
+	"windows-xp",
+	"windows-server-2022",
+	"windows-server-2025",
 	"freebsd-amd64",
 	"freebsd-arm64",
 	"openbsd-arm64",
@@ -86,14 +89,26 @@ var linuxPersonas = []string{
 	"wolfi",
 }
 
+// windowsPersonas is the Windows subset of allPersonas.
+// make rollout-windows deploys one of these flavors, then --persona-pool=windows
+// keeps later rotation inside this list.
+var windowsPersonas = []string{
+	"windows11",
+	"windows-xp",
+	"windows-server-2022",
+	"windows-server-2025",
+}
+
 func personasInPool(pool string) ([]string, error) {
 	switch pool {
 	case "", "all":
 		return allPersonas, nil
 	case "linux":
 		return linuxPersonas, nil
+	case "windows":
+		return windowsPersonas, nil
 	default:
-		return nil, fmt.Errorf("unknown persona pool %q (want all or linux)", pool)
+		return nil, fmt.Errorf("unknown persona pool %q (want all, linux, or windows)", pool)
 	}
 }
 
@@ -264,6 +279,12 @@ func canonicalPersona(dist string) string {
 		return "openwrt"
 	case "windows11", "windows", "win11":
 		return "windows11"
+	case "windows-xp", "winxp", "xp", "windowsxp", "windows-xp-apache":
+		return "windows-xp"
+	case "windows-server-2022", "win2022", "winserver2022", "ws2022", "server2022":
+		return "windows-server-2022"
+	case "windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025":
+		return "windows-server-2025"
 	case "freebsd-amd64", "freebsd-x86_64", "freebsd", "freebsd-bilbo":
 		return "freebsd-amd64"
 	case "freebsd-arm64", "freebsd-smaug":

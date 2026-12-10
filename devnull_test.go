@@ -9,7 +9,14 @@ import (
 )
 
 // nonUnixPersonas have no /dev: their shells use NUL, NLA0: or \DEV\NUL.
-var nonUnixPersonas = map[string]bool{"windows11": true, "openvms": true, "arcaos": true}
+var nonUnixPersonas = map[string]bool{
+	"windows11":           true,
+	"windows-xp":          true,
+	"windows-server-2022": true,
+	"windows-server-2025": true,
+	"openvms":             true,
+	"arcaos":              true,
+}
 
 // TestEveryUnixHasDevNull checks that /dev/null on every UNIX-like persona is
 // a world-writable character device that discards what is written to it.
