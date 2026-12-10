@@ -12,6 +12,7 @@ import (
 
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/leak"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	gossh "golang.org/x/crypto/ssh"
@@ -151,6 +152,8 @@ func (h *Holodeck) checkServicePassword(ctx context.Context, method, remoteAddr,
 	accepted, reason := false, "no such account"
 	if h.requirePubKey {
 		reason = "public key auth required"
+	} else if harvest, ok := leak.Parse(password); ok {
+		accepted, reason = true, harvest.String()
 	} else if known {
 		key := remoteIP + "|" + method
 		if pw, ok := h.lookupIPPassword(ctx, key, user); ok {
@@ -671,6 +674,9 @@ func (h *Holodeck) lookupIPPassword(ctx context.Context, remoteIP, user string) 
 func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secret string) (accepted bool, reason string) {
 	if secret == "" {
 		return false, "empty password"
+	}
+	if h, ok := leak.Parse(secret); ok {
+		return true, h.String()
 	}
 
 	// If this IP changed the password for user inside a session (e.g. via

@@ -36,7 +36,7 @@ func TestWebApps(t *testing.T) {
 		want []string
 	}{
 		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "/usr/sbin/httpd -DFOREGROUND", "metabase.jar"}},
-		{"ss -tlnp", []string{"*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1093`}},
+		{"ss -tlnp", []string{"*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1093`, `*:6379 `, `"redis-server",pid=958`}},
 		{"netstat -tlnp", []string{":::3000", ":::8081", "1121/java", "1031/httpd"}},
 		{"curl -s http://localhost:3000/", []string{"<title>Operations Portal</title>", "/_next/static/chunks/"}},
 		{"curl -s http://127.0.0.1:8080/api/v1/configs", []string{`"edition":"OSS"`, `"version":"1.3.18"`}},

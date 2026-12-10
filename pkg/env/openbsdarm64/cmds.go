@@ -16,6 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -396,7 +397,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	for i := range lns {
 		l := &lns[i]
 		p.Printf("tcp          0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
-		if l.Port == pgsql.Port { // PostgreSQL listens on IPv6 too
+		if l.Port == pgsql.Port || l.Port == redis.Port { // these listen on IPv6 too
 			p.Printf("tcp6         0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
 		}
 	}
@@ -473,7 +474,7 @@ func obsdPFStatus(enabled bool) string {
 
 func cmdRcctl(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 3 && p.Args[1] == "ls" {
-		p.Printf("apache2\ncron\ngeoserver\nkestra\nmetabase\nntpd\npflogd\nportal\npostgresql\nslaacd\nsshd\nsyslogd\n")
+		p.Printf("apache2\ncron\ngeoserver\nkestra\nmetabase\nntpd\npflogd\nportal\npostgresql\nredis\nslaacd\nsshd\nsyslogd\n")
 		return 0
 	}
 	if len(p.Args) >= 3 && p.Args[1] == "check" {
@@ -493,6 +494,7 @@ func cmdPkgInfo(_ context.Context, p *shell.Proc) int {
 	p.Printf("node-%s       JavaScript runtime built on Chrome's V8 JavaScript engine\n", strings.TrimPrefix(nodeVersion, "v"))
 	p.Printf("postgresql-client-17.6 PostgreSQL RDBMS (client)\n")
 	p.Printf("postgresql-server-17.6 PostgreSQL RDBMS (server)\n")
+	p.Printf("redis-7.2.7         persistent key-value database\n")
 	p.Printf("quirks-7.82         exceptions to pkg_add rules\n")
 	p.Printf("wget-1.25.0         retrieve files from the web via HTTP, HTTPS and FTP\n")
 	return 0
@@ -574,7 +576,7 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	p.Printf("  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00%% sshd\n")
 	for i := range daemons {
 		d := &daemons[i]
-		wait := map[string]string{"java": "fsleep", "node": "kqread"}[d.Comm]
+		wait := map[string]string{"java": "fsleep", "node": "kqread", "redis-server": "kqread"}[d.Comm]
 		if wait == "" {
 			wait = "select"
 		}

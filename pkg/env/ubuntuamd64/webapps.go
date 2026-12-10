@@ -5,15 +5,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
+	"github.com/tstromberg/confuSSHion/pkg/laravel"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
+	"github.com/tstromberg/confuSSHion/pkg/traefik"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -21,15 +25,30 @@ import (
 
 // Web daemon process IDs, chosen around the persona's own.
 const (
-	apachePID = 1052
-	nextPID   = 1071
-	kestraPID = 1120
-	vitePID   = 48113
+	apachePID  = 1052
+	nextPID    = 1071
+	kestraPID  = 1120
+	vitePID    = 48113
+	traefikPID = 1018
+	nginxPID   = 1034
+	fpmPID     = 1029
+	runnerPID  = 1144
+)
+
+// Loopback ports of the applications behind Traefik.
+const (
+	metabasePort = 3001
+	nginxPort    = 8088
+	runnerPort   = 8090
 )
 
 // addWebApps installs the persona's web applications as systemd services,
 // each with its account, files, and unit:
-//   - Metabase on the distribution's OpenJDK 11 (80/443)
+//   - Traefik on 80/443, routing by URL path to the applications below;
+//     unmatched paths reach the portal's Laravel back office, which nginx
+//     serves from its project directory (so its .env leaks)
+//   - Metabase on the distribution's OpenJDK 11 (behind Traefik)
+//   - the ML team's notebook code runner, a uvicorn service (behind Traefik)
 //   - the model registry portal, a Next.js app on NodeSource's Node.js 22 (3000)
 //   - Kestra on the distribution's OpenJDK 21 (8080/8081)
 //   - Apache serving an unfinished Movable Type (8000), bound to the host
@@ -57,6 +76,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		LogFile:    "/var/log/metabase.log",
 		PID:        1098,
 		Init:       metabase.Systemd,
+		HTTPPort:   metabasePort,
+		JettyHost:  "127.0.0.1",
 	})
 	e.mb.Seed(nodes, e.BootTime.AddDate(0, 0, -96))
 
@@ -137,6 +158,26 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	}
 	debianriscv.EnableApacheSite(nodes, "movabletype", installed)
 
+	e.laravel = laravel.New(&laravel.Install{
+		Started: e.BootTime.Add(31 * time.Second), Hostname: e.Config.Hostname, AppName: "backoffice",
+		User: "www-data", Group: "www-data", PHPVersion: "8.3.6", ServerHeader: "nginx/1.24.0 (Ubuntu)",
+		FPMComm: "php-fpm8.3", FPMConf: "/etc/php/8.3/fpm/php-fpm.conf", FPMBin: "/usr/sbin/php-fpm8.3",
+		FPMSocket: "/run/php/php8.3-fpm.sock", PHPIni: "/etc/php/8.3/fpm/php.ini",
+		System:    "Linux " + e.Config.Hostname + " " + kernelRelease + " " + kernelVersion + " x86_64",
+		NginxSite: "/etc/nginx/sites-enabled/backoffice", NginxPort: nginxPort,
+		DeployUser: "deploy", NginxPID: nginxPID, FPMPID: fpmPID, DBPort: pgsql.Port, DockerPort: dockerapi.Port,
+		RedisPort: redis.Port,
+	})
+	e.laravel.Seed(nodes, e.BootTime.AddDate(0, 0, -74))
+	e.ai = &aiapi.App{User: "mlops"}
+	e.traefik = traefik.New(&traefik.Install{Started: e.BootTime.Add(29 * time.Second), User: "traefik", Group: "traefik", PID: traefikPID})
+	webapp.AddAccount(nodes, webapp.Account{
+		Name: "traefik", Group: "traefik", GECOS: "Traefik", Home: "/nonexistent",
+		Shell: "/usr/sbin/nologin", UID: 992, GID: 992,
+	}, e.BootTime.AddDate(0, 0, -74))
+	fb := e.frontFallback()
+	e.traefik.Seed(nodes, e.BootTime.AddDate(0, 0, -74), &fb, e.frontBackends())
+
 	e.docker = dockerapi.New(&dockerapi.Install{
 		Started: e.BootTime.Add(19 * time.Second),
 		// Docker CE 27.3.1 and the components its packages ship. The commit
@@ -187,6 +228,22 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 			Description: "Kestra workflow orchestrator", MainPID: kestraPID, Since: e.kestra.Started,
 		},
 		debianriscv.Unit{
+			Name: "traefik.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Traefik", MainPID: traefikPID, Since: e.traefik.Started,
+		},
+		debianriscv.Unit{
+			Name: "nginx.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "A high performance web server and a reverse proxy server", MainPID: nginxPID, Since: e.laravel.Started,
+		},
+		debianriscv.Unit{
+			Name: "php8.3-fpm.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "The PHP 8.3 FastCGI Process Manager", MainPID: fpmPID, Since: e.laravel.Started,
+		},
+		debianriscv.Unit{
+			Name: "code-runner.service", Load: "loaded", Active: "active", Sub: "running",
+			Description: "Notebook code runner (uvicorn)", MainPID: runnerPID, Since: e.laravel.Started,
+		},
+		debianriscv.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
 		},
@@ -203,8 +260,13 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 // webDaemons returns every web application's processes, and PostgreSQL's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.vite.Daemon()},
-		e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons())
+	runner := webapp.Daemon{
+		PID: runnerPID, PPID: 1, User: "mlops", Comm: "uvicorn", Started: e.laravel.Started.Add(7 * time.Second),
+		Args:  "/opt/code-runner/venv/bin/python3 /opt/code-runner/venv/bin/uvicorn runner.app:app --host 127.0.0.1 --port 8090",
+		Ports: []int{runnerPort}, CPU: 12 * time.Second, RSSKB: 88_412, VSZKB: 412_772,
+	}
+	return slices.Concat([]webapp.Daemon{e.traefik.Daemon(), e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.vite.Daemon(), runner},
+		e.laravel.Daemons(), e.mt.Daemons(), e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons())
 }
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
@@ -217,7 +279,11 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 		s := debianriscv.WebSocket{Listener: l, Addr: "::", Backlog: 511, FD: 21 + i}
 		switch l.Port {
 		case metabase.HTTPPort, metabase.HTTPSPort:
-			s.Addr, s.Backlog, s.FD = "0.0.0.0", 50, 41+i
+			s.Backlog, s.FD = 4096, 7+i // Traefik binds both stacks
+		case metabasePort:
+			s.Addr, s.Backlog, s.FD = "127.0.0.1", 50, 41+i
+		case nginxPort, runnerPort:
+			s.Addr = "127.0.0.1"
 		case kestra.Port, kestra.ManagementPort:
 			s.Backlog = 4096
 		case e.mt.Port:
@@ -234,7 +300,7 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 	return socks
 }
 
-// Metabase returns the Metabase server this persona runs on ports 80 and 443.
+// Metabase returns the Metabase server this persona runs behind Traefik.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
 // Docker returns the Docker Engine API decoy this persona runs on port 2375.
@@ -246,12 +312,28 @@ func (e *Env) baseWebSites() []webapp.Site {
 	for i := range mt {
 		mt[i].Addr = e.Config.IPv4 // docker-proxy holds 127.0.0.1:8000
 	}
-	return slices.Concat(e.mb.Sites(), e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites(), e.vite.Sites())
+	return slices.Concat(e.next.Sites(), e.kestra.Sites(), mt, e.docker.Sites(), e.vite.Sites())
+}
+
+// frontFallback is the application Traefik sends unmatched paths to.
+func (e *Env) frontFallback() traefik.Backend {
+	return traefik.Backend{Name: "backoffice", App: e.laravel, Port: nginxPort}
+}
+
+// frontBackends are the applications Traefik routes to by path.
+func (e *Env) frontBackends() []traefik.Backend {
+	return []traefik.Backend{
+		{Name: "metabase", App: e.mb, Port: metabasePort},
+		{Name: "geoserver", App: e.geo, Port: geoserver.Port},
+		{Name: "code-runner", App: e.ai, Port: runnerPort},
+	}
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.
 func (e *Env) GeoServer() *geoserver.App { return e.geo }
 
 // WebSites routes GeoServer by context path on the default HTTP port.
-func (e *Env) WebSites() []webapp.Site     { return e.geo.WithSites(e.baseWebSites()) }
+func (e *Env) WebSites() []webapp.Site {
+	return e.traefik.Sites(e.geo.WithSites(e.baseWebSites()), e.laravel, e.frontBackends())
+}
 func (e *Env) webDaemons() []webapp.Daemon { return append(e.baseWebDaemons(), e.geo.Daemon()) }

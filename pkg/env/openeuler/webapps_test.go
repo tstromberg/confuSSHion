@@ -36,7 +36,7 @@ func TestWebApps(t *testing.T) {
 		want []string
 	}{
 		{"ps aux", []string{"next-server (v15.2.2)", "kestra server standalone", "/usr/sbin/httpd -DFOREGROUND", "metabase.jar", "/usr/bin/isulad", "/usr/bin/dockerd", "/usr/bin/containerd", "/usr/bin/postmaster -D /var/lib/pgsql/data"}},
-		{"ss -tlnp", []string{"*:2375", "0.0.0.0:5432", "*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1097`}},
+		{"ss -tlnp", []string{"*:2375", "0.0.0.0:5432", "*:3000", "*:8000", "*:8080", "*:8081", "0.0.0.0:80 ", `"next-server (v1",pid=1097`, "*:6379 ", `"redis-server",pid=1163`}},
 		{"netstat -tlnp", []string{":::2375", "0.0.0.0:5432", ":::3000", ":::8081", "992/dockerd", "1020/postmaster", "1125/java", "1035/httpd"}},
 		// dockerd reports Go's architecture name; docker info keeps the kernel's.
 		{"curl -s http://localhost:2375/version", []string{`"Version":"24.0.9"`, `"Arch":"loong64"`, `"Os":"linux"`}},

@@ -94,10 +94,11 @@ func (e *Env) baseWebSites() []webapp.Site {
 	return append(append(e.mb.Sites(), e.next.Sites()...), e.mt.Sites()...)
 }
 
-// webDaemons returns the web applications' processes, and PostgreSQL's, in PID order. Haiku
-// has no separate root account, so every team shows as "user".
+// webDaemons returns the web applications' processes, and PostgreSQL's and
+// Redis's, in PID order. Haiku has no separate root account, so every team
+// shows as "user".
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	ds := slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon()}, e.mt.Daemons(), e.pgDaemons())
+	ds := slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon()}, e.mt.Daemons(), e.pgDaemons(), e.redis.Daemons())
 	for i := range ds {
 		ds[i].User = "user"
 	}

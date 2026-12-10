@@ -26,6 +26,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -74,6 +75,7 @@ type Env struct {
 	mt         *movabletype.App
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -137,6 +139,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -323,7 +326,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, d := range []string{
 		"/", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
-		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld",
+		"/etc", "/etc/selinux", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/cron.d",
 		"/home", "/home/fedora", "/home/ops", "/home/knovak", "/home/tnguyen", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/log", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/motd.d", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net",

@@ -23,6 +23,10 @@ func TestWebApps(t *testing.T) {
 		{"curl -s http://localhost:3000/", "Shredder Photo Gallery"},
 		{"curl -s http://shredder:8000/cgi-bin/mt/mt-wizard.cgi", "Welcome to Movable Type"},
 		{"curl -s http://localhost/api/health", `"status":"ok"`},
+		{"ps", "335  335    user     /boot/system/bin/redis-server /boot/system/settings/redis.conf"},
+		{"top", "redis-server"},
+		{"netstat", "*:6379 "},
+		{"cat /boot/home/config/settings/launch/redis", "launch /boot/system/bin/redis-server /boot/system/settings/redis.conf"},
 	}
 	for _, tc := range cases {
 		out, errOut, _ := runShell(t, e, tc.cmd)

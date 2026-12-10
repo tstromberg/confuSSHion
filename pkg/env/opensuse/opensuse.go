@@ -27,6 +27,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -75,6 +76,7 @@ type Env struct {
 	mt         *movabletype.App
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -145,6 +147,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -334,9 +337,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/usr/lib", "/etc", "/etc/products.d", "/etc/zypp", "/etc/zypp/repos.d", "/etc/snapper", "/etc/snapper/configs",
-		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig",
+		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig", "/etc/cron.d",
 		"/home", "/home/suse", "/home/ops", "/home/mweber", "/home/krichter", "/root", "/root/.ssh",
-		"/tmp", "/var", "/var/log", "/var/log/zypp", "/var/tmp", "/var/spool", "/var/spool/cron", "/run", "/run/systemd",
+		"/tmp", "/var", "/var/log", "/var/log/zypp", "/var/tmp", "/var/spool", "/var/spool/cron", "/var/spool/cron/tabs", "/run", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
@@ -351,7 +354,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		if d == "/tmp" || d == "/var/tmp" || d == "/dev/shm" {
 			mode = 0o1777
 		}
-		if d == "/root" || d == "/root/.ssh" || d == "/boot/efi" {
+		if d == "/root" || d == "/root/.ssh" || d == "/boot/efi" || d == "/var/spool/cron/tabs" {
 			mode = 0o700
 		}
 		putDir(d, mode)

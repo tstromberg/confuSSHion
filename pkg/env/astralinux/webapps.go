@@ -315,7 +315,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/apache2 -k start"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }
@@ -334,12 +334,15 @@ func (e *Env) webListeners() []solaris11.PortListener {
 }
 
 func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
-	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) ||
-		d.Comm == "postgres" {
+	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) || splitStack(d) {
 		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
 	}
 	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"
 }
+
+// splitStack reports whether d binds the IPv4 and IPv6-only wildcards
+// separately rather than one dual-stack socket.
+func splitStack(d *webapp.Daemon) bool { return d.Comm == "postgres" || d.Comm == "redis-server" }
 
 func backlog(d *webapp.Daemon, port int) int {
 	switch {

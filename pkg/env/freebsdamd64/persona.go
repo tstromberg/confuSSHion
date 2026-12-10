@@ -21,7 +21,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/mnt", "/proc", "/root", "/root/.ssh", "/sbin", "/tmp",
 		"/usr", "/usr/bin", "/usr/home", "/usr/local", "/usr/local/bin", "/usr/local/etc",
 		"/usr/local/sbin", "/usr/sbin", "/usr/share",
-		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp", "/zroot",
+		"/var", "/var/cron", "/var/cron/tabs", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp", "/zroot",
 	} {
 		if existing := nodes[dir]; existing != nil && existing.Mode&fs.ModeSymlink != 0 {
 			continue
@@ -31,8 +31,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		switch dir {
 		case "/tmp", "/var/tmp":
 			mode = fs.ModeSticky | 0o777
-		case "/root", "/root/.ssh":
+		case "/root", "/root/.ssh", "/var/cron/tabs":
 			mode = 0o700
+		case "/var/cron":
+			mode = 0o750
 		case "/home/ops":
 			owner, group = "ops", "ops"
 		case "/home/ops/.ssh":

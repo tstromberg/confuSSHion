@@ -20,7 +20,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/bin", "/dev", "/etc", "/etc/ssh", "/home", "/home/ops", "/home/ops/.ssh", "/home/mellis",
 		"/mnt", "/root", "/root/.ssh", "/sbin", "/tmp",
 		"/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/sbin", "/usr/share",
-		"/var", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
+		"/var", "/var/cron", "/var/cron/tabs", "/var/empty", "/var/log", "/var/mail", "/var/run", "/var/tmp",
 	} {
 		mode := fs.FileMode(0o755)
 		owner, group := "root", "wheel"
@@ -29,6 +29,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			mode = fs.ModeSticky | 0o777
 		case "/root", "/root/.ssh":
 			mode = 0o700
+		case "/var/cron":
+			mode = 0o555
+		case "/var/cron/tabs":
+			mode, group = fs.ModeSticky|0o730, "crontab"
 		case "/home/ops":
 			owner, group = "ops", "ops"
 		case "/home/ops/.ssh":

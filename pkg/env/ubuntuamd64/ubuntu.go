@@ -14,17 +14,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
+	"github.com/tstromberg/confuSSHion/pkg/laravel"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/traefik"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/vite"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -77,6 +81,10 @@ type Env struct {
 	mt         *movabletype.App
 	pg         *pgsql.Instance
 	docker     *dockerapi.App
+	laravel    *laravel.App
+	redis      *redis.Instance
+	traefik    *traefik.App
+	ai         *aiapi.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -148,6 +156,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addRedis(nodes)
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)

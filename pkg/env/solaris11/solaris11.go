@@ -21,6 +21,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
@@ -167,6 +168,7 @@ type Env struct {
 	geo        *geoserver.App
 	mt         *movabletype.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	SSHBanner  string
 	MOTD       string
 	Users      []User

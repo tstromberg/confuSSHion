@@ -131,10 +131,10 @@ func (e *Env) baseWebSites() []webapp.Site {
 	return append(append(append(e.mb.Sites(), e.next.Sites()...), e.kestra.Sites()...), e.mt.Sites()...)
 }
 
-// webDaemons returns the web applications' processes, and PostgreSQL's, in
-// PID-table order.
+// webDaemons returns the web applications' processes, and PostgreSQL's and
+// Redis's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons())
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons(), e.redis.Daemons())
 }
 
 // psTime formats CPU time as AIX ps(1) does, minutes:seconds.

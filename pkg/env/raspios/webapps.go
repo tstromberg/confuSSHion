@@ -325,7 +325,7 @@ func (e *Env) webDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/apache2 -k start"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(),
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons(),
 		[]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon(), e.vite.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
@@ -346,7 +346,7 @@ func (e *Env) webListeners() []solaris11.PortListener {
 
 func listenAddr(d *webapp.Daemon, port int) (ss, netstat, proto string) {
 	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) ||
-		d.Comm == "postgres" {
+		d.Comm == "postgres" || d.Comm == "redis-server" {
 		return "0.0.0.0:" + strconv.Itoa(port), "0.0.0.0:" + strconv.Itoa(port), "tcp "
 	}
 	return "*:" + strconv.Itoa(port), ":::" + strconv.Itoa(port), "tcp6"

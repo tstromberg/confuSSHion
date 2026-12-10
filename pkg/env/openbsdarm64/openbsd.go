@@ -21,6 +21,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -73,6 +74,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	SSHBanner  string
 	MOTD       string
 	BootTime   time.Time
@@ -106,6 +108,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)

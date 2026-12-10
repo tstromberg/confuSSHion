@@ -45,7 +45,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/usr/share", "/usr/share/zoneinfo", "/usr/share/zoneinfo/America",
 		"/opt", "/opt/cuda", "/opt/cuda/bin",
 		"/efi", "/boot", "/mnt", "/mnt/tank", "/data", "/data/vllm", "/data/vllm/models", "/data/vllm/logs", "/srv",
-		"/etc", "/etc/pacman.d", "/etc/pacman.d/gnupg", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
+		"/etc", "/etc/cron.d", "/etc/pacman.d", "/etc/pacman.d/gnupg", "/etc/ssh", "/etc/systemd", "/etc/systemd/system",
 		"/etc/NetworkManager", "/etc/NetworkManager/system-connections",
 		"/home", "/home/alex", "/home/alex/.ssh", "/home/alex/notes", "/home/alex/scripts", "/home/alex/projects", "/home/alex/projects/inference-bench",
 		"/home/deploy", "/home/deploy/.ssh",

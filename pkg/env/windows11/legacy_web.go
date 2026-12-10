@@ -1,6 +1,7 @@
 package windows11
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -262,6 +264,9 @@ func (a *legacyWinWebApp) Respond(r *http.Request, body []byte, run webapp.Runne
 	}
 	lowerRaw := strings.ToLower(rawTarget)
 
+	if resp, handled := a.handleMethod(r); handled {
+		return resp
+	}
 	if resp, handled := a.handleLegacyProbes(r, rawTarget, lowerRaw, run); handled {
 		return resp
 	}
@@ -474,14 +479,18 @@ func (a *legacyWinWebApp) serveDocRootFile(
 	}
 	vfsPath := path.Clean(webapp.VFSPath(a.DocRoot) + "/" + rel)
 	data, err, hasFS := webapp.ReadFile(r, a.User, vfsPath)
-	if !hasFS || err != nil {
-		// Directory listing denied on IIS 4.0 / PWS 4.0 when requesting a known subdir.
-		if !isDefaultDoc && a.HTTP11 && strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/" {
-			return a.resp(http.StatusForbidden, "text/html",
-				"<html><head><title>Directory Listing Denied</title></head>"+
-					"<body><h1>Directory Listing Denied</h1>"+
-					"<p>This Virtual Directory does not allow contents to be listed.</p></body></html>\r\n"), true
+	if hasFS && errors.Is(err, vfs.ErrIsDir) && !isDefaultDoc && a.HTTP11 && strings.HasSuffix(r.URL.Path, "/") {
+		// IIS 4.0 / PWS 4.0 serve an existing directory's default document,
+		// or deny the listing when it has none.
+		if resp, ok := a.serveDocRootFile(r, body, cleanPath+"/"+a.IndexFile, run, true); ok {
+			return resp, true
 		}
+		return a.resp(http.StatusForbidden, "text/html",
+			"<html><head><title>Directory Listing Denied</title></head>"+
+				"<body><h1>Directory Listing Denied</h1>"+
+				"<p>This Virtual Directory does not allow contents to be listed.</p></body></html>\r\n"), true
+	}
+	if !hasFS || err != nil {
 		return webapp.Response{}, false
 	}
 	lower := strings.ToLower(cleanPath)
@@ -535,12 +544,23 @@ func (a *legacyWinWebApp) baseHeaders(contentType string) http.Header {
 	return h
 }
 
+// staticResp serves a static file, which these servers send only for GET
+// and HEAD.
 func (a *legacyWinWebApp) staticResp(r *http.Request, contentType string, body []byte, contentLoc string) webapp.Response {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if !a.HTTP11 {
+			return a.notImplemented(r)
+		}
+		resp := a.errorResp(http.StatusMethodNotAllowed, "405 Method Not Allowed",
+			"The requested method "+r.Method+" is not allowed for URL "+r.URL.Path+".")
+		resp.Header["Allow"] = []string{"OPTIONS, TRACE, GET, HEAD"}
+		return resp
+	}
 	h := a.baseHeaders(contentType)
 	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
 	if a.HTTP11 {
 		h["Accept-Ranges"] = []string{"bytes"}
-		h["ETag"] = []string{fmt.Sprintf(`"0%x:%x"`, len(body), a.Started.Unix()&0xffff)}
+		h["ETag"] = []string{iis.ETag(a.Started, int(a.Started.Unix()&0xfff))}
 		if contentLoc != "" {
 			host := r.Host
 			if host == "" {
@@ -582,9 +602,64 @@ func (a *legacyWinWebApp) notFound(r *http.Request) webapp.Response {
 		return a.resp(http.StatusNotFound, "text/html",
 			"<body><h1>HTTP/1.0 404 Object Not Found</h1></body>\r\n")
 	default:
-		body := fmt.Sprintf("<html><head><title>404 Object Not Found</title></head>"+
-			"<body><h1>HTTP/1.1 404 Object Not Found</h1><p>The requested URL %s was not found.</p></body></html>\r\n",
-			html.EscapeString(r.URL.Path))
-		return a.resp(http.StatusNotFound, "text/html", body)
+		return a.errorResp(http.StatusNotFound, "404 Object Not Found", "The requested URL "+r.URL.Path+" was not found.")
+	}
+}
+
+// errorResp is an IIS 4.0 / PWS 4.0 error page.
+func (a *legacyWinWebApp) errorResp(status int, title, detail string) webapp.Response {
+	return a.resp(status, "text/html", fmt.Sprintf("<html><head><title>%s</title></head>"+
+		"<body><h1>HTTP/1.1 %[1]s</h1><p>%s</p></body></html>\r\n", title, html.EscapeString(detail)))
+}
+
+// notImplemented answers a method the server does not implement.
+func (a *legacyWinWebApp) notImplemented(r *http.Request) webapp.Response {
+	switch a.Kind {
+	case "winhttpd":
+		return a.resp(http.StatusNotImplemented, "text/html", fmt.Sprintf("<HEAD><TITLE>Not Implemented</TITLE></HEAD>\r\n"+
+			"<BODY><H1>Not Implemented</H1>\r\nWe are sorry to be unable to perform the method %s at this time.<P>\r\n</BODY>\r\n",
+			html.EscapeString(r.Method)))
+	case "iis1":
+		return a.resp(http.StatusNotImplemented, "text/html", "<body><h1>HTTP/1.0 501 Not Implemented</h1></body>\r\n")
+	default:
+		return a.errorResp(http.StatusNotImplemented, "501 Not Implemented",
+			"The requested method "+r.Method+" is not implemented by this server.")
+	}
+}
+
+// handleMethod answers OPTIONS and TRACE, and rejects methods the server
+// does not implement, before any URL is mapped. HTTP/1.0 servers know only
+// GET, HEAD and POST.
+func (a *legacyWinWebApp) handleMethod(r *http.Request) (webapp.Response, bool) {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodPost:
+		return webapp.Response{}, false
+	}
+	if !a.HTTP11 {
+		return a.notImplemented(r), true
+	}
+	switch r.Method {
+	case http.MethodPut, http.MethodDelete:
+		return webapp.Response{}, false
+	case http.MethodOptions:
+		h := a.baseHeaders("text/html")
+		h["Public"] = []string{"OPTIONS, TRACE, GET, HEAD, POST, PUT, DELETE"}
+		h["Allow"] = []string{"OPTIONS, TRACE, GET, HEAD"}
+		return webapp.Response{Status: http.StatusOK, Header: h}, true
+	case http.MethodTrace:
+		var b strings.Builder
+		fmt.Fprintf(&b, "TRACE %s %s\r\n", r.RequestURI, r.Proto)
+		if r.Host != "" {
+			fmt.Fprintf(&b, "Host: %s\r\n", r.Host)
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				fmt.Fprintf(&b, "%s: %s\r\n", k, v)
+			}
+		}
+		b.WriteString("\r\n")
+		return a.resp(http.StatusOK, "message/http", b.String()), true
+	default:
+		return a.notImplemented(r), true
 	}
 }

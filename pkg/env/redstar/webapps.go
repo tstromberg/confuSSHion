@@ -218,7 +218,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 			ds[i].RSSKB = 9_240 + i*312
 		}
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.RPMDaemons(), []webapp.Daemon{e.mb.Daemon()})
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.RPMDaemons(), e.redis.Daemons(), []webapp.Daemon{e.mb.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }

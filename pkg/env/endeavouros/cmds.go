@@ -10,6 +10,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -154,6 +155,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "postgres", User: "postgres", Proto: "TCP", Addr: "*:5432", Port: 5432, PID: pgPID},
 		{Command: "vllm", User: "vllm", Proto: "TCP", Addr: "*:8000", Port: 8000, PID: vllmPID},
 		{Command: "llm-router", User: "vllm", Proto: "TCP", Addr: "*:8888", Port: 8888, PID: 4720},
+		{Command: "redis-server", User: "alex", Proto: "TCP", Addr: "*:6379", Port: redis.Port, PID: redisPID},
 	}
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser")
@@ -261,7 +263,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 4720, PPID: 1, User: "vllm", TTY: "?", Stat: "Ssl", Cmd: "llm-router", Args: "/usr/local/bin/llm-router --listen :8888", VSZKB: 1248400, RSSKB: 42180, CPU: up / 900, Start: boot.Add(28 * time.Second)},
 	}
 	if e.docker != nil {
-		daemons := e.docker.Daemons()
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			procs = append(procs, unixcmd.Proc{
@@ -952,8 +954,10 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp   LISTEN 0      4096         0.0.0.0:2375      0.0.0.0:*     users:((\"dockerd\",pid=%d,fd=5))\n", dockerdPID)
 	p.Printf("tcp   LISTEN 0      200          0.0.0.0:5432      0.0.0.0:*     users:((\"postgres\",pid=%d,fd=6))\n", pgPID)
 	p.Printf("tcp   LISTEN 0      2048         0.0.0.0:8000      0.0.0.0:*     users:((\"vllm\",pid=%d,fd=18))\n", vllmPID)
+	p.Printf("tcp   LISTEN 0      511          0.0.0.0:6379      0.0.0.0:*     users:((\"redis-server\",pid=%d,fd=7))\n", redisPID)
 	p.Printf("tcp   LISTEN 0      4096               *:8888            *:*     users:((\"llm-router\",pid=4720,fd=8))\n")
 	p.Printf("tcp   LISTEN 0      128             [::]:22           [::]:*     users:((\"sshd\",pid=912,fd=4))\n")
+	p.Printf("tcp   LISTEN 0      511             [::]:6379         [::]:*     users:((\"redis-server\",pid=%d,fd=6))\n", redisPID)
 	return 0
 }
 
@@ -964,7 +968,9 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp        0      0 0.0.0.0:2375            0.0.0.0:*               LISTEN      %d/dockerd\n", dockerdPID)
 	p.Printf("tcp        0      0 0.0.0.0:5432            0.0.0.0:*               LISTEN      %d/postgres\n", pgPID)
 	p.Printf("tcp        0      0 0.0.0.0:8000            0.0.0.0:*               LISTEN      %d/vllm\n", vllmPID)
+	p.Printf("tcp        0      0 0.0.0.0:6379            0.0.0.0:*               LISTEN      %d/redis-server\n", redisPID)
 	p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      912/sshd\n")
+	p.Printf("tcp6       0      0 :::6379                 :::*                    LISTEN      %d/redis-server\n", redisPID)
 	return 0
 }
 

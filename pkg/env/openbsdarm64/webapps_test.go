@@ -47,3 +47,19 @@ func TestWebApps(t *testing.T) {
 		t.Error("a local request ran its command")
 	}
 }
+
+func TestRedis(t *testing.T) {
+	e := newTestEnv(t)
+	for cmd, want := range map[string]string{
+		"ps auxww":                "redis-server: /usr/local/sbin/redis-server *:6379 (redis-server)",
+		"netstat -an":             "tcp6         0      0  *.6379 ",
+		"rcctl ls on":             "redis",
+		"cat /etc/rc.conf.local":  "redis_flags=/etc/redis/redis.conf --protected-mode no",
+		"grep _redis /etc/passwd": "_redis:*:686:686:",
+		"ls -ld /var/redis":       "_redis   _redis",
+	} {
+		if out, errOut, code := runShell(t, e, "root", cmd); !strings.Contains(out, want) {
+			t.Errorf("%q (exit %d) missing %q:\n%s%s", cmd, code, want, out, errOut)
+		}
+	}
+}

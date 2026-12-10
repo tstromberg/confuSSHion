@@ -102,17 +102,19 @@ TELNET_PORT ?=
 WEB_PORT ?=
 WEB_TLS_PORT ?=
 PG_PORT ?=
+REDIS_PORT ?=
 STYX_PORT ?=
 WEB_PORTS ?=
 RUN_PORT_FLAGS = $(if $(TELNET_PORT),--telnet-port="$(TELNET_PORT)",) \
 	$(if $(WEB_PORT),--web-port="$(WEB_PORT)",) \
 	$(if $(WEB_TLS_PORT),--web-tls-port="$(WEB_TLS_PORT)",) \
 	$(if $(PG_PORT),--pg-port="$(PG_PORT)",) \
+	$(if $(REDIS_PORT),--redis-port="$(REDIS_PORT)",) \
 	$(if $(STYX_PORT),--styx-port="$(STYX_PORT)",) \
 	$(if $(WEB_PORTS),--web-ports="$(WEB_PORTS)",)
 DEPLOY_NTFY_TOPIC = $(if $(filter undefined,$(origin NTFY_TOPIC)),confusshion,$(NTFY_TOPIC))
 DEPLOY_ENV = HOST="$(HOST)" PORT="$(DEPLOY_PORT)" TELNET_PORT="$(TELNET_PORT)" \
-	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" PG_PORT="$(PG_PORT)" STYX_PORT="$(STYX_PORT)" \
+	WEB_PORT="$(WEB_PORT)" WEB_TLS_PORT="$(WEB_TLS_PORT)" PG_PORT="$(PG_PORT)" REDIS_PORT="$(REDIS_PORT)" STYX_PORT="$(STYX_PORT)" \
 	$(if $(filter-out undefined,$(origin WEB_EXTRA_PORTS)),WEB_EXTRA_PORTS="$(WEB_EXTRA_PORTS)",) \
 	LISTEN="$(LISTEN)" HTTP_HOST="$(HTTP_HOST)" HTTP_PORT="$(HTTP_PORT)" \
 	ISO_URL="$(ISO_URL)" NTFY_TOPIC="$(NTFY_TOPIC)" SUDO="$(SUDO)"

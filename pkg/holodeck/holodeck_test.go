@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/aix73"
@@ -26,6 +27,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/ultrix"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
+	"github.com/tstromberg/confuSSHion/pkg/leak"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -898,5 +900,28 @@ func TestExecUploadedELFRecordsSingleSampleRead(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("read sample refs for /tmp/.drop = %d, want 1 (all refs: %+v)", reads, refs)
+	}
+}
+
+// TestLeakedTokensAcceptedFirst checks that a leaked credential logs in on
+// first use from any address, ahead of the reject-first policy and pinning,
+// on SSH and on other services.
+func TestLeakedTokensAcceptedFirst(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	h := New(Config{Store: st, AuthRejectFirst: 2})
+	tok := leak.Token("198.51.100.20", leak.KindEnv, time.Now())
+	if ok, reason := h.shouldAcceptSecret(ctx, "203.0.113.5", "deploy", tok); !ok || !strings.Contains(reason, "198.51.100.20") {
+		t.Errorf("SSH token = (%t, %q)", ok, reason)
+	}
+	if !h.CheckPassword(ctx, "pgsql/password", "203.0.113.6:5000", "psql", "postgres", tok, true) {
+		t.Error("PostgreSQL refused a leaked token")
+	}
+	if ok, _ := h.shouldAcceptSecret(ctx, "203.0.113.7", "deploy", tok[:len(tok)-1]+"0"); ok {
+		t.Error("a damaged token was accepted on first try")
 	}
 }

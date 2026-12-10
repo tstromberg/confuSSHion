@@ -160,7 +160,9 @@ func (e *Env) WebSites() []webapp.Site {
 }
 
 func (e *Env) webDaemons() []webapp.Daemon {
-	ds := slices.Concat(e.mt.Daemons(), e.pg.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon()})
+	rd := e.redis.Daemons()
+	rd[0].Args = redisArgs // Redis has no setproctitle on DragonFly
+	ds := slices.Concat(e.mt.Daemons(), e.pg.Daemons(), rd, []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon(), e.geo.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }

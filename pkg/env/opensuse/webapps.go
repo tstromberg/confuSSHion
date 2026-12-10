@@ -315,7 +315,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	for i := range ds {
 		ds[i].Args = "/usr/sbin/httpd-prefork -DSYSCONFIG -C 'PidFile /run/httpd.pid' -DFOREGROUND"
 	}
-	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
+	ds = slices.Concat(ds, e.docker.Daemons(), e.pg.Daemons(), e.redis.Daemons(), []webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()})
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }

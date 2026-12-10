@@ -200,9 +200,9 @@ func (e Event) OutputEvidence() EventOutputEvidence {
 	switch e.Kind {
 	case "http", "http-submission":
 		return OutputClientRequest
-	case "sql", "styx":
+	case "sql", "styx", "redis":
 		return OutputMixedExchange
-	case "http-upload":
+	case "http-upload", "redis-payload":
 		return OutputCaptureDetail
 	default:
 		return OutputReply

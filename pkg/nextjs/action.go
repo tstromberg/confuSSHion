@@ -475,6 +475,11 @@ func ChildProcessCommands(src string) []string {
 	return cmds
 }
 
+// ActionCommands returns the shell commands a server action payload, such
+// as a React2Shell Flight body, would start through child_process, for
+// listeners that receive one without running Next.js. body is read, never run.
+func ActionCommands(body []byte) []string { return ChildProcessCommands(actionSource(body)) }
+
 // nodeCommand returns the first command the JavaScript in src would start,
 // or "".
 func nodeCommand(src string) string {

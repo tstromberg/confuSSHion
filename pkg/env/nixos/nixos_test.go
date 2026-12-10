@@ -96,6 +96,8 @@ func TestMinasTirithAuditCommands(t *testing.T) {
 		{"ip -br addr", []string{"enp12s0", "10.9.8.4/24", "enp13s0", "wlp11s0"}},
 		{"ip route", []string{"default via 10.9.8.1 dev enp12s0"}},
 		{"ss -tln", []string{"0.0.0.0:5432", "0.0.0.0:22", "127.0.0.1:9811", "127.0.0.1:9633", "127.0.0.1:12345"}},
+		{"netstat -tlnp", []string{"0.0.0.0:6379", "2571/redis-server"}},
+		{"ps aux", []string{redisStoreDir + "/bin/redis-server *:6379"}},
 		{"systemctl --version", []string{"systemd 260 (260.5)"}},
 		{"systemctl list-units --type=service", []string{"postgresql.service", "zrepl.service", "nix-daemon.service", "alloy.service"}},
 		{"systemctl list-timers", []string{"zfs-recursive-snap.timer", "host-mon-zrepl.timer", "8 timers listed."}},

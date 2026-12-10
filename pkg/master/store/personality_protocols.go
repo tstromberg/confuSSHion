@@ -11,7 +11,9 @@ import (
 // personalityProtocolLabel displays the protocol and any nonstandard port.
 func personalityProtocolLabel(authMethod, localAddr string) string {
 	proto := SessionProto(authMethod)
-	defaultPort := map[string]int{"ssh": 22, "telnet": 23, "http": 80, "https": 443, "postgres": 5432, "docker": 2375, "styx": 564}[proto]
+	defaultPort := map[string]int{
+		"ssh": 22, "telnet": 23, "http": 80, "https": 443, "postgres": 5432, "redis": 6379, "docker": 2375, "styx": 564,
+	}[proto]
 	port := parseAddrPort(localAddr)
 	if proto == "postgres" {
 		proto = "postgresql"

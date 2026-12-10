@@ -393,3 +393,26 @@ func TestDebianAMD64Docker(t *testing.T) {
 		}
 	}
 }
+
+func TestDebianAMD64Redis(t *testing.T) {
+	e, err := debianamd64.New(nil, debianamd64.Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Redis() == nil || e.Redis().Version != "6.2.14" {
+		t.Fatalf("Redis() = %+v, want 6.2.14", e.Redis())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"ss -tlnp", `0.0.0.0:6379       0.0.0.0:*    users:(("redis-server",pid=1141,fd=7))`},
+		{"ss -tlnp", `[::]:6379`},
+		{"ps aux", "/usr/local/bin/redis-server *:6379"},
+		{"lsof -i :6379", "redis-server"},
+		{"cat /etc/init.d/redis_6379", "Provides:     redis_6379"},
+		{"ls /var/lib/redis/6379", "dump.rdb"},
+	} {
+		out, errOut, code := runAs(t, e, "root", tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+}

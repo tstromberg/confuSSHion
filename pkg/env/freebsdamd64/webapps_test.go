@@ -50,3 +50,19 @@ func TestWebApps(t *testing.T) {
 		t.Errorf("curl to an unused port succeeded: %q", out)
 	}
 }
+
+func TestRedis(t *testing.T) {
+	e := newTestEnv(t)
+	for cmd, want := range map[string]string{
+		"ps auxww":                "redis-server: /usr/local/bin/redis-server *:6379 (redis-server)",
+		"sockstat -l":             "redis    redis-serv 896",
+		"netstat -an":             "tcp4       0      0 *.6379",
+		"service -e":              "/usr/local/etc/rc.d/redis",
+		"grep redis /etc/rc.conf": `redis_enable="YES"`,
+		"ls -ld /var/db/redis":    "redis    redis",
+	} {
+		if out, errOut, code := runShell(t, e, "root", cmd); !strings.Contains(out, want) {
+			t.Errorf("%q (exit %d) missing %q:\n%s%s", cmd, code, want, out, errOut)
+		}
+	}
+}

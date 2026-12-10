@@ -241,3 +241,23 @@ tasks:
 		t.Errorf("webshell sample = (%q, %v) (all=%v)", got, ok, col.names())
 	}
 }
+
+// TestNemesIISPayloadKeptWhereUnserved checks that a NemesIIS request sprayed
+// at a server that cannot run it, as IIS 4.0 or nginx cannot, still keeps its
+// VB code as a sample while the server's own 404 stands.
+func TestNemesIISPayloadKeptWhereUnserved(t *testing.T) {
+	srv, col := newSampleServer(t, 443)
+	// The shape sprayed at the NT 4.0 persona on 2026-12-10.
+	target := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
+		"System.Diagnostics.Process.Start(%E2%80%9Dcmd.exe%E2%80%9D,%E2%80%9D/c%20whoami%E2%80%9D)%E2%80%A8End%20Sub%E2%80%A8%23End%20If"
+	req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+	req.RemoteAddr = "198.51.100.31:40000"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want the server's own 404", rec.Code)
+	}
+	if vb, ok := col.find("nemesiis.vb"); !ok || !strings.Contains(vb, "Process.Start") {
+		t.Errorf("nemesiis.vb = %q, %v; samples = %q", vb, ok, col.names())
+	}
+}

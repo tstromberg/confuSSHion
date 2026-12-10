@@ -1082,6 +1082,7 @@ a.humanoid-badge:hover::before { background: #fff; }
 .lv-row.lv-kind-resp .lv-tag { color: var(--lv-out); border-color: var(--lv-rule); border-style: dotted; }
 .lv-row.lv-kind-cmd .lv-tag,
 .lv-row.lv-kind-sql .lv-tag,
+.lv-row.lv-kind-redis .lv-tag,
 .lv-row.lv-kind-styx .lv-tag { color: var(--lv-bright); border-color: var(--lv-dim); }
 .lv-row.lv-kind-sys .lv-tag { color: var(--lv-dim); border-style: dashed; }
 

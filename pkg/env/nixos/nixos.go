@@ -22,6 +22,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -119,6 +120,7 @@ type Env struct {
 	OnOutbound func(tool string, args []string)
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -246,6 +248,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	envInst.applyPersona(nodes)
 	envInst.addDocker(nodes)
 	envInst.addPostgres(nodes)
+	envInst.addRedis(nodes)
 	envInst.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {

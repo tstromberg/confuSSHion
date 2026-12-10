@@ -23,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -62,6 +63,7 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -110,6 +112,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -278,7 +281,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/etc", "/etc/security", "/etc/ssh", "/etc/objrepos",
 		"/home", "/home/padmin", "/home/ops", "/home/bkowalski", "/home/nimadm", "/root", "/root/.ssh",
 		"/proc", "/proc/1", "/proc/2621620", "/proc/3014880", "/proc/3408124",
-		"/tmp", "/var", "/var/adm", "/var/adm/ras", "/var/spool", "/var/spool/cron", "/var/tmp", "/dev",
+		"/tmp", "/var", "/var/adm", "/var/adm/ras", "/var/spool", "/var/spool/cron", "/var/spool/cron/crontabs", "/var/tmp", "/dev",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" {

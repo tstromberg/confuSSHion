@@ -175,6 +175,7 @@ func (e *Env) registerNetAndStorageCommands(
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 2566},
 		{Command: "dockerd", User: "root", Proto: "TCP", Addr: "*:2375", Port: 2375, PID: dockerdPID},
 		{Command: "postgres", User: "postgres", Proto: "TCP", Addr: "*:5432", Port: 5432, PID: pgPID},
+		{Command: "redis-server", User: "redis", Proto: "TCP", Addr: "*:6379", Port: 6379, PID: redisPID},
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "*:8888", Port: 8888, PID: 518582},
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "127.0.0.1:9811", Port: 9811, PID: 518582},
 		{Command: "smartctl_export", User: "smartctl-exporter", Proto: "TCP", Addr: "127.0.0.1:9633", Port: 9633, PID: 2565},
@@ -359,7 +360,7 @@ func (e *Env) procList(proc *shell.Proc) []unixcmd.Proc {
 		},
 	}
 	if e.docker != nil {
-		daemons := e.docker.Daemons()
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			list = append(list, unixcmd.Proc{

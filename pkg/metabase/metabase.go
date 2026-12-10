@@ -55,7 +55,8 @@ type Install struct {
 	UID         int
 	GID         int
 	PID         int
-	HTTPPort    int // defaults to 80; custom HTTP-only ports serve unprivileged processes
+	HTTPPort    int    // defaults to 80; custom HTTP-only ports serve unprivileged processes
+	JettyHost   string // the address Jetty binds, 0.0.0.0 unless behind a proxy
 	Init        Init
 }
 

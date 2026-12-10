@@ -18,9 +18,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
+	"github.com/tstromberg/confuSSHion/pkg/laravel"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
+	"github.com/tstromberg/confuSSHion/pkg/screenconnect"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -81,6 +84,7 @@ type Env struct {
 	OnOutbound func(tool string, args []string)
 	flavor     *Flavor
 	iis        *iis.App
+	php        *laravel.App // the back office in IIS's web root
 	xpApache   *apacheXPApp
 	legacyWeb  *legacyWinWebApp
 	geo        *geoserver.App
@@ -88,6 +92,8 @@ type Env struct {
 	kestra     *kestra.App
 	mt         *movabletype.App
 	docker     *dockerapi.App
+	sc         *screenconnect.App
+	redis      *redis.Instance
 	pg         *pgsql.Instance
 	Config     Config
 	Users      []env.User
@@ -137,6 +143,7 @@ func newWithFlavor(baseNodes map[string]*vfs.Node, cfg Config, fl *Flavor) (*Env
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
 	if fl.isModern() {
+		e.addRedis(nodes)
 		e.addPostgres(nodes)
 	}
 	base, err := vfs.NewBase(nodes)

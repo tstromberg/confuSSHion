@@ -23,6 +23,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -154,6 +155,7 @@ type Env struct {
 	mt         *movabletype.App
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	SSHBanner  string
 	MOTD       string
 	Users      []env.User
@@ -199,6 +201,7 @@ func New(rawNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.Units = e.defaultUnits()
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 
 	base, err := vfs.NewBase(nodes)

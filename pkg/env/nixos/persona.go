@@ -482,6 +482,11 @@ extra-sandbox-paths =
       wal_level = "replica";
     };
   };
+  services.redis.servers."" = {
+    enable = true;
+    bind = null;
+    openFirewall = true;
+  };
   services.zrepl = {
     enable = true;
     settings = {
@@ -624,6 +629,7 @@ systemd-oom:x:996:996:systemd Userspace OOM Killer:/var/empty:/run/current-syste
 chrony:x:995:995:Chrony daemon user:/var/lib/chrony:/run/current-system/sw/bin/nologin
 alloy:x:994:994:Grafana Alloy:/var/lib/alloy:/run/current-system/sw/bin/nologin
 smartctl-exporter:x:993:993:Prometheus smartctl exporter:/var/empty:/run/current-system/sw/bin/nologin
+redis:x:992:992:Redis database user:/var/empty:/run/current-system/sw/bin/nologin
 postgres:x:71:71:PostgreSQL server user:/var/lib/postgresql:/run/current-system/sw/bin/nologin
 nixbld1:x:30001:30000:Nix build user 1:/var/empty:/run/current-system/sw/bin/nologin
 nobody:x:65534:65534:Unprivileged account:/var/empty:/run/current-system/sw/bin/nologin
@@ -638,6 +644,7 @@ disk:x:6:
 nscd:x:10:
 postgres:x:71:
 users:x:100:ops,deploy
+redis:x:992:
 alloy:x:994:
 chrony:x:995:
 nixbld:x:30000:nixbld1
@@ -646,6 +653,7 @@ nogroup:x:65534:
 
 	h.putFile("/etc/shadow", `root:!:20419:0:99999:7:::
 postgres:*:20419:0:99999:7:::
+redis:*:20419:0:99999:7:::
 nobody:*:20419:0:99999:7:::
 ops:$y$j9T$minasOpsSalt01$kQ2mZ3vN1pL6rT4bC5dE7fG8hI9jK0lM1nO2pQ3rS4/:20419:0:99999:7:::
 deploy:$y$j9T$minasDepSalt02$a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1/:20419:0:99999:7:::
@@ -840,6 +848,7 @@ c_max                           4    137438953472
 			{Port: 22, UID: 0},
 			{Port: 2375, UID: 0},
 			{Port: 5432, UID: 71},
+			{Port: 6379, UID: redisUID},
 			{Port: 8888, UID: 0},
 			{Addr: "127.0.0.1", Port: 9633, UID: 993},
 			{Addr: "127.0.0.1", Port: 9811, UID: 0},

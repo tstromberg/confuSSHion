@@ -91,3 +91,19 @@ func TestDebianRISCVDocker(t *testing.T) {
 		t.Errorf("docker pull busybox = %d %q %q", code, out, stderr)
 	}
 }
+
+func TestDebianRISCVRedis(t *testing.T) {
+	e := newTestEnv(t)
+	for _, tt := range []struct{ cmd, want string }{
+		{"ps aux", "/opt/redis-6.0.20/src/redis-server *:6379"},
+		{"ss -tlnp", `0.0.0.0:6379        0.0.0.0:*         users:(("redis-server",pid=466,fd=7))`},
+		{"ss -tlnp", `[::]:6379`},
+		{"netstat -tlnp", "466/redis-server"},
+		{"systemctl status rc-local", "active (running)"},
+		{"ls /opt/redis-6.0.20", "dump.rdb"},
+	} {
+		if got, stderr, code := runShell(t, e, "root", tt.cmd); code != 0 || !strings.Contains(got, tt.want) {
+			t.Errorf("%s = %d %.600q %q, want %q", tt.cmd, code, got, stderr, tt.want)
+		}
+	}
+}

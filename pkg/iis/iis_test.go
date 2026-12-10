@@ -58,10 +58,6 @@ func TestIISDefaultPagesAndHeaders(t *testing.T) {
 	if opt.Status != http.StatusOK || !strings.Contains(opt.Header.Get("Allow"), "OPTIONS") {
 		t.Errorf("OPTIONS / => %d %v", opt.Status, opt.Header)
 	}
-	dirResp := app.Respond(httptest.NewRequest(http.MethodGet, "/uploads/", http.NoBody), nil, nil)
-	if dirResp.Status != http.StatusForbidden || !strings.Contains(string(dirResp.Body), "403.14") {
-		t.Errorf("GET /uploads/ => %d %q", dirResp.Status, string(dirResp.Body))
-	}
 	snHit := app.Respond(httptest.NewRequest(http.MethodGet, "/IISSTA~1*/a.aspx", http.NoBody), nil, nil)
 	snMiss := app.Respond(httptest.NewRequest(http.MethodGet, "/ZZZZZZ~1*/a.aspx", http.NoBody), nil, nil)
 	if snHit.Status != http.StatusNotFound || snMiss.Status != http.StatusBadRequest {
@@ -189,5 +185,117 @@ func TestIISDocRootFileAndFollowUpHandler(t *testing.T) {
 	})
 	if followCmd != "hostname" || !strings.Contains(string(resp2.Body), "WIN-TEST") {
 		t.Errorf("follow-up = (%q, %q)", followCmd, string(resp2.Body))
+	}
+}
+
+func TestIISDirectories(t *testing.T) {
+	app := New(&Install{Started: time.Now().UTC(), Hostname: "WIN-TEST"})
+	files := map[string]string{"/C/inetpub/wwwroot/site/Default.htm": "<p>site</p>"}
+	dirs := map[string]bool{"/C/inetpub/wwwroot/uploads": true, "/C/inetpub/wwwroot/site": true}
+	get := func(target string) webapp.Response {
+		req := webapp.WithFileReader(httptest.NewRequest(http.MethodGet, target, http.NoBody), func(_, p string) ([]byte, error) {
+			if dirs[p] {
+				return nil, vfs.ErrIsDir
+			}
+			if data, ok := files[p]; ok {
+				return []byte(data), nil
+			}
+			return nil, vfs.ErrNotExist
+		})
+		return app.Respond(req, nil, nil)
+	}
+	for _, tt := range []struct {
+		target string
+		status int
+		want   string
+	}{
+		{"/uploads/", http.StatusForbidden, "403.14"},
+		{"/site/", http.StatusOK, "<p>site</p>"},
+		{"/owa/", http.StatusNotFound, "404.0"},
+		{"/.git/refs/", http.StatusNotFound, "404.0"},
+		{"/Bin/ScreenConnect.ClientSetup.msi", http.StatusNotFound, "404.8"},
+		{"/app_data/db.mdf", http.StatusNotFound, "404.8"},
+	} {
+		resp := get(tt.target)
+		if resp.Status != tt.status || !strings.Contains(string(resp.Body), tt.want) {
+			t.Errorf("GET %s => %d %q, want %d containing %q", tt.target, resp.Status, resp.Body, tt.status, tt.want)
+		}
+	}
+}
+
+func TestIISStaticMethods(t *testing.T) {
+	app := New(&Install{Started: time.Now().UTC(), Hostname: "WIN-TEST"})
+	for _, method := range []string{http.MethodPost, http.MethodPut, "ZDAY"} {
+		resp := app.Respond(httptest.NewRequest(method, "/", http.NoBody), nil, nil)
+		if resp.Status != http.StatusMethodNotAllowed || !strings.Contains(string(resp.Body), "405.0") ||
+			resp.Header.Get("Allow") != "GET, HEAD, OPTIONS, TRACE" {
+			t.Errorf("%s / => %d allow=%q", method, resp.Status, resp.Header.Get("Allow"))
+		}
+	}
+	if resp := app.Respond(httptest.NewRequest(http.MethodPost, "/default.aspx", http.NoBody), nil, nil); resp.Status != http.StatusOK {
+		t.Errorf("POST /default.aspx => %d, want 200 from ASP.NET", resp.Status)
+	}
+	if resp := app.Respond(httptest.NewRequest(http.MethodHead, "/", http.NoBody), nil, nil); resp.Status != http.StatusOK {
+		t.Errorf("HEAD / => %d, want 200", resp.Status)
+	}
+}
+
+func TestETag(t *testing.T) {
+	// FILETIME 0x01c2b128ba2b4000, little-endian bytes in unpadded hex.
+	if got, want := ETag(time.Date(2003, 1, 1, 0, 0, 0, 0, time.UTC), 0), `"0402bba28b1c21:0"`; got != want {
+		t.Errorf("ETag = %s, want %s", got, want)
+	}
+	if got, want := ETag(time.Date(2003, 1, 1, 0, 0, 0, 0, time.UTC), 0x8d2), `"0402bba28b1c21:8d2"`; got != want {
+		t.Errorf("ETag = %s, want %s", got, want)
+	}
+}
+
+// stubPHP stands in for a PHP application in the web root.
+type stubPHP struct{ got []string }
+
+func (s *stubPHP) Respond(r *http.Request, _ []byte, _ webapp.Runner) webapp.Response {
+	s.got = append(s.got, r.URL.Path)
+	return webapp.Response{Status: http.StatusNotFound, Body: []byte("laravel")}
+}
+
+func (*stubPHP) Issue(_ *http.Request, data []byte) []byte {
+	return []byte(strings.ReplaceAll(string(data), "SEED", "issued"))
+}
+
+// TestIISPHPSite checks the share of requests a PHP application in the web
+// root gets: scripts and paths with no file, while IIS keeps its own pages,
+// request filtering, and static files, which it serves through Issue.
+func TestIISPHPSite(t *testing.T) {
+	php := &stubPHP{}
+	app := New(&Install{Started: time.Now().UTC(), Hostname: "WIN-TEST", PHP: php})
+	get := func(target string) webapp.Response {
+		req := webapp.WithFileReader(httptest.NewRequest(http.MethodGet, target, http.NoBody), func(_, p string) ([]byte, error) {
+			switch p {
+			case "/C/inetpub/wwwroot/.env":
+				return []byte("DB_PASSWORD=SEED\n"), nil
+			case "/C/inetpub/wwwroot/storage":
+				return nil, vfs.ErrIsDir
+			}
+			return nil, vfs.ErrNotExist
+		})
+		return app.Respond(req, nil, nil)
+	}
+	if resp := get("/.env"); resp.Status != http.StatusOK || string(resp.Body) != "DB_PASSWORD=issued\n" {
+		t.Errorf("GET /.env => %d %q", resp.Status, resp.Body)
+	}
+	if resp := get("/"); resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "IIS") {
+		t.Errorf("GET / => %d, want IIS's own start page", resp.Status)
+	}
+	if resp := get("/web.config"); resp.Status != http.StatusNotFound || !strings.Contains(string(resp.Body), "404.8") {
+		t.Errorf("GET /web.config => %d, want request filtering's 404.8", resp.Status)
+	}
+	if resp := get("/storage/"); resp.Status != http.StatusForbidden {
+		t.Errorf("GET /storage/ => %d, want 403.14", resp.Status)
+	}
+	for _, target := range []string{"/phpinfo.php", "/info.php", "/core/.env", "/missing.aspx"} {
+		get(target)
+	}
+	if want := []string{"/phpinfo.php", "/info.php", "/core/.env", "/missing.aspx"}; strings.Join(php.got, " ") != strings.Join(want, " ") {
+		t.Errorf("PHP got %q, want %q", php.got, want)
 	}
 }

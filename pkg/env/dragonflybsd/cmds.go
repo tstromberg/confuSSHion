@@ -554,7 +554,8 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	ls := webapp.Listeners(e.webDaemons())
 	for i := range ls {
 		l := &ls[i]
-		p.Printf("%-8s %-10s %-5d %2d tcp4   %-21s *:*\n", l.Daemon.User, l.Daemon.Comm, l.Daemon.PID, 5+i, "*:"+strconv.Itoa(l.Port))
+		comm := l.Daemon.Comm[:min(len(l.Daemon.Comm), 10)] // sockstat cuts names to 10 bytes
+		p.Printf("%-8s %-10s %-5d %2d tcp4   %-21s *:*\n", l.Daemon.User, comm, l.Daemon.PID, 5+i, "*:"+strconv.Itoa(l.Port))
 	}
 	p.Printf("root     dntpd      528    4 udp4   *:123                 *:*\n")
 	p.Printf("root     syslogd    412    6 udp4   *:514                 *:*\n")

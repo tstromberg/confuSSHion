@@ -50,6 +50,12 @@ func TestWebApps(t *testing.T) {
 		{"systemctl status docker", []string{"active (running)"}},
 		{"systemctl status postgresql@15-main", []string{"active (running)"}},
 		{"systemctl status apache2", []string{"active (running)"}},
+		{"ps aux", []string{"/usr/bin/redis-server *:6379"}},
+		{"ss -tlnp", []string{`0.0.0.0:6379       0.0.0.0:*         users:(("redis-server",pid=931,`, "[::]:6379"}},
+		{"netstat -tlnp", []string{"931/redis-server", ":::6379"}},
+		{"systemctl status redis-server", []string{"active (running)"}},
+		{"grep ^redis: /etc/passwd", []string{"redis:x:108:116::/var/lib/redis:/usr/sbin/nologin"}},
+		{"ls -ld /var/lib/redis", []string{"drwxr-x---", "redis redis"}},
 	}
 	for _, tt := range tests {
 		got, code := run(tt.cmd)

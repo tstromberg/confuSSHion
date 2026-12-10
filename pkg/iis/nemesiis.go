@@ -74,19 +74,11 @@ var unicodeReplacer = strings.NewReplacer(
 // handleNemesIIS detects CVE-2026-142748 requests and safely simulates their
 // VB.NET/C# payload effects without ever compiling or executing untrusted code.
 func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (webapp.Response, bool) {
-	rawTarget := rawRequestTarget(r)
-	if len(rawTarget) > maxNemesIISPayloadBytes {
-		rawTarget = rawTarget[:maxNemesIISPayloadBytes]
-	}
-	decoded := decodeTarget(rawTarget)
-	if !isNemesIISRequest(rawTarget, decoded) {
+	normalized, ok := NemesIISPayload(r)
+	if !ok {
 		return webapp.Response{}, false
 	}
-
-	normalized := normalizeVBPayload(decoded)
-	if len(normalized) >= webapp.MinScriptBytes {
-		webapp.RecordScript(r, "nemesiis.vb", []byte(normalized))
-	}
+	webapp.RecordScript(r, "nemesiis.vb", []byte(normalized))
 
 	sim := a.simulateNemesIIS(r, body, normalized, run)
 
@@ -113,6 +105,21 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 		Body:   []byte(respBody),
 		Header: headers,
 	}, true
+}
+
+// NemesIISPayload returns the VB code a NemesIIS (CVE-2026-142748) request
+// carries in its path, normalized, when r is one. Servers that cannot run
+// it, such as IIS 4.0, still keep it as a sample.
+func NemesIISPayload(r *http.Request) (string, bool) {
+	rawTarget := rawRequestTarget(r)
+	if len(rawTarget) > maxNemesIISPayloadBytes {
+		rawTarget = rawTarget[:maxNemesIISPayloadBytes]
+	}
+	decoded := decodeTarget(rawTarget)
+	if !isNemesIISRequest(rawTarget, decoded) {
+		return "", false
+	}
+	return normalizeVBPayload(decoded), true
 }
 
 func rawRequestTarget(r *http.Request) string {

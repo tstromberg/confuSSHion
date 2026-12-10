@@ -1340,7 +1340,7 @@ func formatRawDump(sess *store.Session) string {
 }
 
 // protocols are the honeypot listeners a visitor can filter by.
-var protocols = []string{"ssh", "telnet", "http", "https", "postgres", "docker", "styx"}
+var protocols = []string{"ssh", "telnet", "http", "https", "postgres", "redis", "docker", "styx"}
 
 // frontPageCards is how many terminal thumbnails a gallery shows per page.
 const frontPageCards = 12

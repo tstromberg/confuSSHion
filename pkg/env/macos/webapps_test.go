@@ -65,3 +65,31 @@ func TestLegacyWebApps(t *testing.T) {
 		t.Errorf("non-cloud Mac exposed metadata: %d", resp.Status)
 	}
 }
+
+func TestRedis(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usr, ok := e.LookupPersonaUser(e.Profile.User)
+	if !ok {
+		t.Fatal("missing workstation account")
+	}
+	f := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
+	var out bytes.Buffer
+	sh := shell.New(f, 999, usr.Home, e.InitialEnv(usr.Name))
+	sh.Cmds, sh.Stdout, sh.Stderr = e.Commands(), &out, &out
+	for cmd, want := range map[string]string{
+		"ps auxww":             "/usr/local/opt/redis/bin/redis-server *:6379",
+		"ls -l /usr/local/opt": "redis -> ../Cellar/redis/6.2.6",
+		"netstat -an":          "*.6379 ",
+		"cat ~/Library/LaunchAgents/homebrew.mxcl.redis.plist": "<string>/usr/local/etc/redis.conf</string>",
+		"ls /usr/local/opt/redis/bin/":                         "redis-server",
+	} {
+		out.Reset()
+		sh.RunCommand(t.Context(), cmd)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q missing %q:\n%s", cmd, want, out.String())
+		}
+	}
+}

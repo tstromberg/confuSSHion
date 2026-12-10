@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/leak"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 )
@@ -168,8 +170,9 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	if got := rec.Header().Get("Server"); got != "" {
 		t.Errorf("Server header = %q, want none", got)
 	}
-	// Paths the Boa decoy would claim are Metabase's single-page app here.
-	if rec := do(http.MethodGet, "/boaform/admin/formLogin", ""); !strings.Contains(rec.Body.String(), "<title>Metabase</title>") {
+	// Paths the Boa decoy would claim reach the Laravel back office behind
+	// Traefik here, while Metabase keeps its own paths.
+	if rec := do(http.MethodGet, "/boaform/admin/formLogin", ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "<title>Not Found</title>") {
 		t.Errorf("unrouted path => %d %.200q", rec.Code, rec.Body.String())
 	}
 
@@ -1283,5 +1286,39 @@ func TestHiSiliconShellCompletesAfterClientDisconnect(t *testing.T) {
 	}
 	if len(sampled) == 0 {
 		t.Errorf("OnSample was not invoked after client disconnect")
+	}
+}
+
+// TestFrontDoorRoutes checks Traefik's routing on Ubuntu's port 443.
+func TestFrontDoorRoutes(t *testing.T) {
+	srv, _ := newUbuntuServer(t, 443)
+	get := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+		req.RemoteAddr = "198.51.100.61:40000"
+		req.Host = "192.0.2.10"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	env := get("/.env").Body.String()
+	pw := regexp.MustCompile(`(?m)^DB_PASSWORD=(\S+)$`).FindStringSubmatch(env)
+	if pw == nil || !strings.Contains(env, "DB_HOST=192.0.2.10") {
+		t.Fatalf("/.env =\n%s", env)
+	}
+	if h, ok := leak.Parse(pw[1]); !ok || h.IP.String() != "198.51.100.61" {
+		t.Errorf("leaked password %q parses as %+v, %t", pw[1], h, ok)
+	}
+	for _, tt := range []struct{ target, want string }{
+		{"/api/session/properties", `"tag":"v0.40.4"`},
+		{"/metabase/api/session/properties", `"tag":"v0.40.4"`},
+		{"/metabase/", "<title>Metabase</title>"},
+		{"/", "<title>Laravel</title>"},
+	} {
+		if rec := get(tt.target); !strings.Contains(rec.Body.String(), tt.want) {
+			t.Errorf("GET %s => %d %.160q, want %q", tt.target, rec.Code, rec.Body.String(), tt.want)
+		}
+	}
+	if rec := get("/run"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /run => %d, want the code runner's 405", rec.Code)
 	}
 }

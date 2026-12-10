@@ -131,6 +131,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		panic(http.ErrAbortHandler) // the persona rotated away: drop the connection as a closed port would
 	}
+	if tc, ok := r.Context().Value(tlsConnKey{}).(*tls.Conn); ok && r.TLS == nil {
+		state := tc.ConnectionState()
+		r.TLS = &state
+	}
 	body, readErr := readRequest(w, r)
 	artifacts, captureNote := uploadArtifacts(r, body, readErr != nil)
 	rawUpload := len(artifacts) > 0
@@ -218,11 +222,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	r = s.attachArtifactAndJSHooks(ctx, r, &artifacts, &tripped, &sessionSID)
 	r = s.attachVFSHooks(ctx, r)
-	if hnap, handled := hnapInjection(r, body, readErr, run); handled {
+	// HNAP is a D-Link router API: other personas answer it as the missing
+	// page it is to them, and the injected command is recorded unrouted.
+	hnap, handled := webapp.Response{}, false
+	if s.DeviceFixtures {
+		hnap, handled = hnapInjection(r, body, readErr, run)
+	}
+	switch {
+	case handled:
 		resp = hnap
-	} else if readErr != nil {
+	case readErr != nil:
 		resp = bodyErrorResponse(readErr)
-	} else {
+	default:
 		if fixture, ok := s.deviceFixture(r, body, run); ok {
 			resp = fixture
 		} else {
@@ -417,6 +428,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCfg *tls.Config)
 		IdleTimeout:       60 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0), // TLS handshake noise from scanners
 		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ConnContext:       withTLSConn,
 	}
 	go s.sweepVisits(ctx)
 	go func() {
@@ -465,6 +477,20 @@ func (s *Server) route(c net.Conn, q *connQueue, tlsCfg *tls.Config) {
 	case <-q.done:
 		_ = conn.Close() //nolint:errcheck // shutting down
 	}
+}
+
+// tlsConnKey holds a request's *tls.Conn in its context.
+type tlsConnKey struct{}
+
+// withTLSConn keeps the *tls.Conn that requestLineConn wraps, since
+// net/http fills in Request.TLS only when the connection itself is one.
+func withTLSConn(ctx context.Context, c net.Conn) context.Context {
+	if rc, ok := c.(*requestLineConn); ok {
+		if tc, ok := rc.Conn.(*tls.Conn); ok {
+			return context.WithValue(ctx, tlsConnKey{}, tc)
+		}
+	}
+	return ctx
 }
 
 // peekedConn reads first from the buffer that sniffed the connection.

@@ -494,3 +494,29 @@ var mcpTools = []map[string]any{
 		},
 	},
 }
+
+// App serves these endpoints as their own service behind a front door,
+// running commands as User.
+type App struct {
+	User string
+}
+
+// Respond implements webapp.App. Paths it does not serve get FastAPI's 404.
+func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if resp, ok := Respond(r, body, a.User, run); ok {
+		return resp
+	}
+	return jsonResp(http.StatusNotFound, map[string]any{"detail": "Not Found"})
+}
+
+// Mounts implements webapp.Mounter.
+func (*App) Mounts() []webapp.Mount {
+	var ms []webapp.Mount
+	for _, p := range []string{
+		"/api/v1/code/blocks/exec/", "/code/blocks/exec/", "/run", "/sse", "/mcp", "/api/mcp",
+		"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/vector/",
+	} {
+		ms = append(ms, webapp.Mount{Prefix: p})
+	}
+	return ms
+}

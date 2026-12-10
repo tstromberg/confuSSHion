@@ -24,7 +24,7 @@ func TestUbuntuWebApps(t *testing.T) {
 		}
 	}
 	_, ss, _ := exec("ss -tlnp")
-	for _, want := range []string{`*:3000`, `"next-server (v1",pid=1071`, `*:8080`, `*:8081`, e.Config.IPv4 + ":8000", `"apache2",pid=1052`, "0.0.0.0:80 "} {
+	for _, want := range []string{`*:3000`, `"next-server (v1",pid=1071`, `*:8080`, `*:8081`, e.Config.IPv4 + ":8000", `"apache2",pid=1052`, "*:80 ", `"traefik",pid=1018`, "127.0.0.1:3001 ", "127.0.0.1:8088 ", `"redis-server",pid=1187`} {
 		if !strings.Contains(ss, want) {
 			t.Errorf("ss -tlnp lacks %q:\n%s", want, ss)
 		}

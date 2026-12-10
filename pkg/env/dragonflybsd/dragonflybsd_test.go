@@ -74,6 +74,9 @@ func TestDragonFlyBSDCommandsAndHAMMER2(t *testing.T) {
 		{"mount", "hammer2", 0},
 		{"cat /etc/rc.conf", "ifconfig_igb0", 0},
 		{"curl -s http://localhost/api/session/properties", "v0.40.4", 0},
+		{"ps auxww", "/usr/local/bin/redis-server --protected-mode no --dir /var/db/redis --daemonize yes", 0},
+		{"sockstat -4l", "root     redis-serv 931", 0},
+		{"netstat -an", "*.6379 ", 0},
 	}
 	for _, tc := range checks {
 		out.Reset()

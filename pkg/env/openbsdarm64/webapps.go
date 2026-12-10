@@ -133,10 +133,13 @@ func (e *Env) baseWebSites() []webapp.Site {
 	return append(append(append(e.mb.Sites(), e.next.Sites()...), e.kestra.Sites()...), e.mt.Sites()...)
 }
 
-// webDaemons returns the web applications' processes, and PostgreSQL's,
-// in PID-table order.
+// webDaemons returns the web applications' processes, and PostgreSQL's and
+// Redis's, in PID-table order. Redis retitles itself with setproctitle(3),
+// which prefixes the program name, and ps shows the command name after it.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons())
+	rd := e.redis.Daemons()
+	rd[0].Args = "redis-server: " + rd[0].Args + " (redis-server)"
+	return slices.Concat([]webapp.Daemon{e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon()}, e.mt.Daemons(), e.pgDaemons(), rd)
 }
 
 // topSize formats kilobytes as top(1) does.

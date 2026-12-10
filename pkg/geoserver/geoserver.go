@@ -147,3 +147,6 @@ func (a contextApp) Respond(r *http.Request, body []byte, run webapp.Runner) web
 	}
 	return a.other.Respond(r, body, run)
 }
+
+// Mounts implements webapp.Mounter.
+func (*App) Mounts() []webapp.Mount { return []webapp.Mount{{Prefix: "/geoserver/"}} }

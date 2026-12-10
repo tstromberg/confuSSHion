@@ -654,7 +654,7 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
 			backlog(&l.Daemon, l.Port), addr, peer, l.Daemon.Comm, l.Daemon.PID, 20+i)
-		if l.Daemon.Comm == "postgres" {
+		if splitStack(&l.Daemon) {
 			p.Printf("tcp   LISTEN 0      %-6d %-18s %-17s users:((\"%s\",pid=%d,fd=%d))\n",
 				backlog(&l.Daemon, l.Port), "[::]:"+strconv.Itoa(l.Port), "[::]:*", l.Daemon.Comm, l.Daemon.PID, 20+i)
 		}
@@ -681,7 +681,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			prog = prog[:18-len(strconv.Itoa(l.Daemon.PID))]
 		}
 		p.Printf("%s       0      0 %-23s %-23s LISTEN      %d/%s\n", proto, addr, foreign, l.Daemon.PID, prog)
-		if l.Daemon.Comm == "postgres" {
+		if splitStack(&l.Daemon) {
 			p.Printf("tcp6       0      0 %-23s %-23s LISTEN      %d/%s\n", ":::"+strconv.Itoa(l.Port), ":::*", l.Daemon.PID, prog)
 		}
 	}

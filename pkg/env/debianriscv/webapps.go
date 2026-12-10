@@ -240,7 +240,7 @@ func (e *Env) webSockets() []WebSocket {
 		}
 		socks = append(socks, s)
 	}
-	return append(socks, e.pgSockets()...)
+	return slices.Concat(socks, e.pgSockets(), e.redisSockets())
 }
 
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.

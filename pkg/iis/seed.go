@@ -23,6 +23,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 	files.File(webapp.VFSPath(a.DocRoot+`\iisstart.htm`), "SYSTEM", "Administrators", 0o664, a.defaultPage())
 	files.File(webapp.VFSPath(a.DocRoot+`\iisstart.png`), "SYSTEM", "Administrators", 0o644, string(iisStartPNG))
 	files.File(webapp.VFSPath(a.DocRoot+`\web.config`), "SYSTEM", "Administrators", 0o640, defaultWebConfig)
+	a.seedLeaks(&files)
 
 	// IIS W3C log file and application pool config.
 	logDate := a.Started.UTC().Format("060102")

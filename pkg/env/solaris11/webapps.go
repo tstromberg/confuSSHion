@@ -70,6 +70,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mt.Seed(nodes, e.BootTime.AddDate(0, 0, -15))
 
 	e.addPostgres(nodes)
+	e.addRedis(nodes)
 
 	passwd, _ := readBaseNode(nodes, "/etc/passwd") //nolint:errcheck // Seed just wrote it
 	group, _ := readBaseNode(nodes, "/etc/group")   //nolint:errcheck // Seed just wrote it
@@ -100,9 +101,10 @@ func (e *Env) Metabase() *metabase.App { return e.mb }
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
 
-// webDaemons returns the web applications' processes, and PostgreSQL's.
+// webDaemons returns the web applications' processes, and PostgreSQL's and
+// Redis's.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
-	return slices.Concat(e.mt.Daemons(), []webapp.Daemon{e.mb.Daemon()}, e.pgDaemons())
+	return slices.Concat(e.mt.Daemons(), []webapp.Daemon{e.mb.Daemon()}, e.pgDaemons(), e.redis.Daemons())
 }
 
 // transferConfig configures wget and curl, which reach the web applications

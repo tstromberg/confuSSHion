@@ -379,7 +379,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 				"AND s.auth_method != 'postgresql' AND s.auth_method NOT LIKE 'postgresql/%' "+
 				"AND s.auth_method != 'pgsql' AND s.auth_method NOT LIKE 'pgsql/%' "+
 				"AND s.auth_method != 'docker' AND s.auth_method NOT LIKE 'docker/%' "+
-				"AND s.auth_method != 'styx' AND s.auth_method NOT LIKE 'styx/%'")
+				"AND s.auth_method != 'styx' AND s.auth_method NOT LIKE 'styx/%' "+
+				"AND s.auth_method != 'redis' AND s.auth_method NOT LIKE 'redis/%'")
 	case "telnet":
 		where = append(where, "(s.auth_method = 'telnet' OR s.auth_method LIKE 'telnet/%')")
 	case "http":
@@ -397,6 +398,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 				"OR s.auth_method LIKE 'http/docker%' OR s.auth_method LIKE 'https/docker%')")
 	case "styx":
 		where = append(where, "(s.auth_method = 'styx' OR s.auth_method LIKE 'styx/%')")
+	case "redis":
+		where = append(where, "(s.auth_method = 'redis' OR s.auth_method LIKE 'redis/%')")
 	default:
 	}
 	if filter.IP != "" {

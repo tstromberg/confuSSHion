@@ -16,8 +16,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
+	"github.com/tstromberg/confuSSHion/pkg/laravel"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
+	"github.com/tstromberg/confuSSHion/pkg/screenconnect"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -97,7 +101,7 @@ func (e *Env) webServices() []winService {
 		return nil
 	}
 	pgSvc := e.flavor.pgService()
-	return []winService{
+	svcs := []winService{
 		{name: "W3SVC", display: "World Wide Web Publishing Service"},
 		{name: "WAS", display: "Windows Process Activation Service"},
 		{name: apacheServer, display: apacheServer},
@@ -113,6 +117,10 @@ func (e *Env) webServices() []winService {
 			user:       pgAccount,
 		},
 	}
+	if e.redis != nil {
+		svcs = append(svcs, winService{name: "Redis", display: "Redis", user: pgAccount})
+	}
+	return svcs
 }
 
 // addWebApps installs the web applications this host serves. Windows XP serves
@@ -144,8 +152,15 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		User:     iisAppPoolUser.Name,
 		Group:    iisAppPoolUser.Group,
 		PID:      3348,
+		Leaks:    e.iisLeaks(),
 	})
 	e.iis.Seed(nodes, e.BootTime.AddDate(0, 0, -52))
+	if e.flavor.ScreenConnect {
+		e.sc = screenconnect.New(&screenconnect.Install{
+			Started: e.BootTime.Add(47 * time.Second), Dir: `C:\Program Files (x86)\ScreenConnect`, PID: 3712,
+		})
+		e.sc.Seed(nodes, e.BootTime.AddDate(0, 0, -211))
+	}
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.BootTime.Add(68 * time.Second), User: systemUser.Name, Group: systemUser.Group,
@@ -214,6 +229,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	files.File(webapp.VFSPath(`C:\Apache24\conf\httpd.conf`), files.Owner, files.Group, 0o644, httpdConf)
 
 	e.addDocker(nodes)
+	e.addLaravel(nodes)
 
 	// The packages' seeders give files the Unix root's ownership; on Windows
 	// the services' files belong to SYSTEM.
@@ -374,6 +390,47 @@ func (e *Env) addDocker(nodes map[string]*vfs.Node) {
 	e.docker.Seed(nodes, installed)
 }
 
+// addLaravel copies a Laravel back office, whole, into IIS's web root, as
+// someone without IIS experience deploys one: its .env, Git metadata and
+// log are served as files, and a phpinfo.php they left shows the database
+// password IIS's FastCGI settings hand PHP. Every path with no file goes to
+// the back office, as its web.config's URL Rewrite rule sends it.
+func (e *Env) addLaravel(nodes map[string]*vfs.Node) {
+	build := strings.Split(e.flavor.VersionFull, ".")[2]
+	// PHP 8.3's php_uname() names Windows from the build number, and it
+	// predates Server 2025, which it calls 2022. That mapping is recalled,
+	// not checked.
+	product := "Windows 11"
+	if strings.Contains(e.flavor.Name, "server") {
+		product = "Windows Server 2022"
+	}
+	dockerPort := 0
+	if e.docker != nil {
+		dockerPort = dockerapi.Port
+	}
+	e.php = laravel.New(&laravel.Install{
+		Started: e.BootTime.Add(44 * time.Second), Hostname: e.Config.Hostname, AppName: "backoffice",
+		Root: iis.DefaultDocRoot, IIS: true, User: iisAppPoolUser.Name, Group: iisAppPoolUser.Group, DeployUser: "ops",
+		// The windows.php.net 8.3 NTS x64 build PHP Manager installs.
+		PHPVersion: "8.3.14", ServerHeader: iis.ServerHeader, FPMComm: "php-cgi.exe",
+		FPMBin: `C:\Program Files\PHP\v8.3\php-cgi.exe`, PHPIni: `C:\Program Files\PHP\v8.3\php.ini`,
+		System:    "Windows NT " + strings.ToUpper(e.Config.Hostname) + " 10.0 build " + build + " (" + product + ") AMD64",
+		WorkerPID: e.iis.PID, FPMPID: 5164,
+		DBPort: pgsql.Port, RedisPort: redis.Port, DockerPort: dockerPort,
+	})
+	e.php.Seed(nodes, e.BootTime.AddDate(0, 0, -37))
+	e.iis.PHP = e.php
+}
+
+// iisLeaks describes the intranet backup and sync config an operator left in
+// the web root of the flavors that run PostgreSQL.
+func (e *Env) iisLeaks() *iis.Leaks {
+	if !e.flavor.isModern() {
+		return nil
+	}
+	return &iis.Leaks{AppName: "intranet", DeployUser: "ops", DBPort: pgsql.Port}
+}
+
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
 	if e.flavor.UseXPApache {
@@ -389,6 +446,10 @@ func (e *Env) baseWebSites() []webapp.Site {
 	if e.docker != nil {
 		sites = append(sites, e.docker.Sites()...)
 	}
+	if e.sc != nil {
+		// http.sys hands ScreenConnect's URL prefixes on IIS's ports to it.
+		sites = webapp.FrontDoor(append(sites, e.sc.Sites()...), nil)
+	}
 	return sites
 }
 
@@ -401,9 +462,16 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 		return e.legacyWeb.Daemons()
 	}
 	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
+	ds = append(ds, e.php.Daemons()...)
 	ds = append(ds, e.mt.Daemons()...)
 	if e.docker != nil {
 		ds = append(ds, e.docker.Daemons()...)
+	}
+	if e.sc != nil {
+		ds = append(ds, e.sc.Daemons()...)
+	}
+	if e.redis != nil {
+		ds = append(ds, e.redis.Daemons()...)
 	}
 	return append(ds, e.pgDaemons()...)
 }

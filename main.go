@@ -135,6 +135,7 @@ var (
 	webListenFlag         = flag.String("web-listen", "", "Address to bind for the HTTP decoy honeypot (empty binds all interfaces)")
 	webPortFlag           = flag.Int("web-port", 0, "Port serving the persona's port 80 web decoy, e.g. 80 or 8081 (0 to disable)")
 	pgPortFlag            = flag.Int("pg-port", 0, "Port serving the persona's PostgreSQL decoy (its port 5432), e.g. 5432 (0 disables)")
+	redisPortFlag         = flag.Int("redis-port", 0, "Port serving the persona's Redis decoy (its port 6379), e.g. 6379 (0 disables)")
 	styxPortFlag          = flag.Int("styx-port", 0, "Port serving the persona's Styx (9P2000) export (its port 6666), e.g. 6666 (0 disables)")
 	webTLSPortFlag        = flag.Int("web-tls-port", 0, "Port serving the persona's port 443 web decoy, e.g. 443 (0 to disable)")
 	webPortsFlag          = flag.String("web-ports", "", "More web decoy ports, comma-separated, each PORT or LISTEN:PERSONA, e.g. 3000,8000,8080")
@@ -220,6 +221,9 @@ func run() error {
 	}
 	log.Printf("SSH auth behavior: %s (configured: %s)", resolvedAuth, *authFlag)
 
+	// outbound makes the connections intruders' programs and Redis
+	// replication ask for, to public addresses only.
+	outbound := fetch.New(vfs.MaxBytes, 30*time.Second)
 	deck := holodeck.New(holodeck.Config{
 		LLM:             llmClient,
 		Store:           st,
@@ -230,7 +234,7 @@ func run() error {
 		AuthRejectFirst: *authRejectFirstFlag,
 		AuthDelay:       true,
 		OnSample:        sampleHook(uploader),
-		Net:             fetch.New(vfs.MaxBytes, 30*time.Second),
+		Net:             outbound,
 		OnSessionEnd:    sessionEndHook(shipper),
 		OnRequest:       requestHook(shipper),
 		NodeConfig: personality.NodeConfig{
@@ -254,7 +258,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *pgPortFlag, *styxPortFlag, slices.Collect(maps.Keys(webPorts)))
+	sockets, err := systemdListeners(*portFlag, *telnetPortFlag, *pgPortFlag, *redisPortFlag, *styxPortFlag, slices.Collect(maps.Keys(webPorts)))
 	if err != nil {
 		return fmt.Errorf("systemd socket activation: %w", err)
 	}
@@ -303,6 +307,7 @@ func run() error {
 	defer webDecoy.close()
 	rotator.webDecoy = webDecoy
 	startPGDecoy(ctx, deck, *webListenFlag, *pgPortFlag, sockets.pg, personaTLSConfig(deck, certDir))
+	startRedisDecoy(ctx, deck, outbound, *webListenFlag, *redisPortFlag, sockets.redis)
 	startStyxDecoy(ctx, deck, *webListenFlag, *styxPortFlag, sockets.styx)
 
 	if *rotateFlag > 0 {
@@ -1076,15 +1081,15 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 // socketListeners holds the pre-bound sockets systemd passed, by role. Any
 // may be nil; web holds the decoy web sockets by port.
 type socketListeners struct {
-	ssh, telnet, pg, styx net.Listener
-	web                   map[int]net.Listener
+	ssh, telnet, pg, redis, styx net.Listener
+	web                          map[int]net.Listener
 }
 
 // systemdListeners returns pre-bound TCP listeners passed by systemd socket
 // activation (LISTEN_PID + LISTEN_FDS, starting at fd 3) so the process can
 // serve privileged ports (22, and optionally 23, 80, and 443) with zero Linux
 // capabilities. Web sockets are matched to webPorts by port number.
-func systemdListeners(sshPort, telnetPort, pgPort, styxPort int, webPorts []int) (sl socketListeners, err error) {
+func systemdListeners(sshPort, telnetPort, pgPort, redisPort, styxPort int, webPorts []int) (sl socketListeners, err error) {
 	pidStr := os.Getenv("LISTEN_PID")
 	fdsStr := os.Getenv("LISTEN_FDS")
 	fdNamesStr := os.Getenv("LISTEN_FDNAMES")
@@ -1142,8 +1147,8 @@ func systemdListeners(sshPort, telnetPort, pgPort, styxPort int, webPorts []int)
 	}
 
 	// Prefer explicit LISTEN_FDNAMES, then port match, then declaration order;
-	// only ssh and telnet take a socket by order alone. PostgreSQL and Styx go
-	// by name (pgsql, styx) or port, web sockets by port.
+	// only ssh and telnet take a socket by order alone. PostgreSQL, Redis, and
+	// Styx go by name (pgsql, redis, styx) or port, web sockets by port.
 	type role struct {
 		ln   *net.Listener
 		name string
@@ -1153,6 +1158,7 @@ func systemdListeners(sshPort, telnetPort, pgPort, styxPort int, webPorts []int)
 		{&sl.ssh, "ssh", sshPort},
 		{&sl.telnet, "telnet", telnetPort},
 		{&sl.pg, "pgsql", pgPort},
+		{&sl.redis, "redis", redisPort},
 		{&sl.styx, "styx", styxPort},
 	}
 	used := make([]bool, len(lns))

@@ -109,6 +109,7 @@ type Flavor struct {
 	HasIPv6       bool
 	HasProgramX86 bool
 	UseXPApache   bool
+	ScreenConnect bool // a ScreenConnect server shares IIS's ports by path
 	LegacySSH     bool
 }
 
@@ -473,6 +474,7 @@ func flavorWinXP() *Flavor {
 func flavorServer2022() *Flavor {
 	return &Flavor{
 		Name:              "windows-server-2022",
+		ScreenConnect:     true,
 		OSDisplayName:     "Microsoft Windows Server 2022 Standard (x64, IIS 10.0)",
 		OSName:            "Microsoft Windows Server 2022 Standard",
 		VerBanner:         "Microsoft Windows [Version 10.0.20348.2849]",

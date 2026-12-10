@@ -37,7 +37,7 @@ func TestWebApps(t *testing.T) {
 	}{
 		{"ps aux", []string{"/usr/sbin/httpd", "metabase.jar", "/usr/bin/postmaster -D /var/lib/pgsql/data", "writer process", "/usr/bin/docker -d"}},
 		{"ss -tlnp", []string{"0.0.0.0:2375", "0.0.0.0:5432", "*:8000", "0.0.0.0:80 "}},
-		{"netstat -tlnp", []string{"0.0.0.0:2375", "0.0.0.0:5432", "1060/postmaster", "1088/httpd", "1140/docker"}},
+		{"netstat -tlnp", []string{"0.0.0.0:2375", "0.0.0.0:5432", "1060/postmaster", "1088/httpd", "1140/docker", ":::6379", "1156/redis-server"}},
 		{"docker ps", []string{"kcc-cache"}},
 		{"docker info", []string{"Storage Driver: devicemapper", "Cgroup Driver: cgroupfs", "Cgroup Version: 1"}},
 		{"curl -s http://localhost:2375/version", []string{`"Version":"1.7.1"`, `"Arch":"386"`}},

@@ -283,3 +283,26 @@ func TestEndeavourOSDocker(t *testing.T) {
 		}
 	}
 }
+
+func TestEndeavourOSRedis(t *testing.T) {
+	e, err := endeavouros.New(nil, endeavouros.Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Redis() == nil || e.Redis().User != "alex" {
+		t.Fatalf("Redis() = %+v, want one run by alex", e.Redis())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"ss -tlnp", `0.0.0.0:6379      0.0.0.0:*     users:(("redis-server",pid=931,fd=7))`},
+		{"ss -tlnp", "[::]:6379"},
+		{"netstat -tlnp", "931/redis-server"},
+		{"ps aux", "/home/alex/redis-6.2.14/src/redis-server *:6379"},
+		{"cat /var/spool/cron/alex", "@reboot cd /home/alex/redis-6.2.14"},
+		{"ls -l /home/alex/redis-6.2.14", "alex alex"},
+	} {
+		out, errOut, code := runAs(t, e, "root", tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+}

@@ -24,6 +24,7 @@ WEB_PORT="${WEB_PORT:-}"
 WEB_TLS_PORT="${WEB_TLS_PORT:-}"
 WEB_EXTRA_PORTS="${WEB_EXTRA_PORTS-unset}"
 PG_PORT="${PG_PORT:-}"
+REDIS_PORT="${REDIS_PORT:-}"
 STYX_PORT="${STYX_PORT:-}"
 LISTEN="${LISTEN:-}"
 HTTP_HOST="${HTTP_HOST:-127.0.0.1}"
@@ -468,6 +469,21 @@ fi
 register_service_port pgsql  --pg-port      PG_PORT      "${PG_PORT}"      "${DEFAULT_PG_PORT}"  0
 RESOLVED_PG_PORT="${LAST_REGISTERED_PORT}"
 
+# Redis (6379) answers cron-planting and replication botnets on the personas
+# that run it, or on all of them when rotation is enabled. REDIS_PORT
+# overrides (0 disables).
+DEFAULT_REDIS_PORT=0
+case "${PERSONA}" in
+    ubuntu-amd64|debian-amd64|debian-riscv|endeavouros|raspios|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|redstar|nixos|freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|solaris11|haiku|macos|windows11|windows-server-2022|windows-server-2025|random)
+        DEFAULT_REDIS_PORT=6379 ;;
+    *) ;;
+esac
+if [ "${ROTATE_ENABLED}" = "1" ]; then
+    DEFAULT_REDIS_PORT=6379
+fi
+register_service_port redis  --redis-port   REDIS_PORT   "${REDIS_PORT}"   "${DEFAULT_REDIS_PORT}"  0
+RESOLVED_REDIS_PORT="${LAST_REGISTERED_PORT}"
+
 # Styx (6666) serves the Inferno persona's read-only export to whoever mounts
 # it, and is open on every persona when rotation is enabled. STYX_PORT
 # overrides (0 disables).
@@ -668,6 +684,7 @@ RESOLVED_WEB_PORT=$(sh_quote "${RESOLVED_WEB_PORT}")
 RESOLVED_WEB_TLS_PORT=$(sh_quote "${RESOLVED_WEB_TLS_PORT}")
 RESOLVED_WEB_EXTRA_PORTS=$(sh_quote "${RESOLVED_WEB_EXTRA_PORTS}")
 RESOLVED_PG_PORT=$(sh_quote "${RESOLVED_PG_PORT}")
+RESOLVED_REDIS_PORT=$(sh_quote "${RESOLVED_REDIS_PORT}")
 RESOLVED_STYX_PORT=$(sh_quote "${RESOLVED_STYX_PORT}")
 HTTP_HOST=$(sh_quote "${HTTP_HOST}")
 HTTP_PORT=$(sh_quote "${HTTP_PORT}")
@@ -844,6 +861,9 @@ if command -v ss >/dev/null 2>&1; then
             if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
                 RESOLVED_PG_PORT=0
             fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_REDIS_PORT}" ]; then
+                RESOLVED_REDIS_PORT=0
+            fi
             if [ "${CHECK_PORT}" -eq "${RESOLVED_STYX_PORT}" ]; then
                 RESOLVED_STYX_PORT=0
             fi
@@ -878,7 +898,7 @@ if [ "${PORTS_CHANGED}" = "1" ]; then
     for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
         WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
     done
-    NEW_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
+    NEW_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --redis-port=${RESOLVED_REDIS_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
     STREAMS_FILE="${STAGE}/listen_streams.conf"
     : > "${STREAMS_FILE}"
     for p in ${ACTIVE_PORTS}; do
@@ -1397,6 +1417,9 @@ if command -v sockstat >/dev/null 2>&1; then
             if [ "${CHECK_PORT}" -eq "${RESOLVED_PG_PORT}" ]; then
                 RESOLVED_PG_PORT=0
             fi
+            if [ "${CHECK_PORT}" -eq "${RESOLVED_REDIS_PORT}" ]; then
+                RESOLVED_REDIS_PORT=0
+            fi
             if [ "${CHECK_PORT}" -eq "${RESOLVED_STYX_PORT}" ]; then
                 RESOLVED_STYX_PORT=0
             fi
@@ -1430,7 +1453,7 @@ if [ "${PORTS_CHANGED}" = "1" ]; then
     for ep in ${RESOLVED_WEB_EXTRA_PORTS}; do
         WEB_PORTS_LIST="${WEB_PORTS_LIST:+${WEB_PORTS_LIST},}${ep}"
     done
-    SERVICE_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
+    SERVICE_PORT_FLAGS="--port=${PORT} --telnet-port=${RESOLVED_TELNET_PORT} --web-port=${RESOLVED_WEB_PORT} --web-tls-port=${RESOLVED_WEB_TLS_PORT} --pg-port=${RESOLVED_PG_PORT} --redis-port=${RESOLVED_REDIS_PORT} --styx-port=${RESOLVED_STYX_PORT} --web-ports=${WEB_PORTS_LIST}"
 fi
 
 # If binding privileged ports (<1024) as non-root, configure FreeBSD mac_portacl(4).

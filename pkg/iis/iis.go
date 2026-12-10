@@ -5,6 +5,7 @@
 package iis
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -53,6 +55,20 @@ type Install struct {
 	LogDir   string
 	AppPool  string
 	PID      int
+	Leaks    *Leaks  // files left in the web root, if any
+	PHP      PHPSite // a PHP application deployed into the web root, if any
+}
+
+// PHPSite is a PHP application whose project directory is the web root, as
+// a Laravel project is when copied there whole. PHP's FastCGI handler runs
+// its *.php, and its web.config's URL Rewrite rule sends requests for what
+// is neither file nor directory to its index.php; the static file handler
+// serves the rest through Issue.
+type PHPSite interface {
+	webapp.App
+	// Issue returns data, a file of the project as stored, as served to r,
+	// such as a .env issued to its visitor.
+	Issue(r *http.Request, data []byte) []byte
 }
 
 // App is an IIS 10.0 web server with ASP.NET 4.x support.
@@ -125,10 +141,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 
 	if r.Method == http.MethodConnect {
-		resp := a.errorPage(http.StatusMethodNotAllowed, "405.0", "Method Not Allowed",
-			"The page you are looking for cannot be displayed because an invalid method (HTTP verb) is being used.", r)
-		resp.Header["Allow"] = []string{"GET, HEAD, OPTIONS, TRACE"}
-		return resp
+		return a.methodNotAllowed(r)
 	}
 
 	if r.Method == http.MethodOptions {
@@ -146,10 +159,12 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return resp
 	}
 
-	// IIS Request Filtering blocks web.config with 404.8 (hidden segment).
-	if lower == "/web.config" || strings.HasSuffix(lower, "/web.config") {
-		return a.errorPage(http.StatusNotFound, "404.8", "Not Found",
-			"The request filtering module is configured to deny a path in the URL that contains a hiddenSegment section.", r)
+	// IIS Request Filtering denies the stock ASP.NET hidden segments with 404.8.
+	for seg := range strings.SplitSeq(lower, "/") {
+		if hiddenSegments[seg] {
+			return a.errorPage(http.StatusNotFound, "404.8", "Not Found",
+				"The request filtering module is configured to deny a path in the URL that contains a hiddenSegment section.", r)
+		}
 	}
 
 	// ASP.NET built-in .axd handlers (WebResource.axd, ScriptResource.axd, Trace.axd).
@@ -162,7 +177,13 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		if resp, ok := a.serveDocRootFile(r, body, "/iisstart.htm", run); ok {
 			return resp
 		}
-		return a.staticResp("text/html", []byte(a.defaultPage()))
+		return a.staticResp(r, "text/html", []byte(a.defaultPage()))
+	}
+	if resp, ok := a.serveLeak(r, cleanPath); ok {
+		return resp
+	}
+	if a.PHP != nil && strings.HasSuffix(lower, ".php") {
+		return a.PHP.Respond(r, body, run)
 	}
 	if resp, ok := a.serveDocRootFile(r, body, cleanPath, run); ok {
 		return resp
@@ -170,27 +191,63 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 
 	switch lower {
 	case "/iisstart.htm", "/index.html", "/index.htm", "/default.htm", "/default.html":
-		return a.staticResp("text/html", []byte(a.defaultPage()))
+		return a.staticResp(r, "text/html", []byte(a.defaultPage()))
 	case "/default.aspx":
 		return a.htmlResp(http.StatusOK, a.defaultPage(), true)
 	case "/iisstart.png":
-		return a.staticResp("image/png", iisStartPNG)
+		return a.staticResp(r, "image/png", iisStartPNG)
 	default:
 	}
 
-	// Directory paths without a default document return IIS 403.14.
-	if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/" {
+	// A directory that exists serves its default document, or 403.14 when
+	// it has none. One that does not exist is 404.0 like any missing file.
+	if strings.HasSuffix(r.URL.Path, "/") && a.docRootDir(r, cleanPath) {
+		for _, doc := range defaultDocuments {
+			if resp, ok := a.serveDocRootFile(r, body, cleanPath+"/"+doc, run); ok {
+				return resp
+			}
+		}
 		return a.errorPage(http.StatusForbidden, "403.14", "Forbidden",
 			"The Web server is configured to not list the contents of this directory.", r)
 	}
-
-	if strings.HasSuffix(lower, ".aspx") || strings.HasSuffix(lower, ".ashx") ||
-		strings.HasSuffix(lower, ".asmx") || strings.HasSuffix(lower, ".axd") {
-		return a.errorPage(http.StatusNotFound, "404.0", "Not Found",
-			"The resource you are looking for has been removed, had its name changed, or is temporarily unavailable.", r)
+	if a.PHP != nil {
+		// URL Rewrite runs before IIS picks a handler, so a missing .aspx
+		// goes to index.php as well.
+		return a.PHP.Respond(r, body, run)
 	}
+
 	return a.errorPage(http.StatusNotFound, "404.0", "Not Found",
 		"The resource you are looking for has been removed, had its name changed, or is temporarily unavailable.", r)
+}
+
+// hiddenSegments are the hiddenSegments of IIS 10's stock request filtering,
+// lowercased; IIS compares them case-insensitively.
+var hiddenSegments = map[string]bool{
+	"web.config": true, "bin": true, "app_code": true, "app_globalresources": true,
+	"app_localresources": true, "app_webreferences": true, "app_data": true, "app_browsers": true,
+}
+
+// defaultDocuments is IIS 10's stock default document list, in order.
+var defaultDocuments = []string{"Default.htm", "Default.asp", "index.htm", "index.html", "iisstart.htm", "default.aspx"}
+
+// docRootDir reports whether cleanPath names a directory in the visitor's
+// document root.
+func (a *App) docRootDir(r *http.Request, cleanPath string) bool {
+	rel := strings.TrimPrefix(cleanPath, "/")
+	if rel == "" || strings.Contains(rel, "..") {
+		return false
+	}
+	_, err, hasFS := webapp.ReadFile(r, a.User, path.Clean(webapp.VFSPath(a.DocRoot)+"/"+rel))
+	return hasFS && errors.Is(err, vfs.ErrIsDir)
+}
+
+// methodNotAllowed is IIS 10's answer to a verb the static file handler
+// does not serve.
+func (a *App) methodNotAllowed(r *http.Request) webapp.Response {
+	resp := a.errorPage(http.StatusMethodNotAllowed, "405.0", "Method Not Allowed",
+		"The page you are looking for cannot be displayed because an invalid method (HTTP verb) is being used.", r)
+	resp.Header["Allow"] = []string{"GET, HEAD, OPTIONS, TRACE"}
+	return resp
 }
 
 var iisShortnames = []string{"iissta", "webcon", "aspnet", "defaul", "inetpu"}
@@ -309,7 +366,10 @@ func (a *App) serveDocRootFile(r *http.Request, body []byte, cleanPath string, r
 		ct = "application/json"
 	default:
 	}
-	return a.staticResp(ct, data), true
+	if a.PHP != nil {
+		data = a.PHP.Issue(r, data)
+	}
+	return a.staticResp(r, ct, data), true
 }
 
 func (*App) baseHeaders(contentType string, aspnet bool) http.Header {
@@ -326,11 +386,16 @@ func (*App) baseHeaders(contentType string, aspnet bool) http.Header {
 	return h
 }
 
-func (a *App) staticResp(contentType string, body []byte) webapp.Response {
+// staticResp is the static file handler's answer, which serves only GET and
+// HEAD.
+func (a *App) staticResp(r *http.Request, contentType string, body []byte) webapp.Response {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return a.methodNotAllowed(r)
+	}
 	h := a.baseHeaders(contentType, false)
 	h["Accept-Ranges"] = []string{"bytes"}
 	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
-	h["ETag"] = []string{fmt.Sprintf(`"%x:%x"`, len(body), a.Started.Unix()&0xffff)}
+	h["ETag"] = []string{ETag(a.Started, 0)}
 	return webapp.Response{
 		Status: http.StatusOK,
 		Body:   body,
@@ -458,4 +523,19 @@ var iisStartPNG = []byte{
 	0x00, 0x01, 0x3b, 0x00, 0xc7, 0xf2, 0x08, 0x37,
 	0x19, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
 	0x44, 0xae, 0x42, 0x60, 0x82,
+}
+
+// ETag formats an entity tag as IIS does: the file's last-write FILETIME as
+// little-endian bytes, each in unpadded hex, then a colon and the metabase
+// change number (always 0 from IIS 7 on).
+func ETag(modified time.Time, change int) string {
+	ft := uint64(modified.UnixNano()/100) + 116444736000000000
+	var b strings.Builder
+	b.WriteByte('"')
+	for range 8 {
+		fmt.Fprintf(&b, "%x", byte(ft))
+		ft >>= 8
+	}
+	fmt.Fprintf(&b, ":%x\"", change)
+	return b.String()
 }

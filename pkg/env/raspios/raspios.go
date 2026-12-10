@@ -30,6 +30,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/vite"
@@ -83,6 +84,7 @@ type Env struct {
 	mt         *movabletype.App
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -153,6 +155,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -345,7 +348,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, d := range []string{
 		"/", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin", "/usr/lib",
-		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/avahi", "/etc/default", "/etc/NetworkManager",
+		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/avahi", "/etc/cron.d", "/etc/default", "/etc/NetworkManager",
 		"/etc/NetworkManager/system-connections", "/etc/ssh", "/etc/sudoers.d", "/etc/systemd", "/etc/systemd/system",
 		"/etc/wpa_supplicant",
 		"/home", "/home/pi", "/home/ops", "/home/deploy", "/home/admin",

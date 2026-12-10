@@ -450,10 +450,12 @@ func (*Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("LISTEN 0      128        127.0.0.1:9633       0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      4096       127.0.0.1:12345      0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      200          0.0.0.0:5432       0.0.0.0:*   \n")
+	p.Printf("LISTEN 0      511          0.0.0.0:6379       0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      4096         0.0.0.0:2375       0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      128          0.0.0.0:22         0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      4096               *:8888             *:*   \n")
 	p.Printf("LISTEN 0      200             [::]:5432          [::]:*   \n")
+	p.Printf("LISTEN 0      511             [::]:6379          [::]:*   \n")
 	p.Printf("LISTEN 0      128             [::]:22            [::]:*   \n")
 	return 0
 }
@@ -464,6 +466,7 @@ func (*Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      2566/sshd\n")
 	p.Printf("tcp        0      0 0.0.0.0:2375            0.0.0.0:*               LISTEN      %d/dockerd\n", dockerdPID)
 	p.Printf("tcp        0      0 0.0.0.0:5432            0.0.0.0:*               LISTEN      %d/postgres\n", pgPID)
+	p.Printf("tcp        0      0 0.0.0.0:6379            0.0.0.0:*               LISTEN      %d/redis-server\n", redisPID)
 	p.Printf("tcp        0      0 127.0.0.1:9633          0.0.0.0:*               LISTEN      2565/smartctl_export\n")
 	p.Printf("tcp        0      0 127.0.0.1:9811          0.0.0.0:*               LISTEN      518582/zrepl\n")
 	p.Printf("tcp        0      0 127.0.0.1:12345         0.0.0.0:*               LISTEN      2559/alloy\n")

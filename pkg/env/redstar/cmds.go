@@ -618,7 +618,7 @@ func cmdIptables(_ context.Context, p *shell.Proc) int {
 			"-A INPUT -i lo -j ACCEPT\n" +
 			"-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n" +
 			"-A INPUT -s 10.76.0.0/16 -p tcp -m tcp --dport 22 -j ACCEPT\n" +
-			"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,8000 -j ACCEPT\n")
+			"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,6379,8000 -j ACCEPT\n")
 		return 0
 	}
 	p.Printf("Chain INPUT (policy DROP)\n" +
@@ -626,7 +626,7 @@ func cmdIptables(_ context.Context, p *shell.Proc) int {
 		"ACCEPT     all  --  0.0.0.0/0            0.0.0.0/0\n" +
 		"ACCEPT     all  --  0.0.0.0/0            0.0.0.0/0           state RELATED,ESTABLISHED\n" +
 		"ACCEPT     tcp  --  10.76.0.0/16         0.0.0.0/0           tcp dpt:22\n" +
-		"ACCEPT     tcp  --  0.0.0.0/0            0.0.0.0/0           multiport dports 80,443,2375,5432,8000\n\n" +
+		"ACCEPT     tcp  --  0.0.0.0/0            0.0.0.0/0           multiport dports 80,443,2375,5432,6379,8000\n\n" +
 		"Chain FORWARD (policy DROP)\n" +
 		"target     prot opt source               destination\n\n" +
 		"Chain OUTPUT (policy ACCEPT)\n" +
@@ -643,7 +643,7 @@ func cmdIptablesSave(_ context.Context, p *shell.Proc) int {
 		"-A INPUT -i lo -j ACCEPT\n"+
 		"-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n"+
 		"-A INPUT -s 10.76.0.0/16 -p tcp -m tcp --dport 22 -j ACCEPT\n"+
-		"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,8000 -j ACCEPT\nCOMMIT\n",
+		"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,6379,8000 -j ACCEPT\nCOMMIT\n",
 		time.Now().In(pyongyangZone).Format("Mon Jan _2 15:04:05 2006"))
 	return 0
 }

@@ -40,7 +40,7 @@ func Interaction(bundle *ingest.SessionBundle) string {
 		ev := &bundle.Events[i]
 		switch {
 		case ev.Kind == "login":
-		case ev.Kind == "sql" || ev.Kind == "styx":
+		case ev.Kind == "sql" || ev.Kind == "styx" || ev.Kind == "redis":
 			// The transcript holds what was sent; "--" lines are outcomes.
 			for l := range strings.SplitSeq(ev.Output, "\n") {
 				if !strings.HasPrefix(l, "-- ") {

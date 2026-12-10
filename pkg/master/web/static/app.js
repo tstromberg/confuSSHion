@@ -140,7 +140,7 @@
       if (kind === "resp") return scope === filter || (!scope && filter === "net");
       if (filter === "net") return kind === "conn" || kind === "req";
       if (filter === "auth") return kind === "login" || kind === "reject";
-      if (filter === "cmds") return kind === "cmd" || kind === "sql" || kind === "styx";
+      if (filter === "cmds") return kind === "cmd" || kind === "sql" || kind === "redis" || kind === "styx";
       if (filter === "loot") return kind === "file" || kind === "canary" || kind === "sess";
       return true;
     }
@@ -433,6 +433,7 @@
         case "cmd": return "CMD";
         case "sql": return "PGSQL";
         case "styx": return "STYX";
+        case "redis": return "REDIS";
         case "resp": return ev.proto || "RESP";
         case "file": return "FILE";
         case "canary": return "CANARY";

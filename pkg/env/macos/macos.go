@@ -8,6 +8,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/workstation"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -22,8 +23,9 @@ const metabasePort = 3001
 type Env struct {
 	*workstation.Env
 
-	next *nextjs.App
-	maps *metabase.App
+	next  *nextjs.App
+	maps  *metabase.App
+	redis *redis.Instance
 }
 
 // New creates an isolated, lived-in installation of this operating system.
@@ -59,9 +61,10 @@ func (m *Env) seedWeb(e *workstation.Env, nodes map[string]*vfs.Node) {
 		Init:       webapp.DarwinLaunchAgent, HTTPPort: metabasePort,
 	})
 	m.maps.Seed(nodes, started.AddDate(0, 0, -48))
+	m.addRedis(e, nodes, started.Add(-2*time.Second))
 	p.Processes = slices.Clone(p.Processes)
-	n, j := m.next.Daemon(), m.maps.Daemon()
-	for _, d := range []*webapp.Daemon{&n, &j} {
+	n, j, r := m.next.Daemon(), m.maps.Daemon(), m.redis.Daemons()[0]
+	for _, d := range []*webapp.Daemon{&r, &n, &j} {
 		p.Processes = append(p.Processes, workstation.Process{
 			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "??", Command: d.Args, Ports: d.Ports,
 		})

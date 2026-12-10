@@ -80,6 +80,9 @@ func TestRaspiosCommandsAndHardware(t *testing.T) {
 		{"cat /sys/class/thermal/thermal_zone0/temp", "46200", 0},
 		{"docker ps", "pihole", 0},
 		{"curl -s http://localhost/api/session/properties", "v0.40.4", 0},
+		{"ss -tlnp", `0.0.0.0:6379       0.0.0.0:*         users:(("redis-server",pid=851,`, 0},
+		{"netstat -tlnp", "851/redis-server", 0},
+		{"ps aux", "/usr/local/bin/redis-server *:6379", 0},
 	}
 	for _, tc := range checks {
 		out.Reset()

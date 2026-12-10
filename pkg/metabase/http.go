@@ -335,3 +335,23 @@ func jsonResponse(status int, body string, tls bool) webapp.Response {
 func textResponse(status int, body string, tls bool) webapp.Response {
 	return webapp.Response{Status: status, Header: headers("text/plain", tls), Body: []byte(body)}
 }
+
+// Mounts implements webapp.Mounter: behind a front door Metabase answers
+// under /metabase/ and at the absolute paths its pages and scanners use.
+func (*App) Mounts() []webapp.Mount {
+	return []webapp.Mount{
+		{Prefix: "/metabase/", Strip: true},
+		{Prefix: "/api/session"},
+		{Prefix: "/api/setup"},
+		{Prefix: "/api/geojson"},
+		{Prefix: "/api/health"},
+		{Prefix: "/api/user"},
+		{Prefix: "/api/database"},
+		{Prefix: "/api/util"},
+		{Prefix: "/app/"},
+		{Prefix: "/setup"},
+		{Prefix: "/auth/"},
+		{Prefix: "/public/"},
+		{Prefix: "/embed/"},
+	}
+}

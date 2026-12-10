@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/iis"
+	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -43,6 +45,10 @@ type recordFunc func(method, user, cmd, submitted string, observed bool) webapp.
 // uploaded.
 func (s *Server) injections(r *http.Request, body []byte, record recordFunc) {
 	ip := clientIP(r)
+	if vb, ok := iis.NemesIISPayload(r); ok {
+		// IIS 10 keeps it too; samples are deduplicated per request.
+		webapp.RecordScript(r, "nemesiis.vb", []byte(vb))
+	}
 	for _, cmd := range s.shells.lookup(ip, path.Clean("/"+r.URL.Path)) {
 		record("webshell-exec", "", cmd, "", false)
 	}
@@ -243,9 +249,21 @@ var (
 // injectedCommands returns the shell commands r plants in its target,
 // query, headers, or body, if any of them fetches or runs a payload.
 func injectedCommands(r *http.Request, body []byte) []string {
+	// A React2Shell payload's commands sit in JavaScript, whose parse is
+	// exact where scanning its text for commands is not.
+	vals := [][]string{nil}
+	if scan := body[:min(len(body), maxScanBytes)]; bytes.Contains(scan, []byte("child_process")) {
+		vals[0] = nextjs.ActionCommands(scan)
+	}
+	if len(vals[0]) == 0 {
+		vals = vals[:0]
+		for _, v := range requestValues(r, body) {
+			vals = append(vals, commandsIn(v))
+		}
+	}
 	var cmds []string
-	for _, v := range requestValues(r, body) {
-		for _, c := range commandsIn(v) {
+	for _, found := range vals {
+		for _, c := range found {
 			if len(c) > maxInjectedBytes || overlaps(cmds, c) {
 				continue
 			}
@@ -321,7 +339,12 @@ func looksLikeFormBody(s string) bool {
 func formValues(q string) []string {
 	var vals []string
 	for pair := range strings.SplitSeq(q, "&") {
-		_, v, _ := strings.Cut(pair, "=")
+		// A pair without "=" is all value: the Jaws botnet's
+		// /shell?cd+/tmp;wget+... is a command line with no name.
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			v = k
+		}
 		if u, err := url.QueryUnescape(v); err == nil {
 			v = u
 		}

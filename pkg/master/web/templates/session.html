@@ -150,7 +150,7 @@
   {{if $s.PublicKey}}<p class="muted">public key <code>{{cleanLine $s.PublicKey}}</code></p>{{end}}
   {{if gt (len $s.Logins) 1}}
     {{$mp := proto $s.AuthMethod}}
-    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len $s.Logins}})</h4>
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len $s.Logins}})</h4>
     <div class="table-scroll">
     <table class="rows">
       <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th><th>client</th><th>exec</th></tr></thead>

@@ -187,8 +187,10 @@ func (e *Env) baseWebSites() []webapp.Site {
 }
 
 // webDaemons returns the processes of every web application, and of
-// PostgreSQL, in PID order.
+// PostgreSQL and Redis, in PID order.
 // The apache24 package runs the prefork MPM, whose processes are all small.
+// Redis retitles itself with FreeBSD's setproctitle(3), which prefixes the
+// program name, and ps appends the command name to a title not ending in it.
 func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds := e.mt.Daemons()
 	for i := range ds {
@@ -196,6 +198,9 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	}
 	ds = append(ds, e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon())
 	ds = append(ds, e.pgDaemons()...)
+	rd := e.redis.Daemons()
+	rd[0].Args = "redis-server: " + rd[0].Args + " (redis-server)"
+	ds = append(ds, rd...)
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }
@@ -208,14 +213,15 @@ func (e *Env) webServices() map[string]int {
 	return map[string]int{
 		"metabase": e.mb.PID, "geoserver": e.geo.PID, e.next.Name: e.next.PID,
 		"kestra": e.kestra.PID, "apache24": e.mt.PIDs[0], "postgresql": e.pg.PID,
+		"redis": e.redis.PID,
 	}
 }
 
 // sockProto returns the socket family a daemon listens on port with: Jetty
-// binds IPv4 only, PostgreSQL IPv4 and IPv6 sockets apart (this is the
-// IPv4 one), and the others a dual-stack IPv6 socket.
+// binds IPv4 only, PostgreSQL and Redis IPv4 and IPv6 sockets apart (this
+// is the IPv4 one), and the others a dual-stack IPv6 socket.
 func sockProto(d *webapp.Daemon, port int) string {
-	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) || d.Comm == "postgres" {
+	if (d.Comm == "java" && (port == metabase.HTTPPort || port == metabase.HTTPSPort)) || d.Comm == "postgres" || d.Comm == "redis-server" {
 		return "tcp4"
 	}
 	return "tcp46"
@@ -254,7 +260,7 @@ func memSize(kb int) string {
 // sleeps in kqueue, and Apache's prefork children wait in accept.
 func psState(d *webapp.Daemon) string {
 	switch {
-	case d.Comm == "httpd" && d.PPID == 1, d.Comm == "postgres":
+	case d.Comm == "httpd" && d.PPID == 1, d.Comm == "postgres", d.Comm == "redis-server":
 		return "Ss"
 	case d.Comm == "node":
 		return "S"
@@ -268,7 +274,7 @@ func topState(d *webapp.Daemon) string {
 	switch {
 	case d.Comm == "java":
 		return "uwait"
-	case d.Comm == "node", d.Comm == "postgres":
+	case d.Comm == "node", d.Comm == "postgres", d.Comm == "redis-server":
 		return "kqread"
 	case d.PPID == 1:
 		return "select"

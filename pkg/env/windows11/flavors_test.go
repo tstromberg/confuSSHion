@@ -261,3 +261,57 @@ func TestWindowsServer2025Flavor(t *testing.T) {
 		}
 	}
 }
+
+// TestServer2022ScreenConnect checks that ScreenConnect shares IIS's ports
+// by path and runs as a service on its own port.
+func TestServer2022ScreenConnect(t *testing.T) {
+	e, err := NewServer2022(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, ok := webapp.SiteAt(e, 443)
+	if !ok {
+		t.Fatal("no site on 443")
+	}
+	for target, want := range map[string]string{
+		"/SetupWizard.aspx/": "ctl00$Main$userNameBox",
+		"/iisstart.htm":      "IIS Windows Server",
+	} {
+		resp := site.App.Respond(httptest.NewRequest(http.MethodGet, target, http.NoBody), nil, nil)
+		if !strings.Contains(string(resp.Body), want) {
+			t.Errorf("GET %s => %d %.120q, want %q", target, resp.Status, resp.Body, want)
+		}
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	if _, out, _ := runWin(e, fsys, "netstat -ano", nil); !strings.Contains(out, "0.0.0.0:8040") {
+		t.Errorf("netstat -ano lacks ScreenConnect's port:\n%s", out)
+	}
+	if _, out, _ := runWin(e, fsys, "tasklist", nil); !strings.Contains(out, "ScreenConnect.Service.exe") {
+		t.Errorf("tasklist lacks ScreenConnect:\n%s", out)
+	}
+}
+
+// TestServer2022Redis checks the Redis service in the process, socket, and
+// service listings.
+func TestServer2022Redis(t *testing.T) {
+	e, err := NewServer2022(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Redis() == nil || e.Redis().Version != "3.0.504" {
+		t.Fatalf("Redis() = %+v", e.Redis())
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	for cmd, want := range map[string]string{
+		"netstat -ano":   "0.0.0.0:6379",
+		"tasklist /v":    "redis-server.exe",
+		"sc query Redis": "RUNNING",
+	} {
+		if _, out, _ := runWin(e, fsys, cmd, nil); !strings.Contains(out, want) {
+			t.Errorf("%s lacks %q:\n%s", cmd, want, out)
+		}
+	}
+	if xp, err := NewXP(nil, Config{}); err != nil || xp.Redis() != nil {
+		t.Errorf("Windows XP runs Redis: %v", err)
+	}
+}

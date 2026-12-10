@@ -267,6 +267,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	ds = append(ds, e.mb.Daemon(), e.next.Daemon(), e.kestra.Daemon())
 	ds = append(ds, e.docker.Daemons()...)
 	ds = append(ds, e.pg.RPMDaemons()...)
+	ds = append(ds, e.redis.Daemons()...)
 	slices.SortFunc(ds, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	return ds
 }

@@ -16,6 +16,7 @@ import (
 	"maps"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -311,14 +312,22 @@ type Host interface {
 	WebSites() []Site
 }
 
-// SiteAt returns the site of host listening on port.
+// SiteAt returns the site of host listening on port to the network. Sites
+// bound to loopback, such as an application behind the front door, are only
+// reached from inside the persona.
 func SiteAt(host Host, port int) (Site, bool) {
 	for _, s := range host.WebSites() {
-		if s.Port == port {
+		if s.Port == port && !Loopback(s.Addr) {
 			return s, true
 		}
 	}
 	return Site{}, false
+}
+
+// Loopback reports whether addr is a loopback address.
+func Loopback(addr string) bool {
+	ip := net.ParseIP(addr)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Local adapts app to requests made from inside the persona: nothing is

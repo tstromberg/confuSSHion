@@ -482,6 +482,41 @@ func (ss *ServiceSession) RecordEvent(ctx context.Context, kind, input, output s
 	}
 }
 
+// RecordPayload keeps data a client handed a network service, such as a
+// script or a stored value, as a sample of this session: its blob and
+// reference under op, an event, and the OnSample hook (Atomdrift), with
+// sourceURL as its provenance when known. Payloads of minSampleBytes or
+// fewer are only logged.
+func (ss *ServiceSession) RecordPayload(ctx context.Context, name, sourceURL, op string, data []byte) {
+	if ss == nil || len(data) <= minSampleBytes {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	sum := sha256.Sum256(data)
+	digest := sum[:]
+	stored := false
+	if h := ss.h; h.store != nil {
+		d, _, err := h.store.PutBlob(ctx, data, time.Now().UTC())
+		if err == nil {
+			digest = d
+			err = h.store.RecordSampleRef(ctx, &store.SampleRef{
+				SHA256: digest, SID: ss.sess.SID, TS: time.Now().UTC(), Op: op, Path: name, Command: sourceURL,
+			})
+		}
+		if err != nil {
+			klog.Errorf("session[%s] record payload %q: %v", ss.sess.SID, name, err)
+		}
+		stored = err == nil
+	}
+	klog.Infof("session[%s] payload from=%s op=%s name=%q size=%d sha256=%x source=%q",
+		ss.sess.SID, ss.remoteIP, op, name, len(data), sum, sourceURL)
+	if ss.h.onSample != nil {
+		ss.h.onSample(name, sourceURL, digest, data)
+	}
+	ss.h.recordEvent(ctx, ss.sess, op, name,
+		fmt.Sprintf("captured_bytes=%d sha256=%x stored=%t", len(data), sum, stored), 0)
+}
+
 // RunCommand executes cmd with optional stdin in the visitor's overlay under
 // this session's SID so any files written by cmd are attributed to this
 // session. The caller records the resulting event in the desired order.

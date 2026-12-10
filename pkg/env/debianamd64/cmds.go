@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -154,6 +156,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "127.0.0.1:9811", Port: 9811, PID: 8350},
 		{Command: "alloy", User: "root", Proto: "TCP", Addr: "127.0.0.1:12346", Port: 12346, PID: 18494},
 		{Command: "smartctl_export", User: "root", Proto: "TCP", Addr: "*:9633", Port: 9633, PID: 17967},
+		{Command: "redis-server", User: "root", Proto: "TCP", Addr: "*:6379", Port: redis.Port, PID: redisPID},
 	}
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser")
@@ -241,7 +244,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 18494, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", Cmd: "alloy", Args: "/usr/bin/alloy run --server.http.listen-addr=127.0.0.1:12346 /etc/alloy/config.alloy", VSZKB: 2148200, RSSKB: 182440, CPU: up / 350, Start: boot.Add(14 * time.Second)},
 	}
 	if e.docker != nil {
-		daemons := e.docker.Daemons()
+		daemons := slices.Concat(e.docker.Daemons(), e.redis.Daemons())
 		for i := range daemons {
 			d := &daemons[i]
 			procs = append(procs, unixcmd.Proc{
@@ -658,7 +661,10 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("tcp   LISTEN 0      4096                   0.0.0.0:2375       0.0.0.0:*   %s\n", procCol(dockerProc))
 	p.Printf("tcp   LISTEN 0      4096                 127.0.0.1:12346      0.0.0.0:*   %s\n", procCol(`users:(("alloy",pid=18494,fd=4))`))
 	p.Printf("tcp   LISTEN 0      4096                 127.0.0.1:9811       0.0.0.0:*   %s\n", procCol(`users:(("zrepl",pid=8350,fd=6))`))
+	redisProc := `users:(("redis-server",pid=` + strconv.Itoa(redisPID) + `,fd=`
+	p.Printf("tcp   LISTEN 0      511                    0.0.0.0:6379       0.0.0.0:*   %s\n", procCol(redisProc+"7))"))
 	p.Printf("tcp   LISTEN 0      128                       [::]:22            [::]:*   %s\n", procCol(`users:(("sshd",pid=1276,fd=7))`))
+	p.Printf("tcp   LISTEN 0      511                       [::]:6379          [::]:*   %s\n", procCol(redisProc+"6))"))
 	p.Printf("tcp   LISTEN 0      4096                         *:9633             *:*   %s\n", procCol(`users:(("smartctl_export",pid=17967,fd=3))`))
 	return 0
 }

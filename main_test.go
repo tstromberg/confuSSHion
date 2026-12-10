@@ -50,7 +50,7 @@ func TestResolveHostKeyPath(t *testing.T) {
 func TestSystemdListenerInactive(t *testing.T) {
 	t.Setenv("LISTEN_PID", "")
 	t.Setenv("LISTEN_FDS", "")
-	sl, err := systemdListeners(22, 23, 5432, 6666, []int{80, 443})
+	sl, err := systemdListeners(22, 23, 5432, 6379, 6666, []int{80, 443})
 	if err != nil || sl.ssh != nil || sl.telnet != nil || sl.web != nil {
 		t.Errorf("systemdListeners() = %+v, %v; want none", sl, err)
 	}

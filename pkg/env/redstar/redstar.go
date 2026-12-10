@@ -27,6 +27,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
+	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
@@ -76,6 +77,7 @@ type Env struct {
 	mt         *movabletype.App
 	docker     *dockerapi.App
 	pg         *pgsql.Instance
+	redis      *redis.Instance
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -116,6 +118,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
+	e.addRedis(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -348,7 +351,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/", "/bin", "/sbin", "/lib", "/lib/modules", "/lib/modules/" + kernelRelease,
 		"/lost+found", "/media", "/mnt",
 		"/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
-		"/etc", "/etc/rc.d", "/etc/rc.d/init.d", "/etc/rc.d/rc3.d", "/etc/rsbav", "/etc/selinux",
+		"/etc", "/etc/cron.d", "/etc/rc.d", "/etc/rc.d/init.d", "/etc/rc.d/rc3.d", "/etc/rsbav", "/etc/selinux",
 		"/etc/security", "/etc/ssh", "/etc/sudoers.d", "/etc/sysconfig", "/etc/sysconfig/network-scripts", "/etc/yum.repos.d",
 		"/home", "/home/kcc", "/home/ops", "/home/ckim", "/home/rpak", "/home/admin", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/backups", "/var/log", "/var/log/audit", "/var/tmp",
@@ -495,7 +498,8 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time) {
 			"# Default runlevel: 3 - Full multiuser mode (server)\nid:3:initdefault:\n", 0o644)
 	put("/etc/rc.d/rc.local",
 		"#!/bin/sh\n# Executed after all the other init scripts.\n"+
-			"touch /var/lock/subsys/local\n/usr/sbin/rtscan-ctl --verify >> /var/log/rtscan.log 2>&1\n", 0o755)
+			"touch /var/lock/subsys/local\n/usr/sbin/rtscan-ctl --verify >> /var/log/rtscan.log 2>&1\n"+
+			"/usr/local/bin/redis-server /etc/redis.conf\n", 0o755)
 	nodes["/etc/rc.local"] = &vfs.Node{
 		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
 		MTime: now, Target: "rc.d/rc.local", Size: int64(len("rc.d/rc.local")),

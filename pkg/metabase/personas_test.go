@@ -65,12 +65,12 @@ func TestPersonas(t *testing.T) {
 		}},
 		{"ubuntu", must(ubuntuamd64.New(root(), ubuntuamd64.Config{})), "root", "/root", map[string]string{
 			"ps aux":                    "metabase.jar",
-			"ss -tlnp":                  "0.0.0.0:443",
+			"ss -tlnp":                  "127.0.0.1:3001",
 			"id metabase":               "uid=995(metabase)",
 			"systemctl status metabase": "active (running)",
 			props:                       "RELEASE",
 			"java -version":             "11.0",
-			"cat /etc/default/metabase": "MB_JETTY_SSL_PORT=443",
+			"cat /etc/default/metabase": "MB_JETTY_HOST=127.0.0.1",
 		}},
 		{"debianriscv", must(debianriscv.New(root(), debianriscv.Config{})), "root", "/root", map[string]string{
 			"ps aux":                 "metabase.jar",

@@ -336,7 +336,12 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		}
 		return out
 
-	case "sql":
+	case "sql", "redis":
+		// Both transcripts hold what was sent, with "-- " outcome lines.
+		kind, label := "sql", "PGSQL"
+		if in.Kind == "redis" {
+			kind, label = "redis", "REDIS"
+		}
 		pairs := extractSQLPairs(in.Input, in.Output)
 		if len(pairs) > maxLiveSQLBatch {
 			pairs = pairs[:maxLiveSQLBatch]
@@ -344,10 +349,10 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		var out []LiveEvent
 		for _, pair := range pairs {
 			if stmt := compactLiveText(pair.stmt, 108); stmt != "" {
-				out = append(out, makeEv("sql", "PGSQL", liveDirIn, "", stmt))
+				out = append(out, makeEv(kind, label, liveDirIn, "", stmt))
 			}
 			if resp := CompactLiveResponse(pair.outcome, maxLiveRespLen, 0); resp != "" {
-				out = append(out, makeEv("resp", "PGSQL", liveDirOut, liveScopeCmds, resp))
+				out = append(out, makeEv("resp", label, liveDirOut, liveScopeCmds, resp))
 			}
 		}
 		return out
@@ -707,6 +712,8 @@ func NormalizeLiveProto(raw string, port int) string {
 		return "DOCKER"
 	case strings.Contains(low, "postgres"), strings.Contains(low, "pgsql"), strings.Contains(low, "sql"):
 		return "PGSQL"
+	case strings.Contains(low, "redis"):
+		return "REDIS"
 	case strings.Contains(low, "styx"), strings.Contains(low, "9p"):
 		return "STYX"
 	case strings.Contains(low, "https") || port == 443 || port == 8443:
@@ -733,6 +740,8 @@ func AuthProtoLabel(method, client string) string {
 		return "TELNET"
 	case strings.Contains(lowM, "postgres") || strings.Contains(lowM, "pgsql") || strings.Contains(lowC, "postgres"):
 		return "PGSQL"
+	case strings.HasPrefix(lowM, "redis"):
+		return "REDIS"
 	case strings.Contains(lowM, "http"):
 		return "HTTP"
 	default:
@@ -749,6 +758,8 @@ func SessionProtoLabel(authMethod, client, localAddr string) string {
 		return "DOCKER"
 	case strings.Contains(lowA, "postgres") || strings.Contains(lowA, "pgsql") || strings.HasSuffix(localAddr, ":5432"):
 		return "PGSQL"
+	case strings.HasPrefix(lowA, "redis") || strings.HasSuffix(localAddr, ":6379"):
+		return "REDIS"
 	case strings.Contains(lowA, "styx") || strings.Contains(lowC, "9p") || strings.HasSuffix(localAddr, ":564"):
 		return "STYX"
 	case strings.Contains(lowA, "https") || strings.HasSuffix(localAddr, ":443"):

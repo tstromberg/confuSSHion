@@ -20,7 +20,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	ensureDir(nodes, "/", 0o755, "root", "root", now)
 	for _, dir := range []string{
 		"/bin", "/boot", "/dev", "/dev/disk", "/dev/disk/by-uuid", "/dev/pts", "/dev/shm",
-		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/update-motd.d",
+		"/etc", "/etc/apt", "/etc/apt/sources.list.d", "/etc/cron.d", "/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/update-motd.d",
 		"/home", "/home/debian", "/home/ops", "/home/ops/.ssh", "/home/sbrooks", "/home/rgarcia",
 		"/lib", "/mnt", "/opt", "/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/device-tree",
 		"/proc/sys", "/proc/sys/kernel", "/proc/sys/vm", "/proc/sys/fs",

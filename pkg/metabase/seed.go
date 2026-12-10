@@ -1,6 +1,7 @@
 package metabase
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -115,7 +116,7 @@ func (a *App) config() string {
 	}
 	lines := []string{
 		"# Metabase " + Version + " -- managed by ops, see runbook BI-114",
-		"MB_JETTY_HOST=0.0.0.0",
+		"MB_JETTY_HOST=" + cmp.Or(a.JettyHost, "0.0.0.0"),
 		"MB_JETTY_PORT=" + strconv.Itoa(a.HTTPPort),
 	}
 	if !a.servesHTTPS() {
