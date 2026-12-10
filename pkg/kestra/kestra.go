@@ -134,12 +134,17 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	api = strings.TrimPrefix(api, "main/") // tenant-scoped routes
 	switch {
 	case p == "/" && get:
-		h := header("text/plain")
-		h["location"] = []string{"/ui/"}
+		h := http.Header{
+			"date":       {time.Now().UTC().Format(http.TimeFormat)},
+			"connection": {"keep-alive"},
+			"location":   {"/ui/"},
+		}
 		return webapp.Response{Status: http.StatusMovedPermanently, Header: h}
+	case p == "/ui/favicon.ico" && get:
+		return a.favicon()
 	case strings.HasPrefix(p, "/ui/assets/") && get:
 		return a.asset(strings.TrimPrefix(p, "/ui/assets/"))
-	case (p == "/ui" || strings.HasPrefix(p, "/ui/")) && get:
+	case (p == "/ui" || strings.HasPrefix(p, "/ui/")) && get && !isStaticAssetExt(p):
 		return text(http.StatusOK, "text/html", a.index())
 	case isAPI && api == "configs" && get:
 		return jsonResponse(http.StatusOK, a.configs())
@@ -393,4 +398,13 @@ func jsonResponse(status int, v any) webapp.Response {
 		raw = []byte(`{"message":"Internal Server Error"}`)
 	}
 	return text(status, "application/json", string(raw))
+}
+
+func isStaticAssetExt(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".ico", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".js", ".mjs", ".css", ".map", ".woff", ".woff2", ".ttf":
+		return true
+	default:
+		return false
+	}
 }

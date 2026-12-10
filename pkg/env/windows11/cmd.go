@@ -286,6 +286,9 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	if s.vintageUnavailable(lower, rawName, stderr) {
 		return 1
 	}
+	if code, handled := s.dispatchHardwareDiag(lower, args[1:], stdout, stderr); handled {
+		return code
+	}
 
 	switch lower {
 	case "rem":
@@ -861,7 +864,21 @@ func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.W
 
 func (s *cmdSession) cmdSysteminfo(stdout io.Writer) int {
 	fl := s.env.flavor
+	hw := fl.hw()
 	boot := s.env.BootTime.Format("1/2/2006, 3:04:05 PM")
+	sockets := max(hw.Sockets, 1)
+	var cpuBlock strings.Builder
+	fmt.Fprintf(&cpuBlock, "%d Processor(s) Installed.\r\n", sockets)
+	for i := range sockets {
+		fmt.Fprintf(&cpuBlock, "                           [%02d]: %s\r\n", i+1, fl.CPUDesc)
+	}
+	totVirtMB := (hw.TotalRAMBytes + hw.PageFileBytes) / (1 << 20)
+	availVirtMB := (hw.AvailRAMBytes + hw.PageFileBytes) / (1 << 20)
+	inUseVirtMB := max(totVirtMB-availVirtMB, 0)
+	connName := "Ethernet"
+	if fl.UseXPApache {
+		connName = "Local Area Connection"
+	}
 	wprintf(stdout,
 		"\r\nHost Name:                 %s\r\n"+
 			"OS Name:                   %s\r\n"+
@@ -877,8 +894,7 @@ func (s *cmdSession) cmdSysteminfo(stdout io.Writer) int {
 			"System Manufacturer:       %s\r\n"+
 			"System Model:              %s\r\n"+
 			"System Type:               %s\r\n"+
-			"Processor(s):              1 Processor(s) Installed.\r\n"+
-			"                           [01]: %s\r\n"+
+			"Processor(s):              %s"+
 			"BIOS Version:              %s\r\n"+
 			"Windows Directory:         %s\r\n"+
 			"System Directory:          %s\\system32\r\n"+
@@ -888,12 +904,32 @@ func (s *cmdSession) cmdSysteminfo(stdout io.Writer) int {
 			"Time Zone:                 (UTC-08:00) Pacific Time (US & Canada)\r\n"+
 			"Total Physical Memory:     %s\r\n"+
 			"Available Physical Memory: %s\r\n"+
+			"Virtual Memory: Max Size:  %s MB\r\n"+
+			"Virtual Memory: Available: %s MB\r\n"+
+			"Virtual Memory: In Use:    %s MB\r\n"+
+			"Page File Location(s):     C:\\pagefile.sys\r\n"+
 			"Domain:                    %s\r\n"+
-			"Logon Server:              \\\\%s\r\n",
+			"Logon Server:              \\\\%s\r\n"+
+			"Network Card(s):           1 NIC(s) Installed.\r\n"+
+			"                           [01]: %s\r\n"+
+			"                                 Connection Name: %s\r\n"+
+			"                                 DHCP Enabled:    Yes\r\n"+
+			"                                 DHCP Server:     %s\r\n"+
+			"                                 IP address(es)\r\n"+
+			"                                 [01]: %s\r\n",
 		s.env.Config.Hostname, fl.OSName, fl.VersionMajorMinor, fl.BuildNumber, fl.ServicePack, fl.BuildNumber,
 		fl.OSConfig, fl.ProductID, fl.InstallDate, boot,
-		fl.Manufacturer, fl.Model, fl.SystemType, fl.CPUDesc, fl.BIOSVersion,
-		fl.WinDir, fl.WinDir, fl.TotalMemMB, fl.AvailMemMB, s.env.Config.Domain, s.env.Config.Hostname)
+		fl.Manufacturer, fl.Model, fl.SystemType, cpuBlock.String(), fl.BIOSVersion,
+		fl.WinDir, fl.WinDir, fl.TotalMemMB, fl.AvailMemMB,
+		formatCommas(totVirtMB), formatCommas(availVirtMB), formatCommas(inUseVirtMB),
+		s.env.Config.Domain, s.env.Config.Hostname,
+		fl.NICDesc, connName, s.env.Config.Gateway, s.env.Config.IPv4)
+	if fl.isModern() {
+		wprint(stdout, "Hyper-V Requirements:      VM Monitor Mode Extensions: Yes\r\n"+
+			"                           Virtualization Enabled In Firmware: Yes\r\n"+
+			"                           Second Level Address Translation: Yes\r\n"+
+			"                           Data Execution Prevention Available: Yes\r\n")
+	}
 	return 0
 }
 
@@ -1300,259 +1336,6 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 		wprint(stderr, "The command completed successfully.\r\n")
 		return 0
 	}
-}
-
-type wmicRow struct {
-	fields map[string]string
-}
-
-func renderWmicTable(stdout io.Writer, defaultCols []string, requested []string, rows []wmicRow) {
-	cols := defaultCols
-	if len(requested) > 0 {
-		cols = requested
-	}
-	headers := make([]string, len(cols))
-	widths := make([]int, len(cols))
-	vals := make([][]string, len(rows))
-	for c, col := range cols {
-		headers[c] = col
-		widths[c] = len(col)
-	}
-	for r, row := range rows {
-		vals[r] = make([]string, len(cols))
-		for c, col := range cols {
-			v := lookupWmicField(row.fields, col)
-			vals[r][c] = v
-			if len(v) > widths[c] {
-				widths[c] = len(v)
-			}
-		}
-	}
-	for c, hdr := range headers {
-		wprintf(stdout, "%-*s  ", widths[c], hdr)
-	}
-	wprint(stdout, "\r\n")
-	for _, rowVals := range vals {
-		for c, v := range rowVals {
-			wprintf(stdout, "%-*s  ", widths[c], v)
-		}
-		wprint(stdout, "\r\n")
-	}
-}
-
-func lookupWmicField(fields map[string]string, col string) string {
-	for k, v := range fields {
-		if strings.EqualFold(k, col) {
-			return v
-		}
-	}
-	return ""
-}
-
-func parseWmicGetCols(args []string) []string {
-	for i := range args {
-		if !strings.EqualFold(args[i], "get") {
-			continue
-		}
-		var cols []string
-		for _, tok := range args[i+1:] {
-			if strings.HasPrefix(tok, "/") {
-				continue
-			}
-			for part := range strings.SplitSeq(tok, ",") {
-				p := strings.TrimSpace(part)
-				if p != "" {
-					cols = append(cols, p)
-				}
-			}
-		}
-		return cols
-	}
-	return nil
-}
-
-func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
-	fl := s.env.flavor
-	joined := strings.ToLower(strings.Join(args, " "))
-	getCols := parseWmicGetCols(args)
-	switch {
-	case strings.Contains(joined, "videocontroller"):
-		wprintf(stdout, "Name                     \r\n%s  \r\n", fl.VideoController)
-	case strings.Contains(joined, "cpu") || strings.Contains(joined, "processor"):
-		wprintf(stdout, "Name                                   NumberOfCores  \r\n"+
-			"%-38s %-14d \r\n", fl.CPUName, fl.CPUCores)
-	case strings.Contains(joined, "operatingsystem") || strings.Contains(joined, " os") || joined == "os":
-		wprintf(stdout, "Caption                     Version         \r\n"+
-			"%-27s %s  \r\n", fl.OSName, fl.VersionFull)
-	case strings.Contains(joined, "netuse") || strings.Contains(joined, "mappedlogicaldisk"):
-		if dav, ok := s.webDAV(); ok {
-			wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
-				"Z:         %s  %s      OK      \r\n", dav.WinUNC, dav.User)
-		} else {
-			wprint(stdout, "No Instance(s) Available.\r\n")
-		}
-	case strings.Contains(joined, "diskdrive"):
-		partCount := "3"
-		if fl.PartitionStyle == "MBR" {
-			partCount = "1"
-		}
-		ifaceType := "SCSI"
-		if fl.DiskType == "SATA" {
-			ifaceType = "IDE"
-		}
-		rows := []wmicRow{
-			{fields: map[string]string{
-				"Caption":       fl.DiskModel,
-				"DeviceID":      `\\.\PHYSICALDRIVE0`,
-				"InterfaceType": ifaceType,
-				"MediaType":     "Fixed hard disk media",
-				"Model":         fl.DiskModel,
-				"Name":          `\\.\PHYSICALDRIVE0`,
-				"Partitions":    partCount,
-				"SerialNumber":  fl.DiskSerial,
-				"Size":          strconv.FormatInt(fl.DiskSizeBytes, 10),
-				"Status":        "OK",
-			}},
-		}
-		renderWmicTable(stdout,
-			[]string{"DeviceID", "InterfaceType", "Model", "Partitions", "Size", "Status"},
-			getCols, rows)
-	case strings.Contains(joined, "partition"):
-		recOff := cOffsetBytes + fl.CPartSizeBytes
-		rows := []wmicRow{
-			{fields: map[string]string{
-				"BootPartition":  "TRUE",
-				"Caption":        "Disk #0, Partition #0",
-				"DeviceID":       "Disk #0, Partition #0",
-				"DiskIndex":      "0",
-				"Index":          "0",
-				"Name":           "Disk #0, Partition #0",
-				"Size":           strconv.FormatInt(efiPartBytes, 10),
-				"StartingOffset": strconv.FormatInt(efiOffsetBytes, 10),
-				"Type":           "GPT: System",
-			}},
-			{fields: map[string]string{
-				"BootPartition":  "FALSE",
-				"Caption":        "Disk #0, Partition #1",
-				"DeviceID":       "Disk #0, Partition #1",
-				"DiskIndex":      "0",
-				"Index":          "1",
-				"Name":           "Disk #0, Partition #1",
-				"Size":           strconv.FormatInt(fl.CPartSizeBytes, 10),
-				"StartingOffset": strconv.FormatInt(cOffsetBytes, 10),
-				"Type":           "GPT: Basic Data",
-			}},
-			{fields: map[string]string{
-				"BootPartition":  "FALSE",
-				"Caption":        "Disk #0, Partition #2",
-				"DeviceID":       "Disk #0, Partition #2",
-				"DiskIndex":      "0",
-				"Index":          "2",
-				"Name":           "Disk #0, Partition #2",
-				"Size":           strconv.FormatInt(recPartBytes, 10),
-				"StartingOffset": strconv.FormatInt(recOff, 10),
-				"Type":           "GPT: Unknown",
-			}},
-		}
-		if fl.PartitionStyle == "MBR" {
-			rows = []wmicRow{
-				{fields: map[string]string{
-					"BootPartition":  "TRUE",
-					"Caption":        "Disk #0, Partition #0",
-					"DeviceID":       "Disk #0, Partition #0",
-					"DiskIndex":      "0",
-					"Index":          "0",
-					"Name":           "Disk #0, Partition #0",
-					"Size":           strconv.FormatInt(fl.CPartSizeBytes, 10),
-					"StartingOffset": "32256",
-					"Type":           "Installable File System",
-				}},
-			}
-		}
-		renderWmicTable(stdout,
-			[]string{"BootPartition", "DeviceID", "DiskIndex", "Index", "Size", "Type"},
-			getCols, rows)
-	case strings.Contains(joined, "volume"):
-		rows := []wmicRow{
-			{fields: map[string]string{
-				"Capacity":    strconv.FormatInt(fl.CPartSizeBytes, 10),
-				"Caption":     `C:\`,
-				"DeviceID":    fl.CVolumeGUID,
-				"DriveLetter": "C:",
-				"DriveType":   "3",
-				"FileSystem":  "NTFS",
-				"FreeSpace":   strconv.FormatInt(fl.CFreeBytes, 10),
-				"Label":       "",
-				"Name":        `C:\`,
-			}},
-		}
-		if fl.PartitionStyle == "GPT" {
-			rows = append(rows,
-				wmicRow{fields: map[string]string{
-					"Capacity":    strconv.FormatInt(efiPartBytes, 10),
-					"Caption":     efiVolumeGUID,
-					"DeviceID":    efiVolumeGUID,
-					"DriveLetter": "",
-					"DriveType":   "3",
-					"FileSystem":  "FAT32",
-					"FreeSpace":   strconv.FormatInt(efiFreeBytes, 10),
-					"Label":       "SYSTEM",
-					"Name":        efiVolumeGUID,
-				}},
-				wmicRow{fields: map[string]string{
-					"Capacity":    strconv.FormatInt(recPartBytes, 10),
-					"Caption":     recVolumeGUID,
-					"DeviceID":    recVolumeGUID,
-					"DriveLetter": "",
-					"DriveType":   "3",
-					"FileSystem":  "NTFS",
-					"FreeSpace":   strconv.FormatInt(recFreeBytes, 10),
-					"Label":       "Recovery",
-					"Name":        recVolumeGUID,
-				}},
-			)
-		}
-		renderWmicTable(stdout,
-			[]string{"Capacity", "DriveLetter", "FileSystem", "FreeSpace", "Label", "DeviceID"},
-			getCols, rows)
-	case strings.Contains(joined, "logicaldisk"):
-		rows := []wmicRow{
-			{fields: map[string]string{
-				"Caption":            "C:",
-				"Description":        "Local Fixed Disk",
-				"DeviceID":           "C:",
-				"DriveType":          "3",
-				"FileSystem":         "NTFS",
-				"FreeSpace":          strconv.FormatInt(fl.CFreeBytes, 10),
-				"Name":               "C:",
-				"ProviderName":       "",
-				"Size":               strconv.FormatInt(fl.CPartSizeBytes, 10),
-				"VolumeName":         "",
-				"VolumeSerialNumber": fl.VolSerialNoDash,
-			}},
-		}
-		if dav, ok := s.webDAV(); ok {
-			rows = append(rows, wmicRow{fields: map[string]string{
-				"Caption":            "Z:",
-				"Description":        "Network Connection",
-				"DeviceID":           "Z:",
-				"DriveType":          "4",
-				"FileSystem":         "WebClient",
-				"FreeSpace":          strconv.FormatInt(zFreeBytes, 10),
-				"Name":               "Z:",
-				"ProviderName":       dav.WinUNC,
-				"Size":               strconv.FormatInt(zTotalBytes, 10),
-				"VolumeName":         "DocVault Storage",
-				"VolumeSerialNumber": "7A2E9F04",
-			}})
-		}
-		renderWmicTable(stdout,
-			[]string{"DeviceID", "DriveType", "FileSystem", "FreeSpace", "ProviderName", "Size", "VolumeName"},
-			getCols, rows)
-	default:
-		wprintf(stdout, "Domain     Name            \r\n%s  %s  \r\n", s.env.Config.Domain, s.env.Config.Hostname)
-	}
-	return 0
 }
 
 func (s *cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {

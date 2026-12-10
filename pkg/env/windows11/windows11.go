@@ -192,6 +192,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	}
 	winHome := vfsToWin(home)
 	if fl.isVintageNT() {
+		hw := fl.hw()
 		pathParts := []string{fl.WinDir + `\system32`, fl.WinDir}
 		if fl.FSKind == "nt40" {
 			pathParts = append(pathParts, `C:\cygwin\bin`)
@@ -205,6 +206,9 @@ func (e *Env) InitialEnv(user string) map[string]string {
 			"OS":                     "Windows_NT",
 			"Path":                   strings.Join(pathParts, ";"),
 			"PROCESSOR_ARCHITECTURE": fl.ProcArch,
+			"PROCESSOR_IDENTIFIER":   fl.CPUDesc,
+			"PROCESSOR_LEVEL":        hw.ProcLevel,
+			"PROCESSOR_REVISION":     hw.ProcRevision,
 			"SystemDrive":            "C:",
 			"SystemRoot":             fl.WinDir,
 			"TEMP":                   `C:\Temp`,
@@ -231,6 +235,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	if fl.GPU != nil {
 		pathParts = append(pathParts, `C:\Program Files\NVIDIA Corporation\NVSMI`)
 	}
+	hw := fl.hw()
 	envMap := map[string]string{
 		"APPDATA":                winHome + `\` + fl.AppDataRel,
 		"COMPUTERNAME":           strings.ToUpper(e.Config.Hostname),
@@ -241,6 +246,9 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"OS":                     "Windows_NT",
 		"Path":                   strings.Join(pathParts, ";"),
 		"PROCESSOR_ARCHITECTURE": fl.ProcArch,
+		"PROCESSOR_IDENTIFIER":   fl.CPUDesc,
+		"PROCESSOR_LEVEL":        hw.ProcLevel,
+		"PROCESSOR_REVISION":     hw.ProcRevision,
 		"ProgramFiles":           `C:\Program Files`,
 		"SystemDrive":            "C:",
 		"SystemRoot":             fl.WinDir,

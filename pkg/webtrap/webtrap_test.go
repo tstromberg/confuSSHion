@@ -934,6 +934,26 @@ func TestRequestAuditRecordsIncludeDateAndEmptyBodyGET(t *testing.T) {
 	if !strings.Contains(records[0].ResponseHeaders, "Date: ") || !strings.Contains(records[0].ResponseHeaders, "Content-Length: ") {
 		t.Errorf("audited ResponseHeaders missing Date or Content-Length: %q", records[0].ResponseHeaders)
 	}
+
+	// Lowercase-header apps (such as Kestra/Micronaut) must not get a duplicate canonical Date header.
+	kReq := httptest.NewRequest(http.MethodGet, "/ui/", http.NoBody)
+	kReq.RemoteAddr = "198.51.100.32:41001"
+	kRec := httptest.NewRecorder()
+	srv.ServeHTTP(kRec, kReq)
+	if kRec.Code != http.StatusOK {
+		t.Fatalf("GET /ui/ => %d", kRec.Code)
+	}
+	records, err = st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil || len(records) < 2 {
+		t.Fatalf("ListUnsyncedRequestRecords: %d, %v", len(records), err)
+	}
+	kHdrs := records[1].ResponseHeaders
+	if strings.Count(strings.ToLower(kHdrs), "date: ") != 1 {
+		t.Errorf("Kestra audited ResponseHeaders had duplicate or missing date header:\n%s", kHdrs)
+	}
+	if !strings.Contains(kHdrs, "content-length: ") || strings.Contains(kHdrs, "Content-Length: ") {
+		t.Errorf("Kestra audited ResponseHeaders mixed Content-Length casing:\n%s", kHdrs)
+	}
 }
 
 type staticTransport func(*http.Request) (*http.Response, error)

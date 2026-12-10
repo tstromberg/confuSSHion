@@ -124,6 +124,13 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return resp
 	}
 
+	if r.Method == http.MethodConnect {
+		resp := a.errorPage(http.StatusMethodNotAllowed, "405.0", "Method Not Allowed",
+			"The page you are looking for cannot be displayed because an invalid method (HTTP verb) is being used.", r)
+		resp.Header["Allow"] = []string{"GET, HEAD, OPTIONS, TRACE"}
+		return resp
+	}
+
 	if r.Method == http.MethodOptions {
 		h := a.baseHeaders("text/html", false)
 		h["Allow"] = []string{"OPTIONS, TRACE, GET, HEAD, POST"}
@@ -363,7 +370,11 @@ func (a *App) errorPage(status int, subcode, title, detail string, r *http.Reque
 	lower := strings.ToLower(reqURL)
 	aspnet := strings.HasSuffix(lower, ".aspx") || strings.HasSuffix(lower, ".ashx") ||
 		strings.HasSuffix(lower, ".asmx") || strings.HasSuffix(lower, ".axd")
-	return a.htmlResp(status, body, aspnet)
+	return webapp.Response{
+		Status: status,
+		Body:   []byte(body),
+		Header: a.baseHeaders("text/html", aspnet),
+	}
 }
 
 func (a *App) defaultPage() string {

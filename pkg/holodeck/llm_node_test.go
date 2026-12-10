@@ -238,3 +238,40 @@ func TestSimulateJSCachingDetachedWarmupAndGlobals(t *testing.T) {
 		t.Errorf("win32 prompt missing uid=-1: %s", lastPrompt)
 	}
 }
+
+func TestJSGlobalsSurviveImplantDestroyAndNormalizeLargeTargetArrays(t *testing.T) {
+	h := &Holodeck{}
+	ip := "92.205.236.79"
+
+	// Implant script defines/calls .destroy(...) before assigning globalThis._sw = state.
+	// _sw must remain active after updateJSGlobals so follow-up polls do not return NOT_RUNNING.
+	implant := `if (globalThis._sw) globalThis._sw.destroy("replaced");
+const state = { total: 762, destroy(reason) { delete globalThis._sw; } };
+globalThis._sw = state;
+return JSON.stringify({ status: "IMPLANTED_OK", targets: state.total });`
+	h.updateJSGlobals(ip, implant)
+	active := h.activeJSGlobals(ip, `if (!globalThis._sw) return JSON.stringify({status:"NOT_RUNNING"});`)
+	if len(active) != 1 || active[0].name != "_sw" {
+		t.Fatalf("activeJSGlobals after implant with .destroy() = %+v, want [_sw]", active)
+	}
+
+	// Teardown script calls s.destroy(...) without assigning globalThis._sw -> removes _sw.
+	teardown := `if (globalThis._sw) { const s = globalThis._sw; s.destroy("burn_after_reading"); }`
+	h.updateJSGlobals(ip, teardown)
+	if after := h.activeJSGlobals(ip, `if (!globalThis._sw) return JSON.stringify({status:"NOT_RUNNING"});`); len(after) != 0 {
+		t.Fatalf("activeJSGlobals after teardown = %+v, want empty", after)
+	}
+
+	// Large targets = [...] arrays (> 8KB, with ']' inside JSON string values) must normalize to the same cache key.
+	entryA := `{"url":"http://198.51.100.1:3000","title":"[Admin] Panel A"},`
+	entryB := `{"url":"http://203.0.113.9:8080","title":"[Prod] Service B"},`
+	codeA := "const P = globalThis.process;\nconst targets = [" + strings.Repeat(entryA, 200) + "];\n" +
+		strings.Repeat("// filler\n", 100) + `return "CVE_IMPLANTED_OK:" + targets.length;`
+	codeB := "const P = globalThis.process;\nconst targets = [" + strings.Repeat(entryB, 220) + "];\n" +
+		strings.Repeat("// filler\n", 100) + `return "CVE_IMPLANTED_OK:" + targets.length;`
+	keyA := jsCacheKey("windows11", "win32", "SYSTEM", `C:\inetpub\portal`, codeA, nil)
+	keyB := jsCacheKey("windows11", "win32", "SYSTEM", `C:\inetpub\portal`, codeB, nil)
+	if keyA != keyB {
+		t.Errorf("large targets arrays produced different cache keys: %s != %s", keyA, keyB)
+	}
+}

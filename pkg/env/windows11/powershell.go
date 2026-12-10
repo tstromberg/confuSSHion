@@ -150,6 +150,9 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 	if code, handled := s.dispatchPSPersistence(cmd, args[1:], stdout, stderr); handled {
 		return code
 	}
+	if code, handled := s.dispatchPSHardware(stmt, cmd, args[1:], stdout); handled {
+		return code
+	}
 	switch cmd {
 	case "$psversiontable", "get-host":
 		wprintf(stdout, "\r\nName                           Value\r\n----                           -----\r\n"+
@@ -199,8 +202,6 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 		return 0
 	case "get-itemproperty", "gp":
 		return s.psGetItemProperty(args[1:], stdout)
-	case "get-ciminstance", "get-wmiobject", "gwmi":
-		return s.cmdWmic(args[1:], stdout)
 	case "invoke-webrequest", "iwr", "wget", "curl":
 		return s.psInvokeWebRequest(ctx, args[1:], stdout, stderr)
 	case "invoke-restmethod", "irm":
@@ -333,7 +334,11 @@ func (s *cmdSession) psGetItemProperty(args []string, stdout io.Writer) int {
 		}
 	}
 	if regPath != "" {
-		if entries := s.queryRegEntries(regPath, valName); len(entries) > 0 {
+		entries := s.queryRegEntries(regPath, valName)
+		if len(entries) == 0 {
+			entries = s.queryHardwareReg(regPath, valName)
+		}
+		if len(entries) > 0 {
 			wprint(stdout, "\r\n")
 			for _, e := range entries {
 				wprintf(stdout, "%-20s : %s\r\n", e.Value, e.Data)

@@ -42,6 +42,16 @@ func TestIISDefaultPagesAndHeaders(t *testing.T) {
 	if resp.Status != http.StatusNotFound || !strings.Contains(string(resp.Body), "404.8") {
 		t.Errorf("GET /web.config => %d %q", resp.Status, string(resp.Body))
 	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/html" {
+		t.Errorf("errorPage Content-Type = %q, want text/html (matching meta iso-8859-1)", ct)
+	}
+
+	// CONNECT proxy probes must be rejected with 405.0, never 200 OK welcome HTML.
+	connReq := httptest.NewRequest(http.MethodConnect, "http://mapi.a1net.online:443", http.NoBody)
+	connResp := app.Respond(connReq, nil, nil)
+	if connResp.Status != http.StatusMethodNotAllowed || !strings.Contains(string(connResp.Body), "405.0") || connResp.Header.Get("Allow") == "" {
+		t.Errorf("CONNECT => status=%d allow=%q body=%q", connResp.Status, connResp.Header.Get("Allow"), string(connResp.Body))
+	}
 
 	// OPTIONS, 403.14 directory browsing, ~1 shortname enumeration, and .axd stubs.
 	opt := app.Respond(httptest.NewRequest(http.MethodOptions, "/", http.NoBody), nil, nil)

@@ -299,44 +299,76 @@ var expectedSeedPaths = map[string][]string{
 		"/C/Users/Administrator/Desktop/TODO.txt",
 		"/C/Temp/blender_crash.txt",
 		"/C/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+		"/C/Users/mreed/Documents/Studio-Lighting-Notes.txt",
+		"/C/Windows/Logs/CBS/CBS.log",
+		"/C/Windows/Prefetch/BLENDER.EXE-7F3A19C2.pf",
 	},
 	"windows-xp": {
 		"/C/Documents and Settings/Administrator/Desktop/TODO.txt",
 		"/C/Documents and Settings/ops/Desktop/apache-notes.txt",
 		"/C/cygwin/etc/sshd_config.bak",
 		"/C/Temp/netcheck.log",
+		"/C/boot.ini",
+		"/C/Windows/WindowsUpdate.log",
+		"/C/Windows/KB958644.log",
+		"/C/Documents and Settings/Administrator/My Documents/XP-EOL-Exception-2014.pdf",
+		"/C/Documents and Settings/jcarter/My Documents/Timesheet-Q3-2015.xls",
 	},
 	"windows-server-2022": {
 		"/C/Users/Administrator/Downloads/npp.8.7.Installer.x64.exe",
 		"/C/Users/Administrator/Desktop/TODO.txt",
 		"/C/ProgramData/ssh/sshd_config.bak",
 		"/C/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+		"/C/Users/deploy/Documents/release-notes.txt",
+		"/C/Tools/Sysinternals/procexp64.exe",
+		"/C/Backups/backup.log",
 	},
 	"windows-server-2025": {
 		"/C/Users/Administrator/Downloads/npp.8.7.Installer.x64.exe",
 		"/C/Users/Administrator/Desktop/TODO.txt",
 		"/C/ProgramData/ssh/sshd_config.bak",
 		"/C/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+		"/C/Users/kpatel/Documents/cuda-12.8-notes.txt",
+		"/C/ProgramData/NVIDIA Corporation/NVSMI/nvml.log",
+		"/C/Scripts/Monitor-L40S.ps1",
 	},
 	"windows-311": {
 		"/C/DOCS/TODO.TXT",
 		"/C/AUTOEXEC.BAK",
 		"/C/TEMP/MEM.TXT",
+		"/C/IO.SYS",
+		"/C/DOS/HIMEM.SYS",
+		"/C/WINDOWS/PROGMAN.INI",
+		"/C/WP51/MEMO95.WP",
+		"/C/LOTUS123/BUDGET96.WK1",
+		"/C/DOCS/Y2KMEMO.TXT",
 	},
 	"windows-95": {
 		"/C/My Documents/TODO.TXT",
 		"/C/AUTOEXEC.BAK",
 		"/C/TEMP/scandisk.log",
+		"/C/SETUPLOG.TXT",
+		"/C/WINDOWS/SYSTEM.DAT",
+		"/C/My Documents/Y2K-Audit-1999.doc",
+		"/C/Downloads/winamp205.exe",
 	},
 	"windows-nt-351": {
 		"/C/users/default/TODO.txt",
 		"/C/TEMP/ntbackup.log",
 		"/C/WINNT35/system32/drivers/etc/hosts.bak",
+		"/C/boot.ini",
+		"/C/WINNT35/repair/setup.log",
+		"/C/WINNT35/system32/LogFiles/W3SVC/in970314.log",
+		"/C/SCRIPTS/tape_backup.cmd",
 	},
 	"windows-nt-40": {
 		"/C/WINNT/Profiles/Administrator/Personal/TODO.txt",
 		"/C/WINNT/Profiles/ops/Personal/sp6a-notes.txt",
 		"/C/TEMP/iis4-audit.log",
+		"/C/WINNT/iis4.log",
+		"/C/WINNT/Q246009.log",
+		"/C/WINNT/system32/LogFiles/W3SVC1/ex000102.log",
+		"/C/WINNT/Profiles/Administrator/Personal/Y2K-Signoff-2000.doc",
 	},
 	"haiku": {
 		"/boot/home/mail/in/Re__beta5_wifi_driver_notes",
@@ -901,5 +933,137 @@ func TestAstraAndRedStarRegionalAuthenticity(t *testing.T) {
 	}
 	if _, err := rFS.Stat("/root/.wget-hsts"); err == nil {
 		t.Errorf("redstar (Wget 1.12 / air-gapped) should not contain /root/.wget-hsts")
+	}
+}
+
+func TestWindowsAgeAndLivedInAuthenticity(t *testing.T) {
+	refNow := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
+
+	ageChecks := []struct {
+		name     string
+		build    func() (*windows11.Env, error)
+		oldPath  string
+		wantYear int
+		newPath  string
+	}{
+		{
+			name:     "windows-311",
+			build:    func() (*windows11.Env, error) { return windows11.NewWin311(nil, windows11.Config{}) },
+			oldPath:  "/C/DOS/COMMAND.COM",
+			wantYear: 1994,
+			newPath:  "/C/DOCS/TODO.TXT",
+		},
+		{
+			name:     "windows-95",
+			build:    func() (*windows11.Env, error) { return windows11.NewWin95(nil, windows11.Config{}) },
+			oldPath:  "/C/WINDOWS/EXPLORER.EXE",
+			wantYear: 1996,
+			newPath:  "/C/TEMP/scandisk.log",
+		},
+		{
+			name:     "windows-nt-351",
+			build:    func() (*windows11.Env, error) { return windows11.NewNT351(nil, windows11.Config{}) },
+			oldPath:  "/C/WINNT35/system32/cmd.exe",
+			wantYear: 1996,
+			newPath:  "/C/TEMP/ntbackup.log",
+		},
+		{
+			name:     "windows-nt-40",
+			build:    func() (*windows11.Env, error) { return windows11.NewNT40(nil, windows11.Config{}) },
+			oldPath:  "/C/WINNT/system32/cmd.exe",
+			wantYear: 1999,
+			newPath:  "/C/TEMP/iis4-audit.log",
+		},
+		{
+			name:     "windows-xp",
+			build:    func() (*windows11.Env, error) { return windows11.NewXP(nil, windows11.Config{}) },
+			oldPath:  "/C/Windows/System32/cmd.exe",
+			wantYear: 2008,
+			newPath:  "/C/Documents and Settings/ops/Desktop/apache-notes.txt",
+		},
+		{
+			name:     "windows-server-2022",
+			build:    func() (*windows11.Env, error) { return windows11.NewServer2022(nil, windows11.Config{}) },
+			oldPath:  "/C/Windows/System32/cmd.exe",
+			wantYear: 2023,
+			newPath:  "/C/Backups/backup.log",
+		},
+		{
+			name:     "windows-server-2025",
+			build:    func() (*windows11.Env, error) { return windows11.NewServer2025(nil, windows11.Config{}) },
+			oldPath:  "/C/Windows/System32/cmd.exe",
+			wantYear: 2025,
+			newPath:  "/C/ProgramData/NVIDIA Corporation/NVSMI/nvml.log",
+		},
+		{
+			name:     "windows11",
+			build:    func() (*windows11.Env, error) { return windows11.New(nil, windows11.Config{}) },
+			oldPath:  "/C/Windows/System32/cmd.exe",
+			wantYear: 2025,
+			newPath:  "/C/Temp/blender_crash.txt",
+		},
+	}
+
+	for _, tc := range ageChecks {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := tc.build()
+			if err != nil {
+				t.Fatalf("build %s: %v", tc.name, err)
+			}
+			base := SeedBaseAt(e.Info(), refNow)
+			fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+
+			oldSt, err := fsys.Stat(tc.oldPath)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", tc.oldPath, err)
+			}
+			if oldSt.MTime.Year() != tc.wantYear {
+				t.Errorf("%s %s MTime year = %d, want %d", tc.name, tc.oldPath, oldSt.MTime.Year(), tc.wantYear)
+			}
+
+			newSt, err := fsys.Stat(tc.newPath)
+			if err != nil {
+				t.Fatalf("Stat(%s): %v", tc.newPath, err)
+			}
+			if newSt.MTime.Year() != 2026 {
+				t.Errorf("%s %s MTime year = %d, want 2026 (active operational log)", tc.name, tc.newPath, newSt.MTime.Year())
+			}
+		})
+	}
+
+	// Ensure Windows personas do not get Unix-flavored boring docs (/var/tmp, journal/syslog).
+	for _, tc := range []struct {
+		name  string
+		build func() (*windows11.Env, error)
+		dir   string
+	}{
+		{"windows11", func() (*windows11.Env, error) { return windows11.New(nil, windows11.Config{}) }, "/C/Users/Administrator/Documents"},
+		{"windows-xp", func() (*windows11.Env, error) { return windows11.NewXP(nil, windows11.Config{}) }, "/C/Documents and Settings/Administrator/My Documents"},
+		{"windows-server-2022", func() (*windows11.Env, error) { return windows11.NewServer2022(nil, windows11.Config{}) }, "/C/Users/Administrator/Documents"},
+	} {
+		e, err := tc.build()
+		if err != nil {
+			t.Fatalf("build %s: %v", tc.name, err)
+		}
+		fsys := &vfs.FS{Base: SeedBaseAt(e.Info(), refNow), Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+		entries, err := fsys.ReadDir(tc.dir)
+		if err != nil {
+			t.Fatalf("ReadDir(%s): %v", tc.dir, err)
+		}
+		for _, name := range entries {
+			if !strings.HasSuffix(strings.ToLower(name), ".txt") {
+				continue
+			}
+			raw, rerr := fsys.ReadFile(tc.dir + "/" + name)
+			if rerr != nil {
+				continue
+			}
+			body := string(raw)
+			for _, bad := range []string{"/var/tmp", "journal/syslog", "openssl s_client"} {
+				if strings.Contains(body, bad) {
+					t.Errorf("%s %s/%s contains Unix anachronism %q", tc.name, tc.dir, name, bad)
+				}
+			}
+		}
 	}
 }

@@ -58,23 +58,28 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	now := e.BootTime
 	fl := e.flavor
+	osTime := fl.osFileTime(now)
 	putDir := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "Administrator", Group: "Administrators", MTime: now, Size: 0}
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "Administrator", Group: "Administrators", MTime: osTime, Size: 0}
 		}
 	}
 	putUserDir := func(p, owner, group string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o775, Owner: owner, Group: group, MTime: now, Size: 0}
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o775, Owner: owner, Group: group, MTime: osTime, Size: 0}
 		}
 	}
 	putFile := func(p, body string) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "Administrator", Group: "Administrators", MTime: osTime, Data: data, Size: int64(len(data))}
+	}
+	putNote := func(p, body string) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "Administrator", Group: "Administrators", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	putPE := func(p string) {
 		data := []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00")
-		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "Administrator", Group: "Administrators", MTime: now, Data: data, Size: int64(len(data))}
+		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "Administrator", Group: "Administrators", MTime: osTime, Data: data, Size: int64(len(data))}
 	}
 
 	dirs := []string{
@@ -176,9 +181,9 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		nodes["/C/ProgramData/ssh/administrators_authorized_keys"].Mode = 0o664
 	}
 
-	putFile(fl.userHome("Administrator")+"/"+fl.DocsDirName+"/notes.txt", fl.AdminNotes)
+	putNote(fl.userHome("Administrator")+"/"+fl.DocsDirName+"/notes.txt", fl.AdminNotes)
 	if fl.OpsNotesPath != "" && fl.OpsNotes != "" {
-		putFile(fl.OpsNotesPath, fl.OpsNotes)
+		putNote(fl.OpsNotesPath, fl.OpsNotes)
 	}
 
 	exes := []string{
@@ -206,6 +211,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/C/Windows/System32/fsutil.exe",
 		"/C/Windows/System32/diskpart.exe",
 		"/C/Windows/System32/mountvol.exe",
+		"/C/Windows/System32/dxdiag.exe",
+		"/C/Windows/System32/msinfo32.exe",
 		"/C/Windows/System32/Wbem/WMIC.exe",
 	}
 	if !fl.UseXPApache {
@@ -240,22 +247,27 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 	now := e.BootTime
 	fl := e.flavor
+	osTime := fl.osFileTime(now)
 	owner, group := "Administrator", "Administrators"
 	if fl.isDOS() {
 		owner, group = "user", "WORKGROUP"
 	}
 	putDir := func(p string) {
 		if _, ok := nodes[p]; !ok {
-			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: owner, Group: group, MTime: now, Size: 0}
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: owner, Group: group, MTime: osTime, Size: 0}
 		}
 	}
 	putFile := func(p, body string) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: osTime, Data: data, Size: int64(len(data))}
+	}
+	putNote := func(p, body string) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: now, Data: data, Size: int64(len(data))}
 	}
 	putPE := func(p string) {
 		data := []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00")
-		nodes[p] = &vfs.Node{Mode: 0o755, Owner: owner, Group: group, MTime: now, Data: data, Size: int64(len(data))}
+		nodes[p] = &vfs.Node{Mode: 0o755, Owner: owner, Group: group, MTime: osTime, Data: data, Size: int64(len(data))}
 	}
 
 	putDir("/")
@@ -287,9 +299,9 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 			"[TCPIP]\r\nIPAddress0="+e.Config.IPv4+"\r\nDefaultGateway0="+e.Config.Gateway+"\r\n")
 		putFile("/C/TRUMPET/TRUMPWSK.INI", "[Trumpet Winsock]\r\nip="+e.Config.IPv4+"\r\nnetmask=255.255.255.0\r\ngateway="+e.Config.Gateway+"\r\n")
 		putFile("/C/WINDOWS/HOSTS", hostsBody)
-		putFile("/C/DOCS/NOTES.TXT", fl.AdminNotes)
+		putNote("/C/DOCS/NOTES.TXT", fl.AdminNotes)
 		for _, exe := range []string{
-			"/C/DOS/COMMAND.COM", "/C/DOS/MEM.EXE", "/C/DOS/EDIT.COM", "/C/DOS/SMARTDRV.EXE",
+			"/C/DOS/COMMAND.COM", "/C/DOS/MEM.EXE", "/C/DOS/MSD.EXE", "/C/DOS/EDIT.COM", "/C/DOS/SMARTDRV.EXE",
 			"/C/WINDOWS/WIN.COM", "/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/NETSTAT.EXE",
 			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/WINDOWS/TELNETD.EXE",
 			"/C/WINDOWS/SSHD.EXE", "/C/WINDOWS/SYSTEM/WINSOCK.DLL", "/C/TRUMPET/TCPMAN.EXE",
@@ -310,11 +322,12 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 		putFile("/C/WINDOWS/WIN.INI", "[windows]\r\nload=\r\nrun=\r\n[Desktop]\r\nWallpaper=Clouds.bmp\r\n")
 		putFile("/C/WINDOWS/SYSTEM.INI", "[boot]\r\nshell=Explorer.exe\r\n[vcache]\r\n")
 		putFile("/C/WINDOWS/HOSTS", hostsBody)
-		putFile("/C/My Documents/notes.txt", fl.AdminNotes)
+		putNote("/C/My Documents/notes.txt", fl.AdminNotes)
 		putFile("/C/WINDOWS/Desktop/README.TXT", "Windows 95 OSR2 workstation. Do not turn off without Shut Down.\r\n")
 		putFile("/C/cygwin/etc/sshd_config", "Port 22\r\nProtocol 2\r\nPasswordAuthentication yes\r\n")
 		for _, exe := range []string{
 			"/C/WINDOWS/COMMAND.COM", "/C/WINDOWS/COMMAND/COMMAND.COM", "/C/WINDOWS/COMMAND/MEM.EXE",
+			"/C/WINDOWS/MSD.EXE", "/C/WINDOWS/SYSTEM/DXDIAG.EXE",
 			"/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/WINIPCFG.EXE", "/C/WINDOWS/NETSTAT.EXE",
 			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/cygwin/bin/sshd.exe",
 		} {
@@ -335,14 +348,14 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 			nodes[d].Mode = fs.ModeDir | 0o775
 		}
 		putFile("/C/WINNT35/system32/drivers/etc/hosts", hostsBody)
-		putFile("/C/users/default/notes.txt", fl.AdminNotes)
-		putFile(fl.OpsNotesPath, fl.OpsNotes)
+		putNote("/C/users/default/notes.txt", fl.AdminNotes)
+		putNote(fl.OpsNotesPath, fl.OpsNotes)
 		for _, exe := range []string{
 			"/C/WINNT35/system32/cmd.exe", "/C/WINNT35/system32/ipconfig.exe",
 			"/C/WINNT35/system32/netstat.exe", "/C/WINNT35/system32/route.exe",
 			"/C/WINNT35/system32/ping.exe", "/C/WINNT35/system32/net.exe",
 			"/C/WINNT35/system32/hostname.exe", "/C/WINNT35/system32/whoami.exe",
-			"/C/WINNT35/system32/tlist.exe", "/C/WINNT35/system32/srvinfo.exe",
+			"/C/WINNT35/system32/tlist.exe", "/C/WINNT35/system32/srvinfo.exe", "/C/WINNT35/system32/winmsd.exe",
 			"/C/WINNT35/system32/sc.exe", "/C/WINNT35/system32/reg.exe",
 			"/C/WINNT35/system32/at.exe", "/C/WINNT35/system32/findstr.exe",
 			"/C/WINNT35/system32/tlntsvr.exe", "/C/Program Files/F-Secure/SSH/sshd2.exe",
@@ -388,15 +401,15 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 			nodes[d].Mode = fs.ModeDir | 0o775
 		}
 		putFile("/C/WINNT/system32/drivers/etc/hosts", hostsBody)
-		putFile("/C/WINNT/Profiles/Administrator/Personal/notes.txt", fl.AdminNotes)
-		putFile(fl.OpsNotesPath, fl.OpsNotes)
+		putNote("/C/WINNT/Profiles/Administrator/Personal/notes.txt", fl.AdminNotes)
+		putNote(fl.OpsNotesPath, fl.OpsNotes)
 		putFile("/C/cygwin/etc/sshd_config", "Port 22\r\nProtocol 2\r\nPasswordAuthentication yes\r\n")
 		for _, exe := range []string{
 			"/C/WINNT/system32/cmd.exe", "/C/WINNT/system32/ipconfig.exe",
 			"/C/WINNT/system32/netstat.exe", "/C/WINNT/system32/route.exe",
 			"/C/WINNT/system32/ping.exe", "/C/WINNT/system32/net.exe",
 			"/C/WINNT/system32/hostname.exe", "/C/WINNT/system32/whoami.exe",
-			"/C/WINNT/system32/tlist.exe", "/C/WINNT/system32/srvinfo.exe",
+			"/C/WINNT/system32/tlist.exe", "/C/WINNT/system32/srvinfo.exe", "/C/WINNT/system32/winmsd.exe",
 			"/C/WINNT/system32/sc.exe", "/C/WINNT/system32/reg.exe",
 			"/C/WINNT/system32/at.exe", "/C/WINNT/system32/findstr.exe",
 			"/C/WINNT/system32/tlntsvr.exe", "/C/cygwin/bin/sshd.exe",

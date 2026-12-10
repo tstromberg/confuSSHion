@@ -75,6 +75,7 @@ func flavorWin311() *Flavor {
 		VolSerialHex:    "0x1E4A09F2",
 		VolSerialNoDash: "1E4A09F2",
 		VideoController: "Cirrus Logic GD5428 VGA",
+		HW:              hwWin311(),
 		LegacySSH:       true,
 		BootAgeHours:    42*24 + 5,
 		AdminNotes: "Windows for Workgroups 3.11 (Deskpro 4/66i):\r\n" +
@@ -168,6 +169,7 @@ func flavorWin95() *Flavor {
 		VolSerialHex:    "0x2F8419D7",
 		VolSerialNoDash: "2F8419D7",
 		VideoController: "S3 ViRGE/DX PCI (375/385)",
+		HW:              hwWin95(),
 		LegacySSH:       true,
 		BootAgeHours:    19*24 + 8,
 		AdminNotes: "Windows 95 OSR2 desktop (Gateway 2000 P5-166):\r\n" +
@@ -287,6 +289,7 @@ func flavorWinNT351() *Flavor {
 		VolSerialHex:    "0x351EA409",
 		VolSerialNoDash: "351EA409",
 		VideoController: "Cirrus Logic 5434 PCI",
+		HW:              hwWinNT351(),
 		LegacySSH:       true,
 		BootAgeHours:    210*24 + 4,
 		AdminNotes: "Windows NT Server 3.51 SP5 (Compaq ProLiant 1500):\r\n" +
@@ -369,6 +372,7 @@ func flavorWinNT40() *Flavor {
 		VolSerialHex:    "0x40A81381",
 		VolSerialNoDash: "40A81381",
 		VideoController: "ATI 3D Rage IIC PCI",
+		HW:              hwWinNT40(),
 		LegacySSH:       true,
 		BootAgeHours:    312*24 + 9,
 		AdminNotes: "Windows NT Server 4.0 SP6a (PowerEdge 2300):\r\n" +

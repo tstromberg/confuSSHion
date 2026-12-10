@@ -44,6 +44,16 @@ var (
 	magicPE   = []byte{'M', 'Z', 0x90, 0x00, 0x03, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff}
 	magicMSI  = []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00, 0x00, 0x00}
 	magicHPKG = []byte{'h', 'p', 'k', 'g', 0x00, 0x02, 0x00, 0x00}
+	magicPDF  = []byte{'%', 'P', 'D', 'F', '-', '1', '.', '4', '\n', '%', 0xe2, 0xe3, 0xcf, 0xd3, '\n'}
+	magicPNG  = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0x00, 0x00, 0x0d, 'I', 'H', 'D', 'R'}
+	magicBMP  = []byte{'B', 'M', 0x36, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00}
+	magicLNK  = []byte{0x4c, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00}
+	magicPF   = []byte{0x11, 0x00, 0x00, 0x00, 'S', 'C', 'C', 'A', 0x00, 0x00, 0x00, 0x00}
+	magicREGF = []byte{'r', 'e', 'g', 'f', 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00}
+	magicEVT  = []byte{0x30, 0x00, 0x00, 0x00, 'L', 'f', 'L', 'e', 0x01, 0x00, 0x00, 0x00}
+	magicEVTX = []byte{'E', 'l', 'f', 'F', 'i', 'l', 'e', 0x00, 0x00, 0x00, 0x00, 0x00}
+	magicWP   = []byte{0xff, 'W', 'P', 'C', 0x10, 0x00, 0x00, 0x00, 0x01, 0x0a, 0x02, 0x01}
+	magicWK1  = []byte{0x00, 0x00, 0x02, 0x00, 0x06, 0x04, 0x06, 0x00}
 )
 
 // SeedBase returns a derived vfs.Base for info populated with realistic,
@@ -248,6 +258,10 @@ func (s *seeder) hasSymlinkAncestor(p string) bool {
 }
 
 func (s *seeder) putFile(p, owner, group string, mode fs.FileMode, ep ageEpoch, content string) {
+	s.putFileAt(p, owner, group, mode, s.mtime(ep), content)
+}
+
+func (s *seeder) putFileAt(p, owner, group string, mode fs.FileMode, mtime time.Time, content string) {
 	cleaned := path.Clean(p)
 	if !path.IsAbs(cleaned) || cleaned == "/" || s.hasSymlinkAncestor(cleaned) {
 		return
@@ -257,13 +271,17 @@ func (s *seeder) putFile(p, owner, group string, mode fs.FileMode, ep ageEpoch, 
 		Mode:  mode,
 		Owner: owner,
 		Group: group,
-		MTime: s.mtime(ep),
+		MTime: mtime.UTC().Truncate(time.Second),
 		Data:  data,
 		Size:  int64(len(data)),
 	}
 }
 
 func (s *seeder) putSynthetic(p, owner, group string, mode fs.FileMode, ep ageEpoch, header []byte, minSz, maxSz int64) {
+	s.putSyntheticAt(p, owner, group, mode, s.mtime(ep), header, minSz, maxSz)
+}
+
+func (s *seeder) putSyntheticAt(p, owner, group string, mode fs.FileMode, mtime time.Time, header []byte, minSz, maxSz int64) {
 	cleaned := path.Clean(p)
 	if !path.IsAbs(cleaned) || cleaned == "/" || s.hasSymlinkAncestor(cleaned) {
 		return
@@ -276,10 +294,18 @@ func (s *seeder) putSynthetic(p, owner, group string, mode fs.FileMode, ep ageEp
 		Mode:   mode,
 		Owner:  owner,
 		Group:  group,
-		MTime:  s.mtime(ep),
+		MTime:  mtime.UTC().Truncate(time.Second),
 		Source: syntheticReader{header: header, size: sz, seed: s.seedHash ^ hashString64(cleaned)},
 		Size:   sz,
 	}
+}
+
+// eraTime returns a deterministic timestamp around the given historical date
+// (with ±12 hours of deterministic jitter) for vintage OS artifacts.
+func (s *seeder) eraTime(year int, month time.Month, day int) time.Time {
+	base := time.Date(year, month, day, 14, 0, 0, 0, time.UTC)
+	jitter := time.Duration(s.rng.IntN(12*3600)-6*3600) * time.Second
+	return base.Add(jitter).Truncate(time.Second)
 }
 
 func (s *seeder) putDir(p, owner, group string, mode fs.FileMode, ep ageEpoch) {

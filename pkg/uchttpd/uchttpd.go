@@ -24,6 +24,18 @@ func (a App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: 80}} }
 // Respond serves the NETSurveillance WEB login console and embedded CGI
 // endpoints commonly probed on HiSilicon DVR hardware.
 func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if r.Method == http.MethodConnect {
+		return webapp.Response{
+			Status: http.StatusMethodNotAllowed,
+			Body: []byte("<html><head><title>405 Method Not Allowed</title></head>\n" +
+				"<body><h1>405 Method Not Allowed</h1>\nMethod CONNECT is not allowed.\n</body></html>\n"),
+			Header: http.Header{
+				"Server":       {serverHeader},
+				"Content-Type": {"text/html; charset=utf-8"},
+				"Allow":        {"GET, POST, PUT"},
+			},
+		}
+	}
 	rawPath := r.URL.Path
 	if target, ok := traversalTarget(rawPath); ok {
 		webapp.RecordSubmission(r, run, "uchttpd-traversal", "root", target)

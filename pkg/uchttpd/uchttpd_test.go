@@ -138,4 +138,9 @@ func TestUcHttpdTraversalUsesVFSAndReturns404(t *testing.T) {
 	if len(ranCmds) != 0 {
 		t.Errorf("traversal probes invoked shell commands: %v", ranCmds)
 	}
+
+	connResp := app.Respond(httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody), nil, run)
+	if connResp.Status != http.StatusMethodNotAllowed || connResp.Header.Get("Server") != serverHeader {
+		t.Errorf("CONNECT => status=%d server=%q", connResp.Status, connResp.Header.Get("Server"))
+	}
 }

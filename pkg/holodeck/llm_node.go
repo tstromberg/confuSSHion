@@ -45,11 +45,11 @@ const llmJSGuidance = "Simulate the return value (String(o)) of Node.js Promise.
 	"For recon or LAN scans, synthesize realistic results consistent with this host's subnet and services."
 
 var (
-	jsNormSeedArrayRe = regexp.MustCompile(`(?:rawSeeds|seeds|targets)\s*=\s*\[[^\]]*\]`)
-	jsNormURLRe       = regexp.MustCompile(`https?://[^\s"'` + "`" + `,\]]+`)
-	jsNormSubnetRe    = regexp.MustCompile(`SUBNET:\d{1,3}\.\d{1,3}(?:\.\d{1,3})?`)
-	jsNormIPv4Re      = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
-	jsNormEpochRe     = regexp.MustCompile(`\b1[6-9]\d{8,11}\b`)
+	jsNormSeedDeclRe = regexp.MustCompile(`(?:rawSeeds|seeds|targets)\s*=\s*\[`)
+	jsNormURLRe      = regexp.MustCompile(`https?://[^\s"'` + "`" + `,\]]+`)
+	jsNormSubnetRe   = regexp.MustCompile(`SUBNET:\d{1,3}\.\d{1,3}(?:\.\d{1,3})?`)
+	jsNormIPv4Re     = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b`)
+	jsNormEpochRe    = regexp.MustCompile(`\b1[6-9]\d{8,11}\b`)
 
 	jsGlobalAssignRe  = regexp.MustCompile(`globalThis\.(_[A-Za-z0-9_]+)\s*=\s*[^=]`)
 	jsGlobalDeleteRe  = regexp.MustCompile(`delete\s+globalThis\.(_[A-Za-z0-9_]+)`)
@@ -292,10 +292,11 @@ func (h *Holodeck) updateJSGlobals(remoteIP, code string) {
 	assigned := extractJSGlobalMatches(jsGlobalAssignRe, code)
 	deleted := extractJSGlobalMatches(jsGlobalDeleteRe, code)
 	// Scripts that call s.destroy(...) on globalThis._sw or globalThis._cveSw
-	// tear down that global in memory.
+	// tear down that global in memory — unless the same script assigns a fresh
+	// instance (implants commonly destroy any prior state before assigning).
 	if jsGlobalDestroyRe.MatchString(code) {
 		for _, ref := range referencedJSGlobals(code) {
-			if ref == "_sw" || ref == "_cveSw" {
+			if (ref == "_sw" || ref == "_cveSw") && !slices.Contains(assigned, ref) {
 				deleted = append(deleted, ref)
 			}
 		}
@@ -316,13 +317,15 @@ func (h *Holodeck) updateJSGlobals(remoteIP, code string) {
 		m = make(map[string]time.Time)
 		h.jsGlobals[remoteIP] = m
 	}
+	for _, name := range deleted {
+		if !slices.Contains(assigned, name) {
+			delete(m, name)
+		}
+	}
 	for _, name := range assigned {
 		if isTrackedJSGlobal(name) {
 			m[name] = now
 		}
-	}
-	for _, name := range deleted {
-		delete(m, name)
 	}
 }
 
@@ -355,8 +358,9 @@ func extractJSGlobalMatches(re *regexp.Regexp, code string) []string {
 }
 
 func jsCacheKey(persona, platform, user, dir, code string, activeGlobals []jsActiveGlobal) string {
-	sample := extractJSForLLM(code, 8192)
-	norm := jsNormSeedArrayRe.ReplaceAllString(sample, "seeds=[]")
+	// Normalize large seed/target array literals before truncating so multi-KB
+	// target lists that span past the 40% head cut still share one cache key.
+	norm := extractJSForLLM(normalizeJSArrayLiterals(code), 8192)
 	norm = jsNormURLRe.ReplaceAllString(norm, "<URL>")
 	norm = jsNormSubnetRe.ReplaceAllString(norm, "SUBNET:<IP>")
 	norm = jsNormIPv4Re.ReplaceAllString(norm, "<IP>")
@@ -368,6 +372,64 @@ func jsCacheKey(persona, platform, user, dir, code string, activeGlobals []jsAct
 	sum := sha256.Sum256([]byte(persona + "\x00" + platform + "\x00" + user + "\x00" + dir + "\x00" +
 		strings.Join(gNames, ",") + "\x00" + norm))
 	return "js:v1:" + hex.EncodeToString(sum[:16])
+}
+
+// normalizeJSArrayLiterals replaces `rawSeeds=[...]`, `seeds=[...]`, and
+// `targets=[...]` array literals with `seeds=[]`, respecting nested brackets
+// and quoted strings so `]` inside titles or nested arrays does not break normalization.
+func normalizeJSArrayLiterals(code string) string {
+	locs := jsNormSeedDeclRe.FindAllStringIndex(code, -1)
+	if len(locs) == 0 {
+		return code
+	}
+	var b strings.Builder
+	b.Grow(len(code))
+	pos := 0
+	for _, loc := range locs {
+		if loc[0] < pos {
+			continue
+		}
+		end := findMatchingJSBracket(code, loc[1]-1)
+		if end < 0 {
+			continue
+		}
+		b.WriteString(code[pos:loc[0]])
+		b.WriteString("seeds=[]")
+		pos = end + 1
+	}
+	b.WriteString(code[pos:])
+	return b.String()
+}
+
+func findMatchingJSBracket(s string, openIdx int) int {
+	depth := 0
+	var quote byte
+	for i := openIdx; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		default:
+		}
+	}
+	return -1
 }
 
 func (h *Holodeck) bumpSessionLLMCalls(sid string) {

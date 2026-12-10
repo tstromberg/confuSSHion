@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -16,6 +17,7 @@ import (
 type Flavor struct {
 	GPU               *solaris11.GPUConfig
 	Telnet            *env.TelnetConfig
+	HW                *HardwareProfile
 	Name              string
 	OSDisplayName     string
 	OSName            string
@@ -152,6 +154,29 @@ func (f *Flavor) userHome(name string) string {
 	return f.UsersRoot + "/" + name
 }
 
+func (f *Flavor) osFileTime(fallback time.Time) time.Time {
+	switch f.Name {
+	case "windows-311":
+		return time.Date(1994, 5, 31, 6, 22, 0, 0, time.UTC)
+	case "windows-95":
+		return time.Date(1996, 8, 24, 11, 11, 0, 0, time.UTC)
+	case "windows-nt-351":
+		return time.Date(1996, 9, 19, 10, 15, 30, 0, time.UTC)
+	case "windows-nt-40":
+		return time.Date(1999, 10, 14, 12, 0, 0, 0, time.UTC)
+	case "windows-xp":
+		return time.Date(2008, 4, 14, 12, 0, 0, 0, time.UTC)
+	case "windows-server-2022":
+		return time.Date(2023, 8, 14, 14, 22, 0, 0, time.UTC)
+	case "windows-server-2025":
+		return time.Date(2025, 4, 22, 15, 15, 44, 0, time.UTC)
+	case "windows11":
+		return time.Date(2025, 9, 14, 11, 22, 18, 0, time.UTC)
+	default:
+		return fallback
+	}
+}
+
 func (f *Flavor) unrecognizedMsg(rawName string) string {
 	switch f.ShellStyle {
 	case "dos":
@@ -205,7 +230,7 @@ func flavorWin11() *Flavor {
 		ProcArch:          "AMD64",
 		SystemType:        "x64-based PC",
 		OSConfig:          "Standalone Workstation",
-		NumProcs:          "24",
+		NumProcs:          "32",
 		ProductID:         "00330-80000-00000-AA518",
 		InstallDate:       "9/14/2025, 11:22:18 AM",
 		Manufacturer:      "Micro-Star International Co., Ltd.",
@@ -249,13 +274,33 @@ func flavorWin11() *Flavor {
 		VolSerialNoDash:   volSerialNoDash,
 		CVolumeGUID:       cVolumeGUID,
 		VideoController:   "NVIDIA GeForce RTX 4090",
+		HW:                hwWin11(),
 		GPU: &solaris11.GPUConfig{
-			Name:          "NVIDIA GeForce RTX 4090",
-			PCIID:         "00000000:01:00.0",
-			DriverVersion: "552.22",
-			CUDAVersion:   "12.4",
-			MemoryMiB:     24576,
-			PowerCapW:     450,
+			Name:           "NVIDIA GeForce RTX 4090",
+			UUID:           "GPU-4e92a10c-7b31-4f82-9a14-8c2d5e6f4090",
+			PCIID:          "00000000:01:00.0",
+			PCIDeviceID:    "0x268410DE",
+			DriverVersion:  "552.22",
+			CUDAVersion:    "12.4",
+			Architecture:   "Ada Lovelace",
+			VBIOSVersion:   "95.02.3C.80.1A",
+			ComputeCap:     "8.9",
+			Serial:         "1420924081942",
+			PState:         "P8",
+			DriverModel:    "WDDM",
+			ECCMode:        "Off",
+			MemoryMiB:      24564,
+			PowerCapW:      450,
+			FanPct:         30,
+			IdleTempC:      36,
+			IdlePowerW:     22,
+			IdleMemUsedMiB: 642,
+			DisplayActive:  true,
+			HasFan:         true,
+			IdleProcesses: []solaris11.GPUProcess{
+				{PID: 1084, Name: `C:\Windows\System32\dwm.exe`, MemMiB: 312},
+				{PID: 4108, Name: `C:\Windows\explorer.exe`, MemMiB: 148},
+			},
 		},
 		HasPowerShell:   true,
 		HasCurl:         true,
@@ -330,7 +375,7 @@ func flavorWinXP() *Flavor {
 		Manufacturer:      "Dell Inc.",
 		Model:             "OptiPlex GX620",
 		CPUName:           "Intel(R) Pentium(R) 4 CPU 3.00GHz",
-		CPUCores:          2,
+		CPUCores:          1,
 		CPUDesc:           "x86 Family 15 Model 4 Stepping 3 GenuineIntel ~2992 Mhz",
 		BIOSVersion:       "Dell Inc. A11, 11/30/2006",
 		TotalMemMB:        "2,048 MB",
@@ -368,6 +413,7 @@ func flavorWinXP() *Flavor {
 		VolSerialNoDash:   "9C3AE412",
 		CVolumeGUID:       `\\?\Volume{4e19a802-11c4-11dd-9a14-806d6172696f}\`,
 		VideoController:   "Intel(R) 82945G Express Chipset Family",
+		HW:                hwWinXP(),
 		GPU:               nil,
 		HasPowerShell:     false,
 		HasCurl:           false,
@@ -432,7 +478,7 @@ func flavorServer2022() *Flavor {
 		Manufacturer:      "Dell Inc.",
 		Model:             "PowerEdge R650",
 		CPUName:           "Intel(R) Xeon(R) Silver 4314 CPU @ 2.40GHz",
-		CPUCores:          32,
+		CPUCores:          16,
 		CPUDesc:           "Intel64 Family 6 Model 106 Stepping 6 GenuineIntel ~2400 Mhz",
 		BIOSVersion:       "Dell Inc. 1.13.2, 01/19/2024",
 		TotalMemMB:        "65,536 MB",
@@ -470,6 +516,7 @@ func flavorServer2022() *Flavor {
 		VolSerialNoDash:   "72B490E1",
 		CVolumeGUID:       `\\?\Volume{3a91e420-8c1b-4d02-a817-5c2e9012ab01}\`,
 		VideoController:   "Matrox G200eW3 (WinDDM)",
+		HW:                hwServer2022(),
 		GPU:               nil,
 		HasPowerShell:     true,
 		HasCurl:           true,
@@ -543,7 +590,7 @@ func flavorServer2025() *Flavor {
 		Manufacturer:      "HPE",
 		Model:             "ProLiant DL380 Gen11",
 		CPUName:           "Intel(R) Xeon(R) Gold 6430",
-		CPUCores:          64,
+		CPUCores:          32,
 		CPUDesc:           "Intel64 Family 6 Model 143 Stepping 8 GenuineIntel ~2100 Mhz",
 		BIOSVersion:       "HPE U54, 02/11/2025",
 		TotalMemMB:        "131,072 MB",
@@ -581,13 +628,28 @@ func flavorServer2025() *Flavor {
 		VolSerialNoDash:   "E15C3A89",
 		CVolumeGUID:       `\\?\Volume{9f20c841-4b7d-4e11-b308-7a1d4402ef01}\`,
 		VideoController:   "NVIDIA L40S",
+		HW:                hwServer2025(),
 		GPU: &solaris11.GPUConfig{
-			Name:          "NVIDIA L40S",
-			PCIID:         "00000000:3B:00.0",
-			DriverVersion: "570.124.06",
-			CUDAVersion:   "12.8",
-			MemoryMiB:     46068,
-			PowerCapW:     350,
+			Name:           "NVIDIA L40S",
+			UUID:           "GPU-91b7c3e4-2d08-4a19-b532-7f4e1a0c4050",
+			PCIID:          "00000000:3B:00.0",
+			PCIDeviceID:    "0x26B510DE",
+			DriverVersion:  "570.124.06",
+			CUDAVersion:    "12.8",
+			Architecture:   "Ada Lovelace",
+			VBIOSVersion:   "95.02.5E.00.01",
+			ComputeCap:     "8.9",
+			Serial:         "1651825004192",
+			PState:         "P8",
+			DriverModel:    "TCC",
+			ECCMode:        "0",
+			MemoryMiB:      46068,
+			PowerCapW:      350,
+			IdleTempC:      38,
+			IdlePowerW:     34,
+			IdleMemUsedMiB: 28,
+			DisplayActive:  false,
+			HasFan:         false,
 		},
 		HasPowerShell:   true,
 		HasCurl:         true,

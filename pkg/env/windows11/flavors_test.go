@@ -92,6 +92,10 @@ func TestWindowsXPFlavor(t *testing.T) {
 	if infoResp.Status != http.StatusOK || !strings.Contains(string(infoResp.Body), "Windows XP Professional Service Pack 3") {
 		t.Errorf("GET /phpinfo.php => status=%d body=%q", infoResp.Status, infoResp.Body)
 	}
+	connResp := app.Respond(httptest.NewRequest(http.MethodConnect, "http://example.invalid:443", http.NoBody), nil, nil)
+	if connResp.Status != http.StatusMethodNotAllowed || connResp.Header.Get("Allow") == "" {
+		t.Errorf("CONNECT => status=%d allow=%q body=%q", connResp.Status, connResp.Header.Get("Allow"), connResp.Body)
+	}
 	// Drop a PHP webshell into htdocs and invoke it.
 	shellPath := webapp.VFSPath(xpApacheDocRoot + `\cmd.php`)
 	if err := fsys.WriteFile(shellPath, []byte(`<?php system($_GET['c']); ?>`), 0o644, false); err != nil {

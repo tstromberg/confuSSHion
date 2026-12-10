@@ -46,12 +46,21 @@ func summarizeResponse(r *http.Request, resp webapp.Response) responseAudit {
 		if hdrs == nil {
 			hdrs = make(http.Header)
 		}
-		if hdrs.Get("Date") == "" {
-			hdrs.Set("Date", time.Now().UTC().Format(http.TimeFormat))
+		lowerCase := allLowerHeaderKeys(hdrs)
+		if !hasHeaderCI(hdrs, "Date") {
+			key := "Date"
+			if lowerCase {
+				key = "date"
+			}
+			hdrs[key] = []string{time.Now().UTC().Format(http.TimeFormat)}
 		}
-		if !a.streamed && hdrs.Get("Content-Length") == "" &&
+		if !a.streamed && !hasHeaderCI(hdrs, "Content-Length") &&
 			a.status >= 200 && a.status != http.StatusNoContent && a.status != http.StatusNotModified {
-			hdrs.Set("Content-Length", strconv.Itoa(len(body)))
+			key := "Content-Length"
+			if lowerCase {
+				key = "content-length"
+			}
+			hdrs[key] = []string{strconv.Itoa(len(body))}
 		}
 		var head strings.Builder
 	fields:
@@ -74,4 +83,25 @@ func summarizeResponse(r *http.Request, resp webapp.Response) responseAudit {
 func (a responseAudit) transcript() string {
 	return fmt.Sprintf("status=%d body_bytes=%d streamed=%t\n%s\nbody=%q",
 		a.status, a.bodyBytes, a.streamed, a.headers, a.preview)
+}
+
+func hasHeaderCI(h http.Header, name string) bool {
+	for k, vals := range h {
+		if strings.EqualFold(k, name) && len(vals) > 0 && vals[0] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func allLowerHeaderKeys(h http.Header) bool {
+	if len(h) == 0 {
+		return false
+	}
+	for k := range h {
+		if k != strings.ToLower(k) {
+			return false
+		}
+	}
+	return true
 }

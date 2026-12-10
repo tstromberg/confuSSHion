@@ -35,6 +35,8 @@ type GPUConfig struct {
 	ComputeCap     string // e.g. "12.0", "8.9"
 	Serial         string // e.g. "1794725110078"
 	PState         string // e.g. "P1" (defaults to "P0")
+	DriverModel    string // Windows only: "WDDM" or "TCC" (replaces Linux Persistence-M column)
+	ECCMode        string // Optional override: e.g. "Off" (GeForce) or "0" (datacenter ECC)
 	MemoryMiB      int    // e.g. 97887
 	PowerCapW      int    // e.g. 500
 	FanPct         int    // >=0 shows "64%", <0 shows "N/A"
@@ -183,7 +185,11 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 		if cfg.Architecture != "" {
 			proc.Printf("    Product Architecture                  : %s\n", cfg.Architecture)
 		}
-		if cfg.PersistenceOn {
+		if cfg.DriverModel != "" {
+			proc.Printf("    Driver Model\n")
+			proc.Printf("        Current                           : %s\n", cfg.DriverModel)
+			proc.Printf("        Pending                           : %s\n", cfg.DriverModel)
+		} else if cfg.PersistenceOn {
 			proc.Printf("    Persistence Mode                      : Enabled\n")
 		} else {
 			proc.Printf("    Persistence Mode                      : Disabled\n")
@@ -214,9 +220,14 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	if len(displayName) > 27 {
 		displayName = displayName[:24] + "..."
 	}
-	persist := "Off"
+	modeHdr := "Persistence-M"
+	modeVal := "Off"
 	if cfg.PersistenceOn {
-		persist = "On "
+		modeVal = "On "
+	}
+	if cfg.DriverModel != "" {
+		modeHdr = "TCC/WDDM"
+		modeVal = cfg.DriverModel
 	}
 	dispA := "Off"
 	if cfg.DisplayActive {
@@ -230,6 +241,9 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	if isDriver600Plus {
 		eccVal = "Off"
 	}
+	if cfg.ECCMode != "" {
+		eccVal = cfg.ECCMode
+	}
 
 	proc.Printf("%s\n", time.Now().UTC().Format(time.ANSIC))
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
@@ -241,11 +255,11 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 			cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
 	}
 	proc.Printf("+-----------------------------------------+------------------------+----------------------+\n")
-	proc.Printf("| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n")
+	proc.Printf("| GPU  Name                 %13s | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n", modeHdr)
 	proc.Printf("| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n")
 	proc.Printf("|                                         |                        |               MIG M. |\n")
 	proc.Printf("|=========================================+========================+======================|\n")
-	proc.Printf("|   0  %-27s    %s |   %s %s |                  %3s |\n", displayName, persist, cfg.PCIID, dispA, eccVal)
+	proc.Printf("|   0  %-27s  %5s |   %s %s |                  %3s |\n", displayName, modeVal, cfg.PCIID, dispA, eccVal)
 	proc.Printf("| %3s   %2dC    %-2s            %3dW /  %3dW | %7dMiB / %6dMiB |    %3d%%      Default |\n",
 		fanStr, tempC, cfg.PState, powerW, cfg.PowerCapW, memUsed, cfg.MemoryMiB, utilPct)
 	proc.Printf("|                                         |                        |                  N/A |\n")

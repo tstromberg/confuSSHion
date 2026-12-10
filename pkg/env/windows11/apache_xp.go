@@ -170,6 +170,8 @@ func (a *apacheXPApp) Respond(r *http.Request, body []byte, run webapp.Runner) w
 			Body:   []byte(trace.String()),
 			Header: a.baseHeaders("message/http", false),
 		}
+	case http.MethodConnect:
+		return a.methodNotAllowed(r)
 	case http.MethodOptions:
 		h := a.baseHeaders("text/html; charset=ISO-8859-1", false)
 		h["Allow"] = []string{"GET,HEAD,POST,OPTIONS,TRACE"}
@@ -410,6 +412,27 @@ on this server.</p>
 </body></html>
 `, html.EscapeString(r.URL.Path), xpApacheHeader, html.EscapeString(host), html.EscapeString(port))
 	return a.htmlResp(http.StatusForbidden, body, false)
+}
+
+func (a *apacheXPApp) methodNotAllowed(r *http.Request) webapp.Response {
+	host, port := a.hostPort(r)
+	reqPath := r.URL.Path
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	body := fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
+<html><head>
+<title>405 Method Not Allowed</title>
+</head><body>
+<h1>Method Not Allowed</h1>
+<p>The requested method %s is not allowed for the URL %s.</p>
+<hr>
+<address>%s Server at %s Port %s</address>
+</body></html>
+`, html.EscapeString(r.Method), html.EscapeString(reqPath), xpApacheHeader, html.EscapeString(host), html.EscapeString(port))
+	resp := a.htmlResp(http.StatusMethodNotAllowed, body, false)
+	resp.Header["Allow"] = []string{"GET,HEAD,POST,OPTIONS,TRACE"}
+	return resp
 }
 
 func (a *apacheXPApp) notFound(r *http.Request) webapp.Response {

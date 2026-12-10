@@ -295,7 +295,11 @@ func (s *cmdSession) cmdRegQuery(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if key != "" {
-		if matches := s.queryRegEntries(key, valName); len(matches) > 0 {
+		matches := s.queryRegEntries(key, valName)
+		if len(matches) == 0 {
+			matches = s.queryHardwareReg(key, valName)
+		}
+		if len(matches) > 0 {
 			lastKey := ""
 			for _, m := range matches {
 				if !strings.EqualFold(m.Key, lastKey) {

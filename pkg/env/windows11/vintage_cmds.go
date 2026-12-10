@@ -111,6 +111,16 @@ func (s *cmdSession) cmdTlist(stdout io.Writer) int {
 
 func (s *cmdSession) cmdSrvinfo(stdout io.Writer) int {
 	fl := s.env.flavor
+	hw := fl.hw()
+	var cpuLines strings.Builder
+	sockets := max(hw.Sockets, 1)
+	for i := range sockets {
+		cpuLines.WriteString("CPU[")
+		cpuLines.WriteRune(rune('0' + i))
+		cpuLines.WriteString("]: ")
+		cpuLines.WriteString(fl.CPUDesc)
+		cpuLines.WriteString("\r\n")
+	}
 	wprintf(stdout, "Server Name: %s\r\n"+
 		"Security: Users\r\n"+
 		"NT Type: %s\r\n"+
@@ -118,14 +128,14 @@ func (s *cmdSession) cmdSrvinfo(stdout io.Writer) int {
 		"Domain: %s\r\n"+
 		"PDC: \\\\%s\r\n"+
 		"IP Address: %s\r\n"+
-		"CPU[0]: %s\r\n"+
+		"%s"+
 		"System Up Time: %d Days\r\n"+
 		"Drive: [FileSys] [ Size ]  [ Free ]  [ Used ]\r\n"+
 		"   C$   NTFS       %5d    %5d    %5d\r\n",
 		strings.ToUpper(s.env.Config.Hostname),
 		fl.OSName, fl.VersionMajorMinor, fl.BuildNumber, fl.ServicePack, fl.OSConfig,
 		strings.ToUpper(s.env.Config.Domain), strings.ToUpper(s.env.Config.Hostname),
-		s.env.Config.IPv4, fl.CPUDesc, fl.BootAgeHours/24,
+		s.env.Config.IPv4, cpuLines.String(), fl.BootAgeHours/24,
 		fl.CPartSizeBytes/(1<<20), fl.CFreeBytes/(1<<20), fl.cUsedBytes()/(1<<20))
 	return 0
 }

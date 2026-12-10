@@ -35,8 +35,18 @@ func TestRespond(t *testing.T) {
 		return a.Respond(httptest.NewRequest(method, target, strings.NewReader(body)), []byte(body), run)
 	}
 
-	if r := do(http.MethodGet, "/", ""); r.Status != http.StatusMovedPermanently || strings.Join(map[string][]string(r.Header)["location"], "") != "/ui/" {
+	if r := do(http.MethodGet, "/", ""); r.Status != http.StatusMovedPermanently ||
+		strings.Join(map[string][]string(r.Header)["location"], "") != "/ui/" ||
+		map[string][]string(r.Header)["content-type"] != nil {
 		t.Errorf("GET / = %d %v", r.Status, r.Header)
+	}
+	if r := do(http.MethodGet, "/ui/favicon.ico", ""); r.Status != http.StatusOK ||
+		strings.Join(map[string][]string(r.Header)["content-type"], "") != "image/x-icon" ||
+		strings.Contains(string(r.Body), "<html") {
+		t.Errorf("GET /ui/favicon.ico = %d %v", r.Status, r.Header)
+	}
+	if r := do(http.MethodGet, "/ui/missing.png", ""); r.Status != http.StatusNotFound {
+		t.Errorf("GET /ui/missing.png = %d, want 404", r.Status)
 	}
 	ui := do(http.MethodGet, "/ui/flows", "")
 	if ui.Status != http.StatusOK || !strings.Contains(string(ui.Body), "<title>Kestra</title>") {
