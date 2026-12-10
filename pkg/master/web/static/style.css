@@ -811,3 +811,427 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 /* Inferno: titlebar.b draws a white title on blue when focused; wm/sh's text
    widget is white. */
 [data-os-term="inferno"] { --tb: #0000ff; --bg: #fff; }
+
+/* ---------- part 3: /live retro screensaver (VT220 & Sun OPEN LOOK) ---------- */
+
+.live-head { margin-bottom: 14px; }
+.live-stage {
+  --lv-surround: transparent;
+  --lv-bezel: #ccc5b4;
+  --lv-bezel-hi: #efeae0;
+  --lv-bezel-lo: #9f9888;
+  --lv-bezel-fg: #544e42;
+  --lv-bg: #0e0904;
+  --lv-fg: #f3ad42;
+  --lv-bright: #ffe1a3;
+  --lv-dim: #9c6d29;
+  --lv-accent: #ffcf70;
+  --lv-alert: #ff8c42;
+  --lv-ok: #ffd478;
+  --lv-err: #d47b3a;
+  --lv-rule: rgba(243, 173, 66, 0.16);
+  --lv-glow: 0 0 6px rgba(243, 173, 66, 0.28);
+  --lv-scan: repeating-linear-gradient(0deg, transparent 0 2px, rgba(0, 0, 0, 0.16) 2px 3px);
+  --lv-vignette: inset 0 0 26px rgba(0, 0, 0, 0.72);
+  --lv-status-bg: #170f07;
+  --lv-led: #e0962a;
+  --lv-ff: "VT323", "IBM Plex Mono", ui-monospace, monospace;
+  --lv-fz: 18px;
+  --lv-lh: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.live-stage[data-live-theme="vt220-green"] {
+  --lv-bg: #040d07;
+  --lv-fg: #4de078;
+  --lv-bright: #c5ffd6;
+  --lv-dim: #2b8347;
+  --lv-accent: #8bf5aa;
+  --lv-alert: #ffe07d;
+  --lv-ok: #9dffb7;
+  --lv-err: #d8a64a;
+  --lv-rule: rgba(77, 224, 120, 0.16);
+  --lv-glow: 0 0 6px rgba(77, 224, 120, 0.26);
+  --lv-status-bg: #07160c;
+  --lv-led: #38b55c;
+}
+
+.live-stage[data-live-theme="openlook"] {
+  --lv-bezel: #c5c9cf;
+  --lv-bezel-hi: #eef0f3;
+  --lv-bezel-lo: #7b8088;
+  --lv-bezel-fg: #26292e;
+  --lv-bg: #f4f4ef;
+  --lv-fg: #1d2024;
+  --lv-bright: #000000;
+  --lv-dim: #666b73;
+  --lv-accent: #22543d;
+  --lv-alert: #9b2c2c;
+  --lv-ok: #1f5c41;
+  --lv-err: #8f3a1e;
+  --lv-rule: rgba(29, 32, 36, 0.14);
+  --lv-glow: none;
+  --lv-scan: none;
+  --lv-vignette: inset 1px 1px 0 #7b8088, inset -1px -1px 0 #eef0f3;
+  --lv-status-bg: #e2e5ea;
+  --lv-led: #4a6b82;
+  --lv-ff: "X11 Fixed 7x13", "IBM Plex Mono", ui-monospace, monospace;
+  --lv-fz: 13px;
+  --lv-lh: 20px;
+}
+
+/* Control bar */
+.live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  transition: opacity 0.35s ease;
+}
+.live-group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.live-btn {
+  appearance: none;
+  font: 400 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  padding: 4px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+.live-btn:hover { border-color: var(--ink); }
+.live-btn.is-active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+/* Monitor hardware bezel */
+.live-bezel {
+  display: flex;
+  flex-direction: column;
+  background: var(--lv-bezel);
+  padding: 12px 12px 6px;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 var(--lv-bezel-hi), inset 0 -3px 0 var(--lv-bezel-lo), 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.live-stage[data-live-theme="openlook"] .live-bezel {
+  padding: 5px;
+  border-radius: 2px;
+  border: 1px solid #4d5259;
+  box-shadow: inset 1px 1px 0 var(--lv-bezel-hi), inset -1px -1px 0 var(--lv-bezel-lo), 4px 4px 0 rgba(0, 0, 0, 0.22);
+}
+
+/* Sun OPEN LOOK titlebar (hidden in VT220 modes) */
+.ol-bar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 6px 4px;
+  font: 700 12px/1 Helvetica, Arial, sans-serif;
+  color: #16181c;
+  user-select: none;
+}
+.live-stage[data-live-theme="openlook"] .ol-bar { display: flex; }
+.ol-title { flex: 1; text-align: center; letter-spacing: 0.02em; }
+.ol-mark { display: inline-block; flex: none; }
+.ol-menu {
+  width: 14px; height: 14px; border-radius: 3px;
+  border: 1px solid #4d5259; background: #d8dce2;
+  box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #8a9099;
+  position: relative;
+}
+.ol-menu::after {
+  content: ""; position: absolute; left: 3px; top: 4px;
+  border-left: 3px solid transparent; border-right: 3px solid transparent; border-top: 4px solid #26292e;
+}
+.ol-pin {
+  width: 16px; height: 9px; border-radius: 99px;
+  border: 1px solid #4d5259; background: #e8ebef;
+  box-shadow: inset 1px 1px 0 #fff;
+}
+.ol-resize {
+  width: 11px; height: 11px;
+  border-right: 2px solid #4d5259; border-bottom: 2px solid #4d5259;
+}
+
+/* Recessed CRT glass & OPEN LOOK viewport */
+.live-glass {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--lv-bg);
+  overflow: hidden;
+  box-shadow: var(--lv-vignette);
+}
+.live-stage[data-live-theme="openlook"] .live-glass { border-radius: 0; }
+.live-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--lv-scan);
+  box-shadow: var(--lv-vignette);
+}
+
+.live-screen {
+  flex: 1;
+  min-width: 0;
+  height: 68vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--lv-bg);
+  color: var(--lv-fg);
+  font-family: var(--lv-ff);
+  font-size: var(--lv-fz);
+  line-height: var(--lv-lh);
+  text-shadow: var(--lv-glow);
+  scrollbar-width: thin;
+  scrollbar-color: var(--lv-dim) var(--lv-bg);
+}
+.live-stage[data-live-theme="openlook"] .live-screen { scrollbar-width: none; }
+.live-stage[data-live-theme="openlook"] .live-screen::-webkit-scrollbar { display: none; }
+
+/* Sun OPEN LOOK cable-and-elevator scrollbar */
+.ol-scroll {
+  display: none;
+  flex: none;
+  width: 18px;
+  background: #d5d9df;
+  border-left: 1px solid #7b8088;
+  position: relative;
+  z-index: 2;
+}
+.live-stage[data-live-theme="openlook"] .ol-scroll { display: block; }
+.ol-cable {
+  position: absolute; top: 8px; bottom: 8px; left: 50%; width: 2px;
+  margin-left: -1px; background: #6d727a;
+}
+.ol-elev {
+  position: absolute; bottom: 14px; left: 3px; right: 3px;
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 2px 1px;
+  background: #c5c9cf; border: 1px solid #4d5259; border-radius: 2px;
+  box-shadow: inset 1px 1px 0 #fff;
+}
+.ol-elev i { display: block; height: 7px; border-bottom: 1px solid #8c929c; }
+.ol-elev i:last-child { border-bottom: 0; }
+
+/* Telemetry rows */
+.lv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 1px 0;
+  border-bottom: 1px solid transparent;
+}
+.lv-row:hover { background: rgba(255, 255, 255, 0.035); }
+.live-stage[data-live-theme="openlook"] .lv-row:hover { background: rgba(0, 0, 0, 0.04); }
+.lv-row.is-hidden { display: none; }
+
+.lv-ts { flex: none; color: var(--lv-dim); font-variant-numeric: tabular-nums; }
+.lv-tag {
+  flex: none;
+  min-width: 7.4ch;
+  text-align: center;
+  border: 1px solid var(--lv-rule);
+  border-radius: 2px;
+  padding: 0 4px;
+  font-size: 0.88em;
+  line-height: 1.35;
+  letter-spacing: 0.04em;
+  color: var(--lv-accent);
+}
+.lv-row.lv-kind-login .lv-tag,
+.lv-row.lv-kind-file .lv-tag,
+.lv-row.lv-kind-canary .lv-tag {
+  border-color: var(--lv-alert);
+  color: var(--lv-alert);
+}
+.lv-row.lv-kind-reject .lv-tag { color: var(--lv-dim); }
+.lv-row.lv-kind-cmd .lv-tag,
+.lv-row.lv-kind-sql .lv-tag,
+.lv-row.lv-kind-styx .lv-tag { color: var(--lv-bright); border-color: var(--lv-dim); }
+.lv-row.lv-kind-sys .lv-tag { color: var(--lv-dim); border-style: dashed; }
+
+.lv-ip {
+  flex: none;
+  width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lv-fg);
+  text-decoration: none;
+}
+.lv-ip:hover { text-decoration: underline; color: var(--lv-bright); }
+.lv-host {
+  flex: none;
+  width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lv-dim);
+}
+.lv-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--lv-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.lv-row.lv-alert .lv-msg { color: var(--lv-bright); }
+.lv-row.lv-kind-reject .lv-msg { opacity: 0.78; }
+.lv-row.lv-kind-sys .lv-msg { color: var(--lv-dim); font-style: italic; }
+a.lv-msg:hover { text-decoration: underline; color: var(--lv-bright); }
+
+.live-jump {
+  position: absolute;
+  right: 24px;
+  bottom: 12px;
+  z-index: 3;
+  font: 400 12px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+  padding: 5px 10px;
+  border: 1px solid var(--lv-fg);
+  border-radius: 3px;
+  background: var(--lv-bg);
+  color: var(--lv-bright);
+  cursor: pointer;
+}
+
+/* Status line inside bezel */
+.live-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 5px 12px;
+  background: var(--lv-status-bg);
+  color: var(--lv-dim);
+  border-top: 1px solid var(--lv-rule);
+  border-radius: 0 0 8px 8px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+}
+.live-stage[data-live-theme="openlook"] .live-status {
+  border-radius: 0;
+  border-top: 1px solid #8a9099;
+  color: #3a3f47;
+}
+.live-st-left, .live-st-mid, .live-st-right { display: inline-flex; align-items: center; gap: 6px; }
+.live-sep { opacity: 0.45; }
+.live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lv-led);
+  box-shadow: 0 0 5px var(--lv-led);
+}
+.live-dot.is-paused { opacity: 0.4; box-shadow: none; }
+.live-dot.is-lost { background: #c53030; box-shadow: none; }
+
+/* DEC VT220 molded foot */
+.live-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 6px 2px;
+  font: 400 10px/1 Helvetica, Arial, sans-serif;
+  letter-spacing: 0.12em;
+  color: var(--lv-bezel-fg);
+  user-select: none;
+}
+.live-stage[data-live-theme="openlook"] .live-foot { display: none; }
+.live-badge-brand b {
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  background: #3d3930;
+  color: #e9e3d5;
+  padding: 2px 5px;
+  margin-right: 6px;
+}
+.live-keys-hint { opacity: 0.72; letter-spacing: 0.04em; }
+.live-led {
+  width: 8px; height: 4px; border-radius: 1px;
+  background: var(--lv-led);
+  box-shadow: 0 0 4px var(--lv-led);
+}
+
+/* Fullscreen / maximized screensaver mode */
+.live-stage.is-max,
+.live-stage:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100vw;
+  height: 100vh;
+  padding: 14px 18px 18px;
+  box-sizing: border-box;
+  background: #080502;
+}
+.live-stage[data-live-theme="vt220-green"].is-max,
+.live-stage[data-live-theme="vt220-green"]:fullscreen {
+  background: #020804;
+}
+.live-stage[data-live-theme="openlook"].is-max,
+.live-stage[data-live-theme="openlook"]:fullscreen {
+  background: #4e6980;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 0);
+  background-size: 4px 4px;
+}
+.live-stage.is-max .live-bezel,
+.live-stage:fullscreen .live-bezel {
+  flex: 1;
+  min-height: 0;
+}
+.live-stage.is-max .live-screen,
+.live-stage:fullscreen .live-screen {
+  height: auto;
+  flex: 1;
+}
+.live-stage.is-max .live-bar,
+.live-stage:fullscreen .live-bar {
+  background: rgba(16, 12, 8, 0.72);
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.live-stage[data-live-theme="openlook"].is-max .live-bar,
+.live-stage[data-live-theme="openlook"]:fullscreen .live-bar {
+  background: rgba(212, 216, 222, 0.92);
+}
+.live-stage.is-max .live-btn,
+.live-stage:fullscreen .live-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e4d8c4;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.live-stage.is-max .live-btn.is-active,
+.live-stage:fullscreen .live-btn.is-active {
+  background: #e4d8c4;
+  color: #111;
+  border-color: #e4d8c4;
+}
+.live-stage[data-live-theme="openlook"].is-max .live-btn,
+.live-stage[data-live-theme="openlook"]:fullscreen .live-btn {
+  background: #eef0f3;
+  color: #16181c;
+  border-color: #6d727a;
+}
+.live-stage[data-live-theme="openlook"].is-max .live-btn.is-active,
+.live-stage[data-live-theme="openlook"]:fullscreen .live-btn.is-active {
+  background: #26292e;
+  color: #fff;
+}
+.live-stage.is-idle .live-bar { opacity: 0.14; }
+.live-stage.is-idle .live-bar:hover { opacity: 0.96; }
+
+@media (max-width: 720px) {
+  .lv-host { display: none; }
+  .lv-ip { width: 13ch; }
+  .live-keys-hint { display: none; }
+}

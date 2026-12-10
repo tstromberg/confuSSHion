@@ -1,12 +1,15 @@
 package web
 
 import (
+	"encoding/json"
 	"sync"
+
+	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
 
 const (
 	maxHubClients   = 128
-	clientQueueSize = 32
+	clientQueueSize = 128
 )
 
 type liveHub struct {
@@ -47,4 +50,15 @@ func (h *liveHub) broadcast(line string) {
 		default:
 		}
 	}
+}
+
+func (h *liveHub) broadcastEvent(ev store.LiveEvent) {
+	if h == nil {
+		return
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	h.broadcast(string(raw))
 }

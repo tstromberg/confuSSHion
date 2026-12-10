@@ -150,7 +150,7 @@ func (rq *request) containerAction(id, op string) webapp.Response {
 // record records the request as an intrusion of the given kind.
 func (rq *request) record(method string) {
 	if rq.run != nil {
-		rq.run(method, "root", "")
+		rq.run(method, rq.a.daemonUser(), "")
 	}
 }
 
@@ -224,7 +224,7 @@ func (rq *request) create() webapp.Response {
 		a.mu.Unlock()
 		// Keep the command a client meant to run, though it never starts.
 		submitted, _ := json.Marshal(argv) //nolint:errcheck,errchkjson // argv contains only strings
-		webapp.RecordSubmission(rq.r, rq.run, "docker-create", "root", string(submitted))
+		webapp.RecordSubmission(rq.r, rq.run, "docker-create", a.daemonUser(), string(submitted))
 		return a.errorf(http.StatusNotFound, "No such image: %s", normalizeRef(cfg.Image))
 	}
 	if len(argv) == 0 {
@@ -232,14 +232,14 @@ func (rq *request) create() webapp.Response {
 	}
 	network := cmp.Or(cfg.HostConfig.NetworkMode, "default")
 	if network == "default" {
-		network = "bridge"
+		network = a.defaultNetwork()
 	}
 	c := &container{
 		created: now, done: make(chan struct{}), id: newID(), name: name, image: cfg.Image,
 		state: stateCreated, network: network, cfg: cfg, argv: argv, privileged: cfg.HostConfig.Privileged,
 	}
-	if network == "bridge" {
-		c.ip = bridgeIP(cl.nextIP)
+	if network == a.defaultNetwork() {
+		c.ip = a.bridgeIP(cl.nextIP)
 		cl.nextIP++
 	}
 	a.makeRoom(rq.key)
@@ -258,7 +258,7 @@ func (rq *request) create() webapp.Response {
 	klog.Infof("dockerapi: create from=%s id=%.12s name=%s image=%q privileged=%v network=%s pid=%q binds=%q argv=%q",
 		rq.key, c.id, name, cfg.Image, cfg.HostConfig.Privileged, network, cfg.HostConfig.PidMode, cfg.HostConfig.Binds, argv)
 	submitted, _ := json.Marshal(argv) //nolint:errcheck,errchkjson // argv contains only strings
-	webapp.RecordSubmission(rq.r, rq.run, "docker-create", "root", string(submitted))
+	webapp.RecordSubmission(rq.r, rq.run, "docker-create", a.daemonUser(), string(submitted))
 	return a.json(http.StatusCreated, map[string]any{"Id": c.id, "Warnings": []string{}})
 }
 
@@ -286,10 +286,10 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	case a.deviceError(c.cfg.HostConfig.DeviceRequests) != "":
 		// Without the NVIDIA container toolkit, dockerd refuses to start a
 		// container that asks for GPUs, and it stays created.
-		msg, cmd := a.deviceError(c.cfg.HostConfig.DeviceRequests), shellCommand(c.argv, c.cfg.Env)
+		msg, cmd := a.deviceError(c.cfg.HostConfig.DeviceRequests), shellCommandForOS(c.argv, c.cfg.Env, a.isWindows())
 		a.mu.Unlock()
 		klog.Infof("dockerapi: start from=%s id=%.12s refused: %s cmd=%q", rq.key, c.id, msg, cmd)
-		webapp.RecordSubmission(rq.r, rq.run, "docker-start", "root", cmd)
+		webapp.RecordSubmission(rq.r, rq.run, "docker-start", a.daemonUser(), cmd)
 		return a.errorf(http.StatusInternalServerError, "%s", msg)
 	case c.state == stateRunning && !restart:
 		a.mu.Unlock()
@@ -302,12 +302,12 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	default:
 	}
 	c.state, c.started, c.finished = stateRunning, now, time.Time{}
-	cmd := shellCommand(c.argv, c.cfg.Env)
+	cmd := shellCommandForOS(c.argv, c.cfg.Env, a.isWindows())
 	done := c.done
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: start from=%s id=%.12s image=%q cmd=%q", rq.key, c.id, c.image, cmd)
-	result := webapp.RunResult(rq.r, rq.run, "docker-start", "root", cmd)
+	result := webapp.RunResult(rq.r, rq.run, "docker-start", a.daemonUser(), cmd)
 
 	a.mu.Lock()
 	if c.done == done && c.state == stateRunning {
@@ -634,7 +634,7 @@ func (rq *request) execCreate(id string) webapp.Response {
 	a.mu.Unlock()
 	klog.Infof("dockerapi: exec create from=%s container=%.12s exec=%.12s argv=%q", rq.key, c.id, ex.id, []string(cfg.Cmd))
 	submitted, _ := json.Marshal(cfg.Cmd) //nolint:errcheck,errchkjson // argv contains only strings
-	webapp.RecordSubmission(rq.r, rq.run, "docker-exec-create", "root", string(submitted))
+	webapp.RecordSubmission(rq.r, rq.run, "docker-exec-create", a.daemonUser(), string(submitted))
 	return a.json(http.StatusCreated, map[string]string{"Id": ex.id})
 }
 
@@ -659,11 +659,11 @@ func (rq *request) execStart(id string) webapp.Response {
 	default:
 	}
 	ex.ran = true
-	cmd := shellCommand(ex.cfg.Cmd, ex.cfg.Env)
+	cmd := shellCommandForOS(ex.cfg.Cmd, ex.cfg.Env, a.isWindows())
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: exec start from=%s container=%.12s exec=%.12s detach=%v cmd=%q", rq.key, ex.containerID, id, opts.Detach, cmd)
-	result := webapp.RunResult(rq.r, rq.run, "docker-exec", "root", cmd)
+	result := webapp.RunResult(rq.r, rq.run, "docker-exec", a.daemonUser(), cmd)
 	code := result.ExitCode
 	a.mu.Lock()
 	ex.exitCode = &code
@@ -828,11 +828,14 @@ func splitRemote(ref string) (remote, tagOrDigest string) {
 // defaultCmd returns the default command of a well-known base image, given
 // its repository, or nil for an image whose command is unknown here.
 func defaultCmd(repo string) []string {
-	switch path.Base(repo) {
-	case "alpine", "busybox":
+	base := path.Base(repo)
+	switch {
+	case base == "alpine" || base == "busybox":
 		return []string{"/bin/sh"}
-	case "ubuntu", "debian", "centos", "fedora", "rockylinux", "almalinux":
+	case base == "ubuntu" || base == "debian" || base == "centos" || base == "fedora" || base == "rockylinux" || base == "almalinux":
 		return []string{"/bin/bash"}
+	case strings.Contains(base, "nanoserver") || strings.Contains(base, "servercore") || strings.Contains(base, "windows"):
+		return []string{"cmd.exe"}
 	default:
 		return nil
 	}
@@ -873,11 +876,12 @@ func (rq *request) hijackedStream(tty bool, stream func(w io.Writer)) webapp.Res
 
 // header returns the headers dockerd sets on every response.
 func (a *App) header(contentType string) http.Header {
+	osType := a.osType()
 	h := http.Header{
 		"Api-Version":         {a.Engine.APIVersion},
 		"Docker-Experimental": {"false"},
-		"Ostype":              {"linux"},
-		"Server":              {"Docker/" + a.Engine.Version + " (linux)"},
+		"Ostype":              {osType},
+		"Server":              {"Docker/" + a.Engine.Version + " (" + osType + ")"},
 	}
 	if contentType != "" {
 		h["Content-Type"] = []string{contentType}

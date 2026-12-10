@@ -89,26 +89,42 @@ type Container struct {
 
 // Install describes the Docker daemon a persona runs.
 type Install struct {
-	Started       time.Time // when dockerd started
-	Engine        Engine
-	Hostname      string
-	OS            string // PRETTY_NAME from os-release
-	OSVersion     string // VERSION_ID from os-release
-	Kernel        string // uname -r
-	Arch          string // uname -m
-	Dockerd       string // dockerd's path
-	Args          string // dockerd's command line, as ps shows it, opening the TCP port
-	ExecStart     string // the packaged docker.service's ExecStart command
-	Files         map[string]string
-	Security      []string // SecurityOptions, such as name=apparmor
-	Runtimes      []string // runtimes besides runc, such as nvidia
-	Images        []Image
-	Containers    []Container
-	MemTotal      int64 // bytes
-	NCPU          int
-	GID           int // the docker group's
-	PID           int // dockerd's
-	ContainerdPID int
+	Started        time.Time // when dockerd started
+	Engine         Engine
+	Hostname       string
+	OS             string // PRETTY_NAME from os-release (or Windows edition string)
+	OSVersion      string // VERSION_ID from os-release (or Windows build string)
+	OSType         string // "linux" (default) or "windows"
+	Kernel         string // uname -r (or Windows kernel version string)
+	Arch           string // uname -m (or "x86_64" on 64-bit Windows)
+	Dockerd        string // dockerd's path
+	CLIPath        string // docker CLI's path (defaults to /usr/bin/docker or C:\Program Files\Docker\docker.exe)
+	ContainerdBin  string // containerd's path (defaults to /usr/bin/containerd)
+	ShimBin        string // containerd-shim-runc-v2's path (defaults to /usr/bin/containerd-shim-runc-v2)
+	RuncBin        string // runc's path (defaults to /usr/bin/runc)
+	DaemonComm     string // dockerd's process name (defaults to "dockerd" or "dockerd.exe")
+	DaemonUser     string // daemon account (defaults to "root" or "SYSTEM")
+	Args           string // dockerd's command line, as ps shows it, opening the TCP port
+	ExecStart      string // the packaged docker.service's ExecStart command
+	StorageDriver  string // defaults to "overlay2" on Linux, "windowsfilter" on Windows
+	CgroupDriver   string // defaults to "systemd" on Linux, "" on Windows
+	CgroupVersion  string // defaults to "2" on Linux, "" on Windows
+	Isolation      string // "" on Linux, "process" or "hyperv" on Windows
+	RootDir        string // defaults to /var/lib/docker on Linux, C:\ProgramData\docker on Windows
+	DefaultNetwork string // defaults to "bridge" on Linux, "nat" on Windows
+	RunDir         string // defaults to /run on Linux
+	Files          map[string]string
+	Security       []string // SecurityOptions, such as name=apparmor
+	Runtimes       []string // runtimes besides runc, such as nvidia
+	Images         []Image
+	Containers     []Container
+	MemTotal       int64 // bytes
+	NCPU           int
+	GID            int // the docker group's
+	PID            int // dockerd's
+	ContainerdPID  int
+	NoSystemd      bool // omit systemd unit seeding (SysV, procd, DinD, Windows)
+	NoContainerd   bool // omit containerd/runc binaries and shim processes (Docker <1.11, Windows)
 }
 
 // App is one simulated Docker daemon.
@@ -124,36 +140,125 @@ func New(in *Install) *App {
 	return &App{Install: *in, clients: map[string]*client{}}
 }
 
+// osType returns the daemon's OS type: "linux" or "windows".
+func (a *App) osType() string { return cmp.Or(a.OSType, "linux") }
+
+func (a *App) isWindows() bool { return a.osType() == "windows" }
+
+func (a *App) storageDriver() string {
+	if a.StorageDriver != "" {
+		return a.StorageDriver
+	}
+	if a.isWindows() {
+		return "windowsfilter"
+	}
+	return "overlay2"
+}
+
+func (a *App) cgroupDriver() string {
+	if a.isWindows() {
+		return ""
+	}
+	return cmp.Or(a.CgroupDriver, "systemd")
+}
+
+func (a *App) cgroupVersion() string {
+	if a.isWindows() {
+		return ""
+	}
+	return cmp.Or(a.CgroupVersion, "2")
+}
+
+func (a *App) rootDir() string {
+	if a.RootDir != "" {
+		return a.RootDir
+	}
+	if a.isWindows() {
+		return `C:\ProgramData\docker`
+	}
+	return "/var/lib/docker"
+}
+
+func (a *App) defaultNetwork() string {
+	if a.DefaultNetwork != "" {
+		return a.DefaultNetwork
+	}
+	if a.isWindows() {
+		return "nat"
+	}
+	return "bridge"
+}
+
+func (a *App) daemonComm() string {
+	if a.DaemonComm != "" {
+		return a.DaemonComm
+	}
+	if a.isWindows() {
+		return "dockerd.exe"
+	}
+	return "dockerd"
+}
+
+func (a *App) daemonUser() string {
+	if a.DaemonUser != "" {
+		return a.DaemonUser
+	}
+	if a.isWindows() {
+		return "SYSTEM"
+	}
+	return "root"
+}
+
+func (a *App) cliPath() string {
+	if a.CLIPath != "" {
+		return a.CLIPath
+	}
+	if a.isWindows() {
+		return `C:\Program Files\Docker\docker.exe`
+	}
+	return "/usr/bin/docker"
+}
+
+func (a *App) containerdBin() string { return cmp.Or(a.ContainerdBin, "/usr/bin/containerd") }
+func (a *App) shimBin() string       { return cmp.Or(a.ShimBin, "/usr/bin/containerd-shim-runc-v2") }
+func (a *App) runcBin() string       { return cmp.Or(a.RuncBin, "/usr/bin/runc") }
+func (a *App) runDir() string        { return cmp.Or(a.RunDir, "/run") }
+
 // Sites returns the API's listener.
 func (a *App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: Port}} }
 
-// Daemons returns containerd, dockerd, and each container's shim and main
-// process. dockerd holds the API port.
+// Daemons returns containerd (when used), dockerd, and each container's shim
+// and main process. dockerd holds the API port.
 func (a *App) Daemons() []webapp.Daemon {
 	up := max(time.Since(a.Started), 0)
-	ds := []webapp.Daemon{
-		{
-			Started: a.Started.Add(-time.Second), User: "root", Comm: "containerd", Args: "/usr/bin/containerd",
+	user := a.daemonUser()
+	var ds []webapp.Daemon
+	if !a.NoContainerd {
+		ds = append(ds, webapp.Daemon{
+			Started: a.Started.Add(-time.Second), User: user, Comm: "containerd", Args: a.containerdBin(),
 			CPU: up / 2400, PID: a.ContainerdPID, PPID: 1, RSSKB: 58_240, VSZKB: 1_421_680,
-		},
-		{
-			Started: a.Started, User: "root", Comm: "dockerd", Args: a.Args, Ports: []int{Port},
-			CPU: up / 1500, PID: a.PID, PPID: 1, RSSKB: 98_420, VSZKB: 1_842_200,
-		},
+		})
 	}
+	ds = append(ds, webapp.Daemon{
+		Started: a.Started, User: user, Comm: a.daemonComm(), Args: a.Args, Ports: []int{Port},
+		CPU: up / 1500, PID: a.PID, PPID: 1, RSSKB: 98_420, VSZKB: 1_842_200,
+	})
 	for i := range a.Containers {
 		c := &a.Containers[i]
 		args := cmp.Or(c.Args, strings.Join(c.Cmd, " "))
-		ds = append(ds,
-			webapp.Daemon{
-				Started: c.Started, User: "root", Comm: "containerd-shim",
-				Args: "/usr/bin/containerd-shim-runc-v2 -namespace moby -id " + a.containerID(c.Name) + " -address /run/containerd/containerd.sock",
+		ppid := a.PID
+		if !a.NoContainerd {
+			ppid = c.ShimPID
+			ds = append(ds, webapp.Daemon{
+				Started: c.Started, User: user, Comm: "containerd-shim",
+				Args: a.shimBin() + " -namespace moby -id " + a.containerID(c.Name) + " -address " + a.runDir() + "/containerd/containerd.sock",
 				CPU:  max(time.Since(c.Started), 0) / 9000, PID: c.ShimPID, PPID: 1, RSSKB: 13_120, VSZKB: 1_238_480,
-			},
-			webapp.Daemon{
-				Started: c.Started, User: "root", Comm: c.Comm, Args: args,
-				CPU: max(time.Since(c.Started), 0) / 300, PID: c.PID, PPID: c.ShimPID, RSSKB: c.RSSKB, VSZKB: c.VSZKB,
 			})
+		}
+		ds = append(ds, webapp.Daemon{
+			Started: c.Started, User: user, Comm: c.Comm, Args: args,
+			CPU: max(time.Since(c.Started), 0) / 300, PID: c.PID, PPID: ppid, RSSKB: c.RSSKB, VSZKB: c.VSZKB,
+		})
 	}
 	return ds
 }
@@ -162,52 +267,96 @@ func (a *App) Daemons() []webapp.Daemon {
 // directory, and sockets into a persona's base tree, dated installed.
 // Files the persona already has are left alone.
 func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
+	if a.isWindows() {
+		a.seedWindows(nodes, installed)
+		return
+	}
 	f := webapp.Files{Nodes: nodes, Owner: "root", Group: "root", MTime: installed}
-	for _, bin := range []string{"/usr/bin/docker", a.Dockerd, "/usr/bin/containerd", "/usr/bin/containerd-shim-runc-v2", "/usr/bin/runc"} {
-		if !f.Exists(bin) {
+	bins := []string{a.cliPath(), a.Dockerd}
+	if !a.NoContainerd {
+		bins = append(bins, a.containerdBin(), a.shimBin(), a.runcBin())
+	}
+	for _, bin := range bins {
+		if bin != "" && !f.Exists(bin) {
 			f.Synthetic(bin, "root", "root", 0o755, webapp.MagicELF, 38_416_840)
 		}
 	}
-	const unit = "/usr/lib/systemd/system/docker.service"
-	envFile := ""
-	if _, ok := a.Files["/etc/default/docker"]; ok {
-		envFile = "EnvironmentFile=-/etc/default/docker\n" // Debian's packaging reads DOCKER_OPTS there
+	if !a.NoSystemd {
+		const unit = "/usr/lib/systemd/system/docker.service"
+		envFile := ""
+		if _, ok := a.Files["/etc/default/docker"]; ok {
+			envFile = "EnvironmentFile=-/etc/default/docker\n" // Debian's packaging reads DOCKER_OPTS there
+		}
+		if !f.Exists(unit) {
+			f.File(unit, "root", "root", 0o644, "[Unit]\nDescription=Docker Application Container Engine\n"+
+				"Documentation=https://docs.docker.com\n"+
+				"After=network-online.target nss-lookup.target docker.socket firewalld.service containerd.service time-set.target\n"+
+				"Wants=network-online.target containerd.service\nRequires=docker.socket\n\n"+
+				"[Service]\nType=notify\n"+envFile+"ExecStart="+a.ExecStart+"\nExecReload=/bin/kill -s HUP $MAINPID\n"+
+				"TimeoutStartSec=0\nRestartSec=2\nRestart=always\nStartLimitBurst=3\nStartLimitInterval=60s\n"+
+				"LimitNPROC=infinity\nLimitCORE=infinity\nTasksMax=infinity\nDelegate=yes\nKillMode=process\nOOMScoreAdjust=-500\n\n"+
+				"[Install]\nWantedBy=multi-user.target\n")
+		}
+		f.Link("/etc/systemd/system/multi-user.target.wants/docker.service", unit)
 	}
-	if !f.Exists(unit) {
-		f.File(unit, "root", "root", 0o644, "[Unit]\nDescription=Docker Application Container Engine\n"+
-			"Documentation=https://docs.docker.com\n"+
-			"After=network-online.target nss-lookup.target docker.socket firewalld.service containerd.service time-set.target\n"+
-			"Wants=network-online.target containerd.service\nRequires=docker.socket\n\n"+
-			"[Service]\nType=notify\n"+envFile+"ExecStart="+a.ExecStart+"\nExecReload=/bin/kill -s HUP $MAINPID\n"+
-			"TimeoutStartSec=0\nRestartSec=2\nRestart=always\nStartLimitBurst=3\nStartLimitInterval=60s\n"+
-			"LimitNPROC=infinity\nLimitCORE=infinity\nTasksMax=infinity\nDelegate=yes\nKillMode=process\nOOMScoreAdjust=-500\n\n"+
-			"[Install]\nWantedBy=multi-user.target\n")
-	}
-	f.Link("/etc/systemd/system/multi-user.target.wants/docker.service", unit)
 	for p, content := range a.Files {
-		f.File(p, "root", "root", 0o644, content)
+		mode := fs.FileMode(0o644)
+		if strings.HasPrefix(p, "/etc/init.d/") || strings.HasPrefix(p, "/etc/rc.d/init.d/") {
+			mode = 0o755
+		}
+		f.File(p, "root", "root", mode, content)
 	}
-	if g, ok := nodes["/etc/group"]; ok {
-		if text := env.ReadNodeText(g); !strings.HasPrefix(text, "docker:") && !strings.Contains(text, "\ndocker:") {
-			webapp.Replace(nodes, "/etc/group", env.MergeColonEntries(text, "", []string{"docker:x:" + strconv.Itoa(a.GID) + ":"}), installed)
+	if a.GID > 0 {
+		if g, ok := nodes["/etc/group"]; ok {
+			if text := env.ReadNodeText(g); !strings.HasPrefix(text, "docker:") && !strings.Contains(text, "\ndocker:") {
+				webapp.Replace(nodes, "/etc/group", env.MergeColonEntries(text, "", []string{"docker:x:" + strconv.Itoa(a.GID) + ":"}), installed)
+			}
 		}
 	}
 
+	root := a.rootDir()
 	f.Dir("/etc/docker", "root", "root", 0o755)
-	f.Dir("/var/lib/docker", "root", "root", 0o710)
-	for _, d := range []string{"buildkit", "containers", "image", "network", "overlay2", "plugins", "runtimes", "swarm", "tmp", "volumes"} {
-		f.Dir("/var/lib/docker/"+d, "root", "root", 0o710)
+	f.Dir(root, "root", "root", 0o710)
+	for _, d := range []string{"buildkit", "containers", "image", "network", a.storageDriver(), "plugins", "runtimes", "swarm", "tmp", "volumes"} {
+		f.Dir(root+"/"+d, "root", "root", 0o710)
 	}
-	f.File("/var/lib/docker/engine-id", "root", "root", 0o600, a.engineID()+"\n")
+	f.File(root+"/engine-id", "root", "root", 0o600, a.engineID()+"\n")
 	for i := range a.Containers {
-		f.Dir("/var/lib/docker/containers/"+a.containerID(a.Containers[i].Name), "root", "root", 0o710)
+		f.Dir(root+"/containers/"+a.containerID(a.Containers[i].Name), "root", "root", 0o710)
 	}
 
+	runDir := a.runDir()
 	run := webapp.Files{Nodes: nodes, Owner: "root", Group: "root", MTime: a.Started}
-	run.File("/run/docker.pid", "root", "root", 0o644, strconv.Itoa(a.PID))
-	run.Nodes["/run/docker.sock"] = &vfs.Node{Mode: fs.ModeSocket | 0o660, Owner: "root", Group: "docker", MTime: a.Started}
-	run.Dir("/run/containerd", "root", "root", 0o711)
-	run.Nodes["/run/containerd/containerd.sock"] = &vfs.Node{Mode: fs.ModeSocket | 0o660, Owner: "root", Group: "root", MTime: a.Started}
+	run.File(runDir+"/docker.pid", "root", "root", 0o644, strconv.Itoa(a.PID))
+	run.Nodes[runDir+"/docker.sock"] = &vfs.Node{Mode: fs.ModeSocket | 0o660, Owner: "root", Group: "docker", MTime: a.Started}
+	if !a.NoContainerd {
+		run.Dir(runDir+"/containerd", "root", "root", 0o711)
+		run.Nodes[runDir+"/containerd/containerd.sock"] = &vfs.Node{Mode: fs.ModeSocket | 0o660, Owner: "root", Group: "root", MTime: a.Started}
+	}
+}
+
+func (a *App) seedWindows(nodes map[string]*vfs.Node, installed time.Time) {
+	f := webapp.Files{Nodes: nodes, Owner: "SYSTEM", Group: "Administrators", MTime: installed}
+	for _, bin := range []string{a.cliPath(), a.Dockerd} {
+		if bin != "" {
+			vp := webapp.VFSPath(bin)
+			if !f.Exists(vp) {
+				f.Synthetic(vp, "SYSTEM", "Administrators", 0o755, webapp.MagicPE, 48_240_640)
+			}
+		}
+	}
+	root := webapp.VFSPath(a.rootDir())
+	f.Dir(root, "SYSTEM", "Administrators", 0o755)
+	for _, d := range []string{"config", "containers", "image", "network", "plugins", "swarm", "tmp", "volumes", a.storageDriver()} {
+		f.Dir(root+"/"+d, "SYSTEM", "Administrators", 0o755)
+	}
+	f.File(root+"/engine-id", "SYSTEM", "Administrators", 0o600, a.engineID()+"\r\n")
+	for i := range a.Containers {
+		f.Dir(root+"/containers/"+a.containerID(a.Containers[i].Name), "SYSTEM", "Administrators", 0o755)
+	}
+	for p, content := range a.Files {
+		f.File(webapp.VFSPath(p), "SYSTEM", "Administrators", 0o644, content)
+	}
 }
 
 // hash returns a hex digest stable for this host and label.

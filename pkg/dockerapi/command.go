@@ -74,9 +74,16 @@ var nsenterValueOpts = map[string]bool{"-t": true, "--target": true, "-S": true,
 // nsenter, which escapes to the host through a bind mount of / or the host's
 // PID namespace, is dropped.
 func shellCommand(argv, env []string) string {
+	return shellCommandForOS(argv, env, false)
+}
+
+func shellCommandForOS(argv, env []string, windows bool) string {
 	argv = stripEscapes(argv)
 	if len(argv) == 0 {
 		return ""
+	}
+	if windows {
+		return windowsShellCommand(argv, env)
 	}
 	var script string
 	switch base := path.Base(argv[0]); {
@@ -110,6 +117,50 @@ func shellCommand(argv, env []string) string {
 		}
 	}
 	return b.String() + script
+}
+
+func windowsShellCommand(argv, env []string) string {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(argv[0], `\`, "/")))
+	var script string
+	switch {
+	case base == "cmd" || base == "cmd.exe":
+		i := 1
+		for i < len(argv) && (strings.EqualFold(argv[i], "/s") || strings.EqualFold(argv[i], "/q") || strings.EqualFold(argv[i], "/d")) {
+			i++
+		}
+		if i+1 < len(argv) && (strings.EqualFold(argv[i], "/c") || strings.EqualFold(argv[i], "/k")) {
+			script = strings.Join(argv[i+1:], " ")
+		} else if len(argv) == 1 {
+			return ""
+		} else {
+			script = joinWinArgs(argv)
+		}
+	case isShell(base) && len(argv) >= 3 && isDashC(argv[1]):
+		script = argv[2]
+	case isShell(base) && len(argv) == 1:
+		return ""
+	default:
+		script = joinWinArgs(argv)
+	}
+	var b strings.Builder
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && isName(k) {
+			b.WriteString("set " + k + "=" + v + " && ")
+		}
+	}
+	return b.String() + script
+}
+
+func joinWinArgs(argv []string) string {
+	out := make([]string, len(argv))
+	for i, arg := range argv {
+		if arg == "" || strings.ContainsAny(arg, " \t") {
+			out[i] = `"` + strings.ReplaceAll(arg, `"`, `\"`) + `"`
+		} else {
+			out[i] = arg
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 // stripEscapes drops leading chroot NEWROOT and nsenter commands from argv.

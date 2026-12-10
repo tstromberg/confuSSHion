@@ -1,6 +1,7 @@
 package dockerapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -21,6 +22,56 @@ func (a *App) Command() shell.Command {
 	return a.cli
 }
 
+// cliIO abstracts shell.Proc so both POSIX shells and Windows cmd.exe/PowerShell
+// share the same Docker CLI logic.
+type cliIO struct {
+	stdout io.Writer
+	stderr io.Writer
+	runCmd func(ctx context.Context, cmd string, stdout, stderr io.Writer) int
+	mayUse func() bool
+}
+
+func (c *cliIO) printf(format string, args ...any) {
+	fmt.Fprintf(c.stdout, format, args...) //nolint:errcheck // shell output
+}
+
+func (c *cliIO) errorf(format string, args ...any) {
+	fmt.Fprintf(c.stderr, format+"\n", args...) //nolint:errcheck // shell output
+}
+
+// RunWindowsCLI executes docker.exe arguments from a Windows shell (cmd.exe or
+// PowerShell), translating LF line endings in CLI output to CRLF.
+func (a *App) RunWindowsCLI(
+	ctx context.Context, args []string, stdout, stderr io.Writer,
+	runCmd func(ctx context.Context, cmd string, stdout, stderr io.Writer) int,
+) int {
+	var outBuf, errBuf bytes.Buffer
+	ioCtx := &cliIO{
+		stdout: &outBuf,
+		stderr: &errBuf,
+		runCmd: func(rctx context.Context, cmd string, wOut, wErr io.Writer) int {
+			if runCmd == nil || cmd == "" {
+				return 0
+			}
+			return runCmd(rctx, cmd, wOut, wErr)
+		},
+		mayUse: func() bool { return true },
+	}
+	code := a.runCLI(ctx, ioCtx, args)
+	if outBuf.Len() > 0 {
+		_, _ = io.WriteString(stdout, toCRLF(outBuf.String())) //nolint:errcheck // shell output
+	}
+	if errBuf.Len() > 0 {
+		_, _ = io.WriteString(stderr, toCRLF(errBuf.String())) //nolint:errcheck // shell output
+	}
+	return code
+}
+
+func toCRLF(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
 // runValueOpts are docker run's options that take a separate value.
 var runValueOpts = map[string]bool{
 	"-v": true, "--volume": true, "-e": true, "--env": true, "--name": true, "--network": true, "--net": true,
@@ -33,11 +84,22 @@ var runValueOpts = map[string]bool{
 }
 
 func (a *App) cli(ctx context.Context, p *shell.Proc) int {
-	args := p.Args[1:]
+	ioCtx := &cliIO{
+		stdout: p.Stdout,
+		stderr: p.Stderr,
+		runCmd: func(rctx context.Context, cmd string, wOut, wErr io.Writer) int {
+			return subshell(rctx, p, cmd, wOut, wErr)
+		},
+		mayUse: func() bool { return mayConnect(p) },
+	}
+	return a.runCLI(ctx, ioCtx, p.Args[1:])
+}
+
+func (a *App) runCLI(ctx context.Context, p *cliIO, args []string) int {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		switch args[0] {
 		case "-v", "--version":
-			p.Printf("Docker version %s, build %s\n", a.Engine.Version, a.Engine.ClientCommit)
+			p.printf("Docker version %s, build %s\n", a.Engine.Version, a.Engine.ClientCommit)
 			return 0
 		case "-H", "--host", "-c", "--context", "-l", "--log-level", "--config":
 			args = args[1:]
@@ -48,7 +110,7 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 		}
 	}
 	if len(args) == 0 {
-		p.Printf("\nUsage:  docker [OPTIONS] COMMAND\n\nA self-sufficient runtime for containers\n\n" +
+		p.printf("\nUsage:  docker [OPTIONS] COMMAND\n\nA self-sufficient runtime for containers\n\n" +
 			"Common Commands:\n  run         Create and run a new container from an image\n" +
 			"  exec        Execute a command in a running container\n  ps          List containers\n" +
 			"  build       Build an image from a Dockerfile\n  pull        Download an image from a registry\n" +
@@ -59,7 +121,7 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 	sub, rest := args[0], args[1:]
 	if sub == "container" || sub == "image" {
 		if len(rest) == 0 {
-			p.Printf("\nUsage:  docker %s COMMAND\n", sub)
+			p.printf("\nUsage:  docker %s COMMAND\n", sub)
 			return 0
 		}
 		switch rest[0] {
@@ -69,7 +131,7 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 			sub, rest = rest[0], rest[1:]
 		}
 	}
-	if !mayConnect(p) {
+	if !p.mayUse() {
 		return a.denied(p, sub)
 	}
 	switch sub {
@@ -83,11 +145,11 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 		a.printImages(p, rest)
 	case "pull":
 		if len(rest) == 0 {
-			p.Errorf("\"docker pull\" requires exactly 1 argument.\nSee 'docker pull --help'.")
+			p.errorf("\"docker pull\" requires exactly 1 argument.\nSee 'docker pull --help'.")
 			return 1
 		}
-		if !a.printPull(p.Stdout, rest[len(rest)-1], true) {
-			p.Errorf("%s", a.noManifest())
+		if !a.printPull(p.stdout, rest[len(rest)-1], true) {
+			p.errorf("%s", a.noManifest())
 			return 1
 		}
 	case "run":
@@ -100,12 +162,12 @@ func (a *App) cli(ctx context.Context, p *shell.Proc) int {
 		if sub != "logs" && sub != "top" && sub != "stats" {
 			for _, arg := range rest {
 				if !strings.HasPrefix(arg, "-") {
-					p.Printf("%s\n", arg)
+					p.printf("%s\n", arg)
 				}
 			}
 		}
 	default:
-		p.Errorf("docker: '%s' is not a docker command.\nSee 'docker --help'", sub)
+		p.errorf("docker: '%s' is not a docker command.\nSee 'docker --help'", sub)
 		return 1
 	}
 	return 0
@@ -132,7 +194,7 @@ func mayConnect(p *shell.Proc) bool {
 }
 
 // denied reports that the socket refused the caller, as the client does.
-func (a *App) denied(p *shell.Proc, sub string) int {
+func (a *App) denied(p *cliIO, sub string) int {
 	const sock = "permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: "
 	const dial = ": dial unix /var/run/docker.sock: connect: permission denied"
 	base := "http://%2Fvar%2Frun%2Fdocker.sock/v" + a.Engine.APIVersion + "/" //nolint:revive // the client's URL for a Unix socket
@@ -143,11 +205,11 @@ func (a *App) denied(p *shell.Proc, sub string) int {
 		}[sub]
 		if sub == "version" {
 			a.printClientVersion(p)
-			p.Printf("\n")
+			p.printf("\n")
 		}
-		p.Errorf("%sGet %q%s", sock, base+endpoint, dial)
+		p.errorf("%sGet %q%s", sock, base+endpoint, dial)
 	default:
-		p.Errorf("docker: %sHead %q%s.\nSee 'docker %s --help'.", sock, "http://%2Fvar%2Frun%2Fdocker.sock/_ping", dial, sub) //nolint:revive // see above
+		p.errorf("docker: %sHead %q%s.\nSee 'docker %s --help'.", sock, "http://%2Fvar%2Frun%2Fdocker.sock/_ping", dial, sub) //nolint:revive // see above
 	}
 	return 1
 }
@@ -155,61 +217,89 @@ func (a *App) denied(p *shell.Proc, sub string) int {
 // builtTime formats the build time as docker version shows it.
 func (a *App) builtTime() string { return a.Engine.BuildTime.UTC().Format("Mon Jan _2 15:04:05 2006") }
 
-func (a *App) printClientVersion(p *shell.Proc) {
+func (a *App) printClientVersion(p *cliIO) {
 	e := a.Engine
-	p.Printf("%s\n", strings.TrimRight("Client: "+e.Platform, " "))
-	p.Printf(" Version:           %s\n API version:       %s\n Go version:        %s\n Git commit:        %s\n"+
-		" Built:             %s\n OS/Arch:           linux/%s\n Context:           default\n",
-		e.Version, e.APIVersion, e.GoVersion, e.ClientCommit, a.builtTime(), goArch(a.Arch))
+	p.printf("%s\n", strings.TrimRight("Client: "+e.Platform, " "))
+	p.printf(" Version:           %s\n API version:       %s\n Go version:        %s\n Git commit:        %s\n"+
+		" Built:             %s\n OS/Arch:           %s/%s\n Context:           default\n",
+		e.Version, e.APIVersion, e.GoVersion, e.ClientCommit, a.builtTime(), a.osType(), goArch(a.Arch))
 }
 
-func (a *App) printVersion(p *shell.Proc) {
+func (a *App) printVersion(p *cliIO) {
 	e := a.Engine
 	a.printClientVersion(p)
-	p.Printf("\n%s\n", strings.TrimRight("Server: "+e.Platform, " "))
-	p.Printf(" Engine:\n  Version:          %s\n  API version:      %s (minimum version %s)\n  Go version:       %s\n"+
-		"  Git commit:       %s\n  Built:            %s\n  OS/Arch:          linux/%s\n  Experimental:     false\n",
-		e.Version, e.APIVersion, e.MinAPIVersion, e.GoVersion, e.GitCommit, a.builtTime(), goArch(a.Arch))
-	p.Printf(" containerd:\n  Version:          %s\n  GitCommit:        %s\n runc:\n  Version:          %s\n  GitCommit:        %s\n"+
-		" docker-init:\n  Version:          %s\n  GitCommit:        %s\n",
-		e.Containerd, e.ContainerdCommit, e.Runc, e.RuncCommit, e.Init, e.InitCommit)
+	p.printf("\n%s\n", strings.TrimRight("Server: "+e.Platform, " "))
+	p.printf(" Engine:\n  Version:          %s\n  API version:      %s (minimum version %s)\n  Go version:       %s\n"+
+		"  Git commit:       %s\n  Built:            %s\n  OS/Arch:          %s/%s\n  Experimental:     false\n",
+		e.Version, e.APIVersion, e.MinAPIVersion, e.GoVersion, e.GitCommit, a.builtTime(), a.osType(), goArch(a.Arch))
+	if e.Containerd != "" {
+		p.printf(" containerd:\n  Version:          %s\n  GitCommit:        %s\n", e.Containerd, e.ContainerdCommit)
+	}
+	if e.Runc != "" {
+		p.printf(" runc:\n  Version:          %s\n  GitCommit:        %s\n", e.Runc, e.RuncCommit)
+	}
+	if e.Init != "" {
+		p.printf(" docker-init:\n  Version:          %s\n  GitCommit:        %s\n", e.Init, e.InitCommit)
+	}
 }
 
-func (a *App) printInfo(p *shell.Proc) {
+func (a *App) printInfo(p *cliIO) {
 	e := a.Engine
 	running, stopped, images := a.counts("")
-	p.Printf("%s\n Version:    %s\n Context:    default\n Debug Mode: false\n", strings.TrimRight("Client: "+e.Platform, " "), e.Version)
+	p.printf("%s\n Version:    %s\n Context:    default\n Debug Mode: false\n", strings.TrimRight("Client: "+e.Platform, " "), e.Version)
 	if e.Buildx != "" || e.Compose != "" {
-		p.Printf(" Plugins:\n")
+		p.printf(" Plugins:\n")
 		if e.Buildx != "" {
-			p.Printf("  buildx: Docker Buildx (Docker Inc.)\n    Version:  %s\n"+
+			p.printf("  buildx: Docker Buildx (Docker Inc.)\n    Version:  %s\n"+
 				"    Path:     /usr/libexec/docker/cli-plugins/docker-buildx\n", e.Buildx)
 		}
 		if e.Compose != "" {
-			p.Printf("  compose: Docker Compose (Docker Inc.)\n    Version:  %s\n"+
+			p.printf("  compose: Docker Compose (Docker Inc.)\n    Version:  %s\n"+
 				"    Path:     /usr/libexec/docker/cli-plugins/docker-compose\n", e.Compose)
 		}
 	}
-	runtimes := slices.Sorted(slices.Values(append([]string{"io.containerd.runc.v2", "runc"}, a.Runtimes...)))
-	p.Printf("\nServer:\n Containers: %d\n  Running: %d\n  Paused: 0\n  Stopped: %d\n Images: %d\n Server Version: %s\n"+
-		" Storage Driver: overlay2\n  Backing Filesystem: extfs\n  Supports d_type: true\n  Using metacopy: false\n"+
-		"  Native Overlay Diff: true\n  userxattr: false\n Logging Driver: json-file\n Cgroup Driver: systemd\n Cgroup Version: 2\n"+
-		" Plugins:\n  Volume: local\n  Network: bridge host ipvlan macvlan null overlay\n"+
-		"  Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog\n Swarm: inactive\n Runtimes: %s\n"+
-		" Default Runtime: runc\n Init Binary: docker-init\n containerd version: %s\n runc version: %s\n init version: %s\n"+
-		" Security Options:\n",
-		running+stopped, running, stopped, images, e.Version, strings.Join(runtimes, " "), e.ContainerdCommit, e.RuncCommit, e.InitCommit)
-	for _, opt := range a.Security {
-		name, profile, _ := strings.Cut(strings.TrimPrefix(opt, "name="), ",profile=")
-		p.Printf("  %s\n", name)
-		if profile != "" {
-			p.Printf("   Profile: %s\n", profile)
+	p.printf("\nServer:\n Containers: %d\n  Running: %d\n  Paused: 0\n  Stopped: %d\n Images: %d\n Server Version: %s\n"+
+		" Storage Driver: %s\n",
+		running+stopped, running, stopped, images, e.Version, a.storageDriver())
+	for _, row := range a.driverStatus() {
+		if row[1] == "" {
+			p.printf("  %s:\n", row[0])
+		} else {
+			p.printf("  %s: %s\n", row[0], row[1])
 		}
 	}
-	p.Printf(" Kernel Version: %s\n Operating System: %s\n OSType: linux\n Architecture: %s\n CPUs: %d\n Total Memory: %s\n"+
-		" Name: %s\n ID: %s\n Docker Root Dir: /var/lib/docker\n Debug Mode: false\n Experimental: false\n"+
+	p.printf(" Logging Driver: json-file\n")
+	if cd := a.cgroupDriver(); cd != "" {
+		p.printf(" Cgroup Driver: %s\n Cgroup Version: %s\n", cd, a.cgroupVersion())
+	}
+	if a.isWindows() {
+		p.printf(" Plugins:\n  Volume: local\n  Network: ics internal l2bridge l2tunnel nat null overlay private transparent\n"+
+			"  Log: awslogs etwlogs fluentd gcplogs gelf json-file local splunk syslog\n Swarm: inactive\n"+
+			" Default Isolation: %s\n", a.Isolation)
+	} else {
+		p.printf(" Plugins:\n  Volume: local\n  Network: bridge host ipvlan macvlan null overlay\n"+
+			"  Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog\n Swarm: inactive\n")
+		if !a.NoContainerd {
+			runtimes := slices.Sorted(slices.Values(append([]string{"io.containerd.runc.v2", "runc"}, a.Runtimes...)))
+			p.printf(" Runtimes: %s\n Default Runtime: runc\n Init Binary: docker-init\n"+
+				" containerd version: %s\n runc version: %s\n init version: %s\n",
+				strings.Join(runtimes, " "), e.ContainerdCommit, e.RuncCommit, e.InitCommit)
+		}
+		if len(a.Security) > 0 {
+			p.printf(" Security Options:\n")
+			for _, opt := range a.Security {
+				name, profile, _ := strings.Cut(strings.TrimPrefix(opt, "name="), ",profile=")
+				p.printf("  %s\n", name)
+				if profile != "" {
+					p.printf("   Profile: %s\n", profile)
+				}
+			}
+		}
+	}
+	p.printf(" Kernel Version: %s\n Operating System: %s\n OSType: %s\n Architecture: %s\n CPUs: %d\n Total Memory: %s\n"+
+		" Name: %s\n ID: %s\n Docker Root Dir: %s\n Debug Mode: false\n Experimental: false\n"+
 		" Insecure Registries:\n  127.0.0.0/8\n Live Restore Enabled: false\n\n%s\n",
-		a.Kernel, a.OS, a.Arch, a.NCPU, binarySize(a.MemTotal), a.Hostname, a.engineID(), apiWarning)
+		a.Kernel, a.OS, a.osType(), a.Arch, a.NCPU, binarySize(a.MemTotal), a.Hostname, a.engineID(), a.rootDir(), apiWarning)
 }
 
 // table returns a writer that lays out columns as the client's tables do.
@@ -224,7 +314,7 @@ func ellipsis(s string, n int) string {
 	return string([]rune(s)[:n-1]) + "…"
 }
 
-func (a *App) printPS(p *shell.Proc, args []string) {
+func (a *App) printPS(p *cliIO, args []string) {
 	all, quiet, noTrunc := false, false, false
 	for _, arg := range args {
 		switch arg {
@@ -243,7 +333,7 @@ func (a *App) printPS(p *shell.Proc, args []string) {
 	cs := a.containers(a.peek(""))
 	a.mu.Unlock()
 	now := time.Now()
-	tw := table(p.Stdout)
+	tw := table(p.stdout)
 	if !quiet {
 		fmt.Fprintln(tw, "CONTAINER ID\tIMAGE\tCOMMAND\tCREATED\tSTATUS\tPORTS\tNAMES") //nolint:errcheck // shell output
 	}
@@ -271,12 +361,12 @@ func (a *App) printPS(p *shell.Proc, args []string) {
 	_ = tw.Flush() //nolint:errcheck // shell output
 }
 
-func (a *App) printImages(p *shell.Proc, args []string) {
+func (a *App) printImages(p *cliIO, args []string) {
 	quiet := slices.Contains(args, "-q") || slices.Contains(args, "--quiet")
 	a.mu.Lock()
 	images := a.images(a.peek(""))
 	a.mu.Unlock()
-	tw := table(p.Stdout)
+	tw := table(p.stdout)
 	if !quiet {
 		fmt.Fprintln(tw, "REPOSITORY\tTAG\tIMAGE ID\tCREATED\tSIZE") //nolint:errcheck // shell output
 	}
@@ -339,7 +429,7 @@ func subshell(ctx context.Context, p *shell.Proc, cmd string, stdout, stderr io.
 	return sub.RunCommand(ctx, cmd)
 }
 
-func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
+func (a *App) cliRun(ctx context.Context, p *cliIO, args []string) int {
 	detach, gpus := false, false
 	var env, entrypoint []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -364,16 +454,16 @@ func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
 		}
 	}
 	if len(args) == 0 {
-		p.Errorf("docker: 'docker run' requires at least 1 argument.\n\n" +
+		p.errorf("docker: 'docker run' requires at least 1 argument.\n\n" +
 			"Usage:  docker run [OPTIONS] IMAGE [COMMAND] [ARG...]\n\nSee 'docker run --help' for more information")
 		return 125
 	}
 	ref, argv := args[0], args[1:]
 	im, ok := a.image(ref)
 	if !ok {
-		p.Errorf("Unable to find image '%s' locally", normalizeRef(ref))
-		if !a.printPull(p.Stderr, ref, false) {
-			p.Errorf("docker: %s.\n\nRun 'docker run --help' for more information", a.noManifest())
+		p.errorf("Unable to find image '%s' locally", normalizeRef(ref))
+		if !a.printPull(p.stderr, ref, false) {
+			p.errorf("docker: %s.\n\nRun 'docker run --help' for more information", a.noManifest())
 			return 125
 		}
 		remote, _ := splitRemote(normalizeRef(ref))
@@ -384,20 +474,20 @@ func (a *App) cliRun(ctx context.Context, p *shell.Proc, args []string) int {
 	}
 	if gpus {
 		if msg := a.deviceError([]deviceRequest{{Count: -1, Capabilities: [][]string{{"gpu"}}}}); msg != "" {
-			p.Errorf("docker: Error response from daemon: %s.\n\nRun 'docker run --help' for more information", msg)
+			p.errorf("docker: Error response from daemon: %s.\n\nRun 'docker run --help' for more information", msg)
 			return 125
 		}
 	}
-	cmd := shellCommand(argv, env)
+	cmd := shellCommandForOS(argv, env, a.isWindows())
 	if detach {
-		subshell(ctx, p, cmd, io.Discard, io.Discard)
-		p.Printf("%s\n", newID())
+		p.runCmd(ctx, cmd, io.Discard, io.Discard)
+		p.printf("%s\n", newID())
 		return 0
 	}
-	return subshell(ctx, p, cmd, p.Stdout, p.Stderr)
+	return p.runCmd(ctx, cmd, p.stdout, p.stderr)
 }
 
-func (a *App) cliExec(ctx context.Context, p *shell.Proc, args []string) int {
+func (a *App) cliExec(ctx context.Context, p *cliIO, args []string) int {
 	detach := false
 	var env []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
@@ -418,7 +508,7 @@ func (a *App) cliExec(ctx context.Context, p *shell.Proc, args []string) int {
 		}
 	}
 	if len(args) < 2 {
-		p.Errorf("docker: 'docker exec' requires at least 2 arguments.\n\n" +
+		p.errorf("docker: 'docker exec' requires at least 2 arguments.\n\n" +
 			"Usage:  docker exec [OPTIONS] CONTAINER COMMAND [ARG...]\n\nSee 'docker exec --help' for more information")
 		return 1
 	}
@@ -426,18 +516,18 @@ func (a *App) cliExec(ctx context.Context, p *shell.Proc, args []string) int {
 	_, ok := a.lookup(a.peek(""), args[0])
 	a.mu.Unlock()
 	if !ok {
-		p.Errorf("Error response from daemon: No such container: %s", args[0])
+		p.errorf("Error response from daemon: No such container: %s", args[0])
 		return 1
 	}
-	cmd := shellCommand(args[1:], env)
+	cmd := shellCommandForOS(args[1:], env, a.isWindows())
 	if detach {
-		subshell(ctx, p, cmd, io.Discard, io.Discard)
+		p.runCmd(ctx, cmd, io.Discard, io.Discard)
 		return 0
 	}
-	return subshell(ctx, p, cmd, p.Stdout, p.Stderr)
+	return p.runCmd(ctx, cmd, p.stdout, p.stderr)
 }
 
-func (a *App) cliInspect(p *shell.Proc, args []string) int {
+func (a *App) cliInspect(p *cliIO, args []string) int {
 	out := []map[string]any{}
 	var missing []string
 	a.mu.Lock()
@@ -456,9 +546,9 @@ func (a *App) cliInspect(p *shell.Proc, args []string) int {
 	if err != nil {
 		return 1
 	}
-	p.Printf("%s\n", b)
+	p.printf("%s\n", b)
 	for _, arg := range missing {
-		p.Errorf("Error: No such object: %s", arg)
+		p.errorf("Error: No such object: %s", arg)
 	}
 	if len(missing) > 0 {
 		return 1

@@ -168,10 +168,15 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 	klog.Warningf("canarytoken TRIPPED id=%d type=%q channel=%q src_ip=%q memo=%q token=%q",
 		id, hit.TokenType, hit.Channel, hit.SrcIP, hit.Memo, hit.Token)
 
-	line := fmt.Sprintf("%s  %-7s  %-15s  [%s/%s] %q  /canaries",
-		hit.ReceivedAt.UTC().Format(time.RFC3339), "CANARY", hit.SrcIP,
-		hit.TokenType, hit.Channel, sanitizeOneLine(hit.Memo, 64))
-	s.hub.broadcast(line)
+	s.hub.broadcastEvent(store.LiveEvent{
+		TS:       hit.ReceivedAt.UTC(),
+		Kind:     "canary",
+		Proto:    "CANARY",
+		RemoteIP: hit.SrcIP,
+		Summary:  fmt.Sprintf("[%s/%s] %q", hit.TokenType, hit.Channel, sanitizeOneLine(hit.Memo, 64)),
+		Href:     "/canaries",
+		Alert:    true,
+	})
 
 	s.notifyCanaryHit(hit)
 

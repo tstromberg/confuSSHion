@@ -167,7 +167,7 @@ func (a *App) personaContainer(cl *client, c *Container) *container {
 	id := a.containerID(c.Name)
 	ct := &container{
 		created: c.Created, started: c.Started, id: id, name: c.Name, image: c.Image, ip: c.IP,
-		state: stateRunning, network: "bridge", argv: c.Cmd, ports: c.Ports, persona: true,
+		state: stateRunning, network: a.defaultNetwork(), argv: c.Cmd, ports: c.Ports, persona: true,
 	}
 	if at, ok := cl.stopped[id]; ok {
 		ct.state, ct.finished, ct.exitCode, ct.ip, ct.ports = stateExited, at, 137, "", nil
@@ -270,5 +270,10 @@ func randomName() string {
 	return adjectives[int(b[0])%len(adjectives)] + "_" + names[int(b[1])%len(names)]
 }
 
-// bridgeIP returns the n'th address on the default bridge.
-func bridgeIP(n int) string { return "172.17.0." + strconv.Itoa(min(n, 254)) }
+// bridgeIP returns the n'th address on the default network.
+func (a *App) bridgeIP(n int) string {
+	if a.isWindows() {
+		return "172.24.80." + strconv.Itoa(min(n, 254))
+	}
+	return "172.17.0." + strconv.Itoa(min(n, 254))
+}

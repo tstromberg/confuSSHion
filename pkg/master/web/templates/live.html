@@ -1,10 +1,72 @@
 {{define "content"}}
-<section class="man">
+<section class="man live-head">
   <h1>NAME</h1>
-  <p class="lede"><b>tail -f</b> — <span class="tz-label">UTC</span> <button type="button" id="live-pause">pause</button></p>
+  <p class="lede"><b>live</b> — real-time honeypot telemetry across TCP, HTTP, Docker, PostgreSQL, Styx, SSH, and Telnet.</p>
 </section>
-<div class="term term-crt term-full term-live" data-os-term="ultrix">
-  <div class="term-frame"><div class="term-view"><div id="live-scanner" class="term-screen scanner" role="log" aria-live="polite" aria-label="Live bot traffic"></div></div>
-  <div class="term-foot" aria-hidden="true"><span>VT320</span><i></i></div></div>
+
+<div id="live-stage" class="live-stage" data-live-theme="vt220-amber">
+  <div class="live-bar" role="toolbar" aria-label="Live monitor controls">
+    <div class="live-group" role="group" aria-label="Event filter">
+      <button type="button" class="live-btn is-active" data-live-filter="all">all</button>
+      <button type="button" class="live-btn" data-live-filter="net">tcp/http</button>
+      <button type="button" class="live-btn" data-live-filter="auth">logins</button>
+      <button type="button" class="live-btn" data-live-filter="cmds">cmds/sql</button>
+      <button type="button" class="live-btn" data-live-filter="loot">files/canary</button>
+    </div>
+    <div class="live-group" role="group" aria-label="Terminal style">
+      <button type="button" class="live-btn is-active" data-live-style="vt220-amber" title="DEC VT220 Amber (1)">VT220 amber</button>
+      <button type="button" class="live-btn" data-live-style="vt220-green" title="DEC VT220 Green (2)">VT220 green</button>
+      <button type="button" class="live-btn" data-live-style="openlook" title="Sun OPEN LOOK cmdtool (3)">OPEN LOOK</button>
+    </div>
+    <div class="live-group live-actions">
+      <button type="button" class="live-btn" id="live-pause" title="Pause stream (Space)">pause</button>
+      <button type="button" class="live-btn" id="live-clear" title="Clear screen (C)">clear</button>
+      <button type="button" class="live-btn" id="live-fullscreen" title="Fullscreen screensaver (F)">maximize</button>
+    </div>
+  </div>
+
+  <div class="live-bezel">
+    <div class="ol-bar" aria-hidden="true">
+      <span class="ol-mark ol-menu"></span>
+      <span class="ol-mark ol-pin"></span>
+      <span class="ol-title">cmdtool — {{.SiteTitle}} [live]</span>
+      <span class="ol-mark ol-resize"></span>
+    </div>
+
+    <div class="live-glass">
+      <div id="live-scanner" class="live-screen scanner" role="log" aria-live="polite" aria-label="Live bot traffic"></div>
+      <div class="ol-scroll" aria-hidden="true">
+        <span class="ol-cable"></span>
+        <span class="ol-elev"><i></i><i></i><i></i></span>
+      </div>
+      <button type="button" id="live-jump" class="live-jump" hidden>↓ resume tail</button>
+    </div>
+
+    <div class="live-status" aria-live="off">
+      <span class="live-st-left">
+        <i class="live-dot" id="live-dot" aria-hidden="true"></i>
+        <span id="live-state">ONLINE</span>
+        <span class="live-sep">·</span>
+        <span id="live-sensors">{{.OnlineSensors}} sensors</span>
+      </span>
+      <span class="live-st-mid">
+        <span id="live-count">0 lines</span>
+        <span class="live-sep">·</span>
+        <span id="live-rate">0/min</span>
+      </span>
+      <span class="live-st-right">
+        <span id="live-clock">--:--:--</span>
+        <span class="tz-label">UTC</span>
+        <span class="live-sep">·</span>
+        <span id="live-mode-tag">VT220 9600-8-N-1</span>
+      </span>
+    </div>
+
+    <div class="live-foot" aria-hidden="true">
+      <span class="live-badge-brand"><b>digital</b> VT220</span>
+      <span class="live-keys-hint">F fullscreen · Space pause · 1/2/3 theme</span>
+      <span class="live-led"></span>
+    </div>
+  </div>
 </div>
 {{end}}

@@ -1038,8 +1038,16 @@ func handleRenamed(from, to string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) handleLive(w http.ResponseWriter, _ *http.Request) {
-	s.render(w, http.StatusOK, "live.html", s.base("Live", "live", ""))
+func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
+	type livePage struct {
+		basePage
+
+		OnlineSensors int
+	}
+	s.render(w, http.StatusOK, "live.html", livePage{
+		basePage:      s.base("Live", "live", ""),
+		OnlineSensors: s.store.OnlineSensorCount(r.Context()),
+	})
 }
 
 func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
@@ -1058,9 +1066,25 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	hello := fmt.Sprintf("data: %s  connected — waiting for bad decisions...\n\n",
-		time.Now().UTC().Format(time.RFC3339))
-	_, _ = w.Write([]byte(hello)) //nolint:errcheck // best-effort initial SSE banner
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	// Backfill recent telemetry so opening /live immediately populates the screen.
+	if recent, err := s.store.RecentLiveEvents(r.Context(), 80); err == nil {
+		for i := range recent {
+			if raw, mErr := json.Marshal(recent[i]); mErr == nil {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", raw) //nolint:errcheck // best-effort SSE backfill
+			}
+		}
+	}
+	helloEv := store.LiveEvent{
+		TS:      time.Now().UTC(),
+		Kind:    "sys",
+		Proto:   "SYS",
+		Summary: fmt.Sprintf("carrier locked — streaming live traffic (%d online sensors)", s.store.OnlineSensorCount(r.Context())),
+	}
+	if hello, err := json.Marshal(helloEv); err == nil {
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", hello) //nolint:errcheck // best-effort SSE banner
+	}
 	flusher.Flush()
 
 	keepalive := time.NewTicker(25 * time.Second)
@@ -1077,7 +1101,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", sanitizeOneLine(msg, 240)) //nolint:errcheck // best-effort
+			clean := strings.ReplaceAll(strings.ReplaceAll(msg, "\r", ""), "\n", " ")
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", clean) //nolint:errcheck // best-effort
 			flusher.Flush()
 		}
 	}

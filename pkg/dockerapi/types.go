@@ -124,8 +124,13 @@ func (a *App) endpoints(c *container) map[string]endpoint {
 	if c.state == stateRunning {
 		ep.EndpointID = a.hash("endpoint|" + c.id)
 		if ip := net.ParseIP(c.ip).To4(); ip != nil {
-			ep.MacAddress = fmt.Sprintf("02:42:ac:11:00:%02x", ip[3])
-			ep.Gateway, ep.IPAddress, ep.IPPrefixLen = "172.17.0.1", c.ip, 16
+			if a.isWindows() {
+				ep.MacAddress = fmt.Sprintf("00:15:5d:50:00:%02x", ip[3])
+				ep.Gateway, ep.IPAddress, ep.IPPrefixLen = "172.24.80.1", c.ip, 20
+			} else {
+				ep.MacAddress = fmt.Sprintf("02:42:ac:11:00:%02x", ip[3])
+				ep.Gateway, ep.IPAddress, ep.IPPrefixLen = "172.17.0.1", c.ip, 16
+			}
 		}
 	}
 	return map[string]endpoint{c.network: ep}
@@ -176,16 +181,24 @@ func (a *App) inspectJSON(c *container) map[string]any {
 	if !c.started.IsZero() {
 		started = c.started.UTC().Format(time.RFC3339Nano)
 	}
-	dir := "/var/lib/docker/containers/" + c.id
+	sep := "/"
+	if a.isWindows() {
+		sep = `\`
+	}
+	dir := a.rootDir() + sep + "containers" + sep + c.id
+	appArmor := "docker-default"
+	if a.isWindows() {
+		appArmor = ""
+	}
 	return map[string]any{
 		"Id": c.id, "Created": c.created.UTC().Format(time.RFC3339Nano), "Path": path, "Args": args,
 		"State": map[string]any{
 			"Status": c.state, "Running": c.state == stateRunning, "Paused": false, "Restarting": false, "OOMKilled": false,
 			"Dead": false, "Pid": pid, "ExitCode": c.exitCode, "Error": "", "StartedAt": started, "FinishedAt": finished,
 		},
-		"Image": a.imageID(normalizeRef(c.image)), "ResolvConfPath": dir + "/resolv.conf", "HostnamePath": dir + "/hostname",
-		"HostsPath": dir + "/hosts", "LogPath": dir + "/" + c.id + "-json.log", "Name": "/" + c.name, "RestartCount": 0,
-		"Driver": "overlay2", "Platform": "linux", "MountLabel": "", "ProcessLabel": "", "AppArmorProfile": "docker-default",
+		"Image": a.imageID(normalizeRef(c.image)), "ResolvConfPath": dir + sep + "resolv.conf", "HostnamePath": dir + sep + "hostname",
+		"HostsPath": dir + sep + "hosts", "LogPath": dir + sep + c.id + "-json.log", "Name": "/" + c.name, "RestartCount": 0,
+		"Driver": a.storageDriver(), "Platform": a.osType(), "MountLabel": "", "ProcessLabel": "", "AppArmorProfile": appArmor,
 		"ExecIDs": nil,
 		"HostConfig": map[string]any{
 			"Binds": c.cfg.HostConfig.Binds, "NetworkMode": c.network, "PidMode": c.cfg.HostConfig.PidMode,
@@ -207,32 +220,43 @@ func (a *App) inspectJSON(c *container) map[string]any {
 // version returns GET /version.
 func (a *App) version() map[string]any {
 	e := a.Engine
+	osType := a.osType()
 	built := e.BuildTime.UTC().Format("2006-01-02T15:04:05.000000000-07:00")
+	components := []map[string]any{
+		{"Name": "Engine", "Version": e.Version, "Details": map[string]string{
+			"ApiVersion": e.APIVersion, "Arch": goArch(a.Arch), "BuildTime": built, "Experimental": "false", "GitCommit": e.GitCommit,
+			"GoVersion": e.GoVersion, "KernelVersion": a.Kernel, "MinAPIVersion": e.MinAPIVersion, "Os": osType,
+		}},
+	}
+	if e.Containerd != "" {
+		components = append(components, map[string]any{"Name": "containerd", "Version": e.Containerd, "Details": map[string]string{"GitCommit": e.ContainerdCommit}})
+	}
+	if e.Runc != "" {
+		components = append(components, map[string]any{"Name": "runc", "Version": e.Runc, "Details": map[string]string{"GitCommit": e.RuncCommit}})
+	}
+	if e.Init != "" {
+		components = append(components, map[string]any{"Name": "docker-init", "Version": e.Init, "Details": map[string]string{"GitCommit": e.InitCommit}})
+	}
 	return map[string]any{
-		"Platform": map[string]string{"Name": e.Platform},
-		"Components": []map[string]any{
-			{"Name": "Engine", "Version": e.Version, "Details": map[string]string{
-				"ApiVersion": e.APIVersion, "Arch": goArch(a.Arch), "BuildTime": built, "Experimental": "false", "GitCommit": e.GitCommit,
-				"GoVersion": e.GoVersion, "KernelVersion": a.Kernel, "MinAPIVersion": e.MinAPIVersion, "Os": "linux",
-			}},
-			{"Name": "containerd", "Version": e.Containerd, "Details": map[string]string{"GitCommit": e.ContainerdCommit}},
-			{"Name": "runc", "Version": e.Runc, "Details": map[string]string{"GitCommit": e.RuncCommit}},
-			{"Name": "docker-init", "Version": e.Init, "Details": map[string]string{"GitCommit": e.InitCommit}},
-		},
+		"Platform": map[string]string{"Name": e.Platform}, "Components": components,
 		"Version": e.Version, "ApiVersion": e.APIVersion, "MinAPIVersion": e.MinAPIVersion, "GitCommit": e.GitCommit,
-		"GoVersion": e.GoVersion, "Os": "linux", "Arch": goArch(a.Arch), "KernelVersion": a.Kernel, "BuildTime": built,
+		"GoVersion": e.GoVersion, "Os": osType, "Arch": goArch(a.Arch), "KernelVersion": a.Kernel, "BuildTime": built,
 	}
 }
 
 // goArch returns the Go architecture name of a uname -m machine.
 func goArch(machine string) string {
 	switch machine {
-	case "x86_64":
+	case "x86_64", "AMD64":
 		return "amd64"
 	case "aarch64":
 		return "arm64"
 	case "loongarch64":
 		return "loong64"
+	case "i686", "i386", "x86":
+		return "386"
+	case "mips", "mipsel":
+		return "mipsle"
 	default:
 		return machine
 	}
@@ -260,33 +284,67 @@ func (a *App) counts(key string) (running, stopped, images int) {
 	return running, stopped, len(a.images(cl))
 }
 
-// info returns GET /info as client key sees it.
-func (a *App) info(key string) map[string]any {
-	running, stopped, images := a.counts(key)
-	e := a.Engine
-	runtimes := map[string]any{"io.containerd.runc.v2": map[string]string{"path": "runc"}, "runc": map[string]string{"path": "runc"}}
-	for _, r := range a.Runtimes {
-		runtimes[r] = map[string]string{"path": r + "-container-runtime"}
-	}
-	return map[string]any{
-		"ID": a.engineID(), "Containers": running + stopped, "ContainersRunning": running, "ContainersPaused": 0,
-		"ContainersStopped": stopped, "Images": images, "Driver": "overlay2",
-		"DriverStatus": [][]string{
+// driverStatus returns DriverStatus entries matching the configured storage driver.
+func (a *App) driverStatus() [][]string {
+	switch a.storageDriver() {
+	case "windowsfilter":
+		return [][]string{{"Windows", ""}}
+	case "devicemapper":
+		return [][]string{
+			{"Pool Name", "docker-253:0-131073-pool"},
+			{"Pool Blocksize", "65.54 kB"},
+			{"Backing Filesystem", "extfs"},
+			{"Data file", "/dev/loop0"},
+			{"Metadata file", "/dev/loop1"},
+			{"Data Space Used", "1.42 GB"},
+			{"Data Space Total", "107.4 GB"},
+			{"Data Space Available", "42.8 GB"},
+			{"Metadata Space Used", "2.11 MB"},
+			{"Metadata Space Total", "2.147 GB"},
+			{"Udev Sync Supported", "true"},
+		}
+	default:
+		return [][]string{
 			{"Backing Filesystem", "extfs"},
 			{"Supports d_type", "true"},
 			{"Using metacopy", "false"},
 			{"Native Overlay Diff", "true"},
 			{"userxattr", "false"},
-		},
+		}
+	}
+}
+
+// info returns GET /info as client key sees it.
+func (a *App) info(key string) map[string]any {
+	running, stopped, images := a.counts(key)
+	e := a.Engine
+	var runtimes map[string]any
+	defaultRuntime, initBinary := "", ""
+	networkPlugins := []string{"bridge", "host", "ipvlan", "macvlan", "null", "overlay"}
+	logPlugins := []string{"awslogs", "fluentd", "gcplogs", "gelf", "journald", "json-file", "local", "splunk", "syslog"}
+	if a.isWindows() {
+		networkPlugins = []string{"ics", "internal", "l2bridge", "l2tunnel", "nat", "null", "overlay", "private", "transparent"}
+		logPlugins = []string{"awslogs", "etwlogs", "fluentd", "gcplogs", "gelf", "json-file", "local", "splunk", "syslog"}
+	} else if !a.NoContainerd {
+		runtimes = map[string]any{"io.containerd.runc.v2": map[string]string{"path": "runc"}, "runc": map[string]string{"path": "runc"}}
+		for _, r := range a.Runtimes {
+			runtimes[r] = map[string]string{"path": r + "-container-runtime"}
+		}
+		defaultRuntime, initBinary = "runc", "docker-init"
+	}
+	return map[string]any{
+		"ID": a.engineID(), "Containers": running + stopped, "ContainersRunning": running, "ContainersPaused": 0,
+		"ContainersStopped": stopped, "Images": images, "Driver": a.storageDriver(),
+		"DriverStatus": a.driverStatus(),
 		"Plugins": map[string]any{
-			"Volume": []string{"local"}, "Network": []string{"bridge", "host", "ipvlan", "macvlan", "null", "overlay"}, "Authorization": nil,
-			"Log": []string{"awslogs", "fluentd", "gcplogs", "gelf", "journald", "json-file", "local", "splunk", "syslog"},
+			"Volume": []string{"local"}, "Network": networkPlugins, "Authorization": nil, "Log": logPlugins,
 		},
-		"MemoryLimit": true, "SwapLimit": true, "CpuCfsPeriod": true, "CpuCfsQuota": true, "CPUShares": true, "CPUSet": true,
-		"PidsLimit": true, "IPv4Forwarding": true, "Debug": false, "NFd": 41 + 7*(running+stopped), "OomKillDisable": false,
+		"MemoryLimit": true, "SwapLimit": !a.isWindows(), "CpuCfsPeriod": !a.isWindows(), "CpuCfsQuota": !a.isWindows(),
+		"CPUShares": true, "CPUSet": !a.isWindows(), "PidsLimit": !a.isWindows(), "IPv4Forwarding": true,
+		"Debug": false, "NFd": 41 + 7*(running+stopped), "OomKillDisable": false,
 		"NGoroutines": 58 + 9*running, "SystemTime": time.Now().Format(time.RFC3339Nano), "LoggingDriver": "json-file",
-		"CgroupDriver": "systemd", "CgroupVersion": "2", "NEventsListener": 0, "KernelVersion": a.Kernel,
-		"OperatingSystem": a.OS, "OSVersion": a.OSVersion, "OSType": "linux", "Architecture": a.Arch,
+		"CgroupDriver": a.cgroupDriver(), "CgroupVersion": a.cgroupVersion(), "NEventsListener": 0, "KernelVersion": a.Kernel,
+		"OperatingSystem": a.OS, "OSVersion": a.OSVersion, "OSType": a.osType(), "Architecture": a.Arch,
 		"IndexServerAddress": "https://index.docker.io/v1/",
 		"RegistryConfig": map[string]any{
 			"AllowNondistributableArtifactsCIDRs": nil, "AllowNondistributableArtifactsHostnames": nil,
@@ -295,20 +353,20 @@ func (a *App) info(key string) map[string]any {
 			},
 			"Mirrors": nil,
 		},
-		"NCPU": a.NCPU, "MemTotal": a.MemTotal, "GenericResources": nil, "DockerRootDir": "/var/lib/docker",
+		"NCPU": a.NCPU, "MemTotal": a.MemTotal, "GenericResources": nil, "DockerRootDir": a.rootDir(),
 		"HttpProxy": "", "HttpsProxy": "", "NoProxy": "", "Name": a.Hostname, "Labels": []string{}, "ExperimentalBuild": false,
-		"ServerVersion": e.Version, "Runtimes": runtimes, "DefaultRuntime": "runc",
+		"ServerVersion": e.Version, "Runtimes": runtimes, "DefaultRuntime": defaultRuntime,
 		"Swarm": map[string]any{
 			"NodeID": "", "NodeAddr": "", "LocalNodeState": "inactive", "ControlAvailable": false, "Error": "", "RemoteManagers": nil,
 		},
-		"LiveRestoreEnabled": false, "Isolation": "", "InitBinary": "docker-init",
+		"LiveRestoreEnabled": false, "Isolation": a.Isolation, "InitBinary": initBinary,
 		"ContainerdCommit": map[string]string{"ID": e.ContainerdCommit}, "RuncCommit": map[string]string{"ID": e.RuncCommit},
 		"InitCommit": map[string]string{"ID": e.InitCommit}, "SecurityOptions": a.Security, "CDISpecDirs": []string{},
 		"Warnings": []string{apiWarning},
 	}
 }
 
-// networks returns GET /networks: the three networks every daemon has.
+// networks returns GET /networks: the default networks every daemon has.
 func (a *App) networks() []map[string]any {
 	created := a.Started.Format(time.RFC3339Nano)
 	network := func(name, driver string, ipam []map[string]string, opts map[string]string) map[string]any {
@@ -317,6 +375,13 @@ func (a *App) networks() []map[string]any {
 			"IPAM": map[string]any{"Driver": "default", "Options": nil, "Config": ipam}, "Internal": false, "Attachable": false,
 			"Ingress": false, "ConfigFrom": map[string]string{"Network": ""}, "ConfigOnly": false, "Containers": map[string]any{},
 			"Options": opts, "Labels": map[string]string{},
+		}
+	}
+	if a.isWindows() {
+		natOpts := map[string]string{"com.docker.network.windowsshim.networkname": "nat"}
+		return []map[string]any{
+			network("nat", "nat", []map[string]string{{"Subnet": "172.24.80.0/20", "Gateway": "172.24.80.1"}}, natOpts),
+			network("none", "null", []map[string]string{}, map[string]string{}),
 		}
 	}
 	bridgeOpts := map[string]string{

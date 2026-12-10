@@ -108,17 +108,7 @@ func (s *Server) handleIngestSession(w http.ResponseWriter, r *http.Request) {
 	hash := ""
 	if sess, err := s.store.GetSessionSummary(r.Context(), id); err == nil {
 		hash = sess.PersonalityHash
-		tag := "CLOSED"
-		if isNew {
-			tag = "NEW-BOT"
-		}
-		dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
-		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)  %q (%s, %d cmds, %d errs)  /s/%s",
-			time.Now().UTC().Format(time.RFC3339), tag, sess.RemoteIP,
-			sanitizeOneLine(sess.User, 24), sanitizeOneLine(sess.Password, 24),
-			sess.Hostname, sess.OS, sanitizeOneLine(sess.PersonalityName, 40),
-			dur, sess.CommandCount, sess.ErrorCount, sess.ID)
-		s.hub.broadcast(line)
+		s.broadcastSessionLive(&bundle, sess, isNew)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -173,6 +163,7 @@ func (s *Server) handleIngestRequests(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ingest failed", http.StatusInternalServerError)
 		return
 	}
+	s.broadcastRequestsLive(&batch)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte("{\"accepted\":true}\n")) //nolint:errcheck // best-effort response
@@ -210,23 +201,7 @@ func (s *Server) handleIngestAuth(w http.ResponseWriter, r *http.Request) {
 		klog.Warningf("touch sensor %s from auth: %v", batch.Sensor, err)
 	}
 
-	// Broadcast up to 5 recent attempts to the /live scanner so it stays readable.
-	startIdx := max(len(batch.Attempts)-5, 0)
-	for i := startIdx; i < len(batch.Attempts); i++ {
-		att := &batch.Attempts[i]
-		status := "REJECT"
-		if att.Accepted {
-			status = "LOGIN "
-		}
-		secret := sanitizeOneLine(att.Secret, 28)
-		if att.Method == "publickey" && len(secret) > 20 {
-			secret = secret[:20] + "..."
-		}
-		line := fmt.Sprintf("%s  %-7s  %-15s  %s:%s -> %s (%s)",
-			att.TS.UTC().Format(time.RFC3339), status, att.RemoteIP,
-			sanitizeOneLine(att.User, 24), secret, batch.Hostname, batch.OS)
-		s.hub.broadcast(line)
-	}
+	s.broadcastAuthLive(&batch)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)

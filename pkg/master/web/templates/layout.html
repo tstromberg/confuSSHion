@@ -22,6 +22,7 @@
       <a href="/bots" {{if eq .Nav "bots"}}aria-current="page"{{end}}>bots</a>
       <a href="/hosts" {{if eq .Nav "hosts"}}aria-current="page"{{end}}>honeypots</a>
       <a href="/files" {{if eq .Nav "files"}}aria-current="page"{{end}}>files</a>
+      <a href="/live" {{if eq .Nav "live"}}aria-current="page"{{end}}>live</a>
       <a href="/stats" {{if eq .Nav "stats"}}aria-current="page"{{end}}>stats</a>
       <form class="search" action="/sessions" method="get" role="search">
         <label><span aria-hidden="true">/</span><input type="search" name="q" value="{{.SearchQuery}}" placeholder="grep commands" aria-label="Search commands and output"></label>

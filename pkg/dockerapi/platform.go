@@ -11,17 +11,18 @@ import (
 // pull only these; any other image has no manifest for it. The list is a
 // conservative subset: an image missing here is refused, as most are.
 var officialImages = map[string][]string{
+	"386":     {"alpine", "busybox", "centos", "debian", "golang", "hello-world", "nginx", "python", "redis", "ubuntu"},
 	"riscv64": {"alpine", "busybox", "buildpack-deps", "debian", "golang", "hello-world", "ubuntu"},
 }
 
 // platform returns the daemon's platform as dockerd names it in pull errors,
-// such as linux/arm64/v8.
+// such as linux/arm64/v8 or windows/amd64.
 func (a *App) platform() string {
 	arch := goArch(a.Arch)
-	if arch == "arm64" {
+	if !a.isWindows() && arch == "arm64" {
 		arch += "/v8"
 	}
-	return "linux/" + arch
+	return a.osType() + "/" + arch
 }
 
 // pullable reports whether ref, a normalized image reference, publishes an
