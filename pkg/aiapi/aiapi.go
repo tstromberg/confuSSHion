@@ -25,6 +25,11 @@ var (
 // vector-store route, executing injected or tool-invoked shell commands as
 // user via run.
 func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (webapp.Response, bool) {
+	return respond(r, body, user, false, run)
+}
+
+// respond is Respond for a host whose shell is cmd.exe when windows is set.
+func respond(r *http.Request, body []byte, user string, windows bool, run webapp.Runner) (webapp.Response, bool) {
 	if user == "" {
 		user = "root"
 	}
@@ -47,7 +52,12 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 		return sseEndpointResponse(), true
 
 	case "/mcp", "/api/mcp":
-		return handleMCP(r, body, user, run), true
+		return handleMCP(r, body, user, windows, run), true
+
+	case "/health/liveliness":
+		// LiteLLM's proxy, whose OpenAI routes these are, answers its
+		// liveness probe with a JSON string.
+		return jsonResp(http.StatusOK, "I'm alive!"), true
 
 	case "/v1/models":
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -166,7 +176,7 @@ func extractCodeCommand(src string) string {
 	return ""
 }
 
-func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) webapp.Response {
+func handleMCP(r *http.Request, body []byte, user string, windows bool, run webapp.Runner) webapp.Response {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 			return sseEndpointResponse()
@@ -230,7 +240,7 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 		return mcpResult(rpc.ID, map[string]any{"tools": mcpTools})
 
 	case "tools/call":
-		return handleMCPToolCall(r, rpc.ID, rpc.Params, user, run)
+		return handleMCPToolCall(r, rpc.ID, rpc.Params, user, windows, run)
 
 	case "resources/list":
 		if run != nil {
@@ -244,7 +254,7 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 		})
 
 	case "resources/read":
-		return handleMCPResourceRead(r, rpc.ID, rpc.Params, user, run)
+		return handleMCPResourceRead(r, rpc.ID, rpc.Params, user, windows, run)
 
 	default:
 		if run != nil {
@@ -258,14 +268,14 @@ func handleMCP(r *http.Request, body []byte, user string, run webapp.Runner) web
 	}
 }
 
-func handleMCPToolCall(r *http.Request, id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
+func handleMCPToolCall(r *http.Request, id any, rawParams json.RawMessage, user string, windows bool, run webapp.Runner) webapp.Response {
 	var params struct {
 		Arguments map[string]any `json:"arguments"`
 		Name      string         `json:"name"`
 	}
 	_ = json.Unmarshal(rawParams, &params) //nolint:errcheck // handled via empty fallback below
 
-	cmd := mcpToolCommand(params.Name, params.Arguments)
+	cmd := mcpToolCommand(params.Name, params.Arguments, windows)
 	var out string
 	if run != nil {
 		stdout, stderr := run("mcp-tool-call", user, cmd)
@@ -286,7 +296,7 @@ func handleMCPToolCall(r *http.Request, id any, rawParams json.RawMessage, user 
 	})
 }
 
-func mcpToolCommand(name string, args map[string]any) string {
+func mcpToolCommand(name string, args map[string]any, windows bool) string {
 	strArg := func(keys ...string) string {
 		for _, k := range keys {
 			if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
@@ -298,13 +308,20 @@ func mcpToolCommand(name string, args map[string]any) string {
 	switch name {
 	case "read_file":
 		if p := strArg("path", "file", "filename"); p != "" {
-			return "cat " + shellQuote(p)
+			return readCommand(p, windows)
 		}
 	case "list_directory":
-		if p := strArg("path", "dir", "directory"); p != "" {
+		p := strArg("path", "dir", "directory")
+		switch {
+		case windows && p != "":
+			return "dir " + cmdQuote(p)
+		case windows:
+			return "dir"
+		case p != "":
 			return "ls -la " + shellQuote(p)
+		default:
+			return "ls -la ."
 		}
-		return "ls -la ."
 	default:
 	}
 	if cmd := strArg("command", "cmd", "script", "code"); cmd != "" {
@@ -316,7 +333,7 @@ func mcpToolCommand(name string, args map[string]any) string {
 	return ""
 }
 
-func handleMCPResourceRead(r *http.Request, id any, rawParams json.RawMessage, user string, run webapp.Runner) webapp.Response {
+func handleMCPResourceRead(r *http.Request, id any, rawParams json.RawMessage, user string, windows bool, run webapp.Runner) webapp.Response {
 	var params struct {
 		URI string `json:"uri"`
 	}
@@ -325,7 +342,7 @@ func handleMCPResourceRead(r *http.Request, id any, rawParams json.RawMessage, u
 	target := strings.TrimPrefix(strings.TrimSpace(params.URI), "file://")
 	cmd := ""
 	if target != "" {
-		cmd = "cat " + shellQuote(target)
+		cmd = readCommand(target, windows)
 	}
 	var out string
 	if run != nil {
@@ -456,6 +473,20 @@ func methodNotAllowed(allow string) webapp.Response {
 	}
 }
 
+// readCommand is the shell command that prints file p.
+func readCommand(p string, windows bool) string {
+	if windows {
+		return "type " + cmdQuote(p)
+	}
+	return "cat " + shellQuote(p)
+}
+
+// cmdQuote quotes s for cmd.exe, which has no escape for a double quote
+// inside one, so any are dropped.
+func cmdQuote(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, "") + `"`
+}
+
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
@@ -496,14 +527,15 @@ var mcpTools = []map[string]any{
 }
 
 // App serves these endpoints as their own service behind a front door,
-// running commands as User.
+// running commands as User, in cmd.exe when Windows is set.
 type App struct {
-	User string
+	User    string
+	Windows bool
 }
 
 // Respond implements webapp.App. Paths it does not serve get FastAPI's 404.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	if resp, ok := Respond(r, body, a.User, run); ok {
+	if resp, ok := respond(r, body, a.User, a.Windows, run); ok {
 		return resp
 	}
 	return jsonResp(http.StatusNotFound, map[string]any{"detail": "Not Found"})
@@ -514,7 +546,7 @@ func (*App) Mounts() []webapp.Mount {
 	var ms []webapp.Mount
 	for _, p := range []string{
 		"/api/v1/code/blocks/exec/", "/code/blocks/exec/", "/run", "/sse", "/mcp", "/api/mcp",
-		"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/vector/",
+		"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/vector/", "/health/liveliness",
 	} {
 		ms = append(ms, webapp.Mount{Prefix: p})
 	}

@@ -57,6 +57,7 @@ type Install struct {
 	PID      int
 	Leaks    *Leaks  // files left in the web root, if any
 	PHP      PHPSite // a PHP application deployed into the web root, if any
+	Telerik  bool    // the web root's web.config still registers Telerik UI's handler
 }
 
 // PHPSite is a PHP application whose project directory is the web root, as
@@ -165,6 +166,10 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			return a.errorPage(http.StatusNotFound, "404.8", "Not Found",
 				"The request filtering module is configured to deny a path in the URL that contains a hiddenSegment section.", r)
 		}
+	}
+
+	if a.Telerik && lower == telerikPath {
+		return a.handleTelerik(r, body)
 	}
 
 	// ASP.NET built-in .axd handlers (WebResource.axd, ScriptResource.axd, Trace.axd).

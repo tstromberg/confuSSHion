@@ -1,7 +1,10 @@
 package iis
 
 import (
+	"bytes"
+	"context"
 	"io/fs"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -297,5 +300,86 @@ func TestIISPHPSite(t *testing.T) {
 	}
 	if want := []string{"/phpinfo.php", "/info.php", "/core/.env", "/missing.aspx"}; strings.Join(php.got, " ") != strings.Join(want, " ") {
 		t.Errorf("PHP got %q, want %q", php.got, want)
+	}
+}
+
+// TestNemesIISLLMOnlyWhenUnresolved checks the payloads seen in the wild
+// resolve without the LLM, MachineName included, and that one writing a
+// value the evaluator cannot compute gets the LLM's VB.NET simulation.
+func TestNemesIISLLMOnlyWhenUnresolved(t *testing.T) {
+	app := New(&Install{Started: time.Now().UTC(), Hostname: "app-srv01"})
+	send := func(lines ...string) (webapp.Response, []*webapp.JSEvalRequest) {
+		code := strings.Join(append(append([]string{`#If P=0`, `End Sub`, `Shared Sub New`}, lines...),
+			`r.End`, `End Sub`, `Sub R(__ctrl)`, `#Const P=1`, `#EndIf`), " ")
+		req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+		req.RequestURI = "/(X(A))/:" + url.PathEscape("”,1) "+code+"'/.../.../Windows/WinSxS/amd64_netfx4-aspnet_webadmin/default.aspx")
+		var calls []*webapp.JSEvalRequest
+		req = webapp.WithJSSimulator(req, func(_ context.Context, sim *webapp.JSEvalRequest) webapp.JSEvalResult {
+			calls = append(calls, sim)
+			return webapp.JSEvalResult{Output: "Microsoft Windows NT 10.0.20348.0", OK: true}
+		})
+		return app.Respond(req, nil, func(_, _, _ string) (string, string) { return "iis apppool\\defaultapppool\r\n", "" }), calls
+	}
+
+	// The three shapes sprayed on 2026-12-10, with the curly quotes they use.
+	resp, calls := send("Dim r=HttpContext.Current.Response", "r.Write(“NEMESIIS-R”)", "r.Write(“CE:”)",
+		"r.Write(System.Environment.MachineName)", "r.Headers(“X-NemesIIS”)=“ab12cd34”", "r.Flush")
+	var marker string
+	for k, v := range resp.Header { // kept in the payload's own case
+		if strings.EqualFold(k, "X-NemesIIS") {
+			marker = strings.Join(v, "")
+		}
+	}
+	if string(resp.Body) != "NEMESIIS-RCE:APP-SRV01" || marker != "ab12cd34" || len(calls) != 0 {
+		t.Errorf("RCE probe => %q %v, %d LLM calls", resp.Body, resp.Header, len(calls))
+	}
+	resp, calls = send("Dim x=CreateObject(“WScript.Shell”).Exec(“whoami”)", "Dim r=HttpContext.Current.Response",
+		"r.Write(x.StdOut.ReadAll)")
+	if !strings.Contains(string(resp.Body), "defaultapppool") || len(calls) != 0 {
+		t.Errorf("whoami probe => %q, %d LLM calls", resp.Body, len(calls))
+	}
+	_, calls = send("Dim r=HttpContext.Current.Response", "r.Headers(“X-Marker”)=“ab12cd34”")
+	if len(calls) != 0 {
+		t.Errorf("marker probe made %d LLM calls", len(calls))
+	}
+
+	resp, calls = send("Dim r=HttpContext.Current.Response", "Dim v=System.Environment.OSVersion.ToString()", "r.Write(v)")
+	if len(calls) != 1 || calls[0].Language != webapp.LanguageVB || !strings.Contains(calls[0].Code, "OSVersion") ||
+		string(resp.Body) != "Microsoft Windows NT 10.0.20348.0" {
+		t.Errorf("OSVersion probe => %q, LLM calls %+v", resp.Body, calls)
+	}
+}
+
+// TestTelerikRadAsyncUpload checks the handler answers the RAU probe as
+// Telerik does, keeps an uploaded file as a sample, and is absent from a
+// site that does not register it.
+func TestTelerikRadAsyncUpload(t *testing.T) {
+	app := New(&Install{Started: time.Now().UTC(), Hostname: "app-srv01", Telerik: true})
+	resp := app.Respond(httptest.NewRequest(http.MethodGet, "/Telerik.Web.UI.WebResource.axd?type=rau", http.NoBody), nil, nil)
+	if resp.Status != http.StatusOK || string(resp.Body) != telerikRegistered {
+		t.Errorf("GET ?type=rau => %d %q", resp.Status, resp.Body)
+	}
+
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	_ = mw.WriteField("rauPostData", "bG9yZW0=;aXBzdW0=")        //nolint:errcheck // bytes.Buffer
+	fw, _ := mw.CreateFormFile("file", `C:\Users\x\payload.dll`) //nolint:errcheck // bytes.Buffer
+	_, _ = fw.Write([]byte("MZ\x90\x00 not a real library"))     //nolint:errcheck // bytes.Buffer
+	_ = mw.Close()                                               //nolint:errcheck // bytes.Buffer
+	req := httptest.NewRequest(http.MethodPost, "/Telerik.Web.UI.WebResource.axd?type=rau", bytes.NewReader(form.Bytes()))
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	var kept []webapp.Artifact
+	req = webapp.WithArtifactRecorder(req, func(a webapp.Artifact) { kept = append(kept, a) })
+	resp = app.Respond(req, form.Bytes(), nil)
+	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"FileName":"payload.dll"`) {
+		t.Errorf("POST upload => %d %q", resp.Status, resp.Body)
+	}
+	if len(kept) != 1 || kept[0].Name != "telerik-rau-payload.dll" || !bytes.HasPrefix(kept[0].Data, []byte("MZ")) {
+		t.Errorf("kept %+v", kept)
+	}
+
+	plain := New(&Install{Started: time.Now().UTC(), Hostname: "app-srv01"})
+	if resp := plain.Respond(httptest.NewRequest(http.MethodGet, "/Telerik.Web.UI.WebResource.axd?type=rau", http.NoBody), nil, nil); resp.Status != http.StatusNotFound {
+		t.Errorf("unregistered handler => %d", resp.Status)
 	}
 }

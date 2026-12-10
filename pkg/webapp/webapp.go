@@ -203,8 +203,11 @@ func RecordArtifact(r *http.Request, name string, data []byte) {
 // JSEvalRequest describes a Node.js snippet (such as Function(code)() in a
 // grafted backdoor) whose return value could not be resolved statically and
 // should be simulated by the sensor's LLM in the persona's context. Code is
-// treated strictly as untrusted data and never executed.
+// treated strictly as untrusted data and never executed. With Language
+// LanguageVB, Code is instead VB.NET compiled into an ASP.NET page, and the
+// simulated output is the response body it writes.
 type JSEvalRequest struct {
+	Language    string
 	SessionSID  string
 	RemoteAddr  string
 	Method      string
@@ -218,6 +221,9 @@ type JSEvalRequest struct {
 	Env         []string
 	UID         int
 }
+
+// LanguageVB marks a JSEvalRequest whose code is VB.NET in an ASP.NET page.
+const LanguageVB = "vbnet"
 
 // JSEvalResult is the simulated return value of Function(code)().
 type JSEvalResult struct {

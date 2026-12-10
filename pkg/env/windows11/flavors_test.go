@@ -315,3 +315,66 @@ func TestServer2022Redis(t *testing.T) {
 		t.Errorf("Windows XP runs Redis: %v", err)
 	}
 }
+
+// TestServer2022FrontDoor checks what IIS's ports serve on Server 2022 by
+// path: the back office's .env and phpinfo.php, issued per visitor, and the
+// AI gateway's MCP and LiteLLM routes, whose tool calls run cmd.exe commands,
+// Metabase, with and without its /metabase/ prefix, and the Telerik handler
+// the old intranet left registered.
+func TestServer2022FrontDoor(t *testing.T) {
+	e, err := NewServer2022(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, ok := webapp.SiteAt(e, 80)
+	if !ok {
+		t.Fatal("no site on port 80")
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
+	var ran []string
+	run := func(_, user, cmd string) (string, string) {
+		ran = append(ran, user+": "+cmd)
+		return "", ""
+	}
+	do := func(method, target, body string) webapp.Response {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Host = "192.0.2.20"
+		req.RemoteAddr = "198.51.100.40:40000"
+		req = webapp.WithFileReader(req, func(_, p string) ([]byte, error) { return fsys.ReadFile(p) })
+		return site.App.Respond(req, []byte(body), run)
+	}
+	if resp := do(http.MethodGet, "/.env", ""); resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "DB_HOST=192.0.2.20") ||
+		strings.Contains(string(resp.Body), "LEAKED_CREDENTIAL") {
+		t.Errorf("GET /.env => %d %q", resp.Status, resp.Body)
+	}
+	if resp := do(http.MethodGet, "/phpinfo.php", ""); !strings.Contains(string(resp.Body), "Windows Server 2022") {
+		t.Errorf("GET /phpinfo.php => %d", resp.Status)
+	}
+	if resp := do(http.MethodGet, "/health/liveliness", ""); string(resp.Body) != "\"I'm alive!\"\n" {
+		t.Errorf("GET /health/liveliness => %d %q", resp.Status, resp.Body)
+	}
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"C:\\inetpub\\wwwroot\\.env"}}}`
+	if resp := do(http.MethodPost, "/mcp", call); resp.Status != http.StatusOK ||
+		len(ran) != 1 || ran[0] != `ops: type "C:\inetpub\wwwroot\.env"` {
+		t.Errorf("MCP read_file => %d, ran %q", resp.Status, ran)
+	}
+	for _, target := range []string{"/api/session/properties", "/metabase/api/session/properties"} {
+		if resp := do(http.MethodGet, target, ""); resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"application-name":"Metabase"`) {
+			t.Errorf("GET %s => %d %.200q", target, resp.Status, resp.Body)
+		}
+	}
+	if resp := do(http.MethodGet, "/public/.env", ""); strings.Contains(string(resp.Body), "Metabase") {
+		t.Errorf("GET /public/.env reached Metabase: %d", resp.Status)
+	}
+	if resp := do(http.MethodGet, "/Telerik.Web.UI.WebResource.axd?type=rau", ""); !strings.Contains(string(resp.Body), "RadAsyncUpload handler is registered") {
+		t.Errorf("Telerik RAU probe => %d %q", resp.Status, resp.Body)
+	}
+	if dll, err := fsys.Stat("/C/inetpub/wwwroot/bin/Telerik.Web.UI.dll"); err != nil || dll.Size == 0 {
+		t.Errorf("bin/Telerik.Web.UI.dll: %v", err)
+	}
+	conf, err := fsys.ReadFile("/C/inetpub/wwwroot/web.config")
+	if err != nil || !strings.Contains(string(conf), `<rule name="AI gateway"`) || !strings.Contains(string(conf), `<rule name="Metabase API"`) ||
+		!strings.Contains(string(conf), `type="Telerik.Web.UI.WebResource"`) || !strings.Contains(string(conf), "public/index.php") {
+		t.Errorf("web.config:\n%s", conf)
+	}
+}

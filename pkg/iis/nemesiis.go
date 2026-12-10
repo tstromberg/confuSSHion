@@ -100,6 +100,18 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 	if respBody == "" && sim.hasWrite {
 		respBody = sim.lastOutput
 	}
+	if sim.needLLM {
+		// What the page writes depends on code the evaluator above cannot
+		// compute, so the sensor's LLM writes the body; the static one stands
+		// if it cannot.
+		res := webapp.SimulateJS(r, &webapp.JSEvalRequest{
+			Language: webapp.LanguageVB, Method: nemesiisMethod, RemoteAddr: r.RemoteAddr,
+			User: a.User, Hostname: a.Hostname, Platform: "win32", Arch: "x64", Dir: a.DocRoot, Code: normalized,
+		})
+		if res.OK {
+			respBody = res.Output
+		}
+	}
 	return webapp.Response{
 		Status: http.StatusOK,
 		Body:   []byte(respBody),
@@ -246,6 +258,11 @@ func replacePlusOutsideQuotes(s string) string {
 type nemesiisSim struct {
 	headers    map[string]string
 	vars       map[string]string
+	unresolved map[string]bool // variables assigned a value evalExpr could not compute
+	machine    string          // Environment.MachineName
+	user       string          // Environment.UserName: the app pool identity
+	misses     int             // expressions evalExpr could not compute
+	needLLM    bool            // the response depends on one of them
 	body       strings.Builder
 	psiFile    string
 	psiArgs    string
@@ -277,8 +294,11 @@ func (s *nemesiisSim) summary() string {
 
 func (a *App) simulateNemesIIS(r *http.Request, body []byte, src string, run webapp.Runner) *nemesiisSim {
 	sim := &nemesiisSim{
-		headers: make(map[string]string),
-		vars:    make(map[string]string),
+		headers:    make(map[string]string),
+		vars:       make(map[string]string),
+		unresolved: make(map[string]bool),
+		machine:    strings.ToUpper(a.Hostname),
+		user:       a.User,
 	}
 
 	execCmd := func(cmd string) string {
@@ -319,6 +339,7 @@ func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *ne
 	// 1. Response header assignment: r.Headers("X-Marker") = "hackedhacked"
 	if m := reHeaderBracket.FindStringSubmatch(stmt); len(m) == 3 {
 		if len(sim.headers) < maxNemesIISHeaders {
+			defer sim.dependsOn(sim.misses)
 			k := sim.evalExpr(r, body, m[1], execCmd)
 			v := sim.evalExpr(r, body, m[2], execCmd)
 			if k != "" {
@@ -331,6 +352,7 @@ func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *ne
 	// 2. Response.AddHeader("K", "V") / AppendHeader / Headers.Add
 	if m := reHeaderCall.FindStringSubmatch(stmt); len(m) == 3 {
 		if len(sim.headers) < maxNemesIISHeaders {
+			defer sim.dependsOn(sim.misses)
 			k := sim.evalExpr(r, body, m[1], execCmd)
 			v := sim.evalExpr(r, body, m[2], execCmd)
 			if k != "" {
@@ -343,6 +365,7 @@ func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *ne
 	// 3. Response.Write(...) / r.Write(...)
 	if m := reResponseWrite.FindStringSubmatch(stmt); len(m) == 2 {
 		sim.hasWrite = true
+		defer sim.dependsOn(sim.misses)
 		val := sim.evalExpr(r, body, m[1], execCmd)
 		sim.body.WriteString(val)
 		return
@@ -408,8 +431,10 @@ func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *ne
 			sim.psiArgs = sim.evalExpr(r, body, psiM[2], execCmd)
 			return
 		}
+		before := sim.misses
 		val := sim.evalExpr(r, body, rhs, execCmd)
 		sim.vars[name] = val
+		sim.unresolved[name] = sim.misses > before
 		return
 	}
 
@@ -526,9 +551,53 @@ func (s *nemesiisSim) evalExpr(r *http.Request, body []byte, expr string, execCm
 
 	// Known local variable reference.
 	if v, ok := s.vars[low]; ok {
+		if s.unresolved[low] {
+			s.misses++
+		}
 		return v
 	}
+	if v, ok := s.environment(low); ok {
+		return v
+	}
+	// Objects such as HttpContext.Current.Response have no value to write.
+	if !strings.HasPrefix(low, "httpcontext.") && !strings.HasPrefix(low, "createobject(") &&
+		!strings.HasPrefix(low, "new ") && low != "response" && low != "request" && low != "server" {
+		s.misses++
+	}
 	return ""
+}
+
+// dependsOn marks the response as needing the LLM when evaluating what it
+// carries missed an expression since before.
+func (s *nemesiisSim) dependsOn(before int) {
+	if s.misses > before {
+		s.needLLM = true
+	}
+}
+
+// environment resolves the System.Environment properties recon payloads
+// write, as w3wp.exe running as the app pool identity sees them.
+func (s *nemesiisSim) environment(low string) (string, bool) {
+	prop, ok := strings.CutPrefix(strings.TrimPrefix(low, "system."), "environment.")
+	if !ok {
+		return "", false
+	}
+	switch strings.TrimSuffix(prop, ".tostring()") {
+	case "machinename":
+		return s.machine, true
+	case "username":
+		return s.user, true
+	case "userdomainname":
+		return "IIS APPPOOL", true
+	case "currentdirectory":
+		return `C:\Windows\system32\inetsrv`, true
+	case "systemdirectory":
+		return `C:\Windows\system32`, true
+	case "is64bitprocess", "is64bitoperatingsystem":
+		return "True", true
+	default:
+		return "", false
+	}
 }
 
 func combineWinCmd(file, args string) string {

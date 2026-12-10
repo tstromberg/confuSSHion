@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -19,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/laravel"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -84,7 +86,9 @@ type Env struct {
 	OnOutbound func(tool string, args []string)
 	flavor     *Flavor
 	iis        *iis.App
-	php        *laravel.App // the back office in IIS's web root
+	php        *laravel.App  // the back office in IIS's web root
+	ai         *aiapi.App    // the AI gateway IIS proxies to
+	mb         *metabase.App // the Metabase IIS proxies to
 	xpApache   *apacheXPApp
 	legacyWeb  *legacyWinWebApp
 	geo        *geoserver.App

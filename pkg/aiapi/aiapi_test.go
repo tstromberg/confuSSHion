@@ -113,3 +113,33 @@ func TestOpenAIAndVectorDBEndpoints(t *testing.T) {
 		t.Error("unrelated route should not be handled by aiapi")
 	}
 }
+
+// TestWindowsToolCommands checks that MCP file tools on a Windows host run
+// cmd.exe's commands, not POSIX ones.
+func TestWindowsToolCommands(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"read_file", map[string]any{"path": `C:\inetpub\wwwroot\.env`}, `type "C:\inetpub\wwwroot\.env"`},
+		{"list_directory", map[string]any{"path": `C:\Users`}, `dir "C:\Users"`},
+		{"list_directory", nil, "dir"},
+		{"run_command", map[string]any{"command": "whoami /all"}, "whoami /all"},
+	} {
+		if got := mcpToolCommand(tt.name, tt.args, true); got != tt.want {
+			t.Errorf("%s(%v) = %q, want %q", tt.name, tt.args, got, tt.want)
+		}
+	}
+	if got := mcpToolCommand("read_file", map[string]any{"path": "/etc/passwd"}, false); got != "cat '/etc/passwd'" {
+		t.Errorf("POSIX read_file = %q", got)
+	}
+}
+
+func TestLiteLLMLiveliness(t *testing.T) {
+	a := &App{User: "ops", Windows: true}
+	resp := a.Respond(httptest.NewRequest(http.MethodGet, "/health/liveliness", http.NoBody), nil, nil)
+	if resp.Status != http.StatusOK || string(resp.Body) != "\"I'm alive!\"\n" {
+		t.Errorf("GET /health/liveliness => %d %q", resp.Status, resp.Body)
+	}
+}

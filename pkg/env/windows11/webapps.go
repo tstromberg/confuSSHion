@@ -5,10 +5,12 @@ import (
 	"io"
 	"io/fs"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
@@ -17,6 +19,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/laravel"
+	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
 	"github.com/tstromberg/confuSSHion/pkg/nextjs"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -230,6 +233,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 	e.addDocker(nodes)
 	e.addLaravel(nodes)
+	e.addTelerik(nodes)
+	e.addAIGateway(nodes)
+	e.addMetabase(nodes)
 
 	// The packages' seeders give files the Unix root's ownership; on Windows
 	// the services' files belong to SYSTEM.
@@ -422,6 +428,128 @@ func (e *Env) addLaravel(nodes map[string]*vfs.Node) {
 	e.iis.PHP = e.php
 }
 
+// aiGatewayPort is the loopback port of the AI gateway IIS proxies to.
+const aiGatewayPort = 8090
+
+// aiGatewayRule is the URL Rewrite rule, ahead of the back office's, that
+// has ARR proxy the gateway's paths to it.
+const aiGatewayRule = `        <rule name="AI gateway" stopProcessing="true">
+          <match url="^(mcp|api/mcp|sse|run|v1/.*|code/blocks/exec/.*|api/v1/code/blocks/exec/.*|health/liveliness)$" />
+          <action type="Rewrite" url="http://127.0.0.1:8090/{R:0}" />
+        </rule>
+`
+
+// addAIGateway runs an AI gateway, the OpenAI-compatible, MCP and
+// code-runner endpoints of package aiapi, as ops under uvicorn on loopback,
+// with IIS proxying its paths on ports 80 and 443.
+func (e *Env) addAIGateway(nodes map[string]*vfs.Node) {
+	e.ai = &aiapi.App{User: "ops", Windows: true}
+	installed := e.BootTime.AddDate(0, 0, -23)
+	f := webapp.Files{Nodes: nodes, Owner: "ops", Group: "Users", MTime: installed}
+	f.Synthetic(webapp.VFSPath(aiPython), "SYSTEM", "Administrators", 0o755, webapp.MagicPE, 103_192)
+	f.Dir(webapp.VFSPath(`C:\ai-gateway`), "ops", "Users", 0o755)
+	insertWebConfig(nodes, rulesTag, aiGatewayRule, installed)
+}
+
+// rulesTag opens the URL Rewrite rules in the web root's web.config;
+// inserting after it puts a rule ahead of the back office's catch-all.
+const rulesTag = "<rules>\n"
+
+// insertWebConfig inserts text after the first line of the web root's
+// web.config that is after.
+func insertWebConfig(nodes map[string]*vfs.Node, after, text string, mtime time.Time) {
+	conf := webapp.VFSPath(iis.DefaultDocRoot + `\web.config`)
+	if n, ok := nodes[conf]; ok {
+		webapp.Replace(nodes, conf, strings.Replace(env.ReadNodeText(n), after, after+text, 1), mtime)
+	}
+}
+
+// telerikRule keeps URL Rewrite from sending Telerik's handler, which is no
+// file, to the back office.
+const telerikRule = `        <rule name="Telerik handler" stopProcessing="true">
+          <match url="^Telerik\.Web\.UI\.WebResource\.axd$" />
+          <action type="None" />
+        </rule>
+`
+
+// telerikHandler registers Telerik UI's handler in the integrated pipeline.
+const telerikHandler = `    <handlers>
+      <add name="Telerik_Web_UI_WebResource_axd" verb="*" preCondition="integratedMode"
+        path="Telerik.Web.UI.WebResource.axd" type="Telerik.Web.UI.WebResource" />
+    </handlers>
+`
+
+// addTelerik leaves behind what the ASP.NET intranet, whose backup is in
+// the web root, had there before the back office replaced it: Telerik UI
+// 2017.1.118 in bin and its handler, kept registered in web.config.
+func (e *Env) addTelerik(nodes map[string]*vfs.Node) {
+	e.iis.Telerik = true
+	installed := e.BootTime.AddDate(0, 0, -611)
+	f := webapp.Files{Nodes: nodes, Owner: "Administrator", Group: "Administrators", MTime: installed}
+	f.Dir(webapp.VFSPath(iis.DefaultDocRoot+`\bin`), "Administrator", "Administrators", 0o755)
+	f.Synthetic(webapp.VFSPath(iis.DefaultDocRoot+`\bin\Telerik.Web.UI.dll`), "Administrator", "Administrators", 0o644,
+		webapp.MagicPE, 15_734_784)
+	insertWebConfig(nodes, rulesTag, telerikRule, installed)
+	insertWebConfig(nodes, "<system.webServer>\n", telerikHandler, installed)
+}
+
+// metabasePort is the loopback port of the Metabase IIS proxies to; Next.js
+// holds Metabase's default, 3000.
+const metabasePort = 3001
+
+// metabaseRules are the URL Rewrite rules that have ARR proxy Metabase's
+// paths to it: /metabase/ with the prefix removed, and the absolute paths
+// its pages call.
+const metabaseRules = `        <rule name="Metabase" stopProcessing="true">
+          <match url="^metabase/(.*)" />
+          <action type="Rewrite" url="http://127.0.0.1:3001/{R:1}" />
+        </rule>
+        <rule name="Metabase API" stopProcessing="true">
+          <match url="^(api/(session|setup|geojson|health|user|database|util)|app/|setup|auth/|embed/).*" />
+          <action type="Rewrite" url="http://127.0.0.1:3001/{R:0}" />
+        </rule>
+`
+
+// iisMetabase is Metabase behind IIS, which leaves /public/ to the back
+// office, whose project directory it is.
+type iisMetabase struct{ *metabase.App }
+
+// Mounts implements webapp.Mounter.
+func (m iisMetabase) Mounts() []webapp.Mount {
+	return slices.DeleteFunc(m.App.Mounts(), func(mt webapp.Mount) bool { return mt.Prefix == "/public/" })
+}
+
+// addMetabase runs Metabase as a Windows service on loopback, with IIS
+// proxying its paths on ports 80 and 443.
+func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
+	e.mb = metabase.New(&metabase.Install{
+		Started:  e.BootTime.Add(64 * time.Second),
+		Hostname: e.Config.Hostname,
+		User:     systemUser.Name,
+		Group:    systemUser.Group,
+		Dir:      `C:\metabase`,
+		Java:     `C:\Program Files\Eclipse Adoptium\jre-11.0.25.9-hotspot\bin\java.exe`,
+		JavaVersion: "openjdk version \"11.0.25\" 2024-10-15\n" +
+			"OpenJDK Runtime Environment Temurin-11.0.25+9 (build 11.0.25+9)\n" +
+			"OpenJDK 64-Bit Server VM Temurin-11.0.25+9 (build 11.0.25+9, mixed mode)",
+		ConfigFile: `C:\metabase\metabase.env`,
+		LogFile:    `C:\metabase\logs\metabase.log`,
+		PID:        4416,
+		Init:       metabase.WindowsService,
+		HTTPPort:   metabasePort,
+		JettyHost:  "127.0.0.1",
+	})
+	installed := e.BootTime.AddDate(0, 0, -64)
+	e.mb.Seed(nodes, installed)
+	insertWebConfig(nodes, rulesTag, metabaseRules, installed)
+}
+
+// Metabase returns the Metabase server IIS proxies to, or nil.
+func (e *Env) Metabase() *metabase.App { return e.mb }
+
+// aiPython is the interpreter the AI gateway runs under.
+const aiPython = `C:\Program Files\Python312\python.exe`
+
 // iisLeaks describes the intranet backup and sync config an operator left in
 // the web root of the flavors that run PostgreSQL.
 func (e *Env) iisLeaks() *iis.Leaks {
@@ -446,9 +574,20 @@ func (e *Env) baseWebSites() []webapp.Site {
 	if e.docker != nil {
 		sites = append(sites, e.docker.Sites()...)
 	}
+	var mounted []webapp.Site
 	if e.sc != nil {
 		// http.sys hands ScreenConnect's URL prefixes on IIS's ports to it.
-		sites = webapp.FrontDoor(append(sites, e.sc.Sites()...), nil)
+		mounted = append(mounted, e.sc.Sites()...)
+	}
+	if e.ai != nil {
+		// IIS's URL Rewrite has ARR proxy the gateway's paths to it.
+		mounted = append(mounted, webapp.Site{App: e.ai, Addr: "127.0.0.1", Port: aiGatewayPort})
+	}
+	if e.mb != nil {
+		mounted = append(mounted, webapp.Site{App: iisMetabase{e.mb}, Addr: "127.0.0.1", Port: metabasePort})
+	}
+	if len(mounted) > 0 {
+		sites = webapp.FrontDoor(append(sites, mounted...), nil)
 	}
 	return sites
 }
@@ -463,6 +602,22 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	}
 	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
 	ds = append(ds, e.php.Daemons()...)
+	if e.mb != nil {
+		// Like the gateway's below, its loopback port is left out.
+		mb := e.mb.Daemon()
+		mb.Ports = nil
+		ds = append(ds, mb)
+	}
+	if e.ai != nil {
+		// Its loopback port is left out: netstat here shows every port on
+		// 0.0.0.0, and the gateway is not reachable from outside.
+		ds = append(ds, webapp.Daemon{
+			PID: 6044, PPID: 1, User: "ops", Comm: "python.exe", Started: e.BootTime.Add(51 * time.Second),
+			Args: `"` + aiPython + `" -m uvicorn gateway.app:app --app-dir C:\ai-gateway --host 127.0.0.1 --port ` +
+				strconv.Itoa(aiGatewayPort),
+			CPU: 14 * time.Second, RSSKB: 92_316, VSZKB: 41_220,
+		})
+	}
 	ds = append(ds, e.mt.Daemons()...)
 	if e.docker != nil {
 		ds = append(ds, e.docker.Daemons()...)
