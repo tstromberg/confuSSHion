@@ -124,8 +124,20 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return resp
 	}
 
+	if r.Method == http.MethodOptions {
+		h := a.baseHeaders("text/html", false)
+		h["Allow"] = []string{"OPTIONS, TRACE, GET, HEAD, POST"}
+		h["Public"] = []string{"OPTIONS, TRACE, GET, HEAD, POST"}
+		return webapp.Response{Status: http.StatusOK, Header: h}
+	}
+
 	cleanPath := path.Clean("/" + r.URL.Path)
 	lower := strings.ToLower(cleanPath)
+
+	// IIS 8.3 shortname (~1) scanner behavior: 404 for matching prefix, 400 for non-matching.
+	if resp, handled := a.handleShortnameProbe(r, lower); handled {
+		return resp
+	}
 
 	// IIS Request Filtering blocks web.config with 404.8 (hidden segment).
 	if lower == "/web.config" || strings.HasSuffix(lower, "/web.config") {
@@ -133,24 +145,36 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			"The request filtering module is configured to deny a path in the URL that contains a hiddenSegment section.", r)
 	}
 
+	// ASP.NET built-in .axd handlers (WebResource.axd, ScriptResource.axd, Trace.axd).
+	if resp, handled := a.handleAXD(r, lower); handled {
+		return resp
+	}
+
+	// Check VFS document root first so edits to iisstart.htm or other files take effect.
+	if lower == "/" {
+		if resp, ok := a.serveDocRootFile(r, body, "/iisstart.htm", run); ok {
+			return resp
+		}
+		return a.staticResp("text/html", []byte(a.defaultPage()))
+	}
+	if resp, ok := a.serveDocRootFile(r, body, cleanPath, run); ok {
+		return resp
+	}
+
 	switch lower {
-	case "/", "/iisstart.htm", "/index.html", "/index.htm", "/default.htm", "/default.html":
-		return a.htmlResp(http.StatusOK, a.defaultPage(), false)
+	case "/iisstart.htm", "/index.html", "/index.htm", "/default.htm", "/default.html":
+		return a.staticResp("text/html", []byte(a.defaultPage()))
 	case "/default.aspx":
 		return a.htmlResp(http.StatusOK, a.defaultPage(), true)
 	case "/iisstart.png":
-		return webapp.Response{
-			Status: http.StatusOK,
-			Body:   iisStartPNG,
-			Header: a.baseHeaders("image/png", false),
-		}
+		return a.staticResp("image/png", iisStartPNG)
 	default:
 	}
 
-	// Serve files dropped into wwwroot (for example, an ASPX web shell
-	// written by a prior NemesIIS request or shell command).
-	if resp, ok := a.serveDocRootFile(r, body, cleanPath, run); ok {
-		return resp
+	// Directory paths without a default document return IIS 403.14.
+	if strings.HasSuffix(r.URL.Path, "/") && r.URL.Path != "/" {
+		return a.errorPage(http.StatusForbidden, "403.14", "Forbidden",
+			"The Web server is configured to not list the contents of this directory.", r)
 	}
 
 	if strings.HasSuffix(lower, ".aspx") || strings.HasSuffix(lower, ".ashx") ||
@@ -160,6 +184,57 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 	return a.errorPage(http.StatusNotFound, "404.0", "Not Found",
 		"The resource you are looking for has been removed, had its name changed, or is temporarily unavailable.", r)
+}
+
+var iisShortnames = []string{"iissta", "webcon", "aspnet", "defaul", "inetpu"}
+
+func (a *App) handleShortnameProbe(r *http.Request, lower string) (webapp.Response, bool) {
+	if !strings.Contains(lower, "~1") {
+		return webapp.Response{}, false
+	}
+	seg := strings.TrimPrefix(lower, "/")
+	if slash := strings.IndexByte(seg, '/'); slash >= 0 {
+		seg = seg[:slash]
+	}
+	prefix, _, ok := strings.Cut(seg, "~1")
+	if !ok {
+		return webapp.Response{}, false
+	}
+	prefix = strings.Trim(prefix, "*")
+	matched := prefix == ""
+	for _, known := range iisShortnames {
+		if strings.HasPrefix(known, prefix) {
+			matched = true
+			break
+		}
+	}
+	if matched {
+		return a.errorPage(http.StatusNotFound, "404.0", "Not Found",
+			"The resource you are looking for has been removed, had its name changed, or is temporarily unavailable.", r), true
+	}
+	return a.errorPage(http.StatusBadRequest, "400.0", "Bad Request",
+		"Bad Request - Invalid URL.", r), true
+}
+
+func (a *App) handleAXD(r *http.Request, lower string) (webapp.Response, bool) {
+	switch lower {
+	case "/trace.axd":
+		return a.htmlResp(http.StatusInternalServerError,
+			"<html><head><title>Trace Error</title></head><body><h1>Server Error in '/' Application.</h1>"+
+				"<h2><i>Trace Error</i></h2><p>Trace.axd is only accessible from localhost.</p></body></html>\r\n", true), true
+	case "/webresource.axd", "/scriptresource.axd":
+		if r.URL.Query().Get("d") == "" {
+			return a.errorPage(http.StatusNotFound, "404.0", "Not Found",
+				"The resource you are looking for has been removed, had its name changed, or is temporarily unavailable.", r), true
+		}
+		return a.htmlResp(http.StatusInternalServerError,
+			"<html><head><title>Runtime Error</title></head><body><h1>Server Error in '/' Application.</h1>"+
+				"<h2><i>This is an invalid webresource request.</i></h2>"+
+				"<p><b>Version Information:</b> Microsoft .NET Framework Version:4.0.30319; "+
+				"ASP.NET Version:4.8.9282.0</p></body></html>\r\n", true), true
+	default:
+		return webapp.Response{}, false
+	}
 }
 
 var (
@@ -216,20 +291,18 @@ func (a *App) serveDocRootFile(r *http.Request, body []byte, cleanPath string, r
 	ct := "application/octet-stream"
 	switch {
 	case strings.HasSuffix(lower, ".htm"), strings.HasSuffix(lower, ".html"):
-		ct = "text/html; charset=utf-8"
+		ct = "text/html"
+	case strings.HasSuffix(lower, ".png"):
+		ct = "image/png"
 	case strings.HasSuffix(lower, ".txt"), strings.HasSuffix(lower, ".log"):
-		ct = "text/plain; charset=utf-8"
+		ct = "text/plain"
 	case strings.HasSuffix(lower, ".xml"):
-		ct = "application/xml; charset=utf-8"
+		ct = "application/xml"
 	case strings.HasSuffix(lower, ".json"):
-		ct = "application/json; charset=utf-8"
+		ct = "application/json"
 	default:
 	}
-	return webapp.Response{
-		Status: http.StatusOK,
-		Body:   data,
-		Header: a.baseHeaders(ct, false),
-	}, true
+	return a.staticResp(ct, data), true
 }
 
 func (*App) baseHeaders(contentType string, aspnet bool) http.Header {
@@ -244,6 +317,18 @@ func (*App) baseHeaders(contentType string, aspnet bool) http.Header {
 		h["Cache-Control"] = []string{"private"}
 	}
 	return h
+}
+
+func (a *App) staticResp(contentType string, body []byte) webapp.Response {
+	h := a.baseHeaders(contentType, false)
+	h["Accept-Ranges"] = []string{"bytes"}
+	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
+	h["ETag"] = []string{fmt.Sprintf(`"%x:%x"`, len(body), a.Started.Unix()&0xffff)}
+	return webapp.Response{
+		Status: http.StatusOK,
+		Body:   body,
+		Header: h,
+	}
 }
 
 func (a *App) htmlResp(status int, body string, aspnet bool) webapp.Response {
@@ -263,10 +348,15 @@ func (a *App) errorPage(status int, subcode, title, detail string, r *http.Reque
 	if host == "" {
 		host = a.Hostname
 	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
 	body := fmt.Sprintf(errorPageTemplate,
 		html.EscapeString(subcode),
 		html.EscapeString(title),
 		html.EscapeString(detail),
+		scheme,
 		html.EscapeString(host),
 		html.EscapeString(reqURL),
 	)
@@ -339,7 +429,7 @@ h3{font-size:1.2em;margin:10px 0 0 0;color:#000000;}
  <div class="content-container"><fieldset>
   <h2>HTTP Error %[1]s - %[2]s</h2>
   <h3>%[3]s</h3>
-  <p>Requested URL: http://%[4]s%[5]s</p>
+  <p>Requested URL: %[4]s://%[5]s%[6]s</p>
  </fieldset></div>
 </div>
 </body>

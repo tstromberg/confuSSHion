@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"debug/elf"
+	"io"
 	"io/fs"
 	"strings"
 	"testing"
@@ -13,6 +14,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}
 
 func TestBusyBoxDispatchAndCommands(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -35,7 +42,7 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 		},
 	}
 	SeedDevices(nodes, now, 3)
-	SeedSymlinks(nodes, now, []string{"sh", "uname", "hostname", "uptime", "free", "ps", "top", "pidof", "id"}, []string{"reboot"})
+	SeedSymlinks(nodes, now, []string{"sh", "ls", "uname", "hostname", "uptime", "free", "ps", "top", "pidof", "id", "who"}, []string{"reboot"})
 
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -129,5 +136,34 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 	x86ELF := ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
 	if msg := CheckELF(x86ELF, "./x86", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh"); !strings.Contains(msg, "Exec format error") {
 		t.Errorf("x86 ELF error = %q, want Exec format error", msg)
+	}
+
+	// BusyBox ls uses fixed-width columns and concise BusyBox missing-file errors.
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "ls -lh /bin/uname"); code != 0 || errBuf.String() != "" ||
+		!strings.Contains(out.String(), "lrwxrwxrwx    1 root     root             7 ") {
+		t.Errorf("ls -lh /bin/uname => code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "ls /nope"); code != 1 || errBuf.String() != "ls: /nope: No such file or directory\n" {
+		t.Errorf("ls /nope => code=%d err=%q, want 1 + BusyBox format", code, errBuf.String())
+	}
+
+	// BusyBox who omits rows without a PTY and prints 12-char TIME (no seconds) with a PTY.
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "who"); code != 0 || out.String() != "" || errBuf.String() != "" {
+		t.Errorf("non-PTY who => code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+	sh.TTY = nopTTY{}
+	sh.Login = time.Date(2026, time.December, 10, 1, 37, 29, 0, time.UTC)
+	out.Reset()
+	errBuf.Reset()
+	sh.Run(t.Context(), "who")
+	if sh.Status != 0 || errBuf.String() != "" ||
+		!strings.Contains(out.String(), "Dec 10 01:37 ") || strings.Contains(out.String(), "01:37:29") {
+		t.Errorf("TTY who => code=%d out=%q err=%q, want Dec 10 01:37 without seconds", sh.Status, out.String(), errBuf.String())
 	}
 }

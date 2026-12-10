@@ -3,12 +3,19 @@ package netlinkgpon
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}
 
 func TestNetlinkGPONPersona(t *testing.T) {
 	e, err := New(nil, Config{})
@@ -201,10 +208,28 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 	if code != 127 || out != "" || errOut != "sh: w: not found\n" {
 		t.Errorf("cmd 10 (w) => code=%d out=%q err=%q, want 127 + not found", code, out, errOut)
 	}
-	// Meanwhile `who` uses the actual SSH client IP and pts/0 (never the WAN gateway).
+	// Non-PTY SSH exec allocates no utmp entry, so `who` prints nothing.
 	code, out, errOut = run(`who`)
-	if code != 0 || errOut != "" || !strings.Contains(out, "pts/0") || !strings.Contains(out, "186.96.158.180") || strings.Contains(out, "10.64.12.1") {
-		t.Errorf("who => code=%d out=%q err=%q", code, out, errOut)
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("non-PTY who => code=%d out=%q err=%q, want empty output", code, out, errOut)
+	}
+	// Interactive TTY `who` uses the actual SSH client IP and pts/0 (never the WAN gateway).
+	var whoOut, whoErr bytes.Buffer
+	initEnv := e.InitialEnv("marketing")
+	initEnv["HOME"] = "/home/marketing"
+	initEnv["PWD"] = "/home/marketing"
+	initEnv["SSH_CLIENT"] = "186.96.158.180 54321 22"
+	ttySh := shell.New(fsys, 1200, "/home/marketing", initEnv)
+	ttySh.TTY = nopTTY{}
+	ttySh.Cmds = e.Commands()
+	ttySh.Stdout = &whoOut
+	ttySh.Stderr = &whoErr
+	ttySh.Run(t.Context(), "who")
+	if ttySh.Status != 0 || whoErr.String() != "" ||
+		!strings.Contains(whoOut.String(), "pts/0") ||
+		!strings.Contains(whoOut.String(), "186.96.158.180") ||
+		strings.Contains(whoOut.String(), "10.64.12.1") {
+		t.Errorf("interactive who => code=%d out=%q err=%q", ttySh.Status, whoOut.String(), whoErr.String())
 	}
 
 	// 11, 14, 15. uname variants (BusyBox 1.22.1 uname -a always includes GNU/Linux).

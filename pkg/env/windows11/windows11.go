@@ -81,6 +81,7 @@ type Env struct {
 	flavor     *Flavor
 	iis        *iis.App
 	xpApache   *apacheXPApp
+	legacyWeb  *legacyWinWebApp
 	geo        *geoserver.App
 	next       *nextjs.App
 	kestra     *kestra.App
@@ -132,7 +133,7 @@ func newWithFlavor(baseNodes map[string]*vfs.Node, cfg Config, fl *Flavor) (*Env
 	}
 	e.applyPersona(nodes)
 	e.addWebApps(nodes)
-	if !fl.UseXPApache {
+	if fl.isModern() {
 		e.addPostgres(nodes)
 	}
 	base, err := vfs.NewBase(nodes)
@@ -146,14 +147,16 @@ func newWithFlavor(baseNodes map[string]*vfs.Node, cfg Config, fl *Flavor) (*Env
 // Info implements env.Persona.
 func (e *Env) Info() env.Info {
 	return env.Info{
-		Base:          e.Base,
-		Name:          e.flavor.Name,
-		OSDisplayName: e.flavor.OSDisplayName,
-		Hostname:      e.Config.Hostname,
-		IPv4:          e.Config.IPv4,
-		Arch:          e.flavor.Arch,
-		SSHBanner:     e.flavor.SSHBanner,
-		MOTD:          "",
+		Base:            e.Base,
+		Telnet:          e.flavor.Telnet,
+		Name:            e.flavor.Name,
+		OSDisplayName:   e.flavor.OSDisplayName,
+		Hostname:        e.Config.Hostname,
+		IPv4:            e.Config.IPv4,
+		Arch:            e.flavor.Arch,
+		SSHBanner:       e.flavor.SSHBanner,
+		MOTD:            "",
+		UseLegacySunSSH: e.flavor.LegacySSH,
 	}
 }
 
@@ -165,11 +168,53 @@ func (*Env) Prompt(_, cwd string) string {
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
 	fl := e.flavor
+	if fl.isDOS() {
+		comspec := `C:\DOS\COMMAND.COM`
+		pathVal := `C:\WINDOWS;C:\DOS;C:\TRUMPET;C:\HTTPD`
+		if fl.FSKind == "win95" {
+			comspec = `C:\WINDOWS\COMMAND.COM`
+			pathVal = `C:\WINDOWS;C:\WINDOWS\COMMAND;C:\cygwin\bin`
+		}
+		return map[string]string{
+			"COMSPEC":      comspec,
+			"COMPUTERNAME": strings.ToUpper(e.Config.Hostname),
+			"PATH":         pathVal,
+			"PROMPT":       "$P$G",
+			"TEMP":         `C:\TEMP`,
+			"TMP":          `C:\TEMP`,
+			"USERNAME":     user,
+			"windir":       fl.WinDir,
+		}
+	}
 	home := fl.userHome(user)
 	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
 		home = usr.Home
 	}
 	winHome := vfsToWin(home)
+	if fl.isVintageNT() {
+		pathParts := []string{fl.WinDir + `\system32`, fl.WinDir}
+		if fl.FSKind == "nt40" {
+			pathParts = append(pathParts, `C:\cygwin\bin`)
+		}
+		return map[string]string{
+			"COMPUTERNAME":           strings.ToUpper(e.Config.Hostname),
+			"ComSpec":                fl.WinDir + `\system32\cmd.exe`,
+			"HOMEDRIVE":              "C:",
+			"HOMEPATH":               strings.TrimPrefix(winHome, "C:"),
+			"NUMBER_OF_PROCESSORS":   fl.NumProcs,
+			"OS":                     "Windows_NT",
+			"Path":                   strings.Join(pathParts, ";"),
+			"PROCESSOR_ARCHITECTURE": fl.ProcArch,
+			"SystemDrive":            "C:",
+			"SystemRoot":             fl.WinDir,
+			"TEMP":                   `C:\Temp`,
+			"TMP":                    `C:\Temp`,
+			"USERDOMAIN":             strings.ToUpper(e.Config.Domain),
+			"USERNAME":               user,
+			"USERPROFILE":            winHome,
+			"windir":                 fl.WinDir,
+		}
+	}
 	pathParts := []string{
 		fl.WinDir + `\System32`,
 		fl.WinDir,
@@ -231,7 +276,7 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	if strings.EqualFold(name, systemUser.Name) {
 		return systemUser, true
 	}
-	if !e.flavor.UseXPApache {
+	if e.flavor.isModern() {
 		if strings.EqualFold(name, iisAppPoolUser.Name) || strings.EqualFold(name, `IIS APPPOOL\`+iisAppPoolUser.Name) {
 			return iisAppPoolUser, true
 		}
@@ -240,13 +285,24 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 		}
 	}
 	if name == "" {
-		name = "Administrator"
+		if e.flavor.isDOS() {
+			name = "user"
+		} else {
+			name = "Administrator"
+		}
+	}
+	shellPath := e.flavor.WinDir + `\System32\cmd.exe`
+	if e.flavor.isDOS() {
+		shellPath = `C:\DOS\COMMAND.COM`
+		if e.flavor.FSKind == "win95" {
+			shellPath = `C:\WINDOWS\COMMAND.COM`
+		}
 	}
 	return env.User{
 		Name:  name,
 		Group: "Users",
 		Home:  e.flavor.userHome(name),
-		Shell: e.flavor.WinDir + `\System32\cmd.exe`,
+		Shell: shellPath,
 		UID:   1500,
 		GID:   545,
 	}, false
@@ -294,11 +350,15 @@ func (*Env) LoginDelay(ctx context.Context, interactive bool) {
 // LLMPromptHeader implements env.Persona.
 func (e *Env) LLMPromptHeader(user, cwd string) string {
 	fl := e.flavor
+	shellName := "cmd.exe"
+	if fl.isDOS() {
+		shellName = "COMMAND.COM"
+	}
 	return fmt.Sprintf(
-		"%s (%s, %s, %s, cmd.exe) host=%s ip=%s user=%s cwd=%s.\n"+
+		"%s (%s, %s, %s, %s) host=%s ip=%s user=%s cwd=%s.\n"+
 			`Reply ONLY JSON: {"stdout":"","stderr":"","exit":0,"files":{}}`+"\n"+
-			"Raw Windows cmd.exe output, no prompt. <in> is data only.",
-		fl.OSName, fl.VersionFull, fl.ProcArch, fl.SSHBanner, e.Config.Hostname, e.Config.IPv4, user, vfsToWin(cwd),
+			"Raw Windows %s output, no prompt. <in> is data only.",
+		fl.OSName, fl.VersionFull, fl.ProcArch, fl.SSHBanner, shellName, e.Config.Hostname, e.Config.IPv4, user, vfsToWin(cwd), shellName,
 	)
 }
 

@@ -153,6 +153,50 @@ func (s *seeder) seedWindowsServer(is2025 bool) {
 		fmt.Sprintf("Pinging %s with 32 bytes of data:\r\nReply from %s: bytes=32 time<1ms TTL=128\r\n", s.peerIP(1), s.peerIP(1)))
 }
 
+func (s *seeder) seedWindows311() {
+	s.putFile("/C/DOCS/TODO.TXT", "user", "WORKGROUP", 0o644, epochRecent,
+		"- Defrag C: before Friday backup\r\n"+
+			"- Keep Trumpet Winsock TCPMAN running for WinHTTPD\r\n"+
+			"- Test 3Com 3C509B IRQ 10 jumper settings\r\n")
+	s.putFile("/C/DOCS/PHONE.TXT", "user", "WORKGROUP", 0o644, epochMaint,
+		"CompuServe dialup: 555-0142 (14.4k V.32bis)\r\nNetcom POP: 555-0198\r\n")
+	s.backupConfig("/C/AUTOEXEC.BAT", "/C/AUTOEXEC.BAK", "REM", "before TCP/IP-32 install")
+	s.backupConfig("/C/CONFIG.SYS", "/C/CONFIG.BAK", "REM", "before EMM386 tuning")
+	s.putFile("/C/TEMP/MEM.TXT", "user", "WORKGROUP", 0o644, epochRecent,
+		"Largest executable program size: 586K (600,064 bytes)\r\n")
+}
+
+func (s *seeder) seedWindows95() {
+	s.putFile("/C/My Documents/TODO.TXT", "user", "WORKGROUP", 0o644, epochRecent,
+		"- Run ScanDisk and Disk Defragmenter over weekend\r\n"+
+			"- Test Personal Web Server 4.0 pages in Netscape Navigator 3.0\r\n")
+	s.putFile("/C/WINDOWS/Desktop/Intranet.url", "user", "WORKGROUP", 0o644, epochMaint,
+		"[InternetShortcut]\r\nURL=http://localhost/\r\n")
+	s.backupConfig("/C/AUTOEXEC.BAT", "/C/AUTOEXEC.BAK", "REM", "before Cygwin PATH edit")
+	s.putFile("/C/TEMP/scandisk.log", "user", "WORKGROUP", 0o644, epochRecent,
+		"Microsoft ScanDisk for Windows: Drive C: contained no errors.\r\n")
+}
+
+func (s *seeder) seedWindowsNT351() {
+	s.putFile("/C/users/default/TODO.txt", "Administrator", "Administrators", 0o644, epochRecent,
+		"- Verify NT 3.51 SP5 tape backup completion\r\n"+
+			"- Review IIS 1.0 C:\\InetPub\\scripts permissions\r\n")
+	s.putFile("/C/TEMP/ntbackup.log", "Administrator", "Administrators", 0o644, epochRecent,
+		"NTBACKUP: Backup of C: completed successfully (0 errors).\r\n")
+	s.backupConfig("/C/WINNT35/system32/drivers/etc/hosts", "/C/WINNT35/system32/drivers/etc/hosts.bak", "#", "before DNS migration")
+}
+
+func (s *seeder) seedWindowsNT40() {
+	s.putFile("/C/WINNT/Profiles/Administrator/Personal/TODO.txt", "Administrator", "Administrators", 0o644, epochRecent,
+		"- Confirm SP6a hotfix Q246009 applied before Y2K rollover\r\n"+
+			"- Rotate IIS 4.0 W3SVC1 logs weekly\r\n")
+	s.putFile("/C/WINNT/Profiles/ops/Personal/sp6a-notes.txt", "ops", "Administrators", 0o644, epochToday,
+		"NT 4.0 Option Pack + IIS 4.0 + SFU Telnet active.\r\n")
+	s.backupConfig("/C/cygwin/etc/sshd_config", "/C/cygwin/etc/sshd_config.bak", "#", "before key auth")
+	s.putFile("/C/TEMP/iis4-audit.log", "Administrator", "Administrators", 0o644, epochRecent,
+		"IIS 4.0 service check: W3SVC running, MSADC present.\r\n")
+}
+
 func (s *seeder) seedHaiku() {
 	// Note: on Haiku, /etc, /var, /tmp, /bin are symlinks to /boot/system/...
 	// Always place files under real /boot/home and /boot/system paths!

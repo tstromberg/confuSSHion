@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -178,6 +179,11 @@ const (
 	sshProfileModern sshCryptoProfile = iota
 	// sshProfilePrePQ matches OpenSSH 6.5–9.8 and modern Dropbear (curve25519/ed25519/chacha20, no mlkem768).
 	sshProfilePrePQ
+	// sshProfileDropbearLegacy matches pre-2020 Dropbear (e.g. 2015.67 on HiSilicon DVR,
+	// 2016.74 on Netlink GPON): curve25519/ECDH + DH group14/1 SHA-1 (no DHGEX),
+	// CTR/CBC ciphers, non-ETM HMACs, and ECDSA/ssh-rsa/ssh-dss host keys (no Ed25519
+	// or rsa-sha2-*).
+	sshProfileDropbearLegacy
 	// sshProfileLegacyDH matches Sun_SSH_2.2 and pre-5.7 OpenSSH (e.g. Red Star OpenSSH 5.3,
 	// UnixWare 5.2p1, ULTRIX 3.8.1p1): DH-only KEX, CTR/CBC ciphers, non-ETM HMACs, RSA+DSA host keys only.
 	sshProfileLegacyDH
@@ -235,7 +241,7 @@ func sshProfileFor(info env.Info) sshCryptoProfile {
 	if _, rest, ok := strings.Cut(info.SSHBanner, "dropbear_"); ok {
 		yrStr, _, _ := strings.Cut(rest, ".")
 		if yr, err := strconv.Atoi(yrStr); err == nil && yr < 2020 {
-			return sshProfileLegacyDH
+			return sshProfileDropbearLegacy
 		}
 		return sshProfilePrePQ
 	}
@@ -292,6 +298,27 @@ func personaSSHConfig(ctx ssh.Context, info env.Info) *gossh.ServerConfig {
 		},
 	}
 	switch sshProfileFor(info) {
+	case sshProfileDropbearLegacy:
+		cfg.KeyExchanges = []string{
+			"curve25519-sha256@libssh.org",
+			gossh.KeyExchangeECDHP256,
+			gossh.KeyExchangeECDHP384,
+			gossh.KeyExchangeECDHP521,
+			gossh.InsecureKeyExchangeDH14SHA1,
+			gossh.InsecureKeyExchangeDH1SHA1,
+		}
+		cfg.Ciphers = []string{
+			gossh.CipherAES128CTR,
+			gossh.CipherAES256CTR,
+			gossh.InsecureCipherAES128CBC,
+			gossh.InsecureCipherTripleDESCBC,
+		}
+		cfg.MACs = []string{
+			gossh.HMACSHA256,
+			gossh.HMACSHA512,
+			gossh.HMACSHA1,
+			gossh.InsecureHMACSHA196,
+		}
 	case sshProfileLegacyDH:
 		cfg.KeyExchanges = []string{
 			gossh.KeyExchangeDHGEXSHA256,
@@ -325,6 +352,90 @@ func personaSSHConfig(ctx ssh.Context, info env.Info) *gossh.ServerConfig {
 	case sshProfileModern:
 	}
 	return cfg
+}
+
+// filterHostKeysForProfile returns the subset/wrapping of signers authentic for
+// profile. Pre-2020 Dropbear (2015.67, 2016.74) supported ECDSA, ssh-rsa, and
+// ssh-dss, but neither ssh-ed25519 nor rsa-sha2-256/512 (added in 2020.79).
+func filterHostKeysForProfile(signers []gossh.Signer, profile sshCryptoProfile) []gossh.Signer {
+	if profile != sshProfileDropbearLegacy {
+		return signers
+	}
+	out := make([]gossh.Signer, 0, len(signers))
+	for _, s := range signers {
+		switch s.PublicKey().Type() {
+		case gossh.KeyAlgoED25519:
+			continue
+		case gossh.KeyAlgoRSA:
+			if algSigner, ok := s.(gossh.AlgorithmSigner); ok {
+				if restricted, err := gossh.NewSignerWithAlgorithms(algSigner, []string{gossh.KeyAlgoRSA}); err == nil {
+					out = append(out, restricted)
+					continue
+				}
+			}
+			out = append(out, s)
+		default:
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// dynamicRSASigner implements gossh.MultiAlgorithmSigner backed by sshState so
+// gliderlabs/ssh's post-callback srv.HostSigners pass always installs the
+// active persona's RSA key with the right algorithm list (ssh-rsa only for
+// pre-2020 Dropbear; rsa-sha2-* + ssh-rsa otherwise).
+type dynamicRSASigner struct {
+	state *sshPersonaState
+}
+
+var _ gossh.MultiAlgorithmSigner = (*dynamicRSASigner)(nil)
+
+func (d *dynamicRSASigner) current() (gossh.Signer, sshCryptoProfile) {
+	cur, signers := d.state.snapshot()
+	var profile sshCryptoProfile
+	if cur != nil {
+		profile = sshProfileFor(cur.Info())
+	}
+	return rsaSignerFrom(signers), profile
+}
+
+func (d *dynamicRSASigner) PublicKey() gossh.PublicKey {
+	s, _ := d.current()
+	if s == nil {
+		return nil
+	}
+	return s.PublicKey()
+}
+
+func (d *dynamicRSASigner) Algorithms() []string {
+	_, profile := d.current()
+	if profile == sshProfileDropbearLegacy {
+		return []string{gossh.KeyAlgoRSA}
+	}
+	return []string{gossh.KeyAlgoRSASHA256, gossh.KeyAlgoRSASHA512, gossh.KeyAlgoRSA}
+}
+
+func (d *dynamicRSASigner) Sign(rng io.Reader, data []byte) (*gossh.Signature, error) {
+	s, _ := d.current()
+	if s == nil {
+		return nil, errors.New("no active RSA host key")
+	}
+	return s.Sign(rng, data)
+}
+
+func (d *dynamicRSASigner) SignWithAlgorithm(rng io.Reader, data []byte, algorithm string) (*gossh.Signature, error) {
+	s, profile := d.current()
+	if s == nil {
+		return nil, errors.New("no active RSA host key")
+	}
+	if profile == sshProfileDropbearLegacy && algorithm != "" && algorithm != gossh.KeyAlgoRSA {
+		return nil, fmt.Errorf("algorithm %q disabled for Dropbear legacy profile", algorithm)
+	}
+	if algSigner, ok := s.(gossh.AlgorithmSigner); ok {
+		return algSigner.SignWithAlgorithm(rng, data, algorithm)
+	}
+	return s.Sign(rng, data)
 }
 
 // observingSessionChannelHandler logs every incoming "session" channel, its

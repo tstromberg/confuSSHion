@@ -43,7 +43,7 @@ func (s *cmdSession) loadWinAccounts() []winAccount {
 			Active:      !strings.EqualFold(u.Name, "Guest"),
 		})
 	}
-	if !s.env.flavor.UseXPApache {
+	if s.env.flavor.isModern() {
 		out = append(out,
 			winAccount{Name: "DefaultAccount", Description: "System managed account", Groups: []string{"Users"}, Active: false},
 			winAccount{Name: "WDAGUtilityAccount", Description: "Windows Defender Application Guard", Groups: []string{"Users"}, Active: false},
@@ -114,6 +114,9 @@ func (s *cmdSession) currentUserToken() (sid string, groups []string, isAdmin bo
 // net user, net localgroup, and Get-LocalUser reflect the dynamic account.
 func (e *Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
 	fl := e.flavor
+	if fl.isDOS() {
+		return fl.DefaultHome
+	}
 	name := strings.TrimSpace(usr.Name)
 	if name == "" {
 		return fl.userHome("Administrator")
@@ -125,21 +128,44 @@ func (e *Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
 			home + "/Desktop",
 			home + "/" + fl.DocsDirName,
 		}
-		if fl.UseXPApache {
+		switch {
+		case fl.isVintageNT():
+			subDirs = []string{home, home + "/" + fl.DocsDirName, home + "/.ssh"}
+			if fl.FSKind == "nt40" {
+				subDirs = append(subDirs,
+					home+"/Start Menu",
+					home+"/Start Menu/Programs",
+					home+"/Start Menu/Programs/Startup",
+				)
+			}
+		case fl.UseXPApache:
 			subDirs = append(subDirs,
+				home+"/.ssh",
 				home+"/Application Data",
 				home+"/Local Settings",
 				home+"/Local Settings/Application Data",
 				home+"/Local Settings/Temp",
+				home+"/Start Menu",
+				home+"/Start Menu/Programs",
+				home+"/Start Menu/Programs/Startup",
 			)
-		} else {
+		default:
 			subDirs = append(subDirs,
+				home+"/.ssh",
 				home+"/Downloads",
 				home+"/AppData",
 				home+"/AppData/Local",
 				home+"/AppData/Local/Temp",
 				home+"/AppData/Roaming",
+				home+"/AppData/Roaming/Microsoft",
+				home+"/AppData/Roaming/Microsoft/Windows",
+				home+"/AppData/Roaming/Microsoft/Windows/Start Menu",
+				home+"/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+				home+"/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
 			)
+			if fl.HasPowerShell {
+				subDirs = append(subDirs, home+"/"+fl.DocsDirName+"/WindowsPowerShell")
+			}
 		}
 		for _, sub := range subDirs {
 			if _, err := fsys.Stat(sub); err != nil {
@@ -223,6 +249,9 @@ func (s *cmdSession) cmdNetUser(args []string, stdout, stderr io.Writer) int {
 			Active:      active,
 		})
 		s.saveWinAccounts(accts)
+		if len(positional) >= 2 && positional[1] != "*" {
+			s.fsys.NotifyPasswordChange(name, positional[1])
+		}
 		if mkErr := s.fsys.Mkdir(s.env.flavor.userHome(name), 0o755); mkErr != nil {
 			_ = mkErr // directory may already exist
 		}
@@ -245,6 +274,10 @@ func (s *cmdSession) cmdNetUser(args []string, stdout, stderr io.Writer) int {
 		return 0
 
 	case len(positional) >= 2:
+		if findWinAccount(accts, positional[0]) < 0 {
+			wprint(stderr, "The user name could not be found.\r\n")
+			return 2
+		}
 		if positional[1] != "*" {
 			s.fsys.NotifyPasswordChange(positional[0], positional[1])
 		}
@@ -357,6 +390,14 @@ func (s *cmdSession) cmdNetLocalgroup(args []string, stdout, stderr io.Writer) i
 		return 0
 	}
 
+	if s.env.flavor.isVintageNT() {
+		wprintf(stdout, "\r\nAliases for \\\\%s\r\n\r\n"+
+			"-------------------------------------------------------------------------------\r\n"+
+			"*Account Operators\r\n*Administrators\r\n*Backup Operators\r\n*Guests\r\n"+
+			"*Print Operators\r\n*Replicator\r\n*Server Operators\r\n*Users\r\n"+
+			"The command completed successfully.\r\n\r\n", s.env.Config.Hostname)
+		return 0
+	}
 	wprintf(stdout, "\r\nAliases for \\\\%s\r\n\r\n"+
 		"-------------------------------------------------------------------------------\r\n"+
 		"*Administrators\r\n*Guests\r\n*Remote Desktop Users\r\n*Users\r\n"+
@@ -375,8 +416,41 @@ func hasGroupCI(groups []string, want string) bool {
 
 // PowerShell LocalAccounts cmdlets backed by the same per-overlay win:accounts store.
 
+func extractPSPassword(args []string, startIdx int) (pw string, nextIdx int) {
+	if startIdx >= len(args) {
+		return "", startIdx
+	}
+	first := args[startIdx]
+	if !strings.HasPrefix(strings.ToLower(strings.TrimLeft(first, "(")), "convertto-securestring") {
+		return strings.Trim(first, `"'`), startIdx
+	}
+	// Consume (ConvertTo-SecureString [-String] 'secret' -AsPlainText -Force)
+	i := startIdx
+	for i < len(args) {
+		tok := args[i]
+		trimmed := strings.TrimRight(tok, ")")
+		if i > startIdx {
+			low := strings.ToLower(trimmed)
+			switch {
+			case low == "-string" && i+1 < len(args):
+				i++
+				tok = args[i]
+				pw = strings.Trim(strings.TrimRight(tok, ")"), `"'`)
+			case !strings.HasPrefix(low, "-") && pw == "":
+				pw = strings.Trim(trimmed, `"'`)
+			default:
+			}
+		}
+		if strings.HasSuffix(tok, ")") {
+			return pw, i
+		}
+		i++
+	}
+	return pw, len(args) - 1
+}
+
 func (s *cmdSession) psNewLocalUser(args []string, stdout, stderr io.Writer) int {
-	var name, fullName, desc string
+	var name, fullName, desc, password string
 	for i := 0; i < len(args); i++ {
 		low := strings.ToLower(args[i])
 		switch low {
@@ -397,7 +471,7 @@ func (s *cmdSession) psNewLocalUser(args []string, stdout, stderr io.Writer) int
 			}
 		case "-password":
 			if i+1 < len(args) {
-				i++
+				password, i = extractPSPassword(args, i+1)
 			}
 		default:
 			if !strings.HasPrefix(args[i], "-") && name == "" {
@@ -418,10 +492,61 @@ func (s *cmdSession) psNewLocalUser(args []string, stdout, stderr io.Writer) int
 		Name: name, FullName: fullName, Description: desc, Groups: []string{"Users"}, Active: true,
 	})
 	s.saveWinAccounts(accts)
+	if password != "" {
+		s.fsys.NotifyPasswordChange(name, password)
+	}
 	if mkErr := s.fsys.Mkdir(s.env.flavor.userHome(name), 0o755); mkErr != nil {
 		_ = mkErr // directory may already exist
 	}
 	wprintf(stdout, "\r\nName       Enabled Description\r\n----       ------- -----------\r\n%-10s True    %s\r\n\r\n", name, desc)
+	return 0
+}
+
+func (s *cmdSession) psSetLocalUser(args []string, stderr io.Writer) int {
+	var name, fullName, desc, password string
+	for i := 0; i < len(args); i++ {
+		switch strings.ToLower(args[i]) {
+		case "-name":
+			if i+1 < len(args) {
+				i++
+				name = strings.Trim(args[i], `"'`)
+			}
+		case "-fullname":
+			if i+1 < len(args) {
+				i++
+				fullName = strings.Trim(args[i], `"'`)
+			}
+		case "-description":
+			if i+1 < len(args) {
+				i++
+				desc = strings.Trim(args[i], `"'`)
+			}
+		case "-password":
+			if i+1 < len(args) {
+				password, i = extractPSPassword(args, i+1)
+			}
+		default:
+			if !strings.HasPrefix(args[i], "-") && name == "" {
+				name = strings.Trim(args[i], `"'`)
+			}
+		}
+	}
+	accts := s.loadWinAccounts()
+	idx := findWinAccount(accts, name)
+	if idx < 0 {
+		wprintf(stderr, "Set-LocalUser : User %s was not found.\r\n", name)
+		return 1
+	}
+	if fullName != "" {
+		accts[idx].FullName = fullName
+	}
+	if desc != "" {
+		accts[idx].Description = desc
+	}
+	s.saveWinAccounts(accts)
+	if password != "" {
+		s.fsys.NotifyPasswordChange(accts[idx].Name, password)
+	}
 	return 0
 }
 

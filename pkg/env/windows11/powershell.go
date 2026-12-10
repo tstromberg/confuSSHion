@@ -133,11 +133,23 @@ func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout
 		}
 	}
 
+	if strings.EqualFold(strings.TrimSpace(stmt), "$profile") {
+		wprintf(stdout, "%s\r\n", s.psProfilePath())
+		return 0
+	}
+	stmt = s.expandPSProfile(stmt)
+	if code, handled := s.handlePSPipeWrite(stmt, stderr); handled {
+		return code
+	}
+
 	args := splitPSArgs(stmt)
 	if len(args) == 0 {
 		return 0
 	}
 	cmd := strings.ToLower(args[0])
+	if code, handled := s.dispatchPSPersistence(cmd, args[1:], stdout, stderr); handled {
+		return code
+	}
 	switch cmd {
 	case "$psversiontable", "get-host":
 		wprintf(stdout, "\r\nName                           Value\r\n----                           -----\r\n"+
@@ -300,7 +312,36 @@ func (s *cmdSession) psInvokeWebRequest(ctx context.Context, args []string, stdo
 	return 0
 }
 
-func (*cmdSession) psGetItemProperty(args []string, stdout io.Writer) int {
+func (s *cmdSession) psGetItemProperty(args []string, stdout io.Writer) int {
+	var regPath, valName string
+	for i := 0; i < len(args); i++ {
+		switch strings.ToLower(args[i]) {
+		case "-path", "-literalpath":
+			if i+1 < len(args) {
+				i++
+				regPath = args[i]
+			}
+		case "-name":
+			if i+1 < len(args) {
+				i++
+				valName = args[i]
+			}
+		default:
+			if !strings.HasPrefix(args[i], "-") && regPath == "" {
+				regPath = args[i]
+			}
+		}
+	}
+	if regPath != "" {
+		if entries := s.queryRegEntries(regPath, valName); len(entries) > 0 {
+			wprint(stdout, "\r\n")
+			for _, e := range entries {
+				wprintf(stdout, "%-20s : %s\r\n", e.Value, e.Data)
+			}
+			wprintf(stdout, "PSPath               : Microsoft.PowerShell.Core\\Registry::%s\r\n\r\n", entries[0].Key)
+			return 0
+		}
+	}
 	joined := strings.ToLower(strings.Join(args, " "))
 	switch {
 	case strings.Contains(joined, "webclient"):

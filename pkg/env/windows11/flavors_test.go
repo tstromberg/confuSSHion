@@ -128,6 +128,28 @@ func TestWindowsXPFlavor(t *testing.T) {
 	if !strings.Contains(string(cgiResp.Body), "Windows XP [Version 5.1.2600]") {
 		t.Errorf("PHP-CGI probe => body=%q", cgiResp.Body)
 	}
+	// Apache 2.2 quirks: 403 on /.htaccess, TRACE echo, /server-info, CVE-2012-1823 -s source view, and VFS index.html overwrite.
+	if ht := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/.htaccess", http.NoBody), nil, nil); ht.Status != http.StatusForbidden {
+		t.Errorf("GET /.htaccess => %d, want 403", ht.Status)
+	}
+	if tr := app.Respond(httptest.NewRequest(http.MethodTrace, "http://office-xp01/", http.NoBody), nil, nil); tr.Status != http.StatusOK || tr.Header.Get("Content-Type") != "message/http" {
+		t.Errorf("TRACE / => status=%d ct=%q", tr.Status, tr.Header.Get("Content-Type"))
+	}
+	if si := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/server-info", http.NoBody), nil, nil); si.Status != http.StatusOK || !strings.Contains(string(si.Body), "mod_php5.c") {
+		t.Errorf("GET /server-info => status=%d body=%q", si.Status, si.Body)
+	}
+	if src := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/phpinfo.php?%2ds", http.NoBody), nil, nil); src.Status != http.StatusOK || !strings.Contains(string(src.Body), "phpinfo()") {
+		t.Errorf("GET /phpinfo.php?%%2ds => status=%d body=%q", src.Status, src.Body)
+	}
+	if err := fsys.WriteFile(webapp.VFSPath(xpApacheDocRoot+`\index.html`), []byte("<html><body>xp-defaced</body></html>"), 0o644, false); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	defReq := webapp.WithFileReader(httptest.NewRequest(http.MethodGet, "http://office-xp01/", http.NoBody), func(_, p string) ([]byte, error) {
+		return fsys.ReadFile(p)
+	})
+	if defResp := app.Respond(defReq, nil, nil); !strings.Contains(string(defResp.Body), "xp-defaced") || defResp.Header.Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Apache VFS overwrite => body=%q headers=%v", defResp.Body, defResp.Header)
+	}
 }
 
 func TestWindowsServer2022Flavor(t *testing.T) {

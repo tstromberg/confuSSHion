@@ -15,6 +15,7 @@ import (
 // Windows Server 2025).
 type Flavor struct {
 	GPU               *solaris11.GPUConfig
+	Telnet            *env.TelnetConfig
 	Name              string
 	OSDisplayName     string
 	OSName            string
@@ -51,12 +52,17 @@ type Flavor struct {
 	SSHProcName       string
 
 	UsersRoot       string // "/C/Users" or "/C/Documents and Settings"
+	DefaultHome     string // optional fixed home (e.g. "/C/WINDOWS", "/C/WINNT/system32")
 	PublicDirName   string // "Public" or "All Users"
 	DocsDirName     string // "Documents" or "My Documents"
 	AppDataRel      string // `AppData\Roaming` or `Application Data`
 	LocalAppDataRel string // `AppData\Local` or `Local Settings\Application Data`
 	TempRel         string // `AppData\Local\Temp` or `Local Settings\Temp`
-	WinDir          string // `C:\Windows` or `C:\WINDOWS`
+	WinDir          string // `C:\Windows`, `C:\WINDOWS`, `C:\WINNT35`, or `C:\WINNT`
+	ShellStyle      string // "", "dos", or "cmd-nt"
+	FSKind          string // "", "dos311", "win95", "nt351", or "nt40"
+	WebKind         string // "", "winhttpd", "pws4", "iis1", or "iis4"
+	FileSystem      string // "NTFS", "FAT", or "FAT32"
 
 	DiskModel       string
 	DiskSerial      string
@@ -75,6 +81,7 @@ type Flavor struct {
 
 	// Server/modern web & PostgreSQL identity (used when !UseXPApache).
 	IISTitle        string
+	CurlUserAgent   string
 	PGServerVersion string
 	PGVersionLine   string
 	PGDatabase      string
@@ -93,12 +100,14 @@ type Flavor struct {
 	CPUCores       int
 	PGMajor        int
 	BootAgeHours   int
+	MemKB          int
 
 	HasPowerShell bool
 	HasCurl       bool
 	HasIPv6       bool
 	HasProgramX86 bool
 	UseXPApache   bool
+	LegacySSH     bool
 }
 
 func (f *Flavor) cUsedBytes() int64 {
@@ -117,8 +126,41 @@ func (f *Flavor) pgService() string {
 	return fmt.Sprintf("postgresql-x64-%d", f.PGMajor)
 }
 
+func (f *Flavor) isModern() bool {
+	return !f.UseXPApache && f.WebKind == ""
+}
+
+func (f *Flavor) isDOS() bool {
+	return f.ShellStyle == "dos"
+}
+
+func (f *Flavor) isVintageNT() bool {
+	return f.ShellStyle == "cmd-nt"
+}
+
+func (f *Flavor) isVintage() bool {
+	return f.isDOS() || f.isVintageNT()
+}
+
 func (f *Flavor) userHome(name string) string {
+	if f.isDOS() {
+		return f.DefaultHome
+	}
+	if f.DefaultHome != "" && (name == "" || strings.EqualFold(name, "Administrator")) {
+		return f.DefaultHome
+	}
 	return f.UsersRoot + "/" + name
+}
+
+func (f *Flavor) unrecognizedMsg(rawName string) string {
+	switch f.ShellStyle {
+	case "dos":
+		return "Bad command or file name\r\n"
+	case "cmd-nt":
+		return "The name specified is not recognized as an\r\ninternal or external command, operable program or batch file.\r\n"
+	default:
+		return fmt.Sprintf("'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", rawName)
+	}
 }
 
 func (f *Flavor) tempVFSRel() string {
@@ -221,6 +263,7 @@ func flavorWin11() *Flavor {
 		HasProgramX86:   true,
 		UseXPApache:     false,
 		IISTitle:        "IIS Windows",
+		CurlUserAgent:   "curl/8.9.1",
 		PGMajor:         17,
 		PGServerVersion: "17.6",
 		PGVersionLine:   "PostgreSQL 17.6 on x86_64-windows, compiled by msvc-19.44.35213, 64-bit",
@@ -434,6 +477,7 @@ func flavorServer2022() *Flavor {
 		HasProgramX86:     true,
 		UseXPApache:       false,
 		IISTitle:          "IIS Windows Server",
+		CurlUserAgent:     "curl/8.4.0",
 		PGMajor:           16,
 		PGServerVersion:   "16.6",
 		PGVersionLine:     "PostgreSQL 16.6 on x86_64-windows, compiled by msvc-19.38.33135, 64-bit",
@@ -551,6 +595,7 @@ func flavorServer2025() *Flavor {
 		HasProgramX86:   true,
 		UseXPApache:     false,
 		IISTitle:        "IIS Windows Server",
+		CurlUserAgent:   "curl/8.9.1",
 		PGMajor:         17,
 		PGServerVersion: "17.6",
 		PGVersionLine:   "PostgreSQL 17.6 on x86_64-windows, compiled by msvc-19.44.35213, 64-bit",

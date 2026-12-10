@@ -42,6 +42,25 @@ func TestIISDefaultPagesAndHeaders(t *testing.T) {
 	if resp.Status != http.StatusNotFound || !strings.Contains(string(resp.Body), "404.8") {
 		t.Errorf("GET /web.config => %d %q", resp.Status, string(resp.Body))
 	}
+
+	// OPTIONS, 403.14 directory browsing, ~1 shortname enumeration, and .axd stubs.
+	opt := app.Respond(httptest.NewRequest(http.MethodOptions, "/", http.NoBody), nil, nil)
+	if opt.Status != http.StatusOK || !strings.Contains(opt.Header.Get("Allow"), "OPTIONS") {
+		t.Errorf("OPTIONS / => %d %v", opt.Status, opt.Header)
+	}
+	dirResp := app.Respond(httptest.NewRequest(http.MethodGet, "/uploads/", http.NoBody), nil, nil)
+	if dirResp.Status != http.StatusForbidden || !strings.Contains(string(dirResp.Body), "403.14") {
+		t.Errorf("GET /uploads/ => %d %q", dirResp.Status, string(dirResp.Body))
+	}
+	snHit := app.Respond(httptest.NewRequest(http.MethodGet, "/IISSTA~1*/a.aspx", http.NoBody), nil, nil)
+	snMiss := app.Respond(httptest.NewRequest(http.MethodGet, "/ZZZZZZ~1*/a.aspx", http.NoBody), nil, nil)
+	if snHit.Status != http.StatusNotFound || snMiss.Status != http.StatusBadRequest {
+		t.Errorf("shortname enum => hit=%d miss=%d, want 404/400", snHit.Status, snMiss.Status)
+	}
+	axd := app.Respond(httptest.NewRequest(http.MethodGet, "/WebResource.axd?d=invalid", http.NoBody), nil, nil)
+	if axd.Status != http.StatusInternalServerError || !strings.Contains(string(axd.Body), "invalid webresource request") {
+		t.Errorf("WebResource.axd => %d %q", axd.Status, string(axd.Body))
+	}
 }
 
 func TestIISSeedCreatesExpectedLayout(t *testing.T) {

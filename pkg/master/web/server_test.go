@@ -448,6 +448,7 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"beos", "BeOS 5.0.3", "beos"},
 		{"windows11", "Microsoft Windows 11 Pro (x64, RTX 4090)", "windows"},
 		{"windows-xp", "Microsoft Windows XP Professional SP3 (x86, Apache 2.2)", "winxp"},
+		{"windows-311", "Microsoft Windows for Workgroups 3.11 (i486, WinHTTPD 1.4)", "win9x"},
 		{"windows", "Microsoft Windows NT", "winnt"},
 		{"freebsd-amd64", "FreeBSD 15.1-RELEASE amd64", "freebsd"},
 		{"openbsd-arm64", "OpenBSD 8.0 arm64", "openbsd"},
@@ -505,6 +506,15 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	}
 	if p := osPromptFor("windows", "Microsoft Windows NT", "Administrator", "nt4"); p != `C:\WINNT\system32> ` {
 		t.Errorf("winnt prompt = %q", p)
+	}
+	if p := osPromptFor("windows-nt-351", "Microsoft Windows NT Server 3.51 SP5 (i686, IIS 1.0)", "Administrator", "NT351-SRV01"); p != `C:\WINNT35\system32> ` {
+		t.Errorf("nt351 prompt = %q", p)
+	}
+	if p := osPromptFor("windows-311", "Microsoft Windows for Workgroups 3.11 (i486, WinHTTPD 1.4)", "user", "WORKGRP-486"); p != `C:\WINDOWS>` {
+		t.Errorf("win311 prompt = %q", p)
+	}
+	if p := osPromptFor("windows-95", "Microsoft Windows 95 OSR2 (i586, PWS 4.0)", "user", "DESKTOP-95"); p != `C:\WINDOWS>` {
+		t.Errorf("win95 prompt = %q", p)
 	}
 	if p := osPromptFor("openvms", "OpenVMS", "SYSTEM", "vax1"); p != "$ " {
 		t.Errorf("openvms prompt = %q", p)

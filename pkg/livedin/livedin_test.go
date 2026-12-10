@@ -86,6 +86,10 @@ func allRealPersonas(t *testing.T) []env.Persona {
 		must(windows11.NewXP(nil, windows11.Config{})),
 		must(windows11.NewServer2022(nil, windows11.Config{})),
 		must(windows11.NewServer2025(nil, windows11.Config{})),
+		must(windows11.NewWin311(nil, windows11.Config{})),
+		must(windows11.NewWin95(nil, windows11.Config{})),
+		must(windows11.NewNT351(nil, windows11.Config{})),
+		must(windows11.NewNT40(nil, windows11.Config{})),
 		must(haiku.New(baseRoot(), haiku.Config{})),
 		must(openwrt.New(baseRoot(), openwrt.Config{})),
 		must(netlinkgpon.New(nil, netlinkgpon.Config{})),
@@ -313,6 +317,26 @@ var expectedSeedPaths = map[string][]string{
 		"/C/Users/Administrator/Desktop/TODO.txt",
 		"/C/ProgramData/ssh/sshd_config.bak",
 		"/C/Users/Administrator/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+	},
+	"windows-311": {
+		"/C/DOCS/TODO.TXT",
+		"/C/AUTOEXEC.BAK",
+		"/C/TEMP/MEM.TXT",
+	},
+	"windows-95": {
+		"/C/My Documents/TODO.TXT",
+		"/C/AUTOEXEC.BAK",
+		"/C/TEMP/scandisk.log",
+	},
+	"windows-nt-351": {
+		"/C/users/default/TODO.txt",
+		"/C/TEMP/ntbackup.log",
+		"/C/WINNT35/system32/drivers/etc/hosts.bak",
+	},
+	"windows-nt-40": {
+		"/C/WINNT/Profiles/Administrator/Personal/TODO.txt",
+		"/C/WINNT/Profiles/ops/Personal/sp6a-notes.txt",
+		"/C/TEMP/iis4-audit.log",
 	},
 	"haiku": {
 		"/boot/home/mail/in/Re__beta5_wifi_driver_notes",

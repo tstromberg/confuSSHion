@@ -47,6 +47,10 @@ var allPersonas = []string{
 	"windows-xp",
 	"windows-server-2022",
 	"windows-server-2025",
+	"windows-311",
+	"windows-95",
+	"windows-nt-351",
+	"windows-nt-40",
 	"freebsd-amd64",
 	"freebsd-arm64",
 	"openbsd-arm64",
@@ -97,6 +101,10 @@ var windowsPersonas = []string{
 	"windows-xp",
 	"windows-server-2022",
 	"windows-server-2025",
+	"windows-311",
+	"windows-95",
+	"windows-nt-351",
+	"windows-nt-40",
 }
 
 func personasInPool(pool string) ([]string, error) {
@@ -285,6 +293,14 @@ func canonicalPersona(dist string) string {
 		return "windows-server-2022"
 	case "windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025":
 		return "windows-server-2025"
+	case "windows-311", "win311", "wfw311", "wfw", "win31", "windows-3.11", "windows311":
+		return "windows-311"
+	case "windows-95", "win95", "win95osr2", "windows95", "windows-95-osr2":
+		return "windows-95"
+	case "windows-nt-351", "nt351", "winnt351", "windows-nt351", "nt-351":
+		return "windows-nt-351"
+	case "windows-nt-40", "nt4", "nt40", "winnt4", "winnt40", "windows-nt4", "windows-nt", "windows-nt-4.0":
+		return "windows-nt-40"
 	case "freebsd-amd64", "freebsd-x86_64", "freebsd", "freebsd-bilbo":
 		return "freebsd-amd64"
 	case "freebsd-arm64", "freebsd-smaug":

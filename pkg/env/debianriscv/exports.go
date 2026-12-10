@@ -91,6 +91,12 @@ func CmdLs(ctx context.Context, proc *shell.Proc) int {
 	return (*Env)(nil).cmdLs(ctx, proc)
 }
 
+// CmdBusyBoxLs handles BusyBox ls(1) with fixed-width long-listing columns
+// and BusyBox error wording.
+func CmdBusyBoxLs(_ context.Context, proc *shell.Proc) int {
+	return runLs(proc, true)
+}
+
 // CmdWhich handles Debian/Ubuntu debianutils which(1) (silent exit 1 when missing).
 func CmdWhich(ctx context.Context, proc *shell.Proc) int {
 	return cmdWhichSilent(ctx, proc)

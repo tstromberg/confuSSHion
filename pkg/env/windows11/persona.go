@@ -5,15 +5,67 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
+func seedUserHomeDirs(fl *Flavor, u env.User, putUserDir func(p, owner, group string)) {
+	if u.Home == "" || strings.HasSuffix(u.Home, "/"+fl.PublicDirName) {
+		return
+	}
+	uDirs := []string{
+		u.Home,
+		u.Home + "/Desktop",
+		u.Home + "/" + fl.DocsDirName,
+		u.Home + "/.ssh",
+	}
+	if fl.UseXPApache {
+		uDirs = append(uDirs,
+			u.Home+"/Application Data",
+			u.Home+"/Local Settings",
+			u.Home+"/Local Settings/Application Data",
+			u.Home+"/Local Settings/Temp",
+			u.Home+"/Start Menu",
+			u.Home+"/Start Menu/Programs",
+			u.Home+"/Start Menu/Programs/Startup",
+		)
+	} else {
+		uDirs = append(uDirs,
+			u.Home+"/Downloads",
+			u.Home+"/AppData",
+			u.Home+"/AppData/Local",
+			u.Home+"/AppData/Local/Temp",
+			u.Home+"/AppData/Roaming",
+			u.Home+"/AppData/Roaming/Microsoft",
+			u.Home+"/AppData/Roaming/Microsoft/Windows",
+			u.Home+"/AppData/Roaming/Microsoft/Windows/Start Menu",
+			u.Home+"/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+			u.Home+"/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
+		)
+		if fl.HasPowerShell {
+			uDirs = append(uDirs, u.Home+"/"+fl.DocsDirName+"/WindowsPowerShell")
+		}
+	}
+	for _, d := range uDirs {
+		putUserDir(d, u.Name, u.Group)
+	}
+}
+
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
+	if e.flavor.FSKind != "" {
+		e.applyVintagePersona(nodes)
+		return
+	}
 	now := e.BootTime
 	fl := e.flavor
 	putDir := func(p string) {
 		if _, ok := nodes[p]; !ok {
 			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "Administrator", Group: "Administrators", MTime: now, Size: 0}
+		}
+	}
+	putUserDir := func(p, owner, group string) {
+		if _, ok := nodes[p]; !ok {
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o775, Owner: owner, Group: group, MTime: now, Size: 0}
 		}
 	}
 	putFile := func(p, body string) {
@@ -51,44 +103,37 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		dirs = append(dirs,
 			"/C/cygwin", "/C/cygwin/bin", "/C/cygwin/etc",
 			"/C/PHP",
+			fl.UsersRoot+"/"+fl.PublicDirName+"/Start Menu",
+			fl.UsersRoot+"/"+fl.PublicDirName+"/Start Menu/Programs",
+			fl.UsersRoot+"/"+fl.PublicDirName+"/Start Menu/Programs/Startup",
 		)
 	} else {
 		dirs = append(dirs,
 			"/C/Program Files/OpenSSH",
 			"/C/ProgramData", "/C/ProgramData/ssh",
+			"/C/ProgramData/Microsoft",
+			"/C/ProgramData/Microsoft/Windows",
+			"/C/ProgramData/Microsoft/Windows/Start Menu",
+			"/C/ProgramData/Microsoft/Windows/Start Menu/Programs",
+			"/C/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp",
 			"/C/Windows/System32/OpenSSH",
 			fl.UsersRoot+"/"+fl.PublicDirName+"/Downloads",
 		)
 	}
-	for _, u := range e.Users {
-		if u.Home == "" || strings.HasSuffix(u.Home, "/"+fl.PublicDirName) {
-			continue
-		}
-		dirs = append(dirs,
-			u.Home,
-			u.Home+"/Desktop",
-			u.Home+"/"+fl.DocsDirName,
-			u.Home+"/.ssh",
-		)
-		if fl.UseXPApache {
-			dirs = append(dirs,
-				u.Home+"/Application Data",
-				u.Home+"/Local Settings",
-				u.Home+"/Local Settings/Application Data",
-				u.Home+"/Local Settings/Temp",
-			)
-		} else {
-			dirs = append(dirs,
-				u.Home+"/Downloads",
-				u.Home+"/AppData",
-				u.Home+"/AppData/Local",
-				u.Home+"/AppData/Local/Temp",
-				u.Home+"/AppData/Roaming",
-			)
-		}
-	}
 	for _, d := range dirs {
 		putDir(d)
+	}
+	for _, adminWritable := range []string{
+		"/C/ProgramData/ssh",
+		"/C/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp",
+		fl.UsersRoot + "/" + fl.PublicDirName + "/Start Menu/Programs/Startup",
+	} {
+		if n, ok := nodes[adminWritable]; ok {
+			n.Mode = fs.ModeDir | 0o775
+		}
+	}
+	for _, u := range e.Users {
+		seedUserHomeDirs(fl, u, putUserDir)
 	}
 
 	// Alias /tmp to /C/Temp so SFTP/SCP uploads targeting /tmp work seamlessly.
@@ -128,6 +173,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 				"Match Group administrators\r\n"+
 				"       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys\r\n")
 		putFile("/C/ProgramData/ssh/administrators_authorized_keys", "")
+		nodes["/C/ProgramData/ssh/administrators_authorized_keys"].Mode = 0o664
 	}
 
 	putFile(fl.userHome("Administrator")+"/"+fl.DocsDirName+"/notes.txt", fl.AdminNotes)
@@ -188,5 +234,174 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, exe := range exes {
 		putPE(exe)
+	}
+}
+
+func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
+	now := e.BootTime
+	fl := e.flavor
+	owner, group := "Administrator", "Administrators"
+	if fl.isDOS() {
+		owner, group = "user", "WORKGROUP"
+	}
+	putDir := func(p string) {
+		if _, ok := nodes[p]; !ok {
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: owner, Group: group, MTime: now, Size: 0}
+		}
+	}
+	putFile := func(p, body string) {
+		data := []byte(body)
+		nodes[p] = &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: now, Data: data, Size: int64(len(data))}
+	}
+	putPE := func(p string) {
+		data := []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00")
+		nodes[p] = &vfs.Node{Mode: 0o755, Owner: owner, Group: group, MTime: now, Data: data, Size: int64(len(data))}
+	}
+
+	putDir("/")
+	putDir("/C")
+	putDir("/C/TEMP")
+	nodes["/tmp"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: owner, Group: group,
+		MTime: now, Target: "/C/TEMP", Size: 7,
+	}
+
+	hostsBody := fmt.Sprintf("# Copyright (c) 1993-1995 Microsoft Corp.\r\n127.0.0.1       localhost\r\n%s      %s\r\n",
+		e.Config.IPv4, e.Config.Hostname)
+
+	switch fl.FSKind {
+	case "dos311":
+		for _, d := range []string{"/C/DOS", "/C/WINDOWS", "/C/WINDOWS/SYSTEM", "/C/TRUMPET", "/C/DOCS"} {
+			putDir(d)
+		}
+		putFile("/C/AUTOEXEC.BAT", "@ECHO OFF\r\nPROMPT $P$G\r\n"+
+			"PATH C:\\WINDOWS;C:\\DOS;C:\\TRUMPET;C:\\HTTPD\r\n"+
+			"SET TEMP=C:\\TEMP\r\nC:\\DOS\\SMARTDRV.EXE /X\r\nC:\\WINDOWS\\NET START\r\n")
+		putFile("/C/CONFIG.SYS", "DEVICE=C:\\DOS\\HIMEM.SYS\r\n"+
+			"DEVICE=C:\\DOS\\EMM386.EXE NOEMS\r\nDOS=HIGH,UMB\r\n"+
+			"FILES=60\r\nBUFFERS=20\r\nDEVICEHIGH=C:\\WINDOWS\\IFSHLP.SYS\r\n")
+		putFile("/C/WINDOWS/WIN.INI", "[windows]\r\nload=C:\\HTTPD\\HTTPD.EXE\r\nrun=\r\nNullPort=None\r\n[Desktop]\r\nWallpaper=(None)\r\n")
+		putFile("/C/WINDOWS/SYSTEM.INI", "[boot]\r\nshell=progman.exe\r\nnetwork.drv=wfwnet.drv\r\n"+
+			"[network]\r\nwinnet=wfwnet/00025100\r\nWorkgroup=WORKGROUP\r\nComputerName="+e.Config.Hostname+"\r\n")
+		putFile("/C/WINDOWS/PROTOCOL.INI", "[network.setup]\r\nversion=0x3110\r\ntransport=tcpip,MSTCP\r\n"+
+			"[TCPIP]\r\nIPAddress0="+e.Config.IPv4+"\r\nDefaultGateway0="+e.Config.Gateway+"\r\n")
+		putFile("/C/TRUMPET/TRUMPWSK.INI", "[Trumpet Winsock]\r\nip="+e.Config.IPv4+"\r\nnetmask=255.255.255.0\r\ngateway="+e.Config.Gateway+"\r\n")
+		putFile("/C/WINDOWS/HOSTS", hostsBody)
+		putFile("/C/DOCS/NOTES.TXT", fl.AdminNotes)
+		for _, exe := range []string{
+			"/C/DOS/COMMAND.COM", "/C/DOS/MEM.EXE", "/C/DOS/EDIT.COM", "/C/DOS/SMARTDRV.EXE",
+			"/C/WINDOWS/WIN.COM", "/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/NETSTAT.EXE",
+			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/WINDOWS/TELNETD.EXE",
+			"/C/WINDOWS/SSHD.EXE", "/C/WINDOWS/SYSTEM/WINSOCK.DLL", "/C/TRUMPET/TCPMAN.EXE",
+		} {
+			putPE(exe)
+		}
+	case "win95":
+		for _, d := range []string{
+			"/C/WINDOWS", "/C/WINDOWS/COMMAND", "/C/WINDOWS/SYSTEM", "/C/WINDOWS/Desktop",
+			"/C/WINDOWS/Start Menu", "/C/WINDOWS/Start Menu/Programs",
+			"/C/WINDOWS/Start Menu/Programs/StartUp",
+			"/C/Program Files", "/C/My Documents", "/C/cygwin", "/C/cygwin/bin", "/C/cygwin/etc",
+		} {
+			putDir(d)
+		}
+		putFile("/C/AUTOEXEC.BAT", "@ECHO OFF\r\nSET PATH=C:\\WINDOWS;C:\\WINDOWS\\COMMAND;C:\\cygwin\\bin\r\nSET TEMP=C:\\TEMP\r\n")
+		putFile("/C/CONFIG.SYS", "DEVICE=C:\\WINDOWS\\HIMEM.SYS\r\nDOS=HIGH,UMB\r\nFILES=80\r\n")
+		putFile("/C/WINDOWS/WIN.INI", "[windows]\r\nload=\r\nrun=\r\n[Desktop]\r\nWallpaper=Clouds.bmp\r\n")
+		putFile("/C/WINDOWS/SYSTEM.INI", "[boot]\r\nshell=Explorer.exe\r\n[vcache]\r\n")
+		putFile("/C/WINDOWS/HOSTS", hostsBody)
+		putFile("/C/My Documents/notes.txt", fl.AdminNotes)
+		putFile("/C/WINDOWS/Desktop/README.TXT", "Windows 95 OSR2 workstation. Do not turn off without Shut Down.\r\n")
+		putFile("/C/cygwin/etc/sshd_config", "Port 22\r\nProtocol 2\r\nPasswordAuthentication yes\r\n")
+		for _, exe := range []string{
+			"/C/WINDOWS/COMMAND.COM", "/C/WINDOWS/COMMAND/COMMAND.COM", "/C/WINDOWS/COMMAND/MEM.EXE",
+			"/C/WINDOWS/IPCONFIG.EXE", "/C/WINDOWS/WINIPCFG.EXE", "/C/WINDOWS/NETSTAT.EXE",
+			"/C/WINDOWS/PING.EXE", "/C/WINDOWS/ROUTE.EXE", "/C/cygwin/bin/sshd.exe",
+		} {
+			putPE(exe)
+		}
+	case "nt351":
+		for _, d := range []string{
+			"/C/WINNT35", "/C/WINNT35/system32", "/C/WINNT35/system32/.ssh",
+			"/C/WINNT35/system32/drivers",
+			"/C/WINNT35/system32/drivers/etc", "/C/users", "/C/users/default",
+			"/C/users/default/.ssh", "/C/users/ops", "/C/users/ops/.ssh",
+			"/C/users/admin", "/C/users/admin/.ssh", "/C/Program Files",
+			"/C/Program Files/F-Secure", "/C/Program Files/F-Secure/SSH",
+		} {
+			putDir(d)
+		}
+		for _, d := range []string{"/C/WINNT35/system32/.ssh", "/C/users/ops/.ssh", "/C/users/admin/.ssh"} {
+			nodes[d].Mode = fs.ModeDir | 0o775
+		}
+		putFile("/C/WINNT35/system32/drivers/etc/hosts", hostsBody)
+		putFile("/C/users/default/notes.txt", fl.AdminNotes)
+		putFile(fl.OpsNotesPath, fl.OpsNotes)
+		for _, exe := range []string{
+			"/C/WINNT35/system32/cmd.exe", "/C/WINNT35/system32/ipconfig.exe",
+			"/C/WINNT35/system32/netstat.exe", "/C/WINNT35/system32/route.exe",
+			"/C/WINNT35/system32/ping.exe", "/C/WINNT35/system32/net.exe",
+			"/C/WINNT35/system32/hostname.exe", "/C/WINNT35/system32/whoami.exe",
+			"/C/WINNT35/system32/tlist.exe", "/C/WINNT35/system32/srvinfo.exe",
+			"/C/WINNT35/system32/sc.exe", "/C/WINNT35/system32/reg.exe",
+			"/C/WINNT35/system32/at.exe", "/C/WINNT35/system32/findstr.exe",
+			"/C/WINNT35/system32/tlntsvr.exe", "/C/Program Files/F-Secure/SSH/sshd2.exe",
+		} {
+			putPE(exe)
+		}
+	default: // "nt40"
+		for _, d := range []string{
+			"/C/WINNT", "/C/WINNT/system32", "/C/WINNT/system32/.ssh",
+			"/C/WINNT/system32/drivers",
+			"/C/WINNT/system32/drivers/etc", "/C/WINNT/Profiles",
+			"/C/WINNT/Profiles/All Users",
+			"/C/WINNT/Profiles/All Users/Start Menu",
+			"/C/WINNT/Profiles/All Users/Start Menu/Programs",
+			"/C/WINNT/Profiles/All Users/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/Administrator",
+			"/C/WINNT/Profiles/Administrator/Personal",
+			"/C/WINNT/Profiles/Administrator/.ssh",
+			"/C/WINNT/Profiles/Administrator/Start Menu",
+			"/C/WINNT/Profiles/Administrator/Start Menu/Programs",
+			"/C/WINNT/Profiles/Administrator/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/ops",
+			"/C/WINNT/Profiles/ops/Personal",
+			"/C/WINNT/Profiles/ops/.ssh",
+			"/C/WINNT/Profiles/ops/Start Menu",
+			"/C/WINNT/Profiles/ops/Start Menu/Programs",
+			"/C/WINNT/Profiles/ops/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/admin",
+			"/C/WINNT/Profiles/admin/.ssh",
+			"/C/Program Files", "/C/cygwin", "/C/cygwin/bin", "/C/cygwin/etc",
+		} {
+			putDir(d)
+		}
+		for _, d := range []string{
+			"/C/WINNT/system32/.ssh",
+			"/C/WINNT/Profiles/All Users/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/Administrator/.ssh",
+			"/C/WINNT/Profiles/Administrator/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/ops/.ssh",
+			"/C/WINNT/Profiles/ops/Start Menu/Programs/Startup",
+			"/C/WINNT/Profiles/admin/.ssh",
+		} {
+			nodes[d].Mode = fs.ModeDir | 0o775
+		}
+		putFile("/C/WINNT/system32/drivers/etc/hosts", hostsBody)
+		putFile("/C/WINNT/Profiles/Administrator/Personal/notes.txt", fl.AdminNotes)
+		putFile(fl.OpsNotesPath, fl.OpsNotes)
+		putFile("/C/cygwin/etc/sshd_config", "Port 22\r\nProtocol 2\r\nPasswordAuthentication yes\r\n")
+		for _, exe := range []string{
+			"/C/WINNT/system32/cmd.exe", "/C/WINNT/system32/ipconfig.exe",
+			"/C/WINNT/system32/netstat.exe", "/C/WINNT/system32/route.exe",
+			"/C/WINNT/system32/ping.exe", "/C/WINNT/system32/net.exe",
+			"/C/WINNT/system32/hostname.exe", "/C/WINNT/system32/whoami.exe",
+			"/C/WINNT/system32/tlist.exe", "/C/WINNT/system32/srvinfo.exe",
+			"/C/WINNT/system32/sc.exe", "/C/WINNT/system32/reg.exe",
+			"/C/WINNT/system32/at.exe", "/C/WINNT/system32/findstr.exe",
+			"/C/WINNT/system32/tlntsvr.exe", "/C/cygwin/bin/sshd.exe",
+		} {
+			putPE(exe)
+		}
 	}
 }

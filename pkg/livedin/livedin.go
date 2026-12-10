@@ -101,6 +101,14 @@ func SeedBaseAt(info env.Info, refNow time.Time) *vfs.Base {
 		s.seedWindowsXP()
 	case "windows-server-2022", "windows-server-2025":
 		s.seedWindowsServer(info.Name == "windows-server-2025")
+	case "windows-311":
+		s.seedWindows311()
+	case "windows-95":
+		s.seedWindows95()
+	case "windows-nt-351":
+		s.seedWindowsNT351()
+	case "windows-nt-40":
+		s.seedWindowsNT40()
 	case "haiku":
 		s.seedHaiku()
 	case "openwrt":

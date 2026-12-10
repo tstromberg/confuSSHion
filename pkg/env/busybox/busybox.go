@@ -30,6 +30,7 @@ type Process struct {
 	PID  int
 	PPID int
 	VSZ  int
+	CPU  int
 }
 
 // Memory describes a BusyBox host's memory accounting in KiB.
@@ -73,7 +74,8 @@ type Config struct {
 	TopCPUSummary     string
 	Applets           []string
 	Processes         []Process
-	ShellPPID         int // PPID shown for the interactive shell in top
+	ShellPPID         int // PPID shown for the interactive shell in ps/top
+	SSHPID            int // optional PPID override for SSH sessions (when SSH_CLIENT/SSH_CONNECTION is set)
 	Load              [3]float64
 	Mem               Memory
 	StrictUname       bool // reject unknown uname flags with BusyBox error
@@ -106,7 +108,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 
 	reg(shell.BusyBoxSh, "/bin/sh", "/bin/ash", "/usr/bin/sh")
 	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
-	reg(debianriscv.CmdLs, "/bin/ls", "/usr/bin/ls")
+	reg(debianriscv.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
 	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
 	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
@@ -453,8 +455,12 @@ func procRows(cfg *Config, p *shell.Proc) []Process {
 	if shName == "" {
 		shName = "sh"
 	}
+	shPPID := cfg.ShellPPID
+	if cfg.SSHPID != 0 && (p.Env["SSH_CLIENT"] != "" || p.Env["SSH_CONNECTION"] != "") {
+		shPPID = cfg.SSHPID
+	}
 	rows = append(rows,
-		Process{PID: p.Sh.PID, PPID: cfg.ShellPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: "-" + shName},
+		Process{PID: p.Sh.PID, PPID: shPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: "-" + shName},
 		Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, VSZ: 1380, Stat: "R", Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " ")},
 	)
 	return rows
@@ -511,8 +517,8 @@ func Top(cfg *Config) shell.Command {
 				if m.TotalKB > 0 {
 					tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
 				}
-				p.Printf("%5d %5d %-8.8s %-3s  %5d %3d.%d   0   0.0 %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, tenths/10, tenths%10, r.Args)
+				p.Printf("%5d %5d %-8.8s %-3s  %5d %3d.%d   0 %3d.0 %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, tenths/10, tenths%10, r.CPU, r.Args)
 				continue
 			}
 			memPct := 1
@@ -520,11 +526,11 @@ func Top(cfg *Config) shell.Command {
 				memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
 			}
 			if cfg.TopShowCPUColumn {
-				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0   0%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.Args)
+				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0 %3d%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.CPU, r.Args)
 			} else {
-				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.Args)
+				p.Printf("%5d %5d %-8s %-4s %5d %3d%% %3d%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.CPU, r.Args)
 			}
 		}
 		return 0
@@ -585,12 +591,15 @@ func Who(cfg *Config) shell.Command {
 		if showHeader {
 			p.Printf("USER\t\tTTY\t\tIDLE\tTIME\t\t HOST\n")
 		}
+		if unixcmd.Users(p) == 0 {
+			return 0
+		}
 		host := cfg.Gateway
 		if clientFields := strings.Fields(p.Env["SSH_CLIENT"]); len(clientFields) > 0 {
 			host = clientFields[0]
 		}
-		p.Printf("%-15s %-15s %-7s %-16s %s\n",
-			p.Sh.FS.User, "pts/0", "00:00", p.Sh.Login.UTC().Format("Jan _2 15:04:05"), host)
+		p.Printf("%-15s %-15s %-7s %-12s %s\n",
+			p.Sh.FS.User, "pts/0", "00:00", p.Sh.Login.UTC().Format("Jan _2 15:04"), host)
 		return 0
 	}
 }
@@ -635,7 +644,7 @@ func Passwd(cfg *Config) shell.Command {
 		var old string
 		if !isRoot {
 			var ok bool
-			if old, ok = r.Read("Old password: "); !ok {
+			if old, ok = r.Read("Old password:"); !ok {
 				return unchanged()
 			}
 			if !unixcmd.IsCurrentPassword(p, target, old) {
@@ -643,7 +652,7 @@ func Passwd(cfg *Config) shell.Command {
 				return unchanged()
 			}
 		}
-		pw, ok := r.Read("New password: ")
+		pw, ok := r.Read("New password:")
 		if !ok {
 			return unchanged()
 		}
@@ -660,7 +669,7 @@ func Passwd(cfg *Config) shell.Command {
 				return unchanged()
 			}
 		}
-		again, ok := r.Read("Retype password: ")
+		again, ok := r.Read("Retype password:")
 		if !ok {
 			return unchanged()
 		}

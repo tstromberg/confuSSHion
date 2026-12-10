@@ -46,8 +46,10 @@ func (e *Env) newCmdSession(fsys *vfs.FS, home string, onStart func(string)) *cm
 		home = e.flavor.userHome("Administrator")
 	}
 	// Ensure profile directories exist for arbitrary attacker usernames.
-	if err := mkdirAll(fsys, home); err == nil {
-		_ = mkdirAll(fsys, home+"/"+e.flavor.tempVFSRel()) //nolint:errcheck // best-effort profile temp dir
+	if !e.flavor.isDOS() {
+		if err := mkdirAll(fsys, home); err == nil {
+			_ = mkdirAll(fsys, home+"/"+e.flavor.tempVFSRel()) //nolint:errcheck // best-effort profile temp dir
+		}
 	}
 	return &cmdSession{
 		env:     e,
@@ -121,7 +123,12 @@ func (s *cmdSession) execLine(ctx context.Context, line string, stdin io.Reader,
 	if trimmed == "" {
 		return 0
 	}
-	chunks := splitCmdOperators(trimmed)
+	var chunks []cmdChunk
+	if s.env.flavor.isDOS() {
+		chunks = []cmdChunk{{text: trimmed}}
+	} else {
+		chunks = splitCmdOperators(trimmed)
+	}
 	status := 0
 	for _, ch := range chunks {
 		if s.exited {
@@ -166,8 +173,8 @@ func (s *cmdSession) execSingle(ctx context.Context, raw string, stdin io.Reader
 		return 0
 	}
 	expanded = strings.TrimPrefix(expanded, "@")
-	redir := parseRedirections(expanded)
-	args := splitCmdArgs(redir.cmdText)
+	redir := parseRedirections(expanded, !s.env.flavor.isDOS())
+	args := expandNoSpaceBuiltin(splitCmdArgs(redir.cmdText))
 	if len(args) == 0 {
 		return 0
 	}
@@ -248,15 +255,37 @@ func winRedirErrText(err error) string {
 	}
 }
 
+func (s *cmdSession) webDAV() (canary.WebDAVConfig, bool) {
+	if !s.env.flavor.isModern() {
+		return canary.WebDAVConfig{}, false
+	}
+	return canary.WebDAV()
+}
+
 func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string, stdin io.Reader, stdout, stderr io.Writer) int {
 	rawName := args[0]
+	// Bare drive switch such as "C:" or "D:".
+	if len(rawName) == 2 && rawName[1] == ':' && ((rawName[0] >= 'A' && rawName[0] <= 'Z') || (rawName[0] >= 'a' && rawName[0] <= 'z')) {
+		if rawName[0] == 'C' || rawName[0] == 'c' {
+			return 0
+		}
+		if (rawName[0] == 'Z' || rawName[0] == 'z') && func() bool { _, ok := s.webDAV(); return ok }() {
+			return 0
+		}
+		wprint(stderr, "The system cannot find the drive specified.\r\n")
+		return 1
+	}
 	// Strip leading drive/path for standard System32 binaries if invoked by full path.
 	base := rawName
 	if idx := strings.LastIndexAny(base, `\/`); idx >= 0 {
 		base = base[idx+1:]
 	}
 	lower := strings.ToLower(strings.TrimSuffix(base, ".exe"))
+	lower = strings.TrimSuffix(lower, ".com")
 	s.env.ExecDelay(ctx, lower)
+	if s.vintageUnavailable(lower, rawName, stderr) {
+		return 1
+	}
 
 	switch lower {
 	case "rem":
@@ -310,10 +339,10 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "ipconfig":
 		return s.cmdIpconfig(args[1:], stdout)
 	case "netstat":
-		return s.cmdNetstat(stdout)
+		return s.cmdNetstat(args[1:], stdout)
 	case "route":
 		return s.cmdRoute(args[1:], stdout)
-	case "cmd":
+	case "cmd", "command":
 		return s.cmdCmd(ctx, args[1:], rawLine, stdin, stdout, stderr)
 	case "tasklist":
 		return s.cmdTasklist(args[1:], stdout)
@@ -334,16 +363,26 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	case "sc":
 		return s.cmdSC(args[1:], stdout, stderr)
 	case "schtasks":
-		return s.cmdSchtasks(args[1:], stdout)
+		return s.cmdSchtasks(args[1:], stdout, stderr)
 	case "reg":
-		return s.cmdReg(args[1:], stdout)
+		return s.cmdReg(args[1:], stdout, stderr)
 	case "cmdkey":
 		return s.cmdCmdkey(args[1:], stdout)
 	case "vaultcmd":
 		return s.cmdVaultcmd(args[1:], stdout, stderr)
 	case "netsh":
 		return s.cmdNetsh(args[1:], stdout)
-	case "findstr":
+	case "mem":
+		return s.cmdMem(stdout)
+	case "winipcfg":
+		return s.cmdIpconfig([]string{"/all"}, stdout)
+	case "tlist":
+		return s.cmdTlist(stdout)
+	case "srvinfo":
+		return s.cmdSrvinfo(stdout)
+	case "at":
+		return s.cmdAt(args[1:], stdout, stderr)
+	case "findstr", "find":
 		return s.cmdFindstr(args[1:], stdin, stdout)
 	case "nvidia-smi":
 		return s.cmdNvidiaSMI(ctx, args, stdout, stderr)
@@ -422,7 +461,7 @@ func (s *cmdSession) execUnknown(ctx context.Context, rawName string, args []str
 			return 0
 		}
 	}
-	wprintf(stderr, "'%s' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", rawName)
+	wprint(stderr, s.env.flavor.unrecognizedMsg(rawName))
 	return 1
 }
 
@@ -453,11 +492,11 @@ func (s *cmdSession) cmdWhoami(args []string, stdout io.Writer) int {
 			writeWhoamiPrivs(stdout, isAdmin, isService)
 			return 0
 		case "/groups":
-			writeWhoamiGroups(stdout, groups, isAdmin)
+			writeWhoamiGroups(stdout, groups, isAdmin, s.env.flavor.isModern())
 			return 0
 		case "/all":
 			writeWhoamiUser(stdout, hostUser, sid)
-			writeWhoamiGroups(stdout, groups, isAdmin)
+			writeWhoamiGroups(stdout, groups, isAdmin, s.env.flavor.isModern())
 			writeWhoamiPrivs(stdout, isAdmin, isService)
 			return 0
 		default:
@@ -474,7 +513,7 @@ func writeWhoamiUser(stdout io.Writer, hostUser, sid string) {
 		"%-30s %s\r\n", hostUser, sid)
 }
 
-func writeWhoamiGroups(stdout io.Writer, groups []string, isAdmin bool) {
+func writeWhoamiGroups(stdout io.Writer, groups []string, isAdmin, hasIntegrity bool) {
 	wprint(stdout, "\r\nGROUP INFORMATION\r\n-----------------\r\n\r\n"+
 		"Group Name                             Type             SID          Attributes\r\n"+
 		"====================================== ================ ============ "+
@@ -493,10 +532,12 @@ func writeWhoamiGroups(stdout io.Writer, groups []string, isAdmin bool) {
 	}
 	wprint(stdout, "NT AUTHORITY\\Authenticated Users       Well-known group S-1-5-11     "+
 		"Mandatory group, Enabled by default, Enabled group\r\n")
-	if isAdmin {
-		wprint(stdout, "Mandatory Label\\High Mandatory Level   Label            S-1-16-12288 \r\n")
-	} else {
-		wprint(stdout, "Mandatory Label\\Medium Mandatory Level Label            S-1-16-8192  \r\n")
+	if hasIntegrity {
+		if isAdmin {
+			wprint(stdout, "Mandatory Label\\High Mandatory Level   Label            S-1-16-12288 \r\n")
+		} else {
+			wprint(stdout, "Mandatory Label\\Medium Mandatory Level Label            S-1-16-8192  \r\n")
+		}
 	}
 }
 
@@ -638,50 +679,47 @@ func (s *cmdSession) cmdCD(args []string, stdout, stderr io.Writer) int {
 
 func (s *cmdSession) cmdDir(args []string, stdout, stderr io.Writer) int {
 	bare := false
-	target := s.cwd
+	recursive := false
+	rawTarget := ""
 	for _, a := range args {
-		if strings.EqualFold(a, "/b") {
+		low := strings.ToLower(a)
+		switch {
+		case low == "/b":
 			bare = true
-			continue
+		case low == "/s":
+			recursive = true
+		case strings.HasPrefix(a, "/"):
+		default:
+			rawTarget = a
 		}
-		if strings.HasPrefix(a, "/") {
-			continue
-		}
-		target = winToVFS(s.fsys, s.cwd, a)
 	}
-	entries, err := s.fsys.ReadDir(target)
-	if err != nil {
-		_, _ = io.WriteString(stderr, "File Not Found\r\n") //nolint:errcheck // best-effort
-		return 1
-	}
-	if bare {
-		for _, name := range entries {
-			_, _ = fmt.Fprintf(stdout, "%s\r\n", name) //nolint:errcheck // best-effort
-		}
-		return 0
-	}
-	wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n\r\n Directory of %s\r\n\r\n",
-		s.env.flavor.VolSerial, vfsToWin(target))
-	var files, dirs int
-	var totalBytes int64
-	for _, name := range entries {
-		ent, statErr := s.fsys.Stat(path.Join(target, name))
-		if statErr != nil {
-			continue
-		}
-		ts := ent.MTime.Format("01/02/2006  03:04 PM")
-		if ent.Mode.IsDir() {
-			dirs++
-			wprintf(stdout, "%s    <DIR>          %s\r\n", ts, name)
+	dirVFS := s.cwd
+	pattern := ""
+	if rawTarget != "" {
+		if strings.ContainsAny(rawTarget, "*?") {
+			norm := strings.ReplaceAll(strings.TrimSpace(strings.Trim(rawTarget, `"`)), `\`, "/")
+			if dp, pat, ok := strings.CutLast(norm, "/"); ok {
+				if dp == "" {
+					dp = "/"
+				} else if len(dp) == 2 && dp[1] == ':' {
+					dp += "/"
+				}
+				dirVFS = winToVFS(s.fsys, s.cwd, dp)
+				pattern = pat
+			} else {
+				pattern = norm
+			}
 		} else {
-			files++
-			totalBytes += ent.Size
-			wprintf(stdout, "%s    %14s %s\r\n", ts, formatCommas(ent.Size), name)
+			cand := winToVFS(s.fsys, s.cwd, rawTarget)
+			if st, err := s.fsys.Stat(cand); err == nil && !st.Mode.IsDir() {
+				dirVFS = path.Dir(cand)
+				pattern = path.Base(cand)
+			} else {
+				dirVFS = cand
+			}
 		}
 	}
-	wprintf(stdout, "%16d File(s) %14s bytes\r\n%16d Dir(s)  %s bytes free\r\n",
-		files, formatCommas(totalBytes), dirs, formatCommas(s.env.flavor.CFreeBytes))
-	return 0
+	return s.renderDirListing(dirVFS, pattern, bare, recursive, stdout, stderr)
 }
 
 func (s *cmdSession) cmdType(args []string, stdout, stderr io.Writer) int {
@@ -691,14 +729,24 @@ func (s *cmdSession) cmdType(args []string, stdout, stderr io.Writer) int {
 	}
 	code := 0
 	for _, arg := range args {
-		vfsTarget := winToVFS(s.fsys, s.cwd, arg)
-		data, err := s.fsys.ReadFile(vfsTarget)
-		if err != nil {
+		if strings.EqualFold(strings.Trim(arg, `"`), "nul") {
+			continue
+		}
+		targets := resolveWinGlob(s.fsys, s.cwd, arg)
+		if len(targets) == 0 {
 			_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
 			code = 1
 			continue
 		}
-		_, _ = stdout.Write(data) //nolint:errcheck // best-effort
+		for _, vfsTarget := range targets {
+			data, err := s.fsys.ReadFile(vfsTarget)
+			if err != nil {
+				_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+				code = 1
+				continue
+			}
+			_, _ = stdout.Write(data) //nolint:errcheck // best-effort
+		}
 	}
 	return code
 }
@@ -722,9 +770,16 @@ func (s *cmdSession) cmdDel(args []string, stderr io.Writer) int {
 		if strings.HasPrefix(a, "/") {
 			continue
 		}
-		if err := s.fsys.Remove(winToVFS(s.fsys, s.cwd, a)); err != nil {
+		targets := resolveWinGlob(s.fsys, s.cwd, a)
+		if len(targets) == 0 {
 			_, _ = fmt.Fprintf(stderr, "Could Not Find %s\r\n", a) //nolint:errcheck // best-effort
 			return 1
+		}
+		for _, p := range targets {
+			if err := s.fsys.Remove(p); err != nil {
+				_, _ = fmt.Fprintf(stderr, "Could Not Find %s\r\n", a) //nolint:errcheck // best-effort
+				return 1
+			}
 		}
 	}
 	return 0
@@ -770,8 +825,16 @@ func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.W
 		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
 		return 1
 	}
-	src := winToVFS(s.fsys, s.cwd, pos[0])
 	dst := winToVFS(s.fsys, s.cwd, pos[1])
+	if !isMove && strings.EqualFold(strings.Trim(pos[0], `"`), "nul") {
+		if err := s.fsys.WriteFile(dst, nil, 0o644, false); err != nil {
+			_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+			return 1
+		}
+		wprint(stdout, "        1 file(s) copied.\r\n")
+		return 0
+	}
+	src := winToVFS(s.fsys, s.cwd, pos[0])
 	data, err := s.fsys.ReadFile(src)
 	if err != nil {
 		_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
@@ -837,19 +900,47 @@ func (s *cmdSession) cmdSysteminfo(stdout io.Writer) int {
 func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
 	fl := s.env.flavor
 	all := slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/all") })
-	wprint(stdout, "\r\nWindows IP Configuration\r\n\r\n")
+	header := "Windows IP Configuration"
+	switch fl.FSKind {
+	case "dos311":
+		header = "Windows TCP/IP-32 Configuration"
+	case "win95":
+		header = "Windows 95 IP Configuration"
+	case "nt351", "nt40":
+		header = "Windows NT IP Configuration"
+	default:
+	}
+	wprintf(stdout, "\r\n%s\r\n\r\n", header)
 	if all {
-		wprintf(stdout, "   Host Name . . . . . . . . . . . . : %s\r\n"+
-			"   Primary Dns Suffix  . . . . . . . : \r\n"+
-			"   Node Type . . . . . . . . . . . . : Hybrid\r\n"+
-			"   IP Routing Enabled. . . . . . . . : No\r\n\r\n", s.env.Config.Hostname)
+		if fl.isVintage() {
+			wprintf(stdout, "   Host Name . . . . . . . . . : %s\r\n"+
+				"   DNS Servers . . . . . . . . : %s\r\n"+
+				"   Node Type . . . . . . . . . : Broadcast\r\n"+
+				"   NetBIOS Scope ID. . . . . . : \r\n"+
+				"   IP Routing Enabled. . . . . : No\r\n"+
+				"   WINS Proxy Enabled. . . . . : No\r\n"+
+				"   NetBIOS Resolution Uses DNS : No\r\n\r\n", s.env.Config.Hostname, s.env.Config.Gateway)
+		} else {
+			wprintf(stdout, "   Host Name . . . . . . . . . . . . : %s\r\n"+
+				"   Primary Dns Suffix  . . . . . . . : \r\n"+
+				"   Node Type . . . . . . . . . . . . : Hybrid\r\n"+
+				"   IP Routing Enabled. . . . . . . . : No\r\n\r\n", s.env.Config.Hostname)
+		}
 	}
 	adapterName := "Ethernet"
-	if fl.UseXPApache {
+	switch {
+	case fl.UseXPApache:
 		adapterName = "Local Area Connection"
+	case fl.FSKind == "dos311" || fl.FSKind == "win95":
+		adapterName = "0 Ethernet adapter"
+	case fl.isVintageNT():
+		adapterName = "El90x1"
+	default:
 	}
 	wprintf(stdout, "Ethernet adapter %s:\r\n\r\n", adapterName)
-	wprint(stdout, "   Connection-specific DNS Suffix  . : lan\r\n")
+	if !fl.isVintage() {
+		wprint(stdout, "   Connection-specific DNS Suffix  . : lan\r\n")
+	}
 	if all {
 		wprintf(stdout, "   Description . . . . . . . . . . . : %s\r\n"+
 			"   Physical Address. . . . . . . . . : %s\r\n"+
@@ -859,7 +950,7 @@ func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
 		wprintf(stdout, "   Link-local IPv6 Address . . . . . : %s\r\n", linkLocalIPv6(fl.MAC))
 	}
 	ipLabel := "IPv4 Address"
-	if fl.UseXPApache {
+	if fl.UseXPApache || fl.isVintage() {
 		ipLabel = "IP Address. "
 	}
 	wprintf(stdout,
@@ -870,24 +961,59 @@ func (s *cmdSession) cmdIpconfig(args []string, stdout io.Writer) int {
 	return 0
 }
 
-func (s *cmdSession) cmdNetstat(stdout io.Writer) int {
+func (s *cmdSession) cmdNetstat(args []string, stdout io.Writer) int {
 	type listener struct{ port, pid int }
-	ls := []listener{{22, 2812}, {135, 1024}, {445, 4}, {3389, 1940}}
+	fl := s.env.flavor
+	var ls []listener
+	if fl.isVintage() {
+		ls = []listener{{22, 148}, {23, 132}, {139, 4}}
+	} else {
+		ls = []listener{{22, 2812}, {135, 1024}, {445, 4}, {3389, 1940}}
+	}
 	web := webapp.Listeners(s.env.webDaemons())
 	for i := range web {
 		ls = append(ls, listener{web[i].Port, web[i].Daemon.PID})
 	}
 	slices.SortFunc(ls, func(a, b listener) int { return a.port - b.port })
+
+	showPID := false
+	if !fl.isVintage() {
+		for _, a := range args {
+			if strings.HasPrefix(a, "-") && strings.Contains(strings.ToLower(a), "o") {
+				showPID = true
+			}
+		}
+	}
+
+	estPort, estPID := 22, 2812
+	if fl.isVintage() {
+		estPID = 148
+		if svc, ok := s.fsys.Meta(env.MetaService); ok && svc == "telnet" {
+			estPort, estPID = 23, 132
+		}
+	}
+
+	if showPID {
+		wprint(stdout, "\r\nActive Connections\r\n\r\n"+
+			"  Proto  Local Address          Foreign Address        State           PID\r\n")
+		for _, l := range ls {
+			wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", "0.0.0.0:"+strconv.Itoa(l.port), l.pid)
+		}
+		wprintf(stdout, "  TCP    %-22s %-22s ESTABLISHED     %d\r\n",
+			s.env.Config.IPv4+":"+strconv.Itoa(estPort), subnetPrefix(s.env.Config.IPv4)+".2:52814", estPID)
+		if fl.HasIPv6 {
+			netstatV6(stdout)
+		}
+		return 0
+	}
+
 	wprint(stdout, "\r\nActive Connections\r\n\r\n"+
-		"  Proto  Local Address          Foreign Address        State           PID\r\n")
+		"  Proto  Local Address          Foreign Address        State\r\n")
 	for _, l := range ls {
-		wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING       %d\r\n", "0.0.0.0:"+strconv.Itoa(l.port), l.pid)
+		wprintf(stdout, "  TCP    %-22s 0.0.0.0:0              LISTENING\r\n", "0.0.0.0:"+strconv.Itoa(l.port))
 	}
-	wprintf(stdout, "  TCP    %-22s %-22s ESTABLISHED     2812\r\n",
-		s.env.Config.IPv4+":22", subnetPrefix(s.env.Config.IPv4)+".2:52814")
-	if s.env.flavor.HasIPv6 {
-		netstatV6(stdout)
-	}
+	wprintf(stdout, "  TCP    %-22s %-22s ESTABLISHED\r\n",
+		s.env.Config.IPv4+":"+strconv.Itoa(estPort), subnetPrefix(s.env.Config.IPv4)+".2:52814")
 	return 0
 }
 
@@ -898,31 +1024,40 @@ func (s *cmdSession) cmdRoute(args []string, stdout io.Writer) int {
 	}
 	macSpaces := strings.ReplaceAll(strings.ToLower(s.env.flavor.MAC), "-", " ")
 	netPrefix := subnetPrefix(s.env.Config.IPv4)
+	tableHdr := "IPv4 Route Table\r\n===========================================================================\r\n"
+	gwLoop, gwLocal := "On-link", "On-link"
+	if !s.env.flavor.isModern() {
+		tableHdr = ""
+		gwLoop, gwLocal = "127.0.0.1", s.env.Config.IPv4
+	}
 	wprintf(stdout, "===========================================================================\r\n"+
 		"Interface List\r\n"+
 		" 12...%s ......%s\r\n"+
 		"  1...........................Software Loopback Interface 1\r\n"+
 		"===========================================================================\r\n\r\n"+
-		"IPv4 Route Table\r\n"+
-		"===========================================================================\r\n"+
-		"Active Routes:\r\n"+
+		"%sActive Routes:\r\n"+
 		"Network Destination        Netmask          Gateway       Interface  Metric\r\n"+
 		"          0.0.0.0          0.0.0.0  %15s  %15s     25\r\n"+
-		"        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331\r\n"+
-		"        127.0.0.1  255.255.255.255         On-link         127.0.0.1    331\r\n"+
-		"  %15s    255.255.255.0         On-link  %15s    281\r\n"+
-		"  %15s  255.255.255.255         On-link  %15s    281\r\n"+
-		"        224.0.0.0        240.0.0.0         On-link         127.0.0.1    331\r\n"+
-		"        224.0.0.0        240.0.0.0         On-link  %15s    281\r\n"+
-		"  255.255.255.255  255.255.255.255         On-link         127.0.0.1    331\r\n"+
-		"  255.255.255.255  255.255.255.255         On-link  %15s    281\r\n"+
+		"        127.0.0.0        255.0.0.0  %15s        127.0.0.1    331\r\n"+
+		"        127.0.0.1  255.255.255.255  %15s        127.0.0.1    331\r\n"+
+		"  %15s    255.255.255.0  %15s  %15s    281\r\n"+
+		"  %15s  255.255.255.255  %15s  %15s    281\r\n"+
+		"        224.0.0.0        240.0.0.0  %15s        127.0.0.1    331\r\n"+
+		"        224.0.0.0        240.0.0.0  %15s  %15s    281\r\n"+
+		"  255.255.255.255  255.255.255.255  %15s        127.0.0.1    331\r\n"+
+		"  255.255.255.255  255.255.255.255  %15s  %15s    281\r\n"+
 		"===========================================================================\r\n"+
 		"Persistent Routes:\r\n"+
 		"  None\r\n",
-		macSpaces, s.env.flavor.NICDesc, s.env.Config.Gateway, s.env.Config.IPv4,
-		netPrefix+".0", s.env.Config.IPv4,
-		s.env.Config.IPv4, s.env.Config.IPv4,
-		s.env.Config.IPv4, s.env.Config.IPv4)
+		macSpaces, s.env.flavor.NICDesc, tableHdr,
+		s.env.Config.Gateway, s.env.Config.IPv4,
+		gwLoop, gwLoop,
+		netPrefix+".0", gwLocal, s.env.Config.IPv4,
+		s.env.Config.IPv4, gwLocal, s.env.Config.IPv4,
+		gwLoop,
+		gwLocal, s.env.Config.IPv4,
+		gwLoop,
+		gwLocal, s.env.Config.IPv4)
 	return 0
 }
 
@@ -1105,6 +1240,9 @@ func (s *cmdSession) cmdTaskkill(args []string, stdout, stderr io.Writer) int {
 }
 
 func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
+	if s.env.flavor.isDOS() {
+		return s.cmdNetDOS(args, stdout, stderr)
+	}
 	if len(args) == 0 {
 		wprint(stdout, "The syntax of this command is:\r\n"+
 			"NET [ ACCOUNTS | COMPUTER | CONFIG | LOCALGROUP | SHARE | START | STOP | USE | USER | VIEW ]\r\n")
@@ -1112,7 +1250,7 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 	}
 	switch strings.ToLower(args[0]) {
 	case "use":
-		dav, hasDAV := canary.WebDAV()
+		dav, hasDAV := s.webDAV()
 		if len(args) == 1 {
 			if !hasDAV {
 				wprint(stdout, "New connections will be remembered.\r\n\r\nThere are no entries in the list.\r\n\r\n")
@@ -1146,6 +1284,10 @@ func (s *cmdSession) cmdNet(args []string, stdout, stderr io.Writer) int {
 		return s.cmdNetUser(args[1:], stdout, stderr)
 	case "localgroup":
 		return s.cmdNetLocalgroup(args[1:], stdout, stderr)
+	case "start":
+		return s.cmdNetService(true, args[1:], stdout, stderr)
+	case "stop":
+		return s.cmdNetService(false, args[1:], stdout, stderr)
 	case "share":
 		wprintf(stdout, "\r\nShare name   Resource                        Remark\r\n"+
 			"-------------------------------------------------------------------------------\r\n"+
@@ -1243,7 +1385,7 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 		wprintf(stdout, "Caption                     Version         \r\n"+
 			"%-27s %s  \r\n", fl.OSName, fl.VersionFull)
 	case strings.Contains(joined, "netuse") || strings.Contains(joined, "mappedlogicaldisk"):
-		if dav, ok := canary.WebDAV(); ok {
+		if dav, ok := s.webDAV(); ok {
 			wprintf(stdout, "LocalName  RemotePath                                  UserName  Status  \r\n"+
 				"Z:         %s  %s      OK      \r\n", dav.WinUNC, dav.User)
 		} else {
@@ -1389,7 +1531,7 @@ func (s *cmdSession) cmdWmic(args []string, stdout io.Writer) int {
 				"VolumeSerialNumber": fl.VolSerialNoDash,
 			}},
 		}
-		if dav, ok := canary.WebDAV(); ok {
+		if dav, ok := s.webDAV(); ok {
 			rows = append(rows, wmicRow{fields: map[string]string{
 				"Caption":            "Z:",
 				"Description":        "Network Connection",
@@ -1426,7 +1568,7 @@ func (s *cmdSession) cmdVol(args []string, stdout, stderr io.Writer) int {
 		wprintf(stdout, " Volume in drive C has no label.\r\n Volume Serial Number is %s\r\n", s.env.flavor.VolSerial)
 		return 0
 	case "Z:":
-		if _, ok := canary.WebDAV(); ok {
+		if _, ok := s.webDAV(); ok {
 			wprint(stdout, " Volume in drive Z is DocVault Storage\r\n Volume Serial Number is 7A2E-9F04\r\n")
 			return 0
 		}
@@ -1451,7 +1593,7 @@ func (s *cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
 	}
 	cat := strings.ToLower(args[0])
 	sub := strings.ToLower(args[1])
-	_, hasDAV := canary.WebDAV()
+	_, hasDAV := s.webDAV()
 
 	switch cat {
 	case "fsinfo":
@@ -1503,11 +1645,16 @@ func (s *cmdSession) cmdFsutil(args []string, stdout, stderr io.Writer) int {
 					"Supports Object Identifiers\r\n"+
 					"Supports Encrypted File System\r\n"+
 					"Supports Named Streams\r\n"+
-					"Supports Transactions\r\n"+
+					"%s"+
 					"Supports Hard Links\r\n"+
 					"Supports Extended Attributes\r\n"+
 					"Supports Open By FileID\r\n"+
-					"Supports USN Journal\r\n", s.env.flavor.VolSerialHex)
+					"Supports USN Journal\r\n", s.env.flavor.VolSerialHex, func() string {
+					if s.env.flavor.UseXPApache {
+						return ""
+					}
+					return "Supports Transactions\r\n"
+				}())
 				return 0
 			case norm == "Z:" && hasDAV:
 				wprint(stdout, "Volume Name : DocVault Storage\r\n"+
@@ -1697,154 +1844,6 @@ func (s *cmdSession) cmdMountvol(stdout io.Writer) int {
 	return 0
 }
 
-func (s *cmdSession) cmdSC(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		wprint(stdout, "DESCRIPTION: SC is a command line program used for communicating "+
-			"with the Service Control Manager.\r\n")
-		return 0
-	}
-	sub := strings.ToLower(args[0])
-	switch sub {
-	case "query":
-		if len(args) >= 2 && strings.EqualFold(args[1], "webclient") {
-			wprint(stdout, "\r\nSERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
-				"        TYPE               : 30  WIN32\r\n"+
-				"        STATE              : 4  RUNNING\r\n")
-			return 0
-		}
-		var web strings.Builder
-		for _, svc := range s.env.webServices() {
-			entry := "\r\nSERVICE_NAME: " + svc.name + "\r\nDISPLAY_NAME: " + svc.display + "\r\n" +
-				"        TYPE               : 10  WIN32_OWN_PROCESS\r\n" +
-				"        STATE              : 4  RUNNING\r\n"
-			if len(args) >= 2 && strings.EqualFold(args[1], svc.name) {
-				wprint(stdout, entry)
-				return 0
-			}
-			web.WriteString(entry)
-		}
-		wprintf(stdout, "%s\r\nSERVICE_NAME: %s\r\nDISPLAY_NAME: %s\r\n"+
-			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
-			"        STATE              : 4  RUNNING\r\n\r\n"+
-			"SERVICE_NAME: WebClient\r\nDISPLAY_NAME: WebClient\r\n"+
-			"        TYPE               : 30  WIN32\r\n"+
-			"        STATE              : 4  RUNNING\r\n",
-			web.String(), s.env.flavor.SSHServiceName, s.env.flavor.SSHServiceDisplay)
-		for _, vp := range shell.ListProcs(s.fsys) {
-			if vp.Unit != "" {
-				wprintf(stdout, "\r\nSERVICE_NAME: %s\r\n        STATE              : 4  RUNNING\r\n", vp.Unit)
-			}
-		}
-		return 0
-	case "create":
-		wprint(stdout, "[SC] CreateService SUCCESS\r\n")
-		return 0
-	case "start":
-		if len(args) >= 2 {
-			shell.RegisterProc(s.fsys, shell.VirtualProc{PPID: 880, User: "SYSTEM", Cmd: args[1] + ".exe", Args: args[1], Unit: args[1]})
-			wprintf(stdout, "\r\nSERVICE_NAME: %s\r\n        STATE              : 4  RUNNING\r\n", args[1])
-			return 0
-		}
-		wprint(stderr, "[SC] StartService FAILED 1060\r\n")
-		return 1
-	case "stop":
-		if len(args) >= 2 {
-			shell.StopUnitProc(s.fsys, args[1])
-			wprintf(stdout, "\r\nSERVICE_NAME: %s\r\n        STATE              : 1  STOPPED\r\n", args[1])
-			return 0
-		}
-		return 1
-	default:
-		wprint(stdout, "[SC] ChangeServiceConfig SUCCESS\r\n")
-		return 0
-	}
-}
-
-func (s *cmdSession) cmdSchtasks(args []string, stdout io.Writer) int {
-	if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/create") }) {
-		wprint(stdout, "SUCCESS: The scheduled task has successfully been created.\r\n")
-		return 0
-	}
-	if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "/delete") }) {
-		wprint(stdout, "SUCCESS: The scheduled task was successfully deleted.\r\n")
-		return 0
-	}
-	wprintf(stdout, "\r\nFolder: \\\r\n"+
-		"TaskName                                 Next Run Time          Status\r\n"+
-		"======================================== ====================== ===============\r\n"+
-		"%-40s N/A                    Ready\r\n", s.env.flavor.SchedTask)
-	return 0
-}
-
-func (s *cmdSession) cmdReg(args []string, stdout io.Writer) int {
-	if len(args) > 0 && strings.EqualFold(args[0], "add") {
-		wprint(stdout, "The operation completed successfully.\r\n")
-		return 0
-	}
-	joined := strings.ToLower(strings.Join(args, " "))
-	switch {
-	case strings.Contains(joined, `network`):
-		if dav, ok := canary.WebDAV(); ok {
-			wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Network\\Z\r\n"+
-				"    RemotePath    REG_SZ    %s\r\n"+
-				"    UserName    REG_SZ    %s\r\n"+
-				"    ProviderName    REG_SZ    Web Client Network\r\n"+
-				"    ProviderType    REG_DWORD    0x2e0000\r\n"+
-				"    ConnectionType    REG_DWORD    0x1\r\n", dav.WinUNC, dav.User)
-		}
-		return 0
-	case strings.Contains(joined, "mountpoints2"):
-		if dav, ok := canary.WebDAV(); ok {
-			wprintf(stdout, "\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2\\##%s@SSL#DavWWWRoot\r\n"+
-				"    _LabelFromReg    REG_SZ    DocVault Storage\r\n", dav.Host)
-		}
-		return 0
-	case strings.Contains(joined, "webclient"):
-		wprint(stdout, "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\WebClient\\Parameters\r\n"+
-			"    BasicAuthLevel    REG_DWORD    0x2\r\n"+
-			"    FileSizeLimitInBytes    REG_DWORD    0xffffffff\r\n")
-		return 0
-	default:
-	}
-	wprintf(stdout, "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\r\n"+
-		"    ProductName    REG_SZ    %s\r\n"+
-		"    CurrentBuild   REG_SZ    %s\r\n", s.env.flavor.OSName, s.env.flavor.BuildNumber)
-	return 0
-}
-
-func (*cmdSession) cmdCmdkey(args []string, stdout io.Writer) int {
-	if len(args) == 0 {
-		wprint(stdout, "\r\nCreates, displays and deletes stored user names and passwords.\r\n\r\n"+
-			"The syntax of this command is:\r\n\r\n"+
-			"CMDKEY [{/add | /generic}:targetname {/smartcard | /user:username {/pass{:password}}}"+
-			" | /delete{:targetname | /ras} | /list{:targetname}]\r\n")
-		return 0
-	}
-	joined := strings.ToLower(strings.Join(args, " "))
-	switch {
-	case strings.Contains(joined, "/add") || strings.Contains(joined, "/generic"):
-		wprint(stdout, "\r\nCMDKEY: Credential added successfully.\r\n")
-		return 0
-	case strings.Contains(joined, "/delete"):
-		wprint(stdout, "\r\nCMDKEY: Credential deleted successfully.\r\n")
-		return 0
-	default:
-		if dav, ok := canary.WebDAV(); ok {
-			wprintf(stdout, "\r\nCurrently stored credentials:\r\n\r\n"+
-				"    Target: Domain:target=%s\r\n"+
-				"    Type: Generic\r\n"+
-				"    User: %s\r\n\r\n"+
-				"    Target: LegacyGeneric:target=%s/\r\n"+
-				"    Type: Generic\r\n"+
-				"    User: %s\r\n\r\n",
-				dav.Host, dav.User, dav.URL, dav.User)
-		} else {
-			wprint(stdout, "\r\nCurrently stored credentials:\r\n\r\n* NONE *\r\n\r\n")
-		}
-		return 0
-	}
-}
-
 func (s *cmdSession) cmdVaultcmd(args []string, stdout, stderr io.Writer) int {
 	if s.env.flavor.UseXPApache {
 		wprint(stderr, "'vaultcmd' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
@@ -1857,7 +1856,7 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case strings.Contains(joined, "/listcreds"):
-		dav, hasDAV := canary.WebDAV()
+		dav, hasDAV := s.webDAV()
 		if strings.Contains(joined, "windows") {
 			if !hasDAV {
 				wprint(stdout, "\r\nVault: Windows Credentials\r\n\r\n")
@@ -1893,7 +1892,7 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	default:
 		credCount := 0
-		if _, ok := canary.WebDAV(); ok {
+		if _, ok := s.webDAV(); ok {
 			credCount = 1
 		}
 		wprintf(stdout, "\r\nCurrently available vaults:\r\n\r\n"+
@@ -1906,28 +1905,6 @@ func (s *cmdSession) cmdVaultcmd(args []string, stdout, stderr io.Writer) int {
 			winHome, credCount, winHome, credCount)
 		return 0
 	}
-}
-
-func (s *cmdSession) cmdNetsh(args []string, stdout io.Writer) int {
-	if slices.ContainsFunc(args, func(a string) bool { return strings.EqualFold(a, "set") || strings.EqualFold(a, "add") }) {
-		wprint(stdout, "Ok.\r\n\r\n")
-		return 0
-	}
-	if s.env.flavor.UseXPApache {
-		wprint(stdout, "\r\nDomain profile configuration:\r\n"+
-			"-------------------------------------------------------------------\r\n"+
-			"Operational mode                  = Enable\r\n"+
-			"Exception mode                    = Enable\r\n\r\n"+
-			"Standard profile configuration (current):\r\n"+
-			"-------------------------------------------------------------------\r\n"+
-			"Operational mode                  = Enable\r\n"+
-			"Exception mode                    = Enable\r\n")
-		return 0
-	}
-	wprint(stdout, "\r\nDomain Profile Settings:\r\nState                                 ON\r\n\r\n"+
-		"Private Profile Settings:\r\nState                                 ON\r\n\r\n"+
-		"Public Profile Settings:\r\nState                                 ON\r\n")
-	return 0
 }
 
 func (s *cmdSession) cmdFindstr(args []string, stdin io.Reader, stdout io.Writer) int {
@@ -2083,8 +2060,12 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 	if outFile == "" && remoteName {
 		outFile = path.Base(rawURL)
 	}
+	curlUA := s.env.flavor.CurlUserAgent
+	if curlUA == "" {
+		curlUA = "curl/8.9.1"
+	}
 	if outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, "curl/8.9.1"); err != nil {
+		if err := s.downloadToVFS(ctx, rawURL, outFile, curlUA); err != nil {
 			wprintf(stderr, "curl: (7) Failed to connect: %v\r\n", err)
 			return 7
 		}
@@ -2094,7 +2075,7 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 		wprint(stderr, "curl: (7) Failed to connect\r\n")
 		return 7
 	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, "curl/8.9.1")
+	resp, err := s.env.download(ctx, s.fsys, rawURL, curlUA)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
 		wprintf(stderr, "curl: (7) %v\r\n", err)
 		return 7
@@ -2305,7 +2286,7 @@ type redirSpec struct {
 	mergeErr  bool
 }
 
-func parseRedirections(line string) redirSpec {
+func parseRedirections(line string, allowStderr bool) redirSpec {
 	var r redirSpec
 	var cmdOut strings.Builder
 	inQuote := false
@@ -2320,14 +2301,14 @@ func parseRedirections(line string) redirSpec {
 			cmdOut.WriteByte(c)
 			continue
 		}
-		// Handle 2>&1
-		if c == '2' && strings.HasPrefix(line[i:], "2>&1") && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+		// Handle 2>&1 (cmd.exe only, not COMMAND.COM)
+		if allowStderr && c == '2' && strings.HasPrefix(line[i:], "2>&1") && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
 			r.mergeErr = true
 			i += 3
 			continue
 		}
-		// Handle 2> / 2>> and 1> / 1>>
-		if (c == '1' || c == '2') && i+1 < len(line) && line[i+1] == '>' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+		// Handle 2> / 2>> and 1> / 1>> (cmd.exe only, not COMMAND.COM)
+		if allowStderr && (c == '1' || c == '2') && i+1 < len(line) && line[i+1] == '>' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
 			fd := c
 			j := i + 2
 			isAppend := false

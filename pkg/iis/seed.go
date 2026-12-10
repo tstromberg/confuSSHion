@@ -20,7 +20,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 	}
 
 	// Web root and default IIS assets.
-	files.File(webapp.VFSPath(a.DocRoot+`\iisstart.htm`), "SYSTEM", "Administrators", 0o644, a.defaultPage())
+	files.File(webapp.VFSPath(a.DocRoot+`\iisstart.htm`), "SYSTEM", "Administrators", 0o664, a.defaultPage())
 	files.File(webapp.VFSPath(a.DocRoot+`\iisstart.png`), "SYSTEM", "Administrators", 0o644, string(iisStartPNG))
 	files.File(webapp.VFSPath(a.DocRoot+`\web.config`), "SYSTEM", "Administrators", 0o640, defaultWebConfig)
 

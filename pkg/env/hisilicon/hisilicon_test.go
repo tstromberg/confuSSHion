@@ -5,6 +5,7 @@ import (
 	"context"
 	"debug/elf"
 	"encoding/binary"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,6 +14,12 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+type nopTTY struct{}
+
+func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (nopTTY) SetPrompt(string)                    {}
 
 func TestHiSiliconDVRPersona(t *testing.T) {
 	e, err := New(nil, Config{})
@@ -186,5 +193,178 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 	}
 	if got := errBuf.String(); !strings.Contains(got, "unrecognized option: m") || !strings.Contains(got, "Usage: free") {
 		t.Errorf("free -m stderr = %q, want BusyBox 1.20.2 usage error", got)
+	}
+}
+
+// TestSessionAudit8f0e311d96b6 replays the 18 commands from
+// bots.atomdrift.org/s/8f0e311d96b6-8a07.json and asserts HiSilicon Hi3520D /
+// BusyBox v1.20.2 simulation fidelity.
+func TestSessionAudit8f0e311d96b6(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	ov := vfs.NewOverlay(nil)
+	var changedUser, changedPass string
+	ov.SetOnPasswordChange(func(user, pw string) {
+		changedUser, changedPass = user, pw
+	})
+	ov.SetPasswordCheck(func(user, pw string) (bool, bool) {
+		if user != "update" {
+			return false, false
+		}
+		if changedPass != "" {
+			return pw == changedPass, true
+		}
+		return pw == "123", true
+	})
+
+	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root"}
+	rawPasswd, err := rootFS.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Fatalf("read /etc/passwd: %v", err)
+	}
+	if err := rootFS.WriteFile("/etc/passwd", append(rawPasswd, []byte("update:x:1842:1842:update:/tmp:/bin/sh\n")...), 0o644, false); err != nil {
+		t.Fatalf("write /etc/passwd: %v", err)
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: ov, User: "update", Group: "update"}
+	run := func(cmd string) (code int, stdout, stderr string) {
+		t.Helper()
+		initEnv := e.InitialEnv("update")
+		initEnv["SSH_CLIENT"] = "165.154.22.180 54321 22"
+		var out, errBuf bytes.Buffer
+		sh := shell.New(fsys, 1200, "/tmp", initEnv)
+		sh.Cmds = e.Commands()
+		sh.Stdout = &out
+		sh.Stderr = &errBuf
+		sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+			t.Errorf("unexpected LLM fallback for %q (args=%v)", p.Path, p.Args)
+			return 127
+		}
+		code = sh.RunCommand(t.Context(), cmd)
+		return code, out.String(), errBuf.String()
+	}
+
+	// 1. chattr/lockr missing.
+	code, out, errOut := run(`cd ~; chattr -ia .ssh; lockr -ia .ssh`)
+	if code != 127 || out != "" || errOut != "sh: chattr: not found\nsh: lockr: not found\n" {
+		t.Errorf("cmd 1 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 2. Plant authorized_keys.
+	code, out, errOut = run(`cd ~ && rm -rf .ssh && mkdir .ssh && echo "ssh-rsa AAAAB3NzaC1yc2EAAAABJQAAAQEAtest mdrfckr">>.ssh/authorized_keys && chmod -R go= ~/.ssh && cd ~`)
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("cmd 2 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 3, 6, 12. ARMv7 Linux 3.0.8 /proc/cpuinfo has no "model name" line.
+	for _, cmd := range []string{
+		`cat /proc/cpuinfo | grep name | wc -l`,
+		`cat /proc/cpuinfo | grep model | grep name | wc -l`,
+	} {
+		code, out, errOut = run(cmd)
+		if code != 0 || out != "0\n" || errOut != "" {
+			t.Errorf("%q => code=%d out=%q err=%q", cmd, code, out, errOut)
+		}
+	}
+	code, out, errOut = run(`cat /proc/cpuinfo | grep name | head -n 1 | awk '{print $4,$5,$6,$7,$8,$9;}'`)
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("cmd 6 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 4. Piped passwd with missing bash stage updates password and reports bash not found.
+	code, out, errOut = run(`echo -e "123\nJ4kofLTh8NC4\nJ4kofLTh8NC4"|passwd|bash`)
+	if code != 127 || out != "" || errOut != "sh: bash: not found\n" {
+		t.Errorf("cmd 4 => code=%d out=%q err=%q", code, out, errOut)
+	}
+	if changedUser != "update" || changedPass != "J4kofLTh8NC4" {
+		t.Errorf("cmd 4 password hook = (%q, %q), want (update, J4kofLTh8NC4)", changedUser, changedPass)
+	}
+
+	// 5. echo without -e sends literal \n -> BusyBox passwd prompts without trailing space and rejects.
+	code, out, errOut = run(`echo "123\nJ4kofLTh8NC4\nJ4kofLTh8NC4\n"|passwd`)
+	if code != 1 || out != "Changing password for update\nOld password:\nIncorrect password\n" ||
+		errOut != "passwd: password for update is unchanged\n" {
+		t.Errorf("cmd 5 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 7. BusyBox 1.20.2 free rejects -m on stderr, so grep | awk receives empty stdin.
+	code, out, errOut = run(`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`)
+	if code != 0 || out != "" || !strings.Contains(errOut, "Usage: free") {
+		t.Errorf("cmd 7 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 8. ls -lh $(which ls) uses BusyBox fixed-width columns and 2018 firmware build date.
+	code, out, errOut = run(`ls -lh $(which ls)`)
+	wantLs := "lrwxrwxrwx    1 root     root             7 Apr 12  2018 /bin/ls -> busybox\n"
+	if code != 0 || errOut != "" || out != wantLs {
+		t.Errorf("cmd 8 => code=%d out=%q err=%q, want %q", code, out, errOut, wantLs)
+	}
+
+	// 9. BusyBox v1.20.2 does not have a `w` applet; non-PTY `who` prints nothing.
+	code, out, errOut = run(`w`)
+	if code != 127 || out != "" || errOut != "sh: w: not found\n" {
+		t.Errorf("cmd 9 (w) => code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = run(`who`)
+	if code != 0 || out != "" || errOut != "" {
+		t.Errorf("non-PTY who => code=%d out=%q err=%q", code, out, errOut)
+	}
+	var whoOut, whoErr bytes.Buffer
+	initEnv := e.InitialEnv("update")
+	initEnv["SSH_CLIENT"] = "165.154.22.180 54321 22"
+	ttySh := shell.New(fsys, 1200, "/tmp", initEnv)
+	ttySh.TTY = nopTTY{}
+	ttySh.Cmds = e.Commands()
+	ttySh.Stdout = &whoOut
+	ttySh.Stderr = &whoErr
+	ttySh.Run(t.Context(), "who")
+	if ttySh.Status != 0 || whoErr.String() != "" ||
+		!strings.Contains(whoOut.String(), "pts/0") || !strings.Contains(whoOut.String(), "165.154.22.180") {
+		t.Errorf("interactive who => code=%d out=%q err=%q", ttySh.Status, whoOut.String(), whoErr.String())
+	}
+
+	// 10, 17. crontab and lscpu are absent.
+	code, out, errOut = run(`crontab -l`)
+	if code != 127 || out != "" || errOut != "sh: crontab: not found\n" {
+		t.Errorf("cmd 10 => code=%d out=%q err=%q", code, out, errOut)
+	}
+	code, out, errOut = run(`lscpu | grep Model`)
+	if code != 1 || out != "" || errOut != "sh: lscpu: not found\n" {
+		t.Errorf("cmd 17 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 11, 14, 15, 16. uname variants and whoami.
+	for _, tc := range []struct{ cmd, want string }{
+		{"uname -m", "armv7l\n"},
+		{"uname", "Linux\n"},
+		{"uname -a", "Linux hi3520d 3.0.8 #12 Thu Apr 12 10:12:41 CST 2018 armv7l GNU/Linux\n"},
+		{"whoami", "update\n"},
+	} {
+		code, out, errOut = run(tc.cmd)
+		if code != 0 || errOut != "" || out != tc.want {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+
+	// 13. top displays all 10 processes matching 1/10 1201, with SSH shell PPID=224 (dropbear) and non-zero Sofia CPU%.
+	code, out, errOut = run(`top`)
+	if code != 0 || errOut != "" ||
+		!strings.Contains(out, "Load average: 0.34 0.28 0.22 1/10 1201\n") ||
+		!strings.Contains(out, "16% /usr/bin/Sofia\n") ||
+		!strings.Contains(out, "1200   224 update") ||
+		!strings.Contains(out, "1201  1200 update   R") {
+		t.Errorf("cmd 13 (top) => code=%d err=%q out:\n%s", code, errOut, out)
+	}
+
+	// 18. df -h outputs human-readable sizes so awk 'FNR == 2 {print $2;}' prints 4.0M.
+	code, out, errOut = run(`df -h | head -n 2 | awk 'FNR == 2 {print $2;}'`)
+	if code != 0 || errOut != "" || out != "4.0M\n" {
+		t.Errorf("cmd 18 (df -h) => code=%d out=%q err=%q, want 4.0M\\n", code, out, errOut)
+	}
+	code, out, errOut = run(`df -h /mnt/hdd0`)
+	if code != 0 || errOut != "" || !strings.Contains(out, "916.9G") || strings.Contains(out, "/dev/root") {
+		t.Errorf("df -h /mnt/hdd0 => code=%d out=%q err=%q", code, out, errOut)
 	}
 }

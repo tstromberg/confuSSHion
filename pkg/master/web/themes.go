@@ -199,6 +199,15 @@ var (
 				fg: "#e8e8e8", muted: "#b8b8b8", cmdBG: "#000000", cmd: "#ffff66", roast: "#80d4ff",
 			},
 		},
+		"win9x": {
+			label:     "Windows 3.11 / 95 MS-DOS Prompt",
+			menuLeft:  "",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#000000", panel: "#0e0e14", border: "#000080", accent: "#c0c0c0",
+				fg: "#e8e8e8", muted: "#b8b8b8", cmdBG: "#000000", cmd: "#cccccc", roast: "#ffff66",
+			},
+		},
 		"netlink": {
 			label: "Netlink GPON ONT via Windows telnet (Windows Terminal, Command Prompt profile)",
 			card: osCardPalette{
@@ -442,7 +451,11 @@ func osTermTheme(env, osName string) string {
 		return "beos"
 	case strings.Contains(combined, "windows xp") || strings.Contains(combined, "winxp") || strings.Contains(combined, "windows-xp"):
 		return "winxp"
-	case strings.Contains(combined, "windows nt") || strings.Contains(combined, "winnt") || strings.Contains(combined, "nt 4"):
+	case strings.Contains(combined, "windows-311") || strings.Contains(combined, "workgroups 3.11") ||
+		strings.Contains(combined, "windows-95") || strings.Contains(combined, "windows 95"):
+		return "win9x"
+	case strings.Contains(combined, "windows nt") || strings.Contains(combined, "winnt") ||
+		strings.Contains(combined, "windows-nt") || strings.Contains(combined, "nt 4") || strings.Contains(combined, "nt 3.51"):
 		return "winnt"
 	case strings.Contains(combined, "windows"):
 		return "windows"
@@ -550,7 +563,12 @@ func osTermTitle(env, osName, user, host string) string {
 	case "windows", "winxp":
 		return `C:\WINDOWS\system32\cmd.exe` // the title cmd.exe gives its console
 	case "winnt":
+		if strings.Contains(strings.ToLower(env+" "+osName), "3.51") || strings.Contains(strings.ToLower(env), "351") {
+			return `C:\WINNT35\system32\cmd.exe — ` + host
+		}
 		return `C:\WINNT\system32\cmd.exe — ` + host
+	case "win9x":
+		return "MS-DOS Prompt — " + host
 	case "netbsd":
 		return "uxterm" // the uxterm script titles the window with its name
 	case "freebsd", "openbsd", "dragonflybsd", "hurd":
@@ -609,7 +627,12 @@ func osPromptFor(env, osName, user, host string) string {
 	case "winxp":
 		return fmt.Sprintf(`C:\Documents and Settings\%s>`, user)
 	case "winnt":
+		if strings.Contains(strings.ToLower(env+" "+osName), "3.51") || strings.Contains(strings.ToLower(env), "351") {
+			return `C:\WINNT35\system32> `
+		}
 		return `C:\WINNT\system32> `
+	case "win9x":
+		return `C:\WINDOWS>`
 	case "vms":
 		return "$ "
 	case "os2":

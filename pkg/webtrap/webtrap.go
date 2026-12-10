@@ -37,10 +37,10 @@ const (
 	// maxBodyPreview bounds the request body kept in a session: enough for
 	// whole exploit payloads, which run to several kilobytes, within the
 	// master's 64 KiB per event.
-	maxBodyPreview           = 32 << 10
-	sniffTimeout             = 10 * time.Second
-	unroutedInjectionTimeout = 30 * time.Second
-	tlsHandshakeRecord       = 0x16 // first byte of a TLS ClientHello
+	maxBodyPreview     = 32 << 10
+	sniffTimeout       = 10 * time.Second
+	httpCommandTimeout = 30 * time.Second
+	tlsHandshakeRecord = 0x16 // first byte of a TLS ClientHello
 )
 
 // Runner records sessions and runs commands in Holodeck, and names the
@@ -179,16 +179,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			req.HTTPArtifacts = artifacts
 		}
 		req.SubmittedCommand = submitted
+		if method == "unrouted-injection" {
+			req.Dir = injectedDir
+		}
 		execCtx := ctx
-		if method == "unrouted-injection" || method == "webshell-exec" {
-			if method == "unrouted-injection" {
-				req.Dir = injectedDir
-			}
-			// The HTTP response does not depend on unrouted injection output,
-			// so do not let a fast-disconnecting scanner cancel outbound fetches
-			// or payload simulation mid-flight.
+		if strings.TrimSpace(cmd) != "" {
+			// Fire-and-forget HTTP exploit scanners frequently close the TCP
+			// connection immediately after sending a command (cancelling
+			// r.Context()). Detach command execution with a bounded timeout so
+			// outbound wget/curl fetches, shell simulation, and sample uploads
+			// still complete.
 			var cancel context.CancelFunc
-			execCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), unroutedInjectionTimeout)
+			execCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), httpCommandTimeout)
 			defer cancel()
 		}
 		tripped = true

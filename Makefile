@@ -130,6 +130,10 @@ HOSTNAME_WINDOWS11 ?= WORKSTATION-01
 HOSTNAME_WINDOWS_XP ?= OFFICE-XP01
 HOSTNAME_WINDOWS_SERVER_2022 ?= APP-SRV01
 HOSTNAME_WINDOWS_SERVER_2025 ?= WEB-DC02
+HOSTNAME_WINDOWS_311 ?= WORKGRP-486
+HOSTNAME_WINDOWS_95 ?= DESKTOP-95
+HOSTNAME_WINDOWS_NT_351 ?= NT351-SRV01
+HOSTNAME_WINDOWS_NT_40 ?= NT4-PDC01
 HOSTNAME_FEDORA ?= fedora-srv-01
 HOSTNAME_OPENEULER_LOONGARCH ?= loong-srv-01
 HOSTNAME_OPENSUSE_LEAP ?= nbg-suse-01
@@ -155,6 +159,10 @@ WINDOWS11_DB ?= out/windows11.db
 WINDOWS_XP_DB ?= out/windows-xp.db
 WINDOWS_SERVER_2022_DB ?= out/windows-server-2022.db
 WINDOWS_SERVER_2025_DB ?= out/windows-server-2025.db
+WINDOWS_311_DB ?= out/windows-311.db
+WINDOWS_95_DB ?= out/windows-95.db
+WINDOWS_NT_351_DB ?= out/windows-nt-351.db
+WINDOWS_NT_40_DB ?= out/windows-nt-40.db
 FEDORA_DB ?= out/fedora.db
 OPENEULER_LOONGARCH_DB ?= out/openeuler-loongarch.db
 OPENSUSE_LEAP_DB ?= out/opensuse-leap.db
@@ -387,6 +395,66 @@ run-windows-server-2025:
 		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
 		$(ARGS)
 
+.PHONY: run-windows-311
+run-windows-311:
+	@mkdir -p "$(dir $(WINDOWS_311_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-311 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_311)" \
+		--db="$(WINDOWS_311_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows-95
+run-windows-95:
+	@mkdir -p "$(dir $(WINDOWS_95_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-95 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_95)" \
+		--db="$(WINDOWS_95_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows-nt-351
+run-windows-nt-351:
+	@mkdir -p "$(dir $(WINDOWS_NT_351_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-nt-351 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_NT_351)" \
+		--db="$(WINDOWS_NT_351_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
+.PHONY: run-windows-nt-40
+run-windows-nt-40:
+	@mkdir -p "$(dir $(WINDOWS_NT_40_DB))"
+	GOTOOLCHAIN=auto go run . \
+		--dist=windows-nt-40 \
+		--listen="$(LISTEN)" \
+		--port="$(RUN_PORT)" \
+		--hostname="$(HOSTNAME_WINDOWS_NT_40)" \
+		--db="$(WINDOWS_NT_40_DB)" \
+		$(if $(HOST_KEY),--host-key="$(HOST_KEY)",) \
+		--http-host="$(HTTP_HOST)" \
+		--http-port="$(HTTP_PORT)" \
+		$(if $(NTFY_TOPIC),--ntfy-topic="$(NTFY_TOPIC)",) \
+		$(ARGS)
+
 .PHONY: run-fedora
 run-fedora:
 	@mkdir -p "$(dir $(FEDORA_DB))"
@@ -551,6 +619,22 @@ deploy-windows-server-2022:
 .PHONY: deploy-windows-server-2025
 deploy-windows-server-2025:
 	$(DEPLOY_ENV) HOSTNAME_WINDOWS_SERVER_2025="$(HOSTNAME_WINDOWS_SERVER_2025)" ./hacks/deploy-windows-server-2025.sh
+
+.PHONY: deploy-windows-311
+deploy-windows-311:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_311="$(HOSTNAME_WINDOWS_311)" ./hacks/deploy-windows-311.sh
+
+.PHONY: deploy-windows-95
+deploy-windows-95:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_95="$(HOSTNAME_WINDOWS_95)" ./hacks/deploy-windows-95.sh
+
+.PHONY: deploy-windows-nt-351
+deploy-windows-nt-351:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_NT_351="$(HOSTNAME_WINDOWS_NT_351)" ./hacks/deploy-windows-nt-351.sh
+
+.PHONY: deploy-windows-nt-40
+deploy-windows-nt-40:
+	$(DEPLOY_ENV) HOSTNAME_WINDOWS_NT_40="$(HOSTNAME_WINDOWS_NT_40)" ./hacks/deploy-windows-nt-40.sh
 
 .PHONY: deploy-fedora
 deploy-fedora:

@@ -785,6 +785,7 @@ type lsOpts struct {
 	classify   bool
 	onePerLine bool
 	columns    bool
+	busybox    bool
 }
 
 func parseLsArgs(args []string) (opts lsOpts, targets []string) {
@@ -885,7 +886,12 @@ func sortLsItems(items []lsItem, opts lsOpts) {
 }
 
 func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
+	return runLs(p, false)
+}
+
+func runLs(p *shell.Proc, busybox bool) int {
 	opts, targets := parseLsArgs(p.Args[1:])
+	opts.busybox = busybox
 	status := 0
 	var fileItems []lsItem
 	var dirTargets []string
@@ -893,8 +899,13 @@ func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
 		abs := p.Abs(tgt)
 		node, err := p.Sh.FS.Lstat(abs)
 		if err != nil {
-			p.Errorf("ls: cannot access '%s': %s", tgt, vfsErrText(err))
-			status = 2
+			if opts.busybox {
+				p.Errorf("ls: %s: %s", tgt, vfsErrText(err))
+				status = 1
+			} else {
+				p.Errorf("ls: cannot access '%s': %s", tgt, vfsErrText(err))
+				status = 2
+			}
 			continue
 		}
 		if node.Mode&fs.ModeSymlink != 0 && !opts.dirOnly && !opts.longFmt {
@@ -924,8 +935,8 @@ func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
 			}
 			p.Printf("%s:\n", tgt)
 		}
-		if listLsDir(p, tgt, opts) != 0 {
-			status = 2
+		if rc := listLsDir(p, tgt, opts); rc != 0 {
+			status = rc
 		}
 	}
 	return status
@@ -935,6 +946,10 @@ func listLsDir(p *shell.Proc, tgt string, opts lsOpts) int {
 	abs := p.Abs(tgt)
 	names, err := p.Sh.FS.ReadDir(abs)
 	if err != nil {
+		if opts.busybox {
+			p.Errorf("ls: can't open '%s': %s", tgt, vfsErrText(err))
+			return 1
+		}
 		p.Errorf("ls: cannot open directory '%s': %s", tgt, vfsErrText(err))
 		return 2
 	}
@@ -1126,6 +1141,12 @@ func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
 		wOwner = max(wOwner, len(owner))
 		wGroup = max(wGroup, len(group))
 		wSize = max(wSize, len(sizeStr))
+	}
+	if opts.busybox {
+		wLinks = max(wLinks, 4)
+		wOwner = max(wOwner, 8)
+		wGroup = max(wGroup, 8)
+		wSize = max(wSize, 9)
 	}
 	for i := range rows {
 		r := &rows[i]

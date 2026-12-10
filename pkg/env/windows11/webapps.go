@@ -82,6 +82,19 @@ func (e *Env) webServices() []winService {
 			{name: xpApacheService, display: "Apache2.2"},
 		}
 	}
+	if e.flavor.WebKind != "" {
+		if e.flavor.isVintageNT() {
+			svcs := []winService{
+				{name: "W3SVC", display: "World Wide Web Publishing Service"},
+				{name: "TlntSvr", display: "Telnet"},
+			}
+			if e.flavor.WebKind == "iis4" {
+				svcs = append(svcs, winService{name: "IISADMIN", display: "IIS Admin Service"})
+			}
+			return svcs
+		}
+		return nil
+	}
 	pgSvc := e.flavor.pgService()
 	return []winService{
 		{name: "W3SVC", display: "World Wide Web Publishing Service"},
@@ -113,6 +126,11 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o700, Owner: "SYSTEM", Group: "Administrators", MTime: e.BootTime, Size: 0}
 			}
 		}
+		return
+	}
+	if e.flavor.WebKind != "" {
+		e.legacyWeb = newLegacyWinWeb(e.flavor.WebKind, e.BootTime.Add(28*time.Second), e.Config.Hostname)
+		e.legacyWeb.Seed(nodes, e.BootTime.AddDate(0, 0, -90))
 		return
 	}
 
@@ -217,6 +235,9 @@ func (e *Env) baseWebSites() []webapp.Site {
 	if e.flavor.UseXPApache {
 		return e.xpApache.Sites()
 	}
+	if e.legacyWeb != nil {
+		return e.legacyWeb.Sites()
+	}
 	sites := e.iis.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
@@ -227,6 +248,9 @@ func (e *Env) baseWebSites() []webapp.Site {
 func (e *Env) baseWebDaemons() []webapp.Daemon {
 	if e.flavor.UseXPApache {
 		return e.xpApache.Daemons()
+	}
+	if e.legacyWeb != nil {
+		return e.legacyWeb.Daemons()
 	}
 	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
 	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)

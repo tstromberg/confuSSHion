@@ -266,6 +266,30 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "smb-dr", "windows-xp"),
 		))
 
+	case "windows-311":
+		putText(dst, "/C/DOCS/BACKUP.BAT", "user", "WORKGROUP", 0o644, fmt.Sprintf(
+			"@ECHO OFF\r\nREM Workgroup backup script\r\nNET USE X: \\\\%s\\BACKUPS\r\nXCOPY C:\\HTTPD\\HTDOCS\\*.* X:\\WIN311\\ /S /Y\r\n",
+			dnsHost(domain, "smb-dr", "windows-311"),
+		))
+
+	case "windows-95":
+		putText(dst, "/C/My Documents/backup.bat", "user", "WORKGROUP", 0o644, fmt.Sprintf(
+			"@ECHO OFF\r\nREM Nightly PWS backup\r\nNET USE X: \\\\%s\\BACKUPS\r\nXCOPY C:\\Inetpub\\wwwroot\\*.* X:\\WIN95\\ /E /Y\r\n",
+			dnsHost(domain, "smb-dr", "windows-95"),
+		))
+
+	case "windows-nt-351":
+		putText(dst, "/C/users/ops/backup.bat", "ops", "Administrators", 0o644, fmt.Sprintf(
+			"@echo off\r\nREM NT 3.51 IIS backup\r\nnet use X: \\\\%s\\backups\r\nxcopy /E /Y C:\\InetPub\\wwwroot X:\\nt351\\\r\n",
+			dnsHost(domain, "smb-dr", "windows-nt-351"),
+		))
+
+	case "windows-nt-40":
+		putText(dst, "/C/WINNT/Profiles/ops/Personal/backup.bat", "ops", "Administrators", 0o644, fmt.Sprintf(
+			"@echo off\r\nREM NT 4.0 IIS backup\r\nnet use X: \\\\%s\\backups\r\nxcopy /E /Y C:\\Inetpub\\wwwroot X:\\nt40\\\r\n",
+			dnsHost(domain, "smb-dr", "windows-nt-40"),
+		))
+
 	case "haiku":
 		cfg := renderSSHConfig(domain, "haiku-git", "git-mirror", "haiku", "user", 22)
 		putText(dst, "/boot/home/config/settings/ssh/config", "user", "root", 0o600, cfg)

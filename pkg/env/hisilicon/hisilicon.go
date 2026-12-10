@@ -41,13 +41,15 @@ const (
 	memTotalKB      = 65536
 )
 
+var firmwareBuildTime = time.Date(2018, time.April, 12, 2, 15, 32, 0, time.UTC)
+
 var hiSiliconBinApplets = []string{
 	"[", "ash", "awk", "base64", "cat", "chmod", "chown", "cp", "cut", "date", "dd", "df", "dmesg", "du", "echo",
 	"egrep", "env", "expr", "false", "fgrep", "find", "free", "grep", "gunzip", "gzip", "head", "hostname", "id",
 	"kill", "killall", "ln", "ls", "md5sum", "mkdir", "mktemp", "mount", "mv", "nc", "netstat", "nohup", "passwd",
 	"pgrep", "pidof", "ping", "pkill", "printenv", "printf", "ps", "pwd", "readlink", "realpath", "rev", "rm",
 	"rmdir", "sed", "sh", "sha256sum", "sleep", "sort", "stat", "stty", "sync", "tail", "tar", "tee", "telnet",
-	"test", "tftp", "top", "touch", "tr", "true", "tty", "umount", "uname", "uniq", "uptime", "w", "wc", "wget",
+	"test", "tftp", "top", "touch", "tr", "true", "tty", "umount", "uname", "uniq", "uptime", "wc", "wget",
 	"which", "who", "whoami", "xargs", "yes",
 }
 
@@ -203,52 +205,57 @@ func (e *Env) LLMPromptHeader(user, cwd string) string {
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
-	now := e.BootTime.Add(2 * time.Minute)
-	putDir := func(p string, mode fs.FileMode) {
+	bootNow := e.BootTime.Add(2 * time.Minute)
+	buildTime := firmwareBuildTime
+	putDir := func(p string, mode fs.FileMode, mtime time.Time) {
 		if nodes[p] == nil {
-			nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", MTime: now, Size: 512}
+			nodes[p] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", MTime: mtime, Size: 512}
 		}
 	}
-	putFile := func(p, body string, mode fs.FileMode) {
-		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: []byte(body), Size: int64(len(body))}
+	putFile := func(p, body string, mode fs.FileMode, mtime time.Time) {
+		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: mtime, Data: []byte(body), Size: int64(len(body))}
 	}
 
 	for _, dir := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/etc",
-		"/etc", "/etc/init.d", "/root", "/tmp", "/var", "/var/log", "/var/run", "/var/tmp",
-		"/dev", "/proc", "/proc/sys", "/proc/sys/kernel", "/proc/umap", "/sys",
-		"/mnt", "/mnt/mtd", "/mnt/mtd/Config", "/mnt/mtd/Log", "/mnt/web", "/mnt/custom",
-		"/mnt/hdd0", "/mnt/hdd0/record",
+		"/etc", "/etc/init.d", "/root", "/var", "/sys", "/mnt", "/mnt/web", "/mnt/custom",
+	} {
+		putDir(dir, 0o755, buildTime)
+	}
+	for _, dir := range []string{
+		"/tmp", "/var/log", "/var/run", "/var/tmp",
+		"/dev", "/proc", "/proc/sys", "/proc/sys/kernel", "/proc/umap",
+		"/mnt/mtd", "/mnt/mtd/Config", "/mnt/mtd/Log", "/mnt/hdd0", "/mnt/hdd0/record",
 	} {
 		mode := fs.FileMode(0o755)
 		if dir == "/tmp" || dir == "/var/tmp" {
 			mode = 0o777 | fs.ModeSticky
 		}
-		putDir(dir, mode)
+		putDir(dir, mode, bootNow)
 	}
 
 	// Standard character devices plus 6 SPI NOR flash partitions and SATA HDD nodes.
-	busybox.SeedDevices(nodes, now, 6)
-	nodes["/dev/sda"] = &vfs.Node{Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root", MTime: now, Major: 8, Minor: 0}
-	nodes["/dev/sda1"] = &vfs.Node{Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root", MTime: now, Major: 8, Minor: 1}
+	busybox.SeedDevices(nodes, bootNow, 6)
+	nodes["/dev/sda"] = &vfs.Node{Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root", MTime: bootNow, Major: 8, Minor: 0}
+	nodes["/dev/sda1"] = &vfs.Node{Mode: fs.ModeDevice | 0o600, Owner: "root", Group: "root", MTime: bootNow, Major: 8, Minor: 1}
 	chr := fs.ModeDevice | fs.ModeCharDevice | 0o600
-	nodes["/dev/ttyAMA0"] = &vfs.Node{Mode: chr, Owner: "root", Group: "root", MTime: now, Major: 204, Minor: 64}
-	nodes["/dev/watchdog"] = &vfs.Node{Mode: chr, Owner: "root", Group: "root", MTime: now, Major: 10, Minor: 130}
+	nodes["/dev/ttyAMA0"] = &vfs.Node{Mode: chr, Owner: "root", Group: "root", MTime: bootNow, Major: 204, Minor: 64}
+	nodes["/dev/watchdog"] = &vfs.Node{Mode: chr, Owner: "root", Group: "root", MTime: bootNow, Major: 10, Minor: 130}
 
-	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644)
-	putFile("/etc/issue", "Welcome to HiLinux.\n", 0o644)
+	putFile("/etc/hostname", e.Config.Hostname+"\n", 0o644, buildTime)
+	putFile("/etc/issue", "Welcome to HiLinux.\n", 0o644, buildTime)
 	putFile("/etc/passwd",
 		"root:$1$hi3520d$k8N2pQ9xR4mV7wZ1bC5fT0:0:0:root:/root:/bin/sh\n"+
 			"admin:$1$hi3520d$a1B2c3D4e5F6g7H8i9J0k.:0:0:Administrator:/root:/bin/sh\n"+
-			"nobody:x:65534:65534:nobody:/tmp:/bin/false\n", 0o644)
-	putFile("/etc/group", "root:x:0:root,admin\nnobody:x:65534:\n", 0o644)
-	putFile("/etc/hosts", "127.0.0.1 localhost\n"+e.Config.IPv4+" "+e.Config.Hostname+"\n", 0o644)
-	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nnameserver 8.8.8.8\n", 0o644)
+			"nobody:x:65534:65534:nobody:/tmp:/bin/false\n", 0o644, buildTime)
+	putFile("/etc/group", "root:x:0:root,admin\nnobody:x:65534:\n", 0o644, buildTime)
+	putFile("/etc/hosts", "127.0.0.1 localhost\n"+e.Config.IPv4+" "+e.Config.Hostname+"\n", 0o644, buildTime)
+	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nnameserver 8.8.8.8\n", 0o644, bootNow)
 	putFile("/etc/inittab",
 		"::sysinit:/etc/init.d/rcS\n"+
 			"ttyAMA0::respawn:/sbin/getty -L ttyAMA0 115200 vt100\n"+
 			"::ctrlaltdel:/sbin/reboot\n"+
-			"::shutdown:/bin/umount -a -r\n", 0o644)
+			"::shutdown:/bin/umount -a -r\n", 0o644, buildTime)
 	putFile("/etc/init.d/rcS",
 		"#!/bin/sh\n"+
 			"mount -a\n"+
@@ -262,7 +269,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"/usr/sbin/dropbear -p 22\n"+
 			"/usr/sbin/uc-httpd 80 /mnt/web &\n"+
 			"/usr/sbin/dvrHelper &\n"+
-			"/usr/bin/Sofia &\n", 0o755)
+			"/usr/bin/Sofia &\n", 0o755, buildTime)
 
 	putFile("/mnt/mtd/Config/General",
 		"{\n"+
@@ -271,40 +278,40 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"  \"VideoFormat\": \"PAL\",\n"+
 			"  \"MaxChannels\": 8,\n"+
 			"  \"OverWrite\": \"OverWrite\"\n"+
-			"}\n", 0o640)
+			"}\n", 0o640, bootNow)
 	putFile("/mnt/mtd/Config/Network",
 		fmt.Sprintf("{\n  \"HostName\": %q,\n  \"HostIP\": %q,\n  \"Submask\": \"255.255.255.0\",\n  \"GateWay\": %q,\n"+
 			"  \"MAC\": %q,\n  \"HttpPort\": 80,\n  \"TCPPort\": 34567,\n  \"RTSPPort\": 554\n}\n",
-			e.Config.Hostname, e.Config.IPv4, e.Config.Gateway, strings.ToUpper(defaultMAC)), 0o640)
+			e.Config.Hostname, e.Config.IPv4, e.Config.Gateway, strings.ToUpper(defaultMAC)), 0o640, bootNow)
 	putFile("/mnt/mtd/Config/Account1",
 		"{\n  \"Users\": [\n"+
 			"    {\"Name\": \"admin\", \"AuthorityList\": [\"All\"], \"Group\": \"admin\", \"Reserved\": true},\n"+
 			"    {\"Name\": \"default\", \"AuthorityList\": [\"Monitor_01\"], \"Group\": \"user\", \"Reserved\": true}\n"+
-			"  ]\n}\n", 0o640)
+			"  ]\n}\n", 0o640, bootNow)
 	putFile("/mnt/mtd/Config/Record",
-		"{\n  \"Channels\": 8,\n  \"PreRecord\": 5,\n  \"PacketLength\": 60,\n  \"Schedule\": \"24x7_Motion\"\n}\n", 0o640)
-	putFile("/mnt/web/index.html", "<html><head><meta http-equiv=\"refresh\" content=\"0;url=/Login.htm\"></head></html>\n", 0o644)
+		"{\n  \"Channels\": 8,\n  \"PreRecord\": 5,\n  \"PacketLength\": 60,\n  \"Schedule\": \"24x7_Motion\"\n}\n", 0o640, bootNow)
+	putFile("/mnt/web/index.html", "<html><head><meta http-equiv=\"refresh\" content=\"0;url=/Login.htm\"></head></html>\n", 0o644, buildTime)
 
 	putFile("/var/log/messages", fmt.Sprintf(
 		"%s %s syslog.info syslogd started: BusyBox v1.20.2\n"+
 			"%s %s daemon.info uc-httpd[242]: listening on 0.0.0.0:80\n"+
 			"%s %s daemon.info Sofia[286]: Hi3520D MPP initialized (8ch H.264 @ 1080N), DVRIP listening on :34567\n"+
 			"%s %s daemon.info Sofia[286]: SATA HDD /dev/sda1 mounted on /mnt/hdd0 (931.5 GB)\n",
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname,
-		now.Format("Jan _2 15:04:05"), e.Config.Hostname), 0o644)
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname,
+		bootNow.Format("Jan _2 15:04:05"), e.Config.Hostname), 0o644, bootNow)
 
 	// /proc hardware and HiSilicon MPP (/proc/umap) virtual files.
-	putFile("/proc/version", kernelBuildLine+"\n", 0o444)
+	putFile("/proc/version", kernelBuildLine+"\n", 0o444, bootNow)
 	putFile("/proc/cmdline",
 		"mem=64M console=ttyAMA0,115200 root=/dev/mtdblock2 rootfstype=squashfs "+
-			"mtdparts=hi_sfc:256K(boot),2560K(kernel),4096K(rootfs),5120K(app),3072K(custom),1280K(mtd)\n", 0o444)
-	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o444)
-	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444)
-	putFile("/proc/uptime", "3229200.00 2551068.00\n", 0o444)
+			"mtdparts=hi_sfc:256K(boot),2560K(kernel),4096K(rootfs),5120K(app),3072K(custom),1280K(mtd)\n", 0o444, bootNow)
+	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o444, bootNow)
+	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, bootNow)
+	putFile("/proc/uptime", "3229200.00 2551068.00\n", 0o444, bootNow)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.79)
-	putFile("/proc/loadavg", "0.34 0.28 0.22 1/54 318\n", 0o444)
+	putFile("/proc/loadavg", "0.34 0.28 0.22 1/54 318\n", 0o444, bootNow)
 	putFile("/proc/mounts",
 		"rootfs / rootfs rw 0 0\n"+
 			"/dev/root / squashfs ro,relatime 0 0\n"+
@@ -312,7 +319,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"sysfs /sys sysfs rw,relatime 0 0\n"+
 			"tmpfs /tmp tmpfs rw,nosuid,nodev 0 0\n"+
 			"/dev/mtdblock5 /mnt/mtd jffs2 rw,relatime 0 0\n"+
-			"/dev/sda1 /mnt/hdd0 ext3 rw,noatime,data=ordered 0 0\n", 0o444)
+			"/dev/sda1 /mnt/hdd0 ext3 rw,noatime,data=ordered 0 0\n", 0o444, bootNow)
 	putFile("/proc/cpuinfo",
 		"Processor\t: ARMv7 Processor rev 1 (v7l)\n"+
 			"BogoMIPS\t: 1318.91\n"+
@@ -324,17 +331,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"CPU revision\t: 1\n\n"+
 			"Hardware\t: hi3520d\n"+
 			"Revision\t: 0000\n"+
-			"Serial\t\t: 0000000000000000\n", 0o444)
+			"Serial\t\t: 0000000000000000\n", 0o444, bootNow)
 	putFile("/proc/meminfo",
 		fmt.Sprintf("MemTotal:          %d kB\nMemFree:           19840 kB\n"+
 			"Buffers:            3120 kB\nCached:            14280 kB\n"+
-			"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444)
+			"SwapTotal:             0 kB\nSwapFree:              0 kB\n", memTotalKB), 0o444, bootNow)
 	putFile("/proc/media-mem",
 		"+---ZONE: PHYS(0x84000000, 0x87FFFFFF), GFP=0, nBYTES=65536KB,    NAME=\"anonymous\"\n"+
 			"   |-MMB: phys(0x84000000, 0x857FFFFF), kvirt=0xc5000000, flags=0x00000001, length=24576KB,    name=\"VI_VB_POOL\"\n"+
 			"   |-MMB: phys(0x85800000, 0x867FFFFF), kvirt=0xc6800000, flags=0x00000001, length=16384KB,    name=\"VENC_STRM_BUF\"\n"+
 			"   |-MMB: phys(0x86800000, 0x86FFFFFF), kvirt=0xc7800000, flags=0x00000001, length=8192KB,     name=\"VO_DISP_BUF\"\n"+
-			"---MMZ_USE_INFO:\n total size=65536KB(64MB),used=49152KB(48MB + 0KB),remain=16384KB(16MB + 0KB)\n", 0o444)
+			"---MMZ_USE_INFO:\n total size=65536KB(64MB),used=49152KB(48MB + 0KB),remain=16384KB(16MB + 0KB)\n", 0o444, bootNow)
 	putFile("/proc/mtd",
 		"dev:    size   erasesize  name\n"+
 			"mtd0: 00040000 00010000 \"boot\"\n"+
@@ -342,7 +349,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"mtd2: 00400000 00010000 \"rootfs\"\n"+
 			"mtd3: 00500000 00010000 \"app\"\n"+
 			"mtd4: 00300000 00010000 \"custom\"\n"+
-			"mtd5: 00140000 00010000 \"mtd\"\n", 0o444)
+			"mtd5: 00140000 00010000 \"mtd\"\n", 0o444, bootNow)
 	putFile("/proc/modules",
 		"hi3520D_h264e 148224 1 - Live 0xbf120000 (P)\n"+
 			"hi3520D_venc 92416 1 hi3520D_h264e, Live 0xbf100000 (P)\n"+
@@ -354,19 +361,19 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"hi3520D_base 36864 7 hi3520D_sys, Live 0xbf030000 (P)\n"+
 			"mmz 28672 8 hi3520D_base,hi3520D_sys, Live 0xbf024000 (P)\n"+
 			"hi_rtc 12288 0 - Live 0xbf018000 (P)\n"+
-			"wdt 8192 1 - Live 0xbf010000 (P)\n", 0o444)
+			"wdt 8192 1 - Live 0xbf010000 (P)\n", 0o444, bootNow)
 
 	putFile("/proc/umap/sys",
 		"\n[SYS] Version: [Hi3520D_MPP_V1.0.5.0 B040 Release], Build Time[Apr 12 2018, 09:58:14]\n\n"+
 			"-----SYS STATUS----------------------------------------------------------------\n"+
 			"  Status    AlignWidth  ViVpssMode\n"+
-			"  RUN               16  VI_OFFLINE_VPSS_ONLINE\n", 0o444)
+			"  RUN               16  VI_OFFLINE_VPSS_ONLINE\n", 0o444, bootNow)
 	putFile("/proc/umap/vi",
 		"\n[VIU] Version: [Hi3520D_MPP_V1.0.5.0 B040 Release]\n\n"+
 			"-----VI DEV ATTR---------------------------------------------------------------\n"+
 			"  Dev   IntfM   WkM   ComMsk0   ComMsk1  ScanM  AD0  AD1  AD2  AD3\n"+
 			"    0   BT656  4Mux  ff000000         0      I   -1   -1   -1   -1\n"+
-			"    1   BT656  4Mux  00ff0000         0      I   -1   -1   -1   -1\n", 0o444)
+			"    1   BT656  4Mux  00ff0000         0      I   -1   -1   -1   -1\n", 0o444, bootNow)
 	putFile("/proc/umap/venc",
 		"\n[VENC] Version: [Hi3520D_MPP_V1.0.5.0 B040 Release]\n\n"+
 			"-----VENC CHN ATTR-------------------------------------------------------------\n"+
@@ -374,12 +381,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"   0   H264    960   1080     Main            1536       15  RUNNING\n"+
 			"   1   H264    960   1080     Main            1536       15  RUNNING\n"+
 			"   2   H264    960   1080     Main            1536       15  RUNNING\n"+
-			"   3   H264    960   1080     Main            1536       15  RUNNING\n", 0o444)
+			"   3   H264    960   1080     Main            1536       15  RUNNING\n", 0o444, bootNow)
 	putFile("/proc/umap/vb",
 		"\n[VB] Version: [Hi3520D_MPP_V1.0.5.0 B040 Release]\n\n"+
 			"-----COMMON POOL---------------------------------------------------------------\n"+
 			"  PoolId  PhysAddr    BlkSz    BlkCnt   Free   MinFree\n"+
-			"       0  0x84000000  1555200        16      5         3\n", 0o444)
+			"       0  0x84000000  1555200        16      5         3\n", 0o444, bootNow)
 
 	// Authentic 32-bit little-endian ARM ELF stubs for BusyBox and DVR daemons.
 	armELF := busybox.ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM)
@@ -388,7 +395,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			Mode:   0o755,
 			Owner:  "root",
 			Group:  "root",
-			MTime:  now,
+			MTime:  buildTime,
 			Source: &busybox.PaddedReader{Header: armELF, Size: sz},
 			Size:   sz,
 		}
@@ -402,8 +409,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putExec("/usr/bin/himd", 32768)
 	putExec("/usr/bin/himm", 32768)
 
-	busybox.SeedSymlinks(nodes, now, hiSiliconBinApplets, hiSiliconSbinApplets)
-	e.populateLinuxFS(nodes, now, armELF)
+	busybox.SeedSymlinks(nodes, buildTime, hiSiliconBinApplets, hiSiliconSbinApplets)
+	e.populateLinuxFS(nodes, bootNow, armELF)
 }
 
 func (e *Env) populateLinuxFS(nodes map[string]*vfs.Node, now time.Time, armELF []byte) {
@@ -491,7 +498,9 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		Load:          [3]float64{0.34, 0.28, 0.22},
 		ShellName:     "sh",
 		ShellPPID:     218,
+		SSHPID:        224,
 		StrictFree:    true,
+		TopAllProcs:   true,
 		TopCPUSummary: "CPU:  14% usr   6% sys   0% nic  79% idle   1% io   0% irq   0% sirq",
 		Mem: busybox.Memory{
 			TotalKB:   memTotalKB,
@@ -503,13 +512,13 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		Applets: applets,
 		Processes: []busybox.Process{
 			{PID: 1, PPID: 0, User: "root", VSZ: 1280, Stat: "S", Cmd: "init", Args: "init"},
-			{PID: 112, PPID: 1, User: "root", VSZ: 1244, Stat: "S", Cmd: "syslogd", Args: "/sbin/syslogd -n"},
+			{PID: 112, PPID: 1, User: "root", VSZ: 1244, Stat: "S", CPU: 1, Cmd: "syslogd", Args: "/sbin/syslogd -n"},
 			{PID: 164, PPID: 1, User: "root", VSZ: 1120, Stat: "S", Cmd: "watchdog", Args: "/usr/sbin/watchdog"},
 			{PID: 218, PPID: 1, User: "root", VSZ: 1260, Stat: "S", Cmd: "telnetd", Args: "/sbin/telnetd -l /bin/login"},
 			{PID: 224, PPID: 1, User: "root", VSZ: 1480, Stat: "S", Cmd: "dropbear", Args: "/usr/sbin/dropbear -p 22"},
-			{PID: 242, PPID: 1, User: "root", VSZ: 2840, Stat: "S", Cmd: "uc-httpd", Args: "/usr/sbin/uc-httpd 80 /mnt/web"},
-			{PID: 260, PPID: 1, User: "root", VSZ: 3120, Stat: "S", Cmd: "dvrHelper", Args: "/usr/sbin/dvrHelper"},
-			{PID: 286, PPID: 1, User: "root", VSZ: 28640, Stat: "S", Cmd: "Sofia", Args: "/usr/bin/Sofia"},
+			{PID: 242, PPID: 1, User: "root", VSZ: 2840, Stat: "S", CPU: 1, Cmd: "uc-httpd", Args: "/usr/sbin/uc-httpd 80 /mnt/web"},
+			{PID: 260, PPID: 1, User: "root", VSZ: 3120, Stat: "S", CPU: 2, Cmd: "dvrHelper", Args: "/usr/sbin/dvrHelper"},
+			{PID: 286, PPID: 1, User: "root", VSZ: 28640, Stat: "S", CPU: 16, Cmd: "Sofia", Args: "/usr/bin/Sofia"},
 		},
 		LookupUser:      e.LookupPersonaUser,
 		Fetcher:         e.Fetcher,
@@ -560,13 +569,102 @@ func cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+type hisiliconDfRow struct {
+	fs, hSize, hUsed, hAvail, pct, mount string
+	sizeKB, usedKB, availKB              uint64
+}
+
+func hisiliconDfRows() []hisiliconDfRow {
+	return []hisiliconDfRow{
+		{"/dev/root", "4.0M", "4.0M", "0", "100%", "/", 4096, 4096, 0},
+		{"tmpfs", "32.0M", "640.0K", "31.4M", "2%", "/tmp", 32768, 640, 32128},
+		{"/dev/mtdblock5", "1.3M", "344.0K", "936.0K", "27%", "/mnt/mtd", 1280, 344, 936},
+		{"/dev/sda1", "916.9G", "747.9G", "122.4G", "86%", "/mnt/hdd0", 961432072, 784210440, 128384112},
+	}
+}
+
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	p.Printf("Filesystem           1K-blocks      Used Available Use%% Mounted on\n")
-	p.Printf("/dev/root                 4096      4096         0 100%% /\n")
-	p.Printf("tmpfs                    32768       640     32128   2%% /tmp\n")
-	p.Printf("/dev/mtdblock5            1280       344       936  27%% /mnt/mtd\n")
-	p.Printf("/dev/sda1            961432072 784210440 128384112  86%% /mnt/hdd0\n")
-	return 0
+	var human, mega, posix bool
+	var operands []string
+	for _, arg := range p.Args[1:] {
+		if len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+					mega = false
+				case 'm':
+					mega = true
+					human = false
+				case 'k':
+					human = false
+					mega = false
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+
+	allRows := hisiliconDfRows()
+	var selected []hisiliconDfRow
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range allRows {
+				mp := allRows[idx].mount
+				matched := absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/")
+				if matched && len(mp) > bestLen {
+					bestIdx = idx
+					bestLen = len(mp)
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, allRows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = allRows
+	}
+
+	useHdr := "Use%"
+	if posix {
+		useHdr = "Capacity"
+	}
+	switch {
+	case human:
+		p.Printf("Filesystem                Size      Used Available %s Mounted on\n", useHdr)
+	case mega:
+		p.Printf("Filesystem           1M-blocks      Used Available %s Mounted on\n", useHdr)
+	default:
+		p.Printf("Filesystem           1K-blocks      Used Available %s Mounted on\n", useHdr)
+	}
+	for i := range selected {
+		r := &selected[i]
+		switch {
+		case human:
+			p.Printf("%-20s %9s %9s %9s %4s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
+		case mega:
+			p.Printf("%-20s %9d %9d %9d %4s %s\n", r.fs, (r.sizeKB+512)/1024, (r.usedKB+512)/1024, (r.availKB+512)/1024, r.pct, r.mount)
+		default:
+			p.Printf("%-20s %9d %9d %9d %4s %s\n", r.fs, r.sizeKB, r.usedKB, r.availKB, r.pct, r.mount)
+		}
+	}
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

@@ -43,11 +43,11 @@ if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LL
     exit 1
 fi
 
-ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 windows-xp windows-server-2022 windows-server-2025 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
+ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 windows-xp windows-server-2022 windows-server-2025 windows-311 windows-95 windows-nt-351 windows-nt-40 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
 # Deployable Linux distros (matches linuxPersonas in rotate.go).
 LINUX_PERSONAS="debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt netlink-gpon hisilicon-dvr wolfi"
 # Deployable Windows flavors (matches windowsPersonas in rotate.go).
-WINDOWS_PERSONAS="windows11 windows-xp windows-server-2022 windows-server-2025"
+WINDOWS_PERSONAS="windows11 windows-xp windows-server-2022 windows-server-2025 windows-311 windows-95 windows-nt-351 windows-nt-40"
 
 is_valid_persona() {
     want="$1"

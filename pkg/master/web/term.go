@@ -36,6 +36,7 @@ var osTermFamilies = map[string]string{
 	"windows": "wt",
 	"winxp":   "win32",
 	"winnt":   "win32",
+	"win9x":   "win32",
 	"os2":     "os2",
 	"openwrt": "putty", "hisilicon": "putty",
 	"netlink":  "wt",
@@ -283,8 +284,12 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 // waiting prompt.
 func bannerTerm(env, osName, host, banner string) termView {
 	user := "root"
-	if t := osTermTheme(env, osName); t == "windows" || t == "winxp" {
+	switch osTermTheme(env, osName) {
+	case "windows", "winxp", "winnt":
 		user = "Administrator"
+	case "win9x":
+		user = "user"
+	default:
 	}
 	tv := newTerm(env, osName, user, host, false)
 	// Like a real screen, keep the bottom of a long banner above the prompt.

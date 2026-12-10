@@ -104,7 +104,11 @@ func New(nc NodeConfig) Personality {
 	case "windows", "windows11", "win11",
 		"windows-xp", "winxp", "xp", "windowsxp", "windows-xp-apache",
 		"windows-server-2022", "win2022", "winserver2022", "ws2022", "server2022",
-		"windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025":
+		"windows-server-2025", "win2025", "winserver2025", "ws2025", "server2025",
+		"windows-311", "win311", "wfw311", "wfw", "win31", "windows-3.11", "windows311",
+		"windows-95", "win95", "win95osr2", "windows95", "windows-95-osr2",
+		"windows-nt-351", "nt351", "winnt351", "windows-nt351", "nt-351",
+		"windows-nt-40", "nt4", "nt40", "winnt4", "winnt40", "windows-nt4", "windows-nt", "windows-nt-4.0":
 		return &Windows{NodeConfig: nc}
 	case "wolfi":
 		return &Wolfi{NodeConfig: nc}

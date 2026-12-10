@@ -144,6 +144,10 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("dragonflybsd", func() (env.Persona, error) { return dragonflybsd.New(nil, dragonflybsd.Config{}) }),
 		mustNew("hurd", func() (env.Persona, error) { return hurd.New(nil, hurd.Config{}) }),
 		mustNew("arcaos", func() (env.Persona, error) { return arcaos.New(nil, arcaos.Config{}) }),
+		mustNew("windows-311", func() (env.Persona, error) { return windows11.NewWin311(nil, windows11.Config{}) }),
+		mustNew("windows-95", func() (env.Persona, error) { return windows11.NewWin95(nil, windows11.Config{}) }),
+		mustNew("windows-nt-351", func() (env.Persona, error) { return windows11.NewNT351(nil, windows11.Config{}) }),
+		mustNew("windows-nt-40", func() (env.Persona, error) { return windows11.NewNT40(nil, windows11.Config{}) }),
 	}
 	for _, p := range supported {
 		info := p.Info()
@@ -159,6 +163,9 @@ func TestTelnetSupportMatrix(t *testing.T) {
 	unsupported := []env.Persona{
 		mustNew("openbsd-arm64", func() (env.Persona, error) { return openbsdarm64.New(emptyBase(), openbsdarm64.Config{}) }),
 		mustNew("windows11", func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) }),
+		mustNew("windows-xp", func() (env.Persona, error) { return windows11.NewXP(nil, windows11.Config{}) }),
+		mustNew("windows-server-2022", func() (env.Persona, error) { return windows11.NewServer2022(nil, windows11.Config{}) }),
+		mustNew("windows-server-2025", func() (env.Persona, error) { return windows11.NewServer2025(nil, windows11.Config{}) }),
 		mustNew("plan9", func() (env.Persona, error) { return plan9.New(emptyBase(), plan9.Config{}) }),
 		mustNew("inferno", func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) }),
 	}

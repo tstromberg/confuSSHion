@@ -90,7 +90,7 @@ var (
 		"solaris11",
 		"Target distribution (solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, nixos, raspios, fedora, "+
 			"openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, "+
-			"windows11, windows-xp, windows-server-2022, windows-server-2025, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
+			"windows11, windows-xp, windows-server-2022, windows-server-2025, windows-311, windows-95, windows-nt-351, windows-nt-40, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
 			"hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
 	)
 	rotateFlag = flag.Duration(
@@ -643,6 +643,38 @@ func loadSyntheticPersona(dist string, onOutbound func(string, []string)) (env.P
 		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
 		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
 		return e, nil
+	case "windows-311", "win311", "wfw311", "wfw", "win31", "windows-3.11", "windows311":
+		e, err := windows11.NewWin311(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-311 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-95", "win95", "win95osr2", "windows95", "windows-95-osr2":
+		e, err := windows11.NewWin95(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-95 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-nt-351", "nt351", "winnt351", "windows-nt351", "nt-351":
+		e, err := windows11.NewNT351(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-nt-351 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
+	case "windows-nt-40", "nt4", "nt40", "winnt4", "winnt40", "windows-nt4", "windows-nt", "windows-nt-4.0":
+		e, err := windows11.NewNT40(nil, windows11.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
+		if err != nil {
+			return nil, fmt.Errorf("init windows-nt-40 persona: %w", err)
+		}
+		e.Fetcher, e.SCP, e.OnOutbound = fetcher, scpClient, onOutbound
+		log.Printf("Loaded %s synthetic persona", e.Info().OSDisplayName)
+		return e, nil
 	case "aix", "aix73":
 		e, err := aix73.New(nil, aix73.Config{Hostname: *hostnameFlag, RoleDescription: *promptFlag})
 		if err != nil {
@@ -951,7 +983,7 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 			if info.SSHBanner != "" {
 				cfg.ServerVersion = info.SSHBanner
 			}
-			for _, s := range signers {
+			for _, s := range filterHostKeysForProfile(signers, sshProfileFor(info)) {
 				cfg.AddHostKey(s)
 			}
 			return cfg
@@ -1002,12 +1034,12 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 		log.Printf("Using SSH host key %s (%s %s)", hk.Path, hk.Signer.PublicKey().Type(), gossh.FingerprintSHA256(hk.Signer.PublicKey()))
 	}
 	sshState.setSigners(signers)
-	// Keep only the active RSA key in srv.HostSigners (so gliderlabs/ssh does
-	// not generate a random fallback key, while ServerConfigCallback supplies
-	// the exact per-persona key set without leaking stale Ed25519/ECDSA keys
-	// when rotating to Solaris 11).
+	// Keep a dynamic RSA MultiAlgorithmSigner in srv.HostSigners (so gliderlabs/ssh
+	// does not generate a random fallback key, while respecting per-persona RSA
+	// algorithm restrictions such as Dropbear 2015.67's ssh-rsa-only policy and
+	// tracking persona rotations without leaking stale keys).
 	if rsaSigner := rsaSignerFrom(signers); rsaSigner != nil {
-		srv.HostSigners = []ssh.Signer{rsaSigner}
+		srv.HostSigners = []ssh.Signer{&dynamicRSASigner{state: sshState}}
 	}
 	if !*publicKeyAuthFlag {
 		srv.PasswordHandler = deck.PasswordHandler

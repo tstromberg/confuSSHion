@@ -46,6 +46,18 @@ var webBugTargets = map[string][]docTarget{
 		{dir: "/C/Users/Administrator/Documents", owner: "Administrator", group: "Administrators"},
 		{dir: "/C/Users/ops/Documents", owner: "ops", group: "Administrators"},
 	},
+	"windows-311": {
+		{dir: "/C/DOCS", owner: "user", group: "WORKGROUP"},
+	},
+	"windows-95": {
+		{dir: "/C/My Documents", owner: "user", group: "WORKGROUP"},
+	},
+	"windows-nt-351": {
+		{dir: "/C/users/default", owner: "Administrator", group: "Administrators"},
+	},
+	"windows-nt-40": {
+		{dir: "/C/WINNT/Profiles/Administrator/Personal", owner: "Administrator", group: "Administrators"},
+	},
 	"haiku": {
 		{dir: "/boot/home/Documents", owner: "user", group: "root"},
 	},

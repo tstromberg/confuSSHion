@@ -26,6 +26,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/fedora"
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
+	"github.com/tstromberg/confuSSHion/pkg/env/hisilicon"
 	"github.com/tstromberg/confuSSHion/pkg/env/inferno"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
@@ -1201,5 +1202,99 @@ func TestSSHExecChronologicalStdStreams(t *testing.T) {
 	want := "bash: line 1: nvidia-smi: command not found\n0\n"
 	if len(events) != 1 || events[0].ExitCode != 1 || events[0].Output != want {
 		t.Fatalf("recorded event mismatch: %+v, want exit=1 output=%q", events, want)
+	}
+}
+
+func TestDropbearLegacySSHConfigAndHandshake(t *testing.T) {
+	hiEnv, err := hisilicon.New(nil, hisilicon.Config{})
+	if err != nil {
+		t.Fatalf("hisilicon.New: %v", err)
+	}
+	info := hiEnv.Info()
+	if got := sshProfileFor(info); got != sshProfileDropbearLegacy {
+		t.Fatalf("sshProfileFor(hisilicon) = %v, want sshProfileDropbearLegacy", got)
+	}
+
+	cfg := personaSSHConfig(nil, info)
+	for _, forbidden := range []string{
+		gossh.KeyExchangeDHGEXSHA256,
+		gossh.InsecureKeyExchangeDHGEXSHA1,
+		gossh.KeyExchangeMLKEM768X25519,
+	} {
+		if slices.Contains(cfg.KeyExchanges, forbidden) {
+			t.Errorf("Dropbear 2015.67 KEX must not advertise %q: %v", forbidden, cfg.KeyExchanges)
+		}
+	}
+	for _, want := range []string{
+		"curve25519-sha256@libssh.org",
+		gossh.KeyExchangeECDHP256,
+		gossh.InsecureKeyExchangeDH14SHA1,
+		gossh.InsecureKeyExchangeDH1SHA1,
+	} {
+		if !slices.Contains(cfg.KeyExchanges, want) {
+			t.Errorf("Dropbear 2015.67 KEX missing %q: %v", want, cfg.KeyExchanges)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(tmpDir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          hiEnv,
+		AuthBehavior: holodeck.AuthFirst,
+		NodeConfig:   personality.NodeConfig{OS: "hisilicon-dvr"},
+	})
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, hiEnv)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	// Default modern client succeeds (via ecdsa-sha2-nistp256 and curve25519/ecdh).
+	client, err := ln.dialSSH(&gossh.ClientConfig{
+		User:            "root",
+		Auth:            []gossh.AuthMethod{gossh.Password("123")},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(), //nolint:gosec // test loopback server
+	})
+	if err != nil {
+		t.Fatalf("default Go client handshake against Dropbear 2015.67 failed: %v", err)
+	}
+	_ = client.Close()
+
+	// Legacy ssh-rsa client succeeds.
+	rsaClient, err := ln.dialSSH(&gossh.ClientConfig{
+		User:              "root",
+		Auth:              []gossh.AuthMethod{gossh.Password("123")},
+		HostKeyAlgorithms: []string{gossh.KeyAlgoRSA},
+		HostKeyCallback:   gossh.InsecureIgnoreHostKey(), //nolint:gosec // test loopback server
+	})
+	if err != nil {
+		t.Fatalf("legacy ssh-rsa client handshake failed: %v", err)
+	}
+	_ = rsaClient.Close()
+
+	// Post-2020 algorithms (rsa-sha2-512, rsa-sha2-256, ssh-ed25519) must not be offered.
+	for _, disallowed := range []string{gossh.KeyAlgoRSASHA512, gossh.KeyAlgoRSASHA256, gossh.KeyAlgoED25519} {
+		c, dialErr := ln.dialSSH(&gossh.ClientConfig{
+			User:              "root",
+			Auth:              []gossh.AuthMethod{gossh.Password("123")},
+			HostKeyAlgorithms: []string{disallowed},
+			HostKeyCallback:   gossh.InsecureIgnoreHostKey(), //nolint:gosec // test loopback server
+		})
+		if dialErr == nil {
+			_ = c.Close()
+			t.Errorf("Dropbear 2015.67 unexpectedly negotiated disallowed host key algorithm %q", disallowed)
+		}
 	}
 }

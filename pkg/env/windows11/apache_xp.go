@@ -1,6 +1,8 @@
 package windows11
 
 import (
+	"crypto/md5" //nolint:gosec // simulates PHP md5() scanner probe output
+	"encoding/hex"
 	"fmt"
 	"html"
 	"net/http"
@@ -25,6 +27,7 @@ const (
 	xpApacheBuilt    = "Jul 10 2013 01:52:12"
 	xpPHPExe         = `C:\PHP\php.exe`
 	xpPHPVersion     = "5.3.28"
+	xpDefaultPHPInfo = "<?php phpinfo(); ?>\r\n"
 )
 
 // apacheXPApp simulates Apache HTTP Server 2.2.25 (Win32) with mod_ssl and
@@ -107,8 +110,10 @@ func (a *apacheXPApp) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 			"LoadModule authz_host_module modules/mod_authz_host.so\r\n"+
 			"LoadModule cgi_module modules/mod_cgi.so\r\n"+
 			"LoadModule dir_module modules/mod_dir.so\r\n"+
+			"LoadModule info_module modules/mod_info.so\r\n"+
 			"LoadModule mime_module modules/mod_mime.so\r\n"+
 			"LoadModule ssl_module modules/mod_ssl.so\r\n"+
+			"LoadModule status_module modules/mod_status.so\r\n"+
 			"LoadModule php5_module \"C:/PHP/php5apache2_2.dll\"\r\n"+
 			"PHPIniDir \"C:/PHP\"\r\n"+
 			"ServerAdmin admin@%s\r\nServerName %s:80\r\n"+
@@ -122,8 +127,8 @@ func (a *apacheXPApp) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 		strings.ReplaceAll(xpApacheDocRoot, `\`, "/"),
 	))
 	files.Dir(webapp.VFSPath(xpApacheDocRoot), a.User, a.Group, 0o775)
-	files.File(webapp.VFSPath(xpApacheDocRoot+`\index.html`), a.User, a.Group, 0o644, xpApacheIndexHTML)
-	files.File(webapp.VFSPath(xpApacheDocRoot+`\phpinfo.php`), a.User, a.Group, 0o644, "<?php phpinfo(); ?>\r\n")
+	files.File(webapp.VFSPath(xpApacheDocRoot+`\index.html`), a.User, a.Group, 0o664, xpApacheIndexHTML)
+	files.File(webapp.VFSPath(xpApacheDocRoot+`\phpinfo.php`), a.User, a.Group, 0o664, xpDefaultPHPInfo)
 	files.File(webapp.VFSPath(xpApacheRoot+`\logs\error.log`), a.User, a.Group, 0o644, fmt.Sprintf(
 		"[%s] [notice] %s configured -- resuming normal operations\r\n"+
 			"[%s] [notice] Server built: %s\r\n"+
@@ -141,40 +146,132 @@ func (a *apacheXPApp) Seed(nodes map[string]*vfs.Node, mtime time.Time) {
 var (
 	rePHPCmdParam = regexp.MustCompile(`(?i)\$_(?:GET|POST|REQUEST)\s*\[\s*['"]([^'"]+)['"]\s*\]`)
 	rePHPCmdLit   = regexp.MustCompile(`(?i)(?:system|shell_exec|passthru|exec)\s*\(\s*['"]([^'"]+)['"]`)
+	rePHPEchoLit  = regexp.MustCompile(`(?i)\b(?:echo|print)\s*\(?\s*['"]([^'"]+)['"]`)
+	rePHPMD5Lit   = regexp.MustCompile(`(?i)\bmd5\s*\(\s*['"]([^'"]+)['"]\s*\)`)
 )
 
 func (a *apacheXPApp) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	cleanPath := path.Clean("/" + r.URL.Path)
-	lower := strings.ToLower(cleanPath)
-
-	// PHP-CGI argument injection probe (CVE-2012-1823) common against PHP 5.3 on Apache 2.2.
-	if strings.HasSuffix(lower, ".php") && strings.Contains(r.URL.RawQuery, "-d") &&
-		strings.Contains(strings.ToLower(r.URL.RawQuery), "auto_prepend_file") {
-		if run != nil {
-			webapp.RecordSubmission(r, run, "apache-php-cgi", a.User, r.URL.Path+"?"+r.URL.RawQuery)
+	// Apache 2.2 default TraceEnable On and OPTIONS method behavior.
+	switch r.Method {
+	case http.MethodTrace:
+		var trace strings.Builder
+		fmt.Fprintf(&trace, "TRACE %s HTTP/1.1\r\n", r.URL.RequestURI())
+		if r.Host != "" {
+			fmt.Fprintf(&trace, "Host: %s\r\n", r.Host)
 		}
-		if len(body) > 0 && run != nil {
-			if m := rePHPCmdLit.FindSubmatch(body); len(m) == 2 {
-				res := webapp.RunResult(r, run, "apache-php-cgi", a.User, string(m[1]))
-				return a.textResp(http.StatusOK, res.Stdout+res.Stderr, true)
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				fmt.Fprintf(&trace, "%s: %s\r\n", k, v)
 			}
 		}
-	}
-
-	switch lower {
-	case "/", "/index.html", "/index.htm":
-		return a.htmlResp(http.StatusOK, xpApacheIndexHTML, false)
-	case "/phpinfo.php", "/info.php":
-		return a.htmlResp(http.StatusOK, a.phpInfoHTML(), true)
-	case "/server-status":
-		return a.htmlResp(http.StatusOK, a.serverStatusHTML(), false)
+		trace.WriteString("\r\n")
+		return webapp.Response{
+			Status: http.StatusOK,
+			Body:   []byte(trace.String()),
+			Header: a.baseHeaders("message/http", false),
+		}
+	case http.MethodOptions:
+		h := a.baseHeaders("text/html; charset=ISO-8859-1", false)
+		h["Allow"] = []string{"GET,HEAD,POST,OPTIONS,TRACE"}
+		return webapp.Response{Status: http.StatusOK, Header: h}
 	default:
 	}
 
+	cleanPath := path.Clean("/" + r.URL.Path)
+	lower := strings.ToLower(cleanPath)
+
+	// Stock Apache 2.2 <FilesMatch "^\.ht"> Deny from all.
+	if base := strings.ToLower(path.Base(cleanPath)); strings.HasPrefix(base, ".ht") {
+		return a.forbidden(r)
+	}
+
+	// PHP-CGI argument injection probe (CVE-2012-1823) common against PHP 5.3 on Apache 2.2.
+	if resp, handled := a.handlePHPCGIProbe(r, body, cleanPath, lower, run); handled {
+		return resp
+	}
+
+	switch lower {
+	case "/server-status":
+		return a.htmlResp(http.StatusOK, a.serverStatusHTML(), false)
+	case "/server-info":
+		return a.htmlResp(http.StatusOK, a.serverInfoHTML(), false)
+	default:
+	}
+
+	// Check VFS first so attacker modifications to index.html or phpinfo.php take effect.
+	if lower == "/" {
+		if resp, ok := a.serveDocRootFile(r, body, "/index.html", run); ok {
+			return resp
+		}
+		return a.staticResp(http.StatusOK, "text/html; charset=ISO-8859-1", []byte(xpApacheIndexHTML))
+	}
 	if resp, ok := a.serveDocRootFile(r, body, cleanPath, run); ok {
 		return resp
 	}
+
+	switch lower {
+	case "/index.html", "/index.htm":
+		return a.staticResp(http.StatusOK, "text/html; charset=ISO-8859-1", []byte(xpApacheIndexHTML))
+	case "/phpinfo.php", "/info.php":
+		return a.htmlResp(http.StatusOK, a.phpInfoHTML(), true)
+	default:
+	}
 	return a.notFound(r)
+}
+
+func (a *apacheXPApp) handlePHPCGIProbe(
+	r *http.Request, body []byte, cleanPath, lower string, run webapp.Runner,
+) (webapp.Response, bool) {
+	if !strings.HasSuffix(lower, ".php") && lower != "/" {
+		return webapp.Response{}, false
+	}
+	rawQ := r.URL.RawQuery
+	if rawQ == "" {
+		return webapp.Response{}, false
+	}
+	decQ := rawQ
+	if unesc, err := url.QueryUnescape(strings.ReplaceAll(rawQ, "+", " ")); err == nil {
+		decQ = unesc
+	}
+	lowQ := strings.ToLower(decQ)
+
+	// Classic CVE-2012-1823 source-view flag: GET /phpinfo.php?-s or ?%2ds
+	if strings.TrimSpace(lowQ) == "-s" || strings.HasPrefix(lowQ, "-s ") {
+		if run != nil {
+			webapp.RecordSubmission(r, run, "apache-php-cgi", a.User, cleanPath+"?"+rawQ)
+		}
+		src := xpDefaultPHPInfo
+		if data, err, hasFS := webapp.ReadFile(r, a.User, path.Clean(webapp.VFSPath(a.DocRoot)+cleanPath)); hasFS && err == nil {
+			src = string(data)
+		}
+		highlighted := "<code><span style=\"color: #000000\">\n<span style=\"color: #0000BB\">" +
+			html.EscapeString(src) + "</span>\n</span>\n</code>"
+		return a.htmlResp(http.StatusOK, highlighted, true), true
+	}
+
+	// Classic CVE-2012-1823 RCE probe: -d allow_url_include=1 -d auto_prepend_file=php://input
+	if strings.Contains(lowQ, "-d") && strings.Contains(lowQ, "auto_prepend_file") {
+		if run != nil {
+			webapp.RecordSubmission(r, run, "apache-php-cgi", a.User, r.URL.Path+"?"+rawQ)
+		}
+		if len(body) > 0 {
+			if m := rePHPCmdLit.FindSubmatch(body); len(m) == 2 && run != nil {
+				res := webapp.RunResult(r, run, "apache-php-cgi", a.User, string(m[1]))
+				return a.phpTextResp(res.Stdout + res.Stderr), true
+			}
+			if m := rePHPMD5Lit.FindSubmatch(body); len(m) == 2 {
+				sum := md5.Sum(m[1]) //nolint:gosec // simulates PHP md5() scanner probe output
+				return a.phpTextResp(hex.EncodeToString(sum[:])), true
+			}
+			if m := rePHPEchoLit.FindSubmatch(body); len(m) == 2 {
+				return a.phpTextResp(string(m[1])), true
+			}
+			if strings.Contains(strings.ToLower(string(body)), "phpinfo()") {
+				return a.htmlResp(http.StatusOK, a.phpInfoHTML(), true), true
+			}
+		}
+	}
+	return webapp.Response{}, false
 }
 
 func (a *apacheXPApp) serveDocRootFile(r *http.Request, body []byte, cleanPath string, run webapp.Runner) (webapp.Response, bool) {
@@ -190,6 +287,9 @@ func (a *apacheXPApp) serveDocRootFile(r *http.Request, body []byte, cleanPath s
 	lower := strings.ToLower(cleanPath)
 	if strings.HasSuffix(lower, ".php") || strings.HasSuffix(lower, ".phtml") {
 		src := string(data)
+		if strings.TrimSpace(src) == strings.TrimSpace(xpDefaultPHPInfo) {
+			return a.htmlResp(http.StatusOK, a.phpInfoHTML(), true), true
+		}
 		var cmd string
 		if m := rePHPCmdParam.FindStringSubmatch(src); len(m) == 2 {
 			cmd = xpParamValue(r, body, m[1])
@@ -214,7 +314,7 @@ func (a *apacheXPApp) serveDocRootFile(r *http.Request, body []byte, cleanPath s
 		} else if run != nil {
 			webapp.RecordSubmission(r, run, "apache-webshell", a.User, "requested "+cleanPath)
 		}
-		return a.textResp(http.StatusOK, out, true), true
+		return a.phpTextResp(out), true
 	}
 	ct := "application/octet-stream"
 	switch {
@@ -224,11 +324,7 @@ func (a *apacheXPApp) serveDocRootFile(r *http.Request, body []byte, cleanPath s
 		ct = "text/plain"
 	default:
 	}
-	return webapp.Response{
-		Status: http.StatusOK,
-		Body:   data,
-		Header: a.baseHeaders(ct, false),
-	}, true
+	return a.staticResp(http.StatusOK, ct, data), true
 }
 
 func xpParamValue(r *http.Request, body []byte, key string) string {
@@ -261,6 +357,14 @@ func (*apacheXPApp) baseHeaders(contentType string, php bool) http.Header {
 	return h
 }
 
+func (a *apacheXPApp) staticResp(status int, contentType string, body []byte) webapp.Response {
+	h := a.baseHeaders(contentType, false)
+	h["Accept-Ranges"] = []string{"bytes"}
+	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
+	h["ETag"] = []string{fmt.Sprintf(`"200000001a4b2-%x-%x"`, len(body), a.Started.Unix())}
+	return webapp.Response{Status: status, Body: body, Header: h}
+}
+
 func (a *apacheXPApp) htmlResp(status int, body string, php bool) webapp.Response {
 	return webapp.Response{
 		Status: status,
@@ -269,26 +373,47 @@ func (a *apacheXPApp) htmlResp(status int, body string, php bool) webapp.Respons
 	}
 }
 
-func (a *apacheXPApp) textResp(status int, body string, php bool) webapp.Response {
+func (a *apacheXPApp) phpTextResp(body string) webapp.Response {
 	return webapp.Response{
-		Status: status,
+		Status: http.StatusOK,
 		Body:   []byte(body),
-		Header: a.baseHeaders("text/html; charset=ISO-8859-1", php),
+		Header: a.baseHeaders("text/html; charset=ISO-8859-1", true),
 	}
 }
 
-func (a *apacheXPApp) notFound(r *http.Request) webapp.Response {
-	host := r.Host
+func (a *apacheXPApp) hostPort(r *http.Request) (host, port string) {
+	host = r.Host
 	if host == "" {
 		host = strings.ToLower(a.Hostname)
 	}
-	port := "80"
+	port = "80"
 	if r.TLS != nil {
 		port = "443"
 	}
 	if h, p, ok := strings.Cut(host, ":"); ok {
-		host, port = h, p
+		return h, p
 	}
+	return host, port
+}
+
+func (a *apacheXPApp) forbidden(r *http.Request) webapp.Response {
+	host, port := a.hostPort(r)
+	body := fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
+<html><head>
+<title>403 Forbidden</title>
+</head><body>
+<h1>Forbidden</h1>
+<p>You don't have permission to access %s
+on this server.</p>
+<hr>
+<address>%s Server at %s Port %s</address>
+</body></html>
+`, html.EscapeString(r.URL.Path), xpApacheHeader, html.EscapeString(host), html.EscapeString(port))
+	return a.htmlResp(http.StatusForbidden, body, false)
+}
+
+func (a *apacheXPApp) notFound(r *http.Request) webapp.Response {
+	host, port := a.hostPort(r)
 	body := fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
 <html><head>
 <title>404 Not Found</title>
@@ -330,6 +455,19 @@ func (a *apacheXPApp) serverStatusHTML() string {
 `, html.EscapeString(strings.ToLower(a.Hostname)), xpApacheHeader, xpApacheBuilt,
 		time.Now().UTC().Format("Monday, 02-Jan-2006 15:04:05 UTC"),
 		a.Started.UTC().Format("Monday, 02-Jan-2006 15:04:05 UTC"))
+}
+
+func (*apacheXPApp) serverInfoHTML() string {
+	return fmt.Sprintf(`<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">
+<html><head><title>Server Information</title></head><body>
+<h1>Apache Server Information</h1>
+<dl><dt><strong>Server Version:</strong> %s</dt>
+<dt><strong>Server Built:</strong> %s</dt>
+<dt><strong>Server Root:</strong> %s</dt>
+<dt><strong>Loaded Modules:</strong> core.c, mod_win32.c, mod_alias.c, mod_authz_host.c, mod_cgi.c,
+ mod_dir.c, mod_info.c, mod_mime.c, mod_ssl.c, mod_status.c, mod_php5.c</dt>
+</dl></body></html>
+`, xpApacheHeader, xpApacheBuilt, html.EscapeString(strings.ReplaceAll(xpApacheRoot, `\`, "/")))
 }
 
 const xpApacheIndexHTML = `<html><body><h1>It works!</h1></body></html>

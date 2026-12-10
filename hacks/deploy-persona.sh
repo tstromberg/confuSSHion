@@ -175,6 +175,34 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         SUPPORTS_TELNET=0
         ;;
+    windows-311)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-311}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WORKGRP-486}"
+        PERSONA_DESC="Windows for Workgroups 3.11 (WinHTTPD 1.4)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
+    windows-95)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-95}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-DESKTOP-95}"
+        PERSONA_DESC="Windows 95 OSR2 (PWS 4.0)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
+    windows-nt-351)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-nt-351}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-NT351-SRV01}"
+        PERSONA_DESC="Windows NT Server 3.51 SP5 (IIS 1.0)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
+    windows-nt-40)
+        BASE_SUBDIR="${BASE_SUBDIR:-windows-nt-40}"
+        PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-NT4-PDC01}"
+        PERSONA_DESC="Windows NT Server 4.0 SP6a (IIS 4.0)"
+        HAS_BASE_IMAGE=0
+        SUPPORTS_TELNET=1
+        ;;
     aix)
         BASE_SUBDIR="${BASE_SUBDIR:-aix}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-p9-lpar01}"
@@ -291,7 +319,7 @@ case "${PERSONA}" in
         HAS_BASE_IMAGE=0
         ;;
     *)
-        die "PERSONA must be one of solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, windows11, windows-xp, windows-server-2022, windows-server-2025, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
+        die "PERSONA must be one of solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, raspios, fedora, openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, windows11, windows-xp, windows-server-2022, windows-server-2025, windows-311, windows-95, windows-nt-351, windows-nt-40, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, hurd, plan9, inferno, openvms, ultrix, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, random (got '${PERSONA}')"
         ;;
 esac
 PREPARE_NAME="${SERVICE_NAME}-prepare"
@@ -357,9 +385,7 @@ esac
 ROTATE_ENABLED=0
 if [ "${ROTATE}" != "0" ] && [ "${ROTATE}" != "0s" ] && [ "${ROTATE}" != "0m" ] && [ "${ROTATE}" != "0h" ]; then
     ROTATE_ENABLED=1
-    if [ "${PERSONA_POOL}" != "windows" ]; then
-        SUPPORTS_TELNET=1
-    fi
+    SUPPORTS_TELNET=1
     # Let each rotated persona use its authentic OS default hostname unless overridden.
     PERSONA_HOSTNAME=""
 fi

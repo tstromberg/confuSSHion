@@ -418,8 +418,9 @@ func (h *Holodeck) bumpIPAttempts(remoteIP string) int {
 }
 
 type plantedKeyEntry struct {
-	keys map[string]struct{}
-	user string
+	keys       map[string]struct{}
+	user       string
+	adminGroup bool
 }
 
 func isAuthorizedKeysPath(p string) bool {
@@ -433,15 +434,28 @@ func authorizedKeysUser(p string) string {
 	switch {
 	case strings.HasPrefix(cleaned, "/root/"), cleaned == "/etc/dropbear/authorized_keys":
 		return "root"
-	case lower == "/c/programdata/ssh/administrators_authorized_keys":
+	case lower == "/c/programdata/ssh/administrators_authorized_keys",
+		lower == "/c/winnt/system32/.ssh/authorized_keys",
+		lower == "/c/winnt35/system32/.ssh/authorized_keys":
 		return "Administrator"
 	case strings.HasPrefix(cleaned, "/boot/home/"):
 		return "user"
 	default:
 	}
-	for _, prefix := range []string{"/home/", "/export/home/", "/usr/home/", "/C/Users/", "/c/users/"} {
+	for _, prefix := range []string{"/home/", "/export/home/", "/usr/home/"} {
 		if after, ok := strings.CutPrefix(cleaned, prefix); ok {
 			if user, _, hasSlash := strings.Cut(after, "/"); hasSlash && user != "" {
+				return user
+			}
+		}
+	}
+	for _, prefix := range []string{"/c/users/", "/c/documents and settings/", "/c/winnt/profiles/"} {
+		if strings.HasPrefix(lower, prefix) {
+			after := cleaned[len(prefix):]
+			if user, _, hasSlash := strings.Cut(after, "/"); hasSlash && user != "" {
+				if strings.EqualFold(user, "default") {
+					return "Administrator"
+				}
 				return user
 			}
 		}
@@ -504,7 +518,11 @@ func (h *Holodeck) syncPlantedKeys(ctx context.Context, remoteIP, keyPath string
 		for _, k := range keys {
 			set[k] = struct{}{}
 		}
-		h.plantedKeys[mapKey] = plantedKeyEntry{user: user, keys: set}
+		h.plantedKeys[mapKey] = plantedKeyEntry{
+			user:       user,
+			keys:       set,
+			adminGroup: strings.EqualFold(path.Base(keyPath), "administrators_authorized_keys"),
+		}
 	}
 	h.mu.Unlock()
 
@@ -518,13 +536,27 @@ func (h *Holodeck) syncPlantedKeys(ctx context.Context, remoteIP, keyPath string
 	}
 }
 
+func (h *Holodeck) isWindowsAdmin(user string) bool {
+	if strings.EqualFold(user, "Administrator") {
+		return true
+	}
+	if h.env != nil {
+		if u, ok := h.env.LookupPersonaUser(user); ok && strings.EqualFold(u.Group, "Administrators") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Holodeck) hasPlantedKey(ctx context.Context, user, pubkey string) bool {
 	if pubkey == "" {
 		return false
 	}
+	isAdmin := h.isWindowsAdmin(user)
 	h.mu.Lock()
 	for _, entry := range h.plantedKeys {
-		if entry.user != "" && !strings.EqualFold(entry.user, user) {
+		matches := entry.user == "" || strings.EqualFold(entry.user, user) || (entry.adminGroup && isAdmin)
+		if !matches {
 			continue
 		}
 		if _, ok := entry.keys[pubkey]; ok {
@@ -541,6 +573,13 @@ func (h *Holodeck) hasPlantedKey(ctx context.Context, user, pubkey string) bool 
 	if err != nil {
 		klog.Errorf("lookup planted key for %s: %v", user, err)
 		return false
+	}
+	if !found && isAdmin && !strings.EqualFold(user, "Administrator") {
+		found, err = h.store.HasPlantedKey(ctx, "Administrator", pubkey)
+		if err != nil {
+			klog.Errorf("lookup admin planted key for %s: %v", user, err)
+			return false
+		}
 	}
 	return found
 }

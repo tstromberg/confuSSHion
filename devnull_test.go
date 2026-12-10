@@ -14,6 +14,10 @@ var nonUnixPersonas = map[string]bool{
 	"windows-xp":          true,
 	"windows-server-2022": true,
 	"windows-server-2025": true,
+	"windows-311":         true,
+	"windows-95":          true,
+	"windows-nt-351":      true,
+	"windows-nt-40":       true,
 	"openvms":             true,
 	"arcaos":              true,
 }
