@@ -111,8 +111,8 @@ func TestReleaseAndLivedInConsistency(t *testing.T) {
 			if code != 0 || out != e.Profile.User+"\n" {
 				t.Errorf("ordinary account identity: %d %q", code, out)
 			}
-			if e.Info().SupportsTelnet() != (e.Profile.Name != "macos") {
-				t.Error("incorrect Telnet availability")
+			if !e.Info().SupportsTelnet() {
+				t.Error("expected Telnet enabled on all workstation personas")
 			}
 			if e.LoginBanner(time.Now()) != e.LoginBanner(time.Now().Add(time.Hour)) {
 				t.Error("moving last-login timestamp")

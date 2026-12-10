@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/roast"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
@@ -103,6 +104,7 @@ func New(cfg Config) (*Server, error) {
 		"sessions.html",
 		"bots.html",
 		"bot.html",
+		"humans.html",
 		"suspect.html",
 		"hosts.html",
 		"host.html",
@@ -185,6 +187,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/sessions", s.handleSessions)
 	mux.HandleFunc("/bots", s.handleBots)
 	mux.HandleFunc("/bot/", s.handleBotDetail)
+	mux.HandleFunc("/humans", s.handleHumans)
 	mux.HandleFunc("/ip/", s.handleSuspect)
 	mux.HandleFunc("/hosts", s.handleHosts)
 	mux.HandleFunc("/host/", s.handleHost)
@@ -334,8 +337,9 @@ func templateFuncs(assetVer string) template.FuncMap {
 			_, quip := dignityParts(s)
 			return quip
 		},
-		"badgeLabel": badges.BadgeLabel,
-		"badgeDesc":  badges.BadgeDescription,
+		"badgeLabel":  badges.BadgeLabel,
+		"badgeDesc":   badges.BadgeDescription,
+		"humanoidTip": humanoid.FormatSummary,
 		"verdictClass": func(outcome string) string {
 			switch strings.ToLower(strings.TrimSpace(outcome)) {
 			case "hostile", "bad", "critical", "high":

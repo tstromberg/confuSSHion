@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"net"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +83,9 @@ func (h *Holodeck) PersonaSummary() (hostname, osDisplay, arch string) {
 // RecordRequest durably stores one handled HTTP or Docker request without
 // opening an intrusion session.
 func (h *Holodeck) RecordRequest(ctx context.Context, req *webapp.RequestRecord) {
+	if req != nil {
+		h.harvestHTTPRequestURLs(ctx, req)
+	}
 	if h.store == nil {
 		return
 	}
@@ -101,6 +106,55 @@ func (h *Holodeck) RecordRequest(ctx context.Context, req *webapp.RequestRecord)
 	}
 	if err := h.store.AppendRequestRecord(context.WithoutCancel(ctx), rec); err != nil {
 		klog.Errorf("request record %s %s from=%s: %v", req.Protocol, req.Target, req.RemoteAddr, err)
+		return
+	}
+	if h.onRequest != nil {
+		h.onRequest()
+	}
+}
+
+// RecordSSHBanner durably records the SSH server banner sent to an incoming
+// TCP peer (even if the client disconnects before authentication) so it can be
+// shipped to master and shown in the /live telemetry stream.
+func (h *Holodeck) RecordSSHBanner(ctx context.Context, remoteAddr, localAddr, banner string) {
+	if h.store == nil {
+		return
+	}
+	curEnv := h.currentEnv()
+	if curEnv == nil {
+		return
+	}
+	banner = strings.TrimSpace(banner)
+	if banner == "" {
+		banner = "SSH-2.0-Go"
+	}
+	port := 0
+	if _, portStr, err := net.SplitHostPort(strings.TrimSpace(localAddr)); err == nil {
+		if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 && p <= 65535 {
+			port = p
+		}
+	}
+	rec := &store.RequestRecord{
+		TS:          time.Now().UTC(),
+		Protocol:    "ssh",
+		Env:         h.envNameFor(curEnv),
+		Hostname:    h.hostnameFor(curEnv),
+		OS:          h.osNameFor(curEnv),
+		Arch:        h.archFor(curEnv),
+		RemoteAddr:  remoteAddr,
+		RemoteIP:    hostIP(remoteAddr),
+		LocalAddr:   localAddr,
+		Port:        port,
+		Method:      "BANNER",
+		Target:      banner,
+		Disposition: "banner-sent",
+	}
+	if err := h.store.AppendRequestRecord(context.WithoutCancel(ctx), rec); err != nil {
+		klog.Errorf("record ssh banner %q from=%s: %v", banner, remoteAddr, err)
+		return
+	}
+	if h.onRequest != nil {
+		h.onRequest()
 	}
 }
 
@@ -205,6 +259,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	}
 	if req.SubmittedCommand != "" {
 		h.recordEvent(ctx, sess, "http-submission", "", req.SubmittedCommand, 0)
+		h.harvestInputURLs(ctx, sess, req.SubmittedCommand, req.SubmittedCommand, urlHarvestExecWait)
 	}
 	if strings.TrimSpace(req.Cmd) == "" {
 		return res
@@ -214,6 +269,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
+	h.harvestInputURLs(ctx, sess, req.Cmd, req.Cmd, urlHarvestExecWait)
 	return res
 }
 
@@ -406,6 +462,9 @@ func (ss *ServiceSession) RecordEvent(ctx context.Context, kind, input, output s
 		return
 	}
 	ss.h.recordEvent(ctx, ss.sess, kind, input, output, exitCode)
+	if input != "" {
+		ss.h.harvestInputURLs(ctx, ss.sess, input, input, 0)
+	}
 }
 
 // RunCommand executes cmd with optional stdin in the visitor's overlay under
@@ -415,7 +474,9 @@ func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []by
 	if ss == nil {
 		return ExecResult{ExitCode: 1}
 	}
-	return ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
+	res := ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
+	ss.h.harvestInputURLs(ctx, ss.sess, cmd, cmd, 0)
+	return res
 }
 
 // ReadFile reads vfsPath from the visitor's overlay with read sample hooks

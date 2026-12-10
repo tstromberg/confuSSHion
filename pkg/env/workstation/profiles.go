@@ -69,6 +69,7 @@ func MacOS() Profile {
 			true),
 
 		MAC: "a8:20:66:31:7c:92", Interface: "en0", SSHBanner: "SSH-2.0-OpenSSH_8.6", BootAge: 28*24*time.Hour + 7*time.Hour,
+		Telnet: true,
 		Mounts: `/dev/disk1s5s1 on / (apfs, sealed, local, read-only, journaled)
 devfs on /dev (devfs, local, nobrowse)
 /dev/disk1s1 on /System/Volumes/Data (apfs, local, journaled, nobrowse)

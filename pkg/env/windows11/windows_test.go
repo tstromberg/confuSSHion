@@ -517,4 +517,33 @@ func TestWindows11InteractiveCRSeparatedCommands(t *testing.T) {
 	if !strings.Contains(outBuf.String(), "Microsoft Windows [Version") {
 		t.Errorf("interactive CR session missing ver output:\n%s", outBuf.String())
 	}
+	// Verify VT100 input echo is active (commands echoed back to client) and CRLF isn't doubled.
+	if !strings.Contains(outBuf.String(), `C:\Users\Administrator>hostname`) {
+		t.Errorf("interactive session missing echoed command prompt:\n%q", outBuf.String())
+	}
+	if strings.Contains(outBuf.String(), "\r\r\n") {
+		t.Errorf("interactive session produced doubled CR (\\r\\r\\n):\n%q", outBuf.String())
+	}
+}
+
+func TestWindows11InteractiveCRLFEchoAndBackspace(t *testing.T) {
+	e, fsys := newTestFS(t)
+	var outBuf bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{
+		Reader: strings.NewReader("hostnamx\x7fe\r\nwhoami\nexit\r\n"),
+		Writer: &outBuf,
+	}
+	var cmds []string
+	e.RunInteractive(t.Context(), fsys, "/C/Users/Administrator", rw, nil, func(cmd, _ string, _ int) {
+		cmds = append(cmds, cmd)
+	})
+	if len(cmds) != 3 || cmds[0] != "hostname" || cmds[1] != "whoami" || cmds[2] != "exit" {
+		t.Errorf("CRLF+backspace interactive commands = %q, want [hostname whoami exit]", cmds)
+	}
+	if !strings.Contains(outBuf.String(), "WORKSTATION-01") {
+		t.Errorf("missing hostname output in:\n%s", outBuf.String())
+	}
 }

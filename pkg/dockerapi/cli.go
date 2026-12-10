@@ -268,7 +268,7 @@ func (a *App) printInfo(p *cliIO) {
 			p.printf("  %s: %s\n", row[0], row[1])
 		}
 	}
-	p.printf(" Logging Driver: json-file\n")
+	p.printf(" Logging Driver: %s\n", a.logDriver())
 	if cd := a.cgroupDriver(); cd != "" {
 		p.printf(" Cgroup Driver: %s\n Cgroup Version: %s\n", cd, a.cgroupVersion())
 	}

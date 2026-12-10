@@ -237,6 +237,9 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// Docker returns the Docker Engine API decoy this persona runs on port 2375.
+func (e *Env) Docker() *dockerapi.App { return e.docker }
+
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
 	mt := e.mt.Sites()

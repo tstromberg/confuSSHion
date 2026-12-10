@@ -440,6 +440,7 @@ extra-sandbox-paths =
   services.openssh.enable = true;
   services.chrony.enable = true;
   services.smartd.enable = true;
+  virtualisation.docker.enable = true;
   security.doas.enable = true;
   security.sudo.enable = true;
 
@@ -837,6 +838,7 @@ c_max                           4    137438953472
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
+			{Port: 2375, UID: 0},
 			{Port: 5432, UID: 71},
 			{Port: 8888, UID: 0},
 			{Addr: "127.0.0.1", Port: 9633, UID: 993},

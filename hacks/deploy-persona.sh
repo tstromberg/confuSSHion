@@ -67,7 +67,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-puffy-arm64}"
         PERSONA_DESC="OpenBSD 8.0 arm64"
         HAS_BASE_IMAGE=1
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     debian-amd64)
         BASE_SUBDIR="${BASE_SUBDIR:-debian-amd64}"
@@ -152,28 +152,28 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WORKSTATION-01}"
         PERSONA_DESC="Windows 11 Pro"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     windows-xp)
         BASE_SUBDIR="${BASE_SUBDIR:-windows-xp}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-OFFICE-XP01}"
         PERSONA_DESC="Windows XP Professional SP3 (Apache 2.2)"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     windows-server-2022)
         BASE_SUBDIR="${BASE_SUBDIR:-windows-server-2022}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-APP-SRV01}"
         PERSONA_DESC="Windows Server 2022 Standard (IIS 10.0)"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     windows-server-2025)
         BASE_SUBDIR="${BASE_SUBDIR:-windows-server-2025}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-WEB-DC02}"
         PERSONA_DESC="Windows Server 2025 Datacenter (IIS 10.0)"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     windows-311)
         BASE_SUBDIR="${BASE_SUBDIR:-windows-311}"
@@ -214,14 +214,14 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-glenda}"
         PERSONA_DESC="Plan 9 (9front amd64)"
         HAS_BASE_IMAGE=1
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     inferno)
         BASE_SUBDIR="${BASE_SUBDIR:-inferno}"
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-virgil}"
         PERSONA_DESC="Inferno Fourth Edition (hosted emu on Debian 13)"
         HAS_BASE_IMAGE=1
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     openvms)
         BASE_SUBDIR="${BASE_SUBDIR:-openvms}"
@@ -234,7 +234,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-studio-mini}"
         PERSONA_DESC="macOS Monterey 12.7.6 Intel Mac mini"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     rhapsody)
         BASE_SUBDIR="${BASE_SUBDIR:-rhapsody}"
@@ -310,7 +310,7 @@ case "${PERSONA}" in
         PERSONA_HOSTNAME="${PERSONA_HOSTNAME:-runner}"
         PERSONA_DESC="Wolfi x86_64"
         HAS_BASE_IMAGE=0
-        SUPPORTS_TELNET=0
+        SUPPORTS_TELNET=1
         ;;
     random)
         BASE_SUBDIR="${BASE_SUBDIR:-random}"
@@ -482,9 +482,9 @@ register_service_port styx   --styx-port    STYX_PORT    "${STYX_PORT}"    "${DE
 RESOLVED_STYX_PORT="${LAST_REGISTERED_PORT}"
 
 # The persona's other web applications listen on their own ports: Next.js on
-# 3000, Apache with Movable Type on 8000, GeoServer and Kestra sharing 8080 by path, and the Ubuntu,
-# Debian, and Fedora personas' Docker API on 2375, and the Ubuntu and
-# Raspberry Pi personas' Vite dev server on 5173 (all plain HTTP). By default
+# 3000, Apache with Movable Type on 8000, GeoServer and Kestra sharing 8080 by path,
+# the Docker Engine API on 2375 (feasible Linux and modern Windows personas), and the
+# Ubuntu and Raspberry Pi personas' Vite dev server on 5173 (all plain HTTP). By default
 # (on port 22) open the ones this persona runs — or all of them when rotation
 # is enabled so any rotated persona's web apps are reachable.
 # WEB_EXTRA_PORTS overrides the list (space-separated; empty disables).
@@ -494,7 +494,7 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
     if [ "${PORT}" -eq 22 ]; then
         if [ "${ROTATE_ENABLED}" = "1" ]; then
             if [ "${PERSONA_POOL}" = "windows" ]; then
-                WEB_EXTRA_PORTS="3000 8000 8080"
+                WEB_EXTRA_PORTS="2375 3000 8000 8080"
             else
                 WEB_EXTRA_PORTS="2375 3000 5173 8000 8080"
             fi
@@ -502,12 +502,16 @@ if [ "${WEB_EXTRA_PORTS}" = "unset" ]; then
             case "${PERSONA}" in
                 ubuntu-amd64|raspios|random)
                     WEB_EXTRA_PORTS="2375 3000 5173 8000 8080" ;;
-                debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux)
+                debian-riscv|fedora|openeuler-loongarch|opensuse-leap|almalinux-ua|astra-linux|windows11|windows-server-2022|windows-server-2025)
                     WEB_EXTRA_PORTS="2375 3000 8000 8080" ;;
-                freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix|windows11|windows-server-2022|windows-server-2025)
+                debian-amd64|endeavouros|nixos|wolfi|openwrt)
+                    WEB_EXTRA_PORTS="2375" ;;
+                redstar)
+                    WEB_EXTRA_PORTS="2375 8000 8080" ;;
+                freebsd-amd64|freebsd-arm64|openbsd-arm64|dragonflybsd|aix)
                     WEB_EXTRA_PORTS="3000 8000 8080" ;;
                 haiku) WEB_EXTRA_PORTS="3000 8000 8080" ;;
-                solaris11|openvms|redstar) WEB_EXTRA_PORTS="8000 8080" ;;
+                solaris11|openvms) WEB_EXTRA_PORTS="8000 8080" ;;
                 *) ;;
             esac
         fi

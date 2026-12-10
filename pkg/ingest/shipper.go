@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
@@ -452,6 +453,12 @@ func (s *Shipper) buildSessionBundle(ctx context.Context, sid string) (*SessionB
 		RXBytes:       sess.RXBytes,
 		TXBytes:       sess.TXBytes,
 		Events:        uploadedEvents(sess.Events),
+	}
+	if sess.Keystrokes != "" {
+		var ks KeystrokeStats
+		if uErr := json.Unmarshal([]byte(sess.Keystrokes), &ks); uErr == nil {
+			bundle.Keystrokes = &ks
+		}
 	}
 
 	if connID != "" {

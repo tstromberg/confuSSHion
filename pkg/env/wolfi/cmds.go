@@ -74,6 +74,23 @@ func (e *Env) busyboxConfig() *busybox.Config {
 				Args: "sshd: /usr/bin/sshd -D -e [listener] 0 of 10-100 startups",
 			},
 			{
+				PID: containerdPID, PPID: 1, User: "root", VSZ: 1421680, Stat: "S", Cmd: "containerd",
+				Args: "/usr/bin/containerd",
+			},
+			{
+				PID: dockerdPID, PPID: 1, User: "root", VSZ: 1842200, Stat: "S", Cmd: "dockerd",
+				Args: "/usr/bin/dockerd --host=unix:///run/docker.sock --host=tcp://0.0.0.0:2375 " +
+					"--tls=false --containerd=/run/containerd/containerd.sock",
+			},
+			{
+				PID: dockerShimPID, PPID: 1, User: "root", VSZ: 1238480, Stat: "S", Cmd: "containerd-shim",
+				Args: "/usr/bin/containerd-shim-runc-v2 -namespace moby -address /run/containerd/containerd.sock",
+			},
+			{
+				PID: dockerAppPID, PPID: dockerShimPID, User: "root", VSZ: 1412800, Stat: "S", Cmd: "buildkitd",
+				Args: "buildkitd --addr unix:///run/buildkit/buildkitd.sock",
+			},
+			{
 				PID: sshdMonitorPID, PPID: 1, User: "root", VSZ: 9732, Stat: "S", Cmd: "sshd-session",
 				Args: "sshd-session: root [priv]",
 			},
@@ -82,6 +99,7 @@ func (e *Env) busyboxConfig() *busybox.Config {
 				Args: "sshd-session: root@pts/0",
 			},
 		},
+		Sites:      e.WebSites(),
 		LookupUser: e.LookupPersonaUser,
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
@@ -121,6 +139,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		return curl(ctx, p)
 	}, "curl")
 	reg(e.cmdApk, "apk")
+	reg(e.docker.Command(), "docker")
 	reg(cmdSshd, "sshd")
 	reg(cmdDmesg, "dmesg")
 	reg(cmdDf, "df")
@@ -252,6 +271,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	}
 	if listen || all {
 		row("tcp", "0.0.0.0:"+port, "0.0.0.0:*", "LISTEN", "1/sshd")
+		row("tcp", "0.0.0.0:2375", "0.0.0.0:*", "LISTEN", fmt.Sprintf("%d/dockerd", dockerdPID))
 		row("tcp", ":::"+port, ":::*", "LISTEN", "1/sshd")
 	}
 	if !listen || all {

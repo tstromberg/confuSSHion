@@ -173,6 +173,7 @@ func (e *Env) registerNetAndStorageCommands(
 ) {
 	listeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 2566},
+		{Command: "dockerd", User: "root", Proto: "TCP", Addr: "*:2375", Port: 2375, PID: dockerdPID},
 		{Command: "postgres", User: "postgres", Proto: "TCP", Addr: "*:5432", Port: 5432, PID: pgPID},
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "*:8888", Port: 8888, PID: 518582},
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "127.0.0.1:9811", Port: 9811, PID: 518582},
@@ -184,10 +185,11 @@ func (e *Env) registerNetAndStorageCommands(
 	regWrap(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",
-		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
+		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 	}
 	regSw(solaris11.NewWgetCommand(xferCfg), "wget")
 	regSw(solaris11.NewCurlCommand(xferCfg), "curl")
+	e.dockerCommands(reg)
 	regSw(e.cmdSSH, "ssh")
 	reg(e.cmdSSH, opensshStoreDir+"/bin/ssh")
 	regSw(unixcmd.Outbound(e.OnOutbound), "scp", "sftp", "telnet", "nc")
@@ -355,6 +357,16 @@ func (e *Env) procList(proc *shell.Proc) []unixcmd.Proc {
 			PID: 518582, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", VSZKB: 2297336, RSSKB: 40076, CPU: 51 * time.Minute,
 			Cmd: ".zrepl-wrapped", Args: zreplStoreDir + "/bin/zrepl --config /etc/zrepl/zrepl.yml daemon",
 		},
+	}
+	if e.docker != nil {
+		daemons := e.docker.Daemons()
+		for i := range daemons {
+			d := &daemons[i]
+			list = append(list, unixcmd.Proc{
+				PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: "Ssl",
+				Cmd: d.Comm, Args: d.Args, VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: d.CPU, Start: d.Started,
+			})
+		}
 	}
 	user := proc.Sh.FS.User
 	shPID := proc.Sh.PID

@@ -49,7 +49,7 @@
       {{range .Sessions}}
       <tr>
         <td class="muted"><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
-        <td><a href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a>{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
+        <td><a href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a>{{if .IsHumanoid}} <span class="humanoid-badge" title="{{humanoidTip .HumanoidScore .HumanoidSignals}}">humanoid</span>{{end}}{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><span class="muted">{{proto .AuthMethod}}</span> <code>{{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></td>
         <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>

@@ -76,7 +76,7 @@ func flavorWin311() *Flavor {
 		VolSerialNoDash: "1E4A09F2",
 		VideoController: "Cirrus Logic GD5428 VGA",
 		HW:              hwWin311(),
-		LegacySSH:       true,
+		LegacySSH:       false,
 		BootAgeHours:    42*24 + 5,
 		AdminNotes: "Windows for Workgroups 3.11 (Deskpro 4/66i):\r\n" +
 			"- Microsoft TCP/IP-32 3.11b + Trumpet Winsock installed\r\n" +
@@ -170,7 +170,7 @@ func flavorWin95() *Flavor {
 		VolSerialNoDash: "2F8419D7",
 		VideoController: "S3 ViRGE/DX PCI (375/385)",
 		HW:              hwWin95(),
-		LegacySSH:       true,
+		LegacySSH:       false,
 		BootAgeHours:    19*24 + 8,
 		AdminNotes: "Windows 95 OSR2 desktop (Gateway 2000 P5-166):\r\n" +
 			"- Personal Web Server 4.0 serving C:\\Inetpub\\wwwroot\r\n" +
@@ -290,7 +290,7 @@ func flavorWinNT351() *Flavor {
 		VolSerialNoDash: "351EA409",
 		VideoController: "Cirrus Logic 5434 PCI",
 		HW:              hwWinNT351(),
-		LegacySSH:       true,
+		LegacySSH:       false,
 		BootAgeHours:    210*24 + 4,
 		AdminNotes: "Windows NT Server 3.51 SP5 (Compaq ProLiant 1500):\r\n" +
 			"- Microsoft IIS 1.0 serving C:\\InetPub\\wwwroot on port 80\r\n" +
@@ -373,7 +373,7 @@ func flavorWinNT40() *Flavor {
 		VolSerialNoDash: "40A81381",
 		VideoController: "ATI 3D Rage IIC PCI",
 		HW:              hwWinNT40(),
-		LegacySSH:       true,
+		LegacySSH:       false,
 		BootAgeHours:    312*24 + 9,
 		AdminNotes: "Windows NT Server 4.0 SP6a (PowerEdge 2300):\r\n" +
 			"- NT 4.0 Option Pack / IIS 4.0 active on ports 80 and 443\r\n" +

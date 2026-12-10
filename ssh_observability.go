@@ -187,6 +187,10 @@ const (
 	// sshProfileLegacyDH matches Sun_SSH_2.2 and pre-5.7 OpenSSH (e.g. Red Star OpenSSH 5.3,
 	// UnixWare 5.2p1, ULTRIX 3.8.1p1): DH-only KEX, CTR/CBC ciphers, non-ETM HMACs, RSA+DSA host keys only.
 	sshProfileLegacyDH
+	// sshProfileWindowsCompat advertises both modern (ML-KEM, Curve25519, ECDH, AEAD, ETM)
+	// and legacy (DH-SHA1, CBC, HMAC-SHA1) algorithms so every Windows flavor completes
+	// handshakes with both modern clients and older SSH scanners/bots.
+	sshProfileWindowsCompat
 )
 
 // parseOpenSSHVersion parses major.minor from an SSH-2.0-OpenSSH_* banner.
@@ -225,6 +229,9 @@ func parseOpenSSHVersion(banner string) (major, minor int, ok bool) {
 
 // sshProfileFor chooses an authentic SSH algorithm/host-key tier for info.
 func sshProfileFor(info env.Info) sshCryptoProfile {
+	if strings.HasPrefix(info.Name, "windows") {
+		return sshProfileWindowsCompat
+	}
 	if info.UseLegacySunSSH {
 		return sshProfileLegacyDH
 	}
@@ -349,7 +356,41 @@ func personaSSHConfig(ctx ssh.Context, info env.Info) *gossh.ServerConfig {
 			gossh.KeyExchangeDHGEXSHA256,
 			gossh.KeyExchangeDH14SHA256,
 		}
+	case sshProfileWindowsCompat:
+		cfg.KeyExchanges = []string{
+			gossh.KeyExchangeMLKEM768X25519,
+			gossh.KeyExchangeCurve25519,
+			"curve25519-sha256@libssh.org",
+			gossh.KeyExchangeECDHP256,
+			gossh.KeyExchangeECDHP384,
+			gossh.KeyExchangeECDHP521,
+			gossh.KeyExchangeDH16SHA512,
+			gossh.KeyExchangeDH14SHA256,
+			gossh.KeyExchangeDHGEXSHA256,
+			gossh.InsecureKeyExchangeDHGEXSHA1,
+			gossh.InsecureKeyExchangeDH14SHA1,
+			gossh.InsecureKeyExchangeDH1SHA1,
+		}
+		cfg.Ciphers = []string{
+			gossh.CipherAES128GCM,
+			gossh.CipherAES256GCM,
+			gossh.CipherChaCha20Poly1305,
+			gossh.CipherAES128CTR,
+			gossh.CipherAES192CTR,
+			gossh.CipherAES256CTR,
+			gossh.InsecureCipherAES128CBC,
+			gossh.InsecureCipherTripleDESCBC,
+		}
+		cfg.MACs = []string{
+			gossh.HMACSHA256ETM,
+			gossh.HMACSHA512ETM,
+			gossh.HMACSHA256,
+			gossh.HMACSHA512,
+			gossh.HMACSHA1,
+			gossh.InsecureHMACSHA196,
+		}
 	case sshProfileModern:
+	default:
 	}
 	return cfg
 }

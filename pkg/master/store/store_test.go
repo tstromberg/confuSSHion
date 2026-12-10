@@ -889,6 +889,87 @@ func TestTouchSensorFromSession(t *testing.T) {
 	}
 }
 
+func TestTouchSensorFromRequests(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open master store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// Fresh HTTP request batch marks an HTTP-only sensor online on /hosts and OnlineSensorCount.
+	if err := st.TouchSensorFromRequests(ctx, &ingest.RequestBatch{
+		Sensor: "dvr-node",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 1, TS: now.Add(-time.Minute), Protocol: "http",
+				Env: "hisilicon-dvr", Hostname: "hi3520d", OS: "HiLinux (HiSilicon Hi3520D ARMv7 DVR)", Arch: "arm",
+			},
+		},
+	}, "198.51.100.77", now); err != nil {
+		t.Fatalf("touch fresh requests: %v", err)
+	}
+
+	// Stale backfill (> OnlineWindow) must not mark a sensor online.
+	if err := st.TouchSensorFromRequests(ctx, &ingest.RequestBatch{
+		Sensor: "stale-dvr",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 1, TS: now.Add(-2 * time.Hour), Protocol: "http",
+				Env: "netlink-gpon", Hostname: "netlink-ont", OS: "NetLink GPON", Arch: "mips",
+			},
+		},
+	}, "198.51.100.78", now); err != nil {
+		t.Fatalf("touch stale requests: %v", err)
+	}
+
+	// Explicit checkin for a rotated persona must not be overwritten by a delayed request batch for an older persona.
+	if err := st.RecordCheckin(ctx, &ingest.Checkin{
+		Sensor: "rotated-node", Env: "freebsd-amd64", Hostname: "bilbo", OS: "FreeBSD 15.1", Arch: "amd64",
+		PublicHost: "198.51.100.79", SSHPort: 22,
+	}, now); err != nil {
+		t.Fatalf("record explicit checkin: %v", err)
+	}
+	if err := st.TouchSensorFromRequests(ctx, &ingest.RequestBatch{
+		Sensor: "rotated-node",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 2, TS: now.Add(-30 * time.Second), Protocol: "http",
+				Env: "hisilicon-dvr", Hostname: "hi3520d", OS: "HiLinux", Arch: "arm",
+			},
+		},
+	}, "198.51.100.79", now); err != nil {
+		t.Fatalf("touch rotated requests: %v", err)
+	}
+
+	if got := st.OnlineSensorCount(ctx); got != 2 {
+		t.Fatalf("OnlineSensorCount = %d, want 2 (dvr-node + rotated-node)", got)
+	}
+	hosts, err := st.ListHoneypots(ctx)
+	if err != nil {
+		t.Fatalf("ListHoneypots: %v", err)
+	}
+	onlineByHost := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		onlineByHost[h.Hostname] = h.Online
+	}
+	if !onlineByHost["hi3520d"] {
+		t.Errorf("expected hi3520d to be online, got %+v", onlineByHost)
+	}
+	if !onlineByHost["bilbo"] {
+		t.Errorf("expected rotated explicit checkin bilbo to stay online, got %+v", onlineByHost)
+	}
+	if onlineByHost["netlink-ont"] {
+		t.Errorf("stale request backfill netlink-ont should not be online: %+v", onlineByHost)
+	}
+}
+
 func TestIngestAndAuditRequestRecordsNilBody(t *testing.T) {
 	ctx := t.Context()
 	st, err := Open(ctx, "")

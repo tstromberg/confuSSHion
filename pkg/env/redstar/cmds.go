@@ -152,6 +152,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/bin/httpd")
+	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	outbound := unixcmd.Outbound(e.OnOutbound)
 	reg(outbound, "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
 	reg(func(ctx context.Context, p *shell.Proc) int {
@@ -478,6 +479,7 @@ func cmdRpm(_ context.Context, p *shell.Proc) int {
 		"rs-firewall-3.0.1-2.RSS3.noarch",
 		"naenara-cert-3.0-2.RSS3.noarch",
 		"postgresql-server-8.4.13-1.RSS3.i686",
+		"docker-io-1.7.1-2.RSS3.i686",
 		"httpd-2.2.15-26.RSS3.i686",
 		"ntp-4.2.4p8-3.RSS3.i686",
 		"rsyslog-5.8.10-6.RSS3.i686",
@@ -536,10 +538,12 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 		"httpd":      e.mt.PIDs[0],
 		"metabase":   e.mb.PID,
 		"geoserver":  e.geo.PID,
+		"docker":     e.docker.PID,
 	}
 	if svc == "--status-all" {
 		for _, name := range []string{
-			"cps", "crond", "geoserver", "httpd", "intcheckd", "metabase", "ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd",
+			"cps", "crond", "docker", "geoserver", "httpd", "intcheckd", "metabase",
+			"ntpd", "opprc", "postgresql", "rsbav", "rsyslog", "scnprc", "sshd",
 		} {
 			p.Printf("%s (pid %d) is running...\n", name, pids[name])
 		}
@@ -557,6 +561,7 @@ func (e *Env) cmdService(_ context.Context, p *shell.Proc) int {
 func cmdChkconfig(_ context.Context, p *shell.Proc) int {
 	p.Printf("cps            \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"crond          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
+		"docker         \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"geoserver      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"httpd          \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
 		"intcheckd      \t0:off\t1:off\t2:on\t3:on\t4:on\t5:on\t6:off\n" +
@@ -613,7 +618,7 @@ func cmdIptables(_ context.Context, p *shell.Proc) int {
 			"-A INPUT -i lo -j ACCEPT\n" +
 			"-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n" +
 			"-A INPUT -s 10.76.0.0/16 -p tcp -m tcp --dport 22 -j ACCEPT\n" +
-			"-A INPUT -p tcp -m multiport --dports 80,443,5432,8000 -j ACCEPT\n")
+			"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,8000 -j ACCEPT\n")
 		return 0
 	}
 	p.Printf("Chain INPUT (policy DROP)\n" +
@@ -621,7 +626,7 @@ func cmdIptables(_ context.Context, p *shell.Proc) int {
 		"ACCEPT     all  --  0.0.0.0/0            0.0.0.0/0\n" +
 		"ACCEPT     all  --  0.0.0.0/0            0.0.0.0/0           state RELATED,ESTABLISHED\n" +
 		"ACCEPT     tcp  --  10.76.0.0/16         0.0.0.0/0           tcp dpt:22\n" +
-		"ACCEPT     tcp  --  0.0.0.0/0            0.0.0.0/0           multiport dports 80,443,5432,8000\n\n" +
+		"ACCEPT     tcp  --  0.0.0.0/0            0.0.0.0/0           multiport dports 80,443,2375,5432,8000\n\n" +
 		"Chain FORWARD (policy DROP)\n" +
 		"target     prot opt source               destination\n\n" +
 		"Chain OUTPUT (policy ACCEPT)\n" +
@@ -638,7 +643,7 @@ func cmdIptablesSave(_ context.Context, p *shell.Proc) int {
 		"-A INPUT -i lo -j ACCEPT\n"+
 		"-A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT\n"+
 		"-A INPUT -s 10.76.0.0/16 -p tcp -m tcp --dport 22 -j ACCEPT\n"+
-		"-A INPUT -p tcp -m multiport --dports 80,443,5432,8000 -j ACCEPT\nCOMMIT\n",
+		"-A INPUT -p tcp -m multiport --dports 80,443,2375,5432,8000 -j ACCEPT\nCOMMIT\n",
 		time.Now().In(pyongyangZone).Format("Mon Jan _2 15:04:05 2006"))
 	return 0
 }

@@ -119,6 +119,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 	ingested_at      INTEGER NOT NULL,
 	login_count      INTEGER NOT NULL DEFAULT 1,
 	interaction_hash TEXT NOT NULL DEFAULT '',
+	keystrokes_json  TEXT NOT NULL DEFAULT '',
+	humanoid_score   INTEGER NOT NULL DEFAULT 0,
+	humanoid_signals TEXT NOT NULL DEFAULT '',
 	UNIQUE(sensor, sid)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_sessions_start ON sessions(start_time DESC);
@@ -425,7 +428,9 @@ type Session struct {
 	SessionTitle       string
 	ExactHash          string
 	OpeningHash        string
+	Keystrokes         *ingest.KeystrokeStats
 	Badges             []string
+	HumanoidSignals    []string
 	Events             []ingest.Event
 	AuthAttempts       []ingest.AuthAttempt
 	SSHRequests        []ingest.SSHRequest
@@ -440,9 +445,11 @@ type Session struct {
 	CommandCount       int
 	ErrorCount         int
 	ComedyScore        int
+	HumanoidScore      int
 	PersonalityCount   int
 	Repeats            int // in a deduplicated listing, sessions this one stands for
 	IsNewSpecies       bool
+	IsHumanoid         bool
 }
 
 // SessionFilter narrows session listings for pivot pages and search.
@@ -464,6 +471,7 @@ type SessionFilter struct {
 	Offset          int
 	InterestingOnly bool
 	UniqueSpecies   bool
+	HumanoidOnly    bool
 	// Dedupe lists each interaction once per honeypot: the newest matching
 	// session, with Repeats counting all of them.
 	Dedupe bool
@@ -701,6 +709,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	if err := ensureSupersessionColumns(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	if err := ensureHumanoidColumns(ctx, db); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	if err := ensurePerformanceIndexes(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -716,6 +727,9 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 		return nil, errors.Join(err, st.Close())
 	}
 	if err := st.backfillInteractions(ctx); err != nil {
+		return nil, errors.Join(err, st.Close())
+	}
+	if err := st.backfillHumanoid(ctx); err != nil {
 		return nil, errors.Join(err, st.Close())
 	}
 	if err := st.dedupePersonalities(ctx); err != nil {
@@ -754,6 +768,7 @@ func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_sessions_host_env_start ON sessions(hostname, env, start_time DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_ingested ON sessions(ingested_at ASC, id ASC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_bot_env_score ON sessions(personality_hash, env, comedy_score DESC, start_time DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_humanoid ON sessions(humanoid_score DESC, start_time DESC) WHERE humanoid_score > 0`,
 	}
 	for _, ddl := range indexes {
 		if _, err := db.ExecContext(ctx, ddl); err != nil {

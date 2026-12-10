@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/luci"
@@ -74,6 +75,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	docker     *dockerapi.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -115,6 +117,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addDocker(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -131,9 +134,13 @@ func (*Env) LoginBanner(_ time.Time) string {
 	return "BusyBox v1.36.1 (2025-04-21 12:59:19 UTC) built-in shell (ash)\n\n" + openwrtBanner
 }
 
-// WebSites implements webapp.Host: uhttpd serving LuCI on port 80.
+// WebSites implements webapp.Host: uhttpd serving LuCI on port 80 and dockerd on 2375.
 func (e *Env) WebSites() []webapp.Site {
-	return []webapp.Site{{App: luci.App{Hostname: e.Config.Hostname}, Port: 80}}
+	sites := []webapp.Site{{App: luci.App{Hostname: e.Config.Hostname}, Port: 80}}
+	if e.docker != nil {
+		sites = append(sites, e.docker.Sites()...)
+	}
+	return sites
 }
 
 // Info implements env.Persona.

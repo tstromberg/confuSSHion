@@ -17,12 +17,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -115,6 +117,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	docker     *dockerapi.App
 	pg         *pgsql.Instance
 	Config     Config
 	MOTD       string
@@ -128,6 +131,7 @@ var (
 	_ env.TimeZoneProvider    = (*Env)(nil)
 	_ env.BashProvider        = (*Env)(nil)
 	_ pgsql.Host              = (*Env)(nil)
+	_ webapp.Host             = (*Env)(nil)
 )
 
 // New builds a NixOS 26.05 (Yarara) x86_64 persona modeled on minas-tirith.
@@ -240,6 +244,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	envInst.applyPersona(nodes)
+	envInst.addDocker(nodes)
 	envInst.addPostgres(nodes)
 	envInst.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)

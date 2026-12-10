@@ -3,7 +3,7 @@
 <section class="man">
   <h2>NAME</h2>
   <div>
-    <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
+    <div class="title-row"><h1><a href="/bot/{{$s.PersonalityHash}}">{{if $s.SessionTitle}}{{$s.SessionTitle}}{{else}}{{$s.PersonalityName}}{{end}}</a></h1>{{if $s.IsHumanoid}}<a class="humanoid-badge" href="/humans" title="{{humanoidTip $s.HumanoidScore $s.HumanoidSignals}}">humanoid {{$s.HumanoidScore}}%</a>{{end}}{{age $s.StartTime}}{{if $s.IsNewSpecies}}<span class="tag">new species</span>{{end}}</div>
     <p class="muted">
       {{if $s.SessionTitle}}<a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityName}}</a> · {{end}}
       <a href="/bot/{{$s.PersonalityHash}}">{{$s.PersonalityCount}} sighting{{if ne $s.PersonalityCount 1}}s{{end}}</a>
@@ -21,6 +21,17 @@
     {{if .Flags}}<p class="muted">Flags:</p><ul class="notes">{{range .Flags}}<li>{{.Label}}{{range .Evidence}} · <a href="#progress-evidence-{{.}}">event {{.}}</a>{{end}}</li>{{end}}</ul>{{end}}
     {{if .Unknown}}<p class="muted">Unconfirmed: {{join .Unknown ", "}}.</p>{{end}}
     {{if .Evidence}}<details class="fold" open><summary>Supporting events</summary><ul class="notes">{{range .Evidence}}<li id="progress-evidence-{{.Number}}">event {{.Number}}: <code>{{cleanLine .Input}}</code>{{if .Status}} <span class="muted">({{.Status}})</span>{{end}}</li>{{end}}</ul></details>{{end}}
+  </div>
+</section>
+{{end}}
+
+{{if $s.IsHumanoid}}
+<section class="man" id="humanoid">
+  <h2>HUMANOID</h2>
+  <div>
+    <p><b>{{$s.HumanoidScore}}%</b> likely human operator</p>
+    {{if $s.HumanoidSignals}}<p class="humanoid-signals">{{range $s.HumanoidSignals}}<span class="humanoid-chip">{{.}}</span>{{end}}</p>{{end}}
+    {{with $s.Keystrokes}}<p class="muted">{{.Keystrokes}} keystrokes ({{.SingleCharReads}}/{{.TotalReads}} single-char reads){{if gt .MedianIKIMS 0}} · median IKI {{.MedianIKIMS}}ms (CV {{.CVMilli}}‰){{end}}{{if gt .Backspaces 0}} · {{.Backspaces}} backspaces{{end}}{{if gt .EditResumes 0}} ({{.EditResumes}} mid-line fixes){{end}}{{if gt .ArrowKeys 0}} · {{.ArrowKeys}} arrows{{end}}{{if gt .TabKeys 0}} · {{.TabKeys}} tabs{{end}}{{if gt .MedianThinkMS 0}} · think {{.MedianThinkMS}}ms{{end}}</p>{{end}}
   </div>
 </section>
 {{end}}

@@ -143,6 +143,7 @@ func seedDemoData(ctx context.Context, st *store.Store) {
 				},
 			},
 		},
+		demoHumanBundle(now),
 	}
 	for i := range bundles {
 		if _, _, err := st.IngestSession(ctx, &bundles[i]); err != nil {
@@ -176,4 +177,56 @@ func seedDemoData(ctx context.Context, st *store.Store) {
 		}
 	}
 	log.Printf("Seeded %d demo bot incidents for local preview", len(bundles))
+}
+
+func demoHumanBundle(now time.Time) ingest.SessionBundle {
+	start := now.Add(12 * time.Minute)
+	return ingest.SessionBundle{
+		Sensor:        "demo-solaris",
+		SID:           "demo-human-01",
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		Arch:          "sparc64",
+		User:          "admin",
+		AuthMethod:    "password",
+		Password:      "hunter2",
+		ClientVersion: "SSH-2.0-OpenSSH_9.9",
+		RemoteAddr:    "198.51.100.77:58214",
+		RemoteIP:      "198.51.100.77",
+		LocalAddr:     "10.0.0.1:22",
+		StartTime:     start,
+		EndTime:       start.Add(48 * time.Second),
+		RXBytes:       78,
+		TXBytes:       612,
+		Keystrokes: &ingest.KeystrokeStats{
+			TotalReads:           52,
+			SingleCharReads:      51,
+			Keystrokes:           51,
+			Backspaces:           4,
+			EditResumes:          2,
+			BackspaceHesitations: 2,
+			ArrowKeys:            3,
+			TabKeys:              1,
+			IKISamples:           44,
+			MedianIKIMS:          195,
+			MeanIKIMS:            248,
+			StddevIKIMS:          142,
+			CVMilli:              572,
+			BurstPauses:          4,
+			ThinkSamples:         4,
+			MedianThinkMS:        3400,
+		},
+		SSHRequests: []ingest.SSHRequest{
+			{TS: start, Type: "pty-req", Value: "term=xterm-256color width=148 height=42"},
+			{TS: start.Add(16 * time.Second), Type: "window-change", Value: "width=162 height=46 pixel_width=0 pixel_height=0"},
+		},
+		Events: []ingest.Event{
+			{TS: start, Kind: "login", Output: "Oracle Corporation      SunOS 5.11      11.2    June 2014\n"},
+			{TS: start.Add(4 * time.Second), Kind: "cmd", Input: "sl", Output: "-bash: sl: command not found\n", ExitCode: 127},
+			{TS: start.Add(6 * time.Second), Kind: "cmd", Input: "ls", Output: "migration_notes.txt  solaris_backup\n"},
+			{TS: start.Add(14 * time.Second), Kind: "cmd", Input: "cat migration_notes.txt", Output: "SPARC T4-2 decommission scheduled Q2\n"},
+			{TS: start.Add(27 * time.Second), Kind: "cmd", Input: "uname -a", Output: "SunOS sparky-t4 5.11 11.2 sun4v sparc sun4v\n"},
+		},
+	}
 }

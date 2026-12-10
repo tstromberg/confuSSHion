@@ -133,6 +133,13 @@ func (e *Env) Info() env.Info {
 		SSHBanner:       e.SSHBanner,
 		MOTD:            e.MOTD,
 		UseLegacySunSSH: false,
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nOpenBSD/arm64 (%s) (ttyp0)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password:",
+			FailMessage:    "Login incorrect\r\n",
+			MaxAttempts:    3,
+		},
 	}
 }
 

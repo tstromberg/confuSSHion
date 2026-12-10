@@ -16,11 +16,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -73,6 +75,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	docker     *dockerapi.App
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -83,6 +86,7 @@ var (
 	_ env.Persona             = (*Env)(nil)
 	_ env.LoginBannerProvider = (*Env)(nil)
 	_ env.BashProvider        = (*Env)(nil)
+	_ webapp.Host             = (*Env)(nil)
 )
 
 // New builds a Debian GNU/Linux forky/sid x86_64 persona (gandalf).
@@ -175,6 +179,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addDocker(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {

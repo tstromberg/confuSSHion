@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
@@ -86,6 +87,7 @@ type Env struct {
 	next       *nextjs.App
 	kestra     *kestra.App
 	mt         *movabletype.App
+	docker     *dockerapi.App
 	pg         *pgsql.Instance
 	Config     Config
 	Users      []env.User
@@ -94,6 +96,7 @@ type Env struct {
 var (
 	_ env.Persona            = (*Env)(nil)
 	_ env.ShellRunner        = (*Env)(nil)
+	_ env.InputEchoer        = (*Env)(nil)
 	_ env.AccountProvisioner = (*Env)(nil)
 )
 
@@ -230,7 +233,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	if fl.UseXPApache {
 		pathParts = append(pathParts, xpApacheRoot+`\bin`, `C:\PHP`, `C:\cygwin\bin`)
 	} else {
-		pathParts = append(pathParts, fl.WinDir+`\System32\OpenSSH\`)
+		pathParts = append(pathParts, fl.WinDir+`\System32\OpenSSH\`, `C:\Program Files\Docker`)
 	}
 	if fl.GPU != nil {
 		pathParts = append(pathParts, `C:\Program Files\NVIDIA Corporation\NVSMI`)

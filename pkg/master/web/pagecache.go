@@ -99,6 +99,7 @@ func pageCacheTTL(path string) time.Duration {
 	case path == "/",
 		path == "/sessions",
 		path == "/bots",
+		path == "/humans",
 		path == "/hosts",
 		path == "/files",
 		path == "/canaries",

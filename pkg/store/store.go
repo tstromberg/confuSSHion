@@ -79,9 +79,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 	login_command  TEXT NOT NULL DEFAULT '',
 	start_time     INTEGER NOT NULL,
 	end_time       INTEGER NOT NULL DEFAULT 0,
-	llm_calls      INTEGER NOT NULL DEFAULT 0,
-	rx_bytes       INTEGER NOT NULL DEFAULT 0,
-	tx_bytes       INTEGER NOT NULL DEFAULT 0
+	llm_calls       INTEGER NOT NULL DEFAULT 0,
+	rx_bytes        INTEGER NOT NULL DEFAULT 0,
+	tx_bytes        INTEGER NOT NULL DEFAULT 0,
+	keystrokes_json TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS events (
@@ -251,6 +252,7 @@ type Session struct {
 	RemoteIP      string
 	LocalAddr     string
 	LoginCommand  string
+	Keystrokes    string
 	Events        []Event
 	RXBytes       int64
 	TXBytes       int64
@@ -404,6 +406,7 @@ func ensureSessionColumns(ctx context.Context, db *sql.DB) error {
 	}{
 		{"rx_bytes", `ALTER TABLE sessions ADD COLUMN rx_bytes INTEGER NOT NULL DEFAULT 0`},
 		{"tx_bytes", `ALTER TABLE sessions ADD COLUMN tx_bytes INTEGER NOT NULL DEFAULT 0`},
+		{"keystrokes_json", `ALTER TABLE sessions ADD COLUMN keystrokes_json TEXT NOT NULL DEFAULT ''`},
 	} {
 		if !cols[col.name] {
 			if _, err := db.ExecContext(ctx, col.ddl); err != nil {
@@ -453,8 +456,8 @@ func (s *Store) SaveSession(ctx context.Context, sess *Session) error {
 		INSERT INTO sessions (
 			sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 			public_key, client_version, remote_addr, remote_ip, local_addr,
-			login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes, keystrokes_json
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(sid) DO UPDATE SET
 			auth_user = excluded.auth_user,
 			auth_method = excluded.auth_method,
@@ -464,12 +467,13 @@ func (s *Store) SaveSession(ctx context.Context, sess *Session) error {
 			end_time = excluded.end_time,
 			llm_calls = excluded.llm_calls,
 			rx_bytes = excluded.rx_bytes,
-			tx_bytes = excluded.tx_bytes`,
+			tx_bytes = excluded.tx_bytes,
+			keystrokes_json = CASE WHEN excluded.keystrokes_json != '' THEN excluded.keystrokes_json ELSE sessions.keystrokes_json END`,
 		sess.SID, sess.Env, sess.Hostname, sess.OS, sess.Arch, sess.User,
 		sess.AuthUser, sess.AuthMethod, sess.Password, sess.PublicKey,
 		sess.ClientVersion, sess.RemoteAddr, sess.RemoteIP, sess.LocalAddr,
 		sess.LoginCommand, sess.StartTime.UTC().Unix(), endSec, sess.LLMCalls,
-		sess.RXBytes, sess.TXBytes,
+		sess.RXBytes, sess.TXBytes, sess.Keystrokes,
 	)
 	if err != nil {
 		return fmt.Errorf("save session %s: %w", sess.SID, err)
@@ -484,13 +488,13 @@ func (s *Store) GetSession(ctx context.Context, sid string) (*Session, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 		       public_key, client_version, remote_addr, remote_ip, local_addr,
-		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
+		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes, keystrokes_json
 		FROM sessions WHERE sid = ?`, sid).Scan(
 		&sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch, &sess.User,
 		&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
 		&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
 		&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
-		&sess.RXBytes, &sess.TXBytes,
+		&sess.RXBytes, &sess.TXBytes, &sess.Keystrokes,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get session %s: %w", sid, err)
@@ -515,7 +519,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]*Session, error)
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT sid, env, hostname, os, arch, user, auth_user, auth_method, password,
 		       public_key, client_version, remote_addr, remote_ip, local_addr,
-		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
+		       login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes, keystrokes_json
 		FROM sessions ORDER BY start_time DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)
@@ -531,7 +535,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]*Session, error)
 			&sess.AuthUser, &sess.AuthMethod, &sess.Password, &sess.PublicKey,
 			&sess.ClientVersion, &sess.RemoteAddr, &sess.RemoteIP, &sess.LocalAddr,
 			&sess.LoginCommand, &startSec, &endSec, &sess.LLMCalls,
-			&sess.RXBytes, &sess.TXBytes,
+			&sess.RXBytes, &sess.TXBytes, &sess.Keystrokes,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)

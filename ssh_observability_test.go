@@ -1298,3 +1298,121 @@ func TestDropbearLegacySSHConfigAndHandshake(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsSSHLooseCryptoAndBannerCapture(t *testing.T) {
+	builders := []struct {
+		name string
+		fn   func() (*windows11.Env, error)
+	}{
+		{"windows11", func() (*windows11.Env, error) { return windows11.New(nil, windows11.Config{}) }},
+		{"windows-xp", func() (*windows11.Env, error) { return windows11.NewXP(nil, windows11.Config{}) }},
+		{"windows-server-2022", func() (*windows11.Env, error) { return windows11.NewServer2022(nil, windows11.Config{}) }},
+		{"windows-server-2025", func() (*windows11.Env, error) { return windows11.NewServer2025(nil, windows11.Config{}) }},
+		{"windows-311", func() (*windows11.Env, error) { return windows11.NewWin311(nil, windows11.Config{}) }},
+		{"windows-95", func() (*windows11.Env, error) { return windows11.NewWin95(nil, windows11.Config{}) }},
+		{"windows-nt-351", func() (*windows11.Env, error) { return windows11.NewNT351(nil, windows11.Config{}) }},
+		{"windows-nt-40", func() (*windows11.Env, error) { return windows11.NewNT40(nil, windows11.Config{}) }},
+	}
+	for _, tc := range builders {
+		wEnv, err := tc.fn()
+		if err != nil {
+			t.Fatalf("init %s: %v", tc.name, err)
+		}
+		info := wEnv.Info()
+		if got := sshProfileFor(info); got != sshProfileWindowsCompat {
+			t.Errorf("%s: sshProfileFor = %v, want sshProfileWindowsCompat", tc.name, got)
+		}
+		if useLegacyHostKeys(info) {
+			t.Errorf("%s: useLegacyHostKeys = true, want false", tc.name)
+		}
+		if !info.SupportsTelnet() {
+			t.Errorf("%s: expected SupportsTelnet() = true", tc.name)
+		}
+	}
+
+	// Verify both modern (Ed25519 + Curve25519 + AES-GCM) and legacy (ssh-rsa + DH14-SHA1 + AES-CBC)
+	// SSH clients succeed against a vintage Windows flavor AND each handshake records an SSH BANNER event.
+	w311, err := windows11.NewWin311(nil, windows11.Config{})
+	if err != nil {
+		t.Fatalf("NewWin311: %v", err)
+	}
+	tmpDir := t.TempDir()
+	st, err := store.Open(t.Context(), filepath.Join(tmpDir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cErr := st.Close(); cErr != nil {
+			t.Errorf("close store: %v", cErr)
+		}
+	})
+
+	var reqHookCalls atomic.Int32
+	deck := holodeck.New(holodeck.Config{
+		Store:        st,
+		Env:          w311,
+		AuthBehavior: holodeck.AuthFirst,
+		OnRequest:    func() { reqHookCalls.Add(1) },
+		NodeConfig:   personality.NodeConfig{OS: "windows-311"},
+	})
+	origHostKey := *hostKeyFlag
+	*hostKeyFlag = filepath.Join(tmpDir, "ssh_host_rsa_key")
+	t.Cleanup(func() { *hostKeyFlag = origHostKey })
+
+	srv, err := buildSSHServer(deck, w311)
+	if err != nil {
+		t.Fatalf("buildSSHServer: %v", err)
+	}
+	ln := newPipeListener()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed at cleanup
+	t.Cleanup(func() { closeQuietly(srv) })
+
+	modernClient, err := ln.dialSSH(&gossh.ClientConfig{
+		User:              "Administrator",
+		Auth:              []gossh.AuthMethod{gossh.Password("pass123")},
+		HostKeyAlgorithms: []string{gossh.KeyAlgoED25519},
+		Config: gossh.Config{
+			KeyExchanges: []string{gossh.KeyExchangeCurve25519},
+			Ciphers:      []string{gossh.CipherAES128GCM},
+		},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+	})
+	if err != nil {
+		t.Fatalf("modern client handshake against windows-311 failed: %v", err)
+	}
+	if err := modernClient.Close(); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close modern client: %v", err)
+	}
+
+	legacyClient, err := ln.dialSSH(&gossh.ClientConfig{
+		User:              "Administrator",
+		Auth:              []gossh.AuthMethod{gossh.Password("pass123")},
+		HostKeyAlgorithms: []string{gossh.KeyAlgoRSA},
+		Config: gossh.Config{
+			KeyExchanges: []string{gossh.InsecureKeyExchangeDH14SHA1},
+			Ciphers:      []string{gossh.InsecureCipherAES128CBC},
+			MACs:         []string{gossh.HMACSHA1},
+		},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(),
+	})
+	if err != nil {
+		t.Fatalf("legacy client handshake against windows-311 failed: %v", err)
+	}
+	if err := legacyClient.Close(); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close legacy client: %v", err)
+	}
+
+	recs, err := st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil {
+		t.Fatalf("ListUnsyncedRequestRecords: %v", err)
+	}
+	if len(recs) < 2 {
+		t.Fatalf("expected >= 2 recorded SSH banner events, got %d: %+v", len(recs), recs)
+	}
+	if recs[0].Protocol != "ssh" || recs[0].Method != "BANNER" || recs[0].Target != w311.Info().SSHBanner {
+		t.Errorf("unexpected banner record: %+v", recs[0])
+	}
+	if reqHookCalls.Load() < 2 {
+		t.Errorf("expected OnRequest hook called >= 2 times, got %d", reqHookCalls.Load())
+	}
+}

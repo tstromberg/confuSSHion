@@ -171,6 +171,22 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .online-badge::before {
   content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
 }
+.humanoid-badge {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-weight: 700; line-height: 16px; padding: 0 5px;
+  border: 1px solid #6d28d9; background: #f5f3ff; color: #5b21b6;
+  text-transform: lowercase; text-decoration: none;
+}
+.humanoid-badge::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: #6d28d9;
+}
+a.humanoid-badge:hover { background: #6d28d9; color: #fff; }
+a.humanoid-badge:hover::before { background: #fff; }
+.humanoid-signals { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 0; }
+.humanoid-chip {
+  display: inline-block; font-size: 11px; line-height: 16px; padding: 0 6px;
+  border: 1px solid #c4b5fd; background: #f5f3ff; color: #5b21b6;
+}
 .card-connect {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   margin-top: 8px; font-size: 12px;
@@ -1062,18 +1078,40 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
   color: var(--lv-fg);
-  text-decoration: none;
+  text-shadow: inherit;
+  cursor: pointer;
 }
-.lv-ip:hover { text-decoration: underline; color: var(--lv-bright); }
+.lv-ip:hover,
+.lv-ip.is-scoped { text-decoration: underline; color: var(--lv-bright); }
+.lv-ip-none { cursor: default; color: var(--lv-dim); }
+.lv-ip-none:hover { text-decoration: none; color: var(--lv-dim); }
+
 .lv-host {
   flex: none;
   width: 14ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
   color: var(--lv-dim);
+  text-shadow: inherit;
+  cursor: pointer;
 }
+.lv-host:hover,
+.lv-host.is-scoped { text-decoration: underline; color: var(--lv-bright); }
+.lv-host-none { cursor: default; }
+.lv-host-none:hover { text-decoration: none; color: var(--lv-dim); }
+
 .lv-msg {
   flex: 1;
   min-width: 0;
@@ -1085,7 +1123,78 @@ a.card:hover .card-name > b, .card-link:hover .card-name > b { text-decoration: 
 .lv-row.lv-alert .lv-msg { color: var(--lv-bright); }
 .lv-row.lv-kind-reject .lv-msg { opacity: 0.78; }
 .lv-row.lv-kind-sys .lv-msg { color: var(--lv-dim); font-style: italic; }
-a.lv-msg:hover { text-decoration: underline; color: var(--lv-bright); }
+
+.lv-examine {
+  flex: none;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--lv-rule);
+  border-radius: 2px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--lv-dim);
+  text-decoration: none;
+  text-shadow: none;
+  white-space: nowrap;
+}
+.lv-row:hover .lv-examine { border-color: var(--lv-fg); color: var(--lv-bright); }
+.lv-examine:hover { background: var(--lv-fg); color: var(--lv-bg); border-color: var(--lv-fg); }
+
+/* Active IP / hostname scope strip */
+.live-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: var(--lv-status-bg);
+  border-bottom: 1px solid var(--lv-rule);
+  border-radius: 10px 10px 0 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  color: var(--lv-fg);
+}
+.live-scope[hidden] { display: none; }
+.live-stage[data-live-theme="openlook"] .live-scope {
+  border-radius: 0;
+  border-bottom: 1px solid #8a9099;
+}
+.live-scope:not([hidden]) + .live-glass { border-radius: 0; }
+.lv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--lv-dim);
+  border-radius: 2px;
+  color: var(--lv-bright);
+}
+.lv-chip a { color: var(--lv-accent); text-decoration: none; font-size: 11px; }
+.lv-chip a:hover { text-decoration: underline; }
+.lv-chip button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lv-dim);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.lv-chip button:hover { color: var(--lv-bright); }
+.lv-scope-clear {
+  margin-left: auto;
+  appearance: none;
+  border: 1px solid var(--lv-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--lv-dim);
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 7px;
+  cursor: pointer;
+}
+.lv-scope-clear:hover { color: var(--lv-bright); border-color: var(--lv-fg); }
 
 .live-jump {
   position: absolute;

@@ -796,6 +796,16 @@ func (s *cmdSession) cmdSCQC(args []string, stdout, stderr io.Writer) int {
 			s.env.flavor.SSHServiceName, s.env.flavor.WinDir, s.env.flavor.SSHProcName, s.env.flavor.SSHServiceDisplay)
 		return 0
 	}
+	if s.env.docker != nil && strings.EqualFold(name, "docker") {
+		wprintf(stdout, "[SC] QueryServiceConfig SUCCESS\r\n\r\n"+
+			"SERVICE_NAME: docker\r\n"+
+			"        TYPE               : 10  WIN32_OWN_PROCESS\r\n"+
+			"        START_TYPE         : 2   AUTO_START\r\n"+
+			"        BINARY_PATH_NAME   : %s\r\n"+
+			"        DISPLAY_NAME       : Docker Engine\r\n",
+			s.env.docker.Args)
+		return 0
+	}
 	wprint(stderr, "[SC] OpenService FAILED 1060:\r\n\r\nThe specified service does not exist as an installed service.\r\n")
 	return 1060
 }

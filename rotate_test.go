@@ -401,7 +401,7 @@ func TestWorkstationStartupAliases(t *testing.T) {
 		name, alias string
 		telnet      bool
 	}{
-		{"macos", "osx", false},
+		{"macos", "osx", true},
 		{"rhapsody", "rhapsodyos", true},
 		{"nextstep", "nextstep33", true},
 		{"irix", "sgi", true},
@@ -409,7 +409,7 @@ func TestWorkstationStartupAliases(t *testing.T) {
 		{"raspios", "raspberry-pi-os", true},
 		{"dragonflybsd", "dfly", true},
 		{"hurd", "gnu-hurd", true},
-		{"wolfi", "chainguard", false},
+		{"wolfi", "chainguard", true},
 		{"endeavouros", "galadriel", true},
 		{"nixos", "minas-tirith", true},
 		{"debian-amd64", "gandalf", true},

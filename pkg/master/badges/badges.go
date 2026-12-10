@@ -9,8 +9,13 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/atomdrift"
+	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
+
+// BadgeHumanoid is awarded to interactive sessions exhibiting human typing
+// cadence, self-corrections, or terminal idiosyncrasies.
+const BadgeHumanoid = "HUMANOID"
 
 // Assessment is the deterministic roast & badge analysis for one session.
 type Assessment struct {
@@ -21,8 +26,11 @@ type Assessment struct {
 	FallbackDignity   string
 	Badges            []string
 	MissingCommands   []string
+	HumanoidSignals   []string
 	ErrorCount        int
 	ComedyScore       int
+	HumanoidScore     int
+	IsHumanoid        bool
 }
 
 var (
@@ -129,20 +137,17 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 		addBadge("CHMOD-A-404")
 	}
 
-	hostileSamples := 0
-	writtenSamples := 0
-	for i := range bundle.Samples {
-		sm := bundle.Samples[i]
-		if sm.Op == "" || sm.Op == "write" {
-			writtenSamples++
-		}
-		v := atomdrift.ParseVerdict(sm.Verdict)
-		if v != nil && v.IsNotable() {
-			hostileSamples++
-		}
-	}
+	hostileSamples, writtenSamples := countSamples(bundle.Samples)
 	if hostileSamples > 0 || writtenSamples > 0 {
 		addBadge("LOOT-DONOR")
+	}
+
+	humanRes := humanoid.Evaluate(bundle)
+	res.HumanoidScore = humanRes.Score
+	res.HumanoidSignals = humanRes.Signals
+	res.IsHumanoid = humanRes.IsHumanoid
+	if humanRes.IsHumanoid {
+		addBadge(BadgeHumanoid)
 	}
 
 	res.Badges = sortedKeys(badgeSet)
@@ -203,6 +208,8 @@ func BadgeLabel(badge string) string {
 		return "OS-Adaptive"
 	case "OS-SNOB":
 		return "Linux-Only"
+	case BadgeHumanoid:
+		return "Humanoid"
 	default:
 		return badge
 	}
@@ -239,6 +246,8 @@ func BadgeDescription(badge string) string {
 		return "Switched playbooks depending on which OS persona it landed on"
 	case "OS-SNOB":
 		return "Ran commands on Linux but bailed out on non-Linux OSes"
+	case BadgeHumanoid:
+		return "Exhibited human typing rhythm, self-corrections, or interactive terminal idiosyncrasies"
 	default:
 		return badge
 	}
@@ -273,6 +282,12 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 		res.FallbackArchetype = "Drive-By Checker"
 		res.FallbackRoast = "Broke in, realized it had no plan, and fled without typing a single command."
 		res.FallbackDignity = "0/10 — forgot why it knocked"
+	case has(BadgeHumanoid):
+		res.FallbackName = "The Wandering Humanoid"
+		res.FallbackLatin = "Homo sapiens curiosus"
+		res.FallbackArchetype = "Human Explorer"
+		res.FallbackRoast = "Typed commands by hand, backspaces and all, like a real carbon-based lifeform."
+		res.FallbackDignity = "6/10 — actual opposable thumbs"
 	case has("CISCO-LOST-IN-UNIX"):
 		res.FallbackName = "The Lost Router Goblin"
 		res.FallbackLatin = "Telnetus misplacedus"
@@ -310,6 +325,20 @@ func fillFallbackRoast(authMethod, allIn string, res *Assessment, cmdCount int) 
 		res.FallbackRoast = fmt.Sprintf("Dropped a %d-command script straight into an open shell and left.", cmdCount)
 		res.FallbackDignity = "3/10 — mildly embarrassing"
 	}
+}
+
+func countSamples(samples []ingest.Sample) (hostile, written int) {
+	for i := range samples {
+		sm := samples[i]
+		if sm.Op == "" || sm.Op == "write" {
+			written++
+		}
+		v := atomdrift.ParseVerdict(sm.Verdict)
+		if v != nil && v.IsNotable() {
+			hostile++
+		}
+	}
+	return hostile, written
 }
 
 func countSQLErrors(output string) int {

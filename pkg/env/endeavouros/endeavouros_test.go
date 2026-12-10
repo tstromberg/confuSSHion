@@ -257,3 +257,29 @@ func TestGaladrielAuditCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestEndeavourOSDocker(t *testing.T) {
+	e, err := endeavouros.New(nil, endeavouros.Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Docker() == nil || len(e.WebSites()) != 1 || e.WebSites()[0].Port != 2375 {
+		t.Fatalf("unexpected Docker setup: docker=%v sites=%+v", e.Docker(), e.WebSites())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"docker ps", "embed-worker"},
+		{"docker info", "Runtimes: io.containerd.runc.v2 nvidia runc"},
+		{"curl -s http://127.0.0.1:2375/version", `"Version":"28.5.1"`},
+		{"ss -tlnp", "0.0.0.0:2375"},
+		{"netstat -tlnp", "dockerd"},
+		{"ps aux", "/usr/bin/dockerd"},
+		{"pacman -Q docker nvidia-container-toolkit", "docker 1:28.5.1-1"},
+		{"ip addr", "docker0"},
+		{"systemctl status docker.service", "Docker Application Container Engine"},
+	} {
+		out, errOut, code := runAs(t, e, "root", tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+}

@@ -107,6 +107,7 @@ type Install struct {
 	Args           string // dockerd's command line, as ps shows it, opening the TCP port
 	ExecStart      string // the packaged docker.service's ExecStart command
 	StorageDriver  string // defaults to "overlay2" on Linux, "windowsfilter" on Windows
+	LogDriver      string // defaults to "json-file"
 	CgroupDriver   string // defaults to "systemd" on Linux, "" on Windows
 	CgroupVersion  string // defaults to "2" on Linux, "" on Windows
 	Isolation      string // "" on Linux, "process" or "hyperv" on Windows
@@ -154,6 +155,8 @@ func (a *App) storageDriver() string {
 	}
 	return "overlay2"
 }
+
+func (a *App) logDriver() string { return cmp.Or(a.LogDriver, "json-file") }
 
 func (a *App) cgroupDriver() string {
 	if a.isWindows() {

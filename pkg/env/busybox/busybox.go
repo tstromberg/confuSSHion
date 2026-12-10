@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Process describes one static background daemon shown by BusyBox ps, top,
@@ -74,6 +75,7 @@ type Config struct {
 	TopCPUSummary     string
 	Applets           []string
 	Processes         []Process
+	Sites             []webapp.Site
 	ShellPPID         int // PPID shown for the interactive shell in ps/top
 	SSHPID            int // optional PPID override for SSH sessions (when SSH_CLIENT/SSH_CONNECTION is set)
 	Load              [3]float64
@@ -153,6 +155,8 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		WgetUA:      wgetUA,
 		CurlUA:      curlUA,
 		BusyBoxWget: true,
+		Sites:       cfg.Sites,
+		LocalHosts:  []string{cfg.Hostname, cfg.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")

@@ -2,6 +2,7 @@ package debianamd64
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -149,6 +150,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Shared transfer, networking & outbound commands.
 	listeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 1276},
+		{Command: "dockerd", User: "root", Proto: "TCP", Addr: "*:2375", Port: 2375, PID: dockerdPID},
 		{Command: "zrepl", User: "root", Proto: "TCP", Addr: "127.0.0.1:9811", Port: 9811, PID: 8350},
 		{Command: "alloy", User: "root", Proto: "TCP", Addr: "127.0.0.1:12346", Port: 12346, PID: 18494},
 		{Command: "smartctl_export", User: "root", Proto: "TCP", Addr: "*:9633", Port: 9633, PID: 17967},
@@ -158,10 +160,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",
-		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
+		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.docker.Command(), "/usr/bin/docker")
 	reg(e.cmdSSH, "/usr/bin/ssh")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/sftp", "/usr/bin/telnet", "/usr/bin/nc")
 
@@ -236,6 +239,16 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 8350, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", Cmd: "zrepl", Args: "/usr/sbin/zrepl daemon", VSZKB: 1298420, RSSKB: 64820, CPU: up / 750, Start: boot.Add(8 * time.Second)},
 		{PID: 17967, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", Cmd: "smartctl_export", Args: "/usr/local/bin/smartctl_exporter --web.listen-address=:9633", VSZKB: 1244800, RSSKB: 28410, CPU: up / 6000, Start: boot.Add(11 * time.Second)},
 		{PID: 18494, PPID: 1, User: "root", TTY: "?", Stat: "Ssl", Cmd: "alloy", Args: "/usr/bin/alloy run --server.http.listen-addr=127.0.0.1:12346 /etc/alloy/config.alloy", VSZKB: 2148200, RSSKB: 182440, CPU: up / 350, Start: boot.Add(14 * time.Second)},
+	}
+	if e.docker != nil {
+		daemons := e.docker.Daemons()
+		for i := range daemons {
+			d := &daemons[i]
+			procs = append(procs, unixcmd.Proc{
+				PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: "Ssl",
+				Cmd: d.Comm, Args: d.Args, VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: d.CPU, Start: d.Started,
+			})
+		}
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		procs = append(procs, unixcmd.Proc{
@@ -592,10 +605,12 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 	case strings.HasPrefix(sub, "r"):
 		p.Printf("default via %s dev enp8s0 onlink \n", e.Config.Gateway)
 		p.Printf("10.9.8.0/24 dev enp8s0 proto kernel scope link src %s \n", e.Config.IPv4)
+		p.Printf("172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 \n")
 	case brief:
 		p.Printf("lo               UNKNOWN        127.0.0.1/8 ::1/128 \n")
 		p.Printf("enp3s0           DOWN           \n")
 		p.Printf("enp8s0           UP             %s/24 %s \n", e.Config.IPv4, defaultIPv6)
+		p.Printf("docker0          UP             172.17.0.1/16 \n")
 	default:
 		p.Printf(`1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
     link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
@@ -612,6 +627,10 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
     inet %s/24 brd 10.9.8.255 scope global enp8s0
        valid_lft forever preferred_lft forever
     inet6 %s scope link 
+       valid_lft forever preferred_lft forever
+4: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
+    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
        valid_lft forever preferred_lft forever
 `, enp3s0MAC, defaultMAC, e.Config.IPv4, defaultIPv6)
 	}
@@ -635,6 +654,8 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q           Local Address:Port  Peer Address:PortProcess\n")
 	p.Printf("udp   UNCONN 0      0               %14s:68         0.0.0.0:*   %s\n", e.Config.IPv4, procCol(`users:(("dhcpcd",pid=1487,fd=4))`))
 	p.Printf("tcp   LISTEN 0      128                    0.0.0.0:22         0.0.0.0:*   %s\n", procCol(`users:(("sshd",pid=1276,fd=6))`))
+	dockerProc := fmt.Sprintf(`users:(("dockerd",pid=%d,fd=5))`, dockerdPID)
+	p.Printf("tcp   LISTEN 0      4096                   0.0.0.0:2375       0.0.0.0:*   %s\n", procCol(dockerProc))
 	p.Printf("tcp   LISTEN 0      4096                 127.0.0.1:12346      0.0.0.0:*   %s\n", procCol(`users:(("alloy",pid=18494,fd=4))`))
 	p.Printf("tcp   LISTEN 0      4096                 127.0.0.1:9811       0.0.0.0:*   %s\n", procCol(`users:(("zrepl",pid=8350,fd=6))`))
 	p.Printf("tcp   LISTEN 0      128                       [::]:22            [::]:*   %s\n", procCol(`users:(("sshd",pid=1276,fd=7))`))
@@ -856,10 +877,15 @@ var installedPackages = []dpkgPkg{
 	{"base-files", "14.2", "amd64", "Debian base system miscellaneous files", false},
 	{"bash", "5.3-4+b1", "amd64", "GNU Bourne Again SHell", false},
 	{"clang", "1:21.1.8-74", "amd64", "C, C++ and Objective-C compiler (LLVM based)", false},
+	{"containerd.io", "1.7.28-1~debian.14~forky", "amd64", "An open and reliable container runtime", false},
 	{"coreutils", "9.12-0.3", "amd64", "GNU core utilities", false},
 	{"curl", "8.23.0-2", "amd64", "command line tool for transferring data with URL syntax", false},
 	{"dmidecode", "3.7-1", "amd64", "SMBIOS/DMI table decoder", false},
 	{"doas", "6.8.2-1+b1", "amd64", "minimal replacement for sudo (transitional package)", false},
+	{"docker-buildx-plugin", "0.27.0-1~debian.14~forky", "amd64", "Docker Buildx cli plugin.", false},
+	{"docker-ce", "5:28.5.1-1~debian.14~forky", "amd64", "Docker: the open-source application container engine", false},
+	{"docker-ce-cli", "5:28.5.1-1~debian.14~forky", "amd64", "Docker CLI: the open-source application container engine", false},
+	{"docker-compose-plugin", "2.39.2-1~debian.14~forky", "amd64", "Docker Compose (V2) plugin for the Docker CLI.", false},
 	{"dpkg", "1.23.12", "amd64", "Debian package management system", false},
 	{"gcc", "4:16.2.0-1", "amd64", "GNU C compiler", false},
 	{"git", "1:2.53.0-1", "amd64", "fast, scalable, distributed revision control system", false},

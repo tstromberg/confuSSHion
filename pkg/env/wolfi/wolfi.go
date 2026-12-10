@@ -13,11 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -58,11 +60,15 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	docker     *dockerapi.App
 	Config     Config
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona = (*Env)(nil)
+	_ webapp.Host = (*Env)(nil)
+)
 
 // New builds a Wolfi persona over baseNodes, which may be nil.
 func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
@@ -81,6 +87,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addDocker(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
@@ -101,6 +108,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "x86_64",
 		SSHBanner:     DefaultSSHBanner,
 		// Wolfi ships no /etc/motd, and sshd finds no lastlog to report.
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nWolfi Linux (%s)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+			MaxAttempts:    3,
+		},
 	}
 }
 
@@ -440,8 +454,42 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
+			{Port: 2375, UID: 0},
 		},
 		Procs: []linuxfs.ProcEntry{
+			{
+				PID: containerdPID, PPID: 1, Comm: "containerd",
+				Cmdline: "/usr/bin/containerd\x00",
+				Exe:     "/usr/bin/containerd",
+				Cgroup:  "0::/",
+				State:   "S (sleeping)",
+				VMSize:  1421680, VMRSS: 58240,
+			},
+			{
+				PID: dockerdPID, PPID: 1, Comm: "dockerd",
+				Cmdline: "/usr/bin/dockerd\x00--host=unix:///run/docker.sock\x00--host=tcp://0.0.0.0:2375\x00" +
+					"--tls=false\x00--containerd=/run/containerd/containerd.sock\x00",
+				Exe:    "/usr/bin/dockerd",
+				Cgroup: "0::/",
+				State:  "S (sleeping)",
+				VMSize: 1842200, VMRSS: 98420,
+			},
+			{
+				PID: dockerShimPID, PPID: 1, Comm: "containerd-shim",
+				Cmdline: "/usr/bin/containerd-shim-runc-v2\x00-namespace\x00moby\x00",
+				Exe:     "/usr/bin/containerd-shim-runc-v2",
+				Cgroup:  "0::/",
+				State:   "S (sleeping)",
+				VMSize:  1238480, VMRSS: 13120,
+			},
+			{
+				PID: dockerAppPID, PPID: dockerShimPID, Comm: "buildkitd",
+				Cmdline: "buildkitd\x00--addr\x00unix:///run/buildkit/buildkitd.sock\x00",
+				Exe:     "/usr/bin/buildkitd",
+				Cgroup:  "0::/",
+				State:   "S (sleeping)",
+				VMSize:  1412800, VMRSS: 48240,
+			},
 			{
 				PID: sshdMonitorPID, PPID: 1, Comm: "sshd-session",
 				Cmdline: "sshd-session: root [priv]\x00",

@@ -326,6 +326,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time, mips
 			{Port: 22, UID: 0},
 			{Port: 53, UID: 453},
 			{Port: 80, UID: 0},
+			{Port: 2375, UID: 0},
 		},
 		BlockDevices: []linuxfs.BlockDevice{
 			{Name: "mtdblock0", Size: 1024, Rotational: 0},

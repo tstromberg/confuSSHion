@@ -90,6 +90,7 @@ func TestLivePageAndAllProtocolSSE(t *testing.T) {
 	for _, want := range []string{
 		`href="/live" aria-current="page"`,
 		`id="live-stage"`,
+		`id="live-scope"`,
 		`id="live-scanner"`,
 		`id="live-fullscreen"`,
 		`data-live-style="vt220-amber"`,
@@ -170,6 +171,11 @@ backfillLoop:
 		}
 		return false
 	}
+	for _, ev := range seenBackfill {
+		if ev.TS.Year() < 2025 {
+			t.Errorf("backfill event has bogus timestamp %v (expected Unix seconds vs nanos match): %+v", ev.TS, ev)
+		}
+	}
 	for _, want := range []string{"/phpinfo.php", "/v1.41/containers/json", "admin:1234", "SELECT version();"} {
 		if !hasSummary(want) {
 			t.Errorf("SSE backfill missing %q (seen %+v)", want, seenBackfill)
@@ -220,6 +226,96 @@ backfillLoop:
 
 	cancelSSE()
 	<-sseDone
+}
+
+func TestLiveRequestMarksHostOnline(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() }) //nolint:errcheck // test cleanup
+
+	srv, err := New(Config{Store: st, AllowUnauthIngest: true})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	h := srv.Handler()
+
+	body, err := json.Marshal(ingest.RequestBatch{
+		Sensor: "s-dvr",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 100, TS: time.Now().UTC(), Protocol: "http", Env: "hisilicon-dvr", Hostname: "hi3520d",
+				OS: "HiLinux (HiSilicon Hi3520D ARMv7 DVR)", Arch: "arm", RemoteIP: "203.0.113.45", Port: 80,
+				Method: "GET", Target: "/language/Swedish%7C%7Cecho%201", Status: 200,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal request batch: %v", err)
+	}
+	r := httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/v1/ingest/requests", bytes.NewReader(body)))
+	if r.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/v1/ingest/requests => %d: %s", r.Code, r.Body.String())
+	}
+
+	if n := st.OnlineSensorCount(ctx); n != 1 {
+		t.Errorf("OnlineSensorCount = %d, want 1", n)
+	}
+	hostsRec := httptest.NewRecorder()
+	h.ServeHTTP(hostsRec, httptest.NewRequest(http.MethodGet, "/hosts?online=1", http.NoBody))
+	if hostsRec.Code != http.StatusOK || !strings.Contains(hostsRec.Body.String(), "hi3520d") {
+		t.Errorf("GET /hosts?online=1 should include active hi3520d sensor (code=%d)", hostsRec.Code)
+	}
+}
+
+func TestLiveSSHBannerBackfillAndBroadcast(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() }) //nolint:errcheck // test cleanup
+
+	srv, err := New(Config{Store: st, AllowUnauthIngest: true})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	h := srv.Handler()
+
+	body, err := json.Marshal(ingest.RequestBatch{
+		Sensor: "s-win",
+		Records: []ingest.RequestRecord{
+			{
+				LocalID: 1, TS: time.Now().UTC(), Protocol: "ssh", Env: "windows11", Hostname: "WORKSTATION-01",
+				OS: "Windows 11 Pro", Arch: "amd64", RemoteIP: "203.0.113.88", Port: 22,
+				Method: "BANNER", Target: "SSH-2.0-OpenSSH_for_Windows_9.5", Disposition: "banner-sent",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal banner batch: %v", err)
+	}
+	r := httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest(http.MethodPost, "/api/v1/ingest/requests", bytes.NewReader(body)))
+	if r.Code != http.StatusAccepted {
+		t.Fatalf("POST /api/v1/ingest/requests => %d: %s", r.Code, r.Body.String())
+	}
+
+	evts, err := st.RecentLiveEvents(ctx, 20)
+	if err != nil {
+		t.Fatalf("RecentLiveEvents: %v", err)
+	}
+	if len(evts) != 1 {
+		t.Fatalf("expected 1 live event, got %d: %+v", len(evts), evts)
+	}
+	ev := evts[0]
+	if ev.Kind != "conn" || ev.Proto != "SSH" || ev.Host != "WORKSTATION-01" ||
+		!strings.Contains(ev.Summary, ":22 BANNER -> SSH-2.0-OpenSSH_for_Windows_9.5") {
+		t.Errorf("unexpected SSH banner LiveEvent: %+v", ev)
+	}
 }
 
 type pipeSSEWriter struct {

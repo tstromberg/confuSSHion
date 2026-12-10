@@ -1,0 +1,34 @@
+{{define "content"}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>humans</b> — organic interactions caught by typing cadence, typo fixes, and terminal quirks.</p>
+</section>
+
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <p class="synopsis"><b>humans</b> [
+    <a href="/humans?sort=newest" {{if eq .Sort "newest"}}aria-current="true"{{end}}>newest</a>
+    <a href="/humans?sort=human" {{if eq .Sort "human"}}aria-current="true"{{end}}>most human</a>
+    <a href="/humans?sort=longest" {{if eq .Sort "longest"}}aria-current="true"{{end}}>longest</a>
+    ]</p>
+</section>
+
+{{if .Humans}}
+<ol class="species">
+  {{range .Humans}}
+  <li>
+    <a class="species-name" href="/s/{{.ID}}"><b>{{if .SessionTitle}}{{.SessionTitle}}{{else}}{{.PersonalityName}}{{end}}</b></a>
+    <span class="humanoid-badge" title="{{humanoidTip .HumanoidScore .HumanoidSignals}}">{{.HumanoidScore}}% human</span>
+    <span class="species-meta">{{proto .AuthMethod}} · <a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a> · <a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> ({{.OS}}) · {{.CommandCount}} cmd{{if ne .CommandCount 1}}s{{end}} · {{durMS .DurationMS}}</span>
+    <p class="species-dates muted">seen {{localTime .StartTime "datetime-short-tz"}} · <code>{{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code>{{if .ClientVersion}} · {{cleanLine .ClientVersion}}{{end}}</p>
+    {{if .HumanoidSignals}}<p class="humanoid-signals">{{range .HumanoidSignals}}<span class="humanoid-chip">{{.}}</span>{{end}}</p>{{end}}
+    {{if .Commands}}<div class="species-inputs">{{range .Commands}}<code>{{cleanTerm .}}</code>{{end}}</div>{{end}}
+    {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
+  </li>
+  {{end}}
+</ol>
+{{else}}
+<p class="empty">{{if gt .PageNum 1}}No humans on this page.{{else}}No humans spotted yet.{{end}}</p>
+{{end}}
+{{template "pager" .}}
+{{end}}

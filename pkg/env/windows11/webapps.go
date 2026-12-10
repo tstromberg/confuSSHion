@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -100,6 +101,7 @@ func (e *Env) webServices() []winService {
 		{name: "W3SVC", display: "World Wide Web Publishing Service"},
 		{name: "WAS", display: "Windows Process Activation Service"},
 		{name: apacheServer, display: apacheServer},
+		{name: "docker", display: "Docker Engine"},
 		{name: "kestra", display: "Kestra workflow orchestrator", wrapper: "kestra-service.exe", wrapperPID: 3688},
 		{name: "geoserver", display: "GeoServer", wrapper: "geoserver-service.exe", wrapperPID: 23316},
 		{name: e.next.Name, display: e.next.Title + " (Next.js)", wrapper: e.next.Name + "-service.exe", wrapperPID: 3584},
@@ -211,6 +213,8 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.mt.Seed(nodes, e.BootTime.AddDate(0, 0, -88))
 	files.File(webapp.VFSPath(`C:\Apache24\conf\httpd.conf`), files.Owner, files.Group, 0o644, httpdConf)
 
+	e.addDocker(nodes)
+
 	// The packages' seeders give files the Unix root's ownership; on Windows
 	// the services' files belong to SYSTEM.
 	for p, n := range nodes {
@@ -230,6 +234,146 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // IIS returns the IIS 10.0 server this persona runs on ports 80 and 443.
 func (e *Env) IIS() *iis.App { return e.iis }
 
+// Docker returns the Windows Docker Engine API decoy this persona runs on port 2375,
+// or nil on vintage Windows flavors where Docker cannot run.
+func (e *Env) Docker() *dockerapi.App { return e.docker }
+
+// addDocker installs native Windows Docker Engine (dockerd.exe) on modern
+// 64-bit Windows flavors (Windows 11, Server 2022, Server 2025).
+func (e *Env) addDocker(nodes map[string]*vfs.Node) {
+	installed := e.BootTime.AddDate(0, 0, -45)
+	fl := e.flavor
+
+	var (
+		engine    dockerapi.Engine
+		osStr     string
+		kernel    string
+		isolation string
+		images    []dockerapi.Image
+		container dockerapi.Container
+		memBytes  int64
+	)
+	switch fl.Name {
+	case "windows-server-2022":
+		engine = dockerapi.Engine{
+			BuildTime: time.Date(2024, 9, 20, 11, 41, 0, 0, time.UTC),
+			Platform:  "Docker Engine - Community", Version: "27.3.1", APIVersion: "1.47", MinAPIVersion: "1.24",
+			GitCommit: "41ca978", ClientCommit: "ce12230", GoVersion: "go1.22.7",
+		}
+		osStr = "Windows Server 2022 Standard Version 21H2 (OS Build 20348.2849)"
+		kernel = "10.0 20348 (20348.2849.amd64fre.fe_release_svc_prod1.241101-1725)"
+		isolation = "process"
+		memBytes = 65536 << 20
+		images = []dockerapi.Image{
+			{
+				Ref: "mcr.microsoft.com/windows/servercore:ltsc2022", Cmd: []string{"cmd.exe"},
+				Size: 4_820_000_000, Created: installed.AddDate(0, -1, -4),
+			},
+			{
+				Ref: "mcr.microsoft.com/windows/nanoserver:ltsc2022", Cmd: []string{"cmd.exe"},
+				Size: 298_000_000, Created: installed.AddDate(0, -1, -12),
+			},
+		}
+		container = dockerapi.Container{
+			Created: installed.AddDate(0, 0, 3), Started: e.BootTime.Add(54 * time.Second),
+			Name: "erp-worker", Image: "mcr.microsoft.com/windows/nanoserver:ltsc2022",
+			Cmd: []string{"cmd.exe", "/c", `C:\app\worker.cmd`}, IP: "172.24.80.2",
+			Comm: "cmd.exe", PID: 4212, RSSKB: 24_640, VSZKB: 112_800,
+		}
+	case "windows-server-2025":
+		engine = dockerapi.Engine{
+			BuildTime: time.Date(2025, 7, 25, 11, 34, 9, 0, time.UTC),
+			Platform:  "Docker Engine - Community", Version: "28.3.3", APIVersion: "1.51", MinAPIVersion: "1.24",
+			GitCommit: "bea959c", ClientCommit: "980b856", GoVersion: "go1.24.5",
+		}
+		osStr = "Windows Server 2025 Datacenter Version 24H2 (OS Build 26100.2894)"
+		kernel = "10.0 26100 (26100.2894.amd64fre.ge_release_svc_prod1.250107-1700)"
+		isolation = "process"
+		memBytes = 131072 << 20
+		images = []dockerapi.Image{
+			{
+				Ref: "mcr.microsoft.com/windows/servercore:ltsc2025", Cmd: []string{"cmd.exe"},
+				Size: 4_650_000_000, Created: installed.AddDate(0, -1, -2),
+			},
+			{
+				Ref: "mcr.microsoft.com/windows/nanoserver:ltsc2025", Cmd: []string{"cmd.exe"},
+				Size: 312_000_000, Created: installed.AddDate(0, -1, -9),
+			},
+		}
+		container = dockerapi.Container{
+			Created: installed.AddDate(0, 0, 4), Started: e.BootTime.Add(56 * time.Second),
+			Name: "telemetry-sync", Image: "mcr.microsoft.com/windows/nanoserver:ltsc2025",
+			Cmd: []string{"cmd.exe", "/c", `C:\app\sync.cmd`}, IP: "172.24.80.2",
+			Comm: "cmd.exe", PID: 4212, RSSKB: 28_420, VSZKB: 124_600,
+		}
+	default: // windows11
+		engine = dockerapi.Engine{
+			BuildTime: time.Date(2025, 4, 18, 10, 12, 0, 0, time.UTC),
+			Platform:  "Docker Engine - Community", Version: "28.1.1", APIVersion: "1.49", MinAPIVersion: "1.24",
+			GitCommit: "01f442b", ClientCommit: "4eba377", GoVersion: "go1.23.8",
+		}
+		osStr = "Microsoft Windows 11 Pro Version 25H2 (OS Build 26300.9974)"
+		kernel = "10.0 26300 (26300.9974.amd64fre.ge_release.250822-1600)"
+		isolation = "hyperv"
+		memBytes = 32592 << 20
+		images = []dockerapi.Image{
+			{
+				Ref: "mcr.microsoft.com/dotnet/aspnet:8.0-nanoserver-ltsc2022", Cmd: []string{"dotnet", "FieldAgent.dll"},
+				Size: 412_000_000, Created: installed.AddDate(0, -1, -3),
+			},
+			{
+				Ref: "mcr.microsoft.com/windows/nanoserver:ltsc2022", Cmd: []string{"cmd.exe"},
+				Size: 298_000_000, Created: installed.AddDate(0, -1, -15),
+			},
+		}
+		container = dockerapi.Container{
+			Created: installed.AddDate(0, 0, 2), Started: e.BootTime.Add(52 * time.Second),
+			Name: "field-agent", Image: "mcr.microsoft.com/dotnet/aspnet:8.0-nanoserver-ltsc2022",
+			Cmd: []string{"dotnet", "FieldAgent.dll"}, IP: "172.24.80.2",
+			Comm: "dotnet.exe", PID: 4212, RSSKB: 68_420, VSZKB: 284_200,
+		}
+	}
+
+	var runtimes []string
+	if fl.GPU != nil {
+		runtimes = []string{"nvidia"}
+	}
+	e.docker = dockerapi.New(&dockerapi.Install{
+		Started:      e.BootTime.Add(46 * time.Second),
+		Engine:       engine,
+		Hostname:     e.Config.Hostname,
+		OS:           osStr,
+		OSVersion:    "10.0." + fl.BuildNumber,
+		OSType:       "windows",
+		Kernel:       kernel,
+		Arch:         "x86_64",
+		Dockerd:      `C:\Program Files\Docker\dockerd.exe`,
+		CLIPath:      `C:\Program Files\Docker\docker.exe`,
+		DaemonComm:   "dockerd.exe",
+		DaemonUser:   systemUser.Name,
+		Args:         `"C:\Program Files\Docker\dockerd.exe" --run-service`,
+		Isolation:    isolation,
+		Runtimes:     runtimes,
+		NoSystemd:    true,
+		NoContainerd: true,
+		Files: map[string]string{
+			`C:\ProgramData\docker\config\daemon.json`: "{\r\n" +
+				"  \"hosts\": [\r\n" +
+				"    \"npipe:////./pipe/docker_engine\",\r\n" +
+				"    \"tcp://0.0.0.0:2375\"\r\n" +
+				"  ],\r\n" +
+				"  \"exec-opts\": [\"isolation=" + isolation + "\"]\r\n" +
+				"}\r\n",
+		},
+		Images:     images,
+		Containers: []dockerapi.Container{container},
+		MemTotal:   memBytes,
+		NCPU:       fl.CPUCores,
+		PID:        3820,
+	})
+	e.docker.Seed(nodes, installed)
+}
+
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {
 	if e.flavor.UseXPApache {
@@ -241,7 +385,11 @@ func (e *Env) baseWebSites() []webapp.Site {
 	sites := e.iis.Sites()
 	sites = append(sites, e.next.Sites()...)
 	sites = append(sites, e.kestra.Sites()...)
-	return append(sites, e.mt.Sites()...)
+	sites = append(sites, e.mt.Sites()...)
+	if e.docker != nil {
+		sites = append(sites, e.docker.Sites()...)
+	}
+	return sites
 }
 
 // webDaemons returns the web applications' processes, and PostgreSQL's.
@@ -253,7 +401,11 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 		return e.legacyWeb.Daemons()
 	}
 	ds := []webapp.Daemon{e.iis.Daemon(), e.next.Daemon(), e.kestra.Daemon()}
-	return append(append(ds, e.mt.Daemons()...), e.pgDaemons()...)
+	ds = append(ds, e.mt.Daemons()...)
+	if e.docker != nil {
+		ds = append(ds, e.docker.Daemons()...)
+	}
+	return append(ds, e.pgDaemons()...)
 }
 
 // imageName returns a process name as tasklist shows it.
@@ -442,6 +594,17 @@ func (s *cmdSession) cmdPerl(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return 0
+}
+
+// cmdDocker runs docker.exe against the host's simulated Windows Docker Engine.
+func (s *cmdSession) cmdDocker(ctx context.Context, rawName string, args []string, stdout, stderr io.Writer) int {
+	if s.env.docker == nil {
+		wprint(stderr, s.env.flavor.unrecognizedMsg(rawName))
+		return 1
+	}
+	return s.env.docker.RunWindowsCLI(ctx, args, stdout, stderr, func(rctx context.Context, cmd string, wOut, wErr io.Writer) int {
+		return s.execLine(rctx, cmd, strings.NewReader(""), wOut, wErr)
+	})
 }
 
 // GeoServer returns the GeoServer instance using this persona's JVM.

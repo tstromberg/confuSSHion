@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
+	"golang.org/x/term"
 )
 
 type cmdSession struct {
@@ -70,37 +71,56 @@ func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	return sess.execLine(ctx, req.Cmd, req.Stdin, req.Stdout, req.Stderr)
 }
 
-// RunInteractive implements env.ShellRunner for interactive Windows OpenSSH cmd.exe sessions.
+// EchoesInput implements env.InputEchoer so Telnet negotiates server-side echo
+// matching RunInteractive's term.Terminal line editor.
+func (*Env) EchoesInput() {}
+
+// lfWriter converts CRLF to LF before handing output to term.Terminal, which
+// translates every LF into CRLF on the wire.
+type lfWriter struct{ w io.Writer }
+
+func (l lfWriter) Write(p []byte) (int, error) {
+	if _, err := l.w.Write(bytes.ReplaceAll(p, []byte("\r\n"), []byte("\n"))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// RunInteractive implements env.ShellRunner for interactive Windows OpenSSH
+// and Telnet cmd.exe sessions with VT100 line editing and input echo.
 func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
 	onStart func(string), onCmd func(string, string, int),
 ) int {
 	sess := e.newCmdSession(fsys, home, onStart)
-	wprintf(rw, "%s\r\n%s\r\n\r\n", e.flavor.VerBanner, e.flavor.Copyright)
+	tty := term.NewTerminal(rw, "")
+	out := lfWriter{tty}
+	wprintf(out, "%s\n%s\n\n", e.flavor.VerBanner, e.flavor.Copyright)
 
-	reader := env.NewLineReader(rw)
 	for !sess.exited {
 		select {
 		case <-ctx.Done():
 			return sess.last
 		default:
 		}
-		_, _ = fmt.Fprintf(rw, "%s>", vfsToWin(sess.cwd)) //nolint:errcheck // best-effort prompt
-		line, err := reader.ReadLine()
+		tty.SetPrompt(vfsToWin(sess.cwd) + ">")
+		line, err := tty.ReadLine()
 		if err != nil && line == "" {
 			return sess.last
 		}
 		line = strings.TrimRight(line, "\r\n")
 		if strings.TrimSpace(line) == "" {
-			_, _ = io.WriteString(rw, "\r\n") //nolint:errcheck // best-effort newline
+			if err != nil {
+				return sess.last
+			}
 			continue
 		}
 		if onStart != nil {
 			onStart(line)
 		}
 		var capBuf bytes.Buffer
-		mw := io.MultiWriter(rw, &capBuf)
+		mw := io.MultiWriter(out, &capBuf)
 		code := sess.execLine(ctx, line, strings.NewReader(""), mw, mw)
 		sess.last = code
 		if onCmd != nil {
@@ -409,6 +429,8 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 		return s.cmdPerl(args[1:], stdout, stderr)
 	case "psql":
 		return s.cmdPsql(ctx, rawName, args[1:], stdin, stdout, stderr)
+	case "docker":
+		return s.cmdDocker(ctx, rawName, args[1:], stdout, stderr)
 	case "bitsadmin":
 		return s.cmdBitsadmin(ctx, args[1:], stdout, stderr)
 	case "powershell", "pwsh":

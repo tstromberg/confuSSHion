@@ -150,6 +150,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Networking & firewall.
 	listeners := []solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
+		{Command: "dockerd", User: "root", Proto: "TCP", Addr: "*:2375", Port: 2375, PID: dockerdPID},
 		{Command: "postgres", User: "postgres", Proto: "TCP", Addr: "*:5432", Port: 5432, PID: pgPID},
 		{Command: "vllm", User: "vllm", Proto: "TCP", Addr: "*:8000", Port: 8000, PID: vllmPID},
 		{Command: "llm-router", User: "vllm", Proto: "TCP", Addr: "*:8888", Port: 8888, PID: 4720},
@@ -208,13 +209,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }, "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff")
 
-	// Transfers & PostgreSQL.
+	// Transfers, Docker & PostgreSQL.
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.14.1",
-		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
+		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
 	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(e.docker.Command(), "/usr/bin/docker")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	e.pgCommands(reg)
 
@@ -257,6 +259,16 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		{PID: 1084, PPID: 1, User: "clamav", TTY: "?", Stat: "Ssl", Cmd: "clamd", Args: "/usr/bin/clamd --foreground=true", VSZKB: 1684210, RSSKB: 1412840, CPU: up / 1800, Start: boot},
 		{PID: vllmPID, PPID: 1, User: "vllm", TTY: "?", Stat: "Sl", Cmd: "VLLM::EngineCor", Args: "/data/vllm/venv/bin/python3 -m vllm.entrypoints.openai.api_server --model Qwen/Qwen3.8-27B-FP8 --port 8000", VSZKB: 112480120, RSSKB: 48120400, CPU: up / 18, Start: boot.Add(22 * time.Second)},
 		{PID: 4720, PPID: 1, User: "vllm", TTY: "?", Stat: "Ssl", Cmd: "llm-router", Args: "/usr/local/bin/llm-router --listen :8888", VSZKB: 1248400, RSSKB: 42180, CPU: up / 900, Start: boot.Add(28 * time.Second)},
+	}
+	if e.docker != nil {
+		daemons := e.docker.Daemons()
+		for i := range daemons {
+			d := &daemons[i]
+			procs = append(procs, unixcmd.Proc{
+				PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: "Ssl",
+				Cmd: d.Comm, Args: d.Args, VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPU: d.CPU, Start: d.Started,
+			})
+		}
 	}
 	if e.pg != nil {
 		for _, d := range e.pg.Daemons() {
@@ -705,10 +717,14 @@ var archPackages = []archPkg{
 	{"base-devel", "1-2", "Basic tools to build Arch Linux packages", "0.00 B"},
 	{"bash", "5.3.20-1", "The GNU Bourne Again shell", "8.62 MiB"},
 	{"clang", "23.1.5-1", "C language family frontend for LLVM", "245.10 MiB"},
+	{"containerd", "1.7.28-1", "An open and reliable container runtime", "104.20 MiB"},
 	{"coreutils", "9.8-1", "The basic file, shell and text manipulation utilities of the GNU operating system", "17.42 MiB"},
 	{"cronie", "1.7.2-1", "Daemon that runs specified programs at scheduled times", "242.00 KiB"},
 	{"cuda", "13.5.0-1", "NVIDIA's GPU programming toolkit", "5.84 GiB"},
 	{"curl", "8.14.1-1", "Command line tool and library for transferring data with URLs", "2.18 MiB"},
+	{"docker", "1:28.5.1-1", "Pack, ship and run any application as a lightweight container", "118.40 MiB"},
+	{"docker-buildx", "0.27.0-1", "Docker CLI plugin for extended build capabilities with BuildKit", "64.20 MiB"},
+	{"docker-compose", "2.39.2-1", "Fast, isolated development environments using Docker", "68.50 MiB"},
 	{"dracut", "113_eos-1", "An event driven initramfs infrastructure", "1.82 MiB"},
 	{"endeavouros-keyring", "20231222-1", "EndeavourOS PGP keyring", "24.00 KiB"},
 	{"endeavouros-mirrorlist", "26.10-1", "EndeavourOS mirrorlist", "12.00 KiB"},
@@ -722,6 +738,7 @@ var archPackages = []archPkg{
 	{"linux-lts-headers", "6.18.65-1", "Headers and scripts for building modules for the LTS Linux kernel", "128.50 MiB"},
 	{"lm_sensors", "1:3.6.0.r41.g31d1f125-3", "Collection of user space tools for general SMBus access and hardware monitoring", "482.00 KiB"},
 	{"networkmanager", "1.54.0-1", "Network connection manager and user applications", "22.10 MiB"},
+	{"nvidia-container-toolkit", "1.17.8-1", "NVIDIA container runtime toolkit", "18.40 MiB"},
 	{"nvidia-open", "620.73.04-2", "NVIDIA open kernel modules", "9.40 MiB"},
 	{"nvidia-open-lts", "620.73.04-2", "NVIDIA open kernel modules for linux-lts", "9.40 MiB"},
 	{"nvidia-utils", "620.73.04-1", "NVIDIA drivers utilities", "684.20 MiB"},
@@ -731,6 +748,7 @@ var archPackages = []archPkg{
 	{"postgresql", "18.7-1", "Sophisticated object-relational DBMS", "48.32 MiB"},
 	{"procps-ng", "4.0.5-3", "Utilities for monitoring your system and its processes", "2.41 MiB"},
 	{"python", "3.14.10-1", "The Python programming language", "74.80 MiB"},
+	{"runc", "1.3.2-1", "CLI tool for managing OCI compliant containers", "12.40 MiB"},
 	{"rust", "1:1.100.0-1", "Systems programming language focused on safety, speed and concurrency", "384.20 MiB"},
 	{"sudo", "1.9.17.p2-7", "Give certain users the ability to run some commands as root", "6.24 MiB"},
 	{"systemd", "262.2-1", "system and service manager", "31.40 MiB"},
@@ -893,12 +911,14 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 	case strings.HasPrefix(sub, "r"):
 		p.Printf("default via %s dev eno1 proto dhcp src %s metric 100 \n", e.Config.Gateway, e.Config.IPv4)
 		p.Printf("%s/24 dev eno1 proto kernel scope link src %s metric 100 \n", subnetPrefix(e.Config.IPv4), e.Config.IPv4)
+		p.Printf("172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1 \n")
 		return 0
 	case brief:
 		p.Printf("lo               UNKNOWN        127.0.0.1/8 ::1/128 \n")
 		p.Printf("eno1             UP             %s/24 %s \n", e.Config.IPv4, defaultIPv6)
 		p.Printf("enp103s0         DOWN           \n")
 		p.Printf("wlan0            DOWN           \n")
+		p.Printf("docker0          UP             172.17.0.1/16 \n")
 		return 0
 	default:
 		p.Printf(`1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
@@ -917,6 +937,10 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
     link/ether 74:56:3c:8a:41:0a brd ff:ff:ff:ff:ff:ff
 4: wlan0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN group default qlen 1000
     link/ether 9c:29:76:3e:11:42 brd ff:ff:ff:ff:ff:ff
+5: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
+    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
+       valid_lft forever preferred_lft forever
 `, defaultMAC, e.Config.IPv4, broadcastAddr(e.Config.IPv4), defaultIPv6)
 		return 0
 	}
@@ -925,6 +949,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 	p.Printf("tcp   LISTEN 0      128          0.0.0.0:22        0.0.0.0:*     users:((\"sshd\",pid=912,fd=3))\n")
+	p.Printf("tcp   LISTEN 0      4096         0.0.0.0:2375      0.0.0.0:*     users:((\"dockerd\",pid=%d,fd=5))\n", dockerdPID)
 	p.Printf("tcp   LISTEN 0      200          0.0.0.0:5432      0.0.0.0:*     users:((\"postgres\",pid=%d,fd=6))\n", pgPID)
 	p.Printf("tcp   LISTEN 0      2048         0.0.0.0:8000      0.0.0.0:*     users:((\"vllm\",pid=%d,fd=18))\n", vllmPID)
 	p.Printf("tcp   LISTEN 0      4096               *:8888            *:*     users:((\"llm-router\",pid=4720,fd=8))\n")
@@ -936,6 +961,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (only servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
+	p.Printf("tcp        0      0 0.0.0.0:2375            0.0.0.0:*               LISTEN      %d/dockerd\n", dockerdPID)
 	p.Printf("tcp        0      0 0.0.0.0:5432            0.0.0.0:*               LISTEN      %d/postgres\n", pgPID)
 	p.Printf("tcp        0      0 0.0.0.0:8000            0.0.0.0:*               LISTEN      %d/vllm\n", vllmPID)
 	p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      912/sshd\n")

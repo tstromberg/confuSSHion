@@ -20,8 +20,8 @@ func TestWindowsXPFlavor(t *testing.T) {
 	if info.Name != "windows-xp" || info.Arch != "i386" || info.Hostname != "OFFICE-XP01" {
 		t.Fatalf("unexpected Info: %+v", info)
 	}
-	if e.IIS() != nil || e.PostgreSQL() != nil || e.GeoServer() != nil {
-		t.Fatalf("windows-xp should only serve Apache 2.2, not IIS/PG/GeoServer")
+	if e.IIS() != nil || e.PostgreSQL() != nil || e.GeoServer() != nil || e.Docker() != nil {
+		t.Fatalf("windows-xp should only serve Apache 2.2, not IIS/PG/GeoServer/Docker")
 	}
 
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}
@@ -61,8 +61,8 @@ func TestWindowsXPFlavor(t *testing.T) {
 		}
 	}
 
-	// PowerShell, curl, vaultcmd, and nvidia-smi are not installed on stock Windows XP SP3.
-	for _, missing := range []string{"powershell -c whoami", "nvidia-smi", "curl http://example.com", "vaultcmd /list"} {
+	// PowerShell, curl, vaultcmd, docker, and nvidia-smi are not installed on stock Windows XP SP3.
+	for _, missing := range []string{"powershell -c whoami", "nvidia-smi", "curl http://example.com", "vaultcmd /list", "docker ps"} {
 		code, _, errOut := run(missing)
 		if code == 0 || !strings.Contains(errOut, "is not recognized") {
 			t.Errorf("%q => code=%d err=%q, want unrecognized command", missing, code, errOut)
@@ -191,7 +191,12 @@ func TestWindowsServer2022Flavor(t *testing.T) {
 		{`powershell -c "Get-Partition"`, "prod_perc_h755_front"},
 		{"curl http://localhost/", "<title>IIS Windows Server</title>"},
 		{"sc query", "SERVICE_NAME: W3SVC"},
+		{"sc query", "SERVICE_NAME: docker"},
 		{"sc query", "SERVICE_NAME: postgresql-x64-16"},
+		{"docker ps", "erp-worker"},
+		{"docker exec erp-worker cmd.exe /c hostname", "APP-SRV01"},
+		{"sc qc docker", `dockerd.exe" --run-service`},
+		{"curl http://localhost:2375/info", `"Isolation":"process"`},
 		{"wmic path win32_videocontroller get name", "Matrox G200eW3"},
 		{"reg query HKLM", "Microsoft Windows Server 2022 Standard"},
 	} {
@@ -242,7 +247,12 @@ func TestWindowsServer2025Flavor(t *testing.T) {
 		{"curl http://localhost/", "<title>IIS Windows Server</title>"},
 		{"nvidia-smi --query-gpu=name --format=csv,noheader", "NVIDIA L40S"},
 		{"sc query", "SERVICE_NAME: W3SVC"},
+		{"sc query", "SERVICE_NAME: docker"},
 		{"sc query", "SERVICE_NAME: postgresql-x64-17"},
+		{"docker ps", "telemetry-sync"},
+		{"docker exec telemetry-sync cmd.exe /c hostname", "WEB-DC02"},
+		{"sc qc docker", `dockerd.exe" --run-service`},
+		{"curl http://localhost:2375/version", `"Version":"28.3.3"`},
 		{"wmic diskdrive", "HPE MR416i-o Gen11"},
 	} {
 		code, out, errOut := run(tc.cmd)

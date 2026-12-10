@@ -60,6 +60,7 @@ type supersessionRow struct {
 	remoteIP        string
 	loginCommand    string
 	personalityHash string
+	keystrokesJSON  string
 	startTime       int64
 	endTime         int64
 	durationMS      int64
@@ -159,7 +160,7 @@ func findSupersessionTargetTx(
 		SELECT id, sensor, sid, env, hostname, os, arch, user, auth_user,
 		       auth_method, password, public_key, client_version, remote_ip,
 		       login_command, start_time, end_time, duration_ms, llm_calls,
-		       rx_bytes, tx_bytes, login_count, personality_hash, ingested_at
+		       rx_bytes, tx_bytes, login_count, personality_hash, ingested_at, keystrokes_json
 		FROM sessions
 		WHERE sensor = ? AND env = ? AND hostname = ? AND remote_ip = ?
 		  AND user = ? AND auth_user = ? AND auth_method = ?
@@ -176,7 +177,7 @@ func findSupersessionTargetTx(
 		&row.user, &row.authUser, &row.authMethod, &row.password, &row.publicKey,
 		&row.clientVersion, &row.remoteIP, &row.loginCommand,
 		&row.startTime, &row.endTime, &row.durationMS, &row.llmCalls,
-		&row.rxBytes, &row.txBytes, &row.loginCount, &row.personalityHash, &row.ingestedAt,
+		&row.rxBytes, &row.txBytes, &row.loginCount, &row.personalityHash, &row.ingestedAt, &row.keystrokesJSON,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
@@ -232,6 +233,7 @@ func mergeIntoSupersessionTx(ctx context.Context, tx *sql.Tx, in *mergeLoginInpu
 	if loginCmd == "" {
 		loginCmd = bundle.LoginCommand
 	}
+	mergedKS := marshalKeystrokes(ingest.MergeKeystrokeStats(unmarshalKeystrokes(target.keystrokesJSON), bundle.Keystrokes))
 
 	_, err = tx.ExecContext(ctx, `
 		UPDATE sessions SET
@@ -244,10 +246,11 @@ func mergeIntoSupersessionTx(ctx context.Context, tx *sql.Tx, in *mergeLoginInpu
 			login_count = ?,
 			client_version = ?,
 			login_command = ?,
+			keystrokes_json = ?,
 			ingested_at = ?
 		WHERE id = ?`,
 		newStart, newEnd, newDurMS, newLLMCalls, newRX, newTX, newLoginCount,
-		clientVersion, loginCmd, in.now.Unix(), target.id,
+		clientVersion, loginCmd, mergedKS, in.now.Unix(), target.id,
 	)
 	if err != nil {
 		return false, fmt.Errorf("update supersession %s aggregates: %w", target.id, err)
@@ -514,21 +517,23 @@ func appendBundleAuditTelemetryTx(
 func loadCombinedBundleTx(ctx context.Context, tx *sql.Tx, sessionID string) (*ingest.SessionBundle, error) {
 	var bundle ingest.SessionBundle
 	var startSec, endSec int64
+	var keystrokesJSON string
 	err := tx.QueryRowContext(ctx, `
 		SELECT sensor, sid, connection_id, env, hostname, os, arch, user, auth_user,
 		       auth_method, password, public_key, client_version, remote_addr, remote_ip,
-		       local_addr, login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes
+		       local_addr, login_command, start_time, end_time, llm_calls, rx_bytes, tx_bytes, keystrokes_json
 		FROM sessions WHERE id = ?`, sessionID).Scan(
 		&bundle.Sensor, &bundle.SID, &bundle.ConnectionID, &bundle.Env, &bundle.Hostname, &bundle.OS, &bundle.Arch,
 		&bundle.User, &bundle.AuthUser, &bundle.AuthMethod, &bundle.Password, &bundle.PublicKey,
 		&bundle.ClientVersion, &bundle.RemoteAddr, &bundle.RemoteIP, &bundle.LocalAddr, &bundle.LoginCommand,
-		&startSec, &endSec, &bundle.LLMCalls, &bundle.RXBytes, &bundle.TXBytes,
+		&startSec, &endSec, &bundle.LLMCalls, &bundle.RXBytes, &bundle.TXBytes, &keystrokesJSON,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("load session %s header: %w", sessionID, err)
 	}
 	bundle.StartTime = time.Unix(startSec, 0).UTC()
 	bundle.EndTime = time.Unix(endSec, 0).UTC()
+	bundle.Keystrokes = unmarshalKeystrokes(keystrokesJSON)
 
 	if bundle.Events, err = loadSessionEventsTx(ctx, tx, sessionID); err != nil {
 		return nil, err
@@ -536,10 +541,38 @@ func loadCombinedBundleTx(ctx context.Context, tx *sql.Tx, sessionID string) (*i
 	if bundle.AuthAttempts, err = loadSessionAuthTx(ctx, tx, sessionID); err != nil {
 		return nil, err
 	}
+	if bundle.SSHRequests, err = loadSessionSSHRequestsTx(ctx, tx, sessionID); err != nil {
+		return nil, err
+	}
 	if bundle.Samples, err = loadSessionSamplesTx(ctx, tx, sessionID); err != nil {
 		return nil, err
 	}
 	return &bundle, nil
+}
+
+func loadSessionSSHRequestsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]ingest.SSHRequest, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT ts, type, value, payload, want_reply FROM ssh_requests WHERE session_id = ? ORDER BY id ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("load session %s ssh requests: %w", sessionID, err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	var out []ingest.SSHRequest
+	for rows.Next() {
+		var req ingest.SSHRequest
+		var ts int64
+		var want int
+		if scanErr := rows.Scan(&ts, &req.Type, &req.Value, &req.Payload, &want); scanErr != nil {
+			return nil, scanErr
+		}
+		req.TS = time.Unix(ts, 0).UTC()
+		req.WantReply = want != 0
+		out = append(out, req)
+	}
+	return out, rows.Err()
 }
 
 func loadSessionEventsTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]ingest.Event, error) {
@@ -642,10 +675,13 @@ func recomputeSessionTx(
 			personality_hash = ?,
 			exact_hash = ?,
 			opening_hash = ?,
-			interaction_hash = ?
+			interaction_hash = ?,
+			humanoid_score = ?,
+			humanoid_signals = ?
 		WHERE id = ?`,
 		fp.CommandCount, assess.ErrorCount, assess.ComedyScore,
-		fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, fingerprint.Interaction(combined), sessionID,
+		fp.PersonalityHash, fp.ExactHash, fp.OpeningHash, fingerprint.Interaction(combined),
+		assess.HumanoidScore, marshalHumanoidSignals(assess.HumanoidSignals), sessionID,
 	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("update recomputed session %s: %w", sessionID, err)

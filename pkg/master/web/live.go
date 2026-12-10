@@ -151,25 +151,40 @@ func (s *Server) broadcastRequestsLive(batch *ingest.RequestBatch) {
 			ts = time.Now().UTC()
 		}
 		pLabel := liveProtoFromRequest(rec.Protocol, rec.Port)
-		summary := fmt.Sprintf("%s %s -> %d",
-			strings.ToUpper(strings.TrimSpace(rec.Method)),
-			sanitizeOneLine(rec.Target, 76), rec.Status)
-		if rec.Port > 0 {
-			summary = fmt.Sprintf(":%d %s", rec.Port, summary)
+		kind := "req"
+		var summary string
+		if pLabel == "SSH" && strings.EqualFold(strings.TrimSpace(rec.Method), "BANNER") {
+			kind = "conn"
+			summary = fmt.Sprintf("BANNER -> %s", sanitizeOneLine(rec.Target, 96))
+			if rec.Port > 0 {
+				summary = fmt.Sprintf(":%d %s", rec.Port, summary)
+			}
+		} else {
+			summary = fmt.Sprintf("%s %s -> %d",
+				strings.ToUpper(strings.TrimSpace(rec.Method)),
+				sanitizeOneLine(rec.Target, 76), rec.Status)
+			if rec.Port > 0 {
+				summary = fmt.Sprintf(":%d %s", rec.Port, summary)
+			}
+			if rec.Disposition != "" {
+				summary += " [" + sanitizeOneLine(rec.Disposition, 24) + "]"
+			} else if rec.UserAgent != "" {
+				summary += " (" + sanitizeOneLine(rec.UserAgent, 32) + ")"
+			}
 		}
-		if rec.Disposition != "" {
-			summary += " [" + sanitizeOneLine(rec.Disposition, 24) + "]"
-		} else if rec.UserAgent != "" {
-			summary += " (" + sanitizeOneLine(rec.UserAgent, 32) + ")"
+		href := ""
+		if rec.SessionSID != "" {
+			href = "/s/" + store.MakeSessionID(rec.Sensor, rec.SessionSID)
 		}
 		s.hub.broadcastEvent(store.LiveEvent{
 			TS:       ts,
-			Kind:     "req",
+			Kind:     kind,
 			Proto:    pLabel,
 			RemoteIP: rec.RemoteIP,
 			Host:     rec.Hostname,
 			OS:       rec.OS,
 			Summary:  summary,
+			Href:     href,
 		})
 	}
 }

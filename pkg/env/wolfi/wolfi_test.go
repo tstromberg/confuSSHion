@@ -213,9 +213,9 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 		return strings.TrimSpace(out.String())
 	}
 
-	// Container PID namespace: only init sshd, sshd-session monitor/session, and ash.
-	if got := run(`ls /proc 2>/dev/null | grep -E '^[0-9]+$' | wc -l`); got != "4" {
-		t.Errorf("container /proc PID count = %q, want 4", got)
+	// Container PID namespace: init sshd, DinD stack (containerd, dockerd, shim, buildkitd), sshd-session monitor/session, and ash.
+	if got := run(`ls /proc 2>/dev/null | grep -E '^[0-9]+$' | wc -l`); got != "8" {
+		t.Errorf("container /proc PID count = %q, want 8", got)
 	}
 	if _, err := sh.FS.Stat("/proc/2"); err == nil {
 		t.Errorf("container /proc should not expose host kthreadd (/proc/2)")
@@ -224,17 +224,17 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 		t.Errorf("/proc/41/comm = %q, want sshd-session", got)
 	}
 
-	// Without MetaPeer, /proc/net/tcp has header + sshd LISTEN (2 lines).
-	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "2" {
-		t.Errorf("static /proc/net/tcp lines = %q, want 2", got)
+	// Without MetaPeer, /proc/net/tcp has header + sshd LISTEN + dockerd LISTEN (3 lines).
+	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "3" {
+		t.Errorf("static /proc/net/tcp lines = %q, want 3", got)
 	}
 
-	// With an IPv4 SSH peer, /proc/net/tcp dynamically includes the ESTABLISHED socket (3 lines)
+	// With an IPv4 SSH peer, /proc/net/tcp dynamically includes the ESTABLISHED socket (4 lines)
 	// and agrees with netstat -tan.
 	sh.FS.SetMeta(env.MetaPeer, "77.239.124.80:51234")
 	sh.FS.SetMeta(env.MetaService, "ssh")
-	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "3" {
-		t.Errorf("live IPv4 /proc/net/tcp lines = %q, want 3", got)
+	if got := run(`wc -l /proc/net/tcp | awk '{print $1}'`); got != "4" {
+		t.Errorf("live IPv4 /proc/net/tcp lines = %q, want 4", got)
 	}
 	tcpBody := run(`cat /proc/net/tcp`)
 	// 10.0.3.27 = 1B03000A, 77.239.124.80 = 507CEF4D, port 22 = 0016, port 51234 = C822, ESTABLISHED = 01
@@ -248,8 +248,8 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 
 	// With an IPv6 SSH peer, /proc/net/tcp6 dynamically includes the ESTABLISHED socket.
 	sh.FS.SetMeta(env.MetaPeer, "[2001:db8::1]:54321")
-	if got := run(`wc -l /proc/net/tcp6 | awk '{print $1}'`); got != "3" {
-		t.Errorf("live IPv6 /proc/net/tcp6 lines = %q, want 3", got)
+	if got := run(`wc -l /proc/net/tcp6 | awk '{print $1}'`); got != "4" {
+		t.Errorf("live IPv6 /proc/net/tcp6 lines = %q, want 4", got)
 	}
 
 	// Realistic Wolfi container rootfs file count (wolfi-base + openssh-server + curl).
@@ -269,6 +269,25 @@ func TestContainerProcAndRootfsAccuracy(t *testing.T) {
 	} {
 		if _, statErr := sh.FS.Stat(p); statErr != nil {
 			t.Errorf("missing expected Wolfi file %s: %v", p, statErr)
+		}
+	}
+}
+
+func TestWolfiDocker(t *testing.T) {
+	sh, out, errOut := newShell(t, "root")
+	for _, tc := range []struct{ cmd, want string }{
+		{"docker ps", "buildkitd"},
+		{"docker info", "Operating System: Wolfi"},
+		{"curl -s http://127.0.0.1:2375/version", `"Version":"28.5.1"`},
+		{"netstat -tln", "0.0.0.0:2375"},
+		{"ps", "/usr/bin/dockerd"},
+		{"ps", "containerd-shim"},
+		{"cat /etc/docker/daemon.json", "tcp://0.0.0.0:2375"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != 0 || errOut.Len() != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out.String(), errOut.String(), tc.want)
 		}
 	}
 }

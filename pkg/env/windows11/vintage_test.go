@@ -17,7 +17,7 @@ func TestWindows311Flavor(t *testing.T) {
 		t.Fatalf("NewWin311: %v", err)
 	}
 	info := e.Info()
-	if info.Name != "windows-311" || info.Hostname != "WORKGRP-486" || !info.SupportsTelnet() || !info.UseLegacySunSSH {
+	if info.Name != "windows-311" || info.Hostname != "WORKGRP-486" || !info.SupportsTelnet() || info.UseLegacySunSSH {
 		t.Fatalf("unexpected Info: %+v", info)
 	}
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "user", Group: "WORKGROUP"}
@@ -151,7 +151,7 @@ func TestWindowsNT351Flavor(t *testing.T) {
 		t.Fatalf("NewNT351: %v", err)
 	}
 	info := e.Info()
-	if info.Name != "windows-nt-351" || info.Hostname != "NT351-SRV01" || !info.SupportsTelnet() || !info.UseLegacySunSSH {
+	if info.Name != "windows-nt-351" || info.Hostname != "NT351-SRV01" || !info.SupportsTelnet() || info.UseLegacySunSSH {
 		t.Fatalf("unexpected Info: %+v", info)
 	}
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "Administrator", Group: "Administrators"}

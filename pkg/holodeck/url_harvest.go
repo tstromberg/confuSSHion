@@ -1,0 +1,547 @@
+package holodeck
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net"
+	"net/netip"
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
+	"k8s.io/klog/v2"
+)
+
+const (
+	maxURLsPerInput         = 4
+	maxConcurrentURLFetches = 4
+	maxFetchedURLCache      = 2048
+	fetchedURLTTL           = 15 * time.Minute
+	urlHarvestFetchTimeout  = 15 * time.Second
+	urlHarvestExecWait      = 3 * time.Second
+	maxHTTPBodyURLScanBytes = 64 << 10
+	urlHarvestUserAgent     = "Wget/1.21.3"
+)
+
+// URLFetcher downloads attacker-supplied URLs out-of-band so payloads can be
+// captured and uploaded to Atomdrift even when the simulated OS rejects or
+// cannot execute the command that referenced them. *fetch.Client satisfies this.
+type URLFetcher interface {
+	Get(ctx context.Context, rawURL, userAgent string) (*fetch.Response, error)
+}
+
+var (
+	inputURLRe        = regexp.MustCompile(`(?i)\bhttps?://[^\s'"<>|;&` + "`" + `]+`)
+	encodedInputURLRe = regexp.MustCompile(`(?i)\bhttps?%3a%2f%2f[^\s'"<>|;&` + "`" + `]+`)
+	// schemelessIPURLRe catches common bot commands like `wget 102.220.163.30/jaws`
+	// or `curl -O 202.163.81.40:59842/Mozi.m` that omit the http:// prefix.
+	schemelessIPURLRe = regexp.MustCompile(
+		`(?i)\b(?:wget|curl|fetch)\b[^;|&` + "`" + `\r\n]*?\s((?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?/[^\s'"<>|;&` + "`" + `]+)`,
+	)
+
+	// ignoredURLHosts suppresses standard XML namespaces, RFC examples, and
+	// showcase hosts that are never attacker payload servers.
+	ignoredURLHosts = map[string]bool{
+		"www.w3.org":            true,
+		"w3.org":                true,
+		"schemas.xmlsoap.org":   true,
+		"schemas.microsoft.com": true,
+		"xml.apache.org":        true,
+		"ns.adobe.com":          true,
+		"purl.org":              true,
+		"www.ietf.org":          true,
+		"ietf.org":              true,
+		"example.com":           true,
+		"www.example.com":       true,
+		"example.org":           true,
+		"www.example.org":       true,
+		"example.net":           true,
+		"www.example.net":       true,
+		"bots.atomdrift.org":    true,
+		"sha256.is":             true,
+		"localhost":             true,
+	}
+
+	ignoredURLSuffixes = []string{
+		".local",
+		".internal",
+		".invalid",
+		".localhost",
+		".example",
+		".test",
+	}
+
+	headerInjectionHints = []string{
+		"wget", "curl", "fetch", "tftp", "powershell", "iwr ", "invoke-webrequest",
+		"certutil", "bitsadmin", "() {", "${", "$(", "`", "|",
+	}
+)
+
+// WaitURLFetches blocks until all in-flight background URL harvests finish.
+func (h *Holodeck) WaitURLFetches() {
+	if h == nil {
+		return
+	}
+	h.urlFetchWg.Wait()
+}
+
+// markURLFetched records rawURL as already downloaded (e.g. by a simulated
+// wget/curl command) so out-of-band harvesting skips redundant fetches.
+func (h *Holodeck) markURLFetched(rawURL string) {
+	if h == nil || rawURL == "" {
+		return
+	}
+	canon := canonicalHarvestURL(rawURL)
+	if canon == "" {
+		return
+	}
+	now := time.Now().UTC()
+	h.mu.Lock()
+	if h.fetchedURLs == nil {
+		h.fetchedURLs = make(map[string]time.Time)
+	}
+	h.pruneFetchedURLsLocked(now)
+	h.fetchedURLs[canon] = now
+	h.mu.Unlock()
+}
+
+func (h *Holodeck) claimURLForFetch(rawURL string) bool {
+	canon := canonicalHarvestURL(rawURL)
+	if canon == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.fetchedURLs == nil {
+		h.fetchedURLs = make(map[string]time.Time)
+	}
+	if prev, ok := h.fetchedURLs[canon]; ok && now.Sub(prev) < fetchedURLTTL {
+		return false
+	}
+	h.pruneFetchedURLsLocked(now)
+	h.fetchedURLs[canon] = now
+	return true
+}
+
+func (h *Holodeck) pruneFetchedURLsLocked(now time.Time) {
+	if len(h.fetchedURLs) < maxFetchedURLCache {
+		return
+	}
+	cutoff := now.Add(-fetchedURLTTL)
+	for k, ts := range h.fetchedURLs {
+		if ts.Before(cutoff) {
+			delete(h.fetchedURLs, k)
+		}
+	}
+	if len(h.fetchedURLs) >= maxFetchedURLCache {
+		clear(h.fetchedURLs)
+	}
+}
+
+func (h *Holodeck) selfHostList(extra ...string) []string {
+	var hosts []string
+	if curEnv := h.currentEnv(); curEnv != nil {
+		if ip := strings.TrimSpace(curEnv.Info().IPv4); ip != "" {
+			hosts = append(hosts, ip)
+		}
+	}
+	for _, raw := range extra {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if host, _, err := net.SplitHostPort(raw); err == nil && host != "" {
+			hosts = append(hosts, host)
+		} else {
+			hosts = append(hosts, raw)
+		}
+	}
+	return hosts
+}
+
+// harvestInputURLs extracts public HTTP/HTTPS URLs from user-provided input
+// text (such as a shell command or HTTP submission) and fetches each unseen URL
+// out-of-band so the response can be persisted and uploaded to Atomdrift.
+// When waitFor > 0, it waits up to waitFor for launched fetches to finish so
+// fast payload servers are included in the session's SampleRefs before sync.
+func (h *Holodeck) harvestInputURLs(ctx context.Context, sess *store.Session, text, cmd string, waitFor time.Duration) {
+	if h == nil || h.fetcher == nil || (h.store == nil && h.onSample == nil) {
+		return
+	}
+	var extra []string
+	var sid, remoteIP string
+	if sess != nil {
+		sid = sess.SID
+		remoteIP = sess.RemoteIP
+		extra = append(extra, sess.LocalAddr)
+	}
+	urls := extractInputURLs(text, h.selfHostList(extra...))
+	if len(urls) == 0 {
+		return
+	}
+	h.dispatchURLFetches(ctx, sid, remoteIP, cmd, urls, waitFor)
+}
+
+// harvestHTTPRequestURLs extracts public HTTP/HTTPS URLs from an incoming HTTP
+// request's query parameters, embedded path payload, request body, and
+// injection-bearing headers and fetches them out-of-band.
+func (h *Holodeck) harvestHTTPRequestURLs(ctx context.Context, req *webapp.RequestRecord) {
+	if h == nil || h.fetcher == nil || req == nil || (h.store == nil && h.onSample == nil) {
+		return
+	}
+	selfHosts := h.selfHostList(req.LocalAddr, req.Host)
+	urls := extractHTTPRequestURLs(req, selfHosts)
+	if len(urls) == 0 {
+		return
+	}
+	cmd := strings.TrimSpace(req.Method + " " + req.Target)
+	h.dispatchURLFetches(ctx, req.SessionSID, hostIP(req.RemoteAddr), cmd, urls, 0)
+}
+
+func (h *Holodeck) dispatchURLFetches(ctx context.Context, sid, remoteIP, cmd string, urls []string, waitFor time.Duration) {
+	var localWG *waitSignal
+	if waitFor > 0 {
+		localWG = newWaitSignal()
+	}
+	baseCtx := context.WithoutCancel(ctx)
+	for _, rawURL := range urls {
+		if !h.claimURLForFetch(rawURL) {
+			continue
+		}
+		select {
+		case h.urlFetchSem <- struct{}{}:
+		default:
+			klog.V(1).Infof("url-harvest busy; skipping %q", rawURL)
+			continue
+		}
+		h.urlFetchWg.Add(1)
+		if localWG != nil {
+			localWG.add()
+		}
+		go func(targetURL string) {
+			defer func() {
+				<-h.urlFetchSem
+				if localWG != nil {
+					localWG.done()
+				}
+				h.urlFetchWg.Done()
+			}()
+			h.fetchAndRecordURLSample(baseCtx, sid, remoteIP, cmd, targetURL)
+		}(rawURL)
+	}
+	if localWG != nil {
+		localWG.waitTimeout(waitFor)
+	}
+}
+
+func (h *Holodeck) fetchAndRecordURLSample(baseCtx context.Context, sid, remoteIP, cmd, targetURL string) {
+	ctx, cancel := context.WithTimeout(baseCtx, urlHarvestFetchTimeout)
+	defer cancel()
+
+	resp, err := h.fetcher.Get(ctx, targetURL, urlHarvestUserAgent)
+	if err != nil {
+		klog.V(1).Infof("session[%s] url-fetch failed from=%s url=%q err=%v", sid, remoteIP, targetURL, err)
+		return
+	}
+	if resp == nil || resp.Code < 200 || resp.Code >= 300 || len(resp.Body) <= minSampleBytes {
+		code := 0
+		n := 0
+		if resp != nil {
+			code = resp.Code
+			n = len(resp.Body)
+		}
+		klog.V(1).Infof("session[%s] url-fetch skipped from=%s url=%q status=%d bytes=%d", sid, remoteIP, targetURL, code, n)
+		return
+	}
+
+	fetchedURL := targetURL
+	if strings.TrimSpace(resp.URL) != "" {
+		fetchedURL = resp.URL
+	}
+	filename := filenameFromURL(fetchedURL)
+	data := resp.Body
+	sum := sha256.Sum256(data)
+	digest := sum[:]
+	hexHash := hex.EncodeToString(digest)
+
+	if h.store != nil {
+		storedDigest, _, putErr := h.store.PutBlob(ctx, data, time.Now().UTC())
+		if putErr != nil {
+			klog.Errorf("session[%s] store url-fetch blob %q: %v", sid, fetchedURL, putErr)
+		} else {
+			digest = storedDigest
+			hexHash = hex.EncodeToString(digest)
+			if sid != "" {
+				ref := &store.SampleRef{
+					SHA256:  digest,
+					SID:     sid,
+					TS:      time.Now().UTC(),
+					Op:      "url-fetch",
+					Path:    filename,
+					Command: cmd,
+				}
+				if refErr := h.store.RecordSampleRef(ctx, ref); refErr != nil {
+					klog.Errorf("session[%s] record url-fetch sample ref %q: %v", sid, filename, refErr)
+				}
+			}
+		}
+	}
+
+	klog.Infof("session[%s] url-fetch sample from=%s url=%q path=%q size=%d sha256=%s%s https://sha256.is/%s",
+		sid, remoteIP, fetchedURL, filename, len(data), hexHash, h.formatCachedVerdict(ctx, digest), hexHash)
+
+	if h.onSample != nil {
+		uploadPath, uploadDigest, uploadData := filename, digest, data
+		if decoded, ok := webapp.DecodeBase64Blob(filename, data); ok {
+			dsum := sha256.Sum256(decoded.Data)
+			uploadPath, uploadDigest, uploadData = decoded.Name, dsum[:], decoded.Data
+		}
+		h.onSample(uploadPath, fetchedURL, uploadDigest, uploadData)
+	}
+}
+
+func extractInputURLs(text string, selfHosts []string) []string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	addCandidate := func(raw string) {
+		if len(out) >= maxURLsPerInput {
+			return
+		}
+		cleaned, ok := sanitizeHarvestURL(raw, selfHosts)
+		if !ok {
+			return
+		}
+		canon := canonicalHarvestURL(cleaned)
+		if _, dup := seen[canon]; dup {
+			return
+		}
+		seen[canon] = struct{}{}
+		out = append(out, cleaned)
+	}
+
+	for _, match := range inputURLRe.FindAllString(text, maxURLsPerInput*3) {
+		addCandidate(match)
+	}
+	if len(out) < maxURLsPerInput && strings.Contains(strings.ToLower(text), "%3a%2f%2f") {
+		for _, match := range encodedInputURLRe.FindAllString(text, maxURLsPerInput*3) {
+			if decoded, err := url.QueryUnescape(match); err == nil {
+				for _, inner := range inputURLRe.FindAllString(decoded, maxURLsPerInput) {
+					addCandidate(inner)
+				}
+			}
+		}
+	}
+	if len(out) < maxURLsPerInput {
+		for _, sub := range schemelessIPURLRe.FindAllStringSubmatch(text, maxURLsPerInput*2) {
+			if len(sub) > 1 {
+				addCandidate("http://" + sub[1])
+			}
+		}
+	}
+	return out
+}
+
+func extractHTTPRequestURLs(req *webapp.RequestRecord, selfHosts []string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	addFromText := func(text string) {
+		if len(out) >= maxURLsPerInput || strings.TrimSpace(text) == "" {
+			return
+		}
+		for _, u := range extractInputURLs(text, selfHosts) {
+			if len(out) >= maxURLsPerInput {
+				return
+			}
+			canon := canonicalHarvestURL(u)
+			if _, dup := seen[canon]; dup {
+				continue
+			}
+			seen[canon] = struct{}{}
+			out = append(out, u)
+		}
+	}
+
+	// 1. Query parameter values (decoded) and embedded URLs after the first path segment.
+	target := req.Target
+	if rawPath, rawQuery, hasQuery := strings.Cut(target, "?"); hasQuery {
+		if vals, err := url.ParseQuery(rawQuery); err == nil {
+			for _, list := range vals {
+				for _, v := range list {
+					addFromText(v)
+				}
+			}
+		}
+		addFromText(rawQuery)
+		target = rawPath
+	}
+	// Skip forward-proxy requests whose entire target starts with http(s)://,
+	// while still catching path-embedded command injections like /cgi-bin/;wget%20http://...
+	lowerTarget := strings.ToLower(strings.TrimSpace(target))
+	if !strings.HasPrefix(lowerTarget, "http://") && !strings.HasPrefix(lowerTarget, "https://") {
+		if unesc, err := url.PathUnescape(target); err == nil {
+			addFromText(unesc)
+		} else {
+			addFromText(target)
+		}
+	}
+
+	// 2. Request body (capped to 64 KiB).
+	if len(req.Body) > 0 {
+		body := req.Body
+		if len(body) > maxHTTPBodyURLScanBytes {
+			body = body[:maxHTTPBodyURLScanBytes]
+		}
+		bodyStr := string(body)
+		addFromText(bodyStr)
+		if strings.Contains(bodyStr, "=") && strings.Contains(strings.ToLower(bodyStr), "%3a%2f%2f") {
+			if unesc, err := url.QueryUnescape(bodyStr); err == nil {
+				addFromText(unesc)
+			}
+		}
+	}
+
+	// 3. Headers only when they look like exploit/command injections (avoids
+	// fetching normal crawler contact URLs in User-Agent or Referer).
+	for name, vals := range req.Headers {
+		if strings.EqualFold(name, "Host") {
+			continue
+		}
+		for _, v := range vals {
+			if hasInjectionHint(v) {
+				addFromText(v)
+			}
+		}
+	}
+	return out
+}
+
+func hasInjectionHint(s string) bool {
+	low := strings.ToLower(s)
+	for _, hint := range headerInjectionHints {
+		if strings.Contains(low, hint) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeHarvestURL(raw string, selfHosts []string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimRight(s, ".,;:!?)']}\"\\")
+	if s == "" {
+		return "", false
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || ignoredURLHosts[host] {
+		return "", false
+	}
+	for _, suf := range ignoredURLSuffixes {
+		if strings.HasSuffix(host, suf) {
+			return "", false
+		}
+	}
+	for _, self := range selfHosts {
+		if strings.EqualFold(host, strings.TrimSpace(self)) {
+			return "", false
+		}
+	}
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+		if !fetch.Public(addr) {
+			return "", false
+		}
+	} else if !strings.Contains(host, ".") {
+		return "", false
+	}
+	u.Scheme = scheme
+	u.Fragment = ""
+	return u.String(), true
+}
+
+func canonicalHarvestURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.User = nil
+	u.Fragment = ""
+	return u.String()
+}
+
+func filenameFromURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "url-payload"
+	}
+	base := path.Base(strings.TrimRight(u.Path, "/"))
+	if base == "" || base == "." || base == "/" {
+		return "url-payload"
+	}
+	var sb strings.Builder
+	for i := range len(base) {
+		ch := base[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_' {
+			sb.WriteByte(ch)
+		}
+	}
+	clean := strings.TrimLeft(sb.String(), ".")
+	if clean == "" {
+		return "url-payload"
+	}
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+	return clean
+}
+
+type waitSignal struct {
+	ch      chan struct{}
+	pending int
+}
+
+func newWaitSignal() *waitSignal {
+	return &waitSignal{ch: make(chan struct{}, maxURLsPerInput)}
+}
+
+func (w *waitSignal) add() {
+	w.pending++
+}
+
+func (w *waitSignal) done() {
+	w.ch <- struct{}{}
+}
+
+func (w *waitSignal) waitTimeout(d time.Duration) {
+	if w.pending == 0 {
+		return
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for range w.pending {
+		select {
+		case <-w.ch:
+		case <-timer.C:
+			return
+		}
+	}
+}

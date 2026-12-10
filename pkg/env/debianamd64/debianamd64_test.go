@@ -367,3 +367,29 @@ func TestRealDebianAmd64BaseImage(t *testing.T) {
 	}
 	t.Logf("real Debian 14 forky amd64 find / -maxdepth 4 -xdev -type f = %d", n)
 }
+
+func TestDebianAMD64Docker(t *testing.T) {
+	e, err := debianamd64.New(nil, debianamd64.Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if e.Docker() == nil || len(e.WebSites()) != 1 || e.WebSites()[0].Port != 2375 {
+		t.Fatalf("unexpected Docker setup: docker=%v sites=%+v", e.Docker(), e.WebSites())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"docker ps", "zfs-metrics"},
+		{"docker info", "Operating System: Debian GNU/Linux forky/sid"},
+		{"curl -s http://127.0.0.1:2375/version", `"Version":"28.5.1"`},
+		{"ss -tlnp", "0.0.0.0:2375"},
+		{"ps aux", "/usr/bin/dockerd"},
+		{"cat /proc/1184/comm", "dockerd"},
+		{"dpkg -l docker-ce", "docker-ce"},
+		{"ip addr", "docker0"},
+		{"systemctl status docker.service", "Docker Application Container Engine"},
+	} {
+		out, errOut, code := runAs(t, e, "root", tc.cmd)
+		if code != 0 || !strings.Contains(out, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, out, errOut, tc.want)
+		}
+	}
+}

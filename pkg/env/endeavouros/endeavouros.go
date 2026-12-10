@@ -15,12 +15,14 @@ import (
 	"path"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
@@ -73,6 +75,7 @@ type Env struct {
 	Fetcher    *fetch.Client
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
+	docker     *dockerapi.App
 	pg         *pgsql.Instance
 	Config     Config
 	MOTD       string
@@ -85,6 +88,7 @@ var (
 	_ env.LoginBannerProvider = (*Env)(nil)
 	_ env.BashProvider        = (*Env)(nil)
 	_ pgsql.Host              = (*Env)(nil)
+	_ webapp.Host             = (*Env)(nil)
 )
 
 // New builds an EndeavourOS x86_64 GPU workstation persona (galadriel).
@@ -181,6 +185,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		nodes = make(map[string]*vfs.Node)
 	}
 	e.applyPersona(nodes)
+	e.addDocker(nodes)
 	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)
 	base, err := vfs.NewBase(nodes)

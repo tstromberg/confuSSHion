@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 )
 
@@ -47,6 +48,7 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 	var sess Session
 	var startSec, endSec int64
 	var isNew int
+	var keystrokesJSON, signalsJSON string
 	err := s.rdb.QueryRowContext(ctx, `
 		SELECT s.id, s.sensor, s.sid, s.connection_id, s.env, s.hostname, s.os, s.arch,
 		       s.user, s.auth_user, s.auth_method, s.password, s.public_key, s.client_version,
@@ -54,6 +56,7 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 		       s.start_time, s.end_time, s.duration_ms, s.llm_calls, s.login_count, s.rx_bytes, s.tx_bytes,
 		       s.command_count, s.error_count, s.comedy_score,
 		       s.personality_hash, s.exact_hash, s.opening_hash, s.is_new_species,
+		       s.keystrokes_json, s.humanoid_score, s.humanoid_signals,
 		       COALESCE(p.name, ''), COALESCE(p.latin_name, ''),
 		       COALESCE(NULLIF(er.roast, ''), p.roast, ''),
 		       COALESCE(p.dignity_score, ''), COALESCE(p.sightings, 0),
@@ -68,6 +71,7 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 		&startSec, &endSec, &sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.RXBytes, &sess.TXBytes,
 		&sess.CommandCount, &sess.ErrorCount, &sess.ComedyScore,
 		&sess.PersonalityHash, &sess.ExactHash, &sess.OpeningHash, &isNew,
+		&keystrokesJSON, &sess.HumanoidScore, &signalsJSON,
 		&sess.PersonalityName, &sess.PersonalityLatin, &sess.PersonalityRoast,
 		&sess.PersonalityDignity, &sess.PersonalityCount, &sess.SessionTitle,
 	)
@@ -79,6 +83,9 @@ func (s *Store) getSessionByID(ctx context.Context, id string) (*Session, error)
 		sess.EndTime = time.Unix(endSec, 0).UTC()
 	}
 	sess.IsNewSpecies = isNew != 0
+	sess.Keystrokes = unmarshalKeystrokes(keystrokesJSON)
+	sess.HumanoidSignals = unmarshalHumanoidSignals(signalsJSON)
+	sess.IsHumanoid = sess.HumanoidScore >= humanoid.Threshold
 	if sess.LoginCount <= 0 {
 		sess.LoginCount = 1
 	}
@@ -437,6 +444,10 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	if filter.UniqueSpecies {
 		where = append(where, "s.id = p.best_session_id")
 	}
+	if filter.HumanoidOnly {
+		where = append(where, "s.humanoid_score >= ?")
+		args = append(args, humanoid.Threshold)
+	}
 	if q := sanitizeFTSQuery(filter.Query); q != "" {
 		where = append(where, "s.id IN (SELECT session_id FROM events_fts WHERE events_fts MATCH ?)")
 		args = append(args, q)
@@ -446,7 +457,9 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	if len(where) > 0 {
 		cond = " WHERE " + strings.Join(where, " AND ")
 	}
-	if filter.Dedupe && filter.Sort != "funny" && filter.Sort != "score" && filter.Sort != "duration" && filter.Sort != "errors" {
+	if filter.Dedupe &&
+		filter.Sort != "funny" && filter.Sort != "score" &&
+		filter.Sort != "duration" && filter.Sort != "errors" && filter.Sort != "human" {
 		return s.querySessionRowsDedupeLatest(ctx, where, args, filter.UniqueSpecies, limit, offset)
 	}
 	var sb strings.Builder
@@ -471,6 +484,7 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		       s.remote_ip, s.login_command, s.start_time, s.end_time,
 		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
 		       s.comedy_score, s.personality_hash, s.is_new_species,
+		       s.humanoid_score, s.humanoid_signals,
 		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
 		       COALESCE(p.sightings, 0), COALESCE(er.title, ''), ` + repeats + `
 		FROM sessions s` + dedupe + `
@@ -483,6 +497,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		sb.WriteString(" ORDER BY s.duration_ms DESC, s.start_time DESC")
 	case "errors":
 		sb.WriteString(" ORDER BY s.error_count DESC, s.start_time DESC")
+	case "human":
+		sb.WriteString(" ORDER BY s.humanoid_score DESC, s.start_time DESC")
 	default:
 		sb.WriteString(" ORDER BY s.start_time DESC")
 	}
@@ -583,6 +599,7 @@ func (s *Store) querySessionRowsDedupeLatest(
 		       s.remote_ip, s.login_command, s.start_time, s.end_time,
 		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
 		       s.comedy_score, s.personality_hash, s.is_new_species,
+		       s.humanoid_score, s.humanoid_signals,
 		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
 		       COALESCE(p.sightings, 0), COALESCE(er.title, ''), 1
 		FROM sessions s
@@ -632,12 +649,14 @@ func scanSessionListRows(rows *sql.Rows) ([]*Session, error) {
 		var sess Session
 		var startSec, endSec int64
 		var isNew int
+		var signalsJSON string
 		err := rows.Scan(
 			&sess.ID, &sess.Sensor, &sess.SID, &sess.Env, &sess.Hostname, &sess.OS, &sess.Arch,
 			&sess.User, &sess.AuthMethod, &sess.Password, &sess.ClientVersion,
 			&sess.RemoteIP, &sess.LoginCommand, &startSec, &endSec,
 			&sess.DurationMS, &sess.LLMCalls, &sess.LoginCount, &sess.CommandCount, &sess.ErrorCount,
 			&sess.ComedyScore, &sess.PersonalityHash, &isNew,
+			&sess.HumanoidScore, &signalsJSON,
 			&sess.PersonalityName, &sess.PersonalityRoast, &sess.PersonalityCount, &sess.SessionTitle,
 			&sess.Repeats,
 		)
@@ -649,6 +668,8 @@ func scanSessionListRows(rows *sql.Rows) ([]*Session, error) {
 			sess.EndTime = time.Unix(endSec, 0).UTC()
 		}
 		sess.IsNewSpecies = isNew != 0
+		sess.HumanoidSignals = unmarshalHumanoidSignals(signalsJSON)
+		sess.IsHumanoid = sess.HumanoidScore >= humanoid.Threshold
 		if sess.LoginCount <= 0 {
 			sess.LoginCount = 1
 		}

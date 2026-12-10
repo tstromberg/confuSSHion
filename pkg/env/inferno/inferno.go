@@ -138,6 +138,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "amd64",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.LoginBanner(e.BootTime),
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nDebian GNU/Linux 13 (%s) (pts/0)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+			MaxAttempts:    3,
+		},
 	}
 }
 

@@ -426,6 +426,10 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
        valid_lft forever preferred_lft forever
 4: wlp11s0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue state DOWN group default qlen 1000
     link/ether %s brd ff:ff:ff:ff:ff:ff
+5: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default
+    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff
+    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0
+       valid_lft forever preferred_lft forever
 `, enp13s0MAC, defaultMAC, e.Config.IPv4, defaultIPv6, wlp11s0MAC)
 	}
 	return 0
@@ -446,6 +450,7 @@ func (*Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("LISTEN 0      128        127.0.0.1:9633       0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      4096       127.0.0.1:12345      0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      200          0.0.0.0:5432       0.0.0.0:*   \n")
+	p.Printf("LISTEN 0      4096         0.0.0.0:2375       0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      128          0.0.0.0:22         0.0.0.0:*   \n")
 	p.Printf("LISTEN 0      4096               *:8888             *:*   \n")
 	p.Printf("LISTEN 0      200             [::]:5432          [::]:*   \n")
@@ -457,6 +462,7 @@ func (*Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (only servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      2566/sshd\n")
+	p.Printf("tcp        0      0 0.0.0.0:2375            0.0.0.0:*               LISTEN      %d/dockerd\n", dockerdPID)
 	p.Printf("tcp        0      0 0.0.0.0:5432            0.0.0.0:*               LISTEN      %d/postgres\n", pgPID)
 	p.Printf("tcp        0      0 127.0.0.1:9633          0.0.0.0:*               LISTEN      2565/smartctl_export\n")
 	p.Printf("tcp        0      0 127.0.0.1:9811          0.0.0.0:*               LISTEN      518582/zrepl\n")

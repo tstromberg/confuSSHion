@@ -556,6 +556,108 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleHumans(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	sortBy := query.Get("sort")
+	var storeSort string
+	switch sortBy {
+	case "human":
+		storeSort = "human"
+	case "longest":
+		storeSort = "duration"
+	default:
+		sortBy = "newest"
+	}
+	offset, _ := strconv.Atoi(query.Get("offset")) //nolint:errcheck // defaults to zero
+	offset = max(offset, 0)
+	pageSize, _ := strconv.Atoi(query.Get("limit")) //nolint:errcheck // defaults to 50
+	if pageSize <= 0 || pageSize > 100 {
+		pageSize = 50
+	}
+
+	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{
+		HumanoidOnly: true,
+		Sort:         storeSort,
+		Limit:        pageSize + 1,
+		Offset:       offset,
+	})
+	if err != nil {
+		http.Error(w, "error loading humans", http.StatusInternalServerError)
+		return
+	}
+	hasMore := len(sessions) > pageSize
+	if hasMore {
+		sessions = sessions[:pageSize]
+	}
+
+	ids := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		ids = append(ids, sess.ID)
+	}
+	previews, pErr := s.store.SessionPreviews(r.Context(), ids, 12)
+	if pErr != nil {
+		klog.Warningf("human session previews: %v", pErr)
+	}
+	droppedFiles, dErr := s.store.SessionDroppedFilesBatch(r.Context(), ids)
+	if dErr != nil {
+		klog.Warningf("human session dropped files: %v", dErr)
+	}
+
+	type humanEntry struct {
+		*store.Session
+
+		Commands     []string
+		DroppedFiles []store.PersonalityFile
+	}
+	entries := make([]humanEntry, 0, len(sessions))
+	for _, sess := range sessions {
+		var cmds []string
+		for _, ev := range previews[sess.ID] {
+			if ev.Kind == "login" {
+				continue
+			}
+			in := strings.TrimSpace(ev.Input)
+			if in == "" {
+				continue
+			}
+			cmds = append(cmds, in)
+			if len(cmds) >= 8 {
+				break
+			}
+		}
+		entries = append(entries, humanEntry{
+			Session:      sess,
+			Commands:     cmds,
+			DroppedFiles: droppedFiles[sess.ID],
+		})
+	}
+
+	var prevURL, nextURL string
+	if offset > 0 {
+		prevURL = "/humans?" + cloneQueryWithOffset(query, max(offset-pageSize, 0)).Encode()
+	}
+	if hasMore {
+		nextURL = "/humans?" + cloneQueryWithOffset(query, offset+pageSize).Encode()
+	}
+
+	s.render(w, http.StatusOK, "humans.html", struct {
+		basePage
+
+		Sort    string
+		PrevURL string
+		NextURL string
+		Humans  []humanEntry
+		PageNum int
+	}{
+		basePage: s.base("Humans", "", ""),
+		Sort:     sortBy,
+		Humans:   entries,
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
+		PageNum:  offset/pageSize + 1,
+	})
+}
+
 func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 	hash := strings.TrimPrefix(r.URL.Path, "/bot/")
 	if hash == "" {

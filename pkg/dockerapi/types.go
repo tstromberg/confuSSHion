@@ -203,7 +203,7 @@ func (a *App) inspectJSON(c *container) map[string]any {
 		"HostConfig": map[string]any{
 			"Binds": c.cfg.HostConfig.Binds, "NetworkMode": c.network, "PidMode": c.cfg.HostConfig.PidMode,
 			"Privileged": c.privileged, "CapAdd": c.cfg.HostConfig.CapAdd,
-			"LogConfig": map[string]any{"Type": "json-file", "Config": map[string]string{}},
+			"LogConfig": map[string]any{"Type": a.logDriver(), "Config": map[string]string{}},
 		},
 		"Mounts": mounts(c),
 		"Config": map[string]any{
@@ -342,7 +342,7 @@ func (a *App) info(key string) map[string]any {
 		"MemoryLimit": true, "SwapLimit": !a.isWindows(), "CpuCfsPeriod": !a.isWindows(), "CpuCfsQuota": !a.isWindows(),
 		"CPUShares": true, "CPUSet": !a.isWindows(), "PidsLimit": !a.isWindows(), "IPv4Forwarding": true,
 		"Debug": false, "NFd": 41 + 7*(running+stopped), "OomKillDisable": false,
-		"NGoroutines": 58 + 9*running, "SystemTime": time.Now().Format(time.RFC3339Nano), "LoggingDriver": "json-file",
+		"NGoroutines": 58 + 9*running, "SystemTime": time.Now().Format(time.RFC3339Nano), "LoggingDriver": a.logDriver(),
 		"CgroupDriver": a.cgroupDriver(), "CgroupVersion": a.cgroupVersion(), "NEventsListener": 0, "KernelVersion": a.Kernel,
 		"OperatingSystem": a.OS, "OSVersion": a.OSVersion, "OSType": a.osType(), "Architecture": a.Arch,
 		"IndexServerAddress": "https://index.docker.io/v1/",

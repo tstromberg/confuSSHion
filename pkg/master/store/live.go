@@ -24,7 +24,7 @@ type LiveEvent struct {
 
 // OnlineSensorCount returns the number of honeypot sensors seen within OnlineWindow.
 func (s *Store) OnlineSensorCount(ctx context.Context) int {
-	cutoff := time.Now().UTC().Add(-OnlineWindow).UnixNano()
+	cutoff := time.Now().UTC().Add(-OnlineWindow).Unix()
 	var n int
 	if err := s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM sensor_checkins WHERE last_seen >= ?`, cutoff).Scan(&n); err != nil {
 		return 0
@@ -90,7 +90,7 @@ func (s *Store) RecentLiveEvents(ctx context.Context, limit int) ([]LiveEvent, e
 
 func (s *Store) recentRequestLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT ts, protocol, hostname, os, remote_ip, port, method, target, status, disposition, user_agent
+		SELECT ts, sensor, protocol, hostname, os, remote_ip, port, method, target, status, disposition, user_agent, session_sid
 		FROM request_records
 		ORDER BY ts DESC, id DESC
 		LIMIT ?`, limit)
@@ -101,31 +101,46 @@ func (s *Store) recentRequestLiveEvents(ctx context.Context, limit int) ([]LiveE
 	var out []LiveEvent
 	for rows.Next() {
 		var (
-			ts                                                int64
-			proto, host, osName, ip, method, target, disp, ua string
-			port, status                                      int
+			ts                                                             int64
+			sensor, proto, host, osName, ip, method, target, disp, ua, sid string
+			port, status                                                   int
 		)
-		if err := rows.Scan(&ts, &proto, &host, &osName, &ip, &port, &method, &target, &status, &disp, &ua); err != nil {
+		if err := rows.Scan(&ts, &sensor, &proto, &host, &osName, &ip, &port, &method, &target, &status, &disp, &ua, &sid); err != nil {
 			return nil, fmt.Errorf("scan request live event: %w", err)
 		}
 		pLabel := normalizeLiveProto(proto, port)
-		summary := fmt.Sprintf("%s %s -> %d", strings.ToUpper(strings.TrimSpace(method)), compactLiveText(target, 76), status)
-		if port > 0 {
-			summary = fmt.Sprintf(":%d %s", port, summary)
+		kind := "req"
+		var summary string
+		if pLabel == "SSH" && strings.EqualFold(strings.TrimSpace(method), "BANNER") {
+			kind = "conn"
+			summary = fmt.Sprintf("BANNER -> %s", compactLiveText(target, 96))
+			if port > 0 {
+				summary = fmt.Sprintf(":%d %s", port, summary)
+			}
+		} else {
+			summary = fmt.Sprintf("%s %s -> %d", strings.ToUpper(strings.TrimSpace(method)), compactLiveText(target, 76), status)
+			if port > 0 {
+				summary = fmt.Sprintf(":%d %s", port, summary)
+			}
+			if ua != "" && disp != "" {
+				summary += " [" + compactLiveText(disp, 24) + "]"
+			} else if ua != "" {
+				summary += " (" + compactLiveText(ua, 32) + ")"
+			}
 		}
-		if ua != "" && disp != "" {
-			summary += " [" + compactLiveText(disp, 24) + "]"
-		} else if ua != "" {
-			summary += " (" + compactLiveText(ua, 32) + ")"
+		href := ""
+		if sid != "" {
+			href = "/s/" + MakeSessionID(sensor, sid)
 		}
 		out = append(out, LiveEvent{
 			TS:       time.Unix(0, ts).UTC(),
-			Kind:     "req",
+			Kind:     kind,
 			Proto:    pLabel,
 			RemoteIP: ip,
 			Host:     host,
 			OS:       osName,
 			Summary:  summary,
+			Href:     href,
 		})
 	}
 	return out, rows.Err()
@@ -166,7 +181,7 @@ func (s *Store) recentAuthLiveEvents(ctx context.Context, limit int) ([]LiveEven
 			href = "/s/" + sessID
 		}
 		out = append(out, LiveEvent{
-			TS:       time.Unix(0, ts).UTC(),
+			TS:       time.Unix(ts, 0).UTC(),
 			Kind:     kind,
 			Proto:    proto,
 			RemoteIP: ip,
@@ -209,7 +224,7 @@ func (s *Store) recentSessionEventLiveEvents(ctx context.Context, limit int) ([]
 		}
 		kind, proto, summary := classifySessionEvent(evKind, trimmed, exitCode, authM, cli, laddr)
 		out = append(out, LiveEvent{
-			TS:       time.Unix(0, ts).UTC(),
+			TS:       time.Unix(ts, 0).UTC(),
 			Kind:     kind,
 			Proto:    proto,
 			RemoteIP: ip,
@@ -239,10 +254,10 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 	for rows.Next() {
 		var (
 			id, raddr, ip, laddr, host, osName, user, authM, cli, pName string
-			startNS                                                     int64
+			startSec                                                    int64
 			cmdCount, isNew                                             int
 		)
-		if err := rows.Scan(&id, &startNS, &raddr, &ip, &laddr, &host, &osName, &user, &authM, &cli, &cmdCount, &isNew, &pName); err != nil {
+		if err := rows.Scan(&id, &startSec, &raddr, &ip, &laddr, &host, &osName, &user, &authM, &cli, &cmdCount, &isNew, &pName); err != nil {
 			return nil, fmt.Errorf("scan session conn live event: %w", err)
 		}
 		proto := sessionProtoLabel(authM, cli, laddr)
@@ -262,7 +277,7 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 			kind = "sess"
 		}
 		out = append(out, LiveEvent{
-			TS:       time.Unix(0, startNS).UTC(),
+			TS:       time.Unix(startSec, 0).UTC(),
 			Kind:     kind,
 			Proto:    proto,
 			RemoteIP: ip,
@@ -299,7 +314,7 @@ func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEv
 		}
 		summary := fmt.Sprintf("%s %s (%d B) [%s]", op, compactLiveText(p, 56), size, sha[:min(12, len(sha))])
 		out = append(out, LiveEvent{
-			TS:       time.Unix(0, ts).UTC(),
+			TS:       time.Unix(ts, 0).UTC(),
 			Kind:     "file",
 			Proto:    "FILE",
 			RemoteIP: ip,

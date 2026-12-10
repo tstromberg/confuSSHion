@@ -180,3 +180,29 @@ func TestMinasTirithPermissionsAndELF(t *testing.T) {
 		t.Errorf("CheckELF(aarch64) = %q, want Exec format error", msg)
 	}
 }
+
+func TestNixOSDocker(t *testing.T) {
+	e, sh, outBuf, errBuf := newTestShell(t, "root", "root", "/root")
+	if e.Docker() == nil || len(e.WebSites()) != 1 || e.WebSites()[0].Port != 2375 {
+		t.Fatalf("unexpected Docker setup: docker=%v sites=%+v", e.Docker(), e.WebSites())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"docker ps", "pg-exporter"},
+		{"docker info", "Operating System: NixOS 26.05 (Yarara)"},
+		{"docker info", "Logging Driver: journald"},
+		{"curl -s http://127.0.0.1:2375/version", `"Version":"28.5.1"`},
+		{"curl -s http://127.0.0.1:2375/info", `"LoggingDriver":"journald"`},
+		{"ss -tln", "0.0.0.0:2375"},
+		{"netstat -tlnp", "dockerd"},
+		{"ps aux", dockerStoreDir + "/bin/dockerd"},
+		{"ip addr", "docker0"},
+		{"cat /etc/nixos/configuration.nix", "virtualisation.docker.enable = true;"},
+		{"systemctl status docker.service", "Docker Application Container Engine"},
+	} {
+		outBuf.Reset()
+		errBuf.Reset()
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != 0 || !strings.Contains(outBuf.String(), tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
+		}
+	}
+}

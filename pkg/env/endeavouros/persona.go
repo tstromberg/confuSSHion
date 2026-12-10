@@ -188,6 +188,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Addr: "0.0.0.0", Port: 22, UID: 0},
+			{Addr: "0.0.0.0", Port: 2375, UID: 0},
 			{Addr: "127.0.0.1", Port: 5432, UID: 970},
 			{Addr: "0.0.0.0", Port: 8000, UID: 971},
 			{Addr: "0.0.0.0", Port: 8888, UID: 971},

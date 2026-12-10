@@ -232,6 +232,7 @@ func run() error {
 		OnSample:        sampleHook(uploader),
 		Net:             fetch.New(vfs.MaxBytes, 30*time.Second),
 		OnSessionEnd:    sessionEndHook(shipper),
+		OnRequest:       requestHook(shipper),
 		NodeConfig: personality.NodeConfig{
 			OS:              activePersona,
 			Hostname:        *hostnameFlag,
@@ -392,6 +393,21 @@ func sessionEndHook(shipper *ingest.Shipper) func(*store.Session) {
 			shipper.Trigger()
 		}
 	}
+}
+
+func requestHook(shipper *ingest.Shipper) func() {
+	return func() {
+		if shipper != nil {
+			shipper.Trigger()
+		}
+	}
+}
+
+func netAddrString(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
 }
 
 // loadRotationPersona loads the next persona for rotation from its default
@@ -980,9 +996,18 @@ func buildSSHServerWithState(deck *holodeck.Holodeck, sshState *sshPersonaState,
 				info = cur.Info()
 			}
 			cfg := personaSSHConfig(ctx, info)
-			if info.SSHBanner != "" {
-				cfg.ServerVersion = info.SSHBanner
+			banner := info.SSHBanner
+			if banner != "" {
+				cfg.ServerVersion = banner
+			} else {
+				banner = "SSH-2.0-Go"
 			}
+			var remoteAddr, localAddr string
+			if stats := connStatsFromCtx(ctx); stats != nil && stats.conn != nil {
+				remoteAddr = netAddrString(stats.conn.RemoteAddr())
+				localAddr = netAddrString(stats.conn.LocalAddr())
+			}
+			deck.RecordSSHBanner(ctx, remoteAddr, localAddr, banner)
 			for _, s := range filterHostKeysForProfile(signers, sshProfileFor(info)) {
 				cfg.AddHostKey(s)
 			}

@@ -650,6 +650,7 @@ backup/rsync/galadriel /backup/rsync/galadriel zfs rw,noatime,xattr,noacl,casese
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Addr: "0.0.0.0", Port: 22, UID: 0},
+			{Addr: "0.0.0.0", Port: 2375, UID: 0},
 			{Addr: "127.0.0.1", Port: 9811, UID: 0},
 			{Addr: "127.0.0.1", Port: 12346, UID: 981},
 			{Addr: "0.0.0.0", Port: 9633, UID: 0},
@@ -740,6 +741,34 @@ backup/rsync/galadriel /backup/rsync/galadriel zfs rw,noatime,xattr,noacl,casese
 				Exe:     "/usr/sbin/smartd",
 				Cgroup:  "0::/system.slice/smartmontools.service",
 				VMSize:  14220, VMRSS: 4880,
+			},
+			{
+				PID: containerdPID, PPID: 1, Comm: "containerd",
+				Cmdline: "/usr/bin/containerd\x00",
+				Exe:     "/usr/bin/containerd",
+				Cgroup:  "0::/system.slice/containerd.service",
+				VMSize:  1421680, VMRSS: 58240,
+			},
+			{
+				PID: dockerdPID, PPID: 1, Comm: "dockerd",
+				Cmdline: "/usr/bin/dockerd\x00-H\x00fd://\x00-H\x00tcp://0.0.0.0:2375\x00--containerd=/run/containerd/containerd.sock\x00",
+				Exe:     "/usr/bin/dockerd",
+				Cgroup:  "0::/system.slice/docker.service",
+				VMSize:  1842200, VMRSS: 98420,
+			},
+			{
+				PID: dockerShimPID, PPID: 1, Comm: "containerd-shim",
+				Cmdline: "/usr/bin/containerd-shim-runc-v2\x00-namespace\x00moby\x00",
+				Exe:     "/usr/bin/containerd-shim-runc-v2",
+				Cgroup:  "0::/system.slice/containerd.service",
+				VMSize:  1238480, VMRSS: 13120,
+			},
+			{
+				PID: dockerAppPID, PPID: dockerShimPID, Comm: "node_exporter",
+				Cmdline: "/bin/node_exporter\x00--collector.zfs\x00",
+				Exe:     "/bin/node_exporter",
+				Cgroup:  "0::/system.slice/docker.service",
+				VMSize:  1248600, VMRSS: 16420,
 			},
 			{
 				PID: 1276, PPID: 1, Comm: "sshd",

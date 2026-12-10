@@ -148,6 +148,13 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		mustNew("windows-95", func() (env.Persona, error) { return windows11.NewWin95(nil, windows11.Config{}) }),
 		mustNew("windows-nt-351", func() (env.Persona, error) { return windows11.NewNT351(nil, windows11.Config{}) }),
 		mustNew("windows-nt-40", func() (env.Persona, error) { return windows11.NewNT40(nil, windows11.Config{}) }),
+		mustNew("openbsd-arm64", func() (env.Persona, error) { return openbsdarm64.New(emptyBase(), openbsdarm64.Config{}) }),
+		mustNew("windows11", func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) }),
+		mustNew("windows-xp", func() (env.Persona, error) { return windows11.NewXP(nil, windows11.Config{}) }),
+		mustNew("windows-server-2022", func() (env.Persona, error) { return windows11.NewServer2022(nil, windows11.Config{}) }),
+		mustNew("windows-server-2025", func() (env.Persona, error) { return windows11.NewServer2025(nil, windows11.Config{}) }),
+		mustNew("plan9", func() (env.Persona, error) { return plan9.New(emptyBase(), plan9.Config{}) }),
+		mustNew("inferno", func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) }),
 	}
 	for _, p := range supported {
 		info := p.Info()
@@ -160,39 +167,25 @@ func TestTelnetSupportMatrix(t *testing.T) {
 		}
 	}
 
-	unsupported := []env.Persona{
-		mustNew("openbsd-arm64", func() (env.Persona, error) { return openbsdarm64.New(emptyBase(), openbsdarm64.Config{}) }),
-		mustNew("windows11", func() (env.Persona, error) { return windows11.New(nil, windows11.Config{}) }),
-		mustNew("windows-xp", func() (env.Persona, error) { return windows11.NewXP(nil, windows11.Config{}) }),
-		mustNew("windows-server-2022", func() (env.Persona, error) { return windows11.NewServer2022(nil, windows11.Config{}) }),
-		mustNew("windows-server-2025", func() (env.Persona, error) { return windows11.NewServer2025(nil, windows11.Config{}) }),
-		mustNew("plan9", func() (env.Persona, error) { return plan9.New(emptyBase(), plan9.Config{}) }),
-		mustNew("inferno", func() (env.Persona, error) { return inferno.New(nil, inferno.Config{}) }),
-	}
-	for _, p := range unsupported {
-		info := p.Info()
-		if info.SupportsTelnet() {
-			t.Errorf("%s: expected SupportsTelnet() = false", info.Name)
-		}
-		h := New(Config{Env: p, AuthBehavior: AuthFirst})
-		srvConn, cliConn := newTelnetPipe("198.51.100.7")
-		mustCloseCloser(t, cliConn)
-		done := make(chan error, 1)
-		go func() { done <- h.HandleTelnetConn(context.Background(), srvConn) }()
+	// Verify HandleTelnetConn still resets connections cleanly if no persona is loaded.
+	h := New(Config{AuthBehavior: AuthFirst})
+	srvConn, cliConn := newTelnetPipe("198.51.100.7")
+	mustCloseCloser(t, cliConn)
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(context.Background(), srvConn) }()
 
-		if err := cliConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
-			t.Fatalf("%s: set read deadline: %v", info.Name, err)
-		}
-		out, err := io.ReadAll(cliConn)
-		if err != nil {
-			t.Fatalf("%s: read closed conn: %v", info.Name, err)
-		}
-		if len(out) != 0 {
-			t.Errorf("%s: expected 0 bytes on rejected Telnet conn, got %q", info.Name, out)
-		}
-		if err := <-done; err != nil {
-			t.Errorf("%s: HandleTelnetConn error: %v", info.Name, err)
-		}
+	if err := cliConn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatalf("nil persona: set read deadline: %v", err)
+	}
+	out, err := io.ReadAll(cliConn)
+	if err != nil {
+		t.Fatalf("nil persona: read closed conn: %v", err)
+	}
+	if len(out) != 0 {
+		t.Errorf("nil persona: expected 0 bytes on rejected Telnet conn, got %q", out)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("nil persona: HandleTelnetConn error: %v", err)
 	}
 }
 

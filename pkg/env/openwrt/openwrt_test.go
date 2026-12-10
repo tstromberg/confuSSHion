@@ -363,3 +363,27 @@ func TestOpenWrtProcSelfExeAndCustomHostname(t *testing.T) {
 		t.Errorf("ubus call system board => code=%d out=%q err=%q", code, stdout, stderr)
 	}
 }
+
+func TestOpenWrtDocker(t *testing.T) {
+	e, sh, outBuf, errBuf := newTestShell(t)
+	if e.Docker() == nil || len(e.WebSites()) != 2 || e.WebSites()[1].Port != 2375 {
+		t.Fatalf("unexpected OpenWrt Docker setup: docker=%v sites=%+v", e.Docker(), e.WebSites())
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"docker ps", "lan-probe"},
+		{"docker info", "Docker Root Dir: /opt/docker"},
+		{"wget -qO- http://127.0.0.1:2375/version", `"Arch":"mipsle"`},
+		{"netstat -an", "0.0.0.0:2375"},
+		{"ps", "containerd-shim"},
+		{"opkg list-installed", "dockerd - 27.3.1-r1"},
+		{"uci show dockerd", "dockerd.globals.data_root='/opt/docker/'"},
+		{"cat /etc/config/dockerd", "tcp://0.0.0.0:2375"},
+		{"cat /tmp/dockerd/daemon.json", `"data-root": "/opt/docker/"`},
+		{"ip addr", "docker0"},
+	} {
+		code, stdout, stderr := run(t, sh, outBuf, errBuf, tc.cmd)
+		if code != 0 || !strings.Contains(stdout, tc.want) {
+			t.Errorf("%q => code=%d out=%q err=%q, want %q", tc.cmd, code, stdout, stderr, tc.want)
+		}
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
@@ -73,6 +74,7 @@ type Env struct {
 	mb         *metabase.App
 	geo        *geoserver.App
 	mt         *movabletype.App
+	docker     *dockerapi.App
 	pg         *pgsql.Instance
 	Config     Config
 	MOTD       string
@@ -770,6 +772,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		},
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
+			{Port: 2375, UID: 0},
 		},
 		CgroupV2: false,
 	})

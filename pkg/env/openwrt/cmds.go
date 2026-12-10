@@ -75,7 +75,21 @@ func (e *Env) busyboxConfig() *busybox.Config {
 				PID: 1108, PPID: 1, User: "root", VSZ: 1984, Stat: "S", Cmd: "uhttpd",
 				Args: "/usr/sbin/uhttpd -f -h /www -r OpenWrt -x /cgi-bin -u /ubus -t 60 -T 30 -k 20 -A 1 -n 3 -N 100 -R -p 0.0.0.0:80",
 			},
+			{PID: containerdPID, PPID: 1, User: "root", VSZ: 42180, Stat: "S", Cmd: "containerd", Args: "/usr/bin/containerd"},
+			{
+				PID: dockerdPID, PPID: 1, User: "root", VSZ: 68420, Stat: "S", Cmd: "dockerd",
+				Args: "/usr/bin/dockerd --config-file=/tmp/dockerd/daemon.json -H unix:///var/run/docker.sock -H tcp://0.0.0.0:2375",
+			},
+			{
+				PID: dockerShimPID, PPID: 1, User: "root", VSZ: 13120, Stat: "S", Cmd: "containerd-shim",
+				Args: "/usr/bin/containerd-shim-runc-v2 -namespace moby -address /tmp/run/containerd/containerd.sock",
+			},
+			{
+				PID: dockerAppPID, PPID: dockerShimPID, User: "root", VSZ: 1420, Stat: "S", Cmd: "sh",
+				Args: "/bin/sh -c while true; do sleep 300; done",
+			},
 		},
+		Sites:             e.WebSites(),
 		LookupUser:        e.LookupPersonaUser,
 		Fetcher:           e.Fetcher,
 		OnOutbound:        e.OnOutbound,
@@ -109,6 +123,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// OpenWrt-specific tools.
 	reg(e.cmdUci, "/sbin/uci", "/usr/bin/uci")
 	reg(cmdOpkg, "/bin/opkg", "/usr/bin/opkg")
+	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
 	reg(cmdIwinfo, "/usr/bin/iwinfo")
 	reg(e.cmdLogread, "/sbin/logread", "/usr/bin/logread")
 	reg(e.cmdUbus, "/bin/ubus", "/sbin/ubus")
@@ -555,6 +570,10 @@ func (e *Env) cmdUci(_ context.Context, p *shell.Proc) int {
 			"dropbear.@dropbear[0].PasswordAuth='on'",
 			"dropbear.@dropbear[0].RootPasswordAuth='on'",
 			"dropbear.@dropbear[0].Port='22'",
+			"dockerd.globals=globals",
+			"dockerd.globals.data_root='/opt/docker/'",
+			"dockerd.globals.log_level='warn'",
+			"dockerd.globals.hosts='unix:///var/run/docker.sock' 'tcp://0.0.0.0:2375'",
 		}
 		for _, line := range entries {
 			if target == "" || strings.HasPrefix(line, target) {
@@ -573,6 +592,9 @@ func (e *Env) cmdUci(_ context.Context, p *shell.Proc) int {
 			return 0
 		case "network.lan.ipaddr":
 			p.Printf("%s\n", e.Config.IPv4)
+			return 0
+		case "dockerd.globals.data_root":
+			p.Printf("/opt/docker/\n")
 			return 0
 		default:
 			p.Errorf("uci: Entry not found")
@@ -595,12 +617,16 @@ func cmdOpkg(_ context.Context, p *shell.Proc) int {
 	case "list-installed":
 		p.Printf("base-files - 1656~0425664679\n")
 		p.Printf("busybox - 1.36.1-r2\n")
+		p.Printf("containerd - 1.7.24-r1\n")
 		p.Printf("dnsmasq - 2.90-r4\n")
+		p.Printf("docker - 27.3.1-r1\n")
+		p.Printf("dockerd - 27.3.1-r1\n")
 		p.Printf("dropbear - 2024.86-r1\n")
 		p.Printf("firewall4 - 2024.12.18~18fc0ead-r1\n")
 		p.Printf("kernel - 6.6.86~c2b3d87a-r1\n")
 		p.Printf("luci - 24.364.71483~a1fe0b4\n")
 		p.Printf("nftables-json - 1.1.1-r1\n")
+		p.Printf("runc - 1.1.14-r1\n")
 		p.Printf("uci - 2023.08.10~5781664d-r1\n")
 		p.Printf("uhttpd - 2023.06.25~34a8a74d-r4\n")
 		return 0
@@ -645,6 +671,7 @@ func (e *Env) cmdUbus(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 	if len(p.Args) >= 2 && strings.HasPrefix(p.Args[1], "r") {
 		p.Printf("default via %s dev wan proto dhcp src %s\n", e.Config.Gateway, e.Config.WANIPv4)
+		p.Printf("172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1\n")
 		p.Printf("192.168.1.0/24 dev br-lan proto kernel scope link src %s\n", e.Config.IPv4)
 		return 0
 	}
@@ -657,6 +684,9 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n"+
 		"    inet %s/24 scope global wan\n",
 		defaultWANMAC, e.Config.WANIPv4)
+	p.Printf("4: docker0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP\n" +
+		"    link/ether 02:42:ac:11:00:01 brd ff:ff:ff:ff:ff:ff\n" +
+		"    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\n")
 	return 0
 }
 
@@ -688,6 +718,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/dropbear\n")
 	p.Printf("tcp        0      0 0.0.0.0:80              0.0.0.0:*               LISTEN      1108/uhttpd\n")
+	p.Printf("tcp        0      0 0.0.0.0:2375            0.0.0.0:*               LISTEN      %d/dockerd\n", dockerdPID)
 	p.Printf("tcp        0      0 %-23s 10.48.0.2:49210         ESTABLISHED 912/dropbear\n", e.Config.WANIPv4+":22")
 	return 0
 }

@@ -109,6 +109,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "amd64",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          "",
+		Telnet: &env.TelnetConfig{
+			Banner:         fmt.Sprintf("\r\nPlan 9 (%s)\r\n\r\n", e.Config.Hostname),
+			LoginPrompt:    "login: ",
+			PasswordPrompt: "Password: ",
+			FailMessage:    "Login incorrect\r\n",
+			MaxAttempts:    3,
+		},
 	}
 }
 

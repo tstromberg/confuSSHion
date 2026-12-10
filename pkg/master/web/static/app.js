@@ -106,6 +106,7 @@
     var clearBtn = document.getElementById("live-clear");
     var fsBtn = document.getElementById("live-fullscreen");
     var jumpBtn = document.getElementById("live-jump");
+    var scopeEl = document.getElementById("live-scope");
     var stateEl = document.getElementById("live-state");
     var dotEl = document.getElementById("live-dot");
     var countEl = document.getElementById("live-count");
@@ -117,14 +118,25 @@
 
     var paused = false;
     var activeFilter = "all";
+    var activeIP = "";
+    var activeHost = "";
     var totalLines = 0;
     var recentHits = [];
     var autoScroll = true;
     var idleTimer = null;
     var maxLines = 400;
 
-    function filterMatches(kind, filter) {
-      if (filter === "all" || kind === "sys") return true;
+    try {
+      var initParams = new URLSearchParams(window.location.search);
+      if (initParams.get("ip")) activeIP = initParams.get("ip");
+      if (initParams.get("host")) activeHost = initParams.get("host");
+    } catch (e) {}
+
+    function filterMatches(kind, filter, ip, host) {
+      if (kind === "sys") return !activeIP && !activeHost;
+      if (activeIP && ip !== activeIP) return false;
+      if (activeHost && host !== activeHost) return false;
+      if (filter === "all") return true;
       if (filter === "net") return kind === "conn" || kind === "req";
       if (filter === "auth") return kind === "login" || kind === "reject";
       if (filter === "cmds") return kind === "cmd" || kind === "sql" || kind === "styx";
@@ -137,7 +149,18 @@
       while (recentHits.length && now - recentHits[0] > 60000) {
         recentHits.shift();
       }
-      if (countEl) countEl.textContent = totalLines + " lines";
+      if (countEl) {
+        if (activeIP || activeHost || activeFilter !== "all") {
+          var vis = 0;
+          var rows = scanner.children;
+          for (var i = 0; i < rows.length; i++) {
+            if (!rows[i].classList.contains("is-hidden")) vis++;
+          }
+          countEl.textContent = vis + " / " + totalLines + " lines";
+        } else {
+          countEl.textContent = totalLines + " lines";
+        }
+      }
       if (rateEl) rateEl.textContent = recentHits.length + "/min";
     }
 
@@ -172,19 +195,101 @@
       });
     }
 
+    function renderScopeBar() {
+      if (!scopeEl) return;
+      while (scopeEl.firstChild) scopeEl.removeChild(scopeEl.firstChild);
+      if (!activeIP && !activeHost) {
+        scopeEl.hidden = true;
+        return;
+      }
+      scopeEl.hidden = false;
+      var lbl = document.createElement("span");
+      lbl.textContent = "FILTERED:";
+      scopeEl.appendChild(lbl);
+
+      if (activeIP) {
+        var ipChip = document.createElement("span");
+        ipChip.className = "lv-chip";
+        var ipTxt = document.createElement("span");
+        ipTxt.textContent = "ip=" + activeIP;
+        ipChip.appendChild(ipTxt);
+        var ipLink = document.createElement("a");
+        ipLink.href = "/ip/" + encodeURIComponent(activeIP);
+        ipLink.target = "_blank";
+        ipLink.rel = "noopener";
+        ipLink.textContent = "profile ↗";
+        ipChip.appendChild(ipLink);
+        var ipX = document.createElement("button");
+        ipX.type = "button";
+        ipX.setAttribute("aria-label", "Clear IP filter");
+        ipX.textContent = "×";
+        ipX.addEventListener("click", function () { setScope("", activeHost); });
+        ipChip.appendChild(ipX);
+        scopeEl.appendChild(ipChip);
+      }
+
+      if (activeHost) {
+        var hostChip = document.createElement("span");
+        hostChip.className = "lv-chip";
+        var hostTxt = document.createElement("span");
+        hostTxt.textContent = "host=" + activeHost;
+        hostChip.appendChild(hostTxt);
+        var hostLink = document.createElement("a");
+        hostLink.href = "/host/" + encodeURIComponent(activeHost);
+        hostLink.target = "_blank";
+        hostLink.rel = "noopener";
+        hostLink.textContent = "host ↗";
+        hostChip.appendChild(hostLink);
+        var hostX = document.createElement("button");
+        hostX.type = "button";
+        hostX.setAttribute("aria-label", "Clear host filter");
+        hostX.textContent = "×";
+        hostX.addEventListener("click", function () { setScope(activeIP, ""); });
+        hostChip.appendChild(hostX);
+        scopeEl.appendChild(hostChip);
+      }
+
+      var clrAll = document.createElement("button");
+      clrAll.type = "button";
+      clrAll.className = "lv-scope-clear";
+      clrAll.textContent = "show all";
+      clrAll.addEventListener("click", function () { setScope("", ""); });
+      scopeEl.appendChild(clrAll);
+    }
+
+    function refreshRowVisibility() {
+      var rows = scanner.children;
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        var rk = row.getAttribute("data-kind") || "sys";
+        var rip = row.getAttribute("data-ip") || "";
+        var rhost = row.getAttribute("data-host") || "";
+        row.classList.toggle("is-hidden", !filterMatches(rk, activeFilter, rip, rhost));
+        var ipBtn = row.querySelector(".lv-ip");
+        if (ipBtn) ipBtn.classList.toggle("is-scoped", !!activeIP && rip === activeIP);
+        var hostBtn = row.querySelector(".lv-host");
+        if (hostBtn) hostBtn.classList.toggle("is-scoped", !!activeHost && rhost === activeHost);
+      }
+      renderScopeBar();
+      updateMetrics();
+      if (autoScroll) scanner.scrollTop = scanner.scrollHeight;
+    }
+
+    function setScope(nextIP, nextHost) {
+      activeIP = nextIP || "";
+      activeHost = nextHost || "";
+      refreshRowVisibility();
+    }
+
     function applyFilter(name) {
       activeFilter = name || "all";
       for (var i = 0; i < filterBtns.length; i++) {
         var match = filterBtns[i].getAttribute("data-live-filter") === activeFilter;
         filterBtns[i].classList.toggle("is-active", match);
       }
-      var rows = scanner.children;
-      for (var r = 0; r < rows.length; r++) {
-        var rk = rows[r].getAttribute("data-kind") || "sys";
-        rows[r].classList.toggle("is-hidden", !filterMatches(rk, activeFilter));
-      }
-      if (autoScroll) scanner.scrollTop = scanner.scrollHeight;
+      refreshRowVisibility();
     }
+    renderScopeBar();
 
     for (var fi = 0; fi < filterBtns.length; fi++) {
       filterBtns[fi].addEventListener("click", function () {
@@ -302,9 +407,13 @@
         applyTheme("vt220-green");
       } else if (ev.key === "3") {
         applyTheme("openlook");
-      } else if (ev.key === "Escape" && stage.classList.contains("is-max")) {
-        stage.classList.remove("is-max");
-        syncMaxState();
+      } else if (ev.key === "Escape") {
+        if (stage.classList.contains("is-max")) {
+          stage.classList.remove("is-max");
+          syncMaxState();
+        } else if (activeIP || activeHost) {
+          setScope("", "");
+        }
       }
     });
 
@@ -324,12 +433,22 @@
       }
     }
 
+    function examineLabel(href) {
+      if (href.indexOf("/file/") === 0) return "file ↗";
+      if (href.indexOf("/canaries") === 0) return "canary ↗";
+      return "examine ↗";
+    }
+
     function appendStructuredRow(ev, countRate) {
       var kind = ev.kind || "req";
+      var evIP = ev.ip || "";
+      var evHost = ev.host || "";
       var row = document.createElement("div");
       row.className = "lv-row lv-kind-" + kind + (ev.alert ? " lv-alert" : "");
       row.setAttribute("data-kind", kind);
-      if (!filterMatches(kind, activeFilter)) row.classList.add("is-hidden");
+      if (evIP) row.setAttribute("data-ip", evIP);
+      if (evHost) row.setAttribute("data-host", evHost);
+      if (!filterMatches(kind, activeFilter, evIP, evHost)) row.classList.add("is-hidden");
 
       var tsEl = document.createElement("span");
       tsEl.className = "lv-ts";
@@ -342,35 +461,55 @@
       tagEl.textContent = tagLabel(ev);
       row.appendChild(tagEl);
 
-      if (ev.ip) {
-        var ipEl = document.createElement("a");
-        ipEl.className = "lv-ip";
-        ipEl.href = "/ip/" + encodeURIComponent(ev.ip);
-        ipEl.textContent = ev.ip;
-        row.appendChild(ipEl);
+      if (evIP) {
+        var ipBtn = document.createElement("button");
+        ipBtn.type = "button";
+        ipBtn.className = "lv-ip" + (activeIP === evIP ? " is-scoped" : "");
+        ipBtn.textContent = evIP;
+        ipBtn.title = "Filter live stream to IP " + evIP;
+        ipBtn.addEventListener("click", function () {
+          setScope(activeIP === evIP ? "" : evIP, activeHost);
+        });
+        row.appendChild(ipBtn);
       } else {
         var ipBlank = document.createElement("span");
-        ipBlank.className = "lv-ip";
+        ipBlank.className = "lv-ip lv-ip-none";
         ipBlank.textContent = "-";
         row.appendChild(ipBlank);
       }
 
-      var hostEl = document.createElement("span");
-      hostEl.className = "lv-host";
-      hostEl.textContent = ev.host || "";
-      if (ev.os) hostEl.title = ev.os;
-      row.appendChild(hostEl);
-
-      var msgEl;
-      if (ev.href && ev.href.charAt(0) === "/") {
-        msgEl = document.createElement("a");
-        msgEl.href = ev.href;
+      if (evHost) {
+        var hostBtn = document.createElement("button");
+        hostBtn.type = "button";
+        hostBtn.className = "lv-host" + (activeHost === evHost ? " is-scoped" : "");
+        hostBtn.textContent = evHost;
+        hostBtn.title = (ev.os ? ev.os + " — " : "") + "Filter live stream to host " + evHost;
+        hostBtn.addEventListener("click", function () {
+          setScope(activeIP, activeHost === evHost ? "" : evHost);
+        });
+        row.appendChild(hostBtn);
       } else {
-        msgEl = document.createElement("span");
+        var hostBlank = document.createElement("span");
+        hostBlank.className = "lv-host lv-host-none";
+        hostBlank.textContent = "";
+        row.appendChild(hostBlank);
       }
+
+      var msgEl = document.createElement("span");
       msgEl.className = "lv-msg";
       msgEl.textContent = ev.summary || "";
       row.appendChild(msgEl);
+
+      if (ev.href && ev.href.charAt(0) === "/") {
+        var exEl = document.createElement("a");
+        exEl.className = "lv-examine";
+        exEl.href = ev.href;
+        exEl.target = "_blank";
+        exEl.rel = "noopener";
+        exEl.textContent = examineLabel(ev.href);
+        exEl.title = "Open " + ev.href + " in new tab";
+        row.appendChild(exEl);
+      }
 
       scanner.appendChild(row);
       totalLines++;

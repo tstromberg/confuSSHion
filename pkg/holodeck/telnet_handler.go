@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/telnet"
@@ -32,6 +34,7 @@ const (
 // and track RX/TX byte counts and bounded log previews.
 type countingTelnetRW struct {
 	conn      *telnet.Conn
+	tracker   *humanoid.Tracker
 	maxEnd    time.Time
 	rxPreview cappedBuffer
 	txPreview cappedBuffer
@@ -43,6 +46,7 @@ type countingTelnetRW struct {
 func newCountingTelnetRW(conn *telnet.Conn, maxEnd time.Time) *countingTelnetRW {
 	return &countingTelnetRW{
 		conn:      conn,
+		tracker:   humanoid.NewTracker(),
 		maxEnd:    maxEnd,
 		rxPreview: cappedBuffer{max: maxLogPreview},
 		txPreview: cappedBuffer{max: maxLogPreview},
@@ -62,6 +66,7 @@ func (c *countingTelnetRW) Read(p []byte) (int, error) {
 	n, err := c.conn.Read(p)
 	if n > 0 {
 		c.rxBytes.Add(int64(n))
+		c.tracker.RecordRead(p[:n])
 		c.mu.Lock()
 		_, _ = c.rxPreview.Write(p[:n]) //nolint:errcheck // cappedBuffer never errors
 		c.mu.Unlock()
@@ -74,6 +79,7 @@ func (c *countingTelnetRW) Write(p []byte) (int, error) {
 	n, err := c.conn.Write(p)
 	if n > 0 {
 		c.txBytes.Add(int64(n))
+		c.tracker.RecordWrite(p[:n])
 		c.mu.Lock()
 		_, _ = c.txPreview.Write(p[:n]) //nolint:errcheck // cappedBuffer never errors
 		c.mu.Unlock()
@@ -333,6 +339,11 @@ func (h *Holodeck) runTelnetSession(
 		tx := rw.txBytes.Load()
 		sess.RXBytes = rx
 		sess.TXBytes = tx
+		if snap := rw.tracker.Snapshot(); snap != nil {
+			if raw, mErr := json.Marshal(snap); mErr == nil {
+				sess.Keystrokes = string(raw)
+			}
+		}
 		var extra strings.Builder
 		if rx > 0 && !hasCommandEvent(sess.Events) {
 			fmt.Fprintf(&extra, " rx_preview=%q", previewText(rw.rxText(), maxLogPreview))
@@ -377,6 +388,7 @@ func (h *Holodeck) runTelnetSession(
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
+		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {

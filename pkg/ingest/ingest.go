@@ -38,6 +38,7 @@ const (
 type SessionBundle struct {
 	StartTime     time.Time          `json:"start_time"`
 	EndTime       time.Time          `json:"end_time"`
+	Keystrokes    *KeystrokeStats    `json:"keystrokes,omitempty"`
 	Sensor        string             `json:"sensor"`
 	SID           string             `json:"sid"`
 	ConnectionID  string             `json:"connection_id,omitempty"`
@@ -64,6 +65,75 @@ type SessionBundle struct {
 	RXBytes       int64              `json:"rx_bytes,omitempty"`
 	TXBytes       int64              `json:"tx_bytes,omitempty"`
 	LLMCalls      int                `json:"llm_calls,omitempty"`
+}
+
+// KeystrokeStats summarizes anonymized keystroke biometrics and line-editing
+// idiosyncrasies captured on interactive SSH and Telnet sessions. Raw typed
+// bytes are never included; only aggregate timing, chunking, and editing counts.
+type KeystrokeStats struct {
+	TotalReads           int `json:"total_reads,omitempty"`
+	SingleCharReads      int `json:"single_char_reads,omitempty"`
+	BurstReads           int `json:"burst_reads,omitempty"`
+	Keystrokes           int `json:"keystrokes,omitempty"`
+	Backspaces           int `json:"backspaces,omitempty"`
+	EditResumes          int `json:"edit_resumes,omitempty"`
+	BackspaceHesitations int `json:"backspace_hesitations,omitempty"`
+	ArrowKeys            int `json:"arrow_keys,omitempty"`
+	TabKeys              int `json:"tab_keys,omitempty"`
+	ControlKeys          int `json:"control_keys,omitempty"`
+	IKISamples           int `json:"iki_samples,omitempty"`
+	MedianIKIMS          int `json:"median_iki_ms,omitempty"`
+	MeanIKIMS            int `json:"mean_iki_ms,omitempty"`
+	StddevIKIMS          int `json:"stddev_iki_ms,omitempty"`
+	CVMilli              int `json:"cv_milli,omitempty"`
+	BurstPauses          int `json:"burst_pauses,omitempty"`
+	ThinkSamples         int `json:"think_samples,omitempty"`
+	MedianThinkMS        int `json:"median_think_ms,omitempty"`
+	PastedLines          int `json:"pasted_lines,omitempty"`
+}
+
+// MergeKeystrokeStats combines two KeystrokeStats snapshots (e.g., when
+// multiple logins are merged into a supersession). Returns nil if both are nil.
+func MergeKeystrokeStats(a, b *KeystrokeStats) *KeystrokeStats {
+	if a == nil && b == nil {
+		return nil
+	}
+	if a == nil {
+		cp := *b
+		return &cp
+	}
+	if b == nil {
+		cp := *a
+		return &cp
+	}
+	out := &KeystrokeStats{
+		TotalReads:           a.TotalReads + b.TotalReads,
+		SingleCharReads:      a.SingleCharReads + b.SingleCharReads,
+		BurstReads:           a.BurstReads + b.BurstReads,
+		Keystrokes:           a.Keystrokes + b.Keystrokes,
+		Backspaces:           a.Backspaces + b.Backspaces,
+		EditResumes:          a.EditResumes + b.EditResumes,
+		BackspaceHesitations: a.BackspaceHesitations + b.BackspaceHesitations,
+		ArrowKeys:            a.ArrowKeys + b.ArrowKeys,
+		TabKeys:              a.TabKeys + b.TabKeys,
+		ControlKeys:          a.ControlKeys + b.ControlKeys,
+		IKISamples:           a.IKISamples + b.IKISamples,
+		BurstPauses:          a.BurstPauses + b.BurstPauses,
+		ThinkSamples:         a.ThinkSamples + b.ThinkSamples,
+		PastedLines:          a.PastedLines + b.PastedLines,
+	}
+	if out.IKISamples > 0 {
+		out.MeanIKIMS = (a.MeanIKIMS*a.IKISamples + b.MeanIKIMS*b.IKISamples) / out.IKISamples
+		out.MedianIKIMS = (a.MedianIKIMS*a.IKISamples + b.MedianIKIMS*b.IKISamples) / out.IKISamples
+		out.StddevIKIMS = (a.StddevIKIMS*a.IKISamples + b.StddevIKIMS*b.IKISamples) / out.IKISamples
+		if out.MeanIKIMS > 0 {
+			out.CVMilli = (out.StddevIKIMS * 1000) / out.MeanIKIMS
+		}
+	}
+	if out.ThinkSamples > 0 {
+		out.MedianThinkMS = (a.MedianThinkMS*a.ThinkSamples + b.MedianThinkMS*b.ThinkSamples) / out.ThinkSamples
+	}
+	return out
 }
 
 // RequestRecord is one handled HTTP or Docker API request, whether or not it

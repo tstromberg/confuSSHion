@@ -17,7 +17,7 @@ var dosDisallowed = map[string]bool{
 	"reg": true, "cmdkey": true, "vaultcmd": true, "netsh": true,
 	"certutil": true, "bitsadmin": true, "powershell": true, "pwsh": true,
 	"curl": true, "nvidia-smi": true, "java": true, "node": true,
-	"httpd": true, "php": true, "perl": true, "psql": true,
+	"httpd": true, "php": true, "perl": true, "psql": true, "docker": true,
 	"tlist": true, "srvinfo": true, "at": true, "timeout": true,
 }
 
@@ -29,7 +29,7 @@ var ntVintageDisallowed = map[string]bool{
 	"cmdkey": true, "vaultcmd": true, "netsh": true, "certutil": true,
 	"bitsadmin": true, "powershell": true, "pwsh": true, "curl": true,
 	"nvidia-smi": true, "java": true, "node": true, "httpd": true,
-	"php": true, "perl": true, "psql": true, "mem": true, "winipcfg": true,
+	"php": true, "perl": true, "psql": true, "docker": true, "mem": true, "winipcfg": true,
 	"timeout": true,
 }
 

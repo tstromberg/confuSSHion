@@ -35,9 +35,16 @@ func TestWebApps(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps aux", []string{"/usr/sbin/httpd", "metabase.jar", "/usr/bin/postmaster -D /var/lib/pgsql/data", "writer process"}},
-		{"ss -tlnp", []string{"0.0.0.0:5432", "*:8000", "0.0.0.0:80 "}},
-		{"netstat -tlnp", []string{"0.0.0.0:5432", "1060/postmaster", "1088/httpd"}},
+		{"ps aux", []string{"/usr/sbin/httpd", "metabase.jar", "/usr/bin/postmaster -D /var/lib/pgsql/data", "writer process", "/usr/bin/docker -d"}},
+		{"ss -tlnp", []string{"0.0.0.0:2375", "0.0.0.0:5432", "*:8000", "0.0.0.0:80 "}},
+		{"netstat -tlnp", []string{"0.0.0.0:2375", "0.0.0.0:5432", "1060/postmaster", "1088/httpd", "1140/docker"}},
+		{"docker ps", []string{"kcc-cache"}},
+		{"docker info", []string{"Storage Driver: devicemapper", "Cgroup Driver: cgroupfs", "Cgroup Version: 1"}},
+		{"curl -s http://localhost:2375/version", []string{`"Version":"1.7.1"`, `"Arch":"386"`}},
+		{"service docker status", []string{"docker (pid  1140) is running"}},
+		{"rpm -q docker-io", []string{"docker-io-1.7.1-2.RSS3.i686"}},
+		{"cat /var/run/docker.pid", []string{"1140"}},
+		{"ls -l /var/run/docker.sock", []string{"docker.sock"}},
 		{"PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c 'SELECT version()'", []string{"PostgreSQL 8.4.13 on i686-redstar-linux-gnu"}},
 		{"PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -l", []string{"kccdb", "postgres"}},
 		{"cat /var/lib/pgsql/data/PG_VERSION", []string{"8"}},

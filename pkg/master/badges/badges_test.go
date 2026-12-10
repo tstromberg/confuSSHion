@@ -143,3 +143,51 @@ func TestSQLErrorsCountedInAssessment(t *testing.T) {
 		t.Errorf("sql ErrorCount = %d, want 1", got.ErrorCount)
 	}
 }
+
+func TestEvaluateHumanoidBadge(t *testing.T) {
+	now := time.Now().UTC()
+	b := &ingest.SessionBundle{
+		Env:           "solaris11",
+		Hostname:      "sparky-t4",
+		OS:            "Oracle Solaris 11.2",
+		AuthMethod:    "password",
+		ClientVersion: "SSH-2.0-OpenSSH_9.9",
+		StartTime:     now,
+		EndTime:       now.Add(30 * time.Second),
+		Keystrokes: &ingest.KeystrokeStats{
+			TotalReads:           34,
+			SingleCharReads:      33,
+			Keystrokes:           33,
+			Backspaces:           3,
+			EditResumes:          1,
+			BackspaceHesitations: 1,
+			ArrowKeys:            2,
+			IKISamples:           28,
+			MedianIKIMS:          180,
+			MeanIKIMS:            210,
+			StddevIKIMS:          95,
+			CVMilli:              452,
+			BurstPauses:          2,
+			ThinkSamples:         3,
+			MedianThinkMS:        2100,
+		},
+		Events: []ingest.Event{
+			{TS: now, Kind: "cmd", Input: "whoami", Output: "root\n"},
+			{TS: now.Add(5 * time.Second), Kind: "cmd", Input: "uname -a", Output: "SunOS sparky-t4 5.11\n"},
+		},
+	}
+
+	got := Evaluate(b, 2)
+	if !got.IsHumanoid {
+		t.Fatalf("expected IsHumanoid=true, got score=%d signals=%v", got.HumanoidScore, got.HumanoidSignals)
+	}
+	if !slices.Contains(got.Badges, BadgeHumanoid) {
+		t.Errorf("expected %q badge in %v", BadgeHumanoid, got.Badges)
+	}
+	if BadgeLabel(BadgeHumanoid) != "Humanoid" {
+		t.Errorf("BadgeLabel = %q, want Humanoid", BadgeLabel(BadgeHumanoid))
+	}
+	if !strings.Contains(strings.ToLower(BadgeDescription(BadgeHumanoid)), "typing") {
+		t.Errorf("unexpected BadgeDescription: %q", BadgeDescription(BadgeHumanoid))
+	}
+}

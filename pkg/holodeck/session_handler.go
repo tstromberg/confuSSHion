@@ -3,6 +3,7 @@ package holodeck
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/gliderlabs/ssh"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -81,6 +83,7 @@ func (b *cappedBuffer) String() string {
 type countingSession struct {
 	ssh.Session
 
+	tracker     *humanoid.Tracker
 	rxPreview   cappedBuffer
 	txPreview   cappedBuffer
 	rxBytes     atomic.Int64
@@ -92,6 +95,7 @@ type countingSession struct {
 func newCountingSession(session ssh.Session) *countingSession {
 	return &countingSession{
 		Session:   session,
+		tracker:   humanoid.NewTracker(),
 		rxPreview: cappedBuffer{max: maxLogPreview},
 		txPreview: cappedBuffer{max: maxLogPreview},
 	}
@@ -101,6 +105,7 @@ func (c *countingSession) Read(data []byte) (int, error) {
 	n, err := c.Session.Read(data)
 	if n > 0 {
 		c.rxBytes.Add(int64(n))
+		c.tracker.RecordRead(data[:n])
 		c.mu.Lock()
 		_, _ = c.rxPreview.Write(data[:n]) //nolint:errcheck // cappedBuffer never errors
 		c.mu.Unlock()
@@ -112,6 +117,7 @@ func (c *countingSession) Write(data []byte) (int, error) {
 	n, err := c.Session.Write(data)
 	if n > 0 {
 		c.txBytes.Add(int64(n))
+		c.tracker.RecordWrite(data[:n])
 		c.mu.Lock()
 		_, _ = c.txPreview.Write(data[:n]) //nolint:errcheck // cappedBuffer never errors
 		c.mu.Unlock()
@@ -236,6 +242,13 @@ func (h *Holodeck) Handler(session ssh.Session) error {
 		tx := cs.txBytes.Load()
 		sess.RXBytes = rx
 		sess.TXBytes = tx
+		if sess.LoginCommand == "" {
+			if snap := cs.tracker.Snapshot(); snap != nil {
+				if raw, mErr := json.Marshal(snap); mErr == nil {
+					sess.Keystrokes = string(raw)
+				}
+			}
+		}
 		var extra strings.Builder
 		if rx > 0 && !hasCommandEvent(sess.Events) {
 			fmt.Fprintf(&extra, " rx_preview=%q", previewText(cs.rxText(), maxLogPreview))
@@ -360,6 +373,7 @@ func (h *Holodeck) handlePersona(
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
+		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {
@@ -387,6 +401,7 @@ func (h *Holodeck) handlePersona(
 				sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combinedBuf.String(), status)
+			h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 		} else {
 			curEnv.LoginDelay(ctx, true)
 			_, _, hasPTY := session.Pty()
@@ -471,6 +486,7 @@ func (h *Holodeck) handlePersona(
 			llmCalls.Load(), len(outStr), len(errStr),
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
+		h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 	} else {
 		curEnv.LoginDelay(ctx, true)
 		ptyReq, _, hasPTY := session.Pty()
@@ -801,6 +817,7 @@ func (h *Holodeck) handleLegacyLLM(ctx context.Context, session ssh.Session, ses
 		}
 		state.History = append(state.History, promptEntry{Kind: "cmd", T: time.Now().UTC(), In: cmd, Out: string(resp.Output)})
 		h.recordEvent(ctx, sess, "cmd", cmd, string(resp.Output), 0)
+		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 
 		if baseCmd == "exit" || baseCmd == "logout" || baseCmd == "reboot" || baseCmd == "shutdown" || cmd == "kill -9 -1" {
 			break

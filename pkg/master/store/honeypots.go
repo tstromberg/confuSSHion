@@ -288,6 +288,105 @@ func (s *Store) TouchSensorFromAuth(ctx context.Context, batch *ingest.AuthBatch
 	return nil
 }
 
+// TouchSensorFromRequests passively refreshes a sensor's online presence from a
+// recent batch of HTTP/HTTPS/Docker requests so HTTP-heavy sensors appear online
+// on /hosts without overwriting fresh explicit checkins for rotated personas.
+func (s *Store) TouchSensorFromRequests(ctx context.Context, batch *ingest.RequestBatch, publicHost string, seenAt time.Time) error {
+	if batch == nil || strings.TrimSpace(batch.Sensor) == "" || len(batch.Records) == 0 {
+		return nil
+	}
+	if seenAt.IsZero() {
+		seenAt = time.Now().UTC()
+	}
+
+	var latestRec *ingest.RequestRecord
+	for i := range batch.Records {
+		rec := &batch.Records[i]
+		if strings.TrimSpace(rec.Hostname) == "" && strings.TrimSpace(rec.Env) == "" {
+			continue
+		}
+		if latestRec == nil || !rec.TS.Before(latestRec.TS) {
+			latestRec = rec
+		}
+	}
+	if latestRec == nil {
+		return nil
+	}
+	if !latestRec.TS.IsZero() && seenAt.Sub(latestRec.TS) > OnlineWindow {
+		return nil
+	}
+
+	sensor := strings.TrimSpace(batch.Sensor)
+	envName := strings.TrimSpace(latestRec.Env)
+	hostname := strings.TrimSpace(latestRec.Hostname)
+	osName := strings.TrimSpace(latestRec.OS)
+	arch := strings.TrimSpace(latestRec.Arch)
+	publicHost = strings.TrimSpace(publicHost)
+	seenUnix := seenAt.UTC().Unix()
+	cutoffUnix := seenAt.UTC().Add(-OnlineWindow).Unix()
+
+	existing, found, err := s.getSensorCheckin(ctx, sensor)
+	if err != nil {
+		return err
+	}
+	var sshPort, telnetPort int
+	if found {
+		samePersona := (envName == "" || existing.env == envName) && (hostname == "" || existing.hostname == hostname)
+		if existing.explicit == 1 && existing.lastSeen >= cutoffUnix {
+			if !samePersona {
+				return nil
+			}
+			_, err = s.db.ExecContext(ctx, `
+				UPDATE sensor_checkins
+				SET last_seen = MAX(last_seen, ?),
+				    public_host = COALESCE(NULLIF(?, ''), public_host)
+				WHERE sensor = ?`,
+				seenUnix, publicHost, sensor,
+			)
+			return err
+		}
+		if samePersona {
+			sshPort = existing.sshPort
+			telnetPort = existing.telnetPort
+			envName = firstNonEmpty(envName, existing.env)
+			hostname = firstNonEmpty(hostname, existing.hostname)
+			osName = firstNonEmpty(osName, existing.os)
+			arch = firstNonEmpty(arch, existing.arch)
+			publicHost = firstNonEmpty(publicHost, existing.publicHost)
+			seenUnix = max(seenUnix, existing.lastSeen)
+		}
+	}
+
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO sensor_checkins (
+			sensor, env, hostname, os, arch, public_host, ssh_port, telnet_port, explicit, last_seen
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+		ON CONFLICT(sensor) DO UPDATE SET
+			env         = excluded.env,
+			hostname    = excluded.hostname,
+			os          = excluded.os,
+			arch        = excluded.arch,
+			public_host = COALESCE(NULLIF(excluded.public_host, ''), sensor_checkins.public_host),
+			ssh_port    = excluded.ssh_port,
+			telnet_port = excluded.telnet_port,
+			explicit    = 0,
+			last_seen   = excluded.last_seen`,
+		sensor,
+		envName,
+		hostname,
+		osName,
+		arch,
+		publicHost,
+		clampPort(sshPort),
+		clampPort(telnetPort),
+		seenUnix,
+	)
+	if err != nil {
+		return fmt.Errorf("touch sensor from requests %s: %w", sensor, err)
+	}
+	return nil
+}
+
 func (s *Store) getSensorCheckin(ctx context.Context, sensor string) (sensorCheckinRow, bool, error) {
 	var row sensorCheckinRow
 	err := s.rdb.QueryRowContext(ctx, `
@@ -333,6 +432,13 @@ func (s *Store) listActiveCheckins(ctx context.Context, cutoff time.Time) ([]sen
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func clampPort(p int) int {

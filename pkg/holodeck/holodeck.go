@@ -128,7 +128,9 @@ type Config struct {
 	OnSample  func(path, sourceURL string, sha256, data []byte)
 	// Net opens the outbound connections nc makes; nil keeps nc offline.
 	Net             Dialer
+	Fetcher         URLFetcher
 	OnSessionEnd    func(sess *store.Session)
+	OnRequest       func()
 	NodeConfig      personality.NodeConfig
 	AuthBehavior    AuthBehavior
 	AuthRejectFirst int
@@ -175,13 +177,16 @@ type Holodeck struct {
 	onCommand       func(sess *store.Session, cmd string)
 	onSample        func(path, sourceURL string, sha256, data []byte)
 	net             Dialer
+	fetcher         URLFetcher
 	onSessionEnd    func(sess *store.Session)
+	onRequest       func()
 	authRecords     map[string]*authRecord
 	sessionCounts   map[string]int
 	ipAuthAttempts  map[string]*ipAuthState
 	ipLockedCreds   map[string]lockedCred
 	ipPasswords     map[string]map[string]string
 	plantedKeys     map[string]plantedKeyEntry
+	fetchedURLs     map[string]time.Time
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
 	activeSessions  map[string]*store.Session
@@ -190,11 +195,13 @@ type Holodeck struct {
 	globalCache     map[string]*Response
 	jsGlobals       map[string]map[string]time.Time
 	jsInflight      map[string]*jsInflightCall
+	urlFetchSem     chan struct{}
 	nc              personality.NodeConfig
 	authBehavior    AuthBehavior
 	appendMu        sync.Mutex
 	mu              sync.Mutex
 	sessionWg       sync.WaitGroup
+	urlFetchWg      sync.WaitGroup
 	authRejectFirst int
 	requirePubKey   bool
 	acceptAnyPubKey bool
@@ -245,6 +252,13 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 	}
 	acceptPubKey := cfg.AcceptAnyPubKey || (behavior == AuthPubKey && cfg.Auth == nil)
 
+	fetcher := cfg.Fetcher
+	if fetcher == nil {
+		if f, ok := cfg.Net.(URLFetcher); ok {
+			fetcher = f
+		}
+	}
+
 	return &Holodeck{
 		nc:              cfg.NodeConfig,
 		p:               p,
@@ -256,7 +270,9 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		onCommand:       cfg.OnCommand,
 		onSample:        cfg.OnSample,
 		net:             cfg.Net,
+		fetcher:         fetcher,
 		onSessionEnd:    cfg.OnSessionEnd,
+		onRequest:       cfg.OnRequest,
 		authBehavior:    behavior,
 		authRejectFirst: rejectFirst,
 		requirePubKey:   cfg.RequirePubKey,
@@ -268,11 +284,13 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		ipLockedCreds:   make(map[string]lockedCred),
 		ipPasswords:     make(map[string]map[string]string),
 		plantedKeys:     make(map[string]plantedKeyEntry),
+		fetchedURLs:     make(map[string]time.Time),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
 		activeSessions:  make(map[string]*store.Session),
 		appends:         make(map[string]*pendingAppend),
 		globalCache:     make(map[string]*Response),
+		urlFetchSem:     make(chan struct{}, maxConcurrentURLFetches),
 	}
 }
 
@@ -512,6 +530,9 @@ func (h *Holodeck) recordSampleWrite(ctx context.Context, remoteIP string, ov *v
 	sourceURL := ov.SourceURL(p)
 	if sourceURL == "" {
 		sourceURL = deriveSourceURL(act.cmd, remoteIP, p)
+	}
+	if sourceURL != "" {
+		h.markURLFetched(sourceURL)
 	}
 	if h.store != nil {
 		var err error
