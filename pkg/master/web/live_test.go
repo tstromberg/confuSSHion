@@ -98,6 +98,7 @@ func TestLivePageAndAllProtocolSSE(t *testing.T) {
 		`data-live-style="openlook"`,
 		`data-live-filter="net"`,
 		`data-live-filter="cmds"`,
+		`class="live-legend"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("GET /live missing %q", want)
@@ -316,12 +317,12 @@ func TestLiveSSHBannerBackfillAndBroadcast(t *testing.T) {
 	if len(evts) != 2 {
 		t.Fatalf("expected 2 live events, got %d: %+v", len(evts), evts)
 	}
-	if evts[0].Kind != "resp" || evts[0].Proto != "SSH" || evts[0].Scope != "net" || evts[0].Host != "WORKSTATION-01" ||
-		evts[0].Summary != "<- :22 SSH-2.0-OpenSSH_for_Windows_9.5" {
+	if evts[0].Kind != "resp" || evts[0].Proto != "SSH" || evts[0].Dir != "out" || evts[0].Scope != "net" || evts[0].Host != "WORKSTATION-01" ||
+		evts[0].Summary != ":22 SSH-2.0-OpenSSH_for_Windows_9.5" {
 		t.Errorf("unexpected SSH banner LiveEvent: %+v", evts[0])
 	}
-	if evts[1].Kind != "resp" || evts[1].Proto != "TELNET" || evts[1].Scope != "net" || evts[1].Host != "WORKGRP-486" ||
-		evts[1].Summary != "<- :23 WinQVT/Net Telnet Daemon v3.98" {
+	if evts[1].Kind != "resp" || evts[1].Proto != "TELNET" || evts[1].Dir != "out" || evts[1].Scope != "net" || evts[1].Host != "WORKGRP-486" ||
+		evts[1].Summary != ":23 WinQVT/Net Telnet Daemon v3.98" {
 		t.Errorf("unexpected Telnet banner LiveEvent: %+v", evts[1])
 	}
 }
@@ -429,21 +430,27 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		},
 	})
 
+	httpReq := waitFor("HTTP request", func(ev store.LiveEvent) bool {
+		return ev.Kind == "req" && ev.Proto == "HTTP" && strings.Contains(ev.Summary, "GET /login")
+	})
+	if httpReq.Dir != "in" {
+		t.Errorf("HTTP request Dir = %q, want %q", httpReq.Dir, "in")
+	}
 	httpResp := waitFor("HTTP body response", func(ev store.LiveEvent) bool {
 		return ev.Kind == "resp" && ev.Proto == "HTTP" && strings.Contains(ev.Summary, "Admin Portal")
 	})
 	if strings.Contains(httpResp.Summary, "X-Secret-Header") || strings.Contains(httpResp.Summary, "Content-Type") {
 		t.Errorf("HTTP live response leaked headers: %q", httpResp.Summary)
 	}
-	if httpResp.Scope != "net" || !strings.HasPrefix(httpResp.Summary, "<- 200 ") {
+	if httpResp.Dir != "out" || httpResp.Scope != "net" || !strings.HasPrefix(httpResp.Summary, "200 ") {
 		t.Errorf("unexpected HTTP live response: %+v", httpResp)
 	}
 
 	waitFor("HTTPS binary response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "HTTPS" && ev.Summary == "<- 200 [binary 1234 B]"
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "HTTPS" && ev.Summary == "200 [binary 1234 B]"
 	})
 	dockerResp := waitFor("Docker JSON response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "DOCKER" && strings.Contains(ev.Summary, `"Version":"24.0.7"`)
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "DOCKER" && strings.Contains(ev.Summary, `"Version":"24.0.7"`)
 	})
 	if strings.Contains(dockerResp.Summary, "Server: Docker") {
 		t.Errorf("Docker live response leaked headers: %q", dockerResp.Summary)
@@ -462,10 +469,10 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		},
 	})
 	waitFor("SSH MOTD response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "SSH" && ev.Scope == "auth" && ev.Summary == "<- Linux rv64-01 6.12.0-riscv64"
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "SSH" && ev.Scope == "auth" && ev.Summary == "Linux rv64-01 6.12.0-riscv64"
 	})
 	waitFor("SSH shell output response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "SSH" && ev.Scope == "cmds" && ev.Summary == "<- riscv64"
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "SSH" && ev.Scope == "cmds" && ev.Summary == "riscv64"
 	})
 
 	// 3. PostgreSQL session with SQL outcome + Styx 9P session with R-message replies.
@@ -484,8 +491,8 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		},
 	})
 	waitFor("PGSQL outcome response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "PGSQL" && ev.Scope == "cmds" &&
-			strings.Contains(ev.Summary, "<- PostgreSQL 16.4")
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "PGSQL" && ev.Scope == "cmds" &&
+			strings.Contains(ev.Summary, "PostgreSQL 16.4")
 	})
 
 	postJSON("/api/v1/ingest/session", ingest.SessionBundle{
@@ -506,7 +513,7 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		},
 	})
 	waitFor("Styx reply response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "STYX" && ev.Scope == "cmds" &&
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "STYX" && ev.Scope == "cmds" &&
 			strings.Contains(ev.Summary, "Rversion tag 65535") && strings.Contains(ev.Summary, "Rattach tag 0")
 	})
 
@@ -530,10 +537,10 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		},
 	})
 	waitFor("HTTP RCE shell response", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "HTTP" && ev.Scope == "cmds" && ev.Summary == "<- uid=33(www-data)"
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "HTTP" && ev.Scope == "cmds" && ev.Summary == "uid=33(www-data)"
 	})
 	sessHTTPResp := waitFor("HTTP session response body", func(ev store.LiveEvent) bool {
-		return ev.Kind == "resp" && ev.Proto == "HTTP" && ev.Scope == "net" && strings.Contains(ev.Summary, `"ok":true`)
+		return ev.Kind == "resp" && ev.Dir == "out" && ev.Proto == "HTTP" && ev.Scope == "net" && strings.Contains(ev.Summary, `"ok":true`)
 	})
 	if strings.Contains(sessHTTPResp.Summary, "X-Internal-Hdr") || strings.Contains(sessHTTPResp.Summary, "Content-Type") {
 		t.Errorf("HTTP session live response leaked headers: %q", sessHTTPResp.Summary)
@@ -563,19 +570,27 @@ func TestLiveAllProtocolResponsesBackfillAndSSE(t *testing.T) {
 		t.Fatalf("RecentLiveEvents: %v", err)
 	}
 	wantResps := map[string]bool{
-		"HTTP:<- 200 <html><title>Admin Portal</title></html>":   false,
-		"HTTPS:<- 200 [binary 1234 B]":                           false,
-		`DOCKER:<- 200 {"Version":"24.0.7","ApiVersion":"1.43"}`: false,
-		"SSH:<- Linux rv64-01 6.12.0-riscv64":                    false,
-		"SSH:<- riscv64":                                         false,
-		"PGSQL:<- PostgreSQL 16.4 on x86_64-pc-linux-gnu":        false,
-		"HTTP:<- uid=33(www-data)":                               false,
+		"HTTP:200 <html><title>Admin Portal</title></html>":   false,
+		"HTTPS:200 [binary 1234 B]":                           false,
+		`DOCKER:200 {"Version":"24.0.7","ApiVersion":"1.43"}`: false,
+		"SSH:Linux rv64-01 6.12.0-riscv64":                    false,
+		"SSH:riscv64":                                         false,
+		"PGSQL:PostgreSQL 16.4 on x86_64-pc-linux-gnu":        false,
+		"HTTP:uid=33(www-data)":                               false,
 	}
 	trippedHTTPRespCount := 0
 	styxFound := false
 	for _, ev := range backfill {
+		if ev.Kind == "req" || ev.Kind == "cmd" || ev.Kind == "sql" || ev.Kind == "styx" {
+			if ev.Dir != "in" {
+				t.Errorf("incoming backfill event missing Dir=in: %+v", ev)
+			}
+		}
 		if ev.Kind != "resp" {
 			continue
+		}
+		if ev.Dir != "out" {
+			t.Errorf("outgoing backfill event missing Dir=out: %+v", ev)
 		}
 		if strings.Contains(ev.Summary, "X-Secret-Header") || strings.Contains(ev.Summary, "X-Internal-Hdr") {
 			t.Errorf("backfill response leaked HTTP headers: %+v", ev)

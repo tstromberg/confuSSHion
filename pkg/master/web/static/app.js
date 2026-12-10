@@ -419,6 +419,13 @@
       }
     });
 
+    function eventDir(ev) {
+      if (ev.dir === "in" || ev.dir === "out") return ev.dir;
+      if (ev.kind === "resp") return "out";
+      if (ev.kind === "sys" || ev.kind === "sess") return "";
+      return "in";
+    }
+
     function tagLabel(ev) {
       switch (ev.kind) {
         case "login": return "LOGIN";
@@ -426,11 +433,11 @@
         case "cmd": return "CMD";
         case "sql": return "PGSQL";
         case "styx": return "STYX";
-        case "resp": return ev.proto ? ev.proto + " OUT" : "OUT";
+        case "resp": return ev.proto || "RESP";
         case "file": return "FILE";
         case "canary": return "CANARY";
         case "sess": return ev.alert ? "NEW-BOT" : "SESSION";
-        case "conn": return ev.proto ? ev.proto + " IN" : "TCP";
+        case "conn": return ev.proto || "TCP";
         case "sys": return "SYS";
         default: return ev.proto || "REQ";
       }
@@ -444,12 +451,14 @@
 
     function appendStructuredRow(ev, countRate) {
       var kind = ev.kind || "req";
+      var dir = eventDir(ev);
       var scope = ev.scope || "";
       var evIP = ev.ip || "";
       var evHost = ev.host || "";
       var row = document.createElement("div");
-      row.className = "lv-row lv-kind-" + kind + (ev.alert ? " lv-alert" : "");
+      row.className = "lv-row lv-kind-" + kind + (dir ? " lv-dir-" + dir : "") + (ev.alert ? " lv-alert" : "");
       row.setAttribute("data-kind", kind);
+      if (dir) row.setAttribute("data-dir", dir);
       if (scope) row.setAttribute("data-scope", scope);
       if (evIP) row.setAttribute("data-ip", evIP);
       if (evHost) row.setAttribute("data-host", evHost);
@@ -482,6 +491,14 @@
         ipBlank.textContent = "-";
         row.appendChild(ipBlank);
       }
+
+      var dirEl = document.createElement("span");
+      dirEl.className = "lv-dir" + (dir ? " lv-dir-" + dir : " lv-dir-none");
+      dirEl.textContent = dir === "in" ? "\u2192" : dir === "out" ? "\u2190" : "\u00b7";
+      var dirLabel = dir === "in" ? "Incoming (client to honeypot)" : dir === "out" ? "Outgoing (honeypot to client)" : "Session or system event";
+      dirEl.title = dirLabel;
+      dirEl.setAttribute("aria-label", dirLabel);
+      row.appendChild(dirEl);
 
       if (evHost) {
         var hostBtn = document.createElement("button");

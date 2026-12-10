@@ -15,7 +15,8 @@ import (
 const (
 	maxLiveRespLen  = 160
 	maxLiveSQLBatch = 6
-	liveRespPrefix  = "<- "
+	liveDirIn       = "in"
+	liveDirOut      = "out"
 	liveScopeNet    = "net"
 	liveScopeAuth   = "auth"
 	liveScopeCmds   = "cmds"
@@ -33,6 +34,7 @@ type LiveEvent struct {
 	TS       time.Time `json:"ts"`
 	Kind     string    `json:"kind"`            // conn, req, login, reject, cmd, sql, styx, resp, file, sess, canary
 	Proto    string    `json:"proto"`           // TCP, SSH, TELNET, HTTP, HTTPS, DOCKER, PGSQL, STYX, CANARY
+	Dir      string    `json:"dir,omitempty"`   // "in" (client -> honeypot), "out" (honeypot -> client), "" (neutral)
 	RemoteIP string    `json:"ip,omitempty"`    // source IP address
 	Host     string    `json:"host,omitempty"`  // target honeypot hostname
 	OS       string    `json:"os,omitempty"`    // target OS or persona name
@@ -194,14 +196,15 @@ func LiveEventsFromRequest(in *LiveRequestInput, includeResp bool) []LiveEvent {
 		if banner == "" {
 			return nil
 		}
-		summary := liveRespPrefix + banner
+		summary := banner
 		if in.Port > 0 {
-			summary = fmt.Sprintf("%s:%d %s", liveRespPrefix, in.Port, banner)
+			summary = fmt.Sprintf(":%d %s", in.Port, banner)
 		}
 		return []LiveEvent{{
 			TS:       ts,
 			Kind:     "resp",
 			Proto:    pLabel,
+			Dir:      liveDirOut,
 			RemoteIP: in.RemoteIP,
 			Host:     in.Host,
 			OS:       in.OS,
@@ -225,6 +228,7 @@ func LiveEventsFromRequest(in *LiveRequestInput, includeResp bool) []LiveEvent {
 		TS:       ts,
 		Kind:     "req",
 		Proto:    pLabel,
+		Dir:      liveDirIn,
 		RemoteIP: in.RemoteIP,
 		Host:     in.Host,
 		OS:       in.OS,
@@ -233,14 +237,15 @@ func LiveEventsFromRequest(in *LiveRequestInput, includeResp bool) []LiveEvent {
 	}}
 	if includeResp {
 		if body := CompactLiveResponse(in.ResponsePreview, maxLiveRespLen, in.ResponseBytes); body != "" {
-			respSummary := liveRespPrefix + body
+			respSummary := body
 			if in.Status > 0 {
-				respSummary = fmt.Sprintf("%s%d %s", liveRespPrefix, in.Status, body)
+				respSummary = fmt.Sprintf("%d %s", in.Status, body)
 			}
 			out = append(out, LiveEvent{
 				TS:       ts,
 				Kind:     "resp",
 				Proto:    pLabel,
+				Dir:      liveDirOut,
 				RemoteIP: in.RemoteIP,
 				Host:     in.Host,
 				OS:       in.OS,
@@ -271,6 +276,7 @@ func LiveEventFromAuth(in *LiveAuthInput) LiveEvent {
 		TS:       ts,
 		Kind:     kind,
 		Proto:    AuthProtoLabel(in.Method, in.ClientVersion),
+		Dir:      liveDirIn,
 		RemoteIP: in.RemoteIP,
 		Host:     in.Host,
 		OS:       in.OS,
@@ -292,11 +298,12 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		ts = time.Now().UTC()
 	}
 	proto := SessionProtoLabel(in.AuthMethod, in.ClientVersion, in.LocalAddr)
-	makeEv := func(kind, p, scope, summary string) LiveEvent {
+	makeEv := func(kind, p, dir, scope, summary string) LiveEvent {
 		return LiveEvent{
 			TS:       ts,
 			Kind:     kind,
 			Proto:    p,
+			Dir:      dir,
 			RemoteIP: in.RemoteIP,
 			Host:     in.Host,
 			OS:       in.OS,
@@ -313,19 +320,19 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		if body == "" {
 			return nil
 		}
-		summary := liveRespPrefix + body
+		summary := body
 		if status > 0 {
-			summary = fmt.Sprintf("%s%d %s", liveRespPrefix, status, body)
+			summary = fmt.Sprintf("%d %s", status, body)
 		}
-		return []LiveEvent{makeEv("resp", httpResponseProto(proto), liveScopeNet, summary)}
+		return []LiveEvent{makeEv("resp", httpResponseProto(proto), liveDirOut, liveScopeNet, summary)}
 
 	case "login":
 		var out []LiveEvent
 		if inp := compactLiveText(in.Input, 108); inp != "" {
-			out = append(out, makeEv("cmd", proto, "", "$ "+inp))
+			out = append(out, makeEv("cmd", proto, liveDirIn, "", "$ "+inp))
 		}
 		if motd := CompactLiveResponse(in.Output, maxLiveRespLen, 0); motd != "" {
-			out = append(out, makeEv("resp", proto, liveScopeAuth, liveRespPrefix+motd))
+			out = append(out, makeEv("resp", proto, liveDirOut, liveScopeAuth, motd))
 		}
 		return out
 
@@ -337,10 +344,10 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		var out []LiveEvent
 		for _, pair := range pairs {
 			if stmt := compactLiveText(pair.stmt, 108); stmt != "" {
-				out = append(out, makeEv("sql", "PGSQL", "", stmt))
+				out = append(out, makeEv("sql", "PGSQL", liveDirIn, "", stmt))
 			}
 			if resp := CompactLiveResponse(pair.outcome, maxLiveRespLen, 0); resp != "" {
-				out = append(out, makeEv("resp", "PGSQL", liveScopeCmds, liveRespPrefix+resp))
+				out = append(out, makeEv("resp", "PGSQL", liveDirOut, liveScopeCmds, resp))
 			}
 		}
 		return out
@@ -348,11 +355,11 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 	case "styx":
 		var out []LiveEvent
 		if inp := compactLiveText(in.Input, 108); inp != "" {
-			out = append(out, makeEv("styx", "STYX", "", inp))
+			out = append(out, makeEv("styx", "STYX", liveDirIn, "", inp))
 		}
 		if replies := extractStyxReplies(in.Output); replies != "" {
 			if resp := CompactLiveResponse(replies, maxLiveRespLen, 0); resp != "" {
-				out = append(out, makeEv("resp", "STYX", liveScopeCmds, liveRespPrefix+resp))
+				out = append(out, makeEv("resp", "STYX", liveDirOut, liveScopeCmds, resp))
 			}
 		}
 		return out
@@ -362,7 +369,7 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		if inp == "" {
 			return nil
 		}
-		return []LiveEvent{makeEv("req", httpResponseProto(proto), "", inp)}
+		return []LiveEvent{makeEv("req", httpResponseProto(proto), liveDirIn, "", inp)}
 
 	default:
 		var out []LiveEvent
@@ -371,10 +378,10 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 			if in.ExitCode != 0 {
 				summary = fmt.Sprintf("$ %s [rc=%d]", inp, in.ExitCode)
 			}
-			out = append(out, makeEv("cmd", proto, "", summary))
+			out = append(out, makeEv("cmd", proto, liveDirIn, "", summary))
 		}
 		if resp := CompactLiveResponse(in.Output, maxLiveRespLen, 0); resp != "" {
-			out = append(out, makeEv("resp", proto, liveScopeCmds, liveRespPrefix+resp))
+			out = append(out, makeEv("resp", proto, liveDirOut, liveScopeCmds, resp))
 		}
 		return out
 	}
@@ -588,13 +595,16 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 			summary += fmt.Sprintf(" (%s, %d cmds)", compactLiveText(pName, 28), cmdCount)
 		}
 		kind := "conn"
+		dir := liveDirIn
 		if isNew != 0 {
 			kind = "sess"
+			dir = ""
 		}
 		out = append(out, LiveEvent{
 			TS:       time.Unix(startSec, 0).UTC(),
 			Kind:     kind,
 			Proto:    proto,
+			Dir:      dir,
 			RemoteIP: ip,
 			Host:     host,
 			OS:       osName,
@@ -636,6 +646,7 @@ func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEv
 			TS:       time.Unix(ts, 0).UTC(),
 			Kind:     "file",
 			Proto:    "FILE",
+			Dir:      liveDirIn,
 			RemoteIP: ip,
 			Host:     host,
 			OS:       osName,
@@ -674,6 +685,7 @@ func (s *Store) recentCanaryLiveEvents(ctx context.Context, limit int) ([]LiveEv
 			TS:       time.Unix(0, ts).UTC(),
 			Kind:     "canary",
 			Proto:    "CANARY",
+			Dir:      liveDirIn,
 			RemoteIP: ip,
 			Summary:  fmt.Sprintf("[%s/%s] %q", tokType, channel, compactLiveText(memo, 64)),
 			Href:     "/canaries",

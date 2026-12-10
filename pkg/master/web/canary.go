@@ -172,6 +172,7 @@ func (s *Server) handleCanaryWebhook(w http.ResponseWriter, r *http.Request) {
 		TS:       hit.ReceivedAt.UTC(),
 		Kind:     "canary",
 		Proto:    "CANARY",
+		Dir:      "in",
 		RemoteIP: hit.SrcIP,
 		Summary:  fmt.Sprintf("[%s/%s] %q", hit.TokenType, hit.Channel, sanitizeOneLine(hit.Memo, 64)),
 		Href:     "/canaries",
