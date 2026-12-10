@@ -93,7 +93,7 @@ func (*Env) cmdSysval(_ context.Context, p *shell.Proc) int {
 		return 1
 	}
 	name := strings.ToUpper(args[0])
-	sv, ok := sysvals(time.Now().UTC())[name]
+	sv, ok := sysvals(time.Now().In(shopZone))[name]
 	if !ok {
 		p.Errorf("sysval: 001-0078 System value %s is not valid.", name)
 		return 1
@@ -105,7 +105,7 @@ func (*Env) cmdSysval(_ context.Context, p *shell.Proc) int {
 // cmdGetjobid prints the qualified name of the IBM i job running a process.
 func (e *Env) cmdGetjobid(_ context.Context, p *shell.Proc) int {
 	j := e.newJob(p)
-	p.Printf("%06d/%s/QP0ZSPWP\n", j.number-3, j.user)
+	p.Printf("%06d/%s/QP0ZSPWP\n", j.number, j.user)
 	return 0
 }
 
@@ -185,6 +185,12 @@ var (
 	reVerb    = regexp.MustCompile(`^\s*(\w+)`)
 )
 
+// cliError prints an SQL error as Qshell's db2 utility, a CLI program,
+// reports it.
+func cliErrorf(p *shell.Proc, state string, code int, format string, args ...any) {
+	p.Printf("\n **** CLI ERROR *****\n         SQLSTATE: %s\nNATIVE ERROR CODE: %d\n%s\n", state, code, fmt.Sprintf(format, args...))
+}
+
 // db2 is Qshell's db2 utility against the persona's few tables.
 func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 	if sql == "" {
@@ -195,12 +201,20 @@ func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 		res := e.newJob(proc).run(ctx, strings.ReplaceAll(m[1], "''", "'"))
 		for _, msg := range res.Msgs {
 			if msg.Escape {
-				proc.Printf("\n SQLSTATE: 38501  Vendor Code: -443  Message: [SQL0443] " +
-					"Trigger program or external routine detected an error.\n")
+				cliErrorf(proc, "38501", -443, "Trigger program or external routine detected an error.")
 				return 0
 			}
 		}
 		proc.Printf("\nDB20000I  THE SQL COMMAND COMPLETED SUCCESSFULLY.\n")
+		return 0
+	}
+	if m := reValues.FindStringSubmatch(sql); m != nil {
+		tb, bad := e.newJob(proc).values(m[1])
+		if tb == nil {
+			cliErrorf(proc, "42703", -206, "Column or global variable %s not found.", bad)
+			return 0
+		}
+		printRows(proc, tb.Cols, tb.Rows)
 		return 0
 	}
 	m := reSelect.FindStringSubmatch(sql)
@@ -208,10 +222,10 @@ func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 		verb := strings.ToUpper(reVerb.FindString(sql))
 		switch strings.TrimSpace(verb) {
 		case "INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "GRANT", "ALTER", "CALL", "MERGE":
-			proc.Printf("\n SQLSTATE: 42501  Vendor Code: -551  Message: [SQL0551] Not authorized to object.\n")
+			cliErrorf(proc, "42501", -551, "Not authorized to object.")
 		default:
 			tok := strings.Fields(sql)
-			proc.Printf("\n SQLSTATE: 42601  Vendor Code: -104  Message: [SQL0104] Token %s was not valid.\n", strings.ToUpper(tok[len(tok)-1]))
+			cliErrorf(proc, "42601", -104, "Token %s was not valid.", strings.ToUpper(tok[len(tok)-1]))
 		}
 		return 0
 	}
@@ -221,19 +235,19 @@ func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 	}
 	tb := e.sqlTable(proc, schema, name)
 	if tb == nil {
-		proc.Printf("\n SQLSTATE: 42704  Vendor Code: -204  Message: [SQL0204] %s in %s type *FILE not found.\n", name, schema)
+		cliErrorf(proc, "42704", -204, "%s in %s type *FILE not found.", name, schema)
 		return 0
 	}
 	cols, idx, bad := selectColumns(tb, m[1])
 	if bad != "" {
-		proc.Printf("\n SQLSTATE: 42703  Vendor Code: -206  Message: [SQL0206] Column or global variable %s not found.\n", strings.ToUpper(bad))
+		cliErrorf(proc, "42703", -206, "Column or global variable %s not found.", strings.ToUpper(bad))
 		return 0
 	}
 	rows := tb.Rows
 	if m[4] != "" {
 		k := colIndex(tb, strings.ToUpper(m[4]))
 		if k < 0 {
-			proc.Printf("\n SQLSTATE: 42703  Vendor Code: -206  Message: [SQL0206] Column or global variable %s not found.\n", strings.ToUpper(m[4]))
+			cliErrorf(proc, "42703", -206, "Column or global variable %s not found.", strings.ToUpper(m[4]))
 			return 0
 		}
 		var f [][]string
@@ -250,9 +264,21 @@ func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 		}
 	}
 	if len(cols) == 1 && cols[0].Name == "00001" {
-		rows = [][]string{{strconv.Itoa(len(rows))}}
-		idx = []int{0}
+		printRows(proc, cols, [][]string{{strconv.Itoa(len(rows))}})
+		return 0
 	}
+	out := make([][]string, len(rows))
+	for r, row := range rows {
+		for _, k := range idx {
+			out[r] = append(out[r], row[k])
+		}
+	}
+	printRows(proc, cols, out)
+	return 0
+}
+
+// printRows prints a result set as the db2 utility does.
+func printRows(p *shell.Proc, cols []column, rows [][]string) {
 	var b strings.Builder
 	b.WriteString("\n")
 	for _, c := range cols {
@@ -265,18 +291,16 @@ func (e *Env) db2(ctx context.Context, proc *shell.Proc, sql string) int {
 	b.WriteString("\n")
 	for _, r := range rows {
 		for i, c := range cols {
-			v := r[idx[i]]
 			if c.Numeric {
-				fmt.Fprintf(&b, "%*s ", c.width(), v)
+				fmt.Fprintf(&b, "%*s ", c.width(), r[i])
 			} else {
-				fmt.Fprintf(&b, "%-*s ", c.width(), v)
+				fmt.Fprintf(&b, "%-*s ", c.width(), r[i])
 			}
 		}
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "\n  %d RECORD(S) SELECTED.\n\n", len(rows))
-	proc.Printf("%s", strings.ReplaceAll(b.String(), " \n", "\n"))
-	return 0
+	p.Printf("%s", strings.ReplaceAll(b.String(), " \n", "\n"))
 }
 
 func colIndex(tb *table, name string) int {
@@ -341,6 +365,10 @@ func (e *Env) sqlTable(p *shell.Proc, schema, name string) *table {
 			tb.Rows = append(tb.Rows, []string{pr.Name, pr.Status, pr.Class, spc, pr.GrpPrf, pr.Text})
 		}
 		return tb
+	case "QSYS2.SYSTEM_STATUS_INFO", "*LIBL.SYSTEM_STATUS_INFO":
+		return e.systemStatusInfo(p)
+	case "QSYS2.NETSTAT_INFO", "*LIBL.NETSTAT_INFO":
+		return e.netstatInfo(p)
 	case "SYSIBMADM.ENV_SYS_INFO":
 		return &table{Cols: []column{
 			{Name: "OS_NAME", Type: "VARCHAR", Len: 7},
@@ -357,7 +385,7 @@ func (e *Env) sqlTable(p *shell.Proc, schema, name string) *table {
 			{Name: "CURRENT_CHARACTER_VALUE", Type: "VARCHAR", Len: 60},
 		}}
 		for _, name := range []string{"QSECURITY", "QPWDEXPITV", "QPWDLVL", "QMAXSIGN", "QAUDCTL", "QCRTAUT", "QALWOBJRST", "QAUTOVRT"} {
-			sv := sysvals(time.Now().UTC())[name]
+			sv := sysvals(time.Now().In(shopZone))[name]
 			num, chr := "-", sv[1]
 			if _, err := strconv.Atoi(sv[1]); err == nil {
 				num, chr = sv[1], "-"

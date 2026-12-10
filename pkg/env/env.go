@@ -52,6 +52,47 @@ type Info struct {
 	UseLegacySunSSH bool
 }
 
+// TelnetTerminal is a Telnet client as a persona's own dialog sees it: raw
+// reads and writes, line input with or without echo, server-side echo (which
+// puts most clients into character-at-a-time mode), and what the client
+// reported about its terminal.
+type TelnetTerminal interface {
+	io.ReadWriter
+	ReadLine(maxBytes int, echo bool) (string, error)
+	SetServerEcho(enabled bool) error
+	TermType() string
+	WindowSize() (width, height int)
+}
+
+// TelnetSignOn is optionally implemented by personas whose Telnet server signs
+// users on with a dialog of its own in place of TelnetConfig's line prompts:
+// the IBM i sign-on screen, or the Multics answering service, which also takes
+// requests before login. TelnetConfig must still be set, to offer Telnet; its
+// Banner is only recorded. check records each attempt, under the account name
+// the dialog resolved, and reports whether it is accepted.
+type TelnetSignOn interface {
+	TelnetSignOn(ctx context.Context, t TelnetTerminal, check func(user, password string) bool) (user, password string, ok bool)
+}
+
+// TelnetSession is what a TelnetProgram runs with after sign-on.
+type TelnetSession struct {
+	FS      *vfs.FS
+	Term    TelnetTerminal
+	OnStart func(cmd string)                       // a command begins
+	OnCmd   func(cmd, output string, exitCode int) // a command ends
+	// Shell runs the persona's own shell on Term, recorded like any login
+	// shell, until it exits, and returns its exit status.
+	Shell func(ctx context.Context) int
+	Home  string
+}
+
+// TelnetProgram is optionally implemented by personas whose Telnet server runs
+// a program of its own after sign-on in place of a login shell, such as the
+// IBM i main menu, which can still start a shell (CALL QP2TERM).
+type TelnetProgram interface {
+	RunTelnet(ctx context.Context, s TelnetSession) int
+}
+
 // SupportsTelnet reports whether this OS persona supports incoming Telnet.
 func (i Info) SupportsTelnet() bool {
 	return i.Telnet != nil
@@ -73,15 +114,24 @@ type Persona interface {
 
 // ExecRequest carries per-session I/O and hooks for non-POSIX ShellRunner exec calls.
 type ExecRequest struct {
-	FS      *vfs.FS
-	Stdin   io.Reader
-	Stdout  io.Writer
-	Stderr  io.Writer
-	OnStart func(string)
-	OnCmd   func(string, string, int)
-	Home    string
-	Cmd     string
+	FS       *vfs.FS
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	OnStart  func(string)
+	OnCmd    func(string, string, int)
+	Fallback Fallback
+	Home     string
+	Cmd      string
 }
+
+// Fallback runs a program that a ShellRunner knows the system has but does not
+// implement itself, so the host can improvise its output (holodeck asks its
+// LLM). path is where the program lives, as the session's file system names
+// it, whether or not the persona has the file; args[0] is the name it was
+// invoked by. It returns the exit status.
+// A nil Fallback means there is no host to ask.
+type Fallback func(ctx context.Context, path string, args []string, stdin io.Reader, stdout, stderr io.Writer) int
 
 // LoginBannerProvider is optionally implemented by personas to render a
 // dynamic interactive SSH login banner (MOTD + Last login timestamp) at session
@@ -135,6 +185,7 @@ type ShellRunner interface {
 		ctx context.Context, fsys *vfs.FS, home string,
 		rw io.ReadWriter,
 		onStart func(string), onCmd func(string, string, int),
+		fallback Fallback,
 	) int
 }
 

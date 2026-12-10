@@ -167,7 +167,13 @@ func (h *Holodeck) HandleTelnetConn(ctx context.Context, rawConn net.Conn) error
 	}
 
 	connSID := newTelnetSID()
-	authRes, ok := h.authenticateTelnet(sessCtx, tconn, connSID, curEnv.Info().Telnet)
+	var authRes telnetAuthResult
+	var ok bool
+	if so, own := curEnv.(env.TelnetSignOn); own {
+		authRes, ok = h.signOnTelnet(sessCtx, tconn, connSID, curEnv.Info().Telnet, so)
+	} else {
+		authRes, ok = h.authenticateTelnet(sessCtx, tconn, connSID, curEnv.Info().Telnet)
+	}
 	if !ok {
 		return nil
 	}
@@ -189,7 +195,6 @@ func (h *Holodeck) authenticateTelnet(
 		loginPrompt = "login: "
 	}
 	remoteAddr := tconn.RemoteAddr().String()
-	remoteIP := hostIP(remoteAddr)
 	localAddr := tconn.LocalAddr().String()
 
 	if cfg.Banner != "" {
@@ -247,44 +252,73 @@ func (h *Holodeck) authenticateTelnet(
 			return telnetAuthResult{}, false
 		}
 
-		cv := telnetClientVersion(tconn.TermType())
-		var accepted bool
-		var reason string
-		if h.requirePubKey {
-			accepted = false
-			reason = "public key auth required"
-		} else {
-			accepted, reason = h.shouldAcceptSecret(ctx, remoteIP, candUser, candPass)
-		}
-		h.sleepAuthDelay(ctx, accepted)
-
-		klog.Infof("Telnet auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
-			connSID, candUser, remoteAddr, localAddr, cv, accepted, candPass, reason)
-
-		if h.store != nil {
-			att := &store.AuthAttempt{
-				TS:            time.Now().UTC(),
-				SID:           connSID,
-				RemoteIP:      remoteIP,
-				User:          candUser,
-				Method:        "telnet",
-				Secret:        candPass,
-				ClientVersion: cv,
-				Accepted:      accepted,
-			}
-			if err := h.store.RecordAuth(ctx, att); err != nil {
-				klog.Errorf("record telnet auth: %v", err)
-			}
-		}
-
-		if accepted {
-			return telnetAuthResult{user: candUser, password: candPass, clientVer: cv}, true
+		if h.checkTelnetCred(ctx, tconn, connSID, candUser, candPass) {
+			return telnetAuthResult{user: candUser, password: candPass, clientVer: telnetClientVersion(tconn.TermType())}, true
 		}
 		if _, err := io.WriteString(tconn, failMsg); err != nil {
 			return telnetAuthResult{}, false
 		}
 	}
 	return telnetAuthResult{}, false
+}
+
+// signOnTelnet runs the persona's own sign-on dialog, checking and recording
+// each attempt as authenticateTelnet does.
+func (h *Holodeck) signOnTelnet(
+	ctx context.Context, tconn *telnet.Conn, connSID string, cfg *env.TelnetConfig, so env.TelnetSignOn,
+) (telnetAuthResult, bool) {
+	remoteAddr := tconn.RemoteAddr().String()
+	h.RecordTelnetBanner(ctx, remoteAddr, tconn.LocalAddr().String(), strings.TrimSpace(cfg.Banner))
+	attempts, maxAttempts := 0, cfg.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 3
+	}
+	check := func(user, password string) bool {
+		if attempts >= maxAttempts || user == "" {
+			return false
+		}
+		attempts++
+		return h.checkTelnetCred(ctx, tconn, connSID, user, password)
+	}
+	user, password, ok := so.TelnetSignOn(ctx, tconn, check)
+	if !ok || user == "" {
+		klog.V(1).Infof("telnet sign-on [%s] from=%q ended without login after %d attempts", connSID, remoteAddr, attempts)
+		return telnetAuthResult{}, false
+	}
+	return telnetAuthResult{user: user, password: password, clientVer: telnetClientVersion(tconn.TermType())}, true
+}
+
+// checkTelnetCred rules on one Telnet login attempt, applying the auth delay,
+// and logs and stores it.
+func (h *Holodeck) checkTelnetCred(ctx context.Context, tconn *telnet.Conn, connSID, user, password string) bool {
+	remoteAddr := tconn.RemoteAddr().String()
+	remoteIP := hostIP(remoteAddr)
+	cv := telnetClientVersion(tconn.TermType())
+	accepted, reason := false, "public key auth required"
+	if !h.requirePubKey {
+		accepted, reason = h.shouldAcceptSecret(ctx, remoteIP, user, password)
+	}
+	h.sleepAuthDelay(ctx, accepted)
+
+	klog.Infof("Telnet auth [%s] user=%q from=%q local=%q client=%q accepted=%t password=%q reason=%q",
+		connSID, user, remoteAddr, tconn.LocalAddr().String(), cv, accepted, password, reason)
+
+	if h.store != nil {
+		att := &store.AuthAttempt{
+			TS:            time.Now().UTC(),
+			SID:           connSID,
+			RemoteIP:      remoteIP,
+			User:          user,
+			Method:        "telnet",
+			Secret:        password,
+			ClientVersion: cv,
+			Accepted:      accepted,
+		}
+		if err := h.store.RecordAuth(ctx, att); err != nil {
+			klog.Errorf("record telnet auth: %v", err)
+		}
+	}
+	return accepted
 }
 
 func (h *Holodeck) runTelnetSession(
@@ -407,7 +441,9 @@ func (h *Holodeck) runTelnetSession(
 			_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 		}
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
-		runner.RunInteractive(ctx, fsys, home, rw, onStart, onCmd)
+		var llmCalls atomic.Int32
+		runner.RunInteractive(ctx, fsys, home, rw, onStart, onCmd, h.runnerFallback(sess, curEnv, fsys, home, &llmCalls))
+		sess.LLMCalls += int(llmCalls.Load())
 		return nil
 	}
 
@@ -422,57 +458,84 @@ func (h *Holodeck) runTelnetSession(
 		initEnv["TERM"] = termType
 	}
 
-	sh := shell.New(fsys, 1200, home, initEnv)
-	sh.Cmds = curEnv.Commands()
-	setBash(curEnv, sh, initEnv["SHELL"])
-	sh.ExecDelay = curEnv.ExecDelay
-	sh.OnCommandStart = onStart
-	sh.OnCommand = onCmd
-	sh.OnUnsupported = func(kind, detail string) {
-		klog.V(2).Infof("session[%s] unsupported shell construct persona=%q host=%q kind=%q detail=%q",
-			sess.SID, sess.Env, sess.Hostname, kind, previewText(detail, 256))
-		if h.store == nil || unsupportedCount.Add(1) > 64 {
-			return
+	// posixShell starts a fresh login shell, as each CALL QP2TERM starts a process.
+	posixShell := func(ctx context.Context) int {
+		sh := shell.New(fsys, 1200, home, initEnv)
+		sh.Cmds = curEnv.Commands()
+		setBash(curEnv, sh, initEnv["SHELL"])
+		sh.ExecDelay = curEnv.ExecDelay
+		sh.OnCommandStart = onStart
+		sh.OnCommand = onCmd
+		sh.OnUnsupported = func(kind, detail string) {
+			klog.V(2).Infof("session[%s] unsupported shell construct persona=%q host=%q kind=%q detail=%q",
+				sess.SID, sess.Env, sess.Hostname, kind, previewText(detail, 256))
+			if h.store == nil || unsupportedCount.Add(1) > 64 {
+				return
+			}
+			cmdLine := ""
+			if act := h.getActiveCmd(sess.RemoteIP); act.sid == sess.SID && act.cmd != "" {
+				cmdLine = act.cmd
+			}
+			rec := &store.ShellUnsupported{
+				TS:      time.Now().UTC(),
+				SID:     sess.SID,
+				Kind:    previewText(kind, 128),
+				Detail:  previewText(detail, 512),
+				Command: previewText(cmdLine, 1024),
+			}
+			if err := h.store.RecordShellUnsupported(context.WithoutCancel(ctx), rec); err != nil {
+				klog.Warningf("session[%s] record shell unsupported: %v", sess.SID, err)
+			}
 		}
-		cmdLine := ""
-		if act := h.getActiveCmd(sess.RemoteIP); act.sid == sess.SID && act.cmd != "" {
-			cmdLine = act.cmd
+		sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
+			return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 		}
-		rec := &store.ShellUnsupported{
-			TS:      time.Now().UTC(),
-			SID:     sess.SID,
-			Kind:    previewText(kind, 128),
-			Detail:  previewText(detail, 512),
-			Command: previewText(cmdLine, 1024),
+		h.wireNet(sh, sess)
+		tt := term.NewTerminal(rw, "")
+		if w, height := tconn.WindowSize(); w > 0 && height > 0 {
+			_ = tt.SetSize(w, height) //nolint:errcheck // best-effort window size
+			sh.Cols = w
 		}
-		if err := h.store.RecordShellUnsupported(context.WithoutCancel(ctx), rec); err != nil {
-			klog.Warningf("session[%s] record shell unsupported: %v", sess.SID, err)
-		}
+		sh.SetLoginShell()
+		sh.TTY = tt
+		sh.Stdout = tt
+		sh.Stderr = tt
+		return sh.RunInteractive(ctx, rw, func(cur *shell.Shell) string {
+			return curEnv.Prompt(cur.FS.User, cur.Dir)
+		})
 	}
-	sh.Unknown = func(cmdCtx context.Context, p *shell.Proc) int {
-		return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
-	}
-	h.wireNet(sh, sess)
+	defer func() { sess.LLMCalls = int(llmCalls.Load()) }()
 
 	curEnv.LoginDelay(ctx, true)
+	if prog, ok := curEnv.(env.TelnetProgram); ok {
+		h.recordEvent(ctx, sess, "login", "", "", 0)
+		prog.RunTelnet(ctx, env.TelnetSession{
+			FS: fsys, Home: home, Term: telnetTerm{rw, tconn},
+			OnStart: onStart, OnCmd: onCmd, Shell: posixShell,
+		})
+		return nil
+	}
 	motd := renderLoginBanner(curEnv, fsys, home, true, sess.RemoteIP)
 	if motd != "" {
 		_, _ = io.WriteString(rw, motd) //nolint:errcheck // best-effort motd
 	}
 	h.recordEvent(ctx, sess, "login", "", motd, 0)
-
-	tt := term.NewTerminal(rw, "")
-	if w, height := tconn.WindowSize(); w > 0 && height > 0 {
-		_ = tt.SetSize(w, height) //nolint:errcheck // best-effort window size
-		sh.Cols = w
-	}
-	sh.SetLoginShell()
-	sh.TTY = tt
-	sh.Stdout = tt
-	sh.Stderr = tt
-	sh.RunInteractive(ctx, rw, func(cur *shell.Shell) string {
-		return curEnv.Prompt(cur.FS.User, cur.Dir)
-	})
-	sess.LLMCalls = int(llmCalls.Load())
+	posixShell(ctx)
 	return nil
 }
+
+// telnetTerm is the Telnet client a TelnetProgram drives: reads and writes
+// pass through the session's counters and deadlines, while line input, echo
+// and terminal details come from the connection.
+type telnetTerm struct {
+	*countingTelnetRW
+
+	conn *telnet.Conn
+}
+
+func (t telnetTerm) ReadLine(maxBytes int, echo bool) (string, error) {
+	return t.conn.ReadLine(maxBytes, echo)
+}
+func (t telnetTerm) SetServerEcho(enabled bool) error { return t.conn.SetServerEcho(enabled) }
+func (t telnetTerm) TermType() string                 { return t.conn.TermType() }
+func (t telnetTerm) WindowSize() (width, height int)  { return t.conn.WindowSize() }

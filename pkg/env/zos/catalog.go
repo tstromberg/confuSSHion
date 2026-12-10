@@ -21,7 +21,7 @@ type zfsMount struct {
 // mounts returns the file systems BPXPRM00 mounts at IPL, root first.
 func (e *Env) mounts() []zfsMount {
 	sys := e.Config.Hostname
-	return []zfsMount{
+	ms := []zfsMount{
 		{dsn: "OMVS.ROOT.ZOS31.ZFS", point: "/", total: 8640000, avail: 1215936, files: 4294967295},
 		{dsn: "OMVS." + sys + ".ETC.ZFS", point: "/etc", total: 288000, avail: 201824, files: 4294967295, readWr: true},
 		{dsn: "OMVS." + sys + ".VAR.ZFS", point: "/var", total: 1440000, avail: 603168, files: 4294967295, readWr: true},
@@ -33,6 +33,12 @@ func (e *Env) mounts() []zfsMount {
 		{dsn: "ZWE.WORKSPACE.ZFS", point: "/global/zowe", total: 576000, avail: 389120, files: 4294967295, readWr: true},
 		{dsn: "OMVS.ZOAU.V1R3.ZFS", point: "/usr/lpp/IBM/zoautil", total: 288000, avail: 96128, files: 4294967295},
 	}
+	// zFS reports nearly 2**32 free file slots, less a little for each
+	// file in use.
+	for i := range ms {
+		ms[i].files -= (ms[i].total - ms[i].avail) / 65536
+	}
+	return ms
 }
 
 // buildCatalog returns the data sets cataloged on this system.
@@ -66,7 +72,7 @@ func (e *Env) buildCatalog() map[string]*dataset {
 		members: e.parmlib(),
 	})
 	add(&dataset{
-		name: "SYS1.IPLPARM", dsorg: "PO", recfm: "FB", lrecl: 80, blksize: 27920, vol: "Z31CAT",
+		name: "SYS1.IPLPARM", dsorg: "PO", recfm: "FB", lrecl: 80, blksize: 27920, vol: resVolume,
 		created: time.Date(2023, 10, 2, 0, 0, 0, 0, time.UTC), uacc: accRead, permit: sysprog, profile: "SYS1.**",
 		members: map[string]string{
 			"LOAD01": "IODF     99 SYS1     ZOSPROD1 01 Y\nSYSCAT   Z31CAT113C" + masterCat + "\nSYSPARM  00\n" +
@@ -87,6 +93,9 @@ func (e *Env) buildCatalog() map[string]*dataset {
 		created: time.Date(2023, 10, 2, 0, 0, 0, 0, time.UTC), uacc: accRead, permit: sysprog, profile: "SYS1.**",
 		members: map[string]string{"IEFBR14": "", "IEBGENER": "", "IEBCOPY": "", "IDCAMS": "", "BPXBATCH": "", "IKJEFT01": ""},
 	})
+	for _, ds := range systemLibraries(boot, sysprog) {
+		add(ds)
+	}
 	add(&dataset{
 		name: "SYS1.RACFPRIM", dsorg: "PS", recfm: "F", lrecl: 4096, blksize: 4096, vol: "Z31RAC",
 		created: time.Date(2019, 5, 22, 0, 0, 0, 0, time.UTC), uacc: accNone, profile: "SYS1.RACF*",
@@ -244,7 +253,7 @@ func (e *Env) parmlib() map[string]string {
 	}
 	return map[string]string{
 		"IEASYS00": "ALLOC=00,\nCLOCK=00,\nCMB=(UNITR,COMM,GRAPH,CHRDR),\nCMD=(00,01),\nCON=00,\nCOUPLE=00,\n" +
-			"CSA=(3000,250M),\nDUMP=DASD,\nGRS=STAR,\nGRSRNL=00,\nIOS=00,\nLNKAUTH=LNKLST,\nLOGCLS=L,\n" +
+			"CSA=(3000,250M),\nDUMP=DASD,\nGRS=NONE,\nGRSRNL=00,\nIOS=00,\nLNKAUTH=LNKLST,\nLOGCLS=L,\n" +
 			"LOGLMT=999999,\nLOGREC=LOGR,\nLPA=00,\nMAXUSER=1000,\nMSTRJCL=00,\nOMVS=00,\nOPI=YES,\nOPT=00,\n" +
 			"PAGE=(PAGE.&SYSNAME..PLPA,PAGE.&SYSNAME..COMMON,PAGE.&SYSNAME..LOCAL1,\n      PAGE.&SYSNAME..LOCAL2,L),\n" +
 			"PROD=00,\nPROG=(00,A0),\nREAL=0,\nRSU=0,\nRSVNONR=5,\nRSVSTRT=5,\nSCH=00,\nSMF=00,\nSMS=00,\n" +
@@ -265,6 +274,29 @@ func (e *Env) parmlib() map[string]string {
 		"PROG00": "APF FORMAT(DYNAMIC)\nAPF ADD DSNAME(SYS1.LINKLIB) VOLUME(******)\n" +
 			"APF ADD DSNAME(ZWE.SZWEAUTH) SMS\nAPF ADD DSNAME(IZU.SIZUAUTH) SMS\n" +
 			"LNKLST DEFINE NAME(LNKLST00) COPYFROM(CURRENT)\nLNKLST ACTIVATE NAME(LNKLST00)\n",
+		"ALLOC00":  "SYSTEM IEFBR14_DELMIGDS(NORECALL)\nSPACE PRIMARY(10) SECONDARY(50) TRACKS\nUNIT NAME(SYSALLDA)\n",
+		"CLOCK00":  "OPERATOR NOPROMPT\nTIMEZONE W.05.00.00\nETRMODE  NO\nSTPMODE  YES\nSTPZONE  YES\n",
+		"COMMND01": "COM='S ZFS'\nCOM='S RRS,SUB=MSTR'\nCOM='S TN3270'\n",
+		"CONSOL00": "INIT     CMDDELIM(;) MLIM(3000) RLIM(10) UEXIT(N) MONITOR(DSNAME)\n" +
+			"DEFAULT  ROUTCODE(ALL) HOLDMODE(NO)\nHARDCOPY DEVNUM(SYSLOG,OPERLOG) ROUTCODE(ALL) CMDLEVEL(CMDS)\n" +
+			"CONSOLE  DEVNUM(HMCS) NAME(" + sys + "HMC) ROUTCODE(ALL) AUTH(MASTER)\n" +
+			"CONSOLE  DEVNUM(0700) NAME(" + sys + "CN01) UNIT(3270-X) AUTH(MASTER) ROUTCODE(ALL)\n",
+		"COUPLE00": "COUPLE   SYSPLEX(" + sysplexName + ") PCOUPLE(SYS1.XCF.CDS01) ACOUPLE(SYS1.XCF.CDS02)\n",
+		"GRSRNL00": "RNLDEF RNL(EXCL) TYPE(GENERIC) QNAME(SYSDSN) RNAME(SYS1.BRODCAST)\n" +
+			"RNLDEF RNL(CON)  TYPE(GENERIC) QNAME(SYSIGGV2)\n",
+		"IEAOPT00": "IFAHONORPRIORITY=YES\nIIPHONORPRIORITY=YES\n",
+		"IECIOS00": "MIH TIME=00:15,DEV=(0A80-0C03)\nHOTIO DFLT110=BOX\n",
+		"IEFSSN00": "SUBSYS SUBNAME(JES2) PRIMARY(YES) START(YES)\nSUBSYS SUBNAME(SMS) INITRTN(IGDSSIIN) INITPARM('ID=00,PROMPT=DISPLAY')\n" +
+			"SUBSYS SUBNAME(RACF) INITRTN(IRRSSI00) INITPARM('#,M')\n",
+		"IEASVC00": "SVCPARM 109,REPLACE,TYPE(3),EPNAME(IGX00011),APF(YES)\n",
+		"IFAPRD00": "PRODUCT OWNER('IBM CORP') NAME('z/OS') ID(5655-ZOS) VERSION(*) RELEASE(*) MOD(*) FEATURENAME('z/OS') STATE(ENABLED)\n",
+		"IGDSMS00": "SMS ACDS(SYS1.SMS.ACDS) COMMDS(SYS1.SMS.COMMDS)\n",
+		"LPALST00": "SYS1.LPALIB,\nSYS1.SIEALNKE,\nISF.SISFLPA\n",
+		"MSTJCL00": "//MSTJCL00 JOB MSGLEVEL=(1,1),TIME=1440\n//         EXEC PGM=IEEMB860,DPRTY=(15,15)\n" +
+			"//STCINRDR DD SYSOUT=(A,INTRDR)\n//TSOINRDR DD SYSOUT=(A,INTRDR)\n//IEFPDSI  DD DSN=SYS1.PROCLIB,DISP=SHR\n",
+		"PROGA0":   "APF ADD DSNAME(RPATEL.CLAIMS.LOADLIB) VOLUME(USR002)  /* CHG4311021 - REMOVE AFTER CUTOVER */\n",
+		"SCHED00":  "PPT PGMNAME(IEFBR14) KEY(8) NOSWAP\nPPT PGMNAME(BPXBATCH) KEY(8) NOSWAP\n",
+		"VATLST00": "VATDEF IPLUSE(PRIVATE) SYSUSE(PRIVATE)\n" + resVolume + ",0,2,3390    ,Y\nZ31CAT,0,2,3390    ,Y\n",
 		"SMFPRM00": "ACTIVE\nRECORDING(LOGSTREAM)\nDEFAULTLSNAME(IFASMF.DEFAULT)\nSYS(NOTYPE(4,5,34,35,40,92),\n" +
 			"    EXITS(IEFU83,IEFU84,IEFACTRT,IEFUJV,IEFUSI,IEFUJI,IEFUTL,IEFU29),INTERVAL(SMF,SYNC))\n" +
 			"SID(" + sys + ")\nLISTDSN\n",
@@ -278,9 +310,11 @@ func (e *Env) tcpparms() map[string]string {
 			"IPCONFIG NODATAGRAMFWD SYSPLEXROUTING\nINTERFACE OSAQDIO1 DEFINE IPAQENET PORTNAME OSA1E0\n" +
 			"  IPADDR " + e.Config.IPv4 + "/24\nPORT\n" +
 			"   22 TCP SSHD*            ; z/OS OpenSSH\n" +
+			"   23 TCP INETD1           ; z/OS UNIX TELNET (OTELNETD)\n" +
 			"   80 TCP WEBSRV1          ; IBM HTTP SERVER (HOST ON-DEMAND)\n" +
 			"  443 TCP IZUSVR1          ; z/OSMF\n" +
 			"  515 TCP LPSERVE          ; LPD\n" +
+			"  992 TCP TN3270           ; TN3270E SERVER, TLS ONLY\n" +
 			" 7554 TCP ZWE1AG           ; ZOWE API MEDIATION GATEWAY\n" +
 			" 8999 TCP HODSRV           ; HOD SERVICE MANAGER\n" +
 			"BEGINROUTES\n  ROUTE " + subnet(e.Config.IPv4) + "/24 = OSAQDIO1 MTU 1492\n" +
@@ -326,11 +360,17 @@ func (e *Env) iplHistory() string {
 	for i, gap := range []int{-189, -133, -77, 0} {
 		t := e.BootTime.AddDate(0, 0, gap).In(ny)
 		why := [...]string{
-			"RSU2405 + IODF 98", "Z16 MICROCODE MCL BUNDLE S29", "RSU2408, NEW SSL CERTS FOR ZOSMF", "RSU2411 + HIPERS, IODF 99, LOAD01",
+			rsu(t) + " + IODF 98", "Z16 MICROCODE MCL BUNDLE S29", rsu(t) + ", NEW SSL CERTS FOR ZOSMF", rsu(t) + " + HIPERS, IODF 99, LOAD01",
 		}[i]
 		fmt.Fprintf(&b, "%s  %s  CHG%07d  %s\n", t.Format("2006-01-02 15:04"), e.Config.Hostname, 4310021+i*977, why)
 	}
 	return b.String()
+}
+
+// rsu names the IBM Recommended Service Upgrade a shop installing service
+// at t would be on: the level IBM published a quarter earlier.
+func rsu(t time.Time) string {
+	return "RSU" + t.AddDate(0, -3, 0).Format("0601")
 }
 
 // claimsExtract is one day's claims extract: fixed-length records with a
@@ -435,3 +475,39 @@ const jclCompile = `//RPATELC  JOB (CLM0001),'COMPILE',CLASS=A,MSGCLASS=X,NOTIFY
 //COBOL.SYSLIB DD DISP=SHR,DSN=RPATEL.CLAIMS.COBOL
 //LKED.SYSLMOD DD DISP=SHR,DSN=RPATEL.CLAIMS.LOADLIB(CLMB0410)
 `
+
+// systemLibraries are the IODF and the SYS1 libraries known by name only.
+func systemLibraries(boot time.Time, sysprog map[string]access) []*dataset {
+	// The IODF the LOADPARM names, on the IPL volume with SYS1.IPLPARM.
+	libs := []*dataset{{
+		name: "SYS1.IODF99", kind: "CLUSTER", dsorg: "VS", vol: resVolume,
+		created: boot.AddDate(0, 0, -9), uacc: accRead, permit: sysprog, profile: "SYS1.**",
+	}}
+	// The rest of the system libraries, by name only.
+	for _, l := range []struct {
+		name, dsorg, recfm, vol string
+		lrecl, blksize          int
+	}{
+		{"SYS1.BRODCAST", "PS", "F", "Z31CAT", 129, 129},
+		{"SYS1.CMDLIB", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.CSSLIB", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.HELP", "PO", "FB", resVolume, 80, 27920},
+		{"SYS1.LPALIB", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.MACLIB", "PO", "FB", resVolume, 80, 27920},
+		{"SYS1.MIGLIB", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.NUCLEUS", "PO", "U", resVolume, 0, 6144},
+		{"SYS1.SAMPLIB", "PO", "FB", resVolume, 80, 27920},
+		{"SYS1.SIEALNKE", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.SVCLIB", "PO", "U", resVolume, 0, 32760},
+		{"SYS1.TCPPARMS", "PO", "FB", "Z31SY1", 80, 27920},
+		{"SYS1.UADS", "PO", "FB", "Z31CAT", 80, 1680},
+		{"SYS1.VTAMLST", "PO", "FB", "Z31SY1", 80, 27920},
+	} {
+		libs = append(libs, &dataset{
+			name: l.name, dsorg: l.dsorg, recfm: l.recfm, lrecl: l.lrecl, blksize: l.blksize, vol: l.vol,
+			binary: l.recfm == "U", created: time.Date(2023, 10, 2, 0, 0, 0, 0, time.UTC), uacc: accRead, permit: sysprog,
+			profile: "SYS1.**",
+		})
+	}
+	return libs
+}

@@ -27,7 +27,7 @@ var portableAt = map[string][]string{
 		"tee", "find", "xargs", "env", "touch", "nohup", "true", "false", "test", "expr", "cmp", "diff",
 		"more", "basename", "dirname", "nice", "sync", "stty", "tty", "strings", "dd", "du", "printenv",
 	},
-	"/usr/bin":       {"whoami", "logname", "crontab", "renice", "printf", "strip", "man", "apropos", "whatis"},
+	"/usr/bin":       {"whoami", "logname", "crontab", "renice", "printf", "strip"},
 	"/usr/ucb":       {"groups"},
 	"/usr/local/bin": {"gzip", "gunzip", "ssh-keygen"},
 }
@@ -52,17 +52,17 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(shell.POSIXSh, "/bin/sh", "/bin/ksh")
 	reg(shell.CshSh, "/bin/csh")
-	reg(debianriscv.CmdLs, "/bin/ls")
+	reg(debianriscv.CmdSysVLs, "/bin/ls")
 	reg(debianriscv.CmdGNUTar, "/bin/tar")
 
 	reg(e.cmdUname, "/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")
 	reg(e.cmdID, "/usr/bin/id")
 	reg(unixcmd.Who(e.host()), "/bin/who")
-	reg(e.cmdLast, "/usr/bin/last")
+	reg(e.cmdLast, "/usr/ucb/last")
 	reg(e.cmdFinger, "/usr/ucb/finger")
 	reg(e.cmdPs, "/bin/ps")
-	reg(cmdDf, "/bin/df")
+	reg(e.cmdDf, "/bin/df")
 	reg(cmdFile, "/bin/file")
 	reg(cmdMail, "/bin/mail", "/usr/bin/mailx")
 	reg(e.cmdMount, "/etc/mount")
@@ -83,21 +83,30 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdQstat, "/usr/bin/qstat")
 	reg(e.cmdQdel, "/usr/bin/qdel")
 	reg(e.cmdQmgr, "/usr/bin/qmgr")
-	reg(unixcmd.RootPower("%s: Insufficient privilege", ""), "/usr/bin/qstart", "/usr/bin/qstop")
+	reg(cmdAdmin("%s: Insufficient privilege"), "/usr/bin/qstart", "/usr/bin/qstop")
 	reg(e.cmdJstat, "/usr/bin/jstat")
 	reg(e.cmdJa, "/usr/bin/ja")
-	reg(cmdUdbsee, "/usr/bin/udbsee")
+	reg(cmdUdbsee, "/bin/udbsee")
 	reg(e.cmdSar, "/usr/bin/sar")
 	reg(cmdDmget, "/usr/bin/dmget", "/usr/bin/dmput")
 	reg(cmdDmls, "/usr/bin/dmls")
 	reg(cmdCPU, "/etc/cpu")
 	reg(cmdCompiler, "/opt/ctl/bin/f90", "/opt/ctl/bin/cc", "/opt/ctl/bin/CC", "/opt/ctl/bin/cft77", "/bin/segldr")
 	reg(cmdPerl, "/usr/local/bin/perl")
+	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
+	reg(cmdVi, "/usr/bin/vi", "/usr/bin/view")
+	reg(e.cmdErrpt, "/etc/errpt")
+	reg(cmdTpstat, "/usr/bin/tpstat")
+	reg(cmdLocale, "/usr/bin/locale")
 	reg(cmdHttpd, apacheHTTPD, apacheRoot+"/bin/apachectl")
 
 	reg(unixcmd.SysVPasswd("passwd: %s does not exist"), "/bin/passwd")
 	reg(unixcmd.Su("su: Sorry"), "/bin/su")
-	reg(unixcmd.RootPower("%s: Permission denied", ""), "/etc/shutdown", "/etc/reboot", "/etc/udbgen", "/etc/wall")
+	reg(unixcmd.RootPower("%s: Permission denied", ""), "/etc/shutdown", "/etc/reboot")
+	reg(cmdAdmin("%s: Permission denied"), "/etc/udbgen", "/etc/wall", "/etc/getty", "/etc/sdaemon", "/etc/initif",
+		"/etc/fsck", "/etc/mkfs", "/etc/nu", "/etc/fuser", "/etc/setdate", "/etc/powerfail", "/etc/arp",
+		"/etc/exportfs") //nolint:misspell // exportfs(8) is the program's name
+	reg(cmdInetdServer, "/etc/telnetd", "/etc/ftpd", "/etc/rshd", "/etc/rlogind", "/etc/rexecd", "/etc/fingerd")
 	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/usr/local/sbin/sshd")
 	reg(e.cmdOutbound, "/usr/local/bin/ssh", "/usr/local/bin/scp", "/usr/ucb/telnet", "/usr/ucb/ftp",
 		"/usr/ucb/rcp", "/usr/ucb/rlogin", "/usr/ucb/remsh", "/usr/ucb/tftp")
@@ -124,6 +133,7 @@ func (e *Env) host() *unixcmd.Host {
 		Zone:     e.TimeZone(),
 		JumpIP:   e.jumpIP(),
 		TTY:      sessionTTY,
+		RunLevel: '2', // multi-user: inittab runs /etc/rc at init state 2
 		Addrs:    []string{e.Config.IPv4},
 		Load:     [3]float64{5.92, 6.11, 6.04},
 	}
@@ -272,6 +282,7 @@ type loginRecord struct {
 	dur  time.Duration // 0 while still logged in
 }
 
+// wtmp is /etc/wtmp, newest first.
 var wtmp = []loginRecord{
 	{"mrivera", "ttyp002", "10.62.8.44", 26 * time.Hour, 3*time.Hour + 41*time.Minute},
 	{"dkowalsk", "ttyp001", "10.62.8.31", 29 * time.Hour, 52 * time.Minute},
@@ -282,9 +293,25 @@ var wtmp = []loginRecord{
 	{"lindqvst", "ttyp001", "10.62.8.90", 19 * 24 * time.Hour, 11 * time.Minute},
 }
 
+// session returns when wtmp record r began and ended.
+func (e *Env) session(r loginRecord) (start, end time.Time) {
+	start = e.ago(r.ago)
+	return start, start.Add(r.dur)
+}
+
+// lastSession returns when user's most recent wtmp session began and ended.
+func (e *Env) lastSession(user string) (start, end time.Time) {
+	for _, r := range wtmp {
+		if r.user == user {
+			return e.session(r)
+		}
+	}
+	return e.BootTime, e.BootTime
+}
+
+// cmdLast is last(1B): wtmp, newest first, with the boot in its place.
 func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	zone := e.TimeZone()
-	now := time.Now().In(zone)
 	filter := ""
 	for _, a := range p.Args[1:] {
 		if !strings.HasPrefix(a, "-") {
@@ -295,21 +322,35 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 		from := e.host().From(p)
 		p.Printf("%-8s  %-8s  %-16s %s   still logged in\n", p.Sh.FS.User, sessionTTY, from, p.Sh.Login.In(zone).Format("Mon Jan _2 15:04"))
 	}
+	type entry struct {
+		at   time.Time
+		line string
+	}
+	boot := e.BootTime.In(zone)
+	oldest := boot
+	var entries []entry
 	for _, r := range wtmp {
+		start, end := e.session(r)
+		if start.Before(oldest) {
+			oldest = start
+		}
 		if filter != "" && r.user != filter && r.tty != filter {
 			continue
 		}
-		start := now.Add(-r.ago)
-		end := start.Add(r.dur)
 		d := r.dur.Truncate(time.Minute)
-		p.Printf("%-8s  %-8s  %-16s %s - %s  (%02d:%02d)\n", r.user, r.tty, r.from, start.Format("Mon Jan _2 15:04"),
-			end.Format("15:04"), int(d.Hours()), int(d.Minutes())%60)
+		entries = append(entries, entry{start, fmt.Sprintf("%-8s  %-8s  %-16s %s - %s  (%02d:%02d)\n", r.user, r.tty, r.from,
+			start.In(zone).Format("Mon Jan _2 15:04"), end.In(zone).Format("15:04"), int(d.Hours()), int(d.Minutes())%60)})
 	}
-	boot := e.BootTime.In(zone)
 	if filter == "" || filter == "reboot" {
-		p.Printf("%-8s  %-8s  %-16s %s\n", "reboot", "~", "", boot.Format("Mon Jan _2 15:04"))
+		entries = append(entries, entry{boot, fmt.Sprintf("%-8s  %-8s  %-16s %s\n", "reboot", "~", "", boot.Format("Mon Jan _2 15:04"))})
 	}
-	p.Printf("\nwtmp begins %s\n", boot.Add(-31*24*time.Hour).Format("Mon Jan _2 15:04"))
+	slices.SortFunc(entries, func(a, b entry) int { return b.at.Compare(a.at) })
+	for _, en := range entries {
+		p.Printf("%s", en.line)
+	}
+	// The monthly accounting run (csaperiod) starts a new wtmp.
+	oldest = oldest.In(zone)
+	p.Printf("\nwtmp begins %s\n", time.Date(oldest.Year(), oldest.Month(), 1, 5, 15, 0, 0, zone).Format("Mon Jan _2 15:04"))
 	return 0
 }
 
@@ -322,16 +363,15 @@ func (e *Env) cmdFinger(_ context.Context, p *shell.Proc) int {
 	}
 	zone := e.TimeZone()
 	if len(names) == 0 {
-		p.Printf("Login       Name               TTY Idle    When    Where\n")
-		if p.Sh.TTY != nil {
-			usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
-			gecos := usr.GECOS
-			if i := strings.IndexByte(gecos, ','); i >= 0 {
-				gecos = gecos[:i]
-			}
-			p.Printf("%-11.11s %-18.18s %-3s       %s %s\n",
-				usr.Name, gecos, sessionTTY[4:], p.Sh.Login.In(zone).Format("Mon 15:04"), e.host().From(p))
+		if p.Sh.TTY == nil {
+			p.Printf("No one logged on.\n")
+			return 0
 		}
+		usr, _ := e.LookupPersonaUser(p.Sh.FS.User)
+		gecos, _, _ := strings.Cut(usr.GECOS, ",")
+		p.Printf("Login       Name               TTY Idle    When    Where\n")
+		p.Printf("%-11.11s %-18.18s %-3s       %s %s\n",
+			usr.Name, gecos, sessionTTY[4:], p.Sh.Login.In(zone).Format("Mon 15:04"), e.host().From(p))
 		return 0
 	}
 	for i, name := range names {
@@ -348,7 +388,8 @@ func (e *Env) cmdFinger(_ context.Context, p *shell.Proc) int {
 		seen := false
 		for _, r := range wtmp {
 			if r.user == name {
-				p.Printf("Last login %s on %s from %s\n", time.Now().In(zone).Add(-r.ago).Format("Mon Jan _2 15:04"), r.tty, r.from)
+				start, _ := e.session(r)
+				p.Printf("Last login %s on %s from %s\n", start.In(zone).Format("Mon Jan _2 15:04"), r.tty, r.from)
 				seen = true
 				break
 			}
@@ -390,12 +431,13 @@ func (f *psFilter) match(pr *proc) bool {
 	default:
 		// Without -e, ps lists the caller's processes on its terminal; a
 		// session with no terminal sees its own job instead.
-		return pr.user == f.user && (pr.tty == f.tty || f.tty == "" && pr.jid == f.jid && pr.cmd != "sshd")
+		return pr.user == f.user && (pr.tty == f.tty || f.tty == "" && pr.jid == f.jid)
 	}
 }
 
 // cmdPs is the UNICOS ps(1): System V options plus -j for job IDs. It has
-// no BSD syntax, and its full listing has no STIME column.
+// no BSD syntax, its full listing has no STIME column, and every listing
+// shows the command name: ps(1) does not support printing arguments.
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	const usage = "usage: ps [-aAdefjlLw] [-c corefile] [-g pgrplist] [-G grplist] [-j jidlist] [-n namelist]\n" +
 		"          [-o format] [-p proclist] [-t termlist] [-u uidlist] [-U uidlist]"
@@ -450,6 +492,11 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	if p.Sh.TTY != nil {
 		ownTTY = sessionTTY[3:]
 	}
+	self := proc{pid: p.PID, ppid: p.Sh.PID, jid: sessionJID(p), user: p.Sh.FS.User, tty: ownTTY, cmd: "ps", sz: 60, state: 'R'}
+	if ownTTY == "" {
+		self.tty = "?"
+	}
+	procs = append(procs, self)
 	sel := psFilter{users: users, pids: pids, jids: jids, all: all, user: p.Sh.FS.User, tty: ownTTY, jid: sessionJID(p)}
 	selected := procs[:0:0]
 	for i := range procs {
@@ -457,14 +504,10 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 			selected = append(selected, procs[i])
 		}
 	}
-	selected = append(selected, proc{
-		pid: p.PID, ppid: p.Sh.PID, jid: sessionJID(p), user: p.Sh.FS.User, tty: ownTTY,
-		cmd: "ps", args: strings.Join(p.Args, " "), sz: 60, state: 'R',
-	})
-	if ownTTY == "" {
-		selected[len(selected)-1].tty = "?"
-	}
 	printPs(p, selected, full, long)
+	if len(selected) == 0 {
+		return 1
+	}
 	return 0
 }
 
@@ -480,9 +523,6 @@ func printPs(p *shell.Proc, selected []proc, full, long bool) {
 	}
 	for _, pr := range selected {
 		cmd := pr.cmd
-		if full {
-			cmd = pr.args
-		}
 		user := pr.user
 		if !full {
 			if a, ok := lookupAccount(pr.user); ok {
@@ -515,10 +555,12 @@ type mount struct {
 	inodes int64
 }
 
+// mounts is the mount table in mount order: the kernel mounts root, and
+// mount -a the rest from /etc/fstab, CRI_RC options included.
 var mounts = []mount{
 	{"/", "/dev/dsk/root", "read/write", 880000, 158220, 16404},
-	{"/tmp", "/dev/dsk/tmp", "read/write", 4000000, 3061884, 98022},
-	{"/usr", "/dev/dsk/usr", "read/write,rw", 1520000, 412870, 26112},
+	{"/tmp", "/dev/dsk/tmp", `read/write,rw,CRI_RC="NO"`, 4000000, 3061884, 98022},
+	{"/usr", "/dev/dsk/usr", `read/write,rw,CRI_RC="NO"`, 1520000, 412870, 26112},
 	{"/home", "/dev/dsk/home", "read/write,rw", 16000000, 2214316, 168410},
 	{"/usr/tmp", "/dev/dsk/usr_tmp", "read/write,rw", 2000000, 1702244, 49000},
 	{"/usr/src", "/dev/dsk/src", "read/write,rw", 960000, 707102, 25290},
@@ -564,8 +606,11 @@ func cmdUmount(_ context.Context, p *shell.Proc) int {
 	return 1
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	unit, label := int64(1), "blocks"
+// cmdDf is df(1). Its listing runs in reverse mount order, counts NC1FS
+// space in the file systems' 4K blocks, and reports /proc as free memory
+// and free process slots, as the J90 administration guide's example does.
+func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
+	unit, label := int64(8), "4K blocks"
 	total := false
 	var operands []string
 	for _, arg := range p.Args[1:] {
@@ -588,7 +633,8 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			}
 		}
 	}
-	shown := mounts
+	shown := slices.Clone(mounts)
+	slices.Reverse(shown)
 	if len(operands) > 0 {
 		shown = nil
 		for _, op := range operands {
@@ -601,14 +647,24 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	for _, m := range shown {
+		items, kind, totalItems := m.inodes, "inodes", m.inodes*4
 		if m.dir == "/proc" {
-			p.Printf("%-12s (%-16s): %8d %s (%5.1f%%) %8d procs\n", m.dir, m.dev, 0, label, 0.0, 412)
-			continue
+			// A click (512 words) is one 4K block of central memory.
+			const clicks = memWords / 512
+			used := int64(sysMemWords / 512)
+			procs := e.processes(p)
+			for i := range procs {
+				if !procs[i].shared {
+					used += int64(procs[i].sz)
+				}
+			}
+			m.blocks, m.free = clicks*8, (clicks-used)*8
+			items, kind, totalItems = int64(maxProcs-len(procs)-1), "procs", maxProcs
 		}
 		pct := float64(m.free) * 100 / float64(m.blocks)
-		p.Printf("%-12s (%-16s): %8d %s (%5.1f%%) %8d inodes\n", m.dir, m.dev, m.free/unit, label, pct, m.inodes)
+		p.Printf("%-12s (%-17s): %d %s (%5.1f%%) %9d %s\n", m.dir, m.dev, m.free/unit, label, pct, items, kind)
 		if total {
-			p.Printf("%-12s %-18s  %8d %s          %8d inodes\n", "", "total:", m.blocks/unit, label, m.inodes*4)
+			p.Printf("%33s %d %s %8s %9d %s\n", "total:", m.blocks/unit, label, "", totalItems, kind)
 		}
 	}
 	return 0
@@ -641,8 +697,8 @@ type service struct {
 
 var (
 	tcpListen = []service{
-		{"22", 22},
-		{"80", 80},
+		{"ssh", 22},
+		{"http", 80},
 		{"ftp", 21},
 		{"telnet", 23},
 		{"smtp", 25},
@@ -653,9 +709,9 @@ var (
 		{"shell", 514},
 		{"printer", 515},
 		{"nqs", 607},
-		{"2049", 2049},
+		{"nfs", 2049},
 	}
-	udpListen = []service{{"sunrpc", 111}, {"ntp", 123}, {"syslog", 514}, {"2049", 2049}}
+	udpListen = []service{{"sunrpc", 111}, {"ntp", 123}, {"syslog", 514}, {"nfs", 2049}}
 )
 
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
@@ -683,26 +739,31 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	local := e.Config.Hostname
-	gw := "gw-atmos"
 	if numeric {
-		local, gw = e.Config.IPv4, e.Config.Gateway
+		local = e.Config.IPv4
 	}
 	switch {
 	case routes:
-		net := "atmos-net"
-		if numeric {
-			net = strings.Join(strings.Split(e.Config.IPv4, ".")[:3], ".")
-		}
-		p.Printf("Routing tables\nDestination      Gateway            Flags    Refs     Use  Interface\n")
-		p.Printf("%-16s %-18s %-6s %6d %7d  %s\n", "default", gw, "UG", 4, 1877204, "en0")
-		p.Printf("%-16s %-18s %-6s %6d %7d  %s\n", "loopback", "localhost", "UR", 0, 0, "lo0")
-		p.Printf("%-16s %-18s %-6s %6d %7d  %s\n", "localhost", "localhost", "UH", 6, 40112, "lo0")
-		p.Printf("%-16s %-18s %-6s %6d %7d  %s\n", net, local, "U", 7, 6620411, "en0")
+		e.netstatRoutes(p, numeric)
 		return 0
 	case ifaces:
-		p.Printf("Name  Mtu   Network     Address            Ipkts Ierrs    Opkts Oerrs  Coll\n")
-		p.Printf("en0   1496  atmos-net   %-15s %9d %5d %8d %5d %5d\n", local, 48120577, 3, 39410288, 0, 0)
-		p.Printf("lo0   65535 loopback    localhost       %9d %5d %8d %5d %5d\n", 40112, 0, 40112, 0, 0)
+		// Collisions have no meaning on Cray interfaces (netstat(1B)
+		// BUGS), so there is no Coll column.
+		net := "atmos-net/24"
+		if numeric {
+			net = e.subnet() + "/24"
+		}
+		row := "%-5.5s %-5d %-11.11s %-15.15s %8d %5d %8d %5d\n"
+		p.Printf("%-5.5s %-5.5s %-11.11s %-15.15s %8.8s %5.5s %8.8s %5.5s\n",
+			"Name", "Mtu", "Network", "Address", "Ipkts", "Ierrs", "Opkts", "Oerrs")
+		p.Printf(row, "en0", 1496, "<Link>", "", 48120577, 3, 39410288, 0)
+		p.Printf(row, "en0", 1496, net, local, 48120577, 3, 39410288, 0)
+		lnet, lhost := "loopback", "localhost"
+		if numeric {
+			lnet, lhost = "127", "127.0.0.1"
+		}
+		p.Printf(row, "lo0", 65535, "<Link>", "", 40112, 0, 40112, 0)
+		p.Printf(row, "lo0", 65535, lnet, lhost, 40112, 0, 40112, 0)
 		return 0
 	}
 	p.Printf("Active Internet connections")
@@ -717,7 +778,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		return name
 	}
 	from := e.host().From(p)
-	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", local+"."+port(22, "22"), from+".52814")
+	p.Printf("tcp        0      0  %-22s %-22s ESTABLISHED\n", local+"."+port(22, "ssh"), from+".52814")
 	if !all {
 		return 0
 	}
@@ -730,15 +791,46 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	target := ""
-	for _, a := range p.Args[1:] {
-		if a == "-a" {
-			continue
-		}
-		target = a
-		break
+// subnet is the local network number, as /etc/networks lists it.
+func (e *Env) subnet() string {
+	return strings.Join(strings.Split(e.Config.IPv4, ".")[:3], ".")
+}
+
+// netstatRoutes prints netstat -r: the default route, the loopback routes,
+// the cloning route for the Ethernet and the ARP host routes it has made.
+func (e *Env) netstatRoutes(p *shell.Proc, numeric bool) {
+	gw := e.Config.Gateway
+	routes := []struct {
+		dst, numDst, gw, numGW, flags, ifname string
+		refs, use                             int
+	}{
+		{"default", "default", "gw-atmos", gw, "UG", "en0", 4, 1877204},
+		{"loopback", "127", "localhost", "127.0.0.1", "UR", "lo0", 0, 0},
+		{"localhost", "127.0.0.1", "localhost", "127.0.0.1", "UH", "lo0", 6, 40112},
+		{"atmos-net/24", e.subnet() + "/24", "link#1", "link#1", "UC", "en0", 0, 0},
+		{"gw-atmos", gw, "0:0:c:7:ac:1", "0:0:c:7:ac:1", "UHL", "en0", 1, 211},
+		{"stratus", "10.62.8.5", "8:0:20:7a:3c:91", "8:0:20:7a:3c:91", "UHL", "en0", 2, 6402917},
+		{"koala", "10.62.8.31", "8:0:69:2:e1:5d", "8:0:69:2:e1:5d", "UHL", "en0", 1, 88410},
+		{"banff", "10.62.8.44", "8:0:69:7:4b:a2", "8:0:69:7:4b:a2", "UHL", "en0", 0, 1294},
 	}
+	p.Printf("Routing tables\n%-16.16s %-18.18s %-6.6s  %6.6s%8.8s  %s\n", "Destination", "Gateway", "Flags", "Refs", "Use", "Interface")
+	for _, r := range routes {
+		dst, via := r.dst, r.gw
+		if numeric {
+			dst, via = r.numDst, r.numGW
+		}
+		p.Printf("%-16.16s %-18.18s %-6.6s %6d %8d  %s\n", dst, via, r.flags, r.refs, r.use, r.ifname)
+	}
+}
+
+// cmdIfconfig is /etc/ifconfig, which takes an interface name: it has no -a.
+func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("usage: ifconfig interface\n\t[ af [ address [ dest_addr ] ] [ up ] [ down ] [ netmask mask ] ]\n" +
+			"\t[ metric n ]\n\t[ trailers | -trailers ]\n\t[ arp | -arp ]")
+		return 1
+	}
+	target := p.Args[1]
 	if len(p.Args) > 2 && p.Sh.FS.User != "root" {
 		p.Errorf("ifconfig: ioctl (SIOCSIFADDR): Not owner")
 		return 1
@@ -746,12 +838,8 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	parts := strings.Split(e.Config.IPv4, ".")
 	bcast := strings.Join(parts[:3], ".") + ".255"
 	switch target {
-	case "", "en0":
+	case "en0":
 		p.Printf("en0: flags=63<UP,BROADCAST,NOTRAILERS,RUNNING>\n\tinet %s netmask ffffff00 broadcast %s\n", e.Config.IPv4, bcast)
-		if target != "" {
-			return 0
-		}
-		fallthrough
 	case "lo0":
 		p.Printf("lo0: flags=49<UP,LOOPBACK,RUNNING>\n\tinet 127.0.0.1 netmask ff000000\n")
 	default:
@@ -795,7 +883,7 @@ func (e *Env) cmdNslookup(_ context.Context, p *shell.Proc) int {
 
 func cmdGetconf(_ context.Context, p *shell.Proc) int {
 	vals := map[string]string{
-		"ARG_MAX": "50000", "CHILD_MAX": "100", "CLK_TCK": "100", "NGROUPS_MAX": "32", "OPEN_MAX": "64",
+		"ARG_MAX": "50000", "CHILD_MAX": "100", "CLK_TCK": "100", "NGROUPS_MAX": "32", "OPEN_MAX": strconv.Itoa(openMax),
 		"PAGESIZE": "4096", "PAGE_SIZE": "4096", "LONG_BIT": "64", "WORD_BIT": "64", "PATH": "/bin:/usr/bin",
 		"NPROCESSORS_CONF": strconv.Itoa(ncpu), "NPROCESSORS_ONLN": strconv.Itoa(ncpu), "LOGIN_NAME_MAX": "9",
 	}
@@ -909,14 +997,14 @@ func cmdPerl(ctx context.Context, p *shell.Proc) int {
 	for _, a := range p.Args[1:] {
 		switch a {
 		case "-v":
-			p.Printf("\nThis is perl, version 5.004_04 built for cray-unicos\n\n" +
+			p.Printf("\nThis is perl, version 5.004_04 built for CRAY_J90-unicos\n\n" +
 				"Copyright 1987-1997, Larry Wall\n\n" +
 				"Perl may be copied only under the terms of either the Artistic License or the\n" +
 				"GNU General Public License, which may be found in the Perl 5.0 source kit.\n\n")
 			return 0
 		case "-V":
 			p.Printf("Summary of my perl5 (5.0 patchlevel 4 subversion 4) configuration:\n" +
-				"  Platform:\n    osname=unicos, osvers=10.0.0.5, archname=cray-unicos\n" +
+				"  Platform:\n    osname=unicos, osvers=10.0.0.5, archname=CRAY_J90-unicos\n" +
 				"  Compiler:\n    cc='cc', optimize='-O1', gccversion=\n    intsize=8, longsize=8, ptrsize=8, doublesize=8\n")
 			return 0
 		}

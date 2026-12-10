@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,15 +28,25 @@ type session struct {
 	project     string
 	home        string // Multics pathname of the home directory
 	wdir        string // Multics pathname of the working directory
+	channel     string // terminal channel, e.g. a.h017
+	termType    string
+	termID      string
 	searchRules []string
 	absQueue    []absRequest
-	vcpu        float64 // virtual CPU seconds used by the process
-	pages       int     // page faults taken by the process
-	lineCPU     float64 // CPU used by the current command line
+	refs        []string // reference names the process has initiated, in order
+	vcpu        float64  // virtual CPU seconds used by the process
+	pages       int      // page faults taken by the process
+	lineCPU     float64  // CPU used by the current command line
 	linePages   int
 	depth       int // exec_com nesting
 	abort       bool
+	unknown     bool         // the line ran a real command the persona does not implement
+	fallback    env.Fallback // improvises real commands the persona does not implement
+	stdin       io.Reader    // what an SSH exec client sent; nil at a terminal
+	readyOff    bool         // ready_off: no ready message after each line
 	exited      bool
+	brief       bool // login -brief
+	noStartUp   bool // login -no_start_up
 }
 
 type absRequest struct {
@@ -64,6 +75,7 @@ func (e *Env) newSession(fsys *vfs.FS, home string) *session {
 	return &session{
 		env: e, fsys: fsys, login: time.Now(),
 		person: person, project: project, home: mx, wdir: mx,
+		channel: "a.h017", termType: "ASCII", termID: "none",
 		searchRules: defaultSearchRules,
 	}
 }
@@ -73,14 +85,19 @@ func (e *Env) newSession(fsys *vfs.FS, home string) *session {
 func (e *Env) RunExec(ctx context.Context, req env.ExecRequest) int {
 	s := e.newSession(req.FS, req.Home)
 	s.out, s.errw = req.Stdout, req.Stderr
+	s.fallback, s.stdin = req.Fallback, req.Stdin
 	if req.OnStart != nil {
 		req.OnStart(req.Cmd)
 	}
 	s.execLine(ctx, req.Cmd)
-	if s.abort {
+	switch {
+	case s.unknown:
+		return unknownStatus
+	case s.abort:
 		return 1
+	default:
+		return 0
 	}
-	return 0
 }
 
 // RunInteractive implements env.ShellRunner: the login messages, the
@@ -89,26 +106,29 @@ func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
 	onStart func(string), onCmd func(string, string, int),
+	fallback env.Fallback,
 ) int {
 	s := e.newSession(fsys, home)
+	s.fallback = fallback
 	s.tty = term.NewTerminal(rw, "")
 	s.out, s.errw = s.tty, s.tty
 	telnet := false
 	if svc, ok := fsys.Meta(env.MetaService); ok && svc == "telnet" {
 		telnet = true
 	}
-	if !telnet {
-		wprintf(s.out, "%s\n", e.greeting(time.Now(), "a.h017"))
+	if telnet {
+		// The answering service greeted the channel and took the login.
+		if so, ok := e.takeSignOn(s.person); ok {
+			s.apply(so)
+		}
+	} else {
+		wprintf(s.out, "%s\n", e.greeting(time.Now(), s.channel))
 	}
 	s.loginMessages()
-	// The process overseer runs the Person's start_up.ec, or failing
-	// that the system one.
-	startUp := joinPath(s.home, "start_up.ec")
-	if n, err := fsys.Stat(toVFS(startUp)); err != nil || n.Mode.IsDir() {
-		startUp = ">system_control_1>start_up.ec"
+	s.startUp(ctx)
+	if !s.readyOff {
+		s.ready()
 	}
-	s.execCom(ctx, startUp, nil)
-	s.ready()
 	for !s.exited && ctx.Err() == nil {
 		line, err := s.tty.ReadLine()
 		if err != nil {
@@ -124,10 +144,14 @@ func (e *Env) RunInteractive(
 		s.out, s.errw = io.MultiWriter(s.tty, &capture), io.MultiWriter(s.tty, &capture)
 		s.execLine(ctx, line)
 		code := 0
-		if s.abort {
+		switch {
+		case s.unknown:
+			code = unknownStatus
+		case s.abort:
 			code = 1
+		default:
 		}
-		if !s.exited {
+		if !s.exited && !s.readyOff {
 			s.ready()
 		}
 		if onCmd != nil {
@@ -137,22 +161,50 @@ func (e *Env) RunInteractive(
 	return 0
 }
 
+// apply takes over what the login request asked for, including a password
+// changed with -change_password.
+func (s *session) apply(so signOn) {
+	s.channel, s.termType, s.termID = so.channel, so.termType, so.termID
+	s.brief, s.noStartUp = so.brief, so.noStartUp
+	if so.newPassword != "" {
+		s.fsys.NotifyPasswordChange(s.person, so.newPassword)
+	}
+}
+
+// startUp runs the Person's start_up.ec, or failing that the system one,
+// as the process overseer does unless login -no_start_up was given.
+func (s *session) startUp(ctx context.Context) {
+	if s.noStartUp {
+		return
+	}
+	startUp := joinPath(s.home, "start_up.ec")
+	if n, err := s.fsys.Stat(toVFS(startUp)); err != nil || n.Mode.IsDir() {
+		startUp = ">system_control_1>start_up.ec"
+	}
+	s.execCom(ctx, startUp, nil)
+}
+
 // loginMessages prints what the answering service says once the password
 // is accepted (lg_ctl_ and load_ctl_ messages from as_error_table_).
 func (s *session) loginMessages() {
 	now := time.Now()
 	wprintf(s.out, "\nYou are protected from preemption until %s.\n",
 		now.Add(5*time.Minute).In(s.env.zone).Format("15:04"))
-	wprintf(s.out, "%s.%s logged in %s from ASCII terminal \"none\".\n", s.person, s.project, s.env.dateTime(now))
 	key := "multics:last_login:" + s.person
-	if prev, ok := s.fsys.Meta(key); ok {
-		if t, err := time.Parse(time.RFC3339, prev); err == nil {
+	if !s.brief {
+		wprintf(s.out, "%s.%s logged in %s from %s terminal \"%s\".\n",
+			s.person, s.project, s.env.dateTime(now), s.termType, s.termID)
+		// The previous login is kept as "RFC 3339 time|type|id".
+		if prev, ok := s.fsys.Meta(key); ok {
+			f := strings.SplitN(prev, "|", 3)
+			if t, err := time.Parse(time.RFC3339, f[0]); err == nil && len(f) == 3 {
+				wprintf(s.out, "Last login %s from %s terminal \"%s\".\n", s.env.dateTime(t), f[1], f[2])
+			}
+		} else if t, ok := seededLastLogin(s.person, now); ok {
 			wprintf(s.out, "Last login %s from ASCII terminal \"none\".\n", s.env.dateTime(t))
 		}
-	} else if t, ok := seededLastLogin(s.person, now); ok {
-		wprintf(s.out, "Last login %s from ASCII terminal \"none\".\n", s.env.dateTime(t))
 	}
-	s.fsys.SetMeta(key, now.UTC().Format(time.RFC3339))
+	s.fsys.SetMeta(key, now.UTC().Format(time.RFC3339)+"|"+s.termType+"|"+s.termID)
 	wprint(s.out, "\n")
 }
 
@@ -193,7 +245,7 @@ const errReported = "\x00"
 
 // execLine runs one command line through the command processor.
 func (s *session) execLine(ctx context.Context, line string) {
-	s.abort = false
+	s.abort, s.unknown = false, false
 	if msg := balance(line); msg != "" {
 		s.comErr("command_processor_", msg, "")
 		s.abort = true
@@ -228,11 +280,15 @@ func (s *session) execCommand(ctx context.Context, text string) {
 
 // run invokes a command by name.
 func (s *session) run(ctx context.Context, name string, args []string) {
-	if c := command(name); c != nil {
+	c, af := command(name), activeFunction(name)
+	if (c != nil || af != nil) && !slices.Contains(s.refs, name) {
+		s.refs = append(s.refs, name)
+	}
+	if c != nil {
 		c(s, ctx, args)
 		return
 	}
-	if activeFunction(name) != nil {
+	if af != nil {
 		// Active functions that are also commands print their value.
 		if v, msg := s.callAF(name, args); msg == "" {
 			wprintf(s.out, "%s\n", v)
@@ -241,7 +297,30 @@ func (s *session) run(ctx context.Context, name string, args []string) {
 		}
 		return
 	}
+	if realCommands[name] && s.fallback != nil {
+		s.improvise(ctx, name, args)
+		return
+	}
 	s.findCommand(name)
+}
+
+// improvise hands a real MR12.8 command the persona does not implement to
+// the host, as the program in its bound segment, or in the standard library
+// when the persona has no bound segment for it.
+func (s *session) improvise(ctx context.Context, name string, args []string) {
+	mx, ok := boundPath(name)
+	if !ok {
+		mx = ">system_library_standard>" + name
+	}
+	file := toVFS(mx)
+	stdin := s.stdin
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	s.charge(0.02, 0.1, 4, 12)
+	if s.fallback(ctx, file, append([]string{name}, args...), stdin, s.out, s.errw) != 0 {
+		s.abort = true
+	}
 }
 
 // findCommand reproduces find_command_ for a name that is not a built-in
@@ -296,6 +375,9 @@ func (s *session) findCommand(name string) {
 	entry := seg
 	if strings.ContainsAny(seg, "<>") {
 		_, entry = splitPath(candidates[0])
+	} else if realCommands[seg] {
+		s.unimplemented()
+		return
 	}
 	wprintf(s.errw, "Segment %s not found.\n", entry)
 	s.abort = true
@@ -562,6 +644,10 @@ func (s *session) callAF(name string, args []string) (val, msg string) {
 	if af == nil {
 		if command(name) != nil {
 			s.comErr(name, "This command cannot be invoked as an active function.", "")
+			return "", errReported
+		}
+		if realCommands[name] {
+			s.unimplemented()
 			return "", errReported
 		}
 		wprintf(s.errw, "Segment %s not found.\n", name)

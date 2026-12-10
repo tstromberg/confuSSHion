@@ -234,7 +234,8 @@ type Shell struct {
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
 
-	notFoundText string // the words after a command name this shell cannot find
+	zos  bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
+	korn bool // a Korn shell, with whence and the history alias
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -300,6 +301,7 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Dir:     dir,
 		Vars:    vars,
 		Arrays:  make(map[string][]string),
+		Aliases: make(map[string]string), // every Bourne and C shell has alias
 		Export:  make(map[string]bool),
 		funcs:   make(map[string]*syntax.Stmt),
 		procs:   &procs{next: pid + 1},
@@ -309,11 +311,11 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Umask:   0o022,
 		Login:   time.Now().UTC(),
 
-		notFoundText: "not found",
+		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd.
+		zos: dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
 	}
-	if dialect == DialectPOSIX && isZOS(fsys) {
-		s.notFoundText = "FSUM7351 not found" // z/OS UNIX /bin/sh names its message
-	}
+	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
+	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
 	for k := range env {
 		s.Export[k] = true
 	}
@@ -741,149 +743,6 @@ func nestedSubshell(src string, err error) int {
 		}
 	}
 	return -1
-}
-
-// syntaxError reports err in bash or ksh93 wording.
-func (s *Shell) syntaxError(f fds, src string, err error) {
-	var pos syntax.Pos
-	if e, ok := errors.AsType[syntax.ParseError](err); ok {
-		pos = e.Pos
-	}
-	if e, ok := errors.AsType[syntax.LangError](err); ok {
-		pos = e.Pos
-	}
-	tok := "end of file"
-	if !syntax.IsIncomplete(err) {
-		tok = token(src, int(pos.Offset()))
-	}
-	s.Status = 2
-	if s.Dialect == DialectBash && !s.interactive {
-		s.lineno = s.lineBase + int(pos.Line())
-		name := s.Params[0]
-		if s.cmdString {
-			name += ": -c"
-		}
-		if syntax.IsIncomplete(err) {
-			s.lineno = s.lineBase + strings.Count(src, "\n") + 2
-			printf(f.err, "%s: line %d: syntax error: unexpected end of file\n", name, s.lineno)
-			return
-		}
-		line := strings.Split(src, "\n")[max(pos.Line(), 1)-1]
-		printf(f.err, "%s: line %d: syntax error near unexpected token `%s'\n", name, s.lineno, tok)
-		printf(f.err, "%s: line %d: `%s'\n", name, s.lineno, line)
-		return
-	}
-	if s.Dialect == DialectDash || s.Dialect == DialectAsh {
-		s.lineno = s.lineBase + int(pos.Line())
-		for _, msg := range almquistSyntax(s.Dialect, src, int(pos.Offset()), err) {
-			printf(f.err, "%s%s\n", s.prefix(false), msg)
-		}
-		return
-	}
-	if s.Dialect == DialectBash {
-		if syntax.IsIncomplete(err) {
-			printf(f.err, "%s: syntax error: unexpected end of file\n", s.Params[0])
-			return
-		}
-		printf(f.err, "%s: syntax error near unexpected token `%s'\n", s.Params[0], tok)
-		return
-	}
-	if s.TTY != nil {
-		printf(f.err, "syntax error: `%s' unexpected\n", tok)
-		return
-	}
-	printf(f.err, "%s: syntax error at line %d: `%s' unexpected\n", s.Params[0], max(pos.Line(), 1), tok)
-}
-
-// almquistSyntax returns the messages dash or the FreeBSD shell gives for
-// the parse error err at offset off in src.
-func almquistSyntax(d Dialect, src string, off int, err error) []string {
-	msg := err.Error()
-	expect := func(what string) []string {
-		return []string{"Syntax error: end of file unexpected (expecting " + what + ")"}
-	}
-	substErr := func(first string) []string {
-		if d == DialectAsh {
-			return []string{first, "Syntax error: Error in command substitution"}
-		}
-		return []string{first}
-	}
-	if !syntax.IsIncomplete(err) {
-		if strings.Contains(msg, "must be followed by an expression") {
-			// Arithmetic is checked when it is expanded, so name the whole
-			// expression as the shell sees it.
-			expr := src[strings.LastIndex(src[:off], "$((")+3:]
-			if end := strings.Index(expr, "))"); end >= 0 {
-				expr = expr[:end]
-			}
-			return []string{`arithmetic expression: expecting primary: "` + expr + `"`}
-		}
-		if strings.Contains(msg, "must be followed by a statement list") {
-			// The complaint is about the keyword after the empty list.
-			rest := strings.TrimLeft(src[off:], "abcdefghijklmnopqrstuvwxyz{")
-			off = len(src) - len(strings.TrimLeft(rest, " \t"))
-		}
-		tok := token(src, off)
-		if tok != "newline" {
-			tok = `"` + tok + `"`
-		}
-		return []string{"Syntax error: " + tok + " unexpected"}
-	}
-	switch {
-	case strings.Contains(msg, "must be followed by `then`"):
-		return expect(`"then"`)
-	case strings.HasPrefix(msg[strings.Index(msg, " ")+1:], "`then`"), strings.Contains(msg, "`else`"):
-		return expect(`"fi"`)
-	case strings.Contains(msg, "must be followed by `do`") && !strings.Contains(msg, "`for"):
-		return expect(`"do"`)
-	case strings.Contains(msg, "`do` must be followed"):
-		return expect(`"done"`)
-	case strings.Contains(msg, "must end with `esac`"):
-		if d == DialectAsh {
-			return expect(`")"`)
-		}
-		return expect("word")
-	case strings.Contains(msg, "`$(` with `)`"):
-		return substErr(expect(`")"`)[0])
-	case strings.Contains(msg, "`(` with `)`"):
-		return expect(`")"`)
-	case strings.Contains(msg, "`${` with `}`"):
-		if d == DialectAsh {
-			return []string{"Syntax error: Unexpected end of line in substitution"}
-		}
-		return []string{"Syntax error: Missing '}'"}
-	case strings.Contains(msg, "`{`"):
-		return expect(`"}"`)
-	case strings.Contains(msg, "closing quote \"`\""):
-		return substErr("Syntax error: EOF in backquote substitution")
-	case strings.Contains(msg, "closing quote"):
-		return []string{"Syntax error: Unterminated quoted string"}
-	default:
-		return []string{"Syntax error: end of file unexpected"}
-	}
-}
-
-// token returns the shell token starting at offset off in src.
-func token(src string, off int) string {
-	if off >= len(src) {
-		return "newline"
-	}
-	rest := src[off:]
-	for _, op := range []string{";;", "&&", "||", ">>", "<<"} {
-		if strings.HasPrefix(rest, op) {
-			return op
-		}
-	}
-	if strings.ContainsRune("()|&;<>", rune(rest[0])) {
-		return rest[:1]
-	}
-	if i := strings.IndexAny(rest, " \t\n()|&;<>"); i > 0 {
-		return rest[:i]
-	}
-	if rest[0] == '\n' {
-		return "newline"
-	}
-	return rest
 }
 
 // fds are a command's standard input, output, and error.
@@ -1488,7 +1347,7 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 		s.Params, s.ret = savedParams, false
 		return s.Status
 	}
-	if b := builtin(args[0], s.Dialect); b != nil {
+	if b := s.builtin(args[0]); b != nil {
 		for k, v := range vars {
 			s.setVar(k, v)
 		}
@@ -1567,7 +1426,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 			s.errorf(f.err, "%s: %s: bad interpreter: No such file or directory", name, interp)
 			return 126
 		}
-		s.errorf(f.err, "%s: %s", name, s.notFoundText)
+		s.errorf(f.err, "%s: %s", name, s.notFoundWords())
 		return 127
 	}
 	if cmd := s.Cmds[interpPath]; cmd != nil {
@@ -1776,7 +1635,7 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 		}
 		return 126
 	case s.Dialect != DialectBash:
-		s.errorf(f.err, "%s: %s", name, s.notFoundText)
+		s.errorf(f.err, "%s: %s", name, s.notFoundWords())
 	case strings.Contains(name, "/"):
 		s.errorf(f.err, "%s: No such file or directory", name)
 	default:
@@ -1799,13 +1658,20 @@ func freeBSDFamily(fsys *vfs.FS) bool {
 	return false
 }
 
-// isZOS reports whether fsys is a z/OS UNIX file system, which alone has
-// the TSO bridge /bin/tsocmd.
-func isZOS(fsys *vfs.FS) bool {
+// notFoundWords is what follows the name of a command the shell cannot find.
+func (s *Shell) notFoundWords() string {
+	if s.zos {
+		return "FSUM7351 not found"
+	}
+	return "not found"
+}
+
+// hasFile reports whether name exists in fsys.
+func hasFile(fsys *vfs.FS, name string) bool {
 	if fsys == nil {
 		return false
 	}
-	_, err := fsys.Stat("/bin/tsocmd")
+	_, err := fsys.Stat(name)
 	return err == nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"regexp"
 	"slices"
@@ -45,7 +46,7 @@ func (e *Env) cmdTSOCmd(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) runTSO(p *shell.Proc, cmd string) int {
-	t := &tsoEnv{e: e, p: p, v: e.view(p.Sh.FS), user: e.racfLookup(p.Sh.FS.User)}
+	t := &tsoEnv{e: e, p: p, v: e.view(p.Sh.FS), user: e.racfLookup(mvsUser(p.Sh.FS))}
 	verb, rest, _ := strings.Cut(strings.TrimSpace(cmd), " ")
 	verb = strings.ToUpper(verb)
 	rest = strings.TrimSpace(rest)
@@ -90,8 +91,14 @@ func (e *Env) runTSO(p *shell.Proc, cmd string) int {
 	case "RECEIVE":
 		t.outf("INMR901I No files are available to be received.")
 		return 4
+	case "SETROPTS", "SETR":
+		if strings.Contains(strings.ToUpper(rest), "LIST") && t.user.special {
+			t.outf("%s", setroptsList())
+			return 0
+		}
+		return t.racfChange(verb, rest)
 	case "ALTUSER", "ALU", "ADDUSER", "AU", "PERMIT", "PE", "CONNECT", "CO", "RALTER", "RALT",
-		"RDEFINE", "RDEF", "ADDSD", "AD", "SETROPTS", "SETR", "DELUSER", "DU", "PASSWORD", "PW":
+		"RDEFINE", "RDEF", "ADDSD", "AD", "DELUSER", "DU", "PASSWORD", "PW":
 		return t.racfChange(verb, rest)
 	case "CONSOLE", "OPERATOR", "OPER":
 		if !t.consoleAuth() {
@@ -293,7 +300,7 @@ func (e *Env) luText(u *racfUser, omvs bool) string {
 		" ANYDAY                          ANYTIME\n")
 	for i, g := range append([]string{u.group}, u.groups...) {
 		fmt.Fprintf(&b, "  GROUP=%-8s AUTH=USE      CONNECT-OWNER=%-8s CONNECT-DATE=%s\n", g, u.owner, u.created)
-		fmt.Fprintf(&b, "    CONNECTS=%6d  UACC=NONE     LAST-CONNECT=%s/%s\n", 4127-i*1311+len(u.name)*97,
+		fmt.Fprintf(&b, "    CONNECTS=%6d  UACC=NONE     LAST-CONNECT=%s/%s\n", connects(u.name, g, i),
 			yyddd(last), e.localTime(last, "15:04:05"))
 		b.WriteString("    CONNECT ATTRIBUTES=NONE\n    REVOKE DATE=NONE   RESUME DATE=NONE\n")
 	}
@@ -316,16 +323,38 @@ func (t *tsoEnv) listgrp(rest string) int {
 		return 8
 	}
 	g := racfGroups[i]
-	t.outf("INFORMATION FOR GROUP %s\n    SUPERIOR GROUP=%-8s OWNER=%-8s\n    NO INSTALLATION DATA\n    NO MODEL DATA SET\n"+
-		"    TERMUACC\n    NO SUBGROUPS\n    USER(S)=      ACCESS=      ACCESS COUNT=      UNIVERSAL ACCESS=", g.name, g.superior, g.owner)
+	superior := g.superior
+	if superior == "" {
+		superior = "NONE"
+	}
+	t.outf("INFORMATION FOR GROUP %s\n    SUPERIOR GROUP=%-8s     OWNER=%-8s  CREATED=%s\n    NO INSTALLATION DATA\n"+
+		"    NO MODEL DATA SET\n    TERMUACC\n    NO SUBGROUPS\n    USER(S)=      ACCESS=      ACCESS COUNT=      UNIVERSAL ACCESS=",
+		g.name, superior, g.owner, g.created)
 	for i := range racfUsers {
 		u := &racfUsers[i]
-		if u.group == g.name || slices.Contains(u.groups, g.name) {
-			t.outf("      %-8s      USE           %06d              NONE", u.name, 11+len(u.home)*7)
+		if j := slices.Index(append([]string{u.group}, u.groups...), g.name); j >= 0 {
+			t.outf("      %-8s      USE           %06d              NONE", u.name, connects(u.name, g.name, j))
 			t.outf("         CONNECT ATTRIBUTES=NONE\n         REVOKE DATE=NONE                  RESUME DATE=NONE")
 		}
 	}
 	return 0
+}
+
+// profileName returns a profile name as SEARCH and RLIST list it, with
+// (G) after a generic one.
+func profileName(n string) string {
+	if strings.ContainsAny(n, "*%") {
+		return n + " (G)"
+	}
+	return n
+}
+
+// connects is the number of times user has connected to group, the i-th
+// of the user's connect groups, as LISTUSER and LISTGRP count them.
+func connects(user, group string, i int) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(user + "/" + group))
+	return int(h.Sum32()%900) + 4000>>i
 }
 
 // racfProfiles are the RACF profiles a SPECIAL user's SEARCH finds.
@@ -355,7 +384,7 @@ func (t *tsoEnv) search(rest string) int {
 		if class == "DATASET" {
 			for _, n := range racfProfiles["DATASET"] {
 				if strings.HasPrefix(n, t.user.name+".") {
-					t.outf("%s", n)
+					t.outf("%s", profileName(n))
 					return 0
 				}
 			}
@@ -367,7 +396,7 @@ func (t *tsoEnv) search(rest string) int {
 	found := false
 	for _, n := range racfProfiles[class] {
 		if strings.HasPrefix(n, mask) {
-			t.outf("%s", n)
+			t.outf("%s", profileName(n))
 			found = true
 		}
 	}
@@ -400,7 +429,7 @@ func (t *tsoEnv) rlist(rest string) int {
 	t.outf("CLASS      NAME\n-----      ----\n%-10s %s\n \nLEVEL  OWNER      UNIVERSAL ACCESS  YOUR ACCESS  WARNING\n"+
 		"-----  --------   ----------------  -----------  -------\n 00    SYS1             NONE              %-4s       NO\n \n"+
 		"INSTALLATION DATA\n-----------------\nNONE\n \nAPPLICATION DATA\n----------------\nNONE\n \nAUDITING\n--------\nFAILURES(READ)\n \n"+
-		"NOTIFY\n------\nNO USER TO BE NOTIFIED", class, prof, yours)
+		"NOTIFY\n------\nNO USER TO BE NOTIFIED", class, profileName(prof), yours)
 	return 0
 }
 
@@ -426,11 +455,11 @@ func (t *tsoEnv) status() int {
 		if !strings.HasPrefix(j.name, t.user.name) {
 			continue
 		}
-		t.outf("IKJ56211I JOB %s(%s) ON OUTPUT QUEUE", j.name, j.id)
+		t.outf("IKJ56192I JOB %s(%s) ON OUTPUT QUEUE", j.name, j.id)
 		n++
 	}
 	if n == 0 {
-		t.outf("IKJ56192I NO JOBS FOUND")
+		t.outf("IKJ56216I NO JOBS FOUND")
 	}
 	return 0
 }
@@ -598,7 +627,7 @@ var jobCard = regexp.MustCompile(`(?m)^//([A-Z@#$][A-Z0-9@#$]{0,7})\s+JOB\b`)
 // enqueue gives JCL to JES2: the job is kept as a sample, as submitted
 // JCL is the intruder's payload, and gets the next job number.
 func (e *Env) enqueue(p *shell.Proc, jcl string) job {
-	user := strings.ToUpper(p.Sh.FS.User)
+	user := mvsUser(p.Sh.FS)
 	name := user + "A"
 	if len(name) > 8 {
 		name = name[:8]
@@ -669,4 +698,73 @@ func (e *Env) cmdSubmit(_ context.Context, p *shell.Proc) int {
 		submit(body, op)
 	}
 	return status
+}
+
+// setroptsList is SETROPTS LIST: the installation's RACF options.
+func setroptsList() string {
+	return "ATTRIBUTES = INITSTATS WHEN(PROGRAM -- BASIC) TERMINAL(READ) SAUDIT CMDVIOL OPERAUDIT\n" +
+		"STATISTICS = DATASET DASDVOL GDASDVOL TAPEVOL TERMINAL\n" +
+		"AUDIT CLASSES = DATASET USER GROUP DASDVOL FACILITY SURROGAT UNIXPRIV\n" +
+		"ACTIVE CLASSES = DATASET USER GROUP ACCTNUM APPL CONSOLE DASDVOL DIGTCERT DIGTRING FACILITY JESJOBS\n" +
+		"                 JESSPOOL OPERCMDS PROGRAM SDSF SERVAUTH STARTED SURROGAT TSOAUTH TSOPROC UNIXPRIV\n" +
+		"                 XFACILIT ZMFAPLA\n" +
+		"GENERIC PROFILE CLASSES = DATASET ACCTNUM APPL CONSOLE FACILITY JESJOBS JESSPOOL OPERCMDS PROGRAM\n" +
+		"                 SDSF SERVAUTH STARTED SURROGAT TSOAUTH TSOPROC UNIXPRIV XFACILIT ZMFAPLA\n" +
+		"GENERIC COMMAND CLASSES = DATASET ACCTNUM APPL CONSOLE FACILITY JESJOBS JESSPOOL OPERCMDS PROGRAM\n" +
+		"                 SDSF SERVAUTH STARTED SURROGAT TSOAUTH TSOPROC UNIXPRIV XFACILIT ZMFAPLA\n" +
+		"GENLIST CLASSES = NONE\n" +
+		"GLOBAL CHECKING CLASSES = NONE\n" +
+		"SETR RACLIST CLASSES = ACCTNUM APPL CONSOLE DIGTCERT DIGTRING FACILITY OPERCMDS SDSF SERVAUTH\n" +
+		"                 STARTED SURROGAT TSOAUTH TSOPROC UNIXPRIV XFACILIT ZMFAPLA\n" +
+		"GLOBAL=YES RACLIST ONLY = NONE\n" +
+		"AUTOMATIC DATASET PROTECTION IS NOT IN EFFECT\n" +
+		"ENHANCED GENERIC NAMING IS IN EFFECT\n" +
+		"REAL DATA SET NAMES OPTION IS ACTIVE\n" +
+		"JES-BATCHALLRACF OPTION IS ACTIVE\n" +
+		"JES-XBMALLRACF OPTION IS ACTIVE\n" +
+		"JES-EARLYVERIFY OPTION IS ACTIVE\n" +
+		"PROTECT-ALL OPTION IS ACTIVE, FAILURES OPTION IS IN EFFECT\n" +
+		"TAPE DATA SET PROTECTION IS NOT ACTIVE\n" +
+		"SECURITY RETENTION PERIOD IN EFFECT IS 365 DAYS.\n" +
+		"ERASE-ON-SCRATCH IS NOT ACTIVE\n" +
+		"SINGLE LEVEL NAME PREFIX IS NOT IN EFFECT\n" +
+		"LIST OF GROUPS ACCESS CHECKING IS ACTIVE.\n" +
+		"INACTIVE USERIDS ARE BEING AUTOMATICALLY REVOKED AFTER 90 DAYS.\n" +
+		"NO DATA SET MODELLING BEING DONE\n" +
+		"PASSWORD PROCESSING OPTIONS:\n" +
+		"  PASSWORD CHANGE INTERVAL IS  90 DAYS.\n" +
+		"  PASSWORD MINIMUM CHANGE INTERVAL IS   1 DAYS.\n" +
+		"  MIXED CASE PASSWORD SUPPORT IS IN EFFECT\n" +
+		"  SPECIAL CHARACTERS ARE ALLOWED.\n" +
+		"  12 GENERATIONS OF PREVIOUS PASSWORDS BEING MAINTAINED.\n" +
+		"  AFTER  3 CONSECUTIVE UNSUCCESSFUL PASSWORD ATTEMPTS,\n" +
+		"    A USERID WILL BE REVOKED.\n" +
+		"  PASSWORD EXPIRATION WARNING LEVEL IS  10 DAYS.\n" +
+		"  INSTALLATION PASSWORD SYNTAX RULES:\n" +
+		"    RULE  1 LENGTH(8)    mmmmmmmm\n" +
+		"  LEGEND:\n" +
+		"  A-ALPHA C-CONSONANT L-ALPHANUM N-NUMERIC V-VOWEL W-NOVOWEL *-ANYTHING\n" +
+		"  c-MIXED CONSONANT m-MIXED NUMERIC v-MIXED VOWEL $-NATIONAL s-SPECIAL\n" +
+		"  x-MIXEDALL\n" +
+		"  DEFAULT RVARY PASSWORD IS IN EFFECT FOR THE SWITCH FUNCTION.\n" +
+		"  DEFAULT RVARY PASSWORD IS IN EFFECT FOR THE STATUS FUNCTION.\n" +
+		"SECLEVELAUDIT IS INACTIVE\n" +
+		"SECDATA CATEGORY CHECKING IS INACTIVE\n" +
+		"SECDATA SECLEVEL CHECKING IS INACTIVE\n" +
+		"LOGOPTIONS \"ALWAYS\" CLASSES = NONE\n" +
+		"LOGOPTIONS \"NEVER\" CLASSES = NONE\n" +
+		"LOGOPTIONS \"SUCCESSES\" CLASSES = NONE\n" +
+		"LOGOPTIONS \"FAILURES\" CLASSES = NONE\n" +
+		"LOGOPTIONS \"DEFAULT\" CLASSES = DATASET ACCTNUM APPL CONSOLE FACILITY OPERCMDS SURROGAT UNIXPRIV\n" +
+		"AUTOMATIC COMMAND RECOVERY IS NOT ACTIVE\n" +
+		"KERBLVL = 1\n" +
+		"MULTI-LEVEL QUIET IS NOT ACTIVE\n" +
+		"MULTI-LEVEL STABLE IS NOT ACTIVE\n" +
+		"NO WRITE-DOWN IS NOT ACTIVE\n" +
+		"MULTI-LEVEL ACTIVE IS NOT ACTIVE\n" +
+		"CATDSNS IS NOT ACTIVE\n" +
+		"MLNAMES IS NOT ACTIVE\n" +
+		"SECLABEL BY SYSTEM IS NOT ACTIVE\n" +
+		"PRIMARY LANGUAGE DEFAULT : ENU / ENGLISH\n" +
+		"SECONDARY LANGUAGE DEFAULT : ENU / ENGLISH"
 }

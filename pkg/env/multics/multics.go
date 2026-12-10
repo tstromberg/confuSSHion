@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -51,8 +52,12 @@ type Env struct {
 	SCP        *xfer.Client                     // unused: there is no file transfer path into the simulator
 	OnOutbound func(tool string, args []string) // never called: no command fetches anything
 	zone       *time.Location
+	signOns    map[string]signOn    // telnet logins awaiting their process, by Person
+	made       map[string]time.Time // creation times of the base hierarchy's entries
+	built      time.Time            // when the base hierarchy was built
 	Config     Config
 	Users      []env.User
+	mu         sync.Mutex
 }
 
 var (
@@ -78,7 +83,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		// The system was last booted (bce "boot star") 13 days ago, after
 		// a scheduled shutdown for the simulator host's kernel update.
-		BootTime: time.Now().UTC().Add(-(13*24 + 7) * time.Hour).Truncate(time.Minute),
+		BootTime: time.Now().UTC().Add(-(13*24 + 7) * time.Hour).Truncate(time.Minute).Add(23 * time.Second),
 		Config:   cfg,
 		zone:     env.Zone("America/Los_Angeles"),
 	}
@@ -95,6 +100,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.buildTree(nodes)
 	e.seedHomes(nodes)
+	e.settle(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("multics: build base vfs: %w", err)
@@ -113,15 +119,12 @@ func (e *Env) Info() env.Info {
 		IPv4:          e.Config.IPv4,
 		Arch:          "dps8m",
 		SSHBanner:     DefaultSSHBanner,
+		// TelnetSignOn runs the FNP's line prompt and then the answering
+		// service's dialog; the banner, the first thing a client sees, is
+		// only recorded.
 		Telnet: &env.TelnetConfig{
-			// The answering service greets each dialed channel and then
-			// waits, without a prompt, for a "login Person" request. The
-			// greeting ends without a newline; the "prompt" supplies it, so
-			// retries after a failure look the same as the first try.
-			Banner:         e.greeting(time.Now(), telnetChannel()),
-			LoginPrompt:    "\r\n",
-			PasswordPrompt: "Password:\r\n",
-			FailMessage:    "Incorrect password supplied.\r\nPlease try to login again or type \"help\" for instructions.",
+			Banner:      "HSLA Port (" + strings.Join(e.freeLines(), ",") + ")? ",
+			MaxAttempts: loginTries,
 		},
 	}
 }
@@ -130,13 +133,8 @@ func (e *Env) Info() env.Info {
 // (as_error_table_$greeting_msg) without a trailing newline.
 func (e *Env) greeting(now time.Time, channel string) string {
 	n := len(e.whoTable(now, false))
-	return fmt.Sprintf("Multics %s: %s (Channel %s)\r\nLoad = %.1f out of %.1f units: users = %d, %s",
+	return fmt.Sprintf("Multics %s: %s (Channel %s)\nLoad = %.1f out of %.1f units: users = %d, %s",
 		sysid, e.Config.Installation, channel, float64(n), maxUnits, n, e.dateTime(now))
-}
-
-// telnetChannel picks the FNP HSLA subchannel a telnet connection lands on.
-func telnetChannel() string {
-	return fmt.Sprintf("a.h%03d", 1+rand.IntN(23)) //nolint:gosec // cosmetic channel number
 }
 
 // LoginBanner implements env.LoginBannerProvider. The answering service's
@@ -164,9 +162,9 @@ func (*Env) Commands() map[string]shell.Command { return map[string]shell.Comman
 // through a terminal line editor that echoes them.
 func (*Env) EchoesInput() {}
 
-// LookupPersonaUser implements env.Persona. Telnet users type a Multics
-// login request ("login Person -project Proj", "l Person Proj" or
-// "l Person.Proj"); the Person and Project are taken from it.
+// LookupPersonaUser implements env.Persona. The name is a Person, as the
+// answering service resolves it, or a login request or "Person.Project"
+// given as an SSH user name.
 func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	person, project := parseLogin(name)
 	for _, u := range e.Users {
@@ -283,15 +281,8 @@ func parseLogin(raw string) (person, project string) {
 	if p, proj, ok := strings.Cut(person, "."); ok {
 		person, project = p, proj
 	}
-	for i := 1; i < len(f); i++ {
-		switch {
-		case (f[i] == "-project" || f[i] == "-pj") && i+1 < len(f):
-			project = f[i+1]
-			i++
-		case !strings.HasPrefix(f[i], "-") && project == "" && i == 1:
-			project = f[i]
-		default:
-		}
+	if len(f) > 1 && project == "" && !strings.HasPrefix(f[1], "-") {
+		project = f[1]
 	}
 	return person, project
 }
@@ -324,3 +315,7 @@ func realisticSize(p string, lo, hi int64) int64 {
 	_, _ = h.Write([]byte(p))
 	return lo + int64(h.Sum32())%(hi-lo)
 }
+
+// lastShutdown is when the system was shut down before its last boot, for
+// the host's kernel update: whotab.lastsd.
+func (e *Env) lastShutdown() time.Time { return e.BootTime.Add(-23 * time.Minute) }

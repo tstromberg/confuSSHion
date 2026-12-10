@@ -46,10 +46,10 @@ var allSpcAut = []string{"*ALLOBJ", "*AUDIT", "*IOSYSCFG", "*JOBCTL", "*SAVSYS",
 // now. pwdAge is how many days ago each password was changed.
 func profileDefs(now time.Time) []profile {
 	day := func(n int, hh, mm int) time.Time {
-		return now.AddDate(0, 0, -n).Truncate(24 * time.Hour).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute)
+		return localDay(now, n, hh, mm)
 	}
-	shipped := time.Date(2022, 9, 18, 9, 12, 0, 0, time.UTC) // the 7.5 install on the new Power10
-	return []profile{
+	shipped := time.Date(2022, 9, 18, 13, 12, 0, 0, time.UTC) // the 7.5 install on the new Power10
+	defs := []profile{
 		{
 			Name: "QSECOFR", Text: "Security Officer", Class: "*SECOFR", SpcAut: allSpcAut,
 			GrpPrf: "*NONE", Status: "*ENABLED", InlMnu: "MAIN", LmtCpb: "*NO", JobD: "QDFTJOBD",
@@ -176,6 +176,47 @@ func profileDefs(now time.Time) []profile {
 			PrvSignon: day(38, 6, 50), UID: 540,
 		},
 	}
+	for i, q := range ibmProfiles {
+		defs = append(defs, profile{
+			Name: q[0], Text: q[1], Class: "*USER", GrpPrf: "*NONE", Status: "*ENABLED", Password: "*NONE",
+			InlMnu: "MAIN", LmtCpb: "*NO", JobD: "QDFTJOBD", Home: "/home/" + q[0], Owner: "*USRPRF",
+			PwdExpItv: "*SYSVAL", Created: shipped, PwdChanged: shipped, UID: 200 + i,
+		})
+	}
+	return defs
+}
+
+// ibmProfiles are the other profiles IBM ships with 7.5, all with
+// PASSWORD(*NONE): name and text.
+var ibmProfiles = [][2]string{
+	{"QAUTPROF", "IBM authority profile"},
+	{"QCOLSRV", "Collection services server"},
+	{"QDBSHR", "Internal Data Base User"},
+	{"QDBSHRDO", "Internal Data Base User"},
+	{"QDFTOWN", "Default Owner for Objects"},
+	{"QDIRSRV", "Directory Services Server"},
+	{"QDLFM", "DataLink File Manager User"},
+	{"QDOC", "Internal Document User"},
+	{"QDSNX", "Internal DSNX User"},
+	{"QEJB", "Enterprise Java Beans"},
+	{"QFNC", "Internal Finance User"},
+	{"QGATE", "Internal VM/MVS Bridge User"},
+	{"QIBMHELP", "IBM Help server"},
+	{"QLPAUTO", "Licensed Program Auto Install"},
+	{"QLPINSTALL", "Licensed Program Install"},
+	{"QMGTC", "Management Central"},
+	{"QMSF", "Internal Mail Server Framework"},
+	{"QNFSANON", "NFS Anonymous User"},
+	{"QNTP", "Network Time Protocol"},
+	{"QPEX", "Performance Explorer User"},
+	{"QPWFSERV", "File Server User"},
+	{"QRJE", "Internal RJE User"},
+	{"QSNADS", "Internal SNADS User"},
+	{"QSRVAGT", "Service Agent"},
+	{"QSRVBAS", "Basic Service User"},
+	{"QTFTP", "Trivial FTP Server"},
+	{"QTSTRQS", "Test Request User"},
+	{"QYPSJSVR", "Java Server"},
 }
 
 // profiles returns the profiles as PASE sees them.

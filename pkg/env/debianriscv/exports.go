@@ -94,7 +94,14 @@ func CmdLs(ctx context.Context, proc *shell.Proc) int {
 // CmdBusyBoxLs handles BusyBox ls(1) with fixed-width long-listing columns
 // and BusyBox error wording.
 func CmdBusyBoxLs(_ context.Context, proc *shell.Proc) int {
-	return runLs(proc, true)
+	return runLs(proc, lsBusyBox)
+}
+
+// CmdSysVLs handles SVR4-derived ls(1), as commercial Unix of the 1990s
+// shipped it: fixed-width long-listing columns, and errors that name only the
+// file ("/x: No such file or directory").
+func CmdSysVLs(_ context.Context, proc *shell.Proc) int {
+	return runLs(proc, lsSysV)
 }
 
 // CmdWhich handles Debian/Ubuntu debianutils which(1) (silent exit 1 when missing).

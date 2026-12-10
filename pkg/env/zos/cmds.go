@@ -34,7 +34,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 	cmds["/bin/sh"] = shell.POSIXSh
-	reg(debianriscv.CmdLs, "/bin/ls")
+	reg(cmdLs, "/bin/ls")
 	reg(debianriscv.CmdGNUTar, "/bin/tar")
 	reg(e.catCmd(portable["cat"]), "/bin/cat")
 	reg(e.copyCmd("cp", portable["cp"]), "/bin/cp")
@@ -49,7 +49,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/bin/netstat", "/bin/onetstat")
 	reg(e.cmdPing, "/bin/ping", "/bin/oping")
 	reg(unixcmd.Who(e.host()), "/bin/who")
-	reg(cmdSu, "/bin/su")
+	reg(unixcmd.Uptime(e.host()), "/bin/uptime")
+	reg(cmdWhoami, "/bin/whoami")
+	reg(e.cmdSysvar, "/bin/sysvar")
+	reg(cmdLocale, "/bin/locale")
+	reg(cmdGetconf, "/bin/getconf")
+	reg(cmdLogger, "/bin/logger")
+	reg(e.cmdIpcs, "/bin/ipcs")
+	reg(cmdExtattr, "/bin/extattr")
+	reg(cmdCrontab, "/bin/crontab")
+	reg(e.cmdSu, "/bin/su")
 	reg(cmdPasswd, "/bin/passwd")
 	reg(cmdChtag, "/bin/chtag")
 	reg(cmdIconv, "/bin/iconv")
@@ -57,22 +66,22 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdTSOCmd, "/bin/tsocmd")
 	reg(e.cmdSubmit, "/bin/submit")
 	reg(cmdSshd, "/usr/sbin/sshd")
-	reg(cmdDaemonStub, "/usr/sbin/cron", "/usr/sbin/syslogd", "/usr/sbin/inetd")
+	reg(cmdDaemonStub, "/usr/sbin/cron", "/usr/sbin/syslogd", "/usr/sbin/inetd", "/usr/sbin/otelnetd")
 	reg(e.cmdMount, "/usr/sbin/mount")
 	reg(cmdUnmount, "/usr/sbin/unmount")
 	reg(e.cmdZfsadm, "/usr/sbin/zfsadm")
 	reg(e.cmdDls, "/usr/lpp/IBM/zoautil/bin/dls")
 	reg(e.cmdDcat, "/usr/lpp/IBM/zoautil/bin/dcat")
 	reg(e.cmdOpercmd, "/usr/lpp/IBM/zoautil/bin/opercmd")
-	reg(cmdJls, "/usr/lpp/IBM/zoautil/bin/jls")
+	reg(e.cmdJls, "/usr/lpp/IBM/zoautil/bin/jls")
 	reg(e.cmdJsub, "/usr/lpp/IBM/zoautil/bin/jsub")
 	reg(webapp.JavaCommand(java17Version, javaJar), "/usr/lpp/java/J17.0_64/bin/java")
 	reg(webapp.JavaCommand(java8Version, javaJar), "/usr/lpp/java/J8.0_64/bin/java")
 	reg(cmdHttpd, "/usr/lpp/ihsa_zos/bin/httpd")
-	reg(solaris11.NewCurlCommand(solaris11.TransferConfig{
+	reg(withCurlVersion(solaris11.NewCurlCommand(solaris11.TransferConfig{
 		Sites: e.WebSites(), Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, CurlUA: "curl/8.7.1",
 		LocalHosts: []string{strings.ToLower(e.Config.Hostname), e.fqdn(), e.Config.IPv4},
-	}), "/usr/local/zopen/usr/local/bin/curl")
+	})), "/usr/local/zopen/usr/local/bin/curl")
 	reg(unixcmd.Outbound(e.OnOutbound), "/bin/ssh", "/bin/scp", "/bin/sftp")
 	return cmds
 }
@@ -156,7 +165,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			p.Errorf("Usage: uname [-aImnrsv]")
-			return 1
+			return 2
 		}
 		for _, c := range arg[1:] {
 			switch c {
@@ -176,7 +185,7 @@ func (e *Env) cmdUname(_ context.Context, p *shell.Proc) int {
 				trueName = true
 			default:
 				p.Errorf("uname: Unknown option -%c\nUsage: uname [-aImnrsv]", c)
-				return 1
+				return 2
 			}
 		}
 	}
@@ -289,8 +298,9 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// cmdLogname prints the login name, which su to the superuser keeps.
 func cmdLogname(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", strings.ToUpper(p.Sh.FS.User))
+	p.Printf("%s\n", mvsUser(p.Sh.FS))
 	return 0
 }
 
@@ -306,58 +316,6 @@ func cmdTTY(_ context.Context, p *shell.Proc) int {
 		p.Printf("not a tty\n")
 	}
 	return 1
-}
-
-// cmdSu is su(1) as z/OS runs it: switching to UID 0 takes READ access to
-// FACILITY BPX.SUPERUSER, and the password of another user otherwise.
-func cmdSu(_ context.Context, p *shell.Proc) int {
-	if p.Sh.TTY != nil {
-		_, _ = p.Sh.TTY.ReadPassword("Enter the password for " + targetUser(p.Args[1:]) + ": ") //nolint:errcheck // any answer is refused
-	}
-	p.Errorf("su: The password is not correct.")
-	return 1
-}
-
-func targetUser(args []string) string {
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return strings.ToUpper(a)
-		}
-	}
-	return "BPXROOT"
-}
-
-// cmdPasswd changes the caller's RACF password. z/OS UNIX passwd(1) reads
-// only the terminal and, as RACF requires, always asks for the current
-// password, even of a superuser.
-func cmdPasswd(_ context.Context, p *shell.Proc) int {
-	if p.Sh.TTY == nil {
-		p.Errorf("passwd: The terminal is not interactive.")
-		return 1
-	}
-	user := strings.ToUpper(p.Sh.FS.User)
-	old, err := p.Sh.TTY.ReadPassword("Changing password for " + user + "\nOld password: ")
-	if err != nil {
-		return 1
-	}
-	if !unixcmd.IsCurrentPassword(p, p.Sh.FS.User, old) {
-		p.Errorf("passwd: Password for user %s was not changed: EDC5111I Permission denied.", user)
-		return 1
-	}
-	pw, err := p.Sh.TTY.ReadPassword("New password: ")
-	if err != nil || pw == "" {
-		return 1
-	}
-	again, err := p.Sh.TTY.ReadPassword("Re-enter new password: ")
-	if err != nil {
-		return 1
-	}
-	if again != pw {
-		p.Errorf("passwd: Passwords do not match. Password for user %s was not changed.", user)
-		return 1
-	}
-	p.Sh.FS.NotifyPasswordChange(p.Sh.FS.User, pw)
-	return 0
 }
 
 // cmdChtag displays or sets z/OS file tags (the code set of a text file).
@@ -388,13 +346,7 @@ func cmdChtag(_ context.Context, p *shell.Proc) int {
 		if !list {
 			continue
 		}
-		tag := "t ISO8859-1   T=on "
-		if n.Mode&0o111 != 0 && n.Data == nil {
-			tag = "b binary      T=off"
-		} else if n.Data == nil {
-			tag = "- untagged    T=off"
-		}
-		p.Printf("%s %s\n", tag, f)
+		p.Printf("%s %s\n", fileTag(n), f)
 	}
 	return status
 }
@@ -464,11 +416,11 @@ func javaJar(p *shell.Proc, jar string, _ []string) int {
 	return 1
 }
 
-const java17Version = "openjdk version \"17.0.12\" 2024-07-16\n" +
+const java17Version = "java version \"17.0.12\" 2024-07-16\n" +
 	"IBM Semeru Runtime Certified Edition for z/OS 17.0.12.0 (build 17.0.12+7)\n" +
-	"IBM J9 VM 17.0.12.0 (build z/OS-Release-17.0.12.0-b01, JRE 17 z/OS s390x-64-Bit Compressed References " +
+	"IBM J9 VM 17.0.12.0 (build ibm-jdk17-zOS-17.0.12-3d8e6dd5c4b, JRE 17 z/OS s390x-64-Bit Compressed References " +
 	"20240723_183 (JIT enabled, AOT enabled)\n" +
-	"OpenJ9   - 3d8e6dd5c\nOMR      - 3e1b3a6d1\nIBM      - 2b0e7a4)"
+	"OpenJ9   - 3d8e6dd5c4b\nOMR      - 3e1b3a6d1f0\nIBM      - 2b0e7a4\nJCL      - 8c1f2e9 based on jdk-17.0.12+7)"
 
 const java8Version = "java version \"1.8.0_421\"\n" +
 	"Java(TM) SE Runtime Environment (build 8.0.8.30 - pmz6480sr8fp30-20240718_01(SR8 FP30))\n" +
@@ -484,6 +436,7 @@ func (e *Env) host() *unixcmd.Host {
 		Zone:     e.TimeZone(),
 		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.20.4.2"),
 		TTY:      "ttyp0000",
+		BadFlag:  "uptime: Unknown option -%c\nUsage: uptime",
 	}
 }
 

@@ -2,6 +2,7 @@ package unicos
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,8 +14,7 @@ import (
 // shell histories, notes, job scripts and model source, then the records.
 func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	zone := e.TimeZone()
-	now := time.Now().In(zone)
-	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	ago := func(d time.Duration) time.Time { return e.ago(d).In(zone) }
 	f := webapp.Files{Nodes: nodes, Owner: "root", Group: "sys", MTime: e.BootTime}
 	home := func(user string) {
 		a, _ := lookupAccount(user)
@@ -47,14 +47,17 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	private("/.profile", "root", time.Date(2001, 5, 2, 10, 4, 0, 0, time.UTC),
 		"PATH=/bin:/usr/bin:/etc:/usr/ucb:/usr/lib:/opt/ctl/bin:/usr/local/bin\n"+
 			"TZ=CST6CDT\nEDITOR=vi\nPS1=\"`hostname`# \"\nexport PATH TZ EDITOR PS1\n")
-	private("/.sh_history", "root", ago(29*time.Hour), rootHistory)
+	// Shell histories are written when the shell exits: root's when dk left
+	// su, the users' when they logged out.
+	dkIn, dkOut := e.lastSession("dkowalsk")
+	private("/.sh_history", "root", dkIn.Add(41*time.Minute), rootHistory)
 
 	// dkowalsk: the systems programmer who has kept the J90 alive.
 	home("dkowalsk")
 	file("/home/dkowalsk/.cshrc", "dkowalsk", time.Date(2000, 2, 9, 9, 30, 0, 0, time.UTC), dkCshrc)
 	file("/home/dkowalsk/.login", "dkowalsk", time.Date(1999, 8, 20, 11, 2, 0, 0, time.UTC),
 		"stty erase '^H' kill '^U' intr '^C'\nsetenv TERM vt100\nsetenv EDITOR vi\njstat | head -5\nqstat -a\n")
-	private("/home/dkowalsk/.history", "dkowalsk", ago(29*time.Hour), dkHistory)
+	private("/home/dkowalsk/.history", "dkowalsk", dkOut, dkHistory)
 	f.MTime = time.Date(2002, 7, 30, 14, 0, 0, 0, time.UTC)
 	f.Dir("/home/dkowalsk/.ssh", "dkowalsk", "sysprog", 0o700)
 	dir("/home/dkowalsk/notes", "dkowalsk", ago(9*day))
@@ -76,15 +79,16 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	// mrivera: CCM3 climate runs, the machine's main workload.
 	home("mrivera")
 	file("/home/mrivera/.profile", "mrivera", time.Date(2003, 9, 15, 13, 0, 0, 0, time.UTC), mrProfile)
-	private("/home/mrivera/.sh_history", "mrivera", ago(26*time.Hour-3*time.Hour-41*time.Minute), mrHistory)
+	_, mrOut := e.lastSession("mrivera")
+	private("/home/mrivera/.sh_history", "mrivera", mrOut, mrHistory)
 	private("/home/mrivera/.netrc", "mrivera", time.Date(2004, 2, 11, 10, 20, 0, 0, time.UTC),
 		"machine stratus login mrivera password Tr0posph\nmachine banff login mrivera password Tr0posph\n")
-	dir("/home/mrivera/ccm3", "mrivera", ago(31*time.Hour))
+	dir("/home/mrivera/ccm3", "mrivera", ago(requests[0].started))
 	file("/home/mrivera/ccm3/run_ccm3.nqs", "mrivera", ago(32*time.Hour), ccm3Job)
 	file("/home/mrivera/ccm3/namelist", "mrivera", ago(32*time.Hour), ccm3Namelist)
 	exec("/home/mrivera/ccm3/ccm3.x", "mrivera", ago(40*day), 6_291_456)
 	file("/home/mrivera/ccm3/ccm3_t42.o4098", "mrivera", ago(9*day), ccm3Output(ago(10*day), ago(9*day)))
-	file("/home/mrivera/ccm3/ccm3_t42.o4113", "mrivera", ago(5*time.Minute), ccm3Output(ago(31*time.Hour), time.Time{}))
+	file("/home/mrivera/ccm3/ccm3_t42.o4113", "mrivera", ago(5*time.Minute), ccm3Output(ago(requests[0].started), time.Time{}))
 	dir("/home/mrivera/ccm3/src", "mrivera", ago(40*day))
 	file("/home/mrivera/ccm3/src/radctl.F", "mrivera", ago(40*day), radctl)
 	file("/home/mrivera/ccm3/src/Makefile", "mrivera", ago(40*day), ccm3Makefile)
@@ -101,13 +105,15 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	home("hpark")
 	file("/home/hpark/.cshrc", "hpark", time.Date(2004, 9, 1, 9, 0, 0, 0, time.UTC),
 		"source /etc/cshrc\nset prompt=\"`hostname`% \"\nalias ll 'ls -l'\nalias qs 'qstat -a'\nsetenv CFDHOME $HOME/cfd\n")
-	private("/home/hpark/.history", "hpark", ago(50*time.Hour-6*time.Hour), hpHistory)
-	dir("/home/hpark/cfd", "hpark", ago(3*time.Hour))
+	_, hpOut := e.lastSession("hpark")
+	private("/home/hpark/.history", "hpark", hpOut, hpHistory)
+	wingSubmitted := ago(requests[1].started).Add(-6 * time.Minute)
+	dir("/home/hpark/cfd", "hpark", wingSubmitted)
 	file("/home/hpark/cfd/wing3d.f90", "hpark", ago(6*day), wing3d)
 	file("/home/hpark/cfd/m6_fine.inp", "hpark", ago(4*day),
 		"! ONERA M6 wing, fine grid\n&flow  mach=0.8395, alpha=3.06, re=11.72e6 /\n"+
 			"&grid  file='m6_fine.grd', ni=289, nj=65, nk=49 /\n&solve cfl=4.0, nsteps=6000, resid=1.0e-10 /\n")
-	file("/home/hpark/cfd/job.csh", "hpark", ago(3*time.Hour),
+	file("/home/hpark/cfd/job.csh", "hpark", wingSubmitted,
 		"#QSUB -q medium\n#QSUB -r wing3d\n#QSUB -lT 4:00:00\n#QSUB -lM 16Mw\n"+
 			"#QSUB -eo\n#QSUB -s /bin/csh\ncd $HOME/cfd\n./wing3d.x -i m6_fine.inp\n")
 	exec("/home/hpark/cfd/wing3d.x", "hpark", ago(6*day), 2_752_512)
@@ -120,7 +126,7 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	// lindqvst: emeritus, logs in once in a while from his old Indy.
 	home("lindqvst")
 	file("/home/lindqvst/.cshrc", "lindqvst", time.Date(1997, 4, 2, 15, 10, 0, 0, time.UTC),
-		"set path=(/bin /usr/bin /usr/ucb /opt/ctl/bin /usr/local/bin .)\nset prompt=\"`hostname`(\\!)% \"\nset history=40\n")
+		"set path=(/bin /usr/bin /usr/ucb /opt/ctl/bin /usr/local/bin .)\nset prompt=\"`hostname`% \"\nset history=40\n")
 	file("/home/lindqvst/.rhosts", "lindqvst", time.Date(1996, 10, 7, 9, 0, 0, 0, time.UTC),
 		"nimbus lindqvst\nkoala lindqvst\ncumulus.met.local erik\n")
 	file("/home/lindqvst/.plan", "lindqvst", time.Date(2006, 6, 1, 12, 0, 0, 0, time.UTC),
@@ -132,7 +138,8 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 	home("oper")
 	file("/home/oper/.profile", "oper", time.Date(1999, 8, 20, 11, 30, 0, 0, time.UTC),
 		"PATH=/bin:/usr/bin:/etc:/usr/ucb:/usr/local/bin\nexport PATH\necho 'Remember: log every manual tape mount in ~oper/tapelog'\n")
-	private("/home/oper/.sh_history", "oper", ago(73*time.Hour-18*time.Minute),
+	_, operOut := e.lastSession("oper")
+	private("/home/oper/.sh_history", "oper", operOut,
 		"tpstat\nqstat -b\nmount\ndf\njstat\ntpstat\ndmls -l /dmf/hpark\nexit\n")
 	file("/home/oper/tapelog", "oper", ago(73*time.Hour), tapeLog(ago))
 	e.seedRecords(nodes)
@@ -142,8 +149,8 @@ func (e *Env) seedLivedIn(nodes map[string]*vfs.Node) {
 // system logs, accounting files, and the DMF archive.
 func (e *Env) seedRecords(nodes map[string]*vfs.Node) {
 	zone := e.TimeZone()
-	now := time.Now().In(zone)
-	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	now := e.clock.In(zone)
+	ago := func(d time.Duration) time.Time { return e.ago(d).In(zone) }
 	day := 24 * time.Hour
 	f := webapp.Files{Nodes: nodes, Owner: "root", Group: "sys", MTime: e.BootTime}
 	dir := func(p, user string, mtime time.Time) {
@@ -151,7 +158,8 @@ func (e *Env) seedRecords(nodes map[string]*vfs.Node) {
 		f.MTime = mtime
 		f.Dir(p, user, groupName(a.gid), 0o755)
 	}
-	// Mail.
+	// Mail. mrivera wrote soon after CPU 5 killed her run.
+	parityKill := ago(errRecords[len(errRecords)-1].d)
 	mail := func(user, body string, mtime time.Time) {
 		f.MTime = mtime
 		f.File("/usr/mail/"+user, user, "mail", 0o660, body)
@@ -163,11 +171,11 @@ func (e *Env) seedRecords(nodes map[string]*vfs.Node) {
 			"Device tp2 reported a permanent read error on VSN A00417 at block 18322.\nThe volume has been marked DOWN in the catalog.\n",
 		},
 		{
-			"mrivera", "ccm3 restart", ago(33 * time.Hour),
+			"mrivera", "ccm3 restart", parityKill.Add(26 * time.Minute),
 			"Dan -- the T42 run died at day 117 again with the vector parity error on cpu 5.\n" +
 				"I resubmitted with cpu 0-3 only (cpu -n 0-3 in the script).  Can we get CE in?\n  Maria\n",
 		},
-	}), ago(33*time.Hour))
+	}), parityKill.Add(26*time.Minute))
 	mail("mrivera", mailbox([]message{
 		{
 			"root", "NQS request 4098.sn9417 completed", ago(9 * day),
@@ -200,13 +208,15 @@ func (e *Env) seedRecords(nodes map[string]*vfs.Node) {
 	f.File("/usr/tmp/nqs.log", "root", "sys", 0o644, nqsBootLog(e.BootTime.In(zone)))
 	startup := e.BootTime.In(zone).Add(41 * time.Second).Format("Mon Jan _2 15:04:05 MST 2006")
 	f.File("/etc/rc.log", "root", "sys", 0o644, "Multiuser startup "+startup+"\n")
-	f.MTime = ago(7 * time.Minute)
-	f.File("/usr/spool/nqs/log", "root", "sys", 0o644, nqsLog(now))
-	f.File("/usr/adm/syslog", "root", "sys", 0o644, e.syslog(now))
-	f.File("/usr/adm/sulog", "root", "sys", 0o600, sulog(ago))
-	f.MTime = ago(29 * time.Hour)
-	f.File("/usr/adm/authlog", "root", "sys", 0o600, e.authlog(ago))
-	f.MTime = ago(9 * day)
+	f.MTime = ago(requests[1].started).Add(51 * time.Second) // the latest entry in both
+	f.File("/usr/spool/nqs/log", "root", "sys", 0o644, nqsLog(ago))
+	f.File("/usr/adm/syslog", "root", "sys", 0o644, e.syslog())
+	dkIn, _ := e.lastSession("dkowalsk")
+	f.MTime = dkIn.Add(7 * time.Minute)
+	f.File("/usr/adm/sulog", "root", "sys", 0o600, e.sulog())
+	f.MTime, _ = e.session(wtmp[0])
+	f.File("/usr/adm/authlog", "root", "sys", 0o600, e.authlog())
+	f.MTime = ago(errRecords[len(errRecords)-1].d)
 	f.Synthetic("/usr/adm/errfile", "root", "sys", 0o644, []byte("\x00\x00\x00\x00\x00\x00\x01\x2c"), 51_200)
 	for i := range 7 {
 		d := now.AddDate(0, 0, -i)
@@ -216,7 +226,11 @@ func (e *Env) seedRecords(nodes map[string]*vfs.Node) {
 	f.MTime = ago(10 * time.Minute)
 	f.Synthetic("/usr/adm/acct/day/pacct", "adm", "adm", 0o664, []byte("\x00\x00\x00\x00\x00\x00\x00\x03"), 2_301_440)
 	f.Synthetic("/usr/adm/acct/day/nqacct", "adm", "adm", 0o664, []byte("\x00\x00\x00\x00\x00\x00\x00\x03"), 40_960)
-	f.MTime = ago(time.Duration(now.Hour())*time.Hour + time.Duration(now.Minute())*time.Minute)
+	// csarun runs from adm's crontab at midnight.
+	f.MTime = time.Date(now.Year(), now.Month(), now.Day(), 0, 3, 41, 0, zone)
+	if f.MTime.After(now) {
+		f.MTime = f.MTime.AddDate(0, 0, -1)
+	}
 	f.File("/usr/adm/acct/nite/fd2log", "adm", "adm", 0o644, "csarun: started "+f.MTime.Format("Mon Jan _2 15:04:05 2006")+"\ncsarun: completed\n")
 
 	// The DMF archive.
@@ -263,81 +277,106 @@ func mailbox(msgs []message) string {
 	return b.String()
 }
 
-func sulog(ago func(time.Duration) time.Time) string {
+// sulog is /usr/adm/sulog. The recent su attempts fall inside the users'
+// login sessions.
+func (e *Env) sulog() string {
+	zone := e.TimeZone()
+	dkIn, _ := e.lastSession("dkowalsk")
+	operIn, _ := e.lastSession("oper")
+	hpIn, _ := e.lastSession("hpark")
 	var b strings.Builder
 	for _, s := range []struct {
+		at  time.Time
 		ok  string
 		tty string
 		who string
-		d   time.Duration
 	}{
-		{"+", "ttyp001", "dkowalsk-root", 37 * 24 * time.Hour},
-		{"+", "ttyp001", "dkowalsk-root", 9*24*time.Hour + 2*time.Hour},
-		{"+", "ttyp000", "oper-root", 73 * time.Hour},
-		{"-", "ttyp003", "hpark-root", 50 * time.Hour},
-		{"+", "ttyp001", "dkowalsk-root", 29 * time.Hour},
+		{e.ago(37 * 24 * time.Hour), "+", "ttyp001", "dkowalsk-root"},
+		{e.ago(9*24*time.Hour + 2*time.Hour), "+", "ttyp001", "dkowalsk-root"},
+		{operIn.Add(3 * time.Minute), "+", "ttyp000", "oper-root"},
+		{hpIn.Add(20 * time.Minute), "-", "ttyp003", "hpark-root"},
+		{dkIn.Add(7 * time.Minute), "+", "ttyp001", "dkowalsk-root"},
 	} {
-		fmt.Fprintf(&b, "SU %s %s %s %s\n", ago(s.d).Format("01/02 15:04"), s.ok, s.tty, s.who)
+		fmt.Fprintf(&b, "SU %s %s %s %s\n", s.at.In(zone).Format("01/02 15:04"), s.ok, s.tty, s.who)
 	}
 	return b.String()
 }
 
-func (e *Env) authlog(ago func(time.Duration) time.Time) string {
-	var b strings.Builder
+// authlog is /usr/adm/authlog: sshd's record of the wtmp logins and one
+// failed root password, in the order syslogd appended them.
+func (e *Env) authlog() string {
+	type entry struct {
+		at   time.Time
+		line string // without the PID
+	}
+	var entries []entry
 	for i, r := range wtmp {
-		at := ago(r.ago)
-		fmt.Fprintf(&b, "%s %s sshd[%d]: Accepted password for %s from %s port %d ssh2\n",
-			at.Format("Jan _2 15:04:05"), e.Config.Hostname, 30100+i*411, r.user, r.from, 1022+i*3)
+		start, _ := e.session(r)
+		entries = append(entries, entry{start, fmt.Sprintf("Accepted password for %s from %s port %d ssh2", r.user, r.from, 1022+i*3)})
 	}
-	fmt.Fprintf(&b, "%s %s sshd[33820]: Failed password for root from 10.62.8.57 port 1047 ssh2\n",
-		ago(50*time.Hour-20*time.Minute).Format("Jan _2 15:04:05"), e.Config.Hostname)
+	hpIn, _ := e.lastSession("hpark")
+	entries = append(entries, entry{hpIn.Add(24 * time.Minute), "Failed password for root from 10.62.8.57 port 1047 ssh2"})
+	slices.SortFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
+	var b strings.Builder
+	for i, en := range entries {
+		fmt.Fprintf(&b, "%s %s sshd[%d]: %s\n", en.at.In(e.TimeZone()).Format("Jan _2 15:04:05"), e.Config.Hostname, 30100+i*411, en.line)
+	}
 	return b.String()
 }
 
-func (e *Env) syslog(now time.Time) string {
+// syslog is /usr/adm/syslog, oldest first: the last boot's messages fall
+// among the others wherever the boot did.
+func (e *Env) syslog() string {
 	h := e.Config.Hostname
-	boot := e.BootTime.In(now.Location())
-	lines := []struct {
+	zone := e.TimeZone()
+	boot := e.BootTime
+	type line struct {
 		at  time.Time
 		msg string
-	}{
+	}
+	lines := []line{
 		{boot.Add(12 * time.Second), "unicos: UNICOS " + release + " " + version + " " + model + " sn" + serial},
 		{boot.Add(13 * time.Second), fmt.Sprintf("unicos: %d CPUs, %d words memory, clock period %d ps", ncpu, memWords, clockPS)},
 		{boot.Add(15 * time.Second), "unicos: IOS-V iop0 iop1 online"},
 		{boot.Add(38 * time.Second), "fsck: /dev/dsk/home: 168410 files, 13785684 used, 2214316 free"},
 		{boot.Add(51 * time.Second), "dmdaemon[166]: DMF 2.6 started, 4 tape drives configured"},
 		{boot.Add(53 * time.Second), "nqsdaemon[174]: NQS 3.3 started, 5 queues"},
-		{now.Add(-9 * 24 * time.Hour), "tpdaemon[158]: tp2 VSN A00417 permanent read error, volume DOWN"},
-		{now.Add(-33*time.Hour - 12*time.Minute), "unicos: CPU 5 vector register parity error, process 30912 (ccm3.x) killed"},
-		{now.Add(-31*time.Hour - 12*time.Minute), "nqsdaemon[174]: request 4113.sn9417 started, jid 2207"},
-		{now.Add(-7 * time.Hour), "dmdaemon[166]: recall complete, /dmf/hpark/m6_fine_restart.dat"},
-		{now.Add(-2*time.Hour - 47*time.Minute), "nqsdaemon[174]: request 4120.sn9417 started, jid 2231"},
-		{now.Add(-2*time.Hour - 46*time.Minute), "nqsdaemon[174]: request 4121.sn9417 queued, medium user limit"},
+		{e.ago(9 * 24 * time.Hour), "tpdaemon[158]: tp2 VSN A00417 permanent read error, volume DOWN"},
+		{e.ago(errRecords[len(errRecords)-1].d), "unicos: CPU 5 vector register parity error, process 30912 (ccm3.x) killed"},
+		{e.ago(requests[0].started), "nqsdaemon[174]: request 4113.sn9417 started, jid 2207"},
+		{e.ago(7 * time.Hour), "dmdaemon[166]: recall complete, /dmf/hpark/m6_fine_restart.dat"},
+		{e.ago(requests[1].started), "nqsdaemon[174]: request 4120.sn9417 started, jid 2231"},
+		{e.ago(requests[1].started).Add(51 * time.Second), "nqsdaemon[174]: request 4121.sn9417 queued, medium user limit"},
 	}
+	slices.SortStableFunc(lines, func(a, b line) int { return a.at.Compare(b.at) })
 	var b strings.Builder
 	for _, l := range lines {
-		fmt.Fprintf(&b, "%s %s %s\n", l.at.Format("Jan _2 15:04:05"), h, l.msg)
+		fmt.Fprintf(&b, "%s %s %s\n", l.at.In(zone).Format("Jan _2 15:04:05"), h, l.msg)
 	}
 	return b.String()
 }
 
-func nqsLog(now time.Time) string {
-	var b strings.Builder
-	for _, l := range []struct {
+// nqsLog is /usr/spool/nqs/log, oldest first.
+func nqsLog(ago func(time.Duration) time.Time) string {
+	type entry struct {
+		at  time.Time
 		msg string
-		d   time.Duration
-	}{
-		{"Request <4098.sn9417>: Started, jid 2101.", 10 * 24 * time.Hour},
-		{"Request <4098.sn9417>: Completed, exit status 0.", 9 * 24 * time.Hour},
-		{"Request <4102.sn9417>: Started, jid 2142.", 6*24*time.Hour + 2*time.Hour},
-		{"Request <4102.sn9417>: Aborted by signal 8 (operand range error).", 6 * 24 * time.Hour},
-		{"Request <4117.sn9417>: Queued in <weekend>, waiting for queue start.", 8 * 24 * time.Hour},
-		{"Request <4111.sn9417>: Aborted by signal 9 (killed by system).", 33*time.Hour + 12*time.Minute},
-		{"Request <4113.sn9417>: Started, jid 2207.", 31*time.Hour + 12*time.Minute},
-		{"Request <4120.sn9417>: Started, jid 2231.", 2*time.Hour + 47*time.Minute},
-		{"Request <4121.sn9417>: Queued in <medium>, user run limit reached.", 2*time.Hour + 46*time.Minute},
-	} {
-		fmt.Fprintf(&b, "%s NQS(INFO): %s\n", now.Add(-l.d).Format("01/02/06 15:04:05"), l.msg)
+	}
+	entries := []entry{
+		{ago(10 * 24 * time.Hour), "Request <4098.sn9417>: Started, jid 2101."},
+		{ago(9 * 24 * time.Hour), "Request <4098.sn9417>: Completed, exit status 0."},
+		{ago(6*24*time.Hour + 2*time.Hour), "Request <4102.sn9417>: Started, jid 2142."},
+		{ago(6 * 24 * time.Hour), "Request <4102.sn9417>: Aborted by signal 8 (operand range error)."},
+		{ago(8 * 24 * time.Hour), "Request <4117.sn9417>: Queued in <weekend>, waiting for queue start."},
+		{ago(errRecords[len(errRecords)-1].d), "Request <4111.sn9417>: Aborted by signal 9 (killed by system)."},
+		{ago(requests[0].started), "Request <4113.sn9417>: Started, jid 2207."},
+		{ago(requests[1].started), "Request <4120.sn9417>: Started, jid 2231."},
+		{ago(requests[1].started).Add(51 * time.Second), "Request <4121.sn9417>: Queued in <medium>, user run limit reached."},
+	}
+	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
+	var b strings.Builder
+	for _, l := range entries {
+		fmt.Fprintf(&b, "%s NQS(INFO): %s\n", l.at.Format("01/02/06 15:04:05"), l.msg)
 	}
 	return b.String()
 }
@@ -429,7 +468,7 @@ const dkCshrc = `# .cshrc  dkowalsk
 source /etc/cshrc
 set path=(/bin /usr/bin /etc /usr/ucb /usr/lib /opt/ctl/bin /usr/local/bin ~/bin .)
 if ($?prompt) then
-	set prompt="` + "`hostname`" + `(\!)% "
+	set prompt="` + "`hostname`" + `% "
 	set history=200
 	set savehist=200
 	alias ll 'ls -l'
@@ -519,7 +558,7 @@ exit
 
 const ccm3Job = `#QSUB -q long
 #QSUB -r ccm3_t42
-#QSUB -lT 24:00:00
+#QSUB -lT 120:00:00
 #QSUB -lM 48Mw
 #QSUB -eo
 #QSUB -o ccm3_t42.o$QSUB_REQID

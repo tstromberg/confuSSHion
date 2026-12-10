@@ -144,6 +144,7 @@ func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
 	onStart func(string), onCmd func(string, string, int),
+	_ env.Fallback,
 ) int {
 	s := e.newSession(fsys, home)
 	s.tty, s.rw, s.onStart, s.onCmd = term.NewTerminal(rw, ""), rw, onStart, onCmd

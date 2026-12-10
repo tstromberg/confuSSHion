@@ -94,11 +94,12 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	// IBM i shops IPL rarely: this one last did after applying the
 	// cumulative PTF package, five weeks ago on a Sunday morning.
-	ipl := time.Now().UTC().AddDate(0, 0, -38).Truncate(24 * time.Hour)
-	for ipl.Weekday() != time.Sunday {
-		ipl = ipl.AddDate(0, 0, -1)
+	now := time.Now().UTC()
+	back := 38
+	for localDay(now, back, 0, 0).In(shopZone).Weekday() != time.Sunday {
+		back++
 	}
-	e := &Env{BootTime: ipl.Add(6*time.Hour + 41*time.Minute), Config: cfg, built: time.Now().UTC()}
+	e := &Env{BootTime: localDay(now, back, 6, 41), Config: cfg, built: now}
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
 		nodes = make(map[string]*vfs.Node)
@@ -133,8 +134,8 @@ func (*Env) Bash() shell.BashInfo {
 	return shell.BashInfo{Version: bashVersion, MachType: "powerpc-ibm-aix6.1.0.0"}
 }
 
-// Info implements env.Persona. The partition's Telnet server speaks 5250,
-// not a line-mode login, so the persona offers no Telnet.
+// Info implements env.Persona. Telnet signs on through the persona's own
+// sign-on display (TelnetSignOn).
 func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
@@ -144,12 +145,27 @@ func (e *Env) Info() env.Info {
 		IPv4:          e.Config.IPv4,
 		Arch:          "powerpc",
 		SSHBanner:     DefaultSSHBanner,
+		Telnet:        e.telnetConfig(),
 	}
 }
 
 // LoginBanner implements env.LoginBannerProvider. IBM i keeps no lastlog
 // and ships no /etc/motd, so sshd prints nothing before the prompt.
 func (*Env) LoginBanner(time.Time) string { return "" }
+
+// shopZone is the partition's time zone: QTIMZON is QN0500EST3, US Eastern
+// time, for the shop's Michigan warehouse. Times are kept in UTC and shown
+// in this zone.
+var shopZone = env.Zone("America/Detroit")
+
+// TimeZone implements env.TimeZoneProvider.
+func (*Env) TimeZone() *time.Location { return shopZone }
+
+// localDay returns hh:mm shop time n days before now, in UTC.
+func localDay(now time.Time, n, hh, mm int) time.Time {
+	l := now.In(shopZone)
+	return time.Date(l.Year(), l.Month(), l.Day()-n, hh, mm, 0, 0, shopZone).UTC()
+}
 
 // Prompt implements env.Persona: bash's default prompt as a login shell.
 func (e *Env) Prompt(user, _ string) string {

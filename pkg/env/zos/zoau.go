@@ -103,12 +103,12 @@ func (e *Env) cmdDcat(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdJls(_ context.Context, p *shell.Proc) int {
-	user := strings.ToUpper(p.Sh.FS.User)
+func (e *Env) cmdJls(_ context.Context, p *shell.Proc) int {
+	u := e.racfLookup(mvsUser(p.Sh.FS))
 	for _, j := range jobs(p) {
 		p.Printf("%-8s %-8s %-8s CC 0000\n", j.owner, j.name, j.id)
 	}
-	if user == "RPATEL" || user == "KMORGAN" || user == "JBROOKS" {
+	if u.group == "SYSPROG" || u.group == "OPER" || u.group == "CLMDEV" {
 		p.Printf("%-8s %-8s %-8s CC 0000\n", "TWSUSR", "CLMB0410", "JOB04390")
 	}
 	return 0
@@ -153,7 +153,7 @@ func (e *Env) cmdOpercmd(_ context.Context, p *shell.Proc) int {
 		p.Errorf("Usage: opercmd [-hv] [-t timeout] command")
 		return 1
 	}
-	u := e.racfLookup(p.Sh.FS.User)
+	u := e.racfLookup(mvsUser(p.Sh.FS))
 	t := &tsoEnv{e: e, p: p, user: u}
 	if !t.consoleAuth() {
 		p.Errorf("%s", strings.TrimSuffix(ich408(&u, "MVS.MCSOPER."+u.name, "OPERCMDS", "", "MVS.MCSOPER.*", accRead, accNone), "\n"))
@@ -161,56 +161,19 @@ func (e *Env) cmdOpercmd(_ context.Context, p *shell.Proc) int {
 		return 8
 	}
 	now := time.Now()
+	// SDSF's console log columns: system name, Julian date, time, then the
+	// message text, whose continuation lines start one column further left.
 	stamp := func(off time.Duration) string {
 		t := now.Add(off).In(e.TimeZone())
-		return fmt.Sprintf("%-8s %d%03d  %s", e.Config.Hostname, t.Year(), t.YearDay(), t.Format("15:04:05.00"))
+		return fmt.Sprintf("%-8s   %d%03d  %s", e.Config.Hostname, t.Year(), t.YearDay(), t.Format("15:04:05.00"))
 	}
-	pad := strings.Repeat(" ", 43)
-	p.Printf("%s %s  ISF031I CONSOLE %s ACTIVATED\n", stamp(0), strings.Repeat(" ", 8), u.name)
-	p.Printf("%s %s -%s\n", stamp(0), strings.Repeat(" ", 8), cmd)
-	body := e.consoleReply(cmd, now)
-	lines := strings.Split(body, "\n")
-	p.Printf("%s %s  %s\n", stamp(10*time.Millisecond), strings.Repeat(" ", 8), lines[0])
+	p.Printf("%s             ISF031I CONSOLE %s ACTIVATED\n", stamp(0), u.name)
+	p.Printf("%s            -%s\n", stamp(0), cmd)
+	seq := int(e.replyID.Add(1)+300) % 1000
+	lines := strings.Split(e.consoleReply(p, cmd, now, seq), "\n")
+	p.Printf("%s             %s\n", stamp(10*time.Millisecond), lines[0])
 	for _, l := range lines[1:] {
-		p.Printf("%s%s\n", pad, l)
+		p.Printf("%s%s\n", strings.Repeat(" ", 42), l)
 	}
 	return 0
-}
-
-// consoleReply returns the MVS response to an operator command.
-func (e *Env) consoleReply(cmd string, now time.Time) string {
-	ny := e.TimeZone()
-	local := now.In(ny)
-	hms := local.Format("15.04.05")
-	seq := 100 + now.Second()*7%800
-	norm := strings.Join(strings.Fields(cmd), " ")
-	switch {
-	case norm == "D T" || norm == "DISPLAY T":
-		u := now.UTC()
-		return fmt.Sprintf("IEE136I LOCAL: TIME=%s DATE=%d.%03d  UTC: TIME=%s DATE=%d.%03d",
-			hms, local.Year(), local.YearDay(), u.Format("15.04.05"), u.Year(), u.YearDay())
-	case norm == "D IPLINFO" || norm == "DISPLAY IPLINFO":
-		b := e.BootTime.In(ny)
-		return fmt.Sprintf("IEE254I  %s IPLINFO DISPLAY %d\n SYSTEM IPLED AT %s ON %s\n RELEASE z/OS 03.01.00    LICENSE = z/OS\n"+
-			" USED LOAD01 IN SYS1.IPLPARM ON 0A80\n ARCHLVL = 3   MTLSHARE = N\n IEASYM LIST = 00\n IEASYS LIST = 00 (OP)\n"+
-			" IODF DEVICE: ORIGINAL(0A80) CURRENT(0A80)\n IPL DEVICE: ORIGINAL(0A80) CURRENT(0A80) VOLUME(%s)",
-			hms, seq, b.Format("15.04.05"), b.Format("01/02/2006"), resVolume)
-	case strings.HasPrefix(norm, "D OMVS"):
-		return fmt.Sprintf("BPXO042I %s DISPLAY OMVS %d\nOMVS     000F ACTIVE          OMVS=(00)", hms, seq)
-	case strings.HasPrefix(norm, "D A") || strings.HasPrefix(norm, "DISPLAY A"):
-		var b strings.Builder
-		fmt.Fprintf(&b, "IEE114I %s %d.%03d ACTIVITY %d\n JOBS     M/S    TS USERS    SYSAS    INITS   ACTIVE/MAX VTAM     OAS\n"+
-			" 00000    00041    00003      00034    00010    00003/00300       00019", hms, local.Year(), local.YearDay(), seq)
-		stcs := []string{"LLA", "VLF", "JES2", "TCPIP", "RESOLVER", "SSHD", "IZUANG1", "IZUSVR1", "WEBSRV1", "HODSRV", "ZWESISTC", "ZWESLSTC"}
-		for i := 0; i < len(stcs); i += 2 {
-			fmt.Fprintf(&b, "\n %-8s %-8s %-8s NSW  S", stcs[i], stcs[i], stcs[i])
-			if i+1 < len(stcs) {
-				fmt.Fprintf(&b, "  %-8s %-8s %-8s NSW  S", stcs[i+1], stcs[i+1], stcs[i+1])
-			}
-		}
-		return b.String()
-	default:
-		verb, _, _ := strings.Cut(norm, " ")
-		return fmt.Sprintf("IEE305I %s COMMAND INVALID", verb)
-	}
 }

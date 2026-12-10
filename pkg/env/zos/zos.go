@@ -18,6 +18,7 @@ import (
 	"math/rand/v2"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -76,6 +77,7 @@ type Env struct {
 	Config     Config
 	MOTD       string
 	Users      []env.User
+	replyID    atomic.Uint32 // the last MVS console reply ID handed out
 }
 
 var (
@@ -136,8 +138,18 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	return e, nil
 }
 
-// Info implements env.Persona. z/OS shops reach the MVS side through TN3270,
-// which is not line-mode Telnet, so the persona offers no Telnet login.
+// banner is /etc/otelnetd.banner, which the z/OS UNIX Telnet server
+// (otelnetd) shows before its EZYTE27I login prompt.
+func (e *Env) banner() string {
+	return "\n" + e.Config.Hostname + " - z/OS UNIX TELNET SERVER - " + strings.ToUpper(e.fqdn()) + "\n" +
+		"AUTHORIZED USE ONLY. ACCESS IS LOGGED BY RACF AND SMF.\n" +
+		"TN3270 USERS: CONNECT TO PORT 992 (TLS).\n\n"
+}
+
+// Info implements env.Persona. Telnet on port 23 is otelnetd, started by
+// inetd: a line-mode login to the z/OS UNIX shell with the EZYTE prompts of
+// the z/OS Communications Server IP Messages manual, three tries per
+// connection. TN3270 for TSO and CICS listens on 992 instead.
 func (e *Env) Info() env.Info {
 	return env.Info{
 		Base:          e.Base,
@@ -148,6 +160,13 @@ func (e *Env) Info() env.Info {
 		Arch:          "s390x",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		Telnet: &env.TelnetConfig{ //nolint:gosec // otelnetd prompt text, not a credential
+			Banner:         strings.ReplaceAll(e.banner(), "\n", "\r\n"),
+			LoginPrompt:    "EZYTE27I login: ",
+			PasswordPrompt: "EZYTE28I %s Password: ",
+			FailMessage:    "EZYTE32W You entered an invalid login name or password.\r\n",
+			MaxAttempts:    3,
+		},
 	}
 }
 
@@ -168,7 +187,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 	if usr.Name == "KMORGAN" || usr.Name == "RPATEL" {
 		pathVar = "/usr/local/zopen/usr/local/bin:" + pathVar
 	}
-	return map[string]string{
+	vars := map[string]string{
 		"HOME":              usr.Home,
 		"USER":              usr.Name,
 		"LOGNAME":           usr.Name,
@@ -191,7 +210,13 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"_TAG_REDIR_IN":     "txt",
 		"_TAG_REDIR_OUT":    "txt",
 		"ZOAU_HOME":         "/usr/lpp/IBM/zoautil",
+		"PS1":               "$LOGNAME:$PWD: >", // exported by /etc/profile
 	}
+	// Every .profile but IBMUSER's exports EDITOR.
+	if strings.HasPrefix(usr.Home, "/u/") && usr.Name != "IBMUSER" {
+		vars["EDITOR"] = "oedit"
+	}
+	return vars
 }
 
 // LookupPersonaUser implements env.Persona. RACF user IDs are case-blind

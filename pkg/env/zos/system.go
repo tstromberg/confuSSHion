@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
 // daemon is a z/OS UNIX process of a started task or a daemon, with the
@@ -47,7 +48,10 @@ func daemons() []daemon {
 	return []daemon{
 		{job: "BPXOINIT", user: "OMVSKERN", cmd: "BPXPINPR", pid: 1, start: 40 * time.Second, cpu: 2 * time.Second},
 		{job: "SYSLOGD", user: "OMVSKERN", cmd: "/usr/sbin/syslogd -f /etc/syslog.conf", pid: zosPID(1), ppid: 1, start: 2 * m, cpu: 41 * s},
-		{job: "INETD", user: "OMVSKERN", cmd: "/usr/sbin/inetd /etc/inetd.conf", pid: zosPID(2), ppid: 1, start: 2 * m, cpu: time.Second},
+		{
+			job: "INETD1", user: "OMVSKERN", cmd: "/usr/sbin/inetd /etc/inetd.conf", ports: []int{23},
+			pid: zosPID(2), ppid: 1, start: 2 * m, cpu: time.Second,
+		},
 		{job: "CRON", user: "OMVSKERN", cmd: "/usr/sbin/cron", pid: zosPID(3), ppid: 1, start: 2 * m, cpu: 6 * time.Second},
 		{
 			job: "SSHD", user: "OMVSKERN", cmd: "/usr/sbin/sshd -f /etc/ssh/sshd_config", ports: []int{22},
@@ -77,75 +81,35 @@ func daemons() []daemon {
 	}
 }
 
-// sessionPIDs returns the process IDs of the caller's sshd and shell.
+// otelnetdCmd is the z/OS UNIX Telnet server as /etc/inetd.conf starts it.
+const otelnetdCmd = "otelnetd -D login -c 900"
+
+// viaTelnet reports whether the session came in through otelnetd, not sshd.
+func viaTelnet(fsys *vfs.FS) bool {
+	v, _ := fsys.Meta(env.MetaService)
+	return v == "telnet"
+}
+
+// sessionPIDs returns the process IDs of the caller's sshd or otelnetd,
+// and of its shell.
 func sessionPIDs(p *shell.Proc) (sshd, sh int) {
 	k := p.Sh.PID % 20
 	return zosPID(20+k) + 2, zosPID(60+k) + 3
 }
 
-// cmdPs is the z/OS UNIX ps(1), a POSIX ps: it lists dubbed processes, with
-// z/OS-sized process IDs and "-" in the C column.
-func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	all, full := false, false
-	for _, a := range p.Args[1:] {
-		a = strings.TrimPrefix(a, "-")
-		if strings.ContainsAny(a, "eAa") || a == "aux" {
-			all = true
-		}
-		if strings.ContainsAny(a, "fl") || a == "aux" {
-			full = true
-		}
-	}
-	user := strings.ToUpper(p.Sh.FS.User)
-	sshdPID, shPID := sessionPIDs(p)
-	type row struct {
-		user, stime, tty, cmd string
-		pid, ppid             int
-		cpu                   time.Duration
-	}
-	var rows []row
-	stime := func(start time.Time) string {
-		if time.Since(start) < 24*time.Hour {
-			return e.localTime(start, "15:04:05")
-		}
-		return e.localTime(start, "Jan 02")
-	}
-	if all {
-		for _, d := range daemons() {
-			rows = append(rows, row{d.user, stime(e.BootTime.Add(d.start)), "?", d.cmd, d.pid, d.ppid, d.cpu})
-		}
-		rows = append(rows, row{"OMVSKERN", stime(p.Sh.Login), "?", "sshd: " + user + "@ttyp0000", sshdPID, zosPID(4), 0})
-	}
-	rows = append(rows, row{user, stime(p.Sh.Login), "ttyp0000", "-sh", shPID, sshdPID, 0})
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, row{strings.ToUpper(vp.User), stime(time.Unix(vp.Started, 0)), "ttyp0000", vp.Args, zosPID(40 + vp.PID%20), shPID, 0})
-	}
-	cmdName := "ps"
-	if full {
-		cmdName = strings.Join(p.Args, " ")
-	}
-	rows = append(rows, row{user, stime(time.Now()), "ttyp0000", cmdName, zosPID(100+p.Sh.PID%20) + 4, shPID, 0})
-	if full {
-		p.Printf("     UID      PID     PPID   C    STIME TTY       TIME CMD\n")
-		for _, r := range rows {
-			p.Printf("%8s %8d %8d   - %8s %-8s %6s %s\n", r.user, r.pid, r.ppid, r.stime, r.tty, cpuTime(r.cpu), r.cmd)
-		}
-		return 0
-	}
-	p.Printf("      PID TTY       TIME CMD\n")
-	for _, r := range rows {
-		cmd, _, _ := strings.Cut(r.cmd, " ")
-		p.Printf("%9d %-8s %6s %s\n", r.pid, r.tty, cpuTime(r.cpu), cmd)
-	}
-	return 0
-}
-
-func cpuTime(d time.Duration) string {
-	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
-}
-
 // cmdDf is the z/OS UNIX df(1): file systems by data set name, with sizes
 // in 512-byte blocks unless -k or -P asks otherwise.
+// posixLine is m's line in df -P, in units of div 512-byte blocks.
+func (m zfsMount) posixLine(div int) string {
+	used := m.total - m.avail
+	return fmt.Sprintf("%-18s %11d %11d %10d %8d%% %s\n", m.dsn, m.total/div, used/div, m.avail/div, m.capacity(), m.point)
+}
+
+// capacity is the percentage of m in use, rounded up as df rounds it.
+func (m zfsMount) capacity() int {
+	return ((m.total-m.avail)*100 + m.total - 1) / m.total
+}
+
 func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
 	kilo, posix := false, false
 	var paths []string
@@ -196,8 +160,7 @@ func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("Filesystem         %s        Used  Available  Capacity Mounted on\n", unit)
 		for _, m := range ms {
-			used := m.total - m.avail
-			p.Printf("%-18s %11d %11d %10d %8d%% %s\n", m.dsn, m.total/div, used/div, m.avail/div, (used*100+m.total-1)/m.total, m.point)
+			p.Printf("%s", m.posixLine(div))
 		}
 		return 0
 	}
@@ -205,101 +168,6 @@ func (e *Env) cmdDf(_ context.Context, p *shell.Proc) int {
 	for _, m := range slices.Backward(ms) {
 		p.Printf("%-14s %-25s %-14s %-10d Available\n", m.point, "("+m.dsn+")", strconv.Itoa(m.avail)+"/"+strconv.Itoa(m.total), m.files)
 	}
-	return 0
-}
-
-func (e *Env) cmdMount(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) > 1 {
-		p.Errorf("mount: EDC5139I Operation not permitted.")
-		return 1
-	}
-	for _, m := range e.mounts() {
-		mode := "read only"
-		if m.readWr {
-			mode = "read/write"
-		}
-		p.Printf("%s on %s type ZFS (%s)\n", m.dsn, m.point, mode)
-	}
-	return 0
-}
-
-func cmdUnmount(_ context.Context, p *shell.Proc) int {
-	p.Errorf("unmount: EDC5139I Operation not permitted.")
-	return 1
-}
-
-func (e *Env) cmdZfsadm(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("Usage: zfsadm <command> [options]\nzfsadm: Type 'zfsadm help' for a list of commands")
-		return 1
-	}
-	switch p.Args[1] {
-	case "aggrinfo":
-		for _, m := range e.mounts() {
-			p.Printf("%-44s ZFS, %d K free out of total %d\n", m.dsn, m.avail/2, m.total/2)
-		}
-		return 0
-	case "help":
-		p.Printf("zfsadm: Commands are:\naggrinfo   attach    chaggr    config    configquery\n" +
-			"define     detach    fileinfo  format    fsinfo    grow      help\nlsaggr     lsfs      query     setauditfid\n")
-		return 0
-	default:
-		p.Errorf("zfsadm: %s: EDC5111I Permission denied.", p.Args[1])
-		return 1
-	}
-}
-
-// netstatHeader is the first line of every netstat report.
-func (e *Env) netstatHeader() string {
-	return fmt.Sprintf("MVS TCP/IP NETSTAT CS V3R1       TCPIP Name: TCPIP           %s\n", e.localTime(time.Now(), "15:04:05"))
-}
-
-// cmdNetstat is the z/OS UNIX netstat (onetstat): the TCP/IP stack's
-// connection, home, and route reports in short format.
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	report := "conn"
-	for _, a := range p.Args[1:] {
-		switch strings.TrimLeft(a, "-") {
-		case "r":
-			report = "route"
-		case "h":
-			report = "home"
-		case "?":
-			p.Printf("Usage: netstat [-A|-a|-c|-h|-r|-s] [-p tcpname]\n")
-			return 0
-		default:
-		}
-	}
-	p.Printf("%s", e.netstatHeader())
-	switch report {
-	case "route":
-		p.Printf("IPv4 Destinations\nDestination        Gateway         Flags    Refcnt     Interface\n" +
-			"-----------        -------         -----    ------     ---------\n")
-		p.Printf("Default            %-15s UGS      0000000004 OSAQDIO1\n", e.Config.Gateway)
-		p.Printf("%-18s 0.0.0.0         US       0000000000 OSAQDIO1\n", subnet(e.Config.IPv4)+"/24")
-		p.Printf("%-18s 0.0.0.0         UH       0000000000 OSAQDIO1\n", e.Config.IPv4+"/32")
-		p.Printf("127.0.0.1/32       0.0.0.0         UH       0000000002 LOOPBACK\n")
-		return 0
-	case "home":
-		p.Printf("Home address list:\nAddress          Link             Flg\n-------          ----             ---\n")
-		p.Printf("%-16s OSAQDIO1         P\n127.0.0.1        LOOPBACK\n", e.Config.IPv4)
-		return 0
-	}
-	p.Printf("User Id  Conn     Local Socket           Foreign Socket         State\n" +
-		"-------  ----     ------------           --------------         -----\n")
-	conn := 0x2a
-	for _, d := range daemons() {
-		for _, port := range d.ports {
-			addr := "0.0.0.0"
-			if d.local {
-				addr = "127.0.0.1"
-			}
-			p.Printf("%-8s %08X %-22s %-22s Listen\n", d.job, conn, addr+".."+strconv.Itoa(port), "0.0.0.0..0")
-			conn += 7
-		}
-	}
-	peer, port := e.peer(p)
-	p.Printf("%-8s %08X %-22s %-22s Establsh\n", "SSHD", 0x1c4b+p.Sh.PID%97, e.Config.IPv4+"..22", peer+".."+port)
 	return 0
 }
 

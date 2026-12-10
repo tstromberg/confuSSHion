@@ -164,7 +164,7 @@ type dsView struct {
 }
 
 func (e *Env) view(fsys *vfs.FS) dsView {
-	return dsView{e: e, fsys: fsys, user: strings.ToUpper(fsys.User)}
+	return dsView{e: e, fsys: fsys, user: mvsUser(fsys)}
 }
 
 // lookup returns the data set called name, or nil.
@@ -308,7 +308,8 @@ func (v dsView) write(d dsname, data string) (*dataset, error) {
 	}
 	ds := v.lookup(d.name)
 	if ds == nil {
-		if hlq(d.name) != v.user && v.e.racfLookup(v.user).name != "KMORGAN" {
+		// Systems programmers may allocate under any high-level qualifier.
+		if hlq(d.name) != v.user && v.e.racfLookup(v.user).group != "SYSPROG" {
 			return nil, errNotAuth
 		}
 		dsorg, recfm, lrecl, blksize := "PS", "VB", 1028, 27998

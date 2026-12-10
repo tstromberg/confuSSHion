@@ -13,16 +13,16 @@ const sessionTTY = "ttyp004"
 
 // proc is one process as ps and jstat show it.
 type proc struct {
-	user  string
-	tty   string // ps TTY column: "?" or "p004"
-	cmd   string // command name
-	args  string // full command line, for ps -f
-	cpu   time.Duration
-	pid   int
-	ppid  int
-	jid   int
-	sz    int // core image size in 512-word blocks
-	state byte
+	user   string
+	tty    string // ps TTY column: "?" or "p004"
+	cmd    string // command name, all that ps shows
+	cpu    time.Duration
+	pid    int
+	ppid   int
+	jid    int
+	sz     int // core image size in 512-word blocks
+	state  byte
+	shared bool // a multitasking slave, sharing its master's memory
 }
 
 // daemon is a process started at boot from /etc/rc and /etc/config/daemons.
@@ -66,31 +66,32 @@ type nqsRequest struct {
 	name    string
 	user    string
 	queue   string
-	state   string // qstat ST column: R02 (running, 2 processes), Q, W, H
-	program string // the executable the job script runs
-	args    string
+	state   string        // qstat ST column: R05 (running, 5 processes), Q, W, H
+	program string        // the executable the job script runs
 	started time.Duration // how long ago it started running
-	cpus    float64       // average concurrent CPUs (multitasking)
+	cpus    float64       // average CPUs busy, at most one per task
+	tasks   int           // processes the program runs as (multitasking)
 	seq     int
 	jid     int
 	prty    int
-	reqMem  int // Kwords
-	reqTim  int // seconds
+	reqMem  int // memory limit, Kwords
+	reqTim  int // CPU time limit, seconds
 	pid     int
-	sz      int // blocks in use
+	sz      int // blocks (clicks) in use
 }
 
 // requests are the batch requests NQS knows about.
 var requests = []nqsRequest{
 	{
-		seq: 4113, name: "ccm3_t42", user: "mrivera", queue: "long", state: "R02", jid: 2207, prty: 31,
-		reqMem: 49152, reqTim: 86400, pid: 31877, program: "ccm3.x", args: "./ccm3.x < namelist",
-		started: 31*time.Hour + 12*time.Minute, cpus: 3.7, sz: 88920,
+		// NCPUS=4 under cpu -n 0-3: a master and three slave tasks.
+		seq: 4113, name: "ccm3_t42", user: "mrivera", queue: "long", state: "R05", jid: 2207, prty: 31,
+		reqMem: 49152, reqTim: 432000, pid: 31877, program: "ccm3.x",
+		started: 31*time.Hour + 12*time.Minute, cpus: 3.1, tasks: 4, sz: 88920,
 	},
 	{
 		seq: 4120, name: "wing3d", user: "hpark", queue: "medium", state: "R02", jid: 2231, prty: 24,
-		reqMem: 16384, reqTim: 14400, pid: 33104, program: "wing3d.x", args: "./wing3d.x -i m6_fine.inp",
-		started: 2*time.Hour + 47*time.Minute, cpus: 1.9, sz: 29440,
+		reqMem: 16384, reqTim: 14400, pid: 33104, program: "wing3d.x",
+		started: 2*time.Hour + 47*time.Minute, cpus: 0.94, tasks: 1, sz: 29440,
 	},
 	{seq: 4121, name: "wing3d_b", user: "hpark", queue: "medium", state: "Q", prty: 24, reqMem: 16384, reqTim: 14400},
 	{seq: 4117, name: "ens_post", user: "mrivera", queue: "weekend", state: "W", prty: 20, reqMem: 8192, reqTim: 28800},
@@ -100,15 +101,58 @@ func (r nqsRequest) id(host string) string { return fmt.Sprintf("%d.%s", r.seq, 
 
 func (r nqsRequest) running() bool { return r.state[0] == 'R' }
 
+// cpuUsed is the CPU time a running request has consumed.
+func (r nqsRequest) cpuUsed() time.Duration { return time.Duration(float64(r.started) * r.cpus) }
+
+// memNow is qstat's REQMEM: the kilowords a running request is consuming,
+// or its limit while it waits.
+func (r nqsRequest) memNow() int {
+	if r.running() {
+		return r.sz / 2
+	}
+	return r.reqMem
+}
+
+// timeLeft is qstat's REQTIM: the CPU seconds a request has remaining.
+func (r nqsRequest) timeLeft() int { return r.reqTim - int(r.cpuUsed().Seconds()) }
+
 // processes returns every process on the machine for p's session: the boot
 // daemons, Apache, the running batch jobs, and the caller's own shell and
 // the programs it started.
 func (e *Env) processes(p *shell.Proc) []proc {
+	out := e.systemProcs()
+	user := p.Sh.FS.User
+	tty := "?"
+	if p.Sh.TTY != nil {
+		tty = sessionTTY[3:]
+	}
+	jid := sessionJID(p)
+	// The connection's sshd stays in the listener's job (18); the login
+	// shell starts the session's own.
+	sh := "sh"
+	if u, ok := lookupAccount(user); ok {
+		sh = baseCmd(u.shell)
+	}
+	out = append(out,
+		proc{pid: p.Sh.PID - 1, ppid: 398, jid: 18, user: "root", tty: "?", cmd: "sshd", sz: 99, state: 'S'},
+		proc{pid: p.Sh.PID, ppid: p.Sh.PID - 1, jid: jid, user: user, tty: tty, cmd: sh, sz: 46, state: 'S'},
+	)
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		out = append(out, proc{
+			pid: vp.PID, ppid: vp.PPID, jid: jid, user: vp.User, tty: tty, cmd: baseCmd(vp.Cmd), sz: 52, state: 'S',
+		})
+	}
+	return out
+}
+
+// systemProcs returns the processes every session sees: the boot daemons,
+// Apache, and the running batch jobs.
+func (e *Env) systemProcs() []proc {
 	up := time.Since(e.BootTime)
 	var out []proc
 	for _, d := range daemons {
 		out = append(out, proc{
-			pid: d.pid, ppid: d.ppid, jid: d.jid, user: d.user, tty: "?", cmd: baseCmd(d.args), args: d.args,
+			pid: d.pid, ppid: d.ppid, jid: d.jid, user: d.user, tty: "?", cmd: baseCmd(d.args),
 			cpu: time.Duration(float64(up) * d.share), sz: d.sz, state: 'S',
 		})
 	}
@@ -116,7 +160,7 @@ func (e *Env) processes(p *shell.Proc) []proc {
 	for i := range ds {
 		d := &ds[i]
 		out = append(out, proc{
-			pid: d.PID, ppid: d.PPID, jid: 19, user: d.User, tty: "?", cmd: "httpd", args: d.Args,
+			pid: d.PID, ppid: d.PPID, jid: 19, user: d.User, tty: "?", cmd: "httpd",
 			cpu: d.CPU, sz: 88 + i, state: 'S',
 		})
 	}
@@ -126,38 +170,20 @@ func (e *Env) processes(p *shell.Proc) []proc {
 			continue
 		}
 		u, _ := lookupAccount(r.user)
-		sh := baseCmd(u.shell)
-		out = append(out,
-			proc{
-				pid: r.pid - 7, ppid: 174, jid: r.jid, user: r.user, tty: "?", cmd: sh, args: "-" + sh,
-				cpu: 900 * time.Millisecond, sz: 46, state: 'S',
-			},
-			proc{
-				pid: r.pid, ppid: r.pid - 7, jid: r.jid, user: r.user, tty: "?", cmd: r.program, args: r.args,
-				cpu: time.Duration(float64(r.started) * r.cpus), sz: r.sz, state: 'R',
-			})
-	}
-	user := p.Sh.FS.User
-	tty := "?"
-	if p.Sh.TTY != nil {
-		tty = sessionTTY[3:]
-	}
-	jid := sessionJID(p)
-	out = append(out,
-		proc{
-			pid: p.Sh.PID - 1, ppid: 398, jid: jid, user: "root", tty: "?",
-			cmd: "sshd", args: "sshd: " + user + "@" + sessionTTY, sz: 99, state: 'S',
-		},
-		proc{pid: p.Sh.PID, ppid: p.Sh.PID - 1, jid: jid, user: user, tty: tty, cmd: "sh", args: "-sh", sz: 46, state: 'S'},
-	)
-	if u, ok := lookupAccount(user); ok {
-		out[len(out)-1].cmd = baseCmd(u.shell)
-		out[len(out)-1].args = "-" + baseCmd(u.shell)
-	}
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		out = append(out, proc{
-			pid: vp.PID, ppid: vp.PPID, jid: jid, user: vp.User, tty: tty, cmd: baseCmd(vp.Cmd), args: vp.Args, sz: 52, state: 'S',
+			pid: r.pid - 7, ppid: 174, jid: r.jid, user: r.user, tty: "?", cmd: baseCmd(u.shell),
+			cpu: 900 * time.Millisecond, sz: 46, state: 'S',
 		})
+		for t := range r.tasks {
+			pr := proc{
+				pid: r.pid + t, ppid: r.pid, jid: r.jid, user: r.user, tty: "?", cmd: r.program,
+				cpu: r.cpuUsed() / time.Duration(r.tasks), sz: r.sz, state: 'R', shared: t > 0,
+			}
+			if t == 0 {
+				pr.ppid = r.pid - 7
+			}
+			out = append(out, pr)
+		}
 	}
 	return out
 }

@@ -1,6 +1,7 @@
 package os400
 
 import (
+	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
@@ -28,8 +29,8 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	e.pg = pgsql.New(&pgsql.Install{
 		Started:       e.BootTime.Add(9 * time.Minute),
 		Hostname:      e.Config.Hostname,
-		Version:       "PostgreSQL 12.20 on powerpc-ibm-aix6.1.0.0, compiled by gcc (GCC) 10.3.0, 64-bit",
-		ServerVersion: "12.20",
+		Version:       "PostgreSQL 12.17 on powerpc-ibm-aix6.1.0.0, compiled by gcc (GCC) 10.3.0, 64-bit",
+		ServerVersion: "12.17",
 		Major:         12,
 		Bin:           "/QOpenSys/pkgs/bin",
 		DataDir:       "/home/postgres",
@@ -45,6 +46,12 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	})
 	e.pg.Seed(nodes, installed)
 	nodes["/home/postgres"].Mode = nodes["/home/postgres"].Mode&^0o777 | 0o700
+	// IFS directories take 8192 bytes, not the 512 of a JFS2 one.
+	for p, n := range nodes {
+		if n.Mode.IsDir() && (p == "/home/postgres" || strings.HasPrefix(p, "/home/postgres/")) {
+			n.Size = 8192
+		}
+	}
 	t.file("/home/postgres/.bash_history", "postgres", "0", 0o600, installed.AddDate(0, 0, 1),
 		"export PGDATA=/home/postgres\ninitdb -E UTF-8 -D /home/postgres -W -A scram-sha-256\n"+
 			"pg_ctl -D /home/postgres -l logfile start\nvi postgresql.conf\nvi pg_hba.conf\n"+

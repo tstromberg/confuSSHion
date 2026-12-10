@@ -60,7 +60,7 @@ func (j *clJob) dsplibl(*clCommand) clResult {
 	b.WriteString("                         ASP\n Library     Type      Device      Text Description\n")
 	cur := j.profile().CurLib
 	for _, l := range j.libl() {
-		_, text, _ := libraryText(l)
+		text, _ := libraryText(l)
 		var typ string
 		switch {
 		case slices.Contains(systemLibl, l):
@@ -206,7 +206,7 @@ func (j *clJob) activeJobs() []activeJob {
 
 	jobs := parseJobs(jobTable)
 	bash, system := jobs[len(jobs)-2], jobs[len(jobs)-1]
-	bash.User, bash.Number = j.user, j.number-3
+	bash.User, bash.Number = j.user, jobNumber(j.p.Sh.PID)
 	system.User, system.Number = j.user, j.number
 	jobs = append(jobs[:len(jobs)-2], bash, system)
 	for i := range jobs {
@@ -222,15 +222,15 @@ func (j *clJob) wrkactjob(c *clCommand) clResult {
 	jobs := j.activeJobs()
 	var b strings.Builder
 	b.WriteString(j.header("Work with Active Jobs"))
-	b.WriteString(field(0, "Reset", 40, "*NO"))
-	b.WriteString(field(0, "Subsystems", 40, orAll(sbsFilter)))
-	b.WriteString(field(0, "CPU Percent Limit", 40, "*NONE"))
-	b.WriteString(field(0, "Response Time Limit", 40, "*NONE"))
-	b.WriteString(field(0, "Sequence", 40, "*SBS"))
-	b.WriteString(field(0, "Job name", 40, "*ALL"))
-	b.WriteString(field(0, "CPU %", 40, "      3.8"))
-	b.WriteString(field(0, "Elapsed time", 40, "00:00:00"))
-	b.WriteString(field(0, "Active jobs", 40, strconv.Itoa(1490+len(jobs))))
+	b.WriteString(field(1, "Reset", 40, "*NO"))
+	b.WriteString(field(1, "Subsystems", 40, orAll(sbsFilter)))
+	b.WriteString(field(1, "CPU Percent Limit", 40, "*NONE"))
+	b.WriteString(field(1, "Response Time Limit", 40, "*NONE"))
+	b.WriteString(field(1, "Sequence", 40, "*SBS"))
+	b.WriteString(field(1, "Job name", 40, "*ALL"))
+	b.WriteString(field(1, "CPU %", 40, "      3.8"))
+	b.WriteString(field(1, "Elapsed time", 40, "00:00:00"))
+	b.WriteString(field(1, "Active jobs", 40, strconv.Itoa(len(jobs))))
 	b.WriteString("                                                          --------Elapsed---------\n")
 	b.WriteString(" Subsystem/Job  User        Number   Type  Pool  Pty      CPU  Int    Rsp  AuxIO  CPU %  Function        Status  Threads\n")
 	for i := range jobs {
@@ -265,12 +265,12 @@ func (j *clJob) wrksyssts(*clCommand) clResult {
 	var b strings.Builder
 	b.WriteString(j.header("Work with System Status"))
 	fmt.Fprintf(&b, " %% CPU used . . . . . . . :        3.8    Auxiliary storage:\n"+
-		" %% DB capability  . . . . :        0.6      System ASP . . . . . . :    1876 G\n"+
+		" %% DB capability  . . . . :         .6      System ASP . . . . . . :    1876 G\n"+
 		" Elapsed time . . . . . . :   00:00:01      %% system ASP used  . . :    63.4182\n"+
 		" Jobs in system . . . . . :       %4d      Total  . . . . . . . . :    1876 G\n"+
-		" %% perm addresses . . . . :      0.009      Current unprotect used :   21448 M\n"+
-		" %% temp addresses . . . . :      0.024      Maximum unprotect  . . :   26912 M\n\n",
-		1873+int(time.Since(j.env.BootTime).Hours())%97)
+		" %% perm addresses . . . . :       .009      Current unprotect used :   21448 M\n"+
+		" %% temp addresses . . . . :       .024      Maximum unprotect  . . :   26912 M\n\n",
+		jobsInSystem(j.env))
 	b.WriteString(" Sys      Pool   Reserved    Max   -----DB-----  ---Non-DB---\n" +
 		" Pool   Size M   Size M    Active  Fault  Pages  Fault  Pages\n" +
 		"   1   4096.00    902.37   +++++     .0     .0     .4    1.1\n" +
@@ -297,7 +297,7 @@ func (j *clJob) dspusrprf(c *clCommand) clResult {
 		if t.IsZero() {
 			return "*NONE"
 		}
-		return t.Format("01/02/06")
+		return t.In(shopZone).Format("01/02/06")
 	}
 	expires := "*NONE"
 	if pr.Password != "*NONE" && pr.PwdExpItv != "*NOMAX" {
@@ -317,7 +317,7 @@ func (j *clJob) dspusrprf(c *clCommand) clResult {
 	}
 	prv := "*NONE"
 	if !pr.PrvSignon.IsZero() {
-		prv = pr.PrvSignon.Format("01/02/06") + "  " + pr.PrvSignon.Format("15:04:05")
+		prv = pr.PrvSignon.In(shopZone).Format("01/02/06  15:04:05")
 	}
 	curlib, inlpgm := pr.CurLib, pr.InlPgm
 	if curlib == "" {
@@ -338,25 +338,56 @@ func (j *clJob) dspusrprf(c *clCommand) clResult {
 	b.WriteString(field(1, "Password expiration interval", w, pr.PwdExpItv))
 	b.WriteString(field(1, "Date password expires", w, expires))
 	b.WriteString(field(1, "Password expired", w, "*NO"))
+	b.WriteString(field(1, "Block password change", w, "*SYSVAL"))
+	b.WriteString(field(1, "Local password management", w, "*YES"))
 	b.WriteString(field(1, "User expiration date", w, "*NONE"))
+	b.WriteString(field(1, "User expiration interval", w, "0"))
 	b.WriteString(field(1, "User class", w, pr.Class))
 	b.WriteString(field(1, "Special authority", w, spc))
 	b.WriteString(field(1, "Group profile", w, orNone(pr.GrpPrf)))
 	b.WriteString(field(1, "Owner", w, pr.Owner))
+	b.WriteString(field(1, "Group authority", w, "*NONE"))
+	b.WriteString(field(1, "Group authority type", w, "*PRIVATE"))
+	b.WriteString(field(1, "Supplemental groups", w, "*NONE"))
+	b.WriteString(field(1, "Assistance level", w, "*SYSVAL"))
 	b.WriteString(field(1, "Current library", w, curlib))
-	b.WriteString(field(1, "Initial program", w, inlpgm))
+	if pgmLib, pgm, ok := strings.Cut(inlpgm, "/"); ok {
+		b.WriteString(field(1, "Initial program", w, pgm))
+		b.WriteString(field(3, "Library", w-2, pgmLib))
+	} else {
+		b.WriteString(field(1, "Initial program", w, inlpgm))
+	}
 	b.WriteString(field(1, "Initial menu", w, pr.InlMnu))
+	if pr.InlMnu != "*SIGNOFF" {
+		b.WriteString(field(3, "Library", w-2, "*LIBL"))
+	}
 	b.WriteString(field(1, "Limit capabilities", w, pr.LmtCpb))
 	b.WriteString(field(1, "Text", w, pr.Text))
 	b.WriteString(field(1, "Display sign-on information", w, "*SYSVAL"))
 	b.WriteString(field(1, "Limit device sessions", w, "*SYSVAL"))
+	b.WriteString(field(1, "Keyboard buffering", w, "*SYSVAL"))
+	b.WriteString(field(1, "Maximum allowed storage", w, "*NOMAX"))
+	b.WriteString(field(1, "Storage used", w, strconv.Itoa(1024+int(fnvHash(pr.Name)%90_000))))
+	b.WriteString(field(1, "Highest scheduling priority", w, "3"))
 	b.WriteString(field(1, "Job description", w, pr.JobD))
 	b.WriteString(field(3, "Library", w-2, map[bool]string{true: "ERPOBJ", false: "QGPL"}[pr.JobD == "ERPJOBD"]))
+	b.WriteString(field(1, "Accounting code", w, ""))
 	b.WriteString(field(1, "Message queue", w, pr.Name))
 	b.WriteString(field(3, "Library", w-2, "QUSRSYS"))
+	b.WriteString(field(1, "Message queue delivery", w, "*NOTIFY"))
+	b.WriteString(field(1, "Message queue severity", w, "00"))
+	b.WriteString(field(1, "Output queue", w, "*WRKSTN"))
+	b.WriteString(field(1, "Printer device", w, "*WRKSTN"))
+	b.WriteString(field(1, "Special environment", w, "*SYSVAL"))
+	b.WriteString(field(1, "Attention key handling program", w, "*SYSVAL"))
+	b.WriteString(field(1, "Sort sequence", w, "*SYSVAL"))
 	b.WriteString(field(1, "Language ID", w, "*SYSVAL"))
 	b.WriteString(field(1, "Country or region ID", w, "*SYSVAL"))
 	b.WriteString(field(1, "Coded character set ID", w, "*SYSVAL"))
+	b.WriteString(field(1, "Character identifier control", w, "*SYSVAL"))
+	b.WriteString(field(1, "Locale job attributes", w, "*SYSVAL"))
+	b.WriteString(field(1, "Locale", w, "*SYSVAL"))
+	b.WriteString(field(1, "User options", w, "*NONE"))
 	b.WriteString(field(1, "User ID number", w, fmt.Sprintf("%10d", pr.UID)))
 	b.WriteString(field(1, "Group ID number", w, gid))
 	b.WriteString(field(1, "Home directory", w, pr.Home))
@@ -515,7 +546,7 @@ func (j *clJob) dspautusr(*clCommand) clResult {
 	profs := listProfiles(j.p.Sh.FS)
 	for i := range profs {
 		pr := &profs[i]
-		chg, none := pr.PwdChanged.Format("01/02/06"), ""
+		chg, none := pr.PwdChanged.In(shopZone).Format("01/02/06"), ""
 		if pr.Password == "*NONE" {
 			none = "  X"
 		}
@@ -565,10 +596,12 @@ func (j *clJob) objects(lib, name, typ string) []object {
 	return out
 }
 
-func (j *clJob) wrkobj(c *clCommand) clResult {
+// findObjects resolves OBJ and OBJTYPE, as WRKOBJ and DSPOBJD take them.
+func (j *clJob) findObjects(c *clCommand) ([]object, *clResult) {
 	spec := c.get("OBJ")
 	if spec == "" {
-		return analyzerError("CPD0071", "Parameter OBJ required.")
+		r := analyzerError("CPD0071", "Parameter OBJ required.")
+		return nil, &r
 	}
 	lib, name := qualified(spec, "*LIBL")
 	typ := c.get("OBJTYPE")
@@ -576,20 +609,68 @@ func (j *clJob) wrkobj(c *clCommand) clResult {
 	if lib == "*LIBL" {
 		libs = j.libl()
 	} else if _, err := j.p.Sh.FS.Stat(libPath(lib)); err != nil {
-		return escape("CPF9810", "Library %s not found.", lib)
+		r := escape("CPF9810", "Library %s not found.", lib)
+		return nil, &r
 	}
 	var found []object
 	for _, l := range libs {
 		found = append(found, j.objects(l, name, typ)...)
 	}
 	if len(found) == 0 {
-		return escape("CPF9801", "Object %s in library %s not found.", name, lib)
+		r := escape("CPF9801", "Object %s in library %s not found.", name, lib)
+		return nil, &r
+	}
+	return found, nil
+}
+
+func (j *clJob) wrkobj(c *clCommand) clResult {
+	found, fail := j.findObjects(c)
+	if fail != nil {
+		return *fail
 	}
 	var b strings.Builder
 	b.WriteString(j.header("Work with Objects"))
 	b.WriteString(" Object      Type      Library     Attribute   Text\n")
 	for _, o := range found {
 		fmt.Fprintf(&b, " %-10s  %-8s  %-10s  %-10s  %s\n", o.Name, o.Type, o.Lib, o.Attr, o.Text)
+	}
+	b.WriteString(endOfListing)
+	return clResult{Spool: b.String()}
+}
+
+// dspobjd is DSPOBJD DETAIL(*BASIC), which from a batch setting prints its
+// listing to the QPRTOBJD spooled file.
+func (j *clJob) dspobjd(c *clCommand) clResult {
+	if c.get("OBJ") != "" && c.get("OBJTYPE") == "" {
+		return analyzerError("CPD0071", "Parameter OBJTYPE required.")
+	}
+	found, fail := j.findObjects(c)
+	if fail != nil {
+		return *fail
+	}
+	var b strings.Builder
+	b.WriteString(j.header("Display Object Description - Basic"))
+	libs := []string{}
+	for _, o := range found {
+		if !slices.Contains(libs, o.Lib) {
+			libs = append(libs, o.Lib)
+		}
+	}
+	for i, lib := range libs {
+		fmt.Fprintf(&b, " Library %d of %d\n", i+1, len(libs))
+		b.WriteString(field(3, "Library", 36, lib))
+		b.WriteString("\n Object      Type      Attribute   Owner          Size  Text\n")
+		for _, o := range found {
+			if o.Lib != lib {
+				continue
+			}
+			owner := "QSYS"
+			if n, err := sysFS(j.p.Sh.FS).Stat(objectPath(lib, o.Name, o.Type)); err == nil {
+				owner = strings.ToUpper(n.Owner)
+			}
+			fmt.Fprintf(&b, " %-10s  %-8s  %-10s  %-10s %8d  %s\n", o.Name, o.Type, o.Attr, owner, o.Size, o.Text)
+		}
+		b.WriteString("\n")
 	}
 	b.WriteString(endOfListing)
 	return clResult{Spool: b.String()}
@@ -603,19 +684,27 @@ func (j *clJob) dsplib(c *clCommand) clResult {
 	if _, err := j.p.Sh.FS.Stat(libPath(lib)); err != nil {
 		return escape("CPF2110", "Library %s not found.", lib)
 	}
-	typ, text, _ := libraryText(lib)
-	if typ == "" {
-		typ = "USR"
+	// DSPLIB shows the library's TYPE, *PROD or *TEST; the SYS and USR
+	// of DSPLIBL are where it sits in the library list.
+	text, _ := libraryText(lib)
+	typ := "PROD"
+	if testLibraries[lib] {
+		typ = "TEST"
 	}
+	objs := j.objects(lib, "*ALL", "")
 	var b strings.Builder
 	b.WriteString(j.header("Display Library"))
 	b.WriteString(field(1, "Library", 30, lib))
 	b.WriteString(field(1, "Type", 30, typ))
+	b.WriteString(field(1, "Number of objects", 30, strconv.Itoa(len(objs))))
+	b.WriteString(field(1, "ASP number", 30, "1"))
+	b.WriteString(field(1, "ASP device", 30, "*SYSBAS"))
 	b.WriteString(field(1, "Create authority", 30, "*SYSVAL"))
+	b.WriteString(field(1, "Create object auditing", 30, "*SYSVAL"))
 	b.WriteString(field(1, "Text description", 30, text))
 	b.WriteString("\n Object      Type      Attribute          Size  Text\n")
 	var total int64
-	for _, o := range j.objects(lib, "*ALL", "") {
+	for _, o := range objs {
 		size := o.Size
 		if n, err := j.p.Sh.FS.Stat(objectPath(lib, o.Name, o.Type)); err == nil && size == 0 {
 			size = n.Size
@@ -651,7 +740,8 @@ func sysvals(now time.Time) map[string][2]string {
 		"QDSPSGNINF": {"Sign-on display information control", "1"},
 		"QDATE":      {"System date", now.Format("01/02/06")},
 		"QTIME":      {"Time of day", now.Format("15:04:05")},
-		"QTIMZON":    {"Time zone", "Q0000UTC"},
+		"QTIMZON":    {"Time zone", "QN0500EST3"},
+		"QUTCOFFSET": {"Coordinated universal time offset", now.Format("-0700")},
 		"QMODEL":     {"System model number", machineModel},
 		"QSRLNBR":    {"System serial number", serialNumber},
 		"QPRCFEAT":   {"Processor feature", "EPG0"},
@@ -729,7 +819,7 @@ func (j *clJob) qsysoprMessages() []struct {
 	From, ID, Tx string
 } {
 	day := func(n, hh, mm int) time.Time {
-		return j.now.AddDate(0, 0, -n).Truncate(24 * time.Hour).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute)
+		return localDay(j.now, n, hh, mm)
 	}
 	return []struct {
 		At           time.Time
@@ -761,7 +851,8 @@ func (j *clJob) dspmsg(c *clCommand) clResult {
 	if q == "QSYSOPR" {
 		for _, m := range j.qsysoprMessages() {
 			fmt.Fprintf(&b, " %s\n", m.Tx)
-			fmt.Fprintf(&b, "   From  . . . :   %-10s  %s  %s   %s\n", m.From, m.At.Format("01/02/06"), m.At.Format("15:04:05"), m.ID)
+			at := m.At.In(shopZone)
+			fmt.Fprintf(&b, "   From  . . . :   %-10s  %s  %s   %s\n", m.From, at.Format("01/02/06"), at.Format("15:04:05"), m.ID)
 		}
 	} else if _, err := j.p.Sh.FS.Stat(objectPath("QUSRSYS", q, "*MSGQ")); err != nil {
 		return escape("CPF2403", "Message queue %s in *LIBL not found.", q)
@@ -798,53 +889,44 @@ func (j *clJob) dspneta(*clCommand) clResult {
 // portNames are the service table's names for well-known ports, as NETSTAT
 // prints them (truncated, with ">" marking a cut name).
 var portNames = map[int]string{
-	21: "ftp-con >", 22: "ssh", 23: "telnet", 80: "www-http", 139: "netbios->", 443: "https", 445: "cifs",
+	21: "ftp-con >", 22: "ssh", 23: "telnet", 80: "www-http", 139: "netbios >", 443: "https", 445: "cifs",
 	446: "ddm", 449: "as-svrm >", 2001: "2001", 2002: "2002", 2003: "2003", 2010: "2010", 5432: "5432",
 	8470: "as-cent >", 8471: "as-data >", 8472: "as-dtaq", 8473: "as-file", 8475: "as-rmtc >", 8476: "as-sign >",
 	9470: "as-cent >", 9471: "as-data >", 9472: "as-dtaq >", 9473: "as-file >", 9475: "as-rmtc >", 9476: "as-sign >",
+}
+
+// portName is how NETSTAT shows a port: its service name, cut to fit.
+func portName(port string) string {
+	n, err := strconv.Atoi(port)
+	if err != nil || portNames[n] == "" {
+		return port
+	}
+	return portNames[n]
 }
 
 func (j *clJob) netstat(c *clCommand) clResult {
 	if opt := c.get("OPTION"); opt != "" && opt != "*CNN" {
 		return analyzerError("CPD0084", "Value '%s' for parameter OPTION not a valid value.", opt)
 	}
-	type conn struct {
-		idle string
-		port int
-	}
-	var ports []conn
-	jobs := j.activeJobs()
-	for i := range jobs {
-		for _, p := range jobs[i].Port {
-			ports = append(ports, conn{port: p, idle: fmt.Sprintf("%03d:%02d:%02d", (p*7)%240, (p*13)%60, (p*31)%60)})
-		}
-	}
-	slices.SortFunc(ports, func(a, b conn) int { return a.port - b.port })
 	var b strings.Builder
 	b.WriteString(j.header("Work with IPv4 Connection Status"))
 	b.WriteString("    Remote           Remote     Local\n    Address          Port       Port       Idle Time  State\n")
-	for _, p := range ports {
-		name := portNames[p.port]
-		if name == "" {
-			name = strconv.Itoa(p.port)
+	for _, c := range j.connections() {
+		remote, rport, state := c.remote, strconv.Itoa(c.rport), "Established"
+		if c.state == "LISTEN" {
+			remote, rport, state = "*", "*", "Listen"
 		}
-		fmt.Fprintf(&b, "    *                *          %-9s  %s  Listen\n", name, p.idle)
+		d := c.idle
+		idle := fmt.Sprintf("%03d:%02d:%02d", int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60)
+		fmt.Fprintf(&b, "    %-16s %-10s %-9s  %s  %s\n", remote, portName(rport), portName(strconv.Itoa(c.lport)), idle, state)
 	}
-	peer := "10.20.4.97"
-	if v, ok := j.p.Sh.FS.Meta("session:peer"); ok {
-		if h, _, ok := strings.Cut(v, ":"); ok {
-			peer = h
-		}
-	}
-	fmt.Fprintf(&b, "    %-16s %-10d ssh        000:00:00  Established\n", peer, 50000+j.number%15000)
-	fmt.Fprintf(&b, "    %-16s %-10d as-data >  000:00:41  Established\n", "10.20.4.31", 52811)
-	fmt.Fprintf(&b, "    %-16s %-10s %-9s  000:00:00  Established\n", "127.0.0.1", "5432", "41022")
 	b.WriteString(endOfListing)
 	return clResult{Spool: b.String()}
 }
 
 // licensedPrograms are what DSPSFWRSC lists.
 var licensedPrograms = [][3]string{
+	{"5770999", "*BASE", "Licensed Internal Code"},
 	{"5770SS1", "*BASE", "IBM i"},
 	{"5770SS1", "1", "IBM i - Extended Base Support"},
 	{"5770SS1", "3", "IBM i - Extended Base Directory Support"},
@@ -869,8 +951,13 @@ func (j *clJob) dspsfwrsc(*clCommand) clResult {
 	var b strings.Builder
 	b.WriteString(j.header("Display Software Resources"))
 	b.WriteString(" Resource\n ID         Option  Feature  Description\n")
+	// Each product has its code, feature 5050, and for all but the
+	// Licensed Internal Code its English language feature, 2924.
 	for _, lp := range licensedPrograms {
-		fmt.Fprintf(&b, " %-10s %5s   5050     %s\n", lp[0], lp[1], lp[2])
+		fmt.Fprintf(&b, " %-10s %-5s   5050     %s\n", lp[0], lp[1], lp[2])
+		if lp[0] != "5770999" {
+			fmt.Fprintf(&b, " %-10s %-5s   2924     %s\n", lp[0], lp[1], lp[2])
+		}
 	}
 	b.WriteString(endOfListing)
 	return clResult{Spool: b.String()}
@@ -887,11 +974,23 @@ func (j *clJob) dspptf(c *clCommand) clResult {
 	b.WriteString(field(1, "IPL source", 30, "##MACH#B"))
 	b.WriteString(field(1, "Release of base option", 30, vrm+" L00"))
 	b.WriteString("\n PTF        IPL\n ID         Status                    Action\n")
-	fmt.Fprintf(&b, " TL25%03d    Permanently applied       None\n", 255)
-	fmt.Fprintf(&b, " %-10s Temporarily applied       None\n", "SF99950")
-	fmt.Fprintf(&b, " %-10s Temporarily applied       None\n", cumeLevel)
-	for i := range 6 {
-		fmt.Fprintf(&b, " SJ0%04d    Temporarily applied       None\n", 4412+i*37)
+	// The cumulative package's marker PTF, then the PTFs: those from
+	// before the last cume are permanently applied.
+	marker := "TC2" + cumeLevel[1:5] // C5162750 is 2025 day 162
+	if lp == "5770999" {
+		marker = "TL2" + cumeLevel[1:5]
+	}
+	fmt.Fprintf(&b, " %-10s Temporarily applied       None\n", marker)
+	prefix, start := "SI", 79_012
+	if lp == "5770999" {
+		prefix, start = "MF", 70_408
+	}
+	for i := range 120 {
+		status := "Permanently applied "
+		if i >= 84 {
+			status = "Temporarily applied "
+		}
+		fmt.Fprintf(&b, " %s%05d    %s      None\n", prefix, start+i*83+int(fnvHash(lp+strconv.Itoa(i))%61), status)
 	}
 	b.WriteString(endOfListing)
 	return clResult{Spool: b.String()}

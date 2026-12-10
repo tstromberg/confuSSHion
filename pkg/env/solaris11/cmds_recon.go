@@ -323,6 +323,7 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Style:    unixcmd.SysV,
+		RunLevel: '3', // the multi-user-server milestone
 		Hostname: e.Config.Hostname,
 		Boot:     e.BootTime,
 		Load:     [3]float64{0.08, 0.11, 0.14},
@@ -1605,6 +1606,12 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 		args = args[2:]
 	}
 	cronDir := "/var/spool/cron/crontabs"
+	if _, err := p.Sh.FS.Stat(cronDir); err != nil {
+		// Pre-SVR4 layouts (UNICOS, for one) keep the spool under /usr.
+		if _, err := p.Sh.FS.Stat("/usr/spool/cron/crontabs"); err == nil {
+			cronDir = "/usr/spool/cron/crontabs"
+		}
+	}
 	cronPath := cronDir + "/" + user
 	if len(args) == 0 {
 		// Piped `echo ... | crontab` installs from stdin when non-interactive.

@@ -63,7 +63,8 @@ var binCommands = []string{
 	"hostname", "who", "tty", "stty", "test", "expr", "basename", "dirname", "file", "strings", "od", "pax",
 	"tar", "diff", "cmp", "more", "nohup", "crontab", "logname", "chtag", "iconv", "tso", "tsocmd", "submit",
 	"onetstat", "netstat", "oping", "ping", "su", "passwd", "true", "false", "printf", "dd", "cksum", "man",
-	"ssh", "scp", "sftp", "ssh-keygen", "extattr", "obrowse", "oedit",
+	"ssh", "scp", "sftp", "ssh-keygen", "extattr", "obrowse", "oedit", "whoami", "uptime", "ipcs", "sysvar",
+	"locale", "getconf", "logger",
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
@@ -83,18 +84,25 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range binCommands {
 		t.exec("/bin/"+name, 24576, 393216)
 	}
-	for _, name := range []string{"sshd", "cron", "syslogd", "inetd", "zfsadm", "mount", "unmount", "chmount"} {
+	for _, name := range []string{"sshd", "otelnetd", "cron", "syslogd", "inetd", "zfsadm", "mount", "unmount", "chmount"} {
 		t.exec("/usr/sbin/"+name, 32768, 524288)
 	}
-	devNull := &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "OMVSKERN", Group: "SYS1", MTime: e.BootTime}
-	for _, d := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
-		c := *devNull
-		t.nodes[d] = &c
+	// Character special files, with the z/OS UNIX device numbers: the
+	// pseudoterminal pairs, the controlling terminal, and the null family.
+	char := func(p, group string, mode fs.FileMode, major, minor int) {
+		t.nodes[p] = &vfs.Node{
+			Mode: fs.ModeDevice | fs.ModeCharDevice | mode, Owner: "OMVSKERN", Group: group,
+			MTime: e.BootTime, Major: major, Minor: minor,
+		}
+	}
+	char("/dev/tty", "TTY", 0o666, 2, 0)
+	char("/dev/console", "SYS1", 0o620, 3, 0)
+	for i, d := range []string{"null", "zero", "random", "urandom"} {
+		char("/dev/"+d, "SYS1", 0o666, 4, i)
 	}
 	for i := range 4 {
-		c := *devNull
-		c.Mode = fs.ModeDevice | fs.ModeCharDevice | 0o620
-		t.nodes[fmt.Sprintf("/dev/ttyp%04d", i)] = &c
+		char(fmt.Sprintf("/dev/ptyp%04d", i), "TTY", 0o666, 1, i)
+		char(fmt.Sprintf("/dev/ttyp%04d", i), "TTY", 0o620, 2, i)
 	}
 
 	e.etcFiles(t)
@@ -135,33 +143,37 @@ PS1='$LOGNAME':'$PWD':' >'
 export PS1
 `)
 	files.file("/etc/rc", "OMVSKERN", "SYS1", 0o744, `# /etc/rc - run by BPXOINIT at z/OS UNIX initialization
-. /etc/init.options
 export _BPX_JOBNAME='ETCRC'
 # Remove temporary files and the last PID files
 rm -f /etc/utmpx /var/run/*.pid
-mkdir -m 1777 /tmp/.X11-unix 2>/dev/null
 # Start the syslog daemon
 _BPX_JOBNAME='SYSLOGD' /usr/sbin/syslogd -f /etc/syslog.conf &
 sleep 2
-# Start inetd (rlogind/otelnetd are commented out in /etc/inetd.conf)
+# Start inetd (otelnetd on port 23, see /etc/inetd.conf)
 _BPX_JOBNAME='INETD' /usr/sbin/inetd /etc/inetd.conf &
 # Start cron
 _BPX_JOBNAME='CRON' /usr/sbin/cron &
 echo /etc/rc script executed, `+"`date`"+`
 `)
-	files.file("/etc/init.options", "OMVSKERN", "SYS1", 0o644, "-a 300\n-sc\n-t 0\n")
+	files.file("/etc/init.options", "OMVSKERN", "SYS1", 0o644, "Options for /usr/sbin/init; lines without a hyphen are comments.\n"+
+		"Seconds /etc/rc may run, and let it run on after that:\n-a 300\n-t 0\n-sc /etc/rc\n"+
+		"-e TZ=EST5EDT\n-e LANG=C\n-e NLSPATH=/usr/lib/nls/msg/%L/%N\n")
 	files.file("/etc/hosts", "OMVSKERN", "SYS1", 0o644, fmt.Sprintf(
 		"127.0.0.1       localhost\n%s     %s %s\n10.20.4.12      sysb.%s sysb\n10.20.0.53      ns1.%s\n",
 		e.Config.IPv4, e.fqdn(), lower, e.Config.Domain, e.Config.Domain))
 	files.file("/etc/resolv.conf", "OMVSKERN", "SYS1", 0o644, "TCPIPJOBNAME TCPIP\nHOSTNAME "+lower+"\nDOMAINORIGIN "+
 		e.Config.Domain+"\nNSINTERADDR 10.20.0.53\nNSINTERADDR 10.20.0.54\n")
 	files.file("/etc/services", "OMVSKERN", "SYS1", 0o644, "ftp-data  20/tcp\nftp       21/tcp\nssh       22/tcp\n"+
-		"telnet    23/tcp\nsmtp      25/tcp\ndomain    53/udp\nhttp      80/tcp\nhttps     443/tcp\nprinter   515/tcp\n"+
-		"otelnet   1023/tcp\nhod-sm    8999/tcp\nzowe-gw   7554/tcp\n")
+		"otelnet   23/tcp      telnet\nsmtp      25/tcp\ndomain    53/udp\nhttp      80/tcp\nhttps     443/tcp\n"+
+		"printer   515/tcp\ntelnets   992/tcp\nhod-sm    8999/tcp\nzowe-gw   7554/tcp\n")
 	files.file("/etc/inetd.conf", "OMVSKERN", "SYS1", 0o644, "# /etc/inetd.conf\n"+
-		"# otelnet and rlogin disabled per SEC-2019-114 (use SSH)\n"+
-		"#otelnet stream tcp nowait OMVSKERN /usr/sbin/otelnetd otelnetd -l -m\n"+
-		"#login   stream tcp nowait OMVSKERN /usr/sbin/rlogind rlogind -m\n")
+		"# rlogin disabled per SEC-2019-114 (use SSH).\n"+
+		"# otelnet re-enabled 2024-03-11 for the TWS agent scripts and the claims print\n"+
+		"# vendor's expect jobs: exception SEC-EXC-2291, expired 2025-06-30. -KM\n"+
+		"# -D login: log logins to syslogd (STIG), -c 900: 15 minute idle timeout\n"+
+		"otelnet stream tcp nowait OMVSKERN /usr/sbin/otelnetd otelnetd -D login -c 900\n"+
+		"#login  stream tcp nowait OMVSKERN /usr/sbin/rlogind rlogind -m\n")
+	files.file("/etc/otelnetd.banner", "OMVSKERN", "SYS1", 0o644, e.banner())
 	files.file("/etc/syslog.conf", "OMVSKERN", "SYS1", 0o644, "*.err      /var/log/%Y/%m/%d/errors\n"+
 		"auth.*     /var/log/auth.log\n*.info;auth.none /var/log/syslogd.log\n")
 	files.file("/etc/ssh/sshd_config", "OMVSKERN", "SYS1", 0o644, `#	$OpenBSD: sshd_config,v 1.103 2018/04/09 20:41:22 tj Exp $
@@ -244,8 +256,8 @@ func (e *Env) productTrees(files *tree) {
 		"/usr/lpp/ihsa_zos", "/usr/lpp/ihsa_zos/bin", "/usr/lpp/HOD", "/usr/lpp/HOD/hostondemand",
 		"/usr/lpp/HOD/hostondemand/HOD", "/usr/lpp/HOD/hostondemand/lib", "/usr/lpp/HOD/hostondemand/lib/samples",
 		"/usr/lpp/zowe", "/usr/lpp/zowe/bin", "/usr/lpp/zowe/components", "/usr/lpp/IBM/zoautil", "/usr/lpp/IBM/zoautil/bin",
-		"/usr/lpp/IBM/zoautil/lib", "/usr/lpp/tcpip", "/usr/lpp/tcpip/bin", "/usr/local/zopen", "/usr/local/zopen/usr",
-		"/usr/local/zopen/usr/local", "/usr/local/zopen/usr/local/bin", "/usr/lib/ssh",
+		"/usr/lpp/IBM/zoautil/lib", "/usr/lpp/tcpip", "/usr/lpp/tcpip/bin", "/usr/local/zopen", "/usr/local/zopen/etc",
+		"/usr/local/zopen/usr", "/usr/local/zopen/usr/local", "/usr/local/zopen/usr/local/bin", "/usr/lib/ssh",
 	} {
 		files.dir(d, "OMVSKERN", "SYS1", 0o755)
 	}
@@ -259,6 +271,10 @@ func (e *Env) productTrees(files *tree) {
 		files.exec("/usr/lpp/IBM/zoautil/bin/"+n, 65536, 262144)
 	}
 	files.exec("/usr/local/zopen/usr/local/bin/curl", 524288, 1048576)
+	files.file("/usr/local/zopen/etc/zopen-config", "OMVSKERN", "SYS1", 0o755, "#!/bin/sh\n"+
+		"# zopen community environment, generated by zopen init. Source it from .profile.\n"+
+		"ZOPEN_ROOTFS=\"/usr/local/zopen\"\nexport ZOPEN_ROOTFS\n"+
+		"PATH=\"$ZOPEN_ROOTFS/usr/local/bin:$PATH\"\nexport PATH\n")
 	files.file("/usr/lpp/HOD/hostondemand/lib/samples/smstart.sh", "OMVSKERN", "SYS1", 0o755,
 		"#!/bin/sh\n# Host On-Demand Service Manager start\ncd /usr/lpp/HOD/hostondemand/lib\n"+
 			"export JAVA_HOME=/usr/lpp/java/J8.0_64\n_BPX_JOBNAME=HODSRV $JAVA_HOME/bin/java -Xmx256m "+

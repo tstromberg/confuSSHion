@@ -785,8 +785,17 @@ type lsOpts struct {
 	classify   bool
 	onePerLine bool
 	columns    bool
-	busybox    bool
+	flavor     lsFlavor
 }
+
+// lsFlavor is whose ls(1) is answering: its error wording and column widths.
+type lsFlavor int
+
+const (
+	lsGNU     lsFlavor = iota
+	lsBusyBox          // fixed minimum widths, short error messages
+	lsSysV             // SVR4: fixed columns, errors name only the file
+)
 
 func parseLsArgs(args []string) (opts lsOpts, targets []string) {
 	endOpts := false
@@ -886,12 +895,12 @@ func sortLsItems(items []lsItem, opts lsOpts) {
 }
 
 func (*Env) cmdLs(_ context.Context, p *shell.Proc) int {
-	return runLs(p, false)
+	return runLs(p, lsGNU)
 }
 
-func runLs(p *shell.Proc, busybox bool) int {
+func runLs(p *shell.Proc, flavor lsFlavor) int {
 	opts, targets := parseLsArgs(p.Args[1:])
-	opts.busybox = busybox
+	opts.flavor = flavor
 	status := 0
 	var fileItems []lsItem
 	var dirTargets []string
@@ -899,10 +908,14 @@ func runLs(p *shell.Proc, busybox bool) int {
 		abs := p.Abs(tgt)
 		node, err := p.Sh.FS.Lstat(abs)
 		if err != nil {
-			if opts.busybox {
+			switch opts.flavor {
+			case lsBusyBox:
 				p.Errorf("ls: %s: %s", tgt, vfsErrText(err))
 				status = 1
-			} else {
+			case lsSysV:
+				p.Errorf("%s: %s", tgt, vfsErrText(err))
+				status = 2
+			default:
 				p.Errorf("ls: cannot access '%s': %s", tgt, vfsErrText(err))
 				status = 2
 			}
@@ -946,9 +959,14 @@ func listLsDir(p *shell.Proc, tgt string, opts lsOpts) int {
 	abs := p.Abs(tgt)
 	names, err := p.Sh.FS.ReadDir(abs)
 	if err != nil {
-		if opts.busybox {
+		switch opts.flavor {
+		case lsBusyBox:
 			p.Errorf("ls: can't open '%s': %s", tgt, vfsErrText(err))
 			return 1
+		case lsSysV:
+			p.Errorf("%s: %s", tgt, vfsErrText(err))
+			return 2
+		default:
 		}
 		p.Errorf("ls: cannot open directory '%s': %s", tgt, vfsErrText(err))
 		return 2
@@ -1142,11 +1160,18 @@ func printLsBatch(p *shell.Proc, items []lsItem, opts lsOpts) {
 		wGroup = max(wGroup, len(group))
 		wSize = max(wSize, len(sizeStr))
 	}
-	if opts.busybox {
+	switch opts.flavor {
+	case lsBusyBox:
 		wLinks = max(wLinks, 4)
 		wOwner = max(wOwner, 8)
 		wGroup = max(wGroup, 8)
 		wSize = max(wSize, 9)
+	case lsSysV:
+		wLinks = max(wLinks, 3)
+		wOwner = max(wOwner, 8)
+		wGroup = max(wGroup, 8)
+		wSize = max(wSize, 8)
+	default:
 	}
 	for i := range rows {
 		r := &rows[i]

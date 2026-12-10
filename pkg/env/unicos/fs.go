@@ -15,6 +15,9 @@ import (
 // 10.0.0.3; the system files carry this date unless edited since.
 var installed = time.Date(1999, 8, 14, 15, 20, 0, 0, time.UTC)
 
+// sshBuilt is when dk built and installed OpenSSH 3.4p1 into /usr/local.
+var sshBuilt = time.Date(2002, 7, 30, 13, 12, 0, 0, time.UTC)
+
 // seedSystem builds the UNICOS file system: directories, devices, the
 // kernel, system configuration, and a program file for every command.
 func (e *Env) seedSystem(nodes map[string]*vfs.Node) {
@@ -62,7 +65,7 @@ func (e *Env) seedSystem(nodes map[string]*vfs.Node) {
 		mode := fs.FileMode(0o755)
 		switch p {
 		case "/bin/su", "/bin/passwd", "/usr/bin/qsub", "/usr/bin/qdel", "/usr/bin/qstat", "/usr/bin/qmgr",
-			"/usr/bin/dmget", "/usr/bin/dmput", "/usr/bin/udbsee", "/usr/bin/ja", "/usr/bin/jstat":
+			"/usr/bin/dmget", "/usr/bin/dmput", "/bin/udbsee", "/usr/bin/ja", "/usr/bin/jstat":
 			mode = fs.ModeSetuid | 0o755
 		default:
 		}
@@ -71,8 +74,13 @@ func (e *Env) seedSystem(nodes map[string]*vfs.Node) {
 		if strings.HasPrefix(p, "/usr/local/") || strings.HasPrefix(p, "/opt/") {
 			owner, group = "root", "sys"
 		}
+		f.MTime = installed
+		if strings.HasPrefix(p, "/usr/local/") && strings.Contains(p, "ssh") || strings.HasPrefix(p, "/usr/local/bin/scp") {
+			f.MTime = sshBuilt
+		}
 		f.Synthetic(p, owner, group, mode, crayExecHeader(size), size)
 	}
+	f.MTime = installed
 	for link, target := range map[string]string{
 		"/usr/bin/cc":    "/opt/ctl/bin/cc",
 		"/usr/bin/f90":   "/opt/ctl/bin/f90",
@@ -88,23 +96,30 @@ func (e *Env) seedSystem(nodes map[string]*vfs.Node) {
 	f.Link("/opt/ctl/cf90/3.3.0.2/bin/f90", "/opt/ctl/bin/f90")
 	f.Synthetic("/opt/ctl/craylibs/craylibs/libsci.a", "root", "sys", 0o644, []byte("!<arch>\n"), 9_437_184)
 	f.Synthetic("/opt/ctl/craylibs/craylibs/libf.a", "root", "sys", 0o644, []byte("!<arch>\n"), 3_145_728)
+	f.MTime = sshBuilt
 	f.Synthetic("/usr/local/libexec/sftp-server", "root", "sys", 0o755, crayExecHeader(118784), 118784)
+	f.MTime = installed
 	f.Synthetic("/usr/local/lib/libnetcdf.a", "root", "sys", 0o644, []byte("!<arch>\n"), 1_048_576)
 
-	// /proc holds one entry per process, named by zero-padded PID.
-	for _, d := range daemons {
-		nodes[fmt.Sprintf("/proc/%05d", d.pid)] = &vfs.Node{
-			Mode: 0o600, Owner: d.user, Group: "root", MTime: e.BootTime, Size: int64(d.sz) * 4096,
-		}
-	}
-	for i := range requests {
-		r := &requests[i]
-		if r.running() {
-			nodes[fmt.Sprintf("/proc/%05d", r.pid)] = &vfs.Node{
-				Mode: 0o600, Owner: r.user, Group: groupOf(r.user), MTime: time.Now().Add(-r.started), Size: int64(r.sz) * 4096,
+	// /proc holds one entry per process, named by zero-padded PID: every
+	// process ps shows but the visitor's own session.
+	procs := e.systemProcs()
+	for i := range procs {
+		pr := &procs[i]
+		mtime := e.BootTime
+		for j := range requests {
+			if r := &requests[j]; r.jid == pr.jid {
+				mtime = e.ago(r.started)
 			}
 		}
+		if pr.cmd == "httpd" {
+			mtime = e.web.started
+		}
+		nodes[fmt.Sprintf("/proc/%05d", pr.pid)] = &vfs.Node{
+			Mode: 0o600, Owner: pr.user, Group: groupOf(pr.user), MTime: mtime, Size: int64(pr.sz) * 4096,
+		}
 	}
+	e.seedMan(&f)
 }
 
 func groupOf(user string) string {
@@ -173,6 +188,22 @@ func (e *Env) seedEtc(f *webapp.Files) {
 	f.File("/etc/config/rcoptions", "root", "sys", 0o644, rcoptions)
 	f.File("/etc/config/nqs_config", "root", "sys", 0o644, nqsConfig(host))
 	f.File("/etc/shells", "root", "sys", 0o644, "/bin/sh\n/bin/ksh\n/bin/csh\n")
+	f.File("/etc/networks", "root", "sys", 0o644, "#\n# Internet networks\n#\nloopback\t127\natmos-net\t"+e.subnet()+"\n")
+	f.File("/etc/acid", "root", "sys", 0o644, "root:0\noper:20\nsysprog:100\nclimate:110\ncfd:120\n")
+	f.File("/etc/magic", "root", "sys", 0o644, etcMagic)
+	f.File("/etc/bcheckrc", "root", "sys", 0o744, bcheckrc)
+	f.File("/etc/brc", "root", "sys", 0o744, brc)
+	f.Dir("/etc/udb_2", "root", "sys", 0o700)
+	f.Synthetic("/etc/udb_2/udb.index", "root", "sys", 0o600, []byte("UDB\x00\x00\x00\x00\x06"), 8192)
+	f.Synthetic("/etc/udb_2/udb.pubva", "root", "sys", 0o600, []byte("UDB\x00\x00\x00\x00\x06"), 65536)
+	f.Synthetic("/etc/udb_2/udb.priva", "root", "sys", 0o600, []byte("UDB\x00\x00\x00\x00\x06"), 32768)
+	// Binary records the kernel and init keep current.
+	f.MTime = e.BootTime
+	f.Synthetic("/etc/mnttab", "root", "sys", 0o644, []byte("/dev/dsk/root\x00"), int64(len(mounts))*96)
+	f.Synthetic("/etc/utmp", "root", "sys", 0o644, []byte("system boot\x00"), 3*108)
+	f.MTime = e.clock
+	f.Synthetic("/etc/wtmp", "root", "adm", 0o644, []byte("~\x00\x00\x00"), int64(len(wtmp)*2+4)*108)
+	f.MTime = installed
 
 	f.MTime = time.Date(2002, 7, 30, 13, 12, 0, 0, time.UTC)
 	f.File("/usr/local/etc/sshd_config", "root", "sys", 0o644, sshdConfig)
@@ -255,11 +286,45 @@ if ($?prompt) then
 endif
 `
 
-const inittab = `is:2:initdefault:
-fs::sysinit:/etc/bcheckrc </dev/console >/dev/console 2>&1
-rc::bootwait:/etc/rc 2 1>/dev/console 2>&1
-pf::powerfail:/etc/powerfail 1>/dev/console 2>&1
-co:234:respawn:/etc/getty console console
+// inittab is Cray's, as the J90 administration guide (SG-2416 10.0, 3.4)
+// prints it: the system comes up single-user, and the operator takes it to
+// init state 2 once the IOS and file systems check out.
+const inittab = `is:S:initdefault:
+tz::timezone:TZ=CST6CDT
+sd::sysinit:/etc/setdate 1>/dev/console 2>&1 #setdate from iop
+bl::bootwait:/etc/bcheckrc </dev/console >/dev/console 2>&1 #bootlog
+bc::bootwait:/etc/brc </dev/console >/dev/console 2>&1 #bootrun command
+rc:2:wait:/etc/rc </dev/console 1>/dev/console 2>&1 #run com norm not just 2
+pf::powerfail:/etc/powerfail 1>/dev/console 2>&1 #powerfail routines
+fe:2:generic:#no command to execute
+co::respawn:/etc/getty console console
+lt::ldsynctm:300
+`
+
+const bcheckrc = `#!/bin/sh
+#	@(#)bcheckrc	UNICOS 10.0
+# Run by init at boot: check the root file system before anything else.
+PATH=/bin:/etc
+export PATH
+/etc/fsck -y /dev/dsk/root
+`
+
+const brc = `#!/bin/sh
+#	@(#)brc	UNICOS 10.0
+# Run by init at boot: clear the records a crash leaves behind.
+rm -f /etc/mnttab
+> /etc/utmp
+`
+
+const etcMagic = `#	@(#)magic	UNICOS 10.0
+#
+#	file(1) magic numbers
+#
+0	string		!<arch>		archive
+0	string		#!		commands text
+0	short		070707		cpio archive
+257	string		ustar		tar archive
+0	short		0x1f9d		compressed data
 `
 
 const fstab = `/dev/dsk/root      /           NC1FS   CRI_RC=NO,rw    1  1
@@ -362,7 +427,7 @@ create batch_queue medium priority=30 run_limit=3 user_limit=1
 set per_request cpu_limit = (4:00:00) medium
 set per_request memory_limit = (32Mw) medium
 create batch_queue long priority=20 run_limit=2 user_limit=1
-set per_request cpu_limit = (24:00:00) long
+set per_request cpu_limit = (120:00:00) long
 set per_request memory_limit = (64Mw) long
 create batch_queue weekend priority=10 run_limit=1
 set per_request cpu_limit = (60:00:00) weekend

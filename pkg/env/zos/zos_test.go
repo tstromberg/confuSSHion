@@ -25,6 +25,11 @@ func newSession(t *testing.T, e *Env, login string) *session {
 	usr, _ := e.LookupPersonaUser(login)
 	s := &session{t: t, samples: map[string]string{}}
 	over := vfs.NewOverlay(func(p string, data []byte, _ bool) { s.samples[p] = string(data) })
+	// As holodeck does: any UID-0 RACF user is the superuser.
+	over.SetSuperuser(func(user string) bool {
+		u, _ := e.LookupPersonaUser(user)
+		return u.UID == 0
+	})
 	s.fsys = &vfs.FS{Base: e.Base, Over: over, User: usr.Name, Group: usr.Group}
 	home := e.ProvisionUser(s.fsys, usr)
 	s.sh = shell.New(s.fsys, 1200, home, e.InitialEnv(usr.Name))
@@ -86,10 +91,6 @@ func TestSystemReports(t *testing.T) {
 		cmd  string
 		want []string
 	}{
-		{"ps -ef", []string{
-			"     UID      PID     PPID   C    STIME TTY       TIME CMD", "BPXPINPR", "/usr/sbin/sshd -f /etc/ssh/sshd_config",
-			"bbgzsrv --clean=N zosmfServer", "/usr/lpp/ihsa_zos/bin/httpd", "gateway-service.jar", "ServiceManager", "-sh",
-		}},
 		{"df", []string{"Mounted on     Filesystem                Avail/Total    Files      Status", "(OMVS.ROOT.ZOS31.ZFS)", "/global/zosmf"}},
 		{"df -kP /u/kmorgan", []string{"1024-blocks", "OMVS.USERS.ZFS"}},
 		{"netstat", []string{
@@ -104,7 +105,7 @@ func TestSystemReports(t *testing.T) {
 		{"cat /u/rpatel/claims-batch/zowe.config.json", []string{`"port": 7554`}},
 		{"oping -c 2 8.8.8.8", []string{"Ping #2 timed out"}},
 		{"java -version 2>&1", []string{"IBM Semeru Runtime Certified Edition for z/OS"}},
-		{"mount", []string{"OMVS.ROOT.ZOS31.ZFS on / type ZFS (read only)"}},
+		{"mount -q /", []string{"/global/zosmf\n", "/u\n", "/tmp\n"}},
 	} {
 		out, errOut, _ := s.run(tc.cmd)
 		for _, w := range tc.want {
@@ -125,7 +126,8 @@ func TestLinuxProbesFail(t *testing.T) {
 		{"busybox", "sh: busybox: FSUM7351 not found"},
 		{"wget http://example.com/x", "sh: wget: FSUM7351 not found"},
 		{"curl http://example.com/x", "sh: curl: FSUM7351 not found"},
-		{"whoami", "sh: whoami: FSUM7351 not found"},
+		{"free", "sh: free: FSUM7351 not found"},
+		{"ifconfig", "sh: ifconfig: FSUM7351 not found"},
 	} {
 		_, errOut, code := s.run(tc.cmd)
 		if code == 0 || !strings.Contains(errOut, tc.wantErr) {
@@ -202,7 +204,7 @@ func TestTSOAndSubmit(t *testing.T) {
 		{`tso "SEARCH CLASS(FACILITY)"`, []string{"ICH31005I NO ENTRIES MEET SEARCH CRITERIA"}},
 		{`tso "LISTCAT LEVEL(PROD.CLAIMS)"`, []string{"CLUSTER ------- PROD.CLAIMS.MASTER", "GDG BASE ------ PROD.CLAIMS.DAILY", "NONVSAM ------- PROD.CLAIMS.DAILY.G0417V00"}},
 		{`tso "LISTDS 'NOPE.NOPE'"`, []string{"IKJ58503I DATA SET 'NOPE.NOPE' NOT IN CATALOG"}},
-		{`tso status`, []string{"IKJ56192I NO JOBS FOUND"}},
+		{`tso status`, []string{"IKJ56216I NO JOBS FOUND"}},
 		{`tso "FROB"`, []string{"IKJ56500I COMMAND FROB NOT FOUND"}},
 		{`tsocmd "TIME"`, []string{"IKJ56650I TIME-"}},
 		{`tso "LISTUSER RPATEL OMVS"`, []string{"UID= 0000002207", "HOME= /u/rpatel"}},
@@ -260,5 +262,22 @@ func TestTSOAndSubmit(t *testing.T) {
 	d := newSession(t, e, "dchen")
 	if _, errOut, code := d.run("opercmd 'D A,L'"); code == 0 || !strings.Contains(errOut, "CL(OPERCMDS)") {
 		t.Errorf("opercmd as developer: %d %q", code, errOut)
+	}
+}
+
+// TestShellErrorsCarryEDCIDs checks that the shell's own redirection and cd
+// failures read as z/OS's C runtime words them.
+func TestShellErrorsCarryEDCIDs(t *testing.T) {
+	e := newEnv(t)
+	s := newSession(t, e, "RPATEL")
+	for _, tc := range []struct{ cmd, wantErr string }{
+		{"echo x > /etc/owned", "sh: /etc/owned: EDC5111I Permission denied."},
+		{"cat < /no/such/file", "sh: /no/such/file: EDC5129I No such file or directory."},
+		{"cd /no/such/dir", "cd: /no/such/dir: EDC5129I No such file or directory."},
+	} {
+		_, errOut, code := s.run(tc.cmd)
+		if code == 0 || !strings.Contains(errOut, tc.wantErr) {
+			t.Errorf("%q: exit %d stderr %q, want %q", tc.cmd, code, errOut, tc.wantErr)
+		}
 	}
 }

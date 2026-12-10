@@ -250,6 +250,9 @@ func modelledUlimit(p *Proc, limits []limit) int {
 }
 
 func ulimit(_ context.Context, p *Proc) int {
+	if p.Sh.zos {
+		return zosUlimit(p)
+	}
 	if p.Sh.Dialect == DialectBash || p.Sh.Dialect == DialectDash || p.Sh.Dialect == DialectAsh {
 		if limits := p.Sh.limits(); limits != nil {
 			return modelledUlimit(p, limits)
@@ -284,6 +287,39 @@ vmemory(kbytes)      unlimited
 	case p.Args[1] == "-n":
 		printf(p.Stdout, "%s\n", "256")
 	default: // the other limits are not reported singly
+	}
+	return 0
+}
+
+// zosUlimit is the z/OS UNIX shell's ulimit, whose limits come from BPXPRMxx:
+// MAXFILEPROC(65535), MAXASSIZE at 2 GB, MAXCORESIZE at its 4 MB default, and
+// a 2 GB MEMLIMIT above the bar.
+func zosUlimit(p *Proc) int {
+	flag := "-f"
+	if len(p.Args) > 1 {
+		flag = p.Args[1]
+	}
+	switch flag {
+	case "-a":
+		p.Printf("%s", `core file         8192b
+cpu time          unlimited
+data size         unlimited
+file size         unlimited
+stack size        unlimited
+file descriptors  65535
+address space     2097151k
+memory above bar  2048m
+`)
+	case "-n":
+		p.Printf("65535\n")
+	case "-c":
+		p.Printf("8192\n")
+	case "-A":
+		p.Printf("2097151\n")
+	case "-M":
+		p.Printf("2048\n")
+	default:
+		p.Printf("unlimited\n")
 	}
 	return 0
 }

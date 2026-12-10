@@ -3,6 +3,7 @@ package os400
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 
@@ -25,7 +26,13 @@ func newSession(t *testing.T, user string) *session {
 		t.Fatalf("New: %v", err)
 	}
 	u, _ := e.LookupPersonaUser(user)
-	return &session{t: t, e: e, fs: &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: u.Name, Group: u.Group}}
+	over := vfs.NewOverlay(nil)
+	// As holodeck does: the account with UID 0, QSECOFR, is the superuser.
+	over.SetSuperuser(func(name string) bool {
+		pu, _ := e.LookupPersonaUser(name)
+		return pu.UID == 0
+	})
+	return &session{t: t, e: e, fs: &vfs.FS{Base: e.Base, Over: over, User: u.Name, Group: u.Group}}
 }
 
 func (s *session) run(cmd string) (stdout, stderr string, code int) {
@@ -53,7 +60,6 @@ func TestPASECommands(t *testing.T) {
 		{"uname -M", "IBM,9105-41B"},
 		{"id", "uid=512(dmueller) gid=401(opsgrp)"},
 		{"id qsecofr", "uid=0(qsecofr) gid=0"},
-		{"whoami", "dmueller"},
 		{"hostname", "glisprd"},
 		{"echo $HOME", "/home/DMUELLER"},
 		{"echo $PATH", "/QOpenSys/pkgs/bin:/QOpenSys/usr/bin"},
@@ -69,17 +75,17 @@ func TestPASECommands(t *testing.T) {
 		{"ls -l /home", "postgres"},
 		{"ps -ef", "/QOpenSys/usr/sbin/sshd"},
 		{"ps -ef", "postgres -D /home/postgres"},
-		{"ps -ef", "-bash"},
+		{"ps -ef", "sshd: dmueller@notty"},
 		{"df", "/dev/QASP01"},
-		{"rpm -qa", "postgresql12-server-12.20-1"},
+		{"rpm -qa", "postgresql12-server-12.17-2.ibmi7.3.ppc64"},
 		{"yum list installed", "bash.ppc64"},
 		{"java -version 2>&1", "OS/400 ppc64-64-Bit"},
-		{"psql --version", "psql (PostgreSQL) 12.20"},
+		{"psql --version", "psql (PostgreSQL) 12.17"},
 		{"sysval QSECURITY", "40"},
 		{"getjobid", "/DMUELLER/QP0ZSPWP"},
 		{"cat /QOpenSys/QIBM/UserData/SC1/OpenSSH/etc/sshd_config", "sftp-server"},
 		{"cat /www/ERPWEB/conf/httpd.conf", "ScriptAliasMatch"},
-		{"git --version", "git version 2.45.2"},
+		{"git --version", "git version 2.47.0"},
 		{"file /QOpenSys/usr/bin/ls", "64-bit XCOFF executable or object module not stripped"},
 		{"cd /home/RPATEL/erp-src && git status", "nothing to commit, working tree clean"},
 	} {
@@ -100,6 +106,8 @@ func TestLinuxProbesFail(t *testing.T) {
 		{"ifconfig -a", "ifconfig: command not found"},
 		{"uptime", "uptime: command not found"},
 		{"busybox", "busybox: command not found"},
+		{"whoami", "whoami: command not found"},
+		{"base64 /dev/null", "base64: command not found"},
 		{"oslevel", "oslevel: command not found"},
 		{"df -h", "df: Not a recognized flag: h"},
 		{"uname -o", "uname: Not a recognized flag: o"},
@@ -131,11 +139,16 @@ func TestSystemCL(t *testing.T) {
 		{`system "DSPUSRPRF QSECOFR"`, "*ALLOBJ"},
 		{`system "DSPUSRPRF USRPRF(QSECOFR)"`, "Date password expires"},
 		{`system -i "DSPSYSVAL QSECURITY"`, "40=Password, object, and operating"},
-		{`system "WRKOBJ OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)"`, "Nightly backup to TAP01"},
-		{`system "WRKOBJ ERPOBJ/ORD1*"`, "ORD110R"},
+		{`system "DSPOBJD OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)"`, "Nightly backup to TAP01"},
+		{`system "DSPOBJD OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)"`, "Display Object Description - Basic"},
+		{`system "DSPOBJD ERPOBJ/ORD1* *ALL"`, "ORD110R"},
+		{`system "DSPOBJD QGPL/QDFTJOBD *JOBD"`, "Default job description"},
+		{`system "DSPLIB QGPL"`, "Type . . . . . . . . . . . . :   PROD"},
+		{`system "DSPLIB QGPL"`, "Number of objects"},
+		{`system "DSPLIB ERPTST"`, "TEST"},
+		{`system "DSPSYSVAL QTIMZON"`, "QN0500EST3"},
 		{`system "DSPMSG QSYSOPR"`, "NIGHTBKUP: backup complete"},
 		{`system "DSPJOBLOG"`, "CPF1124"},
-		{`system "NETSTAT *CNN"`, "ssh"},
 		{`system "DSPSFWRSC"`, "5733SC1"},
 		{`system "DSPNETA"`, "GLISPRD"},
 		{`system "DSPAUTUSR"`, "TSCHMIDT"},
@@ -154,7 +167,11 @@ func TestSystemCL(t *testing.T) {
 	}
 	for _, tc := range []struct{ cmd, want string }{
 		{`system "DSPUSRPRF NOBODY"`, "CPF2204: User profile NOBODY not found."},
-		{`system "WRKOBJ OBJ(QGPL/NOPE)"`, "CPF9801: Object NOPE in library QGPL not found."},
+		{`system "DSPOBJD OBJ(QGPL/NOPE) OBJTYPE(*ALL)"`, "CPF9801: Object NOPE in library QGPL not found."},
+		{`system "DSPOBJD OBJ(QGPL/QDFTJOBD)"`, "CPD0071: Parameter OBJTYPE required."},
+		// NETSTAT and WRKOBJ run only interactively: they have no OUTPUT.
+		{`system "NETSTAT *CNN"`, "CPD0031: Command NETSTAT not allowed in this setting."},
+		{`system "WRKOBJ OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)"`, "CPD0031: Command WRKOBJ not allowed in this setting."},
 		{`system "FOOBAR"`, "CPD0030: Command FOOBAR in library *LIBL not found."},
 		{`system "FOOBAR"`, "CPF0006: Errors occurred in command."},
 		{`system "CALL PGM(QGPL/HACK)"`, "CPF9811: Program HACK in library QGPL not found."},
@@ -211,8 +228,8 @@ func TestPrompt(t *testing.T) {
 	if got := e.Prompt("rpatel", "/"); got != "-bash-5.2$ " {
 		t.Errorf("Prompt(rpatel) = %q", got)
 	}
-	if e.Info().Telnet != nil {
-		t.Error("IBM i Telnet speaks 5250; the persona must not offer a line-mode login")
+	if tc := e.Info().Telnet; tc == nil || tc.MaxAttempts != 5 {
+		t.Errorf("Info().Telnet = %+v, want Telnet offered with QMAXSIGN 5 attempts", tc)
 	}
 }
 
@@ -252,5 +269,62 @@ func TestProfilePasswordReachesLogin(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("change %d = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+// TestSecurityOfficerIsSuperuser checks that QSECOFR, UID 0, passes the
+// permission checks that stop other users.
+func TestSecurityOfficerIsSuperuser(t *testing.T) {
+	const private = "/home/RPATEL/.bash_history"
+	dm := newSession(t, "dmueller")
+	if _, errs, code := dm.run("cat " + private); code == 0 {
+		t.Fatalf("dmueller read %s; stderr=%q", private, errs)
+	}
+	if _, _, code := dm.run("echo x >> " + private); code == 0 {
+		t.Errorf("dmueller wrote %s", private)
+	}
+	sec := newSession(t, "qsecofr")
+	if out, errs, code := sec.run("echo audited >> " + private + " && tail -1 " + private); code != 0 || out != "audited\n" {
+		t.Errorf("qsecofr write/read %s: code=%d out=%q err=%q", private, code, out, errs)
+	}
+	if out, _, code := sec.run("ls /home/postgres"); code != 0 || !strings.Contains(out, "logfile") {
+		t.Errorf("qsecofr ls /home/postgres: code=%d out=%q", code, out)
+	}
+	if out, _, _ := sec.run("echo $(id -u)"); out != "0\n" {
+		t.Errorf("id -u = %q", out)
+	}
+	if out, _, _ := dm.run("ls -l /QSYS.LIB/CRTUSRPRF.CMD"); !strings.HasPrefix(out, "-rw------- 1 qsys") {
+		t.Errorf("CRTUSRPRF.CMD should be *PUBLIC *EXCLUDE: %q", out)
+	}
+}
+
+// fakeTTY makes a shell interactive, as a pty session is.
+type fakeTTY struct{}
+
+func (fakeTTY) ReadLine() (string, error)           { return "", io.EOF }
+func (fakeTTY) ReadPassword(string) (string, error) { return "", io.EOF }
+func (fakeTTY) SetPrompt(string)                    {}
+
+// TestPsSessionTerminal checks that ps shows the session's pty only when
+// there is one: ssh host command runs without a terminal.
+func TestPsSessionTerminal(t *testing.T) {
+	s := newSession(t, "dmueller")
+	u, _ := s.e.LookupPersonaUser("dmueller")
+	var out bytes.Buffer
+	sh := shell.New(s.fs, 1200, u.Home, s.e.InitialEnv("dmueller"))
+	sh.Cmds = s.e.Commands()
+	sh.Stdout, sh.Stderr, sh.TTY = &out, &out, fakeTTY{}
+	sh.Run(context.Background(), "ps -ef") // Run, unlike RunCommand, keeps the terminal
+	for _, want := range []string{"sshd: dmueller@pts/0", "pts/0  0:00 -bash"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("pty ps -ef lacks %q:\n%s", want, out.String())
+		}
+	}
+	out2, _, _ := s.run("ps aux")
+	_, jvm, ok := strings.Cut(out2, "qlwisvr")
+	if !ok || strings.Contains(out2, "pts/0") {
+		t.Errorf("exec ps aux = %q", out2)
+	} else if !strings.Contains(jvm[:80], "812544") {
+		t.Errorf("JVM SZ should be hundreds of MB: %q", jvm[:80])
 	}
 }

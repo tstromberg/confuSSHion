@@ -510,7 +510,7 @@ func TestWindows11InteractiveCRSeparatedCommands(t *testing.T) {
 	var cmds []string
 	e.RunInteractive(context.Background(), fsys, "/C/Users/Administrator", rw, nil, func(cmd, _ string, _ int) {
 		cmds = append(cmds, cmd)
-	})
+	}, nil)
 	if len(cmds) != 3 || cmds[0] != "hostname" || cmds[1] != "ver" || cmds[2] != "exit" {
 		t.Errorf("CR-separated interactive commands = %q, want [hostname ver exit]", cmds)
 	}
@@ -539,7 +539,7 @@ func TestWindows11InteractiveCRLFEchoAndBackspace(t *testing.T) {
 	var cmds []string
 	e.RunInteractive(t.Context(), fsys, "/C/Users/Administrator", rw, nil, func(cmd, _ string, _ int) {
 		cmds = append(cmds, cmd)
-	})
+	}, nil)
 	if len(cmds) != 3 || cmds[0] != "hostname" || cmds[1] != "whoami" || cmds[2] != "exit" {
 		t.Errorf("CRLF+backspace interactive commands = %q, want [hostname whoami exit]", cmds)
 	}

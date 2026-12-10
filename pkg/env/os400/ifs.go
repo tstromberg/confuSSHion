@@ -12,32 +12,46 @@ import (
 // 32-bit XCOFF (0x01DF) that PASE loads.
 var xcoff64 = []byte{0x01, 0xf7, 0x00, 0x04, 0x63, 0x2a, 0x91, 0x1c}
 
-// paseBin are the PASE for i utilities in /QOpenSys/usr/bin that the
-// persona runs natively, from IBM's list of PASE commands.
+// paseBin are the PASE for i utilities in /QOpenSys/usr/bin, from IBM's
+// list of PASE commands, plus OpenSSH from 5733-SC1.
 var paseBin = []string{
-	"awk", "basename", "bsh", "cat", "chgrp", "chmod", "chown", "clear", "cmp", "cp", "cut", "date", "dd", "df",
-	"diff", "dirname", "du", "echo", "egrep", "env", "expr", "false", "fgrep", "file", "find", "getconf",
-	"getjobid", "grep", "head", "hostname", "id", "kill", "ksh", "ksh93", "ln", "logname", "ls", "mkdir", "mkfifo",
-	"more", "mv", "nawk", "nice", "nl", "nohup", "printenv", "printf", "ps", "pwd", "qsh", "qsh_inout", "qsh_out",
-	"rev", "rm", "rmdir", "sed", "sh", "sleep", "sort", "strings", "strip", "sysval", "system", "tail", "tar",
-	"tee", "test", "touch", "tr", "true", "tty", "uname", "uniq", "wc", "which", "xargs", "yes", "java", "jar",
-	"keytool", "ssh", "scp", "sftp", "ssh-keygen", "ssh-add", "ssh-agent", "whoami", "groups", "stty", "kill",
+	"awk", "basename", "bsh", "cat", "chgrp", "chmod", "chown", "clear", "cmp", "compress", "cp", "cpio", "csh",
+	"cut", "date", "dd", "df", "diff", "dirname", "du", "echo", "egrep", "env", "expr", "false", "fgrep", "file",
+	"find", "getconf", "getjobid", "grep", "head", "hostname", "iconv", "id", "kill", "ksh", "ksh93", "ln",
+	"locale", "logger", "logname", "ls", "mkdir", "mkfifo", "more", "mv", "nawk", "nice", "nl", "nohup", "od",
+	"pax", "printenv", "printf", "ps", "pwd", "qsh", "qsh_inout", "qsh_out", "rev", "rm", "rmdir", "sed", "sh",
+	"sleep", "sort", "strings", "strip", "stty", "sysval", "system", "tail", "tar", "tee", "test", "touch", "tr",
+	"true", "tty", "uname", "uncompress", "uniq", "vi", "view", "wc", "which", "xargs", "yes", "zcat", "java",
+	"jar", "keytool", "ssh", "scp", "sftp", "ssh-keygen", "ssh-add", "ssh-agent",
 }
 
 // rpmBin are programs from IBM's open-source RPMs in /QOpenSys/pkgs/bin.
+// The GNU coreutils are not installed, so PASE's AIX utilities answer.
 var rpmBin = []string{
 	"bash", "curl", "wget", "git", "gzip", "gunzip", "unzip", "zip", "less", "nano", "vim", "python3", "python3.9",
-	"yum", "rpm", "openssl", "base64", "sha256sum", "md5sum", "node", "npm",
+	"python2", "python2.7", "yum", "rpm", "openssl", "node", "npm",
 }
 
-// rpmPackages are the RPMs installed, as rpm -qa lists them.
+// rpmPackages are the RPMs installed, as rpm -qa lists them: what yum,
+// bash, PostgreSQL and Node.js need from IBM's repositories, with the
+// .ibmi7.x release tags those builds carry.
 var rpmPackages = []string{
-	"bash-5.2.15-1.ppc64", "coreutils-gnu-9.1-1.ppc64", "curl-8.9.1-1.ppc64", "wget-1.21.4-1.ppc64",
-	"git-2.45.2-1.ppc64", "gzip-1.12-1.ppc64", "unzip-6.0-3.ppc64", "zip-3.0-2.ppc64", "less-643-1.ppc64",
-	"nano-7.2-1.ppc64", "vim-9.0.2120-1.ppc64", "python39-3.9.20-1.ppc64", "yum-3.4.3-11.ibmi.noarch",
-	"rpm-4.13.0.1-9.ppc64", "openssl-3.0.15-1.ppc64", "libopenssl3-3.0.15-1.ppc64", "ca-certificates-mozilla-2024.07.02-1.noarch",
-	"nodejs20-20.17.0-1.ppc64", "postgresql12-12.20-1.ppc64", "postgresql12-server-12.20-1.ppc64",
-	"postgresql12-contrib-12.20-1.ppc64", "service-commander-1.8.0-1.noarch", "ibmi-repos-1.0-2.noarch",
+	"bash-5.2-3.ibmi7.3.ppc64", "ca-certificates-mozilla-2026.2.92-1.ibmi7.3.noarch", "curl-8.12.0-1.ibmi7.3.ppc64",
+	"git-2.47.0-2.ibmi7.3.ppc64", "gzip-1.13-1.ibmi7.3.ppc64", "ibmi-repos-7.3-6.ibmi7.3.noarch",
+	"less-668-1.ibmi7.3.ppc64", "libbz2-1-1.0.8-1.ibmi7.3.ppc64", "libcurl4-8.12.0-1.ibmi7.3.ppc64",
+	"libexpat1-2.6.4-1.ibmi7.3.ppc64", "libffi8-3.4.7-1.ibmi7.3.ppc64", "libgcc_s1-12.5.0-2.ibmi7.3.ppc64",
+	"libiconv2-1.17-1.ibmi7.3.ppc64", "libidn2-0-2.3.0-4.ibmi7.3.ppc64", "libncurses6-6.5-1.ibmi7.3.ppc64",
+	"libopenssl3-3.5.9-1.ibmi7.3.ppc64", "libpcre1-8.45-2.ibmi7.3.ppc64", "libreadline8-8.1-3.ibmi7.3.ppc64",
+	"libsqlite3-0-3.48.0-2.ibmi7.3.ppc64", "libssh2-1-1.11.1-1.ibmi7.3.ppc64", "libstdcplusplus6-12.5.0-2.ibmi7.3.ppc64",
+	"libutil2-0.13.0-2.ibmi7.3.ppc64", "libz1-1.3.2-1.ibmi7.3.ppc64", "libzstd1-1.5.2-3.ibmi7.3.ppc64",
+	"nano-8.3-1.ibmi7.3.ppc64", "nodejs20-20.20.1-1.ibmi7.3.ppc64", "openssl-3.5.9-1.ibmi7.3.ppc64",
+	"postgresql12-12.17-2.ibmi7.3.ppc64", "postgresql12-contrib-12.17-2.ibmi7.3.ppc64",
+	"postgresql12-libpq-12.17-2.ibmi7.3.ppc64", "postgresql12-server-12.17-2.ibmi7.3.ppc64",
+	"python2-2.7.18-10.ibmi7.3.ppc64", "python2-iniparse-0.4-2.ibmi7.2.noarch", "python2-pycurl-7.43.0-5.ibmi7.3.ppc64",
+	"python2-rpm-4.16.1.3-10.ibmi7.3.ppc64", "python2-six-1.10.0-2.ibmi7.2.noarch",
+	"python2-urlgrabber-3.10.2-3.ibmi7.2.noarch", "python39-3.9.21-2.ibmi7.3.ppc64", "rpm-4.16.1.3-10.ibmi7.3.ppc64",
+	"service-commander-1.7.1-1.ibmi7.3.ppc64", "unzip-6.0-4.ibmi7.3.ppc64", "vim-9.1-1.ibmi7.3.ppc64",
+	"wget-1.20.3-4.ibmi7.3.ppc64", "yum-3.4.3-23.ibmi7.3.noarch", "zip-3.0-4.ibmi7.3.ppc64",
 }
 
 // seedIFS adds the integrated file system's root, the PASE tree in
@@ -72,10 +86,13 @@ func (e *Env) seedIFS(nodes map[string]*vfs.Node) {
 		p := "/QOpenSys/pkgs/bin/" + name
 		tr.synthetic(p, "qsys", 0o755, xcoff64, realisticSize(p, 98_304, 2_621_440))
 	}
-	tr.file("/QOpenSys/etc/yum/repos.d/ibm.repo", "qsys", "0", 0o644, rpms,
-		"[ibm]\nname=ibm\nbaseurl=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-base-7.5\n"+
-			"enabled=1\ngpgcheck=1\ngpgkey=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/Rpm-GPG-Key-ibm\n\n"+
-			"[ibm-7.5]\nname=ibm-7.5\nbaseurl=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-release-7.5\n"+
+	tr.file("/QOpenSys/etc/yum/repos.d/ibmi-base.repo", "qsys", "0", 0o644, rpms,
+		"[ibmi-base]\nname=IBM i base repository\n"+
+			"baseurl=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-base-7.3\n"+
+			"enabled=1\ngpgcheck=1\ngpgkey=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/Rpm-GPG-Key-ibm\n")
+	tr.file("/QOpenSys/etc/yum/repos.d/ibmi-release.repo", "qsys", "0", 0o644, rpms,
+		"[ibmi-release]\nname=IBM i 7.5 release repository\n"+
+			"baseurl=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-release-7.5\n"+
 			"enabled=1\ngpgcheck=1\ngpgkey=https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/Rpm-GPG-Key-ibm\n")
 	tr.file("/QOpenSys/etc/profile", "qsys", "0", 0o644, rpms,
 		"# Added by DM 2023-12 so bash finds the open source tools first\n"+
@@ -96,11 +113,10 @@ func (e *Env) seedIFS(nodes map[string]*vfs.Node) {
 			"#PermitRootLogin prohibit-password\nPasswordAuthentication yes\n\n"+
 			"AuthorizedKeysFile\t.ssh/authorized_keys\n\n"+
 			"# override default of no subsystems\nSubsystem\tsftp\t/QOpenSys/QIBM/ProdData/SC1/OpenSSH/libexec/sftp-server\n")
-	for _, k := range []string{"rsa", "ecdsa", "ed25519"} {
-		tr.file(ssh+"ssh_host_"+k+"_key", "qsecofr", "0", 0o600, installed,
-			"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAA\n-----END OPENSSH PRIVATE KEY-----\n")
-		tr.file(ssh+"ssh_host_"+k+"_key.pub", "qsecofr", "0", 0o644, installed,
-			"ssh-"+k+" AAAAC3NzaC1lZDI1NTE5AAAAIL0k"+strings.ToUpper(k)+"q7Y root@"+e.Config.Hostname+"\n")
+	for _, k := range hostKeys {
+		tr.file(ssh+"ssh_host_"+k.name+"_key", "qsecofr", "0", 0o600, installed, k.private)
+		tr.file(ssh+"ssh_host_"+k.name+"_key.pub", "qsecofr", "0", 0o644, installed,
+			k.public+" qsecofr@"+e.Config.Hostname+"\n")
 	}
 	tr.synthetic("/QOpenSys/QIBM/ProdData/SC1/OpenSSH/libexec/sftp-server", "qsys", 0o555, xcoff64, 187_392)
 	tr.file("/QOpenSys/var/run/sshd.pid", "qsecofr", "0", 0o644, e.BootTime.Add(4*time.Minute), "4587542\n")
@@ -134,7 +150,7 @@ func (e *Env) seedHomes(nodes map[string]*vfs.Node) {
 	now := e.built
 	tr := tree{nodes: nodes, mtime: e.BootTime}
 	day := func(n, hh, mm int) time.Time {
-		return now.AddDate(0, 0, -n).Truncate(24 * time.Hour).Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute)
+		return localDay(now, n, hh, mm)
 	}
 	for _, u := range e.Users {
 		switch u.Name {
@@ -145,7 +161,7 @@ func (e *Env) seedHomes(nodes map[string]*vfs.Node) {
 	}
 	sys := e.systemName()
 
-	tr.file("/home/QSECOFR/.sh_history", "qsecofr", "0", 0o600, day(2, 22, 58),
+	tr.file("/home/QSECOFR/.bash_history", "qsecofr", "0", 0o600, day(2, 22, 58),
 		"system \"WRKACTJOB SBS(QHTTPSVR)\"\n"+
 			"system \"STRTCPSVR SERVER(*HTTP) HTTPSVR(*ADMIN)\"\n"+
 			"system \"DSPSYSVAL QSECURITY\"\n"+
@@ -154,7 +170,7 @@ func (e *Env) seedHomes(nodes map[string]*vfs.Node) {
 			"system \"DSPLOG PERIOD((*AVAIL *BEGIN))\"\n"+
 			"cd /www/ERPWEB/logs\n"+
 			"ls -lt | head\n"+
-			"tail -50 error_log.Q1"+now.AddDate(0, 0, -2).Format("060102")+"00\n"+
+			"tail -50 error_log.Q1"+day(2, 0, 0).In(shopZone).Format("060102")+"00\n"+
 			"system \"ENDTCPSVR SERVER(*HTTP) HTTPSVR(ERPWEB)\"\n"+
 			"system \"STRTCPSVR SERVER(*HTTP) HTTPSVR(ERPWEB)\"\n"+
 			"exit\n")
@@ -169,7 +185,7 @@ func (e *Env) seedHomes(nodes map[string]*vfs.Node) {
 			"system -i \"DSPUSRPRF QSECOFR\" | grep -i expir\n"+
 			"cat notes/TODO.txt\n"+
 			"nano notes/TODO.txt\n"+
-			"system \"WRKOBJ OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)\"\n"+
+			"system \"DSPOBJD OBJ(ERPOBJ/NIGHTBKUP) OBJTYPE(*PGM)\"\n"+
 			"cat /QSYS.LIB/ERPSRC.LIB/QCLSRC.FILE/NIGHTBKUP.MBR\n"+
 			"system \"DSPJOBLOG\"\n"+
 			"psql -U postgres -d wmsbridge -c 'select count(*) from shipment_events'\n"+
@@ -223,7 +239,7 @@ func (e *Env) seedHomes(nodes map[string]*vfs.Node) {
 	tr.file("/home/RPATEL/erp-src/qrpglesrc/ord110r.rpgle", "rpatel", "pgmrgrp", 0o644, day(1, 16, 58), ord110rSource)
 	tr.file("/home/RPATEL/erp-src/qclsrc/eodproc.clle", "rpatel", "pgmrgrp", 0o644, day(140, 11, 30), eodprocSource)
 
-	tr.file("/home/JKOWALSKI/.sh_history", "jkowalski", "opsgrp", 0o600, day(1, 1, 30),
+	tr.file("/home/JKOWALSKI/.bash_history", "jkowalski", "opsgrp", 0o600, day(1, 1, 30),
 		"system \"WRKACTJOB SBS(QBATCH)\"\n"+
 			"system \"DSPMSG QSYSOPR\"\n"+
 			"system \"WRKSYSSTS\"\n"+

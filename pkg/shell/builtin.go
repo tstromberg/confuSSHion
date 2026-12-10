@@ -214,6 +214,8 @@ func cd(_ context.Context, proc *Proc) int {
 	}
 	if err != nil {
 		switch {
+		case sh.zos:
+			proc.Warnf("cd: %s: %s", dir, zosErrText(err))
 		case sh.Dialect == DialectBash:
 			proc.Warnf("cd: %s: %s", dir, fsErrText(err))
 		case sh.Dialect == DialectDash:
@@ -713,7 +715,7 @@ func typ(_ context.Context, p *Proc) int {
 			printf(p.Stdout, "%s is aliased to `%s'\n", name, value)
 		case p.Sh.funcs[name] != nil:
 			printf(p.Stdout, "%s is a function\n", name)
-		case builtin(name, p.Sh.Dialect) != nil:
+		case p.Sh.builtin(name) != nil:
 			printf(p.Stdout, "%s is a shell builtin\n", name)
 		case syntax.IsKeyword(name):
 			if p.Sh.Dialect == DialectBash {
@@ -764,7 +766,7 @@ runCmd:
 		status := 0
 		for _, name := range args {
 			file, err := p.Sh.lookPath(name)
-			isBuiltin := builtin(name, p.Sh.Dialect) != nil
+			isBuiltin := p.Sh.builtin(name) != nil
 			isFunc := p.Sh.funcs[name] != nil
 			switch {
 			case isFunc:
@@ -803,7 +805,7 @@ runCmd:
 		}
 		return status
 	}
-	if b := builtin(args[0], p.Sh.Dialect); b != nil {
+	if b := p.Sh.builtin(args[0]); b != nil {
 		sub := *p
 		sub.Args = args
 		return b(ctx, &sub)
@@ -815,7 +817,7 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 	if len(p.Args) < 2 {
 		return 0
 	}
-	b := builtin(p.Args[1], p.Sh.Dialect)
+	b := p.Sh.builtin(p.Args[1])
 	if b == nil {
 		p.Warnf("builtin: %s: not a shell builtin", p.Args[1])
 		return 1
@@ -823,6 +825,65 @@ func builtinCmd(ctx context.Context, p *Proc) int {
 	sub := *p
 	sub.Args = p.Args[1:]
 	return b(ctx, &sub)
+}
+
+// builtin returns the shell's builtin command name, or nil. Korn shells
+// (ksh, and the UNICOS and z/OS shells built on it) add whence and history.
+func (s *Shell) builtin(name string) Command {
+	if s.korn {
+		switch name {
+		case "whence":
+			return whence
+		case "history":
+			return kshHistory
+		default:
+		}
+	}
+	return builtin(name, s.Dialect)
+}
+
+// whence is ksh's whence: with -v it answers as type does; otherwise it
+// prints what the name runs, a path for programs, and nothing if unknown.
+func whence(ctx context.Context, p *Proc) int {
+	if slices.Contains(p.Args[1:], "-v") {
+		return typ(ctx, p)
+	}
+	status := 0
+	for _, name := range p.Args[1:] {
+		if strings.HasPrefix(name, "-") {
+			continue
+		}
+		value, aliased := p.Sh.Aliases[name]
+		switch file, err := p.Sh.lookPath(name); {
+		case aliased:
+			printf(p.Stdout, "%s\n", value)
+		case p.Sh.funcs[name] != nil || p.Sh.builtin(name) != nil || syntax.IsKeyword(name):
+			printf(p.Stdout, "%s\n", name)
+		case err == nil:
+			printf(p.Stdout, "%s\n", file)
+		default:
+			status = 1
+		}
+	}
+	return status
+}
+
+// kshHistory is ksh's history alias, fc -l: the last 16 commands from
+// $HISTFILE (default ~/.sh_history) and this session, numbered.
+func kshHistory(_ context.Context, p *Proc) int {
+	file := p.Sh.Vars["HISTFILE"]
+	if file == "" {
+		file = path.Join(p.Sh.Vars["HOME"], ".sh_history")
+	}
+	var lines []string
+	if data, err := p.Sh.FS.ReadFile(file); err == nil {
+		lines = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	}
+	lines = append(lines, p.Sh.History...)
+	for i := max(len(lines)-16, 0); i < len(lines); i++ {
+		printf(p.Stdout, "%d\t%s\n", i+1, lines[i])
+	}
+	return 0
 }
 
 func historyBuiltin(_ context.Context, p *Proc) int {
@@ -905,12 +966,31 @@ func killBuiltin(_ context.Context, p *Proc) int {
 			status = 1
 			continue
 		}
-		if !p.Sh.Kill(pid) {
-			p.Warnf("kill: (%d) - No such process", pid)
+		switch {
+		case p.Sh.Kill(pid):
+		case pid == 1 && p.Sh.FS.Superuser():
+			// init exists everywhere and ignores signals it has no handler for.
+		case pid == 1:
+			p.Sh.killFailed(p, pid, "Operation not permitted")
+			status = 1
+		default:
+			p.Sh.killFailed(p, pid, "No such process")
 			status = 1
 		}
 	}
 	return status
+}
+
+// killFailed reports why kill(2) failed for pid, worded as the shell does.
+func (s *Shell) killFailed(p *Proc, pid int, why string) {
+	switch s.Dialect {
+	case DialectCsh:
+		p.Errorf("%d: %s.", pid, why)
+	case DialectBusyBox:
+		p.Warnf("kill: can't kill pid %d: %s", pid, why)
+	default:
+		p.Warnf("kill: (%d) - %s", pid, why)
+	}
 }
 
 func printfBuiltin(_ context.Context, proc *Proc) int {

@@ -35,22 +35,23 @@ type racfGroup struct {
 	name     string
 	superior string
 	owner    string
+	created  string // YY.DDD
 	gid      int
 }
 
 var racfGroups = []racfGroup{
-	{name: "SYS1", superior: "", owner: "IBMUSER", gid: 0},
-	{name: "OMVSGRP", superior: "SYS1", owner: "SYS1", gid: 1},
-	{name: "TTY", superior: "SYS1", owner: "SYS1", gid: 2},
-	{name: "SYSPROG", superior: "SYS1", owner: "SYS1", gid: 200},
-	{name: "OPER", superior: "SYS1", owner: "SYS1", gid: 220},
-	{name: "CLMDEV", superior: "APPDEV", owner: "APPDEV", gid: 310},
-	{name: "APPDEV", superior: "SYS1", owner: "SYS1", gid: 300},
-	{name: "STCGROUP", superior: "SYS1", owner: "SYS1", gid: 900},
-	{name: "IZUADMIN", superior: "SYS1", owner: "SYS1", gid: 9003},
-	{name: "IZUUSER", superior: "SYS1", owner: "SYS1", gid: 9004},
-	{name: "WEBGRP", superior: "STCGROUP", owner: "SYS1", gid: 9020},
-	{name: "ZWEADMIN", superior: "STCGROUP", owner: "SYS1", gid: 9030},
+	{name: "SYS1", superior: "", owner: "IBMUSER", created: "19.142", gid: 0},
+	{name: "OMVSGRP", superior: "SYS1", owner: "SYS1", created: "19.142", gid: 1},
+	{name: "TTY", superior: "SYS1", owner: "SYS1", created: "19.142", gid: 2},
+	{name: "SYSPROG", superior: "SYS1", owner: "SYS1", created: "19.143", gid: 200},
+	{name: "OPER", superior: "SYS1", owner: "SYS1", created: "19.143", gid: 220},
+	{name: "CLMDEV", superior: "APPDEV", owner: "APPDEV", created: "21.203", gid: 310},
+	{name: "APPDEV", superior: "SYS1", owner: "SYS1", created: "20.050", gid: 300},
+	{name: "STCGROUP", superior: "SYS1", owner: "SYS1", created: "19.142", gid: 900},
+	{name: "IZUADMIN", superior: "SYS1", owner: "SYS1", created: "21.033", gid: 9003},
+	{name: "IZUUSER", superior: "SYS1", owner: "SYS1", created: "21.033", gid: 9004},
+	{name: "WEBGRP", superior: "STCGROUP", owner: "SYS1", created: "20.119", gid: 9020},
+	{name: "ZWEADMIN", superior: "STCGROUP", owner: "SYS1", created: "23.212", gid: 9030},
 }
 
 // racfUsers are the people and started task user IDs of this LPAR.
@@ -64,6 +65,11 @@ var racfUsers = []racfUser{
 	{
 		name: "OMVSKERN", fullName: "OMVS KERNEL", owner: "SYS1", group: "OMVSGRP", attrs: "PROTECTED",
 		home: "/", program: "/bin/sh", created: "19.142", uid: 0, gid: 1,
+	},
+	{
+		name: "BPXROOT", fullName: "Z/OS UNIX SUPERUSER", owner: "SYS1", group: "SYS1", attrs: "PROTECTED",
+		data: "DEFAULT SUPERUSER FOR SU AND BPX.DAEMON SETUID", home: "/", program: "/bin/sh",
+		created: "19.142", uid: 0, gid: 0,
 	},
 	{
 		name: "KMORGAN", fullName: "KEVIN MORGAN", owner: "SYSPROG", group: "SYSPROG", groups: []string{"OPER", "IZUADMIN", "ZWEADMIN"},

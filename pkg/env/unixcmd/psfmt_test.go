@@ -1,6 +1,7 @@
 package unixcmd
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -112,5 +113,27 @@ func TestWhoLayouts(t *testing.T) {
 	}
 	if out != row(before) && out != row(before.Add(time.Minute)) { // the login may fall in the next minute
 		t.Errorf("macOS who = %q, want %q", out, row(before))
+	}
+}
+
+// TestSysVWhoRecords checks the SVR4 who options that read utmp's boot and
+// run-level records rather than login entries.
+func TestSysVWhoRecords(t *testing.T) {
+	h := host(SysV)
+	h.RunLevel = '3'
+	if out, _, _ := run(t, Who(h), "who", "who -r", false); !regexp.MustCompile(`^   \.       run-level 3  \w{3} [ \d]\d \d\d:\d\d     3      0  S\n$`).MatchString(out) {
+		t.Errorf("who -r = %q", out)
+	}
+	if out, _, _ := run(t, Who(h), "who", "who -q", true); out != "root\n# users=1\n" {
+		t.Errorf("who -q = %q", out)
+	}
+	out, _, _ := run(t, Who(h), "who", "who -a", true)
+	if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 3 ||
+		!strings.Contains(lines[0], "system boot") || !strings.Contains(lines[1], "run-level 3") || !strings.HasPrefix(lines[2], "root ") {
+		t.Errorf("who -a = %q, want boot, run-level and login records", out)
+	}
+	h.RunLevel = 0
+	if out, _, _ := run(t, Who(h), "who", "who -r", false); out != "" {
+		t.Errorf("who -r without a run level = %q, want nothing", out)
 	}
 }

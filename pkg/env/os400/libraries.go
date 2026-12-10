@@ -14,6 +14,12 @@ type object struct {
 	Size                        int64
 }
 
+// publicExclude are objects shipped or kept *PUBLIC *EXCLUDE: the security
+// commands IBM ships that way, the audit journal, and the backup settings.
+var publicExclude = map[string]bool{
+	"CRTUSRPRF.*CMD": true, "QAUDJRN.*JRN": true, "BKUPCFG.*DTAARA": true,
+}
+
 // objectTypes maps an IFS name extension to the object type.
 var objectTypes = map[string]string{
 	"LIB": "*LIB", "FILE": "*FILE", "PGM": "*PGM", "SRVPGM": "*SRVPGM", "CMD": "*CMD", "MENU": "*MENU",
@@ -49,14 +55,18 @@ var libraryDefs = [][3]string{
 	{"TSCHMIDT", "USR", "Tom Schmidt development"},
 }
 
-// libraryText returns a library's type and text, if it exists.
-func libraryText(name string) (typ, text string, ok bool) {
+// testLibraries were created TYPE(*TEST): the test copy and the
+// programmers' own libraries.
+var testLibraries = map[string]bool{"ERPTST": true, "RPATEL": true, "TSCHMIDT": true}
+
+// libraryText returns a library's text, if it exists.
+func libraryText(name string) (text string, ok bool) {
 	for _, l := range libraryDefs {
 		if l[0] == name {
-			return l[1], l[2], true
+			return l[2], true
 		}
 	}
-	return "", "", false
+	return "", false
 }
 
 // objectDefs are the objects the persona describes beyond what their names
@@ -76,7 +86,6 @@ var objectDefs = []object{
 	{"QSYS", "WRKOBJ", "*CMD", "", "Work with Objects", 16_384},
 	{"QSYS", "STRQSH", "*CMD", "", "Start QSH", 12_288},
 	{"QSYS", "SBMJOB", "*CMD", "", "Submit Job", 69_632},
-	{"QSYS", "QDFTJOBD", "*JOBD", "", "Default job description", 4_096},
 	{"QSYS", "QCTL", "*SBSD", "", "Controlling Subsystem", 135_168},
 	{"QSYS", "QBATCH", "*SBSD", "", "Batch Subsystem", 135_168},
 	{"QSYS", "QINTER", "*SBSD", "", "Interactive Subsystem", 167_936},
@@ -98,6 +107,20 @@ var objectDefs = []object{
 	{"QGPL", "QSTRUP", "*PGM", "CLLE", "Startup program - modified DM", 77_824},
 	{"QGPL", "STRPGSQL", "*PGM", "CLLE", "Start PostgreSQL 12", 53_248},
 	{"QGPL", "QBATCH", "*JOBQ", "", "Batch job queue", 20_480},
+	{"QGPL", "QINTER", "*JOBQ", "", "Interactive job queue", 20_480},
+	{"QGPL", "QPGMR", "*JOBQ", "", "Programmer job queue", 20_480},
+	{"QGPL", "QSPL", "*JOBQ", "", "Spooling job queue", 20_480},
+	{"QGPL", "QS36EVOKE", "*JOBQ", "", "S/36 environment evoke job queue", 20_480},
+	{"QGPL", "QDFTJOBD", "*JOBD", "", "Default job description", 4_096},
+	{"QGPL", "QBATCH", "*JOBD", "", "Batch job description", 4_096},
+	{"QGPL", "QPGMR", "*JOBD", "", "Programmer job description", 4_096},
+	{"QGPL", "QDFTSVR", "*JOBD", "", "Default server job description", 4_096},
+	{"QGPL", "QRPGLESRC", "*FILE", "PF", "Source for ILE RPG programs", 69_632},
+	{"QGPL", "QDDSSRC", "*FILE", "PF", "Source for DDS", 45_056},
+	{"QGPL", "QTXTSRC", "*FILE", "PF", "Source for text", 32_768},
+	{"QGPL", "QCBLSRC", "*FILE", "PF", "Source for COBOL programs", 28_672},
+	{"QGPL", "QRPGSRC", "*FILE", "PF", "Source for RPG programs", 28_672},
+	{"QGPL", "QSTRUPCL", "*FILE", "PF", "Source for the startup program", 28_672},
 	{"QGPL", "QPRINT", "*OUTQ", "", "Default printer output queue", 24_576},
 	{"QUSRSYS", "QSECOFR", "*MSGQ", "", "", 212_992},
 	{"QUSRSYS", "DMUELLER", "*MSGQ", "", "", 208_896},
@@ -165,7 +188,7 @@ func libPath(lib string) string {
 // describe returns what WRKOBJ shows for an object found in the IFS.
 func describe(lib, name, typ string) object {
 	if typ == "*LIB" {
-		_, text, _ := libraryText(name)
+		text, _ := libraryText(name)
 		return object{Lib: "QSYS", Name: name, Type: typ, Text: text}
 	}
 	for _, o := range objectDefs {
@@ -207,7 +230,11 @@ func (e *Env) seedLibraries(nodes map[string]*vfs.Node) {
 			t.dir(p, owner, "0", 0o755)
 			continue
 		}
-		t.nodes[p] = &vfs.Node{Mode: 0o644, Owner: owner, Group: "0", MTime: t.mtime, Source: paddedReader{size: o.Size}, Size: o.Size}
+		mode := fs.FileMode(0o644)
+		if publicExclude[o.Name+"."+o.Type] {
+			mode = 0o600
+		}
+		t.nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: "0", MTime: t.mtime, Source: paddedReader{size: o.Size}, Size: o.Size}
 	}
 	seedProfiles(t, now)
 

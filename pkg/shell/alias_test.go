@@ -16,7 +16,9 @@ func TestAliases(t *testing.T) {
 	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
 	var out strings.Builder
 	s := New(fsys, 100, "/", nil)
-	s.Aliases = map[string]string{}
+	if s.Aliases == nil {
+		t.Fatal("New() shell has no alias table; bash's alias builtin would be missing")
+	}
 	s.Stdout, s.Stderr, s.Stdin = &out, &out, strings.NewReader("")
 	s.TTY = &scriptTTY{}
 	s.Run(t.Context(), "alias hi='echo hello' echo='echo -n'")

@@ -158,7 +158,8 @@ var clPositional = map[string][]string{
 	"RMVLIBLE": {"LIB"}, "NETSTAT": {"OPTION"}, "SNDMSG": {"MSG", "TOUSR"}, "CRTLIB": {"LIB"}, "DLTLIB": {"LIB"},
 	"WRKACTJOB": {"OUTPUT"}, "STRTCPSVR": {"SERVER"}, "ENDTCPSVR": {"SERVER"}, "STRSBS": {"SBSD"}, "ENDSBS": {"SBS"},
 	"DLTF": {"FILE"}, "CHGCURLIB": {"CURLIB"}, "DSPAUTUSR": {"SEQ"}, "WRKUSRPRF": {"USRPRF"}, "CHGPWD": {},
-	"DSPFD": {"FILE"}, "RUNSQL": {"SQL"}, "DLTPGM": {"PGM"}, "DSPPGM": {"PGM"}, "ENDJOB": {"JOB"},
+	"DSPFD": {"FILE"}, "DSPHDWRSC": {"TYPE", "OUTPUT"}, "DSPLOG": {"LOG", "PERIOD", "OUTPUT"},
+	"RUNSQL": {"SQL"}, "DLTPGM": {"PGM"}, "DSPPGM": {"PGM"}, "ENDJOB": {"JOB"},
 }
 
 // get returns parameter kw, falling back to its positional slot.
@@ -203,14 +204,21 @@ type clJob struct {
 	user   string   // upper case
 	log    []string // request messages for DSPJOBLOG
 	number int
+	// interactive is set for a 5250 sign-on job, which may run commands
+	// limited to *INTERACT; PASE's system runs them in a batch setting.
+	interactive bool
 }
 
 func (e *Env) newJob(p *shell.Proc) *clJob {
 	return &clJob{
 		env: e, p: p, user: strings.ToUpper(p.Sh.FS.User),
-		number: 400000 + (p.PID*7919)%500000, now: time.Now().UTC(),
+		number: jobNumber(p.PID), now: time.Now().In(shopZone),
 	}
 }
+
+// jobNumber is the number of the job PASE process pid runs in: each fork
+// starts a job, numbered in order after those started since the IPL.
+func jobNumber(pid int) int { return 410_000 + pid%500_000 }
 
 // run executes one CL command.
 func (j *clJob) run(ctx context.Context, src string) clResult {
@@ -223,7 +231,7 @@ func (j *clJob) run(ctx context.Context, src string) clResult {
 	}
 	j.log = append(j.log, c.Source)
 	if c.Lib != "" && c.Lib != "QSYS" && c.Lib != "*LIBL" && c.Lib != "QSYS2" {
-		if _, _, ok := libraryText(c.Lib); !ok {
+		if _, ok := libraryText(c.Lib); !ok {
 			return analyzerError("CPD0030", "Command %s in library %s not found.", c.Name, c.Lib)
 		}
 	}
@@ -236,14 +244,14 @@ func (j *clJob) run(ctx context.Context, src string) clResult {
 		return j.call(ctx, &c)
 	default:
 	}
+	if clInteractive[c.Name] && !j.interactive || clProgramOnly[c.Name] {
+		return analyzerError("CPD0031", "Command %s not allowed in this setting.", c.Name)
+	}
 	if fn, ok := clHandlers[c.Name]; ok {
 		return fn(j, &c)
 	}
 	if clSilent[c.Name] {
 		return clResult{}
-	}
-	if clInteractive[c.Name] {
-		return analyzerError("CPD0031", "Command %s not allowed in this setting.", c.Name)
 	}
 	lib := c.Lib
 	if lib == "" {
@@ -270,6 +278,17 @@ var clInteractive = map[string]bool{
 	"WRKSYSVAL": true, "STRSEU": true, "STRPDM": true, "WRKMBRPDM": true, "WRKOBJPDM": true, "SIGNOFF": true,
 	"CHGPWD": true, "WRKCFGSTS": true, "WRKTCPSTS": true, "CFGTCP": true, "WRKLNK": true, "EDTF": true,
 	"WRKJOBSCDE": true, "WRKWTR": true, "WRKDSKSTS": true, "WRKSRVTBLE": true, "STRITF": true,
+	"NETSTAT": true, "WRKOBJ": true, "WRKLIB": true, "WRKMSGQ": true, "WRKSBS": true, "WRKOBJLCK": true,
+	"WRKPRB": true, "STRSST": true, "STRDFU": true, "STRQRY": true, "WRKQRY": true,
+}
+
+// clProgramOnly are commands allowed only inside a CL program: from a
+// command line or system they are refused.
+var clProgramOnly = map[string]bool{
+	"RTVUSRPRF": true, "RTVSYSVAL": true, "RTVJOBA": true, "RTVDTAARA": true, "RTVNETA": true, "RTVOBJD": true,
+	"RTVMBRD": true, "CHGVAR": true, "DCL": true, "DCLF": true, "MONMSG": true, "GOTO": true, "IF": true,
+	"ELSE": true, "DO": true, "ENDDO": true, "PGM": true, "ENDPGM": true, "RCVF": true, "SNDPGMMSG": true,
+	"RCVMSG": true, "RETURN": true,
 }
 
 // clHandlers implement the commands the persona simulates.
@@ -284,8 +303,10 @@ var clHandlers = map[string]func(*clJob, *clCommand) clResult{
 	"DLTUSRPRF": (*clJob).dltusrprf,
 	"DSPAUTUSR": (*clJob).dspautusr,
 	"WRKOBJ":    (*clJob).wrkobj,
-	"DSPOBJD":   (*clJob).wrkobj,
+	"DSPOBJD":   (*clJob).dspobjd,
 	"DSPLIB":    (*clJob).dsplib,
+	"DSPLOG":    (*clJob).dsplog,
+	"DSPHDWRSC": (*clJob).dsphdwrsc,
 	"DSPSYSVAL": (*clJob).dspsysval,
 	"DSPJOBLOG": (*clJob).dspjoblog,
 	"DSPMSG":    (*clJob).dspmsg,
@@ -451,7 +472,7 @@ func (j *clJob) qsh(ctx context.Context, c *clCommand) clResult {
 
 func (j *clJob) addlible(c *clCommand) clResult {
 	lib := c.get("LIB")
-	if _, _, ok := libraryText(lib); !ok {
+	if _, ok := libraryText(lib); !ok {
 		if _, err := j.p.Sh.FS.Stat(libPath(lib)); err != nil {
 			return escape("CPF2110", "Library %s not found.", lib)
 		}

@@ -288,7 +288,7 @@ Queue     Run limit  Max CPU time   Max memory   Notes
 express       2         10 min        8 Mw       high priority, debugging
 short         4          1 hour      16 Mw
 medium        3          4 hours     32 Mw
-long          2         24 hours     64 Mw       checkpointed nightly
+long          2        120 hours     64 Mw       checkpointed nightly
 weekend       1         60 hours    100 Mw       runs Fri 18:00 - Mon 06:00
 </PRE>
 <P>Submit with <TT>qsub</TT>; limits go on <TT>#QSUB</TT> lines at the top of the

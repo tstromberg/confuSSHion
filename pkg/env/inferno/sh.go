@@ -119,6 +119,7 @@ func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
 	onStart func(string), onCmd func(string, string, int),
+	_ env.Fallback,
 ) int {
 	s := e.newSession(fsys, home)
 	reader := env.NewLineReader(rw)

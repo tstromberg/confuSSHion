@@ -184,6 +184,21 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	return applyLLMExecReply(proc, reply, !isBaseBinary)
 }
 
+// runnerFallback lets a persona with its own interpreter (an env.ShellRunner)
+// hand a real program it does not implement to the LLM fallback, as the
+// Unknown hook does for pkg/shell. Each program runs as a process of a
+// throwaway shell over the session's files.
+func (h *Holodeck) runnerFallback(
+	sess *store.Session, curEnv env.Persona, fsys *vfs.FS, home string, llmCalls *atomic.Int32,
+) env.Fallback {
+	return func(ctx context.Context, file string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+		sh := shell.New(fsys, 1400, home, curEnv.InitialEnv(fsys.User))
+		sh.Stdin, sh.Stdout, sh.Stderr = stdin, stdout, stderr
+		proc := &shell.Proc{Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: stdout, Stderr: stderr, Path: file, Args: args, PID: 1401}
+		return h.handleUnknownProgramEnv(ctx, sess, proc, llmCalls, curEnv)
+	}
+}
+
 func looksLikeDaemonLaunch(args []string) bool {
 	for _, arg := range args[1:] {
 		switch arg {

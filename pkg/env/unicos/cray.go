@@ -39,7 +39,7 @@ var queues = []queue{
 	{name: "express", limit: 2, cpu: "10:00", mem: "8Mw", enabled: true, started: true},
 	{name: "short", limit: 4, cpu: "1:00:00", mem: "16Mw", enabled: true, started: true},
 	{name: "medium", limit: 3, cpu: "4:00:00", mem: "32Mw", enabled: true, started: true},
-	{name: "long", limit: 2, cpu: "24:00:00", mem: "64Mw", enabled: true, started: true},
+	{name: "long", limit: 2, cpu: "120:00:00", mem: "64Mw", enabled: true, started: true},
 	{name: "weekend", limit: 1, cpu: "60:00:00", mem: "100Mw", enabled: true, started: false},
 }
 
@@ -128,7 +128,7 @@ func renderQstat(host string, reqs []nqsRequest, queueName, user string) string 
 				jid = strconv.Itoa(r.jid)
 			}
 			fmt.Fprintf(&b, "%-13.13s %-7.7s %-8.8s %-21.21s %4s %4d %6d %6d %s\n",
-				r.id(host), r.name, r.user, r.queue+"@"+host, jid, r.prty, r.reqMem, r.reqTim, r.state)
+				r.id(host), r.name, r.user, r.queue+"@"+host, jid, r.prty, r.memNow(), r.timeLeft(), r.state)
 		}
 	}
 	b.WriteString("no pipe queue entries\nno device queue entries\n")
@@ -157,7 +157,7 @@ func (e *Env) cmdQstat(_ context.Context, p *shell.Proc) int {
 			p.Errorf("nqs-4510 qstat: CAUTION\n  Invalid option <%s>.", a)
 			p.Errorf("Usage: qstat [-a] [-b] [-d] [-f] [-l] [-m] [-p] [-s] [-x] [-u user] [queue|request-id ...]")
 			return 2
-		case strings.Contains(a, "."):
+		case strings.Contains(a, ".") || strings.Trim(a, "0123456789") == "":
 			ids = append(ids, a)
 		default:
 			queueName = strings.TrimSuffix(a, "@"+e.Config.Hostname)
@@ -168,8 +168,8 @@ func (e *Env) cmdQstat(_ context.Context, p *shell.Proc) int {
 		p.Printf("%s", queueSummary(e.Config.Hostname, reqs))
 		return 0
 	}
+	var rows []nqsRequest
 	if len(ids) > 0 {
-		var rows []nqsRequest
 		for _, id := range ids {
 			r, ok := findRequest(reqs, id)
 			if !ok {
@@ -178,22 +178,27 @@ func (e *Env) cmdQstat(_ context.Context, p *shell.Proc) int {
 			}
 			rows = append(rows, r)
 		}
-		if full {
-			for i := range rows {
-				r := &rows[i]
-				p.Printf("%s", fullRequest(e.Config.Hostname, r))
-			}
+		if len(rows) == 0 {
 			return 0
 		}
-		if len(rows) > 0 {
-			p.Printf("%s", renderQstat(e.Config.Hostname, rows, "", ""))
+	} else {
+		if !all && user == "" && p.Sh.FS.User != "root" {
+			user = p.Sh.FS.User
 		}
+		for i := range reqs {
+			r := &reqs[i]
+			if (queueName == "" || r.queue == queueName) && (user == "" || r.user == user) {
+				rows = append(rows, *r)
+			}
+		}
+	}
+	if !full || len(rows) == 0 {
+		p.Printf("%s", renderQstat(e.Config.Hostname, rows, "", ""))
 		return 0
 	}
-	if !all && user == "" && p.Sh.FS.User != "root" {
-		user = p.Sh.FS.User
+	for i := range rows {
+		p.Printf("%s", fullRequest(e.Config.Hostname, &rows[i]))
 	}
-	p.Printf("%s", renderQstat(e.Config.Hostname, reqs, queueName, user))
 	return 0
 }
 
@@ -268,7 +273,7 @@ func fullRequest(host string, r *nqsRequest) string {
 		fmt.Fprintf(&b, "  Job Identifier:  %d\n", r.jid)
 	}
 	fmt.Fprintf(&b, "\n  RESOURCES          LIMIT          USED\n  Per-req CPU time   %-14d %d\n  Per-req memory     %-14s %dkw\n\n",
-		r.reqTim, int(r.started.Seconds()*r.cpus), strconv.Itoa(r.reqMem)+"kw", r.sz/2)
+		r.reqTim, int(r.cpuUsed().Seconds()), strconv.Itoa(r.reqMem)+"kw", r.sz/2)
 	return b.String()
 }
 
@@ -488,9 +493,12 @@ func (e *Env) qmgrShow(p *shell.Proc, f []string) {
 	}
 }
 
-// cmdJstat is jstat(1): the active jobs and their limits.
+// cmdJstat is jstat(1): the active jobs and their limits. Memory is in
+// clicks of 512 words, and "****" means no limit.
 func (e *Env) cmdJstat(_ context.Context, p *shell.Proc) int {
-	procs := e.processes(p)
+	procs := append(e.processes(p), proc{
+		pid: p.PID, ppid: p.Sh.PID, jid: sessionJID(p), user: p.Sh.FS.User, cmd: "jstat", sz: 58, state: 'R',
+	})
 	args := p.Args[1:]
 	if len(args) >= 1 && strings.HasPrefix(args[0], "-j") {
 		jidStr := strings.TrimPrefix(args[0], "-j")
@@ -514,13 +522,14 @@ func (e *Env) cmdJstat(_ context.Context, p *shell.Proc) int {
 		return 0
 	}
 	type job struct {
-		owner  string
-		cmd    string
-		memLim string
-		cpuLim string
-		nproc  int
-		mem    int
-		cpu    time.Duration
+		owner   string
+		cmd     string
+		memLim  string
+		cpuLim  string
+		nproc   int
+		procLim int
+		mem     int
+		cpu     time.Duration
 	}
 	var jobs []int
 	byJID := map[int]*job{}
@@ -530,7 +539,7 @@ func (e *Env) cmdJstat(_ context.Context, p *shell.Proc) int {
 		}
 		j, ok := byJID[pr.jid]
 		if !ok {
-			j = &job{owner: pr.user, memLim: "****", cpuLim: "****"}
+			j = &job{owner: pr.user, memLim: "****", cpuLim: "****", procLim: procLimit(pr.user, false)}
 			byJID[pr.jid] = j
 			jobs = append(jobs, pr.jid)
 		}
@@ -538,13 +547,16 @@ func (e *Env) cmdJstat(_ context.Context, p *shell.Proc) int {
 			j.owner = pr.user
 		}
 		j.nproc++
-		j.mem += pr.sz
+		if !pr.shared {
+			j.mem += pr.sz
+		}
 		j.cpu += pr.cpu
 		j.cmd = pr.cmd
 		for i := range requests {
 			r := &requests[i]
 			if r.jid == pr.jid {
 				j.memLim, j.cpuLim, j.cmd = strconv.Itoa(r.reqMem*2), strconv.Itoa(r.reqTim), r.program
+				j.procLim = procLimit(r.user, true)
 			}
 		}
 	}
@@ -554,23 +566,72 @@ func (e *Env) cmdJstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("   ---  -----    ---  ---   ---   ---    ---     ---     ---     ---  -------\n")
 	for _, jid := range jobs {
 		j := byJID[jid]
-		p.Printf("%6d  %-8s %3d   98     0  ****  %5d  %6s  %6d  %6s  %s\n", jid, j.owner, j.nproc, j.mem, j.memLim,
+		p.Printf("%6d  %-8s %3d  %3d     0  ****  %5d  %6s  %6d  %6s  %s\n", jid, j.owner, j.nproc, j.procLim, j.mem, j.memLim,
 			int(j.cpu.Seconds()), j.cpuLim, j.cmd)
 	}
 	return 0
 }
 
-// cmdJa is ja(1), the job accounting report for the session.
+// cmdJa is ja(1). Run bare, it enables job accounting for the session by
+// creating $TMPDIR/.jacct<jid>; the reports read that file, which only
+// exists once accounting is on, and -t ends accounting by removing it.
 func (e *Env) cmdJa(_ context.Context, p *shell.Proc) int {
-	report := false
+	report, terminate := false, false
+	file := ""
 	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && strings.ContainsAny(a, "sclfo") {
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			file = a
+		case strings.ContainsAny(a, "cfos"):
 			report = true
+			terminate = terminate || strings.Contains(a, "t")
+		case strings.Contains(a, "t"):
+			terminate = true
+		default:
 		}
 	}
-	if !report {
-		return 0 // enables job accounting for the session
+	if file == "" {
+		tmp := p.Env["TMPDIR"]
+		if tmp == "" {
+			tmp = "/tmp"
+		}
+		file = fmt.Sprintf("%s/.jacct%d", tmp, sessionJID(p))
 	}
+	abs := p.Abs(file)
+	st, err := p.Sh.FS.Stat(abs)
+	if !report && !terminate {
+		if err == nil {
+			return 0 // already enabled
+		}
+		if err := p.Sh.FS.WriteFile(abs, []byte(strconv.Itoa(len(p.Sh.History))+"\n"), 0o600, false); err != nil {
+			p.Errorf("ja: cannot create %s: Permission denied", file)
+			return 1
+		}
+		return 0
+	}
+	if err != nil {
+		p.Errorf("ja: cannot open job accounting file %s: No such file or directory", file)
+		return 1
+	}
+	if report {
+		enabledAt := 0
+		if data, err := p.Sh.FS.ReadFileLimit(abs, 64); err == nil {
+			enabledAt, _ = strconv.Atoi(strings.TrimSpace(string(data))) //nolint:errcheck // a damaged file counts from zero
+		}
+		e.jaSummary(p, abs, st.MTime, max(1, len(p.Sh.History)-enabledAt))
+	}
+	if terminate {
+		if err := p.Sh.FS.Remove(abs); err != nil {
+			p.Errorf("ja: cannot remove %s: Permission denied", file)
+			return 1
+		}
+	}
+	return 0
+}
+
+// jaSummary prints ja -s, the summary report, for the accounting file abs
+// created at enabled.
+func (e *Env) jaSummary(p *shell.Proc, abs string, enabled time.Time, commands int) {
 	zone := e.TimeZone()
 	user := p.Sh.FS.User
 	acct, ok := lookupAccount(user)
@@ -578,12 +639,12 @@ func (e *Env) cmdJa(_ context.Context, p *shell.Proc) int {
 		usr, _ := e.LookupPersonaUser(user)
 		acct = account{name: user, uid: usr.UID, gid: usr.GID}
 	}
-	start := p.Sh.Login.In(zone)
+	start := enabled.In(zone)
 	now := time.Now().In(zone)
 	elapsed := int(now.Sub(start).Seconds())
 	p.Printf("Job Accounting - Summary Report\n")
 	p.Printf("===============================\n\n")
-	p.Printf("Job Accounting File Name               : %s/.jacct%d\n", "/tmp", sessionJID(p))
+	p.Printf("Job Accounting File Name               : %s\n", abs)
 	p.Printf("Operating System                       : %s %s %s %s %s\n", sysname, e.Config.Hostname, release, version, machine)
 	p.Printf("User Name (ID)                         : %s (%d)\n", acct.name, acct.uid)
 	p.Printf("Group Name (ID)                        : %s (%d)\n", groupName(acct.gid), acct.gid)
@@ -603,9 +664,8 @@ func (e *Env) cmdJa(_ context.Context, p *shell.Proc) int {
 	p.Printf("Maximum memory used                    :   %12.4f    MWords\n", 0.1182)
 	p.Printf("Logical I/O Requests                   :   %10d\n", 41)
 	p.Printf("Physical I/O Requests                  :   %10d\n", 17)
-	p.Printf("Number of Commands                     :   %10d\n", max(1, len(p.Sh.History)))
+	p.Printf("Number of Commands                     :   %10d\n", commands)
 	p.Printf("Billing Units                          :   %12.4f\n", 0.0)
-	return 0
 }
 
 // cmdUdbsee prints user database records as udbgen source.
@@ -692,16 +752,22 @@ func udbRecord(a *account, privileged bool) string {
 	}
 	b.WriteString("        resgrp            :0: # uid\n")
 	for _, kind := range []string{"b", "i"} {
-		procs := "98"
-		if kind == "i" && a.uid >= 1000 {
-			procs = "16"
-		}
-		fmt.Fprintf(&b, "        jproclim[%s]       :%s:\n", kind, procs)
+		fmt.Fprintf(&b, "        jproclim[%s]       :%d:\n", kind, procLimit(a.name, kind == "b"))
 		for _, lim := range []string{"jcpulim", "jmemlim", "jfilelim", "pcpulim", "pmemlim", "pfilelim"} {
 			fmt.Fprintf(&b, "        %s[%s]%s:unlimited:\n", lim, kind, strings.Repeat(" ", 9-len(lim)))
 		}
 	}
 	return b.String()
+}
+
+// procLimit is a user's per-job process limit from the UDB: jproclim[b] for
+// batch jobs, jproclim[i] for interactive ones, which is tighter for the
+// department's users than for staff and system accounts.
+func procLimit(user string, batch bool) int {
+	if a, ok := lookupAccount(user); !batch && (!ok || a.uid >= 1000) {
+		return 16
+	}
+	return 98
 }
 
 func joinInts(v []int) string {
@@ -712,7 +778,9 @@ func joinInts(v []int) string {
 	return strings.Join(s, ",")
 }
 
-// cmdSar is sar(1) reading today's CPU utilization record.
+// cmdSar is sar(1) reading today's record, or sampling now. The CPU report
+// has the UNICOS columns: %usr, %sys, %idle and %guest make up the total,
+// %wsem is part of %sys and %wio part of %idle.
 func (e *Env) cmdSar(_ context.Context, p *shell.Proc) int {
 	zone := e.TimeZone()
 	now := time.Now().In(zone)
@@ -727,40 +795,80 @@ func (e *Env) cmdSar(_ context.Context, p *shell.Proc) int {
 		}
 	}
 	p.Printf("\n%s %s %s %s %s    %s\n\n", sysname, e.Config.Hostname, release, version, machine, now.Format("01/02/06"))
-	head := "    %usr    %sys    %wio   %idle"
+	head := []string{"%usr", "%sys", "%wsem", "#locks", "%idle", "%wio", "%guest"}
 	if queueReport {
-		head = " runq-sz %runocc swpq-sz %swpocc"
+		head = []string{"runq-sz", "%runocc", "swpq-sz", "%swpocc"}
 	}
-	row := func(i int) string {
-		if queueReport {
-			return fmt.Sprintf("%8.1f %7d %7s %7s", 5.2+float64(i%5)/10, 99, "", "")
-		}
-		usr := 78 + (i*7)%15
-		sys := 2 + i%3
-		wio := i % 2
-		return fmt.Sprintf("%8d %7d %7d %7d", usr, sys, wio, 100-usr-sys-wio)
-	}
+	sample := func(i int) []int { return sarSample(queueReport, i) }
+	format := func(v []int) string { return sarFormat(queueReport, v) }
+	var times []time.Time
+	var rows [][]int
 	if len(nums) > 0 {
 		count := 1
 		if len(nums) > 1 {
 			count = min(nums[1], 20)
 		}
-		p.Printf("%s%s\n", now.Format("15:04:05"), head)
+		times = append(times, now)
 		for i := range count {
-			p.Printf("%s%s\n", now.Add(time.Duration((i+1)*nums[0])*time.Second).Format("15:04:05"), row(i+int(now.Unix()%7)))
+			times = append(times, now.Add(time.Duration((i+1)*nums[0])*time.Second))
+			rows = append(rows, sample(i+int(now.Unix()%7)))
 		}
-		p.Printf("\nAverage %s\n", row(3))
+	} else {
+		midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
+		times = append(times, midnight)
+		for t := midnight.Add(20 * time.Minute); t.Before(now); t = t.Add(20 * time.Minute) {
+			times = append(times, t)
+			rows = append(rows, sample(len(rows)))
+		}
+	}
+	var b strings.Builder
+	for _, h := range head {
+		fmt.Fprintf(&b, "%8s", h)
+	}
+	p.Printf("%s%s\n", times[0].Format("15:04:05"), b.String())
+	for i, r := range rows {
+		p.Printf("%s%s\n", times[i+1].Format("15:04:05"), format(r))
+	}
+	if len(rows) == 0 {
 		return 0
 	}
-	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-	p.Printf("%s%s\n", midnight.Format("15:04:05"), head)
-	i := 0
-	for t := midnight.Add(20 * time.Minute); t.Before(now); t = t.Add(20 * time.Minute) {
-		p.Printf("%s%s\n", t.Format("15:04:05"), row(i))
-		i++
+	avg := make([]int, len(rows[0]))
+	for j := range avg {
+		sum := 0
+		for _, r := range rows {
+			sum += r[j]
+		}
+		avg[j] = (sum + len(rows)/2) / len(rows)
 	}
-	p.Printf("\nAverage %s\n", row(3))
+	if !queueReport {
+		avg[4] = 100 - avg[0] - avg[1] - avg[6]
+		avg[2], avg[5] = min(avg[2], avg[1]), min(avg[5], avg[4])
+	}
+	p.Printf("\nAverage %s\n", format(avg))
 	return 0
+}
+
+// sarSample is the i'th sample of the CPU report, or of the queue report:
+// runq-sz in tenths and %runocc, the swap queue being always empty.
+func sarSample(queueReport bool, i int) []int {
+	if queueReport {
+		return []int{52 + i%5, 99}
+	}
+	usr, sys := 58+(i*7)%13, 3+i%3
+	idle := 100 - usr - sys
+	return []int{usr, sys, i % 2, 4 + (i*5)%11, idle, min(idle, i%3), 0}
+}
+
+func sarFormat(queueReport bool, v []int) string {
+	var b strings.Builder
+	for j, n := range v {
+		if queueReport && j == 0 {
+			fmt.Fprintf(&b, "%8.1f", float64(n)/10)
+			continue
+		}
+		fmt.Fprintf(&b, "%8d", n)
+	}
+	return b.String()
 }
 
 // cmdTarget is target(1): the CPU characteristics compilers target.
@@ -801,7 +909,7 @@ func cmdTarget(_ context.Context, p *shell.Proc) int {
 		{"memspeed", "14"},
 		{"clocktim", strconv.Itoa(clockPS)},
 		{"numclstr", strconv.Itoa(ncpu + 1)},
-		{"bankbusy", "7"},
+		{"bankbusy", "14"}, // a J90 bank can be accessed once every 14 clocks
 	} {
 		p.Printf("    %-10s= %s\n", kv[0], kv[1])
 	}
@@ -822,8 +930,8 @@ func cmdSysconf(_ context.Context, p *shell.Proc) int {
 		{"CPCYCLE", strconv.Itoa(clockPS)},
 		{"NBANKS", "256"},
 		{"CHIPSZ", "4194304"},
-		{"USRMEM", strconv.Itoa(memWords - 9437184)},
-		{"SYSMEM", "9437184"},
+		{"USRMEM", strconv.Itoa(memWords - sysMemWords)},
+		{"SYSMEM", strconv.Itoa(sysMemWords)},
 		{"SDS", "0"},
 		{"SSD", "0"},
 		{"NVHISP", "0"},
@@ -833,7 +941,7 @@ func cmdSysconf(_ context.Context, p *shell.Proc) int {
 		{"NMOUNT", "40"},
 		{"NPTY", "64"},
 		{"NUSERS", "128"},
-		{"OPEN_MAX", "1024"},
+		{"OPEN_MAX", strconv.Itoa(openMax)},
 		{"OS_HZ", "100"},
 		{"AVL", "1"},
 		{"BDM", "0"},

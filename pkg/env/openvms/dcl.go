@@ -84,6 +84,7 @@ func (e *Env) RunInteractive(
 	ctx context.Context, fsys *vfs.FS, home string,
 	rw io.ReadWriter,
 	onStart func(string), onCmd func(string, string, int),
+	_ env.Fallback,
 ) int {
 	sess := e.newDCLSession(fsys, home)
 	reader := env.NewLineReader(rw)

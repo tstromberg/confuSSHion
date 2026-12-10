@@ -272,6 +272,11 @@ func Who(h *Host) shell.Command {
 		for _, a := range p.Args[1:] {
 			boot = boot || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'b') || a == "--boot"
 		}
+		if h.Style == SysV {
+			if h.sysvWho(p) {
+				return 0
+			}
+		}
 		bsd := h.Style == BSD || h.Style == Darwin
 		if boot && bsd && h.Who == Who44BSD {
 			p.Errorf("who: illegal option -- b\nusage: who [file]\n       who am i")
@@ -309,6 +314,48 @@ func Who(h *Host) shell.Command {
 			p.Printf("%-8s %-12s %s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("2006-01-02 15:04"), h.From(p))
 		}
 		return 0
+	}
+}
+
+// sysvWho answers the SVR4 who options that list utmp's non-login records:
+// -r (run level), -q (names and a count) and -a (everything). It reports
+// whether the arguments asked for any of them.
+func (h *Host) sysvWho(p *shell.Proc) bool {
+	var all, quick, run bool
+	for _, a := range p.Args[1:] {
+		if len(a) > 1 && a[0] == '-' {
+			all = all || strings.ContainsRune(a, 'a')
+			quick = quick || strings.ContainsRune(a, 'q')
+			run = run || strings.ContainsRune(a, 'r')
+		}
+	}
+	boot := h.Boot.In(h.zone())
+	switch {
+	case quick:
+		names := ""
+		if Users(p) > 0 {
+			names = p.Sh.FS.User
+		}
+		p.Printf("%s\n# users=%d\n", names, Users(p))
+	case all:
+		p.Printf("   .       system boot  %s\n", boot.Add(17*time.Second).Format("Jan _2 15:04"))
+		h.runLevel(p, boot)
+		if Users(p) > 0 {
+			p.Printf("%-8s   %-12s %s   .  %5d  (%s)\n", p.Sh.FS.User, h.tty(), h.Login(p).Format("Jan _2 15:04"), p.Sh.PID, h.From(p))
+		}
+	case run:
+		h.runLevel(p, boot)
+	default:
+		return false
+	}
+	return true
+}
+
+// runLevel prints utmp's run-level record: the state init entered at boot,
+// how many times it has entered it, and the state before (S, single user).
+func (h *Host) runLevel(p *shell.Proc, boot time.Time) {
+	if h.RunLevel != 0 {
+		p.Printf("   .       run-level %c  %s     %c      0  S\n", h.RunLevel, boot.Add(40*time.Second).Format("Jan _2 15:04"), h.RunLevel)
 	}
 }
 

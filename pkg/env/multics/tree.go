@@ -84,9 +84,15 @@ var boundSegments = []struct {
 	}},
 	{"system_library_standard", "bound_info_rtns_", []string{
 		"who", "how_many_users", "hmu", "print_motd", "pmotd", "list_ref_names", "lrn", "resource_usage", "ru",
+		"where", "wh",
 	}},
-	{"system_library_standard", "bound_full_cp_", []string{"user", "string", "equal", "not", "exists", "path"}},
-	{"system_library_standard", "bound_access_commands_", []string{"list_acl", "la", "set_acl", "sa", "delete_acl", "da"}},
+	{"system_library_standard", "bound_full_cp_", []string{"user", "string", "equal", "not", "exists", "path", "system"}},
+	{"system_library_standard", "bound_access_commands_", []string{
+		"list_acl", "la", "set_acl", "sa", "delete_acl", "da", "print_proc_auth", "ppa",
+	}},
+	{"system_library_standard", "bound_command_env_", []string{
+		"ready", "rdy", "ready_off", "rdf", "ready_on", "rdn",
+	}},
 	{"system_library_standard", "bound_msg_facility_", []string{
 		"send_message", "sm", "accept_messages", "am", "defer_messages", "dm", "print_messages", "pm", "mail", "ml",
 	}},
@@ -98,7 +104,7 @@ var boundSegments = []struct {
 		"set_search_rules", "ssr", "print_search_rules", "psr", "add_search_rules", "asr",
 	}},
 	{"system_library_standard", "bound_help_", []string{"help", "list_help", "lh"}},
-	{"system_library_standard", "bound_io_commands_", []string{"io_call", "io"}},
+	{"system_library_standard", "bound_io_commands_", []string{"io_call", "io", "print_attach_table", "pat"}},
 	{"system_library_standard", "bound_time_rtns_", []string{"date_time", "date", "time", "clock"}},
 	{"system_library_standard", "bound_as_requests_", []string{"logout"}},
 	{"system_library_standard", "bound_command_loop_", nil},
@@ -121,6 +127,7 @@ var boundSegments = []struct {
 	{"system_library_unbundled", "bound_fort_.1", nil},
 	{"system_library_unbundled", "bound_basic_", nil},
 	{"system_library_unbundled", "bound_lisp_intrprtr_.1", nil},
+	{"system_library_tools", "nothing", []string{"nt", "null_entry_"}},
 	{"system_library_tools", "bound_admin_tools_", nil},
 	{"system_library_tools", "bound_user_ctl_", nil},
 	{"system_library_tools", "bound_metering_cmds_", nil},
@@ -161,25 +168,40 @@ func (e *Env) buildTree(nodes map[string]*vfs.Node) {
 	t.dir("/daemon_dir_dir/io_daemon_dir", "Initializer", "SysDaemon", 0o750, "idd")
 	t.dir("/daemon_dir_dir/mail_queue", "Initializer", "SysDaemon", 0o750)
 
-	for _, p := range processDirs {
-		t.dir("/process_dir_dir/"+p, "Initializer", "SysDaemon", 0o700)
+	// Each process directory is made when its process is created: the
+	// Initializer's at boot, then the daemons', then the users' at login.
+	who := e.whoTable(time.Now(), false)
+	for i, p := range processDirs {
+		vp := "/process_dir_dir/" + p
+		t.dir(vp, "Initializer", "SysDaemon", 0o700)
+		switch {
+		case i == 0:
+			t.nodes[vp].MTime = e.BootTime
+		case i <= len(who):
+			t.nodes[vp].MTime = who[i-1].on
+		default:
+			t.nodes[vp].MTime = time.Now().UTC()
+		}
 	}
 	t.seg("/dumps/fdump.1121.0548", "Initializer", "SysDaemon", 0o600, e.BootTime.Add(-25*time.Minute), "")
 	t.nodes["/dumps/fdump.1121.0548"].Size = 1474560
 }
 
-// processDirs are the process directories of the processes in whotab.
+// processDirs are the process directories of the Initializer, the
+// processes in whotab in login order, and last the session's own.
 var processDirs = []string{
+	"!BBBJxKmQnWvRtc",
 	"!BBBJxKmQpHdLwf", "!BBBJxKmQqbZtGh", "!BBBJxKmRbPnVcq", "!BBBJxKmRcWzqTk",
-	"!BBBKbwJxnHqLmp", "!BBBKcRtLvzwPbd",
+	"!BBBKbwJxnHqLmp", "!BBBKcRtLvzwPbd", "!BBBKcYqHmwNsxj",
 }
 
 // systemControl fills >sc1 with the answering service's tables.
 func (e *Env) systemControl(t *tree) {
 	const sc = "/system_control_1"
 	when := e.BootTime
-	t.seg(sc+"/message_of_the_day", "Hollis", "SysAdmin", 0o644, e.BootTime.Add(-2*time.Hour), motdText(e.BootTime, e.zone))
-	t.nodes[sc+"/message_of_the_day"].MTime = e.BootTime.Add(-2 * time.Hour)
+	// Hollis updated the message once the system was back in service.
+	t.seg(sc+"/message_of_the_day", "Hollis", "SysAdmin", 0o644, e.BootTime.Add(17*time.Minute), motdText(e.BootTime, e.zone))
+	t.seg(sc+"/login_help", "Hollis", "SysAdmin", 0o644, e.BootTime.AddDate(0, -5, 0), loginHelpText(e.Config.Installation))
 	for _, s := range []struct {
 		name string
 		size int64
@@ -254,7 +276,7 @@ func includeText(name string) string {
 func motdText(boot time.Time, zone *time.Location) string {
 	b := boot.In(zone)
 	return "Welcome to the public access Multics system.\n\n" +
-		b.AddDate(0, 0, -1).Format("01/02/06") + "  System returned to service after the simulator host\n" +
+		b.Format("01/02/06") + "  System returned to service after the simulator host\n" +
 		"          kernel update.  Report anything odd to Hollis.SysAdmin.\n\n" +
 		"Guests: please do not run long absentee jobs in queue 1.\n" +
 		"New users: type \"help new_user\" to get started.\n"

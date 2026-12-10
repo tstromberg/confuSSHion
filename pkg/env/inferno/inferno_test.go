@@ -150,7 +150,7 @@ func TestInteractive(t *testing.T) {
 		io.Writer
 	}{in, &out}
 	var cmds []string
-	e.RunInteractive(t.Context(), fsys, "/usr/inferno", rw, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) })
+	e.RunInteractive(t.Context(), fsys, "/usr/inferno", rw, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) }, nil)
 	got := out.String()
 	for _, want := range []string{"; one\n", "; sh: for: './for' file does not exist\n", "; xa\nxb\n", "; after\n"} {
 		if !strings.Contains(got, want) {
@@ -167,7 +167,7 @@ func TestInteractive(t *testing.T) {
 	e.RunInteractive(t.Context(), fsys, "/usr/inferno", struct {
 		io.Reader
 		io.Writer
-	}{in2, &out}, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) })
+	}{in2, &out}, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) }, nil)
 	if !strings.Contains(out.String(), "sh: stdin: parse error: syntax error\n") || !strings.Contains(out.String(), "kept\n") || len(cmds) != 3 {
 		t.Errorf("dangling op swallowed next line: cmds=%q out=%q", cmds, out.String())
 	}

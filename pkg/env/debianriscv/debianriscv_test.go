@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -423,5 +424,28 @@ func TestTelnetBotShellProbe(t *testing.T) {
 		`-en \x48\x45\x4c\x4c\x4f\x57\x4f\x52\x4c\x44` + "\n"
 	if got := out.String(); !strings.HasPrefix(got, want) {
 		t.Errorf("probe transcript =\n%s\nwant prefix\n%s", got, want)
+	}
+}
+
+// TestSysVLs checks the SVR4 ls flavor: fixed columns, and errors that name
+// only the file.
+func TestSysVLs(t *testing.T) {
+	e := newTestEnv(t)
+	cmds := e.Commands()
+	cmds["/bin/ls"], cmds["/usr/bin/ls"] = CmdSysVLs, CmdSysVLs
+	usr, _ := e.LookupPersonaUser("root")
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
+	if err := fsys.WriteFile("/x", []byte("hello"), 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	sh := shell.New(fsys, 1200, usr.Home, e.InitialEnv(usr.Name))
+	var out, errOut bytes.Buffer
+	sh.Stdin, sh.Stdout, sh.Stderr, sh.Cmds = strings.NewReader(""), &out, &errOut, cmds
+	if code := sh.RunCommand(t.Context(), "/bin/ls -l /x"); code != 0 ||
+		!regexp.MustCompile(`^-rw-r--r--   1 root     root            5 \w{3} [ \d]\d \d\d:\d\d /x\n$`).MatchString(out.String()) {
+		t.Errorf("ls -l /x = %d %q", code, out.String())
+	}
+	if code := sh.RunCommand(t.Context(), "/bin/ls /nonexist"); code != 2 || errOut.String() != "/nonexist: No such file or directory\n" {
+		t.Errorf("ls /nonexist = %d %q", code, errOut.String())
 	}
 }

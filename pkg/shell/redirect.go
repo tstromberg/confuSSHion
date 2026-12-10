@@ -290,6 +290,8 @@ func (op *opened) bindSocket(f *fds, fd int, sk *socket) {
 
 func (s *Shell) redirOpenError(name string, err error) error {
 	switch {
+	case s.zos:
+		return fmt.Errorf("%s: %s", name, zosErrText(err))
 	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot open", name)
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
@@ -303,6 +305,8 @@ func (s *Shell) redirOpenError(name string, err error) error {
 
 func (s *Shell) redirCreateError(name string, err error) error {
 	switch {
+	case s.zos:
+		return fmt.Errorf("%s: %s", name, zosErrText(err))
 	case s.Dialect == DialectKsh:
 		return fmt.Errorf("%s: cannot create", name)
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
@@ -311,6 +315,24 @@ func (s *Shell) redirCreateError(name string, err error) error {
 		return fmt.Errorf("cannot create %s: %s", name, fsErrText(err))
 	default:
 		return fmt.Errorf("%s: %s", name, fsErrText(err))
+	}
+}
+
+// zosErrText words err as the z/OS C runtime does, with its EDC message ID.
+func zosErrText(err error) string {
+	switch {
+	case errors.Is(err, vfs.ErrNotExist):
+		return "EDC5129I No such file or directory."
+	case errors.Is(err, vfs.ErrPerm):
+		return "EDC5111I Permission denied."
+	case errors.Is(err, vfs.ErrIsDir):
+		return "EDC5123I Is a directory."
+	case errors.Is(err, vfs.ErrNotDir):
+		return "EDC5135I Not a directory."
+	case errors.Is(err, vfs.ErrNoSpace):
+		return "EDC5133I No space left on device."
+	default:
+		return err.Error()
 	}
 }
 

@@ -2,7 +2,6 @@ package multics
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"path"
 	"slices"
@@ -91,8 +90,28 @@ func command(name string) cmdFunc {
 		return (*session).cmdExecCom
 	case "mail", "ml":
 		return (*session).cmdMail
-	case "read_mail", "rdm", "print_mail", "prm":
+	case "read_mail", "rdm":
 		return (*session).cmdReadMail
+	case "print_mail", "prm":
+		return (*session).cmdPrintMail
+	case "where", "wh":
+		return (*session).cmdWhere
+	case "system":
+		return (*session).cmdSystem
+	case "user":
+		return (*session).cmdUser
+	case "print_proc_auth", "ppa":
+		return (*session).cmdPrintProcAuth
+	case "print_attach_table", "pat":
+		return (*session).cmdPrintAttachTable
+	case "ready", "rdy":
+		return readyCommand("ready")
+	case "ready_on", "rdn":
+		return readyCommand("ready_on")
+	case "ready_off", "rdf":
+		return readyCommand("ready_off")
+	case "nothing", "nt":
+		return func(*session, context.Context, []string) {}
 	case "send_mail", "sdm":
 		return (*session).cmdSendMail
 	case "send_message", "sm":
@@ -204,190 +223,6 @@ func (s *session) listMode(n vfs.Node) string {
 		b[2] = 'w'
 	}
 	return string(b)
-}
-
-// listOpts are the parsed arguments of list.
-type listOpts struct {
-	dir                         string
-	stars                       []string
-	segs, dirs, links, all      bool
-	primary, total, noHead, bad bool
-}
-
-func (s *session) listArgs(args []string) listOpts {
-	opt := listOpts{dir: s.wdir}
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; a {
-		case "-all", "-a":
-			opt.all = true
-		case "-directory", "-dr":
-			opt.dirs = true
-		case "-segment", "-sm", "-file", "-f":
-			opt.segs = true
-		case "-link", "-lk":
-			opt.links = true
-		case "-branch", "-br":
-			opt.segs, opt.dirs = true, true
-		case "-primary", "-pri":
-			opt.primary = true
-		case "-total", "-tt":
-			opt.total = true
-		case "-no_header", "-nhe":
-			opt.noHead = true
-		case "-brief", "-bf", "-mode", "-md", "-name", "-nm", "-length", "-ln", "-record", "-rec", "-reverse", "-rv":
-		case "-pathname", "-pn":
-			if i+1 >= len(args) {
-				s.comErr("list", errNoArg, "After -pathname.")
-				opt.bad = true
-				return opt
-			}
-			i++
-			mx, ok := s.resolve("list", args[i])
-			if !ok {
-				opt.bad = true
-				return opt
-			}
-			opt.dir = mx
-		default:
-			if strings.HasPrefix(a, "-") {
-				s.badOpt("list", a)
-				opt.bad = true
-				return opt
-			}
-			mx, ok := s.resolve("list", a)
-			if !ok {
-				opt.bad = true
-				return opt
-			}
-			if mx == ">" {
-				s.comErr("list", "The directory is the ROOT.", ">")
-				opt.bad = true
-				return opt
-			}
-			d, e := splitPath(mx)
-			opt.dir = d
-			opt.stars = append(opt.stars, e)
-		}
-	}
-	return opt
-}
-
-func (s *session) cmdList(_ context.Context, args []string) {
-	opt := s.listArgs(args)
-	if opt.bad {
-		return
-	}
-	s.charge(0.02, 0.09, 1, 14)
-	vdir := toVFS(opt.dir)
-	n, err := s.fsys.Stat(vdir)
-	switch {
-	case err != nil:
-		s.comErr("list", statusReason(s.fsys, opt.dir, err), opt.dir)
-		return
-	case !n.Mode.IsDir():
-		s.comErr("list", errNotDir, opt.dir)
-		return
-	default:
-	}
-	entries := s.readEntries(vdir)
-	if _, err := s.fsys.ReadDir(vdir); err != nil {
-		s.comErr("list", errIncAccess, opt.dir)
-		return
-	}
-	if len(entries) == 0 {
-		wprintf(s.out, "Directory empty: %s\n", opt.dir)
-		return
-	}
-	explicit := opt.segs || opt.dirs || opt.links
-	if opt.all || (!explicit && len(opt.stars) > 0 && !slices.ContainsFunc(opt.stars, isStarName)) {
-		opt.segs, opt.dirs, opt.links = true, true, true
-	} else if !explicit {
-		opt.segs = true
-	}
-	var gotSegs, gotDirs, gotLinks []*listEntry
-	matched := make([]bool, len(opt.stars))
-	nd, nl := 0, 0
-	for _, le := range entries {
-		hit := len(opt.stars) == 0
-		for k, st := range opt.stars {
-			if le.matches(st) {
-				matched[k], hit = true, true
-			}
-		}
-		switch {
-		case !hit:
-		case isLink(le.node):
-			nl++
-			if opt.links {
-				gotLinks = append(gotLinks, le)
-			}
-		case le.node.Mode.IsDir():
-			nd++
-			if opt.dirs {
-				gotDirs = append(gotDirs, le)
-			}
-		case opt.segs:
-			gotSegs = append(gotSegs, le)
-		default:
-		}
-	}
-	for k, st := range opt.stars {
-		if matched[k] {
-			continue
-		}
-		if isStarName(st) {
-			s.comErr("list", "", errNoMatch+"  "+st)
-		} else {
-			s.comErr("list", "", "\""+st+"\" not found.")
-		}
-		s.abort = true
-	}
-	if len(gotSegs)+len(gotDirs)+len(gotLinks) == 0 {
-		if len(opt.stars) == 0 {
-			// Nothing of the default type: print the brief totals line.
-			wprintf(s.out, "Segs=0;Msfs=0;Dmfs=0;Dirs=%d;Links=%d.\n", nd, nl)
-		}
-		return
-	}
-	sum := 0
-	for _, le := range gotSegs {
-		sum += records(le.node)
-	}
-	s.listGroup(opt, gotSegs, fmt.Sprintf("Segments = %d, Lengths = %d.", len(gotSegs), sum), 10, func(le *listEntry) string {
-		return fmt.Sprintf("%s %4d  %s", s.listMode(le.node), records(le.node), le.names[0])
-	})
-	s.listGroup(opt, gotDirs, fmt.Sprintf("Directories = %d.", len(gotDirs)), 5, func(le *listEntry) string {
-		return s.listMode(le.node) + "  " + le.names[0]
-	})
-	s.listGroup(opt, gotLinks, fmt.Sprintf("Links = %d.", len(gotLinks)), 18, func(le *listEntry) string {
-		return fmt.Sprintf("%-32s  %s", le.names[0], toMultics(le.node.Target))
-	})
-	if !opt.total && !opt.noHead {
-		wprint(s.out, "\n")
-	}
-}
-
-// listGroup prints one heading of list output and its entries, with
-// additional names indented beneath each primary name.
-func (s *session) listGroup(opt listOpts, group []*listEntry, heading string, indent int, row func(*listEntry) string) {
-	if len(group) == 0 {
-		return
-	}
-	if !opt.noHead {
-		wprintf(s.out, "\n%s\n\n", heading)
-	}
-	if opt.total {
-		return
-	}
-	for _, le := range group {
-		wprintf(s.out, "%s\n", row(le))
-		if opt.primary {
-			continue
-		}
-		for _, n := range le.names[1:] {
-			wprintf(s.out, "%*s%s\n", indent, "", n)
-		}
-	}
 }
 
 func (s *session) cmdPrintWdir(_ context.Context, args []string) {
@@ -1004,56 +839,6 @@ func tabExpand(line string) string {
 	return b.String()
 }
 
-func (s *session) cmdStatus(_ context.Context, args []string) {
-	paths, _, ok := s.pathArgs("status", args, "-all", "-a", "-names", "-nm", "-type", "-tp", "-mode", "-md", "-length", "-ln", "-date", "-dt")
-	if !ok {
-		return
-	}
-	if len(paths) == 0 {
-		s.usage("status", "status paths {-control_args}")
-		return
-	}
-	for _, p := range paths {
-		ents, _, ok := s.expandStar("status", p)
-		if !ok {
-			continue
-		}
-		for _, le := range ents {
-			s.charge(0.01, 0.04, 1, 4)
-			if len(ents) > 1 || len(paths) > 1 {
-				wprintf(s.out, "\n%10s%s\n", "", toMultics(le.vpath))
-			}
-			n := le.node
-			wprintf(s.out, "names:    %s\n", le.names[0])
-			for _, o := range le.names[1:] {
-				wprintf(s.out, "%10s%s\n", "", o)
-			}
-			typ := "segment"
-			switch {
-			case isLink(n):
-				wprintf(s.out, "type:%15slink\n", "")
-				wprintf(s.out, "links to:%11s%s\n", "", toMultics(n.Target))
-				wprintf(s.out, "date link modified: %s\n", s.env.dateTime(n.MTime))
-				continue
-			case n.Mode.IsDir():
-				typ = "directory"
-			default:
-			}
-			wprintf(s.out, "type:%15s%s\n", "", typ)
-			wprintf(s.out, "date used:%10s%s\n", "", s.env.dateTime(n.MTime))
-			wprintf(s.out, "date modified:%6s%s\n", "", s.env.dateTime(n.MTime))
-			wprintf(s.out, "branch modified:%4s%s\n", "", s.env.dateTime(n.MTime))
-			bc := n.Size * 9
-			if n.Mode.IsDir() {
-				bc = 0
-			}
-			wprintf(s.out, "bit count:%10s%d\n", "", bc)
-			wprintf(s.out, "records used:%7s%d\n", "", records(n))
-			wprintf(s.out, "mode:%15s%s\n", "", strings.ReplaceAll(s.listMode(n), " ", ""))
-		}
-	}
-}
-
 func (s *session) cmdListACL(_ context.Context, args []string) {
 	target := "."
 	var names []string
@@ -1105,8 +890,12 @@ func (s *session) cmdListACL(_ context.Context, args []string) {
 	if len(entries) == 0 {
 		return
 	}
+	width := 4 // max (4, si.max_mode_len)
+	if isMailbox(vp, n) {
+		width = 7
+	}
 	for _, e := range entries {
-		wprintf(s.out, "%-4s  %s\n", e.mode, e.name)
+		wprintf(s.out, "%-*s  %s\n", width, e.mode, e.name)
 	}
 	wprint(s.out, "\n")
 }

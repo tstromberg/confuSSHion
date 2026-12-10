@@ -105,7 +105,7 @@ func TestBashStartup(t *testing.T) {
 		io.Reader
 		io.Writer
 	}{strings.NewReader("ll\recho \"$EDITOR $PAGER\"\rtype hl\rifconfig lan0\rhistory\rexit\r"), &out}
-	e.RunInteractive(t.Context(), fsys, "/home/jkrueger", rw, nil, nil)
+	e.RunInteractive(t.Context(), fsys, "/home/jkrueger", rw, nil, nil, nil)
 	for _, want := range []string{
 		"todo.txt", "vi less", "hl is aliased to", "inet 10.42.8.20",
 		"  1  cd /home/jkrueger/projects/spoolrpt", "  13  ll", "  17  history",

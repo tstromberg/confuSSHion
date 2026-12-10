@@ -13,6 +13,7 @@ package unicos
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math/rand/v2"
 	"path"
@@ -30,17 +31,20 @@ const (
 	// DefaultSSHBanner is OpenSSH portable as built for UNICOS by the site.
 	DefaultSSHBanner = "SSH-2.0-OpenSSH_3.4p1"
 
-	serial    = "9417"
-	sysname   = "sn" + serial // UNICOS reports the mainframe serial as uname -s
-	release   = "10.0.0.5"
-	version   = "roo.2" // UNICOS build identifier (uname -v)
-	machine   = "CRAY J90"
-	model     = "CRAY J916/8-1024"
-	ncpu      = 8
-	memWords  = 128 << 20 // 128 Mwords (1 GB) of central memory
-	clockPS   = 10000     // 100 MHz: a 10 ns clock period
-	zoneName  = "CST6CDT"
-	shellPath = "/bin/sh"
+	serial      = "9417"
+	sysname     = "sn" + serial // UNICOS reports the mainframe serial as uname -s
+	release     = "10.0.0.5"
+	version     = "roo.2" // UNICOS build identifier (uname -v)
+	machine     = "CRAY J90"
+	model       = "CRAY J916/8-1024"
+	ncpu        = 8
+	memWords    = 128 << 20 // 128 Mwords (1 GB) of central memory
+	clockPS     = 10000     // 100 MHz: a 10 ns clock period
+	sysMemWords = 9437184   // central memory the kernel keeps for itself
+	maxProcs    = 512       // process table slots
+	openMax     = 1024      // open files per process (sysconf OPEN_MAX)
+	zoneName    = "CST6CDT"
+	shellPath   = "/bin/sh"
 
 	defaultHostname = sysname
 	defaultDomain   = "atmos.local"
@@ -65,6 +69,7 @@ type Env struct {
 	SCP        *xfer.Client
 	OnOutbound func(tool string, args []string)
 	web        *apache
+	clock      time.Time // when the persona came up; relative records hang from it
 	Config     Config
 	MOTD       string
 	Users      []env.User
@@ -90,13 +95,12 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if cfg.Gateway == "" {
 		cfg.Gateway = defaultGateway
 	}
-	// The J90 is brought down for preventive maintenance on the first
-	// Tuesday of each month, so it is never up much longer than that.
-	boot := time.Now().UTC().Add(-(23*24 + 5) * time.Hour).Truncate(time.Minute)
+	now := time.Now().UTC()
 	e := &Env{
-		BootTime: boot,
+		BootTime: lastPM(now),
 		Config:   cfg,
 		MOTD:     motd(cfg.Hostname),
+		clock:    now,
 	}
 	e.web = newApache(e)
 	nodes := maps.Clone(baseNodes)
@@ -116,6 +120,41 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	}
 	e.Base = base
 	return e, nil
+}
+
+// lastPM returns when the J90 came back from the most recent preventive
+// maintenance (first Tuesday of the month, 07:00-11:00, per the MOTD) that
+// was at least five days before now: the running batch work, the Apache logs
+// and the session records all postdate the boot.
+func lastPM(now time.Time) time.Time {
+	zone := env.Zone(zoneName)
+	local := now.In(zone)
+	for m := 0; ; m++ {
+		boot := firstTuesday(local.Year(), local.Month()-time.Month(m)).Add(10*time.Hour + 43*time.Minute + 17*time.Second)
+		if now.Sub(boot) >= 5*24*time.Hour {
+			return boot.UTC()
+		}
+	}
+}
+
+// firstTuesday returns local midnight on the first Tuesday of the month.
+func firstTuesday(year int, month time.Month) time.Time {
+	d := time.Date(year, month, 1, 0, 0, 0, 0, env.Zone(zoneName))
+	return d.AddDate(0, 0, int(time.Tuesday-d.Weekday()+7)%7)
+}
+
+// ago returns the moment d before the persona came up, pushed back a little
+// further by an amount that d alone fixes: records keep minutes and seconds
+// of their own instead of all sharing the start's, and every command and file
+// that names the same moment agrees on it.
+func (e *Env) ago(d time.Duration) time.Time {
+	t := e.clock.Add(-d)
+	if span := int64(min(d/4, 47*time.Minute) / time.Second); span > 0 {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(d.String()))
+		t = t.Add(-time.Duration(int64(h.Sum32())%span) * time.Second)
+	}
+	return t
 }
 
 func motd(host string) string {
@@ -162,7 +201,8 @@ func (e *Env) LoginBanner(now time.Time) string {
 func (*Env) TimeZone() *time.Location { return env.Zone(zoneName) }
 
 // Prompt implements env.Persona: the standard shell's "$ " for sh users,
-// and the hostname-prefixed prompt the site's .cshrc sets for csh users.
+// root's PS1 from /.profile, and the hostname-prefixed prompt /etc/cshrc and
+// the users' own .cshrc files set for csh users.
 func (e *Env) Prompt(user, _ string) string {
 	if user == "root" {
 		return e.Config.Hostname + "# "
@@ -173,12 +213,25 @@ func (e *Env) Prompt(user, _ string) string {
 	return "$ "
 }
 
+// defaultPath is the PATH /etc/profile and /etc/cshrc set.
+const defaultPath = "/bin:/usr/bin:/usr/ucb:/opt/ctl/bin:/usr/local/bin:."
+
+// loginPath is the PATH an account's own startup files leave it with, where
+// that differs from defaultPath. The shells do not read those files, so the
+// login environment carries their result.
+var loginPath = map[string]string{
+	"root":     "/bin:/usr/bin:/etc:/usr/ucb:/usr/lib:/opt/ctl/bin:/usr/local/bin",
+	"dkowalsk": "/bin:/usr/bin:/etc:/usr/ucb:/usr/lib:/opt/ctl/bin:/usr/local/bin:/home/dkowalsk/bin:.",
+	"mrivera":  defaultPath + ":/home/mrivera/bin",
+	"oper":     "/bin:/usr/bin:/etc:/usr/ucb:/usr/local/bin",
+}
+
 // InitialEnv implements env.Persona.
 func (e *Env) InitialEnv(user string) map[string]string {
 	u, _ := e.LookupPersonaUser(user)
-	pathVar := "/bin:/usr/bin:/usr/ucb:/opt/ctl/bin:/usr/local/bin:."
-	if user == "root" {
-		pathVar = "/bin:/usr/bin:/etc:/usr/ucb:/usr/lib:/opt/ctl/bin:/usr/local/bin"
+	pathVar, ok := loginPath[user]
+	if !ok {
+		pathVar = defaultPath
 	}
 	return map[string]string{
 		"HOME":    u.Home,
@@ -400,11 +453,13 @@ func groupName(gid int) string {
 	return strconv.Itoa(gid)
 }
 
+// passwdFile is /etc/passwd. Passwords live in the UDB, so the field is
+// always "*" (passwd(5), SR-2014).
 func passwdFile() string {
 	var b strings.Builder
 	for i := range accounts {
 		a := &accounts[i]
-		fmt.Fprintf(&b, "%s:x:%d:%d:%s:%s:%s\n", a.name, a.uid, a.gid, a.gecos, a.home, a.shell)
+		fmt.Fprintf(&b, "%s:*:%d:%d:%s:%s:%s\n", a.name, a.uid, a.gid, a.gecos, a.home, a.shell)
 	}
 	return b.String()
 }

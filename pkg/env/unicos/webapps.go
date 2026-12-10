@@ -126,42 +126,51 @@ func (a *apache) seed(nodes map[string]*vfs.Node) {
 	}
 
 	f.MTime = a.started
-	stamp := a.started.In(a.env.TimeZone()).Format("Mon Jan _2 15:04:05 2006")
+	zone := a.env.TimeZone()
+	stamp := a.started.In(zone).Format("Mon Jan _2 15:04:05 2006")
 	f.File(apacheRoot+"/logs/httpd.pid", "root", "sys", 0o644, fmt.Sprintf("%d\n", apachePID))
+	// Each log is dated by its last entry. Apache went down with the
+	// machine at the start of the maintenance window.
+	pmStart := a.env.BootTime.In(zone)
+	pmStart = time.Date(pmStart.Year(), pmStart.Month(), pmStart.Day(), 7, 1, 52, 0, zone)
+	f.MTime = a.started.Add(52 * time.Hour)
 	f.File(apacheRoot+"/logs/error_log", "root", "sys", 0o644,
-		"["+a.started.Add(-23*24*time.Hour).In(a.env.TimeZone()).Format("Mon Jan _2 15:04:05 2006")+"] [notice] caught SIGTERM, shutting down\n"+
+		"["+pmStart.Format("Mon Jan _2 15:04:05 2006")+"] [notice] caught SIGTERM, shutting down\n"+
 			"["+stamp+"] [notice] "+apacheServer+" configured -- resuming normal operations\n"+
 			"["+a.started.Add(52*time.Hour).In(a.env.TimeZone()).Format("Mon Jan _2 15:04:05 2006")+
 			"] [error] [client 10.62.8.31] File does not exist: "+
 			apacheDocRoot+"/favicon.ico\n")
+	f.MTime = a.started.Add(accessHits[len(accessHits)-1].at)
 	f.File(apacheRoot+"/logs/access_log", "root", "sys", 0o644, a.accessLog())
 }
 
 // accessLog is the department's own traffic since the last restart.
 func (a *apache) accessLog() string {
 	zone := a.env.TimeZone()
-	hits := []struct {
-		from  string
-		req   string
-		at    time.Duration
-		code  int
-		bytes int
-	}{
-		{"10.62.8.31", "GET / HTTP/1.0", 26 * time.Hour, 200, 1694},
-		{"10.62.8.31", "GET /images/j90.gif HTTP/1.0", 26*time.Hour + 9*time.Second, 200, 11342},
-		{"10.62.8.31", "GET /cgi-bin/qstat.cgi HTTP/1.0", 26*time.Hour + 14*time.Second, 200, 1210},
-		{"10.62.8.44", "GET /sysmon/ HTTP/1.1", 30 * time.Hour, 200, 933},
-		{"10.62.8.44", "GET /sysmon/craymon.jar HTTP/1.1", 30*time.Hour + 2*time.Second, 200, 14987},
-		{"10.62.8.44", "GET /cgi-bin/sysmon.cgi HTTP/1.1", 30*time.Hour + 5*time.Second, 200, 402},
-		{"10.62.8.31", "GET /cgi-bin/qstat.cgi?u=mrivera HTTP/1.0", 77 * time.Hour, 200, 846},
-		{"10.62.8.52", "GET /dmf.html HTTP/1.0", 101 * time.Hour, 200, 2210},
-	}
 	var b strings.Builder
-	for _, h := range hits {
+	for _, h := range accessHits {
 		t := a.started.Add(h.at).In(zone).Format("02/Jan/2006:15:04:05 -0700")
 		fmt.Fprintf(&b, "%s - - [%s] \"%s\" %d %d\n", h.from, t, h.req, h.code, h.bytes)
 	}
 	return b.String()
+}
+
+// accessHits are the department's requests since the restart, in order.
+var accessHits = []struct {
+	from  string
+	req   string
+	at    time.Duration // after Apache started
+	code  int
+	bytes int
+}{
+	{"10.62.8.31", "GET / HTTP/1.0", 26 * time.Hour, 200, 1694},
+	{"10.62.8.31", "GET /images/j90.gif HTTP/1.0", 26*time.Hour + 9*time.Second, 200, 11342},
+	{"10.62.8.31", "GET /cgi-bin/qstat.cgi HTTP/1.0", 26*time.Hour + 14*time.Second, 200, 1210},
+	{"10.62.8.44", "GET /sysmon/ HTTP/1.1", 30 * time.Hour, 200, 933},
+	{"10.62.8.44", "GET /sysmon/craymon.jar HTTP/1.1", 30*time.Hour + 2*time.Second, 200, 14987},
+	{"10.62.8.44", "GET /cgi-bin/sysmon.cgi HTTP/1.1", 30*time.Hour + 5*time.Second, 200, 402},
+	{"10.62.8.31", "GET /cgi-bin/qstat.cgi?u=mrivera HTTP/1.0", 77 * time.Hour, 200, 846},
+	{"10.62.8.52", "GET /dmf.html HTTP/1.0", 101 * time.Hour, 200, 2210},
 }
 
 // Respond implements webapp.App.

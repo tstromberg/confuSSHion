@@ -16,6 +16,7 @@ type whoEntry struct {
 	person, project string
 	on              time.Time
 	tty             string
+	channel         string // the HSLA line an interactive user holds
 	daemon          bool
 }
 
@@ -24,12 +25,12 @@ type whoEntry struct {
 func (e *Env) whoTable(now time.Time, _ bool) []whoEntry {
 	b := e.BootTime
 	t := []whoEntry{
-		{"Utility", "SysDaemon", b.Add(40 * time.Second), "cord", true},
-		{"IO", "SysDaemon", b.Add(41 * time.Second), "prta", true},
-		{"Backup", "SysDaemon", b.Add(45 * time.Second), "bk", true},
-		{"Volume_Dumper", "Daemon", b.Add(50 * time.Second), "vcom", true},
-		{"Lindqvist", "Multics", now.Add(-(2*time.Hour + 13*time.Minute)).Truncate(time.Minute), "none", false},
-		{"Varga", "History", now.Add(-41 * time.Minute).Truncate(time.Minute), "none", false},
+		{"Utility", "SysDaemon", b.Add(40 * time.Second), "cord", "", true},
+		{"IO", "SysDaemon", b.Add(41 * time.Second), "prta", "", true},
+		{"Backup", "SysDaemon", b.Add(45 * time.Second), "bk", "", true},
+		{"Volume_Dumper", "Daemon", b.Add(50 * time.Second), "vcom", "", true},
+		{"Lindqvist", "Multics", now.Add(-(2*time.Hour + 13*time.Minute)).Truncate(time.Minute), "none", "a.h003", false},
+		{"Varga", "History", now.Add(-41 * time.Minute).Truncate(time.Minute), "none", "a.h011", false},
 	}
 	return t
 }
@@ -37,7 +38,7 @@ func (e *Env) whoTable(now time.Time, _ bool) []whoEntry {
 // sessionWho is whotab as seen from inside a session, including itself.
 func (s *session) sessionWho() []whoEntry {
 	t := s.env.whoTable(time.Now(), true)
-	return append(t, whoEntry{s.person, s.project, s.login, "none", false})
+	return append(t, whoEntry{s.person, s.project, s.login, s.termID, s.channel, false})
 }
 
 // seededLastLogin gives a registered Person's previous login.
@@ -70,60 +71,68 @@ func whoCounts(t []whoEntry) (users, interactive, daemons int) {
 	return len(t), interactive, daemons
 }
 
-func (s *session) cmdWho(_ context.Context, args []string) {
-	long, dmn, ia, all, noHead := false, false, false, false, false
+func (s *session) cmdWho(_ context.Context, args []string) { s.who("who", args) }
+
+func (s *session) cmdHowManyUsers(_ context.Context, args []string) { s.who("how_many_users", args) }
+
+// who serves who and how_many_users (who.pl1): the header unless -brief
+// or users are selected (how_many_users always has one), then the users,
+// or for how_many_users a count for each selector.
+func (s *session) who(caller string, args []string) {
+	hmu := caller == "how_many_users"
+	long, dmn, ia, abs, brief := false, false, false, false, false
 	sortBy := 0
 	var sel []string
 	for _, a := range args {
 		switch a {
 		case "-long", "-lg":
 			long = true
+		case "-brief", "-bf":
+			brief = true
 		case "-daemon", "-dmn":
 			dmn = true
 		case "-interactive", "-ia":
 			ia = true
+		case "-absentee", "-as":
+			abs = true
 		case "-all", "-a":
-			all = true
-		case "-name", "-nm":
-			sortBy = 1
-		case "-project", "-pj":
-			sortBy = 2
-		case "-no_header", "-nhe":
-			noHead = true
-		case "-brief", "-bf", "-absentee", "-as":
+			dmn, ia, abs = true, true, true
+		case "-name", "-nm", "-project", "-pj":
+			if hmu {
+				s.badOpt(caller, a)
+				return
+			}
+			sortBy = map[bool]int{true: 1, false: 2}[a == "-name" || a == "-nm"]
 		default:
 			if strings.HasPrefix(a, "-") {
-				s.comErr("who", errBadOpt, a)
-				s.abort = true
+				s.badOpt(caller, a)
 				return
 			}
 			sel = append(sel, a)
 		}
 	}
-	if all {
-		dmn, ia = true, true
-	}
-	if !dmn && !ia {
-		ia = true
+	if !dmn && !ia && !abs {
+		ia, abs = true, true
 		dmn = len(sel) > 0
 	}
+	onlyAbs := abs && !ia && !dmn
 	s.charge(0.01, 0.04, 1, 6)
 	t := s.sessionWho()
-	users, inter, daemons := whoCounts(t)
-	if !noHead {
-		if long {
-			wprintf(s.out, "\nMultics %s; %s\n", sysid, s.env.Config.Installation)
-			wprintf(s.out, "Load = %.1f out of %.1f units; users = %d, %d interactive, %d daemons.\n",
-				float64(users), maxUnits, users, inter, daemons)
-			wprintf(s.out, "Absentee users = 0 background; Max background absentee users = %d\n", maxAbsUsers)
-			wprintf(s.out, "System up since %s\n", s.env.dateTime(s.env.BootTime))
-			wprintf(s.out, "Last shutdown was at %s\n\n", s.env.dateTime(s.env.BootTime.Add(-23*time.Minute)))
-			wprint(s.out, "    Login at      TTY  Load   User ID\n\n")
-		} else {
-			wprintf(s.out, "\nMultics %s, load %.1f/%.1f; %d users, %d interactive, %d daemons.\n",
-				sysid, float64(users), maxUnits, users, inter, daemons)
-			wprintf(s.out, "Absentee users 0/%d\n", maxAbsUsers)
+	if !brief && (hmu || len(sel) == 0) {
+		s.whoHeader(t, long, abs, onlyAbs, hmu)
+	}
+	if hmu {
+		// Absentee processes count after the "+"; there are none.
+		for _, sel := range sel {
+			n := 0
+			for _, w := range t {
+				if userMatch(sel, w) {
+					n++
+				}
+			}
+			wprintf(s.out, "%s = %d + 0*\n", sel, n)
 		}
+		return
 	}
 	switch sortBy {
 	case 1:
@@ -147,12 +156,10 @@ func (s *session) cmdWho(_ context.Context, args []string) {
 			continue
 		}
 		printed++
-		flag := ""
-		if w.daemon {
-			flag = "D"
-		}
+		// The flags after the name mark disconnected (D) and suspended
+		// (S) processes; none of these are.
 		if !long {
-			wprintf(s.out, "%s.%s %s\n", w.person, w.project, flag)
+			wprintf(s.out, "%s.%s \n", w.person, w.project)
 			continue
 		}
 		l := w.on.In(s.env.zone)
@@ -162,9 +169,9 @@ func (s *session) cmdWho(_ context.Context, args []string) {
 		} else {
 			lastDate = date
 		}
-		wprintf(s.out, "%s %s  %-4s %4.1f   %s.%s %s\n", date, l.Format("15:04"), w.tty, 1.0, w.person, w.project, flag)
+		wprintf(s.out, "%s  %s  %-4s %4.1f   %s.%s \n", date, l.Format("15:04"), w.tty, 1.0, w.person, w.project)
 	}
-	if printed == 0 && len(sel) > 0 {
+	if printed == 0 && !brief {
 		if len(sel) == 1 && !strings.HasPrefix(sel[0], ".") {
 			wprint(s.out, "User not logged in.\n")
 		} else {
@@ -172,6 +179,35 @@ func (s *session) cmdWho(_ context.Context, args []string) {
 		}
 	}
 	wprint(s.out, "\n")
+}
+
+// whoHeader prints who's heading: the short or long load summary, or only
+// the absentee line when absentee users alone were asked for.
+func (s *session) whoHeader(t []whoEntry, long, abs, onlyAbs, hmu bool) {
+	users, inter, daemons := whoCounts(t)
+	switch {
+	case onlyAbs && long:
+		wprintf(s.out, "\nAbsentee users = 0 background; Max background absentee users = %d\n\n", maxAbsUsers)
+	case onlyAbs:
+		wprintf(s.out, "\nAbsentee users 0/%d\n\n", maxAbsUsers)
+	case long:
+		wprintf(s.out, "\nMultics %s; %s\n", sysid, s.env.Config.Installation)
+		wprintf(s.out, "Load = %.1f out of %.1f units; users = %d, %d interactive, %d daemons.\n",
+			float64(users), maxUnits, users, inter, daemons)
+		wprintf(s.out, "Absentee users = 0 background; Max background absentee users = %d\n", maxAbsUsers)
+		wprintf(s.out, "System up since %s\n", s.env.dateTime(s.env.BootTime))
+		wprintf(s.out, "Last shutdown was at %s\n\n", s.env.dateTime(s.env.lastShutdown()))
+		if !hmu {
+			wprint(s.out, "    Login at      TTY  Load   User ID\n\n")
+		}
+	default:
+		wprintf(s.out, "\nMultics %s, load %.1f/%.1f; %d users, %d interactive, %d daemons.\n",
+			sysid, float64(users), maxUnits, users, inter, daemons)
+		wprintf(s.out, "Absentee users 0/%d\n", maxAbsUsers)
+		if !abs {
+			wprint(s.out, "\n")
+		}
+	}
 }
 
 // userMatch reports whether a who selector (Person, Person.Project or
@@ -186,21 +222,6 @@ func userMatch(sel string, w whoEntry) bool {
 	default:
 		return p == w.person
 	}
-}
-
-func (s *session) cmdHowManyUsers(_ context.Context, args []string) {
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") && a != "-long" && a != "-lg" {
-			s.comErr("how_many_users", errBadOpt, a)
-			s.abort = true
-			return
-		}
-	}
-	s.charge(0.005, 0.02, 0, 3)
-	users, inter, daemons := whoCounts(s.sessionWho())
-	wprintf(s.out, "\nMultics %s, load %.1f/%.1f; %d users, %d interactive, %d daemons.\n",
-		sysid, float64(users), maxUnits, users, inter, daemons)
-	wprintf(s.out, "Absentee users 0/%d\n", maxAbsUsers)
 }
 
 // infoPath finds the info segment for a help topic.
@@ -240,7 +261,22 @@ func (s *session) cmdHelp(_ context.Context, args []string) {
 	}
 	text := strings.TrimRight(string(data), "\n")
 	paras := strings.Split(text, "\n\n\n")
-	wprint(s.out, "\n")
+	// help_responses_ heads the block with its pathname and line counts,
+	// then its heading line, each set off by a blank line.
+	heading, first, _ := strings.Cut(paras[0], "\n")
+	paras[0] = strings.TrimLeft(first, "\n")
+	total := strings.Count(text, "\n") + 1
+	counts := fmt.Sprintf("%d line%s in info", total, plural(total))
+	if len(paras) > 1 {
+		// The first section's lines, its heading and the blank after it.
+		follow := strings.Count(paras[0], "\n") + 3
+		counts = fmt.Sprintf("%d lines follow; %s", follow, counts)
+	}
+	head := toMultics(vp)
+	if len(head)+6+len(counts) > 79 {
+		head += "\n"
+	}
+	wprintf(s.out, "\n%s   (%s)\n\n%s\n\n", head, counts, heading)
 	for i, p := range paras {
 		wprintf(s.out, "%s\n", p)
 		if i == len(paras)-1 {
@@ -266,23 +302,86 @@ func plural(n int) string {
 }
 
 func (s *session) cmdListHelp(_ context.Context, args []string) {
-	names, _ := s.fsys.ReadDir("/documentation/info_segments") //nolint:errcheck // an unreadable directory lists nothing
+	var topics []string
+	all, brief, absp, sorted := false, false, false, false
+	for _, a := range args {
+		switch a {
+		case "-long", "-lg":
+			brief = false
+		case "-brief", "-bf":
+			brief = true
+		case "-all", "-a":
+			all = true
+		case "-absolute_pathname", "-absp":
+			absp = true
+		case "-sort":
+			sorted = true
+		case "-no_sort":
+			sorted = false
+		default:
+			if strings.HasPrefix(a, "-") {
+				s.comErr("list_help", errBadOpt, "\""+a+"\"")
+				return
+			}
+			topics = append(topics, strings.ToLower(a))
+		}
+	}
+	switch {
+	case len(topics) > 0 && all:
+		s.comErr("list_help", errInconsistent, "\nTopics cannot be specified with -all.")
+		return
+	case len(topics) == 0 && !all:
+		s.comErr("list_help", errWrongArgs, "\nYou must specify topics or use the -all control_arg.  For details, type,\n\n     help lh")
+		return
+	}
 	s.charge(0.02, 0.06, 2, 9)
-	printed := 0
-	for _, n := range names {
-		n = decodeName(n)
-		if len(args) > 0 && !slices.ContainsFunc(args, func(a string) bool { return strings.Contains(n, a) }) {
+	const dir = "/documentation/info_segments"
+	entries := s.readEntries(dir)
+	// hcs_$star_ returns entries in the order they were made.
+	slices.SortStableFunc(entries, func(a, b *listEntry) int {
+		return s.env.dtem(a.vpath, a.node).Compare(s.env.dtem(b.vpath, b.node))
+	})
+	var lines []string
+	for _, le := range entries {
+		if le.node.Mode.IsDir() || isLink(le.node) {
 			continue
 		}
-		wprintf(s.out, "%s\n", strings.TrimSuffix(n, ".info"))
-		printed++
+		found := all
+		var names []string
+		for _, n := range le.names {
+			base, ok := strings.CutSuffix(n, ".info")
+			if !ok {
+				// list_help gives up on a segment with any name that
+				// is not an info segment's.
+				names = nil
+				break
+			}
+			found = found || slices.ContainsFunc(topics, func(t string) bool { return strings.Contains(strings.ToLower(base), t) })
+			names = append(names, base)
+		}
+		if !found || len(names) == 0 {
+			continue
+		}
+		line := names[0]
+		if absp {
+			line = toMultics(dir) + ">" + line + ".info"
+		}
+		if !brief && len(names) > 1 {
+			line += " (" + strings.Join(names[1:], ", ") + ")"
+		}
+		lines = append(lines, line)
 	}
-	if printed == 0 {
+	if sorted {
+		slices.Sort(lines)
+	}
+	if len(lines) == 0 {
 		wprint(s.out, "No files found.\n")
+		return
 	}
+	wprint(s.out, strings.Join(lines, "\n")+"\n")
 }
 
-func (s *session) cmdLogout(_ context.Context, args []string) {
+func (s *session) cmdLogout(ctx context.Context, args []string) {
 	hold, brief := false, false
 	for _, a := range args {
 		switch a {
@@ -309,47 +408,41 @@ func (s *session) cmdLogout(_ context.Context, args []string) {
 		}
 	}
 	if hold && s.tty != nil {
-		s.relogin()
+		if s.relogin(ctx) {
+			s.loginMessages()
+			s.startUp(ctx)
+		}
 		return
 	}
 	wprint(s.out, "hangup\n")
 	s.exited = true
 }
 
-// relogin serves "logout -hold": the channel stays dialed, the greeting
-// appears again and a new login request is read.
-func (s *session) relogin() {
-	wprintf(s.out, "%s\n", s.env.greeting(time.Now(), "a.h017"))
-	for range 3 {
-		line, err := s.tty.ReadLine()
-		if err != nil {
-			s.exited = true
-			return
+// relogin serves "logout -hold": the channel stays dialed, and the
+// answering service greets it again and takes a new login request. The
+// password is checked against the session's credentials; this process can
+// only be taken over by the same Person.
+func (s *session) relogin(ctx context.Context) bool {
+	check := func(person, pw string) bool {
+		if person != s.person {
+			return false
 		}
-		person, project := parseLogin(line)
-		if person == "" {
-			continue
-		}
-		if _, err := s.tty.ReadPassword("Password:\n"); err != nil {
-			s.exited = true
-			return
-		}
-		u, _ := s.env.LookupPersonaUser(person + "." + project)
-		if u.Name != s.person {
-			wprint(s.out, "Incorrect password supplied.\nPlease try to login again or type \"help\" for instructions.\n")
-			continue
-		}
-		s.login, s.vcpu, s.pages = time.Now(), 0, 0
-		s.wdir = s.home
-		s.loginMessages()
-		return
+		match, known := s.fsys.CheckPassword(person, pw)
+		return match || !known
 	}
-	wprint(s.out, "hangup\n")
-	s.exited = true
+	a := s.env.newAnswering(ttyTerm{t: s.tty, w: s.out}, s.channel, check)
+	a.termType, a.termID = s.termType, s.termID
+	so, _, ok := a.dialog(ctx)
+	if !ok {
+		s.exited = true
+		return false
+	}
+	s.login, s.vcpu, s.pages = time.Now(), 0, 0
+	s.wdir = s.home
+	s.apply(so)
+	return true
 }
 
-// cmdPrintMotd prints the message of the day the first time a Person sees
-// it; later calls print nothing, as print_motd only shows changed text.
 func (s *session) cmdPrintMotd(_ context.Context, _ []string) {
 	s.charge(0.005, 0.02, 1, 3)
 	key := "multics:motd_seen:" + s.person
@@ -362,31 +455,6 @@ func (s *session) cmdPrintMotd(_ context.Context, _ []string) {
 	}
 	s.fsys.SetMeta(key, "1")
 	wprintf(s.out, "New messages in message_of_the_day:\n\n%s\n", strings.TrimRight(string(data), "\n")+"\n")
-}
-
-func (s *session) cmdListRefNames(_ context.Context, args []string) {
-	if len(args) > 0 {
-		s.badOpt("list_ref_names", args[0])
-		return
-	}
-	s.charge(0.01, 0.03, 1, 4)
-	segs := []struct {
-		path string
-		refs []string
-		no   int
-	}{
-		{">system_library_standard>bound_fscom1_", []string{"list", "ls", "print_wdir", "pwd"}, 0o254},
-		{">system_library_standard>bound_info_rtns_", []string{"who"}, 0o255},
-		{">system_library_standard>bound_command_loop_", []string{"listen_", "release", "rl"}, 0o262},
-		{">system_library_standard>bound_full_cp_", []string{"user"}, 0o263},
-	}
-	for _, sg := range segs {
-		wprintf(s.out, "\n   %o %s\n", sg.no, sg.path)
-		for _, r := range sg.refs {
-			wprintf(s.out, "%s\n", r)
-		}
-	}
-	wprint(s.out, "\n")
 }
 
 // stableAmount derives a dollar figure that stays the same for a Person.
@@ -598,6 +666,12 @@ func activeFunction(name string) func(*session, []string) (string, string) {
 		return afClock
 	case "user":
 		return afUser
+	case "system":
+		return afSystem
+	case "where", "wh":
+		return afWhere
+	case "print_attach_table", "pat":
+		return afPrintAttachTable
 	case "working_dir", "wd":
 		return func(s *session, _ []string) (string, string) { return s.wdir, "" }
 	case "home_dir", "hd", "default_wdir", "dwd":
@@ -639,7 +713,7 @@ func activeFunction(name string) func(*session, []string) (string, string) {
 func afClock(s *session, args []string) (val, msg string) {
 	now := time.Now().In(s.env.zone)
 	if len(args) == 0 {
-		return now.Format("2006-01-02  15:04:05.000000") + " " + strings.ToLower(now.Format("MST Mon")), ""
+		return "", errNoArg + " \nUsage:\tclock format_string {convert_date_to_binary_args} {-control_args}"
 	}
 	switch args[0] {
 	case "year":
@@ -660,7 +734,15 @@ func afUser(s *session, args []string) (val, msg string) {
 	if len(args) == 0 {
 		return "", errNoArg
 	}
+	if v, ok := userFixed[args[0]]; ok {
+		return v, ""
+	}
+	user := s.person + "." + s.project
+	monthly := stableAmount(user+"i", 0.5, 40) + s.vcpu*0.05 + stableAmount(user+"a", 0, 6)
+	preempt := s.login.Add(5 * time.Minute)
 	switch args[0] {
+	case "all":
+		return "", errBadOpt + " The \"all\" keyword is invalid in an active function invocation."
 	case "name":
 		return s.person, ""
 	case "project":
@@ -669,32 +751,51 @@ func afUser(s *session, args []string) (val, msg string) {
 		return s.login.In(s.env.zone).Format("01/02/06"), ""
 	case "login_time":
 		return s.login.In(s.env.zone).Format("15:04"), ""
-	case "anonymous", "absentee", "brief_bit", "preemption_time":
-		return "false", ""
-	case "terminal_type":
-		return "ASCII", ""
-	case "term_id", "terminal_id":
-		return "none", ""
+	case "preemption_time":
+		return preempt.In(s.env.zone).Format("15:04"), ""
+	case "protected":
+		return strconv.FormatBool(time.Now().Before(preempt)), ""
+	case "brief_bit":
+		return strconv.FormatBool(s.brief), ""
+	case "terminal_type", "term_type", "initial_term_type":
+		return s.termType, ""
+	case "term_id", "terminal_id", "initial_term_id":
+		return s.termID, ""
 	case "device_channel":
-		return "a.h017", ""
+		return s.channel, ""
 	case "cpu_secs":
 		return fmt.Sprintf("%.1f", s.vcpu), ""
 	case "process_id":
-		return "012345671234", ""
-	case "process_type":
-		return "interactive", ""
+		// A 36-bit word in octal: the APT entry's offset, then a unique number.
+		h := stableHash(user + s.login.String())
+		return fmt.Sprintf("%06o%06o", 0o4400+0o100*(h>>20&0o77), h&0o777777), ""
 	case "log_time":
 		return fmt.Sprintf("%.1f", time.Since(s.login).Minutes()), ""
-	case "max_cpu_time", "limit", "monthly_limit":
-		return "open", ""
+	case "monthly_spending", "shift_spending":
+		return fmt.Sprintf("%.2f", monthly), ""
+	case "spending":
+		return fmt.Sprintf("%.2f", monthly+stableAmount(user+"t", 50, 400)), ""
 	case "home_dir":
 		return s.home, ""
-	case "auth", "auth_long", "min_auth", "max_auth":
-		return "system_low", ""
-	case "ring", "initial_ring":
-		return "4", ""
+	default:
+		return "", "Invalid keyword: " + args[0]
 	}
-	return "", "Invalid keyword: " + args[0]
+}
+
+// userFixed are the user keywords whose values are the same for every
+// interactive process on the site.
+var userFixed = map[string]string{
+	"anonymous": "false", "absentee": "false", "preemption": "false", "secondary": "false",
+	"256k_switch": "false", "256k": "false", "256K": "false", "absentee_restarted": "false",
+	"absout_truncation": "false", "absin": "", "absout": "", "account": "",
+	"abs_queue": "interactive", "absentee_request_id": "0", "abs_rqid": "0",
+	"line_type": "ASCII", "charge_type": "none", "process_type": "interactive",
+	"process_overseer": "process_overseer_", "outer_module": "tty_", "service_type": "login",
+	"login_word": "login", "group": "Other", "weight": "1.0", "n_processes": "1",
+	"limit_type": "absolute", "rate_structure_name": "default", "rate_structure_number": "0",
+	"auth": "system_low", "auth_long": "system_low", "min_auth": "system_low", "min_auth_long": "system_low",
+	"max_auth": "system_low", "max_auth_long": "system_low", "auth_range": "system_low",
+	"auth_range_long": "system_low", "min_ring": "4", "max_ring": "5", "ring_range": "4:5",
 }
 
 func afExists(s *session, args []string) (val, msg string) {

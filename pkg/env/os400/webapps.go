@@ -65,28 +65,38 @@ func (e *Env) seedWeb(nodes map[string]*vfs.Node) {
 	t.file("/www/ERPWEB/htdocs/tn5250/index.html", "qtmhhttp", "0", 0o644, time.Date(2016, 3, 2, 15, 12, 0, 0, time.UTC),
 		tn5250HTML(host))
 	t.synthetic("/www/ERPWEB/htdocs/tn5250/tn5250j.jar", "qtmhhttp", 0o644, jarMagic, tn5250jSize)
-	day := e.built.AddDate(0, 0, -1)
-	t.file("/www/ERPWEB/logs/access_log.Q1"+day.Format("060102")+"00", "qtmhhttp", "0", 0o644, day.Add(23*time.Hour),
-		erpAccessLog(day))
-	t.file("/www/ERPWEB/logs/error_log.Q1"+day.Format("060102")+"00", "qtmhhttp", "0", 0o644, day.Add(19*time.Hour),
-		"["+day.Add(19*time.Hour).Format("Mon Jan 02 15:04:05 2006")+"] [error] [client 10.20.4.211] "+
+	// The logs roll at midnight shop time: yesterday's file is closed and
+	// today's holds what has come in since.
+	day, today := localDay(e.built, 1, 0, 0), localDay(e.built, 0, 0, 0)
+	stamp := func(t time.Time) string { return t.In(shopZone).Format("060102") }
+	t.file("/www/ERPWEB/logs/access_log.Q1"+stamp(day)+"00", "qtmhhttp", "0", 0o644, day.Add(23*time.Hour+59*time.Minute),
+		erpAccessLog(day, e.built))
+	t.file("/www/ERPWEB/logs/access_log.Q1"+stamp(today)+"00", "qtmhhttp", "0", 0o644, e.built,
+		erpAccessLog(today, e.built))
+	t.file("/www/ERPWEB/logs/error_log.Q1"+stamp(day)+"00", "qtmhhttp", "0", 0o644, day.Add(19*time.Hour),
+		"["+day.Add(19*time.Hour).In(shopZone).Format("Mon Jan 02 15:04:05 2006")+"] [error] [client 10.20.4.211] "+
 			"ZSRV_MSG0024: Error in file /QSYS.LIB/ERPWEB.LIB/ORDINQ.PGM: script not found or unable to stat\n")
 	t.file("/QIBM/ProdData/HTTPA/admin/conf/admin-ibm.conf", "qsys", "0", 0o644, created,
 		"# IBM Web Administration for i - do not edit\nListen *:2001\nListen *:2010\n"+
 			"RewriteEngine On\nRewriteCond %{SERVER_PORT} =2001\nRewriteRule ^/$ http://%{SERVER_NAME}:2002/Navigator/ [R,L]\n"+
 			"RewriteCond %{SERVER_PORT} =2010\nRewriteRule ^/$ https://%{SERVER_NAME}:2003/Navigator/ [R,L]\n"+
 			"ProxyPass /HTTPAdmin http://127.0.0.1:2005/HTTPAdmin\n")
-	t.file("/QIBM/UserData/HTTPA/admin/logs/access_log.Q1"+day.Format("060102")+"00", "qtmhhttp", "0", 0o644, day.Add(22*time.Hour),
+	t.file("/QIBM/UserData/HTTPA/admin/logs/access_log.Q1"+stamp(day)+"00", "qtmhhttp", "0", 0o644, day.Add(22*time.Hour),
 		fmt.Sprintf("10.20.4.31 0 - - [%s] \"GET / HTTP/1.1\" 302 233 \"-\" \"%s\"\n"+
 			"10.20.4.31 0 - DMUELLER [%s] \"GET /HTTPAdmin/ HTTP/1.1\" 200 4180 \"-\" \"%s\"\n",
-			day.Add(8*time.Hour+2*time.Minute).Format("02/Jan/2006:15:04:05 -0000"), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-			day.Add(8*time.Hour+3*time.Minute).Format("02/Jan/2006:15:04:05 -0000"), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"))
+			clf(day.Add(8*time.Hour+2*time.Minute)), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+			clf(day.Add(8*time.Hour+3*time.Minute)), "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"))
 }
 
 // tn5250jSize is the size of the tn5250j 0.7.x applet jar.
 const tn5250jSize = 1_284_377
 
-func erpAccessLog(day time.Time) string {
+// clf formats t as the common log format does, in shop time.
+func clf(t time.Time) string { return t.In(shopZone).Format("02/Jan/2006:15:04:05 -0700") }
+
+// erpAccessLog returns the ERP site's log for the shop day starting at
+// day, up to now.
+func erpAccessLog(day, now time.Time) string {
 	const (
 		win10 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
 		ie11  = "Mozilla/5.0 (Windows NT 6.1; Trident/7.0; rv:11.0) like Gecko"
@@ -111,8 +121,11 @@ func erpAccessLog(day time.Time) string {
 	var b strings.Builder
 	for i := range hits {
 		h := &hits[i]
+		if day.Add(h.at).After(now) {
+			break
+		}
 		fmt.Fprintf(&b, "%s 0 - - [%s] \"%s\" %d %d \"-\" \"%s\"\n",
-			h.host, day.Add(h.at).Format("02/Jan/2006:15:04:05 -0000"), h.req, h.code, h.size, h.ua)
+			h.host, clf(day.Add(h.at)), h.req, h.code, h.size, h.ua)
 	}
 	return b.String()
 }

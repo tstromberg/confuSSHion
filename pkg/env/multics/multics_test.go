@@ -45,9 +45,9 @@ func TestCommands(t *testing.T) {
 		{"print_wdir", ">user_dir_dir>SysAdmin>Hollis"},
 		{"ls", "Segments = "},
 		{"ls", "r w    1  todo.text"},
-		{"list -dr -pn >", "s    user_dir_dir\n     udd\n"},
+		{"list -dr -pn >", "s    user_dir_dir\n       udd\n"},
 		{"ls >udd", "Directories = 1."},
-		{"ls -pn >udd>SysAdmin -dr", "sma  Hollis\ns    Repair\n"},
+		{"ls -pn >udd>SysAdmin -dr", "s    Repair\nsma  Hollis\n"},
 		{"cwd >udd>CompSci>Okafor; pwd", ">udd>CompSci>Okafor"},
 		{"cwd <Repair; pwd", ">user_dir_dir>SysAdmin>Repair"},
 		{"pr todo.text", "review new account requests"},
@@ -55,7 +55,7 @@ func TestCommands(t *testing.T) {
 		{"who", "Multics MR12.8, load 7.0/90.0; 7 users, 3 interactive, 4 daemons.\nAbsentee users 0/3\n"},
 		{"who", "Hollis.SysAdmin \n"},
 		{"who -lg", "    Login at      TTY  Load   User ID"},
-		{"who -a -lg", "Utility.SysDaemon D"},
+		{"who -a -lg", "  cord  1.0   Utility.SysDaemon \n          "},
 		{"hmu", "7 users, 3 interactive, 4 daemons."},
 		{"user name", "Hollis\n"},
 		{"user project", "SysAdmin\n"},
@@ -67,7 +67,7 @@ func TestCommands(t *testing.T) {
 		{"gq", "quota = 2000; used = "},
 		{"psr", ">system_library_standard\n"},
 		{"help list", "Syntax as a command:  ls {entrynames} {-control_args}"},
-		{"lh mail", "read_mail\n"},
+		{"lh mail", "read_mail (rdm)\n"},
 		{"cd scratch; ls -dr", "sma  scratch"},
 		{"cr notes; an notes n2; ls notes", "n2"},
 		{"cp todo.text todo.save; pr todo.save", "MR12.9 is out"},
@@ -147,7 +147,7 @@ func TestParseLogin(t *testing.T) {
 		{"login Guest", "Guest", ""},
 		{"l Repair SysAdmin", "Repair", "SysAdmin"},
 		{"l Repair.SysAdmin", "Repair", "SysAdmin"},
-		{"login Okafor -project CompSci", "Okafor", "CompSci"},
+		{"login Okafor CompSci -brief", "Okafor", "CompSci"},
 		{"root", "root", ""},
 	}
 	for _, tc := range cases {
@@ -179,7 +179,7 @@ func TestInteractive(t *testing.T) {
 	fsys := newFS(e, "Okafor", "CompSci")
 	fsys.SetMeta(env.MetaService, "telnet")
 	rw := &pipeRW{in: strings.NewReader("pwd\r\n\r\nls\r\nlogout\r\n")}
-	e.RunInteractive(context.Background(), fsys, homeOf("Okafor", "CompSci"), rw, nil, nil)
+	e.RunInteractive(context.Background(), fsys, homeOf("Okafor", "CompSci"), rw, nil, nil, nil)
 	out := strings.ReplaceAll(rw.out.String(), "\r\n", "\n")
 	for _, want := range []string{
 		"You are protected from preemption until ",
@@ -208,10 +208,16 @@ func TestInteractive(t *testing.T) {
 func TestInfoGreeting(t *testing.T) {
 	e := newTestEnv(t)
 	tc := e.Info().Telnet
-	re := regexp.MustCompile(`^Multics MR12\.8: LARK Public Access Multics \(Channel a\.h0\d\d\)\r\n` +
+	re := regexp.MustCompile(`^Multics MR12\.8: LARK Public Access Multics \(Channel a\.h000\)\n` +
 		`Load = 6\.0 out of 90\.0 units: users = 6, \d\d/\d\d/\d\d  \d{4}\.\d p[sd]t \w{3}$`)
-	if !re.MatchString(tc.Banner) {
-		t.Errorf("greeting = %q", tc.Banner)
+	if g := e.greeting(time.Now(), "a.h000"); !re.MatchString(g) {
+		t.Errorf("greeting = %q", g)
+	}
+	// A telnet client first meets the DPS8M FNP's line prompt.
+	if want := "HSLA Port (a.h000,a.h001,a.h002,a.h004,"; !strings.HasPrefix(tc.Banner, want) ||
+		!strings.HasSuffix(tc.Banner, ",a.h010,a.h012,a.h013,a.h014,a.h015,a.h016,a.h017,a.h018,a.h019,a.h020,"+
+			"a.h021,a.h022,a.h023,a.h024,a.h025,a.h026,a.h027,a.h028,a.h029,a.h030,a.h031)? ") {
+		t.Errorf("banner = %q", tc.Banner)
 	}
 	if msg := e.CheckELF([]byte("\x7fELF"), "./x"); msg != "Entry point ./x not found in segment ./x." {
 		t.Errorf("CheckELF = %q", msg)

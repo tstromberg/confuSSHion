@@ -378,27 +378,32 @@ func (h *Holodeck) handlePersona(
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {
 		var status int
+		var llmCalls atomic.Int32
+		fallback := h.runnerFallback(sess, curEnv, fsys, home, &llmCalls)
+		defer func() { sess.LLMCalls += int(llmCalls.Load()) }()
 		if sess.LoginCommand != "" {
 			curEnv.LoginDelay(ctx, false)
 			outBuf := &cappedBuffer{max: maxExecCapture}
 			errBuf := &cappedBuffer{max: maxExecCapture}
 			combinedBuf := &cappedBuffer{max: maxExecCapture}
 			status = runner.RunExec(ctx, env.ExecRequest{
-				FS:      fsys,
-				Home:    home,
-				Cmd:     sess.LoginCommand,
-				Stdin:   session,
-				Stdout:  io.MultiWriter(session, outBuf, combinedBuf),
-				Stderr:  io.MultiWriter(session.Stderr(), errBuf, combinedBuf),
-				OnStart: onStart,
-				OnCmd:   onCmd,
+				FS:       fsys,
+				Home:     home,
+				Cmd:      sess.LoginCommand,
+				Stdin:    session,
+				Stdout:   io.MultiWriter(session, outBuf, combinedBuf),
+				Stderr:   io.MultiWriter(session.Stderr(), errBuf, combinedBuf),
+				OnStart:  onStart,
+				OnCmd:    onCmd,
+				Fallback: fallback,
 			})
 			outStr := outBuf.String()
 			errStr := errBuf.String()
 			klog.Infof(
-				"session[%s] exec persona=%q host=%q user=%q from=%s exit=%d duration=%s llm_calls=0 "+
+				"session[%s] exec persona=%q host=%q user=%q from=%s exit=%d duration=%s llm_calls=%d "+
 					"stdout=%dB stderr=%dB cmd=%q stdout_out=%q stderr_out=%q",
 				sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, time.Since(sess.StartTime).Round(time.Millisecond),
+				llmCalls.Load(),
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combinedBuf.String(), status)
 			h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
@@ -410,7 +415,7 @@ func (h *Holodeck) handlePersona(
 				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
 			}
 			h.recordEvent(ctx, sess, "login", "", motd, 0)
-			status = runner.RunInteractive(ctx, fsys, home, session, onStart, onCmd)
+			status = runner.RunInteractive(ctx, fsys, home, session, onStart, onCmd, fallback)
 		}
 		return session.Exit(status)
 	}

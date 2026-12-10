@@ -1246,3 +1246,62 @@ func TestNestedSubshells(t *testing.T) {
 		t.Errorf("stdout = %q, stderr = %q", out, errs)
 	}
 }
+
+// TestKillInit checks that init, which every system runs, refuses signals
+// from an ordinary user, while an unknown PID is reported as missing.
+func TestKillInit(t *testing.T) {
+	s, _, errs := newTestShell(t)
+	if code := s.RunCommand(context.Background(), "kill -9 1"); code != 0 || errs.Len() != 0 {
+		t.Errorf("root kill -9 1 = %d, stderr %q; want silent success", code, errs.String())
+	}
+	s.FS.User = "nobody"
+	for _, tc := range []struct {
+		dialect Dialect
+		cmd     string
+		want    string
+	}{
+		{DialectBash, "kill -9 1", "kill: (1) - Operation not permitted"},
+		{DialectBash, "kill 4242", "kill: (4242) - No such process"},
+		{DialectCsh, "kill -9 1", "1: Operation not permitted."},
+		{DialectCsh, "kill 4242", "4242: No such process."},
+	} {
+		errs.Reset()
+		s.Dialect = tc.dialect
+		if code := s.RunCommand(context.Background(), tc.cmd); code != 1 || !strings.Contains(errs.String(), tc.want) {
+			t.Errorf("dialect %d %q = %d, stderr %q; want %q", tc.dialect, tc.cmd, code, errs.String(), tc.want)
+		}
+	}
+}
+
+// TestKornBuiltins checks ksh's whence and its history alias, which list
+// earlier sessions from ~/.sh_history.
+func TestKornBuiltins(t *testing.T) {
+	s, out, errs := newTestShell(t)
+	s.Dialect, s.korn = DialectKsh, true
+	if err := s.FS.WriteFile("/root/.sh_history", []byte("uname -a\nzpool status\n"), 0o600, false); err != nil {
+		t.Fatal(err)
+	}
+	s.RunCommand(context.Background(), "whence cat cd nosuch; history")
+	want := "/usr/bin/cat\ncd\n1\tuname -a\n2\tzpool status\n"
+	if out.String() != want || errs.Len() != 0 {
+		t.Errorf("ksh output = %q, stderr %q; want %q", out.String(), errs.String(), want)
+	}
+	out.Reset()
+	s.Dialect, s.korn = DialectBash, false
+	s.RunCommand(context.Background(), "whence cat")
+	if !strings.Contains(errs.String(), "whence: command not found") {
+		t.Errorf("bash whence = %q, stderr %q; want not found", out.String(), errs.String())
+	}
+}
+
+// TestZOSUlimit checks that the z/OS UNIX shell reports BPXPRMxx limits with
+// its own labels, not ksh's.
+func TestZOSUlimit(t *testing.T) {
+	s, out, _ := newTestShell(t)
+	s.Dialect, s.zos = DialectPOSIX, true
+	s.RunCommand(context.Background(), "ulimit -a; ulimit -n")
+	if got := out.String(); !strings.HasPrefix(got, "core file         8192b\n") ||
+		!strings.Contains(got, "file descriptors  65535\n") || !strings.HasSuffix(got, "memory above bar  2048m\n65535\n") {
+		t.Errorf("z/OS ulimit = %q", got)
+	}
+}

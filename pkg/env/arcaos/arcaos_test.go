@@ -202,7 +202,7 @@ func TestInteractive(t *testing.T) {
 		io.Writer
 	}{strings.NewReader("cd \\os2\rver\rbash\runame -o\rexit\rexit\r"), &out}
 	var cmds []string
-	e.RunInteractive(t.Context(), fsys, "/root", rw, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) })
+	e.RunInteractive(t.Context(), fsys, "/root", rw, nil, func(cmd, _ string, _ int) { cmds = append(cmds, cmd) }, nil)
 	got := out.String()
 	for _, want := range []string{`[C:\root]`, `[C:\OS2]`, "The Operating System/2 Version is 4.50", "bash-4.4# ", "OS/2\r\n"} {
 		if !strings.Contains(got, want) {
@@ -237,7 +237,7 @@ func TestNestedShellRequestOrderAndPrompts(t *testing.T) {
 	var started, completed []string
 	e.RunInteractive(t.Context(), fsys, "/root", rw,
 		func(cmd string) { started = append(started, cmd) },
-		func(cmd, _ string, _ int) { completed = append(completed, cmd) })
+		func(cmd, _ string, _ int) { completed = append(completed, cmd) }, nil)
 	if strings.Join(started, "\n") != strings.Join(completed, "\n") {
 		t.Fatalf("command order differs: started=%q recorded=%q", started, completed)
 	}

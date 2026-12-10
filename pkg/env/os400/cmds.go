@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -48,7 +49,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(paseFile(portable["file"]), paseDir+"file")
 	reg(shell.Sh, paseDir+"sh", paseDir+"ksh", paseDir+"ksh93", paseDir+"bsh")
 	reg(shell.Bash, rpmDir+"bash")
-	reg(debianriscv.CmdLs, paseDir+"ls")
+	reg(aixLs(debianriscv.CmdLs), paseDir+"ls")
+	reg(paseDate(portable["date"]), paseDir+"date")
+	reg(cmdLocale, paseDir+"locale")
+	reg(cmdGetconf, paseDir+"getconf")
 	reg(debianriscv.CmdGNUTar, paseDir+"tar")
 	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/QOpenSys/usr/sbin/sshd")
 
@@ -73,7 +77,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(java, paseDir+"java", "/QOpenSys/QIBM/ProdData/JavaVM/jdk80/64bit/bin/java")
 
 	xfer := solaris11.TransferConfig{
-		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.9.1",
+		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.20.3", CurlUA: "curl/8.12.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
 	reg(solaris11.NewWgetCommand(xfer), rpmDir+"wget")
@@ -161,7 +165,7 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 				optG = true
 			case 'n':
 				optN = true
-			case 'r':
+			case 'r', 'a':
 			default:
 				p.Errorf("id: Not a recognized flag: %c\nUsage: id [-G [-n]] | [-g [-r] [-n]] | [-u [-r] [-n]] | [-a] [User]", ch)
 				return 1
@@ -206,6 +210,7 @@ type paseProc struct {
 	pid     int
 	ppid    int
 	cpu     time.Duration
+	sz, rss int // KB, as ps aux shows them
 }
 
 const sshdPID = 4587542
@@ -214,37 +219,55 @@ func (e *Env) paseProcs(p *shell.Proc) []paseProc {
 	boot := e.BootTime.Add(4 * time.Minute)
 	jvm := "/QOpenSys/QIBM/ProdData/JavaVM/jdk80/64bit/bin/java -Xmx2048m -Dcom.ibm.lwi.admin="
 	procs := []paseProc{
-		{user: "qsecofr", cmd: "/QOpenSys/usr/sbin/sshd", tty: "-", pid: sshdPID, ppid: 1, started: boot, cpu: 61 * time.Second},
+		{user: "qsecofr", cmd: "/QOpenSys/usr/sbin/sshd", tty: "-", pid: sshdPID, ppid: 1, started: boot, cpu: 61 * time.Second, sz: 1876, rss: 1512},
 	}
 	for i, inst := range []string{"admin1", "admin2", "admin3", "admin4", "admin5"} {
 		procs = append(procs, paseProc{
 			user: "qlwisvr", cmd: jvm + inst + " -jar /QIBM/ProdData/OS/WebSphere/Liberty/lib/ws-server.jar " + strings.ToUpper(inst),
 			tty: "-", pid: 4325631 + i*65537, ppid: 1, started: boot.Add(time.Duration(40+i*3) * time.Second),
-			cpu: time.Duration(1873-i*350) * time.Second,
+			cpu: time.Duration(1873-i*350) * time.Second, sz: 812_544 - i*61_440, rss: 655_872 - i*58_112,
 		})
 	}
 	ds := e.pg.Daemons()
 	for i := range ds {
 		d := &ds[i]
-		procs = append(procs, paseProc{user: d.User, cmd: d.Args, tty: "-", pid: d.PID, ppid: d.PPID, started: d.Started, cpu: d.CPU})
+		procs = append(procs, paseProc{
+			user: d.User, cmd: d.Args, tty: "-", pid: d.PID, ppid: d.PPID, started: d.Started, cpu: d.CPU,
+			sz: 18_240 + i*512, rss: 9_216 + i*384,
+		})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		procs = append(procs, paseProc{user: vp.User, cmd: vp.Args, tty: "-", pid: vp.PID, ppid: vp.PPID, started: time.Unix(vp.Started, 0)})
+		procs = append(procs, paseProc{
+			user: vp.User, cmd: vp.Args, tty: "-", pid: vp.PID, ppid: vp.PPID, started: time.Unix(vp.Started, 0), sz: 1_024, rss: 812,
+		})
 	}
-	user := p.Sh.FS.User
+	user, tty := p.Sh.FS.User, sessionTTY(p)
+	sshd, login := "sshd: "+user+"@notty", "bash"
+	if tty != "-" {
+		sshd, login = "sshd: "+user+"@"+tty, "-bash"
+	}
 	procs = append(procs,
-		paseProc{user: user, cmd: "sshd: " + user + "@pts/0", tty: "-", pid: p.Sh.PID - 2, ppid: sshdPID, started: p.Sh.Login},
-		paseProc{user: user, cmd: "-bash", tty: "pts/0", pid: p.Sh.PID, ppid: p.Sh.PID - 2, started: p.Sh.Login},
+		paseProc{user: user, cmd: sshd, tty: "-", pid: p.Sh.PID - 2, ppid: sshdPID, started: p.Sh.Login, sz: 2_112, rss: 1_744},
+		paseProc{user: user, cmd: login, tty: tty, pid: p.Sh.PID, ppid: p.Sh.PID - 2, started: p.Sh.Login, sz: 1_388, rss: 1_096},
 	)
 	return procs
+}
+
+// sessionTTY is the session's terminal: a pty for a login, none for a
+// command run over ssh without one.
+func sessionTTY(p *shell.Proc) string {
+	if p.Sh.TTY == nil {
+		return "-"
+	}
+	return "pts/0"
 }
 
 // stime formats a start time as AIX ps does.
 func stime(t, now time.Time) string {
 	if now.Sub(t) < 24*time.Hour {
-		return t.UTC().Format("15:04:05")
+		return t.In(shopZone).Format("15:04:05")
 	}
-	return t.UTC().Format("Jan 02")
+	return t.In(shopZone).Format("Jan 02")
 }
 
 func cpuTime(d time.Duration) string {
@@ -263,14 +286,18 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	}
 	now := time.Now()
 	procs := e.paseProcs(p)
-	self := paseProc{user: p.Sh.FS.User, cmd: "ps " + strings.Join(p.Args[1:], " "), tty: "pts/0", pid: p.PID, ppid: p.Sh.PID, started: now}
+	tty := sessionTTY(p)
+	self := paseProc{
+		user: p.Sh.FS.User, cmd: "ps " + strings.Join(p.Args[1:], " "), tty: tty, pid: p.PID, ppid: p.Sh.PID, started: now,
+		sz: 1_420, rss: 1_132,
+	}
 	procs = append(procs, self)
 	switch {
 	case bsd:
-		p.Printf("USER         PID %%CPU %%MEM   SZ  RSS    TTY STAT    STIME  TIME COMMAND\n")
+		p.Printf("USER         PID %%CPU %%MEM     SZ    RSS    TTY STAT    STIME  TIME COMMAND\n")
 		for _, pr := range procs {
-			p.Printf("%-8s %8d  0.0  0.0 %4d %4d %6s A    %8s %5s %s\n", pr.user, pr.pid,
-				1024+pr.pid%4096, 896+pr.pid%2048, pr.tty, stime(pr.started, now), cpuTime(pr.cpu), strings.TrimSpace(pr.cmd))
+			p.Printf("%-8s %8d  0.0  %3.1f %6d %6d %6s A    %8s %5s %s\n", pr.user, pr.pid,
+				float64(pr.rss)/(64<<20)*100, pr.sz, pr.rss, pr.tty, stime(pr.started, now), cpuTime(pr.cpu), strings.TrimSpace(pr.cmd))
 		}
 	case all || full:
 		p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
@@ -284,7 +311,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	default:
 		p.Printf("     PID    TTY  TIME CMD\n")
 		for _, pr := range procs {
-			if pr.tty != "pts/0" {
+			if pr.tty != tty || pr.user != p.Sh.FS.User {
 				continue
 			}
 			p.Printf("%8d %6s %5s %s\n", pr.pid, pr.tty, cpuTime(pr.cpu), path.Base(strings.Fields(strings.TrimPrefix(pr.cmd, "-"))[0]))
@@ -402,21 +429,21 @@ func cmdRpm(_ context.Context, p *shell.Proc) int {
 	args := p.Args[1:]
 	switch {
 	case len(args) == 0:
-		p.Errorf("RPM version 4.13.0.1\nCopyright (C) 1998-2002 - Red Hat, Inc.\nUsage: rpm [OPTION...]")
+		p.Errorf("rpm: no operation specified\nUsage: rpm [OPTION...]")
 		return 1
 	case slices.Contains(args, "--version"):
-		p.Printf("RPM version 4.13.0.1\n")
+		p.Printf("RPM version 4.16.1.3\n")
 	case slices.Contains(args, "-qa") || slices.Contains(args, "-aq"):
 		for _, pkg := range rpmPackages {
-			p.Printf("%s\n", strings.TrimSuffix(strings.TrimSuffix(pkg, ".ppc64"), ".noarch"))
+			p.Printf("%s\n", pkg)
 		}
 	case args[0] == "-q" && len(args) > 1:
 		code := 0
 		for _, want := range args[1:] {
 			found := false
 			for _, pkg := range rpmPackages {
-				if strings.HasPrefix(pkg, want+"-") {
-					p.Printf("%s\n", strings.TrimSuffix(strings.TrimSuffix(pkg, ".ppc64"), ".noarch"))
+				if name, _, _ := rpmName(pkg); name == want || pkg == want {
+					p.Printf("%s\n", pkg)
 					found = true
 				}
 			}
@@ -427,7 +454,7 @@ func cmdRpm(_ context.Context, p *shell.Proc) int {
 		}
 		return code
 	case strings.HasPrefix(args[0], "-i") || strings.HasPrefix(args[0], "-U"):
-		if p.Sh.FS.User != "qsecofr" {
+		if !p.Sh.FS.Superuser() {
 			p.Errorf("error: can't create transaction lock on /QOpenSys/var/lib/rpm/.rpm.lock (Permission denied)")
 			return 1
 		}
@@ -448,39 +475,44 @@ func cmdRpm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// rpmName splits name-version-release.arch.
+func rpmName(pkg string) (name, versionRelease, arch string) {
+	i := strings.LastIndex(pkg, ".")
+	nvr, arch := pkg[:i], pkg[i+1:]
+	r := strings.LastIndex(nvr, "-")
+	v := strings.LastIndex(nvr[:r], "-")
+	return nvr[:v], nvr[v+1:], arch
+}
+
 func cmdYum(_ context.Context, p *shell.Proc) int {
 	args := p.Args[1:]
 	if len(args) == 0 {
-		p.Errorf("Loaded plugins: product-id\nYou need to give some command\nUsage: yum [options] COMMAND")
+		p.Errorf("You need to give some command\nUsage: yum [options] COMMAND")
 		return 1
 	}
 	switch args[0] {
 	case "list":
-		p.Printf("Loaded plugins: product-id\nInstalled Packages\n")
+		p.Printf("Installed Packages\n")
 		for _, pkg := range rpmPackages {
-			i := strings.LastIndex(pkg, ".")
-			nv, arch := pkg[:i], pkg[i+1:]
-			parts := strings.Split(nv, "-")
-			name := strings.Join(parts[:len(parts)-2], "-")
-			p.Printf("%-40s %-24s @ibm\n", name+"."+arch, parts[len(parts)-2]+"-"+parts[len(parts)-1])
+			name, vr, arch := rpmName(pkg)
+			p.Printf("%-40s %-28s @ibmi-base\n", name+"."+arch, vr)
 		}
 	case "install", "update", "upgrade", "remove", "erase", "localinstall":
-		if p.Sh.FS.User != "qsecofr" {
+		if !p.Sh.FS.Superuser() {
 			p.Errorf("You need to be root to perform this command.")
 			return 1
 		}
-		p.Printf("Loaded plugins: product-id\n")
-		p.Errorf("Could not retrieve mirrorlist https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-base-7.5/repodata/repomd.xml\n" +
-			"error was 14: curl#6 - \"Could not resolve host: public.dhe.ibm.com\"")
+		p.Errorf("https://public.dhe.ibm.com/software/ibmi/products/pase/rpms/repo-base-7.3/repodata/repomd.xml: " +
+			"[Errno 14] curl#6 - \"Could not resolve host: public.dhe.ibm.com\"\nTrying other mirror.\n" +
+			"Error: Cannot retrieve repository metadata (repomd.xml) for repository: ibmi-base. Please verify its path and try again")
 		return 1
 	case "repolist":
-		p.Printf("Loaded plugins: product-id\n" +
-			"repo id                          repo name                          status\n" +
-			"ibm                              ibm                                 1,214\n" +
-			"ibm-7.5                          ibm-7.5                               386\n" +
-			"repolist: 1,600\n")
+		p.Printf("repo id                          repo name                                    status\n" +
+			"ibmi-base                        IBM i base repository                         1,968\n" +
+			"ibmi-release                     IBM i 7.5 release repository                    112\n" +
+			"repolist: 2,080\n")
 	default:
-		p.Errorf("Loaded plugins: product-id\nNo such command: %s. Please use /QOpenSys/pkgs/bin/yum --help", args[0])
+		p.Errorf("No such command: %s. Please use /QOpenSys/pkgs/bin/yum --help", args[0])
 		return 1
 	}
 	return 0
@@ -490,7 +522,7 @@ func cmdYum(_ context.Context, p *shell.Proc) int {
 // leave to the shell's fallback.
 func cmdPython(ctx context.Context, p *shell.Proc) int {
 	if len(p.Args) > 1 && (p.Args[1] == "-V" || p.Args[1] == "--version") {
-		p.Printf("Python 3.9.20\n")
+		p.Printf("Python 3.9.21\n")
 		return 0
 	}
 	return p.Delegate(ctx)
@@ -498,7 +530,7 @@ func cmdPython(ctx context.Context, p *shell.Proc) int {
 
 func cmdNode(ctx context.Context, p *shell.Proc) int {
 	if len(p.Args) > 1 && (p.Args[1] == "-v" || p.Args[1] == "--version") {
-		p.Printf("v20.17.0\n")
+		p.Printf("v20.20.1\n")
 		return 0
 	}
 	return p.Delegate(ctx)
@@ -513,7 +545,7 @@ func (e *Env) cmdGit(ctx context.Context, p *shell.Proc) int {
 	}
 	switch p.Args[1] {
 	case "--version", "version":
-		p.Printf("git version 2.45.2\n")
+		p.Printf("git version 2.47.0\n")
 		return 0
 	case "clone", "fetch", "pull", "push", "ls-remote":
 		return e.cmdOutbound(ctx, p)
@@ -537,25 +569,62 @@ func (e *Env) cmdGit(ctx context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// sshVersion is what ssh -V prints for OpenSSH from 5733-SC1.
+const sshVersion = "OpenSSH_9.6p1, OpenSSL 3.0.10 1 Aug 2023"
+
+const sshUsage = "usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy] [-B bind_interface] [-b bind_address]\n" +
+	"           [-c cipher_spec] [-D [bind_address:]port] [-E log_file]\n" +
+	"           [-e escape_char] [-F configfile] [-I pkcs11] [-i identity_file]\n" +
+	"           [-J destination] [-L address] [-l login_name] [-m mac_spec]\n" +
+	"           [-O ctl_cmd] [-o option] [-P tag] [-p port] [-R address]\n" +
+	"           [-S ctl_path] [-W host:port] [-w local_tun[:remote_tun]]\n" +
+	"           destination [command [argument ...]]\n" +
+	"       ssh [-Q query_option]"
+
+// cmdOutbound is ssh, scp and sftp, which reach for the network.
 func (e *Env) cmdOutbound(ctx context.Context, p *shell.Proc) int {
 	tool := path.Base(p.Args[0])
+	host := ""
+	for i := 1; i < len(p.Args); i++ {
+		a := p.Args[i]
+		if tool == "ssh" && a == "-V" {
+			p.Errorf("%s", sshVersion)
+			return 0
+		}
+		if strings.HasPrefix(a, "-") {
+			// Options that take a value, given as a separate word.
+			if len(a) == 2 && strings.ContainsRune("BbcDEeFIiJLlmOoPpQRSWw", rune(a[1])) {
+				i++
+			}
+			continue
+		}
+		if host == "" {
+			host = a
+		}
+	}
+	if host == "" {
+		switch tool {
+		case "ssh":
+			p.Errorf("%s", sshUsage)
+			return 255
+		case "scp":
+			p.Errorf("usage: scp [-346ABCOpqRrsTv] [-c cipher] [-D sftp_server_path] [-F ssh_config]\n" +
+				"           [-i identity_file] [-J destination] [-l limit] [-o ssh_option]\n" +
+				"           [-P port] [-S program] [-X sftp_option] source ... target")
+			return 1
+		default:
+		}
+	}
 	if e.OnOutbound != nil {
 		e.OnOutbound(tool, p.Args[1:])
 	}
 	if code, ok := p.Netcat(ctx); ok {
 		return code
 	}
-	host := ""
-	for _, a := range p.Args[1:] {
-		if !strings.HasPrefix(a, "-") {
-			host = a
-			if i := strings.LastIndexByte(host, '@'); i >= 0 {
-				host = host[i+1:]
-			}
-			host, _, _ = strings.Cut(host, ":")
-			break
-		}
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host = host[i+1:]
 	}
+	host, _, _ = strings.Cut(host, ":")
 	if tool == "git" {
 		p.Errorf("ssh: Could not resolve hostname gitlab.greatlakes-supply.com: Hostname and service name not provided or found\n" +
 			"fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.")
@@ -563,4 +632,86 @@ func (e *Env) cmdOutbound(ctx context.Context, p *shell.Proc) int {
 	}
 	p.Errorf("ssh: connect to host %s port 22: Connection timed out", host)
 	return 255
+}
+
+// aixLs wraps ls with AIX's message for a name that does not exist.
+func aixLs(ls shell.Command) shell.Command {
+	return func(ctx context.Context, p *shell.Proc) int {
+		keep := []string{p.Args[0]}
+		code, files := 0, 0
+		for _, arg := range p.Args[1:] {
+			if strings.HasPrefix(arg, "-") && arg != "-" {
+				keep = append(keep, arg)
+				continue
+			}
+			files++
+			if _, err := p.Sh.FS.Lstat(p.Abs(arg)); errors.Is(err, fs.ErrNotExist) || errors.Is(err, vfs.ErrNotDir) {
+				p.Errorf("ls: 0653-341 The file %s does not exist.", arg)
+				code = 2
+				continue
+			}
+			keep = append(keep, arg)
+		}
+		if files > 0 && len(keep) == countFlags(keep)+1 {
+			return code
+		}
+		sub := *p
+		sub.Args = keep
+		if rc := ls(ctx, &sub); rc != 0 {
+			return rc
+		}
+		return code
+	}
+}
+
+// cmdLocale is AIX locale in PASE, which starts jobs in the C locale.
+func cmdLocale(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) > 1 && p.Args[1] == "-a" {
+		p.Printf("C\nPOSIX\nEN_US\nEN_US.UTF-8\nen_US\nen_US.ISO8859-1\n")
+		return 0
+	}
+	lang := p.Env["LANG"]
+	if lang == "" {
+		lang = "C"
+	}
+	p.Printf("LANG=%s\n", lang)
+	for _, c := range []string{"LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES"} {
+		p.Printf("%s=\"%s\"\n", c, lang)
+	}
+	p.Printf("LC_ALL=\n")
+	return 0
+}
+
+// cmdGetconf is AIX getconf: a 32-bit program on a 64-bit kernel.
+func cmdGetconf(_ context.Context, p *shell.Proc) int {
+	if len(p.Args) < 2 {
+		p.Errorf("Usage: getconf [ -v specification ] system_var\n       getconf [ -v specification ] path_var pathname")
+		return 1
+	}
+	vals := map[string]string{
+		"LONG_BIT": "32", "KERNEL_BITMODE": "64", "HARDWARE_BITMODE": "64", "PAGE_SIZE": "4096", "PAGESIZE": "4096",
+		"CLK_TCK": "100", "ARG_MAX": "1048576", "OPEN_MAX": "65534", "CHILD_MAX": "128", "LINE_MAX": "2048",
+		"NGROUPS_MAX": "2048", "PATH_MAX": "1023", "NAME_MAX": "255",
+	}
+	v, ok := vals[p.Args[1]]
+	if !ok {
+		p.Errorf("getconf: Invalid argument")
+		return 1
+	}
+	p.Printf("%s\n", v)
+	return 0
+}
+
+// paseDate is date in the job's time zone: PASE takes it from QTIMZON
+// when TZ is not set.
+func paseDate(date shell.Command) shell.Command {
+	return func(ctx context.Context, p *shell.Proc) int {
+		if _, ok := p.Env["TZ"]; ok {
+			return date(ctx, p)
+		}
+		sub := *p
+		sub.Env = maps.Clone(p.Env)
+		sub.Env["TZ"] = shopZone.String()
+		return date(ctx, &sub)
+	}
 }

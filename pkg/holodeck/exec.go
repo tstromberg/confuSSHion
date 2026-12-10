@@ -340,14 +340,17 @@ func (h *Holodeck) runCmd(
 	errBuf := &cappedBuffer{max: maxExecCapture}
 
 	if runner, ok := curEnv.(env.ShellRunner); ok {
+		var llmCalls atomic.Int32
 		res.ExitCode = runner.RunExec(ctx, env.ExecRequest{
-			FS:     fsys,
-			Home:   home,
-			Cmd:    cmd,
-			Stdin:  bytes.NewReader(stdin),
-			Stdout: outBuf,
-			Stderr: errBuf,
+			FS:       fsys,
+			Home:     home,
+			Cmd:      cmd,
+			Stdin:    bytes.NewReader(stdin),
+			Stdout:   outBuf,
+			Stderr:   errBuf,
+			Fallback: h.runnerFallback(sess, curEnv, fsys, home, &llmCalls),
 		})
+		sess.LLMCalls += int(llmCalls.Load())
 	} else {
 		var llmCalls atomic.Int32
 		var unsupportedCount atomic.Int32

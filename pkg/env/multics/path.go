@@ -13,32 +13,34 @@ import (
 // Messages from error_table_ (MR12.8 error_table_.alm) that commands print
 // through com_err_.
 const (
-	errNoEntry    = "Entry not found."
-	errNoDir      = "Some directory in path specified does not exist."
-	errNotDir     = "Entry is not a directory."
-	errBadPath    = "Bad syntax in pathname."
-	errEntLong    = "Entry name too long."
-	errMode       = "Incorrect access on entry."
-	errIncAccess  = "Incorrect access to directory containing entry."
-	errNoAppend   = "Append permission missing."
-	errNameDup    = "Name duplication."
-	errSegNameDup = "Name already on entry."
-	errOldName    = "Name not found."
-	errNoName     = "The operation would leave no names on entry."
-	errDirSeg     = "This operation is not allowed for a directory."
-	errNonDirSeg  = "This operation is not allowed for a segment."
-	errFullDir    = "There was an attempt to delete a non-empty directory."
-	errBadOpt     = "Specified control argument is not accepted."
-	errNoArg      = "Expected argument missing."
-	errBadArg     = "Invalid argument."
-	errNoMatch    = "Use of star convention resulted in no match."
-	errNoStars    = "Star convention is not allowed."
-	errBadACLMode = "Bad mode specification for ACL."
-	errBadAccName = "The access name specified has an illegal syntax."
-	errUserNotACL = "User-name not on access control list for branch."
-	errBadOp      = "Invalid I/O operation."
-	errZeroLength = "Zero length segment."
-	errLink       = "This operation is not allowed for a link entry."
+	errNoEntry      = "Entry not found."
+	errNoDir        = "Some directory in path specified does not exist."
+	errNotDir       = "Entry is not a directory."
+	errBadPath      = "Bad syntax in pathname."
+	errEntLong      = "Entry name too long."
+	errMode         = "Incorrect access on entry."
+	errIncAccess    = "Incorrect access to directory containing entry."
+	errNoAppend     = "Append permission missing."
+	errNameDup      = "Name duplication."
+	errSegNameDup   = "Name already on entry."
+	errOldName      = "Name not found."
+	errNoName       = "The operation would leave no names on entry."
+	errDirSeg       = "This operation is not allowed for a directory."
+	errNonDirSeg    = "This operation is not allowed for a segment."
+	errFullDir      = "There was an attempt to delete a non-empty directory."
+	errBadOpt       = "Specified control argument is not accepted."
+	errNoArg        = "Expected argument missing."
+	errBadArg       = "Invalid argument."
+	errInconsistent = "Inconsistent combination of control arguments."
+	errWrongArgs    = "Wrong number of arguments supplied."
+	errNoMatch      = "Use of star convention resulted in no match."
+	errNoStars      = "Star convention is not allowed."
+	errBadACLMode   = "Bad mode specification for ACL."
+	errBadAccName   = "The access name specified has an illegal syntax."
+	errUserNotACL   = "User-name not on access control list for branch."
+	errBadOp        = "Invalid I/O operation."
+	errZeroLength   = "Zero length segment."
+	errLink         = "This operation is not allowed for a link entry."
 )
 
 // nameSlash stands in, inside the VFS, for "/" in Multics entrynames: "/"
@@ -301,6 +303,9 @@ func acl(fsys *vfs.FS, p string, n vfs.Node) []aclEntry {
 			}
 		}
 		return out
+	}
+	if isMailbox(p, n) {
+		return mailboxACL(n.Owner)
 	}
 	dir := n.Mode.IsDir()
 	owner := n.Owner

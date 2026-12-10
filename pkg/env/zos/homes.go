@@ -95,7 +95,7 @@ func (e *Env) homes(files *tree) {
 	}
 	files.fileAt(k+"/.profile", "KMORGAN", "SYSPROG", 0o644, day(300, 9, 12), profile(
 		"# zopen tools (curl, git, vim)\n. /usr/local/zopen/etc/zopen-config --quiet 2>/dev/null\n"+
-			"export PATH=/usr/local/zopen/usr/local/bin:$PATH\nexport PS1='$LOGNAME@'"+e.Config.Hostname+"':$PWD> '\n"))
+			"export PATH=/usr/local/zopen/usr/local/bin:$PATH\n"))
 	files.fileAt(k+"/.sh_history", "KMORGAN", "SYSPROG", 0o600, day(0, 7, 58), strings.Join([]string{
 		"df -kP /u", "zfsadm aggrinfo -aggregate OMVS.USERS.ZFS", "cat \"//'SYS1.PARMLIB(BPXPRM00)'\" | grep -i mount",
 		"tso \"LISTCAT LEVEL(OMVS)\"", "ps -ef | grep -i zwe", "opercmd 'D OMVS,F'", "tail -50 /global/zowe/logs/zwe-start.log",
@@ -118,7 +118,8 @@ func (e *Env) homes(files *tree) {
 			"  [ ] curl -k https://"+e.fqdn()+"/zosmf/info  -> zosmf_version 29\n"+
 			"  [ ] HOD: http://"+e.fqdn()+"/hod/HODMain.html loads the 3270 applet\n"+
 			"  [ ] Zowe gateway https://"+e.fqdn()+":7554/apicatalog/ui/v1/ (needs ZWESLSTC up ~4 min)\n\n"+
-			"Last IPLs: see KMORGAN.NOTES\nNext window: "+e.BootTime.AddDate(0, 0, 84).In(ny).Format("Mon 2006-01-02")+" 03:00 (RSU2502)\n")
+			"Last IPLs: see KMORGAN.NOTES\nNext window: "+e.BootTime.AddDate(0, 0, 84).In(ny).Format("Mon 2006-01-02")+
+			" 03:00 ("+rsu(e.BootTime.AddDate(0, 0, 84))+")\n")
 	files.fileAt(k+"/notes/racf-password.txt", "KMORGAN", "SYSPROG", 0o600, day(1, 16, 40),
 		"Reminder: RACF password for KMORGAN expires "+now.AddDate(0, 0, 4).In(ny).Format("Monday Jan 2")+
 			" (PASS-INTERVAL 90).\nChange it from TSO (PASSWORD command) or at the ISPF logon, NOT through the z/OSMF\n"+
@@ -130,9 +131,7 @@ func (e *Env) homes(files *tree) {
 		"address tso 'IPLINFO'\nexit 0\n")
 	files.fileAt(k+"/bin/zfsfree.sh", "KMORGAN", "SYSPROG", 0o755, day(160, 10, 22), "#!/bin/sh\n# daily zFS space report\n"+
 		"df -kP | awk 'NR>1 && $5+0 > 75 {print}'\nzfsadm aggrinfo 2>/dev/null | grep -v 'u/' \n")
-	files.fileAt(k+"/zfsfree.out", "KMORGAN", "SYSPROG", 0o644, day(0, 6, 30),
-		"Filesystem         1024-blocks        Used  Available  Capacity Mounted on\n"+
-			"OMVS.ROOT.ZOS31.ZFS    4320000     3712032     607968       86% /\n")
+	files.fileAt(k+"/zfsfree.out", "KMORGAN", "SYSPROG", 0o644, lastCronRun(now.In(ny)), e.zfsfreeReport())
 	files.fileAt(k+"/.ssh/authorized_keys", "KMORGAN", "SYSPROG", 0o600, day(400, 15, 1),
 		"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDKm3pX9vL2cQ8rT5wY1nB4hJ7sE0aG6uF3iO9dM2kZ1xP5yS8bD4nW7eH1lU6rC0jT3aZ9gK2fI5vO8s"+
 			"Lq4tN7mR1wE3yB6dJ0hK9pF2gS5aX8cV1zM4nQ7rT0uY3iO6lP9kJ2hG5fD8sA1qW4eR7tY0uI3oP6aS9dF2gH5jK8lZ1xC4vB7nM0 kmorgan@ws-km01\n")
@@ -272,4 +271,14 @@ func (e *Env) homes(files *tree) {
 	files.fileAt("/u/dchen/hello.jcl", "DCHEN", "CLMDEV", 0o644, day(3, 15, 8),
 		"//DCHENH   JOB (CLM0001),'HELLO',CLASS=A,MSGCLASS=X,NOTIFY=&SYSUID\n//STEP1    EXEC PGM=IEBGENER\n"+
 			"//SYSPRINT DD SYSOUT=*\n//SYSIN    DD DUMMY\n//SYSUT2   DD SYSOUT=*\n//SYSUT1   DD *\nHELLO FROM DIANA\n/*\n")
+}
+
+// lastCronRun is when KMORGAN's crontab entry last ran zfsfree.sh before
+// now: 06:30 local time, Monday through Friday.
+func lastCronRun(now time.Time) time.Time {
+	at := time.Date(now.Year(), now.Month(), now.Day(), 6, 30, 0, 0, now.Location())
+	for at.After(now) || at.Weekday() == time.Saturday || at.Weekday() == time.Sunday {
+		at = at.AddDate(0, 0, -1)
+	}
+	return at.UTC()
 }

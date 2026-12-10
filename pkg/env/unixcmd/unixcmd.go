@@ -72,6 +72,9 @@ type Host struct {
 	Load  [3]float64
 	Style Style
 	Who   WhoLayout
+	// RunLevel is the init state SysV who -r reports, such as '3'; zero
+	// means the system keeps no run-level record.
+	RunLevel byte
 }
 
 // WhoLayout is which BSD who(1) a BSD or Darwin host ships.
