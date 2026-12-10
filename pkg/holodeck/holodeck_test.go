@@ -925,3 +925,34 @@ func TestLeakedTokensAcceptedFirst(t *testing.T) {
 		t.Error("a damaged token was accepted on first try")
 	}
 }
+
+// TestPasswordChangeFollowsCaseFoldedAccount checks that a password changed
+// in a session is enforced at the next login when the persona folds login
+// names: the shell runs as SYSTEM and reports the change under that name,
+// while the client keeps logging in as "system".
+func TestPasswordChangeFollowsCaseFoldedAccount(t *testing.T) {
+	ctx := t.Context()
+	vms, err := openvms.New(nil, openvms.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Config{Env: vms})
+	const ip = "198.51.100.7"
+	if ok, reason := h.checkOrClaimCred(ctx, ip, "system", "password", "manager"); !ok {
+		t.Fatalf("first login rejected: %s", reason)
+	}
+	ov := h.overlayFor(ctx, ip)
+	if match, known := ov.CheckPassword("SYSTEM", "manager"); !match || !known {
+		t.Errorf("CheckPassword(SYSTEM, login password) = (%t, %t), want (true, true)", match, known)
+	}
+	ov.NotifyPasswordChange("SYSTEM", "N3wSecret")
+	if match, known := ov.CheckPassword("SYSTEM", "N3wSecret"); !match || !known {
+		t.Errorf("CheckPassword(SYSTEM, new password) = (%t, %t), want (true, true)", match, known)
+	}
+	if ok, reason := h.shouldAcceptSecret(ctx, ip, "system", "N3wSecret"); !ok {
+		t.Errorf("login with the changed password rejected: %s", reason)
+	}
+	if ok, _ := h.shouldAcceptSecret(ctx, ip, "system", "manager"); ok {
+		t.Error("login with the old password accepted after it was changed")
+	}
+}

@@ -337,6 +337,39 @@ func addDNSDecoys(dst map[string]*vfs.Node, info env.Info) {
 			dnsHost(domain, "tape-srv", "ultrix"),
 		))
 
+	case "unicos":
+		putText(dst, "/home/dkowalsk/bin/acct-offsite.sh", "dkowalsk", "sysprog", 0o755, fmt.Sprintf(
+			"#!/bin/sh\n"+
+				"# Monthly: copy the accounting summaries to the department archive\n"+
+				"# before cleanup.  rcp needs dkowalsk in ~dmfops/.rhosts over there.\n"+
+				"ARCHIVE=%s\n"+
+				"cd /usr/adm/acct/sum || exit 1\n"+
+				"rcp -p tacct* dmfops@$ARCHIVE:/archive/sn9417/acct/\n",
+			dnsHost(domain, "archive", "unicos"),
+		))
+
+	case "zos":
+		putText(dst, "/u/kmorgan/bin/drftp.jcl", "KMORGAN", "SYSPROG", 0o644, fmt.Sprintf(
+			"//DRFTP    JOB (SYS0001),'KMORGAN DR COPY',CLASS=A,MSGCLASS=X,\n"+
+				"//             NOTIFY=&SYSUID\n"+
+				"//* Weekly: ship the newest claims backup to the DR site\n"+
+				"//FTP      EXEC PGM=FTP,PARM='(EXIT'\n"+
+				"//SYSPRINT DD SYSOUT=*\n"+
+				"//OUTPUT   DD SYSOUT=*\n"+
+				"//INPUT    DD *\n"+
+				"%s\n"+
+				"zosdr Dr$ite2026\n"+
+				"binary\n"+
+				"put 'PROD.CLAIMS.BACKUP(0)' claims.backup\n"+
+				"quit\n"+
+				"/*\n",
+			dnsHost(domain, "drftp", "zos"),
+		))
+
+	case "os400":
+		putText(dst, "/home/DMUELLER/.ssh/config", "dmueller", "opsgrp", 0o600,
+			renderSSHConfig(domain, "dr-lpar", "dr-lpar", "os400", "dmueller", 22))
+
 	case "arcaos":
 		cfg := renderSSHConfig(domain, "mes-jump", "mes-jump", "arcaos", "jkrueger", 22)
 		putText(dst, "/home/jkrueger/.ssh/config", "jkrueger", "users", 0o600, cfg)
@@ -591,6 +624,21 @@ var dnsAuthKeyTargets = map[string][]dnsAuthKeyTarget{
 	"ultrix": {
 		{path: "/usr/users/ops/.ssh/authorized_keys", owner: "ops", group: "users", role: "authkey", tag: "ultrix", user: "ops", withFrom: true},
 	},
+	"unicos": {
+		{
+			path: "/home/dkowalsk/.ssh/authorized_keys", owner: "dkowalsk", group: "sysprog",
+			role: "authkey", tag: "unicos", user: "dkowalsk", withFrom: true,
+		},
+	},
+	"zos": {
+		{path: "/u/kmorgan/.ssh/authorized_keys", owner: "KMORGAN", group: "SYSPROG", role: "authkey", tag: "zos", user: "kmorgan", withFrom: true},
+	},
+	"os400": {
+		{
+			path: "/home/DMUELLER/.ssh/authorized_keys", owner: "dmueller", group: "opsgrp",
+			role: "authkey", tag: "os400", user: "dmueller", withFrom: true,
+		},
+	},
 }
 
 func addDNSAuthorizedKeys(dst map[string]*vfs.Node, info env.Info, domain string) {
@@ -753,6 +801,12 @@ var dnsNetrcTargets = map[string][]dnsNetrcTarget{
 		{
 			path: "/usr/users/ops/.netrc", owner: "ops", group: "users",
 			role: "ftp-archive", tag: "ultrix", login: "decops", decoyVal: "Ultrix_Tape_94!",
+		},
+	},
+	"unicos": {
+		{
+			path: "/home/mrivera/.netrc", owner: "mrivera", group: "climate",
+			role: "mss", tag: "unicos", login: "mrivera", decoyVal: "Ccm3_Runs_1999",
 		},
 	},
 }

@@ -105,12 +105,39 @@ var (
 			},
 		},
 		"unicos": {
-			label:     "Cray UNICOS/mk Operator Console",
-			menuLeft:  "CRAY T3E",
+			label:     "Cray UNICOS 10 Operator Console",
+			menuLeft:  "CRAY J916",
 			menuRight: "",
 			card: osCardPalette{
 				bg: "#0a0b0e", panel: "#14161c", border: "#c92a2a", accent: "#ffd43b",
 				fg: "#f5f6fa", muted: "#c0c6d4", cmdBG: "#060709", cmd: "#ffd43b", roast: "#ff8c8c",
+			},
+		},
+		"zos": {
+			label:     "IBM z/OS UNIX shell (3279 display colors)",
+			menuLeft:  "IBM z16",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#000000", panel: "#05101c", border: "#4f8fe8", accent: "#40e0d0",
+				fg: "#e8f4ff", muted: "#9fc4e8", cmdBG: "#000000", cmd: "#4dff4d", roast: "#ff6b6b",
+			},
+		},
+		"os400": {
+			label:     "IBM i PASE shell (5250 green screen)",
+			menuLeft:  "IBM i",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#000000", panel: "#061206", border: "#2fae4f", accent: "#4dff6a",
+				fg: "#eaffee", muted: "#9ad9a8", cmdBG: "#000000", cmd: "#ffffff", roast: "#ff7ab6",
+			},
+		},
+		"multics": {
+			label:     "Multics MR12.8 on DPS8M (amber glass TTY)",
+			menuLeft:  "DPS8M",
+			menuRight: "",
+			card: osCardPalette{
+				bg: "#0d0800", panel: "#1a1100", border: "#b07800", accent: "#ffb000",
+				fg: "#fff3d9", muted: "#d9b874", cmdBG: "#080500", cmd: "#ffc640", roast: "#ff8c5a",
 			},
 		},
 		"nextstep": {
@@ -418,6 +445,13 @@ var (
 func osTermTheme(env, osName string) string {
 	combined := strings.ToLower(env + " " + osName)
 	switch {
+	case strings.Contains(combined, "multics") || strings.Contains(combined, "dps8m"):
+		return "multics"
+	case strings.Contains(combined, "z/os") || strings.HasPrefix(combined, "zos ") || strings.Contains(combined, "os/390"):
+		return "zos"
+	case strings.Contains(combined, "os400") || strings.Contains(combined, "os/400") ||
+		strings.Contains(combined, "ibm i ") || strings.Contains(combined, "as/400") || strings.Contains(combined, "iseries"):
+		return "os400"
 	case strings.Contains(combined, "rhapsody"):
 		return "rhapsody"
 	case strings.Contains(combined, "macos") || strings.Contains(combined, "mac os") ||
@@ -547,7 +581,13 @@ func osTermTitle(env, osName, user, host string) string {
 	case "os2":
 		return "OS/2 Window"
 	case "unicos":
-		return "CRAY T3E :: UNICOS/mk :: " + strings.ToUpper(host)
+		return "CRAY J916 :: UNICOS 10 :: " + strings.ToUpper(host)
+	case "zos":
+		return "z/OS UNIX :: " + strings.ToUpper(host)
+	case "os400":
+		return "IBM i PASE :: " + strings.ToUpper(host)
+	case "multics":
+		return "Multics :: " + host + " :: DPS8M"
 	case "nextstep", "rhapsody":
 		return "/bin/sh (ttyp0)"
 	case "macos":
@@ -656,8 +696,22 @@ func osPromptFor(env, osName, user, host string) string {
 			return host + "# "
 		}
 		return host + "% "
-	case "hpux", "unicos":
+	case "hpux":
 		return fmt.Sprintf("%s %s ", host, sigil)
+	case "unicos": // root's prompt names the host; other sh users get plain $
+		if user == "root" {
+			return host + "# "
+		}
+		return "$ "
+	case "zos": // PS1 from IBM's sample /etc/profile: $LOGNAME:$PWD: >
+		return fmt.Sprintf("%s:/u/%s: >", strings.ToUpper(user), strings.ToLower(user))
+	case "os400": // the RPM bash with no PS1 set
+		if strings.EqualFold(user, "qsecofr") {
+			return "-bash-5.2# "
+		}
+		return "-bash-5.2$ "
+	case "multics": // no prompt: the ready message follows each command
+		return ""
 	case "raspios", "freebsd", "dragonflybsd":
 		return fmt.Sprintf("%s@%s:~ %s ", user, host, sigil)
 	case "openbsd", "netbsd", "unixware":

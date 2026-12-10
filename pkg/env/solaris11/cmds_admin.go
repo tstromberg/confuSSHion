@@ -13,7 +13,7 @@ import (
 // cmdShutdown simulates Solaris 11.2 /usr/sbin/shutdown(1M). Regular users are
 // denied; root sees the Solaris shutdown broadcast and the session closes.
 func (e *Env) cmdShutdown(ctx context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("shutdown: Only root can run /usr/sbin/shutdown")
 		return 1
 	}
@@ -60,7 +60,7 @@ func (e *Env) cmdShutdown(ctx context.Context, p *shell.Proc) int {
 // disconnect.
 func cmdPower(ctx context.Context, p *shell.Proc) int {
 	cmdName := path.Base(p.Path)
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("%s: permission denied", cmdName)
 		return 1
 	}
@@ -77,7 +77,7 @@ func cmdPower(ctx context.Context, p *shell.Proc) int {
 
 // cmdInit simulates Solaris 11.2 /usr/sbin/init (and /sbin/init).
 func cmdInit(ctx context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("init: must be super user")
 		return 1
 	}
@@ -103,7 +103,7 @@ func cmdInit(ctx context.Context, p *shell.Proc) int {
 
 // cmdUadmin simulates Solaris 11.2 /usr/sbin/uadmin (and /sbin/uadmin).
 func cmdUadmin(ctx context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("uadmin: Not owner")
 		return 1
 	}

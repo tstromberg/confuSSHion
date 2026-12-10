@@ -21,6 +21,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/haiku"
 	"github.com/tstromberg/confuSSHion/pkg/env/hurd"
+	"github.com/tstromberg/confuSSHion/pkg/env/multics"
 	"github.com/tstromberg/confuSSHion/pkg/env/netbsdvax"
 	"github.com/tstromberg/confuSSHion/pkg/env/nixos"
 	"github.com/tstromberg/confuSSHion/pkg/env/openbsdarm64"
@@ -305,6 +306,23 @@ func TestNonPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), tc.want) {
 			t.Errorf("openvms %q = %q, want %q", tc.cmd, out.String(), tc.want)
+		}
+	}
+
+	// Multics: an unknown login lands in the Guest project.
+	mxEnv, err := multics.New(nil, multics.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mxUsr, _ := mxEnv.LookupPersonaUser("deploy")
+	mxFS := &vfs.FS{Base: mxEnv.Info().Base, Over: vfs.NewOverlay(nil), User: mxUsr.Name, Group: mxUsr.Group}
+	mxHome := mxEnv.ProvisionUser(mxFS, mxUsr)
+	out.Reset()
+	errB.Reset()
+	mxEnv.RunExec(t.Context(), env.ExecRequest{FS: mxFS, Home: mxHome, Cmd: "pwd; who; uname -a", Stdout: &out, Stderr: &errB})
+	for _, want := range []string{">user_dir_dir>Guest>deploy", "deploy.Guest", "Segment uname not found."} {
+		if !strings.Contains(out.String()+errB.String(), want) {
+			t.Errorf("multics identity = %q, want %q (stderr %q)", out.String(), want, errB.String())
 		}
 	}
 }

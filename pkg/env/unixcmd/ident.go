@@ -254,7 +254,7 @@ func Power(_ context.Context, p *shell.Proc) int {
 // session. Root sees banner, if any, before the session ends.
 func RootPower(denied, banner string) shell.Command {
 	return func(ctx context.Context, p *shell.Proc) int {
-		if p.Sh.FS.User != "root" {
+		if !p.Sh.FS.Superuser() {
 			p.Errorf(denied, path.Base(p.Args[0]))
 			return 1
 		}

@@ -31,7 +31,7 @@ var osTermFamilies = map[string]string{
 	"dragonflybsd": "xterm", "hurd": "xterm",
 	"inferno": "inferno",
 	"plan9":   "rio",
-	"vms":     "crt", "unicos": "crt",
+	"vms":     "crt", "unicos": "crt", "zos": "crt", "os400": "crt", "multics": "crt",
 	"haiku": "tab", "beos": "tab",
 	"windows": "wt",
 	"winxp":   "win32",

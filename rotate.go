@@ -61,6 +61,10 @@ var allPersonas = []string{
 	"inferno",
 	"openvms",
 	"ultrix",
+	"unicos",
+	"zos",
+	"os400",
+	"multics",
 	"unixware",
 	"raspios",
 	"dragonflybsd",
@@ -321,6 +325,14 @@ func canonicalPersona(dist string) string {
 		return "openvms"
 	case "ultrix", "ultrix45", "ultrix-mips":
 		return "ultrix"
+	case "unicos", "cray", "j90", "crayj90":
+		return "unicos"
+	case "zos", "z/os", "mvs", "os390", "mainframe", "uss":
+		return "zos"
+	case "os400", "ibmi", "as400", "iseries":
+		return "os400"
+	case "multics", "mr12", "dps8m":
+		return "multics"
 	case "unixware", "unixware7", "uw7", "uw714", "sco", "sco-unixware":
 		return "unixware"
 	case "raspios", "raspbian", "raspberry-pi-os", "raspberrypi", "rpi", "rpi-os", "raspberry":

@@ -128,7 +128,7 @@ func isRoot(p *shell.Proc) bool {
 	if info, ok := shell.ResolveIDFromFS(p.Sh.FS, p.Sh.FS.User); ok {
 		return info.UID == 0
 	}
-	return p.Sh.FS.User == "root" || p.Sh.FS.User == ""
+	return p.Sh.FS.Superuser() || p.Sh.FS.User == ""
 }
 
 // splitOperands separates leading "-x" options from operands, honoring "--".

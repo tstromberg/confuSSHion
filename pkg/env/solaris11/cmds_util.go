@@ -580,7 +580,7 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	if progName == "" {
 		progName = path.Base(p.Args[0])
 	}
-	isRoot := p.Sh.FS.User == "root"
+	isRoot := p.Sh.FS.Superuser()
 	var cmdArgs []string
 	listPrivs := false
 	showVersion := false
@@ -696,7 +696,7 @@ func runDoas(ctx context.Context, p *shell.Proc) int {
 		p.Errorf("%s", doasUsage)
 		return 1
 	}
-	if p.Sh.FS.User != "root" && !doasPermitted(p.Sh.FS, p.Sh.FS.User, runAs) {
+	if !p.Sh.FS.Superuser() && !doasPermitted(p.Sh.FS, p.Sh.FS.User, runAs) {
 		if nonInteractive {
 			p.Errorf("doas: Authorization required")
 		} else {

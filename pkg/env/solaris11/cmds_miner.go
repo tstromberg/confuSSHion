@@ -712,7 +712,7 @@ const defaultSolarisIPFRules = "pass in quick on lo0 all\n" +
 	"block in log all\n"
 
 func cmdIpfstat(_ context.Context, proc *shell.Proc) int {
-	if proc.Sh.FS.User != "root" {
+	if !proc.Sh.FS.Superuser() {
 		proc.Errorf("open(IPSTATE_NAME): Permission denied")
 		return 1
 	}
@@ -762,7 +762,7 @@ func cmdIpf(_ context.Context, proc *shell.Proc) int {
 		proc.Printf("ipf: IP Filter: v4.1.9 (592)\nKernel: IP Filter: v4.1.9\nRunning: yes\n")
 		return 0
 	}
-	if proc.Sh.FS.User != "root" {
+	if !proc.Sh.FS.Superuser() {
 		proc.Errorf("open device: Permission denied")
 		return 1
 	}

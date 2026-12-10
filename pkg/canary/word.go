@@ -42,6 +42,9 @@ var wordTargets = map[string]wordTarget{
 	"dragonflybsd":        {"/home/ops/Documents/HAMMER2-Recovery-Runbook.docx", "ops", "ops"},
 	"hurd":                {"/home/gnu/Documents/Hurd-Buildd-Access-Notes.docx", "gnu", "gnu"},
 	"arcaos":              {"/home/operator/Documents/HOSTLINK-Gateway-Handover.docx", "operator", "users"},
+	"unicos":              {"/home/dkowalsk/notes/J90-Decommission-Plan.docx", "dkowalsk", "sysprog"},
+	"zos":                 {"/u/kmorgan/notes/SYSA-DR-Failover-Runbook.docx", "KMORGAN", "SYSPROG"},
+	"os400":               {"/home/DMUELLER/notes/ERP-Cutover-Plan.docx", "dmueller", "opsgrp"},
 }
 
 func addWordCanary(dst map[string]*vfs.Node, info env.Info) {

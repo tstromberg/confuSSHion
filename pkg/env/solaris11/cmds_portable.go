@@ -1232,7 +1232,7 @@ func NewSshdCommand(banner string) shell.Command {
 				return 0
 			}
 		}
-		if p.Sh.FS.User != "root" {
+		if !p.Sh.FS.Superuser() {
 			p.Errorf("sshd re-exec requires execution with an absolute path")
 			return 1
 		}
@@ -1244,7 +1244,7 @@ func NewSshdCommand(banner string) shell.Command {
 // CmdCronStub handles accidental direct invocation of cron(8)/crond(8).
 func CmdCronStub(_ context.Context, p *shell.Proc) int {
 	name := path.Base(p.Args[0])
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("%s: can't lock /var/run/%s.pid, otherpid may be 812: Permission denied", name, name)
 		return 1
 	}

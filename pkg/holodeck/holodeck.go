@@ -482,6 +482,12 @@ func (h *Holodeck) overlayForEnv(ctx context.Context, remoteIP string, curEnv en
 	ov.SetOnPasswordChange(func(user, password string) {
 		h.updateUserPassword(bg, remoteIP, user, password)
 	})
+	if curEnv != nil { // a UID 0 account, such as QSECOFR, is a superuser
+		ov.SetSuperuser(func(user string) bool {
+			usr, _ := curEnv.LookupPersonaUser(user)
+			return usr.UID == 0
+		})
+	}
 	ov.SetPasswordCheck(func(user, password string) (match, known bool) {
 		current := h.sessionPassword(remoteIP, user)
 		return current != "" && current == password, current != ""

@@ -234,6 +234,8 @@ type Shell struct {
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
 
+	notFoundText string // the words after a command name this shell cannot find
+
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
 	steps    int
@@ -246,8 +248,8 @@ type Shell struct {
 	cmdLine      string // raw command string passed to RunCommand
 	execReplaced bool   // single simple command under -c; bash exec-replaces itself
 	atPrompt     bool   // the interactive shell itself, not a subshell of it
-	Exited      bool
-	ret         bool
+	Exited       bool
+	ret          bool
 }
 
 // New returns a bash shell with process ID pid, running in dir with env, which
@@ -306,6 +308,11 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		PID:     pid,
 		Umask:   0o022,
 		Login:   time.Now().UTC(),
+
+		notFoundText: "not found",
+	}
+	if dialect == DialectPOSIX && isZOS(fsys) {
+		s.notFoundText = "FSUM7351 not found" // z/OS UNIX /bin/sh names its message
 	}
 	for k := range env {
 		s.Export[k] = true
@@ -1560,7 +1567,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 			s.errorf(f.err, "%s: %s: bad interpreter: No such file or directory", name, interp)
 			return 126
 		}
-		s.errorf(f.err, "%s: not found", name)
+		s.errorf(f.err, "%s: %s", name, s.notFoundText)
 		return 127
 	}
 	if cmd := s.Cmds[interpPath]; cmd != nil {
@@ -1769,7 +1776,7 @@ func (s *Shell) notFound(f fds, name string, err error) int {
 		}
 		return 126
 	case s.Dialect != DialectBash:
-		s.errorf(f.err, "%s: not found", name)
+		s.errorf(f.err, "%s: %s", name, s.notFoundText)
 	case strings.Contains(name, "/"):
 		s.errorf(f.err, "%s: No such file or directory", name)
 	default:
@@ -1790,6 +1797,16 @@ func freeBSDFamily(fsys *vfs.FS) bool {
 		}
 	}
 	return false
+}
+
+// isZOS reports whether fsys is a z/OS UNIX file system, which alone has
+// the TSO bridge /bin/tsocmd.
+func isZOS(fsys *vfs.FS) bool {
+	if fsys == nil {
+		return false
+	}
+	_, err := fsys.Stat("/bin/tsocmd")
+	return err == nil
 }
 
 func hasDash(fsys *vfs.FS) bool {
@@ -1872,7 +1889,7 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 			}
 			return `\s-\v\$ `
 		}
-		if cur.FS != nil && cur.FS.User == "root" {
+		if cur.FS.Superuser() {
 			return "# "
 		}
 		return "$ "

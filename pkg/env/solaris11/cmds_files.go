@@ -632,7 +632,7 @@ func cmdRm(_ context.Context, proc *shell.Proc) int {
 			continue
 		}
 		if recursive && rmProtectedRoots[abs] {
-			if proc.Sh.FS.User != "root" {
+			if !proc.Sh.FS.Superuser() {
 				proc.Errorf("rm: cannot remove %s: Permission denied", name)
 			} else {
 				proc.Errorf("rm: cannot remove %s: Device busy", name)

@@ -20,6 +20,7 @@ var nonUnixPersonas = map[string]bool{
 	"windows-nt-40":       true,
 	"openvms":             true,
 	"arcaos":              true,
+	"multics":             true,
 }
 
 // TestEveryUnixHasDevNull checks that /dev/null on every UNIX-like persona is

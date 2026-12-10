@@ -267,6 +267,13 @@ func TestSeedBaseAddsDNSDecoysAll14Personas(t *testing.T) {
 		{"openvms", "/SYS$SYSROOT/SYSMGR/BACKUP_OFFSITE.COM", "vms-vault.openvms." + testDNSDomain},
 		{"ultrix", "/usr/adm/backup-offsite.sh", "tape-srv.ultrix." + testDNSDomain},
 		{"arcaos", "/home/operator/BACKUP.CMD", "hl-backup.arcaos." + testDNSDomain},
+		{"unicos", "/home/dkowalsk/bin/acct-offsite.sh", "archive.unicos." + testDNSDomain},
+		{"unicos", "/home/mrivera/.netrc", "mss.unicos." + testDNSDomain},
+		{"unicos", "/home/dkowalsk/.ssh/authorized_keys", "unicos." + testDNSDomain},
+		{"zos", "/u/kmorgan/bin/drftp.jcl", "drftp.zos." + testDNSDomain},
+		{"zos", "/u/kmorgan/.ssh/authorized_keys", "zos." + testDNSDomain},
+		{"os400", "/home/DMUELLER/.ssh/config", "dr-lpar.os400." + testDNSDomain},
+		{"os400", "/home/DMUELLER/.ssh/authorized_keys", "os400." + testDNSDomain},
 	}
 
 	for _, tc := range tests {

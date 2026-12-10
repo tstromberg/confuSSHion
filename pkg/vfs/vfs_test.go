@@ -334,3 +334,37 @@ func TestReadFileLimit(t *testing.T) {
 		t.Fatalf("ReadFileLimit(/txt, 0) = %q, %v", got, err)
 	}
 }
+
+// TestSuperuserByRule checks that the overlay's superuser rule grants a
+// differently named UID 0 account (IBM i QSECOFR) root's privilege, and only it.
+func TestSuperuserByRule(t *testing.T) {
+	b := testBase(t)
+	o := NewOverlay(nil)
+	secofr := &FS{Base: b, Over: o, User: "qsecofr", Group: "0"}
+	bob := &FS{Base: b, Over: o, User: "bob", Group: "staff"}
+	if secofr.Superuser() {
+		t.Fatal("qsecofr is a superuser before any rule is set")
+	}
+	if _, err := secofr.ReadFile("/etc/shadow"); !errors.Is(err, ErrPerm) {
+		t.Errorf("ReadFile(/etc/shadow) without a rule error = %v, want ErrPerm", err)
+	}
+	o.SetSuperuser(func(user string) bool { return user == "qsecofr" })
+	if !secofr.Superuser() || bob.Superuser() {
+		t.Fatalf("Superuser() = %t for qsecofr, %t for bob; want true, false", secofr.Superuser(), bob.Superuser())
+	}
+	if _, err := secofr.ReadFile("/etc/shadow"); err != nil {
+		t.Errorf("ReadFile(/etc/shadow) as qsecofr error = %v", err)
+	}
+	if err := secofr.WriteFile("/etc/passwd", []byte("x"), 0o644, false); err != nil {
+		t.Errorf("WriteFile(/etc/passwd) as qsecofr error = %v", err)
+	}
+	if err := secofr.Chown("/etc/motd", "bob", "staff"); err != nil {
+		t.Errorf("Chown(/etc/motd) as qsecofr error = %v", err)
+	}
+	if err := bob.WriteFile("/etc/hosts", []byte("x"), 0o644, false); !errors.Is(err, ErrPerm) {
+		t.Errorf("WriteFile(/etc/hosts) as bob error = %v, want ErrPerm", err)
+	}
+	if (*FS)(nil).Superuser() {
+		t.Error("a nil view is a superuser")
+	}
+}

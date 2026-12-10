@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -153,6 +154,7 @@ type Overlay struct {
 	onChange         func(p string, n *Node, removed bool)
 	onPasswordChange func(user, password string)
 	checkPassword    func(user, password string) (match, known bool)
+	superuser        atomic.Pointer[func(user string) bool]
 	mu               sync.RWMutex
 }
 
@@ -267,6 +269,16 @@ func (o *Overlay) SetPasswordCheck(fn func(user, password string) (match, known 
 	o.mu.Lock()
 	o.checkPassword = fn
 	o.mu.Unlock()
+}
+
+// SetSuperuser registers how to tell a superuser, the account a permission
+// check never stops, from other users: on most systems one with UID 0, such
+// as root, QSECOFR on IBM i, or BPXROOT on z/OS. Without it, only "root" is.
+func (o *Overlay) SetSuperuser(fn func(user string) bool) {
+	if o == nil {
+		return
+	}
+	o.superuser.Store(&fn)
 }
 
 // CheckPassword asks the registered check whether password is user's
@@ -715,7 +727,7 @@ func (f *FS) SetOrigin(p, origin string) error {
 // Chown sets the owner and group of p. An empty name leaves that half alone.
 // Non-root users may only retain their own ownership (and group) on files they own.
 func (f *FS) Chown(p, owner, group string) error {
-	if f.User == "root" {
+	if f.Superuser() {
 		return f.edit(p, func(n *Node) {
 			if owner != "" {
 				n.Owner = owner
@@ -744,6 +756,21 @@ func (f *FS) Chtimes(p string, t time.Time) error {
 	return f.edit(p, func(n *Node) { n.MTime = t })
 }
 
+// Superuser reports whether the view's user holds superuser privilege, which
+// no file permission stops.
+func (f *FS) Superuser() bool {
+	switch {
+	case f == nil:
+		return false
+	case f.User == "root":
+		return true
+	case f.Over == nil:
+		return false
+	}
+	fn := f.Over.superuser.Load()
+	return fn != nil && *fn != nil && (*fn)(f.User)
+}
+
 // edit applies fn to a private copy of the node at p, which the user must own.
 func (f *FS) edit(p string, fn func(*Node)) error {
 	return f.editChecked(p, func(n *Node) error {
@@ -761,7 +788,7 @@ func (f *FS) editChecked(p string, fn func(*Node) error) error {
 		if err != nil {
 			return err
 		}
-		if f.User != "root" && f.User != n.Owner {
+		if !f.Superuser() && f.User != n.Owner {
 			return ErrPerm
 		}
 		c := *n
@@ -849,7 +876,7 @@ restart:
 // 1 execute or search) on n.
 func (f *FS) can(n *Node, want fs.FileMode) bool {
 	switch {
-	case f.User == "root":
+	case f.Superuser():
 		return true
 	case f.User == n.Owner:
 		want <<= 6
@@ -867,7 +894,7 @@ func (f *FS) mayUnlink(p string, n *Node) bool {
 	if !f.can(dir, 2) {
 		return false
 	}
-	return dir.Mode&fs.ModeSticky == 0 || f.User == "root" || f.User == n.Owner || f.User == dir.Owner
+	return dir.Mode&fs.ModeSticky == 0 || f.Superuser() || f.User == n.Owner || f.User == dir.Owner
 }
 
 // content returns the bytes of the file n (caller holds f.Over.mu).

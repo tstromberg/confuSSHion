@@ -438,7 +438,10 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 		{"ultrix", "DEC ULTRIX 4.5", "ultrix"},
 		{"arcaos", "ArcaOS 5.1.2", "os2"},
 		{"openvms", "VSI OpenVMS V9.2 x86_64", "vms"},
-		{"unicos", "UNICOS/mk 10.0.0", "unicos"},
+		{"unicos", "Cray UNICOS 10.0.0.5 (CRAY J916/8-1024)", "unicos"},
+		{"zos", "IBM z/OS 3.1 (z16 LPAR, z/OS UNIX System Services)", "zos"},
+		{"os400", "IBM i 7.5 (Power10 9105-41B, PASE)", "os400"},
+		{"multics", "Multics MR12.8 (DPS8M)", "multics"},
 		{"nextstep", "NeXTSTEP 3.3", "nextstep"},
 		{"rhapsody", "Rhapsody DR2 5.1 Intel", "rhapsody"},
 		{"macos", "macOS Monterey 12.7.6", "macos"},
@@ -518,6 +521,19 @@ func TestAllPersonalitiesHaveAuthenticThemes(t *testing.T) {
 	}
 	if p := osPromptFor("openvms", "OpenVMS", "SYSTEM", "vax1"); p != "$ " {
 		t.Errorf("openvms prompt = %q", p)
+	}
+	for _, tc := range []struct{ env, osName, user, want string }{
+		{"unicos", "Cray UNICOS 10.0.0.5 (CRAY J916/8-1024)", "root", "sn9417# "},
+		{"unicos", "Cray UNICOS 10.0.0.5 (CRAY J916/8-1024)", "mrivera", "$ "},
+		{"zos", "IBM z/OS 3.1 (z16 LPAR, z/OS UNIX System Services)", "kmorgan", "KMORGAN:/u/kmorgan: >"},
+		{"os400", "IBM i 7.5 (Power10 9105-41B, PASE)", "qsecofr", "-bash-5.2# "},
+		{"os400", "IBM i 7.5 (Power10 9105-41B, PASE)", "dmueller", "-bash-5.2$ "},
+		{"multics", "Multics MR12.8 (DPS8M)", "Hollis", ""},
+	} {
+		host := "sn9417"
+		if p := osPromptFor(tc.env, tc.osName, tc.user, host); p != tc.want {
+			t.Errorf("%s prompt for %s = %q, want %q", tc.env, tc.user, p, tc.want)
+		}
 	}
 	if p := osPromptFor("plan9", "Plan 9", "glenda", "cpu9"); p != "cpu9% " {
 		t.Errorf("plan9 prompt = %q", p)

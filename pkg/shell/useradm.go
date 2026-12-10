@@ -282,7 +282,7 @@ func isUserAdminAllowed(p *Proc, cfg UserAdmConfig) bool {
 	if cfg.AllowNonRoot {
 		return true
 	}
-	if p.Sh.FS.User == "root" {
+	if p.Sh.FS.Superuser() {
 		return true
 	}
 	if info, ok := ResolveIDFromFS(p.Sh.FS, p.Sh.FS.User); ok && info.UID == 0 {

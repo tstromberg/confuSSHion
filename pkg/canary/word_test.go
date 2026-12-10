@@ -66,6 +66,9 @@ func TestWordCanaryPlacements(t *testing.T) {
 		"dragonflybsd":        "/home/ops/Documents/HAMMER2-Recovery-Runbook.docx",
 		"hurd":                "/home/gnu/Documents/Hurd-Buildd-Access-Notes.docx",
 		"arcaos":              "/home/operator/Documents/HOSTLINK-Gateway-Handover.docx",
+		"unicos":              "/home/dkowalsk/notes/J90-Decommission-Plan.docx",
+		"zos":                 "/u/kmorgan/notes/SYSA-DR-Failover-Runbook.docx",
+		"os400":               "/home/DMUELLER/notes/ERP-Cutover-Plan.docx",
 	}
 	for persona, targetPath := range paths {
 		t.Run(persona, func(t *testing.T) {

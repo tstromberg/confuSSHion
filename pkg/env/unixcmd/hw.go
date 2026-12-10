@@ -113,7 +113,7 @@ type DMI struct {
 // Dmidecode returns dmidecode(8) over dmi.
 func Dmidecode(dmi DMI) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
-		if p.Sh.FS.User != "root" {
+		if !p.Sh.FS.Superuser() {
 			if strings.HasPrefix(dmi.Version, "2.") {
 				p.Errorf("/dev/mem: Permission denied") // before the sysfs SMBIOS tables
 			} else {
@@ -275,7 +275,7 @@ func Dmesg(lines []string) shell.Command {
 		if b, err := p.Sh.FS.ReadFile("/proc/sys/kernel/dmesg_restrict"); err == nil {
 			restricted = strings.TrimSpace(string(b)) != "0"
 		}
-		if restricted && p.Sh.FS.User != "root" {
+		if restricted && !p.Sh.FS.Superuser() {
 			p.Errorf("dmesg: read kernel buffer failed: Operation not permitted")
 			return 1
 		}

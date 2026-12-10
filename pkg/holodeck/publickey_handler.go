@@ -590,16 +590,33 @@ func (h *Holodeck) hasPlantedKey(ctx context.Context, user, pubkey string) bool 
 // sessionPassword returns user's current password as seen from remoteIP:
 // one set in a session there, else the password they logged in with. It is
 // "" after a key login or for an account nobody has logged in to.
+// sessionPassword returns the password user, a persona account name, has
+// from remoteIP: one changed in a session, or else the one it logged in with.
 func (h *Holodeck) sessionPassword(remoteIP, user string) string {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if pw := h.ipPasswords[remoteIP][user]; pw != "" {
+	pw := h.ipPasswords[remoteIP][user]
+	c := h.ipLockedCreds[remoteIP]
+	h.mu.Unlock()
+	if pw != "" {
 		return pw
 	}
-	if c := h.ipLockedCreds[remoteIP]; c.user == user && c.kind == "password" {
+	if c.kind == "password" && c.user != "" && (c.user == user || h.accountName(c.user) == user) {
 		return c.secret
 	}
 	return ""
+}
+
+// accountName maps a login name to the persona account it reaches, which is
+// the name a session's shell runs as and reports password changes under:
+// OpenVMS, z/OS and IBM i fold logins to upper case, and Multics takes
+// Person.Project.
+func (h *Holodeck) accountName(login string) string {
+	if cur := h.currentEnv(); cur != nil {
+		if usr, _ := cur.LookupPersonaUser(login); usr.Name != "" {
+			return usr.Name
+		}
+	}
+	return login
 }
 
 func (h *Holodeck) updateUserPassword(ctx context.Context, remoteIP, user, password string) {
@@ -607,6 +624,10 @@ func (h *Holodeck) updateUserPassword(ctx context.Context, remoteIP, user, passw
 		return
 	}
 	const maxUsersPerIP = 64
+	h.mu.Lock()
+	lockedUser := h.ipLockedCreds[remoteIP].user
+	h.mu.Unlock()
+	sameAccount := lockedUser == user || lockedUser != "" && h.accountName(lockedUser) == user
 	h.mu.Lock()
 	if len(h.ipPasswords) >= maxAuthRecords {
 		clear(h.ipPasswords)
@@ -620,8 +641,8 @@ func (h *Holodeck) updateUserPassword(ctx context.Context, remoteIP, user, passw
 		clear(byUser)
 	}
 	byUser[user] = password
-	if existing, ok := h.ipLockedCreds[remoteIP]; ok && existing.user == user {
-		h.ipLockedCreds[remoteIP] = lockedCred{user: user, kind: "password", secret: password}
+	if existing, ok := h.ipLockedCreds[remoteIP]; ok && sameAccount && existing.user == lockedUser {
+		h.ipLockedCreds[remoteIP] = lockedCred{user: existing.user, kind: "password", secret: password}
 	}
 	h.mu.Unlock()
 
@@ -681,7 +702,7 @@ func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secre
 
 	// If this IP changed the password for user inside a session (e.g. via
 	// chpasswd, passwd, or net user), enforce that updated password.
-	if updated, ok := h.lookupIPPassword(ctx, remoteIP, user); ok {
+	if updated, ok := h.lookupIPPassword(ctx, remoteIP, h.accountName(user)); ok {
 		if secret == updated {
 			return true, ""
 		}

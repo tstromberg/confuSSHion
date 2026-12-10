@@ -31,7 +31,7 @@ func (s *Shell) expandPrompt(src string) string {
 		case 'V':
 			out.WriteString(s.Bash.Version)
 		case '$':
-			if s.FS != nil && s.FS.User == "root" {
+			if s.FS.Superuser() {
 				out.WriteByte('#')
 			} else {
 				out.WriteByte('$')

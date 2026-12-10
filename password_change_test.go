@@ -390,7 +390,9 @@ func (t *typedTTY) ReadPassword(string) (string, error) {
 
 func TestAllUnixPersonasHavePasswd(t *testing.T) {
 	// Their passwd reads only the terminal, so piped passwords never arrive.
-	ttyOnly := map[string]bool{"solaris11": true, "irix": true, "unixware": true, "haiku": true}
+	ttyOnly := map[string]bool{"solaris11": true, "irix": true, "unixware": true, "haiku": true, "unicos": true, "zos": true}
+	// RACF asks every caller, even a superuser, for the current password.
+	asksOld := map[string]bool{"zos": true}
 	nonUnix := map[string]bool{
 		"windows11":           true,
 		"windows-xp":          true,
@@ -404,6 +406,8 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 		"arcaos":              true,
 		"plan9":               true,
 		"inferno":             true,
+		"multics":             true,
+		"os400":               true, // PASE has no passwd: CL changes profiles (pkg/env/os400 tests it)
 	}
 	root := map[string]*vfs.Node{
 		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
@@ -451,7 +455,11 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 		if ttyOnly[dist] {
 			// These read passwords from /dev/tty alone, so they are typed.
 			// Haiku's "user" is UID 0 and is not asked for the old one.
-			sh.TTY = &typedTTY{answers: []string{"NewPass99", "NewPass99"}}
+			answers := []string{"NewPass99", "NewPass99"}
+			if asksOld[dist] {
+				answers = append([]string{"OldPass1"}, answers...)
+			}
+			sh.TTY = &typedTTY{answers: answers}
 			sh.Run(t.Context(), "passwd")
 			if sh.Status != 0 {
 				t.Fatalf("%s: passwd on a terminal => exit=%d stdout=%q stderr=%q", dist, sh.Status, outBuf.String(), errBuf.String())
@@ -459,8 +467,9 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 		} else if rc := sh.RunCommand(t.Context(), cmd); rc != 0 {
 			t.Fatalf("%s: %s => exit=%d stdout=%q stderr=%q", dist, cmd, rc, outBuf.String(), errBuf.String())
 		}
-		if changedUser != user || changedPass != "NewPass99" {
-			t.Errorf("%s: password change hook = (%q, %q), want (%q, %q)", dist, changedUser, changedPass, user, "NewPass99")
+		// The hook names the account the shell runs as; holodeck maps logins to it.
+		if changedUser != usr.Name || changedPass != "NewPass99" {
+			t.Errorf("%s: password change hook = (%q, %q), want (%q, %q)", dist, changedUser, changedPass, usr.Name, "NewPass99")
 		}
 		if strings.Contains(errBuf.String(), "$1$") {
 			t.Errorf("%s: passwd leaked hash prefix in stderr: %q", dist, errBuf.String())

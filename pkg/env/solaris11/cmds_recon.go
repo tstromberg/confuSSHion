@@ -1492,7 +1492,7 @@ func (e *Env) zpoolScrub(p *shell.Proc) int {
 		p.Errorf("cannot open '%s': no such pool", poolName)
 		return 1
 	}
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("cannot scrub '%s': permission denied", poolName)
 		return 1
 	}
@@ -1709,7 +1709,7 @@ func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 		proc.Errorf("su: Unknown id: %s", target)
 		return 1
 	}
-	if proc.Sh.FS.User != "root" && proc.Sh.TTY != nil {
+	if !proc.Sh.FS.Superuser() && proc.Sh.TTY != nil {
 		pw, err := proc.Sh.TTY.ReadPassword("Password: ")
 		if err != nil {
 			return 1

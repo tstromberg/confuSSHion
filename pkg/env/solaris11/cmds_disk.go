@@ -12,7 +12,7 @@ import (
 // Non-root users are rejected; root sees the SAS disk selection menu and exits
 // cleanly without blocking on EOF or non-interactive stdin.
 func cmdFormat(_ context.Context, p *shell.Proc) int {
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("format: permission denied")
 		return 1
 	}
@@ -124,7 +124,7 @@ func cmdPrtvtoc(_ context.Context, p *shell.Proc) int {
 		p.Errorf("Usage: prtvtoc [ -fhs ] rawdisk")
 		return 1
 	}
-	if p.Sh.FS.User != "root" {
+	if !p.Sh.FS.Superuser() {
 		p.Errorf("prtvtoc: %s: Permission denied", target)
 		return 1
 	}
@@ -190,7 +190,7 @@ func cmdCfgadm(_ context.Context, p *shell.Proc) int {
 // dedicated rpool/dump ZFS volume configuration.
 func cmdDumpadm(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && p.Sh.FS.User != "root" {
+		if strings.HasPrefix(arg, "-") && !p.Sh.FS.Superuser() {
 			p.Errorf("dumpadm: failed to open /dev/dump: Permission denied")
 			return 1
 		}
