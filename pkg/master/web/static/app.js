@@ -132,11 +132,12 @@
       if (initParams.get("host")) activeHost = initParams.get("host");
     } catch (e) {}
 
-    function filterMatches(kind, filter, ip, host) {
+    function filterMatches(kind, scope, filter, ip, host) {
       if (kind === "sys") return !activeIP && !activeHost;
       if (activeIP && ip !== activeIP) return false;
       if (activeHost && host !== activeHost) return false;
       if (filter === "all") return true;
+      if (kind === "resp") return scope === filter || (!scope && filter === "net");
       if (filter === "net") return kind === "conn" || kind === "req";
       if (filter === "auth") return kind === "login" || kind === "reject";
       if (filter === "cmds") return kind === "cmd" || kind === "sql" || kind === "styx";
@@ -262,9 +263,10 @@
       for (var r = 0; r < rows.length; r++) {
         var row = rows[r];
         var rk = row.getAttribute("data-kind") || "sys";
+        var rscope = row.getAttribute("data-scope") || "";
         var rip = row.getAttribute("data-ip") || "";
         var rhost = row.getAttribute("data-host") || "";
-        row.classList.toggle("is-hidden", !filterMatches(rk, activeFilter, rip, rhost));
+        row.classList.toggle("is-hidden", !filterMatches(rk, rscope, activeFilter, rip, rhost));
         var ipBtn = row.querySelector(".lv-ip");
         if (ipBtn) ipBtn.classList.toggle("is-scoped", !!activeIP && rip === activeIP);
         var hostBtn = row.querySelector(".lv-host");
@@ -424,6 +426,7 @@
         case "cmd": return "CMD";
         case "sql": return "PGSQL";
         case "styx": return "STYX";
+        case "resp": return ev.proto ? ev.proto + " OUT" : "OUT";
         case "file": return "FILE";
         case "canary": return "CANARY";
         case "sess": return ev.alert ? "NEW-BOT" : "SESSION";
@@ -441,14 +444,16 @@
 
     function appendStructuredRow(ev, countRate) {
       var kind = ev.kind || "req";
+      var scope = ev.scope || "";
       var evIP = ev.ip || "";
       var evHost = ev.host || "";
       var row = document.createElement("div");
       row.className = "lv-row lv-kind-" + kind + (ev.alert ? " lv-alert" : "");
       row.setAttribute("data-kind", kind);
+      if (scope) row.setAttribute("data-scope", scope);
       if (evIP) row.setAttribute("data-ip", evIP);
       if (evHost) row.setAttribute("data-host", evHost);
-      if (!filterMatches(kind, activeFilter, evIP, evHost)) row.classList.add("is-hidden");
+      if (!filterMatches(kind, scope, activeFilter, evIP, evHost)) row.classList.add("is-hidden");
 
       var tsEl = document.createElement("span");
       tsEl.className = "lv-ts";

@@ -3,23 +3,95 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxLiveRespLen  = 160
+	maxLiveSQLBatch = 6
+	liveRespPrefix  = "<- "
+	liveScopeNet    = "net"
+	liveScopeAuth   = "auth"
+	liveScopeCmds   = "cmds"
+)
+
+var (
+	liveANSIOSCRe = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+	liveANSICSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[\x20-\x2f]*[\x40-\x7e]`)
+	liveANSIEscRe = regexp.MustCompile(`\x1b[\x40-\x5f]`)
 )
 
 // LiveEvent represents one normalized real-time telemetry line for the /live
 // scanner and SSE stream across all honeypot protocols.
 type LiveEvent struct {
 	TS       time.Time `json:"ts"`
-	Kind     string    `json:"kind"`            // conn, req, login, reject, cmd, sql, styx, file, sess, canary
+	Kind     string    `json:"kind"`            // conn, req, login, reject, cmd, sql, styx, resp, file, sess, canary
 	Proto    string    `json:"proto"`           // TCP, SSH, TELNET, HTTP, HTTPS, DOCKER, PGSQL, STYX, CANARY
 	RemoteIP string    `json:"ip,omitempty"`    // source IP address
 	Host     string    `json:"host,omitempty"`  // target honeypot hostname
 	OS       string    `json:"os,omitempty"`    // target OS or persona name
 	Summary  string    `json:"summary"`         // compact one-line event summary
 	Href     string    `json:"href,omitempty"`  // optional UI detail URL (/s/<id>, /file/<sha>, /canaries)
+	Scope    string    `json:"scope,omitempty"` // filter group for resp rows: net, auth, cmds
 	Alert    bool      `json:"alert,omitempty"` // highlights logins, new species, files, canaries
+}
+
+// LiveRequestInput carries the fields needed to render one request_records row
+// (or live RequestRecord) into normalized /live telemetry lines.
+type LiveRequestInput struct {
+	TS              time.Time
+	Protocol        string
+	RemoteIP        string
+	Host            string
+	OS              string
+	Method          string
+	Target          string
+	Disposition     string
+	UserAgent       string
+	ResponsePreview string
+	Href            string
+	ResponseBytes   int64
+	Port            int
+	Status          int
+}
+
+// LiveSessionEventInput carries the fields needed to render one session event
+// (command, login MOTD, SQL batch, Styx exchange, or HTTP response) into
+// normalized /live telemetry lines.
+type LiveSessionEventInput struct {
+	TS            time.Time
+	Kind          string
+	Input         string
+	Output        string
+	RemoteIP      string
+	Host          string
+	OS            string
+	AuthMethod    string
+	ClientVersion string
+	LocalAddr     string
+	Href          string
+	ExitCode      int
+}
+
+// LiveAuthInput carries the fields needed to render one authentication attempt
+// into a normalized /live telemetry line.
+type LiveAuthInput struct {
+	TS            time.Time
+	Host          string
+	OS            string
+	RemoteIP      string
+	User          string
+	Method        string
+	Secret        string
+	ClientVersion string
+	Href          string
+	Accepted      bool
 }
 
 // OnlineSensorCount returns the number of honeypot sensors seen within OnlineWindow.
@@ -32,10 +104,26 @@ func (s *Store) OnlineSensorCount(ctx context.Context) int {
 	return n
 }
 
+// HasHTTPResponseEvent reports whether sessionID already has a recorded
+// http-response event, preventing duplicate HTTP response lines when both
+// session bundles and request records are ingested for a tripped HTTP session.
+func (s *Store) HasHTTPResponseEvent(ctx context.Context, sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	var one int
+	err := s.rdb.QueryRowContext(ctx,
+		`SELECT 1 FROM events WHERE session_id = ? AND kind = 'http-response' LIMIT 1`,
+		sessionID,
+	).Scan(&one)
+	return err == nil
+}
+
 // RecentLiveEvents returns up to limit recent telemetry events merged across
-// requests (HTTP/HTTPS/Docker), auth attempts, commands/SQL/Styx events,
-// connections/sessions, captured files, and canary hits in chronological order
-// (oldest first, newest last) for initial /live backfill.
+// requests (HTTP/HTTPS/Docker + SSH/Telnet banners), auth attempts,
+// commands/SQL/Styx/response events, connections/sessions, captured files, and
+// canary hits in chronological order (oldest first, newest last) for initial
+// /live backfill.
 func (s *Store) RecentLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
 	if limit <= 0 || limit > 250 {
 		limit = 80
@@ -43,7 +131,12 @@ func (s *Store) RecentLiveEvents(ctx context.Context, limit int) ([]LiveEvent, e
 	perSource := max(limit/2, 20)
 	var all []LiveEvent
 
-	reqs, err := s.recentRequestLiveEvents(ctx, perSource)
+	evts, httpRespSessions, err := s.recentSessionEventLiveEvents(ctx, perSource)
+	if err != nil {
+		return nil, err
+	}
+
+	reqs, err := s.recentRequestLiveEvents(ctx, perSource, httpRespSessions)
 	if err != nil {
 		return nil, err
 	}
@@ -55,10 +148,6 @@ func (s *Store) RecentLiveEvents(ctx context.Context, limit int) ([]LiveEvent, e
 	}
 	all = append(all, auths...)
 
-	evts, err := s.recentSessionEventLiveEvents(ctx, perSource)
-	if err != nil {
-		return nil, err
-	}
 	all = append(all, evts...)
 
 	conns, err := s.recentSessionConnLiveEvents(ctx, perSource)
@@ -88,9 +177,213 @@ func (s *Store) RecentLiveEvents(ctx context.Context, limit int) ([]LiveEvent, e
 	return all, nil
 }
 
-func (s *Store) recentRequestLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
+// LiveEventsFromRequest normalizes one request record (HTTP, HTTPS, Docker, or
+// SSH/Telnet pre-auth banner) into live request and/or response telemetry rows.
+// HTTP/HTTPS/Docker responses include only the body preview, never headers.
+func LiveEventsFromRequest(in *LiveRequestInput, includeResp bool) []LiveEvent {
+	if in == nil {
+		return nil
+	}
+	ts := in.TS.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	pLabel := NormalizeLiveProto(in.Protocol, in.Port)
+	if strings.EqualFold(strings.TrimSpace(in.Method), "BANNER") {
+		banner := CompactLiveResponse(in.Target, maxLiveRespLen, 0)
+		if banner == "" {
+			return nil
+		}
+		summary := liveRespPrefix + banner
+		if in.Port > 0 {
+			summary = fmt.Sprintf("%s:%d %s", liveRespPrefix, in.Port, banner)
+		}
+		return []LiveEvent{{
+			TS:       ts,
+			Kind:     "resp",
+			Proto:    pLabel,
+			RemoteIP: in.RemoteIP,
+			Host:     in.Host,
+			OS:       in.OS,
+			Summary:  summary,
+			Href:     in.Href,
+			Scope:    liveScopeNet,
+		}}
+	}
+
+	summary := fmt.Sprintf("%s %s -> %d", strings.ToUpper(strings.TrimSpace(in.Method)), compactLiveText(in.Target, 76), in.Status)
+	if in.Port > 0 {
+		summary = fmt.Sprintf(":%d %s", in.Port, summary)
+	}
+	if in.Disposition != "" {
+		summary += " [" + compactLiveText(in.Disposition, 24) + "]"
+	} else if in.UserAgent != "" {
+		summary += " (" + compactLiveText(in.UserAgent, 32) + ")"
+	}
+
+	out := []LiveEvent{{
+		TS:       ts,
+		Kind:     "req",
+		Proto:    pLabel,
+		RemoteIP: in.RemoteIP,
+		Host:     in.Host,
+		OS:       in.OS,
+		Summary:  summary,
+		Href:     in.Href,
+	}}
+	if includeResp {
+		if body := CompactLiveResponse(in.ResponsePreview, maxLiveRespLen, in.ResponseBytes); body != "" {
+			respSummary := liveRespPrefix + body
+			if in.Status > 0 {
+				respSummary = fmt.Sprintf("%s%d %s", liveRespPrefix, in.Status, body)
+			}
+			out = append(out, LiveEvent{
+				TS:       ts,
+				Kind:     "resp",
+				Proto:    pLabel,
+				RemoteIP: in.RemoteIP,
+				Host:     in.Host,
+				OS:       in.OS,
+				Summary:  respSummary,
+				Href:     in.Href,
+				Scope:    liveScopeNet,
+			})
+		}
+	}
+	return out
+}
+
+// LiveEventFromAuth normalizes one auth attempt into a /live telemetry row.
+func LiveEventFromAuth(in *LiveAuthInput) LiveEvent {
+	ts := in.TS.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	kind := "reject"
+	if in.Accepted {
+		kind = "login"
+	}
+	sec := compactLiveText(in.Secret, 26)
+	if strings.EqualFold(in.Method, "publickey") && len(sec) > 20 {
+		sec = sec[:20] + "..."
+	}
+	return LiveEvent{
+		TS:       ts,
+		Kind:     kind,
+		Proto:    AuthProtoLabel(in.Method, in.ClientVersion),
+		RemoteIP: in.RemoteIP,
+		Host:     in.Host,
+		OS:       in.OS,
+		Summary:  fmt.Sprintf("%s:%s [%s]", compactLiveText(in.User, 22), sec, compactLiveText(in.Method, 14)),
+		Href:     in.Href,
+		Alert:    in.Accepted,
+	}
+}
+
+// LiveEventsFromSessionEvent normalizes one recorded session event into one or
+// more /live telemetry rows (request/command plus its consistent server
+// response row when present).
+func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
+	if in == nil {
+		return nil
+	}
+	ts := in.TS.UTC()
+	if ts.IsZero() {
+		ts = time.Now().UTC()
+	}
+	proto := SessionProtoLabel(in.AuthMethod, in.ClientVersion, in.LocalAddr)
+	makeEv := func(kind, p, scope, summary string) LiveEvent {
+		return LiveEvent{
+			TS:       ts,
+			Kind:     kind,
+			Proto:    p,
+			RemoteIP: in.RemoteIP,
+			Host:     in.Host,
+			OS:       in.OS,
+			Summary:  summary,
+			Href:     in.Href,
+			Scope:    scope,
+		}
+	}
+
+	switch in.Kind {
+	case "http-response":
+		status, rawBody := extractHTTPResponseBody(in.Output)
+		body := CompactLiveResponse(rawBody, maxLiveRespLen, int64(len(rawBody)))
+		if body == "" {
+			return nil
+		}
+		summary := liveRespPrefix + body
+		if status > 0 {
+			summary = fmt.Sprintf("%s%d %s", liveRespPrefix, status, body)
+		}
+		return []LiveEvent{makeEv("resp", httpResponseProto(proto), liveScopeNet, summary)}
+
+	case "login":
+		var out []LiveEvent
+		if inp := compactLiveText(in.Input, 108); inp != "" {
+			out = append(out, makeEv("cmd", proto, "", "$ "+inp))
+		}
+		if motd := CompactLiveResponse(in.Output, maxLiveRespLen, 0); motd != "" {
+			out = append(out, makeEv("resp", proto, liveScopeAuth, liveRespPrefix+motd))
+		}
+		return out
+
+	case "sql":
+		pairs := extractSQLPairs(in.Input, in.Output)
+		if len(pairs) > maxLiveSQLBatch {
+			pairs = pairs[:maxLiveSQLBatch]
+		}
+		var out []LiveEvent
+		for _, pair := range pairs {
+			if stmt := compactLiveText(pair.stmt, 108); stmt != "" {
+				out = append(out, makeEv("sql", "PGSQL", "", stmt))
+			}
+			if resp := CompactLiveResponse(pair.outcome, maxLiveRespLen, 0); resp != "" {
+				out = append(out, makeEv("resp", "PGSQL", liveScopeCmds, liveRespPrefix+resp))
+			}
+		}
+		return out
+
+	case "styx":
+		var out []LiveEvent
+		if inp := compactLiveText(in.Input, 108); inp != "" {
+			out = append(out, makeEv("styx", "STYX", "", inp))
+		}
+		if replies := extractStyxReplies(in.Output); replies != "" {
+			if resp := CompactLiveResponse(replies, maxLiveRespLen, 0); resp != "" {
+				out = append(out, makeEv("resp", "STYX", liveScopeCmds, liveRespPrefix+resp))
+			}
+		}
+		return out
+
+	case "http", "http-submission", "http-upload":
+		inp := compactLiveText(in.Input, 108)
+		if inp == "" {
+			return nil
+		}
+		return []LiveEvent{makeEv("req", httpResponseProto(proto), "", inp)}
+
+	default:
+		var out []LiveEvent
+		if inp := compactLiveText(in.Input, 108); inp != "" {
+			summary := "$ " + inp
+			if in.ExitCode != 0 {
+				summary = fmt.Sprintf("$ %s [rc=%d]", inp, in.ExitCode)
+			}
+			out = append(out, makeEv("cmd", proto, "", summary))
+		}
+		if resp := CompactLiveResponse(in.Output, maxLiveRespLen, 0); resp != "" {
+			out = append(out, makeEv("resp", proto, liveScopeCmds, liveRespPrefix+resp))
+		}
+		return out
+	}
+}
+
+func (s *Store) recentRequestLiveEvents(ctx context.Context, limit int, skipRespSessions map[string]bool) ([]LiveEvent, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT ts, sensor, protocol, hostname, os, remote_ip, port, method, target, status, disposition, user_agent, session_sid
+		SELECT ts, sensor, protocol, hostname, os, remote_ip, port, method, target, status,
+		       disposition, user_agent, response_bytes, response_preview, session_sid
 		FROM request_records
 		ORDER BY ts DESC, id DESC
 		LIMIT ?`, limit)
@@ -98,52 +391,60 @@ func (s *Store) recentRequestLiveEvents(ctx context.Context, limit int) ([]LiveE
 		return nil, fmt.Errorf("recent request live events: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
-	var out []LiveEvent
+
+	type reqRow struct {
+		in          LiveRequestInput
+		includeResp bool
+	}
+	var scanned []reqRow
 	for rows.Next() {
 		var (
-			ts                                                             int64
-			sensor, proto, host, osName, ip, method, target, disp, ua, sid string
-			port, status                                                   int
+			ts, respBytes                                                           int64
+			sensor, proto, host, osName, ip, method, target, disp, ua, preview, sid string
+			port, status                                                            int
 		)
-		if err := rows.Scan(&ts, &sensor, &proto, &host, &osName, &ip, &port, &method, &target, &status, &disp, &ua, &sid); err != nil {
+		if err := rows.Scan(&ts, &sensor, &proto, &host, &osName, &ip, &port, &method, &target, &status,
+			&disp, &ua, &respBytes, &preview, &sid); err != nil {
 			return nil, fmt.Errorf("scan request live event: %w", err)
 		}
-		pLabel := normalizeLiveProto(proto, port)
-		kind := "req"
-		var summary string
-		if pLabel == "SSH" && strings.EqualFold(strings.TrimSpace(method), "BANNER") {
-			kind = "conn"
-			summary = fmt.Sprintf("BANNER -> %s", compactLiveText(target, 96))
-			if port > 0 {
-				summary = fmt.Sprintf(":%d %s", port, summary)
-			}
-		} else {
-			summary = fmt.Sprintf("%s %s -> %d", strings.ToUpper(strings.TrimSpace(method)), compactLiveText(target, 76), status)
-			if port > 0 {
-				summary = fmt.Sprintf(":%d %s", port, summary)
-			}
-			if ua != "" && disp != "" {
-				summary += " [" + compactLiveText(disp, 24) + "]"
-			} else if ua != "" {
-				summary += " (" + compactLiveText(ua, 32) + ")"
-			}
-		}
 		href := ""
+		includeResp := true
 		if sid != "" {
-			href = "/s/" + MakeSessionID(sensor, sid)
+			sessID := MakeSessionID(sensor, sid)
+			href = "/s/" + sessID
+			if skipRespSessions[sessID] {
+				includeResp = false
+			}
 		}
-		out = append(out, LiveEvent{
-			TS:       time.Unix(0, ts).UTC(),
-			Kind:     kind,
-			Proto:    pLabel,
-			RemoteIP: ip,
-			Host:     host,
-			OS:       osName,
-			Summary:  summary,
-			Href:     href,
+		scanned = append(scanned, reqRow{
+			in: LiveRequestInput{
+				TS:              time.Unix(0, ts).UTC(),
+				Protocol:        proto,
+				RemoteIP:        ip,
+				Host:            host,
+				OS:              osName,
+				Method:          method,
+				Target:          target,
+				Disposition:     disp,
+				UserAgent:       ua,
+				ResponsePreview: preview,
+				Href:            href,
+				ResponseBytes:   respBytes,
+				Port:            port,
+				Status:          status,
+			},
+			includeResp: includeResp,
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(scanned)
+	var out []LiveEvent
+	for i := range scanned {
+		out = append(out, LiveEventsFromRequest(&scanned[i].in, scanned[i].includeResp)...)
+	}
+	return out, nil
 }
 
 func (s *Store) recentAuthLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
@@ -166,75 +467,89 @@ func (s *Store) recentAuthLiveEvents(ctx context.Context, limit int) ([]LiveEven
 		if err := rows.Scan(&ts, &host, &osName, &ip, &user, &method, &secret, &client, &accepted, &sessID); err != nil {
 			return nil, fmt.Errorf("scan auth live event: %w", err)
 		}
-		kind := "reject"
-		if accepted != 0 {
-			kind = "login"
-		}
-		proto := authProtoLabel(method, client)
-		sec := compactLiveText(secret, 26)
-		if strings.EqualFold(method, "publickey") && len(sec) > 20 {
-			sec = sec[:20] + "..."
-		}
-		summary := fmt.Sprintf("%s:%s [%s]", compactLiveText(user, 22), sec, compactLiveText(method, 14))
 		href := ""
 		if sessID != "" {
 			href = "/s/" + sessID
 		}
-		out = append(out, LiveEvent{
-			TS:       time.Unix(ts, 0).UTC(),
-			Kind:     kind,
-			Proto:    proto,
-			RemoteIP: ip,
-			Host:     host,
-			OS:       osName,
-			Summary:  summary,
-			Href:     href,
-			Alert:    accepted != 0,
-		})
+		out = append(out, LiveEventFromAuth(&LiveAuthInput{
+			TS:            time.Unix(ts, 0).UTC(),
+			Host:          host,
+			OS:            osName,
+			RemoteIP:      ip,
+			User:          user,
+			Method:        method,
+			Secret:        secret,
+			ClientVersion: client,
+			Href:          href,
+			Accepted:      accepted != 0,
+		}))
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
-func (s *Store) recentSessionEventLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
+func (s *Store) recentSessionEventLiveEvents(ctx context.Context, limit int) ([]LiveEvent, map[string]bool, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT e.ts, e.kind, e.input, e.exit_code, e.session_id,
+		SELECT e.ts, e.kind, e.input, e.output, e.exit_code, e.session_id,
 		       s.remote_ip, s.hostname, s.os, s.auth_method, s.client_version, s.local_addr
 		FROM events e
 		JOIN sessions s ON s.id = e.session_id
-		WHERE e.kind NOT IN ('http-response')
 		ORDER BY e.ts DESC, e.id DESC
 		LIMIT ?`, limit)
 	if err != nil {
-		return nil, fmt.Errorf("recent session event live events: %w", err)
+		return nil, nil, fmt.Errorf("recent session event live events: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
-	var out []LiveEvent
+
+	type sessEvRow struct {
+		sessID string
+		in     LiveSessionEventInput
+	}
+	var scanned []sessEvRow
 	for rows.Next() {
 		var (
-			ts                                                         int64
-			evKind, input, sessID, ip, host, osName, authM, cli, laddr string
-			exitCode                                                   int
+			ts                                                                 int64
+			evKind, input, output, sessID, ip, host, osName, authM, cli, laddr string
+			exitCode                                                           int
 		)
-		if err := rows.Scan(&ts, &evKind, &input, &exitCode, &sessID, &ip, &host, &osName, &authM, &cli, &laddr); err != nil {
-			return nil, fmt.Errorf("scan session event live event: %w", err)
+		if err := rows.Scan(&ts, &evKind, &input, &output, &exitCode, &sessID, &ip, &host, &osName, &authM, &cli, &laddr); err != nil {
+			return nil, nil, fmt.Errorf("scan session event live event: %w", err)
 		}
-		trimmed := compactLiveText(input, 108)
-		if trimmed == "" {
-			continue
-		}
-		kind, proto, summary := classifySessionEvent(evKind, trimmed, exitCode, authM, cli, laddr)
-		out = append(out, LiveEvent{
-			TS:       time.Unix(ts, 0).UTC(),
-			Kind:     kind,
-			Proto:    proto,
-			RemoteIP: ip,
-			Host:     host,
-			OS:       osName,
-			Summary:  summary,
-			Href:     "/s/" + sessID,
+		scanned = append(scanned, sessEvRow{
+			sessID: sessID,
+			in: LiveSessionEventInput{
+				TS:            time.Unix(ts, 0).UTC(),
+				Kind:          evKind,
+				Input:         input,
+				Output:        output,
+				RemoteIP:      ip,
+				Host:          host,
+				OS:            osName,
+				AuthMethod:    authM,
+				ClientVersion: cli,
+				LocalAddr:     laddr,
+				Href:          "/s/" + sessID,
+				ExitCode:      exitCode,
+			},
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	slices.Reverse(scanned)
+	var out []LiveEvent
+	httpRespSessions := make(map[string]bool)
+	for i := range scanned {
+		emitted := LiveEventsFromSessionEvent(&scanned[i].in)
+		if scanned[i].in.Kind == "http-response" && len(emitted) > 0 {
+			httpRespSessions[scanned[i].sessID] = true
+		}
+		out = append(out, emitted...)
+	}
+	return out, httpRespSessions, nil
 }
 
 func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
@@ -260,7 +575,7 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 		if err := rows.Scan(&id, &startSec, &raddr, &ip, &laddr, &host, &osName, &user, &authM, &cli, &cmdCount, &isNew, &pName); err != nil {
 			return nil, fmt.Errorf("scan session conn live event: %w", err)
 		}
-		proto := sessionProtoLabel(authM, cli, laddr)
+		proto := SessionProtoLabel(authM, cli, laddr)
 		target := laddr
 		if target == "" {
 			target = host
@@ -288,7 +603,11 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 			Alert:    isNew != 0,
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
@@ -325,7 +644,11 @@ func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEv
 			Alert:    true,
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 func (s *Store) recentCanaryLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
@@ -357,10 +680,15 @@ func (s *Store) recentCanaryLiveEvents(ctx context.Context, limit int) ([]LiveEv
 			Alert:    true,
 		})
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
-func normalizeLiveProto(raw string, port int) string {
+// NormalizeLiveProto maps a raw request protocol and port into a canonical /live label.
+func NormalizeLiveProto(raw string, port int) string {
 	low := strings.ToLower(strings.TrimSpace(raw))
 	switch {
 	case strings.Contains(low, "docker"):
@@ -384,7 +712,8 @@ func normalizeLiveProto(raw string, port int) string {
 	}
 }
 
-func authProtoLabel(method, client string) string {
+// AuthProtoLabel maps an auth attempt's method and client string to a /live protocol label.
+func AuthProtoLabel(method, client string) string {
 	lowM := strings.ToLower(method)
 	lowC := strings.ToLower(client)
 	switch {
@@ -399,7 +728,8 @@ func authProtoLabel(method, client string) string {
 	}
 }
 
-func sessionProtoLabel(authMethod, client, localAddr string) string {
+// SessionProtoLabel maps a session's auth method, client version, and local address to a /live protocol label.
+func SessionProtoLabel(authMethod, client, localAddr string) string {
 	lowA := strings.ToLower(authMethod)
 	lowC := strings.ToLower(client)
 	switch {
@@ -420,30 +750,189 @@ func sessionProtoLabel(authMethod, client, localAddr string) string {
 	}
 }
 
-func classifySessionEvent(evKind, input string, exitCode int, authM, cli, laddr string) (kind, proto, summary string) {
-	switch evKind {
-	case "sql":
-		return "sql", "PGSQL", input
-	case "styx":
-		return "styx", "STYX", input
-	case "http", "http-submission", "http-upload":
-		p := sessionProtoLabel(authM, cli, laddr)
-		if p != "HTTPS" && p != "DOCKER" {
-			p = "HTTP"
-		}
-		return "req", p, input
-	default:
-		p := sessionProtoLabel(authM, cli, laddr)
-		if exitCode != 0 {
-			return "cmd", p, fmt.Sprintf("$ %s [rc=%d]", input, exitCode)
-		}
-		return "cmd", p, "$ " + input
+func httpResponseProto(proto string) string {
+	if proto == "HTTPS" || proto == "DOCKER" {
+		return proto
 	}
+	return "HTTP"
+}
+
+type liveSQLPair struct {
+	stmt    string
+	outcome string
+}
+
+func extractSQLPairs(input, output string) []liveSQLPair {
+	raw := strings.TrimRight(stripLiveANSI(output), "\n")
+	if raw == "" {
+		in := strings.TrimSpace(stripLiveANSI(input))
+		if in == "" {
+			return nil
+		}
+		return []liveSQLPair{{stmt: in}}
+	}
+	var pairs []liveSQLPair
+	var curStmt []string
+	var curOut []string
+	flush := func() {
+		if len(curStmt) == 0 && len(curOut) == 0 {
+			return
+		}
+		pairs = append(pairs, liveSQLPair{
+			stmt:    strings.Join(curStmt, " "),
+			outcome: strings.Join(curOut, " | "),
+		})
+		curStmt = nil
+		curOut = nil
+	}
+	for line := range strings.SplitSeq(raw, "\n") {
+		if rest, ok := strings.CutPrefix(line, "-- "); ok {
+			if trimmed := strings.TrimSpace(rest); trimmed != "" {
+				curOut = append(curOut, trimmed)
+			}
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if len(curOut) > 0 {
+			flush()
+		}
+		curStmt = append(curStmt, trimmed)
+	}
+	flush()
+	if len(pairs) == 0 {
+		if in := strings.TrimSpace(stripLiveANSI(input)); in != "" {
+			return []liveSQLPair{{stmt: in}}
+		}
+	}
+	return pairs
+}
+
+func extractStyxReplies(transcript string) string {
+	var replies []string
+	for line := range strings.SplitSeq(transcript, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if len(trimmed) < 2 || trimmed[0] != 'R' || trimmed[1] < 'a' || trimmed[1] > 'z' {
+			continue
+		}
+		replies = append(replies, trimmed)
+		if len(replies) >= 6 {
+			break
+		}
+	}
+	return strings.Join(replies, " | ")
+}
+
+// extractHTTPResponseBody extracts status and response body from a recorded
+// http-response event transcript, discarding all HTTP response headers.
+func extractHTTPResponseBody(transcript string) (status int, body string) {
+	trimmed := strings.TrimSpace(transcript)
+	if trimmed == "" {
+		return 0, ""
+	}
+	firstLine, rest, hasRest := strings.Cut(trimmed, "\n")
+	field, _, _ := strings.Cut(firstLine, " ")
+	val, hasStatus := strings.CutPrefix(field, "status=")
+	if !hasStatus {
+		return 0, trimmed
+	}
+	if n, err := strconv.Atoi(val); err == nil && n >= 100 && n <= 599 {
+		status = n
+	}
+	if !hasRest {
+		return status, ""
+	}
+	for {
+		line, after, more := strings.Cut(rest, "\n")
+		if rawVal, ok := strings.CutPrefix(line, "body="); ok {
+			candidate := rawVal
+			if more && after != "" {
+				candidate = rawVal + "\n" + after
+			}
+			candidate = strings.TrimSpace(candidate)
+			if unquoted, err := strconv.Unquote(candidate); err == nil {
+				return status, unquoted
+			}
+			return status, strings.Trim(candidate, `"`)
+		}
+		if !more {
+			break
+		}
+		rest = after
+	}
+	return status, ""
+}
+
+// CompactLiveResponse strips terminal escape codes, detects binary payloads,
+// and collapses a protocol response into a single bounded line for /live.
+func CompactLiveResponse(raw string, maxLen int, byteLen int64) string {
+	if raw == "" {
+		return ""
+	}
+	cleaned := stripLiveANSI(raw)
+	if isBinaryResponse(cleaned) {
+		size := byteLen
+		if size <= 0 {
+			size = int64(len(raw))
+		}
+		if size > 0 {
+			return fmt.Sprintf("[binary %d B]", size)
+		}
+		return "[binary]"
+	}
+	return compactLiveTextEllipsis(cleaned, maxLen)
+}
+
+func isBinaryResponse(s string) bool {
+	sample := s
+	if len(sample) > 512 {
+		sample = sample[:512]
+	}
+	if strings.IndexByte(sample, 0) >= 0 {
+		return true
+	}
+	total, bad := 0, 0
+	for len(sample) > 0 {
+		r, sz := utf8.DecodeRuneInString(sample)
+		sample = sample[sz:]
+		total++
+		if r == utf8.RuneError && sz == 1 {
+			bad++
+			continue
+		}
+		if r == '\r' || r == '\n' || r == '\t' {
+			continue
+		}
+		if !unicode.IsPrint(r) {
+			bad++
+		}
+	}
+	return total > 0 && bad*5 > total
+}
+
+func stripLiveANSI(src string) string {
+	if !strings.ContainsRune(src, '\x1b') {
+		return src
+	}
+	s := liveANSIOSCRe.ReplaceAllString(src, "")
+	s = liveANSICSIRe.ReplaceAllString(s, "")
+	return liveANSIEscRe.ReplaceAllString(s, "")
 }
 
 func compactLiveText(raw string, maxLen int) string {
+	return compactLiveTextImpl(stripLiveANSI(raw), maxLen, false)
+}
+
+func compactLiveTextEllipsis(raw string, maxLen int) string {
+	return compactLiveTextImpl(raw, maxLen, true)
+}
+
+func compactLiveTextImpl(raw string, maxLen int, ellipsis bool) string {
 	var b strings.Builder
 	prevSpace := false
+	truncated := false
 	for _, r := range raw {
 		if r == '\r' || r == '\n' || r == '\t' || r < 0x20 || r == 0x7f {
 			if !prevSpace && b.Len() > 0 {
@@ -452,11 +941,19 @@ func compactLiveText(raw string, maxLen int) string {
 			}
 			continue
 		}
-		b.WriteRune(r)
-		prevSpace = r == ' '
-		if b.Len() >= maxLen {
+		if r == ' ' && prevSpace {
+			continue
+		}
+		if maxLen > 0 && b.Len() >= maxLen {
+			truncated = true
 			break
 		}
+		b.WriteRune(r)
+		prevSpace = r == ' '
 	}
-	return strings.TrimSpace(b.String())
+	out := strings.TrimSpace(b.String())
+	if truncated && ellipsis && out != "" {
+		out += "..."
+	}
+	return out
 }

@@ -117,16 +117,31 @@ func (h *Holodeck) RecordRequest(ctx context.Context, req *webapp.RequestRecord)
 // TCP peer (even if the client disconnects before authentication) so it can be
 // shipped to master and shown in the /live telemetry stream.
 func (h *Holodeck) RecordSSHBanner(ctx context.Context, remoteAddr, localAddr, banner string) {
+	banner = strings.TrimSpace(banner)
+	if banner == "" {
+		banner = "SSH-2.0-Go"
+	}
+	h.recordBanner(ctx, "ssh", remoteAddr, localAddr, banner)
+}
+
+// RecordTelnetBanner durably records the Telnet server banner (or login prompt)
+// sent to an incoming TCP peer so it can be shipped to master and shown in the
+// /live telemetry stream consistently with SSH banners.
+func (h *Holodeck) RecordTelnetBanner(ctx context.Context, remoteAddr, localAddr, banner string) {
+	banner = strings.TrimSpace(banner)
+	if banner == "" {
+		return
+	}
+	h.recordBanner(ctx, "telnet", remoteAddr, localAddr, banner)
+}
+
+func (h *Holodeck) recordBanner(ctx context.Context, protocol, remoteAddr, localAddr, banner string) {
 	if h.store == nil {
 		return
 	}
 	curEnv := h.currentEnv()
 	if curEnv == nil {
 		return
-	}
-	banner = strings.TrimSpace(banner)
-	if banner == "" {
-		banner = "SSH-2.0-Go"
 	}
 	port := 0
 	if _, portStr, err := net.SplitHostPort(strings.TrimSpace(localAddr)); err == nil {
@@ -136,7 +151,7 @@ func (h *Holodeck) RecordSSHBanner(ctx context.Context, remoteAddr, localAddr, b
 	}
 	rec := &store.RequestRecord{
 		TS:          time.Now().UTC(),
-		Protocol:    "ssh",
+		Protocol:    protocol,
 		Env:         h.envNameFor(curEnv),
 		Hostname:    h.hostnameFor(curEnv),
 		OS:          h.osNameFor(curEnv),
@@ -150,7 +165,7 @@ func (h *Holodeck) RecordSSHBanner(ctx context.Context, remoteAddr, localAddr, b
 		Disposition: "banner-sent",
 	}
 	if err := h.store.AppendRequestRecord(context.WithoutCancel(ctx), rec); err != nil {
-		klog.Errorf("record ssh banner %q from=%s: %v", banner, remoteAddr, err)
+		klog.Errorf("record %s banner %q from=%s: %v", protocol, banner, remoteAddr, err)
 		return
 	}
 	if h.onRequest != nil {

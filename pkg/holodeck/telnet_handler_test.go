@@ -599,3 +599,46 @@ func TestTelnetHiSiliconDVRProbe(t *testing.T) {
 		t.Fatalf("HandleTelnetConn: %v", err)
 	}
 }
+
+func TestTelnetRecordsBannerRequestRecord(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	mustCloseCloser(t, st)
+
+	aixEnv, err := aix73.New(nil, aix73.Config{})
+	if err != nil {
+		t.Fatalf("init aix: %v", err)
+	}
+	h := New(Config{
+		Store:        st,
+		Env:          aixEnv,
+		AuthBehavior: AuthFirst,
+		AuthDelay:    false,
+	})
+
+	srvConn, cliConn := newTelnetPipe("198.51.100.77")
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(ctx, srvConn) }()
+
+	// Disconnect immediately after receiving the pre-auth banner.
+	readUntil(t, cliConn, "login: ")
+	_ = cliConn.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("HandleTelnetConn: %v", err)
+	}
+
+	recs, err := st.ListUnsyncedRequestRecords(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListUnsyncedRequestRecords: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 telnet banner request record, got %d: %+v", len(recs), recs)
+	}
+	rec := recs[0]
+	if rec.Protocol != "telnet" || rec.Method != "BANNER" || !strings.Contains(rec.Target, "AIX Version 7") {
+		t.Errorf("unexpected telnet banner record: %+v", rec)
+	}
+}

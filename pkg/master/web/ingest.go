@@ -166,7 +166,7 @@ func (s *Server) handleIngestRequests(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.TouchSensorFromRequests(r.Context(), &batch, requestClientIP(r), time.Now().UTC()); err != nil {
 		klog.Warningf("touch sensor %s from requests: %v", batch.Sensor, err)
 	}
-	s.broadcastRequestsLive(&batch)
+	s.broadcastRequestsLive(r.Context(), &batch)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusAccepted)
 	_, _ = w.Write([]byte("{\"accepted\":true}\n")) //nolint:errcheck // best-effort response

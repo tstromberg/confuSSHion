@@ -9,7 +9,7 @@ import (
 
 const (
 	maxHubClients   = 128
-	clientQueueSize = 128
+	clientQueueSize = 256
 )
 
 type liveHub struct {

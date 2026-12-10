@@ -184,16 +184,25 @@ type telnetAuthResult struct {
 func (h *Holodeck) authenticateTelnet(
 	ctx context.Context, tconn *telnet.Conn, connSID string, cfg *env.TelnetConfig,
 ) (telnetAuthResult, bool) {
+	loginPrompt := cfg.LoginPrompt
+	if loginPrompt == "" {
+		loginPrompt = "login: "
+	}
+	remoteAddr := tconn.RemoteAddr().String()
+	remoteIP := hostIP(remoteAddr)
+	localAddr := tconn.LocalAddr().String()
+
 	if cfg.Banner != "" {
 		if _, err := io.WriteString(tconn, cfg.Banner); err != nil {
 			return telnetAuthResult{}, false
 		}
 	}
-
-	loginPrompt := cfg.LoginPrompt
-	if loginPrompt == "" {
-		loginPrompt = "login: "
+	bannerText := strings.TrimSpace(cfg.Banner)
+	if bannerText == "" {
+		bannerText = strings.TrimSpace(loginPrompt)
 	}
+	h.RecordTelnetBanner(ctx, remoteAddr, localAddr, bannerText)
+
 	passPromptTmpl := cfg.PasswordPrompt
 	if passPromptTmpl == "" {
 		passPromptTmpl = "Password: "
@@ -206,10 +215,6 @@ func (h *Holodeck) authenticateTelnet(
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
-
-	remoteAddr := tconn.RemoteAddr().String()
-	remoteIP := hostIP(remoteAddr)
-	localAddr := tconn.LocalAddr().String()
 
 	emptyUsers := 0
 	for attempt := 0; attempt < maxAttempts; attempt++ {

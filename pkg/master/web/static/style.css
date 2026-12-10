@@ -1050,7 +1050,7 @@ a.humanoid-badge:hover::before { background: #fff; }
 .lv-ts { flex: none; color: var(--lv-dim); font-variant-numeric: tabular-nums; }
 .lv-tag {
   flex: none;
-  min-width: 7.4ch;
+  min-width: 10.4ch;
   text-align: center;
   border: 1px solid var(--lv-rule);
   border-radius: 2px;
@@ -1067,6 +1067,7 @@ a.humanoid-badge:hover::before { background: #fff; }
   color: var(--lv-alert);
 }
 .lv-row.lv-kind-reject .lv-tag { color: var(--lv-dim); }
+.lv-row.lv-kind-resp .lv-tag { color: var(--lv-dim); border-color: var(--lv-rule); border-style: dotted; }
 .lv-row.lv-kind-cmd .lv-tag,
 .lv-row.lv-kind-sql .lv-tag,
 .lv-row.lv-kind-styx .lv-tag { color: var(--lv-bright); border-color: var(--lv-dim); }
@@ -1121,6 +1122,7 @@ a.humanoid-badge:hover::before { background: #fff; }
   text-decoration: none;
 }
 .lv-row.lv-alert .lv-msg { color: var(--lv-bright); }
+.lv-row.lv-kind-resp .lv-msg { opacity: 0.84; }
 .lv-row.lv-kind-reject .lv-msg { opacity: 0.78; }
 .lv-row.lv-kind-sys .lv-msg { color: var(--lv-dim); font-style: italic; }
 
