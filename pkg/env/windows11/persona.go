@@ -3,10 +3,13 @@ package windows11
 import (
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 func seedUserHomeDirs(fl *Flavor, u env.User, putUserDir func(p, owner, group string)) {
@@ -77,10 +80,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: "Administrator", Group: "Administrators", MTime: now, Data: data, Size: int64(len(data))}
 	}
-	putPE := func(p string) {
-		data := []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00")
-		nodes[p] = &vfs.Node{Mode: 0o755, Owner: "Administrator", Group: "Administrators", MTime: osTime, Data: data, Size: int64(len(data))}
-	}
+	putPE := func(p string) { nodes[p] = nativePE(p, "Administrator", "Administrators", osTime) }
 
 	dirs := []string{
 		"/", "/C",
@@ -135,6 +135,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		if n, ok := nodes[adminWritable]; ok {
 			n.Mode = fs.ModeDir | 0o775
+		}
+	}
+	// Any logon, services included, may create files in the Public profile,
+	// which is why intruders stage payloads there.
+	for _, sub := range []string{"", "/Desktop", "/" + fl.DocsDirName, "/Downloads"} {
+		if n, ok := nodes[fl.UsersRoot+"/"+fl.PublicDirName+sub]; ok {
+			n.Mode = fs.ModeDir | 0o777
 		}
 	}
 	for _, u := range e.Users {
@@ -265,10 +272,7 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: 0o644, Owner: owner, Group: group, MTime: now, Data: data, Size: int64(len(data))}
 	}
-	putPE := func(p string) {
-		data := []byte("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff\x00\x00")
-		nodes[p] = &vfs.Node{Mode: 0o755, Owner: owner, Group: group, MTime: osTime, Data: data, Size: int64(len(data))}
-	}
+	putPE := func(p string) { nodes[p] = nativePE(p, owner, group, osTime) }
 
 	putDir("/")
 	putDir("/C")
@@ -417,4 +421,30 @@ func (e *Env) applyVintagePersona(nodes map[string]*vfs.Node) {
 			putPE(exe)
 		}
 	}
+}
+
+// peSizes are the sizes in bytes of the stock executables intruders copy or
+// measure, as Windows 11 ships them; recalled, not checked against a host.
+var peSizes = map[string]int64{
+	"cmd.exe":        323_584,
+	"powershell.exe": 455_680,
+	"curl.exe":       600_064,
+	"certutil.exe":   1_578_496,
+	"bitsadmin.exe":  199_680,
+	"whoami.exe":     74_240,
+	"tasklist.exe":   102_400,
+	"taskkill.exe":   94_208,
+	"sshd.exe":       1_433_600,
+	"ssh.exe":        1_224_704,
+}
+
+// nativePE is the node of the stock executable at p: a PE header followed by
+// zeros, of its size. Data stays nil, which is how the VFS tells a native
+// binary from a written file, and what lets a copy or move keep its origin.
+func nativePE(p, owner, group string, mtime time.Time) *vfs.Node {
+	size, ok := peSizes[strings.ToLower(path.Base(p))]
+	if !ok {
+		size = 98_304
+	}
+	return &vfs.Node{Mode: 0o755, Owner: owner, Group: group, MTime: mtime, Source: webapp.Padded(webapp.MagicPE), Size: size}
 }

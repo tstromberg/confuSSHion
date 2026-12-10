@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,4 +180,84 @@ func (s *cmdSession) renderDirVerbose(dirVFS, pattern string, matched []string, 
 	}
 	wprintf(stdout, "%16d File(s) %14s bytes\r\n%16d Dir(s)  %s bytes free\r\n",
 		files, formatCommas(totalBytes), dirs, formatCommas(s.env.flavor.CFreeBytes))
+}
+
+func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.Writer) int {
+	var pos []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "/") {
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) < 2 {
+		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
+		return 1
+	}
+	dst := winToVFS(s.fsys, s.cwd, pos[1])
+	if !isMove && strings.EqualFold(strings.Trim(pos[0], `"`), "nul") {
+		if err := s.fsys.WriteFile(dst, nil, 0o644, false); err != nil {
+			_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+			return 1
+		}
+		wprint(stdout, "        1 file(s) copied.\r\n")
+		return 0
+	}
+	src := winToVFS(s.fsys, s.cwd, pos[0])
+	if info, err := s.fsys.Stat(src); err != nil || info.Mode.IsDir() {
+		_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
+		return 1
+	}
+	if info, statErr := s.fsys.Stat(dst); statErr == nil && info.Mode.IsDir() {
+		dst = path.Join(dst, path.Base(src))
+	}
+	if isMove {
+		if err := s.fsys.Rename(src, dst); err != nil {
+			wprintf(stderr, "%v\r\n", err)
+			return 1
+		}
+		wprint(stdout, "        1 file(s) moved.\r\n")
+		return 0
+	}
+	if err := s.copyFile(src, dst); err != nil {
+		_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
+		return 1
+	}
+	wprint(stdout, "        1 file(s) copied.\r\n")
+	return 0
+}
+
+// copyFile copies the file src to dst. A copy of a stock executable keeps
+// the path it came from as its origin, as a move does, so that running it
+// under its new name runs the original program.
+func (s *cmdSession) copyFile(src, dst string) error {
+	node, err := s.fsys.Stat(src)
+	if err != nil {
+		return err
+	}
+	data, err := s.fsys.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := s.fsys.WriteFile(dst, slices.Clone(data), 0o644, false); err != nil {
+		return err
+	}
+	origin := node.Origin
+	if origin == "" && node.Data == nil && node.Size > 0 {
+		origin, _ = s.fsys.Real(src) //nolint:errcheck // src was just read
+	}
+	if origin != "" {
+		return s.fsys.SetOrigin(dst, origin)
+	}
+	return nil
+}
+
+// copiedFrom returns the stock executable that program, as typed, is a copy
+// of, or "" when it is not one.
+func (s *cmdSession) copiedFrom(program string) string {
+	for _, cand := range []string{program, program + ".exe"} {
+		if node, err := s.fsys.Stat(winToVFS(s.fsys, s.cwd, cand)); err == nil && !node.Mode.IsDir() {
+			return node.Origin
+		}
+	}
+	return ""
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
-	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -29,6 +28,7 @@ type cmdSession struct {
 	fsys    *vfs.FS
 	envVars map[string]string
 	onStart func(string)
+	ps      *psState // the PowerShell run in progress, if any
 	cwd     string
 	last    int
 	exited  bool
@@ -300,6 +300,9 @@ func (s *cmdSession) dispatch(ctx context.Context, args []string, rawLine string
 	if idx := strings.LastIndexAny(base, `\/`); idx >= 0 {
 		base = base[idx+1:]
 	}
+	if origin := s.copiedFrom(rawName); origin != "" {
+		base = path.Base(origin) // such as curl.exe copied to conhost.exe
+	}
 	lower := strings.ToLower(strings.TrimSuffix(base, ".exe"))
 	lower = strings.TrimSuffix(lower, ".com")
 	s.env.ExecDelay(ctx, lower)
@@ -485,6 +488,10 @@ func (s *cmdSession) execUnknown(ctx context.Context, rawName string, args []str
 			})
 			return 0
 		}
+	}
+	if s.ps != nil {
+		s.psNotFound(rawName, stderr)
+		return 1
 	}
 	wprint(stderr, s.env.flavor.unrecognizedMsg(rawName))
 	return 1
@@ -836,51 +843,6 @@ func (s *cmdSession) cmdRmdir(args []string, stderr io.Writer) int {
 			return 1
 		}
 	}
-	return 0
-}
-
-func (s *cmdSession) cmdCopyMove(isMove bool, args []string, stdout, stderr io.Writer) int {
-	var pos []string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "/") {
-			pos = append(pos, a)
-		}
-	}
-	if len(pos) < 2 {
-		_, _ = io.WriteString(stderr, "The syntax of the command is incorrect.\r\n") //nolint:errcheck // best-effort
-		return 1
-	}
-	dst := winToVFS(s.fsys, s.cwd, pos[1])
-	if !isMove && strings.EqualFold(strings.Trim(pos[0], `"`), "nul") {
-		if err := s.fsys.WriteFile(dst, nil, 0o644, false); err != nil {
-			_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
-			return 1
-		}
-		wprint(stdout, "        1 file(s) copied.\r\n")
-		return 0
-	}
-	src := winToVFS(s.fsys, s.cwd, pos[0])
-	data, err := s.fsys.ReadFile(src)
-	if err != nil {
-		_, _ = io.WriteString(stderr, "The system cannot find the file specified.\r\n") //nolint:errcheck // best-effort
-		return 1
-	}
-	if info, statErr := s.fsys.Stat(dst); statErr == nil && info.Mode.IsDir() {
-		dst = path.Join(dst, path.Base(src))
-	}
-	if err := s.fsys.WriteFile(dst, data, 0o644, false); err != nil {
-		_, _ = fmt.Fprintf(stderr, "%v\r\n", err) //nolint:errcheck // best-effort
-		return 1
-	}
-	if isMove {
-		if err := s.fsys.Remove(src); err != nil {
-			wprintf(stderr, "%v\r\n", err)
-			return 1
-		}
-		wprint(stdout, "        1 file(s) moved.\r\n")
-		return 0
-	}
-	wprint(stdout, "        1 file(s) copied.\r\n")
 	return 0
 }
 
@@ -1786,138 +1748,6 @@ func (s *cmdSession) cmdNvidiaSMI(ctx context.Context, args []string, stdout, st
 		Stderr: stderr,
 	}
 	return fn(ctx, proc)
-}
-
-func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAgent string) error {
-	if s.env.offline(rawURL) {
-		return errors.New("network unavailable")
-	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, userAgent)
-	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
-		return err
-	}
-	if resp == nil || resp.Code >= 400 {
-		code := 0
-		if resp != nil {
-			code = resp.Code
-		}
-		return fmt.Errorf("HTTP status %d", code)
-	}
-	vfsTarget := winToVFS(s.fsys, s.cwd, outPath)
-	if err := s.fsys.WriteFile(vfsTarget, resp.Body, 0o644, false); err != nil {
-		return err
-	}
-	s.fsys.SetSourceURL(vfsTarget, rawURL)
-	return nil
-}
-
-func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var rawURL, outFile string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") || strings.HasPrefix(a, "/") {
-			continue
-		}
-		if rawURL == "" && (strings.HasPrefix(strings.ToLower(a), "http://") || strings.HasPrefix(strings.ToLower(a), "https://")) {
-			rawURL = a
-			continue
-		}
-		if rawURL != "" && outFile == "" {
-			outFile = a
-		}
-	}
-	if rawURL == "" {
-		wprint(stdout, "CertUtil: -URLCache command completed successfully.\r\n")
-		return 0
-	}
-	if outFile == "" {
-		outFile = path.Base(rawURL)
-	}
-	if err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft-CryptoAPI/"+s.env.flavor.VersionMajorMinor); err != nil {
-		wprintf(stderr, "CertUtil: -URLCache command FAILED: %v\r\n", err)
-		return 1
-	}
-	wprint(stdout, "****  Online  ****\r\nCertUtil: -URLCache command completed successfully.\r\n")
-	return 0
-}
-
-func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var rawURL, outFile string
-	remoteName := false
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "-o", "--output":
-			if i+1 < len(args) {
-				outFile = args[i+1]
-				i++
-			}
-		case "-O", "--remote-name":
-			remoteName = true
-		default:
-			if !strings.HasPrefix(args[i], "-") && rawURL == "" {
-				rawURL = args[i]
-			}
-		}
-	}
-	if rawURL == "" {
-		wprint(stderr, "curl: no URL specified!\r\n")
-		return 2
-	}
-	if outFile == "" && remoteName {
-		outFile = path.Base(rawURL)
-	}
-	curlUA := s.env.flavor.CurlUserAgent
-	if curlUA == "" {
-		curlUA = "curl/8.9.1"
-	}
-	if outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, curlUA); err != nil {
-			wprintf(stderr, "curl: (7) Failed to connect: %v\r\n", err)
-			return 7
-		}
-		return 0
-	}
-	if s.env.offline(rawURL) {
-		wprint(stderr, "curl: (7) Failed to connect\r\n")
-		return 7
-	}
-	resp, err := s.env.download(ctx, s.fsys, rawURL, curlUA)
-	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
-		wprintf(stderr, "curl: (7) %v\r\n", err)
-		return 7
-	}
-	if resp != nil {
-		_, _ = stdout.Write(resp.Body) //nolint:errcheck // best-effort
-	}
-	return 0
-}
-
-func (s *cmdSession) cmdBitsadmin(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	var rawURL, outFile string
-	for _, a := range args {
-		if strings.HasPrefix(strings.ToLower(a), "http://") || strings.HasPrefix(strings.ToLower(a), "https://") {
-			rawURL = a
-			continue
-		}
-		if rawURL != "" && !strings.HasPrefix(a, "/") && outFile == "" {
-			outFile = a
-		}
-	}
-	bitsUA := "Microsoft BITS/7.8"
-	bitsVer := "BITSADMIN version 3.0\r\n"
-	if s.env.flavor.UseXPApache {
-		bitsUA = "Microsoft BITS/6.6"
-		bitsVer = "BITSADMIN version 2.0\r\n"
-	}
-	if rawURL != "" && outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, bitsUA); err != nil {
-			wprintf(stderr, "BITSADMIN: Unable to complete transfer: %v\r\n", err)
-			return 1
-		}
-		wprint(stdout, "Transfer complete.\r\n")
-		return 0
-	}
-	wprint(stdout, bitsVer)
-	return 0
 }
 
 func (s *cmdSession) cmdStart(args []string, _ io.Writer) int {

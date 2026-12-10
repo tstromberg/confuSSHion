@@ -14,7 +14,6 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/canary"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
-	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
 var (
@@ -93,26 +92,11 @@ func decodeUTF16LEBase64(encoded string) (string, error) {
 	return string(utf16.Decode(u16)), nil
 }
 
-func (s *cmdSession) evalPowerShell(ctx context.Context, script string, stdout, stderr io.Writer, depth int) int {
-	if depth > 3 {
-		return 0
-	}
-	code := 0
-	for stmt := range strings.SplitSeq(script, ";") {
-		stmt = strings.TrimSpace(stmt)
-		if stmt == "" {
-			continue
-		}
-		code = s.evalPowerShellStmt(ctx, stmt, stdout, stderr, depth)
-	}
-	return code
-}
-
 func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout, stderr io.Writer, depth int) int {
 	// Handle .NET WebClient DownloadFile(url, dest) cradle.
 	if m := reDownloadFile.FindStringSubmatch(stmt); len(m) == 3 {
 		if err := s.downloadToVFS(ctx, m[1], m[2], s.psUserAgent()); err != nil {
-			wprintf(stderr, "Exception calling \"DownloadFile\": %v\r\n", err)
+			wprintf(stderr, "Exception calling \"DownloadFile\" with \"2\" argument(s): \"%v\"\r\n", err)
 			return 1
 		}
 		return 0
@@ -535,33 +519,6 @@ func (s *cmdSession) psGetVolume(args []string, stdout io.Writer) int {
 			"", "Recovery", "NTFS", "Fixed", "Healthy", "OK", "108.00 MB", "695 MB")
 	}
 	wprint(stdout, "\r\n")
-	return 0
-}
-
-func (s *cmdSession) psStartProcess(args []string) int {
-	var file string
-	for i := range args {
-		low := strings.ToLower(args[i])
-		if low == "-filepath" && i+1 < len(args) {
-			file = args[i+1]
-			break
-		}
-		if !strings.HasPrefix(low, "-") && file == "" {
-			file = args[i]
-		}
-	}
-	if file != "" {
-		name := file
-		if idx := strings.LastIndexAny(name, `\/`); idx >= 0 {
-			name = name[idx+1:]
-		}
-		shell.RegisterProc(s.fsys, shell.VirtualProc{
-			PPID: 5120,
-			User: s.fsys.User,
-			Cmd:  name,
-			Args: strings.Join(args, " "),
-		})
-	}
 	return 0
 }
 

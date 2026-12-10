@@ -228,13 +228,15 @@ func (f *Files) Synthetic(p, owner, group string, mode fs.FileMode, header []byt
 	if !f.parents(p) {
 		return
 	}
-	f.Nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: group, MTime: f.MTime, Source: padded(header), Size: size}
+	f.Nodes[p] = &vfs.Node{Mode: mode, Owner: owner, Group: group, MTime: f.MTime, Source: Padded(header), Size: size}
 }
 
-// padded reads as its bytes followed by zeros.
-type padded []byte
+// Padded reads as its bytes followed by zeros: the Source of a file whose
+// header is all that any command reads.
+type Padded []byte
 
-func (h padded) ReadAt(p []byte, off int64) (int, error) {
+// ReadAt implements io.ReaderAt.
+func (h Padded) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, fs.ErrInvalid
 	}
