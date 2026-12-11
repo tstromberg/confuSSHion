@@ -2,6 +2,7 @@ package raspios
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
+	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
@@ -215,6 +218,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.next.NodeCommand(), e.next.Node, e.next.NodeLink)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/sbin/httpd")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
+	reg(busyboxCommand(cmds), "/usr/bin/busybox", "/bin/busybox")
 	return cmds
 }
 

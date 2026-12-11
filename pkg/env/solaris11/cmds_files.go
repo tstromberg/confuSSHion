@@ -1617,12 +1617,21 @@ func describeNode(fsys *vfs.FS, abs string, node vfs.Node) string {
 		return "empty file"
 	default:
 	}
-	data, err := fsys.ReadFile(abs)
+	// A file held in memory is read in place; one read from its Source, such
+	// as a 291 MB synthesized jar, only as far as an ELF's headers need.
+	limit := int64(0)
+	if node.Data == nil && node.Source != nil {
+		limit = maxDescribeBytes
+	}
+	data, err := fsys.ReadFileLimit(abs, limit)
 	if err != nil {
 		return "data"
 	}
 	return describeBytes(data)
 }
+
+// maxDescribeBytes bounds what file reads of a file not held in memory.
+const maxDescribeBytes = 8 << 20
 
 func describeBytes(data []byte) string {
 	switch {

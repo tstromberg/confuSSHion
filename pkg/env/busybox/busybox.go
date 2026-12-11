@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -90,6 +91,8 @@ type Config struct {
 	TopDecimals bool // FEATURE_TOP_DECIMALS: top prints %VSZ and %CPU as N.N
 	UptimeUsers bool // FEATURE_UPTIME_UTMP_SUPPORT: uptime counts utmp users
 	Users       int  // logged-in users in utmp, for UptimeUsers
+	Installer   bool // FEATURE_INSTALLER: the help lists busybox --install
+	Blurb       bool // the help explains what a multi-call binary is, as 1.18+ does
 }
 
 // BaseCommands returns the standard BusyBox + shared Linux command map for cfg.
@@ -104,7 +107,9 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		}
 	}
 
-	for name, fn := range solaris11.PortableCommands() {
+	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands()) // BusyBox's od, hexdump and xxd print as GNU's do
+	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
 	}
 
@@ -255,7 +260,16 @@ func formatBanner(cfg *Config) string {
 	}
 	b.WriteString("\nUsage: busybox [function [arguments]...]\n")
 	b.WriteString("   or: busybox --list[-full]\n")
+	if cfg.Installer {
+		b.WriteString("   or: busybox --install [-s] [DIR]\n")
+	}
 	b.WriteString("   or: function [arguments]...\n\n")
+	if cfg.Blurb {
+		b.WriteString("\tBusyBox is a multi-call binary that combines many common Unix\n" +
+			"\tutilities into a single executable.  Most people will create a\n" +
+			"\tlink to busybox for each function they wish to use and BusyBox\n" +
+			"\twill act like whatever it was invoked as.\n\n")
+	}
 	b.WriteString("Currently defined functions:\n")
 	applets := slices.Clone(cfg.Applets)
 	slices.Sort(applets)

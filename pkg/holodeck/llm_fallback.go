@@ -102,12 +102,23 @@ func (h *Holodeck) handleUnknownProgramEnv(
 			}
 		}
 	}
-	if h.llm == nil || llmCalls.Load() >= maxSessionLLMCalls {
+	node, statErr := proc.Sh.FS.Stat(proc.Path)
+	isBaseBinary := statErr == nil && node.Data == nil
+	if !isBaseBinary && h.isDroppedBot(ctx, data) {
+		klog.Infof("session[%s] dropped bot path=%q args=%q answered locally: silent, in the background",
+			sessionID(sess), proc.Path, proc.Args)
+		shell.RegisterProc(proc.Sh.FS, shell.VirtualProc{
+			PPID: 1,
+			User: proc.Sh.FS.User,
+			Cmd:  path.Base(proc.Path),
+			Args: strings.Join(proc.Args, " "),
+		})
 		return 0
 	}
 
-	node, statErr := proc.Sh.FS.Stat(proc.Path)
-	isBaseBinary := statErr == nil && node.Data == nil
+	if h.llm == nil || llmCalls.Load() >= maxSessionLLMCalls {
+		return 0
+	}
 	pipedStdin := readPipedStdin(proc)
 
 	// Check stateless SQLite cache for stock OS binaries. Include a digest of
@@ -135,6 +146,18 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		}
 	}
 
+	// A command with a deadline keeps llmReserve of it for what follows this
+	// program: a slow reply must not cost the rest of the command its output.
+	reqTimeout := llmTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		reqTimeout = min(reqTimeout, time.Until(deadline)-llmReserve)
+		if reqTimeout < minLLMBudget {
+			klog.Warningf("session[%s] llm fallback skipped path=%q: %s left of the command's deadline",
+				sessionID(sess), proc.Path, time.Until(deadline).Round(time.Millisecond))
+			return 0
+		}
+	}
+
 	if sess != nil && !h.allowIPBudget(sess.RemoteIP) {
 		klog.Warningf("session[%s] llm daily IP budget exhausted for %s", sess.SID, sess.RemoteIP)
 		return 0
@@ -152,7 +175,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	klog.Infof("session[%s] llm request path=%q args=%q prompt_bytes=%d call=%d/%d\n--- system ---\n%s\n--- user ---\n%s",
 		sessionID(sess), proc.Path, proc.Args, promptBytes, callNum, maxSessionLLMCalls, systemPrompt, userPrompt)
 
-	reqCtx, cancel := context.WithTimeout(ctx, llmTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, reqTimeout)
 	defer cancel()
 	start := time.Now()
 	rawReply, err := h.llm.Generate(reqCtx, systemPrompt, userPrompt)

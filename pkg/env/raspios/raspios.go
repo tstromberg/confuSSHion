@@ -496,28 +496,30 @@ func (e *Env) populateBaseConfigs(nodes map[string]*vfs.Node, now time.Time, put
 }
 
 func populateDev(nodes map[string]*vfs.Node, now time.Time) {
+	// gpiomem and vcio take dynamic majors; these are ones a Pi assigns.
 	for _, dev := range []struct {
-		p    string
-		mode fs.FileMode
+		p            string
+		mode         fs.FileMode
+		major, minor int
 	}{
-		{"/dev/null", fs.ModeDevice | fs.ModeCharDevice | 0o666},
-		{"/dev/zero", fs.ModeDevice | fs.ModeCharDevice | 0o666},
-		{"/dev/random", fs.ModeDevice | fs.ModeCharDevice | 0o666},
-		{"/dev/urandom", fs.ModeDevice | fs.ModeCharDevice | 0o666},
-		{"/dev/tty", fs.ModeDevice | fs.ModeCharDevice | 0o666},
-		{"/dev/console", fs.ModeDevice | fs.ModeCharDevice | 0o600},
-		{"/dev/gpiomem", fs.ModeDevice | fs.ModeCharDevice | 0o660},
-		{"/dev/gpiomem0", fs.ModeDevice | fs.ModeCharDevice | 0o660},
-		{"/dev/i2c-1", fs.ModeDevice | fs.ModeCharDevice | 0o660},
-		{"/dev/spidev0.0", fs.ModeDevice | fs.ModeCharDevice | 0o660},
-		{"/dev/vcio", fs.ModeDevice | fs.ModeCharDevice | 0o660},
-		{"/dev/watchdog", fs.ModeDevice | fs.ModeCharDevice | 0o600},
-		{"/dev/mmcblk0", fs.ModeDevice | 0o660},
-		{"/dev/mmcblk0p1", fs.ModeDevice | 0o660},
-		{"/dev/mmcblk0p2", fs.ModeDevice | 0o660},
-		{"/dev/pts/0", fs.ModeDevice | fs.ModeCharDevice | 0o620},
+		{"/dev/null", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 3},
+		{"/dev/zero", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 5},
+		{"/dev/random", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 8},
+		{"/dev/urandom", fs.ModeDevice | fs.ModeCharDevice | 0o666, 1, 9},
+		{"/dev/tty", fs.ModeDevice | fs.ModeCharDevice | 0o666, 5, 0},
+		{"/dev/console", fs.ModeDevice | fs.ModeCharDevice | 0o600, 5, 1},
+		{"/dev/gpiomem", fs.ModeDevice | fs.ModeCharDevice | 0o660, 239, 0},
+		{"/dev/gpiomem0", fs.ModeDevice | fs.ModeCharDevice | 0o660, 238, 0},
+		{"/dev/i2c-1", fs.ModeDevice | fs.ModeCharDevice | 0o660, 89, 1},
+		{"/dev/spidev0.0", fs.ModeDevice | fs.ModeCharDevice | 0o660, 153, 0},
+		{"/dev/vcio", fs.ModeDevice | fs.ModeCharDevice | 0o660, 236, 0},
+		{"/dev/watchdog", fs.ModeDevice | fs.ModeCharDevice | 0o600, 10, 130},
+		{"/dev/mmcblk0", fs.ModeDevice | 0o660, 179, 0},
+		{"/dev/mmcblk0p1", fs.ModeDevice | 0o660, 179, 1},
+		{"/dev/mmcblk0p2", fs.ModeDevice | 0o660, 179, 2},
+		{"/dev/pts/0", fs.ModeDevice | fs.ModeCharDevice | 0o620, 136, 0},
 	} {
-		nodes[dev.p] = &vfs.Node{Mode: dev.mode, Owner: "root", Group: "root", MTime: now}
+		nodes[dev.p] = &vfs.Node{Mode: dev.mode, Owner: "root", Group: "root", MTime: now, Major: dev.major, Minor: dev.minor}
 	}
 }
 

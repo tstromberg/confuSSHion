@@ -3,6 +3,7 @@ package hurd
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}

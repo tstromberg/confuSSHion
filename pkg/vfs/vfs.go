@@ -438,6 +438,15 @@ func (f *FS) Real(p string) (string, error) {
 	return rp, err
 }
 
+// InBase reports whether p, with symbolic links resolved, names a file of
+// the base image rather than one that only the session's overlay holds.
+func (f *FS) InBase(p string) bool {
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	rp, _, err := f.walk(p, true)
+	return err == nil && f.Base.nodes[rp] != nil
+}
+
 // Access reports an error unless the user holds the permission want (4 read,
 // 2 write, 1 execute or search) on p.
 func (f *FS) Access(p string, want fs.FileMode) error {

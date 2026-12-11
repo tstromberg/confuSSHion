@@ -3,6 +3,7 @@ package astralinux
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -33,6 +34,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
+	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 535})
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}

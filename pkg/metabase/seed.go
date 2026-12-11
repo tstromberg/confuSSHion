@@ -51,7 +51,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	}
 	s.Dir(webapp.VFSPath(a.Dir), owner, group, 0o755)
 	s.Dir(webapp.VFSPath(a.join("plugins")), owner, group, 0o755)
-	s.Synthetic(webapp.VFSPath(a.Jar()), owner, group, 0o644, webapp.MagicJar, 291_843_617)
+	s.SyntheticZip(webapp.VFSPath(a.Jar()), owner, group, 0o644, jarBuilt, jarEntries, 291_843_617)
 	if a.servesHTTPS() {
 		s.Synthetic(webapp.VFSPath(a.join("keystore.jks")), owner, group, 0o600, magicJKS, 2_718)
 	}
@@ -200,4 +200,60 @@ func (a *App) seedService(files *webapp.Files) {
 		Exec: exec, Args: args, EnvFile: a.ConfigFile, LogFile: a.LogFile, Match: "metabase.jar",
 		Privileged: a.servesHTTPS(), Init: a.Init, Env: launchEnv,
 	}.Write(files)
+}
+
+// jarBuilt is when the v0.40.4 uberjar was built.
+var jarBuilt = time.Date(2021, 8, 17, 20, 35, 12, 0, time.UTC)
+
+// jarEntries is part of the v0.40.4 uberjar's listing: its manifest and
+// version, the entry point, and the H2 1.4.197 driver it bundles, which is
+// what intruders look for before trying H2's JDBC URL tricks.
+var jarEntries = []webapp.ZipEntry{
+	{Name: "META-INF/MANIFEST.MF", Data: []byte("Manifest-Version: 1.0\r\nCreated-By: Leiningen 2.9.6\r\n" +
+		"Built-By: circleci\r\nBuild-Jdk: 11.0.12\r\nMain-Class: metabase.core\r\n\r\n")},
+	{Name: "META-INF/", Size: 0},
+	{Name: "version.properties", Data: []byte("tag=" + Version + "\nhash=1ffbd25\nbranch=" + releaseBranch +
+		"\ndate=" + jarBuilt.Format("2006-01-02") + "\n")},
+	{Name: "metabase/", Size: 0},
+	{Name: "metabase/core.clj", Size: 7_214},
+	{Name: "metabase/core__init.class", Size: 21_906},
+	{Name: "metabase/core$_main.class", Size: 1_652},
+	{Name: "metabase/core$init_BANG_.class", Size: 4_377},
+	{Name: "metabase/server.clj", Size: 5_102},
+	{Name: "metabase/db/", Size: 0},
+	{Name: "metabase/db/spec.clj", Size: 4_861},
+	{Name: "metabase/driver/", Size: 0},
+	{Name: "metabase/driver/h2.clj", Size: 13_480},
+	{Name: "metabase/api/", Size: 0},
+	{Name: "metabase/api/geojson.clj", Size: 3_985},
+	{Name: "metabase/api/setup.clj", Size: 8_745},
+	{Name: "frontend_client/", Size: 0},
+	{Name: "frontend_client/index.html", Size: 2_117},
+	{Name: "frontend_client/app/dist/app-main.bundle.js", Size: 6_742_513},
+	{Name: "META-INF/services/java.sql.Driver", Data: []byte("org.h2.Driver\n")},
+	{Name: "META-INF/maven/com.h2database/h2/", Size: 0},
+	{
+		Name: "META-INF/maven/com.h2database/h2/pom.properties",
+		Data: []byte("#Created by Apache Maven 3.5.0\nversion=1.4.197\ngroupId=com.h2database\nartifactId=h2\n"),
+	},
+	{Name: "org/h2/", Size: 0},
+	{Name: "org/h2/Driver.class", Size: 3_904},
+	{Name: "org/h2/engine/", Size: 0},
+	{Name: "org/h2/engine/Constants.class", Size: 3_118},
+	{Name: "org/h2/engine/ConnectionInfo.class", Size: 13_602},
+	{Name: "org/h2/engine/Session.class", Size: 30_441},
+	{Name: "org/h2/jdbc/", Size: 0},
+	{Name: "org/h2/jdbc/JdbcConnection.class", Size: 47_215},
+	{Name: "org/h2/jdbc/JdbcStatement.class", Size: 20_908},
+	{Name: "org/h2/mvstore/", Size: 0},
+	{Name: "org/h2/mvstore/MVStore.class", Size: 52_870},
+	{Name: "org/h2/server/", Size: 0},
+	{Name: "org/h2/server/web/", Size: 0},
+	{Name: "org/h2/server/web/WebServer.class", Size: 25_330},
+	{Name: "org/h2/tools/", Size: 0},
+	{Name: "org/h2/tools/RunScript.class", Size: 9_870},
+	{Name: "org/h2/tools/Server.class", Size: 15_247},
+	{Name: "org/h2/util/", Size: 0},
+	{Name: "org/h2/util/JdbcUtils.class", Size: 12_011},
+	{Name: "org/h2/util/data.zip", Size: 110_384},
 }

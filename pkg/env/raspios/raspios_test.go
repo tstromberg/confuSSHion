@@ -147,6 +147,14 @@ func TestRealRaspiosBaseImage(t *testing.T) {
 		{"cat /etc/apt/sources.list.d/raspi.sources", "Suites: trixie"},
 		{"vcgencmd measure_temp", "temp=46.2'C"},
 		{"uname -r", "6.18.65+rpt-rpi-2712"},
+		// Commands an LLM answered before they were native.
+		{"head -c 4 /usr/bin/bash | od -An -tx1", " 7f 45 4c 46\n"},
+		{"head -c 4 /usr/bin/bash | od -c", "0000000 177   E   L   F\n0000004\n"},
+		{"head -c 4 /usr/bin/bash | hexdump -C", "00000000  7f 45 4c 46                                       |.ELF|\n"},
+		{"busybox", "BusyBox v1.37.0 (Debian 1:1.37.0-6+b9) multi-call binary.\nBusyBox is copyrighted"},
+		{"busybox echo hi", "hi\n"},
+		{"busybox uname -m", "aarch64\n"},
+		{"busybox --list | wc -l", "271\n"},
 	} {
 		out.Reset()
 		errBuf.Reset()
@@ -156,6 +164,12 @@ func TestRealRaspiosBaseImage(t *testing.T) {
 		if !strings.Contains(out.String(), tc.wantSub) {
 			t.Errorf("%q out=%q want %q", tc.cmd, out.String(), tc.wantSub)
 		}
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := sh.RunCommand(t.Context(), "busybox MIRAI"); rc != 127 || errBuf.String() != "MIRAI: applet not found\n" {
+		t.Errorf("busybox MIRAI rc=%d err=%q, want 127 and applet not found", rc, errBuf.String())
 	}
 
 	out.Reset()

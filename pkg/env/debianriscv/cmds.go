@@ -1,6 +1,8 @@
 package debianriscv
 
 import (
+	"maps"
+
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
@@ -25,6 +27,8 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Register portable POSIX commands at Debian's usrmerge paths.
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
+	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}

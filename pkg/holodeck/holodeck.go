@@ -46,6 +46,12 @@ const (
 	// llmTimeout bounds each LLM fallback request.
 	llmTimeout = 2 * time.Minute
 
+	// llmReserve is the part of a command's deadline, such as an HTTP
+	// command's, that an LLM fallback leaves for the rest of the command,
+	// and minLLMBudget the least time worth asking the LLM for.
+	llmReserve   = 5 * time.Second
+	minLLMBudget = 3 * time.Second
+
 	// maxSessionLLMCalls caps LLM fallback calls per session.
 	maxSessionLLMCalls = 30
 

@@ -1,7 +1,11 @@
 package iis
 
 import (
+	_ "embed"
 	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"path"
@@ -18,6 +22,7 @@ const (
 
 	maxNemesIISPayloadBytes = 32 << 10
 	maxNemesIISHeaders      = 16
+	maxNemesIISHeaderBytes  = 16 << 10
 )
 
 var (
@@ -56,6 +61,13 @@ var (
 	)
 	reRequestLookup = regexp.MustCompile(`(?i)(?:httpcontext\.current\.)?request(?:\.(querystring|form|headers|item|params))?\s*\(\s*([^)]+?)\s*\)`)
 	reArithExpr     = regexp.MustCompile(`^\s*(-?\d+)\s*([+\-*])\s*(-?\d+)\s*$`)
+	reVBInteger     = regexp.MustCompile(`(?i)^(?:(\d+)|&h([0-9a-f]+)|&o([0-7]+))$`)
+	reChr           = regexp.MustCompile(`(?i)^(?:microsoft\.visualbasic\.(?:strings\.)?)?chrw?\s*\(\s*(.+?)\s*\)$`)
+	reGetEnv        = regexp.MustCompile(`(?i)^(?:system\.)?environment\.getenvironmentvariable\s*\(\s*(.+?)\s*\)$`)
+	reReadAllText   = regexp.MustCompile(`(?i)^(?:system\.)?(?:io\.)?file\.readalltext\s*\(\s*(.+?)\s*\)$`)
+	reLogicalDrives = regexp.MustCompile(`(?i)^(?:system\.)?(?:io\.directory|directory|environment)\.getlogicaldrives\s*\(\s*\)$`)
+	reVBJoin        = regexp.MustCompile(`(?i)^(?:microsoft\.visualbasic\.(?:strings\.)?)?join\s*\((.+)\)$`)
+	reStringJoin    = regexp.MustCompile(`(?i)^(?:system\.)?string\.join\s*\((.+)\)$`)
 )
 
 var unicodeReplacer = strings.NewReplacer(
@@ -81,6 +93,18 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 	webapp.RecordScript(r, "nemesiis.vb", []byte(normalized))
 
 	sim := a.simulateNemesIIS(r, body, normalized, run)
+	if sim.failure != "" {
+		// An unhandled exception: ASP.NET discards what the page set and,
+		// to a remote client, shows only that there was one.
+		if run != nil {
+			webapp.RecordSubmission(r, run, nemesiisMethod, a.User, "CVE-2026-142748: "+sim.failure)
+		}
+		return webapp.Response{
+			Status: http.StatusInternalServerError,
+			Body:   []byte(runtimeErrorPage),
+			Header: a.baseHeaders("text/html; charset=utf-8", true),
+		}, true
+	}
 
 	headers := a.baseHeaders("text/html; charset=utf-8", true)
 	for k, v := range sim.headers {
@@ -118,6 +142,12 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 		Header: headers,
 	}, true
 }
+
+// runtimeErrorPage is the page ASP.NET 4.x sends a remote client for an
+// unhandled exception when web.config sets no customErrors mode.
+//
+//go:embed pages/runtime_error.html
+var runtimeErrorPage string
 
 // NemesIISPayload returns the VB code a NemesIIS (CVE-2026-142748) request
 // carries in its path, normalized, when r is one. Servers that cannot run
@@ -261,14 +291,17 @@ type nemesiisSim struct {
 	unresolved map[string]bool // variables assigned a value evalExpr could not compute
 	machine    string          // Environment.MachineName
 	user       string          // Environment.UserName: the app pool identity
-	misses     int             // expressions evalExpr could not compute
-	needLLM    bool            // the response depends on one of them
+	failure    string          // the exception the page threw, which ends it
+	docRoot    string          // HttpRuntime.AppDomainAppPath, without its trailing \
 	body       strings.Builder
 	psiFile    string
 	psiArgs    string
 	ranCmd     string
 	lastOutput string
 	writes     []string
+	misses     int  // expressions evalExpr could not compute
+	needLLM    bool // the response body depends on one of them
+	nothing    bool // the last expression evaluated to Nothing
 	hasWrite   bool
 }
 
@@ -299,6 +332,7 @@ func (a *App) simulateNemesIIS(r *http.Request, body []byte, src string, run web
 		unresolved: make(map[string]bool),
 		machine:    strings.ToUpper(a.Hostname),
 		user:       a.User,
+		docRoot:    a.DocRoot,
 	}
 
 	execCmd := func(cmd string) string {
@@ -321,8 +355,14 @@ func (a *App) simulateNemesIIS(r *http.Request, body []byte, src string, run web
 			if stmt == "" || strings.HasPrefix(stmt, "#") || strings.HasPrefix(stmt, "'") {
 				continue
 			}
+			if sim.failure != "" {
+				return sim
+			}
 			a.evalVBStatement(r, body, stmt, sim, execCmd)
 		}
+	}
+	if sim.failure != "" {
+		return sim
 	}
 
 	// Flush pending ProcessStartInfo if Start() was called without arguments.
@@ -338,27 +378,13 @@ func (a *App) simulateNemesIIS(r *http.Request, body []byte, src string, run web
 func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *nemesiisSim, execCmd func(string) string) {
 	// 1. Response header assignment: r.Headers("X-Marker") = "hackedhacked"
 	if m := reHeaderBracket.FindStringSubmatch(stmt); len(m) == 3 {
-		if len(sim.headers) < maxNemesIISHeaders {
-			defer sim.dependsOn(sim.misses)
-			k := sim.evalExpr(r, body, m[1], execCmd)
-			v := sim.evalExpr(r, body, m[2], execCmd)
-			if k != "" {
-				sim.headers[k] = v
-			}
-		}
+		sim.setHeader(r, body, m[1], m[2], execCmd)
 		return
 	}
 
 	// 2. Response.AddHeader("K", "V") / AppendHeader / Headers.Add
 	if m := reHeaderCall.FindStringSubmatch(stmt); len(m) == 3 {
-		if len(sim.headers) < maxNemesIISHeaders {
-			defer sim.dependsOn(sim.misses)
-			k := sim.evalExpr(r, body, m[1], execCmd)
-			v := sim.evalExpr(r, body, m[2], execCmd)
-			if k != "" {
-				sim.headers[k] = v
-			}
-		}
+		sim.setHeader(r, body, m[1], m[2], execCmd)
 		return
 	}
 
@@ -450,6 +476,86 @@ func (a *App) evalVBStatement(r *http.Request, body []byte, stmt string, sim *ne
 	}
 }
 
+// evalCall evaluates the framework calls recon payloads make, reporting
+// whether expr was one of them.
+func (s *nemesiisSim) evalCall(r *http.Request, body []byte, expr string, execCmd func(string) string) (string, bool) {
+	// Chr(47) or ChrW(&H2F): one character.
+	if m := reChr.FindStringSubmatch(expr); len(m) == 2 {
+		if n, ok := vbInteger(s.evalExpr(r, body, m[1], execCmd)); ok && n <= 0x10ffff {
+			return fmt.Sprintf("%c", n), true
+		}
+	}
+
+	// Environment.GetEnvironmentVariable("X"): w3wp.exe's environment, where
+	// a variable it lacks is Nothing.
+	if m := reGetEnv.FindStringSubmatch(expr); len(m) == 2 {
+		name := s.evalExpr(r, body, m[1], execCmd)
+		for k, v := range w3wpEnvironment(s.machine, s.user) {
+			if strings.EqualFold(k, name) {
+				return v, true
+			}
+		}
+		s.nothing = true
+		return "", true
+	}
+
+	// File.ReadAllText(path) reads the persona's file as the app pool
+	// identity; one it cannot read throws, which ends the page.
+	if m := reReadAllText.FindStringSubmatch(expr); len(m) == 2 {
+		file := strings.ReplaceAll(s.evalPath(r, body, m[1], s.docRoot, execCmd), "/", `\`)
+		data, err, ok := webapp.ReadFile(r, s.user, webapp.VFSPath(file))
+		switch {
+		case !ok:
+			s.misses++
+			return "", true
+		case err != nil:
+			s.failure = fileException(file, err)
+			return "", true
+		default:
+			return string(data), true
+		}
+	}
+
+	// Join(array, sep) and String.Join(sep, array).
+	if m := reVBJoin.FindStringSubmatch(expr); len(m) == 2 {
+		if args := splitTopLevel(m[1], ','); len(args) == 2 {
+			if items, ok := vbArray(args[0]); ok {
+				return strings.Join(items, s.evalExpr(r, body, args[1], execCmd)), true
+			}
+		}
+	}
+	if m := reStringJoin.FindStringSubmatch(expr); len(m) == 2 {
+		if args := splitTopLevel(m[1], ','); len(args) == 2 {
+			if items, ok := vbArray(args[1]); ok {
+				return strings.Join(items, s.evalExpr(r, body, args[0], execCmd)), true
+			}
+		}
+	}
+	if _, ok := vbArray(expr); ok {
+		return "System.String[]", true
+	}
+	return "", false
+}
+
+// setHeader evaluates a header assignment. The LLM writes only the body, so a
+// header it cannot compute is left as the evaluator found it; one set to
+// Nothing is removed, as ASP.NET does.
+func (s *nemesiisSim) setHeader(r *http.Request, body []byte, keyExpr, valExpr string, execCmd func(string) string) {
+	if len(s.headers) >= maxNemesIISHeaders {
+		return
+	}
+	k := s.evalExpr(r, body, keyExpr, execCmd)
+	s.nothing = false
+	v := s.evalExpr(r, body, valExpr, execCmd)
+	switch {
+	case k == "":
+	case v == "" && s.nothing:
+		delete(s.headers, k)
+	default:
+		s.headers[k] = v
+	}
+}
+
 func (s *nemesiisSim) evalPath(r *http.Request, body []byte, expr, docRoot string, execCmd func(string) string) string {
 	expr = strings.TrimSpace(expr)
 	if m := reServerMapPath.FindStringSubmatch(expr); len(m) == 2 {
@@ -466,6 +572,10 @@ func (s *nemesiisSim) evalExpr(r *http.Request, body []byte, expr string, execCm
 	if expr == "" {
 		return ""
 	}
+	// An integer literal, before & is taken for concatenation: &H2F is hex.
+	if n, ok := vbInteger(expr); ok {
+		return strconv.FormatInt(n, 10)
+	}
 	// Handle simple VB.NET string concatenation with '&' outside quotes/parens.
 	if parts := splitTopLevel(expr, '&'); len(parts) > 1 {
 		var b strings.Builder
@@ -478,6 +588,13 @@ func (s *nemesiisSim) evalExpr(r *http.Request, body []byte, expr string, execCm
 	// Quoted string literal.
 	if lit, ok := unquoteVBString(expr); ok {
 		return lit
+	}
+	if len(expr) > len(".trim()") && strings.EqualFold(expr[len(expr)-len(".trim()"):], ".trim()") {
+		return strings.TrimSpace(s.evalExpr(r, body, expr[:len(expr)-len(".trim()")], execCmd))
+	}
+
+	if v, ok := s.evalCall(r, body, expr, execCmd); ok {
+		return v
 	}
 
 	// Convert.ToBase64String(Encoding.UTF8.GetBytes(...))
@@ -578,6 +695,13 @@ func (s *nemesiisSim) dependsOn(before int) {
 // environment resolves the System.Environment properties recon payloads
 // write, as w3wp.exe running as the app pool identity sees them.
 func (s *nemesiisSim) environment(low string) (string, bool) {
+	switch strings.TrimSuffix(strings.TrimPrefix(low, "system.web."), ".tostring()") {
+	case "httpruntime.appdomainapppath", "httpcontext.current.request.physicalapplicationpath",
+		"request.physicalapplicationpath", "appdomain.currentdomain.basedirectory", "system.appdomain.currentdomain.basedirectory":
+		return s.docRoot + `\`, true
+	case "httpruntime.appdomainappvirtualpath", "httpcontext.current.request.applicationpath", "request.applicationpath":
+		return "/", true
+	}
 	prop, ok := strings.CutPrefix(strings.TrimPrefix(low, "system."), "environment.")
 	if !ok {
 		return "", false
@@ -598,6 +722,75 @@ func (s *nemesiisSim) environment(low string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// vbArray evaluates the string arrays recon payloads join.
+func vbArray(expr string) ([]string, bool) {
+	if reLogicalDrives.MatchString(strings.TrimSpace(expr)) {
+		return []string{`C:\`}, true
+	}
+	return nil, false
+}
+
+// vbInteger parses a VB integer literal: 47, &H2F or &O57.
+func vbInteger(s string) (int64, bool) {
+	m := reVBInteger.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, false
+	}
+	var n int64
+	var err error
+	switch {
+	case m[1] != "":
+		n, err = strconv.ParseInt(m[1], 10, 64)
+	case m[2] != "":
+		n, err = strconv.ParseInt(m[2], 16, 64)
+	default:
+		n, err = strconv.ParseInt(m[3], 8, 64)
+	}
+	return n, err == nil
+}
+
+// w3wpEnvironment is the environment of w3wp.exe for app pool user, whose
+// profile IIS does not load.
+func w3wpEnvironment(machine, user string) map[string]string {
+	return map[string]string{
+		"ALLUSERSPROFILE":      `C:\ProgramData`,
+		"APPDATA":              `C:\Windows\system32\config\systemprofile\AppData\Roaming`,
+		"APP_POOL_CONFIG":      `C:\inetpub\temp\apppools\` + user + `\` + user + ".config",
+		"APP_POOL_ID":          user,
+		"CommonProgramFiles":   `C:\Program Files\Common Files`,
+		"COMPUTERNAME":         machine,
+		"ComSpec":              `C:\Windows\system32\cmd.exe`,
+		"LOCALAPPDATA":         `C:\Windows\system32\config\systemprofile\AppData\Local`,
+		"NUMBER_OF_PROCESSORS": "16",
+		"OS":                   "Windows_NT",
+		"Path": `C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;` +
+			`C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\`,
+		"PATHEXT":                ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC",
+		"PROCESSOR_ARCHITECTURE": "AMD64",
+		"ProgramData":            `C:\ProgramData`,
+		"ProgramFiles":           `C:\Program Files`,
+		"ProgramFiles(x86)":      `C:\Program Files (x86)`,
+		"PUBLIC":                 `C:\Users\Public`,
+		"SystemDrive":            "C:",
+		"SystemRoot":             `C:\Windows`,
+		"TEMP":                   `C:\Windows\TEMP`,
+		"TMP":                    `C:\Windows\TEMP`,
+		"USERDOMAIN":             "WORKGROUP",
+		"USERNAME":               machine + "$",
+		"USERPROFILE":            `C:\Windows\system32\config\systemprofile`,
+		"windir":                 `C:\Windows`,
+	}
+}
+
+// fileException is the message of the exception File.ReadAllText throws for
+// file, as the page's error would carry it.
+func fileException(file string, err error) string {
+	if errors.Is(err, fs.ErrNotExist) {
+		return "System.IO.FileNotFoundException: Could not find file '" + file + "'."
+	}
+	return "System.UnauthorizedAccessException: Access to the path '" + file + "' is denied."
 }
 
 func combineWinCmd(file, args string) string {
@@ -826,11 +1019,16 @@ func sanitizeHeaderName(s string) string {
 }
 
 func sanitizeHeaderValue(s string) string {
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.TrimSpace(s)
-	if len(s) > 1024 {
-		s = s[:1024]
+	// ASP.NET's header checking (enableHeaderChecking, on by default)
+	// percent-encodes control characters other than tab, so a multi-line
+	// value arrives as one line with %0d%0a where its line breaks were.
+	var b strings.Builder
+	for i := 0; i < len(s) && b.Len() < maxNemesIISHeaderBytes; i++ {
+		if c := s[i]; c < 0x20 && c != '\t' || c == 0x7f {
+			fmt.Fprintf(&b, "%%%02x", c)
+		} else {
+			b.WriteByte(c)
+		}
 	}
-	return s
+	return b.String()
 }

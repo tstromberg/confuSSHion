@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -583,6 +585,7 @@ func cmdUnzip(_ context.Context, proc *shell.Proc) int {
 	toStdout := false
 	destDir := proc.Sh.Dir
 	var archive string
+	var members []string // patterns choosing what to list or extract
 	for i := 1; i < len(proc.Args); i++ {
 		arg := proc.Args[i]
 		switch {
@@ -605,18 +608,19 @@ func cmdUnzip(_ context.Context, proc *shell.Proc) int {
 		case archive == "":
 			archive = arg
 		default:
+			members = append(members, arg)
 		}
 	}
+	chosen := zipMembers(members)
 	if archive == "" {
 		proc.Errorf("UnZip 6.00 of 20 April 2009\nUsage: unzip [-lpoq] file.zip [-d exdir]")
 		return 1
 	}
-	raw, err := proc.Sh.FS.ReadFile(proc.Abs(archive))
-	if err != nil {
+	zr, err := openZip(proc.Sh.FS, proc.Abs(archive))
+	if errors.Is(err, errNoArchive) {
 		proc.Errorf("unzip:  cannot find or open %s, %s.zip or %s.ZIP.", archive, archive, archive)
 		return 9
 	}
-	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		proc.Errorf("unzip:  End-of-central-directory signature not found.")
 		return 9
@@ -625,19 +629,16 @@ func cmdUnzip(_ context.Context, proc *shell.Proc) int {
 		proc.Printf("Archive:  %s\n", archive)
 	}
 	if listOnly {
-		proc.Printf("  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
-		var total uint64
-		for _, f := range zr.File {
-			total += f.UncompressedSize64
-			proc.Printf("%9d  %s   %s\n", f.UncompressedSize64, f.Modified.UTC().Format("2006-01-02 15:04"), f.Name)
-		}
-		proc.Printf("---------                     -------\n%9d                     %d files\n", total, len(zr.File))
+		listZip(proc, zr, chosen)
 		return 0
 	}
 
 	var totalExtracted int64
 	extractedCount := 0
 	for _, f := range zr.File {
+		if !chosen(f.Name) {
+			continue
+		}
 		if extractedCount >= vfs.MaxNodes {
 			proc.Errorf("unzip: maximum file count exceeded")
 			return 1
@@ -692,6 +693,70 @@ func cmdUnzip(_ context.Context, proc *shell.Proc) int {
 		}
 	}
 	return 0
+}
+
+var errNoArchive = errors.New("cannot open archive")
+
+// zipMembers reports whether unzip's member operands choose a name. As in
+// Info-ZIP, a wildcard matches across directories: META-INF/* is all of it.
+func zipMembers(members []string) func(string) bool {
+	patterns := make([]*regexp.Regexp, 0, len(members))
+	for _, m := range members {
+		if re := globToRegex(m, false); re != nil {
+			patterns = append(patterns, re)
+		}
+	}
+	return func(name string) bool {
+		if len(members) == 0 {
+			return true
+		}
+		for _, re := range patterns {
+			if re.MatchString(name) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// listZip prints unzip -l's listing of the chosen members.
+func listZip(proc *shell.Proc, zr *zip.Reader, chosen func(string) bool) {
+	proc.Printf("  Length      Date    Time    Name\n---------  ---------- -----   ----\n")
+	var total uint64
+	count := 0
+	for _, f := range zr.File {
+		if !chosen(f.Name) {
+			continue
+		}
+		count++
+		total += f.UncompressedSize64
+		proc.Printf("%9d  %s   %s\n", f.UncompressedSize64, f.Modified.UTC().Format("2006-01-02 15:04"), f.Name)
+	}
+	proc.Printf("---------                     -------\n%9d                     %d files\n", total, count)
+}
+
+// openZip opens the archive at p. A large file a persona synthesized, such as
+// a jar, is read in place, since only its central directory is needed to
+// list it; anything else must fit within vfs.MaxBytes.
+func openZip(fsys *vfs.FS, p string) (*zip.Reader, error) {
+	st, err := fsys.Stat(p)
+	if err != nil || st.Mode.IsDir() {
+		return nil, errNoArchive
+	}
+	if _, err := fsys.ReadFileLimit(p, 1); err != nil { // the read permission check
+		return nil, errNoArchive
+	}
+	if st.Source != nil && st.Data == nil {
+		return zip.NewReader(io.NewSectionReader(st.Source, 0, st.Size), st.Size)
+	}
+	raw, err := fsys.ReadFileLimit(p, vfs.MaxBytes+1)
+	if err != nil {
+		return nil, errNoArchive
+	}
+	if len(raw) > vfs.MaxBytes {
+		return nil, zip.ErrFormat
+	}
+	return zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 }
 
 func cmdScanpci(_ context.Context, p *shell.Proc) int {

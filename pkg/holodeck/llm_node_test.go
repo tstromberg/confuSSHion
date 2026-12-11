@@ -275,3 +275,24 @@ return JSON.stringify({ status: "IMPLANTED_OK", targets: state.total });`
 		t.Errorf("large targets arrays produced different cache keys: %s != %s", keyA, keyB)
 	}
 }
+
+// TestJSPollKeyFollowsGlobalAge checks a status poll is simulated afresh as
+// the global it reads ages, so a scan's progress does not freeze at the first
+// answer (4,101 polls on 2026-12-11 all got done:118 of 254), while a script
+// that assigns the global keeps one key.
+func TestJSPollKeyFollowsGlobalAge(t *testing.T) {
+	poll := `const s=globalThis._sw;return JSON.stringify({status:s.aborted?"ABORTED":"RUNNING",done:s.done,total:s.total});`
+	implant := `globalThis._sw={total:254,done:0};return JSON.stringify({status:"IMPLANTED_OK"});`
+	at := func(code string, age time.Duration) string {
+		return jsCacheKey("windows11", "win32", "SYSTEM", `C:\app`, code, []jsActiveGlobal{{name: "_sw", age: age}})
+	}
+	if at(poll, 1*time.Second) != at(poll, 9*time.Second) {
+		t.Error("polls within one step have different keys")
+	}
+	if at(poll, 2*time.Second) == at(poll, 12*time.Second) {
+		t.Error("polls 10s apart share a key")
+	}
+	if at(implant, 2*time.Second) != at(implant, 4*time.Minute) {
+		t.Error("an implant's key changes with the age of the global it replaces")
+	}
+}

@@ -3,6 +3,7 @@ package nixos
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -37,7 +38,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
-	h := e.host()
+	host := e.host()
 	mem := unixcmd.Memory{
 		TotalKB:        memTotalKB,
 		FreeKB:         40366480,
@@ -51,6 +52,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
+	portable["file"] = unixcmd.File(unixcmd.FileConfig{
+		Release: 546,
+		Magic:   "/nix/store/7ch8fr2fnwqaapa1k2c9pzm0d5n5i9w4-file-5.46/share/misc/magic",
+		Loader:  "/nix/store/0bxwvycymkb9jxjgn5n4aq0w5gic42cn-glibc-2.42/lib/ld-linux-x86-64.so.2",
+	})
 	for name, fn := range portable {
 		regSw(fn, name)
 	}
@@ -72,16 +79,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(solaris11.CmdGNUFgrep, "fgrep")
 
 	// Coreutils / procps-ng 4.0.6 / util-linux / pciutils / dmidecode.
-	regSw(unixcmd.Uname(h), "uname")
-	regSw(unixcmd.Hostname(h), "hostname")
-	regSw(unixcmd.Arch(h), "arch")
+	regSw(unixcmd.Uname(host), "uname")
+	regSw(unixcmd.Hostname(host), "hostname")
+	regSw(unixcmd.Arch(host), "arch")
 	regSw(unixcmd.Nproc(cpuThreads), "nproc")
-	regSw(unixcmd.Uptime(h), "uptime")
-	regSw(unixcmd.W(h), "w")
-	regSw(unixcmd.Who(h), "who")
+	regSw(unixcmd.Uptime(host), "uptime")
+	regSw(unixcmd.W(host), "w")
+	regSw(unixcmd.Who(host), "who")
 	regSw(unixcmd.ID(e.LookupPersonaUser, ""), "id")
-	regSw(unixcmd.Free(h, mem), "free")
-	regSw(unixcmd.Vmstat(h, mem), "vmstat")
+	regSw(unixcmd.Free(host, mem), "free")
+	regSw(unixcmd.Vmstat(host, mem), "vmstat")
 	regSw(unixcmd.Lscpu(lscpuLines), "lscpu")
 	regSw(unixcmd.Lspci(pciDevices), "lspci")
 	regSw(unixcmd.Dmidecode(unixcmd.DMI{
@@ -111,8 +118,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(unixcmd.Dmesg(dmesgLines), "dmesg")
 
 	// Process monitors.
-	regSw(unixcmd.PS(h, mem, e.procList), "ps")
-	regSw(unixcmd.Top(h, mem, e.procList), "top")
+	regSw(unixcmd.PS(host, mem, e.procList), "ps")
+	regSw(unixcmd.Top(host, mem, e.procList), "top")
 	regSw(solaris11.NewPgrepCommand(e.procList), "pgrep", "pkill", "killall", "pidof")
 	regSw(solaris11.CmdLastlog, "lastlog")
 

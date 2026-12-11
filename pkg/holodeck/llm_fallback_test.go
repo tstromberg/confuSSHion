@@ -2,6 +2,7 @@ package holodeck
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"io/fs"
@@ -373,5 +374,53 @@ func TestLLMFallbackCacheKeysOnPipedStdin(t *testing.T) {
 	}
 	if calls.Load() != 2 {
 		t.Errorf("LLM HTTP calls = %d, want 2 (distinct stdins miss, repeat stdin hits)", calls.Load())
+	}
+}
+
+// TestLLMFallbackLeavesCommandDeadline checks that a fallback inside a command
+// with a deadline, such as an HTTP command, leaves llmReserve of it to the
+// rest of the command, and skips the LLM when too little remains.
+func TestLLMFallbackLeavesCommandDeadline(t *testing.T) {
+	solEnv, err := solaris11.New(map[string]*vfs.Node{
+		"/":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr":             {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "sys", Size: 512},
+		"/usr/bin/netstat": {Mode: 0o555, Owner: "root", Group: "bin", Size: 40, Source: bytes.NewReader([]byte("\x00usage: netstat -s -P tcp\x00"))},
+	}, solaris11.Config{Hostname: "t4-gw01", IPv4: "10.42.8.14"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	var gotDeadline time.Time
+	llmClient := &llm.Client{URL: "http://llm.test/v1", Model: "test-model", HTTP: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			gotDeadline, _ = r.Context().Deadline()
+			return mockLLMResponse(t, `{"stdout":"ok\n","exit":0}`), nil
+		}),
+	}}
+	h := New(Config{Solaris: solEnv, LLM: llmClient})
+	fsys := &vfs.FS{Base: solEnv.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	run := func(left time.Duration) (string, time.Time) {
+		ctx, cancel := context.WithTimeout(t.Context(), left)
+		defer cancel()
+		var stdout bytes.Buffer
+		proc := &shell.Proc{Sh: shell.New(fsys, 100, "/", nil), Path: "/usr/bin/netstat", Args: []string{"netstat", "-an"}, Stdout: &stdout, Stderr: io.Discard}
+		var sessCalls atomic.Int32
+		h.handleUnknownProgram(ctx, nil, proc, &sessCalls)
+		deadline, _ := ctx.Deadline()
+		return stdout.String(), deadline
+	}
+
+	out, deadline := run(30 * time.Second)
+	if out != "ok\n" || calls.Load() != 1 {
+		t.Fatalf("with 30s left: stdout = %q after %d calls, want the LLM's reply", out, calls.Load())
+	}
+	if left := deadline.Sub(gotDeadline); left < llmReserve-time.Second {
+		t.Errorf("LLM request deadline leaves %s of the command, want about %s", left, llmReserve)
+	}
+
+	if out, _ := run(llmReserve + minLLMBudget - time.Second); out != "" || calls.Load() != 1 {
+		t.Errorf("with too little left: stdout = %q after %d calls, want no LLM call", out, calls.Load())
 	}
 }

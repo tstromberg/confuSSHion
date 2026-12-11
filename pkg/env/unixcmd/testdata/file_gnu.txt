@@ -1,0 +1,104 @@
+a.jar:                 Zip archive data, made by v2.0 UNIX, extract using at least v2.0, last modified Dec 11 2026 11:23:26, uncompressed size 25, method=deflate
+ascii-nonl.txt:        ASCII text, with no line terminators
+ascii.txt:             ASCII text
+ash.sh:                Neil Brown's ash script, ASCII text executable
+a.zip:                 Zip archive data, made by v2.0 UNIX, extract using at least v2.0, last modified Dec 11 2026 11:23:26, uncompressed size 120, method=deflate
+bash.sh:               Bourne-Again shell script, ASCII text executable
+c.c:                   C source, ASCII text
+cert.pem:              PEM certificate
+crlf.txt:              ASCII text, with CRLF line terminators
+cr.txt:                ASCII text, with CR line terminators
+db.sqlite:             SQLite 3.x database, last written using SQLite version 3054001, file counter 1, database pages 2, cookie 0x1, schema 4, UTF-8, version-valid-for 1
+doc.pdf:               PDF document, version 1.4
+elf-aarch64-pie:       ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=108fc018fc6988b8db607ec968df63b46e50b9d2, for GNU/Linux 3.7.0, stripped
+elf-aarch64-static:    ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
+elf-armhf-pie:         ELF 32-bit LSB pie executable, ARM, EABI5 version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-armhf.so.3, BuildID[sha1]=3445fc96fe34eb4b4998818606bfc767dad8d66d, for GNU/Linux 3.2.0, stripped
+elf-arm-nosections:    ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked, no section header
+elf-arm-oabi:          ELF 32-bit LSB executable, ARM, version 1 (SYSV), statically linked, stripped
+elf-arm-static:        ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked, stripped
+elf-arm-static-symtab: ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), statically linked, not stripped
+elf-exec-dyn:          ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=c57baf3eec293870a37a737e0cbf2df7722071cd, for GNU/Linux 3.2.0, stripped
+elf-go:                ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=abc/def/ghi/jkl, with debug_info, not stripped
+elf-go-stripped:       ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=abc/def/ghi/jkl, stripped
+elf-i386-dyn:          ELF 32-bit LSB executable, Intel i386, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux.so.2, BuildID[sha1]=ac66939b0e3b8f0f8d937b1ed37cbc18b6991cd8, for GNU/Linux 2.6.18, stripped
+elf-i386-static:       ELF 32-bit LSB executable, Intel i386, version 1 (SYSV), statically linked, stripped
+elf-loongarch-pie:     ELF 64-bit LSB pie executable, LoongArch, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-loongarch-lp64d.so.1, BuildID[sha1]=ae6413323354402e48024808e393f0fa4023efbd, for GNU/Linux 5.19.0, stripped
+elf-m68k-static:       ELF 32-bit MSB executable, Motorola m68k, 68020, version 1 (SYSV), statically linked, stripped
+elf-mips32r2:          ELF 32-bit MSB executable, MIPS, MIPS32 rel2 version 1 (SYSV), statically linked, stripped
+elf-mipsel-static:     ELF 32-bit LSB executable, MIPS, MIPS-I version 1 (SYSV), statically linked, stripped
+elf-mips-static:       ELF 32-bit MSB executable, MIPS, MIPS-I version 1 (SYSV), statically linked, stripped
+elf-musl:              ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-musl-x86_64.so.1, BuildID[sha1]=4a5143494d6289867aa9c03658bbdf5f6bb0ef8f, stripped
+elf-nosections:        ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header
+elf-pie:               ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=b1b9bfbbf348846552afb5db2321ba20aef287bb, for GNU/Linux 3.2.0, stripped
+elf-pie-debug:         ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=4fc1722c866ba2c400169e25885b1f2260e8d8a9, for GNU/Linux 3.2.0, with debug_info, not stripped
+elf-pie-symtab:        ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=4fc1722c866ba2c400169e25885b1f2260e8d8a9, for GNU/Linux 3.2.0, not stripped
+elf-ppc64le:           ELF 64-bit LSB pie executable, 64-bit PowerPC or cisco 7500, OpenPOWER ELF V2 ABI, version 1 (SYSV), dynamically linked, interpreter /lib64/ld64.so.2, BuildID[sha1]=fc4aa5e9d6afd1d8309bed374f6670f25becfa02, for GNU/Linux 3.10.0, stripped
+elf-ppc-static:        ELF 32-bit MSB executable, PowerPC or cisco 4500, version 1 (SYSV), statically linked, stripped
+elf-rel:               ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
+elf-riscv-pie:         ELF 64-bit LSB pie executable, UCB RISC-V, RVC, double-float ABI, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-riscv64-lp64d.so.1, BuildID[sha1]=01a940b0baaac20f1ec61a419c398b3fea377808, for GNU/Linux 4.15.0, stripped
+elf-s390x:             ELF 64-bit MSB pie executable, IBM S/390, version 1 (SYSV), dynamically linked, interpreter /lib/ld64.so.1, stripped
+elf-sh4-static:        ELF 32-bit LSB executable, Renesas SH, version 1 (SYSV), statically linked, stripped
+elf-shoff-past-eof:    ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, missing section headers at 4384
+elf-so:                ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dynamically linked, BuildID[sha1]=ec6ed04544d07f2c089adbe7dc3ce4e8b4358ee3, stripped
+elf-so-glibc:          ELF 64-bit LSB shared object, x86-64, version 1 (GNU/Linux), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=c57baf3eec293870a37a737e0cbf2df7722071cd, for GNU/Linux 3.2.0, stripped
+elf-sparc-static:      ELF 32-bit MSB executable, SPARC, version 1 (SYSV), statically linked, stripped
+elf-static:            ELF 64-bit LSB executable, x86-64, version 1 (GNU/Linux), statically linked, BuildID[sha1]=ec6ed04544d07f2c089adbe7dc3ce4e8b4358ee3, for GNU/Linux 3.2.0, stripped
+elf-static-pie:        ELF 64-bit LSB pie executable, x86-64, version 1 (GNU/Linux), static-pie linked, BuildID[sha1]=f8afba721f2f39905dd0cb857ea474720e0605e9, for GNU/Linux 3.2.0, stripped
+elf-static-sysv:       ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped
+elf-upx:               ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, no section header
+empty:                 empty
+envbash.sh:            Bourne-Again shell script, ASCII text executable
+gnu.tar:               POSIX tar archive (GNU)
+hello.bz2:             bzip2 compressed data, block size = 900k
+hello.txt.gz:          gzip compressed data, was "hello.txt", last modified: Thu Dec 11 12:00:00 2025, original size modulo 2^32 120
+hello.xz:              XZ compressed data, checksum CRC64
+html.html:             HTML document, ASCII text
+id_ed25519.pub:        OpenSSH ED25519 public key
+id_rsa.pub:            OpenSSH RSA public key
+img.gif:               GIF image data, version 89a, 1 x 1
+img.jpg:               JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16
+img.png:               PNG image data, 1 x 1, 8-bit/color RGBA, non-interlaced
+json.json:             JSON text data
+latin1.txt:            ISO-8859 text
+long.txt:              ASCII text, with very long lines (400)
+node.js:               Node.js script executable, ASCII text
+noname.gz:             gzip compressed data, original size modulo 2^32 120
+noshebang.sh:          ASCII text
+one-nl:                very short file (no magic)
+openssh.key:           OpenSSH private key
+pad-bmp:               data
+pad-elf:               ELF 64-bit LSB no file type, no machine, invalid version (SYSV)
+pad-gzip:              gzip compressed data, from Unix, original size modulo 2^32 0
+pad-h2:                ASCII text
+pad-jar:               Zip archive data, at least v2.0 to extract, compression method=deflate
+pad-jks:               Java KeyStore
+pad-msi:               Composite Document File V2 Document, Cannot read section info
+pad-pdf:               PDF document, version 1.4
+pad-pe:                MS-DOS executable, MZ for MS-DOS
+pad-png:               PNG image data, 0 x 0, 0-bit grayscale, non-interlaced
+pad-sqlite:            data
+pad-zip:               Zip archive data, at least v2.0 to extract, compression method=deflate
+passwd:                ASCII text
+pem-priv.key:          OpenSSH private key (no password)
+pem-rsa.key:           PEM RSA private key
+perl.pl:               Perl script text executable
+php.php:               PHP script, ASCII text
+py3.py:                Python script, ASCII text executable
+py.py:                 Python script, ASCII text executable
+random.bin:            data
+sh-644.sh:             POSIX shell script, ASCII text executable
+sh.sh:                 POSIX shell script, ASCII text executable
+stub-aarch64:          ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV)
+stub-arm-exec:         ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV), no program header, no section header
+stub-i386-exec:        ELF 32-bit LSB executable, Intel i386, version 1 (SYSV), no program header, no section header
+stub-loongarch:        ELF 64-bit LSB pie executable, LoongArch, version 1 (SYSV)
+stub-mips-exec:        ELF 32-bit MSB executable, MIPS, MIPS32 rel2 version 1 (SYSV), no program header, no section header
+stub-riscv:            ELF 64-bit LSB pie executable, UCB RISC-V, RVC, double-float ABI, version 1 (SYSV)
+stub-x86_64:           ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV)
+stub-x86_64-big:       ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), no program header, no section header
+ustar.tar:             POSIX tar archive
+ustar.tar.gz:          gzip compressed data, original size modulo 2^32 10240
+utf8-bom.txt:          Unicode text, UTF-8 (with BOM) text
+utf8.txt:              Unicode text, UTF-8 text
+xml.xml:               XML 1.0 document, ASCII text
+zeros.bin:             data

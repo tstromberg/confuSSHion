@@ -3,6 +3,7 @@ package debianamd64
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -27,7 +28,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = fn
 		}
 	}
-	h := e.host()
+	host := e.host()
 	mem := unixcmd.Memory{
 		TotalKB:        memTotalKB,
 		FreeKB:         40141028,
@@ -42,6 +43,8 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Shared portable POSIX/GNU commands.
 	portable := solaris11.PortableCommands()
+	maps.Copy(portable, unixcmd.DumpCommands())
+	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name)
 	}
@@ -60,16 +63,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep")
 
 	// Shared Linux coreutils / procps-ng 4.0.7 / util-linux / pciutils / dmidecode.
-	reg(unixcmd.Uname(h), "/usr/bin/uname")
-	reg(unixcmd.Hostname(h), "/usr/bin/hostname")
-	reg(unixcmd.Arch(h), "/usr/bin/arch")
+	reg(unixcmd.Uname(host), "/usr/bin/uname")
+	reg(unixcmd.Hostname(host), "/usr/bin/hostname")
+	reg(unixcmd.Arch(host), "/usr/bin/arch")
 	reg(unixcmd.Nproc(cpuThreads), "/usr/bin/nproc")
-	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
-	reg(unixcmd.W(h), "/usr/bin/w")
-	reg(unixcmd.Who(h), "/usr/bin/who")
+	reg(unixcmd.Uptime(host), "/usr/bin/uptime")
+	reg(unixcmd.W(host), "/usr/bin/w")
+	reg(unixcmd.Who(host), "/usr/bin/who")
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id")
-	reg(unixcmd.Free(h, mem), "/usr/bin/free")
-	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat")
+	reg(unixcmd.Free(host, mem), "/usr/bin/free")
+	reg(unixcmd.Vmstat(host, mem), "/usr/bin/vmstat")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{
@@ -100,8 +103,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Dmesg(dmesgLines), "/usr/bin/dmesg")
 
 	// Shared Linux process table (ps, top, pgrep, pkill, killall, pidof).
-	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps")
-	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top")
+	reg(unixcmd.PS(host, mem, e.procList), "/usr/bin/ps")
+	reg(unixcmd.Top(host, mem, e.procList), "/usr/bin/top")
 	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 

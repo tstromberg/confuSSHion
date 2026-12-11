@@ -1,0 +1,46 @@
+== plain
+a.txt:       ASCII text
+dir:         setgid, directory
+sticky:      sticky, directory
+link:        symbolic link to a.txt
+broken:      broken symbolic link to missing
+up:          broken symbolic link to ../nowhere/x
+empty:       empty
+suid.sh:     setuid POSIX shell script, ASCII text executable
+fifo:        fifo (named pipe)
+/dev/null:   character special (1/3)
+nonexistent: cannot open `nonexistent' (No such file or directory)
+== -b
+ASCII text
+setgid, directory
+== -L
+link:   ASCII text
+broken: cannot open `broken' (No such file or directory)
+== -N
+a.txt: ASCII text
+dir: setgid, directory
+== -F
+a.txt => ASCII text
+== stdin
+/dev/stdin: ASCII text
+== noarg
+Usage: file [-bcCdEhikLlNnprsSvzZ0] [--apple] [--extension] [--mime-encoding]
+            [--mime-type] [-e <testname>] [-F <separator>]  [-f <namefile>]
+            [-m <magicfiles>] [-P <parameter=value>] [--exclude-quiet]
+            <file> ...
+       file -C [-m <magicfiles>]
+       file [--help]
+rc=1
+== rc missing
+rc=0
+== version
+file-5.48
+== badopt
+file: invalid option -- 'Q'
+Usage: file [-bcCdEhikLlNnprsSvzZ0] [--apple] [--extension] [--mime-encoding]
+            [--mime-type] [-e <testname>] [-F <separator>]  [-f <namefile>]
+            [-m <magicfiles>] [-P <parameter=value>] [--exclude-quiet]
+            <file> ...
+       file -C [-m <magicfiles>]
+       file [--help]
+rc=1

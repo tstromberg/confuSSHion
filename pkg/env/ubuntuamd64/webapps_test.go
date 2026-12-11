@@ -55,6 +55,13 @@ func TestUbuntuWebApps(t *testing.T) {
 		{"node -v", "v22.21.1"},
 		{"/opt/kestra/kestra --version", "1.3.18"},
 		{"apache2 -v", "Server version: Apache/2.4.58 (Ubuntu)"},
+		// The listing an intruder took on 2026-12-11 looking for the bundled
+		// H2, which unzip refused while file called the jar a ZIP archive.
+		{`unzip -l /opt/metabase/metabase.jar 2>/dev/null | grep -i "org/h2" | head -20`, "org/h2/Driver.class\n"},
+		{"unzip -l /opt/metabase/metabase.jar", "2021-08-17 20:35   version.properties\n"},
+		{"unzip -p /opt/metabase/metabase.jar META-INF/maven/com.h2database/h2/pom.properties", "version=1.4.197\n"},
+		{"cd /tmp && unzip -o /opt/metabase/metabase.jar 'META-INF/*' && cat /tmp/META-INF/maven/com.h2database/h2/pom.properties", "artifactId=h2\n"},
+		{"file /opt/metabase/metabase.jar", "metabase.jar: Java archive data (JAR)\n"},
 	} {
 		if code, got, stderr := exec(tt.cmd); code != 0 || !strings.Contains(got, tt.want) {
 			t.Errorf("%s = %d %.200q %q, want %q", tt.cmd, code, got, stderr, tt.want)
