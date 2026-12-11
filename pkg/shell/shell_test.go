@@ -1014,6 +1014,8 @@ func TestCshDialect(t *testing.T) {
 		{"set y = (a b); echo $y", "a b\n", ""},
 		{"x=5", "", "x=5: Command not found.\n"},
 		{"echo $nosuch", "", "nosuch: Undefined variable.\n"},
+		{`echo 'a'"'"'$nosuch'"'"'b'`, "a'$nosuch'b\n", ""},
+		{`echo "'"$nosuch`, "", "nosuch: Undefined variable.\n"},
 		{"cd /nonexist", "", "/nonexist: No such file or directory.\n"},
 		{"cd /etc/motd", "", "/etc/motd: Not a directory.\n"},
 		{"cd a b", "", "cd: Too many arguments.\n"},

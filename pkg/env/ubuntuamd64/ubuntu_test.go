@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -261,7 +262,7 @@ func TestUbuntuTopWAndDf(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("top -b -n 1 => code=%d stderr=%q", code, stderr)
 	}
-	if !strings.Contains(stdout, " R   0.0 ") {
+	if !regexp.MustCompile(`(?m) R +[0-9.]+ +[0-9.]+ +[0-9:.]+ top$`).MatchString(stdout) {
 		t.Errorf("top -b -n 1 should mark top process as state R:\n%s", stdout)
 	}
 

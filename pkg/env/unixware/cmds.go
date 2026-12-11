@@ -2,8 +2,10 @@ package unixware
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -396,15 +398,51 @@ func (e *Env) cmdRtpm(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// cmdTop is the unixtop 3.5 build in /usr/local/bin, as its display.c and
+// machine/m_svr5.c print a batch display: the last pid leads, system
+// processes are hidden, and rows sort by state before CPU share.
 func cmdTop(_ context.Context, p *shell.Proc) int {
-	p.Printf("load averages:  0.08,  0.06,  0.04    %s\n", time.Now().UTC().Format("15:04:05"))
-	p.Printf("14 processes: 13 sleeping, 1 on cpu\n")
-	p.Printf("CPU states:  2.0%% user,  3.0%% kernel,  1.0%% iowait, 94.0%% idle\n")
-	p.Printf("Memory: 2048M real, 1379M free, 368M swap in use, 1680M swap free\n\n")
-	p.Printf("   PID USERNAME THR PRI NICE  SIZE   RES STATE   TIME    CPU COMMAND\n")
-	p.Printf("   248 root       1  59    0 4216K 2140K sleep   0:14  0.10%% sshd\n")
-	p.Printf("   164 root       1  59    0 8640K 4120K sleep   0:42  0.05%% vxconfigd\n")
-	p.Printf(" %5d %-8s   1  59    0 2480K 1420K cpu     0:00  0.08%% top\n", p.Sh.PID, p.Sh.FS.User)
+	def := -1
+	if !p.Terminal() {
+		def = unixcmd.NominalTopN
+	}
+	topn := unixcmd.TopCount(p.Args[1:], "dsoU", def)
+	vprocs := shell.ListProcs(p.Sh.FS)
+	type proc struct {
+		user, cmd      string
+		pid, size, res int
+		cpu            time.Duration
+		pct            float64
+	}
+	procs := []proc{
+		{"root", "init", 1, 1120, 540, 8 * time.Second, 0},
+		{"root", "vxconfigd", 164, 8640, 4120, 42 * time.Second, 0.05},
+		{"root", "syslogd", 192, 1840, 920, 5 * time.Second, 0},
+		{"root", "rpcbind", 204, 1620, 810, 3 * time.Second, 0},
+		{"root", "inetd", 218, 1480, 740, 2 * time.Second, 0},
+		{"root", "cron", 231, 1340, 680, 6 * time.Second, 0},
+		{"root", "sshd", 248, 4216, 2140, 14 * time.Second, 0.10},
+	}
+	for _, vp := range vprocs {
+		procs = append(procs, proc{vp.User, path.Base(vp.Cmd), vp.PID, 2048, 1024, 0, 0})
+	}
+	procs = append(procs, proc{p.Sh.FS.User, "ksh", p.Sh.PID, 2240, 1280, 0, 0})
+	// sched, pageout, fsflush, and kmdaemon count but are not shown.
+	total := len(procs) + 5
+	p.Printf("last pid: %5d;  load averages:  0.08,  0.06,  0.04    %s\n", p.PID, time.Now().UTC().Format("15:04:05"))
+	p.Printf("%d processes:%s1 on cpu, %d sleeping\n", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)), total-1)
+	p.Printf("CPU states: 94.0%% idle,  2.0%% user,  3.0%% kernel,  1.0%% wait\n")
+	p.Printf("Memory: 2048M phys, 669M used, 1379M free, 368M swapUsed, 1680M swapFree\n\n")
+	p.Printf("  PID USERNAME PRI  THR  SIZE   RES STATE   TIME      CPU  COMMAND\n")
+	rows := make([]unixcmd.TopRow, 0, len(procs)+1)
+	for _, r := range procs {
+		rows = append(rows, unixcmd.TopRow{Key: r.pct, Line: fmt.Sprintf("%5d %-8.8s %3d %4d %5s %5s %-5s %6s %8.4f%% %.16s",
+			r.pid, r.user, 59, 1, unixcmd.FormatK(r.size), unixcmd.FormatK(r.res), "sleep", unixcmd.FormatTopTime(r.cpu), r.pct, r.cmd)})
+	}
+	// The default "state" order puts processes on a CPU first.
+	rows = append(rows, unixcmd.TopRow{Key: 1000, Line: fmt.Sprintf("%5d %-8.8s %3d %4d %5s %5s %-5s %6s %8.4f%% %.16s",
+		p.PID, p.Sh.FS.User, 59, 1, "2480K", "1420K", "oncpu", unixcmd.FormatTopTime(0), 0.08, "top")})
+	unixcmd.PrintTopRows(p, rows, topn)
 	return 0
 }
 

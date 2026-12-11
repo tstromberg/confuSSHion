@@ -2,6 +2,7 @@ package netbsdvax
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -352,24 +353,33 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh", 2120, 1180)...)
 }
 
+// cmdTop is NetBSD 10's top(1) in batch mode, as unixtop 3.8's display.c
+// and m_netbsd.c print it. The swap line's "/" separators are itoa(-1).
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	rows := e.procList(p)
-	dur := max(time.Since(e.BootTime), time.Minute)
-	days := int(dur / (24 * time.Hour))
-	hours := int((dur % (24 * time.Hour)) / time.Hour)
-	mins := int((dur % time.Hour) / time.Minute)
-	secs := int((dur % time.Minute) / time.Second)
-	p.Printf("load averages:  0.12,  0.08,  0.05;               up %d+%02d:%02d:%02d        %s\n",
-		days, hours, mins, secs, time.Now().UTC().Format("15:04:05"))
-	p.Printf("%d processes: 1 runnable, %d sleeping\n", len(rows), len(rows)-1)
-	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 34M Free\n")
-	p.Printf("Swap: 89M Total, 89M Free\n\n")
-	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE      TIME   WCPU    CPU COMMAND\n")
+	topn := unixcmd.TopCount(p.Args[1:], "dmpsoU", -1)
+	h := e.host()
+	head := fmt.Sprintf("load averages: %5.2f, %5.2f, %5.2f;", h.Load[0], h.Load[1], h.Load[2])
+	// unixtop rounds uptime to the minute by adding 30 seconds.
+	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
+	p.Printf("%-71s%s\n", head, h.Now().Format("15:04:05"))
+	p.Printf("%d processes: %d sleeping, 1 on CPU\n", len(rows), len(rows)-1)
+	p.Printf("CPU states:  0.0%% user,  0.0%% nice,  0.3%% system,  0.0%% interrupt, 99.7%% idle\n")
+	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 2412K Exec, 9816K File, 34M Free\n")
+	p.Printf("Swap: 89M Total, 89M Free / Pools: 3108K Used / Network: 1K In, 1K Out\n\n")
+	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE       TIME   WCPU    CPU COMMAND\n")
+	var lines []unixcmd.TopRow
 	for i := range rows {
 		r := &rows[i]
-		p.Printf("%5d %-8s  85    0 %5dK %4dK wait       0:00  0.00%%  0.00%% %s\n",
-			r.PID, r.User, r.VSZKB, r.RSSKB, r.Cmd)
+		pri, state, pct := 85, "wait", 0.0
+		if r.PID == p.PID {
+			pri, state, pct = 43, "CPU", 0.05
+		}
+		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-8.8s %3d %4d%7s %5s %-9.9s%7s %5.2f%% %5.2f%% %s",
+			r.PID, r.User, pri, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB), state,
+			unixcmd.FormatTopTime(r.CPU), pct, pct, r.Cmd)})
 	}
+	unixcmd.PrintTopRows(p, lines, topn)
 	return 0
 }
 

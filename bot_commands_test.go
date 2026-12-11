@@ -909,7 +909,7 @@ func assertPlatformOptionalCmds(t *testing.T, ts testShell, name string, exp *pl
 	if exp.hasTop {
 		wantTop := "load average"
 		if name == "haiku" {
-			wantTop = "Total CPU:"
+			wantTop = "THREAD NAME" // src/bin/top.cpp's thread table header
 		}
 		if name == "debian-riscv" {
 			// procps-ng top needs a terminal unless run in batch mode, which

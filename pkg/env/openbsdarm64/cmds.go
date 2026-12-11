@@ -553,7 +553,17 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "ksh", "-ksh (ksh)", 1240, 2120)...)
 }
 
+// cmdTop is OpenBSD's top(1) in batch mode, as its display.c and machine.c
+// print it: uptime closes the process line, each CPU has its own states line
+// up to eight CPUs, and the busiest processes come first.
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+	combine := e.Cores > 8
+	for _, a := range p.Args[1:] {
+		if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, '1') {
+			combine = true
+		}
+	}
+	topn := unixcmd.TopCount(p.Args[1:], "dgopsTU", -1)
 	vprocs := shell.ListProcs(p.Sh.FS)
 	daemons := e.webDaemons()
 	total := 23 + len(daemons) + len(vprocs)
@@ -563,33 +573,48 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		rss += d.RSSKB
 	}
 	act := 214 + rss/1024
+	up := max(int(time.Since(e.BootTime)/time.Second), 0)
 	p.Printf("load averages:  0.05,  0.07,  0.04    %s.%s %s\n",
 		e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
-	p.Printf("%d processes: %d idle, 1 on processor\n", total, total-1)
-	p.Printf("CPU states:  0.2%% user,  0.0%% nice,  0.3%% sys,  0.0%% spin,  0.0%% intr, 99.5%% idle\n")
+	p.Printf("%d processes: %d idle, 1 on processor  up %d days %02d:%02d:%02d\n",
+		total, total-1, up/86400, up%86400/3600, up%3600/60, up%60)
+	const states = " 0.2% user,  0.0% nice,  0.3% sys,  0.0% spin,  0.0% intr, 99.5% idle"
+	if combine {
+		p.Printf("%-3d CPUs: %s\n", e.Cores, states)
+	} else {
+		width := len(strconv.Itoa(e.Cores))
+		for cpu := range e.Cores {
+			p.Printf("CPU%0*d states: %s\n", width, cpu, states)
+		}
+	}
 	p.Printf("Memory: Real: %dM/%dM act/tot Free: %dM Cache: 612M Swap: 0K/1024M\n\n", act, act+120, max(e.MemoryMB-act-120-612, 64))
 	p.Printf("  PID USERNAME PRI NICE  SIZE   RES STATE     WAIT      TIME    CPU COMMAND\n")
-	p.Printf("    1 root      10    0  912K  724K idle      wait      0:01  0.00%% init\n")
-	p.Printf("  214 _syslogd   2    0 1420K 2180K idle      kqread    0:03  0.00%% syslogd\n")
-	p.Printf("  268 _pflogd    4    0  880K 1120K sleep/0   bpf       0:02  0.00%% pflogd\n")
-	p.Printf("  388 _ntp       2    0 1180K 1940K sleep/0   poll      0:08  0.00%% ntpd\n")
-	p.Printf("  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00%% sshd\n")
+	rows := []unixcmd.TopRow{
+		{Line: "    1 root      10    0  912K  724K idle      wait      0:01  0.00% init"},
+		{Line: "  214 _syslogd   2    0 1420K 2180K idle      kqread    0:03  0.00% syslogd"},
+		{Line: "  268 _pflogd    4    0  880K 1120K sleep/0   bpf       0:02  0.00% pflogd"},
+		{Line: "  388 _ntp       2    0 1180K 1940K sleep/0   poll      0:08  0.00% ntpd"},
+		{Line: "  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00% sshd"},
+	}
 	for i := range daemons {
 		d := &daemons[i]
 		wait := map[string]string{"java": "fsleep", "node": "kqread", "redis-server": "kqread"}[d.Comm]
 		if wait == "" {
 			wait = "select"
 		}
-		p.Printf("%5d %-8s   2    0 %5s %5s sleep/1   %-7s %3d:%02d  0.%02d%% %s\n", d.PID, d.User, topSize(d.VSZKB), topSize(d.RSSKB),
-			wait, int(d.CPU.Minutes()), int(d.CPU.Seconds())%60, d.PID%40, d.Comm)
+		pct := float64(d.PID%40) / 100
+		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-8s   2    0 %5s %5s sleep/1   %-7s %3d:%02d  %4.2f%% %s",
+			d.PID, d.User, topSize(d.VSZKB), topSize(d.RSSKB), wait, int(d.CPU.Minutes()), int(d.CPU.Seconds())%60, pct, d.Comm)})
 	}
-	p.Printf("  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00%% cron\n")
+	rows = append(rows, unixcmd.TopRow{Line: "  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00% cron"})
 	for _, vp := range vprocs {
-		p.Printf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s\n",
-			vp.PID, vp.User, path.Base(vp.Cmd))
+		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s",
+			vp.PID, vp.User, path.Base(vp.Cmd))})
 	}
-	p.Printf("%5d %-8s  18    0 1240K 2120K idle      sigsusp   0:00  0.00%% ksh\n", p.Sh.PID, p.Sh.FS.User)
-	p.Printf("%5d %-8s  28    0 1560K 2480K onproc/0  -         0:00  0.05%% top\n", p.PID, p.Sh.FS.User)
+	rows = append(rows,
+		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-8s  18    0 1240K 2120K idle      sigsusp   0:00  0.00%% ksh", p.Sh.PID, p.Sh.FS.User)},
+		unixcmd.TopRow{Key: 0.05, Line: fmt.Sprintf("%5d %-8s  28    0 1560K 2480K onproc/0  -         0:00  0.05%% top", p.PID, p.Sh.FS.User)})
+	unixcmd.PrintTopRows(p, rows, topn)
 	return 0
 }
 

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -354,6 +355,7 @@ const (
 	awkTermFNR
 	awkTermVar
 	awkTermBinOp
+	awkTermLength // length or length(term); left is nil for $0
 )
 
 type awkTerm struct {
@@ -438,6 +440,8 @@ func (e awkExpr) isPureNumber(st *awkRecord) (float64, bool) {
 		return float64(len(st.fields)), true
 	case awkTermBinOp:
 		return e.terms[0].evalBinOp(st), true
+	case awkTermLength:
+		return float64(e.terms[0].length(st)), true
 	default:
 		return 0, false
 	}
@@ -487,9 +491,19 @@ func (t awkTerm) evalString(st *awkRecord) string {
 		return st.fields[idx-1]
 	case awkTermVar:
 		return st.vars[t.strVal]
+	case awkTermLength:
+		return strconv.Itoa(t.length(st))
 	default:
 		return ""
 	}
+}
+
+// length counts characters, as POSIX awk does, in its argument or in $0.
+func (t awkTerm) length(st *awkRecord) int {
+	if t.left == nil {
+		return utf8.RuneCountInString(st.getField(0))
+	}
+	return utf8.RuneCountInString(t.left.evalString(st))
 }
 
 type awkPred interface {
@@ -1246,6 +1260,20 @@ func parseAwkIdent(s string, pos int) (term awkTerm, next int, ok bool) {
 		return awkTerm{kind: awkTermFNR}, end, true
 	case "NF":
 		return awkTerm{kind: awkTermNF}, end, true
+	case "length":
+		// POSIX lets length stand alone for length($0); one term may be
+		// passed in parentheses.
+		if end == len(s) || s[end] != '(' {
+			return awkTerm{kind: awkTermLength}, end, true
+		}
+		if end+1 < len(s) && s[end+1] == ')' {
+			return awkTerm{kind: awkTermLength}, end + 2, true
+		}
+		arg, next, ok := parseAwkTerm(s, end+1)
+		if !ok || next >= len(s) || s[next] != ')' {
+			return awkTerm{}, 0, false
+		}
+		return awkTerm{kind: awkTermLength, left: &awkExpr{terms: []awkTerm{arg}}}, next + 1, true
 	default:
 		if end < len(s) && s[end] == '(' {
 			return awkTerm{}, 0, false

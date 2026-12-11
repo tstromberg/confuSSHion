@@ -521,8 +521,8 @@ func Top(cfg *Config) shell.Command {
 				if m.TotalKB > 0 {
 					tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
 				}
-				p.Printf("%5d %5d %-8.8s %-3s  %5d %3d.%d   0 %3d.0 %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, tenths/10, tenths%10, r.CPU, r.Args)
+				p.Printf("%5d %5d %-8.8s %-3s  %s %3d.%d   0 %3d.0 %s\n",
+					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), tenths/10, tenths%10, r.CPU, r.Args)
 				continue
 			}
 			memPct := 1
@@ -530,15 +530,36 @@ func Top(cfg *Config) shell.Command {
 				memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
 			}
 			if cfg.TopShowCPUColumn {
-				p.Printf("%5d %5d %-8s %-4s %5d %3d%%   0 %3d%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.CPU, r.Args)
+				p.Printf("%5d %5d %-8s %-4s %s %3d%%   0 %3d%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
 			} else {
-				p.Printf("%5d %5d %-8s %-4s %5d %3d%% %3d%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, r.VSZ, memPct, r.CPU, r.Args)
+				p.Printf("%5d %5d %-8s %-4s %s %3d%% %3d%% %s\n",
+					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
 			}
 		}
 		return 0
 	}
+}
+
+// topVSZ is top's VSZ column, BusyBox's smart_ulltoa5 with the " mgtpezy"
+// scale: kilobytes up to 99999, then five characters scaled by 1024, such
+// as "1388m" or "92.1m".
+func topVSZ(kb int) string {
+	if kb <= 99999 {
+		return fmt.Sprintf("%5d", kb)
+	}
+	v, idx := kb*10, 0
+	for {
+		v /= 1024
+		idx++
+		if v < 100000 {
+			break
+		}
+	}
+	if u := v / 10; u < 100 {
+		return fmt.Sprintf("%2d.%d%c", u, v%10, " mgtpezy"[idx])
+	}
+	return fmt.Sprintf("%4d%c", v/10, " mgtpezy"[idx])
 }
 
 // PgrepPkill returns BusyBox pgrep, pkill, killall, and pidof.

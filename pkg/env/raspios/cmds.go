@@ -278,11 +278,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			VSZKB: 12480, RSSKB: 4120, Cmd: vp.Cmd, Args: vp.Args,
 		})
 	}
-	procs = append(procs, unixcmd.Proc{
-		PID: p.Sh.PID, PPID: 712, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss", Start: p.Sh.Login,
-		VSZKB: 9840, RSSKB: 4820, Cmd: "bash", Args: "-bash",
-	})
-	return procs
+	return append(procs, unixcmd.SessionProcs(p, 712, "sshd-session", 9840, 4820, 7210, 3180)...)
 }
 
 func cmdHostid(_ context.Context, p *shell.Proc) int {

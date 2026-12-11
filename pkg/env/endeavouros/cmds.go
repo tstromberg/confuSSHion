@@ -286,11 +286,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			Cmd: vp.Cmd, Args: vp.Args, VSZKB: 42180, RSSKB: 14210, Start: time.Now().UTC(),
 		})
 	}
-	procs = append(procs, unixcmd.Proc{
-		PID: p.Sh.PID, PPID: 912, User: p.Sh.FS.User, TTY: unixcmd.SessionTTY(p), Stat: "Ss",
-		Cmd: "bash", Args: "-bash", VSZKB: 12840, RSSKB: 5120, Start: time.Now().UTC(),
-	})
-	return procs
+	return append(procs, unixcmd.SessionProcs(p, 912, "sshd-session", 12840, 5120, 7210, 3180)...)
 }
 
 var lscpuLines = []string{

@@ -166,7 +166,7 @@ func TestAllPOSIXPersonasProcessMonitorsAndLoginIdentity(t *testing.T) {
 		},
 		{
 			name: "haiku", p: mustNew(haiku.New(nil, haiku.Config{})), wantUser: "deploy",
-			wantPsAFE: "Team", wantPsAux: "Team", topCmd: "top", wantTop: "Total CPU:", checkWho: true,
+			wantPsAFE: "Team", wantPsAux: "Team", topCmd: "top -n 1", wantTop: "THREAD NAME", checkWho: true,
 		},
 		{
 			name: "nixos", p: mustNew(nixos.New(nil, nixos.Config{})), wantUser: "deploy",

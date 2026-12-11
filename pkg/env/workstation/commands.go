@@ -72,7 +72,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	for p := range e.Profile.Native {
 		cmds[p] = e.command
 	}
+	if e.Profile.Name == "irix" {
+		cmds["/usr/sbin/top"] = e.irixTop
+	}
 	if e.Profile.Name == "macos" {
+		cmds["/usr/bin/top"] = e.macTop
 		cmds["/sbin/md5"] = solaris11.CmdBSDChecksum
 		cmds["/usr/bin/base64"] = portable["base64"]
 		cmds["/usr/bin/curl"] = solaris11.NewCurlCommand(solaris11.TransferConfig{
@@ -422,6 +426,9 @@ func (e *Env) ps(ctx context.Context, p *shell.Proc) int {
 		all = all || strings.ContainsAny(a, "aAe")
 		bsd = bsd || strings.Contains(a, "u")
 		full = full || strings.Contains(a, "f")
+	}
+	if e.Profile.Name == "irix" && !bsd {
+		return e.irixPS(p, all, full)
 	}
 	tty := e.host().TTY
 	rows := append([]Process(nil), e.Profile.Processes...)

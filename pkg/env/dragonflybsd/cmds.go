@@ -611,33 +611,34 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, sh, login, 9120, 3420)...)
 }
 
+// cmdTop is DragonFly 6.4's top(1) in batch mode, as its display.c and
+// m_dragonfly.c print it: kern.lastpid leads the first line, and USERNAME
+// is as wide as the longest login name, at least eight.
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	rows := e.procList(p)
-	up := int(time.Since(e.BootTime) / time.Second)
-	p.Printf("load averages:  0.11,  0.09,  0.08;               up %d+%02d:%02d:%02d        %s\n",
-		up/86400, up%86400/3600, up%3600/60, up%60, time.Now().UTC().Format("15:04:05"))
+	topn := unixcmd.TopCount(p.Args[1:], "dmosU", -1)
+	h := e.host()
+	head := fmt.Sprintf("%-27s %5.2f, %5.2f, %5.2f;", fmt.Sprintf("last pid: %5d;  load avg:", p.PID), h.Load[0], h.Load[1], h.Load[2])
+	// unixtop rounds uptime to the minute by adding 30 seconds.
+	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
+	p.Printf("%-71s%s\n", head, h.Now().Format("15:04:05"))
 	p.Printf("%d processes: 1 running, %d sleeping\n", len(rows), len(rows)-1)
 	p.Printf("CPU states:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
-	p.Printf("Memory: 2410M Active, 14G Inact, 6120M Wired, 1064M Cache, 8924M Free\n")
+	p.Printf("Memory: 2410M Active, 14G Inact, 6120M Wired, 1064M Cache, 412M Buf, 8924M Free\n")
 	p.Printf("Swap: 8192M Total, 2816K Used, 8189M Free\n\n")
-	p.Printf("  PID USERNAME   NICE  SIZE    RES STATE    C   TIME   CTIME    CPU COMMAND\n")
+	p.Printf("   PID USERNAME NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND\n")
+	var lines []unixcmd.TopRow
 	for _, r := range rows { //nolint:gocritic // each row is read once
-		state := "select"
+		state, pct := "select", 0.0
 		if r.PID == p.PID {
-			state = "CPU0"
+			state, pct = "CPU"+strconv.Itoa(r.PID%cpuCores), 0.05
 		}
-		p.Printf("%5d %-10s    0 %6s %6s %-8s %d %3d:%02d   0:00  0.00%% %s\n",
-			r.PID, r.User, topMem(r.VSZKB), topMem(r.RSSKB), state, r.PID%cpuCores, int(r.CPU.Minutes()), int(r.CPU.Seconds())%60, path.Base(r.Cmd))
+		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%6d %-8.8s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %s",
+			r.PID, r.User, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB), state, r.PID%cpuCores,
+			unixcmd.FormatTopTime(r.CPU), unixcmd.FormatTopTime(0), pct, path.Base(r.Cmd))})
 	}
+	unixcmd.PrintTopRows(p, lines, topn)
 	return 0
-}
-
-// topMem formats kilobytes as top does: K, then M above 99999K.
-func topMem(kb int) string {
-	if kb > 99999 {
-		return strconv.Itoa(kb>>10) + "M"
-	}
-	return strconv.Itoa(kb) + "K"
 }
 
 func cmdVmstat(_ context.Context, p *shell.Proc) int {

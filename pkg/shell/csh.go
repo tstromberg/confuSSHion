@@ -197,16 +197,30 @@ func cshSplit(line string, sep byte) []string {
 // cshSubstError returns the error tcsh reports substituting cmd's
 // variables, or "".
 func (s *Shell) cshSubstError(cmd string) string {
-	inSingle := false
+	// Single quotes stop substitution and keep a backslash literal; inside
+	// double quotes a single quote is an ordinary character.
+	var quote byte
 	for i := 0; i < len(cmd)-1; i++ {
 		switch c := cmd[i]; {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+			continue
 		case c == '\\':
 			i++
 			continue
-		case c == '\'':
-			inSingle = !inSingle
+		case c == '\'' && quote == 0:
+			quote = c
 			continue
-		case c != '$' || inSingle:
+		case c == '"':
+			if quote == 0 {
+				quote = c
+			} else {
+				quote = 0
+			}
+			continue
+		case c != '$':
 			continue
 		default:
 		}

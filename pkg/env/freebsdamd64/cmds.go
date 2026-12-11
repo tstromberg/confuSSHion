@@ -889,34 +889,50 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh (sh)", 14120, 3420)...)
 }
 
+// cmdTop is FreeBSD 15's top(1) in batch mode, as its display.c and
+// machine.c print it: the busiest processes first, the operand's count of
+// them (18 when output is not a terminal), and a closing blank line.
 func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	vprocs := shell.ListProcs(p.Sh.FS)
+	h := e.host()
+	def := -1
+	if !p.Terminal() {
+		def = unixcmd.NominalTopN
+	}
+	topn := unixcmd.TopCount(p.Args[1:], "dJmopsU", def)
 	total := 34 + len(vprocs)
-	p.Printf("last pid: %5d;  load averages:  0.06,  0.09,  0.05  up 42+14:28:12 %s\n",
-		p.PID, time.Now().UTC().Format("15:04:05"))
-	p.Printf("%d processes:  1 running, %d sleeping\n", total, total-1)
+	p.Printf("last pid: %5d;  load averages: %7.2f, %7.2f, %7.2f  %s    %s\n",
+		p.PID, h.Load[0], h.Load[1], h.Load[2], unixcmd.TopUptime(time.Since(e.BootTime)), h.Now().Format("15:04:05"))
+	p.Printf("%d processes:%s1 running, %d sleeping\n", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)), total-1)
 	p.Printf("CPU:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
-	p.Printf("Mem: 842M Active, 2140M Inact, 4120M Wired, 24G Free\n")
-	p.Printf("ARC: 2810M Total, 912M MFU, 1620M MRU, 278M Other\n")
+	p.Printf("Mem: 842M Active, 2140M Inact, 41M Laundry, 4120M Wired, 1956K Buf, 24G Free\n")
+	p.Printf("ARC: 2810M Total, 912M MFU, 1608M MRU, 2112K Anon, 41M Header, 247M Other\n")
+	p.Printf("     1980M Compressed, 4316M Uncompressed, 2.18:1 Ratio\n")
 	p.Printf("Swap: 16G Total, 16G Free\n\n")
 	p.Printf("  PID USERNAME    THR PRI NICE   SIZE    RES STATE    C   TIME    WCPU COMMAND\n")
-	p.Printf("    1 root          1  20    0    13M  1240K wait     0   0:01   0.00%% init\n")
-	p.Printf("  512 root          1  20    0    14M  3180K select   1   0:04   0.00%% syslogd\n")
-	p.Printf("  614 ntpd          1  20    0    21M  5420K select   2   0:12   0.00%% ntpd\n")
-	p.Printf("  812 root          1  20    0    24M  8120K select   0   0:06   0.00%% sshd\n")
-	p.Printf("  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00%% cron\n")
+	rows := []unixcmd.TopRow{
+		{Line: "    1 root          1  20    0    13M  1240K wait     0   0:01   0.00% init"},
+		{Line: "  512 root          1  20    0    14M  3180K select   1   0:04   0.00% syslogd"},
+		{Line: "  614 ntpd          1  20    0    21M  5420K select   2   0:12   0.00% ntpd"},
+		{Line: "  812 root          1  20    0    24M  8120K select   0   0:06   0.00% sshd"},
+		{Line: "  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00% cron"},
+	}
 	ds := e.webDaemons()
 	for i := range ds {
 		d := &ds[i]
-		p.Printf("%5d %-11s %3d  20    0 %6s %6s %-8s 2 %6s   0.00%% %s\n", d.PID, truncate(d.User, 11), threads(d),
-			memSize(d.VSZKB), memSize(d.RSSKB), topState(d), topTime(d.CPU), truncate(d.Comm, 16))
+		// The web daemons are the busiest processes, so top lists them first.
+		pct := float64(d.PID%40) / 100
+		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-11s %3d  20    0 %6s %6s %-8s 2 %6s %6.2f%% %s",
+			d.PID, truncate(d.User, 11), threads(d), memSize(d.VSZKB), memSize(d.RSSKB), topState(d), topTime(d.CPU), pct, truncate(d.Comm, 16))})
 	}
 	for _, vp := range vprocs {
-		p.Printf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s\n",
-			vp.PID, vp.User, path.Base(vp.Cmd))
+		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s",
+			vp.PID, vp.User, path.Base(vp.Cmd))})
 	}
-	p.Printf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh\n", p.Sh.PID, p.Sh.FS.User)
-	p.Printf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00   0.10%% top\n", p.PID, p.Sh.FS.User)
+	rows = append(rows,
+		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh", p.Sh.PID, p.Sh.FS.User)},
+		unixcmd.TopRow{Key: 0.10, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00   0.10%% top", p.PID, p.Sh.FS.User)})
+	unixcmd.PrintTopRows(p, rows, topn)
 	return 0
 }
 

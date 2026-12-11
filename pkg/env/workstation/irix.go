@@ -1,0 +1,182 @@
+package workstation
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+)
+
+// irixTop is IRIX 6.5's /usr/sbin/top: unixtop 3.5's dumb-terminal display
+// over SGI's m_irixsgi.c module. Without -S it hides "system" processes,
+// which IRIX defines as uid 0 with init as parent, and it never reports a
+// last pid. Sources: unixtop 3.5 display.c, top.c, and machine/m_irixsgi.c;
+// IRIX 6.5 top(1).
+func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
+	system, idle, user := false, true, ""
+	args := proc.Args[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || len(a) < 2 || a[0] != '-' {
+			break
+		}
+		for j := 1; j < len(a); j++ {
+			switch c := a[j]; c {
+			case 'S':
+				system = !system
+			case 'I':
+				idle = !idle
+			case 'b', 'i', 'n', 'q', 'T', 'u':
+			case 'd', 's', 'o', 'U':
+				val := a[j+1:]
+				if val == "" && i+1 < len(args) {
+					i++
+					val = args[i]
+				}
+				if c == 'U' {
+					user = val
+				}
+				j = len(a)
+			default:
+				proc.Errorf("top: illegal option -- %c\nUsage: top [-SbiInqTu] [-d count] [-s time] [-o field] [-U username] [number]", c)
+				return 1
+			}
+		}
+	}
+	def := -1
+	if !proc.Terminal() {
+		def = unixcmd.NominalTopN
+	}
+	topn := unixcmd.TopCount(args, "dsoU", def)
+
+	h := e.host()
+	var rows []unixcmd.TopRow
+	total, running := 0, 0
+	procs := e.procList(proc)
+	for i := range procs {
+		r := &procs[i]
+		if !system && r.User == "root" && r.PPID == 1 {
+			continue
+		}
+		total++
+		state, size, res, pct := "sleep", r.VSZKB, r.RSSKB, 0.0
+		if strings.HasPrefix(r.Stat, "R") {
+			running++
+			state, pct = "run/0", 0.10
+			if r.PID == proc.PID {
+				size, res = 2912, 1456 // top itself, an n32 binary
+			}
+		}
+		if !idle && pct == 0 || user != "" && r.User != user {
+			continue
+		}
+		pgrp := r.PID
+		if r.PID == proc.PID {
+			pgrp = proc.Sh.PID
+		}
+		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%7d %7d %-8.8s %4.4s %6.6s %5.5s %-6.6s %6.6s %5.2f %5.2f %-.10s",
+			r.PID, pgrp, r.User, "20", unixcmd.FormatK(size), unixcmd.FormatK(res), state,
+			unixcmd.FormatTopTime(r.CPU), pct, pct, path.Base(r.Cmd))})
+	}
+
+	proc.Printf("load averages: %5.2f, %5.2f, %5.2f    %s\n", h.Load[0], h.Load[1], h.Load[2], h.Now().Format("15:04:05"))
+	// top pads the label to column 15 for up to four digits.
+	proc.Printf("%d processes:%s", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)))
+	var states []string
+	if n := total - running; n > 0 {
+		states = append(states, fmt.Sprintf("%d sleeping", n))
+	}
+	if running > 0 {
+		states = append(states, fmt.Sprintf("%d running", running))
+	}
+	proc.Printf("%s\n", strings.Join(states, ", "))
+	proc.Printf("CPU states: 99.4%% idle,  0.3%% usr,  0.2%% ker,  0.1%% wait,  0.0%% xbrk,  0.0%% intr\n")
+	physKB := e.Profile.MemoryMB << 10
+	proc.Printf("Memory: %s max, %s avail, %s free, %s swap, %s free swap\n\n",
+		unixcmd.FormatK(physKB), unixcmd.FormatK(physKB*19/20), unixcmd.FormatK(physKB*7/10),
+		unixcmd.FormatK(262144), unixcmd.FormatK(258560))
+	proc.Printf("    PID    PGRP USERNAME  PRI   SIZE   RES STATE    TIME %%WCPU  %%CPU COMMAND\n")
+	unixcmd.PrintTopRows(proc, rows, topn)
+	return 0
+}
+
+// irixKernelProcs are the kernel daemons IRIX's ps -e lists with PPID 0.
+var irixKernelProcs = []Process{
+	{PID: 0, Command: "sched"},
+	{PID: 2, Command: "vhand"},
+	{PID: 3, Command: "bdflush"},
+	{PID: 4, Command: "munldd"},
+	{PID: 5, Command: "vfs_sync"},
+	{PID: 7, Command: "shaked"},
+	{PID: 8, Command: "xfsd"},
+	{PID: 9, Command: "xfsd"},
+	{PID: 10, Command: "xfsd"},
+	{PID: 11, Command: "pdflush"},
+}
+
+// irixPS prints IRIX's System V ps(1) for its -e, -f, and plain forms.
+// Full listings show the argument string with the trailing blank IRIX keeps
+// after psargs, and only kernel daemons show the bare command name. Source:
+// an IRIX ps -ef capture in Ian Mapleson's UNIX administration course
+// (sgidepot.co.uk/admin/day2c.html).
+func (e *Env) irixPS(p *shell.Proc, all, full bool) int {
+	h := e.host()
+	now := h.Now()
+	type row struct {
+		start  time.Time
+		pr     Process
+		cpu    time.Duration
+		kernel bool
+	}
+	var rows []row
+	if all {
+		for _, k := range irixKernelProcs {
+			rows = append(rows, row{
+				pr:    Process{PID: k.PID, User: "root", TTY: "?", Command: k.Command},
+				start: e.BootTime, cpu: time.Duration(k.PID%4) * time.Second, kernel: true,
+			})
+		}
+	}
+	for _, pr := range e.Profile.Processes {
+		rows = append(rows, row{pr: pr, start: e.BootTime, cpu: time.Duration(pr.PID*7%5) * time.Second})
+	}
+	login := Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: h.TTY, Command: "-" + path.Base(e.Profile.Shell)}
+	rows = append(rows, row{pr: login, start: p.Sh.Login})
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		rows = append(rows, row{pr: Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Command: vp.Args}, start: now})
+	}
+	rows = append(rows, row{pr: Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: h.TTY, Command: strings.Join(p.Args, " ")}, start: now})
+
+	if full {
+		p.Printf("    UID   PID  PPID  C    STIME TTY     TIME CMD\n")
+	} else {
+		p.Printf("   PID TTY     TIME CMD\n")
+	}
+	for i := range rows {
+		r, pr := &rows[i], &rows[i].pr
+		if !all && (pr.User != p.Sh.FS.User || pr.TTY != h.TTY) {
+			continue
+		}
+		t := fmt.Sprintf("%d:%02d", int(r.cpu.Minutes()), int(r.cpu.Seconds())%60)
+		if !full {
+			name, _, _ := strings.Cut(pr.Command, " ")
+			p.Printf("%6d %-7s %4s %s\n", pr.PID, pr.TTY, t, strings.TrimPrefix(path.Base(name), "-"))
+			continue
+		}
+		stime := r.start.In(now.Location()).Format("15:04:05")
+		if now.Sub(r.start) >= 24*time.Hour {
+			stime = r.start.In(now.Location()).Format("Jan 02")
+		}
+		cmd := pr.Command
+		if !r.kernel {
+			cmd += " "
+		}
+		p.Printf("%7.7s %5d %5d %2d %8s %-7s %4s %s\n", pr.User, pr.PID, pr.PPID, 0, stime, pr.TTY, t, cmd)
+	}
+	return 0
+}

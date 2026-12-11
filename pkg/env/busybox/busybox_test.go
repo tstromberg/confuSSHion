@@ -167,3 +167,11 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 		t.Errorf("TTY who => code=%d out=%q err=%q, want Dec 10 01:37 without seconds", sh.Status, out.String(), errBuf.String())
 	}
 }
+
+func TestTopVSZ(t *testing.T) {
+	for kb, want := range map[int]string{1380: " 1380", 99999: "99999", 100000: "97.6m", 1421680: "1388m", 104857600: " 100g"} {
+		if got := topVSZ(kb); got != want {
+			t.Errorf("topVSZ(%d) = %q, want %q", kb, got, want)
+		}
+	}
+}

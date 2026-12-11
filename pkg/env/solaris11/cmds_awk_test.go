@@ -108,6 +108,24 @@ func TestCmdAwkAuditPatterns(t *testing.T) {
 			wantOut: "root\nops\n",
 		},
 		{
+			name:    "bare length is length of $0",
+			args:    []string{"awk", `{print length}`},
+			stdin:   "ab\nwxyz\n",
+			wantOut: "2\n4\n",
+		},
+		{
+			name:    "length of a field and length()",
+			args:    []string{"awk", `{print length($2), length()}`},
+			stdin:   "ab cde\n",
+			wantOut: "3 6\n",
+		},
+		{
+			name:    "length as a pattern",
+			args:    []string{"awk", `length > 2`},
+			stdin:   "a\nbbb\n",
+			wantOut: "bbb\n",
+		},
+		{
 			name:      "unsupported for-loop still delegates",
 			args:      []string{"awk", `{for (i=1; i<=NF; i++) print $i}`},
 			stdin:     "a b\n",
