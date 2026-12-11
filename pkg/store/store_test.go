@@ -291,3 +291,59 @@ func TestAppendRequestRecordNilBody(t *testing.T) {
 		t.Errorf("unexpected protocols: %q, %q", got[0].Protocol, got[1].Protocol)
 	}
 }
+
+func TestEndOpenSessions(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "honeypot.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	start := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	for _, s := range []*Session{
+		{SID: "killed", StartTime: start},
+		{SID: "silent", StartTime: start},
+		{SID: "closed", StartTime: start, EndTime: start.Add(time.Minute)},
+	} {
+		if err := st.SaveSession(ctx, s); err != nil {
+			t.Fatalf("SaveSession(%s) error = %v", s.SID, err)
+		}
+	}
+	for _, d := range []time.Duration{5 * time.Second, 40 * time.Second} {
+		if err := st.AppendEvent(ctx, &Event{SID: "killed", TS: start.Add(d), Kind: "cmd", Input: "uname -a"}); err != nil {
+			t.Fatalf("AppendEvent() error = %v", err)
+		}
+	}
+	if unsynced, err := st.ListUnsyncedSessions(ctx, 10); err != nil || len(unsynced) != 1 {
+		t.Fatalf("ListUnsyncedSessions() before = %v, %v; want only the closed session", unsynced, err)
+	}
+
+	n, err := st.EndOpenSessions(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("EndOpenSessions() = %d, %v; want 2, nil", n, err)
+	}
+	for sid, want := range map[string]time.Time{
+		"killed": start.Add(40 * time.Second), // its last command
+		"silent": start,                       // no events: its start
+		"closed": start.Add(time.Minute),      // untouched
+	} {
+		got, err := st.GetSession(ctx, sid)
+		if err != nil {
+			t.Fatalf("GetSession(%s) error = %v", sid, err)
+		}
+		if !got.EndTime.Equal(want) {
+			t.Errorf("%s end time = %v, want %v", sid, got.EndTime, want)
+		}
+	}
+	if unsynced, err := st.ListUnsyncedSessions(ctx, 10); err != nil || len(unsynced) != 3 {
+		t.Errorf("ListUnsyncedSessions() after = %v, %v; want all 3", unsynced, err)
+	}
+	if n, err := st.EndOpenSessions(ctx); err != nil || n != 0 {
+		t.Errorf("second EndOpenSessions() = %d, %v; want 0, nil", n, err)
+	}
+}

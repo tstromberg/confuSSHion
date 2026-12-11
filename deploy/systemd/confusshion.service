@@ -44,7 +44,8 @@ ExecStart=/usr/local/bin/confusshion \
 
 Restart=on-failure
 RestartSec=10s
-TimeoutStopSec=15s
+# 30s drain for open sessions (shutdown.go), then disconnects, saves and upload.
+TimeoutStopSec=60s
 
 # Resource caps to prevent memory, CPU, FD, or fork exhaustion.
 MemoryHigh=1G

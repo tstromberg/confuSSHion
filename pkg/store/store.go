@@ -1388,6 +1388,25 @@ func (s *Store) ListUnsyncedSessions(ctx context.Context, limit int) ([]string, 
 	return out, rows.Err()
 }
 
+// EndOpenSessions ends every session that has no end time, at its last
+// event, or at its start if it has none, and reports how many it ended. A
+// crash or kill leaves sessions open, and ListUnsyncedSessions skips open
+// sessions, so call this at startup, before any new session begins.
+func (s *Store) EndOpenSessions(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE sessions
+		SET end_time = MAX(start_time, COALESCE((SELECT MAX(ts) FROM events WHERE events.sid = sessions.sid), 0))
+		WHERE end_time = 0`)
+	if err != nil {
+		return 0, fmt.Errorf("end open sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("end open sessions: %w", err)
+	}
+	return n, nil
+}
+
 // MarkSessionSynced records that sid has been successfully uploaded.
 func (s *Store) MarkSessionSynced(ctx context.Context, sid string, at time.Time) error {
 	if at.IsZero() {

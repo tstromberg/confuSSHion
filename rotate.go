@@ -166,6 +166,13 @@ func (s *sshPersonaState) trackConn(conn net.Conn) func() {
 	}
 }
 
+// openConns reports how many SSH and telnet client connections are open.
+func (s *sshPersonaState) openConns() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.conns)
+}
+
 func (s *sshPersonaState) disconnectAll() int {
 	if s == nil {
 		return 0

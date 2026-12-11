@@ -13,10 +13,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gliderlabs/ssh"
@@ -284,7 +286,9 @@ func run() error {
 			}
 		}
 		shipper.SetEndpoints(strings.TrimSpace(*publicHostFlag), sshPort, telnetSrv.activePort(persona))
-		shipper.Start(ctx)
+		// The shipper outlives ctx so that its Close can upload the sessions
+		// shutdown ends after canceling ctx.
+		shipper.Start(context.WithoutCancel(ctx))
 	}
 
 	rotator := &personaRotator{
@@ -318,13 +322,32 @@ func run() error {
 		go rotator.run(ctx)
 	}
 
-	if sshLn != nil {
-		log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", sshLn.Addr(), activePersona)
-		return srv.Serve(sshLn)
+	stopping, stopSignals := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
+	defer stopSignals()
+	select {
+	case err := <-serveSSH(srv, sshLn, activePersona):
+		return err
+	case <-stopping.Done():
 	}
+	stopSignals() // a second signal stops the process at once
+	shutdown(cancel, srv, telnetSrv, sshState, deck, drainTimeout)
+	return nil
+}
 
-	log.Printf("Listening on %s as %s honeypot...", srv.Addr, activePersona)
-	return srv.ListenAndServe()
+// serveSSH serves SSH in the background, on the systemd socket ln if there
+// is one, and reports the error that ends serving.
+func serveSSH(srv *ssh.Server, ln net.Listener, persona string) <-chan error {
+	served := make(chan error, 1)
+	go func() {
+		if ln != nil {
+			log.Printf("Listening on %s (systemd socket activation) as %s honeypot...", ln.Addr(), persona)
+			served <- srv.Serve(ln)
+			return
+		}
+		log.Printf("Listening on %s as %s honeypot...", srv.Addr, persona)
+		served <- srv.ListenAndServe()
+	}()
+	return served
 }
 
 // prepareBaseImages downloads and unpacks the selected persona's base images
@@ -349,6 +372,12 @@ func openStore(ctx context.Context) (*store.Store, error) {
 		log.Printf("expire overlays: %v", err)
 	} else if expired > 0 {
 		log.Printf("Expired %d idle overlays", expired)
+	}
+	// A crash or kill leaves sessions open, and open sessions never upload.
+	if ended, err := st.EndOpenSessions(ctx); err != nil {
+		log.Printf("end sessions left open: %v", err)
+	} else if ended > 0 {
+		log.Printf("Ended %d sessions left open by an unclean exit", ended)
 	}
 	return st, nil
 }
