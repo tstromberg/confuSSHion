@@ -17,6 +17,7 @@ import (
 const (
 	validatePath   = "/api/v1/validate/code"
 	validateMethod = "langflow-validate"
+	autoLoginPath  = "/api/v1/auto_login"
 )
 
 var (
@@ -34,15 +35,24 @@ type App struct {
 	User string
 }
 
-// Handles reports whether r targets Langflow's Python validation endpoint.
+// Handles reports whether r targets either half of the vulnerable Langflow
+// auto-login/code-validation chain.
 func (a *App) Handles(r *http.Request) bool {
-	return path.Clean("/"+r.URL.Path) == validatePath
+	switch path.Clean("/" + r.URL.Path) {
+	case autoLoginPath, validatePath:
+		return true
+	default:
+		return false
+	}
 }
 
 // Respond safely simulates the vulnerable validation endpoint. The submitted
 // source is retained as a sample. Literal shell calls run only in the
 // honeypot's simulated shell; unresolved Python remains inert evidence.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if path.Clean("/"+r.URL.Path) == autoLoginPath {
+		return a.autoLogin(r, run)
+	}
 	if r.Method != http.MethodPost {
 		return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"detail": "Method Not Allowed"}, "POST")
 	}
@@ -78,6 +88,26 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return jsonResponse(http.StatusInternalServerError, map[string]any{"detail": detail}, "")
 	}
 	return jsonResponse(http.StatusOK, map[string]any{"valid": true, "errors": []any{}}, "")
+}
+
+// autoLogin mirrors vulnerable Langflow 1.0-1.10: an unauthenticated GET
+// mints a superuser bearer token and places it in Langflow's access cookie.
+// The token is intentionally inert, but has the shape exploit clients expect.
+func (a *App) autoLogin(r *http.Request, run webapp.Runner) webapp.Response {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return jsonResponse(http.StatusMethodNotAllowed, map[string]any{"detail": "Method Not Allowed"}, "GET")
+	}
+	webapp.RecordSubmission(r, run, "langflow-auto-login", a.user(), "unauthenticated superuser token request")
+	const access = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJsYW5nZmxvdyIsInN1cGVydXNlciI6dHJ1ZX0.c2ltdWxhdGVkLWxhbmdmbG93LXRva2Vu"
+	const refresh = "lf-refresh-8f3a19c20e4d7b61"
+	resp := jsonResponse(http.StatusOK, map[string]any{
+		"access_token": access, "refresh_token": refresh, "token_type": "bearer",
+	}, "")
+	resp.Header["Set-Cookie"] = []string{
+		"access_token_lf=" + access + "; Path=/; HttpOnly; SameSite=Lax",
+		"apikey_tkn_lflw=; Path=/; HttpOnly; SameSite=Lax",
+	}
+	return resp
 }
 
 func (a *App) user() string {

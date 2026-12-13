@@ -46,3 +46,21 @@ func TestValidateCodeRunsOnlyLiteralShellCall(t *testing.T) {
 		t.Errorf("run = (%q, %q, %q, %q)", gotMethod, gotUser, gotCmd, gotEvidence)
 	}
 }
+
+func TestAutoLoginMintsExpectedSuperuserSession(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, autoLoginPath, http.NoBody)
+	var method, user, submitted string
+	req = webapp.WithSubmissionRecorder(req, func(m, u, s string) { method, user, submitted = m, u, s })
+
+	resp := (&App{}).Respond(req, nil, nil)
+	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"access_token"`) ||
+		!strings.Contains(string(resp.Body), `"token_type":"bearer"`) {
+		t.Fatalf("response = %d %q", resp.Status, resp.Body)
+	}
+	if len(resp.Header.Values("Set-Cookie")) != 2 || !strings.Contains(resp.Header.Values("Set-Cookie")[0], "access_token_lf=") {
+		t.Errorf("Set-Cookie = %q", resp.Header.Values("Set-Cookie"))
+	}
+	if method != "langflow-auto-login" || user != "langflow" || submitted == "" {
+		t.Errorf("submission = (%q, %q, %q)", method, user, submitted)
+	}
+}

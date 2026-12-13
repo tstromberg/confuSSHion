@@ -243,7 +243,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case readErr != nil:
 		resp = bodyErrorResponse(readErr)
 	default:
-		if overlay, ok := s.exploitSurface().Respond(r, body, run); ok {
+		if overlay, ok := s.exploitSurface().Respond(r, body, run, site.App); ok {
 			resp = overlay
 		} else if fixture, ok := s.deviceFixture(r, body, run); ok {
 			resp = fixture
@@ -416,9 +416,10 @@ func recordWithoutCmd(method string) bool {
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
 		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
-		"langflow-validate",
+		"langflow-validate", "langflow-auto-login", "openwebui-signup", "openwebui-signin",
 		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
-		"iis-nemesiis", "iis-webshell":
+		"iis-nemesiis", "iis-webshell", "netlink-gpon-rce", "screenconnect-probe",
+		"screenconnect-setup", "screenconnect-login", "screenconnect-admin", "secret-file-probe":
 		return true
 	default:
 		return false

@@ -66,11 +66,12 @@ func TestOversizedBodiesDoNotReachApplication(t *testing.T) {
 func TestHTTPWritesUseTheirOwnSession(t *testing.T) {
 	srv, st := newUbuntuServer(t, 3000)
 	results := make(chan holodeck.ExecResult, 2)
+	const payload = "0123456789abcdef0123456789abcdef0123456789"
 	for _, target := range []string{"/tmp/first.txt", "/tmp/second.txt"} {
 		go func() {
 			results <- srv.Runner.Exec(t.Context(), &holodeck.ExecRequest{
 				RemoteAddr: "203.0.113.1:4200", AuthMethod: "http/test", User: "root",
-				Cmd: "printf x > " + target,
+				Cmd: "printf " + payload + " > " + target,
 			})
 		}()
 	}
@@ -81,8 +82,8 @@ func TestHTTPWritesUseTheirOwnSession(t *testing.T) {
 			t.Fatalf("simulated command failed: %+v", res)
 		}
 		ref := soleSample(t, st, res.SID)
-		if ref.Command != "printf x > "+ref.Path || seen[ref.Path] {
-			t.Fatalf("incorrectly attributed short write: %+v", ref)
+		if ref.Command != "printf "+payload+" > "+ref.Path || seen[ref.Path] {
+			t.Fatalf("incorrectly attributed write: %+v", ref)
 		}
 		seen[ref.Path] = true
 	}

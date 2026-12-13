@@ -47,6 +47,7 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		// The debug console runs sysCmd as written, then returns to the
 		// page that submitted it.
 		cmd := webapp.FormValue(r, body, "sysCmd")
+		webapp.RecordScript(r, "boa-command.sh", []byte(cmd))
 		if run != nil {
 			run("netlink-gpon-rce", "root", cmd)
 		}
@@ -95,6 +96,7 @@ func diag(r *http.Request, body []byte, run webapp.Runner, title, tool string, k
 	if target != "" {
 		cmd = tool + target
 	}
+	webapp.RecordScript(r, "boa-command.sh", []byte(cmd))
 	var out string
 	if run != nil {
 		stdout, stderr := run("netlink-gpon-rce", "root", cmd)

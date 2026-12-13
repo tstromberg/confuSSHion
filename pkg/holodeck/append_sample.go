@@ -101,13 +101,23 @@ func (h *Holodeck) finishAppendRead(ctx context.Context, remoteIP, p string, dat
 	h.recordSampleRead(ctx, remoteIP, p, data, act)
 }
 
-// flushAppends stores every unread append assembly for remoteIP. Session end
-// calls it so a payload nobody read is still kept, once.
+// flushAppends stores every unread append assembly for remoteIP. It is kept
+// for explicit cleanup; session finalization should use flushSessionAppends so
+// one concurrent session cannot drain another session's pending writes.
 func (h *Holodeck) flushAppends(ctx context.Context, remoteIP string) {
+	h.flushAppendsFor(ctx, remoteIP, "")
+}
+
+// flushSessionAppends stores only unread append assemblies owned by sid.
+func (h *Holodeck) flushSessionAppends(ctx context.Context, remoteIP, sid string) {
+	h.flushAppendsFor(ctx, remoteIP, sid)
+}
+
+func (h *Holodeck) flushAppendsFor(ctx context.Context, remoteIP, sid string) {
 	h.appendMu.Lock()
 	var batch []pendingAppend
 	for key, pending := range h.appends {
-		if pending.ip == remoteIP {
+		if pending.ip == remoteIP && (sid == "" || pending.act.sid == sid) {
 			batch = append(batch, *pending)
 			delete(h.appends, key)
 		}

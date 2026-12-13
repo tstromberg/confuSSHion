@@ -123,7 +123,7 @@ func (h *Holodeck) replayLocal(ctx context.Context, user string, steps []LocalRe
 		}
 		return ctx.Err()
 	}()
-	h.flushAppends(bg, sess.RemoteIP)
+	h.flushSessionAppends(bg, sess.RemoteIP, sess.SID)
 	sess.EndTime = time.Now().UTC()
 	return sess.SID, errors.Join(replayErr, h.store.SaveSession(bg, sess))
 }

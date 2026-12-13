@@ -23,7 +23,7 @@ func TestVisitsDoNotCreateSessions(t *testing.T) {
 		srv.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	get("198.51.100.40:50000", "/", "zgrab/0.x")
-	get("198.51.100.40:50001", "/.env", "zgrab/0.x")
+	get("198.51.100.40:50001", "/favicon.ico", "zgrab/0.x")
 	get("198.51.100.40:50002", "/wp-login.php", "Mozilla/5.0")
 	postReq := httptest.NewRequest(http.MethodPost, "/boaform/admin/formPing", strings.NewReader("target_addr=127.0.0.1;id&waninf=255"))
 	postReq.RemoteAddr = "198.51.100.40:50003"
@@ -45,7 +45,7 @@ func TestVisitsDoNotCreateSessions(t *testing.T) {
 			"4 request(s) to port 3000",
 			"User-Agent: zgrab/0.x",
 			"GET / 200",
-			"GET /.env 404",
+			"GET /favicon.ico 200",
 			`GET /wp-login.php 404 host=example.com ua="Mozilla/5.0"`,
 			`POST /boaform/admin/formPing 404 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
 		} {

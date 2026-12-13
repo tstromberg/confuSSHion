@@ -398,7 +398,7 @@ func (h *Holodeck) runTelnetSession(
 				klog.Errorf("save telnet session end %s: %v", sid, err)
 			}
 		}
-		h.flushAppends(context.WithoutCancel(ctx), remoteIP)
+		h.flushSessionAppends(context.WithoutCancel(ctx), remoteIP, sid)
 		if h.onSessionEnd != nil {
 			h.onSessionEnd(sess)
 		}

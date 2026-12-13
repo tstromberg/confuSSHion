@@ -37,6 +37,11 @@ type HTTPArtifact struct {
 	Partial bool
 }
 
+const (
+	minSuppressedSWRPCBytes = 20 << 10
+	maxSuppressedSWRPCBytes = 30 << 10
+)
+
 // ExecRequest describes a non-SSH command execution or probe (for example, an
 // HTTP RCE or webshell invocation) routed through the active OS persona and
 // per-IP VFS overlay.
@@ -240,7 +245,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		}
 		sess.EndTime = time.Now().UTC()
 		sess.TXBytes = req.TXBytes + int64(len(res.Stdout)+len(res.Stderr))
-		h.flushAppends(context.WithoutCancel(ctx), sess.RemoteIP)
+		h.flushSessionAppends(context.WithoutCancel(ctx), sess.RemoteIP, sess.SID)
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
 				klog.Errorf("session[%s] save end: %v", sid, err)
@@ -593,7 +598,7 @@ func (ss *ServiceSession) Close(ctx context.Context, rxBytes, txBytes int64) {
 	ss.sess.EndTime = time.Now().UTC()
 	ss.sess.RXBytes = rxBytes
 	ss.sess.TXBytes = txBytes
-	ss.h.flushAppends(context.WithoutCancel(ctx), ss.remoteIP)
+	ss.h.flushSessionAppends(context.WithoutCancel(ctx), ss.remoteIP, ss.sess.SID)
 	if ss.h.store != nil {
 		if err := ss.h.store.SaveSession(context.WithoutCancel(ctx), ss.sess); err != nil {
 			klog.Errorf("session[%s] save end: %v", ss.sess.SID, err)
@@ -702,6 +707,10 @@ func (h *Holodeck) RecordSessionArtifact(ctx context.Context, sid string, file H
 }
 
 func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, file HTTPArtifact) error {
+	if suppressSWRPCArtifact(file) {
+		klog.V(2).Infof("session[%s] suppress repetitive HTTP upload %q size=%d", sess.SID, file.Name, len(file.Data))
+		return nil
+	}
 	ctx = context.WithoutCancel(ctx)
 	sum := sha256.Sum256(file.Data)
 	digest := sum[:]
@@ -736,6 +745,14 @@ func (h *Holodeck) recordHTTPArtifact(ctx context.Context, sess *store.Session, 
 	h.recordEvent(ctx, sess, "http-upload", "",
 		fmt.Sprintf("filename=%q captured_bytes=%d sha256=%x partial=%t stored=%t", file.Name, len(file.Data), sum, file.Partial, recorded), 0)
 	return err
+}
+
+// suppressSWRPCArtifact drops the repetitive 20-30 KiB payload family while
+// retaining the request/session and all _sw_rpc artifacts outside that band.
+func suppressSWRPCArtifact(file HTTPArtifact) bool {
+	name := strings.ToLower(path.Base(strings.ReplaceAll(file.Name, `\`, "/")))
+	isSWRPC := name == "_sw_rpc" || strings.HasPrefix(name, "_sw_rpc.") || strings.HasPrefix(name, "_sw_rpc-")
+	return isSWRPC && len(file.Data) >= minSuppressedSWRPCBytes && len(file.Data) <= maxSuppressedSWRPCBytes
 }
 
 // lookupOverlayIdentity resolves user's name and primary group against curEnv

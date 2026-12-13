@@ -856,6 +856,57 @@ func TestHTTPArtifactTriggersOnSample(t *testing.T) {
 	}
 }
 
+func TestRepetitiveSWRPCArtifactsAreSuppressed(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ubEnv, err := ubuntuamd64.New(nil, ubuntuamd64.Config{})
+	if err != nil {
+		t.Fatalf("ubuntuamd64.New: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		size int
+		drop bool
+	}{
+		{"_sw_rpc.js", minSuppressedSWRPCBytes - 1, false},
+		{"_sw_rpc", minSuppressedSWRPCBytes, true},
+		{"_SW_RPC.js", 25 << 10, true},
+		{"_sw_rpc-embedded.py", maxSuppressedSWRPCBytes, true},
+		{"_sw_rpc.js", maxSuppressedSWRPCBytes + 1, false},
+		{"ordinary.js", 25 << 10, false},
+	}
+	for i, tt := range tests {
+		calls := 0
+		h := New(Config{
+			Store: st,
+			Env:   ubEnv,
+			OnSample: func(string, string, []byte, []byte) {
+				calls++
+			},
+		})
+		res := h.Exec(ctx, &ExecRequest{
+			RemoteAddr: "198.51.100.55:44444", User: "www-data", AuthMethod: "https/upload",
+			HTTPArtifacts: []HTTPArtifact{{Name: tt.name, Data: bytes.Repeat([]byte{byte(i + 1)}, tt.size)}},
+		})
+		refs, refErr := st.ListSampleRefsBySession(ctx, res.SID)
+		if refErr != nil {
+			t.Fatalf("ListSampleRefsBySession(%q): %v", res.SID, refErr)
+		}
+		want := 1
+		if tt.drop {
+			want = 0
+		}
+		if calls != want || len(refs) != want {
+			t.Errorf("%s size=%d: OnSample calls=%d refs=%d, want %d", tt.name, tt.size, calls, len(refs), want)
+		}
+	}
+}
+
 func TestExecUploadedELFRecordsSingleSampleRead(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, "")
