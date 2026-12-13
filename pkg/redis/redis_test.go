@@ -412,6 +412,28 @@ func TestPasswordAndProtocol(t *testing.T) {
 	}
 }
 
+func TestHTTPProtectionDropsBufferedReply(t *testing.T) {
+	b, send := newTest(t)
+	request := "GET / HTTP/1.1\r\nUser-Agent: scanner\r\nHost: 162.35.111.214:6379\r\nConnection: close\r\n\r\n"
+	if got := send(request); got != "closed" {
+		t.Fatalf("batched HTTP request => %q, want no response", got)
+	}
+	if len(b.notes) != 3 || !strings.Contains(b.notes[0], "wrong number of arguments") ||
+		!strings.Contains(b.notes[2], "possible security attack") {
+		t.Errorf("notes = %q", b.notes)
+	}
+}
+
+func TestHTTPProtectionPreservesAlreadyFlushedReply(t *testing.T) {
+	_, send := newTest(t)
+	if got := send("GET / HTTP/1.1\r\n"); !strings.HasPrefix(got, "-ERR wrong number of arguments") {
+		t.Fatalf("fragmented request line => %q", got)
+	}
+	if got := send("Host: 162.35.111.214:6379\r\n"); got != "closed" {
+		t.Fatalf("later Host header => %q, want closed", got)
+	}
+}
+
 func TestCRC64(t *testing.T) {
 	if got := crc64([]byte("123456789")); got != 0xe9c6d914c4b8d9ca {
 		t.Errorf("crc64 = %x, want e9c6d914c4b8d9ca", got)

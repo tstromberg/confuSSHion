@@ -2,6 +2,7 @@ package redis
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha1" //nolint:gosec // script digests, as Redis computes them
@@ -88,6 +89,7 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 	defer c.wg.Wait()
 	defer nc.Close() //nolint:errcheck // best-effort close
 	r, w := bufio.NewReader(nc), bufio.NewWriter(nc)
+	httpPending := false
 	for range maxCommands {
 		if ctx.Err() != nil {
 			return
@@ -106,6 +108,14 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 		if len(args) == 0 {
 			continue
 		}
+		// Redis processes everything obtained by one socket read before its
+		// writable event flushes replies. If a normal HTTP request and its Host:
+		// header arrived together, securityWarningCommand closes the client and
+		// discards an error queued for the request line. Preserve a reply only
+		// when the request was fragmented before Host: arrived.
+		if !httpPending && isHTTPRequestLine(args) && bufferedSecurityCommand(r) {
+			httpPending = true
+		}
 		// Redis drops a connection that speaks HTTP to it.
 		if name := strings.ToLower(args[0]); name == "post" || name == "host:" {
 			b.Note(strings.Join(args, " "), "(connection closed: possible security attack)")
@@ -116,11 +126,44 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 			return
 		}
 		b.Note(quoteArgs(args), rep.String())
+		if httpPending {
+			continue
+		}
 		if quit || w.Flush() != nil {
 			_ = w.Flush() //nolint:errcheck // closing anyway
 			return
 		}
 	}
+}
+
+func isHTTPRequestLine(args []string) bool {
+	return len(args) >= 3 && strings.HasPrefix(strings.ToUpper(args[len(args)-1]), "HTTP/")
+}
+
+// bufferedSecurityCommand reports whether the bytes already read from the
+// socket contain a complete POST or Host: inline command. Redis binds both
+// names to securityWarningCommand as its cross-protocol scripting defense.
+func bufferedSecurityCommand(r *bufio.Reader) bool {
+	data, err := r.Peek(r.Buffered())
+	if err != nil && len(data) == 0 {
+		return false
+	}
+	for len(data) > 0 {
+		end := bytes.IndexByte(data, '\n')
+		if end < 0 {
+			return false
+		}
+		line := strings.TrimSuffix(string(data[:end]), "\r")
+		args, splitErr := splitInline(line)
+		if splitErr == nil && len(args) > 0 {
+			name := strings.ToLower(args[0])
+			if name == "post" || name == "host:" {
+				return true
+			}
+		}
+		data = data[end+1:]
+	}
+	return false
 }
 
 type protocolError string

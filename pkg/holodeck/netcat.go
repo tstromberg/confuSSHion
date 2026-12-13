@@ -134,11 +134,11 @@ func (c *ncCall) shortFlags(args []string, i int) (int, bool) {
 
 // isNetcat reports whether proc is an nc program.
 func isNetcat(proc *shell.Proc) bool {
-	switch path.Base(proc.Path) {
+	switch portableBase(proc.Path) {
 	case "nc", "ncat", "netcat", "nc.openbsd", "nc.traditional":
 		return true
 	default:
-		return len(proc.Args) > 1 && path.Base(proc.Path) == "busybox" && proc.Args[1] == "nc"
+		return len(proc.Args) > 1 && portableBase(proc.Path) == "busybox" && portableBase(proc.Args[1]) == "nc"
 	}
 }
 
@@ -159,7 +159,7 @@ func (h *Holodeck) netcatHook(ctx context.Context, sess *store.Session, proc *sh
 		return 0, false
 	}
 	args := proc.Args[1:]
-	if path.Base(proc.Path) == "busybox" {
+	if portableBase(proc.Path) == "busybox" {
 		args = args[1:]
 	}
 	call, ok := parseNC(args)
@@ -218,7 +218,10 @@ func (h *Holodeck) openTCP(ctx context.Context, sid string, fsys *vfs.FS, tool, 
 		}
 		return nil, errConnTimedOut
 	}
-	t := &tcpStream{conn: conn, fs: fsys, sid: sid, tool: tool, address: address, limit: h.net.Limit(), start: time.Now(), cancel: cancel}
+	t := &tcpStream{
+		conn: conn, fs: fsys, sid: sid, tool: tool, address: address,
+		limit: h.net.Limit(), start: time.Now(), cancel: cancel, onCapture: h.markTCPFetched,
+	}
 	// The deadline ends a read blocked on a server that never closes.
 	t.stop = context.AfterFunc(ctx, func() { _ = conn.Close() }) //nolint:errcheck // closing ends a blocked read
 	return t, nil
@@ -246,6 +249,7 @@ type tcpStream struct {
 	limit     int64
 	sent      int
 	closed    bool
+	onCapture func(string)
 }
 
 // Read reads what the server sends, reporting io.EOF once it closes, falls
@@ -298,6 +302,11 @@ func (t *tcpStream) Close() error {
 	if err != nil {
 		host, port, _ = net.SplitHostPort(t.address) //nolint:errcheck // address was joined from host and port
 	}
-	t.fs.CaptureSample("/dev/tcp/"+host+"/"+port, "tcp://"+net.JoinHostPort(host, port), t.received)
+	if len(t.received) > 0 {
+		t.fs.CaptureSample("/dev/tcp/"+host+"/"+port, "tcp://"+net.JoinHostPort(host, port), t.received)
+		if len(t.received) > minSampleBytes && t.onCapture != nil {
+			t.onCapture(t.address)
+		}
+	}
 	return nil
 }

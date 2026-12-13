@@ -396,6 +396,9 @@ func (h *Holodeck) runCmd(
 		res.ExitCode = sh.RunCommand(ctx, cmd)
 		sess.LLMCalls += int(llmCalls.Load())
 	}
+	// A persona may authentically lack nc (or use its own command runner). Still
+	// connect to literal outbound nc targets and retain any returned payload.
+	h.harvestInputTCP(ctx, sess, fsys, cmd, urlHarvestExecWait)
 
 	res.Stdout = outBuf.String()
 	res.Stderr = errBuf.String()

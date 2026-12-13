@@ -345,9 +345,13 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 	boaBody := "submit-url=/syscmd.asp&sysCmd=id&save=Apply"
 	boaCommand := do(http.MethodPost, "/boaform/adminformLogout//boaform/admin/formSysCmd", boaBody,
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	boaConfig := do(http.MethodPost, "/boaform/adminformLogout//boaform/admin/formSaveConfig", "save_cs=Backup...",
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	if boaProbe.Code != http.StatusOK || boaProbe.Header().Get("Server") != "Boa/0.94.14rc21" ||
-		boaCommand.Code != http.StatusFound {
-		t.Errorf("Boa bypass => probe=%d %v command=%d %v", boaProbe.Code, boaProbe.Header(), boaCommand.Code, boaCommand.Header())
+		boaCommand.Code != http.StatusFound || boaConfig.Code != http.StatusOK ||
+		!strings.Contains(boaConfig.Body.String(), `Name="SUSER_PASSWORD" Value="`) {
+		t.Errorf("Boa bypass => probe=%d %v command=%d %v config=%d %.160q", boaProbe.Code, boaProbe.Header(),
+			boaCommand.Code, boaCommand.Header(), boaConfig.Code, boaConfig.Body.String())
 	}
 
 	msi := do(http.MethodGet, "/Bin/ScreenConnect.ClientSetup.msi?e=Access&y=Guest", "", nil)
@@ -378,6 +382,7 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 		"https/sap-netweaver-upload":   "nw1adm",
 		"https/sap-netweaver-webshell": "nw1adm",
 		"https/boa-probe":              "root",
+		"https/boa-config-export":      "root",
 		"https/netlink-gpon-rce":       "root",
 		"https/screenconnect-probe":    "SYSTEM",
 		"https/secret-file-probe":      "anonymous",
@@ -388,7 +393,7 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 		}
 	}
 	records, err := st.ListUnsyncedRequestRecords(t.Context(), 20)
-	if err != nil || len(records) != 13 {
+	if err != nil || len(records) != 14 {
 		t.Fatalf("request records = %d, err=%v", len(records), err)
 	}
 	for _, record := range records {

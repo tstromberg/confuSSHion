@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // TestFormsBehindLogoutBypass replays the requests a botnet sent the decoy:
@@ -51,6 +53,34 @@ func TestFormsBehindLogoutBypass(t *testing.T) {
 		resp := (App{}).Respond(httptest.NewRequest(http.MethodGet, target, http.NoBody), nil, nil)
 		if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "Netlink GPON Home Gateway") {
 			t.Errorf("GET %s = %d %.120q, want 200 login page", target, resp.Status, resp.Body)
+		}
+	}
+}
+
+func TestConfigExportBehindLogoutBypass(t *testing.T) {
+	const target = "/boaform/adminformLogout//boaform/admin/formSaveConfig"
+	for _, body := range []string{
+		"save_cs=Backup...",
+		"save_cs=Backup...&postSecurityFlag=52232",
+	} {
+		var recorded string
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r = webapp.WithSubmissionRecorder(r, func(method, user, submitted string) {
+			if method != "boa-config-export" || user != "root" {
+				t.Errorf("submission = %q %q %q", method, user, submitted)
+			}
+			recorded = submitted
+		})
+		resp := (App{}).Respond(r, []byte(body), nil)
+		if resp.Status != http.StatusOK || recorded != body ||
+			resp.Header.Get("Content-Disposition") != `attachment; filename="config.xml"` {
+			t.Fatalf("export = %d headers=%v recorded=%q", resp.Status, resp.Header, recorded)
+		}
+		for _, want := range []string{"SUSER_NAME", "SUSER_PASSWORD", "CWMP_ACS_PASSWORD", "WLAN_WPA_PSK", "PPPOE_PASSWORD"} {
+			if !strings.Contains(string(resp.Body), `Name="`+want+`" Value="`) {
+				t.Errorf("configuration missing %s: %s", want, resp.Body)
+			}
 		}
 	}
 }

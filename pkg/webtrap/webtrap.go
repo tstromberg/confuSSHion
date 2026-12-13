@@ -410,7 +410,7 @@ func recordWithoutCmd(method string) bool {
 		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence", "metabase-probe",
 		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin", "php-cgi-inject",
-		"dokploy-trpc", "boa-probe", "metabase-validate", "metabase-reset-password",
+		"dokploy-trpc", "boa-probe", "boa-config-export", "metabase-validate", "metabase-reset-password",
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
 		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",

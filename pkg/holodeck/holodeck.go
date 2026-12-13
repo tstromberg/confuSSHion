@@ -193,6 +193,7 @@ type Holodeck struct {
 	ipPasswords     map[string]map[string]string
 	plantedKeys     map[string]plantedKeyEntry
 	fetchedURLs     map[string]time.Time
+	fetchedTCP      map[string]time.Time
 	overlays        map[string]*vfs.Overlay
 	activeCmds      map[string]activeCmd
 	activeSessions  map[string]*store.Session
@@ -291,6 +292,7 @@ func New(cfg Config) *Holodeck { //nolint:gocritic // value-typed Config preserv
 		ipPasswords:     make(map[string]map[string]string),
 		plantedKeys:     make(map[string]plantedKeyEntry),
 		fetchedURLs:     make(map[string]time.Time),
+		fetchedTCP:      make(map[string]time.Time),
 		overlays:        make(map[string]*vfs.Overlay),
 		activeCmds:      make(map[string]activeCmd),
 		activeSessions:  make(map[string]*store.Session),

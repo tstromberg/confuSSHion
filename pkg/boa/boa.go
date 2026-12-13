@@ -70,6 +70,8 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 		resp.Header["Location"] = []string{"/admin/index.asp"}
 		resp.Header["Set-Cookie"] = []string{"SESSIONID=gpon_8a3f19c20e4d; Path=/"}
 		return resp
+	case "/boaform/formSaveConfig":
+		return saveConfig(r, body, run)
 	case "/", "/index.html", "/index.htm", "/index.asp", "/admin/login.asp", "/boaform/login.asp":
 		return page(http.StatusOK, netlinkLoginHTML)
 	case "/admin/index.asp", "/admin/ping.asp", "/diag_ping.asp", "/boaform/index.asp", "/boaform/ping.asp":
@@ -85,6 +87,50 @@ func (App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Respo
 	}
 	return page(http.StatusNotFound, fmt.Sprintf("<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\n<BODY><H1>404 Not Found</H1>\n"+
 		"The requested URL %s was not found on this server.\n</BODY></HTML>\n", html.EscapeString(r.URL.Path)))
+}
+
+// saveConfig models CVE-2026-105102: BDCOM's configuration backup form does
+// not enforce authentication and returns plaintext device credentials. The
+// values are decoy-only but deliberately shaped so exploit clients can parse
+// them and continue into the diagnostic command-injection forms.
+func saveConfig(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
+	if r.Method != http.MethodPost {
+		resp := page(http.StatusMethodNotAllowed, "")
+		resp.Header.Set("Allow", http.MethodPost)
+		return resp
+	}
+	backup := webapp.FormValue(r, body, "save_cs")
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(backup)), "backup") {
+		return page(http.StatusBadRequest, "Invalid configuration operation\n")
+	}
+	webapp.RecordSubmission(r, run, "boa-config-export", "root", string(body))
+	config := `<?xml version="1.0" encoding="UTF-8"?>
+<Config Name="BDCOM-Router" Version="1.0">
+  <Object Name="USER_ACCOUNT">
+    <Value Name="SUSER_NAME" Value="superadmin"/>
+    <Value Name="SUSER_PASSWORD" Value="Bdcom@123"/>
+  </Object>
+  <Object Name="CWMP">
+    <Value Name="CWMP_ACS_URL" Value="http://acs.isp.example/cwmp"/>
+    <Value Name="CWMP_ACS_USERNAME" Value="bdcom-cpe"/>
+    <Value Name="CWMP_ACS_PASSWORD" Value="cpe@2026"/>
+  </Object>
+  <Object Name="WLAN">
+    <Value Name="WLAN_SSID" Value="BDCOM_5G"/>
+    <Value Name="WLAN_WPA_PSK" Value="HomeNet@2026"/>
+  </Object>
+  <Object Name="WAN_PPP">
+    <Value Name="PPPOE_USERNAME" Value="subscriber@isp"/>
+    <Value Name="PPPOE_PASSWORD" Value="pppoe@2026"/>
+  </Object>
+</Config>
+`
+	return webapp.Response{Status: http.StatusOK, Body: []byte(config), Header: http.Header{
+		"Server":              {serverHeader},
+		"Content-Type":        {"application/xml"},
+		"Content-Disposition": {`attachment; filename="config.xml"`},
+		"Cache-Control":       {"no-store"},
+	}}
 }
 
 // diag runs a diagnostic form: tool followed by the address field, the

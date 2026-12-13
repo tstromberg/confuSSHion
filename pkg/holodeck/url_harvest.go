@@ -83,7 +83,7 @@ var (
 	}
 )
 
-// WaitURLFetches blocks until all in-flight background URL harvests finish.
+// WaitURLFetches blocks until all in-flight background URL and TCP harvests finish.
 func (h *Holodeck) WaitURLFetches() {
 	if h == nil {
 		return

