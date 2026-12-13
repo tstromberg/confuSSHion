@@ -182,9 +182,9 @@ func TestInjectedCommands(t *testing.T) {
 	}
 }
 
-// TestUnroutedInjectionRecorded checks that an exploit for a route the
-// persona's application lacks still runs in a session, while the
-// application's own answer goes back unchanged.
+// TestUnroutedInjectionRecorded checks that a strongly fingerprinted exploit
+// is answered by the universal simulator even when the persona's native
+// application lacks the route.
 func TestUnroutedInjectionRecorded(t *testing.T) {
 	srv, st := newUbuntuServer(t, 443) // Traefik, unmatched paths to the Laravel back office
 	body := `{"operation":"set_wifi_client","macaddr":"1\" &&0; BEGIN{system(\"echo ZWNobyBoaQ==|base64 -d|sh\")} #"}`
@@ -193,16 +193,16 @@ func TestUnroutedInjectionRecorded(t *testing.T) {
 	req.RemoteAddr = "198.51.100.30:40000"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "<title>Not Found</title>") {
-		t.Errorf("response = %d %q, want the back office's 404", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"code":0`) {
+		t.Errorf("response = %d %q, want the LuCI simulation", rec.Code, rec.Body.String())
 	}
-	if !sessionAs(t, st, "https/unrouted-injection", "root") {
-		t.Error("no unrouted-injection session")
+	if !sessionAs(t, st, "https/openwrt-webapi", "root") {
+		t.Error("no openwrt-webapi session")
 	}
 }
 
 func TestUnroutedPHPCGIInjectionRecorded(t *testing.T) {
-	// On a port without leftovers (Movable Type on 8000), unrouted injection still catches the PHP payload.
+	// PHPUnit/PHP-CGI leftovers are universal on the Movable Type port too.
 	srv, st := newUbuntuServer(t, 8000)
 	// base64 of: echo hi > /tmp/phpcgi.txt; chmod +x /tmp/phpcgi.txt; cat /tmp/phpcgi.txt
 	body := `<?php shell_exec(base64_decode("ZWNobyBoaSA+IC90bXAvcGhwY2dpLnR4dDsgY2htb2QgK3ggL3RtcC9waHBjZ2kudHh0OyBjYXQgL3RtcC9waHBjZ2kudHh0")); echo(md5("probe")); ?>`
@@ -211,10 +211,10 @@ func TestUnroutedPHPCGIInjectionRecorded(t *testing.T) {
 	req.RemoteAddr = "198.51.100.32:40000"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("response = %d %q, want 404", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "8da843ff65205a61374b09b81ed0fa35") {
+		t.Errorf("response = %d %q, want the PHP-CGI simulation", rec.Code, rec.Body.String())
 	}
-	ran := commandsRun(t, st, "http/unrouted-injection")
+	ran := commandsRun(t, st, "http/php-cgi-inject")
 	const wantCmd = "echo hi > /tmp/phpcgi.txt; chmod +x /tmp/phpcgi.txt; cat /tmp/phpcgi.txt"
 	if got := ran[wantCmd]; got != "hi\n" {
 		t.Errorf("ran[%q] = %q, want %q (all=%q)", wantCmd, got, "hi\n", ran)
@@ -534,11 +534,11 @@ func (r *redstarWithStageHost) Commands() map[string]shpkg.Command {
 }
 
 // TestUnroutedInjectionPreservesPrologueAndSurvivesDisconnect replays the
-// TBK DVR multi-arch dropper against Red Star OS (i686) with a cancelled
+// TBK DVR multi-arch dropper through the universal uc-httpd surface against
+// Red Star OS (i686) with a cancelled
 // request context, verifying that:
 //   - the leading `A=$(uname -m); case ... esac;` prologue is preserved,
-//   - the 404 response is flushed and unrouted-injection completes even if the
-//     client disconnects,
+//   - the simulated device request completes even if the client disconnects,
 //   - failed background exec (wrong ELF arch / missing binary) does not fool
 //     `pgrep -f '.sysd$'`, so `try $F || try $G` falls back cleanly.
 func TestUnroutedInjectionPreservesPrologueAndSurvivesDisconnect(t *testing.T) {
@@ -582,7 +582,7 @@ func TestUnroutedInjectionPreservesPrologueAndSurvivesDisconnect(t *testing.T) {
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, req)
 
-		ran := commandsRun(t, st, "http/unrouted-injection")
+		ran := commandsRun(t, st, "http/uchttpd-device-rce")
 		var ok bool
 		if out, ok = ran[dropperScript]; !ok {
 			t.Fatalf("expected full dropper script to run, got keys: %v", ran)
@@ -595,8 +595,8 @@ func TestUnroutedInjectionPreservesPrologueAndSurvivesDisconnect(t *testing.T) {
 			"/i586":   elf386,
 			"/x86_64": elfAMD64,
 		})
-		if rec.Code != http.StatusNotFound || !rec.Flushed {
-			t.Errorf("response = %d flushed=%v, want 404 flushed=true", rec.Code, rec.Flushed)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Server"), "uc-httpd") {
+			t.Errorf("response = %d headers=%v, want uc-httpd 200", rec.Code, rec.Header())
 		}
 		if !slices.Equal(fetched, []string{"/i586"}) {
 			t.Errorf("fetched = %v, want [/i586] (primary arch should succeed without fallback)", fetched)

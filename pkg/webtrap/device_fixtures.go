@@ -21,11 +21,8 @@ const gponDiagOutputPath = "/tmp/gpon_diag.out"
 // deviceFixture models two embedded management routes seen on shared web
 // listeners, backed by the active persona's simulated per-IP VFS and shell.
 func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) (webapp.Response, bool) {
-	if !s.DeviceFixtures {
-		return webapp.Response{}, false
-	}
 	switch {
-	case s.Port == 80 && r.URL.Path == "/LAPI/V1.0/PTZ/CustomProtocal/Configuration":
+	case r.URL.Path == "/LAPI/V1.0/PTZ/CustomProtocal/Configuration":
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
 			res := deviceReply(http.StatusMethodNotAllowed, "application/json", cameraReply(4, "Method Not Allowed", "null"))
 			res.Header.Set("Allow", "GET, POST")
@@ -51,7 +48,7 @@ func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) 
 		}
 		data := fmt.Sprintf(`{"TaskID":%d,"TaskStatus":0}`, task)
 		return deviceReply(http.StatusOK, "application/json", cameraReply(0, "Succeed", data)), true
-	case (s.Port == 80 || s.Port == 8080) && r.URL.Path == "/GponForm/diag_Form" && r.Method == http.MethodPost:
+	case r.URL.Path == "/GponForm/diag_Form" && r.Method == http.MethodPost:
 		target := webapp.FormValue(r, body, "dest_host")
 		if webapp.FormValue(r, body, "diag_action") != "ping" || target == "" {
 			return gponReply(http.StatusBadRequest, "Invalid diagnostic parameters"), true
@@ -70,7 +67,7 @@ func (s *Server) deviceFixture(r *http.Request, body []byte, run webapp.Runner) 
 		res := gponReply(http.StatusSeeOther, "Diagnostic started")
 		res.Header.Set("Location", "/diag.html")
 		return res, true
-	case (s.Port == 80 || s.Port == 8080) && r.URL.Path == "/diag.html" &&
+	case r.URL.Path == "/diag.html" &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead):
 		if out, ok := s.deviceReceipts.get(r, 0); ok {
 			return gponReply(http.StatusOK, html.EscapeString(out)), true

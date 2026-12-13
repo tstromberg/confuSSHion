@@ -64,7 +64,9 @@ type Server struct {
 	surfaceOnce    sync.Once
 	surface        *exploitSurface
 	Port           int
-	DeviceFixtures bool // opt in to stand-in embedded routes on shared HTTP ports
+	// DeviceFixtures is retained for configuration compatibility. Embedded
+	// exploit routes are now part of the universal HTTP surface.
+	DeviceFixtures bool
 }
 
 func (s *Server) exploitSurface() *exploitSurface {
@@ -231,19 +233,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	r = s.attachArtifactAndJSHooks(ctx, r, &artifacts, &tripped, &sessionSID)
 	r = s.attachVFSHooks(ctx, r)
-	// HNAP is a D-Link router API: other personas answer it as the missing
-	// page it is to them, and the injected command is recorded unrouted.
-	hnap, handled := webapp.Response{}, false
-	if s.DeviceFixtures {
-		hnap, handled = hnapInjection(r, body, readErr, run)
-	}
+	// HNAP's distinctive SOAP action is exposed on every HTTP front door.
+	hnap, handled := hnapInjection(r, body, readErr, run)
 	switch {
 	case handled:
 		resp = hnap
 	case readErr != nil:
 		resp = bodyErrorResponse(readErr)
 	default:
-		if overlay, ok := s.exploitSurface().Respond(r, body, run, site.App); ok {
+		if overlay, ok := s.exploitSurface().Respond(r, body, run, site.App, s.Runner.Persona()); ok {
 			resp = overlay
 		} else if fixture, ok := s.deviceFixture(r, body, run); ok {
 			resp = fixture
@@ -409,7 +407,7 @@ func (s *Server) attachVFSHooks(ctx context.Context, r *http.Request) *http.Requ
 func recordWithoutCmd(method string) bool {
 	switch method {
 	case "docker-create", "docker-pull", "docker-start", "docker-stop", "docker-kill", "docker-remove",
-		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence",
+		"docker-recon", "docker-exec-create", "docker-archive", "request-evidence", "metabase-probe",
 		"kestra-flow", "kestra-execution", "nextjs-action", "nextjs-backdoor",
 		"movabletype-xmlrpc", "movabletype-wizard", "phpunit-eval-stdin", "php-cgi-inject",
 		"dokploy-trpc", "boa-probe", "metabase-validate", "metabase-reset-password",
@@ -419,7 +417,8 @@ func recordWithoutCmd(method string) bool {
 		"langflow-validate", "langflow-auto-login", "openwebui-signup", "openwebui-signin",
 		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
 		"iis-nemesiis", "iis-webshell", "netlink-gpon-rce", "screenconnect-probe",
-		"screenconnect-setup", "screenconnect-login", "screenconnect-admin", "secret-file-probe":
+		"screenconnect-setup", "screenconnect-login", "screenconnect-admin", "secret-file-probe",
+		"sap-netweaver-probe", "sap-netweaver-upload", "sap-netweaver-webshell":
 		return true
 	default:
 		return false

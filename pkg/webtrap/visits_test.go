@@ -25,7 +25,7 @@ func TestVisitsDoNotCreateSessions(t *testing.T) {
 	get("198.51.100.40:50000", "/", "zgrab/0.x")
 	get("198.51.100.40:50001", "/favicon.ico", "zgrab/0.x")
 	get("198.51.100.40:50002", "/wp-login.php", "Mozilla/5.0")
-	postReq := httptest.NewRequest(http.MethodPost, "/boaform/admin/formPing", strings.NewReader("target_addr=127.0.0.1;id&waninf=255"))
+	postReq := httptest.NewRequest(http.MethodPost, "/contact", strings.NewReader("message=hello&topic=pricing"))
 	postReq.RemoteAddr = "198.51.100.40:50003"
 	postReq.Header.Set("User-Agent", "zgrab/0.x")
 	srv.ServeHTTP(httptest.NewRecorder(), postReq)
@@ -46,8 +46,8 @@ func TestVisitsDoNotCreateSessions(t *testing.T) {
 			"User-Agent: zgrab/0.x",
 			"GET / 200",
 			"GET /favicon.ico 200",
-			`GET /wp-login.php 404 host=example.com ua="Mozilla/5.0"`,
-			`POST /boaform/admin/formPing 404 host=example.com body="target_addr=127.0.0.1;id&waninf=255"`,
+			`GET /wp-login.php 200 host=example.com ua="Mozilla/5.0"`,
+			`POST /contact 404 host=example.com body="message=hello&topic=pricing"`,
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("visit summary missing %q:\n%s", want, out)
