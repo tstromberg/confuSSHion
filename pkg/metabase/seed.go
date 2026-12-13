@@ -51,7 +51,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 	}
 	s.Dir(webapp.VFSPath(a.Dir), owner, group, 0o755)
 	s.Dir(webapp.VFSPath(a.join("plugins")), owner, group, 0o755)
-	s.SyntheticZip(webapp.VFSPath(a.Jar()), owner, group, 0o644, jarBuilt, jarEntries, 291_843_617)
+	s.SyntheticZip(webapp.VFSPath(a.Jar()), owner, group, 0o644, jarBuilt, jarEntries, 507_041_913)
 	if a.servesHTTPS() {
 		s.Synthetic(webapp.VFSPath(a.join("keystore.jks")), owner, group, 0o600, magicJKS, 2_718)
 	}
@@ -202,17 +202,14 @@ func (a *App) seedService(files *webapp.Files) {
 	}.Write(files)
 }
 
-// jarBuilt is when the v0.40.4 uberjar was built.
-var jarBuilt = time.Date(2021, 8, 17, 20, 35, 12, 0, time.UTC)
+// jarBuilt is the publication timestamp of the v0.58.23 uberjar.
+var jarBuilt = time.Date(2026, 8, 4, 14, 8, 18, 0, time.UTC)
 
-// jarEntries is part of the v0.40.4 uberjar's listing: its manifest and
-// version, the entry point, and the H2 1.4.197 driver it bundles, which is
-// what intruders look for before trying H2's JDBC URL tricks.
+// jarEntries is a representative part of the v0.58.23 uberjar's listing.
 var jarEntries = []webapp.ZipEntry{
-	{Name: "META-INF/MANIFEST.MF", Data: []byte("Manifest-Version: 1.0\r\nCreated-By: Leiningen 2.9.6\r\n" +
-		"Built-By: circleci\r\nBuild-Jdk: 11.0.12\r\nMain-Class: metabase.core\r\n\r\n")},
+	{Name: "META-INF/MANIFEST.MF", Data: []byte("Manifest-Version: 1.0\r\nMain-Class: metabase.core\r\n\r\n")},
 	{Name: "META-INF/", Size: 0},
-	{Name: "version.properties", Data: []byte("tag=" + Version + "\nhash=1ffbd25\nbranch=" + releaseBranch +
+	{Name: "version.properties", Data: []byte("tag=" + Version + "\nhash=" + releaseHash + "\nbranch=" + releaseBranch +
 		"\ndate=" + jarBuilt.Format("2006-01-02") + "\n")},
 	{Name: "metabase/", Size: 0},
 	{Name: "metabase/core.clj", Size: 7_214},
@@ -234,7 +231,7 @@ var jarEntries = []webapp.ZipEntry{
 	{Name: "META-INF/maven/com.h2database/h2/", Size: 0},
 	{
 		Name: "META-INF/maven/com.h2database/h2/pom.properties",
-		Data: []byte("#Created by Apache Maven 3.5.0\nversion=1.4.197\ngroupId=com.h2database\nartifactId=h2\n"),
+		Data: []byte("version=2.3.232\ngroupId=com.h2database\nartifactId=h2\n"),
 	},
 	{Name: "org/h2/", Size: 0},
 	{Name: "org/h2/Driver.class", Size: 3_904},

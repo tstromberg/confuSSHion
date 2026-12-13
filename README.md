@@ -43,7 +43,7 @@ Each persona runs only services it plausibly would. Injected commands land in th
 | SSH / Telnet | per-OS banner | weak passwords, scp/sftp drops |
 | PostgreSQL | 8.4 to 18.7, per persona | `COPY ... FROM PROGRAM`, lo_export, UDFs (PGMiner) |
 | Docker Engine API (2375) | 24.0.9 to 28.3.3 | unauthenticated container create/exec |
-| Metabase | 0.40.4 | GeoJSON API |
+| Metabase | 0.58.23 | CVE-2026-72898 reset-password SQL injection; legacy GeoJSON API |
 | IIS / ASP.NET (Windows 11 / Server) | 10.0 / .NET 4.0 | CVE-2026-142748 (NemesIIS) |
 | Apache / PHP (Windows XP) | 2.2.25 / PHP 5.3.28 | CVE-2012-1823 (PHP-CGI), PHP webshells |
 | WinHTTPD / PWS / IIS 1.0 & 4.0 (Win 3.11–NT 4.0) | 1.4 / 4.0 / 1.0 / 4.0 | IIS 4.0 Unicode traversal, CGI/ASP shells |

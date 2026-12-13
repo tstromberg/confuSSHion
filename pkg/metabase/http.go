@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// Respond serves the installed Metabase 0.40.4 profile. Old PHP pages that
+// Respond serves the installed Metabase 0.58.23 profile. Old PHP pages that
 // scanners look for are modeled alongside it.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
 	tls := isHTTPS(r)
@@ -49,6 +50,8 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		return login(body, run, tls)
 	case p == "/api/session/reset_password" && r.Method == http.MethodPost:
 		return a.resetPassword(r, body, run, tls)
+	case p == "/api/user/current" && get:
+		return a.currentUser(r, tls)
 	case p == "/api" || strings.HasPrefix(p, "/api/"):
 		return textResponse(http.StatusUnauthorized, "Unauthenticated", tls)
 	case p == "/favicon.ico" && get:
@@ -166,8 +169,9 @@ func login(body []byte, run webapp.Runner, tls bool) webapp.Response {
 func (a *App) resetPassword(r *http.Request, body []byte, run webapp.Runner, tls bool) webapp.Response {
 	webapp.RecordSubmission(r, run, "metabase-reset-password", a.User, string(body[:min(len(body), 2048)]))
 	var req struct {
-		Token    string `json:"token"`
-		Password string `json:"password"`
+		Token    string          `json:"token"`
+		Password string          `json:"password"`
+		UserID   json.RawMessage `json:"user-id"`
 	}
 	if json.Unmarshal(body, &req) != nil {
 		return jsonResponse(http.StatusBadRequest, `{"message":"Malformed JSON in request body."}`, tls)
@@ -178,7 +182,66 @@ func (a *App) resetPassword(r *http.Request, body []byte, run webapp.Runner, tls
 	if strings.TrimSpace(req.Password) == "" {
 		return jsonResponse(http.StatusBadRequest, `{"errors":{"password":"value must be a non-blank string."}}`, tls)
 	}
+	// CVE-2026-72898 allowed an unexpected user-id map to carry a HoneySQL
+	// raw expression into the application-database query. Model the exploit's
+	// observable session-forging side effect, but never execute the submitted
+	// SQL. Real attacks normally insert a UUID into core_session, then present
+	// that UUID in X-Metabase-Session.
+	if sql := rawSQL(req.UserID); forgesSession(sql) {
+		for _, id := range sessionUUID.FindAllString(sql, -1) {
+			a.addSession(strings.ToLower(id))
+		}
+	}
 	return jsonResponse(http.StatusBadRequest, `{"errors":{"token":"Invalid reset token"}}`, tls)
+}
+
+var sessionUUID = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+
+// rawSQL extracts a HoneySQL raw expression from either {"raw":"..."} or
+// nested forms such as {"select":{"raw":"..."}} used by public probes.
+func rawSQL(data json.RawMessage) string {
+	if len(data) == 0 {
+		return ""
+	}
+	var value any
+	if json.Unmarshal(data, &value) != nil {
+		return ""
+	}
+	var find func(any) string
+	find = func(v any) string {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			return ""
+		}
+		if raw, ok := obj["raw"].(string); ok {
+			return raw
+		}
+		for _, child := range obj {
+			if raw := find(child); raw != "" {
+				return raw
+			}
+		}
+		return ""
+	}
+	return find(value)
+}
+
+func forgesSession(sql string) bool {
+	lower := strings.ToLower(sql)
+	return strings.Contains(lower, "insert") && strings.Contains(lower, "core_session")
+}
+
+func (a *App) currentUser(r *http.Request, tls bool) webapp.Response {
+	id := strings.TrimSpace(r.Header.Get("X-Metabase-Session"))
+	if id == "" {
+		if cookie, err := r.Cookie("metabase.SESSION"); err == nil {
+			id = cookie.Value
+		}
+	}
+	if !a.hasSession(strings.ToLower(id)) {
+		return textResponse(http.StatusUnauthorized, "Unauthenticated", tls)
+	}
+	return jsonResponse(http.StatusOK, `{"id":1,"email":"admin@example.com","first_name":"Admin","last_name":"User","common_name":"Admin User","is_superuser":true,"is_active":true}`, tls)
 }
 
 func (a *App) siteURL() string {
@@ -200,7 +263,7 @@ func (a *App) properties() []byte {
 		"site-url":                       a.siteURL(),
 		"site-locale":                    "en",
 		"application-name":               "Metabase",
-		"version":                        map[string]string{"tag": Version, "branch": releaseBranch},
+		"version":                        map[string]string{"tag": Version, "hash": releaseHash, "date": releaseDate},
 		"instance-creation":              created.UTC().Format("2006-01-02T15:04:05.000Z"),
 		"startup-time-millis":            float64(18000 + seed%9000),
 		"anon-tracking-enabled":          false,

@@ -58,8 +58,8 @@ func TestUbuntuWebApps(t *testing.T) {
 		// The listing an intruder took on 2026-12-11 looking for the bundled
 		// H2, which unzip refused while file called the jar a ZIP archive.
 		{`unzip -l /opt/metabase/metabase.jar 2>/dev/null | grep -i "org/h2" | head -20`, "org/h2/Driver.class\n"},
-		{"unzip -l /opt/metabase/metabase.jar", "2021-08-17 20:35   version.properties\n"},
-		{"unzip -p /opt/metabase/metabase.jar META-INF/maven/com.h2database/h2/pom.properties", "version=1.4.197\n"},
+		{"unzip -l /opt/metabase/metabase.jar", "2026-08-04 14:08   version.properties\n"},
+		{"unzip -p /opt/metabase/metabase.jar META-INF/maven/com.h2database/h2/pom.properties", "version=2.3.232\n"},
 		{"cd /tmp && unzip -o /opt/metabase/metabase.jar 'META-INF/*' && cat /tmp/META-INF/maven/com.h2database/h2/pom.properties", "artifactId=h2\n"},
 		{"file /opt/metabase/metabase.jar", "metabase.jar: Java archive data (JAR)\n"},
 	} {

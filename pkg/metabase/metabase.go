@@ -1,5 +1,5 @@
-// Package metabase simulates Metabase v0.40.4, including a fixture for the
-// legacy GeoJSON API. No Metabase server or JVM is launched.
+// Package metabase simulates Metabase v0.58.23, including a fixture for
+// CVE-2026-72898. No Metabase server, database, or JVM is launched.
 package metabase
 
 import (
@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Version is the emulated Metabase release.
-const Version = "v0.40.4"
+const Version = "v0.58.23"
 
 // Ports the JVM listens on: plain HTTP (MB_JETTY_PORT) and HTTPS
 // (MB_JETTY_SSL_PORT).
@@ -63,11 +64,14 @@ type Install struct {
 // App is one simulated Metabase instance.
 type App struct {
 	Install
+
+	mu       sync.RWMutex
+	sessions map[string]struct{}
 }
 
 // New returns the instance described by in.
 func New(in *Install) *App {
-	a := &App{Install: *in}
+	a := &App{Install: *in, sessions: make(map[string]struct{})}
 	if a.Group == "" {
 		a.Group = a.User
 	}
@@ -80,9 +84,24 @@ func New(in *Install) *App {
 func (a *App) siteUUID() string { return uuidFrom("site-uuid|" + a.Hostname) }
 
 const (
-	releaseBranch = "release-x.40.x"
-	releaseLabel  = Version + " (" + releaseBranch + ")"
+	releaseBranch = "release-x.58.x"
+	releaseHash   = "fd1edda"
+	releaseDate   = "2026-08-04"
+	releaseLabel  = Version + " (" + releaseHash + ")"
 )
+
+func (a *App) addSession(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sessions[id] = struct{}{}
+}
+
+func (a *App) hasSession(id string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	_, ok := a.sessions[id]
+	return ok
+}
 
 func (a *App) servesHTTPS() bool { return a.HTTPPort == HTTPPort }
 

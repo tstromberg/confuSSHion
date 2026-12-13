@@ -47,7 +47,7 @@ func TestWebDecoyServesPersonaMetabase(t *testing.T) {
 	client := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // the decoy certificate is self-signed
 	}}
-	want := `"tag":"v0.40.4"`
+	want := `"tag":"v0.58.23"`
 	for _, u := range []string{"http://" + httpLn.Addr().String(), "https://" + httpsLn.Addr().String()} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"/api/session/properties", http.NoBody)
 		if err != nil {

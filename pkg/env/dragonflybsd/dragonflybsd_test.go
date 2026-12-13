@@ -73,7 +73,7 @@ func TestDragonFlyBSDCommandsAndHAMMER2(t *testing.T) {
 		{"pkg audit", "CVE-2023-38545", 1},
 		{"mount", "hammer2", 0},
 		{"cat /etc/rc.conf", "ifconfig_igb0", 0},
-		{"curl -s http://localhost/api/session/properties", "v0.40.4", 0},
+		{"curl -s http://localhost/api/session/properties", "v0.58.23", 0},
 		{"ps auxww", "/usr/local/bin/redis-server --protected-mode no --dir /var/db/redis --daemonize yes", 0},
 		{"sockstat -4l", "root     redis-serv 931", 0},
 		{"netstat -an", "*.6379 ", 0},
