@@ -21,8 +21,11 @@ const (
 	nemesiisMethod = "iis-nemesiis"
 
 	maxNemesIISPayloadBytes = 32 << 10
-	maxNemesIISHeaders      = 16
-	maxNemesIISHeaderBytes  = 16 << 10
+	// MinNemesIISSampleBytes suppresses the short reconnaissance frames that
+	// otherwise dominate sample tracking without carrying a useful payload.
+	MinNemesIISSampleBytes = 400
+	maxNemesIISHeaders     = 16
+	maxNemesIISHeaderBytes = 16 << 10
 )
 
 var (
@@ -90,7 +93,7 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 	if !ok {
 		return webapp.Response{}, false
 	}
-	webapp.RecordScript(r, "nemesiis.vb", []byte(normalized))
+	RecordNemesIISScript(r, normalized)
 
 	sim := a.simulateNemesIIS(r, body, normalized, run)
 	if sim.failure != "" {
@@ -141,6 +144,17 @@ func (a *App) handleNemesIIS(r *http.Request, body []byte, run webapp.Runner) (w
 		Body:   []byte(respBody),
 		Header: headers,
 	}, true
+}
+
+// RecordNemesIISScript keeps normalized as a malware-analysis artifact only
+// when it is large enough to be useful. Detection and safe simulation still
+// run for shorter probes; they simply do not create nemesiis.vb samples.
+func RecordNemesIISScript(r *http.Request, normalized string) {
+	data := []byte(normalized)
+	if len(data) < MinNemesIISSampleBytes {
+		return
+	}
+	webapp.RecordScript(r, "nemesiis.vb", data)
 }
 
 // runtimeErrorPage is the page ASP.NET 4.x sends a remote client for an

@@ -13,6 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/iis"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/leftovers"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -247,15 +248,26 @@ tasks:
 func TestNemesIISPayloadRunsOnUniversalSurface(t *testing.T) {
 	srv, col := newSampleServer(t, 443)
 	// The shape sprayed at the NT 4.0 persona on 2026-12-10.
-	target := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
+	shortTarget := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
 		"System.Diagnostics.Process.Start(%E2%80%9Dcmd.exe%E2%80%9D,%E2%80%9D/c%20whoami%E2%80%9D)%E2%80%A8End%20Sub%E2%80%A8%23End%20If"
-	req := httptest.NewRequest(http.MethodGet, target, http.NoBody)
+	req := httptest.NewRequest(http.MethodGet, shortTarget, http.NoBody)
 	req.RemoteAddr = "198.51.100.31:40000"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Server") != "Microsoft-IIS/10.0" {
 		t.Errorf("status = %d server=%q, want universal IIS response", rec.Code, rec.Header().Get("Server"))
 	}
+	if _, ok := col.find("nemesiis.vb"); ok {
+		t.Errorf("sub-%d-byte NemesIIS probe was captured: %q", iis.MinNemesIISSampleBytes, col.names())
+	}
+
+	// A substantial payload is still captured. Padding is a VB comment so it
+	// does not alter the simulated Process.Start behavior.
+	longTarget := shortTarget + "%E2%80%A8%27" + strings.Repeat("A", iis.MinNemesIISSampleBytes)
+	req = httptest.NewRequest(http.MethodGet, longTarget, http.NoBody)
+	req.RemoteAddr = "198.51.100.32:40000"
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
 	if vb, ok := col.find("nemesiis.vb"); !ok || !strings.Contains(vb, "Process.Start") {
 		t.Errorf("nemesiis.vb = %q, %v; samples = %q", vb, ok, col.names())
 	}

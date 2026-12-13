@@ -47,7 +47,7 @@ func (s *Server) injections(r *http.Request, body []byte, record recordFunc) {
 	ip := clientIP(r)
 	if vb, ok := iis.NemesIISPayload(r); ok {
 		// IIS 10 keeps it too; samples are deduplicated per request.
-		webapp.RecordScript(r, "nemesiis.vb", []byte(vb))
+		iis.RecordNemesIISScript(r, vb)
 	}
 	for _, cmd := range s.shells.lookup(ip, path.Clean("/"+r.URL.Path)) {
 		record("webshell-exec", "", cmd, "", false)
