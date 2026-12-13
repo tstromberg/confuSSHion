@@ -279,6 +279,65 @@ func TestNextJSEndToEnd(t *testing.T) {
 	}
 }
 
+func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
+	// Port 443 is normally the Ubuntu persona's Metabase/Laravel front door.
+	// Strong exploit fingerprints should still reach the universal polyglot
+	// surface, while its ordinary routes remain owned by that front door.
+	srv, st := newUbuntuServer(t, 443)
+	do := func(method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.88:42000"
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+
+	next := do(http.MethodPost, "/_next/image", `["$1:aa:aa"]`, map[string]string{
+		"Next-Action": "x", "Content-Type": "text/plain;charset=UTF-8",
+	})
+	if next.Code != http.StatusInternalServerError || next.Header().Get("X-Powered-By") != "Next.js" ||
+		!strings.Contains(next.Header().Get("Content-Type"), "text/x-component") {
+		t.Errorf("React2Shell probe => %d %v %q", next.Code, next.Header(), next.Body.String())
+	}
+
+	langflowBody := `{"code":"@exec(\"raise Exception('abp_e79293e4f61')\")\ndef _f(): pass"}`
+	lf := do(http.MethodPost, "/api/v1/validate/code", langflowBody, map[string]string{"Content-Type": "application/json"})
+	if lf.Code != http.StatusInternalServerError || lf.Header().Get("Server") != "uvicorn" ||
+		!strings.Contains(lf.Body.String(), "abp_e79293e4f61") {
+		t.Errorf("Langflow probe => %d %v %q", lf.Code, lf.Header(), lf.Body.String())
+	}
+
+	nemesTarget := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
+		"System.Diagnostics.Process.Start(%E2%80%9Dcmd.exe%E2%80%9D,%E2%80%9D/c%20whoami%E2%80%9D)%E2%80%A8End%20Sub%E2%80%A8%23End%20If"
+	nemes := do(http.MethodGet, nemesTarget, "", nil)
+	if nemes.Code != http.StatusOK || nemes.Header().Get("Server") != "Microsoft-IIS/10.0" {
+		t.Errorf("NemesIIS probe => %d %v %q", nemes.Code, nemes.Header(), nemes.Body.String())
+	}
+
+	for method, user := range map[string]string{
+		"https/nextjs-action":     "portal",
+		"https/langflow-validate": "langflow",
+		"https/iis-nemesiis":      "DefaultAppPool",
+	} {
+		if !sessionAs(t, st, method, user) {
+			t.Errorf("no %s session as %s", method, user)
+		}
+	}
+	records, err := st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil || len(records) != 3 {
+		t.Fatalf("request records = %d, err=%v", len(records), err)
+	}
+	for _, record := range records {
+		if record.Disposition != "session-created" || record.SessionSID == "" {
+			t.Errorf("request was not linked to a session: %+v", record)
+		}
+	}
+}
+
 func TestNextJSSyntheticProgramSharesOnlyItsVirtualOverlay(t *testing.T) {
 	srv, st := newUbuntuServer(t, 3000)
 	post := func(src, remote string) *httptest.ResponseRecorder {

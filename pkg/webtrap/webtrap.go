@@ -61,8 +61,17 @@ type Server struct {
 	deviceReceipts deviceReceipts
 	shells         shells // web shells clients uploaded, run when requested
 	visits         visits // requests that ran nothing, recorded by Serve
+	surfaceOnce    sync.Once
+	surface        *exploitSurface
 	Port           int
 	DeviceFixtures bool // opt in to stand-in embedded routes on shared HTTP ports
+}
+
+func (s *Server) exploitSurface() *exploitSurface {
+	s.surfaceOnce.Do(func() {
+		s.surface = newExploitSurface(s.Runner.Persona().Info().Hostname)
+	})
+	return s.surface
 }
 
 // site returns the active persona's application on s.Port.
@@ -234,7 +243,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case readErr != nil:
 		resp = bodyErrorResponse(readErr)
 	default:
-		if fixture, ok := s.deviceFixture(r, body, run); ok {
+		if overlay, ok := s.exploitSurface().Respond(r, body, run); ok {
+			resp = overlay
+		} else if fixture, ok := s.deviceFixture(r, body, run); ok {
 			resp = fixture
 		} else {
 			resp = site.App.Respond(r, body, run)
@@ -405,6 +416,7 @@ func recordWithoutCmd(method string) bool {
 		"camera-ptz-upload", "gpon-diagnostics", "metabase-geojson", "nextjs-metadata-probe",
 		"openwrt-webapi", "openwrt-luci-locale", "hikvision-weblanguage",
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
+		"langflow-validate",
 		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
 		"iis-nemesiis", "iis-webshell":
 		return true

@@ -81,6 +81,21 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 }
 
+// HandlesExploit reports whether r is part of the stateful React Server
+// Function attack surface: either a Next-Action call or a POST to a handler a
+// previous action grafted onto Node's HTTP server. It lets a front door expose
+// this exploit flow without claiming every ordinary route is a Next.js page.
+func (a *App) HandlesExploit(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	if r.Header.Get("Next-Action") != "" {
+		return true
+	}
+	_, ok := a.grafted(r.URL.RequestURI())
+	return ok
+}
+
 // action answers a server function call. Recognized literal commands run
 // in the persona; unresolved expressions are audit evidence. When the payload reports its result through a
 // NEXT_REDIRECT digest, as React2Shell scanners do to confirm the bug, the

@@ -242,10 +242,9 @@ tasks:
 	}
 }
 
-// TestNemesIISPayloadKeptWhereUnserved checks that a NemesIIS request sprayed
-// at a server that cannot run it, as IIS 4.0 or nginx cannot, still keeps its
-// VB code as a sample while the server's own 404 stands.
-func TestNemesIISPayloadKeptWhereUnserved(t *testing.T) {
+// TestNemesIISPayloadRunsOnUniversalSurface checks that a NemesIIS request
+// sprayed at a non-IIS persona is accepted by the collection-first overlay.
+func TestNemesIISPayloadRunsOnUniversalSurface(t *testing.T) {
 	srv, col := newSampleServer(t, 443)
 	// The shape sprayed at the NT 4.0 persona on 2026-12-10.
 	target := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
@@ -254,8 +253,8 @@ func TestNemesIISPayloadKeptWhereUnserved(t *testing.T) {
 	req.RemoteAddr = "198.51.100.31:40000"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want the server's own 404", rec.Code)
+	if rec.Code != http.StatusOK || rec.Header().Get("Server") != "Microsoft-IIS/10.0" {
+		t.Errorf("status = %d server=%q, want universal IIS response", rec.Code, rec.Header().Get("Server"))
 	}
 	if vb, ok := col.find("nemesiis.vb"); !ok || !strings.Contains(vb, "Process.Start") {
 		t.Errorf("nemesiis.vb = %q, %v; samples = %q", vb, ok, col.names())
