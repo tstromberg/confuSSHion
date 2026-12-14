@@ -274,7 +274,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if isCrayExec(data) {
 		return ""
 	}
-	return "sh: " + arg0 + ": cannot execute"
+	return arg0 + ": cannot execute"
 }
 
 func isCrayExec(data []byte) bool {

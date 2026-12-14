@@ -107,6 +107,14 @@ func TestSolaris11NativeCommands(t *testing.T) {
 		{"awk passwd", `awk -F: '/jwalsh/ {print $1, $6}' /etc/passwd`, "jwalsh /export/home/jwalsh\n", "", 0, ""},
 		{"sed replace", `echo "hello world" | sed 's/world/solaris/'`, "hello solaris\n", "", 0, ""},
 		{"sed delegate complex", `echo x | sed -n '1h;2H;g'`, "DELEGATED:/usr/bin/sed\n", "", 0, ""},
+		{
+			"awk uptime int/%", `echo 1692000.00 | awk '{print int($1/86400)"d "int($1%86400/3600)"h "int($1%3600/60)"m"}'`,
+			"19d 14h 0m\n", "", 0, "DELEGATED",
+		},
+		{
+			"awk precedence and OFMT", `echo 125 | awk '{print $1%60 "s", -$1+5, 10/3, (1+2)*3, length("ab" "c")}'`,
+			"5s -120 3.33333 9 3\n", "", 0, "DELEGATED",
+		},
 		{"awk delegate complex", `echo x | awk 'BEGIN{a=1} {a+=1} END{print a}'`, "DELEGATED:/usr/bin/awk\n", "", 0, ""},
 		{"netstat native -rn", `netstat -rn`, "Routing Table: IPv4", "", 0, "DELEGATED"},
 		{"netstat delegate -s", `netstat -s`, "DELEGATED:/usr/bin/netstat\n", "", 0, ""},

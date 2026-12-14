@@ -201,7 +201,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if isOS2Exe(data) {
 		return ""
 	}
-	return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+	return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 }
 
 func isOS2Exe(data []byte) bool {

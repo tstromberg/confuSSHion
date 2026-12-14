@@ -245,7 +245,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 		data[1] == 0x0e && data[2] == 0x17 && data[3] == 0x22) {
 		return ""
 	}
-	return fmt.Sprintf("sh: %s: %s: bad magic number", path.Base(arg0), arg0)
+	return fmt.Sprintf("%s: %s: bad magic number", path.Base(arg0), arg0)
 }
 
 // ExecDelay implements env.Persona.

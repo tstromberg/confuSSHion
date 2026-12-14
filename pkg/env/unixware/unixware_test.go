@@ -34,8 +34,9 @@ func TestUnixWarePersonaCommandsAndELF(t *testing.T) {
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x02, 0x00, 0x3e, 0x00,
 	}
-	if msg := e.CheckELF(elf64, "./miner64"); !strings.Contains(msg, "UX:sh: ERROR:") {
-		t.Errorf("CheckELF(x86_64) = %q, want UX:sh error", msg)
+	// The shell labels it: UX:sh: ERROR: ./miner64: Cannot execute.
+	if msg := e.CheckELF(elf64, "./miner64"); msg != "./miner64: Cannot execute" {
+		t.Errorf("CheckELF(x86_64) = %q, want ./miner64: Cannot execute", msg)
 	}
 
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: "sys"}

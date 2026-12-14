@@ -131,6 +131,13 @@ func times(_ context.Context, p *Proc) int {
 
 // Warnf reports an error the way the active shell dialect does.
 func (p *Proc) Warnf(format string, args ...any) {
+	if p.Sh.Dialect == DialectBusyBox && len(p.Args) > 0 {
+		// ash names the builtin before the line: sh: cd: line 2: ...
+		if rest, ok := strings.CutPrefix(format, p.Args[0]+": "); ok {
+			printf(p.Stderr, p.Sh.ashPrefix(p.Args[0])+rest+"\n", args...)
+			return
+		}
+	}
 	printf(p.Stderr, p.Sh.prefix(true)+format+"\n", args...)
 }
 
@@ -217,13 +224,21 @@ func cd(_ context.Context, proc *Proc) int {
 		case sh.zos:
 			proc.Warnf("cd: %s: %s", dir, zosErrText(err))
 		case sh.Dialect == DialectBash:
-			proc.Warnf("cd: %s: %s", dir, fsErrText(err))
+			proc.Warnf("cd: %s: %s", dir, Strerror(err))
 		case sh.Dialect == DialectDash:
 			proc.Warnf("cd: can't cd to %s", dir)
 			return 2
 		case sh.Dialect == DialectAsh:
-			proc.Warnf("cd: %s: %s", dir, fsErrText(err))
+			proc.Warnf("cd: %s: %s", dir, Strerror(err))
 			return 2
+		case sh.Dialect == DialectBusyBox && sh.busyBoxBefore(1, 28):
+			proc.Warnf("cd: can't cd to %s", dir)
+			return 2
+		case sh.Dialect == DialectBusyBox:
+			proc.Warnf("cd: can't cd to %s: %s", dir, Strerror(err))
+			return 2
+		case sh.pdksh:
+			proc.Warnf("cd: %s - %s", dir, Strerror(err))
 		case errors.Is(err, vfs.ErrNotDir):
 			proc.Warnf("cd: %s: not a directory", dir)
 		case errors.Is(err, vfs.ErrPerm):

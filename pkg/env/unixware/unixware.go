@@ -186,7 +186,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	class := elf.Class(data[4])
 	machine := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
 	if class != elf.ELFCLASS32 || machine != elf.EM_386 {
-		return fmt.Sprintf("UX:sh: ERROR: %s: Cannot execute", arg0)
+		return fmt.Sprintf("%s: Cannot execute", arg0)
 	}
 	return ""
 }

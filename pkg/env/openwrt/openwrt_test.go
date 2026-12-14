@@ -113,7 +113,7 @@ func TestOpenWrtCheckELF(t *testing.T) {
 	if msg := e.CheckELF(makeELF(elf.ELFCLASS32, elf.EM_MIPS), "./bot.mipsel"); msg != "" {
 		t.Errorf("mipsel ELF rejected: %q", msg)
 	}
-	if msg := e.CheckELF(makeELF(elf.ELFCLASS64, elf.EM_X86_64), "./bot.x86"); !strings.Contains(msg, "ash: ./bot.x86: Exec format error") {
+	if msg := e.CheckELF(makeELF(elf.ELFCLASS64, elf.EM_X86_64), "./bot.x86"); !strings.Contains(msg, "./bot.x86: Exec format error") {
 		t.Errorf("x86_64 ELF error = %q, want ash Exec format error", msg)
 	}
 }

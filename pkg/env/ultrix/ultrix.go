@@ -171,7 +171,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 2 && data[0] == 0x62 && data[1] == 0x01 {
 		return ""
 	}
-	return fmt.Sprintf("sh: %s: cannot execute", arg0)
+	return fmt.Sprintf("%s: cannot execute", arg0)
 }
 
 // ExecDelay simulates DECstation 5000/240 (40 MHz R3000A) command latency.

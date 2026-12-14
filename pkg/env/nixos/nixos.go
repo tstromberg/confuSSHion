@@ -377,14 +377,14 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 		return ""
 	}
 	if data[5] != byte(elf.ELFDATA2LSB) {
-		return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+		return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 	}
 	m := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
 	if (data[4] == byte(elf.ELFCLASS64) && m == elf.EM_X86_64) ||
 		(data[4] == byte(elf.ELFCLASS32) && m == elf.EM_386) {
 		return ""
 	}
-	return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+	return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 }
 
 // ExecDelay implements env.Persona with fast Ryzen 9 9950X3D2 + NVMe latency.

@@ -28,7 +28,7 @@ func ensureSessionAccount(
 		return usr, "/tmp"
 	}
 
-	rootFS := &vfs.FS{Base: base, Over: overlay, User: "root", Group: "root", SkipSampleHooks: true}
+	rootFS := &vfs.FS{Base: base, Over: overlay, User: "root", Group: "root", SkipSampleHooks: true, System: true}
 	if known {
 		if usr.Home != "" {
 			ensureDirOwned(rootFS, usr.Home, usr.Name, usr.Group)

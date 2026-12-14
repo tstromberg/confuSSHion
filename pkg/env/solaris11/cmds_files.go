@@ -43,6 +43,8 @@ func vfsErrMsg(err error) string {
 		return "Directory not empty"
 	case errors.Is(err, vfs.ErrNoSpace):
 		return "No space left on device"
+	case errors.Is(err, vfs.ErrReadOnly):
+		return "Read-only file system"
 	case errors.Is(err, vfs.ErrLoop):
 		return "Number of symbolic links encountered during path name traversal exceeds MAXSYMLINKS"
 	default:

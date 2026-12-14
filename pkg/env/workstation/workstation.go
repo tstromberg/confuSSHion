@@ -44,8 +44,13 @@ type Process struct {
 
 // Profile is the evidence-backed description of one installed workstation.
 type Profile struct {
-	Bash      shell.BashInfo // the release's GNU bash, if it ships one
-	Native    map[string]string
+	Bash   shell.BashInfo // the release's GNU bash, if it ships one
+	Native map[string]string
+	// Passwords holds /etc/passwd password fields by account, for a system
+	// whose /etc/passwd holds its hashes; any other account gets "*", as
+	// /etc/passwd shows where a directory service holds them or the account
+	// cannot log in.
+	Passwords map[string]string
 	MAC       string
 	SSHBanner string
 	Hostname  string
@@ -291,7 +296,7 @@ func (e *Env) CheckELF(data []byte, arg string) string {
 		bad = e.Profile.Name == "irix" || cpu != e.Profile.CPU
 	}
 	if bad {
-		return fmt.Sprintf("%s: %s: cannot execute binary file", path.Base(e.Profile.Shell), arg)
+		return fmt.Sprintf("%s: cannot execute binary file", arg)
 	}
 	return ""
 }
@@ -352,7 +357,11 @@ func (e *Env) seed(nodes map[string]*vfs.Node) {
 	dir(e.Profile.UserHome, e.Profile.User, 0o750)
 	var passwd strings.Builder
 	for _, u := range e.Users {
-		fmt.Fprintf(&passwd, "%s:*:%d:%d:%s:%s:%s\n", u.Name, u.UID, u.GID, u.GECOS, u.Home, u.Shell)
+		pw := e.Profile.Passwords[u.Name]
+		if pw == "" {
+			pw = "*"
+		}
+		fmt.Fprintf(&passwd, "%s:%s:%d:%d:%s:%s:%s\n", u.Name, pw, u.UID, u.GID, u.GECOS, u.Home, u.Shell)
 		dir(u.Home, u.Name, 0o750)
 	}
 	file("/etc/passwd", passwd.String(), "root", 0o644, 24*time.Hour)

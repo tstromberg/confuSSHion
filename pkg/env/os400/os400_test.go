@@ -118,7 +118,7 @@ func TestLinuxProbesFail(t *testing.T) {
 			t.Errorf("%q: code=%d stderr=%q want %q", tc.cmd, code, errs, tc.want)
 		}
 	}
-	if msg := s.e.CheckELF([]byte("\x7fELF\x02\x01\x01\x00"), "./x86"); msg != "bash: ./x86: cannot execute binary file: Exec format error" {
+	if msg := s.e.CheckELF([]byte("\x7fELF\x02\x01\x01\x00"), "./x86"); msg != "./x86: cannot execute binary file: Exec format error" {
 		t.Errorf("CheckELF(ELF) = %q", msg)
 	}
 	if msg := s.e.CheckELF([]byte{0x01, 0xf7, 0, 0}, "./aix"); msg != "" {

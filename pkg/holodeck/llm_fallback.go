@@ -97,7 +97,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	if err == nil && len(data) >= 20 && bytes.HasPrefix(data, []byte("\x7fELF")) {
 		if curEnv != nil {
 			if msg := curEnv.CheckELF(data, proc.Args[0]); msg != "" {
-				proc.Errorf("%s", msg)
+				proc.ShellErrorf("%s", msg)
 				return 126
 			}
 		}

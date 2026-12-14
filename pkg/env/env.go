@@ -106,6 +106,9 @@ type Persona interface {
 	Commands() map[string]shell.Command
 	LookupPersonaUser(name string) (User, bool)
 	LookupPersonaUID(uid int) (User, bool)
+	// CheckELF reports why the system cannot run the executable data at
+	// arg0, as its shell words it after the prefix it gives all its errors
+	// (-bash: or sh: line 3: …), or "" if the system can run it.
 	CheckELF(data []byte, arg0 string) string
 	ExecDelay(ctx context.Context, resolvedPath string)
 	LoginDelay(ctx context.Context, interactive bool)
@@ -152,6 +155,12 @@ type TimeZoneProvider interface {
 // formats match it.
 type BashProvider interface {
 	Bash() shell.BashInfo
+}
+
+// BusyBoxProvider is optionally implemented by personas whose shell is
+// BusyBox ash, to name the BusyBox release, whose wording ash follows.
+type BusyBoxProvider interface {
+	BusyBoxVersion() string
 }
 
 // AccountProvisioner is optionally implemented by personas with non-POSIX user

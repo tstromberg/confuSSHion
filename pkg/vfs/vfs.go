@@ -42,6 +42,7 @@ var (
 	ErrIsDir    = errors.New("is a directory")
 	ErrNotEmpty = errors.New("directory not empty")
 	ErrNoSpace  = errors.New("no space left on device")
+	ErrReadOnly = errors.New("read-only file system")
 	ErrLoop     = errors.New("too many levels of symbolic links")
 )
 
@@ -65,10 +66,12 @@ type Node struct {
 
 // Base is a read-only tree shared by every overlay.
 type Base struct {
-	nodes   map[string]*Node
-	kids    map[string][]string // directory to sorted child names
-	aliases map[string]string   // virtual directory prefixes, such as /@unixroot
-	fold    bool                // whether names match regardless of case
+	nodes    map[string]*Node
+	kids     map[string][]string // directory to sorted child names
+	aliases  map[string]string   // virtual directory prefixes, such as /@unixroot
+	writable []string            // mount points of read-write filesystems beneath a read-only root
+	fold     bool                // whether names match regardless of case
+	readOnly bool                // the root filesystem is mounted read-only
 }
 
 // NewBase returns a base tree of nodes keyed by absolute path.
@@ -101,6 +104,15 @@ func NewBase(nodes map[string]*Node) (*Base, error) {
 // listing it. Names keep the spelling they were created with.
 func (b *Base) CaseInsensitive(aliases map[string]string) *Base {
 	return &Base{nodes: b.nodes, kids: b.kids, aliases: aliases, fold: true}
+}
+
+// ReadOnly returns b with its root filesystem mounted read-only, as a
+// squashfs root is, but for the read-write filesystems mounted at writable,
+// such as a tmpfs /tmp.
+func (b *Base) ReadOnly(writable ...string) *Base {
+	c := *b
+	c.readOnly, c.writable = true, slices.Clone(writable)
+	return &c
 }
 
 // WithNodes returns a new Base containing all nodes from b plus extra,
@@ -141,6 +153,7 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 		return nil, err
 	}
 	nb.fold, nb.aliases = b.fold, b.aliases
+	nb.readOnly, nb.writable = b.readOnly, b.writable
 	return nb, nil
 }
 
@@ -341,6 +354,23 @@ type FS struct {
 	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
 	// (e.g. internal account provisioning).
 	SkipSampleHooks bool
+	// System marks writes the system image itself makes, such as account
+	// provisioning, which a read-only root does not stop.
+	System bool
+}
+
+// readOnly reports whether the resolved path rp is on a read-only
+// filesystem, which refuses changes with EROFS.
+func (f *FS) readOnly(rp string) bool {
+	if f.System || f.Base == nil || !f.Base.readOnly {
+		return false
+	}
+	for _, m := range f.Base.writable {
+		if rp == m || strings.HasPrefix(rp, m+"/") {
+			return false
+		}
+	}
+	return true
 }
 
 // SetSourceURL records the provenance URL for a file written at p.
@@ -556,6 +586,9 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 	rp, n, err := f.walk(p, true)
 	switch {
 	case errors.Is(err, ErrNotExist) && rp != "":
+		if f.readOnly(rp) {
+			return changeEvent{}, ErrReadOnly
+		}
 		if !f.can(f.node(path.Dir(rp)), 2) {
 			return changeEvent{}, ErrPerm
 		}
@@ -564,6 +597,8 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 		return changeEvent{}, err
 	case n.Mode.IsDir():
 		return changeEvent{}, ErrIsDir
+	case n.Mode.IsRegular() && f.readOnly(rp):
+		return changeEvent{}, ErrReadOnly // a device on it may still be written
 	case !f.can(n, 2):
 		return changeEvent{}, ErrPerm
 	case !n.Mode.IsRegular():
@@ -621,6 +656,8 @@ func (f *FS) create(p string, n *Node) error {
 			return ErrExist
 		case rp == "" || !errors.Is(err, ErrNotExist):
 			return err
+		case f.readOnly(rp):
+			return ErrReadOnly
 		case !f.can(f.node(path.Dir(rp)), 2):
 			return ErrPerm
 		}
@@ -646,6 +683,8 @@ func (f *FS) Remove(p string) error {
 		defer f.Over.mu.Unlock()
 		rp, n, err := f.walk(p, false)
 		switch {
+		case rp != "" && rp != "/" && (err == nil || errors.Is(err, ErrNotExist)) && f.readOnly(rp):
+			return ErrReadOnly // unlinkat(2) asks for a writable mount first
 		case err != nil:
 			return err
 		case rp == "/":
@@ -686,6 +725,8 @@ func (f *FS) Rename(from, to string) error {
 			return nil
 		case src == "/" || strings.HasPrefix(dst, src+"/"):
 			return ErrInvalid
+		case f.readOnly(src) || f.readOnly(dst):
+			return ErrReadOnly
 		case old != nil && old.Mode.IsDir():
 			return ErrIsDir
 		case !f.mayUnlink(src, n) || !f.can(f.node(path.Dir(dst)), 2):
@@ -796,6 +837,9 @@ func (f *FS) editChecked(p string, fn func(*Node) error) error {
 		rp, n, err := f.walk(p, true)
 		if err != nil {
 			return err
+		}
+		if f.readOnly(rp) {
+			return ErrReadOnly
 		}
 		if !f.Superuser() && f.User != n.Owner {
 			return ErrPerm

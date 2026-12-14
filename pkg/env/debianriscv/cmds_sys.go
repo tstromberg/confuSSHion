@@ -1272,6 +1272,8 @@ func vfsErrText(err error) string {
 		return "Is a directory"
 	case errors.Is(err, vfs.ErrNotDir):
 		return "Not a directory"
+	case errors.Is(err, vfs.ErrReadOnly):
+		return "Read-only file system"
 	default:
 		return err.Error()
 	}

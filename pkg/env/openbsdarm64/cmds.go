@@ -2,8 +2,10 @@ package openbsdarm64
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -77,6 +79,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
 	reg(cmdUserinfo, "/usr/sbin/userinfo")
+	reg(cmdConfig, "/usr/sbin/config")
+	reg(cmdNslookup, "/usr/bin/nslookup")
 	reg(cmdGroupinfo, "/usr/sbin/groupinfo")
 	reg(unixcmd.OpenBSDPasswd(), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
@@ -963,4 +967,119 @@ func filenameFromURL(raw string) string {
 		return "index.html"
 	}
 	return base
+}
+
+// cmdConfig is config(8), which makes a kernel build directory from a
+// configuration file. Given anything else, as the Cisco-style `config
+// terminal` probe does, it cannot read the file. Building from a real
+// configuration and -e kernel editing are left to the delegate.
+func cmdConfig(ctx context.Context, p *shell.Proc) int {
+	usage := func() int {
+		p.Errorf("usage: config [-p] [-b builddir] [-s srcdir] [config-file]\n" +
+			"       config -e [-u] [-c cmdfile] [-f | -o outfile] infile")
+		return 1
+	}
+	eflag := false
+	args := p.Args[1:]
+	var operands []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			operands = args[i+1:]
+			break
+		}
+		if len(a) < 2 || a[0] != '-' {
+			operands = args[i:]
+			break
+		}
+		for j := 1; j < len(a); j++ {
+			switch c := a[j]; c {
+			case 'e':
+				eflag = true
+			case 'p', 'f', 'u':
+			case 'c', 'b', 's', 'o':
+				if j+1 == len(a) {
+					if i+1 == len(args) {
+						p.Errorf("config: option requires an argument -- %c", c)
+						return usage()
+					}
+					i++
+				}
+				j = len(a)
+			default:
+				p.Errorf("config: unknown option -- %c", c)
+				return usage()
+			}
+		}
+	}
+	if len(operands) > 1 || eflag && len(operands) == 0 {
+		return usage()
+	}
+	if eflag {
+		return p.Delegate(ctx)
+	}
+	conffile := "CONFIG"
+	if len(operands) == 1 {
+		conffile = operands[0]
+	}
+	if _, err := p.Sh.FS.ReadFile(p.Abs(conffile)); err != nil && !errors.Is(err, vfs.ErrIsDir) {
+		p.Errorf("config: cannot read %s: %s", conffile, shell.Strerror(err))
+		return 2
+	}
+	return p.Delegate(ctx)
+}
+
+// cmdNslookup is nslookup(1) from usr.bin/dig, which asks the first
+// nameserver in resolv.conf for a name's A records. A name of more than one
+// label is asked for as it is; one of a single label is tried in the search
+// domain, then as it is. The site's server knows the hosts in /etc/hosts;
+// any other name is looked up in DNS. Interactive use, options, a named
+// server and reverse lookups are left to the delegate.
+func cmdNslookup(ctx context.Context, p *shell.Proc) int {
+	if len(p.Args) != 2 || strings.HasPrefix(p.Args[1], "-") {
+		return p.Delegate(ctx)
+	}
+	name := p.Args[1]
+	if _, err := netip.ParseAddr(name); err == nil || name == "" {
+		return p.Delegate(ctx)
+	}
+	server, search := "127.0.0.1", ""
+	if raw, err := p.Sh.FS.ReadFile("/etc/resolv.conf"); err == nil {
+		gotServer := false
+		for line := range strings.Lines(string(raw)) {
+			f := strings.Fields(line)
+			switch {
+			case len(f) < 2:
+			case f[0] == "nameserver" && !gotServer:
+				server, gotServer = f[1], true
+			case f[0] == "search" || f[0] == "domain":
+				search = f[1]
+			default:
+			}
+		}
+	}
+	p.Printf("Server:\t\t%s\nAddress:\t%s#53\n\n", server, server)
+	tries := []string{name}
+	if !strings.Contains(strings.TrimSuffix(name, "."), ".") && !strings.HasSuffix(name, ".") && search != "" {
+		tries = []string{name + "." + search, name}
+	}
+	for _, try := range tries {
+		try = strings.TrimSuffix(try, ".")
+		addrs := solaris11.HostsAddrs(p, try)
+		if len(addrs) == 0 && p.Sh.Resolve != nil && strings.Contains(try, ".") {
+			addrs = p.Sh.Resolve(ctx, try)
+		}
+		var answer strings.Builder
+		for _, a := range addrs {
+			if a.Is4() {
+				fmt.Fprintf(&answer, "Name:\t%s\nAddress: %s\n", try, a)
+			}
+		}
+		if answer.Len() > 0 {
+			p.Printf("Non-authoritative answer:\n%s\n", answer.String())
+			return 0
+		}
+	}
+	p.Printf("** server can't find %s: NXDOMAIN\n\n", strings.TrimSuffix(name, "."))
+	return 1
 }

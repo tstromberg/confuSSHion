@@ -110,3 +110,25 @@ func TestWindows11WebApps(t *testing.T) {
 		t.Errorf("second next start => %d %q", code, stderr)
 	}
 }
+
+// TestAppPoolTemp checks that the application pool, which loads no user
+// profile, has LocalSystem's environment with %TEMP% in C:\Windows\TEMP, as
+// NemesIIS's w3wp reports it, and may write there but not list it.
+func TestAppPoolTemp(t *testing.T) {
+	e, _ := newTestFS(t)
+	poolFS := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "DefaultAppPool", Group: "IIS_IUSRS"}
+	for _, tc := range []struct{ cmd, stdout, stderr string }{
+		{
+			`echo %TEMP% %TMP% %USERNAME% %USERPROFILE%`,
+			"C:\\Windows\\TEMP C:\\Windows\\TEMP WORKSTATION-01$ C:\\Windows\\System32\\config\\systemprofile\r\n", "",
+		},
+		{`echo hi > %TEMP%\a.txt && type %TEMP%\a.txt`, "hi\r\n", ""},
+		{`powershell -c "Set-Content $env:TEMP\b.txt x; Get-Content $env:TEMP\b.txt"`, "x\r\n", ""},
+		{`dir /b C:\Windows\Temp`, "", "File Not Found\r\n"},
+	} {
+		_, stdout, stderr := runWin(e, poolFS, tc.cmd, nil)
+		if stdout != tc.stdout || stderr != tc.stderr {
+			t.Errorf("%s => stdout=%q stderr=%q, want %q %q", tc.cmd, stdout, stderr, tc.stdout, tc.stderr)
+		}
+	}
+}

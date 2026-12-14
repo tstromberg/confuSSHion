@@ -201,8 +201,15 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		}
 	}
 	home := fl.userHome(user)
-	if usr, ok := e.LookupPersonaUser(user); ok && usr.Home != "" {
+	usr, ok := e.LookupPersonaUser(user)
+	if ok && usr.Home != "" {
 		home = usr.Home
+	}
+	// An application pool loads no user profile: w3wp keeps the environment
+	// WAS gave it, LocalSystem's, as NemesIIS's w3wp reports it.
+	pool := ok && usr.Name == iisAppPoolUser.Name
+	if pool {
+		home = systemUser.Home
 	}
 	winHome := vfsToWin(home)
 	if fl.isVintageNT() {
@@ -272,6 +279,11 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"USERNAME":               user,
 		"USERPROFILE":            winHome,
 		"windir":                 fl.WinDir,
+	}
+	if pool {
+		envMap["TEMP"] = fl.WinDir + `\TEMP`
+		envMap["TMP"] = fl.WinDir + `\TEMP`
+		envMap["USERNAME"] = strings.ToUpper(e.Config.Hostname) + "$"
 	}
 	if !fl.UseXPApache {
 		envMap["LOCALAPPDATA"] = winHome + `\` + fl.LocalAppDataRel

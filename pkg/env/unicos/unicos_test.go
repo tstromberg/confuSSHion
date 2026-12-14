@@ -138,7 +138,7 @@ func TestLinuxProbesFail(t *testing.T) {
 			t.Errorf("%q: rc=%d stderr=%q, want %q", tc.cmd, rc, errOut, tc.wantErr)
 		}
 	}
-	if msg := e.CheckELF([]byte("\x7fELF\x02\x01\x01\x00"), "./x86"); msg != "sh: ./x86: cannot execute" {
+	if msg := e.CheckELF([]byte("\x7fELF\x02\x01\x01\x00"), "./x86"); msg != "./x86: cannot execute" {
 		t.Errorf("CheckELF(ELF) = %q", msg)
 	}
 	if msg := e.CheckELF(crayExecHeader(65536), "./a.out"); msg != "" {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"strings"
 	"testing"
 
@@ -55,5 +56,58 @@ func TestResolveNumericOwners(t *testing.T) {
 	}
 	if nodes["/home/c"].Owner != "already" || nodes["/home/c"].Group != "named" {
 		t.Errorf("/home/c named owner mutated to %s:%s", nodes["/home/c"].Owner, nodes["/home/c"].Group)
+	}
+}
+
+func TestPasswordLocked(t *testing.T) {
+	file := func(text string) *vfs.Node {
+		return &vfs.Node{Mode: 0o600, Owner: "root", Group: "root", Data: []byte(text)}
+	}
+	dir := &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}
+	for _, tc := range []struct {
+		name   string
+		nodes  map[string]*vfs.Node
+		user   string
+		field  string
+		locked bool
+	}{
+		{"BSD master.passwd over /etc/passwd", map[string]*vfs.Node{
+			"/etc/passwd":        file("root:*:0:0::/root:/bin/ksh\nadmin:*:1000:1000::/home/admin:/bin/ksh\n"),
+			"/etc/master.passwd": file("root:$2b$10$abc:0:0::0:0::/root:/bin/ksh\nadmin:$2b$10$def:1000:1000::0:0::/home/admin:/bin/ksh\ndaemon:*:1:1::0:0::/root:/sbin/nologin\n"),
+		}, "admin", "$2b$10$def", false},
+		{"BSD locked", map[string]*vfs.Node{"/etc/master.passwd": file("daemon:*:1:1::0:0::/root:/sbin/nologin\n")}, "daemon", "*", true},
+		{"Linux shadow !", map[string]*vfs.Node{
+			"/etc/passwd": file("rgarcia:x:1001:1001::/home/rgarcia:/bin/bash\n"),
+			"/etc/shadow": file("rgarcia:!$y$j9T$abc:19000:0:99999:7:::\n"),
+		}, "rgarcia", "!$y$j9T$abc", true},
+		{"Fedora !!", map[string]*vfs.Node{"/etc/shadow": file("bin:!!:19000::::::\n")}, "bin", "!!", true},
+		{"UnixWare NP", map[string]*vfs.Node{"/etc/shadow": file("daemon:NP:6445::::::\n")}, "daemon", "NP", true},
+		{"ULTRIX /etc/passwd", map[string]*vfs.Node{
+			"/etc/passwd": file("root:k9mP2xQ7vL3wR:0:0::/:/bin/sh\ndaemon:*:1:1:daemon:/:\n"),
+		}, "daemon", "*", true},
+		{"ULTRIX hash", map[string]*vfs.Node{"/etc/passwd": file("ops:Jw4nR8tV2yA5b:101:15::/usr/users/ops:/bin/sh\n")}, "ops", "Jw4nR8tV2yA5b", false},
+		{"AIX stanza", map[string]*vfs.Node{
+			"/etc/passwd":          file("admin:!:208:1::/home/admin:/usr/bin/ksh\npostgres:!:213:213::/var/lib/pgsql:/usr/bin/ksh\n"),
+			"/etc/security/passwd": file("admin:\n\tpassword = {ssha512}06$2b3c$x3Yz\n\tlastupdate = 1758326400\n"),
+		}, "admin", "{ssha512}06$2b3c$x3Yz", false},
+		{"AIX no stanza", map[string]*vfs.Node{
+			"/etc/passwd":          file("postgres:!:213:213::/var/lib/pgsql:/usr/bin/ksh\n"),
+			"/etc/security/passwd": file("admin:\n\tpassword = {ssha512}06$2b3c$x3Yz\n"),
+		}, "postgres", "*", true},
+		{"macOS Open Directory", map[string]*vfs.Node{
+			"/etc/passwd": file("mara:*:501:20:Mara Ellis:/Users/mara:/bin/bash\n"), "/var/db": dir, "/var/db/dslocal": dir,
+		}, "mara", "", false},
+		{"unknown", map[string]*vfs.Node{"/etc/shadow": file("root:$6$x:1::::::\n")}, "ghost", "", false},
+	} {
+		nodes := map[string]*vfs.Node{"/": dir, "/etc": dir, "/etc/security": dir, "/var": dir}
+		maps.Copy(nodes, tc.nodes)
+		base, err := vfs.NewBase(nodes)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+		if field, locked := PasswordLocked(fsys, tc.user); field != tc.field || locked != tc.locked {
+			t.Errorf("%s: PasswordLocked(%q) = (%q, %t), want (%q, %t)", tc.name, tc.user, field, locked, tc.field, tc.locked)
+		}
 	}
 }

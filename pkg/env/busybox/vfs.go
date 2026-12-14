@@ -138,9 +138,9 @@ func (r *PaddedReader) ReadAt(p []byte, off int64) (int, error) {
 }
 
 // CheckELF validates an ELF executable against expected class, endianness, and
-// machine architecture, returning an authentic BusyBox exec format error string
-// when mismatched.
-func CheckELF(data []byte, arg0 string, class elf.Class, endian elf.Data, machine elf.Machine, shellName string) string {
+// machine architecture, returning, when mismatched, the exec format error BusyBox ash reports
+// after its prefix.
+func CheckELF(data []byte, arg0 string, class elf.Class, endian elf.Data, machine elf.Machine) string {
 	if len(data) < 20 || string(data[:4]) != "\x7fELF" {
 		return ""
 	}
@@ -155,10 +155,7 @@ func CheckELF(data []byte, arg0 string, class elf.Class, endian elf.Data, machin
 			return ""
 		}
 	}
-	if shellName == "" {
-		shellName = "sh"
-	}
-	return fmt.Sprintf("%s: %s: Exec format error", shellName, arg0)
+	return fmt.Sprintf("%s: Exec format error", arg0)
 }
 
 // ParseUsers parses local accounts from /etc/passwd in nodes.

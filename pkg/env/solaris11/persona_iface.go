@@ -81,7 +81,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("bash: %s: cannot execute binary file", arg0)
+	return fmt.Sprintf("%s: cannot execute binary file", arg0)
 }
 
 // ExecDelay simulates Solaris SPARC command execution latency.

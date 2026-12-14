@@ -235,11 +235,11 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 		return ""
 	}
 	if data[4] != byte(elf.ELFCLASS32) || data[5] != byte(elf.ELFDATA2LSB) {
-		return fmt.Sprintf("ash: %s: Exec format error", arg0)
+		return fmt.Sprintf("%s: Exec format error", arg0)
 	}
 	machine := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
 	if machine != elf.EM_MIPS {
-		return fmt.Sprintf("ash: %s: Exec format error", arg0)
+		return fmt.Sprintf("%s: Exec format error", arg0)
 	}
 	return ""
 }

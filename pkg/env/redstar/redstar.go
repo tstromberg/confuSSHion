@@ -255,7 +255,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	}
 	machine := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
 	if data[4] != byte(elf.ELFCLASS32) || machine != elf.EM_386 {
-		return fmt.Sprintf("bash: %s: cannot execute binary file", arg0)
+		return fmt.Sprintf("%s: cannot execute binary file", arg0)
 	}
 	return ""
 }

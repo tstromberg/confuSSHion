@@ -417,6 +417,9 @@ Load average: 0.08, Mach factor: 0.92
 			file("/etc/iftab", "en0 inet @IP@ netmask 255.255.255.0\n", 200),
 			file("/etc/inetd.conf", "telnet stream tcp nowait root /usr/etc/telnetd telnetd\n", 200),
 			file("/etc/printcap", "np|NeXT Laser Printer:\\\n\t:lp=/dev/np0:sd=/usr/spool/NeXT/np:lf=/usr/adm/np.log:\n", 190),
+			file("/etc/netinfo/local.nidb/README",
+				"NetInfo local domain database. Use niutil/nidump; do not edit database files while netinfod is running.\n",
+				190),
 			file("/etc/rc.local", "# Local compatibility ports; remote maintenance deliberately uses Bourne shell.\n/usr/local/sbin/sshd\n", 124),
 			userFile("/Users/mara/.profile", "PATH=/bin:/usr/bin:/usr/ucb:/usr/etc:/usr/local/bin; export PATH\nPRINTER=np; export PRINTER\n", 90),
 			userFile("/Users/mara/.sh_history", "hostinfo\nniutil -read . /machines/slab\ncd /Projects/Letterpress\nmake\nlpq -Pnp\n", 1),
@@ -483,6 +486,8 @@ func IRIX() Profile {
 		SSHBanner: "SSH-2.0-OpenSSH_3.7.1p2",
 		Telnet:    true,
 		BootAge:   93*24*time.Hour + 6*time.Hour,
+		// IRIX keeps DES hashes in /etc/passwd unless pwconv made a shadow.
+		Passwords: map[string]string{"root": "Xq7mWb2Lr9TzE", "mara": "Jd4nKe8Pv1sQc"},
 
 		Mounts: "/dev/root on / type xfs (rw,raw=/dev/rroot)\n/dev/dsk/dks0d2s0 on /shots type xfs (rw)\n",
 		DF: `Filesystem             Type  kbytes     use    avail %use Mounted on

@@ -866,10 +866,14 @@ func (h *Holodeck) OverlayFS(ctx context.Context, remoteAddr, user string) *vfs.
 	return &vfs.FS{Base: curBase, Over: h.overlayForEnv(ctx, hostIP(remoteAddr), curEnv), User: user, Group: user}
 }
 
-// setBash gives sh the bash build curEnv ships, when the persona names one.
-// shellPath is the login shell, which bash reports as $BASH.
+// setBash gives sh the bash build or the BusyBox release curEnv ships, when
+// the persona names one. shellPath is the login shell, which bash reports as
+// $BASH.
 func setBash(curEnv env.Persona, sh *shell.Shell, shellPath string) {
 	if bp, ok := curEnv.(env.BashProvider); ok {
 		sh.SetBash(bp.Bash(), shellPath)
+	}
+	if bb, ok := curEnv.(env.BusyBoxProvider); ok {
+		sh.BusyBox = bb.BusyBoxVersion()
 	}
 }

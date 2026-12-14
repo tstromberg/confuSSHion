@@ -297,9 +297,13 @@ func (s *Shell) redirOpenError(name string, err error) error {
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
 		return fmt.Errorf("cannot open %s: No such file", name)
 	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
-		return fmt.Errorf("cannot open %s: %s", name, fsErrText(err))
+		return fmt.Errorf("cannot open %s: %s", name, Strerror(err))
+	case s.Dialect == DialectBusyBox:
+		return fmt.Errorf("can't open %s: %s", name, ashErrmsg(err, "no such file"))
+	case s.pdksh:
+		return fmt.Errorf("cannot open %s: %s", name, Strerror(err))
 	default:
-		return fmt.Errorf("%s: %s", name, fsErrText(err))
+		return fmt.Errorf("%s: %s", name, Strerror(err))
 	}
 }
 
@@ -312,9 +316,13 @@ func (s *Shell) redirCreateError(name string, err error) error {
 	case s.Dialect == DialectDash && errors.Is(err, vfs.ErrNotExist):
 		return fmt.Errorf("cannot create %s: Directory nonexistent", name)
 	case s.Dialect == DialectDash || s.Dialect == DialectAsh:
-		return fmt.Errorf("cannot create %s: %s", name, fsErrText(err))
+		return fmt.Errorf("cannot create %s: %s", name, Strerror(err))
+	case s.Dialect == DialectBusyBox:
+		return fmt.Errorf("can't create %s: %s", name, ashErrmsg(err, "nonexistent directory"))
+	case s.pdksh:
+		return fmt.Errorf("cannot create %s: %s", name, Strerror(err))
 	default:
-		return fmt.Errorf("%s: %s", name, fsErrText(err))
+		return fmt.Errorf("%s: %s", name, Strerror(err))
 	}
 }
 
@@ -331,12 +339,25 @@ func zosErrText(err error) string {
 		return "EDC5135I Not a directory."
 	case errors.Is(err, vfs.ErrNoSpace):
 		return "EDC5133I No space left on device."
+	case errors.Is(err, vfs.ErrReadOnly):
+		return "EDC5141I Read-only file system."
 	default:
 		return err.Error()
 	}
 }
 
-func fsErrText(err error) string {
+// ashErrmsg words err as BusyBox ash's errmsg does: a missing file or
+// directory as missing, which differs between a file opened and one created,
+// and anything else as strerror(3) does.
+func ashErrmsg(err error, missing string) string {
+	if errors.Is(err, vfs.ErrNotExist) || errors.Is(err, vfs.ErrNotDir) {
+		return missing
+	}
+	return Strerror(err)
+}
+
+// Strerror words err as strerror(3) does, for a program to print.
+func Strerror(err error) string {
 	switch {
 	case errors.Is(err, vfs.ErrNotExist):
 		return "No such file or directory"
@@ -348,6 +369,8 @@ func fsErrText(err error) string {
 		return "Not a directory"
 	case errors.Is(err, vfs.ErrNoSpace):
 		return "No space left on device"
+	case errors.Is(err, vfs.ErrReadOnly):
+		return "Read-only file system"
 	default:
 		return err.Error()
 	}

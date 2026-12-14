@@ -235,7 +235,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 2 && data[0] == 0x01 && (data[1] == 0xdf || data[1] == 0xf7) {
 		return ""
 	}
-	return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+	return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 }
 
 // ExecDelay implements env.Persona. Every system call spawns a new IBM i

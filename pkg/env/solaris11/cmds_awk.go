@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -356,6 +356,8 @@ const (
 	awkTermVar
 	awkTermBinOp
 	awkTermLength // length or length(term); left is nil for $0
+	awkTermInt    // int(left)
+	awkTermGroup  // (left), which may concatenate
 )
 
 type awkTerm struct {
@@ -369,8 +371,13 @@ type awkTerm struct {
 	nfOffset int // for $(NF-1) => -1
 }
 
+// formatAwkNumber converts v to a string as awk does: an integer as one,
+// anything else by CONVFMT and OFMT, "%.6g".
 func formatAwkNumber(v float64) string {
-	return strconv.FormatFloat(v, 'f', -1, 64)
+	if v == math.Trunc(v) && math.Abs(v) < 1e16 {
+		return strconv.FormatFloat(v, 'f', 0, 64)
+	}
+	return strconv.FormatFloat(v, 'g', 6, 64)
 }
 
 func awkStringToFloat(s string) float64 {
@@ -442,6 +449,10 @@ func (e awkExpr) isPureNumber(st *awkRecord) (float64, bool) {
 		return e.terms[0].evalBinOp(st), true
 	case awkTermLength:
 		return float64(e.terms[0].length(st)), true
+	case awkTermInt:
+		return math.Trunc(e.terms[0].left.evalFloat(st)), true
+	case awkTermGroup:
+		return e.terms[0].left.isPureNumber(st)
 	default:
 		return 0, false
 	}
@@ -462,6 +473,11 @@ func (t awkTerm) evalBinOp(st *awkRecord) float64 {
 			return 0
 		}
 		return l / r
+	case "%":
+		if r == 0 {
+			return 0
+		}
+		return math.Mod(l, r)
 	default:
 		return 0
 	}
@@ -493,6 +509,10 @@ func (t awkTerm) evalString(st *awkRecord) string {
 		return st.vars[t.strVal]
 	case awkTermLength:
 		return strconv.Itoa(t.length(st))
+	case awkTermInt:
+		return formatAwkNumber(math.Trunc(t.left.evalFloat(st)))
+	case awkTermGroup:
+		return t.left.evalString(st)
 	default:
 		return ""
 	}
@@ -1067,111 +1087,117 @@ func parseAwkArgList(s string) ([]awkExpr, bool) {
 	return out, true
 }
 
-// parseAwkExpr parses an arithmetic expression or concatenation of primary
-// terms like `c+0`, `NR-2`, `$2" "$3`, or `NR`.
+// parseAwkExpr parses an awk expression made of strings, numbers, fields,
+// variables, int() and length(), with awk's precedence: concatenation binds
+// looser than + and -, which bind looser than *, / and %, and then unary
+// signs, so `s%60 "s"` is (s%60)"s". Anything else, such as an assignment
+// or another function, is left to the delegate.
 func parseAwkExpr(s string) (awkExpr, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return awkExpr{}, false
+	p := awkParser{s: strings.TrimSpace(s)}
+	e, ok := p.concat()
+	return e, ok && p.pos == len(p.s)
+}
+
+// awkParser reads an expression from s, starting at pos.
+type awkParser struct {
+	s   string
+	pos int
+}
+
+func (p *awkParser) skipSpace() {
+	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t') {
+		p.pos++
 	}
-	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") && wrapsWholeExpr(s) {
-		return parseAwkExpr(s[1 : len(s)-1])
-	}
-	// Check low-precedence arithmetic (+ / -) then high-precedence (* / /),
-	// right-to-left for left-associativity.
-	for _, ops := range [][]byte{{'+', '-'}, {'*', '/'}} {
-		if idx, op, ok := findLastAwkArithOp(s, ops); ok {
-			lhs, lOK := parseAwkExpr(s[:idx])
-			rhs, rOK := parseAwkExpr(s[idx+1:])
-			if lOK && rOK {
-				return awkExpr{terms: []awkTerm{{
-					kind:  awkTermBinOp,
-					binOp: string(op),
-					left:  &lhs,
-					right: &rhs,
-				}}}, true
-			}
-		}
-	}
-	var terms []awkTerm
-	pos := 0
-	for pos < len(s) {
-		for pos < len(s) && (s[pos] == ' ' || s[pos] == '\t') {
-			pos++
-		}
-		if pos >= len(s) {
-			break
-		}
-		term, next, ok := parseAwkTerm(s, pos)
+}
+
+// concat reads additive expressions side by side, up to a ')' or the end.
+func (p *awkParser) concat() (awkExpr, bool) {
+	var e awkExpr
+	for p.skipSpace(); p.pos < len(p.s) && p.s[p.pos] != ')'; p.skipSpace() {
+		t, ok := p.binary("+-", func() (awkTerm, bool) { return p.binary("*/%", p.unary) })
 		if !ok {
 			return awkExpr{}, false
 		}
-		terms = append(terms, term)
-		pos = next
+		e.terms = append(e.terms, t)
 	}
-	if len(terms) == 0 {
-		return awkExpr{}, false
-	}
-	return awkExpr{terms: terms}, true
+	return e, len(e.terms) > 0
 }
 
-// findLastAwkArithOp finds the rightmost top-level binary arithmetic operator
-// in ops, ignoring quoted strings, parenthesized subexpressions, unary signs,
-// and ++/--.
-func findLastAwkArithOp(s string, ops []byte) (idx int, op byte, ok bool) {
-	inQuote := false
-	parens := 0
-	lastIdx := -1
-	var lastOp byte
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inQuote {
-			if c == '\\' && i+1 < len(s) {
-				i++
-				continue
-			}
-			if c == '"' {
-				inQuote = false
-			}
-			continue
+// binary reads operands joined, left to right, by any of the operators ops.
+func (p *awkParser) binary(ops string, operand func() (awkTerm, bool)) (awkTerm, bool) {
+	l, ok := operand()
+	for ok {
+		p.skipSpace()
+		if p.pos+1 >= len(p.s) || !strings.ContainsRune(ops, rune(p.s[p.pos])) {
+			break
 		}
-		switch c {
-		case '"':
-			inQuote = true
-			continue
-		case '(':
-			parens++
-			continue
-		case ')':
-			parens--
-			continue
-		default:
+		op := p.s[p.pos]
+		if p.s[p.pos+1] == '=' || (op == '+' || op == '-') && p.s[p.pos+1] == op {
+			return awkTerm{}, false // an assignment, ++ or --
 		}
-		if parens != 0 || i == 0 || i == len(s)-1 {
-			continue
-		}
-		if !slices.Contains(ops, c) {
-			continue
-		}
-		// Skip ++, --, +=, -=, *=, /=
-		if (c == '+' || c == '-') && (s[i+1] == c || s[i-1] == c) {
-			continue
-		}
-		if s[i+1] == '=' {
-			continue
-		}
-		// Skip unary sign after another operator.
-		j := i - 1
-		for j >= 0 && (s[j] == ' ' || s[j] == '\t') {
-			j--
-		}
-		if j < 0 || s[j] == '+' || s[j] == '-' || s[j] == '*' || s[j] == '/' || s[j] == '(' {
-			continue
-		}
-		lastIdx = i
-		lastOp = c
+		p.pos++
+		var r awkTerm
+		r, ok = operand()
+		l = awkTerm{kind: awkTermBinOp, binOp: string(op), left: &awkExpr{terms: []awkTerm{l}}, right: &awkExpr{terms: []awkTerm{r}}}
 	}
-	return lastIdx, lastOp, lastIdx >= 0
+	return l, ok
+}
+
+// unary reads a primary, which a + or - may precede.
+func (p *awkParser) unary() (awkTerm, bool) {
+	p.skipSpace()
+	if p.pos < len(p.s) && (p.s[p.pos] == '-' || p.s[p.pos] == '+') {
+		op := p.s[p.pos]
+		p.pos++
+		t, ok := p.unary()
+		zero := awkExpr{terms: []awkTerm{{kind: awkTermNum}}}
+		return awkTerm{kind: awkTermBinOp, binOp: string(op), left: &zero, right: &awkExpr{terms: []awkTerm{t}}}, ok
+	}
+	return p.primary()
+}
+
+// primary reads a parenthesized expression, int() or length(), or a term.
+func (p *awkParser) primary() (awkTerm, bool) {
+	if p.pos >= len(p.s) {
+		return awkTerm{}, false
+	}
+	kind := awkTermGroup
+	open := p.pos
+	if isAwkIdentStart(p.s[p.pos]) {
+		end := p.pos
+		for end < len(p.s) && isAwkIdentChar(p.s[end]) {
+			end++
+		}
+		switch name := p.s[p.pos:end]; {
+		case end == len(p.s) || p.s[end] != '(':
+			open = -1
+		case name == "int":
+			kind, open = awkTermInt, end
+		case name == "length":
+			kind, open = awkTermLength, end
+		default:
+			return awkTerm{}, false
+		}
+	} else if p.s[p.pos] != '(' {
+		open = -1
+	}
+	if open < 0 {
+		t, next, ok := parseAwkTerm(p.s, p.pos)
+		p.pos = next
+		return t, ok
+	}
+	p.pos = open + 1
+	p.skipSpace()
+	if kind == awkTermLength && p.pos < len(p.s) && p.s[p.pos] == ')' {
+		p.pos++
+		return awkTerm{kind: awkTermLength}, true // length() is length($0)
+	}
+	e, ok := p.concat()
+	if !ok || p.pos >= len(p.s) || p.s[p.pos] != ')' {
+		return awkTerm{}, false
+	}
+	p.pos++
+	return awkTerm{kind: kind, left: &e}, true
 }
 
 // parseAwkTerm parses the primary term starting at s[pos], returning it and
@@ -1261,19 +1287,11 @@ func parseAwkIdent(s string, pos int) (term awkTerm, next int, ok bool) {
 	case "NF":
 		return awkTerm{kind: awkTermNF}, end, true
 	case "length":
-		// POSIX lets length stand alone for length($0); one term may be
-		// passed in parentheses.
-		if end == len(s) || s[end] != '(' {
-			return awkTerm{kind: awkTermLength}, end, true
-		}
-		if end+1 < len(s) && s[end+1] == ')' {
-			return awkTerm{kind: awkTermLength}, end + 2, true
-		}
-		arg, next, ok := parseAwkTerm(s, end+1)
-		if !ok || next >= len(s) || s[next] != ')' {
+		// POSIX lets length stand alone for length($0).
+		if end < len(s) && s[end] == '(' {
 			return awkTerm{}, 0, false
 		}
-		return awkTerm{kind: awkTermLength, left: &awkExpr{terms: []awkTerm{arg}}}, next + 1, true
+		return awkTerm{kind: awkTermLength}, end, true
 	default:
 		if end < len(s) && s[end] == '(' {
 			return awkTerm{}, 0, false

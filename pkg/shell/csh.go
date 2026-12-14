@@ -504,7 +504,7 @@ func cshSource(ctx context.Context, p *Proc) int {
 	}
 	data, err := p.Sh.FS.ReadFile(p.Abs(p.Args[1]))
 	if err != nil {
-		p.Errorf("%s: %s.", p.Args[1], fsErrText(err))
+		p.Errorf("%s: %s.", p.Args[1], Strerror(err))
 		return 1
 	}
 	p.Sh.evalCsh(ctx, string(data), fds{in: p.Stdin, out: p.Stdout, err: p.Stderr})
@@ -621,7 +621,7 @@ func cshCd(_ context.Context, p *Proc) int {
 		err = s.FS.Access(rp, 1)
 	}
 	if err != nil {
-		p.Errorf("%s: %s.", dir, fsErrText(err))
+		p.Errorf("%s: %s.", dir, Strerror(err))
 		return 1
 	}
 	s.Vars["OLDPWD"], s.Dir = s.Dir, rp

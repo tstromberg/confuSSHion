@@ -217,7 +217,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 		return ""
 	}
 	if elf.Class(data[4]) != elf.ELFCLASS32 || elf.Machine(binary.LittleEndian.Uint16(data[18:20])) != elf.EM_386 {
-		return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+		return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 	}
 	return ""
 }

@@ -130,11 +130,11 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 
 	// CheckELF validates 32-bit LE ARM and rejects x86_64.
 	armELF := ELFHeader(elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM)
-	if msg := CheckELF(armELF, "./arm", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh"); msg != "" {
+	if msg := CheckELF(armELF, "./arm", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM); msg != "" {
 		t.Errorf("valid ARM ELF rejected: %q", msg)
 	}
 	x86ELF := ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
-	if msg := CheckELF(x86ELF, "./x86", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh"); !strings.Contains(msg, "Exec format error") {
+	if msg := CheckELF(x86ELF, "./x86", elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM); !strings.Contains(msg, "Exec format error") {
 		t.Errorf("x86 ELF error = %q, want Exec format error", msg)
 	}
 

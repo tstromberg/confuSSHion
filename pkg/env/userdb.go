@@ -290,22 +290,11 @@ func IsInteractiveUser(u User) bool {
 	if lowerName == "nobody" || lowerName == "nfsnobody" {
 		return false
 	}
-	shell := strings.ToLower(strings.TrimSpace(u.Shell))
-	if shell == "" {
-		return false
-	}
-	if shell == "dcl" {
+	if strings.EqualFold(strings.TrimSpace(u.Shell), "dcl") {
 		return true
 	}
-	switch shell {
-	case "/bin/false", "/usr/bin/false", "/sbin/nologin", "/usr/sbin/nologin",
-		"/bin/sync", "/usr/sbin/sync", "/sbin/halt", "/sbin/shutdown",
-		"/usr/lib/uucp/uucico", "/bin/true", "/usr/bin/true":
+	if strings.TrimSpace(u.Shell) == "" || !LoginShell(u.Shell) {
 		return false
-	default:
-		if strings.HasSuffix(shell, "/nologin") || strings.HasSuffix(shell, "/false") {
-			return false
-		}
 	}
 	// On Unix systems, UIDs 1..99 belong to system/service accounts (daemon,
 	// bin, sys, operator, news, uucp, sshd, etc.) rather than human logins.
@@ -368,4 +357,88 @@ func ResolveNumericOwners(nodes map[string]*vfs.Node) {
 			n.Group = name
 		}
 	}
+}
+
+// LoginShell reports whether shell, an account's login shell, gives a login
+// session: nologin, false, and programs such as uucico and sync do not. An
+// empty shell is /bin/sh.
+func LoginShell(shell string) bool {
+	shell = strings.ToLower(strings.TrimSpace(shell))
+	switch shell {
+	case "/bin/false", "/usr/bin/false", "/sbin/nologin", "/usr/sbin/nologin",
+		"/bin/sync", "/usr/sbin/sync", "/sbin/halt", "/sbin/shutdown",
+		"/usr/lib/uucp/uucico", "/usr/sbin/uucp/uucico", "/bin/true", "/usr/bin/true":
+		return false
+	}
+	return !strings.HasSuffix(shell, "/nologin") && !strings.HasSuffix(shell, "/false")
+}
+
+// PasswordLocked reports whether the system's own password database locks
+// name's password, so that no password logs it in, and returns the field. The
+// database is master.passwd on BSD, shadow on System V and Linux, the
+// /etc/security/passwd stanza an AIX "!" defers to, or else /etc/passwd,
+// unless a directory service (Open Directory, NetInfo, the UNICOS UDB)
+// authenticates instead. A locked field starts with * or ! (*LK*, !!) or is
+// NP or empty. It reports false for a name the database lacks. fsys must
+// read as root.
+func PasswordLocked(fsys *vfs.FS, name string) (field string, locked bool) {
+	field, ok := passwordField(fsys, name)
+	if !ok {
+		return "", false
+	}
+	return field, field == "" || field == "NP" || field[0] == '*' || field[0] == '!'
+}
+
+func passwordField(fsys *vfs.FS, name string) (string, bool) {
+	for _, db := range []string{"/etc/master.passwd", "/etc/shadow"} {
+		if raw, err := fsys.ReadFile(db); err == nil {
+			return colonField(raw, name)
+		}
+	}
+	for _, ds := range []string{"/var/db/dslocal", "/etc/netinfo", "/etc/udb"} {
+		if _, err := fsys.Stat(ds); err == nil {
+			return "", false
+		}
+	}
+	raw, err := fsys.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", false
+	}
+	field, ok := colonField(raw, name)
+	if ok && field == "!" {
+		if sec, err := fsys.ReadFile("/etc/security/passwd"); err == nil {
+			return aixPassword(sec, name), true
+		}
+	}
+	return field, ok
+}
+
+// colonField returns the second field of name's line in a passwd(5)-style
+// file.
+func colonField(raw []byte, name string) (string, bool) {
+	for line := range strings.Lines(string(raw)) {
+		user, rest, ok := strings.Cut(strings.TrimRight(line, "\r\n"), ":")
+		if ok && user == name {
+			field, _, _ := strings.Cut(rest, ":")
+			return field, true
+		}
+	}
+	return "", false
+}
+
+// aixPassword returns the password attribute of name's stanza in AIX's
+// /etc/security/passwd, or "*" when it has none, which locks the account.
+func aixPassword(raw []byte, name string) string {
+	in := false
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimRight(line, "\r\n")
+		if line != "" && line[0] != ' ' && line[0] != '\t' {
+			in = line == name+":"
+			continue
+		}
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); in && ok && strings.TrimSpace(k) == "password" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return "*"
 }

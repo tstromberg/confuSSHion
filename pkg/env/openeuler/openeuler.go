@@ -276,7 +276,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	}
 	machine := elf.Machine(binary.LittleEndian.Uint16(data[18:20]))
 	if machine != elf.EM_LOONGARCH {
-		return fmt.Sprintf("bash: %s: cannot execute binary file: Exec format error", arg0)
+		return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
 	}
 	return ""
 }

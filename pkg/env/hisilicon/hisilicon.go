@@ -23,6 +23,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
+// busyboxVersion is the BusyBox release the system ships.
+const busyboxVersion = "1.20.2"
+
 const (
 	// DefaultSSHBanner is the stock Dropbear SSH banner on HiSilicon DVR builds.
 	DefaultSSHBanner = "SSH-2.0-dropbear_2015.67"
@@ -105,7 +108,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hisilicon-dvr: build base vfs: %w", err)
 	}
-	e.Base = base
+	// The firmware's squashfs root is read-only; only the filesystems
+	// /proc/mounts lists as rw take changes.
+	e.Base = base.ReadOnly("/proc", "/sys", "/tmp", "/mnt/mtd", "/mnt/hdd0")
 	return e, nil
 }
 
@@ -184,7 +189,7 @@ func (*Env) Prompt(user, dir string) string {
 
 // CheckELF implements env.Persona (32-bit little-endian ARM EABI ELF).
 func (*Env) CheckELF(data []byte, arg0 string) string {
-	return busybox.CheckELF(data, arg0, elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM, "sh")
+	return busybox.CheckELF(data, arg0, elf.ELFCLASS32, elf.ELFDATA2LSB, elf.EM_ARM)
 }
 
 // ExecDelay implements env.Persona.
@@ -480,12 +485,15 @@ func (e *Env) populateLinuxFS(nodes map[string]*vfs.Node, now time.Time, armELF 
 	})
 }
 
+// BusyBoxVersion implements env.BusyBoxProvider.
+func (*Env) BusyBoxVersion() string { return busyboxVersion }
+
 func (e *Env) busyboxConfig() *busybox.Config {
 	applets := make([]string, 0, len(hiSiliconBinApplets)+len(hiSiliconSbinApplets))
 	applets = append(applets, hiSiliconBinApplets...)
 	applets = append(applets, hiSiliconSbinApplets...)
 	return &busybox.Config{
-		Version:       "1.20.2",
+		Version:       busyboxVersion,
 		BuildDate:     "2018-04-12 10:15:32 CST",
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

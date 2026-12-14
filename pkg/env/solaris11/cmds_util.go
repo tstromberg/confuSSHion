@@ -1061,6 +1061,18 @@ type hostEntry struct {
 	names []string
 }
 
+// HostsAddrs returns the addresses /etc/hosts gives name.
+func HostsAddrs(p *shell.Proc, name string) []netip.Addr {
+	var addrs []netip.Addr
+	for _, e := range etcHosts(p) {
+		a, err := netip.ParseAddr(e.ip)
+		if err == nil && slices.ContainsFunc(e.names, func(n string) bool { return strings.EqualFold(n, name) }) {
+			addrs = append(addrs, a)
+		}
+	}
+	return addrs
+}
+
 // etcHosts returns the entries of /etc/hosts.
 func etcHosts(p *shell.Proc) []hostEntry {
 	raw, err := p.Sh.FS.ReadFile("/etc/hosts")

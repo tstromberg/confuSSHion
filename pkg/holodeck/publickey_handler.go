@@ -700,9 +700,14 @@ func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secre
 		return true, h.String()
 	}
 
+	updated, changed := h.lookupIPPassword(ctx, remoteIP, h.accountName(user))
+	if refusal := h.loginRefusal(ctx, remoteIP, user, changed); refusal != "" {
+		return false, refusal
+	}
+
 	// If this IP changed the password for user inside a session (e.g. via
 	// chpasswd, passwd, or net user), enforce that updated password.
-	if updated, ok := h.lookupIPPassword(ctx, remoteIP, h.accountName(user)); ok {
+	if changed {
 		if secret == updated {
 			return true, ""
 		}
@@ -740,6 +745,39 @@ func (h *Holodeck) shouldAcceptSecret(ctx context.Context, remoteIP, user, secre
 	}
 
 	return h.checkOrClaimCred(ctx, remoteIP, user, "password", secret)
+}
+
+// loginRefusal reports why the persona, as remoteIP's overlay shows it,
+// refuses every password for user, or "" if it does not: a disabled account,
+// one whose shell is not a login shell, such as daemon's nologin, or one
+// whose password the system's own database locks, unless the client set a
+// password for it in a session. Unknown users are left to the auth policy.
+// The superuser's password is not held locked: several personas lock root as
+// their real images do, and refusing it would close the most tried login.
+func (h *Holodeck) loginRefusal(ctx context.Context, remoteIP, user string, changed bool) string {
+	curEnv := h.currentEnv()
+	if curEnv == nil {
+		return ""
+	}
+	usr, known := curEnv.LookupPersonaUser(user)
+	switch {
+	case !known:
+		return ""
+	case usr.Locked:
+		return fmt.Sprintf("account %q is disabled", usr.Name)
+	case !env.LoginShell(usr.Shell):
+		return fmt.Sprintf("account %q has no login shell (%s)", usr.Name, usr.Shell)
+	case changed || usr.UID == 0:
+		return ""
+	}
+	fsys := h.OverlayFS(ctx, remoteIP, "root")
+	if fsys == nil {
+		return ""
+	}
+	if field, locked := env.PasswordLocked(fsys, usr.Name); locked {
+		return fmt.Sprintf("account %q password %q is locked", usr.Name, previewText(field, 12))
+	}
+	return ""
 }
 
 func (h *Holodeck) sleepAuthDelay(ctx context.Context, accepted bool) {

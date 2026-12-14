@@ -1007,3 +1007,39 @@ func TestPasswordChangeFollowsCaseFoldedAccount(t *testing.T) {
 		t.Error("login with the old password accepted after it was changed")
 	}
 }
+
+// TestServiceAccountsRefused checks that accounts the persona's own password
+// database locks, or whose shell is nologin, take no password, as on the real
+// system, while its login accounts and unknown names still do.
+func TestServiceAccountsRefused(t *testing.T) {
+	ctx := t.Context()
+	obsd, err := openbsdarm64.New(nil, openbsdarm64.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ult, err := ultrix.New(nil, ultrix.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		persona env.Persona
+		user    string
+		want    bool
+	}{
+		{obsd, "daemon", false},  // /sbin/nologin, *
+		{obsd, "nobody", false},  // /sbin/nologin
+		{obsd, "admin", true},    // master.passwd hash
+		{obsd, "root", true},     // the superuser
+		{obsd, "usradmin", true}, // unknown: left to the auth policy
+		{ult, "daemon", false},   // * in /etc/passwd, default /bin/sh
+		{ult, "operator", false}, // * in /etc/passwd, /bin/sh
+		{ult, "uucp", false},     // uucico
+		{ult, "ops", true},       // DES hash in /etc/passwd
+	} {
+		h := New(Config{Env: tc.persona, AuthBehavior: AuthFirst})
+		ok, reason := h.shouldAcceptSecret(ctx, "198.51.100.9", tc.user, "hunter2")
+		if ok != tc.want {
+			t.Errorf("%s %s: accepted=%t (%s), want %t", tc.persona.Info().Name, tc.user, ok, reason, tc.want)
+		}
+	}
+}

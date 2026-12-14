@@ -144,6 +144,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			n.Mode = fs.ModeDir | 0o777
 		}
 	}
+	// Users may create files and folders in C:\Windows\Temp, and own what
+	// they create, but may not list it: an application pool's %TEMP%.
+	nodes["/C/Windows/Temp"].Mode = fs.ModeDir | fs.ModeSticky | 0o733
+	// LocalSystem's profile, an application pool's %USERPROFILE%, is closed
+	// to all but SYSTEM and Administrators.
+	for _, d := range []string{"/C/Windows/System32/config", "/C/Windows/System32/config/systemprofile"} {
+		nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o770, Owner: systemUser.Name, Group: "Administrators", MTime: osTime}
+	}
 	for _, u := range e.Users {
 		seedUserHomeDirs(fl, u, putUserDir)
 	}

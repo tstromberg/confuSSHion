@@ -260,7 +260,7 @@ func (e *Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 20 && string(data[:4]) == "\x7fELF" && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == machine {
 		return ""
 	}
-	return fmt.Sprintf("/bin/sh: %s: Exec format error", arg0)
+	return fmt.Sprintf("%s: Exec format error", arg0)
 }
 
 // ExecDelay simulates FreeBSD server command execution latency.

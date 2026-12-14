@@ -2,8 +2,10 @@ package openbsdarm64
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"io/fs"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -317,6 +319,82 @@ func TestOpenBSDLoginBannerAndMOTD(t *testing.T) {
 		out, _, code := runInteractive(t, e, "ops", cmd)
 		if code != 0 || !strings.Contains(out, "172.16.20.2") {
 			t.Errorf("interactive %s code=%d out=%q, want 172.16.20.2", cmd, code, out)
+		}
+	}
+}
+
+// TestConfig checks config(8) against usr.sbin/config/main.c: the Cisco-style
+// `config terminal` probe gets the error real OpenBSD gives.
+func TestConfig(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	usage := "usage: config [-p] [-b builddir] [-s srcdir] [config-file]\n" +
+		"       config -e [-u] [-c cmdfile] [-f | -o outfile] infile\n"
+	for _, tc := range []struct {
+		cmd     string
+		code    int
+		wantErr string
+	}{
+		{"config terminal", 2, "config: cannot read terminal: No such file or directory\n"},
+		{"config", 2, "config: cannot read CONFIG: No such file or directory\n"},
+		{"config a b", 1, usage},
+		{"config -x", 1, "config: unknown option -- x\n" + usage},
+		{"config -b", 1, "config: option requires an argument -- b\n" + usage},
+		{"config -e", 1, usage},
+		{"config -b /tmp/build -s /usr/src/sys GENERIC", 2, "config: cannot read GENERIC: No such file or directory\n"},
+	} {
+		out, errOut, code := runShell(t, e, "root", tc.cmd)
+		if code != tc.code || out != "" || errOut != tc.wantErr {
+			t.Errorf("%q => code=%d out=%q err=%q, want code=%d err=%q", tc.cmd, code, out, errOut, tc.code, tc.wantErr)
+		}
+	}
+}
+
+// TestNslookup checks nslookup(1) against usr.bin/dig/nslookup.c: A records
+// only, a single label tried in the search domain first, the site's hosts
+// from its server, DNS for other names, and NXDOMAIN for the name as typed.
+func TestNslookup(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	usr, _ := e.LookupPersonaUser("root")
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
+	hosts, err := fsys.ReadFile("/etc/hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local, localIP string
+	for line := range strings.Lines(string(hosts)) {
+		if f := strings.Fields(line); len(f) >= 2 && !strings.HasPrefix(f[0], "127.") && !strings.Contains(f[0], ":") && !strings.HasPrefix(f[0], "#") {
+			local, localIP = f[len(f)-1], f[0]
+		}
+	}
+	gw := e.Config.Gateway
+	header := "Server:\t\t" + gw + "\nAddress:\t" + gw + "#53\n\n"
+	for _, tc := range []struct {
+		cmd, want string
+		code      int
+	}{
+		{"nslookup example.com", header + "Non-authoritative answer:\nName:\texample.com\nAddress: 93.184.215.14\n\n", 0},
+		{"nslookup " + local, header + "Non-authoritative answer:\nName:\t" + local + "." + e.Config.Domain + "\nAddress: " + localIP + "\n\n", 0},
+		{"nslookup nosuch.invalid", header + "** server can't find nosuch.invalid: NXDOMAIN\n\n", 1},
+		{"nslookup nosuch", header + "** server can't find nosuch: NXDOMAIN\n\n", 1},
+	} {
+		sh := shell.New(fsys, 1200, usr.Home, e.InitialEnv(usr.Name))
+		var out, errOut bytes.Buffer
+		sh.Stdout, sh.Stderr = &out, &errOut
+		sh.Cmds = e.Commands()
+		sh.Resolve = func(_ context.Context, name string) []netip.Addr {
+			if name == "example.com" {
+				return []netip.Addr{netip.MustParseAddr("2606:2800:21f:cb07:6820:80da:af6b:8b2c"), netip.MustParseAddr("93.184.215.14")}
+			}
+			return nil
+		}
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != tc.code || out.String() != tc.want || errOut.String() != "" {
+			t.Errorf("%q => code=%d out=%q err=%q, want code=%d out=%q", tc.cmd, code, out.String(), errOut.String(), tc.code, tc.want)
 		}
 	}
 }

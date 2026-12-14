@@ -174,11 +174,11 @@ func (e *Env) cmdOutbound(_ context.Context, p *shell.Proc) int {
 func (e *Env) unknownProgram(_ context.Context, p *shell.Proc) int {
 	data, err := p.Sh.FS.ReadFile(p.Path)
 	if err != nil {
-		p.Errorf("bash: %s: No such file or directory", p.Args[0])
+		p.ShellErrorf("%s: No such file or directory", p.Args[0])
 		return 127
 	}
 	if msg := e.CheckELF(data, p.Args[0]); msg != "" {
-		p.Errorf("%s", msg)
+		p.ShellErrorf("%s", msg)
 		return 126
 	}
 	shell.RegisterProc(p.Sh.FS, shell.VirtualProc{Cmd: toOS2(p.Path), Args: strings.Join(p.Args, " "), PPID: sessionPID})

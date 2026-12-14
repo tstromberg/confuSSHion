@@ -219,7 +219,8 @@ func TestSessionAudit8f0e311d96b6(t *testing.T) {
 		return pw == "123", true
 	})
 
-	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root"}
+	// Provision the session's account as holodeck does, past the read-only root.
+	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root", System: true}
 	rawPasswd, err := rootFS.ReadFile("/etc/passwd")
 	if err != nil {
 		t.Fatalf("read /etc/passwd: %v", err)
@@ -366,5 +367,45 @@ func TestSessionAudit8f0e311d96b6(t *testing.T) {
 	code, out, errOut = run(`df -h /mnt/hdd0`)
 	if code != 0 || errOut != "" || !strings.Contains(out, "916.9G") || strings.Contains(out, "/dev/root") {
 		t.Errorf("df -h /mnt/hdd0 => code=%d out=%q err=%q", code, out, errOut)
+	}
+}
+
+// TestReadOnlyRoot checks that the firmware's squashfs root refuses changes,
+// as its mount table says, with BusyBox ash's wording, while the filesystems
+// mounted read-write, and devices, take them.
+func TestReadOnlyRoot(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usr, _ := e.LookupPersonaUser("root")
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "root", Group: usr.Group}
+	for _, tc := range []struct {
+		cmd, want string
+		code      int
+	}{
+		{"echo a > /etc/.f", "sh: can't create /etc/.f: Read-only file system\n", 1},
+		{"echo a >> /etc/passwd", "sh: can't create /etc/passwd: Read-only file system\n", 1},
+		{"echo a > /var/.f", "sh: can't create /var/.f: Read-only file system\n", 1},
+		{"echo a > /dev/.f", "sh: can't create /dev/.f: Read-only file system\n", 1},
+		{"echo a > /boot/.f", "sh: can't create /boot/.f: nonexistent directory\n", 1},
+		{"echo a > /dev/null && echo ok", "ok\n", 0},
+		{"echo a > /tmp/.f && cat /tmp/.f", "a\n", 0},
+		{"echo a > /mnt/mtd/.f && cat /mnt/mtd/.f", "a\n", 0},
+		{"chmod 777 /etc/passwd", "chmod: /etc/passwd: Read-only file system\n", 1},
+	} {
+		sh := shell.New(fsys, 100, "/root", e.InitialEnv("root"))
+		sh.Cmds = e.Commands()
+		sh.BusyBox = e.BusyBoxVersion()
+		var out bytes.Buffer
+		sh.Stdout, sh.Stderr = &out, &out
+		if code := sh.RunCommand(t.Context(), tc.cmd); code != tc.code || out.String() != tc.want {
+			t.Errorf("%q => %d %q, want %d %q", tc.cmd, code, out.String(), tc.code, tc.want)
+		}
+	}
+	// Provisioning an account is the system's own write, which still lands.
+	sys := &vfs.FS{Base: e.Base, Over: fsys.Over, User: "root", Group: "root", System: true}
+	if err := sys.WriteFile("/etc/passwd", []byte("root:x:0:0::/root:/bin/sh\n"), 0o644, true); err != nil {
+		t.Errorf("system write to /etc/passwd: %v", err)
 	}
 }

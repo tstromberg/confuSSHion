@@ -13,6 +13,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
+// busyboxVersion is the BusyBox release the system ships.
+const busyboxVersion = "1.36.1"
+
 var openwrtApplets = []string{
 	"[", "[[", "ash", "awk", "basename", "base64", "blkid", "cat", "chgrp", "chmod", "chown", "chpasswd",
 	"chroot", "clear", "cmp", "cp", "crond", "crontab", "cut", "date", "dd", "df", "dirname", "dmesg", "du",
@@ -25,9 +28,12 @@ var openwrtApplets = []string{
 	"umount", "uname", "uniq", "uptime", "vi", "wc", "wget", "which", "whoami", "xargs", "yes", "zcat",
 }
 
+// BusyBoxVersion implements env.BusyBoxProvider.
+func (*Env) BusyBoxVersion() string { return busyboxVersion }
+
 func (e *Env) busyboxConfig() *busybox.Config {
 	return &busybox.Config{
-		Version:   "1.36.1",
+		Version:   busyboxVersion,
 		BuildDate: "2025-04-21 12:59:19 UTC",
 		Copyright: "BusyBox is copyrighted by many authors between 1998-2015.\n" +
 			"Licensed under GPLv2. See source distribution for detailed copyright notices.",

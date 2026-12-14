@@ -22,6 +22,9 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
+// busyboxVersion is the BusyBox release the system ships.
+const busyboxVersion = "1.22.1"
+
 const (
 	// DefaultSSHBanner is the stock Dropbear SSH banner on Realtek/V-SOL GPON firmware.
 	DefaultSSHBanner = "SSH-2.0-dropbear_2016.74"
@@ -189,7 +192,7 @@ func (*Env) Prompt(user, dir string) string {
 
 // CheckELF implements env.Persona (32-bit big-endian MIPS ELF).
 func (*Env) CheckELF(data []byte, arg0 string) string {
-	return busybox.CheckELF(data, arg0, elf.ELFCLASS32, elf.ELFDATA2MSB, elf.EM_MIPS, "sh")
+	return busybox.CheckELF(data, arg0, elf.ELFCLASS32, elf.ELFDATA2MSB, elf.EM_MIPS)
 }
 
 // ExecDelay implements env.Persona.
@@ -379,12 +382,15 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	})
 }
 
+// BusyBoxVersion implements env.BusyBoxProvider.
+func (*Env) BusyBoxVersion() string { return busyboxVersion }
+
 func (e *Env) busyboxConfig() *busybox.Config {
 	applets := make([]string, 0, len(netlinkBinApplets)+len(netlinkSbinApplets))
 	applets = append(applets, netlinkBinApplets...)
 	applets = append(applets, netlinkSbinApplets...)
 	return &busybox.Config{
-		Version:       "1.22.1",
+		Version:       busyboxVersion,
 		BuildDate:     "2020-03-19 14:18:02 CST",
 		Hostname:      e.Config.Hostname,
 		KernelRelease: kernelRelease,

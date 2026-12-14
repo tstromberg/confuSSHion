@@ -206,7 +206,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 2 && data[0] == 0x01 && (data[1] == 0xdf || data[1] == 0xf7) {
 		return ""
 	}
-	return fmt.Sprintf("ksh: %s: 0403-006 Execute permission denied.", arg0)
+	return fmt.Sprintf("%s: 0403-006 Execute permission denied.", arg0)
 }
 
 // ExecDelay implements env.Persona.

@@ -185,7 +185,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 20 && data[4] == 2 && data[5] == 1 && binary.LittleEndian.Uint16(data[18:20]) == 183 {
 		return ""
 	}
-	return fmt.Sprintf("ksh: %s: cannot execute - Exec format error", arg0)
+	return fmt.Sprintf("%s: cannot execute - Exec format error", arg0)
 }
 
 // ExecDelay simulates OpenBSD arm64 command execution latency.

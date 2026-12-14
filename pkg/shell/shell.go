@@ -99,6 +99,17 @@ func (p *Proc) Errorf(format string, args ...any) {
 	printf(p.Stderr, format+"\n", args...)
 }
 
+// ShellErrorf reports an error from the shell running p, such as that it
+// cannot execute p's program, prefixed as the shell prefixes its errors.
+func (p *Proc) ShellErrorf(format string, args ...any) {
+	if p.Sh.svr42 {
+		// pfmt(3) labels it; only exec failures are worded so yet.
+		printf(p.Stderr, "UX:sh: ERROR: "+format+"\n", args...)
+		return
+	}
+	p.Sh.errorf(p.Stderr, format, args...)
+}
+
 // Terminal reports whether standard output is the user's terminal.
 func (p *Proc) Terminal() bool {
 	return p.Sh.TTY != nil && p.Stdout == p.Sh.Stdout
@@ -238,8 +249,14 @@ type Shell struct {
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
 
-	zos  bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
-	korn bool // a Korn shell, with whence and the history alias
+	// BusyBox is the version of the BusyBox whose ash this is, such as
+	// "1.20.2", if known; its wording changed over the years.
+	BusyBox string
+
+	zos   bool // z/OS UNIX /bin/sh, whose messages carry their FSUM and EDC IDs
+	korn  bool // a Korn shell, with whence and the history alias
+	pdksh bool // OpenBSD's ksh, also its sh: the public domain Korn shell
+	svr42 bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -250,6 +267,7 @@ type Shell struct {
 
 	interactive  bool   // reading commands from a terminal, so bash omits line numbers
 	cmdString    bool   // running a -c command string
+	script       bool   // running a script file, which $0 names
 	cmdLine      string // raw command string passed to RunCommand
 	execReplaced bool   // single simple command under -c; bash exec-replaces itself
 	atPrompt     bool   // the interactive shell itself, not a subshell of it
@@ -315,8 +333,11 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Umask:   0o022,
 		Login:   time.Now().UTC(),
 
-		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd.
-		zos: dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
+		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
+		// OpenBSD has rcctl, and only UnixWare has a cf.d kernel build tree.
+		zos:   dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
+		pdksh: dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
+		svr42: dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
 	}
 	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
 	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
@@ -333,9 +354,10 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 }
 
 // SetLoginShell marks s as a login shell (argv[0] prefixed with "-", matching
-// login(1) and sshd), so interactive bash error messages and $0 report "-bash".
+// login(1) and sshd), so interactive bash and BusyBox ash error messages and
+// $0 report "-bash" or "-sh".
 func (s *Shell) SetLoginShell() {
-	if s.Dialect == DialectBash && len(s.Params) > 0 && s.Params[0] != "" && !strings.HasPrefix(s.Params[0], "-") {
+	if (s.Dialect == DialectBash || s.Dialect == DialectBusyBox) && len(s.Params) > 0 && s.Params[0] != "" && !strings.HasPrefix(s.Params[0], "-") {
 		s.Params[0] = "-" + s.Params[0]
 	}
 }
@@ -433,8 +455,59 @@ func (s *Shell) prefix(builtin bool) string {
 		return ""
 	case s.Dialect == DialectBash && !s.interactive && (s.lineno > 0 || builtin && s.lineno == 0):
 		return s.Params[0] + ": line " + strconv.Itoa(s.lineno) + ": "
+	case s.Dialect == DialectBusyBox:
+		return s.ashPrefix("")
+	case s.pdksh:
+		return s.kshPrefix()
 	default:
 		return s.Params[0] + ": "
+	}
+}
+
+// ashPrefix starts a BusyBox ash error as ash_vmsg does: with $0, then the
+// command running, a builtin or the script, unless that is $0, then, when
+// the shell is not interactive, the line. Reading stdin or a -c string, ash
+// runs no command of its own, so its errors there carry no line.
+func (s *Shell) ashPrefix(command string) string {
+	p := s.Params[0] + ": "
+	if command == "" && s.script {
+		command = s.Params[0]
+	}
+	if command == "" {
+		return p
+	}
+	if command != s.Params[0] {
+		p += command + ": "
+	}
+	if !s.interactive {
+		p += "line " + strconv.Itoa(max(s.lineno, 1)) + ": "
+	}
+	return p
+}
+
+// busyBoxBefore reports whether this is the ash of a BusyBox older than
+// major.minor. An unknown BusyBox is taken to be current.
+func (s *Shell) busyBoxBefore(major, minor int) bool {
+	maj, rest, _ := strings.Cut(s.BusyBox, ".")
+	mnr, _, _ := strings.Cut(rest, ".")
+	x, err1 := strconv.Atoi(maj)
+	y, err2 := strconv.Atoi(mnr)
+	return err1 == nil && err2 == nil && (x < major || x == major && y < minor)
+}
+
+// kshPrefix starts a pdksh error as error_prefix does: with the shell's name
+// and, for input read from a file, its name and line. A script's name is the
+// shell's own, so it is given once (/tmp/x[3]: ); stdin is <stdin>, unless
+// it is a terminal; a -c string has no name.
+func (s *Shell) kshPrefix() string {
+	line := "[" + strconv.Itoa(max(s.lineno, 1)) + "]: "
+	switch {
+	case s.script:
+		return s.Params[0] + line
+	case s.interactive || s.cmdString || s.TTY != nil:
+		return strings.TrimPrefix(s.Params[0], "-") + ": "
+	default:
+		return strings.TrimPrefix(s.Params[0], "-") + ": <stdin>" + line
 	}
 }
 
@@ -1721,7 +1794,7 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 	}
 	child.PID = proc.PID
 	child.Params = []string{proc.Args[0]} // as invoked: sh, or /bin/sh
-	child.lineBase, child.lineno, child.interactive, child.cmdString = 0, 0, false, false
+	child.lineBase, child.lineno, child.interactive, child.cmdString, child.script = 0, 0, false, false, false
 	child.SetBash(proc.Sh.Bash, proc.Sh.programPath(proc.Args[0]))
 	defer child.closeSockets(proc.Sh.sockets)
 
@@ -1788,6 +1861,7 @@ func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
 		}
 		src = trimBinaryPayload(data)
 		child.Params = slices.Clone(args)
+		child.script = true
 	case proc.Terminal() && proc.Stdin == proc.Sh.Stdin:
 		if proc.Sh.flushCommand != nil {
 			proc.Sh.flushCommand()

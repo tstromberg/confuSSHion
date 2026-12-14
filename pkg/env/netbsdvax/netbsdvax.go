@@ -183,7 +183,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	}
 	if data[4] != byte(elf.ELFCLASS32) || data[5] != byte(elf.ELFDATA2LSB) ||
 		elf.Machine(binary.LittleEndian.Uint16(data[18:20])) != elf.EM_VAX {
-		return fmt.Sprintf("sh: Cannot execute ELF binary %s", arg0)
+		return fmt.Sprintf("Cannot execute ELF binary %s", arg0)
 	}
 	return ""
 }

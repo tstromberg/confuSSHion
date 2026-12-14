@@ -200,7 +200,7 @@ func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) >= 4 && data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x8a && data[3] == 0x97 {
 		return ""
 	}
-	return fmt.Sprintf("rc: %s: exec header invalid", arg0)
+	return fmt.Sprintf("%s: exec header invalid", arg0)
 }
 
 // ExecDelay implements env.Persona.

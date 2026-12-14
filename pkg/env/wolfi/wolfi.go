@@ -181,7 +181,7 @@ func (e *Env) Prompt(user, cwd string) string {
 
 // CheckELF implements env.Persona (64-bit little-endian x86-64).
 func (*Env) CheckELF(data []byte, arg0 string) string {
-	return busybox.CheckELF(data, arg0, elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64, "ash")
+	return busybox.CheckELF(data, arg0, elf.ELFCLASS64, elf.ELFDATA2LSB, elf.EM_X86_64)
 }
 
 // ExecDelay implements env.Persona.
