@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io/fs"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -222,6 +223,70 @@ func TestPingStyles(t *testing.T) {
 		}
 		if tc.wantStderr != "" && !strings.Contains(errBuf.String(), tc.wantStderr) {
 			t.Errorf("ping(%s %v) stderr=%q, want substring %q", tc.style, tc.args, errBuf.String(), tc.wantStderr)
+		}
+	}
+}
+
+// TestGetentHostsResolve checks getent's hosts databases against glibc's
+// getent on Fedora 44, for names /etc/hosts has and names only DNS knows.
+func TestGetentHostsResolve(t *testing.T) {
+	sh, fsys, _ := newPortableTestShell(t)
+	hosts := "127.0.0.1 localhost localhost.localdomain\n::1 localhost\n10.0.0.5 testhost.example testhost\n"
+	if err := fsys.WriteFile("/etc/hosts", []byte(hosts), 0o644, false); err != nil {
+		t.Fatal(err)
+	}
+	dns := map[string][]netip.Addr{
+		"raw.githubusercontent.com": {
+			netip.MustParseAddr("2606:50c0:8000::154"), netip.MustParseAddr("185.199.108.133"),
+			netip.MustParseAddr("185.199.109.133"),
+		},
+		"github.com": {netip.MustParseAddr("140.82.114.4")},
+	}
+	var looked []string
+	sh.Resolve = func(_ context.Context, name string) []netip.Addr {
+		looked = append(looked, name)
+		return dns[name]
+	}
+	var out, errOut bytes.Buffer
+	sh.Stdout, sh.Stderr = &out, &errOut
+	for _, tc := range []struct {
+		cmd  string
+		code int
+		want string
+	}{
+		{"getent ahosts localhost", 0, "127.0.0.1       STREAM localhost\n127.0.0.1       DGRAM  \n127.0.0.1       RAW    \n" +
+			"::1             STREAM \n::1             DGRAM  \n::1             RAW    \n"},
+		{"getent ahostsv4 localhost", 0, "127.0.0.1       STREAM localhost\n127.0.0.1       DGRAM  \n127.0.0.1       RAW    \n"},
+		{
+			"getent ahosts raw.githubusercontent.com", 0,
+			"185.199.108.133 STREAM raw.githubusercontent.com\n185.199.108.133 DGRAM  \n185.199.108.133 RAW    \n" +
+				"185.199.109.133 STREAM \n185.199.109.133 DGRAM  \n185.199.109.133 RAW    \n" +
+				"2606:50c0:8000::154 STREAM \n2606:50c0:8000::154 DGRAM  \n2606:50c0:8000::154 RAW    \n",
+		},
+		{"getent hosts raw.githubusercontent.com", 0, "2606:50c0:8000::154 raw.githubusercontent.com\n"},
+		{"getent hosts github.com", 0, "140.82.114.4    github.com\n"},
+		{"getent ahostsv6 github.com", 0, "::ffff:140.82.114.4 STREAM github.com\n::ffff:140.82.114.4 DGRAM  \n::ffff:140.82.114.4 RAW    \n"},
+		{"getent ahosts 8.8.8.8", 0, "8.8.8.8         STREAM 8.8.8.8\n8.8.8.8         DGRAM  \n8.8.8.8         RAW    \n"},
+		{"getent hosts nonexist.invalid", 2, ""},
+		{"getent ahosts", 0, "127.0.0.1       localhost localhost.localdomain\n::1             localhost\n10.0.0.5        testhost.example testhost\n"},
+		{"ping -c1 raw.githubusercontent.com", 1, "PING raw.githubusercontent.com (185.199.108.133) 56(84) bytes of data.\n"},
+		{"ping -c1 testhost", 0, "PING testhost (10.0.0.5) 56(84) bytes of data.\n64 bytes from 10.0.0.5: icmp_seq=1 ttl=64 time=0.041 ms\n\n" +
+			"--- testhost ping statistics ---\n1 packets transmitted, 1 received,"},
+		{"ping -c1 nonexist.invalid", 2, ""},
+	} {
+		out.Reset()
+		errOut.Reset()
+		code := sh.RunCommand(t.Context(), tc.cmd)
+		if code != tc.code || !strings.HasPrefix(out.String(), tc.want) || (tc.want == "" && out.Len() > 0) {
+			t.Errorf("%q => code=%d stdout=%q stderr=%q, want code=%d stdout=%q", tc.cmd, code, out.String(), errOut.String(), tc.code, tc.want)
+		}
+	}
+	if want := "ping: nonexist.invalid: Name or service not known\n"; errOut.String() != want {
+		t.Errorf("ping nonexist.invalid stderr=%q, want %q", errOut.String(), want)
+	}
+	for _, name := range looked {
+		if name == "localhost" || name == "testhost" || name == "8.8.8.8" {
+			t.Errorf("looked up %q in DNS, which /etc/hosts or a numeric address answers", name)
 		}
 	}
 }

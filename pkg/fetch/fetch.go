@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/netip"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -191,4 +193,44 @@ func (c *Client) DialTCP(ctx context.Context, address string) (net.Conn, error) 
 	}
 	klog.Infof("outbound tcp address=%q remote=%s duration=%s", address, conn.RemoteAddr(), time.Since(start).Round(time.Millisecond))
 	return conn, nil
+}
+
+// lookupTimeout bounds one name lookup, as a resolv.conf timeout does.
+const lookupTimeout = 5 * time.Second
+
+// LookupHost resolves name, a domain name, for a program such as getent or
+// ping that an intruder runs. Only names with a dot are looked up, and only
+// as fully qualified, so the host's search domains and single-label names
+// stay out of reach; only public addresses are returned, so what the host's
+// resolver knows about internal networks is not revealed. A name with no
+// public address returns none and no error.
+func (*Client) LookupHost(ctx context.Context, name string) ([]netip.Addr, error) {
+	name = strings.TrimSuffix(name, ".")
+	if !strings.Contains(name, ".") {
+		return nil, nil
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return nil, nil
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	found, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name+".")
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			err = nil
+		}
+		klog.Infof("outbound lookup name=%q duration=%s err=%v", name, time.Since(start).Round(time.Millisecond), err)
+		return nil, err
+	}
+	var addrs []netip.Addr
+	for _, a := range found {
+		if a = a.Unmap(); Public(a) && !slices.Contains(addrs, a) {
+			addrs = append(addrs, a)
+		}
+	}
+	klog.Infof("outbound lookup name=%q addrs=%v withheld=%d duration=%s",
+		name, addrs, len(found)-len(addrs), time.Since(start).Round(time.Millisecond))
+	return addrs, nil
 }

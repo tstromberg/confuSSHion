@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
@@ -184,9 +185,24 @@ func (h *Holodeck) netcatHook(ctx context.Context, sess *store.Session, proc *sh
 	return 0, true
 }
 
+// Resolver looks names up in DNS. *fetch.Client is a Resolver that returns
+// only public addresses.
+type Resolver interface {
+	LookupHost(ctx context.Context, name string) ([]netip.Addr, error)
+}
+
 // wireNet lets sh's programs connect out, through h.net: nc, and bash's
-// /dev/tcp redirections.
+// /dev/tcp redirections, and resolve names, if h.net is also a Resolver.
 func (h *Holodeck) wireNet(sh *shell.Shell, sess *store.Session) {
+	if r, ok := h.net.(Resolver); ok {
+		sh.Resolve = func(ctx context.Context, name string) []netip.Addr {
+			addrs, err := r.LookupHost(ctx, name)
+			if err != nil {
+				klog.Infof("session[%s] lookup name=%q failed: %v", sessionID(sess), name, err)
+			}
+			return addrs
+		}
+	}
 	sh.Netcat = func(ctx context.Context, p *shell.Proc) (int, bool) {
 		return h.netcatHook(ctx, sess, p)
 	}

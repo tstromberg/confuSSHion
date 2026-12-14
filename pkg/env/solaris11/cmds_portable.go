@@ -1256,15 +1256,19 @@ func CmdCronStub(_ context.Context, p *shell.Proc) int {
 // host's own IPv4 succeed with realistic latency; external hosts time out
 // (100% packet loss) since the honeypot has no outbound ICMP.
 func NewPingCommand(hostIPv4, style string) shell.Command {
-	return func(_ context.Context, proc *shell.Proc) int {
+	return func(ctx context.Context, proc *shell.Proc) int {
 		count := 4
 		target := ""
 		for i := 1; i < len(proc.Args); i++ {
 			arg := proc.Args[i]
 			switch {
-			case arg == "-c" && i+1 < len(proc.Args):
-				i++
-				if n, err := strconv.Atoi(proc.Args[i]); err == nil && n > 0 {
+			case strings.HasPrefix(arg, "-c") && (len(arg) > 2 || i+1 < len(proc.Args)):
+				v := arg[2:] // -c1 as well as -c 1
+				if v == "" {
+					i++
+					v = proc.Args[i]
+				}
+				if n, err := strconv.Atoi(v); err == nil && n > 0 {
 					count = min(n, 5)
 				}
 			case (arg == "-W" || arg == "-w" || arg == "-i" || arg == "-s" || arg == "-I" || arg == "-t") && i+1 < len(proc.Args):
@@ -1290,10 +1294,10 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 				return 2
 			}
 		}
-		isLocal := target == "127.0.0.1" || target == "localhost" || target == "::1" || (hostIPv4 != "" && target == hostIPv4)
-		resolvedIP := target
-		if target == "localhost" {
-			resolvedIP = "127.0.0.1"
+		resolvedIP, isLocal, ok := pingTarget(ctx, proc, target, hostIPv4)
+		if !ok && style == "linux" && proc.Sh.Resolve != nil {
+			proc.Errorf("ping: %s: Name or service not known", target)
+			return 2
 		}
 		switch style {
 		case "solaris":
@@ -1344,9 +1348,30 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 			return 0
 		}
 		proc.Printf("\n--- %s ping statistics ---\n", target)
-		proc.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, count*1000)
+		proc.Printf("%d packets transmitted, 0 received, 100%% packet loss, time %dms\n", count, (count-1)*1000)
 		return 1
 	}
+}
+
+// pingTarget returns the address ping sends to for target, and whether it
+// is this host. A name gets the first IPv4 address /etc/hosts or DNS gives
+// it, as getaddrinfo(3) sorts them on a host without an IPv6 route, or else
+// its first address; ok is false, and the address target, for a name that
+// does not resolve.
+func pingTarget(ctx context.Context, proc *shell.Proc, target, hostIPv4 string) (addr string, local, ok bool) {
+	switch target {
+	case "localhost":
+		return "127.0.0.1", true, true
+	case "127.0.0.1", "::1", hostIPv4:
+		return target, true, true
+	default:
+	}
+	found := hostsFor(ctx, proc, etcHosts(proc), "ahosts", target)
+	if len(found) == 0 {
+		return target, false, false
+	}
+	addr = found[max(slices.IndexFunc(found, func(e hostEntry) bool { return !strings.Contains(e.ip, ":") }), 0)].ip
+	return addr, addr == hostIPv4 || strings.HasPrefix(addr, "127."), true
 }
 
 // PortListener describes a listening TCP/UDP socket for lsof(8) and fuser(1).

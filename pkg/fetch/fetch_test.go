@@ -80,3 +80,16 @@ func TestDialTCPRefusesInternal(t *testing.T) {
 		}
 	}
 }
+
+// TestLookupHostSkipsLocalNames checks that names the host's resolver would
+// answer from its own search domains or hosts file, and addresses, are not
+// looked up. localhost has no dot, so it would otherwise resolve to loopback.
+func TestLookupHostSkipsLocalNames(t *testing.T) {
+	c := New(1<<20, 5*time.Second)
+	for _, name := range []string{"localhost", "localhost.", "metadata", "127.0.0.1", "::1", ""} {
+		addrs, err := c.LookupHost(t.Context(), name)
+		if err != nil || len(addrs) != 0 {
+			t.Errorf("LookupHost(%q) = %v, %v; want none", name, addrs, err)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"path"
 	"regexp"
 	"slices"
@@ -960,7 +961,7 @@ func cmdStrip(_ context.Context, proc *shell.Proc) int {
 // cmdGetent implements getent(1), querying /etc databases directly from VFS so
 // enumeration commands like `getent passwd` or `getent hosts` run natively
 // without falling back to the LLM.
-func cmdGetent(_ context.Context, p *shell.Proc) int {
+func cmdGetent(ctx context.Context, p *shell.Proc) int {
 	var pos []string
 	endOpts := false
 	for i := 1; i < len(p.Args); i++ {
@@ -993,10 +994,8 @@ func cmdGetent(_ context.Context, p *shell.Proc) int {
 		return getentColonDB(p, "/etc/shadow", keys, []int{0})
 	case "gshadow":
 		return getentColonDB(p, "/etc/gshadow", keys, []int{0})
-	case "hosts":
-		return getentHosts(p, keys, false)
-	case "ahosts", "ahostsv4", "ahostsv6":
-		return getentHosts(p, keys, true)
+	case "hosts", "ahosts", "ahostsv4", "ahostsv6":
+		return getentHosts(ctx, p, db, keys)
 	case "services":
 		return getentWhitespaceDB(p, "/etc/services", keys)
 	case "protocols":
@@ -1056,56 +1055,141 @@ func getentColonDB(p *shell.Proc, dbPath string, keys []string, matchCols []int)
 	return status
 }
 
-func getentHosts(p *shell.Proc, keys []string, ahosts bool) int {
+// hostEntry is a line of /etc/hosts, or an address DNS gives a name.
+type hostEntry struct {
+	ip    string
+	names []string
+}
+
+// etcHosts returns the entries of /etc/hosts.
+func etcHosts(p *shell.Proc) []hostEntry {
 	raw, err := p.Sh.FS.ReadFile("/etc/hosts")
 	if err != nil {
-		if len(keys) > 0 {
-			return 2
-		}
-		return 0
-	}
-	type hostEntry struct {
-		ip    string
-		names []string
+		return nil
 	}
 	var entries []hostEntry
 	for line := range strings.Lines(string(raw)) {
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = line[:idx]
-		}
+		line, _, _ = strings.Cut(line, "#")
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
 		entries = append(entries, hostEntry{ip: fields[0], names: fields[1:]})
 	}
-	emit := func(e hostEntry) {
-		if ahosts {
-			p.Printf("%-15s STREAM %s\n%-15s DGRAM  \n%-15s RAW    \n", e.ip, e.names[0], e.ip, e.ip)
-			return
-		}
-		p.Printf("%-15s %s\n", e.ip, strings.Join(e.names, " "))
-	}
+	return entries
+}
+
+// getentHosts answers the hosts database, and glibc's ahosts databases as
+// getaddrinfo(3) does, from /etc/hosts, then from DNS through p.Sh.Resolve.
+func getentHosts(ctx context.Context, p *shell.Proc, db string, keys []string) int {
+	entries := etcHosts(p)
 	if len(keys) == 0 {
+		// Enumerating, ahosts prints the hosts database as hosts does.
 		for _, e := range entries {
-			emit(e)
+			p.Printf("%-15s %s\n", e.ip, strings.Join(e.names, " "))
 		}
 		return 0
 	}
 	status := 0
 	for _, key := range keys {
-		matched := false
-		for _, e := range entries {
-			if e.ip == key || slices.ContainsFunc(e.names, func(n string) bool { return strings.EqualFold(n, key) }) {
-				emit(e)
-				matched = true
+		found := hostsFor(ctx, p, entries, db, key)
+		if db == "hosts" {
+			for _, e := range found {
+				p.Printf("%-15s %s\n", e.ip, strings.Join(e.names, " "))
+			}
+		} else {
+			found = ahostsFamily(db, found)
+			for i, e := range found {
+				canon := "" // getaddrinfo(3) names only the first address
+				if i == 0 {
+					canon = e.names[0]
+				}
+				p.Printf("%-15s STREAM %s\n%-15s DGRAM  \n%-15s RAW    \n", e.ip, canon, e.ip, e.ip)
 			}
 		}
-		if !matched {
+		if len(found) == 0 {
 			status = 2
 		}
 	}
 	return status
+}
+
+// hostsFor returns the entries for key, an address or name, that db finds
+// in /etc/hosts, or failing those in DNS.
+func hostsFor(ctx context.Context, p *shell.Proc, entries []hostEntry, db, key string) []hostEntry {
+	var found []hostEntry
+	for _, e := range entries {
+		if e.ip == key || slices.ContainsFunc(e.names, func(n string) bool { return strings.EqualFold(n, key) }) {
+			found = append(found, e)
+		}
+	}
+	if len(found) > 0 {
+		return found
+	}
+	return dnsHosts(ctx, p, db, key)
+}
+
+// dnsHosts returns the addresses DNS gives key, a name /etc/hosts lacks:
+// for hosts, its IPv6 addresses if it has any and otherwise its IPv4 ones,
+// as glibc's getent tries gethostbyname2(3); for ahosts, the IPv4 ones
+// first, as getaddrinfo(3) sorts them on a host without an IPv6 route. In
+// ahosts a numeric address stands for itself; reverse lookups are not made.
+func dnsHosts(ctx context.Context, p *shell.Proc, db, key string) []hostEntry {
+	if a, err := netip.ParseAddr(key); err == nil {
+		if db == "hosts" {
+			return nil
+		}
+		return []hostEntry{{ip: a.String(), names: []string{key}}}
+	}
+	if p.Sh.Resolve == nil {
+		return nil
+	}
+	var v4, v6 []hostEntry
+	for _, a := range p.Sh.Resolve(ctx, key) {
+		e := hostEntry{ip: a.String(), names: []string{key}}
+		if a.Is4() {
+			v4 = append(v4, e)
+		} else {
+			v6 = append(v6, e)
+		}
+	}
+	if db == "hosts" {
+		if len(v6) > 0 {
+			return v6
+		}
+		return v4
+	}
+	return append(v4, v6...)
+}
+
+// ahostsFamily keeps the addresses of found that db returns: ahostsv4 only
+// IPv4 ones, and ahostsv6 IPv6 ones, or IPv4 ones mapped into IPv6 when
+// there are none (AI_V4MAPPED).
+func ahostsFamily(db string, found []hostEntry) []hostEntry {
+	if db == "ahosts" {
+		return found
+	}
+	var v4, v6 []hostEntry
+	for _, e := range found {
+		a, err := netip.ParseAddr(e.ip)
+		switch {
+		case err != nil:
+		case a.Is4():
+			v4 = append(v4, e)
+		default:
+			v6 = append(v6, e)
+		}
+	}
+	if db == "ahostsv4" {
+		return v4
+	}
+	if len(v6) > 0 {
+		return v6
+	}
+	for i := range v4 {
+		v4[i].ip = "::ffff:" + v4[i].ip
+	}
+	return v4
 }
 
 func getentWhitespaceDB(p *shell.Proc, dbPath string, keys []string) int {

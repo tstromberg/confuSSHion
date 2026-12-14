@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"path"
 	"slices"
 	"strconv"
@@ -206,7 +207,10 @@ type Shell struct {
 	Netcat func(ctx context.Context, p *Proc) (int, bool)
 	// OpenTCP, if set, connects a bash /dev/tcp/HOST/PORT redirection,
 	// reporting why it failed in strerror(3) wording.
-	OpenTCP        func(ctx context.Context, fsys *vfs.FS, host, port string) (io.ReadWriteCloser, error)
+	OpenTCP func(ctx context.Context, fsys *vfs.FS, host, port string) (io.ReadWriteCloser, error)
+	// Resolve, if set, looks name up in DNS for programs such as getent
+	// and ping, returning no addresses for a name that does not resolve.
+	Resolve        func(ctx context.Context, name string) []netip.Addr
 	sockets        map[int]*socket // descriptors exec opened, closed when the command line ends
 	OnCommandStart func(cmd string)
 	OnCommand      func(cmd, output string, exitCode int)
