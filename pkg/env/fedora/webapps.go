@@ -245,6 +245,15 @@ func seedHttpd(nodes map[string]*vfs.Node, mtime time.Time) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// NextJS returns the Next.js application this persona runs on port 3000.
+func (e *Env) NextJS() *nextjs.App { return e.next }
+
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
+// Kestra returns the Kestra server this persona runs.
+func (e *Env) Kestra() *kestra.App { return e.kestra }
+
 // Docker returns the Docker Engine API decoy this persona runs on port 2375.
 func (e *Env) Docker() *dockerapi.App { return e.docker }
 

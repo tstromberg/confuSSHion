@@ -180,6 +180,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			preview = nil // the binary bytes are attached as samples
 		}
 		req := buildExecRequest(r, preview, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
+		req.Account = s.exploitSurface().account(user)
 		req.RXBytes = int64(len(body))
 		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
 			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)

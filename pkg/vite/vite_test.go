@@ -38,8 +38,15 @@ func get(a *App, rec *recorder, target string) webapp.Response {
 	return a.Respond(r, nil, rec.run)
 }
 
+// seededApp returns testApp installed in a persona, whose shell reads its files.
+func seededApp() *App {
+	a := testApp()
+	a.Seed(map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755}}, time.Now().AddDate(0, 0, -20))
+	return a
+}
+
 func TestFS(t *testing.T) {
-	a, rec := testApp(), &recorder{}
+	a, rec := seededApp(), &recorder{}
 	if r := get(a, rec, "/@fs/etc/passwd"); r.Status != http.StatusForbidden || !strings.Contains(string(r.Body), "outside of Vite serving allow list") {
 		t.Errorf("plain /@fs = %d %q", r.Status, r.Body)
 	}
@@ -70,6 +77,49 @@ func TestFS(t *testing.T) {
 	// A request from inside the persona reads nothing.
 	if r := a.Respond(httptest.NewRequest(http.MethodGet, "/@fs/etc/passwd?raw??", http.NoBody), nil, nil); r.Status != http.StatusNotFound {
 		t.Errorf("local read = %d", r.Status)
+	}
+}
+
+// TestFSUnseeded replays CVE-2025-30208 reads against a dev server no
+// persona was seeded with, as on a host that answers the probe without
+// running vite: its own files come from memory, anything else from the shell.
+func TestFSUnseeded(t *testing.T) {
+	a, rec := testApp(), &recorder{}
+	r := get(a, rec, "/@fs/proc/self/environ?raw??")
+	if body := string(r.Body); r.Status != http.StatusOK || !strings.HasPrefix(body, `export default "SHELL=/bin/bash\u0000`) ||
+		!strings.Contains(body, `npm_lifecycle_event=dev\u0000`) || !strings.Contains(body, "PWD=/home/mchen/fleet-dash") {
+		t.Errorf("environ = %d %q", r.Status, body)
+	}
+	if len(rec.runs) != 1 || rec.runs[0] != "vite-fs|mchen|" {
+		t.Errorf("environ ran %q, want only a recorded read", rec.runs)
+	}
+	for target, want := range map[string]string{
+		"/@fs/proc/self/cmdline?raw??":                `"/usr/bin/node\u0000/home/mchen/fleet-dash/node_modules/.bin/vite\u0000--host\u0000"`,
+		"/@fs/home/mchen/fleet-dash/.env.local?raw??": "VITE_API_TOKEN=",
+		"/@fs/proc/2211/cwd/package.json?raw??":       `\"name\": \"fleet-dash\"`,
+		"/@fs/home/mchen/fleet-dash/package.json":     `\"dev\": \"vite --host\"`, // inside the allow list
+	} {
+		if r := get(a, rec, target); r.Status != http.StatusOK || !strings.Contains(string(r.Body), want) {
+			t.Errorf("%s = %d %q, want %q", target, r.Status, r.Body, want)
+		}
+	}
+	for _, target := range []string{"/@fs/proc/self/maps?raw??", "/@fs/proc/self?raw??"} {
+		if r := get(a, rec, target); r.Status != http.StatusNotFound {
+			t.Errorf("%s = %d, want 404", target, r.Status)
+		}
+	}
+	rec.runs = nil
+	for target, cmd := range map[string]string{
+		"/@fs/etc/passwd?raw??":             "cat -- '/etc/passwd'",
+		"/@fs/proc/self/exe?raw??":          "cat -- '/usr/bin/node'", // a link out of /proc/PID
+		"/@fs/proc/1/environ?raw??":         "cat -- '/proc/1/environ'",
+		"/@fs/home/mchen/.ssh/id_rsa?raw??": "cat -- '/home/mchen/.ssh/id_rsa'",
+	} {
+		rec.runs = nil
+		get(a, rec, target)
+		if len(rec.runs) != 1 || rec.runs[0] != "vite-fs|mchen|"+cmd {
+			t.Errorf("%s ran %q, want %q", target, rec.runs, cmd)
+		}
 	}
 }
 

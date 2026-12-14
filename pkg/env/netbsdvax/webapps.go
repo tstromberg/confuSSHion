@@ -113,6 +113,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // WebSites implements webapp.Host.
 func (e *Env) WebSites() []webapp.Site { return e.mt.Sites() }
 
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
 // webDaemons returns Apache's processes, sized for a 64 MB VAXstation.
 func (e *Env) webDaemons() []webapp.Daemon {
 	ds := e.mt.Daemons()

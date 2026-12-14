@@ -557,11 +557,11 @@ triggers:
 
 	for method, user := range map[string]string{
 		"http/geoserver-exploit":   "metabase",
-		"http/vite-fs":             "dev",
+		"http/vite-fs":             "mchen", // Ubuntu's own dev server
 		"http/kestra-flow":         "kestra",
 		"http/movabletype-wizard":  "www-data",
 		"http/openwrt-webapi":      "root",
-		"http/coderunner-exec":     "root",
+		"http/coderunner-exec":     "mlops", // Ubuntu's own code runner
 		"http/phpunit-eval-stdin":  "www-data",
 		"http/hisilicon-dvr-shell": "root",
 		"http/metabase-geojson":    "metabase",

@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -62,11 +64,13 @@ type Install struct {
 }
 
 // App is one simulated Metabase instance.
-type App struct {
+type App struct { //nolint:govet // Install leads, as embedded fields should
 	Install
 
-	mu       sync.RWMutex
 	sessions map[string]struct{}
+	own      func() *webapp.Files // what Seed installs, for an App no persona was seeded with
+	mu       sync.RWMutex
+	seeded   bool // Seed installed Metabase in a persona
 }
 
 // New returns the instance described by in.
@@ -78,7 +82,28 @@ func New(in *Install) *App {
 	if a.HTTPPort == 0 {
 		a.HTTPPort = HTTPPort
 	}
+	a.own = sync.OnceValue(func() *webapp.Files {
+		return webapp.OwnTree(func(nodes map[string]*vfs.Node) { a.seed(nodes, a.Started.AddDate(0, 0, -30)) })
+	})
 	return a
+}
+
+// ownText reads p from what Seed installs (the install directory, its
+// configuration and log, and /proc/PID) when no persona was seeded with
+// them. inside is false when p, links followed, lies elsewhere; resolved is
+// then the persona's path to read.
+func (a *App) ownText(p string) (data, resolved string, inside bool) {
+	roots := []string{a.Dir, a.ConfigFile, a.LogFile, "/proc/" + strconv.Itoa(a.PID)}
+	if a.seeded || a.windows() || a.vms() || !webapp.Within(p, roots...) {
+		return "", p, false
+	}
+	own := a.own()
+	resolved = own.Resolve(p)
+	if !webapp.Within(resolved, roots...) {
+		return "", resolved, false
+	}
+	data, _ = own.Text(resolved)
+	return data, resolved, true
 }
 
 func (a *App) siteUUID() string { return uuidFrom("site-uuid|" + a.Hostname) }

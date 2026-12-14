@@ -547,6 +547,28 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server IIS proxies to, or nil.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// NextJS returns the Next.js application this persona runs on port 3000.
+func (e *Env) NextJS() *nextjs.App { return e.next }
+
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
+// Kestra returns the Kestra server this persona runs.
+func (e *Env) Kestra() *kestra.App { return e.kestra }
+
+// PHPServer returns the web server that runs PHP itself, Windows XP's
+// Apache 2.2 with php-cgi, and the account PHP runs as; app is nil on
+// flavors without one.
+func (e *Env) PHPServer() (app webapp.App, user string) {
+	if e.xpApache == nil {
+		return nil, "" // not a nil *apacheXPApp, which is a non-nil App
+	}
+	return e.xpApache, e.xpApache.User
+}
+
+// AI returns the AI API decoy this persona runs as ops, or nil.
+func (e *Env) AI() *aiapi.App { return e.ai }
+
 // aiPython is the interpreter the AI gateway runs under.
 const aiPython = `C:\Program Files\Python312\python.exe`
 

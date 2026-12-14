@@ -303,8 +303,23 @@ func (e *Env) webSockets() []debianriscv.WebSocket {
 // Metabase returns the Metabase server this persona runs behind Traefik.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// NextJS returns the Next.js application this persona runs on port 3000.
+func (e *Env) NextJS() *nextjs.App { return e.next }
+
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
+// Kestra returns the Kestra server this persona runs.
+func (e *Env) Kestra() *kestra.App { return e.kestra }
+
+// AI returns the AI API decoy this persona runs as mlops, or nil.
+func (e *Env) AI() *aiapi.App { return e.ai }
+
 // Docker returns the Docker Engine API decoy this persona runs on port 2375.
 func (e *Env) Docker() *dockerapi.App { return e.docker }
+
+// Vite returns the dev server mchen left running on port 5173.
+func (e *Env) Vite() *vite.App { return e.vite }
 
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site {

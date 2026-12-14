@@ -53,7 +53,11 @@ type Install struct {
 }
 
 // App is a running Vite dev server.
-type App struct{ Install }
+type App struct {
+	Install
+
+	seeded bool // Seed put the project and /proc entry in a persona
+}
 
 // New returns the dev server described by in.
 func New(in *Install) *App {
@@ -118,6 +122,18 @@ func (a *App) fs(r *http.Request, name string, run webapp.Runner) webapp.Respons
 	// To node, /proc/self is its own process, not the developer's shell.
 	if name == "/proc/self" || strings.HasPrefix(name, "/proc/self/") {
 		name = "/proc/" + strconv.Itoa(a.PID) + strings.TrimPrefix(name, "/proc/self")
+	}
+	if roots := []string{a.Dir, "/proc/" + strconv.Itoa(a.PID)}; !a.seeded && webapp.Within(name, roots...) {
+		// No persona holds the project or /proc entry, so they are served from
+		// memory; a link out of them, such as /proc/PID/exe, is read below.
+		own := webapp.OwnTree(func(nodes map[string]*vfs.Node) { a.seed(nodes, a.Started) })
+		if name = own.Resolve(name); webapp.Within(name, roots...) {
+			webapp.RecordSubmission(r, run, "vite-fs", a.Account.Name, "cat -- "+shellQuote(name))
+			if data, ok := own.Text(name); ok {
+				return a.reply(http.StatusOK, "text/javascript", "export default "+jsString(data))
+			}
+			return a.reply(http.StatusNotFound, "", "")
+		}
 	}
 	if run == nil {
 		if data, err, ok := webapp.ReadFile(r, a.Account.Name, name); ok && err == nil {
@@ -256,6 +272,11 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // Seed installs the project, as the developer left it, into a persona's
 // base tree, dated installed. The developer's account must already exist.
 func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
+	a.seeded = true
+	a.seed(nodes, installed)
+}
+
+func (a *App) seed(nodes map[string]*vfs.Node, installed time.Time) {
 	u, g := a.Account.Name, a.Account.Group
 	f := webapp.Files{Nodes: nodes, Owner: u, Group: g, MTime: installed}
 	file := func(content string, elem ...string) {

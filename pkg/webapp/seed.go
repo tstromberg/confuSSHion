@@ -109,6 +109,39 @@ type Files struct {
 	Group string
 }
 
+// OwnTree returns a tree holding only what seed installs, for an
+// application answering on a persona that was never seeded with it, such
+// as a fallback answering exploit probes on any host. /proc/1 exists, so an
+// application that models its own process adds /proc/PID.
+func OwnTree(seed func(nodes map[string]*vfs.Node)) *Files {
+	dir := func(mode fs.FileMode) *vfs.Node {
+		return &vfs.Node{Mode: fs.ModeDir | mode, Owner: "root", Group: "root", Size: 512}
+	}
+	f := &Files{Nodes: map[string]*vfs.Node{"/": dir(0o755), "/proc": dir(0o555), "/proc/1": dir(0o555)}}
+	seed(f.Nodes)
+	return f
+}
+
+// Within reports whether p is one of roots or lies beneath one.
+func Within(p string, roots ...string) bool {
+	for _, root := range roots {
+		if root != "" && (p == root || strings.HasPrefix(p, strings.TrimSuffix(root, "/")+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Text returns the content of the regular file at p, if the tree holds
+// all of it: a synthetic file holds only its header.
+func (f *Files) Text(p string) (string, bool) {
+	n, ok := f.Nodes[p]
+	if !ok || !n.Mode.IsRegular() || int64(len(n.Data)) != n.Size {
+		return "", false
+	}
+	return string(n.Data), true
+}
+
 // Exists reports whether p is in the tree.
 func (f *Files) Exists(p string) bool {
 	_, ok := f.Nodes[p]

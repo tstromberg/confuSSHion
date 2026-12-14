@@ -122,6 +122,13 @@ func (a *App) geoJSON(r *http.Request, run webapp.Runner, tls bool) webapp.Respo
 	if target == "" {
 		return jsonResponse(http.StatusBadRequest, `{"message":"Unable to load GeoJSON."}`, tls)
 	}
+	own, target, inside := a.ownText(target)
+	if inside {
+		if own == "" {
+			return jsonResponse(http.StatusNotFound, `{"message":"Unable to load GeoJSON."}`, tls)
+		}
+		return textResponse(http.StatusOK, own, tls)
+	}
 	data, readErr, ok := webapp.ReadFile(r, a.User, target)
 	if !ok || readErr != nil {
 		return jsonResponse(http.StatusNotFound, `{"message":"Unable to load GeoJSON."}`, tls)

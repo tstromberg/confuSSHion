@@ -98,6 +98,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
 // baseWebSites returns the other applications.
 func (e *Env) baseWebSites() []webapp.Site { return append(e.mb.Sites(), e.mt.Sites()...) }
 

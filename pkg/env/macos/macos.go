@@ -74,6 +74,12 @@ func (m *Env) seedWeb(e *workstation.Env, nodes map[string]*vfs.Node) {
 // WebSites returns the sites the web decoys serve.
 func (m *Env) WebSites() []webapp.Site { return append(m.next.Sites(), m.maps.Sites()...) }
 
+// NextJS returns the Next.js application this persona runs on port 3000.
+func (m *Env) NextJS() *nextjs.App { return m.next }
+
+// Metabase returns the Metabase server this persona runs.
+func (m *Env) Metabase() *metabase.App { return m.maps }
+
 // Commands returns the workstation's commands plus the decoys' runtimes.
 func (m *Env) Commands() map[string]shell.Command {
 	cmds := m.Env.Commands()

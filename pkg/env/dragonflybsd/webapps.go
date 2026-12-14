@@ -148,6 +148,15 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// NextJS returns the Next.js application this persona runs on port 3000.
+func (e *Env) NextJS() *nextjs.App { return e.next }
+
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
+// Kestra returns the Kestra server this persona runs.
+func (e *Env) Kestra() *kestra.App { return e.kestra }
+
 // PostgreSQL returns the PostgreSQL 15 server this persona runs on port 5432.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 

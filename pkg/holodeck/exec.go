@@ -63,7 +63,8 @@ type ExecRequest struct {
 	Cmd                string
 	Dir                string // where Cmd starts, if it exists there; the user's home otherwise
 	Stdin              []byte
-	SubmittedCommand   string // evidence only, never passed to the shell
+	SubmittedCommand   string    // evidence only, never passed to the shell
+	Account            *env.User // how the application running Cmd created User, for a persona without it
 	HTTPHeaders        []HTTPHeader
 	HTTPArtifacts      []HTTPArtifact
 	RXBytes            int64
@@ -285,6 +286,13 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		return res
 	}
 
+	if req.Account != nil && req.Account.Name == user {
+		if _, known := curEnv.LookupPersonaUser(user); !known && curBase != nil {
+			provisionServiceAccount(&vfs.FS{
+				Base: curBase, Over: h.overlayForEnv(ctx, remoteIP, curEnv), User: "root", Group: "root", SkipSampleHooks: true, System: true,
+			}, *req.Account)
+		}
+	}
 	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
 	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode

@@ -535,10 +535,15 @@ type App struct {
 
 // Respond implements webapp.App. Paths it does not serve get FastAPI's 404.
 func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Response {
-	if resp, ok := respond(r, body, a.User, a.Windows, run); ok {
+	if resp, ok := a.Serve(r, body, run); ok {
 		return resp
 	}
 	return jsonResp(http.StatusNotFound, map[string]any{"detail": "Not Found"})
+}
+
+// Serve answers r if it is for a path the API serves.
+func (a *App) Serve(r *http.Request, body []byte, run webapp.Runner) (webapp.Response, bool) {
+	return respond(r, body, a.User, a.Windows, run)
 }
 
 // Mounts implements webapp.Mounter.

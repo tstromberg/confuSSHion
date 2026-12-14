@@ -16,6 +16,11 @@ import (
 // Seed installs the application's account, Node.js runtime, project tree,
 // build output, and service into a persona's base tree, dated installed.
 func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
+	a.seeded = true
+	a.seed(nodes, installed)
+}
+
+func (a *App) seed(nodes map[string]*vfs.Node, installed time.Time) {
 	if !a.windows() {
 		acct := a.Account
 		acct.Home = a.Dir

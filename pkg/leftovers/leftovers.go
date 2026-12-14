@@ -48,8 +48,7 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 			out = eval(r, "phpunit-eval-stdin", "eval-stdin", string(body), user, run)
 		}
 		return page(out), true
-	case (r.Method == http.MethodPost || r.Method == http.MethodGet) &&
-		isPHPCGIInput(r.URL.RawQuery) && strings.Contains(string(body), "<?"):
+	case IsPHPCGI(r, body):
 		return page(eval(r, "php-cgi-inject", "php-cgi", string(body), user, run)), true
 	case p == "/wp-login.php":
 		var msg string
@@ -65,6 +64,13 @@ func Respond(r *http.Request, body []byte, user string, run webapp.Runner) (weba
 	default:
 		return webapp.Response{}, false
 	}
+}
+
+// IsPHPCGI reports whether r injects php-cgi arguments that run its body
+// as PHP (CVE-2012-1823, CVE-2024-4577).
+func IsPHPCGI(r *http.Request, body []byte) bool {
+	return (r.Method == http.MethodPost || r.Method == http.MethodGet) &&
+		isPHPCGIInput(r.URL.RawQuery) && strings.Contains(string(body), "<?")
 }
 
 // isPHPCGIInput reports whether rawQuery carries PHP-CGI argument injection

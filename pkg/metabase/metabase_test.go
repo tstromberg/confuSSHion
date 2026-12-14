@@ -379,3 +379,47 @@ func TestJavaCommand(t *testing.T) {
 		})
 	}
 }
+
+// TestGeoJSONUnseeded replays CVE-2021-41277 reads against an instance no
+// persona was seeded with, as when it answers the probe on any host: its
+// own /proc entry and configuration come from memory, anything else from
+// the persona.
+func TestGeoJSONUnseeded(t *testing.T) {
+	a := testApp()
+	var read []string
+	geo := func(target string) (int, string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/geojson?url="+target, http.NoBody)
+		r = webapp.WithFileReader(r, func(_, p string) ([]byte, error) {
+			read = append(read, p)
+			if p == "/etc/passwd" {
+				return []byte("root:x:0:0:root:/root:/bin/bash\n"), nil
+			}
+			return nil, fs.ErrNotExist
+		})
+		resp := a.Respond(r, nil, nil)
+		return resp.Status, string(resp.Body)
+	}
+	if code, body := geo("file:///proc/self/environ"); code != http.StatusOK || !strings.Contains(body, "MB_JETTY_PORT=") {
+		t.Errorf("environ = %d %q", code, body)
+	}
+	if code, body := geo("file:///etc/default/metabase"); code != http.StatusOK || !strings.Contains(body, "MB_") {
+		t.Errorf("config = %d %q", code, body)
+	}
+	if code, _ := geo("file:///proc/self/maps"); code != http.StatusNotFound {
+		t.Errorf("missing /proc file = %d, want 404", code)
+	}
+	if len(read) != 0 {
+		t.Errorf("own files read from the persona: %q", read)
+	}
+	if code, body := geo("file:///etc/passwd"); code != http.StatusOK || !strings.HasPrefix(body, "root:") || len(read) != 1 {
+		t.Errorf("/etc/passwd = %d %q, read %q", code, body, read)
+	}
+
+	// Once seeded, every read is the persona's.
+	a.Seed(map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755}}, a.Started)
+	read = nil
+	if code, _ := geo("file:///proc/self/environ"); code != http.StatusNotFound || len(read) != 1 || read[0] != "/proc/1098/environ" {
+		t.Errorf("seeded environ = %d, read %q", code, read)
+	}
+}

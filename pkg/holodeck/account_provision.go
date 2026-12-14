@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"k8s.io/klog/v2"
 )
 
 // ensureSessionAccount guarantees that the authenticated SSH user has an
@@ -463,4 +464,87 @@ func provisionUnixShadow(rootFS *vfs.FS, updatedPasswd, name, pwField string) {
 			writePreservingMeta(rootFS, "/etc/security/passwd", sb.String(), 0o600)
 		}
 	}
+}
+
+// provisionServiceAccount adds acct to the per-IP user database as the
+// application that runs as it would have created it: a system account with
+// its own home, no login shell and no dotfiles, and its UID when that is
+// free. An account already there, or a persona without /etc/passwd, is left
+// alone.
+func provisionServiceAccount(rootFS *vfs.FS, acct env.User) {
+	name := acct.Name
+	rawPasswd, ok := readTextFile(rootFS, "/etc/passwd")
+	if !ok || !isSafeHomeUser(name) {
+		return
+	}
+	if _, found := lookupPasswdLine(rawPasswd, rootFS, name); found {
+		return
+	}
+	rawGroup, _ := readTextFile(rootFS, "/etc/group")
+	pwField, _ := inspectRootPasswd(rawPasswd)
+	uid := freeServiceID(acct.UID, rawPasswd, rawGroup)
+	group, gid := provisionUnixGroup(rootFS, name, acct.Group, uid, pwField)
+	shell := acct.Shell
+	if shell == "" {
+		shell = nologinShell(rawPasswd)
+	}
+	home := acct.Home
+	if home == "" {
+		home = "/"
+	}
+	entry := fmt.Sprintf("%s:%s:%d:%d:%s:%s:%s", name, pwField, uid, gid, acct.GECOS, home, shell)
+	updated := env.MergeColonEntries(rawPasswd, "", []string{entry})
+	writePreservingMeta(rootFS, "/etc/passwd", updated, 0o644)
+	if rawShadow, ok := readTextFile(rootFS, "/etc/shadow"); ok {
+		writePreservingMeta(rootFS, "/etc/shadow", env.EnsureShadowSync(rawShadow, updated, nil, "*"), 0o640)
+	}
+	if rawMaster, ok := readTextFile(rootFS, "/etc/master.passwd"); ok {
+		writePreservingMeta(rootFS, "/etc/master.passwd", env.EnsureMasterPasswdSync(rawMaster, updated, nil), 0o600)
+	}
+	ensureDirOwned(rootFS, home, name, group)
+	klog.Infof("provisioned service account %s uid=%d gid=%d home=%s shell=%s", name, uid, gid, home, shell)
+}
+
+// nologinShell returns the shell the persona's own system accounts are
+// given to refuse logins, such as /usr/sbin/nologin on Debian or
+// /usr/bin/nologin on Arch, or /bin/false when none has one.
+func nologinShell(rawPasswd string) string {
+	for line := range strings.Lines(rawPasswd) {
+		if f := strings.Split(strings.TrimSpace(line), ":"); len(f) >= 7 && path.Base(f[6]) == "nologin" {
+			return f[6]
+		}
+	}
+	return "/bin/false"
+}
+
+// freeServiceID returns want if no account or group uses it, or else the
+// first free ID in its range: below 1000, counting down as useradd --system
+// does, or from want up for an ordinary user.
+func freeServiceID(want int, rawPasswd, rawGroup string) int {
+	used := make(map[int]bool)
+	for _, text := range []string{rawPasswd, rawGroup} {
+		for line := range strings.Lines(text) {
+			if f := strings.Split(strings.TrimSpace(line), ":"); len(f) >= 3 {
+				if id, err := strconv.Atoi(f[2]); err == nil {
+					used[id] = true
+				}
+			}
+		}
+	}
+	if want > 0 && !used[want] {
+		return want
+	}
+	if want >= 1000 {
+		for id := want; id < 60000; id++ {
+			if !used[id] {
+				return id
+			}
+		}
+	}
+	for id := 999; id >= 100; id-- {
+		if !used[id] {
+			return id
+		}
+	}
+	return allocateDynamicUID(rawPasswd, "service:"+strconv.Itoa(want))
 }

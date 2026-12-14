@@ -23,6 +23,11 @@ var (
 // parses its user database, so the account is visible to every user lookup.
 // installed is when Metabase was set up, some time before the JVM started.
 func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
+	a.seeded = true
+	a.seed(nodes, installed)
+}
+
+func (a *App) seed(nodes map[string]*vfs.Node, installed time.Time) {
 	if !a.windows() {
 		webapp.AddAccount(nodes, webapp.Account{
 			Name: a.User, Group: a.Group, GECOS: a.GECOS, Home: a.Dir, Shell: a.Shell, UID: a.UID, GID: a.GID,

@@ -14,7 +14,16 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
+// testApp returns an application installed in a persona, whose files the
+// tests' fake shells answer for.
 func testApp() *App {
+	a := unseededApp()
+	a.seeded = true
+	return a
+}
+
+// unseededApp returns an application no persona was seeded with.
+func unseededApp() *App {
 	return New(&Install{
 		Started: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC), Account: webapp.Account{Name: "portal", UID: 990, GID: 990},
 		Hostname: "web-01", Title: "Acme Portal", Name: "portal", Dir: "/srv/portal", Node: "/usr/bin/node",

@@ -56,23 +56,28 @@ func (a *App) portalFlight(r *http.Request, p string) webapp.Response {
 // VFS .env.production file so /api/env stays consistent with disk edits.
 func (a *App) publicEnvJSON(r *http.Request) string {
 	nodeEnv, port := "production", strconv.Itoa(Port)
-	if data, err, ok := webapp.ReadFile(r, a.Account.Name, webapp.VFSPath(a.join(".env.production"))); ok && err == nil {
-		for line := range strings.SplitSeq(string(data), "\n") {
-			k, v, found := strings.Cut(strings.TrimSpace(line), "=")
-			if !found {
-				continue
+	envFile := webapp.VFSPath(a.join(".env.production"))
+	text, _, inside := a.ownText(envFile)
+	if !inside {
+		if data, err, ok := webapp.ReadFile(r, a.Account.Name, envFile); ok && err == nil {
+			text = string(data)
+		}
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		k, v, found := strings.Cut(strings.TrimSpace(line), "=")
+		if !found {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "NODE_ENV":
+			if v = strings.TrimSpace(v); v != "" {
+				nodeEnv = v
 			}
-			switch strings.TrimSpace(k) {
-			case "NODE_ENV":
-				if v = strings.TrimSpace(v); v != "" {
-					nodeEnv = v
-				}
-			case "PORT":
-				if v = strings.TrimSpace(v); v != "" {
-					port = v
-				}
-			default:
+		case "PORT":
+			if v = strings.TrimSpace(v); v != "" {
+				port = v
 			}
+		default:
 		}
 	}
 	raw, err := json.Marshal(struct {

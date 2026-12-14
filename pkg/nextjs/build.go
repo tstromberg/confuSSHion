@@ -712,6 +712,14 @@ func (ev *evaluation) read(p string) string {
 		p = path.Join(ev.a.Dir, p)
 	}
 	cleaned := path.Clean(p)
+	// To node, /proc/self is its own process, not the shell reading for it.
+	if ev.a.PID > 0 && (cleaned == "/proc/self" || strings.HasPrefix(cleaned, "/proc/self/")) {
+		cleaned = "/proc/" + strconv.Itoa(ev.a.PID) + strings.TrimPrefix(cleaned, "/proc/self")
+	}
+	data, cleaned, inside := ev.a.ownText(cleaned)
+	if inside {
+		return data
+	}
 	out := ev.need("cat -- " + shellQuote(cleaned) + " 2>/dev/null")
 	if out == "" && !ev.dry {
 		if data, err, ok := webapp.ReadFile(ev.r, ev.a.Account.Name, cleaned); ok && err == nil {

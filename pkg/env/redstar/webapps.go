@@ -195,6 +195,9 @@ func seedSysVScripts(nodes map[string]*vfs.Node, mtime time.Time) {
 // Metabase returns the Metabase server this persona runs on ports 80 and 443.
 func (e *Env) Metabase() *metabase.App { return e.mb }
 
+// MovableType returns the Movable Type installation this persona serves.
+func (e *Env) MovableType() *movabletype.App { return e.mt }
+
 // PostgreSQL returns the PostgreSQL 8.4 server this persona runs on port 5432.
 func (e *Env) PostgreSQL() *pgsql.Instance { return e.pg }
 

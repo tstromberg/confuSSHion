@@ -6,10 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -46,7 +48,9 @@ type App struct { //nolint:govet // Install leads, as embedded fields should
 
 	grafts   []graft                   // backdoors payloads have installed
 	sessions map[string]dokploySession // Better Auth sessions created via /api/auth/*
+	own      func() *webapp.Files      // what Seed installs, for an App no persona was seeded with
 	mu       sync.Mutex
+	seeded   bool // Seed installed the application in a persona
 }
 
 // New returns the application described by in.
@@ -58,7 +62,27 @@ func New(in *Install) *App {
 	if a.Args == "" {
 		a.Args = "next-server (v" + Version + ")"
 	}
+	a.own = sync.OnceValue(func() *webapp.Files {
+		return webapp.OwnTree(func(nodes map[string]*vfs.Node) { a.seed(nodes, a.Started.AddDate(0, 0, -30)) })
+	})
 	return a
+}
+
+// ownText reads p from what Seed installs (the application, its log and
+// /proc/PID) when no persona was seeded with them. inside is false when p,
+// links followed, lies elsewhere; resolved is then the persona's path to read.
+func (a *App) ownText(p string) (data, resolved string, inside bool) {
+	roots := []string{a.Dir, a.LogFile, "/proc/" + strconv.Itoa(a.PID)}
+	if a.seeded || a.windows() || !webapp.Within(p, roots...) {
+		return "", p, false
+	}
+	own := a.own()
+	resolved = own.Resolve(p)
+	if !webapp.Within(resolved, roots...) {
+		return "", resolved, false
+	}
+	data, _ = own.Text(resolved)
+	return data, resolved, true
 }
 
 // buildID is the .next/BUILD_ID of this deployment, stable per host.
