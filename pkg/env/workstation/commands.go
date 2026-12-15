@@ -81,6 +81,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	if e.Profile.Name == "macos" {
 		cmds["/usr/bin/top"] = e.macTop
+		cmds["/usr/bin/vi"] = unixcmd.Vi(unixcmd.ViVim)
+		cmds["/usr/bin/vim"] = unixcmd.Vi(unixcmd.ViVim)
+		cmds["/usr/bin/view"] = unixcmd.Vi(unixcmd.ViVim)
 		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 		cmds["/usr/sbin/traceroute6"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 		cmds["/sbin/md5"] = solaris11.CmdBSDChecksum
@@ -89,6 +92,8 @@ func (e *Env) Commands() map[string]shell.Command {
 			Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, CurlUA: "curl/7.79.1",
 		})
 	} else {
+		cmds["/usr/bin/vi"] = unixcmd.Vi(unixcmd.ViClassic)
+		cmds["/usr/bin/view"] = unixcmd.Vi(unixcmd.ViClassic)
 		// Locally built wget is deliberately visible under /usr/local, never
 		// presented as a factory-supplied program on the historical releases.
 		cmds["/usr/local/bin/wget"] = solaris11.NewWgetCommand(solaris11.TransferConfig{

@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -60,6 +61,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdHostname, paseDir+"hostname")
 	reg(e.cmdID, paseDir+"id")
 	reg(e.cmdPs, paseDir+"ps")
+	reg(unixcmd.Vi(unixcmd.ViClassic), paseDir+"vi", paseDir+"view")
+	reg(unixcmd.Vi(unixcmd.ViVim), rpmDir+"vim")
 	reg(cmdDf, paseDir+"df")
 	reg(e.cmdSystem, paseDir+"system")
 	reg(e.cmdQsh, paseDir+"qsh", paseDir+"qsh_out", paseDir+"qsh_inout")

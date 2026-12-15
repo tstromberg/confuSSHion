@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
 	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -118,6 +119,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	reg(cmdDmesg, "/bin/dmesg", "/usr/bin/dmesg")
+	reg(unixcmd.Vi(unixcmd.ViBusyBox), "/bin/vi", "/usr/bin/vi")
 	reg(cmdDf, "/bin/df", "/usr/bin/df")
 	reg(cmdDu, "/bin/du", "/usr/bin/du")
 	reg(cmdMount, "/bin/mount", "/usr/bin/mount")

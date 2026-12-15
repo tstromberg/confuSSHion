@@ -45,6 +45,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLogname, "/bin/logname")
 	reg(cmdTTY, "/bin/tty")
 	reg(e.cmdPs, "/bin/ps")
+	reg(unixcmd.Vi(unixcmd.ViClassic), "/bin/vi", "/bin/view")
 	reg(e.cmdDf, "/bin/df")
 	reg(e.cmdNetstat, "/bin/netstat", "/bin/onetstat")
 	reg(e.cmdPing, "/bin/ping", "/bin/oping")

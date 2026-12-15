@@ -92,6 +92,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Dmesg(dmesgLines), "/usr/bin/dmesg")
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top")
+	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view")
 	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who")

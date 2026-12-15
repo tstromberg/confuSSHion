@@ -64,7 +64,7 @@ var binCommands = []string{
 	"tar", "diff", "cmp", "more", "nohup", "crontab", "logname", "chtag", "iconv", "tso", "tsocmd", "submit",
 	"onetstat", "netstat", "oping", "ping", "su", "passwd", "true", "false", "printf", "dd", "cksum", "man",
 	"ssh", "scp", "sftp", "ssh-keygen", "extattr", "obrowse", "oedit", "whoami", "uptime", "ipcs", "sysvar",
-	"locale", "getconf", "logger",
+	"locale", "getconf", "logger", "vi", "view",
 }
 
 func (e *Env) applyPersona(nodes map[string]*vfs.Node) {

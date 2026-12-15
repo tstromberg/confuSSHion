@@ -535,7 +535,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"cut", "tr", "sed", "awk", "date", "whoami", "logname", "groups", "getent", "crontab",
 		"man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
-		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
+		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser",
 		"systemctl", "journalctl", "hostnamectl", "timedatectl", "loginctl", "systemd-detect-virt",

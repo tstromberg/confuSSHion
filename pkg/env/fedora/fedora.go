@@ -404,7 +404,7 @@ VARIANT_ID=server
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc", "lscpu",
-		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
+		"lsblk", "lspci", "lsusb", "free", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
 		"w", "who", "last", "id", "whoami", "logname", "groups", "getent", "df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
 		"grep", "egrep", "fgrep", "sed", "awk", "gawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",

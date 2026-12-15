@@ -121,6 +121,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Process monitors.
 	regSw(unixcmd.PS(host, mem, e.procList), "ps")
 	regSw(unixcmd.Top(host, mem, e.procList), "top")
+	regSw(unixcmd.Vi(unixcmd.ViVim), "vi", "vim", "view")
 	regSw(solaris11.NewPgrepCommand(e.procList), "pgrep", "pkill", "killall", "pidof")
 	regSw(solaris11.CmdLastlog, "lastlog")
 

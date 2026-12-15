@@ -41,6 +41,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgman, "pkgman")
 	reg(e.cmdPs, "ps")
 	reg(e.cmdTop, "top")
+	reg(unixcmd.Vi(unixcmd.ViVim), "vi", "vim", "view")
 	reg(cmdDf, "df")
 	reg(cmdMount, "mount")
 	reg(cmdMountvolume, "mountvolume")

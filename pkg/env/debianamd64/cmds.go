@@ -106,6 +106,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Shared Linux process table (ps, top, pgrep, pkill, killall, pidof).
 	reg(unixcmd.PS(host, mem, e.procList), "/usr/bin/ps")
 	reg(unixcmd.Top(host, mem, e.procList), "/usr/bin/top")
+	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view")
 	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 

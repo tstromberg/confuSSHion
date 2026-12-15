@@ -50,6 +50,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDmesg, "/etc/dmesg")
 	reg(cmdSwapon, "/etc/swapon")
 	reg(unixcmd.Uptime(e.host()), "/usr/ucb/uptime")
+	reg(unixcmd.Vi(unixcmd.ViClassic), "/usr/ucb/vi", "/usr/ucb/view")
 	reg(e.cmdW, "/usr/ucb/w")
 	reg(unixcmd.Who(e.host()), "/bin/who")
 	reg(e.cmdID, "/bin/id")

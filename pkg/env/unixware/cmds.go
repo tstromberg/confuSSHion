@@ -68,6 +68,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdMpstat, "/usr/bin/mpstat", "/bin/mpstat")
 	reg(e.cmdRtpm, "/usr/bin/rtpm", "/bin/rtpm")
 	reg(cmdTop, "/usr/local/bin/top", "/usr/bin/top")
+	reg(unixcmd.Vi(unixcmd.ViClassic), "/usr/bin/vi", "/usr/bin/view")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps", "/usr/ucb/ps")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime", "/usr/ucb/uptime")
 	reg(cmdW(h), "/usr/bin/w", "/bin/w", "/usr/ucb/w")

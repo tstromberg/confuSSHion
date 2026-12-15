@@ -75,6 +75,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.BSDPS(h, 32<<20, psTTY, e.procList), "/bin/ps")
 	reg(solaris11.NewPgrepCommand(e.procList), "/bin/pgrep", "/bin/pkill", "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall")
 	reg(e.cmdTop, "/usr/bin/top")
+	reg(unixcmd.Vi(unixcmd.ViBSD), "/usr/bin/vi", "/usr/bin/view")
 	reg(cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")

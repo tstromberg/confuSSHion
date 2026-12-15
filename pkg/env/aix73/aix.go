@@ -414,7 +414,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"bash", "ksh", "ksh93", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "hostname", "oslevel", "lparstat",
 		"vmstat", "svmon", "iostat", "getconf", "uptime", "w", "who", "id", "whoami", "logname",
-		"groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip",
+		"groups", "ps", "topas", "df", "du", "tar", "gzip", "gunzip", "vi", "view",
 		"grep", "egrep", "fgrep", "sed", "awk", "nawk", "head", "tail", "wc", "sort", "uniq",
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep", "nohup",
 		"true", "false", "base64", "crontab", "chpasswd", "lslpp", "lssrc", "startsrc", "stopsrc", "errpt",

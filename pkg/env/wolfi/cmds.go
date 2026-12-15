@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -145,6 +146,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDf, "df")
 	reg(e.cmdNetstat, "netstat")
 	reg(e.cmdHostname, "hostname")
+	reg(unixcmd.Vi(unixcmd.ViBusyBox), "vi")
 	reg(func(context.Context, *shell.Proc) int { return 0 }, "who") // no /run/utmp
 	return cmds
 }

@@ -137,6 +137,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdPs, "/usr/bin/ps")
 	reg(e.cmdPrstat, "/usr/bin/prstat")
+	reg(unixcmd.Vi(unixcmd.ViClassic), "/usr/bin/vi", "/usr/bin/view")
+	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vim")
 	reg(e.cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdSwap, "/usr/sbin/swap")
 	reg(unixcmd.Uptime(e.host()), "/usr/bin/uptime", "/usr/gnu/bin/uptime")

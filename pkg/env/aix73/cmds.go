@@ -87,6 +87,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id")
 	reg(e.cmdPs, "/usr/bin/ps")
 	reg(e.cmdTopas, "/usr/bin/topas")
+	reg(unixcmd.Vi(unixcmd.ViClassic), "/usr/bin/vi", "/usr/bin/view")
 	reg(cmdDf, "/usr/bin/df")
 	reg(e.cmdMount, "/usr/sbin/mount")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig")
