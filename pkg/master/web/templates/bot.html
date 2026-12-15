@@ -1,81 +1,149 @@
 {{define "content"}}
 {{$b := .Bot}}
-<section class="man">
+<section class="man bot-head">
   <h2>NAME</h2>
   <div>
-    <h1>{{$b.Name}}</h1>
-    <p class="muted">{{if $b.LatinName}}<i>{{$b.LatinName}}</i>{{end}}{{if and $b.LatinName $b.Archetype}} · {{end}}{{if $b.Archetype}}{{$b.Archetype}}{{end}}</p>
-    {{if $b.ProgressScore}}<p class="muted">progress ≥<a href="/s/{{$b.ProgressSessionID}}#progress">{{$b.ProgressScore}}/10</a></p>{{end}}
+    <div class="title-row">
+      <h1>{{$b.Name}}</h1>
+      {{if $b.ProgressScore}}<a class="bot-progress" href="/s/{{$b.ProgressSessionID}}#progress">progress ≥{{$b.ProgressScore}}/10</a>{{end}}
+      {{age $b.LastSeen}}
+    </div>
+    {{if or $b.LatinName $b.Archetype}}<p class="muted bot-sub">{{if $b.LatinName}}<i>{{$b.LatinName}}</i>{{end}}{{if and $b.LatinName $b.Archetype}} · {{end}}{{if $b.Archetype}}{{$b.Archetype}}{{end}}</p>{{end}}
   </div>
 </section>
 
 <section class="man">
-  <h2>DESCRIPTION</h2>
-  <div class="prose">
-    <p>{{$b.Roast}}</p>
-    {{if $b.SignatureMove}}<p><b>Signature move:</b> {{$b.SignatureMove}}</p>{{end}}
-    <p class="muted"><b>{{$b.Sightings}}</b> sightings from <b>{{$b.UniqueIPs}}</b> IP{{if ne $b.UniqueIPs 1}}s{{end}} · {{$b.TotalCommands}} cmds, {{$b.TotalErrors}} errors · {{durMS $b.TotalDurationMS}} wasted · first seen {{localTime $b.FirstSeen "date-tz"}}</p>
+  <h2>{{if .Description}}DESCRIPTION{{else}}SUMMARY{{end}}</h2>
+  <div class="bot-overview">
+    {{if .Description}}<p class="prose bot-desc">{{.Description}}</p>{{end}}
+    <dl class="bot-stats">
+      <div><dt>sightings</dt><dd>{{$b.Sightings}}</dd></div>
+      <div><dt>IPs</dt><dd>{{$b.UniqueIPs}}</dd></div>
+      <div><dt>commands</dt><dd>{{$b.TotalCommands}}{{if gt $b.TotalErrors 0}} <span class="err bot-stat-sub">({{$b.TotalErrors}} err)</span>{{end}}</dd></div>
+      <div><dt>wasted</dt><dd>{{durMS $b.TotalDurationMS}}</dd></div>
+      {{if not $b.FirstSeen.IsZero}}<div><dt>first seen</dt><dd>{{localTime $b.FirstSeen "date"}}</dd></div>{{end}}
+    </dl>
   </div>
 </section>
 
-<section class="man">
+{{if or .PerOS .Playbook.Lines}}
+<section class="man bot-section">
   <h2>PLAYBOOK</h2>
-  <div>
-    <pre class="playbook">{{cleanTerm $b.CanonicalText}}</pre>
-    <p class="muted">URLs, IPs and random filenames normalized.</p>
-  </div>
-</section>
+  <div class="bot-playbook">
+    {{if .PerOS}}
+    {{if gt .TotalOSes (len .PerOS)}}
+    <p class="playbook-meta muted">Observed across <b>{{.TotalOSes}}</b> OSes · showing {{len .PerOS}} encounters</p>
+    {{end}}
+    <div class="gallery {{if eq (len .PerOS) 1}}playbook-1{{else if eq (len .PerOS) 2}}playbook-2{{else}}gallery-3{{end}}">
+      {{range .PerOS}}
+      <a class="card" href="/s/{{.ID}}">
+        <div class="card-win"><div class="card-term">{{template "term" .Term}}
+        {{- with .Dropped}}<span class="drop-badge {{if eq . 1}}drop-1{{else if eq . 2}}drop-2{{else}}drop-many{{end}}" title="{{.}} {{if eq . 1}}file{{else}}files{{end}} dropped">{{.}}</span>{{end}}</div></div>
+        <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
+        <div class="card-line">{{.Hostname}} · {{.CommandCount}} {{if eq .CommandCount 1}}cmd{{else}}cmds{{end}}{{if gt .ErrorCount 0}} · <span class="err">{{.ErrorCount}} {{if eq .ErrorCount 1}}error{{else}}errors{{end}}</span>{{end}}</div>
+      </a>
+      {{end}}
+    </div>
+    {{end}}
 
-{{if .PerOS}}
-<section class="man">
-  <h2>ON EVERY OS</h2>
-  <div class="gallery gallery-3">
-    {{range .PerOS}}
-    <a class="card" href="/s/{{.ID}}">
-      <div class="card-win">{{template "term" .Term}}</div>
-      <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
-      <div class="card-line">{{.Hostname}} · {{.CommandCount}} cmds · {{.ErrorCount}} errors</div>
-    </a>
+    {{if .Playbook.Lines}}
+    {{if .Playbook.Fold}}
+    <details class="playbook-panel playbook-fold">
+      <summary class="playbook-bar">
+        <span class="playbook-bar-title">Normalized input</span>
+        <span class="playbook-bar-meta">{{len .Playbook.Lines}} {{if eq (len .Playbook.Lines) 1}}line{{else}}lines{{end}} · {{bytesFmt .Playbook.ByteCount}} · URLs, IPs &amp; random names redacted</span>
+        <code class="playbook-preview">{{.Playbook.Preview}}</code>
+      </summary>
+      <ol class="playbook-lines{{if eq (len .Playbook.Lines) 1}} playbook-lines-single{{end}}">{{range .Playbook.Lines}}<li><code>{{.}}</code></li>{{end}}</ol>
+    </details>
+    {{else}}
+    <div class="playbook-panel">
+      <div class="playbook-bar">
+        <span class="playbook-bar-title">Normalized input</span>
+        <span class="playbook-bar-meta">URLs, IPs &amp; random names redacted</span>
+      </div>
+      <ol class="playbook-lines{{if eq (len .Playbook.Lines) 1}} playbook-lines-single{{end}}">{{range .Playbook.Lines}}<li><code>{{.}}</code></li>{{end}}</ol>
+    </div>
+    {{end}}
     {{end}}
   </div>
 </section>
 {{end}}
 
 {{if $b.TopCreds}}
-<section class="man">
-  <h2>FAVORITE LOGINS</h2>
-  <p class="pills">{{range $b.TopCreds}}<a href="/sessions?cred={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
-</section>
-{{end}}
-
-{{if $b.AlterEgos}}
-<section class="man">
-  <h2>ALTER EGOS</h2>
-  <ul class="notes">
-    {{range $b.AlterEgos}}<li><a href="/bot/{{.OtherHash}}"><b>{{.OtherName}}</b></a> <span class="muted">({{join .OtherOSes ", "}})</span> — same {{.Reason}}{{if .Evidence}}: <code>{{cleanLine .Evidence}}</code>{{end}}</li>{{end}}
-  </ul>
+<section class="man bot-section">
+  <h2>LOGINS</h2>
+  <div class="cred-list">
+    {{range $b.TopCreds}}
+    <a class="cred-chip" href="{{if .Extra}}/sessions?cred={{.Label}}{{else}}/sessions?user={{.Sublabel}}{{end}}">
+      <span class="cred-pair"><b>{{cleanLine .Sublabel}}</b>{{if .Extra}}<span class="cred-sep">:</span>{{cleanLine .Extra}}{{else}} <span class="muted">(no pass)</span>{{end}}</span>
+      <span class="cred-count">×{{.Count}}</span>
+    </a>
+    {{end}}
+  </div>
 </section>
 {{end}}
 
 {{if .Sessions}}
-<section class="man">
+<section class="man bot-section">
   <h2>SIGHTINGS</h2>
-  <div class="table-scroll">
-  <table class="rows">
-    <tbody>
-      {{range .Sessions}}
-      <tr>
-        <td><a href="/s/{{.ID}}">{{localTime .StartTime "datetime"}}</a></td>
-        <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>
-        <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
-        <td><code>{{cleanLine .User}}:{{cleanLine .Password}}</code></td>
-        <td class="num">{{.CommandCount}} cmds</td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
+  <div>
+    <div class="table-scroll">
+    <table class="rows bot-sightings">
+      <thead>
+        <tr>
+          <th>when (<span class="tz-label">UTC</span>)</th>
+          <th>host</th>
+          <th>from</th>
+          <th>login</th>
+          <th class="num">cmds</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Sessions}}
+        {{$p := proto .AuthMethod}}
+        <tr>
+          <td class="col-when"><a href="/s/{{.ID}}">{{localTime .StartTime "datetime-short"}}</a></td>
+          <td class="col-host"><a href="{{hostURL .Sensor .Hostname .Env}}"><b>{{.Hostname}}</b></a> <span class="muted">{{.OS}}</span></td>
+          <td class="col-ip"><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
+          <td class="col-login"><span class="muted">{{$p}}</span>{{if or .Password (and .User (ne $p "http") (ne $p "https") (ne $p "docker"))}} <code>{{cleanLine .User}}{{if .Password}}:{{cleanLine .Password}}{{end}}</code>{{end}}</td>
+          <td class="num">{{.CommandCount}}{{if gt .ErrorCount 0}} <span class="err">/{{.ErrorCount}}</span>{{end}}{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    </div>
+    {{if .HasMoreSightings}}<p class="more"><a href="/sessions?bot={{$b.Hash}}">all {{$b.Sightings}} sightings &rarr;</a></p>{{end}}
   </div>
-  <p class="more"><a href="/sessions?bot={{$b.Hash}}">all sightings &rarr;</a></p>
+</section>
+{{end}}
+
+{{if .AlterEgos}}
+<section class="man bot-section">
+  <h2>ALTER EGOS</h2>
+  <div>
+    <ul class="alter-egos">
+      {{range .AlterEgos}}
+      <li>
+        <a href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
+        <span class="muted">{{if .OSNote}}{{.OSNote}} · {{end}}{{.Reason}}{{if .Evidence}}: <code>{{cleanLine .Evidence}}</code>{{end}}</span>
+      </li>
+      {{end}}
+    </ul>
+    {{if .MoreAlterEgos}}
+    <details class="fold alter-more">
+      <summary class="muted">{{len .MoreAlterEgos}} more alter {{if eq (len .MoreAlterEgos) 1}}ego{{else}}egos{{end}}</summary>
+      <ul class="alter-egos">
+        {{range .MoreAlterEgos}}
+        <li>
+          <a href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
+          <span class="muted">{{if .OSNote}}{{.OSNote}} · {{end}}{{.Reason}}{{if .Evidence}}: <code>{{cleanLine .Evidence}}</code>{{end}}</span>
+        </li>
+        {{end}}
+      </ul>
+    </details>
+    {{end}}
+  </div>
 </section>
 {{end}}
 {{end}}

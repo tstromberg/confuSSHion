@@ -671,6 +671,109 @@ func (s *Server) handleHumans(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type playbookView struct {
+	Preview   string
+	Lines     []string
+	ByteCount int64
+	Fold      bool
+}
+
+type alterEgoView struct {
+	Hash     string
+	Name     string
+	OSNote   string
+	Reason   string
+	Evidence string
+}
+
+func buildPlaybookView(canonical string, hasPerOS bool) playbookView {
+	cleaned := strings.TrimSpace(sanitizeTerminal(canonical))
+	if cleaned == "" {
+		return playbookView{}
+	}
+	rawLines := strings.Split(cleaned, "\n")
+	lines := make([]string, 0, len(rawLines))
+	maxLine := 0
+	for _, raw := range rawLines {
+		line := strings.TrimRight(raw, " \t")
+		if line == "" {
+			continue
+		}
+		lines = append(lines, line)
+		if len(line) > maxLine {
+			maxLine = len(line)
+		}
+	}
+	if len(lines) == 0 {
+		return playbookView{}
+	}
+	return playbookView{
+		Preview:   sanitizeOneLine(lines[0], 110),
+		Lines:     lines,
+		ByteCount: int64(len(cleaned)),
+		Fold:      hasPerOS && (len(cleaned) > 360 || len(lines) > 8 || maxLine > 140),
+	}
+}
+
+func formatAlterEgoReason(reason string) string {
+	switch reason {
+	case "same_ip_client_cross_os":
+		return "same IP & client"
+	case "same_opening_cross_os":
+		return "same opening"
+	case "shared_c2":
+		return "shared C2"
+	case "shared_sample":
+		return "shared file"
+	case "shared_pubkey":
+		return "shared SSH key"
+	default:
+		return strings.ReplaceAll(reason, "_", " ")
+	}
+}
+
+func formatAlterEgoOSes(oses []string) string {
+	switch len(oses) {
+	case 0:
+		return ""
+	case 1:
+		return oses[0]
+	default:
+		return fmt.Sprintf("%d OSes", len(oses))
+	}
+}
+
+func buildAlterEgoViews(links []store.PersonalityLink) (primary, more []alterEgoView) {
+	seen := make(map[string]struct{}, len(links))
+	all := make([]alterEgoView, 0, len(links))
+	for i := range links {
+		ae := &links[i]
+		if _, dup := seen[ae.OtherHash]; dup {
+			continue
+		}
+		seen[ae.OtherHash] = struct{}{}
+		all = append(all, alterEgoView{
+			Hash:     ae.OtherHash,
+			Name:     ae.OtherName,
+			OSNote:   formatAlterEgoOSes(ae.OtherOSes),
+			Reason:   formatAlterEgoReason(ae.Reason),
+			Evidence: ae.Evidence,
+		})
+	}
+	const maxVisible = 4
+	if len(all) <= maxVisible {
+		return all, nil
+	}
+	return all[:maxVisible], all[maxVisible:]
+}
+
+func botDescription(bot *store.Personality) string {
+	if s := strings.TrimSpace(bot.SignatureMove); s != "" {
+		return s
+	}
+	return strings.TrimSpace(bot.Roast)
+}
+
 func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 	hash := strings.TrimPrefix(r.URL.Path, "/bot/")
 	if hash == "" {
@@ -693,17 +796,40 @@ func (s *Server) handleBotDetail(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		klog.Warningf("bot %s sightings: %v", hash, err)
 	}
+	perOS := s.cards(r.Context(), pickAcrossOSes(sessions, nil, 6))
+	shown := sessions[:min(len(sessions), 12)]
+	desc := botDescription(bot)
+	alterEgos, moreAlterEgos := buildAlterEgoViews(bot.AlterEgos)
+
+	bp := s.base(bot.Name, "bots", "")
+	bp.OGTitle = bot.Name
+	if desc != "" {
+		bp.OGDesc = sanitizeOneLine(desc, 200)
+	}
+
 	s.render(w, http.StatusOK, "bot.html", struct {
 		basePage
 
-		Bot      *store.Personality
-		PerOS    []sessionCard
-		Sessions []*store.Session
+		Bot              *store.Personality
+		Description      string
+		PerOS            []sessionCard
+		Sessions         []*store.Session
+		AlterEgos        []alterEgoView
+		MoreAlterEgos    []alterEgoView
+		Playbook         playbookView
+		TotalOSes        int
+		HasMoreSightings bool
 	}{
-		basePage: s.base(bot.Name, "bots", ""),
-		Bot:      bot,
-		PerOS:    s.cards(r.Context(), pickAcrossOSes(sessions, nil, 6)),
-		Sessions: sessions[:min(len(sessions), 12)],
+		basePage:         bp,
+		Bot:              bot,
+		Description:      desc,
+		PerOS:            perOS,
+		Sessions:         shown,
+		AlterEgos:        alterEgos,
+		MoreAlterEgos:    moreAlterEgos,
+		Playbook:         buildPlaybookView(bot.CanonicalText, len(perOS) > 0),
+		TotalOSes:        len(bot.Targets),
+		HasMoreSightings: bot.Sightings > len(shown) || len(sessions) > len(shown),
 	})
 }
 

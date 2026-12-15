@@ -785,10 +785,13 @@ func (s *Store) enrichPersonality(ctx context.Context, p *Personality, includeCr
 	}
 	if includeCreds {
 		creds, err := s.queryStatRows(ctx, `
-			SELECT user || ':' || password, '', '', COUNT(*)
-			FROM sessions WHERE personality_hash = ? AND (user != '' OR password != '')
+			SELECT user || ':' || password, user, password, COUNT(*)
+			FROM sessions
+			WHERE personality_hash = ?
+			  AND (password != '' OR (user != '' AND auth_method NOT LIKE 'http%' AND auth_method NOT LIKE 'docker%'))
 			GROUP BY user, password ORDER BY COUNT(*) DESC LIMIT 8`, p.Hash)
 		if err == nil {
+			fillMaxPercents(creds)
 			p.TopCreds = creds
 		}
 	}
