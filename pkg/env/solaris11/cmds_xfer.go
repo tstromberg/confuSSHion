@@ -171,9 +171,19 @@ func parseWgetArgs(args []string, defaultUA string) wgetOpts {
 
 func runWget(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 	onOutbound := cfg.OnOutbound
+	if !cfg.BusyBoxWget && slices.ContainsFunc(proc.Args[1:], func(a string) bool { return a == "-V" || a == "--version" }) {
+		if ver := wgetVersionOf(cfg.WgetUA); ver != "" {
+			printWgetVersion(proc, ver)
+			return 0
+		}
+	}
 	opts := parseWgetArgs(proc.Args[1:], cfg.WgetUA)
 	if len(opts.urls) == 0 {
-		proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
+		if cfg.BusyBoxWget {
+			proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...")
+		} else {
+			proc.Errorf("wget: missing URL\nUsage: wget [OPTION]... [URL]...\n\nTry `wget --help' for more options.")
+		}
 		return 1
 	}
 	if opts.isPost {
@@ -725,4 +735,33 @@ func firstPositional(args []string, valueFlags ...string) string {
 		}
 	}
 	return ""
+}
+
+// wgetVersionOf returns the version in a "Wget/1.20.3 (linux-gnu)" user
+// agent, or "" for any other build, whose --version text is not modeled.
+func wgetVersionOf(ua string) string {
+	v, ok := strings.CutPrefix(ua, "Wget/1.20.")
+	if !ok || !strings.Contains(ua, "(linux") {
+		return ""
+	}
+	v, _, _ = strings.Cut(v, " ")
+	return "1.20." + v
+}
+
+// printWgetVersion prints GNU wget 1.20's --version text for a Linux build.
+func printWgetVersion(p *shell.Proc, ver string) {
+	p.Printf("GNU Wget %s built on linux-gnu.\n\n"+
+		"-cares +digest -gpgme +https +ipv6 +iri +large-file -metalink +nls +ntlm \n"+
+		"+opie +psl +ssl/openssl \n\n"+
+		"Wgetrc: \n    /etc/wgetrc (system)\nLocale: \n    /usr/share/locale \n"+
+		"Compile: \n    gcc -DHAVE_CONFIG_H -DSYSTEM_WGETRC=\"/etc/wgetrc\" \n"+
+		"    -DLOCALEDIR=\"/usr/share/locale\" -I. -I../lib -I../lib -D_FORTIFY_SOURCE=2 \n"+
+		"    -fstack-protector-strong -O2 -g \n"+
+		"Link: \n    gcc -O2 -g -lpcre -luuid -lidn2 -lnettle -lgnutls -lz -lpsl -lssl -lcrypto \n\n"+
+		"Copyright (C) 2015 Free Software Foundation, Inc.\n"+
+		"License GPLv3+: GNU GPL version 3 or later\n<http://www.gnu.org/licenses/gpl.html>.\n"+
+		"This is free software: you are free to change and redistribute it.\n"+
+		"There is NO WARRANTY, to the extent permitted by law.\n\n"+
+		"Originally written by Hrvoje Niksic <hniksic@xemacs.org>.\n"+
+		"Please send bug reports and questions to <bug-wget@gnu.org>.\n", ver)
 }

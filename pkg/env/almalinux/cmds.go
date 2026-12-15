@@ -50,6 +50,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
 
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")

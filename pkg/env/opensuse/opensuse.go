@@ -396,7 +396,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
-		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "lscpu",
+		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "hostid", "nproc", "getconf", "lscpu",
 		"lsblk", "lspci", "lsusb", "free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
 		"df", "du", "mount", "findmnt", "stat", "dd", "tar", "gzip", "gunzip",
@@ -475,23 +475,25 @@ func populateDev(nodes map[string]*vfs.Node, now time.Time) {
 	}
 }
 
+// cpuFlags is the flags line shared by /proc/cpuinfo and lscpu.
+const cpuFlags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht " +
+	"syscall nx pdpe1gb rdtscp lm constant_tsc art rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq vmx " +
+	"ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand fsgsbase bmi1 avx2 smep bmi2 erms " +
+	"invpcid avx512f avx512dq rdseed adx smap avx512cd sha_ni avx512bw avx512vl"
+
 func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile := func(p, body string, mode fs.FileMode) {
 		data := []byte(body)
 		nodes[p] = &vfs.Node{Mode: mode, Owner: "root", Group: "root", MTime: now, Data: data, Size: int64(len(data))}
 	}
 	var cpu strings.Builder
-	const flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht " +
-		"syscall nx pdpe1gb rdtscp lm constant_tsc art rep_good nopl xtopology nonstop_tsc cpuid aperfmperf pni pclmulqdq vmx " +
-		"ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand fsgsbase bmi1 avx2 smep bmi2 erms " +
-		"invpcid avx512f avx512dq rdseed adx smap avx512cd sha_ni avx512bw avx512vl"
 	for i := range cpuCores {
 		fmt.Fprintf(&cpu,
 			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 106\n"+
 				"model name\t: %s\nstepping\t: 6\ncpu MHz\t\t: 2400.000\ncache size\t: 24576 KB\n"+
 				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
 				"flags\t\t: %s\nbogomips\t: 4800.00\n\n",
-			i, cpuModelName, cpuCores, i, cpuCores, flags)
+			i, cpuModelName, cpuCores, i, cpuCores, cpuFlags)
 	}
 	putFile("/proc/cpuinfo", cpu.String(), 0o444)
 	putFile("/proc/1/cgroup", "0::/init.scope\n", 0o444)

@@ -75,6 +75,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(debianriscv.CmdGNUTar, "tar")
 	regSw(solaris11.CmdGNUChmod, "chmod")
 	regSw(solaris11.CmdGNUDD, "dd")
+	regSw(solaris11.CmdGNUCat, "cat")
 	regSw(solaris11.CmdGNUEgrep, "egrep")
 	regSw(solaris11.CmdGNUFgrep, "fgrep")
 

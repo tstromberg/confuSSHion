@@ -50,12 +50,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(solaris11.NewGNUCat("8.32"), "/usr/bin/cat", "/bin/cat")
 
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
 	reg(unixcmd.Nproc(cpuCores), "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Getconf(cpuCores, mem, "2.38"), "/usr/bin/getconf", "/bin/getconf")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
@@ -176,19 +178,51 @@ func cmdHostid(_ context.Context, p *shell.Proc) int { p.Printf("0e0a1434\n"); r
 
 // lscpuLines is lscpu's output on this machine.
 var lscpuLines = []string{
-	"Architecture:             x86_64",
-	"  CPU op-mode(s):         32-bit, 64-bit",
-	"  Byte Order:             Little Endian",
-	fmt.Sprintf("CPU(s):                   %d", cpuCores),
-	fmt.Sprintf("  On-line CPU(s) list:    0-%d", cpuCores-1),
-	"Vendor ID:                GenuineIntel",
-	fmt.Sprintf("  Model name:             %s", cpuModelName),
-	"    CPU family:           6",
-	"    Model:                106",
-	"    Thread(s) per core:   1",
-	fmt.Sprintf("    Core(s) per socket:   %d", cpuCores),
-	"    Socket(s):            1",
-	"    BogoMIPS:             4800.00",
+	"Architecture:                            x86_64",
+	"  CPU op-mode(s):                        32-bit, 64-bit",
+	"  Address sizes:                         46 bits physical, 57 bits virtual",
+	"  Byte Order:                            Little Endian",
+	fmt.Sprintf("CPU(s):                                  %d", cpuCores),
+	fmt.Sprintf("  On-line CPU(s) list:                   0-%d", cpuCores-1),
+	"Vendor ID:                               GenuineIntel",
+	fmt.Sprintf("  Model name:                            %s", cpuModelName),
+	"    CPU family:                          6",
+	"    Model:                               106",
+	"    Thread(s) per core:                  1",
+	fmt.Sprintf("    Core(s) per socket:                  %d", cpuCores),
+	"    Socket(s):                           1",
+	"    Stepping:                            6",
+	"    CPU(s) scaling MHz:                  100%",
+	"    CPU max MHz:                         3400.0000",
+	"    CPU min MHz:                         800.0000",
+	"    BogoMIPS:                            4800.00",
+	"    Flags:                               " + cpuFlags,
+	"Virtualization features:",
+	"  Virtualization:                        VT-x",
+	"Caches (sum of all):",
+	fmt.Sprintf("  L1d:                                   %d KiB (%d instances)", 48*cpuCores, cpuCores),
+	fmt.Sprintf("  L1i:                                   %d KiB (%d instances)", 32*cpuCores, cpuCores),
+	fmt.Sprintf("  L2:                                    %d MiB (%d instances)", 20, cpuCores),
+	"  L3:                                    24 MiB (1 instance)",
+	"NUMA:",
+	"  NUMA node(s):                          1",
+	fmt.Sprintf("  NUMA node0 CPU(s):                     0-%d", cpuCores-1),
+	"Vulnerabilities:",
+	"  Gather data sampling:                  Mitigation; Microcode",
+	"  Itlb multihit:                         Not affected",
+	"  L1tf:                                  Not affected",
+	"  Mds:                                   Not affected",
+	"  Meltdown:                              Not affected",
+	"  Mmio stale data:                       Mitigation; Clear CPU buffers; SMT disabled",
+	"  Reg file data sampling:                Not affected",
+	"  Retbleed:                              Not affected",
+	"  Spec rstack overflow:                  Not affected",
+	"  Spec store bypass:                     Mitigation; Speculative Store Bypass disabled via prctl",
+	"  Spectre v1:                            Mitigation; usercopy/swapgs barriers and __user pointer sanitization",
+	"  Spectre v2:                            Mitigation; Enhanced / Automatic IBRS; IBPB conditional; RSB filling; PBRSB-eIBRS SW sequence; " +
+		"BHI SW loop, KVM SW loop",
+	"  Srbds:                                 Not affected",
+	"  Tsx async abort:                       Not affected",
 }
 
 func openSUSEDisks() []debianriscv.DiskDevice {

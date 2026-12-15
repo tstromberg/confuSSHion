@@ -18,7 +18,13 @@ func (s *Shell) syntaxError(f fds, src string, err error) {
 	}
 	tok := "end of file"
 	if !syntax.IsIncomplete(err) {
-		tok = token(src, int(pos.Offset()))
+		off := int(pos.Offset())
+		if strings.Contains(err.Error(), "must be followed by a word") {
+			// The parser blames the redirection operator; bash blames
+			// the token after it, where the file name should be.
+			off = skipRedirect(src, off)
+		}
+		tok = token(src, off)
 	}
 	s.Status = 2
 	if s.Dialect == DialectBash && !s.interactive {
@@ -125,6 +131,18 @@ func almquistSyntax(d Dialect, src string, off int, err error) []string {
 	default:
 		return []string{"Syntax error: end of file unexpected"}
 	}
+}
+
+// skipRedirect returns the offset just past the redirection operator at off
+// in src and the blanks that follow it.
+func skipRedirect(src string, off int) int {
+	for off < len(src) && strings.ContainsRune("0123456789<>&|", rune(src[off])) {
+		off++
+	}
+	for off < len(src) && (src[off] == ' ' || src[off] == '\t') {
+		off++
+	}
+	return off
 }
 
 // token returns the shell token starting at offset off in src.
