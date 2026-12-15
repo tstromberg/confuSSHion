@@ -545,13 +545,14 @@ func (i *Instance) title(worker string) string {
 func (i *Instance) Daemons() []webapp.Daemon {
 	up := max(time.Since(i.Started), 0)
 	ds := []webapp.Daemon{{
-		Started: i.Started, User: i.Account.Name, Comm: "postgres", Args: i.Postmaster(), Ports: []int{Port},
-		CPU: up / 2400, PID: i.PID, PPID: 1, RSSKB: 30_412, VSZKB: 222_316,
+		Started: i.Started, App: "postgres", User: i.Account.Name, Comm: "postgres", Args: i.Postmaster(), Ports: []int{Port},
+		CPU: up / 2270, PID: i.PID, PPID: 1, RSSKB: 30_412, VSZKB: 222_316,
 	}}
 	for n, w := range i.workers() {
+		div := time.Duration(6130 + n*1187 + (i.PID % 211))
 		ds = append(ds, webapp.Daemon{
-			Started: i.Started.Add(40 * time.Millisecond), User: i.Account.Name, Comm: "postgres", Args: i.title(w),
-			CPU: up / time.Duration(6000+n*1000), PID: i.PID + 2 + n, PPID: i.PID, RSSKB: 6_204 + n*311, VSZKB: 222_448 + n*96,
+			Started: i.Started.Add(40 * time.Millisecond), App: "postgres", User: i.Account.Name, Comm: "postgres", Args: i.title(w),
+			CPU: up / div, PID: i.PID + 2 + n, PPID: i.PID, RSSKB: 6_204 + n*311, VSZKB: 222_448 + n*96,
 		})
 	}
 	return ds

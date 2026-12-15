@@ -340,6 +340,7 @@ func (h *Holodeck) handlePersona(
 	overlay := h.overlayForEnv(ctx, sess.RemoteIP, curEnv)
 	usr, known := curEnv.LookupPersonaUser(session.User())
 	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, known)
+	ensureSessionSSHAuth(curBase, overlay, curEnv, usr, home, sess.AuthMethod, sess.PublicKey)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -437,7 +438,7 @@ func (h *Holodeck) handlePersona(
 			initEnv["SSH_CONNECTION"] = fmt.Sprintf("%s %s %s 22", sess.RemoteIP, rPort, serverIP)
 		}
 	}
-	sh := shell.New(fsys, 1200, home, initEnv)
+	sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), home, initEnv)
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
@@ -582,6 +583,7 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 	overlay := h.overlayForEnv(ctx, remoteIP, curEnv)
 	usr, ok := curEnv.LookupPersonaUser(session.User())
 	usr, home := ensureSessionAccount(curBase, overlay, curEnv, usr, ok)
+	ensureSessionSSHAuth(curBase, overlay, curEnv, usr, home, sess.AuthMethod, sess.PublicKey)
 	fsys := &vfs.FS{
 		Base:  curBase,
 		Over:  overlay,
@@ -648,18 +650,61 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 		fsys.SetMeta(metaKey, now.Format(time.RFC3339)+"|"+remoteIP)
 	}
 	lastLoginMu.Unlock()
+	loc := time.UTC
+	if tz, ok := curEnv.(env.TimeZoneProvider); ok && tz.TimeZone() != nil {
+		loc = tz.TimeZone()
+	}
 	if hasPrev && banner != "" {
 		if prevTS, prevIP, ok := strings.Cut(prev, "|"); ok {
 			if t, err := time.Parse(time.RFC3339, prevTS); err == nil && prevIP != "" {
-				loc := time.UTC
-				if tz, ok := curEnv.(env.TimeZoneProvider); ok && tz.TimeZone() != nil {
-					loc = tz.TimeZone()
-				}
 				banner = replaceLastLoginLine(banner, t.In(loc), prevIP)
 			}
 		}
+	} else if banner != "" {
+		banner = jitterSyntheticLastLogin(banner, now.In(loc), curEnv.Info().Hostname+":"+fsys.User)
 	}
 	return banner
+}
+
+// jitterSyntheticLastLogin perturbs a default banner's "Last login:" timestamp
+// when a persona derived it by subtracting an exact whole number of hours from
+// now (leaving identical :MM:SS), so first logins never mirror the current
+// second down to :MM:SS.
+func jitterSyntheticLastLogin(banner string, nowLocal time.Time, seed string) string {
+	const layout = "Mon Jan _2 15:04:05 2006"
+	lines := strings.Split(banner, "\n")
+	changed := false
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "Last login: ") {
+			continue
+		}
+		rest := strings.TrimPrefix(line, "Last login: ")
+		tsStr, after, ok := strings.Cut(rest, " from ")
+		if !ok {
+			continue
+		}
+		parsed, err := time.ParseInLocation(layout, tsStr, nowLocal.Location())
+		if err != nil {
+			continue
+		}
+		if parsed.Minute() != nowLocal.Minute() || parsed.Second() != nowLocal.Second() {
+			continue
+		}
+		var h uint32 = 2166136261
+		for j := range len(seed) {
+			h ^= uint32(seed[j])
+			h *= 16777619
+		}
+		mins := time.Duration(11+int(h%39)) * time.Minute
+		secs := time.Duration(7+int((h>>8)%47)) * time.Second
+		jittered := parsed.Add(-(mins + secs))
+		lines[i] = fmt.Sprintf("Last login: %s from %s", jittered.Format(layout), after)
+		changed = true
+	}
+	if !changed {
+		return banner
+	}
+	return strings.Join(lines, "\n")
 }
 
 func replaceLastLoginLine(banner string, lastTime time.Time, fromIP string) string {
@@ -686,6 +731,29 @@ func replaceLastLoginLine(banner string, lastTime time.Time, fromIP string) stri
 func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {
 	_, home := ensureSessionAccount(base, overlay, nil, usr, known)
 	return home
+}
+
+// sessionPIDFor picks a realistic, session-varied starting shell PID well
+// above boot-time daemons while staying within the active persona's native PID
+// range (e.g. 7-digit PIDs on AIX, compact 16-bit PIDs on legacy/embedded OSes).
+func sessionPIDFor(curEnv env.Persona, sid string) int {
+	var h uint32 = 2166136261
+	for i := range len(sid) {
+		h ^= uint32(sid[i])
+		h *= 16777619
+	}
+	name := ""
+	if curEnv != nil {
+		name = curEnv.Info().Name
+	}
+	switch name {
+	case "aix", "aix-73":
+		return 4_587_520 + int(h%450_000)
+	case "ultrix", "ultrix-45", "netbsd-vax", "openwrt", "hisilicon-dvr", "netlink-gpon", "plan9":
+		return 1_840 + int(h%5_400)
+	default:
+		return 12_400 + int(h%16_000)
+	}
 }
 
 func isSafeHomeUser(name string) bool {

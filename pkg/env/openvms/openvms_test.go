@@ -160,15 +160,15 @@ func TestOpenVMSDynamicUserAndLoginBanner(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	// Dynamic LoginBanner reflects passed timestamp (now - 6h).
+	// Dynamic LoginBanner reflects passed timestamp (now - 6h27m14s).
 	t1 := time.Date(2026, time.July, 15, 18, 30, 0, 0, time.UTC)
 	t2 := time.Date(2026, time.November, 3, 14, 15, 0, 0, time.UTC)
 	b1 := e.LoginBanner(t1)
 	b2 := e.LoginBanner(t2)
-	if !strings.Contains(b1, "Welcome to OpenVMS (TM) x86_64 Operating System, Version V9.2-3") || !strings.Contains(b1, "15-JUL-2026 12:30") {
+	if !strings.Contains(b1, "Welcome to OpenVMS (TM) x86_64 Operating System, Version V9.2-3") || !strings.Contains(b1, "15-JUL-2026 12:02:46") {
 		t.Errorf("LoginBanner(t1) = %q", b1)
 	}
-	if !strings.Contains(b2, "3-NOV-2026 08:15") || b1 == b2 {
+	if !strings.Contains(b2, "3-NOV-2026 07:47:46") || b1 == b2 {
 		t.Errorf("LoginBanner(t2) = %q (expected distinct dynamic timestamp)", b2)
 	}
 

@@ -135,6 +135,121 @@ func seedDynamicUnixHome(rootFS *vfs.FS, home, owner, group, shellPath string) {
 	default:
 	}
 	putIfMissing(histName, buildDynamicHistory(owner, histName), 0o600)
+
+	// Seed a minimal ~/.ssh directory so `cd .ssh` succeeds on newly provisioned
+	// accounts rather than exposing an uninitialized home directory.
+	sshDir := path.Join(home, ".ssh")
+	if _, err := rootFS.Stat(sshDir); err != nil {
+		if mkErr := rootFS.Mkdir(sshDir, 0o700); mkErr == nil {
+			_ = rootFS.Chown(sshDir, owner, grp) //nolint:errcheck // best-effort ssh dir ownership
+		}
+	}
+	putIfMissing(".ssh/known_hosts", "", 0o644)
+}
+
+// ensureSessionSSHAuth makes the VFS consistent with how the user just
+// authenticated over SSH. When a session authenticates via publickey, the
+// accepted key must appear in the account's authorized_keys file (and in
+// Dropbear / Windows administrators_authorized_keys where applicable) so
+// checking `cd .ssh && cat authorized_keys` never contradicts the login.
+func ensureSessionSSHAuth(
+	base *vfs.Base, overlay *vfs.Overlay, curEnv env.Persona,
+	usr env.User, home, authMethod, publicKey string,
+) {
+	if base == nil || overlay == nil {
+		return
+	}
+	if authMethod != "publickey" {
+		return
+	}
+	key := strings.TrimSpace(publicKey)
+	if key == "" || home == "" || home == "/tmp" || strings.HasPrefix(home, ">") {
+		return
+	}
+	rootFS := &vfs.FS{Base: base, Over: overlay, User: "root", Group: "root", SkipSampleHooks: true, System: true}
+	owner := usr.Name
+	if owner == "" {
+		owner = "root"
+	}
+	grp := usr.Group
+	if grp == "" {
+		grp = owner
+	}
+	ensureKeyFile := func(keyPath, fileOwner, fileGroup string, dirMode, fileMode fs.FileMode) {
+		dir := path.Dir(keyPath)
+		if dir != "/" && dir != "." {
+			if _, err := rootFS.Stat(dir); err != nil {
+				if mkErr := rootFS.Mkdir(dir, dirMode); mkErr == nil {
+					_ = rootFS.Chown(dir, fileOwner, fileGroup) //nolint:errcheck // best-effort dir ownership
+				}
+			}
+		}
+		existing, _ := readTextFile(rootFS, keyPath)
+		for line := range strings.Lines(existing) {
+			if strings.TrimSpace(line) == key {
+				return
+			}
+		}
+		var sb strings.Builder
+		sb.WriteString(existing)
+		if existing != "" && !strings.HasSuffix(existing, "\n") {
+			sb.WriteByte('\n')
+		}
+		sb.WriteString(key)
+		sb.WriteByte('\n')
+		_ = rootFS.WriteFile(keyPath, []byte(sb.String()), fileMode, false) //nolint:errcheck // best-effort authorized_keys seeding
+		_ = rootFS.Chown(keyPath, fileOwner, fileGroup)                     //nolint:errcheck // best-effort ownership
+	}
+
+	// OpenVMS: seed native SSH2 authorization directory.
+	if strings.HasPrefix(home, "/DSA0/") || strings.HasPrefix(home, "/SYS$") {
+		ssh2Dir := path.Join(home, "SSH2")
+		if _, err := rootFS.Stat(ssh2Dir); err != nil {
+			_ = rootFS.Mkdir(ssh2Dir, 0o700) //nolint:errcheck // best-effort VMS SSH2 dir
+			_ = rootFS.Chown(ssh2Dir, owner, grp)
+		}
+		ensureKeyFile(path.Join(ssh2Dir, "PUBLIC_KEY.PUB"), owner, grp, 0o700, 0o600)
+		authPath := path.Join(ssh2Dir, "AUTHORIZATION.")
+		if _, err := rootFS.Stat(authPath); err != nil {
+			_ = rootFS.WriteFile(authPath, []byte("Key PUBLIC_KEY.PUB\r\n"), 0o600, false) //nolint:errcheck // best-effort VMS SSH2 auth file
+			_ = rootFS.Chown(authPath, owner, grp)                                        //nolint:errcheck // best-effort ownership
+		}
+		return
+	}
+
+	// Windows OpenSSH: user's .ssh/authorized_keys, plus administrators_authorized_keys
+	// when authenticating as Administrator on modern Windows with ProgramData\ssh.
+	if strings.HasPrefix(home, "/C/") || strings.HasPrefix(home, "/c/") {
+		ensureKeyFile(path.Join(home, ".ssh/authorized_keys"), owner, grp, 0o700, 0o600)
+		if strings.EqualFold(owner, "Administrator") {
+			if _, err := rootFS.Stat("/C/ProgramData/ssh"); err == nil {
+				ensureKeyFile("/C/ProgramData/ssh/administrators_authorized_keys", "Administrator", "Administrators", 0o750, 0o644)
+			}
+		}
+		return
+	}
+
+	// POSIX / Linux / BSD / macOS / Solaris / AIX / UnixWare / ULTRIX / Haiku / z/OS / OS/400.
+	sshDir := path.Join(home, ".ssh")
+	ensureKeyFile(path.Join(sshDir, "authorized_keys"), owner, grp, 0o700, 0o600)
+	knownPath := path.Join(sshDir, "known_hosts")
+	if data, err := rootFS.ReadFile(knownPath); err != nil || len(data) == 0 {
+		knownLine := ""
+		if curEnv != nil && curEnv.Info().IPv4 != "" {
+			jumpIP := env.SubnetJumpIP(curEnv.Info().IPv4, "")
+			if jumpIP != "" {
+				knownLine = jumpIP + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKm7pQ2vR8sT1uW4xY7zA0bC3dE6fG9hJ2kL5mN8pQ1r\n"
+			}
+		}
+		_ = rootFS.WriteFile(knownPath, []byte(knownLine), 0o644, false) //nolint:errcheck // best-effort known_hosts seeding
+		_ = rootFS.Chown(knownPath, owner, grp)                         //nolint:errcheck // best-effort ownership
+	}
+	// OpenWrt / Dropbear also checks /etc/dropbear/authorized_keys for root.
+	if owner == "root" {
+		if st, err := rootFS.Stat("/etc/dropbear"); err == nil && st.Mode.IsDir() {
+			ensureKeyFile("/etc/dropbear/authorized_keys", "root", "root", 0o700, 0o600)
+		}
+	}
 }
 
 func buildDynamicHistory(owner, histName string) string {

@@ -269,7 +269,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			CPU: 2 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
 	}
-	daemons := e.webDaemons()
+	daemons := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range daemons {
 		d := &daemons[i]
 		procs = append(procs, unixcmd.Proc{
@@ -580,7 +580,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=712,fd=3))\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		addr, _, _ := listenAddr(&l.Daemon, l.Port)
@@ -598,7 +598,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      712/sshd\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		_, addr, proto := listenAddr(&l.Daemon, l.Port)

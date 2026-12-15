@@ -155,6 +155,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 
 var cstZone = env.Zone("Asia/Shanghai")
 
+// TimeZone implements env.TimeZoneProvider.
+func (*Env) TimeZone() *time.Location { return cstZone }
+
 // LoginBanner implements env.LoginBannerProvider.
 //
 //nolint:gosmopolitan // authentic Beijing IDC location in openEuler login banner

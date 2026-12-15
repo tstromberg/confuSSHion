@@ -991,7 +991,7 @@ func (s *cmdSession) cmdNetstat(args []string, stdout io.Writer) int {
 	} else {
 		ls = []listener{{22, 2812}, {135, 1024}, {445, 4}, {3389, 1940}}
 	}
-	web := webapp.Listeners(s.env.webDaemons())
+	web := webapp.Listeners(webapp.SelectDaemons(s.env.webDaemons(), s.fsys))
 	for i := range web {
 		ls = append(ls, listener{web[i].Port, web[i].Daemon.PID})
 	}
@@ -1162,7 +1162,7 @@ func (s *cmdSession) winProcs() []winProc {
 			rows = append(rows, winProc{name: svc.wrapper, pid: svc.wrapperPID, session: "Services", mem: "21,904 K", user: ntAccount(svc.user)})
 		}
 	}
-	ds := s.env.webDaemons()
+	ds := webapp.SelectDaemons(s.env.webDaemons(), s.fsys)
 	for i := range ds {
 		rows = append(rows, winProc{
 			name: imageName(ds[i].Comm), pid: ds[i].PID, session: "Services", mem: memK(ds[i].RSSKB), user: ntAccount(ds[i].User),

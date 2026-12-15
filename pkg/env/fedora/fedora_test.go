@@ -350,13 +350,16 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("ps -ef => code=%d stderr=%q", code, stderr)
 	}
-	var sawSSHD, sawPsUnderSSHD, sawBash bool
+	var sawPriv, sawSSHD, sawPsUnderSSHD, sawBash bool
 	for line := range strings.Lines(stdout) {
 		fields := strings.Fields(line)
 		if len(fields) < 8 {
 			continue
 		}
-		if fields[0] == "claude" && fields[1] == "1199" && fields[2] == "912" && strings.HasPrefix(fields[7], "sshd-session:") {
+		if fields[0] == "root" && fields[1] == "1198" && fields[2] == "912" && strings.HasPrefix(fields[7], "sshd-session:") {
+			sawPriv = true
+		}
+		if fields[0] == "claude" && fields[1] == "1199" && fields[2] == "1198" && strings.HasPrefix(fields[7], "sshd-session:") {
 			sawSSHD = true
 		}
 		if fields[0] == "claude" && fields[2] == "1199" && fields[7] == "ps" {
@@ -366,9 +369,9 @@ func TestFedoraMOTDAndDynamicUser(t *testing.T) {
 			sawBash = true
 		}
 	}
-	if !sawSSHD || !sawPsUnderSSHD || sawBash {
-		t.Errorf("single-cmd ps -ef want sshd-session(912)->ps(1199) and no bash (sshd=%v, ps=%v, bash=%v):\n%s",
-			sawSSHD, sawPsUnderSSHD, sawBash, stdout)
+	if !sawPriv || !sawSSHD || !sawPsUnderSSHD || sawBash {
+		t.Errorf("single-cmd ps -ef want sshd-session(912->1198->1199)->ps and no bash (priv=%v, sshd=%v, ps=%v, bash=%v):\n%s",
+			sawPriv, sawSSHD, sawPsUnderSSHD, sawBash, stdout)
 	}
 	code, stdout, stderr = runCmd("ps -ef; true")
 	if code != 0 || stderr != "" {

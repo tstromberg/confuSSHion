@@ -444,6 +444,7 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) {
 // Daemon is a process a persona shows running.
 type Daemon struct {
 	Started time.Time
+	App     string // optional logical trap/service name (e.g. "kestra", "geoserver")
 	User    string
 	Comm    string // process name, as ps -o comm and ss show it
 	Args    string // full command line
@@ -453,6 +454,178 @@ type Daemon struct {
 	PPID    int
 	RSSKB   int
 	VSZKB   int
+}
+
+// EntryApp maps a Holodeck authMethod / intrusion vector (such as
+// "http/geoserver-exploit" or "http/kestra-flow") to its logical daemon app
+// name, or "" for non-web / unrelated channels (e.g. SSH, Telnet).
+func EntryApp(authMethod string) string {
+	m := strings.ToLower(authMethod)
+	switch {
+	case strings.Contains(m, "geoserver"):
+		return "geoserver"
+	case strings.Contains(m, "kestra"):
+		return "kestra"
+	case strings.Contains(m, "metabase"):
+		return "metabase"
+	case strings.Contains(m, "nextjs"), strings.Contains(m, "next-"):
+		return "nextjs"
+	case strings.Contains(m, "movabletype"), strings.Contains(m, "mt-"):
+		return "movabletype"
+	case strings.Contains(m, "laravel"):
+		return "laravel"
+	case strings.Contains(m, "screenconnect"):
+		return "screenconnect"
+	case strings.Contains(m, "vite"):
+		return "vite"
+	case strings.Contains(m, "openwebui"):
+		return "openwebui"
+	case strings.Contains(m, "langflow"):
+		return "langflow"
+	case strings.Contains(m, "netweaver"):
+		return "netweaver"
+	case strings.Contains(m, "iis"), strings.Contains(m, "aspnet"):
+		return "iis"
+	case strings.Contains(m, "aiapi"), strings.Contains(m, "ollama"), strings.Contains(m, "vllm"), strings.Contains(m, "code-runner"):
+		return "aiapi"
+	case strings.Contains(m, "docker"):
+		return "docker"
+	case strings.Contains(m, "redis"):
+		return "redis"
+	case strings.Contains(m, "pgsql"), strings.Contains(m, "postgres"):
+		return "postgres"
+	default:
+		return ""
+	}
+}
+
+func daemonApp(d *Daemon) string {
+	if d.App != "" {
+		return d.App
+	}
+	s := strings.ToLower(d.Args + " " + d.Comm)
+	switch {
+	case strings.Contains(s, "geoserver"):
+		return "geoserver"
+	case strings.Contains(s, "kestra"):
+		return "kestra"
+	case strings.Contains(s, "metabase"):
+		return "metabase"
+	case strings.Contains(s, "next-server"):
+		return "nextjs"
+	case strings.Contains(s, "screenconnect"):
+		return "screenconnect"
+	case strings.Contains(s, "vite"):
+		return "vite"
+	case strings.Contains(s, "dockerd"), strings.Contains(s, "containerd"):
+		return "docker"
+	case strings.Contains(s, "redis"):
+		return "redis"
+	case strings.Contains(s, "postgres"):
+		return "postgres"
+	case strings.Contains(s, "traefik"):
+		return "traefik"
+	case strings.Contains(s, "w3wp"), strings.Contains(s, "inetinfo"):
+		return "iis"
+	case strings.Contains(s, "httpd"), strings.Contains(s, "apache"):
+		return "movabletype"
+	case strings.Contains(s, "nginx"), strings.Contains(s, "php-fpm"):
+		return "laravel"
+	default:
+		return ""
+	}
+}
+
+// SelectDaemons resolves port-sharing web traps in ds so that at most one
+// daemon owns each listening TCP port. When multiple daemons claim the same
+// port, the one matching fsys's recorded entry app (env.MetaEntryApp) wins;
+// otherwise the persona's primary (earliest) daemon for that port wins and the
+// competing daemon(s) and their child processes are omitted.
+func SelectDaemons(ds []Daemon, fsys *vfs.FS) []Daemon {
+	if len(ds) <= 1 {
+		return ds
+	}
+	preferred := ""
+	if fsys != nil {
+		preferred, _ = fsys.Meta(env.MetaEntryApp)
+	}
+	portOwners := make(map[int][]int)
+	for i := range ds {
+		for _, port := range ds[i].Ports {
+			portOwners[port] = append(portOwners[port], i)
+		}
+	}
+	dropped := make(map[int]bool)
+	droppedPIDs := make(map[int]bool)
+	for _, owners := range portOwners {
+		if len(owners) < 2 {
+			continue
+		}
+		winner := owners[0]
+		if preferred != "" {
+			for _, idx := range owners {
+				if daemonApp(&ds[idx]) == preferred {
+					winner = idx
+					break
+				}
+			}
+		}
+		for _, idx := range owners {
+			if idx != winner {
+				dropped[idx] = true
+				if ds[idx].PID > 0 {
+					droppedPIDs[ds[idx].PID] = true
+				}
+			}
+		}
+	}
+	if len(dropped) == 0 {
+		return ds
+	}
+	// Propagate drops to child processes whose parent daemon was hidden.
+	changed := true
+	for changed {
+		changed = false
+		for i := range ds {
+			if dropped[i] {
+				continue
+			}
+			if ds[i].PPID > 1 && droppedPIDs[ds[i].PPID] {
+				dropped[i] = true
+				if ds[i].PID > 0 {
+					droppedPIDs[ds[i].PID] = true
+				}
+				changed = true
+			}
+		}
+	}
+	out := make([]Daemon, 0, len(ds)-len(dropped))
+	for i := range ds {
+		if !dropped[i] {
+			out = append(out, ds[i])
+		}
+	}
+	return out
+}
+
+// HiddenDaemonPIDs returns the set of PIDs from ds that SelectDaemons omits
+// for fsys, for personas that maintain a prebuilt process table.
+func HiddenDaemonPIDs(ds []Daemon, fsys *vfs.FS) map[int]bool {
+	kept := SelectDaemons(ds, fsys)
+	if len(kept) == len(ds) {
+		return nil
+	}
+	keptPIDs := make(map[int]bool, len(kept))
+	for i := range kept {
+		keptPIDs[kept[i].PID] = true
+	}
+	hidden := make(map[int]bool, len(ds)-len(kept))
+	for i := range ds {
+		if ds[i].PID > 0 && !keptPIDs[ds[i].PID] {
+			hidden[ds[i].PID] = true
+		}
+	}
+	return hidden
 }
 
 // Listeners returns the daemons' listening ports in daemon order, each with

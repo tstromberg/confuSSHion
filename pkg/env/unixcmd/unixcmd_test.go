@@ -288,6 +288,25 @@ func TestPSAndTop(t *testing.T) {
 	if out, _, _ := runAs(t, "deploy", PS(h, mem, procs), "ps", "ps -u root", false); out != "    PID TTY          TIME CMD\n      1 ?        00:00:14 systemd\n" {
 		t.Errorf("ps -u root as deploy = %q, want only systemd", out)
 	}
+	// BSD ps x as non-root shows only that user's processes (with or without TTY), never root daemons.
+	psXProcs := func(p *shell.Proc) []Proc {
+		return []Proc{
+			{PID: 1, User: "root", TTY: "?", Stat: "Ss", Cmd: "systemd", Args: "/sbin/init", CPU: 14 * time.Second},
+			{PID: 912, PPID: 1, User: "root", TTY: "?", Stat: "Ss", Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D"},
+			{PID: 99, PPID: 912, User: "deploy", TTY: "?", Stat: "S", Cmd: "sshd", Args: "sshd: deploy@pts/0"},
+			{PID: 100, PPID: 99, User: "deploy", TTY: "pts/0", Stat: "Ss", Cmd: "bash", Args: "-bash"},
+			{PID: 101, PPID: 100, User: "deploy", TTY: "pts/0", Stat: "R+", Cmd: "ps", Args: "ps x"},
+		}
+	}
+	if out, _, _ := runAs(t, "deploy", PS(h, mem, psXProcs), "ps", "ps x", true); strings.Contains(out, "/sbin/init") || !strings.Contains(out, "sshd: deploy@pts/0") || !strings.Contains(out, "-bash") {
+		t.Errorf("ps x as deploy = %q, want only deploy procs (including no-TTY sshd) and no root procs", out)
+	}
+	if out, _, _ := runAs(t, "deploy", PS(h, mem, psXProcs), "ps", "ps a", true); strings.Contains(out, "/sbin/init") || strings.Contains(out, "sshd: deploy@pts/0") || !strings.Contains(out, "-bash") {
+		t.Errorf("ps a as deploy = %q, want only TTY procs", out)
+	}
+	if out, _, _ := runAs(t, "deploy", PS(h, mem, psXProcs), "ps", "ps ax", true); !strings.Contains(out, "/sbin/init") || !strings.Contains(out, "sshd: deploy@pts/0") {
+		t.Errorf("ps ax as deploy = %q, want all procs", out)
+	}
 	if _, errOut, code := run(t, Top(h, mem, procs), "top", "top", false); code != 1 || errOut == "" {
 		t.Errorf("non-interactive top = (%d, %q), want a tty error", code, errOut)
 	}

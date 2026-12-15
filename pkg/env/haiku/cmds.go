@@ -256,7 +256,7 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 	p.Printf("204  204    user     /boot/system/Tracker\n")
 	p.Printf("218  218    user     /boot/system/Deskbar\n")
 	p.Printf("312  312    user     /boot/system/bin/sshd -D\n")
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		p.Printf("%-4d %-6d %-8s %s\n", d.PID, d.PID, d.User, d.Args)
@@ -401,7 +401,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State\n")
 	p.Printf("tcp        0      0 *:22                    *:*                     LISTEN\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		p.Printf("tcp        0      0 %-23s *:*                     LISTEN\n", "*:"+strconv.Itoa(l.Port))

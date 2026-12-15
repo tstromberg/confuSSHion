@@ -397,7 +397,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto   Recv-Q Send-Q  Local Address          Foreign Address        TCP-State\n")
 	p.Printf("tcp          0      0  *.22                   *.*                    LISTEN\n")
-	lns := webapp.Listeners(e.webDaemons())
+	lns := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range lns {
 		l := &lns[i]
 		p.Printf("tcp          0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))
@@ -540,7 +540,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		},
 		{PID: 456, PPID: 1, User: "root", TTY: "??", Stat: "Is", VSZKB: 840, RSSKB: 1140, CPU: 1080 * ms, Cmd: "cron", Args: "/usr/sbin/cron"},
 	}
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		rows = append(rows, unixcmd.Proc{
@@ -569,7 +569,7 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	}
 	topn := unixcmd.TopCount(p.Args[1:], "dgopsTU", -1)
 	vprocs := shell.ListProcs(p.Sh.FS)
-	daemons := e.webDaemons()
+	daemons := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	total := 23 + len(daemons) + len(vprocs)
 	rss := 0
 	for i := range daemons {

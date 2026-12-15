@@ -74,7 +74,7 @@ func (e *Env) addMetabase(nodes map[string]*vfs.Node) {
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: e.mb.Dir + "/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Dir: e.mb.Dir + "/geoserver", Java: e.mb.Java, PID: e.mb.PID + 83, Init: e.mb.Init,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 

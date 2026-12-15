@@ -133,15 +133,17 @@ func (e *Env) stime(start time.Time) string {
 // Like the w_getpsent service it calls, it shows other users' processes
 // only to a superuser.
 func (e *Env) cmdPs(_ context.Context, proc *shell.Proc) int {
-	var all, full, ttyOnly bool
+	var all, full, ttyOnly, bsdAllUsers, bsdNoTTY bool
 	var users, format []string
 	var pids []int
 	args := proc.Args[1:]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") {
-			// A BSD-style "aux": everything, in the full format.
-			all, full = all || strings.ContainsAny(a, "ax"), full || strings.Contains(a, "u")
+			// BSD-style options: a = all users, x = include no-TTY, u = full format.
+			bsdAllUsers = bsdAllUsers || strings.Contains(a, "a")
+			bsdNoTTY = bsdNoTTY || strings.Contains(a, "x")
+			full = full || strings.Contains(a, "u")
 			continue
 		}
 		for j := 1; j < len(a); j++ {
@@ -194,18 +196,24 @@ func (e *Env) cmdPs(_ context.Context, proc *shell.Proc) int {
 	me := strings.ToUpper(proc.Sh.FS.User)
 	seeAll := proc.Sh.FS.Superuser()
 	var rows []process
+	hasBSDScope := bsdAllUsers || bsdNoTTY
 	for _, r := range e.processes(proc) {
 		if !seeAll && r.user != me {
 			continue
 		}
 		selected := all
 		switch {
-		case all: // every process
+		case all || (bsdAllUsers && bsdNoTTY): // every process
+			selected = true
 		case len(users) > 0 || len(pids) > 0 || ttyOnly:
 			selected = slices.Contains(users, r.user) || slices.Contains(users, psNum(e.racfLookup(r.user).uid)) ||
 				slices.Contains(pids, r.pid) || ttyOnly && r.tty != "?"
+		case hasBSDScope:
+			userOK := bsdAllUsers || r.user == me
+			ttyOK := bsdNoTTY || r.tty != "?"
+			selected = userOK && ttyOK
 		default: // the processes of the caller's terminal
-			selected = r.tty != "?"
+			selected = r.user == me && r.tty != "?"
 		}
 		if !selected {
 			continue

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // haikuThread is one thread's CPU use over a five-second interval, in
@@ -34,7 +35,7 @@ func (e *Env) haikuThreads(p *shell.Proc) []haikuThread {
 		{"net_server", "net_server", 176, 30, 71},
 		{"Deskbar", "w>Deskbar", 226, 260, 410},
 	}
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		if ds[i].PPID > 1 {
 			continue // idle workers seldom run within an interval

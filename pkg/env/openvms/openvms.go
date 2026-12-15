@@ -138,7 +138,7 @@ func (*Env) LoginBanner(now time.Time) string {
 	}
 	return fmt.Sprintf("\r\n    Welcome to OpenVMS (TM) x86_64 Operating System, Version %s\r\n\r\n"+
 		"    Last interactive login on %s\r\n\r\n",
-		vmsVersion, formatVMSTimeLong(now.UTC().Add(-6*time.Hour)))
+		vmsVersion, formatVMSTimeLong(now.UTC().Add(-(6*time.Hour + 27*time.Minute + 14*time.Second))))
 }
 
 // Prompt implements env.Persona.

@@ -56,7 +56,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 83, Init: e.mb.Init,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
@@ -210,9 +210,9 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 			},
 			{
 				Created: installed.AddDate(0, 0, -14),
-				Ref:     "redis:7.2-alpine",
-				Cmd:     []string{"redis-server"},
-				Size:    41_820_160,
+				Ref:     "memcached:1.6-alpine",
+				Cmd:     []string{"memcached", "-m", "64"},
+				Size:    14_920_160,
 			},
 		},
 		Containers: []dockerapi.Container{
@@ -220,10 +220,10 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 				Created: installed.AddDate(0, 0, 2),
 				Started: e.BootTime.Add(33 * time.Second),
 				Name:    "kyiv-cache",
-				Image:   "redis:7.2-alpine",
-				Cmd:     []string{"redis-server", "--appendonly", "yes"},
+				Image:   "memcached:1.6-alpine",
+				Cmd:     []string{"memcached", "-m", "64"},
 				IP:      "172.17.0.2",
-				Comm:    "redis-server",
+				Comm:    "memcached",
 				ShimPID: 1004,
 				PID:     1008,
 				RSSKB:   14_820,
@@ -332,7 +332,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 
 func (e *Env) webListeners() []solaris11.PortListener {
 	var out []solaris11.PortListener
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
 	for i := range ls {
 		l := &ls[i]
 		out = append(out, solaris11.PortListener{

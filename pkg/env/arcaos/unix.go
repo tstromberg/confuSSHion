@@ -238,18 +238,38 @@ func procs(fsys *vfs.FS) []os2Proc {
 
 // cmdPs is the RPM procps ps over kLIBC; its column layout is unverified.
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	full := false
+	allProcs, allUsers, noTTY, full := false, false, false, false
 	for _, a := range p.Args[1:] {
-		if strings.ContainsAny(strings.TrimPrefix(a, "-"), "aefAx") {
-			full = true
-		}
+		clean := strings.TrimPrefix(a, "-")
+		allProcs = allProcs || strings.ContainsAny(clean, "eA")
+		allUsers = allUsers || strings.Contains(clean, "a")
+		noTTY = noTTY || strings.Contains(clean, "x")
+		full = full || strings.ContainsAny(clean, "efA")
 	}
 	all := procs(p.Sh.FS)
-	if !full {
+	curUser := p.Sh.FS.User
+	hasScope := allUsers || noTTY
+	if !full && !allProcs && !(allUsers && noTTY) {
 		p.Printf("  PID TTY          TIME CMD\n")
 		for _, pr := range all {
-			if pr.pid == sessionPID || pr.ppid == sessionPID {
-				p.Printf("%5d pts/0    00:00:00 %s\n", pr.pid, procBase(pr.name))
+			tty := "?"
+			if pr.session == 0x03 {
+				tty = "pts/0"
+			}
+			var keep bool
+			if hasScope {
+				userOK := allUsers || pr.user == curUser
+				ttyOK := noTTY || tty != "?"
+				keep = userOK && ttyOK
+			} else {
+				keep = pr.pid == sessionPID || pr.ppid == sessionPID
+			}
+			if keep {
+				name := procBase(pr.name)
+				if noTTY || allUsers {
+					name = pr.name
+				}
+				p.Printf("%5d %-8s 00:00:00 %s\n", pr.pid, tty, name)
 			}
 		}
 		p.Printf("%5d pts/0    00:00:00 ps\n", p.PID)

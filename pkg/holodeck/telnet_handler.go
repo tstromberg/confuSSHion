@@ -460,7 +460,7 @@ func (h *Holodeck) runTelnetSession(
 
 	// posixShell starts a fresh login shell, as each CALL QP2TERM starts a process.
 	posixShell := func(ctx context.Context) int {
-		sh := shell.New(fsys, 1200, home, initEnv)
+		sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), home, initEnv)
 		sh.Cmds = curEnv.Commands()
 		setBash(curEnv, sh, initEnv["SHELL"])
 		sh.ExecDelay = curEnv.ExecDelay

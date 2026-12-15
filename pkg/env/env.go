@@ -175,8 +175,9 @@ type AccountProvisioner interface {
 // ShellRunner's process and socket listings can show the caller's own
 // connection.
 const (
-	MetaPeer    = "session:peer"    // the client's address, as host:port
-	MetaService = "session:service" // "ssh" or "telnet"
+	MetaPeer     = "session:peer"    // the client's address, as host:port
+	MetaService  = "session:service" // "ssh" or "telnet"
+	MetaEntryApp = "entry:web_app"   // active web trap app (e.g. "geoserver", "kestra") for shared-port daemons
 )
 
 // InputEchoer is optionally implemented by a ShellRunner that echoes and

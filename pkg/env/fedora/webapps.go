@@ -63,7 +63,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 83, Init: e.mb.Init,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
@@ -285,7 +285,7 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 // fuser see them.
 func (e *Env) webListeners() []solaris11.PortListener {
 	var out []solaris11.PortListener
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
 	for i := range ls {
 		l := &ls[i]
 		out = append(out, solaris11.PortListener{

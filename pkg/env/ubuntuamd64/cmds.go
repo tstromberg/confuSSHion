@@ -14,6 +14,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
@@ -108,7 +109,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		{Command: "systemd-r", User: "systemd-resolve", Proto: "TCP", Addr: "127.0.0.53:53", Port: 53, PID: 618},
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
 		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: 1014},
-	}, debianriscv.PortListeners(e.webSockets())...)
+	}, debianriscv.PortListeners(e.webSockets(nil))...)
 	reg(solaris11.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
@@ -429,11 +430,23 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			Args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
 		},
 	}
-	rows = append(rows, e.webProcRows()...)
+	rows = append(rows, e.webProcRows(p.Sh.FS)...)
 	slices.SortStableFunc(rows, func(a, b unixcmd.Proc) int { return a.PID - b.PID })
+	sessPID := max(p.Sh.PID-1, 1140)
+	sshdParent := 812
+	sshdStat := "Ss"
+	if p.Sh.FS.User != "" && p.Sh.FS.User != "root" && sessPID-1 > 812 {
+		privPID := sessPID - 1
+		rows = append(rows, unixcmd.Proc{
+			PID: privPID, PPID: 812, User: "root", TTY: "?", Stat: "Ss", VSZKB: 17840, RSSKB: 9840,
+			Start: p.Sh.Login, Cmd: "sshd", Args: fmt.Sprintf("sshd: %s [priv]", p.Sh.FS.User),
+		})
+		sshdParent = privPID
+		sshdStat = "S"
+	}
 	rows = append(rows, []unixcmd.Proc{
 		{
-			PID: 1140, PPID: 812, User: p.Sh.FS.User, TTY: "?", Stat: "Ss", VSZKB: 17420, RSSKB: 9640,
+			PID: sessPID, PPID: sshdParent, User: p.Sh.FS.User, TTY: "?", Stat: sshdStat, VSZKB: 17420, RSSKB: 9640,
 			Start: p.Sh.Login, Cmd: "sshd", Args: sshdSessArgs,
 		},
 	}...)
@@ -445,7 +458,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	}
 	rows = append(rows,
 		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: 1140, User: p.Sh.FS.User, TTY: sessTTY, Stat: sessStat,
+			PID: p.Sh.PID, PPID: sessPID, User: p.Sh.FS.User, TTY: sessTTY, Stat: sessStat,
 			VSZKB: 8420, RSSKB: 4120, Start: p.Sh.Login, Cmd: "bash", Args: shellArgs,
 		},
 		unixcmd.Proc{
@@ -457,8 +470,8 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 }
 
 // webProcRows returns the web daemons' ps rows in PID order.
-func (e *Env) webProcRows() []unixcmd.Proc {
-	daemons := e.webDaemons()
+func (e *Env) webProcRows(fsys *vfs.FS) []unixcmd.Proc {
+	daemons := webapp.SelectDaemons(e.webDaemons(), fsys)
 	slices.SortFunc(daemons, func(a, b webapp.Daemon) int { return a.PID - b.PID })
 	rows := make([]unixcmd.Proc, len(daemons))
 	for i := range daemons {
@@ -547,7 +560,7 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=17))\n")
 			p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
 			p.Printf("tcp   LISTEN 0      4096   127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
-			socks := e.webSockets()
+			socks := e.webSockets(p.Sh.FS)
 			for i := range socks {
 				p.Printf("%s", socks[i].SSLine())
 			}
@@ -608,7 +621,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("tcp        0      0 127.0.0.54:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
 			p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd: /usr/sbin\n")
 			p.Printf("tcp        0      0 127.0.0.1:8000          0.0.0.0:*               LISTEN      1014/docker-proxy\n")
-			socks := e.webSockets()
+			socks := e.webSockets(p.Sh.FS)
 			for i := range socks {
 				p.Printf("%s", socks[i].NetstatLine())
 			}

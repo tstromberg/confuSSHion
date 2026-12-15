@@ -539,7 +539,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		"Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0     36  %-22s %-22s ESTABLISHED\n", e.Config.IPv4+".22", e.jumpIP()+".53122")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		p.Printf("tcp4       0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(ls[i].Port))
 	}
@@ -551,7 +551,7 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS\n")
 	p.Printf("%-8s sshd       %-5d  4 tcp4   %-21s %s:53122\n", p.Sh.FS.User, p.Sh.PID-1, e.Config.IPv4+":22", e.jumpIP())
 	p.Printf("root     sshd       %-5d  3 tcp4   *:22                  *:*\n", sshdPID)
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		comm := l.Daemon.Comm[:min(len(l.Daemon.Comm), 10)] // sockstat cuts names to 10 bytes
@@ -590,7 +590,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			CPU: 10 * ms, Cmd: "getty", Args: "/usr/libexec/getty Pc ttyv1",
 		},
 	}
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		rows = append(rows, unixcmd.Proc{

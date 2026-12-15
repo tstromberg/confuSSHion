@@ -70,15 +70,17 @@ func New(in *Install) *App {
 // Daemons returns Apache's parent, running as root, and its workers.
 func (a *App) Daemons() []webapp.Daemon {
 	args := strings.TrimSpace(a.Httpd + " " + a.HttpdArgs)
+	up := max(time.Since(a.Started), 0)
 	ds := make([]webapp.Daemon, 0, len(a.PIDs))
 	for i, pid := range a.PIDs {
+		div := time.Duration(7420 + i*1361 + (pid % 197))
 		d := webapp.Daemon{
-			Started: a.Started, User: a.User, Comm: a.Comm, Args: args, PID: pid, PPID: a.PIDs[0],
-			CPU: max(time.Since(a.Started), 0) / 9000, RSSKB: 9_412, VSZKB: 1_998_336,
+			Started: a.Started, App: "movabletype", User: a.User, Comm: a.Comm, Args: args, PID: pid, PPID: a.PIDs[0],
+			CPU: up / div, RSSKB: 9_412 + i*312, VSZKB: 1_998_336,
 		}
 		if i == 0 {
 			d.User, d.PPID, d.Ports, d.RSSKB, d.VSZKB = "root", 1, []int{a.Port}, 5_212, 9_712
-			d.CPU *= 3
+			d.CPU = up / 3140
 		}
 		ds = append(ds, d)
 	}

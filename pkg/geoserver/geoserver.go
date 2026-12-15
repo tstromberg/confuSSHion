@@ -55,8 +55,8 @@ func (a *App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: Port}}
 // Daemon describes the simulated JVM process.
 func (a *App) Daemon() webapp.Daemon {
 	return webapp.Daemon{
-		Started: a.Started, User: a.User, Comm: "java", Args: a.Java + " " + a.args(),
-		Ports: []int{Port}, PID: a.PID, PPID: 1, RSSKB: 524288, VSZKB: 3145728,
+		Started: a.Started, App: "geoserver", User: a.User, Comm: "java", Args: a.Java + " " + a.args(),
+		Ports: []int{Port}, CPU: max(time.Since(a.Started), 0) / 410, PID: a.PID, PPID: 1, RSSKB: 524288, VSZKB: 3145728,
 	}
 }
 

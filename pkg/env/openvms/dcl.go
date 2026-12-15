@@ -1172,7 +1172,7 @@ func (s *dclSession) cmdTCPIP(args []string, stdout io.Writer) int {
 	switch {
 	case strings.HasPrefix(sub, "NETSTAT"):
 		ports := []int{22}
-		ls := webapp.Listeners(s.env.webDaemons())
+		ls := webapp.Listeners(webapp.SelectDaemons(s.env.webDaemons(), s.fsys))
 		for i := range ls {
 			ports = append(ports, ls[i].Port)
 		}
@@ -1188,7 +1188,7 @@ func (s *dclSession) cmdTCPIP(args []string, stdout io.Writer) int {
 		wprint(stdout, "                                          Port         Remote\r\n"+
 			"Device_socket  Type      Local  Remote  Service             Host\r\n\r\n"+
 			"bg82           STREAM       22       0  SSHD22              0.0.0.0\r\n")
-		ls := webapp.Listeners(s.env.webDaemons())
+		ls := webapp.Listeners(webapp.SelectDaemons(s.env.webDaemons(), s.fsys))
 		for i := range ls {
 			wprintf(stdout, "%-14s STREAM %8d       0                      0.0.0.0\r\n", "bg"+strconv.Itoa(1214+i), ls[i].Port)
 		}

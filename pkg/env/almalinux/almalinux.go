@@ -155,6 +155,9 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 
 var eetZone = env.Zone("Europe/Kyiv")
 
+// TimeZone implements env.TimeZoneProvider.
+func (*Env) TimeZone() *time.Location { return eetZone }
+
 // LoginBanner implements env.LoginBannerProvider.
 func (e *Env) LoginBanner(now time.Time) string {
 	eet := now.In(eetZone)

@@ -241,7 +241,7 @@ func TestUbuntuBotSessionFidelity(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("ps aux => code=%d stderr=%q", code, stderr)
 	}
-	for _, want := range []string{"systemd+", "1014", "1140", "0:00 ps aux"} {
+	for _, want := range []string{"systemd+", "1014", "1199", "0:00 ps aux"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("ps aux missing %q:\n%s", want, stdout)
 		}

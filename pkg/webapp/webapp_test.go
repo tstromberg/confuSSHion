@@ -70,3 +70,58 @@ func TestFilesResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestEntryAppAndSelectDaemons(t *testing.T) {
+	for in, want := range map[string]string{
+		"http/geoserver-exploit": "geoserver",
+		"https/kestra-flow":      "kestra",
+		"http/metabase-validate": "metabase",
+		"http/nextjs-rsc":        "nextjs",
+		"password":               "",
+		"publickey":              "",
+		"telnet":                 "",
+	} {
+		if got := EntryApp(in); got != want {
+			t.Errorf("EntryApp(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	ds := []Daemon{
+		{App: "metabase", Comm: "java", Args: "java -jar /opt/metabase/metabase.jar", Ports: []int{80, 443}, PID: 1051, PPID: 1},
+		{App: "nextjs", Comm: "next-server", Args: "next-server (v15.2.2)", Ports: []int{3000}, PID: 1097, PPID: 1},
+		{App: "kestra", Comm: "java", Args: "java -jar /opt/kestra/kestra server standalone", Ports: []int{8080, 8081}, PID: 1125, PPID: 1},
+		{App: "geoserver", Comm: "java", Args: "java -jar /opt/geoserver/start.jar", Ports: []int{8080}, PID: 1134, PPID: 1},
+	}
+
+	// Default (SSH / no web entry): primary port-8080 daemon (kestra) wins; geoserver is hidden.
+	sshFS := &vfs.FS{Over: vfs.NewOverlay(nil)}
+	sshKept := SelectDaemons(ds, sshFS)
+	if len(sshKept) != 3 {
+		t.Fatalf("SSH SelectDaemons len = %d, want 3: %+v", len(sshKept), sshKept)
+	}
+	for _, d := range sshKept {
+		if d.App == "geoserver" {
+			t.Errorf("SSH SelectDaemons unexpectedly kept geoserver alongside kestra on :8080")
+		}
+	}
+
+	// GeoServer entry: geoserver wins port 8080 and kestra is hidden; distinct-port apps remain.
+	geoFS := &vfs.FS{Over: vfs.NewOverlay(nil)}
+	geoFS.SetMeta(env.MetaEntryApp, "geoserver")
+	geoKept := SelectDaemons(ds, geoFS)
+	if len(geoKept) != 3 {
+		t.Fatalf("GeoServer SelectDaemons len = %d, want 3: %+v", len(geoKept), geoKept)
+	}
+	var sawGeo, sawKestra bool
+	for _, d := range geoKept {
+		if d.App == "geoserver" {
+			sawGeo = true
+		}
+		if d.App == "kestra" {
+			sawKestra = true
+		}
+	}
+	if !sawGeo || sawKestra {
+		t.Errorf("GeoServer SelectDaemons: sawGeo=%v sawKestra=%v, want true/false", sawGeo, sawKestra)
+	}
+}

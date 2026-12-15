@@ -71,10 +71,12 @@ type psOpts struct {
 	cmds, users map[string]bool
 	bad         string // an option procps rejects
 	format      []string
-	sel         bool // a -p, -C, --ppid, or -u selection was given
-	all, bsd    bool
-	user, full  bool
-	noHeader    bool
+	sel            bool // a -p, -C, --ppid, or -u selection was given
+	allProcs, bsd  bool
+	allUsers       bool // a / -a: include other users' processes
+	noTTY          bool // x: include processes without a controlling terminal
+	user, full     bool
+	noHeader       bool
 }
 
 func (o *psOpts) addList(set string, list string) {
@@ -159,8 +161,12 @@ func parsePS(args []string) *psOpts {
 				return v
 			}
 			switch {
-			case c == 'e' || c == 'A' || bsd && (c == 'a' || c == 'x'):
-				o.all = true
+			case c == 'e' || c == 'A':
+				o.allProcs = true
+			case c == 'a':
+				o.allUsers = true
+			case c == 'x':
+				o.noTTY = true
 			case c == 'u' && bsd:
 				o.user = true
 			case c == 'u' || c == 'U':
@@ -203,10 +209,26 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 			}
 		}
 		tty := SessionTTY(p)
+		hasScope := o.allUsers || o.noTTY
 		var rows []Proc
 		for _, r := range procs(p) { //nolint:gocritic // rows are copied into the selection anyway
 			picked := o.pids[r.PID] || o.ppids[r.PPID] || o.cmds[r.Cmd] || o.users[r.User]
-			if o.all || picked || !o.sel && r.User == p.Sh.FS.User && r.TTY == tty {
+			var keep bool
+			switch {
+			case o.allProcs || (o.allUsers && o.noTTY):
+				keep = true
+			case picked:
+				keep = true
+			case o.sel:
+				keep = false
+			case hasScope:
+				userOK := o.allUsers || r.User == p.Sh.FS.User
+				ttyOK := o.noTTY || r.TTY != "?"
+				keep = userOK && ttyOK
+			default:
+				keep = r.User == p.Sh.FS.User && r.TTY == tty
+			}
+			if keep {
 				rows = append(rows, r)
 			}
 		}
@@ -400,13 +422,26 @@ func SessionProcs(p *shell.Proc, sshdPID int, sshdComm string, bashVSZ, bashRSS,
 	}
 	user := p.Sh.FS.User
 	tty := SessionTTY(p)
-	sessPID := max(p.Sh.PID-1, sshdPID+1)
+	sessPID := max(p.Sh.PID-1, sshdPID+2)
 	sshdArg := fmt.Sprintf("%s: %s@notty", sshdComm, user)
 	if tty != "?" {
 		sshdArg = fmt.Sprintf("%s: %s@%s", sshdComm, user, tty)
 	}
+	var out []Proc
+	sshdParent := sshdPID
+	sshdStat := "Ss"
+	if user != "" && user != "root" && strings.HasPrefix(sshdComm, "sshd") && sessPID-1 > sshdPID {
+		privPID := sessPID - 1
+		out = append(out, Proc{
+			PID: privPID, PPID: sshdPID, User: "root", TTY: "?", Stat: "Ss", Start: p.Sh.Login,
+			VSZKB: max(bashVSZ+4600, 18800), RSSKB: max(bashRSS+1600, 3400), SHRKB: 2560,
+			CPU: 20 * time.Millisecond, Cmd: sshdComm, Args: fmt.Sprintf("%s: %s [priv]", sshdComm, user),
+		})
+		sshdParent = privPID
+		sshdStat = "S"
+	}
 	sshdRow := Proc{
-		PID: sessPID, PPID: sshdPID, User: user, TTY: "?", Stat: "Ss", Start: p.Sh.Login,
+		PID: sessPID, PPID: sshdParent, User: user, TTY: "?", Stat: sshdStat, Start: p.Sh.Login,
 		VSZKB: max(bashVSZ+4200, 18400), RSSKB: max(bashRSS+1400, 3200), SHRKB: 2480,
 		CPU: 20 * time.Millisecond, Cmd: sshdComm, Args: sshdArg,
 	}
@@ -418,14 +453,14 @@ func SessionProcs(p *shell.Proc, sshdPID int, sshdComm string, bashVSZ, bashRSS,
 	}
 	cmdArgs := strings.Join(p.Args, " ")
 	if p.ExecReplaced() {
-		return []Proc{
+		return append(out,
 			sshdRow,
-			{
+			Proc{
 				PID: p.PID, PPID: sessPID, User: user, TTY: tty, Stat: "R+", Start: time.Now(),
 				VSZKB: cmdVSZ, RSSKB: cmdRSS, SHRKB: min(cmdRSS*3/4, 2100),
 				CPU: 20 * time.Millisecond, Cmd: cmdName, Args: cmdArgs,
 			},
-		}
+		)
 	}
 	bashArgs := "-bash"
 	if tty == "?" {
@@ -433,19 +468,33 @@ func SessionProcs(p *shell.Proc, sshdPID int, sshdComm string, bashVSZ, bashRSS,
 			bashArgs = "bash -c " + raw
 		}
 	}
-	return []Proc{
+	return append(out,
 		sshdRow,
-		{
+		Proc{
 			PID: p.Sh.PID, PPID: sessPID, User: user, TTY: tty, Stat: "Ss", Start: p.Sh.Login,
 			VSZKB: bashVSZ, RSSKB: bashRSS, SHRKB: min(bashRSS*3/4, 1520),
 			CPU: 10 * time.Millisecond, Cmd: "bash", Args: bashArgs,
 		},
-		{
+		Proc{
 			PID: p.PID, PPID: p.Sh.PID, User: user, TTY: tty, Stat: "R+", Start: time.Now(),
 			VSZKB: cmdVSZ, RSSKB: cmdRSS, SHRKB: min(cmdRSS*3/4, 2100),
 			CPU: 20 * time.Millisecond, Cmd: cmdName, Args: cmdArgs,
 		},
+	)
+}
+
+// ktJitterDiv applies a deterministic ±25% non-monotonic perturbation to a
+// kernel thread CPU divisor based on its name so per-CPU threads do not decay
+// strictly monotonically or collide with userspace daemon divisors.
+func ktJitterDiv(div int64, name string) int64 {
+	var h uint32 = 2166136261
+	for i := range len(name) {
+		h ^= uint32(name[i])
+		h *= 16777619
 	}
+	// Scale factor in [78%, 127%] of div.
+	pct := int64(78 + h%50)
+	return max(div*pct/100, 1)
 }
 
 // DaemonCPU computes a realistic cumulative CPU time for a daemon running
@@ -470,14 +519,18 @@ func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
 		})
 		pid++
 	}
-	add(0, "20", 0, "S", "kthreadd", DaemonCPU(up, 250000, 40*time.Millisecond))
+	add(0, "20", 0, "S", "kthreadd", DaemonCPU(up, ktJitterDiv(250000, "kthreadd"), 40*time.Millisecond))
 	if legacy {
 		// Linux 2.6.32 / EL6 kernel thread layout.
 		for i := range cpus {
-			add(2, "rt", 0, "S", fmt.Sprintf("migration/%d", i), DaemonCPU(up, 300000+int64(i)*12000, 30*time.Millisecond))
-			add(2, "20", 0, "S", fmt.Sprintf("ksoftirqd/%d", i), DaemonCPU(up, 42000+int64(i)*3500, 400*time.Millisecond))
-			add(2, "rt", 0, "S", fmt.Sprintf("watchdog/%d", i), DaemonCPU(up, 190000+int64(i)*8000, 120*time.Millisecond))
-			add(2, "20", 0, "S", fmt.Sprintf("events/%d", i), DaemonCPU(up, 55000+int64(i)*4000, 300*time.Millisecond))
+			mName := fmt.Sprintf("migration/%d", i)
+			kName := fmt.Sprintf("ksoftirqd/%d", i)
+			wName := fmt.Sprintf("watchdog/%d", i)
+			eName := fmt.Sprintf("events/%d", i)
+			add(2, "rt", 0, "S", mName, DaemonCPU(up, ktJitterDiv(300000, mName), 30*time.Millisecond))
+			add(2, "20", 0, "S", kName, DaemonCPU(up, ktJitterDiv(46000, kName), 400*time.Millisecond))
+			add(2, "rt", 0, "S", wName, DaemonCPU(up, ktJitterDiv(190000, wName), 120*time.Millisecond))
+			add(2, "20", 0, "S", eName, DaemonCPU(up, ktJitterDiv(55000, eName), 300*time.Millisecond))
 		}
 		for _, kt := range []struct {
 			pr, stat, name string
@@ -518,20 +571,22 @@ func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
 	add(2, "0", -20, "I<", "rcu_par_gp", 0)
 	add(2, "0", -20, "I<", "slub_flushwq", 0)
 	add(2, "0", -20, "I<", "netns", 0)
-	add(2, "0", -20, "I<", "kworker/0:0H", DaemonCPU(up, 280000, 20*time.Millisecond))
+	add(2, "0", -20, "I<", "kworker/0:0H", DaemonCPU(up, ktJitterDiv(280000, "kworker/0:0H"), 20*time.Millisecond))
 	add(2, "0", -20, "I<", "mm_percpu_wq", 0)
-	add(2, "20", 0, "I", "rcu_preempt", DaemonCPU(up, 19000, 2*time.Second))
+	add(2, "20", 0, "I", "rcu_preempt", DaemonCPU(up, ktJitterDiv(21500, "rcu_preempt"), 2*time.Second))
 	for i := range min(cpus, 8) {
-		add(2, "rt", 0, "S", fmt.Sprintf("migration/%d", i), DaemonCPU(up, 180000+int64(i)*9000, 60*time.Millisecond))
-		add(2, "20", 0, "S", fmt.Sprintf("ksoftirqd/%d", i), DaemonCPU(up, 42000+int64(i)*3000, 400*time.Millisecond))
+		mName := fmt.Sprintf("migration/%d", i)
+		kName := fmt.Sprintf("ksoftirqd/%d", i)
+		add(2, "rt", 0, "S", mName, DaemonCPU(up, ktJitterDiv(185000, mName), 60*time.Millisecond))
+		add(2, "20", 0, "S", kName, DaemonCPU(up, ktJitterDiv(46000, kName), 400*time.Millisecond))
 		add(2, "20", 0, "S", fmt.Sprintf("cpuhp/%d", i), 0)
 	}
-	add(2, "20", 0, "S", "kdevtmpfs", DaemonCPU(up, 600000, 10*time.Millisecond))
-	add(2, "20", 0, "S", "kauditd", DaemonCPU(up, 140000, 80*time.Millisecond))
-	add(2, "20", 0, "S", "khungtaskd", DaemonCPU(up, 320000, 30*time.Millisecond))
-	add(2, "20", 0, "S", "kswapd0", DaemonCPU(up, 95000, 180*time.Millisecond))
-	add(2, "20", 0, "S", "jbd2/sda2-8", DaemonCPU(up, 62000, 220*time.Millisecond))
-	add(2, "20", 0, "I", "kworker/u16:2", DaemonCPU(up, 88000, 140*time.Millisecond))
+	add(2, "20", 0, "S", "kdevtmpfs", DaemonCPU(up, ktJitterDiv(600000, "kdevtmpfs"), 10*time.Millisecond))
+	add(2, "20", 0, "S", "kauditd", DaemonCPU(up, ktJitterDiv(140000, "kauditd"), 80*time.Millisecond))
+	add(2, "20", 0, "S", "khungtaskd", DaemonCPU(up, ktJitterDiv(320000, "khungtaskd"), 30*time.Millisecond))
+	add(2, "20", 0, "S", "kswapd0", DaemonCPU(up, ktJitterDiv(99000, "kswapd0"), 180*time.Millisecond))
+	add(2, "20", 0, "S", "jbd2/sda2-8", DaemonCPU(up, ktJitterDiv(62000, "jbd2/sda2-8"), 220*time.Millisecond))
+	add(2, "20", 0, "I", "kworker/u16:2", DaemonCPU(up, ktJitterDiv(88000, "kworker/u16:2"), 140*time.Millisecond))
 	return rows
 }
 

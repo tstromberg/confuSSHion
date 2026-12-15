@@ -83,6 +83,13 @@ func DaemonStat(d webapp.Daemon) string {
 	switch {
 	case d.Comm == "postgres" || d.Comm == "postmaster": // single-threaded; each backend leads a session
 		return "Ss"
+	case d.Comm == "sleep":
+		return "S"
+	case d.Comm == "httpd-prefork" || d.Comm == "httpd":
+		if d.PPID == 1 {
+			return "Ss"
+		}
+		return "S"
 	case d.PPID != 1:
 		return "Sl"
 	case d.Comm == "apache2":

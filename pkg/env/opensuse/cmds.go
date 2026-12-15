@@ -390,46 +390,57 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	rows = append(rows,
 		unixcmd.Proc{
 			PID: 428, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
-			VSZKB: 41200, RSSKB: 10940, SHRKB: 7640, CPU: unixcmd.DaemonCPU(up, 19000, 4*time.Second),
+			VSZKB: 41200, RSSKB: 10940, SHRKB: 7640, CPU: unixcmd.DaemonCPU(up, 18430, 4*time.Second),
 			Cmd: "systemd-journald", Args: "/usr/lib/systemd/systemd-journald",
 		},
 		unixcmd.Proc{
+			PID: 462, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 28940, RSSKB: 6420, SHRKB: 4820, CPU: unixcmd.DaemonCPU(up, 67300, 900*time.Millisecond),
+			Cmd: "systemd-udevd", Args: "/usr/lib/systemd/systemd-udevd",
+		},
+		unixcmd.Proc{
+			PID: 718, PPID: 1, User: "messagebus", TTY: "?", Stat: "Ss",
+			VSZKB: 9840, RSSKB: 4180, SHRKB: 3210, CPU: unixcmd.DaemonCPU(up, 51400, time.Second),
+			Cmd: "dbus-daemon", Args: "/usr/bin/dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only",
+		},
+		unixcmd.Proc{
+			PID: 744, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
+			VSZKB: 15820, RSSKB: 6940, SHRKB: 5620, CPU: unixcmd.DaemonCPU(up, 83200, 700*time.Millisecond),
+			Cmd: "systemd-logind", Args: "/usr/lib/systemd/systemd-logind",
+		},
+		unixcmd.Proc{
 			PID: 780, PPID: 1, User: "root", TTY: "?", Stat: "Ssl",
-			VSZKB: 314200, RSSKB: 43800, SHRKB: 12100, CPU: unixcmd.DaemonCPU(up, 42000, 2*time.Second),
+			VSZKB: 314200, RSSKB: 43800, SHRKB: 12100, CPU: unixcmd.DaemonCPU(up, 43900, 2*time.Second),
 			Cmd: "firewalld", Args: "/usr/bin/python3 /usr/sbin/firewalld --nofork --nopid",
 		},
 		unixcmd.Proc{
 			PID: 844, PPID: 1, User: "chrony", TTY: "?", Stat: "S",
-			VSZKB: 19240, RSSKB: 3980, SHRKB: 2580, CPU: unixcmd.DaemonCPU(up, 72000, time.Second),
+			VSZKB: 19240, RSSKB: 3980, SHRKB: 2580, CPU: unixcmd.DaemonCPU(up, 73800, time.Second),
 			Cmd: "chronyd", Args: "/usr/sbin/chronyd",
 		},
 		unixcmd.Proc{
 			PID: 888, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
-			VSZKB: 7120, RSSKB: 3040, SHRKB: 2120, CPU: unixcmd.DaemonCPU(up, 95000, time.Second),
+			VSZKB: 7120, RSSKB: 3040, SHRKB: 2120, CPU: unixcmd.DaemonCPU(up, 91400, time.Second),
 			Cmd: "cron", Args: "/usr/sbin/cron -n",
 		},
 		unixcmd.Proc{
 			PID: 912, PPID: 1, User: "root", TTY: "?", Stat: "Ss",
-			VSZKB: 16420, RSSKB: 8710, SHRKB: 6040, CPU: unixcmd.DaemonCPU(up, 110000, 800*time.Millisecond),
+			VSZKB: 16420, RSSKB: 8710, SHRKB: 6040, CPU: unixcmd.DaemonCPU(up, 114200, 800*time.Millisecond),
 			Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
 		},
+		unixcmd.Proc{
+			PID: 946, PPID: 1, User: "root", TTY: "tty1", Stat: "Ss+",
+			VSZKB: 5980, RSSKB: 1840, SHRKB: 1520, CPU: 10 * time.Millisecond,
+			Cmd: "agetty", Args: "/sbin/agetty -o -p -- \\u --noclear tty1 linux",
+		},
 	)
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
-		stat := "Ssl"
-		switch {
-		case d.Comm == "postgres" && d.PPID == 1:
-			stat = "Ss"
-		case d.PPID != 1:
-			stat = "Sl"
-		case d.Comm == "httpd-prefork":
-			stat = "Ss"
-		default:
-		}
+		stat := debianriscv.DaemonStat(*d)
 		cpu := d.CPU
-		if cpu <= 0 {
-			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2000, 2*time.Second)
+		if cpu <= 0 && d.Comm != "sleep" {
+			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2137, 2*time.Second)
 		}
 		rows = append(rows, unixcmd.Proc{
 			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: stat, Start: d.Started,
@@ -592,7 +603,7 @@ func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=912,fd=3))\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		addr, _, _ := listenAddr(&l.Daemon, l.Port)
@@ -616,7 +627,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (servers and established)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      912/sshd\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		_, addr, proto := listenAddr(&l.Daemon, l.Port)

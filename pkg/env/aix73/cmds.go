@@ -452,50 +452,103 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	bsdAux := false
+	allProcs, allUsers, noTTY, bsdAux, full := false, false, false, false, false
 	for _, arg := range p.Args[1:] {
 		clean := strings.TrimPrefix(arg, "-")
 		if strings.Contains(clean, "u") && !strings.ContainsAny(clean, "ef") {
 			bsdAux = true
 		}
+		for i := range len(clean) {
+			switch clean[i] {
+			case 'e', 'A':
+				allProcs = true
+			case 'a':
+				allUsers = true
+			case 'x':
+				noTTY = true
+			case 'f', 'l':
+				full = true
+			default:
+			}
+		}
+	}
+	type aixRow struct {
+		user, tty, cmd, args string
+		pid, ppid, vsz, rss  int
+		started              time.Time
+		cpu                  time.Duration
+	}
+	now := time.Now()
+	curUser := p.Sh.FS.User
+	sshdSessPID := max(p.Sh.PID-1, 3408125)
+	all := []aixRow{
+		{"root", "-", "init", "/etc/init", 1, 0, 1024, 980, e.BootTime, 12 * time.Second},
+		{"root", "-", "syslogd", "/usr/sbin/syslogd", 2621620, 1, 1840, 1620, e.BootTime, 4 * time.Second},
+		{"root", "-", "cron", "/usr/sbin/cron", 3014880, 1, 1280, 1100, e.BootTime, 2 * time.Second},
+		{"root", "-", "sshd", "/usr/sbin/sshd -D", 3408124, 1, 3420, 2840, e.BootTime, 8 * time.Second},
+	}
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
+	for i := range ds {
+		d := &ds[i]
+		all = append(all, aixRow{d.User, "-", d.Comm, d.Args, d.PID, d.PPID, d.VSZKB, d.RSSKB, d.Started, d.CPU})
+	}
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		all = append(all, aixRow{vp.User, "-", vp.Cmd, vp.Args, vp.PID, vp.PPID, 4096, 2048, time.Unix(vp.Started, 0), 0})
+	}
+	all = append(all,
+		aixRow{curUser, "-", "sshd", "sshd: " + curUser + "@pts/0", sshdSessPID, 3408124, 3680, 2960, p.Sh.Login, 20 * time.Millisecond},
+		aixRow{curUser, "pts/0", "ksh", "-ksh", p.Sh.PID, sshdSessPID, 1420, 1240, p.Sh.Login, 10 * time.Millisecond},
+		aixRow{curUser, "pts/0", "ps", strings.Join(p.Args, " "), p.PID, p.Sh.PID, 1120, 960, now, 10 * time.Millisecond},
+	)
+	hasScope := allUsers || noTTY
+	rows := make([]aixRow, 0, len(all))
+	for i := range all {
+		r := &all[i]
+		var keep bool
+		switch {
+		case allProcs || (allUsers && noTTY):
+			keep = true
+		case hasScope:
+			userOK := allUsers || r.user == curUser
+			ttyOK := noTTY || r.tty != "-"
+			keep = userOK && ttyOK
+		default:
+			keep = r.user == curUser && r.tty == "pts/0"
+		}
+		if keep {
+			rows = append(rows, *r)
+		}
 	}
 	// STIME is the boot day for daemons and the clock time for anything
 	// started today, as AIX ps prints it.
-	now := time.Now()
-	boot, login := aixSTime(e.BootTime, now), aixSTime(p.Sh.Login, now)
-	if bsdAux {
+	switch {
+	case bsdAux:
 		p.Printf("USER         PID %%CPU %%MEM   SZ  RSS    TTY STAT    STIME  TIME COMMAND\n")
-		p.Printf("root           1  0.0  0.0 1024  980      - A    %8s  0:12 /etc/init\n", boot)
-		p.Printf("root     2621620  0.0  0.0 1840 1620      - A    %8s  0:04 /usr/sbin/syslogd\n", boot)
-		p.Printf("root     3408124  0.0  0.0 3420 2840      - A    %8s  0:08 /usr/sbin/sshd -D\n", boot)
-		ds := e.webDaemons()
-		for i := range ds {
-			d := &ds[i]
-			cpu := 100 * float64(d.CPU) / float64(max(now.Sub(d.Started), time.Second))
-			mem := 100 * float64(d.RSSKB) / (32768 * 1024)
-			p.Printf("%-8s %7d %4.1f %4.1f %d %d      - A    %8s %s %s\n",
-				d.User, d.PID, cpu, mem, d.VSZKB, d.RSSKB, aixSTime(d.Started, now), psTime(d.CPU), d.Args)
+		for i := range rows {
+			r := &rows[i]
+			cpu := 100 * float64(r.cpu) / float64(max(now.Sub(r.started), time.Second))
+			mem := 100 * float64(r.rss) / (32768 * 1024)
+			p.Printf("%-8s %7d %4.1f %4.1f %d %d %6s A    %8s %s %s\n",
+				r.user, r.pid, cpu, mem, r.vsz, r.rss, r.tty, aixSTime(r.started, now), psTime(r.cpu), r.args)
 		}
-		for _, vp := range shell.ListProcs(p.Sh.FS) {
-			p.Printf("%-8s %7d  0.0  0.1 4096 2048      - A    %8s  0:00 %s\n", vp.User, vp.PID, aixSTime(time.Unix(vp.Started, 0), now), vp.Args)
+	case full || allProcs:
+		p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
+		for i := range rows {
+			r := &rows[i]
+			p.Printf("%8s %8d %8d   0 %8s %6s %s %s\n",
+				r.user, r.pid, r.ppid, aixSTime(r.started, now), r.tty, psTime(r.cpu), r.args)
 		}
-		p.Printf("%-8s %7d  0.0  0.0 1420 1240  pts/0 A    %8s  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID, login)
-		return 0
+	default:
+		p.Printf("     PID    TTY  TIME CMD\n")
+		for i := range rows {
+			r := &rows[i]
+			cmd := r.cmd
+			if noTTY || allUsers {
+				cmd = r.args
+			}
+			p.Printf("%8d %6s %s %s\n", r.pid, r.tty, psTime(r.cpu), cmd)
+		}
 	}
-	p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
-	p.Printf("    root        1        0   0 %8s      -  0:12 /etc/init\n", boot)
-	p.Printf("    root  2621620        1   0 %8s      -  0:04 /usr/sbin/syslogd\n", boot)
-	p.Printf("    root  3014880        1   0 %8s      -  0:02 /usr/sbin/cron\n", boot)
-	p.Printf("    root  3408124        1   0 %8s      -  0:08 /usr/sbin/sshd -D\n", boot)
-	ds := e.webDaemons()
-	for i := range ds {
-		d := &ds[i]
-		p.Printf("%8s %8d %8d   0 %8s      - %s %s\n", d.User, d.PID, d.PPID, aixSTime(d.Started, now), psTime(d.CPU), d.Args)
-	}
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		p.Printf("%8s %8d %8d   0 %8s      -  0:00 %s\n", vp.User, vp.PID, vp.PPID, aixSTime(time.Unix(vp.Started, 0), now), vp.Args)
-	}
-	p.Printf("%8s %8d  3408124   0 %8s  pts/0  0:00 -ksh\n", p.Sh.FS.User, p.Sh.PID, login)
 	return 0
 }
 
@@ -519,7 +572,7 @@ func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
 	p.Printf("sshd        3408124   0.2   2.8 root\n")
 	p.Printf("syslogd     2621620   0.1   1.6 root\n")
 	p.Printf("cron        3014880   0.0   1.2 root\n")
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		p.Printf("%-11s %7d   %.1f %6.1f %s\n", d.Comm, d.PID, float64(d.PID%5)/10, float64(d.RSSKB)/1024, d.User)
@@ -570,7 +623,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0  *.22                   *.*                    LISTEN\n")
-	lns := webapp.Listeners(e.webDaemons())
+	lns := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range lns {
 		l := &lns[i]
 		p.Printf("tcp        0      0  %-22s *.*                    LISTEN\n", "*."+strconv.Itoa(l.Port))

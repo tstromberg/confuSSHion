@@ -632,7 +632,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Active Internet connections (including servers)\n")
 	p.Printf("Proto Recv-Q Send-Q Local Address          Foreign Address        (state)\n")
 	p.Printf("tcp4       0      0 *.22                   *.*                    LISTEN\n")
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		p.Printf("%-5s      0      0 %-22s %-22s LISTEN\n", sockProto(&l.Daemon, l.Port), "*."+strconv.Itoa(l.Port), "*.*")
@@ -655,7 +655,7 @@ func (e *Env) cmdSockstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("root     sshd       812   4   tcp6   *:22                  *:*\n")
 	p.Printf("root     sshd       812   5   tcp4   *:22                  *:*\n")
 	p.Printf("%-8s sshd       1428  4   tcp4   %-21s %s:52418\n", user, e.Config.IPv4+":22", jumpIP)
-	ls := webapp.Listeners(e.webDaemons())
+	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 	for i := range ls {
 		l := &ls[i]
 		p.Printf("%-8s %-10s %-5d %-3d %-6s %-21s *:*\n", truncate(l.Daemon.User, 8), truncate(l.Daemon.Comm, 10),
@@ -872,7 +872,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 		},
 		{PID: 864, PPID: 1, User: "root", TTY: "-", Stat: "Is", VSZKB: 13840, RSSKB: 2410, CPU: 2040 * ms, Cmd: "cron", Args: "/usr/sbin/cron -s"},
 	}
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		rows = append(rows, unixcmd.Proc{
@@ -917,7 +917,7 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		{Line: "  812 root          1  20    0    24M  8120K select   0   0:06   0.00% sshd"},
 		{Line: "  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00% cron"},
 	}
-	ds := e.webDaemons()
+	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
 		// The web daemons are the busiest processes, so top lists them first.

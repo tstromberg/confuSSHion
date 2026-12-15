@@ -337,22 +337,36 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 		return status
 	}
 	allProcs := false
+	allUsers := false
+	noTTY := false
 	full := false
 	bsdAux := false
 	showZone := false
 	for _, arg := range proc.Args[1:] {
-		if arg == "aux" || arg == "-aux" || strings.HasPrefix(arg, "aux") || strings.HasPrefix(arg, "-aux") {
-			allProcs = true
-			bsdAux = true
-			continue
-		}
 		if !strings.HasPrefix(arg, "-") {
+			for i := range len(arg) {
+				switch arg[i] {
+				case 'a':
+					allUsers = true
+				case 'x':
+					noTTY = true
+				case 'u':
+					bsdAux = true
+				case 'f', 'l':
+					full = true
+				default:
+				}
+			}
 			continue
 		}
 		for i := 1; i < len(arg); i++ {
 			switch arg[i] {
-			case 'e', 'A', 'a', 'x':
+			case 'e', 'A':
 				allProcs = true
+			case 'a':
+				allUsers = true
+			case 'x':
+				noTTY = true
 			case 'f', 'l':
 				full = true
 			case 'u':
@@ -365,30 +379,40 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 	}
 
 	now := time.Now().UTC()
-	var list []Process
-	if allProcs {
-		list = append(list, e.Processes...)
+	curUser := proc.Sh.FS.User
+	sshdSessPID := max(proc.Sh.PID-1, 520)
+	hidden := webapp.HiddenDaemonPIDs(e.webDaemons(), proc.Sh.FS)
+	candidates := make([]Process, 0, len(e.Processes)+6)
+	for i := range e.Processes {
+		if hidden[e.Processes[i].PID] {
+			continue
+		}
+		candidates = append(candidates, e.Processes[i])
 	}
-	list = append(list,
+	candidates = append(candidates,
 		Process{
-			PID: proc.Sh.PID, PPID: 519, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
+			PID: sshdSessPID, PPID: 519, User: curUser, TTY: "?", State: "S", Zone: "global",
+			Start: proc.Sh.Login, VSZKB: 12288, RSSKB: 5120, Cmd: "sshd", Args: fmt.Sprintf("sshd: %s@pts/0", curUser),
+		},
+		Process{
+			PID: proc.Sh.PID, PPID: sshdSessPID, User: curUser, TTY: "pts/0", State: "S", Zone: "global",
 			Start: proc.Sh.Login, VSZKB: 6144, RSSKB: 3840, Cmd: "bash", Args: "-bash",
 		},
 		Process{
-			PID: proc.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "O", Zone: "global",
+			PID: proc.PID, PPID: proc.Sh.PID, User: curUser, TTY: "pts/0", State: "O", Zone: "global",
 			Start: now, VSZKB: 3584, RSSKB: 2176, Cmd: "ps", Args: strings.Join(proc.Args, " "),
 		},
 	)
-	seenPID := make(map[int]bool, len(list)+8)
-	for i := range list {
-		seenPID[list[i].PID] = true
+	seenPID := make(map[int]bool, len(candidates)+8)
+	for i := range candidates {
+		seenPID[candidates[i].PID] = true
 	}
 	for _, vp := range shell.ListProcs(proc.Sh.FS) {
 		if seenPID[vp.PID] {
 			continue
 		}
 		seenPID[vp.PID] = true
-		list = append(list, Process{
+		candidates = append(candidates, Process{
 			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "pts/0", State: "S", Zone: "global",
 			Start: time.Unix(vp.Started, 0).UTC(), VSZKB: 8192, RSSKB: 4096, Cmd: vp.Cmd, Args: vp.Args,
 		})
@@ -398,10 +422,29 @@ func (e *Env) cmdPs(ctx context.Context, proc *shell.Proc) int {
 			continue
 		}
 		seenPID[job.PID] = true
-		list = append(list, Process{
-			PID: job.PID, PPID: proc.Sh.PID, User: proc.Sh.FS.User, TTY: "pts/0", State: "S", Zone: "global",
+		candidates = append(candidates, Process{
+			PID: job.PID, PPID: proc.Sh.PID, User: curUser, TTY: "pts/0", State: "S", Zone: "global",
 			Start: job.Start, VSZKB: 4096, RSSKB: 2048, Cmd: job.Cmd, Args: job.Cmd,
 		})
+	}
+	hasScope := allUsers || noTTY
+	list := make([]Process, 0, len(candidates))
+	for i := range candidates {
+		pr := &candidates[i]
+		var keep bool
+		switch {
+		case allProcs || (allUsers && noTTY):
+			keep = true
+		case hasScope:
+			userOK := allUsers || pr.User == curUser
+			ttyOK := noTTY || pr.TTY != "?"
+			keep = userOK && ttyOK
+		default:
+			keep = pr.User == curUser && pr.TTY == "pts/0"
+		}
+		if keep {
+			list = append(list, *pr)
+		}
 	}
 
 	switch {
@@ -961,7 +1004,7 @@ func (e *Env) cmdNetstat(ctx context.Context, p *shell.Proc) int {
 		p.Printf("   Local Address        Remote Address     Swind  Send-Q  Rwind  Recv-Q    State\n")
 		p.Printf("-------------------- -------------------- ------- ------ ------- ------ -----------\n")
 		ports := []int{22, 111}
-		ls := webapp.Listeners(e.webDaemons())
+		ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), p.Sh.FS))
 		for i := range ls {
 			l := &ls[i]
 			ports = append(ports, l.Port)

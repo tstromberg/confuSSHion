@@ -334,6 +334,9 @@ func (h *Holodeck) runCmd(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	if entryApp := webapp.EntryApp(authMethod); entryApp != "" {
+		fsys.SetMeta(env.MetaEntryApp, entryApp)
+	}
 	if bindSampleHooks {
 		act := activeCmd{sid: sess.SID, cmd: cmd}
 		bg := context.WithoutCancel(ctx)
@@ -379,7 +382,7 @@ func (h *Holodeck) runCmd(
 		if dir != "" {
 			initEnv["PWD"] = dir
 		}
-		sh := shell.New(fsys, 1400, dir, initEnv)
+		sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), dir, initEnv)
 		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf

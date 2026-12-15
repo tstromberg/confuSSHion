@@ -230,6 +230,21 @@ func (a *App) runDir() string        { return cmp.Or(a.RunDir, "/run") }
 // Sites returns the API's listener.
 func (a *App) Sites() []webapp.Site { return []webapp.Site{{App: a, Port: Port}} }
 
+// isIdleContainerCmd reports whether a container's main process spends almost
+// all of its life blocked in the kernel with ~0 CPU time.
+func isIdleContainerCmd(comm string, cmd []string) bool {
+	base := strings.ToLower(comm)
+	if base == "" && len(cmd) > 0 {
+		base = strings.ToLower(path.Base(cmd[0]))
+	}
+	switch base {
+	case "sleep", "pause", "tail", "cat", "sh", "bash", "ash", "dash":
+		return true
+	default:
+		return false
+	}
+}
+
 // Daemons returns containerd (when used), dockerd, and each container's shim
 // and main process. dockerd holds the API port.
 func (a *App) Daemons() []webapp.Daemon {
@@ -238,29 +253,36 @@ func (a *App) Daemons() []webapp.Daemon {
 	var ds []webapp.Daemon
 	if !a.NoContainerd {
 		ds = append(ds, webapp.Daemon{
-			Started: a.Started.Add(-time.Second), User: user, Comm: "containerd", Args: a.containerdBin(),
-			CPU: up / 2400, PID: a.ContainerdPID, PPID: 1, RSSKB: 58_240, VSZKB: 1_421_680,
+			Started: a.Started.Add(-time.Second), App: "docker", User: user, Comm: "containerd", Args: a.containerdBin(),
+			CPU: up / 2630, PID: a.ContainerdPID, PPID: 1, RSSKB: 58_240, VSZKB: 1_421_680,
 		})
 	}
 	ds = append(ds, webapp.Daemon{
-		Started: a.Started, User: user, Comm: a.daemonComm(), Args: a.Args, Ports: []int{Port},
-		CPU: up / 1500, PID: a.PID, PPID: 1, RSSKB: 98_420, VSZKB: 1_842_200,
+		Started: a.Started, App: "docker", User: user, Comm: a.daemonComm(), Args: a.Args, Ports: []int{Port},
+		CPU: up / 1540, PID: a.PID, PPID: 1, RSSKB: 98_420, VSZKB: 1_842_200,
 	})
 	for i := range a.Containers {
 		c := &a.Containers[i]
+		cUp := max(time.Since(c.Started), 0)
 		args := cmp.Or(c.Args, strings.Join(c.Cmd, " "))
 		ppid := a.PID
 		if !a.NoContainerd {
 			ppid = c.ShimPID
+			shimDiv := time.Duration(8720 + (i*1173+c.PID*17)%2900)
 			ds = append(ds, webapp.Daemon{
-				Started: c.Started, User: user, Comm: "containerd-shim",
+				Started: c.Started, App: "docker", User: user, Comm: "containerd-shim",
 				Args: a.shimBin() + " -namespace moby -id " + a.containerID(c.Name) + " -address " + a.runDir() + "/containerd/containerd.sock",
-				CPU:  max(time.Since(c.Started), 0) / 9000, PID: c.ShimPID, PPID: 1, RSSKB: 13_120, VSZKB: 1_238_480,
+				CPU:  cUp / shimDiv, PID: c.ShimPID, PPID: 1, RSSKB: 13_120, VSZKB: 1_238_480,
 			})
 		}
+		var procCPU time.Duration
+		if !isIdleContainerCmd(c.Comm, c.Cmd) {
+			procDiv := time.Duration(340 + (i*83+c.PID*13)%190)
+			procCPU = cUp / procDiv
+		}
 		ds = append(ds, webapp.Daemon{
-			Started: c.Started, User: user, Comm: c.Comm, Args: args,
-			CPU: max(time.Since(c.Started), 0) / 300, PID: c.PID, PPID: ppid, RSSKB: c.RSSKB, VSZKB: c.VSZKB,
+			Started: c.Started, App: "docker", User: user, Comm: c.Comm, Args: args,
+			CPU: procCPU, PID: c.PID, PPID: ppid, RSSKB: c.RSSKB, VSZKB: c.VSZKB,
 		})
 	}
 	return ds

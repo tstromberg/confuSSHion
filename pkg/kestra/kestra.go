@@ -96,7 +96,7 @@ func (a *App) Cmdline() string { return a.Java + " " + a.args() }
 // Daemon returns the JVM, listening on the API and management ports.
 func (a *App) Daemon() webapp.Daemon {
 	return webapp.Daemon{
-		Started: a.Started, User: a.Account.Name, Comm: a.Comm, Args: a.Cmdline(), Ports: []int{Port, ManagementPort},
+		Started: a.Started, App: "kestra", User: a.Account.Name, Comm: a.Comm, Args: a.Cmdline(), Ports: []int{Port, ManagementPort},
 		CPU: max(time.Since(a.Started), 0) / 240, PID: a.PID, PPID: 1, RSSKB: 1_046_220, VSZKB: 6_912_304,
 	}
 }

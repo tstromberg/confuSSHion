@@ -175,6 +175,7 @@ func (a *App) Daemon() webapp.Daemon {
 	}
 	return webapp.Daemon{
 		Started: a.Started,
+		App:     "metabase",
 		User:    a.User,
 		Comm:    "java",
 		Args:    a.Cmdline(),

@@ -421,22 +421,30 @@ func (e *Env) ps(ctx context.Context, p *shell.Proc) int {
 		tt := unixcmd.BSDTTY{Header: "TT", None: "??", Session: h.TTY}
 		return unixcmd.BSDPS(h, e.Profile.MemoryMB<<10, tt, e.procList)(ctx, p)
 	}
-	all, bsd, full := false, false, false
+	allProcs, allUsers, noTTY, bsd, full := false, false, false, false, false
 	for _, a := range p.Args[1:] {
-		all = all || strings.ContainsAny(a, "aAe")
-		bsd = bsd || strings.Contains(a, "u")
-		full = full || strings.Contains(a, "f")
+		clean := strings.TrimPrefix(a, "-")
+		allProcs = allProcs || strings.ContainsAny(clean, "Ae")
+		allUsers = allUsers || strings.Contains(clean, "a")
+		noTTY = noTTY || strings.Contains(clean, "x")
+		bsd = bsd || strings.Contains(clean, "u")
+		full = full || strings.Contains(clean, "f")
 	}
 	if e.Profile.Name == "irix" && !bsd {
-		return e.irixPS(p, all, full)
+		return e.irixPS(p, allProcs || allUsers, full)
 	}
 	tty := e.host().TTY
+	curUser := p.Sh.FS.User
 	rows := append([]Process(nil), e.Profile.Processes...)
-	rows = append(rows, Process{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: tty, Command: e.Profile.Shell})
+	sshdSessPID := max(p.Sh.PID-1, 220)
+	rows = append(rows,
+		Process{PID: sshdSessPID, PPID: 1, User: curUser, TTY: "??", Command: fmt.Sprintf("sshd: %s@%s", curUser, tty)},
+		Process{PID: p.Sh.PID, PPID: sshdSessPID, User: curUser, TTY: tty, Command: e.Profile.Shell},
+	)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, Process{PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "??", Command: vp.Args})
 	}
-	rows = append(rows, Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: tty, Command: strings.Join(p.Args, " ")})
+	rows = append(rows, Process{PID: p.PID, PPID: p.Sh.PID, User: curUser, TTY: tty, Command: strings.Join(p.Args, " ")})
 	switch {
 	case bsd:
 		p.Printf("USER       PID  %%CPU %%MEM      VSZ    RSS TT  STAT STARTED      TIME COMMAND\n")
@@ -445,8 +453,20 @@ func (e *Env) ps(ctx context.Context, p *shell.Proc) int {
 	default:
 		p.Printf("  PID TTY           TIME CMD\n")
 	}
+	hasScope := allUsers || noTTY
 	for _, pr := range rows {
-		if !all && (pr.User != p.Sh.FS.User || pr.TTY != tty) {
+		var keep bool
+		switch {
+		case allProcs || (allUsers && noTTY):
+			keep = true
+		case hasScope:
+			userOK := allUsers || pr.User == curUser
+			ttyOK := noTTY || (pr.TTY != "??" && pr.TTY != "?")
+			keep = userOK && ttyOK
+		default:
+			keep = pr.User == curUser && pr.TTY == tty
+		}
+		if !keep {
 			continue
 		}
 		switch {

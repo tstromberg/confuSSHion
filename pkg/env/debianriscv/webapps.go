@@ -58,7 +58,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 83, Init: e.mb.Init,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
@@ -223,8 +223,8 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 // webSockets returns the web daemons' listening sockets as ss and netstat
 // show them: Jetty bound to IPv4 as Metabase's MB_JETTY_HOST sets it, the
 // rest on the dual-stack wildcard.
-func (e *Env) webSockets() []WebSocket {
-	listeners := webapp.Listeners(e.webDaemons())
+func (e *Env) webSockets(fsys *vfs.FS) []WebSocket {
+	listeners := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), fsys))
 	socks := make([]WebSocket, 0, len(listeners))
 	for i := range listeners {
 		l := listeners[i]

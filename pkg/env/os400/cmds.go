@@ -275,46 +275,65 @@ func cpuTime(d time.Duration) string {
 }
 
 func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
-	all, full, bsd := false, false, false
+	allProcs, allUsers, noTTY, full, bsdUser := false, false, false, false, false
 	for _, arg := range p.Args[1:] {
 		a := strings.TrimPrefix(arg, "-")
-		if !strings.HasPrefix(arg, "-") && strings.ContainsAny(a, "au") {
-			bsd = true
+		if !strings.HasPrefix(arg, "-") && strings.Contains(a, "u") {
+			bsdUser = true
 		}
-		all = all || strings.ContainsAny(a, "eA")
+		allProcs = allProcs || strings.ContainsAny(a, "eA")
+		allUsers = allUsers || strings.Contains(a, "a")
+		noTTY = noTTY || strings.Contains(a, "x")
 		full = full || strings.Contains(a, "f")
 	}
 	now := time.Now()
-	procs := e.paseProcs(p)
+	all := e.paseProcs(p)
 	tty := sessionTTY(p)
+	curUser := p.Sh.FS.User
 	self := paseProc{
-		user: p.Sh.FS.User, cmd: "ps " + strings.Join(p.Args[1:], " "), tty: tty, pid: p.PID, ppid: p.Sh.PID, started: now,
+		user: curUser, cmd: "ps " + strings.Join(p.Args[1:], " "), tty: tty, pid: p.PID, ppid: p.Sh.PID, started: now,
 		sz: 1_420, rss: 1_132,
 	}
-	procs = append(procs, self)
+	all = append(all, self)
+	hasScope := allUsers || noTTY
+	procs := make([]paseProc, 0, len(all))
+	for _, pr := range all {
+		var keep bool
+		switch {
+		case allProcs || (allUsers && noTTY):
+			keep = true
+		case hasScope:
+			userOK := allUsers || pr.user == curUser
+			ttyOK := noTTY || pr.tty != "-"
+			keep = userOK && ttyOK
+		default:
+			keep = pr.user == curUser && pr.tty == tty
+		}
+		if keep {
+			procs = append(procs, pr)
+		}
+	}
 	switch {
-	case bsd:
+	case bsdUser:
 		p.Printf("USER         PID %%CPU %%MEM     SZ    RSS    TTY STAT    STIME  TIME COMMAND\n")
 		for _, pr := range procs {
 			p.Printf("%-8s %8d  0.0  %3.1f %6d %6d %6s A    %8s %5s %s\n", pr.user, pr.pid,
 				float64(pr.rss)/(64<<20)*100, pr.sz, pr.rss, pr.tty, stime(pr.started, now), cpuTime(pr.cpu), strings.TrimSpace(pr.cmd))
 		}
-	case all || full:
+	case allProcs || full:
 		p.Printf("     UID      PID     PPID   C    STIME    TTY  TIME CMD\n")
 		for _, pr := range procs {
-			if !all && pr.tty == "-" {
-				continue
-			}
 			p.Printf("%8s %8d %8d   0 %8s %6s %5s %s\n",
 				pr.user, pr.pid, pr.ppid, stime(pr.started, now), pr.tty, cpuTime(pr.cpu), strings.TrimSpace(pr.cmd))
 		}
 	default:
 		p.Printf("     PID    TTY  TIME CMD\n")
 		for _, pr := range procs {
-			if pr.tty != tty || pr.user != p.Sh.FS.User {
-				continue
+			cmd := path.Base(strings.Fields(strings.TrimPrefix(pr.cmd, "-"))[0])
+			if noTTY || allUsers {
+				cmd = strings.TrimSpace(pr.cmd)
 			}
-			p.Printf("%8d %6s %5s %s\n", pr.pid, pr.tty, cpuTime(pr.cpu), path.Base(strings.Fields(strings.TrimPrefix(pr.cmd, "-"))[0]))
+			p.Printf("%8d %6s %5s %s\n", pr.pid, pr.tty, cpuTime(pr.cpu), cmd)
 		}
 	}
 	return 0

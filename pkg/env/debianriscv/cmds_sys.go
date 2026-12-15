@@ -20,6 +20,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 func (e *Env) cmdHostid(_ context.Context, p *shell.Proc) int {
@@ -82,7 +83,14 @@ func (*Env) cmdLsusb(_ context.Context, p *shell.Proc) int {
 
 func (e *Env) allProcesses(p *shell.Proc) []Process {
 	now := time.Now().UTC()
-	out := slices.Clone(e.Processes)
+	hidden := webapp.HiddenDaemonPIDs(e.webDaemons(), p.Sh.FS)
+	out := make([]Process, 0, len(e.Processes))
+	for i := range e.Processes {
+		if hidden[e.Processes[i].PID] {
+			continue
+		}
+		out = append(out, e.Processes[i])
+	}
 	seenPID := make(map[int]bool, len(out)+8)
 	for i := range out {
 		seenPID[out[i].PID] = true
@@ -351,7 +359,7 @@ func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
 	p.Printf("udp   UNCONN 0      0      127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=14))\n")
 	p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=446,fd=3))\n")
 	p.Printf("tcp   LISTEN 0      128    127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=344,fd=15))\n")
-	socks := e.webSockets()
+	socks := e.webSockets(p.Sh.FS)
 	for i := range socks {
 		p.Printf("%s", socks[i].SSLine())
 	}
@@ -375,7 +383,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 	p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      446/sshd: /usr/sbin\n")
 	p.Printf("tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN      344/systemd-resolve\n")
-	socks := e.webSockets()
+	socks := e.webSockets(p.Sh.FS)
 	for i := range socks {
 		p.Printf("%s", socks[i].NetstatLine())
 	}

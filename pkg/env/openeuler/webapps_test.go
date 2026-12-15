@@ -43,7 +43,7 @@ func TestWebApps(t *testing.T) {
 		{"curl -s http://localhost:2375/containers/json", []string{`"/loong-cache"`, `"/euler-worker"`}},
 		{"docker version", []string{"24.0.9", "linux/loong64"}},
 		{"docker ps", []string{"loong-cache", "euler-worker"}},
-		{"docker images", []string{"hub.oepkgs.net/openeuler/openeuler", "redis"}},
+		{"docker images", []string{"hub.oepkgs.net/openeuler/openeuler", "memcached"}},
 		{"docker info", []string{"openEuler 24.03 (LTS)", "loongarch64"}},
 		{"docker exec euler-worker uname -m", []string{"loongarch64"}},
 		{"PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c 'SELECT version()'", []string{"PostgreSQL 15.8 on loongarch64-openEuler-linux-gnu"}},

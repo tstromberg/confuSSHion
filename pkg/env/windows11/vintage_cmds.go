@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // dosDisallowed lists NT/modern commands that do not exist on MS-DOS 6.22 /
@@ -98,7 +99,7 @@ func (s *cmdSession) cmdTlist(stdout io.Writer) int {
 		"  98 rpcss.exe\r\n"+
 		" 132 tlntsvr.exe\r\n")
 	wprintf(stdout, " 148 %s\r\n", s.env.flavor.SSHProcName)
-	ds := s.env.webDaemons()
+	ds := webapp.SelectDaemons(s.env.webDaemons(), s.fsys)
 	for i := range ds {
 		wprintf(stdout, "%4d %s\r\n", ds[i].PID, imageName(ds[i].Comm))
 	}

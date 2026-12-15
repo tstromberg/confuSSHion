@@ -83,7 +83,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 
 	e.geo = geoserver.New(geoserver.Install{
 		Started: e.mb.Started.Add(5 * time.Second), User: e.mb.User, Group: e.mb.Group,
-		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 20000, Init: e.mb.Init,
+		Dir: "/opt/geoserver", Java: e.mb.Java, PID: e.mb.PID + 83, Init: e.mb.Init,
 	})
 	e.geo.Seed(nodes, e.BootTime.AddDate(0, 0, -30))
 
@@ -271,8 +271,8 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
 // show them.
-func (e *Env) webSockets() []debianriscv.WebSocket {
-	listeners := webapp.Listeners(e.webDaemons())
+func (e *Env) webSockets(fsys *vfs.FS) []debianriscv.WebSocket {
+	listeners := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), fsys))
 	socks := make([]debianriscv.WebSocket, 0, len(listeners))
 	for i := range listeners {
 		l := listeners[i]

@@ -403,16 +403,74 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdPs(_ context.Context, p *shell.Proc) int {
-	p.Printf("USER       PID %%CPU %%MEM   SZ  RSS TT STAT  TIME COMMAND\n")
-	p.Printf("root         1  0.0  0.4  412  248 ?  I     0:04 /etc/init -\n")
-	p.Printf("root        42  0.0  0.3  310  184 ?  S     0:12 /etc/update\n")
-	p.Printf("root        84  0.0  0.5  512  290 ?  I     0:02 /etc/syslogd\n")
-	p.Printf("root       112  0.0  0.4  480  260 ?  I     0:01 /usr/etc/inetd\n")
-	p.Printf("root       140  0.0  1.2 1420  840 ?  I     0:06 /usr/local/sbin/sshd\n")
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		p.Printf("%-8s %5d  0.0  0.8 1024  512 ?  S     0:00 %s\n", vp.User, vp.PID, vp.Args)
+	allProcs, allUsers, noTTY, userFmt := false, false, false, false
+	for _, arg := range p.Args[1:] {
+		clean := strings.TrimPrefix(arg, "-")
+		for i := range len(clean) {
+			switch clean[i] {
+			case 'e', 'A':
+				allProcs = true
+			case 'a':
+				allUsers = true
+			case 'x':
+				noTTY = true
+			case 'u':
+				userFmt = true
+			default:
+			}
+		}
 	}
-	p.Printf("%-8s %5d  0.0  0.6  640  380 p0 S     0:00 -sh\n", p.Sh.FS.User, p.Sh.PID)
+	type uRow struct {
+		user, tty, stat, tm, cmd string
+		pid, sz, rss             int
+		mem                      float64
+	}
+	curUser := p.Sh.FS.User
+	sshdSessPID := max(p.Sh.PID-1, 141)
+	all := []uRow{
+		{"root", "?", "I", "0:04", "/etc/init -", 1, 412, 248, 0.4},
+		{"root", "?", "S", "0:12", "/etc/update", 42, 310, 184, 0.3},
+		{"root", "?", "I", "0:02", "/etc/syslogd", 84, 512, 290, 0.5},
+		{"root", "?", "I", "0:01", "/usr/etc/inetd", 112, 480, 260, 0.4},
+		{"root", "?", "I", "0:06", "/usr/local/sbin/sshd", 140, 1420, 840, 1.2},
+	}
+	for _, vp := range shell.ListProcs(p.Sh.FS) {
+		all = append(all, uRow{vp.User, "?", "S", "0:00", vp.Args, vp.PID, 1024, 512, 0.8})
+	}
+	all = append(all,
+		uRow{curUser, "?", "S", "0:00", "sshd: " + curUser + "@ttyp0", sshdSessPID, 1480, 880, 1.2},
+		uRow{curUser, "p0", "S", "0:00", "-sh", p.Sh.PID, 640, 380, 0.6},
+		uRow{curUser, "p0", "R", "0:00", strings.Join(p.Args, " "), p.PID, 420, 240, 0.4},
+	)
+	hasScope := allUsers || noTTY
+	var rows []uRow
+	for _, r := range all {
+		var keep bool
+		switch {
+		case allProcs || (allUsers && noTTY):
+			keep = true
+		case hasScope:
+			userOK := allUsers || r.user == curUser
+			ttyOK := noTTY || r.tty != "?"
+			keep = userOK && ttyOK
+		default:
+			keep = r.user == curUser && r.tty == "p0"
+		}
+		if keep {
+			rows = append(rows, r)
+		}
+	}
+	if userFmt {
+		p.Printf("USER       PID %%CPU %%MEM   SZ  RSS TT STAT  TIME COMMAND\n")
+		for _, r := range rows {
+			p.Printf("%-8s %5d  0.0  %3.1f %4d %4d %-2s %-4s %5s %s\n", r.user, r.pid, r.mem, r.sz, r.rss, r.tty, r.stat, r.tm, r.cmd)
+		}
+		return 0
+	}
+	p.Printf("  PID TT STAT  TIME COMMAND\n")
+	for _, r := range rows {
+		p.Printf("%5d %-2s %-4s %5s %s\n", r.pid, r.tty, r.stat, r.tm, r.cmd)
+	}
 	return 0
 }
 

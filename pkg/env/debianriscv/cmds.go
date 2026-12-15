@@ -104,7 +104,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Debian / systemd administration commands.
 	debListeners := append([]solaris11.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 446},
-	}, PortListeners(e.webSockets())...)
+	}, PortListeners(e.webSockets(nil))...)
 	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
