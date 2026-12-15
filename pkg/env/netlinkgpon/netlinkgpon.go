@@ -50,7 +50,7 @@ var (
 	netlinkBinApplets = []string{
 		"sh", "ash", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown", "ln",
 		"echo", "pwd", "hostname", "uname", "ps", "top", "df", "du", "dd", "tar", "gzip", "gunzip",
-		"date", "sleep", "kill", "killall", "pidof", "ping", "mount", "umount", "dmesg", "free",
+		"date", "sleep", "kill", "killall", "pidof", "ping", "traceroute", "traceroute6", "mount", "umount", "dmesg", "free",
 		"grep", "egrep", "fgrep", "sed", "awk", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
 		"tee", "find", "xargs", "which", "env", "printenv", "printf", "touch", "stat", "readlink",
 		"realpath", "mktemp", "md5sum", "sha256sum", "base64", "true", "false", "test", "[",
@@ -533,9 +533,9 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		selected = allRows
 	}
 
-	useHdr := "Use%"
+	sizeHdr, useHdr := "1K-blocks", "Use%"
 	if posix {
-		useHdr = "Capacity"
+		sizeHdr, useHdr = "1024-blocks", "Capacity"
 	}
 	switch {
 	case human:
@@ -543,7 +543,7 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 	case mega:
 		p.Printf("Filesystem           1M-blocks      Used Available %s Mounted on\n", useHdr)
 	default:
-		p.Printf("Filesystem           1K-blocks      Used Available %s Mounted on\n", useHdr)
+		p.Printf("Filesystem           %s      Used Available %s Mounted on\n", sizeHdr, useHdr)
 	}
 	for i := range selected {
 		r := &selected[i]

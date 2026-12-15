@@ -966,13 +966,20 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		p.Printf("%s", p.Sh.signalList())
 		return 0
 	}
-	if strings.HasPrefix(args[0], "-") {
+	sig := "TERM"
+	if strings.HasPrefix(args[0], "-") && args[0] != "--" {
 		if (args[0] == "-s" || args[0] == "-n") && len(args) >= 2 {
+			sig = normalizeKillSig(args[1])
 			args = args[2:]
 		} else {
+			sig = normalizeKillSig(args[0][1:])
 			args = args[1:]
 		}
 	}
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	svc, _ := p.Sh.FS.Meta("session:service") // matches env.MetaService
 	status := 0
 	for _, arg := range args {
 		pid, err := strconv.Atoi(strings.TrimPrefix(arg, "%"))
@@ -983,6 +990,14 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		}
 		switch {
 		case p.Sh.Kill(pid):
+		case pid == p.Sh.PID:
+			if killSigTerminatesShell(sig, p.Sh.TTY != nil) {
+				p.Sh.Exited = true
+			}
+		case pid == p.Sh.PID-1 && svc == "ssh":
+			if killSigTerminatesDaemon(sig) {
+				p.Sh.Exited = true
+			}
 		case pid == 1 && p.Sh.FS.Superuser():
 			// init exists everywhere and ignores signals it has no handler for.
 		case pid == 1:
@@ -994,6 +1009,52 @@ func killBuiltin(_ context.Context, p *Proc) int {
 		}
 	}
 	return status
+}
+
+func normalizeKillSig(s string) string {
+	s = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "SIG")
+	switch s {
+	case "", "15":
+		return "TERM"
+	case "1":
+		return "HUP"
+	case "2":
+		return "INT"
+	case "3":
+		return "QUIT"
+	case "6":
+		return "ABRT"
+	case "9":
+		return "KILL"
+	case "11":
+		return "SEGV"
+	case "13":
+		return "PIPE"
+	case "14":
+		return "ALRM"
+	default:
+		return s
+	}
+}
+
+func killSigTerminatesDaemon(sig string) bool {
+	switch sig {
+	case "TERM", "KILL", "HUP", "INT", "QUIT", "ABRT", "ALRM", "SEGV", "PIPE", "BUS", "SYS":
+		return true
+	default:
+		return false
+	}
+}
+
+func killSigTerminatesShell(sig string, interactive bool) bool {
+	switch sig {
+	case "KILL", "HUP", "ABRT", "ALRM", "SEGV", "BUS":
+		return true
+	case "TERM", "INT", "QUIT":
+		return !interactive
+	default:
+		return false
+	}
 }
 
 // killFailed reports why kill(2) failed for pid, worded as the shell does.

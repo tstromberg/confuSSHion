@@ -447,9 +447,16 @@ func cmdLsfs(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	var useGB, useMB, useKB bool
+	var useGB, useMB, useKB, posix bool
+	var operands []string
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts || !strings.HasPrefix(arg, "-") || arg == "-" {
+			operands = append(operands, arg)
 			continue
 		}
 		for _, ch := range arg[1:] {
@@ -460,7 +467,9 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 				useMB = true
 			case 'k':
 				useKB = true
-			case 'P', 'I', 'M', 'i', 't', 'v', 's':
+			case 'P':
+				posix = true
+			case 'I', 'M', 'i', 't', 'v', 's':
 			default:
 				// Authentic IBM AIX df rejects GNU -h!
 				p.Errorf("df: Not a recognized flag: %c\n"+
@@ -469,37 +478,87 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			}
 		}
 	}
+
+	var selected []jfs2Mount
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: A file or directory in the path name does not exist.", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range aixMounts {
+				mp := aixMounts[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, aixMounts[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = aixMounts
+	}
+
+	if posix {
+		mult := 2
+		hdr := "512-blocks"
+		if useKB {
+			mult = 1
+			hdr = "1024-blocks"
+		}
+		p.Printf("Filesystem    %11s %10s %10s Capacity Mounted on\n", hdr, "Used", "Available")
+		for i := range selected {
+			mnt := &selected[i]
+			used := mnt.kbTotal - mnt.kbFree
+			p.Printf("%-13s %11d %10d %10d %7d%% %s\n",
+				mnt.dev, mnt.kbTotal*mult, used*mult, mnt.kbFree*mult, mnt.pctUsed, mnt.mount)
+		}
+		return exitCode
+	}
+
 	switch {
 	case useGB:
 		p.Printf("Filesystem    GB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for i := range aixMounts {
-			mnt := &aixMounts[i]
+		for i := range selected {
+			mnt := &selected[i]
 			p.Printf("%-13s %9s %9s %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.gbTotal, mnt.gbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	case useMB:
 		p.Printf("Filesystem    MB blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for i := range aixMounts {
-			mnt := &aixMounts[i]
+		for i := range selected {
+			mnt := &selected[i]
 			p.Printf("%-13s %9s %9s %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.mbTotal, mnt.mbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	case useKB:
 		p.Printf("Filesystem    1024-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for i := range aixMounts {
-			mnt := &aixMounts[i]
+		for i := range selected {
+			mnt := &selected[i]
 			p.Printf("%-13s %11d %9d %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.kbTotal, mnt.kbFree, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	default:
 		p.Printf("Filesystem    512-blocks      Free %%Used    Iused %%Iused Mounted on\n")
-		for i := range aixMounts {
-			mnt := &aixMounts[i]
+		for i := range selected {
+			mnt := &selected[i]
 			p.Printf("%-13s %10d %9d %4d%% %8d %5d%% %s\n",
 				mnt.dev, mnt.kbTotal*2, mnt.kbFree*2, mnt.pctUsed, mnt.iused, mnt.pctIused, mnt.mount)
 		}
 	}
-	return 0
+	return exitCode
 }
 
 func (e *Env) cmdMount(_ context.Context, p *shell.Proc) int {

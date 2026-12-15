@@ -58,7 +58,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
-	reg(unixcmd.Nproc(cpuLogicalCPUs), "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Nproc(h, cpuLogicalCPUs), "/usr/bin/nproc", "/bin/nproc")
 	reg(cmdLscpu, "/usr/bin/lscpu", "/bin/lscpu")
 	reg(cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
 	// EL6 pciutils and usbutils install lspci in /sbin and lsusb in /usr/sbin.
@@ -114,6 +114,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/sbin/fuser", "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+		"/bin/traceroute", "/usr/bin/traceroute", "/bin/traceroute6", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")

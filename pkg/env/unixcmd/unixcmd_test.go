@@ -481,3 +481,57 @@ func TestDmidecodeMultiType(t *testing.T) {
 		t.Errorf("dmidecode -s system-uuid = (%d, %q)", rc, out)
 	}
 }
+
+func TestNproc(t *testing.T) {
+	h := host(Linux)
+	h.Coreutils = "8.32"
+	legacy := host(LinuxLegacy)
+	legacy.Coreutils = "8.4"
+
+	tests := []struct {
+		name   string
+		h      *Host
+		cpus   int
+		cmd    string
+		out    string
+		errOut string
+		code   int
+	}{
+		{"bare", h, 16, "nproc", "16\n", "", 0},
+		{"all", h, 16, "nproc --all", "16\n", "", 0},
+		{"ignore eq", h, 16, "nproc --ignore=2", "14\n", "", 0},
+		{"ignore space", h, 16, "nproc --ignore 5", "11\n", "", 0},
+		{"ignore clamp", h, 16, "nproc --ignore=99", "1\n", "", 0},
+		{"omp num threads", h, 16, "OMP_NUM_THREADS=4,2 nproc", "4\n", "", 0},
+		{"omp all ignores env", h, 16, "OMP_NUM_THREADS=4 nproc --all", "16\n", "", 0},
+		{"omp thread limit", h, 16, "OMP_THREAD_LIMIT=6 nproc", "6\n", "", 0},
+		{"version", h, 16, "nproc --version", "nproc (GNU coreutils) 8.32\nCopyright (C) 2020 Free Software Foundation, Inc.\n", "", 0},
+		{"help", h, 16, "nproc --help", "Usage: nproc [OPTION]...\n", "", 0},
+		{"bad short", h, 16, "nproc -x", "", "nproc: invalid option -- 'x'\nTry 'nproc --help' for more information.\n", 1},
+		{"bad long", h, 16, "nproc --nope", "", "nproc: unrecognized option '--nope'\nTry 'nproc --help' for more information.\n", 1},
+		{"extra operand", h, 16, "nproc extra", "", "nproc: extra operand 'extra'\nTry 'nproc --help' for more information.\n", 1},
+		{"after double dash", h, 16, "nproc -- --help", "", "nproc: extra operand '--help'\nTry 'nproc --help' for more information.\n", 1},
+		{"missing ignore arg", h, 16, "nproc --ignore", "", "nproc: option '--ignore' requires an argument\nTry 'nproc --help' for more information.\n", 1},
+		{"bad ignore val", h, 16, "nproc --ignore=abc", "", "nproc: invalid number: 'abc'\n", 1},
+		{"neg ignore val", h, 16, "nproc --ignore=-1", "", "nproc: invalid number: '-1'\n", 1},
+		{"legacy quotes", legacy, 4, "nproc extra", "", "nproc: extra operand `extra'\nTry `nproc --help' for more information.\n", 1},
+		{"legacy version", legacy, 4, "nproc --version", "nproc (GNU coreutils) 8.4\nCopyright (C) 2010 Free Software Foundation, Inc.\n", "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, errOut, code := run(t, Nproc(tt.h, tt.cpus), "nproc", tt.cmd, false)
+			if code != tt.code {
+				t.Errorf("%s rc = %d, want %d (out=%q err=%q)", tt.cmd, code, tt.code, out, errOut)
+			}
+			if tt.out != "" && !strings.HasPrefix(out, tt.out) {
+				t.Errorf("%s out = %q, want prefix %q", tt.cmd, out, tt.out)
+			}
+			if tt.out == "" && out != "" {
+				t.Errorf("%s out = %q, want empty", tt.cmd, out)
+			}
+			if errOut != tt.errOut {
+				t.Errorf("%s err = %q, want %q", tt.cmd, errOut, tt.errOut)
+			}
+		})
+	}
+}

@@ -42,6 +42,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/etc/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	// Core SVR5 identity & hardware inspection.
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
@@ -567,23 +568,110 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-k") || slices.Contains(p.Args[1:], "-h") || path.Base(p.Args[0]) == "df" && slices.Contains(p.Args[1:], "-v") {
+	var kilo, posix, verbose bool
+	var operands []string
+	endOpts := false
+	for _, arg := range p.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'k', 'h':
+					kilo = true
+				case 'P':
+					posix = true
+				case 'v':
+					verbose = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+
+	type uwMount struct {
+		dev, mount              string
+		kbTotal, kbUsed, kbFree int64
+		pct                     int
+		blocks512, files        int64
+	}
+	allMounts := []uwMount{
+		{"/dev/root", "/", 8388608, 3124480, 5264128, 37, 10528256, 912440},
+		{"/dev/stand", "/stand", 65536, 18420, 47116, 28, 94232, 1980},
+		{"/dev/dsk/c0b0t0d0s3", "/var", 8388608, 2418920, 5969688, 29, 11939376, 984120},
+		{"/dev/dsk/c0b0t0d0s4", "/home", 16673952, 6814210, 9859742, 41, 19719484, 1842210},
+		{"/proc", "/proc", 0, 0, 0, 0, 0, 2014},
+		{"/tmp", "/tmp", 262144, 412, 261732, 1, 523464, 64120},
+	}
+
+	var selected []uwMount
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("UX:df: ERROR: Cannot stat %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range allMounts {
+				mp := allMounts[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, allMounts[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = allMounts
+	}
+
+	if posix {
+		mult := int64(2)
+		unitHdr := "512-blocks"
+		if kilo {
+			mult = 1
+			unitHdr = "1024-blocks"
+		}
+		p.Printf("Filesystem          %11s %8s %9s Capacity  Mounted on\n", unitHdr, "Used", "Available")
+		for _, m := range selected {
+			if len(operands) == 0 && m.mount == "/proc" {
+				continue
+			}
+			p.Printf("%-19s %11d %8d %9d %7d%%  %s\n", m.dev, m.kbTotal*mult, m.kbUsed*mult, m.kbFree*mult, m.pct, m.mount)
+		}
+		return exitCode
+	}
+
+	if kilo || (path.Base(p.Args[0]) == "df" && verbose) {
 		p.Printf("Filesystem            kbytes    used   avail capacity  Mounted on\n")
-		p.Printf("/dev/root            8388608 3124480 5264128    37%%    /\n")
-		p.Printf("/dev/stand             65536   18420   47116    28%%    /stand\n")
-		p.Printf("/dev/dsk/c0b0t0d0s3  8388608 2418920 5969688    29%%    /var\n")
-		p.Printf("/dev/dsk/c0b0t0d0s4 16673952 6814210 9859742    41%%    /home\n")
-		p.Printf("/tmp                  262144     412  261732     1%%    /tmp\n")
-		return 0
+		for _, m := range selected {
+			if len(operands) == 0 && m.mount == "/proc" {
+				continue
+			}
+			p.Printf("%-19s %8d %7d %7d %5d%%    %s\n", m.dev, m.kbTotal, m.kbUsed, m.kbFree, m.pct, m.mount)
+		}
+		return exitCode
 	}
 	// Classic SVR5 df prints 512-byte blocks and free inodes.
-	p.Printf("/                  (/dev/root         ): 10528256 blocks   912440 files\n")
-	p.Printf("/stand             (/dev/stand        ):    94232 blocks     1980 files\n")
-	p.Printf("/var               (/dev/dsk/c0b0t0d0s3): 11939376 blocks   984120 files\n")
-	p.Printf("/home              (/dev/dsk/c0b0t0d0s4): 19719484 blocks  1842210 files\n")
-	p.Printf("/proc              (/proc             ):        0 blocks     2014 files\n")
-	p.Printf("/tmp               (/tmp              ):   523464 blocks    64120 files\n")
-	return 0
+	for _, m := range selected {
+		p.Printf("%-18s (%-17s): %8d blocks %8d files\n", m.mount, m.dev, m.blocks512, m.files)
+	}
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

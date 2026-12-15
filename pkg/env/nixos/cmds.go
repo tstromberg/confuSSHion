@@ -83,7 +83,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(unixcmd.Uname(host), "uname")
 	regSw(unixcmd.Hostname(host), "hostname")
 	regSw(unixcmd.Arch(host), "arch")
-	regSw(unixcmd.Nproc(cpuThreads), "nproc")
+	regSw(unixcmd.Nproc(host, cpuThreads), "nproc")
 	regSw(unixcmd.Uptime(host), "uptime")
 	regSw(unixcmd.W(host), "w")
 	regSw(unixcmd.Who(host), "who")
@@ -192,6 +192,7 @@ func (e *Env) registerNetAndStorageCommands(
 	regSw(solaris11.NewLsofCommand(listeners), "lsof")
 	regSw(solaris11.NewFuserCommand(listeners), "fuser")
 	regWrap(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
+	regSw(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "traceroute", "traceroute6")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},

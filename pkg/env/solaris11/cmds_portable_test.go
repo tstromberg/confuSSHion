@@ -227,6 +227,52 @@ func TestPingStyles(t *testing.T) {
 	}
 }
 
+func TestTracerouteCommandStyles(t *testing.T) {
+	sh, _, _ := newPortableTestShell(t)
+	for _, tc := range []struct {
+		style      string
+		args       []string
+		wantCode   int
+		wantStdout string
+		wantStderr string
+	}{
+		{"linux", nil, 2, "", "Usage:"},
+		{"bsd", nil, 1, "", "usage: traceroute"},
+		{"solaris", nil, 1, "", "Usage: traceroute"},
+		{"busybox", nil, 1, "", "Usage: traceroute"},
+		{"linux", []string{"-V"}, 0, "Modern traceroute for Linux", ""},
+		{"linux", []string{"127.0.0.1"}, 0, "1  localhost (127.0.0.1)", ""},
+		{"linux", []string{"-n", "-m", "3", "8.8.8.8"}, 0, "1  10.0.0.1  0.412 ms", ""},
+		{"linux", []string{"-n", "-m", "3", "8.8.8.8"}, 0, " 3  * * *\n", ""},
+		{"linux", []string{"nc", "198.51.100.1", "4545"}, 2, "", "Extra arg `4545'"},
+		{"linux", []string{"nc", "198.51.100.1"}, 2, "", "Cannot handle `packetlen'"},
+		{"linux", []string{"nonexistent"}, 2, "", "nonexistent: Name or service not known"},
+		{"busybox", []string{"nonexistent"}, 1, "", "traceroute: bad address 'nonexistent'"},
+		{"bsd", []string{"nonexistent"}, 1, "", "traceroute: unknown host nonexistent"},
+		{"solaris", []string{"nonexistent"}, 1, "", "traceroute: unknown host nonexistent"},
+		{"bsd", []string{"-n", "10.0.0.1"}, 0, "64 hops max, 52 byte packets", ""},
+	} {
+		cmd := NewTracerouteCommand("10.0.0.5", "10.0.0.1", tc.style)
+		var outBuf, errBuf bytes.Buffer
+		p := &shell.Proc{
+			Sh:     sh,
+			Args:   append([]string{"traceroute"}, tc.args...),
+			Stdout: &outBuf,
+			Stderr: &errBuf,
+		}
+		code := cmd(t.Context(), p)
+		if code != tc.wantCode {
+			t.Errorf("traceroute(%s %v) code=%d, want %d (out=%q err=%q)", tc.style, tc.args, code, tc.wantCode, outBuf.String(), errBuf.String())
+		}
+		if tc.wantStdout != "" && !strings.Contains(outBuf.String(), tc.wantStdout) {
+			t.Errorf("traceroute(%s %v) stdout=%q, want substring %q", tc.style, tc.args, outBuf.String(), tc.wantStdout)
+		}
+		if tc.wantStderr != "" && !strings.Contains(errBuf.String(), tc.wantStderr) {
+			t.Errorf("traceroute(%s %v) stderr=%q, want substring %q", tc.style, tc.args, errBuf.String(), tc.wantStderr)
+		}
+	}
+}
+
 // TestGetentHostsResolve checks getent's hosts databases against glibc's
 // getent on Fedora 44, for names /etc/hosts has and names only DNS knows.
 func TestGetentHostsResolve(t *testing.T) {

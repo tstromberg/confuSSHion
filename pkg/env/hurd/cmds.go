@@ -56,7 +56,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
-	reg(unixcmd.Nproc(cpuCores), "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
 	reg(cmdVmstat, "/usr/bin/vmstat", "/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
@@ -549,17 +549,15 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-h") {
-		p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
-		p.Printf("/dev/wd0s1       16G  3.4G   12G  23%% /\n")
-		p.Printf("none            512M  1.2M  511M   1%% /tmp\n")
-		return 0
+func hurdMounts() []debianriscv.MountInfo {
+	return []debianriscv.MountInfo{
+		{Device: "/dev/wd0s1", Mountpoint: "/", FSType: "ext2fs", Options: "writable,no-inherit-dir-group,store-type=typed", SizeKB: 16448212, UsedKB: 3564120, AvailKB: 12041920},
+		{Device: "none", Mountpoint: "/tmp", FSType: "tmpfs", Options: "rw,mode=1777,size=512M", SizeKB: 524288, UsedKB: 1228, AvailKB: 523060},
 	}
-	p.Printf("Filesystem     1K-blocks    Used Available Use%% Mounted on\n")
-	p.Printf("/dev/wd0s1      16448212 3564120  12041920  23%% /\n")
-	p.Printf("none              524288    1228    523060   1%% /tmp\n")
-	return 0
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunDf(p, hurdMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

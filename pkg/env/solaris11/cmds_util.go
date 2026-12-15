@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -256,10 +257,14 @@ func cmdReadlink(_ context.Context, proc *shell.Proc) int {
 type ProcessInfo struct {
 	Cmd  string
 	Args string
+	User string
 	PID  int
+	PPID int
 }
 
 type pgrepOpts struct {
+	signal     string
+	users      []string
 	fullMatch  bool
 	exact      bool
 	listName   bool
@@ -267,7 +272,7 @@ type pgrepOpts struct {
 }
 
 func parsePgrepArgs(args []string, exactDefault bool) (opts pgrepOpts, patterns []string) {
-	opts = pgrepOpts{exact: exactDefault}
+	opts = pgrepOpts{exact: exactDefault, signal: "TERM"}
 	endOpts := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -280,11 +285,23 @@ func parsePgrepArgs(args []string, exactDefault bool) (opts pgrepOpts, patterns 
 			continue
 		}
 		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			if exactDefault && arg == "-s" && i+1 < len(args) {
+				i++
+				opts.signal = normalizeSignal(args[i])
+				continue
+			}
+			if (arg == "-u" || arg == "-U") && i+1 < len(args) {
+				i++
+				opts.users = append(opts.users, strings.Split(args[i], ",")...)
+				continue
+			}
 			if isPgrepValOpt(arg) && i+1 < len(args) {
 				i++
 				continue
 			}
-			if !isSignalFlag(arg[1:]) {
+			if isSignalFlag(arg[1:]) {
+				opts.signal = normalizeSignal(arg[1:])
+			} else {
 				parsePgrepShortCluster(arg[1:], &opts)
 			}
 			continue
@@ -295,6 +312,10 @@ func parsePgrepArgs(args []string, exactDefault bool) (opts pgrepOpts, patterns 
 }
 
 func parsePgrepLongOpt(arg string, args []string, idx int, opts *pgrepOpts) int {
+	if val, ok := strings.CutPrefix(arg, "--signal="); ok {
+		opts.signal = normalizeSignal(val)
+		return idx
+	}
 	switch arg {
 	case "--full":
 		opts.fullMatch = true
@@ -304,7 +325,17 @@ func parsePgrepLongOpt(arg string, args []string, idx int, opts *pgrepOpts) int 
 		opts.listName = true
 	case "--ignore-case":
 		opts.ignoreCase = true
-	case "--signal", "--uid", "--euid", "--parent":
+	case "--signal":
+		if idx+1 < len(args) {
+			opts.signal = normalizeSignal(args[idx+1])
+			return idx + 1
+		}
+	case "--uid", "--euid":
+		if idx+1 < len(args) {
+			opts.users = append(opts.users, strings.Split(args[idx+1], ",")...)
+			return idx + 1
+		}
+	case "--parent":
 		if idx+1 < len(args) {
 			return idx + 1
 		}
@@ -336,7 +367,13 @@ func NewPgrepCommand(procs unixcmd.Procs) shell.Command {
 		rows := procs(p)
 		infos := make([]ProcessInfo, len(rows))
 		for i := range rows {
-			infos[i] = ProcessInfo{PID: rows[i].PID, Cmd: rows[i].Cmd, Args: rows[i].Args}
+			infos[i] = ProcessInfo{
+				PID:  rows[i].PID,
+				PPID: rows[i].PPID,
+				User: rows[i].User,
+				Cmd:  rows[i].Cmd,
+				Args: rows[i].Args,
+			}
 		}
 		return RunPgrepPkill(p, infos)
 	}
@@ -367,17 +404,26 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 		return 2
 	}
 
+	sess := newPgrepSession(proc, procs, isKill, opts.signal)
+
 	matched := false
+	killSession := false
 	seenPID := map[int]bool{proc.PID: true} // pgrep never matches itself
 	for _, vp := range shell.ListProcs(proc.Sh.FS) {
 		seenPID[vp.PID] = true
+		if len(opts.users) > 0 && vp.User != "" && !slices.Contains(opts.users, vp.User) {
+			continue
+		}
 		if matchPgrepTarget(vp.Cmd, vp.Args, patterns, res, opts) {
 			matched = true
 			emitPgrepMatch(proc, vp.PID, vp.Args, isKill, opts.listName, false)
 		}
 	}
-	if isKill && matched {
+	if sess.fatalDaemon && matched {
 		shell.KillProcs(proc.Sh.FS, func(vp shell.VirtualProc) bool {
+			if len(opts.users) > 0 && vp.User != "" && !slices.Contains(opts.users, vp.User) {
+				return false
+			}
 			return matchPgrepTarget(vp.Cmd, vp.Args, patterns, res, opts)
 		})
 	}
@@ -386,9 +432,12 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 			continue
 		}
 		seenPID[job.PID] = true
+		if len(opts.users) > 0 && !slices.Contains(opts.users, proc.Sh.FS.User) {
+			continue
+		}
 		if matchPgrepTarget(path.Base(job.Cmd), job.Cmd, patterns, res, opts) {
 			matched = true
-			emitPgrepMatch(proc, job.PID, job.Cmd, isKill, opts.listName, true)
+			emitPgrepMatch(proc, job.PID, job.Cmd, isKill, opts.listName, sess.fatalDaemon)
 		}
 	}
 	for i := range procs {
@@ -396,15 +445,152 @@ func RunPgrepPkill(proc *shell.Proc, procs []ProcessInfo) int {
 		if seenPID[pr.PID] {
 			continue
 		}
+		if len(opts.users) > 0 && pr.User != "" && !slices.Contains(opts.users, pr.User) {
+			continue
+		}
 		if matchPgrepTarget(pr.Cmd, pr.Args, patterns, res, opts) {
 			matched = true
 			emitPgrepMatch(proc, pr.PID, pr.Cmd, isKill, opts.listName, false)
+			if isKill && sess.killsSession(proc, pr) {
+				killSession = true
+			}
 		}
+	}
+	if killSession {
+		proc.Sh.Exited = true
 	}
 	if matched {
 		return 0
 	}
 	return 1
+}
+
+type pgrepSession struct {
+	ancestors     map[int]bool
+	hasSessionSSH bool
+	isTelnet      bool
+	fatalDaemon   bool
+	fatalShell    bool
+}
+
+func newPgrepSession(proc *shell.Proc, procs []ProcessInfo, isKill bool, sig string) pgrepSession {
+	ancestors, hasSessionSSH := findSessionAncestors(proc, procs)
+	svc, _ := proc.Sh.FS.Meta(env.MetaService)
+	return pgrepSession{
+		ancestors:     ancestors,
+		hasSessionSSH: hasSessionSSH,
+		isTelnet:      svc == "telnet",
+		fatalDaemon:   isKill && signalKillsDaemon(sig),
+		fatalShell:    isKill && signalKillsShell(sig, proc.Sh.TTY != nil),
+	}
+}
+
+// findSessionAncestors returns the PIDs of ancestor processes belonging to the
+// current login session (such as the per-connection sshd / sshd-session child
+// and its [priv] monitor), excluding PID 1 and top-level listener daemons
+// (PPID <= 1). It also reports whether any session SSH daemon row is present.
+func findSessionAncestors(proc *shell.Proc, procs []ProcessInfo) (ancestors map[int]bool, hasSessionSSH bool) {
+	ancestors = make(map[int]bool)
+	byPID := make(map[int]*ProcessInfo, len(procs))
+	for i := range procs {
+		byPID[procs[i].PID] = &procs[i]
+	}
+	if shRow := byPID[proc.Sh.PID]; shRow != nil {
+		cur := shRow.PPID
+		for range 8 {
+			if cur <= 1 || ancestors[cur] {
+				break
+			}
+			parent := byPID[cur]
+			if parent == nil || parent.PPID <= 1 {
+				break
+			}
+			ancestors[cur] = true
+			if isSSHDaemonCmd(parent.Cmd) {
+				hasSessionSSH = true
+			}
+			cur = parent.PPID
+		}
+	}
+	// Some personas emit a session sshd at PID Sh.PID-1 without wiring PPID on the shell row.
+	if sess := byPID[proc.Sh.PID-1]; sess != nil && sess.PPID > 1 && isSSHDaemonCmd(sess.Cmd) {
+		ancestors[sess.PID] = true
+		hasSessionSSH = true
+	}
+	return ancestors, hasSessionSSH
+}
+
+func isSSHDaemonCmd(cmd string) bool {
+	base := path.Base(cmd)
+	return base == "sshd" || base == "sshd-session" || base == "dropbear"
+}
+
+func (s pgrepSession) killsSession(proc *shell.Proc, pr *ProcessInfo) bool {
+	canSignal := proc.Sh.FS.Superuser() || pr.User == "" || pr.User == proc.Sh.FS.User
+	if pr.PID == proc.Sh.PID {
+		return canSignal && s.fatalShell
+	}
+	if s.ancestors[pr.PID] {
+		return canSignal && s.fatalDaemon
+	}
+	// Fallback for personas whose procList only lists the listener sshd/dropbear
+	// (pre-9.8 OpenSSH shares the same "sshd" comm for both listener and session):
+	// killing sshd in an SSH session also terminates the caller's own session child.
+	if !s.hasSessionSSH && !s.isTelnet && s.fatalDaemon {
+		base := path.Base(pr.Cmd)
+		return base == "sshd" || base == "dropbear"
+	}
+	return false
+}
+
+func normalizeSignal(s string) string {
+	s = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(s)), "SIG")
+	switch s {
+	case "":
+		return "TERM"
+	case "0":
+		return "0"
+	case "1":
+		return "HUP"
+	case "2":
+		return "INT"
+	case "3":
+		return "QUIT"
+	case "6":
+		return "ABRT"
+	case "9":
+		return "KILL"
+	case "11":
+		return "SEGV"
+	case "13":
+		return "PIPE"
+	case "14":
+		return "ALRM"
+	case "15":
+		return "TERM"
+	default:
+		return s
+	}
+}
+
+func signalKillsDaemon(sig string) bool {
+	switch normalizeSignal(sig) {
+	case "TERM", "KILL", "HUP", "INT", "QUIT", "ABRT", "ALRM", "SEGV", "PIPE", "BUS", "SYS":
+		return true
+	default:
+		return false
+	}
+}
+
+func signalKillsShell(sig string, interactive bool) bool {
+	switch normalizeSignal(sig) {
+	case "KILL", "HUP", "ABRT", "ALRM", "SEGV", "BUS":
+		return true
+	case "TERM", "INT", "QUIT":
+		return !interactive
+	default:
+		return false
+	}
 }
 
 func runPidof(proc *shell.Proc, procs []ProcessInfo) int {
@@ -566,7 +752,7 @@ func isSignalFlag(s string) bool {
 		return true
 	}
 	switch strings.ToUpper(strings.TrimPrefix(strings.ToUpper(s), "SIG")) {
-	case "HUP", "INT", "QUIT", "KILL", "USR1", "USR2", "TERM", "CONT", "STOP", "ALRM":
+	case "HUP", "INT", "QUIT", "ABRT", "KILL", "SEGV", "PIPE", "ALRM", "TERM", "USR1", "USR2", "CONT", "STOP", "TSTP", "BUS":
 		return true
 	default:
 		return false
@@ -781,6 +967,8 @@ func (e *Env) cmdPgrepPkill(_ context.Context, proc *shell.Proc) int {
 	for i := range e.Processes {
 		procs[i] = ProcessInfo{
 			PID:  e.Processes[i].PID,
+			PPID: e.Processes[i].PPID,
+			User: e.Processes[i].User,
 			Cmd:  e.Processes[i].Cmd,
 			Args: e.Processes[i].Args,
 		}

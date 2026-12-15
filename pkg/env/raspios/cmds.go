@@ -101,7 +101,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(cmdHostid, "/usr/bin/hostid", "/bin/hostid")
-	reg(unixcmd.Nproc(cpuCores), "/usr/bin/nproc", "/bin/nproc")
+	reg(unixcmd.Nproc(h, cpuCores), "/usr/bin/nproc", "/bin/nproc")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu", "/bin/lscpu")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
@@ -158,6 +158,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat", "/bin/netstat")
@@ -459,19 +461,16 @@ func cmdSwapon(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func cmdDf(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "-h") {
-		p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
-		p.Printf("/dev/mmcblk0p2   58G   14G   42G  25%% /\n")
-		p.Printf("/dev/mmcblk0p1  510M   74M  437M  15%% /boot/firmware\n")
-		p.Printf("tmpfs           807M  1.8M  805M   1%% /run\n")
-		return 0
+func raspiosMounts() []debianriscv.MountInfo {
+	return []debianriscv.MountInfo{
+		{Device: "/dev/mmcblk0p2", Mountpoint: "/", FSType: "ext4", Options: "rw,noatime", SizeKB: 60712448, UsedKB: 14417920, AvailKB: 43202560},
+		{Device: "/dev/mmcblk0p1", Mountpoint: "/boot/firmware", FSType: "vfat", Options: "rw,relatime", SizeKB: 522230, UsedKB: 75420, AvailKB: 446810},
+		{Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs", Options: "rw,nosuid,nodev,noexec,relatime", SizeKB: 825688, UsedKB: 1840, AvailKB: 823848},
 	}
-	p.Printf("Filesystem     1K-blocks     Used Available Use%% Mounted on\n")
-	p.Printf("/dev/mmcblk0p2  60712448 14417920  43202560  25%% /\n")
-	p.Printf("/dev/mmcblk0p1    522230    75420    446810  15%% /boot/firmware\n")
-	p.Printf("tmpfs             825688     1840    823848   1%% /run\n")
-	return 0
+}
+
+func cmdDf(_ context.Context, p *shell.Proc) int {
+	return debianriscv.RunDf(p, raspiosMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

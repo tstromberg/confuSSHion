@@ -43,6 +43,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdBSDChecksum, "/usr/bin/md5", "/usr/bin/sha1", "/usr/bin/sha256", "/usr/bin/sha512")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(cmdWhich, "/usr/bin/which", "/bin/which")

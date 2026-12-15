@@ -145,6 +145,12 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	reg(Passwd(cfg), "/bin/passwd", "/usr/bin/passwd")
 	reg(unixcmd.Power, "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 	reg(Ping(cfg), "/bin/ping", "/usr/bin/ping")
+	if slices.Contains(cfg.Applets, "traceroute") {
+		reg(Traceroute(cfg), "/bin/traceroute", "/usr/bin/traceroute")
+	}
+	if slices.Contains(cfg.Applets, "traceroute6") {
+		reg(Traceroute(cfg), "/bin/traceroute6", "/usr/bin/traceroute6")
+	}
 
 	wgetUA := cfg.WgetUA
 	if wgetUA == "" {
@@ -582,7 +588,7 @@ func PgrepPkill(cfg *Config) shell.Command {
 		rows := procRows(cfg, p)
 		procs := make([]solaris11.ProcessInfo, len(rows))
 		for i, r := range rows {
-			procs[i] = solaris11.ProcessInfo{PID: r.PID, Cmd: r.Cmd, Args: r.Args}
+			procs[i] = solaris11.ProcessInfo{PID: r.PID, PPID: r.PPID, User: r.User, Cmd: r.Cmd, Args: r.Args}
 		}
 		return solaris11.RunPgrepPkill(p, procs)
 	}
@@ -841,6 +847,39 @@ func Ping(cfg *Config) shell.Command {
 		}
 		if !hasTarget {
 			p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: ping [OPTIONS] HOST", cfg.Version, cfg.BuildDate)
+			return 1
+		}
+		return base(ctx, p)
+	}
+}
+
+// Traceroute returns BusyBox traceroute(8) with a usage banner matching
+// cfg.Version and cfg.BuildDate, delegating to solaris11.NewTracerouteCommand.
+func Traceroute(cfg *Config) shell.Command {
+	base := solaris11.NewTracerouteCommand(cfg.IPv4, cfg.Gateway, "busybox")
+	return func(ctx context.Context, p *shell.Proc) int {
+		pos := 0
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case (arg == "-f" || arg == "-m" || arg == "-q" || arg == "-p" ||
+				arg == "-t" || arg == "-w" || arg == "-s" || arg == "-i") && i+1 < len(p.Args):
+				i++
+			case strings.HasPrefix(arg, "-"):
+			default:
+				pos++
+			}
+		}
+		if pos == 0 || pos > 2 {
+			prog := path.Base(p.Args[0])
+			if prog == "" || prog == "." || prog == "/" {
+				prog = "traceroute"
+			}
+			p.Errorf(
+				"BusyBox v%s (%s) multi-call binary.\n\n"+
+					"Usage: %s [-FIlnrv] [-f 1ST_TTL] [-m MAXTTL] [-q PROBES] [-p PORT] "+
+					"[-t TOS] [-w WAIT_SEC] [-s SRC_IP] [-i IFACE] HOST [BYTES]",
+				cfg.Version, cfg.BuildDate, prog)
 			return 1
 		}
 		return base(ctx, p)

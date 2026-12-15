@@ -39,6 +39,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/sbin/ping", "/etc/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdHostname, "/usr/bin/hostname")

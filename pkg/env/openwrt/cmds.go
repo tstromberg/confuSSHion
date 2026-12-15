@@ -24,7 +24,7 @@ var openwrtApplets = []string{
 	"ls", "lsmod", "md5sum", "mkdir", "mkfifo", "mknod", "mktemp", "mount", "mv", "nc", "netstat", "nice",
 	"nohup", "nslookup", "passwd", "pgrep", "pidof", "ping", "pkill", "poweroff", "printf", "ps", "pwd",
 	"readlink", "reboot", "rm", "rmdir", "route", "sed", "seq", "sh", "sha256sum", "sleep", "sort", "strings",
-	"sync", "sysctl", "tail", "tar", "tee", "telnet", "test", "tftp", "time", "top", "touch", "tr", "true",
+	"sync", "sysctl", "tail", "tar", "tee", "telnet", "test", "tftp", "time", "top", "touch", "tr", "traceroute", "traceroute6", "true",
 	"umount", "uname", "uniq", "uptime", "vi", "wc", "wget", "which", "whoami", "xargs", "yes", "zcat",
 }
 
@@ -193,16 +193,25 @@ func openwrtDfRows() []openwrtDfRow {
 }
 
 func cmdDf(_ context.Context, proc *shell.Proc) int {
-	var human, showType bool
+	var human, showType, posix bool
 	var operands []string
+	endOpts := false
 	for _, arg := range proc.Args[1:] {
-		if len(arg) > 1 && arg[0] == '-' {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
 			for ci := 1; ci < len(arg); ci++ {
 				switch arg[ci] {
 				case 'h':
 					human = true
+				case 'k':
+					human = false
 				case 'T':
 					showType = true
+				case 'P':
+					posix = true
 				default:
 				}
 			}
@@ -243,15 +252,19 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 		selected = allRows
 	}
 
+	sizeHdr, useHdr := "1K-blocks", "Use%"
+	if posix {
+		sizeHdr, useHdr = "1024-blocks", "Capacity"
+	}
 	switch {
 	case showType && human:
-		proc.Printf("%-20s %-10s %9s %9s %9s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-20s %-10s %9s %9s %9s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Available", useHdr, "Mounted on")
 	case showType:
-		proc.Printf("%-20s %-10s %10s %9s %9s %4s %s\n", "Filesystem", "Type", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-20s %-10s %10s %9s %9s %4s %s\n", "Filesystem", "Type", sizeHdr, "Used", "Available", useHdr, "Mounted on")
 	case human:
-		proc.Printf("%-20s %9s %9s %9s %4s %s\n", "Filesystem", "Size", "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-20s %9s %9s %9s %4s %s\n", "Filesystem", "Size", "Used", "Available", useHdr, "Mounted on")
 	default:
-		proc.Printf("%-20s %10s %9s %9s %4s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-20s %10s %9s %9s %4s %s\n", "Filesystem", sizeHdr, "Used", "Available", useHdr, "Mounted on")
 	}
 	for i := range selected {
 		row := &selected[i]

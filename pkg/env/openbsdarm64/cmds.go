@@ -78,6 +78,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	reg(cmdUserinfo, "/usr/sbin/userinfo")
 	reg(cmdConfig, "/usr/sbin/config")
 	reg(cmdNslookup, "/usr/bin/nslookup")

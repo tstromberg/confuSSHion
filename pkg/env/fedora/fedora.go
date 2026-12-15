@@ -412,7 +412,7 @@ VARIANT_ID=server
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot",
 		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
-		"ss", "netstat", "ping", "ping6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}

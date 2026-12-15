@@ -59,7 +59,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(h), "/usr/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname")
-	reg(unixcmd.Nproc(cpuThreads), "/usr/bin/nproc")
+	reg(unixcmd.Nproc(h, cpuThreads), "/usr/bin/nproc")
 	reg(unixcmd.Lscpu(lscpuLines), "/usr/bin/lscpu")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{
@@ -163,6 +163,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "/usr/bin/traceroute", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
@@ -413,16 +414,43 @@ Bus 008 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	human, showType := false, false
+	human, showType, posix := false, false, false
+	var targets []string
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "h") {
-				human = true
-			}
-			if strings.Contains(arg, "T") {
-				showType = true
-			}
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
 		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--human-readable":
+				human = true
+			case "--print-type":
+				showType = true
+			case "--portability":
+				posix = true
+			default:
+			}
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+				case 'T':
+					showType = true
+				case 'k':
+					human = false
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		targets = append(targets, arg)
 	}
 	type row struct {
 		fs, typ, kb, usedKB, availKB, hSize, hUsed, hAvail, pct, mnt string
@@ -438,29 +466,66 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		{"evo/vllm", "zfs", "354325632", "38623872", "315701760", "338G", "37G", "302G", "11%", "/data/vllm"},
 		{"tank/pgdata", "zfs", "7486832640", "6354370560", "1132462080", "7.2T", "6.1T", "1.1T", "85%", "/var/lib/postgres/data"},
 	}
+
+	var selected []row
+	exitCode := 0
+	if len(targets) > 0 {
+		for _, tgt := range targets {
+			absPath := p.Abs(tgt)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", tgt)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range rows {
+				mp := rows[idx].mnt
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, rows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = rows
+	}
+
+	sizeHdr, useHdr := "1K-blocks", "Use%"
+	if posix {
+		sizeHdr, useHdr = "1024-blocks", "Capacity"
+	}
 	switch {
 	case human && showType:
-		p.Printf("Filesystem      Type      Size  Used Avail Use%% Mounted on\n")
-		for _, r := range rows {
+		p.Printf("Filesystem      Type      Size  Used Avail %s Mounted on\n", useHdr)
+		for _, r := range selected {
 			p.Printf("%-15s %-9s %4s %5s %5s %4s %s\n", r.fs, r.typ, r.hSize, r.hUsed, r.hAvail, r.pct, r.mnt)
 		}
 	case human:
-		p.Printf("Filesystem      Size  Used Avail Use%% Mounted on\n")
-		for _, r := range rows {
+		p.Printf("Filesystem      Size  Used Avail %s Mounted on\n", useHdr)
+		for _, r := range selected {
 			p.Printf("%-15s %4s %5s %5s %4s %s\n", r.fs, r.hSize, r.hUsed, r.hAvail, r.pct, r.mnt)
 		}
 	case showType:
-		p.Printf("Filesystem     Type       1K-blocks       Used  Available Use%% Mounted on\n")
-		for _, r := range rows {
+		p.Printf("Filesystem     Type       %s       Used  Available %s Mounted on\n", sizeHdr, useHdr)
+		for _, r := range selected {
 			p.Printf("%-14s %-8s %11s %10s %10s %4s %s\n", r.fs, r.typ, r.kb, r.usedKB, r.availKB, r.pct, r.mnt)
 		}
 	default:
-		p.Printf("Filesystem       1K-blocks       Used  Available Use%% Mounted on\n")
-		for _, r := range rows {
+		p.Printf("Filesystem       %s       Used  Available %s Mounted on\n", sizeHdr, useHdr)
+		for _, r := range selected {
 			p.Printf("%-15s %10s %10s %10s %4s %s\n", r.fs, r.kb, r.usedKB, r.availKB, r.pct, r.mnt)
 		}
 	}
-	return 0
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

@@ -189,18 +189,75 @@ var dfRows = []dfRow{
 
 // cmdDf is BusyBox df(1) over the pod's mounts.
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	human := false
+	human, posix := false, false
+	var operands []string
+	endOpts := false
 	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && strings.Contains(a, "h") {
-			human = true
+		if !endOpts && a == "--" {
+			endOpts = true
+			continue
 		}
+		if !endOpts && len(a) > 1 && a[0] == '-' {
+			for ci := 1; ci < len(a); ci++ {
+				switch a[ci] {
+				case 'h':
+					human = true
+				case 'k':
+					human = false
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, a)
+	}
+
+	var selected []dfRow
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range dfRows {
+				mp := dfRows[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, dfRows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = dfRows
+	}
+
+	useHdr := "Use%"
+	sizeHdr := "1K-blocks"
+	if posix {
+		useHdr = "Capacity"
+		sizeHdr = "1024-blocks"
 	}
 	if human {
-		p.Printf("Filesystem                Size      Used Available Use%% Mounted on\n")
+		p.Printf("Filesystem                Size      Used Available %s Mounted on\n", useHdr)
 	} else {
-		p.Printf("Filesystem           1K-blocks      Used Available Use%% Mounted on\n")
+		p.Printf("Filesystem           %s      Used Available %s Mounted on\n", sizeHdr, useHdr)
 	}
-	for _, r := range dfRows {
+	for _, r := range selected {
 		pct := 0
 		if r.used+r.avl > 0 {
 			pct = int((r.used*100 + r.used + r.avl - 1) / (r.used + r.avl))
@@ -211,7 +268,7 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			p.Printf("%-20s %9d %9d %9d %3d%% %s\n", r.fs, r.total, r.used, r.avl, pct, r.mount)
 		}
 	}
-	return 0
+	return exitCode
 }
 
 // humanKB formats KiB as BusyBox's make_human_readable_str does.

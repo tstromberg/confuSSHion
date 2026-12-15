@@ -413,7 +413,7 @@ func (h *Holodeck) handlePersona(
 			_, _, hasPTY := session.Pty()
 			motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 			if motd != "" {
-				_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+				writeLoginBanner(session, motd, hasPTY)
 			}
 			h.recordEvent(ctx, sess, "login", "", motd, 0)
 			status = runner.RunInteractive(ctx, fsys, home, session, onStart, onCmd, fallback)
@@ -502,7 +502,7 @@ func (h *Holodeck) handlePersona(
 		sh.SetLoginShell()
 		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 		if motd != "" {
-			_, _ = io.WriteString(session, motd) //nolint:errcheck // best-effort motd
+			writeLoginBanner(session, motd, hasPTY)
 		}
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
 		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
@@ -623,6 +623,16 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 // exists on the persona (falling back to /tmp otherwise), so commands like
 // `cd ~ && mkdir .ssh` succeed instead of hitting `/root: Permission denied`.
 var lastLoginMu sync.Mutex
+
+// writeLoginBanner writes motd to an SSH session, translating bare LF to CRLF
+// on interactive PTYs because the banner is sent before term.Terminal wraps the
+// session and SSH clients put the local terminal in raw mode (ONLCR=1).
+func writeLoginBanner(w io.Writer, motd string, hasPTY bool) {
+	if hasPTY {
+		motd = strings.ReplaceAll(strings.ReplaceAll(motd, "\r\n", "\n"), "\n", "\r\n")
+	}
+	_, _ = io.WriteString(w, motd) //nolint:errcheck // best-effort motd
+}
 
 func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY bool, remoteIP string) string {
 	if curEnv == nil || !hasPTY {

@@ -134,7 +134,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"chpasswd", "useradd", "usermod", "userdel", "groupadd", "groupdel", "gpasswd",
 		"nvidia-smi", "sensors", "zpool", "zfs", "psql", "python3", "python", "perl",
 		"gcc", "clang", "go", "rustc", "git", "curl", "wget", "scp", "ssh", "sshd", "nc", "telnet",
-		"ip", "ss", "netstat", "ifconfig", "ping", "ping6", "lsof", "fuser",
+		"ip", "ss", "netstat", "ifconfig", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser",
 		"iptables", "ip6tables", "iptables-save", "iptables-restore", "nft",
 		"sysctl", "lsmod", "modprobe", "dmidecode", "fdisk", "blkid", "swapon",
 		"shutdown", "reboot", "halt", "poweroff", "init", "crond",

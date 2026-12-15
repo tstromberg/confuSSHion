@@ -73,6 +73,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdGNUTar, "tar")
 	reg(solaris11.NewSshdCommand(e.SSHBanner), "sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "traceroute")
 	reg(unixcmd.HaikuPasswd(), "passwd")
 	reg(cmdShutdown, "shutdown", "reboot")
 	xferCfg := solaris11.TransferConfig{

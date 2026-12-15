@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -315,5 +316,54 @@ func TestTrOctalEscapesPreserveZeros(t *testing.T) {
 	want := "6.6.0-28.0.0.34.oe2403loong-srv-0115.235.234.220\n"
 	if code != 0 || out.String() != want || errs.Len() != 0 {
 		t.Errorf("tr -d '\\000' => exit=%d stdout=%q stderr=%q, want exit=0 stdout=%q", code, out.String(), errs.String(), want)
+	}
+}
+
+func TestPkillOpenSSH98SplitSession(t *testing.T) {
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/":                {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr":             {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin":         {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+		"/usr/bin/pkill":   {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+		"/usr/bin/killall": {Mode: 0o755, Owner: "root", Group: "root", Size: 64},
+	})
+	if err != nil {
+		t.Fatalf("vfs.NewBase: %v", err)
+	}
+	procs := func(p *shell.Proc) []unixcmd.Proc {
+		return []unixcmd.Proc{
+			{PID: 1, PPID: 0, User: "root", Cmd: "systemd", Args: "/sbin/init"},
+			{PID: 912, PPID: 1, User: "root", Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener]"},
+			{PID: 1499, PPID: 912, User: "root", Cmd: "sshd-session", Args: "sshd-session: root@pts/0"},
+			{PID: 1500, PPID: 1499, User: "root", Cmd: "bash", Args: "-bash"},
+			{PID: p.PID, PPID: 1500, User: "root", Cmd: "pkill", Args: "pkill"},
+		}
+	}
+	handler := NewPgrepCommand(procs)
+	cases := []struct {
+		cmd        string
+		wantExited bool
+	}{
+		{"pkill sshd", true},             // substring matches sshd-session -> drops session
+		{"pkill -x sshd", false},         // exact matches listener sshd only -> session survives
+		{"killall sshd", false},          // exact matches listener sshd only -> session survives
+		{"killall sshd-session", true},   // exact matches sshd-session -> drops session
+		{"pkill -0 sshd-session", false}, // signal 0 never kills
+	}
+	for _, tc := range cases {
+		t.Run(tc.cmd, func(t *testing.T) {
+			fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+			sh := shell.New(fsys, 1500, "/", map[string]string{"PATH": "/usr/bin"})
+			var out, errs strings.Builder
+			sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &errs
+			sh.Cmds = map[string]shell.Command{
+				"/usr/bin/pkill":   handler,
+				"/usr/bin/killall": handler,
+			}
+			code := sh.RunCommand(t.Context(), tc.cmd)
+			if code != 0 || sh.Exited != tc.wantExited {
+				t.Errorf("%q => rc=%d exited=%v, want rc=0 exited=%v (stderr=%q)", tc.cmd, code, sh.Exited, tc.wantExited, errs.String())
+			}
+		})
 	}
 }

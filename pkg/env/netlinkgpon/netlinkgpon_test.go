@@ -51,6 +51,7 @@ func TestNetlinkGPONPersona(t *testing.T) {
 		{"busybox", "BusyBox v1.22.1"},
 		{"id", "uid=0(root)"},
 		{"ping -c 1 127.0.0.1", "0% packet loss"},
+		{"traceroute -n -m 2 127.0.0.1", "1  127.0.0.1"},
 		{"which sh", "/bin/sh"},
 		// /dev/null must be a device: redirecting into it must not create a
 		// readable file in the session overlay.

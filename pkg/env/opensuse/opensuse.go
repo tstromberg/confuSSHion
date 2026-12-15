@@ -236,7 +236,7 @@ func (e *Env) InitialEnv(user string) map[string]string {
 		"PATH":     "/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin",
 		"SHELL":    "/bin/bash",
 		"TERM":     "xterm-256color",
-		"LANG":     "de_DE.UTF-8",
+		"LANG":     "en_US.UTF-8",
 		"HOSTNAME": e.Config.Hostname,
 		"PWD":      home,
 	}
@@ -346,7 +346,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
 		"/sys", "/sys/block", "/sys/block/nvme0n1", "/sys/block/nvme0n1/device",
 		"/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
-		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0", "/sys/bus/pci/devices/0000:03:00.0",
+		"/sys/bus/pci/devices/0000:00:00.0", "/sys/bus/pci/devices/0000:01:00.0",
+		"/sys/bus/pci/devices/0000:02:00.0", "/sys/bus/pci/devices/0000:03:00.0",
 		"/sys/class", "/sys/class/dmi", "/sys/class/dmi/id", "/sys/class/net", "/sys/class/net/eth0",
 		"/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu",
 		"/sys/kernel", "/sys/kernel/security", "/sys/kernel/security/apparmor",
@@ -410,7 +411,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr",
 		"systemctl", "systemd-detect-virt", "journalctl", "hostnamectl", "timedatectl", "loginctl",
 		"zypper", "rpm", "snapper", "docker", "podman", "psql", "firewall-cmd", "python3", "python3.11",
-		"ss", "netstat", "ping", "ping6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}
@@ -523,6 +524,9 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/sys/bus/pci/devices/0000:01:00.0/vendor", "0x144d\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/device", "0xa80a\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:01:00.0/class", "0x010802\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/vendor", "0x102b\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/device", "0x0522\n", 0o444)
+	putFile("/sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/vendor", "0x8086\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/device", "0x1592\n", 0o444)
 	putFile("/sys/bus/pci/devices/0000:03:00.0/class", "0x020000\n", 0o444)
@@ -555,6 +559,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 		"btrfs 1945600 4 - Live 0xffffffffc0620000\n"+
 			"nvme 61440 3 - Live 0xffffffffc0540000\n"+
 			"nvme_core 208896 4 nvme, Live 0xffffffffc04e0000\n"+
+			"mgag200 65536 0 - Live 0xffffffffc0440000\n"+
 			"ice 905216 0 - Live 0xffffffffc03b0000\n"+
 			"nf_tables 360448 38 - Live 0xffffffffc02a0000\n", 0o444)
 	putFile("/proc/sys/kernel/hostname", e.Config.Hostname+"\n", 0o644)

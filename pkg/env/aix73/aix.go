@@ -427,7 +427,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, name := range []string{
 		"prtconf", "lsdev", "lsattr", "lscfg", "lsvg", "lspv", "lslv", "lsps", "lspath", "lsfs", "lsuser", "lsgroup",
 		"mkuser", "chuser", "rmuser", "mkgroup", "useradd", "usermod", "userdel", "groupadd",
-		"bootinfo", "bootlist", "bindprocessor", "ifconfig", "route", "ping", "mount", "shutdown", "reboot", "halt", "chpasswd",
+		"bootinfo", "bootlist", "bindprocessor", "ifconfig", "route", "ping", "traceroute", "mount", "shutdown", "reboot", "halt", "chpasswd",
 	} {
 		putExec("/usr/sbin/" + name)
 	}

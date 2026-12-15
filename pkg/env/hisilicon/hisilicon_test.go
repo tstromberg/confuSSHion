@@ -94,6 +94,13 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 		t.Errorf("/bin/busybox HISILICON => code=%d err=%q, want 127 + applet not found", code, errBuf.String())
 	}
 
+	// Minimal DVR firmware does not ship traceroute.
+	out.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "traceroute 127.0.0.1"); code != 127 || !strings.Contains(errBuf.String(), "not found") {
+		t.Errorf("hisilicon traceroute => code=%d err=%q, want 127 + not found", code, errBuf.String())
+	}
+
 	// Verify Stage 2 loader checks:
 	// 1) /bin/busybox dd bs=52 count=1 if=/bin/echo returns a valid 52-byte 32-bit LE ARM ELF header.
 	out.Reset()

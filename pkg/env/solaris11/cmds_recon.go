@@ -322,13 +322,14 @@ func (e *Env) cmdW(_ context.Context, p *shell.Proc) int {
 // host describes this machine to the shared unixcmd commands.
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
-		Style:    unixcmd.SysV,
-		RunLevel: '3', // the multi-user-server milestone
-		Hostname: e.Config.Hostname,
-		Boot:     e.BootTime,
-		Load:     [3]float64{0.08, 0.11, 0.14},
-		JumpIP:   env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5"),
-		BadFlag:  "uptime: illegal option -- %c\nusage: uptime",
+		Style:     unixcmd.SysV,
+		RunLevel:  '3', // the multi-user-server milestone
+		Hostname:  e.Config.Hostname,
+		Boot:      e.BootTime,
+		Load:      [3]float64{0.08, 0.11, 0.14},
+		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.42.8.5"),
+		Coreutils: "8.16",
+		BadFlag:   "uptime: illegal option -- %c\nusage: uptime",
 	}
 }
 
@@ -749,14 +750,30 @@ func (e *Env) cmdHostname(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
-	if status, delegated := delegateUnknownFlags(ctx, p, "hk", ""); delegated {
+	if status, delegated := delegateUnknownFlags(ctx, p, "hkP", ""); delegated {
 		return status
 	}
 	human := false
+	var operands []string
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") && strings.Contains(arg, "h") {
-			human = true
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
 		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+				case 'k':
+					human = false
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
 	}
 	type dfRow struct {
 		fs    string
@@ -784,9 +801,41 @@ func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
 		dfRow{fs: "swap", size: swapAvailBytes + 64*1024, used: 64 * 1024, avail: swapAvailBytes, mount: "/tmp"},
 	)
 
+	var selected []dfRow
+	exitCode := 0
+	if len(operands) > 0 {
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: cannot statvfs %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range rows {
+				mp := rows[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, rows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	} else {
+		selected = rows
+	}
+
 	if human {
 		p.Printf("Filesystem             Size   Used  Available Capacity  Mounted on\n")
-		for _, r := range rows {
+		for _, r := range selected {
 			var capPct uint64
 			if r.size > 0 {
 				capPct = (r.used * 100) / r.size
@@ -794,10 +843,10 @@ func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
 			p.Printf("%-22s %4s %6s %10s %7d%%  %s\n",
 				r.fs, formatHumanBytes(r.size), formatHumanBytes(r.used), formatHumanBytes(r.avail), capPct, r.mount)
 		}
-		return 0
+		return exitCode
 	}
 	p.Printf("Filesystem            1024-blocks      Used Available Capacity  Mounted on\n")
-	for _, r := range rows {
+	for _, r := range selected {
 		var capPct uint64
 		if r.size > 0 {
 			capPct = (r.used * 100) / r.size
@@ -805,7 +854,7 @@ func (e *Env) cmdDf(ctx context.Context, p *shell.Proc) int {
 		p.Printf("%-22s %10d %9d %9d %7d%%  %s\n",
 			r.fs, r.size/1024, r.used/1024, r.avail/1024, capPct, r.mount)
 	}
-	return 0
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

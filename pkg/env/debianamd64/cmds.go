@@ -67,7 +67,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Uname(host), "/usr/bin/uname")
 	reg(unixcmd.Hostname(host), "/usr/bin/hostname")
 	reg(unixcmd.Arch(host), "/usr/bin/arch")
-	reg(unixcmd.Nproc(cpuThreads), "/usr/bin/nproc")
+	reg(unixcmd.Nproc(host, cpuThreads), "/usr/bin/nproc")
 	reg(unixcmd.Uptime(host), "/usr/bin/uptime")
 	reg(unixcmd.W(host), "/usr/bin/w")
 	reg(unixcmd.Who(host), "/usr/bin/who")
@@ -165,6 +165,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof")
 	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/usr/bin/ping6")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/usr/bin/traceroute6", "/usr/sbin/traceroute6")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
@@ -357,15 +359,39 @@ nvme0n1     259:0    0   3.6T  0 disk
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	human, showType := false, false
+	human, showType, posix := false, false, false
 	var targets []string
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "-") {
-			if strings.Contains(arg, "h") {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "--") {
+			switch arg {
+			case "--human-readable":
 				human = true
-			}
-			if strings.Contains(arg, "T") {
+			case "--print-type":
 				showType = true
+			case "--portability":
+				posix = true
+			default:
+			}
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'h':
+					human = true
+				case 'T':
+					showType = true
+				case 'k':
+					human = false
+				case 'P':
+					posix = true
+				default:
+				}
 			}
 			continue
 		}
@@ -389,32 +415,55 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		{"backup/rsync/galadriel", "zfs", "15T", "585G", "15T", "15695040512", "612613120", "15082427392", "4%", "/backup/rsync/galadriel"},
 		{"tmpfs", "tmpfs", "13G", "4.0K", "13G", "13177368", "4", "13177364", "1%", "/run/user/1000"},
 	}
-	if showType {
-		if human {
-			p.Printf("%-23s %-10s %6s %6s %6s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on")
-		} else {
-			p.Printf("%-23s %-10s %11s %10s %11s %4s %s\n", "Filesystem", "Type", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
-		}
-	} else if human {
-		p.Printf("%-23s %6s %6s %6s %4s %s\n", "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on")
-	} else {
-		p.Printf("%-23s %11s %10s %11s %4s %s\n", "Filesystem", "1K-blocks", "Used", "Available", "Use%", "Mounted on")
-	}
-	matchMount := func(r row) bool {
-		if len(targets) == 0 {
-			return true
-		}
-		for _, t := range targets {
-			if r.mount == t || (t == "/" && r.mount == "/") {
-				return true
+
+	var selected []row
+	exitCode := 0
+	if len(targets) > 0 {
+		for _, tgt := range targets {
+			absPath := p.Abs(tgt)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", tgt)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range rows {
+				mp := rows[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, rows[bestIdx])
 			}
 		}
-		return false
-	}
-	for _, r := range rows {
-		if !matchMount(r) {
-			continue
+		if len(selected) == 0 {
+			return exitCode
 		}
+	} else {
+		selected = rows
+	}
+
+	sizeHdr, useHdr := "1K-blocks", "Use%"
+	if posix {
+		sizeHdr, useHdr = "1024-blocks", "Capacity"
+	}
+	if showType {
+		if human {
+			p.Printf("%-23s %-10s %6s %6s %6s %4s %s\n", "Filesystem", "Type", "Size", "Used", "Avail", useHdr, "Mounted on")
+		} else {
+			p.Printf("%-23s %-10s %11s %10s %11s %4s %s\n", "Filesystem", "Type", sizeHdr, "Used", "Available", useHdr, "Mounted on")
+		}
+	} else if human {
+		p.Printf("%-23s %6s %6s %6s %4s %s\n", "Filesystem", "Size", "Used", "Avail", useHdr, "Mounted on")
+	} else {
+		p.Printf("%-23s %11s %10s %11s %4s %s\n", "Filesystem", sizeHdr, "Used", "Available", useHdr, "Mounted on")
+	}
+	for _, r := range selected {
 		switch {
 		case showType && human:
 			p.Printf("%-23s %-10s %6s %6s %6s %4s %s\n", r.fs, r.typ, r.hSize, r.hUsed, r.hAvail, r.pct, r.mount)
@@ -426,7 +475,7 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 			p.Printf("%-23s %11s %10s %11s %4s %s\n", r.fs, r.kSize, r.kUsed, r.kAvail, r.pct, r.mount)
 		}
 	}
-	return 0
+	return exitCode
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {

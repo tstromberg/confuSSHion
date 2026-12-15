@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -126,7 +127,7 @@ or available locally via: info '(coreutils) uname invocation'
 
 // coreutilsYears maps a coreutils release to its copyright year.
 var coreutilsYears = map[string]string{
-	"8.4": "2010", "8.22": "2013", "8.30": "2018", "8.32": "2020",
+	"8.4": "2010", "8.16": "2012", "8.22": "2013", "8.30": "2018", "8.32": "2020",
 	"9.1": "2022", "9.4": "2023", "9.5": "2024", "9.6": "2025", "9.7": "2025",
 	"9.8": "2025", "9.9": "2025", "9.10": "2026", "9.11": "2026", "9.12": "2026",
 }
@@ -151,12 +152,120 @@ func Arch(h *Host) shell.Command {
 	}
 }
 
-// Nproc returns nproc(1) for a machine with cpus processors.
-func Nproc(cpus int) shell.Command {
+// Nproc returns GNU coreutils nproc(1) for a machine with cpus processors.
+func Nproc(h *Host, cpus int) shell.Command {
+	style := Linux
+	ver := "9.4"
+	if h != nil {
+		style = h.Style
+		ver = cmp.Or(h.Coreutils, ver)
+	}
+	lq := "'"
+	if style == LinuxLegacy {
+		lq = "`"
+	}
+	try := "\nTry " + lq + "nproc --help' for more information."
 	return func(_ context.Context, p *shell.Proc) int {
-		p.Printf("%d\n", cpus)
+		var all bool
+		var ignore uint64
+		endOpts := false
+		for i := 1; i < len(p.Args); i++ {
+			arg := p.Args[i]
+			switch {
+			case !endOpts && arg == "--":
+				endOpts = true
+			case endOpts || arg == "-" || !strings.HasPrefix(arg, "-"):
+				p.Errorf("nproc: extra operand %s%s'%s", lq, arg, try)
+				return 1
+			case arg == "--help":
+				p.Printf("%s", nprocHelp(style))
+				return 0
+			case arg == "--version":
+				p.Printf("%s", coreutilsVersion("nproc", ver, "Giuseppe Scrivano"))
+				return 0
+			case arg == "--all":
+				all = true
+			case arg == "--ignore" || strings.HasPrefix(arg, "--ignore="):
+				raw, hasVal := strings.CutPrefix(arg, "--ignore=")
+				if !hasVal {
+					if i+1 >= len(p.Args) {
+						p.Errorf("nproc: option %s--ignore' requires an argument%s", lq, try)
+						return 1
+					}
+					i++
+					raw = p.Args[i]
+				}
+				v, err := strconv.ParseUint(strings.TrimLeft(raw, " \t"), 10, 64)
+				if err != nil {
+					p.Errorf("nproc: invalid number: %s%s'", lq, raw)
+					return 1
+				}
+				ignore = v
+			case strings.HasPrefix(arg, "--"):
+				p.Errorf("nproc: unrecognized option %s%s'%s", lq, arg, try)
+				return 1
+			default:
+				p.Errorf("nproc: invalid option -- '%c'%s", arg[1], try)
+				return 1
+			}
+		}
+
+		n := uint64(max(cpus, 1))
+		if !all {
+			limit := parseOMPCount(p.Env["OMP_THREAD_LIMIT"])
+			if omp := parseOMPCount(p.Env["OMP_NUM_THREADS"]); omp > 0 {
+				n = omp
+			}
+			if limit > 0 && n > limit {
+				n = limit
+			}
+		}
+		if ignore < n {
+			n -= ignore
+		} else {
+			n = 1
+		}
+		p.Printf("%d\n", n)
 		return 0
 	}
+}
+
+func parseOMPCount(s string) uint64 {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0
+	}
+	head, _, _ := strings.Cut(s, ",")
+	v, err := strconv.ParseUint(strings.TrimSpace(head), 10, 64)
+	if err != nil || v == 0 {
+		return 0
+	}
+	return v
+}
+
+func nprocHelp(style Style) string {
+	const opts = `Usage: nproc [OPTION]...
+Print the number of processing units available to the current process,
+which may be less than the number of online processors
+
+      --all      print the number of installed processors
+      --ignore=N  if possible, exclude N processing units
+      --help     display this help and exit
+      --version  output version information and exit
+`
+	if style == LinuxLegacy {
+		return opts + `
+Report nproc bugs to bug-coreutils@gnu.org
+GNU coreutils home page: <http://www.gnu.org/software/coreutils/>
+General help using GNU software: <http://www.gnu.org/gethelp/>
+For complete documentation, run: info coreutils 'nproc invocation'
+`
+	}
+	return opts + `
+GNU coreutils online help: <https://www.gnu.org/software/coreutils/>
+Full documentation <https://www.gnu.org/software/coreutils/nproc>
+or available locally via: info '(coreutils) nproc invocation'
+`
 }
 
 // Hostname returns net-tools/hostname hostname(1) as shipped by Linux

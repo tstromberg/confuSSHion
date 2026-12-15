@@ -342,8 +342,16 @@ func (e *Env) cmdPs(_ context.Context, p *shell.Proc) int {
 // cmdDf is PASE df: one file system, the IFS on the system ASP.
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	unit, label := int64(512), "512-blocks"
+	posix := false
+	var operands []string
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if endOpts || !strings.HasPrefix(arg, "-") || arg == "-" {
+			operands = append(operands, arg)
 			continue
 		}
 		for _, ch := range arg[1:] {
@@ -354,11 +362,29 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 				unit, label = 1<<20, "MB blocks"
 			case 'g':
 				unit, label = 1<<30, "GB blocks"
-			case 'P', 'I', 'M', 'i', 't', 'v', 's':
+			case 'P':
+				posix = true
+			case 'I', 'M', 'i', 't', 'v', 's':
 			default:
 				p.Errorf("df: Not a recognized flag: %c\nUsage: df [-P] | [-IMitv] [-k] [-m] [-g] [-s] [FileSystem ...| File ...]", ch)
 				return 1
 			}
+		}
+	}
+	exitCode := 0
+	rows := 1
+	if len(operands) > 0 {
+		rows = 0
+		for _, op := range operands {
+			if _, err := p.Sh.FS.Stat(p.Abs(op)); err != nil {
+				p.Errorf("df: %s: A file or directory in the path name does not exist.", op)
+				exitCode = 1
+				continue
+			}
+			rows++
+		}
+		if rows == 0 {
+			return exitCode
 		}
 	}
 	const total, free = int64(2014315855872), int64(736889348096) // the 1876 GB system ASP, 63.4% used
@@ -369,9 +395,18 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		}
 		return strconv.FormatInt(n/unit, 10)
 	}
+	if posix {
+		p.Printf("Filesystem    %11s %11s %11s Capacity Mounted on\n", label, "Used", "Available")
+		for range rows {
+			p.Printf("%-13s %11s %11s %11s %7.0f%% %s\n", "/dev/QASP01", val(total), val(total-free), val(free), used, "/")
+		}
+		return exitCode
+	}
 	p.Printf("Filesystem    %10s      Free %%Used    Iused %%Iused Mounted on\n", label)
-	p.Printf("%-13s %10s %9s %4.0f%% %8d %5d%% %s\n", "/dev/QASP01", val(total), val(free), used, 18403382, 2, "/")
-	return 0
+	for range rows {
+		p.Printf("%-13s %10s %9s %4.0f%% %8d %5d%% %s\n", "/dev/QASP01", val(total), val(free), used, 18403382, 2, "/")
+	}
+	return exitCode
 }
 
 // paseFile wraps file to name PASE's XCOFF binaries as AIX's file does.

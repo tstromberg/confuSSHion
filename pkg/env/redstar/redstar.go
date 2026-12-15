@@ -439,7 +439,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
 		"nice", "ionice", "timeout", "screen", "unzip", "chattr", "lsattr",
 		"yum", "rpm", "psql", "ntpstat", "python", "python2", "python2.6",
-		"ss", "netstat", "ping", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"ss", "netstat", "ping", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		if !hasBinary(nodes, name) {
 			switch name {

@@ -59,7 +59,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
 	reg(unixcmd.Hostname(h), "/usr/bin/hostname", "/bin/hostname")
 	reg(e.cmdHostid, "/usr/bin/hostid")
-	reg(unixcmd.Nproc(e.Hardware.Cores), "/usr/bin/nproc")
+	reg(unixcmd.Nproc(h, e.Hardware.Cores), "/usr/bin/nproc")
 	reg(e.cmdLscpu, "/usr/bin/lscpu")
 	reg(e.cmdLsblk, "/usr/bin/lsblk", "/bin/lsblk")
 	reg(unixcmd.Lspci(pciDevices), "/usr/bin/lspci", "/bin/lspci")
@@ -108,6 +108,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewLsofCommand(debListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(debListeners), "/usr/bin/fuser", "/bin/fuser")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
 	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
 	reg(NewPython3Cmd("3.13.2"), "/usr/bin/python3", "/bin/python3")
 	reg(NewPerlCmd("5.40.1"), "/usr/bin/perl", "/bin/perl")

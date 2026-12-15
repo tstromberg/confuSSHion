@@ -207,6 +207,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	})
 	installStubs("/usr/sbin", []string{
 		"chown", "cron", "jls", "pciconf", "pkg", "service", "sshd", "swapinfo",
+		"traceroute", "traceroute6",
 		"pw", "adduser", "rmuser",
 	})
 	if e.Config.ReferenceHost == "" {

@@ -1374,6 +1374,235 @@ func pingTarget(ctx context.Context, proc *shell.Proc, target, hostIPv4 string) 
 	return addr, addr == hostIPv4 || strings.HasPrefix(addr, "127."), true
 }
 
+type tracerouteOpts struct {
+	pos      []string
+	maxHops  int
+	pktLen   int
+	firstTTL int
+	queries  int
+	earlyRC  int
+	numeric  bool
+	done     bool
+}
+
+func parseTracerouteArgs(proc *shell.Proc, prog, style string) tracerouteOpts {
+	o := tracerouteOpts{maxHops: 30, pktLen: 60, firstTTL: 1, queries: 3}
+	switch style {
+	case "bsd":
+		o.maxHops, o.pktLen = 64, 52
+	case "solaris":
+		o.maxHops, o.pktLen = 30, 40
+	case "busybox":
+		o.maxHops, o.pktLen = 30, 46
+	default:
+	}
+	endOpts := false
+	for i := 1; i < len(proc.Args); i++ {
+		arg := proc.Args[i]
+		switch {
+		case !endOpts && arg == "--":
+			endOpts = true
+		case endOpts || !strings.HasPrefix(arg, "-") || arg == "-":
+			o.pos = append(o.pos, arg)
+		case arg == "-V" || arg == "--version":
+			if style == "linux" {
+				proc.Printf("Modern traceroute for Linux, version 2.1.5\n" +
+					"Copyright (c) 2016  Dmitry Butskoy,   License: GPL v2 or any later\n")
+				o.done = true
+				return o
+			}
+		case arg == "--help":
+			proc.Printf("%s\n", tracerouteUsage(prog, style))
+			o.done = true
+			return o
+		case arg == "-n":
+			o.numeric = true
+		case strings.HasPrefix(arg, "-m"), strings.HasPrefix(arg, "-q"), strings.HasPrefix(arg, "-f"):
+			var v string
+			v, i = flagArgValue(proc.Args, i)
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				switch arg[1] {
+				case 'm':
+					o.maxHops = min(n, 64)
+				case 'q':
+					o.queries = min(n, 5)
+				case 'f':
+					o.firstTTL = min(n, 64)
+				default:
+				}
+			}
+		case isTracerouteValFlag(arg) && i+1 < len(proc.Args):
+			i++
+		default:
+			if strings.ContainsRune(arg[1:], 'n') {
+				o.numeric = true
+			}
+		}
+	}
+	return o
+}
+
+func flagArgValue(args []string, i int) (val string, next int) {
+	if len(args[i]) > 2 {
+		return args[i][2:], i
+	}
+	if i+1 < len(args) {
+		return args[i+1], i + 1
+	}
+	return "", i
+}
+
+func isTracerouteValFlag(arg string) bool {
+	switch arg {
+	case "-w", "-p", "-s", "-i", "-t", "-g", "-z", "-N", "-M", "-O":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateTraceroutePos(proc *shell.Proc, o *tracerouteOpts, prog, style string) (int, bool) {
+	if len(o.pos) == 0 {
+		proc.Errorf("%s", tracerouteUsage(prog, style))
+		if style == "linux" {
+			return 2, false
+		}
+		return 1, false
+	}
+	if len(o.pos) > 2 {
+		if style == "linux" {
+			proc.Errorf("Extra arg `%s' (position 3, argc %d)", o.pos[2], len(proc.Args)-1)
+			return 2, false
+		}
+		proc.Errorf("%s", tracerouteUsage(prog, style))
+		return 1, false
+	}
+	if len(o.pos) == 2 {
+		n, err := strconv.Atoi(o.pos[1])
+		if err != nil || n < 28 || n > 65000 {
+			switch style {
+			case "linux":
+				proc.Errorf("Cannot handle `packetlen' cmdline arg `%s' on position 2 (argc %d)", o.pos[1], len(proc.Args)-1)
+				return 2, false
+			case "busybox":
+				proc.Errorf("%s: invalid number '%s'", prog, o.pos[1])
+				return 1, false
+			default:
+				proc.Errorf("%s: packet length must be >= 28", prog)
+				return 1, false
+			}
+		}
+		o.pktLen = n
+	}
+	return 0, true
+}
+
+// NewTracerouteCommand returns an OS-authentic traceroute(8) / traceroute6(8)
+// handler. Loopback, the host's own IPv4, and its default gateway respond on
+// hop 1; external hosts show hop 1 (gateway, when known) followed by timed-out
+// hops (* * *) since the honeypot has no outbound ICMP/UDP probing.
+func NewTracerouteCommand(hostIPv4, gatewayIPv4, style string) shell.Command {
+	return func(ctx context.Context, proc *shell.Proc) int {
+		prog := path.Base(proc.Args[0])
+		if prog == "" || prog == "." || prog == "/" {
+			prog = "traceroute"
+		}
+		o := parseTracerouteArgs(proc, prog, style)
+		if o.done {
+			return o.earlyRC
+		}
+		if code, ok := validateTraceroutePos(proc, &o, prog, style); !ok {
+			return code
+		}
+		target := o.pos[0]
+		resolvedIP, isLocal, ok := pingTarget(ctx, proc, target, hostIPv4)
+		if !ok {
+			switch style {
+			case "linux":
+				proc.Errorf("%s: Name or service not known\nCannot handle \"host\" cmdline arg `%s' on position 1 (argc 1)", target, target)
+				return 2
+			case "busybox":
+				proc.Errorf("%s: bad address '%s'", prog, target)
+				return 1
+			default:
+				proc.Errorf("%s: unknown host %s", prog, target)
+				return 1
+			}
+		}
+		printTracerouteHops(proc, &o, target, resolvedIP, gatewayIPv4, isLocal)
+		return 0
+	}
+}
+
+func printTracerouteHops(proc *shell.Proc, o *tracerouteOpts, target, resolvedIP, gatewayIPv4 string, isLocal bool) {
+	proc.Printf("traceroute to %s (%s), %d hops max, %d byte packets\n", target, resolvedIP, o.maxHops, o.pktLen)
+	if o.firstTTL > o.maxHops {
+		return
+	}
+	if isLocal {
+		label := resolvedIP
+		if !o.numeric {
+			hostName := target
+			if target == "127.0.0.1" || target == "::1" {
+				hostName = "localhost"
+			}
+			label = fmt.Sprintf("%s (%s)", hostName, resolvedIP)
+		}
+		proc.Printf("%2d  %s%s\n", o.firstTTL, label, tracerouteRTTs(o.queries, 0.038))
+		return
+	}
+	if gatewayIPv4 != "" && resolvedIP == gatewayIPv4 {
+		proc.Printf("%2d  %s%s\n", o.firstTTL, tracerouteHopLabel(gatewayIPv4, o.numeric), tracerouteRTTs(o.queries, 0.412))
+		return
+	}
+	hop := o.firstTTL
+	if hop == 1 && gatewayIPv4 != "" && !strings.Contains(resolvedIP, ":") {
+		proc.Printf("%2d  %s%s\n", 1, tracerouteHopLabel(gatewayIPv4, o.numeric), tracerouteRTTs(o.queries, 0.412))
+		hop = 2
+	}
+	stars := strings.TrimRight(strings.Repeat("* ", o.queries), " ")
+	for ; hop <= o.maxHops; hop++ {
+		proc.Printf("%2d  %s\n", hop, stars)
+	}
+}
+
+func tracerouteHopLabel(ip string, numeric bool) string {
+	if numeric {
+		return ip
+	}
+	return fmt.Sprintf("%s (%s)", ip, ip)
+}
+
+func tracerouteRTTs(queries int, base float64) string {
+	var b strings.Builder
+	for i := range queries {
+		fmt.Fprintf(&b, "  %.3f ms", base+float64(i)*0.017)
+	}
+	return b.String()
+}
+
+func tracerouteUsage(prog, style string) string {
+	switch style {
+	case "bsd":
+		return fmt.Sprintf(
+			"usage: %s [-dDFInrvx] [-f first_ttl] [-g gateway] [-m max_ttl] [-p port] "+
+				"[-q nqueries] [-s src_addr] [-t tos] [-w waittime] host [packetlen]", prog)
+	case "solaris":
+		return fmt.Sprintf(
+			"Usage: %s [-adFIlnSvx] [-f first_ttl] [-g gateway] [-i iface] [-m max_ttl] "+
+				"[-p port] [-q nqueries] [-s src_addr] [-t tos] [-w waittime] host [packetlen]", prog)
+	case "busybox":
+		return fmt.Sprintf(
+			"Usage: %s [-FIlnrv] [-f 1ST_TTL] [-m MAXTTL] [-q PROBES] [-p PORT] "+
+				"[-t TOS] [-w WAIT_SEC] [-s SRC_IP] [-i IFACE] HOST [BYTES]", prog)
+	default:
+		return fmt.Sprintf(
+			"Usage:\n  %s [ -46dFITnreAUDV ] [ -f first_ttl ] [ -g gate,... ] [ -i device ] "+
+				"[ -m max_ttl ] [ -N squeries ] [ -p port ] [ -t tos ] [ -w MAX,HERE,NEAR ] "+
+				"[ -q nqueries ] [ -s src_addr ] [ -z sendwait ] host [ packetlen ]", prog)
+	}
+}
+
 // PortListener describes a listening TCP/UDP socket for lsof(8) and fuser(1).
 type PortListener struct {
 	Command string

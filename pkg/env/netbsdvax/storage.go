@@ -52,15 +52,23 @@ func matchNetBSDMount(absPath string) netbsdMountRow {
 
 func cmdDf(_ context.Context, proc *shell.Proc) int {
 	unit := "512"
+	posix := false
 	var targets []string
+	endOpts := false
 	for _, arg := range proc.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			for _, ch := range arg[1:] {
 				switch ch {
 				case 'h':
 					unit = "h"
 				case 'k':
 					unit = "k"
+				case 'P':
+					posix = true
 				default:
 				}
 			}
@@ -95,13 +103,21 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 			proc.Printf("%-14s %8s %10s %10s %4s %s\n", row.dev, row.humanSize, row.humanUsed, row.humanAvail, row.capPct, row.mountpoint)
 		}
 	case "k":
-		proc.Printf("Filesystem    1K-blocks       Used      Avail %%Cap Mounted on\n")
+		if posix {
+			proc.Printf("Filesystem  1024-blocks       Used  Available Capacity Mounted on\n")
+		} else {
+			proc.Printf("Filesystem    1K-blocks       Used      Avail %%Cap Mounted on\n")
+		}
 		for idx := range rows {
 			row := &rows[idx]
 			proc.Printf("%-14s %8d %10d %10d %4s %s\n", row.dev, row.sizeK, row.usedK, row.availK, row.capPct, row.mountpoint)
 		}
 	default:
-		proc.Printf("Filesystem   512-blocks       Used      Avail %%Cap Mounted on\n")
+		if posix {
+			proc.Printf("Filesystem   512-blocks       Used  Available Capacity Mounted on\n")
+		} else {
+			proc.Printf("Filesystem   512-blocks       Used      Avail %%Cap Mounted on\n")
+		}
 		for idx := range rows {
 			row := &rows[idx]
 			proc.Printf("%-14s %8d %10d %10d %4s %s\n", row.dev, row.sizeK*2, row.usedK*2, row.availK*2, row.capPct, row.mountpoint)

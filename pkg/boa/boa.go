@@ -142,7 +142,7 @@ func diag(r *http.Request, body []byte, run webapp.Runner, title, tool string, k
 	if target != "" {
 		cmd = tool + target
 	}
-	webapp.RecordScript(r, "boa-command.sh", []byte(cmd))
+	webapp.RecordScript(r, "boa-command.sh", []byte(target))
 	var out string
 	if run != nil {
 		stdout, stderr := run("netlink-gpon-rce", "root", cmd)

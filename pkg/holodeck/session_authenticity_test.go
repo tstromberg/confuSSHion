@@ -139,3 +139,26 @@ func TestSessionPIDFor(t *testing.T) {
 		t.Errorf("aix sessionPIDFor = %d, want 7-digit PID above boot daemons", pid)
 	}
 }
+
+func TestWriteLoginBannerCRLF(t *testing.T) {
+	motd := "Last login: Tue Dec 15 08:50:44 2026 from 10.74.6.2\nWelcome!\n"
+	var ptyBuf strings.Builder
+	writeLoginBanner(&ptyBuf, motd, true)
+	wantPTY := "Last login: Tue Dec 15 08:50:44 2026 from 10.74.6.2\r\nWelcome!\r\n"
+	if ptyBuf.String() != wantPTY {
+		t.Errorf("PTY banner = %q, want %q", ptyBuf.String(), wantPTY)
+	}
+
+	// Already-CRLF banners must not be doubled to \r\r\n.
+	var crlfBuf strings.Builder
+	writeLoginBanner(&crlfBuf, wantPTY, true)
+	if crlfBuf.String() != wantPTY {
+		t.Errorf("CRLF PTY banner = %q, want %q", crlfBuf.String(), wantPTY)
+	}
+
+	var rawBuf strings.Builder
+	writeLoginBanner(&rawBuf, motd, false)
+	if rawBuf.String() != motd {
+		t.Errorf("non-PTY banner = %q, want %q", rawBuf.String(), motd)
+	}
+}

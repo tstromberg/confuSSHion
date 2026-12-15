@@ -67,6 +67,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	listeners := []solaris11.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
 	listeners = append(listeners, e.webListeners()...)
 	reg(solaris11.NewLsofCommand(listeners), "/usr/local/bin/lsof")
@@ -608,7 +609,87 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	if p.Sh.FS.User == "root" {
 		sh, login = "csh", "-csh (csh)"
 	}
-	return append(rows, unixcmd.LoginProcs(p, psTTY, sh, login, 9120, 3420)...)
+	loginProcs := unixcmd.LoginProcs(p, psTTY, sh, login, 9120, 3420)
+	if svc, _ := p.Sh.FS.Meta(env.MetaService); svc != "telnet" {
+		user := p.Sh.FS.User
+		sessPID := max(p.Sh.PID-1, sshdPID+2)
+		sshdArg := fmt.Sprintf("sshd: %s@notty", user)
+		if p.Sh.TTY != nil {
+			sshdArg = fmt.Sprintf("sshd: %s@pts/0", user)
+		}
+		sshdParent := sshdPID
+		sshdStat := "Ss"
+		if user != "" && user != "root" && sessPID-1 > sshdPID {
+			privPID := sessPID - 1
+			rows = append(rows, unixcmd.Proc{
+				PID: privPID, PPID: sshdPID, User: "root", TTY: "??", Stat: "Is", Start: p.Sh.Login,
+				VSZKB: 19240, RSSKB: 7420, CPU: 20 * ms, Cmd: "sshd", Args: fmt.Sprintf("sshd: %s [priv]", user),
+			})
+			sshdParent = privPID
+			sshdStat = "S"
+		}
+		rows = append(rows, unixcmd.Proc{
+			PID: sessPID, PPID: sshdParent, User: user, TTY: "??", Stat: sshdStat, Start: p.Sh.Login,
+			VSZKB: 19240, RSSKB: 7420, CPU: 20 * ms, Cmd: "sshd", Args: sshdArg,
+		})
+		if len(loginProcs) > 0 {
+			loginProcs[0].PPID = sessPID
+		}
+	}
+	return append(rows, loginProcs...)
+}
+
+// dflyTopState returns the wait channel DragonFly BSD's top(1) displays for a
+// process.
+func dflyTopState(r *unixcmd.Proc, selfPID int) string {
+	if r.PID == selfPID {
+		return "CPU" + strconv.Itoa(r.PID%cpuCores)
+	}
+	switch path.Base(r.Cmd) {
+	case "init", "csh", "sh", "tcsh", "bash":
+		return "wait"
+	case "getty":
+		return "ttyin"
+	case "cron", "dntpd":
+		return "nanslp"
+	case "java":
+		return "umtx"
+	case "node", "redis-server":
+		return "kqread"
+	case "postgres":
+		if r.PPID == 1 {
+			return "select"
+		}
+		return "kqread"
+	case "httpd":
+		if r.PPID == 1 {
+			return "select"
+		}
+		return "accept"
+	default:
+		return "select"
+	}
+}
+
+// dflyTopCTime returns cumulative CPU time (self + reaped children) as
+// DragonFly BSD's top(1) CTIME column reports it.
+func dflyTopCTime(r *unixcmd.Proc) time.Duration {
+	switch path.Base(r.Cmd) {
+	case "init":
+		return r.CPU + 3*time.Second
+	case "cron":
+		return r.CPU + 42*time.Second
+	case "sshd":
+		if r.PPID == 1 {
+			return r.CPU + 18*time.Second
+		}
+	case "httpd":
+		if r.PPID == 1 {
+			return r.CPU + 54*time.Second
+		}
+	default:
+	}
+	return r.CPU
 }
 
 // cmdTop is DragonFly 6.4's top(1) in batch mode, as its display.c and
@@ -618,24 +699,30 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	rows := e.procList(p)
 	topn := unixcmd.TopCount(p.Args[1:], "dmosU", -1)
 	h := e.host()
-	head := fmt.Sprintf("%-27s %5.2f, %5.2f, %5.2f;", fmt.Sprintf("last pid: %5d;  load avg:", p.PID), h.Load[0], h.Load[1], h.Load[2])
 	// unixtop rounds uptime to the minute by adding 30 seconds.
-	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
+	head := fmt.Sprintf("last pid: %5d;  load averages: %5.2f, %5.2f, %5.2f  %s",
+		p.PID, h.Load[0], h.Load[1], h.Load[2], unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
 	p.Printf("%-71s%s\n", head, h.Now().Format("15:04:05"))
 	p.Printf("%d processes: 1 running, %d sleeping\n", len(rows), len(rows)-1)
 	p.Printf("CPU states:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
 	p.Printf("Memory: 2410M Active, 14G Inact, 6120M Wired, 1064M Cache, 412M Buf, 8924M Free\n")
 	p.Printf("Swap: 8192M Total, 2816K Used, 8189M Free\n\n")
-	p.Printf("   PID USERNAME NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND\n")
+	userW := 8
+	for i := range rows {
+		userW = max(userW, min(len(rows[i].User), 16))
+	}
+	p.Printf("   PID %-*s NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND\n", userW, "USERNAME")
 	var lines []unixcmd.TopRow
-	for _, r := range rows { //nolint:gocritic // each row is read once
-		state, pct := "select", 0.0
+	for i := range rows {
+		r := &rows[i]
+		pct := 0.0
 		if r.PID == p.PID {
-			state, pct = "CPU"+strconv.Itoa(r.PID%cpuCores), 0.05
+			pct = 0.05
 		}
-		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%6d %-8.8s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %s",
-			r.PID, r.User, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB), state, r.PID%cpuCores,
-			unixcmd.FormatTopTime(r.CPU), unixcmd.FormatTopTime(0), pct, path.Base(r.Cmd))})
+		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%6d %-*.*s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %s",
+			r.PID, userW, userW, r.User, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB),
+			dflyTopState(r, p.PID), r.PID%cpuCores,
+			unixcmd.FormatTopTime(r.CPU), unixcmd.FormatTopTime(dflyTopCTime(r)), pct, path.Base(r.Cmd))})
 	}
 	unixcmd.PrintTopRows(p, lines, topn)
 	return 0
@@ -670,18 +757,70 @@ var mounts = []struct {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	human := false
+	human, posix := false, false
+	var operands []string
+	endOpts := false
 	for _, a := range p.Args[1:] {
-		if strings.HasPrefix(a, "-") && strings.Contains(a, "h") {
-			human = true
+		if !endOpts && a == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(a) > 1 && a[0] == '-' {
+			for ci := 1; ci < len(a); ci++ {
+				switch a[ci] {
+				case 'h':
+					human = true
+				case 'k':
+					human = false
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, a)
+	}
+
+	selected := mounts
+	exitCode := 0
+	if len(operands) > 0 {
+		selected = nil
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range mounts {
+				mp := mounts[idx].dir
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, mounts[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
 		}
 	}
+
 	if human {
 		p.Printf("%-40s  Size   Used  Avail Capacity  Mounted on\n", "Filesystem")
+	} else if posix {
+		p.Printf("%-40s 1024-blocks     Used Available Capacity  Mounted on\n", "Filesystem")
 	} else {
 		p.Printf("%-40s 1K-blocks     Used     Avail Capacity  Mounted on\n", "Filesystem")
 	}
-	for _, m := range mounts {
+	for _, m := range selected {
 		pct := m.used * 100 / max(m.kb, 1)
 		if human {
 			p.Printf("%-40s %5s %6s %6s   %3d%%    %s\n", m.dev, humanKB(m.kb), humanKB(m.used), humanKB(m.kb-m.used), pct, m.dir)
@@ -689,7 +828,7 @@ func cmdDf(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("%-40s %9d %8d %9d   %3d%%    %s\n", m.dev, m.kb, m.used, m.kb-m.used, pct, m.dir)
 	}
-	return 0
+	return exitCode
 }
 
 // humanKB formats kilobytes as BSD df -h does: three significant digits,

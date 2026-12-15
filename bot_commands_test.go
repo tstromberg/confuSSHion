@@ -1166,7 +1166,7 @@ func TestMinerLspciVGAAnd3DAcrossPersonas(t *testing.T) {
 		},
 		{
 			dist:       "opensuse-leap",
-			wantStdout: "VGA compatible controller: ASPEED Technology, Inc. ASPEED Graphics Family",
+			wantStdout: "VGA compatible controller: Matrox Electronics Systems Ltd. MGA G200e [Pilot] ServerEngines (SEP1)",
 			forbidErr:  "obsolescent",
 			wantExit:   1,
 		},

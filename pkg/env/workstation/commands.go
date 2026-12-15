@@ -74,9 +74,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	if e.Profile.Name == "irix" {
 		cmds["/usr/sbin/top"] = e.irixTop
+		cmds["/usr/etc/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+	}
+	if e.Profile.Name == "rhapsody" {
+		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 	}
 	if e.Profile.Name == "macos" {
 		cmds["/usr/bin/top"] = e.macTop
+		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/usr/sbin/traceroute6"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 		cmds["/sbin/md5"] = solaris11.CmdBSDChecksum
 		cmds["/usr/bin/base64"] = portable["base64"]
 		cmds["/usr/bin/curl"] = solaris11.NewCurlCommand(solaris11.TransferConfig{
@@ -121,7 +127,7 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 		}
 		p.Printf("%s", e.expand(e.Profile.Mounts))
 	case "df":
-		p.Printf("%s", e.expand(e.Profile.DF))
+		return e.df(p)
 	case "ifconfig":
 		return e.ifconfig(p)
 	case "netstat":
@@ -130,6 +136,134 @@ func (e *Env) command(ctx context.Context, p *shell.Proc) int {
 		return e.native(ctx, p, name)
 	}
 	return 0
+}
+
+// df implements BSD/macOS/IRIX df(1) with -P, -k, and path operand filtering.
+func (e *Env) df(p *shell.Proc) int {
+	raw := e.expand(e.Profile.DF)
+	if len(p.Args) == 1 {
+		p.Printf("%s", raw)
+		return 0
+	}
+	var kilo, posix bool
+	var operands []string
+	endOpts := false
+	for _, arg := range p.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for ci := 1; ci < len(arg); ci++ {
+				switch arg[ci] {
+				case 'k':
+					kilo = true
+				case 'P':
+					posix = true
+				default:
+				}
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+
+	lines := strings.Split(strings.TrimRight(raw, "\n"), "\n")
+	if len(lines) < 2 {
+		p.Printf("%s", raw)
+		return 0
+	}
+	header := lines[0]
+	is512 := strings.Contains(header, "512-blocks")
+	hasType := strings.Contains(header, " Type ")
+
+	type dfRow struct {
+		fs, capPct, mount, rawLine string
+		totalKB, usedKB, availKB   int64
+	}
+	var allRows []dfRow
+	for _, line := range lines[1:] {
+		fields := strings.Fields(line)
+		off := 0
+		if hasType {
+			off = 1
+		}
+		if len(fields) < 6+off {
+			continue
+		}
+		tot, _ := strconv.ParseInt(fields[1+off], 10, 64)
+		used, _ := strconv.ParseInt(fields[2+off], 10, 64)
+		avail, _ := strconv.ParseInt(fields[3+off], 10, 64)
+		if is512 {
+			tot /= 2
+			used /= 2
+			avail /= 2
+		}
+		capPct := fields[4+off]
+		if !strings.HasSuffix(capPct, "%") {
+			capPct += "%"
+		}
+		allRows = append(allRows, dfRow{
+			fs:      fields[0],
+			totalKB: tot,
+			usedKB:  used,
+			availKB: avail,
+			capPct:  capPct,
+			mount:   fields[len(fields)-1],
+			rawLine: line,
+		})
+	}
+
+	selected := allRows
+	exitCode := 0
+	if len(operands) > 0 {
+		selected = nil
+		for _, op := range operands {
+			absPath := p.Abs(op)
+			if _, err := p.Sh.FS.Stat(absPath); err != nil {
+				p.Errorf("df: %s: No such file or directory", op)
+				exitCode = 1
+				continue
+			}
+			bestIdx := -1
+			bestLen := -1
+			for idx := range allRows {
+				mp := allRows[idx].mount
+				if absPath == mp || mp == "/" || strings.HasPrefix(absPath, mp+"/") {
+					if len(mp) > bestLen {
+						bestIdx = idx
+						bestLen = len(mp)
+					}
+				}
+			}
+			if bestIdx >= 0 {
+				selected = append(selected, allRows[bestIdx])
+			}
+		}
+		if len(selected) == 0 {
+			return exitCode
+		}
+	}
+
+	if posix || kilo {
+		mult := int64(1)
+		unitHdr := "1024-blocks"
+		if posix && !kilo {
+			mult = 2
+			unitHdr = "512-blocks"
+		}
+		p.Printf("Filesystem     %11s %10s %10s Capacity Mounted on\n", unitHdr, "Used", "Available")
+		for _, r := range selected {
+			p.Printf("%-14s %11d %10d %10d %8s %s\n", r.fs, r.totalKB*mult, r.usedKB*mult, r.availKB*mult, r.capPct, r.mount)
+		}
+		return exitCode
+	}
+
+	p.Printf("%s\n", header)
+	for _, r := range selected {
+		p.Printf("%s\n", r.rawLine)
+	}
+	return exitCode
 }
 
 // host describes this machine to the shared Unix commands. Each release's

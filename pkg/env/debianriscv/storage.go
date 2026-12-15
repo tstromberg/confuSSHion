@@ -129,9 +129,9 @@ func longestMountMatch(absPath string, mounts []MountInfo) *MountInfo {
 	return best
 }
 
-// RunDf implements GNU coreutils df(1) with -h, -T, -m, -k, -a, and path filtering.
+// RunDf implements GNU coreutils df(1) with -h, -T, -m, -k, -P, -a, and path filtering.
 func RunDf(proc *shell.Proc, mounts []MountInfo) int {
-	var human, showType, megabytes, showAll bool
+	var human, showType, megabytes, showAll, posix bool
 	var operands []string
 	endOpts := false
 	for idx := 1; idx < len(proc.Args); idx++ {
@@ -148,6 +148,8 @@ func RunDf(proc *shell.Proc, mounts []MountInfo) int {
 				showType = true
 			case "--megabytes":
 				megabytes = true
+			case "--portability":
+				posix = true
 			case "--all":
 				showAll = true
 			default:
@@ -163,6 +165,11 @@ func RunDf(proc *shell.Proc, mounts []MountInfo) int {
 					showType = true
 				case 'm':
 					megabytes = true
+				case 'k':
+					human = false
+					megabytes = false
+				case 'P':
+					posix = true
 				case 'a':
 					showAll = true
 				default:
@@ -200,6 +207,11 @@ func RunDf(proc *shell.Proc, mounts []MountInfo) int {
 
 	div := uint64(1)
 	sizeHdr := "1K-blocks"
+	useHdr := "Use%"
+	if posix {
+		sizeHdr = "1024-blocks"
+		useHdr = "Capacity"
+	}
 	if megabytes && !human {
 		div = 1024
 		sizeHdr = "1M-blocks"
@@ -213,13 +225,13 @@ func RunDf(proc *shell.Proc, mounts []MountInfo) int {
 
 	switch {
 	case showType && human:
-		proc.Printf("%-*s %-9s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Type", "Size", "Used", "Avail", "Use%", "Mounted on")
+		proc.Printf("%-*s %-9s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Type", "Size", "Used", "Avail", useHdr, "Mounted on")
 	case showType:
-		proc.Printf("%-*s %-9s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", "Type", sizeHdr, "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-*s %-9s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", "Type", sizeHdr, "Used", "Available", useHdr, "Mounted on")
 	case human:
-		proc.Printf("%-*s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Size", "Used", "Avail", "Use%", "Mounted on")
+		proc.Printf("%-*s %6s %6s %6s %5s %s\n", devWidth, "Filesystem", "Size", "Used", "Avail", useHdr, "Mounted on")
 	default:
-		proc.Printf("%-*s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", sizeHdr, "Used", "Available", "Use%", "Mounted on")
+		proc.Printf("%-*s %11s %11s %11s %5s %s\n", devWidth, "Filesystem", sizeHdr, "Used", "Available", useHdr, "Mounted on")
 	}
 
 	for i := range selected {

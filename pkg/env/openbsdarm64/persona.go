@@ -162,7 +162,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"uname", "uniq", "unzip", "uptime", "vmstat", "w", "wc", "which", "who", "whoami", "logname", "groups", "xargs", "arch",
 	}
 	usrSbinTools := []string{
-		"chown", "config", "cron", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd", "usbdevs",
+		"chown", "config", "cron", "pcidump", "pkg_add", "pkg_info", "rcctl", "sshd", "traceroute", "traceroute6", "usbdevs",
 		"useradd", "adduser", "usermod", "userdel", "userinfo", "user",
 		"groupadd", "groupdel", "groupinfo", "group",
 	}

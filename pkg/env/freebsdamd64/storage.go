@@ -984,9 +984,15 @@ func matchFreeBSDMount(absPath string) freebsdMountRow {
 func cmdDf(_ context.Context, proc *shell.Proc) int {
 	unit := "512"
 	showType := false
+	posix := false
 	var targets []string
+	endOpts := false
 	for _, arg := range proc.Args[1:] {
-		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && strings.HasPrefix(arg, "-") && len(arg) > 1 {
 			for _, ch := range arg[1:] {
 				switch ch {
 				case 'h', 'H':
@@ -999,6 +1005,8 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 					unit = "g"
 				case 'T':
 					showType = true
+				case 'P':
+					posix = true
 				default:
 				}
 			}
@@ -1026,11 +1034,19 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 	}
 
 	sizeHdr := "512-blocks"
+	availHdr := "Avail"
+	if posix {
+		availHdr = "Available"
+	}
 	switch unit {
 	case "h":
 		sizeHdr = "Size"
 	case "k":
-		sizeHdr = "1K-blocks"
+		if posix {
+			sizeHdr = "1024-blocks"
+		} else {
+			sizeHdr = "1K-blocks"
+		}
 	case "m":
 		sizeHdr = "1M-blocks"
 	case "g":
@@ -1039,9 +1055,9 @@ func cmdDf(_ context.Context, proc *shell.Proc) int {
 	}
 
 	if showType {
-		proc.Printf("%-18s %-6s %11s %10s %10s Capacity  Mounted on\n", "Filesystem", "Type", sizeHdr, "Used", "Avail")
+		proc.Printf("%-18s %-6s %11s %10s %10s Capacity  Mounted on\n", "Filesystem", "Type", sizeHdr, "Used", availHdr)
 	} else {
-		proc.Printf("%-18s %11s %10s %10s Capacity  Mounted on\n", "Filesystem", sizeHdr, "Used", "Avail")
+		proc.Printf("%-18s %11s %10s %10s Capacity  Mounted on\n", "Filesystem", sizeHdr, "Used", availHdr)
 	}
 	for idx := range rows {
 		row := &rows[idx]

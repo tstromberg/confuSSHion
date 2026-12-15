@@ -402,7 +402,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		"apt", "apt-get", "apt-cache", "dpkg",
 		"vcgencmd", "raspi-config", "pinctrl", "gpiodetect", "gpioinfo", "rpi-eeprom-update", "nmcli",
 		"docker", "psql", "pg_lsclusters", "python3", "python3.13",
-		"ss", "netstat", "ping", "ping6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
+		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {
 		putExec("/usr/bin/" + name)
 	}

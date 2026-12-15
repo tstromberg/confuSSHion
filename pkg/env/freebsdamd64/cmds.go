@@ -104,6 +104,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
 	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	reg(cmdSudo, "/usr/local/bin/sudo")
 	if e.Config.ReferenceHost != "" {
 		reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "/usr/local/bin/doas")
@@ -987,21 +988,28 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLs(_ context.Context, p *shell.Proc) int {
-	showAll, longFmt, human, dirOnly := false, false, false, false
+	var showAll, longFmt, human, dirOnly, onePerLine, columns, classify bool
 	var targets []string
 	for _, arg := range p.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' {
-			if strings.ContainsAny(arg[1:], "aA") {
-				showAll = true
-			}
-			if strings.Contains(arg[1:], "l") {
-				longFmt = true
-			}
-			if strings.Contains(arg[1:], "h") {
-				human = true
-			}
-			if strings.Contains(arg[1:], "d") {
-				dirOnly = true
+			for _, ch := range arg[1:] {
+				switch ch {
+				case 'a', 'A':
+					showAll = true
+				case 'l':
+					longFmt, onePerLine, columns = true, false, false
+				case '1':
+					onePerLine, longFmt, columns = true, false, false
+				case 'C':
+					columns, longFmt, onePerLine = true, false, false
+				case 'h':
+					human = true
+				case 'd':
+					dirOnly = true
+				case 'F':
+					classify = true
+				default:
+				}
 			}
 			continue
 		}
@@ -1010,7 +1018,22 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 	if len(targets) == 0 {
 		targets = []string{"."}
 	}
+	useCols := !longFmt && (columns || (!onePerLine && p.Terminal()))
 	status := 0
+	var fileNames []string
+	flushFiles := func() {
+		if len(fileNames) == 0 {
+			return
+		}
+		if useCols {
+			debianriscv.PrintLsColumns(p, fileNames)
+		} else {
+			for _, name := range fileNames {
+				p.Printf("%s\n", name)
+			}
+		}
+		fileNames = nil
+	}
 	for _, tgt := range targets {
 		abs := p.Abs(tgt)
 		node, err := p.Sh.FS.Lstat(abs)
@@ -1020,13 +1043,37 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 			continue
 		}
 		if !node.Mode.IsDir() || dirOnly {
-			printFreeBSDLs(p, tgt, node, longFmt, human)
+			if !longFmt {
+				fileNames = append(fileNames, tgt+bsdLsClassify(node.Mode, classify))
+				continue
+			}
+			printFreeBSDLs(p, tgt, node, longFmt, human, classify)
 			continue
 		}
+		flushFiles()
 		names, err := p.Sh.FS.ReadDir(abs)
 		if err != nil {
 			p.Errorf("ls: %s: %v", tgt, err)
 			status = 1
+			continue
+		}
+		if !longFmt {
+			var visible []string
+			for _, name := range names {
+				if !showAll && strings.HasPrefix(name, ".") {
+					continue
+				}
+				if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
+					visible = append(visible, name+bsdLsClassify(child.Mode, classify))
+				}
+			}
+			if useCols {
+				debianriscv.PrintLsColumns(p, visible)
+			} else {
+				for _, name := range visible {
+					p.Printf("%s\n", name)
+				}
+			}
 			continue
 		}
 		for _, name := range names {
@@ -1034,11 +1081,28 @@ func cmdLs(_ context.Context, p *shell.Proc) int {
 				continue
 			}
 			if child, cErr := p.Sh.FS.Lstat(path.Join(abs, name)); cErr == nil {
-				printFreeBSDLs(p, name, child, longFmt, human)
+				printFreeBSDLs(p, name, child, longFmt, human, classify)
 			}
 		}
 	}
+	flushFiles()
 	return status
+}
+
+func bsdLsClassify(mode fs.FileMode, classify bool) string {
+	if !classify {
+		return ""
+	}
+	switch {
+	case mode.IsDir():
+		return "/"
+	case mode&fs.ModeSymlink != 0:
+		return "@"
+	case mode&0o111 != 0 && mode.IsRegular():
+		return "*"
+	default:
+		return ""
+	}
 }
 
 func resolveFreeBSDOwner(s, fallback string) string {
@@ -1050,16 +1114,16 @@ func resolveFreeBSDOwner(s, fallback string) string {
 	}
 }
 
-func printFreeBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt, human bool) {
+func printFreeBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt, human, classify bool) {
 	if !longFmt {
-		p.Printf("%s\n", name)
+		p.Printf("%s%s\n", name, bsdLsClassify(node.Mode, classify))
 		return
 	}
 	owner := resolveFreeBSDOwner(node.Owner, "root")
 	group := resolveFreeBSDOwner(node.Group, "wheel")
-	disp := name
+	disp := name + bsdLsClassify(node.Mode, classify)
 	if node.Mode&fs.ModeSymlink != 0 && node.Target != "" {
-		disp += " -> " + node.Target
+		disp = name + " -> " + node.Target
 	}
 	var sizeStr string
 	if human && node.Size >= 1024 {

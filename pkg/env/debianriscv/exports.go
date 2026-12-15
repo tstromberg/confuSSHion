@@ -120,6 +120,12 @@ func FormatPOSIXMode(mode fs.FileMode) string {
 	return formatPOSIXMode(mode)
 }
 
+// PrintLsColumns formats ls entries into terminal-width columns matching the
+// active PTY width (or COLUMNS env var).
+func PrintLsColumns(proc *shell.Proc, names []string) {
+	printLsColumns(proc, names, lsTermWidth(proc))
+}
+
 // RunSystemctl executes systemctl(1) against the provided host and unit list.
 func RunSystemctl(ctx context.Context, proc *shell.Proc, hostname string, units []Unit) int {
 	e := &Env{Config: Config{Hostname: hostname}, Units: units}

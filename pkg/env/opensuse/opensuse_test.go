@@ -35,6 +35,10 @@ func TestOpenSUSECommandsLLMFree(t *testing.T) {
 		{"uname --kernel-name --machine --operating-system", "Linux x86_64 GNU/Linux"},
 		{"arch", "x86_64"},
 		{"nproc", "16"},
+		{"nproc --all", "16\n"},
+		{"nproc --ignore=2", "14\n"},
+		{"nproc --version", "nproc (GNU coreutils) 8.32"},
+		{"echo $LANG", "en_US.UTF-8\n"},
 		{"free -h", "62Gi"},
 		{"lscpu", "Silver 4314"},
 		{"cat /etc/os-release", `PRETTY_NAME="openSUSE Leap 15.6"`},
@@ -50,7 +54,12 @@ func TestOpenSUSECommandsLLMFree(t *testing.T) {
 		{"systemctl status wicked", "active (exited)"},
 		{"df -T", "btrfs"},
 		{"lsblk", "nvme0n1p2"},
+		{"lspci -nn -k", "Kernel driver in use: mgag200"},
 		{"lspci -nn -k", "Kernel driver in use: ice"},
+		{"traceroute -n -m 2 198.51.100.1", "1  10.52.14.1"},
+		{"cat /sys/bus/pci/devices/0000:02:00.0/vendor", "0x102b\n"},
+		{"cat /sys/bus/pci/devices/0000:02:00.0/device", "0x0522\n"},
+		{"cat /sys/bus/pci/devices/0000:02:00.0/class", "0x030000\n"},
 		{"dmesg", "FUJITSU PRIMERGY RX2530 M6"},
 	}
 	for _, tc := range cases {
