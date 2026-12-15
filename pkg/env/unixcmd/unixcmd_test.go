@@ -81,7 +81,7 @@ func TestUptime(t *testing.T) {
 		errOut string // regexp
 		code   int
 	}{
-		{"ng", host(Linux), "uptime", true, `^ \d\d:\d\d:\d\d up 3 days,  2:0[45],  1 user,  load average: 0\.08, 0\.12, 0\.09\n$`, `^$`, 0},
+		{"ng", host(Linux), "uptime", true, `^ \d\d:\d\d:\d\d up 3 days,  2:0[45],  1 user,  load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n$`, `^$`, 0},
 		{"ng no tty", host(Linux), "uptime", false, ` 0 users, `, `^$`, 0},
 		{"ng pretty", host(Linux), "uptime -p", false, `^up 3 days, 2 hours, [45] minutes\n$`, `^$`, 0},
 		{"ng since", host(Linux), "uptime --since", false, `^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\n$`, `^$`, 0},
@@ -91,10 +91,10 @@ func TestUptime(t *testing.T) {
 		{"legacy", legacy, "uptime", true, `^ \d\d:\d\d:\d\d up 3 days,  2:0[45],  1 user,  load average: `, `^$`, 0},
 		{"legacy -p", legacy, "uptime -p", false, `^$`, `^usage: uptime \[-V\]\n    -V    display version\n$`, 1},
 		{"legacy -V", legacy, "uptime -V", false, `^procps version 3\.2\.8\n$`, `^$`, 0},
-		{"bsd", host(BSD), "uptime", true, `^[ 1]\d:\d\d[AP]M  up 3 days,  2:0[45], 1 user, load averages: 0\.08, 0\.12, 0\.09\n$`, `^$`, 0},
+		{"bsd", host(BSD), "uptime", true, `^[ 1]\d:\d\d[AP]M  up 3 days,  2:0[45], 1 user, load averages: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n$`, `^$`, 0},
 		{"bsd bad", host(BSD), "uptime -p", false, `^$`, `^uptime: illegal option -- p\nusage: uptime\n$`, 1},
-		{"bsd43", host(BSD43), "uptime", true, `^ [ 1]\d:\d\d[ap]m  up 3 days,  2:0[45],  1 user,  load average: 0\.08, 0\.12, 0\.09\n$`, `^$`, 0},
-		{"darwin", host(Darwin), "uptime", true, `^[ 12]\d:\d\d  up 3 days,  2:0[45], 1 user, load averages: 0\.08 0\.12 0\.09\n$`, `^$`, 0},
+		{"bsd43", host(BSD43), "uptime", true, `^ [ 1]\d:\d\d[ap]m  up 3 days,  2:0[45],  1 user,  load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n$`, `^$`, 0},
+		{"darwin", host(Darwin), "uptime", true, `^[ 12]\d:\d\d  up 3 days,  2:0[45], 1 user, load averages: \d+\.\d\d \d+\.\d\d \d+\.\d\d\n$`, `^$`, 0},
 		{"sysv", host(SysV), "uptime", true, `^ [ 1]\d:\d\d[ap]m  up 3 day\(s\),  2:0[45],  1 user,  load average: `, `^$`, 0},
 	}
 	for _, tt := range tests {

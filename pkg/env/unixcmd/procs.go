@@ -397,14 +397,13 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 	})
 
 	var sb strings.Builder
-	hTick := *h
-	hTick.Load = LiveLoadAverages(st, h.Load, totalCPU)
+	loads := LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
 	cache := mem.BuffersKB + mem.CachedKB
 	used := mem.TotalKB - mem.FreeKB - cache
 	uDelta, sDelta := MonitorCPUJitter(st.Tick)
 
 	sleeping = max(sleeping+LiveProcCountDelta(st), 0)
-	fmt.Fprintf(&sb, "top -%s\n", UptimeLine(&hTick, Users(p)))
+	fmt.Fprintf(&sb, "top -%s\n", uptimeLineWithLoad(h, Users(p), loads))
 	fmt.Fprintf(&sb, "Tasks: %3d total, %3d running, %3d sleeping, %3d stopped, %3d zombie\n",
 		running+sleeping+stopped+zombie, running, sleeping, stopped, zombie)
 	w := pidWidth(h, p)

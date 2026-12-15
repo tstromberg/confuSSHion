@@ -124,6 +124,12 @@ func (h *Host) Up() time.Duration {
 	return max(time.Since(h.Boot), time.Minute)
 }
 
+// CurrentLoad returns the host's 1-, 5-, and 15-minute load averages with
+// smooth time-varying drift around h.Load, consistent with /proc/loadavg.
+func (h *Host) CurrentLoad() [3]float64 {
+	return env.LoadAverages(h.Load, h.Boot, time.Now())
+}
+
 // From returns the address the session logged in from: the real peer when
 // known, otherwise the host's jump box.
 func (h *Host) From(p *shell.Proc) string {

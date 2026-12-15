@@ -378,13 +378,14 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	rows := e.procList(p)
 	h := e.host()
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	load0 := max(h.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	loads := h.CurrentLoad()
+	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	us := max(0.0+uDelta, 0.0)
 	sy := max(0.3+sDelta, 0.0)
 	id := max(100.0-us-sy, 0.0)
 
 	var sb strings.Builder
-	head := fmt.Sprintf("load averages: %5.2f, %5.2f, %5.2f;", load0, h.Load[1], h.Load[2])
+	head := fmt.Sprintf("load averages: %5.2f, %5.2f, %5.2f;", load0, loads[1], loads[2])
 	// unixtop rounds uptime to the minute by adding 30 seconds.
 	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
 	fmt.Fprintf(&sb, "%-71s%s\n", head, h.Now().Format("15:04:05"))

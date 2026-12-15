@@ -5,8 +5,11 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -109,5 +112,88 @@ func TestPasswordLocked(t *testing.T) {
 		if field, locked := PasswordLocked(fsys, tc.user); field != tc.field || locked != tc.locked {
 			t.Errorf("%s: PasswordLocked(%q) = (%q, %t), want (%q, %t)", tc.name, tc.user, field, locked, tc.field, tc.locked)
 		}
+	}
+}
+
+func TestLoadAverages(t *testing.T) {
+	boot := time.Date(2026, 11, 4, 14, 5, 13, 0, time.UTC)
+
+	// Zero baseline (e.g. z/OS USS) stays zero.
+	if got := LoadAverages([3]float64{}, boot, boot.Add(10*time.Hour)); got != ([3]float64{}) {
+		t.Errorf("zero baseline drifted to %v", got)
+	}
+
+	// Over a few hours, an idle host's load averages should stay near base,
+	// never go negative, vary across time, and vary less on 15m than 1m.
+	base := [3]float64{0.11, 0.14, 0.12}
+	var mins, maxs [3]float64
+	mins = [3]float64{999, 999, 999}
+	seen := map[[3]float64]bool{}
+	var prev [3]float64
+	for step := range 720 { // 1 hour in 5s steps
+		ts := boot.Add(41*24*time.Hour + time.Duration(step)*5*time.Second)
+		got := LoadAverages(base, boot, ts)
+		seen[got] = true
+		for j := range 3 {
+			if got[j] < 0 {
+				t.Fatalf("negative load[%d] = %v", j, got[j])
+			}
+			if got[j] < mins[j] {
+				mins[j] = got[j]
+			}
+			if got[j] > maxs[j] {
+				maxs[j] = got[j]
+			}
+			if math.Abs(got[j]-base[j]) > 0.10 {
+				t.Errorf("idle load[%d] = %.2f strayed too far from %.2f", j, got[j], base[j])
+			}
+		}
+		// Adjacent 5-second ticks should change smoothly.
+		if step > 0 && math.Abs(got[0]-prev[0]) > 0.03 {
+			t.Errorf("abrupt 5s jump in load1: %.2f -> %.2f", prev[0], got[0])
+		}
+		prev = got
+	}
+	if len(seen) < 10 {
+		t.Errorf("expected noticeable variance over 1h, only saw %d distinct tuples", len(seen))
+	}
+	span1 := maxs[0] - mins[0]
+	span15 := maxs[2] - mins[2]
+	if span1 <= span15 {
+		t.Errorf("expected 1m span (%.2f) > 15m span (%.2f)", span1, span15)
+	}
+
+	// Same 5-second kernel tick returns identical values so /proc/loadavg and uptime agree.
+	t0 := boot.Add(41*24*time.Hour + 12*time.Second)
+	if a, b := LoadAverages(base, boot, t0), LoadAverages(base, boot, t0.Add(2*time.Second)); a != b {
+		t.Errorf("same 5s tick disagreed: %v vs %v", a, b)
+	}
+
+	// Busy host scales proportionally without going wild.
+	busy := [3]float64{12.33, 13.36, 14.32}
+	for step := range 240 {
+		ts := boot.Add(10*24*time.Hour + time.Duration(step)*15*time.Second)
+		got := LoadAverages(busy, boot, ts)
+		if math.Abs(got[0]-busy[0]) > 1.5 || math.Abs(got[2]-busy[2]) > 0.6 {
+			t.Errorf("busy load %v strayed too far from %v", got, busy)
+		}
+	}
+}
+
+func TestProcLoadavg(t *testing.T) {
+	boot := time.Now().Add(-41 * 24 * time.Hour)
+	gen := ProcLoadavg([3]float64{0.11, 0.14, 0.12}, boot, 1, 184, 1620)
+	a := strings.Fields(string(gen()))
+	b := strings.Fields(string(gen()))
+	if len(a) != 5 || len(b) != 5 {
+		t.Fatalf("malformed /proc/loadavg: %q / %q", a, b)
+	}
+	pidA, errA := strconv.Atoi(a[4])
+	pidB, errB := strconv.Atoi(b[4])
+	if errA != nil || errB != nil || pidB <= pidA {
+		t.Errorf("last_pid did not advance across reads: %q -> %q", a[4], b[4])
+	}
+	if !strings.Contains(a[3], "/") {
+		t.Errorf("expected running/total in field 4, got %q", a[3])
 	}
 }

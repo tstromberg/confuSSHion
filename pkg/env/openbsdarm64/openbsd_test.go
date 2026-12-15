@@ -91,7 +91,7 @@ func TestOpenBSDArm64PersonaAndCommands(t *testing.T) {
 		{"df", "root", "df -h", "/dev/sd0a", "", 0},
 		{"doas nonroot", "ops", "doas id", "", "Authentication failed", 1},
 		{"file ksh", "root", "file /bin/ksh", "AArch64", "", 0},
-		{"uptime", "root", "uptime", " 0 users, load averages: 0.05, 0.07, 0.04\n", "", 0},
+		{"uptime", "root", "uptime", " 0 users, load averages: ", "", 0},
 		{"uptime bad flag", "root", "uptime -p", "", "uptime: unknown option -- p\nusage: uptime", 1},
 		{"su", "ops", "su", "", "Sorry", 1},
 	}

@@ -317,6 +317,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/uptime", "3229200.00 2551068.00\n", 0o444, bootNow)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.79)
 	putFile("/proc/loadavg", "0.34 0.28 0.22 1/54 318\n", 0o444, bootNow)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.34, 0.28, 0.22}, e.BootTime, 1, 54, 318)
 	putFile("/proc/mounts",
 		"rootfs / rootfs rw 0 0\n"+
 			"/dev/root / squashfs ro,relatime 0 0\n"+

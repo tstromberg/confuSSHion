@@ -628,6 +628,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, _ time.Time, putFil
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*3.8), 0o444)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 3.8)
 	putFile("/proc/loadavg", "0.14 0.18 0.15 1/168 1204\n", 0o444)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.14, 0.18, 0.15}, e.BootTime, 1, 168, 1204)
 	putFile("/proc/meminfo",
 		fmt.Sprintf("MemTotal:        %d kB\nMemFree:         5142816 kB\nMemAvailable:    6721408 kB\n"+
 			"Buffers:          184320 kB\nCached:          1482752 kB\nSwapCached:            0 kB\n"+

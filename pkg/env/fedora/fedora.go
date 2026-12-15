@@ -607,6 +607,7 @@ DirectMap1G:    24117248 kB
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*7.5), 0o444)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 7.5)
 	putFile("/proc/loadavg", "0.08 0.11 0.09 1/192 1428\n", 0o444)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.08, 0.11, 0.09}, e.BootTime, 1, 192, 1428)
 	putFile("/proc/mounts", fedoraProcMounts(), 0o444)
 	putFile("/proc/partitions", fedoraProcPartitions(), 0o444)
 	putFile("/proc/swaps",

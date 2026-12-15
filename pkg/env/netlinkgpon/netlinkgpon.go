@@ -272,6 +272,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/uptime", "1231200.00 2384110.00\n", 0o444, bootNow)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 1.94)
 	putFile("/proc/loadavg", "0.08 0.05 0.02 1/42 412\n", 0o444, bootNow)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.08, 0.05, 0.02}, e.BootTime, 1, 42, 412)
 	putFile("/proc/cpuinfo",
 		"system type\t\t: Realtek RTL9607C\n"+
 			"machine\t\t\t: "+hardwareModel+"\n"+

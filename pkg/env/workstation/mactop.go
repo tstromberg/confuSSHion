@@ -673,10 +673,11 @@ func (e *Env) macGlobals(procs []macProc, n, elapsed int, logging bool) []string
 		user, sys = 294, 405
 	}
 	physMB := e.Profile.MemoryMB
+	loads := h.CurrentLoad()
 	return []string{
 		b.String(),
 		clock,
-		fmt.Sprintf("Load Avg: %.2f, %.2f, %.2f ", h.Load[0], h.Load[1], h.Load[2]),
+		fmt.Sprintf("Load Avg: %.2f, %.2f, %.2f ", loads[0], loads[1], loads[2]),
 		fmt.Sprintf("CPU usage: %s user, %s sys, %s idle ", macCPUPercent(user), macCPUPercent(sys), macCPUPercent(10000-user-sys)),
 		"SharedLibs: 287M resident, 54M data, 22M linkedit.",
 		fmt.Sprintf("MemRegions: %d total, 2047M resident, 82M private, 721M shared.", 48712+n*37),

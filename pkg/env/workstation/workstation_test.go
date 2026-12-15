@@ -355,10 +355,10 @@ func TestWorkstationPasswd(t *testing.T) {
 // utmp does, and that each release prints its own w.c uptime line.
 func TestUtmpSessions(t *testing.T) {
 	lines := map[string]*regexp.Regexp{
-		"macos":    regexp.MustCompile(`^[ \d]\d:\d\d  up .*, 1 user, load averages: 0\.08 0\.06 0\.04\n`),
-		"rhapsody": regexp.MustCompile(`^[ \d]\d:\d\d[AP]M  up .*, 1 user, load averages: 0\.08, 0\.06, 0\.04\n`),
-		"nextstep": regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: 0\.08, 0\.06, 0\.04\n`),
-		"irix":     regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: 0\.08, 0\.06, 0\.04\n`),
+		"macos":    regexp.MustCompile(`^[ \d]\d:\d\d  up .*, 1 user, load averages: \d+\.\d\d \d+\.\d\d \d+\.\d\d\n`),
+		"rhapsody": regexp.MustCompile(`^[ \d]\d:\d\d[AP]M  up .*, 1 user, load averages: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n`),
+		"nextstep": regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n`),
+		"irix":     regexp.MustCompile(`^ [ \d]\d:\d\d[ap]m  up .*,  1 user,  load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n`),
 	}
 	ttys := map[string]string{"macos": "ttys000", "rhapsody": "ttyp0", "nextstep": "ttyp0", "irix": "ttyq0"}
 	for _, e := range profiles(t) {

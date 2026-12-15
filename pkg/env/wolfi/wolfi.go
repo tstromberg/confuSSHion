@@ -369,6 +369,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/uptime", "", 0o444)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 3.6)
 	putFile("/proc/loadavg", "0.21 0.17 0.11 2/1184 58\n", 0o444)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.21, 0.17, 0.11}, e.BootTime, 2, 1184, 58)
 	putFile("/proc/cpuinfo", cpuinfo(), 0o444)
 	putFile("/proc/meminfo", fmt.Sprintf("MemTotal:       %d kB\nMemFree:         8711204 kB\nMemAvailable:   13209876 kB\n"+
 		"Buffers:          219412 kB\nCached:          4310128 kB\nSwapCached:            0 kB\n"+

@@ -126,6 +126,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	return cmds
 }
 
+func formatBSDLoadavg(l [3]float64) string {
+	return fmt.Sprintf("{ %.2f %.2f %.2f }", l[0], l[1], l[2])
+}
+
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Boot:     e.BootTime,
@@ -229,7 +233,7 @@ func (e *Env) cmdSysctl(_ context.Context, p *shell.Proc) int {
 		"hw.usermem":               "31842107392",
 		"hw.pagesize":              "4096",
 		"hw.sensors.cpu0.temp0":    "38.00 degC",
-		"vm.loadavg":               "{ 0.11 0.09 0.08 }",
+		"vm.loadavg":               formatBSDLoadavg(e.host().CurrentLoad()),
 		"vm.swap_size":             "2097152",
 		"vfs.hammer2.version":      "1",
 		"vfs.hammer2.dedup_enable": "1",
@@ -779,7 +783,7 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		running = 1
 	}
 
-	loads := unixcmd.LiveLoadAverages(st, h.Load, totalCPU)
+	loads := unixcmd.LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)

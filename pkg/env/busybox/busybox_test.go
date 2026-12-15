@@ -107,9 +107,9 @@ func TestBusyBoxDispatchAndCommands(t *testing.T) {
 		{"free", "65536"},
 		{"free -m", "64"},
 		{"free -b", "67108864"},
-		{"uptime", "load average: 0.15, 0.12, 0.08"},
+		{"uptime", "load average: "},
 		{"ps", "/usr/bin/Sofia"},
-		{"top", "Load average: 0.15 0.12 0.08"},
+		{"top", "Load average: "},
 		{"pidof Sofia", "200"},
 		{"id", "uid=0(root)"},
 	} {

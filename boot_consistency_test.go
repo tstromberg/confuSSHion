@@ -21,6 +21,7 @@ var (
 	upHours = regexp.MustCompile(`(\d+)\s+(?:hrs?|hours?|hr\(s\))\b`)
 	upMins  = regexp.MustCompile(`(\d+)\s+min`)
 	whoBoot = regexp.MustCompile(`system boot\s+(\d{4}-\d\d-\d\d \d\d:\d\d|[A-Z][a-z]{2} [ \d]\d \d\d:\d\d)`)
+	loadRE  = regexp.MustCompile(`load averages?:\s*(\d+\.\d+)[,\s]+(\d+\.\d+)[,\s]+(\d+\.\d+)`)
 )
 
 // parseUptime returns how long uptime(1) or w(1) says the machine has been up.
@@ -140,6 +141,119 @@ func parseWhoBoot(who, offset string, now time.Time) (time.Time, bool) {
 		b = b.AddDate(-1, 0, 0)
 	}
 	return b, true
+}
+
+// parseLoadTriplet extracts a 1/5/15-minute load triplet from uptime, w,
+// /proc/loadavg, or sysctl -n vm.loadavg output.
+func parseLoadTriplet(s string) ([3]float64, bool) {
+	if m := loadRE.FindStringSubmatch(s); m != nil {
+		return parse3Floats(m[1], m[2], m[3])
+	}
+	f := strings.Fields(strings.Trim(strings.TrimSpace(s), "{}"))
+	if len(f) >= 3 {
+		return parse3Floats(f[0], f[1], f[2])
+	}
+	return [3]float64{}, false
+}
+
+func parse3Floats(a, b, c string) ([3]float64, bool) {
+	v0, err0 := strconv.ParseFloat(a, 64)
+	v1, err1 := strconv.ParseFloat(b, 64)
+	v2, err2 := strconv.ParseFloat(c, 64)
+	if err0 != nil || err1 != nil || err2 != nil {
+		return [3]float64{}, false
+	}
+	return [3]float64{v0, v1, v2}, true
+}
+
+// TestLoadAverageConsistentAcrossCommands checks that every command exposing
+// load averages (/proc/loadavg, uptime, w, sysctl vm.loadavg) agrees closely
+// at the same instant, and that /proc/loadavg advances last_pid across reads.
+func TestLoadAverageConsistentAcrossCommands(t *testing.T) {
+	dists := []string{
+		"ubuntu-amd64", "openwrt", "debian-riscv", "freebsd-amd64", "openbsd-arm64", "fedora",
+		"openeuler-loongarch", "opensuse-leap", "almalinux-ua", "netbsd-vax", "redstar", "macos", "rhapsody",
+		"nextstep", "irix", "aix", "ultrix", "netlink-gpon", "astra-linux", "unixware", "raspios",
+		"dragonflybsd", "hurd", "debian-amd64", "endeavouros", "nixos", "wolfi", "hisilicon-dvr",
+	}
+	root := map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}}
+	for _, dist := range dists {
+		t.Run(dist, func(t *testing.T) {
+			checkPersonaLoadConsistency(t, dist, root)
+		})
+	}
+}
+
+func checkPersonaLoadConsistency(t *testing.T, dist string, root map[string]*vfs.Node) {
+	t.Helper()
+	p, err := loadSyntheticPersona(dist, nil)
+	if p == nil && err == nil {
+		p, err = buildTreePersona(dist, root, nil)
+	}
+	if err != nil || p == nil {
+		t.Fatalf("persona %s: %v", dist, err)
+	}
+	fsys := &vfs.FS{Base: p.Info().Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var out bytes.Buffer
+	sh := shell.New(fsys, 1200, "/", p.InitialEnv("root"))
+	sh.Cmds = p.Commands()
+	sh.Stdin, sh.Stdout, sh.Stderr = strings.NewReader(""), &out, &bytes.Buffer{}
+	sh.Unknown = func(context.Context, *shell.Proc) int { return 127 }
+	run := func(cmd string) (string, int) {
+		out.Reset()
+		code := sh.RunCommand(t.Context(), cmd)
+		return out.String(), code
+	}
+
+	loads := map[string][3]float64{}
+	if s, code := run("cat /proc/loadavg"); code == 0 {
+		if l, ok := parseLoadTriplet(s); ok {
+			loads["/proc/loadavg"] = l
+		}
+		checkProcLoadavgPIDAdvances(t, s, run)
+	}
+	for _, cmd := range []string{"uptime", "w", "sysctl -n vm.loadavg"} {
+		if s, code := run(cmd); code == 0 {
+			line, _, _ := strings.Cut(s, "\n")
+			if l, ok := parseLoadTriplet(line); ok {
+				loads[cmd] = l
+			}
+		}
+	}
+	if len(loads) == 0 {
+		t.Fatalf("no command reported load averages")
+	}
+	var ref [3]float64
+	refName := ""
+	for name, l := range loads {
+		if refName == "" || name == "/proc/loadavg" {
+			ref, refName = l, name
+		}
+	}
+	// Allow a tiny delta in case a 5s kernel tick boundary falls between commands.
+	maxTol := 0.05 + (ref[0]+ref[1]+ref[2])/3.0*0.03
+	for name, l := range loads {
+		for i := range 3 {
+			if math.Abs(l[i]-ref[i]) > maxTol {
+				t.Errorf("%s reported %v but %s reported %v", name, l, refName, ref)
+				break
+			}
+		}
+	}
+}
+
+func checkProcLoadavgPIDAdvances(t *testing.T, first string, run func(string) (string, int)) {
+	t.Helper()
+	second, _ := run("cat /proc/loadavg")
+	f1, f2 := strings.Fields(first), strings.Fields(second)
+	if len(f1) != 5 || len(f2) != 5 {
+		t.Fatalf("/proc/loadavg malformed: %q / %q", first, second)
+	}
+	p1, err1 := strconv.Atoi(f1[4])
+	p2, err2 := strconv.Atoi(f2[4])
+	if err1 != nil || err2 != nil || p2 <= p1 {
+		t.Errorf("/proc/loadavg last_pid did not advance: %q -> %q", f1[4], f2[4])
+	}
 }
 
 // parseLstart reads ps's lstart, a ctime-style local time, in the zone

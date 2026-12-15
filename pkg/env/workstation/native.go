@@ -61,7 +61,14 @@ func (e *Env) native(ctx context.Context, proc *shell.Proc, name string) int {
 `, int(time.Since(e.BootTime).Hours())/24)
 		}
 	case "hostinfo":
-		proc.Printf("%s", e.Profile.Hardware)
+		out := e.Profile.Hardware
+		if strings.Contains(out, "Load average: 0.08, Mach factor: 0.92") {
+			l := e.host().CurrentLoad()
+			mach := max(1.0-l[0], 0.01)
+			out = strings.Replace(out, "Load average: 0.08, Mach factor: 0.92",
+				fmt.Sprintf("Load average: %.2f, Mach factor: %.2f", l[0], mach), 1)
+		}
+		proc.Printf("%s", out)
 	case "diskutil":
 		if len(proc.Args) < 2 {
 			return usage(proc, "diskutil list | info device")
@@ -267,6 +274,10 @@ func (e *Env) sysctl(p *shell.Proc) int {
 		"kern.boottime": fmt.Sprintf("{ sec = %d, usec = 0 } %s",
 			e.BootTime.Unix(),
 			e.BootTime.Format("Mon Jan _2 15:04:05 2006")),
+		"vm.loadavg": func() string {
+			l := e.host().CurrentLoad()
+			return fmt.Sprintf("{ %.2f %.2f %.2f }", l[0], l[1], l[2])
+		}(),
 	}
 	keys := []string{}
 	namesOnly := false

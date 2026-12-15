@@ -248,7 +248,8 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 	// 13. top must display all 8 processes including the running top (STAT R) matching 1/8 1201.
 	code, out, errOut = run(`top`)
 	if code != 0 || errOut != "" ||
-		!strings.Contains(out, "Load average: 0.08 0.05 0.02 1/8 1201\n") ||
+		!strings.Contains(out, "Load average: ") ||
+		!strings.Contains(out, " 1/8 1201\n") ||
 		!strings.Contains(out, "1200   248 marketing") ||
 		!strings.Contains(out, "1201  1200 marketing R") {
 		t.Errorf("cmd 13 (top) => code=%d err=%q out:\n%s", code, errOut, out)

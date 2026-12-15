@@ -43,7 +43,7 @@ func TestCommands(t *testing.T) {
 		{"ps", "PID   USER     TIME  COMMAND\n    1 root      0:00 sshd: /usr/bin/sshd -D -e [listener] 0 of 10-100 startups\n"},
 		{"ps", "  500 root      0:00 -ash\n"},
 		{"top -bn1", "  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n"},
-		{"uptime", " up 9 days,  7:00,  0 users,  load average: 0.21, 0.17, 0.11\n"},
+		{"uptime", " up 9 days,  7:00,  0 users,  load average: "},
 		{"busybox", "BusyBox v1.38.0 (2026-11-23 14:24:12 UTC) multi-call binary.\n"},
 		{"busybox --list | wc -l", "219\n"},
 		{"curl -V", "curl 8.23.0 (x86_64-pc-linux-gnu) libcurl/8.23.0 OpenSSL/4.0.4"},

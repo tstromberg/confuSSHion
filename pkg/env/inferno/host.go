@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -75,6 +76,7 @@ func (e *Env) seedHost(nodes map[string]*vfs.Node, installed time.Time) {
 		"MemAvailable:    1612480 kB\nBuffers:           48212 kB\nCached:           702144 kB\nSwapTotal:        998396 kB\n"+
 		"SwapFree:         998396 kB\n")
 	put("/proc/loadavg", "root", 0o444, "0.04 0.03 0.00 1/121 1932\n")
+	nodes[hostLocal+"/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.04, 0.03, 0.00}, e.BootTime, 1, 121, 1932)
 	put("/usr/local/bin/emush", "root", 0o755, emushScript)
 }
 
@@ -350,9 +352,11 @@ func (h *hostProc) run(ctx context.Context, argv []string) (code int, ok bool) {
 	case "ps":
 		h.ps(args)
 	case "uptime":
-		up := time.Since(h.s.env.BootTime)
-		wprintf(h.out, " %s up %d days, %2d:%02d,  1 user,  load average: 0.04, 0.03, 0.00\n",
-			time.Now().UTC().Format("15:04:05"), int(up.Hours())/24, int(up.Hours())%24, int(up.Minutes())%60)
+		now := time.Now().UTC()
+		up := now.Sub(h.s.env.BootTime)
+		l := env.LoadAverages([3]float64{0.04, 0.03, 0.00}, h.s.env.BootTime, now)
+		wprintf(h.out, " %s up %d days, %2d:%02d,  1 user,  load average: %.2f, %.2f, %.2f\n",
+			now.Format("15:04:05"), int(up.Hours())/24, int(up.Hours())%24, int(up.Minutes())%60, l[0], l[1], l[2])
 	case "nproc":
 		wprint(h.out, "2\n")
 	case "free":

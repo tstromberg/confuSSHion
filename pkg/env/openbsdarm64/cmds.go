@@ -219,7 +219,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.pagesize":              "4096",
 		"hw.disknames":             "sd0:c4b81a92e0d412f1",
 		"hw.diskcount":             "1",
-		"vm.loadavg":               "0.05 0.07 0.04",
+		"vm.loadavg":               formatOpenBSDLoadavg(e.host().CurrentLoad()),
 		"net.inet.ip.forwarding":   "0",
 		"net.inet6.ip6.forwarding": "0",
 	}
@@ -597,15 +597,16 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 	act := 214 + rss/1024
 	up := max(int(time.Since(e.BootTime)/time.Second), 0)
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	load0 := max(0.05+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	loads := e.host().CurrentLoad()
+	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	us := max(0.2+uDelta, 0.0)
 	sy := max(0.3+sDelta, 0.0)
 	id := max(100.0-us-sy, 0.0)
 	states := fmt.Sprintf("%4.1f%% user,  0.0%% nice, %4.1f%% sys,  0.0%% spin,  0.0%% intr, %4.1f%% idle", us, sy, id)
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "load averages: %5.2f,  0.07,  0.04    %s.%s %s\n",
-		load0, e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
+	fmt.Fprintf(&sb, "load averages: %5.2f, %5.2f, %5.2f    %s.%s %s\n",
+		load0, loads[1], loads[2], e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
 	fmt.Fprintf(&sb, "%d processes: %d idle, 1 on processor  up %d days %02d:%02d:%02d\n",
 		total, total-1, up/86400, up%86400/3600, up%3600/60, up%60)
 	if !st.PerCPU {
@@ -669,6 +670,10 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 }
 
 // host describes this machine to the shared Unix commands.
+func formatOpenBSDLoadavg(l [3]float64) string {
+	return fmt.Sprintf("%.2f %.2f %.2f", l[0], l[1], l[2])
+}
+
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Style:    unixcmd.BSD,

@@ -81,7 +81,8 @@ func (e *Env) irixTop(ctx context.Context, proc *shell.Proc) int {
 func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, topn int, st unixcmd.MonitorState) string {
 	h := e.host()
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	load0 := max(h.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	loads := h.CurrentLoad()
+	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	var rows []unixcmd.TopRow
 	total, running := 0, 0
 	procs := e.procList(proc)
@@ -112,7 +113,7 @@ func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, top
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "load averages: %5.2f, %5.2f, %5.2f    %s\n", load0, h.Load[1], h.Load[2], h.Now().Format("15:04:05"))
+	fmt.Fprintf(&sb, "load averages: %5.2f, %5.2f, %5.2f    %s\n", load0, loads[1], loads[2], h.Now().Format("15:04:05"))
 	// top pads the label to column 15 for up to four digits.
 	fmt.Fprintf(&sb, "%d processes:%s", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)))
 	var states []string

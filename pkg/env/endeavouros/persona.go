@@ -345,6 +345,7 @@ Hugepagesize:       2048 kB
 	put("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSec, upSec*float64(cpuThreads)*0.72))
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, float64(cpuThreads)*0.72)
 	put("/proc/loadavg", "3.20 3.86 3.85 3/3412 2911321\n")
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{3.20, 3.86, 3.85}, e.BootTime, 3, 3412, 2911321)
 	put("/proc/swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n")
 	put("/proc/stat", "cpu  2480340572 294378342 378223498 8172587352 233117315 24326894 10512212 0 0 0\n"+
 		"cpu0 28410494 2306371 5239397 49960497 2775770 231177 1200104 0 0 0\n"+

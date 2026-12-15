@@ -204,6 +204,9 @@ func verifyLinuxProcAndSys(t *testing.T, tc *linuxProcfsCase) {
 	if upNode, err := fsys.Stat("/proc/uptime"); err != nil || upNode.Gen == nil {
 		t.Errorf("/proc/uptime must use a dynamic Gen function so uptime ticks across reads (err=%v)", err)
 	}
+	if loadNode, err := fsys.Stat("/proc/loadavg"); err != nil || loadNode.Gen == nil {
+		t.Errorf("/proc/loadavg must use a dynamic Gen function so load averages drift over time (err=%v)", err)
+	}
 
 	procEntries, err := fsys.ReadDir("/proc")
 	if err != nil {

@@ -91,7 +91,7 @@ func TestFreeBSDAmd64PersonaAndCommands(t *testing.T) {
 		{"nvidia-smi query name", "root", "nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1", "NVIDIA L4\n", "", 0},
 		{"nvidia-smi -q product name", "root", `nvidia-smi -q | grep "Product Name" | awk '{print $4, $5, $6, $7, $8, $9, $10, $11}'`, "NVIDIA L4      \n", "", 0},
 		{"file sh", "root", "file /bin/sh", "AMD64", "", 0},
-		{"uptime", "root", "uptime", " 0 users, load averages: 0.06, 0.09, 0.05\n", "", 0},
+		{"uptime", "root", "uptime", " 0 users, load averages: ", "", 0},
 		{"uptime bad flag", "root", "uptime -p", "", "uptime: illegal option -- p\nusage: uptime", 1},
 		{"su", "ops", "su", "", "su: Sorry", 1},
 	}

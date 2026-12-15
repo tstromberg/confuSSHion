@@ -7,7 +7,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strings"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata" // zones resolve the same on every host the honeypot runs on
 
@@ -259,6 +261,133 @@ func ProcUptime(boot time.Time, idle float64) func() []byte {
 	return func() []byte {
 		up := time.Since(boot).Seconds()
 		return fmt.Appendf(nil, "%.2f %.2f\n", up, up*idle)
+	}
+}
+
+// LoadAverages returns believable 1-, 5-, and 15-minute load averages drifting
+// smoothly around base at time now. The perturbation models an underlying
+// multi-timescale activity signal passed through first-order exponential
+// low-pass filters with time constants 60s, 300s, and 900s (matching how Unix
+// kernels compute load averages), sampled on 5-second kernel ticks so
+// back-to-back reads of /proc/loadavg, uptime, and w stay consistent while
+// drifting organically across connections.
+//
+// A zero baseline ([3]float64{}) is preserved verbatim for systems such as
+// z/OS USS that do not maintain Unix load averages.
+func LoadAverages(base [3]float64, boot, now time.Time) [3]float64 {
+	if base == ([3]float64{}) {
+		return base
+	}
+	avg := (base[0] + base[1] + base[2]) / 3.0
+	amp := 0.06 + avg*0.08
+
+	// Sample on 5-second kernel ticks (Linux LOAD_FREQ = 5*HZ + 1; BSD loadav = 5s),
+	// aligned to boot when boot is a plausible timestamp.
+	var ticks int64
+	if !boot.IsZero() && now.After(boot) && now.Year()-boot.Year() < 200 {
+		ticks = int64(now.Sub(boot) / (5 * time.Second))
+	} else {
+		ticks = now.Unix() / 5
+	}
+	t := float64(ticks * 5)
+
+	// Derive deterministic per-host wave phases from boot and base so different
+	// sensors and personas do not oscillate in lockstep.
+	seed := uint64(boot.UnixNano()) ^
+		math.Float64bits(base[0])*0x9e3779b97f4a7c15 ^
+		math.Float64bits(base[1])*0xbf58476d1ce4e5b9 ^
+		math.Float64bits(base[2])*0x94d049bb133111eb
+
+	// Four incommensurate periods (fast daemon/cron ripple through multi-hour
+	// drift). Weight w1 is each component's peak contribution to the 1-minute
+	// average as a fraction of amp; rawAmp = w1*amp / H(omega, 60) is then
+	// evaluated through the exact first-order filter response for tau = 60s,
+	// 300s, and 900s so 5m and 15m naturally lag and damp 1m.
+	waves := [4]struct {
+		period float64
+		w1     float64
+	}{
+		{67, 0.35},
+		{313, 0.30},
+		{1511, 0.20},
+		{10937, 0.15},
+	}
+	taus := [3]float64{60, 300, 900}
+
+	var delta [3]float64
+	for i, w := range waves {
+		seed = splitMix64(seed + uint64(i+1)*0x9e3779b97f4a7c15)
+		phase := float64(seed>>11) * (2 * math.Pi / (1 << 53))
+		omega := 2 * math.Pi / w.period
+		rawAmp := w.w1 * amp * math.Hypot(1, omega*taus[0])
+		for j, tau := range taus {
+			ot := omega * tau
+			gain := rawAmp / math.Hypot(1, ot)
+			lag := math.Atan(ot)
+			delta[j] += gain * math.Sin(omega*t+phase-lag)
+		}
+	}
+
+	var out [3]float64
+	for j := range 3 {
+		v := base[j] + delta[j]
+		if v < 0.005 {
+			out[j] = 0
+		} else {
+			out[j] = math.Round(v*100) / 100
+		}
+	}
+	return out
+}
+
+func splitMix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
+// ProcLoadavg returns a vfs.Node Gen function for /proc/loadavg whose 1/5/15m
+// load averages drift smoothly via LoadAverages, with small matching task-count
+// variation and an advancing last-PID counter across reads.
+func ProcLoadavg(base [3]float64, boot time.Time, running, total, lastPID int) func() []byte {
+	created := time.Now()
+	var reads atomic.Int64
+	if running < 1 {
+		running = 1
+	}
+	if total < running {
+		total = running
+	}
+	if lastPID < 2 {
+		lastPID = 2
+	}
+	pidMax := int64(32768)
+	if lastPID >= 32768 {
+		pidMax = 4194304
+	}
+	pidFloor := int64(min(lastPID, 300))
+	span := pidMax - pidFloor
+
+	return func() []byte {
+		now := time.Now()
+		l := LoadAverages(base, boot, now)
+		avg := (base[0] + base[1] + base[2]) / 3.0
+		amp := 0.06 + avg*0.08
+		rel := (l[0] - base[0]) / amp
+
+		r := running
+		if rel > 0.35 {
+			r++
+		} else if rel < -0.5 && r > 1 {
+			r--
+		}
+		tot := max(total+int(math.Round(rel*2)), r)
+
+		n := reads.Add(1)
+		elapsed := max(int64(now.Sub(created)/time.Second), 0)
+		pid := pidFloor + (int64(lastPID)-pidFloor+n*2+elapsed/6)%span
+		return fmt.Appendf(nil, "%.2f %.2f %.2f %d/%d %d\n", l[0], l[1], l[2], r, tot, pid)
 	}
 }
 

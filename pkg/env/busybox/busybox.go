@@ -401,7 +401,8 @@ func Uptime(cfg *Config) shell.Command {
 		if cfg.UptimeUsers {
 			fmt.Fprintf(&b, ",  %d users", cfg.Users)
 		}
-		fmt.Fprintf(&b, ",  load average: %.2f, %.2f, %.2f\n", cfg.Load[0], cfg.Load[1], cfg.Load[2])
+		l := env.LoadAverages(cfg.Load, cfg.BootTime, now)
+		fmt.Fprintf(&b, ",  load average: %.2f, %.2f, %.2f\n", l[0], l[1], l[2])
 		p.Printf("%s", b.String())
 		return 0
 	}
@@ -543,10 +544,11 @@ func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) 
 		cpuLine = fmt.Sprintf("CPU: %3d%% usr %3d%% sys   0%% nic %3d%% idle   0%% io   0%% irq   0%% sirq", usr, sys, idle)
 	}
 	fmt.Fprintf(&sb, "%s\n", cpuLine)
-	load0 := max(cfg.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	l := env.LoadAverages(cfg.Load, cfg.BootTime, time.Now())
+	load0 := max(l[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	totalTasks := max(len(rows)+unixcmd.LiveProcCountDelta(st), 1)
 	fmt.Fprintf(&sb, "Load average: %.2f %.2f %.2f 1/%d %d\n",
-		load0, cfg.Load[1], cfg.Load[2], totalTasks, p.PID)
+		load0, l[1], l[2], totalTasks, p.PID)
 	if cfg.TopShowCPUColumn {
 		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n")
 	} else {

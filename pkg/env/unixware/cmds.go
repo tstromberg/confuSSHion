@@ -67,7 +67,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdIostat, "/usr/bin/iostat", "/bin/iostat")
 	reg(cmdMpstat, "/usr/bin/mpstat", "/bin/mpstat")
 	reg(e.cmdRtpm, "/usr/bin/rtpm", "/bin/rtpm")
-	reg(cmdTop, "/usr/local/bin/top", "/usr/bin/top")
+	reg(e.cmdTop, "/usr/local/bin/top", "/usr/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViClassic), "/usr/bin/vi", "/usr/bin/view")
 	reg(e.cmdPs, "/usr/bin/ps", "/bin/ps", "/usr/ucb/ps")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime", "/usr/ucb/uptime")
@@ -393,16 +393,17 @@ func cmdMpstat(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdRtpm(_ context.Context, p *shell.Proc) int {
+	l := e.host().CurrentLoad()
 	p.Printf("SCO UnixWare 7.1.4 Real-Time Performance Monitor (%s)\n", e.Config.Hostname)
 	p.Printf("CPUs: 2 (Pentium III-S 1400MHz)  %%usr: 2  %%sys: 3  %%wio: 1  %%idle: 94\n")
 	p.Printf("Memory: 2048 MB total, 1379 MB free  Swap: 2048 MB total, 1680 MB free\n")
-	p.Printf("Procs: 14 total, 1 running, 13 sleeping  Load avg: 0.08, 0.06, 0.04\n")
+	p.Printf("Procs: 14 total, 1 running, 13 sleeping  Load avg: %.2f, %.2f, %.2f\n", l[0], l[1], l[2])
 	return 0
 }
 
 // cmdTop is the unixtop 3.5 build in /usr/local/bin, running interactively on
 // a PTY unless -b, -n, or -d 1 is given.
-func cmdTop(ctx context.Context, p *shell.Proc) int {
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
 	opts := unixcmd.ParseUnixtopOpts(p.Args[1:], "U")
 	def := -1
 	if !p.Terminal() {
@@ -417,12 +418,12 @@ func cmdTop(ctx context.Context, p *shell.Proc) int {
 		SupportKeys: true,
 		InitialSort: opts.Sort,
 		Render: func(st unixcmd.MonitorState) string {
-			return renderUnixWareTopFrame(p, topn, st)
+			return e.renderUnixWareTopFrame(p, topn, st)
 		},
 	})
 }
 
-func renderUnixWareTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
+func (e *Env) renderUnixWareTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
 	vprocs := shell.ListProcs(p.Sh.FS)
 	type proc struct {
 		user, cmd      string
@@ -446,14 +447,16 @@ func renderUnixWareTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) st
 	// sched, pageout, fsflush, and kmdaemon count but are not shown.
 	total := len(procs) + 5
 	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
-	load0 := max(0.08+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	loads := e.host().CurrentLoad()
+	load0 := max(loads[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	usr := max(2.0+uDelta, 0.0)
 	kern := max(3.0+sDelta, 0.0)
 	wait := 1.0
 	idle := max(100.0-usr-kern-wait, 0.0)
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "last pid: %5d;  load averages: %5.2f,  0.06,  0.04    %s\n", p.PID, load0, time.Now().UTC().Format("15:04:05"))
+	fmt.Fprintf(&sb, "last pid: %5d;  load averages: %5.2f, %5.2f, %5.2f    %s\n",
+		p.PID, load0, loads[1], loads[2], time.Now().UTC().Format("15:04:05"))
 	fmt.Fprintf(&sb, "%d processes:%s1 on cpu, %d sleeping\n", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)), total-1)
 	fmt.Fprintf(&sb, "CPU states: %4.1f%% idle, %4.1f%% user, %4.1f%% kernel, %4.1f%% wait\n", idle, usr, kern, wait)
 	sb.WriteString("Memory: 2048M phys, 669M used, 1379M free, 368M swapUsed, 1680M swapFree\n\n")

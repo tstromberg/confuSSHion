@@ -638,6 +638,7 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time) {
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*15.1), 0o444)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.1)
 	putFile("/proc/loadavg", "0.10 0.13 0.11 1/172 1534\n", 0o444)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.10, 0.13, 0.11}, e.BootTime, 1, 172, 1534)
 	putFile("/proc/mounts", astraProcMounts(), 0o444)
 	putFile("/proc/partitions", astraProcPartitions(), 0o444)
 	putFile("/proc/swaps",

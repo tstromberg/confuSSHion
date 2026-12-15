@@ -236,7 +236,7 @@ func TestNetBSDVaxLoginBannerAndMOTD(t *testing.T) {
 	}
 	outBuf.Reset()
 	if rc := sh.RunCommand(t.Context(), "w"); rc != 0 || strings.Contains(outBuf.String(), "10.99.4.2") ||
-		!strings.Contains(outBuf.String(), " 0 users, load averages: 0.12, 0.08, 0.05\n") {
+		!strings.Contains(outBuf.String(), " 0 users, load averages: ") {
 		t.Errorf("non-interactive w rc=%d out=%q, want 0 users and no session", rc, outBuf.String())
 	}
 	for _, cmd := range []string{"who", "w"} {

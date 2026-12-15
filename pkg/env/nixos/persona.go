@@ -751,6 +751,7 @@ func (e *Env) seedProcAndSys(vh *vfsHelper) {
 	vh.putFile("/proc/uptime", "912540.00 24631643.90\n", 0o444, "root", "root")
 	vh.nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 27.0)
 	vh.putFile("/proc/loadavg", "10.47 11.45 10.40 2/812 2137162\n", 0o444, "root", "root")
+	vh.nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{10.47, 11.45, 10.40}, e.BootTime, 2, 812, 2137162)
 	vh.putFile("/proc/meminfo", fmt.Sprintf(
 		"MemTotal:       %d kB\nMemFree:         40366480 kB\nMemAvailable:    42601048 kB\n"+
 			"Buffers:           260188 kB\nCached:            628888 kB\nSwapCached:             0 kB\n"+

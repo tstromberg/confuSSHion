@@ -220,6 +220,7 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*3.82), 0o444, "root", "root", mtime)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 3.82)
 	setFile(nodes, "/proc/loadavg", "0.08 0.12 0.09 1/138 1421\n", 0o444, "root", "root", mtime)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.08, 0.12, 0.09}, e.BootTime, 1, 138, 1421)
 	setFile(nodes, "/proc/cmdline",
 		"root=UUID=8f3c91a4-7b2e-4d1c-9e42-3a6b5f81d204 ro console=ttyS0,115200 earlycon=sbi quiet\n",
 		0o444, "root", "root", mtime)

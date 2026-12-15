@@ -361,6 +361,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	populateAccounts(nodes, now, putFile)
 	e.populateProc(putFile)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.94)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.09, 0.07, 0.05}, e.BootTime, 1, 42, 384)
 
 	for _, name := range []string{
 		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",

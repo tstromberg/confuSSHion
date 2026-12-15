@@ -99,12 +99,15 @@ func procpsNGUptime(h *Host, p *shell.Proc) int {
 // UptimeLine returns the first line of uptime(1) and w(1) in h's lineage,
 // with users sessions logged in.
 func UptimeLine(h *Host, users int) string {
+	return uptimeLineWithLoad(h, users, h.CurrentLoad())
+}
+
+func uptimeLineWithLoad(h *Host, users int, l [3]float64) string {
 	now := h.Now()
 	up := h.Up()
 	days := int(up / (24 * time.Hour))
 	hrs := int(up % (24 * time.Hour) / time.Hour)
 	mins := int(up % time.Hour / time.Minute)
-	l := h.Load
 	var b strings.Builder
 	switch h.Style {
 	case Linux, LinuxLegacy:

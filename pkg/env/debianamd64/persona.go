@@ -584,6 +584,7 @@ df -h / /var /srv /backup/rsync
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSec, upSec*float64(cpuThreads)*0.45), 0o444, "root", "root")
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, float64(cpuThreads)*0.45)
 	putFile("/proc/loadavg", "12.33 13.36 14.32 13/778 1631291\n", 0o444, "root", "root")
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{12.33, 13.36, 14.32}, e.BootTime, 13, 778, 1631291)
 	putFile("/proc/mounts", `sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
 proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
 udev /dev devtmpfs rw,nosuid,relatime,size=65823572k,nr_inodes=16455893,mode=755,inode64 0 0

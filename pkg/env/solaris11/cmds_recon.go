@@ -677,7 +677,7 @@ func (e *Env) renderPrstatFrame(proc *shell.Proc, showUsers, showZones bool, lim
 		}
 		fmt.Fprintf(&sb, "     1        8   48M   34M   0.1%%   0:00:%02d %3.1f%% app01\n", 18+(st.Tick/5)%40, appCPU)
 	}
-	loads := unixcmd.LiveLoadAverages(st, [3]float64{0.08, 0.11, 0.14}, totalCPU)
+	loads := unixcmd.LiveLoadAverages(st, e.host().CurrentLoad(), totalCPU)
 	totalProcs := max(len(e.Processes)+2+procDelta, len(rows))
 	fmt.Fprintf(&sb, "Total: %d processes, %d lwps, load averages: %.2f, %.2f, %.2f\n",
 		totalProcs, max(totalLWPs+procDelta, 148), loads[0], loads[1], loads[2])

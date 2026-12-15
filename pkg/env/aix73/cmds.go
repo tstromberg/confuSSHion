@@ -390,8 +390,10 @@ func (e *Env) printUptime(p *shell.Proc, users int) {
 	if users == 1 {
 		noun = "user"
 	}
-	p.Printf("  %s   up %d days,  %2d:%02d,  %d %s,  load average: 0.04, 0.06, 0.05\n",
-		time.Now().UTC().Format("03:04PM"), days, hours, mins, users, noun)
+	now := time.Now().UTC()
+	l := env.LoadAverages([3]float64{0.04, 0.06, 0.05}, e.BootTime, now)
+	p.Printf("  %s   up %d days,  %2d:%02d,  %d %s,  load average: %.2f, %.2f, %.2f\n",
+		now.Format("03:04PM"), days, hours, mins, users, noun, l[0], l[1], l[2])
 }
 
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {

@@ -986,7 +986,7 @@ func assertPlatformProcAndFiles(t *testing.T, ts testShell, name string, exp *pl
 		assertCmd(t, ts, name, `cat /proc/version 2>/dev/null`, 0, "Linux version 6.12.27-riscv64", "")
 		assertCmd(t, ts, name, `cat /proc/uptime`, 0, ".", "")
 		assertCmd(t, ts, name, `cat /proc/uptime 2>/dev/null`, 0, ".", "")
-		assertCmd(t, ts, name, `cat /proc/loadavg`, 0, "0.08 0.12 0.09", "")
+		assertCmd(t, ts, name, `cat /proc/loadavg`, 0, "/", "")
 		assertCmd(t, ts, name, `cat /proc/sys/kernel/hostname`, 0, "rv64-01\n", "")
 		assertCmd(t, ts, name, `cat /proc/sys/kernel/osrelease`, 0, "6.12.27-riscv64\n", "")
 		assertCmd(t, ts, name, antiVMOneLiner, 0, "detectvirt=none\n", "")

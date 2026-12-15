@@ -379,7 +379,7 @@ func (e *Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
 		"hw.usermem":               "32914210816",
 		"hw.pagesize":              "4096",
 		"hw.hv_vendor":             "",
-		"vm.loadavg":               "{ 0.12 0.15 0.11 }",
+		"vm.loadavg":               formatBSDLoadavg(e.host().CurrentLoad()),
 		"vm.swap_total":            "17179869184",
 		"security.jail.jailed":     "0",
 		"vfs.zfs.arc.max":          "25769803776",
@@ -980,7 +980,7 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh", p.Sh.PID, p.Sh.FS.User)},
 		unixcmd.TopRow{Key: topPct, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00 %6.2f%% top", p.PID, p.Sh.FS.User, topPct)})
 
-	loads := unixcmd.LiveLoadAverages(st, h.Load, totalCPU)
+	loads := unixcmd.LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)
@@ -1011,6 +1011,10 @@ func cmdVmstat(_ context.Context, p *shell.Proc) int {
 }
 
 // host describes this machine to the shared Unix commands.
+func formatBSDLoadavg(l [3]float64) string {
+	return fmt.Sprintf("{ %.2f %.2f %.2f }", l[0], l[1], l[2])
+}
+
 func (e *Env) host() *unixcmd.Host {
 	h := &unixcmd.Host{
 		Style:    unixcmd.BSD,

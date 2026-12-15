@@ -103,7 +103,7 @@ func TestAstraLinuxSharedCommands(t *testing.T) {
 	cases := []struct{ cmd, want string }{
 		{"uname -p", "unknown\n"},
 		{"uptime -V", "uptime from procps-ng 3.3.15\n"},
-		{"w", " 0 users,  load average: 0.10, 0.13, 0.11\nUSER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n"},
+		{"w", "\nUSER     TTY      FROM              LOGIN@   IDLE   JCPU   PCPU WHAT\n"},
 		{"who", ""},
 	}
 	for _, tc := range cases {
@@ -112,6 +112,9 @@ func TestAstraLinuxSharedCommands(t *testing.T) {
 		code := sh.RunCommand(context.Background(), tc.cmd)
 		if code != 0 || !strings.HasSuffix(outBuf.String(), tc.want) || (tc.want == "" && outBuf.Len() > 0) {
 			t.Errorf("%q: code=%d stdout=%q stderr=%q want suffix %q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
+		}
+		if tc.cmd == "w" && !strings.Contains(outBuf.String(), " 0 users,  load average: ") {
+			t.Errorf("w: stdout=%q, want 0 users and load average", outBuf.String())
 		}
 	}
 	outBuf.Reset()

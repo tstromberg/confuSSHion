@@ -54,7 +54,7 @@ func TestMacTop(t *testing.T) {
 		t.Fatalf("top -l 1 exit %d:\n%s", code, out)
 	}
 	for _, re := range []string{
-		`^Processes: \d+ total, 2 running, \d+ sleeping, \d+ threads \n\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\nLoad Avg: 0\.08, 0\.06, 0\.04 \n`,
+		`^Processes: \d+ total, 2 running, \d+ sleeping, \d+ threads \n\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\nLoad Avg: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d \n`,
 		`\nCPU usage: 1\.21% user, 1\.4% sys, 97\.75% idle \nSharedLibs: `,
 		`\nPhysMem: \d+M used \(\d+M wired\), \d+M unused\.\n`,
 		`\nDisks: \d+/\d+G read, \d+/\d+G written\.\n\nPID +COMMAND +%CPU TIME +#TH +#WQ +#PORTS MEM +PURG CMPRS PGRP +PPID +STATE +BOOSTS +%CPU_ME %CPU_OTHRS UID +FAULTS`,
@@ -103,7 +103,7 @@ func TestMacTopScreen(t *testing.T) {
 	sh.Run(t.Context(), "top")
 	lines := strings.Split(out.String(), "\n")
 	if len(lines) < 12 || len(lines[0]) != 80 || !regexp.MustCompile(` \d\d:\d\d:\d\d$`).MatchString(lines[0]) ||
-		!strings.HasPrefix(lines[1], "Load Avg: 0.08, 0.06, 0.04 CPU usage: ") ||
+		!regexp.MustCompile(`^Load Avg: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d CPU usage: `).MatchString(lines[1]) ||
 		lines[9] != "PID   COMMAND      %CPU TIME     #TH   #WQ  #POR MEM   PURG CMPRS PGRP PPID" {
 		t.Errorf("top screen:\n%s", out.String())
 	}

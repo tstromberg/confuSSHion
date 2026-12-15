@@ -264,8 +264,9 @@ func cmdNproc(_ context.Context, p *shell.Proc) int {
 func (e *Env) cmdUptime(_ context.Context, p *shell.Proc) int {
 	now := time.Now().UTC()
 	up := now.Sub(e.BootTime)
-	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: 0.04, 0.06, 0.02\n",
-		now.Format("15:04:05"), int(up/day), int(up%day/time.Hour), int(up%time.Hour/time.Minute))
+	l := env.LoadAverages([3]float64{0.04, 0.06, 0.02}, e.BootTime, now)
+	p.Printf(" %s up %d days, %2d:%02d,  1 user,  load average: %.2f, %.2f, %.2f\n",
+		now.Format("15:04:05"), int(up/day), int(up%day/time.Hour), int(up%time.Hour/time.Minute), l[0], l[1], l[2])
 	return 0
 }
 
