@@ -757,6 +757,11 @@ func (r *ttyStdinReader) Read(p []byte) (int, error) {
 
 // eval parses and runs src in this shell.
 func (s *Shell) eval(ctx context.Context, src string, f fds) {
+	if s.FS != nil {
+		prevShellPID := s.FS.ShellPID
+		s.FS.ShellPID = s.PID
+		defer func() { s.FS.ShellPID = prevShellPID }()
+	}
 	if s.Dialect == DialectCsh {
 		s.evalCsh(ctx, src, f)
 		return
@@ -1475,7 +1480,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 			if s.ExecDelay != nil {
 				s.ExecDelay(ctx, progPath)
 			}
-			return cmd(ctx, proc)
+			return s.runProc(ctx, proc, origPath, cmd)
 		}
 	}
 	data, err := s.FS.ReadFile(progPath)
@@ -1501,7 +1506,7 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 			interp = "/usr/bin/sh"
 		}
 	case !ok:
-		return s.delegateUnknown(ctx, proc)
+		return s.runProc(ctx, proc, origPath, s.delegateUnknown)
 	default: // the script names its interpreter
 	}
 	interpPath, err := s.FS.Real(interp)
@@ -1521,9 +1526,46 @@ func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, 
 	if cmd := s.Cmds[interpPath]; cmd != nil {
 		proc.Path = interpPath
 		proc.Args = append([]string{interp, progPath}, args[1:]...)
-		return cmd(ctx, proc)
+		return s.runProc(ctx, proc, origPath, cmd)
 	}
-	return s.delegateUnknown(ctx, proc)
+	return s.runProc(ctx, proc, origPath, s.delegateUnknown)
+}
+
+// runProc invokes fn with s.FS.ProcSelf scoped to proc so Linux /proc/self
+// reflects the executing command (its argv, comm, PID, PPID, and exe) rather
+// than the parent shell.
+func (s *Shell) runProc(ctx context.Context, proc *Proc, origPath string, fn Command) int {
+	if s.FS != nil {
+		prev := s.FS.ProcSelf
+		s.FS.ProcSelf = &vfs.ProcSelf{
+			Parent:  prev,
+			PID:     proc.PID,
+			PPID:    s.PID,
+			Comm:    procComm(origPath, proc.Args),
+			Cmdline: procCmdline(proc.Args),
+			Exe:     proc.Path,
+		}
+		defer func() { s.FS.ProcSelf = prev }()
+	}
+	return fn(ctx, proc)
+}
+
+func procComm(origPath string, args []string) string {
+	name := path.Base(origPath)
+	if (name == "" || name == "." || name == "/") && len(args) > 0 {
+		name = path.Base(args[0])
+	}
+	if len(name) > 15 {
+		name = name[:15]
+	}
+	return name
+}
+
+func procCmdline(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return strings.Join(args, "\x00") + "\x00"
 }
 
 func (s *Shell) delegateUnknown(ctx context.Context, proc *Proc) int {

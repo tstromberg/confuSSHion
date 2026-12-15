@@ -351,6 +351,13 @@ type FS struct {
 	OnSampleWrite func(path string, data []byte, appended bool)
 	User          string
 	Group         string
+	// ProcSelf, when set (typically by a shell running an external command),
+	// overrides Linux /proc/self and /proc/<PID> with the active process's own
+	// identity.
+	ProcSelf *ProcSelf
+	// ShellPID, when > 0, lets Linux /proc/self (outside an external command)
+	// and /proc/<ShellPID> resolve to the shell's own procfs identity.
+	ShellPID int
 	// SkipSampleHooks suppresses overlay onRead/onWrite sample capture hooks
 	// (e.g. internal account provisioning).
 	SkipSampleHooks bool
@@ -897,7 +904,10 @@ restart:
 				return "", nil, ErrPerm
 			}
 			next := path.Join(cur, name)
-			child := f.node(next)
+			child := f.procNode(next)
+			if child == nil {
+				child = f.node(next)
+			}
 			if child == nil && f.Base.fold {
 				if j := slices.IndexFunc(f.list(cur), func(s string) bool { return strings.EqualFold(s, name) }); j >= 0 {
 					next = path.Join(cur, f.list(cur)[j])
@@ -1007,6 +1017,9 @@ func (f *FS) list(p string) []string {
 		if n != nil && k != "/" && path.Dir(k) == p && f.Base.nodes[k] == nil {
 			names = append(names, path.Base(k))
 		}
+	}
+	if extra := f.procExtraKids(p); len(extra) > 0 {
+		names = appendUnique(names, extra)
 	}
 	slices.Sort(names)
 	return names

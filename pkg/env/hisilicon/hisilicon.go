@@ -124,9 +124,9 @@ func (e *Env) Info() env.Info {
 		IPv4:          e.Config.IPv4,
 		Arch:          "armv7l",
 		SSHBanner:     DefaultSSHBanner,
-		MOTD:          "\nBusyBox v1.20.2 (2018-04-12 10:15:32 CST) built-in shell (ash)\nEnter 'help' for a list of built-in commands.\n\n",
+		MOTD:          "\n\nBusyBox v1.20.2 (2018-04-12 10:15:32 CST) built-in shell (ash)\nEnter 'help' for a list of built-in commands.\n\n",
 		Telnet: &env.TelnetConfig{
-			Banner:         "\r\nWelcome to HiLinux.\r\nNone of nfsroot found in cmdline.\r\n\r\n",
+			Banner:         "\r\nWelcome to HiLinux.\r\n\r\n",
 			LoginPrompt:    e.Config.Hostname + " login: ",
 			PasswordPrompt: "Password: ",
 			FailMessage:    "Login incorrect\r\n",
