@@ -202,3 +202,180 @@ func TestViSearchAndArrowKeys(t *testing.T) {
 		t.Errorf("/tmp/doc.txt = %q, want %q", string(data), want)
 	}
 }
+
+func TestViSoftWrapAndSetNowrap(t *testing.T) {
+	longLine := strings.Repeat("A", 80) + "TAILMARKER"
+	seed := map[string]*vfs.Node{
+		"/tmp/long.txt": {
+			Mode: 0o644, Owner: "root", Group: "root",
+			Data: []byte(longLine + "\nsecond\n"), Size: int64(len(longLine) + 8),
+		},
+	}
+	_, cli, wireMu, wire, _ := newViTestShell(t, "root", seed, ViVim)
+	waitWireContains(t, wireMu, wire, "$ ")
+
+	_, _ = io.WriteString(cli, "vi /tmp/long.txt\r")
+	out := waitWireContains(t, wireMu, wire, "TAILMARKER")
+	if !strings.Contains(out, "second") {
+		t.Errorf("expected wrapped continuation and second line on 80-col screen")
+	}
+
+	// Switch to :set nowrap and verify TAILMARKER disappears from the rendered frame.
+	_, _ = io.WriteString(cli, ":set nowrap\r")
+	waitWireContains(t, wireMu, wire, ":set nowrap")
+	time.Sleep(40 * time.Millisecond)
+	wireMu.Lock()
+	wire.Reset()
+	wireMu.Unlock()
+	_, _ = io.WriteString(cli, "j")
+	out = waitWireContains(t, wireMu, wire, "second")
+	if strings.Contains(out, "TAILMARKER") {
+		t.Errorf("expected TAILMARKER clipped off-screen under :set nowrap, got %q", out)
+	}
+
+	_, _ = io.WriteString(cli, ":q\r")
+	waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+}
+
+func TestViUpfrontReadOnlyAndFlavorMessages(t *testing.T) {
+	seed := map[string]*vfs.Node{
+		"/etc/hosts": {
+			Mode: 0o644, Owner: "root", Group: "root",
+			Data: []byte("127.0.0.1 localhost\n"), Size: 20,
+		},
+	}
+
+	t.Run("ViVim", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "ops", seed, ViVim)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi /etc/hosts\r")
+		waitWireContains(t, wireMu, wire, "[readonly]")
+
+		// Entering insert mode triggers W10 warning.
+		_, _ = io.WriteString(cli, "i")
+		waitWireContains(t, wireMu, wire, "W10: Warning: Changing a readonly file")
+
+		// Trying :w without ! triggers E45.
+		_, _ = io.WriteString(cli, "\x1b:w\r")
+		waitWireContains(t, wireMu, wire, "E45:")
+
+		_, _ = io.WriteString(cli, ":q!\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+
+	t.Run("ViBSD", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "ops", seed, ViBSD)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi /etc/hosts\r")
+		waitWireContains(t, wireMu, wire, "/etc/hosts: readonly, 1 lines, 20 characters")
+
+		// Entering insert triggers nvi readonly notice; dirty :q uses nvi message (not E37).
+		_, _ = io.WriteString(cli, "iX\x1b:q\r")
+		out := waitWireContains(t, wireMu, wire, "File modified since last complete write")
+		if strings.Contains(out, "E37:") {
+			t.Errorf("ViBSD should use nvi message instead of Vim E37")
+		}
+		_, _ = io.WriteString(cli, ":q!\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+
+	t.Run("ViClassic", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "ops", seed, ViClassic)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi /etc/hosts\r")
+		waitWireContains(t, wireMu, wire, "[Read only]")
+
+		_, _ = io.WriteString(cli, "i")
+		waitWireContains(t, wireMu, wire, "WARNING: FILE IS READ ONLY")
+		_, _ = io.WriteString(cli, "\x1b:q!\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+}
+
+func TestViSplashScreenPerFlavor(t *testing.T) {
+	t.Run("ViVimShowsSplashAndDismissesOnInsert", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "root", nil, ViVim)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi\r")
+		waitWireContains(t, wireMu, wire, "VIM - Vi IMproved")
+
+		wireMu.Lock()
+		wire.Reset()
+		wireMu.Unlock()
+		_, _ = io.WriteString(cli, "ihello")
+		out := waitWireContains(t, wireMu, wire, "hello")
+		if strings.Contains(out, "VIM - Vi IMproved") {
+			t.Errorf("expected Vim splash to dismiss upon entering insert mode")
+		}
+		_, _ = io.WriteString(cli, "\x1b:q!\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+
+	t.Run("ViBSDNoVimSplash", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "root", nil, ViBSD)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi\r")
+		out := waitWireContains(t, wireMu, wire, "new file: line 1")
+		if strings.Contains(out, "VIM - Vi IMproved") {
+			t.Errorf("ViBSD must not display Vim splash screen")
+		}
+		_, _ = io.WriteString(cli, ":q\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+
+	t.Run("ViBusyBoxStatusBar", func(t *testing.T) {
+		_, cli, wireMu, wire, _ := newViTestShell(t, "root", nil, ViBusyBox)
+		waitWireContains(t, wireMu, wire, "$ ")
+		_, _ = io.WriteString(cli, "vi\r")
+		out := waitWireContains(t, wireMu, wire, "- No file 1/1 100%")
+		if strings.Contains(out, "VIM - Vi IMproved") {
+			t.Errorf("ViBusyBox must not display Vim splash screen")
+		}
+		_, _ = io.WriteString(cli, ":q\r")
+		waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+	})
+}
+
+func TestViWordOpsRedoVisualAndSubstitute(t *testing.T) {
+	seed := map[string]*vfs.Node{
+		"/tmp/work.txt": {
+			Mode: 0o644, Owner: "root", Group: "root",
+			Data: []byte("foo bar baz\nremove me 1\nremove me 2\nkeep foo here foo\n"), Size: 54,
+		},
+	}
+	sh, cli, wireMu, wire, _ := newViTestShell(t, "root", seed, ViVim)
+	waitWireContains(t, wireMu, wire, "$ ")
+
+	_, _ = io.WriteString(cli, "vi /tmp/work.txt\r")
+	waitWireContains(t, wireMu, wire, "keep foo here foo")
+
+	// 1. dw deletes "foo ", undo (u), redo (Ctrl-R 0x12) -> line 0 is "bar baz".
+	// 2. cw replaces "bar" with "qux" -> line 0 is "qux baz".
+	_, _ = io.WriteString(cli, "dwu\x12cwqux")
+	time.Sleep(40 * time.Millisecond)
+	_, _ = io.WriteString(cli, "\x1b")
+	time.Sleep(40 * time.Millisecond)
+
+	// 3. Move down to "remove me 1", V + j + d deletes both "remove me" lines.
+	_, _ = io.WriteString(cli, "jVjd")
+	waitWireContains(t, wireMu, wire, "2 fewer lines")
+
+	// 4. Visual char selection on "keep" -> yank + paste? Or let's test :%s/foo/FOO/g!
+	_, _ = io.WriteString(cli, ":%s/foo/FOO/g\r")
+	waitWireContains(t, wireMu, wire, "2 substitutions on 1 line")
+
+	// 5. Visual char delete: move to "here" (w), v + e + d deletes "here", then :wq.
+	_, _ = io.WriteString(cli, "02wved")
+	time.Sleep(40 * time.Millisecond)
+	_, _ = io.WriteString(cli, ":wq\r")
+	waitWireContains(t, wireMu, wire, "\x1b[?1049l")
+
+	data, err := sh.FS.ReadFile("/tmp/work.txt")
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	want := "qux baz\nkeep FOO  FOO\n"
+	if string(data) != want {
+		t.Errorf("/tmp/work.txt = %q, want %q", string(data), want)
+	}
+}

@@ -1,11 +1,11 @@
 package unixcmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,15 +14,15 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
-// ViFlavor selects OS-authentic messages and version output for vi(1)/vim(1).
+// ViFlavor selects OS-authentic messages, splash screen, and feature set for vi(1)/vim(1).
 type ViFlavor int
 
 const (
-	// ViVim matches Vim 9.x on Linux distros, macOS, and Haiku.
+	// ViVim matches Vim 9.x on Linux distros, macOS, Haiku, and optional vim packages.
 	ViVim ViFlavor = iota
 	// ViBSD matches nvi on FreeBSD, DragonFly BSD, OpenBSD, and NetBSD.
 	ViBSD
-	// ViClassic matches SVR4/POSIX vi on Solaris, AIX, UnixWare, IRIX, ULTRIX, UNICOS, z/OS, and PASE.
+	// ViClassic matches SVR4/POSIX vi on Solaris, AIX, UnixWare, IRIX, ULTRIX, z/OS, and PASE.
 	ViClassic
 	// ViBusyBox matches BusyBox vi on OpenWrt and Wolfi.
 	ViBusyBox
@@ -33,6 +33,7 @@ type viMode int
 const (
 	viNormal viMode = iota
 	viInsert
+	viVisual
 	viCommand
 	viSearch
 )
@@ -60,6 +61,7 @@ const (
 	viKeyCtrlB
 	viKeyCtrlG
 	viKeyCtrlL
+	viKeyCtrlR
 	viKeyCtrlU
 )
 
@@ -80,25 +82,34 @@ type viEditor struct {
 	lines        []string
 	yank         []string
 	undo         []viSnapshot
+	redo         []viSnapshot
+	cmdBuf       []rune
+	pendingBytes []byte
 	filename     string
 	status       string
 	lastSavedMsg string
 	searchPat    string
-	cmdBuf       []rune
-	pendingBytes []byte
 	flavor       ViFlavor
 	mode         viMode
-	fileMode     fs.FileMode
 	row          int
 	col          int
 	topLine      int
 	leftCol      int
 	count        int
+	visStartRow  int
+	visStartCol  int
+	fileMode     fs.FileMode
 	pendingOp    byte // 'g', 'd', 'y', 'c', 'r', 'Z'
 	dirty        bool
 	readOnly     bool
+	warnedRO     bool
 	isDir        bool
 	showNumbers  bool
+	showRuler    bool
+	showSplash   bool
+	wrap         bool
+	yankLinewise bool
+	visLine      bool
 	statusErr    bool
 	quit         bool
 }
@@ -151,12 +162,15 @@ func runVi(ctx context.Context, p *shell.Proc, flavor ViFlavor) int {
 	}
 
 	ed := &viEditor{
-		proc:     p,
-		flavor:   flavor,
-		filename: filename,
-		fileMode: 0o644,
-		readOnly: readOnly,
-		lines:    []string{""},
+		proc:       p,
+		flavor:     flavor,
+		filename:   filename,
+		fileMode:   0o644,
+		readOnly:   readOnly,
+		showRuler:  flavor == ViVim,
+		showSplash: flavor == ViVim && filename == "",
+		wrap:       true,
+		lines:      []string{""},
 	}
 	ed.loadFile()
 	if jumpEnd {
@@ -230,13 +244,17 @@ func runVi(ctx context.Context, p *shell.Proc, flavor ViFlavor) int {
 
 func (e *viEditor) loadFile() {
 	if e.filename == "" {
-		e.status = ""
+		if e.flavor == ViBSD {
+			e.status = "new file: line 1"
+		} else {
+			e.status = ""
+		}
 		return
 	}
 	abs := e.proc.Abs(e.filename)
 	st, statErr := e.proc.Sh.FS.Stat(abs)
 	if statErr != nil {
-		e.status = fmt.Sprintf("%q [New File]", e.filename)
+		e.status = e.msgNewFile(e.filename)
 		return
 	}
 	if st.Mode.IsDir() {
@@ -256,6 +274,9 @@ func (e *viEditor) loadFile() {
 		e.statusErr = true
 		return
 	}
+	if !e.readOnly && e.proc.Sh.FS.Access(abs, 2) != nil {
+		e.readOnly = true
+	}
 	if len(data) == 0 {
 		e.lines = []string{""}
 	} else {
@@ -263,26 +284,149 @@ func (e *viEditor) loadFile() {
 		text = strings.TrimSuffix(text, "\n")
 		e.lines = strings.Split(text, "\n")
 	}
-	e.status = e.formatFileStats(e.filename, len(e.lines), len(data), false)
-	if e.readOnly {
-		e.status += " [readonly]"
-	}
+	e.status = e.formatFileStats(e.filename, len(e.lines), len(data), false, e.readOnly)
 }
 
-func (e *viEditor) formatFileStats(name string, lineCount, byteCount int, written bool) string {
+func (e *viEditor) formatFileStats(name string, lineCount, byteCount int, written, readOnly bool) string {
 	switch e.flavor {
-	case ViBSD, ViClassic:
+	case ViBSD:
+		if readOnly && !written {
+			return fmt.Sprintf("%s: readonly, %d lines, %d characters", name, lineCount, byteCount)
+		}
+		return fmt.Sprintf("%s: %d lines, %d characters", name, lineCount, byteCount)
+	case ViClassic:
+		if readOnly && !written {
+			return fmt.Sprintf("%q [Read only] %d lines, %d characters", name, lineCount, byteCount)
+		}
 		return fmt.Sprintf("%q %d lines, %d characters", name, lineCount, byteCount)
 	case ViBusyBox:
-		if written {
-			return fmt.Sprintf("%q %dL, %dC", name, lineCount, byteCount)
+		if readOnly && !written {
+			return fmt.Sprintf("%q [Readonly] %dL, %dC", name, lineCount, byteCount)
 		}
 		return fmt.Sprintf("%q %dL, %dC", name, lineCount, byteCount)
 	default:
 		if written {
 			return fmt.Sprintf("%q %dL, %dB written", name, lineCount, byteCount)
 		}
+		if readOnly {
+			return fmt.Sprintf("%q [readonly] %dL, %dB", name, lineCount, byteCount)
+		}
 		return fmt.Sprintf("%q %dL, %dB", name, lineCount, byteCount)
+	}
+}
+
+func (e *viEditor) msgNewFile(name string) string {
+	switch e.flavor {
+	case ViBSD:
+		return fmt.Sprintf("%s: new file: line 1", name)
+	case ViClassic, ViBusyBox:
+		return fmt.Sprintf("%q [New file]", name)
+	default:
+		return fmt.Sprintf("%q [New File]", name)
+	}
+}
+
+func (e *viEditor) msgInsertMode() string {
+	switch e.flavor {
+	case ViClassic:
+		return "INSERT MODE"
+	case ViBusyBox:
+		return ""
+	default:
+		return "-- INSERT --"
+	}
+}
+
+func (e *viEditor) msgReadOnlyWarning() string {
+	switch e.flavor {
+	case ViBSD:
+		return "File is a read-only file"
+	case ViClassic:
+		return "WARNING: FILE IS READ ONLY"
+	case ViBusyBox:
+		return "Read only file"
+	default:
+		return "W10: Warning: Changing a readonly file"
+	}
+}
+
+func (e *viEditor) msgReadOnlyWriteError() string {
+	switch e.flavor {
+	case ViBSD:
+		return "File is read-only; use ! to override"
+	case ViClassic:
+		return "File is read only"
+	case ViBusyBox:
+		return "Read only file, not written"
+	default:
+		return "E45: 'readonly' option is set (add ! to override)"
+	}
+}
+
+func (e *viEditor) msgDirtyQuitError() string {
+	switch e.flavor {
+	case ViBSD:
+		return "File modified since last complete write; write or use :q! to override"
+	case ViClassic:
+		return "No write since last change (:quit! overrides)"
+	case ViBusyBox:
+		return "No write since last change (:q! overrides)"
+	default:
+		return "E37: No write since last change (add ! to override)"
+	}
+}
+
+func (e *viEditor) msgWriteError(target string, err error) string {
+	switch e.flavor {
+	case ViBSD:
+		return fmt.Sprintf("%s: %v", target, err)
+	case ViClassic:
+		return fmt.Sprintf("%q %v", target, err)
+	case ViBusyBox:
+		return fmt.Sprintf("Can't write to %s", target)
+	default:
+		return fmt.Sprintf("E212: Can't open file for writing: %v", err)
+	}
+}
+
+func (e *viEditor) msgNoFileName() string {
+	switch e.flavor {
+	case ViBSD:
+		return "No file name"
+	case ViClassic, ViBusyBox:
+		return "No current filename"
+	default:
+		return "E32: No file name"
+	}
+}
+
+func (e *viEditor) msgPatternNotFound(pat string) string {
+	switch e.flavor {
+	case ViBSD, ViClassic, ViBusyBox:
+		return "Pattern not found"
+	default:
+		return "E486: Pattern not found: " + pat
+	}
+}
+
+func (e *viEditor) msgUnknownCommand(cmd string) string {
+	switch e.flavor {
+	case ViBSD:
+		return cmd + ": not an editor command"
+	case ViClassic:
+		return cmd + ": Not an editor command"
+	case ViBusyBox:
+		return "Not an editor command: " + cmd
+	default:
+		return "E492: Not an editor command: " + cmd
+	}
+}
+
+func (e *viEditor) maybeWarnReadOnly() {
+	if e.readOnly && !e.warnedRO {
+		e.warnedRO = true
+		e.status = e.msgReadOnlyWarning()
+		e.statusErr = e.flavor == ViVim
 	}
 }
 
@@ -291,7 +435,7 @@ func (e *viEditor) writeFile(target string, force bool) bool {
 		target = e.filename
 	}
 	if target == "" {
-		e.setError("E32: No file name")
+		e.setError(e.msgNoFileName())
 		return false
 	}
 	if e.isDir && target == e.filename {
@@ -299,7 +443,7 @@ func (e *viEditor) writeFile(target string, force bool) bool {
 		return false
 	}
 	if e.readOnly && !force {
-		e.setError("E45: 'readonly' option is set (add ! to override)")
+		e.setError(e.msgReadOnlyWriteError())
 		return false
 	}
 	var payload []byte
@@ -310,14 +454,15 @@ func (e *viEditor) writeFile(target string, force bool) bool {
 	}
 	abs := e.proc.Abs(target)
 	if err := e.proc.Sh.FS.WriteFile(abs, payload, e.fileMode, false); err != nil {
-		e.setError(fmt.Sprintf("E212: Can't open file for writing: %v", err))
+		e.setError(e.msgWriteError(target, err))
 		return false
 	}
 	e.filename = target
 	e.dirty = false
 	e.isDir = false
+	e.showSplash = false
 	e.statusErr = false
-	e.status = e.formatFileStats(target, len(e.lines), len(payload), true)
+	e.status = e.formatFileStats(target, len(e.lines), len(payload), true, false)
 	e.lastSavedMsg = e.status
 	return true
 }
@@ -328,6 +473,7 @@ func (e *viEditor) setError(msg string) {
 }
 
 func (e *viEditor) pushUndo() {
+	e.showSplash = false
 	snap := viSnapshot{
 		lines: append([]string(nil), e.lines...),
 		row:   e.row,
@@ -337,14 +483,32 @@ func (e *viEditor) pushUndo() {
 		e.undo = e.undo[1:]
 	}
 	e.undo = append(e.undo, snap)
+	e.redo = nil
 }
 
 func (e *viEditor) popUndo() {
 	if len(e.undo) == 0 {
-		e.status = "Already at oldest change"
+		switch e.flavor {
+		case ViBSD:
+			e.status = "Already at the beginning of the undo history"
+		case ViClassic, ViBusyBox:
+			e.status = "Nothing to undo"
+		default:
+			e.status = "Already at oldest change"
+		}
 		e.statusErr = false
 		return
 	}
+	cur := viSnapshot{
+		lines: append([]string(nil), e.lines...),
+		row:   e.row,
+		col:   e.col,
+	}
+	if len(e.redo) >= 64 {
+		e.redo = e.redo[1:]
+	}
+	e.redo = append(e.redo, cur)
+
 	snap := e.undo[len(e.undo)-1]
 	e.undo = e.undo[:len(e.undo)-1]
 	e.lines = snap.lines
@@ -356,12 +520,41 @@ func (e *viEditor) popUndo() {
 	e.statusErr = false
 }
 
+func (e *viEditor) popRedo() {
+	if len(e.redo) == 0 {
+		e.status = "Already at newest change"
+		e.statusErr = false
+		return
+	}
+	cur := viSnapshot{
+		lines: append([]string(nil), e.lines...),
+		row:   e.row,
+		col:   e.col,
+	}
+	if len(e.undo) >= 64 {
+		e.undo = e.undo[1:]
+	}
+	e.undo = append(e.undo, cur)
+
+	snap := e.redo[len(e.redo)-1]
+	e.redo = e.redo[:len(e.redo)-1]
+	e.lines = snap.lines
+	e.row = snap.row
+	e.col = snap.col
+	e.dirty = true
+	e.clampCursor(false)
+	e.status = ""
+	e.statusErr = false
+}
+
 func (e *viEditor) handleKey(k viKey) {
 	switch e.mode {
 	case viNormal:
 		e.handleNormal(k)
 	case viInsert:
 		e.handleInsert(k)
+	case viVisual:
+		e.handleVisual(k)
 	case viCommand, viSearch:
 		e.handleCommandLine(k)
 	}
@@ -426,15 +619,19 @@ func (e *viEditor) handleNormal(k viKey) {
 		e.moveUp(max((rows-1)/2, 1) * e.takeCount())
 	case viKeyCtrlG:
 		e.count = 0
-		pct := (e.row + 1) * 100 / max(len(e.lines), 1)
-		mod := ""
-		if e.dirty {
-			mod = " [Modified]"
-		}
-		e.status = fmt.Sprintf("%q%s line %d of %d --%d%%--", e.filename, mod, e.row+1, len(e.lines), pct)
+		e.showFileInfo()
 	case viKeyCtrlL:
 		e.count = 0
 		_, _ = e.raw.WriteString("\x1b[2J") //nolint:errcheck // best-effort full redraw
+	case viKeyCtrlR:
+		e.count = 0
+		switch e.flavor {
+		case ViVim:
+			e.popRedo()
+		case ViBSD:
+			_, _ = e.raw.WriteString("\x1b[2J") //nolint:errcheck // nvi redraws screen on Ctrl-R
+		default:
+		}
 	case viKeyDelete:
 		e.deleteCharUnder(e.takeCount())
 	case viKeyBackspace:
@@ -443,6 +640,33 @@ func (e *viEditor) handleNormal(k viKey) {
 		e.handleNormalRune(k.r)
 	default:
 	}
+}
+
+func (e *viEditor) showFileInfo() {
+	pct := (e.row + 1) * 100 / max(len(e.lines), 1)
+	name := e.filename
+	if name == "" {
+		name = "[No Name]"
+	}
+	if e.flavor == ViBSD {
+		state := "unmodified"
+		if e.dirty {
+			state = "modified"
+		}
+		if e.readOnly {
+			state += ", readonly"
+		}
+		e.status = fmt.Sprintf("%s: %s: line %d of %d [%d%%]", name, state, e.row+1, len(e.lines), pct)
+		return
+	}
+	var tags strings.Builder
+	if e.readOnly {
+		tags.WriteString(" [readonly]")
+	}
+	if e.dirty {
+		tags.WriteString(" [Modified]")
+	}
+	e.status = fmt.Sprintf("%q%s line %d of %d --%d%%--", name, tags.String(), e.row+1, len(e.lines), pct)
 }
 
 func (e *viEditor) handlePendingOp(op byte, k viKey) bool {
@@ -467,13 +691,21 @@ func (e *viEditor) handlePendingOp(op byte, k viKey) bool {
 			return true
 		}
 	case 'd':
-		if k.r == 'd' {
+		switch k.r {
+		case 'd':
 			e.deleteLines(e.takeCount())
 			return true
-		}
-		if k.r == '$' {
+		case '$':
+			e.count = 0
 			e.deleteToEOL()
 			return true
+		case 'w', 'W':
+			e.deleteWord(e.takeCount(), false)
+			return true
+		case 'e', 'E':
+			e.deleteWordEnd(e.takeCount(), false)
+			return true
+		default:
 		}
 	case 'y':
 		if k.r == 'y' {
@@ -481,16 +713,26 @@ func (e *viEditor) handlePendingOp(op byte, k viKey) bool {
 			return true
 		}
 	case 'c':
-		if k.r == 'c' {
+		switch k.r {
+		case 'c':
+			e.count = 0
 			e.changeLine()
 			return true
-		}
-		if k.r == '$' {
+		case '$':
+			e.count = 0
 			e.deleteToEOL()
-			e.enterInsert(e.col)
+			e.enterInsert(e.col, false)
 			return true
+		case 'w', 'W':
+			e.deleteWord(e.takeCount(), true)
+			return true
+		case 'e', 'E':
+			e.deleteWordEnd(e.takeCount(), true)
+			return true
+		default:
 		}
 	case 'r':
+		e.count = 0
 		e.replaceChar(k.r)
 		return true
 	case 'Z':
@@ -527,9 +769,11 @@ func (e *viEditor) handleNormalRune(r rune) {
 		e.col = firstNonBlank(e.curLine())
 	case '$':
 		e.col = max(runeLen(e.curLine())-1, 0)
-	case 'w':
+	case 'w', 'W':
 		e.moveWordForward(e.takeCount())
-	case 'b':
+	case 'e', 'E':
+		e.moveWordEnd(e.takeCount())
+	case 'b', 'B':
 		e.moveWordBackward(e.takeCount())
 	case 'G':
 		if e.count > 0 {
@@ -541,35 +785,56 @@ func (e *viEditor) handleNormalRune(r rune) {
 		e.col = firstNonBlank(e.curLine())
 	case 'g', 'd', 'y', 'c', 'r', 'Z':
 		e.pendingOp = byte(r)
+	case 'v', 'V':
+		e.count = 0
+		e.showSplash = false
+		if e.flavor != ViVim {
+			if e.flavor == ViBSD {
+				e.setError(fmt.Sprintf("The %c command is unknown", r))
+			} else {
+				_, _ = e.raw.WriteString("\a") //nolint:errcheck // classic/busybox vi bell
+			}
+			return
+		}
+		e.mode = viVisual
+		e.visLine = r == 'V'
+		e.visStartRow = e.row
+		e.visStartCol = e.col
+		if e.visLine {
+			e.status = "-- VISUAL LINE --"
+		} else {
+			e.status = "-- VISUAL --"
+		}
+		e.statusErr = false
 	case 'i':
 		e.count = 0
-		e.enterInsert(e.col)
+		e.enterInsert(e.col, true)
 	case 'I':
 		e.count = 0
-		e.enterInsert(firstNonBlank(e.curLine()))
+		e.enterInsert(firstNonBlank(e.curLine()), true)
 	case 'a':
 		e.count = 0
 		if runeLen(e.curLine()) > 0 {
-			e.enterInsert(e.col + 1)
+			e.enterInsert(e.col+1, true)
 		} else {
-			e.enterInsert(0)
+			e.enterInsert(0, true)
 		}
 	case 'A':
 		e.count = 0
-		e.enterInsert(runeLen(e.curLine()))
+		e.enterInsert(runeLen(e.curLine()), true)
 	case 'o':
 		e.count = 0
 		e.pushUndo()
 		e.lines = insertString(e.lines, e.row+1, "")
 		e.row++
 		e.dirty = true
-		e.enterInsert(0)
+		e.enterInsert(0, false)
 	case 'O':
 		e.count = 0
 		e.pushUndo()
 		e.lines = insertString(e.lines, e.row, "")
 		e.dirty = true
-		e.enterInsert(0)
+		e.enterInsert(0, false)
 	case 'x':
 		e.deleteCharUnder(e.takeCount())
 	case 'X':
@@ -580,26 +845,28 @@ func (e *viEditor) handleNormalRune(r rune) {
 	case 'C':
 		e.count = 0
 		e.deleteToEOL()
-		e.enterInsert(e.col)
+		e.enterInsert(e.col, false)
 	case 'J':
 		e.count = 0
 		e.joinLine()
 	case 'p':
 		e.count = 0
-		e.pasteLines(true)
+		e.paste(true)
 	case 'P':
 		e.count = 0
-		e.pasteLines(false)
+		e.paste(false)
 	case 'u':
 		e.count = 0
 		e.popUndo()
 	case ':':
 		e.count = 0
+		e.showSplash = false
 		e.mode = viCommand
 		e.cmdBuf = nil
 		e.status = ""
 	case '/':
 		e.count = 0
+		e.showSplash = false
 		e.mode = viSearch
 		e.cmdBuf = nil
 		e.status = ""
@@ -614,16 +881,133 @@ func (e *viEditor) handleNormalRune(r rune) {
 	}
 }
 
-func (e *viEditor) enterInsert(col int) {
-	e.pushUndo()
+func (e *viEditor) handleVisual(k viKey) {
+	if e.pendingOp == 'g' {
+		e.pendingOp = 0
+		if k.kind == viKeyRune && k.r == 'g' {
+			e.row = 0
+			e.col = 0
+		}
+		return
+	}
+	switch k.kind {
+	case viKeyEsc, viKeyCtrlC:
+		e.mode = viNormal
+		e.status = ""
+	case viKeyLeft:
+		e.moveLeft(1)
+	case viKeyRight:
+		e.moveRight(1, false)
+	case viKeyUp:
+		e.moveUp(1)
+	case viKeyDown, viKeyEnter:
+		e.moveDown(1)
+	case viKeyHome:
+		e.col = 0
+	case viKeyEnd:
+		e.col = max(runeLen(e.curLine())-1, 0)
+	case viKeyPageDown, viKeyCtrlF:
+		_, rows := e.raw.Size()
+		e.moveDown(max(rows-2, 1))
+	case viKeyPageUp, viKeyCtrlB:
+		_, rows := e.raw.Size()
+		e.moveUp(max(rows-2, 1))
+	case viKeyCtrlD:
+		_, rows := e.raw.Size()
+		e.moveDown(max((rows-1)/2, 1))
+	case viKeyCtrlU:
+		_, rows := e.raw.Size()
+		e.moveUp(max((rows-1)/2, 1))
+	case viKeyDelete:
+		e.deleteVisual(false)
+	case viKeyRune:
+		e.handleVisualRune(k.r)
+	default:
+	}
+}
+
+func (e *viEditor) handleVisualRune(r rune) {
+	switch r {
+	case 'h':
+		e.moveLeft(1)
+	case 'j':
+		e.moveDown(1)
+	case 'k':
+		e.moveUp(1)
+	case 'l', ' ':
+		e.moveRight(1, false)
+	case '0':
+		e.col = 0
+	case '^':
+		e.col = firstNonBlank(e.curLine())
+	case '$':
+		e.col = max(runeLen(e.curLine())-1, 0)
+	case 'w', 'W':
+		e.moveWordForward(1)
+	case 'e', 'E':
+		e.moveWordEnd(1)
+	case 'b', 'B':
+		e.moveWordBackward(1)
+	case 'G':
+		e.row = max(len(e.lines)-1, 0)
+		e.col = firstNonBlank(e.curLine())
+	case 'g':
+		e.pendingOp = 'g'
+	case 'o':
+		e.row, e.visStartRow = e.visStartRow, e.row
+		e.col, e.visStartCol = e.visStartCol, e.col
+	case 'v':
+		if !e.visLine {
+			e.mode = viNormal
+			e.status = ""
+		} else {
+			e.visLine = false
+			e.status = "-- VISUAL --"
+		}
+	case 'V':
+		if e.visLine {
+			e.mode = viNormal
+			e.status = ""
+		} else {
+			e.visLine = true
+			e.status = "-- VISUAL LINE --"
+		}
+	case 'd', 'x':
+		e.deleteVisual(false)
+	case 'c', 's':
+		e.deleteVisual(true)
+	case 'y':
+		e.yankVisual()
+	case ':':
+		e.mode = viCommand
+		e.cmdBuf = []rune("'<,'>")
+		e.status = ""
+	default:
+	}
+}
+
+func (e *viEditor) enterInsert(col int, saveUndo bool) {
+	e.showSplash = false
+	if saveUndo {
+		e.pushUndo()
+	}
 	e.mode = viInsert
 	e.col = max(min(col, runeLen(e.curLine())), 0)
-	if e.flavor == ViClassic {
-		e.status = "INSERT MODE"
-	} else {
-		e.status = "-- INSERT --"
+	if e.readOnly && !e.warnedRO {
+		e.warnedRO = true
+		e.status = e.msgReadOnlyWarning()
+		e.statusErr = e.flavor == ViVim
+		return
 	}
+	e.status = e.msgInsertMode()
 	e.statusErr = false
+}
+
+func (e *viEditor) clearInsertWarning() {
+	if e.statusErr || (e.warnedRO && e.status == e.msgReadOnlyWarning()) {
+		e.status = e.msgInsertMode()
+		e.statusErr = false
+	}
 }
 
 func (e *viEditor) handleInsert(k viKey) {
@@ -631,6 +1015,7 @@ func (e *viEditor) handleInsert(k viKey) {
 	case viKeyEsc, viKeyCtrlC:
 		e.mode = viNormal
 		e.status = ""
+		e.statusErr = false
 		if e.col > 0 {
 			e.col--
 		}
@@ -650,6 +1035,7 @@ func (e *viEditor) handleInsert(k viKey) {
 	case viKeyEnd:
 		e.col = runeLen(e.curLine())
 	case viKeyEnter:
+		e.clearInsertWarning()
 		rs := []rune(e.curLine())
 		before := string(rs[:min(e.col, len(rs))])
 		after := string(rs[min(e.col, len(rs)):])
@@ -659,6 +1045,7 @@ func (e *viEditor) handleInsert(k viKey) {
 		e.col = 0
 		e.dirty = true
 	case viKeyBackspace:
+		e.clearInsertWarning()
 		if e.col > 0 {
 			rs := []rune(e.curLine())
 			idx := min(e.col, len(rs))
@@ -675,6 +1062,7 @@ func (e *viEditor) handleInsert(k viKey) {
 			e.dirty = true
 		}
 	case viKeyDelete:
+		e.clearInsertWarning()
 		rs := []rune(e.curLine())
 		if e.col < len(rs) {
 			e.lines[e.row] = string(append(rs[:e.col], rs[e.col+1:]...))
@@ -685,8 +1073,10 @@ func (e *viEditor) handleInsert(k viKey) {
 			e.dirty = true
 		}
 	case viKeyTab:
+		e.clearInsertWarning()
 		e.insertRune('\t')
 	case viKeyRune:
+		e.clearInsertWarning()
 		e.insertRune(k.r)
 	default:
 	}
@@ -753,6 +1143,9 @@ func (e *viEditor) execExCommand(raw string) {
 		e.col = 0
 		return
 	}
+	if e.tryExecSubstitute(cmd) {
+		return
+	}
 	verb, rest, _ := strings.Cut(cmd, " ")
 	arg := strings.TrimSpace(rest)
 	force := strings.HasSuffix(verb, "!")
@@ -761,7 +1154,7 @@ func (e *viEditor) execExCommand(raw string) {
 	switch baseVerb {
 	case "q", "quit":
 		if e.dirty && !force {
-			e.setError("E37: No write since last change (add ! to override)")
+			e.setError(e.msgDirtyQuitError())
 			return
 		}
 		e.quit = true
@@ -775,16 +1168,270 @@ func (e *viEditor) execExCommand(raw string) {
 		}
 		e.quit = true
 	case "set":
-		switch arg {
+		e.execSet(arg)
+	default:
+		e.setError(e.msgUnknownCommand(cmd))
+	}
+}
+
+func (e *viEditor) execSet(arg string) {
+	for tok := range strings.FieldsSeq(arg) {
+		switch tok {
 		case "nu", "number":
 			e.showNumbers = true
 		case "nonu", "nonumber":
 			e.showNumbers = false
+		case "wrap":
+			e.wrap = true
+			e.leftCol = 0
+		case "nowrap":
+			e.wrap = false
+		case "ru", "ruler":
+			e.showRuler = true
+		case "noru", "noruler":
+			e.showRuler = false
+		case "ro", "readonly":
+			e.readOnly = true
+		case "noro", "noreadonly":
+			e.readOnly = false
 		default:
 		}
-	default:
-		e.setError("E492: Not an editor command: " + cmd)
 	}
+}
+
+func (e *viEditor) tryExecSubstitute(cmd string) bool {
+	startRow, endRow, rest, ok := e.parseExRange(cmd)
+	if !ok {
+		return false
+	}
+	var body string
+	switch {
+	case strings.HasPrefix(rest, "substitute") && len(rest) > len("substitute") && isSubDelim(rest[len("substitute")]):
+		body = rest[len("substitute"):]
+	case strings.HasPrefix(rest, "s") && len(rest) > 1 && isSubDelim(rest[1]):
+		body = rest[1:]
+	default:
+		return false
+	}
+
+	pat, repl, flags, ok := parseSubArgs(body)
+	if !ok {
+		e.setError(e.msgUnknownCommand(cmd))
+		return true
+	}
+	if pat == "" {
+		pat = e.searchPat
+	}
+	if pat == "" {
+		e.setError("E35: No previous regular expression")
+		return true
+	}
+	e.searchPat = pat
+
+	global := strings.ContainsRune(flags, 'g')
+	ignoreCase := strings.ContainsRune(flags, 'i') && !strings.ContainsRune(flags, 'I')
+	expr := pat
+	if ignoreCase {
+		expr = "(?i)" + expr
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		e.setError(e.msgPatternNotFound(pat))
+		return true
+	}
+
+	startRow = max(min(startRow, len(e.lines)-1), 0)
+	endRow = max(min(endRow, len(e.lines)-1), startRow)
+
+	updated := append([]string(nil), e.lines...)
+	totalSubs := 0
+	changedLines := 0
+	lastRow := e.row
+	for i := startRow; i <= endRow; i++ {
+		next, n := applySubLine(re, updated[i], repl, global)
+		if n > 0 {
+			updated[i] = next
+			totalSubs += n
+			changedLines++
+			lastRow = i
+		}
+	}
+	if totalSubs == 0 {
+		e.setError(e.msgPatternNotFound(pat))
+		return true
+	}
+
+	e.pushUndo()
+	e.lines = updated
+	e.row = lastRow
+	e.col = firstNonBlank(e.curLine())
+	e.dirty = true
+	e.statusErr = false
+	subWord := "substitutions"
+	if totalSubs == 1 {
+		subWord = "substitution"
+	}
+	lineWord := "lines"
+	if changedLines == 1 {
+		lineWord = "line"
+	}
+	e.status = fmt.Sprintf("%d %s on %d %s", totalSubs, subWord, changedLines, lineWord)
+	e.maybeWarnReadOnly()
+	return true
+}
+
+func (e *viEditor) parseExRange(cmd string) (int, int, string, bool) {
+	if strings.HasPrefix(cmd, "%") {
+		return 0, max(len(e.lines)-1, 0), strings.TrimSpace(cmd[1:]), true
+	}
+	if strings.HasPrefix(cmd, "'<,'>") {
+		s, end := min(e.visStartRow, e.row), max(e.visStartRow, e.row)
+		return s, end, strings.TrimSpace(cmd[5:]), true
+	}
+	if strings.HasPrefix(cmd, "s") && len(cmd) > 1 && isSubDelim(cmd[1]) {
+		return e.row, e.row, cmd, true
+	}
+	if strings.HasPrefix(cmd, "substitute") && len(cmd) > len("substitute") && isSubDelim(cmd[len("substitute")]) {
+		return e.row, e.row, cmd, true
+	}
+	// Parse optional line1[,line2] prefix before s<delim>.
+	sIdx := strings.IndexByte(cmd, 's')
+	if sIdx <= 0 || sIdx+1 >= len(cmd) {
+		return 0, 0, "", false
+	}
+	rangePart := strings.TrimSpace(cmd[:sIdx])
+	rest := cmd[sIdx:]
+	if left, right, hasComma := strings.Cut(rangePart, ","); hasComma {
+		r1, ok1 := e.parseLineAddr(strings.TrimSpace(left))
+		r2, ok2 := e.parseLineAddr(strings.TrimSpace(right))
+		if !ok1 || !ok2 {
+			return 0, 0, "", false
+		}
+		if r1 > r2 {
+			r1, r2 = r2, r1
+		}
+		return r1, r2, rest, true
+	}
+	r1, ok1 := e.parseLineAddr(rangePart)
+	if !ok1 {
+		return 0, 0, "", false
+	}
+	return r1, r1, rest, true
+}
+
+func (e *viEditor) parseLineAddr(tok string) (int, bool) {
+	switch tok {
+	case ".":
+		return e.row, true
+	case "$":
+		return max(len(e.lines)-1, 0), true
+	default:
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 1 {
+			return 0, false
+		}
+		return min(n-1, max(len(e.lines)-1, 0)), true
+	}
+}
+
+func isSubDelim(b byte) bool {
+	if b <= ' ' || b >= 0x7f {
+		return false
+	}
+	if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+		return false
+	}
+	return b != '\\' && b != '"' && b != '|'
+}
+
+func parseSubArgs(body string) (string, string, string, bool) {
+	if len(body) < 2 {
+		return "", "", "", false
+	}
+	delim := body[0]
+	var parts []string
+	var cur strings.Builder
+	escaped := false
+	for i := 1; i < len(body); i++ {
+		ch := body[i]
+		if escaped {
+			if ch == delim {
+				cur.WriteByte(ch)
+			} else {
+				cur.WriteByte('\\')
+				cur.WriteByte(ch)
+			}
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == delim && len(parts) < 2 {
+			parts = append(parts, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	if escaped {
+		cur.WriteByte('\\')
+	}
+	parts = append(parts, cur.String())
+	if len(parts) < 2 {
+		return "", "", "", false
+	}
+	flags := ""
+	if len(parts) >= 3 {
+		flags = parts[2]
+	}
+	return parts[0], parts[1], flags, true
+}
+
+func applySubLine(re *regexp.Regexp, line, repl string, global bool) (string, int) {
+	limit := 1
+	if global {
+		limit = -1
+	}
+	matches := re.FindAllStringIndex(line, limit)
+	if len(matches) == 0 {
+		return line, 0
+	}
+	var sb strings.Builder
+	last := 0
+	for _, m := range matches {
+		sb.WriteString(line[last:m[0]])
+		sb.WriteString(expandSubReplacement(repl, line[m[0]:m[1]]))
+		last = m[1]
+	}
+	sb.WriteString(line[last:])
+	return sb.String(), len(matches)
+}
+
+func expandSubReplacement(repl, matched string) string {
+	if !strings.ContainsAny(repl, "&\\") {
+		return repl
+	}
+	var sb strings.Builder
+	for i := 0; i < len(repl); i++ {
+		if repl[i] == '\\' && i+1 < len(repl) {
+			i++
+			switch repl[i] {
+			case 't':
+				sb.WriteByte('\t')
+			default:
+				sb.WriteByte(repl[i])
+			}
+			continue
+		}
+		if repl[i] == '&' {
+			sb.WriteString(matched)
+			continue
+		}
+		sb.WriteByte(repl[i])
+	}
+	return sb.String()
 }
 
 func (e *viEditor) searchNext(forward bool) {
@@ -797,293 +1444,22 @@ func (e *viEditor) searchNext(forward bool) {
 	if !forward {
 		step = -1
 	}
+	origRow := e.row
 	for offset := 1; offset <= n; offset++ {
-		idx := (e.row + offset*step + n) % n
+		idx := (origRow + offset*step + n) % n
 		if pos := strings.Index(e.lines[idx], e.searchPat); pos >= 0 {
 			e.row = idx
 			e.col = utf8.RuneCountInString(e.lines[idx][:pos])
 			e.status = "/" + e.searchPat
-			if (forward && idx < e.row) || (!forward && idx > e.row) {
+			if forward && idx < origRow {
 				e.status = "search hit BOTTOM, continuing at TOP"
+			} else if !forward && idx > origRow {
+				e.status = "search hit TOP, continuing at BOTTOM"
 			}
 			return
 		}
 	}
-	e.setError("E486: Pattern not found: " + e.searchPat)
-}
-
-func (e *viEditor) curLine() string {
-	if len(e.lines) == 0 {
-		e.lines = []string{""}
-	}
-	e.row = max(min(e.row, len(e.lines)-1), 0)
-	return e.lines[e.row]
-}
-
-func (e *viEditor) clampCursor(insertMode bool) {
-	if len(e.lines) == 0 {
-		e.lines = []string{""}
-	}
-	e.row = max(min(e.row, len(e.lines)-1), 0)
-	maxCol := runeLen(e.lines[e.row])
-	if !insertMode {
-		maxCol = max(maxCol-1, 0)
-	}
-	e.col = max(min(e.col, maxCol), 0)
-}
-
-func (e *viEditor) moveLeft(n int) { e.col = max(e.col-n, 0) }
-func (e *viEditor) moveUp(n int)   { e.row = max(e.row-n, 0); e.clampCursor(e.mode == viInsert) }
-func (e *viEditor) moveDown(n int) {
-	e.row = min(e.row+n, max(len(e.lines)-1, 0))
-	e.clampCursor(e.mode == viInsert)
-}
-func (e *viEditor) moveRight(n int, insertMode bool) {
-	e.col += n
-	e.clampCursor(insertMode)
-}
-
-func (e *viEditor) moveWordForward(n int) {
-	for range n {
-		rs := []rune(e.curLine())
-		i := e.col
-		for i < len(rs) && rs[i] != ' ' && rs[i] != '\t' {
-			i++
-		}
-		for i < len(rs) && (rs[i] == ' ' || rs[i] == '\t') {
-			i++
-		}
-		if i < len(rs) {
-			e.col = i
-		} else if e.row+1 < len(e.lines) {
-			e.row++
-			e.col = firstNonBlank(e.curLine())
-		}
-	}
-}
-
-func (e *viEditor) moveWordBackward(n int) {
-	for range n {
-		rs := []rune(e.curLine())
-		i := min(e.col, len(rs))
-		if i == 0 && e.row > 0 {
-			e.row--
-			rs = []rune(e.curLine())
-			i = len(rs)
-		}
-		for i > 0 && (rs[i-1] == ' ' || rs[i-1] == '\t') {
-			i--
-		}
-		for i > 0 && rs[i-1] != ' ' && rs[i-1] != '\t' {
-			i--
-		}
-		e.col = i
-	}
-}
-
-func (e *viEditor) deleteCharUnder(n int) {
-	rs := []rune(e.curLine())
-	if len(rs) == 0 || e.col >= len(rs) {
-		return
-	}
-	e.pushUndo()
-	end := min(e.col+n, len(rs))
-	e.lines[e.row] = string(append(rs[:e.col], rs[end:]...))
-	e.dirty = true
-	e.clampCursor(false)
-}
-
-func (e *viEditor) deleteCharBefore(n int) {
-	if e.col == 0 {
-		return
-	}
-	e.pushUndo()
-	rs := []rune(e.curLine())
-	start := max(e.col-n, 0)
-	e.lines[e.row] = string(append(rs[:start], rs[e.col:]...))
-	e.col = start
-	e.dirty = true
-	e.clampCursor(false)
-}
-
-func (e *viEditor) deleteToEOL() {
-	rs := []rune(e.curLine())
-	if e.col >= len(rs) {
-		return
-	}
-	e.pushUndo()
-	e.lines[e.row] = string(rs[:e.col])
-	e.dirty = true
-	e.clampCursor(false)
-}
-
-func (e *viEditor) deleteLines(n int) {
-	e.pushUndo()
-	end := min(e.row+n, len(e.lines))
-	e.yank = append([]string(nil), e.lines[e.row:end]...)
-	e.lines = append(e.lines[:e.row], e.lines[end:]...)
-	if len(e.lines) == 0 {
-		e.lines = []string{""}
-	}
-	e.dirty = true
-	e.clampCursor(false)
-}
-
-func (e *viEditor) yankLines(n int) {
-	end := min(e.row+n, len(e.lines))
-	e.yank = append([]string(nil), e.lines[e.row:end]...)
-	if len(e.yank) == 1 {
-		e.status = "1 line yanked"
-	} else {
-		e.status = fmt.Sprintf("%d lines yanked", len(e.yank))
-	}
-}
-
-func (e *viEditor) pasteLines(below bool) {
-	if len(e.yank) == 0 {
-		return
-	}
-	e.pushUndo()
-	idx := e.row
-	if below {
-		idx = e.row + 1
-	}
-	next := make([]string, 0, len(e.lines)+len(e.yank))
-	next = append(next, e.lines[:idx]...)
-	next = append(next, e.yank...)
-	next = append(next, e.lines[idx:]...)
-	e.lines = next
-	e.row = idx
-	e.col = firstNonBlank(e.curLine())
-	e.dirty = true
-}
-
-func (e *viEditor) changeLine() {
-	e.pushUndo()
-	e.lines[e.row] = ""
-	e.dirty = true
-	e.enterInsert(0)
-}
-
-func (e *viEditor) replaceChar(r rune) {
-	rs := []rune(e.curLine())
-	if e.col >= len(rs) {
-		return
-	}
-	e.pushUndo()
-	rs[e.col] = r
-	e.lines[e.row] = string(rs)
-	e.dirty = true
-}
-
-func (e *viEditor) joinLine() {
-	if e.row+1 >= len(e.lines) {
-		return
-	}
-	e.pushUndo()
-	cur := e.lines[e.row]
-	next := strings.TrimLeft(e.lines[e.row+1], " \t")
-	joinCol := runeLen(cur)
-	if cur != "" && next != "" {
-		e.lines[e.row] = cur + " " + next
-	} else {
-		e.lines[e.row] = cur + next
-	}
-	e.lines = append(e.lines[:e.row+1], e.lines[e.row+2:]...)
-	e.col = joinCol
-	e.dirty = true
-}
-
-func (e *viEditor) render() {
-	cols, rows := e.raw.Size()
-	if cols < 16 {
-		cols = 80
-	}
-	if rows < 4 {
-		rows = 24
-	}
-	textRows := rows - 1
-	gutter := 0
-	if e.showNumbers {
-		gutter = max(len(strconv.Itoa(len(e.lines)))+1, 4)
-	}
-	viewCols := max(cols-gutter, 8)
-
-	if e.row < e.topLine {
-		e.topLine = e.row
-	} else if e.row >= e.topLine+textRows {
-		e.topLine = e.row - textRows + 1
-	}
-	dispCol := visualCol(e.curLine(), e.col)
-	if dispCol < e.leftCol {
-		e.leftCol = dispCol
-	} else if dispCol >= e.leftCol+viewCols {
-		e.leftCol = dispCol - viewCols + 1
-	}
-
-	var buf bytes.Buffer
-	buf.Grow(cols*rows + 256)
-	buf.WriteString("\x1b[?25l\x1b[H")
-	for i := range textRows {
-		idx := e.topLine + i
-		if idx < len(e.lines) {
-			if gutter > 0 {
-				fmt.Fprintf(&buf, "%*d ", gutter-1, idx+1)
-			}
-			expanded := expandTabs(e.lines[idx])
-			buf.WriteString(sliceRunes(expanded, e.leftCol, viewCols))
-		} else {
-			buf.WriteByte('~')
-		}
-		buf.WriteString("\x1b[K\r\n")
-	}
-
-	// Bottom status / ex command line.
-	curRow := e.row - e.topLine + 1
-	curCol := gutter + (dispCol - e.leftCol) + 1
-	switch e.mode {
-	case viCommand, viSearch:
-		prefix := ":"
-		if e.mode == viSearch {
-			prefix = "/"
-		}
-		line := prefix + string(e.cmdBuf)
-		if runeLen(line) > cols-1 {
-			line = sliceRunes(line, runeLen(line)-(cols-1), cols-1)
-		}
-		buf.WriteString(line)
-		buf.WriteString("\x1b[K")
-		curRow = rows
-		curCol = runeLen(line) + 1
-	default:
-		left := e.status
-		ruler := fmt.Sprintf("%d,%d", e.row+1, e.col+1)
-		if e.flavor == ViClassic || e.flavor == ViBusyBox {
-			ruler = ""
-		}
-		if e.statusErr && left != "" {
-			buf.WriteString("\x1b[7m")
-			buf.WriteString(truncateRunes(left, cols))
-			buf.WriteString("\x1b[0m\x1b[K")
-		} else {
-			avail := cols
-			if ruler != "" && cols > len(ruler)+2 {
-				avail = cols - len(ruler) - 1
-			}
-			shown := truncateRunes(left, avail)
-			buf.WriteString(shown)
-			if ruler != "" && cols > len(ruler)+2 {
-				pad := cols - runeLen(shown) - len(ruler)
-				if pad > 0 {
-					buf.WriteString(strings.Repeat(" ", pad))
-				}
-				buf.WriteString(ruler)
-			}
-			buf.WriteString("\x1b[K")
-		}
-	}
-	fmt.Fprintf(&buf, "\x1b[%d;%dH\x1b[?25h", curRow, curCol)
-	_, _ = e.raw.Write(buf.Bytes()) //nolint:errcheck // best-effort redraw
+	e.setError(e.msgPatternNotFound(e.searchPat))
 }
 
 func (e *viEditor) readViKey(first byte) (viKey, bool) {
@@ -1106,6 +1482,8 @@ func (e *viEditor) readViKey(first byte) (viKey, bool) {
 		return viKey{kind: viKeyCtrlL}, false
 	case 0x0d, 0x0a:
 		return viKey{kind: viKeyEnter}, false
+	case 0x12:
+		return viKey{kind: viKeyCtrlR}, false
 	case 0x15:
 		return viKey{kind: viKeyCtrlU}, false
 	case 0x1b:
@@ -1211,68 +1589,4 @@ func (e *viEditor) readViUTF8(first byte) (viKey, bool) {
 	}
 	r, _ := utf8.DecodeRune(buf)
 	return viKey{kind: viKeyRune, r: r}, false
-}
-
-func runeLen(s string) int { return utf8.RuneCountInString(s) }
-
-func firstNonBlank(s string) int {
-	for i, r := range []rune(s) {
-		if r != ' ' && r != '\t' {
-			return i
-		}
-	}
-	return 0
-}
-
-func insertString(s []string, idx int, val string) []string {
-	idx = max(min(idx, len(s)), 0)
-	s = append(s, "")
-	copy(s[idx+1:], s[idx:])
-	s[idx] = val
-	return s
-}
-
-func expandTabs(s string) string {
-	if !strings.ContainsRune(s, '\t') {
-		return s
-	}
-	var sb strings.Builder
-	col := 0
-	for _, r := range s {
-		if r == '\t' {
-			spaces := 8 - (col % 8)
-			sb.WriteString(strings.Repeat(" ", spaces))
-			col += spaces
-		} else {
-			sb.WriteRune(r)
-			col++
-		}
-	}
-	return sb.String()
-}
-
-func visualCol(s string, runeCol int) int {
-	col := 0
-	i := 0
-	for _, r := range s {
-		if i == runeCol {
-			break
-		}
-		if r == '\t' {
-			col += 8 - (col % 8)
-		} else {
-			col++
-		}
-		i++
-	}
-	return col
-}
-
-func sliceRunes(s string, start, width int) string {
-	rs := []rune(s)
-	if start >= len(rs) {
-		return ""
-	}
-	end := min(start+width, len(rs))
-	return string(rs[start:end])
 }
