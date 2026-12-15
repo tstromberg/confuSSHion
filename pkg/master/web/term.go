@@ -79,6 +79,14 @@ type sessionCard struct {
 	Dropped int // distinct files the session wrote
 }
 
+// botCard pairs a bot personality with its representative terminal thumbnail
+// for gallery grids on /bots.
+type botCard struct {
+	*store.Personality
+
+	Term termView
+}
+
 func osTermFamily(skin string) string {
 	if f, ok := osTermFamilies[skin]; ok {
 		return f
@@ -321,6 +329,52 @@ func (s *Server) cards(ctx context.Context, sessions []*store.Session) []session
 		out = append(out, sessionCard{Session: sess, Term: thumbTerm(sess, previews[sess.ID]), Dropped: dropped[sess.ID]})
 	}
 	return out
+}
+
+// botCards builds terminal window gallery tiles for a page of bot species by
+// loading one representative session and its preview commands in two batches.
+func (s *Server) botCards(ctx context.Context, bots []*store.Personality, proto string, botsOnly bool) []botCard {
+	repSessions, err := s.store.LoadPersonalitySessions(ctx, bots, proto, botsOnly)
+	if err != nil {
+		klog.Warningf("load representative sessions for %d bots: %v", len(bots), err)
+	}
+	ids := make([]string, 0, len(repSessions))
+	for _, bot := range bots {
+		if sess := repSessions[bot.Hash]; sess != nil {
+			ids = append(ids, sess.ID)
+		}
+	}
+	previews, err := s.store.SessionPreviews(ctx, ids, thumbCommands*4)
+	if err != nil {
+		klog.Warningf("bot session previews for %d sessions: %v", len(ids), err)
+	}
+	out := make([]botCard, 0, len(bots))
+	for _, bot := range bots {
+		var tv termView
+		if sess := repSessions[bot.Hash]; sess != nil {
+			tv = thumbTerm(sess, previews[sess.ID])
+		} else {
+			tv = fallbackBotTerm(bot)
+		}
+		out = append(out, botCard{Personality: bot, Term: tv})
+	}
+	return out
+}
+
+func fallbackBotTerm(bot *store.Personality) termView {
+	tv := newTerm("", "", "root", "honeypot", false)
+	for _, cmd := range bot.DistinctiveCommands {
+		if len(tv.Lines) >= thumbLines {
+			break
+		}
+		if line := sanitizeOneLine(cmd, 0); line != "" {
+			tv.Lines = append(tv.Lines, termLine{Kind: "cmd", Prompt: tv.Prompt, Text: line})
+		}
+	}
+	if len(tv.Lines) == 0 {
+		tv.Cursor = true
+	}
+	return tv
 }
 
 // ago renders a compact age such as "38s", "7m", "2h" or "3d".

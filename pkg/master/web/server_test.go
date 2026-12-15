@@ -137,14 +137,14 @@ func TestBotsPaginationAndDroppedFiles(t *testing.T) {
 	}
 	first := get("/bots?sort=newest&limit=1")
 	defaultPage := get("/bots?limit=1")
-	if !strings.Contains(defaultPage, "<code>whoami</code>") || !strings.Contains(defaultPage, `href="/bots?sort=newest" aria-current="true"`) {
-		t.Error("default bots page should show the newest personality and select newest")
+	if !strings.Contains(defaultPage, `<div class="gallery">`) || !strings.Contains(defaultPage, `</span>whoami</div>`) || !strings.Contains(defaultPage, `href="/bots?sort=newest" aria-current="true"`) {
+		t.Error("default bots page should render gallery cards with the newest personality and select newest")
 	}
-	if !strings.Contains(first, "<code>whoami</code>") {
-		t.Error("first page is missing the bot's distinctive input")
+	if !strings.Contains(first, `</span>whoami</div>`) {
+		t.Error("first page is missing the bot's terminal command preview")
 	}
-	if !strings.Contains(first, "ssh ·") || strings.Contains(first, "distinctive inputs (rarest") {
-		t.Error("bot protocol or compact inputs display missing")
+	if !strings.Contains(first, "ssh ·") || !strings.Contains(first, `class="drop-badge drop-1"`) {
+		t.Error("bot protocol or dropped file badge missing")
 	}
 	if !strings.Contains(first, `/file/`+sha) || strings.Count(first, `/file/`+sha) != 1 || strings.Contains(first, `/file/`+readSHA) || strings.Contains(first, "Example OS") {
 		t.Errorf("first page has incorrect dropped files or OS list: %s", first)
@@ -155,6 +155,10 @@ func TestBotsPaginationAndDroppedFiles(t *testing.T) {
 	second := get("/bots?sort=newest&limit=1&offset=1")
 	if strings.Contains(second, `/file/`+sha) || !strings.Contains(second, "page 2") || !strings.Contains(second, `limit=1&amp;sort=newest`) || !strings.Contains(second, `offset=2`) {
 		t.Errorf("second page did not advance or provide navigation: %s", second)
+	}
+	telnetOnly := get("/bots?proto=telnet")
+	if !strings.Contains(telnetOnly, "No bots yet.") || !strings.Contains(telnetOnly, `href="/bots?sort=newest&amp;proto=telnet" aria-current="true"`) {
+		t.Errorf("proto=telnet filter should show empty state and mark telnet active: %s", telnetOnly)
 	}
 }
 

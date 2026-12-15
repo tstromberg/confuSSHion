@@ -369,38 +369,8 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		where = append(where, "s.sensor = ?")
 		args = append(args, filter.Sensor)
 	}
-	switch NormalizeProto(filter.Proto) {
-	case "ssh":
-		where = append(where,
-			"s.auth_method != 'telnet' AND s.auth_method NOT LIKE 'telnet/%' "+
-				"AND s.auth_method != 'http' AND s.auth_method NOT LIKE 'http/%' "+
-				"AND s.auth_method != 'https' AND s.auth_method NOT LIKE 'https/%' "+
-				"AND s.auth_method != 'postgres' AND s.auth_method NOT LIKE 'postgres/%' "+
-				"AND s.auth_method != 'postgresql' AND s.auth_method NOT LIKE 'postgresql/%' "+
-				"AND s.auth_method != 'pgsql' AND s.auth_method NOT LIKE 'pgsql/%' "+
-				"AND s.auth_method != 'docker' AND s.auth_method NOT LIKE 'docker/%' "+
-				"AND s.auth_method != 'styx' AND s.auth_method NOT LIKE 'styx/%' "+
-				"AND s.auth_method != 'redis' AND s.auth_method NOT LIKE 'redis/%'")
-	case "telnet":
-		where = append(where, "(s.auth_method = 'telnet' OR s.auth_method LIKE 'telnet/%')")
-	case "http":
-		where = append(where, "((s.auth_method = 'http' OR s.auth_method LIKE 'http/%') AND s.auth_method NOT LIKE 'http/docker%')")
-	case "https":
-		where = append(where, "((s.auth_method = 'https' OR s.auth_method LIKE 'https/%') AND s.auth_method NOT LIKE 'https/docker%')")
-	case "postgres":
-		where = append(where,
-			"(s.auth_method = 'postgres' OR s.auth_method LIKE 'postgres/%' "+
-				"OR s.auth_method = 'postgresql' OR s.auth_method LIKE 'postgresql/%' "+
-				"OR s.auth_method = 'pgsql' OR s.auth_method LIKE 'pgsql/%')")
-	case "docker":
-		where = append(where,
-			"(s.auth_method = 'docker' OR s.auth_method LIKE 'docker/%' "+
-				"OR s.auth_method LIKE 'http/docker%' OR s.auth_method LIKE 'https/docker%')")
-	case "styx":
-		where = append(where, "(s.auth_method = 'styx' OR s.auth_method LIKE 'styx/%')")
-	case "redis":
-		where = append(where, "(s.auth_method = 'redis' OR s.auth_method LIKE 'redis/%')")
-	default:
+	if clause := protoWhereClause("s", filter.Proto); clause != "" {
+		where = append(where, clause)
 	}
 	if filter.IP != "" {
 		where = append(where, "s.remote_ip = ?")
@@ -460,23 +430,41 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	if len(where) > 0 {
 		cond = " WHERE " + strings.Join(where, " AND ")
 	}
-	if filter.Dedupe &&
+	dedupeMode := filter.Dedupe || filter.DedupeInputs
+	byInputOnly := filter.DedupeInputs
+	if dedupeMode &&
 		filter.Sort != "funny" && filter.Sort != "score" &&
 		filter.Sort != "duration" && filter.Sort != "errors" && filter.Sort != "human" {
-		return s.querySessionRowsDedupeLatest(ctx, where, args, filter.UniqueSpecies, limit, offset)
+		return s.querySessionRowsDedupeLatest(ctx, where, args, filter.UniqueSpecies, byInputOnly, limit, offset)
 	}
 	var sb strings.Builder
 	repeats, dedupe := "1", ""
-	if filter.Dedupe {
+	if dedupeMode {
 		pJoin := ""
 		if filter.UniqueSpecies {
 			pJoin = "\n\t\t\tLEFT JOIN personalities p ON p.hash = s.personality_hash"
 		}
+		partBy := "s.hostname, s.env, s.interaction_hash"
+		partOrder := "s.start_time DESC, s.id"
+		if byInputOnly {
+			partBy = "CASE WHEN s.interaction_hash != '' THEN s.interaction_hash ELSE s.id END"
+			switch filter.Sort {
+			case "funny", "score":
+				partOrder = "s.comedy_score DESC, s.start_time DESC, s.id"
+			case "duration":
+				partOrder = "s.duration_ms DESC, s.start_time DESC, s.id"
+			case "errors":
+				partOrder = "s.error_count DESC, s.start_time DESC, s.id"
+			case "human":
+				partOrder = "s.humanoid_score DESC, s.start_time DESC, s.id"
+			default:
+			}
+		}
 		sb.WriteString(`
 		WITH matched AS (
 			SELECT s.id AS id,
-			       ROW_NUMBER() OVER (PARTITION BY s.hostname, s.env, s.interaction_hash ORDER BY s.start_time DESC, s.id) AS rn,
-			       COUNT(*) OVER (PARTITION BY s.hostname, s.env, s.interaction_hash) AS repeats
+			       ROW_NUMBER() OVER (PARTITION BY ` + partBy + ` ORDER BY ` + partOrder + `) AS rn,
+			       COUNT(*) OVER (PARTITION BY ` + partBy + `) AS repeats
 			FROM sessions s` + pJoin + cond + `
 		)`)
 		repeats, dedupe, cond = "matched.repeats", " JOIN matched ON matched.id = s.id AND matched.rn = 1", ""
@@ -516,6 +504,41 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 	return scanSessionListRows(rows)
 }
 
+func protoWhereClause(alias, rawProto string) string {
+	col := alias + ".auth_method"
+	switch NormalizeProto(rawProto) {
+	case "ssh":
+		return col + " != 'telnet' AND " + col + " NOT LIKE 'telnet/%' " +
+			"AND " + col + " != 'http' AND " + col + " NOT LIKE 'http/%' " +
+			"AND " + col + " != 'https' AND " + col + " NOT LIKE 'https/%' " +
+			"AND " + col + " != 'postgres' AND " + col + " NOT LIKE 'postgres/%' " +
+			"AND " + col + " != 'postgresql' AND " + col + " NOT LIKE 'postgresql/%' " +
+			"AND " + col + " != 'pgsql' AND " + col + " NOT LIKE 'pgsql/%' " +
+			"AND " + col + " != 'docker' AND " + col + " NOT LIKE 'docker/%' " +
+			"AND " + col + " != 'styx' AND " + col + " NOT LIKE 'styx/%' " +
+			"AND " + col + " != 'redis' AND " + col + " NOT LIKE 'redis/%'"
+	case "telnet":
+		return "(" + col + " = 'telnet' OR " + col + " LIKE 'telnet/%')"
+	case "http":
+		return "((" + col + " = 'http' OR " + col + " LIKE 'http/%') AND " + col + " NOT LIKE 'http/docker%')"
+	case "https":
+		return "((" + col + " = 'https' OR " + col + " LIKE 'https/%') AND " + col + " NOT LIKE 'https/docker%')"
+	case "postgres":
+		return "(" + col + " = 'postgres' OR " + col + " LIKE 'postgres/%' " +
+			"OR " + col + " = 'postgresql' OR " + col + " LIKE 'postgresql/%' " +
+			"OR " + col + " = 'pgsql' OR " + col + " LIKE 'pgsql/%')"
+	case "docker":
+		return "(" + col + " = 'docker' OR " + col + " LIKE 'docker/%' " +
+			"OR " + col + " LIKE 'http/docker%' OR " + col + " LIKE 'https/docker%')"
+	case "styx":
+		return "(" + col + " = 'styx' OR " + col + " LIKE 'styx/%')"
+	case "redis":
+		return "(" + col + " = 'redis' OR " + col + " LIKE 'redis/%')"
+	default:
+		return ""
+	}
+}
+
 type sessionDedupeKey struct {
 	hostname        string
 	env             string
@@ -523,14 +546,16 @@ type sessionDedupeKey struct {
 }
 
 type dedupeWinner struct {
-	id  string
-	key sessionDedupeKey
+	id           string
+	key          sessionDedupeKey
+	hasExactHash bool
 }
 
 func (s *Store) collectDedupeWinners(
 	ctx context.Context,
 	scanSQL string,
 	args []any,
+	byInputOnly bool,
 	limit, offset int,
 ) ([]dedupeWinner, error) {
 	rows, err := s.rdb.QueryContext(ctx, scanSQL, args...)
@@ -547,6 +572,13 @@ func (s *Store) collectDedupeWinners(
 		if scanErr := rows.Scan(&id, &key.hostname, &key.env, &key.interactionHash); scanErr != nil {
 			return nil, fmt.Errorf("scan dedupe key: %w", scanErr)
 		}
+		hasExactHash := key.interactionHash != ""
+		if byInputOnly {
+			key.hostname, key.env = "", ""
+			if !hasExactHash {
+				key.interactionHash = id
+			}
+		}
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -554,7 +586,7 @@ func (s *Store) collectDedupeWinners(
 		if len(seen) <= offset {
 			continue
 		}
-		winners = append(winners, dedupeWinner{id: id, key: key})
+		winners = append(winners, dedupeWinner{id: id, key: key, hasExactHash: hasExactHash})
 		if len(winners) >= limit {
 			break
 		}
@@ -566,13 +598,13 @@ func (s *Store) collectDedupeWinners(
 }
 
 // querySessionRowsDedupeLatest streams matching sessions in start_time DESC
-// order and stops as soon as offset+limit distinct (hostname, env,
-// interaction_hash) buckets are collected, avoiding a full-table window sort.
+// order and stops as soon as offset+limit distinct buckets are collected,
+// avoiding a full-table window sort.
 func (s *Store) querySessionRowsDedupeLatest(
 	ctx context.Context,
 	where []string,
 	args []any,
-	uniqueSpecies bool,
+	uniqueSpecies, byInputOnly bool,
 	limit, offset int,
 ) ([]*Session, error) {
 	pJoin := ""
@@ -584,7 +616,7 @@ func (s *Store) querySessionRowsDedupeLatest(
 		cond = " WHERE " + strings.Join(where, " AND ")
 	}
 	scanSQL := `SELECT s.id, s.hostname, s.env, s.interaction_hash FROM sessions s` + pJoin + cond + ` ORDER BY s.start_time DESC, s.id ASC`
-	winners, err := s.collectDedupeWinners(ctx, scanSQL, args, limit, offset)
+	winners, err := s.collectDedupeWinners(ctx, scanSQL, args, byInputOnly, limit, offset)
 	if err != nil || len(winners) == 0 {
 		return nil, err
 	}
@@ -624,11 +656,16 @@ func (s *Store) querySessionRowsDedupeLatest(
 	}
 
 	repeatSQL := `SELECT COUNT(*) FROM sessions s` + pJoin + ` WHERE s.hostname = ? AND s.env = ? AND s.interaction_hash = ?`
+	prefixArgs := 3
+	if byInputOnly {
+		repeatSQL = `SELECT COUNT(*) FROM sessions s` + pJoin + ` WHERE s.interaction_hash = ?`
+		prefixArgs = 1
+	}
 	if len(where) > 0 {
 		repeatSQL += " AND " + strings.Join(where, " AND ")
 	}
-	repeatArgs := make([]any, 3+len(args))
-	copy(repeatArgs[3:], args)
+	repeatArgs := make([]any, prefixArgs+len(args))
+	copy(repeatArgs[prefixArgs:], args)
 
 	out := make([]*Session, 0, len(winners))
 	for _, w := range winners {
@@ -636,7 +673,15 @@ func (s *Store) querySessionRowsDedupeLatest(
 		if sess == nil {
 			continue
 		}
-		repeatArgs[0], repeatArgs[1], repeatArgs[2] = w.key.hostname, w.key.env, w.key.interactionHash
+		if byInputOnly {
+			if !w.hasExactHash {
+				out = append(out, sess)
+				continue
+			}
+			repeatArgs[0] = w.key.interactionHash
+		} else {
+			repeatArgs[0], repeatArgs[1], repeatArgs[2] = w.key.hostname, w.key.env, w.key.interactionHash
+		}
 		var rep int
 		if err := s.rdb.QueryRowContext(ctx, repeatSQL, repeatArgs...).Scan(&rep); err == nil && rep > 0 {
 			sess.Repeats = rep
@@ -757,7 +802,21 @@ func (s *Store) ListPersonalities(ctx context.Context, sortBy string, limit int)
 
 // ListPersonalitiesPage returns one ordered page of bots with their dropped files.
 func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit, offset int) ([]*Personality, error) {
-	out, err := s.queryPersonalityRows(ctx, sortBy, limit, max(offset, 0))
+	return s.ListPersonalitiesFiltered(ctx, &PersonalityFilter{
+		Sort:   sortBy,
+		Limit:  limit,
+		Offset: offset,
+	})
+}
+
+// ListPersonalitiesFiltered returns one ordered page of personalities matching
+// filter, enriched with unique IPs, targets, files, protocols, distinctive
+// commands, and progress scores.
+func (s *Store) ListPersonalitiesFiltered(ctx context.Context, filter *PersonalityFilter) ([]*Personality, error) {
+	if filter == nil {
+		filter = &PersonalityFilter{}
+	}
+	out, err := s.queryPersonalityRows(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -775,6 +834,136 @@ func (s *Store) ListPersonalitiesPage(ctx context.Context, sortBy string, limit,
 	}
 	if err := s.loadPersonalityProgress(ctx, out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// LoadPersonalitySessions returns one representative session per personality
+// hash for rendering terminal window thumbnails on /bots.
+func (s *Store) LoadPersonalitySessions(ctx context.Context, bots []*Personality, proto string, botsOnly bool) (map[string]*Session, error) {
+	out := make(map[string]*Session, len(bots))
+	if len(bots) == 0 {
+		return out, nil
+	}
+
+	protoClause := protoWhereClause("s", proto)
+	repIDs := make([]string, 0, len(bots))
+	seenID := make(map[string]struct{}, len(bots))
+	addID := func(id string) {
+		if id == "" {
+			return
+		}
+		if _, dup := seenID[id]; dup {
+			return
+		}
+		seenID[id] = struct{}{}
+		repIDs = append(repIDs, id)
+	}
+
+	// Fast path: when no protocol filter is active, batch-load every bot's
+	// precomputed BestSessionID first, then only fall back for any missing or
+	// humanoid-only best session.
+	if protoClause == "" {
+		for _, bot := range bots {
+			addID(bot.BestSessionID)
+		}
+		loaded, err := s.loadSessionsByIDs(ctx, repIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, bot := range bots {
+			if sess := loaded[bot.BestSessionID]; sess != nil && (!botsOnly || !sess.IsHumanoid) {
+				out[bot.Hash] = sess
+			}
+		}
+	}
+
+	// Load fallback representative sessions for filtered protocols or bots whose
+	// BestSessionID was missing or filtered out.
+	var fallbackIDs []string
+	seenFB := make(map[string]struct{})
+	for _, bot := range bots {
+		if _, ok := out[bot.Hash]; ok {
+			continue
+		}
+		var conds []string
+		args := []any{bot.Hash}
+		conds = append(conds, "s.personality_hash = ?")
+		if botsOnly {
+			conds = append(conds, "s.humanoid_score < ?")
+			args = append(args, humanoid.Threshold)
+		}
+		if protoClause != "" {
+			conds = append(conds, protoClause)
+		}
+		var id string
+		err := s.rdb.QueryRowContext(ctx, `
+			SELECT s.id FROM sessions s
+			WHERE `+strings.Join(conds, " AND ")+`
+			ORDER BY s.comedy_score DESC, s.start_time DESC, s.id ASC
+			LIMIT 1`, args...).Scan(&id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return nil, fmt.Errorf("find representative session for %s: %w", bot.Hash, err)
+		}
+		if id != "" {
+			if _, dup := seenFB[id]; !dup {
+				seenFB[id] = struct{}{}
+				fallbackIDs = append(fallbackIDs, id)
+			}
+		}
+	}
+	if len(fallbackIDs) > 0 {
+		loaded, err := s.loadSessionsByIDs(ctx, fallbackIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, sess := range loaded {
+			if _, ok := out[sess.PersonalityHash]; !ok {
+				out[sess.PersonalityHash] = sess
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) loadSessionsByIDs(ctx context.Context, ids []string) (map[string]*Session, error) {
+	out := make(map[string]*Session, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	marks := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		marks[i] = "?"
+		args[i] = id
+	}
+	//nolint:gosec // marks contains only "?" placeholders
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT s.id, s.sensor, s.sid, s.env, s.hostname, s.os, s.arch,
+		       s.user, s.auth_method, s.password, s.client_version,
+		       s.remote_ip, s.login_command, s.start_time, s.end_time,
+		       s.duration_ms, s.llm_calls, s.login_count, s.command_count, s.error_count,
+		       s.comedy_score, s.personality_hash, s.is_new_species,
+		       s.humanoid_score, s.humanoid_signals,
+		       COALESCE(p.name, ''), COALESCE(NULLIF(er.roast, ''), p.roast, ''),
+		       COALESCE(p.sightings, 0), COALESCE(er.title, ''), 1
+		FROM sessions s
+		LEFT JOIN personalities p ON p.hash = s.personality_hash
+		LEFT JOIN personality_env_roasts er ON er.personality_hash = s.personality_hash AND er.env = s.env
+		WHERE s.id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("load sessions by ids: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	loaded, err := scanSessionListRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, sess := range loaded {
+		out[sess.ID] = sess
 	}
 	return out, nil
 }
@@ -846,12 +1035,14 @@ func (s *Store) loadPersonalityTargets(ctx context.Context, byHash map[string]*P
 	return rows.Err()
 }
 
-func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, offset int) ([]*Personality, error) {
+func (s *Store) queryPersonalityRows(ctx context.Context, filter *PersonalityFilter) ([]*Personality, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
+	offset := max(filter.Offset, 0)
 	order := "sightings DESC, last_seen DESC"
-	switch sortBy {
+	switch filter.Sort {
 	case "newest":
 		order = "first_seen DESC"
 	case "funny", "score":
@@ -863,6 +1054,21 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, 
 	default:
 	}
 	now := time.Now().UTC()
+	args := []any{now.Add(-24 * time.Hour).Unix(), now.Unix()}
+	var where string
+	var sessConds []string
+	if filter.BotsOnly {
+		sessConds = append(sessConds, "s.humanoid_score < ?")
+		args = append(args, humanoid.Threshold)
+	}
+	if clause := protoWhereClause("s", filter.Proto); clause != "" {
+		sessConds = append(sessConds, clause)
+	}
+	if len(sessConds) > 0 {
+		where = " WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.personality_hash = p.hash AND " + strings.Join(sessConds, " AND ") + ")"
+	}
+	args = append(args, limit, offset)
+	//nolint:gosec // order and sessConds are built from allowlisted SQL fragments
 	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT hash, canonical_text, name, latin_name, archetype, roast, dignity_score,
 		       signature_move, llm_status, llm_os_count, llm_attempts, first_seen, last_seen,
@@ -870,8 +1076,8 @@ func (s *Store) queryPersonalityRows(ctx context.Context, sortBy string, limit, 
 		       best_session_id, best_score,
 		       (SELECT COUNT(*) FROM sessions s WHERE s.personality_hash = p.hash
 		          AND s.start_time >= ? AND s.start_time <= ?) AS recent_sightings
-		FROM personalities p
-		ORDER BY `+order+`, hash ASC LIMIT ? OFFSET ?`, now.Add(-24*time.Hour).Unix(), now.Unix(), limit, offset)
+		FROM personalities p`+where+`
+		ORDER BY `+order+`, hash ASC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list personalities: %w", err)
 	}

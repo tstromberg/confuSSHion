@@ -517,16 +517,25 @@ func cloneQueryWithOffset(orig url.Values, offset int) url.Values {
 func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	sortBy := q.Get("sort")
-	if sortBy == "" {
+	switch sortBy {
+	case "recent", "sightings":
+	default:
 		sortBy = "newest"
 	}
+	proto := store.NormalizeProto(q.Get("proto"))
 	offset, _ := strconv.Atoi(q.Get("offset")) //nolint:errcheck // defaults to zero
 	offset = max(offset, 0)
-	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
+	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to frontPageCards
 	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 50
+		pageSize = frontPageCards
 	}
-	bots, err := s.store.ListPersonalitiesPage(r.Context(), sortBy, pageSize+1, offset)
+	bots, err := s.store.ListPersonalitiesFiltered(r.Context(), &store.PersonalityFilter{
+		Proto:    proto,
+		Sort:     sortBy,
+		BotsOnly: true,
+		Limit:    pageSize + 1,
+		Offset:   offset,
+	})
 	if err != nil {
 		http.Error(w, "error loading field guide", http.StatusInternalServerError)
 		return
@@ -537,7 +546,11 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 	}
 	var prevURL, nextURL string
 	if offset > 0 {
-		prevURL = "/bots?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
+		if enc := cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode(); enc != "" {
+			prevURL = "/bots?" + enc
+		} else {
+			prevURL = "/bots"
+		}
 	}
 	if hasMore {
 		nextURL = "/bots?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
@@ -546,13 +559,21 @@ func (s *Server) handleBots(w http.ResponseWriter, r *http.Request) {
 		basePage
 
 		Sort    string
-		Bots    []*store.Personality
+		Proto   string
+		Protos  []string
+		Bots    []botCard
 		PrevURL string
 		NextURL string
 		PageNum int
 	}{
-		basePage: s.base("Bots", "bots", ""), Sort: sortBy, Bots: bots,
-		PrevURL: prevURL, NextURL: nextURL, PageNum: offset/pageSize + 1,
+		basePage: s.base("Bots", "bots", ""),
+		Sort:     sortBy,
+		Proto:    proto,
+		Protos:   []string{"ssh", "telnet", "http", "postgres", "docker"},
+		Bots:     s.botCards(r.Context(), bots, proto, true),
+		PrevURL:  prevURL,
+		NextURL:  nextURL,
+		PageNum:  offset/pageSize + 1,
 	})
 }
 
@@ -568,15 +589,18 @@ func (s *Server) handleHumans(w http.ResponseWriter, r *http.Request) {
 	default:
 		sortBy = "newest"
 	}
+	proto := store.NormalizeProto(query.Get("proto"))
 	offset, _ := strconv.Atoi(query.Get("offset")) //nolint:errcheck // defaults to zero
 	offset = max(offset, 0)
-	pageSize, _ := strconv.Atoi(query.Get("limit")) //nolint:errcheck // defaults to 50
+	pageSize, _ := strconv.Atoi(query.Get("limit")) //nolint:errcheck // defaults to frontPageCards
 	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 50
+		pageSize = frontPageCards
 	}
 
 	sessions, err := s.store.ListSessions(r.Context(), &store.SessionFilter{
+		Proto:        proto,
 		HumanoidOnly: true,
+		DedupeInputs: true,
 		Sort:         storeSort,
 		Limit:        pageSize + 1,
 		Offset:       offset,
@@ -594,47 +618,32 @@ func (s *Server) handleHumans(w http.ResponseWriter, r *http.Request) {
 	for _, sess := range sessions {
 		ids = append(ids, sess.ID)
 	}
-	previews, pErr := s.store.SessionPreviews(r.Context(), ids, 12)
-	if pErr != nil {
-		klog.Warningf("human session previews: %v", pErr)
-	}
 	droppedFiles, dErr := s.store.SessionDroppedFilesBatch(r.Context(), ids)
 	if dErr != nil {
 		klog.Warningf("human session dropped files: %v", dErr)
 	}
 
-	type humanEntry struct {
-		*store.Session
+	type humanCard struct { //nolint:govet // embeddedstructfieldcheck requires sessionCard first
+		sessionCard
 
-		Commands     []string
 		DroppedFiles []store.PersonalityFile
 	}
-	entries := make([]humanEntry, 0, len(sessions))
-	for _, sess := range sessions {
-		var cmds []string
-		for _, ev := range previews[sess.ID] {
-			if ev.Kind == "login" {
-				continue
-			}
-			in := strings.TrimSpace(ev.Input)
-			if in == "" {
-				continue
-			}
-			cmds = append(cmds, in)
-			if len(cmds) >= 8 {
-				break
-			}
-		}
-		entries = append(entries, humanEntry{
-			Session:      sess,
-			Commands:     cmds,
-			DroppedFiles: droppedFiles[sess.ID],
+	baseCards := s.cards(r.Context(), sessions)
+	cards := make([]humanCard, 0, len(baseCards))
+	for i := range baseCards {
+		cards = append(cards, humanCard{
+			sessionCard:  baseCards[i],
+			DroppedFiles: droppedFiles[baseCards[i].ID],
 		})
 	}
 
 	var prevURL, nextURL string
 	if offset > 0 {
-		prevURL = "/humans?" + cloneQueryWithOffset(query, max(offset-pageSize, 0)).Encode()
+		if enc := cloneQueryWithOffset(query, max(offset-pageSize, 0)).Encode(); enc != "" {
+			prevURL = "/humans?" + enc
+		} else {
+			prevURL = "/humans"
+		}
 	}
 	if hasMore {
 		nextURL = "/humans?" + cloneQueryWithOffset(query, offset+pageSize).Encode()
@@ -644,14 +653,18 @@ func (s *Server) handleHumans(w http.ResponseWriter, r *http.Request) {
 		basePage
 
 		Sort    string
+		Proto   string
+		Protos  []string
 		PrevURL string
 		NextURL string
-		Humans  []humanEntry
+		Humans  []humanCard
 		PageNum int
 	}{
-		basePage: s.base("Humans", "", ""),
+		basePage: s.base("Humans", "humans", ""),
 		Sort:     sortBy,
-		Humans:   entries,
+		Proto:    proto,
+		Protos:   []string{"ssh", "telnet"},
+		Humans:   cards,
 		PrevURL:  prevURL,
 		NextURL:  nextURL,
 		PageNum:  offset/pageSize + 1,

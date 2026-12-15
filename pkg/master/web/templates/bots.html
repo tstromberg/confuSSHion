@@ -1,33 +1,44 @@
 {{define "content"}}
 <section class="man">
   <h1>NAME</h1>
-  <p class="lede"><b>bots</b> — grouped by input.</p>
+  <p class="lede"><b>bots</b> — unique playbooks, deduped by input.</p>
 </section>
 
 <section class="man">
   <h2>SYNOPSIS</h2>
-  <p class="synopsis"><b>bots</b> [
-    <a href="/bots?sort=newest" {{if eq .Sort "newest"}}aria-current="true"{{end}}>newest</a>
-    <a href="/bots?sort=recent" {{if eq .Sort "recent"}}aria-current="true"{{end}}>active in 24h</a>
-    <a href="/bots?sort=sightings" {{if eq .Sort "sightings"}}aria-current="true"{{end}}>most seen</a>
-    ]</p>
+  <p class="synopsis">
+    <b>bots</b> [
+    <a href="/bots?sort=newest{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .Sort "newest"}}aria-current="true"{{end}}>newest</a>
+    <a href="/bots?sort=recent{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .Sort "recent"}}aria-current="true"{{end}}>active in 24h</a>
+    <a href="/bots?sort=sightings{{if .Proto}}&amp;proto={{.Proto}}{{end}}" {{if eq .Sort "sightings"}}aria-current="true"{{end}}>most seen</a>
+    ] [ --proto
+    <a href="/bots?sort={{.Sort}}" {{if eq .Proto ""}}aria-current="true"{{end}}>all</a>
+    {{range .Protos}}<a href="/bots?sort={{$.Sort}}&amp;proto={{.}}" {{if eq $.Proto .}}aria-current="true"{{end}}>{{.}}</a> {{end}}]
+  </p>
 </section>
 
 {{if .Bots}}
-<ol class="species">
+<div class="gallery">
   {{range .Bots}}
-  <li>
-    <a class="species-name" href="/bot/{{.Hash}}"><b>{{.Name}}</b></a>
-    <span class="species-meta">{{if .Protocols}}{{join .Protocols ", "}} · {{end}}<b>{{.RecentSightings}}</b> in 24h · {{.Sightings}} total · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}</span>
-    {{if .ProgressScore}}<p class="species-progress muted">progress ≥<a href="/s/{{.ProgressSessionID}}#progress">{{.ProgressScore}}/10</a></p>{{end}}
-    <p class="species-dates muted">first {{localTime .FirstSeen "datetime-short-tz"}} · last {{localTime .LastSeen "datetime-short-tz"}}</p>
-    {{if .DistinctiveCommands}}<div class="species-inputs">{{range .DistinctiveCommands}}<code>{{cleanTerm .}}</code>{{end}}</div>{{end}}
-    {{if .DroppedFiles}}<p class="muted">files: {{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</p>{{end}}
-  </li>
+  <article class="card">
+    <a class="card-link" href="/bot/{{.Hash}}">
+      <div class="card-win"><div class="card-term">{{template "term" .Term}}
+      {{- with len .DroppedFiles}}<span class="drop-badge {{if eq . 1}}drop-1{{else if eq . 2}}drop-2{{else}}drop-many{{end}}" title="{{.}} {{if eq . 1}}file{{else}}files{{end}} dropped">{{.}}</span>{{end}}</div></div>
+      <div class="card-name"><b>{{.Name}}</b>{{if gt .Sightings 1}}<span class="muted">×{{.Sightings}}</span>{{end}}{{age .LastSeen}}</div>
+      <div class="card-line">{{with dignityQuip .DignityScore}}{{.}}{{else}}{{if .Roast}}{{cleanLine .Roast}}{{else if .DistinctiveCommands}}{{cleanLine (join .DistinctiveCommands " ; ")}}{{end}}{{end}}</div>
+      <div class="card-line">{{if .Protocols}}{{join .Protocols ", "}} · {{end}}<b>{{.RecentSightings}}</b> in 24h · {{.UniqueIPs}} IP{{if ne .UniqueIPs 1}}s{{end}}</div>
+    </a>
+    {{if or .ProgressScore .DroppedFiles}}
+    <div class="card-foot muted">
+      {{- if .ProgressScore}}<span>progress ≥<a href="/s/{{.ProgressSessionID}}#progress">{{.ProgressScore}}/10</a></span>{{end}}
+      {{- if .DroppedFiles}}<span class="card-files">{{range $i, $file := .DroppedFiles}}{{if $i}} · {{end}}<a href="/file/{{$file.SHA256}}">{{if $file.Path}}<code>{{cleanLine $file.Path}}</code>{{else}}{{shortHash $file.SHA256}}{{end}}</a>{{end}}</span>{{end}}
+    </div>
+    {{end}}
+  </article>
   {{end}}
-</ol>
+</div>
 {{else}}
 <p class="empty">{{if gt .PageNum 1}}No species on this page.{{else}}No bots yet.{{end}}</p>
 {{end}}
-{{template "pager" .}}
+{{if .PrevURL}}{{template "pager" .}}{{else if .NextURL}}<p class="more"><a href="{{.NextURL}}">more &rarr;</a></p>{{end}}
 {{end}}

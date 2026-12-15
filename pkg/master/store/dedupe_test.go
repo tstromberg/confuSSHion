@@ -66,4 +66,19 @@ func TestListSessionsDedupe(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+
+	// DedupeInputs collapses identical inputs even across distinct honeypots.
+	byInputs, err := st.ListSessions(ctx, &SessionFilter{DedupeInputs: true})
+	if err != nil {
+		t.Fatalf("DedupeInputs: %v", err)
+	}
+	if len(byInputs) != 2 {
+		t.Fatalf("DedupeInputs len = %d, want 2 (id and uname)", len(byInputs))
+	}
+	if byInputs[0].Hostname != "a" || byInputs[0].Repeats != 1 {
+		t.Errorf("newest input bucket = %s ×%d, want a ×1", byInputs[0].Hostname, byInputs[0].Repeats)
+	}
+	if byInputs[1].Hostname != "b" || byInputs[1].Repeats != 4 {
+		t.Errorf("replayed input bucket = %s ×%d, want b ×4 across honeypots a and b", byInputs[1].Hostname, byInputs[1].Repeats)
+	}
 }

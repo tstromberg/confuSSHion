@@ -475,6 +475,19 @@ type SessionFilter struct {
 	// Dedupe lists each interaction once per honeypot: the newest matching
 	// session, with Repeats counting all of them.
 	Dedupe bool
+	// DedupeInputs lists each interaction once across all honeypots: the top
+	// matching session for the requested sort order, with Repeats counting all
+	// matching sessions that sent the same canonicalized inputs.
+	DedupeInputs bool
+}
+
+// PersonalityFilter narrows /bots species listings.
+type PersonalityFilter struct {
+	Proto    string
+	Sort     string
+	Limit    int
+	Offset   int
+	BotsOnly bool // exclude personalities whose sessions are all humanoid
 }
 
 // NormalizeProto canonicalizes a user-supplied protocol filter to one of
@@ -768,6 +781,7 @@ func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_auth_sensor_host_sid ON auth_attempts(sensor, hostname, sid)`,
 		`CREATE INDEX IF NOT EXISTS idx_auth_host_os ON auth_attempts(hostname, os)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_dedupe ON sessions(hostname, env, interaction_hash, start_time DESC, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_sessions_interaction ON sessions(interaction_hash, start_time DESC, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_host_env_start ON sessions(hostname, env, start_time DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_ingested ON sessions(ingested_at ASC, id ASC)`,
 		`CREATE INDEX IF NOT EXISTS idx_sessions_bot_env_score ON sessions(personality_hash, env, comedy_score DESC, start_time DESC)`,
