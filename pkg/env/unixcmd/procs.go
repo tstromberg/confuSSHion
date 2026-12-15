@@ -67,16 +67,16 @@ func psUser(u string) string {
 
 // psOpts is a parsed procps ps(1) command line.
 type psOpts struct {
-	pids, ppids map[int]bool
-	cmds, users map[string]bool
-	bad         string // an option procps rejects
-	format      []string
-	sel            bool // a -p, -C, --ppid, or -u selection was given
-	allProcs, bsd  bool
-	allUsers       bool // a / -a: include other users' processes
-	noTTY          bool // x: include processes without a controlling terminal
-	user, full     bool
-	noHeader       bool
+	pids, ppids   map[int]bool
+	cmds, users   map[string]bool
+	bad           string // an option procps rejects
+	format        []string
+	sel           bool // a -p, -C, --ppid, or -u selection was given
+	allProcs, bsd bool
+	allUsers      bool // a / -a: include other users' processes
+	noTTY         bool // x: include processes without a controlling terminal
+	user, full    bool
+	noHeader      bool
 }
 
 func (o *psOpts) addList(set string, list string) {
@@ -292,88 +292,196 @@ func TopTTY(p *shell.Proc) bool {
 	return false
 }
 
-// Top returns procps top(1) over procs, printing one screen.
+// Top returns procps top(1) over procs, running interactively on a PTY unless
+// invoked in batch mode (-b) or with a single iteration (-n 1).
 func Top(h *Host, mem Memory, procs Procs) shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
+	return func(ctx context.Context, p *shell.Proc) int {
 		if !TopTTY(p) {
 			return 1
 		}
-		rows := slices.Clone(procs(p))
-		running, sleeping, stopped, zombie := 0, 0, 0, 0
-		for i := range rows {
-			st := "S"
-			if rows[i].Stat != "" {
-				st = rows[i].Stat[:1]
-			}
-			switch st {
-			case "R":
-				running++
-			case "T":
-				stopped++
-			case "Z":
-				zombie++
-			default:
-				sleeping++
-			}
-		}
-		if running == 0 && len(rows) > 0 {
-			running = 1
-			if sleeping > 0 {
-				sleeping--
-			}
-		}
-		slices.SortStableFunc(rows, func(a, b Proc) int {
-			if c := cmp.Compare(topCPUPct(h, &b), topCPUPct(h, &a)); c != 0 {
-				return c
-			}
-			return cmp.Compare(a.PID, b.PID)
+		opts := ParseProcpsTopOpts(p.Args[1:], 3*time.Second)
+		return RunMonitor(ctx, p, MonitorConfig{
+			Interval:          opts.Delay,
+			MaxFrames:         opts.Iterations,
+			Batch:             opts.Batch,
+			AltScreen:         true,
+			HighlightHeader:   h.Style != LinuxLegacy,
+			HeaderMarker:      "COMMAND",
+			SupportKeys:       true,
+			InitialPerCPU:     opts.PerCPU,
+			InitialIdleHidden: opts.IdleHidden,
+			InitialShowArgs:   opts.ShowArgs,
+			Render: func(st MonitorState) string {
+				return renderProcpsTopFrame(h, mem, procs, p, st)
+			},
 		})
-		cache := mem.BuffersKB + mem.CachedKB
-		used := mem.TotalKB - mem.FreeKB - cache
-		p.Printf("top -%s\n", UptimeLine(h, Users(p)))
-		p.Printf("Tasks: %3d total, %3d running, %3d sleeping, %3d stopped, %3d zombie\n",
-			len(rows), running, sleeping, stopped, zombie)
-		w := pidWidth(h, p)
-		if h.Style == LinuxLegacy {
-			p.Printf("Cpu(s):  0.3%%us,  0.1%%sy,  0.0%%ni, 99.6%%id,  0.0%%wa,  0.0%%hi,  0.0%%si,  0.0%%st\n")
-			p.Printf("Mem:  %8dk total, %8dk used, %8dk free, %8dk buffers\n",
-				mem.TotalKB, mem.TotalKB-mem.FreeKB, mem.FreeKB, mem.BuffersKB)
-			p.Printf("Swap: %8dk total, %8dk used, %8dk free, %8dk cached\n\n",
-				mem.SwapTotalKB, mem.SwapTotalKB-mem.SwapFreeKB, mem.SwapFreeKB, mem.CachedKB)
-			p.Printf("%*s USER      PR  NI  VIRT  RES  SHR S %%CPU %%MEM    TIME+  COMMAND\n", w, "PID")
-			for i := range rows {
-				r := &rows[i]
-				st := "S"
-				if r.Stat != "" {
-					st = r.Stat[:1]
+	}
+}
+
+func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st MonitorState) string {
+	type liveProc struct {
+		Proc
+		cpuPct float64
+		onCPU  bool
+	}
+	rawRows := procs(p)
+	rows := make([]liveProc, 0, len(rawRows))
+	running, sleeping, stopped, zombie := 0, 0, 0, 0
+	totalCPU := 0.0
+	for i := range rawRows {
+		r := rawRows[i]
+		isSelf := r.PID == p.PID
+		pct := topCPUPct(h, &r)
+		onCPU := strings.HasPrefix(r.Stat, "R")
+		if st.Interactive {
+			act := LiveProcSample(st, r.PID, r.Cmd, r.RSSKB, isSelf)
+			pct = act.CPUPct
+			r.CPU += act.ExtraTime
+			if act.RSSDeltaKB != 0 {
+				r.RSSKB = max(r.RSSKB+act.RSSDeltaKB, 256)
+				if r.RSSKB > r.VSZKB {
+					r.VSZKB = r.RSSKB + 512
 				}
-				p.Printf("%*d %-8s %3s %3d %5s %4s %4s %s %4.1f %4.1f %9s %s\n", w, r.PID, psUser(r.User),
-					topPR(r), r.NI, topKB(r.VSZKB, 5), topKB(r.RSSKB, 4), topKB(topSHR(r), 4), st,
-					topCPUPct(h, r), float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
 			}
-			p.Printf("\n")
-			return 0
+			onCPU = act.OnCPU
 		}
-		mib := func(kb int) float64 { return float64(kb) / 1024 }
-		p.Printf("%%Cpu(s):  0.6 us,  0.3 sy,  0.0 ni, 99.1 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n")
-		p.Printf("MiB Mem : %8.1f total, %8.1f free, %8.1f used, %8.1f buff/cache\n",
-			mib(mem.TotalKB), mib(mem.FreeKB), mib(used), mib(cache))
-		p.Printf("MiB Swap: %8.1f total, %8.1f free, %8.1f used. %8.1f avail Mem\n\n",
-			mib(mem.SwapTotalKB), mib(mem.SwapFreeKB), mib(mem.SwapTotalKB-mem.SwapFreeKB), mib(mem.AvailableKB))
-		p.Printf("%*s USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n", w, "PID")
+		totalCPU += pct
+		stCh := "S"
+		if onCPU {
+			stCh = "R"
+		} else if r.Stat != "" {
+			stCh = r.Stat[:1]
+		}
+		switch stCh {
+		case "R":
+			running++
+		case "T":
+			stopped++
+		case "Z":
+			zombie++
+		default:
+			sleeping++
+		}
+		rows = append(rows, liveProc{Proc: r, cpuPct: pct, onCPU: onCPU})
+	}
+	if running == 0 && len(rows) > 0 {
+		running = 1
+		if sleeping > 0 {
+			sleeping--
+		}
+	}
+	if st.IdleHidden {
+		rows = slices.DeleteFunc(rows, func(r liveProc) bool {
+			return r.cpuPct <= 0 && !r.onCPU
+		})
+	}
+	slices.SortStableFunc(rows, func(a, b liveProc) int {
+		var c int
+		switch st.Sort {
+		case SortMem:
+			c = cmp.Compare(b.RSSKB, a.RSSKB)
+		case SortTime:
+			c = cmp.Compare(b.CPU, a.CPU)
+		case SortPID:
+			c = cmp.Compare(b.PID, a.PID)
+		default:
+			c = cmp.Compare(b.cpuPct, a.cpuPct)
+		}
+		if st.Reverse {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+		return cmp.Compare(a.PID, b.PID)
+	})
+
+	var sb strings.Builder
+	hTick := *h
+	hTick.Load = LiveLoadAverages(st, h.Load, totalCPU)
+	cache := mem.BuffersKB + mem.CachedKB
+	used := mem.TotalKB - mem.FreeKB - cache
+	uDelta, sDelta := MonitorCPUJitter(st.Tick)
+
+	sleeping = max(sleeping+LiveProcCountDelta(st), 0)
+	fmt.Fprintf(&sb, "top -%s\n", UptimeLine(&hTick, Users(p)))
+	fmt.Fprintf(&sb, "Tasks: %3d total, %3d running, %3d sleeping, %3d stopped, %3d zombie\n",
+		running+sleeping+stopped+zombie, running, sleeping, stopped, zombie)
+	w := pidWidth(h, p)
+	cmdText := func(r *Proc) string {
+		if st.ShowArgs && r.Args != "" {
+			return r.Args
+		}
+		return r.Cmd
+	}
+	if h.Style == LinuxLegacy {
+		us := max(0.3+uDelta, 0.0)
+		sy := max(0.1+sDelta, 0.0)
+		if st.Interactive {
+			us = min(max(totalCPU*0.45, 0.2), 65.0)
+			sy = min(max(totalCPU*0.18, 0.1), 25.0)
+		}
+		id := max(100.0-us-sy, 0.0)
+		fmt.Fprintf(&sb, "Cpu(s): %4.1f%%us, %4.1f%%sy,  0.0%%ni, %4.1f%%id,  0.0%%wa,  0.0%%hi,  0.0%%si,  0.0%%st\n", us, sy, id)
+		fmt.Fprintf(&sb, "Mem:  %8dk total, %8dk used, %8dk free, %8dk buffers\n",
+			mem.TotalKB, mem.TotalKB-mem.FreeKB, mem.FreeKB, mem.BuffersKB)
+		fmt.Fprintf(&sb, "Swap: %8dk total, %8dk used, %8dk free, %8dk cached\n\n",
+			mem.SwapTotalKB, mem.SwapTotalKB-mem.SwapFreeKB, mem.SwapFreeKB, mem.CachedKB)
+		fmt.Fprintf(&sb, "%*s USER      PR  NI  VIRT  RES  SHR S %%CPU %%MEM    TIME+  COMMAND\n", w, "PID")
 		for i := range rows {
 			r := &rows[i]
-			st := "S"
-			if r.Stat != "" {
-				st = r.Stat[:1]
+			stCh := "S"
+			if r.onCPU {
+				stCh = "R"
+			} else if r.Stat != "" {
+				stCh = r.Stat[:1]
 			}
-			p.Printf("%*d %-8s %3s %3d %7d %6d %6d %s %5.1f %5.1f %9s %s\n", w, r.PID, psUser(r.User),
-				topPR(r), r.NI, r.VSZKB, r.RSSKB, topSHR(r), st,
-				topCPUPct(h, r), float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), r.Cmd)
+			fmt.Fprintf(&sb, "%*d %-8s %3s %3d %5s %4s %4s %s %4.1f %4.1f %9s %s\n", w, r.PID, psUser(r.User),
+				topPR(&r.Proc), r.NI, topKB(r.VSZKB, 5), topKB(r.RSSKB, 4), topKB(topSHR(&r.Proc), 4), stCh,
+				r.cpuPct, float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), cmdText(&r.Proc))
 		}
-		p.Printf("\n")
-		return 0
+		sb.WriteByte('\n')
+		return sb.String()
 	}
+	mib := func(kb int) float64 { return float64(kb) / 1024 }
+	us := max(0.6+uDelta, 0.0)
+	sy := max(0.3+sDelta, 0.0)
+	if st.Interactive {
+		us = min(max(totalCPU*0.35, 0.2), 65.0)
+		sy = min(max(totalCPU*0.14, 0.1), 25.0)
+	}
+	id := max(100.0-us-sy, 0.0)
+	if st.PerCPU {
+		for cpu := range 4 {
+			cu, cs := MonitorCPUJitter(st.Tick + cpu)
+			cus := max(us+cu, 0.0)
+			csy := max(sy+cs, 0.0)
+			cid := max(100.0-cus-csy, 0.0)
+			fmt.Fprintf(&sb, "%%Cpu%d  : %4.1f us, %4.1f sy,  0.0 ni, %4.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n",
+				cpu, cus, csy, cid)
+		}
+	} else {
+		fmt.Fprintf(&sb, "%%Cpu(s): %4.1f us, %4.1f sy,  0.0 ni, %4.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n", us, sy, id)
+	}
+	fmt.Fprintf(&sb, "MiB Mem : %8.1f total, %8.1f free, %8.1f used, %8.1f buff/cache\n",
+		mib(mem.TotalKB), mib(mem.FreeKB), mib(used), mib(cache))
+	fmt.Fprintf(&sb, "MiB Swap: %8.1f total, %8.1f free, %8.1f used. %8.1f avail Mem\n\n",
+		mib(mem.SwapTotalKB), mib(mem.SwapFreeKB), mib(mem.SwapTotalKB-mem.SwapFreeKB), mib(mem.AvailableKB))
+	fmt.Fprintf(&sb, "%*s USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n", w, "PID")
+	for i := range rows {
+		r := &rows[i]
+		stCh := "S"
+		if r.onCPU {
+			stCh = "R"
+		} else if r.Stat != "" {
+			stCh = r.Stat[:1]
+		}
+		fmt.Fprintf(&sb, "%*d %-8s %3s %3d %7d %6d %6d %s %5.1f %5.1f %9s %s\n", w, r.PID, psUser(r.User),
+			topPR(&r.Proc), r.NI, r.VSZKB, r.RSSKB, topSHR(&r.Proc), stCh,
+			r.cpuPct, float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), cmdText(&r.Proc))
+	}
+	sb.WriteByte('\n')
+	return sb.String()
 }
 
 func topPR(r *Proc) string {

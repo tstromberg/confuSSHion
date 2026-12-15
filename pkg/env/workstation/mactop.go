@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -443,7 +444,7 @@ func (e *Env) setMacTopOpt(opts *macTopOpts, opt, val string) string {
 // columns at their minimum widths and those that do not fit dropped.
 // Sources: top-135 log.c, logging.c, globalstats.c, layout.c, options.c,
 // and the per-statistic files; logging output checked against macOS 27.
-func (e *Env) macTop(_ context.Context, p *shell.Proc) int {
+func (e *Env) macTop(ctx context.Context, p *shell.Proc) int {
 	opts := e.parseMacTop(p)
 	if opts.usageToStdout {
 		p.Printf("%s", macTopUsage(p.Args[0]))
@@ -453,13 +454,6 @@ func (e *Env) macTop(_ context.Context, p *shell.Proc) int {
 		return 1
 	}
 	logging := opts.samples > -1 || !p.Terminal()
-	samples := opts.samples
-	if samples <= 0 {
-		samples = 3 // -l 0 logs until killed; stop after a few samples
-	}
-	if !logging {
-		samples = 1
-	}
 	cols := opts.stats
 	if cols == nil {
 		cols = make([]int, len(macStatCols))
@@ -471,28 +465,43 @@ func (e *Env) macTop(_ context.Context, p *shell.Proc) int {
 		cols = cols[:opts.ncols]
 	}
 	procs := e.macProcs(p)
-	for sample := range samples {
-		for i := range procs {
-			procs[i].sample = sample
+	if logging {
+		samples := opts.samples
+		if samples <= 0 {
+			samples = 3 // -l 0 logs until killed; stop after a few samples
 		}
-		rows := e.macTopRows(procs, opts)
-		globals := e.macGlobals(procs, sample, sample*opts.sleep, logging)
-		if logging {
+		for sample := range samples {
+			for i := range procs {
+				procs[i].sample = sample
+			}
+			rows := e.macTopRows(procs, opts)
+			globals := e.macGlobals(procs, sample, sample*opts.sleep, true)
 			for _, g := range globals {
 				p.Printf("%s\n", g)
 			}
 			p.Printf("\n%s\n", macLogTable(rows, cols))
-			continue
 		}
-		width := 80
-		if p.Sh != nil && p.Sh.Cols > 0 {
-			width = p.Sh.Cols
-		}
-		screen := macScreenGlobals(globals, width)
-		table := macScreenTable(rows, cols, width, 24-len(screen)-1)
-		p.Printf("%s\n\n%s\n", strings.Join(screen, "\n"), table)
+		return 0
 	}
-	return 0
+	sleepSec := max(opts.sleep, 1)
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:        time.Duration(sleepSec) * time.Second,
+		AltScreen:       true,
+		HighlightHeader: true,
+		HeaderMarker:    "PID",
+		SupportKeys:     true,
+		Render: func(st unixcmd.MonitorState) string {
+			sample := st.Tick
+			for i := range procs {
+				procs[i].sample = sample
+			}
+			rows := e.macTopRows(procs, opts)
+			globals := e.macGlobals(procs, sample, sample*sleepSec, false)
+			screen := macScreenGlobals(globals, st.Cols)
+			table := macScreenTable(rows, cols, st.Cols, max(st.Rows-len(screen)-1, 4))
+			return strings.Join(screen, "\n") + "\n\n" + table + "\n"
+		},
+	})
 }
 
 // macTopRows sorts and filters the sample the way top_insert does.

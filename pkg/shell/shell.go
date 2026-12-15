@@ -209,6 +209,9 @@ type Shell struct {
 	Login         time.Time // when the session began, as utmp records the login
 	ttyOut        io.Writer // unwrapped terminal stdout saved by RunInteractive
 	ttyErr        io.Writer // unwrapped terminal stderr saved by RunInteractive
+	capOut        io.Writer // per-command transcript capture buffer saved by RunInteractive
+	rawMux        *rawMux   // single-reader raw/cooked TTY multiplexer for interactive sessions
+	win           *winSize  // thread-safe terminal dimensions shared across subshells
 	Cmds          map[string]Command
 	Unknown       Command // runs programs with no native implementation
 	ExecDelay     func(ctx context.Context, resolvedPath string)
@@ -248,6 +251,7 @@ type Shell struct {
 	LastBG         int
 	Umask          int
 	Cols           int // terminal width in columns (0 defaults to 80)
+	Rows           int // terminal height in rows (0 defaults to 24)
 
 	// BusyBox is the version of the BusyBox whose ash this is, such as
 	// "1.20.2", if known; its wording changed over the years.
@@ -327,6 +331,7 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Export:  make(map[string]bool),
 		funcs:   make(map[string]*syntax.Stmt),
 		procs:   &procs{next: pid + 1},
+		win:     &winSize{},
 		Params:  []string{shellName},
 		Dialect: dialect,
 		PID:     pid,
@@ -603,7 +608,12 @@ func (s *Shell) RunCommand(ctx context.Context, cmd string) int {
 // If s.TTY is nil, a *term.Terminal is created over rw and wired to Stdout/Stderr.
 func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt func(*Shell) string) int {
 	if s.TTY == nil {
-		tt := term.NewTerminal(rw, "")
+		mux := newRawMux(rw)
+		s.rawMux = mux
+		tt := term.NewTerminal(mux, "")
+		if cols, rows := s.WindowSize(); cols > 0 && rows > 0 {
+			_ = tt.SetSize(cols, rows) //nolint:errcheck // best-effort initial terminal size
+		}
 		s.TTY = tt
 		s.Stdout = tt
 		s.Stderr = tt
@@ -672,6 +682,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		flushed := false
 		if s.OnCommand != nil {
 			capBuf.max = maxCaptureBytes
+			s.capOut = &capBuf
 			s.Stdout = io.MultiWriter(origOut, &capBuf)
 			s.Stderr = io.MultiWriter(origErr, &capBuf)
 			s.flushCommand = func() {
@@ -684,6 +695,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		s.lineBase = lines - strings.Count(full, "\n") - 1
 		s.Run(ctx, full)
 		s.flushCommand = nil
+		s.capOut = nil
 		s.Stdout, s.Stderr = origOut, origErr
 		if s.OnCommand != nil && !flushed {
 			s.OnCommand(trimmed, capBuf.String(), s.Status)

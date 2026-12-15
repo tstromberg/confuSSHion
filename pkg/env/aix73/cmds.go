@@ -2,6 +2,7 @@ package aix73
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"slices"
 	"strconv"
@@ -562,27 +563,88 @@ func aixSTime(t, now time.Time) string {
 	return t.UTC().Format("Jan 02")
 }
 
-func (e *Env) cmdTopas(_ context.Context, p *shell.Proc) int {
-	p.Printf("Topas Monitor for host:    %-20s %s\n", e.Config.Hostname, time.Now().UTC().Format("Mon Jan _2 15:04:05 2006"))
-	p.Printf("Interval:  2\n\n")
-	p.Printf("Kernel    0.4%%   |  MEMORY\n")
-	p.Printf("User      0.8%%   |  Real,MB    32768\n")
-	p.Printf("Wait      0.1%%   |  %% Comp        18\n")
-	p.Printf("Idle     98.7%%   |  %% Noncomp     12\n\n")
-	p.Printf("Name            PID  CPU%%  PgSp Owner\n")
-	p.Printf("sshd        3408124   0.2   2.8 root\n")
-	p.Printf("syslogd     2621620   0.1   1.6 root\n")
-	p.Printf("cron        3014880   0.0   1.2 root\n")
+func (e *Env) cmdTopas(ctx context.Context, p *shell.Proc) int {
+	interval := 2 * time.Second
+	for i := 1; i < len(p.Args); i++ {
+		if p.Args[i] == "-i" && i+1 < len(p.Args) {
+			if n, err := strconv.Atoi(p.Args[i+1]); err == nil && n > 0 {
+				interval = time.Duration(n) * time.Second
+			}
+			i++
+		}
+	}
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:     interval,
+		AltScreen:    true,
+		HeaderMarker: "Owner",
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderTopasFrame(p, int(interval/time.Second), st)
+		},
+	})
+}
+
+func (e *Env) renderTopasFrame(p *shell.Proc, intervalSec int, st unixcmd.MonitorState) string {
+	type row struct {
+		comm  string
+		user  string
+		pid   int
+		cpu   float64
+		pgspM float64
+	}
+	baseRows := []row{
+		{"sshd", "root", 3408124, 0.2, 2.8},
+		{"syslogd", "root", 2621620, 0.1, 1.6},
+		{"cron", "root", 3014880, 0.0, 1.2},
+	}
 	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
-		p.Printf("%-11s %7d   %.1f %6.1f %s\n", d.Comm, d.PID, float64(d.PID%5)/10, float64(d.RSSKB)/1024, d.User)
+		baseRows = append(baseRows, row{d.Comm, d.User, d.PID, float64(d.PID%5) / 10, float64(d.RSSKB) / 1024})
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		p.Printf("%-11s %7d   0.1   2.0 %s\n", path.Base(vp.Cmd), vp.PID, vp.User)
+		baseRows = append(baseRows, row{path.Base(vp.Cmd), vp.User, vp.PID, 0.1, 2.0})
 	}
-	p.Printf("%-11s %7d   0.1   1.4 %s\n", "ksh", p.Sh.PID, p.Sh.FS.User)
-	return 0
+	baseRows = append(baseRows, row{"ksh", p.Sh.FS.User, p.Sh.PID, 0.1, 1.4})
+
+	totalCPU := 0.0
+	if st.Interactive {
+		for i := range baseRows {
+			r := &baseRows[i]
+			act := unixcmd.LiveProcSample(st, r.pid, r.comm, int(r.pgspM*1024), false)
+			r.cpu = act.CPUPct
+			r.pgspM = max(r.pgspM+float64(act.RSSDeltaKB)/1024, 0.4)
+			totalCPU += r.cpu
+		}
+		slices.SortStableFunc(baseRows, func(a, b row) int {
+			if b.cpu > a.cpu {
+				return 1
+			}
+			if b.cpu < a.cpu {
+				return -1
+			}
+			return a.pid - b.pid
+		})
+	}
+
+	kern, usr, wait := 0.4, 0.8, 0.1
+	if st.Interactive {
+		usr = min(max(totalCPU*0.35, 0.3), 65.0)
+		kern = min(max(totalCPU*0.15, 0.2), 25.0)
+	}
+	idle := max(100.0-kern-usr-wait, 0.0)
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Topas Monitor for host:    %-20s %s\n", e.Config.Hostname, time.Now().UTC().Format("Mon Jan _2 15:04:05 2006"))
+	fmt.Fprintf(&sb, "Interval:  %d\n\n", max(intervalSec, 1))
+	fmt.Fprintf(&sb, "Kernel %4.1f%%   |  MEMORY\n", kern)
+	fmt.Fprintf(&sb, "User   %4.1f%%   |  Real,MB    32768\n", usr)
+	fmt.Fprintf(&sb, "Wait   %4.1f%%   |  %% Comp        18\n", wait)
+	fmt.Fprintf(&sb, "Idle   %4.1f%%   |  %% Noncomp     12\n\n", idle)
+	sb.WriteString("Name            PID  CPU%  PgSp Owner\n")
+	for _, r := range baseRows {
+		fmt.Fprintf(&sb, "%-11s %7d  %4.1f %6.1f %s\n", r.comm, r.pid, r.cpu, r.pgspM, r.user)
+	}
+	return sb.String()
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {

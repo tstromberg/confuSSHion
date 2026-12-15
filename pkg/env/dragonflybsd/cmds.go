@@ -692,40 +692,112 @@ func dflyTopCTime(r *unixcmd.Proc) time.Duration {
 	return r.CPU
 }
 
-// cmdTop is DragonFly 6.4's top(1) in batch mode, as its display.c and
-// m_dragonfly.c print it: kern.lastpid leads the first line, and USERNAME
-// is as wide as the longest login name, at least eight.
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := e.procList(p)
+// cmdTop is DragonFly 6.4's top(1), running interactively on a PTY unless -b,
+// -n, or -d 1 is given. kern.lastpid leads the first line, and USERNAME is as
+// wide as the longest login name, at least eight.
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
+	opts := unixcmd.ParseUnixtopOpts(p.Args[1:], "mU")
 	topn := unixcmd.TopCount(p.Args[1:], "dmosU", -1)
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:          opts.Delay,
+		MaxFrames:         opts.Displays,
+		Batch:             opts.Batch,
+		AltScreen:         true,
+		SupportKeys:       true,
+		InitialSort:       opts.Sort,
+		InitialIdleHidden: opts.IdleHidden,
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderTopFrame(p, topn, st)
+		},
+	})
+}
+
+func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
+	rows := e.procList(p)
 	h := e.host()
-	// unixtop rounds uptime to the minute by adding 30 seconds.
-	head := fmt.Sprintf("last pid: %5d;  load averages: %5.2f, %5.2f, %5.2f  %s",
-		p.PID, h.Load[0], h.Load[1], h.Load[2], unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
-	p.Printf("%-71s%s\n", head, h.Now().Format("15:04:05"))
-	p.Printf("%d processes: 1 running, %d sleeping\n", len(rows), len(rows)-1)
-	p.Printf("CPU states:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
-	p.Printf("Memory: 2410M Active, 14G Inact, 6120M Wired, 1064M Cache, 412M Buf, 8924M Free\n")
-	p.Printf("Swap: 8192M Total, 2816K Used, 8189M Free\n\n")
 	userW := 8
 	for i := range rows {
 		userW = max(userW, min(len(rows[i].User), 16))
 	}
-	p.Printf("   PID %-*s NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND\n", userW, "USERNAME")
 	var lines []unixcmd.TopRow
+	totalCPU := 0.0
+	running := 0
 	for i := range rows {
-		r := &rows[i]
+		r := rows[i]
+		isSelf := r.PID == p.PID
 		pct := 0.0
-		if r.PID == p.PID {
+		if isSelf {
 			pct = 0.05
 		}
-		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%6d %-*.*s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %s",
+		state := dflyTopState(&r, p.PID)
+		if st.Interactive {
+			act := unixcmd.LiveProcSample(st, r.PID, r.Cmd, r.RSSKB, isSelf)
+			pct = act.CPUPct
+			r.CPU += act.ExtraTime
+			if act.RSSDeltaKB != 0 {
+				r.RSSKB = max(r.RSSKB+act.RSSDeltaKB, 512)
+				if r.RSSKB > r.VSZKB {
+					r.VSZKB = r.RSSKB + 512
+				}
+			}
+			if act.OnCPU {
+				state = "CPU" + strconv.Itoa((r.PID+st.Tick)%cpuCores)
+			}
+		}
+		totalCPU += pct
+		if strings.HasPrefix(state, "CPU") {
+			running++
+		}
+		if st.IdleHidden && pct <= 0 && !isSelf {
+			continue
+		}
+		key := pct
+		switch st.Sort {
+		case unixcmd.SortMem:
+			key = float64(r.RSSKB)
+		case unixcmd.SortTime:
+			key = float64(r.CPU)
+		case unixcmd.SortPID:
+			key = float64(r.PID)
+		default:
+		}
+		if st.Reverse {
+			key = -key
+		}
+		ctime := dflyTopCTime(&r)
+		if r.CPU > ctime {
+			ctime = r.CPU
+		}
+		lines = append(lines, unixcmd.TopRow{Key: key, Line: fmt.Sprintf("%6d %-*.*s %3d%7s %6s %8.8s %3d %6s %7s %5.2f%% %s",
 			r.PID, userW, userW, r.User, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB),
-			dflyTopState(r, p.PID), r.PID%cpuCores,
-			unixcmd.FormatTopTime(r.CPU), unixcmd.FormatTopTime(dflyTopCTime(r)), pct, path.Base(r.Cmd))})
+			state, (r.PID+st.Tick)%cpuCores,
+			unixcmd.FormatTopTime(r.CPU), unixcmd.FormatTopTime(ctime), pct, path.Base(r.Cmd))})
 	}
-	unixcmd.PrintTopRows(p, lines, topn)
-	return 0
+	if running == 0 {
+		running = 1
+	}
+
+	loads := unixcmd.LiveLoadAverages(st, h.Load, totalCPU)
+	us, sy := 0.4, 0.2
+	if st.Interactive {
+		us = min(max(totalCPU*0.30, 0.2), 65.0)
+		sy = min(max(totalCPU*0.12, 0.1), 25.0)
+	}
+	id := max(100.0-us-sy, 0.0)
+
+	var sb strings.Builder
+	// unixtop rounds uptime to the minute by adding 30 seconds.
+	head := fmt.Sprintf("last pid: %5d;  load averages: %5.2f, %5.2f, %5.2f  %s",
+		p.PID, loads[0], loads[1], loads[2], unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
+	totalProcs := max(len(rows)+unixcmd.LiveProcCountDelta(st), running)
+	fmt.Fprintf(&sb, "%-71s%s\n", head, h.Now().Format("15:04:05"))
+	fmt.Fprintf(&sb, "%d processes: %d running, %d sleeping\n", totalProcs, running, max(totalProcs-running, 0))
+	fmt.Fprintf(&sb, "CPU states: %4.1f%% user,  0.0%% nice, %4.1f%% system,  0.0%% interrupt, %4.1f%% idle\n", us, sy, id)
+	sb.WriteString("Memory: 2410M Active, 14G Inact, 6120M Wired, 1064M Cache, 412M Buf, 8924M Free\n")
+	sb.WriteString("Swap: 8192M Total, 2816K Used, 8189M Free\n\n")
+	fmt.Fprintf(&sb, "   PID %-*s NICE  SIZE    RES    STATE   C   TIME   CTIME    CPU COMMAND\n", userW, "USERNAME")
+	unixcmd.WriteTopRows(&sb, lines, topn)
+	return sb.String()
 }
 
 func cmdVmstat(_ context.Context, p *shell.Proc) int {

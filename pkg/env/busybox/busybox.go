@@ -508,57 +508,77 @@ func Ps(cfg *Config) shell.Command {
 	}
 }
 
-// Top returns BusyBox top(1).
+// Top returns BusyBox top(1), running interactively on a PTY unless -b or -n 1
+// is given.
 func Top(cfg *Config) shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
-		m := cfg.Mem
-		rows := procRows(cfg, p)
-		usedK := m.TotalKB - m.FreeKB
-		if !m.ModernFree {
-			usedK = m.UsedKB
-		}
-		p.Printf("Mem: %dK used, %dK free, %dK shrd, %dK buff, %dK cached\n",
-			usedK, m.FreeKB, m.SharedKB, m.BuffersKB, m.CachedKB)
-		cpuLine := cfg.TopCPUSummary
-		if cpuLine == "" {
-			cpuLine = "CPU:   2% usr   1% sys   0% nic  97% idle   0% io   0% irq   0% sirq"
-		}
-		p.Printf("%s\n", cpuLine)
-		p.Printf("Load average: %.2f %.2f %.2f 1/%d %d\n",
-			cfg.Load[0], cfg.Load[1], cfg.Load[2], len(rows), p.PID)
-		if cfg.TopShowCPUColumn {
-			p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ CPU %%CPU COMMAND\n")
-		} else {
-			p.Printf("  PID  PPID USER     STAT   VSZ %%VSZ %%CPU COMMAND\n")
-		}
-		display := rows
-		if !cfg.TopAllProcs && len(cfg.Processes) > 0 {
-			display = cfg.Processes
-		}
-		for _, r := range display {
-			if cfg.TopDecimals { // procps/top.c: "%5u %5u %-8.8s %s  %.5s" FMT " %3d" FMT
-				tenths := 0
-				if m.TotalKB > 0 {
-					tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
-				}
-				p.Printf("%5d %5d %-8.8s %-3s  %s %3d.%d   0 %3d.0 %s\n",
-					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), tenths/10, tenths%10, r.CPU, r.Args)
-				continue
-			}
-			memPct := 1
-			if m.TotalKB > 0 {
-				memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
-			}
-			if cfg.TopShowCPUColumn {
-				p.Printf("%5d %5d %-8s %-4s %s %3d%%   0 %3d%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
-			} else {
-				p.Printf("%5d %5d %-8s %-4s %s %3d%% %3d%% %s\n",
-					r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
-			}
-		}
-		return 0
+	return func(ctx context.Context, p *shell.Proc) int {
+		opts := unixcmd.ParseProcpsTopOpts(p.Args[1:], 2*time.Second)
+		return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+			Interval:  opts.Delay,
+			MaxFrames: opts.Iterations,
+			Batch:     opts.Batch,
+			AltScreen: false,
+			Render: func(st unixcmd.MonitorState) string {
+				return renderBusyBoxTopFrame(cfg, p, st)
+			},
+		})
 	}
+}
+
+func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) string {
+	var sb strings.Builder
+	m := cfg.Mem
+	rows := procRows(cfg, p)
+	usedK := m.TotalKB - m.FreeKB
+	if !m.ModernFree {
+		usedK = m.UsedKB
+	}
+	fmt.Fprintf(&sb, "Mem: %dK used, %dK free, %dK shrd, %dK buff, %dK cached\n",
+		usedK, m.FreeKB, m.SharedKB, m.BuffersKB, m.CachedKB)
+	cpuLine := cfg.TopCPUSummary
+	if cpuLine == "" {
+		usr := 2 + st.Tick%2
+		sys := 1
+		idle := 100 - usr - sys
+		cpuLine = fmt.Sprintf("CPU: %3d%% usr %3d%% sys   0%% nic %3d%% idle   0%% io   0%% irq   0%% sirq", usr, sys, idle)
+	}
+	fmt.Fprintf(&sb, "%s\n", cpuLine)
+	load0 := max(cfg.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	totalTasks := max(len(rows)+unixcmd.LiveProcCountDelta(st), 1)
+	fmt.Fprintf(&sb, "Load average: %.2f %.2f %.2f 1/%d %d\n",
+		load0, cfg.Load[1], cfg.Load[2], totalTasks, p.PID)
+	if cfg.TopShowCPUColumn {
+		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n")
+	} else {
+		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ %CPU COMMAND\n")
+	}
+	display := rows
+	if !cfg.TopAllProcs && len(cfg.Processes) > 0 {
+		display = cfg.Processes
+	}
+	for _, r := range display {
+		if cfg.TopDecimals { // procps/top.c: "%5u %5u %-8.8s %s  %.5s" FMT " %3d" FMT
+			tenths := 0
+			if m.TotalKB > 0 {
+				tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
+			}
+			fmt.Fprintf(&sb, "%5d %5d %-8.8s %-3s  %s %3d.%d   0 %3d.0 %s\n",
+				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), tenths/10, tenths%10, r.CPU, r.Args)
+			continue
+		}
+		memPct := 1
+		if m.TotalKB > 0 {
+			memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
+		}
+		if cfg.TopShowCPUColumn {
+			fmt.Fprintf(&sb, "%5d %5d %-8s %-4s %s %3d%%   0 %3d%% %s\n",
+				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
+		} else {
+			fmt.Fprintf(&sb, "%5d %5d %-8s %-4s %s %3d%% %3d%% %s\n",
+				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
+		}
+	}
+	return sb.String()
 }
 
 // topVSZ is top's VSZ column, BusyBox's smart_ulltoa5 with the " mgtpezy"

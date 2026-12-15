@@ -2,10 +2,13 @@ package haiku
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -59,7 +62,7 @@ func haikuTeamName(args string) string {
 // that ends without a newline. It takes only -d, -i, and -n. It sets up
 // the terminal with termcap whatever its output, and without -n it shows
 // the first display after half a second and then one every interval.
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
 	usage := func() int {
 		me := p.Args[0]
 		p.Errorf("usage: %s [-d] [-i interval] [-n ntimes]\n"+
@@ -95,6 +98,26 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		return usage()
 	}
 
+	// Interactive TTY without -n runs a live full-screen loop until q / Ctrl-C.
+	if iters < 0 && p.Terminal() {
+		delay := max(interval, 1)
+		return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+			Interval:     time.Duration(delay) * time.Second,
+			AltScreen:    refresh && strings.HasPrefix(p.Env["TERM"], "xterm"),
+			HeaderMarker: "TEAM NAME",
+			Render: func(st unixcmd.MonitorState) string {
+				span := int64(5e5)
+				if st.Tick > 0 {
+					span = int64(delay) * 1e6
+				}
+				var sb strings.Builder
+				e.writeHaikuTopDisplay(&sb, p, span+2111+int64(st.Tick*97), st.Cols, st.Rows, refresh)
+				sb.WriteByte('\n')
+				return sb.String()
+			},
+		})
+	}
+
 	// xterm's termcap strings; other or missing TERM entries yield none.
 	var sc, ti, cl, ho, te, rc string
 	if strings.HasPrefix(p.Env["TERM"], "xterm") {
@@ -110,16 +133,11 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		refresh = false // TIOCGWINSZ fails off a terminal
 	}
 	displays := []int64{} // the interval each display covers, in microseconds
-	switch {
-	case iters >= 0:
+	if iters >= 0 {
 		for range iters {
 			displays = append(displays, int64(interval)*1e6)
 		}
-	case p.Terminal():
-		// top redraws until interrupted; leave its first display on screen.
-		sc, ti, cl, ho, te, rc = "", "", "", "", "", ""
-		displays = []int64{5e5}
-	default:
+	} else {
 		displays = []int64{5e5, int64(interval) * 1e6, int64(interval) * 1e6}
 	}
 
@@ -129,8 +147,9 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 	}
 	rows := 24
 	for _, span := range displays {
-		e.haikuTopDisplay(p, span+2111, columns, rows, refresh)
-		p.Printf("%s%s", cl, ho)
+		var sb strings.Builder
+		e.writeHaikuTopDisplay(&sb, p, span+2111, columns, rows, refresh)
+		p.Printf("%s%s%s", sb.String(), cl, ho)
 	}
 	p.Printf("%s%s", te, rc)
 	return 0
@@ -161,10 +180,10 @@ func plural(n int) string {
 	return "s"
 }
 
-// haikuTopDisplay is top.cpp's compare(): rows for threads that ran during
+// writeHaikuTopDisplay is top.cpp's compare(): rows for threads that ran during
 // the interval, then a totals line in which idle-thread time is reported
 // apart and whatever no thread accounts for is "unknown".
-func (e *Env) haikuTopDisplay(p *shell.Proc, interval int64, columns, rows int, refresh bool) {
+func (e *Env) writeHaikuTopDisplay(sb *strings.Builder, p *shell.Proc, interval int64, columns, rows int, refresh bool) {
 	cpus := int64(e.Cores)
 	scale := func(v int64) int64 { return v * interval / 5e6 }
 	pct := func(v int64) float64 { return 100 * float64(v) / float64(cpus*interval) }
@@ -175,7 +194,7 @@ func (e *Env) haikuTopDisplay(p *shell.Proc, interval int64, columns, rows int, 
 	slices.SortStableFunc(ts, func(a, b haikuThread) int {
 		return int((b.user + b.kernel) - (a.user + a.kernel))
 	})
-	p.Printf("%6s %7s %7s %7s %4s %16s %-16s \n", "THID", "TOTAL", "USER", "KERNEL", "%CPU", "TEAM NAME", "THREAD NAME")
+	fmt.Fprintf(sb, "%6s %7s %7s %7s %4s %16s %-16s \n", "THID", "TOTAL", "USER", "KERNEL", "%CPU", "TEAM NAME", "THREAD NAME")
 	var gtotal, utotal, ktotal int64
 	line := 1
 	for _, t := range ts {
@@ -191,12 +210,12 @@ func (e *Env) haikuTopDisplay(p *shell.Proc, interval int64, columns, rows int, 
 			limit = columns - 64
 		}
 		name := t.name[:min(len(t.name), limit)]
-		p.Printf("%6d %7.2f %7.2f %7.2f %4.1f %16s %s \n", t.id, float64(total)/1000,
+		fmt.Fprintf(sb, "%6d %7.2f %7.2f %7.2f %4.1f %16s %s \n", t.id, float64(total)/1000,
 			float64(t.user/1000), float64(t.kernel/1000), pct(total), t.team, name)
 		line++
 	}
 	unknown := cpus * 300 * interval / 5e6
 	idle := cpus*interval - gtotal - unknown
-	p.Printf("------ %7.2f %7.2f %7.2f %4.1f%% TOTAL (%4.1f%% idle time, %4.1f%% unknown)",
+	fmt.Fprintf(sb, "------ %7.2f %7.2f %7.2f %4.1f%% TOTAL (%4.1f%% idle time, %4.1f%% unknown)",
 		float64(gtotal/1000), float64(utotal/1000), float64(ktotal/1000), pct(gtotal), pct(idle), pct(unknown))
 }

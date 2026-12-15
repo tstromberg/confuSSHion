@@ -497,16 +497,21 @@ func formatPsStart(t, now time.Time) string {
 	return t.Format("Jan_02")
 }
 
-// cmdPrstat implements Solaris prstat(1M), rendering a snapshot immediately
-// consistent with the host's process table, zones, and active session.
+// cmdPrstat implements Solaris prstat(1M), running interactively on a PTY
+// unless -c or a single-sample count (e.g. "prstat 1 1") is given.
 func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
 	if status, delegated := delegateUnknownFlags(ctx, proc, "aZct", "ns"); delegated {
 		return status
 	}
 	showUsers := false
 	showZones := false
+	batch := false
 	limit := 15
+	explicitLimit := false
 	sortBy := "cpu"
+	interval := 5 * time.Second
+	count := 0
+	var positional []string
 	for i := 1; i < len(proc.Args); i++ {
 		arg := proc.Args[i]
 		switch {
@@ -515,6 +520,7 @@ func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
 			numStr, _, _ := strings.Cut(proc.Args[i], ",")
 			if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
 				limit = n
+				explicitLimit = true
 			}
 		case arg == "-s" && i+1 < len(proc.Args):
 			i++
@@ -526,77 +532,166 @@ func (e *Env) cmdPrstat(ctx context.Context, proc *shell.Proc) int {
 			if strings.Contains(arg, "Z") {
 				showZones = true
 			}
+			if strings.Contains(arg, "c") {
+				batch = true
+			}
 		default:
+			positional = append(positional, arg)
+		}
+	}
+	if len(positional) >= 1 {
+		if secs, err := strconv.ParseFloat(positional[0], 64); err == nil && secs > 0 {
+			interval = time.Duration(secs * float64(time.Second))
+		}
+	}
+	if len(positional) >= 2 {
+		if n, err := strconv.Atoi(positional[1]); err == nil && n > 0 {
+			count = n
 		}
 	}
 
-	var list []Process
+	return unixcmd.RunMonitor(ctx, proc, unixcmd.MonitorConfig{
+		Interval:     interval,
+		MaxFrames:    count,
+		Batch:        batch,
+		AltScreen:    false,
+		HeaderMarker: "PROCESS/NLWP",
+		Render: func(st unixcmd.MonitorState) string {
+			lim := limit
+			if !explicitLimit && st.Rows > 4 {
+				lim = max(st.Rows-2, 5)
+			}
+			return e.renderPrstatFrame(proc, showUsers, showZones, lim, sortBy, st)
+		},
+	})
+}
+
+func (e *Env) renderPrstatFrame(proc *shell.Proc, showUsers, showZones bool, limit int, sortBy string, st unixcmd.MonitorState) string {
+	type prRow struct {
+		pr     Process
+		cpuPct float64
+		state  string
+		pri    int
+		nlwp   int
+	}
+	ncpus := max(e.Hardware.Strands, 4)
+	var rows []prRow
+	addProc := func(base Process, isSelf bool) {
+		act := unixcmd.LiveProcSample(st, base.PID, base.Cmd, base.RSSKB, isSelf)
+		pr := base
+		pr.CPUTime += act.ExtraTime
+		if act.RSSDeltaKB != 0 {
+			pr.RSSKB = max(pr.RSSKB+act.RSSDeltaKB, 512)
+			if pr.RSSKB > pr.VSZKB {
+				pr.VSZKB = pr.RSSKB + 512
+			}
+		}
+		cpuPct := act.CPUPct
+		state := "sleep"
+		pri := 59
+		if isSelf {
+			if !st.Interactive {
+				cpuPct = 0.1
+			}
+			state = fmt.Sprintf("cpu%d", st.Tick%ncpus)
+			pri = 59
+		} else if act.OnCPU {
+			cpuCore := 1 + (base.PID+st.Tick)%max(ncpus-1, 1)
+			state = fmt.Sprintf("cpu%d", cpuCore%ncpus)
+			pri = max(59-int(cpuPct*3), 48)
+		} else if cpuPct >= 0.3 {
+			pri = 58
+		}
+		nlwp := prstatNLWP(base.Cmd, base.PID)
+		nlwp += unixcmd.LiveThreadDelta(st, base.PID, nlwp)
+		rows = append(rows, prRow{pr: pr, cpuPct: cpuPct, state: state, pri: pri, nlwp: nlwp})
+	}
 	for i := range e.Processes {
 		if e.Processes[i].VSZKB > 0 {
-			list = append(list, e.Processes[i])
+			addProc(e.Processes[i], false)
 		}
 	}
-	list = append(list,
-		Process{PID: proc.Sh.PID, User: proc.Sh.FS.User, State: "sleep", Zone: "global", VSZKB: 6144, RSSKB: 3840, Cmd: "bash"},
-		Process{PID: proc.PID, User: proc.Sh.FS.User, State: "cpu0", Zone: "global", VSZKB: 4608, RSSKB: 2944, Cmd: "prstat"},
-	)
+	addProc(Process{PID: proc.Sh.PID, User: proc.Sh.FS.User, State: "sleep", Zone: "global", VSZKB: 6144, RSSKB: 3840, Cmd: "bash"}, false)
+	addProc(Process{PID: proc.PID, User: proc.Sh.FS.User, State: "cpu0", Zone: "global", VSZKB: 4608, RSSKB: 2944, Cmd: "prstat"}, true)
 
-	slices.SortFunc(list, func(a, b Process) int {
+	slices.SortStableFunc(rows, func(a, b prRow) int {
 		switch sortBy {
 		case "rss":
-			return b.RSSKB - a.RSSKB
+			return b.pr.RSSKB - a.pr.RSSKB
 		case "size":
-			return b.VSZKB - a.VSZKB
+			return b.pr.VSZKB - a.pr.VSZKB
 		case "time":
-			return int(b.CPUTime - a.CPUTime)
+			return int(b.pr.CPUTime - a.pr.CPUTime)
 		default:
-			if a.Cmd == "prstat" {
+			if a.cpuPct != b.cpuPct {
+				if b.cpuPct > a.cpuPct {
+					return 1
+				}
 				return -1
 			}
-			if b.Cmd == "prstat" {
-				return 1
+			if b.pr.RSSKB != a.pr.RSSKB {
+				return b.pr.RSSKB - a.pr.RSSKB
 			}
-			return b.RSSKB - a.RSSKB
+			return a.pr.PID - b.pr.PID
 		}
 	})
 
-	proc.Printf("   PID USERNAME  SIZE   RSS STATE   PRI NICE      TIME  CPU PROCESS/NLWP\n")
-	for i := range min(limit, len(list)) {
-		pr := &list[i]
-		state := "sleep"
-		cpuPct := "0.0%"
-		if pr.Cmd == "prstat" {
-			state = "cpu0"
-			cpuPct = "0.1%"
+	totalCPU := 0.0
+	totalLWPs := 0
+	liveList := make([]Process, len(rows))
+	userCPU := make(map[string]float64)
+	for i := range rows {
+		totalCPU += rows[i].cpuPct
+		totalLWPs += rows[i].nlwp
+		liveList[i] = rows[i].pr
+		u := rows[i].pr.User
+		if u == "" {
+			u = "root"
 		}
-		nlwp := prstatNLWP(pr.Cmd)
-		hrs := int(pr.CPUTime / time.Hour)
-		mins := int((pr.CPUTime % time.Hour) / time.Minute)
-		secs := int((pr.CPUTime % time.Minute) / time.Second)
-		proc.Printf("%6d %-8s %5s %5s %-7s  59    0 %3d:%02d:%02d %s %s/%d\n",
-			pr.PID, pr.User, formatKB(pr.VSZKB), formatKB(pr.RSSKB), state,
-			hrs, mins, secs, cpuPct, pr.Cmd, nlwp)
+		userCPU[u] += rows[i].cpuPct
+	}
+
+	var sb strings.Builder
+	sb.WriteString("   PID USERNAME  SIZE   RSS STATE   PRI NICE      TIME  CPU PROCESS/NLWP\n")
+	for i := range min(limit, len(rows)) {
+		r := &rows[i]
+		hrs := int(r.pr.CPUTime / time.Hour)
+		mins := int((r.pr.CPUTime % time.Hour) / time.Minute)
+		secs := int((r.pr.CPUTime % time.Minute) / time.Second)
+		fmt.Fprintf(&sb, "%6d %-8s %5s %5s %-7s %3d    0 %3d:%02d:%02d %3.1f%% %s/%d\n",
+			r.pr.PID, r.pr.User, formatKB(r.pr.VSZKB), formatKB(r.pr.RSSKB), r.state,
+			r.pri, hrs, mins, secs, r.cpuPct, r.pr.Cmd, r.nlwp)
 	}
 	if showUsers {
-		printPrstatUsers(proc, list, e.Hardware.MemoryMB)
+		writePrstatUsers(&sb, liveList, userCPU, e.Hardware.MemoryMB)
 	}
+	procDelta := unixcmd.LiveProcCountDelta(st)
 	if showZones {
-		proc.Printf("ZONEID    NPROC  SWAP   RSS MEMORY      TIME  CPU ZONE\n")
-		proc.Printf("     0       %2d  164M  136M   0.4%%   0:03:23 0.1%% global\n", len(list))
-		proc.Printf("     1        8   48M   34M   0.1%%   0:00:18 0.0%% app01\n")
+		zoneSec := 203 + int(st.Elapsed/time.Second)/4
+		sb.WriteString("ZONEID    NPROC  SWAP   RSS MEMORY      TIME  CPU ZONE\n")
+		fmt.Fprintf(&sb, "     0       %2d  164M  136M   0.4%%   0:%02d:%02d %3.1f%% global\n",
+			max(len(rows)+procDelta, 1), zoneSec/60, zoneSec%60, min(totalCPU, 99.9))
+		appCPU := 0.0
+		if st.Interactive && st.Tick%3 == 1 {
+			appCPU = 0.1
+		}
+		fmt.Fprintf(&sb, "     1        8   48M   34M   0.1%%   0:00:%02d %3.1f%% app01\n", 18+(st.Tick/5)%40, appCPU)
 	}
-	proc.Printf("Total: %d processes, 148 lwps, load averages: 0.08, 0.11, 0.14\n", len(e.Processes)+2)
-	return 0
+	loads := unixcmd.LiveLoadAverages(st, [3]float64{0.08, 0.11, 0.14}, totalCPU)
+	totalProcs := max(len(e.Processes)+2+procDelta, len(rows))
+	fmt.Fprintf(&sb, "Total: %d processes, %d lwps, load averages: %.2f, %.2f, %.2f\n",
+		totalProcs, max(totalLWPs+procDelta, 148), loads[0], loads[1], loads[2])
+	return sb.String()
 }
 
-func printPrstatUsers(proc *shell.Proc, list []Process, memMB int) {
+func writePrstatUsers(sb *strings.Builder, list []Process, userCPU map[string]float64, memMB int) {
 	type userAgg struct {
-		user   string
-		nproc  int
-		vszKB  int
-		rssKB  int
-		cpu    time.Duration
-		hasCPU bool
+		user  string
+		nproc int
+		vszKB int
+		rssKB int
+		cpu   time.Duration
+		pct   float64
 	}
 	byUser := make(map[string]*userAgg)
 	var users []*userAgg
@@ -608,7 +703,7 @@ func printPrstatUsers(proc *shell.Proc, list []Process, memMB int) {
 		}
 		agg := byUser[u]
 		if agg == nil {
-			agg = &userAgg{user: u}
+			agg = &userAgg{user: u, pct: userCPU[u]}
 			byUser[u] = agg
 			users = append(users, agg)
 		}
@@ -616,11 +711,14 @@ func printPrstatUsers(proc *shell.Proc, list []Process, memMB int) {
 		agg.vszKB += pr.VSZKB
 		agg.rssKB += pr.RSSKB
 		agg.cpu += pr.CPUTime
-		if pr.Cmd == "prstat" {
-			agg.hasCPU = true
-		}
 	}
 	slices.SortFunc(users, func(a, b *userAgg) int {
+		if a.pct != b.pct {
+			if b.pct > a.pct {
+				return 1
+			}
+			return -1
+		}
 		if a.nproc != b.nproc {
 			return b.nproc - a.nproc
 		}
@@ -630,24 +728,28 @@ func printPrstatUsers(proc *shell.Proc, list []Process, memMB int) {
 		return strings.Compare(a.user, b.user)
 	})
 	totalMemKB := max(memMB*1024, 1)
-	proc.Printf(" NPROC USERNAME  SWAP   RSS MEMORY      TIME  CPU\n")
+	sb.WriteString(" NPROC USERNAME  SWAP   RSS MEMORY      TIME  CPU\n")
 	for _, agg := range users {
 		hrs := int(agg.cpu / time.Hour)
 		mins := int((agg.cpu % time.Hour) / time.Minute)
 		secs := int((agg.cpu % time.Minute) / time.Second)
 		memPct := float64(agg.rssKB) * 100.0 / float64(totalMemKB)
-		cpuPct := "0.0%"
-		if agg.hasCPU {
-			cpuPct = "0.1%"
-		}
-		proc.Printf("   %3d %-8s %5s %5s  %4.1f%% %3d:%02d:%02d %s\n",
+		fmt.Fprintf(sb, "   %3d %-8s %5s %5s  %4.1f%% %3d:%02d:%02d %3.1f%%\n",
 			agg.nproc, agg.user, formatKB(agg.vszKB), formatKB(agg.rssKB),
-			memPct, hrs, mins, secs, cpuPct)
+			memPct, hrs, mins, secs, min(agg.pct, 99.9))
 	}
 }
 
-func prstatNLWP(cmd string) int {
+func prstatNLWP(cmd string, pid int) int {
 	switch cmd {
+	case "java":
+		return 46 + (pid % 37)
+	case "node":
+		return 11
+	case "httpd":
+		return 27
+	case "redis-server":
+		return 4
 	case "nscd":
 		return 30
 	case "fmd":
@@ -668,8 +770,8 @@ func prstatNLWP(cmd string) int {
 }
 
 func formatKB(kb int) string {
-	if kb >= 10240 {
-		return fmt.Sprintf("%dM", kb/1024)
+	if kb >= 10000 {
+		return fmt.Sprintf("%dM", (kb+512)/1024)
 	}
 	return fmt.Sprintf("%dK", kb)
 }

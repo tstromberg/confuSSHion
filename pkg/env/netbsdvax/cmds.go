@@ -354,34 +354,58 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh", 2120, 1180)...)
 }
 
-// cmdTop is NetBSD 10's top(1) in batch mode, as unixtop 3.8's display.c
-// and m_netbsd.c print it. The swap line's "/" separators are itoa(-1).
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	rows := e.procList(p)
+// cmdTop is NetBSD 10's top(1), running interactively on a PTY unless -b, -n,
+// or -d 1 is given. The swap line's "/" separators are itoa(-1).
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
+	opts := unixcmd.ParseUnixtopOpts(p.Args[1:], "mpU")
 	topn := unixcmd.TopCount(p.Args[1:], "dmpsoU", -1)
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:          opts.Delay,
+		MaxFrames:         opts.Displays,
+		Batch:             opts.Batch,
+		AltScreen:         true,
+		SupportKeys:       true,
+		InitialSort:       opts.Sort,
+		InitialIdleHidden: opts.IdleHidden,
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderTopFrame(p, topn, st)
+		},
+	})
+}
+
+func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
+	rows := e.procList(p)
 	h := e.host()
-	head := fmt.Sprintf("load averages: %5.2f, %5.2f, %5.2f;", h.Load[0], h.Load[1], h.Load[2])
+	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
+	load0 := max(h.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	us := max(0.0+uDelta, 0.0)
+	sy := max(0.3+sDelta, 0.0)
+	id := max(100.0-us-sy, 0.0)
+
+	var sb strings.Builder
+	head := fmt.Sprintf("load averages: %5.2f, %5.2f, %5.2f;", load0, h.Load[1], h.Load[2])
 	// unixtop rounds uptime to the minute by adding 30 seconds.
 	head = fmt.Sprintf("%-48s  %s", head, unixcmd.TopUptime(time.Since(e.BootTime)+30*time.Second))
-	p.Printf("%-71s%s\n", head, h.Now().Format("15:04:05"))
-	p.Printf("%d processes: %d sleeping, 1 on CPU\n", len(rows), len(rows)-1)
-	p.Printf("CPU states:  0.0%% user,  0.0%% nice,  0.3%% system,  0.0%% interrupt, 99.7%% idle\n")
-	p.Printf("Memory: 18M Act, 4200K Inact, 6800K Wired, 2412K Exec, 9816K File, 34M Free\n")
-	p.Printf("Swap: 89M Total, 89M Free / Pools: 3108K Used / Network: 1K In, 1K Out\n\n")
-	p.Printf("  PID USERNAME PRI NICE   SIZE   RES STATE       TIME   WCPU    CPU COMMAND\n")
+	fmt.Fprintf(&sb, "%-71s%s\n", head, h.Now().Format("15:04:05"))
+	totalProcs := max(len(rows)+unixcmd.LiveProcCountDelta(st), 2)
+	fmt.Fprintf(&sb, "%d processes: %d sleeping, 1 on CPU\n", totalProcs, totalProcs-1)
+	fmt.Fprintf(&sb, "CPU states: %4.1f%% user,  0.0%% nice, %4.1f%% system,  0.0%% interrupt, %4.1f%% idle\n", us, sy, id)
+	sb.WriteString("Memory: 18M Act, 4200K Inact, 6800K Wired, 2412K Exec, 9816K File, 34M Free\n")
+	sb.WriteString("Swap: 89M Total, 89M Free / Pools: 3108K Used / Network: 1K In, 1K Out\n\n")
+	sb.WriteString("  PID USERNAME PRI NICE   SIZE   RES STATE       TIME   WCPU    CPU COMMAND\n")
 	var lines []unixcmd.TopRow
 	for i := range rows {
 		r := &rows[i]
 		pri, state, pct := 85, "wait", 0.0
 		if r.PID == p.PID {
-			pri, state, pct = 43, "CPU", 0.05
+			pri, state, pct = 43, "CPU", max(0.05+uDelta*0.1, 0.0)
 		}
 		lines = append(lines, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-8.8s %3d %4d%7s %5s %-9.9s%7s %5.2f%% %5.2f%% %s",
 			r.PID, r.User, pri, 0, unixcmd.FormatK(r.VSZKB), unixcmd.FormatK(r.RSSKB), state,
 			unixcmd.FormatTopTime(r.CPU), pct, pct, r.Cmd)})
 	}
-	unixcmd.PrintTopRows(p, lines, topn)
-	return 0
+	unixcmd.WriteTopRows(&sb, lines, topn)
+	return sb.String()
 }
 
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {

@@ -367,3 +367,46 @@ func TestPkillOpenSSH98SplitSession(t *testing.T) {
 		})
 	}
 }
+
+func TestPrstatInteractiveActivityMovesRows(t *testing.T) {
+	e, err := New(map[string]*vfs.Node{
+		"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+	}, Config{})
+	if err != nil {
+		t.Fatalf("solaris11.New: %v", err)
+	}
+	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: "jwalsh", Group: "staff"}
+	sh := shell.New(fsys, 12000, "/export/home/jwalsh", e.InitialEnv("jwalsh"))
+	p := &shell.Proc{Sh: sh, PID: 12001, Args: []string{"prstat"}}
+
+	frames := make([]string, 15)
+	topLines := make(map[string]bool)
+	totals := make(map[string]bool)
+	for tick := range frames {
+		st := unixcmd.MonitorState{
+			Interactive: true,
+			Seed:        0x4242,
+			Interval:    2 * time.Second,
+			Tick:        tick,
+			Elapsed:     time.Duration(tick) * 2 * time.Second,
+			Cols:        90,
+			Rows:        20,
+		}
+		frames[tick] = e.renderPrstatFrame(p, false, false, 15, "cpu", st)
+		lines := strings.Split(strings.TrimRight(frames[tick], "\n"), "\n")
+		if len(lines) > 2 {
+			topLines[lines[1]] = true
+			totals[lines[len(lines)-1]] = true
+		}
+	}
+	if len(topLines) < 3 {
+		t.Errorf("expected top prstat row to change across interactive ticks, got only %d distinct rows:\n%s\n---\n%s",
+			len(topLines), frames[0], frames[1])
+	}
+	if len(totals) < 3 {
+		t.Errorf("expected Total processes/lwps/load line to drift across ticks, got %v", totals)
+	}
+	if strings.Contains(frames[0], "java/1\n") {
+		t.Errorf("java should report realistic multi-threaded NLWP, not java/1:\n%s", frames[0])
+	}
+}

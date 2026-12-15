@@ -19,7 +19,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/store"
 	"github.com/tstromberg/confuSSHion/pkg/telnet"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
-	"golang.org/x/term"
 	"k8s.io/klog/v2"
 )
 
@@ -491,15 +490,10 @@ func (h *Holodeck) runTelnetSession(
 			return h.handleUnknownProgramEnv(cmdCtx, sess, p, &llmCalls, curEnv)
 		}
 		h.wireNet(sh, sess)
-		tt := term.NewTerminal(rw, "")
 		if w, height := tconn.WindowSize(); w > 0 && height > 0 {
-			_ = tt.SetSize(w, height) //nolint:errcheck // best-effort window size
-			sh.Cols = w
+			sh.Resize(w, height)
 		}
 		sh.SetLoginShell()
-		sh.TTY = tt
-		sh.Stdout = tt
-		sh.Stderr = tt
 		return sh.RunInteractive(ctx, rw, func(cur *shell.Shell) string {
 			return curEnv.Prompt(cur.FS.User, cur.Dir)
 		})

@@ -495,9 +495,22 @@ func (h *Holodeck) handlePersona(
 		h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 	} else {
 		curEnv.LoginDelay(ctx, true)
-		ptyReq, _, hasPTY := session.Pty()
-		if hasPTY && ptyReq.Window.Width > 0 {
-			sh.Cols = ptyReq.Window.Width
+		ptyReq, winCh, hasPTY := session.Pty()
+		if hasPTY {
+			sh.Resize(ptyReq.Window.Width, ptyReq.Window.Height)
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case win, ok := <-winCh:
+						if !ok {
+							return
+						}
+						sh.Resize(win.Width, win.Height)
+					}
+				}
+			}()
 		}
 		sh.SetLoginShell()
 		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)

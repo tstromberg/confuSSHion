@@ -558,42 +558,65 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "ksh", "-ksh (ksh)", 1240, 2120)...)
 }
 
-// cmdTop is OpenBSD's top(1) in batch mode, as its display.c and machine.c
-// print it: uptime closes the process line, each CPU has its own states line
-// up to eight CPUs, and the busiest processes come first.
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
+// cmdTop is OpenBSD's top(1), running interactively on a PTY unless -b, -n,
+// or -d 1 is given. Uptime closes the process line, each CPU has its own states
+// line up to eight CPUs (toggled with '1'), and the busiest processes come first.
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
 	combine := e.Cores > 8
 	for _, a := range p.Args[1:] {
 		if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, '1') {
 			combine = true
 		}
 	}
+	opts := unixcmd.ParseUnixtopOpts(p.Args[1:], "gpTU")
 	topn := unixcmd.TopCount(p.Args[1:], "dgopsTU", -1)
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:          opts.Delay,
+		MaxFrames:         opts.Displays,
+		Batch:             opts.Batch,
+		AltScreen:         true,
+		SupportKeys:       true,
+		InitialPerCPU:     !combine,
+		InitialSort:       opts.Sort,
+		InitialIdleHidden: opts.IdleHidden,
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderTopFrame(p, topn, st)
+		},
+	})
+}
+
+func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
 	vprocs := shell.ListProcs(p.Sh.FS)
 	daemons := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
-	total := 23 + len(daemons) + len(vprocs)
+	total := max(23+len(daemons)+len(vprocs)+unixcmd.LiveProcCountDelta(st), 2)
 	rss := 0
 	for i := range daemons {
-		d := &daemons[i]
-		rss += d.RSSKB
+		rss += daemons[i].RSSKB
 	}
 	act := 214 + rss/1024
 	up := max(int(time.Since(e.BootTime)/time.Second), 0)
-	p.Printf("load averages:  0.05,  0.07,  0.04    %s.%s %s\n",
-		e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
-	p.Printf("%d processes: %d idle, 1 on processor  up %d days %02d:%02d:%02d\n",
+	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
+	load0 := max(0.05+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
+	us := max(0.2+uDelta, 0.0)
+	sy := max(0.3+sDelta, 0.0)
+	id := max(100.0-us-sy, 0.0)
+	states := fmt.Sprintf("%4.1f%% user,  0.0%% nice, %4.1f%% sys,  0.0%% spin,  0.0%% intr, %4.1f%% idle", us, sy, id)
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "load averages: %5.2f,  0.07,  0.04    %s.%s %s\n",
+		load0, e.Config.Hostname, e.Config.Domain, time.Now().UTC().Format("15:04:05"))
+	fmt.Fprintf(&sb, "%d processes: %d idle, 1 on processor  up %d days %02d:%02d:%02d\n",
 		total, total-1, up/86400, up%86400/3600, up%3600/60, up%60)
-	const states = " 0.2% user,  0.0% nice,  0.3% sys,  0.0% spin,  0.0% intr, 99.5% idle"
-	if combine {
-		p.Printf("%-3d CPUs: %s\n", e.Cores, states)
+	if !st.PerCPU {
+		fmt.Fprintf(&sb, "%-3d CPUs: %s\n", e.Cores, states)
 	} else {
 		width := len(strconv.Itoa(e.Cores))
 		for cpu := range e.Cores {
-			p.Printf("CPU%0*d states: %s\n", width, cpu, states)
+			fmt.Fprintf(&sb, "CPU%0*d states: %s\n", width, cpu, states)
 		}
 	}
-	p.Printf("Memory: Real: %dM/%dM act/tot Free: %dM Cache: 612M Swap: 0K/1024M\n\n", act, act+120, max(e.MemoryMB-act-120-612, 64))
-	p.Printf("  PID USERNAME PRI NICE  SIZE   RES STATE     WAIT      TIME    CPU COMMAND\n")
+	fmt.Fprintf(&sb, "Memory: Real: %dM/%dM act/tot Free: %dM Cache: 612M Swap: 0K/1024M\n\n", act, act+120, max(e.MemoryMB-act-120-612, 64))
+	sb.WriteString("  PID USERNAME PRI NICE  SIZE   RES STATE     WAIT      TIME    CPU COMMAND\n")
 	rows := []unixcmd.TopRow{
 		{Line: "    1 root      10    0  912K  724K idle      wait      0:01  0.00% init"},
 		{Line: "  214 _syslogd   2    0 1420K 2180K idle      kqread    0:03  0.00% syslogd"},
@@ -602,25 +625,39 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		{Line: "  412 root       2    0 1620K 2840K idle      kqread    0:04  0.00% sshd"},
 	}
 	for i := range daemons {
-		d := &daemons[i]
+		d := daemons[i]
 		wait := map[string]string{"java": "fsleep", "node": "kqread", "redis-server": "kqread"}[d.Comm]
 		if wait == "" {
 			wait = "select"
 		}
 		pct := float64(d.PID%40) / 100
-		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-8s   2    0 %5s %5s sleep/1   %-7s %3d:%02d  %4.2f%% %s",
-			d.PID, d.User, topSize(d.VSZKB), topSize(d.RSSKB), wait, int(d.CPU.Minutes()), int(d.CPU.Seconds())%60, pct, d.Comm)})
+		stateCol := "sleep/1"
+		if st.Interactive {
+			act := unixcmd.LiveProcSample(st, d.PID, d.Comm, d.RSSKB, false)
+			pct = act.CPUPct
+			d.CPU += act.ExtraTime
+			if act.RSSDeltaKB != 0 {
+				d.RSSKB = max(d.RSSKB+act.RSSDeltaKB, 512)
+			}
+			if act.OnCPU {
+				stateCol = fmt.Sprintf("onproc/%d", (d.PID+st.Tick)%max(e.Cores, 1))
+				wait = "-"
+			}
+		}
+		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-8s   2    0 %5s %5s %-9s %-7s %3d:%02d %5.2f%% %s",
+			d.PID, d.User, topSize(d.VSZKB), topSize(d.RSSKB), stateCol, wait, int(d.CPU.Minutes()), int(d.CPU.Seconds())%60, pct, d.Comm)})
 	}
 	rows = append(rows, unixcmd.TopRow{Line: "  456 root       2    0  840K 1140K idle      nanoslp   0:01  0.00% cron"})
 	for _, vp := range vprocs {
 		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-8s   2    0 8192K 4096K sleep/0   poll      0:00  0.00%% %s",
 			vp.PID, vp.User, path.Base(vp.Cmd))})
 	}
+	topPct := max(0.05+uDelta*0.1, 0.0)
 	rows = append(rows,
 		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-8s  18    0 1240K 2120K idle      sigsusp   0:00  0.00%% ksh", p.Sh.PID, p.Sh.FS.User)},
-		unixcmd.TopRow{Key: 0.05, Line: fmt.Sprintf("%5d %-8s  28    0 1560K 2480K onproc/0  -         0:00  0.05%% top", p.PID, p.Sh.FS.User)})
-	unixcmd.PrintTopRows(p, rows, topn)
-	return 0
+		unixcmd.TopRow{Key: topPct, Line: fmt.Sprintf("%5d %-8s  28    0 1560K 2480K onproc/0  -         0:00  %4.2f%% top", p.PID, p.Sh.FS.User, topPct)})
+	unixcmd.WriteTopRows(&sb, rows, topn)
+	return sb.String()
 }
 
 func cmdVmstat(_ context.Context, p *shell.Proc) int {

@@ -12,13 +12,14 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
-// irixTop is IRIX 6.5's /usr/sbin/top: unixtop 3.5's dumb-terminal display
-// over SGI's m_irixsgi.c module. Without -S it hides "system" processes,
-// which IRIX defines as uid 0 with init as parent, and it never reports a
-// last pid. Sources: unixtop 3.5 display.c, top.c, and machine/m_irixsgi.c;
-// IRIX 6.5 top(1).
-func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
-	system, idle, user := false, true, ""
+// irixTop is IRIX 6.5's /usr/sbin/top: unixtop 3.5 over SGI's m_irixsgi.c
+// module, running interactively on a PTY unless -b, -n, or -d 1 is given.
+// Without -S it hides "system" processes (uid 0 with init as parent), and it
+// never reports a last pid.
+func (e *Env) irixTop(ctx context.Context, proc *shell.Proc) int {
+	system, idle, batch, user := false, true, false, ""
+	displays := 0
+	delay := 2 * time.Second
 	args := proc.Args[1:]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -31,15 +32,26 @@ func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
 				system = !system
 			case 'I':
 				idle = !idle
-			case 'b', 'i', 'n', 'q', 'T', 'u':
+			case 'b', 'n':
+				batch = true
+			case 'i', 'q', 'T', 'u':
 			case 'd', 's', 'o', 'U':
 				val := a[j+1:]
 				if val == "" && i+1 < len(args) {
 					i++
 					val = args[i]
 				}
-				if c == 'U' {
+				switch c {
+				case 'U':
 					user = val
+				case 'd':
+					if n, err := strconv.Atoi(val); err == nil && n > 0 {
+						displays = n
+					}
+				case 's':
+					if secs, err := strconv.ParseFloat(val, 64); err == nil && secs > 0 {
+						delay = time.Duration(secs * float64(time.Second))
+					}
 				}
 				j = len(a)
 			default:
@@ -53,8 +65,23 @@ func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
 		def = unixcmd.NominalTopN
 	}
 	topn := unixcmd.TopCount(args, "dsoU", def)
+	return unixcmd.RunMonitor(ctx, proc, unixcmd.MonitorConfig{
+		Interval:          delay,
+		MaxFrames:         displays,
+		Batch:             batch,
+		AltScreen:         true,
+		SupportKeys:       true,
+		InitialIdleHidden: !idle,
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderIrixTopFrame(proc, system, user, topn, st)
+		},
+	})
+}
 
+func (e *Env) renderIrixTopFrame(proc *shell.Proc, system bool, user string, topn int, st unixcmd.MonitorState) string {
 	h := e.host()
+	uDelta, sDelta := unixcmd.MonitorCPUJitter(st.Tick)
+	load0 := max(h.Load[0]+unixcmd.MonitorLoadJitter(st.Tick), 0.0)
 	var rows []unixcmd.TopRow
 	total, running := 0, 0
 	procs := e.procList(proc)
@@ -67,12 +94,12 @@ func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
 		state, size, res, pct := "sleep", r.VSZKB, r.RSSKB, 0.0
 		if strings.HasPrefix(r.Stat, "R") {
 			running++
-			state, pct = "run/0", 0.10
+			state, pct = "run/0", max(0.10+uDelta*0.1, 0.0)
 			if r.PID == proc.PID {
 				size, res = 2912, 1456 // top itself, an n32 binary
 			}
 		}
-		if !idle && pct == 0 || user != "" && r.User != user {
+		if st.IdleHidden && pct == 0 || user != "" && r.User != user {
 			continue
 		}
 		pgrp := r.PID
@@ -84,9 +111,10 @@ func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
 			unixcmd.FormatTopTime(r.CPU), pct, pct, path.Base(r.Cmd))})
 	}
 
-	proc.Printf("load averages: %5.2f, %5.2f, %5.2f    %s\n", h.Load[0], h.Load[1], h.Load[2], h.Now().Format("15:04:05"))
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "load averages: %5.2f, %5.2f, %5.2f    %s\n", load0, h.Load[1], h.Load[2], h.Now().Format("15:04:05"))
 	// top pads the label to column 15 for up to four digits.
-	proc.Printf("%d processes:%s", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)))
+	fmt.Fprintf(&sb, "%d processes:%s", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)))
 	var states []string
 	if n := total - running; n > 0 {
 		states = append(states, fmt.Sprintf("%d sleeping", n))
@@ -94,15 +122,19 @@ func (e *Env) irixTop(_ context.Context, proc *shell.Proc) int {
 	if running > 0 {
 		states = append(states, fmt.Sprintf("%d running", running))
 	}
-	proc.Printf("%s\n", strings.Join(states, ", "))
-	proc.Printf("CPU states: 99.4%% idle,  0.3%% usr,  0.2%% ker,  0.1%% wait,  0.0%% xbrk,  0.0%% intr\n")
+	fmt.Fprintf(&sb, "%s\n", strings.Join(states, ", "))
+	usr := max(0.3+uDelta, 0.0)
+	ker := max(0.2+sDelta, 0.0)
+	wait := 0.1
+	idlePct := max(100.0-usr-ker-wait, 0.0)
+	fmt.Fprintf(&sb, "CPU states: %4.1f%% idle, %4.1f%% usr, %4.1f%% ker, %4.1f%% wait,  0.0%% xbrk,  0.0%% intr\n", idlePct, usr, ker, wait)
 	physKB := e.Profile.MemoryMB << 10
-	proc.Printf("Memory: %s max, %s avail, %s free, %s swap, %s free swap\n\n",
+	fmt.Fprintf(&sb, "Memory: %s max, %s avail, %s free, %s swap, %s free swap\n\n",
 		unixcmd.FormatK(physKB), unixcmd.FormatK(physKB*19/20), unixcmd.FormatK(physKB*7/10),
 		unixcmd.FormatK(262144), unixcmd.FormatK(258560))
-	proc.Printf("    PID    PGRP USERNAME  PRI   SIZE   RES STATE    TIME %%WCPU  %%CPU COMMAND\n")
-	unixcmd.PrintTopRows(proc, rows, topn)
-	return 0
+	sb.WriteString("    PID    PGRP USERNAME  PRI   SIZE   RES STATE    TIME %WCPU  %CPU COMMAND\n")
+	unixcmd.WriteTopRows(&sb, rows, topn)
+	return sb.String()
 }
 
 // irixKernelProcs are the kernel daemons IRIX's ps -e lists with PPID 0.

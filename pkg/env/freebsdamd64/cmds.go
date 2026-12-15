@@ -890,27 +890,33 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	return append(rows, unixcmd.LoginProcs(p, psTTY, "sh", "-sh (sh)", 14120, 3420)...)
 }
 
-// cmdTop is FreeBSD 15's top(1) in batch mode, as its display.c and
-// machine.c print it: the busiest processes first, the operand's count of
-// them (18 when output is not a terminal), and a closing blank line.
-func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
-	vprocs := shell.ListProcs(p.Sh.FS)
-	h := e.host()
+// cmdTop is FreeBSD 15's top(1), running interactively on a PTY unless -b, -n,
+// or -d 1 is given. In batch mode it prints the busiest processes first (18
+// when output is not a terminal) and a closing blank line.
+func (e *Env) cmdTop(ctx context.Context, p *shell.Proc) int {
+	opts := unixcmd.ParseUnixtopOpts(p.Args[1:], "JmpU")
 	def := -1
 	if !p.Terminal() {
 		def = unixcmd.NominalTopN
 	}
 	topn := unixcmd.TopCount(p.Args[1:], "dJmopsU", def)
-	total := 34 + len(vprocs)
-	p.Printf("last pid: %5d;  load averages: %7.2f, %7.2f, %7.2f  %s    %s\n",
-		p.PID, h.Load[0], h.Load[1], h.Load[2], unixcmd.TopUptime(time.Since(e.BootTime)), h.Now().Format("15:04:05"))
-	p.Printf("%d processes:%s1 running, %d sleeping\n", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)), total-1)
-	p.Printf("CPU:  0.4%% user,  0.0%% nice,  0.2%% system,  0.0%% interrupt, 99.4%% idle\n")
-	p.Printf("Mem: 842M Active, 2140M Inact, 41M Laundry, 4120M Wired, 1956K Buf, 24G Free\n")
-	p.Printf("ARC: 2810M Total, 912M MFU, 1608M MRU, 2112K Anon, 41M Header, 247M Other\n")
-	p.Printf("     1980M Compressed, 4316M Uncompressed, 2.18:1 Ratio\n")
-	p.Printf("Swap: 16G Total, 16G Free\n\n")
-	p.Printf("  PID USERNAME    THR PRI NICE   SIZE    RES STATE    C   TIME    WCPU COMMAND\n")
+	return unixcmd.RunMonitor(ctx, p, unixcmd.MonitorConfig{
+		Interval:          opts.Delay,
+		MaxFrames:         opts.Displays,
+		Batch:             opts.Batch,
+		AltScreen:         true,
+		SupportKeys:       true,
+		InitialSort:       opts.Sort,
+		InitialIdleHidden: opts.IdleHidden,
+		Render: func(st unixcmd.MonitorState) string {
+			return e.renderTopFrame(p, topn, st)
+		},
+	})
+}
+
+func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) string {
+	vprocs := shell.ListProcs(p.Sh.FS)
+	h := e.host()
 	rows := []unixcmd.TopRow{
 		{Line: "    1 root          1  20    0    13M  1240K wait     0   0:01   0.00% init"},
 		{Line: "  512 root          1  20    0    14M  3180K select   1   0:04   0.00% syslogd"},
@@ -918,23 +924,82 @@ func (e *Env) cmdTop(_ context.Context, p *shell.Proc) int {
 		{Line: "  812 root          1  20    0    24M  8120K select   0   0:06   0.00% sshd"},
 		{Line: "  864 root          1  20    0    14M  2410K nanslp   3   0:02   0.00% cron"},
 	}
+	totalCPU := 0.0
+	running := 1
 	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
-		d := &ds[i]
-		// The web daemons are the busiest processes, so top lists them first.
+		d := ds[i]
 		pct := float64(d.PID%40) / 100
-		rows = append(rows, unixcmd.TopRow{Key: pct, Line: fmt.Sprintf("%5d %-11s %3d  20    0 %6s %6s %-8s 2 %6s %6.2f%% %s",
-			d.PID, truncate(d.User, 11), threads(d), memSize(d.VSZKB), memSize(d.RSSKB), topState(d), topTime(d.CPU), pct, truncate(d.Comm, 16))})
+		state := topState(&d)
+		if st.Interactive {
+			act := unixcmd.LiveProcSample(st, d.PID, d.Comm, d.RSSKB, false)
+			pct = act.CPUPct
+			d.CPU += act.ExtraTime
+			if act.RSSDeltaKB != 0 {
+				d.RSSKB = max(d.RSSKB+act.RSSDeltaKB, 512)
+				if d.RSSKB > d.VSZKB {
+					d.VSZKB = d.RSSKB + 512
+				}
+			}
+			if act.OnCPU {
+				state = fmt.Sprintf("CPU%d", (d.PID+st.Tick)%4)
+				running++
+			}
+		}
+		totalCPU += pct
+		key := pct
+		switch st.Sort {
+		case unixcmd.SortMem:
+			key = float64(d.RSSKB)
+		case unixcmd.SortTime:
+			key = float64(d.CPU)
+		case unixcmd.SortPID:
+			key = float64(d.PID)
+		default:
+		}
+		if st.Reverse {
+			key = -key
+		}
+		thr := threads(&d)
+		thr += unixcmd.LiveThreadDelta(st, d.PID, thr)
+		rows = append(rows, unixcmd.TopRow{Key: key, Line: fmt.Sprintf("%5d %-11s %3d  20    0 %6s %6s %-8s %d %6s %6.2f%% %s",
+			d.PID, truncate(d.User, 11), thr, memSize(d.VSZKB), memSize(d.RSSKB), state, (d.PID+st.Tick)%4, topTime(d.CPU), pct, truncate(d.Comm, 16))})
 	}
 	for _, vp := range vprocs {
 		rows = append(rows, unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    24M  8192K select   1   0:00   0.00%% %s",
 			vp.PID, vp.User, path.Base(vp.Cmd))})
 	}
+	topPct := 0.10
+	if st.Interactive {
+		topAct := unixcmd.LiveProcSample(st, p.PID, "top", 3820, true)
+		topPct = topAct.CPUPct
+	}
+	totalCPU += topPct
 	rows = append(rows,
 		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh", p.Sh.PID, p.Sh.FS.User)},
-		unixcmd.TopRow{Key: 0.10, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00   0.10%% top", p.PID, p.Sh.FS.User)})
-	unixcmd.PrintTopRows(p, rows, topn)
-	return 0
+		unixcmd.TopRow{Key: topPct, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00 %6.2f%% top", p.PID, p.Sh.FS.User, topPct)})
+
+	loads := unixcmd.LiveLoadAverages(st, h.Load, totalCPU)
+	us, sy := 0.4, 0.2
+	if st.Interactive {
+		us = min(max(totalCPU*0.30, 0.2), 65.0)
+		sy = min(max(totalCPU*0.12, 0.1), 25.0)
+	}
+	id := max(100.0-us-sy, 0.0)
+
+	var sb strings.Builder
+	total := max(34+len(vprocs)+unixcmd.LiveProcCountDelta(st), running)
+	fmt.Fprintf(&sb, "last pid: %5d;  load averages: %7.2f, %7.2f, %7.2f  %s    %s\n",
+		p.PID, loads[0], loads[1], loads[2], unixcmd.TopUptime(time.Since(e.BootTime)), h.Now().Format("15:04:05"))
+	fmt.Fprintf(&sb, "%d processes:%s%d running, %d sleeping\n", total, strings.Repeat(" ", max(4-len(strconv.Itoa(total)), 0)), running, max(total-running, 0))
+	fmt.Fprintf(&sb, "CPU: %4.1f%% user,  0.0%% nice, %4.1f%% system,  0.0%% interrupt, %4.1f%% idle\n", us, sy, id)
+	sb.WriteString("Mem: 842M Active, 2140M Inact, 41M Laundry, 4120M Wired, 1956K Buf, 24G Free\n")
+	sb.WriteString("ARC: 2810M Total, 912M MFU, 1608M MRU, 2112K Anon, 41M Header, 247M Other\n")
+	sb.WriteString("     1980M Compressed, 4316M Uncompressed, 2.18:1 Ratio\n")
+	sb.WriteString("Swap: 16G Total, 16G Free\n\n")
+	sb.WriteString("  PID USERNAME    THR PRI NICE   SIZE    RES STATE    C   TIME    WCPU COMMAND\n")
+	unixcmd.WriteTopRows(&sb, rows, topn)
+	return sb.String()
 }
 
 func cmdVmstat(_ context.Context, p *shell.Proc) int {

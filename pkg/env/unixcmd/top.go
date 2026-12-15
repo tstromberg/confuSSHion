@@ -74,14 +74,23 @@ type TopRow struct {
 // PrintTopRows writes rows in display order, at most n of them unless n is
 // negative, then the blank line unixtop ends a batch display with.
 func PrintTopRows(p *shell.Proc, rows []TopRow, n int) {
+	var sb strings.Builder
+	WriteTopRows(&sb, rows, n)
+	p.Printf("%s", sb.String())
+}
+
+// WriteTopRows appends sorted unixtop rows to sb, capped at n (unlimited if
+// n < 0), followed by unixtop's closing blank line.
+func WriteTopRows(sb *strings.Builder, rows []TopRow, n int) {
 	slices.SortStableFunc(rows, func(a, b TopRow) int { return cmp.Compare(b.Key, a.Key) })
 	if n >= 0 && n < len(rows) {
 		rows = rows[:n]
 	}
 	for _, r := range rows {
-		p.Printf("%s\n", r.Line)
+		sb.WriteString(r.Line)
+		sb.WriteByte('\n')
 	}
-	p.Printf("\n")
+	sb.WriteByte('\n')
 }
 
 // FormatK is unixtop's format_k: kilobytes, as megabytes and then gigabytes
