@@ -419,6 +419,7 @@ func recordWithoutCmd(method string) bool {
 		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
 		"iis-nemesiis", "iis-webshell", "netlink-gpon-rce", "screenconnect-probe",
 		"screenconnect-setup", "screenconnect-login", "screenconnect-admin", "secret-file-probe",
+		"laravel-token-bypass",
 		"sap-netweaver-probe", "sap-netweaver-upload", "sap-netweaver-webshell":
 		return true
 	default:

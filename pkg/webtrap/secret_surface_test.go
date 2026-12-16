@@ -48,3 +48,44 @@ func TestScreenConnectLoginRequiresFingerprint(t *testing.T) {
 		t.Fatal("ScreenConnect ASP.NET form was not recognized")
 	}
 }
+
+func TestLaravelTokenBypassProbe(t *testing.T) {
+	surface := sensitiveProbeSurface{hostname: "NT351-SRV01"}
+
+	// Ordinary GET /api/user without a non-string api_token must not match.
+	plain := httptest.NewRequest(http.MethodGet, "/api/user", http.NoBody)
+	if _, ok := surface.respondTokenBypass(plain, nil, nil); ok {
+		t.Fatal("plain GET /api/user was claimed as Laravel TokenGuard bypass")
+	}
+	strTok := []byte(`{"api_token":"normal-string-token"}`)
+	if _, ok := surface.respondTokenBypass(httptest.NewRequest(http.MethodGet, "/api/user", strings.NewReader(string(strTok))), strTok, nil); ok {
+		t.Fatal("string api_token was claimed as type-juggling bypass")
+	}
+
+	// Non-string JSON api_token (int 1, array [0]) and query array api_token[]=0 must match and record.
+	for _, tc := range []struct {
+		target string
+		body   string
+	}{
+		{"/api/user", `{"api_token":1}`},
+		{"/api/user/", `{"api_token":[0]}`},
+		{"/api/v1/user", `{"api_token":true}`},
+		{"/api/v1/user?api_token[]=0", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.target, strings.NewReader(tc.body))
+		req.RemoteAddr = "91.210.146.147:51000"
+		var method, user, submitted string
+		req = webapp.WithSubmissionRecorder(req, func(m, u, s string) { method, user, submitted = m, u, s })
+		resp, ok := surface.respondTokenBypass(req, []byte(tc.body), nil)
+		if !ok {
+			t.Fatalf("%s body=%q not handled", tc.target, tc.body)
+		}
+		if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), `"api_token"`) ||
+			!strings.Contains(string(resp.Body), `"admin@nt351-srv01.local"`) {
+			t.Errorf("%s resp = %d %q", tc.target, resp.Status, resp.Body)
+		}
+		if method != "laravel-token-bypass" || user != "www-data" || !strings.Contains(submitted, tc.target) {
+			t.Errorf("%s submission = (%q, %q, %q)", tc.target, method, user, submitted)
+		}
+	}
+}

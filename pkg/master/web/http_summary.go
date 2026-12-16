@@ -82,6 +82,8 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 		e.CVE, e.Name = "CVE-2023-1389", "LuCI locale command injection"
 	case "iis-nemesiis":
 		e.CVE, e.Name = "CVE-2026-142748", "NemesIIS ASP.NET code injection"
+	case "laravel-token-bypass":
+		e.CVE, e.Name = "CVE-2026-114509", "Laravel TokenGuard authentication bypass"
 	}
 	return e, true
 }
@@ -154,6 +156,8 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 				card.Actions = append(card.Actions, httpAction{Label: "Staged command", Detail: "Not executed.", Code: sanitizeTerminal(ev.Output)})
 			case handler == "kestra-flow":
 				card.Actions = append(card.Actions, httpAction{Label: "Workflow", Detail: "Submitted; not executed."})
+			case handler == "laravel-token-bypass":
+				card.Actions = append(card.Actions, httpAction{Label: "Auth bypass", Detail: "Non-string api_token probe; decoy admin user returned."})
 			default:
 				card.Actions = append(card.Actions, httpAction{Label: "Input", Detail: "Not executed."})
 			}

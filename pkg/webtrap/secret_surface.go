@@ -109,3 +109,82 @@ func secretReply(contentType, body string) webapp.Response {
 		"Content-Type": {contentType}, "Cache-Control": {"no-store"},
 	}, Body: []byte(body)}
 }
+
+// isLaravelTokenBypass reports whether r looks like a CVE-2026-114509
+// (Laravel TokenGuard) type-juggling authentication bypass probe: a user
+// endpoint carrying a non-string JSON api_token (such as 1, 0, true, or [0])
+// or an array-shaped api_token[] query parameter.
+func isLaravelTokenBypass(r *http.Request, body []byte) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		return false
+	}
+	p := strings.ToLower(path.Clean("/" + r.URL.Path))
+	switch p {
+	case "/api/user", "/api/v1/user", "/api/v2/user",
+		"/api/me", "/api/v1/me", "/api/profile", "/api/v1/profile":
+	default:
+		return false
+	}
+	for key := range r.URL.Query() {
+		low := strings.ToLower(key)
+		if low == "api_token[]" || strings.HasPrefix(low, "api_token[") {
+			return true
+		}
+	}
+	trimmed := strings.TrimSpace(string(body))
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return false
+	}
+	val, ok := payload["api_token"]
+	if !ok {
+		return false
+	}
+	_, isString := val.(string)
+	return !isString
+}
+
+func (s sensitiveProbeSurface) respondTokenBypass(
+	r *http.Request, body []byte, run webapp.Runner,
+) (webapp.Response, bool) {
+	if !isLaravelTokenBypass(r, body) {
+		return webapp.Response{}, false
+	}
+	recorded := false
+	for _, cmd := range injectedCommands(r, body) {
+		webapp.RunResult(r, run, "unrouted-injection", injectedUser, cmd)
+		recorded = true
+	}
+	if !recorded {
+		evidence := r.Method + " " + r.URL.RequestURI()
+		if trimmed := strings.TrimSpace(string(body)); trimmed != "" {
+			if len(trimmed) > 256 {
+				trimmed = trimmed[:256]
+			}
+			evidence += "\n" + trimmed
+		}
+		webapp.RecordSubmission(r, run, "laravel-token-bypass", "www-data", evidence)
+	}
+	host := strings.ToLower(strings.TrimSpace(s.hostname))
+	if host == "" {
+		host = "portal"
+	}
+	token := leak.Token(clientIP(r), leak.KindEnv, time.Now().UTC())
+	resp := secretJSON(map[string]any{
+		"id":                1,
+		"name":              "Administrator",
+		"email":             "admin@" + host + ".local",
+		"email_verified_at": "2024-06-14T09:12:00.000000Z",
+		"role":              "admin",
+		"is_admin":          true,
+		"api_token":         token,
+		"created_at":        "2024-06-14T09:10:00.000000Z",
+		"updated_at":        "2025-11-03T14:22:00.000000Z",
+	})
+	resp.Header["Cache-Control"] = []string{"no-cache, private"}
+	resp.Header["X-Powered-By"] = []string{"PHP/8.3.6"}
+	return resp, true
+}

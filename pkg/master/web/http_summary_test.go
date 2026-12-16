@@ -169,3 +169,23 @@ func TestXferRenderingAcrossToolsAndCardFallback(t *testing.T) {
 		t.Errorf("legacy sftp lines = %+v", term.Lines)
 	}
 }
+
+func TestHTTPRequestEvidenceLabelsLaravelTokenBypass(t *testing.T) {
+	sess := &store.Session{
+		AuthMethod: "http/laravel-token-bypass",
+		Events: []ingest.Event{
+			{Kind: "http", LoginSID: "one", Input: "GET /api/user"},
+			{Kind: "http-submission", LoginSID: "one", Output: "GET /api/user\n{\"api_token\":1}"},
+			{Kind: "http-response", LoginSID: "one", Output: "status=200 body_bytes=220 streamed=false"},
+		},
+	}
+	blocks := transcriptBlocks(sess)
+	if len(blocks) != 1 || blocks[0].Request == nil || len(blocks[0].Request.Actions) != 1 {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	req := blocks[0].Request
+	if req.CVE != "CVE-2026-114509" || req.Name != "Laravel TokenGuard authentication bypass" ||
+		req.Actions[0].Label != "Auth bypass" {
+		t.Errorf("request = %+v", req)
+	}
+}
