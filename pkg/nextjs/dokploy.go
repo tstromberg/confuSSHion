@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"html"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,15 +47,15 @@ func isDokployREST(p string) bool {
 
 // registerHTML renders a Dokploy-style first-admin registration page.
 func (a *App) registerHTML() string {
-	title := html.EscapeString(a.Title)
 	return `<!DOCTYPE html><html lang="en"><head><meta charSet="utf-8"/>` +
 		`<meta name="viewport" content="width=device-width, initial-scale=1"/>` +
 		`<link rel="stylesheet" href="/_next/static/css/` + a.hash("css")[:16] + `.css" data-precedence="next"/>` +
-		a.scripts() + `<title>Register | ` + title + `</title><meta name="description" content="Create an admin account for ` + title + `"/>` +
+		a.scripts() + `<title>Register | Dokploy</title><meta name="description" content="Setup the server — Create an admin account for Dokploy"/>` +
 		`<link rel="icon" href="/favicon.ico" type="image/x-icon" sizes="16x16"/>` +
 		`<script src="/_next/static/chunks/polyfills-42372ed130431b0a.js" noModule=""></script></head>` +
 		`<body><div hidden=""><!--$--><!--/$--></div><main class="page"><form action="/api/auth/sign-up/email" method="POST">` +
-		`<h1>Create Admin Account</h1>` +
+		`<span class="brand">Dokploy</span><h1>Create Admin Account</h1>` +
+		`<p>Enter your email and password to setup the server</p>` +
 		`<input name="name" type="text" placeholder="Name"/>` +
 		`<input name="email" type="email" placeholder="Email" required=""/>` +
 		`<input name="password" type="password" placeholder="Password" required=""/>` +
@@ -64,7 +63,11 @@ func (a *App) registerHTML() string {
 		`<button type="submit">Register</button></form></main>` +
 		`<script src="/_next/static/chunks/` + a.chunk("webpack") + `" id="_R_" async=""></script>` +
 		`<script>(self.__next_f=self.__next_f||[]).push([0])</script>` +
-		`<script>self.__next_f.push([1,` + jsonString(a.flight("/register")) + `])</script></body></html>`
+		`<script>self.__next_f.push([1,` + jsonString(a.registerFlight()) + `])</script></body></html>`
+}
+
+func (a *App) registerFlight() string {
+	return a.flightBody("/register", `{"children":["$","main",null,{"children":["Dokploy","Setup the server","Create Admin Account"]}]}`)
 }
 
 func dokployJSON(status int, v any, extra ...[2]string) webapp.Response {

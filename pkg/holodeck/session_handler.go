@@ -632,7 +632,9 @@ func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, i
 		Output:   out,
 		ExitCode: exitCode,
 	}
+	h.mu.Lock()
 	sess.Events = append(sess.Events, ev)
+	h.mu.Unlock()
 	if h.store != nil {
 		if err := h.store.AppendEvent(context.WithoutCancel(ctx), &ev); err != nil {
 			klog.Errorf("append event %s: %v", sess.SID, err)

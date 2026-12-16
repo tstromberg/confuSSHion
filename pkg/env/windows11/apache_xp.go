@@ -33,8 +33,9 @@ const (
 // apacheXPApp simulates Apache HTTP Server 2.2.25 (Win32) with mod_ssl and
 // PHP 5.3.28 running as a Windows XP service on ports 80 and 443.
 type apacheXPApp struct {
-	Started  time.Time
-	Hostname string
+	Started      time.Time
+	ContentMTime time.Time
+	Hostname     string
 	IPv4     string
 	DocRoot  string
 	User     string
@@ -42,10 +43,14 @@ type apacheXPApp struct {
 	PIDs     []int
 }
 
-func newApacheXP(started time.Time, hostname, ipv4 string) *apacheXPApp {
+func newApacheXP(started, contentMTime time.Time, hostname, ipv4 string) *apacheXPApp {
+	if contentMTime.IsZero() {
+		contentMTime = started
+	}
 	return &apacheXPApp{
-		Started:  started,
-		Hostname: hostname,
+		Started:      started,
+		ContentMTime: contentMTime,
+		Hostname:     hostname,
 		IPv4:     ipv4,
 		DocRoot:  xpApacheDocRoot,
 		User:     systemUser.Name,
@@ -361,9 +366,13 @@ func (*apacheXPApp) baseHeaders(contentType string, php bool) http.Header {
 
 func (a *apacheXPApp) staticResp(status int, contentType string, body []byte) webapp.Response {
 	h := a.baseHeaders(contentType, false)
+	mtime := a.ContentMTime
+	if mtime.IsZero() {
+		mtime = a.Started
+	}
 	h["Accept-Ranges"] = []string{"bytes"}
-	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
-	h["ETag"] = []string{fmt.Sprintf(`"200000001a4b2-%x-%x"`, len(body), a.Started.Unix())}
+	h["Last-Modified"] = []string{mtime.UTC().Format(http.TimeFormat)}
+	h["ETag"] = []string{fmt.Sprintf(`"200000001a4b2-%x-%x"`, len(body), mtime.Unix())}
 	return webapp.Response{Status: status, Body: body, Header: h}
 }
 

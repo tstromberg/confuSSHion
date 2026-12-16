@@ -18,6 +18,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const (
@@ -29,6 +30,9 @@ const (
 	urlHarvestExecWait      = 3 * time.Second
 	maxHTTPBodyURLScanBytes = 64 << 10
 	urlHarvestUserAgent     = "Wget/1.21.3"
+	maxVarsPerScript        = 32
+	maxValuesPerVar         = 16
+	maxTemplateVarsPerURL   = 2
 )
 
 // URLFetcher downloads attacker-supplied URLs out-of-band so payloads can be
@@ -46,6 +50,9 @@ var (
 	schemelessIPURLRe = regexp.MustCompile(
 		`(?i)\b(?:wget|curl|fetch)\b[^;|&` + "`" + `\r\n]*?\s((?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?/[^\s'"<>|;&` + "`" + `]+)`,
 	)
+	shellVarRefRe   = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)|\()`)
+	unameMSubstRe   = regexp.MustCompile(`\$\(\s*uname\s+-m\s*\)|` + "`" + `\s*uname\s+-m\s*` + "`")
+	defaultArchList = []string{"x86_64", "armv7l", "mips", "aarch64"}
 
 	// ignoredURLHosts suppresses standard XML namespaces, RFC examples, and
 	// showcase hosts that are never attacker payload servers.
@@ -368,25 +375,229 @@ func extractInputURLs(text string, selfHosts []string) []string {
 		out = append(out, cleaned)
 	}
 
-	for _, match := range inputURLRe.FindAllString(text, maxURLsPerInput*3) {
-		addCandidate(match)
-	}
-	if len(out) < maxURLsPerInput && strings.Contains(strings.ToLower(text), "%3a%2f%2f") {
-		for _, match := range encodedInputURLRe.FindAllString(text, maxURLsPerInput*3) {
-			if decoded, err := url.QueryUnescape(match); err == nil {
-				for _, inner := range inputURLRe.FindAllString(decoded, maxURLsPerInput) {
-					addCandidate(inner)
+	scanSource := func(src string) {
+		if len(out) >= maxURLsPerInput || strings.TrimSpace(src) == "" {
+			return
+		}
+		normalized := unameMSubstRe.ReplaceAllLiteralString(src, "${__UNAME_M__}")
+		var vars map[string][]string
+		varsParsed := false
+		getVars := func() map[string][]string {
+			if !varsParsed {
+				varsParsed = true
+				vars = extractShellVarValues(normalized)
+			}
+			return vars
+		}
+		addRaw := func(raw string) {
+			if len(out) >= maxURLsPerInput {
+				return
+			}
+			if shellVarRefRe.MatchString(raw) {
+				for _, expanded := range expandURLTemplate(raw, getVars(), maxURLsPerInput-len(out)) {
+					addCandidate(expanded)
+				}
+				return
+			}
+			addCandidate(raw)
+		}
+
+		for _, match := range inputURLRe.FindAllString(normalized, maxURLsPerInput*4) {
+			addRaw(match)
+		}
+		if len(out) < maxURLsPerInput && strings.Contains(strings.ToLower(normalized), "%3a%2f%2f") {
+			for _, match := range encodedInputURLRe.FindAllString(normalized, maxURLsPerInput*3) {
+				if decoded, err := url.QueryUnescape(match); err == nil {
+					for _, inner := range inputURLRe.FindAllString(decoded, maxURLsPerInput) {
+						addRaw(inner)
+					}
+				}
+			}
+		}
+		if len(out) < maxURLsPerInput {
+			for _, sub := range schemelessIPURLRe.FindAllStringSubmatch(normalized, maxURLsPerInput*2) {
+				if len(sub) > 1 {
+					addRaw("http://" + sub[1])
 				}
 			}
 		}
 	}
+
+	scanSource(text)
 	if len(out) < maxURLsPerInput {
-		for _, sub := range schemelessIPURLRe.FindAllStringSubmatch(text, maxURLsPerInput*2) {
-			if len(sub) > 1 {
-				addCandidate("http://" + sub[1])
+		for _, art := range webapp.ExtractInlineShellScripts(text, false) {
+			if len(out) >= maxURLsPerInput {
+				break
+			}
+			scanSource(string(art.Data))
+		}
+	}
+	return out
+}
+
+// extractShellVarValues statically collects literal values assigned to shell
+// variables (including inside case arms and for-in lists) without executing
+// the script, so parameterized dropper URLs like http://host/spider.$X can be
+// expanded into concrete payload URLs.
+func extractShellVarValues(src string) map[string][]string {
+	if len(src) > maxHTTPBodyURLScanBytes {
+		src = src[:maxHTTPBodyURLScanBytes]
+	}
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	if err != nil {
+		return map[string][]string{"__UNAME_M__": defaultArchList}
+	}
+	vals := map[string][]string{"__UNAME_M__": defaultArchList}
+	deps := make(map[string][]string)
+
+	addVal := func(name, val string) {
+		val = strings.TrimSpace(val)
+		if name == "" || val == "" || len(val) > 128 || strings.ContainsAny(val, " \t\r\n'\"`$()") {
+			return
+		}
+		if _, exists := vals[name]; !exists && len(vals) >= maxVarsPerScript {
+			return
+		}
+		cur := vals[name]
+		if len(cur) >= maxValuesPerVar {
+			return
+		}
+		for _, existing := range cur {
+			if existing == val {
+				return
+			}
+		}
+		vals[name] = append(cur, val)
+	}
+
+	syntax.Walk(f, func(n syntax.Node) bool {
+		switch node := n.(type) {
+		case *syntax.Assign:
+			if node.Name == nil || node.Value == nil {
+				return true
+			}
+			if lit, ok := staticWordLiteral(node.Value); ok {
+				addVal(node.Name.Value, lit)
+			}
+		case *syntax.WordIter:
+			if node.Name == nil {
+				return true
+			}
+			target := node.Name.Value
+			for _, item := range node.Items {
+				if lit, ok := staticWordLiteral(item); ok {
+					addVal(target, lit)
+					continue
+				}
+				if ref, ok := singleParamRef(item); ok && ref != target {
+					deps[target] = append(deps[target], ref)
+				}
+			}
+		default:
+		}
+		return true
+	})
+
+	// Resolve `for X in $A $B` dependencies (bounded to two passes).
+	for range 2 {
+		for target, refs := range deps {
+			for _, ref := range refs {
+				for _, v := range vals[ref] {
+					addVal(target, v)
+				}
 			}
 		}
 	}
+	return vals
+}
+
+func staticWordLiteral(w *syntax.Word) (string, bool) {
+	if w == nil || len(w.Parts) == 0 {
+		return "", false
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		switch part := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(part.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(part.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range part.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), b.Len() > 0
+}
+
+func singleParamRef(w *syntax.Word) (string, bool) {
+	if w == nil || len(w.Parts) != 1 {
+		return "", false
+	}
+	pe, ok := w.Parts[0].(*syntax.ParamExp)
+	if !ok || pe.Param == nil || pe.Param.Value == "" {
+		return "", false
+	}
+	return pe.Param.Value, true
+}
+
+func expandURLTemplate(raw string, vars map[string][]string, limit int) []string {
+	if limit <= 0 || len(vars) == 0 {
+		return nil
+	}
+	matches := shellVarRefRe.FindAllStringSubmatchIndex(raw, maxTemplateVarsPerURL+1)
+	if len(matches) == 0 || len(matches) > maxTemplateVarsPerURL {
+		return nil
+	}
+	type slot struct {
+		start, end int
+		values     []string
+	}
+	slots := make([]slot, 0, len(matches))
+	for _, m := range matches {
+		var name string
+		switch {
+		case m[2] >= 0 && m[3] >= 0:
+			name = raw[m[2]:m[3]]
+		case m[4] >= 0 && m[5] >= 0:
+			name = raw[m[4]:m[5]]
+		default:
+			return nil
+		}
+		v := vars[name]
+		if len(v) == 0 {
+			return nil
+		}
+		slots = append(slots, slot{start: m[0], end: m[1], values: v})
+	}
+
+	var out []string
+	var build func(idx int, prefix string, cursor int)
+	build = func(idx int, prefix string, cursor int) {
+		if len(out) >= limit {
+			return
+		}
+		if idx == len(slots) {
+			out = append(out, prefix+raw[cursor:])
+			return
+		}
+		s := slots[idx]
+		seg := prefix + raw[cursor:s.start]
+		for _, v := range s.values {
+			if len(out) >= limit {
+				return
+			}
+			build(idx+1, seg+v, s.end)
+		}
+	}
+	build(0, "", 0)
 	return out
 }
 
@@ -477,7 +688,7 @@ func hasInjectionHint(s string) bool {
 func sanitizeHarvestURL(raw string, selfHosts []string) (string, bool) {
 	s := strings.TrimSpace(raw)
 	s = strings.TrimRight(s, ".,;:!?)']}\"\\")
-	if s == "" {
+	if s == "" || shellVarRefRe.MatchString(s) {
 		return "", false
 	}
 	u, err := url.Parse(s)

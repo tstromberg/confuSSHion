@@ -31,10 +31,22 @@ func TestDokployProbeAndAuthFlow(t *testing.T) {
 	}
 
 	// Stage 2 probe from http-410164838535-6a1e.json:
-	// 1. GET /register -> 200 HTML admin registration page, passive (no session recorded).
+	// 1. GET /register -> 200 dynamic HTML admin registration page with Dokploy markers, passive (no session recorded).
 	regPage := do(http.MethodGet, "/register", "")
-	if regPage.Status != http.StatusOK || !strings.Contains(string(regPage.Body), "Create Admin Account") {
+	if regPage.Status != http.StatusOK ||
+		!strings.Contains(string(regPage.Body), "Create Admin Account") ||
+		!strings.Contains(string(regPage.Body), "Dokploy") ||
+		!strings.Contains(string(regPage.Body), "Setup the server") {
 		t.Fatalf("GET /register = %d %q", regPage.Status, regPage.Body)
+	}
+	if cc := regPage.Header.Get("Cache-Control"); cc != noStore {
+		t.Fatalf("GET /register Cache-Control = %q, want %q", cc, noStore)
+	}
+	rscReq := httptest.NewRequest(http.MethodGet, "/register", http.NoBody)
+	rscReq.Header.Set("Rsc", "1")
+	rscResp := a.Respond(rscReq, nil, run)
+	if rscResp.Status != http.StatusOK || !strings.Contains(string(rscResp.Body), "Dokploy") {
+		t.Fatalf("GET /register (Rsc: 1) = %d %q", rscResp.Status, rscResp.Body)
 	}
 	// 2. GET /api/auth/get-session (unauthenticated) -> 200 JSON null, passive.
 	sessNull := do(http.MethodGet, "/api/auth/get-session", "")

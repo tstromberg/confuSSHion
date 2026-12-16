@@ -132,8 +132,12 @@ func (e *Env) webServices() []winService {
 // Apache Lounge + Movable Type.
 func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	if e.flavor.UseXPApache {
-		e.xpApache = newApacheXP(e.BootTime.Add(34*time.Second), e.Config.Hostname, e.Config.IPv4)
-		e.xpApache.Seed(nodes, e.BootTime.AddDate(0, 0, -140))
+		installed := flavorInstallTime(e.flavor.InstallDate, e.BootTime.AddDate(0, 0, -140))
+		if built, err := time.Parse("Jan 2 2006 15:04:05", xpApacheBuilt); err == nil && built.After(installed) {
+			installed = built.UTC()
+		}
+		e.xpApache = newApacheXP(e.BootTime.Add(34*time.Second), installed, e.Config.Hostname, e.Config.IPv4)
+		e.xpApache.Seed(nodes, installed)
 		for _, d := range []string{"/C/Windows/System32/config", systemUser.Home} {
 			if _, ok := nodes[d]; !ok {
 				nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o700, Owner: "SYSTEM", Group: "Administrators", MTime: e.BootTime, Size: 0}
@@ -142,8 +146,9 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		return
 	}
 	if e.flavor.WebKind != "" {
-		e.legacyWeb = newLegacyWinWeb(e.flavor.WebKind, e.BootTime.Add(28*time.Second), e.Config.Hostname)
-		e.legacyWeb.Seed(nodes, e.BootTime.AddDate(0, 0, -90))
+		installed := flavorInstallTime(e.flavor.InstallDate, e.BootTime.AddDate(0, 0, -90))
+		e.legacyWeb = newLegacyWinWeb(e.flavor.WebKind, e.BootTime.Add(28*time.Second), installed, e.Config.Hostname)
+		e.legacyWeb.Seed(nodes, installed)
 		return
 	}
 

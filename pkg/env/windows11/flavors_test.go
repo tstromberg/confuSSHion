@@ -88,6 +88,9 @@ func TestWindowsXPFlavor(t *testing.T) {
 		!strings.Contains(resp.Header.Get("Server"), "Apache/2.2.25 (Win32)") {
 		t.Errorf("GET / => status=%d server=%q body=%q", resp.Status, resp.Header.Get("Server"), resp.Body)
 	}
+	if lm := resp.Header.Get("Last-Modified"); !strings.Contains(lm, "2013") {
+		t.Errorf("XP Apache Last-Modified = %q, want 2013 period-authentic timestamp", lm)
+	}
 	infoResp := app.Respond(httptest.NewRequest(http.MethodGet, "http://office-xp01/phpinfo.php", http.NoBody), nil, nil)
 	if infoResp.Status != http.StatusOK || !strings.Contains(string(infoResp.Body), "Windows XP Professional Service Pack 3") {
 		t.Errorf("GET /phpinfo.php => status=%d body=%q", infoResp.Status, infoResp.Body)

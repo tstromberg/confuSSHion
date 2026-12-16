@@ -21,6 +21,7 @@ import (
 // IIS 1.0 (NT 3.51), and IIS 4.0 (NT 4.0 SP6a).
 type legacyWinWebApp struct {
 	Started      time.Time
+	ContentMTime time.Time
 	Kind         string // "winhttpd", "pws4", "iis1", "iis4"
 	Hostname     string
 	ServerHeader string
@@ -41,12 +42,29 @@ type legacyWinWebApp struct {
 	HTTP11       bool
 }
 
-func newLegacyWinWeb(kind string, started time.Time, hostname string) *legacyWinWebApp {
+func flavorInstallTime(raw string, fallback time.Time) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	for _, layout := range []string{"1/2/2006, 3:04:05 PM", "01/02/2006, 3:04:05 PM"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t.UTC()
+		}
+	}
+	return fallback
+}
+
+func newLegacyWinWeb(kind string, started, contentMTime time.Time, hostname string) *legacyWinWebApp {
+	if contentMTime.IsZero() {
+		contentMTime = started
+	}
 	upper := strings.ToUpper(hostname)
 	switch kind {
 	case "winhttpd":
 		return &legacyWinWebApp{
 			Started:      started,
+			ContentMTime: contentMTime,
 			Kind:         kind,
 			Hostname:     hostname,
 			ServerHeader: "NCSA/1.3 (WinHTTPD/1.4)",
@@ -76,6 +94,7 @@ func newLegacyWinWeb(kind string, started time.Time, hostname string) *legacyWin
 	case "pws4":
 		return &legacyWinWebApp{
 			Started:      started,
+			ContentMTime: contentMTime,
 			Kind:         kind,
 			Hostname:     hostname,
 			ServerHeader: "Microsoft-PWS-95/4.0",
@@ -103,6 +122,7 @@ func newLegacyWinWeb(kind string, started time.Time, hostname string) *legacyWin
 	case "iis1":
 		return &legacyWinWebApp{
 			Started:      started,
+			ContentMTime: contentMTime,
 			Kind:         kind,
 			Hostname:     hostname,
 			ServerHeader: "Microsoft-IIS/1.0",
@@ -128,6 +148,7 @@ func newLegacyWinWeb(kind string, started time.Time, hostname string) *legacyWin
 	default: // "iis4"
 		return &legacyWinWebApp{
 			Started:      started,
+			ContentMTime: contentMTime,
 			Kind:         "iis4",
 			Hostname:     hostname,
 			ServerHeader: "Microsoft-IIS/4.0",
@@ -557,10 +578,14 @@ func (a *legacyWinWebApp) staticResp(r *http.Request, contentType string, body [
 		return resp
 	}
 	h := a.baseHeaders(contentType)
-	h["Last-Modified"] = []string{a.Started.UTC().Format(http.TimeFormat)}
+	mtime := a.ContentMTime
+	if mtime.IsZero() {
+		mtime = a.Started
+	}
+	h["Last-Modified"] = []string{mtime.UTC().Format(http.TimeFormat)}
 	if a.HTTP11 {
 		h["Accept-Ranges"] = []string{"bytes"}
-		h["ETag"] = []string{iis.ETag(a.Started, int(a.Started.Unix()&0xfff))}
+		h["ETag"] = []string{iis.ETag(mtime, int(mtime.Unix()&0xfff))}
 		if contentLoc != "" {
 			host := r.Host
 			if host == "" {

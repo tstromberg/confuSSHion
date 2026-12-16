@@ -196,6 +196,9 @@ func TestWindowsNT351Flavor(t *testing.T) {
 	if resp.Status != http.StatusOK || resp.Header.Get("Server") != "Microsoft-IIS/1.0" || resp.Header.Get("Accept-Ranges") != "" {
 		t.Errorf("GET / => status=%d headers=%v", resp.Status, resp.Header)
 	}
+	if lm := resp.Header.Get("Last-Modified"); !strings.Contains(lm, "1996") {
+		t.Errorf("IIS 1.0 Last-Modified = %q, want 1996 period-authentic timestamp", lm)
+	}
 	// IIS 1.0 predated ASP; /default.asp must return 404, while /scripts/*.bat and .idc work.
 	if asp := sites[0].App.Respond(httptest.NewRequest(http.MethodGet, "http://nt351-srv01/default.asp", http.NoBody), nil, nil); asp.Status != http.StatusNotFound {
 		t.Errorf("IIS 1.0 /default.asp => %d, want 404", asp.Status)

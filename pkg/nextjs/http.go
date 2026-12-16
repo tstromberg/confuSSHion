@@ -51,10 +51,17 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 		}
 		return a.page(http.StatusOK, "text/html; charset=utf-8", a.html(p))
 	case get && p == "/register":
+		var resp webapp.Response
 		if r.Header.Get("Rsc") == "1" {
-			return a.page(http.StatusOK, "text/x-component", a.flight(p))
+			resp = a.page(http.StatusOK, "text/x-component", a.registerFlight())
+		} else {
+			resp = a.page(http.StatusOK, "text/html; charset=utf-8", a.registerHTML())
 		}
-		return a.page(http.StatusOK, "text/html; charset=utf-8", a.registerHTML())
+		resp.Header["Cache-Control"] = []string{noStore}
+		delete(resp.Header, "x-nextjs-cache")
+		delete(resp.Header, "x-nextjs-prerender")
+		delete(resp.Header, "ETag")
+		return resp
 	case r.Method == http.MethodPost && p == "/register":
 		return a.dokployAuth(r, p, body, run)
 	case p == "/api/auth" || strings.HasPrefix(p, "/api/auth/"):
