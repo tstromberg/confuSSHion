@@ -288,15 +288,15 @@ func TestOpenWrtMOTDAndDynamicUser(t *testing.T) {
 	sh.Stdout = &outBuf
 	sh.Stderr = &errBuf
 
-	if code, stdout, stderr := run(t, sh, &outBuf, &errBuf, "ps"); code != 0 || stderr != "" ||
-		!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "-ash") {
-		t.Errorf("ps => code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	if code, stdout, stderr := run(t, sh, &outBuf, &errBuf, "ps; true"); code != 0 || stderr != "" ||
+		!strings.Contains(stdout, "claude") || !strings.Contains(stdout, "ash -c ps; true") {
+		t.Errorf("non-interactive ps => code=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
 	code, stdout, stderr := run(t, sh, &outBuf, &errBuf, "top")
 	if code != 0 || stderr != "" {
 		t.Fatalf("top => code=%d stderr=%q", code, stderr)
 	}
-	var sawProcdPPID0, sawAshPPID912, sawTopPPID1200 bool
+	var sawProcdPPID0, sawDropbearChild, sawTopPPID1199 bool
 	for line := range strings.Lines(stdout) {
 		fields := strings.Fields(line)
 		if len(fields) < 9 {
@@ -305,16 +305,16 @@ func TestOpenWrtMOTDAndDynamicUser(t *testing.T) {
 		if fields[0] == "1" && fields[1] == "0" && fields[8] == "/sbin/procd" {
 			sawProcdPPID0 = true
 		}
-		if fields[0] == "1200" && fields[1] == "912" && fields[2] == "claude" && fields[8] == "-ash" {
-			sawAshPPID912 = true
+		if fields[0] == "1199" && fields[1] == "912" && fields[2] == "root" && fields[8] == "/usr/sbin/dropbear" {
+			sawDropbearChild = true
 		}
-		if fields[1] == "1200" && fields[2] == "claude" && fields[8] == "top" {
-			sawTopPPID1200 = true
+		if fields[1] == "1199" && fields[2] == "claude" && fields[8] == "top" {
+			sawTopPPID1199 = true
 		}
 	}
-	if !sawProcdPPID0 || !sawAshPPID912 || !sawTopPPID1200 {
-		t.Errorf("top missing real PPIDs (procd=%v, ash=%v, top=%v):\n%s",
-			sawProcdPPID0, sawAshPPID912, sawTopPPID1200, stdout)
+	if !sawProcdPPID0 || !sawDropbearChild || !sawTopPPID1199 {
+		t.Errorf("top missing real PPIDs (procd=%v, dropbearChild=%v, top=%v):\n%s",
+			sawProcdPPID0, sawDropbearChild, sawTopPPID1199, stdout)
 	}
 
 	if code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "id"); code != 0 || stderr != "" ||

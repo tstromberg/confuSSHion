@@ -198,8 +198,8 @@ func TestHiSiliconDVRPersona(t *testing.T) {
 	if code := sh.RunCommand(t.Context(), "free -m"); code != 1 {
 		t.Errorf("free -m => code=%d, want 1", code)
 	}
-	if got := errBuf.String(); !strings.Contains(got, "unrecognized option: m") || !strings.Contains(got, "Usage: free") {
-		t.Errorf("free -m stderr = %q, want BusyBox 1.20.2 usage error", got)
+	if got := errBuf.String(); !strings.Contains(got, "BusyBox v1.20.2") || !strings.Contains(got, "Usage: free") || strings.Contains(got, "unrecognized option") {
+		t.Errorf("free -m stderr = %q, want BusyBox 1.20.2 usage error without unrecognized option line", got)
 	}
 }
 
@@ -281,13 +281,16 @@ func TestSessionAudit8f0e311d96b6(t *testing.T) {
 		t.Errorf("cmd 6 => code=%d out=%q err=%q", code, out, errOut)
 	}
 
-	// 4. Piped passwd with missing bash stage updates password and reports bash not found.
+	// 4. Piped passwd with missing bash stage refuses to rewrite read-only /etc/passwd and reports bash not found.
 	code, out, errOut = run(`echo -e "123\nJ4kofLTh8NC4\nJ4kofLTh8NC4"|passwd|bash`)
-	if code != 127 || out != "" || errOut != "sh: bash: not found\n" {
+	if code != 127 || out != "" ||
+		!strings.Contains(errOut, "passwd: can't create '/etc/passwd+': Read-only file system\n") ||
+		!strings.Contains(errOut, "passwd: can't update password file /etc/passwd\n") ||
+		!strings.Contains(errOut, "sh: bash: not found\n") {
 		t.Errorf("cmd 4 => code=%d out=%q err=%q", code, out, errOut)
 	}
-	if changedUser != "update" || changedPass != "J4kofLTh8NC4" {
-		t.Errorf("cmd 4 password hook = (%q, %q), want (update, J4kofLTh8NC4)", changedUser, changedPass)
+	if changedUser != "" || changedPass != "" {
+		t.Errorf("cmd 4 password hook = (%q, %q), want unchanged on read-only squashfs root", changedUser, changedPass)
 	}
 
 	// 5. echo without -e sends literal \n -> BusyBox passwd prompts without trailing space and rejects.
@@ -356,14 +359,19 @@ func TestSessionAudit8f0e311d96b6(t *testing.T) {
 		}
 	}
 
-	// 13. top displays all 10 processes matching 1/10 1201, with SSH shell PPID=224 (dropbear) and non-zero Sofia CPU%.
+	// 13. top displays all 26 processes (kernel threads + daemons + forked dropbear + exec-replaced top)
+	// matching 1/26 1201, sorted by %CPU descending (Sofia first), with no bogus -sh row.
 	code, out, errOut = run(`top`)
+	sofiaIdx := strings.Index(out, "16% /usr/bin/Sofia\n")
+	initIdx := strings.Index(out, " 0% init\n")
 	if code != 0 || errOut != "" ||
 		!strings.Contains(out, "Load average: ") ||
-		!strings.Contains(out, " 1/10 1201\n") ||
-		!strings.Contains(out, "16% /usr/bin/Sofia\n") ||
-		!strings.Contains(out, "1200   224 update") ||
-		!strings.Contains(out, "1201  1200 update   R") {
+		!strings.Contains(out, " 1/26 1201\n") ||
+		sofiaIdx < 0 || initIdx < 0 || sofiaIdx > initIdx ||
+		!strings.Contains(out, "    2     0 root     SW       0   0%   0% [kthreadd]\n") ||
+		!strings.Contains(out, " 1199   224 root     S     1480   2%   0% /usr/sbin/dropbear -p 22\n") ||
+		!strings.Contains(out, " 1201  1199 update   R     1380   2%   0% top\n") ||
+		strings.Contains(out, "-sh") {
 		t.Errorf("cmd 13 (top) => code=%d err=%q out:\n%s", code, errOut, out)
 	}
 
@@ -401,6 +409,9 @@ func TestReadOnlyRoot(t *testing.T) {
 		{"echo a > /tmp/.f && cat /tmp/.f", "a\n", 0},
 		{"echo a > /mnt/mtd/.f && cat /mnt/mtd/.f", "a\n", 0},
 		{"chmod 777 /etc/passwd", "chmod: /etc/passwd: Read-only file system\n", 1},
+		{"[ -w /etc/passwd ]", "", 1},
+		{"[ -w /dev/null ]", "", 0},
+		{"[ -w /tmp ]", "", 0},
 	} {
 		sh := shell.New(fsys, 100, "/root", e.InitialEnv("root"))
 		sh.Cmds = e.Commands()
@@ -415,5 +426,113 @@ func TestReadOnlyRoot(t *testing.T) {
 	sys := &vfs.FS{Base: e.Base, Over: fsys.Over, User: "root", Group: "root", System: true}
 	if err := sys.WriteFile("/etc/passwd", []byte("root:x:0:0::/root:/bin/sh\n"), 0o644, true); err != nil {
 		t.Errorf("system write to /etc/passwd: %v", err)
+	}
+}
+
+// TestSessionAudit4cd3c85a37fc verifies the fixes from auditing
+// bots.atomdrift.org/s/4cd3c85a37fc-3ea7.json (user "azureuser"):
+//   - BusyBox top/ps truncate 9-char usernames to 8 columns ("azureuse")
+//   - top sorts by %CPU descending, includes Linux 3.0.8 kernel threads
+//     matching /proc/loadavg (1/26), forks a per-connection dropbear child,
+//     and avoids showing "-sh" on non-interactive SSH exec
+//   - BusyBox 1.20.2 free -m prints Usage without "unrecognized option: m"
+//   - passwd refuses to rewrite read-only /etc/passwd on squashfs root
+func TestSessionAudit4cd3c85a37fc(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New(): %v", err)
+	}
+	ov := vfs.NewOverlay(nil)
+	var changed bool
+	ov.SetOnPasswordChange(func(string, string) { changed = true })
+	ov.SetPasswordCheck(func(user, pw string) (bool, bool) {
+		return user == "azureuser" && pw == "password", true
+	})
+	rootFS := &vfs.FS{Base: e.Base, Over: ov, User: "root", Group: "root", System: true}
+	rawPasswd, err := rootFS.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Fatalf("read /etc/passwd: %v", err)
+	}
+	if err := rootFS.WriteFile("/etc/passwd", append(rawPasswd, []byte("azureuser:$1$9kLmN2pQ$r4S8tU2vW6xY0zA3bC7dE1:1500:1500:azureuser:/tmp:/bin/sh\n")...), 0o644, false); err != nil {
+		t.Fatalf("write /etc/passwd: %v", err)
+	}
+
+	fsys := &vfs.FS{Base: e.Base, Over: ov, User: "azureuser", Group: "azureuser"}
+	run := func(cmd string) (int, string, string) {
+		t.Helper()
+		initEnv := e.InitialEnv("azureuser")
+		initEnv["SSH_CLIENT"] = "59.36.254.224 54321 22"
+		var out, errBuf bytes.Buffer
+		sh := shell.New(fsys, 4096, "/tmp", initEnv)
+		sh.Cmds = e.Commands()
+		sh.BusyBox = e.BusyBoxVersion()
+		sh.Stdout = &out
+		sh.Stderr = &errBuf
+		return sh.RunCommand(t.Context(), cmd), out.String(), errBuf.String()
+	}
+
+	// Event 4: read-only rootfs stops passwd before changing the password.
+	code, _, errOut := run(`echo -e "password\niK9Hypo4Qzei\niK9Hypo4Qzei"|passwd|bash`)
+	if code != 127 || changed ||
+		!strings.Contains(errOut, "passwd: can't create '/etc/passwd+': Read-only file system\n") ||
+		!strings.Contains(errOut, "sh: bash: not found\n") {
+		t.Errorf("event 4 => code=%d changed=%v err=%q", code, changed, errOut)
+	}
+
+	// Event 5: echo without -e still fails at Old password check.
+	code, out, errOut := run(`echo "password\niK9Hypo4Qzei\niK9Hypo4Qzei\n"|passwd`)
+	if code != 1 || out != "Changing password for azureuser\nOld password:\nIncorrect password\n" ||
+		errOut != "passwd: password for azureuser is unchanged\n" {
+		t.Errorf("event 5 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Event 7: BusyBox 1.20.2 free -m prints usage directly without "unrecognized option".
+	code, out, errOut = run(`free -m | grep Mem | awk '{print $2 ,$3, $4, $5, $6, $7}'`)
+	if code != 0 || out != "" || strings.Contains(errOut, "unrecognized option") ||
+		!strings.Contains(errOut, "BusyBox v1.20.2 (2018-04-12 10:15:32 CST) multi-call binary.\n\nUsage: free\n") {
+		t.Errorf("event 7 => code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// Event 13: top aligns 8-char username "azureuse", sorts %CPU desc, shows forked dropbear,
+	// omits "-sh" on simple exec, and agrees with /proc/loadavg task count (1/26).
+	code, out, errOut = run(`top`)
+	if code != 0 || errOut != "" {
+		t.Fatalf("event 13 top => code=%d err=%q", code, errOut)
+	}
+	if strings.Contains(out, "azureuser") {
+		t.Errorf("top must truncate 9-char username to 8 chars:\n%s", out)
+	}
+	if !strings.Contains(out, " 4095   224 root     S     1480   2%   0% /usr/sbin/dropbear -p 22\n") ||
+		!strings.Contains(out, " 4097  4095 azureuse R     1380   2%   0% top\n") ||
+		!strings.Contains(out, " 1/26 4097\n") ||
+		strings.Contains(out, "-sh") {
+		t.Errorf("event 13 top process tree / alignment mismatch:\n%s", out)
+	}
+	if strings.Index(out, "/usr/bin/Sofia") > strings.Index(out, "/usr/sbin/dvrHelper") ||
+		strings.Index(out, "/usr/sbin/dvrHelper") > strings.Index(out, " init\n") {
+		t.Errorf("event 13 top not sorted by %%CPU descending:\n%s", out)
+	}
+
+	// Compound non-interactive exec keeps the shell as "sh -c ..." rather than "-sh".
+	code, out, errOut = run(`true; ps`)
+	if code != 0 || errOut != "" ||
+		!strings.Contains(out, " 4096 azureuse  1412 S    sh -c true; ps\n") ||
+		strings.Contains(out, "-sh") {
+		t.Errorf("compound exec ps => code=%d err=%q out:\n%s", code, errOut, out)
+	}
+
+	// Interactive TTY session shows "-sh" under the forked dropbear child.
+	initEnv := e.InitialEnv("azureuser")
+	initEnv["SSH_CLIENT"] = "59.36.254.224 54321 22"
+	var ttyOut, ttyErr bytes.Buffer
+	ttySh := shell.New(fsys, 4096, "/tmp", initEnv)
+	ttySh.TTY = nopTTY{}
+	ttySh.Cmds = e.Commands()
+	ttySh.Stdout = &ttyOut
+	ttySh.Stderr = &ttyErr
+	ttySh.Run(t.Context(), "top -bn1")
+	if ttySh.Status != 0 || ttyErr.Len() != 0 ||
+		!strings.Contains(ttyOut.String(), " 4096  4095 azureuse S     1412   2%   0% -sh\n") {
+		t.Errorf("interactive top => code=%d err=%q out:\n%s", ttySh.Status, ttyErr.String(), ttyOut.String())
 	}
 }

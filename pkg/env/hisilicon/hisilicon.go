@@ -316,8 +316,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/proc/sys/kernel/osrelease", kernelRelease+"\n", 0o444, bootNow)
 	putFile("/proc/uptime", "3229200.00 2551068.00\n", 0o444, bootNow)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 0.79)
-	putFile("/proc/loadavg", "0.34 0.28 0.22 1/54 318\n", 0o444, bootNow)
-	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.34, 0.28, 0.22}, e.BootTime, 1, 54, 318)
+	putFile("/proc/loadavg", "0.34 0.28 0.22 1/26 318\n", 0o444, bootNow)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.34, 0.28, 0.22}, e.BootTime, 1, 26, 318)
 	putFile("/proc/mounts",
 		"rootfs / rootfs rw 0 0\n"+
 			"/dev/root / squashfs ro,relatime 0 0\n"+
@@ -521,6 +521,22 @@ func (e *Env) busyboxConfig() *busybox.Config {
 		Applets: applets,
 		Processes: []busybox.Process{
 			{PID: 1, PPID: 0, User: "root", VSZ: 1280, Stat: "S", Cmd: "init", Args: "init"},
+			{PID: 2, PPID: 0, User: "root", VSZ: 0, Stat: "SW", Cmd: "kthreadd", Args: "[kthreadd]"},
+			{PID: 3, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "ksoftirqd/0", Args: "[ksoftirqd/0]"},
+			{PID: 4, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "kworker/0:0", Args: "[kworker/0:0]"},
+			{PID: 5, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "kworker/u:0", Args: "[kworker/u:0]"},
+			{PID: 6, PPID: 2, User: "root", VSZ: 0, Stat: "SW<", Cmd: "khelper", Args: "[khelper]"},
+			{PID: 7, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "sync_supers", Args: "[sync_supers]"},
+			{PID: 8, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "bdi-default", Args: "[bdi-default]"},
+			{PID: 9, PPID: 2, User: "root", VSZ: 0, Stat: "SW<", Cmd: "kblockd", Args: "[kblockd]"},
+			{PID: 10, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "khubd", Args: "[khubd]"},
+			{PID: 11, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "kswapd0", Args: "[kswapd0]"},
+			{PID: 12, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "fsnotify_mark", Args: "[fsnotify_mark]"},
+			{PID: 13, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "scsi_eh_0", Args: "[scsi_eh_0]"},
+			{PID: 14, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "mtdblock2", Args: "[mtdblock2]"},
+			{PID: 15, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "mtdblock5", Args: "[mtdblock5]"},
+			{PID: 16, PPID: 2, User: "root", VSZ: 0, Stat: "SWN", Cmd: "jffs2_gcd_mtd5", Args: "[jffs2_gcd_mtd5]"},
+			{PID: 17, PPID: 2, User: "root", VSZ: 0, Stat: "SW", Cmd: "kjournald", Args: "[kjournald]"},
 			{PID: 112, PPID: 1, User: "root", VSZ: 1244, Stat: "S", CPU: 1, Cmd: "syslogd", Args: "/sbin/syslogd -n"},
 			{PID: 164, PPID: 1, User: "root", VSZ: 1120, Stat: "S", Cmd: "watchdog", Args: "/usr/sbin/watchdog"},
 			{PID: 218, PPID: 1, User: "root", VSZ: 1260, Stat: "S", Cmd: "telnetd", Args: "/sbin/telnetd -l /bin/login"},

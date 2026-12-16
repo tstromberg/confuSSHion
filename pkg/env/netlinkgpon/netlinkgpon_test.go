@@ -245,13 +245,15 @@ func TestSessionAudit8faaa3ce32e1(t *testing.T) {
 		}
 	}
 
-	// 13. top must display all 8 processes including the running top (STAT R) matching 1/8 1201.
+	// 13. top must display all 8 processes (6 daemons + forked dropbear + exec-replaced top)
+	// with 8-char truncated USER column ("marketin") matching 1/8 1201.
 	code, out, errOut = run(`top`)
 	if code != 0 || errOut != "" ||
 		!strings.Contains(out, "Load average: ") ||
 		!strings.Contains(out, " 1/8 1201\n") ||
-		!strings.Contains(out, "1200   248 marketing") ||
-		!strings.Contains(out, "1201  1200 marketing R") {
+		!strings.Contains(out, " 1199   248 root     S     1520   2%   0% /usr/sbin/dropbear -p 22\n") ||
+		!strings.Contains(out, " 1201  1199 marketin R     1380   2%   0% top\n") ||
+		strings.Contains(out, "-sh") {
 		t.Errorf("cmd 13 (top) => code=%d err=%q out:\n%s", code, errOut, out)
 	}
 

@@ -41,7 +41,7 @@ func TestCommands(t *testing.T) {
 		{"cat /etc/os-release", "ID=wolfi\nNAME=\"Wolfi\"\nPRETTY_NAME=\"Wolfi\"\nVERSION_ID=\"20230201\"\n"},
 		{"id", "uid=0(root) gid=0(root) groups=0(root),1(bin),2(daemon),3(sys),4(adm),6(disk),10(wheel)"},
 		{"ps", "PID   USER     TIME  COMMAND\n    1 root      0:00 sshd: /usr/bin/sshd -D -e [listener] 0 of 10-100 startups\n"},
-		{"ps", "  500 root      0:00 -ash\n"},
+		{"ps; true", "  500 root      0:00 ash -c ps; true\n"},
 		{"top -bn1", "  PID  PPID USER     STAT   VSZ %VSZ CPU %CPU COMMAND\n"},
 		{"uptime", " up 9 days,  7:00,  0 users,  load average: "},
 		{"busybox", "BusyBox v1.38.0 (2026-11-23 14:24:12 UTC) multi-call binary.\n"},

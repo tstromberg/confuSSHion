@@ -393,6 +393,8 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 	ttyOnly := map[string]bool{"solaris11": true, "irix": true, "unixware": true, "haiku": true, "unicos": true, "zos": true}
 	// RACF asks every caller, even a superuser, for the current password.
 	asksOld := map[string]bool{"zos": true}
+	// Squashfs firmware personas mount / read-only, so passwd cannot rewrite /etc/passwd.
+	readOnlyRoot := map[string]bool{"hisilicon-dvr": true, "hisilicon": true}
 	nonUnix := map[string]bool{
 		"windows11":           true,
 		"windows-xp":          true,
@@ -451,6 +453,15 @@ func TestAllUnixPersonasHavePasswd(t *testing.T) {
 			cmd = `echo NewPass99 | passwd --stdin`
 		} else if user != "root" {
 			cmd = `printf 'OldPass1\nNewPass99\nNewPass99\n' | passwd`
+		}
+		if readOnlyRoot[dist] {
+			if rc := sh.RunCommand(t.Context(), cmd); rc != 1 || !strings.Contains(errBuf.String(), "Read-only file system") {
+				t.Fatalf("%s: %s => exit=%d stdout=%q stderr=%q, want exit 1 + Read-only file system", dist, cmd, rc, outBuf.String(), errBuf.String())
+			}
+			if changedUser != "" || changedPass != "" {
+				t.Errorf("%s: read-only rootfs must not update password hook, got (%q, %q)", dist, changedUser, changedPass)
+			}
+			return
 		}
 		if ttyOnly[dist] {
 			// These read passwords from /dev/tty alone, so they are typed.

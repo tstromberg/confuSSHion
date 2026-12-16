@@ -62,3 +62,30 @@ func TestProvisionServiceAccount(t *testing.T) {
 		t.Errorf("passwd =\n%s", got)
 	}
 }
+
+func TestProvisionUnixAccountInlineMD5Hash(t *testing.T) {
+	text := func(s string) *vfs.Node {
+		return &vfs.Node{Mode: 0o644, Owner: "root", Group: "root", Data: []byte(s), Size: int64(len(s))}
+	}
+	dir := &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}
+	base, err := vfs.NewBase(map[string]*vfs.Node{
+		"/": dir, "/etc": dir, "/tmp": dir,
+		"/etc/passwd": text("root:$1$hi3520d$k8N2pQ9xR4mV7wZ1bC5fT0:0:0:root:/root:/bin/sh\n"),
+		"/etc/group":  text("root:x:0:root\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root", System: true}
+	usr, home := provisionUnixAccount(root, env.User{Name: "azureuser", Shell: "/bin/sh"}, "azureuser")
+	if home != "/tmp" || usr.Home != "/tmp" {
+		t.Fatalf("home = (%q, %q), want /tmp", home, usr.Home)
+	}
+	raw, err := root.ReadFile("/etc/passwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\nazureuser:$1$") || strings.Contains(string(raw), "\nazureuser:x:") {
+		t.Errorf("expected inline $1$ MD5 hash in /etc/passwd when no /etc/shadow exists:\n%s", raw)
+	}
+}

@@ -484,17 +484,39 @@ func (f *FS) InBase(p string) bool {
 	return err == nil && f.Base.nodes[rp] != nil
 }
 
+// ReadOnly reports whether p lies on a read-only filesystem mount (such as a
+// squashfs root), following symlinks when p exists or resolving its parent
+// directory otherwise.
+func (f *FS) ReadOnly(p string) bool {
+	if f == nil || f.Over == nil {
+		return false
+	}
+	f.Over.mu.RLock()
+	defer f.Over.mu.RUnlock()
+	if rp, _, err := f.walk(p, true); err == nil {
+		return f.readOnly(rp)
+	}
+	parent, _, err := f.walk(path.Dir(p), true)
+	if err != nil {
+		return false
+	}
+	return f.readOnly(path.Join(parent, path.Base(p)))
+}
+
 // Access reports an error unless the user holds the permission want (4 read,
 // 2 write, 1 execute or search) on p.
 func (f *FS) Access(p string, want fs.FileMode) error {
 	f.Over.mu.RLock()
 	defer f.Over.mu.RUnlock()
-	_, n, err := f.walk(p, true)
+	rp, n, err := f.walk(p, true)
 	if err != nil {
 		return err
 	}
 	if !f.can(n, want) {
 		return ErrPerm
+	}
+	if want&2 != 0 && n.Mode&fs.ModeDevice == 0 && f.readOnly(rp) {
+		return ErrReadOnly
 	}
 	return nil
 }

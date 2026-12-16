@@ -453,14 +453,15 @@ func inspectRootPasswd(passwdText string) (pwField, shell string) {
 		if len(f) < 7 || f[0] != "root" {
 			continue
 		}
-		switch f[1] {
-		case "x", "*", "!":
+		switch {
+		case f[1] == "x" || f[1] == "*" || f[1] == "!":
 			pwField = f[1]
-		default:
-			if len(f[1]) == 13 {
-				// ULTRIX / legacy DES crypt placeholder directly in /etc/passwd.
-				pwField = "Qp8sT4uW2yA6c" //nolint:gosec // synthetic placeholder DES crypt hash for honeypot VFS
-			}
+		case strings.HasPrefix(f[1], "$1$"):
+			// Embedded Linux (e.g. BusyBox / uClibc) MD5 crypt hash directly in /etc/passwd.
+			pwField = "$1$9kLmN2pQ$r4S8tU2vW6xY0zA3bC7dE1" //nolint:gosec // synthetic placeholder MD5 crypt hash for honeypot VFS
+		case len(f[1]) == 13:
+			// ULTRIX / legacy DES crypt placeholder directly in /etc/passwd.
+			pwField = "Qp8sT4uW2yA6c" //nolint:gosec // synthetic placeholder DES crypt hash for honeypot VFS
 		}
 		if f[6] != "" {
 			shell = f[6]

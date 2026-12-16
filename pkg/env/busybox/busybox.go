@@ -430,8 +430,8 @@ func Free(cfg *Config) shell.Command {
 				continue
 			}
 			if cfg.StrictFree {
-				p.Errorf("free: unrecognized option: %c\nBusyBox v%s (%s) multi-call binary.\n\nUsage: free",
-					arg[1], cfg.Version, cfg.BuildDate)
+				p.Errorf("BusyBox v%s (%s) multi-call binary.\n\nUsage: free",
+					cfg.Version, cfg.BuildDate)
 				return 1
 			}
 			switch arg[1] {
@@ -469,7 +469,7 @@ func Free(cfg *Config) shell.Command {
 }
 
 func procRows(cfg *Config, p *shell.Proc) []Process {
-	rows := make([]Process, 0, len(cfg.Processes)+4)
+	rows := make([]Process, 0, len(cfg.Processes)+5)
 	rows = append(rows, cfg.Processes...)
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, Process{
@@ -484,11 +484,38 @@ func procRows(cfg *Config, p *shell.Proc) []Process {
 	if cfg.SSHPID != 0 && (p.Env["SSH_CLIENT"] != "" || p.Env["SSH_CONNECTION"] != "") {
 		shPPID = cfg.SSHPID
 	}
-	rows = append(rows,
-		Process{PID: p.Sh.PID, PPID: shPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: "-" + shName},
-		Process{PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, VSZ: 1380, Stat: "R", Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " ")},
+	// Dropbear forks a per-connection child from the listening daemon to host
+	// each SSH session rather than spawning shells directly under the listener.
+	if p.Sh.PID-1 > shPPID {
+		for _, r := range cfg.Processes {
+			if r.PID == shPPID && r.Cmd == "dropbear" {
+				sessPID := p.Sh.PID - 1
+				rows = append(rows, Process{
+					PID: sessPID, PPID: shPPID, User: "root", VSZ: r.VSZ, Stat: "S", Cmd: "dropbear", Args: r.Args,
+				})
+				shPPID = sessPID
+				break
+			}
+		}
+	}
+	cmdRow := Process{
+		PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, VSZ: 1380, Stat: "R",
+		Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
+	}
+	if p.ExecReplaced() {
+		cmdRow.PPID = shPPID
+		return append(rows, cmdRow)
+	}
+	shArgs := "-" + shName
+	if p.Sh.TTY == nil {
+		if raw := p.CommandString(); raw != "" {
+			shArgs = shName + " -c " + raw
+		}
+	}
+	return append(rows,
+		Process{PID: p.Sh.PID, PPID: shPPID, User: p.Sh.FS.User, VSZ: 1412, Stat: "S", Cmd: shName, Args: shArgs},
+		cmdRow,
 	)
-	return rows
 }
 
 // Ps returns BusyBox ps(1).
@@ -503,7 +530,7 @@ func Ps(cfg *Config) shell.Command {
 		}
 		p.Printf("  PID USER       VSZ STAT COMMAND\n")
 		for _, r := range procRows(cfg, p) {
-			p.Printf("%5d %-8s %5d %-4s %s\n", r.PID, r.User, r.VSZ, r.Stat, r.Args)
+			p.Printf("%5d %-8.8s %5d %-4s %s\n", r.PID, r.User, r.VSZ, r.Stat, r.Args)
 		}
 		return 0
 	}
@@ -554,29 +581,47 @@ func renderBusyBoxTopFrame(cfg *Config, p *shell.Proc, st unixcmd.MonitorState) 
 	} else {
 		sb.WriteString("  PID  PPID USER     STAT   VSZ %VSZ %CPU COMMAND\n")
 	}
-	display := rows
+	display := slices.Clone(rows)
 	if !cfg.TopAllProcs && len(cfg.Processes) > 0 {
-		display = cfg.Processes
+		display = slices.Clone(cfg.Processes)
 	}
+	slices.SortStableFunc(display, func(a, b Process) int {
+		var c int
+		switch st.Sort {
+		case unixcmd.SortMem:
+			c = cmp.Compare(b.VSZ, a.VSZ)
+		case unixcmd.SortPID:
+			c = cmp.Compare(b.PID, a.PID)
+		default:
+			c = cmp.Compare(b.CPU, a.CPU)
+		}
+		if st.Reverse {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+		return cmp.Compare(a.PID, b.PID)
+	})
 	for _, r := range display {
 		if cfg.TopDecimals { // procps/top.c: "%5u %5u %-8.8s %s  %.5s" FMT " %3d" FMT
 			tenths := 0
-			if m.TotalKB > 0 {
+			if r.VSZ > 0 && m.TotalKB > 0 {
 				tenths = (r.VSZ*1000 + m.TotalKB/2) / m.TotalKB
 			}
 			fmt.Fprintf(&sb, "%5d %5d %-8.8s %-3s  %s %3d.%d   0 %3d.0 %s\n",
 				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), tenths/10, tenths%10, r.CPU, r.Args)
 			continue
 		}
-		memPct := 1
-		if m.TotalKB > 0 {
+		memPct := 0
+		if r.VSZ > 0 && m.TotalKB > 0 {
 			memPct = max((r.VSZ*100+m.TotalKB/2)/m.TotalKB, 1)
 		}
 		if cfg.TopShowCPUColumn {
-			fmt.Fprintf(&sb, "%5d %5d %-8s %-4s %s %3d%%   0 %3d%% %s\n",
+			fmt.Fprintf(&sb, "%5d %5d %-8.8s %-4s %s %3d%%   0 %3d%% %s\n",
 				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
 		} else {
-			fmt.Fprintf(&sb, "%5d %5d %-8s %-4s %s %3d%% %3d%% %s\n",
+			fmt.Fprintf(&sb, "%5d %5d %-8.8s %-4s %s %3d%% %3d%% %s\n",
 				r.PID, r.PPID, r.User, r.Stat, topVSZ(r.VSZ), memPct, r.CPU, r.Args)
 		}
 	}
@@ -743,6 +788,15 @@ func Passwd(cfg *Config) shell.Command {
 		if again != pw {
 			p.Printf("Passwords don't match\n")
 			return unchanged()
+		}
+		pwFile := "/etc/passwd"
+		if _, err := p.Sh.FS.Stat("/etc/shadow"); err == nil {
+			pwFile = "/etc/shadow"
+		}
+		if p.Sh.FS.ReadOnly(pwFile) {
+			p.Errorf("passwd: can't create '%s+': Read-only file system", pwFile)
+			p.Errorf("passwd: can't update password file %s", pwFile)
+			return 1
 		}
 		p.Sh.FS.NotifyPasswordChange(target, pw)
 		if modern {
