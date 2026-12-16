@@ -92,6 +92,7 @@ class RolloutTests(unittest.TestCase):
         hosts_with_repo=("bilbo", "scan-lax", "scan-mci", "scan-dfw"),
         use_make=False,
         make_target="rollout",
+        controller_beamline_token=None,
         **extra_env,
     ):
         with tempfile.TemporaryDirectory(prefix="confusshion-rollout-test-") as tmp:
@@ -112,11 +113,26 @@ class RolloutTests(unittest.TestCase):
             for host in hosts_with_repo:
                 (root / "hosts" / host / "confuSSHion").mkdir(parents=True)
 
+            controller_home = root / "controller-home"
+            controller_home.mkdir()
+            if controller_beamline_token is not None:
+                tok_dir = controller_home / ".tok"
+                tok_dir.mkdir(mode=0o700)
+                tok_file = tok_dir / "beamline-con"
+                tok_file.write_text(controller_beamline_token)
+                tok_file.chmod(0o600)
+
             nodes_file = root / "confusion-nodes.txt"
             nodes_file.write_text(nodes_text)
 
+            base_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("ATOMDRIFT_TOKEN", "BEAMLINE_TOKEN_FILE")
+            }
             env = {
-                **os.environ,
+                **base_env,
+                "HOME": str(controller_home),
                 "ORIG_PATH": os.environ["PATH"],
                 "PATH": str(bin_dir) + ":" + os.environ["PATH"],
                 "ROLLOUT_TEST_ROOT": str(root),
@@ -145,6 +161,14 @@ class RolloutTests(unittest.TestCase):
                 if (root / "order.log").exists()
                 else []
             )
+            self.last_tokens = {}
+            for host in hosts_with_repo:
+                tf = root / "hosts" / host / ".tok" / "beamline-con"
+                if tf.exists():
+                    self.last_tokens[host] = (
+                        tf.read_text(),
+                        tf.stat().st_mode & 0o777,
+                    )
             return result, calls, git_calls, order
 
     def test_master_first_freebsd_gmake_and_linux_honeypots(self):
@@ -310,6 +334,47 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(set(calls), {"bilbo"})
         self.assertEqual(calls["bilbo"][0]["args"], ["deploy-master"])
         self.assertIn("pull --ff-only", git_calls["bilbo"])
+
+    def test_rollout_syncs_beamline_token_to_honeypots_only(self):
+        res, calls, _, _ = self.exercise(
+            use_make=True,
+            controller_beamline_token="# beamline\nbeam-secret-tok==\n",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-mci", "scan-dfw"})
+        self.assertNotIn("bilbo", self.last_tokens)
+        self.assertNotIn("beam-secret-tok==", res.stdout + res.stderr)
+        for hp in ("scan-lax", "scan-mci", "scan-dfw"):
+            self.assertEqual(self.last_tokens[hp], ("beam-secret-tok==\n", 0o600))
+
+    def test_rollout_env_atomdrift_token_overrides_file(self):
+        res, _, _, _ = self.exercise(
+            use_make=True,
+            controller_beamline_token="from-file\n",
+            ATOMDRIFT_TOKEN="from-env-secret",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("bilbo", self.last_tokens)
+        self.assertNotIn("from-env-secret", res.stdout + res.stderr)
+        for hp in ("scan-lax", "scan-mci", "scan-dfw"):
+            self.assertEqual(self.last_tokens[hp], ("from-env-secret\n", 0o600))
+
+    def test_rollout_dry_run_mentions_beamline_without_leaking_secret(self):
+        res, calls, _, _ = self.exercise(
+            use_make=True,
+            DRY_RUN="1",
+            controller_beamline_token="super-secret-beamline\n",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(calls, {})
+        self.assertIn("beamline:", res.stdout)
+        self.assertNotIn("super-secret-beamline", res.stdout + res.stderr)
+
+    def test_rollout_without_beamline_token_leaves_honeypots_untouched(self):
+        res, calls, _, _ = self.exercise(use_make=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-mci", "scan-dfw"})
+        self.assertEqual(self.last_tokens, {})
 
 
 if __name__ == "__main__":

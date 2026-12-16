@@ -35,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 503})
 	for name, fn := range portable {

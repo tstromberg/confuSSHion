@@ -218,13 +218,31 @@ func wgetOne(ctx context.Context, proc *shell.Proc, cfg TransferConfig, opts wge
 		proc.Errorf("Resolving %s...", parsed.Hostname())
 	}
 	if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
+		proc.Sh.FS.RecordTransfer(vfs.Transfer{
+			Tool:   "wget",
+			Target: fullURL,
+			Status: "outbound disabled",
+		})
 		return wgetConnectError(proc, cfg, opts.quiet, parsed, "Connection timed out")
 	}
 	start := time.Now()
 	resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+		proc.Sh.FS.RecordTransfer(vfs.Transfer{
+			Tool:     "wget",
+			Target:   fullURL,
+			Duration: time.Since(start),
+			Status:   transferErrorStatus(err),
+		})
 		return wgetConnectError(proc, cfg, opts.quiet, parsed, "Connection refused")
 	}
+	proc.Sh.FS.RecordTransfer(vfs.Transfer{
+		Tool:     "wget",
+		Target:   fullURL,
+		Received: int64(len(resp.Body)),
+		Duration: time.Since(start),
+		Status:   resp.Status,
+	})
 	paceTransfer(ctx, len(resp.Body), time.Since(start))
 	if !opts.quiet {
 		if cfg.BusyBoxWget {
@@ -437,6 +455,11 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			continue
 		}
 		if cfg.Fetcher == nil && !cfg.IsLocal(parsed.Hostname()) {
+			proc.Sh.FS.RecordTransfer(vfs.Transfer{
+				Tool:   "curl",
+				Target: fullURL,
+				Status: "outbound disabled",
+			})
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection timed out", parsed.Hostname())
 			}
@@ -446,12 +469,25 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 		start := time.Now()
 		resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+			proc.Sh.FS.RecordTransfer(vfs.Transfer{
+				Tool:     "curl",
+				Target:   fullURL,
+				Duration: time.Since(start),
+				Status:   transferErrorStatus(err),
+			})
 			if !opts.silent {
 				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())
 			}
 			status = 7
 			continue
 		}
+		proc.Sh.FS.RecordTransfer(vfs.Transfer{
+			Tool:     "curl",
+			Target:   fullURL,
+			Received: int64(len(resp.Body)),
+			Duration: time.Since(start),
+			Status:   resp.Status,
+		})
 		paceTransfer(ctx, len(resp.Body), time.Since(start))
 		elapsed := max(time.Since(start), time.Millisecond)
 		if opts.failErr && resp.Code >= 400 {
@@ -659,6 +695,11 @@ func (e *Env) cmdScp(ctx context.Context, proc *shell.Proc) int {
 	}
 
 	if e.SCP == nil {
+		proc.Sh.FS.RecordTransfer(vfs.Transfer{
+			Tool:   "scp",
+			Target: formatSCPURL(opts.Host, opts.Port, opts.RemotePath),
+			Status: "outbound disabled",
+		})
 		proc.Errorf("ssh: connect to host %s port %d: Connection timed out\nlost connection", opts.Host, port)
 		return 1
 	}
@@ -702,6 +743,33 @@ func (e *Env) cmdFtp(_ context.Context, p *shell.Proc) int {
 	}
 	p.Errorf("ftp: connect: Connection timed out")
 	return 1
+}
+
+func transferErrorStatus(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, fetch.ErrForbidden):
+		return "address not allowed"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "connection timed out"
+	default:
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return "connection timed out"
+		}
+		msg := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(msg, "connection refused"):
+			return "connection refused"
+		case strings.Contains(msg, "no such host"):
+			return "could not resolve host"
+		case strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout"):
+			return "connection timed out"
+		default:
+			return "transfer failed"
+		}
+	}
 }
 
 func formatSCPURL(host string, port int, remotePath string) string {

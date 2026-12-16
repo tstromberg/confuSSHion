@@ -66,8 +66,8 @@
           <time datetime="{{.Time.UTC.Format "2006-01-02T15:04:05Z"}}">{{localTime .Time "time"}}</time>
         </div>
       </header>
-      {{if .CVE}}
-      <p class="http-attempt"><span class="tag">Suspected {{.CVE}}</span> {{.Name}}</p>
+      {{if or .CVE .Name}}
+      <p class="http-attempt">{{if .CVE}}<span class="tag">Suspected {{.CVE}}</span> {{end}}{{.Name}}</p>
       {{end}}
       {{if .Actions}}
       <dl class="http-actions">

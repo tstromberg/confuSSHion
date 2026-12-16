@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -70,7 +71,11 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 	case "phpunit-eval-stdin":
 		e.CVE, e.Name = "CVE-2017-9841", "PHPUnit eval-stdin"
 	case "netlink-gpon-rce":
-		e.CVE, e.Name = "CVE-2020-8958", "GPON diagnostics injection"
+		if strings.EqualFold(path.Base(target), "formSysCmd") {
+			e.Name = "Netlink GPON formSysCmd command injection"
+		} else {
+			e.CVE, e.Name = "CVE-2020-8958", "GPON diagnostics injection"
+		}
 	case "hikvision-weblanguage":
 		e.CVE, e.Name = "CVE-2021-36260", "Hikvision webLanguage command injection"
 	case "openwrt-luci-locale":
@@ -112,10 +117,24 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 	card := &httpRequestCard{httpEndpoint: endpoint, Time: ts}
 	_, handler, _ := strings.Cut(sess.AuthMethod, "/")
 	var shell []ingest.Event
+	var xfers []ingest.Event
+	hasCmd := false
+	for _, ev := range events {
+		if ev.Kind == "cmd" {
+			hasCmd = true
+			break
+		}
+	}
 	for _, ev := range events {
 		switch ev.Kind {
 		case "cmd":
 			shell = append(shell, ev)
+		case "xfer":
+			if hasCmd {
+				shell = append(shell, ev)
+			} else {
+				xfers = append(xfers, ev)
+			}
 		case "http-response":
 			field, _, _ := strings.Cut(ev.Output, " ")
 			if value, ok := strings.CutPrefix(field, "status="); ok {
@@ -139,6 +158,9 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 				card.Actions = append(card.Actions, httpAction{Label: "Input", Detail: "Not executed."})
 			}
 		}
+	}
+	for _, ev := range xfers {
+		card.Actions = append(card.Actions, summarizeXferAction(ev.Output))
 	}
 	if card.NextStage {
 		card.Actions = append(card.Actions, httpAction{Label: "Next stage", Detail: "Attempted to register HTTP handler."})

@@ -31,6 +31,6 @@ func FuzzSCP(f *testing.F) {
 		}
 		_, _ = ParseSCPHeader(wire) //nolint:errcheck // fuzzing error paths
 		fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
-		_ = recvSCP(fsys, "/tmp", false, bytes.NewBufferString(wire), io.Discard, 64<<10) //nolint:errcheck // fuzzing error paths
+		_, _ = recvSCP(fsys, "/tmp", false, bytes.NewBufferString(wire), io.Discard, 64<<10) //nolint:errcheck // fuzzing error paths
 	})
 }

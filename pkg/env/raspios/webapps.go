@@ -230,6 +230,7 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 				Started: e.BootTime.Add(29 * time.Second),
 				Name:    "pihole",
 				Image:   "pihole/pihole:2024.07.0",
+				User:    "999",
 				Cmd:     []string{"/s6-init"},
 				IP:      "172.17.0.2",
 				Comm:    "pihole-FTL",
@@ -243,6 +244,7 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 				Started: e.BootTime.Add(30 * time.Second),
 				Name:    "mosquitto",                                                               //nolint:misspell // Eclipse Mosquitto MQTT broker
 				Image:   "eclipse-mosquitto:2.0",                                                   //nolint:misspell // Eclipse Mosquitto MQTT broker
+				User:    "1883",
 				Cmd:     []string{"/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"}, //nolint:misspell // Eclipse Mosquitto MQTT broker
 				IP:      "172.17.0.3",
 				Comm:    "mosquitto", //nolint:misspell // Eclipse Mosquitto MQTT broker

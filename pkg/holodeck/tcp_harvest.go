@@ -25,6 +25,7 @@ func (h *Holodeck) harvestInputTCP(
 	fsys *vfs.FS,
 	text string,
 	waitFor time.Duration,
+	skip map[string]bool,
 ) {
 	if h == nil || h.net == nil || fsys == nil || fsys.Over == nil || (h.store == nil && h.onSample == nil) {
 		return
@@ -45,6 +46,9 @@ func (h *Holodeck) harvestInputTCP(
 	captureFS.OnSampleWrite = func(p string, data []byte, appended bool) {
 		h.noteSampleWrite(baseCtx, remoteIP, fsys.Over, p, data, act, appended)
 	}
+	captureFS.OnTransfer = func(t vfs.Transfer) {
+		h.recordTransferForSID(baseCtx, act.sid, t)
+	}
 
 	var localWG *waitSignal
 	if waitFor > 0 {
@@ -52,6 +56,9 @@ func (h *Holodeck) harvestInputTCP(
 	}
 	for _, call := range calls {
 		address := net.JoinHostPort(call.host, call.port)
+		if skip[canonicalTCPAddress(address)] {
+			continue
+		}
 		claimedAt, ok := h.claimTCPForFetch(address)
 		if !ok {
 			continue

@@ -140,6 +140,25 @@ func TestSessionPIDFor(t *testing.T) {
 	}
 }
 
+func TestNextSessionPIDMonotonic(t *testing.T) {
+	suse, err := opensuse.New(nil, opensuse.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := &vfs.FS{Base: suse.Info().Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	prev := 0
+	for _, sid := range []string{"4922891002e5", "4922891002e5-2", "4922891002e5-8", "4922891002e5-10", "4922891002e5-15"} {
+		pid := nextSessionPID(suse, fsys, sid)
+		if prev > 0 && pid <= prev {
+			t.Errorf("sid %q pid = %d, want > prev %d (monotonic across logins)", sid, pid, prev)
+		}
+		if prev > 0 && pid-prev > 30 {
+			t.Errorf("sid %q pid jump = %d (%d -> %d), want modest increment", sid, pid-prev, prev, pid)
+		}
+		prev = pid
+	}
+}
+
 func TestWriteLoginBannerCRLF(t *testing.T) {
 	motd := "Last login: Tue Dec 15 08:50:44 2026 from 10.74.6.2\nWelcome!\n"
 	var ptyBuf strings.Builder

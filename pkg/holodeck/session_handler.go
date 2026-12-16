@@ -10,6 +10,7 @@ import (
 	"net"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -347,6 +348,7 @@ func (h *Holodeck) handlePersona(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	transfers := newTransferCollector(fsys)
 	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 	fsys.SetMeta(env.MetaService, "ssh")
 
@@ -360,10 +362,12 @@ func (h *Holodeck) handlePersona(
 		klog.Infof("session[%s] scp persona=%q host=%q user=%q from=%s exit=%d cmd=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, status, sess.LoginCommand)
 		h.recordEvent(ctx, sess, "scp", sess.LoginCommand, "", status)
+		h.flushTransfers(ctx, sess, transfers.Drain())
 		return session.Exit(status)
 	}
 
 	onStart := func(cmd string) {
+		transfers.Drain()
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
 		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, cmd)
@@ -374,6 +378,7 @@ func (h *Holodeck) handlePersona(
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
+		h.flushTransfers(ctx, sess, transfers.Drain())
 		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
@@ -407,6 +412,7 @@ func (h *Holodeck) handlePersona(
 				llmCalls.Load(),
 				len(outStr), len(errStr), sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 			h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combinedBuf.String(), status)
+			h.flushTransfers(ctx, sess, transfers.Drain())
 			h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 		} else {
 			curEnv.LoginDelay(ctx, true)
@@ -438,7 +444,7 @@ func (h *Holodeck) handlePersona(
 			initEnv["SSH_CONNECTION"] = fmt.Sprintf("%s %s %s 22", sess.RemoteIP, rPort, serverIP)
 		}
 	}
-	sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), home, initEnv)
+	sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), home, initEnv)
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
@@ -492,6 +498,7 @@ func (h *Holodeck) handlePersona(
 			llmCalls.Load(), len(outStr), len(errStr),
 			sess.LoginCommand, previewText(outStr, maxLogOutput), previewText(errStr, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", sess.LoginCommand, combined, status)
+		h.flushTransfers(ctx, sess, transfers.Drain())
 		h.harvestInputURLs(ctx, sess, sess.LoginCommand, sess.LoginCommand, 0)
 	} else {
 		curEnv.LoginDelay(ctx, true)
@@ -603,14 +610,17 @@ func (h *Holodeck) SFTPHandler(session ssh.Session) {
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	transfers := newTransferCollector(fsys)
 	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 	fsys.SetMeta(env.MetaService, "ssh")
 	if err := xfer.ServeSFTP(fsys, home, cs); err != nil {
 		klog.Errorf("session[%s] sftp error from=%s: %v", sid, remoteIP, err)
 		h.recordEvent(ctx, sess, "sftp", "sftp", err.Error(), 1)
+		h.flushTransfers(ctx, sess, transfers.Drain())
 		return
 	}
 	h.recordEvent(ctx, sess, "sftp", "sftp", "", 0)
+	h.flushTransfers(ctx, sess, transfers.Drain())
 }
 
 func (h *Holodeck) recordEvent(ctx context.Context, sess *store.Session, kind, in, out string, exitCode int) {
@@ -754,6 +764,53 @@ func replaceLastLoginLine(banner string, lastTime time.Time, fromIP string) stri
 func ensureSessionHome(base *vfs.Base, overlay *vfs.Overlay, usr env.User, known bool) string {
 	_, home := ensureSessionAccount(base, overlay, nil, usr, known)
 	return home
+}
+
+const sessionLastPIDMetaKey = "sess:last_pid"
+
+// nextSessionPID returns a monotonically increasing starting shell PID per
+// overlay filesystem so consecutive SSH logins and exec channels advance
+// realistically (e.g. 23112 -> 23124 -> 23139) instead of jumping backwards.
+func nextSessionPID(curEnv env.Persona, fsys *vfs.FS, sid string) int {
+	base := sessionPIDFor(curEnv, sid)
+	if fsys == nil {
+		return base
+	}
+	var last int
+	if raw, ok := fsys.Meta(sessionLastPIDMetaKey); ok {
+		last, _ = strconv.Atoi(raw) //nolint:errcheck // non-numeric resets to base
+	}
+	pid := base
+	if last > 0 {
+		var h uint32 = 2166136261
+		for i := range len(sid) {
+			h ^= uint32(sid[i])
+			h *= 16777619
+		}
+		step := 4 + int(h%19)
+		pid = last + step
+		floor, ceiling := sessionPIDBounds(curEnv)
+		if pid >= ceiling {
+			pid = floor + (pid - ceiling)
+		}
+	}
+	fsys.SetMeta(sessionLastPIDMetaKey, strconv.Itoa(pid))
+	return pid
+}
+
+func sessionPIDBounds(curEnv env.Persona) (floor, ceiling int) {
+	name := ""
+	if curEnv != nil {
+		name = curEnv.Info().Name
+	}
+	switch name {
+	case "aix", "aix-73":
+		return 4_587_520, 16_000_000
+	case "ultrix", "ultrix-45", "netbsd-vax", "openwrt", "hisilicon-dvr", "netlink-gpon", "plan9":
+		return 1_840, 32_000
+	default:
+		return 12_400, 4_194_000
+	}
 }
 
 // sessionPIDFor picks a realistic, session-varied starting shell PID well

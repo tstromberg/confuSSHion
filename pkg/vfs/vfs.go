@@ -117,14 +117,39 @@ func (b *Base) ReadOnly(writable ...string) *Base {
 
 // WithNodes returns a new Base containing all nodes from b plus extra,
 // creating any missing intermediate parent directories automatically without
-// mutating b.
+// mutating b. Any existing parent directory receiving a newer direct entry (or
+// newly synthesized child directory) has its MTime bumped to match, cloning
+// the parent node so b is never mutated.
 func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 	if b == nil || len(extra) == 0 {
 		return b, nil
 	}
 	merged := make(map[string]*Node, len(b.nodes)+len(extra))
 	maps.Copy(merged, b.nodes)
-	for rawPath, node := range extra {
+	cloned := make(map[string]bool)
+	bumpDir := func(dir string, t time.Time) {
+		if t.IsZero() {
+			return
+		}
+		parent := merged[dir]
+		if parent == nil || !parent.Mode.IsDir() || !t.After(parent.MTime) {
+			return
+		}
+		if !cloned[dir] {
+			cp := *parent
+			parent = &cp
+			merged[dir] = parent
+			cloned[dir] = true
+		}
+		parent.MTime = t
+	}
+	paths := make([]string, 0, len(extra))
+	for rawPath := range extra {
+		paths = append(paths, rawPath)
+	}
+	slices.Sort(paths)
+	for _, rawPath := range paths {
+		node := extra[rawPath]
 		p := path.Clean(rawPath)
 		if !path.IsAbs(p) || p == "/" {
 			return nil, fmt.Errorf("%q is not a valid non-root absolute path", rawPath)
@@ -145,8 +170,12 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 				MTime: node.MTime,
 				Size:  512,
 			}
+			cloned[dir] = true
+			bumpDir(path.Dir(dir), node.MTime)
 		}
 		merged[p] = node
+		cloned[p] = true
+		bumpDir(path.Dir(p), node.MTime)
 	}
 	nb, err := NewBase(merged)
 	if err != nil {
@@ -349,6 +378,9 @@ type FS struct {
 	// OnSampleWrite, when set, is called with the full contents after a regular
 	// file write. appended is true when the write added to existing content.
 	OnSampleWrite func(path string, data []byte, appended bool)
+	// OnTransfer, when set, is notified whenever a simulated tool completes a
+	// network or file transfer (nc, scp, sftp, wget, curl, bash /dev/tcp).
+	OnTransfer func(Transfer)
 	User          string
 	Group         string
 	// ProcSelf, when set (typically by a shell running an external command),
@@ -386,6 +418,25 @@ func (f *FS) SetSourceURL(p, rawURL string) {
 		return
 	}
 	f.Over.SetSourceURL(p, rawURL)
+}
+
+// Transfer summarizes one simulated network or file transfer made by a tool
+// such as nc, bash /dev/tcp, scp, sftp, wget, or curl.
+type Transfer struct {
+	Tool     string
+	Target   string
+	Status   string
+	Received int64
+	Sent     int64
+	Duration time.Duration
+}
+
+// RecordTransfer notifies the transfer hook, if one is attached to f.
+func (f *FS) RecordTransfer(t Transfer) {
+	if f == nil || f.OnTransfer == nil {
+		return
+	}
+	f.OnTransfer(t)
 }
 
 // CaptureSample hands data, received from sourceURL but never written to a

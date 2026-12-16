@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/netip"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/store"
+	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
@@ -245,11 +247,25 @@ func (h *Holodeck) fetchAndRecordURLSample(baseCtx context.Context, sid, remoteI
 	ctx, cancel := context.WithTimeout(baseCtx, urlHarvestFetchTimeout)
 	defer cancel()
 
+	start := time.Now()
 	resp, err := h.fetcher.Get(ctx, targetURL, urlHarvestUserAgent)
 	if err != nil {
 		klog.V(1).Infof("session[%s] url-fetch failed from=%s url=%q err=%v", sid, remoteIP, targetURL, err)
+		h.recordTransferForSID(baseCtx, sid, vfs.Transfer{
+			Tool:     "url-fetch",
+			Target:   targetURL,
+			Duration: time.Since(start),
+			Status:   urlFetchErrorStatus(err),
+		})
 		return
 	}
+	h.recordTransferForSID(baseCtx, sid, vfs.Transfer{
+		Tool:     "url-fetch",
+		Target:   targetURL,
+		Received: int64(len(resp.Body)),
+		Duration: time.Since(start),
+		Status:   resp.Status,
+	})
 	if resp == nil || resp.Code < 200 || resp.Code >= 300 || len(resp.Body) <= minSampleBytes {
 		code := 0
 		n := 0
@@ -304,6 +320,29 @@ func (h *Holodeck) fetchAndRecordURLSample(baseCtx context.Context, sid, remoteI
 			uploadPath, uploadDigest, uploadData = decoded.Name, dsum[:], decoded.Data
 		}
 		h.onSample(uploadPath, fetchedURL, uploadDigest, uploadData)
+	}
+}
+
+func urlFetchErrorStatus(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, fetch.ErrForbidden):
+		return "address not allowed"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "connection timed out"
+	default:
+		msg := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(msg, "connection refused"):
+			return "connection refused"
+		case strings.Contains(msg, "no such host"):
+			return "could not resolve host"
+		case strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout"):
+			return "connection timed out"
+		default:
+			return "fetch failed"
+		}
 	}
 }
 

@@ -343,7 +343,7 @@ func collectCommands(bundle *ingest.SessionBundle) []string {
 	seenLogin := false
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "login" {
+		if ev.Kind == "login" || ev.Kind == "xfer" {
 			continue
 		}
 		in := strings.TrimSpace(ev.Input)

@@ -68,3 +68,64 @@ func TestParseWebPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveAtomdriftToken(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ATOMDRIFT_TOKEN", "")
+
+	// Absent file and env returns empty without error.
+	if got, err := resolveAtomdriftToken(""); err != nil || got != "" {
+		t.Fatalf("absent token = %q, %v; want empty, nil", got, err)
+	}
+
+	tokDir := filepath.Join(home, ".tok")
+	if err := os.MkdirAll(tokDir, 0o700); err != nil {
+		t.Fatalf("mkdir .tok: %v", err)
+	}
+	defaultFile := filepath.Join(tokDir, "beamline-con")
+
+	// Plain token with leading comment in ~/.tok/beamline-con.
+	if err := os.WriteFile(defaultFile, []byte("# comment\n  file-tok-123  \n"), 0o600); err != nil {
+		t.Fatalf("write beamline-con: %v", err)
+	}
+	if got, err := resolveAtomdriftToken(""); err != nil || got != "file-tok-123" {
+		t.Fatalf("default file token = %q, %v; want file-tok-123", got, err)
+	}
+
+	// Base64-padded token ending in == is preserved intact.
+	if err := os.WriteFile(defaultFile, []byte("dGVzdA==\n"), 0o600); err != nil {
+		t.Fatalf("write base64 beamline-con: %v", err)
+	}
+	if got, err := resolveAtomdriftToken(""); err != nil || got != "dGVzdA==" {
+		t.Fatalf("base64 default file token = %q, %v; want dGVzdA==", got, err)
+	}
+
+	// KEY=value format in ~/.tok/beamline-con extracts the value.
+	if err := os.WriteFile(defaultFile, []byte("ATOMDRIFT_TOKEN=kv-tok==\n"), 0o600); err != nil {
+		t.Fatalf("write kv beamline-con: %v", err)
+	}
+	if got, err := resolveAtomdriftToken(""); err != nil || got != "kv-tok==" {
+		t.Fatalf("kv default file token = %q, %v; want kv-tok==", got, err)
+	}
+
+	// ATOMDRIFT_TOKEN env overrides ~/.tok/beamline-con.
+	t.Setenv("ATOMDRIFT_TOKEN", "env-tok-456")
+	if got, err := resolveAtomdriftToken(""); err != nil || got != "env-tok-456" {
+		t.Fatalf("env token = %q, %v; want env-tok-456", got, err)
+	}
+
+	// Explicit file flag overrides both env and default file, and expands ~/.
+	explicitFile := filepath.Join(home, "custom.tok")
+	if err := os.WriteFile(explicitFile, []byte("explicit-tok-789\n"), 0o600); err != nil {
+		t.Fatalf("write explicit token: %v", err)
+	}
+	if got, err := resolveAtomdriftToken("~/custom.tok"); err != nil || got != "explicit-tok-789" {
+		t.Fatalf("explicit file token = %q, %v; want explicit-tok-789", got, err)
+	}
+
+	// Missing explicit file returns an error.
+	if _, err := resolveAtomdriftToken(filepath.Join(home, "missing.tok")); err == nil {
+		t.Fatal("missing explicit token file succeeded, want error")
+	}
+}

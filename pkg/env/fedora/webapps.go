@@ -158,7 +158,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		},
 		Containers: []dockerapi.Container{{
 			Created: installed.AddDate(0, 0, 30), Started: e.BootTime.Add(41 * time.Second),
-			Name: "ops-redis", Image: "redis:7.4.5-alpine",
+			Name: "ops-redis", Image: "redis:7.4.5-alpine", User: "999",
 			Cmd: []string{"docker-entrypoint.sh", "redis-server", "--appendonly", "yes"}, Args: "redis-server *:6379",
 			IP: "172.17.0.2", Comm: "redis-server", ShimPID: 1138, PID: 1159, RSSKB: 14_220, VSZKB: 61_304,
 		}},

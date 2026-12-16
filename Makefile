@@ -762,6 +762,7 @@ rollout:
 	BATCH="$(BATCH)" \
 	TIMEOUT="$(TIMEOUT)" \
 	DEPLOY_TARGET="$(DEPLOY_TARGET)" \
+	BEAMLINE_TOKEN_FILE="$(BEAMLINE_TOKEN_FILE)" \
 	DRY_RUN="$(DRY_RUN)" \
 	TRACE="$(TRACE)" \
 	./hacks/rollout.sh

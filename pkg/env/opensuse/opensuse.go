@@ -340,7 +340,8 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/local", "/usr/local/bin", "/usr/local/sbin",
 		"/usr/lib", "/etc", "/etc/products.d", "/etc/zypp", "/etc/zypp/repos.d", "/etc/snapper", "/etc/snapper/configs",
-		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig", "/etc/cron.d",
+		"/etc/ssh", "/etc/systemd", "/etc/systemd/system", "/etc/firewalld", "/etc/apparmor.d", "/etc/sysconfig",
+		"/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly",
 		"/home", "/home/suse", "/home/ops", "/home/mweber", "/home/krichter", "/root", "/root/.ssh",
 		"/tmp", "/var", "/var/log", "/var/log/zypp", "/var/tmp", "/var/spool", "/var/spool/cron", "/var/spool/cron/tabs", "/run", "/run/systemd",
 		"/proc", "/proc/1", "/proc/self", "/proc/net", "/proc/sys", "/proc/sys/kernel", "/proc/sys/net", "/proc/sys/net/ipv4",
@@ -395,6 +396,16 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/issue.net", "Nur fuer autorisierte Benutzer. Alle Zugriffe werden protokolliert.\n"+
 		"Rechenzentrum Nuernberg RZ2 -- Rack B08-U14 (openSUSE Leap 15.6)\n")
 	putFile("/etc/motd", "Have a lot of fun...\n")
+	if _, ok := nodes["/etc/crontab"]; !ok {
+		putFile("/etc/crontab",
+			"SHELL=/bin/sh\n"+
+				"PATH=/usr/bin:/usr/sbin:/sbin:/bin:/usr/lib/news/bin\n"+
+				"MAILTO=root\n"+
+				"#\n"+
+				"# check scripts in cron.hourly, cron.daily, cron.weekly, and cron.monthly\n"+
+				"#\n"+
+				"-*/15 * * * *   root  test -x /usr/lib/cron/run-crons && /usr/lib/cron/run-crons >/dev/null 2>&1\n")
+	}
 	populateAccounts(nodes, now)
 	e.populateProcAndSys(nodes, now)
 

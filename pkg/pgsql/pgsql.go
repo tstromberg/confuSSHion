@@ -548,11 +548,15 @@ func (i *Instance) Daemons() []webapp.Daemon {
 		Started: i.Started, App: "postgres", User: i.Account.Name, Comm: "postgres", Args: i.Postmaster(), Ports: []int{Port},
 		CPU: up / 2270, PID: i.PID, PPID: 1, RSSKB: 30_412, VSZKB: 222_316,
 	}}
+	workerRSS := []int{7_844, 6_312, 5_928, 8_416, 6_688, 6_140}
+	workerVSZ := []int{222_512, 222_384, 222_416, 222_920, 222_648, 222_480}
 	for n, w := range i.workers() {
 		div := time.Duration(6130 + n*1187 + (i.PID % 211))
+		rss := workerRSS[n%len(workerRSS)] + (i.PID%17)*16
+		vsz := workerVSZ[n%len(workerVSZ)] + (i.PID%13)*8
 		ds = append(ds, webapp.Daemon{
 			Started: i.Started.Add(40 * time.Millisecond), App: "postgres", User: i.Account.Name, Comm: "postgres", Args: i.title(w),
-			CPU: up / div, PID: i.PID + 2 + n, PPID: i.PID, RSSKB: 6_204 + n*311, VSZKB: 222_448 + n*96,
+			CPU: up / div, PID: i.PID + 2 + n, PPID: i.PID, RSSKB: rss, VSZKB: vsz,
 		})
 	}
 	return ds

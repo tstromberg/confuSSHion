@@ -248,7 +248,7 @@ func TestPSAndTop(t *testing.T) {
 	mem := Memory{TotalKB: 1048576, FreeKB: 524288, AvailableKB: 786432}
 	procs := func(p *shell.Proc) []Proc {
 		return []Proc{
-			{PID: 1, User: "root", TTY: "?", Stat: "Ss", Cmd: "systemd", Args: "/sbin/init", VSZKB: 22410, RSSKB: 12180, CPU: 14 * time.Second},
+			{PID: 1, User: "root", TTY: "?", Stat: "Ss", Cmd: "systemd", Args: "/sbin/init", VSZKB: 22410, RSSKB: 12180, SHRKB: 6090, CPU: 14 * time.Second},
 			{PID: p.Sh.PID, PPID: 1, User: p.Sh.FS.User, TTY: SessionTTY(p), Stat: "Ss", Cmd: "bash", Args: "-bash", Start: time.Now()},
 		}
 	}
@@ -533,5 +533,31 @@ func TestNproc(t *testing.T) {
 				t.Errorf("%s err = %q, want %q", tt.cmd, errOut, tt.errOut)
 			}
 		})
+	}
+}
+
+func TestTopColumnScalingAndKernelThreads(t *testing.T) {
+	if got := topProcpsKB(22874316, 7); got != "21.8g" {
+		t.Errorf("topProcpsKB(22874316, 7) = %q, want 21.8g", got)
+	}
+	if got := topProcpsKB(1284512, 6); got != "1.2g" {
+		t.Errorf("topProcpsKB(1284512, 6) = %q, want 1.2g", got)
+	}
+	if got := topProcpsKB(7841232, 7); got != "7841232" {
+		t.Errorf("topProcpsKB(7841232, 7) = %q, want 7841232", got)
+	}
+
+	kts := LinuxKernelThreads(16, false, 40*24*time.Hour, "btrfs-cleaner", "btrfs-transacti")
+	seen := make(map[string]bool, len(kts))
+	for _, kt := range kts {
+		seen[kt.Cmd] = true
+	}
+	for _, want := range []string{"migration/15", "ksoftirqd/15", "cpuhp/15", "btrfs-cleaner", "btrfs-transacti", "kworker/u32:2"} {
+		if !seen[want] {
+			t.Errorf("LinuxKernelThreads(16, btrfs) missing %q", want)
+		}
+	}
+	if seen["jbd2/sda2-8"] {
+		t.Errorf("LinuxKernelThreads(16, btrfs) unexpectedly included jbd2/sda2-8")
 	}
 }

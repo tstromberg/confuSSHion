@@ -27,6 +27,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Register portable POSIX commands at Debian's usrmerge paths.
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {

@@ -125,13 +125,17 @@ var (
 	llmModelFlag        = flag.String("llm-model", llm.DefaultModel, "LLM model name")
 	llmKeyFileFlag      = flag.String("llm-key-file", "", "LLM bearer token file (defaults to ~/.tok/llm, LLM_API_KEY, GEMINI_API_KEY)")
 	atomdriftURLFlag    = flag.String("atomdrift-url", atomdrift.DefaultURL, "Atomdrift Beamline API base URL (empty disables uploads)")
-	atomdriftTokenFlag  = flag.String("atomdrift-token-file", "", "File holding the Atomdrift Beamline bearer token")
-	_                   = flag.String("ntfy-topic", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
-	_                   = flag.String("ntfy-token-file", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
-	masterURLFlag       = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
-	masterTokenFlag     = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
-	sensorNameFlag      = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
-	publicHostFlag      = flag.String(
+	atomdriftTokenFlag  = flag.String(
+		"atomdrift-token-file",
+		"",
+		"Atomdrift Beamline bearer token file (defaults to ~/.tok/beamline-con or ATOMDRIFT_TOKEN)",
+	)
+	_               = flag.String("ntfy-topic", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
+	_               = flag.String("ntfy-token-file", "", "Deprecated: scanned-file ntfy.sh alerts are disabled (accepted for compatibility)")
+	masterURLFlag   = flag.String("master-url", ingest.DefaultURL, "Master showcase server base URL (empty disables)")
+	masterTokenFlag = flag.String("master-token-file", "", "Master ingest bearer token file (defaults to ~/.tok/bots or MASTER_TOKEN)")
+	sensorNameFlag  = flag.String("sensor-name", "", "Host identifier reported to master (defaults to SHA-256 hash of local hostname)")
+	publicHostFlag  = flag.String(
 		"public-host",
 		"",
 		"Public hostname or IP reported in master checkins (empty lets master infer from request IP)",
@@ -580,7 +584,7 @@ func buildUploader(
 	if *atomdriftURLFlag == "" {
 		return nil, nil //nolint:nilnil // empty --atomdrift-url disables uploads
 	}
-	token, err := readToken(*atomdriftTokenFlag, "ATOMDRIFT_TOKEN")
+	token, err := resolveAtomdriftToken(*atomdriftTokenFlag)
 	if err != nil {
 		return nil, err
 	}
@@ -1357,6 +1361,17 @@ func readOptionalLLMKey() string {
 	return readOptionalTokenFile("~/.tok/llm")
 }
 
+func resolveAtomdriftToken(filePath string) (string, error) {
+	token, err := readToken(filePath, "ATOMDRIFT_TOKEN")
+	if err != nil {
+		return "", err
+	}
+	if token == "" && filePath == "" {
+		token = readOptionalTokenFile("~/.tok/beamline-con")
+	}
+	return token, nil
+}
+
 func readOptionalTokenFile(rawPath string) string {
 	p := expandHome(rawPath)
 	if p == "" {
@@ -1371,8 +1386,10 @@ func readOptionalTokenFile(rawPath string) string {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if _, tok, ok := strings.Cut(line, "="); ok {
-			return strings.TrimSpace(tok)
+		if key, tok, ok := strings.Cut(line, "="); ok {
+			if tok = strings.TrimSpace(tok); tok != "" && strings.Trim(tok, "=") != "" && strings.TrimSpace(key) != "" {
+				return tok
+			}
 		}
 		return line
 	}
@@ -1397,7 +1414,7 @@ func expandHome(p string) string {
 // envVar. Secret contents are never logged.
 func readToken(filePath, envVar string) (string, error) {
 	if filePath != "" {
-		cleaned := filepath.Clean(filePath)
+		cleaned := filepath.Clean(expandHome(filePath))
 		raw, err := os.ReadFile(cleaned)
 		if err != nil {
 			return "", fmt.Errorf("read token file %q: %w", cleaned, err)

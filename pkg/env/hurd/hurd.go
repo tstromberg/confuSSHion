@@ -9,9 +9,11 @@ package hurd
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"math/rand/v2"
@@ -210,16 +212,115 @@ func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 	return env.User{}, false
 }
 
-// CheckELF accepts 32-bit x86 (i386) ELF executables and rejects 64-bit x86_64
-// or non-x86 binaries with bash's Exec format error.
+// CheckELF accepts native 32-bit little-endian GNU/Hurd (hurd-i386) ELF
+// executables and rejects wrong-arch, wrong-endian, and Linux/foreign-ABI
+// binaries (missing Linux PT_INTERP, Linux NT_GNU_ABI_TAG, Go non-Hurd
+// binaries, or static Linux/uClibc/UPX bots).
 func (*Env) CheckELF(data []byte, arg0 string) string {
 	if len(data) < 20 || data[0] != 0x7f || data[1] != 'E' || data[2] != 'L' || data[3] != 'F' {
 		return ""
 	}
-	if elf.Class(data[4]) != elf.ELFCLASS32 || elf.Machine(binary.LittleEndian.Uint16(data[18:20])) != elf.EM_386 {
-		return fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
+	execFmt := fmt.Sprintf("%s: cannot execute binary file: Exec format error", arg0)
+	if elf.Class(data[4]) != elf.ELFCLASS32 ||
+		elf.Data(data[5]) != elf.ELFDATA2LSB ||
+		elf.Machine(binary.LittleEndian.Uint16(data[18:20])) != elf.EM_386 {
+		return execFmt
+	}
+	osabi := elf.OSABI(data[7])
+	if osabi != elf.ELFOSABI_NONE && osabi != elf.ELFOSABI_LINUX {
+		return execFmt
+	}
+	ef, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		// Minimal 20-byte Hurd ELF stubs (used in tests and base VFS) have no
+		// program or section headers and pass header validation above.
+		return ""
+	}
+	defer func() { _ = ef.Close() }()
+
+	hasInterp := false
+	for _, prog := range ef.Progs {
+		switch prog.Type {
+		case elf.PT_INTERP:
+			hasInterp = true
+			interpBytes, readErr := io.ReadAll(io.LimitReader(prog.Open(), 256))
+			if readErr != nil {
+				continue
+			}
+			interp := strings.TrimRight(string(interpBytes), "\x00")
+			if interp != "" && !isHurdInterp(interp) {
+				return fmt.Sprintf("%s: cannot execute: required file not found", arg0)
+			}
+		case elf.PT_NOTE:
+			noteData, readErr := io.ReadAll(io.LimitReader(prog.Open(), 64<<10))
+			if readErr == nil && hasForeignGNUABITag(noteData) {
+				return execFmt
+			}
+		default:
+		}
+	}
+	if sec := ef.Section(".note.ABI-tag"); sec != nil {
+		if noteData, readErr := io.ReadAll(io.LimitReader(sec.Open(), 64<<10)); readErr == nil && hasForeignGNUABITag(noteData) {
+			return execFmt
+		}
+	}
+	if bi, biErr := buildinfo.Read(bytes.NewReader(data)); biErr == nil {
+		goos := ""
+		for _, s := range bi.Settings {
+			if s.Key == "GOOS" {
+				goos = s.Value
+				break
+			}
+		}
+		if goos != "hurd" {
+			return execFmt
+		}
+	} else if ef.Section(".note.go.buildid") != nil || ef.Section(".gopclntab") != nil || bytes.Contains(data, []byte("\xff Go buildinf:")) {
+		return execFmt
+	}
+	if !hasInterp && (bytes.Contains(data[:min(len(data), 4096)], []byte("UPX!")) || bytes.Contains(data, []byte("npxXoudi"))) {
+		return execFmt
 	}
 	return ""
+}
+
+func isHurdInterp(interp string) bool {
+	switch interp {
+	case "/lib/ld.so", "/lib/ld.so.1", "/lib/i386-gnu/ld.so.1":
+		return true
+	default:
+		return false
+	}
+}
+
+// hasForeignGNUABITag reports whether a 4-byte-aligned ELF note stream contains
+// a GNU NT_GNU_ABI_TAG (type 1) note whose OS descriptor is not GNU/Hurd (1).
+// Linux is 0, GNU/Hurd is 1, Solaris is 2, FreeBSD is 3.
+func hasForeignGNUABITag(b []byte) bool {
+	const (
+		ntGNUABITag   = 1
+		elfNoteOSHurd = 1
+	)
+	align4 := func(n uint64) uint64 { return (n + 3) &^ 3 }
+	for off := uint64(0); off+12 <= uint64(len(b)); {
+		nameSz := uint64(binary.LittleEndian.Uint32(b[off : off+4]))
+		descSz := uint64(binary.LittleEndian.Uint32(b[off+4 : off+8]))
+		noteType := binary.LittleEndian.Uint32(b[off+8 : off+12])
+		nameStart := off + 12
+		descStart := nameStart + align4(nameSz)
+		next := descStart + align4(descSz)
+		if descStart < nameStart || next < descStart || next > uint64(len(b)) {
+			break
+		}
+		name := strings.TrimRight(string(b[nameStart:nameStart+nameSz]), "\x00")
+		if name == "GNU" && noteType == ntGNUABITag && descSz >= 4 {
+			if binary.LittleEndian.Uint32(b[descStart:descStart+4]) != elfNoteOSHurd {
+				return true
+			}
+		}
+		off = next
+	}
+	return false
 }
 
 // ExecDelay simulates Pentium 4 / GNU Mach IPC command latency.
@@ -364,7 +465,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.09, 0.07, 0.05}, e.BootTime, 1, 42, 384)
 
 	for _, name := range []string{
-		"bash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
+		"bash", "dash", "sh", "ls", "cat", "cp", "mv", "rm", "mkdir", "rmdir", "chmod", "chown",
 		"ln", "touch", "echo", "printf", "pwd", "uname", "arch", "hostname", "nproc",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof",
 		"w", "who", "last", "lastlog", "id", "whoami", "logname", "groups", "getent",
@@ -387,6 +488,10 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	} {
 		putExec("/usr/sbin/" + name)
 		putExec("/sbin/" + name)
+	}
+	putExec("/lib/ld.so.1")
+	nodes["/lib/ld.so"] = &vfs.Node{
+		Mode: fs.ModeSymlink | 0o777, Owner: "root", Group: "root", MTime: now, Target: "ld.so.1", Size: int64(len("ld.so.1")),
 	}
 }
 
@@ -498,8 +603,9 @@ func (e *Env) populateProc(putFile func(string, string, fs.FileMode)) {
 			"model name\t: Intel(R) Pentium(R) 4 CPU 3.00GHz\nstepping\t: 1\ncpu MHz\t\t: 2992.500\n"+
 			"cache size\t: 1024 KB\n"+
 			"flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 sse3\n", 0o444)
+	// GNU/Hurd procfs/rootdir.c formats /proc/version with Linux 2.6.1 for procps compatibility.
 	putFile("/proc/version",
-		"Linux version 2.6.32 (GNU 0.9 "+kernelVersion+") #1 SMP\n", 0o444)
+		"Linux version 2.6.1 (GNU "+kernelRelease+" "+kernelVersion+" i686-AT386)\n", 0o444)
 	putFile("/proc/uptime", fmt.Sprintf("%.2f %.2f\n", time.Since(e.BootTime).Seconds(), time.Since(e.BootTime).Seconds()*0.94), 0o444)
 	putFile("/proc/loadavg", "0.09 0.07 0.05 1/42 384\n", 0o444)
 	putFile("/proc/meminfo",

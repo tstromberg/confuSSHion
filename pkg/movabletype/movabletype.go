@@ -72,11 +72,12 @@ func (a *App) Daemons() []webapp.Daemon {
 	args := strings.TrimSpace(a.Httpd + " " + a.HttpdArgs)
 	up := max(time.Since(a.Started), 0)
 	ds := make([]webapp.Daemon, 0, len(a.PIDs))
+	workerRSS := []int{9_844, 11_216, 10_392, 9_628, 10_764}
 	for i, pid := range a.PIDs {
 		div := time.Duration(7420 + i*1361 + (pid % 197))
 		d := webapp.Daemon{
 			Started: a.Started, App: "movabletype", User: a.User, Comm: a.Comm, Args: args, PID: pid, PPID: a.PIDs[0],
-			CPU: up / div, RSSKB: 9_412 + i*312, VSZKB: 1_998_336,
+			CPU: up / div, RSSKB: workerRSS[i%len(workerRSS)] + (pid%19)*12, VSZKB: 1_998_336 + (pid%11)*128,
 		}
 		if i == 0 {
 			d.User, d.PPID, d.Ports, d.RSSKB, d.VSZKB = "root", 1, []int{a.Port}, 5_212, 9_712

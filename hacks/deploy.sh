@@ -28,7 +28,15 @@ PERSONA_POOL=""
 read_token_file() {
     tok_path="$1"
     if [ -s "${tok_path}" ]; then
-        awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "${tok_path}"
+        awk '!/^[[:space:]]*#/ && NF {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 ~ /^[^=]+=.+$/ && $0 !~ /^[^=]+==+$/) {
+                sub(/^[^=]*=/, "")
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            }
+            print
+            exit
+        }' "${tok_path}"
     fi
 }
 

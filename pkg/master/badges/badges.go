@@ -38,7 +38,8 @@ var (
 	unameRe        = regexp.MustCompile(`(?i)\buname\b`)
 	cryptoRe       = regexp.MustCompile(`(?i)\b(xmrig|minerd|cpuminer|kdevtmpfsi|kinsing|nproc|lscpu)\b|stratum\+tcp|/proc/cpuinfo`)
 	ciscoRe        = regexp.MustCompile(`(?i)^\s*(enable|system|shell|sh|configure\s+terminal|show\s+version)\s*$`)
-	typoRe         = regexp.MustCompile(`(?i)\b(unmae|whami|whoam|cd/|ls-la|cat/etc|GET\s+/|POST\s+/|HTTP/1\.)`)
+	typoRe         = regexp.MustCompile(`(?i)\b(unmae|whami|whoam|cd/|ls-la|cat/etc)`)
+	rawHTTPRe      = regexp.MustCompile(`(?i)\b(GET\s+/|POST\s+/|HTTP/1\.)`)
 	notFoundRe     = regexp.MustCompile(`(?m)(?:^|:\s*)([A-Za-z0-9._/+@-]+):\s*(?:command )?not found\b`)
 	notFound2Re    = regexp.MustCompile(`(?m)ksh93?:\s*([A-Za-z0-9._/+@-]+):\s*not found\b`)
 
@@ -93,7 +94,7 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "login" || ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" {
+		if ev.Kind == "login" || ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" || ev.Kind == "xfer" {
 			continue
 		}
 		if ev.ExitCode != 0 {
@@ -127,7 +128,9 @@ func Evaluate(bundle *ingest.SessionBundle, cmdCount int) Assessment {
 	if cryptoRe.MatchString(allIn) {
 		addBadge("CRYPTO-BRO")
 	}
-	if typoRe.MatchString(allIn) {
+	proto, _, _ := strings.Cut(strings.ToLower(bundle.AuthMethod), "/")
+	isHTTPProto := proto == "http" || proto == "https" || proto == "docker"
+	if typoRe.MatchString(allIn) || (!isHTTPProto && rawHTTPRe.MatchString(allIn)) {
 		addBadge("TYPO-FIEND")
 	}
 	hasFetchErr := strings.Contains(lowerOut, "404 not found") ||
@@ -380,7 +383,7 @@ func concatEvents(bundle *ingest.SessionBundle) (inputs, outputs string) {
 	}
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
-		if ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" {
+		if ev.Kind == "http-response" || ev.Kind == "http-upload" || ev.Kind == "http-submission" || ev.Kind == "xfer" {
 			continue
 		}
 		if ev.Input != "" {

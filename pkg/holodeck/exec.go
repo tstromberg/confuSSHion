@@ -294,9 +294,13 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		}
 	}
 	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
-	cmdRes := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
+	cmdRes, transfers, fsys, attemptedTCP := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
+	h.flushTransfers(ctx, sess, transfers)
+	// A persona may authentically lack nc (or use its own command runner). Still
+	// connect to literal outbound nc targets not already tried by netcatHook.
+	h.harvestInputTCP(ctx, sess, fsys, req.Cmd, urlHarvestExecWait, attemptedTCP)
 	h.harvestInputURLs(ctx, sess, req.Cmd, req.Cmd, urlHarvestExecWait)
 	return res
 }
@@ -309,7 +313,7 @@ func (h *Holodeck) runCmd(
 	remoteIP, user, authMethod, cmd, dir string,
 	stdin []byte,
 	bindSampleHooks bool,
-) ExecResult {
+) (ExecResult, []vfs.Transfer, *vfs.FS, map[string]bool) {
 	var res ExecResult
 	res.SID = sess.SID
 
@@ -334,6 +338,7 @@ func (h *Holodeck) runCmd(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	transfers := newTransferCollector(fsys)
 	if entryApp := webapp.EntryApp(authMethod); entryApp != "" {
 		fsys.SetMeta(env.MetaEntryApp, entryApp)
 	}
@@ -382,7 +387,7 @@ func (h *Holodeck) runCmd(
 		if dir != "" {
 			initEnv["PWD"] = dir
 		}
-		sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), dir, initEnv)
+		sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), dir, initEnv)
 		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
@@ -407,16 +412,12 @@ func (h *Holodeck) runCmd(
 		res.ExitCode = sh.RunCommand(ctx, cmd)
 		sess.LLMCalls += int(llmCalls.Load())
 	}
-	// A persona may authentically lack nc (or use its own command runner). Still
-	// connect to literal outbound nc targets and retain any returned payload.
-	h.harvestInputTCP(ctx, sess, fsys, cmd, urlHarvestExecWait)
-
 	res.Stdout = outBuf.String()
 	res.Stderr = errBuf.String()
 	klog.Infof("session[%s] %s persona=%q host=%q user=%q from=%s exit=%d llm_calls=%d stdout=%dB stderr=%dB cmd=%q",
 		sess.SID, authMethod, sess.Env, sess.Hostname, usr.Name, remoteIP,
 		res.ExitCode, sess.LLMCalls, len(res.Stdout), len(res.Stderr), previewText(cmd, maxLogPreview))
-	return res
+	return res, transfers.Drain(), fsys, transfers.AttemptedTCP()
 }
 
 // ServiceSession tracks one persistent non-SSH service connection (such as a
@@ -546,7 +547,9 @@ func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []by
 	if ss == nil {
 		return ExecResult{ExitCode: 1}
 	}
-	res := ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
+	res, transfers, fsys, attemptedTCP := ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
+	ss.h.flushTransfers(ctx, ss.sess, transfers)
+	ss.h.harvestInputTCP(ctx, ss.sess, fsys, cmd, urlHarvestExecWait, attemptedTCP)
 	ss.h.harvestInputURLs(ctx, ss.sess, cmd, cmd, 0)
 	return res
 }

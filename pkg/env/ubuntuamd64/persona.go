@@ -319,6 +319,17 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 	delete(nodes, "/etc/motd")
 	setFile(nodes, "/run/motd.dynamic", e.dynamicMOTD(time.Now().UTC()), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/sysctl.conf", "net.ipv4.ip_forward = 1\nvm.max_map_count = 262144\n", 0o644, "root", "root", mtime)
+	if _, ok := nodes["/etc/crontab"]; !ok {
+		setFile(nodes, "/etc/crontab",
+			"# /etc/crontab: system-wide crontab\n"+
+				"SHELL=/bin/sh\n"+
+				"PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n\n"+
+				"17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly\n"+
+				"25 6\t* * *\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }\n"+
+				"47 6\t* * 7\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }\n"+
+				"52 6\t1 * *\troot\ttest -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }\n",
+			0o644, "root", "root", mtime)
+	}
 	setFile(nodes, "/etc/ssh/sshd_config",
 		"Port 22\nPermitRootLogin yes\nPubkeyAuthentication yes\nPasswordAuthentication yes\nSubsystem\tsftp\t/usr/lib/openssh/sftp-server\n",
 		0o644, "root", "root", mtime)

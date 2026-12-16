@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,121 @@ func TestOpenSUSESharedCommands(t *testing.T) {
 			!strings.Contains(stdout, "root     pts/0") || !strings.Contains(stdout, jump) {
 			t.Errorf("interactive %s: code=%d stdout=%q stderr=%q", cmd, sh.Status, stdout, errBuf.String())
 		}
+	}
+}
+
+// TestSessionAudit4922891002e5 replays the accuracy-sensitive commands from
+// bots.atomdrift.org/s/4922891002e5-58e7.json against openSUSE Leap 15.6.
+func TestSessionAudit4922891002e5(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// Simulate an older base /etc/cron.d directory (e.g. from the RPM tarball)
+	// receiving a newer canary file via Base.WithNodes.
+	oldDir := time.Date(2022, time.March, 15, 0, 0, 0, 0, time.UTC)
+	newFile := time.Date(2026, time.November, 21, 13, 27, 0, 0, time.UTC)
+	base, err := e.Base.WithNodes(map[string]*vfs.Node{
+		"/etc/cron.d": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: oldDir, Size: 4096},
+	})
+	if err != nil {
+		t.Fatalf("WithNodes(oldDir): %v", err)
+	}
+	base, err = base.WithNodes(map[string]*vfs.Node{
+		"/etc/cron.d/docvault-sync": {
+			Mode: 0o644, Owner: "root", Group: "root", MTime: newFile,
+			Data: []byte("30 2 * * * root /usr/local/bin/docvault-sync.sh >/var/log/docvault-sync.log 2>&1\n"),
+			Size: 81,
+		},
+	})
+	if err != nil {
+		t.Fatalf("WithNodes(docvault-sync): %v", err)
+	}
+
+	fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 23112, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout = &outBuf
+	sh.Stderr = &errBuf
+	sh.Unknown = func(_ context.Context, p *shell.Proc) int {
+		t.Errorf("unexpected LLM fallback for %q", p.Path)
+		return 127
+	}
+	run := func(cmd string) (stdout, stderr string, code int) {
+		outBuf.Reset()
+		errBuf.Reset()
+		code = sh.RunCommand(t.Context(), cmd)
+		return outBuf.String(), errBuf.String(), code
+	}
+
+	// 1. top -bn1: Btrfs threads (no jbd2/sda2-8), all 16 cores, aligned scaled VIRT/RES, non-root memcached.
+	topOut, topErr, code := run("LC_ALL=C top -bn1")
+	if code != 0 || topErr != "" {
+		t.Fatalf("top -bn1 failed: code=%d err=%q", code, topErr)
+	}
+	for _, want := range []string{"btrfs-cleaner", "btrfs-transacti", "migration/15", "ksoftirqd/15", "cpuhp/15", "kworker/u32:2", "21.8g", "1.2g", "1.0g"} {
+		if !strings.Contains(topOut, want) {
+			t.Errorf("top -bn1 missing %q:\n%s", want, topOut)
+		}
+	}
+	if strings.Contains(topOut, "jbd2/sda2-8") {
+		t.Errorf("top -bn1 leaked ext4/SATA thread jbd2/sda2-8 on Btrfs/NVMe openSUSE host")
+	}
+	var hdrStateCol int
+	for line := range strings.Lines(topOut) {
+		if strings.Contains(line, "PID USER") && strings.Contains(line, "COMMAND") {
+			hdrStateCol = strings.Index(line, " S ")
+			continue
+		}
+		if hdrStateCol > 0 && strings.TrimSpace(line) != "" {
+			if len(line) <= hdrStateCol+2 || line[hdrStateCol] != ' ' || line[hdrStateCol+2] != ' ' {
+				t.Errorf("top row misaligned around state col %d: %q", hdrStateCol, strings.TrimRight(line, "\n"))
+			}
+			if strings.Contains(line, " memcached") && !strings.Contains(line, " 11211 ") {
+				t.Errorf("memcached container should run as UID 11211, got: %s", strings.TrimSpace(line))
+			}
+		}
+	}
+
+	// 2. GNU coreutils / grep error phrasing and exit codes (no Solaris leaks).
+	if _, errStr, rc := run("LC_ALL=C mv /usr/bin/ips /usr/bin/ps"); rc != 1 || !strings.Contains(errStr, "mv: cannot stat '/usr/bin/ips': No such file or directory") {
+		t.Errorf("mv missing = (rc=%d, err=%q), want GNU cannot stat / rc=1", rc, errStr)
+	}
+	if _, errStr, rc := run("LC_ALL=C rmdir /bin/dhpcd"); rc != 1 || !strings.Contains(errStr, "rmdir: failed to remove '/bin/dhpcd': No such file or directory") {
+		t.Errorf("rmdir missing = (rc=%d, err=%q), want GNU failed to remove / rc=1", rc, errStr)
+	}
+	if _, errStr, rc := run("LC_ALL=C grep xmr /no/such/file"); rc != 2 || !strings.Contains(errStr, "grep: /no/such/file: No such file or directory") {
+		t.Errorf("grep missing = (rc=%d, err=%q), want GNU grep error / rc=2", rc, errStr)
+	}
+	if _, errStr, rc := run("LC_ALL=C chattr -i -a /bin/dhpcd"); rc != 1 || !strings.Contains(errStr, "chattr: No such file or directory while trying to stat /bin/dhpcd") {
+		t.Errorf("chattr missing = (rc=%d, err=%q)", rc, errStr)
+	}
+
+	// 3. /etc/crontab exists and crontab uses openSUSE's /var/spool/cron/tabs/root.
+	if out, errStr, rc := run("LC_ALL=C cat /etc/crontab"); rc != 0 || errStr != "" || !strings.Contains(out, "run-crons") {
+		t.Errorf("cat /etc/crontab = (rc=%d, out=%q, err=%q), want openSUSE /etc/crontab", rc, out, errStr)
+	}
+	if _, errStr, rc := run("LC_ALL=C crontab -l"); rc != 1 || !strings.Contains(errStr, "no crontab for root") {
+		t.Errorf("initial crontab -l = (rc=%d, err=%q)", rc, errStr)
+	}
+	if _, errStr, rc := run("echo '*/5 * * * * /bin/true' | crontab -"); rc != 0 || errStr != "" {
+		t.Fatalf("install crontab failed: rc=%d err=%q", rc, errStr)
+	}
+	if _, err := fsys.Stat("/var/spool/cron/tabs/root"); err != nil {
+		t.Errorf("crontab did not write /var/spool/cron/tabs/root: %v", err)
+	}
+	if _, err := fsys.Stat("/var/spool/cron/crontabs"); err == nil {
+		t.Errorf("crontab erroneously created Debian path /var/spool/cron/crontabs on openSUSE")
+	}
+
+	// 4. /etc/cron.d mtime was bumped to at least docvault-sync's mtime.
+	cronDir, err := fsys.Stat("/etc/cron.d")
+	if err != nil {
+		t.Fatalf("stat /etc/cron.d: %v", err)
+	}
+	if cronDir.MTime.Before(newFile) {
+		t.Errorf("/etc/cron.d mtime = %v, want >= %v", cronDir.MTime, newFile)
 	}
 }
 

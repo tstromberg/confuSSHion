@@ -203,3 +203,45 @@ func PortableCommands() map[string]shell.Command {
 		"whatis":     cmdMan,
 	}
 }
+
+// ApplyGNUCoreutils replaces Solaris-flavored file and text commands in
+// portable with GNU coreutils / GNU grep equivalents so Linux, Hurd, Haiku,
+// and ArcaOS personas never leak Solaris error wording or exit codes.
+// Personas shipping GNU grep >= 3.8 may additionally override egrep/fgrep
+// with CmdGNUEgrep and CmdGNUFgrep for the obsolescence warning.
+func ApplyGNUCoreutils(portable map[string]shell.Command) {
+	portable["chmod"] = CmdGNUChmod
+	portable["cp"] = CmdGNUCp
+	portable["mv"] = CmdGNUMv
+	portable["rmdir"] = CmdGNURmdir
+	portable["dd"] = CmdGNUDD
+	portable["grep"] = CmdGNUGrep
+	portable["egrep"] = CmdGNUEgrepQuiet
+	portable["fgrep"] = CmdGNUFgrepQuiet
+}
+
+// ApplyBSDCoreutils replaces Solaris-flavored file and text commands in
+// portable with BSD equivalents for FreeBSD, OpenBSD, NetBSD, DragonFly BSD,
+// macOS, Rhapsody, NeXTSTEP, and ULTRIX personas.
+func ApplyBSDCoreutils(portable map[string]shell.Command) {
+	portable["chmod"] = CmdBSDChmod
+	portable["cp"] = CmdBSDCp
+	portable["mv"] = CmdBSDMv
+	portable["rmdir"] = CmdBSDRmdir
+	portable["grep"] = CmdBSDGrep
+	portable["egrep"] = CmdBSDEgrep
+	portable["fgrep"] = CmdBSDFgrep
+}
+
+// ApplyBusyBoxCoreutils replaces Solaris-flavored file and text commands in
+// portable with BusyBox equivalents.
+func ApplyBusyBoxCoreutils(portable map[string]shell.Command) {
+	portable["cat"] = CmdBusyBoxCat
+	portable["chmod"] = CmdBusyBoxChmod
+	portable["cp"] = CmdBusyBoxCp
+	portable["mv"] = CmdBusyBoxMv
+	portable["rmdir"] = CmdBusyBoxRmdir
+	portable["grep"] = CmdBusyBoxGrep
+	portable["egrep"] = CmdBusyBoxEgrep
+	portable["fgrep"] = CmdBusyBoxFgrep
+}

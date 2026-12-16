@@ -24,6 +24,9 @@ import (
 func (e *Env) Commands() map[string]shell.Command {
 	cmds := map[string]shell.Command{}
 	portable := solaris11.PortableCommands()
+	if e.Profile.Name != "irix" {
+		solaris11.ApplyBSDCoreutils(portable)
+	}
 	names := "cat echo printf pwd env printenv which basename dirname tee sync tty stty users hostid xargs nice renice " +
 		"cmp diff expr more rm mkdir rmdir cp mv touch chmod chown ln find strings dd head tail grep egrep fgrep " +
 		"wc sort uniq cut tr sed awk date whoami logname groups crontab true false test [ sleep nohup"

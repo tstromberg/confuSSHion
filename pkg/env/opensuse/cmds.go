@@ -33,6 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 532})
 	for name, fn := range portable {
@@ -389,7 +390,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 			Cmd: "systemd", Args: "/usr/lib/systemd/systemd --switched-root --system",
 		},
 	}
-	rows = append(rows, unixcmd.LinuxKernelThreads(cpuCores, false, up)...)
+	rows = append(rows, unixcmd.LinuxKernelThreads(cpuCores, false, up, "btrfs-cleaner", "btrfs-transacti")...)
 	rows = append(rows,
 		unixcmd.Proc{
 			PID: 428, PPID: 1, User: "root", TTY: "?", Stat: "Ss",

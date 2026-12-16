@@ -24,6 +24,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyBSDCoreutils(portable)
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/usr/ucb/"+name)
 	}

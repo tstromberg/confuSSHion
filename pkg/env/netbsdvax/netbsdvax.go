@@ -260,13 +260,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	for _, d := range []string{
 		"/", "/bin", "/sbin", "/usr", "/usr/bin", "/usr/sbin", "/usr/pkg", "/usr/pkg/bin", "/usr/pkg/sbin",
 		"/usr/local", "/usr/local/bin", "/etc", "/etc/rc.d", "/etc/ssh", "/home", "/home/ops", "/home/pberg",
-		"/root", "/root/.ssh", "/tmp", "/var", "/var/log", "/var/tmp", "/var/run", "/dev",
+		"/root", "/root/.ssh", "/tmp", "/var", "/var/cron", "/var/cron/tabs", "/var/log", "/var/tmp", "/var/run", "/dev",
 	} {
 		mode := fs.FileMode(0o755)
 		if d == "/tmp" || d == "/var/tmp" {
 			mode = 0o1777
 		}
-		if d == "/root" || d == "/root/.ssh" {
+		if d == "/root" || d == "/root/.ssh" || d == "/var/cron/tabs" {
 			mode = 0o700
 		}
 		putDir(d, mode)

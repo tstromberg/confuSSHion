@@ -76,6 +76,7 @@ type Container struct {
 	Started time.Time
 	Name    string
 	Image   string // an Images Ref
+	User    string // container process user on host ps/top (defaults to DaemonUser)
 	IP      string // address on the default bridge, such as 172.17.0.2
 	Comm    string // the main process's name, as ps shows it
 	Args    string // its command line, as ps shows it; defaults to Cmd
@@ -281,7 +282,7 @@ func (a *App) Daemons() []webapp.Daemon {
 			procCPU = cUp / procDiv
 		}
 		ds = append(ds, webapp.Daemon{
-			Started: c.Started, App: "docker", User: user, Comm: c.Comm, Args: args,
+			Started: c.Started, App: "docker", User: cmp.Or(c.User, user), Comm: c.Comm, Args: args,
 			CPU: procCPU, PID: c.PID, PPID: ppid, RSSKB: c.RSSKB, VSZKB: c.VSZKB,
 		})
 	}

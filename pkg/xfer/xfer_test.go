@@ -63,6 +63,10 @@ func TestSCPRoundTrip(t *testing.T) {
 		}
 	})
 
+	var srcXfers, dstXfers []vfs.Transfer
+	srcFS.OnTransfer = func(tr vfs.Transfer) { srcXfers = append(srcXfers, tr) }
+	dstFS.OnTransfer = func(tr vfs.Transfer) { dstXfers = append(dstXfers, tr) }
+
 	a, b := biPipe()
 	done := make(chan int, 1)
 	go func() {
@@ -77,6 +81,12 @@ func TestSCPRoundTrip(t *testing.T) {
 
 	if srcCode != 0 || sinkCode != 0 {
 		t.Fatalf("ServeSCP src=%d sink=%d, want 0/0", srcCode, sinkCode)
+	}
+	if len(srcXfers) != 1 || srcXfers[0].Tool != "scp" || srcXfers[0].Sent != int64(len(payload)) || srcXfers[0].Received != 0 {
+		t.Errorf("src transfers = %+v, want sent=%d", srcXfers, len(payload))
+	}
+	if len(dstXfers) != 1 || dstXfers[0].Tool != "scp" || dstXfers[0].Received != int64(len(payload)) || dstXfers[0].Sent != 0 {
+		t.Errorf("dst transfers = %+v, want received=%d", dstXfers, len(payload))
 	}
 	got, err := dstFS.ReadFile("/tmp/bundle/drop.sh")
 	if err != nil || !bytes.Equal(got, payload) {
@@ -94,6 +104,9 @@ func TestSFTPRoundTrip(t *testing.T) {
 			captured = append(captured, p)
 		}
 	})
+
+	var sftpXfers []vfs.Transfer
+	fsys.OnTransfer = func(tr vfs.Transfer) { sftpXfers = append(sftpXfers, tr) }
 
 	srvPipe, cliPipe := biPipe()
 	srvErr := make(chan error, 1)
@@ -154,6 +167,10 @@ func TestSFTPRoundTrip(t *testing.T) {
 	if err := <-srvErr; err != nil {
 		t.Errorf("ServeSFTP() error = %v", err)
 	}
+	if len(sftpXfers) != 1 || sftpXfers[0].Tool != "sftp" ||
+		sftpXfers[0].Received != int64(len(payload)) || sftpXfers[0].Sent != int64(len("Solaris 11.2\n")) {
+		t.Errorf("sftp transfers = %+v, want rx=%d tx=%d", sftpXfers, len(payload), len("Solaris 11.2\n"))
+	}
 	if len(captured) != 1 || captured[0] != "/tmp/up.bin" {
 		t.Errorf("captured = %v, want [/tmp/up.bin]", captured)
 	}
@@ -204,7 +221,7 @@ func TestSecuritySFTPWriteOverflowAndSCPTruncatedClaim(t *testing.T) {
 	// SCP client claiming 32 MiB and sending 0 bytes must fail cleanly without OOM.
 	in := bytes.NewBufferString("C0644 33554432 huge.bin\n")
 	var out bytes.Buffer
-	if err := recvSCP(fsys, "/tmp", true, in, &out, vfs.MaxBytes); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := recvSCP(fsys, "/tmp", true, in, &out, vfs.MaxBytes); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("recvSCP(truncated 32MiB) error = %v, want ErrUnexpectedEOF", err)
 	}
 }

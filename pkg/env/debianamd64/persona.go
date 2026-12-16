@@ -765,7 +765,7 @@ backup/rsync/galadriel /backup/rsync/galadriel zfs rw,noatime,xattr,noacl,casese
 				VMSize:  1238480, VMRSS: 13120,
 			},
 			{
-				PID: dockerAppPID, PPID: dockerShimPID, Comm: "node_exporter",
+				PID: dockerAppPID, PPID: dockerShimPID, UID: 65534, GID: 65534, Comm: "node_exporter",
 				Cmdline: "/bin/node_exporter\x00--collector.zfs\x00",
 				Exe:     "/bin/node_exporter",
 				Cgroup:  "0::/system.slice/docker.service",

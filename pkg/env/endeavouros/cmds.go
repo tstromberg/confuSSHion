@@ -35,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	// Shared portable GNU/POSIX coreutils & text tools.
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name)

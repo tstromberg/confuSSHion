@@ -68,7 +68,7 @@ func (e *Env) addDocker(nodes map[string]*vfs.Node) {
 		},
 		Containers: []dockerapi.Container{{
 			Created: installed.AddDate(0, 0, 4), Started: e.BootTime.Add(29 * time.Second),
-			Name: "zfs-metrics", Image: "prom/node-exporter:v1.9.1",
+			Name: "zfs-metrics", Image: "prom/node-exporter:v1.9.1", User: "nobody",
 			Cmd:     []string{"/bin/node_exporter", "--collector.zfs"},
 			IP:      "172.17.0.2",
 			Comm:    "node_exporter",

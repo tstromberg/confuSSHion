@@ -22,9 +22,10 @@
 #   PHASES         which of "master honeypots" to run (default "master honeypots")
 #   BATCH          honeypots deployed concurrently, 0 for all (default 0)
 #   TIMEOUT        seconds before a wedged deploy is killed, 0 disables (default 900)
-#   DEPLOY_TARGET  make target for honeypots (default deploy)
-#   DRY_RUN        set to anything to print the plan and stop
-#   TRACE          set to anything to run under set -x
+#   DEPLOY_TARGET        make target for honeypots (default deploy)
+#   BEAMLINE_TOKEN_FILE  Atomdrift Beamline token file synced to honeypots (default ~/.tok/beamline-con)
+#   DRY_RUN              set to anything to print the plan and stop
+#   TRACE                set to anything to run under set -x
 
 set -eu
 [ -n "${TRACE:-}" ] && set -x
@@ -37,6 +38,7 @@ PHASES="${PHASES:-master honeypots}"
 BATCH="${BATCH:-0}"
 TIMEOUT="${TIMEOUT:-900}"
 DEPLOY_TARGET="${DEPLOY_TARGET:-deploy}"
+BEAMLINE_TOKEN_FILE="${BEAMLINE_TOKEN_FILE:-${HOME:-}/.tok/beamline-con}"
 DRY_RUN="${DRY_RUN:-}"
 
 log()  { printf '==> %s\n' "$*"; }
@@ -47,6 +49,34 @@ die()  { warn "$*"; exit 1; }
 sh_quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
+
+read_token_file() {
+    if [ -s "$1" ]; then
+        awk '!/^[[:space:]]*#/ && NF {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 ~ /^[^=]+=.+$/ && $0 !~ /^[^=]+==+$/) {
+                sub(/^[^=]*=/, "")
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            }
+            print
+            exit
+        }' "$1"
+    fi
+}
+
+beamline_token=""
+beamline_token_src=""
+if [ -n "${TRACE:-}" ]; then set +x; fi
+if [ -n "${ATOMDRIFT_TOKEN:-}" ]; then
+    beamline_token="$ATOMDRIFT_TOKEN"
+    beamline_token_src="ATOMDRIFT_TOKEN"
+elif [ -s "$BEAMLINE_TOKEN_FILE" ]; then
+    beamline_token="$(read_token_file "$BEAMLINE_TOKEN_FILE")"
+    if [ -n "$beamline_token" ]; then
+        beamline_token_src="$BEAMLINE_TOKEN_FILE"
+    fi
+fi
+if [ -n "${TRACE:-}" ]; then set -x; fi
 
 case "$BATCH" in
     ''|*[!0-9]*) die "BATCH must be a non-negative integer, got '$BATCH'" ;;
@@ -154,6 +184,9 @@ if [ -n "$run_master" ]; then
 fi
 if [ -n "$run_honeypots" ]; then
     note "honeypots:$run_honeypots ($DEPLOY_TARGET)"
+    if [ -n "$beamline_token_src" ]; then
+        note "beamline:  $beamline_token_src -> ~/.tok/beamline-con"
+    fi
 fi
 
 if [ -n "$DRY_RUN" ]; then
@@ -223,6 +256,18 @@ if [ "$(uname -s)" = "FreeBSD" ]; then
     fi
 fi
 
+if [ -n "${ROLLOUT_BEAMLINE_TOKEN:-}" ]; then
+    (
+        umask 077
+        mkdir -p "$HOME/.tok"
+        chmod 700 "$HOME/.tok"
+        printf '%s\n' "$ROLLOUT_BEAMLINE_TOKEN" > "$HOME/.tok/beamline-con.tmp"
+        chmod 600 "$HOME/.tok/beamline-con.tmp"
+        mv -f "$HOME/.tok/beamline-con.tmp" "$HOME/.tok/beamline-con"
+    )
+    unset ROLLOUT_BEAMLINE_TOKEN
+fi
+
 "$mk" "$ROLLOUT_TARGET"
 REMOTE
 }
@@ -265,6 +310,13 @@ deploy_host() {
     {
         printf 'ROLLOUT_REPO=%s\n' "$(sh_quote "$REPO")"
         printf 'ROLLOUT_TARGET=%s\n' "$(sh_quote "$target")"
+        if [ "$target" != "deploy-master" ] && [ -n "$beamline_token" ]; then
+            if [ -n "${TRACE:-}" ]; then set +x; fi
+            printf 'ROLLOUT_BEAMLINE_TOKEN=%s\n' "$(sh_quote "$beamline_token")"
+            if [ -n "${TRACE:-}" ]; then set -x; fi
+        else
+            printf 'ROLLOUT_BEAMLINE_TOKEN=\n'
+        fi
         remote_script
     } | run_ssh -o BatchMode=yes -- "$host" sh -s >"$logfile" 2>&1 &
     ssh_pid=$!

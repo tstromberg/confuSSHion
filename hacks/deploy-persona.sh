@@ -556,12 +556,21 @@ SERVICE_PORT_FLAGS="${SERVICE_PORT_FLAGS:+${SERVICE_PORT_FLAGS} }--web-ports=${W
 # Fail fast before SSH or go build if either required token (bots or llm) is missing.
 read_token_file() {
     if [ -s "$1" ]; then
-        awk '!/^[[:space:]]*#/ && NF { sub(/^[^=]*=/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print; exit }' "$1"
+        awk '!/^[[:space:]]*#/ && NF {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 ~ /^[^=]+=.+$/ && $0 !~ /^[^=]+==+$/) {
+                sub(/^[^=]*=/, "")
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            }
+            print
+            exit
+        }' "$1"
     fi
 }
 
 BOTS_TOKEN_FILE="${BOTS_TOKEN_FILE:-${HOME:-}/.tok/bots}"
 LLM_TOKEN_FILE="${LLM_TOKEN_FILE:-${HOME:-}/.tok/llm}"
+BEAMLINE_TOKEN_FILE="${BEAMLINE_TOKEN_FILE:-${HOME:-}/.tok/beamline-con}"
 
 BOTS_TOKEN_VAL="${MASTER_TOKEN:-}"
 if [ -z "${BOTS_TOKEN_VAL}" ]; then
@@ -577,6 +586,14 @@ if [ -z "${LLM_TOKEN_VAL}" ]; then
 fi
 if [ -z "${LLM_TOKEN_VAL}" ]; then
     die "missing LLM API token (set LLM_API_KEY/GEMINI_API_KEY or create ${LLM_TOKEN_FILE})"
+fi
+
+BEAMLINE_TOKEN_VAL="${ATOMDRIFT_TOKEN:-}"
+if [ -z "${BEAMLINE_TOKEN_VAL}" ]; then
+    BEAMLINE_TOKEN_VAL="$(read_token_file "${BEAMLINE_TOKEN_FILE}")"
+fi
+if [ -z "${BEAMLINE_TOKEN_VAL}" ]; then
+    printf 'warning: missing Atomdrift Beamline token (set ATOMDRIFT_TOKEN or create %s); Beamline uploads will be unauthenticated\n' "${BEAMLINE_TOKEN_FILE}" >&2
 fi
 
 format_listen_stream() {
@@ -655,10 +672,13 @@ printf '==> Building static %s/%s binary...\n' "${TARGET_OS}" "${GOARCH_TARGET}"
         go build -trimpath -ldflags='-s -w' -o "${BIN_LOCAL}" .
 )
 
-# Stage required bots and LLM tokens (0600) for the service env file.
+# Stage required bots and LLM tokens, plus optional Beamline token (0600), for the service env file.
 (umask 077 && printf '%s\n' "${BOTS_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/bots.token")
 (umask 077 && printf '%s\n' "${LLM_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/llm.token")
-unset BOTS_TOKEN_VAL LLM_TOKEN_VAL
+if [ -n "${BEAMLINE_TOKEN_VAL}" ]; then
+    (umask 077 && printf '%s\n' "${BEAMLINE_TOKEN_VAL}" > "${TMPDIR_DEPLOY}/beamline.token")
+fi
+unset BOTS_TOKEN_VAL LLM_TOKEN_VAL BEAMLINE_TOKEN_VAL
 
 CANARY_DIR="${CANARY_DIR:-${HOME:-}/.canaries}"
 EXPECTED_CANARY_FILES="webbug.url handover.docx Q4-Executive-Compensation.pdf dns.domain mysql.sql wireguard.conf kubeconfig webdav.url"
@@ -973,6 +993,13 @@ fi
 if [ -s "${STAGE}/llm.token" ]; then
     sed -i '/^LLM_API_KEY=/d' "/etc/${SERVICE_NAME}/env"
     printf 'LLM_API_KEY=%s\n' "$(head -n 1 "${STAGE}/llm.token")" >> "/etc/${SERVICE_NAME}/env"
+    chown root:root "/etc/${SERVICE_NAME}/env"
+    chmod 0600 "/etc/${SERVICE_NAME}/env"
+fi
+
+if [ -s "${STAGE}/beamline.token" ]; then
+    sed -i '/^ATOMDRIFT_TOKEN=/d' "/etc/${SERVICE_NAME}/env"
+    printf 'ATOMDRIFT_TOKEN=%s\n' "$(head -n 1 "${STAGE}/beamline.token")" >> "/etc/${SERVICE_NAME}/env"
     chown root:root "/etc/${SERVICE_NAME}/env"
     chmod 0600 "/etc/${SERVICE_NAME}/env"
 fi
@@ -1554,6 +1581,13 @@ if [ -s "${STAGE}/llm.token" ]; then
     chmod 0600 "${ENV_FILE}"
 fi
 
+if [ -s "${STAGE}/beamline.token" ]; then
+    sed -i '' '/^ATOMDRIFT_TOKEN=/d' "${ENV_FILE}"
+    printf 'ATOMDRIFT_TOKEN=%s\n' "$(head -n 1 "${STAGE}/beamline.token")" >> "${ENV_FILE}"
+    chown root:wheel "${ENV_FILE}"
+    chmod 0600 "${ENV_FILE}"
+fi
+
 if [ -s "${STAGE}/canaries.tar" ]; then
     rm -rf "${ETC_DIR}/canaries"
     install -d -o root -g "${SVC_USER}" -m 0750 "${ETC_DIR}/canaries"
@@ -1661,6 +1695,9 @@ if [ "${is_remote}" -eq 1 ]; then
     printf '==> Staging %s binary and service files to %s:%s...\n' "${TARGET_OS}" "${HOST}" "${REMOTE_STAGE}"
 
     set -- "${BIN_LOCAL}" "${TMPDIR_DEPLOY}/install.sh" "${TMPDIR_DEPLOY}/deploy.conf" "${TMPDIR_DEPLOY}/bots.token" "${TMPDIR_DEPLOY}/llm.token"
+    if [ -s "${TMPDIR_DEPLOY}/beamline.token" ]; then
+        set -- "$@" "${TMPDIR_DEPLOY}/beamline.token"
+    fi
     if [ -s "${TMPDIR_DEPLOY}/canaries.tar" ]; then
         set -- "$@" "${TMPDIR_DEPLOY}/canaries.tar"
     fi

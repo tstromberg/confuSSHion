@@ -37,7 +37,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	h := e.host()
-	for name, fn := range solaris11.PortableCommands() {
+	portable := solaris11.PortableCommands()
+	solaris11.ApplyBSDCoreutils(portable)
+	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
 	reg(shell.AshSh, "/bin/sh")

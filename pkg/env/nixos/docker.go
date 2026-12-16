@@ -90,7 +90,7 @@ func (e *Env) addDocker(nodes map[string]*vfs.Node) {
 		},
 		Containers: []dockerapi.Container{{
 			Created: installed.AddDate(0, 0, 3), Started: e.BootTime.Add(27 * time.Second),
-			Name: "pg-exporter", Image: "prometheuscommunity/postgres-exporter:v0.16.0",
+			Name: "pg-exporter", Image: "prometheuscommunity/postgres-exporter:v0.16.0", User: "nobody",
 			Cmd:     []string{"/bin/postgres_exporter", "--web.listen-address=:9187"},
 			IP:      "172.17.0.2",
 			Comm:    "postgres_export",

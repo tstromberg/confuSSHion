@@ -137,3 +137,91 @@ func TestSessionAuthenticityScenario(t *testing.T) {
 		})
 	}
 }
+
+// TestCrossPersonaAccuracyAudit verifies across all GNU/Linux, BSD, and BusyBox
+// personas that coreutils/grep error messages match the host OS (never leaking
+// Solaris phrasing), crontab writes to the OS's authentic spool directory, and
+// non-ext4/NVMe Linux personas never leak jbd2/sda2-8 in top.
+func TestCrossPersonaAccuracyAudit(t *testing.T) {
+	must := func(p env.Persona, err error) env.Persona {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	root := map[string]*vfs.Node{"/": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"}}
+
+	cases := []struct {
+		name           string
+		p              env.Persona
+		wantMvErr      string
+		wantRmdirErr   string
+		wantGrepErr    string
+		wantCronPath   string
+		wantEtcCrontab bool
+		forbidTop      []string
+	}{
+		{"opensuse-leap", must(opensuse.New(nil, opensuse.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/tabs/root", true, []string{"jbd2/sda2-8"}},
+		{"almalinux-ua", must(almalinux.New(nil, almalinux.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/root", true, []string{"jbd2/sda2-8"}},
+		{"fedora", must(fedora.New(nil, fedora.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/root", true, []string{"jbd2/sda2-8"}},
+		{"openeuler-loongarch", must(openeuler.New(nil, openeuler.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/root", true, []string{"jbd2/sda2-8"}},
+		{"astra-linux", must(astralinux.New(nil, astralinux.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/crontabs/root", true, []string{"jbd2/sda2-8"}},
+		{"ubuntu-amd64", must(ubuntuamd64.New(nil, ubuntuamd64.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/crontabs/root", true, nil},
+		{"debian-riscv", must(debianriscv.New(nil, debianriscv.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/crontabs/root", true, nil},
+		{"raspios", must(raspios.New(nil, raspios.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/crontabs/root", true, nil},
+		{"redstar-os", must(redstar.New(nil, redstar.Config{})), "mv: cannot stat '/no/src': No such file or directory", "rmdir: failed to remove '/no/dir': No such file or directory", "grep: /no/file: No such file or directory", "/var/spool/cron/root", true, nil},
+		{"freebsd-amd64", must(freebsdamd64.New(nil, freebsdamd64.Config{})), "mv: rename /no/src to /tmp/dst: No such file or directory", "rmdir: /no/dir: No such file or directory", "grep: /no/file: No such file or directory", "/var/cron/tabs/root", true, nil},
+		{"openbsd-arm64", must(openbsdarm64.New(nil, openbsdarm64.Config{})), "mv: rename /no/src to /tmp/dst: No such file or directory", "rmdir: /no/dir: No such file or directory", "grep: /no/file: No such file or directory", "/var/cron/tabs/root", false, nil},
+		{"dragonflybsd", must(dragonflybsd.New(nil, dragonflybsd.Config{})), "mv: rename /no/src to /tmp/dst: No such file or directory", "rmdir: /no/dir: No such file or directory", "grep: /no/file: No such file or directory", "/var/cron/tabs/root", true, nil},
+		{"netbsd-vax", must(netbsdvax.New(root, netbsdvax.Config{})), "mv: rename /no/src to /tmp/dst: No such file or directory", "rmdir: /no/dir: No such file or directory", "grep: /no/file: No such file or directory", "/var/cron/tabs/root", false, nil},
+		{"macos", must(macos.New(root, workstation.Config{})), "mv: rename /no/src to /tmp/dst: No such file or directory", "rmdir: /no/dir: No such file or directory", "grep: /no/file: No such file or directory", "/usr/lib/cron/tabs/root", false, nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := &vfs.FS{Base: tc.p.Info().Base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+			run := func(cmd string) (string, string, int) {
+				var out, errOut bytes.Buffer
+				sh := shell.New(fsys, 14820, "/root", tc.p.InitialEnv("root"))
+				sh.Cmds = tc.p.Commands()
+				sh.Stdout, sh.Stderr = &out, &errOut
+				code := sh.RunCommand(t.Context(), cmd)
+				return out.String(), errOut.String(), code
+			}
+
+			if _, errStr, rc := run("mv /no/src /tmp/dst"); rc != 1 || !strings.Contains(errStr, tc.wantMvErr) {
+				t.Errorf("mv = (rc=%d, err=%q), want rc=1 err=%q", rc, errStr, tc.wantMvErr)
+			}
+			if _, errStr, rc := run("rmdir /no/dir"); rc != 1 || !strings.Contains(errStr, tc.wantRmdirErr) {
+				t.Errorf("rmdir = (rc=%d, err=%q), want rc=1 err=%q", rc, errStr, tc.wantRmdirErr)
+			}
+			if _, errStr, _ := run("grep foo /no/file"); !strings.Contains(errStr, tc.wantGrepErr) {
+				t.Errorf("grep = %q, want %q", errStr, tc.wantGrepErr)
+			}
+			if tc.wantEtcCrontab {
+				if _, err := fsys.Stat("/etc/crontab"); err != nil {
+					t.Errorf("missing /etc/crontab: %v", err)
+				}
+			}
+			if tc.wantCronPath != "" {
+				if _, errStr, rc := run("echo '0 * * * * /bin/true' | crontab -"); rc != 0 || errStr != "" {
+					t.Errorf("crontab install failed: rc=%d err=%q", rc, errStr)
+				} else if _, err := fsys.Stat(tc.wantCronPath); err != nil {
+					t.Errorf("crontab did not write expected spool %s: %v", tc.wantCronPath, err)
+				}
+			}
+			if len(tc.forbidTop) > 0 {
+				topOut, _, rc := run("top -bn1")
+				if rc != 0 {
+					t.Errorf("top -bn1 failed: rc=%d", rc)
+				}
+				for _, bad := range tc.forbidTop {
+					if strings.Contains(topOut, bad) {
+						t.Errorf("top -bn1 leaked %q", bad)
+					}
+				}
+			}
+		})
+	}
+}

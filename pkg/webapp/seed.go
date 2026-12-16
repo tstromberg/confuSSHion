@@ -148,23 +148,33 @@ func (f *Files) Exists(p string) bool {
 	return ok
 }
 
-// parents creates p's missing parent directories. It reports false, adding
-// nothing, if p would sit under a symlink or file, leaving the persona's
-// layout alone.
+// parents creates p's missing parent directories and bumps the immediate
+// existing ancestor directory's MTime if f.MTime is newer. It reports false,
+// adding nothing, if p would sit under a symlink or file, leaving the
+// persona's layout alone.
 func (f *Files) parents(p string) bool {
 	var missing []string
+	var ancestor string
 	for d := path.Dir(p); d != "/" && d != "."; d = path.Dir(d) {
 		n, ok := f.Nodes[d]
 		if ok {
 			if !n.Mode.IsDir() {
 				return false
 			}
+			ancestor = d
 			break
 		}
 		missing = append(missing, d)
 	}
 	for _, d := range missing {
 		f.Nodes[d] = &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: f.Owner, Group: f.Group, MTime: f.MTime, Size: 512}
+	}
+	if ancestor != "" && !f.MTime.IsZero() {
+		if n := f.Nodes[ancestor]; n != nil && f.MTime.After(n.MTime) {
+			cp := *n
+			cp.MTime = f.MTime
+			f.Nodes[ancestor] = &cp
+		}
 	}
 	return true
 }

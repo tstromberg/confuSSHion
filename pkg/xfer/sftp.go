@@ -9,6 +9,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -18,6 +19,7 @@ import (
 // ServeSFTP serves the SFTP subsystem over rw backed strictly by fsys, starting
 // in homeDir. Nothing touches the host filesystem.
 func ServeSFTP(fsys *vfs.FS, homeDir string, rw io.ReadWriteCloser) error {
+	start := time.Now()
 	if homeDir == "" {
 		homeDir = "/"
 	}
@@ -32,14 +34,27 @@ func ServeSFTP(fsys *vfs.FS, homeDir string, rw io.ReadWriteCloser) error {
 	defer srv.Close() //nolint:errcheck // closing completed SFTP session
 	err := srv.Serve()
 	if errors.Is(err, io.EOF) {
-		return nil
+		err = nil
 	}
+	status := ""
+	if err != nil {
+		status = err.Error()
+	}
+	fsys.RecordTransfer(vfs.Transfer{
+		Tool:     "sftp",
+		Received: adapter.rxBytes.Load(),
+		Sent:     adapter.txBytes.Load(),
+		Duration: time.Since(start),
+		Status:   status,
+	})
 	return err
 }
 
 type sftpVFS struct {
-	fsys *vfs.FS
-	home string
+	fsys    *vfs.FS
+	home    string
+	rxBytes atomic.Int64
+	txBytes atomic.Int64
 }
 
 func (s *sftpVFS) resolve(p string) string {
@@ -57,7 +72,7 @@ func (s *sftpVFS) Fileread(r *sftp.Request) (io.ReaderAt, error) {
 	if err != nil {
 		return nil, mapSFTPErr(err)
 	}
-	return bytes.NewReader(data), nil
+	return &countingReaderAt{r: bytes.NewReader(data), count: &s.txBytes}, nil
 }
 
 func (s *sftpVFS) Filewrite(r *sftp.Request) (io.WriterAt, error) {
@@ -93,10 +108,11 @@ func (s *sftpVFS) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 		}
 	}
 	return &vfsWriterAt{
-		fsys: s.fsys,
-		path: abs,
-		mode: mode,
-		buf:  initData,
+		fsys:    s.fsys,
+		path:    abs,
+		mode:    mode,
+		buf:     initData,
+		rxBytes: &s.rxBytes,
 	}, nil
 }
 
@@ -176,12 +192,26 @@ func (s *sftpVFS) Lstat(r *sftp.Request) (sftp.ListerAt, error) {
 	return listerAt{vfsFileInfo{name: path.Base(abs), node: node}}, nil
 }
 
+type countingReaderAt struct {
+	r     io.ReaderAt
+	count *atomic.Int64
+}
+
+func (c *countingReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := c.r.ReadAt(p, off)
+	if n > 0 && c.count != nil {
+		c.count.Add(int64(n))
+	}
+	return n, err
+}
+
 type vfsWriterAt struct {
-	fsys *vfs.FS
-	path string
-	buf  []byte
-	mode fs.FileMode
-	mu   sync.Mutex
+	fsys    *vfs.FS
+	rxBytes *atomic.Int64
+	path    string
+	buf     []byte
+	mode    fs.FileMode
+	mu      sync.Mutex
 }
 
 func (w *vfsWriterAt) WriteAt(p []byte, off int64) (int, error) {
@@ -200,6 +230,9 @@ func (w *vfsWriterAt) WriteAt(p []byte, off int64) (int, error) {
 		w.buf = grown
 	}
 	copy(w.buf[off:], p)
+	if w.rxBytes != nil {
+		w.rxBytes.Add(int64(len(p)))
+	}
 	return len(p), nil
 }
 

@@ -35,6 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
@@ -44,7 +45,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which")
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
-	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh")
+	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh", "/usr/bin/dash", "/bin/dash")
 	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
 	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
 	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")

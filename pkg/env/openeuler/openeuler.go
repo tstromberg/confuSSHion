@@ -405,6 +405,20 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/issue.net", "Authorized users only. All activities may be monitored and reported.\n"+
 		"IDC: 北京亦庄机房 B04-U12 (Loongson-3C5000 / openEuler 24.03 LTS)\n") //nolint:gosmopolitan // authentic Beijing IDC banner
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
+	if _, ok := nodes["/etc/crontab"]; !ok {
+		putFile("/etc/crontab",
+			"SHELL=/bin/bash\n"+
+				"PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"+
+				"MAILTO=root\n\n"+
+				"# For details see man 4 crontabs\n"+
+				"# Example of job definition:\n"+
+				"# .---------------- minute (0 - 59)\n"+
+				"# |  .------------- hour (0 - 23)\n"+
+				"# |  |  .---------- day of month (1 - 31)\n"+
+				"# |  |  |  .------- month (1 - 12) OR jan,feb,mar,apr ...\n"+
+				"# |  |  |  |  .---- day of week (0 - 6) (Sunday=0 or 7)\n"+
+				"# *  *  *  *  * user-name  command to be executed\n")
+	}
 	populateAccounts(nodes, now)
 	e.populateProcAndSys(nodes, now)
 

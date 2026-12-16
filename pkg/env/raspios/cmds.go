@@ -78,6 +78,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
@@ -95,6 +96,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
 	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
 	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	// Shared unixcmd implementations.
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")

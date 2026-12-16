@@ -368,3 +368,32 @@ func TestSuperuserByRule(t *testing.T) {
 		t.Error("a nil view is a superuser")
 	}
 }
+
+func TestBaseWithNodesBumpsParentMTime(t *testing.T) {
+	old := time.Date(2022, time.March, 15, 0, 0, 0, 0, time.UTC)
+	newer := time.Date(2026, time.November, 21, 13, 27, 0, 0, time.UTC)
+	orig, err := NewBase(map[string]*Node{
+		"/":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: old},
+		"/etc":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: old},
+		"/etc/cron.d": {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root", MTime: old},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := orig.WithNodes(map[string]*Node{
+		"/etc/cron.d/docvault-sync": {Mode: 0o644, Owner: "root", Group: "root", MTime: newer, Data: []byte("x"), Size: 1},
+		"/etc/sub/deep/file":        {Mode: 0o644, Owner: "root", Group: "root", MTime: newer, Data: []byte("y"), Size: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !orig.nodes["/etc/cron.d"].MTime.Equal(old) {
+		t.Errorf("orig /etc/cron.d MTime mutated to %v", orig.nodes["/etc/cron.d"].MTime)
+	}
+	if !next.nodes["/etc/cron.d"].MTime.Equal(newer) {
+		t.Errorf("next /etc/cron.d MTime = %v, want %v", next.nodes["/etc/cron.d"].MTime, newer)
+	}
+	if !next.nodes["/etc"].MTime.Equal(newer) {
+		t.Errorf("next /etc MTime = %v, want %v (from synthesized /etc/sub)", next.nodes["/etc"].MTime, newer)
+	}
+}

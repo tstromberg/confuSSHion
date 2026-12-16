@@ -235,33 +235,94 @@ type grepOpts struct {
 	lineMatch  bool
 	fixed      bool
 	recursive  bool
+	noMessages bool
 	maxCount   int
 	before     int // -B: lines of leading context
 	after      int // -A: lines of trailing context
 }
 
-func cmdGrep(ctx context.Context, p *shell.Proc) int  { return runGrep(ctx, p, false) }
-func cmdEgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, false) }
-func cmdFgrep(ctx context.Context, p *shell.Proc) int { return runGrep(ctx, p, true) }
+func cmdGrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorSolaris)
+}
+
+func cmdEgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorSolaris)
+}
+
+func cmdFgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, true, cmdFlavorSolaris)
+}
+
+// CmdGNUGrep implements GNU grep(1) with Linux error wording ("grep: <file>: <err>").
+func CmdGNUGrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorGNU)
+}
+
+// CmdGNUEgrepQuiet implements GNU grep < 3.8 egrep (no obsolescence warning).
+func CmdGNUEgrepQuiet(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorGNU)
+}
+
+// CmdGNUFgrepQuiet implements GNU grep < 3.8 fgrep (no obsolescence warning).
+func CmdGNUFgrepQuiet(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, true, cmdFlavorGNU)
+}
 
 // CmdGNUEgrep implements GNU grep >= 3.8's egrep wrapper, which warns to stderr
 // that egrep is obsolescent before delegating to grep -E.
 func CmdGNUEgrep(ctx context.Context, p *shell.Proc) int {
 	p.Errorf("egrep: warning: egrep is obsolescent; using grep -E")
-	return runGrep(ctx, p, false)
+	return runGrep(ctx, p, false, cmdFlavorGNU)
 }
 
 // CmdGNUFgrep implements GNU grep >= 3.8's fgrep wrapper, which warns to stderr
 // that fgrep is obsolescent before delegating to grep -F.
 func CmdGNUFgrep(ctx context.Context, p *shell.Proc) int {
 	p.Errorf("fgrep: warning: fgrep is obsolescent; using grep -F")
-	return runGrep(ctx, p, true)
+	return runGrep(ctx, p, true, cmdFlavorGNU)
 }
 
-func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool) int {
+// CmdBSDGrep implements BSD grep(1) with BSD error wording.
+func CmdBSDGrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorBSD)
+}
+
+// CmdBSDEgrep implements BSD egrep(1) with BSD error wording.
+func CmdBSDEgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorBSD)
+}
+
+// CmdBSDFgrep implements BSD fgrep(1) with BSD error wording.
+func CmdBSDFgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, true, cmdFlavorBSD)
+}
+
+// CmdBusyBoxGrep implements BusyBox grep with BusyBox error wording.
+func CmdBusyBoxGrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorBusyBox)
+}
+
+// CmdBusyBoxEgrep implements BusyBox egrep with BusyBox error wording.
+func CmdBusyBoxEgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, false, cmdFlavorBusyBox)
+}
+
+// CmdBusyBoxFgrep implements BusyBox fgrep with BusyBox error wording.
+func CmdBusyBoxFgrep(ctx context.Context, p *shell.Proc) int {
+	return runGrep(ctx, p, true, cmdFlavorBusyBox)
+}
+
+func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool, flavor cmdFlavor) int {
 	opts, patterns, files := parseGrepArgs(proc.Args[1:], fixedDefault)
 	if len(patterns) == 0 {
-		proc.Errorf("Usage: grep [-c|-l|-q] [-bhinsvw] pattern [file ...]")
+		switch flavor {
+		case cmdFlavorGNU:
+			proc.Errorf("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.")
+		case cmdFlavorBSD:
+			proc.Errorf("usage: grep [-abcdDEFGHhIiJLlMmnOopqRSsUVvwXxZz] [-A num] [-B num] [-C[num]] [-e pattern] [-f file] [pattern] [file ...]")
+		default:
+			proc.Errorf("Usage: grep [-c|-l|-q] [-bhinsvw] pattern [file ...]")
+		}
 		return 2
 	}
 	re, err := compileGrepRegex(patterns, opts)
@@ -282,8 +343,12 @@ func runGrep(_ context.Context, proc *shell.Proc, fixedDefault bool) int {
 	for _, name := range files {
 		data, err := readInput(proc, name)
 		if err != nil {
-			if !opts.quiet {
-				proc.Errorf("grep: can't open %s", name)
+			if !opts.quiet && !opts.noMessages {
+				if flavor == cmdFlavorSolaris {
+					proc.Errorf("grep: can't open %s", name)
+				} else {
+					proc.Errorf("grep: %s: %s", name, vfsErrMsg(err))
+				}
 			}
 			hadErr = true
 			continue
@@ -351,6 +416,8 @@ func parseGrepFlagCluster(flags string, args []string, idx int, opts *grepOpts, 
 			opts.withFile = true
 		case 'q':
 			opts.quiet = true
+		case 's':
+			opts.noMessages = true
 		case 'o':
 			opts.onlyMatch = true
 		case 'w':
@@ -429,6 +496,8 @@ func parseGrepLongFlag(arg string, args []string, idx int, opts *grepOpts, patte
 		opts.filesNo = true
 	case arg == "--no-filename":
 		opts.noFilename = true
+	case arg == "--no-messages":
+		opts.noMessages = true
 	case arg == "--with-filename":
 		opts.withFile = true
 	case arg == "--quiet" || arg == "--silent":

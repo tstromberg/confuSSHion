@@ -27,6 +27,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
+	portable["cat"] = solaris11.CmdGNUCat
 	delete(portable, "crontab")
 	for name, fn := range portable {
 		reg(fn, name)

@@ -202,7 +202,7 @@ func (e Event) OutputEvidence() EventOutputEvidence {
 		return OutputClientRequest
 	case "sql", "styx", "redis":
 		return OutputMixedExchange
-	case "http-upload", "redis-payload":
+	case "http-upload", "redis-payload", "xfer":
 		return OutputCaptureDetail
 	default:
 		return OutputReply

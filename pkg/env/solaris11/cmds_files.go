@@ -782,11 +782,24 @@ func mkdirAll(fsys *vfs.FS, abs string, mode fs.FileMode) error {
 	return err
 }
 
-func cmdRmdir(_ context.Context, p *shell.Proc) int {
+func cmdRmdir(ctx context.Context, p *shell.Proc) int { return runRmdir(ctx, p, cmdFlavorSolaris) }
+
+// CmdGNURmdir implements GNU coreutils rmdir(1) with Linux error wording and exit code 1.
+func CmdGNURmdir(ctx context.Context, p *shell.Proc) int { return runRmdir(ctx, p, cmdFlavorGNU) }
+
+// CmdBusyBoxRmdir implements BusyBox rmdir with concise error wording and exit code 1.
+func CmdBusyBoxRmdir(ctx context.Context, p *shell.Proc) int {
+	return runRmdir(ctx, p, cmdFlavorBusyBox)
+}
+
+// CmdBSDRmdir implements BSD rmdir(1) with BSD error wording and exit code 1.
+func CmdBSDRmdir(ctx context.Context, p *shell.Proc) int { return runRmdir(ctx, p, cmdFlavorBSD) }
+
+func runRmdir(_ context.Context, p *shell.Proc, flavor cmdFlavor) int {
 	parents := false
 	var dirs []string
 	for _, arg := range p.Args[1:] {
-		if arg == "-p" {
+		if arg == "-p" || (flavor == cmdFlavorGNU && arg == "--parents") {
 			parents = true
 			continue
 		}
@@ -796,20 +809,37 @@ func cmdRmdir(_ context.Context, p *shell.Proc) int {
 		dirs = append(dirs, arg)
 	}
 	if len(dirs) == 0 {
-		p.Errorf("rmdir: usage: rmdir [-p] dirname ...")
-		return 2
+		switch flavor {
+		case cmdFlavorGNU:
+			p.Errorf("rmdir: missing operand\nTry 'rmdir --help' for more information.")
+			return 1
+		case cmdFlavorBusyBox:
+			p.Errorf("rmdir: missing operand")
+			return 1
+		case cmdFlavorBSD:
+			p.Errorf("usage: rmdir [-p] directory ...")
+			return 1
+		default:
+			p.Errorf("rmdir: usage: rmdir [-p] dirname ...")
+			return 2
+		}
 	}
 	status := 0
 	for _, dir := range dirs {
 		abs := p.Abs(dir)
-		if err := p.Sh.FS.Remove(abs); err != nil {
-			p.Errorf("rmdir: directory %q: %s", dir, vfsErrMsg(err))
-			status = 2
+		err := removeDirOnly(p.Sh.FS, abs)
+		if err != nil {
+			reportRmdirError(p, flavor, dir, err)
+			if flavor == cmdFlavorSolaris {
+				status = 2
+			} else {
+				status = 1
+			}
 			continue
 		}
 		if parents {
 			for cur := path.Dir(abs); cur != "/" && cur != "."; cur = path.Dir(cur) {
-				if err := p.Sh.FS.Remove(cur); err != nil {
+				if err := removeDirOnly(p.Sh.FS, cur); err != nil {
 					break
 				}
 			}
@@ -818,7 +848,42 @@ func cmdRmdir(_ context.Context, p *shell.Proc) int {
 	return status
 }
 
-func cmdCp(_ context.Context, p *shell.Proc) int {
+func removeDirOnly(fsys *vfs.FS, abs string) error {
+	node, err := fsys.Lstat(abs)
+	if err != nil {
+		return err
+	}
+	if !node.Mode.IsDir() {
+		return vfs.ErrNotDir
+	}
+	return fsys.Remove(abs)
+}
+
+func reportRmdirError(p *shell.Proc, flavor cmdFlavor, dir string, err error) {
+	switch flavor {
+	case cmdFlavorGNU:
+		p.Errorf("rmdir: failed to remove '%s': %s", dir, vfsErrMsg(err))
+	case cmdFlavorBusyBox:
+		p.Errorf("rmdir: '%s': %s", dir, vfsErrMsg(err))
+	case cmdFlavorBSD:
+		p.Errorf("rmdir: %s: %s", dir, vfsErrMsg(err))
+	default:
+		p.Errorf("rmdir: directory %q: %s", dir, vfsErrMsg(err))
+	}
+}
+
+func cmdCp(ctx context.Context, p *shell.Proc) int { return runCp(ctx, p, cmdFlavorSolaris) }
+
+// CmdGNUCp implements GNU coreutils cp(1) with Linux error wording and exit code 1.
+func CmdGNUCp(ctx context.Context, p *shell.Proc) int { return runCp(ctx, p, cmdFlavorGNU) }
+
+// CmdBusyBoxCp implements BusyBox cp with concise error wording and exit code 1.
+func CmdBusyBoxCp(ctx context.Context, p *shell.Proc) int { return runCp(ctx, p, cmdFlavorBusyBox) }
+
+// CmdBSDCp implements BSD cp(1) with BSD error wording and exit code 1.
+func CmdBSDCp(ctx context.Context, p *shell.Proc) int { return runCp(ctx, p, cmdFlavorBSD) }
+
+func runCp(_ context.Context, p *shell.Proc, flavor cmdFlavor) int {
 	recursive := false
 	var args []string
 	for _, arg := range p.Args[1:] {
@@ -831,16 +896,14 @@ func cmdCp(_ context.Context, p *shell.Proc) int {
 		args = append(args, arg)
 	}
 	if len(args) < 2 {
-		p.Errorf("Usage: cp [-f] [-i] [-p] [-r|-R] source ... target")
-		return 2
+		return reportMissingOperand(p, flavor, "cp", "Usage: cp [-f] [-i] [-p] [-r|-R] source ... target", args)
 	}
 	dst := args[len(args)-1]
 	dstAbs := p.Abs(dst)
 	dstNode, dstErr := p.Sh.FS.Stat(dstAbs)
 	dstIsDir := dstErr == nil && dstNode.Mode.IsDir()
 	if len(args) > 2 && !dstIsDir {
-		p.Errorf("cp: %s: not a directory", dst)
-		return 2
+		return reportNotDirTarget(p, flavor, "cp", dst)
 	}
 	status := 0
 	for _, src := range args[:len(args)-1] {
@@ -850,11 +913,46 @@ func cmdCp(_ context.Context, p *shell.Proc) int {
 			target = path.Join(dstAbs, path.Base(srcAbs))
 		}
 		if err := copyPath(p.Sh.FS, srcAbs, target, recursive); err != nil {
-			p.Errorf("cp: cannot copy %s to %s: %s", src, dst, vfsErrMsg(err))
-			status = 2
+			reportCpError(p, flavor, src, dst, err)
+			if flavor == cmdFlavorSolaris {
+				status = 2
+			} else {
+				status = 1
+			}
 		}
 	}
 	return status
+}
+
+func reportCpError(p *shell.Proc, flavor cmdFlavor, src, dst string, err error) {
+	switch flavor {
+	case cmdFlavorGNU:
+		switch {
+		case errors.Is(err, vfs.ErrNotExist):
+			p.Errorf("cp: cannot stat '%s': %s", src, vfsErrMsg(err))
+		case errors.Is(err, vfs.ErrIsDir):
+			p.Errorf("cp: -r not specified; omitting directory '%s'", src)
+		default:
+			p.Errorf("cp: cannot copy '%s' to '%s': %s", src, dst, vfsErrMsg(err))
+		}
+	case cmdFlavorBusyBox:
+		switch {
+		case errors.Is(err, vfs.ErrNotExist):
+			p.Errorf("cp: can't stat '%s': %s", src, vfsErrMsg(err))
+		case errors.Is(err, vfs.ErrIsDir):
+			p.Errorf("cp: omitting directory '%s'", src)
+		default:
+			p.Errorf("cp: can't create '%s': %s", dst, vfsErrMsg(err))
+		}
+	case cmdFlavorBSD:
+		if errors.Is(err, vfs.ErrIsDir) {
+			p.Errorf("cp: %s is a directory (not copied).", src)
+			return
+		}
+		p.Errorf("cp: %s: %s", src, vfsErrMsg(err))
+	default:
+		p.Errorf("cp: cannot copy %s to %s: %s", src, dst, vfsErrMsg(err))
+	}
 }
 
 const (
@@ -917,7 +1015,18 @@ func copyPathBounded(fsys *vfs.FS, src, dst string, recursive bool, depth int, c
 	return nil
 }
 
-func cmdMv(_ context.Context, p *shell.Proc) int {
+func cmdMv(ctx context.Context, p *shell.Proc) int { return runMv(ctx, p, cmdFlavorSolaris) }
+
+// CmdGNUMv implements GNU coreutils mv(1) with Linux error wording and exit code 1.
+func CmdGNUMv(ctx context.Context, p *shell.Proc) int { return runMv(ctx, p, cmdFlavorGNU) }
+
+// CmdBusyBoxMv implements BusyBox mv with concise error wording and exit code 1.
+func CmdBusyBoxMv(ctx context.Context, p *shell.Proc) int { return runMv(ctx, p, cmdFlavorBusyBox) }
+
+// CmdBSDMv implements BSD mv(1) with BSD error wording and exit code 1.
+func CmdBSDMv(ctx context.Context, p *shell.Proc) int { return runMv(ctx, p, cmdFlavorBSD) }
+
+func runMv(_ context.Context, p *shell.Proc, flavor cmdFlavor) int {
 	var args []string
 	for _, arg := range p.Args[1:] {
 		if len(arg) > 1 && arg[0] == '-' {
@@ -926,16 +1035,14 @@ func cmdMv(_ context.Context, p *shell.Proc) int {
 		args = append(args, arg)
 	}
 	if len(args) < 2 {
-		p.Errorf("Usage: mv [-f] [-i] source ... target")
-		return 2
+		return reportMissingOperand(p, flavor, "mv", "Usage: mv [-f] [-i] source ... target", args)
 	}
 	dst := args[len(args)-1]
 	dstAbs := p.Abs(dst)
 	dstNode, dstErr := p.Sh.FS.Stat(dstAbs)
 	dstIsDir := dstErr == nil && dstNode.Mode.IsDir()
 	if len(args) > 2 && !dstIsDir {
-		p.Errorf("mv: %s: not a directory", dst)
-		return 2
+		return reportNotDirTarget(p, flavor, "mv", dst)
 	}
 	status := 0
 	for _, src := range args[:len(args)-1] {
@@ -945,11 +1052,70 @@ func cmdMv(_ context.Context, p *shell.Proc) int {
 			target = path.Join(dstAbs, path.Base(srcAbs))
 		}
 		if err := p.Sh.FS.Rename(srcAbs, target); err != nil {
-			p.Errorf("mv: cannot rename %s to %s: %s", src, dst, vfsErrMsg(err))
-			status = 2
+			reportMvError(p, flavor, src, dst, err)
+			if flavor == cmdFlavorSolaris {
+				status = 2
+			} else {
+				status = 1
+			}
 		}
 	}
 	return status
+}
+
+func reportMvError(p *shell.Proc, flavor cmdFlavor, src, dst string, err error) {
+	switch flavor {
+	case cmdFlavorGNU:
+		if errors.Is(err, vfs.ErrNotExist) {
+			p.Errorf("mv: cannot stat '%s': %s", src, vfsErrMsg(err))
+			return
+		}
+		p.Errorf("mv: cannot move '%s' to '%s': %s", src, dst, vfsErrMsg(err))
+	case cmdFlavorBusyBox:
+		p.Errorf("mv: can't rename '%s': %s", src, vfsErrMsg(err))
+	case cmdFlavorBSD:
+		p.Errorf("mv: rename %s to %s: %s", src, dst, vfsErrMsg(err))
+	default:
+		p.Errorf("mv: cannot rename %s to %s: %s", src, dst, vfsErrMsg(err))
+	}
+}
+
+func reportMissingOperand(p *shell.Proc, flavor cmdFlavor, name, solarisUsage string, args []string) int {
+	switch flavor {
+	case cmdFlavorGNU:
+		if len(args) == 1 {
+			p.Errorf("%s: missing destination file operand after '%s'", name, args[0])
+		} else {
+			p.Errorf("%s: missing file operand", name)
+		}
+		return 1
+	case cmdFlavorBusyBox:
+		p.Errorf("%s: missing operand", name)
+		return 1
+	case cmdFlavorBSD:
+		p.Errorf("usage: %s source target", name)
+		return 1
+	default:
+		p.Errorf("%s", solarisUsage)
+		return 2
+	}
+}
+
+func reportNotDirTarget(p *shell.Proc, flavor cmdFlavor, name, dst string) int {
+	switch flavor {
+	case cmdFlavorGNU:
+		p.Errorf("%s: target '%s' is not a directory", name, dst)
+		return 1
+	case cmdFlavorBusyBox:
+		p.Errorf("%s: target '%s' is not a directory", name, dst)
+		return 1
+	case cmdFlavorBSD:
+		p.Errorf("%s: %s is not a directory", name, dst)
+		return 1
+	default:
+		p.Errorf("%s: %s: not a directory", name, dst)
+		return 2
+	}
 }
 
 func cmdTouch(_ context.Context, p *shell.Proc) int {
@@ -994,28 +1160,34 @@ func cmdTouch(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdChmod(ctx context.Context, p *shell.Proc) int {
-	return runChmod(ctx, p, chmodSolaris)
+	return runChmod(ctx, p, cmdFlavorSolaris)
 }
 
 // CmdGNUChmod implements GNU coreutils chmod(1) with Linux error wording.
 func CmdGNUChmod(ctx context.Context, p *shell.Proc) int {
-	return runChmod(ctx, p, chmodGNU)
+	return runChmod(ctx, p, cmdFlavorGNU)
 }
 
 // CmdBusyBoxChmod implements BusyBox chmod with concise "chmod: <path>: <err>" diagnostics.
 func CmdBusyBoxChmod(ctx context.Context, p *shell.Proc) int {
-	return runChmod(ctx, p, chmodBusyBox)
+	return runChmod(ctx, p, cmdFlavorBusyBox)
 }
 
-type chmodFlavor int
+// CmdBSDChmod implements BSD chmod(1) with BSD error wording.
+func CmdBSDChmod(ctx context.Context, p *shell.Proc) int {
+	return runChmod(ctx, p, cmdFlavorBSD)
+}
+
+type cmdFlavor int
 
 const (
-	chmodSolaris chmodFlavor = iota
-	chmodGNU
-	chmodBusyBox
+	cmdFlavorSolaris cmdFlavor = iota
+	cmdFlavorGNU
+	cmdFlavorBusyBox
+	cmdFlavorBSD
 )
 
-func runChmod(_ context.Context, p *shell.Proc, flavor chmodFlavor) int {
+func runChmod(_ context.Context, p *shell.Proc, flavor cmdFlavor) int {
 	recursive := false
 	endOpts := false
 	var args []string
@@ -1034,8 +1206,11 @@ func runChmod(_ context.Context, p *shell.Proc, flavor chmodFlavor) int {
 	}
 	if len(args) < 2 {
 		switch flavor {
-		case chmodGNU, chmodBusyBox:
+		case cmdFlavorGNU, cmdFlavorBusyBox:
 			p.Errorf("chmod: missing operand")
+			return 1
+		case cmdFlavorBSD:
+			p.Errorf("usage: chmod [-fhv] [-R [-H | -L | -P]] mode file ...")
 			return 1
 		default:
 			p.Errorf("Usage: chmod [-fR] <absolute-mode> file ...")
@@ -1047,9 +1222,9 @@ func runChmod(_ context.Context, p *shell.Proc, flavor chmodFlavor) int {
 	for _, target := range args[1:] {
 		if err := chmodPath(p.Sh.FS, p.Abs(target), spec, recursive); err != nil {
 			switch flavor {
-			case chmodGNU:
+			case cmdFlavorGNU:
 				p.Errorf("chmod: cannot access '%s': %s", target, vfsErrMsg(err))
-			case chmodBusyBox:
+			case cmdFlavorBusyBox, cmdFlavorBSD:
 				p.Errorf("chmod: %s: %s", target, vfsErrMsg(err))
 			default:
 				p.Errorf("chmod: WARNING: can't change %s: %s", target, vfsErrMsg(err))

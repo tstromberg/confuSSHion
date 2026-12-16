@@ -332,6 +332,12 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 			writeCastFrame(w, sec, strings.ReplaceAll(sanitizeTerminal(ev.Output), "\n", "\r\n"))
 			continue
 		}
+		if ev.Kind == "xfer" {
+			if note := formatXferNote(ev.Output); note != "" {
+				writeCastFrame(w, sec, "["+note+"]\r\n")
+			}
+			continue
+		}
 		if cPrompt, curlCmd, ok := formatHTTPCurl(sess, &ev, true); ok {
 			writeCastFrame(w, sec, cPrompt+strings.ReplaceAll(curlCmd, "\n", "\r\n")+"\r\n")
 			if ev.ExitCode != 0 {
@@ -1445,6 +1451,12 @@ func formatRawDump(sess *store.Session) string {
 			sb.WriteString(sanitizeTerminal(ev.Output))
 			if !strings.HasSuffix(ev.Output, "\n") {
 				sb.WriteByte('\n')
+			}
+			continue
+		}
+		if ev.Kind == "xfer" {
+			if note := formatXferNote(ev.Output); note != "" {
+				fmt.Fprintf(&sb, "[%s]\n", note)
 			}
 			continue
 		}

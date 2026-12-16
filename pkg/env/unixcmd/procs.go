@@ -399,8 +399,24 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 	var sb strings.Builder
 	loads := LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
 	cache := mem.BuffersKB + mem.CachedKB
-	used := mem.TotalKB - mem.FreeKB - cache
-	uDelta, sDelta := MonitorCPUJitter(st.Tick)
+	freeKB := mem.FreeKB
+	availKB := mem.AvailableKB
+	// In single-frame batch mode, derive a smooth time-varying tick so consecutive
+	// `top -bn1` calls show realistic CPU and page-cache drift rather than a frozen frame.
+	jitterTick := st.Tick
+	if !st.Interactive {
+		jitterTick += int(time.Now().Unix() / 3)
+	}
+	uDelta, sDelta := MonitorCPUJitter(jitterTick)
+	if cache > 64*1024 && freeKB > 64*1024 {
+		memShift := int(mix64(uint64(jitterTick)*0x9e3779b97f4a7c15)%32768) - 16384 // ±16 MiB
+		freeKB += memShift
+		cache -= memShift
+		if availKB > 0 {
+			availKB = min(max(availKB+memShift/4, freeKB), mem.TotalKB)
+		}
+	}
+	used := mem.TotalKB - freeKB - cache
 
 	sleeping = max(sleeping+LiveProcCountDelta(st), 0)
 	fmt.Fprintf(&sb, "top -%s\n", uptimeLineWithLoad(h, Users(p), loads))
@@ -463,9 +479,9 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		fmt.Fprintf(&sb, "%%Cpu(s): %4.1f us, %4.1f sy,  0.0 ni, %4.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n", us, sy, id)
 	}
 	fmt.Fprintf(&sb, "MiB Mem : %8.1f total, %8.1f free, %8.1f used, %8.1f buff/cache\n",
-		mib(mem.TotalKB), mib(mem.FreeKB), mib(used), mib(cache))
+		mib(mem.TotalKB), mib(freeKB), mib(used), mib(cache))
 	fmt.Fprintf(&sb, "MiB Swap: %8.1f total, %8.1f free, %8.1f used. %8.1f avail Mem\n\n",
-		mib(mem.SwapTotalKB), mib(mem.SwapFreeKB), mib(mem.SwapTotalKB-mem.SwapFreeKB), mib(mem.AvailableKB))
+		mib(mem.SwapTotalKB), mib(mem.SwapFreeKB), mib(mem.SwapTotalKB-mem.SwapFreeKB), mib(availKB))
 	fmt.Fprintf(&sb, "%*s USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n", w, "PID")
 	for i := range rows {
 		r := &rows[i]
@@ -475,8 +491,8 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		} else if r.Stat != "" {
 			stCh = r.Stat[:1]
 		}
-		fmt.Fprintf(&sb, "%*d %-8s %3s %3d %7d %6d %6d %s %5.1f %5.1f %9s %s\n", w, r.PID, psUser(r.User),
-			topPR(&r.Proc), r.NI, r.VSZKB, r.RSSKB, topSHR(&r.Proc), stCh,
+		fmt.Fprintf(&sb, "%*d %-8s %3s %3d %7s %6s %6s %s %5.1f %5.1f %9s %s\n", w, r.PID, psUser(r.User),
+			topPR(&r.Proc), r.NI, topProcpsKB(r.VSZKB, 7), topProcpsKB(r.RSSKB, 6), topProcpsKB(topSHR(&r.Proc), 6), stCh,
 			r.cpuPct, float64(r.RSSKB)*100/float64(max(mem.TotalKB, 1)), topTime(r.CPU), cmdText(&r.Proc))
 	}
 	sb.WriteByte('\n')
@@ -500,11 +516,23 @@ func topSHR(r *Proc) int {
 	if r.SHRKB > 0 {
 		return min(r.SHRKB, r.RSSKB)
 	}
-	shr := r.RSSKB / 2
-	if r.RSSKB > 16384 && shr > 24576 {
-		return 24576
+	// Derive a realistic, deterministic per-process shared-memory figure
+	// aligned to 4 KiB pages rather than a uniform RSS/2 or flat 24 MiB cap.
+	var h uint32 = 2166136261
+	h ^= uint32(r.PID) //nolint:gosec // non-crypto display jitter
+	h *= 16777619
+	for i := range len(r.Cmd) {
+		h ^= uint32(r.Cmd[i])
+		h *= 16777619
 	}
-	return shr
+	pct := int(34 + h%23) // 34%..56% of RSS
+	shr := (r.RSSKB * pct) / 100
+	capKB := 18432 + int((h>>8)%14336) // ~18..32 MiB ceiling for large heaps
+	if r.RSSKB > 16384 && shr > capKB {
+		shr = capKB
+	}
+	shr = (shr / 4) * 4
+	return min(max(shr, 4), r.RSSKB)
 }
 
 func topCPUPct(h *Host, r *Proc) float64 {
@@ -615,7 +643,10 @@ func DaemonCPU(up time.Duration, div int64, floor time.Duration) time.Duration {
 
 // LinuxKernelThreads returns authentic Linux kernel threads (PID 2..N,
 // VIRT/RES/SHR = 0, bracketed argv) for the host's CPU count and kernel era.
-func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
+// fsThreads names the host's actual filesystem journal/cleaner threads (e.g.
+// "btrfs-cleaner", "btrfs-transacti", "xfsaild/dm-0", "jbd2/nvme0n1p2-");
+// when omitted on modern Linux it defaults to "jbd2/sda2-8".
+func LinuxKernelThreads(cpus int, legacy bool, up time.Duration, fsThreads ...string) []Proc {
 	cpus = clamp(cpus, 1, 16)
 	var rows []Proc
 	pid := 2
@@ -681,7 +712,7 @@ func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
 	add(2, "0", -20, "I<", "kworker/0:0H", DaemonCPU(up, ktJitterDiv(280000, "kworker/0:0H"), 20*time.Millisecond))
 	add(2, "0", -20, "I<", "mm_percpu_wq", 0)
 	add(2, "20", 0, "I", "rcu_preempt", DaemonCPU(up, ktJitterDiv(21500, "rcu_preempt"), 2*time.Second))
-	for i := range min(cpus, 8) {
+	for i := range cpus {
 		mName := fmt.Sprintf("migration/%d", i)
 		kName := fmt.Sprintf("ksoftirqd/%d", i)
 		add(2, "rt", 0, "S", mName, DaemonCPU(up, ktJitterDiv(185000, mName), 60*time.Millisecond))
@@ -692,8 +723,14 @@ func LinuxKernelThreads(cpus int, legacy bool, up time.Duration) []Proc {
 	add(2, "20", 0, "S", "kauditd", DaemonCPU(up, ktJitterDiv(140000, "kauditd"), 80*time.Millisecond))
 	add(2, "20", 0, "S", "khungtaskd", DaemonCPU(up, ktJitterDiv(320000, "khungtaskd"), 30*time.Millisecond))
 	add(2, "20", 0, "S", "kswapd0", DaemonCPU(up, ktJitterDiv(99000, "kswapd0"), 180*time.Millisecond))
-	add(2, "20", 0, "S", "jbd2/sda2-8", DaemonCPU(up, ktJitterDiv(62000, "jbd2/sda2-8"), 220*time.Millisecond))
-	add(2, "20", 0, "I", "kworker/u16:2", DaemonCPU(up, ktJitterDiv(88000, "kworker/u16:2"), 140*time.Millisecond))
+	if len(fsThreads) == 0 {
+		fsThreads = []string{"jbd2/sda2-8"}
+	}
+	for _, ft := range fsThreads {
+		add(2, "20", 0, "S", ft, DaemonCPU(up, ktJitterDiv(62000, ft), 220*time.Millisecond))
+	}
+	kwName := fmt.Sprintf("kworker/u%d:2", max(cpus*2, 4))
+	add(2, "20", 0, "I", kwName, DaemonCPU(up, ktJitterDiv(88000, kwName), 140*time.Millisecond))
 	return rows
 }
 
@@ -710,6 +747,23 @@ func clamp(v, lo, hi int) int {
 // topTime formats CPU time as top's TIME+ column: minutes:seconds.hundredths.
 func topTime(d time.Duration) string {
 	return fmt.Sprintf("%d:%02d.%02d", int(d/time.Minute), int(d%time.Minute/time.Second), int(d%time.Second/(10*time.Millisecond)))
+}
+
+// topProcpsKB formats a KiB figure as procps-ng 3.3+ top does: raw KiB while
+// it fits width digits, scaling to "g" (or "t") once it overflows.
+func topProcpsKB(kb, width int) string {
+	s := strconv.Itoa(kb)
+	if len(s) <= width {
+		return s
+	}
+	gb := float64(kb) / (1024 * 1024)
+	if s = fmt.Sprintf("%.1fg", gb); len(s) <= width {
+		return s
+	}
+	if s = strconv.Itoa(int(gb+0.5)) + "g"; len(s) <= width {
+		return s
+	}
+	return fmt.Sprintf("%.1ft", gb/1024)
 }
 
 // topKB formats a KiB figure as procps 3.2 top does, scaling to "m" or "g"

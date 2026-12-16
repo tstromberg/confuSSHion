@@ -222,21 +222,34 @@ func (h *Holodeck) openTCP(ctx context.Context, sid string, fsys *vfs.FS, tool, 
 	address := net.JoinHostPort(host, port)
 	if h.net == nil {
 		klog.Infof("session[%s] %s address=%q outbound disabled", sid, tool, address)
+		fsys.RecordTransfer(vfs.Transfer{
+			Tool:   tool,
+			Target: address,
+			Status: "outbound disabled",
+		})
 		return nil, errConnTimedOut
 	}
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, ncTotal)
 	conn, err := h.net.DialTCP(ctx, address)
 	if err != nil {
 		cancel()
 		klog.Infof("session[%s] %s address=%q connect failed: %v", sid, tool, address, err)
+		dialErr := errConnTimedOut
 		if errors.Is(err, syscall.ECONNREFUSED) {
-			return nil, errConnRefused
+			dialErr = errConnRefused
 		}
-		return nil, errConnTimedOut
+		fsys.RecordTransfer(vfs.Transfer{
+			Tool:     tool,
+			Target:   address,
+			Duration: time.Since(start),
+			Status:   strings.ToLower(dialErr.Error()),
+		})
+		return nil, dialErr
 	}
 	t := &tcpStream{
 		conn: conn, fs: fsys, sid: sid, tool: tool, address: address,
-		limit: h.net.Limit(), start: time.Now(), cancel: cancel, onCapture: h.markTCPFetched,
+		limit: h.net.Limit(), start: start, cancel: cancel, onCapture: h.markTCPFetched,
 	}
 	// The deadline ends a read blocked on a server that never closes.
 	t.stop = context.AfterFunc(ctx, func() { _ = conn.Close() }) //nolint:errcheck // closing ends a blocked read
@@ -312,8 +325,16 @@ func (t *tcpStream) Close() error {
 	t.cancel()
 	_ = t.conn.Close() //nolint:errcheck // best-effort close
 	remote := t.conn.RemoteAddr().String()
+	elapsed := time.Since(t.start)
 	klog.Infof("session[%s] %s address=%q remote=%s received=%dB sent=%dB duration=%s",
-		t.sid, t.tool, t.address, remote, len(t.received), t.sent, time.Since(t.start).Round(time.Millisecond))
+		t.sid, t.tool, t.address, remote, len(t.received), t.sent, elapsed.Round(time.Millisecond))
+	t.fs.RecordTransfer(vfs.Transfer{
+		Tool:     t.tool,
+		Target:   t.address,
+		Received: int64(len(t.received)),
+		Sent:     int64(t.sent),
+		Duration: elapsed,
+	})
 	host, port, err := net.SplitHostPort(remote)
 	if err != nil {
 		host, port, _ = net.SplitHostPort(t.address) //nolint:errcheck // address was joined from host and port

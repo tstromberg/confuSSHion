@@ -412,10 +412,12 @@ func (h *Holodeck) runTelnetSession(
 		User:  usr.Name,
 		Group: usr.Group,
 	}
+	transfers := newTransferCollector(fsys)
 	fsys.SetMeta(env.MetaPeer, sess.RemoteAddr)
 	fsys.SetMeta(env.MetaService, "telnet")
 
 	onStart := func(cmd string) {
+		transfers.Drain()
 		h.setActiveCmd(sess.RemoteIP, sess.SID, cmd)
 		klog.V(2).Infof("session[%s] cmd start persona=%q host=%q user=%q from=%s cmd=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, cmd)
@@ -426,6 +428,7 @@ func (h *Holodeck) runTelnetSession(
 		klog.Infof("session[%s] cmd persona=%q host=%q user=%q from=%s exit=%d out=%dB cmd=%q output=%q",
 			sess.SID, sess.Env, sess.Hostname, sess.User, sess.RemoteIP, exitCode, len(output), cmd, previewText(output, maxLogOutput))
 		h.recordEvent(ctx, sess, "cmd", cmd, output, exitCode)
+		h.flushTransfers(ctx, sess, transfers.Drain())
 		h.harvestInputURLs(ctx, sess, cmd, cmd, 0)
 	}
 
@@ -459,7 +462,7 @@ func (h *Holodeck) runTelnetSession(
 
 	// posixShell starts a fresh login shell, as each CALL QP2TERM starts a process.
 	posixShell := func(ctx context.Context) int {
-		sh := shell.New(fsys, sessionPIDFor(curEnv, sess.SID), home, initEnv)
+		sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), home, initEnv)
 		sh.Cmds = curEnv.Commands()
 		setBash(curEnv, sh, initEnv["SHELL"])
 		sh.ExecDelay = curEnv.ExecDelay

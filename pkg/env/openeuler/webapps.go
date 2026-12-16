@@ -236,6 +236,7 @@ func (e *Env) addDockerAndPostgres(nodes map[string]*vfs.Node, installed time.Ti
 				Started: e.BootTime.Add(33 * time.Second),
 				Name:    "loong-cache",
 				Image:   "memcached:1.6-alpine",
+				User:    "11211",
 				Cmd:     []string{"memcached", "-m", "64"},
 				IP:      "172.17.0.2",
 				Comm:    "memcached",

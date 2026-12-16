@@ -181,40 +181,63 @@ func ServeSCP(fsys *vfs.FS, dir string, args []string, rw io.ReadWriter) int {
 		return path.Join(dir, name)
 	}
 
+	start := time.Now()
 	if sink {
 		dst := resolve(targets[0])
-		if err := recvSCP(fsys, dst, targetDir, rw, rw, vfs.MaxBytes); err != nil {
+		n, err := recvSCP(fsys, dst, targetDir, rw, rw, vfs.MaxBytes)
+		status := ""
+		code := 0
+		if err != nil {
 			writeSCPError(rw, "scp: "+err.Error())
-			return 1
+			status = err.Error()
+			code = 1
 		}
-		return 0
+		fsys.RecordTransfer(vfs.Transfer{
+			Tool:     "scp",
+			Target:   dst,
+			Received: n,
+			Duration: time.Since(start),
+			Status:   status,
+		})
+		return code
 	}
 
 	var resolved []string
 	for _, t := range targets {
 		resolved = append(resolved, resolve(t))
 	}
-	if err := sendSCP(fsys, resolved, recursive, preserve, rw, rw, vfs.MaxBytes); err != nil {
+	n, err := sendSCP(fsys, resolved, recursive, preserve, rw, rw, vfs.MaxBytes)
+	status := ""
+	code := 0
+	if err != nil {
 		writeSCPError(rw, "scp: "+err.Error())
-		return 1
+		status = err.Error()
+		code = 1
 	}
-	return 0
+	fsys.RecordTransfer(vfs.Transfer{
+		Tool:     "scp",
+		Target:   strings.Join(resolved, ", "),
+		Sent:     n,
+		Duration: time.Since(start),
+		Status:   status,
+	})
+	return code
 }
 
 // recvSCP runs the SCP sink protocol (reading C/D/E/T records from r, sending
 // acks to w) and writes received files/directories into fsys at target.
-func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writer, maxBytes int64) error {
+func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writer, maxBytes int64) (int64, error) {
 	if mustBeDir {
 		node, err := fsys.Stat(target)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if !node.Mode.IsDir() {
-			return fmt.Errorf("%s: not a directory", target)
+			return 0, fmt.Errorf("%s: not a directory", target)
 		}
 	}
 	if err := writeAck(w); err != nil {
-		return err
+		return 0, err
 	}
 
 	br := bufio.NewReader(r)
@@ -226,26 +249,26 @@ func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writ
 	for {
 		line, err := readHeaderLine(br)
 		if errors.Is(err, io.EOF) {
-			return nil
+			return totalWritten, nil
 		}
 		if err != nil {
-			return err
+			return totalWritten, err
 		}
 		if line == "" {
 			continue
 		}
 		if line[0] == ackWarn || line[0] == ackFatal {
-			return errors.New(strings.TrimSpace(line[1:]))
+			return totalWritten, errors.New(strings.TrimSpace(line[1:]))
 		}
 		hdr, err := ParseSCPHeader(line)
 		if err != nil {
-			return err
+			return totalWritten, err
 		}
 		switch hdr.kind {
 		case 'T':
 			pendingMTime = time.Unix(hdr.mtime, 0).UTC()
 			if err := writeAck(w); err != nil {
-				return err
+				return totalWritten, err
 			}
 		case 'E':
 			if len(stack) > 1 {
@@ -253,31 +276,31 @@ func recvSCP(fsys *vfs.FS, target string, mustBeDir bool, r io.Reader, w io.Writ
 			}
 			pendingMTime = time.Time{}
 			if err := writeAck(w); err != nil {
-				return err
+				return totalWritten, err
 			}
 		case 'D':
 			if len(stack) >= maxSCPDepth || entries >= maxSCPEntries {
-				return vfs.ErrNoSpace
+				return totalWritten, vfs.ErrNoSpace
 			}
 			dst, err := recvSCPDir(fsys, stack[len(stack)-1], hdr, pendingMTime, w)
 			if err != nil {
-				return err
+				return totalWritten, err
 			}
 			pendingMTime = time.Time{}
 			stack = append(stack, dst)
 			entries++
 		case 'C':
 			if entries >= maxSCPEntries || hdr.size > maxBytes-totalWritten {
-				return vfs.ErrNoSpace
+				return totalWritten, vfs.ErrNoSpace
 			}
 			if err := recvSCPFile(fsys, stack[len(stack)-1], hdr, pendingMTime, br, w); err != nil {
-				return err
+				return totalWritten, err
 			}
 			pendingMTime = time.Time{}
 			totalWritten += hdr.size
 			entries++
 		default:
-			return fmt.Errorf("unexpected scp record %q", hdr.kind)
+			return totalWritten, fmt.Errorf("unexpected scp record %q", hdr.kind)
 		}
 	}
 }
@@ -331,18 +354,18 @@ func recvSCPFile(fsys *vfs.FS, cur string, hdr scpHeader, mtime time.Time, br *b
 
 // sendSCP runs the SCP source protocol (sending C/D/E/T records to w and
 // reading acks from r) for targets in fsys.
-func sendSCP(fsys *vfs.FS, targets []string, recursive, preserve bool, r io.Reader, w io.Writer, maxBytes int64) error {
+func sendSCP(fsys *vfs.FS, targets []string, recursive, preserve bool, r io.Reader, w io.Writer, maxBytes int64) (int64, error) {
 	br := bufio.NewReader(r)
 	if err := readAck(br); err != nil {
-		return err
+		return 0, err
 	}
 	state := &scpSendState{maxBytes: maxBytes}
 	for _, target := range targets {
 		if err := sendOneSCP(fsys, target, recursive, preserve, br, w, state, 0); err != nil {
-			return err
+			return state.totalSent, err
 		}
 	}
-	return nil
+	return state.totalSent, nil
 }
 
 type scpSendState struct {
@@ -514,80 +537,149 @@ func NewClient(limit int64, timeout time.Duration) *Client {
 
 // Fetch downloads opts.RemotePath from opts.Host into fsys at localDst.
 func (c *Client) Fetch(ctx context.Context, opts OutboundOpts, fsys *vfs.FS, localDst string) error {
+	start := time.Now()
+	target := formatOutboundTarget(opts)
+	var received int64
+	var outErr error
+	defer func() {
+		status := ""
+		if outErr != nil {
+			status = outErr.Error()
+		}
+		fsys.RecordTransfer(vfs.Transfer{
+			Tool:     "scp",
+			Target:   target,
+			Received: received,
+			Duration: time.Since(start),
+			Status:   status,
+		})
+	}()
+
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	client, err := c.dialSSH(ctx, opts)
 	if err != nil {
+		outErr = err
 		return err
 	}
 	defer client.Close() //nolint:errcheck // closing completed ssh client
 
 	sess, err := client.NewSession()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	defer sess.Close() //nolint:errcheck // closing completed ssh session
 
 	stdin, err := sess.StdinPipe()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	stdout, err := sess.StdoutPipe()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	remoteCmd := buildRemoteSCPCmd("-f", opts.RemotePath, opts.Recursive, opts.Preserve)
 	if err := sess.Start(remoteCmd); err != nil {
+		outErr = err
 		return err
 	}
 
-	recvErr := recvSCP(fsys, localDst, false, stdout, stdin, c.limit)
+	var recvErr error
+	received, recvErr = recvSCP(fsys, localDst, false, stdout, stdin, c.limit)
 	_ = stdin.Close() //nolint:errcheck // signal EOF to remote scp
 	waitErr := sess.Wait()
 	if recvErr != nil {
+		outErr = recvErr
 		return recvErr
 	}
+	outErr = waitErr
 	return waitErr
 }
 
 // Push uploads localSrc from fsys to opts.RemotePath on opts.Host.
 func (c *Client) Push(ctx context.Context, opts OutboundOpts, fsys *vfs.FS, localSrc string) error {
+	start := time.Now()
+	target := formatOutboundTarget(opts)
+	var sent int64
+	var outErr error
+	defer func() {
+		status := ""
+		if outErr != nil {
+			status = outErr.Error()
+		}
+		fsys.RecordTransfer(vfs.Transfer{
+			Tool:     "scp",
+			Target:   target,
+			Sent:     sent,
+			Duration: time.Since(start),
+			Status:   status,
+		})
+	}()
+
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	client, err := c.dialSSH(ctx, opts)
 	if err != nil {
+		outErr = err
 		return err
 	}
 	defer client.Close() //nolint:errcheck // closing completed ssh client
 
 	sess, err := client.NewSession()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	defer sess.Close() //nolint:errcheck // closing completed ssh session
 
 	stdin, err := sess.StdinPipe()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	stdout, err := sess.StdoutPipe()
 	if err != nil {
+		outErr = err
 		return err
 	}
 	remoteCmd := buildRemoteSCPCmd("-t", opts.RemotePath, opts.Recursive, opts.Preserve)
 	if err := sess.Start(remoteCmd); err != nil {
+		outErr = err
 		return err
 	}
 
-	sendErr := sendSCP(fsys, []string{localSrc}, opts.Recursive, opts.Preserve, stdout, stdin, c.limit)
+	var sendErr error
+	sent, sendErr = sendSCP(fsys, []string{localSrc}, opts.Recursive, opts.Preserve, stdout, stdin, c.limit)
 	_ = stdin.Close() //nolint:errcheck // signal EOF to remote scp
 	waitErr := sess.Wait()
 	if sendErr != nil {
+		outErr = sendErr
 		return sendErr
 	}
+	outErr = waitErr
 	return waitErr
+}
+
+func formatOutboundTarget(opts OutboundOpts) string {
+	host := strings.TrimSpace(opts.Host)
+	if host == "" {
+		return opts.RemotePath
+	}
+	if opts.Port > 0 && opts.Port != 22 {
+		host = net.JoinHostPort(host, strconv.Itoa(opts.Port))
+	} else if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	p := opts.RemotePath
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return "scp://" + host + p
 }
 
 func buildRemoteSCPCmd(mode, remotePath string, recursive, preserve bool) string {

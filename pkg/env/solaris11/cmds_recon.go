@@ -1792,6 +1792,25 @@ func (e *Env) cmdPkg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
+// detectCronDir returns the persona's authentic crontab spool directory by
+// probing OS-specific locations in most-specific-first order.
+func detectCronDir(fsys *vfs.FS) string {
+	for _, dir := range []string{
+		"/var/spool/cron/tabs",     // openSUSE / SLES
+		"/var/spool/cron/crontabs", // Debian / Ubuntu / Solaris / AIX / UnixWare / IRIX
+		"/usr/spool/cron/crontabs", // Pre-SVR4 (UNICOS)
+		"/var/cron/tabs",           // FreeBSD / OpenBSD / NetBSD / DragonFly BSD
+		"/usr/lib/cron/tabs",       // macOS (/private/var/at/tabs)
+		"/etc/crontabs",            // OpenWrt
+		"/var/spool/cron",          // RHEL / Fedora / AlmaLinux / openEuler / Arch / Red Star
+	} {
+		if node, err := fsys.Stat(dir); err == nil && node.Mode.IsDir() {
+			return dir
+		}
+	}
+	return "/var/spool/cron/crontabs"
+}
+
 func cmdCrontab(_ context.Context, p *shell.Proc) int {
 	user := p.Sh.FS.User
 	args := p.Args[1:]
@@ -1799,13 +1818,7 @@ func cmdCrontab(_ context.Context, p *shell.Proc) int {
 		user = args[1]
 		args = args[2:]
 	}
-	cronDir := "/var/spool/cron/crontabs"
-	if _, err := p.Sh.FS.Stat(cronDir); err != nil {
-		// Pre-SVR4 layouts (UNICOS, for one) keep the spool under /usr.
-		if _, err := p.Sh.FS.Stat("/usr/spool/cron/crontabs"); err == nil {
-			cronDir = "/usr/spool/cron/crontabs"
-		}
-	}
+	cronDir := detectCronDir(p.Sh.FS)
 	cronPath := cronDir + "/" + user
 	if len(args) == 0 {
 		// Piped `echo ... | crontab` installs from stdin when non-interactive.

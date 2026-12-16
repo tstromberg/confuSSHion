@@ -40,6 +40,8 @@ var nativePrograms = []string{
 // Commands implements env.Persona: the RPM tools bash runs, by path.
 func (e *Env) Commands() map[string]shell.Command {
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyGNUCoreutils(portable)
+	portable["cat"] = solaris11.CmdGNUCat
 	cmds := make(map[string]shell.Command, len(unixTools)+2)
 	for _, name := range unixTools {
 		if fn := portable[name]; fn != nil {

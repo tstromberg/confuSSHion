@@ -464,6 +464,14 @@ DISTRIB_CODENAME="rolling"
 	putFile("/etc/locale.conf", "LANG=en_US.UTF-8\n", 0o644, "root", "root")
 	putFile("/etc/vconsole.conf", "KEYMAP=us\nXKBLAYOUT=us\n", 0o644, "root", "root")
 	putFile("/etc/timezone", "America/New_York\n", 0o644, "root", "root")
+	if _, ok := nodes["/etc/crontab"]; !ok {
+		putFile("/etc/crontab",
+			"SHELL=/bin/bash\n"+
+				"PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"+
+				"MAILTO=root\n\n"+
+				"# For details see man 4 crontabs\n",
+			0o644, "root", "root")
+	}
 	nodes["/etc/localtime"] = &vfs.Node{
 		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "root",
 		MTime: mtime, Target: "/usr/share/zoneinfo/America/New_York", Size: int64(len("/usr/share/zoneinfo/America/New_York")),

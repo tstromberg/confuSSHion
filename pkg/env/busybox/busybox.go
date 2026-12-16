@@ -108,6 +108,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	}
 
 	portable := solaris11.PortableCommands()
+	solaris11.ApplyBusyBoxCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands()) // BusyBox's od, hexdump and xxd print as GNU's do
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)

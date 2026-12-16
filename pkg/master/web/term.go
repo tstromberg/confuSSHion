@@ -150,6 +150,7 @@ func outputLines(s string) []string {
 // included.
 func transcriptTerm(sess *store.Session) termView {
 	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, true)
+	hasXfer := slices.ContainsFunc(sess.Events, func(e ingest.Event) bool { return e.Kind == "xfer" })
 	var prevSID string
 	logins := 0
 	for i := range sess.Events {
@@ -165,6 +166,16 @@ func transcriptTerm(sess *store.Session) termView {
 				})
 			}
 			prevSID = ev.LoginSID
+		}
+		if ev.Kind == "xfer" {
+			if note := formatXferNote(ev.Output); note != "" {
+				tv.Lines = append(tv.Lines, termLine{
+					Kind:  "note",
+					Text:  "[" + note + "]",
+					Title: ev.TS.UTC().Format("15:04:05 UTC"),
+				})
+			}
+			continue
 		}
 		if sqlLines, ok := formatSQLTermLines(sess, ev, true); ok {
 			tv.Lines = append(tv.Lines, sqlLines...)
@@ -187,6 +198,13 @@ func transcriptTerm(sess *store.Session) termView {
 		}
 		if ev.ExitCode != 0 {
 			tv.Lines = append(tv.Lines, termLine{Kind: "err", Text: fmt.Sprintf("[exit %d]", ev.ExitCode)})
+		}
+		if !hasXfer && (ev.Kind == "scp" || ev.Kind == "sftp") && (sess.RXBytes > 0 || sess.TXBytes > 0) {
+			tv.Lines = append(tv.Lines, termLine{
+				Kind:  "note",
+				Text:  fmt.Sprintf("[%s — %s]", ev.Kind, formatXferCount(sess.RXBytes, sess.TXBytes)),
+				Title: ev.TS.UTC().Format("15:04:05 UTC"),
+			})
 		}
 	}
 	if len(tv.Lines) == 0 {

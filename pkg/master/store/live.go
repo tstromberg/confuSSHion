@@ -369,6 +369,9 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 		}
 		return out
 
+	case "xfer":
+		return nil
+
 	case "http", "http-submission", "http-upload":
 		inp := compactLiveText(in.Input, 108)
 		if inp == "" {

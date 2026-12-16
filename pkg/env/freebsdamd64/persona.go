@@ -109,6 +109,17 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	setFile(nodes, "/etc/resolv.conf",
 		fmt.Sprintf("search %s\nnameserver %s\n", e.Config.Domain, e.Config.Gateway),
 		0o644, "root", "wheel", now)
+	if nodes["/etc/crontab"] == nil {
+		setFile(nodes, "/etc/crontab",
+			"# /etc/crontab - root's crontab for FreeBSD\n"+
+				"SHELL=/bin/sh\n"+
+				"PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\n"+
+				"*/5\t*\t*\t*\t*\troot\t/usr/libexec/atrun\n"+
+				"1\t3\t*\t*\t*\troot\tperiodic daily\n"+
+				"15\t4\t*\t*\t6\troot\tperiodic weekly\n"+
+				"30\t5\t1\t*\t*\troot\tperiodic monthly\n",
+			0o644, "root", "wheel", now)
+	}
 	setFile(nodes, "/etc/fstab",
 		"# Device\t\tMountpoint\tFStype\tOptions\t\tDump\tPass#\n"+
 			"/dev/nvd0p2\t\tnone\t\tswap\tsw\t\t0\t0\n"+

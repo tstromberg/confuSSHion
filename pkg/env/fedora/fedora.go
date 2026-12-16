@@ -398,6 +398,20 @@ VARIANT_ID=server
 	putFile("/etc/issue", "\\S\nKernel \\r on an \\m (\\l)\n\n")
 	putFile("/run/motd.d/cockpit", e.cockpitMOTD())
 	putFile("/etc/selinux/config", "SELINUX=enforcing\nSELINUXTYPE=targeted\n")
+	if _, ok := nodes["/etc/crontab"]; !ok {
+		putFile("/etc/crontab",
+			"SHELL=/bin/bash\n"+
+				"PATH=/sbin:/bin:/usr/sbin:/usr/bin\n"+
+				"MAILTO=root\n\n"+
+				"# For details see man 4 crontabs\n"+
+				"# Example of job definition:\n"+
+				"# .---------------- minute (0 - 59)\n"+
+				"# |  .------------- hour (0 - 23)\n"+
+				"# |  |  .---------- day of month (1 - 31)\n"+
+				"# |  |  |  .------- month (1 - 12) OR jan,feb,mar,apr ...\n"+
+				"# |  |  |  |  .---- day of week (0 - 6) (Sunday=0 or 7)\n"+
+				"# *  *  *  *  * user-name  command to be executed\n")
+	}
 	populateAccounts(nodes, now)
 	e.populateProcAndSys(nodes, now)
 
