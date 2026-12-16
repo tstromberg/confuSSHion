@@ -24,6 +24,10 @@ const (
 	// whenever there is one, even if stdin is a pipe, and otherwise stdin
 	// with prompts on stderr. End of input reads as an empty password.
 	DevTTY
+	// DevTTYNewline is 4.4BSD getpass(3) (Rhapsody Libc-1/gen.subproj/getpass.c):
+	// like DevTTY, and write(fileno(outfp), "\n", 1) runs unconditionally after
+	// each read even when falling back to stdin/stderr without a terminal.
+	DevTTYNewline
 	// DevTTYStdout is OpenPAM's openpam_ttyconv on the BSDs: DevTTY, except
 	// that with no terminal the prompts go to stdout.
 	DevTTYStdout
@@ -58,7 +62,7 @@ func NewPassReader(p *shell.Proc, mode Input) *PassReader {
 func (r *PassReader) Read(prompt string) (string, bool) {
 	tty := r.p.Sh.TTY
 	stdinIsTTY := tty != nil && r.p.Stdin == r.p.Sh.Stdin
-	devTTY := r.mode == DevTTY || r.mode == DevTTYStdout || r.mode == TTYOnly
+	devTTY := r.mode == DevTTY || r.mode == DevTTYNewline || r.mode == DevTTYStdout || r.mode == TTYOnly
 	if stdinIsTTY || (tty != nil && devTTY) {
 		s, err := tty.ReadPassword(prompt)
 		if err != nil {
@@ -82,7 +86,7 @@ func (r *PassReader) Read(prompt string) (string, bool) {
 	} else {
 		err = io.EOF
 	}
-	if r.mode == BusyBoxStdin {
+	if r.mode == BusyBoxStdin || r.mode == DevTTYNewline {
 		io.WriteString(out, "\n") //nolint:errcheck,gosec // as above
 	}
 	if err != nil && line == "" {

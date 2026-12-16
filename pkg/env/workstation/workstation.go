@@ -50,40 +50,41 @@ type Profile struct {
 	// whose /etc/passwd holds its hashes; any other account gets "*", as
 	// /etc/passwd shows where a directory service holds them or the account
 	// cannot log in.
-	Passwords map[string]string
-	MAC       string
-	SSHBanner string
-	Hostname  string
-	Domain    string
-	IPv4      string
-	Gateway   string
-	Arch      string
-	Sysname   string
-	Interface string
-	Version   string
-	Shell     string
-	RootHome  string
-	UserHome  string
-	User      string
-	Display   string
-	Group     string
-	Release   string
-	RootGroup string
-	Machine   string
-	Hardware  string
-	DF        string
-	Mounts    string
-	Name      string
-	Header    []byte
-	Files     []File
-	Processes []Process
-	BootAge   time.Duration
-	CPUs      int
-	MemoryMB  int
-	GID       int
-	UID       int
-	CPU       uint32
-	Telnet    bool
+	Passwords   map[string]string
+	MAC         string
+	SSHBanner   string
+	Hostname    string
+	Domain      string
+	IPv4        string
+	Gateway     string
+	Arch        string
+	Sysname     string
+	Interface   string
+	Version     string
+	Shell       string
+	RootHome    string
+	UserHome    string
+	User        string
+	Display     string
+	Group       string
+	Release     string
+	RootGroup   string
+	Machine     string
+	Hardware    string
+	DF          string
+	Mounts      string
+	Name        string
+	Header      []byte
+	Files       []File
+	Processes   []Process
+	BootAge     time.Duration
+	ReleaseDate time.Time
+	CPUs        int
+	MemoryMB    int
+	GID         int
+	UID         int
+	CPU         uint32
+	Telnet      bool
 }
 
 // Env is the shared implementation used by the four concrete personalities.
@@ -98,7 +99,10 @@ type Env struct {
 	Users      []env.User
 }
 
-var _ env.Persona = (*Env)(nil)
+var (
+	_ env.Persona            = (*Env)(nil)
+	_ env.AccountProvisioner = (*Env)(nil)
+)
 
 // New constructs an isolated tree; caller-supplied nodes are never modified.
 func New(nodes map[string]*vfs.Node, cfg Config, profile *Profile) (*Env, error) {
@@ -266,6 +270,107 @@ func (e *Env) LookupPersonaUser(name string) (env.User, bool) {
 	return env.User{Name: name, Group: e.Profile.Group, Home: home, Shell: e.Profile.Shell, UID: e.Profile.UID + 1, GID: e.Profile.GID}, false
 }
 
+// ProvisionUser implements env.AccountProvisioner by creating the account's
+// native home directory (under /Users or /usr/people), adding it to
+// /etc/passwd (which nidump/niutil/dscl also read), and seeding OS-appropriate
+// dotfiles without Linux-only commands.
+func (e *Env) ProvisionUser(fsys *vfs.FS, usr env.User) string {
+	name := strings.TrimSpace(usr.Name)
+	if name == "" || strings.ContainsAny(name, "/: \t\r\n") || name == "." || name == ".." {
+		return ""
+	}
+	homeParent := path.Dir(e.Profile.UserHome)
+	home := path.Join(homeParent, name)
+	grp := e.Profile.Group
+	if grp == "" {
+		grp = e.Profile.RootGroup
+	}
+	shPath := e.Profile.Shell
+	if shPath == "" {
+		shPath = "/bin/sh"
+	}
+
+	rawPasswd, _ := fsys.ReadFile("/etc/passwd") //nolint:errcheck // best-effort user database read
+	passwdText := string(rawPasswd)
+	usedUIDs := map[int]bool{}
+	for line := range strings.Lines(passwdText) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) < 7 {
+			continue
+		}
+		if f[0] == name && f[5] != "" {
+			e.ensureUserHome(fsys, f[5], name, grp, shPath)
+			return f[5]
+		}
+		var id int
+		if _, err := fmt.Sscanf(f[2], "%d", &id); err == nil {
+			usedUIDs[id] = true
+		}
+	}
+
+	uid := usr.UID
+	if uid <= 0 || usedUIDs[uid] {
+		uid = e.Profile.UID + 1
+		for usedUIDs[uid] {
+			uid++
+		}
+	}
+	gid := e.Profile.GID
+	pwField := "*"
+	if len(e.Profile.Passwords) > 0 {
+		pwField = "Qp8sT4uW2yA6c"
+	}
+	entry := fmt.Sprintf("%s:%s:%d:%d:%s:%s:%s", name, pwField, uid, gid, name, home, shPath)
+	updated := env.MergeColonEntries(passwdText, "", []string{entry})
+	_ = fsys.WriteFile("/etc/passwd", []byte(updated), 0o644, false) //nolint:errcheck // best-effort account provisioning
+	_ = fsys.Chown("/etc/passwd", "root", e.Profile.RootGroup)       //nolint:errcheck // best-effort ownership
+
+	e.ensureUserHome(fsys, home, name, grp, shPath)
+	return home
+}
+
+func (e *Env) ensureUserHome(fsys *vfs.FS, home, user, group, shPath string) {
+	if _, err := fsys.Stat(home); err != nil {
+		if mkErr := fsys.Mkdir(home, 0o750); mkErr == nil {
+			_ = fsys.Chown(home, user, group) //nolint:errcheck // best-effort ownership
+		}
+	}
+	sshDir := path.Join(home, ".ssh")
+	if _, err := fsys.Stat(sshDir); err != nil {
+		if mkErr := fsys.Mkdir(sshDir, 0o700); mkErr == nil {
+			_ = fsys.Chown(sshDir, user, group) //nolint:errcheck // best-effort ownership
+		}
+	}
+	putIfMissing := func(rel, body string, mode fs.FileMode) {
+		p := path.Join(home, rel)
+		if _, err := fsys.Stat(p); err == nil {
+			return
+		}
+		_ = fsys.WriteFile(p, []byte(body), mode, false) //nolint:errcheck // best-effort home seeding
+		_ = fsys.Chown(p, user, group)                   //nolint:errcheck // best-effort ownership
+	}
+	putIfMissing(".ssh/known_hosts", "", 0o644)
+	switch e.Profile.Name {
+	case "rhapsody":
+		putIfMissing(".profile", "PATH=/bin:/usr/bin:/usr/sbin:/usr/local/bin; export PATH\nNEXT_ROOT=/; export NEXT_ROOT\n", 0o644)
+		putIfMissing(".sh_history", "uname -a\nhostinfo\nps aux\ndf\nw\nls -la\n", 0o600)
+	case "nextstep":
+		putIfMissing(".profile", "PATH=/bin:/usr/bin:/usr/ucb:/usr/etc:/usr/local/bin; export PATH\n", 0o644)
+		putIfMissing(".sh_history", "hostinfo\nps aux\ndf\nw\nls -la\n", 0o600)
+	case "irix":
+		putIfMissing(".profile", "PATH=/usr/sbin:/usr/bsd:/sbin:/usr/bin:/bin:/usr/etc:/usr/local/bin; export PATH\n", 0o644)
+		putIfMissing(".sh_history", "uname -aR\nhinv\nps -ef\ndf\nw\nls -la\n", 0o600)
+	default:
+		if strings.HasSuffix(shPath, "bash") {
+			putIfMissing(".bash_profile", "export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\n", 0o644)
+			putIfMissing(".bash_history", "sw_vers\nuname -a\ndf -h\nw\nls -la\n", 0o600)
+		} else {
+			putIfMissing(".profile", "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PATH\n", 0o644)
+			putIfMissing(".sh_history", "uname -a\ndf\nw\nls -la\n", 0o600)
+		}
+	}
+}
+
 // LookupPersonaUID resolves a numeric account identifier.
 func (e *Env) LookupPersonaUID(uid int) (env.User, bool) {
 	for _, u := range e.Users {
@@ -425,7 +530,11 @@ func (e *Env) seed(nodes map[string]*vfs.Node) {
 		}
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(e.Profile.Name + "|" + p))
-		f := webapp.Files{Nodes: nodes, Owner: "root", Group: e.Profile.RootGroup, MTime: e.BootTime.Add(-120 * 24 * time.Hour)}
+		mtime := e.BootTime.Add(-120 * 24 * time.Hour)
+		if !e.Profile.ReleaseDate.IsZero() && !strings.HasPrefix(p, "/usr/local/") && !strings.HasPrefix(p, "/usr/freeware/") {
+			mtime = e.Profile.ReleaseDate
+		}
+		f := webapp.Files{Nodes: nodes, Owner: "root", Group: e.Profile.RootGroup, MTime: mtime}
 		f.Synthetic(p, "root", e.Profile.RootGroup, 0o755, e.Profile.Header, int64(24576+h.Sum32()%196608))
 	}
 	for p := range e.Commands() {

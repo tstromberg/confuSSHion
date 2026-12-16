@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
@@ -78,6 +79,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	if e.Profile.Name == "rhapsody" {
 		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/usr/bin/wc"] = bsd44Wc
 	}
 	if e.Profile.Name == "macos" {
 		cmds["/usr/bin/top"] = e.macTop
@@ -303,9 +305,13 @@ func (*Env) w(h *unixcmd.Host) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		users := unixcmd.Users(p)
 		p.Printf("%s\n", unixcmd.UptimeLine(h, users))
-		if h.Style == unixcmd.BSD43 {
+		switch h.Style {
+		case unixcmd.BSD43:
 			p.Printf("User     tty       login@  idle   JCPU   PCPU  what\n")
-		} else {
+		case unixcmd.BSD:
+			// 4.4BSD-Lite / Rhapsody shell_cmds-2/w/w.c HEADER.
+			p.Printf("USER    TTY FROM              LOGIN@  IDLE WHAT\n")
+		default:
 			p.Printf("USER     TTY      FROM              LOGIN@  IDLE WHAT\n")
 		}
 		if users == 0 {
@@ -315,7 +321,7 @@ func (*Env) w(h *unixcmd.Host) shell.Command {
 		case unixcmd.BSD43:
 			p.Printf("%-8s %-9s %7s         0      0      0  w\n", p.Sh.FS.User, h.TTY, h.Login(p).Format("3:04pm"))
 		case unixcmd.BSD:
-			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Login(p).Format("3:04PM"))
+			p.Printf("%-8.8s %-2.2s %-16.16s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Login(p).Format("3:04PM"))
 		default:
 			p.Printf("%-8s %-8s %-17s %6s     - w\n", p.Sh.FS.User, strings.TrimPrefix(h.TTY, "tty"), h.From(p), h.Login(p).Format("15:04"))
 		}
@@ -422,13 +428,40 @@ func (e *Env) id(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (*Env) ls(p *shell.Proc) int {
+func (e *Env) ls(p *shell.Proc) int {
+	var allowed string
+	switch e.Profile.Name {
+	case "rhapsody":
+		// 4.4BSD-Lite / Darwin 0.3 file_cmds-1/ls/ls.c: no -h (added in FreeBSD 4.5).
+		allowed = "1ACFLRSTWacdfgiklnoqrstux"
+	case "nextstep":
+		allowed = "1ACFLRacdfgilqrstu"
+	case "irix":
+		allowed = "1ACFLRabcdfgilmnopqrstux"
+	default:
+	}
 	var targets []string
 	var flagText strings.Builder
+	endOpts := false
 	for _, arg := range p.Args[1:] {
-		if flag, ok := strings.CutPrefix(arg, "-"); ok {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			flag := arg[1:]
+			if allowed != "" {
+				for i := range len(flag) {
+					if strings.IndexByte(allowed, flag[i]) < 0 {
+						p.Errorf("ls: illegal option -- %c", flag[i])
+						p.Errorf("usage: ls [-%s] [file ...]", allowed)
+						return 1
+					}
+				}
+			}
 			flagText.WriteString(flag)
 		} else {
+			endOpts = true
 			targets = append(targets, arg)
 		}
 	}
@@ -719,11 +752,103 @@ func listEntry(p *shell.Proc, n *vfs.Node, label, flags string) {
 		if strings.Contains(flags, "h") && n.Size >= 1024 {
 			size = fmt.Sprintf("%.0fK", float64(n.Size)/1024)
 		}
-		p.Printf("%s  1 %-8s %-8s %6s %s %s\n", mode, n.Owner, n.Group, size, n.MTime.Format("Jan _2 15:04"), label)
+		stamp := lsTime(n.MTime)
+		p.Printf("%s  1 %-8s %-8s %6s %s %s\n", mode, n.Owner, n.Group, size, stamp, label)
 	} else {
 		if strings.Contains(flags, "F") && n.Mode.IsDir() {
 			label += "/"
 		}
 		p.Printf("%s\n", label)
 	}
+}
+
+// lsTime formats mtime like 4.4BSD file_cmds-1/ls/print.c printtime():
+// "Jan _2 15:04" within six months of now, otherwise "Jan _2  2006".
+func lsTime(t time.Time) string {
+	const sixMonths = (365 / 2) * 24 * time.Hour
+	now := time.Now().UTC()
+	if t.Add(sixMonths).After(now) && t.Add(-sixMonths).Before(now) {
+		return t.Format("Jan _2 15:04")
+	}
+	return t.Format("Jan _2  2006")
+}
+
+// bsd44Wc implements 4.4BSD-Lite / Rhapsody text_cmds-1/wc/wc.c, whose
+// print_counts() formats each count with " %7ld" followed by " %s\n"
+// (passing "" for stdin).
+func bsd44Wc(_ context.Context, p *shell.Proc) int {
+	wantL, wantW, wantC := false, false, false
+	var files []string
+	endOpts := false
+	for _, arg := range p.Args[1:] {
+		if !endOpts && arg == "--" {
+			endOpts = true
+			continue
+		}
+		if !endOpts && len(arg) > 1 && arg[0] == '-' {
+			for i := 1; i < len(arg); i++ {
+				switch arg[i] {
+				case 'l':
+					wantL = true
+				case 'w':
+					wantW = true
+				case 'c', 'm':
+					wantC = true
+				default:
+					p.Errorf("wc: illegal option -- %c", arg[i])
+					p.Errorf("usage: wc [-clw] [files]")
+					return 1
+				}
+			}
+			continue
+		}
+		endOpts = true
+		files = append(files, arg)
+	}
+	if !wantL && !wantW && !wantC {
+		wantL, wantW, wantC = true, true, true
+	}
+	printCounts := func(l, w, c int, name string) {
+		if wantL {
+			p.Printf(" %7d", l)
+		}
+		if wantW {
+			p.Printf(" %7d", w)
+		}
+		if wantC {
+			p.Printf(" %7d", c)
+		}
+		p.Printf(" %s\n", name)
+	}
+	count := func(data []byte) (l, w, c int) {
+		return strings.Count(string(data), "\n"), len(strings.Fields(string(data))), len(data)
+	}
+	if len(files) == 0 {
+		var data []byte
+		if p.Stdin != nil {
+			data, _ = io.ReadAll(p.Stdin) //nolint:errcheck // best-effort stdin read
+		}
+		l, w, c := count(data)
+		printCounts(l, w, c, "")
+		return 0
+	}
+	var totL, totW, totC int
+	status := 0
+	for _, name := range files {
+		data, err := p.Sh.FS.ReadFile(p.Abs(name))
+		if err != nil {
+			p.Errorf("wc: %s: No such file or directory", name)
+			status = 1
+			continue
+		}
+		l, w, c := count(data)
+		totL += l
+		totW += w
+		totC += c
+		printCounts(l, w, c, name)
+	}
+	if len(files) > 1 {
+		printCounts(totL, totW, totC, "total")
+	}
+	return status
 }

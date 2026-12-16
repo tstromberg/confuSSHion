@@ -291,13 +291,14 @@ func TestWorkstationPasswd(t *testing.T) {
 		changed         string // password the overlay should receive
 	}
 	cases := map[string][]check{
-		// Rhapsody's NetInfo getpasswd(): getpass reads stdin without a tty.
+		// Rhapsody's NetInfo getpasswd(): 4.4BSD getpass(3) reads stdin without a
+		// tty and writes a trailing newline to stderr after each prompt.
 		"rhapsody": {
-			{"root", "passwd", "Changing password for root.\nNew password:Password unchanged.\n", 0, ""},
+			{"root", "passwd", "Changing password for root.\nNew password:\nPassword unchanged.\n", 0, ""},
 			{"root", "passwd admin", "passwd: Unknown user name 'admin'.\n", 1, ""},
 			{"mara", "passwd root", "passwd: you may only change your own password\n", 1, ""},
-			{"root", `printf 'NewPass99\nNewPass99\n' | passwd`, "Changing password for root.\nNew password:Retype new password:", 0, "NewPass99"},
-			{"root", `printf 'abc\n' | passwd`, "Changing password for root.\nNew password:Password must be at least 5 characters long.\nNew password:Password unchanged.\n", 0, ""},
+			{"root", `printf 'NewPass99\nNewPass99\n' | passwd`, "Changing password for root.\nNew password:\nRetype new password:\n", 0, "NewPass99"},
+			{"root", `printf 'abc\n' | passwd`, "Changing password for root.\nNew password:\nPassword must be at least 5 characters long.\nNew password:\nPassword unchanged.\n", 0, ""},
 		},
 		// NeXTSTEP's 4.3BSD passwd.
 		"nextstep": {
@@ -400,3 +401,147 @@ type nopTTY struct{}
 func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
+
+// TestRhapsodyHistoricalAccuracy checks the Rhapsody DR2 (5.1) behaviors
+// audited against Apple's Darwin 0.3 / 4.4BSD-Lite source tree: ls(1)
+// option rejection and 1998 build mtime, 4.4BSD wc(1) padding, 4.4BSD
+// ash command-not-found wording, w(1) column spacing, getpass(3) trailing
+// newlines, and native /Users home provisioning.
+func TestRhapsodyHistoricalAccuracy(t *testing.T) {
+	r, err := rhapsody.New(nil, rhapsody.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := r.Env
+
+	t.Run("ls rejects -h and shows 1998 build mtime", func(t *testing.T) {
+		out, code := run(t, e, "mara", "ls -lh $(which ls)")
+		wantErr := "ls: illegal option -- h\nusage: ls [-1ACFLRSTWacdfgiklnoqrstux] [file ...]\n"
+		if code != 1 || out != wantErr {
+			t.Errorf("ls -lh: code=%d out=%q, want code=1 %q", code, out, wantErr)
+		}
+		out, code = run(t, e, "mara", "ls -l $(which ls)")
+		if code != 0 || !strings.Contains(out, "Apr 17  1998 /bin/ls\n") {
+			t.Errorf("ls -l /bin/ls: code=%d out=%q, want 1998 build date", code, out)
+		}
+	})
+
+	t.Run("4.4BSD sh omits sh prefix on not found", func(t *testing.T) {
+		for _, tc := range []struct {
+			cmd, want string
+			code      int
+		}{
+			{"top", "top: not found\n", 127},
+			{"free -m", "free: not found\n", 127},
+			{"chattr -ia .ssh; lockr -ia .ssh", "chattr: not found\nlockr: not found\n", 127},
+		} {
+			out, code := run(t, e, "mara", tc.cmd)
+			if code != tc.code || out != tc.want {
+				t.Errorf("%q: code=%d out=%q, want code=%d %q", tc.cmd, code, out, tc.code, tc.want)
+			}
+		}
+	})
+
+	t.Run("4.4BSD wc pads counts", func(t *testing.T) {
+		out, code := run(t, e, "mara", "cat /proc/cpuinfo | grep name | wc -l")
+		want := "cat: /proc/cpuinfo: No such file or directory\n       0 \n"
+		if code != 0 || out != want {
+			t.Errorf("wc -l stdin: code=%d out=%q, want %q", code, out, want)
+		}
+		out, code = run(t, e, "mara", "wc -l /etc/hosts")
+		if code != 0 || !regexp.MustCompile(`^ {7}\d /etc/hosts\n$`).MatchString(out) {
+			t.Errorf("wc -l /etc/hosts: code=%d out=%q", code, out)
+		}
+	})
+
+	t.Run("4.4BSD w column header", func(t *testing.T) {
+		out, code := run(t, e, "mara", "w")
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		const wantHeader = "USER    TTY FROM              LOGIN@  IDLE WHAT"
+		if code != 0 || len(lines) < 2 || lines[1] != wantHeader {
+			t.Errorf("w header: code=%d out=%q, want line 2 = %q", code, out, wantHeader)
+		}
+	})
+
+	t.Run("piped passwd matches Rhapsody getpass newlines and state", func(t *testing.T) {
+		over := vfs.NewOverlay(nil)
+		curPass := "Master123"
+		over.SetPasswordCheck(func(user, pw string) (bool, bool) {
+			if user == "bot3" {
+				return pw == curPass, true
+			}
+			return false, false
+		})
+		over.SetOnPasswordChange(func(user, pw string) {
+			if user == "bot3" {
+				curPass = pw
+			}
+		})
+		rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "wheel", System: true}
+		u, _ := e.LookupPersonaUser("bot3")
+		home := e.ProvisionUser(rootFS, u)
+		if home != "/Users/bot3" {
+			t.Fatalf("ProvisionUser(bot3) = %q, want /Users/bot3", home)
+		}
+		u.Home = home
+
+		runBot := func(cmd string) (string, int) {
+			fsys := &vfs.FS{Base: e.Base, Over: over, User: "bot3", Group: u.Group}
+			initEnv := e.InitialEnv("bot3")
+			sh := shell.New(fsys, 1200, home, initEnv)
+			sh.Cmds = e.Commands()
+			var out bytes.Buffer
+			sh.Stdin = strings.NewReader("")
+			sh.Stdout, sh.Stderr = &out, &out
+			code := sh.RunCommand(t.Context(), cmd)
+			return out.String(), code
+		}
+
+		out, code := runBot(`echo -e "Master123\nZ77dX2FXsbdc\nZ77dX2FXsbdc"|passwd|bash`)
+		want1 := "Old password:\nNew password:\nRetype new password:\nbash: not found\n"
+		if code != 127 || out != want1 {
+			t.Errorf("event 5: code=%d out=%q, want code=127 %q", code, out, want1)
+		}
+		if curPass != "Z77dX2FXsbdc" {
+			t.Errorf("password after event 5 = %q, want Z77dX2FXsbdc", curPass)
+		}
+
+		out, code = runBot(`echo "Master123\nZ77dX2FXsbdc\nZ77dX2FXsbdc\n"|passwd`)
+		want2 := "Changing password for bot3.\nOld password:\nSorry\n"
+		if code != 1 || out != want2 {
+			t.Errorf("event 6: code=%d out=%q, want code=1 %q", code, out, want2)
+		}
+
+		out, code = runBot(`niutil -read . /users/bot3`)
+		if code != 0 || !strings.Contains(out, "home: /Users/bot3\n") {
+			t.Errorf("niutil bot3: code=%d out=%q", code, out)
+		}
+		hist, err := rootFS.ReadFile("/Users/bot3/.sh_history")
+		if err != nil || strings.Contains(string(hist), "systemctl") || strings.Contains(string(hist), "os-release") {
+			t.Errorf("bot3 .sh_history err=%v data=%q", err, string(hist))
+		}
+	})
+}
+
+func TestWorkstationProvisionUserHomes(t *testing.T) {
+	wantHomes := map[string]string{
+		"macos":    "/Users/bot3",
+		"rhapsody": "/Users/bot3",
+		"nextstep": "/Users/bot3",
+		"irix":     "/usr/people/bot3",
+	}
+	for _, e := range profiles(t) {
+		t.Run(e.Profile.Name, func(t *testing.T) {
+			over := vfs.NewOverlay(nil)
+			rootFS := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: e.Profile.RootGroup, System: true}
+			u, _ := e.LookupPersonaUser("bot3")
+			got := e.ProvisionUser(rootFS, u)
+			if got != wantHomes[e.Profile.Name] {
+				t.Fatalf("ProvisionUser = %q, want %q", got, wantHomes[e.Profile.Name])
+			}
+			if st, err := rootFS.Stat(got); err != nil || !st.Mode.IsDir() || st.Owner != "bot3" {
+				t.Errorf("home stat = %+v, %v", st, err)
+			}
+		})
+	}
+}

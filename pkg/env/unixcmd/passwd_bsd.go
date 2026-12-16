@@ -328,7 +328,7 @@ func RhapsodyPasswd() shell.Command {
 			return 1
 		}
 		p.Printf("Changing password for %s.\n", target)
-		r := NewPassReader(p, DevTTY)
+		r := NewPassReader(p, DevTTYNewline)
 		if !root {
 			if old, _ := r.Read("Old password:"); !IsCurrentPassword(p, target, old) { // DevTTY never fails
 				p.Errorf("Sorry")

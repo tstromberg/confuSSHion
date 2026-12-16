@@ -89,3 +89,18 @@ func TestProvisionUnixAccountInlineMD5Hash(t *testing.T) {
 		t.Errorf("expected inline $1$ MD5 hash in /etc/passwd when no /etc/shadow exists:\n%s", raw)
 	}
 }
+
+func TestDetectHomeParentWorkstationDirs(t *testing.T) {
+	dir := &vfs.Node{Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"}
+	for _, want := range []string{"/Users", "/usr/people"} {
+		nodes := map[string]*vfs.Node{"/": dir, "/usr": dir, want: dir}
+		base, err := vfs.NewBase(nodes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "wheel", System: true}
+		if got := detectHomeParent(root); got != want {
+			t.Errorf("detectHomeParent(%s) = %q, want %q", want, got, want)
+		}
+	}
+}

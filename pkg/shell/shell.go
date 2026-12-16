@@ -261,6 +261,7 @@ type Shell struct {
 	korn  bool // a Korn shell, with whence and the history alias
 	pdksh bool // OpenBSD's ksh, also its sh: the public domain Korn shell
 	svr42 bool // UnixWare's SVR4.2 sh, which labels its messages UX:sh
+	bsd44 bool // 4.4BSD ash (Rhapsody /bin/sh), whose find_command/exverror omit the shell name
 
 	lineBase int // input lines read before the source now running
 	lineno   int // line of the running command, for error messages
@@ -339,10 +340,12 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 		Login:   time.Now().UTC(),
 
 		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
-		// OpenBSD has rcctl, and only UnixWare has a cf.d kernel build tree.
+		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree, and
+		// only Rhapsody has /mach_kernel.
 		zos:   dialect == DialectPOSIX && hasFile(fsys, "/bin/tsocmd"),
 		pdksh: dialect == DialectPOSIX && hasFile(fsys, "/usr/sbin/rcctl"),
 		svr42: dialect == DialectPOSIX && hasFile(fsys, "/etc/conf/cf.d"),
+		bsd44: dialect == DialectPOSIX && hasFile(fsys, "/mach_kernel"),
 	}
 	// UNICOS /bin/sh is the Korn shell (SR-2011: "sh (see ksh)").
 	s.korn = dialect == DialectKsh || s.zos || dialect == DialectPOSIX && hasFile(fsys, "/etc/udb")
@@ -456,7 +459,7 @@ func (s *Shell) prefix(builtin bool) string {
 		return ""
 	case s.Dialect == DialectDash:
 		return s.Params[0] + ": " + strconv.Itoa(max(s.lineno, 1)) + ": "
-	case s.Dialect == DialectAsh && builtin, s.Dialect == DialectCsh:
+	case s.Dialect == DialectAsh && builtin, s.Dialect == DialectCsh, s.bsd44:
 		return ""
 	case s.Dialect == DialectBash && !s.interactive && (s.lineno > 0 || builtin && s.lineno == 0):
 		return s.Params[0] + ": line " + strconv.Itoa(s.lineno) + ": "

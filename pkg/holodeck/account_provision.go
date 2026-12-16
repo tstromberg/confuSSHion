@@ -212,7 +212,7 @@ func ensureSessionSSHAuth(
 		authPath := path.Join(ssh2Dir, "AUTHORIZATION.")
 		if _, err := rootFS.Stat(authPath); err != nil {
 			_ = rootFS.WriteFile(authPath, []byte("Key PUBLIC_KEY.PUB\r\n"), 0o600, false) //nolint:errcheck // best-effort VMS SSH2 auth file
-			_ = rootFS.Chown(authPath, owner, grp)                                        //nolint:errcheck // best-effort ownership
+			_ = rootFS.Chown(authPath, owner, grp)                                         //nolint:errcheck // best-effort ownership
 		}
 		return
 	}
@@ -242,7 +242,7 @@ func ensureSessionSSHAuth(
 			}
 		}
 		_ = rootFS.WriteFile(knownPath, []byte(knownLine), 0o644, false) //nolint:errcheck // best-effort known_hosts seeding
-		_ = rootFS.Chown(knownPath, owner, grp)                         //nolint:errcheck // best-effort ownership
+		_ = rootFS.Chown(knownPath, owner, grp)                          //nolint:errcheck // best-effort ownership
 	}
 	// OpenWrt / Dropbear also checks /etc/dropbear/authorized_keys for root.
 	if owner == "root" {
@@ -411,7 +411,7 @@ func provisionUnixAccount(rootFS *vfs.FS, usr env.User, name string) (resolved e
 }
 
 func detectHomeParent(rootFS *vfs.FS) string {
-	for _, candidate := range []string{"/export/home", "/usr/users", "/home"} {
+	for _, candidate := range []string{"/export/home", "/usr/users", "/Users", "/usr/people", "/home"} {
 		if st, err := rootFS.Stat(candidate); err == nil && st.Mode.IsDir() {
 			return candidate
 		}
