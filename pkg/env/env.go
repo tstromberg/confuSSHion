@@ -52,6 +52,12 @@ type Info struct {
 	SSHBanner       string // e.g. "SSH-2.0-Sun_SSH_2.2"
 	MOTD            string
 	UseLegacySunSSH bool
+	// PIDAt, if set, returns the last process ID handed out by t, so that
+	// sessions and logs of any client share one sequence.
+	PIDAt func(t time.Time) int
+	// PriorLogins, if set, returns the logins before now that did not come
+	// from the client, oldest first. Login banners, last, and logs agree on them.
+	PriorLogins func(now time.Time) []LoginRecord
 }
 
 // TelnetTerminal is a Telnet client as a persona's own dialog sees it: raw

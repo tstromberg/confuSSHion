@@ -513,9 +513,15 @@ func (e *Env) systemctlStatus(proc *shell.Proc, targets []string) int {
 			continue
 		}
 		proc.Printf("● %s - %s\n", u.Name, u.Description)
-		proc.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; enabled; preset: enabled)\n", u.Name)
+		enabled := "enabled; preset: enabled"
+		if u.Static {
+			enabled = "static"
+		}
+		proc.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; %s)\n", u.Name, enabled)
 		proc.Printf("     Active: active (%s) since %s\n", u.Sub, env.SystemdSince(u.Since, env.LocalZone(proc)))
-		if u.MainPID > 0 {
+		if u.Detail != "" {
+			proc.Printf("%s", u.Detail)
+		} else if u.MainPID > 0 {
 			proc.Printf("   Main PID: %d\n", u.MainPID)
 		}
 		return 0

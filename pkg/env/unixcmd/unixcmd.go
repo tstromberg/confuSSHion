@@ -70,6 +70,7 @@ type Host struct {
 	// Addrs are the host's configured IP addresses, as hostname -I lists them.
 	Addrs []string
 	Load  [3]float64
+	CPUs  int // logical CPUs; 0 means top does not scale by them
 	Style Style
 	Who   WhoLayout
 	// RunLevel is the init state SysV who -r reports, such as '3'; zero

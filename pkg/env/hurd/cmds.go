@@ -113,7 +113,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel", "/sbin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""),
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",

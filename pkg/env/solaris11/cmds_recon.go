@@ -677,7 +677,7 @@ func (e *Env) renderPrstatFrame(proc *shell.Proc, showUsers, showZones bool, lim
 		}
 		fmt.Fprintf(&sb, "     1        8   48M   34M   0.1%%   0:00:%02d %3.1f%% app01\n", 18+(st.Tick/5)%40, appCPU)
 	}
-	loads := unixcmd.LiveLoadAverages(st, e.host().CurrentLoad(), totalCPU)
+	loads := e.host().CurrentLoad()
 	totalProcs := max(len(e.Processes)+2+procDelta, len(rows))
 	fmt.Fprintf(&sb, "Total: %d processes, %d lwps, load averages: %.2f, %.2f, %.2f\n",
 		totalProcs, max(totalLWPs+procDelta, 148), loads[0], loads[1], loads[2])
@@ -1908,7 +1908,7 @@ func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 				Home:  "/export/home/" + fsInfo.User,
 				Shell: "/usr/bin/bash",
 			}
-			if home, loginSh, found := lookupPasswdHomeShell(proc.Sh.FS, fsInfo.User); found {
+			if home, loginSh, found := shell.PasswdHomeShell(proc.Sh.FS, fsInfo.User); found {
 				if home != "" {
 					usr.Home = home
 				}
@@ -1964,21 +1964,4 @@ func (e *Env) cmdSu(ctx context.Context, proc *shell.Proc) int {
 	sub.Stdout = proc.Stdout
 	sub.Stderr = proc.Stderr
 	return sub.RunCommand(ctx, cmdStr)
-}
-
-func lookupPasswdHomeShell(fsys *vfs.FS, user string) (home, loginShell string, ok bool) {
-	if fsys == nil || user == "" {
-		return "", "", false
-	}
-	raw, err := fsys.ReadFile("/etc/passwd")
-	if err != nil {
-		return "", "", false
-	}
-	for line := range strings.Lines(string(raw)) {
-		f := strings.Split(strings.TrimSpace(line), ":")
-		if len(f) >= 7 && f[0] == user {
-			return f[5], f[6], true
-		}
-	}
-	return "", "", false
 }

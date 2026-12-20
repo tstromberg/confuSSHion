@@ -151,7 +151,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/addgroup", "/sbin/addgroup",
 		"/usr/sbin/groupdel", "/sbin/groupdel", "/usr/sbin/delgroup", "/sbin/delgroup")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
 	reg(e.cmdSudo, "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted",
 		"Broadcast message from root on pts/0:\nThe system is going down for reboot NOW!"),

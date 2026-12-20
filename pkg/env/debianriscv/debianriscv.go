@@ -126,7 +126,9 @@ type Unit struct {
 	Active      string
 	Sub         string
 	Description string
+	Detail      string // status lines from Main PID on; "" shows only MainPID
 	MainPID     int
+	Static      bool // started by other units, so never enabled
 }
 
 // MountInfo describes one mounted filesystem.

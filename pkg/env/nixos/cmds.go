@@ -156,7 +156,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Privilege escalation & user management.
 	regWrap(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "doas")
 	regWrap(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }, "sudo")
-	regWrap(unixcmd.Su("su: Authentication failure"), "su")
+	regWrap(unixcmd.Su(unixcmd.SuUtilLinux), "su")
 	regSw(unixcmd.RootPower("%s: Operation not permitted", ""), "shutdown", "reboot", "halt", "poweroff")
 	regWrap(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "passwd")
 	regSw(debianriscv.CmdChpasswd, "chpasswd")

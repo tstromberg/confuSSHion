@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -73,7 +74,11 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	e.populateEtc(nodes, now)
 	e.populateUsersAndLogs(nodes, now)
 	e.populateCommandStubs(nodes, now)
+}
 
+// applyLinuxFS fills in the rest of /proc and /sys once every service is
+// installed, so that /proc lists the processes ps does.
+func (e *Env) applyLinuxFS(nodes map[string]*vfs.Node) {
 	amd64ELF := linuxfs.ELFHeader(elf.ELFCLASS64, elf.ELFDATA2LSB, elf.ET_DYN, elf.EM_X86_64)
 	linuxfs.Apply(nodes, &linuxfs.Spec{
 		BootTime:      e.BootTime,
@@ -89,6 +94,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		SelfComm:      "bash",
 		SelfCmdline:   "bash\x00",
 		SelfExe:       "/usr/bin/bash",
+		Procs:         e.procEntries(),
 		SelfPID:       1200,
 		SelfPPID:      812,
 		SelfCgroup:    "0::/user.slice/user-0.slice/session-14.scope",
@@ -97,12 +103,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		DmesgRestrict: "1",
 		IPForward:     "1",
 		MaxMapCount:   "262144",
-		Interfaces: []linuxfs.NetInterface{
-			{
-				Name: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask,
-				Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 2500,
-			},
-		},
+		Interfaces:    e.netInterfaces(time.Now()),
 		ListenTCP: []linuxfs.ListenSocket{
 			{Port: 22, UID: 0},
 			{Addr: "127.0.0.53", Port: 53, UID: 101},
@@ -114,6 +115,34 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"chassis_vendor": "Supermicro",
 		},
 	})
+	nodes["/proc/net/dev"].Gen = func() []byte { return []byte(linuxfs.ProcNetDev(e.netInterfaces(time.Now()))) }
+}
+
+// netInterfaces returns the host's interfaces with their traffic by now.
+// What the container sends crosses its veth and then the bridge.
+func (e *Env) netInterfaces(now time.Time) []linuxfs.NetInterface {
+	secs := uint64(max(now.Sub(e.BootTime), 0).Seconds())
+	inContainer := uint64(max(now.Sub(e.BootTime)-containerUp, 0).Seconds())
+	ifaces := []linuxfs.NetInterface{
+		{
+			Name: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask,
+			Gateway: e.Config.Gateway, OperState: "up", MTU: 1500, Speed: 2500,
+		},
+		{Name: "docker0", MAC: dockerMAC, IPv4: "172.17.0.1", Netmask: "255.255.0.0", OperState: "up", MTU: 1500},
+		{Name: vethName, MAC: vethMAC, OperState: "up", MTU: 1500, Speed: 10000},
+	}
+	for i := range ifaces {
+		n := &ifaces[i]
+		switch n.Name {
+		case "eno1":
+			n.RxBytes, n.TxBytes = 8_214_600_318+secs*9_412, 301_442_907+secs*2_187
+		case "docker0":
+			n.RxBytes, n.TxBytes = 1_204_118+inContainer*211, 3_982_004+inContainer*164
+		default:
+			n.RxBytes, n.TxBytes = 1_286_300+inContainer*225, 4_020_912+inContainer*172
+		}
+	}
+	return ifaces
 }
 
 func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
@@ -166,52 +195,21 @@ func (*Env) populateDev(nodes map[string]*vfs.Node, mtime time.Time) {
 		}
 	}
 	nodes["/swap.img"] = &vfs.Node{
-		Mode: 0o600, Owner: "root", Group: "root", MTime: mtime, Size: 8 << 30,
+		Mode: 0o600, Owner: "root", Group: "root", MTime: mtime.AddDate(0, 0, -211), Size: 8 << 30,
 	}
 }
 
 func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
-	var cpuinfo strings.Builder
-	for i := range cpuCores {
-		fmt.Fprintf(&cpuinfo,
-			"processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 106\n"+
-				"model name\t: %s\nstepping\t: 6\ncpu MHz\t\t: 2400.000\ncache size\t: 24576 KB\n"+
-				"physical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\n"+
-				"flags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat "+
-				"pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb "+
-				"rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology "+
-				"nonstop_tsc cpuid aperfmperf pni pclmulqdq dtes64 monitor ds_cpl vmx smx "+
-				"est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid dca sse4_1 sse4_2 x2apic movbe "+
-				"popcnt tsc_deadline_timer aes xsave avx f16c rdrand avx2 bmi1 bmi2 avx512f "+
-				"avx512dq avx512cd avx512bw avx512vl sha_ni\n\n",
-			i, cpuModelName, cpuCores, i, cpuCores,
-		)
-	}
-	setFile(nodes, "/proc/cpuinfo", cpuinfo.String(), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/cpuinfo", cpuinfo(), 0o444, "root", "root", mtime)
 
-	meminfo := fmt.Sprintf(
-		"MemTotal:       %d kB\n"+
-			"MemFree:        54218400 kB\n"+
-			"MemAvailable:   61482100 kB\n"+
-			"Buffers:          412880 kB\n"+
-			"Cached:          7421920 kB\n"+
-			"SwapCached:            0 kB\n"+
-			"SwapTotal:       8388604 kB\n"+
-			"SwapFree:        8388604 kB\n"+
-			"HugePages_Total:       0\n"+
-			"HugePages_Free:        0\n"+
-			"HugePages_Rsvd:        0\n"+
-			"HugePages_Surp:        0\n"+
-			"Hugepagesize:       2048 kB\n",
-		memTotalKB,
-	)
-	setFile(nodes, "/proc/meminfo", meminfo, 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/meminfo", mem.Meminfo(), 0o444, "root", "root", mtime)
+	nodes["/proc/meminfo"].Gen = func() []byte { return []byte(mem.At(time.Now()).Meminfo()) }
 	setFile(nodes, "/proc/version", kernelBuildLine+"\n", 0o444, "root", "root", mtime)
 	upSecs := max(time.Since(e.BootTime).Seconds(), 60.0)
 	setFile(nodes, "/proc/uptime", fmt.Sprintf("%.2f %.2f\n", upSecs, upSecs*15.4), 0o444, "root", "root", mtime)
 	nodes["/proc/uptime"].Gen = env.ProcUptime(e.BootTime, 15.4)
-	setFile(nodes, "/proc/loadavg", "0.14 0.18 0.12 1/248 2014\n", 0o444, "root", "root", mtime)
-	nodes["/proc/loadavg"].Gen = env.ProcLoadavg([3]float64{0.14, 0.18, 0.12}, e.BootTime, 1, 248, 2014)
+	setFile(nodes, "/proc/loadavg", "0.24 0.21 0.18 1/1042 2014\n", 0o444, "root", "root", mtime)
+	nodes["/proc/loadavg"].Gen = env.ProcLoadavg(baseLoad, e.BootTime, 1, 1042, e.pidAt(time.Now()))
 	setFile(nodes, "/proc/cmdline",
 		"BOOT_IMAGE=/boot/vmlinuz-"+kernelRelease+
 			" root=UUID=a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d ro quiet\n",
@@ -317,7 +315,6 @@ func (e *Env) populateEtc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/etc/resolv.conf", fmt.Sprintf("search %s\nnameserver 127.0.0.53\n", e.Config.Domain), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/issue", "Ubuntu 24.04.5 LTS \\n \\l\n\n", 0o644, "root", "root", mtime)
 	delete(nodes, "/etc/motd")
-	setFile(nodes, "/run/motd.dynamic", e.dynamicMOTD(time.Now().UTC()), 0o644, "root", "root", mtime)
 	setFile(nodes, "/etc/sysctl.conf", "net.ipv4.ip_forward = 1\nvm.max_map_count = 262144\n", 0o644, "root", "root", mtime)
 	if _, ok := nodes["/etc/crontab"]; !ok {
 		setFile(nodes, "/etc/crontab",
@@ -447,7 +444,7 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"date", "whoami", "logname", "groups", "getent", "crontab", "man", "apropos", "whatis",
 		"uname", "arch", "hostname", "hostid", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmod",
 		"free", "vmstat", "uptime", "dmesg", "ps", "top", "pgrep", "pkill", "killall", "pidof", "vi", "vim", "view",
-		"who", "w", "last", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
+		"who", "w", "last", "lastlog", "id", "stat", "ls", "df", "mount", "findmnt", "chattr", "lsattr",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "systemctl", "journalctl", "systemd-detect-virt",
 		"dpkg", "apt", "apt-get", "apt-cache", "passwd", "su", "sudo",
 		"nvidia-smi", "docker", "python3", "perl", "wget", "curl", "scp", "ssh", "telnet", "nc",
@@ -461,6 +458,16 @@ func (*Env) populateCommandStubs(nodes map[string]*vfs.Node, mtime time.Time) {
 		"nft", "ufw", "shutdown", "reboot", "halt", "poweroff", "cron", "init",
 	})
 	install("/usr/bin", []string{"gpasswd"})
+	for i := range services {
+		exe, _, _ := strings.Cut(services[i].args, " ")
+		if path.IsAbs(exe) {
+			if strings.HasPrefix(exe, "/sbin/") { // a link to usr/sbin
+				exe = "/usr" + exe
+			}
+			install(path.Dir(exe), []string{path.Base(exe)})
+		}
+	}
+	install("/usr/bin", []string{"dbus-daemon", "docker-proxy"})
 	for _, link := range [][2]string{{"/bin", "usr/bin"}, {"/sbin", "usr/sbin"}} {
 		if n := nodes[link[0]]; n != nil && n.Mode.IsDir() && !hasChildUnder(nodes, link[0]) {
 			nodes[link[0]] = &vfs.Node{
@@ -482,7 +489,7 @@ func hasChildUnder(nodes map[string]*vfs.Node, dir string) bool {
 }
 
 func ensureDir(nodes map[string]*vfs.Node, dir string, mode fs.FileMode, owner, group string, mtime time.Time) {
-	if n := nodes[dir]; n != nil && n.Mode.IsDir() {
+	if n := nodes[dir]; n != nil && n.Mode.IsDir() { // settleDirs gives it a size
 		return
 	}
 	nodes[dir] = &vfs.Node{Mode: fs.ModeDir | mode, Owner: owner, Group: group, MTime: mtime, Size: 4096}

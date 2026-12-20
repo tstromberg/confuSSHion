@@ -120,7 +120,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewFreeBSDPwCmd(uadm), "/usr/sbin/pw")
 	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/adduser")
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/rmuser")
-	reg(unixcmd.Su("su: Sorry"), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuBSD), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", "Shutdown NOW!"), "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
 	// Native FreeBSD fetch(1) + shared curl/wget with Solaris.
@@ -982,7 +982,7 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		unixcmd.TopRow{Line: fmt.Sprintf("%5d %-11s   1  20    0    14M  3420K wait     0   0:00   0.00%% sh", p.Sh.PID, p.Sh.FS.User)},
 		unixcmd.TopRow{Key: topPct, Line: fmt.Sprintf("%5d %-11s   1  20    0    15M  3820K CPU0     0   0:00 %6.2f%% top", p.PID, p.Sh.FS.User, topPct)})
 
-	loads := unixcmd.LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
+	loads := h.CurrentLoad()
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)

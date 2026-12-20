@@ -117,39 +117,17 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		Config:   cfg,
 		BootTime: boot,
-		Units: []debianriscv.Unit{
-			{
-				Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running",
-				Description: "OpenBSD Secure Shell server", MainPID: 812, Since: boot,
-			},
-			{
+		Units: append(serviceUnits(boot),
+			debianriscv.Unit{
 				Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "Docker Application Container Engine", MainPID: 944, Since: boot,
 			},
-			{
+			debianriscv.Unit{
 				Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "containerd container runtime", MainPID: 880, Since: boot,
 			},
-			{
-				Name: "nvidia-persistenced.service", Load: "loaded", Active: "active", Sub: "running",
-				Description: "NVIDIA Persistence Daemon", MainPID: 788, Since: boot,
-			},
-			{
-				Name: "cron.service", Load: "loaded", Active: "active", Sub: "running",
-				Description: "Regular background program processing daemon", MainPID: 801, Since: boot,
-			},
-			{
-				Name: "systemd-journald.service", Load: "loaded", Active: "active", Sub: "running",
-				Description: "Journal Service", MainPID: 412, Since: boot,
-			},
-			{
-				Name: "systemd-resolved.service", Load: "loaded", Active: "active", Sub: "running",
-				Description: "Network Name Resolution", MainPID: 618, Since: boot,
-			},
-		},
+		),
 	}
-
-	e.MOTD = e.LoginBanner(time.Now().UTC())
 
 	nodes := maps.Clone(baseNodes)
 	if nodes == nil {
@@ -160,11 +138,16 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e.addWebApps(nodes)
 	e.addPostgres(nodes)
 	e.Users = parseUsers(nodes)
+	e.MOTD = e.LoginBanner(time.Now().UTC())
+	setFile(nodes, "/run/motd.dynamic", e.dynamicMOTD(time.Now().UTC()), 0o644, "root", "root", e.BootTime.Add(5*time.Minute))
+	e.applyLinuxFS(nodes)
+	addPackages(nodes, e.BootTime.AddDate(0, 0, -44))
+	e.settleDirs(nodes)
 	base, err := vfs.NewBase(nodes)
 	if err != nil {
 		return nil, fmt.Errorf("ubuntuamd64: build base vfs: %w", err)
 	}
-	e.Base = base
+	e.Base = base.WithDirSize(4096)
 	return e, nil
 }
 
@@ -175,28 +158,36 @@ func (e *Env) FQDN() string { return e.Config.Hostname + "." + e.Config.Domain }
 // /run/motd.dynamic (excluding the PAM Last login line).
 func (e *Env) dynamicMOTD(now time.Time) string {
 	now = now.UTC()
+	root := ubuntuMounts()[2]
+	load := env.LoadAverages(baseLoad, e.BootTime, now)
+	m := mem.At(now)
 	return fmt.Sprintf(
 		"Welcome to Ubuntu 24.04.5 LTS (GNU/Linux %s x86_64)\n\n"+
 			" * Documentation:  https://help.ubuntu.com\n"+
 			" * Management:     https://landscape.canonical.com\n"+
 			" * Support:        https://ubuntu.com/pro\n\n"+
 			" System information as of %s\n\n"+
-			"  System load:  0.14               Processes:             184\n"+
-			"  Usage of /:   14.2%% of 937.34GB  Users logged in:       1\n"+
-			"  Memory usage: 6%%                 IPv4 address for eno1: %s\n"+
+			"  System load:  %-18.2f Processes:             %d\n"+
+			"  Usage of /:   %-18s Users logged in:       0\n"+
+			"  Memory usage: %-18s IPv4 address for eno1: %s\n"+
 			"  Swap usage:   0%%\n\n"+
 			"Expanded Security Maintenance for Applications is not enabled.\n\n"+
-			"0 updates can be applied immediately.\n",
+			"0 updates can be applied immediately.\n\n"+
+			"Enable ESM Apps to receive additional future security updates.\n"+
+			"See https://ubuntu.com/esm or run: sudo pro status\n\n",
 		kernelRelease,
 		now.Format("Mon Jan _2 15:04:05 UTC 2006"),
-		e.Config.IPv4,
+		load[0], len(e.daemonRows(now, nil))+len(kworkerNames)+4, // and the new session's own
+		fmt.Sprintf("%.1f%% of %.2fGB", 100*float64(root.UsedKB)/float64(root.SizeKB), float64(root.SizeKB)/(1<<20)),
+		fmt.Sprintf("%d%%", 100*(m.TotalKB-m.AvailableKB)/m.TotalKB), e.Config.IPv4,
 	)
 }
 
-// LoginBanner implements env.LoginBannerProvider.
+// LoginBanner implements env.LoginBannerProvider. Its last login is a
+// placeholder, which the session replaces from Info.PriorLogins.
 func (e *Env) LoginBanner(now time.Time) string {
 	now = now.UTC()
-	return e.dynamicMOTD(now) + fmt.Sprintf("\nLast login: %s from %s\n",
+	return e.dynamicMOTD(now) + fmt.Sprintf("Last login: %s from %s\n",
 		now.Add(-2*time.Hour).Format("Mon Jan _2 15:04:05 2006"),
 		env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2"),
 	)
@@ -218,6 +209,8 @@ func (e *Env) Info() env.Info {
 		Arch:          "x86_64",
 		SSHBanner:     DefaultSSHBanner,
 		MOTD:          e.MOTD,
+		PIDAt:         e.pidAt,
+		PriorLogins:   e.priorLogins,
 		Telnet: &env.TelnetConfig{
 			Banner:         "\r\nUbuntu 24.04.5 LTS\r\n",
 			LoginPrompt:    e.Config.Hostname + " login: ",

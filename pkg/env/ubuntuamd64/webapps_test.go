@@ -107,7 +107,7 @@ func TestUbuntuDocker(t *testing.T) {
 		{"ps aux", "/usr/bin/dockerd -H fd:// -H tcp://0.0.0.0:2375 --containerd=/run/containerd/containerd.sock"},
 		{"ps aux", "/usr/bin/containerd-shim-runc-v2 -namespace moby -id "},
 		{"ps aux", "python3 -m vllm.entrypoints.openai.api_server"},
-		{"ss -tlnp", `0.0.0.0:2375        0.0.0.0:*         users:(("dockerd",pid=944,`},
+		{`ss -tlnp | tr -s " "`, `0.0.0.0:2375 0.0.0.0:* users:(("dockerd",pid=944,`},
 		{"netstat -tlnp", "0.0.0.0:2375            0.0.0.0:*               LISTEN      944/dockerd"},
 		{"docker ps", "127.0.0.1:8000->8000/tcp   inference-worker"},
 		{"docker images", "pytorch/pytorch   2.4.0-cuda12.4-cudnn9-runtime"},

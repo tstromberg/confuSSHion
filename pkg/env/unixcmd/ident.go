@@ -374,15 +374,6 @@ func RootPower(denied, banner string) shell.Command {
 	}
 }
 
-// Su returns su(1) refusing every password with msg, such as
-// "su: Authentication failure".
-func Su(msg string) shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
-		p.Errorf("%s", msg)
-		return 1
-	}
-}
-
 // Outbound returns a client such as ssh(1) or nc(1) whose network is
 // unreachable, reporting each attempt to record.
 func Outbound(record func(cmd string, args []string)) shell.Command {

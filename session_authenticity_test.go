@@ -61,7 +61,7 @@ func TestSessionAuthenticityScenario(t *testing.T) {
 		{"astra-linux", must(astralinux.New(nil, astralinux.Config{})), []string{"systemd", "kthreadd", "dockerd", "postgres", "kestra"}, true, true},
 		{"openeuler-loongarch", must(openeuler.New(nil, openeuler.Config{})), []string{"systemd", "kthreadd", "dockerd", "postmaster", "kestra"}, true, true},
 		{"fedora", must(fedora.New(nil, fedora.Config{})), []string{"systemd", "kthreadd", "dockerd", "postmaster", "kestra"}, true, false},
-		{"ubuntu-amd64", must(ubuntuamd64.New(nil, ubuntuamd64.Config{})), []string{"systemd", "kthreadd", "dockerd", "postgres", "kestra"}, true, false},
+		{"ubuntu-amd64", must(ubuntuamd64.New(nil, ubuntuamd64.Config{})), []string{"/sbin/init", "systemd-", "kthreadd", "dockerd", "postgres", "kestra"}, true, false},
 		{"debian-riscv", must(debianriscv.New(nil, debianriscv.Config{})), []string{"systemd", "kthreadd", "dockerd", "postgres", "kestra"}, true, false},
 		{"raspios", must(raspios.New(nil, raspios.Config{})), []string{"systemd", "kthreadd", "dockerd", "postgres", "kestra"}, true, false},
 		{"redstar-os", must(redstar.New(nil, redstar.Config{})), []string{"/sbin/init", "kthreadd", "postmaster", "geoserver"}, false, false},

@@ -7,7 +7,6 @@ package shell
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,9 +33,6 @@ const (
 
 	// maxDepth bounds nested function, eval, source, and substitution recursion.
 	maxDepth = 64
-
-	// maxHistory bounds the interactive history slice length.
-	maxHistory = 500
 
 	// maxCaptureBytes bounds per-command captured output passed to OnCommand.
 	maxCaptureBytes = 64 << 10
@@ -244,7 +240,11 @@ type Shell struct {
 	Params         []string // $0 and the positional parameters
 	aliasing       []string // aliases being expanded
 	History        []string
-	PathExt        []string // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
+	historyNew     int           // history lines added since the history file was last read or written
+	LoginUser      string        // who logged in, as utmp records it; su does not change it
+	owner          string        // the process's user if not FS.User, as for set-user-ID programs
+	ancestors      []VirtualProc // the processes above this one, the login shell first
+	PathExt        []string      // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
 	Dialect        Dialect
 	Status         int
 	PID            int
@@ -323,21 +323,26 @@ func New(fsys *vfs.FS, pid int, dir string, env map[string]string) *Shell {
 			}
 		}
 	}
+	loginUser := ""
+	if fsys != nil {
+		loginUser = fsys.User
+	}
 	s := &Shell{
-		FS:      fsys,
-		Dir:     dir,
-		Vars:    vars,
-		Arrays:  make(map[string][]string),
-		Aliases: make(map[string]string), // every Bourne and C shell has alias
-		Export:  make(map[string]bool),
-		funcs:   make(map[string]*syntax.Stmt),
-		procs:   &procs{next: pid + 1},
-		win:     &winSize{},
-		Params:  []string{shellName},
-		Dialect: dialect,
-		PID:     pid,
-		Umask:   0o022,
-		Login:   time.Now().UTC(),
+		FS:        fsys,
+		Dir:       dir,
+		Vars:      vars,
+		Arrays:    make(map[string][]string),
+		Aliases:   make(map[string]string), // every Bourne and C shell has alias
+		Export:    make(map[string]bool),
+		funcs:     make(map[string]*syntax.Stmt),
+		procs:     &procs{next: pid + 1},
+		win:       &winSize{},
+		Params:    []string{shellName},
+		Dialect:   dialect,
+		PID:       pid,
+		Umask:     0o022,
+		Login:     time.Now().UTC(),
+		LoginUser: loginUser,
 
 		// Only a z/OS UNIX file system has the TSO bridge /bin/tsocmd, only
 		// OpenBSD has rcctl, only UnixWare has a cf.d kernel build tree, and
@@ -406,6 +411,9 @@ func (s *Shell) fork() int {
 	s.procs.next++
 	return s.procs.next - 1
 }
+
+// LastPID returns the last process ID s or any shell it started has used.
+func (s *Shell) LastPID() int { return s.procs.next - 1 }
 
 // sub returns a child shell. A subshell keeps everything; a new shell
 // process keeps only exported variables.
@@ -676,7 +684,7 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 		if trimmed == "" {
 			continue
 		}
-		s.recordHistory(trimmed)
+		s.addHistory(full)
 		if s.OnCommandStart != nil {
 			s.OnCommandStart(trimmed)
 		}
@@ -704,36 +712,8 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 			s.OnCommand(trimmed, capBuf.String(), s.Status)
 		}
 	}
+	s.saveHistory()
 	return s.Status
-}
-
-func (s *Shell) loadHistory() {
-	if len(s.History) > 0 || s.FS == nil {
-		return
-	}
-	home := s.Vars["HOME"]
-	if home == "" {
-		return
-	}
-	quietFS := *s.FS
-	quietFS.SkipSampleHooks = true
-	data, err := quietFS.ReadFile(path.Join(home, ".bash_history"))
-	if err != nil {
-		return
-	}
-	for line := range strings.Lines(string(data)) {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			s.recordHistory(trimmed)
-		}
-	}
-}
-
-func (s *Shell) recordHistory(cmd string) {
-	s.History = append(s.History, cmd)
-	if len(s.History) > maxHistory {
-		s.History = s.History[len(s.History)-maxHistory:]
-	}
 }
 
 // ttyStdinReader adapts an interactive TTY to io.Reader so foreground commands
@@ -1457,7 +1437,11 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 
 // exec runs the program named by args[0].
 func (s *Shell) exec(ctx context.Context, args []string, env map[string]string, f fds) int {
-	name := args[0]
+	return s.execNamed(ctx, args[0], args, env, f)
+}
+
+// execNamed runs the program name with the argument vector args.
+func (s *Shell) execNamed(ctx context.Context, name string, args []string, env map[string]string, f fds) int {
 	origPath, progPath, err := s.lookPathResolved(name)
 	if err != nil {
 		return s.notFound(f, name, err)
@@ -1826,156 +1810,6 @@ func hasBash(fsys *vfs.FS) bool {
 	}
 	_, err := fsys.Stat("/usr/bin/bash")
 	return err == nil
-}
-
-func runSubShell(ctx context.Context, proc *Proc, dialect Dialect) int {
-	if proc.Sh.depth >= maxDepth {
-		proc.Errorf("%s: maximum recursion depth exceeded", path.Base(proc.Args[0]))
-		return 1
-	}
-	child := proc.Sh.sub(true)
-	child.Status = 0
-	child.Dialect = dialect
-	child.depth = proc.Sh.depth + 1
-	child.Stdin, child.Stdout, child.Stderr = proc.Stdin, proc.Stdout, proc.Stderr
-	child.Vars = maps.Clone(proc.Env)
-	if child.Vars == nil {
-		child.Vars = make(map[string]string)
-	}
-	child.Export = make(map[string]bool)
-	for k := range proc.Env {
-		child.Export[k] = true
-	}
-	if child.Vars["IFS"] == "" {
-		child.Vars["IFS"] = " \t\n"
-	}
-	child.PID = proc.PID
-	child.Params = []string{proc.Args[0]} // as invoked: sh, or /bin/sh
-	child.lineBase, child.lineno, child.interactive, child.cmdString, child.script = 0, 0, false, false, false
-	child.SetBash(proc.Sh.Bash, proc.Sh.programPath(proc.Args[0]))
-	defer child.closeSockets(proc.Sh.sockets)
-
-	args := proc.Args[1:]
-	interactive := false // -i
-	stdinScript := false // -s: the script is stdin, and the operands its arguments
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-c" {
-		if args[0] == "--" {
-			args = args[1:]
-			break
-		}
-		if args[0] == "--version" && dialect == DialectBash && child.Bash.Version != "" {
-			printf(proc.Stdout, "%s", child.Bash.versionText())
-			return 0
-		}
-		if !strings.HasPrefix(args[0], "--") {
-			interactive = interactive || strings.ContainsRune(args[0], 'i')
-			stdinScript = stdinScript || strings.ContainsRune(args[0], 's')
-		}
-		args = args[1:]
-	}
-	if stdinScript {
-		child.Params = append(child.Params, args...)
-	}
-	childPrompt := func(cur *Shell) string {
-		if v := cur.Vars["PS1"]; v != "" {
-			return v
-		}
-		if cur.posixMode() {
-			return `\s-\v\$ ` // bash as sh reads no rc file, so keeps its default
-		}
-		if dialect == DialectBash {
-			if proc.Sh.promptFn != nil {
-				return proc.Sh.promptFn(cur)
-			}
-			return `\s-\v\$ `
-		}
-		if cur.FS.Superuser() {
-			return "# "
-		}
-		return "$ "
-	}
-	var src string
-	switch {
-	case len(args) > 0 && args[0] == "-c":
-		if len(args) < 2 {
-			proc.Errorf("%s: -c: option requires an argument", child.Params[0])
-			return 2
-		}
-		src = args[1]
-		if len(args) > 2 {
-			child.Params = slices.Clone(args[2:])
-		}
-		child.startCmdString()
-	case len(args) > 0 && !stdinScript:
-		data, err := child.FS.ReadFile(proc.Abs(args[0]))
-		if err != nil {
-			if dialect == DialectBash {
-				proc.Errorf("%s: %s: No such file or directory", child.Params[0], args[0])
-				return 127
-			}
-			proc.Errorf("%s: %s: cannot open", child.Params[0], args[0])
-			return 1
-		}
-		src = trimBinaryPayload(data)
-		child.Params = slices.Clone(args)
-		child.script = true
-	case proc.Terminal() && proc.Stdin == proc.Sh.Stdin:
-		if proc.Sh.flushCommand != nil {
-			proc.Sh.flushCommand()
-		}
-		child.TTY = proc.Sh.TTY
-		if proc.Sh.ttyOut != nil {
-			child.Stdout = proc.Sh.ttyOut
-		}
-		if proc.Sh.ttyErr != nil {
-			child.Stderr = proc.Sh.ttyErr
-		}
-		return child.RunInteractive(ctx, nil, childPrompt)
-	case isSocket(proc.Stdin):
-		// A reverse shell, such as bash -i >& /dev/tcp/HOST/PORT 0>&1.
-		var prompt func(*Shell) string
-		if interactive {
-			switch dialect {
-			case DialectBash:
-				printf(child.Stderr, "%s: cannot set terminal process group (%d): Inappropriate ioctl for device\n%s: no job control in this shell\n",
-					child.Params[0], proc.Sh.PID, child.Params[0])
-			case DialectDash:
-				printf(child.Stderr, "%s: 0: can't access tty; job control turned off\n", child.Params[0])
-			default:
-			}
-			prompt = childPrompt
-		}
-		child.steps = proc.Sh.steps
-		child.RunStream(ctx, proc.Stdin, prompt)
-		proc.Sh.steps = child.steps
-		return child.Status
-	default:
-		data, err := io.ReadAll(io.LimitReader(proc.Stdin, vfs.MaxBytes))
-		if err != nil {
-			return 1
-		}
-		src = trimBinaryPayload(data)
-	}
-	child.steps = proc.Sh.steps
-	child.eval(ctx, src, fds{in: child.Stdin, out: child.Stdout, err: child.Stderr})
-	proc.Sh.steps = child.steps
-	return child.Status
-}
-
-// trimBinaryPayload strips any trailing binary archive (such as a Makeself or
-// shar gzip/tar payload appended after `exit $res`) starting at the line that
-// contains the first NUL byte. The full file stays intact on VFS so commands
-// like `head`/`dd`/`tail` invoked by the script read the complete payload.
-func trimBinaryPayload(data []byte) string {
-	head, _, found := bytes.Cut(data, []byte{0})
-	if !found {
-		return string(data)
-	}
-	cut := bytes.LastIndexByte(head, '\n')
-	if cut < 0 {
-		return string(head)
-	}
-	return string(head[:cut+1])
 }
 
 func (s *Shell) setVar(name, val string) {

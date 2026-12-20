@@ -2,11 +2,8 @@ package ubuntuamd64
 
 import (
 	"context"
-	"fmt"
 	"maps"
-	"path"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
@@ -14,8 +11,6 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
-	"github.com/tstromberg/confuSSHion/pkg/vfs"
-	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Commands returns the map of native Ubuntu 24.04 x86_64 + GPU commands.
@@ -28,11 +23,6 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	h := e.host()
-	mem := unixcmd.Memory{
-		TotalKB: memTotalKB, FreeKB: 54218400, SharedKB: 24576, BuffersKB: 412880, CachedKB: 7421920,
-		AvailableKB: 61482100, SwapTotalKB: 8388604, SwapFreeKB: 8388604,
-	}
-
 	portable := solaris11.PortableCommands()
 	solaris11.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
@@ -86,8 +76,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/bin/pgrep", "/bin/pkill", "/bin/killall", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/usr/bin/w.procps")
 	reg(unixcmd.Who(h), "/usr/bin/who")
-	reg(e.cmdLast, "/usr/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
+	reg(unixcmd.Last(h, e.priorLogins), "/usr/bin/last")
+	reg(unixcmd.Lastlog(h, e.priorLogins), "/usr/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, ""), "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
@@ -98,8 +88,23 @@ func (e *Env) Commands() map[string]shell.Command {
 		PCIID:         "00000000:01:00.0",
 		DriverVersion: "550.144.03",
 		CUDAVersion:   "12.4",
-		MemoryMiB:     24576,
+		Architecture:  "Ada Lovelace",
+		UUID:          "GPU-5d1f7c3a-2e84-b96d-70af-c18e43d2b605",
+		VBIOSVersion:  "95.02.3C.40.9A",
+		ComputeCap:    "8.9",
+		PCIDeviceID:   "0x268410DE",
+		ECCMode:       "Off",
+		PState:        "P8",
+		HasFan:        true,
+		MemoryMiB:     24564,
 		PowerCapW:     450,
+		IdleTempC:     41,
+		IdlePowerW:    21,
+
+		// vLLM reserves nine tenths of the card up front, busy or not.
+		IdleMemUsedMiB: engineGPUMiB + 13,
+		ReservedMiB:    343,
+		IdleProcesses:  []solaris11.GPUProcess{{Name: containerPy, PID: vllmEnginePID, MemMiB: engineGPUMiB}},
 	}), "/usr/bin/nvidia-smi", "/bin/nvidia-smi")
 	reg(cmdNvcc, "/usr/local/cuda/bin/nvcc", "/usr/bin/nvcc")
 	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
@@ -110,7 +115,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	ubuntuListeners := append([]solaris11.PortListener{
 		{Command: "systemd-r", User: "systemd-resolve", Proto: "TCP", Addr: "127.0.0.53:53", Port: 53, PID: 618},
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 812},
-		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: 1014},
+		{Command: "docker-pr", User: "root", Proto: "TCP", Addr: "127.0.0.1:8000", Port: 8000, PID: dockerProxyPID},
 	}, debianriscv.PortListeners(e.webSockets(nil))...)
 	reg(solaris11.NewLsofCommand(ubuntuListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
 	reg(solaris11.NewFuserCommand(ubuntuListeners), "/usr/bin/fuser", "/bin/fuser")
@@ -165,7 +170,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/addgroup", "/sbin/addgroup",
 		"/usr/sbin/groupdel", "/sbin/groupdel", "/usr/sbin/delgroup", "/sbin/delgroup")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""),
 		"/usr/sbin/shutdown", "/sbin/shutdown", "/usr/sbin/reboot", "/sbin/reboot",
@@ -186,41 +191,6 @@ func (e *Env) Commands() map[string]shell.Command {
 	e.pgCommands(reg)
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc", "/usr/bin/nc.openbsd")
 	return cmds
-}
-
-func cmdLscpu(_ context.Context, p *shell.Proc) int {
-	if p.Terminal() {
-		p.Printf("Architecture:             x86_64\n")
-		p.Printf("  CPU op-mode(s):         32-bit, 64-bit\n")
-		p.Printf("  Byte Order:             Little Endian\n")
-		p.Printf("CPU(s):                   %d\n", cpuCores)
-		p.Printf("  On-line CPU(s) list:    0-%d\n", cpuCores-1)
-		p.Printf("Vendor ID:                GenuineIntel\n")
-		p.Printf("  Model name:             %s\n", cpuModelName)
-		p.Printf("    CPU family:           6\n")
-		p.Printf("    Model:                106\n")
-		p.Printf("    Thread(s) per core:   1\n")
-		p.Printf("    Core(s) per socket:   %d\n", cpuCores)
-		p.Printf("    Socket(s):            1\n")
-		p.Printf("    CPU max MHz:          3400.0000\n")
-		p.Printf("    CPU min MHz:          800.0000\n")
-		return 0
-	}
-	p.Printf("Architecture:                         x86_64\n")
-	p.Printf("CPU op-mode(s):                       32-bit, 64-bit\n")
-	p.Printf("Byte Order:                           Little Endian\n")
-	p.Printf("CPU(s):                               %d\n", cpuCores)
-	p.Printf("On-line CPU(s) list:                  0-%d\n", cpuCores-1)
-	p.Printf("Vendor ID:                            GenuineIntel\n")
-	p.Printf("Model name:                           %s\n", cpuModelName)
-	p.Printf("CPU family:                           6\n")
-	p.Printf("Model:                                106\n")
-	p.Printf("Thread(s) per core:                   1\n")
-	p.Printf("Core(s) per socket:                   %d\n", cpuCores)
-	p.Printf("Socket(s):                            1\n")
-	p.Printf("CPU max MHz:                          3400.0000\n")
-	p.Printf("CPU min MHz:                          800.0000\n")
-	return 0
 }
 
 func ubuntuDisks() []debianriscv.DiskDevice {
@@ -389,106 +359,6 @@ func cmdLsusb(_ context.Context, p *shell.Proc) int {
 	})
 }
 
-func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
-	now := time.Now()
-	sessTTY := "?"
-	sessStat := "Ss"
-	psStat := "R"
-	shellArgs := "bash"
-	sshdSessArgs := fmt.Sprintf("sshd: %s@notty", p.Sh.FS.User)
-	if p.Sh.TTY != nil {
-		sessTTY = "pts/0"
-		psStat = "R+"
-		shellArgs = "-bash"
-		sshdSessArgs = fmt.Sprintf("sshd: %s@pts/0", p.Sh.FS.User)
-	}
-	rows := []unixcmd.Proc{
-		{
-			PID: 1, PPID: 0, User: "root", TTY: "?", Stat: "Ss", VSZKB: 22410, RSSKB: 12180,
-			CPU: 14 * time.Second, Cmd: "systemd", Args: "/sbin/init",
-		},
-		{
-			PID: 412, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 49120, RSSKB: 15240,
-			CPU: 8 * time.Second, Cmd: "systemd-journald", Args: "/usr/lib/systemd/systemd-journald",
-		},
-		{
-			PID: 618, PPID: 1, User: "systemd-resolve", TTY: "?", Stat: "Ss", VSZKB: 19840, RSSKB: 8420,
-			CPU: 3 * time.Second, Cmd: "systemd-resolved", Args: "/usr/lib/systemd/systemd-resolved",
-		},
-		{
-			PID: 788, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 14820, RSSKB: 4120,
-			CPU: 1 * time.Second, Cmd: "nvidia-persistenced",
-			Args: "/usr/bin/nvidia-persistenced --user nvidia-persistenced",
-		},
-		{
-			PID: 801, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 6812, RSSKB: 2940,
-			CPU: 2 * time.Second, Cmd: "cron", Args: "/usr/sbin/cron -f -P",
-		},
-		{
-			PID: 812, PPID: 1, User: "root", TTY: "?", Stat: "Ss", VSZKB: 15640, RSSKB: 8120,
-			CPU: 4 * time.Second, Cmd: "sshd", Args: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
-		},
-		{
-			PID: 1014, PPID: 944, User: "root", TTY: "?", Stat: "Sl", VSZKB: 1236480, RSSKB: 6420,
-			CPU: 6 * time.Second, Cmd: "docker-proxy",
-			Args: "/usr/bin/docker-proxy -proto tcp -host-ip 127.0.0.1 -host-port 8000 -container-ip 172.17.0.2 -container-port 8000",
-		},
-	}
-	rows = append(rows, e.webProcRows(p.Sh.FS)...)
-	slices.SortStableFunc(rows, func(a, b unixcmd.Proc) int { return a.PID - b.PID })
-	sessPID := max(p.Sh.PID-1, 1140)
-	sshdParent := 812
-	sshdStat := "Ss"
-	if p.Sh.FS.User != "" && p.Sh.FS.User != "root" && sessPID-1 > 812 {
-		privPID := sessPID - 1
-		rows = append(rows, unixcmd.Proc{
-			PID: privPID, PPID: 812, User: "root", TTY: "?", Stat: "Ss", VSZKB: 17840, RSSKB: 9840,
-			Start: p.Sh.Login, Cmd: "sshd", Args: fmt.Sprintf("sshd: %s [priv]", p.Sh.FS.User),
-		})
-		sshdParent = privPID
-		sshdStat = "S"
-	}
-	rows = append(rows, []unixcmd.Proc{
-		{
-			PID: sessPID, PPID: sshdParent, User: p.Sh.FS.User, TTY: "?", Stat: sshdStat, VSZKB: 17420, RSSKB: 9640,
-			Start: p.Sh.Login, Cmd: "sshd", Args: sshdSessArgs,
-		},
-	}...)
-	for _, vp := range shell.ListProcs(p.Sh.FS) {
-		rows = append(rows, unixcmd.Proc{
-			PID: vp.PID, PPID: vp.PPID, User: vp.User, TTY: "?", Stat: "Ssl",
-			VSZKB: 65536, RSSKB: 24576, Start: now, Cmd: vp.Cmd, Args: vp.Args,
-		})
-	}
-	rows = append(rows,
-		unixcmd.Proc{
-			PID: p.Sh.PID, PPID: sessPID, User: p.Sh.FS.User, TTY: sessTTY, Stat: sessStat,
-			VSZKB: 8420, RSSKB: 4120, Start: p.Sh.Login, Cmd: "bash", Args: shellArgs,
-		},
-		unixcmd.Proc{
-			PID: p.PID, PPID: p.Sh.PID, User: p.Sh.FS.User, TTY: sessTTY, Stat: psStat,
-			VSZKB: 7210, RSSKB: 3180, Start: now, Cmd: path.Base(p.Path), Args: strings.Join(p.Args, " "),
-		},
-	)
-	return rows
-}
-
-// webProcRows returns the web daemons' ps rows in PID order.
-func (e *Env) webProcRows(fsys *vfs.FS) []unixcmd.Proc {
-	daemons := webapp.SelectDaemons(e.webDaemons(), fsys)
-	slices.SortFunc(daemons, func(a, b webapp.Daemon) int { return a.PID - b.PID })
-	rows := make([]unixcmd.Proc, len(daemons))
-	for i := range daemons {
-		d := &daemons[i]
-		rows[i] = unixcmd.Proc{
-			PID: d.PID, PPID: d.PPID, User: d.User, TTY: "?", Stat: debianriscv.DaemonStat(*d), VSZKB: d.VSZKB, RSSKB: d.RSSKB,
-			CPU: d.CPU,
-			Cmd: d.Comm, Args: d.Args,
-		}
-	}
-	return rows
-}
-
 func cmdDf(_ context.Context, p *shell.Proc) int {
 	return debianriscv.RunDf(p, ubuntuMounts())
 }
@@ -502,167 +372,17 @@ func cmdNvcc(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
-	user := p.Sh.FS.User
-	if user == "" {
-		user = "root"
-	}
-	now := time.Now().UTC()
-	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, jumpIP, now.Format("Mon Jan _2 15:04"))
-	p.Printf("mlops    pts/1        %-16s %s - %s  (00:42)\n",
-		jumpIP, now.Add(-5*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-4*time.Hour-18*time.Minute).Format("15:04"))
-	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",
-		kernelRelease, e.BootTime.Format("Mon Jan _2 15:04"), e.BootTime.Format("Mon Jan _2 15:04:05 2006"))
-	return 0
-}
-
-func (e *Env) cmdIP(_ context.Context, p *shell.Proc) int {
-	for _, arg := range p.Args[1:] {
-		if strings.HasPrefix(arg, "r") {
-			p.Printf("default via %s dev eno1 proto static\n10.32.4.0/24 dev eno1 proto kernel scope link src %s\n", e.Config.Gateway, e.Config.IPv4)
-			return 0
-		}
-	}
-	p.Printf("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 state UNKNOWN\n    inet 127.0.0.1/8 scope host lo\n")
-	p.Printf("2: eno1: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n"+
-		"    link/ether %s brd ff:ff:ff:ff:ff:ff\n    inet %s/24 scope global eno1\n    inet6 %s scope link\n",
-		defaultMAC, e.Config.IPv4, defaultIPv6)
-	return 0
-}
-
-func (e *Env) cmdSS(_ context.Context, p *shell.Proc) int {
-	var wantTCP, wantUDP, listenOnly, showAll bool
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if strings.ContainsRune(arg, 't') {
-			wantTCP = true
-		}
-		if strings.ContainsRune(arg, 'u') {
-			wantUDP = true
-		}
-		if strings.ContainsRune(arg, 'l') {
-			listenOnly = true
-		}
-		if strings.ContainsRune(arg, 'a') {
-			showAll = true
-		}
-	}
-	if !wantTCP && !wantUDP {
-		wantTCP, wantUDP = true, true
-	}
-	p.Printf("Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process\n")
-	if wantUDP && (listenOnly || showAll) {
-		p.Printf("udp   UNCONN 0      0      127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=14))\n")
-		p.Printf("udp   UNCONN 0      0      127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=16))\n")
-	}
-	if wantTCP {
-		if listenOnly || showAll {
-			p.Printf("tcp   LISTEN 0      4096   127.0.0.53%%lo:53    0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=15))\n")
-			p.Printf("tcp   LISTEN 0      4096   127.0.0.54:53       0.0.0.0:*         users:((\"systemd-resolve\",pid=618,fd=17))\n")
-			p.Printf("tcp   LISTEN 0      128    0.0.0.0:22          0.0.0.0:*         users:((\"sshd\",pid=812,fd=3))\n")
-			p.Printf("tcp   LISTEN 0      4096   127.0.0.1:8000      0.0.0.0:*         users:((\"docker-proxy\",pid=1014,fd=4))\n")
-			socks := e.webSockets(p.Sh.FS)
-			for i := range socks {
-				p.Printf("%s", socks[i].SSLine())
-			}
-			p.Printf("tcp   LISTEN 0      128    [::]:22             [::]:*            users:((\"sshd\",pid=812,fd=4))\n")
-		}
-		if !listenOnly || showAll {
-			p.Printf("tcp   ESTAB  0      0      %-19s 10.32.4.2:54102   users:((\"sshd\",pid=1140,fd=4))\n", e.Config.IPv4+":22")
-		}
-	}
-	return 0
-}
-
-func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
-	var wantTCP, wantUDP, listenOnly, showAll, showRoutes bool
-	for _, arg := range p.Args[1:] {
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if strings.ContainsRune(arg, 't') {
-			wantTCP = true
-		}
-		if strings.ContainsRune(arg, 'u') {
-			wantUDP = true
-		}
-		if strings.ContainsRune(arg, 'l') {
-			listenOnly = true
-		}
-		if strings.ContainsRune(arg, 'a') {
-			showAll = true
-		}
-		if strings.ContainsRune(arg, 'r') {
-			showRoutes = true
-		}
-	}
-	if showRoutes {
-		p.Printf("Kernel IP routing table\n")
-		p.Printf("Destination     Gateway         Genmask         Flags   MSS Window  irtt Iface\n")
-		p.Printf("0.0.0.0         %-15s 0.0.0.0         UG        0 0          0 eno1\n", e.Config.Gateway)
-		p.Printf("10.32.4.0       0.0.0.0         255.255.255.0   U         0 0          0 eno1\n")
-		return 0
-	}
-	if !wantTCP && !wantUDP {
-		wantTCP, wantUDP = true, true
-	}
-	header := "Active Internet connections (w/o servers)"
-	switch {
-	case showAll:
-		header = "Active Internet connections (servers and established)"
-	case listenOnly:
-		header = "Active Internet connections (only servers)"
-	default:
-	}
-	p.Printf("%s\n", header)
-	p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
-	if wantTCP {
-		if listenOnly || showAll {
-			p.Printf("tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
-			p.Printf("tcp        0      0 127.0.0.54:53           0.0.0.0:*               LISTEN      618/systemd-resolve\n")
-			p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      812/sshd: /usr/sbin\n")
-			p.Printf("tcp        0      0 127.0.0.1:8000          0.0.0.0:*               LISTEN      1014/docker-proxy\n")
-			socks := e.webSockets(p.Sh.FS)
-			for i := range socks {
-				p.Printf("%s", socks[i].NetstatLine())
-			}
-		}
-		if !listenOnly || showAll {
-			p.Printf("tcp        0      0 %-23s 10.32.4.2:54102         ESTABLISHED 1140/sshd\n", e.Config.IPv4+":22")
-		}
-		if listenOnly || showAll {
-			p.Printf("tcp6       0      0 :::22                   :::*                    LISTEN      812/sshd: /usr/sbin\n")
-		}
-	}
-	if wantUDP && (listenOnly || showAll) {
-		p.Printf("udp        0      0 127.0.0.53:53           0.0.0.0:*                           618/systemd-resolve\n")
-		p.Printf("udp        0      0 127.0.0.54:53           0.0.0.0:*                           618/systemd-resolve\n")
-	}
-	return 0
-}
-
-func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
-	p.Printf("eno1: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\n        inet %s  netmask %s\n        ether %s  (Ethernet)\n",
-		e.Config.IPv4, defaultNetmask, defaultMAC)
-	return 0
-}
-
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
-	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
-}
-
-func cmdDpkg(_ context.Context, p *shell.Proc) int {
-	if slices.Contains(p.Args[1:], "--print-architecture") {
-		p.Printf("amd64\n")
-		return 0
+	width := 0
+	if proc.Terminal() {
+		width, _ = proc.Sh.WindowSize()
 	}
-	p.Printf("ii  base-files                     13ubuntu10.2                   amd64        Debian base system miscellaneous files\n")
-	p.Printf("ii  nvidia-driver-550              550.144.03-0ubuntu0.24.04.1    amd64        NVIDIA driver metapackage\n")
-	p.Printf("ii  docker-ce                      5:27.3.1-1~ubuntu.24.04~noble  amd64        Docker: the open-source application container engine\n")
-	return 0
+	rows, units := e.daemonRows(time.Now(), nil), slices.Clone(e.Units)
+	for i := range units {
+		units[i].Detail = unitDetail(&units[i], rows, width)
+		units[i].Static = slices.Contains(staticUnits, units[i].Name)
+	}
+	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, units)
 }
 
 func cmdApt(_ context.Context, p *shell.Proc) int {
@@ -679,6 +399,16 @@ func cmdSudo(ctx context.Context, p *shell.Proc) int {
 	return solaris11.RunSudo(ctx, p, "sudo")
 }
 
+// baseLoad is what the load averages wander around.
+var baseLoad = [3]float64{0.24, 0.21, 0.18}
+
+// mem is the host's memory: some 5 GB each is vLLM's and the Java and web
+// services', and the kernel caches files in little of the rest.
+var mem = unixcmd.Memory{
+	TotalKB: memTotalKB, FreeKB: 47_627_680, SharedKB: 24_576, BuffersKB: 412_880, CachedKB: 7_421_920, SReclaimableKB: 612_340,
+	AvailableKB: 54_926_996, SwapTotalKB: 8_388_604, SwapFreeKB: 8_388_604, Drifts: true,
+}
+
 func (e *Env) host() *unixcmd.Host {
 	return &unixcmd.Host{
 		Style:    unixcmd.Linux,
@@ -689,7 +419,8 @@ func (e *Env) host() *unixcmd.Host {
 			Machine: "x86_64", Processor: "x86_64", Platform: "x86_64", OS: "GNU/Linux",
 		},
 		Boot:      e.BootTime,
-		Load:      [3]float64{0.14, 0.18, 0.12},
+		Load:      baseLoad,
+		CPUs:      cpuCores,
 		JumpIP:    env.SubnetJumpIP(e.Config.IPv4, "10.32.4.2"),
 		Procps:    "4.0.4",
 		Coreutils: "9.4",

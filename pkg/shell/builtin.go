@@ -901,41 +901,6 @@ func kshHistory(_ context.Context, p *Proc) int {
 	return 0
 }
 
-func historyBuiltin(_ context.Context, p *Proc) int {
-	args := p.Args[1:]
-	quietOp := false
-	var rest []string
-	for _, arg := range args {
-		if len(arg) > 1 && arg[0] == '-' {
-			for i := 1; i < len(arg); i++ {
-				switch arg[i] {
-				case 'c':
-					p.Sh.History = nil
-					quietOp = true
-				case 'a', 'n', 'r', 'w':
-					quietOp = true
-				default:
-				}
-			}
-			continue
-		}
-		rest = append(rest, arg)
-	}
-	if quietOp {
-		return 0
-	}
-	start := 0
-	if len(rest) > 0 {
-		if n, err := strconv.Atoi(rest[0]); err == nil && n >= 0 && n < len(p.Sh.History) {
-			start = len(p.Sh.History) - n
-		}
-	}
-	for i := start; i < len(p.Sh.History); i++ {
-		printf(p.Stdout, "%5d  %s\n", i+1, p.Sh.History[i])
-	}
-	return 0
-}
-
 func jobsBuiltin(_ context.Context, p *Proc) int {
 	jobs := p.Sh.Jobs()
 	for i, job := range jobs {

@@ -1,6 +1,7 @@
 package nextjs
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -166,11 +167,12 @@ func (a *App) seedProc(f *webapp.Files) {
 	f.Dir(dir, u, g, 0o555)
 	f.File(dir+"/environ", u, g, 0o400, strings.Join(vars, "\x00")+"\x00")
 	f.File(dir+"/cmdline", u, g, 0o444, a.Node+"\x00"+a.join("node_modules", "next", "dist", "bin", "next")+"\x00start\x00-p\x00"+strconv.Itoa(Port)+"\x00")
-	f.File(dir+"/comm", u, g, 0o444, "next-server\n")
+	comm := cmp.Or(a.Comm, "next-server")
+	f.File(dir+"/comm", u, g, 0o444, comm+"\n")
 	ids := func(n int) string { v := strconv.Itoa(n); return v + "\t" + v + "\t" + v + "\t" + v }
-	f.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\tnext-server\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
+	f.File(dir+"/status", u, g, 0o444, fmt.Sprintf("Name:\t%s\nUmask:\t0022\nState:\tS (sleeping)\nTgid:\t%d\nNgid:\t0\n"+
 		"Pid:\t%d\nPPid:\t1\nTracerPid:\t0\nUid:\t%s\nGid:\t%s\nThreads:\t11\n",
-		a.PID, a.PID, ids(a.Account.UID), ids(a.Account.GID)))
+		comm, a.PID, a.PID, ids(a.Account.UID), ids(a.Account.GID)))
 	f.Link(dir+"/cwd", a.Dir)
 	f.Link(dir+"/exe", a.Node)
 }

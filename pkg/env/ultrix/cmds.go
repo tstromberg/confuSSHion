@@ -71,7 +71,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUsermodCmd(uadm), "/etc/usermod")
 	reg(shell.NewUserdelCmd(uadm), "/etc/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/etc/groupadd")
-	reg(unixcmd.Su("Sorry"), "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuConfig{Denied: "Sorry", Unknown: "Unknown login: %s", Prompt: "Password:"}), "/bin/su")
 	reg(unixcmd.RootPower("%s: NOT super-user", ""), "/etc/reboot", "/etc/halt", "/etc/shutdown")
 
 	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1"}

@@ -95,7 +95,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUsermodCmd(uadm), "/usr/sbin/usermod")
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
-	reg(unixcmd.Su("UX:su: ERROR: Sorry"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuConfig{
+		Denied: "UX:su: ERROR: Sorry", Unknown: "UX:su: ERROR: Unknown id: %s", Prompt: "Password:",
+	}), "/usr/bin/su", "/bin/su")
 	reg(unixcmd.RootPower("UX:%s: ERROR: Permission denied", ""),
 		"/sbin/shutdown", "/usr/sbin/shutdown", "/sbin/uadmin", "/sbin/init", "/usr/sbin/reboot", "/usr/sbin/halt")
 

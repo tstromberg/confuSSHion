@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +28,14 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/xfer"
 	"golang.org/x/term"
 	"k8s.io/klog/v2"
+)
+
+// On personas with Info.PIDAt, sshd's process precedes a session's shell by
+// this many process IDs: the user manager comes between, and for a terminal
+// the login scripts.
+const (
+	sshdBeforeShell = 31
+	sshdBeforeExec  = 12
 )
 
 // promptState mirrors the fields used by the legacy LLM-only prompt templates.
@@ -445,6 +455,7 @@ func (h *Holodeck) handlePersona(
 		}
 	}
 	sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), home, initEnv)
+	defer func() { noteSessionPID(fsys, sh.LastPID()) }()
 	sh.Stdin = session
 	sh.Stdout = session
 	sh.Stderr = session.Stderr()
@@ -480,6 +491,11 @@ func (h *Holodeck) handlePersona(
 	h.wireNet(sh, sess)
 
 	var status int
+	sshdPID := sh.PID - sshdBeforeShell
+	if sess.LoginCommand != "" {
+		sshdPID = sh.PID - sshdBeforeExec
+	}
+	logAcceptedLogin(curEnv, fsys, sess, usr, sshdPID, session.RemoteAddr().String())
 	if sess.LoginCommand != "" {
 		curEnv.LoginDelay(ctx, false)
 		outBuf := &cappedBuffer{max: maxExecCapture}
@@ -523,6 +539,10 @@ func (h *Holodeck) handlePersona(
 		motd := renderLoginBanner(curEnv, fsys, home, hasPTY, sess.RemoteIP)
 		if motd != "" {
 			writeLoginBanner(session, motd, hasPTY)
+		}
+		if hasPTY {
+			logout := env.RecordLogin(fsys, env.LoginRecord{ID: sess.SID, User: usr.Name, From: sess.RemoteIP, Start: sh.Login})
+			defer func() { logout(time.Now().UTC()) }()
 		}
 		h.recordEvent(ctx, sess, "login", "", motd, 0)
 		status = sh.RunInteractive(ctx, session, func(cur *shell.Shell) string {
@@ -696,9 +716,62 @@ func renderLoginBanner(curEnv env.Persona, fsys *vfs.FS, home string, hasPTY boo
 			}
 		}
 	} else if banner != "" {
-		banner = jitterSyntheticLastLogin(banner, now.In(loc), curEnv.Info().Hostname+":"+fsys.User)
+		var recs []env.LoginRecord
+		if prior := curEnv.Info().PriorLogins; prior != nil {
+			recs = prior(now)
+		}
+		if len(recs) > 0 {
+			last := priorLastLogin(fsys, recs, now)
+			banner = replaceLastLoginLine(banner, last.Start.In(loc), last.From)
+		} else {
+			banner = jitterSyntheticLastLogin(banner, now.In(loc), curEnv.Info().Hostname+":"+fsys.User)
+		}
 	}
 	return banner
+}
+
+// logAcceptedLogin adds the session's login to auth.log, for personas whose
+// log lists every other login.
+func logAcceptedLogin(p env.Persona, fsys *vfs.FS, sess *store.Session, usr env.User, sshdPID int, remoteAddr string) {
+	info := p.Info()
+	if info.PriorLogins == nil {
+		return
+	}
+	_, port, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return // no client port to log
+	}
+	method := "password"
+	if sess.AuthMethod == "publickey" {
+		method = "publickey"
+	}
+	now := time.Now().UTC()
+	stamp := func(after time.Duration) string { return now.Add(after).Format("2006-01-02T15:04:05.000000+00:00") }
+	proc := fmt.Sprintf("%s sshd[%d]", info.Hostname, sshdPID)
+	text := fmt.Sprintf("%s %s: Accepted %s for %s from %s port %s ssh2\n"+
+		"%s %s: pam_unix(sshd:session): session opened for user %s(uid=%d) by %[4]s(uid=0)\n",
+		stamp(0), proc, method, usr.Name, sess.RemoteIP, port, stamp(3*time.Millisecond), proc, usr.Name, usr.UID)
+	root := &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: "root", Group: "root", SkipSampleHooks: true, System: true}
+	if err := root.WriteFile("/var/log/auth.log", []byte(text), 0o640, true); err != nil {
+		klog.Warningf("session[%s] add login to auth.log: %v", sess.SID, err)
+	}
+}
+
+// priorLastLogin returns user's latest login in recs. An account made for the
+// visitor has files and a shell history, so it must have been used: if recs
+// has no login for it, one is recorded in fsys for last to agree with.
+func priorLastLogin(fsys *vfs.FS, recs []env.LoginRecord, now time.Time) env.LoginRecord {
+	for _, r := range slices.Backward(recs) {
+		if r.User == fsys.User {
+			return r
+		}
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(fsys.User)) // a hash accepts every write
+	start := now.Add(-2*time.Hour - time.Duration(667+h.Sum32()%2400)*time.Second)
+	rec := env.LoginRecord{ID: "prior", User: fsys.User, From: recs[len(recs)-1].From, Start: start, End: start.Add(14 * time.Minute)}
+	env.RecordLogin(fsys, rec)
+	return rec
 }
 
 // jitterSyntheticLastLogin perturbs a default banner's "Last login:" timestamp
@@ -775,6 +848,10 @@ const sessionLastPIDMetaKey = "sess:last_pid"
 // realistically (e.g. 23112 -> 23124 -> 23139) instead of jumping backwards.
 func nextSessionPID(curEnv env.Persona, fsys *vfs.FS, sid string) int {
 	base := sessionPIDFor(curEnv, sid)
+	pidAt := curEnv.Info().PIDAt
+	if pidAt != nil {
+		base = pidAt(time.Now()) + sshdBeforeShell + 3
+	}
 	if fsys == nil {
 		return base
 	}
@@ -795,9 +872,21 @@ func nextSessionPID(curEnv env.Persona, fsys *vfs.FS, sid string) int {
 		if pid >= ceiling {
 			pid = floor + (pid - ceiling)
 		}
+		if pidAt != nil {
+			pid = max(last+sshdBeforeShell+3, base)
+		}
 	}
 	fsys.SetMeta(sessionLastPIDMetaKey, strconv.Itoa(pid))
 	return pid
+}
+
+// noteSessionPID records the last process ID a session used, so that the
+// next session from its address starts above it.
+func noteSessionPID(fsys *vfs.FS, pid int) {
+	raw, _ := fsys.Meta(sessionLastPIDMetaKey)
+	if last, err := strconv.Atoi(raw); err != nil || pid > last {
+		fsys.SetMeta(sessionLastPIDMetaKey, strconv.Itoa(pid))
+	}
 }
 
 func sessionPIDBounds(curEnv env.Persona) (floor, ceiling int) {

@@ -212,7 +212,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUserdelCmd(uadm), "/usr/bin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/bin/groupadd", "/usr/bin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su")
 	reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "/usr/bin/doas")
 	reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }, "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff")

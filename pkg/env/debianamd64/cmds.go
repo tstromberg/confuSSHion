@@ -141,7 +141,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	// Shared privilege escalation, user management, and password handling.
 	reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "/usr/bin/doas")
 	reg(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }, "/usr/bin/sudo")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd")

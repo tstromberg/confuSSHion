@@ -101,7 +101,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdHttpd, apacheHTTPD, apacheRoot+"/bin/apachectl")
 
 	reg(unixcmd.SysVPasswd("passwd: %s does not exist"), "/bin/passwd")
-	reg(unixcmd.Su("su: Sorry"), "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuBSD), "/bin/su")
 	reg(unixcmd.RootPower("%s: Permission denied", ""), "/etc/shutdown", "/etc/reboot")
 	reg(cmdAdmin("%s: Permission denied"), "/etc/udbgen", "/etc/wall", "/etc/getty", "/etc/sdaemon", "/etc/initif",
 		"/etc/fsck", "/etc/mkfs", "/etc/nu", "/etc/fuser", "/etc/setdate", "/etc/powerfail", "/etc/arp",

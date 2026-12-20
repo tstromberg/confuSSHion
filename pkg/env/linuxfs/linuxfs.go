@@ -398,6 +398,9 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 		usedPIDs[p.PID] = true
 		b.putProcEntry(p, spec)
 	}
+	if usedPIDs[2] {
+		return // Procs is the whole table, kernel threads included
+	}
 	if !usedPIDs[selfPID] {
 		usedPIDs[selfPID] = true
 		b.putProcEntry(&ProcEntry{
@@ -583,7 +586,7 @@ func (b *builder) applyProcCore(spec *Spec) {
 		b.putIfMissing("/proc/modules", ensureNL(spec.Modules), 0o444)
 	}
 	if len(spec.Interfaces) > 0 {
-		b.putIfMissing("/proc/net/dev", formatProcNetDev(spec.Interfaces), 0o444)
+		b.putIfMissing("/proc/net/dev", ProcNetDev(spec.Interfaces), 0o444)
 		b.putIfMissing("/proc/net/route", formatProcNetRoute(spec.Interfaces, spec.BigEndian), 0o444)
 		b.putIfMissing("/proc/net/arp", formatProcNetARP(spec.Interfaces), 0o444)
 	}
@@ -863,7 +866,8 @@ func formatProcStatSystem(cores int, boot time.Time) string {
 	return b.String()
 }
 
-func formatProcNetDev(ifaces []NetInterface) string {
+// ProcNetDev returns /proc/net/dev for lo and ifaces.
+func ProcNetDev(ifaces []NetInterface) string {
 	var b strings.Builder
 	b.WriteString("Inter-|   Receive                                                |  Transmit\n")
 	b.WriteString(" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n")

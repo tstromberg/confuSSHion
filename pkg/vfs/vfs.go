@@ -6,6 +6,7 @@
 package vfs
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -72,6 +73,7 @@ type Base struct {
 	writable []string            // mount points of read-write filesystems beneath a read-only root
 	fold     bool                // whether names match regardless of case
 	readOnly bool                // the root filesystem is mounted read-only
+	dirSize  int64               // size of a new directory; 0 means 512
 }
 
 // NewBase returns a base tree of nodes keyed by absolute path.
@@ -114,6 +116,17 @@ func (b *Base) ReadOnly(writable ...string) *Base {
 	c.readOnly, c.writable = true, slices.Clone(writable)
 	return &c
 }
+
+// WithDirSize returns b giving new directories the size a small one has on
+// its filesystem, such as 4096 on ext4.
+func (b *Base) WithDirSize(size int64) *Base {
+	c := *b
+	c.dirSize = size
+	return &c
+}
+
+// DirSize returns the size of a new directory.
+func (b *Base) DirSize() int64 { return cmp.Or(b.dirSize, 512) }
 
 // WithNodes returns a new Base containing all nodes from b plus extra,
 // creating any missing intermediate parent directories automatically without
@@ -168,7 +181,7 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 				Owner: node.Owner,
 				Group: node.Group,
 				MTime: node.MTime,
-				Size:  512,
+				Size:  b.DirSize(),
 			}
 			cloned[dir] = true
 			bumpDir(path.Dir(dir), node.MTime)
@@ -183,6 +196,7 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 	}
 	nb.fold, nb.aliases = b.fold, b.aliases
 	nb.readOnly, nb.writable = b.readOnly, b.writable
+	nb.dirSize = b.dirSize
 	return nb, nil
 }
 
@@ -381,8 +395,8 @@ type FS struct {
 	// OnTransfer, when set, is notified whenever a simulated tool completes a
 	// network or file transfer (nc, scp, sftp, wget, curl, bash /dev/tcp).
 	OnTransfer func(Transfer)
-	User          string
-	Group         string
+	User       string
+	Group      string
 	// ProcSelf, when set (typically by a shell running an external command),
 	// overrides Linux /proc/self and /proc/<PID> with the active process's own
 	// identity.
@@ -707,7 +721,7 @@ func (f *FS) write(p string, data []byte, mode fs.FileMode, app bool) (changeEve
 
 // Mkdir creates the directory p.
 func (f *FS) Mkdir(p string, mode fs.FileMode) error {
-	return f.create(p, &Node{Mode: fs.ModeDir | mode.Perm(), Size: 512})
+	return f.create(p, &Node{Mode: fs.ModeDir | mode.Perm(), Size: f.Base.DirSize()})
 }
 
 // Mkfifo creates the named pipe p. Reading it finds nothing and what is

@@ -255,7 +255,7 @@ func W(h *Host) shell.Command {
 		if users == 0 {
 			return 0
 		}
-		line := fmt.Sprintf("%-8s %-8s ", p.Sh.FS.User, h.tty())
+		line := fmt.Sprintf("%-8s %-8s ", p.Sh.LoginUser, h.tty())
 		if showFrom {
 			line += fmt.Sprintf("%-16s ", h.From(p))
 		}
@@ -306,15 +306,15 @@ func Who(h *Host) shell.Command {
 		login := h.Login(p)
 		switch {
 		case h.Style == BSD43:
-			p.Printf("%-8s %-8s %s\t(%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+			p.Printf("%-8s %-8s %s\t(%s)\n", p.Sh.LoginUser, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
 		case bsd && h.Who == WhoFreeBSD:
-			p.Printf("%-16s %-12s %-12s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+			p.Printf("%-16s %-12s %-12s (%s)\n", p.Sh.LoginUser, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
 		case bsd && h.Who == WhoNetBSD:
-			p.Printf("%-8s %-8s %s \t(%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+			p.Printf("%-8s %-8s %s \t(%s)\n", p.Sh.LoginUser, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
 		case bsd:
-			p.Printf("%-8s %-8s %s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
+			p.Printf("%-8s %-8s %s (%s)\n", p.Sh.LoginUser, h.tty(), login.Format("Jan _2 15:04"), h.From(p))
 		default:
-			p.Printf("%-8s %-12s %s (%s)\n", p.Sh.FS.User, h.tty(), login.Format("2006-01-02 15:04"), h.From(p))
+			p.Printf("%-8s %-12s %s (%s)\n", p.Sh.LoginUser, h.tty(), login.Format("2006-01-02 15:04"), h.From(p))
 		}
 		return 0
 	}
@@ -344,7 +344,7 @@ func (h *Host) sysvWho(p *shell.Proc) bool {
 		p.Printf("   .       system boot  %s\n", boot.Add(17*time.Second).Format("Jan _2 15:04"))
 		h.runLevel(p, boot)
 		if Users(p) > 0 {
-			p.Printf("%-8s   %-12s %s   .  %5d  (%s)\n", p.Sh.FS.User, h.tty(), h.Login(p).Format("Jan _2 15:04"), p.Sh.PID, h.From(p))
+			p.Printf("%-8s   %-12s %s   .  %5d  (%s)\n", p.Sh.LoginUser, h.tty(), h.Login(p).Format("Jan _2 15:04"), p.Sh.PID, h.From(p))
 		}
 	case run:
 		h.runLevel(p, boot)

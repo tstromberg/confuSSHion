@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
 // Command returns the docker client for this daemon. It shows the
@@ -158,8 +159,10 @@ func (a *App) runCLI(ctx context.Context, p *cliIO, args []string) int {
 		return a.cliExec(ctx, p, rest)
 	case "inspect":
 		return a.cliInspect(p, rest)
-	case "rm", "stop", "kill", "restart", "start", "logs", "top", "stats":
-		if sub != "logs" && sub != "top" && sub != "stats" {
+	case "top":
+		return a.cliTop(p, rest)
+	case "rm", "stop", "kill", "restart", "start", "logs", "stats":
+		if sub != "logs" && sub != "stats" {
 			for _, arg := range rest {
 				if !strings.HasPrefix(arg, "-") {
 					p.printf("%s\n", arg)
@@ -277,7 +280,7 @@ func (a *App) printInfo(p *cliIO) {
 			"  Log: awslogs etwlogs fluentd gcplogs gelf json-file local splunk syslog\n Swarm: inactive\n"+
 			" Default Isolation: %s\n", a.Isolation)
 	} else {
-		p.printf(" Plugins:\n  Volume: local\n  Network: bridge host ipvlan macvlan null overlay\n"+
+		p.printf(" Plugins:\n  Volume: local\n  Network: bridge host ipvlan macvlan null overlay\n" +
 			"  Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog\n Swarm: inactive\n")
 		if !a.NoContainerd {
 			runtimes := slices.Sorted(slices.Values(append([]string{"io.containerd.runc.v2", "runc"}, a.Runtimes...)))
@@ -312,6 +315,52 @@ func ellipsis(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n-1]) + "…"
+}
+
+// cliTop lists a container's processes as the host's ps -ef shows them.
+func (a *App) cliTop(p *cliIO, args []string) int {
+	if len(args) == 0 {
+		p.errorf("\"docker top\" requires at least 1 argument.\nSee 'docker top --help'.\n\n" +
+			"Usage:  docker top CONTAINER [ps OPTIONS]\n\nDisplay the running processes of a container")
+		return 1
+	}
+	a.mu.Lock()
+	c, ok := a.lookup(a.peek(""), args[0])
+	a.mu.Unlock()
+	if !ok {
+		p.errorf("Error response from daemon: No such container: %s", args[0])
+		return 1
+	}
+	if c.state != stateRunning {
+		p.errorf("Error response from daemon: container %s is not running", c.id)
+		return 1
+	}
+	now := time.Now()
+	var rows []webapp.Daemon
+	for i := range a.Containers {
+		pc := &a.Containers[i]
+		if !c.persona || a.containerID(pc.Name) != c.id {
+			continue
+		}
+		rows = slices.DeleteFunc(a.Daemons(), func(d webapp.Daemon) bool { return d.PID != pc.PID })
+		if pc.Helpers != nil {
+			rows = append(rows, pc.Helpers(now)...)
+		}
+	}
+	tw := tabwriter.NewWriter(p.stdout, 20, 1, 3, ' ', 0)
+	fmt.Fprintln(tw, "UID\tPID\tPPID\tC\tSTIME\tTTY\tTIME\tCMD") //nolint:errcheck // shell output
+	for i := range rows {
+		d := &rows[i]
+		stime := d.Started.UTC().Format("Jan02")
+		if now.Sub(d.Started) < 24*time.Hour {
+			stime = d.Started.UTC().Format("15:04")
+		}
+		secs := int(d.CPU.Seconds())
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t?\t%02d:%02d:%02d\t%s\n", d.User, d.PID, d.PPID, //nolint:errcheck // shell output
+			int(100*d.CPU/max(now.Sub(d.Started), time.Second)), stime, secs/3600, secs/60%60, secs%60, d.Args)
+	}
+	_ = tw.Flush() //nolint:errcheck // shell output
+	return 0
 }
 
 func (a *App) printPS(p *cliIO, args []string) {

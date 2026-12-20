@@ -14,8 +14,8 @@ func TestUbuntuPostgres(t *testing.T) {
 	for _, tt := range []struct{ cmd, want string }{
 		{"ps aux", "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main -c config_file=/etc/postgresql/16/main/postgresql.conf"},
 		{"ps aux", "postgres: 16/main: checkpointer"},
-		{"ss -tlnp", `0.0.0.0:5432        0.0.0.0:*         users:(("postgres",pid=961,fd=6))`},
-		{"ss -tlnp", `[::]:5432           [::]:*            users:(("postgres",pid=961,fd=7))`},
+		{`ss -tlnp | tr -s " "`, `0.0.0.0:5432 0.0.0.0:* users:(("postgres",pid=961,fd=6))`},
+		{`ss -tlnp | tr -s " "`, `[::]:5432 [::]:* users:(("postgres",pid=961,fd=7))`},
 		{"netstat -tlnp", ":::5432"},
 		{"systemctl status postgresql@16-main", "active (running)"},
 		{"pg_lsclusters", "16  main    5432 online postgres /var/lib/postgresql/16/main /var/log/postgresql/postgresql-16-main.log"},

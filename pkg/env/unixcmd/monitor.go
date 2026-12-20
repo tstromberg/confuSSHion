@@ -3,7 +3,6 @@ package unixcmd
 import (
 	"bytes"
 	"context"
-	"math"
 	"math/rand/v2"
 	"path"
 	"strconv"
@@ -426,25 +425,8 @@ func LiveProcSample(st MonitorState, pid int, comm string, baseRSSKB int, isSelf
 		CPUPct:     cur,
 		ExtraTime:  extra,
 		RSSDeltaKB: rssDelta,
-		OnCPU:      isSelf || cur >= 0.8,
-	}
-}
-
-// LiveLoadAverages derives realistic drifting 1/5/15m load averages from base
-// and the current frame's aggregate process CPU percentage.
-func LiveLoadAverages(st MonitorState, base [3]float64, totalCPUPct float64) [3]float64 {
-	if !st.Interactive {
-		return base
-	}
-	h := mix64(st.Seed ^ uint64(st.Tick+1)*0x9e3779b97f4a7c15)
-	wiggle := (float64(h%9) - 4.0) * 0.01 // -0.04 .. +0.04
-	l0 := max(base[0]+totalCPUPct*0.022+wiggle, 0.01)
-	l1 := max(base[1]+(l0-base[0])*0.25, 0.01)
-	l2 := max(base[2]+(l0-base[0])*0.08, 0.01)
-	return [3]float64{
-		math.Round(l0*100) / 100,
-		math.Round(l1*100) / 100,
-		math.Round(l2*100) / 100,
+		// A process using 3% of a CPU is caught running 3% of the time.
+		OnCPU: isSelf || float64(mix64(st.Seed^uint64(pid)<<20^uint64(st.Tick))%1000) < cur*10, //nolint:gosec // neither is negative
 	}
 }
 

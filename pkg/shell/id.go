@@ -279,3 +279,22 @@ func RunIDCompact(proc *Proc, lookup func(name string) IDInfo) int {
 	proc.Printf("%s\n", fmt.Sprintf("uid=%d(%s) gid=%d(%s)", info.UID, info.User, info.GID, info.Group))
 	return 0
 }
+
+// PasswdHomeShell returns the home directory and login shell /etc/passwd
+// gives user.
+func PasswdHomeShell(fsys *vfs.FS, user string) (home, loginShell string, ok bool) {
+	if fsys == nil || user == "" {
+		return "", "", false
+	}
+	raw, err := fsys.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", "", false
+	}
+	for line := range strings.Lines(string(raw)) {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) >= 7 && f[0] == user {
+			return f[5], f[6], true
+		}
+	}
+	return "", "", false
+}

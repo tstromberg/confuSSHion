@@ -2,16 +2,19 @@ package solaris11
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
@@ -769,8 +772,8 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 	}
 	isRoot := p.Sh.FS.Superuser()
 	var cmdArgs []string
-	listPrivs := false
-	showVersion := false
+	listPrivs, showVersion, login, runShell, noCommand := false, false, false, false, false
+	noAsk, fromStdin := false, false
 	runAs := ""
 	if progName == "doas" {
 		return runDoas(ctx, p)
@@ -800,7 +803,23 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 			i++
 			continue
 		}
+		if user, ok := strings.CutPrefix(arg, "--user="); ok {
+			runAs = user
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
+			switch {
+			case arg == "--login" || arg[1] != '-' && strings.ContainsRune(arg, 'i'):
+				login = true
+			case arg == "--shell" || arg[1] != '-' && strings.ContainsRune(arg, 's'):
+				runShell = true
+			case strings.HasPrefix(arg, "-u") && len(arg) > 2:
+				runAs = arg[2:]
+			default: // -v, -k, and -K do their work without a command
+				noCommand = noCommand || strings.ContainsAny(arg, "vkK")
+				noAsk = noAsk || strings.Contains(arg, "n")
+				fromStdin = fromStdin || strings.Contains(arg, "S")
+			}
 			continue
 		}
 		cmdArgs = append(cmdArgs, arg)
@@ -810,15 +829,57 @@ func RunSudo(ctx context.Context, p *shell.Proc, progName string) int {
 		return 0
 	}
 	if !isRoot {
-		p.Errorf("%s: a password is required", progName)
-		return 1
+		if !sudoPassword(ctx, p, progName, noAsk, fromStdin) {
+			return 1
+		}
+		runAs = cmp.Or(runAs, "root")
 	}
 	if listPrivs {
-		p.Printf("User root may run the following commands on this host:\n    (ALL : ALL) ALL\n")
+		p.Printf("User %s may run the following commands on this host:\n    (ALL : ALL) ALL\n", p.Sh.FS.User)
 		return 0
 	}
+	if login || runShell {
+		target := cmp.Or(runAs, "root")
+		home, loginShell, ok := shell.PasswdHomeShell(p.Sh.FS, target)
+		if !ok {
+			p.Errorf("%s: unknown user %s", progName, target)
+			return 1
+		}
+		id := shell.Identity{User: target, Group: target, Dir: p.Sh.Dir, Env: maps.Clone(p.Env)}
+		if info, found := shell.ResolveIDFromFS(p.Sh.FS, target); found {
+			id.User, id.Group = info.User, info.Group
+		}
+		if id.Env == nil {
+			id.Env = make(map[string]string)
+		}
+		if !login {
+			loginShell = cmp.Or(p.Env["SHELL"], loginShell)
+		}
+		maps.Copy(id.Env, map[string]string{
+			"HOME": home, "SHELL": loginShell, "USER": target, "LOGNAME": target, "SUDO_USER": p.Sh.FS.User,
+		})
+		delete(id.Env, "HISTFILE")
+		argv := []string{path.Base(loginShell)}
+		if login {
+			id.Dir, argv[0] = home, "-"+argv[0]
+		}
+		if len(cmdArgs) > 0 {
+			argv = append(argv, "-c", strings.Join(cmdArgs, " "))
+		}
+		return p.As(id).Exec(ctx, loginShell, argv)
+	}
 	if len(cmdArgs) == 0 {
-		return 0
+		if noCommand {
+			return 0
+		}
+		p.Errorf("usage: %[1]s -h | -K | -k | -V\n"+
+			"usage: %[1]s -v [-ABkNnS] [-g group] [-h host] [-p prompt] [-u user]\n"+
+			"usage: %[1]s -l [-ABkNnS] [-g group] [-h host] [-p prompt] [-U user] [-u user] [command [arg ...]]\n"+
+			"usage: %[1]s [-ABbEHkNnPS] [-r role] [-t type] [-C num] [-D directory] [-g group] [-h host] [-p prompt] "+
+			"[-R directory] [-T timeout] [-u user] [VAR=value] [-i | -s] [command [arg ...]]\n"+
+			"usage: %[1]s -e [-ABkNnS] [-r role] [-t type] [-C num] [-D directory] [-g group] [-h host] [-p prompt] "+
+			"[-R directory] [-T timeout] [-u user] file ...", progName)
+		return 1
 	}
 	return execAsUser(ctx, p, runAs, cmdArgs)
 }
@@ -935,20 +996,77 @@ func doasPermitted(fsys *vfs.FS, caller, target string) bool {
 	return false
 }
 
+// execAsUser runs cmdArgs as runAs (or the caller, if empty), keeping the
+// terminal so that "sudo su" and "sudo bash" start a usable shell.
+// sudoPassword asks a user for their own password, as sudo does, and reports
+// whether they gave it and belong to a group that may become root.
+func sudoPassword(ctx context.Context, p *shell.Proc, progName string, noAsk, fromStdin bool) bool {
+	user := p.Sh.FS.User
+	if noAsk || p.Sh.TTY == nil && !fromStdin {
+		if !noAsk {
+			p.Errorf("%s: a terminal is required to read the password; either use the -S option to read from standard input "+
+				"or configure an askpass helper", progName)
+		}
+		p.Errorf("%s: a password is required", progName)
+		return false
+	}
+	prompt := fmt.Sprintf("[sudo] password for %s: ", user)
+	const tries = 3
+	for try := 1; ; try++ {
+		var pw string
+		var err error
+		if fromStdin {
+			fmt.Fprint(p.Stderr, prompt) //nolint:errcheck // best-effort prompt
+			pw, err = unixcmd.ReadLine(p.Stdin)
+		} else {
+			pw, err = p.Sh.TTY.ReadPassword(prompt)
+		}
+		if match, known := p.Sh.FS.CheckPassword(user, pw); err == nil && match && known {
+			break
+		}
+		if err == nil && p.Sh.TTY != nil { // PAM waits after a wrong password
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(2 * time.Second):
+			}
+		}
+		if err != nil && try == 1 {
+			p.Errorf("\n%s: no password was provided\n%[1]s: a password is required", progName)
+			return false
+		}
+		if err != nil || try == tries {
+			p.Errorf("%s: %d incorrect password attempts", progName, try)
+			return false
+		}
+		p.Errorf("Sorry, try again.")
+	}
+	id, _ := shell.ResolveIDFromFS(p.Sh.FS, user)
+	for _, group := range append(strings.Fields(id.ExtraNames), id.Group) {
+		if group == "sudo" || group == "wheel" || group == "admin" {
+			return true
+		}
+	}
+	p.Errorf("%s is not in the sudoers file.", user)
+	return false
+}
+
 func execAsUser(ctx context.Context, p *shell.Proc, runAs string, cmdArgs []string) int {
+	id := shell.Identity{User: p.Sh.FS.User, Group: p.Sh.FS.Group, Dir: p.Sh.Dir, Env: maps.Clone(p.Env)}
+	if runAs != "" && runAs != id.User { // -u: run as that user and their group
+		id.User, id.Group = runAs, runAs
+		if info, ok := shell.ResolveIDFromFS(p.Sh.FS, runAs); ok {
+			id.User, id.Group = info.User, info.Group
+		}
+	}
+	sub := p.As(id)
+	if sub.HasProgram(cmdArgs[0]) {
+		return sub.Exec(ctx, cmdArgs[0], cmdArgs)
+	}
 	quoted := make([]string, 0, len(cmdArgs))
 	for _, a := range cmdArgs {
 		quoted = append(quoted, shellQuote(a))
 	}
-	fsys := p.Sh.FS
-	if runAs != "" && runAs != fsys.User { // -u: run as that user and their group
-		fsys = &vfs.FS{Base: fsys.Base, Over: fsys.Over, User: runAs, Group: runAs}
-	}
-	sub := shell.New(fsys, p.PID, p.Sh.Dir, p.Env)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin, sub.Stdout, sub.Stderr = p.Stdin, p.Stdout, p.Stderr
 	return sub.RunCommand(ctx, strings.Join(quoted, " "))
 }
 

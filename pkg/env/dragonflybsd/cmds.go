@@ -105,7 +105,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewFreeBSDPwCmd(uadm), "/usr/sbin/pw")
 	reg(shell.NewUseraddCmd(uadm), "/usr/sbin/adduser")
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/rmuser")
-	reg(unixcmd.Su("su: Sorry"), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuBSD), "/usr/bin/su")
 	reg(cmdSudo, "/usr/local/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", "Shutdown NOW!"), "/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
@@ -785,7 +785,7 @@ func (e *Env) renderTopFrame(p *shell.Proc, topn int, st unixcmd.MonitorState) s
 		running = 1
 	}
 
-	loads := unixcmd.LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
+	loads := h.CurrentLoad()
 	us, sy := 0.4, 0.2
 	if st.Interactive {
 		us = min(max(totalCPU*0.30, 0.2), 65.0)

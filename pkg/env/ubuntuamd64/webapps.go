@@ -208,11 +208,12 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 			{Ref: "alpine:latest", Cmd: []string{"/bin/sh"}, Size: 7_830_000, Created: e.BootTime.AddDate(0, 0, -41)},
 		},
 		Containers: []dockerapi.Container{{
-			Created: e.BootTime.Add(16*24*time.Hour - 3*time.Minute), Started: e.BootTime.Add(16 * 24 * time.Hour),
+			Created: e.BootTime.Add(containerUp - 3*time.Minute), Started: e.BootTime.Add(containerUp),
 			Name: "inference-worker", Image: "pytorch/pytorch:2.4.0-cuda12.4-cudnn9-runtime",
 			Cmd:   []string{"python3", "-m", "vllm.entrypoints.openai.api_server", "--model", "/models/llama-3.1-8b-instruct", "--port", "8000"},
 			Ports: []dockerapi.PortMap{{HostIP: "127.0.0.1", HostPort: 8000, Port: 8000}},
-			IP:    "172.17.0.2", Comm: "python3", ShimPID: 1006, PID: 1027, RSSKB: 6_214_880, VSZKB: 41_203_116,
+			IP:    "172.17.0.2", Comm: "python3", ShimPID: shimPID, PID: vllmPID, RSSKB: 1_076_448, VSZKB: 13_204_116,
+			Helpers: e.vllmHelpers,
 		}},
 		MemTotal: memTotalKB * 1024, NCPU: cpuCores, GID: 998, PID: 944, ContainerdPID: 880,
 	})

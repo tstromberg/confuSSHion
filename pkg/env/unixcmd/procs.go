@@ -3,6 +3,7 @@ package unixcmd
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -77,6 +78,7 @@ type psOpts struct {
 	noTTY         bool // x: include processes without a controlling terminal
 	user, full    bool
 	noHeader      bool
+	wide          int // how many times w was given
 }
 
 func (o *psOpts) addList(set string, list string) {
@@ -181,6 +183,8 @@ func parsePS(args []string) *psOpts {
 				o.addList("C", rest())
 			case c == 'h' && bsd:
 				o.noHeader = true
+			case c == 'w':
+				o.wide++
 			case c == 'g' || c == 'G' || c == 't' || c == 's' && !bsd:
 				_ = rest()
 			default:
@@ -211,7 +215,7 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 		tty := SessionTTY(p)
 		hasScope := o.allUsers || o.noTTY
 		var rows []Proc
-		for _, r := range procs(p) { //nolint:gocritic // rows are copied into the selection anyway
+		for _, r := range currentProcs(p, procs) { //nolint:gocritic // rows are copied into the selection anyway
 			picked := o.pids[r.PID] || o.ppids[r.PPID] || o.cmds[r.Cmd] || o.users[r.User]
 			var keep bool
 			switch {
@@ -248,12 +252,44 @@ func PS(h *Host, mem Memory, procs Procs) shell.Command {
 			}
 			cols, _ = parsePSFormat(specs, w)
 		}
-		printPSFormat(p, &psCtx{h: h, now: time.Now(), mem: mem, users: psUsers(p)}, cols, rows, !o.noHeader)
+		width := 0 // unlimited, as to a pipe
+		if p.Terminal() && o.wide < 2 {
+			width, _ = p.Sh.WindowSize()
+			if o.wide == 1 {
+				width = max(width, 132)
+			}
+		}
+		printPSFormat(p, &psCtx{h: h, now: time.Now(), mem: mem, users: psUsers(p)}, cols, rows, !o.noHeader, width)
 		if o.sel && len(rows) == 0 {
 			return 1
 		}
 		return 0
 	}
+}
+
+const metaCPUTime = "proc:cputime"
+
+// shownCPU returns the CPU time, beyond what Procs reports, that top has
+// shown processes to have used. Keeping it stops a process's total from
+// falling between one run of ps or top and the next.
+func shownCPU(p *shell.Proc) map[int]time.Duration {
+	shown := make(map[int]time.Duration)
+	if raw, ok := p.Sh.FS.Meta(metaCPUTime); ok {
+		if err := json.Unmarshal([]byte(raw), &shown); err != nil {
+			return make(map[int]time.Duration) // only top writes it; start over
+		}
+	}
+	return shown
+}
+
+// currentProcs returns procs with the CPU time top has shown them to have
+// used.
+func currentProcs(p *shell.Proc, procs Procs) []Proc {
+	rows, shown := procs(p), shownCPU(p)
+	for i := range rows {
+		rows[i].CPU += shown[rows[i].PID]
+	}
+	return rows
 }
 
 // psStart formats a start time as procps does: the time of day if today,
@@ -300,7 +336,8 @@ func Top(h *Host, mem Memory, procs Procs) shell.Command {
 			return 1
 		}
 		opts := ParseProcpsTopOpts(p.Args[1:], 3*time.Second)
-		return RunMonitor(ctx, p, MonitorConfig{
+		used := make(map[int]time.Duration) // by each process, as last drawn
+		status := RunMonitor(ctx, p, MonitorConfig{
 			Interval:          opts.Delay,
 			MaxFrames:         opts.Iterations,
 			Batch:             opts.Batch,
@@ -312,19 +349,72 @@ func Top(h *Host, mem Memory, procs Procs) shell.Command {
 			InitialIdleHidden: opts.IdleHidden,
 			InitialShowArgs:   opts.ShowArgs,
 			Render: func(st MonitorState) string {
-				return renderProcpsTopFrame(h, mem, procs, p, st)
+				return renderProcpsTopFrame(h, mem.At(time.Now()), procs, p, st, used)
 			},
 		})
+		if len(used) > 0 {
+			shown := shownCPU(p)
+			for pid, d := range used {
+				shown[pid] += d
+			}
+			if raw, err := json.Marshal(shown); err == nil {
+				p.Sh.FS.SetMeta(metaCPUTime, string(raw))
+			}
+		}
+		return status
 	}
 }
 
-func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st MonitorState) string {
+const (
+	clockTick = 10 * time.Millisecond
+	// firstFrame is how long top samples before its first screen, so that a
+	// single tick there reads as 8.3%.
+	firstFrame = 12 * clockTick
+)
+
+// topTicks returns the clock ticks r uses during top's given frame, which
+// lasts span. A process keeps the pace it has had since it started, unevenly.
+func topTicks(h *Host, r *Proc, seed uint64, frame int, span time.Duration) int {
+	start := r.Start
+	if start.IsZero() {
+		start = h.Boot
+	}
+	age := h.Now().Sub(start)
+	if age < time.Minute || r.CPU < time.Second {
+		return 0
+	}
+	roll := mix64(seed ^ uint64(r.PID)*0x517cc1b727220a95 ^ uint64(frame+1)*0x9e3779b97f4a7c15) //nolint:gosec // neither is negative
+	burst := []float64{0.2, 0.6, 1, 2.2}[roll%4]                                                // averages 1
+	want := float64(r.CPU) / float64(age) * float64(span) / float64(clockTick) * burst
+	return int(want + float64(roll>>8%1000)/1000)
+}
+
+// topUsage returns r's %CPU in top's current frame and the CPU time it has
+// gained since top started.
+func topUsage(h *Host, r *Proc, st MonitorState, isSelf bool) (pct float64, gained time.Duration) {
+	ticks, last, span := 0, 0, firstFrame
+	for frame := range st.Tick + 1 {
+		if frame > 0 {
+			span = max(cmp.Or(st.Interval, defaultMonitorInterval), clockTick)
+		}
+		last = topTicks(h, r, st.Seed, frame, span)
+		if isSelf && frame > 0 {
+			last = 1 + frame%5/4
+		}
+		ticks += last
+	}
+	return 100 * float64(last) * float64(clockTick) / float64(span), time.Duration(ticks) * clockTick
+}
+
+// renderProcpsTopFrame draws one screen, noting in used the CPU time each
+// daemon has gained since top started.
+func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st MonitorState, used map[int]time.Duration) string {
 	type liveProc struct {
 		Proc
 		cpuPct float64
 		onCPU  bool
 	}
-	rawRows := procs(p)
+	rawRows := currentProcs(p, procs)
 	rows := make([]liveProc, 0, len(rawRows))
 	running, sleeping, stopped, zombie := 0, 0, 0, 0
 	totalCPU := 0.0
@@ -333,42 +423,35 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		isSelf := r.PID == p.PID
 		pct := topCPUPct(h, &r)
 		onCPU := strings.HasPrefix(r.Stat, "R")
-		if st.Interactive {
+		if st.Interactive && r.CPUPct == 0 {
 			act := LiveProcSample(st, r.PID, r.Cmd, r.RSSKB, isSelf)
-			pct = act.CPUPct
-			r.CPU += act.ExtraTime
-			if act.RSSDeltaKB != 0 {
-				r.RSSKB = max(r.RSSKB+act.RSSDeltaKB, 256)
-				if r.RSSKB > r.VSZKB {
-					r.VSZKB = r.RSSKB + 512
-				}
+			var gained time.Duration
+			pct, gained = topUsage(h, &r, st, isSelf)
+			r.CPU += gained
+			if r.TTY == "?" && gained > 0 {
+				used[r.PID] = gained
 			}
-			onCPU = act.OnCPU
+			if r.RSSKB > 0 {
+				r.RSSKB = max(r.RSSKB+act.RSSDeltaKB&^3, 256)
+				r.VSZKB = max(r.VSZKB, r.RSSKB)
+			}
+			onCPU = isSelf || pct > 0 && act.OnCPU
 		}
 		totalCPU += pct
-		stCh := "S"
-		if onCPU {
-			stCh = "R"
-		} else if r.Stat != "" {
-			stCh = r.Stat[:1]
-		}
-		switch stCh {
-		case "R":
+		switch {
+		case onCPU:
 			running++
-		case "T":
+		case strings.HasPrefix(r.Stat, "T"):
 			stopped++
-		case "Z":
+		case strings.HasPrefix(r.Stat, "Z"):
 			zombie++
 		default:
 			sleeping++
 		}
 		rows = append(rows, liveProc{Proc: r, cpuPct: pct, onCPU: onCPU})
 	}
-	if running == 0 && len(rows) > 0 {
-		running = 1
-		if sleeping > 0 {
-			sleeping--
-		}
+	if running == 0 && sleeping > 0 { // top itself runs
+		running, sleeping = 1, sleeping-1
 	}
 	if st.IdleHidden {
 		rows = slices.DeleteFunc(rows, func(r liveProc) bool {
@@ -397,8 +480,8 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 	})
 
 	var sb strings.Builder
-	loads := LiveLoadAverages(st, h.CurrentLoad(), totalCPU)
-	cache := mem.BuffersKB + mem.CachedKB
+	loads := h.CurrentLoad()
+	cache := mem.BuffersKB + mem.CachedKB + mem.SReclaimableKB
 	freeKB := mem.FreeKB
 	availKB := mem.AvailableKB
 	// In single-frame batch mode, derive a smooth time-varying tick so consecutive
@@ -408,7 +491,7 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		jitterTick += int(time.Now().Unix() / 3)
 	}
 	uDelta, sDelta := MonitorCPUJitter(jitterTick)
-	if cache > 64*1024 && freeKB > 64*1024 {
+	if !mem.Drifts && cache > 64*1024 && freeKB > 64*1024 {
 		memShift := int(mix64(uint64(jitterTick)*0x9e3779b97f4a7c15)%32768) - 16384 // ±16 MiB
 		freeKB += memShift
 		cache -= memShift
@@ -416,7 +499,10 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 			availKB = min(max(availKB+memShift/4, freeKB), mem.TotalKB)
 		}
 	}
-	used := mem.TotalKB - freeKB - cache
+	usedKB := mem.TotalKB - freeKB - cache
+	if !strings.HasPrefix(h.Procps, "3.") && availKB > 0 {
+		usedKB = mem.TotalKB - availKB // as free reckons it
+	}
 
 	sleeping = max(sleeping+LiveProcCountDelta(st), 0)
 	fmt.Fprintf(&sb, "top -%s\n", uptimeLineWithLoad(h, Users(p), loads))
@@ -427,7 +513,7 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		if st.ShowArgs && r.Args != "" {
 			return r.Args
 		}
-		return r.Cmd
+		return psComm(r)
 	}
 	if h.Style == LinuxLegacy {
 		us := max(0.3+uDelta, 0.0)
@@ -465,22 +551,27 @@ func renderProcpsTopFrame(h *Host, mem Memory, procs Procs, p *shell.Proc, st Mo
 		us = min(max(totalCPU*0.35, 0.2), 65.0)
 		sy = min(max(totalCPU*0.14, 0.1), 25.0)
 	}
+	if h.CPUs > 0 {
+		// %Cpu(s) averages every CPU; a process's %CPU is of one.
+		busy := totalCPU / float64(h.CPUs)
+		us, sy = busy*0.7+max(uDelta, 0)*0.3, busy*0.3+max(sDelta, 0)*0.5
+	}
 	id := max(100.0-us-sy, 0.0)
 	if st.PerCPU {
-		for cpu := range 4 {
+		for cpu := range cmp.Or(h.CPUs, 4) {
 			cu, cs := MonitorCPUJitter(st.Tick + cpu)
 			cus := max(us+cu, 0.0)
 			csy := max(sy+cs, 0.0)
 			cid := max(100.0-cus-csy, 0.0)
-			fmt.Fprintf(&sb, "%%Cpu%d  : %4.1f us, %4.1f sy,  0.0 ni, %4.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n",
+			fmt.Fprintf(&sb, "%%Cpu%-3d: %4.1f us, %4.1f sy,  0.0 ni,%5.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n",
 				cpu, cus, csy, cid)
 		}
 	} else {
-		fmt.Fprintf(&sb, "%%Cpu(s): %4.1f us, %4.1f sy,  0.0 ni, %4.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st\n", us, sy, id)
+		fmt.Fprintf(&sb, "%%Cpu(s): %4.1f us, %4.1f sy,  0.0 ni,%5.1f id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st \n", us, sy, id)
 	}
-	fmt.Fprintf(&sb, "MiB Mem : %8.1f total, %8.1f free, %8.1f used, %8.1f buff/cache\n",
-		mib(mem.TotalKB), mib(freeKB), mib(used), mib(cache))
-	fmt.Fprintf(&sb, "MiB Swap: %8.1f total, %8.1f free, %8.1f used. %8.1f avail Mem\n\n",
+	fmt.Fprintf(&sb, "MiB Mem : %8.1f total, %8.1f free, %8.1f used, %8.1f buff/cache     \n",
+		mib(mem.TotalKB), mib(freeKB), mib(usedKB), mib(cache))
+	fmt.Fprintf(&sb, "MiB Swap: %8.1f total, %8.1f free, %8.1f used. %8.1f avail Mem \n\n",
 		mib(mem.SwapTotalKB), mib(mem.SwapFreeKB), mib(mem.SwapTotalKB-mem.SwapFreeKB), mib(availKB))
 	fmt.Fprintf(&sb, "%*s USER      PR  NI    VIRT    RES    SHR S  %%CPU  %%MEM     TIME+ COMMAND\n", w, "PID")
 	for i := range rows {
@@ -543,7 +634,7 @@ func topCPUPct(h *Host, r *Proc) float64 {
 		if h.Style == LinuxLegacy {
 			return 0.3
 		}
-		return 0.6
+		return 100 * float64(clockTick) / float64(firstFrame)
 	}
 	return 0.0
 }

@@ -96,7 +96,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
 	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
-	reg(unixcmd.Su("Sorry"), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuOpenBSD), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", "System going down IMMEDIATELY"), "/sbin/shutdown", "/sbin/reboot", "/sbin/halt")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,

@@ -64,9 +64,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	cmds["/usr/bin/who"] = unixcmd.Who(h)
 	cmds["/usr/bin/netstat"] = e.command
 	if e.Profile.Name == "macos" {
-		cmds["/usr/bin/su"] = unixcmd.Su("su: Authentication failed")
+		cmds["/usr/bin/su"] = unixcmd.Su(unixcmd.SuConfig{
+			Denied: "su: Authentication failed", Unknown: "su: unknown login: %s", Prompt: "Password:",
+		})
 	} else {
-		cmds["/usr/bin/su"] = unixcmd.Su("su: Sorry")
+		cmds["/usr/bin/su"] = unixcmd.Su(unixcmd.SuBSD)
 	}
 	if e.Profile.Name == "nextstep" {
 		cmds["/bin/passwd"] = e.passwd()

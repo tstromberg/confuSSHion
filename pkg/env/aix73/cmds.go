@@ -95,7 +95,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/usr/bin/netstat")
 	reg(unixcmd.AIXPasswd(), "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd")
-	reg(unixcmd.Su("3004-501 Cannot su to user."), "/usr/bin/su")
+	reg(unixcmd.Su(unixcmd.SuConfig{
+		Denied: "3004-501 Cannot su to user.", Unknown: "3004-500 User \"%s\" does not exist.", Prompt: "Password: ",
+	}), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
 
 	xferCfg := solaris11.TransferConfig{

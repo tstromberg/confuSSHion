@@ -323,7 +323,7 @@ func (s *seeder) putDir(p, owner, group string, mode fs.FileMode, ep ageEpoch) {
 		Owner: owner,
 		Group: group,
 		MTime: s.mtime(ep),
-		Size:  512,
+		Size:  s.baseFS.Base.DirSize(),
 	}
 }
 
@@ -623,19 +623,36 @@ func (s *seeder) buildSSHNoiseLines(isoTime bool, daemonPrefix string, validUser
 	for i, pr := range chosen {
 		t := s.now.Add(-time.Duration(26-i*5)*time.Hour - time.Duration(s.rng.IntN(45))*time.Minute)
 		ts := formatLogTime(t, isoTime)
-		pid := 2100 + i*137 + s.rng.IntN(80)
+		pid := s.pidAt(t, 2100+i*137+s.rng.IntN(80))
 		fmt.Fprintf(&sb, "%s %s %s[%d]: Invalid user %s from %s port %d\n",
 			ts, s.host, daemonPrefix, pid, pr.user, pr.ip, pr.port)
 		fmt.Fprintf(&sb, "%s %s %s[%d]: Connection closed by invalid user %s %s port %d [preauth]\n",
 			ts, s.host, daemonPrefix, pid, pr.user, pr.ip, pr.port)
 	}
 	okTime := s.now.Add(-time.Duration(3+s.rng.IntN(6))*time.Hour - time.Duration(s.rng.IntN(50))*time.Minute)
-	okPID := 4200 + s.rng.IntN(600)
+	endTime, port := okTime.Add(14*time.Minute), 48000+s.rng.IntN(12000)
+	if s.info.PriorLogins != nil {
+		for _, r := range s.info.PriorLogins(s.now) {
+			if r.User == validUser {
+				okTime, endTime = r.Start, r.End
+			}
+		}
+	}
+	okPID := s.pidAt(okTime, 4200+s.rng.IntN(600))
 	fmt.Fprintf(&sb, "%s %s %s[%d]: Accepted publickey for %s from %s port %d ssh2\n",
-		formatLogTime(okTime, isoTime), s.host, daemonPrefix, okPID, validUser, s.jumpIP, 48000+s.rng.IntN(12000))
+		formatLogTime(okTime, isoTime), s.host, daemonPrefix, okPID, validUser, s.jumpIP, port)
 	fmt.Fprintf(&sb, "%s %s %s[%d]: Disconnected from user %s %s port %d\n",
-		formatLogTime(okTime.Add(14*time.Minute), isoTime), s.host, daemonPrefix, okPID, validUser, s.jumpIP, 48000+s.rng.IntN(12000))
+		formatLogTime(endTime, isoTime), s.host, daemonPrefix, okPID, validUser, s.jumpIP, port)
 	return sb.String()
+}
+
+// pidAt returns the process ID a process begun at t had, or fallback if the
+// persona does not say.
+func (s *seeder) pidAt(t time.Time, fallback int) int {
+	if s.info.PIDAt == nil {
+		return fallback
+	}
+	return s.info.PIDAt(t)
 }
 
 func formatLogTime(t time.Time, iso bool) string {
@@ -643,6 +660,25 @@ func formatLogTime(t time.Time, iso bool) string {
 		return t.Format("2006-01-02T15:04:05.000000+00:00")
 	}
 	return t.Format(time.Stamp)
+}
+
+// pingLog returns the gateway check's output from the system's own ping.
+func (s *seeder) pingLog(group string) string {
+	gw := s.peerIP(1)
+	if group != "root" {
+		return fmt.Sprintf("PING %[1]s (%[1]s): 56 data bytes\n"+
+			"64 bytes from %[1]s: icmp_seq=0 ttl=64 time=0.412 ms\n"+
+			"64 bytes from %[1]s: icmp_seq=1 ttl=64 time=0.388 ms\n\n"+
+			"--- %[1]s ping statistics ---\n"+
+			"2 packets transmitted, 2 packets received, 0.0%% packet loss\n"+
+			"round-trip min/avg/max/stddev = 0.388/0.400/0.412/0.012 ms\n", gw)
+	}
+	return fmt.Sprintf("PING %[1]s (%[1]s) 56(84) bytes of data.\n"+
+		"64 bytes from %[1]s: icmp_seq=1 ttl=64 time=0.412 ms\n"+
+		"64 bytes from %[1]s: icmp_seq=2 ttl=64 time=0.388 ms\n\n"+
+		"--- %[1]s ping statistics ---\n"+
+		"2 packets transmitted, 2 received, 0%% packet loss, time 1021ms\n"+
+		"rtt min/avg/max/mdev = 0.388/0.400/0.412/0.012 ms\n", gw)
 }
 
 func (s *seeder) seedTmpDebris(group string) {
@@ -662,12 +698,7 @@ func (s *seeder) seedTmpDebris(group string) {
 		{
 			name: "ping-gw.log",
 			ep:   epochRecent,
-			body: fmt.Sprintf("PING %s (%s): 56 data bytes\n"+
-				"64 bytes from %s: icmp_seq=1 ttl=64 time=0.412 ms\n"+
-				"64 bytes from %s: icmp_seq=2 ttl=64 time=0.388 ms\n"+
-				"--- %s ping statistics ---\n"+
-				"2 packets transmitted, 2 received, 0%% packet loss\n",
-				s.peerIP(1), s.peerIP(1), s.peerIP(1), s.peerIP(1), s.peerIP(1)),
+			body: s.pingLog(group),
 		},
 		{
 			name: "old_ports.txt",

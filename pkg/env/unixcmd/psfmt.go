@@ -135,8 +135,12 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// psComm is the kernel's comm: the program name, cut to 15 bytes.
+// psComm is the kernel's comm: the program name cut to 15 bytes, or a kernel
+// thread's whole name.
 func psComm(r *Proc) string {
+	if r.PID == 2 || r.PPID == 2 {
+		return r.Cmd
+	}
 	return truncate(r.Cmd, 15)
 }
 
@@ -233,8 +237,8 @@ func parsePSFormat(specs []string, pidW int) (cols []psColumn, bad string) {
 
 // printPSFormat prints rows in a user-defined format, as procps does: the
 // last column unpadded when it is left-aligned, and no header line when
-// every header is empty.
-func printPSFormat(p *shell.Proc, c *psCtx, cols []psColumn, rows []Proc, headers bool) {
+// every header is empty. Lines are cut to width, if it is positive.
+func printPSFormat(p *shell.Proc, c *psCtx, cols []psColumn, rows []Proc, headers bool, width int) {
 	line := func(cell func(col *psColumn) string) {
 		var b strings.Builder
 		for i := range cols {
@@ -252,7 +256,11 @@ func printPSFormat(p *shell.Proc, c *psCtx, cols []psColumn, rows []Proc, header
 				fmt.Fprintf(&b, "%-*s", col.width, v)
 			}
 		}
-		p.Printf("%s\n", b.String())
+		text := b.String()
+		if width > 0 && len(text) > width {
+			text = text[:width]
+		}
+		p.Printf("%s\n", text)
 	}
 	if headers && strings.Join(headersOf(cols), "") != "" {
 		line(func(col *psColumn) string { return col.header })

@@ -168,7 +168,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupadd", "/usr/sbin/groupadd", "/sbin/groupadd",
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
-	reg(unixcmd.Su("su: Authentication failure"), "/usr/bin/su", "/bin/su")
+	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
 	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
@@ -503,7 +503,7 @@ func (e *Env) cmdLast(_ context.Context, p *shell.Proc) int {
 	}
 	now := time.Now().In(cstZone)
 	jumpIP := env.SubnetJumpIP(e.Config.IPv4, "10.48.12.2")
-	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, jumpIP, now.Format("Mon Jan _2 15:04"))
+	p.Printf("%-8s pts/0        %-16s %s   still logged in\n", user, e.host().From(p), p.Sh.Login.In(now.Location()).Format("Mon Jan _2 15:04"))
 	p.Printf("ops      pts/1        %-16s %s - %s  (00:22)\n",
 		jumpIP, now.Add(-4*time.Hour).Format("Mon Jan _2 15:04"), now.Add(-3*time.Hour-38*time.Minute).Format("15:04"))
 	p.Printf("reboot   system boot  %-16s %s   still running\n\nwtmp begins %s\n",

@@ -82,6 +82,8 @@ type Container struct {
 	Args    string // its command line, as ps shows it; defaults to Cmd
 	Cmd     []string
 	Ports   []PortMap
+	// Helpers, if set, returns the processes the main one has started.
+	Helpers func(now time.Time) []webapp.Daemon
 	ShimPID int
 	PID     int
 	RSSKB   int

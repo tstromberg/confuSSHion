@@ -262,7 +262,7 @@ func TestPSAndTop(t *testing.T) {
 		{"ps aux", []string{"USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n", " 22410 12180 ?        Ss   ", "   0:14 /sbin/init\n"}, nil},
 		{"ps -auxwm", []string{"USER         PID %CPU %MEM", "   0:14 /sbin/init\n"}, nil},
 		{"ps ax", []string{"    PID TTY      STAT   TIME COMMAND\n", "      1 ?        Ss     0:14 /sbin/init\n"}, nil},
-		{"top -bn1", []string{"top - ", "MiB Mem :   1024.0 total,    512.0 free,    512.0 used,      0.0 buff/cache\n", "      1 root      20   0   22410  12180   6090 S   0.0   1.2   0:14.00 systemd\n"}, nil},
+		{"top -bn1", []string{"top - ", "MiB Mem :   1024.0 total,    512.0 free,    256.0 used,      0.0 buff/cache     \n", "      1 root      20   0   22410  12180   6090 S   0.0   1.2   0:14.00 systemd\n"}, nil},
 	}
 	for _, tt := range tests {
 		fn, name := PS(h, mem, procs), "ps"
@@ -559,5 +559,33 @@ func TestTopColumnScalingAndKernelThreads(t *testing.T) {
 	}
 	if seen["jbd2/sda2-8"] {
 		t.Errorf("LinuxKernelThreads(16, btrfs) unexpectedly included jbd2/sda2-8")
+	}
+}
+
+// A process's CPU time never falls from one run of top or ps to the next,
+// and interactive top shows only whole clock ticks.
+func TestTopCPUTimeOnlyGrows(t *testing.T) {
+	h := host(Linux)
+	now := h.Now()
+	boot := now.Add(-27 * 24 * time.Hour)
+	r := Proc{PID: 1120, PPID: 1, User: "kestra", TTY: "?", Stat: "Ssl", Cmd: "java", RSSKB: 4096, VSZKB: 8192, CPU: 160 * time.Hour, Start: boot}
+	total, shownTicks := 0, 0
+	for frame := range 400 {
+		n := topTicks(h, &r, 42, frame, 3*time.Second)
+		if n < 0 {
+			t.Fatalf("frame %d: %d ticks", frame, n)
+		}
+		total += n
+		shownTicks++
+	}
+	// 160 hours in 27 days is a quarter of a CPU: 74 ticks in 3 seconds.
+	if avg := total / shownTicks; avg < 60 || avg > 90 {
+		t.Errorf("a process averaging 25%% used %d ticks a frame, want about 74", avg)
+	}
+	idle := Proc{PID: 115, PPID: 2, User: "root", TTY: "?", Stat: "S", Cmd: "oom_reaper", Start: boot}
+	for frame := range 400 {
+		if n := topTicks(h, &idle, 42, frame, 3*time.Second); n != 0 {
+			t.Fatalf("oom_reaper, which has never run, used %d ticks", n)
+		}
 	}
 }

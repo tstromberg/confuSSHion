@@ -1,9 +1,14 @@
 package livedin
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
 func (s *seeder) seedUbuntu() {
@@ -152,18 +157,24 @@ func (s *seeder) seedUbuntu() {
 	))
 
 	// Enrich logs & rotated archives.
-	s.putFile("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.buildSSHNoiseLines(true, "sshd", "mlops"))
-	s.putFile("/var/log/auth.log.1", "root", "adm", 0o640, epochRecent, s.buildSSHNoiseLines(true, "sshd", "ubuntu"))
+	rotated := s.now.Truncate(24 * time.Hour)
+	rotated = rotated.AddDate(0, 0, -int(rotated.Weekday())) // logrotate runs weekly, on Sunday
+	s.putFile("/var/log/auth.log", "root", "adm", 0o640, epochToday, s.authLog(rotated, s.now))
+	s.putFile("/var/log/auth.log.1", "root", "adm", 0o640, epochRecent, s.authLog(rotated.AddDate(0, 0, -7), rotated))
+	if n := s.extra["/var/log/auth.log.1"]; n != nil {
+		n.MTime = rotated
+	}
 	s.putSynthetic("/var/log/auth.log.2.gz", "root", "adm", 0o640, epochMaint, magicGzip, 6<<10, 22<<10)
+	hourly := s.now.Add(-2 * time.Hour).Truncate(time.Hour).Add(17*time.Minute + time.Second) // per /etc/crontab
 	s.prependOrPut("/var/log/syslog", "root", "adm", 0o640, epochToday, fmt.Sprintf(
 		"%s %s systemd[1]: Starting logrotate.service - Rotate log files...\n"+
 			"%s %s systemd[1]: logrotate.service: Deactivated successfully.\n"+
 			"%s %s dockerd[944]: time=%q level=info msg=\"container healthcheck passed\"\n"+
-			"%s %s CRON[18422]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n",
+			"%s %s CRON[%d]: (root) CMD (   cd / && run-parts --report /etc/cron.hourly)\n",
 		formatLogTime(s.now.Add(-9*time.Hour), true), s.host,
 		formatLogTime(s.now.Add(-9*time.Hour+4*time.Second), true), s.host,
 		formatLogTime(s.now.Add(-5*time.Hour), true), s.host, s.now.Add(-5*time.Hour).Format(time.RFC3339),
-		formatLogTime(s.now.Add(-2*time.Hour), true), s.host,
+		formatLogTime(hourly, true), s.host, s.pidAt(hourly, 18422),
 	))
 	s.putFile("/var/log/syslog.1", "root", "adm", 0o640, epochRecent, fmt.Sprintf(
 		"%s %s systemd[1]: Finished apt-daily.service - Daily apt download activities.\n"+
@@ -175,8 +186,8 @@ func (s *seeder) seedUbuntu() {
 	))
 	s.putSynthetic("/var/log/syslog.2.gz", "root", "adm", 0o640, epochMaint, magicGzip, 12<<10, 40<<10)
 	s.putFile("/var/log/apt/history.log", "root", "root", 0o644, epochMaint, fmt.Sprintf(
-		"Start-Date: %s\nCommandline: apt install -y nvidia-driver-550 docker.io nvtop\n"+
-			"Install: nvidia-driver-550:amd64 (550.120-0ubuntu0.24.04.1), docker.io:amd64 (24.0.7-0ubuntu4.1)\n"+
+		"Start-Date: %s\nCommandline: apt install -y nvidia-driver-550 docker-ce nvtop\n"+
+			"Install: nvidia-driver-550:amd64 (550.144.03-0ubuntu0.24.04.1), docker-ce:amd64 (5:27.3.1-1~ubuntu.24.04~noble)\n"+
 			"End-Date: %s\n",
 		s.now.AddDate(0, 0, -44).Format("2006-01-02  15:04:05"),
 		s.now.AddDate(0, 0, -44).Add(3*time.Minute).Format("2006-01-02  15:04:05"),
@@ -186,8 +197,16 @@ func (s *seeder) seedUbuntu() {
 			"error: skipping \"/var/log/nvidia-installer.log\" because parent directory has insecure permissions\n",
 		s.host, s.now.AddDate(0, 0, -4).Format(time.ANSIC), s.host))
 	s.seedTmpDebris("root")
-	s.putFile("/tmp/nvidia-smi-check.log", "mlops", "mlops", 0o644, epochRecent,
-		"Mon Nov 16 04:12:08 2026\nNVIDIA GeForce RTX 4090 | Temp 41C | Pwr 28W / 450W | Mem 1420MiB / 24564MiB\n")
+	// What mlops's cron job has written, every 15 minutes for two days.
+	var gpuLog strings.Builder
+	last := s.now.Truncate(15 * time.Minute)
+	for t := last.AddDate(0, 0, -2); !t.After(last); t = t.Add(15 * time.Minute) {
+		fmt.Fprintf(&gpuLog, "%s.%03d, 0 %%, 21931 MiB, %d\n", t.Add(time.Second).Format("2006/01/02 15:04:05"), 40+s.rng.IntN(300), 39+s.rng.IntN(4))
+	}
+	s.putFile("/tmp/nvidia-smi-check.log", "mlops", "mlops", 0o664, epochToday, gpuLog.String())
+	if n := s.extra["/tmp/nvidia-smi-check.log"]; n != nil {
+		n.MTime = last.Add(time.Second)
+	}
 
 	// Lived-in home directories for named and offboarded accounts.
 	s.putFile("/home/mchen/.bashrc", "mchen", "mchen", 0o644, epochInstall,
@@ -962,4 +981,62 @@ func (s *seeder) seedWolfi() {
 	s.putFile("/tmp/apko-sbom.json", "nonroot", "nonroot", 0o644, epochRecent,
 		`{"spdxVersion":"SPDX-2.3","name":"wolfi-base","packages":24}`+"\n")
 	s.seedTmpDebris("root")
+}
+
+// authLog returns the authentication log from one time to another: hourly
+// cron jobs, password guessers, and the logins PriorLogins reports.
+func (s *seeder) authLog(from, to time.Time) string {
+	type entry struct {
+		at   time.Time
+		text string
+	}
+	var log []entry
+	add := func(at time.Time, proc, format string, args ...any) {
+		if !at.Before(from) && at.Before(to) {
+			log = append(log, entry{at, fmt.Sprintf("%s %s %s: %s\n", formatLogTime(at, true), s.host, proc, fmt.Sprintf(format, args...))})
+		}
+	}
+	for hour := from.Truncate(time.Hour); hour.Before(to); hour = hour.Add(time.Hour) {
+		at := hour.Add(17*time.Minute + time.Second + time.Duration(2000+s.rng.IntN(60_000))*time.Microsecond)
+		proc := fmt.Sprintf("CRON[%d]", s.pidAt(at, 18422))
+		add(at, proc, "pam_unix(cron:session): session opened for user root(uid=0) by root(uid=0)")
+		add(at.Add(4*time.Millisecond), proc, "pam_unix(cron:session): session closed for user root")
+	}
+	guesses := []string{"admin", "test", "oracle", "ubnt", "pi", "git", "hadoop", "support"}
+	sources := []string{"185.220.101.42", "45.155.205.93", "193.32.162.157", "92.118.39.84", "167.94.138.44"}
+	for at := from; ; {
+		at = at.Add(time.Duration(40+s.rng.IntN(400))*time.Minute + time.Duration(s.rng.IntN(60_000_000))*time.Microsecond)
+		if !at.Before(to) {
+			break
+		}
+		user, ip, port := guesses[s.rng.IntN(len(guesses))], sources[s.rng.IntN(len(sources))], 32_768+s.rng.IntN(28_000)
+		proc := fmt.Sprintf("sshd[%d]", s.pidAt(at, 18422))
+		add(at, proc, "Invalid user %s from %s port %d", user, ip, port)
+		add(at.Add(212*time.Millisecond), proc, "Connection closed by invalid user %s %s port %d [preauth]", user, ip, port)
+	}
+	if s.info.PriorLogins != nil {
+		for i, r := range s.info.PriorLogins(s.now) {
+			id, _ := shell.ResolveIDFromFS(s.baseFS, r.User)
+			port := 48_000 + (i*7919)%12_000
+			proc := fmt.Sprintf("sshd[%d]", s.pidAt(r.Start, 18422))
+			add(r.Start, proc, "Accepted publickey for %s from %s port %d ssh2: ED25519 SHA256:%s", r.User, r.From, port, fingerprint(r.User))
+			add(r.Start.Add(3*time.Millisecond), proc, "pam_unix(sshd:session): session opened for user %s(uid=%d) by %[1]s(uid=0)", r.User, id.UID)
+			add(r.Start.Add(9*time.Millisecond), "systemd-logind[775]", "New session %d of user %s.", 400+i*37, r.User)
+			add(r.End, proc, "Received disconnect from %s port %d:11: disconnected by user", r.From, port)
+			add(r.End.Add(time.Millisecond), proc, "Disconnected from user %s %s port %d", r.User, r.From, port)
+			add(r.End.Add(2*time.Millisecond), proc, "pam_unix(sshd:session): session closed for user %s", r.User)
+		}
+	}
+	slices.SortStableFunc(log, func(a, b entry) int { return a.at.Compare(b.at) })
+	var b strings.Builder
+	for _, e := range log {
+		b.WriteString(e.text)
+	}
+	return b.String()
+}
+
+// fingerprint returns the SHA-256 fingerprint sshd logs for user's key.
+func fingerprint(user string) string {
+	sum := sha256.Sum256([]byte("ml-node key of " + user))
+	return base64.RawStdEncoding.EncodeToString(sum[:])
 }

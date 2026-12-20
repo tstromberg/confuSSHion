@@ -90,6 +90,15 @@ func DaemonStat(d webapp.Daemon) string {
 			return "Ss"
 		}
 		return "S"
+	case d.Comm == "nginx" || strings.HasPrefix(d.Comm, "php-fpm"): // single-threaded, like their workers
+		if d.PPID == 1 {
+			return "Ss"
+		}
+		return "S"
+	case d.Comm == "containerd-shim":
+		return "Sl"
+	case d.App == "docker" && d.PPID != 1: // a container's first process leads its session
+		return "Ssl"
 	case d.PPID != 1:
 		return "Sl"
 	case d.Comm == "apache2":

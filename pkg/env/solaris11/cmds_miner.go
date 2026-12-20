@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"regexp"
@@ -48,6 +49,7 @@ type GPUConfig struct {
 	IdleUtilPct    int    // defaults to 0
 	IdleMemUtilPct int    // defaults to utilPct/2
 	IdleProcesses  []GPUProcess
+	ReservedMiB    int // memory the driver keeps, neither used nor free
 	PersistenceOn  bool
 	DisplayActive  bool
 	HasFan         bool
@@ -89,8 +91,7 @@ func NewNvidiaSMICommand(cfg GPUConfig) shell.Command {
 func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	listOnly := false
 	detailed := false
-	queryFields := ""
-	formatSpec := ""
+	queryFields, queryApps, formatSpec := "", "", ""
 	for i := 1; i < len(proc.Args); i++ {
 		arg := proc.Args[i]
 		switch {
@@ -103,6 +104,8 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 		case arg == "--query-gpu" && i+1 < len(proc.Args):
 			i++
 			queryFields = proc.Args[i]
+		case strings.HasPrefix(arg, "--query-compute-apps="):
+			queryApps = strings.TrimPrefix(arg, "--query-compute-apps=")
 		case strings.HasPrefix(arg, "--format="):
 			formatSpec = strings.TrimPrefix(arg, "--format=")
 		case arg == "--format" && i+1 < len(proc.Args):
@@ -171,6 +174,50 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	if queryFields != "" {
 		return printNvidiaQuery(proc, cfg, queryFields, formatSpec, utilPct, memUtilPct, memUsed, tempC, powerW)
 	}
+	if queryApps != "" {
+		var cols []string
+		for f := range strings.SplitSeq(queryApps, ",") {
+			cols = append(cols, strings.TrimSpace(f))
+		}
+		unit := " MiB"
+		if strings.Contains(formatSpec, "nounits") {
+			unit = ""
+		}
+		if !strings.Contains(formatSpec, "noheader") {
+			head := slices.Clone(cols)
+			for i, c := range head {
+				if c == "used_memory" || c == "used_gpu_memory" {
+					head[i] = "used_gpu_memory [MiB]"
+				}
+			}
+			proc.Printf("%s\n", strings.Join(head, ", "))
+		}
+		for _, a := range active {
+			vals := make([]string, len(cols))
+			for i, c := range cols {
+				switch c {
+				case "pid":
+					vals[i] = strconv.Itoa(a.pid)
+				case "process_name", "name":
+					vals[i] = a.cmd
+				case "used_memory", "used_gpu_memory":
+					mib := a.memMiB
+					if mib <= 0 {
+						mib = memUsed
+					}
+					vals[i] = strconv.Itoa(mib) + unit
+				case "gpu_uuid":
+					vals[i] = cfg.UUID
+				case "gpu_name":
+					vals[i] = cfg.Name
+				default:
+					vals[i] = "[N/A]"
+				}
+			}
+			proc.Printf("%s\n", strings.Join(vals, ", "))
+		}
+		return 0
+	}
 	isDriver600Plus := len(cfg.DriverVersion) > 0 && cfg.DriverVersion[0] >= '6'
 	if detailed {
 		proc.Printf("\n==============NVSMI LOG==============\n\n")
@@ -211,7 +258,7 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 		proc.Printf("    FB Memory Usage\n")
 		proc.Printf("        Total                             : %d MiB\n", cfg.MemoryMiB)
 		proc.Printf("        Used                              : %d MiB\n", memUsed)
-		proc.Printf("        Free                              : %d MiB\n", max(cfg.MemoryMiB-memUsed, 0))
+		proc.Printf("        Free                              : %d MiB\n", max(cfg.MemoryMiB-memUsed-cfg.ReservedMiB, 0))
 		proc.Printf("    Utilization\n")
 		proc.Printf("        Gpu                               : %d %%\n", utilPct)
 		proc.Printf("        Memory                            : %d %%\n", memUtilPct)
@@ -247,13 +294,13 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 		eccVal = cfg.ECCMode
 	}
 
-	proc.Printf("%s\n", time.Now().UTC().Format(time.ANSIC))
+	proc.Printf("%s       \n", time.Now().UTC().Format(time.ANSIC))
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
 	if isDriver600Plus {
 		proc.Printf("| NVIDIA-SMI %-14s         KMD Version: %-13s CUDA UMD Version: %-8s |\n",
 			cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
 	} else {
-		proc.Printf("| NVIDIA-SMI %-14s Driver Version: %-14s CUDA Version: %-14s |\n",
+		proc.Printf("| NVIDIA-SMI %-22s Driver Version: %-14s CUDA Version: %-8s |\n",
 			cfg.DriverVersion, cfg.DriverVersion, cfg.CUDAVersion)
 	}
 	proc.Printf("+-----------------------------------------+------------------------+----------------------+\n")
@@ -268,7 +315,11 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	proc.Printf("+-----------------------------------------+------------------------+----------------------+\n\n")
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
 	proc.Printf("| Processes:                                                                              |\n")
-	proc.Printf("|  GPU   GI   CI        PID   Type   Process name                              GPU Memory |\n")
+	pidW, nameW := 7, 41
+	if isDriver600Plus { // room for seven-digit process IDs
+		pidW, nameW = 13, 35
+	}
+	proc.Printf("|  GPU   GI   CI %*s   Type   %-*s  GPU Memory |\n", pidW+3, "PID", nameW-1, "Process name")
 	proc.Printf("|        ID   ID                                                               Usage      |\n")
 	proc.Printf("|=========================================================================================|\n")
 	if len(active) == 0 {
@@ -276,14 +327,14 @@ func runNvidiaSMI(proc *shell.Proc, cfg GPUConfig) int {
 	} else {
 		for _, job := range active {
 			name := job.cmd
-			if len(name) > 41 {
-				name = name[:41]
+			if len(name) > nameW {
+				name = name[:nameW]
 			}
 			pmem := job.memMiB
 			if pmem <= 0 {
 				pmem = memUsed
 			}
-			proc.Printf("|    0   N/A  N/A   %7d      C   %-41s  %6dMiB |\n", job.pid, name, pmem)
+			proc.Printf("|    0   N/A  N/A   %*d      C   %-*s  %6dMiB |\n", pidW, job.pid, nameW, name, pmem)
 		}
 	}
 	proc.Printf("+-----------------------------------------------------------------------------------------+\n")
@@ -364,17 +415,25 @@ func printNvidiaQuery(p *shell.Proc, cfg GPUConfig, fields, formatSpec string, u
 		case "memory.used":
 			vals = append(vals, unit(memUsed, "MiB"))
 		case "memory.free":
-			vals = append(vals, unit(max(cfg.MemoryMiB-memUsed, 0), "MiB"))
+			vals = append(vals, unit(max(cfg.MemoryMiB-memUsed-cfg.ReservedMiB, 0), "MiB"))
 		case "utilization.gpu":
 			vals = append(vals, unit(utilPct, "%"))
 		case "utilization.memory":
 			vals = append(vals, unit(memUtilPct, "%"))
 		case "temperature.gpu":
 			vals = append(vals, strconv.Itoa(tempC))
-		case "power.draw":
-			vals = append(vals, unit(powerW, "W"))
-		case "power.limit":
-			vals = append(vals, unit(cfg.PowerCapW, "W"))
+		case "power.draw", "power.draw.instant", "power.draw.average":
+			vals = append(vals, strings.Replace(unit(powerW, "W"), strconv.Itoa(powerW), fmt.Sprintf("%d.%02d", powerW, time.Now().Unix()%89), 1))
+		case "power.limit", "enforced.power.limit":
+			vals = append(vals, strings.Replace(unit(cfg.PowerCapW, "W"), strconv.Itoa(cfg.PowerCapW), strconv.Itoa(cfg.PowerCapW)+".00", 1))
+		case "timestamp":
+			vals = append(vals, time.Now().UTC().Format("2006/01/02 15:04:05.000"))
+		case "ecc.mode.current":
+			if cfg.ECCMode == "Off" {
+				vals = append(vals, "Disabled")
+			} else {
+				vals = append(vals, "[N/A]")
+			}
 		case "count":
 			vals = append(vals, "1")
 		default:
