@@ -16,37 +16,44 @@ import (
 // thumbnails use it to show what a bot typed without loading whole transcripts.
 func (s *Store) SessionPreviews(ctx context.Context, ids []string, perSession int) (map[string][]ingest.Event, error) {
 	out := make(map[string][]ingest.Event, len(ids))
-	if len(ids) == 0 || perSession <= 0 {
+	if perSession <= 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(ids)+1)
+	// One query per session lets each stop after perSession index entries;
+	// ranking them all together reads every event of every session.
 	for _, id := range ids {
-		args = append(args, id)
+		events, err := s.latestInputs(ctx, id, perSession)
+		if err != nil {
+			return nil, fmt.Errorf("session previews: %w", err)
+		}
+		if len(events) > 0 {
+			out[id] = events
+		}
 	}
-	args = append(args, perSession)
-	//nolint:gosec // the IN list is built from "?" placeholders only
-	query := `
-		SELECT session_id, ts, kind, input, output, exit_code, login_sid FROM (
-			SELECT session_id, ts, kind, input, output, exit_code, login_sid,
-			       ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY ts DESC, id DESC) AS rn
-			FROM events
-			WHERE session_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `)
-			  AND input != ''
-		) WHERE rn <= ? ORDER BY session_id, rn DESC`
-	rows, err := s.rdb.QueryContext(ctx, query, args...)
+	return out, nil
+}
+
+// latestInputs returns the last limit recorded events with input, oldest first.
+func (s *Store) latestInputs(ctx context.Context, sessionID string, limit int) ([]ingest.Event, error) {
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT ts, kind, input, output, exit_code, login_sid FROM (
+			SELECT id, ts, kind, input, output, exit_code, login_sid FROM events
+			WHERE session_id = ? AND input != ''
+			ORDER BY id DESC LIMIT ?
+		) ORDER BY ts, id`, sessionID, limit)
 	if err != nil {
-		return nil, fmt.Errorf("session previews: %w", err)
+		return nil, err
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
+	var out []ingest.Event
 	for rows.Next() {
-		var id string
 		var ts int64
 		var ev ingest.Event
-		if err := rows.Scan(&id, &ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode, &ev.LoginSID); err != nil {
-			return nil, fmt.Errorf("scan preview: %w", err)
+		if err := rows.Scan(&ts, &ev.Kind, &ev.Input, &ev.Output, &ev.ExitCode, &ev.LoginSID); err != nil {
+			return nil, err
 		}
 		ev.TS = time.Unix(ts, 0).UTC()
-		out[id] = append(out[id], ev)
+		out = append(out, ev)
 	}
 	return out, rows.Err()
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -141,9 +142,16 @@ func TestFilesIgnoreReadEventsAndDedupeDrops(t *testing.T) {
 		t.Fatalf("ListSamplesFiltered len=%d, want 2 (dhpcd + http-upload, excluding read-only)", len(listed))
 	}
 	for _, sv := range listed {
-		if sv.SHA256 == dhpcd && (sv.RefCount != 1 || len(sv.Refs) != 1 || sv.Refs[0].Label != "/bin/dhpcd") {
-			t.Errorf("dhpcd listed = %+v, want RefCount=1 and 1 drop ref /bin/dhpcd", sv)
+		if sv.SHA256 == dhpcd && (sv.RefCount != 1 || !slices.Equal(sv.Paths, []string{"/bin/dhpcd"})) {
+			t.Errorf("dhpcd listed = %+v, want RefCount=1 and only path /bin/dhpcd", sv)
 		}
+	}
+	detail, err := st.GetSample(ctx, dhpcd)
+	if err != nil {
+		t.Fatalf("GetSample: %v", err)
+	}
+	if detail.RefCount != 1 || len(detail.Refs) != 1 || detail.Refs[0].Label != "/bin/dhpcd" {
+		t.Errorf("dhpcd detail = %+v, want RefCount=1 and 1 drop ref /bin/dhpcd", detail)
 	}
 
 	sessViews, err := st.ListSamplesBySession(ctx, sid)

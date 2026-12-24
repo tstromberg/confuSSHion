@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -261,4 +262,60 @@ func TestRenameBotFlushesPageCache(t *testing.T) {
 	if after.Header().Get("X-Cache") != "MISS" || !strings.Contains(after.Body.String(), "Freshly Renamed Bot") {
 		t.Fatalf("expected post-rename MISS with new name, got x-cache=%q", after.Header().Get("X-Cache"))
 	}
+}
+
+func TestPageCacheServesStaleWhileRefreshing(t *testing.T) {
+	pc := newPageCache()
+	var renders atomic.Int32
+	status := http.StatusOK
+	backend := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, "render %d", renders.Add(1)) //nolint:errcheck // test handler
+	})
+	get := func() (state, body string) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/hosts", http.NoBody)
+		pc.serve(req.Context(), rec, req, backend)
+		return rec.Header().Get("X-Cache"), rec.Body.String()
+	}
+	// expire makes the cached page stale without waiting for its TTL.
+	expire := func() *cachedPage {
+		t.Helper()
+		page, ok := pc.cache.Get("html\x00/hosts")
+		if !ok {
+			t.Fatal("page not cached")
+		}
+		page.freshUntil = time.Now().Add(-time.Second)
+		return page
+	}
+	settle := func(page *cachedPage) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); page.refreshing.Load(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("refresh did not finish")
+			}
+		}
+	}
+
+	if state, body := get(); state != "MISS" || body != "render 1" {
+		t.Fatalf("first = %s %q, want MISS render 1", state, body)
+	}
+	old := expire()
+	if state, body := get(); state != "STALE" || body != "render 1" {
+		t.Errorf("expired = %s %q, want STALE render 1", state, body)
+	}
+	settle(old)
+	if state, body := get(); state != "HIT" || body != "render 2" {
+		t.Errorf("refreshed = %s %q, want HIT render 2", state, body)
+	}
+
+	// A failed refresh keeps the last good page.
+	status = http.StatusInternalServerError
+	old = expire()
+	get()
+	settle(old)
+	if state, body := get(); state != "STALE" || body != "render 2" {
+		t.Errorf("after failed refresh = %s %q, want STALE render 2", state, body)
+	}
+	settle(old)
 }

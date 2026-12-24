@@ -166,12 +166,14 @@ func findSupersessionTargetTx(
 		  AND user = ? AND auth_user = ? AND auth_method = ?
 		  AND password = ? AND public_key = ?
 		  AND end_time >= ? AND start_time <= ?
+		  AND login_count < ? AND command_count < ?
 		ORDER BY end_time DESC, start_time DESC
 		LIMIT 1`,
 		bundle.Sensor, bundle.Env, bundle.Hostname, bundle.RemoteIP,
 		bundle.User, bundle.AuthUser, bundle.AuthMethod,
 		bundle.Password, bundle.PublicKey,
 		startTS.Unix()-gapSec, endTS.Unix()+gapSec,
+		maxMergedLogins, maxMergedCommands,
 	).Scan(
 		&row.id, &row.sensor, &row.sid, &row.env, &row.hostname, &row.osName, &row.arch,
 		&row.user, &row.authUser, &row.authMethod, &row.password, &row.publicKey,

@@ -20,6 +20,7 @@ type httpEndpoint struct {
 
 type httpRequestCard struct {
 	httpEndpoint
+
 	Time    time.Time
 	Status  int
 	Actions []httpAction
@@ -32,6 +33,29 @@ type httpAction struct {
 type transcriptBlock struct {
 	Request *httpRequestCard
 	Term    *termView
+	Omitted int // events left out at this point
+}
+
+const (
+	// maxTranscriptEvents bounds the events rendered on a session page. Bots
+	// that loop for hours leave hundreds of thousands; .txt has them all.
+	maxTranscriptEvents = 1000
+	// maxSessionRows bounds each forensic table on a session page.
+	maxSessionRows = 500
+)
+
+// abridgedTranscript renders the start and end of a session, noting how much
+// of a very long one it skipped.
+func abridgedTranscript(sess *store.Session) []transcriptBlock {
+	omitted := len(sess.Events) - maxTranscriptEvents
+	if omitted <= 0 {
+		return transcriptBlocks(sess)
+	}
+	head, tail := *sess, *sess
+	head.Events = sess.Events[:maxTranscriptEvents/2]
+	tail.Events = sess.Events[len(sess.Events)-maxTranscriptEvents/2:]
+	blocks := append(transcriptBlocks(&head), transcriptBlock{Omitted: omitted})
+	return append(blocks, transcriptBlocks(&tail)...)
 }
 
 // summarizeHTTPEndpoint identifies request evidence without rebuilding a

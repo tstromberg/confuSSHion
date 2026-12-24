@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -422,8 +423,22 @@ func (s *Store) querySessionRows(ctx context.Context, filter *SessionFilter) ([]
 		args = append(args, humanoid.Threshold)
 	}
 	if q := sanitizeFTSQuery(filter.Query); q != "" {
-		where = append(where, "s.id IN (SELECT session_id FROM events_fts WHERE events_fts MATCH ?)")
-		args = append(args, q)
+		// Resolve the search once: the conditions below are evaluated again for
+		// each listed row when counting repeats, and a match can span hundreds
+		// of thousands of events.
+		ids, err := s.listDistinctStrings(ctx, `SELECT DISTINCT session_id FROM events_fts WHERE events_fts MATCH ?`, q)
+		if err != nil {
+			return nil, fmt.Errorf("search events: %w", err)
+		}
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		matched, err := json.Marshal(ids)
+		if err != nil {
+			return nil, fmt.Errorf("encode search matches: %w", err)
+		}
+		where = append(where, "s.id IN (SELECT value FROM json_each(?))")
+		args = append(args, string(matched))
 	}
 
 	var cond string
@@ -1121,13 +1136,17 @@ func (s *Store) loadPersonalityFiles(ctx context.Context, bots []*Personality) e
 	args = append(args, minListedSampleSize)
 	//nolint:gosec // marks contains only "?" placeholders
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT s.personality_hash, sm.sha256, MIN(r.path)
-		FROM sessions s JOIN sample_refs r ON r.session_id = s.id
-		JOIN samples sm ON sm.sha256 = r.sha256
-		WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
-		  AND r.op != 'read' AND sm.size >= ?
-		GROUP BY s.personality_hash, sm.sha256
-		ORDER BY MAX(r.ts) DESC, sm.sha256 ASC`, args...)
+		SELECT d.personality_hash, d.sha256, d.path
+		FROM (
+			SELECT s.personality_hash, r.sha256, MIN(r.path) AS path, MAX(r.ts) AS last_ts
+			FROM sessions s JOIN sample_refs r ON r.session_id = s.id
+			WHERE s.personality_hash IN (`+strings.Join(marks, ",")+`)
+			  AND r.op != 'read'
+			GROUP BY s.personality_hash, r.sha256
+		) d
+		JOIN samples sm ON sm.sha256 = d.sha256
+		WHERE sm.size >= ?
+		ORDER BY d.last_ts DESC, d.sha256 ASC`, args...)
 	if err != nil {
 		return fmt.Errorf("list personality files: %w", err)
 	}

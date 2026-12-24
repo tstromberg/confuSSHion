@@ -38,8 +38,11 @@ func (s *Store) ListSamplesFiltered(ctx context.Context, outcomeFilter, query st
 	if err != nil {
 		return nil, err
 	}
+	if err := s.loadSampleSources(ctx, out); err != nil {
+		return nil, err
+	}
 	for i := range out {
-		s.enrichSampleView(ctx, &out[i], 6)
+		out[i].RefCount = out[i].TotalDrops
 	}
 	return out, nil
 }
@@ -50,7 +53,7 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	}
 	offset = max(offset, 0)
 
-	where := []string{"sm.size >= ?"}
+	where := []string{"sm.size >= ?", "EXISTS (SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read')"}
 	args := []any{minListedSampleSize}
 
 	switch strings.ToLower(strings.TrimSpace(outcomeFilter)) {
@@ -67,27 +70,25 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 
 	if q := strings.TrimSpace(query); q != "" {
 		like := "%" + q + "%"
-		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR sm.report_json LIKE ? OR EXISTS (
-			SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
+		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR sm.report_json LIKE ? OR sm.sha256 IN (
+			SELECT r.sha256 FROM sample_refs r WHERE r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
 		))`)
 		args = append(args, like, like, like, like, like, like)
 	}
 
-	var sb strings.Builder
-	sb.WriteString(`
+	// Walking idx_samples_first_seen lets SQLite stop after one page. Reference
+	// counts are left to loadSampleSources, which needs them only for that page.
+	//nolint:gosec // where holds fixed SQL fragments
+	listSQL := `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id),
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, 0,
 		       sm.report_json, sm.report_fetched_at
 		FROM samples sm
-		JOIN sample_refs r ON r.sha256 = sm.sha256 AND r.op != 'read'`)
-	if len(where) > 0 {
-		sb.WriteString(" WHERE ")
-		sb.WriteString(strings.Join(where, " AND "))
-	}
-	sb.WriteString(" GROUP BY sm.sha256 ORDER BY sm.first_seen DESC LIMIT ? OFFSET ?")
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY sm.first_seen DESC, sm.sha256 LIMIT ? OFFSET ?`
 	args = append(args, limit, offset)
 
-	rows, err := s.rdb.QueryContext(ctx, sb.String(), args...)
+	rows, err := s.rdb.QueryContext(ctx, listSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list samples: %w", err)
 	}
@@ -122,8 +123,7 @@ func (s *Store) GetSample(ctx context.Context, sha256Hex string) (*SampleView, e
 	}
 	sv.Report = atomdrift.ParseReportSummary(reportJSON)
 	populateVerdictFields(&sv)
-	s.enrichSampleView(ctx, &sv, 100)
-	return &sv, nil
+	return s.enrichSampleView(ctx, &sv, 100)
 }
 
 // SaveSampleReport caches a distilled Atomdrift report (or records a checked
@@ -153,6 +153,18 @@ func (s *Store) SaveSampleReport(ctx context.Context, sha256Hex string, report *
 	return nil
 }
 
+// RecordSampleReportAttempt notes a failed report fetch so that the sample
+// waits its turn again instead of being retried ahead of every other one. Any
+// report cached earlier is kept.
+func (s *Store) RecordSampleReportAttempt(ctx context.Context, sha256Hex string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE samples SET report_fetched_at = ? WHERE sha256 = ?`,
+		at.UTC().Unix(), strings.ToLower(strings.TrimSpace(sha256Hex)))
+	if err != nil {
+		return fmt.Errorf("record sample report attempt %s: %w", sha256Hex, err)
+	}
+	return nil
+}
+
 // ListSamplesNeedingReport returns SHA-256 digests of listed samples whose
 // cached Atomdrift report is missing or older than reportTTL (or missTTL for
 // prior 404 misses), prioritizing never-fetched samples newest first.
@@ -167,13 +179,14 @@ func (s *Store) ListSamplesNeedingReport(ctx context.Context, reportTTL, missTTL
 		SELECT sm.sha256
 		FROM samples sm
 		WHERE sm.size >= ?
+		  AND sm.report_fetched_at <= ?
 		  AND (
 		    sm.report_fetched_at = 0
 		    OR (sm.report_json != '' AND sm.report_fetched_at <= ?)
 		    OR (sm.report_json = '' AND sm.report_fetched_at <= ?)
 		  )
 		ORDER BY sm.report_fetched_at ASC, sm.first_seen DESC
-		LIMIT ?`, minListedSampleSize, hitCutoff, missCutoff, limit)
+		LIMIT ?`, minListedSampleSize, max(hitCutoff, missCutoff), hitCutoff, missCutoff, limit)
 }
 
 // ListSamplesByHoneypot returns unique files dropped on a specific honeypot.
@@ -185,8 +198,8 @@ func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env
 	if err != nil {
 		return nil, err
 	}
-	for i := range out {
-		s.enrichSampleView(ctx, &out[i], 4)
+	if err := s.loadSampleSources(ctx, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -194,18 +207,21 @@ func (s *Store) ListSamplesByHoneypot(ctx context.Context, sensor, hostname, env
 func (s *Store) queryHoneypotSampleRows(ctx context.Context, sensor, hostname, env string, limit int) ([]SampleView, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
 		SELECT sm.sha256, sm.size, sm.first_seen, sm.verdict, sm.file_type,
-		       sm.llm_desc, sm.llm_status, sm.llm_attempts, COUNT(DISTINCT r.session_id),
+		       sm.llm_desc, sm.llm_status, sm.llm_attempts, d.sessions,
 		       sm.report_json, sm.report_fetched_at
-		FROM sample_refs r
-		JOIN sessions s ON s.id = r.session_id
-		JOIN samples sm ON sm.sha256 = r.sha256
-		WHERE (? = '' OR s.sensor = ?)
-		  AND s.hostname = ?
-		  AND (? = '' OR s.env = ?)
-		  AND r.op != 'read'
-		  AND sm.size >= ?
-		GROUP BY sm.sha256
-		ORDER BY MAX(r.ts) DESC
+		FROM (
+			SELECT r.sha256, COUNT(DISTINCT r.session_id) AS sessions, MAX(r.ts) AS last_ts
+			FROM sessions s
+			JOIN sample_refs r ON r.session_id = s.id
+			WHERE (? = '' OR s.sensor = ?)
+			  AND s.hostname = ?
+			  AND (? = '' OR s.env = ?)
+			  AND r.op != 'read'
+			GROUP BY r.sha256
+		) d
+		JOIN samples sm ON sm.sha256 = d.sha256
+		WHERE sm.size >= ?
+		ORDER BY d.last_ts DESC, sm.sha256
 		LIMIT ?`, sensor, sensor, hostname, env, env, minListedSampleSize, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list honeypot samples: %w", err)
@@ -279,72 +295,129 @@ func (s *Store) ListSamplesBySession(ctx context.Context, sessionID string) ([]S
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i := range out {
-		s.loadSampleHoneypots(ctx, &out[i])
+	if err := s.loadSampleHoneypots(ctx, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-func (s *Store) loadSampleHoneypots(ctx context.Context, sv *SampleView) {
-	const hpQ = `
-		SELECT s.hostname, s.env, MAX(s.os), COUNT(DISTINCT r.session_id)
-		FROM sample_refs r
-		JOIN sessions s ON s.id = r.session_id
-		WHERE r.sha256 = ? AND r.op != 'read'
-		GROUP BY s.hostname, s.env
-		ORDER BY COUNT(DISTINCT r.session_id) DESC, s.hostname ASC`
-	rows, err := s.rdb.QueryContext(ctx, hpQ, sv.SHA256)
+// maxSamplePaths bounds the drop paths shown for one sample.
+const maxSamplePaths = 8
+
+// loadSampleSources fills in where each sample was dropped, for a whole page
+// of samples at once.
+func (s *Store) loadSampleSources(ctx context.Context, views []SampleView) error {
+	if err := s.loadSampleHoneypots(ctx, views); err != nil {
+		return err
+	}
+	return s.loadSamplePaths(ctx, views)
+}
+
+// indexSamples maps each view's digest to its position and encodes the digests
+// as a JSON array for json_each.
+func indexSamples(views []SampleView) (byHash map[string]int, hashes string, err error) {
+	byHash = make(map[string]int, len(views))
+	list := make([]string, len(views))
+	for i := range views {
+		byHash[views[i].SHA256] = i
+		list[i] = views[i].SHA256
+	}
+	raw, err := json.Marshal(list)
 	if err != nil {
-		return
+		return nil, "", fmt.Errorf("encode sample hashes: %w", err)
+	}
+	return byHash, string(raw), nil
+}
+
+func (s *Store) loadSampleHoneypots(ctx context.Context, views []SampleView) error {
+	byHash, hashes, err := indexSamples(views)
+	if err != nil {
+		return err
+	}
+	// Reducing references to distinct sessions first matters: one looping bot
+	// can record tens of thousands of references to a sample in one session.
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT r.sha256, s.hostname, s.env, MAX(s.os), COUNT(*)
+		FROM (
+			SELECT DISTINCT sha256, session_id FROM sample_refs
+			WHERE sha256 IN (SELECT value FROM json_each(?)) AND op != 'read'
+		) r
+		JOIN sessions s ON s.id = r.session_id
+		GROUP BY r.sha256, s.hostname, s.env
+		ORDER BY r.sha256, COUNT(*) DESC, s.hostname ASC`, hashes)
+	if err != nil {
+		return fmt.Errorf("list sample honeypots: %w", err)
 	}
 	defer rows.Close() //nolint:errcheck // read-only query
-
-	var counts []SampleHoneypot
-	var labels []string
-	total := 0
 	for rows.Next() {
+		var sha string
 		var hp SampleHoneypot
-		if scanErr := rows.Scan(&hp.Hostname, &hp.Env, &hp.OS, &hp.Count); scanErr != nil {
-			continue
+		if err := rows.Scan(&sha, &hp.Hostname, &hp.Env, &hp.OS, &hp.Count); err != nil {
+			return fmt.Errorf("scan sample honeypot: %w", err)
 		}
-		total += hp.Count
-		counts = append(counts, hp)
 		label := hp.Hostname
 		if hp.OS != "" {
 			label = hp.Hostname + " (" + hp.OS + ")"
 		}
-		labels = append(labels, label)
+		sv := &views[byHash[sha]]
+		sv.HoneypotCounts = append(sv.HoneypotCounts, hp)
+		sv.Honeypots = append(sv.Honeypots, label)
+		sv.TotalDrops += hp.Count
 	}
-	if err := rows.Err(); err != nil {
-		return
-	}
-	sv.HoneypotCounts = counts
-	sv.Honeypots = labels
-	sv.TotalDrops = total
+	return rows.Err()
 }
 
-func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs int) {
+func (s *Store) loadSamplePaths(ctx context.Context, views []SampleView) error {
+	byHash, hashes, err := indexSamples(views)
+	if err != nil {
+		return err
+	}
+	rows, err := s.rdb.QueryContext(ctx, `
+		SELECT DISTINCT sha256, path FROM sample_refs
+		WHERE sha256 IN (SELECT value FROM json_each(?)) AND op != 'read' AND path != ''`, hashes)
+	if err != nil {
+		return fmt.Errorf("list sample paths: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	for rows.Next() {
+		var sha, p string
+		if err := rows.Scan(&sha, &p); err != nil {
+			return fmt.Errorf("scan sample path: %w", err)
+		}
+		if sv := &views[byHash[sha]]; len(sv.Paths) < maxSamplePaths {
+			sv.Paths = append(sv.Paths, p)
+		}
+	}
+	return rows.Err()
+}
+
+// enrichSampleView returns sv with its sources, latest references, and commands.
+func (s *Store) enrichSampleView(ctx context.Context, sv *SampleView, maxRefs int) (*SampleView, error) {
+	views := []SampleView{*sv}
+	if err := s.loadSampleSources(ctx, views); err != nil {
+		return nil, err
+	}
+	out := &views[0]
 	const refQ = `
 		SELECT COALESCE(NULLIF(r.path, ''), r.op), r.session_id,
-		       COALESCE(s.hostname || ' (' || s.os || ') · ' || s.remote_ip, ''), COUNT(*)
-		FROM sample_refs r
+		       COALESCE(s.hostname || ' (' || s.os || ') · ' || s.remote_ip, ''), r.n
+		FROM (
+			SELECT session_id, path, MIN(op) AS op, COUNT(*) AS n, MAX(id) AS last_id
+			FROM sample_refs
+			WHERE sha256 = ? AND op != 'read'
+			GROUP BY session_id, path
+			ORDER BY last_id DESC LIMIT ?
+		) r
 		LEFT JOIN sessions s ON s.id = r.session_id
-		WHERE r.sha256 = ? AND r.op != 'read'
-		GROUP BY r.session_id, r.path
-		ORDER BY MAX(r.id) DESC LIMIT ?`
+		ORDER BY r.last_id DESC`
 	if refs, err := s.queryStatRows(ctx, refQ, sv.SHA256, maxRefs); err == nil {
-		sv.Refs = refs
-	}
-	s.loadSampleHoneypots(ctx, sv)
-	if paths, err := s.listDistinctStrings(ctx,
-		`SELECT DISTINCT path FROM sample_refs WHERE sha256 = ? AND op != 'read' AND path != '' LIMIT 8`,
-		sv.SHA256); err == nil {
-		sv.Paths = paths
+		out.Refs = refs
 	}
 	const cmdQ = `SELECT DISTINCT command FROM sample_refs WHERE sha256 = ? AND op != 'read' AND command != '' LIMIT 6`
 	if cmds, err := s.listDistinctStrings(ctx, cmdQ, sv.SHA256); err == nil {
-		sv.Commands = cmds
+		out.Commands = cmds
 	}
+	return out, nil
 }
 
 func scanSampleViews(rows *sql.Rows) ([]SampleView, error) {

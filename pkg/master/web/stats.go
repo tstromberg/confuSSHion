@@ -11,11 +11,47 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// intelTTL is how long leaderboards are served before being gathered again.
-const intelTTL = 5 * time.Minute
+// Gathering stats scans millions of login attempts, too slow to do while a
+// visitor waits, so runStatsRefresh does it ahead of time. Wide windows cost
+// the most and change the least, so they are gathered less often.
+const (
+	statsRefreshPeriod = 15 * time.Minute
+	wideRefreshEvery   = 8 // periods between refreshes of windows over a week
 
-// statsTTL is how long global counters and awards on /stats are cached.
-const statsTTL = 30 * time.Second
+	// statsTTL outlasts the slowest refresh so that no window goes cold.
+	statsTTL = (wideRefreshEvery + 2) * statsRefreshPeriod
+)
+
+// runStatsRefresh keeps every /stats window warm until ctx is done. It gathers
+// one thing at a time to leave database readers free for visitors.
+func (s *Server) runStatsRefresh(ctx context.Context) {
+	ticker := time.NewTicker(statsRefreshPeriod)
+	defer ticker.Stop()
+	for period := 0; ; period++ {
+		if stats, err := gatherStats(ctx, s.store); err != nil {
+			klog.Warningf("refresh stats counters: %v", err)
+		} else {
+			s.stats.cache.Set(globalStatsKey, stats)
+		}
+		for _, w := range statsWindows {
+			wide := w.Span == 0 || w.Span > 7*24*time.Hour
+			if wide && period%wideRefreshEvery != 0 {
+				continue
+			}
+			in, err := gatherIntel(ctx, s.store, w)
+			if err != nil {
+				klog.Warningf("refresh stats: %v", err)
+				continue
+			}
+			s.intel.cache.Set(w.Name, in)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
 
 type cachedStats struct {
 	counters *store.StatsSummary
@@ -34,18 +70,23 @@ func newStatsCache() *statsCache {
 	}
 }
 
+const globalStatsKey = "global"
+
+func gatherStats(ctx context.Context, st *store.Store) (*cachedStats, error) {
+	counters, err := st.GetGlobalCounters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	awards, err := st.GetAwards(ctx)
+	if err != nil {
+		klog.Warningf("stats awards: %v", err)
+	}
+	return &cachedStats{counters: counters, awards: awards}, nil
+}
+
 func (c *statsCache) load(ctx context.Context, st *store.Store) (*store.StatsSummary, []store.Award, error) {
-	entry, err := c.cache.Fetch("global", func() (*cachedStats, error) {
-		bgCtx := context.WithoutCancel(ctx)
-		counters, err := st.GetGlobalCounters(bgCtx)
-		if err != nil {
-			return nil, err
-		}
-		awards, aErr := st.GetAwards(bgCtx)
-		if aErr != nil {
-			klog.Warningf("stats awards: %v", aErr)
-		}
-		return &cachedStats{counters: counters, awards: awards}, nil
+	entry, err := c.cache.Fetch(globalStatsKey, func() (*cachedStats, error) {
+		return gatherStats(context.WithoutCancel(ctx), st)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -79,25 +120,29 @@ type intelCache struct {
 
 func newIntelCache() *intelCache {
 	return &intelCache{
-		cache: fido.New[string, *store.Intel](fido.Size(len(statsWindows)*2), fido.TTL(intelTTL)),
+		cache: fido.New[string, *store.Intel](fido.Size(len(statsWindows)*2), fido.TTL(statsTTL)),
 	}
 }
 
 func (c *intelCache) load(ctx context.Context, st *store.Store, w statsWindow) (*store.Intel, error) {
 	return c.cache.Fetch(w.Name, func() (*store.Intel, error) {
-		started := time.Now().UTC()
-		var since time.Time
-		if w.Span > 0 {
-			since = started.Add(-w.Span)
-		}
 		// A visitor leaving must not abandon the work others are waiting for.
-		in, err := st.Intel(context.WithoutCancel(ctx), since)
-		if err != nil {
-			return nil, fmt.Errorf("gather %s stats: %w", w.Name, err)
-		}
-		klog.Infof("gathered %s stats in %s", w.Name, time.Since(started).Round(time.Millisecond))
-		return in, nil
+		return gatherIntel(context.WithoutCancel(ctx), st, w)
 	})
+}
+
+func gatherIntel(ctx context.Context, st *store.Store, w statsWindow) (*store.Intel, error) {
+	started := time.Now().UTC()
+	var since time.Time
+	if w.Span > 0 {
+		since = started.Add(-w.Span)
+	}
+	in, err := st.Intel(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("gather %s stats: %w", w.Name, err)
+	}
+	klog.Infof("gathered %s stats in %s", w.Name, time.Since(started).Round(time.Millisecond))
+	return in, nil
 }
 
 // statsBoard is one titled leaderboard.

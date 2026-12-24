@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -245,6 +246,8 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		Session       *store.Session
 		HTTPHeaders   []httpHeaderView
 		SSHRequests   []ingest.SSHRequest
+		SSHTotal      int // SSHRequests before trimming to maxSessionRows
+		LoginTotal    int // Session.Logins before trimming to maxSessionRows
 		Others        []sessionCard
 		Transcript    []transcriptBlock
 		RejectedAuth  int
@@ -252,15 +255,20 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		IsNextAction  bool
 		ShellCommands int
 	}
+	progressEvents := makeProgressView(assessment, sess)
+	loginTotal, sshTotal := len(sess.Logins), len(sshReqs)
+	sess.Logins = sess.Logins[:min(loginTotal, maxSessionRows)]
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:      bp,
 		Session:       sess,
-		Transcript:    transcriptBlocks(sess),
+		Transcript:    abridgedTranscript(sess),
 		HTTPHeaders:   httpHeaders,
-		SSHRequests:   sshReqs,
+		SSHRequests:   sshReqs[:min(sshTotal, maxSessionRows)],
+		SSHTotal:      sshTotal,
+		LoginTotal:    loginTotal,
 		Others:        s.cards(r.Context(), others),
 		RejectedAuth:  rejectedAuth,
-		Progress:      makeProgressView(assessment, sess),
+		Progress:      progressEvents,
 		IsNextAction:  isNextAction,
 		ShellCommands: shellCommands,
 	})
@@ -1154,7 +1162,28 @@ const (
 	sampleReportMissTTL    = 15 * time.Minute
 	sampleReportFetchMax   = 3 * time.Second
 	sampleReportPollPeriod = 20 * time.Second
+
+	// How long to stop fetching reports once rate limited.
+	sampleReportPauseMin = 5 * time.Minute
+	sampleReportPauseMax = time.Hour
 )
+
+// pauseReports stops report fetches for a while if err is a rate limit, and
+// reports whether it was.
+func (s *Server) pauseReports(err error) bool {
+	var limited *atomdrift.RateLimitError
+	if !errors.As(err, &limited) {
+		return false
+	}
+	pause := min(max(limited.RetryAfter, sampleReportPauseMin), sampleReportPauseMax)
+	s.reportPausedUntil.Store(time.Now().Add(pause).Unix())
+	klog.Warningf("atomdrift reports rate limited; pausing fetches for %s", pause)
+	return true
+}
+
+func (s *Server) reportsPaused() bool {
+	return time.Now().Unix() < s.reportPausedUntil.Load()
+}
 
 func (s *Server) triggerReportBackfill() {
 	if s == nil || s.reportClient == nil || s.reportWake == nil {
@@ -1186,7 +1215,7 @@ func (s *Server) runReportBackfill(ctx context.Context) {
 // RefreshPendingReports fetches and caches up to limit missing or stale
 // Atomdrift reports from sha256.is.
 func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
-	if s == nil || s.reportClient == nil {
+	if s == nil || s.reportClient == nil || s.reportsPaused() {
 		return 0
 	}
 	hashes, err := s.store.ListSamplesNeedingReport(ctx, sampleReportTTL, sampleReportMissTTL, limit)
@@ -1202,8 +1231,14 @@ func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
 		fetchCtx, cancel := context.WithTimeout(ctx, sampleReportFetchMax)
 		report, fetchErr := s.reportClient.FetchReport(fetchCtx, sha)
 		cancel()
+		if s.pauseReports(fetchErr) {
+			break
+		}
 		if fetchErr != nil {
 			klog.Warningf("backfill atomdrift report %s: %v", sha[:min(12, len(sha))], fetchErr)
+			if attemptErr := s.store.RecordSampleReportAttempt(ctx, sha, time.Now()); attemptErr != nil {
+				klog.Warningf("backfill atomdrift report: %v", attemptErr)
+			}
 			continue
 		}
 		if saveErr := s.store.SaveSampleReport(ctx, sha, report, time.Now().UTC()); saveErr != nil {
@@ -1219,7 +1254,7 @@ func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
 }
 
 func (s *Server) maybeRefreshSampleReport(ctx context.Context, sv *store.SampleView) {
-	if s.reportClient == nil || sv == nil {
+	if s.reportClient == nil || sv == nil || s.reportsPaused() {
 		return
 	}
 	now := time.Now().UTC()
@@ -1235,8 +1270,14 @@ func (s *Server) maybeRefreshSampleReport(ctx context.Context, sv *store.SampleV
 	fetchCtx, cancel := context.WithTimeout(ctx, sampleReportFetchMax)
 	defer cancel()
 	report, err := s.reportClient.FetchReport(fetchCtx, sv.SHA256)
+	if s.pauseReports(err) {
+		return
+	}
 	if err != nil {
 		klog.Warningf("fetch atomdrift report %s: %v", sv.SHA256[:min(12, len(sv.SHA256))], err)
+		if attemptErr := s.store.RecordSampleReportAttempt(ctx, sv.SHA256, now); attemptErr != nil {
+			klog.Warningf("fetch atomdrift report: %v", attemptErr)
+		}
 		return
 	}
 	if saveErr := s.store.SaveSampleReport(ctx, sv.SHA256, report, now); saveErr != nil {

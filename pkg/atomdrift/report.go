@@ -64,6 +64,16 @@ type ReportSummary struct {
 	HasML       bool    `json:"has_ml,omitempty"`
 }
 
+// RateLimitError reports that the server refused a request because the client
+// has sent too many.
+type RateLimitError struct {
+	RetryAfter time.Duration // zero when the server did not say
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("atomdrift report: rate limited (retry after %s)", e.RetryAfter)
+}
+
 // ReportClient fetches public Atomdrift analysis reports from sha256.is.
 type ReportClient struct {
 	HTTP    *http.Client
@@ -116,6 +126,10 @@ func (c *ReportClient) FetchReport(ctx context.Context, sha256Hex string) (*Repo
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil //nolint:nilnil // 404 means report not available yet
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After")) //nolint:errcheck // zero means unspecified
+		return nil, &RateLimitError{RetryAfter: time.Duration(max(secs, 0)) * time.Second}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReportBytes))
 	if err != nil {

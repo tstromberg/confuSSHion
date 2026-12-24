@@ -5,16 +5,20 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/codeGROOVE-dev/fido"
+	"k8s.io/klog/v2"
 )
 
 const (
 	pageCacheMaxEntries = 512
 	maxCachedBodyBytes  = 512 << 10 // cap per-entry body size to bound RSS on giant transcripts
 	pageRenderTimeout   = 30 * time.Second
+	pageStaleWindow     = 5 * time.Minute // how long past its TTL a page may be served while it is refreshed
 	listPageCacheTTL    = 15 * time.Second
 	detailPageCacheTTL  = 30 * time.Second
 	cardSVGCacheTTL     = 5 * time.Minute
@@ -29,12 +33,15 @@ type cachedPage struct {
 	cacheControl string
 	disposition  string
 	location     string
+	freshUntil   time.Time // served stale, and refreshed, after this
 	body         []byte
 	status       int
+	refreshing   atomic.Bool
 }
 
 type pageCache struct {
-	cache *fido.Cache[string, *cachedPage]
+	cache   *fido.Cache[string, *cachedPage]
+	flushes atomic.Uint64
 }
 
 func newPageCache() *pageCache {
@@ -50,6 +57,7 @@ func (pc *pageCache) flush() {
 	if pc == nil || pc.cache == nil {
 		return
 	}
+	pc.flushes.Add(1)
 	pc.cache.Flush()
 }
 
@@ -66,19 +74,18 @@ func (pc *pageCache) serve(ctx context.Context, w http.ResponseWriter, r *http.R
 
 	key := pageCacheKey(r)
 	if page, ok := pc.cache.Get(key); ok {
-		writeCachedPage(w, r, page, "HIT")
+		state := "HIT"
+		if time.Now().After(page.freshUntil) {
+			state = "STALE"
+			pc.refresh(ctx, key, ttl, page, r, next)
+		}
+		writeCachedPage(w, r, page, state)
 		return
 	}
 
-	page, err := pc.cache.FetchTTL(key, ttl, func() (*cachedPage, error) {
-		rec := &responseCapture{header: make(http.Header)}
-		renderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageRenderTimeout)
-		defer cancel()
-		req := r.Clone(renderCtx)
-		req.Method = http.MethodGet
-		next.ServeHTTP(rec, req)
-		p := rec.snapshot()
-		if p.status != http.StatusOK || len(p.body) > maxCachedBodyBytes {
+	page, err := pc.cache.FetchTTL(key, ttl+pageStaleWindow, func() (*cachedPage, error) {
+		p := renderPage(ctx, r, next, ttl)
+		if !p.cacheable() {
 			return p, errSkipPageCache
 		}
 		return p, nil
@@ -92,6 +99,52 @@ func (pc *pageCache) serve(ctx context.Context, w http.ResponseWriter, r *http.R
 		cacheState = "BYPASS"
 	}
 	writeCachedPage(w, r, page, cacheState)
+}
+
+// refresh replaces a stale page in the background, once at a time. The stale
+// page stays if rendering fails.
+func (pc *pageCache) refresh(ctx context.Context, key string, ttl time.Duration, stale *cachedPage, r *http.Request, next http.Handler) {
+	if !stale.refreshing.CompareAndSwap(false, true) {
+		return
+	}
+	flushes := pc.flushes.Load()
+	ctx = context.WithoutCancel(ctx)
+	req := r.Clone(ctx)
+	go func() {
+		defer stale.refreshing.Store(false)
+		defer func() {
+			// Outside a request, net/http is not there to contain a panic.
+			if p := recover(); p != nil {
+				klog.Errorf("refresh %s: panic: %v\n%s", req.URL.Path, p, debug.Stack())
+			}
+		}()
+		p := renderPage(ctx, req, next, ttl)
+		if !p.cacheable() {
+			klog.Warningf("refresh %s: status %d, %d bytes; keeping the stale page", req.URL.Path, p.status, len(p.body))
+			return
+		}
+		if pc.flushes.Load() == flushes { // else this page may predate the flush
+			pc.cache.SetTTL(key, p, ttl+pageStaleWindow)
+		}
+	}()
+}
+
+// renderPage captures next's response to r, detached from r's cancellation so
+// that a visitor leaving does not abandon a page others are waiting for.
+func renderPage(ctx context.Context, r *http.Request, next http.Handler, ttl time.Duration) *cachedPage {
+	rec := &responseCapture{header: make(http.Header)}
+	renderCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageRenderTimeout)
+	defer cancel()
+	req := r.Clone(renderCtx)
+	req.Method = http.MethodGet
+	next.ServeHTTP(rec, req)
+	p := rec.snapshot()
+	p.freshUntil = time.Now().Add(ttl)
+	return p
+}
+
+func (p *cachedPage) cacheable() bool {
+	return p.status == http.StatusOK && len(p.body) <= maxCachedBodyBytes
 }
 
 func pageCacheTTL(path string) time.Duration {

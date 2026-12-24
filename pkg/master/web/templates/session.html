@@ -79,6 +79,7 @@
     </article>
     {{end}}
     {{with .Term}}{{template "term" .}}{{end}}
+    {{if .Omitted}}<p class="muted">&hellip; {{.Omitted}} events omitted; see <a href="/s/{{$s.ID}}.txt">raw .txt</a> for all of them &hellip;</p>{{end}}
   {{end}}
 </div>
 
@@ -145,12 +146,12 @@
 {{end}}
 
 <details class="fold forensics">
-  <summary>Technical details (session #{{$s.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHRequests}} · {{len .SSHRequests}} SSH request{{if ne (len .SSHRequests) 1}}s{{end}}{{end}} · {{bytesFmt $s.RXBytes}} rx / {{bytesFmt $s.TXBytes}} tx)</summary>
+  <summary>Technical details (session #{{$s.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHTotal}} · {{.SSHTotal}} SSH request{{if ne .SSHTotal 1}}s{{end}}{{end}} · {{bytesFmt $s.RXBytes}} rx / {{bytesFmt $s.TXBytes}} tx)</summary>
   <p class="muted">remote <code>{{$s.RemoteAddr}}</code> · node <code>#{{shortHash $s.Sensor}}</code> · species <code>#{{$s.PersonalityHash}}</code></p>
   {{if $s.PublicKey}}<p class="muted">public key <code>{{cleanLine $s.PublicKey}}</code></p>{{end}}
   {{if gt (len $s.Logins) 1}}
     {{$mp := proto $s.AuthMethod}}
-    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{len $s.Logins}})</h4>
+    <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Sessions{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{if gt .LoginTotal (len $s.Logins)}}first {{len $s.Logins}} of {{end}}{{.LoginTotal}})</h4>
     <div class="table-scroll">
     <table class="rows">
       <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th><th>client</th><th>exec</th></tr></thead>
@@ -183,7 +184,7 @@
     </div>
   {{end}}
   {{if .SSHRequests}}
-    <h4>SSH Channel Requests</h4>
+    <h4>SSH Channel Requests{{if gt .SSHTotal (len .SSHRequests)}} (first {{len .SSHRequests}} of {{.SSHTotal}}){{end}}</h4>
     <div class="table-scroll">
     <table class="rows">
       <thead><tr><th>time</th><th>type</th><th>value</th><th>reply?</th></tr></thead>

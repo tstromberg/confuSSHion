@@ -78,6 +78,7 @@ type Server struct {
 	stats               *statsCache
 	pageCache           *pageCache
 	headerSeq           atomic.Uint64
+	reportPausedUntil   atomic.Int64 // Unix seconds; no report fetches before then
 	allowUnauthIngest   bool
 }
 
@@ -228,6 +229,7 @@ func (s *Server) Start(ctx context.Context) error {
 	if s.reportClient != nil {
 		go s.runReportBackfill(ctx)
 	}
+	go s.runStatsRefresh(ctx)
 	srv := &http.Server{
 		Addr:              s.listenAddr,
 		Handler:           s.Handler(),

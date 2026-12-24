@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
@@ -518,37 +520,71 @@ func (s *Store) ListHoneypots(ctx context.Context) ([]StatsSummary, error) {
 	return out, nil
 }
 
+// authCounter tallies login attempts by hostname, then OS. Attempts are only
+// ever appended, so after one full count each update reads just the new rows
+// rather than all of the millions before them.
+type authCounter struct {
+	counts map[string]map[string]int64
+	lastID int64 // highest attempt counted
+	mu     sync.Mutex
+}
+
+// update counts attempts recorded since the last call and returns the totals,
+// which callers must not modify.
+func (c *authCounter) update(ctx context.Context, db *sql.DB) (map[string]map[string]int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// The full count reads only idx_auth_host_os; the rest seek by rowid.
+	query, args := `SELECT hostname, os, COUNT(*), MAX(id) FROM auth_attempts GROUP BY hostname, os`, []any(nil)
+	if c.lastID > 0 {
+		query = `SELECT hostname, os, COUNT(*), MAX(id) FROM auth_attempts NOT INDEXED WHERE id > ? GROUP BY hostname, os`
+		args = []any{c.lastID}
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count honeypot auth attempts: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+
+	total := make(map[string]map[string]int64, len(c.counts))
+	for host, byOS := range c.counts {
+		total[host] = maps.Clone(byOS)
+	}
+	lastID := c.lastID
+	for rows.Next() {
+		var host, osName string
+		var n, id int64
+		if err := rows.Scan(&host, &osName, &n, &id); err != nil {
+			return nil, fmt.Errorf("scan honeypot auth count: %w", err)
+		}
+		if total[host] == nil {
+			total[host] = make(map[string]int64)
+		}
+		total[host][osName] += n
+		lastID = max(lastID, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count honeypot auth attempts: %w", err)
+	}
+	c.counts, c.lastID = total, lastID
+	return total, nil
+}
+
 func (s *Store) populateHoneypotAuthCounts(ctx context.Context, hosts []StatsSummary) error {
 	if len(hosts) == 0 {
 		return nil
 	}
-	rows, err := s.rdb.QueryContext(ctx, `SELECT hostname, os, COUNT(*) FROM auth_attempts GROUP BY hostname, os`)
+	byHostOS, err := s.authCounts.update(ctx, s.rdb)
 	if err != nil {
-		return fmt.Errorf("count honeypot auth attempts: %w", err)
-	}
-	defer rows.Close() //nolint:errcheck // read-only query
-
-	byHostOS := make(map[string]map[string]int64, len(hosts))
-	byHostTotal := make(map[string]int64, len(hosts))
-	for rows.Next() {
-		var host, osName string
-		var n int64
-		if scanErr := rows.Scan(&host, &osName, &n); scanErr != nil {
-			return fmt.Errorf("scan honeypot auth count: %w", scanErr)
-		}
-		if byHostOS[host] == nil {
-			byHostOS[host] = make(map[string]int64)
-		}
-		byHostOS[host][osName] += n
-		byHostTotal[host] += n
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for i := range hosts {
 		h := hosts[i].Hostname
 		if hosts[i].OS == "" {
-			hosts[i].TotalAuthAttempts = byHostTotal[h]
+			for _, n := range byHostOS[h] {
+				hosts[i].TotalAuthAttempts += n
+			}
 			continue
 		}
 		m := byHostOS[h]
