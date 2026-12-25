@@ -235,7 +235,8 @@ CREATE TABLE IF NOT EXISTS samples (
 	llm_attempts      INTEGER NOT NULL DEFAULT 0,
 	llm_next_retry    INTEGER NOT NULL DEFAULT 0,
 	report_json       TEXT NOT NULL DEFAULT '',
-	report_fetched_at INTEGER NOT NULL DEFAULT 0
+	report_fetched_at INTEGER NOT NULL DEFAULT 0,
+	shape             TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS sample_refs (
@@ -789,6 +790,7 @@ func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_sref_sha_sess_op ON sample_refs(sha256, session_id, op, path)`,
 		`DROP INDEX IF EXISTS idx_sref_sha_sess`, // prefix of idx_sref_sha_sess_op
 		`CREATE INDEX IF NOT EXISTS idx_samples_first_seen ON samples(first_seen DESC, sha256, size)`,
+		`CREATE INDEX IF NOT EXISTS idx_samples_shape ON samples(shape, first_seen DESC, sha256, size)`,
 		`CREATE INDEX IF NOT EXISTS idx_samples_report ON samples(report_fetched_at, first_seen DESC, size)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_login ON events(session_id, id) WHERE kind = 'login' AND output != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_auth_sensor_host_sid ON auth_attempts(sensor, hostname, sid)`,
@@ -858,7 +860,10 @@ func ensureSampleColumns(ctx context.Context, db *sql.DB) error {
 			}
 		}
 	}
-	return nil
+	if cols["shape"] {
+		return nil
+	}
+	return addSampleShapes(ctx, db)
 }
 
 func ensurePersonalityColumns(ctx context.Context, db *sql.DB) error {

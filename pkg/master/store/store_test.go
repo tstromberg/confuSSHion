@@ -388,11 +388,11 @@ func TestSamplesBrowseFilterAndVerdictRequeue(t *testing.T) {
 		t.Fatalf("expected enriched honeypots/paths/commands, got %+v", got)
 	}
 
-	hostileList, err := st.ListSamplesFiltered(ctx, "hostile", "", 20, 0)
+	hostileList, err := st.ListSamplesFiltered(ctx, SampleFilter{Outcome: "hostile", Limit: 20})
 	if err != nil || len(hostileList) != 1 || hostileList[0].SHA256 != hostileSHA {
 		t.Fatalf("hostile filter mismatch: len=%d err=%v", len(hostileList), err)
 	}
-	pendingList, err := st.ListSamplesFiltered(ctx, "pending", "drop.sh", 20, 0)
+	pendingList, err := st.ListSamplesFiltered(ctx, SampleFilter{Outcome: "pending", Query: "drop.sh", Limit: 20})
 	if err != nil || len(pendingList) != 1 || pendingList[0].SHA256 != pendingSHA {
 		t.Fatalf("pending+query filter mismatch: len=%d err=%v", len(pendingList), err)
 	}

@@ -1,0 +1,29 @@
+{{define "content"}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>files</b> — dropped by bots, grouped by malecule.</p>
+</section>
+
+{{template "files-synopsis" .}}
+
+<p class="windows">{{range .Windows}}{{if .Current}}<b>{{.Name}}</b>{{else}}<a href="{{.URL}}">{{.Name}}</a>{{end}} {{end}}<span class="muted">·</span> {{range .Sorts}}{{if .Current}}<b>{{.Name}}</b>{{else}}<a href="{{.URL}}">{{.Name}}</a>{{end}} {{end}}</p>
+
+{{if .Clusters}}
+<ol class="files clusters">
+  {{range .Clusters}}{{$f := .Latest}}
+  <li>
+    <span class="num" title="files">{{.Files}}</span>
+    <div>
+      <p>{{template "outcomes" .Outcomes}} <a href="{{if eq .Files 1}}/file/{{$f.SHA256}}{{else}}/files?shape={{.Shape}}{{end}}">{{if $f.AtomdriftReason}}{{cleanLine $f.AtomdriftReason}}{{else if $f.SummaryTraits}}{{with index $f.SummaryTraits 0}}{{cleanLine (or .Desc .ID)}}{{end}}{{else if $f.FileType}}{{cleanLine $f.FileType}}{{else}}{{shortHash $f.SHA256}}{{end}}</a></p>
+      <p class="muted">{{with $f.Paths}}<code>{{cleanLine (index . 0)}}</code> · {{end}}{{template "sizes" .}} · {{localTime .Newest "datetime-short-tz"}}</p>
+      <p class="muted"><code>{{.Shape}}</code></p>
+    </div>
+  </li>
+  {{end}}
+</ol>
+{{else}}
+<p class="empty">No matching files.</p>
+{{end}}
+{{if .Unshaped}}<p class="muted"><a href="{{.Query.UnshapedURL}}">{{.Unshaped}} more</a> without a malecule yet.</p>{{end}}
+{{template "pager" .}}
+{{end}}

@@ -27,3 +27,20 @@
 {{define "pager"}}{{if or .PrevURL .NextURL}}<nav class="pager" aria-label="Pages">{{if .PrevURL}}<a href="{{.PrevURL}}">&larr; prev</a>{{else}}<span></span>{{end}}<span class="muted">page {{.PageNum}}</span>{{if .NextURL}}<a href="{{.NextURL}}">next &rarr;</a>{{else}}<span></span>{{end}}</nav>{{end}}{{end}}
 
 {{define "verdict"}}<span class="verdict {{verdictClass .}}">{{if .}}{{.}}{{else}}pending{{end}}</span>{{end}}
+
+{{define "outcomes"}}{{$mixed := gt (len .) 1}}{{range .}}{{template "verdict" .Outcome}}{{if $mixed}} <span class="muted">{{.Count}}</span>{{end}} {{end}}{{end}}
+
+{{define "sizes"}}{{$min := bytesFmt .MinSize}}{{$max := bytesFmt .MaxSize}}{{$min}}{{if ne $min $max}} – {{$max}}{{end}}{{end}}
+
+{{define "files-synopsis"}}
+<section class="man">
+  <h2>SYNOPSIS</h2>
+  <form method="get" action="/files" class="synopsis">
+    <b>files</b> [
+    {{range .Verdicts}}<a href="{{.URL}}" {{if .Current}}aria-current="true"{{end}}>{{.Name}}</a> {{end}}]
+    {{with .Query.Verdict}}<input type="hidden" name="verdict" value="{{.}}">{{end}}
+    {{with .Query.Shape}}<input type="hidden" name="shape" value="{{.}}">{{end}}
+    <input type="search" name="q" value="{{.Query.Search}}" placeholder="hash, type or path" aria-label="Filter files">
+  </form>
+</section>
+{{end}}

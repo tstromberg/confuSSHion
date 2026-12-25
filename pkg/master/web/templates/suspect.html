@@ -21,8 +21,8 @@
 <section class="man">
   <h2>TRIED</h2>
   <div>
-    {{if $x.TopUsers}}<p class="pills">{{range $x.TopUsers}}<a href="/sessions?user={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>{{end}}
-    {{if $x.TopPasswords}}<p class="pills">{{range $x.TopPasswords}}<a href="/sessions?password={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>{{end}}
+    {{if $x.TopUsers}}<p class="pills">{{range $x.TopUsers}}<a href="/sessions?user={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>{{end}}
+    {{if $x.TopPasswords}}<p class="pills">{{range $x.TopPasswords}}<a href="/sessions?password={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>{{end}}
   </div>
 </section>
 {{end}}
@@ -31,8 +31,8 @@
 <section class="man">
   <h2>TRAITS</h2>
   <p class="pills">
-    {{range $x.Clients}}<a href="/sessions?client={{qesc .}}">{{cleanLine .}}</a>{{end}}
-    {{range $x.Badges}}<a href="/sessions?badge={{qesc .}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}
+    {{range $x.Clients}}<a href="/sessions?client={{.}}">{{cleanLine .}}</a>{{end}}
+    {{range $x.Badges}}<a href="/sessions?badge={{.}}" title="{{badgeDesc .}}">{{badgeLabel .}}</a>{{end}}
   </p>
 </section>
 {{end}}
@@ -41,7 +41,7 @@
   <h2>ATTACKS</h2>
   <div>
     {{template "gallery" .Cards}}
-    <p class="more"><a href="/sessions?ip={{qesc $x.IP}}">all sessions from {{$x.IP}} &rarr;</a></p>
+    <p class="more"><a href="/sessions?ip={{$x.IP}}">all sessions from {{$x.IP}} &rarr;</a></p>
   </div>
 </section>
 

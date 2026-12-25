@@ -1099,66 +1099,9 @@ func (s *Server) handleStatsText(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(sb.String())) //nolint:errcheck // best-effort
 }
 
-func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	verdict := strings.TrimSpace(q.Get("verdict"))
-	search := strings.TrimSpace(q.Get("q"))
-	offset, _ := strconv.Atoi(q.Get("offset"))  //nolint:errcheck // defaults to 0
-	pageSize, _ := strconv.Atoi(q.Get("limit")) //nolint:errcheck // defaults to 50
-	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 50
-	}
-
-	samples, err := s.store.ListSamplesFiltered(r.Context(), verdict, search, pageSize+1, max(offset, 0))
-	if err != nil {
-		klog.Errorf("list files (verdict=%q): %v", verdict, err)
-		http.Error(w, "error loading files", http.StatusInternalServerError)
-		return
-	}
-	hasMore := len(samples) > pageSize
-	if hasMore {
-		samples = samples[:pageSize]
-	}
-	for i := range samples {
-		if samples[i].ReportFetchedAt.IsZero() {
-			s.triggerReportBackfill()
-			break
-		}
-	}
-
-	var prevURL, nextURL string
-	if offset > 0 {
-		prevURL = "/files?" + cloneQueryWithOffset(q, max(offset-pageSize, 0)).Encode()
-	}
-	if hasMore {
-		nextURL = "/files?" + cloneQueryWithOffset(q, offset+pageSize).Encode()
-	}
-
-	type samplesPage struct { //nolint:govet // embeddedstructfieldcheck requires basePage first
-		basePage
-
-		Samples  []store.SampleView
-		Verdict  string
-		Verdicts []string
-		Query    string
-		PrevURL  string
-		NextURL  string
-		PageNum  int
-	}
-	s.render(w, http.StatusOK, "files.html", samplesPage{
-		basePage: s.base("Files", "files", ""),
-		Samples:  samples,
-		Verdict:  verdict,
-		Verdicts: []string{"hostile", "suspicious", "benign", "pending"},
-		Query:    search,
-		PrevURL:  prevURL,
-		NextURL:  nextURL,
-		PageNum:  (max(offset, 0) / pageSize) + 1,
-	})
-}
-
 const (
-	sampleReportTTL        = 6 * time.Hour
+	sampleReportTTL        = 6 * time.Hour      // on the file's own page
+	sampleReportRefreshTTL = 7 * 24 * time.Hour // in the background, so that missing reports get most fetches
 	sampleReportMissTTL    = 15 * time.Minute
 	sampleReportFetchMax   = 3 * time.Second
 	sampleReportPollPeriod = 20 * time.Second
@@ -1218,7 +1161,7 @@ func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
 	if s == nil || s.reportClient == nil || s.reportsPaused() {
 		return 0
 	}
-	hashes, err := s.store.ListSamplesNeedingReport(ctx, sampleReportTTL, sampleReportMissTTL, limit)
+	hashes, err := s.store.ListSamplesNeedingReport(ctx, sampleReportRefreshTTL, sampleReportMissTTL, limit)
 	if err != nil {
 		klog.Warningf("list samples needing report: %v", err)
 		return 0
@@ -1246,9 +1189,6 @@ func (s *Server) RefreshPendingReports(ctx context.Context, limit int) int {
 			continue
 		}
 		fetched++
-	}
-	if fetched > 0 {
-		s.pageCache.flush()
 	}
 	return fetched
 }

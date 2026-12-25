@@ -329,9 +329,9 @@ func TestMasterWebEndToEnd(t *testing.T) {
 		}
 	}
 
-	// /files lists only dropped files (hash + dropped path), not individual event rows.
+	// The file list has only dropped files (hash + dropped path), not individual event rows.
 	filesW := httptest.NewRecorder()
-	h.ServeHTTP(filesW, httptest.NewRequest(http.MethodGet, "/files", http.NoBody))
+	h.ServeHTTP(filesW, httptest.NewRequest(http.MethodGet, "/files?shape=none", http.NoBody))
 	filesBody := filesW.Body.String()
 	if !strings.Contains(filesBody, "<code>/tmp/.bot</code>") {
 		t.Errorf("GET /files missing dropped path /tmp/.bot")
@@ -1796,7 +1796,7 @@ func TestSessionAndFileBeamlineDescriptionsAndHoneypots(t *testing.T) {
 		}
 	}
 
-	filesHTML := get("/files")
+	filesHTML := get("/files?shape=none")
 	for _, want := range []string{
 		"Packed loader with encryption",
 		"Cited as malicious by one threat intelligence feed.",
@@ -2031,7 +2031,7 @@ func TestFilesPageShowsReasonOrTopThreeTraits(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/files", http.NoBody))
+	srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/files?shape=none", http.NoBody))
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET /files: status=%d body=%s", w.Code, w.Body.String())
 	}

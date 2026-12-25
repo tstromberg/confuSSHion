@@ -47,8 +47,8 @@
   <h2>LOGIN</h2>
   <p class="facts">
     {{$p := proto $s.AuthMethod}}
-    <span>{{if $s.Password}}<a href="/sessions?cred={{qesc (printf "%s:%s" $s.User $s.Password)}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{qesc $s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
-    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if $s.ClientVersion}} · <a href="/sessions?client={{qesc $s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
+    <span>{{if $s.Password}}<a href="/sessions?cred={{printf "%s:%s" $s.User $s.Password}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{$s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
+    <span>from <a href="/ip/{{$s.RemoteIP}}">{{$s.RemoteIP}}</a>{{if $s.ClientVersion}} · <a href="/sessions?client={{$s.ClientVersion}}">{{cleanLine $s.ClientVersion}}</a>{{end}}</span>
     <span>onto <a href="{{hostURL $s.Sensor $s.Hostname $s.Env}}">{{$s.Hostname}}</a> · {{$s.OS}}</span>
     <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{if .IsNextAction}}{{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{else}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}}{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
   </p>
@@ -114,8 +114,8 @@
         {{range $s.AuthAttempts}}
         <tr>
           <td class="muted">{{localTime .TS "time"}}</td>
-          <td><a href="/sessions?user={{qesc .User}}">{{cleanLine .User}}</a></td>
-          <td>{{if .Secret}}{{if eq .Method "publickey"}}{{cleanLine .Secret}}{{else}}<a href="/sessions?password={{qesc .Secret}}">{{cleanLine .Secret}}</a>{{end}}{{else}}<span class="muted">&lt;empty&gt;</span>{{end}}</td>
+          <td><a href="/sessions?user={{.User}}">{{cleanLine .User}}</a></td>
+          <td>{{if .Secret}}{{if eq .Method "publickey"}}{{cleanLine .Secret}}{{else}}<a href="/sessions?password={{.Secret}}">{{cleanLine .Secret}}</a>{{end}}{{else}}<span class="muted">&lt;empty&gt;</span>{{end}}</td>
           <td class="muted">{{if .Method}}{{.Method}}{{else}}password{{end}}</td>
           <td>{{if .Accepted}}<b>accepted</b>{{else}}<span class="muted">rejected</span>{{end}}</td>
         </tr>

@@ -110,7 +110,7 @@ func New(cfg Config) (*Server, error) {
 		"hosts.html",
 		"host.html",
 		"stats.html",
-		"files.html",
+		"clusters.html", "files.html",
 		"file.html",
 		"canaries.html",
 		"live.html",
@@ -354,9 +354,9 @@ func templateFuncs(assetVer string) template.FuncMap {
 				return "v-pending"
 			}
 		},
-		"join": strings.Join,
-		"qesc": url.QueryEscape,
-		"pesc": url.PathEscape,
+		"join":  strings.Join,
+		"shape": atomdrift.MoleculeShape,
+		"pesc":  url.PathEscape,
 		"hostURL": func(_, hostname, env string) string {
 			if env != "" {
 				return "/host/" + url.PathEscape(hostname) + "/" + url.PathEscape(env)

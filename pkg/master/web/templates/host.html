@@ -53,14 +53,14 @@
 {{if $d.TopCreds}}
 <section class="man">
   <h2>LOGINS</h2>
-  <p class="pills">{{range $d.TopCreds}}<a href="/sessions?cred={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
+  <p class="pills">{{range $d.TopCreds}}<a href="/sessions?cred={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
 </section>
 {{end}}
 
 {{if $d.TopMissingCmds}}
 <section class="man">
   <h2>NOT FOUND</h2>
-  <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{qesc .Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
+  <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
 </section>
 {{end}}
 

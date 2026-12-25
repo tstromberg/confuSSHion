@@ -27,14 +27,25 @@ type SampleHoneypot struct {
 
 // ListSamples returns up to limit captured samples ordered newest first.
 func (s *Store) ListSamples(ctx context.Context, limit int) ([]SampleView, error) {
-	return s.ListSamplesFiltered(ctx, "", "", limit, 0)
+	return s.ListSamplesFiltered(ctx, SampleFilter{Limit: limit})
 }
 
-// ListSamplesFiltered lists unique captured files filtered by verdict outcome
-// ("hostile", "suspicious", "benign", "pending") and optional search query
-// matching hash, file type, path, or Beamline verdict text.
-func (s *Store) ListSamplesFiltered(ctx context.Context, outcomeFilter, query string, limit, offset int) ([]SampleView, error) {
-	out, err := s.queryFilteredSampleRows(ctx, outcomeFilter, query, limit, offset)
+// NoShape is the SampleFilter.Shape of files without a malecule.
+const NoShape = "none"
+
+// SampleFilter selects dropped files. The zero value selects every one.
+type SampleFilter struct {
+	Since   time.Time // first seen at or after
+	Outcome string    // "hostile", "suspicious", "benign" or "pending"
+	Query   string    // text in the hash, file type, path, command, verdict or report
+	Shape   string    // the malecule's atomdrift.MoleculeShape, or NoShape
+	Limit   int
+	Offset  int
+}
+
+// ListSamplesFiltered lists the unique captured files f selects, newest first.
+func (s *Store) ListSamplesFiltered(ctx context.Context, f SampleFilter) ([]SampleView, error) {
+	out, err := s.queryFilteredSampleRows(ctx, f)
 	if err != nil {
 		return nil, err
 	}
@@ -47,16 +58,25 @@ func (s *Store) ListSamplesFiltered(ctx context.Context, outcomeFilter, query st
 	return out, nil
 }
 
-func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, query string, limit, offset int) ([]SampleView, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	offset = max(offset, 0)
-
+// where returns the conditions f puts on samples sm, and their arguments.
+func (f *SampleFilter) where() (conds string, args []any) {
 	where := []string{"sm.size >= ?", "EXISTS (SELECT 1 FROM sample_refs r WHERE r.sha256 = sm.sha256 AND r.op != 'read')"}
-	args := []any{minListedSampleSize}
+	args = []any{minListedSampleSize}
 
-	switch strings.ToLower(strings.TrimSpace(outcomeFilter)) {
+	if !f.Since.IsZero() {
+		where = append(where, "sm.first_seen >= ?")
+		args = append(args, f.Since.Unix())
+	}
+	switch f.Shape {
+	case "":
+	case NoShape:
+		where = append(where, "sm.shape = ''")
+	default:
+		where = append(where, "sm.shape = ?")
+		args = append(args, f.Shape)
+	}
+
+	switch strings.ToLower(strings.TrimSpace(f.Outcome)) {
 	case "hostile":
 		where = append(where, `(sm.verdict LIKE '%"severity":"hostile"%' OR sm.verdict LIKE '%"label":"bad"%')`)
 	case "suspicious":
@@ -68,13 +88,22 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 	default:
 	}
 
-	if q := strings.TrimSpace(query); q != "" {
+	if q := strings.TrimSpace(f.Query); q != "" {
 		like := "%" + q + "%"
 		where = append(where, `(sm.sha256 LIKE ? OR sm.file_type LIKE ? OR sm.verdict LIKE ? OR sm.report_json LIKE ? OR sm.sha256 IN (
 			SELECT r.sha256 FROM sample_refs r WHERE r.op != 'read' AND (r.path LIKE ? OR r.command LIKE ?)
 		))`)
 		args = append(args, like, like, like, like, like, like)
 	}
+	return strings.Join(where, " AND "), args
+}
+
+func (s *Store) queryFilteredSampleRows(ctx context.Context, f SampleFilter) ([]SampleView, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	where, args := f.where()
 
 	// Walking idx_samples_first_seen lets SQLite stop after one page. Reference
 	// counts are left to loadSampleSources, which needs them only for that page.
@@ -84,9 +113,9 @@ func (s *Store) queryFilteredSampleRows(ctx context.Context, outcomeFilter, quer
 		       sm.llm_desc, sm.llm_status, sm.llm_attempts, 0,
 		       sm.report_json, sm.report_fetched_at
 		FROM samples sm
-		WHERE ` + strings.Join(where, " AND ") + `
+		WHERE ` + where + `
 		ORDER BY sm.first_seen DESC, sm.sha256 LIMIT ? OFFSET ?`
-	args = append(args, limit, offset)
+	args = append(args, limit, max(f.Offset, 0))
 
 	rows, err := s.rdb.QueryContext(ctx, listSQL, args...)
 	if err != nil {
@@ -133,20 +162,20 @@ func (s *Store) SaveSampleReport(ctx context.Context, sha256Hex string, report *
 	if sha == "" {
 		return nil
 	}
-	raw := ""
+	raw, shape := "", ""
 	if report != nil {
 		b, err := json.Marshal(report)
 		if err != nil {
 			return fmt.Errorf("marshal sample report %s: %w", sha, err)
 		}
-		raw = string(b)
+		raw, shape = string(b), atomdrift.MoleculeShape(report.Molecule)
 	}
 	if fetchedAt.IsZero() {
 		fetchedAt = time.Now().UTC()
 	}
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE samples SET report_json = ?, report_fetched_at = ?
-		WHERE sha256 = ?`, raw, fetchedAt.UTC().Unix(), sha)
+		UPDATE samples SET report_json = ?, report_fetched_at = ?, shape = ?
+		WHERE sha256 = ?`, raw, fetchedAt.UTC().Unix(), shape, sha)
 	if err != nil {
 		return fmt.Errorf("save sample report %s: %w", sha, err)
 	}

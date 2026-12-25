@@ -1,19 +1,25 @@
 {{define "content"}}
+{{with .Cluster}}
 <section class="man">
-  <h1>NAME</h1>
-  <p class="lede"><b>files</b> — dropped by bots.</p>
+  <h2>NAME</h2>
+  <div>
+    <h1 class="hash">{{.Shape}}</h1>
+    <p class="muted">{{template "outcomes" .Outcomes}} {{.Files}} file{{if ne .Files 1}}s{{end}} · {{template "sizes" .}} · first {{localTime .Oldest "datetime-short-tz"}} · last {{localTime .Newest "datetime-short-tz"}} · <a href="https://sha256.is/firehose?m={{.Shape}}" rel="noopener noreferrer">sha256.is</a></p>
+  </div>
 </section>
 
 <section class="man">
-  <h2>SYNOPSIS</h2>
-  <form method="get" action="/files" class="synopsis">
-    <b>files</b> [
-    <a href="/files{{if .Query}}?q={{qesc .Query}}{{end}}" {{if eq .Verdict ""}}aria-current="true"{{end}}>all</a>
-    {{range $v := .Verdicts}}<a href="/files?verdict={{$v}}{{if $.Query}}&amp;q={{qesc $.Query}}{{end}}" {{if eq $.Verdict $v}}aria-current="true"{{end}}>{{$v}}</a> {{end}}]
-    {{if .Verdict}}<input type="hidden" name="verdict" value="{{.Verdict}}">{{end}}
-    <input type="search" name="q" value="{{.Query}}" placeholder="hash, type or path" aria-label="Filter files">
-  </form>
+  <h2>MALECULE</h2>
+  <p class="facts">{{range $.Parts}}<span><b>{{.Name}}</b>{{if .Members}} {{join .Members ", "}}{{end}}</span>{{end}}</p>
 </section>
+{{else}}
+<section class="man">
+  <h1>NAME</h1>
+  <p class="lede"><b>files</b> — dropped by bots{{if eq .Query.Shape "none"}}, without a malecule yet{{end}}.</p>
+</section>
+{{end}}
+
+{{template "files-synopsis" .}}
 
 {{if .Samples}}
 <ol class="files">

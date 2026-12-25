@@ -84,7 +84,7 @@ func TestListSamplesSkipsTinyFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ingest: %v", err)
 	}
-	got, err := st.ListSamplesFiltered(ctx, "", "", 10, 0)
+	got, err := st.ListSamplesFiltered(ctx, SampleFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListSamplesFiltered: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestFilesIgnoreReadEventsAndDedupeDrops(t *testing.T) {
 		t.Fatalf("ingest: %v", err)
 	}
 
-	listed, err := st.ListSamplesFiltered(ctx, "", "", 10, 0)
+	listed, err := st.ListSamplesFiltered(ctx, SampleFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("ListSamplesFiltered: %v", err)
 	}

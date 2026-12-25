@@ -29,7 +29,7 @@
   <p class="facts">
     {{if .HasML}}<span>ML score <b>{{pctFmt .MLProb}}</b>{{if .MLVersion}} <span class="muted">({{cleanLine .MLVersion}})</span>{{end}}</span>{{end}}
     {{if gt .Risk 0}}<span>risk <b>{{.Risk}}</b></span>{{end}}
-    {{if .Molecule}}<span>malecule <a href="https://sha256.is/firehose?m={{qesc .Molecule}}" rel="noopener noreferrer"><code>{{cleanLine .Molecule}}</code></a></span>{{end}}
+    {{if .Molecule}}<span>malecule <a href="/files?shape={{shape .Molecule}}"><code>{{cleanLine .Molecule}}</code></a> <span class="muted">(<a href="https://sha256.is/firehose?m={{.Molecule}}" rel="noopener noreferrer">sha256.is</a>)</span></span>{{end}}
     {{if .AnalyzedAt}}<span class="muted">analyzed {{cleanLine .AnalyzedAt}}</span>{{end}}
   </p>
 </section>
