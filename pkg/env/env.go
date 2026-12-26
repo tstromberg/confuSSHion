@@ -136,6 +136,34 @@ type ExecRequest struct {
 	Cmd      string
 }
 
+// ContainerConfig describes a simulated container's execution environment.
+type ContainerConfig struct {
+	Image, Hostname, WorkDir string
+	Argv                     []string
+	Mounts                   []ContainerMount
+	HostPID, HostNetwork     bool
+}
+
+// ContainerMount maps a path in the persona's VFS into the container's VFS.
+type ContainerMount struct {
+	Source, Target string
+	ReadOnly       bool
+}
+
+// ContainerView gives a container its own simulated filesystem and userland.
+type ContainerView struct {
+	FS       *vfs.FS
+	Commands map[string]shell.Command
+	Env      map[string]string
+	PID      int // zero uses the persona's PID allocator
+}
+
+// ContainerProvider builds the execution view for supported container images.
+// A nil view uses the persona's normal command runner.
+type ContainerProvider interface {
+	ContainerView(host *vfs.FS, cfg *ContainerConfig) *ContainerView
+}
+
 // Fallback runs a program that a ShellRunner knows the system has but does not
 // implement itself, so the host can improvise its output (holodeck asks its
 // LLM). path is where the program lives, as the session's file system names

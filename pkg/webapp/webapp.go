@@ -106,6 +106,7 @@ type ProtocolNamer interface {
 
 type (
 	resultRunnerKey       struct{}
+	containerRunnerKey    struct{}
 	submissionRecorderKey struct{}
 	observedRunnerKey     struct{}
 	artifactRecorderKey   struct{}
@@ -282,6 +283,19 @@ func RunResult(r *http.Request, fallback Runner, method, user, cmd string) Resul
 	}
 	stdout, stderr := fallback(method, user, cmd)
 	return Result{Stdout: stdout, Stderr: stderr}
+}
+
+// WithContainerRunner lets the listener run commands in a simulated container view.
+func WithContainerRunner(r *http.Request, run func(string, string, string, *env.ContainerConfig) Result) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), containerRunnerKey{}, run))
+}
+
+// RunContainer uses the container view when the listener supports it.
+func RunContainer(r *http.Request, fallback Runner, method, user, cmd string, cfg *env.ContainerConfig) Result {
+	if run, ok := r.Context().Value(containerRunnerKey{}).(func(string, string, string, *env.ContainerConfig) Result); ok {
+		return run(method, user, cmd, cfg)
+	}
+	return RunResult(r, fallback, method, user, cmd)
 }
 
 // WithSubmissionRecorder lets handlers record a staged command without

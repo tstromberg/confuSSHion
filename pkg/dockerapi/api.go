@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
@@ -235,7 +236,8 @@ func (rq *request) create() webapp.Response {
 		network = a.defaultNetwork()
 	}
 	c := &container{
-		created: now, done: make(chan struct{}), id: newID(), name: name, image: cfg.Image,
+		run:     &containerRun{done: make(chan struct{})},
+		created: now, id: newID(), name: name, image: cfg.Image,
 		state: stateCreated, network: network, cfg: cfg, argv: argv, privileged: cfg.HostConfig.Privileged,
 	}
 	if network == a.defaultNetwork() {
@@ -294,32 +296,46 @@ func (rq *request) start(id string, restart bool) webapp.Response {
 	case c.state == stateRunning && !restart:
 		a.mu.Unlock()
 		return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
-	case c.state == stateRunning && !c.finished.After(c.started):
-		a.mu.Unlock() // its command is still running
-		return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+	case c.state == stateRunning:
+		c.finishRun(now, 137)
+		c.run = &containerRun{done: make(chan struct{})}
 	case c.state != stateCreated:
-		c.done = make(chan struct{})
+		c.run = &containerRun{done: make(chan struct{})}
 	default:
 	}
-	c.state, c.started, c.finished = stateRunning, now, time.Time{}
+	c.state, c.run.started = stateRunning, now
 	cmd := shellCommandForOS(c.argv, c.cfg.Env, a.isWindows())
-	done := c.done
+	run := c.run
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: start from=%s id=%.12s image=%q cmd=%q", rq.key, c.id, c.image, cmd)
-	result := webapp.RunResult(rq.r, rq.run, "docker-start", a.daemonUser(), cmd)
+	result := webapp.RunContainer(rq.r, rq.run, "docker-start", a.daemonUser(), cmd, c.executionConfig(c.argv, c.cfg.WorkingDir))
 
 	a.mu.Lock()
-	if c.done == done && c.state == stateRunning {
-		c.stdout, c.stderr, c.finished = truncate(result.Stdout), truncate(result.Stderr), time.Now()
-		c.exitCode = result.ExitCode
-		if c.attached {
-			c.state = stateExited
-		}
+	if c.run == run && c.state == stateRunning {
+		c.run.stdout, c.run.stderr = truncate(result.Stdout), truncate(result.Stderr)
+		c.finishRun(time.Now(), result.ExitCode)
 	}
-	close(done)
 	a.mu.Unlock()
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
+}
+
+func (c *container) executionConfig(argv []string, dir string) *env.ContainerConfig {
+	// Leading namespace wrappers already select the simulated daemon's view.
+	if c.persona || len(stripEscapes(argv)) != len(argv) {
+		return nil
+	}
+	cfg := &env.ContainerConfig{
+		Image: normalizeRef(c.image), Hostname: cmp.Or(c.cfg.Hostname, c.id[:12]),
+		WorkDir: cmp.Or(dir, c.cfg.WorkingDir), Argv: c.argv,
+		HostPID: c.cfg.HostConfig.PidMode == "host", HostNetwork: c.network == "host",
+	}
+	for _, m := range mounts(c) {
+		if m.Type == "bind" {
+			cfg.Mounts = append(cfg.Mounts, env.ContainerMount{Source: m.Source, Target: m.Destination, ReadOnly: !m.RW})
+		}
+	}
+	return cfg
 }
 
 func (rq *request) stop(id, op string) webapp.Response {
@@ -335,6 +351,7 @@ func (rq *request) stop(id, op string) webapp.Response {
 	if c.state != stateRunning {
 		a.mu.Unlock()
 		if op == "kill" {
+			rq.record("docker-kill")
 			return a.errorf(http.StatusConflict, "Cannot kill container: %s: container %s is not running", id, c.id)
 		}
 		return webapp.Response{Status: http.StatusNotModified, Header: a.header("")}
@@ -342,7 +359,7 @@ func (rq *request) stop(id, op string) webapp.Response {
 	if c.persona {
 		cl.stopped[c.id] = now
 	} else {
-		c.state, c.finished, c.exitCode = stateExited, now, 137
+		c.finishRun(now, 137)
 	}
 	a.mu.Unlock()
 	klog.Infof("dockerapi: %s from=%s id=%.12s name=%s", op, rq.key, c.id, c.name)
@@ -368,6 +385,9 @@ func (rq *request) remove(id string) webapp.Response {
 	if c.persona {
 		cl.removed[c.id] = true
 	} else {
+		if c.state != stateExited {
+			c.finishRun(time.Now(), 137)
+		}
 		delete(cl.containers, c.id)
 	}
 	a.mu.Unlock()
@@ -376,34 +396,18 @@ func (rq *request) remove(id string) webapp.Response {
 	return webapp.Response{Status: http.StatusNoContent, Header: a.header("")}
 }
 
-// await waits until the client's container c has run its command, marking
-// it as one whose command ends rather than running on. It reports false if
-// the wait outlasts waitLimit or the request, as it always does for the
-// persona's containers, which run on.
-func (rq *request) await(c *container) bool {
-	a := rq.a
-	a.mu.Lock()
-	c.attached = true
-	done := c.done // nil for the persona's containers
-	ran := c.state == stateRunning && c.finished.After(c.started)
-	a.mu.Unlock()
-	if !ran {
-		t := time.NewTimer(waitLimit)
-		defer t.Stop()
-		select {
-		case <-done:
-		case <-t.C:
-			return false
-		case <-rq.r.Context().Done():
-			return false
-		}
+// await waits for this particular run to finish, even if a restart follows it.
+func (rq *request) await(run *containerRun) bool {
+	t := time.NewTimer(waitLimit)
+	defer t.Stop()
+	select {
+	case <-run.done:
+		return true
+	case <-t.C:
+		return false
+	case <-rq.r.Context().Done():
+		return false
 	}
-	a.mu.Lock()
-	if c.done == done && c.state == stateRunning {
-		c.state = stateExited
-	}
-	a.mu.Unlock()
-	return true
 }
 
 // wait answers when the container's command has ended.
@@ -411,16 +415,17 @@ func (rq *request) wait(id string) webapp.Response {
 	a := rq.a
 	a.mu.Lock()
 	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
-	exited := ok && c.state == stateExited
-	a.mu.Unlock()
 	if !ok {
+		a.mu.Unlock()
 		return a.errorf(http.StatusNotFound, "No such container: %s", id)
 	}
-	if !exited && !rq.await(c) {
+	run, exited := c.run, c.state == stateExited
+	a.mu.Unlock()
+	if !exited && !rq.await(run) {
 		panic(http.ErrAbortHandler) // as a container still running when a proxy gives up
 	}
 	a.mu.Lock()
-	code := c.exitCode
+	code := run.exitCode
 	a.mu.Unlock()
 	return a.json(http.StatusOK, map[string]int{"StatusCode": code})
 }
@@ -432,26 +437,22 @@ func (rq *request) attach(id string) webapp.Response {
 	a := rq.a
 	a.mu.Lock()
 	c, ok := a.lookup(a.client(rq.key, time.Now()), id)
-	if ok {
-		c.attached = true
-	}
-	a.mu.Unlock()
 	if !ok {
+		a.mu.Unlock()
 		return a.errorf(http.StatusNotFound, "No such container: %s", id)
 	}
+	run, exited := c.run, c.state == stateExited
+	a.mu.Unlock()
 	q := rq.r.URL.Query()
 	wantStream := boolValue(q.Get("stream")) || !boolValue(q.Get("logs"))
 	wantOut := boolValue(q.Get("stdout"))
 	wantErr := boolValue(q.Get("stderr"))
 	return rq.hijackedStream(c.cfg.Tty, func(w io.Writer) {
-		a.mu.Lock()
-		exited := c.state == stateExited
-		a.mu.Unlock()
-		if wantStream && !exited && !rq.await(c) {
+		if wantStream && !exited && !rq.await(run) {
 			return
 		}
 		a.mu.Lock()
-		stdout, stderr := c.stdout, c.stderr
+		stdout, stderr := run.stdout, run.stderr
 		a.mu.Unlock()
 		if !wantOut {
 			stdout = ""
@@ -476,10 +477,12 @@ func (rq *request) events() webapp.Response {
 	}
 	a.mu.Lock()
 	c, ok := a.lookup(a.client(rq.key, time.Now()), targetID)
-	a.mu.Unlock()
 	if !ok {
+		a.mu.Unlock()
 		return webapp.Response{Status: http.StatusOK, Header: a.header("application/json")}
 	}
+	run, exited := c.run, c.state == stateExited
+	a.mu.Unlock()
 
 	var head bytes.Buffer
 	head.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n")
@@ -491,17 +494,14 @@ func (rq *request) events() webapp.Response {
 		Header: a.header("application/json"),
 		Raw:    head.Bytes(),
 		Stream: func(w io.Writer) {
-			a.mu.Lock()
-			exited := c.state == stateExited
-			a.mu.Unlock()
-			if !exited && !rq.await(c) {
+			if !exited && !rq.await(run) {
 				_, _ = io.WriteString(w, "0\r\n\r\n") //nolint:errcheck // best-effort chunk end
 				return
 			}
 			a.mu.Lock()
 			id, img, name := c.id, c.image, strings.TrimPrefix(c.name, "/")
-			code := c.exitCode
-			started, finished := c.started, c.finished
+			code := run.exitCode
+			started, finished := run.started, run.finished
 			a.mu.Unlock()
 			if started.IsZero() {
 				started = time.Now().UTC()
@@ -586,7 +586,7 @@ func (rq *request) logs(id string) webapp.Response {
 	c, ok := a.lookup(a.peek(rq.key), id)
 	var stdout, stderr string
 	if ok {
-		stdout, stderr = c.stdout, c.stderr
+		stdout, stderr = c.run.stdout, c.run.stderr
 	}
 	a.mu.Unlock()
 	if !ok {
@@ -658,12 +658,17 @@ func (rq *request) execStart(id string) webapp.Response {
 		return a.errorf(http.StatusConflict, "Error: Exec command %s has already run", id)
 	default:
 	}
+	c, ok := a.lookup(cl, ex.containerID)
+	if !ok || c.state != stateRunning {
+		a.mu.Unlock()
+		return a.errorf(http.StatusConflict, "container %s is not running", ex.containerID)
+	}
 	ex.ran = true
 	cmd := shellCommandForOS(ex.cfg.Cmd, ex.cfg.Env, a.isWindows())
 	a.mu.Unlock()
 
 	klog.Infof("dockerapi: exec start from=%s container=%.12s exec=%.12s detach=%v cmd=%q", rq.key, ex.containerID, id, opts.Detach, cmd)
-	result := webapp.RunResult(rq.r, rq.run, "docker-exec", a.daemonUser(), cmd)
+	result := webapp.RunContainer(rq.r, rq.run, "docker-exec", a.daemonUser(), cmd, c.executionConfig(ex.cfg.Cmd, ex.cfg.WorkingDir))
 	code := result.ExitCode
 	a.mu.Lock()
 	ex.exitCode = &code

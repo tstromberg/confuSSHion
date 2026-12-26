@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -520,6 +521,14 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 			"board_vendor": "Amazon EC2",
 		},
 	})
+	info := containerFile(now, mountInfo(mounts()), 0o444)
+	for _, pid := range []int{1, containerdPID, dockerdPID, dockerShimPID, dockerAppPID, sshdMonitorPID, sshdSessionPID} {
+		proc := "/proc/" + strconv.Itoa(pid)
+		nodes[proc+"/root"] = containerLink(now, "/", "/")
+		nodes[proc+"/mountinfo"] = info
+	}
+	nodes["/proc/self/root"] = nodes["/proc/1/root"]
+	nodes["/proc/self/mountinfo"] = info
 }
 
 func cpuinfo() string {

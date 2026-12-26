@@ -167,7 +167,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			publish(transcript)
 		}
 	}()
-	record := func(method, user, cmd, submitted string, observed bool) webapp.Result {
+	recordExecution := func(method, user, cmd, submitted string, observed bool, container *env.ContainerConfig) webapp.Result {
 		klog.Infof("webtrap %s %s from=%s port=%d path=%s user=%q cmd=%q", scheme, method, r.RemoteAddr, s.Port, r.URL.Path, user, cmd)
 		if strings.TrimSpace(cmd) == "" && !recordWithoutCmd(method) {
 			return webapp.Result{}
@@ -181,6 +181,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		req := buildExecRequest(r, preview, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
 		req.Account = s.exploitSurface().account(user)
+		req.Container = container
 		req.RXBytes = int64(len(body))
 		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
 			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)
@@ -217,6 +218,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return webapp.Result{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode, SID: res.SID}
 	}
+	record := func(method, user, cmd, submitted string, observed bool) webapp.Result {
+		return recordExecution(method, user, cmd, submitted, observed, nil)
+	}
 	runResult := func(method, user, cmd string) webapp.Result {
 		return record(method, user, cmd, "", false)
 	}
@@ -226,6 +230,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp webapp.Response
 	r = webapp.WithResultRunner(r, runResult)
+	r = webapp.WithContainerRunner(r, func(method, user, cmd string, container *env.ContainerConfig) webapp.Result {
+		return recordExecution(method, user, cmd, "", false, container)
+	})
 	r = webapp.WithObservedRunner(r, func(method, user, cmd, evidence string) webapp.Result {
 		return record(method, user, cmd, evidence, true)
 	})

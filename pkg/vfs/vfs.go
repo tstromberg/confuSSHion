@@ -56,6 +56,7 @@ type Node struct {
 	Owner    string
 	Group    string
 	Target   string // where a symbolic link points
+	LinkPath string // internal resolution path for a procfs magic link, when different from Target
 	Origin   string // original base-image path if moved or copied from a native binary
 	Data     []byte // content, once written
 	Size     int64
@@ -71,6 +72,7 @@ type Base struct {
 	kids     map[string][]string // directory to sorted child names
 	aliases  map[string]string   // virtual directory prefixes, such as /@unixroot
 	writable []string            // mount points of read-write filesystems beneath a read-only root
+	mounts   map[string]bool     // mount points and whether they are read-only
 	fold     bool                // whether names match regardless of case
 	readOnly bool                // the root filesystem is mounted read-only
 	dirSize  int64               // size of a new directory; 0 means 512
@@ -114,6 +116,13 @@ func (b *Base) CaseInsensitive(aliases map[string]string) *Base {
 func (b *Base) ReadOnly(writable ...string) *Base {
 	c := *b
 	c.readOnly, c.writable = true, slices.Clone(writable)
+	return &c
+}
+
+// WithMountPermissions applies read-only flags to a view's mount points.
+func (b *Base) WithMountPermissions(readOnly map[string]bool) *Base {
+	c := *b
+	c.mounts = maps.Clone(readOnly)
 	return &c
 }
 
@@ -196,6 +205,7 @@ func (b *Base) WithNodes(extra map[string]*Node) (*Base, error) {
 	}
 	nb.fold, nb.aliases = b.fold, b.aliases
 	nb.readOnly, nb.writable = b.readOnly, b.writable
+	nb.mounts = b.mounts
 	nb.dirSize = b.dirSize
 	return nb, nil
 }
@@ -415,7 +425,20 @@ type FS struct {
 // readOnly reports whether the resolved path rp is on a read-only
 // filesystem, which refuses changes with EROFS.
 func (f *FS) readOnly(rp string) bool {
-	if f.System || f.Base == nil || !f.Base.readOnly {
+	if f.System || f.Base == nil {
+		return false
+	}
+	var length int
+	var readOnly bool
+	for mount, ro := range f.Base.mounts {
+		if len(mount) > length && (rp == mount || strings.HasPrefix(rp, mount+"/")) {
+			length, readOnly = len(mount), ro
+		}
+	}
+	if length > 0 {
+		return readOnly
+	}
+	if !f.Base.readOnly {
 		return false
 	}
 	for _, m := range f.Base.writable {
@@ -1008,8 +1031,9 @@ restart:
 			case child == nil:
 				return "", nil, ErrNotExist
 			case child.Mode&fs.ModeSymlink != 0 && (follow || !last):
-				p = path.Join(child.Target, path.Join(names[i+1:]...))
-				if !path.IsAbs(child.Target) {
+				target := cmp.Or(child.LinkPath, child.Target)
+				p = path.Join(target, path.Join(names[i+1:]...))
+				if !path.IsAbs(target) {
 					p = path.Join(cur, p)
 				}
 				continue restart

@@ -65,6 +65,7 @@ type ExecRequest struct {
 	Stdin              []byte
 	SubmittedCommand   string    // evidence only, never passed to the shell
 	Account            *env.User // how the application running Cmd created User, for a persona without it
+	Container          *env.ContainerConfig
 	HTTPHeaders        []HTTPHeader
 	HTTPArtifacts      []HTTPArtifact
 	RXBytes            int64
@@ -294,7 +295,9 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 		}
 	}
 	httpSession := strings.HasPrefix(req.AuthMethod, "http/") || strings.HasPrefix(req.AuthMethod, "https/")
-	cmdRes, transfers, fsys, attemptedTCP := h.runCmd(ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession)
+	cmdRes, transfers, fsys, attemptedTCP := h.runCmd(
+		ctx, curEnv, curBase, sess, remoteIP, user, req.AuthMethod, req.Cmd, req.Dir, req.Stdin, httpSession, req.Container,
+	)
 	res.Stdout, res.Stderr, res.ExitCode = cmdRes.Stdout, cmdRes.Stderr, cmdRes.ExitCode
 	h.recordEvent(ctx, sess, "cmd", req.Cmd, res.Stdout+res.Stderr, res.ExitCode)
 	h.flushTransfers(ctx, sess, transfers)
@@ -313,6 +316,7 @@ func (h *Holodeck) runCmd(
 	remoteIP, user, authMethod, cmd, dir string,
 	stdin []byte,
 	bindSampleHooks bool,
+	container *env.ContainerConfig,
 ) (ExecResult, []vfs.Transfer, *vfs.FS, map[string]bool) {
 	var res ExecResult
 	res.SID = sess.SID
@@ -337,6 +341,19 @@ func (h *Holodeck) runCmd(
 		Over:  overlay,
 		User:  usr.Name,
 		Group: usr.Group,
+	}
+	var view *env.ContainerView
+	if provider, ok := curEnv.(env.ContainerProvider); ok && container != nil {
+		view = provider.ContainerView(fsys, container)
+	}
+	if view != nil {
+		fsys = view.FS
+		overlay = fsys.Over
+		home = view.Env["HOME"]
+		dir = container.WorkDir
+		if dir == "" {
+			dir = "/"
+		}
 	}
 	transfers := newTransferCollector(fsys)
 	if entryApp := webapp.EntryApp(authMethod); entryApp != "" {
@@ -376,6 +393,14 @@ func (h *Holodeck) runCmd(
 		var llmCalls atomic.Int32
 		var unsupportedCount atomic.Int32
 		initEnv := curEnv.InitialEnv(usr.Name)
+		cmds := curEnv.Commands()
+		var pid int
+		if view != nil {
+			initEnv, cmds, pid = view.Env, view.Commands, view.PID
+		}
+		if pid == 0 {
+			pid = nextSessionPID(curEnv, fsys, sess.SID)
+		}
 		if dir == "" {
 			dir = home
 		} else if n, err := fsys.Stat(dir); err != nil || !n.Mode.IsDir() {
@@ -387,11 +412,11 @@ func (h *Holodeck) runCmd(
 		if dir != "" {
 			initEnv["PWD"] = dir
 		}
-		sh := shell.New(fsys, nextSessionPID(curEnv, fsys, sess.SID), dir, initEnv)
+		sh := shell.New(fsys, pid, dir, initEnv)
 		sh.Stdin = bytes.NewReader(stdin)
 		sh.Stdout = outBuf
 		sh.Stderr = errBuf
-		sh.Cmds = curEnv.Commands()
+		sh.Cmds = cmds
 		setBash(curEnv, sh, initEnv["SHELL"])
 		sh.OnUnsupported = func(kind, detail string) {
 			if h.store == nil || unsupportedCount.Add(1) > 64 {
@@ -547,7 +572,9 @@ func (ss *ServiceSession) RunCommand(ctx context.Context, cmd string, stdin []by
 	if ss == nil {
 		return ExecResult{ExitCode: 1}
 	}
-	res, transfers, fsys, attemptedTCP := ss.h.runCmd(ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true)
+	res, transfers, fsys, attemptedTCP := ss.h.runCmd(
+		ctx, ss.curEnv, ss.curBase, ss.sess, ss.remoteIP, ss.user, ss.authMethod, cmd, "", stdin, true, nil,
+	)
 	ss.h.flushTransfers(ctx, ss.sess, transfers)
 	ss.h.harvestInputTCP(ctx, ss.sess, fsys, cmd, urlHarvestExecWait, attemptedTCP)
 	ss.h.harvestInputURLs(ctx, ss.sess, cmd, cmd, 0)

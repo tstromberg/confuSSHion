@@ -42,25 +42,32 @@ type client struct {
 
 // container is one container, the persona's or a client's.
 type container struct {
+	run        *containerRun
 	created    time.Time
-	started    time.Time
-	finished   time.Time
-	done       chan struct{} // closed once its command has run
 	id         string
 	name       string
 	image      string
 	ip         string
 	state      string
-	stdout     string
-	stderr     string
 	network    string
 	argv       []string
 	ports      []PortMap
 	cfg        createConfig
-	exitCode   int
 	persona    bool
-	attached   bool // a client attached or waited, so the command ends instead of running on
 	privileged bool
+}
+
+// A run retains its result for requests already waiting when a restart occurs.
+type containerRun struct {
+	started, finished time.Time
+	done              chan struct{}
+	stdout, stderr    string
+	exitCode          int
+}
+
+func (c *container) finishRun(now time.Time, code int) {
+	c.state, c.run.finished, c.run.exitCode = stateExited, now, code
+	close(c.run.done)
 }
 
 // execInst is an exec instance in a container.
@@ -166,11 +173,12 @@ func truncate(s string) string { return s[:min(len(s), maxOutput)] }
 func (a *App) personaContainer(cl *client, c *Container) *container {
 	id := a.containerID(c.Name)
 	ct := &container{
-		created: c.Created, started: c.Started, id: id, name: c.Name, image: c.Image, ip: c.IP,
+		run:     &containerRun{started: c.Started},
+		created: c.Created, id: id, name: c.Name, image: c.Image, ip: c.IP,
 		state: stateRunning, network: a.defaultNetwork(), argv: c.Cmd, ports: c.Ports, persona: true,
 	}
 	if at, ok := cl.stopped[id]; ok {
-		ct.state, ct.finished, ct.exitCode, ct.ip, ct.ports = stateExited, at, 137, "", nil
+		ct.state, ct.run.finished, ct.run.exitCode, ct.ip, ct.ports = stateExited, at, 137, "", nil
 	}
 	return ct
 }

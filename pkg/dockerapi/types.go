@@ -1,8 +1,10 @@
 package dockerapi
 
 import (
+	"cmp"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,11 +111,12 @@ func mounts(c *container) []mountPoint {
 			mode = parts[2]
 		}
 		out = append(out, mountPoint{
-			Type: "bind", Source: parts[0], Destination: parts[1], Mode: mode, RW: !strings.Contains(mode, "ro"), Propagation: "rprivate",
+			Type: "bind", Source: parts[0], Destination: parts[1], Mode: mode,
+			RW: !slices.Contains(strings.Split(mode, ","), "ro"), Propagation: "rprivate",
 		})
 	}
 	for _, m := range c.cfg.HostConfig.Mounts {
-		out = append(out, mountPoint{Type: m.Type, Source: m.Source, Destination: m.Target, RW: true, Propagation: "rprivate"})
+		out = append(out, mountPoint{Type: m.Type, Source: m.Source, Destination: m.Target, RW: !m.ReadOnly, Propagation: "rprivate"})
 	}
 	return out
 }
@@ -140,9 +143,9 @@ func (a *App) endpoints(c *container) map[string]endpoint {
 func status(c *container, now time.Time) string {
 	switch c.state {
 	case stateRunning:
-		return "Up " + humanDuration(now.Sub(c.started))
+		return "Up " + humanDuration(now.Sub(c.run.started))
 	case stateExited:
-		return "Exited (" + strconv.Itoa(c.exitCode) + ") " + humanDuration(now.Sub(c.finished)) + " ago"
+		return "Exited (" + strconv.Itoa(c.run.exitCode) + ") " + humanDuration(now.Sub(c.run.finished)) + " ago"
 	default:
 		return "Created"
 	}
@@ -175,11 +178,11 @@ func (a *App) inspectJSON(c *container) map[string]any {
 	}
 	finished := "0001-01-01T00:00:00Z"
 	if c.state == stateExited {
-		finished = c.finished.UTC().Format(time.RFC3339Nano)
+		finished = c.run.finished.UTC().Format(time.RFC3339Nano)
 	}
 	started := "0001-01-01T00:00:00Z"
-	if !c.started.IsZero() {
-		started = c.started.UTC().Format(time.RFC3339Nano)
+	if !c.run.started.IsZero() {
+		started = c.run.started.UTC().Format(time.RFC3339Nano)
 	}
 	sep := "/"
 	if a.isWindows() {
@@ -194,7 +197,7 @@ func (a *App) inspectJSON(c *container) map[string]any {
 		"Id": c.id, "Created": c.created.UTC().Format(time.RFC3339Nano), "Path": path, "Args": args,
 		"State": map[string]any{
 			"Status": c.state, "Running": c.state == stateRunning, "Paused": false, "Restarting": false, "OOMKilled": false,
-			"Dead": false, "Pid": pid, "ExitCode": c.exitCode, "Error": "", "StartedAt": started, "FinishedAt": finished,
+			"Dead": false, "Pid": pid, "ExitCode": c.run.exitCode, "Error": "", "StartedAt": started, "FinishedAt": finished,
 		},
 		"Image": a.imageID(normalizeRef(c.image)), "ResolvConfPath": dir + sep + "resolv.conf", "HostnamePath": dir + sep + "hostname",
 		"HostsPath": dir + sep + "hosts", "LogPath": dir + sep + c.id + "-json.log", "Name": "/" + c.name, "RestartCount": 0,
@@ -207,7 +210,8 @@ func (a *App) inspectJSON(c *container) map[string]any {
 		},
 		"Mounts": mounts(c),
 		"Config": map[string]any{
-			"Hostname": c.id[:12], "Domainname": "", "User": c.cfg.User, "AttachStdin": false, "AttachStdout": false, "AttachStderr": false,
+			"Hostname": cmp.Or(c.cfg.Hostname, c.id[:12]), "Domainname": "", "User": c.cfg.User,
+			"AttachStdin": false, "AttachStdout": false, "AttachStderr": false,
 			"Tty": c.cfg.Tty, "OpenStdin": false, "StdinOnce": false, "Env": c.cfg.Env, "Cmd": c.argv, "Image": c.image,
 			"Volumes": nil, "WorkingDir": c.cfg.WorkingDir, "Entrypoint": nil, "OnBuild": nil, "Labels": map[string]string{},
 		},

@@ -25,6 +25,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/env/netlinkgpon"
 	"github.com/tstromberg/confuSSHion/pkg/env/ubuntuamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/windows11"
+	"github.com/tstromberg/confuSSHion/pkg/env/wolfi"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	"github.com/tstromberg/confuSSHion/pkg/leak"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
@@ -978,6 +979,84 @@ func TestDockerExecPreservesShellArguments(t *testing.T) {
 	started := send(http.MethodPost, "/exec/"+exec.ID+"/start", `{"Detach":false,"Tty":false}`)
 	if !strings.Contains(started.Body.String(), "marker:hello\n") {
 		t.Fatalf("exec stream = %q, want positional argument output", started.Body.String())
+	}
+}
+
+func TestDockerWolfiContainerViews(t *testing.T) {
+	persona, err := wolfi.New(nil, wolfi.Config{Hostname: "build-runner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deck := holodeck.New(holodeck.Config{Env: persona})
+	srv := &Server{Runner: deck, Port: 2375}
+	const client = "192.0.2.10:40000"
+	if err := deck.WriteOverlayFile(t.Context(), client, "root", "/tmp/fixture.txt", []byte("daemon marker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, target string, body []byte, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, target, bytes.NewReader(body))
+		req.RemoteAddr = client
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, target, rec.Code, status, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	for _, tc := range []struct {
+		name, image, pidMode, network, mountMode string
+		want, absent                             []string
+		exitCode                                 int
+	}{
+		{
+			name: "isolated Wolfi with host networking", image: "cgr.dev/chainguard/wolfi-base:latest", network: "host", mountMode: "rw",
+			want:   []string{"container-probe\nID=wolfi", "daemon marker", "\nlocal marker\n", "\npid1: ID=wolfi\n", ":2375"},
+			absent: []string{"sshd", "dockerd"},
+		},
+		{
+			name: "isolated Alpine", image: "alpine:latest", mountMode: "ro", exitCode: 7,
+			want:   []string{"container-probe\nID=alpine", "daemon marker", "Read-only file system", "\npid1: ID=alpine\n"},
+			absent: []string{"\nlocal marker\n", "sshd", "dockerd", ":2375"},
+		},
+		{
+			name: "Alpine sharing host PIDs", image: "alpine:latest", pidMode: "host", network: "host", mountMode: "rw",
+			want: []string{"container-probe\nID=alpine", "daemon marker", "\nlocal marker\n", "sshd", "dockerd", "\npid1: ID=wolfi\n", " - proc proc ", ":2375"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := "hostname; grep '^ID=' /etc/os-release; cat /mnt/daemon/tmp/fixture.txt; " +
+				"echo local marker > /mnt/daemon/tmp/local.txt; cat /mnt/daemon/tmp/local.txt 2>/dev/null; " +
+				"ps; printf 'pid1: '; grep '^ID=' /proc/1/root/etc/os-release; cat /proc/1/mountinfo; netstat -ltn; exit " + fmt.Sprint(tc.exitCode)
+			body, err := json.Marshal(map[string]any{
+				"Image": tc.image, "Hostname": "container-probe", "Cmd": []string{"/bin/sh", "-c", cmd},
+				"HostConfig": map[string]any{"Binds": []string{"/:/mnt/daemon:" + tc.mountMode}, "PidMode": tc.pidMode, "NetworkMode": tc.network},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var created struct{ ID string }
+			if err := json.Unmarshal(send(http.MethodPost, "/containers/create", body, http.StatusCreated), &created); err != nil || created.ID == "" {
+				t.Fatalf("decode create: id=%q, err=%v", created.ID, err)
+			}
+			target := "/containers/" + created.ID
+			send(http.MethodPost, target+"/start", nil, http.StatusNoContent)
+			logs := string(send(http.MethodGet, target+"/logs?stdout=1&stderr=1", nil, http.StatusOK))
+			for _, want := range tc.want {
+				if !strings.Contains(logs, want) {
+					t.Errorf("missing %q in container logs: %q", want, logs)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(logs, absent) {
+					t.Errorf("unexpected %q in container logs: %q", absent, logs)
+				}
+			}
+			if body := send(http.MethodPost, target+"/wait", nil, http.StatusOK); string(body) != fmt.Sprintf("{\"StatusCode\":%d}\n", tc.exitCode) {
+				t.Errorf("wait response = %s", body)
+			}
+			send(http.MethodPost, target+"/kill", nil, http.StatusConflict)
+		})
 	}
 }
 

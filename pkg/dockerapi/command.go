@@ -32,6 +32,7 @@ func (s *strslice) UnmarshalJSON(b []byte) error {
 // createConfig is the part of a container create request that matters here.
 type createConfig struct {
 	Image      string
+	Hostname   string
 	User       string
 	WorkingDir string
 	Cmd        strslice
@@ -42,10 +43,13 @@ type createConfig struct {
 }
 
 type hostConfig struct {
-	NetworkMode    string
-	PidMode        string
-	Binds          []string
-	Mounts         []struct{ Type, Source, Target string }
+	NetworkMode string
+	PidMode     string
+	Binds       []string
+	Mounts      []struct {
+		Type, Source, Target string
+		ReadOnly             bool
+	}
 	CapAdd         []string
 	DeviceRequests []deviceRequest
 	Privileged     bool
