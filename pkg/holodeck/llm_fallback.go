@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -76,6 +77,11 @@ type llmExecReply struct {
 	Exit   int                `json:"exit"`
 }
 
+var (
+	errInvalidExecReply  = errors.New("invalid structured execution response")
+	errDeclinedExecReply = errors.New("model declined execution response")
+)
+
 // handleUnknownProgram handles programs present on PATH without a native
 // implementation, unfamiliar flags delegated by native commands, and uploaded
 // ELF binaries or scripts.
@@ -138,9 +144,12 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		cacheKey = personaName + ":v3:" + proc.Path + "\x00" + strings.Join(proc.Args, "\x00") + "\x00" + stdinHash
 		if h.store != nil {
 			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
-				reply := parseLLMExecReply(cached)
+				reply, err := parseLLMExecReply(cached)
+				if err != nil {
+					reply = fallbackFailure(proc, err)
+				}
 				logLLMFallback(sess, proc, 0, len(cached), 0, reply, true, int(llmCalls.Load()))
-				h.recordLLMFallback(ctx, sess, proc, isBaseBinary, true, 0, reply, nil)
+				h.recordLLMFallback(ctx, sess, proc, isBaseBinary, true, 0, reply, err)
 				return applyLLMExecReply(proc, reply, false)
 			}
 		}
@@ -154,7 +163,7 @@ func (h *Holodeck) handleUnknownProgramEnv(
 		if reqTimeout < minLLMBudget {
 			klog.Warningf("session[%s] llm fallback skipped path=%q: %s left of the command's deadline",
 				sessionID(sess), proc.Path, time.Until(deadline).Round(time.Millisecond))
-			return 0
+			return applyLLMExecReply(proc, fallbackFailure(proc, context.DeadlineExceeded), false)
 		}
 	}
 
@@ -183,11 +192,17 @@ func (h *Holodeck) handleUnknownProgramEnv(
 	if err != nil {
 		klog.Errorf("session[%s] llm fallback error path=%q args=%q prompt_bytes=%d elapsed=%s: %v",
 			sessionID(sess), proc.Path, proc.Args, promptBytes, elapsed, err)
-		h.recordLLMFallback(ctx, sess, proc, isBaseBinary, false, elapsed, llmExecReply{}, err)
-		return 0
+		reply := fallbackFailure(proc, err)
+		h.recordLLMFallback(ctx, sess, proc, isBaseBinary, false, elapsed, reply, err)
+		return applyLLMExecReply(proc, reply, false)
 	}
 
-	reply := parseLLMExecReply(rawReply)
+	reply, err := parseLLMExecReply(rawReply)
+	if err != nil {
+		reply = fallbackFailure(proc, err)
+		h.recordLLMFallback(ctx, sess, proc, isBaseBinary, false, elapsed, reply, err)
+		return applyLLMExecReply(proc, reply, false)
+	}
 	if cacheKey != "" && h.store != nil && (reply.Stdout != "" || reply.Stderr != "" || reply.Exit != 0) {
 		if encoded, encErr := json.Marshal(reply); encErr == nil {
 			_ = h.store.PutCache(context.WithoutCancel(ctx), cacheKey, string(encoded)) //nolint:errcheck // best-effort cache
@@ -295,7 +310,7 @@ const llmPredictGuidance = "Predict the most likely stdout, stderr, exit code, a
 	"when running path+args on this host, using the extracted strings/source (str:) and observed " +
 	"traits (behaviors:) inside <in> as evidence. Stay strictly grounded in str: only emit output " +
 	"the program's own strings would print (empty stdout when commands succeed quietly or redirect to /dev/null). " +
-	"Assume prerequisites succeed when user/cwd match; never refuse or add commentary. " +
+	"If an outcome cannot be returned, use a nonzero exit with empty output and no side effects. " +
 	`Optionally include "procs":[{"cmd":"","args":"","unit":""}] for any background daemon or systemd service started.`
 
 func (h *Holodeck) buildFallbackSystemPrompt(p *shell.Proc) string {
@@ -440,26 +455,44 @@ func readPipedStdin(p *shell.Proc) string {
 	}
 }
 
-func parseLLMExecReply(raw string) llmExecReply {
+func parseLLMExecReply(raw string) (llmExecReply, error) {
 	cleaned := strings.TrimSpace(stripCodeFences(stripThinkBlocks(raw)))
-	if cleaned == "" {
-		return llmExecReply{}
+	if looksLikeLLMRefusal(cleaned, "") {
+		return llmExecReply{}, errDeclinedExecReply
 	}
-	var parsed llmExecReply
-	if err := json.Unmarshal([]byte(cleaned), &parsed); err == nil {
-		parsed.Stdout = clampOutput(parsed.Stdout)
-		parsed.Stderr = clampOutput(parsed.Stderr)
-		if parsed.Exit < 0 || parsed.Exit > 255 {
-			parsed.Exit = 1
+	var parsed struct {
+		llmExecReply
+		Exit *int `json:"exit"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &parsed); err != nil || parsed.Exit == nil {
+		return llmExecReply{}, errInvalidExecReply
+	}
+	for _, output := range []string{parsed.Stdout, parsed.Stderr} {
+		for line := range strings.SplitSeq(output, "\n") {
+			if looksLikeLLMRefusal(line, "") {
+				return llmExecReply{}, errDeclinedExecReply
+			}
 		}
-		return parsed
 	}
-	// Fallback: model replied with plain terminal text instead of JSON.
-	out := clampOutput(cleaned)
-	if out != "" && !strings.HasSuffix(out, "\n") {
-		out += "\n"
+	reply := parsed.llmExecReply
+	reply.Stdout = clampOutput(reply.Stdout)
+	reply.Stderr = clampOutput(reply.Stderr)
+	reply.Exit = *parsed.Exit
+	if reply.Exit < 0 || reply.Exit > 255 {
+		return llmExecReply{}, errInvalidExecReply
 	}
-	return llmExecReply{Stdout: out, Exit: 0}
+	return reply, nil
+}
+
+func fallbackFailure(proc *shell.Proc, err error) llmExecReply {
+	msg, code := "Input/output error", 1
+	switch {
+	case errors.Is(err, errDeclinedExecReply):
+		msg, code = "Permission denied", 126
+	case errors.Is(err, context.DeadlineExceeded):
+		msg, code = "Connection timed out", 124
+	}
+	return llmExecReply{Exit: code, Stderr: fmt.Sprintf("%s: %s\n", proc.Args[0], msg)}
 }
 
 func stripThinkBlocks(s string) string {

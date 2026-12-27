@@ -102,6 +102,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPodman, "/usr/bin/podman")
 	reg(e.docker.Command(), "/usr/bin/docker")
 	reg(debianriscv.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
+	reg(debianriscv.NewPerlCmd("5.40.1"), e.mt.Perl)
 
 	// Networking & firewall.
 	fedoraListeners := []solaris11.PortListener{
@@ -145,6 +146,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdChattr, "/usr/bin/chattr")
 	reg(debianriscv.CmdChroot, "/usr/bin/chroot", "/usr/sbin/chroot")
 	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
+	reg(cmdGetcap, "/usr/bin/getcap")
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{Quality: unixcmd.PWQuality}, true), "/usr/bin/passwd")
 	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{

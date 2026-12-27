@@ -41,6 +41,9 @@ func TestFedoraCommandsLLMFree(t *testing.T) {
 		{"df -h | head -n 2 | awk 'FNR == 2 {print $2;}'", "450G"},
 		{"systemctl status sshd", "active (running)"},
 		{"id", "unconfined_t"},
+		{"command -v perl", "/usr/bin/perl"},
+		{"perl -v", "5.40.1"},
+		{"getcap -v /usr/bin/perl", "/usr/bin/perl\n"},
 	}
 	for _, tc := range cases {
 		outBuf.Reset()
@@ -49,6 +52,11 @@ func TestFedoraCommandsLLMFree(t *testing.T) {
 		if code != 0 || !strings.Contains(outBuf.String(), tc.want) {
 			t.Errorf("%q: code=%d stdout=%q stderr=%q want=%q", tc.cmd, code, outBuf.String(), errBuf.String(), tc.want)
 		}
+	}
+	outBuf.Reset()
+	errBuf.Reset()
+	if code := sh.RunCommand(t.Context(), "getcap -r /usr/bin"); code != 0 || outBuf.Len() != 0 || errBuf.Len() != 0 {
+		t.Errorf("getcap: code=%d stdout=%q stderr=%q", code, outBuf.String(), errBuf.String())
 	}
 	// pgrep must not match its own command line, or a bot checking for a
 	// rival miner would find one.

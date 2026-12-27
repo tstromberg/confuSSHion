@@ -424,7 +424,7 @@ VARIANT_ID=server
 		"cut", "tr", "tee", "find", "xargs", "which", "env", "printenv", "date", "sleep",
 		"readlink", "basename", "dirname", "seq", "file", "strings",
 		"true", "false", "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "crontab", "nohup", "setsid",
-		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot",
+		"nice", "ionice", "timeout", "screen", "tmux", "unzip", "chattr", "lsattr", "chroot", "getcap", "perl",
 		"systemctl", "systemd-detect-virt", "dnf", "yum", "rpm", "podman", "firewall-cmd",
 		"ss", "netstat", "ping", "ping6", "traceroute", "traceroute6", "lsof", "fuser", "passwd", "su", "sudo", "wget", "curl", "scp", "ssh", "nc", "telnet",
 	} {

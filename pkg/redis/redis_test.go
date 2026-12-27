@@ -514,6 +514,76 @@ func TestVersionedInfoFields(t *testing.T) {
 	}
 }
 
+func TestInfoClusterAndReplicationBacklog(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		cluster bool
+		replIDs bool
+	}{
+		{"2.8.17", false, false},
+		{"3.0.7", true, false},
+		{"5.0.14", true, true},
+	} {
+		t.Run(tt.version, func(t *testing.T) {
+			_, send := newTestWith(t, func(in *Install) { in.Version = tt.version })
+			const cluster = "# Cluster\r\ncluster_enabled:0\r\n"
+			all := send(resp("INFO"))
+			if strings.Contains(all, cluster) != tt.cluster {
+				t.Errorf("default INFO cluster section present = %t, want %t", strings.Contains(all, cluster), tt.cluster)
+			}
+			wantCluster := ""
+			if tt.cluster {
+				wantCluster = cluster
+			}
+			if got := send(resp("INFO", "cluster")); got != wantCluster {
+				t.Errorf("INFO cluster = %q, want %q", got, wantCluster)
+			}
+			repl := send(resp("INFO", "replication"))
+			for _, field := range []string{
+				"master_repl_offset:0", "repl_backlog_active:0", "repl_backlog_size:1048576",
+				"repl_backlog_first_byte_offset:0", "repl_backlog_histlen:0",
+			} {
+				if !strings.Contains(repl, "\r\n"+field+"\r\n") {
+					t.Errorf("replication INFO is missing %s", field)
+				}
+			}
+			for _, field := range []string{"master_replid:", "master_replid2:", "second_repl_offset:-1\r\n"} {
+				if strings.Contains(repl, "\r\n"+field) != tt.replIDs {
+					t.Errorf("replication INFO has unexpected presence of %q", field)
+				}
+			}
+		})
+	}
+}
+
+func TestInfoBuildIDIsStableAcrossRestarts(t *testing.T) {
+	t1 := time.Now().Add(-time.Hour)
+	run := func(version string, started time.Time, pid int) (build, runtime string) {
+		_, send := newTestWith(t, func(in *Install) {
+			in.Version, in.Started, in.PID = version, started, pid
+		})
+		for line := range strings.SplitSeq(send(resp("INFO", "server")), "\r\n") {
+			name, value, _ := strings.Cut(line, ":")
+			switch name {
+			case "redis_build_id":
+				build = value
+			case "run_id":
+				runtime = value
+			}
+		}
+		return build, runtime
+	}
+	build1, run1 := run("5.0.14", t1, 958)
+	build2, run2 := run("5.0.14", t1.Add(30*time.Minute), 961)
+	build3, _ := run("6.0.16", t1.Add(30*time.Minute), 961)
+	if len(build1) != 16 || build1 != build2 || build1 == build3 {
+		t.Errorf("build IDs for initial, restarted, upgraded server = %q, %q, %q", build1, build2, build3)
+	}
+	if run1 == "" || run2 == "" || run1 == run2 || strings.HasPrefix(run1, build1) || strings.HasPrefix(run2, build2) {
+		t.Errorf("run IDs = %q and %q, want independent values for the two processes", run1, run2)
+	}
+}
+
 func TestRDBFormats(t *testing.T) {
 	keys := map[string]string{"k": "v"}
 	for version, want := range map[string]string{"2.8.17": "REDIS0006", "3.2.12": "REDIS0007", "6.0.16": "REDIS0009", "7.2.4": "REDIS0011"} {

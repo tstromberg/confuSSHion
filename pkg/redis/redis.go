@@ -29,6 +29,7 @@ import (
 	"context"
 	"crypto/sha1" //nolint:gosec // run IDs, not security
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"maps"
 	"net"
@@ -95,9 +96,10 @@ type Install struct {
 type Instance struct { //nolint:govet // Install leads, as embedded fields should
 	Install
 
-	runID string
-	mu    sync.Mutex
-	state map[string]*client // by client address
+	runID   string
+	buildID string
+	mu      sync.Mutex
+	state   map[string]*client // by client address
 }
 
 // client is one address's view of the server.
@@ -128,7 +130,13 @@ func New(in *Install) *Instance {
 		}[in.Platform]
 	}
 	sum := sha1.Sum([]byte(in.Hostname + "redis" + in.Started.String())) //nolint:gosec // run IDs, not security
-	return &Instance{Install: *in, runID: hex.EncodeToString(sum[:]), state: map[string]*client{}}
+	// The simulated build is identified by its release and toolchain. The
+	// checksum stays stable when the same build starts a new process.
+	build := fmt.Sprintf("%s|%s|%d|%s", in.Version, in.Platform, in.Bits, in.GCC)
+	return &Instance{
+		Install: *in, runID: hex.EncodeToString(sum[:]),
+		buildID: fmt.Sprintf("%016x", crc64([]byte(build))), state: map[string]*client{},
+	}
 }
 
 // client returns ip's state, created on first use.
@@ -244,7 +252,7 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 	itoa := strconv.Itoa
 	server := []string{
 		"redis_version", i.Version, "redis_git_sha1", "00000000", "redis_git_dirty", "0",
-		"redis_build_id", i.runID[:16], "redis_mode", "standalone", "os", i.Kernel,
+		"redis_build_id", i.buildID, "redis_mode", "standalone", "os", i.Kernel,
 		"arch_bits", strconv.Itoa(i.Bits), "multiplexing_api", i.multiplexer(), "atomicvar_api", "atomic-builtin",
 		"gcc_version", i.GCC, "process_id", itoa(i.PID), "run_id", i.runID,
 		"tcp_port", itoa(Port), "uptime_in_seconds", itoa(int(up.Seconds())),
@@ -272,22 +280,33 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 		"total_commands_processed", itoa(40_000+int(up.Minutes())*7), "instantaneous_ops_per_sec", "0",
 		"rejected_connections", "0", "expired_keys", "0", "evicted_keys", "0",
 		"keyspace_hits", itoa(9_000+int(up.Minutes())), "keyspace_misses", "312")
+	replication := []string{"role", "master", "connected_slaves", "0"}
 	if c.master != "" {
 		host, port, _ := net.SplitHostPort(c.master) //nolint:errcheck // joined by REPLICAOF
 		link, io := "down", "-1"
 		if c.linkUp {
 			link, io = "up", "1"
 		}
-		add("Replication", "role", "slave", "master_host", host, "master_port", port,
+		replication = []string{"role", "slave", "master_host", host, "master_port", port,
 			"master_link_status", link, "master_last_io_seconds_ago", io, "master_sync_in_progress", "0",
 			"slave_repl_offset", "1", "slave_priority", "100", "slave_read_only", "1", "connected_slaves", "0",
-			"master_replid", i.runID, "master_repl_offset", "0")
-	} else {
-		add("Replication", "role", "master", "connected_slaves", "0", "master_replid", i.runID,
-			"master_replid2", strings.Repeat("0", 40), "master_repl_offset", "0", "repl_backlog_active", "0")
+		}
 	}
+	if i.atLeast(4, 0) {
+		replication = append(replication, "master_replid", i.runID, "master_replid2", strings.Repeat("0", 40))
+	}
+	replication = append(replication, "master_repl_offset", "0")
+	if i.atLeast(4, 0) {
+		replication = append(replication, "second_repl_offset", "-1")
+	}
+	replication = append(replication, "repl_backlog_active", "0", "repl_backlog_size", "1048576",
+		"repl_backlog_first_byte_offset", "0", "repl_backlog_histlen", "0")
+	add("Replication", replication...)
 	add("CPU", "used_cpu_sys", "29.104822", "used_cpu_user", "12.448871",
 		"used_cpu_sys_children", "0.002312", "used_cpu_user_children", "0.000801")
+	if i.atLeast(3, 0) {
+		add("Cluster", "cluster_enabled", "0")
+	}
 	var ks []string
 	if len(c.keys) > 0 {
 		ks = []string{"db0", "keys=" + itoa(len(c.keys)) + ",expires=0,avg_ttl=0"}

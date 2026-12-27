@@ -424,3 +424,51 @@ func TestLLMFallbackLeavesCommandDeadline(t *testing.T) {
 		t.Errorf("with too little left: stdout = %q after %d calls, want no LLM call", out, calls.Load())
 	}
 }
+
+func TestLLMFallbackReportsFailuresWithoutModelProse(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply, diagnostic string
+		requestErr              error
+		exit                    int
+	}{
+		{name: "plain refusal", reply: "I'm not going to simulate this.", diagnostic: "Permission denied", exit: 126},
+		{name: "structured refusal", reply: `{"exit":1,"stderr":"I cannot help with this.","files":{"/tmp/unexpected":"data"}}`, diagnostic: "Permission denied", exit: 126},
+		{name: "malformed output", reply: "Here is the program output.", diagnostic: "Input/output error", exit: 1},
+		{name: "empty object", reply: `{}`, diagnostic: "Input/output error", exit: 1},
+		{name: "backend deadline", requestErr: context.DeadlineExceeded, diagnostic: "Connection timed out", exit: 124},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := vfs.NewBase(map[string]*vfs.Node{
+				"/":          {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "root"},
+				"/tmp":       {Mode: fs.ModeDir | 0o777, Owner: "root", Group: "root"},
+				"/tmp/probe": {Mode: 0o755, Owner: "root", Group: "root", Data: []byte("fixture")},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &llm.Client{URL: "http://llm.test/v1", Model: "test-model", HTTP: &http.Client{
+				Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					if tc.requestErr != nil {
+						return nil, tc.requestErr
+					}
+					return mockLLMResponse(t, tc.reply), nil
+				}),
+			}}
+			fsys := &vfs.FS{Base: base, Over: vfs.NewOverlay(nil), User: "root", Group: "root"}
+			var stdout, stderr bytes.Buffer
+			proc := &shell.Proc{
+				Sh: shell.New(fsys, 100, "/tmp", nil), Path: "/tmp/probe", Args: []string{"probe"},
+				Stdout: &stdout, Stderr: &stderr,
+			}
+			var calls atomic.Int32
+			h := New(Config{LLM: client})
+			exit := h.handleUnknownProgram(t.Context(), nil, proc, &calls)
+			if exit != tc.exit || stdout.Len() != 0 || stderr.String() != "probe: "+tc.diagnostic+"\n" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", exit, stdout.String(), stderr.String())
+			}
+			if _, err := fsys.Stat("/tmp/unexpected"); err == nil {
+				t.Fatal("failed fallback created a file")
+			}
+		})
+	}
+}
