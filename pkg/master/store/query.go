@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/humanoid"
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/openwebui"
 )
 
 // GetSessionSummary returns the top-level session row and personality metadata
@@ -106,6 +107,18 @@ func (s *Store) loadSessionDetails(ctx context.Context, sess *Session) error {
 	}
 	if sess.SSHRequests, err = s.listSessionRequests(ctx, sess.ID); err != nil {
 		return err
+	}
+	if _, protected := openwebui.AuditSessionKind(sess.AuthMethod); protected {
+		for i := range sess.Events {
+			ev := &sess.Events[i]
+			ev.Output = openwebui.AuditEvent(sess.AuthMethod, ev.Kind, ev.Output)
+		}
+		for i := range sess.SSHRequests {
+			req := &sess.SSHRequests[i]
+			if req.Type == "http-header" {
+				req.Value = openwebui.AuditHeaderBlock(req.Value)
+			}
+		}
 	}
 	if sess.Samples, err = s.listSessionSamples(ctx, sess.ID); err != nil {
 		return err

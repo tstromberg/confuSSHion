@@ -73,6 +73,24 @@ func TestUltrix45CommandsLLMFree(t *testing.T) {
 		errBuf.String() != "/missing-ultrix-file: No such file or directory\n" {
 		t.Errorf("ULTRIX ls: code=%d stderr=%q", code, errBuf.String())
 	}
+	for _, tt := range []struct {
+		command string
+		status  int
+		output  string
+	}{
+		{"ping", 1, "Usage:  ping [-ldrv] host [data size [npackets]]\n"},
+		{"/etc/ping 127.0.0.1", 0, "127.0.0.1 is alive\n"},
+		{"/usr/etc/ping -l 127.0.0.1 64 2", 0, "PING 127.0.0.1: 64 data bytes\n72 bytes from 127.0.0.1: icmp_seq=0. time=0. ms"},
+		{"ping 127.0.0.1 64 2", 0, "2 packets transmitted, 2 packets received, 0% packet loss"},
+		{"ping 192.0.2.1", 1, "no answer from 192.0.2.1\n"},
+	} {
+		outBuf.Reset()
+		errBuf.Reset()
+		if code := sh.RunCommand(t.Context(), tt.command); code != tt.status ||
+			!strings.Contains(outBuf.String(), tt.output) || errBuf.Len() != 0 {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", tt.command, code, outBuf.String(), errBuf.String())
+		}
+	}
 	// 3. ECOFF accepted, Linux ELF rejected.
 	if msg := e.CheckELF([]byte{0x62, 0x01, 0, 0}, "./ecoff"); msg != "" {
 		t.Errorf("MIPS ECOFF rejected: %q", msg)

@@ -349,7 +349,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 		putExec("/bin/" + name)
 	}
 	for _, name := range []string{
-		"ifconfig", "route", "ping", "mount", "umount", "swapon", "chpt", "rzdisk", "dmesg",
+		"ifconfig", "route", "mount", "umount", "swapon", "chpt", "rzdisk", "dmesg",
 		"setld", "sizer", "reboot", "halt", "shutdown", "chown", "pstat",
 		"adduser", "useradd", "usermod", "userdel", "groupadd",
 	} {
@@ -361,6 +361,13 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	for _, name := range []string{"uerf"} {
 		putExec("/usr/etc/" + name)
+	}
+	putExec("/usr/etc/ping")
+	nodes["/usr/etc/ping"].Mode |= fs.ModeSetuid
+	const pingLink = "../usr/etc/ping"
+	nodes["/etc/ping"] = &vfs.Node{
+		Mode: fs.ModeSymlink | fs.ModePerm, Owner: "root", Group: "system",
+		MTime: now, Target: pingLink, Size: int64(len(pingLink)),
 	}
 	for _, name := range []string{"ssh", "scp", "wget"} {
 		putExec("/usr/local/bin/" + name)

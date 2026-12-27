@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -191,6 +192,46 @@ func TestMetabaseEndToEnd(t *testing.T) {
 	}
 	if !sessionAs(t, st, "https/metabase-reset-password", persona.Metabase().User) {
 		t.Error("reset_password did not create an HTTPS audit session")
+	}
+}
+
+func TestMetabaseProbeHSTSUsesTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		port int
+		want string
+	}{
+		{"plaintext", 80, ""},
+		{"tls", 443, "max-age=31536000"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, st := newUbuntuServer(t, tc.port)
+			req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(
+				"GET https://example.test/api/session/properties HTTP/1.1\r\nHost: example.test\r\n\r\n")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.port == 443 {
+				req.TLS = &tls.ConnectionState{}
+			}
+			req.RemoteAddr = "198.51.100.20:40000"
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || rec.Header().Get("Strict-Transport-Security") != tc.want {
+				t.Fatalf("status=%d headers=%v, want status 200 and HSTS %q", rec.Code, rec.Header(), tc.want)
+			}
+			sessions, err := st.ListSessions(t.Context(), 2)
+			if err != nil || len(sessions) != 1 {
+				t.Fatalf("sessions = %d, %v", len(sessions), err)
+			}
+			events, err := st.ListEvents(t.Context(), sessions[0].SID)
+			if err != nil || len(events) != 2 || events[1].Kind != "http-response" {
+				t.Fatalf("events = %+v, %v", events, err)
+			}
+			if got := strings.Contains(events[1].Output, "Strict-Transport-Security:"); got != (tc.want != "") {
+				t.Errorf("logged HSTS = %t, want %t", got, tc.want != "")
+			}
+		})
 	}
 }
 
@@ -459,9 +500,17 @@ func TestOpenWebUIFunctionEndToEnd(t *testing.T) {
 	}
 	var functionSID string
 	for _, session := range sessions {
+		events, err := st.ListEvents(t.Context(), session.SID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if strings.Contains(event.Output, auth.Token) || strings.Contains(event.Output, "Pwn3d!2026x") {
+				t.Fatalf("%s event exposed auth credentials", event.Kind)
+			}
+		}
 		if session.AuthMethod == "https/openwebui-function" {
 			functionSID = session.SID
-			break
 		}
 	}
 	if functionSID == "" {
@@ -478,6 +527,23 @@ func TestOpenWebUIFunctionEndToEnd(t *testing.T) {
 	}
 	if !source || !decoded {
 		t.Fatalf("function samples = %+v, want Python upload and decoded inline shell", refs)
+	}
+	requests, err := st.ListUnsyncedRequestRecords(t.Context(), 10)
+	if err != nil || len(requests) != 2 {
+		t.Fatalf("request records = %d, err=%v", len(requests), err)
+	}
+	for _, request := range requests {
+		switch request.Target {
+		case "/api/v1/auths/signup":
+			if len(request.Body) != 0 || request.BodyBytes != int64(len(signupBody)) ||
+				strings.Contains(request.ResponsePreview, auth.Token) || !strings.Contains(request.ResponsePreview, "[redacted]") {
+				t.Fatal("signup audit did not mask credentials while preserving byte counts")
+			}
+		case "/api/v1/functions/create":
+			if got := http.Header(request.Headers).Get("Authorization"); got != "[redacted]" {
+				t.Fatal("function audit did not mask Authorization")
+			}
+		}
 	}
 }
 

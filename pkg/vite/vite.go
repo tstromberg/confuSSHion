@@ -214,7 +214,19 @@ func (a *App) transformError(id, msg string) webapp.Response {
 		"        document.body.appendChild(h('h1', 'Internal Server Error'))\n        document.body.appendChild(h('h2', error.message))\n" +
 		"        document.body.appendChild(h('pre', error.stack))\n        document.body.appendChild(h('p', '(Error overlay failed to load)'))\n" +
 		"      }\n    </script>\n  </head>\n  <body>\n  </body>\n</html>\n"
-	return a.reply(http.StatusInternalServerError, "text/html", page)
+	// The error middleware writes the page directly, without the asset
+	// sender's cache headers or content type.
+	return webapp.Response{
+		Status: http.StatusInternalServerError,
+		Header: http.Header{
+			"Vary":           {"Origin"},
+			"Connection":     {"keep-alive"},
+			"Keep-Alive":     {"timeout=5"},
+			"Content-Length": {strconv.Itoa(len(page))},
+			"Content-Type":   nil, // suppress net/http's content sniffing
+		},
+		Body: []byte(page),
+	}
 }
 
 func (a *App) reply(status int, contentType, body string) webapp.Response {

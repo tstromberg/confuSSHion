@@ -36,7 +36,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(debianriscv.CmdUltrixLs, "/bin/ls", "/usr/bin/ls", "/usr/ucb/ls")
 	reg(debianriscv.CmdGNUTar, "/bin/tar")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/local/sbin/sshd")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/etc/ping", "/usr/etc/ping")
+	reg(solaris11.NewUltrixPingCommand(e.Config.IPv4), "/etc/ping", "/usr/etc/ping")
 
 	reg(e.cmdUname, "/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")

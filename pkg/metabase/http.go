@@ -344,7 +344,10 @@ func (a *App) index() []byte {
 }
 
 func isHTTPS(r *http.Request) bool {
-	return r != nil && (r.TLS != nil || (r.URL != nil && strings.EqualFold(r.URL.Scheme, "https")))
+	// Incoming server requests carry a request target even in absolute form.
+	// Only an in-persona client request, which has no RequestURI, uses its URL
+	// scheme to represent the simulated transport.
+	return r.TLS != nil || (r.RequestURI == "" && strings.EqualFold(r.URL.Scheme, "https"))
 }
 
 // mergeBaselineHeaders adds generic reverse-proxy security headers to co-hosted

@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tstromberg/confuSSHion/pkg/openwebui"
 )
 
 const (
@@ -236,7 +238,11 @@ func LiveEventsFromRequest(in *LiveRequestInput, includeResp bool) []LiveEvent {
 		Href:     in.Href,
 	}}
 	if includeResp {
-		if body := CompactLiveResponse(in.ResponsePreview, maxLiveRespLen, in.ResponseBytes); body != "" {
+		preview := in.ResponsePreview
+		if auth, _ := openwebui.AuditRoute(in.Target); auth {
+			preview = openwebui.AuditAuthResponse(preview)
+		}
+		if body := CompactLiveResponse(preview, maxLiveRespLen, in.ResponseBytes); body != "" {
 			respSummary := body
 			if in.Status > 0 {
 				respSummary = fmt.Sprintf("%d %s", in.Status, body)
@@ -315,7 +321,8 @@ func LiveEventsFromSessionEvent(in *LiveSessionEventInput) []LiveEvent {
 
 	switch in.Kind {
 	case "http-response":
-		status, rawBody := extractHTTPResponseBody(in.Output)
+		output := openwebui.AuditEvent(in.AuthMethod, in.Kind, in.Output)
+		status, rawBody := extractHTTPResponseBody(output)
 		body := CompactLiveResponse(rawBody, maxLiveRespLen, int64(len(rawBody)))
 		if body == "" {
 			return nil

@@ -1353,6 +1353,76 @@ func NewPingCommand(hostIPv4, style string) shell.Command {
 	}
 }
 
+// NewUltrixPingCommand implements the positional arguments and output of
+// ULTRIX ping(8). Repeated probes use the same bounded simulation as other pings.
+func NewUltrixPingCommand(hostIPv4 string) shell.Command {
+	return func(ctx context.Context, proc *shell.Proc) int {
+		args := proc.Args[1:]
+		long := false
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			long = long || strings.ContainsAny(args[0][1:], "ldrv")
+			args = args[1:]
+		}
+		if len(args) == 0 {
+			proc.Printf("Usage:  ping [-ldrv] host [data size [npackets]]\n")
+			return 1
+		}
+		target := args[0]
+		addr, local, ok := pingTarget(ctx, proc, target, hostIPv4)
+		if !ok || strings.Contains(addr, ":") {
+			proc.Printf("%s: unknown host %s\n", proc.Args[0], target)
+			return 1
+		}
+		if !long && len(args) == 1 {
+			if local {
+				proc.Printf("%s is alive\n", target)
+				return 0
+			}
+			proc.Printf("no answer from %s\n", target)
+			return 1
+		}
+		size, count := 56, 4
+		if len(args) >= 2 {
+			size, _ = strconv.Atoi(args[1]) //nolint:errcheck // legacy atoi treats malformed sizes as zero
+			if size > 4096 {
+				proc.Errorf("ping: packet size too large")
+				return 1
+			}
+			if size < 0 {
+				proc.Errorf("ping: invalid packet size")
+				return 1
+			}
+		}
+		if len(args) >= 3 {
+			if n, err := strconv.Atoi(args[2]); err == nil && n > 0 {
+				count = min(n, 5)
+			}
+		}
+		proc.Printf("PING %s", target)
+		if target != addr {
+			proc.Printf(" (%s)", addr)
+		}
+		proc.Printf(": %d data bytes\n", size)
+		received := 0
+		if local {
+			received = count
+			for seq := range count {
+				proc.Printf("%d bytes from %s: icmp_seq=%d. ", size+8, addr, seq)
+				if size >= 8 {
+					proc.Printf("time=0. ms")
+				}
+				proc.Printf("\n")
+			}
+		}
+		proc.Printf("\n----%s PING Statistics----\n", target)
+		proc.Printf("%d packets transmitted, %d packets received, %d%% packet loss\n", count, received, 100*(count-received)/count)
+		if received > 0 && size >= 8 {
+			proc.Printf("round-trip (ms)  min/avg/max = 0/0/0\n")
+		}
+		return 0
+	}
+}
+
 // pingTarget returns the address ping sends to for target, and whether it
 // is this host. A name gets the first IPv4 address /etc/hosts or DNS gives
 // it, as getaddrinfo(3) sorts them on a host without an IPv6 route, or else

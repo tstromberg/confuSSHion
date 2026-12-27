@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
+	"github.com/tstromberg/confuSSHion/pkg/openwebui"
 )
 
 // RequestAuditFilter limits an independent request-record audit query.
@@ -49,13 +50,14 @@ func (s *Store) IngestRequestBatch(ctx context.Context, batch *ingest.RequestBat
 	}
 	defer tx.Rollback() //nolint:errcheck // transaction commits on success
 	for i := range batch.Records {
-		rec := &batch.Records[i]
-		if rec.Sensor == "" {
-			rec.Sensor = batch.Sensor
+		if batch.Records[i].Sensor == "" {
+			batch.Records[i].Sensor = batch.Sensor
 		}
+		rec := batch.Records[i]
 		if rec.Sensor == "" || rec.LocalID <= 0 || rec.TS.IsZero() || strings.TrimSpace(rec.Protocol) == "" {
 			return fmt.Errorf("request record %d missing sensor, local ID, timestamp, or protocol", i)
 		}
+		redactOpenWebUIRequest(&rec)
 		headers, err := json.Marshal(rec.Headers)
 		if err != nil {
 			return fmt.Errorf("encode request record %d headers: %w", rec.LocalID, err)
@@ -168,10 +170,30 @@ func (s *Store) AuditRequests(ctx context.Context, filter RequestAuditFilter) (*
 		if err := json.Unmarshal([]byte(headers), &rec.Headers); err != nil {
 			return nil, fmt.Errorf("decode request record %d headers: %w", rec.LocalID, err)
 		}
+		redactOpenWebUIRequest(&rec)
 		report.Requests = append(report.Requests, rec)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate request records: %w", err)
 	}
 	return report, nil
+}
+
+func redactOpenWebUIRequest(rec *ingest.RequestRecord) {
+	auth, protected := openwebui.AuditRoute(rec.Target)
+	if !protected {
+		return
+	}
+	headers := make(map[string][]string, len(rec.Headers))
+	for name, values := range rec.Headers {
+		for _, value := range values {
+			headers[name] = append(headers[name], openwebui.AuditHeader(name, value))
+		}
+	}
+	rec.Headers = headers
+	rec.ResponseHeaders = openwebui.AuditHeaderBlock(rec.ResponseHeaders)
+	if auth {
+		rec.Body = nil
+		rec.ResponsePreview = openwebui.AuditAuthResponse(rec.ResponsePreview)
+	}
 }

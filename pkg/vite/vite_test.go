@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,25 @@ func TestPagesAndMethods(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/_next/mcp", strings.NewReader("{}"))
 	if w := a.Respond(r, nil, rec.run); w.Status != http.StatusNotFound || !strings.Contains(string(w.Body), "Cannot POST /_next/mcp") {
 		t.Errorf("POST = %d %q", w.Status, w.Body)
+	}
+}
+
+func TestTransformErrorHeaders(t *testing.T) {
+	a := testApp()
+	r := httptest.NewRequest(http.MethodGet, "/src/main.js", http.NoBody)
+	w := httptest.NewRecorder()
+	webapp.Write(w, r, a.transformError("/src/main.js", "Transform failed"))
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "Transform failed") {
+		t.Fatalf("transform error = %d %q", w.Code, w.Body.String())
+	}
+	header := w.Result().Header
+	for _, name := range []string{"ETag", "Cache-Control", "Content-Type"} {
+		if got := header.Get(name); got != "" {
+			t.Errorf("transform error sent %s: %q", name, got)
+		}
+	}
+	if got, want := header.Get("Content-Length"), strconv.Itoa(w.Body.Len()); got != want {
+		t.Errorf("Content-Length = %q, want %q", got, want)
 	}
 }
 

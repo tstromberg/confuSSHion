@@ -12,6 +12,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/badges"
 	"github.com/tstromberg/confuSSHion/pkg/master/fingerprint"
+	"github.com/tstromberg/confuSSHion/pkg/openwebui"
 	"k8s.io/klog/v2"
 )
 
@@ -308,6 +309,7 @@ func appendBundleChildrenTx(
 ) error {
 	for i := range bundle.Events {
 		ev := bundle.Events[i]
+		ev.Output = openwebui.AuditEvent(bundle.AuthMethod, ev.Kind, ev.Output)
 		ts := ev.TS.UTC()
 		if ts.IsZero() {
 			ts = now
@@ -387,6 +389,9 @@ func appendBundleChildrenTx(
 		seen := make(map[reqKey]int, len(bundle.SSHRequests))
 		for i := range bundle.SSHRequests {
 			req := bundle.SSHRequests[i]
+			if _, protected := openwebui.AuditSessionKind(bundle.AuthMethod); protected && req.Type == "http-header" {
+				req.Value = openwebui.AuditHeaderBlock(req.Value)
+			}
 			want := 0
 			if req.WantReply {
 				want = 1

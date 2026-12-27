@@ -24,6 +24,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
+	"github.com/tstromberg/confuSSHion/pkg/openwebui"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 	"k8s.io/klog/v2"
 )
@@ -147,7 +148,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.TLS = &state
 	}
 	body, readErr := readRequest(w, r)
-	artifacts, captureNote := uploadArtifacts(r, body, readErr != nil)
+	authBody, protectedRoute := openwebui.AuditRoute(r.URL.Path)
+	auditBody := body
+	if authBody {
+		auditBody = nil
+	}
+	var artifacts []holodeck.HTTPArtifact
+	var captureNote string
+	if !authBody {
+		artifacts, captureNote = uploadArtifacts(r, body, readErr != nil)
+	}
 	rawUpload := len(artifacts) > 0
 	if readErr != nil {
 		klog.Infof("webtrap: body from %s cut at %d bytes: %v", r.RemoteAddr, len(body), readErr)
@@ -176,16 +186,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if requestID == "" {
 			requestID = rand.Text()
 		}
-		preview := body
+		preview := auditBody
 		if rawUpload {
 			preview = nil // the binary bytes are attached as samples
 		}
 		req := buildExecRequest(r, preview, user, scheme+"/"+method, r.Method+" "+r.URL.RequestURI(), cmd)
+		if authBody {
+			req.HTTPExchange = strings.TrimSuffix(req.HTTPExchange, "\n")
+		}
 		req.Account = s.exploitSurface().account(user)
 		req.Container = container
 		req.RXBytes = int64(len(body))
 		req.HTTPExchange += fmt.Sprintf("\n[request_id=%s captured_body_bytes=%d preview_truncated=%t body_complete=%t]",
-			requestID, len(body), len(preview) < len(body) || len(preview) > maxBodyPreview, readErr == nil)
+			requestID, len(body), !authBody && (len(preview) < len(body) || len(preview) > maxBodyPreview), readErr == nil)
+		if authBody && len(body) != 0 {
+			req.HTTPExchange += "\n[request_body_redacted=true]"
+		}
 		req.HTTPExchange += "\n[command_disposition=" + commandDisposition(method, cmd, submitted, observed) + "]"
 		if readErr != nil {
 			req.HTTPExchange += fmt.Sprintf("\n[body_read_error=%q]", readErr.Error())
@@ -270,12 +286,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			wroteResp = true
 		}
-		s.injections(r, body, record) // the application's answer stands
+		s.injections(r, auditBody, record) // the application's answer stands
 	}
 	if !tripped && (len(artifacts) > 0 || readErr != nil || captureNote != "") {
 		runResult("request-evidence", "", "")
 	}
 	audit := summarizeResponse(r, resp)
+	if authBody {
+		audit.preview = openwebui.AuditAuthResponse(audit.preview)
+	}
+	if protectedRoute {
+		audit.headers = openwebui.AuditHeaderBlock(audit.headers)
+	}
 	if recorder, ok := s.Runner.(webapp.RequestRecorder); ok {
 		protocol := scheme
 		if namer, ok := site.App.(webapp.ProtocolNamer); ok && namer.RequestProtocol() != "" {
@@ -289,7 +311,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			TS: time.Now().UTC(), Protocol: protocol, RemoteAddr: r.RemoteAddr,
 			LocalAddr: localAddrFromRequest(r), Port: s.Port, Method: r.Method,
 			Target: r.URL.RequestURI(), Host: r.Host, UserAgent: r.UserAgent(),
-			Headers: headers, Body: append([]byte{}, body...), BodyBytes: int64(len(body)),
+			Headers: headers, Body: append([]byte{}, auditBody...), BodyBytes: int64(len(body)),
 			BodyComplete: readErr == nil, Status: audit.status, ResponseBytes: int64(audit.bodyBytes),
 			ResponseHeaders: audit.headers, ResponsePreview: audit.preview,
 			Disposition: requestDisposition(sessionSID, audit.status, readErr), SessionSID: sessionSID,
@@ -308,7 +330,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(body) > 0 {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
 				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
-				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+				formatBodyPreview(auditBody, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		} else {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
 				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
@@ -318,13 +340,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || len(body) > 0 {
 			klog.Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d body=%q headers=%q",
 				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
-				formatBodyPreview(body, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
+				formatBodyPreview(auditBody, maxLogBodyBytes), formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		} else {
 			klog.V(2).Infof("webtrap %s %s %s from=%s local=%s port=%d status=%d headers=%q",
 				scheme, r.Method, r.URL.RequestURI(), r.RemoteAddr, localAddrFromRequest(r), s.Port, audit.status,
 				formatHTTPHeadersSummary(collectHTTPHeaders(r)))
 		}
-		s.visits.note(r, scheme, audit, body)
+		s.visits.note(r, scheme, audit, auditBody)
 	}
 	klog.V(2).Infof("webtrap %s response from=%s port=%d request=%q response=%q",
 		scheme, r.RemoteAddr, s.Port, r.Method+" "+r.URL.RequestURI(), audit.transcript())
@@ -553,9 +575,13 @@ func (q *connQueue) Addr() net.Addr { return q.addr }
 // preserved, plus Transfer-Encoding when omitted from r.Header).
 func collectHTTPHeaders(r *http.Request) []holodeck.HTTPHeader {
 	out := make([]holodeck.HTTPHeader, 0, len(r.Header)+2)
+	_, protected := openwebui.AuditRoute(r.URL.Path)
 	appendHdr := func(name, val string) {
 		if len(out) >= maxHeaderCount {
 			return
+		}
+		if protected {
+			val = openwebui.AuditHeader(name, val)
 		}
 		if len(val) > maxHeaderValueBytes {
 			val = val[:maxHeaderValueBytes] + "...(truncated)"

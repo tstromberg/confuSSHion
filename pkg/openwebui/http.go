@@ -4,13 +4,17 @@
 package openwebui
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,8 +28,7 @@ const (
 	signinPath         = "/api/v1/auths/signin"
 	functionCreatePath = "/api/v1/functions/create"
 	maxClients         = 4096
-	sessionToken       = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvcGVuLXdlYnV" +
-		"pIiwicm9sZSI6ImFkbWluIn0.c2ltdWxhdGVkLW9wZW4td2VidWktdG9rZW4"
+	maxSessionsPerUser = 16
 )
 
 var (
@@ -43,6 +46,12 @@ type account struct {
 	Name     string
 	Email    string
 	Password string
+	sessions []authSession
+}
+
+type authSession struct {
+	token     string
+	expiresAt int64
 }
 
 type functionForm struct {
@@ -67,17 +76,20 @@ type functionRecord struct {
 
 // App is a small, visitor-isolated Open WebUI authentication surface.
 type App struct {
-	mu        sync.Mutex
-	accounts  map[string]account
-	functions map[string]map[string]functionRecord
+	mu         sync.Mutex
+	accounts   map[string]account
+	functions  map[string]map[string]functionRecord
+	signingKey [32]byte
 }
 
 // New returns an empty Open WebUI surface.
 func New() *App {
-	return &App{
+	a := &App{
 		accounts:  make(map[string]account),
 		functions: make(map[string]map[string]functionRecord),
 	}
+	rand.Read(a.signingKey[:])
+	return a
 }
 
 // Handles reports whether r is one of Open WebUI's exposed auth endpoints.
@@ -118,30 +130,69 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 			clear(a.accounts)
 			clear(a.functions)
 		}
+		in = a.issueSession(in)
 		a.accounts[ip] = in
 		a.mu.Unlock()
-		webapp.RecordSubmission(r, run, "openwebui-signup", "admin", "signup "+in.Email+" password "+in.Password)
+		webapp.RecordSubmission(r, run, "openwebui-signup", "admin", "signup "+in.Email)
 		return a.session(in)
 	case signinPath:
-		webapp.RecordSubmission(r, run, "openwebui-signin", "admin", "signin "+in.Email+" password "+in.Password)
+		webapp.RecordSubmission(r, run, "openwebui-signin", "admin", "signin "+in.Email)
 		a.mu.Lock()
 		stored, ok := a.accounts[ip]
-		a.mu.Unlock()
 		if !ok || !strings.EqualFold(stored.Email, in.Email) || stored.Password != in.Password {
+			a.mu.Unlock()
 			return reply(http.StatusBadRequest, map[string]any{"detail": "Invalid credentials"}, "")
 		}
+		stored = a.issueSession(stored)
+		a.accounts[ip] = stored
+		a.mu.Unlock()
 		return a.session(stored)
 	default:
 		return reply(http.StatusNotFound, map[string]any{"detail": "Not Found"}, "")
 	}
 }
 
+func (a *App) issueSession(in account) account {
+	now := time.Now().UTC()
+	expiresAt := now.Add(24 * time.Hour).Unix()
+	claims, _ := json.Marshal(struct {
+		ID        string `json:"id"`
+		SessionID string `json:"jti"`
+		IssuedAt  int64  `json:"iat"`
+		ExpiresAt int64  `json:"exp"`
+	}{accountID(in), rand.Text(), now.Unix(), expiresAt})
+	encoding := base64.RawURLEncoding
+	header := encoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	message := header + "." + encoding.EncodeToString(claims)
+	mac := hmac.New(sha256.New, a.signingKey[:])
+	mac.Write([]byte(message))
+	token := message + "." + encoding.EncodeToString(mac.Sum(nil))
+	// Copy sessions so an already-running request can safely retain its
+	// account snapshot while another sign-in issues a token.
+	sessions := slices.DeleteFunc(slices.Clone(in.sessions), func(s authSession) bool {
+		return s.expiresAt <= now.Unix()
+	})
+	if len(sessions) >= maxSessionsPerUser {
+		sessions = sessions[len(sessions)-maxSessionsPerUser+1:]
+	}
+	in.sessions = append(sessions, authSession{token: token, expiresAt: expiresAt})
+	return in
+}
+
 func (*App) session(in account) webapp.Response {
+	session := in.sessions[len(in.sessions)-1]
 	return reply(http.StatusOK, map[string]any{
 		"id": accountID(in), "email": in.Email, "name": in.Name, "role": "admin",
-		"profile_image_url": "/user.png", "token": sessionToken, "token_type": "Bearer",
-		"expires_at": time.Now().UTC().Add(24 * time.Hour).Unix(), "permissions": map[string]any{},
+		"profile_image_url": "/user.png", "token": session.token, "token_type": "Bearer",
+		"expires_at": session.expiresAt, "permissions": map[string]any{},
 	}, "")
+}
+
+func (in account) authenticates(bearer string) bool {
+	now := time.Now().Unix()
+	return slices.ContainsFunc(in.sessions, func(s authSession) bool {
+		return s.expiresAt > now && hmac.Equal([]byte(bearer), []byte("Bearer "+s.token))
+	})
 }
 
 // createFunction mirrors the administrator Functions API. Open WebUI imports
@@ -154,10 +205,12 @@ func (a *App) createFunction(r *http.Request, body []byte, run webapp.Runner) we
 		return reply(http.StatusMethodNotAllowed, map[string]any{"detail": "Method Not Allowed"}, "POST")
 	}
 	ip := remoteIP(r.RemoteAddr)
+	bearer := strings.TrimSpace(r.Header.Get("Authorization"))
 	a.mu.Lock()
-	owner, signedUp := a.accounts[ip]
+	owner := a.accounts[ip]
+	authenticated := owner.authenticates(bearer)
 	a.mu.Unlock()
-	if !signedUp || strings.TrimSpace(r.Header.Get("Authorization")) != "Bearer "+sessionToken {
+	if !authenticated {
 		return reply(http.StatusUnauthorized, map[string]any{"detail": "Not authenticated"}, "")
 	}
 
@@ -179,6 +232,10 @@ func (a *App) createFunction(r *http.Request, body []byte, run webapp.Runner) we
 	}
 
 	a.mu.Lock()
+	if !a.accounts[ip].authenticates(bearer) {
+		a.mu.Unlock()
+		return reply(http.StatusUnauthorized, map[string]any{"detail": "Not authenticated"}, "")
+	}
 	visitor := a.functions[ip]
 	if visitor == nil {
 		visitor = make(map[string]functionRecord)
