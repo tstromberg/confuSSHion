@@ -94,10 +94,7 @@ var (
 	distroFlag   = flag.String(
 		"dist",
 		"solaris11",
-		"Target distribution (solaris11, debian-amd64, debian-riscv, ubuntu-amd64, endeavouros, nixos, raspios, fedora, "+
-			"openeuler-loongarch, opensuse-leap, almalinux-ua, astra-linux, redstar, openwrt, wolfi, hisilicon-dvr, "+
-			"windows11, windows-xp, windows-server-2022, windows-server-2025, windows-311, windows-95, windows-nt-351, windows-nt-40, freebsd-amd64, freebsd-arm64, openbsd-arm64, netbsd-vax, dragonflybsd, haiku, aix, unixware, "+
-			"hurd, plan9, inferno, openvms, ultrix, unicos, zos, os400, multics, netlink-gpon, arcaos, macos, rhapsody, nextstep, irix, or random)",
+		"Target distribution ("+strings.Join(allPersonas, ", ")+", or random)",
 	)
 	rotateFlag = flag.Duration(
 		"rotate",

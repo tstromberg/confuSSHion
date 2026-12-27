@@ -51,11 +51,17 @@ if [ -z "${LLM_API_KEY:-${GEMINI_API_KEY:-}}" ] && [ -z "$(read_token_file "${LL
     exit 1
 fi
 
-ALL_PERSONAS="solaris11 debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt wolfi hisilicon-dvr windows11 windows-xp windows-server-2022 windows-server-2025 windows-311 windows-95 windows-nt-351 windows-nt-40 freebsd-amd64 freebsd-arm64 openbsd-arm64 netbsd-vax dragonflybsd haiku aix unixware hurd plan9 inferno openvms ultrix netlink-gpon arcaos macos rhapsody nextstep irix"
-# Deployable Linux distros (matches linuxPersonas in rotate.go).
-LINUX_PERSONAS="debian-amd64 debian-riscv ubuntu-amd64 endeavouros raspios fedora openeuler-loongarch opensuse-leap almalinux-ua astra-linux redstar openwrt netlink-gpon hisilicon-dvr wolfi"
-# Deployable Windows flavors (matches windowsPersonas in rotate.go).
-WINDOWS_PERSONAS="windows11 windows-xp windows-server-2022 windows-server-2025 windows-311 windows-95 windows-nt-351 windows-nt-40"
+list_personas() {
+    awk -F '[|]' -v pool="$1" '
+        !/^#/ && NF && (pool == "all" || $2 == pool) { print $1; found = 1 }
+        END { if (!found) exit 1 }
+    ' "${SCRIPT_DIR}/../personas.txt" || {
+        printf 'error: could not load persona pool "%s" from personas.txt\n' "$1" >&2
+        return 1
+    }
+}
+
+ALL_PERSONAS="$(list_personas all)"
 
 is_valid_persona() {
     want="$1"
@@ -149,7 +155,8 @@ fi
 CHOSEN=""
 if [ "${WINDOWS_DEPLOY}" = "1" ]; then
     PERSONA_POOL="windows"
-    CHOSEN="$(pick_random_persona "${EXISTING}" "${WINDOWS_PERSONAS}")"
+    POOL_PERSONAS="$(list_personas "${PERSONA_POOL}")"
+    CHOSEN="$(pick_random_persona "${EXISTING}" "${POOL_PERSONAS}")"
     if [ -n "${EXISTING}" ]; then
         printf '==> Re-rolling Windows persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
     else
@@ -157,7 +164,8 @@ if [ "${WINDOWS_DEPLOY}" = "1" ]; then
     fi
 elif [ "${LINUX_DEPLOY}" = "1" ]; then
     PERSONA_POOL="linux"
-    CHOSEN="$(pick_random_persona "${EXISTING}" "${LINUX_PERSONAS}")"
+    POOL_PERSONAS="$(list_personas "${PERSONA_POOL}")"
+    CHOSEN="$(pick_random_persona "${EXISTING}" "${POOL_PERSONAS}")"
     if [ -n "${EXISTING}" ]; then
         printf '==> Re-rolling Linux persona on %s: %s -> %s\n' "${TARGET_LABEL}" "${EXISTING}" "${CHOSEN}"
     else

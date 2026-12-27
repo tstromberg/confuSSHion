@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify hacks/rollout.sh routing, ordering, and failure gates with fake SSH."""
+"""Verify rollout routing, failure gates, and deploy persona selection."""
 import json
 import os
 from pathlib import Path
@@ -375,6 +375,46 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(set(calls), {"bilbo", "scan-lax", "scan-mci", "scan-dfw"})
         self.assertEqual(self.last_tokens, {})
+
+
+class DeployPersonaTests(unittest.TestCase):
+    def test_deploy_targets_can_select_every_persona_in_their_pool(self):
+        catalog = (REPO_ROOT / "personas.txt").read_text().splitlines()
+        personas = [line.split("|")[:2] for line in catalog if line and not line.startswith("#")]
+        with tempfile.TemporaryDirectory(prefix="confusshion-deploy-test-") as tmp:
+            for name, script in (
+                ("ssh", "exit 0"),
+                ("od", 'printf "%s\\n" "$DEPLOY_TEST_RANDOM_INDEX"'),
+            ):
+                path = Path(tmp) / name
+                path.write_text(f"#!/bin/sh\n{script}\n")
+                path.chmod(0o755)
+
+            for target, pool in (
+                ("deploy-random", "all"),
+                ("deploy-linux", "linux"),
+                ("deploy-windows", "windows"),
+            ):
+                names = [name for name, family in personas if pool in ("all", family)]
+                for index, name in enumerate(names):
+                    with self.subTest(target=target, persona=name):
+                        # Stop deploy-persona.sh after it has accepted the selected persona.
+                        result = subprocess.run(
+                            ["make", target, "HOST=mock-worker", "PORT=invalid"],
+                            cwd=REPO_ROOT,
+                            env={
+                                "PATH": f"{tmp}:{os.environ['PATH']}",
+                                "MASTER_TOKEN": "test-token",
+                                "LLM_API_KEY": "test-token",
+                                "DEPLOY_TEST_RANDOM_INDEX": str(index),
+                            },
+                            text=True,
+                            capture_output=True,
+                            timeout=10,
+                        )
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(f'persona "{name}" for mock-worker', result.stdout)
+                        self.assertIn("PORT must be a numeric port", result.stderr)
 
 
 if __name__ == "__main__":

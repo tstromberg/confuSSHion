@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"fmt"
 	"log"
 	"math/big"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,89 +28,33 @@ const (
 	configuredDistSyncKey = "configured_dist"
 )
 
-// allPersonas lists every supported OS personality eligible for random selection
-// and automatic rotation.
-var allPersonas = []string{
-	"macos", "rhapsody", "nextstep", "irix",
-	"solaris11",
-	"debian-amd64",
-	"debian-riscv",
-	"ubuntu-amd64",
-	"endeavouros",
-	"nixos",
-	"fedora",
-	"openeuler-loongarch",
-	"opensuse-leap",
-	"almalinux-ua",
-	"astra-linux",
-	"redstar",
-	"openwrt",
-	"windows11",
-	"windows-xp",
-	"windows-server-2022",
-	"windows-server-2025",
-	"windows-311",
-	"windows-95",
-	"windows-nt-351",
-	"windows-nt-40",
-	"freebsd-amd64",
-	"freebsd-arm64",
-	"openbsd-arm64",
-	"netbsd-vax",
-	"haiku",
-	"aix",
-	"plan9",
-	"inferno",
-	"openvms",
-	"ultrix",
-	"unicos",
-	"zos",
-	"os400",
-	"multics",
-	"unixware",
-	"raspios",
-	"dragonflybsd",
-	"hurd",
-	"netlink-gpon",
-	"hisilicon-dvr",
-	"arcaos",
-	"wolfi",
-}
+//go:embed personas.txt
+var personaCatalog string
 
-// linuxPersonas is the Linux subset of allPersonas. GNU Hurd is omitted.
-// make rollout-linux deploys one of the distros that have a deploy target, then
-// --persona-pool=linux keeps later rotation inside this list.
-var linuxPersonas = []string{
-	"debian-amd64",
-	"debian-riscv",
-	"ubuntu-amd64",
-	"endeavouros",
-	"nixos",
-	"raspios",
-	"fedora",
-	"openeuler-loongarch",
-	"opensuse-leap",
-	"almalinux-ua",
-	"astra-linux",
-	"redstar",
-	"openwrt",
-	"netlink-gpon",
-	"hisilicon-dvr",
-	"wolfi",
-}
+var allPersonas, linuxPersonas, windowsPersonas = loadPersonaPools()
 
-// windowsPersonas is the Windows subset of allPersonas.
-// make rollout-windows deploys one of these flavors, then --persona-pool=windows
-// keeps later rotation inside this list.
-var windowsPersonas = []string{
-	"windows11",
-	"windows-xp",
-	"windows-server-2022",
-	"windows-server-2025",
-	"windows-311",
-	"windows-95",
-	"windows-nt-351",
-	"windows-nt-40",
+func loadPersonaPools() (all, linux, windows []string) {
+	for line := range strings.SplitSeq(personaCatalog, "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "|")
+		if len(fields) != 5 || fields[0] == "" || slices.Contains(all, fields[0]) {
+			panic(fmt.Sprintf("invalid persona catalog row %q", line))
+		}
+		name, pool := fields[0], fields[1]
+		all = append(all, name)
+		switch pool {
+		case "linux":
+			linux = append(linux, name)
+		case "windows":
+			windows = append(windows, name)
+		case "other":
+		default:
+			panic(fmt.Sprintf("invalid persona pool %q for %q", pool, name))
+		}
+	}
+	return all, linux, windows
 }
 
 func personasInPool(pool string) ([]string, error) {

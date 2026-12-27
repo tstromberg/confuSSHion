@@ -2,7 +2,7 @@
 
 An SSH honeypot having an identity crisis. Watch live bots at **[bots.atomdrift.org](https://bots.atomdrift.org)**.
 
-One Go binary, 42 operating systems. Attacker commands never touch the host: they run in an emulated shell over a per-IP copy-on-write filesystem.
+One Go binary simulates the operating systems below. Attacker commands never touch the host: they run in an emulated shell over a per-IP copy-on-write filesystem.
 
 **The odd design choice:** where possible, filesystems come from the vendor's real install media. confuSSHion downloads and verifies the ISO, rootfs, or install sets, then parses them in pure Go (ISO 9660, Solaris UFS, tar, RPM, Haiku packages). Binaries, man pages, and package databases are genuine, so poking around looks like the real OS.
 
@@ -33,6 +33,10 @@ One Go binary, 42 operating systems. Attacker commands never touch the host: the
 | 🪟 Windows NT 4.0 SP6a (i686) | 🪟 Windows XP SP3 (i386) |
 | 🪟 Windows 11 Pro (amd64) | 🪟 Windows Server 2022 (amd64) |
 | 🪟 Windows Server 2025 (amd64) | 🐺 Wolfi (amd64) |
+| Cray UNICOS 10.0.0.5 | IBM i 7.5 (Power10) |
+| IBM z/OS 3.1 (z16 LPAR) | Multics (DPS8M) |
+
+Random rollout and automatic rotation both use the [persona catalog](personas.txt).
 
 ## Simulated Services
 
