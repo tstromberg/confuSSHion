@@ -95,7 +95,7 @@ func decodeUTF16LEBase64(encoded string) (string, error) {
 func (s *cmdSession) evalPowerShellStmt(ctx context.Context, stmt string, stdout, stderr io.Writer, depth int) int {
 	// Handle .NET WebClient DownloadFile(url, dest) cradle.
 	if m := reDownloadFile.FindStringSubmatch(stmt); len(m) == 3 {
-		if err := s.downloadToVFS(ctx, m[1], m[2], s.psUserAgent()); err != nil {
+		if _, err := s.downloadToVFS(ctx, m[1], m[2], s.psUserAgent()); err != nil {
 			wprintf(stderr, "Exception calling \"DownloadFile\" with \"2\" argument(s): \"%v\"\r\n", err)
 			return 1
 		}
@@ -275,7 +275,7 @@ func (s *cmdSession) psInvokeWebRequest(ctx context.Context, args []string, stdo
 	}
 	ua := s.psUserAgent()
 	if outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, ua); err != nil {
+		if _, err := s.downloadToVFS(ctx, rawURL, outFile, ua); err != nil {
 			wprintf(stderr, "Invoke-WebRequest : %v\r\n", err)
 			return 1
 		}

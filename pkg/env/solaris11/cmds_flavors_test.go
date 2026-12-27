@@ -54,6 +54,13 @@ func TestCoreutilsErrorFlavors(t *testing.T) {
 		{"busybox mv", ApplyBusyBoxCoreutils, "mv /no/src /tmp/dst", "mv: can't rename '/no/src': No such file or directory", 1},
 		{"bsd mv", ApplyBSDCoreutils, "mv /no/src /tmp/dst", "mv: rename /no/src to /tmp/dst: No such file or directory", 1},
 
+		{"solaris rm missing", nil, "rm 0", "rm: cannot remove 0: No such file or directory", 1},
+		{"gnu rm missing", ApplyGNUCoreutils, "rm 0", "rm: cannot remove '0': No such file or directory", 1},
+		{"gnu rm empty operand", ApplyGNUCoreutils, `rm -- ""`, "rm: cannot remove '': No such file or directory", 1},
+		{"gnu rm force", ApplyGNUCoreutils, `rm -f -- "" 0 /tmp/file && test ! -e /tmp/file`, "", 0},
+		{"busybox rm missing", ApplyBusyBoxCoreutils, "rm 0", "rm: can't remove '0': No such file or directory", 1},
+		{"bsd rm missing", ApplyBSDCoreutils, "rm 0", "rm: 0: No such file or directory", 1},
+
 		{"solaris rmdir missing", nil, "rmdir /no/dir", `rmdir: directory "/no/dir": No such file or directory`, 2},
 		{"gnu rmdir missing", ApplyGNUCoreutils, "rmdir /no/dir", "rmdir: failed to remove '/no/dir': No such file or directory", 1},
 		{"gnu rmdir file", ApplyGNUCoreutils, "rmdir /tmp/file", "rmdir: failed to remove '/tmp/file': Not a directory", 1},

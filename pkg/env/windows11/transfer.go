@@ -7,8 +7,11 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
+	"github.com/tstromberg/confuSSHion/pkg/shell"
+	"github.com/tstromberg/confuSSHion/pkg/xfer"
 )
 
 // curlValueOpts are curl's options that take a value, which is not the URL.
@@ -20,29 +23,30 @@ var curlValueOpts = map[string]bool{
 	"-w": true, "--write-out": true, "-T": true, "--upload-file": true, "-F": true, "--form": true,
 	"--retry": true, "-r": true, "--range": true, "-C": true, "--continue-at": true,
 	"--limit-rate": true, "--resolve": true, "--cacert": true, "-E": true, "--cert": true,
+	"-o": true, "--output": true,
 }
 
-func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAgent string) error {
+func (s *cmdSession) downloadToVFS(ctx context.Context, rawURL, outPath, userAgent string) (int, error) {
 	if s.env.offline(rawURL) {
-		return errors.New("network unavailable")
+		return 0, errors.New("network unavailable")
 	}
 	resp, err := s.env.download(ctx, s.fsys, rawURL, userAgent)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
-		return err
+		return 0, err
 	}
 	if resp == nil || resp.Code >= 400 {
 		code := 0
 		if resp != nil {
 			code = resp.Code
 		}
-		return fmt.Errorf("HTTP status %d", code)
+		return 0, fmt.Errorf("HTTP status %d", code)
 	}
 	vfsTarget := winToVFS(s.fsys, s.cwd, outPath)
 	if err := s.fsys.WriteFile(vfsTarget, resp.Body, 0o644, false); err != nil {
-		return err
+		return 0, err
 	}
 	s.fsys.SetSourceURL(vfsTarget, rawURL)
-	return nil
+	return len(resp.Body), nil
 }
 
 func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -66,7 +70,7 @@ func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, std
 	if outFile == "" {
 		outFile = path.Base(rawURL)
 	}
-	if err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft-CryptoAPI/"+s.env.flavor.VersionMajorMinor); err != nil {
+	if _, err := s.downloadToVFS(ctx, rawURL, outFile, "Microsoft-CryptoAPI/"+s.env.flavor.VersionMajorMinor); err != nil {
 		wprintf(stderr, "CertUtil: -URLCache command FAILED: %v\r\n", err)
 		return 1
 	}
@@ -77,7 +81,8 @@ func (s *cmdSession) cmdCertutil(ctx context.Context, args []string, stdout, std
 func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var rawURL, outFile string
 	remoteName := false
-	if curlSilent(args) {
+	showErrors, showProgress := curlDisplay(args)
+	if !showErrors {
 		stderr = io.Discard
 	}
 	for i := 0; i < len(args); i++ {
@@ -90,6 +95,14 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 		case "-O", "--remote-name":
 			remoteName = true
 		default:
+			if value, ok := strings.CutPrefix(args[i], "--output="); ok {
+				outFile = value
+				continue
+			}
+			if value, ok := strings.CutPrefix(args[i], "-o"); ok {
+				outFile = value
+				continue
+			}
 			if curlValueOpts[args[i]] {
 				i++ // its value is not the URL
 				continue
@@ -110,10 +123,15 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 	if curlUA == "" {
 		curlUA = "curl/8.9.1"
 	}
-	if outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, curlUA); err != nil {
+	start := time.Now()
+	if outFile != "" && outFile != "-" {
+		size, err := s.downloadToVFS(ctx, rawURL, outFile, curlUA)
+		if err != nil {
 			wprintf(stderr, "curl: (7) Failed to connect: %v\r\n", err)
 			return 7
+		}
+		if showProgress {
+			printCurlProgress(stderr, size, time.Since(start))
 		}
 		return 0
 	}
@@ -128,6 +146,9 @@ func (s *cmdSession) cmdCurl(ctx context.Context, args []string, stdout, stderr 
 	}
 	if resp != nil {
 		_, _ = stdout.Write(resp.Body) //nolint:errcheck // best-effort
+		if _, terminal := stdout.(*shell.TerminalWriter); showProgress && !terminal {
+			printCurlProgress(stderr, len(resp.Body), time.Since(start))
+		}
 	}
 	return 0
 }
@@ -150,7 +171,7 @@ func (s *cmdSession) cmdBitsadmin(ctx context.Context, args []string, stdout, st
 		bitsVer = "BITSADMIN version 2.0\r\n"
 	}
 	if rawURL != "" && outFile != "" {
-		if err := s.downloadToVFS(ctx, rawURL, outFile, bitsUA); err != nil {
+		if _, err := s.downloadToVFS(ctx, rawURL, outFile, bitsUA); err != nil {
 			wprintf(stderr, "BITSADMIN: Unable to complete transfer: %v\r\n", err)
 			return 1
 		}
@@ -161,21 +182,31 @@ func (s *cmdSession) cmdBitsadmin(ctx context.Context, args []string, stdout, st
 	return 0
 }
 
-// curlSilent reports whether args make curl print no errors: -s without -S,
-// alone or among short options such as -fsSL.
-func curlSilent(args []string) bool {
-	silent, show := false, false
-	for _, a := range args {
+func printCurlProgress(w io.Writer, size int, elapsed time.Duration) {
+	wprint(w, strings.ReplaceAll(xfer.CurlProgress(size, elapsed), "\n", "\r\n"))
+}
+
+// curlDisplay resolves the error and progress switches independently.
+func curlDisplay(args []string) (showErrors, showProgress bool) {
+	silent, show, noProgress := false, false, false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch {
 		case a == "--silent":
 			silent = true
 		case a == "--show-error":
 			show = true
-		case len(a) > 1 && a[0] == '-' && a[1] != '-' && !curlValueOpts[a]:
+		case a == "--no-progress-meter":
+			noProgress = true
+		case a == "--progress-meter":
+			noProgress = false
+		case curlValueOpts[a]:
+			i++
+		case len(a) > 1 && a[0] == '-' && a[1] != '-' && a[1] != 'o':
 			silent = silent || strings.ContainsRune(a, 's')
 			show = show || strings.ContainsRune(a, 'S')
 		default:
 		}
 	}
-	return silent && !show
+	return !silent || show, !silent && !noProgress
 }

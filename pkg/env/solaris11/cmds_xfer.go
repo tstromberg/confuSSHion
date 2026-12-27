@@ -341,6 +341,7 @@ type curlOpts struct {
 	urls       []string
 	remoteName bool
 	silent     bool
+	noProgress bool
 	failErr    bool
 	headOnly   bool
 	showHeader bool
@@ -383,6 +384,10 @@ func parseCurlArgs(args []string, defaultUA string) curlOpts {
 			switch arg {
 			case "--silent":
 				opts.silent = true
+			case "--no-progress-meter":
+				opts.noProgress = true
+			case "--progress-meter":
+				opts.noProgress = false
 			case "--remote-name":
 				opts.remoteName = true
 			case "--fail":
@@ -489,7 +494,7 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			Status:   resp.Status,
 		})
 		paceTransfer(ctx, len(resp.Body), time.Since(start))
-		elapsed := max(time.Since(start), time.Millisecond)
+		elapsed := time.Since(start)
 		if opts.failErr && resp.Code >= 400 {
 			if !opts.silent {
 				proc.Errorf("curl: (22) The requested URL returned error: %s", resp.Status)
@@ -514,6 +519,9 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			// Kept as a sample: curl | sh runs a script no file holds.
 			proc.Sh.FS.CaptureSample(path.Join("/dev/stdout", urlBaseName(parsed)), fullURL, resp.Body)
 			writeBytes(proc.Stdout, resp.Body)
+			if !opts.silent && !opts.noProgress && !proc.StdoutIsTerminal() {
+				writeBytes(proc.Stderr, []byte(xfer.CurlProgress(len(resp.Body), elapsed)))
+			}
 			continue
 		}
 		destAbs := proc.Abs(dest)
@@ -525,8 +533,8 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 			status = 23
 			continue
 		}
-		if !opts.silent {
-			printCurlProgress(proc, len(resp.Body), elapsed)
+		if !opts.silent && !opts.noProgress {
+			writeBytes(proc.Stderr, []byte(xfer.CurlProgress(len(resp.Body), elapsed)))
 		}
 	}
 	return status
@@ -544,43 +552,6 @@ func paceTransfer(ctx context.Context, bytes int, actual time.Duration) {
 	if deficit := target - actual; deficit > 0 {
 		sleepCtx(ctx, deficit)
 	}
-}
-
-func printCurlProgress(proc *shell.Proc, size int, elapsed time.Duration) {
-	secs := elapsed.Seconds()
-	rate := int(float64(size) / secs)
-	if rate <= 0 {
-		rate = size
-	}
-	spent := fmtDurationHMS(elapsed)
-	proc.Errorf("  %% Total    %% Received %% Xferd  Average Speed   Time    Time     Time  Current")
-	proc.Errorf("                                 Dload  Upload   Total   Spent    Left  Speed")
-	proc.Errorf("100 %5s  100 %5s    0     0  %6s      0 %s %s --:--:-- %6s",
-		formatCurlSize(size), formatCurlSize(size), formatCurlSize(rate), spent, spent, formatCurlSize(rate))
-}
-
-func formatCurlSize(n int) string {
-	switch {
-	case n >= 1024*1024:
-		return strconv.Itoa(n/(1024*1024)) + "M"
-	case n >= 100000:
-		return strconv.Itoa(n/1024) + "k"
-	default:
-		return strconv.Itoa(n)
-	}
-}
-
-func fmtDurationHMS(d time.Duration) string {
-	total := int(d.Seconds())
-	if total <= 0 {
-		return "--:--:--"
-	}
-	h := total / 3600
-	m := (total % 3600) / 60
-	s := total % 60
-	return strconv.Itoa(h/10) + strconv.Itoa(h%10) + ":" +
-		strconv.Itoa(m/10) + strconv.Itoa(m%10) + ":" +
-		strconv.Itoa(s/10) + strconv.Itoa(s%10)
 }
 
 func normalizeURL(raw string) string {

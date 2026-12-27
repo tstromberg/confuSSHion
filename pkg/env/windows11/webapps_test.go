@@ -2,11 +2,41 @@ package windows11
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
+
+func TestWindowsCurlProgress(t *testing.T) {
+	e, fsys := newTestFS(t)
+	const curl = "curl.exe http://localhost/ -o-"
+	const meter = "% Total"
+	for _, tc := range []struct {
+		cmd      string
+		progress bool
+	}{
+		{curl + " | findstr IIS", true},
+		{curl + " --no-progress-meter | findstr IIS", false},
+		{curl + " -sS | findstr IIS", false},
+	} {
+		code, stdout, stderr := runWin(e, fsys, tc.cmd, nil)
+		if code != 0 || !strings.Contains(stdout, "IIS Windows") || strings.Contains(stdout, meter) ||
+			strings.Contains(stderr, meter) != tc.progress {
+			t.Errorf("%q: exit=%d stdout=%q stderr=%q, want IIS response and progress=%v", tc.cmd, code, stdout, stderr, tc.progress)
+		}
+	}
+	var output bytes.Buffer
+	rw := struct {
+		io.Reader
+		io.Writer
+	}{strings.NewReader(curl + "\rexit\r"), &output}
+	e.RunInteractive(t.Context(), fsys, "/C/Users/Administrator", rw, nil, nil, nil)
+	if !strings.Contains(output.String(), "IIS Windows") || strings.Contains(output.String(), meter) {
+		t.Errorf("interactive curl output = %q, want IIS response without a progress meter", output.String())
+	}
+}
 
 func TestWindowsNodeUsesVirtualFiles(t *testing.T) {
 	e, fsys := newTestFS(t)

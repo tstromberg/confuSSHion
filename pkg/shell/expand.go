@@ -196,6 +196,10 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 				return err
 			}
 		case *syntax.CmdSubst:
+			if len(p.Stmts) == 0 {
+				e.expanded("", quoted)
+				continue
+			}
 			if e.sh.depth >= maxDepth {
 				return errors.New("maximum recursion depth exceeded")
 			}
@@ -205,6 +209,7 @@ func (e *expander) word(ctx context.Context, parts []syntax.WordPart, quoted, al
 			out := &limitedBuffer{max: vfs.MaxBytes}
 			sub.stmts(ctx, p.Stmts, fds{in: strings.NewReader(""), out: out, err: e.sh.Stderr})
 			e.sh.Status = sub.Status
+			e.sh.substStatus = sub.Status
 			e.sh.steps = sub.steps
 			e.expanded(strings.TrimRight(out.String(), "\n"), quoted)
 		case *syntax.ArithmExp:

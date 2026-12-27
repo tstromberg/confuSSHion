@@ -213,6 +213,7 @@ func ApplyGNUCoreutils(portable map[string]shell.Command) {
 	portable["chmod"] = CmdGNUChmod
 	portable["cp"] = CmdGNUCp
 	portable["mv"] = CmdGNUMv
+	portable["rm"] = CmdGNURm
 	portable["rmdir"] = CmdGNURmdir
 	portable["dd"] = CmdGNUDD
 	portable["grep"] = CmdGNUGrep
@@ -227,6 +228,7 @@ func ApplyBSDCoreutils(portable map[string]shell.Command) {
 	portable["chmod"] = CmdBSDChmod
 	portable["cp"] = CmdBSDCp
 	portable["mv"] = CmdBSDMv
+	portable["rm"] = CmdBSDRm
 	portable["rmdir"] = CmdBSDRmdir
 	portable["grep"] = CmdBSDGrep
 	portable["egrep"] = CmdBSDEgrep
@@ -240,6 +242,7 @@ func ApplyBusyBoxCoreutils(portable map[string]shell.Command) {
 	portable["chmod"] = CmdBusyBoxChmod
 	portable["cp"] = CmdBusyBoxCp
 	portable["mv"] = CmdBusyBoxMv
+	portable["rm"] = CmdBusyBoxRm
 	portable["rmdir"] = CmdBusyBoxRmdir
 	portable["grep"] = CmdBusyBoxGrep
 	portable["egrep"] = CmdBusyBoxEgrep

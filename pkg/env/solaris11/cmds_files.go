@@ -560,6 +560,25 @@ var (
 )
 
 func cmdRm(_ context.Context, proc *shell.Proc) int {
+	return runRm(proc, cmdFlavorSolaris)
+}
+
+// CmdGNURm implements rm with GNU coreutils diagnostics.
+func CmdGNURm(_ context.Context, proc *shell.Proc) int {
+	return runRm(proc, cmdFlavorGNU)
+}
+
+// CmdBSDRm implements rm with BSD diagnostics.
+func CmdBSDRm(_ context.Context, proc *shell.Proc) int {
+	return runRm(proc, cmdFlavorBSD)
+}
+
+// CmdBusyBoxRm implements rm with BusyBox diagnostics.
+func CmdBusyBoxRm(_ context.Context, proc *shell.Proc) int {
+	return runRm(proc, cmdFlavorBusyBox)
+}
+
+func runRm(proc *shell.Proc, flavor cmdFlavor) int {
 	recursive := false
 	force := false
 	var files []string
@@ -598,6 +617,10 @@ func cmdRm(_ context.Context, proc *shell.Proc) int {
 		if force {
 			return 0
 		}
+		if flavor == cmdFlavorGNU {
+			proc.Errorf("rm: missing operand\nTry 'rm --help' for more information.")
+			return 1
+		}
 		proc.Errorf("usage: rm [-fiRr] file ...")
 		return 2
 	}
@@ -605,6 +628,13 @@ func cmdRm(_ context.Context, proc *shell.Proc) int {
 	removed := 0
 	cwd := path.Clean(proc.Sh.Dir)
 	for _, name := range files {
+		if name == "" {
+			if !force {
+				reportRmError(proc, flavor, name, vfs.ErrNotExist)
+				status = 1
+			}
+			continue
+		}
 		trimmed := strings.TrimRight(name, "/")
 		base := path.Base(trimmed)
 		if name == "/" || trimmed == "" {
@@ -628,17 +658,12 @@ func cmdRm(_ context.Context, proc *shell.Proc) int {
 			status = 2
 			continue
 		}
-		if rmBusyMountpoints[abs] {
-			proc.Errorf("rm: cannot remove %s: Device busy", name)
-			status = 1
-			continue
-		}
 		if recursive && rmProtectedRoots[abs] {
+			err := errDeviceBusy
 			if !proc.Sh.FS.Superuser() {
-				proc.Errorf("rm: cannot remove %s: Permission denied", name)
-			} else {
-				proc.Errorf("rm: cannot remove %s: Device busy", name)
+				err = vfs.ErrPerm
 			}
+			reportRmError(proc, flavor, name, err)
 			status = 1
 			continue
 		}
@@ -646,15 +671,39 @@ func cmdRm(_ context.Context, proc *shell.Proc) int {
 			if force && errors.Is(err, vfs.ErrNotExist) {
 				continue
 			}
-			if errors.Is(err, errDeviceBusy) {
-				proc.Errorf("rm: cannot remove %s: Device busy", name)
-			} else {
-				proc.Errorf("rm: cannot remove %s: %s", name, vfsErrMsg(err))
-			}
+			reportRmError(proc, flavor, name, err)
 			status = 1
 		}
 	}
 	return status
+}
+
+func reportRmError(proc *shell.Proc, flavor cmdFlavor, name string, err error) {
+	msg := vfsErrMsg(err)
+	if errors.Is(err, errDeviceBusy) {
+		msg = "Device busy"
+	}
+	switch flavor {
+	case cmdFlavorGNU:
+		quoted := shellQuote(name)
+		if strings.ContainsRune(name, '\'') && !strings.ContainsAny(name, "\"$\x60\\") {
+			quoted = "\"" + name + "\""
+		}
+		proc.Errorf("rm: cannot remove %s: %s", quoted, msg)
+	case cmdFlavorBSD:
+		if errors.Is(err, vfs.ErrIsDir) {
+			msg = "is a directory"
+		}
+		proc.Errorf("rm: %s: %s", name, msg)
+	case cmdFlavorBusyBox:
+		if errors.Is(err, vfs.ErrIsDir) {
+			proc.Errorf("rm: '%s' is a directory", name)
+			return
+		}
+		proc.Errorf("rm: can't remove '%s': %s", name, msg)
+	default:
+		proc.Errorf("rm: cannot remove %s: %s", name, msg)
+	}
 }
 
 func removePath(fsys *vfs.FS, abs string, recursive bool, removed *int) error {

@@ -121,7 +121,7 @@ func (e *Env) RunInteractive(
 			onStart(line)
 		}
 		var capBuf bytes.Buffer
-		mw := io.MultiWriter(out, &capBuf)
+		mw := &shell.TerminalWriter{Writer: io.MultiWriter(out, &capBuf)}
 		code := sess.execLine(ctx, line, strings.NewReader(""), mw, mw)
 		sess.last = code
 		if onCmd != nil {

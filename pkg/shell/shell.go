@@ -111,6 +111,17 @@ func (p *Proc) Terminal() bool {
 	return p.Sh.TTY != nil && p.Stdout == p.Sh.Stdout
 }
 
+// StdoutIsTerminal reports whether stdout leads to a terminal, even in a
+// non-interactive child shell that inherited its parent's output.
+func (p *Proc) StdoutIsTerminal() bool {
+	_, terminal := p.Stdout.(*TerminalWriter)
+	return terminal || p.Terminal()
+}
+
+// TerminalWriter marks an output stream as terminal-backed across redirections
+// and child shells.
+type TerminalWriter struct{ io.Writer }
+
 // ExecReplaced reports whether a non-interactive shell (-c) exec-optimized
 // itself away to run this single simple command directly, as bash does for
 // `ssh host 'LC_ALL=C top -bn1'`.
@@ -247,6 +258,7 @@ type Shell struct {
 	PathExt        []string      // suffixes tried after a program's bare name, as OS/2 kLIBC finds ls.exe for ls
 	Dialect        Dialect
 	Status         int
+	substStatus    int // last command substitution in the current statement, or zero
 	PID            int
 	LastBG         int
 	Umask          int
@@ -703,6 +715,8 @@ func (s *Shell) RunInteractive(ctx context.Context, rw io.ReadWriter, prompt fun
 				}
 			}
 		}
+		s.Stdout = &TerminalWriter{s.Stdout}
+		s.Stderr = &TerminalWriter{s.Stderr}
 		s.lineBase = lines - strings.Count(full, "\n") - 1
 		s.Run(ctx, full)
 		s.flushCommand = nil
@@ -886,6 +900,7 @@ func (s *Shell) stmt(ctx context.Context, st *syntax.Stmt, f fds) {
 		}
 	}
 
+	s.substStatus = 0
 	f, op, err := s.redirect(ctx, st.Redirs, f)
 	if err != nil {
 		dropBG()
@@ -951,7 +966,7 @@ func source(node syntax.Node) string {
 func (s *Shell) cmd(ctx context.Context, cmd syntax.Command, f fds) int {
 	switch c := cmd.(type) {
 	case nil:
-		return s.Status
+		return s.substStatus
 	case *syntax.CallExpr:
 		return s.call(ctx, c, f)
 	case *syntax.DeclClause:
@@ -1393,7 +1408,7 @@ func (s *Shell) call(ctx context.Context, c *syntax.CallExpr, f fds) int {
 		for k, v := range vars {
 			s.setVar(k, v)
 		}
-		return s.Status
+		return s.substStatus
 	}
 
 	if body := s.funcs[args[0]]; body != nil {
