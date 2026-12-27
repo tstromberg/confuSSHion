@@ -141,9 +141,11 @@ type pgBackend struct {
 	local           string
 	app             string
 	role            string
+	database        string
 	password        string
 	pendingSQLInput string
 	pendingSQL      strings.Builder
+	pendingSQLError bool
 	pendingCmds     []pgPendingCmd
 	sqlRecorded     int
 	statements      int
@@ -167,6 +169,12 @@ func (b *pgBackend) SetRolePassword(role, password string) {
 	b.h.SetServicePassword(b.ctx, "pgsql/password", b.remote, role, password)
 }
 
+func (b *pgBackend) SetDatabase(database string) {
+	b.mu.Lock()
+	b.database = database
+	b.mu.Unlock()
+}
+
 func (b *pgBackend) ensureSession(firstStmt string) *holodeck.ServiceSession {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -181,7 +189,7 @@ func (b *pgBackend) ensureSession(firstStmt string) *holodeck.ServiceSession {
 		Password:      b.password,
 		AuthMethod:    "pgsql/" + b.role,
 		ClientVersion: b.app,
-		LoginCommand:  truncateSQL(firstStmt),
+		LoginCommand:  truncateSQL("-- database: " + strconv.Quote(b.database) + "\n" + firstStmt),
 		ExchangeKind:  "sql",
 	}
 	b.ss = b.h.StartServiceSession(b.ctx, &req)
@@ -220,31 +228,43 @@ func (b *pgBackend) Note(stmt, outcome string) {
 
 	b.mu.Lock()
 	b.statements++
-	klog.V(1).Infof("pgsql from=%s role=%q stmt=%q outcome=%q", b.remote, b.role, truncateSQL(stmt), truncateSQL(outcome))
+	klog.V(1).Infof("pgsql from=%s role=%q db=%q stmt=%q outcome=%q", b.remote, b.role, b.database, truncateSQL(stmt), truncateSQL(outcome))
 	if b.sqlRecorded < maxPGTranscript {
 		if b.pendingSQLInput == "" {
 			b.pendingSQLInput = truncateSQL(stmt)
 		}
 		b.pendingSQL.WriteString(entry.String())
+		b.pendingSQLError = b.pendingSQLError || strings.HasPrefix(outcome, "ERROR:  ")
 		b.sqlRecorded += entry.Len()
 	}
 	var flushSQL, flushInput string
+	var exitCode int
 	var cmds []pgPendingCmd
 	if len(b.pendingCmds) > 0 {
-		flushSQL, flushInput = b.pendingSQL.String(), b.pendingSQLInput
-		b.pendingSQL.Reset()
-		b.pendingSQLInput = ""
+		flushSQL, flushInput, exitCode = b.takePendingSQL()
 		cmds = b.pendingCmds
 		b.pendingCmds = nil
 	}
 	b.mu.Unlock()
 
 	if flushSQL != "" {
-		ss.RecordEvent(b.ctx, "sql", flushInput, flushSQL, 0)
+		ss.RecordEvent(b.ctx, "sql", flushInput, flushSQL, exitCode)
 	}
 	for _, c := range cmds {
 		ss.RecordEvent(b.ctx, "cmd", c.cmd, c.output, c.exitCode)
 	}
+}
+
+// takePendingSQL drains the transcript batch. The caller holds b.mu.
+func (b *pgBackend) takePendingSQL() (output, input string, exitCode int) {
+	output, input = b.pendingSQL.String(), b.pendingSQLInput
+	if b.pendingSQLError {
+		exitCode = 1
+	}
+	b.pendingSQL.Reset()
+	b.pendingSQLInput = ""
+	b.pendingSQLError = false
+	return output, input, exitCode
 }
 
 // flush records any remaining SQL statements and closes the connection's
@@ -252,9 +272,7 @@ func (b *pgBackend) Note(stmt, outcome string) {
 func (b *pgBackend) flush(ctx context.Context) {
 	b.mu.Lock()
 	ss := b.ss
-	sqlText, sqlInput := b.pendingSQL.String(), b.pendingSQLInput
-	b.pendingSQL.Reset()
-	b.pendingSQLInput = ""
+	sqlText, sqlInput, exitCode := b.takePendingSQL()
 	cmds := b.pendingCmds
 	b.pendingCmds = nil
 	b.mu.Unlock()
@@ -264,7 +282,7 @@ func (b *pgBackend) flush(ctx context.Context) {
 	}
 	bg := context.WithoutCancel(ctx)
 	if sqlText != "" {
-		ss.RecordEvent(bg, "sql", sqlInput, sqlText, 0)
+		ss.RecordEvent(bg, "sql", sqlInput, sqlText, exitCode)
 	}
 	for _, c := range cmds {
 		ss.RecordEvent(bg, "cmd", c.cmd, c.output, c.exitCode)

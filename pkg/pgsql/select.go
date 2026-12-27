@@ -1361,7 +1361,7 @@ func isTruthy(v *string) bool {
 }
 
 func isNumericOID(oid uint32) bool {
-	return oid == oidInt4 || oid == oidInt8 || oid == oidOID || oid == 1700
+	return oid == oidInt4 || oid == oidInt8 || oid == oidOID || oid == oidFloat8 || oid == 1700
 }
 
 func compareValues(a string, aOID uint32, b string, bOID uint32) int {
@@ -1536,6 +1536,9 @@ func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (v
 		}
 		return value{v: new("{public}"), oid: oidText}, true, nil
 	case "pg_database_size":
+		if len(args) == 1 && args[0] == nil {
+			return value{oid: oidInt8}, true, nil
+		}
 		v, oid, perr := s.databaseSize(argString(args, 0), len(argOIDs) > 0 && isNumericOID(argOIDs[0]))
 		return value{v: v, oid: oid}, true, perr
 	case "pg_relation_size", "pg_total_relation_size", "pg_table_size", "pg_indexes_size":
@@ -1561,6 +1564,17 @@ func (s *session) callMetadata(name string, args []*string, argOIDs []uint32) (v
 
 func (s *session) callScalar(name string, args []*string, argOIDs []uint32) (val value, handled bool, err *pgError) {
 	switch name {
+	case "format":
+		if len(args) == 0 || !s.in.versionAtLeast(9, 1) {
+			return value{}, false, nil
+		}
+		// Describe substitutes NULL for unbound parameters. The result
+		// type is text even when those values could not be formatted.
+		if s.describing || args[0] == nil {
+			return value{oid: oidText}, true, nil
+		}
+		v, err := sqlFormat(*args[0], args[1:])
+		return value{v: v, oid: oidText}, true, err
 	case "quote_ident":
 		return value{v: new(`"` + strings.ReplaceAll(argString(args, 0), `"`, `""`) + `"`), oid: oidText}, true, nil
 	case "quote_literal":
@@ -1753,6 +1767,8 @@ func typeName(oid uint32) string {
 		return "bytea"
 	case oidOID:
 		return "oid"
+	case oidFloat8:
+		return "double precision"
 	case 1700:
 		return "numeric"
 	default:
@@ -1902,6 +1918,9 @@ func (s *session) databaseSize(target string, byOID bool) (v *string, oid uint32
 	}
 	if matched == nil {
 		if byOID {
+			if s.in.Major >= 18 {
+				return nil, oidInt8, sqlErr("42704", "database with OID "+target+" does not exist")
+			}
 			return nil, oidInt8, nil
 		}
 		return nil, oidInt8, sqlErr("3D000", `database "`+target+`" does not exist`)
@@ -1911,12 +1930,13 @@ func (s *session) databaseSize(target string, byOID bool) (v *string, oid uint32
 	case matched.isTemplate:
 		sz = 7_782_915
 	case matched.name == "postgres":
-		sz = 8_241_667 + int64(s.c.used)
+		sz = 8_241_667
 	case matched.name == s.in.Database:
-		sz = 18_456_576 + int64(s.c.used)
+		sz = 18_456_576
 	default:
-		sz = 7_913_987 + int64(s.c.used)
+		sz = 7_913_987
 	}
+	sz += int64(tableDataBytes(s.c.tables[matched.name]))
 	return new(strconv.FormatInt(sz, 10)), oidInt8, nil
 }
 
@@ -1994,7 +2014,7 @@ func (s *session) catalog(name string) *table {
 				{new("1664"), new("pg_global"), new("10"), nil, nil},
 			},
 		}
-	case "pg_class", "columns", "pg_tables", "tables":
+	case "pg_class", "columns", "pg_tables", "tables", "pg_stat_user_tables":
 		return s.catalogRelations(name)
 	case "pg_auth_members":
 		t := &table{
@@ -2109,8 +2129,46 @@ func (s *session) catalog(name string) *table {
 		}
 		slices.Sort(keys)
 		for _, k := range keys {
+			if s.in.Major == 16 {
+				entry, ok := pg16Settings[k]
+				if !ok {
+					continue
+				}
+				setting := entry.raw
+				if settings[k] != entry.formatted {
+					setting = settings[k]
+				}
+				var unit *string
+				if entry.unit != "" {
+					unit = new(entry.unit)
+				}
+				t.rows = append(t.rows, []*string{
+					new(entry.name), new(setting), unit, new(entry.category),
+					new(entry.description), new(entry.context), new(entry.kind), new(entry.source),
+				})
+				continue
+			}
+			meta, ok := settingsMetadata[k]
+			if !ok {
+				continue // Some SHOW-only parameters are absent from pg_settings.
+			}
+			setting := settings[k]
+			var unit *string
+			switch k {
+			case "shared_buffers":
+				setting = "16384" // 128 MB in 8 kB blocks.
+			case "work_mem":
+				setting = "4096" // 4 MB in kB.
+			}
+			if meta.unit != "" {
+				unit = new(meta.unit)
+			}
+			kind := meta.kind
+			if k == "password_encryption" && s.in.Major < 10 {
+				kind = "bool"
+			}
 			t.rows = append(t.rows, []*string{
-				new(k), new(settings[k]), nil, new("Preset Options"), new(""), new("postmaster"), new("string"), new("default"),
+				new(k), new(setting), unit, new(meta.category), new(meta.description), new(meta.context), new(kind), new("default"),
 			})
 		}
 		return t
@@ -2246,6 +2304,8 @@ func (s *session) catalogRelations(name string) *table {
 	}
 	slices.Sort(names)
 	switch name {
+	case "pg_stat_user_tables":
+		return s.catalogUserTableStats(tbls, names)
 	case "pg_class":
 		t := &table{
 			name: name,
@@ -2264,9 +2324,9 @@ func (s *session) catalogRelations(name string) *table {
 		}
 		for idx, tn := range names {
 			tbl := tbls[tn]
-			oid := strconv.Itoa(16500 + idx)
+			oid := strconv.Itoa(firstUserTableOID + idx)
 			t.rows = append(t.rows, []*string{
-				new(oid), new(tn), new("2200"), new(strconv.Itoa(16501 + idx)), new("10"),
+				new(oid), new(tn), new("2200"), new(strconv.Itoa(firstUserTableOID + 1 + idx)), new("10"),
 				new("r"), new(strconv.Itoa(len(tbl.rows))), new("1"), new("p"), new("0"),
 			})
 		}
@@ -2315,10 +2375,21 @@ func (s *session) catalogRelations(name string) *table {
 				{name: "schemaname", oid: oidName},
 				{name: "tablename", oid: oidName},
 				{name: "tableowner", oid: oidName},
+				{name: "tablespace", oid: oidName},
+				{name: "hasindexes", oid: oidBool},
+				{name: "hasrules", oid: oidBool},
+				{name: "hastriggers", oid: oidBool},
 			},
 		}
+		if s.in.versionAtLeast(9, 5) {
+			t.cols = append(t.cols, column{name: "rowsecurity", oid: oidBool})
+		}
 		for _, tn := range names {
-			t.rows = append(t.rows, []*string{new("public"), new(tn), new("postgres")})
+			row := []*string{new("public"), new(tn), new("postgres"), nil, new("f"), new("f"), new("f")}
+			if len(t.cols) == 8 {
+				row = append(row, new("f"))
+			}
+			t.rows = append(t.rows, row)
 		}
 		return t
 	}
@@ -2330,6 +2401,8 @@ func sqlTypeName(oid uint32) string {
 		return "integer"
 	case oidInt8:
 		return "bigint"
+	case oidFloat8:
+		return "double precision"
 	case oidBool:
 		return "boolean"
 	case oidBytea:

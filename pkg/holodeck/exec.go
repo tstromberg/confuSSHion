@@ -47,9 +47,9 @@ const (
 // per-IP VFS overlay.
 type ExecRequest struct {
 	// RegisterHTTPFinish defers publishing this session until the HTTP
-	// handler calls the supplied function with its response transcript.
-	// The handler must call it once, with an empty transcript if it aborts.
-	RegisterHTTPFinish func(func(string))
+	// handler calls the supplied function with its response transcript and
+	// the number of body bytes written. The handler must call it once.
+	RegisterHTTPFinish func(func(string, int64))
 	StartTime          time.Time
 	RemoteAddr         string
 	LocalAddr          string
@@ -238,7 +238,7 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	var res ExecResult
 	res.SID = sid
 
-	finish := func(transcript string) {
+	finish := func(transcript string, responseBytes int64) {
 		h.mu.Lock()
 		delete(h.activeSessions, sid)
 		h.mu.Unlock()
@@ -246,7 +246,10 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 			h.recordEvent(ctx, sess, "http-response", "", transcript, 0)
 		}
 		sess.EndTime = time.Now().UTC()
-		sess.TXBytes = req.TXBytes + int64(len(res.Stdout)+len(res.Stderr))
+		sess.TXBytes = req.TXBytes + responseBytes
+		if req.RegisterHTTPFinish == nil {
+			sess.TXBytes += int64(len(res.Stdout) + len(res.Stderr))
+		}
 		h.flushSessionAppends(context.WithoutCancel(ctx), sess.RemoteIP, sess.SID)
 		if h.store != nil {
 			if err := h.store.SaveSession(context.WithoutCancel(ctx), sess); err != nil {
@@ -260,12 +263,12 @@ func (h *Holodeck) Exec(ctx context.Context, req *ExecRequest) ExecResult {
 	defer func() {
 		if req.RegisterHTTPFinish != nil {
 			h.sessionWg.Add(1)
-			req.RegisterHTTPFinish(func(transcript string) {
+			req.RegisterHTTPFinish(func(transcript string, responseBytes int64) {
 				defer h.sessionWg.Done()
-				finish(transcript)
+				finish(transcript, responseBytes)
 			})
 		} else {
-			finish("")
+			finish("", 0)
 		}
 	}()
 

@@ -220,7 +220,7 @@ func (s *session) load(t *table, data string, csv bool, delim string) (int, *pgE
 	if !s.c.reserve(size) {
 		return 0, diskFull()
 	}
-	t.rows = append(t.rows, rows...)
+	t.appendRows(size, rows...)
 	return len(rows), nil
 }
 

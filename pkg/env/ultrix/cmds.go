@@ -33,7 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["chown"]; fn != nil {
 		reg(fn, "/etc/chown")
 	}
-	reg(debianriscv.CmdLs, "/bin/ls")
+	reg(debianriscv.CmdUltrixLs, "/bin/ls", "/usr/bin/ls", "/usr/ucb/ls")
 	reg(debianriscv.CmdGNUTar, "/bin/tar")
 	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/local/sbin/sshd")
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/etc/ping", "/usr/etc/ping")

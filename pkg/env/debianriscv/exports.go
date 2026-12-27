@@ -104,6 +104,11 @@ func CmdSysVLs(_ context.Context, proc *shell.Proc) int {
 	return runLs(proc, lsSysV)
 }
 
+// CmdUltrixLs handles the pathname diagnostics of ULTRIX ls(1).
+func CmdUltrixLs(_ context.Context, proc *shell.Proc) int {
+	return runLs(proc, lsUltrix)
+}
+
 // CmdWhich handles Debian/Ubuntu debianutils which(1) (silent exit 1 when missing).
 func CmdWhich(ctx context.Context, proc *shell.Proc) int {
 	return cmdWhichSilent(ctx, proc)

@@ -809,6 +809,7 @@ const (
 	lsGNU     lsFlavor = iota
 	lsBusyBox          // fixed minimum widths, short error messages
 	lsSysV             // SVR4: fixed columns, errors name only the file
+	lsUltrix           // names the file in diagnostics and continues successfully
 )
 
 func parseLsArgs(args []string) (opts lsOpts, targets []string) {
@@ -929,6 +930,8 @@ func runLs(p *shell.Proc, flavor lsFlavor) int {
 			case lsSysV:
 				p.Errorf("%s: %s", tgt, vfsErrText(err))
 				status = 2
+			case lsUltrix:
+				p.Errorf("%s: %s", tgt, vfsErrText(err))
 			default:
 				p.Errorf("ls: cannot access '%s': %s", tgt, vfsErrText(err))
 				status = 2
@@ -980,6 +983,9 @@ func listLsDir(p *shell.Proc, tgt string, opts lsOpts) int {
 		case lsSysV:
 			p.Errorf("%s: %s", tgt, vfsErrText(err))
 			return 2
+		case lsUltrix:
+			p.Errorf("%s: %s", tgt, vfsErrText(err))
+			return 0
 		default:
 		}
 		p.Errorf("ls: cannot open directory '%s': %s", tgt, vfsErrText(err))

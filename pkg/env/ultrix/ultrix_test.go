@@ -68,6 +68,11 @@ func TestUltrix45CommandsLLMFree(t *testing.T) {
 	if code := sh.RunCommand(context.Background(), "cat /proc/cpuinfo"); code == 0 {
 		t.Errorf("cat /proc/cpuinfo unexpectedly succeeded: %q", outBuf.String())
 	}
+	errBuf.Reset()
+	if code := sh.RunCommand(context.Background(), "ls -la /missing-ultrix-file"); code != 0 ||
+		errBuf.String() != "/missing-ultrix-file: No such file or directory\n" {
+		t.Errorf("ULTRIX ls: code=%d stderr=%q", code, errBuf.String())
+	}
 	// 3. ECOFF accepted, Linux ELF rejected.
 	if msg := e.CheckELF([]byte{0x62, 0x01, 0, 0}, "./ecoff"); msg != "" {
 		t.Errorf("MIPS ECOFF rejected: %q", msg)

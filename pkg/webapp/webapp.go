@@ -416,17 +416,25 @@ func localIdentity(fsys *vfs.FS, user string) (name, group string) {
 //
 // A Raw response takes over the connection. Where that is impossible, as
 // for requests from inside the persona, Raw is sent as an ordinary body.
-func Write(w http.ResponseWriter, r *http.Request, resp Response) {
+// Write returns the response body bytes accepted by the writer.
+func Write(w http.ResponseWriter, r *http.Request, resp Response) int64 {
+	var rawHeaderBytes int
 	if resp.Raw != nil {
+		if head, _, ok := bytes.Cut(resp.Raw, []byte("\r\n\r\n")); ok {
+			rawHeaderBytes = len(head) + 4
+		}
 		if hj, ok := w.(http.Hijacker); ok {
 			if conn, _, err := hj.Hijack(); err == nil {
-				_, writeErr := conn.Write(resp.Raw)
+				n, writeErr := conn.Write(resp.Raw)
+				written := int64(max(0, n-rawHeaderBytes))
 				if writeErr == nil && resp.Stream != nil {
 					_ = conn.SetDeadline(time.Now().Add(30 * time.Second)) //nolint:errcheck // best-effort stream bound
-					resp.Stream(conn)
+					stream := &countingWriter{Writer: conn}
+					resp.Stream(stream)
+					written += stream.written
 				}
 				_ = conn.Close() //nolint:errcheck // best-effort close
-				return
+				return written
 			}
 		}
 		if resp.Stream != nil {
@@ -450,9 +458,22 @@ func Write(w http.ResponseWriter, r *http.Request, resp Response) {
 		status = http.StatusOK
 	}
 	w.WriteHeader(status)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(resp.Body) //nolint:errcheck // best-effort response
+	if r.Method == http.MethodHead {
+		return 0
 	}
+	n, _ := w.Write(resp.Body) //nolint:errcheck // best-effort response
+	return int64(max(0, n-rawHeaderBytes))
+}
+
+type countingWriter struct {
+	io.Writer
+	written int64
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.written += int64(n)
+	return n, err
 }
 
 // Daemon is a process a persona shows running.

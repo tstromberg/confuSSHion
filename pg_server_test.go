@@ -118,6 +118,12 @@ func TestPGDecoy(t *testing.T) {
 	if _, wrongErrs := dialPG(t, addr, "wrongpw"); len(wrongErrs) == 0 || wrongErrs[0] != `password authentication failed for user "postgres"` {
 		t.Fatalf("pinned wrong-password errors = %q, want a refusal", wrongErrs)
 	}
+	c.send('P', "\x00SELECT missing_function()\x00\x00\x00")
+	c.send('D', "S\x00")
+	c.send('S', "")
+	if _, errs := c.reply(); len(errs) != 1 || !strings.Contains(errs[0], "missing_function") {
+		t.Fatalf("statement Describe errors = %q", errs)
+	}
 	for _, q := range []string{"DROP TABLE IF EXISTS abroxu", "CREATE TABLE abroxu(cmd_output text)", "COPY abroxu FROM PROGRAM 'id'"} {
 		c.send('Q', q+"\x00")
 		if _, errs := c.reply(); len(errs) > 0 {
@@ -193,16 +199,23 @@ func TestPGDecoy(t *testing.T) {
 	}
 	var transcript strings.Builder
 	var cmdCount int
+	var recordedDescribeError bool
 	for _, ev := range events {
 		switch ev.Kind {
 		case "sql":
 			transcript.WriteString(ev.Output)
+			if ev.ExitCode != 0 && strings.Contains(ev.Output, "missing_function() does not exist (42883)") {
+				recordedDescribeError = true
+			}
 		case "cmd":
 			cmdCount++
 		default:
 		}
 	}
 	fullSQL := transcript.String()
+	if !recordedDescribeError || !strings.HasPrefix(sqlSession.LoginCommand, "-- database: \"postgres\"\nSELECT missing_function()") {
+		t.Errorf("Describe failure or database missing from session %q:\n%s", sqlSession.LoginCommand, fullSQL)
+	}
 	if !strings.Contains(fullSQL, "COPY abroxu FROM PROGRAM 'id';") || !strings.Contains(fullSQL, "-- uid=114(postgres)") || !strings.Contains(fullSQL, "-- SELECT 1") {
 		t.Errorf("unexpected SQL transcript:\n%s", fullSQL)
 	}

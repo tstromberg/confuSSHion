@@ -594,6 +594,165 @@ func TestExtendedProtocol(t *testing.T) {
 	}
 }
 
+func TestInventoryCatalogExtendedProtocol(t *testing.T) {
+	in := testInstance()
+	in.Database = "inventory"
+	b := newBackend()
+	c := dial(t, in, b, "198.51.100.14:40000")
+	c.startup("user", "postgres", "database", "inventory")
+	c.until('R')
+	c.send('p', "postgres\x00")
+	c.until('Z')
+
+	const query = `SELECT tablename FROM pg_tables
+WHERE schemaname = 'public'
+  AND has_table_privilege(current_user, format('%I.%I', schemaname, tablename), 'SELECT')
+ORDER BY tablename`
+	c.send('P', "\x00"+query+"\x00\x00\x00")
+	c.send('D', "S\x00")
+	c.send('B', "\x00\x00\x00\x00\x00\x00\x00\x00")
+	c.send('E', "\x00\x00\x00\x00\x00")
+	c.send('S', "")
+	if got := rows(c.until('Z')); len(got) != 2 || got[0][0] != "assets" || got[1][0] != "audits" {
+		t.Fatalf("inventory tables = %q, want assets and audits", got)
+	}
+
+	const badQuery = "SELECT missing_function($1)"
+	c.send('P', "\x00"+badQuery+"\x00\x00\x00")
+	c.send('D', "S\x00")
+	c.send('S', "")
+	if m, ok := find(c.until('Z'), 'E'); !ok || m.field('C') != "42883" {
+		t.Fatalf("Describe error = %v, want SQLSTATE 42883", m)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.notes) != 2 || b.notes[0] != query || b.notes[1] != badQuery ||
+		!strings.Contains(b.noteOutcomes[1], "(42883)") {
+		t.Fatalf("extended SQL transcript = %q, outcomes = %q", b.notes, b.noteOutcomes)
+	}
+}
+
+func TestCatalogFormatAndSettings(t *testing.T) {
+	c := dial(t, testInstance(), newBackend(), "198.51.100.14:40000")
+	c.login()
+	if got := rows(c.query(`SELECT format('%I.%I %L %% [%4$*5$s]', 'public', 'order', NULL, 'é', -3)`)); len(got) != 1 || got[0][0] != `public."order" NULL % [é  ]` {
+		t.Errorf("format() = %q", got)
+	}
+	if m, ok := find(c.query(`SELECT format('%I', NULL)`), 'E'); !ok || m.field('C') != "22004" {
+		t.Errorf("format() NULL identifier = %v, want SQLSTATE 22004", m)
+	}
+	c.send('P', "\x00SELECT format('%I', $1)\x00\x00\x00")
+	c.send('D', "S\x00")
+	c.send('B', "\x00\x00\x00\x00\x00\x01\x00\x00\x00\x05order\x00\x00")
+	c.send('E', "\x00\x00\x00\x00\x00")
+	c.send('S', "")
+	if got := rows(c.until('Z')); len(got) != 1 || got[0][0] != `"order"` {
+		t.Errorf("format() with bound identifier = %q", got)
+	}
+	if got := rows(c.query(`SELECT setting, unit, context, vartype FROM pg_settings WHERE name = 'work_mem'`)); len(got) != 1 ||
+		strings.Join(got[0], "|") != "4096|kB|user|integer" {
+		t.Errorf("pg_settings work_mem = %q", got)
+	}
+	if got := rows(c.query("SHOW work_mem")); len(got) != 1 || got[0][0] != "4MB" {
+		t.Errorf("SHOW work_mem = %q", got)
+	}
+	if got := rows(c.query("SELECT count(*) FROM pg_settings")); len(got) != 1 || got[0][0] != "361" {
+		t.Errorf("PostgreSQL 16 pg_settings row count = %q, want 361", got)
+	}
+	if got := rows(c.query(`SELECT setting, unit, current_setting('max_wal_size') FROM pg_settings WHERE name = 'max_wal_size'`)); len(got) != 1 ||
+		strings.Join(got[0], "|") != "1024|MB|1GB" {
+		t.Errorf("PostgreSQL 16 max_wal_size = %q", got)
+	}
+	if got := rows(c.query(`SELECT setting FROM pg_settings WHERE name = 'ident_file'`)); len(got) != 1 ||
+		got[0][0] != "/etc/postgresql/16/main/pg_ident.conf" {
+		t.Errorf("PostgreSQL 16 ident_file = %q", got)
+	}
+	c.query("CREATE TABLE sample (name text)")
+	if got := rows(c.query("SELECT * FROM pg_tables WHERE tablename = 'sample'")); len(got) != 1 ||
+		strings.Join(got[0], "|") != "public|sample|postgres|NULL|f|f|f|f" {
+		t.Errorf("pg_tables sample = %q", got)
+	}
+}
+
+func TestUserTableStatsAndDatabaseSizeIsolation(t *testing.T) {
+	in := testInstance()
+	in.Database = "mlflow"
+	b := newBackend()
+	c := dial(t, in, b, "198.51.100.14:40000")
+	c.login()
+	app := dial(t, in, b, "198.51.100.14:40001")
+	app.startup("user", "postgres", "database", "mlflow")
+	app.until('R')
+	app.send('p', "postgres\x00")
+	app.until('Z')
+
+	const countQuery = "SELECT count(*) FROM pg_stat_user_tables"
+	if got := rows(c.query(countQuery)); len(got) != 1 || got[0][0] != "0" {
+		t.Fatalf("postgres user table count = %q, want 0", got)
+	}
+	if got := rows(app.query(countQuery)); len(got) != 1 || got[0][0] != "2" {
+		t.Fatalf("mlflow user table count = %q, want 2", got)
+	}
+	const statsQuery = `SELECT s.relname, s.n_live_tup, s.last_seq_scan
+FROM pg_catalog.pg_stat_user_tables s JOIN pg_class c ON s.relid = c.oid
+WHERE s.relname = 'experiments' AND s.schemaname = 'public' AND c.relname = s.relname`
+	if got := rows(app.query(statsQuery)); len(got) != 1 || strings.Join(got[0], "|") != "experiments|3|NULL" {
+		t.Errorf("table stats = %q, want experiments with 3 rows", got)
+	}
+
+	const sizeQuery = "SELECT pg_database_size('postgres'), pg_database_size('mlflow')"
+	before := rows(c.query(sizeQuery))
+	if len(before) != 1 || len(before[0]) != 2 {
+		t.Fatalf("database sizes = %q", before)
+	}
+	c.query("CREATE TABLE spool (message text)")
+	c.query("INSERT INTO spool VALUES ('one')")
+	c.send('Q', "COPY spool FROM STDIN\x00")
+	c.until('G')
+	c.send('d', "two\n")
+	c.send('c', "")
+	c.until('Z')
+	if got := rows(c.query("SELECT n_live_tup FROM pg_stat_user_tables WHERE relname = 'spool'")); len(got) != 1 || got[0][0] != "2" {
+		t.Errorf("spool estimated live rows = %q, want 2", got)
+	}
+	after := rows(app.query(sizeQuery))
+	if len(after) != 1 || after[0][0] == before[0][0] || after[0][1] != before[0][1] {
+		t.Errorf("database sizes after writes to postgres = %q, before = %q", after, before)
+	}
+	c.query("TRUNCATE spool")
+	if got := rows(c.query(sizeQuery)); len(got) != 1 || strings.Join(got[0], "|") != strings.Join(before[0], "|") {
+		t.Errorf("database sizes after TRUNCATE = %q, want %q", got, before)
+	}
+	if got := rows(c.query("SELECT pg_database_size(NULL::name)")); len(got) != 1 || got[0][0] != "NULL" {
+		t.Errorf("pg_database_size(NULL) = %q, want NULL", got)
+	}
+}
+
+func TestUserTableStatsVersionColumns(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		major   int
+		columns int
+	}{
+		{"8.4.22", 8, 17},
+		{"9.3.4", 9, 21},
+		{"15.10", 15, 23},
+		{"16.10", 16, 26},
+		{"18.7", 18, 30},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			in := testInstance()
+			in.ServerVersion, in.Major = tc.version, tc.major
+			c := dial(t, in, newBackend(), "198.51.100.14:40000")
+			c.login()
+			ms := c.query("SELECT * FROM pg_catalog.pg_stat_user_tables")
+			if m, ok := find(ms, 'T'); !ok || int(binary.BigEndian.Uint16(m.body)) != tc.columns {
+				t.Errorf("pg_stat_user_tables RowDescription = %v, want %d columns", m, tc.columns)
+			}
+		})
+	}
+}
+
 func TestDaemons(t *testing.T) {
 	in := testInstance()
 	ds := in.Daemons()

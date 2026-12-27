@@ -8,6 +8,23 @@ import (
 	"testing"
 )
 
+func TestRespondConcatenatedLiterals(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, want string
+	}{
+		{"split marker", `<?php echo "first"."second"; ?>`, "firstsecond"},
+		{"mixed quotes", `<?php print('first' . "second" . 'it\'s'); echo '!'; ?>`, "firstsecondit's!"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, evalStdin, strings.NewReader(tt.body))
+			resp, ok := Respond(r, []byte(tt.body), "www", nil)
+			if !ok || resp.Status != http.StatusOK || string(resp.Body) != tt.want {
+				t.Fatalf("handled=%t status=%d body=%q, want 200 with %q", ok, resp.Status, resp.Body, tt.want)
+			}
+		})
+	}
+}
+
 func TestRespond(t *testing.T) {
 	var ran []string
 	run := func(method, user, cmd string) (string, string) {

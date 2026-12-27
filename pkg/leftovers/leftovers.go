@@ -23,15 +23,20 @@ import (
 const maxCalls = 8
 
 const (
-	evalStdin = "/phpunit/phpunit/src/Util/PHP/eval-stdin.php" // scanners try many prefixes
-	literal   = `(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|` + "`([^`]+)`)"
+	evalStdin    = "/phpunit/phpunit/src/Util/PHP/eval-stdin.php" // scanners try many prefixes
+	singleQuoted = `'(?:[^'\\]|\\.)*'`
+	doubleQuoted = `"(?:[^"\\]|\\.)*"`
+	quoted       = singleQuoted + "|" + doubleQuoted
+	concatPart   = `\s*\.\s*(?:` + quoted + `)`
 )
 
 var (
 	// phpCall matches a literal that is echoed or given to a function:
 	// echo or print, then the function, then base64_decode, then the literal.
+	// Keep a quoted literal's concatenation in the same match.
 	phpCall = regexp.MustCompile(`(?:\b(echo|print)\b[\s(]*)?(?:\b(system|passthru|shell_exec|exec|popen|proc_open|md5)\s*\(\s*)?` +
-		`(base64_decode\s*\(\s*)?` + literal)
+		`(base64_decode\s*\(\s*)?(?:(` + quoted + `)((?:` + concatPart + `)*)|` + "`([^`]+)`)")
+	phpConcatPart = regexp.MustCompile(`\s*\.\s*(` + quoted + `)`)
 	// phpWrapped matches a whole payload hidden in eval(base64_decode(...)).
 	phpWrapped = regexp.MustCompile(`\beval\s*\(\s*base64_decode\s*\(\s*['"]([A-Za-z0-9+/=\s]+)['"]`)
 	phpEscapes = strings.NewReplacer(`\\`, `\`, `\'`, `'`, `\"`, `"`)
@@ -109,9 +114,12 @@ func eval(r *http.Request, method, stem, src, user string, run webapp.Runner) st
 	var out strings.Builder
 	ran := false
 	for _, m := range phpCall.FindAllStringSubmatch(src, maxCalls) {
-		echoed, fn, arg := m[1] != "", m[2], phpEscapes.Replace(m[4]+m[5])
+		echoed, fn := m[1] != "", m[2]
+		var arg string
 		if m[6] != "" { // backticks
 			fn, arg = "shell_exec", m[6]
+		} else {
+			arg = unquotePHP(m[4])
 		}
 		if m[3] != "" {
 			arg = decode(arg)
@@ -125,6 +133,9 @@ func eval(r *http.Request, method, stem, src, user string, run webapp.Runner) st
 		case fn == "":
 			if echoed {
 				out.WriteString(arg)
+				for _, part := range phpConcatPart.FindAllStringSubmatch(m[5], -1) {
+					out.WriteString(unquotePHP(part[1]))
+				}
 			}
 		case run != nil:
 			ran = true
@@ -139,6 +150,10 @@ func eval(r *http.Request, method, stem, src, user string, run webapp.Runner) st
 		run(method, user, "")
 	}
 	return out.String()
+}
+
+func unquotePHP(s string) string {
+	return phpEscapes.Replace(s[1 : len(s)-1])
 }
 
 func decode(s string) string {

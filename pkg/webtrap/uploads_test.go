@@ -40,6 +40,9 @@ func TestCaptureUploadsEvenWhenHandlerRejects(t *testing.T) {
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("sessions = %d, %v", len(sessions), err)
 	}
+	if want := int64(resp.Body.Len()); want == 0 || sessions[0].TXBytes != want {
+		t.Fatalf("session TXBytes = %d, response body = %d bytes", sessions[0].TXBytes, want)
+	}
 	ref := soleSample(t, st, sessions[0].SID)
 	blob, err := st.GetBlob(t.Context(), ref.SHA256)
 	if err != nil || ref.Op != "http-upload" || ref.Path != "tiny.bin" || !bytes.Equal(blob.Data, data) {

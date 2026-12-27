@@ -158,13 +158,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		scheme = "https"
 	}
 	tripped := false
-	var finish []func(string)
+	var finish []func(string, int64)
 	var transcript string
+	var responseBytes int64
 	var requestID string
 	var sessionSID string
 	defer func() {
 		for _, publish := range finish {
-			publish(transcript)
+			publish(transcript, responseBytes)
 		}
 	}()
 	recordExecution := func(method, user, cmd, submitted string, observed bool, container *env.ContainerConfig) webapp.Result {
@@ -211,7 +212,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 		}
 		tripped = true
-		req.RegisterHTTPFinish = func(f func(string)) { finish = append(finish, f) }
+		req.RegisterHTTPFinish = func(f func(string, int64)) { finish = append(finish, f) }
 		res := s.Runner.Exec(execCtx, &req)
 		if sessionSID == "" {
 			sessionSID = res.SID
@@ -263,7 +264,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// so send it immediately rather than blocking the client on outbound
 		// payload fetches.
 		if resp.Raw == nil {
-			webapp.Write(w, r, resp)
+			responseBytes = webapp.Write(w, r, resp)
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}
@@ -328,7 +329,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	klog.V(2).Infof("webtrap %s response from=%s port=%d request=%q response=%q",
 		scheme, r.RemoteAddr, s.Port, r.Method+" "+r.URL.RequestURI(), audit.transcript())
 	if !wroteResp {
-		webapp.Write(w, r, resp)
+		responseBytes = webapp.Write(w, r, resp)
 	}
 }
 

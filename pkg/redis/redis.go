@@ -242,18 +242,23 @@ func (i *Instance) info(c *client, section string, now time.Time) string {
 		}
 	}
 	itoa := strconv.Itoa
-	add("Server",
+	server := []string{
 		"redis_version", i.Version, "redis_git_sha1", "00000000", "redis_git_dirty", "0",
 		"redis_build_id", i.runID[:16], "redis_mode", "standalone", "os", i.Kernel,
 		"arch_bits", strconv.Itoa(i.Bits), "multiplexing_api", i.multiplexer(), "atomicvar_api", "atomic-builtin",
 		"gcc_version", i.GCC, "process_id", itoa(i.PID), "run_id", i.runID,
 		"tcp_port", itoa(Port), "uptime_in_seconds", itoa(int(up.Seconds())),
-		"uptime_in_days", itoa(int(up.Hours()/24)), "hz", "10", "configured_hz", "10",
-		"lru_clock", itoa(int(now.Unix()&0xffffff)), "executable", i.Bin, "config_file", i.Conf,
-		"io_threads_active", "0")
-	add("Clients", "connected_clients", "1", "client_recent_max_input_buffer", "8",
-		"client_recent_max_output_buffer", "0", "blocked_clients", "0", "tracking_clients", "0",
-		"clients_in_timeout_table", "0")
+		"uptime_in_days", itoa(int(up.Hours() / 24)), "hz", "10", "configured_hz", "10",
+		"lru_clock", itoa(int(now.Unix() & 0xffffff)), "executable", i.Bin, "config_file", i.Conf,
+	}
+	clients := []string{"connected_clients", "1", "client_recent_max_input_buffer", "8",
+		"client_recent_max_output_buffer", "0", "blocked_clients", "0"}
+	if i.atLeast(6, 0) {
+		server = append(server, "io_threads_active", "0")
+		clients = append(clients, "tracking_clients", "0", "clients_in_timeout_table", "0")
+	}
+	add("Server", server...)
+	add("Clients", clients...)
 	used := 866_000 + c.size
 	add("Memory", "used_memory", itoa(used), "used_memory_human", strconv.FormatFloat(float64(used)/1024, 'f', 2, 64)+"K",
 		"used_memory_rss", "10051584", "used_memory_rss_human", "9.59M", "used_memory_peak", itoa(used+41_216),

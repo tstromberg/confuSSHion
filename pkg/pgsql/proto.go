@@ -173,6 +173,9 @@ func (c *conn) login(ctx context.Context, inst *Instance, nc net.Conn, tlsCfg *t
 		})
 		return false
 	}
+	if b, ok := backend.(interface{ SetDatabase(string) }); ok {
+		b.SetDatabase(database)
+	}
 	pid := inst.PID + 4000 + int(backendPIDs.Add(1)%20000)
 	c.s = &session{
 		ctx: ctx, in: inst, b: backend, c: inst.client(remoteIP), user: user, database: database, app: app,
@@ -493,11 +496,13 @@ func (c *conn) describe(body []byte) {
 		return
 	}
 	if kind == 'S' {
+		stmt := q
 		for k := maxParam(q); k > 0; k-- {
 			q = strings.ReplaceAll(q, "$"+strconv.Itoa(k), "NULL")
 		}
-		res, err := c.s.execMode(q, false)
+		res, err := c.s.describeStatement(q)
 		if err != nil {
+			c.s.noteError(stmt, err)
 			c.extendedError(err)
 			return
 		}
@@ -589,7 +594,7 @@ func (c *conn) rowDescription(cols []column) {
 			size = 1
 		case oidInt4, oidOID:
 			size = 4
-		case oidInt8, oidTstz:
+		case oidInt8, oidFloat8, oidTstz:
 			size = 8
 		case oidName:
 			size = 64

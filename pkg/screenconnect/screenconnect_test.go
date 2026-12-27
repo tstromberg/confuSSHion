@@ -2,6 +2,7 @@ package screenconnect
 
 import (
 	"bytes"
+	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,7 +44,20 @@ func TestSetupLoginAndUploads(t *testing.T) {
 	}
 	msi := do(http.MethodGet, "/Bin/ScreenConnect.ClientSetup.msi", "", nil)
 	if !bytes.HasPrefix(msi.Body, []byte("\xd0\xcf\x11\xe0")) || !bytes.Contains(msi.Body, []byte(Version)) {
-		t.Errorf("installer = %.40q", msi.Body)
+		t.Fatalf("installer = %.40q", msi.Body)
+	}
+	if len(msi.Body) < 512 {
+		t.Fatalf("installer has no complete compound file header")
+	}
+	sectorShift := binary.LittleEndian.Uint16(msi.Body[30:32])
+	if sectorShift != 9 && sectorShift != 12 {
+		t.Fatalf("invalid installer sector shift %d", sectorShift)
+	}
+	directorySector := binary.LittleEndian.Uint32(msi.Body[48:52])
+	root := (uint64(directorySector) + 1) << sectorShift
+	// Compound file directory entries use object type 5 for the root storage.
+	if root+128 > uint64(len(msi.Body)) || msi.Body[root+66] != 5 {
+		t.Fatalf("installer has no compound file root storage")
 	}
 	form := url.Values{"ctl00$Main$userNameBox": {"pwn"}, "ctl00$Main$passwordBox": {"Passw0rd!"}}.Encode()
 	if r := do(http.MethodPost, "/SetupWizard.aspx/", form, nil); r.Status != http.StatusFound {

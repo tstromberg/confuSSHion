@@ -5,10 +5,11 @@
 //
 // What visitors submit is recorded: setup wizard and login credentials,
 // and uploaded extension packages, which are kept as artifacts. The
-// client installer it serves is an inert placeholder.
+// client installer it serves is an inert Windows Installer database.
 package screenconnect
 
 import (
+	_ "embed"
 	"html"
 	"net"
 	"net/http"
@@ -84,7 +85,7 @@ func (a *App) Seed(nodes map[string]*vfs.Node, installed time.Time) {
 		f.Dir(webapp.VFSPath(a.Dir+d), "SYSTEM", "Administrators", 0o755)
 	}
 	f.File(webapp.VFSPath(a.Dir+`\web.config`), "SYSTEM", "Administrators", 0o644, webConfig)
-	f.File(webapp.VFSPath(a.Dir+`\Bin\ScreenConnect.ClientSetup.msi`), "SYSTEM", "Administrators", 0o644, string(installer()))
+	f.File(webapp.VFSPath(a.Dir+`\Bin\ScreenConnect.ClientSetup.msi`), "SYSTEM", "Administrators", 0o644, clientSetup)
 	f.Synthetic(webapp.VFSPath(a.Dir+`\Bin\ScreenConnect.Service.exe`), "SYSTEM", "Administrators", 0o755, []byte("MZ\x90\x00"), 92_160)
 }
 
@@ -97,7 +98,7 @@ func (a *App) Respond(r *http.Request, body []byte, run webapp.Runner) webapp.Re
 	}
 	switch {
 	case strings.EqualFold(p, "/Bin/ScreenConnect.ClientSetup.msi"):
-		resp := a.reply(http.StatusOK, "application/x-msi", string(installer()))
+		resp := a.reply(http.StatusOK, "application/x-msi", clientSetup)
 		resp.Header["Content-Disposition"] = []string{`attachment; filename="ScreenConnect.ClientSetup.msi"`}
 		return resp
 	case strings.HasPrefix(strings.ToLower(p), "/setupwizard.aspx"):
@@ -203,11 +204,9 @@ const webConfig = `<?xml version="1.0" encoding="utf-8"?>
 </configuration>
 `
 
-// installer returns an inert placeholder for the client installer: an OLE
-// compound file signature and the product's name and version, nothing that
-// runs.
-func installer() []byte {
-	b := []byte("\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
-	b = append(b, make([]byte, 504)...)
-	return append(b, []byte("ScreenConnect Client\x00ProductVersion\x00"+Version+"\x00")...)
-}
+// clientSetup was generated with the Rust msi crate. Keep its product metadata
+// synchronized with Version. It has a Property table, no action tables and no
+// installable files.
+//
+//go:embed client-setup.msi
+var clientSetup string

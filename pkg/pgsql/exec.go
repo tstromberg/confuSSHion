@@ -21,6 +21,7 @@ const (
 	oidInt4    = 23
 	oidText    = 25
 	oidOID     = 26
+	oidFloat8  = 701
 	oidTextArr = 1009
 	oidVarchar = 1043
 	oidTstz    = 1184
@@ -130,6 +131,7 @@ type session struct {
 	ssl        bool
 	inTx       bool
 	failed     bool
+	describing bool
 }
 
 // exec runs one statement.
@@ -156,16 +158,26 @@ func (s *session) execMode(stmt string, note bool) (*result, *pgError) {
 	}
 	switch {
 	case err != nil:
-		if s.inTx {
-			s.failed = true
-		}
-		s.b.Note(stmt, err.Severity+":  "+err.Message+" ("+err.Code+")")
+		s.noteError(stmt, err)
 	case res.copyIn != nil:
 		s.b.Note(stmt, "COPY FROM STDIN")
 	default:
 		s.b.Note(stmt, formatNoteOutcome(res))
 	}
 	return res, err
+}
+
+func (s *session) describeStatement(stmt string) (*result, *pgError) {
+	s.describing = true
+	defer func() { s.describing = false }()
+	return s.execMode(stmt, false)
+}
+
+func (s *session) noteError(stmt string, err *pgError) {
+	if s.inTx {
+		s.failed = true
+	}
+	s.b.Note(stmt, err.Severity+":  "+err.Message+" ("+err.Code+")")
 }
 
 // formatNoteOutcome formats a statement's outcome for the SQL transcript,
@@ -276,7 +288,7 @@ func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {
 		}
 		s.c.mu.Lock()
 		n := len(t.rows)
-		t.rows = nil
+		t.rows, t.dataBytes = nil, 0
 		s.c.recount()
 		s.c.mu.Unlock()
 		return &result{tag: "DELETE " + strconv.Itoa(n)}, nil
@@ -286,7 +298,7 @@ func (s *session) dispatch(stmt string, toks []token) (*result, *pgError) {
 			return nil, err
 		}
 		s.c.mu.Lock()
-		t.rows = nil
+		t.rows, t.dataBytes = nil, 0
 		s.c.recount()
 		s.c.mu.Unlock()
 		return &result{tag: "TRUNCATE TABLE"}, nil
@@ -1501,9 +1513,10 @@ func (s *session) insertRow(t *table, targetCols []int, vals []*string) *pgError
 			row[ci] = new(strconv.FormatInt(t.nextSeq, 10))
 		}
 	}
-	fits := s.c.reserve(rowBytes(row))
+	size := rowBytes(row)
+	fits := s.c.reserve(size)
 	if fits {
-		t.rows = append(t.rows, row)
+		t.appendRows(size, row)
 	}
 	s.c.mu.Unlock()
 	if !fits {
@@ -1576,7 +1589,15 @@ func (s *session) show(toks []token) (*result, *pgError) {
 			},
 		}
 		for _, k := range slices.Sorted(maps.Keys(settings)) {
-			res.rows = append(res.rows, []*string{new(k), new(settings[k]), new("")})
+			name, description := k, ""
+			if s.in.Major == 16 {
+				entry, ok := pg16Settings[k]
+				if !ok {
+					continue
+				}
+				name, description = entry.name, entry.description
+			}
+			res.rows = append(res.rows, []*string{new(name), new(settings[k]), new(description)})
 		}
 		return res, nil
 	}
@@ -1593,6 +1614,16 @@ func pgTime(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05.000
 // settings are the server's settings as this session sees them.
 func (s *session) settings() map[string]string {
 	m := s.in.settings()
+	if s.in.Major == 16 {
+		for key, entry := range pg16Settings {
+			if _, ok := m[key]; !ok {
+				m[key] = entry.formatted
+			}
+		}
+		m["ident_file"] = join(s.in.ConfigDir, "pg_ident.conf")
+		m["log_timezone"] = s.in.TimeZone
+		m["application_name"] = s.app
+	}
 	if s.ssl {
 		m["ssl"] = "on"
 	}

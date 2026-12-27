@@ -144,10 +144,16 @@ type pgDB struct {
 }
 
 type table struct {
-	name    string
-	cols    []column
-	rows    [][]*string
-	nextSeq int64
+	name      string
+	cols      []column
+	rows      [][]*string
+	dataBytes int
+	nextSeq   int64
+}
+
+func (t *table) appendRows(size int, rows ...[]*string) {
+	t.rows = append(t.rows, rows...)
+	t.dataBytes += size
 }
 
 // New returns the server described by in.
@@ -307,15 +313,19 @@ func (c *client) dbTables(db string) map[string]*table {
 func (c *client) recount() {
 	c.used = 0
 	for _, dbTbls := range c.tables {
-		for _, t := range dbTbls {
-			for _, r := range t.rows {
-				c.used += rowBytes(r)
-			}
-		}
+		c.used += tableDataBytes(dbTbls)
 	}
 	for _, o := range c.objects {
 		c.used += objectOverhead + len(o)
 	}
+}
+
+func tableDataBytes(tables map[string]*table) int {
+	var size int
+	for _, t := range tables {
+		size += t.dataBytes
+	}
+	return size
 }
 
 func makeSeedTable(name string, cols []column, rows [][]string) *table {
@@ -325,7 +335,7 @@ func makeSeedTable(name string, cols []column, rows [][]string) *table {
 		for k, v := range r {
 			row[k] = new(v)
 		}
-		t.rows = append(t.rows, row)
+		t.appendRows(rowBytes(row), row)
 	}
 	return t
 }
@@ -598,26 +608,39 @@ func (i *Instance) ServerParams(user, application string, superuser bool) [][2]s
 // settings are what SHOW and current_setting report.
 func (i *Instance) settings() map[string]string {
 	m := map[string]string{ //nolint:gosec // password_encryption names a hash, not a secret
-		"server_version":          i.ServerVersion,
-		"server_version_num":      strconv.Itoa(i.versionNum()),
-		"data_directory":          i.DataDir,
-		"config_file":             join(i.ConfigDir, "postgresql.conf"),
-		"hba_file":                join(i.ConfigDir, "pg_hba.conf"),
-		"port":                    strconv.Itoa(Port),
-		"listen_addresses":        "*",
-		"timezone":                i.TimeZone,
-		"server_encoding":         "UTF8",
-		"client_encoding":         "UTF8",
-		"is_superuser":            "on",
-		"max_connections":         "100",
-		"shared_buffers":          "128MB",
-		"ssl":                     "off",
-		"cluster_name":            i.Cluster,
-		"unix_socket_directories": i.SocketDir,
-		"password_encryption":     "scram-sha-256",
+		"server_version":           i.ServerVersion,
+		"server_version_num":       strconv.Itoa(i.versionNum()),
+		"data_directory":           i.DataDir,
+		"config_file":              join(i.ConfigDir, "postgresql.conf"),
+		"hba_file":                 join(i.ConfigDir, "pg_hba.conf"),
+		"port":                     strconv.Itoa(Port),
+		"listen_addresses":         "*",
+		"timezone":                 i.TimeZone,
+		"server_encoding":          "UTF8",
+		"client_encoding":          "UTF8",
+		"is_superuser":             "on",
+		"max_connections":          "100",
+		"shared_buffers":           "128MB",
+		"ssl":                      "off",
+		"cluster_name":             i.Cluster,
+		"unix_socket_directories":  i.SocketDir,
+		"password_encryption":      "scram-sha-256",
+		"log_statement":            "none",
+		"logging_collector":        "off",
+		"shared_preload_libraries": "",
+		"dynamic_library_path":     "$libdir",
+		"archive_command":          "(disabled)",
+		"archive_mode":             "off",
+		"work_mem":                 "4MB",
+		"wal_level":                "replica",
+		"search_path":              `"$user", public`,
 	}
 	if i.Major < 14 {
 		m["password_encryption"] = "md5"
+	}
+	if i.Major < 10 {
+		m["password_encryption"] = "on"
+		m["wal_level"] = "minimal"
 	}
 	return m
 }

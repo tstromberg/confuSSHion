@@ -479,6 +479,18 @@ func TestVersionedReplies(t *testing.T) {
 	}
 }
 
+func TestVersionedInfoFields(t *testing.T) {
+	for _, version := range []string{"5.0.14", "6.0.16"} {
+		_, send := newTestWith(t, func(in *Install) { in.Version = version })
+		got := send(resp("INFO"))
+		for _, field := range []string{"io_threads_active", "tracking_clients", "clients_in_timeout_table"} {
+			if strings.Contains(got, "\r\n"+field+":") != (version == "6.0.16") {
+				t.Errorf("Redis %s INFO has unexpected presence of %s", version, field)
+			}
+		}
+	}
+}
+
 func TestRDBFormats(t *testing.T) {
 	keys := map[string]string{"k": "v"}
 	for version, want := range map[string]string{"2.8.17": "REDIS0006", "3.2.12": "REDIS0007", "6.0.16": "REDIS0009", "7.2.4": "REDIS0011"} {
