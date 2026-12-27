@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"maps"
 	"net"
@@ -418,19 +419,41 @@ func TestHTTPProtectionDropsBufferedReply(t *testing.T) {
 	if got := send(request); got != "closed" {
 		t.Fatalf("batched HTTP request => %q, want no response", got)
 	}
-	if len(b.notes) != 3 || !strings.Contains(b.notes[0], "wrong number of arguments") ||
+	if len(b.notes) != 3 || !strings.Contains(b.notes[0], "(reply discarded before write) (error) ERR wrong number of arguments") ||
+		!strings.Contains(b.notes[1], "(reply discarded before write)") ||
 		!strings.Contains(b.notes[2], "possible security attack") {
 		t.Errorf("notes = %q", b.notes)
 	}
 }
 
 func TestHTTPProtectionPreservesAlreadyFlushedReply(t *testing.T) {
-	_, send := newTest(t)
+	b, send := newTest(t)
 	if got := send("GET / HTTP/1.1\r\n"); !strings.HasPrefix(got, "-ERR wrong number of arguments") {
 		t.Fatalf("fragmented request line => %q", got)
 	}
 	if got := send("Host: 162.35.111.214:6379\r\n"); got != "closed" {
 		t.Fatalf("later Host header => %q, want closed", got)
+	}
+	if len(b.notes) != 2 || strings.Contains(b.notes[0], "discarded") {
+		t.Errorf("notes for a flushed reply = %q", b.notes)
+	}
+}
+
+func TestBinaryInlineInputRemainsPending(t *testing.T) {
+	input := "PING\x00\nPING\r\n"
+	args, err := readCommand(bufio.NewReader(strings.NewReader(input)))
+	if args != nil || !errors.Is(err, errIncompleteBinaryInline) {
+		t.Fatalf("NUL-bearing inline input = %q, %v", args, err)
+	}
+
+	input = "\x00" + strings.Repeat("x", maxInline)
+	if _, err := readCommand(bufio.NewReader(strings.NewReader(input))); err != protocolError("too big inline request") {
+		t.Fatalf("oversized pending input = %v", err)
+	}
+
+	_, send := newTestWith(t, func(in *Install) { in.Version = "5.0.14" })
+	if got := send(resp("ECHO", "a\x00b\nc")); got != "a\x00b\nc" {
+		t.Fatalf("binary RESP bulk argument = %q", got)
 	}
 }
 

@@ -33,8 +33,7 @@ const (
 // Backend connects a connection to the persona: it records the exchange and
 // the payloads it carries, and reaches the client address's file system.
 type Backend interface {
-	// Note records one command, such as an EVAL with its script, and the
-	// reply it got.
+	// Note records one command and its reply or disposition.
 	Note(cmd, reply string)
 	// ReadFile reads p as the server, keeping a dropped file it reads, such
 	// as a module, as a sample.
@@ -102,6 +101,10 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 			b.Note("(protocol error)", string(perr))
 			return
 		}
+		if errors.Is(err, errIncompleteBinaryInline) {
+			b.Note("(binary inline input)", "(no reply: NUL byte before the line terminator)")
+			return
+		}
 		if err != nil {
 			return
 		}
@@ -122,13 +125,14 @@ func (i *Instance) ServeConn(ctx context.Context, nc net.Conn, b Backend) {
 			return
 		}
 		rep, quit := c.dispatch(ctx, args)
+		if httpPending {
+			b.Note(quoteArgs(args), "(reply discarded before write) "+rep.String())
+			continue
+		}
 		if _, err := w.WriteString(rep.encode()); err != nil {
 			return
 		}
 		b.Note(quoteArgs(args), rep.String())
-		if httpPending {
-			continue
-		}
 		if quit || w.Flush() != nil {
 			_ = w.Flush() //nolint:errcheck // closing anyway
 			return
@@ -148,36 +152,54 @@ func bufferedSecurityCommand(r *bufio.Reader) bool {
 	if err != nil && len(data) == 0 {
 		return false
 	}
-	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		if end < 0 {
+	buffered := bufio.NewReader(bytes.NewReader(data))
+	for {
+		first, err := buffered.Peek(1)
+		if err != nil || first[0] == '*' {
 			return false
 		}
-		line := strings.TrimSuffix(string(data[:end]), "\r")
-		args, splitErr := splitInline(line)
-		if splitErr == nil && len(args) > 0 {
-			name := strings.ToLower(args[0])
-			if name == "post" || name == "host:" {
-				return true
-			}
+		line, err := readInlineLine(buffered)
+		if err != nil {
+			return false
 		}
-		data = data[end+1:]
+		args, err := splitInline(line)
+		if err != nil {
+			return false
+		}
+		if len(args) == 0 {
+			continue
+		}
+		switch strings.ToLower(args[0]) {
+		case "post", "host:":
+			return true
+		case "quit":
+			return false
+		}
 	}
-	return false
 }
 
 type protocolError string
 
 func (e protocolError) Error() string { return string(e) }
 
+var errIncompleteBinaryInline = errors.New("incomplete inline request containing NUL")
+
 // readCommand reads a RESP array of bulk strings or an inline command.
 func readCommand(r *bufio.Reader) ([]string, error) {
-	line, err := readLine(r, maxInline)
+	first, err := r.Peek(1)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(line, "*") {
+	if first[0] != '*' {
+		line, err := readInlineLine(r)
+		if err != nil {
+			return nil, err
+		}
 		return splitInline(line)
+	}
+	line, err := readLine(r, maxInline)
+	if err != nil {
+		return nil, err
 	}
 	n, err := strconv.Atoi(line[1:])
 	if err != nil || n > maxArgs {
@@ -203,6 +225,43 @@ func readCommand(r *bufio.Reader) ([]string, error) {
 		args = append(args, string(buf[:size]))
 	}
 	return args, nil
+}
+
+// The legacy Redis inline parser searches for LF in a NUL-terminated string.
+// A NUL encountered first leaves the request pending until the peer closes
+// or the inline buffer limit is exceeded. RESP bulk data is length-delimited.
+func readInlineLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	var size int
+	blocked := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		size += len(chunk)
+		blocked = blocked || bytes.IndexByte(chunk, 0) >= 0
+		if blocked {
+			if size > maxInline {
+				return "", protocolError("too big inline request")
+			}
+			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+				return "", errIncompleteBinaryInline
+			}
+			continue
+		}
+		if size > maxInline+2 {
+			return "", protocolError("too big inline request")
+		}
+		line = append(line, chunk...)
+		if err == nil {
+			line = bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+			if len(line) > maxInline {
+				return "", protocolError("too big inline request")
+			}
+			return string(line), nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return "", err
+		}
+	}
 }
 
 func readLine(r *bufio.Reader, limit int) (string, error) {

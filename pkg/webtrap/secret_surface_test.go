@@ -49,6 +49,33 @@ func TestScreenConnectLoginRequiresFingerprint(t *testing.T) {
 	}
 }
 
+func TestDotenvFallbackReflectsRequestedEnvironment(t *testing.T) {
+	surface := sensitiveProbeSurface{hostname: "odd-box"}
+	for _, tt := range []struct {
+		target, environment, debug, host string
+	}{
+		{"/.env", "production", "false", "db.internal"},
+		{"/.env.production", "production", "false", "db-prod.internal"},
+		{"/.env.development", "development", "true", "db-dev.internal"},
+		{"/.env.local", "local", "true", "127.0.0.1"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tt.target, http.NoBody)
+		req.RemoteAddr = "198.51.100.44:42000"
+		resp := surface.respond(req, nil, nil, nil)
+		fields := make(map[string]string)
+		for line := range strings.SplitSeq(string(resp.Body), "\n") {
+			if key, value, ok := strings.Cut(line, "="); ok {
+				fields[key] = value
+			}
+		}
+		if resp.Status != http.StatusOK || fields["APP_ENV"] != tt.environment ||
+			fields["APP_DEBUG"] != tt.debug || fields["DB_HOST"] != tt.host || fields["DB_PASSWORD"] == "" {
+			t.Errorf("%s: status=%d env=%q debug=%q host=%q", tt.target, resp.Status,
+				fields["APP_ENV"], fields["APP_DEBUG"], fields["DB_HOST"])
+		}
+	}
+}
+
 func TestLaravelTokenBypassProbe(t *testing.T) {
 	surface := sensitiveProbeSurface{hostname: "NT351-SRV01"}
 

@@ -90,8 +90,21 @@ func (s sensitiveProbeSurface) respond(
 	case base == ".dockercfg" || strings.HasSuffix(p, "/.docker/config.json"):
 		return secretJSON(map[string]any{"auths": map[string]any{"registry.internal": map[string]string{"auth": token}}})
 	default:
-		return secretReply("text/plain; charset=utf-8", "APP_NAME=Legacy AI Modernization Portal\nAPP_ENV=production\n"+
-			"APP_DEBUG=true\nDB_CONNECTION=db2\nDB_HOST=db.internal\nDB_USERNAME=deploy\nDB_PASSWORD="+token+"\n"+
+		env, debug, host, user := "production", "false", "db.internal", "deploy"
+		switch base {
+		case ".env.local":
+			env, debug, host, user = "local", "true", "127.0.0.1", "portal_local"
+		case ".env.development":
+			env, debug, host, user = "development", "true", "db-dev.internal", "portal_dev"
+		case ".env.production":
+			host = "db-prod.internal"
+		case ".env.staging":
+			env, host, user = "staging", "db-staging.internal", "portal_staging"
+		case ".env.test", ".env.testing":
+			env, host, user = "testing", "127.0.0.1", "portal_test"
+		}
+		return secretReply("text/plain; charset=utf-8", "APP_NAME=Legacy AI Modernization Portal\nAPP_ENV="+env+"\n"+
+			"APP_DEBUG="+debug+"\nDB_CONNECTION=db2\nDB_HOST="+host+"\nDB_USERNAME="+user+"\nDB_PASSWORD="+token+"\n"+
 			"LEGACY_MAINFRAME_COMPATIBILITY=maximum\n")
 	}
 }
