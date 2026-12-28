@@ -336,3 +336,91 @@ func TestHoneypotAuthCountsIncludeNewAttempts(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentLiveEventsUsesIndexes(t *testing.T) {
+	ctx := t.Context()
+	st := openTestStore(t)
+
+	queries := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "events",
+			sql: `SELECT e.ts, e.kind, e.input, e.output, e.exit_code, e.session_id,
+			             s.remote_ip, s.hostname, s.os, s.auth_method, s.client_version, s.local_addr
+			      FROM events e
+			      JOIN sessions s ON s.id = e.session_id
+			      ORDER BY e.ts DESC, e.id DESC
+			      LIMIT 40`,
+		},
+		{
+			name: "request_records",
+			sql: `SELECT ts, sensor, protocol, hostname, os, remote_ip, port, method, target, status,
+			             disposition, user_agent, response_bytes, response_preview, session_sid
+			      FROM request_records
+			      ORDER BY ts DESC, id DESC
+			      LIMIT 40`,
+		},
+		{
+			name: "auth_attempts",
+			sql: `SELECT ts, hostname, os, remote_ip, user, method, secret, client_version, accepted, session_id
+			      FROM auth_attempts
+			      ORDER BY ts DESC, id DESC
+			      LIMIT 40`,
+		},
+		{
+			name: "sessions",
+			sql: `SELECT s.id, s.start_time, s.remote_addr, s.remote_ip, s.local_addr,
+			             s.hostname, s.os, s.user, s.auth_method, s.client_version,
+			             s.command_count, s.is_new_species, COALESCE(p.name, '')
+			      FROM sessions s
+			      LEFT JOIN personalities p ON p.hash = s.personality_hash
+			      ORDER BY s.start_time DESC
+			      LIMIT 40`,
+		},
+		{
+			name: "sample_refs",
+			sql: `SELECT r.ts, r.sha256, r.op, r.path, sm.size, s.remote_ip, s.hostname, s.os
+			      FROM sample_refs r
+			      JOIN sessions s ON s.id = r.session_id
+			      LEFT JOIN samples sm ON sm.sha256 = r.sha256
+			      ORDER BY r.ts DESC, r.id DESC
+			      LIMIT 40`,
+		},
+		{
+			name: "canary_hits",
+			sql: `SELECT received_at, channel, token_type, memo, src_ip
+			      FROM canary_hits
+			      ORDER BY received_at DESC, id DESC
+			      LIMIT 40`,
+		},
+	}
+
+	for _, q := range queries {
+		t.Run(q.name, func(t *testing.T) {
+			rows, err := st.rdb.QueryContext(ctx, "EXPLAIN QUERY PLAN "+q.sql)
+			if err != nil {
+				t.Fatalf("explain %s: %v", q.name, err)
+			}
+			defer rows.Close() //nolint:errcheck // read-only query
+			var plans []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+					t.Fatalf("scan plan: %v", err)
+				}
+				plans = append(plans, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatalf("iterate plan: %v", err)
+			}
+			joined := strings.Join(plans, " | ")
+			t.Logf("%s plan: %s", q.name, joined)
+			if strings.Contains(joined, "USE TEMP B-TREE") {
+				t.Errorf("%s fell back to temp B-tree sort: %s", q.name, joined)
+			}
+		})
+	}
+}

@@ -211,7 +211,6 @@ DROP INDEX IF EXISTS idx_auth_sensor_local;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sensor_host_local ON auth_attempts(sensor, hostname, local_id) WHERE local_id > 0;
 CREATE INDEX IF NOT EXISTS idx_auth_ip ON auth_attempts(remote_ip, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_auth_session ON auth_attempts(session_id, id);
-CREATE INDEX IF NOT EXISTS idx_auth_ts ON auth_attempts(ts DESC);
 
 CREATE TABLE IF NOT EXISTS ssh_requests (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -342,7 +341,6 @@ CREATE TABLE IF NOT EXISTS canary_hits (
 	geo_summary     TEXT NOT NULL DEFAULT '',
 	additional_json TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_canary_received ON canary_hits(received_at DESC);
 CREATE INDEX IF NOT EXISTS idx_canary_ip ON canary_hits(src_ip, received_at DESC);
 
 CREATE TABLE IF NOT EXISTS master_meta (
@@ -815,6 +813,11 @@ func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
 	indexes := []string{
 		`CREATE INDEX IF NOT EXISTS idx_sref_sha_sess_op ON sample_refs(sha256, session_id, op, path)`,
 		`DROP INDEX IF EXISTS idx_sref_sha_sess`, // prefix of idx_sref_sha_sess_op
+		`CREATE INDEX IF NOT EXISTS idx_sref_ts ON sample_refs(ts DESC, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_auth_ts_id ON auth_attempts(ts DESC, id DESC)`,
+		`DROP INDEX IF EXISTS idx_auth_ts`, // prefix of idx_auth_ts_id
+		`CREATE INDEX IF NOT EXISTS idx_canary_received_id ON canary_hits(received_at DESC, id DESC)`,
+		`DROP INDEX IF EXISTS idx_canary_received`, // prefix of idx_canary_received_id
 		`CREATE INDEX IF NOT EXISTS idx_samples_first_seen ON samples(first_seen DESC, sha256, size)`,
 		`CREATE INDEX IF NOT EXISTS idx_samples_shape ON samples(shape, first_seen DESC, sha256, size)`,
 		`CREATE INDEX IF NOT EXISTS idx_samples_report ON samples(report_fetched_at, first_seen DESC, size)`,

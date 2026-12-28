@@ -106,18 +106,24 @@
     var clearBtn = document.getElementById("live-clear");
     var fsBtn = document.getElementById("live-fullscreen");
     var jumpBtn = document.getElementById("live-jump");
+    var hideRejectsEl = document.getElementById("live-hide-rejects");
+    var loadingEl = document.getElementById("live-loading");
+    var loadTitleEl = document.getElementById("live-loading-title");
+    var loadMsgEl = document.getElementById("live-loading-msg");
+    var loadElapsedEl = document.getElementById("live-loading-elapsed");
     var scopeEl = document.getElementById("live-scope");
     var stateEl = document.getElementById("live-state");
     var dotEl = document.getElementById("live-dot");
     var countEl = document.getElementById("live-count");
     var rateEl = document.getElementById("live-rate");
     var clockEl = document.getElementById("live-clock");
-    var modeTagEl = document.getElementById("live-mode-tag");
     var filterBtns = stage.querySelectorAll("[data-live-filter]");
-    var styleBtns = stage.querySelectorAll("[data-live-style]");
 
     var paused = false;
+    var loading = !!loadingEl;
+    var loadStart = Date.now();
     var activeFilter = "all";
+    var hideRejects = false;
     var activeIP = "";
     var activeHost = "";
     var totalLines = 0;
@@ -132,8 +138,16 @@
       if (initParams.get("host")) activeHost = initParams.get("host");
     } catch (e) {}
 
+    try {
+      if (localStorage.getItem("liveHideRejects") === "1") {
+        hideRejects = true;
+        if (hideRejectsEl) hideRejectsEl.checked = true;
+      }
+    } catch (e) {}
+
     function filterMatches(kind, scope, filter, ip, host) {
       if (kind === "sys") return !activeIP && !activeHost;
+      if (hideRejects && kind === "reject") return false;
       if (activeIP && ip !== activeIP) return false;
       if (activeHost && host !== activeHost) return false;
       if (filter === "all") return true;
@@ -151,7 +165,7 @@
         recentHits.shift();
       }
       if (countEl) {
-        if (activeIP || activeHost || activeFilter !== "all") {
+        if (activeIP || activeHost || activeFilter !== "all" || hideRejects) {
           var vis = 0;
           var rows = scanner.children;
           for (var i = 0; i < rows.length; i++) {
@@ -167,34 +181,13 @@
 
     function updateClock() {
       if (clockEl) clockEl.textContent = formatLocalTime(new Date(), "time");
+      if (loading && loadElapsedEl) {
+        loadElapsedEl.textContent = Math.max(0, Math.floor((Date.now() - loadStart) / 1000)) + "s";
+      }
       updateMetrics();
     }
     updateClock();
     setInterval(updateClock, 1000);
-
-    function applyTheme(name) {
-      var valid = name === "vt220-green" || name === "openlook" ? name : "vt220-amber";
-      stage.setAttribute("data-live-theme", valid);
-      if (modeTagEl) {
-        modeTagEl.textContent = valid === "openlook" ? "OpenWindows 3.0" : "VT220 9600-8-N-1";
-      }
-      for (var i = 0; i < styleBtns.length; i++) {
-        var isSel = styleBtns[i].getAttribute("data-live-style") === valid;
-        styleBtns[i].classList.toggle("is-active", isSel);
-      }
-      try { localStorage.setItem("liveTheme", valid); } catch (e) {}
-    }
-
-    try {
-      var saved = localStorage.getItem("liveTheme");
-      if (saved) applyTheme(saved);
-    } catch (e) {}
-
-    for (var si = 0; si < styleBtns.length; si++) {
-      styleBtns[si].addEventListener("click", function () {
-        applyTheme(this.getAttribute("data-live-style"));
-      });
-    }
 
     function renderScopeBar() {
       if (!scopeEl) return;
@@ -299,13 +292,29 @@
       });
     }
 
+    if (hideRejectsEl) {
+      hideRejectsEl.addEventListener("change", function () {
+        hideRejects = !!hideRejectsEl.checked;
+        try { localStorage.setItem("liveHideRejects", hideRejects ? "1" : "0"); } catch (e) {}
+        refreshRowVisibility();
+      });
+    }
+
+    function finishLoading() {
+      if (!loading) return;
+      loading = false;
+      if (loadingEl) loadingEl.hidden = true;
+      if (dotEl) dotEl.classList.remove("is-loading");
+      if (stateEl && !paused) stateEl.textContent = "ONLINE";
+    }
+
     function setPaused(next) {
       paused = !!next;
       if (pauseBtn) {
         pauseBtn.textContent = paused ? "resume" : "pause";
         pauseBtn.classList.toggle("is-active", paused);
       }
-      if (stateEl) stateEl.textContent = paused ? "PAUSED" : "ONLINE";
+      if (stateEl) stateEl.textContent = paused ? "PAUSED" : (loading ? "LOADING" : "ONLINE");
       if (dotEl) dotEl.classList.toggle("is-paused", paused);
     }
     if (pauseBtn) {
@@ -403,12 +412,6 @@
         setPaused(!paused);
       } else if (ev.key === "c" || ev.key === "C") {
         if (clearBtn) clearBtn.click();
-      } else if (ev.key === "1") {
-        applyTheme("vt220-amber");
-      } else if (ev.key === "2") {
-        applyTheme("vt220-green");
-      } else if (ev.key === "3") {
-        applyTheme("openlook");
       } else if (ev.key === "Escape") {
         if (stage.classList.contains("is-max")) {
           stage.classList.remove("is-max");
@@ -444,12 +447,6 @@
       }
     }
 
-    function examineLabel(href) {
-      if (href.indexOf("/file/") === 0) return "file ↗";
-      if (href.indexOf("/canaries") === 0) return "canary ↗";
-      return "examine ↗";
-    }
-
     function appendStructuredRow(ev, countRate) {
       var kind = ev.kind || "req";
       var dir = eventDir(ev);
@@ -465,10 +462,21 @@
       if (evHost) row.setAttribute("data-host", evHost);
       if (!filterMatches(kind, scope, activeFilter, evIP, evHost)) row.classList.add("is-hidden");
 
-      var tsEl = document.createElement("span");
-      tsEl.className = "lv-ts";
       var d = ev.ts ? new Date(ev.ts) : new Date();
-      tsEl.textContent = isNaN(d.getTime()) ? "--:--:--" : formatLocalTime(d, "time");
+      var tsText = isNaN(d.getTime()) ? "--:--:--" : formatLocalTime(d, "time");
+      var tsEl;
+      if (ev.href && ev.href.charAt(0) === "/") {
+        tsEl = document.createElement("a");
+        tsEl.className = "lv-ts lv-ts-link";
+        tsEl.href = ev.href;
+        tsEl.target = "_blank";
+        tsEl.rel = "noopener";
+        tsEl.title = "Open " + ev.href + " in new tab";
+      } else {
+        tsEl = document.createElement("span");
+        tsEl.className = "lv-ts";
+      }
+      tsEl.textContent = tsText;
       row.appendChild(tsEl);
 
       var tagEl = document.createElement("span");
@@ -495,7 +503,7 @@
 
       var dirEl = document.createElement("span");
       dirEl.className = "lv-dir" + (dir ? " lv-dir-" + dir : " lv-dir-none");
-      dirEl.textContent = dir === "in" ? "\u2192" : dir === "out" ? "\u2190" : "\u00b7";
+      dirEl.textContent = dir === "in" ? ">" : dir === "out" ? "<" : ".";
       var dirLabel = dir === "in" ? "Incoming (client to honeypot)" : dir === "out" ? "Outgoing (honeypot to client)" : "Session or system event";
       dirEl.title = dirLabel;
       dirEl.setAttribute("aria-label", dirLabel);
@@ -523,17 +531,6 @@
       msgEl.textContent = ev.summary || "";
       row.appendChild(msgEl);
 
-      if (ev.href && ev.href.charAt(0) === "/") {
-        var exEl = document.createElement("a");
-        exEl.className = "lv-examine";
-        exEl.href = ev.href;
-        exEl.target = "_blank";
-        exEl.rel = "noopener";
-        exEl.textContent = examineLabel(ev.href);
-        exEl.title = "Open " + ev.href + " in new tab";
-        row.appendChild(exEl);
-      }
-
       scanner.appendChild(row);
       totalLines++;
       if (countRate && kind !== "sys") recentHits.push(Date.now());
@@ -548,9 +545,16 @@
     var liveReady = false;
     es.onopen = function () {
       if (dotEl) dotEl.classList.remove("is-lost");
-      if (stateEl && !paused) stateEl.textContent = "ONLINE";
+      if (loading) {
+        if (loadTitleEl) loadTitleEl.textContent = "ACQUIRING CARRIER";
+        if (loadMsgEl) loadMsgEl.textContent = "Loading recent honeypot telemetry\u2026";
+        if (stateEl && !paused) stateEl.textContent = "LOADING";
+      } else if (stateEl && !paused) {
+        stateEl.textContent = "ONLINE";
+      }
     };
     es.onmessage = function (ev) {
+      finishLoading();
       if (paused) return;
       var raw = ev.data || "";
       if (raw.charAt(0) === "{") {
@@ -571,6 +575,11 @@
     es.onerror = function () {
       if (dotEl) dotEl.classList.add("is-lost");
       if (stateEl) stateEl.textContent = "REDIALING";
+      if (loading) {
+        if (loadTitleEl) loadTitleEl.textContent = "REDIALING STREAM";
+        if (loadMsgEl) loadMsgEl.textContent = "Connection interrupted \u2014 retrying\u2026";
+        return;
+      }
       appendStructuredRow({
         ts: new Date().toISOString(),
         kind: "sys",

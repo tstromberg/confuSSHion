@@ -777,6 +777,8 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	_, _ = w.Write([]byte(": ok\n\n")) //nolint:errcheck // flush headers immediately for proxies/browsers
+	flusher.Flush()
 
 	// Backfill recent telemetry so opening /live immediately populates the screen.
 	if recent, err := s.store.RecentLiveEvents(r.Context(), 80); err == nil {
