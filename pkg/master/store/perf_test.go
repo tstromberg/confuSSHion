@@ -381,7 +381,7 @@ func TestRecentLiveEventsUsesIndexes(t *testing.T) {
 		},
 		{
 			name: "sample_refs",
-			sql: `SELECT r.ts, r.sha256, r.op, r.path, sm.size, s.remote_ip, s.hostname, s.os
+			sql: `SELECT r.ts, r.session_id, r.sha256, r.op, r.path, sm.size, s.remote_ip, s.hostname, s.os
 			      FROM sample_refs r
 			      JOIN sessions s ON s.id = r.session_id
 			      LEFT JOIN samples sm ON sm.sha256 = r.sha256

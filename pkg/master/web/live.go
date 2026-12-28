@@ -120,7 +120,7 @@ func (s *Server) broadcastSessionLive(bundle *ingest.SessionBundle, sess *store.
 			Host:     sess.Hostname,
 			OS:       sess.OS,
 			Summary:  fmt.Sprintf("%s %s (%d B) [%s]", sm.Op, sanitizeOneLine(sm.Path, 56), sm.Size, shaShort),
-			Href:     "/file/" + sm.SHA256,
+			Href:     "/s/" + sess.ID,
 			Alert:    true,
 		})
 	}

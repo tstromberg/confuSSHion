@@ -642,7 +642,7 @@ func (s *Store) recentSessionConnLiveEvents(ctx context.Context, limit int) ([]L
 
 func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEvent, error) {
 	rows, err := s.rdb.QueryContext(ctx, `
-		SELECT r.ts, r.sha256, r.op, r.path, sm.size, s.remote_ip, s.hostname, s.os
+		SELECT r.ts, r.session_id, r.sha256, r.op, r.path, sm.size, s.remote_ip, s.hostname, s.os
 		FROM sample_refs r
 		JOIN sessions s ON s.id = r.session_id
 		LEFT JOIN samples sm ON sm.sha256 = r.sha256
@@ -655,10 +655,10 @@ func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEv
 	var out []LiveEvent
 	for rows.Next() {
 		var (
-			ts, size                     int64
-			sha, op, p, ip, host, osName string
+			ts, size                             int64
+			sessID, sha, op, p, ip, host, osName string
 		)
-		if err := rows.Scan(&ts, &sha, &op, &p, &size, &ip, &host, &osName); err != nil {
+		if err := rows.Scan(&ts, &sessID, &sha, &op, &p, &size, &ip, &host, &osName); err != nil {
 			return nil, fmt.Errorf("scan sample live event: %w", err)
 		}
 		summary := fmt.Sprintf("%s %s (%d B) [%s]", op, compactLiveText(p, 56), size, sha[:min(12, len(sha))])
@@ -671,7 +671,7 @@ func (s *Store) recentSampleLiveEvents(ctx context.Context, limit int) ([]LiveEv
 			Host:     host,
 			OS:       osName,
 			Summary:  summary,
-			Href:     "/file/" + sha,
+			Href:     "/s/" + sessID,
 			Alert:    true,
 		})
 	}
