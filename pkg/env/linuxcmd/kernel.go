@@ -1,4 +1,4 @@
-package debianriscv
+package linuxcmd
 
 import (
 	"context"
@@ -100,7 +100,7 @@ func sysctlKeyToProc(raw string) (key, procPath string, ok bool) {
 	return key, procPath, true
 }
 
-func (*Env) cmdSysctl(_ context.Context, proc *shell.Proc) int {
+func CmdSysctl(_ context.Context, proc *shell.Proc) int {
 	opts := parseSysctlArgs(proc.Args)
 	if opts.all {
 		return sysctlDumpAll(proc, opts)
@@ -316,7 +316,7 @@ func sysctlLoadFile(proc *shell.Proc, cfgPath string, opts sysctlOpts) int {
 	return status
 }
 
-func (*Env) cmdLsmod(_ context.Context, proc *shell.Proc) int {
+func CmdLsmod(_ context.Context, proc *shell.Proc) int {
 	proc.Printf("%-20s %8s  %s\n", "Module", "Size", "Used by")
 	raw, err := proc.Sh.FS.ReadFile("/proc/modules")
 	if err != nil {
@@ -340,7 +340,7 @@ func (*Env) cmdLsmod(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdModprobe(_ context.Context, proc *shell.Proc) int {
+func CmdModprobe(_ context.Context, proc *shell.Proc) int {
 	var modules []string
 	for _, arg := range proc.Args[1:] {
 		if strings.HasPrefix(arg, "-") {
@@ -357,16 +357,5 @@ func (*Env) cmdModprobe(_ context.Context, proc *shell.Proc) int {
 		return 1
 	}
 	// Accept common miner/system modules quietly so follow-up commands proceed.
-	return 0
-}
-
-func (*Env) cmdDmidecode(_ context.Context, proc *shell.Proc) int {
-	if proc.Sh.FS.User != "root" {
-		proc.Errorf("/sys/firmware/dmi/tables/smbios_entry_point: Permission denied")
-		return 1
-	}
-	proc.Printf("# dmidecode 3.6\n")
-	proc.Printf("Scanning /dev/mem for entry point.\n")
-	proc.Printf("# No SMBIOS nor DMI entry point found, sorry.\n")
 	return 0
 }

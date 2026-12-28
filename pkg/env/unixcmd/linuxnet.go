@@ -112,6 +112,18 @@ func LinuxNet(cfg LinuxNetConfig) (ipCmd, ifconfigCmd, ssCmd, netstatCmd shell.C
 	}
 
 	ssCmd = func(_ context.Context, p *shell.Proc) int {
+		listenOnly := false
+		showAll := false
+		for _, a := range p.Args[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+				if strings.Contains(a, "l") {
+					listenOnly = true
+				}
+				if strings.Contains(a, "a") {
+					showAll = true
+				}
+			}
+		}
 		p.Printf("Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n")
 		p.Printf("tcp   LISTEN 0      128    0.0.0.0:22         0.0.0.0:*         users:((\"sshd\",pid=%d,fd=3))\n", cfg.SSHDPID)
 		for _, ex := range cfg.ExtraListeners {
@@ -143,13 +155,27 @@ func LinuxNet(cfg LinuxNetConfig) (ipCmd, ifconfigCmd, ssCmd, netstatCmd shell.C
 				}
 			}
 		}
-		sessPID := max(p.Sh.PID-2, 1198)
-		p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"%s\",pid=%d,fd=4))\n",
-			cfg.IPv4+":22", cfg.Host.From(p)+":"+strconv.Itoa(cfg.SessionPort), cfg.SessionComm, sessPID)
+		if !listenOnly || showAll {
+			sessPID := max(p.Sh.PID-2, 1198)
+			p.Printf("tcp   ESTAB  0      0      %-18s %-17s users:((\"%s\",pid=%d,fd=4))\n",
+				cfg.IPv4+":22", cfg.Host.From(p)+":"+strconv.Itoa(cfg.SessionPort), cfg.SessionComm, sessPID)
+		}
 		return 0
 	}
 
 	netstatCmd = func(_ context.Context, p *shell.Proc) int {
+		listenOnly := false
+		showAll := false
+		for _, a := range p.Args[1:] {
+			if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") {
+				if strings.Contains(a, "l") {
+					listenOnly = true
+				}
+				if strings.Contains(a, "a") {
+					showAll = true
+				}
+			}
+		}
 		p.Printf("Active Internet connections (servers and established)\n")
 		p.Printf("Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program name\n")
 		p.Printf("tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      %d/sshd\n", cfg.SSHDPID)
@@ -179,9 +205,11 @@ func LinuxNet(cfg LinuxNetConfig) (ipCmd, ifconfigCmd, ssCmd, netstatCmd shell.C
 				}
 			}
 		}
-		sessPID := max(p.Sh.PID-2, 1198)
-		p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/%s\n",
-			cfg.IPv4+":22", cfg.Host.From(p)+":"+strconv.Itoa(cfg.SessionPort), sessPID, cfg.SessionComm)
+		if !listenOnly || showAll {
+			sessPID := max(p.Sh.PID-2, 1198)
+			p.Printf("tcp        0      0 %-23s %-23s ESTABLISHED %d/%s\n",
+				cfg.IPv4+":22", cfg.Host.From(p)+":"+strconv.Itoa(cfg.SessionPort), sessPID, cfg.SessionComm)
+		}
 		return 0
 	}
 

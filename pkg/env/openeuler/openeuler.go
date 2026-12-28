@@ -16,7 +16,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
@@ -78,7 +78,7 @@ type Env struct {
 	Config     Config
 	MOTD       string
 	Users      []env.User
-	Units      []debianriscv.Unit
+	Units      []linuxcmd.Unit
 }
 
 var (
@@ -105,7 +105,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,
-		Units: []debianriscv.Unit{
+		Units: []linuxcmd.Unit{
 			{
 				Name: "sshd.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "OpenSSH server daemon", MainPID: 918, Since: boot,
@@ -386,6 +386,12 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	putFile("/etc/hosts", fmt.Sprintf("127.0.0.1 localhost localhost.localdomain\n::1 localhost\n%s %s.%s %s\n",
 		e.Config.IPv4, e.Config.Hostname, e.Config.Domain, e.Config.Hostname))
 	putFile("/etc/resolv.conf", "nameserver "+e.Config.Gateway+"\nsearch "+e.Config.Domain+"\n")
+	putFile("/etc/fstab",
+		"#\n# /etc/fstab\n#\n"+
+			"/dev/mapper/openeuler-root /                       xfs     defaults        0 0\n"+
+			"UUID=31f8c4a2-7b9d-4e0a-9c52-8d1f3a6e4b71 /boot                   ext4    defaults        1 2\n"+
+			"UUID=4C1E-9A2B          /boot/efi               vfat    umask=0077,shortname=winnt 0 2\n"+
+			"/dev/mapper/openeuler-swap none                    swap    defaults        0 0\n")
 	putFile("/etc/issue", "\\S\nKernel \\r on an \\m\n\n")
 	putFile("/etc/issue.net", "Authorized users only. All activities may be monitored and reported.\n"+
 		"IDC: 北京亦庄机房 B04-U12 (Loongson-3C5000 / openEuler 24.03 LTS)\n") //nolint:gosmopolitan // authentic Beijing IDC banner

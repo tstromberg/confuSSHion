@@ -3,7 +3,7 @@ package ubuntuamd64
 import (
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -41,11 +41,11 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	})
 	e.pg.Seed(nodes, e.BootTime.AddDate(0, 0, -133))
 	e.Units = append(e.Units,
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "postgresql.service", Load: "loaded", Active: "active", Sub: "exited",
 			Description: "PostgreSQL RDBMS", Since: e.pg.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "postgresql@16-main.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "PostgreSQL Cluster 16-main", MainPID: pgPID, Since: e.pg.Started,
 		},
@@ -61,8 +61,8 @@ func (e *Env) pgCommands(reg func(shell.Command, ...string)) {
 
 // pgSockets returns the postmaster's sockets: PostgreSQL binds IPv4 and
 // IPv6-only wildcards separately, with a backlog of twice its backends.
-func (*Env) pgSockets(l webapp.Listener) []debianriscv.WebSocket {
-	return []debianriscv.WebSocket{
+func (*Env) pgSockets(l webapp.Listener) []linuxcmd.WebSocket {
+	return []linuxcmd.WebSocket{
 		{Listener: l, Addr: "0.0.0.0", Backlog: 244, FD: 6},
 		{Listener: l, Addr: "[::]", Backlog: 244, FD: 7},
 	}

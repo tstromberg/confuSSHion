@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -27,7 +27,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = zosErrors(fn)
 		}
 	}
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	for _, name := range binCommands {
 		if fn := portable[name]; fn != nil {
 			reg(fn, "/bin/"+name)
@@ -35,7 +35,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	cmds["/bin/sh"] = shell.POSIXSh
 	reg(cmdLs, "/bin/ls")
-	reg(debianriscv.CmdGNUTar, "/bin/tar")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar")
 	reg(e.catCmd(portable["cat"]), "/bin/cat")
 	reg(e.copyCmd("cp", portable["cp"]), "/bin/cp")
 	reg(e.copyCmd("mv", portable["mv"]), "/bin/mv")
@@ -79,7 +79,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(webapp.JavaCommand(java17Version, javaJar), "/usr/lpp/java/J17.0_64/bin/java")
 	reg(webapp.JavaCommand(java8Version, javaJar), "/usr/lpp/java/J8.0_64/bin/java")
 	reg(cmdHttpd, "/usr/lpp/ihsa_zos/bin/httpd")
-	reg(withCurlVersion(solaris11.NewCurlCommand(solaris11.TransferConfig{
+	reg(withCurlVersion(posixcmd.NewCurlCommand(posixcmd.TransferConfig{
 		Sites: e.WebSites(), Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, CurlUA: "curl/8.7.1",
 		LocalHosts: []string{strings.ToLower(e.Config.Hostname), e.fqdn(), e.Config.IPv4},
 	})), "/usr/local/zopen/usr/local/bin/curl")

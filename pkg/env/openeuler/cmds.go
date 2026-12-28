@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -29,8 +29,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		AvailableKB: 61600800, SwapTotalKB: 16777212, SwapFreeKB: 16777212,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 545})
 	for name, fn := range portable {
@@ -39,18 +39,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
+	reg(linuxcmd.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
-	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
-	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
-	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
-	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
+	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(posixcmd.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(posixcmd.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
@@ -72,11 +72,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(pvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
 	reg(vgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
 	reg(lvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
-	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
-	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
+	reg(linuxcmd.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
+	reg(linuxcmd.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.5", Manufacturer: "Loongson Technology LLC", Product: "LS3C5000-7A2000-2W-V1.0"}),
 		"/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
-	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
+	reg(linuxcmd.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
 	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
@@ -84,12 +84,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view", "/bin/vi")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(unixcmd.SimpleLast(h, "root", "ops", 4*time.Hour, 22*time.Minute), "/usr/bin/last", "/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
+	reg(posixcmd.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
@@ -108,16 +108,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPodman, "/usr/bin/podman", "/bin/podman")
 	reg(cmdAtuneAdm, "/usr/bin/atune-adm", "/bin/atune-adm")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4), "/usr/bin/psql", "/bin/psql")
-	reg(debianriscv.NewPython3Cmd("3.11.6"), "/usr/bin/python3", "/usr/bin/python3.11", "/bin/python3")
+	reg(linuxcmd.NewPython3Cmd("3.11.6"), "/usr/bin/python3", "/usr/bin/python3.11", "/bin/python3")
 
 	// Networking & firewall.
-	listeners := append([]solaris11.PortListener{
+	listeners := append([]posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 918},
-	}, solaris11.WebPortListeners(e.webDaemons())...)
-	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
-	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+	}, posixcmd.WebPortListeners(e.webDaemons())...)
+	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
+	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6", "/bin/traceroute6")
 	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
 		Iface: "enp3s0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
@@ -127,22 +127,22 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(netstatCmd, "/usr/bin/netstat", "/bin/netstat")
 	reg(ifconfigCmd, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
-	reg(debianriscv.CmdIptables,
+	reg(linuxcmd.CmdIptables,
 		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
 		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables",
 		"/usr/sbin/iptables-nft", "/usr/sbin/ip6tables-nft")
-	reg(debianriscv.CmdIptablesSave,
+	reg(linuxcmd.CmdIptablesSave,
 		"/usr/bin/iptables-save", "/usr/sbin/iptables-save", "/sbin/iptables-save",
 		"/usr/sbin/ip6tables-save", "/sbin/ip6tables-save")
-	reg(debianriscv.CmdIptablesRestore,
+	reg(linuxcmd.CmdIptablesRestore,
 		"/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore",
 		"/usr/sbin/ip6tables-restore", "/sbin/ip6tables-restore")
-	reg(debianriscv.CmdNft, "/usr/bin/nft", "/usr/sbin/nft", "/sbin/nft")
+	reg(linuxcmd.CmdNft, "/usr/bin/nft", "/usr/sbin/nft", "/sbin/nft")
 
 	// Admin & transfers.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
-	reg(debianriscv.NewJournalctlCmd("/var/log/messages"), "/usr/bin/journalctl", "/bin/journalctl")
-	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+	reg(linuxcmd.NewJournalctlCmd("/var/log/messages"), "/usr/bin/journalctl", "/bin/journalctl")
+	reg(linuxcmd.NewHostnamectlCmd(linuxcmd.HostIdentity{
 		Hostname:     e.Config.Hostname,
 		OSPrettyName: "openEuler 24.03 (LTS)",
 		Kernel:       kernelRelease,
@@ -151,16 +151,16 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Loongson Technology LLC",
 		Model:        "LS3C5000-7A2000-2W-V1.0",
 	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
-	reg(debianriscv.NewTimedatectlCmd(cstZone), "/usr/bin/timedatectl", "/bin/timedatectl")
-	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
-	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron", "/sbin/cron")
-	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
-	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
-	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
-	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
+	reg(linuxcmd.NewTimedatectlCmd(cstZone), "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(linuxcmd.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron", "/sbin/cron")
+	reg(linuxcmd.CmdInitStub, "/usr/sbin/init", "/sbin/init")
+	reg(linuxcmd.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
+	reg(linuxcmd.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(linuxcmd.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(unixcmd.LibuserPasswd(unixcmd.LinuxPAM{Quality: unixcmd.PWQuality}), "/usr/bin/passwd", "/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
 		HashPrefix: "$6$oe2403$", ShadowGroup: "root", MinUID: 1000,
@@ -175,17 +175,17 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
+	reg(posixcmd.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.4", CurlUA: "curl/8.4.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.kestra.JavaCommand(), e.kestra.Java)
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
@@ -210,8 +210,8 @@ var lscpuLines = []string{
 	"  Flags:                  cpucfg lam ual fpu lsx lasx crc32 complex crypto lspw lvz lbt_x86 lbt_arm lbt_mips",
 }
 
-func openEulerDisks() []debianriscv.DiskDevice {
-	return []debianriscv.DiskDevice{
+func openEulerDisks() []linuxcmd.DiskDevice {
+	return []linuxcmd.DiskDevice{
 		{
 			Name:      "nvme0n1",
 			DevPath:   "/dev/nvme0n1",
@@ -324,8 +324,8 @@ func openEulerDisks() []debianriscv.DiskDevice {
 	}
 }
 
-func openEulerMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func openEulerMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
 		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
 		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
@@ -368,31 +368,31 @@ func openEulerMounts() []debianriscv.MountInfo {
 	}
 }
 
-func openEulerProcMounts() string     { return debianriscv.FormatProcMounts(openEulerMounts()) }
-func openEulerProcPartitions() string { return debianriscv.FormatProcPartitions(openEulerDisks()) }
+func openEulerProcMounts() string     { return linuxcmd.FormatProcMounts(openEulerMounts()) }
+func openEulerProcPartitions() string { return linuxcmd.FormatProcPartitions(openEulerDisks()) }
 
 func cmdLsblk(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunLsblk(p, openEulerDisks())
+	return linuxcmd.RunLsblk(p, openEulerDisks())
 }
 
 func cmdFdisk(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunFdisk(p, openEulerDisks())
+	return linuxcmd.RunFdisk(p, openEulerDisks())
 }
 
 func cmdBlkid(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunBlkid(p, openEulerDisks())
+	return linuxcmd.RunBlkid(p, openEulerDisks())
 }
 
 func cmdFindmnt(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunFindmnt(p, openEulerMounts())
+	return linuxcmd.RunFindmnt(p, openEulerMounts())
 }
 
 func cmdSwapon(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunSwapon(p)
+	return linuxcmd.RunSwapon(p)
 }
 
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunLsusb(p, []string{
+	return linuxcmd.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
 		"Bus 002 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub",
 	})
@@ -443,7 +443,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
-		stat := debianriscv.DaemonStat(*d)
+		stat := linuxcmd.DaemonStat(*d)
 		cpu := d.CPU
 		if cpu <= 0 && d.Comm != "sleep" {
 			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2137, 2*time.Second)
@@ -464,15 +464,15 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunDf(p, openEulerMounts())
+	return linuxcmd.RunDf(p, openEulerMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunMount(p, openEulerMounts())
+	return linuxcmd.RunMount(p, openEulerMounts())
 }
 
 func cmdUmount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunUmount(p, openEulerMounts())
+	return linuxcmd.RunUmount(p, openEulerMounts())
 }
 
 var openEulerRPMs = []string{
@@ -527,7 +527,7 @@ func cmdAtuneAdm(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
-	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
+	return linuxcmd.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
 
 var pciDevices = []unixcmd.PCIDevice{

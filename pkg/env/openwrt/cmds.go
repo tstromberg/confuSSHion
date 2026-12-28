@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/busybox"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -141,7 +141,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/sbin/ifconfig", "/bin/ifconfig")
 	reg(e.cmdRoute, "/sbin/route", "/bin/route")
 	reg(e.cmdNetstat, "/bin/netstat", "/usr/bin/netstat")
-	reg(debianriscv.CmdNft, "/usr/sbin/nft", "/sbin/nft")
+	reg(linuxcmd.CmdNft, "/usr/sbin/nft", "/sbin/nft")
 
 	// Admin & extra outbound stubs.
 	uadm := shell.UserAdmConfig{

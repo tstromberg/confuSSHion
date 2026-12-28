@@ -3,7 +3,7 @@ package almalinux
 import (
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -33,7 +33,7 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 		},
 	})
 	e.redis.Seed(nodes, installed)
-	e.Units = append(e.Units, debianriscv.Unit{
+	e.Units = append(e.Units, linuxcmd.Unit{
 		Name: "redis.service", Load: "loaded", Active: "active", Sub: "running",
 		Description: "Redis persistent key-value database", MainPID: redisPID, Since: e.redis.Started,
 	})

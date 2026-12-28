@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -621,7 +621,7 @@ func (s *rcSession) runPortableCommand(ctx context.Context, cmd string, args []s
 		Stdout: stdout,
 		Stderr: stderr,
 	}
-	return solaris11.PortableCommands()[cmd](ctx, proc)
+	return posixcmd.PortableCommands()[cmd](ctx, proc)
 }
 
 func (s *rcSession) cmdWC(args []string, stdin io.Reader, stdout io.Writer) int {

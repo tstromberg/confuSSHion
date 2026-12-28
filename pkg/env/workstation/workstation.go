@@ -504,7 +504,11 @@ func (e *Env) seed(nodes map[string]*vfs.Node) {
 		groups.Size = int64(len(groups.Data))
 	}
 	file("/etc/resolv.conf", "domain "+e.Config.Domain+"\nnameserver "+e.Config.Gateway+"\n", "root", 0o644, 22*24*time.Hour)
-	file("/etc/shells", "/bin/sh\n"+e.Profile.Shell+"\n", "root", 0o644, 80*24*time.Hour)
+	shells := "/bin/sh\n"
+	if e.Profile.Shell != "" && e.Profile.Shell != "/bin/sh" {
+		shells += e.Profile.Shell + "\n"
+	}
+	file("/etc/shells", shells, "root", 0o644, 80*24*time.Hour)
 	file("/etc/motd", "", "root", 0o644, 80*24*time.Hour)
 	for _, d := range []string{"null", "zero", "tty", "random", "urandom"} {
 		nodes["/dev/"+d] = &vfs.Node{Mode: fs.ModeDevice | fs.ModeCharDevice | 0o666, Owner: "root", Group: e.Profile.RootGroup, MTime: e.BootTime}

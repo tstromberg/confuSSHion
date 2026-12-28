@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -226,12 +226,12 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 	return ds
 }
 
-func (e *Env) webListeners() []solaris11.PortListener {
-	var out []solaris11.PortListener
+func (e *Env) webListeners() []posixcmd.PortListener {
+	var out []posixcmd.PortListener
 	ls := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), nil))
 	for i := range ls {
 		l := &ls[i]
-		out = append(out, solaris11.PortListener{
+		out = append(out, posixcmd.PortListener{
 			Command: l.Daemon.Comm, User: l.Daemon.User, Proto: "TCP",
 			Addr: "*:" + strconv.Itoa(l.Port), Port: l.Port, PID: l.Daemon.PID,
 		})

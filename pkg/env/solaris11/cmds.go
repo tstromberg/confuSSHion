@@ -4,12 +4,10 @@ import (
 	"cmp"
 	"context"
 	"io"
-	"maps"
 	"path"
-	"slices"
-	"strconv"
 	"strings"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -33,115 +31,117 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
+	p := posixcmd.PortableCommands()
+
 	// Shells and basic utilities.
 	reg(shell.Bash, "/usr/bin/bash", "/usr/bin/pfbash")
 	reg(shell.Sh, "/usr/bin/sparcv7/ksh93", "/usr/bin/sparcv9/ksh93", "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/pfsh")
-	reg(func(context.Context, *shell.Proc) int { return 0 }, "/usr/bin/true", "/usr/gnu/bin/true")
-	reg(func(context.Context, *shell.Proc) int { return 1 }, "/usr/bin/false", "/usr/gnu/bin/false")
+	reg(p["true"], "/usr/bin/true", "/usr/gnu/bin/true")
+	reg(p["false"], "/usr/bin/false", "/usr/gnu/bin/false")
 	reg(shell.Echo, "/usr/bin/echo", "/usr/gnu/bin/echo")
 	reg(shell.Test, "/usr/bin/test", "/usr/gnu/bin/test", "/usr/gnu/bin/[")
-	reg(cmdSleep, "/usr/bin/sleep", "/usr/gnu/bin/sleep")
-	reg(cmdNohup, "/usr/bin/nohup", "/usr/gnu/bin/nohup")
-	reg(cmdSetsid, "/usr/bin/setsid")
-	reg(cmdNice, "/usr/bin/nice", "/usr/gnu/bin/nice")
-	reg(cmdTimeout, "/usr/bin/timeout", "/usr/gnu/bin/timeout")
-	reg(cmdScreen, "/usr/bin/screen")
-	reg(cmdTmux, "/usr/bin/tmux")
-	reg(cmdUnzip, "/usr/bin/unzip")
-	reg(cmdPwd, "/usr/bin/pwd", "/usr/gnu/bin/pwd")
-	reg(cmdEnv, "/usr/bin/env", "/usr/gnu/bin/env")
-	reg(cmdPrintenv, "/usr/bin/printenv", "/usr/gnu/bin/printenv", "/usr/ucb/printenv")
-	reg(cmdWhich, "/usr/bin/which")
-	reg(cmdBasename, "/usr/bin/basename", "/usr/gnu/bin/basename")
-	reg(cmdDirname, "/usr/bin/dirname", "/usr/gnu/bin/dirname")
+	reg(p["sleep"], "/usr/bin/sleep", "/usr/gnu/bin/sleep")
+	reg(p["nohup"], "/usr/bin/nohup", "/usr/gnu/bin/nohup")
+	reg(p["setsid"], "/usr/bin/setsid")
+	reg(p["nice"], "/usr/bin/nice", "/usr/gnu/bin/nice")
+	reg(p["timeout"], "/usr/bin/timeout", "/usr/gnu/bin/timeout")
+	reg(p["screen"], "/usr/bin/screen")
+	reg(p["tmux"], "/usr/bin/tmux")
+	reg(p["unzip"], "/usr/bin/unzip")
+	reg(p["pwd"], "/usr/bin/pwd", "/usr/gnu/bin/pwd")
+	reg(p["env"], "/usr/bin/env", "/usr/gnu/bin/env")
+	reg(p["printenv"], "/usr/bin/printenv", "/usr/gnu/bin/printenv", "/usr/ucb/printenv")
+	reg(p["which"], "/usr/bin/which")
+	reg(p["basename"], "/usr/bin/basename", "/usr/gnu/bin/basename")
+	reg(p["dirname"], "/usr/bin/dirname", "/usr/gnu/bin/dirname")
 	reg(unixcmd.Nproc(e.host(), cmp.Or(e.Hardware.Strands, 8)), "/usr/bin/nproc")
 	reg(e.cmdStat, "/usr/bin/stat")
-	reg(cmdReadlink, "/usr/bin/readlink")
-	reg(cmdRealpath, "/usr/bin/realpath", "/usr/gnu/bin/realpath")
-	reg(cmdMktemp, "/usr/bin/mktemp", "/usr/gnu/bin/mktemp")
-	reg(cmdTee, "/usr/bin/tee", "/usr/gnu/bin/tee")
-	reg(cmdDu, "/usr/bin/du", "/usr/gnu/bin/du")
-	reg(cmdSync, "/usr/sbin/sync", "/usr/bin/sync")
-	reg(cmdClear, "/usr/bin/clear")
-	reg(cmdTTY, "/usr/bin/tty")
-	reg(cmdStty, "/usr/bin/stty")
-	reg(cmdUsers, "/usr/ucb/users", "/usr/bin/users")
-	reg(cmdTac, "/usr/gnu/bin/tac", "/usr/bin/tac")
-	reg(cmdRev, "/usr/bin/rev")
-	reg(cmdNl, "/usr/bin/nl")
-	reg(cmdYes, "/usr/bin/yes", "/usr/gnu/bin/yes")
-	reg(cmdCmp, "/usr/bin/cmp", "/usr/gnu/bin/cmp")
-	reg(cmdDiff, "/usr/bin/diff", "/usr/gnu/bin/diff")
-	reg(cmdExpr, "/usr/bin/expr", "/usr/xpg4/bin/expr", "/usr/gnu/bin/expr")
-	reg(cmdSSHKeygen, "/usr/bin/ssh-keygen")
-	reg(NewSshdCommand(e.SSHBanner), "/usr/lib/ssh/sshd", "/usr/sbin/sshd")
-	reg(NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/usr/bin/ping")
-	reg(NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/usr/bin/traceroute")
+	reg(p["readlink"], "/usr/bin/readlink")
+	reg(p["realpath"], "/usr/bin/realpath", "/usr/gnu/bin/realpath")
+	reg(p["mktemp"], "/usr/bin/mktemp", "/usr/gnu/bin/mktemp")
+	reg(p["tee"], "/usr/bin/tee", "/usr/gnu/bin/tee")
+	reg(p["du"], "/usr/bin/du", "/usr/gnu/bin/du")
+	reg(p["sync"], "/usr/sbin/sync", "/usr/bin/sync")
+	reg(p["clear"], "/usr/bin/clear")
+	reg(p["tty"], "/usr/bin/tty")
+	reg(p["stty"], "/usr/bin/stty")
+	reg(p["users"], "/usr/ucb/users", "/usr/bin/users")
+	reg(p["tac"], "/usr/gnu/bin/tac", "/usr/bin/tac")
+	reg(p["rev"], "/usr/bin/rev")
+	reg(p["nl"], "/usr/bin/nl")
+	reg(p["yes"], "/usr/bin/yes", "/usr/gnu/bin/yes")
+	reg(p["cmp"], "/usr/bin/cmp", "/usr/gnu/bin/cmp")
+	reg(p["diff"], "/usr/bin/diff", "/usr/gnu/bin/diff")
+	reg(p["expr"], "/usr/bin/expr", "/usr/xpg4/bin/expr", "/usr/gnu/bin/expr")
+	reg(p["ssh-keygen"], "/usr/bin/ssh-keygen")
+	reg(posixcmd.NewSshdCommand(e.SSHBanner), "/usr/lib/ssh/sshd", "/usr/sbin/sshd")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/usr/bin/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/usr/bin/traceroute")
 	reg(shell.PrintfCmd, "/usr/bin/printf", "/usr/gnu/bin/printf")
 	reg(shell.KillCmd, "/usr/bin/kill")
 	reg(e.cmdPgrepPkill, "/usr/bin/pgrep", "/usr/bin/pkill")
-	reg(cmdSeq, "/usr/bin/seq")
-	reg(cmdXargs, "/usr/bin/xargs")
-	reg(cmdRenice, "/usr/bin/renice")
-	reg(cmdStrip, "/usr/bin/strip")
+	reg(p["seq"], "/usr/bin/seq")
+	reg(p["xargs"], "/usr/bin/xargs")
+	reg(p["renice"], "/usr/bin/renice")
+	reg(p["strip"], "/usr/bin/strip")
 
 	// File and archive commands.
 	reg(e.cmdLs, "/usr/bin/ls", "/usr/gnu/bin/ls")
-	reg(cmdCat, "/usr/bin/cat")
-	reg(CmdGNUCat, "/usr/gnu/bin/cat")
-	reg(cmdPager, "/usr/bin/more", "/usr/bin/less", "/usr/bin/pg")
-	reg(cmdRm, "/usr/bin/rm")
-	reg(CmdGNURm, "/usr/gnu/bin/rm")
-	reg(cmdMkdir, "/usr/bin/mkdir", "/usr/gnu/bin/mkdir")
-	reg(cmdRmdir, "/usr/bin/rmdir")
-	reg(CmdGNURmdir, "/usr/gnu/bin/rmdir")
-	reg(cmdCp, "/usr/bin/cp")
-	reg(CmdGNUCp, "/usr/gnu/bin/cp")
-	reg(cmdMv, "/usr/bin/mv")
-	reg(CmdGNUMv, "/usr/gnu/bin/mv")
-	reg(cmdTouch, "/usr/bin/touch", "/usr/gnu/bin/touch")
-	reg(cmdChmod, "/usr/bin/chmod")
-	reg(CmdGNUChmod, "/usr/gnu/bin/chmod")
-	reg(cmdChown, "/usr/bin/chown", "/usr/gnu/bin/chown")
-	reg(cmdLn, "/usr/bin/ln", "/usr/gnu/bin/ln")
-	reg(cmdFind, "/usr/bin/find")
-	reg(cmdFile, "/usr/bin/file")
-	reg(cmdStrings, "/usr/bin/strings")
-	reg(cmdDD, "/usr/bin/dd")
-	reg(CmdGNUDD, "/usr/gnu/bin/dd")
-	reg(cmdTar, "/usr/sbin/tar")
-	reg(cmdGzip, "/usr/bin/gzip")
-	reg(cmdGunzip, "/usr/bin/gunzip")
-	reg(cmdChecksum, "/usr/bin/sha256sum", "/usr/bin/sha512sum", "/usr/bin/sha1sum", "/usr/bin/md5sum")
-	reg(cmdDigest, "/usr/bin/digest")
-	reg(cmdBase64, "/usr/bin/base64")
-	reg(cmdOpenSSL, "/lib/openssl/default/openssl", "/lib/openssl/default/sparcv7/openssl", "/usr/bin/openssl")
+	reg(p["cat"], "/usr/bin/cat")
+	reg(posixcmd.CmdGNUCat, "/usr/gnu/bin/cat")
+	reg(p["more"], "/usr/bin/more", "/usr/bin/less", "/usr/bin/pg")
+	reg(p["rm"], "/usr/bin/rm")
+	reg(posixcmd.CmdGNURm, "/usr/gnu/bin/rm")
+	reg(p["mkdir"], "/usr/bin/mkdir", "/usr/gnu/bin/mkdir")
+	reg(p["rmdir"], "/usr/bin/rmdir")
+	reg(posixcmd.CmdGNURmdir, "/usr/gnu/bin/rmdir")
+	reg(p["cp"], "/usr/bin/cp")
+	reg(posixcmd.CmdGNUCp, "/usr/gnu/bin/cp")
+	reg(p["mv"], "/usr/bin/mv")
+	reg(posixcmd.CmdGNUMv, "/usr/gnu/bin/mv")
+	reg(p["touch"], "/usr/bin/touch", "/usr/gnu/bin/touch")
+	reg(p["chmod"], "/usr/bin/chmod")
+	reg(posixcmd.CmdGNUChmod, "/usr/gnu/bin/chmod")
+	reg(p["chown"], "/usr/bin/chown", "/usr/gnu/bin/chown")
+	reg(p["ln"], "/usr/bin/ln", "/usr/gnu/bin/ln")
+	reg(p["find"], "/usr/bin/find")
+	reg(p["file"], "/usr/bin/file")
+	reg(p["strings"], "/usr/bin/strings")
+	reg(p["dd"], "/usr/bin/dd")
+	reg(posixcmd.CmdGNUDD, "/usr/gnu/bin/dd")
+	reg(posixcmd.CmdSolarisTar, "/usr/sbin/tar")
+	reg(p["gzip"], "/usr/bin/gzip")
+	reg(p["gunzip"], "/usr/bin/gunzip")
+	reg(p["sha256sum"], "/usr/bin/sha256sum", "/usr/bin/sha512sum", "/usr/bin/sha1sum", "/usr/bin/md5sum")
+	reg(posixcmd.CmdDigest, "/usr/bin/digest")
+	reg(p["base64"], "/usr/bin/base64")
+	reg(p["openssl"], "/lib/openssl/default/openssl", "/lib/openssl/default/sparcv7/openssl", "/usr/bin/openssl")
 
 	// Text processing commands.
-	reg(cmdHead, "/usr/bin/head", "/usr/gnu/bin/head")
-	reg(cmdTail, "/usr/bin/tail", "/usr/gnu/bin/tail")
-	reg(cmdGrep, "/usr/bin/grep", "/usr/xpg4/bin/grep")
-	reg(CmdGNUGrep, "/usr/gnu/bin/grep")
-	reg(cmdEgrep, "/usr/bin/egrep", "/usr/xpg4/bin/egrep")
-	reg(CmdGNUEgrepQuiet, "/usr/gnu/bin/egrep")
-	reg(cmdFgrep, "/usr/bin/fgrep", "/usr/xpg4/bin/fgrep")
-	reg(CmdGNUFgrepQuiet, "/usr/gnu/bin/fgrep")
-	reg(cmdWc, "/usr/bin/wc", "/usr/gnu/bin/wc")
-	reg(cmdSort, "/usr/bin/sort", "/usr/gnu/bin/sort")
-	reg(cmdUniq, "/usr/bin/uniq", "/usr/gnu/bin/uniq")
-	reg(cmdCut, "/usr/bin/cut", "/usr/gnu/bin/cut")
-	reg(cmdTr, "/usr/bin/tr", "/usr/gnu/bin/tr")
-	reg(cmdSed, "/usr/bin/sed", "/usr/gnu/bin/sed", "/usr/xpg4/bin/sed")
-	reg(cmdAwk, "/usr/bin/awk", "/usr/bin/nawk", "/usr/gnu/bin/awk", "/usr/xpg4/bin/awk")
+	reg(p["head"], "/usr/bin/head", "/usr/gnu/bin/head")
+	reg(p["tail"], "/usr/bin/tail", "/usr/gnu/bin/tail")
+	reg(p["grep"], "/usr/bin/grep", "/usr/xpg4/bin/grep")
+	reg(posixcmd.CmdGNUGrep, "/usr/gnu/bin/grep")
+	reg(p["egrep"], "/usr/bin/egrep", "/usr/xpg4/bin/egrep")
+	reg(posixcmd.CmdGNUEgrepQuiet, "/usr/gnu/bin/egrep")
+	reg(p["fgrep"], "/usr/bin/fgrep", "/usr/xpg4/bin/fgrep")
+	reg(posixcmd.CmdGNUFgrepQuiet, "/usr/gnu/bin/fgrep")
+	reg(p["wc"], "/usr/bin/wc", "/usr/gnu/bin/wc")
+	reg(p["sort"], "/usr/bin/sort", "/usr/gnu/bin/sort")
+	reg(p["uniq"], "/usr/bin/uniq", "/usr/gnu/bin/uniq")
+	reg(p["cut"], "/usr/bin/cut", "/usr/gnu/bin/cut")
+	reg(p["tr"], "/usr/bin/tr", "/usr/gnu/bin/tr")
+	reg(p["sed"], "/usr/bin/sed", "/usr/gnu/bin/sed", "/usr/xpg4/bin/sed")
+	reg(p["awk"], "/usr/bin/awk", "/usr/bin/nawk", "/usr/gnu/bin/awk", "/usr/xpg4/bin/awk")
 
 	// System and Solaris recon commands.
 	reg(e.cmdUname, "/usr/sbin/uname", "/usr/bin/uname", "/usr/gnu/bin/uname")
 	reg(e.cmdArch, "/usr/bin/arch")
 	reg(e.cmdHostid, "/usr/bin/hostid", "/usr/gnu/bin/hostid")
 	reg(e.cmdID, "/usr/bin/id", "/usr/gnu/bin/id")
-	reg(cmdWhoami, "/usr/bin/whoami", "/usr/bin/logname", "/usr/gnu/bin/whoami", "/usr/gnu/bin/logname")
-	reg(cmdGroups, "/usr/bin/groups", "/usr/gnu/bin/groups")
-	reg(cmdGetent, "/usr/bin/getent")
+	reg(p["whoami"], "/usr/bin/whoami", "/usr/bin/logname", "/usr/gnu/bin/whoami", "/usr/gnu/bin/logname")
+	reg(p["groups"], "/usr/bin/groups", "/usr/gnu/bin/groups")
+	reg(p["getent"], "/usr/bin/getent")
 	reg(e.cmdWho, "/usr/bin/who", "/usr/gnu/bin/who")
 	reg(e.cmdW, "/usr/bin/w")
 	reg(e.cmdPs, "/usr/bin/ps")
@@ -151,7 +151,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdVmstat, "/usr/bin/vmstat")
 	reg(cmdSwap, "/usr/sbin/swap")
 	reg(unixcmd.Uptime(e.host()), "/usr/bin/uptime", "/usr/gnu/bin/uptime")
-	reg(cmdDate, "/usr/bin/date", "/usr/gnu/bin/date")
+	reg(p["date"], "/usr/bin/date", "/usr/gnu/bin/date")
 	reg(e.cmdHostname, "/usr/bin/hostname")
 	reg(e.cmdDf, "/usr/sbin/df", "/usr/gnu/bin/df")
 	reg(cmdMount, "/usr/sbin/mount")
@@ -180,8 +180,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdBeadm, "/usr/sbin/beadm")
 	reg(e.cmdSvcs, "/usr/bin/svcs")
 	reg(e.cmdPkg, "/usr/bin/pkg")
-	reg(cmdCrontab, "/usr/bin/crontab")
-	e.registerAccountCommands(reg)
+	reg(p["crontab"], "/usr/bin/crontab")
+	e.registerAccountCommands(reg, p["man"])
 
 	// System shutdown and runlevel commands.
 	reg(e.cmdShutdown, "/usr/sbin/shutdown")
@@ -190,8 +190,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdUadmin, "/usr/sbin/uadmin", "/sbin/uadmin")
 
 	// Transfer and remote commands.
-	reg(NewWgetCommand(e.transferConfig()), "/usr/bin/wget")
-	reg(NewCurlCommand(e.transferConfig()), "/usr/bin/curl")
+	reg(posixcmd.NewWgetCommand(e.transferConfig()), "/usr/bin/wget")
+	reg(posixcmd.NewCurlCommand(e.transferConfig()), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
 	e.pgCommands(reg)
@@ -205,7 +205,7 @@ func (e *Env) Commands() map[string]shell.Command {
 
 // registerAccountCommands registers the account and privilege commands:
 // passwd, the user and group administration tools, su, sudo, and man.
-func (e *Env) registerAccountCommands(reg func(shell.Command, ...string)) {
+func (e *Env) registerAccountCommands(reg func(shell.Command, ...string), manCmd shell.Command) {
 	reg(unixcmd.SolarisPasswd(e.typedPasswd), "/usr/bin/passwd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/export/home", DefaultShell: "/usr/bin/bash",
@@ -216,154 +216,10 @@ func (e *Env) registerAccountCommands(reg func(shell.Command, ...string)) {
 	reg(shell.NewUserdelCmd(uadm), "/usr/sbin/userdel")
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/usr/sbin/groupdel")
 	reg(e.cmdSu, "/usr/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/usr/bin/pfexec")
-	reg(cmdMan, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
-}
-
-// cmdSleep validates its duration argument and returns immediately without
-// blocking, per honeypot policy.
-func cmdSleep(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("sleep: missing operand")
-		return 1
-	}
-	arg := strings.TrimRight(p.Args[1], "smhd")
-	if _, err := strconv.ParseFloat(arg, 64); err != nil {
-		p.Errorf("sleep: invalid time interval '%s'", p.Args[1])
-		return 1
-	}
-	return 0
-}
-
-func cmdNohup(ctx context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("nohup: missing operand")
-		return 125
-	}
-	if p.Terminal() {
-		p.Errorf("nohup: ignoring input and appending output to 'nohup.out'")
-	}
-	var quoted []string
-	for _, a := range p.Args[1:] {
-		quoted = append(quoted, shellQuote(a))
-	}
-	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, p.Env)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin = strings.NewReader("")
-	sub.Stdout = p.Stdout
-	sub.Stderr = p.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func cmdPwd(_ context.Context, p *shell.Proc) int {
-	p.Printf("%s\n", p.Sh.Dir)
-	return 0
-}
-
-func cmdEnv(ctx context.Context, p *shell.Proc) int {
-	args := p.Args[1:]
-	env := maps.Clone(p.Env)
-	if len(args) > 0 && (args[0] == "-i" || args[0] == "-") {
-		env = make(map[string]string)
-		args = args[1:]
-	}
-	for len(args) > 0 {
-		if args[0] == "-u" && len(args) >= 2 {
-			delete(env, args[1])
-			args = args[2:]
-			continue
-		}
-		if k, v, ok := strings.Cut(args[0], "="); ok {
-			env[k] = v
-			args = args[1:]
-			continue
-		}
-		break
-	}
-	if len(args) == 0 {
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			p.Printf("%s=%s\n", k, env[k])
-		}
-		return 0
-	}
-	var quoted []string
-	for _, a := range args {
-		quoted = append(quoted, shellQuote(a))
-	}
-	sub := shell.New(p.Sh.FS, p.PID, p.Sh.Dir, env)
-	sub.Cmds = p.Sh.Cmds
-	sub.Unknown = p.Sh.Unknown
-	sub.OnUnsupported = p.Sh.OnUnsupported
-	sub.Stdin = p.Stdin
-	sub.Stdout = p.Stdout
-	sub.Stderr = p.Stderr
-	return sub.RunCommand(ctx, strings.Join(quoted, " "))
-}
-
-func cmdWhich(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		return 1
-	}
-	pathEnv := p.Env["PATH"]
-	if pathEnv == "" {
-		pathEnv = "/usr/bin:/usr/sbin"
-	}
-	dirs := strings.Split(pathEnv, ":")
-	status := 0
-	for _, name := range p.Args[1:] {
-		if strings.HasPrefix(name, "-") {
-			continue
-		}
-		found := ""
-		if strings.Contains(name, "/") {
-			if n, err := p.Sh.FS.Stat(p.Abs(name)); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
-				found = name
-			}
-		} else {
-			for _, dir := range dirs {
-				cand := path.Join(dir, name)
-				if n, err := p.Sh.FS.Stat(cand); err == nil && n.Mode.IsRegular() && n.Mode&0o111 != 0 {
-					found = cand
-					break
-				}
-			}
-		}
-		if found != "" {
-			p.Printf("%s\n", found)
-		} else {
-			p.Errorf("no %s in %s", name, strings.Join(dirs, " "))
-			status = 1
-		}
-	}
-	return status
-}
-
-func cmdBasename(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("basename: missing operand")
-		return 1
-	}
-	base := path.Base(p.Args[1])
-	if len(p.Args) >= 3 && p.Args[2] != "" && base != p.Args[2] {
-		base = strings.TrimSuffix(base, p.Args[2])
-	}
-	p.Printf("%s\n", base)
-	return 0
-}
-
-func cmdDirname(_ context.Context, p *shell.Proc) int {
-	if len(p.Args) < 2 {
-		p.Errorf("dirname: missing operand")
-		return 1
-	}
-	p.Printf("%s\n", path.Dir(p.Args[1]))
-	return 0
+	reg(func(ctx context.Context, proc *shell.Proc) int {
+		return posixcmd.RunSudo(ctx, proc, path.Base(proc.Args[0]))
+	}, "/usr/bin/sudo", "/usr/bin/pfexec")
+	reg(manCmd, "/usr/bin/man", "/usr/bin/apropos", "/usr/bin/whatis")
 }
 
 // delegateUnknownFlags checks whether p.Args contains any short or long flag

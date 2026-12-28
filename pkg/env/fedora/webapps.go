@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -165,31 +165,31 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.docker.Seed(nodes, installed.AddDate(0, 0, 28))
 
 	e.Units = append(e.Units,
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "containerd container runtime", MainPID: e.docker.ContainerdPID, Since: e.docker.Started.Add(-time.Second),
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Docker Application Container Engine", MainPID: e.docker.PID, Since: e.docker.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "geoserver.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "GeoServer", MainPID: e.geo.PID, Since: e.geo.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "opsportal.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Operations Portal (Next.js)", MainPID: e.next.PID, Since: e.next.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "kestra.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Kestra workflow orchestrator", MainPID: e.kestra.PID, Since: e.kestra.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "httpd.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "The Apache HTTP Server", MainPID: e.mt.PIDs[0], Since: e.mt.Started,
 		},

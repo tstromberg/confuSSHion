@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -51,8 +51,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		SwapFreeKB:     swapFreeKB,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{
 		Release: 546,
@@ -68,17 +68,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["env"]; fn != nil {
 		reg(fn, "/usr/bin/env", coreutilsDir+"/bin/env")
 	}
-	regSw(debianriscv.CmdWhich, "which")
+	regSw(linuxcmd.CmdWhich, "which")
 	regSw(shell.Bash, "bash", "sh")
 	reg(shell.Bash, "/bin/sh", bashStoreDir+"/bin/bash", bashStoreDir+"/bin/sh")
-	regSw(debianriscv.CmdLs, "ls")
-	regSw(debianriscv.CmdStat, "stat")
-	regSw(debianriscv.CmdGNUTar, "tar")
-	regSw(solaris11.CmdGNUChmod, "chmod")
-	regSw(solaris11.CmdGNUDD, "dd")
-	regSw(solaris11.CmdGNUCat, "cat")
-	regSw(solaris11.CmdGNUEgrep, "egrep")
-	regSw(solaris11.CmdGNUFgrep, "fgrep")
+	regSw(linuxcmd.CmdLs, "ls")
+	regSw(linuxcmd.CmdStat, "stat")
+	regSw(linuxcmd.CmdGNUTar, "tar")
+	regSw(posixcmd.CmdGNUChmod, "chmod")
+	regSw(posixcmd.CmdGNUDD, "dd")
+	regSw(posixcmd.CmdGNUCat, "cat")
+	regSw(posixcmd.CmdGNUEgrep, "egrep")
+	regSw(posixcmd.CmdGNUFgrep, "fgrep")
 
 	// Coreutils / procps-ng 4.0.6 / util-linux / pciutils / dmidecode.
 	regSw(unixcmd.Uname(host), "uname")
@@ -123,11 +123,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	regSw(unixcmd.PS(host, mem, e.procList), "ps")
 	regSw(unixcmd.Top(host, mem, e.procList), "top")
 	regSw(unixcmd.Vi(unixcmd.ViVim), "vi", "vim", "view")
-	regSw(solaris11.NewPgrepCommand(e.procList), "pgrep", "pkill", "killall", "pidof")
-	regSw(solaris11.CmdLastlog, "lastlog")
+	regSw(posixcmd.NewPgrepCommand(e.procList), "pgrep", "pkill", "killall", "pidof")
+	regSw(posixcmd.CmdLastlog, "lastlog")
 
 	// Systemd 260.5 tools.
-	regSw(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+	regSw(linuxcmd.NewHostnamectlCmd(linuxcmd.HostIdentity{
 		Hostname:        e.Config.Hostname,
 		OSPrettyName:    "NixOS 26.05 (Yarara)",
 		Kernel:          kernelRelease,
@@ -141,25 +141,25 @@ func (e *Env) Commands() map[string]shell.Command {
 		FirmwareDate:    "Mon 2026-07-13",
 		FirmwareAge:     "4month 3w 4d",
 	}), "hostnamectl")
-	regSw(debianriscv.CmdTimedatectl, "timedatectl")
-	regSw(debianriscv.CmdLoginctl, "loginctl")
-	regSw(debianriscv.NewJournalctlCmd("/var/log/zrepl.log"), "journalctl")
-	regSw(debianriscv.CmdSystemdDetectVirt, "systemd-detect-virt")
-	regSw(debianriscv.CmdChattr, "chattr")
-	regSw(debianriscv.CmdLsattr, "lsattr")
-	regSw(debianriscv.CmdChroot, "chroot")
-	regSw(debianriscv.CmdInitStub, "init")
-	regSw(debianriscv.NewPerlCmd("5.42.3"), "perl")
+	regSw(linuxcmd.CmdTimedatectl, "timedatectl")
+	regSw(linuxcmd.CmdLoginctl, "loginctl")
+	regSw(linuxcmd.NewJournalctlCmd("/var/log/zrepl.log"), "journalctl")
+	regSw(linuxcmd.CmdSystemdDetectVirt, "systemd-detect-virt")
+	regSw(linuxcmd.CmdChattr, "chattr")
+	regSw(linuxcmd.CmdLsattr, "lsattr")
+	regSw(linuxcmd.CmdChroot, "chroot")
+	regSw(linuxcmd.CmdInitStub, "init")
+	regSw(linuxcmd.NewPerlCmd("5.42.3"), "perl")
 	regSw(e.cmdSystemctl, "systemctl")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/run/current-system/sw/bin/sshd", currentSystemDrv+"/sw/bin/sshd", opensshStoreDir+"/bin/sshd")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/run/current-system/sw/bin/sshd", currentSystemDrv+"/sw/bin/sshd", opensshStoreDir+"/bin/sshd")
 
 	// Privilege escalation & user management.
-	regWrap(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "doas") }, "doas")
-	regWrap(func(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }, "sudo")
+	regWrap(func(ctx context.Context, p *shell.Proc) int { return posixcmd.RunSudo(ctx, p, "doas") }, "doas")
+	regWrap(func(ctx context.Context, p *shell.Proc) int { return posixcmd.RunSudo(ctx, p, "sudo") }, "sudo")
 	regWrap(unixcmd.Su(unixcmd.SuUtilLinux), "su")
 	regSw(unixcmd.RootPower("%s: Operation not permitted", ""), "shutdown", "reboot", "halt", "poweroff")
 	regWrap(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "passwd")
-	regSw(debianriscv.CmdChpasswd, "chpasswd")
+	regSw(linuxcmd.CmdChpasswd, "chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/run/current-system/sw/bin/bash",
 		HashPrefix: "$y$j9T$", MinUID: 1000,
@@ -181,7 +181,7 @@ func (e *Env) registerNetAndStorageCommands(
 	regSw func(shell.Command, ...string),
 	regWrap func(shell.Command, ...string),
 ) {
-	listeners := []solaris11.PortListener{
+	listeners := []posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 2566},
 		{Command: "dockerd", User: "root", Proto: "TCP", Addr: "*:2375", Port: 2375, PID: dockerdPID},
 		{Command: "postgres", User: "postgres", Proto: "TCP", Addr: "*:5432", Port: 5432, PID: pgPID},
@@ -191,16 +191,16 @@ func (e *Env) registerNetAndStorageCommands(
 		{Command: "smartctl_export", User: "smartctl-exporter", Proto: "TCP", Addr: "127.0.0.1:9633", Port: 9633, PID: 2565},
 		{Command: "alloy", User: "alloy", Proto: "TCP", Addr: "127.0.0.1:12345", Port: 12345, PID: 2559},
 	}
-	regSw(solaris11.NewLsofCommand(listeners), "lsof")
-	regSw(solaris11.NewFuserCommand(listeners), "fuser")
-	regWrap(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
-	regSw(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "traceroute", "traceroute6")
-	xferCfg := solaris11.TransferConfig{
+	regSw(posixcmd.NewLsofCommand(listeners), "lsof")
+	regSw(posixcmd.NewFuserCommand(listeners), "fuser")
+	regWrap(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping", "ping6")
+	regSw(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "traceroute", "traceroute6")
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.23.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
 	}
-	regSw(solaris11.NewWgetCommand(xferCfg), "wget")
-	regSw(solaris11.NewCurlCommand(xferCfg), "curl")
+	regSw(posixcmd.NewWgetCommand(xferCfg), "wget")
+	regSw(posixcmd.NewCurlCommand(xferCfg), "curl")
 	e.dockerCommands(reg)
 	regSw(e.cmdSSH, "ssh")
 	reg(e.cmdSSH, opensshStoreDir+"/bin/ssh")
@@ -209,9 +209,9 @@ func (e *Env) registerNetAndStorageCommands(
 	// Storage (shared debianriscv storage helpers), ZFS, PostgreSQL, hardware, networking.
 	e.pgCommands(reg)
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.FQDN(), e.Config.IPv4), currentSystemDrv+"/sw/bin/psql")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunLsblk(p, nixosDisks()) }, "lsblk")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunDf(p, nixosMounts()) }, "df")
-	regWrap(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunMount(p, nixosMounts()) }, "mount")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunLsblk(p, nixosDisks()) }, "lsblk")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunDf(p, nixosMounts()) }, "df")
+	regWrap(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunMount(p, nixosMounts()) }, "mount")
 	regWrap(func(_ context.Context, p *shell.Proc) int {
 		if p.Sh.FS.User != "root" {
 			p.Errorf("umount: only root can use \"umount\"")
@@ -220,10 +220,10 @@ func (e *Env) registerNetAndStorageCommands(
 		p.Errorf("umount: target is busy.")
 		return 32
 	}, "umount")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunFindmnt(p, nixosMounts()) }, "findmnt")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunBlkid(p, nixosDisks()) }, "blkid")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunFdisk(p, nixosDisks()) }, "fdisk")
-	regSw(func(_ context.Context, p *shell.Proc) int { return debianriscv.RunSwapon(p) }, "swapon")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunFindmnt(p, nixosMounts()) }, "findmnt")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunBlkid(p, nixosDisks()) }, "blkid")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunFdisk(p, nixosDisks()) }, "fdisk")
+	regSw(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunSwapon(p) }, "swapon")
 	regSw(cmdZpool, "zpool")
 	reg(cmdZpool, zfsStoreDir+"/bin/zpool")
 	regSw(cmdZfs, "zfs")
@@ -238,13 +238,13 @@ func (e *Env) registerNetAndStorageCommands(
 	regSw(e.cmdIfconfig, "ifconfig")
 	regSw(e.cmdSS, "ss")
 	regSw(e.cmdNetstat, "netstat")
-	regSw(debianriscv.CmdNft, "nft")
-	regSw(debianriscv.CmdIptables, "iptables", "ip6tables")
-	regSw(debianriscv.CmdIptablesSave, "iptables-save", "ip6tables-save")
-	regSw(debianriscv.CmdIptablesRestore, "iptables-restore", "ip6tables-restore")
-	regSw(debianriscv.CmdSysctl, "sysctl")
-	regSw(debianriscv.CmdLsmod, "lsmod")
-	regSw(debianriscv.CmdModprobe, "modprobe")
+	regSw(linuxcmd.CmdNft, "nft")
+	regSw(linuxcmd.CmdIptables, "iptables", "ip6tables")
+	regSw(linuxcmd.CmdIptablesSave, "iptables-save", "ip6tables-save")
+	regSw(linuxcmd.CmdIptablesRestore, "iptables-restore", "ip6tables-restore")
+	regSw(linuxcmd.CmdSysctl, "sysctl")
+	regSw(linuxcmd.CmdLsmod, "lsmod")
+	regSw(linuxcmd.CmdModprobe, "modprobe")
 	regSw(e.cmdLast, "last")
 
 	// Nix & NixOS-specific commands.
@@ -435,7 +435,7 @@ func (e *Env) cmdSystemctl(ctx context.Context, p *shell.Proc) int {
 			return 0
 		}
 	}
-	return debianriscv.RunSystemctl(ctx, p, e.Config.Hostname, e.Units)
+	return linuxcmd.RunSystemctl(ctx, p, e.Config.Hostname, e.Units)
 }
 
 func (e *Env) cmdSSH(ctx context.Context, p *shell.Proc) int {

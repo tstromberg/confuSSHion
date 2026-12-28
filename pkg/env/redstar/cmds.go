@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -34,8 +34,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		SwapTotalKB: 8388604, SwapFreeKB: 8388604,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 503})
 	for name, fn := range portable {
@@ -44,16 +44,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/bin/gawk", "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
+	reg(linuxcmd.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
-	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
-	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
+	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
 
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
@@ -71,11 +71,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
 	reg(cmdVgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
 	reg(cmdLvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
-	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
-	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
+	reg(linuxcmd.CmdLsmod, "/usr/bin/lsmod", "/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
+	reg(linuxcmd.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "2.11", Manufacturer: "LENOVO", Product: "ThinkServer RD440"}),
 		"/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
-	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
+	reg(linuxcmd.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free", "/bin/free")
 	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat", "/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime", "/bin/uptime")
@@ -84,15 +84,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view", "/bin/vi")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
+	reg(posixcmd.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id", "/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
+	reg(func(_ context.Context, p *shell.Proc) int { return linuxcmd.RunUmount(p, redstarMounts()) }, "/usr/bin/umount", "/bin/umount")
 
 	// Red Star OS 3.0 / EL6 SysV / rtscan / DB tools.
 	reg(cmdYum, "/usr/bin/yum", "/bin/yum")
@@ -106,17 +107,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdNtpstat, "/usr/bin/ntpstat", "/bin/ntpstat")
 	reg(cmdNtpq, "/usr/sbin/ntpq", "/sbin/ntpq", "/usr/bin/ntpq")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4), "/usr/bin/psql", "/bin/psql")
-	reg(debianriscv.NewPython3Cmd("2.6.6"), "/usr/bin/python", "/usr/bin/python2", "/usr/bin/python2.6", "/bin/python")
+	reg(linuxcmd.NewPython3Cmd("2.6.6"), "/usr/bin/python", "/usr/bin/python2", "/usr/bin/python2.6", "/bin/python")
 
 	// Networking & firewall.
-	listeners := []solaris11.PortListener{
+	listeners := []posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 1012},
 	}
 	listeners = append(listeners, e.webListeners()...)
-	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
-	reg(solaris11.NewFuserCommand(listeners), "/sbin/fuser", "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
+	reg(posixcmd.NewFuserCommand(listeners), "/sbin/fuser", "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/bin/traceroute", "/usr/bin/traceroute", "/bin/traceroute6", "/usr/bin/traceroute6")
 	reg(e.cmdIP, "/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip", "/bin/ip")
 	reg(e.cmdSS, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
@@ -124,17 +125,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdIfconfig, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
 	reg(cmdIptables, "/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables")
 	reg(cmdIptablesSave, "/usr/bin/iptables-save", "/usr/sbin/iptables-save", "/sbin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
+	reg(linuxcmd.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
 
 	// Admin & transfers.
 	reg(cmdSshd, "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
 	reg(cmdCrontab, "/usr/bin/crontab", "/bin/crontab")
-	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond")
-	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
-	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
-	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/crond", "/sbin/crond", "/usr/bin/crond")
+	reg(linuxcmd.CmdInitStub, "/usr/sbin/init", "/sbin/init")
+	reg(linuxcmd.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(linuxcmd.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(unixcmd.LibuserPasswd(unixcmd.LinuxPAM{Quality: unixcmd.PAMCracklib, Retries: 3, Cracklib: true, CurrentPrompt: unixcmd.LegacyPAM, Aborted: "Password change aborted."}), "/usr/bin/passwd", "/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
 		HashPrefix: "$6$rs30kcc$", ShadowGroup: "root", MinUID: 500,
@@ -147,17 +148,17 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuCoreutils), "/usr/bin/su", "/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
+	reg(posixcmd.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.12 (linux-gnu)", CurlUA: "curl/7.19.7",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.mt.HttpdCommand(), e.mt.Httpd, "/usr/bin/httpd")
 	reg(e.docker.Command(), "/usr/bin/docker", "/bin/docker")
@@ -184,7 +185,7 @@ func cmdDate(_ context.Context, p *shell.Proc) int {
 		}
 		if fmtStr, ok := strings.CutPrefix(arg, "+"); ok {
 			// coreutils expands +FORMAT itself; only the default output is localized.
-			p.Printf("%s\n", solaris11.FormatStrftime(fmtStr, kst))
+			p.Printf("%s\n", posixcmd.FormatStrftime(fmtStr, kst))
 			return 0
 		}
 	}
@@ -217,8 +218,8 @@ func cmdLscpu(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func redstarDisks() []debianriscv.DiskDevice {
-	return []debianriscv.DiskDevice{
+func redstarDisks() []linuxcmd.DiskDevice {
+	return []linuxcmd.DiskDevice{
 		{
 			Name: "sda", DevPath: "/dev/sda", Model: "ST500NM0011",
 			DiskID: "0x000a7630", Type: "disk",
@@ -252,8 +253,8 @@ func redstarDisks() []debianriscv.DiskDevice {
 	}
 }
 
-func redstarMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func redstarMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw"},
 		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw"},
 		{Device: "selinuxfs", Mountpoint: "/selinux", FSType: "selinuxfs", Options: "rw"},
@@ -275,18 +276,18 @@ func redstarMounts() []debianriscv.MountInfo {
 	}
 }
 
-func redstarProcMounts() string     { return debianriscv.FormatProcMounts(redstarMounts()) }
-func redstarProcPartitions() string { return debianriscv.FormatProcPartitions(redstarDisks()) }
+func redstarProcMounts() string     { return linuxcmd.FormatProcMounts(redstarMounts()) }
+func redstarProcPartitions() string { return linuxcmd.FormatProcPartitions(redstarDisks()) }
 
-func cmdLsblk(_ context.Context, p *shell.Proc) int { return debianriscv.RunLsblk(p, redstarDisks()) }
+func cmdLsblk(_ context.Context, p *shell.Proc) int { return linuxcmd.RunLsblk(p, redstarDisks()) }
 
-func cmdFdisk(_ context.Context, p *shell.Proc) int { return debianriscv.RunFdisk(p, redstarDisks()) }
+func cmdFdisk(_ context.Context, p *shell.Proc) int { return linuxcmd.RunFdisk(p, redstarDisks()) }
 
-func cmdBlkid(_ context.Context, p *shell.Proc) int  { return debianriscv.RunBlkid(p, redstarDisks()) }
-func cmdSwapon(_ context.Context, p *shell.Proc) int { return debianriscv.RunSwapon(p) }
-func cmdDf(_ context.Context, p *shell.Proc) int     { return debianriscv.RunDf(p, redstarMounts()) }
+func cmdBlkid(_ context.Context, p *shell.Proc) int  { return linuxcmd.RunBlkid(p, redstarDisks()) }
+func cmdSwapon(_ context.Context, p *shell.Proc) int { return linuxcmd.RunSwapon(p) }
+func cmdDf(_ context.Context, p *shell.Proc) int     { return linuxcmd.RunDf(p, redstarMounts()) }
 
-func cmdMount(_ context.Context, p *shell.Proc) int { return debianriscv.RunMount(p, redstarMounts()) }
+func cmdMount(_ context.Context, p *shell.Proc) int { return linuxcmd.RunMount(p, redstarMounts()) }
 
 func checkLVMRoot(p *shell.Proc) bool {
 	if p.Sh.FS.User != "root" {
@@ -326,7 +327,7 @@ func cmdLvs(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunLsusb(p, []string{
+	return linuxcmd.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
 	})
 }
@@ -782,8 +783,6 @@ func netToolsBytes(n int) string {
 	}
 	return ""
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }
 
 func cmdSshd(_ context.Context, p *shell.Proc) int {
 	for _, arg := range p.Args[1:] {

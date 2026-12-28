@@ -1,4 +1,4 @@
-package debianriscv
+package linuxcmd
 
 import (
 	"context"
@@ -290,4 +290,261 @@ func CmdInitStub(_ context.Context, p *shell.Proc) int {
 	}
 	p.Errorf("init: must be run as PID 1")
 	return 1
+}
+
+// Unit describes one systemd service unit.
+type Unit struct {
+	Since       time.Time
+	Name        string
+	Load        string
+	Active      string
+	Sub         string
+	Description string
+	Detail      string // status lines from Main PID on; "" shows only MainPID
+	MainPID     int
+	Static      bool // started by other units, so never enabled
+}
+
+// RunSystemctl executes systemctl(1) against the provided host and unit list.
+func RunSystemctl(_ context.Context, proc *shell.Proc, hostname string, units []Unit) int {
+	nowFlag := false
+	var pos []string
+	for _, arg := range proc.Args[1:] {
+		if arg == "--version" {
+			proc.Printf("systemd 257 (257.5-2)\n+PAM +AUDIT +SELINUX +APPARMOR +IMA +IPE +SMACK +SECCOMP +GCRYPT -GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 -IDN +IPTC +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK +BTF -XKBCOMMON +UTMP +SYSVINIT +LIBARCHIVE\n")
+			return 0
+		}
+		if arg == "--now" {
+			nowFlag = true
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") {
+			pos = append(pos, arg)
+		}
+	}
+	if len(pos) == 0 || pos[0] == "list-units" {
+		proc.Printf("  UNIT                        LOAD   ACTIVE SUB     DESCRIPTION\n")
+		count := 0
+		for _, u := range units {
+			proc.Printf("  %-27s %-6s %-6s %-7s %s\n", u.Name, u.Load, u.Active, u.Sub, u.Description)
+			count++
+		}
+		for _, vp := range shell.ListProcs(proc.Sh.FS) {
+			if vp.Unit == "" {
+				continue
+			}
+			desc, _ := proc.Sh.FS.Meta("systemctl:desc:" + vp.Unit)
+			if desc == "" {
+				desc = vp.Cmd
+			}
+			proc.Printf("  %-27s %-6s %-6s %-7s %s\n", vp.Unit, "loaded", "active", "running", desc)
+			count++
+		}
+		proc.Printf("\n%d loaded units listed.\n", count)
+		return 0
+	}
+	switch pos[0] {
+	case "status":
+		return systemctlStatus(proc, hostname, units, pos[1:])
+	case "is-active":
+		return systemctlIsActive(proc, units, pos[1:])
+	case "is-enabled":
+		if len(pos) < 2 {
+			return 1
+		}
+		target := normalizeSystemdUnit(pos[1])
+		for _, u := range units {
+			if u.Name == target {
+				proc.Printf("enabled\n")
+				return 0
+			}
+		}
+		if en, ok := proc.Sh.FS.Meta("systemctl:enabled:" + target); ok && en == "1" {
+			proc.Printf("enabled\n")
+			return 0
+		}
+		proc.Printf("disabled\n")
+		return 1
+	case "list-timers":
+		now := time.Now().In(env.LocalZone(proc))
+		proc.Printf("NEXT                         LEFT          LAST                         PASSED     UNIT                         ACTIVATES\n")
+		proc.Printf("%s  3h 12min left %s  20h ago   systemd-tmpfiles-clean.timer systemd-tmpfiles-clean.service\n",
+			now.Add(3*time.Hour+12*time.Minute).Format("Mon 2006-01-02 15:04:05 MST"),
+			now.Add(-20*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"))
+		proc.Printf("%s  8h left       %s  15h ago   logrotate.timer              logrotate.service\n",
+			now.Add(8*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"),
+			now.Add(-15*time.Hour).Format("Mon 2006-01-02 15:04:05 MST"))
+		proc.Printf("\n2 timers listed.\nPass --all to see loaded but inactive timers, too.\n")
+		return 0
+	case "daemon-reload":
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("Failed to daemon-reload: Interactive authentication required.")
+			return 1
+		}
+		return 0
+	case "enable", "disable", "start", "stop", "restart", "reload":
+		return systemctlMutate(proc, pos[0], pos[1:], nowFlag)
+	default:
+		if proc.Sh.FS.User != "root" {
+			proc.Errorf("Failed to %s: Interactive authentication required.", pos[0])
+			return 1
+		}
+		return 0
+	}
+}
+
+func normalizeSystemdUnit(name string) string {
+	if !strings.Contains(name, ".") {
+		return name + ".service"
+	}
+	return name
+}
+
+func systemctlStatus(proc *shell.Proc, hostname string, units []Unit, targets []string) int {
+	if len(targets) == 0 {
+		proc.Printf("● %s\n    State: running\n     Units: %d loaded\n", hostname, len(units))
+		return 0
+	}
+	target := normalizeSystemdUnit(targets[0])
+	for _, u := range units {
+		if u.Name != target {
+			continue
+		}
+		proc.Printf("● %s - %s\n", u.Name, u.Description)
+		enabled := "enabled; preset: enabled"
+		if u.Static {
+			enabled = "static"
+		}
+		proc.Printf("     Loaded: loaded (/usr/lib/systemd/system/%s; %s)\n", u.Name, enabled)
+		proc.Printf("     Active: active (%s) since %s\n", u.Sub, env.SystemdSince(u.Since, env.LocalZone(proc)))
+		if u.Detail != "" {
+			proc.Printf("%s", u.Detail)
+		} else if u.MainPID > 0 {
+			proc.Printf("   Main PID: %d\n", u.MainPID)
+		}
+		return 0
+	}
+	_, etcErr := proc.Sh.FS.Stat("/etc/systemd/system/" + target)
+	_, libErr := proc.Sh.FS.Stat("/usr/lib/systemd/system/" + target)
+	if etcErr == nil || libErr == nil {
+		state, _ := proc.Sh.FS.Meta("systemctl:active:" + target)
+		enabled := "disabled"
+		if en, ok := proc.Sh.FS.Meta("systemctl:enabled:" + target); ok && en == "1" {
+			enabled = "enabled"
+		}
+		desc, _ := proc.Sh.FS.Meta("systemctl:desc:" + target)
+		if desc != "" {
+			proc.Printf("● %s - %s\n", target, desc)
+		} else {
+			proc.Printf("● %s\n", target)
+		}
+		proc.Printf("     Loaded: loaded (/etc/systemd/system/%s; %s; preset: enabled)\n", target, enabled)
+		if state == "active" {
+			proc.Printf("     Active: active (running)\n")
+			for _, vp := range shell.ListProcs(proc.Sh.FS) {
+				if vp.Unit == target {
+					proc.Printf("   Main PID: %d (%s)\n", vp.PID, vp.Cmd)
+					break
+				}
+			}
+			return 0
+		}
+		proc.Printf("     Active: inactive (dead)\n")
+		return 3
+	}
+	proc.Errorf("Unit %s could not be found.", target)
+	return 4
+}
+
+func systemctlIsActive(proc *shell.Proc, units []Unit, targets []string) int {
+	if len(targets) == 0 {
+		return 3
+	}
+	target := normalizeSystemdUnit(targets[0])
+	for _, u := range units {
+		if u.Name == target {
+			proc.Printf("%s\n", u.Active)
+			return 0
+		}
+	}
+	if state, ok := proc.Sh.FS.Meta("systemctl:active:" + target); ok && state == "active" {
+		proc.Printf("active\n")
+		return 0
+	}
+	proc.Printf("inactive\n")
+	return 3
+}
+
+func startSystemdUnitProc(proc *shell.Proc, unit string) {
+	raw, err := proc.Sh.FS.ReadFile("/etc/systemd/system/" + unit)
+	if err != nil {
+		raw, _ = proc.Sh.FS.ReadFile("/usr/lib/systemd/system/" + unit) //nolint:errcheck // best-effort unit lookup
+	}
+	unitUser := "root"
+	execStart := strings.TrimSuffix(unit, ".service")
+	desc := ""
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "ExecStart="):
+			val := strings.TrimSpace(strings.TrimPrefix(line, "ExecStart="))
+			val = strings.TrimLeft(val, "-@+!:")
+			if val != "" {
+				execStart = val
+			}
+		case strings.HasPrefix(line, "User="):
+			if val := strings.TrimSpace(strings.TrimPrefix(line, "User=")); val != "" {
+				unitUser = val
+			}
+		case strings.HasPrefix(line, "Description="):
+			desc = strings.TrimSpace(strings.TrimPrefix(line, "Description="))
+		default:
+		}
+	}
+	if desc != "" {
+		proc.Sh.FS.SetMeta("systemctl:desc:"+unit, desc)
+	}
+	proc.Sh.FS.SetMeta("systemctl:active:"+unit, "active")
+	cmdName := shell.ExtractCmdName(execStart)
+	if cmdName == "" {
+		cmdName = strings.TrimSuffix(unit, ".service")
+	}
+	shell.RegisterProc(proc.Sh.FS, shell.VirtualProc{
+		PPID: 1,
+		User: unitUser,
+		Cmd:  cmdName,
+		Args: execStart,
+		Unit: unit,
+	})
+}
+
+func systemctlMutate(proc *shell.Proc, action string, targets []string, nowFlag bool) int {
+	if proc.Sh.FS.User != "root" {
+		proc.Errorf("Failed to %s: Interactive authentication required.", action)
+		return 1
+	}
+	for _, name := range targets {
+		unit := normalizeSystemdUnit(name)
+		switch action {
+		case "enable":
+			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "1")
+			proc.Printf("Created symlink /etc/systemd/system/multi-user.target.wants/%s → /etc/systemd/system/%s.\n", unit, unit)
+			if nowFlag {
+				startSystemdUnitProc(proc, unit)
+			}
+		case "disable":
+			proc.Sh.FS.SetMeta("systemctl:enabled:"+unit, "0")
+			if nowFlag {
+				proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+				shell.StopUnitProc(proc.Sh.FS, unit)
+			}
+		case "start", "restart", "reload":
+			startSystemdUnitProc(proc, unit)
+		case "stop":
+			proc.Sh.FS.SetMeta("systemctl:active:"+unit, "inactive")
+			shell.StopUnitProc(proc.Sh.FS, unit)
+		default:
+		}
+	}
+	return 0
 }

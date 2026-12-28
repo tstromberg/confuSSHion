@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -238,8 +238,8 @@ func sockProto(d *webapp.Daemon, port int) string {
 
 // transferConfig configures curl, wget, and fetch, which reach this host's
 // own sites without the network.
-func (e *Env) transferConfig() solaris11.TransferConfig {
-	return solaris11.TransferConfig{
+func (e *Env) transferConfig() posixcmd.TransferConfig {
+	return posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
 		Sites:      e.WebSites(),

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
 
@@ -15,7 +15,7 @@ import (
 // stack (Windows 11 Pro, Windows XP SP3 + Apache 2.2, Windows Server 2022,
 // Windows Server 2025).
 type Flavor struct {
-	GPU               *solaris11.GPUConfig
+	GPU               *posixcmd.GPUConfig
 	Telnet            *env.TelnetConfig
 	HW                *HardwareProfile
 	Name              string
@@ -283,7 +283,7 @@ func flavorWin11() *Flavor {
 		CVolumeGUID:     cVolumeGUID,
 		VideoController: "NVIDIA GeForce RTX 4090",
 		HW:              hwWin11(),
-		GPU: &solaris11.GPUConfig{
+		GPU: &posixcmd.GPUConfig{
 			Name:           "NVIDIA GeForce RTX 4090",
 			UUID:           "GPU-4e92a10c-7b31-4f82-9a14-8c2d5e6f4090",
 			PCIID:          "00000000:01:00.0",
@@ -305,7 +305,7 @@ func flavorWin11() *Flavor {
 			IdleMemUsedMiB: 642,
 			DisplayActive:  true,
 			HasFan:         true,
-			IdleProcesses: []solaris11.GPUProcess{
+			IdleProcesses: []posixcmd.GPUProcess{
 				{PID: 1084, Name: `C:\Windows\System32\dwm.exe`, MemMiB: 312},
 				{PID: 4108, Name: `C:\Windows\explorer.exe`, MemMiB: 148},
 			},
@@ -659,7 +659,7 @@ func flavorServer2025() *Flavor {
 		CVolumeGUID:     `\\?\Volume{9f20c841-4b7d-4e11-b308-7a1d4402ef01}\`,
 		VideoController: "NVIDIA L40S",
 		HW:              hwServer2025(),
-		GPU: &solaris11.GPUConfig{
+		GPU: &posixcmd.GPUConfig{
 			Name:           "NVIDIA L40S",
 			UUID:           "GPU-91b7c3e4-2d08-4a19-b532-7f4e1a0c4050",
 			PCIID:          "00000000:3B:00.0",

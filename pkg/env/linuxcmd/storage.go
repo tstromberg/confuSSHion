@@ -1,4 +1,4 @@
-package debianriscv
+package linuxcmd
 
 import (
 	"encoding/json"
@@ -11,6 +11,17 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
+
+// MountInfo describes one mounted filesystem.
+type MountInfo struct {
+	Device     string
+	Mountpoint string
+	FSType     string
+	Options    string
+	SizeKB     uint64
+	UsedKB     uint64
+	AvailKB    uint64
+}
 
 // DiskDevice describes a Linux block device, partition, or device-mapper volume
 // used across lsblk, fdisk, blkid, and /proc/partitions.
@@ -329,6 +340,7 @@ func RunMount(proc *shell.Proc, mounts []MountInfo) int {
 }
 
 // RunUmount implements Linux util-linux umount(8) privilege and mount checks.
+// When mounts is nil, active mountpoints are read from /proc/mounts.
 func RunUmount(proc *shell.Proc, mounts []MountInfo) int {
 	var targets []string
 	for _, a := range proc.Args[1:] {
@@ -343,6 +355,15 @@ func RunUmount(proc *shell.Proc, mounts []MountInfo) int {
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("umount: %s: must be superuser to unmount.", targets[0])
 		return 32
+	}
+	if mounts == nil {
+		if raw, err := proc.Sh.FS.ReadFile("/proc/mounts"); err == nil {
+			for line := range strings.Lines(string(raw)) {
+				if f := strings.Fields(line); len(f) >= 2 {
+					mounts = append(mounts, MountInfo{Device: f[0], Mountpoint: f[1]})
+				}
+			}
+		}
 	}
 	for _, t := range targets {
 		abs := proc.Abs(t)

@@ -3,7 +3,7 @@ package astralinux
 import (
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -52,7 +52,7 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 	f.Link("/etc/systemd/system/multi-user.target.wants/redis-server.service", unit)
 	f.Link("/etc/systemd/system/redis.service", unit)
 
-	e.Units = append(e.Units, debianriscv.Unit{
+	e.Units = append(e.Units, linuxcmd.Unit{
 		Name: "redis-server.service", Load: "loaded", Active: "active", Sub: "running",
 		Description: "Advanced key-value store", MainPID: redisPID, Since: e.redis.Started,
 	})

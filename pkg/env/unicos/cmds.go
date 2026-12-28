@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -41,7 +41,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = fn
 		}
 	}
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	for dir, names := range portableAt {
 		for _, name := range names {
 			reg(portable[name], dir+"/"+name)
@@ -52,8 +52,8 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(shell.POSIXSh, "/bin/sh", "/bin/ksh")
 	reg(shell.CshSh, "/bin/csh")
-	reg(debianriscv.CmdSysVLs, "/bin/ls")
-	reg(debianriscv.CmdGNUTar, "/bin/tar")
+	reg(linuxcmd.CmdSysVLs, "/bin/ls")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar")
 
 	reg(e.cmdUname, "/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")
@@ -70,7 +70,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdNetstat, "/usr/ucb/netstat")
 	reg(e.cmdIfconfig, "/etc/ifconfig")
 	reg(e.cmdRoute, "/etc/route")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/etc/ping")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/etc/ping")
 	reg(e.cmdNslookup, "/usr/ucb/nslookup")
 	reg(cmdGetconf, "/usr/bin/getconf")
 
@@ -107,7 +107,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/etc/fsck", "/etc/mkfs", "/etc/nu", "/etc/fuser", "/etc/setdate", "/etc/powerfail", "/etc/arp",
 		"/etc/exportfs") //nolint:misspell // exportfs(8) is the program's name
 	reg(cmdInetdServer, "/etc/telnetd", "/etc/ftpd", "/etc/rshd", "/etc/rlogind", "/etc/rexecd", "/etc/fingerd")
-	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/usr/local/sbin/sshd")
+	reg(posixcmd.NewSshdCommand(DefaultSSHBanner), "/usr/local/sbin/sshd")
 	reg(e.cmdOutbound, "/usr/local/bin/ssh", "/usr/local/bin/scp", "/usr/ucb/telnet", "/usr/ucb/ftp",
 		"/usr/ucb/rcp", "/usr/ucb/rlogin", "/usr/ucb/remsh", "/usr/ucb/tftp")
 	for _, d := range daemons {

@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/tstromberg/confuSSHion/pkg/env/redstar"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/holodeck"
 	shpkg "github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/store"
@@ -525,11 +525,11 @@ func (r *redstarWithStageHost) WebSites() []webapp.Site {
 
 func (r *redstarWithStageHost) Commands() map[string]shpkg.Command {
 	cmds := r.Env.Commands()
-	xferCfg := solaris11.TransferConfig{Sites: r.WebSites()}
-	cmds["/usr/bin/wget"] = solaris11.NewWgetCommand(xferCfg)
-	cmds["/bin/wget"] = solaris11.NewWgetCommand(xferCfg)
-	cmds["/usr/bin/curl"] = solaris11.NewCurlCommand(xferCfg)
-	cmds["/bin/curl"] = solaris11.NewCurlCommand(xferCfg)
+	xferCfg := posixcmd.TransferConfig{Sites: r.WebSites()}
+	cmds["/usr/bin/wget"] = posixcmd.NewWgetCommand(xferCfg)
+	cmds["/bin/wget"] = posixcmd.NewWgetCommand(xferCfg)
+	cmds["/usr/bin/curl"] = posixcmd.NewCurlCommand(xferCfg)
+	cmds["/bin/curl"] = posixcmd.NewCurlCommand(xferCfg)
 	return cmds
 }
 

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -723,7 +723,7 @@ func (s *session) cmdPing(ctx context.Context, args []string, stdin io.Reader, s
 	}
 	if !slices.Contains(neighbours, addr) {
 		sh := s.shell()
-		ping := solaris11.NewPingCommand(ip, "bsd")
+		ping := posixcmd.NewPingCommand(ip, "bsd")
 		return ping(ctx, &shell.Proc{
 			Sh: sh, Env: sh.Vars, Stdin: stdin, Stdout: lfToCRLF{stdout}, Stderr: lfToCRLF{stderr},
 			Path: "/MPTN/BIN/PING.EXE", Args: append([]string{"ping"}, args[1:]...), PID: sessionPID + 1,

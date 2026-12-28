@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -24,9 +24,9 @@ import (
 // documented as local ports; GNU/Linux-only utilities are not seeded.
 func (e *Env) Commands() map[string]shell.Command {
 	cmds := map[string]shell.Command{}
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	if e.Profile.Name != "irix" {
-		solaris11.ApplyBSDCoreutils(portable)
+		posixcmd.ApplyBSDCoreutils(portable)
 	}
 	names := "cat echo printf pwd env printenv which basename dirname tee sync tty stty users hostid xargs nice renice " +
 		"cmp diff expr more rm mkdir rmdir cp mv touch chmod chown ln find strings dd head tail grep egrep fgrep " +
@@ -81,10 +81,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	if e.Profile.Name == "irix" {
 		cmds["/usr/sbin/top"] = e.irixTop
-		cmds["/usr/etc/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/usr/etc/traceroute"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 	}
 	if e.Profile.Name == "rhapsody" {
-		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/usr/sbin/traceroute"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
 		cmds["/usr/bin/wc"] = bsd44Wc
 	}
 	if e.Profile.Name == "macos" {
@@ -92,11 +92,11 @@ func (e *Env) Commands() map[string]shell.Command {
 		cmds["/usr/bin/vi"] = unixcmd.Vi(unixcmd.ViVim)
 		cmds["/usr/bin/vim"] = unixcmd.Vi(unixcmd.ViVim)
 		cmds["/usr/bin/view"] = unixcmd.Vi(unixcmd.ViVim)
-		cmds["/usr/sbin/traceroute"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
-		cmds["/usr/sbin/traceroute6"] = solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
-		cmds["/sbin/md5"] = solaris11.CmdBSDChecksum
+		cmds["/usr/sbin/traceroute"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/usr/sbin/traceroute6"] = posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd")
+		cmds["/sbin/md5"] = posixcmd.CmdBSDChecksum
 		cmds["/usr/bin/base64"] = portable["base64"]
-		cmds["/usr/bin/curl"] = solaris11.NewCurlCommand(solaris11.TransferConfig{
+		cmds["/usr/bin/curl"] = posixcmd.NewCurlCommand(posixcmd.TransferConfig{
 			Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, CurlUA: "curl/7.79.1",
 		})
 	} else {
@@ -104,7 +104,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		cmds["/usr/bin/view"] = unixcmd.Vi(unixcmd.ViClassic)
 		// Locally built wget is deliberately visible under /usr/local, never
 		// presented as a factory-supplied program on the historical releases.
-		cmds["/usr/local/bin/wget"] = solaris11.NewWgetCommand(solaris11.TransferConfig{
+		cmds["/usr/local/bin/wget"] = posixcmd.NewWgetCommand(posixcmd.TransferConfig{
 			Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1",
 		})
 	}
@@ -549,7 +549,7 @@ func (*Env) file(ctx context.Context, p *shell.Proc) int {
 			if len(data) >= 4 && string(data[:4]) == "\x7fELF" {
 				sub := *p
 				sub.Args = []string{"file", arg}
-				solaris11.PortableCommands()["file"](ctx, &sub)
+				posixcmd.PortableCommands()["file"](ctx, &sub)
 				continue
 			}
 			if len(data) >= 8 {

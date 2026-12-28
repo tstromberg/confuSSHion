@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -432,7 +433,7 @@ func TestTelnetBotShellProbe(t *testing.T) {
 func TestSysVLs(t *testing.T) {
 	e := newTestEnv(t)
 	cmds := e.Commands()
-	cmds["/bin/ls"], cmds["/usr/bin/ls"] = CmdSysVLs, CmdSysVLs
+	cmds["/bin/ls"], cmds["/usr/bin/ls"] = linuxcmd.CmdSysVLs, linuxcmd.CmdSysVLs
 	usr, _ := e.LookupPersonaUser("root")
 	fsys := &vfs.FS{Base: e.Base, Over: vfs.NewOverlay(nil), User: usr.Name, Group: usr.Group}
 	if err := fsys.WriteFile("/x", []byte("hello"), 0o644, false); err != nil {

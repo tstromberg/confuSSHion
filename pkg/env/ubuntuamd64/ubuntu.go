@@ -16,7 +16,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -87,7 +87,7 @@ type Env struct {
 	Config     Config
 	MOTD       string
 	Users      []env.User
-	Units      []debianriscv.Unit
+	Units      []linuxcmd.Unit
 }
 
 var (
@@ -117,11 +117,11 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 		Config:   cfg,
 		BootTime: boot,
 		Units: append(serviceUnits(boot),
-			debianriscv.Unit{
+			linuxcmd.Unit{
 				Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "Docker Application Container Engine", MainPID: 944, Since: boot,
 			},
-			debianriscv.Unit{
+			linuxcmd.Unit{
 				Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "containerd container runtime", MainPID: 880, Since: boot,
 			},

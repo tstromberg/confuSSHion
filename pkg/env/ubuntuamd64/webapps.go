@@ -8,7 +8,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/laravel"
@@ -144,7 +144,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		StaticDir:    "/var/www/html/mt-static",
 		DocRoot:      "/var/www/html",
 		Perl:         "/usr/bin/perl",
-		IndexHTML:    debianriscv.DefaultApachePage("Ubuntu"),
+		IndexHTML:    linuxcmd.DefaultApachePage("Ubuntu"),
 		PIDs:         []int{apachePID, apachePID + 2, apachePID + 3},
 		Port:         8000,
 		Init:         webapp.Systemd,
@@ -156,7 +156,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	if n, ok := nodes[conf]; ok {
 		webapp.Replace(nodes, conf, strings.Replace(env.ReadNodeText(n), "\nListen 8000\n", "\nListen "+e.Config.IPv4+":8000\n", 1), installed)
 	}
-	debianriscv.EnableApacheSite(nodes, "movabletype", installed)
+	linuxcmd.EnableApacheSite(nodes, "movabletype", installed)
 
 	e.laravel = laravel.New(&laravel.Install{
 		Started: e.BootTime.Add(31 * time.Second), Hostname: e.Config.Hostname, AppName: "backoffice",
@@ -220,39 +220,39 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	e.docker.Seed(nodes, e.BootTime.AddDate(0, 0, -44))
 
 	e.Units = append(e.Units,
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "apache2.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "The Apache HTTP Server", MainPID: apachePID, Since: e.mt.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "kestra.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Kestra workflow orchestrator", MainPID: kestraPID, Since: e.kestra.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "traefik.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Traefik", MainPID: traefikPID, Since: e.traefik.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "nginx.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "A high performance web server and a reverse proxy server", MainPID: nginxPID, Since: e.laravel.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "php8.3-fpm.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "The PHP 8.3 FastCGI Process Manager", MainPID: fpmPID, Since: e.laravel.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "code-runner.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Notebook code runner (uvicorn)", MainPID: runnerPID, Since: e.laravel.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "geoserver.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "GeoServer", MainPID: e.geo.PID, Since: e.geo.Started,
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "portal.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Model Registry Portal (Next.js)", MainPID: nextPID, Since: e.next.Started,
 		},
@@ -272,12 +272,12 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 
 // webSockets returns the web daemons' listening sockets as ss and netstat
 // show them.
-func (e *Env) webSockets(fsys *vfs.FS) []debianriscv.WebSocket {
+func (e *Env) webSockets(fsys *vfs.FS) []linuxcmd.WebSocket {
 	listeners := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), fsys))
-	socks := make([]debianriscv.WebSocket, 0, len(listeners))
+	socks := make([]linuxcmd.WebSocket, 0, len(listeners))
 	for i := range listeners {
 		l := listeners[i]
-		s := debianriscv.WebSocket{Listener: l, Addr: "::", Backlog: 511, FD: 21 + i}
+		s := linuxcmd.WebSocket{Listener: l, Addr: "::", Backlog: 511, FD: 21 + i}
 		switch l.Port {
 		case metabase.HTTPPort, metabase.HTTPSPort:
 			s.Backlog, s.FD = 4096, 7+i // Traefik binds both stacks

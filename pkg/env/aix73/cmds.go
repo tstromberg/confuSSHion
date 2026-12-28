@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -26,7 +26,7 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
@@ -36,11 +36,11 @@ func (e *Env) Commands() map[string]shell.Command {
 
 	reg(shell.Sh, "/usr/bin/ksh", "/usr/bin/ksh93", "/usr/bin/sh", "/bin/ksh", "/bin/sh")
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash") // in the base system since AIX 7.3
-	reg(debianriscv.CmdLs, "/usr/bin/ls")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/sbin/ping", "/etc/ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/etc/traceroute")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/sbin/ping", "/etc/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(e.cmdHostname, "/usr/bin/hostname")
@@ -94,18 +94,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdRoute, "/usr/sbin/route")
 	reg(e.cmdNetstat, "/usr/bin/netstat")
 	reg(unixcmd.AIXPasswd(), "/usr/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd")
 	reg(unixcmd.Su(unixcmd.SuConfig{
 		Denied: "3004-501 Cannot su to user.", Unknown: "3004-500 User \"%s\" does not exist.", Prompt: "Password: ",
 	}), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.21.3", CurlUA: "curl/8.6.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/opt/freeware/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/opt/freeware/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/opt/freeware/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/opt/freeware/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.kestra.JavaCommand(), e.kestra.Java)
 	reg(e.kestra.Command(), e.kestra.Dir+"/kestra")

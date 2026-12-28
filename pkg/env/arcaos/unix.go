@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -39,9 +39,9 @@ var nativePrograms = []string{
 
 // Commands implements env.Persona: the RPM tools bash runs, by path.
 func (e *Env) Commands() map[string]shell.Command {
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
-	portable["cat"] = solaris11.CmdGNUCat
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
+	portable["cat"] = posixcmd.CmdGNUCat
 	cmds := make(map[string]shell.Command, len(unixTools)+2)
 	for _, name := range unixTools {
 		if fn := portable[name]; fn != nil {
@@ -55,23 +55,23 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	reg(portable["awk"], "gawk")
 	reg(shell.Bash, "bash", "sh")
-	reg(debianriscv.CmdLs, "ls")
-	reg(debianriscv.CmdGNUTar, "tar")
+	reg(linuxcmd.CmdLs, "ls")
+	reg(linuxcmd.CmdGNUTar, "tar")
 	reg(e.cmdUname, "uname")
 	reg(e.cmdHostname, "hostname")
 	reg(e.cmdPs, "ps")
 	reg(cmdID, "id")
 	reg(e.cmdOutbound, "ssh", "scp")
-	xfer := solaris11.TransferConfig{
+	xfer := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound,
 		// RPM wget and curl versions are unverified for 5.1.2.
 		WgetUA: "Wget/1.21.4", CurlUA: "curl/8.4.0",
 		LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xfer), "wget")
-	reg(solaris11.NewCurlCommand(xfer), "curl")
-	cmds["/usr/sbin/sshd.exe"] = solaris11.NewSshdCommand(DefaultSSHBanner)
-	reg(debianriscv.CmdStat, "stat")
+	reg(posixcmd.NewWgetCommand(xfer), "wget")
+	reg(posixcmd.NewCurlCommand(xfer), "curl")
+	cmds["/usr/sbin/sshd.exe"] = posixcmd.NewSshdCommand(DefaultSSHBanner)
+	reg(linuxcmd.CmdStat, "stat")
 	reg(cmdDf, "df")
 	reg(cmdNproc, "nproc")
 	reg(e.cmdUptime, "uptime")

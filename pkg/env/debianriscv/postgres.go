@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -53,11 +54,11 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 	}
 	slices.SortStableFunc(e.Processes, func(a, b Process) int { return cmp.Compare(a.PID, b.PID) })
 	e.Units = append(e.Units,
-		Unit{
+		linuxcmd.Unit{
 			Name: "postgresql.service", Load: "loaded", Active: "active", Sub: "exited",
 			Description: "PostgreSQL RDBMS", Since: e.pg.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "postgresql@17-main.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "PostgreSQL Cluster 17-main", MainPID: pgPID, Since: e.pg.Started,
 		},
@@ -73,9 +74,9 @@ func (e *Env) pgCommands(reg func(shell.Command, ...string)) {
 
 // pgSockets returns the postmaster's sockets: PostgreSQL binds IPv4 and
 // IPv6-only wildcards separately, with a backlog of twice its backends.
-func (e *Env) pgSockets() []WebSocket {
+func (e *Env) pgSockets() []linuxcmd.WebSocket {
 	l := webapp.Listener{Port: pgsql.Port, Daemon: e.pg.Daemons()[0]}
-	return []WebSocket{
+	return []linuxcmd.WebSocket{
 		{Listener: l, Addr: "0.0.0.0", Backlog: 244, FD: 6},
 		{Listener: l, Addr: "[::]", Backlog: 244, FD: 7},
 	}

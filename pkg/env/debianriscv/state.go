@@ -3,6 +3,8 @@ package debianriscv
 import (
 	"fmt"
 	"time"
+
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 )
 
 func (e *Env) defaultInterfaces() []Interface {
@@ -32,8 +34,8 @@ func (e *Env) defaultInterfaces() []Interface {
 	}
 }
 
-func defaultMounts() []MountInfo {
-	return []MountInfo{
+func defaultMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{
 			Device:     "sysfs",
 			Mountpoint: "/sys",
@@ -118,8 +120,8 @@ func defaultMounts() []MountInfo {
 	}
 }
 
-func defaultDisks() []DiskDevice {
-	return []DiskDevice{
+func defaultDisks() []linuxcmd.DiskDevice {
+	return []linuxcmd.DiskDevice{
 		{
 			Name:      "mmcblk0",
 			DevPath:   "/dev/mmcblk0",
@@ -280,9 +282,9 @@ func (e *Env) defaultProcesses() []Process {
 	}
 }
 
-func (e *Env) defaultUnits() []Unit {
+func (e *Env) defaultUnits() []linuxcmd.Unit {
 	boot := e.BootTime
-	return []Unit{
+	return []linuxcmd.Unit{
 		{
 			Name: "ssh.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "OpenBSD Secure Shell server", MainPID: 446, Since: boot.Add(8 * time.Second),

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -270,8 +271,8 @@ func (e *Env) populateProc(nodes map[string]*vfs.Node, mtime time.Time) {
 	setFile(nodes, "/proc/sys/net/core/somaxconn", "4096\n", 0o644, "root", "root", mtime)
 	setFile(nodes, "/proc/sys/fs/file-max", "9223372036854775807\n", 0o644, "root", "root", mtime)
 
-	setFile(nodes, "/proc/partitions", FormatProcPartitions(defaultDisks()), 0o444, "root", "root", mtime)
-	setFile(nodes, "/proc/mounts", FormatProcMounts(e.Mounts), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/partitions", linuxcmd.FormatProcPartitions(defaultDisks()), 0o444, "root", "root", mtime)
+	setFile(nodes, "/proc/mounts", linuxcmd.FormatProcMounts(e.Mounts), 0o444, "root", "root", mtime)
 
 	setFile(nodes, "/proc/net/dev",
 		"Inter-|   Receive                                                |  Transmit\n"+

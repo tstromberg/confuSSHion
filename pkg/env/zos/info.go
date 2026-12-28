@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 )
@@ -281,7 +281,7 @@ func cmdLs(ctx context.Context, proc *shell.Proc) int {
 	proc.Args = args
 	defer func() { proc.Args = orig }()
 	if !tags && !ext {
-		if code := debianriscv.CmdLs(ctx, proc); code != 0 {
+		if code := linuxcmd.CmdLs(ctx, proc); code != 0 {
 			return 1
 		}
 		return 0
@@ -290,7 +290,7 @@ func cmdLs(ctx context.Context, proc *shell.Proc) int {
 	out := proc.Stdout
 	var buf bytes.Buffer
 	proc.Stdout = &buf
-	code := debianriscv.CmdLs(ctx, proc)
+	code := linuxcmd.CmdLs(ctx, proc)
 	proc.Stdout = out
 	base := "."
 	if len(operands) == 1 {

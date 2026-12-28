@@ -3,7 +3,7 @@ package endeavouros
 import (
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -37,7 +37,7 @@ func (e *Env) addPostgres(nodes map[string]*vfs.Node) {
 		Init: webapp.Systemd,
 	})
 	e.pg.Seed(nodes, e.BootTime.AddDate(0, 0, -45))
-	e.Units = append(e.Units, debianriscv.Unit{
+	e.Units = append(e.Units, linuxcmd.Unit{
 		Name: "postgresql.service", Load: "loaded", Active: "active", Sub: "running",
 		Description: "PostgreSQL database server", MainPID: pgPID, Since: started,
 	})

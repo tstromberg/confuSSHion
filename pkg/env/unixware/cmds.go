@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -26,7 +26,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	h := e.host()
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
@@ -38,11 +38,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 
 	reg(shell.POSIXSh, "/sbin/sh", "/usr/bin/sh", "/bin/sh", "/usr/bin/ksh", "/bin/ksh", "/usr/bin/csh", "/bin/csh")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/etc/ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/etc/traceroute")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/local/sbin/sshd")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "solaris"), "/usr/sbin/ping", "/etc/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "solaris"), "/usr/sbin/traceroute", "/etc/traceroute")
 
 	// Core SVR5 identity & hardware inspection.
 	reg(e.cmdUname, "/usr/bin/uname", "/bin/uname")
@@ -102,12 +102,12 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/sbin/shutdown", "/usr/sbin/shutdown", "/sbin/uadmin", "/sbin/init", "/usr/sbin/reboot", "/usr/sbin/halt")
 
 	// Transfers & outbound stubs.
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound,
 		WgetUA: "Wget/1.11.4", CurlUA: "curl/7.19.7 (i386-pc-sysv5uw7.1.4)",
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/local/bin/ssh", "/usr/local/bin/scp", "/usr/bin/telnet", "/bin/telnet", "/usr/bin/ftp", "/bin/ftp")
 	return cmds
 }

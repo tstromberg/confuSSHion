@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -43,7 +44,7 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 		VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPUTime: d.CPU, Cmd: d.Comm, Args: d.Args,
 	})
 	slices.SortStableFunc(e.Processes, func(a, b Process) int { return cmp.Compare(a.PID, b.PID) })
-	e.Units = append(e.Units, Unit{
+	e.Units = append(e.Units, linuxcmd.Unit{
 		Name: "rc-local.service", Load: "loaded", Active: "active", Sub: "running",
 		Description: "/etc/rc.local Compatibility", MainPID: redisPID, Since: e.redis.Started,
 	})
@@ -51,9 +52,9 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 
 // redisSockets returns the server's sockets: with no bind directive Redis
 // listens on the IPv6-only wildcard, then the IPv4 one.
-func (e *Env) redisSockets() []WebSocket {
+func (e *Env) redisSockets() []linuxcmd.WebSocket {
 	l := webapp.Listener{Port: redis.Port, Daemon: e.redis.Daemons()[0]}
-	return []WebSocket{
+	return []linuxcmd.WebSocket{
 		{Listener: l, Addr: "0.0.0.0", Backlog: 511, FD: 7},
 		{Listener: l, Addr: "[::]", Backlog: 511, FD: 6},
 	}

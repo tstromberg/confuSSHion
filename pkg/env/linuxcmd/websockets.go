@@ -1,4 +1,4 @@
-package debianriscv
+package linuxcmd
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
@@ -55,7 +55,7 @@ func (s WebSocket) NetstatLine() string {
 
 // PortListener returns the socket as lsof and fuser list it; lsof's
 // command column holds nine characters.
-func (s WebSocket) PortListener() solaris11.PortListener {
+func (s WebSocket) PortListener() posixcmd.PortListener {
 	addr := s.Addr + ":" + s.port()
 	if s.Addr == "0.0.0.0" || s.Addr == "[::]" || s.dualStack() {
 		addr = "*:" + s.port()
@@ -65,12 +65,12 @@ func (s WebSocket) PortListener() solaris11.PortListener {
 	if len(cmd) > 9 {
 		cmd = cmd[:9]
 	}
-	return solaris11.PortListener{Command: strings.TrimSpace(cmd), User: d.User, Proto: "TCP", Addr: addr, Port: s.Listener.Port, PID: d.PID}
+	return posixcmd.PortListener{Command: strings.TrimSpace(cmd), User: d.User, Proto: "TCP", Addr: addr, Port: s.Listener.Port, PID: d.PID}
 }
 
 // PortListeners returns socks as lsof and fuser list them.
-func PortListeners(socks []WebSocket) []solaris11.PortListener {
-	out := make([]solaris11.PortListener, len(socks))
+func PortListeners(socks []WebSocket) []posixcmd.PortListener {
+	out := make([]posixcmd.PortListener, len(socks))
 	for i := range socks {
 		out[i] = socks[i].PortListener()
 	}

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -31,8 +31,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		AvailableKB: 29184200, SwapTotalKB: 8388604, SwapFreeKB: 8388604,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
@@ -41,17 +41,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	reg(debianriscv.CmdGNUWhich, "/usr/bin/which", "/bin/which")
+	reg(linuxcmd.CmdGNUWhich, "/usr/bin/which", "/bin/which")
 
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.Bash, "/usr/bin/sh", "/bin/sh")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
-	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
-	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
-	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(posixcmd.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(posixcmd.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
 	reg(unixcmd.Arch(h), "/usr/bin/arch", "/bin/arch")
@@ -73,11 +73,11 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(pvs, "/usr/bin/pvs", "/usr/sbin/pvs", "/sbin/pvs")
 	reg(vgs, "/usr/bin/vgs", "/usr/sbin/vgs", "/sbin/vgs")
 	reg(lvs, "/usr/bin/lvs", "/usr/sbin/lvs", "/sbin/lvs")
-	reg(debianriscv.CmdLsmod, "/usr/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
-	reg(debianriscv.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
+	reg(linuxcmd.CmdLsmod, "/usr/bin/lsmod", "/usr/sbin/lsmod", "/sbin/lsmod")
+	reg(linuxcmd.CmdModprobe, "/usr/bin/modprobe", "/usr/sbin/modprobe", "/sbin/modprobe")
 	reg(unixcmd.Dmidecode(unixcmd.DMI{Version: "3.6", Manufacturer: "Dell Inc.", Product: "PowerEdge R6515"}),
 		"/usr/bin/dmidecode", "/usr/sbin/dmidecode", "/sbin/dmidecode")
-	reg(debianriscv.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
+	reg(linuxcmd.CmdSysctl, "/usr/bin/sysctl", "/usr/sbin/sysctl", "/sbin/sysctl")
 	reg(unixcmd.Free(h, mem), "/usr/bin/free")
 	reg(unixcmd.Vmstat(h, mem), "/usr/bin/vmstat")
 	reg(unixcmd.Uptime(h), "/usr/bin/uptime")
@@ -85,12 +85,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill", "/usr/bin/killall", "/usr/bin/pidof",
 		"/usr/sbin/pidof", "/sbin/pidof", "/bin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who")
 	reg(unixcmd.SimpleLast(h, "root", "ops", 4*time.Hour, 25*time.Minute), "/usr/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog")
+	reg(posixcmd.CmdLastlog, "/usr/bin/lastlog")
 	reg(unixcmd.ID(e.LookupPersonaUser, unixcmd.SELinuxContext), "/usr/bin/id")
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
@@ -106,18 +106,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Firewalld("FedoraServer (default, active)", "eno1", "cockpit dhcpv6-client ssh"), "/usr/bin/firewall-cmd")
 	reg(cmdPodman, "/usr/bin/podman")
 	reg(e.docker.Command(), "/usr/bin/docker")
-	reg(debianriscv.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
-	reg(debianriscv.NewPerlCmd("5.40.1"), e.mt.Perl)
+	reg(linuxcmd.NewPython3Cmd("3.13.3"), "/usr/bin/python3", "/bin/python3")
+	reg(linuxcmd.NewPerlCmd("5.40.1"), e.mt.Perl)
 
 	// Networking & firewall.
-	fedoraListeners := append([]solaris11.PortListener{
+	fedoraListeners := append([]posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 912},
 		{Command: "systemd", User: "root", Proto: "TCP", Addr: "*:9090", Port: 9090, PID: 1},
-	}, solaris11.WebPortListeners(e.webDaemons())...)
-	reg(solaris11.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
-	reg(solaris11.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "/usr/bin/traceroute", "/usr/bin/traceroute6")
+	}, posixcmd.WebPortListeners(e.webDaemons())...)
+	reg(posixcmd.NewLsofCommand(fedoraListeners), "/usr/bin/lsof", "/usr/sbin/lsof")
+	reg(posixcmd.NewFuserCommand(fedoraListeners), "/usr/bin/fuser", "/usr/sbin/fuser")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"), "/usr/bin/traceroute", "/usr/bin/traceroute6")
 	ipCmd, ifconfigCmd, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
 		Iface: "eno1", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
 		RouteMetric: 100, Host: h, SSHDPID: 912, SessionComm: "sshd-session", SessionPort: 50120,
@@ -131,17 +131,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss")
 	reg(netstatCmd, "/usr/bin/netstat")
 	reg(ifconfigCmd, "/usr/bin/ifconfig", "/usr/sbin/ifconfig", "/sbin/ifconfig")
-	reg(debianriscv.CmdIptables,
+	reg(linuxcmd.CmdIptables,
 		"/usr/bin/iptables", "/usr/sbin/iptables", "/sbin/iptables",
 		"/usr/bin/ip6tables", "/usr/sbin/ip6tables", "/sbin/ip6tables")
-	reg(debianriscv.CmdIptablesSave, "/usr/bin/iptables-save", "/usr/sbin/iptables-save", "/sbin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
-	reg(debianriscv.CmdNft, "/usr/bin/nft", "/usr/sbin/nft", "/sbin/nft")
+	reg(linuxcmd.CmdIptablesSave, "/usr/bin/iptables-save", "/usr/sbin/iptables-save", "/sbin/iptables-save")
+	reg(linuxcmd.CmdIptablesRestore, "/usr/bin/iptables-restore", "/usr/sbin/iptables-restore", "/sbin/iptables-restore")
+	reg(linuxcmd.CmdNft, "/usr/bin/nft", "/usr/sbin/nft", "/sbin/nft")
 
 	// Admin & transfers.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl")
-	reg(debianriscv.NewJournalctlCmd("/var/log/messages"), "/usr/bin/journalctl")
-	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+	reg(linuxcmd.NewJournalctlCmd("/var/log/messages"), "/usr/bin/journalctl")
+	reg(linuxcmd.NewHostnamectlCmd(linuxcmd.HostIdentity{
 		Hostname:     e.Config.Hostname,
 		OSPrettyName: "Fedora Linux 42 (Server Edition)",
 		Kernel:       kernelRelease,
@@ -150,18 +150,18 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Dell Inc.",
 		Model:        "PowerEdge R6515",
 	}), "/usr/bin/hostnamectl")
-	reg(debianriscv.CmdTimedatectl, "/usr/bin/timedatectl")
-	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/bin/sshd")
-	reg(solaris11.CmdCronStub, "/usr/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron")
-	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
-	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt")
-	reg(debianriscv.CmdChattr, "/usr/bin/chattr")
-	reg(debianriscv.CmdChroot, "/usr/bin/chroot", "/usr/sbin/chroot")
-	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr")
+	reg(linuxcmd.CmdTimedatectl, "/usr/bin/timedatectl")
+	reg(linuxcmd.CmdLoginctl, "/usr/bin/loginctl")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/usr/bin/sshd")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/crond", "/usr/bin/crond", "/usr/sbin/cron")
+	reg(linuxcmd.CmdInitStub, "/usr/sbin/init", "/sbin/init")
+	reg(linuxcmd.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt")
+	reg(linuxcmd.CmdChattr, "/usr/bin/chattr")
+	reg(linuxcmd.CmdChroot, "/usr/bin/chroot", "/usr/sbin/chroot")
+	reg(linuxcmd.CmdLsattr, "/usr/bin/lsattr")
 	reg(cmdGetcap, "/usr/bin/getcap")
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{Quality: unixcmd.PWQuality}, true), "/usr/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/bin/chpasswd", "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
 		HashPrefix: "$y$j9T$", ShadowGroup: "root", MinUID: 1000,
@@ -176,16 +176,16 @@ func (e *Env) Commands() map[string]shell.Command {
 		"/usr/bin/groupdel", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su")
-	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo")
+	reg(posixcmd.NewSudoCommand("sudo"), "/usr/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/usr/bin/shutdown", "/usr/bin/reboot", "/usr/bin/halt", "/usr/bin/poweroff",
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/2.2.0", CurlUA: "curl/8.11.1",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.kestra.JavaCommand(), e.kestra.Java)
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
@@ -232,8 +232,8 @@ var lscpuLines = []string{
 	fmt.Sprintf("  NUMA node0 CPU(s):      0-%d", cpuCores-1),
 }
 
-func fedoraDisks() []debianriscv.DiskDevice {
-	return []debianriscv.DiskDevice{
+func fedoraDisks() []linuxcmd.DiskDevice {
+	return []linuxcmd.DiskDevice{
 		{
 			Name:      "nvme0n1",
 			DevPath:   "/dev/nvme0n1",
@@ -347,8 +347,8 @@ func fedoraDisks() []debianriscv.DiskDevice {
 	}
 }
 
-func fedoraMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func fedoraMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,seclabel,nosuid,nodev,noexec,relatime"},
 		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
 		{Device: "selinuxfs", Mountpoint: "/sys/fs/selinux", FSType: "selinuxfs", Options: "rw,nosuid,noexec,relatime"},
@@ -391,27 +391,27 @@ func fedoraMounts() []debianriscv.MountInfo {
 	}
 }
 
-func fedoraProcMounts() string     { return debianriscv.FormatProcMounts(fedoraMounts()) }
-func fedoraProcPartitions() string { return debianriscv.FormatProcPartitions(fedoraDisks()) }
+func fedoraProcMounts() string     { return linuxcmd.FormatProcMounts(fedoraMounts()) }
+func fedoraProcPartitions() string { return linuxcmd.FormatProcPartitions(fedoraDisks()) }
 
 func cmdLsblk(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunLsblk(p, fedoraDisks())
+	return linuxcmd.RunLsblk(p, fedoraDisks())
 }
 
 func cmdFdisk(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunFdisk(p, fedoraDisks())
+	return linuxcmd.RunFdisk(p, fedoraDisks())
 }
 
 func cmdBlkid(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunBlkid(p, fedoraDisks())
+	return linuxcmd.RunBlkid(p, fedoraDisks())
 }
 
 func cmdFindmnt(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunFindmnt(p, fedoraMounts())
+	return linuxcmd.RunFindmnt(p, fedoraMounts())
 }
 
 func cmdSwapon(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunSwapon(p)
+	return linuxcmd.RunSwapon(p)
 }
 
 func cmdZramctl(_ context.Context, p *shell.Proc) int {
@@ -421,7 +421,7 @@ func cmdZramctl(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdLsusb(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunLsusb(p, []string{
+	return linuxcmd.RunLsusb(p, []string{
 		"Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub",
 		"Bus 001 Device 002: ID 413c:a001 Dell Computer Corp. Hub",
 		"Bus 002 Device 001: ID 1d6b:0003 Linux Foundation 3.0 root hub",
@@ -463,7 +463,7 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
-		stat := debianriscv.DaemonStat(*d)
+		stat := linuxcmd.DaemonStat(*d)
 		cpu := d.CPU
 		if cpu <= 0 && d.Comm != "sleep" {
 			cpu = unixcmd.DaemonCPU(up, 18000+int64(i)*2137, 2*time.Second)
@@ -484,15 +484,15 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunDf(p, fedoraMounts())
+	return linuxcmd.RunDf(p, fedoraMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunMount(p, fedoraMounts())
+	return linuxcmd.RunMount(p, fedoraMounts())
 }
 
 func cmdUmount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunUmount(p, fedoraMounts())
+	return linuxcmd.RunUmount(p, fedoraMounts())
 }
 
 var fedoraRPMs = []string{
@@ -566,7 +566,7 @@ func cmdPodman(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
-	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
+	return linuxcmd.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }
 
 var pciDevices = []unixcmd.PCIDevice{

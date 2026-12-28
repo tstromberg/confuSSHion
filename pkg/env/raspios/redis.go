@@ -3,7 +3,7 @@ package raspios
 import (
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -37,7 +37,7 @@ func (e *Env) addRedis(nodes map[string]*vfs.Node) {
 		"  printf \"My IP address is %s\\n\" \"$_IP\"\nfi\n\n"+
 		"# redis for the dashboard\ncd /var/lib/redis && /usr/local/bin/redis-server --protected-mode no >/var/log/redis.log 2>&1 &\n\n"+
 		"exit 0\n")
-	e.Units = append(e.Units, debianriscv.Unit{
+	e.Units = append(e.Units, linuxcmd.Unit{
 		Name: "rc-local.service", Load: "loaded", Active: "active", Sub: "running",
 		Description: "/etc/rc.local Compatibility", MainPID: redisPID, Since: e.redis.Started,
 	})

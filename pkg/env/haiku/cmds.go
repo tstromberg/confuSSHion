@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -26,9 +26,9 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
-	portable["cat"] = solaris11.CmdGNUCat
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
+	portable["cat"] = posixcmd.CmdGNUCat
 	delete(portable, "crontab")
 	for name, fn := range portable {
 		reg(fn, name)
@@ -71,16 +71,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewUserdelCmd(uadm), "userdel")
 	reg(shell.NewGroupaddCmd(uadm), "groupadd")
 	reg(e.cmdWho, "who")
-	reg(debianriscv.CmdLs, "ls")
-	reg(debianriscv.CmdStat, "stat")
-	reg(debianriscv.CmdGNUTar, "tar")
-	reg(solaris11.NewSshdCommand(e.SSHBanner), "sshd")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "traceroute")
+	reg(linuxcmd.CmdLs, "ls")
+	reg(linuxcmd.CmdStat, "stat")
+	reg(linuxcmd.CmdGNUTar, "tar")
+	reg(posixcmd.NewSshdCommand(e.SSHBanner), "sshd")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "traceroute")
 	reg(unixcmd.HaikuPasswd(), "passwd")
 	reg(unixcmd.HaikuSu, "su")
 	reg(cmdShutdown, "shutdown", "reboot")
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
 		Sites:      e.WebSites(),
@@ -88,8 +88,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		WgetUA:     "Wget/1.24.5",
 		CurlUA:     "curl/8.10.1",
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "curl")
 	cmds[e.mb.Java] = e.mb.JavaCommand()
 	cmds[e.next.Node] = e.next.NodeCommand()
 	cmds[e.mt.Httpd] = e.mt.HttpdCommand()
@@ -411,14 +411,6 @@ func cmdMountvolume(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) subnetPrefix() string {
-	parts := strings.Split(e.Config.IPv4, ".")
-	if len(parts) == 4 {
-		return strings.Join(parts[:3], ".")
-	}
-	return "10.48.2"
-}
-
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	target := ""
 	for _, a := range p.Args[1:] {
@@ -443,7 +435,7 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	if target == "" || target == "/dev/net/ipro1000/0" {
 		p.Printf("/dev/net/ipro1000/0\n")
 		p.Printf("\tHardware type: Ethernet, Address: %s\n", defaultMAC)
-		p.Printf("\tinet addr: %s, Bcast: %s.255, Mask: %s\n", e.Config.IPv4, e.subnetPrefix(), e.Config.Netmask)
+		p.Printf("\tinet addr: %s, Bcast: %s.255, Mask: %s\n", e.Config.IPv4, env.SubnetPrefix(e.Config.IPv4, "10.48.2"), e.Config.Netmask)
 		p.Printf("\tMTU: 1500, Metric: 0, 1000 MBit/s, up broadcast running simplex multicast\n")
 		p.Printf("\tReceive: 482190 packets, 0 errors, 512041290 bytes, 0 mcasts, 0 dropped\n")
 		p.Printf("\tTransmit: 291402 packets, 0 errors, 184210482 bytes, 0 mcasts, 0 dropped\n")
@@ -455,7 +447,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	p.Printf("routes in table 0:\n")
 	p.Printf("interface               destination     gateway         netmask         flags\n")
 	p.Printf("/dev/net/ipro1000/0     default         %-15s 0.0.0.0         UG\n", e.Config.Gateway)
-	p.Printf("/dev/net/ipro1000/0     %-15s *               %-15s U\n", e.subnetPrefix()+".0", e.Config.Netmask)
+	p.Printf("/dev/net/ipro1000/0     %-15s *               %-15s U\n", env.SubnetPrefix(e.Config.IPv4, "10.48.2")+".0", e.Config.Netmask)
 	p.Printf("loop                    127.0.0.0       *               255.0.0.0       U\n")
 	return 0
 }

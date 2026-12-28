@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -29,8 +29,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	h := e.host()
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyBSDCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyBSDCoreutils(portable)
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
 	}
@@ -38,13 +38,13 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["chown"]; fn != nil {
 		reg(fn, "/sbin/chown")
 	}
-	reg(debianriscv.CmdLs, "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/bin/tar", "/bin/pax")
-	reg(solaris11.CmdBSDChecksum, "/usr/bin/md5", "/usr/bin/sha1", "/usr/bin/sha256", "/usr/bin/sha512")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
+	reg(linuxcmd.CmdLs, "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar", "/bin/pax")
+	reg(posixcmd.CmdBSDChecksum, "/usr/bin/md5", "/usr/bin/sha1", "/usr/bin/sha256", "/usr/bin/sha512")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 
 	reg(e.cmdUname, "/usr/bin/uname")
 	reg(cmdWhich, "/usr/bin/which", "/bin/which")
@@ -60,7 +60,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.BSDPS(h, 64<<10, psTTY, e.procList), "/bin/ps")
 	reg(e.cmdTop, "/usr/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViBSD), "/usr/bin/vi", "/usr/bin/view")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(cmdDf, "/bin/df")
 	reg(cmdMount, "/sbin/mount")
 	reg(cmdUmount, "/sbin/umount")
@@ -90,14 +90,14 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdSu, "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""), "/sbin/reboot", "/sbin/halt", "/sbin/shutdown")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "NetBSD-ftp/20240201", CurlUA: "curl/8.10.1",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/pkg/bin/wget", "/usr/bin/ftp")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/pkg/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/pkg/bin/wget", "/usr/bin/ftp")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/pkg/bin/curl")
 	reg(e.mt.HttpdCommand(), e.mt.Httpd)
-	reg(debianriscv.NewPerlCmd("5.40.0"), "/usr/pkg/bin/perl")
+	reg(linuxcmd.NewPerlCmd("5.40.0"), "/usr/pkg/bin/perl")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/ssh", "/usr/bin/scp", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }

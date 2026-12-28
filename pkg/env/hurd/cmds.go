@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -34,8 +34,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		AvailableKB: 1684120, SwapTotalKB: 524284, SwapFreeKB: 524284,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	for name, fn := range portable {
 		reg(fn, "/usr/bin/"+name, "/bin/"+name)
@@ -43,15 +43,15 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which")
+	reg(linuxcmd.CmdWhich, "/usr/bin/which", "/bin/which")
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh", "/usr/bin/dash", "/bin/dash")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
-	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
-	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
+	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
 
 	// Shared unixcmd & solaris11 commands.
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
@@ -65,12 +65,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(hurdPS(unixcmd.BSDPS(h, memTotalKB, psTTY, e.procList), unixcmd.PS(h, mem, e.procList)), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view", "/bin/vi")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof")
 	reg(unixcmd.BSDW(h, "p0", 16, "-"), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(e.cmdLast, "/usr/bin/last", "/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
+	reg(posixcmd.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(e.cmdID, "/usr/bin/id", "/bin/id")
 
 	// Authentic GNU/Hurd translator & Mach inspection tools.
@@ -91,19 +91,19 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig")
-	reg(debianriscv.NewPython3Cmd("3.12.6"), "/usr/bin/python3", "/usr/bin/python3.12", "/bin/python3")
+	reg(linuxcmd.NewPython3Cmd("3.12.6"), "/usr/bin/python3", "/usr/bin/python3.12", "/bin/python3")
 
 	// net-tools, iproute2, and lsof are Linux-only; Debian GNU/Hurd has
 	// inetutils' BSD-style ping and ifconfig, and psmisc's fuser.
-	listeners := []solaris11.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
-	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/bin/ping", "/bin/ping")
-	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
-	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
+	listeners := []posixcmd.PortListener{{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: sshdPID}}
+	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser", "/bin/fuser")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/usr/bin/ping", "/bin/ping")
+	reg(posixcmd.NewSshdCommand(DefaultSSHBanner), "/usr/sbin/sshd", "/sbin/sshd")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
 
 	// User admin, privilege, and transfers.
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, true), "/usr/bin/passwd", "/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
 		HashPrefix: "$6$hurd09$", ShadowGroup: "shadow", MinUID: 1000,
@@ -114,17 +114,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(cmdSudo, "/usr/bin/sudo", "/bin/sudo")
+	reg(posixcmd.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""),
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound,
 		WgetUA: "Wget/1.24.5", CurlUA: "curl/8.9.1 (i686-pc-gnu)",
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(unixcmd.Outbound(e.OnOutbound), "/usr/bin/scp", "/usr/bin/ssh", "/usr/bin/telnet", "/usr/bin/nc")
 	return cmds
 }
@@ -551,15 +551,15 @@ func cmdService(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func hurdMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func hurdMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "/dev/wd0s1", Mountpoint: "/", FSType: "ext2fs", Options: "writable,no-inherit-dir-group,store-type=typed", SizeKB: 16448212, UsedKB: 3564120, AvailKB: 12041920},
 		{Device: "none", Mountpoint: "/tmp", FSType: "tmpfs", Options: "rw,mode=1777,size=512M", SizeKB: 524288, UsedKB: 1228, AvailKB: 523060},
 	}
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunDf(p, hurdMounts())
+	return linuxcmd.RunDf(p, hurdMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
@@ -620,5 +620,3 @@ func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
 		return shell.IDInfo{User: usr.Name, Group: usr.Group, UID: usr.UID, GID: usr.GID}
 	})
 }
-
-func cmdSudo(ctx context.Context, p *shell.Proc) int { return solaris11.RunSudo(ctx, p, "sudo") }

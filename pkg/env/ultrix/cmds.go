@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
@@ -25,8 +25,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		}
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyBSDCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyBSDCoreutils(portable)
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/usr/ucb/"+name)
 	}
@@ -36,10 +36,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["chown"]; fn != nil {
 		reg(fn, "/etc/chown")
 	}
-	reg(debianriscv.CmdUltrixLs, "/bin/ls", "/usr/bin/ls", "/usr/ucb/ls")
-	reg(debianriscv.CmdGNUTar, "/bin/tar")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/local/sbin/sshd")
-	reg(solaris11.NewUltrixPingCommand(e.Config.IPv4), "/etc/ping", "/usr/etc/ping")
+	reg(linuxcmd.CmdUltrixLs, "/bin/ls", "/usr/bin/ls", "/usr/ucb/ls")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/local/sbin/sshd")
+	reg(posixcmd.NewUltrixPingCommand(e.Config.IPv4), "/etc/ping", "/usr/etc/ping")
 
 	reg(e.cmdUname, "/bin/uname")
 	reg(e.cmdHostname, "/bin/hostname")
@@ -77,8 +77,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.Su(unixcmd.SuConfig{Denied: "Sorry", Unknown: "Unknown login: %s", Prompt: "Password:"}), "/bin/su")
 	reg(unixcmd.RootPower("%s: NOT super-user", ""), "/etc/reboot", "/etc/halt", "/etc/shutdown")
 
-	xferCfg := solaris11.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1"}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	xferCfg := posixcmd.TransferConfig{Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.9.1"}
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
 	reg(e.cmdOutboundStub, "/usr/local/bin/ssh", "/usr/local/bin/scp", "/usr/ucb/telnet", "/usr/ucb/ftp")
 	return cmds
 }
@@ -598,14 +598,6 @@ func cmdMount(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) subnetPrefix() string {
-	parts := strings.Split(e.Config.IPv4, ".")
-	if len(parts) == 4 {
-		return strings.Join(parts[:3], ".")
-	}
-	return "10.45.0"
-}
-
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	target := ""
 	for _, a := range p.Args[1:] {
@@ -620,7 +612,7 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	}
 	if target == "" || target == "ln0" {
 		p.Printf("ln0: flags=c63<UP,BROADCAST,NOTRAILERS,RUNNING,DYNPROTO,MULTICAST>\n"+
-			"\tinet %s netmask ffffff00 broadcast %s.255 ipmtu 1500\n", e.Config.IPv4, e.subnetPrefix())
+			"\tinet %s netmask ffffff00 broadcast %s.255 ipmtu 1500\n", e.Config.IPv4, env.SubnetPrefix(e.Config.IPv4, "192.168.1"))
 	}
 	if target == "" || target == "lo0" {
 		p.Printf("lo0: flags=c49<UP,LOOPBACK,RUNNING,NOARP,DYNPROTO,MULTICAST>\n" +
@@ -649,7 +641,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 		}
 		p.Printf("Routing tables\nDestination      Gateway            Flags     Refs     Use  Interface\n")
 		p.Printf("default          %-18s UG           2    12480  ln0\n", e.Config.Gateway)
-		p.Printf("%-16s %-18s U            4     3120  ln0\n", e.subnetPrefix(), e.Config.IPv4)
+		p.Printf("%-16s %-18s U            4     3120  ln0\n", env.SubnetPrefix(e.Config.IPv4, "192.168.1"), e.Config.IPv4)
 		p.Printf("127.0.0.1        127.0.0.1          UH           1      140  lo0\n")
 		return 0
 	}

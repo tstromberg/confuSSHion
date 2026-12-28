@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -110,7 +111,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 		StaticDir:    "/var/www/html/mt-static",
 		DocRoot:      "/var/www/html",
 		Perl:         "/usr/bin/perl",
-		IndexHTML:    DefaultApachePage("Debian"),
+		IndexHTML:    linuxcmd.DefaultApachePage("Debian"),
 		PIDs:         []int{apachePID, apachePID + 2, apachePID + 3},
 		Port:         8000,
 		Init:         webapp.Systemd,
@@ -118,7 +119,7 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	})
 	installed := e.BootTime.AddDate(0, 0, -23)
 	e.mt.Seed(nodes, installed)
-	EnableApacheSite(nodes, "movabletype", installed)
+	linuxcmd.EnableApacheSite(nodes, "movabletype", installed)
 
 	e.docker = dockerapi.New(&dockerapi.Install{
 		Started: e.BootTime.Add(21 * time.Second),
@@ -162,37 +163,37 @@ func (e *Env) addWebApps(nodes map[string]*vfs.Node) {
 	for i := range daemons {
 		d := &daemons[i]
 		e.Processes = append(e.Processes, Process{
-			PID: d.PID, PPID: d.PPID, UID: e.webUID(d.User), User: d.User, TTY: "?", Stat: DaemonStat(*d), Start: d.Started,
+			PID: d.PID, PPID: d.PPID, UID: e.webUID(d.User), User: d.User, TTY: "?", Stat: linuxcmd.DaemonStat(*d), Start: d.Started,
 			VSZKB: d.VSZKB, RSSKB: d.RSSKB, CPUTime: d.CPU, Cmd: d.Comm, Args: d.Args,
 		})
 	}
 	slices.SortStableFunc(e.Processes, func(a, b Process) int { return cmp.Compare(a.PID, b.PID) })
 	e.Units = append(e.Units,
-		Unit{
+		linuxcmd.Unit{
 			Name: "apache2.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "The Apache HTTP Server", MainPID: apachePID, Since: e.mt.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "dashboard.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "RISC-V Build Dashboard (Next.js)", MainPID: nextPID, Since: e.next.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "containerd container runtime", MainPID: containerdPID, Since: e.BootTime.Add(20 * time.Second),
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Docker Application Container Engine", MainPID: dockerdPID, Since: e.docker.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "kestra.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Kestra workflow orchestrator", MainPID: kestraPID, Since: e.kestra.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "metabase.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Metabase server", MainPID: e.mb.PID, Since: e.mb.Started,
 		},
-		Unit{
+		linuxcmd.Unit{
 			Name: "geoserver.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "GeoServer", MainPID: e.geo.PID, Since: e.geo.Started,
 		},
@@ -223,12 +224,12 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 // webSockets returns the web daemons' listening sockets as ss and netstat
 // show them: Jetty bound to IPv4 as Metabase's MB_JETTY_HOST sets it, the
 // rest on the dual-stack wildcard.
-func (e *Env) webSockets(fsys *vfs.FS) []WebSocket {
+func (e *Env) webSockets(fsys *vfs.FS) []linuxcmd.WebSocket {
 	listeners := webapp.Listeners(webapp.SelectDaemons(e.webDaemons(), fsys))
-	socks := make([]WebSocket, 0, len(listeners))
+	socks := make([]linuxcmd.WebSocket, 0, len(listeners))
 	for i := range listeners {
 		l := listeners[i]
-		s := WebSocket{Listener: l, Addr: "::", Backlog: 511, FD: 21 + i}
+		s := linuxcmd.WebSocket{Listener: l, Addr: "::", Backlog: 511, FD: 21 + i}
 		switch l.Port {
 		case metabase.HTTPPort, metabase.HTTPSPort:
 			s.Addr, s.Backlog, s.FD = "0.0.0.0", 50, 38+i

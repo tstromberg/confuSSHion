@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
@@ -161,9 +161,9 @@ func (e *Env) webProcesses() []vmsProcess {
 	return procs
 }
 
-func (e *Env) transfer() solaris11.TransferConfig {
+func (e *Env) transfer() posixcmd.TransferConfig {
 	host := strings.ToLower(e.Config.Hostname)
-	return solaris11.TransferConfig{
+	return posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		Sites:      e.WebSites(),
 		LocalHosts: []string{host, host + "." + strings.ToLower(e.Config.Domain), e.Config.IPv4},

@@ -1,4 +1,4 @@
-package solaris11
+package posixcmd
 
 import (
 	"context"

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -108,8 +108,8 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		}
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyBusyBoxCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyBusyBoxCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands()) // BusyBox's od, hexdump and xxd print as GNU's do
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name)
@@ -120,19 +120,19 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 		ash = shell.BusyBoxShWithBanner(cfg.AshBanner)
 	}
 	reg(ash, "/bin/sh", "/bin/ash", "/usr/bin/sh")
-	reg(debianriscv.CmdWhich, "/bin/which", "/usr/bin/which")
-	reg(debianriscv.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
-	reg(debianriscv.CmdStat, "/bin/stat", "/usr/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
-	reg(solaris11.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
-	reg(solaris11.CmdBusyBoxCat, "/bin/cat", "/usr/bin/cat")
-	reg(solaris11.CmdBusyBoxChmod, "/bin/chmod", "/usr/bin/chmod")
-	reg(debianriscv.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
-	reg(debianriscv.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
-	reg(debianriscv.CmdIptables, "/sbin/iptables", "/usr/sbin/iptables", "/sbin/ip6tables", "/usr/sbin/ip6tables")
-	reg(debianriscv.CmdIptablesSave, "/sbin/iptables-save", "/usr/sbin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/sbin/iptables-restore", "/usr/sbin/iptables-restore")
-	reg(debianriscv.CmdChpasswd, "/sbin/chpasswd", "/usr/sbin/chpasswd", "/bin/chpasswd")
+	reg(linuxcmd.CmdWhich, "/bin/which", "/usr/bin/which")
+	reg(linuxcmd.CmdBusyBoxLs, "/bin/ls", "/usr/bin/ls")
+	reg(linuxcmd.CmdStat, "/bin/stat", "/usr/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar", "/usr/bin/tar")
+	reg(posixcmd.CmdGNUDD, "/bin/dd", "/usr/bin/dd")
+	reg(posixcmd.CmdBusyBoxCat, "/bin/cat", "/usr/bin/cat")
+	reg(posixcmd.CmdBusyBoxChmod, "/bin/chmod", "/usr/bin/chmod")
+	reg(linuxcmd.CmdLsmod, "/sbin/lsmod", "/usr/sbin/lsmod", "/bin/lsmod", "/usr/bin/lsmod")
+	reg(linuxcmd.CmdSysctl, "/sbin/sysctl", "/usr/sbin/sysctl")
+	reg(linuxcmd.CmdIptables, "/sbin/iptables", "/usr/sbin/iptables", "/sbin/ip6tables", "/usr/sbin/ip6tables")
+	reg(linuxcmd.CmdIptablesSave, "/sbin/iptables-save", "/usr/sbin/iptables-save")
+	reg(linuxcmd.CmdIptablesRestore, "/sbin/iptables-restore", "/usr/sbin/iptables-restore")
+	reg(linuxcmd.CmdChpasswd, "/sbin/chpasswd", "/usr/sbin/chpasswd", "/bin/chpasswd")
 
 	reg(Uname(cfg), "/bin/uname", "/usr/bin/uname")
 	reg(Hostname(cfg), "/bin/hostname", "/usr/bin/hostname")
@@ -166,7 +166,7 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	if curlUA == "" {
 		curlUA = "curl/7.61.0"
 	}
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher:     cfg.Fetcher,
 		OnOutbound:  cfg.OnOutbound,
 		WgetUA:      wgetUA,
@@ -178,8 +178,8 @@ func BaseCommands(cfg *Config) map[string]shell.Command {
 	if cfg.Version == "1.22.1" {
 		xferCfg.WgetUsageBanner = fmt.Sprintf("BusyBox v%s (%s) multi-call binary.", cfg.Version, cfg.BuildDate)
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/bin/wget", "/usr/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/bin/curl", "/usr/bin/curl")
 	reg(OutboundStub(cfg),
 		"/bin/nc", "/usr/bin/nc",
 		"/bin/tftp", "/usr/bin/tftp",
@@ -674,11 +674,11 @@ func topVSZ(kb int) string {
 func PgrepPkill(cfg *Config) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
 		rows := procRows(cfg, p)
-		procs := make([]solaris11.ProcessInfo, len(rows))
+		procs := make([]posixcmd.ProcessInfo, len(rows))
 		for i, r := range rows {
-			procs[i] = solaris11.ProcessInfo{PID: r.PID, PPID: r.PPID, User: r.User, Cmd: r.Cmd, Args: r.Args}
+			procs[i] = posixcmd.ProcessInfo{PID: r.PID, PPID: r.PPID, User: r.User, Cmd: r.Cmd, Args: r.Args}
 		}
-		return solaris11.RunPgrepPkill(p, procs)
+		return posixcmd.RunPgrepPkill(p, procs)
 	}
 }
 
@@ -927,9 +927,9 @@ func Dropbear(cfg *Config) shell.Command {
 }
 
 // Ping returns BusyBox ping(1) with a usage banner matching cfg.Version and
-// cfg.BuildDate, delegating actual pings to solaris11.NewPingCommand.
+// cfg.BuildDate, delegating actual pings to posixcmd.NewPingCommand.
 func Ping(cfg *Config) shell.Command {
-	base := solaris11.NewPingCommand(cfg.IPv4, "busybox")
+	base := posixcmd.NewPingCommand(cfg.IPv4, "busybox")
 	return func(ctx context.Context, p *shell.Proc) int {
 		hasTarget := false
 		for i := 1; i < len(p.Args); i++ {
@@ -951,9 +951,9 @@ func Ping(cfg *Config) shell.Command {
 }
 
 // Traceroute returns BusyBox traceroute(8) with a usage banner matching
-// cfg.Version and cfg.BuildDate, delegating to solaris11.NewTracerouteCommand.
+// cfg.Version and cfg.BuildDate, delegating to posixcmd.NewTracerouteCommand.
 func Traceroute(cfg *Config) shell.Command {
-	base := solaris11.NewTracerouteCommand(cfg.IPv4, cfg.Gateway, "busybox")
+	base := posixcmd.NewTracerouteCommand(cfg.IPv4, cfg.Gateway, "busybox")
 	return func(ctx context.Context, p *shell.Proc) int {
 		pos := 0
 		for i := 1; i < len(p.Args); i++ {

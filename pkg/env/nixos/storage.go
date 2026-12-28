@@ -1,9 +1,9 @@
 package nixos
 
-import "github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+import "github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 
-func kioxiaTankDisk(name, diskID, p1UUID, p9UUID string, diskMinor, p1Minor, p9Minor int) []debianriscv.DiskDevice {
-	return []debianriscv.DiskDevice{
+func kioxiaTankDisk(name, diskID, p1UUID, p9UUID string, diskMinor, p1Minor, p9Minor int) []linuxcmd.DiskDevice {
+	return []linuxcmd.DiskDevice{
 		{
 			Name:      name,
 			DevPath:   "/dev/" + name,
@@ -54,8 +54,8 @@ func kioxiaTankDisk(name, diskID, p1UUID, p9UUID string, diskMinor, p1Minor, p9M
 	}
 }
 
-func nixosDisks() []debianriscv.DiskDevice {
-	devs := []debianriscv.DiskDevice{
+func nixosDisks() []linuxcmd.DiskDevice {
+	devs := []linuxcmd.DiskDevice{
 		{
 			Name:      "sr0",
 			DevPath:   "/dev/sr0",
@@ -142,7 +142,7 @@ func nixosDisks() []debianriscv.DiskDevice {
 		8, 11, 14,
 	)...)
 	devs = append(devs,
-		debianriscv.DiskDevice{
+		linuxcmd.DiskDevice{
 			Name:      "nvme2n1",
 			DevPath:   "/dev/nvme2n1",
 			Model:     "WD_BLACK SN850X HS 4000GB",
@@ -156,7 +156,7 @@ func nixosDisks() []debianriscv.DiskDevice {
 			Minor:     15,
 			IsDisk:    true,
 		},
-		debianriscv.DiskDevice{
+		linuxcmd.DiskDevice{
 			Name:        "nvme2n1p1",
 			DevPath:     "/dev/nvme2n1p1",
 			Parent:      "nvme2n1",
@@ -177,7 +177,7 @@ func nixosDisks() []debianriscv.DiskDevice {
 			Major:       259,
 			Minor:       16,
 		},
-		debianriscv.DiskDevice{
+		linuxcmd.DiskDevice{
 			Name:        "nvme2n1p2",
 			DevPath:     "/dev/nvme2n1p2",
 			Parent:      "nvme2n1",
@@ -198,7 +198,7 @@ func nixosDisks() []debianriscv.DiskDevice {
 			Major:       259,
 			Minor:       17,
 		},
-		debianriscv.DiskDevice{
+		linuxcmd.DiskDevice{
 			Name:        "nvme2n1p3",
 			DevPath:     "/dev/nvme2n1p3",
 			Parent:      "nvme2n1",
@@ -220,8 +220,8 @@ func nixosDisks() []debianriscv.DiskDevice {
 	return devs
 }
 
-func nixosMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func nixosMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "proc", Mountpoint: "/proc", FSType: "proc", Options: "rw,nosuid,nodev,noexec,relatime"},
 		{Device: "sysfs", Mountpoint: "/sys", FSType: "sysfs", Options: "rw,nosuid,nodev,noexec,relatime"},
 		{
@@ -287,5 +287,5 @@ func nixosMounts() []debianriscv.MountInfo {
 	}
 }
 
-func nixosProcPartitions() string { return debianriscv.FormatProcPartitions(nixosDisks()) }
-func nixosProcMounts() string     { return debianriscv.FormatProcMounts(nixosMounts()) }
+func nixosProcPartitions() string { return linuxcmd.FormatProcPartitions(nixosDisks()) }
+func nixosProcMounts() string     { return linuxcmd.FormatProcMounts(nixosMounts()) }

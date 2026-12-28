@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -108,11 +108,11 @@ func (e *Env) addDocker(nodes map[string]*vfs.Node) {
 	f.Link("/etc/systemd/system/multi-user.target.wants/docker.service", "/etc/systemd/system/docker.service")
 
 	e.Units = append(e.Units,
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "containerd.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "containerd - container runtime", MainPID: containerdPID, Since: e.docker.Started.Add(-time.Second),
 		},
-		debianriscv.Unit{
+		linuxcmd.Unit{
 			Name: "docker.service", Load: "loaded", Active: "active", Sub: "running",
 			Description: "Docker Application Container Engine", MainPID: dockerdPID, Since: e.docker.Started,
 		},

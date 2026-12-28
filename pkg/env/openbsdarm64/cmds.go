@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
@@ -35,8 +35,8 @@ func (e *Env) Commands() map[string]shell.Command {
 	}
 	h := e.host()
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyBSDCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyBSDCoreutils(portable)
 	for name, fn := range portable {
 		reg(fn, "/bin/"+name, "/usr/bin/"+name, "/sbin/"+name, "/usr/sbin/"+name, "/usr/local/bin/"+name)
 	}
@@ -58,7 +58,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdPkgAdd, "/usr/sbin/pkg_add")
 	reg(cmdDoas, "/usr/bin/doas")
 	reg(unixcmd.BSDPS(h, e.MemoryMB*1024, psTTY, e.procList), "/bin/ps")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill")
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/usr/bin/pkill")
 	reg(e.cmdTop, "/usr/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViBSD), "/usr/bin/vi", "/usr/bin/view")
 	reg(cmdVmstat, "/usr/bin/vmstat")
@@ -77,12 +77,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/bin/tar")
-	reg(solaris11.CmdBSDChecksum, "/bin/md5", "/bin/sha1", "/bin/sha256", "/bin/sha512")
-	reg(solaris11.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
-	reg(solaris11.CmdCronStub, "/usr/sbin/cron")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
+	reg(linuxcmd.CmdGNUTar, "/bin/tar")
+	reg(posixcmd.CmdBSDChecksum, "/bin/md5", "/bin/sha1", "/bin/sha256", "/bin/sha512")
+	reg(posixcmd.NewSshdCommand(e.SSHBanner), "/usr/sbin/sshd")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/cron")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "bsd"), "/sbin/ping")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "/usr/sbin/traceroute", "/usr/sbin/traceroute6")
 	reg(cmdUserinfo, "/usr/sbin/userinfo")
 	reg(cmdConfig, "/usr/sbin/config")
 	reg(cmdNslookup, "/usr/bin/nslookup")
@@ -99,7 +99,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewBSDUserCmd(uadm), "/usr/sbin/user", "/usr/sbin/group")
 	reg(unixcmd.Su(unixcmd.SuOpenBSD), "/usr/bin/su")
 	reg(unixcmd.RootPower("%s: Operation not permitted", "System going down IMMEDIATELY"), "/sbin/shutdown", "/sbin/reboot", "/sbin/halt")
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
 		Sites:      e.WebSites(),
@@ -108,8 +108,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		CurlUA:     "curl/8.15.0",
 	}
 	reg(e.cmdFTP, "/usr/bin/ftp")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/local/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/local/bin/wget")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.kestra.JavaCommand(), e.kestra.Java)
 	reg(e.kestra.Command(), e.kestra.Dir+"/kestra")
@@ -370,14 +370,6 @@ func (*Env) cmdDmesg(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func (e *Env) subnetPrefix() string {
-	parts := strings.Split(e.Config.IPv4, ".")
-	if len(parts) == 4 {
-		return strings.Join(parts[:3], ".")
-	}
-	return "10.64.4"
-}
-
 func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 	target := ""
 	for _, a := range p.Args[1:] {
@@ -399,7 +391,7 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 		p.Printf("bse0: flags=8843<UP,BROADCAST,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n")
 		p.Printf("\tlladdr %s\n\tindex 1 priority 0 llprio 3\n\tgroups: egress\n", defaultMAC)
 		p.Printf("\tmedia: Ethernet autoselect (1000baseT full-duplex,rxpause,txpause)\n\tstatus: active\n")
-		p.Printf("\tinet %s netmask %s broadcast %s.255\n", e.Config.IPv4, defaultNetmask, e.subnetPrefix())
+		p.Printf("\tinet %s netmask %s broadcast %s.255\n", e.Config.IPv4, defaultNetmask, env.SubnetPrefix(e.Config.IPv4, "10.30.2"))
 		p.Printf("\tinet6 %s prefixlen 64 scopeid 0x1\n", defaultIPv6)
 	}
 	if target == "" || target == "pflog0" {
@@ -412,7 +404,7 @@ func (e *Env) cmdRoute(_ context.Context, p *shell.Proc) int {
 	p.Printf("Routing tables\n\nInternet:\n")
 	p.Printf("Destination        Gateway            Flags   Refs      Use   Mtu  Prio Iface\n")
 	p.Printf("default            %-18s UGS        4   218490     -     8 bse0\n", e.Config.Gateway)
-	p.Printf("%-18s %-18s UCn        1        0     -     4 bse0\n", e.subnetPrefix()+"/24", e.Config.IPv4)
+	p.Printf("%-18s %-18s UCn        1        0     -     4 bse0\n", env.SubnetPrefix(e.Config.IPv4, "10.30.2")+"/24", e.Config.IPv4)
 	p.Printf("127/8              127.0.0.1          UGRS       0        0 32768     8 lo0\n")
 	return 0
 }
@@ -427,7 +419,7 @@ func (e *Env) cmdNetstat(_ context.Context, p *shell.Proc) int {
 			p.Printf("lo0     32768 <Link>                           14210     0    14210     0     0\n")
 			p.Printf("lo0     32768 127/8       127.0.0.1            14210     0    14210     0     0\n")
 			p.Printf("bse0    1500  <Link>      %-17s   842104     0   594820     0     0\n", defaultMAC)
-			p.Printf("bse0    1500  %-11s %-17s   842104     0   594820     0     0\n", e.subnetPrefix()+"/24", e.Config.IPv4)
+			p.Printf("bse0    1500  %-11s %-17s   842104     0   594820     0     0\n", env.SubnetPrefix(e.Config.IPv4, "10.30.2")+"/24", e.Config.IPv4)
 			p.Printf("pflog0  33136 <Link>                               0     0        0     0     0\n")
 			return 0
 		}
@@ -608,7 +600,7 @@ func cmdPkgAdd(_ context.Context, p *shell.Proc) int {
 }
 
 func cmdDoas(ctx context.Context, p *shell.Proc) int {
-	return solaris11.RunSudo(ctx, p, "doas")
+	return posixcmd.RunSudo(ctx, p, "doas")
 }
 
 // psTTY is how OpenBSD's ps names terminals.
@@ -903,12 +895,12 @@ func printBSDLs(p *shell.Proc, name string, node vfs.Node, longFmt, human bool) 
 	}
 	var sizeStr string
 	if human && node.Size >= 1024 {
-		sizeStr = debianriscv.GNUHumanKB(uint64(node.Size) / 1024)
+		sizeStr = linuxcmd.GNUHumanKB(uint64(node.Size) / 1024)
 	} else {
 		sizeStr = strconv.FormatInt(node.Size, 10)
 	}
 	p.Printf("%s 1 %-8s %-8s %8s %s %s\n",
-		debianriscv.FormatPOSIXMode(node.Mode), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
+		linuxcmd.FormatPOSIXMode(node.Mode), owner, group, sizeStr, node.MTime.Format("Jan _2 15:04"), disp)
 }
 
 func cmdStat(_ context.Context, p *shell.Proc) int {
@@ -940,7 +932,7 @@ func cmdStat(_ context.Context, p *shell.Proc) int {
 			p.Errorf("stat: %s: No such file or directory", arg)
 			return 1
 		}
-		modeStr := debianriscv.FormatPOSIXMode(node.Mode)
+		modeStr := linuxcmd.FormatPOSIXMode(node.Mode)
 		owner := resolveBSDOwner(node.Owner, "root")
 		group := resolveBSDOwner(node.Group, "wheel")
 		if fmtSpec != "" {
@@ -1208,7 +1200,7 @@ func cmdNslookup(ctx context.Context, p *shell.Proc) int {
 	}
 	for _, try := range tries {
 		try = strings.TrimSuffix(try, ".")
-		addrs := solaris11.HostsAddrs(p, try)
+		addrs := posixcmd.HostsAddrs(p, try)
 		if len(addrs) == 0 && p.Sh.Resolve != nil && strings.Contains(try, ".") {
 			addrs = p.Sh.Resolve(ctx, try)
 		}

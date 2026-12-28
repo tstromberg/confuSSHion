@@ -16,6 +16,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/kestra"
@@ -118,30 +119,6 @@ type Process struct {
 	CPUTime time.Duration
 }
 
-// Unit describes one systemd service unit.
-type Unit struct {
-	Since       time.Time
-	Name        string
-	Load        string
-	Active      string
-	Sub         string
-	Description string
-	Detail      string // status lines from Main PID on; "" shows only MainPID
-	MainPID     int
-	Static      bool // started by other units, so never enabled
-}
-
-// MountInfo describes one mounted filesystem.
-type MountInfo struct {
-	Device     string
-	Mountpoint string
-	FSType     string
-	Options    string
-	SizeKB     uint64
-	UsedKB     uint64
-	AvailKB    uint64
-}
-
 // Env holds the complete Debian 13 RISC-V persona: transformed read-only base
 // filesystem and consistent runtime metadata.
 type Env struct {
@@ -163,8 +140,8 @@ type Env struct {
 	Users      []env.User
 	Interfaces []Interface
 	Processes  []Process
-	Units      []Unit
-	Mounts     []MountInfo
+	Units      []linuxcmd.Unit
+	Mounts     []linuxcmd.MountInfo
 	Config     Config
 	Hardware   HardwareInfo
 }

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
@@ -61,7 +61,7 @@ var (
 )
 
 // Commands returns the map of native Raspberry Pi OS 13 (Trixie) commands,
-// sharing standard Linux/POSIX implementations via unixcmd, debianriscv, and solaris11.
+// sharing standard Linux/POSIX implementations via unixcmd, debianriscv, and posixcmd.
 func (e *Env) Commands() map[string]shell.Command {
 	cmds := make(map[string]shell.Command, 175)
 	reg := func(fn shell.Command, paths ...string) {
@@ -76,8 +76,8 @@ func (e *Env) Commands() map[string]shell.Command {
 		AvailableKB: 6721408, SwapTotalKB: 524284, SwapFreeKB: 524284,
 	}
 
-	portable := solaris11.PortableCommands()
-	solaris11.ApplyGNUCoreutils(portable)
+	portable := posixcmd.PortableCommands()
+	posixcmd.ApplyGNUCoreutils(portable)
 	maps.Copy(portable, unixcmd.DumpCommands())
 	portable["file"] = unixcmd.File(unixcmd.FileConfig{Release: 546})
 	for name, fn := range portable {
@@ -86,17 +86,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	if fn := portable["awk"]; fn != nil {
 		reg(fn, "/usr/bin/gawk", "/usr/bin/nawk")
 	}
-	reg(debianriscv.CmdWhich, "/usr/bin/which", "/bin/which")
+	reg(linuxcmd.CmdWhich, "/usr/bin/which", "/bin/which")
 	reg(shell.Bash, "/usr/bin/bash", "/bin/bash")
 	reg(shell.DashSh, "/usr/bin/sh", "/bin/sh")
-	reg(debianriscv.CmdLs, "/usr/bin/ls", "/bin/ls")
-	reg(debianriscv.CmdStat, "/usr/bin/stat", "/bin/stat")
-	reg(debianriscv.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
-	reg(solaris11.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
-	reg(solaris11.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
-	reg(solaris11.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
-	reg(solaris11.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
-	reg(solaris11.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
+	reg(linuxcmd.CmdLs, "/usr/bin/ls", "/bin/ls")
+	reg(linuxcmd.CmdStat, "/usr/bin/stat", "/bin/stat")
+	reg(linuxcmd.CmdGNUTar, "/usr/bin/tar", "/bin/tar")
+	reg(posixcmd.CmdGNUChmod, "/usr/bin/chmod", "/bin/chmod")
+	reg(posixcmd.CmdGNUDD, "/usr/bin/dd", "/bin/dd")
+	reg(posixcmd.CmdGNUCat, "/usr/bin/cat", "/bin/cat")
+	reg(posixcmd.CmdGNUEgrep, "/usr/bin/egrep", "/bin/egrep")
+	reg(posixcmd.CmdGNUFgrep, "/usr/bin/fgrep", "/bin/fgrep")
 
 	// Shared unixcmd implementations.
 	reg(unixcmd.Uname(h), "/usr/bin/uname", "/bin/uname")
@@ -113,12 +113,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(unixcmd.PS(h, mem, e.procList), "/usr/bin/ps", "/bin/ps")
 	reg(unixcmd.Top(h, mem, e.procList), "/usr/bin/top", "/bin/top")
 	reg(unixcmd.Vi(unixcmd.ViVim), "/usr/bin/vi", "/usr/bin/vim", "/usr/bin/view", "/bin/vi")
-	reg(solaris11.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
+	reg(posixcmd.NewPgrepCommand(e.procList), "/usr/bin/pgrep", "/bin/pgrep", "/usr/bin/pkill", "/bin/pkill",
 		"/usr/bin/killall", "/bin/killall", "/usr/bin/pidof", "/bin/pidof", "/usr/sbin/pidof", "/sbin/pidof")
 	reg(unixcmd.W(h), "/usr/bin/w", "/bin/w")
 	reg(unixcmd.Who(h), "/usr/bin/who", "/bin/who")
 	reg(unixcmd.SimpleLast(h, "pi", "pi", 5*time.Hour, 19*time.Minute), "/usr/bin/last", "/bin/last")
-	reg(solaris11.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
+	reg(posixcmd.CmdLastlog, "/usr/bin/lastlog", "/bin/lastlog")
 	reg(e.cmdID, "/usr/bin/id", "/bin/id")
 
 	// Hardware, storage, and Raspberry Pi OS native tools.
@@ -131,9 +131,9 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdDf, "/usr/bin/df", "/bin/df")
 	reg(cmdMount, "/usr/bin/mount", "/bin/mount")
 	reg(cmdUmount, "/usr/bin/umount", "/bin/umount")
-	reg(debianriscv.CmdLsmod, "/usr/sbin/lsmod", "/sbin/lsmod", "/usr/bin/lsmod", "/bin/lsmod")
-	reg(debianriscv.CmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe", "/usr/bin/modprobe")
-	reg(debianriscv.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl", "/usr/bin/sysctl")
+	reg(linuxcmd.CmdLsmod, "/usr/sbin/lsmod", "/sbin/lsmod", "/usr/bin/lsmod", "/bin/lsmod")
+	reg(linuxcmd.CmdModprobe, "/usr/sbin/modprobe", "/sbin/modprobe", "/usr/bin/modprobe")
+	reg(linuxcmd.CmdSysctl, "/usr/sbin/sysctl", "/sbin/sysctl", "/usr/bin/sysctl")
 	reg(cmdVcgencmd, "/usr/bin/vcgencmd", "/bin/vcgencmd")
 	reg(e.cmdRaspiConfig, "/usr/bin/raspi-config", "/bin/raspi-config")
 	reg(cmdPinctrl, "/usr/bin/pinctrl", "/bin/pinctrl")
@@ -162,16 +162,16 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.Hostname+"."+e.Config.Domain, e.Config.IPv4),
 		"/usr/bin/psql", "/bin/psql", "/usr/share/postgresql-common/pg_wrapper", e.pg.Bin+"/psql")
 	reg(e.pg.LsclustersCommand(), "/usr/bin/pg_lsclusters", "/bin/pg_lsclusters")
-	reg(debianriscv.NewPython3Cmd("3.13.5"), "/usr/bin/python3", "/usr/bin/python3.13", "/bin/python3")
+	reg(linuxcmd.NewPython3Cmd("3.13.5"), "/usr/bin/python3", "/usr/bin/python3.13", "/bin/python3")
 
 	// Networking & firewall.
-	listeners := append([]solaris11.PortListener{
+	listeners := append([]posixcmd.PortListener{
 		{Command: "sshd", User: "root", Proto: "TCP", Addr: "*:22", Port: 22, PID: 712},
-	}, solaris11.WebPortListeners(e.webDaemons())...)
-	reg(solaris11.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
-	reg(solaris11.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
-	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
-	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
+	}, posixcmd.WebPortListeners(e.webDaemons())...)
+	reg(posixcmd.NewLsofCommand(listeners), "/usr/bin/lsof", "/usr/sbin/lsof", "/bin/lsof")
+	reg(posixcmd.NewFuserCommand(listeners), "/usr/bin/fuser", "/usr/sbin/fuser", "/bin/fuser")
+	reg(posixcmd.NewPingCommand(e.Config.IPv4, "linux"), "/usr/bin/ping", "/bin/ping", "/usr/bin/ping6", "/bin/ping6")
+	reg(posixcmd.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "linux"),
 		"/usr/bin/traceroute", "/usr/sbin/traceroute", "/bin/traceroute", "/usr/bin/traceroute6")
 	_, _, ssCmd, netstatCmd := unixcmd.LinuxNet(unixcmd.LinuxNetConfig{
 		Iface: "eth0", MAC: defaultMAC, IPv4: e.Config.IPv4, Netmask: defaultNetmask, Gateway: e.Config.Gateway,
@@ -182,18 +182,18 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(ssCmd, "/usr/bin/ss", "/usr/sbin/ss", "/bin/ss")
 	reg(netstatCmd, "/usr/bin/netstat", "/bin/netstat")
 	reg(e.cmdIfconfig, "/usr/sbin/ifconfig", "/sbin/ifconfig", "/usr/bin/ifconfig")
-	reg(debianriscv.CmdIptables,
+	reg(linuxcmd.CmdIptables,
 		"/usr/sbin/iptables", "/sbin/iptables", "/usr/bin/iptables",
 		"/usr/sbin/ip6tables", "/sbin/ip6tables", "/usr/bin/ip6tables")
-	reg(debianriscv.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save", "/usr/bin/iptables-save")
-	reg(debianriscv.CmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore", "/usr/bin/iptables-restore")
-	reg(debianriscv.CmdNft, "/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft")
-	reg(debianriscv.CmdUfw, "/usr/sbin/ufw", "/sbin/ufw", "/usr/bin/ufw")
+	reg(linuxcmd.CmdIptablesSave, "/usr/sbin/iptables-save", "/sbin/iptables-save", "/usr/bin/iptables-save")
+	reg(linuxcmd.CmdIptablesRestore, "/usr/sbin/iptables-restore", "/sbin/iptables-restore", "/usr/bin/iptables-restore")
+	reg(linuxcmd.CmdNft, "/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft")
+	reg(linuxcmd.CmdUfw, "/usr/sbin/ufw", "/sbin/ufw", "/usr/bin/ufw")
 
 	// Systemd, users, and transfers.
 	reg(e.cmdSystemctl, "/usr/bin/systemctl", "/bin/systemctl")
-	reg(debianriscv.NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
-	reg(debianriscv.NewHostnamectlCmd(debianriscv.HostIdentity{
+	reg(linuxcmd.NewJournalctlCmd("/var/log/syslog"), "/usr/bin/journalctl", "/bin/journalctl")
+	reg(linuxcmd.NewHostnamectlCmd(linuxcmd.HostIdentity{
 		Hostname:     e.Config.Hostname,
 		OSPrettyName: "Debian GNU/Linux 13 (trixie)",
 		Kernel:       kernelRelease,
@@ -202,16 +202,16 @@ func (e *Env) Commands() map[string]shell.Command {
 		Vendor:       "Raspberry Pi Foundation",
 		Model:        hwModel,
 	}), "/usr/bin/hostnamectl", "/bin/hostnamectl")
-	reg(debianriscv.NewTimedatectlCmd(time.UTC), "/usr/bin/timedatectl", "/bin/timedatectl")
-	reg(debianriscv.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
-	reg(solaris11.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
-	reg(solaris11.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
-	reg(debianriscv.CmdInitStub, "/usr/sbin/init", "/sbin/init")
-	reg(debianriscv.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
-	reg(debianriscv.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
-	reg(debianriscv.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
+	reg(linuxcmd.NewTimedatectlCmd(time.UTC), "/usr/bin/timedatectl", "/bin/timedatectl")
+	reg(linuxcmd.CmdLoginctl, "/usr/bin/loginctl", "/bin/loginctl")
+	reg(posixcmd.NewSshdCommand(e.Info().SSHBanner), "/usr/sbin/sshd", "/sbin/sshd", "/usr/bin/sshd")
+	reg(posixcmd.CmdCronStub, "/usr/sbin/cron", "/sbin/cron")
+	reg(linuxcmd.CmdInitStub, "/usr/sbin/init", "/sbin/init")
+	reg(linuxcmd.CmdSystemdDetectVirt, "/usr/bin/systemd-detect-virt", "/bin/systemd-detect-virt")
+	reg(linuxcmd.CmdChattr, "/usr/bin/chattr", "/bin/chattr")
+	reg(linuxcmd.CmdLsattr, "/usr/bin/lsattr", "/bin/lsattr")
 	reg(unixcmd.ShadowPasswd(unixcmd.LinuxPAM{}, false), "/usr/bin/passwd", "/bin/passwd")
-	reg(debianriscv.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd", "/usr/bin/chpasswd")
+	reg(linuxcmd.CmdChpasswd, "/usr/sbin/chpasswd", "/sbin/chpasswd", "/usr/bin/chpasswd")
 	uadm := shell.UserAdmConfig{
 		Style: shell.UserDBShadow, DefaultHome: "/home", DefaultShell: "/bin/bash",
 		HashPrefix: "$y$j9T$rpi$", ShadowGroup: "shadow", MinUID: 1000,
@@ -222,17 +222,17 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(shell.NewGroupaddCmd(uadm), "/usr/sbin/groupadd", "/sbin/groupadd", "/usr/sbin/groupdel", "/sbin/groupdel")
 	reg(shell.NewGpasswdCmd(uadm), "/usr/bin/gpasswd", "/bin/gpasswd")
 	reg(unixcmd.Su(unixcmd.SuUtilLinux), "/usr/bin/su", "/bin/su")
-	reg(solaris11.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
+	reg(posixcmd.NewSudoCommand("sudo"), "/usr/bin/sudo", "/bin/sudo")
 	reg(unixcmd.RootPower("%s: Operation not permitted", ""),
 		"/usr/sbin/shutdown", "/usr/sbin/reboot", "/usr/sbin/halt", "/usr/sbin/poweroff",
 		"/sbin/shutdown", "/sbin/reboot", "/sbin/halt", "/sbin/poweroff")
 
-	xferCfg := solaris11.TransferConfig{
+	xferCfg := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.25.0", CurlUA: "curl/8.14.1",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
-	reg(solaris11.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
+	reg(posixcmd.NewWgetCommand(xferCfg), "/usr/bin/wget", "/bin/wget")
+	reg(posixcmd.NewCurlCommand(xferCfg), "/usr/bin/curl", "/bin/curl")
 	reg(e.mb.JavaCommand(), e.mb.Java)
 	reg(e.kestra.JavaCommand(), e.kestra.Java)
 	reg(e.kestra.Command(), "/opt/kestra/kestra")
@@ -474,8 +474,8 @@ func cmdSwapon(_ context.Context, p *shell.Proc) int {
 	return 0
 }
 
-func raspiosMounts() []debianriscv.MountInfo {
-	return []debianriscv.MountInfo{
+func raspiosMounts() []linuxcmd.MountInfo {
+	return []linuxcmd.MountInfo{
 		{Device: "/dev/mmcblk0p2", Mountpoint: "/", FSType: "ext4", Options: "rw,noatime", SizeKB: 60712448, UsedKB: 14417920, AvailKB: 43202560},
 		{Device: "/dev/mmcblk0p1", Mountpoint: "/boot/firmware", FSType: "vfat", Options: "rw,relatime", SizeKB: 522230, UsedKB: 75420, AvailKB: 446810},
 		{Device: "tmpfs", Mountpoint: "/run", FSType: "tmpfs", Options: "rw,nosuid,nodev,noexec,relatime", SizeKB: 825688, UsedKB: 1840, AvailKB: 823848},
@@ -483,15 +483,15 @@ func raspiosMounts() []debianriscv.MountInfo {
 }
 
 func cmdDf(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunDf(p, raspiosMounts())
+	return linuxcmd.RunDf(p, raspiosMounts())
 }
 
 func cmdMount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunMount(p, raspiosMounts())
+	return linuxcmd.RunMount(p, raspiosMounts())
 }
 
 func cmdUmount(_ context.Context, p *shell.Proc) int {
-	return debianriscv.RunUmount(p, raspiosMounts())
+	return linuxcmd.RunUmount(p, raspiosMounts())
 }
 
 func (e *Env) cmdID(_ context.Context, p *shell.Proc) int {
@@ -541,5 +541,5 @@ func (e *Env) cmdIfconfig(_ context.Context, p *shell.Proc) int {
 }
 
 func (e *Env) cmdSystemctl(ctx context.Context, proc *shell.Proc) int {
-	return debianriscv.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
+	return linuxcmd.RunSystemctl(ctx, proc, e.Config.Hostname, e.Units)
 }

@@ -13,7 +13,7 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/aiapi"
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/iis"
@@ -675,8 +675,8 @@ func memK(kb int) string {
 	return s + " K"
 }
 
-func (e *Env) transfer() solaris11.TransferConfig {
-	return solaris11.TransferConfig{
+func (e *Env) transfer() posixcmd.TransferConfig {
+	return posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		Sites:      e.WebSites(),
 		LocalHosts: []string{strings.ToLower(e.Config.Hostname), strings.ToLower(e.Config.Hostname + "." + e.Config.Domain), e.Config.IPv4},

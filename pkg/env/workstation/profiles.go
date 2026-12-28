@@ -303,6 +303,7 @@ Primary memory available: 128.00 megabytes.
 
 		Files: []File{
 			file("/etc/hostconfig", "HOSTNAME=@HOST@\nROUTER=@GATEWAY@\nNETSERVER=-YES-\nCONFIGSERVER=-NO-\nTIMESYNC=-YES-\n", 211),
+			file("/etc/fstab", "/dev/sd0a / ufs rw 1 1\n/dev/sd0b /private/var ufs rw 1 2\n", 211),
 			file("/etc/iftab", "en0 inet @IP@ netmask 255.255.255.0\n", 211),
 			file("/etc/inetd.conf", "telnet stream tcp nowait root /usr/libexec/telnetd telnetd\n", 211),
 			file("/System/Library/CoreServices/SystemVersion.plist", "{ ProductName = Rhapsody; ProductVersion = 5.1; }\n", 700),
@@ -417,6 +418,7 @@ Load average: 0.08, Mach factor: 0.92
 
 		Files: []File{
 			file("/etc/hostconfig", "HOSTNAME=@HOST@\nROUTER=@GATEWAY@\nIPNETMASK=255.255.255.0\nNETSERVER=-YES-\nCONFIGSERVER=-NO-\n", 200),
+			file("/etc/fstab", "/dev/sd0a / 4.3 rw,noquota 0 1\n/dev/sd1a /Projects 4.3 rw,noquota 0 2\n", 200),
 			file("/etc/iftab", "en0 inet @IP@ netmask 255.255.255.0\n", 200),
 			file("/etc/inetd.conf", "telnet stream tcp nowait root /usr/etc/telnetd telnetd\n", 200),
 			file("/etc/printcap", "np|NeXT Laser Printer:\\\n\t:lp=/dev/np0:sd=/usr/spool/NeXT/np:lf=/usr/adm/np.log:\n", 190),
@@ -540,6 +542,9 @@ Video: MVP unit 0 version 1.4
 		Files: []File{
 			file("/etc/sys_id",
 				"@HOST@\n",
+				216),
+			file("/etc/fstab",
+				"/dev/root / xfs rw,raw=/dev/rroot 0 0\n/dev/dsk/dks0d2s0 /shots xfs rw 0 0\n",
 				216),
 			file("/etc/config/netif.options",
 				"if1name=ec0\nif1addr=@IP@\n",

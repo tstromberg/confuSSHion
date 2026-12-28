@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/geoserver"
 	"github.com/tstromberg/confuSSHion/pkg/metabase"
 	"github.com/tstromberg/confuSSHion/pkg/movabletype"
@@ -112,14 +113,14 @@ func (e *Env) baseWebDaemons() []webapp.Daemon {
 
 // transferConfig configures wget and curl, which reach the web applications
 // on this host.
-func (e *Env) transferConfig() TransferConfig {
-	return TransferConfig{
+func (e *Env) transferConfig() posixcmd.TransferConfig {
+	return posixcmd.TransferConfig{
 		Fetcher:    e.Fetcher,
 		OnOutbound: e.OnOutbound,
 		Sites:      e.WebSites(),
 		LocalHosts: []string{e.Config.Hostname, e.FQDN(), e.Config.IPv4},
-		WgetUA:     wgetUserAgent,
-		CurlUA:     curlUserAgent,
+		WgetUA:     "Wget/1.15 (solaris2.11)",
+		CurlUA:     "curl/7.36.0",
 	}
 }
 

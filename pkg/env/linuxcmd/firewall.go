@@ -1,4 +1,4 @@
-package debianriscv
+package linuxcmd
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func iptablesRules(proc *shell.Proc, family string) []string {
 	return strings.Split(raw, "\n")
 }
 
-func (*Env) cmdIptables(_ context.Context, proc *shell.Proc) int {
+func CmdIptables(_ context.Context, proc *shell.Proc) int {
 	fam := iptablesFamily(proc.Args[0])
 	for _, arg := range proc.Args[1:] {
 		if arg == "-V" || arg == "--version" {
@@ -178,7 +178,7 @@ func printIptablesTable(proc *shell.Proc, fam, table string, verbose bool) {
 	}
 }
 
-func (*Env) cmdIptablesSave(_ context.Context, proc *shell.Proc) int {
+func CmdIptablesSave(_ context.Context, proc *shell.Proc) int {
 	fam := iptablesFamily(proc.Args[0])
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("%s-save: Permission denied (you must be root)", fam)
@@ -197,7 +197,7 @@ func (*Env) cmdIptablesSave(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdIptablesRestore(_ context.Context, proc *shell.Proc) int {
+func CmdIptablesRestore(_ context.Context, proc *shell.Proc) int {
 	fam := iptablesFamily(proc.Args[0])
 	if proc.Sh.FS.User != "root" {
 		proc.Errorf("%s-restore: Permission denied (you must be root)", fam)
@@ -209,7 +209,7 @@ func (*Env) cmdIptablesRestore(_ context.Context, proc *shell.Proc) int {
 	return 0
 }
 
-func (*Env) cmdNft(_ context.Context, proc *shell.Proc) int {
+func CmdNft(_ context.Context, proc *shell.Proc) int {
 	for _, arg := range proc.Args[1:] {
 		if arg == "-v" || arg == "--version" {
 			proc.Printf("nftables v1.1.3 (Commodore Bullmoose #4)\n")
@@ -274,7 +274,7 @@ func (*Env) cmdNft(_ context.Context, proc *shell.Proc) int {
 	}
 }
 
-func (*Env) cmdUfw(_ context.Context, proc *shell.Proc) int {
+func CmdUfw(_ context.Context, proc *shell.Proc) int {
 	var pos []string
 	for _, arg := range proc.Args[1:] {
 		if arg == "--version" {

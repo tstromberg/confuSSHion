@@ -16,7 +16,7 @@ import (
 
 	"github.com/tstromberg/confuSSHion/pkg/dockerapi"
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/fetch"
 	"github.com/tstromberg/confuSSHion/pkg/pgsql"
 	"github.com/tstromberg/confuSSHion/pkg/redis"
@@ -81,7 +81,7 @@ type Env struct {
 	Config     Config
 	MOTD       string
 	Users      []env.User
-	Units      []debianriscv.Unit
+	Units      []linuxcmd.Unit
 }
 
 var (
@@ -111,7 +111,7 @@ func New(baseNodes map[string]*vfs.Node, cfg Config) (*Env, error) {
 	e := &Env{
 		BootTime: boot,
 		Config:   cfg,
-		Units: []debianriscv.Unit{
+		Units: []linuxcmd.Unit{
 			{
 				Name: "sshd.service", Load: "loaded", Active: "active", Sub: "running",
 				Description: "OpenSSH Daemon", MainPID: 912, Since: boot,

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/env"
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/linuxfs"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
@@ -126,11 +126,11 @@ var services = []service{
 	},
 }
 
-func serviceUnits(boot time.Time) []debianriscv.Unit {
-	units := make([]debianriscv.Unit, len(services))
+func serviceUnits(boot time.Time) []linuxcmd.Unit {
+	units := make([]linuxcmd.Unit, len(services))
 	for i := range services {
 		s := &services[i]
-		units[i] = debianriscv.Unit{
+		units[i] = linuxcmd.Unit{
 			Name: s.unit, Load: "loaded", Active: "active", Sub: "running", Description: s.desc, MainPID: s.pid, Since: boot,
 		}
 	}
@@ -299,7 +299,7 @@ func (e *Env) daemonRows(now time.Time, fsys *vfs.FS) []unixcmd.Proc {
 	daemons := append(webapp.SelectDaemons(e.webDaemons(), fsys), e.vllmHelpers(now)...)
 	for i := range daemons {
 		d := &daemons[i]
-		stat := debianriscv.DaemonStat(*d)
+		stat := linuxcmd.DaemonStat(*d)
 		switch d.PID {
 		case vitePID, vllmEnginePID: // not session leaders, as a service is
 			stat = "Sl"
@@ -508,7 +508,7 @@ var staticUnits = []string{
 
 // unitDetail returns what systemctl status shows of u's processes, whose
 // lines are cut to width if it is positive.
-func unitDetail(u *debianriscv.Unit, rows []unixcmd.Proc, width int) string {
+func unitDetail(u *linuxcmd.Unit, rows []unixcmd.Proc, width int) string {
 	var procs []*unixcmd.Proc
 	var cpu time.Duration
 	rss, tasks := 0, 0

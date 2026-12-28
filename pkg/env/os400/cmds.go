@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/debianriscv"
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/linuxcmd"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/env/unixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 	"github.com/tstromberg/confuSSHion/pkg/vfs"
@@ -33,7 +33,7 @@ func (e *Env) Commands() map[string]shell.Command {
 			cmds[p] = fn
 		}
 	}
-	portable := solaris11.PortableCommands()
+	portable := posixcmd.PortableCommands()
 	for _, name := range paseBin {
 		if fn := portable[name]; fn != nil {
 			reg(fn, paseDir+name)
@@ -50,12 +50,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(paseFile(portable["file"]), paseDir+"file")
 	reg(shell.Sh, paseDir+"sh", paseDir+"ksh", paseDir+"ksh93", paseDir+"bsh")
 	reg(shell.Bash, rpmDir+"bash")
-	reg(aixLs(debianriscv.CmdLs), paseDir+"ls")
+	reg(aixLs(linuxcmd.CmdLs), paseDir+"ls")
 	reg(paseDate(portable["date"]), paseDir+"date")
 	reg(cmdLocale, paseDir+"locale")
 	reg(cmdGetconf, paseDir+"getconf")
-	reg(debianriscv.CmdGNUTar, paseDir+"tar")
-	reg(solaris11.NewSshdCommand(DefaultSSHBanner), "/QOpenSys/usr/sbin/sshd")
+	reg(linuxcmd.CmdGNUTar, paseDir+"tar")
+	reg(posixcmd.NewSshdCommand(DefaultSSHBanner), "/QOpenSys/usr/sbin/sshd")
 
 	reg(e.cmdUname, paseDir+"uname")
 	reg(e.cmdHostname, paseDir+"hostname")
@@ -79,12 +79,12 @@ func (e *Env) Commands() map[string]shell.Command {
 	})
 	reg(java, paseDir+"java", "/QOpenSys/QIBM/ProdData/JavaVM/jdk80/64bit/bin/java")
 
-	xfer := solaris11.TransferConfig{
+	xfer := posixcmd.TransferConfig{
 		Fetcher: e.Fetcher, OnOutbound: e.OnOutbound, WgetUA: "Wget/1.20.3", CurlUA: "curl/8.12.0",
 		Sites: e.WebSites(), LocalHosts: []string{e.Config.Hostname, e.Config.Hostname + "." + e.Config.Domain, e.Config.IPv4},
 	}
-	reg(solaris11.NewWgetCommand(xfer), rpmDir+"wget")
-	reg(solaris11.NewCurlCommand(xfer), rpmDir+"curl")
+	reg(posixcmd.NewWgetCommand(xfer), rpmDir+"wget")
+	reg(posixcmd.NewCurlCommand(xfer), rpmDir+"curl")
 	reg(e.pg.PsqlCommand(e.Config.Hostname, e.Config.IPv4), e.pg.Bin+"/psql")
 	reg(e.cmdOutbound, paseDir+"ssh", paseDir+"scp", paseDir+"sftp")
 	reg(e.cmdGit, rpmDir+"git")

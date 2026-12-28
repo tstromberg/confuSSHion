@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
+	"github.com/tstromberg/confuSSHion/pkg/env/posixcmd"
 	"github.com/tstromberg/confuSSHion/pkg/shell"
 )
 
@@ -156,12 +156,12 @@ func (e *Env) native(ctx context.Context, proc *shell.Proc, name string) int {
 		if len(proc.Args) != 3 {
 			return usage(proc, "ditto src dst")
 		}
-		cp := solaris11.PortableCommands()["cp"]
+		cp := posixcmd.PortableCommands()["cp"]
 		sub := *proc
 		sub.Args = []string{"cp", "-R", proc.Args[1], proc.Args[2]}
 		return cp(ctx, &sub)
 	case "sudo":
-		return solaris11.RunSudo(ctx, proc, "sudo")
+		return posixcmd.RunSudo(ctx, proc, "sudo")
 	case "hinv", "versions", "chkconfig", "nvram", "gfxinfo", "sysinfo", "gr_osview":
 		return e.irixNative(proc, name)
 	default:
