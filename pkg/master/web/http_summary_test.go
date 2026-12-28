@@ -15,14 +15,22 @@ func TestHTTPConsole(t *testing.T) {
 	long := "echo " + strings.Repeat("a", 400)
 	sess := &store.Session{AuthMethod: "https/nextjs-action", Env: "freebsd-arm64", Hostname: "example", User: "guest", Events: []ingest.Event{
 		{TS: start, Kind: "http", Input: "POST /?hidden=true"},
-		{TS: start, Kind: "http-response", Output: "status=500"},
+		{TS: start, Kind: "http-response", Output: "status=500 body_bytes=12 streamed=false\nContent-Type: text/plain\n\nbody=\"<b>error</b>\""},
 		{TS: start.Add(time.Second), Kind: "http", Output: "POST /app?hidden=true HTTP/1.1\n\nInert fixture: _prefix __proto__ constructor"},
 		{TS: start.Add(time.Second), Kind: "http-upload", Output: `filename="note.txt" captured_bytes=5`},
 		{TS: start.Add(2 * time.Second), Kind: "cmd", Input: "echo hello", Output: "<hello>"},
-		{TS: start.Add(3 * time.Second), Kind: "http-response", Output: "status=303"},
+		{TS: start.Add(3 * time.Second), Kind: "http-response", Output: "status=303\n\nbody=\"duplicate CLI result\""},
 		{TS: start.Add(3500 * time.Millisecond), Kind: "http", Input: "POST /"},
 		{TS: start.Add(3500 * time.Millisecond), Kind: "cmd", Input: long, Output: "failed", ExitCode: 1},
 	}}
+	for i := range 6 {
+		ts := start.Add(time.Duration(4+i*2) * time.Second)
+		sess.Events = append(sess.Events,
+			ingest.Event{TS: ts, Kind: "http", Input: "POST /"},
+			ingest.Event{TS: ts, Kind: "http-upload", Output: `filename="nextjs-action.js" captured_bytes=506`},
+			ingest.Event{TS: ts, Kind: "http-submission", Output: "spawnSync(privateExpression)"},
+			ingest.Event{TS: ts.Add(53 * time.Millisecond), Kind: "http-response", Output: "status=303 body_bytes=93 streamed=false\nContent-Type: text/x-component\r\nx-action-redirect: /x/;push\r\n\nbody=\"framework envelope\""})
+	}
 	tmpl, err := template.New("session.html").Funcs(templateFuncs("test")).ParseFS(assetsFS, "templates/parts.html", "templates/session.html")
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +43,10 @@ func TestHTTPConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := html.String()
+	if strings.Count(body, "spawnSync × 6") != 1 || strings.Count(body, "See Other → <code>/x/</code>") != 1 ||
+		strings.Count(body, `class="shell-record"`) != 6 || strings.Count(body, "506 bytes captured") != 6 {
+		t.Fatal("expected one collapsed group preserving all six script captures")
+	}
 	if strings.Count(body, `class="navigator"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
 		t.Fatal("expected one browser window with two inert command buttons")
 	}
@@ -46,15 +58,72 @@ func TestHTTPConsole(t *testing.T) {
 	}
 	for _, want := range []string{"HTTP 500", "HTTP 303", "note.txt", "echo hello", "&lt;hello&gt;", "+2.5s",
 		`<details class="http-long">`, long, "[exit 1]", `data-fmt="datetime-tz"`, "Netscape Navigator 4.0",
-		"https://example/app", "React2Shell", "Suspected CVE-2025-55182", "POST /app → HTTP 303 after 2s"} {
+		"https://example/app", "React2Shell", "Suspected CVE-2025-55182", "POST /app → HTTP 303 after 2s",
+		"guest@example", "Embedded JavaScript", "No shell output was recorded", "+2s", "53ms",
+		"93 B", "Internal Server Error", "&lt;b&gt;error&lt;/b&gt;"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"term-frame", "hidden=true", "Inert fixture", "<form", "<time datetime=\"\""} {
+	for _, unwanted := range []string{"term-frame", "hidden=true", "Inert fixture", "privateExpression", "<form", "<time datetime=\"\"",
+		"duplicate CLI result", "framework envelope", "<b>error</b>"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("unexpected %q", unwanted)
 		}
+	}
+}
+
+func TestHTTPReplyPreview(t *testing.T) {
+	redirect := summarizeHTTPReply(302, "status=302 body_bytes=0\nLocation: https://example.org/ok?private=1#fragment\r\nSet-Cookie: private=1\r\n\nbody=\"private\"")
+	if redirect.Redirect != "/ok" || redirect.Preview != "" || redirect.Size != "0 B" {
+		t.Fatalf("redirect = %+v", redirect)
+	}
+	json := summarizeHTTPReply(200, "status=200 body_bytes=15\nCONTENT-TYPE: application/json; charset=utf-8\r\n\nbody=\"{\\\"status\\\":\\\"ok\\\"}\"")
+	if json.Preview != `{"status":"ok"}` || json.MediaType != "application/json" {
+		t.Fatalf("JSON reply = %+v", json)
+	}
+	long := summarizeHTTPReply(200, "status=200\n\nbody=\""+strings.Repeat("a", 400)+"\"")
+	if len(long.Preview) > 163 || !strings.HasSuffix(long.Preview, "...") {
+		t.Errorf("unbounded reply = %+v", long)
+	}
+	stream := summarizeHTTPReply(200, "status=200 body_bytes=0 streamed=true\nContent-Type: application/octet-stream\n\nbody=\"binary\"")
+	if stream.Size != "streamed" || stream.Preview != "" {
+		t.Errorf("binary stream = %+v", stream)
+	}
+}
+
+func TestShellRowsSplitOnChangedReply(t *testing.T) {
+	var blocks []transcriptBlock
+	for _, target := range []string{"/one", "/one", "/two"} {
+		blocks = append(blocks, requestBlock(&store.Session{AuthMethod: "http/nextjs-action"}, httpEndpoint{Method: "POST", Path: "/"}, time.Time{}, []ingest.Event{
+			{Kind: "http-submission", Output: "expression"},
+			{Kind: "http-response", Output: "status=303\nLocation: " + target},
+		}))
+	}
+	rows := shellRows(blocks)
+	if len(rows) != 2 || len(rows[0].Unresolved) != 2 || len(rows[1].Unresolved) != 1 {
+		t.Fatal("changed redirect should start a separate group")
+	}
+}
+
+func TestShellRowsKeepRequestBoundaries(t *testing.T) {
+	post := func(path string) transcriptBlock {
+		return transcriptBlock{Request: &httpRequestCard{
+			httpEndpoint: httpEndpoint{Method: "POST", Path: path}, UnresolvedCall: "JavaScript",
+		}}
+	}
+	blocks := []transcriptBlock{
+		post("/"), post("/"), {Omitted: 5}, post("/"), post("/other"),
+		{Request: &httpRequestCard{}, Term: &termView{}}, post("/other"),
+	}
+	rows := shellRows(blocks)
+	if len(rows) != 6 || len(rows[0].Unresolved) != 2 || rows[1].Omitted != 5 ||
+		len(rows[2].Unresolved) != 1 || len(rows[3].Unresolved) != 1 ||
+		rows[4].Term == nil || len(rows[5].Unresolved) != 1 {
+		t.Fatalf("incorrect request groups: %+v", rows)
+	}
+	if blocks[0].Request == nil || blocks[0].Unresolved != nil {
+		t.Fatal("browser grouping changed the underlying transcript")
 	}
 }
 

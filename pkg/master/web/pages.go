@@ -217,23 +217,10 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
-	proto := store.SessionProto(sess.AuthMethod)
-	isHTTP := proto == "http" || proto == "https" || proto == "docker"
+	isHTTP := sess.IsHTTP()
 	var shellCommands, shellFailures, serverErrors int
 	if isHTTP || sess.Redis != nil {
-		for _, ev := range sess.Events {
-			switch ev.Kind {
-			case "cmd":
-				shellCommands++
-				if ev.ExitCode != 0 {
-					shellFailures++
-				}
-			case "http-response":
-				if httpResponseStatus(ev.Output) >= 500 {
-					serverErrors++
-				}
-			}
-		}
+		shellCommands, shellFailures, serverErrors = httpSessionEventCounts(sess.Events)
 	}
 	var fallbackErrors int
 	if isHTTP && sess.LLMCalls > 0 {
@@ -299,6 +286,23 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 		FallbackErrors: fallbackErrors,
 		ElapsedMS:      sess.EndTime.Sub(sess.StartTime).Milliseconds(),
 	})
+}
+
+func httpSessionEventCounts(events []ingest.Event) (shellCommands, shellFailures, serverErrors int) {
+	for _, ev := range events {
+		switch ev.Kind {
+		case "cmd":
+			shellCommands++
+			if ev.ExitCode != 0 {
+				shellFailures++
+			}
+		case "http-response":
+			if status := httpResponseStatus(ev.Output); status >= 500 && status < 600 {
+				serverErrors++
+			}
+		}
+	}
+	return shellCommands, shellFailures, serverErrors
 }
 
 func (s *Server) handleSessionText(w http.ResponseWriter, r *http.Request, id string) {
@@ -459,6 +463,11 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 			break
 		}
 	}
+	activity := fmt.Sprintf("%d cmd(s), %d error(s)", sess.CommandCount, sess.ErrorCount)
+	if sess.IsHTTP() {
+		commands, _, serverErrors := httpSessionEventCounts(sess.Events)
+		activity = fmt.Sprintf("%d request(s), %d shell cmd(s), %d HTTP 5xx", sess.LoginCount, commands, serverErrors)
+	}
 	pal := osTermMetaFor(sess.Env, sess.OS).card
 	svg := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420">
   <rect width="900" height="420" fill="%s"/>
@@ -469,7 +478,7 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
   <line x1="42" y1="158" x2="858" y2="158" stroke="%s" stroke-width="1"/>
   <text x="42" y="192" fill="%s" font-family="monospace" font-size="16">SUSPECT : %s  (%s:%s)</text>
   <text x="42" y="222" fill="%s" font-family="monospace" font-size="16">VICTIM  : %s  [%s / %s]</text>
-  <text x="42" y="252" fill="%s" font-family="monospace" font-size="16">DAMAGE  : %d cmd(s), %d error(s), score %d</text>
+  <text x="42" y="252" fill="%s" font-family="monospace" font-size="16">DAMAGE  : %s, score %d</text>
   <rect x="42" y="276" width="816" height="54" rx="4" fill="%s" stroke="%s"/>
   <text x="58" y="309" fill="%s" font-family="monospace" font-size="16">%s%s</text>
   <text x="42" y="368" fill="%s" font-family="monospace" font-size="15">%s</text>
@@ -486,7 +495,7 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 		pal.muted, html.EscapeString(sess.Hostname),
 		html.EscapeString(sess.OS),
 		html.EscapeString(sess.Arch),
-		pal.muted, sess.CommandCount, sess.ErrorCount, sess.ComedyScore,
+		pal.muted, activity, sess.ComedyScore,
 		pal.cmdBG, pal.border,
 		pal.cmd, html.EscapeString(firstPrompt), html.EscapeString(firstCmd),
 		pal.roast, html.EscapeString(sanitizeOneLine(sess.PersonalityRoast, 92)),
@@ -1449,15 +1458,14 @@ func formatRawDump(sess *store.Session) string {
 	if redis := sess.Redis; redis != nil {
 		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s | %d connections | %d Redis command attempts | %d replies sent | %d error replies\n",
 			sess.StartTime.Format("2006-01-02 15:04:05"), dur, sess.LoginCount, redis.Commands, redis.RepliesSent, redis.ErrorReplies)
+	} else if sess.IsHTTP() {
+		commands, shellFailures, serverErrors := httpSessionEventCounts(sess.Events)
+		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s | %d requests | %d shell cmds | %d nonzero shell exits | %d HTTP 5xx | %d LLM\n",
+			sess.StartTime.Format("2006-01-02 15:04:05"), dur, sess.LoginCount, commands, shellFailures, serverErrors, sess.LLMCalls)
 	} else {
 		loginsPart := ""
 		if sess.LoginCount > 1 {
-			unit := "logins"
-			switch store.SessionProto(sess.AuthMethod) {
-			case "http", "https", "docker":
-				unit = "requests"
-			}
-			loginsPart = fmt.Sprintf(" | %d %s", sess.LoginCount, unit)
+			loginsPart = fmt.Sprintf(" | %d logins", sess.LoginCount)
 		}
 		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s%s | %d cmds | %d errs | %d LLM\n",
 			sess.StartTime.Format("2006-01-02 15:04:05"), dur, loginsPart, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)

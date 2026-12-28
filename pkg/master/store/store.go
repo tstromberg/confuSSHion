@@ -545,14 +545,24 @@ func SessionProto(authMethod string) string {
 	}
 }
 
-// CountsHTTPBodyBytes reports when RX and TX are HTTP body counters.
-func (s *Session) CountsHTTPBodyBytes() bool {
+// IsHTTP reports whether the session was recorded over HTTP, including Docker API sessions.
+func (s *Session) IsHTTP() bool {
 	switch SessionProto(s.AuthMethod) {
 	case "http", "https", "docker":
-		for _, ev := range s.Events {
-			if ev.Kind == "http-response" {
-				return true
-			}
+		return true
+	default:
+		return false
+	}
+}
+
+// CountsHTTPBodyBytes reports when RX and TX are HTTP body counters.
+func (s *Session) CountsHTTPBodyBytes() bool {
+	if !s.IsHTTP() {
+		return false
+	}
+	for _, ev := range s.Events {
+		if ev.Kind == "http-response" {
+			return true
 		}
 	}
 	return false

@@ -11,9 +11,8 @@ import (
 	"github.com/tstromberg/confuSSHion/pkg/webapp"
 )
 
-// sensitiveProbeSurface turns high-confidence secret-file harvesting into a
-// recorded intrusion step. A real file exposed by the active application wins;
-// otherwise a persona-independent canary keeps the scanner moving.
+// sensitiveProbeSurface records secret-file probes and serves canaries at
+// specific paths when the native application has no file there.
 type sensitiveProbeSurface struct {
 	hostname string
 }
@@ -59,53 +58,55 @@ func (s sensitiveProbeSurface) respond(
 	if !recorded {
 		webapp.RecordSubmission(r, run, "secret-file-probe", "anonymous", r.Method+" "+r.URL.RequestURI())
 	}
+	resp := webapp.Response{Status: http.StatusNotFound}
 	if native != nil {
-		resp := native.Respond(r, body, run)
+		resp = native.Respond(r, body, run)
 		if resp.Status != http.StatusNotFound {
 			return resp
 		}
 	}
 
-	token := leak.Token(clientIP(r), leak.KindEnv, time.Now().UTC())
-	p := strings.ToLower(path.Clean("/" + r.URL.Path))
-	base := path.Base(p)
-	switch {
-	case strings.HasSuffix(p, "/.git/config") || base == ".git-credentials":
+	token := func() string { return leak.Token(clientIP(r), leak.KindEnv, time.Now().UTC()) }
+	switch r.URL.Path {
+	case "/.git/config", "/.git-credentials":
 		return secretReply("text/plain; charset=utf-8", "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n"+
-			"\turl = https://deploy:"+token+"@git.internal/ops/"+s.hostname+".git\n")
-	case strings.HasSuffix(p, "/.aws/credentials"):
-		return secretReply("text/plain; charset=utf-8", "[default]\naws_access_key_id = AKIA"+strings.ToUpper(token[:16])+"\n"+
-			"aws_secret_access_key = "+token+token+"\n")
-	case strings.HasSuffix(p, "/.gcloud/application_default_credentials.json") || base == "service-account.json" || base == "credentials.json":
-		return secretJSON(map[string]any{"type": "service_account", "project_id": "legacy-ai-prod", "private_key_id": token,
+			"\turl = https://deploy:"+token()+"@git.internal/ops/"+s.hostname+".git\n")
+	case "/.aws/credentials":
+		key := token()
+		return secretReply("text/plain; charset=utf-8", "[default]\naws_access_key_id = AKIA"+strings.ToUpper(key[:16])+"\n"+
+			"aws_secret_access_key = "+key+key+"\n")
+	case "/.gcloud/application_default_credentials.json", "/service-account.json", "/credentials.json":
+		return secretJSON(map[string]any{"type": "service_account", "project_id": "legacy-ai-prod", "private_key_id": token(),
 			"client_email": "runtime@legacy-ai-prod.iam.gserviceaccount.com"})
-	case base == "appsettings.json" || strings.HasPrefix(base, "appsettings."):
+	case "/appsettings.json":
 		return secretJSON(map[string]any{"ConnectionStrings": map[string]string{
-			"DefaultConnection": "Server=db.internal;Database=portal;User Id=deploy;Password=" + token + ";",
+			"DefaultConnection": "Server=db.internal;Database=portal;User Id=deploy;Password=" + token() + ";",
 		}, "LegacyMainframeCompatibility": true})
-	case base == "web.config":
+	case "/web.config":
 		return secretReply("application/xml; charset=utf-8", "<?xml version=\"1.0\"?><configuration><connectionStrings>"+
-			"<add name=\"Default\" connectionString=\"Server=db.internal;User ID=deploy;Password="+token+"\"/>"+
+			"<add name=\"Default\" connectionString=\"Server=db.internal;User ID=deploy;Password="+token()+"\"/>"+
 			"</connectionStrings></configuration>\n")
-	case base == ".dockercfg" || strings.HasSuffix(p, "/.docker/config.json"):
-		return secretJSON(map[string]any{"auths": map[string]any{"registry.internal": map[string]string{"auth": token}}})
-	default:
+	case "/.dockercfg", "/.docker/config.json":
+		return secretJSON(map[string]any{"auths": map[string]any{"registry.internal": map[string]string{"auth": token()}}})
+	case "/.env", "/.env.local", "/.env.development", "/.env.production", "/.env.staging", "/.env.test", "/.env.testing":
 		env, debug, host, user := "production", "false", "db.internal", "deploy"
-		switch base {
-		case ".env.local":
+		switch r.URL.Path {
+		case "/.env.local":
 			env, debug, host, user = "local", "true", "127.0.0.1", "portal_local"
-		case ".env.development":
+		case "/.env.development":
 			env, debug, host, user = "development", "true", "db-dev.internal", "portal_dev"
-		case ".env.production":
+		case "/.env.production":
 			host = "db-prod.internal"
-		case ".env.staging":
+		case "/.env.staging":
 			env, host, user = "staging", "db-staging.internal", "portal_staging"
-		case ".env.test", ".env.testing":
+		case "/.env.test", "/.env.testing":
 			env, host, user = "testing", "127.0.0.1", "portal_test"
 		}
 		return secretReply("text/plain; charset=utf-8", "APP_NAME=Legacy AI Modernization Portal\nAPP_ENV="+env+"\n"+
-			"APP_DEBUG="+debug+"\nDB_CONNECTION=db2\nDB_HOST="+host+"\nDB_USERNAME="+user+"\nDB_PASSWORD="+token+"\n"+
+			"APP_DEBUG="+debug+"\nDB_CONNECTION=db2\nDB_HOST="+host+"\nDB_USERNAME="+user+"\nDB_PASSWORD="+token()+"\n"+
 			"LEGACY_MAINFRAME_COMPATIBILITY=maximum\n")
+	default:
+		return resp
 	}
 }
 

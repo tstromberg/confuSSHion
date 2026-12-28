@@ -808,6 +808,62 @@ func TestHTTPAuditLabelsBodyByteCounts(t *testing.T) {
 	}
 }
 
+func TestHTTPReadSessionCountsRequestsSeparately(t *testing.T) {
+	st, err := store.Open(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	var id string
+	now := time.Now().UTC()
+	for i, sid := range []string{"read-first", "read-second"} {
+		at := now.Add(time.Duration(i) * time.Second)
+		gotID, _, err := st.IngestSession(t.Context(), &ingest.SessionBundle{
+			Sensor: "test-http", SID: sid, AuthMethod: "http/request-evidence", RemoteIP: "192.0.2.20",
+			StartTime: at, EndTime: at,
+			Events: []ingest.Event{
+				{TS: at, Kind: "http", Input: "GET /reports"},
+				{TS: at, Kind: "http-response", Output: "status=200 body_bytes=32"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			id = gotID
+		} else if gotID != id {
+			t.Fatalf("second request stored in %q, want merged session %q", gotID, id)
+		}
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.Handler()
+	base := "/s/" + id
+	for _, target := range []string{base + ".json", "/api/v1/audit/sessions/" + id} {
+		audit := fetchJSON[store.SessionAuditReport](t, handler, target, nil)
+		if got := audit.Session.RequestCount; got == nil || *got != 2 {
+			t.Errorf("GET %s did not report two requests", target)
+		}
+		if got := audit.Session; got.CommandCount != 0 || got.CommandEventCount != 0 {
+			t.Errorf("GET %s reported %d commands and %d command events, want zero", target, got.CommandCount, got.CommandEventCount)
+		}
+	}
+	for _, tc := range []struct{ target, want string }{
+		{base, "2 requests · 0 shell cmds"},
+		{base + ".txt", "2 requests | 0 shell cmds"},
+		{base + "/card.svg", "2 request(s), 0 shell cmd(s)"},
+		{"/sessions", `<td class="num">2 requests</td>`},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.target, http.NoBody))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("GET %s returned %d, want 200 and %q", tc.target, rec.Code, tc.want)
+		}
+	}
+}
+
 func TestHTTPTranscriptLabelsRequests(t *testing.T) {
 	sess := &store.Session{
 		AuthMethod: "http/request-evidence",

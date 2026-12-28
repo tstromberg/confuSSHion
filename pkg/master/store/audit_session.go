@@ -32,6 +32,7 @@ type SessionAuditMeta struct {
 	TXBytes        int64     `json:"tx_bytes"`
 	ByteCountBasis string    `json:"byte_count_basis,omitempty"`
 	LoginCount     int       `json:"login_count"`
+	RequestCount   *int      `json:"request_count,omitempty"` // HTTP only. LoginCount retains the legacy value.
 	CommandCount   int       `json:"command_count"`
 	// CommandEventCount excludes request and login inputs counted by the fingerprint.
 	CommandEventCount int `json:"command_event_count"`
@@ -183,6 +184,10 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 	}
 	if sess.Redis != nil {
 		report.Session.ServerVersion, report.Session.ClientVersion = report.Session.ClientVersion, ""
+	}
+	if sess.IsHTTP() {
+		report.Session.RequestCount = &sess.LoginCount
+		report.Session.CommandCount = commandEventCount
 	}
 	if sess.CountsHTTPBodyBytes() {
 		report.Session.ByteCountBasis = "http_body"

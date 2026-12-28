@@ -89,6 +89,10 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
 	reg(unixcmd.BSDOd, "/usr/bin/od")
+	reg(unixcmd.FreeBSDDaemon, "/usr/sbin/daemon")
+	reg(unixcmd.FreeBSDProcstat(e.procList), "/usr/bin/procstat")
+	reg(unixcmd.FreeBSDTruss, "/usr/bin/truss")
+	reg(unixcmd.FreeBSDKtrace, "/usr/bin/ktrace")
 	if e.Config.ReferenceHost != "" {
 		fallback := solaris11.PortableCommands()["file"]
 		reg(func(ctx context.Context, p *shell.Proc) int {
@@ -880,10 +884,14 @@ func (e *Env) procList(p *shell.Proc) []unixcmd.Proc {
 	ds := webapp.SelectDaemons(e.webDaemons(), p.Sh.FS)
 	for i := range ds {
 		d := &ds[i]
-		rows = append(rows, unixcmd.Proc{
+		row := unixcmd.Proc{
 			Start: d.Started, User: d.User, TTY: "-", Stat: psState(d), Cmd: d.Comm, Args: d.Args,
 			CPU: d.CPU, PID: d.PID, PPID: d.PPID, VSZKB: d.VSZKB, RSSKB: d.RSSKB,
-		})
+		}
+		if e.next != nil && d.PID == e.next.PID {
+			row.Exe, row.CWD = e.next.Node, e.next.Dir
+		}
+		rows = append(rows, row)
 	}
 	for _, vp := range shell.ListProcs(p.Sh.FS) {
 		rows = append(rows, unixcmd.Proc{

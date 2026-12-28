@@ -69,29 +69,64 @@
 <div class="transcript">
   <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
   {{$browser := webShell $s .Transcript}}
+  {{$rows := .Transcript}}
   {{with $browser}}
+  {{$rows = .Rows}}
   <section class="navigator" aria-label="Recorded web shell in Netscape Navigator 4.0">
     {{template "navigator" .}}
     <div class="nav-document">
-      <h2>{{if .Name}}{{.Name}}{{else}}Web shell{{end}}{{if .CVE}} <small>Suspected {{.CVE}}</small>{{end}}</h2>
+      <header class="shell-head">
+        <h2>{{if .Name}}{{.Name}}{{else}}Web shell{{end}}{{if .CVE}} <small>Suspected {{.CVE}}</small>{{end}}</h2>
+        <div class="shell-host">{{if $s.User}}{{cleanLine $s.User}}{{if $s.Hostname}}@{{end}}{{end}}{{cleanLine $s.Hostname}}{{if $s.OS}} <small>{{cleanLine $s.OS}}</small>{{end}}</div>
+      </header>
   {{end}}
-  {{range .Transcript}}
-    {{if .Request}}
+  {{range $rows}}
+    {{if .Unresolved}}
+    <article class="http-exchange http-unresolved">
+      {{$first := index .Unresolved 0}}
+      {{with $first.Gap}}<span class="http-gap" title="Time between request starts">+{{.}}</span>{{end}}
+      <details>
+        <summary class="http-pair">
+          <span class="http-question">{{if eq (len .Unresolved) 1}}<span class="http-time">{{$first.Latency}}</span>{{end}}{{$first.Method}} <code>{{$first.Path}}</code> · {{$first.UnresolvedCall}}{{if gt (len .Unresolved) 1}} × {{len .Unresolved}}{{end}}</span>
+          {{template "http-reply" $first}}
+        </summary>
+        <div class="http-info">
+          {{if or (ne $first.CVE $browser.CVE) (ne $first.Name $browser.Name)}}{{if $first.CVE}}Suspected {{$first.CVE}} {{end}}{{$first.Name}}{{end}}
+          {{with $first.Reply.MediaType}}<div>Content-Type: {{.}}</div>{{end}}
+          {{template "unresolved-note" $first}}
+          {{range $i, $req := .Unresolved}}
+          <div class="shell-record">
+            <span>{{localTime .Time "time"}}</span>
+            <span class="shell-delay" title="Time between request starts">{{if and $i .Gap}}+{{.Gap}}{{end}}</span>
+            <span class="{{if ge .Status 400}}err{{end}}">{{if .Status}}HTTP {{.Status}}{{end}}</span>
+            <span title="Time until response was recorded">{{.Latency}}</span>
+            <div>{{range .Actions}}<div>{{.Label}} · {{.Detail}}{{with .Code}} <code>{{.}}</code>{{end}}</div>{{end}}</div>
+          </div>
+          {{end}}
+        </div>
+      </details>
+    </article>
+    {{else if .Request}}
     <article class="http-exchange{{if .Term}} has-shell{{end}}">
       {{with .Request.Gap}}<span class="http-gap" title="Time between request starts">+{{.}}</span>{{end}}
       <details class="http-request"{{if and (not $browser) (eq (len $.Transcript) 1)}} open{{end}}>
         {{$shell := .Term}}
         {{with .Request}}
-        <summary title="{{.Method}} {{.Path}}{{if .Status}} → HTTP {{.Status}}{{end}}{{if .Latency}} after {{.Latency}}{{end}}">
-          {{if not $shell}}<span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{range .Actions}} · {{.Label}}{{end}}{{end}}
-          {{if and (not $shell) .Status}}<span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span>{{end}}
-          {{if .Latency}}<span class="http-time"><span class="sr-only">Response after </span>{{.Latency}}</span>{{else if and $shell (not .Status)}}Request{{end}}
-          {{if and $shell .Status (or (ge .Status 400) (not .Latency))}}<span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span>{{end}}
+        <summary{{if not $shell}} class="http-pair"{{end}} title="{{.Method}} {{.Path}}{{if .Status}} → HTTP {{.Status}}{{end}}{{if .Latency}} after {{.Latency}}{{end}}">
+          {{if $shell}}
+          {{if .Latency}}<span class="http-time"><span class="sr-only">Response after </span>{{.Latency}}</span>{{else if not .Status}}Request{{end}}
+          {{if and .Status (or (ge .Status 400) (not .Latency))}}<span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span>{{end}}
+          {{else}}
+          <span class="http-question"><span class="http-time">{{.Latency}}</span><span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{if .UnresolvedCall}} · {{.UnresolvedCall}}{{else}}{{range .Actions}} · {{.Label}}{{end}}{{end}}</span>
+          {{template "http-reply" .}}
+          {{end}}
         </summary>
         <div class="http-info">
           {{if $shell}}<span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{if .Status}} → HTTP {{.Status}}{{end}} · {{end}}
           {{localTime .Time "datetime-tz"}}
           {{if .CVE}} · Suspected {{.CVE}}{{end}} {{.Name}}
+          {{with .Reply.MediaType}}<div>Content-Type: {{.}}</div>{{end}}
+          {{if .UnresolvedCall}}{{template "unresolved-note" .}}{{end}}
           {{range .Actions}}
           <div><b>{{.Label}}</b> {{.Detail}}{{if .Code}} <code>{{.Code}}</code>{{end}}</div>
           {{end}}
@@ -181,7 +216,7 @@
       <a class="card" href="/s/{{.ID}}">
         <div class="card-win">{{template "term" .Term}}</div>
         <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
-        <div class="card-line">{{.Hostname}} · {{.CommandCount}} cmds</div>
+        <div class="card-line">{{.Hostname}} · {{template "activity-count" .}}</div>
       </a>
       {{end}}
     </div>
@@ -244,6 +279,20 @@
   {{end}}
 </details>
 {{end}}
+
+{{define "http-reply"}}
+  <span class="http-answer">
+    {{- if .Status -}}
+      <span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span> {{.Reply.Reason}}
+      {{- if .Reply.Redirect}} → <code>{{.Reply.Redirect}}</code>
+      {{- else if .Reply.Preview}} · {{.Reply.Preview}}
+      {{- else if and .Reply.MediaType (ne .Reply.MediaType "text/x-component")}} · {{.Reply.MediaType}}{{end}}
+      {{- with .Reply.Size}} <span class="http-size">{{.}}</span>{{end}}
+    {{- else}}No response recorded{{end -}}
+  </span>
+{{end}}
+
+{{define "unresolved-note"}}<p>{{if eq .UnresolvedCall "spawnSync"}}The JavaScript requested a new process through Node.js <code>spawnSync</code>. {{end}}The recorder could not extract a command from the JavaScript expression. No shell output was recorded.</p>{{end}}
 
 {{/* The Navigator frame is decorative. Captured addresses and commands are inert. */}}
 {{define "navigator"}}

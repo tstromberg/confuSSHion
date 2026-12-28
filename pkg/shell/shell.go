@@ -78,6 +78,14 @@ type Proc struct {
 	Path   string   // the program file, with symbolic links resolved
 	Args   []string // Args[0] is the name the program was invoked by
 	PID    int
+	// NativeFallback is set by a native command when it reaches a modeling limit.
+	NativeFallback *NativeFallback
+}
+
+// NativeFallback carries optional source that the native command already
+// obtained through its normal input path.
+type NativeFallback struct {
+	Source string
 }
 
 // Abs returns name relative to the working directory.
@@ -168,9 +176,20 @@ func (p *Proc) Netcat(ctx context.Context) (int, bool) {
 	return p.Sh.Netcat(ctx, p)
 }
 
-// Delegate runs the program with the shell's Unknown command.
+// Delegate hands an explicitly unsupported native invocation to Unknown.
 func (p *Proc) Delegate(ctx context.Context) int {
-	return p.Sh.Unknown(ctx, p)
+	return p.DelegateSource(ctx, "")
+}
+
+// DelegateSource also supplies source already read by the native command,
+// such as a script from the virtual filesystem.
+func (p *Proc) DelegateSource(ctx context.Context, source string) int {
+	if p.Sh == nil {
+		return 126
+	}
+	request := *p
+	request.NativeFallback = &NativeFallback{Source: source}
+	return p.Sh.delegateUnknown(ctx, &request)
 }
 
 // printf writes to w. A write that fails, to a terminal or a pipe, is not
@@ -208,20 +227,23 @@ type savedVar struct {
 
 // Shell is one shell process and the state it gives the programs it runs.
 type Shell struct {
-	FS            *vfs.FS
-	Stdin         io.Reader
-	Stdout        io.Writer
-	Stderr        io.Writer
-	TTY           TTY       // nil unless the shell is interactive
-	Login         time.Time // when the session began, as utmp records the login
-	ttyOut        io.Writer // unwrapped terminal stdout saved by RunInteractive
-	ttyErr        io.Writer // unwrapped terminal stderr saved by RunInteractive
-	capOut        io.Writer // per-command transcript capture buffer saved by RunInteractive
-	rawMux        *rawMux   // single-reader raw/cooked TTY multiplexer for interactive sessions
-	win           *winSize  // thread-safe terminal dimensions shared across subshells
-	Cmds          map[string]Command
-	Unknown       Command // runs programs with no native implementation
-	ExecDelay     func(ctx context.Context, resolvedPath string)
+	FS        *vfs.FS
+	Stdin     io.Reader
+	Stdout    io.Writer
+	Stderr    io.Writer
+	TTY       TTY       // nil unless the shell is interactive
+	Login     time.Time // when the session began, as utmp records the login
+	ttyOut    io.Writer // unwrapped terminal stdout saved by RunInteractive
+	ttyErr    io.Writer // unwrapped terminal stderr saved by RunInteractive
+	capOut    io.Writer // per-command transcript capture buffer saved by RunInteractive
+	rawMux    *rawMux   // single-reader raw/cooked TTY multiplexer for interactive sessions
+	win       *winSize  // thread-safe terminal dimensions shared across subshells
+	Cmds      map[string]Command
+	Unknown   Command // runs programs with no native implementation
+	ExecDelay func(ctx context.Context, resolvedPath string)
+	// ObserveExec receives virtual program executions after they return. It
+	// also sees programs started in child shells that inherit the callback.
+	ObserveExec   func(proc *Proc, started time.Time, status int)
 	OnUnsupported func(kind, detail string)
 	// Netcat, if set, simulates an nc command line, reporting false for
 	// one it leaves to the program's own handler.
@@ -1565,7 +1587,13 @@ func (s *Shell) runProc(ctx context.Context, proc *Proc, origPath string, fn Com
 		}
 		defer func() { s.FS.ProcSelf = prev }()
 	}
-	return fn(ctx, proc)
+	if s.ObserveExec == nil {
+		return fn(ctx, proc)
+	}
+	started := time.Now()
+	status := fn(ctx, proc)
+	s.ObserveExec(proc, started, status)
+	return status
 }
 
 func procEnviron(env map[string]string) string {

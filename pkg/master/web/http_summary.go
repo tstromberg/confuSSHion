@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"path"
 	"strconv"
@@ -21,11 +22,13 @@ type httpEndpoint struct {
 type httpRequestCard struct {
 	httpEndpoint
 
-	Time    time.Time
-	Gap     string // elapsed between request starts, only shown above 1s
-	Latency string // elapsed until the response was recorded
-	Status  int
-	Actions []httpAction
+	Time           time.Time
+	Gap            string // elapsed between request starts, only shown above 1s
+	Latency        string // elapsed until the response was recorded
+	Status         int
+	Reply          httpReply
+	Actions        []httpAction
+	UnresolvedCall string // observed JavaScript call without a recorded shell command
 }
 
 func requestGap(previous, current time.Time) string {
@@ -48,13 +51,38 @@ type httpAction struct {
 }
 
 type transcriptBlock struct {
-	Request *httpRequestCard
-	Term    *termView
-	Omitted int // events left out at this point
+	Request    *httpRequestCard
+	Term       *termView
+	Omitted    int                // events left out at this point
+	Unresolved []*httpRequestCard // consecutive unresolved requests in the browser view
 }
 
 type webShellView struct {
 	Location, Name, CVE string
+	Rows                []transcriptBlock
+}
+
+// Keep gaps, errors and individual captures available in chronological order.
+// A command, a different endpoint or an omission always starts a new run.
+func shellRows(blocks []transcriptBlock) []transcriptBlock {
+	var rows []transcriptBlock
+	for _, block := range blocks {
+		req := block.Request
+		if req == nil || req.UnresolvedCall == "" || block.Term != nil {
+			rows = append(rows, block)
+			continue
+		}
+		if len(rows) > 0 {
+			last := &rows[len(rows)-1]
+			if group := last.Unresolved; len(group) > 0 && group[0].httpEndpoint == req.httpEndpoint &&
+				group[0].UnresolvedCall == req.UnresolvedCall && group[0].Status == req.Status && group[0].Reply == req.Reply {
+				last.Unresolved = append(group, req)
+				continue
+			}
+		}
+		rows = append(rows, transcriptBlock{Unresolved: []*httpRequestCard{req}})
+	}
+	return rows
 }
 
 // Use the first identified shell request for the window, skipping probes
@@ -77,7 +105,7 @@ func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
 	if first == nil {
 		return nil
 	}
-	view := &webShellView{Name: first.Name, CVE: first.CVE, Location: "about:blank"}
+	view := &webShellView{Name: first.Name, CVE: first.CVE, Location: "about:blank", Rows: shellRows(blocks)}
 	host := sanitizePublicHost(sess.Hostname)
 	if host == "" {
 		return view
@@ -321,15 +349,29 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 			card.Latency = responseTime(ts, ev.TS)
 			if status := httpResponseStatus(ev.Output); status != 0 {
 				card.Status = status
+				if !hasCmd {
+					card.Reply = summarizeHTTPReply(status, ev.Output)
+				}
 			}
 		case "http-upload":
-			card.Actions = append(card.Actions, summarizeHTTPUpload(ev.Output))
+			upload := summarizeHTTPUpload(ev.Output)
+			// The recorder assigns this name to the script extracted from the action.
+			if handler == "nextjs-action" && upload.Code == "nextjs-action.js" {
+				upload.Label = "Embedded JavaScript"
+			}
+			card.Actions = append(card.Actions, upload)
 		case "http-submission":
 			switch {
 			case handler == "nextjs-action" && strings.HasPrefix(ev.Output, "HTTP handler installation attempt observed."):
 				card.NextStage = true
 			case handler == "nextjs-action" || handler == "nextjs-backdoor":
-				card.Actions = append(card.Actions, httpAction{Label: "Command expression", Detail: "Dynamic expression; not resolved."})
+				if hasCmd {
+					card.Actions = append(card.Actions, httpAction{Label: "Command expression", Detail: "The recorder could not extract this command from the JavaScript."})
+				} else if strings.HasPrefix(strings.TrimSpace(ev.Output), "spawnSync(") {
+					card.UnresolvedCall = "spawnSync"
+				} else {
+					card.UnresolvedCall = "JavaScript"
+				}
 			case handler == "docker-create" || handler == "docker-exec-create":
 				card.Actions = append(card.Actions, httpAction{Label: "Staged command", Detail: "Not executed.", Code: sanitizeTerminal(ev.Output)})
 			case handler == "kestra-flow":
@@ -354,8 +396,66 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 	return block
 }
 
+// httpReply is the visible answer for requests without shell output. Keep it
+// comparable so only matching answers share a row. Timings stay per request.
+type httpReply struct {
+	Reason, Redirect, MediaType, Size, Preview string
+}
+
+// Read the recorder's responseAudit format. Headers can contain cookies and
+// redirect URLs can contain credentials, so only show selected fields.
+func summarizeHTTPReply(status int, output string) httpReply {
+	reply := httpReply{Reason: http.StatusText(status)}
+	meta, rest, _ := strings.Cut(output, "\n")
+	var size int64
+	for field := range strings.FieldsSeq(meta) {
+		if raw, ok := strings.CutPrefix(field, "body_bytes="); ok {
+			if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+				size = n
+				reply.Size = fmt.Sprintf("%d B", n)
+			}
+		}
+	}
+	var body string
+	for line := range strings.SplitSeq(rest, "\n") {
+		if quoted, ok := strings.CutPrefix(line, "body="); ok {
+			body, _ = strconv.Unquote(strings.TrimSpace(quoted))
+			break
+		}
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch strings.ToLower(key) {
+		case "content-type":
+			media, _, _ := strings.Cut(value, ";")
+			reply.MediaType = strings.ToLower(sanitizeOneLine(media, 64))
+		case "location", "x-action-redirect":
+			if strings.EqualFold(key, "x-action-redirect") {
+				value = strings.TrimSuffix(strings.TrimSuffix(value, ";push"), ";replace")
+			}
+			if u, err := url.Parse(value); err == nil {
+				reply.Redirect = sanitizeOneLine(u.EscapedPath(), 120)
+			}
+		}
+	}
+	if strings.Contains(meta, "streamed=true") {
+		reply.Size = "streamed"
+	}
+	// A React flight envelope repeats the redirect and includes a build ID.
+	// Keep ordinary text and JSON readable without rendering returned markup.
+	if reply.Redirect == "" && (status < 300 || status >= 400) && reply.MediaType != "text/x-component" &&
+		(reply.MediaType == "" || strings.HasPrefix(reply.MediaType, "text/") ||
+			reply.MediaType == "application/json" || strings.HasSuffix(reply.MediaType, "+json")) {
+		reply.Preview = store.CompactLiveResponse(body, 160, size)
+	}
+	return reply
+}
+
 func httpResponseStatus(output string) int {
-	field, _, _ := strings.Cut(output, " ")
+	meta, _, _ := strings.Cut(output, "\n")
+	field, _, _ := strings.Cut(strings.TrimSpace(meta), " ")
 	value, ok := strings.CutPrefix(field, "status=")
 	if !ok {
 		return 0

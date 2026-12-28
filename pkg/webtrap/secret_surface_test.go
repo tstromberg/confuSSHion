@@ -38,6 +38,50 @@ func TestSensitiveProbePreservesNativeLeakAndBaitsMissingFile(t *testing.T) {
 	}
 }
 
+func TestSensitiveProbePreservesMissingResponseOutsideCanaryPaths(t *testing.T) {
+	surface := sensitiveProbeSurface{hostname: "odd-box"}
+	native := secretTestApp{resp: webapp.Response{
+		Status: http.StatusNotFound,
+		Header: http.Header{"Content-Type": {"text/html"}},
+		Body:   []byte("<h1>File not found</h1>"),
+	}}
+	for _, tt := range []struct{ method, target string }{
+		{http.MethodGet, "/portal/.env?format=text"},
+		{http.MethodHead, "/portal/.env"},
+		{http.MethodGet, "/.env.backup"},
+		{http.MethodGet, "/.env/"},
+		{http.MethodGet, "/.ENV"},
+		{http.MethodGet, "/legacy/.git/config"},
+		{http.MethodGet, "/legacy/credentials.json"},
+		{http.MethodGet, "/appsettings.Unknown.json"},
+	} {
+		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.target, http.NoBody)
+			if !surface.handles(req) {
+				t.Fatal("request was not recognized for recording")
+			}
+			var submissions int
+			req = webapp.WithSubmissionRecorder(req, func(method, user, evidence string) {
+				submissions++
+				if method != "secret-file-probe" || user != "anonymous" || evidence != tt.method+" "+tt.target {
+					t.Errorf("submission = (%q, %q, %q)", method, user, evidence)
+				}
+			})
+			resp := surface.respond(req, nil, nil, native)
+			if resp.Status != native.resp.Status || resp.Header.Get("Content-Type") != native.resp.Header.Get("Content-Type") ||
+				string(resp.Body) != string(native.resp.Body) {
+				t.Errorf("native 404 changed, got status %d and content type %q", resp.Status, resp.Header.Get("Content-Type"))
+			}
+			if submissions != 1 {
+				t.Errorf("recorded %d submissions, want 1", submissions)
+			}
+			if resp := surface.respond(req, nil, nil, nil); resp.Status != http.StatusNotFound {
+				t.Errorf("response without a native app = %d, want 404", resp.Status)
+			}
+		})
+	}
+}
+
 func TestDotenvFallbackReflectsRequestedEnvironment(t *testing.T) {
 	surface := sensitiveProbeSurface{hostname: "odd-box"}
 	for _, tt := range []struct {

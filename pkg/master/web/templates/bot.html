@@ -40,7 +40,7 @@
         <div class="card-win"><div class="card-term">{{template "term" .Term}}
         {{- with .Dropped}}<span class="drop-badge {{if eq . 1}}drop-1{{else if eq . 2}}drop-2{{else}}drop-many{{end}}" title="{{.}} {{if eq . 1}}file{{else}}files{{end}} dropped">{{.}}</span>{{end}}</div></div>
         <div class="card-name"><b>{{.OS}}</b>{{age .StartTime}}</div>
-        <div class="card-line">{{.Hostname}} · {{.CommandCount}} {{if eq .CommandCount 1}}cmd{{else}}cmds{{end}}{{if gt .ErrorCount 0}} · <span class="err">{{.ErrorCount}} {{if eq .ErrorCount 1}}error{{else}}errors{{end}}</span>{{end}}</div>
+        <div class="card-line">{{.Hostname}} · {{template "activity-count" .}}{{if and (not .IsHTTP) (gt .ErrorCount 0)}} · <span class="err">{{.ErrorCount}} {{if eq .ErrorCount 1}}error{{else}}errors{{end}}</span>{{end}}</div>
       </a>
       {{end}}
     </div>
@@ -96,7 +96,7 @@
           <th>host</th>
           <th>from</th>
           <th>login</th>
-          <th class="num">cmds</th>
+          <th class="num">activity</th>
         </tr>
       </thead>
       <tbody>
@@ -107,7 +107,7 @@
           <td class="col-host"><a href="{{hostURL .Sensor .Hostname .Env}}"><b>{{.Hostname}}</b></a> <span class="muted">{{.OS}}</span></td>
           <td class="col-ip"><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
           <td class="col-login"><span class="muted">{{$p}}</span>{{if or .Password (and .User (ne $p "http") (ne $p "https") (ne $p "docker"))}} <code>{{cleanLine .User}}{{if .Password}}:{{cleanLine .Password}}{{end}}</code>{{end}}</td>
-          <td class="num">{{.CommandCount}}{{if gt .ErrorCount 0}} <span class="err">/{{.ErrorCount}}</span>{{end}}{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
+          <td class="num">{{template "activity-count" .}}{{if and (not .IsHTTP) (gt .ErrorCount 0)}} <span class="err">/{{.ErrorCount}}</span>{{end}}{{if gt .Repeats 1}} <span class="muted">×{{.Repeats}}</span>{{end}}</td>
         </tr>
         {{end}}
       </tbody>

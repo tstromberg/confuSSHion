@@ -38,6 +38,7 @@ type NodeRuntime struct {
 	Stderr    io.Writer
 	CWD       string
 	FileMode  fs.FileMode
+	fallback  func(source string) int
 }
 
 // Printf writes to the runtime's stdout, if any.
@@ -59,6 +60,7 @@ func (a *App) nodeEval(p *NodeRuntime, src string, printResult bool) int {
 		p.Errorf("RangeError: script exceeds evaluation limit")
 		return 1
 	}
+	source := src
 	src = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(src), ";"))
 	if src == "" {
 		if printResult {
@@ -106,6 +108,9 @@ func (a *App) nodeEval(p *NodeRuntime, src string, printResult bool) int {
 			}
 			return 0
 		}
+	}
+	if p.fallback != nil {
+		return p.fallback(source)
 	}
 	p.Errorf("Error: unsupported JavaScript operation")
 	return 1

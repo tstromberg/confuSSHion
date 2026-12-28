@@ -2,6 +2,7 @@ package unixcmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -49,7 +50,7 @@ func FreeBSDDaemon(ctx context.Context, p *shell.Proc) int {
 			return 7
 		}
 		fsys := p.Sh.FS
-		if err := fsys.WriteFile(target, nil, 0o600, true); err != nil {
+		if err := openBSDAppend(fsys, target); err != nil {
 			p.Errorf("daemon: %s: %s", output, bsdProcessFileError(err))
 			return 7
 		}
@@ -61,11 +62,15 @@ func FreeBSDDaemon(ctx context.Context, p *shell.Proc) int {
 			child.Stderr = &log
 		}
 		status := child.Exec(ctx, args[0], args)
-		if log.Len() > 0 {
-			if err := fsys.WriteFile(target, log.Bytes(), 0o600, true); err != nil {
+		if log.data.Len() > 0 {
+			if err := fsys.WriteFile(target, log.data.Bytes(), 0o600, true); err != nil {
 				p.Errorf("daemon: %s: %s", output, bsdProcessFileError(err))
 				return 7
 			}
+		}
+		if log.truncated {
+			p.Errorf("daemon: %s: output limit reached", output)
+			return 7
 		}
 		return status
 	}
@@ -83,13 +88,17 @@ func bsdCommandShell(p *shell.Proc) *shell.Shell {
 }
 
 // Limit the daemon's extra log buffer independently of command capture.
-type limitedBSDLog struct{ bytes.Buffer }
+type limitedBSDLog struct {
+	data      bytes.Buffer
+	truncated bool
+}
 
 func (b *limitedBSDLog) Write(data []byte) (int, error) {
 	const maxLogBytes = 1 << 20
-	n := min(maxLogBytes-b.Len(), len(data))
-	_, _ = b.Buffer.Write(data[:n])
+	n := min(maxLogBytes-b.data.Len(), len(data))
+	_, _ = b.data.Write(data[:n])
 	if n < len(data) {
+		b.truncated = true
 		return n, vfs.ErrNoSpace
 	}
 	return n, nil
@@ -108,6 +117,20 @@ func bsdProcessFileError(err error) string {
 	}
 }
 
+func openBSDAppend(fsys *vfs.FS, target string) error {
+	node, err := fsys.Stat(target)
+	switch {
+	case err == vfs.ErrNotExist:
+		return fsys.WriteFile(target, nil, 0o600, true)
+	case err != nil:
+		return err
+	case node.Mode.IsDir():
+		return vfs.ErrIsDir
+	default:
+		return fsys.Access(target, 2)
+	}
+}
+
 // FreeBSDProcstat reports the process details available in the virtual host.
 func FreeBSDProcstat(procs Procs) shell.Command {
 	return func(_ context.Context, p *shell.Proc) int {
@@ -122,7 +145,14 @@ func FreeBSDProcstat(procs Procs) shell.Command {
 					p.Errorf("procstat: only one output mode may be specified")
 					return 1
 				}
-				mode = map[byte]string{'b': "binary", 'c': "arguments", 'f': "files"}[flag]
+				switch flag {
+				case 'b':
+					mode = "binary"
+				case 'c':
+					mode = "arguments"
+				case 'f':
+					mode = "files"
+				}
 			}
 		}
 		if mode == "" && len(args) > 0 && slices.Contains([]string{"basic", "binary", "arguments", "files"}, args[0]) {
@@ -134,14 +164,18 @@ func FreeBSDProcstat(procs Procs) shell.Command {
 			return 1
 		}
 		rows := procs(p)
-		slices.SortFunc(rows, func(a, b Proc) int { return a.PID - b.PID })
+		slices.SortFunc(rows, func(a, b Proc) int { return cmp.Compare(a.PID, b.PID) })
 		_, hideHeader := opts['h']
-		if !hideHeader {
-			printProcstatHeader(p, mode)
+		printRow := func(row Proc) {
+			if !hideHeader {
+				printProcstatHeader(p, mode)
+				hideHeader = true
+			}
+			printProcstatRow(p, mode, row)
 		}
 		if all {
 			for _, row := range rows {
-				printProcstatRow(p, mode, row)
+				printRow(row)
 			}
 			return 0
 		}
@@ -159,7 +193,7 @@ func FreeBSDProcstat(procs Procs) shell.Command {
 				status = 1
 				continue
 			}
-			printProcstatRow(p, mode, rows[index])
+			printRow(rows[index])
 		}
 		return status
 	}
@@ -184,8 +218,12 @@ func printProcstatRow(p *shell.Proc, mode string, row Proc) {
 		if exe := procstatExecutable(p.Sh.FS, row); exe != "-" {
 			p.Printf("%5d %-16s %4s v r r-------   -       - -   %s\n", row.PID, row.Cmd, "text", exe)
 		}
+		cwd := row.CWD
 		if row.PID == p.Sh.PID {
-			p.Printf("%5d %-16s %4s v d r-------   -       - -   %s\n", row.PID, row.Cmd, "cwd", p.Sh.Dir)
+			cwd = p.Sh.Dir
+		}
+		if cwd != "" {
+			p.Printf("%5d %-16s %4s v d r-------   -       - -   %s\n", row.PID, row.Cmd, "cwd", cwd)
 		}
 	case "binary":
 		p.Printf("%5d %-16s %7s %s\n", row.PID, row.Cmd, "-", procstatExecutable(p.Sh.FS, row))
@@ -197,6 +235,9 @@ func printProcstatRow(p *shell.Proc, mode string, row Proc) {
 }
 
 func procstatExecutable(fsys *vfs.FS, row Proc) string {
+	if row.Exe != "" {
+		return row.Exe
+	}
 	for proc := fsys.ProcSelf; proc != nil; proc = proc.Parent {
 		if proc.PID == row.PID && proc.Exe != "" {
 			return proc.Exe
@@ -209,6 +250,34 @@ func procstatExecutable(fsys *vfs.FS, row Proc) string {
 		}
 	}
 	return "-"
+}
+
+type bsdTraceEvent struct {
+	At      time.Time
+	Process *shell.Proc
+	Exit    bool
+	Status  int
+}
+
+func bsdTraceCommand(ctx context.Context, p *shell.Proc, args []string, follow bool) ([]bsdTraceEvent, int) {
+	child := bsdCommandShell(p)
+	previous := child.ObserveExec
+	var events []bsdTraceEvent
+	child.ObserveExec = func(proc *shell.Proc, start time.Time, status int) {
+		if previous != nil {
+			previous(proc, start, status)
+		}
+		// Always keep the command directly launched by the tracer.
+		if (follow && len(events) < 62) || proc.Sh == child {
+			events = append(events, bsdTraceEvent{At: start, Process: proc})
+			if ctx.Err() == nil {
+				events = append(events, bsdTraceEvent{At: time.Now(), Process: proc, Exit: true, Status: status})
+			}
+		}
+	}
+	status := child.Exec(ctx, args[0], args)
+	slices.SortStableFunc(events, func(a, b bsdTraceEvent) int { return a.At.Compare(b.At) })
+	return events, status
 }
 
 // FreeBSDTruss traces the virtual launch and exit of a newly invoked command.
@@ -224,37 +293,40 @@ func FreeBSDTruss(ctx context.Context, p *shell.Proc) int {
 	if toFile && !prepareBSDTrace(p, "truss", output, false) {
 		return 1
 	}
-	child := bsdCommandShell(p)
-	started := time.Now()
-	resolved := child.HasProgram(args[0])
-	status := child.Exec(ctx, args[0], args)
-	if !resolved || ctx.Err() != nil {
+	_, follow := opts['f']
+	events, status := bsdTraceCommand(ctx, p, args, follow)
+	if len(events) == 0 {
 		return status
 	}
+	_, timestamps := opts['d']
+	_, showArgs := opts['a']
+	_, showEnv := opts['e']
 	var trace bytes.Buffer
-	prefix := func(elapsed time.Duration) {
-		if _, set := opts['f']; set {
-			fmt.Fprintf(&trace, "%5d: ", child.PID)
+	for _, event := range events {
+		if follow {
+			fmt.Fprintf(&trace, "%5d: ", event.Process.PID)
 		}
-		if _, set := opts['d']; set {
+		if timestamps {
+			elapsed := event.At.Sub(events[0].At)
 			fmt.Fprintf(&trace, "%d.%09d ", elapsed/time.Second, elapsed%time.Second)
 		}
-	}
-	argv, env := "0x0", "0x0"
-	if _, set := opts['a']; set {
-		argv = fmt.Sprintf("%q", args)
-	}
-	if _, set := opts['e']; set {
-		var vars []string
-		for _, key := range slices.Sorted(maps.Keys(p.Env)) {
-			vars = append(vars, key+"="+p.Env[key])
+		if event.Exit {
+			fmt.Fprintf(&trace, "process exit, rval = %d\n", event.Status)
+			continue
 		}
-		env = fmt.Sprintf("%q", vars)
+		argv, env := "0x0", "0x0"
+		if showArgs {
+			argv = fmt.Sprintf("%q", event.Process.Args)
+		}
+		if showEnv {
+			var vars []string
+			for _, key := range slices.Sorted(maps.Keys(event.Process.Env)) {
+				vars = append(vars, key+"="+event.Process.Env[key])
+			}
+			env = fmt.Sprintf("%q", vars)
+		}
+		fmt.Fprintf(&trace, "execve(%q,%s,%s)\n", event.Process.Path, argv, env)
 	}
-	prefix(0)
-	fmt.Fprintf(&trace, "execve(%q,%s,%s)\t\t = 0 (0x0)\n", args[0], argv, env)
-	prefix(time.Since(started))
-	fmt.Fprintf(&trace, "process exit, rval = %d\n", status)
 	if toFile {
 		if !appendBSDTrace(p, "truss", output, trace.Bytes()) {
 			return 1
@@ -281,21 +353,25 @@ func FreeBSDKtrace(ctx context.Context, p *shell.Proc) int {
 	if !prepareBSDTrace(p, "ktrace", file, appendMode) {
 		return 1
 	}
-	child := bsdCommandShell(p)
-	started := time.Now()
-	resolved := child.HasProgram(args[0])
-	status := child.Exec(ctx, args[0], args)
-	if !resolved || ctx.Err() != nil {
+	_, inherit := opts['i']
+	events, status := bsdTraceCommand(ctx, p, args, inherit)
+	if len(events) == 0 {
 		return status
 	}
-	name := path.Base(args[0])
-	trace := appendKtraceRecord(nil, 3, child.PID, name, started, []byte(args[0])) // KTR_NAMEI
-	trace = appendKtraceRecord(trace, 14, child.PID, name, started, []byte(strings.Join(args, "\x00")+"\x00")) // KTR_EXECARGS
-	var exitCall [16]byte
-	binary.LittleEndian.PutUint16(exitCall[0:2], 1) // SYS_exit
-	binary.LittleEndian.PutUint16(exitCall[2:4], 1) // one argument
-	binary.LittleEndian.PutUint64(exitCall[8:], uint64(status))
-	trace = appendKtraceRecord(trace, 1, child.PID, name, time.Now(), exitCall[:]) // KTR_SYSCALL
+	var trace []byte
+	for _, event := range events {
+		proc := event.Process
+		if event.Exit {
+			var exitCall [16]byte
+			binary.LittleEndian.PutUint16(exitCall[0:2], 1) // SYS_exit
+			binary.LittleEndian.PutUint16(exitCall[2:4], 1) // one argument
+			binary.LittleEndian.PutUint64(exitCall[8:], uint64(event.Status))
+			trace = appendKtraceRecord(trace, 1, event, exitCall[:]) // KTR_SYSCALL
+		} else {
+			trace = appendKtraceRecord(trace, 3, event, []byte(proc.Path))                               // KTR_NAMEI
+			trace = appendKtraceRecord(trace, 16, event, []byte(strings.Join(proc.Args, "\x00")+"\x00")) // KTR_ARGS
+		}
+	}
 	if !appendBSDTrace(p, "ktrace", file, trace) {
 		return 1
 	}
@@ -303,13 +379,14 @@ func FreeBSDKtrace(ctx context.Context, p *shell.Proc) int {
 }
 
 // ktr_header version 1 has the same layout on FreeBSD arm64 and amd64.
-func appendKtraceRecord(dst []byte, kind uint16, pid int, name string, ts time.Time, data []byte) []byte {
+func appendKtraceRecord(dst []byte, kind uint16, event bsdTraceEvent, data []byte) []byte {
 	var header [64]byte
+	pid, ts := event.Process.PID, event.At
 	binary.LittleEndian.PutUint32(header[0:4], uint32(len(data)))
-	binary.LittleEndian.PutUint16(header[4:6], kind)
+	binary.LittleEndian.PutUint16(header[4:6], kind|0x4000) // KTR_VERSIONED
 	binary.LittleEndian.PutUint16(header[6:8], 1)
 	binary.LittleEndian.PutUint32(header[8:12], uint32(pid))
-	copy(header[12:31], name)
+	copy(header[12:31], path.Base(event.Process.Path))
 	binary.LittleEndian.PutUint64(header[32:40], uint64(ts.Unix()))
 	binary.LittleEndian.PutUint64(header[40:48], uint64(ts.Nanosecond()))
 	binary.LittleEndian.PutUint64(header[48:56], uint64(pid))
@@ -328,7 +405,13 @@ func prepareBSDTrace(p *shell.Proc, prog, file string, appendMode bool) bool {
 		p.Errorf("%s: %s: not a regular file", prog, file)
 		return false
 	}
-	if err := fsys.WriteFile(target, nil, 0o600, appendMode); err != nil {
+	var err error
+	if appendMode {
+		err = openBSDAppend(fsys, target)
+	} else {
+		err = fsys.WriteFile(target, nil, 0o600, false)
+	}
+	if err != nil {
 		p.Errorf("%s: %s: %s", prog, file, bsdProcessFileError(err))
 		return false
 	}

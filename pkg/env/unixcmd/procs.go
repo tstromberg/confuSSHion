@@ -23,6 +23,8 @@ type Proc struct {
 	PR       string // top priority ("20", "rt", "15", "0"); empty defaults to "20"
 	Cmd      string // comm, as top shows it
 	Args     string // full command line
+	Exe      string // executable path, when known
+	CWD      string // working directory, when known
 	CPU      time.Duration
 	CPUPct   float64 // instantaneous %CPU for top; 0 defaults to a small value for R-state procs
 	PID      int

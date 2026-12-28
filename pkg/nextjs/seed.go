@@ -187,7 +187,7 @@ func (a *App) seedProc(f *webapp.Files) {
 // NodeCommand returns the simulated node executable. It models a small set
 // of CLI operations and refuses to start a second server on the same port.
 func (a *App) NodeCommand() shell.Command {
-	return func(_ context.Context, p *shell.Proc) int {
+	return func(ctx context.Context, p *shell.Proc) int {
 		runtime := NodeRuntime{Stdout: p.Stdout, Stderr: p.Stderr, LookupEnv: func(key string) (string, bool) {
 			value, ok := p.Env[key]
 			return value, ok
@@ -195,6 +195,9 @@ func (a *App) NodeCommand() shell.Command {
 		if p.Sh != nil {
 			runtime.FS, runtime.Resolve, runtime.CWD = p.Sh.FS, p.Abs, p.Sh.Dir
 			runtime.FileMode = 0o666 &^ fs.FileMode(p.Sh.Umask&0o777)
+			if p.Sh.Unknown != nil {
+				runtime.fallback = func(source string) int { return p.DelegateSource(ctx, source) }
+			}
 		}
 		return a.RunNode(p.Args[1:], &runtime)
 	}

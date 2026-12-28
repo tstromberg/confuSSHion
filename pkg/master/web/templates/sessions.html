@@ -44,7 +44,7 @@
   {{if .Sessions}}
   <div class="table-scroll">
   <table class="rows">
-    <thead><tr><th>when (<span class="tz-label">UTC</span>)</th><th>bot</th><th>from</th><th>login</th><th>onto</th><th class="num">cmds</th></tr></thead>
+    <thead><tr><th>when (<span class="tz-label">UTC</span>)</th><th>bot</th><th>from</th><th>login</th><th>onto</th><th class="num">activity</th></tr></thead>
     <tbody>
       {{range .Sessions}}
       <tr>
@@ -53,7 +53,7 @@
         <td><a href="/ip/{{.RemoteIP}}">{{.RemoteIP}}</a></td>
         <td><span class="muted">{{proto .AuthMethod}}</span> <code>{{cleanLine .User}}:{{if .Password}}{{cleanLine .Password}}{{else}}&lt;empty&gt;{{end}}</code></td>
         <td><a href="{{hostURL .Sensor .Hostname .Env}}">{{.Hostname}}</a> <span class="muted">{{.OS}}</span></td>
-        <td class="num">{{.CommandCount}}{{if gt .ErrorCount 0}} <span class="err">/{{.ErrorCount}}</span>{{end}}</td>
+        <td class="num">{{template "activity-count" .}}{{if and (not .IsHTTP) (gt .ErrorCount 0)}} <span class="err">/{{.ErrorCount}}</span>{{end}}</td>
       </tr>
       {{end}}
     </tbody>
