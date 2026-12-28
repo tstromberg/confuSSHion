@@ -545,6 +545,19 @@ func SessionProto(authMethod string) string {
 	}
 }
 
+// CountsHTTPBodyBytes reports when RX and TX are HTTP body counters.
+func (s *Session) CountsHTTPBodyBytes() bool {
+	switch SessionProto(s.AuthMethod) {
+	case "http", "https", "docker":
+		for _, ev := range s.Events {
+			if ev.Kind == "http-response" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Personality is a Field Guide entry for one canonical bot behavior strain.
 type Personality struct {
 	FirstSeen           time.Time

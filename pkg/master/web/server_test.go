@@ -709,6 +709,124 @@ func TestSupersessionWebRenderingAndLegacyRedirect(t *testing.T) {
 	}
 }
 
+func TestOverlappingTelnetTranscriptKeepsConnectionNumbers(t *testing.T) {
+	st, err := store.Open(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	now := time.Now().UTC().Truncate(time.Second)
+	var id string
+	for i, timing := range []struct{ start, finish int }{{0, 107}, {14, 106}, {51, 65}} {
+		start := now.Add(time.Duration(timing.start) * time.Second)
+		end := now.Add(time.Duration(timing.finish) * time.Second)
+		gotID, _, err := st.IngestSession(t.Context(), &ingest.SessionBundle{
+			Sensor: "test-haiku", SID: fmt.Sprintf("telnet-%d", i+1),
+			Env: "haiku", User: "root", AuthMethod: "telnet", RemoteIP: "192.0.2.44",
+			StartTime: start, EndTime: end,
+			Events: []ingest.Event{
+				{TS: start, Kind: "login", Output: "Welcome\n"},
+				{TS: end, Kind: "cmd", Input: "whoami", Output: "root\n"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			id = gotID
+		} else if gotID != id {
+			t.Fatalf("connection %d stored separately as %s", i+1, gotID)
+		}
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{"", ".txt", ".cast"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id+ext, http.NoBody))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %q status = %d", ext, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{"connection #1", "connection #2", "connection #3", "connection #2 continued", "connection #1 continued"} {
+			_, body, _ = strings.Cut(body, want)
+			if body == "" {
+				t.Fatalf("%q missing ordered marker %q", ext, want)
+			}
+		}
+		for _, unwanted := range []string{"reconnect #", "connection #4", "connection #5"} {
+			if strings.Contains(rec.Body.String(), unwanted) {
+				t.Errorf("%q contains spurious marker %q", ext, unwanted)
+			}
+		}
+	}
+}
+
+func TestHTTPAuditLabelsBodyByteCounts(t *testing.T) {
+	st, err := store.Open(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+	now := time.Now().UTC()
+	id, _, err := st.IngestSession(t.Context(), &ingest.SessionBundle{
+		Sensor: "test-http", SID: "empty-response", AuthMethod: "http/request-evidence",
+		StartTime: now, EndTime: now.Add(25 * time.Second), RXBytes: 17, LLMCalls: 2,
+		Events: []ingest.Event{
+			{TS: now, Kind: "http", Input: "POST /form"},
+			{TS: now.Add(25 * time.Second), Kind: "cmd", Input: "printf example", Output: "timed out", ExitCode: 124},
+			{TS: now.Add(25 * time.Second), Kind: "http-response", Output: "status=500 body_bytes=0"},
+		},
+		LLMFallbacks: []ingest.LLMFallback{
+			{TS: now, Path: "/usr/bin/false", ExitCode: 1},
+			{TS: now.Add(25 * time.Second), Path: "/usr/bin/printf", Error: "context deadline exceeded"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.Handler()
+	audit := fetchJSON[store.SessionAuditReport](t, handler, "/s/"+id+".json", nil)
+	if got := audit.Session; got.ByteCountBasis != "http_body" || got.RXBytes != 17 || got.TXBytes != 0 {
+		t.Errorf("HTTP byte counters = %+v", got)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id, http.NoBody))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "request body ") ||
+		!strings.Contains(rec.Body.String(), "response body ") {
+		t.Errorf("HTTP body labels missing in session page, status %d", rec.Code)
+	}
+	for _, want := range []string{"1 nonzero shell exit", "1 HTTP 5xx", "1 model fallback failure", "after 25s"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("session page missing %q", want)
+		}
+	}
+}
+
+func TestHTTPTranscriptLabelsRequests(t *testing.T) {
+	sess := &store.Session{
+		AuthMethod: "http/request-evidence",
+		Logins:     []store.SessionLogin{{SID: "first"}, {SID: "second"}},
+		Events: []ingest.Event{
+			{Kind: "http", LoginSID: "first"},
+			{Kind: "http", LoginSID: "second"},
+			{Kind: "http-response", LoginSID: "first"},
+			{Kind: "http-response", LoginSID: "second"},
+		},
+	}
+	want := []string{"request #1", "request #2", "request #1 continued", "request #2 continued"}
+	for i, got := range transcriptConnectionLabels(sess) {
+		if got != want[i] {
+			t.Errorf("label %d = %q, want %q", i, got, want[i])
+		}
+	}
+}
+
 func TestLocalTimeMarkup(t *testing.T) {
 	ts := time.Date(2026, 12, 5, 15, 4, 5, 0, time.UTC)
 	got := string(formatLocalTimeHTML(ts, "datetime-tz"))

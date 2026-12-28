@@ -24,6 +24,7 @@ func TestRedisSessionViewsDistinguishSilentOutcomes(t *testing.T) {
 		Sensor: "test", SID: "redis-view", AuthMethod: "redis/default", ClientVersion: "redis 5.0.14",
 		StartTime: now, LoginCommand: request, RXBytes: 100,
 		Events: []ingest.Event{
+			{TS: now, Kind: "redis-payload", Input: "fixture.txt", Output: "captured_bytes=42 stored=true"},
 			{TS: now, Kind: "redis", Input: request, Output: request + "\n-- (reply discarded before write) (error) ERR wrong number of arguments\n" +
 				"Host: example.test\n-- (connection closed: possible security attack)\n", ExitCode: 1},
 			{TS: now.Add(time.Second), Kind: "redis", Input: "(binary inline input)", Output: "(binary inline input)\n-- (no reply: NUL byte before the line terminator)\n"},
@@ -47,7 +48,7 @@ func TestRedisSessionViewsDistinguishSilentOutcomes(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%q status = %d", ext, rec.Code)
 		}
-		for _, want := range []string{request, "Queued reply discarded before write", "Redis closed the connection", "No reply"} {
+		for _, want := range []string{request, "Redis payload captured · fixture.txt", "Queued reply discarded before write", "Redis closed the connection", "No reply"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%q missing %q", ext, want)
 			}

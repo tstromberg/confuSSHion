@@ -52,6 +52,7 @@ type App struct { //nolint:govet // Install leads, as embedded fields should
 
 type execution struct {
 	created   time.Time
+	completed time.Time
 	outputs   map[string]any
 	id        string
 	namespace string
@@ -231,8 +232,27 @@ func (a *App) startExecution(r *http.Request, api string, body []byte, run webap
 		def = parseFlow(body)
 	}
 	recordKestraScript(r, id, def)
-	ex := a.simulateExecution(r, ns, id, "kestra-execution", def, run)
+	ex := execution{id: newID(), namespace: ns, flowID: id, taskID: "commands", created: time.Now().UTC()}
+	source := def.Cmd
+	if def.Python != nil {
+		source = def.Python.script
+		if def.Python.id != "" {
+			ex.taskID = def.Python.id
+		}
+		ex.outputs = def.Python.mockOutputs()
+	} else if def.Cmd != "" {
+		ex.exitCode = 1
+		ex.output = "Task could not be started."
+		ex.outputs = map[string]any{"exitCode": ex.exitCode}
+	}
+	// Store the submission as evidence and complete the simulated state
+	// without starting a worker for an untrusted task.
+	webapp.RecordSubmission(r, run, "kestra-execution", a.Account.Name, source)
+	ex.completed = time.Now().UTC()
 	a.saveExec(ex)
+	if r.URL.Query().Get("wait") == "true" {
+		return jsonResponse(http.StatusOK, ex.json(ex.finalState()))
+	}
 	return jsonResponse(http.StatusOK, ex.json("CREATED"))
 }
 
@@ -260,12 +280,14 @@ func (a *App) simulateExecution(r *http.Request, ns, id, method string, def flow
 		if run != nil {
 			run(method, a.Account.Name, "") // record the HTTP request only
 		}
+		ex.completed = time.Now().UTC()
 		return ex
 	}
 	result := webapp.RunResult(r, run, method, a.Account.Name, def.Cmd)
 	ex.output = result.Stdout + result.Stderr
 	ex.exitCode = result.ExitCode
 	ex.outputs = map[string]any{"exitCode": ex.exitCode}
+	ex.completed = time.Now().UTC()
 	return ex
 }
 
@@ -293,11 +315,15 @@ func (a *App) readExecution(api string) webapp.Response {
 		}
 		return jsonResponse(http.StatusOK, entries)
 	default:
-		if ex.exitCode != 0 {
-			return jsonResponse(http.StatusOK, ex.json("FAILED"))
-		}
-		return jsonResponse(http.StatusOK, ex.json("SUCCESS"))
+		return jsonResponse(http.StatusOK, ex.json(ex.finalState()))
 	}
+}
+
+func (ex execution) finalState() string {
+	if ex.exitCode != 0 {
+		return "FAILED"
+	}
+	return "SUCCESS"
 }
 
 // json renders the execution in state, with one finished task.
@@ -306,7 +332,7 @@ func (ex execution) json(state string) map[string]any {
 	histories := []map[string]any{{"state": "CREATED", "date": created}}
 	taskRuns := []map[string]any{}
 	if state == "SUCCESS" || state == "FAILED" {
-		end := ex.created.Add(1840 * time.Millisecond).Format(time.RFC3339Nano)
+		end := ex.completed.Format(time.RFC3339Nano)
 		histories = append(histories, map[string]any{"state": "RUNNING", "date": created}, map[string]any{"state": state, "date": end})
 		taskRuns = append(taskRuns, map[string]any{
 			"id": ex.id[:21] + "1", "executionId": ex.id, "namespace": ex.namespace, "flowId": ex.flowID, "taskId": ex.taskID,

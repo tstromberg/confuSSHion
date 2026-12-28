@@ -78,6 +78,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(solaris11.NewPingCommand(e.Config.IPv4, "linux"), "ping")
 	reg(solaris11.NewTracerouteCommand(e.Config.IPv4, e.Config.Gateway, "bsd"), "traceroute")
 	reg(unixcmd.HaikuPasswd(), "passwd")
+	reg(unixcmd.HaikuSu, "su")
 	reg(cmdShutdown, "shutdown", "reboot")
 	xferCfg := solaris11.TransferConfig{
 		Fetcher:    e.Fetcher,

@@ -1,12 +1,160 @@
 package web
 
 import (
+	"html/template"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
 	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
+
+func TestHTTPConsole(t *testing.T) {
+	start := time.Date(2026, 12, 22, 18, 44, 14, 0, time.UTC)
+	long := "echo " + strings.Repeat("a", 400)
+	sess := &store.Session{AuthMethod: "https/nextjs-action", Env: "freebsd-arm64", Hostname: "example", User: "guest", Events: []ingest.Event{
+		{TS: start, Kind: "http", Input: "POST /?hidden=true"},
+		{TS: start, Kind: "http-response", Output: "status=500"},
+		{TS: start.Add(time.Second), Kind: "http", Output: "POST /app?hidden=true HTTP/1.1\n\nInert fixture: _prefix __proto__ constructor"},
+		{TS: start.Add(time.Second), Kind: "http-upload", Output: `filename="note.txt" captured_bytes=5`},
+		{TS: start.Add(2 * time.Second), Kind: "cmd", Input: "echo hello", Output: "<hello>"},
+		{TS: start.Add(3 * time.Second), Kind: "http-response", Output: "status=303"},
+		{TS: start.Add(3500 * time.Millisecond), Kind: "http", Input: "POST /"},
+		{TS: start.Add(3500 * time.Millisecond), Kind: "cmd", Input: long, Output: "failed", ExitCode: 1},
+	}}
+	tmpl, err := template.New("session.html").Funcs(templateFuncs("test")).ParseFS(assetsFS, "templates/parts.html", "templates/session.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var html strings.Builder
+	err = tmpl.ExecuteTemplate(&html, "content", map[string]any{
+		"Session": sess, "Transcript": abridgedTranscript(sess), "RejectedAuth": 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := html.String()
+	if strings.Count(body, `class="navigator"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
+		t.Fatal("expected one browser window with two inert command buttons")
+	}
+	if strings.Index(body, "React2Shell") > strings.Index(body, "echo hello") {
+		t.Error("exploit name should precede the first command")
+	}
+	if strings.Count(body, `<details class="http-request">`) != 3 || strings.Count(body, `class="http-gap"`) != 1 {
+		t.Fatalf("expected three collapsed requests and one gap: %s", body)
+	}
+	for _, want := range []string{"HTTP 500", "HTTP 303", "note.txt", "echo hello", "&lt;hello&gt;", "+2.5s",
+		`<details class="http-long">`, long, "[exit 1]", `data-fmt="datetime-tz"`, "Netscape Navigator 4.0",
+		"https://example/app", "React2Shell", "Suspected CVE-2025-55182", "POST /app → HTTP 303 after 2s"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"term-frame", "hidden=true", "Inert fixture", "<form", "<time datetime=\"\""} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("unexpected %q", unwanted)
+		}
+	}
+}
+
+func TestBrowserRequiresRecordedShell(t *testing.T) {
+	sess := &store.Session{AuthMethod: "http", Events: []ingest.Event{
+		{Kind: "http", Input: "GET /"},
+		{Kind: "http-response", Output: "status=200"},
+		{Kind: "cmd", LoginSID: "unrelated", Input: "echo separate"},
+	}}
+	if view := webShell(sess, abridgedTranscript(sess)); view != nil {
+		t.Errorf("unexpected browser for unrelated events: %+v", view)
+	}
+}
+
+func TestHTTPResponseTime(t *testing.T) {
+	start := time.Now()
+	for delta, want := range map[time.Duration]string{
+		-time.Second: "", 0: "<1ms", 86 * time.Millisecond: "86ms",
+		time.Second: "1s", 1250 * time.Millisecond: "1.25s",
+	} {
+		block := requestBlock(&store.Session{}, httpEndpoint{}, start, []ingest.Event{
+			{Kind: "http-response", TS: start.Add(delta), Output: "status=200"},
+		})
+		if got := block.Request.Latency; got != want {
+			t.Errorf("duration for %s = %q, want %q", delta, got, want)
+		}
+	}
+	if responseTime(time.Time{}, start) != "" || responseTime(start, time.Time{}) != "" {
+		t.Error("missing timestamps should not produce a response time")
+	}
+}
+
+func TestHTTPTranscriptGroupsOverlappingRequests(t *testing.T) {
+	now := time.Unix(100, 0)
+	sess := &store.Session{AuthMethod: "http", Events: []ingest.Event{
+		{Kind: "http", LoginSID: "slow", Input: "POST /slow", TS: now},
+		{Kind: "http", LoginSID: "fast", Input: "GET /fast", TS: now.Add(2 * time.Second)},
+		{Kind: "http-response", LoginSID: "fast", Output: "status=200 body_bytes=0", TS: now.Add(2 * time.Second)},
+		{Kind: "cmd", LoginSID: "slow", Input: "printf 'example'", Output: "timed out", ExitCode: 124, TS: now.Add(25 * time.Second)},
+		{Kind: "http-response", LoginSID: "slow", Output: "status=303 body_bytes=0", TS: now.Add(25 * time.Second)},
+	}}
+	blocks := abridgedTranscript(sess)
+	if len(blocks) != 2 {
+		t.Fatalf("got %d blocks, want 2", len(blocks))
+	}
+	slow, fast := blocks[0], blocks[1]
+	if slow.Request == nil || slow.Request.Path != "/slow" || slow.Request.Status != 303 || slow.Request.Latency != "25s" {
+		t.Errorf("slow request = %+v", slow.Request)
+	}
+	if slow.Term == nil || len(slow.Term.Lines) != 3 || slow.Term.Lines[2].Text != "[exit 124]" {
+		t.Errorf("slow terminal = %+v", slow.Term)
+	}
+	if fast.Request == nil || fast.Request.Path != "/fast" || fast.Request.Status != 200 || fast.Request.Gap != "2s" || fast.Term != nil {
+		t.Errorf("fast block = %+v / %+v", fast.Request, fast.Term)
+	}
+	if sess.Events[1].LoginSID != "fast" || sess.Events[4].LoginSID != "slow" {
+		t.Error("grouping changed the stored event order")
+	}
+}
+
+func TestHTTPRequestGaps(t *testing.T) {
+	start := time.Now()
+	for delta, want := range map[time.Duration]string{
+		-time.Second: "", 0: "", time.Second: "", 1001 * time.Millisecond: "1.001s",
+		2450 * time.Millisecond: "2.5s", 75 * time.Second: "1m15s",
+	} {
+		if got := requestGap(start, start.Add(delta)); got != want {
+			t.Errorf("gap for %s = %q, want %q", delta, got, want)
+		}
+	}
+	if requestGap(time.Time{}, start) != "" || requestGap(start, time.Time{}) != "" {
+		t.Error("missing timestamps should not produce a gap")
+	}
+}
+
+func TestAbridgedHTTPTranscriptKeepsExchangesTogether(t *testing.T) {
+	sess := &store.Session{AuthMethod: "http/nextjs-action"}
+	start := time.Now()
+	for len(sess.Events) <= maxTranscriptEvents {
+		sess.Events = append(sess.Events,
+			ingest.Event{TS: start, Kind: "http", Input: "POST /"},
+			ingest.Event{TS: start, Kind: "cmd", Input: "echo hello", Output: "hello"},
+			ingest.Event{TS: start, Kind: "http-response", Output: "status=303"})
+		start = start.Add(time.Second)
+	}
+	total, omitted := 0, 0
+	for _, block := range abridgedTranscript(sess) {
+		if block.Omitted != 0 {
+			omitted += block.Omitted
+			continue
+		}
+		if block.Request == nil || block.Term == nil || block.Request.Status != 303 || block.Request.Gap != "" {
+			t.Fatalf("partial request or artificial gap: %+v", block.Request)
+		}
+		total += 3
+	}
+	if total != 2*(maxTranscriptEvents/2/3)*3 || total+omitted != len(sess.Events) {
+		t.Errorf("rendered %d and omitted %d of %d events", total, omitted, len(sess.Events))
+	}
+}
 
 func TestHTTPRequestEvidenceSeparatesNextStageUploadAndShell(t *testing.T) {
 	sess := &store.Session{
@@ -168,7 +316,7 @@ func TestXferRenderingAcrossToolsAndCardFallback(t *testing.T) {
 		TXBytes: 512,
 		Events:  []ingest.Event{{Kind: "sftp", Input: "sftp"}},
 	}
-	term := transcriptTerm(legacySFTP)
+	term := transcriptTerm(legacySFTP, legacySFTP.Events, nil)
 	if len(term.Lines) != 2 || term.Lines[1].Kind != "note" || term.Lines[1].Text != "[sftp — 2.0 KB received, 512 B sent]" {
 		t.Errorf("legacy sftp lines = %+v", term.Lines)
 	}

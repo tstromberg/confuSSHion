@@ -217,13 +217,30 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	bp.OGURL = s.publicURL + "/s/" + url.PathEscape(sess.ID)
 
 	httpHeaders, sshReqs := splitSessionRequests(sess.SSHRequests)
-	isNextAction := sess.AuthMethod == "http/nextjs-action" || sess.AuthMethod == "https/nextjs-action"
-	shellCommands := 0
-	if isNextAction || sess.Redis != nil {
+	proto := store.SessionProto(sess.AuthMethod)
+	isHTTP := proto == "http" || proto == "https" || proto == "docker"
+	var shellCommands, shellFailures, serverErrors int
+	if isHTTP || sess.Redis != nil {
 		for _, ev := range sess.Events {
-			if ev.Kind == "cmd" {
+			switch ev.Kind {
+			case "cmd":
 				shellCommands++
+				if ev.ExitCode != 0 {
+					shellFailures++
+				}
+			case "http-response":
+				if httpResponseStatus(ev.Output) >= 500 {
+					serverErrors++
+				}
 			}
+		}
+	}
+	var fallbackErrors int
+	if isHTTP && sess.LLMCalls > 0 {
+		var countErr error
+		fallbackErrors, countErr = s.store.CountSessionLLMFallbackErrors(r.Context(), sess.ID)
+		if countErr != nil {
+			klog.Warningf("session %s fallback errors: %v", sess.ID, countErr)
 		}
 	}
 	assessment, progressErr := s.store.GetSessionProgress(r.Context(), sess.ID)
@@ -244,34 +261,43 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	type sessionPage struct {
 		basePage
 
-		Session       *store.Session
-		HTTPHeaders   []httpHeaderView
-		SSHRequests   []ingest.SSHRequest
-		SSHTotal      int // SSHRequests before trimming to maxSessionRows
-		LoginTotal    int // Session.Logins before trimming to maxSessionRows
-		Others        []sessionCard
-		Transcript    []transcriptBlock
-		RejectedAuth  int
-		Progress      *progressView
-		IsNextAction  bool
-		ShellCommands int
+		Session        *store.Session
+		HTTPHeaders    []httpHeaderView
+		SSHRequests    []ingest.SSHRequest
+		SSHTotal       int // SSHRequests before trimming to maxSessionRows
+		LoginTotal     int // Session.Logins before trimming to maxSessionRows
+		Others         []sessionCard
+		Transcript     []transcriptBlock
+		RejectedAuth   int
+		Progress       *progressView
+		IsHTTP         bool
+		ShellCommands  int
+		ShellFailures  int
+		ServerErrors   int
+		FallbackErrors int
+		ElapsedMS      int64
 	}
 	progressEvents := makeProgressView(assessment, sess)
 	loginTotal, sshTotal := len(sess.Logins), len(sshReqs)
+	transcript := abridgedTranscript(sess)
 	sess.Logins = sess.Logins[:min(loginTotal, maxSessionRows)]
 	s.render(w, http.StatusOK, "session.html", sessionPage{
-		basePage:      bp,
-		Session:       sess,
-		Transcript:    abridgedTranscript(sess),
-		HTTPHeaders:   httpHeaders,
-		SSHRequests:   sshReqs[:min(sshTotal, maxSessionRows)],
-		SSHTotal:      sshTotal,
-		LoginTotal:    loginTotal,
-		Others:        s.cards(r.Context(), others),
-		RejectedAuth:  rejectedAuth,
-		Progress:      progressEvents,
-		IsNextAction:  isNextAction,
-		ShellCommands: shellCommands,
+		basePage:       bp,
+		Session:        sess,
+		Transcript:     transcript,
+		HTTPHeaders:    httpHeaders,
+		SSHRequests:    sshReqs[:min(sshTotal, maxSessionRows)],
+		SSHTotal:       sshTotal,
+		LoginTotal:     loginTotal,
+		Others:         s.cards(r.Context(), others),
+		RejectedAuth:   rejectedAuth,
+		Progress:       progressEvents,
+		IsHTTP:         isHTTP,
+		ShellCommands:  shellCommands,
+		ShellFailures:  shellFailures,
+		ServerErrors:   serverErrors,
+		FallbackErrors: fallbackErrors,
+		ElapsedMS:      sess.EndTime.Sub(sess.StartTime).Milliseconds(),
 	})
 }
 
@@ -321,13 +347,8 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 	writeCastFrame(w, 0.0, banner)
 
 	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
-	connection := "reconnect"
-	if sess.Redis != nil {
-		connection = "connection"
-	}
+	labels := transcriptConnectionLabels(sess)
 	var lastSec float64
-	var prevSID string
-	loginNum := 0
 	for i := range sess.Events {
 		ev := sess.Events[i]
 		if sess.Redis != nil && ev.Kind == "exec" {
@@ -335,14 +356,10 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 		}
 		sec := max(ev.TS.Sub(sess.StartTime).Seconds(), lastSec+0.05)
 		lastSec = sec
-		if ev.LoginSID != "" && ev.LoginSID != prevSID {
-			loginNum++
-			if prevSID != "" {
-				writeCastFrame(w, sec, fmt.Sprintf("\r\n--- %s #%d (%s UTC) ---\r\n", connection, loginNum, ev.TS.UTC().Format("15:04:05")))
-				sec += 0.02
-				lastSec = sec
-			}
-			prevSID = ev.LoginSID
+		if labels[i] != "" {
+			writeCastFrame(w, sec, fmt.Sprintf("\r\n--- %s (%s UTC) ---\r\n", labels[i], ev.TS.UTC().Format("15:04:05")))
+			sec += 0.02
+			lastSec = sec
 		}
 		if ev.Kind == "login" {
 			writeCastFrame(w, sec, strings.ReplaceAll(sanitizeTerminal(ev.Output), "\n", "\r\n"))
@@ -369,8 +386,8 @@ func (s *Server) handleSessionCast(w http.ResponseWriter, r *http.Request, id st
 			}
 			continue
 		}
-		if ev.Kind == "redis" {
-			for _, l := range formatRedisTermLines(&ev, true) {
+		if lines, ok := formatRedisTermLines(&ev, true); ok {
+			for _, l := range lines {
 				writeCastFrame(w, sec, l.Prompt+l.Text+"\r\n")
 				sec += 0.04
 				lastSec = sec
@@ -434,7 +451,7 @@ func (s *Server) handleSessionCardSVG(w http.ResponseWriter, r *http.Request, id
 			}
 			continue
 		}
-		if sess.Redis != nil && ev.Kind == "exec" {
+		if ev.Kind == "redis-payload" || (sess.Redis != nil && ev.Kind == "exec") {
 			continue
 		}
 		if ev.Kind != "login" && strings.TrimSpace(ev.Input) != "" {
@@ -1429,15 +1446,18 @@ func formatRawDump(sess *store.Session) string {
 		}
 	}
 	dur := (time.Duration(sess.DurationMS) * time.Millisecond).Round(100 * time.Millisecond)
-	connection := "reconnect"
 	if redis := sess.Redis; redis != nil {
-		connection = "connection"
 		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s | %d connections | %d Redis command attempts | %d replies sent | %d error replies\n",
 			sess.StartTime.Format("2006-01-02 15:04:05"), dur, sess.LoginCount, redis.Commands, redis.RepliesSent, redis.ErrorReplies)
 	} else {
 		loginsPart := ""
 		if sess.LoginCount > 1 {
-			loginsPart = fmt.Sprintf(" | %d logins", sess.LoginCount)
+			unit := "logins"
+			switch store.SessionProto(sess.AuthMethod) {
+			case "http", "https", "docker":
+				unit = "requests"
+			}
+			loginsPart = fmt.Sprintf(" | %d %s", sess.LoginCount, unit)
 		}
 		fmt.Fprintf(&sb, "| SESSION    %s UTC | %s%s | %d cmds | %d errs | %d LLM\n",
 			sess.StartTime.Format("2006-01-02 15:04:05"), dur, loginsPart, sess.CommandCount, sess.ErrorCount, sess.LLMCalls)
@@ -1460,19 +1480,14 @@ func formatRawDump(sess *store.Session) string {
 	sb.WriteString(hr)
 
 	prompt := osPromptFor(sess.Env, sess.OS, sess.User, sess.Hostname)
-	var prevSID string
-	loginNum := 0
+	labels := transcriptConnectionLabels(sess)
 	for i := range sess.Events {
 		ev := sess.Events[i]
 		if sess.Redis != nil && ev.Kind == "exec" {
 			continue
 		}
-		if ev.LoginSID != "" && ev.LoginSID != prevSID {
-			loginNum++
-			if prevSID != "" {
-				fmt.Fprintf(&sb, "--- %s #%d (%s UTC) ---\n", connection, loginNum, ev.TS.UTC().Format("15:04:05"))
-			}
-			prevSID = ev.LoginSID
+		if labels[i] != "" {
+			fmt.Fprintf(&sb, "--- %s (%s UTC) ---\n", labels[i], ev.TS.UTC().Format("15:04:05"))
 		}
 		if ev.Kind == "login" {
 			sb.WriteString(sanitizeTerminal(ev.Output))
@@ -1500,8 +1515,8 @@ func formatRawDump(sess *store.Session) string {
 			}
 			continue
 		}
-		if ev.Kind == "redis" {
-			for _, l := range formatRedisTermLines(&ev, true) {
+		if lines, ok := formatRedisTermLines(&ev, true); ok {
+			for _, l := range lines {
 				fmt.Fprintf(&sb, "%s%s\n", l.Prompt, l.Text)
 			}
 			continue

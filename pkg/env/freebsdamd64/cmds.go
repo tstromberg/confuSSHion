@@ -88,6 +88,7 @@ func (e *Env) Commands() map[string]shell.Command {
 	reg(e.cmdID, "/usr/bin/id")
 	reg(cmdLs, "/bin/ls")
 	reg(cmdStat, "/usr/bin/stat")
+	reg(unixcmd.BSDOd, "/usr/bin/od")
 	if e.Config.ReferenceHost != "" {
 		fallback := solaris11.PortableCommands()["file"]
 		reg(func(ctx context.Context, p *shell.Proc) int {

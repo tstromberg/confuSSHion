@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"strconv"
 	"strings"
@@ -89,7 +90,7 @@ func parseDumpSize(s string) (int64, bool) {
 		}
 	}
 	n, err := strconv.ParseInt(s, 0, 64)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || n > math.MaxInt64/mult {
 		return 0, false
 	}
 	return n * mult, true
@@ -248,6 +249,7 @@ type odOpts struct {
 	perLine int
 	radix   byte
 	all     bool
+	bsd     bool
 }
 
 // odLong maps od's long options that take a value to their short forms.
@@ -258,7 +260,15 @@ var odOld = map[byte]string{'a': "a", 'b': "o1", 'c': "c", 'd': "u2", 'i': "dI",
 
 // Od implements GNU coreutils od(1).
 func Od(ctx context.Context, p *shell.Proc) int {
-	o := odOpts{limit: -1, perLine: 16, radix: 'o'}
+	return runOd(ctx, p, odOpts{limit: -1, perLine: 16, radix: 'o'})
+}
+
+// BSDOd implements FreeBSD's od(1) for integer and character formats.
+func BSDOd(ctx context.Context, p *shell.Proc) int {
+	return runOd(ctx, p, odOpts{limit: -1, perLine: 16, radix: 'o', bsd: true})
+}
+
+func runOd(ctx context.Context, p *shell.Proc, o odOpts) int {
 	var files []string
 	args := p.Args[1:]
 	for i := 0; i < len(args); i++ {
@@ -269,6 +279,9 @@ func Od(ctx context.Context, p *shell.Proc) int {
 			files = append(files, args[i+1:]...)
 			i = len(args)
 		case strings.HasPrefix(arg, "--"):
+			if o.bsd {
+				return o.usage(p, "illegal option -- %s", arg[2:])
+			}
 			used, rc = o.long(p, arg, args[i+1:])
 		case len(arg) < 2 || arg[0] != '-':
 			files = append(files, arg)
@@ -294,15 +307,24 @@ func Od(ctx context.Context, p *shell.Proc) int {
 	if failed > 0 && failed == max(len(files), 1) {
 		return 1
 	}
-	writeOd(p, window(data, o.skip, o.limit), o.specs, o.radix, o.skip, o.perLine, o.all)
+	if o.bsd && o.skip > int64(len(data)) {
+		p.Errorf("od: cannot skip past end of input")
+		return 1
+	}
+	writeOd(p, window(data, o.skip, o.limit), o)
 	if failed > 0 {
 		return 1
 	}
 	return 0
 }
 
-// odUsage reports a usage error as od does.
-func odUsage(p *shell.Proc, format string, a ...any) int {
+// usage reports an option error in the selected dialect.
+func (o *odOpts) usage(p *shell.Proc, format string, a ...any) int {
+	if o.bsd {
+		p.Errorf("od: "+format, a...)
+		p.Errorf("usage: od [-aBbcDdeFfHhIiLlOosvXx] [-A base] [-j skip] [-N length] [-t type] [file ...]")
+		return 1
+	}
 	p.Errorf("od: "+format+"\nTry 'od --help' for more information.", a...)
 	return 1
 }
@@ -333,11 +355,11 @@ func (o *odOpts) long(p *shell.Proc, arg string, rest []string) (used, rc int) {
 	}
 	opt, ok := odLong[name]
 	if !ok {
-		return 0, odUsage(p, "unrecognized option '%s'", arg)
+		return 0, o.usage(p, "unrecognized option '%s'", arg)
 	}
 	if !hasVal {
 		if len(rest) == 0 {
-			return 0, odUsage(p, "option '--%s' requires an argument", name)
+			return 0, o.usage(p, "option '--%s' requires an argument", name)
 		}
 		val, used = rest[0], 1
 	}
@@ -348,7 +370,26 @@ func (o *odOpts) long(p *shell.Proc, arg string, rest []string) (used, rc int) {
 func (o *odOpts) short(p *shell.Proc, arg string, rest []string) (used, rc int) {
 	for j := 1; j < len(arg); j++ {
 		opt := arg[j]
-		if t := odOld[opt]; t != "" {
+		t := odOld[opt]
+		if o.bsd {
+			switch opt {
+			case 'B':
+				t = "o2"
+			case 'D':
+				t = "u4"
+			case 'h':
+				t = "x2"
+			case 'H', 'X':
+				t = "x4"
+			case 'I', 'L':
+				t = "dL"
+			case 'O':
+				t = "o4"
+			case 'e', 'F', 'f':
+				return 0, -1
+			}
+		}
+		if t != "" {
 			o.specs = append(o.specs, mustOdType(t)...)
 			continue
 		}
@@ -356,18 +397,24 @@ func (o *odOpts) short(p *shell.Proc, arg string, rest []string) (used, rc int) 
 		case 'v':
 			o.all = true
 		case 'w':
+			if o.bsd {
+				return 0, o.usage(p, "illegal option -- %c", opt)
+			}
 			return 0, o.width(p, "-w", arg[j+1:], j+1 < len(arg))
 		case 'A', 'j', 'N', 't':
 			v := arg[j+1:]
 			if v == "" {
 				if len(rest) == 0 {
-					return 0, odUsage(p, "option requires an argument -- '%c'", opt)
+					return 0, o.usage(p, "option requires an argument -- '%c'", opt)
 				}
 				v, used = rest[0], 1
 			}
 			return used, o.set(p, opt, "-"+string(opt), v)
 		default:
-			return 0, odUsage(p, "invalid option -- '%c'", opt)
+			if o.bsd {
+				return 0, o.usage(p, "illegal option -- %c", opt)
+			}
+			return 0, o.usage(p, "invalid option -- '%c'", opt)
 		}
 	}
 	return 0, 0
@@ -392,12 +439,24 @@ func (o *odOpts) set(p *shell.Proc, opt byte, name, v string) int {
 	switch opt {
 	case 'A':
 		if len(v) != 1 || strings.IndexByte("doxn", v[0]) < 0 {
+			if o.bsd {
+				p.Errorf("od: %s: invalid address base", v)
+				return 1
+			}
 			p.Errorf("od: invalid output address radix '%s'; it must be one character from [doxn]", v)
 			return 1
 		}
 		o.radix = v[0]
 	case 'j', 'N':
 		n, ok := parseDumpSize(v)
+		if o.bsd && (!ok || (opt == 'N' && n == 0)) {
+			reason := "invalid skip amount"
+			if opt == 'N' {
+				reason = "invalid length"
+			}
+			p.Errorf("od: %s: %s", v, reason)
+			return 1
+		}
 		if !ok {
 			return odBadNumber(p, name, v)
 		}
@@ -410,6 +469,10 @@ func (o *odOpts) set(p *shell.Proc, opt byte, name, v string) int {
 		specs, bad, unsupported := parseOdType(v)
 		if unsupported {
 			return -1
+		}
+		if o.bsd && (bad != 0 || strings.Contains(v, "z") || v == "") {
+			p.Errorf("od: %s: invalid type string", v)
+			return 1
 		}
 		if bad != 0 {
 			p.Errorf("od: invalid character '%c' in type string ‘%s’", bad, v)
@@ -427,7 +490,8 @@ func mustOdType(t string) []odSpec {
 
 // writeOd prints data as od does, aligning the specs' columns as od.c's
 // write_block and print_N do.
-func writeOd(p *shell.Proc, data []byte, specs []odSpec, radix byte, base int64, perLine int, all bool) {
+func writeOd(p *shell.Proc, data []byte, o odOpts) {
+	specs, radix, base, perLine, all := o.specs, o.radix, o.skip, o.perLine, o.all
 	blockWidth := 0
 	for _, s := range specs {
 		blockWidth = max(blockWidth, (s.width+1)*(perLine/s.size))
@@ -438,6 +502,9 @@ func writeOd(p *shell.Proc, data []byte, specs []odSpec, radix byte, base int64,
 	addr := func(off int64) string {
 		switch radix {
 		case 'x':
+			if o.bsd {
+				return fmt.Sprintf("%07x", off)
+			}
 			return fmt.Sprintf("%06x", off)
 		case 'd':
 			return fmt.Sprintf("%07d", off)
@@ -464,6 +531,15 @@ func writeOd(p *shell.Proc, data []byte, specs []odSpec, radix byte, base int64,
 		copy(block, line)
 		lead := addr(base + int64(off))
 		for si, s := range specs {
+			if o.bsd {
+				if si > 0 || radix == 'n' {
+					b.WriteString("         ")
+				} else {
+					b.WriteString(lead + "  ")
+				}
+				s.writeBSDRow(&b, block, len(line))
+				continue
+			}
 			if si == 0 {
 				b.WriteString(lead)
 			} else {
@@ -497,6 +573,32 @@ func writeOd(p *shell.Proc, data []byte, specs []odSpec, radix byte, base int64,
 		b.WriteByte('\n')
 	}
 	p.Printf("%s", b.String())
+}
+
+func (s odSpec) writeBSDRow(out *strings.Builder, block []byte, count int) {
+	width := 4 * s.size
+	character := s.kind == 'a' || s.kind == 'c'
+	for i := 0; i < len(block); i += s.size {
+		lastCharacter := character && i == len(block)-1
+		if i >= count {
+			padding := width
+			if lastCharacter {
+				padding--
+			}
+			out.WriteString(strings.Repeat(" ", padding))
+			continue
+		}
+		value := s.field(block[i : i+s.size])
+		if character {
+			fmt.Fprintf(out, "%3s", value)
+			if !lastCharacter {
+				out.WriteByte(' ')
+			}
+		} else {
+			fmt.Fprintf(out, "%*s", width, value)
+		}
+	}
+	out.WriteByte('\n')
 }
 
 // hexdumpFormats are util-linux hexdump's canned formats: the address width

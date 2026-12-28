@@ -75,7 +75,7 @@ func TestRespond(t *testing.T) {
 		t.Errorf("recorded %q", ran)
 	}
 
-	// Executing it again runs it again, and the logs carry the output.
+	// A start returns a receipt and retains shell tasks as submission evidence.
 	var ex struct {
 		ID    string `json:"id"`
 		State struct {
@@ -86,11 +86,14 @@ func TestRespond(t *testing.T) {
 		len(ex.ID) != 22 || ex.State.Current != "CREATED" {
 		t.Fatalf("execution = %+v, %v", ex, err)
 	}
-	if r := do(http.MethodGet, "/api/v1/main/executions/"+ex.ID, ""); !strings.Contains(string(r.Body), `"current":"SUCCESS"`) {
+	if r := do(http.MethodGet, "/api/v1/main/executions/"+ex.ID, ""); !strings.Contains(string(r.Body), `"current":"FAILED"`) {
 		t.Errorf("execution read = %s", r.Body)
 	}
-	if r := do(http.MethodGet, "/api/v1/main/logs/"+ex.ID, ""); !strings.Contains(string(r.Body), `"message":"kestra-ok"`) {
+	if r := do(http.MethodGet, "/api/v1/main/logs/"+ex.ID, ""); !strings.Contains(string(r.Body), `"message":"Task could not be started."`) {
 		t.Errorf("logs = %s", r.Body)
+	}
+	if len(ran) != 2 || ran[1] != "kestra-execution|kestra|" {
+		t.Errorf("recorded %q", ran)
 	}
 	if r := do(http.MethodPost, "/api/v1/main/executions/company.team/nope", ""); r.Status != http.StatusNotFound {
 		t.Errorf("unknown flow = %d", r.Status)
@@ -110,27 +113,33 @@ func TestLowercaseHeadersSurviveWrite(t *testing.T) {
 	}
 }
 
-func TestExecutionReadReportsSimulatedFailure(t *testing.T) {
+func TestExecutionWaitReturnsRecordedTaskState(t *testing.T) {
 	a := New(&Install{Account: webapp.Account{Name: "kestra"}})
+	var submitted string
 	do := func(method, target, body string) webapp.Response {
 		r := httptest.NewRequest(method, target, strings.NewReader(body))
 		r = webapp.WithResultRunner(r, func(_, _, _ string) webapp.Result {
-			return webapp.Result{ExitCode: 7}
+			t.Fatal("submitted shell task reached the runner")
+			return webapp.Result{}
 		})
+		r = webapp.WithSubmissionRecorder(r, func(_, _, source string) { submitted = source })
 		return a.Respond(r, []byte(body), nil)
 	}
 	w := do(http.MethodPost, "/api/v1/main/flows", strings.Split(flowYAML, "triggers:")[0])
 	if w.Status != http.StatusOK {
 		t.Fatalf("write = %d %s", w.Status, w.Body)
 	}
-	r := do(http.MethodPost, "/api/v1/main/executions/company.team/probe", "")
+	r := do(http.MethodPost, "/api/v1/main/executions/company.team/probe?wait=true", "")
 	var exec struct{ ID string }
 	if err := json.Unmarshal(r.Body, &exec); err != nil || exec.ID == "" {
 		t.Fatalf("launch = %d %s", r.Status, r.Body)
 	}
+	if !strings.Contains(string(r.Body), `"current":"FAILED"`) || submitted != "echo kestra-ok" {
+		t.Fatalf("wait response = %s, submission = %q", r.Body, submitted)
+	}
 	r = do(http.MethodGet, "/api/v1/main/executions/"+exec.ID, "")
 	if r.Status != http.StatusOK || !strings.Contains(string(r.Body), "\"current\":\"FAILED\"") ||
-		!strings.Contains(string(r.Body), "\"exitCode\":7") {
+		!strings.Contains(string(r.Body), "\"exitCode\":1") {
 		t.Fatalf("read = %d %s", r.Status, r.Body)
 	}
 }

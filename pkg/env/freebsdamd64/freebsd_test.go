@@ -62,6 +62,33 @@ func (nopTTY) ReadLine() (string, error)           { return "", io.EOF }
 func (nopTTY) ReadPassword(string) (string, error) { return "", io.EOF }
 func (nopTTY) SetPrompt(string)                    {}
 
+func TestFreeBSDOd(t *testing.T) {
+	e, err := New(map[string]*vfs.Node{
+		"/":           {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"},
+		"/usr/bin/od": {Mode: 0o755, Owner: "root", Group: "wheel", Size: 1},
+	}, Config{ReferenceHost: "smaug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cmd, out, stderr string
+		exit             int
+	}{
+		{"printf ABCD | od -c", "0000000    A   B   C   D" + strings.Repeat(" ", 48) + "\n0000004\n", "", 0},
+		{"/usr/bin/od -An -tx1 -j1 -N2 /tmp/text", "           42  43" + strings.Repeat(" ", 56) + "\n", "", 0},
+		{"od -Ax -tx1 -N1 /tmp/text", "0000000    41" + strings.Repeat(" ", 60) + "\n0000001\n", "", 0},
+		{"od -j10 /tmp/text", "", "od: cannot skip past end of input\n", 1},
+		{"od -j18014398509481984k /tmp/text", "", "od: 18014398509481984k: invalid skip amount\n", 1},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			out, stderr, exit := runShell(t, e, "root", "printf ABCD >/tmp/text; "+tc.cmd)
+			if out != tc.out || stderr != tc.stderr || exit != tc.exit {
+				t.Errorf("stdout=%q stderr=%q exit=%d, want %q %q %d", out, stderr, exit, tc.out, tc.stderr, tc.exit)
+			}
+		})
+	}
+}
+
 func TestFreeBSDAmd64PersonaAndCommands(t *testing.T) {
 	e := newTestEnv(t)
 

@@ -22,8 +22,25 @@ type httpRequestCard struct {
 	httpEndpoint
 
 	Time    time.Time
+	Gap     string // elapsed between request starts, only shown above 1s
+	Latency string // elapsed until the response was recorded
 	Status  int
 	Actions []httpAction
+}
+
+func requestGap(previous, current time.Time) string {
+	gap := current.Sub(previous)
+	switch {
+	case previous.IsZero() || current.IsZero() || gap <= time.Second:
+		return ""
+	case gap < 1050*time.Millisecond:
+		// A tenth of a second would round this back to the cutoff.
+		return max(1001*time.Millisecond, gap.Round(time.Millisecond)).String()
+	case gap < 10*time.Second:
+		return gap.Round(100 * time.Millisecond).String()
+	default:
+		return gap.Round(time.Second).String()
+	}
 }
 
 type httpAction struct {
@@ -34,6 +51,63 @@ type transcriptBlock struct {
 	Request *httpRequestCard
 	Term    *termView
 	Omitted int // events left out at this point
+}
+
+type webShellView struct {
+	Location, Name, CVE string
+}
+
+// Use the first identified shell request for the window, skipping probes
+// that didn't produce commands. Keep ordinary HTTP sessions unframed.
+func webShell(sess *store.Session, blocks []transcriptBlock) *webShellView {
+	var first *httpRequestCard
+	for _, block := range blocks {
+		req := block.Request
+		if req == nil || block.Term == nil {
+			continue
+		}
+		if first == nil {
+			first = req
+		}
+		if req.Name != "" || req.CVE != "" {
+			first = req
+			break
+		}
+	}
+	if first == nil {
+		return nil
+	}
+	view := &webShellView{Name: first.Name, CVE: first.CVE, Location: "about:blank"}
+	host := sanitizePublicHost(sess.Hostname)
+	if host == "" {
+		return view
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	scheme := "http"
+	if strings.HasPrefix(sess.AuthMethod, "https") {
+		scheme = "https"
+	}
+	view.Location = scheme + "://" + host + "/"
+	if strings.HasPrefix(first.Path, "/") {
+		view.Location = scheme + "://" + host + first.Path
+	}
+	return view
+}
+
+func responseTime(start, end time.Time) string {
+	d := end.Sub(start)
+	switch {
+	case start.IsZero() || end.IsZero() || d < 0:
+		return ""
+	case d < time.Millisecond:
+		return "<1ms"
+	case d < time.Second:
+		return d.Round(time.Millisecond).String()
+	default:
+		return d.Round(10 * time.Millisecond).String()
+	}
 }
 
 const (
@@ -47,15 +121,80 @@ const (
 // abridgedTranscript renders the start and end of a session, noting how much
 // of a very long one it skipped.
 func abridgedTranscript(sess *store.Session) []transcriptBlock {
-	omitted := len(sess.Events) - maxTranscriptEvents
+	events, labels := transcriptOrder(sess)
+	omitted := len(events) - maxTranscriptEvents
 	if omitted <= 0 {
-		return transcriptBlocks(sess)
+		return transcriptBlocksForEvents(sess, events, labels)
 	}
-	head, tail := *sess, *sess
-	head.Events = sess.Events[:maxTranscriptEvents/2]
-	tail.Events = sess.Events[len(sess.Events)-maxTranscriptEvents/2:]
-	blocks := append(transcriptBlocks(&head), transcriptBlock{Omitted: omitted})
-	return append(blocks, transcriptBlocks(&tail)...)
+	head, tail := maxTranscriptEvents/2, len(events)-maxTranscriptEvents/2
+	// Avoid splitting a request from its commands or leaving an orphaned
+	// response at the start of the tail. Keep both ends for giant requests.
+	switch store.SessionProto(sess.AuthMethod) {
+	case "http", "https", "docker":
+		head = requestBoundary(events, head, -1)
+		tail = requestBoundary(events, tail, 1)
+	}
+	blocks := append(transcriptBlocksForEvents(sess, events[:head], labels[:head]), transcriptBlock{Omitted: tail - head})
+	return append(blocks, transcriptBlocksForEvents(sess, events[tail:], labels[tail:])...)
+}
+
+// transcriptOrder groups overlapping requests for display. The export retains
+// chronological order. Events without a matching request stay in place.
+func transcriptOrder(sess *store.Session) ([]ingest.Event, []string) {
+	events := sess.Events
+	labels := transcriptConnectionLabels(sess)
+	switch store.SessionProto(sess.AuthMethod) {
+	case "http", "https", "docker":
+	default:
+		return events, labels
+	}
+
+	requests := make(map[string]int)
+	children := make(map[int][]int)
+	attached := make([]bool, len(events))
+	for i := range events {
+		ev := &events[i]
+		if ev.LoginSID == "" {
+			continue
+		}
+		switch ev.Kind {
+		case "http":
+			if _, ok := summarizeHTTPEndpoint(sess, ev); ok {
+				requests[ev.LoginSID] = i
+			} else {
+				delete(requests, ev.LoginSID)
+			}
+		case "cmd", "xfer", "http-response", "http-submission", "http-upload":
+			if request, ok := requests[ev.LoginSID]; ok {
+				children[request] = append(children[request], i)
+				attached[i] = true
+			}
+		}
+	}
+
+	ordered := make([]ingest.Event, 0, len(events))
+	orderedLabels := make([]string, 0, len(labels))
+	for i, ev := range events {
+		if attached[i] {
+			continue
+		}
+		ordered = append(ordered, ev)
+		orderedLabels = append(orderedLabels, labels[i])
+		for _, child := range children[i] {
+			ordered = append(ordered, events[child])
+			orderedLabels = append(orderedLabels, labels[child])
+		}
+	}
+	return ordered, orderedLabels
+}
+
+func requestBoundary(events []ingest.Event, cut, step int) int {
+	for i := cut; i > 0 && i < len(events); i += step {
+		if events[i].Kind == "http" || events[i].LoginSID != events[i-1].LoginSID {
+			return i
+		}
+	}
+	return cut
 }
 
 // summarizeHTTPEndpoint identifies request evidence without rebuilding a
@@ -106,6 +245,8 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 		e.CVE, e.Name = "CVE-2023-1389", "LuCI locale command injection"
 	case "iis-nemesiis":
 		e.CVE, e.Name = "CVE-2026-142748", "NemesIIS ASP.NET code injection"
+	case "iis-probe":
+		e.Name = "IIS probe"
 	case "laravel-token-bypass":
 		e.CVE, e.Name = "CVE-2026-114509", "Laravel TokenGuard authentication bypass"
 	}
@@ -113,13 +254,20 @@ func summarizeHTTPEndpoint(sess *store.Session, ev *ingest.Event) (httpEndpoint,
 }
 
 func transcriptBlocks(sess *store.Session) []transcriptBlock {
+	events, labels := transcriptOrder(sess)
+	return transcriptBlocksForEvents(sess, events, labels)
+}
+
+func transcriptBlocksForEvents(sess *store.Session, events []ingest.Event, labels []string) []transcriptBlock {
 	var blocks []transcriptBlock
-	for start := 0; start < len(sess.Events); {
-		ev := &sess.Events[start]
+	// Each abridged segment starts fresh. Never count omitted requests as idle time.
+	var previousRequest time.Time
+	for start := 0; start < len(events); {
+		ev := &events[start]
 		endpoint, isRequest := summarizeHTTPEndpoint(sess, ev)
 		end := start + 1
-		for end < len(sess.Events) {
-			next := &sess.Events[end]
+		for end < len(events) {
+			next := &events[end]
 			if _, isNextRequest := summarizeHTTPEndpoint(sess, next); isNextRequest ||
 				(isRequest && next.LoginSID != "" && ev.LoginSID != next.LoginSID) {
 				break
@@ -127,14 +275,22 @@ func transcriptBlocks(sess *store.Session) []transcriptBlock {
 			end++
 		}
 		if isRequest {
-			blocks = append(blocks, requestBlock(sess, endpoint, ev.TS, sess.Events[start+1:end]))
+			block := requestBlock(sess, endpoint, ev.TS, events[start+1:end])
+			block.Request.Gap = requestGap(previousRequest, ev.TS)
+			previousRequest = ev.TS
+			blocks = append(blocks, block)
 		} else {
-			blocks = append(blocks, transcriptBlock{Term: eventTerminal(sess, sess.Events[start:end])})
+			term := transcriptTerm(sess, events[start:end], labels[start:end])
+			// The preceding HTTP card already separates its request from this terminal.
+			if len(blocks) > 0 && blocks[len(blocks)-1].Request != nil && len(term.Lines) > 0 && term.Lines[0].Kind == "sep" {
+				term.Lines = term.Lines[1:]
+			}
+			blocks = append(blocks, transcriptBlock{Term: term})
 		}
 		start = end
 	}
 	if len(blocks) == 0 {
-		blocks = append(blocks, transcriptBlock{Term: eventTerminal(sess, nil)})
+		blocks = append(blocks, transcriptBlock{Term: transcriptTerm(sess, nil, nil)})
 	}
 	return blocks
 }
@@ -162,11 +318,9 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 				xfers = append(xfers, ev)
 			}
 		case "http-response":
-			field, _, _ := strings.Cut(ev.Output, " ")
-			if value, ok := strings.CutPrefix(field, "status="); ok {
-				if status, err := strconv.Atoi(value); err == nil && status >= 100 && status <= 599 {
-					card.Status = status
-				}
+			card.Latency = responseTime(ts, ev.TS)
+			if status := httpResponseStatus(ev.Output); status != 0 {
+				card.Status = status
 			}
 		case "http-upload":
 			card.Actions = append(card.Actions, summarizeHTTPUpload(ev.Output))
@@ -195,19 +349,22 @@ func requestBlock(sess *store.Session, endpoint httpEndpoint, ts time.Time, even
 	}
 	block := transcriptBlock{Request: card}
 	if len(shell) > 0 {
-		block.Term = eventTerminal(sess, shell)
+		block.Term = transcriptTerm(sess, shell, nil)
 	}
 	return block
 }
 
-func eventTerminal(sess *store.Session, events []ingest.Event) *termView {
-	// The renderer only needs display fields and the events in this block.
-	view := &store.Session{
-		Env: sess.Env, OS: sess.OS, User: sess.User, Hostname: sess.Hostname,
-		AuthMethod: sess.AuthMethod, Events: events,
+func httpResponseStatus(output string) int {
+	field, _, _ := strings.Cut(output, " ")
+	value, ok := strings.CutPrefix(field, "status=")
+	if !ok {
+		return 0
 	}
-	term := transcriptTerm(view)
-	return &term
+	status, err := strconv.Atoi(value)
+	if err != nil || status < 100 || status > 599 {
+		return 0
+	}
+	return status
 }
 
 func summarizeHTTPUpload(raw string) httpAction {

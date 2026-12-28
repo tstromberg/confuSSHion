@@ -44,7 +44,7 @@
 {{end}}
 
 <section class="man">
-  <h2>{{if $s.Redis}}CONNECTION{{else}}LOGIN{{end}}</h2>
+  <h2>{{if .IsHTTP}}REQUESTS{{else if $s.Redis}}CONNECTION{{else}}LOGIN{{end}}</h2>
   <p class="facts">
     {{$p := proto $s.AuthMethod}}
     <span>{{if $s.Password}}<a href="/sessions?cred={{printf "%s:%s" $s.User $s.Password}}"><b>{{cleanLine $s.User}}:{{cleanLine $s.Password}}</b></a>{{else}}<a href="/sessions?user={{$s.User}}"><b>{{cleanLine $s.User}}</b></a>{{end}} over <a href="/sessions?proto={{$p}}">{{$p}}</a>{{if gt .RejectedAuth 0}} <span class="muted">after {{.RejectedAuth}} wrong guess{{if gt .RejectedAuth 1}}es{{end}}</span>{{end}}</span>
@@ -56,38 +56,75 @@
     {{if or .ConnectionEvents .DiscardedReplies .UnconfirmedReplies $.ShellCommands}}
     <span>{{.ConnectionEvents}} connection or protocol event{{if ne .ConnectionEvents 1}}s{{end}}{{if .DiscardedReplies}} · {{.DiscardedReplies}} discarded before write{{end}}{{if .UnconfirmedReplies}} · {{.UnconfirmedReplies}} unconfirmed{{end}}{{if $.ShellCommands}} · {{$.ShellCommands}} shell command{{if ne $.ShellCommands 1}}s{{end}}{{end}}</span>
     {{end}}
+    {{else}}{{if .IsHTTP}}
+    <span>{{$s.LoginCount}} request{{if ne $s.LoginCount 1}}s{{end}} · {{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{if .ShellFailures}} · <span class="err">{{.ShellFailures}} nonzero shell exit{{if ne .ShellFailures 1}}s{{end}}</span>{{end}}{{if .ServerErrors}} · <span class="err">{{.ServerErrors}} HTTP 5xx</span>{{end}}</span>
+    {{if .FallbackErrors}}<span class="err">{{.FallbackErrors}} model fallback failure{{if ne .FallbackErrors 1}}s{{end}}</span>{{end}}
+    <span>{{durMS $s.DurationMS}} active{{if gt .ElapsedMS $s.DurationMS}} · {{durMS .ElapsedMS}} elapsed{{end}} · {{localTime $s.StartTime "datetime-tz"}}</span>
     {{else}}
-    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{if .IsNextAction}}{{.ShellCommands}} shell cmd{{if ne .ShellCommands 1}}s{{end}}{{else}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}}{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
-    {{end}}
+    <span>{{if gt $s.LoginCount 1}}{{$s.LoginCount}} logins · {{end}}{{$s.CommandCount}} cmd{{if ne $s.CommandCount 1}}s{{end}} · <span class="{{if gt $s.ErrorCount 0}}err{{end}}">{{$s.ErrorCount}} error{{if ne $s.ErrorCount 1}}s{{end}}</span> · {{durMS $s.DurationMS}} · {{localTime $s.StartTime "datetime-tz"}}</span>
+    {{end}}{{end}}
   </p>
 </section>
 
 <div class="transcript">
   <p class="toolbar"><a href="/s/{{$s.ID}}.txt">raw .txt</a><a href="/s/{{$s.ID}}.cast">asciicast</a><a href="/s/{{$s.ID}}.json">json</a></p>
+  {{$browser := webShell $s .Transcript}}
+  {{with $browser}}
+  <section class="navigator" aria-label="Recorded web shell in Netscape Navigator 4.0">
+    {{template "navigator" .}}
+    <div class="nav-document">
+      <h2>{{if .Name}}{{.Name}}{{else}}Web shell{{end}}{{if .CVE}} <small>Suspected {{.CVE}}</small>{{end}}</h2>
+  {{end}}
   {{range .Transcript}}
-    {{with .Request}}
-    <article class="http-evidence">
-      <header class="http-evidence-head">
-        <h3><span class="http-method">{{.Method}}</span> <code>{{.Path}}</code></h3>
-        <div class="http-evidence-meta">
-          {{if .Status}}<span class="http-status">HTTP {{.Status}}</span>{{end}}
-          <time datetime="{{.Time.UTC.Format "2006-01-02T15:04:05Z"}}">{{localTime .Time "time"}}</time>
+    {{if .Request}}
+    <article class="http-exchange{{if .Term}} has-shell{{end}}">
+      {{with .Request.Gap}}<span class="http-gap" title="Time between request starts">+{{.}}</span>{{end}}
+      <details class="http-request"{{if and (not $browser) (eq (len $.Transcript) 1)}} open{{end}}>
+        {{$shell := .Term}}
+        {{with .Request}}
+        <summary title="{{.Method}} {{.Path}}{{if .Status}} → HTTP {{.Status}}{{end}}{{if .Latency}} after {{.Latency}}{{end}}">
+          {{if not $shell}}<span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{range .Actions}} · {{.Label}}{{end}}{{end}}
+          {{if and (not $shell) .Status}}<span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span>{{end}}
+          {{if .Latency}}<span class="http-time"><span class="sr-only">Response after </span>{{.Latency}}</span>{{else if and $shell (not .Status)}}Request{{end}}
+          {{if and $shell .Status (or (ge .Status 400) (not .Latency))}}<span class="http-status{{if ge .Status 400}} err{{end}}">HTTP {{.Status}}</span>{{end}}
+        </summary>
+        <div class="http-info">
+          {{if $shell}}<span class="http-method">{{.Method}}</span> <code>{{.Path}}</code>{{if .Status}} → HTTP {{.Status}}{{end}} · {{end}}
+          {{localTime .Time "datetime-tz"}}
+          {{if .CVE}} · Suspected {{.CVE}}{{end}} {{.Name}}
+          {{range .Actions}}
+          <div><b>{{.Label}}</b> {{.Detail}}{{if .Code}} <code>{{.Code}}</code>{{end}}</div>
+          {{end}}
         </div>
-      </header>
-      {{if or .CVE .Name}}
-      <p class="http-attempt">{{if .CVE}}<span class="tag">Suspected {{.CVE}}</span> {{end}}{{.Name}}</p>
-      {{end}}
-      {{if .Actions}}
-      <dl class="http-actions">
-        {{range .Actions}}
-        <div><dt>{{.Label}}</dt><dd>{{.Detail}}{{if .Code}} <code>{{.Code}}</code>{{end}}</dd></div>
         {{end}}
-      </dl>
-      {{end}}
+      </details>
+      {{with .Term}}{{range .Lines}}
+        {{if eq .Kind "cmd"}}
+        <div class="http-command" title="{{.Title}}">
+          {{if gt (len .Text) 320}}
+          <details class="http-long">
+            <summary><span class="http-preview">{{cleanLine .Text}}</span> <span class="muted">full command</span></summary>
+            <code>{{.Text}}</code>
+          </details>
+          {{else}}
+          <code class="http-field">{{.Text}}</code>
+          {{end}}
+          <button type="button" disabled title="Recorded command">Run</button>
+        </div>
+        {{else}}
+        <div class="tl tl-{{.Kind}}"{{if .Title}} title="{{.Title}}"{{end}}>{{.Text}}</div>
+        {{end}}
+      {{end}}{{end}}
     </article>
+    {{else if .Term}}
+      {{template "term" .Term}}
     {{end}}
-    {{with .Term}}{{template "term" .}}{{end}}
     {{if .Omitted}}<p class="muted">&hellip; {{.Omitted}} events omitted; see <a href="/s/{{$s.ID}}.txt">raw .txt</a> for all of them &hellip;</p>{{end}}
+  {{end}}
+  {{if $browser}}
+    </div>
+    <div class="nav-status" aria-hidden="true">Document: Done</div>
+  </section>
   {{end}}
 </div>
 
@@ -154,7 +191,8 @@
 {{end}}
 
 <details class="fold forensics">
-  <summary>Technical details (session #{{$s.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHTotal}} · {{.SSHTotal}} SSH request{{if ne .SSHTotal 1}}s{{end}}{{end}} · {{bytesFmt $s.RXBytes}} rx / {{bytesFmt $s.TXBytes}} tx)</summary>
+  {{$bodyBytes := $s.CountsHTTPBodyBytes}}
+  <summary>Technical details (session #{{$s.ID}}{{if .HTTPHeaders}} · {{len .HTTPHeaders}} HTTP header{{if ne (len .HTTPHeaders) 1}}s{{end}}{{end}}{{if .SSHTotal}} · {{.SSHTotal}} SSH request{{if ne .SSHTotal 1}}s{{end}}{{end}} · {{if $bodyBytes}}request body {{bytesFmt $s.RXBytes}} / response body {{bytesFmt $s.TXBytes}}{{else}}{{bytesFmt $s.RXBytes}} rx / {{bytesFmt $s.TXBytes}} tx{{end}})</summary>
   <p class="muted">remote <code>{{$s.RemoteAddr}}</code> · node <code>#{{shortHash $s.Sensor}}</code> · species <code>#{{$s.PersonalityHash}}</code></p>
   {{if $s.PublicKey}}<p class="muted">public key <code>{{cleanLine $s.PublicKey}}</code></p>{{end}}
   {{if gt (len $s.Logins) 1}}
@@ -162,7 +200,7 @@
     <h4>{{if eq $mp "https"}}Merged HTTPS Requests{{else if eq $mp "http"}}Merged HTTP Requests{{else if eq $mp "telnet"}}Merged Telnet Logins{{else if eq $mp "postgres"}}Merged Postgres Sessions{{else if eq $mp "redis"}}Merged Redis Connections{{else if eq $mp "styx"}}Merged Styx Sessions{{else if eq $mp "docker"}}Merged Docker Requests{{else}}Merged SSH Logins{{end}} ({{if gt .LoginTotal (len $s.Logins)}}first {{len $s.Logins}} of {{end}}{{.LoginTotal}})</h4>
     <div class="table-scroll">
     <table class="rows">
-      <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th>{{if $s.Redis}}<th>server</th><th>rx</th><th>tx</th>{{else}}<th>client</th><th>exec</th>{{end}}</tr></thead>
+      <thead><tr><th>start</th><th>dur</th><th>sid</th><th>remote</th>{{if $s.Redis}}<th>server</th><th>rx</th><th>tx</th>{{else}}<th>client</th><th>exec</th>{{if $bodyBytes}}<th>request body</th><th>response body</th>{{end}}{{end}}</tr></thead>
       <tbody>
         {{range $s.Logins}}
         <tr>
@@ -171,7 +209,7 @@
           <td><code>{{.SID}}</code></td>
           <td class="muted"><code>{{.RemoteAddr}}</code></td>
           <td class="muted">{{cleanLine .ClientVersion}}</td>
-          {{if $s.Redis}}<td>{{bytesFmt .RXBytes}}</td><td>{{bytesFmt .TXBytes}}</td>{{else}}<td><code>{{cleanLine .LoginCommand}}</code></td>{{end}}
+          {{if $s.Redis}}<td>{{bytesFmt .RXBytes}}</td><td>{{bytesFmt .TXBytes}}</td>{{else}}<td><code>{{cleanLine .LoginCommand}}</code></td>{{if $bodyBytes}}<td>{{bytesFmt .RXBytes}}</td><td>{{bytesFmt .TXBytes}}</td>{{end}}{{end}}
         </tr>
         {{end}}
       </tbody>
@@ -205,4 +243,17 @@
     </div>
   {{end}}
 </details>
+{{end}}
+
+{{/* The Navigator frame is decorative. Captured addresses and commands are inert. */}}
+{{define "navigator"}}
+  <div class="nav-chrome" aria-hidden="true">
+    <div class="nav-title"><b>N</b><span>Web shell - Netscape Navigator 4.0</span><i>_</i><i>□</i><i>×</i></div>
+    <div class="nav-menu"><u>F</u>ile   <u>E</u>dit   <u>V</u>iew   <u>G</u>o   <u>C</u>ommunicator   <u>H</u>elp</div>
+    <div class="nav-tools">
+      <span>Back</span><span>Forward</span><span>Reload</span><span>Home</span><span>Search</span><span>Print</span><span>Stop</span>
+      <b class="nav-logo">N</b>
+    </div>
+    <div class="nav-address"><span>Bookmarks</span>Location: <code>{{.Location}}</code></div>
+  </div>
 {{end}}

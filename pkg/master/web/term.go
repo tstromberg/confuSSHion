@@ -146,34 +146,69 @@ func outputLines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-// transcriptTerm renders a complete session, reconnect markers and exit codes
-// included.
-func transcriptTerm(sess *store.Session) termView {
+// transcriptConnectionLabels labels transitions in the complete chronology so
+// that a login keeps its number even when other connections interleave.
+func transcriptConnectionLabels(sess *store.Session) []string {
+	numbers := make(map[string]int, len(sess.Logins))
+	newConnection := "reconnect"
+	unit := "connection"
+	proto := store.SessionProto(sess.AuthMethod)
+	switch proto {
+	case "http", "https", "docker":
+		unit, newConnection = "request", "request"
+	case "redis", "telnet":
+		newConnection = "connection"
+	}
+	var latestEnd time.Time
+	for _, login := range sess.Logins {
+		if login.SID != "" && numbers[login.SID] == 0 {
+			numbers[login.SID] = len(numbers) + 1
+		}
+		if !login.StartTime.IsZero() && login.StartTime.Before(latestEnd) {
+			newConnection = unit
+		}
+		if login.EndTime.After(latestEnd) {
+			latestEnd = login.EndTime
+		}
+	}
+	labels := make([]string, len(sess.Events))
+	seen := make(map[string]bool, len(numbers))
+	var previous string
+	for i, e := range sess.Events {
+		sid := e.LoginSID
+		if sid == "" || sid == previous || (proto == "redis" && e.Kind == "exec") {
+			continue
+		}
+		if numbers[sid] == 0 {
+			numbers[sid] = len(numbers) + 1
+		}
+		if seen[sid] {
+			labels[i] = fmt.Sprintf("%s #%d continued", unit, numbers[sid])
+		} else if previous != "" || (newConnection == unit && len(sess.Logins) > 1) {
+			labels[i] = fmt.Sprintf("%s #%d", newConnection, numbers[sid])
+		}
+		seen[sid], previous = true, sid
+	}
+	return labels
+}
+
+// transcriptTerm renders a block of the session at its original positions.
+func transcriptTerm(sess *store.Session, events []ingest.Event, labels []string) *termView {
 	tv := newTerm(sess.Env, sess.OS, sess.User, sess.Hostname, true)
 	isRedis := store.SessionProto(sess.AuthMethod) == "redis"
-	connection := "reconnect"
-	if isRedis {
-		connection = "connection"
-	}
-	hasXfer := slices.ContainsFunc(sess.Events, func(e ingest.Event) bool { return e.Kind == "xfer" })
-	var prevSID string
-	logins := 0
-	for i := range sess.Events {
-		ev := &sess.Events[i]
+	hasXfer := slices.ContainsFunc(events, func(e ingest.Event) bool { return e.Kind == "xfer" })
+	for i := range events {
+		ev := &events[i]
 		if isRedis && ev.Kind == "exec" {
 			continue
 		}
-		if ev.LoginSID != "" && ev.LoginSID != prevSID {
-			logins++
-			if prevSID != "" {
-				ts := ev.TS.UTC().Format("15:04:05 UTC")
-				tv.Lines = append(tv.Lines, termLine{
-					Kind:  "sep",
-					Text:  fmt.Sprintf("── %s #%d · %s ──", connection, logins, ts),
-					Title: fmt.Sprintf("%s #%d, %s", connection, logins, ts),
-				})
-			}
-			prevSID = ev.LoginSID
+		if labels != nil && labels[i] != "" {
+			ts := ev.TS.UTC().Format("15:04:05 UTC")
+			tv.Lines = append(tv.Lines, termLine{
+				Kind:  "sep",
+				Text:  fmt.Sprintf("── %s · %s ──", labels[i], ts),
+				Title: fmt.Sprintf("%s, %s", labels[i], ts),
+			})
 		}
 		if ev.Kind == "xfer" {
 			if note := formatXferNote(ev.Output); note != "" {
@@ -189,8 +224,8 @@ func transcriptTerm(sess *store.Session) termView {
 			tv.Lines = append(tv.Lines, sqlLines...)
 			continue
 		}
-		if ev.Kind == "redis" {
-			tv.Lines = append(tv.Lines, formatRedisTermLines(ev, true)...)
+		if lines, ok := formatRedisTermLines(ev, true); ok {
+			tv.Lines = append(tv.Lines, lines...)
 			continue
 		}
 		if ev.Kind != "login" && ev.Input != "" {
@@ -225,7 +260,7 @@ func transcriptTerm(sess *store.Session) termView {
 			tv.Lines[0].Text = "[No Redis exchanges recorded]"
 		}
 	}
-	return tv
+	return &tv
 }
 
 // thumbTerm renders the latest commands of a session in execution order. Runs of the same
@@ -247,10 +282,10 @@ func thumbTerm(sess *store.Session, events []ingest.Event) termView {
 		if isRedis && ev.Kind == "exec" {
 			continue
 		}
-		if ev.Kind == "redis" {
+		if lines, ok := formatRedisTermLines(ev, false); ok {
 			flush()
 			prev = ""
-			tv.Lines = append(tv.Lines, formatRedisTermLines(ev, false)...)
+			tv.Lines = append(tv.Lines, lines...)
 			continue
 		}
 		if ev.Kind == "sql" {

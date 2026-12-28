@@ -20,7 +20,10 @@ func TestRedisAuditCountsBatchedRequestsAndErrors(t *testing.T) {
 	now := time.Now().UTC()
 	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
 		Sensor: "test", SID: "redis-test", AuthMethod: "redis/default", LoginCommand: "PING", StartTime: now,
-		Events: []ingest.Event{{TS: now, Kind: "redis", Input: "PING", Output: transcript, ExitCode: 1}},
+		Events: []ingest.Event{
+			{TS: now, Kind: "redis", Input: "PING", Output: transcript, ExitCode: 1},
+			{TS: now, Kind: "redis-payload", Input: "captured-value.txt", Output: "capture metadata"},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -32,11 +35,11 @@ func TestRedisAuditCountsBatchedRequestsAndErrors(t *testing.T) {
 	if summary.CommandCount != 4 || summary.ErrorCount != 1 {
 		t.Fatalf("stored counts = %d commands and %d errors, want 4 and 1", summary.CommandCount, summary.ErrorCount)
 	}
-	// Older sensors used exit code 0 and older masters counted only the batch.
+	// Older sensors used exit code 0 and older masters included capture events.
 	if _, err := st.db.ExecContext(ctx, "UPDATE events SET exit_code = 0 WHERE session_id = ?", id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.db.ExecContext(ctx, "UPDATE sessions SET command_count = 1, error_count = 0 WHERE id = ?", id); err != nil {
+	if _, err := st.db.ExecContext(ctx, "UPDATE sessions SET command_count = 5, error_count = 0 WHERE id = ?", id); err != nil {
 		t.Fatal(err)
 	}
 	report, err := st.AuditSession(ctx, id, "")
@@ -46,7 +49,7 @@ func TestRedisAuditCountsBatchedRequestsAndErrors(t *testing.T) {
 	if report.Session.CommandCount != 4 || report.Session.ErrorCount != 1 {
 		t.Errorf("historical audit counts = %d commands and %d errors, want 4 and 1", report.Session.CommandCount, report.Session.ErrorCount)
 	}
-	if len(report.Events) != 1 || report.Events[0].Output != transcript {
+	if len(report.Events) != 2 || report.Events[0].Output != transcript || report.Events[1].Kind != "redis-payload" {
 		t.Error("historical audit did not preserve the recorded transcript")
 	}
 }

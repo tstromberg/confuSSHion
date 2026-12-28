@@ -37,6 +37,25 @@ func runShell(t *testing.T, e *Env, cmd string) (stdout, stderr string, code int
 	return outBuf.String(), errBuf.String(), exitCode
 }
 
+func TestHaikuSuFromNonRootRequiresTerminal(t *testing.T) {
+	e := newTestEnv(t)
+	const targetPassword = "fixture"
+	overlay := vfs.NewOverlay(nil)
+	overlay.SetPasswordCheck(func(user, pw string) (bool, bool) {
+		return user == "user" && pw == targetPassword, user == "user"
+	})
+	fsys := &vfs.FS{Base: e.Base, Over: overlay, User: "sshd", Group: "sshd"}
+	sh := shell.New(fsys, 1200, "/boot/home", e.InitialEnv("sshd"))
+	sh.Cmds = e.Commands()
+	sh.Stdin = strings.NewReader(targetPassword + "\n")
+	var stdout, stderr bytes.Buffer
+	sh.Stdout, sh.Stderr = &stdout, &stderr
+	code := sh.RunCommand(t.Context(), "su -c whoami")
+	if code != 1 || stdout.Len() != 0 || stderr.String() != "Error: Failed to open tty: Device not found\n" {
+		t.Errorf("su without terminal = %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestHaikuPersonaAndCommands(t *testing.T) {
 	e := newTestEnv(t)
 

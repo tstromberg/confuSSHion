@@ -8,11 +8,22 @@ import (
 
 const redisPrompt = "redis › "
 
-func formatRedisTermLines(ev *ingest.Event, full bool) []termLine {
+func formatRedisTermLines(ev *ingest.Event, full bool) ([]termLine, bool) {
 	var lines []termLine
 	title := ""
 	if full {
 		title = ev.TS.UTC().Format("15:04:05 UTC")
+	}
+	switch ev.Kind {
+	case "redis-payload":
+		note := "Redis payload captured"
+		if name := sanitizeOneLine(ev.Input, 120); name != "" {
+			note += " · " + name
+		}
+		return []termLine{{Kind: "note", Text: "[" + note + "]", Title: title}}, true
+	case "redis":
+	default:
+		return nil, false
 	}
 	for _, e := range ingest.RedisExchanges(ev.Output) {
 		if e.IsCommand {
@@ -46,5 +57,5 @@ func formatRedisTermLines(ev *ingest.Event, full bool) []termLine {
 			lines = append(lines, termLine{Kind: kind, Text: sanitizeTerminal(line), Title: title})
 		}
 	}
-	return lines
+	return lines, true
 }

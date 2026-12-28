@@ -391,28 +391,121 @@ a.humanoid-badge:hover::before { background: #fff; }
 /* session */
 .transcript { margin-top: 24px; }
 .toolbar { display: flex; justify-content: flex-end; gap: 16px; margin: 0 0 8px; font-size: 12px; }
-.http-evidence {
-  padding: 16px 18px; margin: 0 0 10px; border: 1px solid var(--rule);
-  border-left: 3px solid var(--accent); border-radius: 5px; background: #fff;
+/* One Navigator window surrounds the recorded session. */
+.navigator {
+  --raised: inset 1px 1px #fff, inset -1px -1px #111, inset 2px 2px #dfdfdf, inset -2px -2px #808080;
+  --inset: inset 1px 1px #808080, inset -1px -1px #fff, inset 2px 2px #111, inset -2px -2px #dfdfdf;
+  background: #c0c0c0; color: #000; padding: 4px; box-shadow: var(--raised);
 }
-.http-evidence-head, .http-evidence-head h3, .http-evidence-meta, .http-attempt {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+.nav-chrome, .nav-status, .http-command button {
+  font: 12px/16px Tahoma, "MS Sans Serif", Arial, sans-serif;
 }
-.http-evidence-head { justify-content: space-between; }
-.http-evidence-head h3 { min-width: 0; font-size: 16px; }
-.http-method, .http-status {
-  border-radius: 3px; padding: 1px 6px; font-size: 12px; white-space: nowrap;
+.nav-chrome, .nav-status { user-select: none; }
+.nav-title {
+  display: flex; align-items: center; gap: 3px; padding: 2px; height: 21px;
+  background: #000080; color: #fff; font-weight: bold;
 }
-.http-method { background: #e9f3ee; color: var(--accent); }
-.http-status { background: #f0f0eb; }
-.http-evidence-meta { color: var(--muted); font-size: 12px; }
-.http-attempt { margin: 10px 0; font-size: 13px; }
-.http-actions { display: grid; gap: 7px; border-top: 1px solid var(--rule); margin: 0; padding-top: 10px; }
-.http-actions > div { display: flex; flex-wrap: wrap; gap: 2px 14px; }
-.http-actions dt { flex: 0 0 155px; font-size: 12px; font-weight: 700; }
-.http-actions dd { flex: 1 1 240px; min-width: 0; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-.http-actions code { white-space: pre-wrap; background: #f4f4ef; }
-.transcript > .term + .http-evidence { margin-top: 18px; }
+.nav-title span, .nav-address code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-title b { background: #003d48; font: bold 15px/16px Times, serif; text-align: center; width: 16px; }
+.nav-title i {
+  font: bold 14px/14px Arial, sans-serif; text-align: center; color: #000;
+  background: #c0c0c0; width: 16px; height: 15px; box-shadow: var(--raised);
+}
+.nav-title i + i { margin-left: -3px; }
+.nav-title i:last-child { margin-left: 0; }
+.nav-menu { padding: 2px 6px; white-space: pre; overflow: hidden; }
+.nav-tools, .nav-address {
+  display: flex; align-items: center; gap: 6px; padding: 3px 5px 3px 12px;
+  border-top: 1px solid #808080; box-shadow: inset 0 1px #fff; position: relative;
+}
+.nav-tools::before, .nav-address::before {
+  content: ""; position: absolute; inset: 3px auto 2px 1px; width: 7px;
+  background: repeating-linear-gradient(#aaa 0 1px, #ddd 1px 2px); box-shadow: inset 1px 1px #fff, inset -1px -1px #777;
+}
+.nav-tools span { min-width: 44px; text-align: center; font-size: 11px; line-height: 14px; }
+.nav-tools span::before {
+  content: ""; display: block; width: 24px; height: 20px; margin: auto;
+  background: url(navigator.svg) no-repeat;
+}
+.nav-tools span:nth-child(2)::before { background-position: -24px 0; }
+.nav-tools span:nth-child(3)::before { background-position: -48px 0; }
+.nav-tools span:nth-child(4)::before { background-position: -72px 0; }
+.nav-tools span:nth-child(5)::before { background-position: -96px 0; }
+.nav-tools span:nth-child(6)::before { background-position: -120px 0; }
+.nav-tools span:nth-child(7)::before { background-position: -144px 0; }
+.nav-logo {
+  margin-left: auto; width: 44px; height: 38px; font: bold 33px/37px Times, serif; text-align: center;
+  color: white; text-shadow: 2px 1px #00171f; box-shadow: var(--inset);
+  background: radial-gradient(ellipse 36px 17px at 50% 116%, #002f33 83%, #36d9c4 86%, white 92%, transparent 97%),
+    radial-gradient(1px 1px at 6px 9px, white, transparent), radial-gradient(1px 1px at 37px 14px, white, transparent),
+    linear-gradient(#000, #005661);
+}
+.nav-address { padding-block: 4px; }
+.nav-address span { display: flex; align-items: center; gap: 4px; margin-right: 6px; }
+.nav-address span::before { content: ""; width: 13px; height: 11px; border: 1px solid #222; background: #f7d775; box-shadow: inset 1px 1px #fff, inset 0 -2px #bb8122; }
+.nav-address code { padding: 3px 6px; background: white; box-shadow: var(--inset); }
+.nav-address::after { content: "▼"; font-size: 9px; margin-left: -24px; width: 16px; height: 17px; text-align: center; background: #c0c0c0; box-shadow: var(--raised); }
+.nav-document { padding: 12px 16px; background: white; box-shadow: var(--inset); }
+.nav-document h2 {
+  font: bold 22px/1.15 "Times New Roman", Times, serif;
+  margin: 0 0 6px; padding-bottom: 6px; border-bottom: 2px groove #ddd;
+}
+.nav-document h2 small { display: inline-block; font-size: 15px; font-weight: normal; margin-left: 6px; }
+.nav-status { padding: 2px 6px; margin-top: 3px; box-shadow: inset 1px 1px #808080, inset -1px -1px #fff; }
+.http-exchange { display: flow-root; position: relative; padding: 4px 0; overflow-wrap: anywhere; }
+.http-gap, .http-request { font-size: 12px; line-height: 21px; color: var(--muted); }
+.navigator .http-exchange { font: 14px/19px "Courier New", Courier, monospace; }
+.navigator .http-gap, .navigator .http-request { font: 14px/24px "Times New Roman", Times, serif; }
+.http-gap { float: left; margin-right: 1em; color: #804000; font-style: italic; }
+.http-exchange summary { cursor: pointer; }
+.http-method { font-weight: 700; }
+.http-status { white-space: nowrap; }
+.navigator .http-request summary { color: #0000aa; text-decoration: underline; }
+.navigator .http-request[open] summary { color: #551a8b; }
+.has-shell .http-request summary { text-align: right; }
+.has-shell .http-request:not([open]) { float: right; width: 68px; margin-left: 6px; }
+.has-shell .http-status { font-size: 12px; }
+.has-shell .http-request:not([open]) .http-time + .http-status { display: block; line-height: 18px; }
+.http-info { padding: 3px 6px; margin-bottom: 4px; background: #eee; font: 12px/18px "Courier New", Courier, monospace; }
+.http-info code, .http-field, .http-long code { white-space: pre-wrap; }
+.http-command { display: flex; align-items: flex-start; gap: 5px; }
+.http-field, .http-long {
+  flex: 1; min-width: 0; padding: 3px 6px; line-height: 18px; box-shadow: var(--inset); background: #fff;
+}
+.http-command button {
+  min-height: 24px; padding: 0 14px; background: #c0c0c0; color: #000; border: none;
+  box-shadow: var(--raised); cursor: default; opacity: 1; -webkit-text-fill-color: #000;
+}
+.http-exchange .tl { white-space: pre-wrap; overflow: visible; padding-left: 6px; }
+.http-exchange .tl-err { color: var(--danger); }
+.http-long:not([open]) .http-preview {
+  display: inline-block; max-width: calc(100% - 14ch); vertical-align: bottom; overflow: hidden;
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.http-long[open] .http-preview { display: none; }
+.http-long .muted { font-size: 12px; color: #0000aa; text-decoration: underline; }
+@media (min-width: 360px) {
+  /* Reserve the same space when the timing link expands above the field. */
+  .http-request[open] + .http-command { margin-right: 74px; }
+}
+@media (min-width: 600px) {
+  .transcript:has(.http-gap) .http-exchange { padding-left: 8ch; }
+  .http-gap { position: absolute; left: 0; width: 8ch; text-align: right; }
+}
+@media (max-width: 599px) {
+  .nav-tools { gap: 3px; }
+  .nav-tools span { min-width: 30px; }
+  .nav-tools span:nth-child(5), .nav-tools span:nth-child(6), .nav-address span { display: none; }
+  .nav-document { padding: 10px; }
+  .nav-document h2 { font-size: 19px; }
+  .has-shell .http-gap { display: block; float: none; line-height: 18px; }
+}
+@media (max-width: 359px) {
+  .has-shell .http-gap { float: left; line-height: 24px; }
+  .has-shell .http-request:not([open]) { float: none; width: auto; margin: 0; }
+  .has-shell .http-request:not([open]) .http-time + .http-status { display: inline; }
+  .nav-document h2 small { display: block; margin: 2px 0 0; }
+}
 .fold summary { cursor: pointer; }
 .fold[open] summary { margin-bottom: 8px; }
 .forensics { margin-top: 40px; padding-top: 12px; border-top: 1px dashed var(--faint); font-size: 13px; }

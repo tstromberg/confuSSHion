@@ -194,6 +194,73 @@ func Su(cfg SuConfig) shell.Command {
 	}
 }
 
+// HaikuSu models Haiku's switch to the target account and its shell.
+func HaikuSu(ctx context.Context, p *shell.Proc) int {
+	opts, operands, ok := getopt(p, "su", "c:l", "illegal")
+	if !ok {
+		p.Errorf("usage: su [-pl] [-c command] [username]")
+		return 1
+	}
+	target := "user"
+	if len(operands) > 0 {
+		target = operands[0]
+	}
+	fsys := p.Sh.FS
+	id, known := shell.ResolveIDFromFS(fsys, target)
+	home, loginShell, listed := shell.PasswdHomeShell(fsys, target)
+	if !known || !listed {
+		p.Errorf("su: user %q does not exist", target)
+		return 1
+	}
+	if !isRoot(p) && !haikuSuPassword(p, target) {
+		return 1
+	}
+
+	loginShell = cmp.Or(loginShell, "/bin/sh")
+	vars := maps.Clone(p.Env)
+	if vars == nil {
+		vars = make(map[string]string)
+	}
+	vars["USER"], vars["HOME"], vars["SHELL"] = target, home, loginShell
+	child := p.As(shell.Identity{User: id.User, Group: id.Group, Dir: p.Sh.Dir, Env: vars})
+	if !child.HasProgram(loginShell) {
+		loginShell = "/bin/sh"
+		if !child.HasProgram(loginShell) {
+			p.Errorf("su: starting the shell failed: No such file or directory")
+			return 1
+		}
+	}
+	argv := []string{loginShell}
+	if _, login := opts['l']; login {
+		argv[0] = "-" + path.Base(loginShell)
+	}
+	if cmd, present := opts['c']; present {
+		argv = append(argv, "-c", cmd)
+	}
+	return child.Exec(ctx, loginShell, argv)
+}
+
+func haikuSuPassword(p *shell.Proc, user string) bool {
+	if match, known := p.Sh.FS.CheckPassword(user, ""); known && match {
+		return true
+	}
+	if p.Sh.TTY == nil {
+		p.Errorf("Error: Failed to open tty: Device not found")
+		return false
+	}
+	for range 3 {
+		pw, err := p.Sh.TTY.ReadPassword("password: ")
+		if err != nil {
+			return false
+		}
+		if match, known := p.Sh.FS.CheckPassword(user, pw); known && match {
+			return true
+		}
+		p.Errorf("Incorrect password.")
+	}
+	return false
+}
+
 // suPassword asks for user's password, on the terminal or else from standard
 // input as PAM does, and reports whether it is right.
 func suPassword(ctx context.Context, p *shell.Proc, cfg SuConfig, user string) bool {

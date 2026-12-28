@@ -11,27 +11,28 @@ import (
 
 // SessionAuditMeta holds top-level metadata for a JSON session export.
 type SessionAuditMeta struct {
-	StartTime     time.Time `json:"start_time"`
-	EndTime       time.Time `json:"end_time,omitzero"`
-	ID            string    `json:"id"`
-	URL           string    `json:"url"`
-	Sensor        string    `json:"sensor"`
-	Env           string    `json:"env"`
-	OS            string    `json:"os"`
-	Arch          string    `json:"arch"`
-	Hostname      string    `json:"hostname"`
-	User          string    `json:"user"`
-	AuthMethod    string    `json:"auth_method,omitempty"`
-	RemoteIP      string    `json:"remote_ip"`
-	ClientVersion string    `json:"client_version,omitempty"`
-	ServerVersion string    `json:"server_version,omitempty"`
-	LoginCommand  string    `json:"login_command,omitempty"`
-	Badges        []string  `json:"badges,omitempty"`
-	DurationMS    int64     `json:"duration_ms"`
-	RXBytes       int64     `json:"rx_bytes"`
-	TXBytes       int64     `json:"tx_bytes"`
-	LoginCount    int       `json:"login_count"`
-	CommandCount  int       `json:"command_count"`
+	StartTime      time.Time `json:"start_time"`
+	EndTime        time.Time `json:"end_time,omitzero"`
+	ID             string    `json:"id"`
+	URL            string    `json:"url"`
+	Sensor         string    `json:"sensor"`
+	Env            string    `json:"env"`
+	OS             string    `json:"os"`
+	Arch           string    `json:"arch"`
+	Hostname       string    `json:"hostname"`
+	User           string    `json:"user"`
+	AuthMethod     string    `json:"auth_method,omitempty"`
+	RemoteIP       string    `json:"remote_ip"`
+	ClientVersion  string    `json:"client_version,omitempty"`
+	ServerVersion  string    `json:"server_version,omitempty"`
+	LoginCommand   string    `json:"login_command,omitempty"`
+	Badges         []string  `json:"badges,omitempty"`
+	DurationMS     int64     `json:"duration_ms"`
+	RXBytes        int64     `json:"rx_bytes"`
+	TXBytes        int64     `json:"tx_bytes"`
+	ByteCountBasis string    `json:"byte_count_basis,omitempty"`
+	LoginCount     int       `json:"login_count"`
+	CommandCount   int       `json:"command_count"`
 	// CommandEventCount excludes request and login inputs counted by the fingerprint.
 	CommandEventCount int `json:"command_event_count"`
 	ErrorCount        int `json:"error_count"`
@@ -183,7 +184,21 @@ func (s *Store) AuditSession(ctx context.Context, id, publicURL string) (*Sessio
 	if sess.Redis != nil {
 		report.Session.ServerVersion, report.Session.ClientVersion = report.Session.ClientVersion, ""
 	}
+	if sess.CountsHTTPBodyBytes() {
+		report.Session.ByteCountBasis = "http_body"
+	}
 	return report, nil
+}
+
+// CountSessionLLMFallbackErrors counts failures in the simulator itself. A
+// simulated program can return nonzero without the fallback having failed.
+func (s *Store) CountSessionLLMFallbackErrors(ctx context.Context, sessionID string) (int, error) {
+	var count int
+	err := s.rdb.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM llm_fallbacks
+		WHERE session_id = ? AND error <> ''
+	`, sessionID).Scan(&count)
+	return count, err
 }
 
 func (s *Store) listSessionLLMFallbacks(ctx context.Context, sessionID string, sessionURL func(string) string) ([]LLMFallbackEvent, error) {

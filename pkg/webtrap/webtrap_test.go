@@ -418,8 +418,8 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 	nemesTarget := "/(X(A))/:%E2%80%9D,1)%E2%80%A8%23If%20P=0%E2%80%A8End%20Sub%E2%80%A8Shared%20Sub%20New%E2%80%A8" +
 		"System.Diagnostics.Process.Start(%E2%80%9Dcmd.exe%E2%80%9D,%E2%80%9D/c%20whoami%E2%80%9D)%E2%80%A8End%20Sub%E2%80%A8%23End%20If"
 	nemes := do(http.MethodGet, nemesTarget, "", nil)
-	if nemes.Code != http.StatusOK || nemes.Header().Get("Server") != "Microsoft-IIS/10.0" {
-		t.Errorf("NemesIIS probe => %d %v %q", nemes.Code, nemes.Header(), nemes.Body.String())
+	if nemes.Header().Get("Server") == "Microsoft-IIS/10.0" || nemes.Header().Get("X-Powered-By") == "ASP.NET" {
+		t.Errorf("unrelated listener advertised IIS for probe: %v", nemes.Header())
 	}
 
 	for method, user := range map[string]string{
@@ -436,7 +436,7 @@ func TestUniversalExploitSurfaceAcrossPersona(t *testing.T) {
 		"https/boa-config-export":      "root",
 		"https/netlink-gpon-rce":       "root",
 		"https/secret-file-probe":      "anonymous",
-		"https/iis-nemesiis":           "DefaultAppPool",
+		"https/iis-probe":              "anonymous",
 	} {
 		if !sessionAs(t, st, method, user) {
 			t.Errorf("no %s session as %s", method, user)

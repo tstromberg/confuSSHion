@@ -323,6 +323,7 @@ func templateFuncs(assetVer string) template.FuncMap {
 		},
 		"bar":       asciiBar,
 		"cleanTerm": sanitizeTerminal,
+		"webShell":  webShell,
 		"cleanLine": func(s string) string { return sanitizeOneLine(s, 140) },
 		"shortHash": func(s string) string {
 			if len(s) > 12 {

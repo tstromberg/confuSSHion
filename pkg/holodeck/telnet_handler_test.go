@@ -684,6 +684,54 @@ func TestTelnetNetlinkBusyBoxPresentation(t *testing.T) {
 	t.Error("interactive ash banner missing from recorded command output")
 }
 
+func TestTelnetHaikuSu(t *testing.T) {
+	persona, err := haiku.New(nil, haiku.Config{Hostname: "shredder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan *store.Session, 1)
+	h := New(Config{
+		Env: persona, AuthBehavior: AuthFirst,
+		OnSessionEnd: func(sess *store.Session) { ended <- sess },
+	})
+	srvConn, cliConn := newTelnetPipe("192.0.2.123")
+	mustCloseCloser(t, cliConn)
+	if err := cliConn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.HandleTelnetConn(t.Context(), srvConn) }()
+
+	readUntil(t, cliConn, "login: ")
+	mustWriteStr(t, cliConn, "root\r\n")
+	readUntil(t, cliConn, "Password: ")
+	mustWriteStr(t, cliConn, "test\r\n")
+	readUntil(t, cliConn, "~> ")
+	mustWriteStr(t, cliConn, "su\r\n")
+	readUntil(t, cliConn, "~> ")
+	mustWriteStr(t, cliConn, "whoami\r\n")
+	if got := readUntil(t, cliConn, "~> "); !strings.Contains(got, "\nuser\r\n") {
+		t.Errorf("switched shell output = %q, want Haiku's user account", got)
+	}
+	mustWriteStr(t, cliConn, "exit\r\n")
+	readUntil(t, cliConn, "~> ")
+	mustWriteStr(t, cliConn, "whoami\r\n")
+	if got := readUntil(t, cliConn, "~> "); !strings.Contains(got, "\nroot\r\n") {
+		t.Errorf("parent shell output = %q, want root", got)
+	}
+	mustWriteStr(t, cliConn, "exit\r\n")
+	if _, err := io.ReadAll(cliConn); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sess := <-ended
+	if sess.LLMCalls != 0 {
+		t.Errorf("used %d model calls for native commands", sess.LLMCalls)
+	}
+}
+
 func TestTelnetRecordsBannerRequestRecord(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, "")

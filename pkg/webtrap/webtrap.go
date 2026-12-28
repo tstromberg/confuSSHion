@@ -450,7 +450,7 @@ func recordWithoutCmd(method string) bool {
 		"coderunner-exec", "mcp-tool-call", "mcp-probe", "llm-api-probe",
 		"langflow-validate", "langflow-auto-login", "openwebui-signup", "openwebui-signin", "openwebui-function",
 		"vite-glob", "luci-login", "boa-login", "webshell-upload", "jndi-probe",
-		"iis-nemesiis", "iis-webshell", "netlink-gpon-rce", "screenconnect-probe",
+		"iis-nemesiis", "iis-probe", "iis-webshell", "netlink-gpon-rce", "screenconnect-probe",
 		"screenconnect-setup", "screenconnect-login", "screenconnect-admin", "secret-file-probe",
 		"laravel-token-bypass",
 		"sap-netweaver-probe", "sap-netweaver-upload", "sap-netweaver-webshell":

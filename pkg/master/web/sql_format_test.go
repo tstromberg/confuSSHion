@@ -37,7 +37,7 @@ func TestSQLTranscriptFormatting(t *testing.T) {
 		},
 	}
 
-	tv := transcriptTerm(sess)
+	tv := transcriptTerm(sess, sess.Events, transcriptConnectionLabels(sess))
 	if len(tv.Lines) != 8 {
 		t.Fatalf("transcriptTerm lines = %+v, want 8", tv.Lines)
 	}
@@ -89,7 +89,7 @@ func TestSQLTranscriptFormatting(t *testing.T) {
 			Output: "SELECT version();\n-- PostgreSQL 16.4 on loongarch64\n-- SELECT 1\n",
 		}},
 	}
-	mtv := transcriptTerm(multiSess)
+	mtv := transcriptTerm(multiSess, multiSess.Events, transcriptConnectionLabels(multiSess))
 	if len(mtv.Lines) != 3 || mtv.Lines[1].Text != "PostgreSQL 16.4 on loongarch64" || mtv.Lines[2].Text != "SELECT 1" {
 		t.Errorf("multi-line SQL outcome lines = %+v", mtv.Lines)
 	}
