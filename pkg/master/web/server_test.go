@@ -959,6 +959,56 @@ func TestLocalTimeMarkup(t *testing.T) {
 	}
 }
 
+func TestWebShellWindowSpansEntireSession(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close() //nolint:errcheck // in-memory store
+
+	start := time.Date(2026, 12, 22, 18, 44, 14, 0, time.UTC)
+	const requests = maxTranscriptEvents/2 + 20
+	bundle := &ingest.SessionBundle{
+		Sensor: "test-web", SID: "full-browser", AuthMethod: "https/nextjs-action",
+		User: "guest", Hostname: "example", RemoteIP: "192.0.2.1",
+		StartTime: start, EndTime: start.Add(requests * time.Second),
+	}
+	for i := range requests {
+		ts := start.Add(time.Duration(i) * time.Second)
+		bundle.Events = append(bundle.Events, ingest.Event{TS: ts, Kind: "http", Input: fmt.Sprintf("GET /item/%04d", i)})
+		if i == requests/2 {
+			bundle.Events = append(bundle.Events, ingest.Event{TS: ts, Kind: "cmd", Input: "echo middle", Output: "middle output"})
+		}
+		bundle.Events = append(bundle.Events, ingest.Event{TS: ts.Add(time.Millisecond), Kind: "http-response", Output: "status=200 body_bytes=0"})
+	}
+	id, _, err := st.IngestSession(ctx, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id, http.NoBody))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Count(body, `class="navigator"`) != 1 || strings.Contains(body, "events omitted") {
+		t.Fatalf("expected a single complete browser window, status %d", rec.Code)
+	}
+	_, content, _ := strings.Cut(body, `class="nav-document"`)
+	content, _, found := strings.Cut(content, `class="nav-status"`)
+	if !found || strings.Count(content, `<article class="http-exchange`) != requests {
+		t.Fatalf("expected %d exchanges before the browser status bar", requests)
+	}
+	for _, marker := range []string{"/item/0000", "middle output", fmt.Sprintf("/item/%04d", requests-1)} {
+		_, content, found = strings.Cut(content, marker)
+		if !found {
+			t.Fatalf("missing or out of order in the browser window: %q", marker)
+		}
+	}
+}
+
 func TestSessionHTTPHeadersDisplay(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, "")

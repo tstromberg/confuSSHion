@@ -455,6 +455,7 @@ a.humanoid-badge:hover::before { background: #fff; }
   padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px dashed #54605c; overflow-wrap: anywhere;
 }
 .shell-head h2 { color: var(--phosphor); font: bold 22px/1.1 "Courier New", Courier, monospace; }
+.shell-head h2 bdi { white-space: nowrap; }
 .shell-head h2::before { content: ">_"; padding: 0 3px; margin-right: 8px; background: var(--phosphor); color: #090c0c; }
 .shell-head small { display: inline-block; font: 12px/16px "Courier New", Courier, monospace; color: var(--dim); }
 .shell-host { text-align: right; }
@@ -543,7 +544,6 @@ details[open] > .http-pair .http-question::after { content: " ▾"; }
   .has-shell .http-gap { float: left; line-height: 24px; }
   .has-shell .http-request:not([open]) { float: none; width: auto; margin: 0; }
   .has-shell .http-request:not([open]) .http-time + .http-status { display: inline; }
-  .nav-document h2 small { display: block; margin: 2px 0 0; }
 }
 .fold summary { cursor: pointer; }
 .fold[open] summary { margin-bottom: 8px; }

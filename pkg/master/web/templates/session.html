@@ -76,7 +76,7 @@
     {{template "navigator" .}}
     <div class="nav-document">
       <header class="shell-head">
-        <h2>{{if .Name}}{{.Name}}{{else}}Web shell{{end}}{{if .CVE}} <small>Suspected {{.CVE}}</small>{{end}}</h2>
+        <h2>{{template "shell-title" .}}</h2>
         <div class="shell-host">{{if $s.User}}{{cleanLine $s.User}}{{if $s.Hostname}}@{{end}}{{end}}{{cleanLine $s.Hostname}}{{if $s.OS}} <small>{{cleanLine $s.OS}}</small>{{end}}</div>
       </header>
   {{end}}
@@ -91,7 +91,7 @@
           {{template "http-reply" $first}}
         </summary>
         <div class="http-info">
-          {{if or (ne $first.CVE $browser.CVE) (ne $first.Name $browser.Name)}}{{if $first.CVE}}Suspected {{$first.CVE}} {{end}}{{$first.Name}}{{end}}
+          {{if $first.CVE}}Suspected {{$first.CVE}} {{end}}{{$first.Name}}
           {{with $first.Reply.MediaType}}<div>Content-Type: {{.}}</div>{{end}}
           {{template "unresolved-note" $first}}
           {{range $i, $req := .Unresolved}}
@@ -295,9 +295,10 @@
 {{define "unresolved-note"}}<p>{{if eq .UnresolvedCall "spawnSync"}}The JavaScript requested a new process through Node.js <code>spawnSync</code>. {{end}}The recorder could not extract a command from the JavaScript expression. No shell output was recorded.</p>{{end}}
 
 {{/* The Navigator frame is decorative. Captured addresses and commands are inert. */}}
+{{define "shell-title"}}{{if eq .Name "React2Shell"}}ReactShell spl0it{{else if .Name}}{{.Name}}{{else}}NullShell v1.3b{{end}}{{if .CVE}} <bdi>- {{.CVE}}</bdi>{{end}}{{end}}
 {{define "navigator"}}
   <div class="nav-chrome" aria-hidden="true">
-    <div class="nav-title"><b>N</b><span>Web shell - Netscape Navigator 4.0</span><i>_</i><i>□</i><i>×</i></div>
+    <div class="nav-title"><b>N</b><span>{{template "shell-title" .}} - Netscape Navigator 4.0</span><i>_</i><i>□</i><i>×</i></div>
     <div class="nav-menu"><u>F</u>ile   <u>E</u>dit   <u>V</u>iew   <u>G</u>o   <u>C</u>ommunicator   <u>H</u>elp</div>
     <div class="nav-tools">
       <span>Back</span><span>Forward</span><span>Reload</span><span>Home</span><span>Search</span><span>Print</span><span>Stop</span>

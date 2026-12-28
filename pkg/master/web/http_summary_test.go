@@ -50,8 +50,10 @@ func TestHTTPConsole(t *testing.T) {
 	if strings.Count(body, `class="navigator"`) != 1 || strings.Count(body, `<button type="button" disabled`) != 2 {
 		t.Fatal("expected one browser window with two inert command buttons")
 	}
-	if strings.Index(body, "React2Shell") > strings.Index(body, "echo hello") {
-		t.Error("exploit name should precede the first command")
+	const title = "ReactShell spl0it <bdi>- CVE-2025-55182</bdi>"
+	if !strings.Contains(body, title+" - Netscape Navigator 4.0") ||
+		!strings.Contains(body, "<h2>"+title+"</h2>") {
+		t.Error("expected the exploit name and CVE in both visible titles")
 	}
 	if strings.Count(body, `<details class="http-request">`) != 3 || strings.Count(body, `class="http-gap"`) != 1 {
 		t.Fatalf("expected three collapsed requests and one gap: %s", body)

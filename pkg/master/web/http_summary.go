@@ -139,8 +139,8 @@ func responseTime(start, end time.Time) string {
 }
 
 const (
-	// maxTranscriptEvents bounds the events rendered on a session page. Bots
-	// that loop for hours leave hundreds of thousands; .txt has them all.
+	// maxTranscriptEvents bounds abridged transcripts outside the web shell.
+	// Bots that loop for hours leave hundreds of thousands; .txt has them all.
 	maxTranscriptEvents = 1000
 	// maxSessionRows bounds each forensic table on a session page.
 	maxSessionRows = 500

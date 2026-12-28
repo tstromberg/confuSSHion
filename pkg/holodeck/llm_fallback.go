@@ -153,7 +153,11 @@ func (h *Holodeck) handleUnknownProgramEnv(
 			sum := sha256.Sum256([]byte(pipedStdin))
 			stdinHash = hex.EncodeToString(sum[:8])
 		}
-		cacheKey = personaName + ":v3:" + proc.Path + "\x00" + strings.Join(proc.Args, "\x00") + "\x00" + stdinHash
+		version := ":v3:"
+		if native != nil {
+			version = ":native-v1:"
+		}
+		cacheKey = personaName + version + proc.Path + "\x00" + strings.Join(proc.Args, "\x00") + "\x00" + stdinHash
 		if h.store != nil {
 			if cached, found, cacheErr := h.store.GetCache(ctx, cacheKey); cacheErr == nil && found {
 				reply, err := parseLLMExecReply(cached)

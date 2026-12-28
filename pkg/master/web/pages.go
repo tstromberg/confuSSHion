@@ -266,7 +266,14 @@ func (s *Server) handleSessionHTML(w http.ResponseWriter, r *http.Request, id st
 	}
 	progressEvents := makeProgressView(assessment, sess)
 	loginTotal, sshTotal := len(sess.Logins), len(sshReqs)
-	transcript := abridgedTranscript(sess)
+	// Keep the entire web shell in one browser window, even when the only
+	// command falls in the middle of a long sequence of HTTP requests.
+	var transcript []transcriptBlock
+	if isHTTP && shellCommands > 0 {
+		transcript = transcriptBlocks(sess)
+	} else {
+		transcript = abridgedTranscript(sess)
+	}
 	sess.Logins = sess.Logins[:min(loginTotal, maxSessionRows)]
 	s.render(w, http.StatusOK, "session.html", sessionPage{
 		basePage:       bp,

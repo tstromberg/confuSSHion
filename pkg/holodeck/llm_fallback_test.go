@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstromberg/confuSSHion/pkg/env/freebsdamd64"
 	"github.com/tstromberg/confuSSHion/pkg/env/solaris11"
 	"github.com/tstromberg/confuSSHion/pkg/llm"
 	"github.com/tstromberg/confuSSHion/pkg/mount"
@@ -46,6 +47,84 @@ func mockLLMResponse(t *testing.T, content string) *http.Response {
 		Status:     "200 OK",
 		Header:     make(http.Header),
 		Body:       io.NopCloser(bytes.NewReader(body)),
+	}
+}
+
+func TestExecDelegatesUnsupportedNodeWithoutApplyingModelEffects(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const scriptPath = "/tmp/example.js"
+	const source = `console.log(JSON.stringify([1, 2]))`
+	persona, err := freebsdamd64.New(map[string]*vfs.Node{
+		"/":        {Mode: fs.ModeDir | 0o755, Owner: "root", Group: "wheel"},
+		scriptPath: {Mode: 0o644, Owner: "root", Group: "wheel", Data: []byte(source), Size: int64(len(source))},
+	}, freebsdamd64.Config{ReferenceHost: "smaug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	client := &llm.Client{URL: "http://llm.test/v1", Model: "test-model", HTTP: &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			var request struct {
+				Messages []struct {
+					Content string
+				}
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Fatal(err)
+			}
+			if len(request.Messages) != 2 || !strings.Contains(request.Messages[1].Content, "str:"+source) {
+				t.Fatal("fallback did not receive the virtual JavaScript source")
+			}
+			return mockLLMResponse(t, `{"stdout":"[1,2]\n","stderr":"simulated diagnostic\n","exit":0,"files":{"/tmp/from-model":"test"},"procs":[{"cmd":"model-process"}]}`), nil
+		}),
+	}}
+	h := New(Config{Store: st, Env: persona, LLM: client})
+	exec := func(h *Holodeck, command string) ExecResult {
+		return h.Exec(ctx, &ExecRequest{AuthMethod: "http/test", User: "root", RemoteAddr: "192.0.2.10:50000", Cmd: command})
+	}
+	if result := exec(h, "node -p process.version"); result.ExitCode != 0 || result.Stdout != persona.NextJS().NodeVersion+"\n" {
+		t.Fatalf("native command = %+v", result)
+	}
+	if result := exec(h, `node -p 'require("node:fs").readFileSync("/missing", "utf8")'`); result.ExitCode != 1 ||
+		!strings.Contains(result.Stderr, "ENOENT") {
+		t.Fatalf("native file error = %+v", result)
+	}
+	if calls != 0 {
+		t.Fatalf("native results caused %d model calls", calls)
+	}
+	for _, command := range []string{"node " + scriptPath, "node -e '" + source + "'", "node " + scriptPath} {
+		result := exec(h, command)
+		if result.ExitCode != 0 || result.Stdout != "[1,2]\n" || result.Stderr != "simulated diagnostic\n" {
+			t.Fatalf("fallback result = %+v", result)
+		}
+		report, err := st.GetSession(ctx, result.SID)
+		if err != nil || report.LLMCalls != 1 {
+			t.Fatalf("session fallback count = %+v, err = %v", report, err)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("model requests for three source-based invocations = %d", calls)
+	}
+	if result := exec(h, "test ! -e /tmp/from-model"); result.ExitCode != 0 {
+		t.Fatalf("model reply created a file: %+v", result)
+	}
+	if result := exec(h, "ps -ax"); result.ExitCode != 0 || strings.Contains(result.Stdout, "model-process") {
+		t.Fatalf("process table after fallback = %+v", result)
+	}
+	hNoModel := New(Config{Env: persona})
+	if result := exec(hNoModel, "node "+scriptPath); result.ExitCode != 126 ||
+		!strings.Contains(result.Stderr, "simulation unavailable") {
+		t.Fatalf("unsupported operation without model = %+v", result)
 	}
 }
 
