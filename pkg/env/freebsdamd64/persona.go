@@ -206,7 +206,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	})
 	installStubs("/usr/bin", []string{
 		"awk", "base64", "basename", "crontab", "cut", "dd", "dirname", "env", "false", "fetch", "file", "find",
-		"getent", "grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "killall", "last", "less", "man",
+		"getent", "grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "killall", "last", "less", "locate", "man",
 		"apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "nproc", "openssl", "passwd", "pgrep", "pkill",
 		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
 		"sockstat", "sort", "ssh", "stat", "strings", "strip", "su", "tail", "tar", "telnet",

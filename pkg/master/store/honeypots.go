@@ -769,6 +769,11 @@ func (s *Store) GetHoneypotStats(ctx context.Context, sensor, hostname, env stri
 		}
 	}
 
+	// Top commands executed on this honeypot (counted by distinct sessions).
+	if cmds, cErr := s.honeypotTopCommands(ctx, whereSQL, args); cErr == nil {
+		hp.TopCommands = cmds
+	}
+
 	// Files dropped on this honeypot.
 	if samples, sErr := s.ListSamplesByHoneypot(ctx, sensor, hostname, env, 30); sErr == nil {
 		hp.Samples = samples
@@ -871,4 +876,50 @@ func buildAuthWhere(sensor, hostname, osName string) (sqlFrag string, args []any
 		return "1=1", nil
 	}
 	return strings.Join(parts, " AND "), args
+}
+
+// honeypotTopCommands counts distinct sessions on this honeypot that ran each
+// program, matching the stats page's command board methodology.
+func (s *Store) honeypotTopCommands(ctx context.Context, whereSQL string, args []any) ([]StatRow, error) {
+	q := `
+		SELECT s.id, '', e.input FROM events e JOIN sessions s ON s.id = e.session_id
+		WHERE ` + whereSQL + ` AND e.kind IN ('cmd', 'exec')
+		UNION ALL
+		SELECT s.id, s.auth_method, s.login_command FROM sessions s
+		WHERE ` + whereSQL + ` AND s.login_command != ''
+		ORDER BY 1`
+	qArgs := make([]any, 0, len(args)*2)
+	qArgs = append(qArgs, args...)
+	qArgs = append(qArgs, args...)
+	rows, err := s.rdb.QueryContext(ctx, q, qArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("honeypot top commands: %w", err)
+	}
+	defer rows.Close() //nolint:errcheck // read-only query
+	progs := map[string]int64{}
+	seen := map[string]bool{}
+	var current string
+	for rows.Next() {
+		var id, method, line string
+		if err := rows.Scan(&id, &method, &line); err != nil {
+			return nil, fmt.Errorf("scan honeypot command: %w", err)
+		}
+		if p := SessionProto(method); method != "" && p != "ssh" && p != "telnet" {
+			continue
+		}
+		if id != current {
+			current = id
+			clear(seen)
+		}
+		for _, c := range commandUses(line) {
+			if !seen[c.program] {
+				seen[c.program] = true
+				progs[c.program]++
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("honeypot top commands: %w", err)
+	}
+	return topRows(progs, "/sessions?q="), nil
 }

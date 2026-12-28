@@ -8,23 +8,14 @@
   </div>
 </section>
 
-<section class="man">
-  <h2>DOSSIER</h2>
-  <div class="split">
-    <div>{{template "term" .Term}}</div>
-    <dl class="tally">
-      <dt>sessions</dt><dd>{{$d.TotalSessions}}</dd>
-      <dt>login tries</dt><dd>{{$d.TotalAuthAttempts}}</dd>
-      <dt>IPs</dt><dd>{{$d.UniqueIPs}}</dd>
-      <dt>species</dt><dd>{{$d.TotalSpecies}}</dd>
-      <dt>commands</dt><dd>{{$d.TotalCommands}}</dd>
-      <dt>errors</dt><dd>{{$d.TotalErrors}}</dd>
-      <dt>wasted</dt><dd>{{wastedFmt $d.TotalWastedSec}}</dd>
-      {{if not $d.LastSeen.IsZero}}<dt>last hit</dt><dd>{{localTime $d.LastSeen "datetime-short-tz"}}</dd>{{end}}
-      {{if $d.Online}}<dt>checked in</dt><dd>{{localTime $d.LastCheckin "datetime-short-tz"}}</dd>{{end}}
-    </dl>
-  </div>
-</section>
+<dl class="totals">
+  <div><dt>sessions</dt><dd>{{$d.TotalSessions}}</dd></div>
+  <div><dt>IPs</dt><dd>{{$d.UniqueIPs}}</dd></div>
+  <div><dt>commands</dt><dd>{{$d.TotalCommands}}</dd></div>
+  <div><dt>errors</dt><dd>{{$d.TotalErrors}}</dd></div>
+  <div><dt>login tries</dt><dd>{{$d.TotalAuthAttempts}}</dd></div>
+  {{if not $d.LastSeen.IsZero}}<div><dt>last hit</dt><dd>{{localTime $d.LastSeen "datetime-short-tz"}}</dd></div>{{end}}
+</dl>
 
 {{if .Connect}}
 <section class="man">
@@ -41,28 +32,13 @@
 </section>
 {{end}}
 
-{{if $d.TopSpecies}}
 <section class="man">
-  <h2>FOOLED</h2>
-  <table class="rows board">
-    <tbody>{{range $d.TopSpecies}}<tr><td><a href="/bot/{{.Extra}}">{{.Label}}</a> <span class="muted">{{.Sublabel}}</span></td><td class="bar">{{bar .Percent 16}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody>
-  </table>
+  <h2>INTERACTIONS</h2>
+  <div>
+    {{template "gallery" .Cards}}
+    {{template "pager" .}}
+  </div>
 </section>
-{{end}}
-
-{{if $d.TopCreds}}
-<section class="man">
-  <h2>LOGINS</h2>
-  <p class="pills">{{range $d.TopCreds}}<a href="/sessions?cred={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
-</section>
-{{end}}
-
-{{if $d.TopMissingCmds}}
-<section class="man">
-  <h2>NOT FOUND</h2>
-  <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
-</section>
-{{end}}
 
 {{if $d.Samples}}
 <section class="man">
@@ -81,11 +57,26 @@
 </section>
 {{end}}
 
+{{if $d.TopCommands}}
 <section class="man">
-  <h2>INTERACTIONS</h2>
-  <div>
-    {{template "gallery" .Cards}}
-    {{template "pager" .}}
-  </div>
+  <h2>TOP COMMANDS</h2>
+  <table class="rows board">
+    <tbody>{{range $d.TopCommands}}<tr><td>{{if .Link}}<a href="{{.Link}}"><code>{{cleanLine .Label}}</code></a>{{else}}<code>{{cleanLine .Label}}</code>{{end}}</td><td class="bar">{{bar .Percent 14}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody>
+  </table>
 </section>
+{{end}}
+
+{{if $d.TopCreds}}
+<section class="man">
+  <h2>LOGINS</h2>
+  <p class="pills">{{range $d.TopCreds}}<a href="/sessions?cred={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
+</section>
+{{end}}
+
+{{if $d.TopMissingCmds}}
+<section class="man">
+  <h2>NOT FOUND</h2>
+  <p class="pills">{{range $d.TopMissingCmds}}<a href="/sessions?q={{.Label}}">{{cleanLine .Label}} <span class="muted">×{{.Count}}</span></a>{{end}}</p>
+</section>
+{{end}}
 {{end}}

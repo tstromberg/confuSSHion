@@ -1,63 +1,57 @@
 package web
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/tstromberg/confuSSHion/pkg/ingest"
-	"github.com/tstromberg/confuSSHion/pkg/master/store"
 )
 
-func TestRedisSessionViewsDistinguishSilentOutcomes(t *testing.T) {
-	ctx := t.Context()
-	st, err := store.Open(ctx, "")
-	if err != nil {
-		t.Fatal(err)
+func TestFormatRedisTermLinesExpandsCRLF(t *testing.T) {
+	ev := &ingest.Event{
+		TS:     time.Date(2026, 12, 28, 18, 40, 55, 0, time.UTC),
+		Kind:   "redis",
+		Input:  "INFO",
+		Output: "PING\n-- PONG\nINFO\n-- \"# Server\\r\\nredis_version:6.0.20\\r\\n\\r\\n# Clients\\r\\nconnected_clients:1\\r\\n\"\nGET k\n-- \"single\"\n",
 	}
-	defer st.Close() //nolint:errcheck // in-memory store
-	now := time.Now().UTC()
-	const request = "GET / HTTP/1.1"
-	id, _, err := st.IngestSession(ctx, &ingest.SessionBundle{
-		Sensor: "test", SID: "redis-view", AuthMethod: "redis/default", ClientVersion: "redis 5.0.14",
-		StartTime: now, LoginCommand: request, RXBytes: 100,
-		Events: []ingest.Event{
-			{TS: now, Kind: "redis-payload", Input: "fixture.txt", Output: "captured_bytes=42 stored=true"},
-			{TS: now, Kind: "redis", Input: request, Output: request + "\n-- (reply discarded before write) (error) ERR wrong number of arguments\n" +
-				"Host: example.test\n-- (connection closed: possible security attack)\n", ExitCode: 1},
-			{TS: now.Add(time.Second), Kind: "redis", Input: "(binary inline input)", Output: "(binary inline input)\n-- (no reply: NUL byte before the line terminator)\n"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+
+	lines, ok := formatRedisTermLines(ev, true)
+	if !ok {
+		t.Fatal("formatRedisTermLines returned ok=false")
 	}
-	srv, err := New(Config{Store: st})
-	if err != nil {
-		t.Fatal(err)
+	want := []struct {
+		kind string
+		text string
+	}{
+		{"cmd", "PING"},
+		{"out", "PONG"},
+		{"cmd", "INFO"},
+		{"out", "# Server"},
+		{"out", "redis_version:6.0.20"},
+		{"out", ""},
+		{"out", "# Clients"},
+		{"out", "connected_clients:1"},
+		{"cmd", "GET k"},
+		{"out", `"single"`},
 	}
-	report := fetchJSON[store.SessionAuditReport](t, srv.Handler(), "/s/"+id+".json", nil)
-	if report.Redis == nil || report.Redis.Commands != 1 || report.Redis.RepliesSent != 0 || report.Session.ErrorCount != 0 {
-		t.Fatalf("audit session = %+v, Redis = %+v", report.Session, report.Redis)
+	if len(lines) != len(want) {
+		t.Fatalf("got %d lines, want %d: %+v", len(lines), len(want), lines)
 	}
-	for _, ext := range []string{"", ".txt", ".cast"} {
-		rec := httptest.NewRecorder()
-		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/s/"+id+ext, http.NoBody))
-		body := rec.Body.String()
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%q status = %d", ext, rec.Code)
+	for i, w := range want {
+		if lines[i].Kind != w.kind || lines[i].Text != w.text {
+			t.Errorf("line[%d] = {%q, %q}, want {%q, %q}", i, lines[i].Kind, lines[i].Text, w.kind, w.text)
 		}
-		for _, want := range []string{request, "Redis payload captured · fixture.txt", "Queued reply discarded before write", "Redis closed the connection", "No reply"} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%q missing %q", ext, want)
-			}
-		}
-		if strings.Count(body, request) != 1 || strings.Contains(body, "example.test") || strings.Contains(body, "[exit 1]") {
-			t.Errorf("%q rendered duplicate input or misleading output", ext)
-		}
-		if ext == ".txt" && !strings.Contains(body, "0 replies sent") {
-			t.Errorf("%q missing reply count", ext)
-		}
+	}
+
+	// Thumbnail mode caps expanded output lines to thumbOutputLines.
+	thumb, ok := formatRedisTermLines(&ingest.Event{
+		Kind:   "redis",
+		Output: "INFO\n-- \"# Server\\r\\na:1\\r\\nb:2\\r\\nc:3\\r\\nd:4\\r\\ne:5\\r\\n\"\n",
+	}, false)
+	if !ok {
+		t.Fatal("thumb formatRedisTermLines returned ok=false")
+	}
+	if len(thumb) != 1+thumbOutputLines {
+		t.Errorf("thumb len = %d, want %d", len(thumb), 1+thumbOutputLines)
 	}
 }

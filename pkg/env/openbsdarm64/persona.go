@@ -158,7 +158,7 @@ func (e *Env) applyPersona(nodes map[string]*vfs.Node) {
 	}
 	usrBinTools := []string{
 		"awk", "basename", "crontab", "cut", "dirname", "doas", "env", "false", "file", "find",
-		"ftp", "grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "last", "less", "machine",
+		"ftp", "grep", "egrep", "fgrep", "gunzip", "gzip", "head", "id", "last", "less", "locate", "machine",
 		"man", "apropos", "whatis", "md5sum", "more", "nc", "netstat", "nice", "nohup", "nslookup", "openssl", "passwd", "pgrep", "pkill",
 		"readlink", "renice", "scp", "sed", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum", "sort",
 		"ssh", "stat", "strings", "strip", "su", "tail", "telnet", "timeout", "top", "touch", "tr", "true", "vi", "view",

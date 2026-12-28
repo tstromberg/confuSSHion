@@ -492,10 +492,6 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		nextURL = basePath + "?" + cloneQueryWithOffset(q, filter.Offset+pageSize).Encode()
 	}
 
-	banner, err := s.store.HoneypotBanner(r.Context(), dossier.Hostname, dossier.Env)
-	if err != nil {
-		klog.Warningf("honeypot banner %s/%s: %v", dossier.Hostname, dossier.Env, err)
-	}
 	var connect []store.LiveEndpoint
 	for i := range dossier.Live {
 		ep := dossier.Live[i]
@@ -507,7 +503,6 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		basePage
 
 		Dossier *store.StatsSummary
-		Term    termView
 		Cards   []sessionCard
 		Connect []store.LiveEndpoint
 		PrevURL string
@@ -517,7 +512,6 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "host.html", hostPage{
 		basePage: s.base(host, "hosts", ""),
 		Dossier:  dossier,
-		Term:     bannerTerm(dossier.Env, dossier.OS, dossier.Hostname, banner),
 		Cards:    s.cards(r.Context(), sessions),
 		Connect:  connect,
 		PrevURL:  prevURL,

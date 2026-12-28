@@ -160,3 +160,21 @@ func TestPkillOpenSSH98SplitSession(t *testing.T) {
 		})
 	}
 }
+
+func TestTransferErrorWording(t *testing.T) {
+	if got := wgetErrorReason("connection timed out"); got != "Connection timed out" {
+		t.Errorf("wgetErrorReason(timeout) = %q", got)
+	}
+	if got := wgetErrorReason("could not resolve host"); got != "Name or service not known" {
+		t.Errorf("wgetErrorReason(dns) = %q", got)
+	}
+	if got := wgetErrorReason("connection refused"); got != "Connection refused" {
+		t.Errorf("wgetErrorReason(refused) = %q", got)
+	}
+	if code, msg := curlConnectError("1.2.3.4", "connection timed out"); code != 28 || !strings.Contains(msg, "Connection timed out") {
+		t.Errorf("curlConnectError(timeout) = (%d, %q)", code, msg)
+	}
+	if code, msg := curlConnectError("bad.invalid", "could not resolve host"); code != 6 || !strings.Contains(msg, "Could not resolve host") {
+		t.Errorf("curlConnectError(dns) = (%d, %q)", code, msg)
+	}
+}

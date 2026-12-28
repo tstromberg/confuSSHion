@@ -234,13 +234,14 @@ func wgetOne(ctx context.Context, proc *shell.Proc, cfg TransferConfig, opts wge
 	start := time.Now()
 	resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 	if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+		errStatus := transferErrorStatus(err)
 		proc.Sh.FS.RecordTransfer(vfs.Transfer{
 			Tool:     "wget",
 			Target:   fullURL,
 			Duration: time.Since(start),
-			Status:   transferErrorStatus(err),
+			Status:   errStatus,
 		})
-		return wgetConnectError(proc, cfg, opts.quiet, parsed, "Connection refused")
+		return wgetConnectError(proc, cfg, opts.quiet, parsed, wgetErrorReason(errStatus))
 	}
 	proc.Sh.FS.RecordTransfer(vfs.Transfer{
 		Tool:     "wget",
@@ -480,16 +481,18 @@ func runCurl(ctx context.Context, proc *shell.Proc, cfg TransferConfig) int {
 		start := time.Now()
 		resp, err := cfg.GetWithFS(ctx, proc.Sh.FS, fullURL, parsed, opts.userAgent)
 		if err != nil && !errors.Is(err, fetch.ErrTooLarge) {
+			errStatus := transferErrorStatus(err)
 			proc.Sh.FS.RecordTransfer(vfs.Transfer{
 				Tool:     "curl",
 				Target:   fullURL,
 				Duration: time.Since(start),
-				Status:   transferErrorStatus(err),
+				Status:   errStatus,
 			})
+			code, msg := curlConnectError(parsed.Hostname(), errStatus)
 			if !opts.silent {
-				proc.Errorf("curl: (7) Failed to connect to %s: Connection refused", parsed.Hostname())
+				proc.Errorf("%s", msg)
 			}
-			status = 7
+			status = code
 			continue
 		}
 		proc.Sh.FS.RecordTransfer(vfs.Transfer{
@@ -603,6 +606,28 @@ func triangularRand(minD, maxD time.Duration) time.Duration {
 		return v.Int64()
 	}
 	return minD + time.Duration((randN(span+1)+randN(span+1))/2)
+}
+
+func wgetErrorReason(status string) string {
+	switch status {
+	case "connection timed out":
+		return "Connection timed out"
+	case "could not resolve host":
+		return "Name or service not known"
+	default:
+		return "Connection refused"
+	}
+}
+
+func curlConnectError(host, status string) (int, string) {
+	switch status {
+	case "connection timed out":
+		return 28, "curl: (28) Failed to connect to " + host + ": Connection timed out"
+	case "could not resolve host":
+		return 6, "curl: (6) Could not resolve host: " + host
+	default:
+		return 7, "curl: (7) Failed to connect to " + host + ": Connection refused"
+	}
 }
 
 func transferErrorStatus(err error) string {

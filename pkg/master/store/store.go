@@ -655,6 +655,7 @@ type StatsSummary struct {
 	TopUsers           []StatRow
 	TopPasswords       []StatRow
 	ArtisanalPasswords []StatRow
+	TopCommands        []StatRow
 	TopMissingCmds     []StatRow
 	TopSpecies         []StatRow
 	TopClients         []StatRow
