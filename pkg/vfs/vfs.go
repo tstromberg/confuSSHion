@@ -1054,6 +1054,9 @@ restart:
 				return "", nil, ErrNotExist
 			case child.Mode&fs.ModeSymlink != 0 && (follow || !last):
 				target := cmp.Or(child.LinkPath, child.Target)
+				if target == "" {
+					return "", nil, ErrNotExist
+				}
 				p = path.Join(target, path.Join(names[i+1:]...))
 				if !path.IsAbs(target) {
 					p = path.Join(cur, p)

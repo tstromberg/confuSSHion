@@ -249,7 +249,7 @@ func (f *FS) procExtraKids(p string) []string {
 	}
 	if _, active := f.findProcSelf(pid); !active && !f.isShellProcPID(pid) {
 		if _, ok := f.workloadProc(pid); ok && !hasRest && f.Base.nodes["/proc/"+seg] == nil {
-			return []string{"cmdline", "comm", "stat", "status"}
+			return []string{"cmdline", "comm", "exe", "stat", "status"}
 		}
 		return nil
 	}
@@ -358,6 +358,17 @@ func (f *FS) workloadProcNode(w WorkloadProcess, name string, hasName bool) *Nod
 		n.Data = []byte(strings.Join(strings.Fields(w.Args), "\x00") + "\x00")
 	case "comm":
 		n.Data = []byte(comm + "\n")
+	case "exe":
+		target := f.workloadExePath(w)
+		return &Node{
+			Mode:     fs.ModeSymlink | fs.ModePerm,
+			Owner:    w.User,
+			Group:    w.User,
+			MTime:    w.Started,
+			Target:   target,
+			Size:     int64(len(target)),
+			Internal: true,
+		}
 	case "status":
 		n.Data = fmt.Appendf(nil, "Name:\t%s\nState:\t%s (%s)\nTgid:\t%d\nPid:\t%d\nPPid:\t%d\nVmSize:\t%d kB\nVmRSS:\t%d kB\nThreads:\t%d\n",
 			comm, state, stateText, w.PID, w.PID, w.PPID, w.RSSKB*2, w.RSSKB, w.Threads)
@@ -376,4 +387,22 @@ func (f *FS) workloadProcNode(w WorkloadProcess, name string, hasName bool) *Nod
 	}
 	n.Size = int64(len(n.Data))
 	return n
+}
+
+func (f *FS) workloadExePath(w WorkloadProcess) string {
+	arg0, _, _ := strings.Cut(strings.TrimSpace(w.Args), " ")
+	if strings.HasPrefix(arg0, "/") {
+		return path.Clean(arg0)
+	}
+	name := w.Cmd
+	if name == "" {
+		name = path.Base(arg0)
+	}
+	for _, dir := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
+		candidate := dir + "/" + name
+		if f.Base != nil && f.Base.nodes[candidate] != nil {
+			return candidate
+		}
+	}
+	return "/usr/bin/" + name
 }

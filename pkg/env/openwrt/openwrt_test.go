@@ -387,3 +387,77 @@ func TestOpenWrtDocker(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenWrtProcExeAndDaemons(t *testing.T) {
+	e, err := New(nil, Config{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	over := vfs.NewOverlay(nil)
+	over.Workload = vfs.NewWorkload(vfs.WorkloadSpec{
+		User:        "root",
+		Command:     "/usr/sbin/uhttpd -f -h /www",
+		Workers:     2,
+		CPUs:        cpuCores,
+		WorkerCPU:   10,
+		WorkerRSSKB: 1024,
+	}, time.Now())
+	fsys := &vfs.FS{Base: e.Base, Over: over, User: "root", Group: "root"}
+	var outBuf, errBuf bytes.Buffer
+	sh := shell.New(fsys, 1200, "/root", e.InitialEnv("root"))
+	sh.Cmds = e.Commands()
+	sh.Stdout, sh.Stderr = &outBuf, &errBuf
+
+	// Replay incident d94bcfb20ab8-6a1e: scanning /proc/[0-9]*/exe must not
+	// emit ENOENT errors for kernel threads, OpenWrt daemons, or workload PIDs.
+	code, stdout, stderr := run(t, sh, &outBuf, &errBuf,
+		"for pid in /proc/[0-9]*; do case $(ls -l $pid/exe) in *'(deleted)'*|*'/.'*) kill -9 ${pid##*/} ;; esac; done")
+	if code != 0 || stdout != "" || stderr != "" {
+		t.Fatalf("proc exe scan => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+
+	// Verify authentic OpenWrt daemons and workload PIDs expose /proc/<pid>/exe.
+	for pid, wantExe := range map[string]string{
+		"1":     "/sbin/procd",
+		"412":   "/sbin/ubusd",
+		"912":   "/usr/sbin/dropbear",
+		"1108":  "/usr/sbin/uhttpd",
+		"18471": "/usr/sbin/uhttpd",
+	} {
+		code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "readlink /proc/"+pid+"/exe")
+		if code != 0 || stderr != "" || strings.TrimSpace(stdout) != wantExe {
+			t.Errorf("readlink /proc/%s/exe => code=%d out=%q err=%q, want %q", pid, code, stdout, stderr, wantExe)
+		}
+	}
+
+	// Kernel thread /proc/2/exe: lstat/ls -l succeeds without target, readlink
+	// fails with exit 1, and following it returns No such file or directory.
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "ls -l /proc/2/exe")
+	if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "lrwxrwxrwx") || strings.Contains(stdout, "->") {
+		t.Errorf("ls -l /proc/2/exe => code=%d out=%q err=%q", code, stdout, stderr)
+	}
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "readlink /proc/2/exe")
+	if code == 0 || stdout != "" {
+		t.Errorf("readlink /proc/2/exe => code=%d out=%q err=%q, want non-zero and empty", code, stdout, stderr)
+	}
+	code, _, stderr = run(t, sh, &outBuf, &errBuf, "cat /proc/2/exe")
+	if code == 0 || !strings.Contains(stderr, "No such file or directory") {
+		t.Errorf("cat /proc/2/exe => code=%d err=%q, want ENOENT", code, stderr)
+	}
+
+	// Verify embedded MIPS router has ubi_bgt0d and no x86 server kthreads or sshd.
+	code, stdout, stderr = run(t, sh, &outBuf, &errBuf, "cat /proc/[0-9]*/comm")
+	if code != 0 || stderr != "" {
+		t.Fatalf("cat /proc/[0-9]*/comm => code=%d err=%q", code, stderr)
+	}
+	for _, want := range []string{"procd", "ubusd", "dropbear", "uhttpd", "ubi_bgt0d"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("/proc/*/comm missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"sshd", "acpi_thermal_pm", "tpm_dev_wq", "edac-poller", "scsi_eh_0", "jbd2/root-8"} {
+		if strings.Contains(stdout, unwanted) {
+			t.Errorf("/proc/*/comm unexpectedly contains %q", unwanted)
+		}
+	}
+}

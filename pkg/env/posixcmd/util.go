@@ -115,7 +115,7 @@ func cmdReadlink(_ context.Context, proc *shell.Proc) int {
 			resolved = rp
 		} else {
 			node, err := proc.Sh.FS.Lstat(abs)
-			if err != nil || node.Mode&fs.ModeSymlink == 0 {
+			if err != nil || node.Mode&fs.ModeSymlink == 0 || node.Target == "" {
 				status = 1
 				continue
 			}

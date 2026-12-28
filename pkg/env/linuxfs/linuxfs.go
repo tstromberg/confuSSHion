@@ -183,6 +183,7 @@ type Spec struct {
 	BigEndian      bool // true on big-endian MIPS (/proc/net/* hex byte order)
 	CgroupV2       bool // populate /sys/fs/cgroup/cgroup.controllers
 	ContainerPIDNS bool // omit host kernel threads from /proc (isolated container PID namespace)
+	Embedded       bool // omit x86 server kernel threads (ACPI/TPM/ATA/SCSI/EDAC/ext4)
 }
 
 type builder struct {
@@ -393,6 +394,7 @@ func (b *builder) applyProcPIDs(spec *Spec) {
 			PPID:    1,
 			Comm:    "sshd",
 			Cmdline: "/usr/sbin/sshd\x00-D\x00",
+			Exe:     "/usr/sbin/sshd",
 			State:   "S (sleeping)",
 		}, spec)
 	}
@@ -427,8 +429,24 @@ func (b *builder) putProcEntry(p *ProcEntry, spec *Spec) {
 	if p.Cgroup != "" {
 		b.putIfMissing(dir+"/cgroup", ensureNL(p.Cgroup), 0o444)
 	}
-	if p.Exe != "" {
-		b.putSymlink(dir+"/exe", p.Exe)
+	exe := p.Exe
+	if exe == "" && !isKernel && p.Cmdline != "" {
+		if arg0, _, _ := strings.Cut(p.Cmdline, "\x00"); strings.HasPrefix(arg0, "/") {
+			exe = path.Clean(arg0)
+		}
+	}
+	if exe != "" {
+		b.ensureExec(exe, spec.ELFHeader)
+		b.putSymlink(dir+"/exe", exe)
+	} else if b.nodes[dir+"/exe"] == nil {
+		// Kernel threads still expose /proc/<pid>/exe as an unreadable symlink
+		// (lstat succeeds, readlink returns ENOENT).
+		b.nodes[dir+"/exe"] = &vfs.Node{
+			Mode:  fs.ModeSymlink | fs.ModePerm,
+			Owner: "root",
+			Group: "root",
+			MTime: b.now,
+		}
 	}
 }
 
@@ -461,6 +479,19 @@ func (b *builder) populateKernelThreads(spec *Spec, usedPIDs map[int]bool) {
 		"kworker/R-ipv6_addrconf", "kworker/R-kstrp", "kworker/R-charger_manager",
 		"scsi_eh_0", "scsi_tmf_0", "kworker/u64:0", "kworker/u64:1",
 		"jbd2/root-8", "ext4-rsv-conver",
+	}
+	if spec.Embedded {
+		baseThreads = []string{
+			"pool_workqueue_release", "kworker/R-rcu_gp", "kworker/R-sync_wq",
+			"kworker/R-slub_flushwq", "kworker/R-netns", "kworker/R-mm_percpu_wq",
+			"rcu_tasks_rude_", "rcu_tasks_trace", "kdevtmpfs", "kworker/R-inet_frag_wq",
+			"oom_reaper", "kworker/R-writeback", "kcompactd0", "kworker/R-kblockd",
+			"watchdogd", "kswapd0", "kworker/R-mld", "kworker/R-ipv6_addrconf",
+		}
+		if strings.Contains(spec.Filesystems, "ubifs") ||
+			(b.nodes["/proc/filesystems"] != nil && strings.Contains(string(b.nodes["/proc/filesystems"].Data), "ubifs")) {
+			baseThreads = append(baseThreads, "ubi_bgt0d")
+		}
 	}
 	nextPID := 3
 	allocPID := func() int {

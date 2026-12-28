@@ -343,7 +343,47 @@ func (e *Env) populateProcAndSys(nodes map[string]*vfs.Node, now time.Time, mips
 			{Name: "mtdblock3", Size: 6144, Rotational: 0},
 			{Name: "mtdblock4", Size: 514048, Rotational: 0},
 		},
+		Procs: []linuxfs.ProcEntry{
+			{PID: 412, PPID: 1, UID: 81, GID: 81, Comm: "ubusd", Cmdline: "/sbin/ubusd\x00", Exe: "/sbin/ubusd", Cgroup: "0::/", VMSize: 1320, VMRSS: 480},
+			{PID: 618, PPID: 1, Comm: "logd", Cmdline: "/sbin/logd\x00-S\x0064\x00", Exe: "/sbin/logd", Cgroup: "0::/", VMSize: 1524, VMRSS: 520},
+			{PID: 804, PPID: 1, Comm: "netifd", Cmdline: "/sbin/netifd\x00", Exe: "/sbin/netifd", Cgroup: "0::/", VMSize: 2140, VMRSS: 780},
+			{
+				PID: 912, PPID: 1, Comm: "dropbear",
+				Cmdline: "/usr/sbin/dropbear\x00-F\x00-P\x00/var/run/dropbear.1.pid\x00-p\x0022\x00-K\x00300\x00-T\x003\x00",
+				Exe:     "/usr/sbin/dropbear", Cgroup: "0::/", VMSize: 1620, VMRSS: 640,
+			},
+			{
+				PID: 1024, PPID: 1, UID: 453, GID: 453, Comm: "dnsmasq",
+				Cmdline: "/usr/sbin/dnsmasq\x00-C\x00/var/etc/dnsmasq.conf.cfg01411c\x00-k\x00-x\x00/var/run/dnsmasq/dnsmasq.cfg01411c.pid\x00",
+				Exe:     "/usr/sbin/dnsmasq", Cgroup: "0::/", VMSize: 2480, VMRSS: 920,
+			},
+			{
+				PID: 1108, PPID: 1, Comm: "uhttpd",
+				Cmdline: "/usr/sbin/uhttpd\x00-f\x00-h\x00/www\x00-r\x00" + e.Config.Hostname + "\x00-x\x00/cgi-bin\x00-u\x00/ubus\x00-t\x0060\x00-T\x0030\x00-k\x0020\x00-A\x001\x00-n\x003\x00-N\x00100\x00-R\x00-p\x000.0.0.0:80\x00",
+				Exe:     "/usr/sbin/uhttpd", Cgroup: "0::/", VMSize: 1984, VMRSS: 760,
+			},
+			{
+				PID: containerdPID, PPID: 1, Comm: "containerd",
+				Cmdline: "/usr/bin/containerd\x00", Exe: "/usr/bin/containerd", Cgroup: "0::/", VMSize: 42180, VMRSS: 14200,
+			},
+			{
+				PID: dockerdPID, PPID: 1, Comm: "dockerd",
+				Cmdline: "/usr/bin/dockerd\x00--config-file=/tmp/dockerd/daemon.json\x00-H\x00unix:///var/run/docker.sock\x00-H\x00tcp://0.0.0.0:2375\x00",
+				Exe:     "/usr/bin/dockerd", Cgroup: "0::/", VMSize: 68420, VMRSS: 22400,
+			},
+			{
+				PID: dockerShimPID, PPID: 1, Comm: "containerd-shim",
+				Cmdline: "/usr/bin/containerd-shim-runc-v2\x00-namespace\x00moby\x00-address\x00/tmp/run/containerd/containerd.sock\x00",
+				Exe:     "/usr/bin/containerd-shim-runc-v2", Cgroup: "0::/", VMSize: 13120, VMRSS: 4100,
+			},
+			{
+				PID: dockerAppPID, PPID: dockerShimPID, Comm: "sh",
+				Cmdline: "/bin/sh\x00-c\x00while true; do sleep 300; done\x00",
+				Exe:     "/bin/busybox", Cgroup: "0::/", VMSize: 1420, VMRSS: 420,
+			},
+		},
 		CgroupV2:     true,
+		Embedded:     true,
 		DTModel:      "Ubiquiti EdgeRouter X",
 		DTCompatible: "ubnt,edgerouter-x\x00mediatek,mt7621-soc",
 	})
